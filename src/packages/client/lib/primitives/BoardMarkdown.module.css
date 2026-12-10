@@ -2,6 +2,10 @@
   display: contents;
 }
 
+.blockContainer {
+  display: contents;
+}
+
 .mdParagraph {
   margin: 0;
   min-width: 0;
@@ -81,15 +85,15 @@
 }
 
 .mentionToken {
-  color: var(--dsw-alias-state-business-primary, #4d6bfe);
+  color: var(--swarm-accent);
   font-weight: 600;
 }
 
 .doneToken {
   padding: 1px 6px;
   border-radius: 999px;
-  background: var(--dsw-alias-state-success-tertiary, rgba(22, 163, 74, 0.14));
-  color: var(--dsw-alias-state-success-primary, #16a34a);
+  background: var(--swarm-success-bg);
+  color: var(--swarm-success);
   font-weight: 600;
   font-size: 10.5px;
   line-height: 1.35;
@@ -98,8 +102,8 @@
 .checkpointToken {
   padding: 1px 6px;
   border-radius: 999px;
-  background: var(--dsw-alias-state-business-tertiary, rgba(77, 107, 254, 0.14));
-  color: var(--dsw-alias-state-business-primary, #4d6bfe);
+  background: var(--swarm-accent-bg);
+  color: var(--swarm-accent);
   font-weight: 600;
   font-size: 10.5px;
   line-height: 1.35;
@@ -109,10 +113,10 @@
   display: inline;
   padding: 0 4px;
   margin: 0 1px;
-  border: 0.5px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.24));
+  border: 0.5px solid var(--swarm-border-2);
   border-radius: 4px;
   background: var(--dsw-alias-bg-module-platform, transparent);
-  color: var(--dsw-alias-state-business-primary, #4d6bfe);
+  color: var(--swarm-accent);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 12px;
   font-weight: 600;
@@ -120,6 +124,6 @@
 }
 
 .seqJumpButton:focus-visible {
-  outline: 2px solid var(--dsw-alias-state-business-primary, #4d6bfe);
+  outline: 2px solid var(--swarm-accent);
   outline-offset: 2px;
 }

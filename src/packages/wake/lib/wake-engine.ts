@@ -1,9 +1,5 @@
-import type { Board } from '../../board/index.ts'
-import {
-  seesAllChannels,
-  type DecoratedBoardMessage,
-  type SwarmMemberRecord,
-} from '../../protocol/index.ts'
+import type { Board } from '#board'
+import { seesAllChannels, type DecoratedBoardMessage, type SwarmMemberRecord } from '#protocol'
 
 export interface WakeLogger {
   readonly warn: (message: string) => void

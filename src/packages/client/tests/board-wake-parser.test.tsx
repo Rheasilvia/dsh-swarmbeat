@@ -4,7 +4,7 @@ import {
   extractLeadingBoardStatusTag,
   isStrictLegacyBoardWakeEnvelope,
   parseBoardWakePayload,
-} from '../testing.ts'
+} from '#client/testing'
 
 describe('board wake parser & helpers', () => {
   it('extracts leading [done] and [checkpoint] status tags while preserving @mentions', () => {

@@ -5,7 +5,7 @@ import type {
   SwarmModelDescriptor,
   SwarmProjectionSnapshot,
   WorkspaceDescriptor,
-} from '../../protocol/index.ts'
+} from '#protocol'
 
 export interface SwarmTurnDelivery {
   readonly kind: 'user' | 'assignment' | 'wake' | 'monitor_tick'

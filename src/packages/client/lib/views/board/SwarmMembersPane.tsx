@@ -1,27 +1,18 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
-import type {
-  DecoratedBoardMessage,
-  SwarmMemberView,
-  SwarmProjectionSnapshot,
-} from '../../../../protocol/index.ts'
-import type { SwarmLocaleKey } from '../../domain/locales.ts'
-import { canOpenWorkerChat, resolveMemberDisplayState } from '../../domain/member-display.ts'
+import type { SwarmLocaleKey } from '#client/domain/locales'
+import { canOpenWorkerChat, resolveMemberDisplayState } from '#client/domain/member-display'
+import { useBoardActions, useBoardState } from './BoardViewContext.tsx'
 import css from './SwarmMembersPane.module.css'
 
 export interface SwarmMembersPaneProps {
-  readonly snapshot: SwarmProjectionSnapshot | null
-  readonly latestPostByAgent: ReadonlyMap<string, DecoratedBoardMessage>
   readonly t: Translate<SwarmLocaleKey>
-  readonly onOpenWorkerChat?: (member: SwarmMemberView) => void
 }
 
-export function SwarmMembersPane({
-  snapshot,
-  latestPostByAgent,
-  t,
-  onOpenWorkerChat,
-}: SwarmMembersPaneProps) {
-  if (snapshot === null || snapshot.members.length === 0) {
+export function SwarmMembersPane({ t }: SwarmMembersPaneProps) {
+  const { snapshot, latestPostByAgent } = useBoardState()
+  const { onOpenWorkerChat } = useBoardActions()
+
+  if (snapshot.members.length === 0) {
     return <div className={css['emptyBox']}>{t('members.empty')}</div>
   }
 
@@ -43,7 +34,7 @@ export function SwarmMembersPane({
       {groups.map((group) =>
         group.items.length === 0 ? null : (
           <section key={group.key} className={css['membersGroup']} aria-label={group.label}>
-            <h4 className={css['sectionHeading']}>{group.label}</h4>
+            <h3 className={css['sectionHeading']}>{group.label}</h3>
             <div className={css['membersList']}>
               {group.items.map((member) => {
                 const canOpenChat = onOpenWorkerChat !== undefined && canOpenWorkerChat(member)

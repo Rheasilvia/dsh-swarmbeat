@@ -57,11 +57,11 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--dsw-alias-state-business-primary, #4d6bfe);
+  background: var(--swarm-accent);
 }
 
 .badge[data-finished='true'] .dot {
-  background: var(--dsw-alias-state-success-primary, #16a34a);
+  background: var(--swarm-success);
 }
 
 .empty {
@@ -137,24 +137,24 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--dsw-alias-state-idle-primary, #6b7280);
+  background: var(--swarm-idle);
 }
 
 .memberChip[data-state='working'] .memberDot {
-  background: var(--dsw-alias-state-business-primary, #4d6bfe);
+  background: var(--swarm-accent);
 }
 
 .memberChip[data-state='done'] .memberDot,
 .memberChip[data-state='waiting'] .memberDot {
-  background: var(--dsw-alias-state-success-primary, #16a34a);
+  background: var(--swarm-success);
 }
 
 .memberChip[data-state='paused'] .memberDot {
-  background: var(--dsw-alias-state-warn-primary, #d97706);
+  background: var(--swarm-warn);
 }
 
 .memberChip[data-state='killed'] .memberDot {
-  background: var(--dsw-alias-label-tertiary, #9ca3af);
+  background: var(--dsw-alias-label-tertiary, var(--swarm-idle));
 }
 
 .memberName {
@@ -172,9 +172,9 @@
   min-height: 36px;
   padding: 6px 12px;
   border-radius: var(--dsw-radius-md, 8px);
-  border: 1px solid var(--dsw-alias-state-business-primary, #4d6bfe);
-  background: var(--dsw-alias-state-business-primary, #4d6bfe);
-  color: var(--dsw-alias-label-on-color, #ffffff);
+  border: 1px solid var(--swarm-accent);
+  background: var(--swarm-accent);
+  color: var(--swarm-on-color);
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
@@ -192,7 +192,7 @@
 }
 
 .openButton:focus-visible {
-  outline: 2px solid var(--dsw-alias-state-business-primary, #4d6bfe);
+  outline: 2px solid var(--swarm-accent);
   outline-offset: 2px;
 }
 

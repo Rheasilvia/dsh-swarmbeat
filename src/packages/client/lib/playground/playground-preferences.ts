@@ -1,11 +1,11 @@
 import { useCallback, useSyncExternalStore } from 'react'
 import { z } from 'zod'
-import type { SwarmBoardViewTab } from '../state/board-sync-types.ts'
+import type { SwarmBoardViewTab } from '#client/state/board-sync-types'
 import {
   createVersionedStorageStore,
   type StorageAdapter,
   type VersionedStorageStore,
-} from '../state/versioned-storage.ts'
+} from '#client/state/versioned-storage'
 import type { PreviewScenarioId } from './fixtures.ts'
 import type { PlaygroundLocale } from './playground-locales.ts'
 

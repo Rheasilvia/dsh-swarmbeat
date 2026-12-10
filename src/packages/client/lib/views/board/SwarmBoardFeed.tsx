@@ -9,54 +9,35 @@ import {
   filterBoardMessages,
   type AnnotatedBoardMessage,
   type BoardQuickFilter as DomainBoardQuickFilter,
-} from '../../domain/board-filter.ts'
-import type { SwarmLocaleKey } from '../../domain/locales.ts'
-import { BoardStatusTag, renderBoardMarkdown } from '../../primitives/BoardMarkdown.tsx'
+} from '#client/domain/board-filter'
+import type { SwarmLocaleKey } from '#client/domain/locales'
+import { BoardStatusTag, renderBoardMarkdown } from '#client/primitives/BoardMarkdown'
+import { type BoardQuickFilterToken, useBoardActions, useBoardState } from './BoardViewContext.tsx'
 import css from './SwarmBoardFeed.module.css'
 
-export type BoardQuickFilterToken =
-  '__all__' | '__milestones__' | '__checkpoint__' | '__done__' | `agent:${string}`
+export type { BoardQuickFilterToken }
 
 export interface SwarmBoardFeedProps {
-  readonly annotatedMessages: readonly AnnotatedBoardMessage[]
-  readonly totalMessageCount: number
-  readonly channels: readonly string[]
-  readonly authors: readonly string[]
-  readonly knownSeqs: ReadonlySet<number>
-  readonly channelFilter: string
-  readonly quickFilter: BoardQuickFilterToken
-  readonly searchQuery: string
-  readonly follow: boolean
-  readonly highlightedSeq: number | null
-  readonly expandedSeqs: ReadonlySet<number>
-  readonly initialScrollOffset?: number
-  readonly getInitialScrollOffset?: () => number
   readonly t: Translate<SwarmLocaleKey>
-  readonly onScrollOffsetChange?: (offset: number) => void
-  readonly onChannelFilterChange: (next: string) => void
-  readonly onQuickFilterChange: (next: BoardQuickFilterToken) => void
-  readonly onSearchQueryChange: (next: string) => void
-  readonly onToggleFollow: () => void
-  readonly onToggleExpandedSeq: (seq: number) => void
-  readonly onJumpSeq: (seq: number) => void
+  readonly initialScrollOffset?: number
 }
 
 const INITIAL_FEED_RECT = { width: 480, height: 640 } as const
 const ESTIMATED_POST_HEIGHT = 132
 const VIRTUAL_OVERSCAN = 6
 
-function toDomainQuickFilter(value: BoardQuickFilterToken): DomainBoardQuickFilter {
-  if (value === '__all__') return { kind: 'all' }
-  if (value === '__milestones__') return { kind: 'milestones' }
-  if (value === '__checkpoint__') return { kind: 'checkpoint' }
-  if (value === '__done__') return { kind: 'done' }
-  return { kind: 'agent', agent: value.slice('agent:'.length) }
+function formatClock(iso: string): string {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return iso
+  return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 }
 
-function formatTime(iso: string): string {
-  const parsed = new Date(iso)
-  if (Number.isNaN(parsed.getTime())) return iso
-  return parsed.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+function toDomainQuickFilter(token: BoardQuickFilterToken): DomainBoardQuickFilter {
+  if (token === '__all__') return { kind: 'all' }
+  if (token === '__milestones__') return { kind: 'milestones' }
+  if (token === '__checkpoint__') return { kind: 'checkpoint' }
+  if (token === '__done__') return { kind: 'done' }
+  return { kind: 'agent', agent: token.slice('agent:'.length) }
 }
 
 interface BoardPostRowProps {
@@ -82,13 +63,14 @@ const BoardPostRow = memo(function BoardPostRow({
   onJumpSeq,
   onToggleExpandedSeq,
 }: BoardPostRowProps) {
-  const { message: msg, statusTag, displayBody, collapsible, accent } = item
+  const { message: msg, accent, statusTag, displayBody, collapsible } = item
+
   return (
     <article
       data-seq={msg.seq}
       data-testid="swarm-board-post"
-      data-highlighted={isHighlighted ? 'true' : undefined}
       className={css['postCard']}
+      data-highlighted={isHighlighted ? 'true' : undefined}
     >
       <div className={css['postMeta']}>
         <span className={css['agentDot']} style={{ backgroundColor: accent }} aria-hidden="true" />
@@ -98,7 +80,9 @@ const BoardPostRow = memo(function BoardPostRow({
           <span className={css['postChannel']}>{`#${msg.channel}`}</span>
         ) : null}
         {statusTag !== null ? <BoardStatusTag tag={statusTag} /> : null}
-        <span className={css['postTime']}>{formatTime(msg.time)}</span>
+        <time className={css['postTime']} dateTime={msg.time}>
+          {formatClock(msg.time)}
+        </time>
       </div>
       <div className={css['postBody']} data-clamped={collapsible && !expanded ? 'true' : 'false'}>
         {renderBoardMarkdown(displayBody, {
@@ -121,29 +105,31 @@ const BoardPostRow = memo(function BoardPostRow({
   )
 })
 
-export function SwarmBoardFeed({
-  annotatedMessages,
-  totalMessageCount,
-  channels,
-  authors,
-  knownSeqs,
-  channelFilter,
-  quickFilter,
-  searchQuery,
-  follow,
-  highlightedSeq,
-  expandedSeqs,
-  initialScrollOffset,
-  getInitialScrollOffset,
-  t,
-  onScrollOffsetChange,
-  onChannelFilterChange,
-  onQuickFilterChange,
-  onSearchQueryChange,
-  onToggleFollow,
-  onToggleExpandedSeq,
-  onJumpSeq,
-}: SwarmBoardFeedProps) {
+export function SwarmBoardFeed({ t, initialScrollOffset }: SwarmBoardFeedProps) {
+  const {
+    annotatedMessages,
+    messages,
+    channels,
+    authors,
+    knownSeqs,
+    channelFilter,
+    quickFilter,
+    searchQuery,
+    follow,
+    highlightedSeq,
+    expandedSeqs,
+  } = useBoardState()
+  const {
+    setScrollOffset,
+    setChannelFilter,
+    setQuickFilter,
+    setSearchQuery,
+    toggleFollow,
+    toggleExpandedSeq,
+    jumpSeq,
+    getInitialScrollOffset,
+  } = useBoardActions()
+
   const feedRef = useRef<HTMLDivElement | null>(null)
   const restoredOffsetRef = useRef(false)
   const deferredQuery = useDeferredValue(searchQuery)
@@ -215,7 +201,8 @@ export function SwarmBoardFeed({
       return
     }
 
-    const resolvedOffset = getInitialScrollOffset?.() ?? initialScrollOffset ?? 0
+    const savedOffset = getInitialScrollOffset()
+    const resolvedOffset = savedOffset > 0 ? savedOffset : (initialScrollOffset ?? 0)
     if (!restoredOffsetRef.current) {
       restoredOffsetRef.current = true
       if (resolvedOffset > 0) {
@@ -246,7 +233,7 @@ export function SwarmBoardFeed({
               aria-label={t('board.channelLabel')}
               className={css['channelSelect']}
               value={channelFilter}
-              onChange={(event) => onChannelFilterChange(event.target.value)}
+              onChange={(event) => setChannelFilter(event.target.value)}
             >
               <option value="__all__">{t('board.allChannels')}</option>
               {channels.map((ch) => (
@@ -263,27 +250,27 @@ export function SwarmBoardFeed({
             placeholder={t('board.searchPlaceholder')}
             className={css['searchInput']}
             value={searchQuery}
-            onChange={(event) => onSearchQueryChange(event.target.value)}
+            onChange={(event) => setSearchQuery(event.target.value)}
           />
 
           <button
             type="button"
             aria-pressed={follow}
             className={css['followButton']}
-            onClick={onToggleFollow}
+            onClick={toggleFollow}
           >
             <span className={css['followDot']} aria-hidden="true" />
             <span>{follow ? t('board.followOn') : t('board.followOff')}</span>
           </button>
         </div>
 
-        {totalMessageCount > 0 ? (
+        {messages.length > 0 ? (
           <div className={css['filterStrip']}>
             <button
               type="button"
               className={css['filterChip']}
               aria-pressed={quickFilter === '__all__'}
-              onClick={() => onQuickFilterChange('__all__')}
+              onClick={() => setQuickFilter('__all__')}
             >
               {t('board.filterAll')}
             </button>
@@ -292,7 +279,7 @@ export function SwarmBoardFeed({
               className={css['filterChip']}
               aria-pressed={quickFilter === '__milestones__'}
               onClick={() =>
-                onQuickFilterChange(quickFilter === '__milestones__' ? '__all__' : '__milestones__')
+                setQuickFilter(quickFilter === '__milestones__' ? '__all__' : '__milestones__')
               }
             >
               {t('board.filterMilestones')}
@@ -302,7 +289,7 @@ export function SwarmBoardFeed({
               className={css['filterChip']}
               aria-pressed={quickFilter === '__checkpoint__'}
               onClick={() =>
-                onQuickFilterChange(quickFilter === '__checkpoint__' ? '__all__' : '__checkpoint__')
+                setQuickFilter(quickFilter === '__checkpoint__' ? '__all__' : '__checkpoint__')
               }
             >
               {t('board.filterCheckpoint')}
@@ -311,9 +298,7 @@ export function SwarmBoardFeed({
               type="button"
               className={css['filterChip']}
               aria-pressed={quickFilter === '__done__'}
-              onClick={() =>
-                onQuickFilterChange(quickFilter === '__done__' ? '__all__' : '__done__')
-              }
+              onClick={() => setQuickFilter(quickFilter === '__done__' ? '__all__' : '__done__')}
             >
               {t('board.filterDone')}
             </button>
@@ -326,7 +311,7 @@ export function SwarmBoardFeed({
                   type="button"
                   className={css['filterChip']}
                   aria-pressed={isPressed}
-                  onClick={() => onQuickFilterChange(isPressed ? '__all__' : token)}
+                  onClick={() => setQuickFilter(isPressed ? '__all__' : token)}
                 >
                   {`@${author}`}
                 </button>
@@ -345,7 +330,7 @@ export function SwarmBoardFeed({
           ref={feedRef}
           data-testid="swarm-board-feed"
           className={css['feed']}
-          onScroll={(event) => onScrollOffsetChange?.(event.currentTarget.scrollTop)}
+          onScroll={(event) => setScrollOffset(event.currentTarget.scrollTop)}
         >
           <div className={css['virtualTrack']} style={{ height: `${String(totalSize)}px` }}>
             {virtualItems.map((virtualRow) => {
@@ -369,8 +354,8 @@ export function SwarmBoardFeed({
                     jumpPrefix={jumpPrefix}
                     showMoreLabel={showMoreLabel}
                     showLessLabel={showLessLabel}
-                    onJumpSeq={onJumpSeq}
-                    onToggleExpandedSeq={onToggleExpandedSeq}
+                    onJumpSeq={jumpSeq}
+                    onToggleExpandedSeq={toggleExpandedSeq}
                   />
                 </div>
               )

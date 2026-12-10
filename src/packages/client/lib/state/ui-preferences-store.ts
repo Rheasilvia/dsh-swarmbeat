@@ -1,6 +1,6 @@
 import { useCallback, useSyncExternalStore } from 'react'
 import { z } from 'zod'
-import type { GraphPacingMode, GraphReplaySpeed } from '../domain/graph-timeline.ts'
+import type { GraphPacingMode, GraphReplaySpeed } from '#client/domain/graph-timeline'
 import type { SwarmBoardViewTab } from './board-sync-types.ts'
 import {
   createVersionedStorageStore,

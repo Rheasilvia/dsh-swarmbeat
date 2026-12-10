@@ -6,7 +6,7 @@ import {
   NullableSwarmProjectionSnapshotSchema,
   SwarmProjectionSnapshotSchema,
   type SwarmProjectionSnapshot,
-} from '../../protocol/index.ts'
+} from '#protocol'
 
 export const SWARM_PLUGIN_RECORD_TYPE = 'plugin:agy-swarm/state' as const
 

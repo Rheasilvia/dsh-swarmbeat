@@ -1,7 +1,7 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { parseBoardWakePayload } from '../domain/board-wake-parser.ts'
-import type { SwarmLocaleKey } from '../domain/locales.ts'
-import { BoardWakeNotice } from '../primitives/BoardWakeNotice.tsx'
+import { parseBoardWakePayload } from '#client/domain/board-wake-parser'
+import type { SwarmLocaleKey } from '#client/domain/locales'
+import { BoardWakeNotice } from '#client/primitives/BoardWakeNotice'
 import css from './SwarmLegacyWakeBubble.module.css'
 
 export interface SwarmLegacyWakeBubbleProps {

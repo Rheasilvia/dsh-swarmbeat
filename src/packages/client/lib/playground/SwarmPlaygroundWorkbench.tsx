@@ -1,24 +1,28 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { useEffect, useState } from 'react'
-import type { SwarmMemberView, SwarmProjectionSnapshot } from '../../../protocol/index.ts'
-import type { SwarmLocaleKey } from '../domain/locales.ts'
-import { workerChatResourceUri } from '../domain/member-display.ts'
-import { createStaticBoardSyncState } from '../state/board-sync-store.ts'
+import type { SwarmMemberView, SwarmProjectionSnapshot } from '#protocol'
+import type { SwarmLocaleKey } from '#client/domain/locales'
+import { workerChatResourceUri } from '#client/domain/member-display'
+import { createStaticBoardSyncState } from '#client/state/board-sync-store'
 import type {
   BoardOverviewState,
   BoardSyncState,
   SwarmBoardViewTab,
-} from '../state/board-sync-types.ts'
-import { createUiPreferencesStore, type UiPreferencesStore } from '../state/ui-preferences-store.ts'
-import { createMemoryStorageAdapter } from '../state/versioned-storage.ts'
-import { SwarmBoardTab } from '../views/board/SwarmBoardTab.tsx'
-import { SwarmCommandCard, SwarmToolCard } from '../views/SwarmChatCards.tsx'
-import { SwarmCommandPill } from '../views/SwarmCommandPill.tsx'
-import { SwarmLegacyWakeBubble } from '../views/SwarmLegacyWakeBubble.tsx'
-import { SwarmRunPanel } from '../views/SwarmRunPanel.tsx'
-import { SwarmSessionSection } from '../views/SwarmSessionSection.tsx'
-import { SwarmStatusBar } from '../views/SwarmStatusBar.tsx'
-import { SwarmTurnTriggerView } from '../views/SwarmTurnTriggerView.tsx'
+} from '#client/state/board-sync-types'
+import {
+  createUiPreferencesStore,
+  type UiPreferencesStore,
+} from '#client/state/ui-preferences-store'
+import { createMemoryStorageAdapter } from '#client/state/versioned-storage'
+import { SwarmBoardTab } from '#client/views/board/SwarmBoardTab'
+import { SwarmCommandCard, SwarmToolCard } from '#client/views/SwarmChatCards'
+import { SwarmCommandPill } from '#client/views/SwarmCommandPill'
+import { SwarmLegacyWakeBubble } from '#client/views/SwarmLegacyWakeBubble'
+import { SwarmRunPanel } from '#client/views/SwarmRunPanel'
+import { SwarmSessionSection } from '#client/views/SwarmSessionSection'
+import { SwarmStatusBar } from '#client/views/SwarmStatusBar'
+import { SwarmTurnTriggerView } from '#client/views/SwarmTurnTriggerView'
+import tokensCss from '#client/primitives/tokens.module.css'
 import { SWARM_SCENARIO_FIXTURES, type PreviewScenarioId } from './fixtures.ts'
 import { createPlaygroundTranslator, type PlaygroundLocale } from './playground-locales.ts'
 import {
@@ -170,7 +174,10 @@ export function SwarmPlaygroundWorkbench({
           })
 
   return (
-    <div className={css['root']} data-testid="swarm-playground-workbench">
+    <div
+      className={`${tokensCss['swarmTokens']} ${css['root']}`}
+      data-testid="swarm-playground-workbench"
+    >
       <header className={css['topBar']}>
         <h1 className={css['title']}>{pt('playground.title')}</h1>
         <div className={css['topActions']}>
@@ -267,6 +274,7 @@ export function SwarmPlaygroundWorkbench({
 
       <div className={css['grid']}>
         <div className={css['leftCol']}>
+          <h2 className={css['srOnly']}>{pt('playground.previewHeading')}</h2>
           <SwarmSessionSection
             snapshot={fixture.snapshot}
             t={t}

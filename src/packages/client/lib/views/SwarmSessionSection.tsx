@@ -1,7 +1,8 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
-import type { SwarmProjectionSnapshot } from '../../../protocol/index.ts'
-import type { SwarmLocaleKey } from '../domain/locales.ts'
-import { resolveMemberDisplayState } from '../domain/member-display.ts'
+import type { SwarmProjectionSnapshot } from '#protocol'
+import type { SwarmLocaleKey } from '#client/domain/locales'
+import { resolveMemberDisplayState } from '#client/domain/member-display'
+import tokensCss from '#client/primitives/tokens.module.css'
 import css from './SwarmSessionSection.module.css'
 
 export interface SwarmSessionSectionProps {
@@ -13,7 +14,10 @@ export interface SwarmSessionSectionProps {
 export function SwarmSessionSection({ snapshot, t, onOpenBoard }: SwarmSessionSectionProps) {
   if (snapshot === null) {
     return (
-      <section className={css['panel']} aria-label={t('section.title')}>
+      <section
+        className={`${tokensCss['swarmTokens']} ${css['panel']}`}
+        aria-label={t('section.title')}
+      >
         <header className={css['header']}>
           <h3 className={css['title']}>{t('section.title')}</h3>
         </header>
@@ -30,7 +34,10 @@ export function SwarmSessionSection({ snapshot, t, onOpenBoard }: SwarmSessionSe
     .slice(0, 4)
 
   return (
-    <section className={css['panel']} aria-label={t('section.title')}>
+    <section
+      className={`${tokensCss['swarmTokens']} ${css['panel']}`}
+      aria-label={t('section.title')}
+    >
       <header className={css['header']}>
         <div className={css['headingGroup']}>
           <h3 className={css['title']}>{t('section.title')}</h3>

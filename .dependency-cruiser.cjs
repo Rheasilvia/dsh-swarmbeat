@@ -131,6 +131,7 @@ module.exports = {
     doNotFollow: { path: 'node_modules' },
     tsConfig: { fileName: 'tsconfig.json' },
     enhancedResolveOptions: {
+      conditionNames: ['source', 'types', 'import', 'default'],
       extensions: ['.ts', '.tsx', '.js', '.jsx', '.json'],
     },
   },

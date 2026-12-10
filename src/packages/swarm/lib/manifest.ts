@@ -1,8 +1,8 @@
-import { describeBoardStore, type BoardStoreDescriptor } from '../../board/index.ts'
-import { getSwarmProtocolDescriptor, type SwarmProtocolDescriptor } from '../../protocol/index.ts'
-import { describeWakeEngine, type WakeEngineDescriptor } from '../../wake/index.ts'
-import { SUPPORTED_WORKSPACE_MODES } from '../../workspace/index.ts'
-import type { SwarmWorkspaceMode } from '../../protocol/index.ts'
+import { describeBoardStore, type BoardStoreDescriptor } from '#board'
+import { getSwarmProtocolDescriptor, type SwarmProtocolDescriptor } from '#protocol'
+import { describeWakeEngine, type WakeEngineDescriptor } from '#wake'
+import { SUPPORTED_WORKSPACE_MODES } from '#workspace'
+import type { SwarmWorkspaceMode } from '#protocol'
 
 export interface SwarmRuntimeScaffold {
   readonly protocol: SwarmProtocolDescriptor

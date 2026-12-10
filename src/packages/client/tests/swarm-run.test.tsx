@@ -1,14 +1,15 @@
 import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { SwarmMemberView } from '../../protocol/index.ts'
+import type { SwarmMemberView } from '#protocol'
 import {
   SWARM_RUN_NODE_KIND,
   SWARM_SCENARIO_FIXTURES,
   SwarmRunPanel,
   createClientTranslator,
   swarmRunConversationDefinition,
-} from '../testing.ts'
+} from '#client/testing'
+import { expectNoA11yViolations } from './a11y-helper.ts'
 
 describe('SwarmRunPanel and conversation node definition', () => {
   afterEach(() => {
@@ -138,7 +139,7 @@ describe('SwarmRunPanel and conversation node definition', () => {
     const onOpenGraph = vi.fn()
     const onOpenWorkerChat = vi.fn<(member: SwarmMemberView) => void>()
 
-    const { rerender } = render(
+    const { container, rerender } = render(
       <SwarmRunPanel
         snapshot={runningSnapshot}
         t={t}
@@ -147,6 +148,8 @@ describe('SwarmRunPanel and conversation node definition', () => {
         onOpenWorkerChat={onOpenWorkerChat}
       />,
     )
+
+    await expectNoA11yViolations(container)
 
     const panel = screen.getByTestId('swarm-run-panel')
     expect(panel).toHaveAttribute('data-phase', 'running')

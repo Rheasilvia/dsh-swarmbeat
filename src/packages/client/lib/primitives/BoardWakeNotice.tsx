@@ -1,8 +1,9 @@
 import { useId, useState } from 'react'
-import { colorForBoardAgent, type ParsedBoardWakePayload } from '../domain/board-wake-parser.ts'
+import { colorForBoardAgent, type ParsedBoardWakePayload } from '#client/domain/board-wake-parser'
 import { BoardStatusTag, renderBoardMarkdown } from './BoardMarkdown.tsx'
 import { ChevronIcon, SwarmGlyph } from './SwarmIcons.tsx'
 import css from './BoardWakeNotice.module.css'
+import tokensCss from './tokens.module.css'
 
 export interface BoardWakeNoticeProps {
   readonly parsed: ParsedBoardWakePayload | null
@@ -132,7 +133,7 @@ export function BoardWakeNotice({
         data-testid={`${testIdPrefix}-card`}
         data-surface="phrasing"
         data-open={open ? 'true' : 'false'}
-        className={css['wrap']}
+        className={`${tokensCss['swarmTokens']} ${css['wrap']}`}
       >
         <span className={css['headerRow']}>{headerControls}</span>
         {open ? (
@@ -146,7 +147,7 @@ export function BoardWakeNotice({
 
   return (
     <section
-      className={css['wrap']}
+      className={`${tokensCss['swarmTokens']} ${css['wrap']}`}
       data-testid={`${testIdPrefix}-row`}
       data-surface="block"
       data-open={open ? 'true' : 'false'}

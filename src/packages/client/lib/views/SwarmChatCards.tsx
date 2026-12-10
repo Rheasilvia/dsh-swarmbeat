@@ -1,7 +1,8 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { useState } from 'react'
-import type { SwarmLocaleKey } from '../domain/locales.ts'
-import { SwarmGlyph } from '../primitives/SwarmIcons.tsx'
+import type { SwarmLocaleKey } from '#client/domain/locales'
+import { SwarmGlyph } from '#client/primitives/SwarmIcons'
+import tokensCss from '#client/primitives/tokens.module.css'
 import css from './SwarmChatCards.module.css'
 
 export interface SwarmCommandCardProps {
@@ -105,7 +106,11 @@ export function SwarmCommandCard({ node, t }: SwarmCommandCardProps) {
   const canExpand = detailText.length > 0 && (failed || detailText.includes('\n'))
 
   return (
-    <div className={css['cardRow']} data-testid="swarm-command-card" data-state={state}>
+    <div
+      className={`${tokensCss['swarmTokens']} ${css['cardRow']}`}
+      data-testid="swarm-command-card"
+      data-state={state}
+    >
       <button
         type="button"
         className={css['rowButton']}
@@ -158,7 +163,11 @@ export function SwarmToolCard({ phase, toolName, block, t }: SwarmToolCardProps)
   const canExpand = outputText.length > 0 || (rawArgs !== undefined && rawArgs.trim().length > 0)
 
   return (
-    <div className={css['cardRow']} data-testid={`swarm-tool-card-${toolName}`} data-state={state}>
+    <div
+      className={`${tokensCss['swarmTokens']} ${css['cardRow']}`}
+      data-testid={`swarm-tool-card-${toolName}`}
+      data-state={state}
+    >
       <button
         type="button"
         className={css['rowButton']}

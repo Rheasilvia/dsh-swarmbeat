@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { Board, type AddMemberInput, type ReadBoardResult } from '../../board/index.ts'
+import { Board, type AddMemberInput, type ReadBoardResult } from '#board'
 import {
   buildForkNotice,
   buildForkPreamble,
@@ -14,16 +14,16 @@ import {
   type SwarmModelDescriptor,
   type SwarmOverviewView,
   type SwarmWorkspaceMode,
-} from '../../protocol/index.ts'
-import { buildMonitorTickPrompt, buildSystemPrompt } from '../../protocol/prompts.ts'
+} from '#protocol'
+import { buildMonitorTickPrompt, buildSystemPrompt } from '#protocol/prompts'
 import {
   WakeEngine,
   type SettleTurnResult,
   type StopCheckResult,
   type WakeDelivery,
   type WakeLogger,
-} from '../../wake/index.ts'
-import { WorkspaceManager } from '../../workspace/index.ts'
+} from '#wake'
+import { WorkspaceManager } from '#workspace'
 import type { CreatedMemberBinding, SwarmAgentAdapter, SwarmTurnDelivery } from './adapter.ts'
 
 export interface SwarmOrchestratorOptions {

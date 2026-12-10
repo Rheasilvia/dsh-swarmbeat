@@ -2,8 +2,8 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { SWARM_MAX_POST_BYTES } from '../../protocol/index.ts'
-import { Board, createBoard, describeBoardStore } from '../index.ts'
+import { SWARM_MAX_POST_BYTES } from '#protocol'
+import { Board, createBoard, describeBoardStore } from '#board'
 
 const createdDirs: string[] = []
 

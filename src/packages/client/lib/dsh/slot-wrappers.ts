@@ -1,10 +1,10 @@
 import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { createElement, type ComponentType, type ReactNode } from 'react'
-import type { SwarmProjectionSnapshot } from '../../../protocol/index.ts'
-import type { SwarmLocaleKey } from '../domain/locales.ts'
-import { readSwarmProjection } from '../domain/projection-reader.ts'
-import { SlotErrorBoundary } from '../primitives/SlotErrorBoundary.tsx'
+import type { SwarmProjectionSnapshot } from '#protocol'
+import type { SwarmLocaleKey } from '#client/domain/locales'
+import { readSwarmProjection } from '#client/domain/projection-reader'
+import { SlotErrorBoundary } from '#client/primitives/SlotErrorBoundary'
 
 export function useSessionSwarmProjection(
   useSessions: <R>(selector: (state: SessionListState) => R) => R,
@@ -17,12 +17,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function readOptionalLocaleFallback(props: unknown): string | undefined {
+function readOptionalLocaleString(props: unknown, key: SwarmLocaleKey): string | undefined {
   if (!isRecord(props)) return undefined
   const tCandidate = props['t']
   if (typeof tCandidate !== 'function') return undefined
   try {
-    const label = (tCandidate as Translate<SwarmLocaleKey>)('slot.errorFallback')
+    const label = (tCandidate as Translate<SwarmLocaleKey>)(key)
     return typeof label === 'string' && label.length > 0 ? label : undefined
   } catch {
     return undefined
@@ -30,7 +30,8 @@ function readOptionalLocaleFallback(props: unknown): string | undefined {
 }
 
 export function renderTurnTriggerPlainFallback(props: unknown): ReactNode {
-  const fallbackTitle = readOptionalLocaleFallback(props) ?? 'Swarm view failed to render'
+  const fallbackTitle =
+    readOptionalLocaleString(props, 'slot.errorFallback') ?? 'Swarm view failed to render'
   let plainText = ''
   try {
     if (isRecord(props)) {
@@ -59,18 +60,28 @@ export function renderTurnTriggerPlainFallback(props: unknown): ReactNode {
   )
 }
 
+export interface SlotErrorBoundaryWrapperOptions<P> {
+  readonly fallback?: (props: P, error: Error, reset: () => void) => ReactNode
+  readonly getResetKeys?: (props: P) => readonly unknown[]
+}
+
 export function withSlotErrorBoundary<P extends object>(
   Component: ComponentType<P>,
-  customFallback?: (props: P, error: Error) => ReactNode,
+  options?: SlotErrorBoundaryWrapperOptions<P>,
 ): (props: P) => ReactNode {
   return function SwarmGuardedSlot(props: P): ReactNode {
-    const fallbackText = readOptionalLocaleFallback(props)
+    const fallbackText = readOptionalLocaleString(props, 'slot.errorFallback')
+    const retryLabel = readOptionalLocaleString(props, 'slot.retry')
+    const resetKeys = options?.getResetKeys?.(props)
+    const fallbackFn = options?.fallback
     return createElement(
       SlotErrorBoundary,
       {
         ...(fallbackText !== undefined ? { fallbackText } : {}),
-        ...(customFallback !== undefined
-          ? { fallback: (error: Error) => customFallback(props, error) }
+        ...(retryLabel !== undefined ? { retryLabel } : {}),
+        ...(resetKeys !== undefined ? { resetKeys } : {}),
+        ...(fallbackFn !== undefined
+          ? { fallback: (error: Error, reset: () => void) => fallbackFn(props, error, reset) }
           : {}),
       },
       createElement(Component, props),

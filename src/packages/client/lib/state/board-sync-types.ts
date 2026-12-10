@@ -3,7 +3,7 @@ import type {
   SwarmGraphSnapshot,
   SwarmOverviewView,
   SwarmProjectionSnapshot,
-} from '../../../protocol/index.ts'
+} from '#protocol'
 
 export type SwarmBoardViewTab = 'board' | 'members' | 'graph' | 'overview'
 

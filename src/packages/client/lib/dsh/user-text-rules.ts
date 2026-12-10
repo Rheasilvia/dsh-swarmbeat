@@ -1,5 +1,5 @@
 import type { UserTextRule } from '@deepseek-ai/dsh-client-ui-conversation/client'
-import { isStrictLegacyBoardWakeEnvelope } from '../domain/board-wake-parser.ts'
+import { isStrictLegacyBoardWakeEnvelope } from '#client/domain/board-wake-parser'
 
 export const SWARM_COMMAND_RULE_ID = 'agy-swarm-command' as const
 export const SWARM_LEGACY_WAKE_RULE_ID = 'agy-swarm-board-wake' as const

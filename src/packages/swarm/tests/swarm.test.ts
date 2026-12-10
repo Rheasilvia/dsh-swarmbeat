@@ -7,7 +7,7 @@ import {
   ScriptedSwarmAdapter,
   SwarmOrchestrator,
   type SwarmAgentAdapter,
-} from '../index.ts'
+} from '#swarm'
 
 function createTempDir(): string {
   return mkdtempSync(join(tmpdir(), 'dsh-agy-swarm-unit-'))

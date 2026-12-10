@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { isSwarmWorkspaceMode, SUPPORTED_WORKSPACE_MODES, WorkspaceManager } from '../index.ts'
+import { isSwarmWorkspaceMode, SUPPORTED_WORKSPACE_MODES, WorkspaceManager } from '#workspace'
 
 const createdDirs: string[] = []
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { DecoratedBoardMessage, SwarmProjectionSnapshot } from '../../protocol/index.ts'
-import { computeReplayStepDelayMs, deriveGraphTimeline, formatDurationSpan } from '../testing.ts'
+import type { DecoratedBoardMessage, SwarmProjectionSnapshot } from '#protocol'
+import { computeReplayStepDelayMs, deriveGraphTimeline, formatDurationSpan } from '#client/testing'
 
 function createSnapshot(): SwarmProjectionSnapshot {
   const baseMember = {

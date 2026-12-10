@@ -10,14 +10,14 @@ import {
   useUiPreferences,
   type StorageAdapter,
   type UiPreferencesStore,
-} from '../prefs.ts'
+} from '#client/prefs'
 import {
   createPlaygroundPreferencesStore,
   PLAYGROUND_PREFS_STORAGE_KEY,
   resolvePlaygroundTheme,
   usePlaygroundPreferences,
   type PlaygroundPreferencesStore,
-} from '../preview.tsx'
+} from '#client/preview'
 
 function PrefsHarness({ store }: { readonly store: UiPreferencesStore }) {
   const prefs = useUiPreferences(store)

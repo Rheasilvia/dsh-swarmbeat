@@ -1,0 +1,16 @@
+.swarmTokens {
+  --swarm-accent: var(--dsw-alias-state-business-primary, #4d6bfe);
+  --swarm-accent-bg: var(--dsw-alias-state-business-tertiary, rgba(77, 107, 254, 0.14));
+  --swarm-success: var(--dsw-alias-state-success-primary, #16a34a);
+  --swarm-success-bg: var(--dsw-alias-state-success-tertiary, rgba(22, 163, 74, 0.14));
+  --swarm-warn: var(--dsw-alias-state-warn-primary, #f59e0b);
+  --swarm-warn-label: var(--dsw-alias-state-warn-label, #d97706);
+  --swarm-error: var(--dsw-alias-state-error-primary, #dc2626);
+  --swarm-idle: var(--dsw-alias-state-idle-primary, #9ca3af);
+  --swarm-on-color: var(--dsw-alias-label-on-color, #ffffff);
+  --swarm-surface-1: var(--dsw-alias-bg-layer-1, rgba(128, 128, 128, 0.06));
+  --swarm-surface-2: var(--dsw-alias-bg-layer-2, #ffffff);
+  --swarm-border-1: var(--dsw-alias-border-l1, rgba(128, 128, 128, 0.14));
+  --swarm-border-2: var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.24));
+  --swarm-border-3: var(--dsw-alias-border-l3, rgba(128, 128, 128, 0.36));
+}

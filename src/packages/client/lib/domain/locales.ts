@@ -143,6 +143,7 @@ export const zh = {
   'chat.trigger.job': '后台任务状态更新',
   'chat.trigger.plugin': '插件状态已更新',
   'slot.errorFallback': 'Swarm 视图渲染失败',
+  'slot.retry': '重试',
 } as const satisfies Record<string, string>
 
 export type SwarmLocaleKey = keyof typeof zh
@@ -290,4 +291,5 @@ export const en: Record<SwarmLocaleKey, string> = {
   'chat.trigger.job': 'Background task updated',
   'chat.trigger.plugin': 'Plugin status updated',
   'slot.errorFallback': 'Swarm view failed to render',
+  'slot.retry': 'Retry',
 }

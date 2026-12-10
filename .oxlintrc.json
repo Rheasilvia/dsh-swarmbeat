@@ -30,7 +30,18 @@
     "typescript/no-floating-promises": "error",
     "typescript/consistent-type-imports": "error",
     "react/rules-of-hooks": "error",
-    "react/exhaustive-deps": "error"
+    "react/exhaustive-deps": "error",
+    "no-restricted-imports": [
+      "error",
+      {
+        "patterns": [
+          {
+            "group": ["../../*"],
+            "message": "Use package.json subpath imports (#protocol, #client/*, etc.) instead of deep relative paths."
+          }
+        ]
+      }
+    ]
   },
   "overrides": [
     {

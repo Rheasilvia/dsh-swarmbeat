@@ -10,7 +10,7 @@ import {
   type DecoratedBoardMessage,
   type SwarmGraphSnapshot,
   type SwarmProjectionSnapshot,
-} from '../../../protocol/index.ts'
+} from '#protocol'
 import {
   DEFAULT_BOARD_SYNC_MAX_SWARMS,
   DEFAULT_BOARD_SYNC_PAGE_LIMIT,

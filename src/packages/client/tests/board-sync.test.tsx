@@ -1,6 +1,6 @@
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { SWARM_SCENARIO_FIXTURES } from '../testing.ts'
+import { SWARM_SCENARIO_FIXTURES } from '#client/testing'
 import {
   createBoardSyncStore,
   createFetchBoardTransport,
@@ -10,7 +10,7 @@ import {
   useBoardSync,
   type BoardSyncStore,
   type EventSourceLike,
-} from '../sync.ts'
+} from '#client/sync'
 import { createMemoryBoardTransport } from './memory-board-transport.ts'
 
 async function flushMicrotasks(): Promise<void> {

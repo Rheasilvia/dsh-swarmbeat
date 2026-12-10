@@ -38,7 +38,7 @@ import {
   type SwarmStatusSnapshot,
   type SwarmWakeMode,
   type WorkspaceDescriptor,
-} from '../../protocol/index.ts'
+} from '#protocol'
 import {
   appendJsonLine,
   byteLength,

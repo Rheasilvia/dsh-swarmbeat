@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { DecoratedBoardMessage, SwarmProjectionSnapshot } from '../../protocol/index.ts'
+import type { DecoratedBoardMessage, SwarmProjectionSnapshot } from '#protocol'
 import {
   annotateBoardMessages,
   boundaryIntersection,
@@ -13,7 +13,7 @@ import {
   layoutNodes,
   resolveMemberDisplayState,
   workerChatResourceUri,
-} from '../testing.ts'
+} from '#client/testing'
 
 function createSnapshot(overrides: Partial<SwarmProjectionSnapshot> = {}): SwarmProjectionSnapshot {
   const baseMember = {

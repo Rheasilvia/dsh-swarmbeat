@@ -1,15 +1,16 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { useId, useState } from 'react'
-import type { SwarmMemberView, SwarmProjectionSnapshot } from '../../../protocol/index.ts'
-import { colorForBoardAgent } from '../domain/board-wake-parser.ts'
-import type { SwarmLocaleKey } from '../domain/locales.ts'
-import { canOpenWorkerChat, resolveMemberDisplayState } from '../domain/member-display.ts'
-import { ChevronIcon } from '../primitives/SwarmIcons.tsx'
+import type { SwarmMemberView, SwarmProjectionSnapshot } from '#protocol'
+import { colorForBoardAgent } from '#client/domain/board-wake-parser'
+import type { SwarmLocaleKey } from '#client/domain/locales'
+import { canOpenWorkerChat, resolveMemberDisplayState } from '#client/domain/member-display'
+import { ChevronIcon } from '#client/primitives/SwarmIcons'
+import tokensCss from '#client/primitives/tokens.module.css'
 import {
   useOptionalUiPreferences,
   type RunPanelPhaseKey,
   type UiPreferencesStore,
-} from '../state/ui-preferences-store.ts'
+} from '#client/state/ui-preferences-store'
 import css from './SwarmRunPanel.module.css'
 
 export interface SwarmRunPanelProps {
@@ -80,7 +81,7 @@ export function SwarmRunPanel({
 
   return (
     <section
-      className={css['root']}
+      className={`${tokensCss['swarmTokens']} ${css['root']}`}
       data-testid="swarm-run-panel"
       data-phase={phaseKey}
       data-open={open ? 'true' : 'false'}

@@ -25,6 +25,7 @@ describe('built DSH bundles', () => {
     expect(bundleSource).not.toContain('SWARM_SCENARIO_FIXTURES')
     expect(bundleSource).not.toContain('playground.overviewSampleError')
     expect(bundleSource).not.toContain('dsh-agy-swarm UI Playground')
+    expect(bundleSource).not.toContain('axe-core')
 
     let registered: LoadedModuleRegistration | undefined
     const requestedModules: string[] = []
@@ -68,13 +69,16 @@ describe('built DSH bundles', () => {
       if (specifier === 'react') {
         return {
           Component: class {},
+          createContext: () => ({ Provider: () => null }),
           createElement: () => null,
           memo: (fn: unknown) => fn,
           useCallback: (fn: unknown) => fn,
+          useContext: () => null,
           useDeferredValue: (val: unknown) => val,
           useEffect: () => undefined,
           useId: () => 'mock-id',
           useMemo: (fn: () => unknown) => fn(),
+          useReducer: (_reducer: unknown, initial: unknown) => [initial, () => undefined],
           useRef: (initial: unknown) => ({ current: initial }),
           useState: (initial: unknown) => [initial, () => undefined],
           useSyncExternalStore: (_sub: unknown, getSnap: () => unknown) => getSnap(),

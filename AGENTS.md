@@ -19,8 +19,10 @@ Single-context (`GLOSSARY.md` + `docs/adr/` at the repo root). See `docs/agents/
 ## Architecture & Module Boundaries
 
 - Packages are deep modules: see [src/packages/README.md](./src/packages/README.md) before adding or importing one.
+- Use `package.json` subpath imports (`#protocol`, `#protocol/prompts`, `#board`, `#wake`, `#workspace`, `#swarm`, `#host`, `#client/{domain,state,primitives,views,dsh,playground}/*`, `#client/{prefs,preview,sync,testing}`) for cross-package and cross-layer imports; deep relative paths (`../../*`) are forbidden by `oxlint`.
 - Top-level DSH bundle entry points in `src/` (`index.ts`, `tools.ts`, `commands.ts`, `client.ts`) are thin public delegations into `src/packages/host/` and `src/packages/client/`.
 - Client plugin export discipline: `src/packages/client/index.ts` and `src/client.ts` export only what Cordis dynamic loading requires (`inject`, `apply`). Internal components, stores, and helpers stay in `src/packages/client/lib/`; browser components never import `ctx` directly and receive data via props.
+- Frontend view discipline: keep view components declarative via headless hooks and scoped dual contexts (`State` + `Actions`) instead of deep prop drilling, isolate DSH slot mounts in `SlotErrorBoundary` with `resetKeys`, source semantic colors from `tokens.module.css` (`.swarmTokens`), and verify interactive views with `expectNoA11yViolations` (`axe-core`).
 
 ## Zero-Comment Policy (Strict)
 

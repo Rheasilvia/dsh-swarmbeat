@@ -1,5 +1,5 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { en as prodEn, zh as prodZh, type SwarmLocaleKey } from '../domain/locales.ts'
+import { en as prodEn, zh as prodZh, type SwarmLocaleKey } from '#client/domain/locales'
 
 export const playgroundZh = {
   'playground.title': 'dsh-agy-swarm 协同看板演练场',
@@ -23,6 +23,7 @@ export const playgroundZh = {
   'playground.syncMode.error': '同步失败',
   'playground.syncMode.reconnecting': '断线重连',
   'playground.syncMode.degraded': '流降级',
+  'playground.previewHeading': '交互卡片预览',
 } as const satisfies Record<string, string>
 
 export type PlaygroundLocaleKey = keyof typeof playgroundZh
@@ -50,6 +51,7 @@ export const playgroundEn: Record<PlaygroundLocaleKey, string> = {
   'playground.syncMode.error': 'Sync Error',
   'playground.syncMode.reconnecting': 'Reconnecting',
   'playground.syncMode.degraded': 'Degraded',
+  'playground.previewHeading': 'Interactive Cards Preview',
 }
 
 export type PlaygroundLocale = 'en' | 'zh'

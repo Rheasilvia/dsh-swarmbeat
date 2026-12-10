@@ -1,36 +1,19 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { useMemo } from 'react'
-import type {
-  DecoratedBoardMessage,
-  SwarmMemberView,
-  SwarmProjectionSnapshot,
-} from '../../../../protocol/index.ts'
-import { colorForBoardAgent } from '../../domain/board-wake-parser.ts'
-import { deriveOverviewFromBoard } from '../../domain/derived-overview.ts'
-import type { SwarmLocaleKey } from '../../domain/locales.ts'
-import { canOpenWorkerChat, workstreamStateLocaleKey } from '../../domain/member-display.ts'
-import type { BoardOverviewState } from '../../state/board-sync-types.ts'
+import { colorForBoardAgent } from '#client/domain/board-wake-parser'
+import { deriveOverviewFromBoard } from '#client/domain/derived-overview'
+import type { SwarmLocaleKey } from '#client/domain/locales'
+import { canOpenWorkerChat, workstreamStateLocaleKey } from '#client/domain/member-display'
+import { useBoardActions, useBoardState } from './BoardViewContext.tsx'
 import css from './SwarmOverviewPane.module.css'
 
 export interface SwarmOverviewPaneProps {
-  readonly snapshot: SwarmProjectionSnapshot
-  readonly messages: readonly DecoratedBoardMessage[]
-  readonly overview: BoardOverviewState
-  readonly knownSeqs: ReadonlySet<number>
   readonly t: Translate<SwarmLocaleKey>
-  readonly onJumpSeq: (seq: number) => void
-  readonly onOpenWorkerChat?: (member: SwarmMemberView) => void
 }
 
-export function SwarmOverviewPane({
-  snapshot,
-  messages,
-  overview,
-  knownSeqs,
-  t,
-  onJumpSeq,
-  onOpenWorkerChat,
-}: SwarmOverviewPaneProps) {
+export function SwarmOverviewPane({ t }: SwarmOverviewPaneProps) {
+  const { snapshot, messages, overview, knownSeqs } = useBoardState()
+  const { jumpSeq, onOpenWorkerChat } = useBoardActions()
   const headSeq = snapshot.head
   const isDerived = overview.status === 'empty'
   const headlineText = snapshot.finished
@@ -132,7 +115,7 @@ export function SwarmOverviewPane({
                         <button
                           type="button"
                           className={css['subCardActionBtn']}
-                          onClick={() => onJumpSeq(validSeq)}
+                          onClick={() => jumpSeq(validSeq)}
                         >
                           {`#${String(validSeq)}`}
                         </button>

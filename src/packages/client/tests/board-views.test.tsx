@@ -1,15 +1,20 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it } from 'vitest'
-import type { DecoratedBoardMessage } from '../../protocol/index.ts'
-import { createMemoryStorageAdapter, createUiPreferencesStore } from '../prefs.ts'
+import type { DecoratedBoardMessage } from '#protocol'
+import { createMemoryStorageAdapter, createUiPreferencesStore } from '#client/prefs'
 import {
+  BoardViewProvider,
   SWARM_SCENARIO_FIXTURES,
   SwarmBoardTab,
   SwarmRunPanel,
   createClientTranslator,
   createStaticBoardSyncState,
-} from '../testing.ts'
+  useBoardActions,
+  useBoardController,
+  useBoardState,
+} from '#client/testing'
+import { expectNoA11yViolations } from './a11y-helper.ts'
 
 describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () => {
   afterEach(() => {
@@ -227,5 +232,87 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
       'false',
     )
     prefsStore.dispose()
+  })
+
+  it('keeps BoardActionsContext identity stable across searchQuery updates and guards outside-provider usage', async () => {
+    const user = userEvent.setup()
+    const fixture = SWARM_SCENARIO_FIXTURES.default
+    const rawSync = createStaticBoardSyncState({
+      snapshot: fixture.snapshot,
+      messages: fixture.messages,
+      graph: fixture.graph,
+      overview: fixture.overview,
+    })
+    if (rawSync.status !== 'ready') {
+      throw new Error('Expected ready sync state')
+    }
+    const readySync = rawSync
+
+    const recordedActions: Array<ReturnType<typeof useBoardActions>> = []
+
+    function SearchProbe() {
+      const state = useBoardState()
+      const actions = useBoardActions()
+      recordedActions.push(actions)
+      return (
+        <input
+          aria-label="probe-search"
+          value={state.searchQuery}
+          onChange={(event) => actions.setSearchQuery(event.target.value)}
+        />
+      )
+    }
+
+    function ControllerHarness() {
+      const controller = useBoardController({
+        syncState: readySync,
+        initialTab: 'board',
+      })
+      return (
+        <BoardViewProvider state={controller.state} actions={controller.actions}>
+          <SearchProbe />
+        </BoardViewProvider>
+      )
+    }
+
+    render(<ControllerHarness />)
+    expect(recordedActions.length).toBeGreaterThanOrEqual(1)
+    const initialActions = recordedActions[0]
+
+    await user.type(screen.getByLabelText('probe-search'), 'schema')
+    expect(recordedActions.length).toBeGreaterThan(1)
+    for (const actionsSnapshot of recordedActions) {
+      expect(actionsSnapshot).toBe(initialActions)
+    }
+
+    expect(() => render(<SearchProbe />)).toThrow(/BoardViewProvider/)
+
+    function ActionsOnlyProbe() {
+      useBoardActions()
+      return null
+    }
+    expect(() => render(<ActionsOnlyProbe />)).toThrow(/BoardViewProvider/)
+  })
+
+  it('passes axe-core A11y checks across Board, Members, and Overview tabs', async () => {
+    const user = userEvent.setup()
+    const fixture = SWARM_SCENARIO_FIXTURES.default
+    const { container } = render(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: fixture.snapshot,
+          messages: fixture.messages,
+          graph: fixture.graph,
+          overview: fixture.overview,
+        })}
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    await expectNoA11yViolations(container)
+    await user.click(screen.getByRole('tab', { name: 'Members' }))
+    await expectNoA11yViolations(container)
+    await user.click(screen.getByRole('tab', { name: 'Overview' }))
+    await expectNoA11yViolations(container)
   })
 })

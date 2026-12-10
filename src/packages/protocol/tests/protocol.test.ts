@@ -34,13 +34,13 @@ import {
   type SwarmId,
   type SwarmMemberRole,
   type SwarmWorkspaceMode,
-} from '../index.ts'
+} from '#protocol'
 import {
   buildMonitorTickPrompt,
   buildSystemPrompt,
   buildWorkerSection,
   COORDINATOR_MANUAL,
-} from '../prompts.ts'
+} from '#protocol/prompts'
 
 describe('protocol package', () => {
   it('exposes tier2-v1 protocol descriptor and strict native member keys', () => {

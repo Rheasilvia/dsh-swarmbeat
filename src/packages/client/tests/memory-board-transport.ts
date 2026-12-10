@@ -3,14 +3,14 @@ import type {
   SwarmGraphSnapshot,
   SwarmOverviewView,
   SwarmProjectionSnapshot,
-} from '../../protocol/index.ts'
+} from '#protocol'
 import type {
   BoardEndpoint,
   BoardHttpResult,
   BoardRequest,
   BoardStreamObserver,
   BoardTransport,
-} from '../sync.ts'
+} from '#client/sync'
 
 export interface MemorySwarmSeed {
   readonly snapshot: SwarmProjectionSnapshot

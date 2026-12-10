@@ -54,8 +54,13 @@ function createClientCssPlugin(packageId: string, packageDir: string): TsdownPlu
 
   return {
     name: 'dsh-agy-swarm-client-css',
-    resolveId(source: string, importer: string | undefined) {
+    async resolveId(source: string, importer: string | undefined) {
       if (!source.endsWith('.module.css')) return null
+      if (source.startsWith('#')) {
+        const resolved = await this.resolve(source, importer, { skipSelf: true })
+        if (resolved === null) return null
+        return `${CSS_VIRTUAL_PREFIX}${resolved.id}${CSS_VIRTUAL_SUFFIX}`
+      }
       const base = importer === undefined ? packageDir : dirname(importer)
       return `${CSS_VIRTUAL_PREFIX}${resolve(base, source)}${CSS_VIRTUAL_SUFFIX}`
     },

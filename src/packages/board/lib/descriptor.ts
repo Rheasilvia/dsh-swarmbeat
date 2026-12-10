@@ -1,4 +1,4 @@
-import { getSwarmProtocolDescriptor } from '../../protocol/index.ts'
+import { getSwarmProtocolDescriptor } from '#protocol'
 
 export interface BoardStoreDescriptor {
   readonly logFileName: 'board.jsonl'

@@ -2,14 +2,14 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { parseSwarmOverviewView } from '../../protocol/index.ts'
+import { parseSwarmOverviewView } from '#protocol'
 import {
   buildDefaultScenarioSpec,
   buildForkScenarioSpec,
   buildQuotaScenarioSpec,
   buildStallScenarioSpec,
   runScriptedScenario,
-} from '../index.ts'
+} from '#swarm'
 
 function createTempDir(): string {
   return mkdtempSync(join(tmpdir(), 'dsh-agy-swarm-scenario-'))

@@ -1,9 +1,10 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { useId, useState } from 'react'
-import { parseBoardWakePayload } from '../domain/board-wake-parser.ts'
-import type { SwarmLocaleKey } from '../domain/locales.ts'
-import { BoardWakeNotice } from '../primitives/BoardWakeNotice.tsx'
-import { ChevronIcon } from '../primitives/SwarmIcons.tsx'
+import { parseBoardWakePayload } from '#client/domain/board-wake-parser'
+import type { SwarmLocaleKey } from '#client/domain/locales'
+import { BoardWakeNotice } from '#client/primitives/BoardWakeNotice'
+import { ChevronIcon } from '#client/primitives/SwarmIcons'
+import tokensCss from '#client/primitives/tokens.module.css'
 import css from './SwarmTurnTriggerView.module.css'
 
 export interface SwarmTurnTriggerNodeData {
@@ -162,14 +163,17 @@ export function SwarmTurnTriggerView({ node, t, onOpenBoard }: SwarmTurnTriggerV
   const details = fallbackTitleKey(source, node.data.content.length > 0)
   if (details.compact) {
     return (
-      <div className={css['continuation']} data-generation-continuation="">
+      <div
+        className={`${tokensCss['swarmTokens']} ${css['continuation']}`}
+        data-generation-continuation=""
+      >
         <span>{t(details.key)}</span>
       </div>
     )
   }
 
   return (
-    <section className={css['fallbackCard']} data-turn-trigger="">
+    <section className={`${tokensCss['swarmTokens']} ${css['fallbackCard']}`} data-turn-trigger="">
       <button
         type="button"
         className={css['fallbackHeader']}

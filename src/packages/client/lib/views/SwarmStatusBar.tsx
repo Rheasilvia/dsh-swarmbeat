@@ -1,7 +1,8 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
-import type { SwarmMemberView, SwarmProjectionSnapshot } from '../../../protocol/index.ts'
-import type { SwarmLocaleKey } from '../domain/locales.ts'
-import { canOpenWorkerChat, resolveMemberDisplayState } from '../domain/member-display.ts'
+import type { SwarmMemberView, SwarmProjectionSnapshot } from '#protocol'
+import type { SwarmLocaleKey } from '#client/domain/locales'
+import { canOpenWorkerChat, resolveMemberDisplayState } from '#client/domain/member-display'
+import tokensCss from '#client/primitives/tokens.module.css'
 import css from './SwarmStatusBar.module.css'
 
 export interface SwarmStatusBarProps {
@@ -28,7 +29,11 @@ export function SwarmStatusBar({
   const latestPost = snapshot.latest_post ?? null
 
   return (
-    <section className={css['root']} data-testid="swarm-status-bar" aria-label={t('section.title')}>
+    <section
+      className={`${tokensCss['swarmTokens']} ${css['root']}`}
+      data-testid="swarm-status-bar"
+      aria-label={t('section.title')}
+    >
       <div className={css['body']}>
         <div className={css['topRow']}>
           <span className={css['pulseDot']} aria-hidden="true" />

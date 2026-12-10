@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
-import type { BoardSnapshot } from '../../board/index.ts'
+import type { BoardSnapshot } from '#board'
 import {
   isMonitorName,
   isNarratorName,
@@ -9,7 +9,7 @@ import {
   type SwarmMemberRecord,
   type SwarmModelDescriptor,
   type SwarmWorkspaceMode,
-} from '../../protocol/index.ts'
+} from '#protocol'
 import type {
   CreateCoordinatorSpec,
   CreatedMemberBinding,

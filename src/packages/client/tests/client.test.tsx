@@ -2,14 +2,14 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event'
 import { createElement, StrictMode, type ComponentType } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { SwarmMemberView } from '../../protocol/index.ts'
+import type { SwarmMemberView } from '#protocol'
 import * as clientPlugin from '../index.ts'
 import {
   UI_PREFS_STORAGE_KEY,
   createMemoryStorageAdapter,
   createUiPreferencesStore,
-} from '../prefs.ts'
-import { SwarmPlaygroundWorkbench, createPlaygroundPreferencesStore } from '../preview.tsx'
+} from '#client/prefs'
+import { SwarmPlaygroundWorkbench, createPlaygroundPreferencesStore } from '#client/preview'
 import {
   SWARM_SCENARIO_FIXTURES,
   SwarmBoardTab,
@@ -26,7 +26,8 @@ import {
   swarmCommandUserTextRule,
   swarmLegacyWakeUserTextRule,
   type BoardSyncState,
-} from '../testing.ts'
+} from '#client/testing'
+import { expectNoA11yViolations } from './a11y-helper.ts'
 
 describe('client package', () => {
   afterEach(() => {
@@ -339,10 +340,11 @@ describe('client package', () => {
     const storage = createMemoryStorageAdapter()
     const pgPrefsStore = createPlaygroundPreferencesStore({ storage })
     const uiPrefsStore = createUiPreferencesStore({ storage })
-    render(
+    const renderedWorkbench = render(
       <SwarmPlaygroundWorkbench playgroundPrefsStore={pgPrefsStore} uiPrefsStore={uiPrefsStore} />,
     )
     expect(document.documentElement.lang).toBe('zh')
+    await expectNoA11yViolations(renderedWorkbench.container)
 
     const workbench = screen.getByTestId('swarm-playground-workbench')
     const shellChildren = workbench.querySelectorAll(
@@ -761,6 +763,25 @@ describe('client package', () => {
       expect(
         within(triggerRender.container).getByTestId('swarm-turn-trigger-fallback'),
       ).toHaveTextContent('Native trigger payload preserved')
+      triggerRender.rerender(
+        createElement(turnTriggerSlot!.component, {
+          sessionId: 'sess-recovered',
+          node: {
+            data: {
+              time: 1700000001000,
+              content: [{ type: 'text', text: 'Recovered trigger' }],
+              source: { kind: 'goal' },
+            },
+          },
+          useSessions: (selector: (s: typeof currentList) => unknown) => selector(currentList),
+          openBoard: () => {},
+          t: createClientTranslator('en'),
+        }),
+      )
+      expect(
+        within(triggerRender.container).queryByTestId('swarm-turn-trigger-fallback'),
+      ).toBeNull()
+      expect(within(triggerRender.container).getByText('Continuing goal')).toBeInTheDocument()
       errorSpy.mockRestore()
 
       for (const dispose of effectDisposers) {
@@ -830,7 +851,7 @@ describe('client package', () => {
     const user = userEvent.setup()
     const t = createClientTranslator('en')
 
-    render(
+    const renderedCards = render(
       <div>
         <SwarmCommandCard
           node={{
@@ -873,6 +894,7 @@ describe('client package', () => {
     expect(readCard).toHaveAttribute('data-state', 'ok')
     await user.click(within(readCard).getByRole('button'))
     expect(within(readCard).getByText('#4 @api checkpoint ready')).toBeInTheDocument()
+    await expectNoA11yViolations(renderedCards.container)
   })
 
   it('supports board filter chips, collapsible long markdown posts, and active/terminated member grouping', async () => {
@@ -1128,7 +1150,7 @@ describe('client package', () => {
       'Cursor: you have read up to #1. Use read_board{since:1} to page, then swarm_wait{since:<last seq you read>} when you are done.',
     ].join('\n')
 
-    render(
+    const renderedTriggers = render(
       <div>
         <SwarmTurnTriggerView
           node={{
@@ -1185,6 +1207,7 @@ describe('client package', () => {
 
     expect(screen.getByText('Continuing goal')).toBeInTheDocument()
     expect(screen.getByText('Continuation requested')).toBeInTheDocument()
+    await expectNoA11yViolations(renderedTriggers.container)
   })
 
   it('matches strict legacy [board] envelopes and renders phrasing-safe wake cards', async () => {

@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as commandsPlugin from '../commands.ts'
-import * as hostPlugin from '../index.ts'
+import * as hostPlugin from '#host'
 import * as toolsPlugin from '../tools.ts'
 
 const FIBER_STATE_ACTIVE = 2

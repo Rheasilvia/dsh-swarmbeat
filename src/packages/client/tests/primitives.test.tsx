@@ -4,11 +4,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   SWARM_SCENARIO_FIXTURES,
   SlotErrorBoundary,
+  SwarmCommandPill,
   SwarmLegacyWakeBubble,
   SwarmSessionSection,
   SwarmStatusBar,
   createClientTranslator,
-} from '../testing.ts'
+} from '#client/testing'
+import { expectNoA11yViolations } from './a11y-helper.ts'
 
 function BrokenWidget(): never {
   throw new Error('boom')
@@ -111,5 +113,99 @@ describe('shared primitives and unified roster state', () => {
     await user.click(within(card).getByRole('button', { expanded: false }))
     expect(within(card).getByTestId('swarm-legacy-wake-parsed')).toBeInTheDocument()
     expect(card.querySelector('div, p, pre, ul, ol, li, h5, section')).toBeNull()
+  })
+
+  it('supports manual retry and resetKeys auto-recovery on SlotErrorBoundary', async () => {
+    const user = userEvent.setup()
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const onReset = vi.fn()
+    let shouldThrow = true
+
+    function FlakyChild({ label }: { readonly label: string }) {
+      if (shouldThrow) {
+        throw new Error('transient crash')
+      }
+      return <span data-testid="recovered-child">{label}</span>
+    }
+
+    const { rerender } = render(
+      <SlotErrorBoundary
+        resetKeys={['session-a']}
+        fallbackText="Failed"
+        retryLabel="Retry now"
+        onReset={onReset}
+      >
+        <FlakyChild label="ok-a" />
+      </SlotErrorBoundary>,
+    )
+
+    expect(screen.getByTestId('swarm-slot-error-fallback')).toHaveTextContent('Failed')
+    shouldThrow = false
+    await user.click(screen.getByTestId('swarm-slot-error-retry'))
+    expect(onReset).toHaveBeenCalledTimes(1)
+    expect(screen.getByTestId('recovered-child')).toHaveTextContent('ok-a')
+
+    shouldThrow = true
+    rerender(
+      <SlotErrorBoundary
+        resetKeys={['session-a', 'crash']}
+        fallbackText="Failed"
+        retryLabel="Retry now"
+        onReset={onReset}
+      >
+        <FlakyChild label="crash-again" />
+      </SlotErrorBoundary>,
+    )
+    expect(screen.getByTestId('swarm-slot-error-fallback')).toBeInTheDocument()
+
+    shouldThrow = false
+    rerender(
+      <SlotErrorBoundary
+        resetKeys={['session-b', 'ok']}
+        fallbackText="Failed"
+        retryLabel="Retry now"
+        onReset={onReset}
+      >
+        <FlakyChild label="ok-b" />
+      </SlotErrorBoundary>,
+    )
+    expect(screen.getByTestId('recovered-child')).toHaveTextContent('ok-b')
+  })
+
+  it('passes axe-core A11y checks across shared primitives and card states', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const t = createClientTranslator('en')
+    const wakeEnvelope = [
+      '[board] 1 message from api (#1)',
+      '(wake mode: mentions)',
+      'trigger: #1',
+      'You still get every message since your cursor; nothing is lost.',
+      '',
+      '**#1 @api**: Schema ready',
+      '',
+      'Cursor: you have read up to #0. Use read_board{since:0} to page, then swarm_wait{since:<last seq you read>} when you are done.',
+    ].join('\n')
+
+    const { container } = render(
+      <main>
+        <SwarmCommandPill raw="/agy-swarm build" interactive t={t} onOpenBoard={vi.fn()} />
+        <SwarmLegacyWakeBubble raw={wakeEnvelope} interactive t={t} onOpenBoard={vi.fn()} />
+        <SwarmStatusBar
+          snapshot={SWARM_SCENARIO_FIXTURES.default.snapshot}
+          t={t}
+          onOpenBoard={vi.fn()}
+        />
+        <SwarmSessionSection
+          snapshot={SWARM_SCENARIO_FIXTURES.default.snapshot}
+          t={t}
+          onOpenBoard={vi.fn()}
+        />
+        <SlotErrorBoundary fallbackText="Failed" retryLabel="Retry">
+          <BrokenWidget />
+        </SlotErrorBoundary>
+      </main>,
+    )
+
+    await expectNoA11yViolations(container)
   })
 })

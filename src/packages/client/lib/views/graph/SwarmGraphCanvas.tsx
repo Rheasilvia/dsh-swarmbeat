@@ -4,9 +4,9 @@ import {
   GRAPH_SVG_HEIGHT,
   GRAPH_SVG_WIDTH,
   layoutNodes,
-} from '../../domain/graph-layout.ts'
-import type { GraphTimelineEdge, GraphTimelineNode } from '../../domain/graph-timeline.ts'
-import { resolveMemberDisplayState } from '../../domain/member-display.ts'
+} from '#client/domain/graph-layout'
+import type { GraphTimelineEdge, GraphTimelineNode } from '#client/domain/graph-timeline'
+import { resolveMemberDisplayState } from '#client/domain/member-display'
 import css from './SwarmGraphPanel.module.css'
 
 export interface SelectedGraphEdgeKey {
@@ -88,7 +88,7 @@ export const SwarmGraphCanvas = memo(function SwarmGraphCanvas({
           >
             <path
               d="M0.5,0.5 L6.5,3.5 L0.5,6.5 z"
-              fill="var(--dsw-alias-label-tertiary, #94a3b8)"
+              fill="var(--dsw-alias-label-tertiary, rgba(148, 163, 184, 0.72))"
             />
           </marker>
           <marker
@@ -99,10 +99,7 @@ export const SwarmGraphCanvas = memo(function SwarmGraphCanvas({
             refY={3.5}
             orient="auto"
           >
-            <path
-              d="M0.5,0.5 L6.5,3.5 L0.5,6.5 z"
-              fill="var(--dsw-alias-state-business-primary, #4d6bfe)"
-            />
+            <path d="M0.5,0.5 L6.5,3.5 L0.5,6.5 z" fill="var(--swarm-accent)" />
           </marker>
         </defs>
 

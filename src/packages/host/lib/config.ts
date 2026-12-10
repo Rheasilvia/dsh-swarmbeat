@@ -1,6 +1,6 @@
 import { join, resolve } from 'node:path'
 import z from '@deepseek-ai/schemastery'
-import { getSwarmProtocolDescriptor, type SwarmWorkspaceMode } from '../../protocol/index.ts'
+import { getSwarmProtocolDescriptor, type SwarmWorkspaceMode } from '#protocol'
 
 export interface SwarmPluginConfig {
   readonly enabled: boolean

@@ -1,7 +1,4 @@
-import {
-  SwarmProjectionSnapshotSchema,
-  type SwarmProjectionSnapshot,
-} from '../../../protocol/index.ts'
+import { SwarmProjectionSnapshotSchema, type SwarmProjectionSnapshot } from '#protocol'
 
 export interface SidebarTabView {
   readonly navigation: { readonly address: string }

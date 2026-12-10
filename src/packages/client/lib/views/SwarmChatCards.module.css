@@ -31,7 +31,7 @@
 }
 
 .rowButton:focus-visible {
-  outline: 2px solid var(--dsw-alias-state-business-primary, #4d6bfe);
+  outline: 2px solid var(--swarm-accent);
   outline-offset: 2px;
 }
 
@@ -41,7 +41,7 @@
   width: 16px;
   height: 16px;
   flex: none;
-  color: var(--dsw-alias-state-business-primary, #4d6bfe);
+  color: var(--swarm-accent);
 }
 
 .cardTitle {
@@ -71,18 +71,18 @@
 
 .cardRow[data-state='ok'] .cardState,
 .cardRow[data-state='done'] .cardState {
-  background: var(--dsw-alias-state-success-tertiary, rgba(22, 163, 74, 0.14));
-  color: var(--dsw-alias-state-success-primary, #16a34a);
+  background: var(--swarm-success-bg);
+  color: var(--swarm-success);
 }
 
 .cardRow[data-state='error'] .cardState {
-  color: var(--dsw-alias-state-error-primary, #dc2626);
+  color: var(--swarm-error);
 }
 
 .cardRow[data-state='running'] .cardState,
 .cardRow[data-state='preparing'] .cardState {
-  background: var(--dsw-alias-state-business-tertiary, rgba(77, 107, 254, 0.14));
-  color: var(--dsw-alias-state-business-primary, #4d6bfe);
+  background: var(--swarm-accent-bg);
+  color: var(--swarm-accent);
 }
 
 .detailsPre {

@@ -76,19 +76,19 @@
 }
 
 .followButton[aria-pressed='true'] {
-  background: var(--dsw-alias-state-business-tertiary, rgba(77, 107, 254, 0.14));
-  color: var(--dsw-alias-state-business-primary, #4d6bfe);
+  background: var(--swarm-accent-bg);
+  color: var(--swarm-accent);
   font-weight: 600;
 }
 
 .followButton[aria-pressed='true'] .followDot {
-  background: var(--dsw-alias-state-business-primary, #4d6bfe);
+  background: var(--swarm-accent);
 }
 
 .channelSelect:focus-visible,
 .searchInput:focus-visible,
 .followButton:focus-visible {
-  outline: 2px solid var(--dsw-alias-state-business-primary, #4d6bfe);
+  outline: 2px solid var(--swarm-accent);
   outline-offset: 2px;
 }
 
@@ -129,13 +129,13 @@
 }
 
 .filterChip[aria-pressed='true'] {
-  background: var(--dsw-alias-state-business-tertiary, rgba(77, 107, 254, 0.16));
-  color: var(--dsw-alias-state-business-primary, #4d6bfe);
+  background: var(--swarm-accent-bg);
+  color: var(--swarm-accent);
   font-weight: 600;
 }
 
 .filterChip:focus-visible {
-  outline: 2px solid var(--dsw-alias-state-business-primary, #4d6bfe);
+  outline: 2px solid var(--swarm-accent);
   outline-offset: -2px;
 }
 
@@ -184,8 +184,8 @@
 }
 
 .postCard[data-highlighted='true'] {
-  background: var(--dsw-alias-state-business-tertiary, rgba(77, 107, 254, 0.1));
-  box-shadow: inset 3px 0 0 var(--dsw-alias-state-business-primary, #4d6bfe);
+  background: var(--swarm-accent-bg);
+  box-shadow: inset 3px 0 0 var(--swarm-accent);
 }
 
 .postMeta {
@@ -261,7 +261,7 @@
   border: 0;
   border-radius: 4px;
   background: transparent;
-  color: var(--dsw-alias-state-business-primary, #4d6bfe);
+  color: var(--swarm-accent);
   font-size: 11.5px;
   font-weight: 500;
   cursor: pointer;
@@ -275,7 +275,7 @@
 }
 
 .expandToggle:focus-visible {
-  outline: 2px solid var(--dsw-alias-state-business-primary, #4d6bfe);
+  outline: 2px solid var(--swarm-accent);
   outline-offset: 2px;
 }
 

@@ -14,8 +14,8 @@ import {
   type SwarmModelDescriptor,
   type SwarmProjectionSnapshot,
   type WorkspaceDescriptor,
-} from '../../protocol/index.ts'
-import { buildSystemPrompt } from '../../protocol/prompts.ts'
+} from '#protocol'
+import { buildSystemPrompt } from '#protocol/prompts'
 import {
   isQuotaError,
   type CreateCoordinatorSpec,
@@ -24,7 +24,7 @@ import {
   type SwarmAgentAdapter,
   type SwarmOrchestrator,
   type SwarmTurnDelivery,
-} from '../../swarm/index.ts'
+} from '#swarm'
 import { publishSwarmProjection } from './projection.ts'
 import { buildSwarmToolsForMember, SWARM_DENIED_BUILTIN_TOOLS } from './tool-definitions.ts'
 

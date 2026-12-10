@@ -76,10 +76,20 @@ export {
   SlotErrorBoundary,
   type SlotErrorBoundaryProps,
 } from './lib/primitives/SlotErrorBoundary.tsx'
+export {
+  BoardViewProvider,
+  useBoardActions,
+  useBoardState,
+  type BoardQuickFilterToken,
+  type BoardViewActions,
+  type BoardViewState,
+} from './lib/views/board/BoardViewContext.tsx'
 export { SwarmBoardTab } from './lib/views/board/SwarmBoardTab.tsx'
+export { useBoardController } from './lib/views/board/useBoardController.ts'
 export { SwarmCommandCard, SwarmToolCard } from './lib/views/SwarmChatCards.tsx'
 export { SwarmCommandPill } from './lib/views/SwarmCommandPill.tsx'
 export { SwarmGraphPanel } from './lib/views/graph/SwarmGraphPanel.tsx'
+export { graphReplayReducer } from './lib/views/graph/useGraphReplay.ts'
 export { SwarmLegacyWakeBubble } from './lib/views/SwarmLegacyWakeBubble.tsx'
 export { SwarmRunPanel } from './lib/views/SwarmRunPanel.tsx'
 export { SwarmSessionSection } from './lib/views/SwarmSessionSection.tsx'

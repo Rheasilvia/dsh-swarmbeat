@@ -1,5 +1,6 @@
 import { Fragment, type ReactNode } from 'react'
 import css from './BoardMarkdown.module.css'
+import tokensCss from './tokens.module.css'
 
 export interface BoardMarkdownRenderOptions {
   readonly knownSeqs?: ReadonlySet<number>
@@ -9,7 +10,13 @@ export interface BoardMarkdownRenderOptions {
 }
 
 export function BoardStatusTag({ tag }: { readonly tag: '[done]' | '[checkpoint]' }) {
-  return <span className={tag === '[done]' ? css['doneToken'] : css['checkpointToken']}>{tag}</span>
+  return (
+    <span
+      className={`${tokensCss['swarmTokens']} ${tag === '[done]' ? css['doneToken'] : css['checkpointToken']}`}
+    >
+      {tag}
+    </span>
+  )
 }
 
 function renderInlineTokens(text: string, options: BoardMarkdownRenderOptions): ReactNode {
@@ -235,7 +242,7 @@ export function renderBoardMarkdown(
   }
 
   if (asPhrasing) {
-    return <span className={css['phrasing']}>{blocks}</span>
+    return <span className={`${tokensCss['swarmTokens']} ${css['phrasing']}`}>{blocks}</span>
   }
-  return blocks
+  return <div className={`${tokensCss['swarmTokens']} ${css['blockContainer']}`}>{blocks}</div>
 }

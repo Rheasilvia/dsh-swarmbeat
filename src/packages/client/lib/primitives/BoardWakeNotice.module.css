@@ -47,7 +47,7 @@
 .headerToggle:focus-visible,
 .boardShortcut:focus-visible,
 .rawToggle:focus-visible {
-  outline: 2px solid var(--dsw-alias-state-business-primary, #4d6bfe);
+  outline: 2px solid var(--swarm-accent);
   outline-offset: 2px;
 }
 
@@ -55,7 +55,7 @@
   display: inline-flex;
   flex: none;
   opacity: 0.78;
-  color: var(--dsw-alias-state-business-primary, #4d6bfe);
+  color: var(--swarm-accent);
 }
 
 .summaryText {
@@ -79,7 +79,7 @@
   border-radius: 999px;
   border: 0;
   background: var(--dsw-alias-bg-module-platform, rgba(128, 128, 128, 0.14));
-  color: var(--dsw-alias-state-business-primary, #4d6bfe);
+  color: var(--swarm-accent);
   font-size: 11px;
   font-weight: 600;
   cursor: pointer;

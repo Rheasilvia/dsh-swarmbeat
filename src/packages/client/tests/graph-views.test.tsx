@@ -1,14 +1,16 @@
 import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it } from 'vitest'
-import { createMemoryStorageAdapter, createUiPreferencesStore } from '../prefs.ts'
+import { createMemoryStorageAdapter, createUiPreferencesStore } from '#client/prefs'
 import {
   SWARM_SCENARIO_FIXTURES,
   SwarmBoardTab,
   SwarmGraphPanel,
   createClientTranslator,
   createStaticBoardSyncState,
-} from '../testing.ts'
+  graphReplayReducer,
+} from '#client/testing'
+import { expectNoA11yViolations } from './a11y-helper.ts'
 
 describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', () => {
   afterEach(() => {
@@ -79,5 +81,50 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
     expect(screen.getByRole('combobox', { name: 'Playback pacing' })).toHaveValue('realtime')
     expect(screen.getByRole('combobox', { name: 'Playback speed' })).toHaveValue('4')
     prefsStore.dispose()
+  })
+
+  it('executes graphReplayReducer state transitions and passes axe-core A11y checks', async () => {
+    const startState = {
+      playback: { kind: 'live' as const },
+      selection: { kind: 'none' as const },
+    }
+    const atStart = graphReplayReducer(startState, { type: 'toStart' })
+    expect(atStart.playback).toEqual({ kind: 'scrub', cursor: 0, playing: false })
+
+    const playing = graphReplayReducer(atStart, { type: 'togglePlay', totalPosts: 2 })
+    expect(playing.playback).toEqual({ kind: 'scrub', cursor: 0, playing: true })
+
+    const advanced = graphReplayReducer(playing, { type: 'tickAdvance', totalPosts: 2 })
+    expect(advanced.playback).toEqual({ kind: 'scrub', cursor: 1, playing: true })
+
+    const completed = graphReplayReducer(advanced, { type: 'tickAdvance', totalPosts: 2 })
+    expect(completed.playback).toEqual({ kind: 'live' })
+
+    const steppedBack = graphReplayReducer(completed, { type: 'prevStep', totalPosts: 2 })
+    expect(steppedBack.playback).toEqual({ kind: 'scrub', cursor: 1, playing: false })
+
+    const selectedNode = graphReplayReducer(steppedBack, { type: 'toggleNode', nodeId: 'api' })
+    expect(selectedNode.selection).toEqual({ kind: 'node', nodeId: 'api' })
+    expect(
+      graphReplayReducer(selectedNode, { type: 'toggleNode', nodeId: 'api' }).selection,
+    ).toEqual({ kind: 'none' })
+
+    const edge = { from: 'coordinator', to: 'api', kind: 'mention' as const }
+    const selectedEdge = graphReplayReducer(selectedNode, { type: 'toggleEdge', edge })
+    expect(selectedEdge.selection).toEqual({ kind: 'edge', edge })
+    expect(graphReplayReducer(selectedEdge, { type: 'toggleEdge', edge }).selection).toEqual({
+      kind: 'none',
+    })
+
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const { container } = render(
+      <SwarmGraphPanel
+        snapshot={base.snapshot}
+        messages={base.messages}
+        graph={base.graph}
+        t={createClientTranslator('en')}
+      />,
+    )
+    await expectNoA11yViolations(container)
   })
 })

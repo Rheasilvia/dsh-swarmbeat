@@ -1,7 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { ConnectionFetchRoute } from '@deepseek-ai/dsh-client-connection'
-import type { Board } from '../../board/index.ts'
-import type { SwarmOrchestrator } from '../../swarm/index.ts'
+import type { Board } from '#board'
+import type { SwarmOrchestrator } from '#swarm'
 
 export interface SwarmLookupProvider {
   getSwarm(swarmId?: string | null): SwarmOrchestrator | null

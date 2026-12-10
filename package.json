@@ -61,6 +61,65 @@
     "./commands/icon": "./icon.svg",
     "./package.json": "./package.json"
   },
+  "imports": {
+    "#protocol": {
+      "source": "./src/packages/protocol/index.ts",
+      "types": "./lib/types/packages/protocol/index.d.ts",
+      "default": "./src/packages/protocol/index.ts"
+    },
+    "#protocol/prompts": {
+      "source": "./src/packages/protocol/prompts.ts",
+      "types": "./lib/types/packages/protocol/prompts.d.ts",
+      "default": "./src/packages/protocol/prompts.ts"
+    },
+    "#board": {
+      "source": "./src/packages/board/index.ts",
+      "types": "./lib/types/packages/board/index.d.ts",
+      "default": "./src/packages/board/index.ts"
+    },
+    "#wake": {
+      "source": "./src/packages/wake/index.ts",
+      "types": "./lib/types/packages/wake/index.d.ts",
+      "default": "./src/packages/wake/index.ts"
+    },
+    "#workspace": {
+      "source": "./src/packages/workspace/index.ts",
+      "types": "./lib/types/packages/workspace/index.d.ts",
+      "default": "./src/packages/workspace/index.ts"
+    },
+    "#swarm": {
+      "source": "./src/packages/swarm/index.ts",
+      "types": "./lib/types/packages/swarm/index.d.ts",
+      "default": "./src/packages/swarm/index.ts"
+    },
+    "#host": {
+      "source": "./src/packages/host/index.ts",
+      "types": "./lib/types/packages/host/index.d.ts",
+      "default": "./src/packages/host/index.ts"
+    },
+    "#client/prefs": "./src/packages/client/prefs.ts",
+    "#client/preview": "./src/packages/client/preview.tsx",
+    "#client/sync": "./src/packages/client/sync.ts",
+    "#client/testing": "./src/packages/client/testing.ts",
+    "#client/domain/*": "./src/packages/client/lib/domain/*.ts",
+    "#client/state/*": "./src/packages/client/lib/state/*.ts",
+    "#client/primitives/*.module.css": "./src/packages/client/lib/primitives/*.module.css",
+    "#client/primitives/*": [
+      "./src/packages/client/lib/primitives/*.tsx",
+      "./src/packages/client/lib/primitives/*.ts"
+    ],
+    "#client/views/*.module.css": "./src/packages/client/lib/views/*.module.css",
+    "#client/views/*": [
+      "./src/packages/client/lib/views/*.tsx",
+      "./src/packages/client/lib/views/*.ts"
+    ],
+    "#client/dsh/*": "./src/packages/client/lib/dsh/*.ts",
+    "#client/playground/*.module.css": "./src/packages/client/lib/playground/*.module.css",
+    "#client/playground/*": [
+      "./src/packages/client/lib/playground/*.tsx",
+      "./src/packages/client/lib/playground/*.ts"
+    ]
+  },
   "files": [
     "icon.svg",
     "cordis.patch.yml",
@@ -151,6 +210,7 @@
     "@types/react-dom": "~19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
     "@vitest/coverage-v8": "^4.1.11",
+    "axe-core": "^4.14.1",
     "dependency-cruiser": "^18.9.1",
     "husky": "^9.1.7",
     "jsdom": "29.1.1",

@@ -1,6 +1,7 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
-import type { SwarmLocaleKey } from '../domain/locales.ts'
-import { SwarmGlyph } from '../primitives/SwarmIcons.tsx'
+import type { SwarmLocaleKey } from '#client/domain/locales'
+import { SwarmGlyph } from '#client/primitives/SwarmIcons'
+import tokensCss from '#client/primitives/tokens.module.css'
 import css from './SwarmCommandPill.module.css'
 
 const COMMAND_TOKEN = '/agy-swarm'
@@ -32,7 +33,7 @@ export function SwarmCommandPill({
       <button
         type="button"
         data-testid="swarm-command-pill"
-        className={`${css['pill']} ${css['pillButton']}`}
+        className={`${tokensCss['swarmTokens']} ${css['pill']} ${css['pillButton']}`}
         title={hint}
         onClick={(event) => {
           if (
@@ -52,7 +53,11 @@ export function SwarmCommandPill({
   }
 
   return (
-    <span data-testid="swarm-command-pill" className={css['pill']} title={raw}>
+    <span
+      data-testid="swarm-command-pill"
+      className={`${tokensCss['swarmTokens']} ${css['pill']}`}
+      title={raw}
+    >
       <CommandPillGlyph />
       <span>{COMMAND_TOKEN}</span>
     </span>

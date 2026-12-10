@@ -2,8 +2,8 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { createBoard, type Board } from '../../board/index.ts'
-import { describeWakeEngine, WakeEngine, type WakeDelivery } from '../index.ts'
+import { createBoard, type Board } from '#board'
+import { describeWakeEngine, WakeEngine, type WakeDelivery } from '#wake'
 
 const createdDirs: string[] = []
 

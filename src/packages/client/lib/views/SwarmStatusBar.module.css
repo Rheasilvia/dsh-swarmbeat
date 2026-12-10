@@ -14,7 +14,7 @@
   );
   border-radius: var(--dsw-radius-lg, 12px);
   border: 1px solid var(--dsw-alias-border-l1, rgba(128, 128, 128, 0.16));
-  background: var(--dsw-specific-menu, var(--dsw-alias-bg-layer-2, #ffffff));
+  background: var(--dsw-specific-menu, var(--swarm-surface-2));
   backdrop-filter: var(--dsw-menu-backdrop-filter, none);
   box-shadow: var(--dsw-elevation-panel, 0 2px 10px rgba(0, 0, 0, 0.08));
   color: var(--dsw-alias-label-primary, inherit);
@@ -39,8 +39,8 @@
   height: 8px;
   flex: none;
   border-radius: 50%;
-  background: var(--dsw-alias-state-business-primary, #4d6bfe);
-  box-shadow: 0 0 0 3px var(--dsw-alias-state-business-tertiary, rgba(77, 107, 254, 0.2));
+  background: var(--swarm-accent);
+  box-shadow: 0 0 0 3px var(--swarm-accent-bg);
   animation: swarmPulse 1.8s ease-in-out infinite;
 }
 
@@ -86,8 +86,8 @@
 }
 
 .countPill {
-  background: var(--dsw-alias-state-business-tertiary, rgba(77, 107, 254, 0.14));
-  color: var(--dsw-alias-state-business-primary, #4d6bfe);
+  background: var(--swarm-accent-bg);
+  color: var(--swarm-accent);
 }
 
 .waitingPill {
@@ -100,9 +100,9 @@
   min-height: 28px;
   padding: 4px 10px;
   border-radius: var(--dsw-radius-sm, 6px);
-  border: 1px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.22));
+  border: 1px solid var(--swarm-border-2);
   background: var(--dsw-alias-bg-layer-1, transparent);
-  color: var(--dsw-alias-state-business-primary, #4d6bfe);
+  color: var(--swarm-accent);
   font-size: 11px;
   font-weight: 600;
   cursor: pointer;
@@ -113,7 +113,7 @@
 }
 
 .openBoardButton:focus-visible {
-  outline: 2px solid var(--dsw-alias-state-business-primary, #4d6bfe);
+  outline: 2px solid var(--swarm-accent);
   outline-offset: 2px;
 }
 
@@ -151,12 +151,12 @@
 }
 
 .workerButton:hover {
-  border-color: var(--dsw-alias-border-selected, #4d6bfe);
+  border-color: var(--dsw-alias-border-selected, var(--swarm-accent));
   background: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.1));
 }
 
 .workerButton:focus-visible {
-  outline: 2px solid var(--dsw-alias-state-business-primary, #4d6bfe);
+  outline: 2px solid var(--swarm-accent);
   outline-offset: 2px;
 }
 
@@ -164,24 +164,24 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--dsw-alias-state-idle-primary, #9ca3af);
+  background: var(--swarm-idle);
 }
 
 .workerButton[data-state='working'] .workerDot,
 .workerBadge[data-state='working'] .workerDot {
-  background: var(--dsw-alias-state-business-primary, #4d6bfe);
+  background: var(--swarm-accent);
 }
 
 .workerButton[data-state='waiting'] .workerDot,
 .workerBadge[data-state='waiting'] .workerDot,
 .workerButton[data-state='done'] .workerDot,
 .workerBadge[data-state='done'] .workerDot {
-  background: var(--dsw-alias-state-success-primary, #16a34a);
+  background: var(--swarm-success);
 }
 
 .workerButton[data-state='paused'] .workerDot,
 .workerBadge[data-state='paused'] .workerDot {
-  background: var(--dsw-alias-state-warn-primary, #d97706);
+  background: var(--swarm-warn);
 }
 
 .workerStateText {
