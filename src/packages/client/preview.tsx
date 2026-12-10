@@ -19,11 +19,13 @@ import {
 } from './lib/graph-timeline.ts'
 import { en, zh, type SwarmLocaleKey } from './lib/locales.ts'
 import { SWARM_RUN_NODE_KIND, swarmRunConversationDefinition } from './lib/swarm-run-definition.ts'
-import {
-  SwarmBoardTab,
-  type OverviewRenderStatus,
-  type SwarmBoardViewTab,
-} from './lib/SwarmBoardTab.tsx'
+import { createStaticBoardSyncState } from './lib/board-sync-store.ts'
+import type {
+  BoardOverviewState,
+  BoardSyncState,
+  SwarmBoardViewTab,
+} from './lib/board-sync-types.ts'
+import { SwarmBoardTab } from './lib/SwarmBoardTab.tsx'
 import { SwarmCommandCard, SwarmToolCard, SwarmTurnTailCard } from './lib/SwarmChatCards.tsx'
 import { SwarmCommandPill, swarmCommandUserTextRule } from './lib/SwarmCommandPill.tsx'
 import { SwarmGraphPanel } from './lib/SwarmGraphPanel.tsx'
@@ -39,6 +41,7 @@ import { SwarmTurnTriggerView } from './lib/SwarmTurnTriggerView.tsx'
 
 export type PreviewLocale = 'en' | 'zh'
 export type OverviewPresetMode = 'live' | 'stale' | 'empty' | 'error'
+export type SyncPresetMode = 'ready' | 'loading' | 'error' | 'reconnecting' | 'degraded'
 
 export {
   SWARM_LEGACY_WAKE_RULE_ID,
@@ -57,6 +60,7 @@ export {
   SwarmTurnTriggerView,
   colorForBoardAgent,
   computeReplayStepDelayMs,
+  createStaticBoardSyncState,
   deriveGraphTimeline,
   extractLeadingBoardStatusTag,
   formatDurationSpan,
@@ -65,6 +69,8 @@ export {
   swarmCommandUserTextRule,
   swarmLegacyWakeUserTextRule,
   swarmRunConversationDefinition,
+  type BoardOverviewState,
+  type BoardSyncState,
   type PreviewScenarioId,
   type SwarmScenarioFixture,
 }
@@ -95,19 +101,63 @@ export function SwarmPlaygroundWorkbench({
   const [locale, setLocale] = useState<PreviewLocale>(initialLocale)
   const [scenario, setScenario] = useState<PreviewScenarioId>(initialScenario)
   const [overviewMode, setOverviewMode] = useState<OverviewPresetMode>('live')
+  const [syncMode, setSyncMode] = useState<SyncPresetMode>('ready')
   const [boardTab, setBoardTab] = useState<SwarmBoardViewTab>('board')
   const [openedChat, setOpenedChat] = useState<SwarmMemberView | null>(null)
 
   const t = createClientTranslator(locale)
   const fixture = SWARM_SCENARIO_FIXTURES[scenario]
-  const overviewStatus: OverviewRenderStatus =
-    overviewMode === 'empty' ? 'empty' : overviewMode === 'error' ? 'error' : 'ready'
   const overviewView =
-    overviewStatus === 'ready' && fixture.overview !== null
-      ? overviewMode === 'stale'
+    overviewMode === 'live'
+      ? fixture.overview
+      : overviewMode === 'stale' && fixture.overview !== null
         ? { ...fixture.overview, as_of_seq: Math.max(0, fixture.snapshot.head - 2) }
-        : fixture.overview
-      : null
+        : null
+  const overviewState: BoardOverviewState =
+    overviewMode === 'empty'
+      ? { status: 'empty' }
+      : overviewMode === 'error'
+        ? { status: 'error', error: t('overview.sampleError') }
+        : overviewView !== null
+          ? { status: 'ready', view: overviewView }
+          : { status: 'empty' }
+
+  const syncState: BoardSyncState =
+    syncMode === 'loading'
+      ? {
+          status: 'loading',
+          swarmId: fixture.snapshot.swarmId,
+          stream: { status: 'connecting', degraded: false, malformedFrameCount: 0 },
+        }
+      : syncMode === 'error'
+        ? {
+            status: 'error',
+            swarmId: fixture.snapshot.swarmId,
+            error: {
+              kind: 'http',
+              endpoint: 'snapshot',
+              status: 503,
+              message: 'HTTP 503 Service Unavailable',
+            },
+            stream: { status: 'idle', degraded: false, malformedFrameCount: 0 },
+          }
+        : createStaticBoardSyncState({
+            snapshot: fixture.snapshot,
+            messages: fixture.messages,
+            graph: fixture.graph,
+            overview: overviewState,
+            stream:
+              syncMode === 'reconnecting'
+                ? { status: 'reconnecting', degraded: false, malformedFrameCount: 0 }
+                : syncMode === 'degraded'
+                  ? {
+                      status: 'live',
+                      degraded: true,
+                      malformedFrameCount: 1,
+                      lastMalformedReason: 'Malformed SSE frame',
+                    }
+                  : { status: 'live', degraded: false, malformedFrameCount: 0 },
+          })
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', minWidth: 0 }}>
@@ -196,6 +246,38 @@ export function SwarmPlaygroundWorkbench({
             {t(`playground.scenario.${id}`)}
           </button>
         ))}
+
+        <select
+          aria-label={t('playground.syncMode')}
+          value={syncMode}
+          onChange={(event) => {
+            const next = event.target.value
+            if (
+              next === 'ready' ||
+              next === 'loading' ||
+              next === 'error' ||
+              next === 'reconnecting' ||
+              next === 'degraded'
+            ) {
+              setSyncMode(next)
+            }
+          }}
+          style={{
+            minHeight: '36px',
+            padding: '6px 10px',
+            borderRadius: '8px',
+            border: '1px solid var(--dsw-alias-border-l1, rgba(128, 128, 128, 0.18))',
+            background: 'var(--dsw-alias-bg-layer-2, #ffffff)',
+            color: 'inherit',
+            fontSize: '12px',
+          }}
+        >
+          {(['ready', 'loading', 'error', 'reconnecting', 'degraded'] as const).map((mode) => (
+            <option key={mode} value={mode}>
+              {`${t('playground.syncMode')}: ${t(`playground.syncMode.${mode}`)}`}
+            </option>
+          ))}
+        </select>
 
         <select
           aria-label={t('playground.overviewMode')}
@@ -378,14 +460,10 @@ export function SwarmPlaygroundWorkbench({
           }}
         >
           <SwarmBoardTab
-            snapshot={fixture.snapshot}
-            messages={fixture.messages}
-            graph={fixture.graph}
-            overview={overviewView}
-            overviewStatus={overviewStatus}
-            {...(overviewStatus === 'error' ? { overviewError: t('overview.sampleError') } : {})}
+            syncState={syncState}
             initialTab={boardTab}
             t={t}
+            onRetry={() => setSyncMode('ready')}
             onOpenWorkerChat={(member) => setOpenedChat(member)}
           />
         </div>

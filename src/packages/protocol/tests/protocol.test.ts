@@ -3,10 +3,13 @@ import {
   addressesChannel,
   addressesMember,
   baseNameOf,
+  BoardMessagesResponseSchema,
+  BoardOverviewResponseSchema,
   buildForkNotice,
   buildForkPreamble,
   buildModelSwitchNotice,
   createSwarmId,
+  DecoratedBoardMessageSchema,
   getSwarmProtocolDescriptor,
   isMonitorName,
   isNarratorName,
@@ -17,15 +20,21 @@ import {
   isValidMemberName,
   NATIVE_MEMBER_KEYS,
   normalizeDshSubagentName,
+  NullableSwarmProjectionSnapshotSchema,
   parseMentions,
+  parseSwarmOverviewView,
   seesAllChannels,
   stripCode,
+  SwarmGraphSnapshotSchema,
+  SwarmOverviewViewSchema,
+  SwarmProjectionSnapshotSchema,
+  SwarmSseFrameSchema,
+  SwarmStateEventRecordSchema,
   type NativeMemberRecord,
   type SwarmId,
   type SwarmMemberRole,
   type SwarmWorkspaceMode,
 } from '../index.ts'
-import { parseSwarmOverviewView } from '../view-schema.ts'
 import {
   buildMonitorTickPrompt,
   buildSystemPrompt,
@@ -338,5 +347,160 @@ describe('protocol package', () => {
     expect(buildSystemPrompt({ role: 'monitor', name: 'monitor' })).toContain('swarm_monitor')
     expect(buildSystemPrompt({ role: 'narrator', name: 'narrator' })).toContain('view.json')
     expect(buildMonitorTickPrompt()).toBe('[monitor] tick: check the swarm for a stall')
+  })
+
+  it('validates projection, wire messages, graph, overview responses, SSE frames, and state event records', () => {
+    const validMember = {
+      name: 'api',
+      role: 'worker' as const,
+      state: 'working' as const,
+      status: 'working' as const,
+      paused: false,
+      finished: false,
+      parked_on: '',
+      read: 3,
+      last_post: '00:01',
+      model: 'deepseek-chat',
+      channels: ['main'],
+      home_channel: 'main',
+      workspace: {
+        kind: 'share' as const,
+        path: '/tmp/ws/api',
+        owned: true,
+        worktree: undefined,
+        note: 'isolated',
+      },
+      fork_of: null,
+      killed: false,
+      conversation_id: 'conv-api',
+      dsh_session_id: 'sess-api',
+    }
+    const validSnapshot = {
+      swarmId: 'swarm-1',
+      title: 'Test Swarm',
+      head: 4,
+      finished: false,
+      counts: { members: 1, live: 1, waiting: 0, working: 1, killed: 0 },
+      members: [validMember],
+      channels: [
+        {
+          name: 'main',
+          topic: 'default',
+          created_by: 'coordinator',
+          archived: false,
+          default: true,
+          subscribers: undefined,
+        },
+      ],
+      latest_post: {
+        seq: 4,
+        agent: 'api',
+        channel: 'main',
+        time: '2026-12-10T10:00:00Z',
+        preview: 'Ready',
+      },
+    }
+
+    const parsedSnapshot = SwarmProjectionSnapshotSchema.parse(validSnapshot)
+    expect(parsedSnapshot.swarmId).toBe('swarm-1')
+    expect(Object.hasOwn(parsedSnapshot.members[0]!.workspace!, 'worktree')).toBe(false)
+    expect(Object.hasOwn(parsedSnapshot.channels[0]!, 'subscribers')).toBe(false)
+    expect(NullableSwarmProjectionSnapshotSchema.parse(null)).toBeNull()
+    expect(
+      SwarmProjectionSnapshotSchema.safeParse({ swarmId: 'swarm-1', members: [] }).success,
+    ).toBe(false)
+
+    const validMessage = {
+      seq: 4,
+      agent: 'api',
+      text: '@all check #4',
+      time: '2026-12-10T10:00:00Z',
+      channel: 'main',
+      mentions: ['coordinator'],
+      all: true as const,
+      channel_mentions: undefined,
+      via_channel: ['main'],
+    }
+    const parsedMessage = DecoratedBoardMessageSchema.parse(validMessage)
+    expect(parsedMessage.all).toBe(true)
+    expect(Object.hasOwn(parsedMessage, 'channel_mentions')).toBe(false)
+    expect(DecoratedBoardMessageSchema.safeParse({ ...validMessage, all: false }).success).toBe(
+      false,
+    )
+    expect(DecoratedBoardMessageSchema.safeParse({ ...validMessage, seq: 1.5 }).success).toBe(false)
+
+    expect(
+      SwarmGraphSnapshotSchema.safeParse({
+        nodes: [{ id: 'api', role: 'worker', state: 'working' }],
+        edges: [{ from: 'coordinator', to: 'api', weight: 2 }],
+      }).success,
+    ).toBe(true)
+    expect(
+      SwarmGraphSnapshotSchema.safeParse({
+        nodes: [{ id: 'api', role: 'unknown', state: 'working' }],
+        edges: [],
+      }).success,
+    ).toBe(false)
+
+    const withNote = BoardMessagesResponseSchema.parse({
+      messages: [parsedMessage],
+      head: 4,
+      tail_from_seq: 4,
+      trimmed: false,
+      note: null,
+    })
+    expect(withNote.note).toBeNull()
+    const withoutNote = BoardMessagesResponseSchema.parse({
+      messages: [parsedMessage],
+      head: 4,
+      tail_from_seq: 4,
+      trimmed: false,
+    })
+    expect(Object.hasOwn(withoutNote, 'note')).toBe(false)
+
+    const okOverview = BoardOverviewResponseSchema.parse({
+      ok: true,
+      view: null,
+      head: 4,
+    })
+    expect(okOverview).toEqual({ ok: true, view: null, head: 4 })
+    const errOverview = BoardOverviewResponseSchema.parse({
+      ok: false,
+      error: 'Invalid view.json',
+      view: null,
+      head: 4,
+    })
+    expect(errOverview).toEqual({
+      ok: false,
+      error: 'Invalid view.json',
+      view: null,
+      head: 4,
+    })
+    expect(BoardOverviewResponseSchema.safeParse({ ok: false, view: null, head: 4 }).success).toBe(
+      false,
+    )
+
+    expect(SwarmSseFrameSchema.safeParse({ event: 'snapshot', data: validSnapshot }).success).toBe(
+      true,
+    )
+    expect(SwarmSseFrameSchema.safeParse({ event: 'message', data: validMessage }).success).toBe(
+      true,
+    )
+    expect(SwarmSseFrameSchema.safeParse({ event: 'ping', data: {} }).success).toBe(false)
+
+    expect(
+      SwarmStateEventRecordSchema.safeParse({
+        type: 'plugin:agy-swarm/state',
+        seq: 12,
+        data: validSnapshot,
+      }).success,
+    ).toBe(true)
+    expect(
+      SwarmStateEventRecordSchema.safeParse({
+        type: 'user/message',
+        data: validSnapshot,
+      }).success,
+    ).toBe(false)
+    expect(SwarmOverviewViewSchema.safeParse({ version: 2 }).success).toBe(false)
   })
 })

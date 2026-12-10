@@ -2,6 +2,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { runInNewContext } from 'node:vm'
 import { describe, expect, it } from 'vitest'
+import * as zod from 'zod'
 
 interface LoadedModuleRegistration {
   readonly id: string
@@ -42,6 +43,9 @@ describe('built DSH bundles', () => {
 
     const exportsObject = registered.factory((specifier) => {
       requestedModules.push(specifier)
+      if (specifier === 'zod') {
+        return zod
+      }
       if (specifier === 'react/jsx-runtime') {
         return { jsx: () => null, jsxs: () => null, Fragment: Symbol('Fragment') }
       }
@@ -53,6 +57,7 @@ describe('built DSH bundles', () => {
           useMemo: (fn: () => unknown) => fn(),
           useRef: (initial: unknown) => ({ current: initial }),
           useState: (initial: unknown) => [initial, () => undefined],
+          useSyncExternalStore: (_sub: unknown, getSnap: () => unknown) => getSnap(),
         }
       }
       return {}
@@ -60,6 +65,7 @@ describe('built DSH bundles', () => {
 
     expect(requestedModules).toContain('react')
     expect(requestedModules).toContain('react/jsx-runtime')
+    expect(requestedModules).toContain('zod')
     expect(Object.keys(exportsObject).sort()).toEqual(['apply', 'inject'])
     expect(exportsObject['inject']).toEqual(['slots', 'locale'])
     expect(typeof exportsObject['apply']).toBe('function')

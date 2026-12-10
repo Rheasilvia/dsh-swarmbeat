@@ -4,7 +4,11 @@ import type {
   ConversationNodeContext,
   ConversationNodeDefinition,
 } from '@deepseek-ai/dsh-client-ui-conversation/client'
-import type { SwarmMemberView, SwarmProjectionSnapshot } from '../../protocol/index.ts'
+import {
+  SwarmStateEventRecordSchema,
+  type SwarmMemberView,
+  type SwarmProjectionSnapshot,
+} from '../../protocol/index.ts'
 
 export const SWARM_RUN_NODE_KIND = 'agy-swarm-run' as const
 export const SWARM_STATE_RECORD_TYPE = 'plugin:agy-swarm/state' as const
@@ -23,13 +27,8 @@ declare module '@deepseek-ai/dsh-client-ui-chat/client' {
 }
 
 export function readSwarmStateEvent(event: SessionEventLike): SwarmProjectionSnapshot | null {
-  const rawEvent = event as { readonly type?: unknown; readonly data?: unknown }
-  if (rawEvent.type !== SWARM_STATE_RECORD_TYPE) return null
-  const data = rawEvent.data
-  if (typeof data !== 'object' || data === null || Array.isArray(data)) return null
-  const record = data as Record<string, unknown>
-  if (typeof record['swarmId'] !== 'string' || !Array.isArray(record['members'])) return null
-  return data as SwarmProjectionSnapshot
+  const parsed = SwarmStateEventRecordSchema.safeParse(event)
+  return parsed.success ? parsed.data.data : null
 }
 
 function mergeHistoricalMembers(

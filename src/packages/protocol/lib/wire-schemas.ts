@@ -1,0 +1,253 @@
+import { z } from 'zod'
+import { SWARM_MEMBER_ROLES, SWARM_MEMBER_STATES } from './constants.ts'
+import type {
+  DecoratedBoardMessage,
+  SwarmChannelInfo,
+  SwarmGraphEdge,
+  SwarmGraphNode,
+  SwarmGraphSnapshot,
+  SwarmLatestPostSummary,
+  SwarmMemberView,
+  SwarmProjectionSnapshot,
+  WorkspaceDescriptor,
+} from './types.ts'
+import { SwarmOverviewViewSchema, type SwarmOverviewView } from './view-schema.ts'
+
+export interface BoardMessagesResponse {
+  readonly messages: readonly DecoratedBoardMessage[]
+  readonly head: number
+  readonly tail_from_seq: number
+  readonly trimmed: boolean
+  readonly note?: string | null
+}
+
+export type BoardOverviewResponse =
+  | {
+      readonly ok: true
+      readonly view: SwarmOverviewView | null
+      readonly head: number
+    }
+  | {
+      readonly ok: false
+      readonly error: string
+      readonly view: null
+      readonly head: number
+    }
+
+export type SwarmSseFrame =
+  | { readonly event: 'snapshot'; readonly data: SwarmProjectionSnapshot }
+  | { readonly event: 'message'; readonly data: DecoratedBoardMessage }
+
+export interface SwarmStateEventRecord {
+  readonly type: 'plugin:agy-swarm/state'
+  readonly data: SwarmProjectionSnapshot
+}
+
+export const WorkspaceDescriptorSchema: z.ZodType<WorkspaceDescriptor> = z
+  .object({
+    kind: z.enum(['inherit', 'share', 'branch']),
+    path: z.string(),
+    owned: z.boolean(),
+    worktree: z.boolean().optional(),
+    note: z.string().optional(),
+  })
+  .transform((value): WorkspaceDescriptor => {
+    return {
+      kind: value.kind,
+      path: value.path,
+      owned: value.owned,
+      ...(value.worktree !== undefined ? { worktree: value.worktree } : {}),
+      ...(value.note !== undefined ? { note: value.note } : {}),
+    }
+  })
+
+export const SwarmMemberViewSchema: z.ZodType<SwarmMemberView> = z
+  .object({
+    name: z.string(),
+    role: z.enum(SWARM_MEMBER_ROLES),
+    state: z.enum(SWARM_MEMBER_STATES),
+    status: z.enum(['starting', 'working', 'waiting', 'stopped']),
+    paused: z.boolean(),
+    finished: z.boolean(),
+    parked_on: z.string(),
+    read: z.number(),
+    last_post: z.string(),
+    model: z.string(),
+    channels: z.array(z.string()),
+    home_channel: z.string(),
+    workspace: WorkspaceDescriptorSchema.nullable(),
+    fork_of: z.string().nullable(),
+    killed: z.boolean(),
+    conversation_id: z.string().nullable(),
+    dsh_session_id: z.string().optional(),
+  })
+  .transform((value): SwarmMemberView => {
+    return {
+      name: value.name,
+      role: value.role,
+      state: value.state,
+      status: value.status,
+      paused: value.paused,
+      finished: value.finished,
+      parked_on: value.parked_on,
+      read: value.read,
+      last_post: value.last_post,
+      model: value.model,
+      channels: value.channels,
+      home_channel: value.home_channel,
+      workspace: value.workspace,
+      fork_of: value.fork_of,
+      killed: value.killed,
+      conversation_id: value.conversation_id,
+      ...(value.dsh_session_id !== undefined ? { dsh_session_id: value.dsh_session_id } : {}),
+    }
+  })
+
+export const SwarmChannelInfoSchema: z.ZodType<SwarmChannelInfo> = z
+  .object({
+    name: z.string(),
+    topic: z.string(),
+    created_by: z.string(),
+    archived: z.boolean(),
+    default: z.boolean(),
+    subscribers: z.array(z.string()).optional(),
+  })
+  .transform((value): SwarmChannelInfo => {
+    return {
+      name: value.name,
+      topic: value.topic,
+      created_by: value.created_by,
+      archived: value.archived,
+      default: value.default,
+      ...(value.subscribers !== undefined ? { subscribers: value.subscribers } : {}),
+    }
+  })
+
+export const SwarmLatestPostSummarySchema: z.ZodType<SwarmLatestPostSummary> = z.object({
+  seq: z.number(),
+  agent: z.string(),
+  channel: z.string(),
+  time: z.string(),
+  preview: z.string(),
+})
+
+export const SwarmProjectionSnapshotSchema: z.ZodType<SwarmProjectionSnapshot> = z
+  .object({
+    swarmId: z.string(),
+    title: z.string(),
+    head: z.number(),
+    finished: z.boolean(),
+    counts: z.object({
+      members: z.number(),
+      live: z.number(),
+      waiting: z.number(),
+      working: z.number(),
+      killed: z.number(),
+    }),
+    members: z.array(SwarmMemberViewSchema),
+    channels: z.array(SwarmChannelInfoSchema),
+    latest_post: SwarmLatestPostSummarySchema.nullable().optional(),
+  })
+  .transform((value): SwarmProjectionSnapshot => ({
+    swarmId: value.swarmId,
+    title: value.title,
+    head: value.head,
+    finished: value.finished,
+    counts: value.counts,
+    members: value.members,
+    channels: value.channels,
+    ...(value.latest_post !== undefined ? { latest_post: value.latest_post } : {}),
+  }))
+
+export const NullableSwarmProjectionSnapshotSchema: z.ZodType<SwarmProjectionSnapshot | null> =
+  SwarmProjectionSnapshotSchema.nullable()
+
+export const DecoratedBoardMessageSchema: z.ZodType<DecoratedBoardMessage> = z
+  .object({
+    seq: z.number().int().min(0),
+    agent: z.string(),
+    text: z.string(),
+    time: z.string(),
+    channel: z.string(),
+    mentions: z.array(z.string()),
+    all: z.literal(true).optional(),
+    channel_mentions: z.array(z.string()).optional(),
+    via_channel: z.array(z.string()).optional(),
+  })
+  .transform((value): DecoratedBoardMessage => ({
+    seq: value.seq,
+    agent: value.agent,
+    text: value.text,
+    time: value.time,
+    channel: value.channel,
+    mentions: value.mentions,
+    ...(value.all !== undefined ? { all: value.all } : {}),
+    ...(value.channel_mentions !== undefined ? { channel_mentions: value.channel_mentions } : {}),
+    ...(value.via_channel !== undefined ? { via_channel: value.via_channel } : {}),
+  }))
+
+export const SwarmGraphNodeSchema: z.ZodType<SwarmGraphNode> = z.object({
+  id: z.string(),
+  role: z.enum(SWARM_MEMBER_ROLES),
+  state: z.enum(SWARM_MEMBER_STATES),
+})
+
+export const SwarmGraphEdgeSchema: z.ZodType<SwarmGraphEdge> = z.object({
+  from: z.string(),
+  to: z.string(),
+  weight: z.number(),
+})
+
+export const SwarmGraphSnapshotSchema: z.ZodType<SwarmGraphSnapshot> = z.object({
+  nodes: z.array(SwarmGraphNodeSchema),
+  edges: z.array(SwarmGraphEdgeSchema),
+})
+
+export const BoardMessagesResponseSchema: z.ZodType<BoardMessagesResponse> = z
+  .object({
+    messages: z.array(DecoratedBoardMessageSchema),
+    head: z.number(),
+    tail_from_seq: z.number(),
+    trimmed: z.boolean(),
+    note: z.string().nullable().optional(),
+  })
+  .transform((value): BoardMessagesResponse => ({
+    messages: value.messages,
+    head: value.head,
+    tail_from_seq: value.tail_from_seq,
+    trimmed: value.trimmed,
+    ...(value.note !== undefined ? { note: value.note } : {}),
+  }))
+
+export const BoardOverviewResponseSchema: z.ZodType<BoardOverviewResponse> = z.discriminatedUnion(
+  'ok',
+  [
+    z.object({
+      ok: z.literal(true),
+      view: SwarmOverviewViewSchema.nullable(),
+      head: z.number(),
+    }),
+    z.object({
+      ok: z.literal(false),
+      error: z.string(),
+      view: z.null(),
+      head: z.number(),
+    }),
+  ],
+)
+
+export const SwarmSseFrameSchema: z.ZodType<SwarmSseFrame> = z.discriminatedUnion('event', [
+  z.object({
+    event: z.literal('snapshot'),
+    data: SwarmProjectionSnapshotSchema,
+  }),
+  z.object({
+    event: z.literal('message'),
+    data: DecoratedBoardMessageSchema,
+  }),
+])
+
+export const SwarmStateEventRecordSchema: z.ZodType<SwarmStateEventRecord> = z.object({
+  type: z.literal('plugin:agy-swarm/state'),
+  data: SwarmProjectionSnapshotSchema,
+})

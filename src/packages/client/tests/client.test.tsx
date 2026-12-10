@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createElement, type ComponentType } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -18,13 +18,16 @@ import {
   SwarmTurnTailCard,
   SwarmTurnTriggerView,
   createClientTranslator,
+  createStaticBoardSyncState,
   swarmCommandUserTextRule,
   swarmLegacyWakeUserTextRule,
+  type BoardSyncState,
 } from '../preview.tsx'
 
 describe('client package', () => {
   afterEach(() => {
     cleanup()
+    vi.restoreAllMocks()
   })
 
   it('exports only Cordis entry fields on the client plugin entrypoint', () => {
@@ -73,11 +76,12 @@ describe('client package', () => {
 
     render(
       <SwarmBoardTab
-        snapshot={fixture.snapshot}
-        messages={fixture.messages}
-        graph={fixture.graph}
-        overview={fixture.overview}
-        overviewStatus="ready"
+        syncState={createStaticBoardSyncState({
+          snapshot: fixture.snapshot,
+          messages: fixture.messages,
+          graph: fixture.graph,
+          overview: fixture.overview,
+        })}
         t={createClientTranslator('en')}
         onOpenWorkerChat={onOpenWorkerChat}
       />,
@@ -147,11 +151,12 @@ describe('client package', () => {
 
     const { rerender } = render(
       <SwarmBoardTab
-        snapshot={fixture.snapshot}
-        messages={fixture.messages}
-        graph={fixture.graph}
-        overview={staleOverview}
-        overviewStatus="ready"
+        syncState={createStaticBoardSyncState({
+          snapshot: fixture.snapshot,
+          messages: fixture.messages,
+          graph: fixture.graph,
+          overview: staleOverview,
+        })}
         initialTab="overview"
         t={createClientTranslator('en')}
       />,
@@ -160,11 +165,12 @@ describe('client package', () => {
 
     rerender(
       <SwarmBoardTab
-        snapshot={fixture.snapshot}
-        messages={fixture.messages}
-        graph={fixture.graph}
-        overview={null}
-        overviewStatus="empty"
+        syncState={createStaticBoardSyncState({
+          snapshot: fixture.snapshot,
+          messages: fixture.messages,
+          graph: fixture.graph,
+          overview: { status: 'empty' },
+        })}
         initialTab="overview"
         t={createClientTranslator('en')}
       />,
@@ -173,11 +179,12 @@ describe('client package', () => {
 
     rerender(
       <SwarmBoardTab
-        snapshot={null}
-        messages={fixture.messages}
-        graph={fixture.graph}
-        overview={null}
-        overviewStatus="empty"
+        syncState={createStaticBoardSyncState({
+          snapshot: { ...fixture.snapshot, members: [] },
+          messages: [],
+          graph: { nodes: [], edges: [] },
+          overview: { status: 'empty' },
+        })}
         initialTab="overview"
         t={createClientTranslator('en')}
       />,
@@ -186,17 +193,123 @@ describe('client package', () => {
 
     rerender(
       <SwarmBoardTab
-        snapshot={fixture.snapshot}
-        messages={fixture.messages}
-        graph={fixture.graph}
-        overview={null}
-        overviewStatus="error"
-        overviewError="Schema mismatch"
+        syncState={createStaticBoardSyncState({
+          snapshot: fixture.snapshot,
+          messages: fixture.messages,
+          graph: fixture.graph,
+          overview: { status: 'error', error: 'Schema mismatch' },
+        })}
         initialTab="overview"
         t={createClientTranslator('en')}
       />,
     )
     expect(screen.getByTestId('swarm-overview-error')).toHaveTextContent('Schema mismatch')
+  })
+
+  it('renders discriminated BoardSyncState variants and Playground sync mode simulation', async () => {
+    const user = userEvent.setup()
+    const fixture = SWARM_SCENARIO_FIXTURES.default
+    const t = createClientTranslator('en')
+    const onRetry = vi.fn()
+
+    const loadingState: BoardSyncState = {
+      status: 'loading',
+      swarmId: fixture.snapshot.swarmId,
+      stream: { status: 'connecting', degraded: false, malformedFrameCount: 0 },
+    }
+    const errorState: BoardSyncState = {
+      status: 'error',
+      swarmId: fixture.snapshot.swarmId,
+      error: {
+        kind: 'http',
+        endpoint: 'snapshot',
+        status: 503,
+        message: 'HTTP 503 Unavailable',
+      },
+      stream: { status: 'idle', degraded: false, malformedFrameCount: 0 },
+    }
+
+    const { rerender } = render(
+      <SwarmBoardTab syncState={{ status: 'idle', swarmId: null }} t={t} onRetry={onRetry} />,
+    )
+    expect(screen.getByTestId('swarm-board-idle')).toBeInTheDocument()
+
+    rerender(<SwarmBoardTab syncState={loadingState} t={t} onRetry={onRetry} />)
+    expect(screen.getByTestId('swarm-board-loading')).toHaveTextContent('Loading swarm board…')
+
+    rerender(<SwarmBoardTab syncState={errorState} t={t} onRetry={onRetry} />)
+    expect(screen.getByTestId('swarm-board-error')).toHaveTextContent('HTTP 503 Unavailable')
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(onRetry).toHaveBeenCalledTimes(1)
+
+    rerender(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: fixture.snapshot,
+          messages: fixture.messages,
+          graph: fixture.graph,
+          overview: fixture.overview,
+          stream: { status: 'reconnecting', degraded: false, malformedFrameCount: 0 },
+        })}
+        t={t}
+        onRetry={onRetry}
+      />,
+    )
+    expect(screen.getByTestId('swarm-board-sync-banner')).toHaveAttribute(
+      'data-stream',
+      'reconnecting',
+    )
+
+    rerender(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: fixture.snapshot,
+          messages: fixture.messages,
+          graph: fixture.graph,
+          overview: fixture.overview,
+          stream: {
+            status: 'live',
+            degraded: true,
+            malformedFrameCount: 1,
+            lastMalformedReason: 'Bad JSON',
+          },
+        })}
+        t={t}
+        onRetry={onRetry}
+      />,
+    )
+    expect(screen.getByTestId('swarm-board-sync-banner')).toHaveAttribute('data-degraded', 'true')
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(onRetry).toHaveBeenCalledTimes(2)
+
+    rerender(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: fixture.snapshot,
+          messages: fixture.messages,
+          graph: fixture.graph,
+          overview: fixture.overview,
+          refreshError: {
+            kind: 'network',
+            endpoint: 'messages',
+            message: 'Catch-up timeout',
+          },
+        })}
+        t={t}
+        onRetry={onRetry}
+      />,
+    )
+    expect(screen.getByTestId('swarm-board-sync-banner')).toHaveTextContent('Catch-up timeout')
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(onRetry).toHaveBeenCalledTimes(3)
+
+    cleanup()
+    render(<SwarmPlaygroundWorkbench initialLocale="en" />)
+    const syncSelect = screen.getByRole('combobox', { name: 'Sync State' })
+    await user.selectOptions(syncSelect, 'error')
+    expect(screen.getByTestId('swarm-board-error')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(screen.queryByTestId('swarm-board-error')).toBeNull()
   })
 
   it('switches across all 4 Playground scenarios and locales', async () => {
@@ -219,18 +332,22 @@ describe('client package', () => {
     ).toBeInTheDocument()
   })
 
-  it('registers activity icon, caches sessionActivities snapshots, and hides section slot without projection', () => {
+  it('registers activity icon, mounts sidebarRight board, unifies 6 open-board entry points, and rejects malformed projections', async () => {
+    const user = userEvent.setup()
     const registeredSlots: Array<{
       readonly descriptor: {
         readonly name: string
         readonly key?: string
         readonly id?: string
         readonly priority?: number
+        readonly inject?: () => Record<string, unknown>
       }
       readonly component: ComponentType<Record<string, unknown>>
     }> = []
     const registeredUserTextRules: Array<{ readonly id: string }> = []
     const registeredEventDefinitions: Array<{ readonly kind: string }> = []
+    const openedResources: string[] = []
+    const effectDisposers: Array<() => void> = []
     let registeredActivitySource:
       | {
           readonly id: string
@@ -243,39 +360,51 @@ describe('client package', () => {
       readonly projectionsBySession: Record<string, { readonly values: Record<string, unknown> }>
     } = { projectionsBySession: {} }
 
+    const slotRegistry = {
+      inject: (_name: string, fn: () => unknown) => {
+        fn()
+        return () => {}
+      },
+      register: (
+        descriptor: {
+          readonly name: string
+          readonly key?: string
+          readonly id?: string
+          readonly priority?: number
+          readonly inject?: () => Record<string, unknown>
+        },
+        component: ComponentType<Record<string, unknown>>,
+      ) => {
+        registeredSlots.push({ descriptor, component })
+        return () => {}
+      },
+    }
+
     const mockCtx = {
-      effect: (fn: () => (() => void) | void) => fn(),
+      effect: (fn: () => (() => void) | void) => {
+        const result = fn()
+        if (typeof result === 'function') effectDisposers.push(result)
+        return result
+      },
       locale: {
         register: () => () => {},
         bind: () => (key: string) => createClientTranslator('en')(key as never),
       },
-      slots: {
-        inject: (_name: string, fn: () => unknown) => {
-          fn()
-          return () => {}
-        },
-        register: (
-          descriptor: {
-            readonly name: string
-            readonly key?: string
-            readonly id?: string
-            readonly priority?: number
-          },
-          component: ComponentType<Record<string, unknown>>,
-        ) => {
-          registeredSlots.push({ descriptor, component })
-          return () => {}
-        },
-      },
+      slots: slotRegistry,
       inject: (_deps: readonly string[], fn: (scope: Record<string, unknown>) => void) => {
         fn({
-          sidebarRight: { openResource: () => {} },
-          sidebarRightTabs: { register: () => () => {} },
-          slots: {
-            inject: () => () => {},
-            register: () => () => {},
+          sidebarRight: {
+            openResource: (address: string) => {
+              openedResources.push(address)
+            },
           },
-          effect: (effectFn: () => (() => void) | void) => effectFn(),
+          sidebarRightTabs: { register: () => () => {} },
+          slots: slotRegistry,
+          effect: (effectFn: () => (() => void) | void) => {
+            const result = effectFn()
+            if (typeof result === 'function') effectDisposers.push(result)
+            return result
+          },
           uiConversation: {
             events: {
               register: (definition: { readonly kind: string }) => {
@@ -444,6 +573,131 @@ describe('client package', () => {
       'data-phase',
       'finished',
     )
+
+    currentList = {
+      projectionsBySession: {
+        'sess-bad': {
+          values: {
+            agySwarm: { swarmId: 'broken', members: 'not-an-array' },
+          },
+        },
+      },
+    }
+    expect(registeredActivitySource!.observe('sess-bad').getSnapshot()).toEqual([])
+
+    const sidebarEntry = registeredSlots.find(
+      (entry) => entry.descriptor.name === 'sidebar.right.pane.tab',
+    )
+    expect(sidebarEntry).toBeDefined()
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url =
+        typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (url.includes('/snapshot')) {
+        return new Response(JSON.stringify(fixture.snapshot), { status: 200 })
+      }
+      if (url.includes('/messages')) {
+        return new Response(
+          JSON.stringify({
+            messages: fixture.messages,
+            head: fixture.snapshot.head,
+            tail_from_seq: fixture.messages[fixture.messages.length - 1]?.seq ?? 0,
+            trimmed: false,
+            note: null,
+          }),
+          { status: 200 },
+        )
+      }
+      return new Response(
+        JSON.stringify({ ok: true, view: fixture.overview, head: fixture.snapshot.head }),
+        { status: 200 },
+      )
+    })
+
+    try {
+      const openWorkerSpy = vi.fn()
+      const sidebarRender = render(
+        createElement(sidebarEntry!.component, {
+          sessionId: fixture.snapshot.swarmId,
+          useTabInfo: () => ({
+            tab: {
+              navigation: {
+                address: `dsh-resource://agy-swarm/session/${fixture.snapshot.swarmId}`,
+              },
+              actions: { openResource: openWorkerSpy },
+            },
+          }),
+          t: createClientTranslator('en'),
+        }),
+      )
+
+      const boardTabBtn = await within(sidebarRender.container).findByRole('tab', { name: 'Board' })
+      expect(boardTabBtn).toHaveAttribute('aria-selected', 'true')
+
+      const runHandlers = runSlotEntry!.descriptor.inject!() as {
+        readonly openBoard: (id: string) => void
+        readonly openGraph: (id: string) => void
+      }
+      runHandlers.openGraph(fixture.snapshot.swarmId)
+      await waitFor(() => {
+        expect(within(sidebarRender.container).getByRole('tab', { name: 'Graph' })).toHaveAttribute(
+          'aria-selected',
+          'true',
+        )
+      })
+
+      const openBoardSlotNames: Array<{
+        readonly name: string
+        readonly key?: string
+      }> = [
+        { name: 'conversation.session.panel.section' },
+        { name: 'conversation.input.dock' },
+        { name: 'conversation.chat.node', key: 'agy-swarm-run' },
+        { name: 'conversation.user.text.node', key: 'agy-swarm-command' },
+        { name: 'conversation.user.text.node', key: 'agy-swarm-board-wake' },
+        { name: 'conversation.chat.node', key: 'turn-trigger' },
+      ]
+
+      for (const spec of openBoardSlotNames) {
+        await user.click(within(sidebarRender.container).getByRole('tab', { name: 'Members' }))
+        expect(
+          within(sidebarRender.container).getByRole('tab', { name: 'Members' }),
+        ).toHaveAttribute('aria-selected', 'true')
+        const slot = registeredSlots.find(
+          (entry) =>
+            entry.descriptor.name === spec.name &&
+            (spec.key === undefined || entry.descriptor.key === spec.key),
+        )
+        expect(slot?.descriptor.inject).toBeDefined()
+        const handlers = slot!.descriptor.inject!() as { readonly openBoard: (id: string) => void }
+        handlers.openBoard(fixture.snapshot.swarmId)
+        await waitFor(() => {
+          expect(
+            within(sidebarRender.container).getByRole('tab', { name: 'Board' }),
+          ).toHaveAttribute('aria-selected', 'true')
+        })
+      }
+
+      expect(
+        openedResources.filter(
+          (addr) => addr === `dsh-resource://agy-swarm/session/${fixture.snapshot.swarmId}`,
+        ).length,
+      ).toBe(7)
+
+      for (const dispose of effectDisposers) {
+        dispose()
+      }
+      effectDisposers.length = 0
+
+      const fetchCountBefore = fetchSpy.mock.calls.length
+      runHandlers.openBoard(fixture.snapshot.swarmId)
+      expect(fetchSpy.mock.calls.length).toBe(fetchCountBefore)
+    } finally {
+      fetchSpy.mockRestore()
+      for (const dispose of effectDisposers) {
+        dispose()
+      }
+    }
   })
 
   it('renders SwarmStatusBar for active swarms and hides once finished', async () => {
@@ -595,11 +849,12 @@ describe('client package', () => {
 
     render(
       <SwarmBoardTab
-        snapshot={snapshot}
-        messages={messages}
-        graph={base.graph}
-        overview={base.overview}
-        overviewStatus="ready"
+        syncState={createStaticBoardSyncState({
+          snapshot,
+          messages,
+          graph: base.graph,
+          overview: base.overview,
+        })}
         t={createClientTranslator('en')}
       />,
     )
@@ -645,11 +900,12 @@ describe('client package', () => {
     cleanup()
     render(
       <SwarmBoardTab
-        snapshot={singleChannelSnapshot}
-        messages={singleChannelMessages}
-        graph={base.graph}
-        overview={base.overview}
-        overviewStatus="ready"
+        syncState={createStaticBoardSyncState({
+          snapshot: singleChannelSnapshot,
+          messages: singleChannelMessages,
+          graph: base.graph,
+          overview: base.overview,
+        })}
         t={createClientTranslator('en')}
       />,
     )
@@ -674,11 +930,12 @@ describe('client package', () => {
 
     render(
       <SwarmBoardTab
-        snapshot={base.snapshot}
-        messages={messages}
-        graph={base.graph}
-        overview={base.overview}
-        overviewStatus="ready"
+        syncState={createStaticBoardSyncState({
+          snapshot: base.snapshot,
+          messages,
+          graph: base.graph,
+          overview: base.overview,
+        })}
         initialTab="graph"
         t={createClientTranslator('en')}
       />,
@@ -722,11 +979,12 @@ describe('client package', () => {
     const onOverviewOpenChat = vi.fn<(member: SwarmMemberView) => void>()
     render(
       <SwarmBoardTab
-        snapshot={base.snapshot}
-        messages={messages}
-        graph={base.graph}
-        overview={null}
-        overviewStatus="empty"
+        syncState={createStaticBoardSyncState({
+          snapshot: base.snapshot,
+          messages,
+          graph: base.graph,
+          overview: { status: 'empty' },
+        })}
         initialTab="overview"
         t={createClientTranslator('en')}
         onOpenWorkerChat={onOverviewOpenChat}

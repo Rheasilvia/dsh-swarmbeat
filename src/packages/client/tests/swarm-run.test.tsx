@@ -84,6 +84,28 @@ describe('SwarmRunPanel and conversation node definition', () => {
       visibility: 'visible',
       data: updatedState,
     })
+
+    expect(
+      swarmRunConversationDefinition.match({
+        type: 'plugin:agy-swarm/state',
+        data: { swarmId: runningSnapshot.swarmId, members: [] },
+      } as never),
+    ).toBeNull()
+
+    const preservedState = swarmRunConversationDefinition.update(
+      { state: updatedState } as never,
+      {
+        role: 'start' as const,
+        location,
+        event: {
+          type: 'plugin:agy-swarm/state',
+          seq: 90,
+          time: 3000,
+          data: { swarmId: runningSnapshot.swarmId, members: [{ name: 123 }] },
+        },
+      } as never,
+    )
+    expect(preservedState).toBe(updatedState)
   })
 
   it('auto-expands during running/attention, auto-collapses when finished, and wires member/board/graph actions', async () => {

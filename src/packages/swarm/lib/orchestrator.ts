@@ -7,14 +7,15 @@ import {
   isMonitorName,
   isNarratorName,
   parseMentions,
+  parseSwarmOverviewView,
   SWARM_MAX_LIVE_WORKERS_DEFAULT,
   type SwarmMemberRecord,
   type SwarmMemberRole,
   type SwarmModelDescriptor,
+  type SwarmOverviewView,
   type SwarmWorkspaceMode,
 } from '../../protocol/index.ts'
 import { buildMonitorTickPrompt, buildSystemPrompt } from '../../protocol/prompts.ts'
-import { parseSwarmOverviewView, type SwarmOverviewView } from '../../protocol/view-schema.ts'
 import {
   WakeEngine,
   type SettleTurnResult,

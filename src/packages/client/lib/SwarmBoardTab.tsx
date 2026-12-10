@@ -1,12 +1,7 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
-import type {
-  DecoratedBoardMessage,
-  SwarmGraphSnapshot,
-  SwarmMemberView,
-  SwarmOverviewView,
-  SwarmProjectionSnapshot,
-} from '../../protocol/index.ts'
+import type { SwarmMemberView } from '../../protocol/index.ts'
+import type { BoardSyncState, BoardTabRequest, SwarmBoardViewTab } from './board-sync-types.ts'
 import { colorForBoardAgent, extractLeadingBoardStatusTag } from './board-wake-parser.ts'
 import { deriveOverviewFromBoard } from './derived-overview.ts'
 import type { SwarmLocaleKey } from './locales.ts'
@@ -14,19 +9,13 @@ import { isLongBoardMessage, renderBoardMarkdown } from './markdown.tsx'
 import { SwarmGraphPanel } from './SwarmGraphPanel.tsx'
 import css from './SwarmBoardTab.module.css'
 
-export type SwarmBoardViewTab = 'board' | 'members' | 'graph' | 'overview'
-export type OverviewRenderStatus = 'ready' | 'empty' | 'error'
+export type { SwarmBoardViewTab }
 
 export interface SwarmBoardTabProps {
-  readonly snapshot: SwarmProjectionSnapshot | null
-  readonly messages: readonly DecoratedBoardMessage[]
-  readonly graph: SwarmGraphSnapshot
-  readonly overview: SwarmOverviewView | null
-  readonly overviewStatus: OverviewRenderStatus
-  readonly overviewError?: string
+  readonly syncState: BoardSyncState
   readonly initialTab?: SwarmBoardViewTab
-  readonly tabRequest?: { readonly tab: SwarmBoardViewTab; readonly nonce: number }
   readonly t: Translate<SwarmLocaleKey>
+  readonly onRetry?: () => void
   readonly onOpenWorkerChat?: (member: SwarmMemberView) => void
 }
 
@@ -42,22 +31,81 @@ type BoardQuickFilter =
   '__all__' | '__milestones__' | '__checkpoint__' | '__done__' | `agent:${string}`
 
 export function SwarmBoardTab({
-  snapshot,
-  messages,
-  graph,
-  overview,
-  overviewStatus,
-  overviewError,
+  syncState,
   initialTab = 'board',
-  tabRequest,
   t,
+  onRetry,
   onOpenWorkerChat,
 }: SwarmBoardTabProps) {
+  if (syncState.status === 'idle') {
+    return (
+      <section className={css['root']} aria-label={t('board.title')}>
+        <output className={css['syncStateBox']} data-testid="swarm-board-idle">
+          {t('board.empty')}
+        </output>
+      </section>
+    )
+  }
+
+  if (syncState.status === 'loading') {
+    return (
+      <section className={css['root']} aria-label={t('board.title')} aria-busy="true">
+        <output className={css['syncStateBox']} data-testid="swarm-board-loading">
+          {t('board.sync.loading')}
+        </output>
+      </section>
+    )
+  }
+
+  if (syncState.status === 'error') {
+    return (
+      <section className={css['root']} aria-label={t('board.title')}>
+        <div className={css['syncErrorBox']} role="alert" data-testid="swarm-board-error">
+          <strong>{t('board.sync.errorTitle')}</strong>
+          <span>{syncState.error.message}</span>
+          {onRetry !== undefined ? (
+            <button type="button" className={css['syncRetryButton']} onClick={onRetry}>
+              {t('board.sync.retry')}
+            </button>
+          ) : null}
+        </div>
+      </section>
+    )
+  }
+
+  return (
+    <SwarmBoardReadyView
+      syncState={syncState}
+      initialTab={initialTab}
+      t={t}
+      {...(onRetry !== undefined ? { onRetry } : {})}
+      {...(onOpenWorkerChat !== undefined ? { onOpenWorkerChat } : {})}
+    />
+  )
+}
+
+interface SwarmBoardReadyViewProps {
+  readonly syncState: Extract<BoardSyncState, { readonly status: 'ready' }>
+  readonly initialTab: SwarmBoardViewTab
+  readonly t: Translate<SwarmLocaleKey>
+  readonly onRetry?: () => void
+  readonly onOpenWorkerChat?: (member: SwarmMemberView) => void
+}
+
+function SwarmBoardReadyView({
+  syncState,
+  initialTab,
+  t,
+  onRetry,
+  onOpenWorkerChat,
+}: SwarmBoardReadyViewProps) {
+  const { snapshot, messages, graph, overview } = syncState.data
+  const tabRequest: BoardTabRequest | undefined = syncState.tabRequest
   const baseId = useId()
   const requestKey =
     tabRequest !== undefined
-      ? `req:${tabRequest.tab}:${String(tabRequest.nonce)}`
-      : `init:${initialTab}`
+      ? `req:${syncState.swarmId}:${tabRequest.tab}:${String(tabRequest.nonce)}`
+      : `init:${syncState.swarmId}:${initialTab}`
   const resolvedInitialTab = tabRequest?.tab ?? initialTab
   const [tabSelection, setTabSelection] = useState<{
     readonly base: string
@@ -188,16 +236,26 @@ export function SwarmBoardTab({
     tabRefs.current[targetTab]?.focus()
   }
 
-  const headSeq = snapshot?.head ?? messages[messages.length - 1]?.seq ?? 0
-  const statusLabel =
-    snapshot?.finished === true
-      ? t('board.status.finished')
-      : (snapshot?.counts.working ?? 0) > 0
-        ? t('board.status.running')
-        : t('board.status.waiting')
+  const headSeq = snapshot.head
+  const statusLabel = snapshot.finished
+    ? t('board.status.finished')
+    : snapshot.counts.working > 0
+      ? t('board.status.running')
+      : t('board.status.waiting')
 
-  const memberTabCount = snapshot?.members.length ?? graph.nodes.length
-  const titleText = snapshot?.title || t('board.title')
+  const memberTabCount = snapshot.members.length
+  const titleText = snapshot.title || t('board.title')
+
+  const showSyncBanner =
+    syncState.stream.status === 'reconnecting' ||
+    syncState.stream.degraded ||
+    syncState.refreshError !== undefined
+  const syncBannerText =
+    syncState.stream.status === 'reconnecting'
+      ? t('board.sync.reconnecting')
+      : syncState.refreshError !== undefined
+        ? syncState.refreshError.message
+        : t('board.sync.degraded')
 
   return (
     <section className={css['root']} aria-label={t('board.title')}>
@@ -210,7 +268,7 @@ export function SwarmBoardTab({
         <div className={css['headerMeta']}>
           <output
             className={css['statusBadge']}
-            data-finished={snapshot?.finished ? 'true' : 'false'}
+            data-finished={snapshot.finished ? 'true' : 'false'}
           >
             <span className={css['statusDot']} aria-hidden="true" />
             <span>{statusLabel}</span>
@@ -218,6 +276,22 @@ export function SwarmBoardTab({
           <span className={css['headPill']}>{`#${String(headSeq)}`}</span>
         </div>
       </header>
+
+      {showSyncBanner ? (
+        <output
+          className={css['syncBanner']}
+          data-testid="swarm-board-sync-banner"
+          data-stream={syncState.stream.status}
+          data-degraded={syncState.stream.degraded ? 'true' : 'false'}
+        >
+          <span>{syncBannerText}</span>
+          {onRetry !== undefined ? (
+            <button type="button" className={css['syncBannerButton']} onClick={onRetry}>
+              {t('board.sync.retry')}
+            </button>
+          ) : null}
+        </output>
+      ) : null}
 
       <div className={css['tablist']} role="tablist" aria-label={t('board.title')}>
         {TAB_ORDER.map((tabId, index) => {
@@ -567,37 +641,29 @@ export function SwarmBoardTab({
       >
         {activeTab === 'overview' ? (
           <div className={css['panelScroll']}>
-            {overviewStatus === 'error' ? (
+            {overview.status === 'error' ? (
               <div className={css['errorBox']} data-testid="swarm-overview-error" role="alert">
                 <strong>{t('overview.error')}</strong>
-                {overviewError !== undefined && overviewError.length > 0 ? (
-                  <span>{`: ${overviewError}`}</span>
-                ) : null}
+                {overview.error.length > 0 ? <span>{`: ${overview.error}`}</span> : null}
               </div>
-            ) : (overviewStatus === 'empty' || overview === null) && snapshot === null ? (
+            ) : overview.status === 'empty' &&
+              snapshot.members.length === 0 &&
+              messages.length === 0 ? (
               <div className={css['emptyBox']} data-testid="swarm-overview-empty">
                 {t('overview.empty')}
               </div>
             ) : (
               (() => {
-                const isDerived = overviewStatus === 'empty' || overview === null
-                const effectiveOverview =
-                  isDerived && snapshot !== null
-                    ? deriveOverviewFromBoard(
-                        snapshot,
-                        messages,
-                        snapshot.finished
-                          ? t('overview.derivedHeadlineDone')
-                          : t('overview.derivedHeadlineActive'),
-                      )
-                    : overview
-                if (effectiveOverview === null) {
-                  return (
-                    <div className={css['emptyBox']} data-testid="swarm-overview-empty">
-                      {t('overview.empty')}
-                    </div>
-                  )
-                }
+                const isDerived = overview.status === 'empty'
+                const effectiveOverview = isDerived
+                  ? deriveOverviewFromBoard(
+                      snapshot,
+                      messages,
+                      snapshot.finished
+                        ? t('overview.derivedHeadlineDone')
+                        : t('overview.derivedHeadlineActive'),
+                    )
+                  : overview.view
                 return (
                   <div className={css['overviewStack']}>
                     {isDerived ? (

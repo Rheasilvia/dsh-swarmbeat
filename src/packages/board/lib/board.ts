@@ -9,6 +9,7 @@ import {
   isValidMemberName,
   NATIVE_MEMBER_KEYS,
   parseMentions,
+  parseSwarmOverviewView,
   seesAllChannels,
   SWARM_DEFAULT_PAGE_BYTES,
   SWARM_MAX_LIVE_WORKERS_DEFAULT,
@@ -32,12 +33,12 @@ import {
   type SwarmMemberRole,
   type SwarmMemberState,
   type SwarmMemberView,
+  type SwarmOverviewView,
   type SwarmProjectionSnapshot,
   type SwarmStatusSnapshot,
   type SwarmWakeMode,
   type WorkspaceDescriptor,
 } from '../../protocol/index.ts'
-import { parseSwarmOverviewView, type SwarmOverviewView } from '../../protocol/view-schema.ts'
 import {
   appendJsonLine,
   byteLength,
