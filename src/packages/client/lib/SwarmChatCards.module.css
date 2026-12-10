@@ -1,0 +1,183 @@
+.cardRow {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 4px 0;
+  padding: 8px 10px;
+  border-radius: var(--dsw-radius-md, 8px);
+  border: 1px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.2));
+  background: var(--dsw-alias-bg-layer-1, rgba(128, 128, 128, 0.05));
+  color: var(--dsw-alias-label-primary, inherit);
+  font-size: 12px;
+  box-sizing: border-box;
+}
+
+.rowButton {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.rowButton:disabled {
+  cursor: default;
+}
+
+.rowButton:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary, #4d6bfe);
+  outline-offset: 2px;
+}
+
+.iconBox {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  color: var(--dsw-alias-state-business-primary, #4d6bfe);
+}
+
+.cardTitle {
+  flex: none;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary, inherit);
+}
+
+.cardSummary {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dsw-alias-label-secondary, inherit);
+}
+
+.cardState {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  background: var(--dsw-alias-bg-module-platform, rgba(128, 128, 128, 0.14));
+  color: var(--dsw-alias-label-secondary, inherit);
+}
+
+.cardRow[data-state='ok'] .cardState,
+.cardRow[data-state='done'] .cardState {
+  background: var(--dsw-alias-state-success-tertiary, rgba(22, 163, 74, 0.14));
+  color: var(--dsw-alias-state-success-primary, #16a34a);
+}
+
+.cardRow[data-state='error'] .cardState {
+  color: var(--dsw-alias-state-error-primary, #dc2626);
+}
+
+.cardRow[data-state='running'] .cardState,
+.cardRow[data-state='preparing'] .cardState {
+  background: var(--dsw-alias-state-business-tertiary, rgba(77, 107, 254, 0.14));
+  color: var(--dsw-alias-state-business-primary, #4d6bfe);
+}
+
+.detailsPre {
+  margin: 0;
+  padding: 8px;
+  border-radius: var(--dsw-radius-sm, 6px);
+  background: var(--dsw-alias-markdown-code-block, rgba(128, 128, 128, 0.1));
+  color: var(--dsw-alias-label-secondary, inherit);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.turnTailCard {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: var(--dsw-radius-lg, 10px);
+  border: 1px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.22));
+  background: var(--dsw-alias-bg-layer-2, rgba(128, 128, 128, 0.04));
+  color: var(--dsw-alias-label-primary, inherit);
+}
+
+.turnTailHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.turnTailHeading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.turnTailTitle {
+  font-size: 12px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.turnTailAction {
+  flex: none;
+  min-height: 28px;
+  padding: 4px 10px;
+  border-radius: var(--dsw-radius-sm, 6px);
+  border: 1px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.22));
+  background: var(--dsw-alias-bg-layer-1, transparent);
+  color: var(--dsw-alias-state-business-primary, #4d6bfe);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.turnTailAction:hover {
+  background: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.1));
+}
+
+.turnTailAction:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary, #4d6bfe);
+  outline-offset: 2px;
+}
+
+.turnTailChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.turnTailChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.2));
+  font-size: 11px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.turnTailLatest {
+  margin: 0;
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary, inherit);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

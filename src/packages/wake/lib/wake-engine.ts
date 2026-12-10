@@ -21,6 +21,7 @@ export interface WakeDelivery {
 export interface WakeEngineOptions {
   readonly board: Board
   readonly swarmId?: string
+  readonly coordinatorCoalesceMs?: number
   readonly logger?: WakeLogger
   readonly onWake?: (member: SwarmMemberRecord, delivery: WakeDelivery) => Promise<void> | void
 }
@@ -72,16 +73,20 @@ export class WakeEngine {
   readonly board: Board
   readonly swarmId: string
 
+  private readonly coordinatorCoalesceMs: number
   private readonly logger: WakeLogger
   private readonly onWake?:
     ((member: SwarmMemberRecord, delivery: WakeDelivery) => Promise<void> | void) | undefined
   private readonly pending = new Set<string>()
+  private readonly pendingContext = new Map<string, WakeContext>()
+  private readonly timers = new Map<string, ReturnType<typeof setTimeout>>()
   private readonly unsubscribePost: () => void
   private closed = false
 
   constructor(options: WakeEngineOptions) {
     this.board = options.board
     this.swarmId = options.swarmId ?? options.board.swarmId
+    this.coordinatorCoalesceMs = Math.max(0, options.coordinatorCoalesceMs ?? 0)
     this.logger = options.logger ?? {
       warn: (message: string) => process.stderr.write(`${message}\n`),
       error: (message: string) => process.stderr.write(`${message}\n`),
@@ -94,8 +99,23 @@ export class WakeEngine {
 
   close(): void {
     this.closed = true
+    for (const timer of this.timers.values()) {
+      clearTimeout(timer)
+    }
+    this.timers.clear()
+    this.pendingContext.clear()
     this.pending.clear()
     this.unsubscribePost()
+  }
+
+  private cancelPendingTimer(name: string): void {
+    const timer = this.timers.get(name)
+    if (timer !== undefined) {
+      clearTimeout(timer)
+      this.timers.delete(name)
+    }
+    this.pendingContext.delete(name)
+    this.pending.delete(name)
   }
 
   concerns(
@@ -155,6 +175,7 @@ export class WakeEngine {
     }
     const firstBehind = behind[0]
     if (firstBehind !== undefined) {
+      this.cancelPendingTimer(name)
       this.board.markParkBlocked(name, sinceSeq)
       this.board.updateMember(name, {
         status: 'waiting',
@@ -172,6 +193,7 @@ export class WakeEngine {
 
     const already = this.unreadFor(member, sinceSeq, { mentionsOnly })
     if (already.length > 0) {
+      this.cancelPendingTimer(name)
       this.board.updateMember(name, {
         status: 'working',
         wake_mode: 'working',
@@ -197,7 +219,7 @@ export class WakeEngine {
   evaluatePost(msg: DecoratedBoardMessage): void {
     if (this.closed) return
     for (const member of this.board.allMembers()) {
-      if (member.killed) continue
+      if (this.isWakeBlocked(member)) continue
       if (member.name === msg.agent) {
         this.board.markRead(member.name, Math.max(member.last_read_seq, msg.seq))
         continue
@@ -238,9 +260,24 @@ export class WakeEngine {
   }
 
   scheduleWake(name: string, context: WakeContext): void {
-    if (this.closed || this.pending.has(name)) return
+    if (this.closed) return
     const member = this.board.member(name)
-    if (member === null || member.killed) return
+    if (member === null || this.isWakeBlocked(member)) return
+    const delayMs = member.role === 'coordinator' ? this.coordinatorCoalesceMs : 0
+    if (delayMs > 0) {
+      this.pendingContext.set(name, context)
+      if (this.timers.has(name)) return
+      this.pending.add(name)
+      const timer = setTimeout(() => {
+        this.timers.delete(name)
+        const latest = this.pendingContext.get(name) ?? context
+        this.pendingContext.delete(name)
+        void this.flushScheduledWake(name, latest)
+      }, delayMs)
+      this.timers.set(name, timer)
+      return
+    }
+    if (this.pending.has(name)) return
     this.pending.add(name)
     queueMicrotask(() => {
       void this.flushScheduledWake(name, context)
@@ -252,7 +289,8 @@ export class WakeEngine {
     context: { readonly reason?: string; readonly triggerSeq?: number | null } = {},
   ): Promise<WakeDelivery | null> {
     const member = this.board.member(name)
-    if (member === null || member.killed) return null
+    if (member === null || this.isWakeBlocked(member)) return null
+    this.cancelPendingTimer(name)
     const wakeReason = member.status === 'stopped' ? 'revive' : (context.reason ?? 'mention')
     const messages = this.unreadFor(member, Math.max(member.last_read_seq, 0), {
       mentionsOnly: false,
@@ -386,11 +424,16 @@ export class WakeEngine {
     return { action: 'parked' }
   }
 
+  private isWakeBlocked(member: SwarmMemberRecord): boolean {
+    if (member.killed || member.finished) return true
+    return this.board.finished && member.role !== 'narrator'
+  }
+
   private async flushScheduledWake(name: string, context: WakeContext): Promise<void> {
     this.pending.delete(name)
     if (this.closed) return
     const current = this.board.member(name)
-    if (current === null || current.killed) return
+    if (current === null || this.isWakeBlocked(current)) return
     if (current.status === 'working' && current.wake_mode === 'working') return
     await this.wake(name, context)
   }

@@ -195,6 +195,14 @@ export interface SwarmGraphSnapshot {
   readonly edges: readonly SwarmGraphEdge[]
 }
 
+export interface SwarmLatestPostSummary {
+  readonly seq: number
+  readonly agent: string
+  readonly channel: string
+  readonly time: string
+  readonly preview: string
+}
+
 export interface SwarmProjectionSnapshot {
   readonly swarmId: string
   readonly title: string
@@ -203,6 +211,7 @@ export interface SwarmProjectionSnapshot {
   readonly counts: SwarmStatusCounts
   readonly members: readonly SwarmMemberView[]
   readonly channels: readonly SwarmChannelInfo[]
+  readonly latest_post?: SwarmLatestPostSummary | null
 }
 
 export interface SwarmModelDescriptor {

@@ -216,6 +216,13 @@ describe('board package', () => {
     expect(status.members.some((m) => m.name === 'beta')).toBe(false)
     expect(status.members.find((m) => m.name === 'alpha')?.state).toBe('waiting')
 
+    const projection = board.projectionSummary()
+    expect(projection.counts.live).toBe(4)
+    expect(projection.counts.killed).toBe(1)
+    const killedBeta = projection.members.find((m) => m.name === 'beta')
+    expect(killedBeta?.killed).toBe(true)
+    expect(killedBeta?.state).toBe('killed')
+
     const graph = board.graph()
     expect(graph.nodes.some((n) => n.id === 'narrator' || n.id === 'monitor')).toBe(false)
     expect(

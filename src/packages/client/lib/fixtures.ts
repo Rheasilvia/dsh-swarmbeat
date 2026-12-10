@@ -23,6 +23,13 @@ const DEFAULT_FIXTURE: SwarmScenarioFixture = {
     head: 6,
     finished: true,
     counts: { members: 5, live: 5, waiting: 5, working: 0, killed: 0 },
+    latest_post: {
+      seq: 6,
+      agent: 'coordinator',
+      channel: 'main',
+      preview: '[done] API & Web Delivery complete. Both slices and verification passed.',
+      time: '2026-12-10T12:04:08.000Z',
+    },
     members: [
       {
         name: 'coordinator',
@@ -267,6 +274,13 @@ const FORK_FIXTURE: SwarmScenarioFixture = {
     head: 4,
     finished: true,
     counts: { members: 4, live: 4, waiting: 4, working: 0, killed: 0 },
+    latest_post: {
+      seq: 4,
+      agent: 'coordinator',
+      channel: 'main',
+      preview: '[done] Fork isolation proven (#2 vs #3).',
+      time: '2026-12-10T12:12:00.000Z',
+    },
     members: [
       {
         name: 'coordinator',
@@ -448,6 +462,13 @@ const QUOTA_FIXTURE: SwarmScenarioFixture = {
     head: 4,
     finished: true,
     counts: { members: 2, live: 2, waiting: 2, working: 0, killed: 0 },
+    latest_post: {
+      seq: 4,
+      agent: 'coordinator',
+      channel: 'main',
+      preview: '[done] Quota recovery complete (#1 -> #2 -> #3).',
+      time: '2026-12-10T12:22:00.000Z',
+    },
     members: [
       {
         name: 'coordinator',
@@ -582,6 +603,13 @@ const STALL_FIXTURE: SwarmScenarioFixture = {
     head: 4,
     finished: false,
     counts: { members: 3, live: 3, waiting: 2, working: 1, killed: 0 },
+    latest_post: {
+      seq: 4,
+      agent: 'stuck',
+      channel: 'main',
+      preview: '@coordinator [done] resumed after monitor stall alert; work finished.',
+      time: '2026-12-10T12:32:00.000Z',
+    },
     members: [
       {
         name: 'coordinator',

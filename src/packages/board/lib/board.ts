@@ -27,6 +27,7 @@ import {
   type RuntimeStateFile,
   type SwarmChannelInfo,
   type SwarmGraphSnapshot,
+  type SwarmLatestPostSummary,
   type SwarmMemberRecord,
   type SwarmMemberRole,
   type SwarmMemberState,
@@ -162,6 +163,16 @@ interface InternalChannelState {
   created_by: string
   archived: boolean
   default: boolean
+}
+
+function summarizePostText(text: string): string {
+  const firstLine =
+    text
+      .split(/\r?\n/u)
+      .map((line) => line.replace(/\s+/gu, ' ').trim())
+      .find((line) => line.length > 0) ?? ''
+  if (firstLine.length <= 140) return firstLine
+  return `${firstLine.slice(0, 139)}…`
 }
 
 const NATIVE_KEY_SET = new Set<string>(NATIVE_MEMBER_KEYS)
@@ -850,33 +861,35 @@ export class Board {
     return `${member.wake_mode === 'anything' ? 'anything' : 'mentions'} after #${String(member.wait_since)}`
   }
 
+  private toMemberView(m: MutableMemberRecord): SwarmMemberView {
+    const last = this.lastPostOf(m.name)
+    return {
+      name: m.name,
+      role: m.role,
+      state: this.stateOf(m),
+      status: m.status,
+      paused: m.paused,
+      finished: m.finished,
+      parked_on: this.parkedOn(m),
+      read: m.last_read_seq,
+      last_post: last !== null ? `#${String(last.seq)} ${last.time}` : '—',
+      model: m.model,
+      channels: [...m.channels],
+      home_channel: this.homeChannelOf(m),
+      workspace: m.workspace,
+      fork_of: m.fork_of,
+      killed: m.killed,
+      conversation_id: m.conversation_id,
+      ...(m.dsh_session_id !== undefined ? { dsh_session_id: m.dsh_session_id } : {}),
+    }
+  }
+
   status(): SwarmStatusSnapshot {
     const allMembers = [...this.membersMap.values()]
     const killedCount = allMembers.filter((m) => m.killed).length
     const rows: SwarmMemberView[] = allMembers
       .filter((m) => !m.killed)
-      .map((m) => {
-        const last = this.lastPostOf(m.name)
-        return {
-          name: m.name,
-          role: m.role,
-          state: this.stateOf(m),
-          status: m.status,
-          paused: m.paused,
-          finished: m.finished,
-          parked_on: this.parkedOn(m),
-          read: m.last_read_seq,
-          last_post: last !== null ? `#${String(last.seq)} ${last.time}` : '—',
-          model: m.model,
-          channels: [...m.channels],
-          home_channel: this.homeChannelOf(m),
-          workspace: m.workspace,
-          fork_of: m.fork_of,
-          killed: false,
-          conversation_id: m.conversation_id,
-          ...(m.dsh_session_id !== undefined ? { dsh_session_id: m.dsh_session_id } : {}),
-        }
-      })
+      .map((m) => this.toMemberView(m))
     return {
       title: this.titleValue,
       head: this.head,
@@ -1054,14 +1067,28 @@ export class Board {
 
   projectionSummary(): SwarmProjectionSnapshot {
     const st = this.status()
+    const allPosts = this.posts()
+    const latest = allPosts[allPosts.length - 1]
+    const latestPost: SwarmLatestPostSummary | null =
+      latest !== undefined
+        ? {
+            seq: latest.seq,
+            agent: latest.agent,
+            channel: latest.channel ?? 'main',
+            time: latest.time,
+            preview: summarizePostText(latest.text),
+          }
+        : null
+    const projectionMembers = [...this.membersMap.values()].map((m) => this.toMemberView(m))
     return {
       swarmId: this.swarmId,
       title: this.titleValue,
       head: this.head,
       finished: this.finishedFlag,
       counts: st.counts,
-      members: st.members,
+      members: projectionMembers,
       channels: this.listChannels(),
+      latest_post: latestPost,
     }
   }
 

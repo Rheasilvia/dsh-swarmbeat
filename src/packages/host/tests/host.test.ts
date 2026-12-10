@@ -78,6 +78,9 @@ interface MockAgentHandle {
     (payload: { agent: Agent; turn: number; signal: AbortSignal }) => Promise<void> | void
   >
   readonly statusListeners: Array<(payload: { agent: Agent; status: 'idle' | 'running' }) => void>
+  readonly sessionEventListeners: Array<
+    (session: Agent['session'], event: { readonly type: string }) => void
+  >
   readonly requestErrorListeners: Array<
     (
       payload: {
@@ -123,6 +126,7 @@ function createMockHarness(ctx: Context, workspaceDir: string) {
     const modelSelections: ModelSelection[] = []
     const stopListeners: MockAgentHandle['stopListeners'] = []
     const statusListeners: MockAgentHandle['statusListeners'] = []
+    const sessionEventListeners: MockAgentHandle['sessionEventListeners'] = []
     const requestErrorListeners: MockAgentHandle['requestErrorListeners'] = []
     let currentSelection: ModelSelection = {
       provider: options.provider ?? 'mock',
@@ -136,6 +140,8 @@ function createMockHarness(ctx: Context, workspaceDir: string) {
           stopListeners.push(listener as MockAgentHandle['stopListeners'][number])
         } else if (event === 'agent/status') {
           statusListeners.push(listener as MockAgentHandle['statusListeners'][number])
+        } else if (event === 'session/event') {
+          sessionEventListeners.push(listener as MockAgentHandle['sessionEventListeners'][number])
         } else if (event === 'agent/request-error') {
           requestErrorListeners.push(listener as MockAgentHandle['requestErrorListeners'][number])
         }
@@ -150,7 +156,10 @@ function createMockHarness(ctx: Context, workspaceDir: string) {
         },
         restrict(filter: ToolRestriction) {
           restrictions.push(filter)
-          return () => {}
+          return () => {
+            const idx = restrictions.indexOf(filter)
+            if (idx >= 0) restrictions.splice(idx, 1)
+          }
         },
       },
       systemPrompt: {
@@ -214,6 +223,7 @@ function createMockHarness(ctx: Context, workspaceDir: string) {
       modelSelections,
       stopListeners,
       statusListeners,
+      sessionEventListeners,
       requestErrorListeners,
     }
     agents.set(sessionId, handle)
@@ -933,5 +943,158 @@ describe('host package', () => {
       }),
     )
     expect(postResp.status).toBe(405)
+  })
+
+  it('denies send_message/list_agents on coordinator & workers, uses board-wake notices, and toggles restriction across [done] and reopen', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-agy-swarm-lifecycle-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, ws)
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootSession = mock.createMockAgent('root-lifecycle')
+    await mock.commands.get('agy-swarm')!.handler({
+      commandId: 'cmd-lc-1' as never,
+      agent: rootSession.agent,
+      rawInput: 'build round 1',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    expect(rootSession.restrictions).toHaveLength(1)
+    expect(rootSession.restrictions[0]?.deny).toContain('send_message')
+    expect(rootSession.restrictions[0]?.deny).toContain('list_agents')
+    expect(rootSession.restrictions[0]?.deny).toContain('interrupt_agent')
+    expect(rootSession.restrictions[0]?.deny).toContain('wait_agent')
+    expect(rootSession.restrictions[0]?.deny).toContain('session_send_message')
+
+    const rootExec = {
+      agent: rootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    await rootSession.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: 'worker-lc', brief: 'run round 1' }, rootExec)
+
+    const workerId = mock.activations[0]!.childId!
+    const workerHandle = mock.agents.get(workerId)!
+    expect(workerHandle.restrictions[0]?.deny).toContain('send_message')
+    expect(workerHandle.restrictions[0]?.deny).toContain('list_agents')
+
+    for (const statusListener of rootSession.statusListeners) {
+      statusListener({ agent: rootSession.agent, status: 'running' })
+    }
+    await rootSession.tools
+      .get('post_message')!
+      .execute({ text: '@worker-lc please wake up' }, rootExec)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+
+    expect(workerHandle.followups.length).toBeGreaterThan(0)
+    const wakeMsg = workerHandle.followups[workerHandle.followups.length - 1]!
+    expect(wakeMsg.source.kind).toBe('agy-swarm/board-wake')
+    expect((wakeMsg.source as { readonly form?: string }).form).toBe('notice')
+
+    await rootSession.tools
+      .get('post_message')!
+      .execute({ text: '[done] round 1 complete' }, rootExec)
+
+    expect(rootSession.restrictions).toHaveLength(0)
+
+    const published = [...mock.projections.values()]
+    expect(published.length).toBeGreaterThan(0)
+    const latestSnapshot = rootSession.agent.session
+      .snapshotEvents()
+      .map((ev) => pluginRecordOf(ev))
+      .filter((record) => record?.type === 'plugin:agy-swarm/state')
+      .map(
+        (record) =>
+          record?.data as
+            { readonly latest_post?: { readonly preview?: string } | null } | undefined,
+      )
+      .at(-1)
+    expect(latestSnapshot?.latest_post?.preview).toContain('[done] round 1 complete')
+
+    await mock.commands.get('agy-swarm')!.handler({
+      commandId: 'cmd-lc-2' as never,
+      agent: rootSession.agent,
+      rawInput: 'build round 2',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    expect(rootSession.restrictions).toHaveLength(1)
+    expect(rootSession.restrictions[0]?.deny).toContain('send_message')
+  })
+
+  it('unlocks coordinator board tools on back-to-back session/event turn/start without agent/status running transition', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-agy-swarm-turnstart-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, ws)
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootSession = mock.createMockAgent('root-turnstart')
+    await mock.commands.get('agy-swarm')!.handler({
+      commandId: 'cmd-ts-1' as never,
+      agent: rootSession.agent,
+      rawInput: 'verify back-to-back turn unlock',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const rootExec = {
+      agent: rootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    await rootSession.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: 'worker-ts', brief: 'work' }, rootExec)
+
+    expect(rootSession.tools.has('post_message')).toBe(false)
+    expect(rootSession.tools.has('read_board')).toBe(false)
+    expect(rootSession.tools.has('swarm_wait')).toBe(false)
+
+    for (const listener of rootSession.sessionEventListeners) {
+      listener(rootSession.agent.session, { type: 'turn/start' })
+    }
+
+    expect(rootSession.tools.has('post_message')).toBe(true)
+    expect(rootSession.tools.has('read_board')).toBe(true)
+    expect(rootSession.tools.has('swarm_wait')).toBe(true)
+
+    const orchestrator = (
+      ctx as { agySwarm?: { getSwarm: (id?: string) => unknown } }
+    ).agySwarm?.getSwarm('root-turnstart') as
+      | {
+          readonly board: { member: (n: string) => { readonly boardToolsUnlocked: boolean } | null }
+        }
+      | undefined
+    expect(orchestrator?.board.member('coordinator')?.boardToolsUnlocked).toBe(true)
   })
 })

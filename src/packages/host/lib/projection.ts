@@ -5,6 +5,7 @@ import { appendPluginRecord, pluginRecordOf } from '@deepseek-ai/dsh-session-sto
 import { z } from 'zod'
 import type {
   SwarmChannelInfo,
+  SwarmLatestPostSummary,
   SwarmMemberView,
   SwarmProjectionSnapshot,
   WorkspaceDescriptor,
@@ -104,21 +105,41 @@ const ChannelInfoSchema = z
     }
   })
 
-const SwarmProjectionSnapshotSchema: z.ZodType<SwarmProjectionSnapshot> = z.object({
-  swarmId: z.string(),
-  title: z.string(),
-  head: z.number(),
-  finished: z.boolean(),
-  counts: z.object({
-    members: z.number(),
-    live: z.number(),
-    waiting: z.number(),
-    working: z.number(),
-    killed: z.number(),
-  }),
-  members: z.array(MemberViewSchema),
-  channels: z.array(ChannelInfoSchema),
+const LatestPostSummarySchema: z.ZodType<SwarmLatestPostSummary> = z.object({
+  seq: z.number(),
+  agent: z.string(),
+  channel: z.string(),
+  time: z.string(),
+  preview: z.string(),
 })
+
+const SwarmProjectionSnapshotSchema: z.ZodType<SwarmProjectionSnapshot> = z
+  .object({
+    swarmId: z.string(),
+    title: z.string(),
+    head: z.number(),
+    finished: z.boolean(),
+    counts: z.object({
+      members: z.number(),
+      live: z.number(),
+      waiting: z.number(),
+      working: z.number(),
+      killed: z.number(),
+    }),
+    members: z.array(MemberViewSchema),
+    channels: z.array(ChannelInfoSchema),
+    latest_post: LatestPostSummarySchema.nullable().optional(),
+  })
+  .transform((value): SwarmProjectionSnapshot => ({
+    swarmId: value.swarmId,
+    title: value.title,
+    head: value.head,
+    finished: value.finished,
+    counts: value.counts,
+    members: value.members,
+    channels: value.channels,
+    ...(value.latest_post !== undefined ? { latest_post: value.latest_post } : {}),
+  }))
 
 const NullableSwarmProjectionSchema: z.ZodType<SwarmProjectionSnapshot | null> =
   SwarmProjectionSnapshotSchema.nullable()

@@ -31,6 +31,7 @@ export interface SwarmOrchestratorOptions {
   readonly workspaceRoot?: string
   readonly maxLiveWorkers?: number
   readonly monitorIntervalMs?: number
+  readonly coordinatorCoalesceMs?: number
   readonly openBoardCommand?: string
   readonly logger?: WakeLogger
   readonly adapter: SwarmAgentAdapter
@@ -138,6 +139,9 @@ export class SwarmOrchestrator {
     this.wake = new WakeEngine({
       board: this.board,
       swarmId: this.swarmId,
+      ...(options.coordinatorCoalesceMs !== undefined
+        ? { coordinatorCoalesceMs: options.coordinatorCoalesceMs }
+        : {}),
       logger: this.logger,
       onWake: async (memberSnapshot, delivery) => {
         await this.forwardWake(memberSnapshot, delivery)
@@ -214,6 +218,26 @@ export class SwarmOrchestrator {
     const added = this.board.addMember(memberInput)
     this.emitStateChanged()
     return added
+  }
+
+  async reopen(options: { readonly model?: string } = {}): Promise<SwarmMemberRecord> {
+    this.ensureCoordinator(options)
+    this.board.setFinished(false)
+    const updated = this.board.updateMember('coordinator', {
+      finished: false,
+      status: 'working',
+      phase: 'running',
+      wake_mode: 'working',
+      wait_since: 0,
+      paused: false,
+      ...(options.model !== undefined
+        ? { model: options.model, desired_model: options.model, applied_model: options.model }
+        : {}),
+    })
+    this.adapter.onSwarmReopened?.()
+    await this.board.postSystem('[reopened] Starting a new swarm round on this board.')
+    this.emitStateChanged()
+    return updated
   }
 
   onTurnStart(memberName: string): SwarmMemberRecord | null {
@@ -798,8 +822,32 @@ export class SwarmOrchestrator {
         finished: true,
         status: 'waiting',
         phase: 'done',
+        wake_mode: 'mentions',
+        wait_since: posted.seq,
+        paused: false,
       })
       this.stopAllMonitorTimers()
+      for (const name of this.board.memberNames()) {
+        const entry = this.board.member(name)
+        if (
+          entry === null ||
+          entry.role === 'coordinator' ||
+          entry.role === 'narrator' ||
+          isNarratorName(entry.name) ||
+          entry.killed
+        ) {
+          continue
+        }
+        const stopped = this.board.updateMember(entry.name, {
+          status: 'stopped',
+          phase: 'stopped',
+          wake_mode: 'mentions',
+          wait_since: posted.seq,
+          paused: false,
+        })
+        await this.adapter.stopMember(stopped)
+      }
+      await this.adapter.onSwarmFinished?.()
     }
     this.emitStateChanged()
     return {

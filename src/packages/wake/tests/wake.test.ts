@@ -7,13 +7,16 @@ import { describeWakeEngine, WakeEngine, type WakeDelivery } from '../index.ts'
 
 const createdDirs: string[] = []
 
-function tick(): Promise<void> {
+function tick(ms = 25): Promise<void> {
   return new Promise((resolve) => {
-    setTimeout(resolve, 25)
+    setTimeout(resolve, ms)
   })
 }
 
-async function setupWake(names: readonly string[] = ['alpha']): Promise<{
+async function setupWake(
+  names: readonly string[] = ['alpha'],
+  options?: { readonly coordinatorCoalesceMs?: number },
+): Promise<{
   readonly board: Board
   readonly engine: WakeEngine
   readonly woke: Array<{ readonly name: string; readonly delivery: WakeDelivery }>
@@ -50,6 +53,9 @@ async function setupWake(names: readonly string[] = ['alpha']): Promise<{
   const engine = new WakeEngine({
     board,
     swarmId: 'wake',
+    ...(options?.coordinatorCoalesceMs !== undefined
+      ? { coordinatorCoalesceMs: options.coordinatorCoalesceMs }
+      : {}),
     logger: {
       warn: (message: string) => warnings.push(message),
       error: () => {},
@@ -222,5 +228,48 @@ describe('wake package', () => {
     expect(woke).toHaveLength(0)
     engine.close()
     board.close()
+  })
+
+  it('coalesces rapid coordinator wakes while keeping worker wakes immediate and cancelling safely on close/finish', async () => {
+    const { board, engine, woke } = await setupWake(['art', 'ai', 'core'], {
+      coordinatorCoalesceMs: 45,
+    })
+    board.updateMember('coordinator', { status: 'waiting', wake_mode: 'mentions', wait_since: 0 })
+
+    await board.append({ agent: 'art', text: '@coordinator first update' })
+    await board.append({ agent: 'ai', text: '@coordinator second update' })
+    await board.append({ agent: 'core', text: '@coordinator third update' })
+    expect(woke).toHaveLength(0)
+
+    await board.append({ agent: 'art', text: '@ai quick peer ping' })
+    await tick(10)
+    expect(woke.filter((entry) => entry.name === 'ai')).toHaveLength(1)
+    expect(woke.filter((entry) => entry.name === 'coordinator')).toHaveLength(0)
+
+    await tick(60)
+    const coordWakes = woke.filter((entry) => entry.name === 'coordinator')
+    expect(coordWakes).toHaveLength(1)
+    expect(coordWakes[0]?.delivery.seqs).toEqual([1, 2, 3, 4])
+    expect(coordWakes[0]?.delivery.triggerSeq).toBe(3)
+
+    board.updateMember('coordinator', { status: 'waiting', wake_mode: 'mentions', wait_since: 4 })
+    await board.append({ agent: 'art', text: '@coordinator before close' })
+    engine.close()
+    await tick(60)
+    expect(woke.filter((entry) => entry.name === 'coordinator')).toHaveLength(1)
+    board.close()
+
+    const finishedCase = await setupWake(['worker'], { coordinatorCoalesceMs: 35 })
+    finishedCase.board.updateMember('coordinator', {
+      status: 'waiting',
+      wake_mode: 'mentions',
+      wait_since: 0,
+    })
+    await finishedCase.board.append({ agent: 'worker', text: '@coordinator right before finish' })
+    finishedCase.board.setFinished(true)
+    await tick(55)
+    expect(finishedCase.woke).toHaveLength(0)
+    finishedCase.engine.close()
+    finishedCase.board.close()
   })
 })

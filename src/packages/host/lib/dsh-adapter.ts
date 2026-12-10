@@ -3,7 +3,7 @@ import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { installModelSelection, type Agent, type ModelSelection } from '@deepseek-ai/dsh-agent'
-import { createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
+import { boundContextSummary, createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-subagent'
 import {
@@ -28,16 +28,72 @@ import {
 import { publishSwarmProjection } from './projection.ts'
 import { buildSwarmToolsForMember, SWARM_DENIED_BUILTIN_TOOLS } from './tool-definitions.ts'
 
+declare module '@deepseek-ai/dsh-llm' {
+  interface MessageSourceMap {
+    'agy-swarm/board-wake': {
+      readonly kind: 'agy-swarm/board-wake'
+      readonly form: 'notice'
+      readonly summary: string
+      readonly reason?: string
+      readonly seqs?: readonly number[]
+    }
+  }
+}
+
 interface PendingMemberSetup {
   readonly spec: CreateMemberSpec
   readonly dshSubagentName: string
   readonly viaStartActivation: boolean
 }
 
-function makeRelayMessage(text: string): UserMessage {
+function summarizeWakeText(text: string): string {
+  const firstLine =
+    text
+      .split(/\r?\n/u)
+      .map((line) => line.replace(/\s+/gu, ' ').trim())
+      .find((line) => line.length > 0) ?? 'Swarm board update'
+  return boundContextSummary(firstLine)
+}
+
+function summarizeDelivery(delivery: SwarmTurnDelivery): string {
+  if (delivery.messages.length === 1) {
+    const msg = delivery.messages[0]
+    if (msg !== undefined) {
+      const preview = summarizeWakeText(msg.text)
+      return boundContextSummary(`#${String(msg.seq)} @${msg.agent}: ${preview}`)
+    }
+  }
+  if (delivery.messages.length > 1) {
+    const first = delivery.messages[0]
+    const last = delivery.messages[delivery.messages.length - 1]
+    const senders = [...new Set(delivery.messages.map((msg) => `@${msg.agent}`))]
+    if (first !== undefined && last !== undefined) {
+      return boundContextSummary(
+        `${String(delivery.messages.length)} updates · ${senders.join(', ')} (#${String(first.seq)}–#${String(last.seq)})`,
+      )
+    }
+  }
+  return summarizeWakeText(delivery.text)
+}
+
+function makeBoardWakeMessage(
+  text: string,
+  options?: {
+    readonly summary?: string
+    readonly reason?: string
+    readonly seqs?: readonly number[]
+  },
+): UserMessage {
+  const summary = boundContextSummary(options?.summary ?? summarizeWakeText(text))
   return createUserMessage({
     content: [{ type: 'text', text }],
-    source: { kind: 'user' },
+    source: {
+      kind: 'agy-swarm/board-wake',
+      form: 'notice',
+      summary,
+      ...(options?.reason !== undefined ? { reason: options.reason } : {}),
+      ...(options?.seqs !== undefined && options.seqs.length > 0 ? { seqs: options.seqs } : {}),
+    },
   })
 }
 
@@ -98,6 +154,7 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
   private orchestrator: SwarmOrchestrator | null = null
   private coordinatorInitialized = false
   private coordinatorBoardToolsRegistered = false
+  private coordinatorRestrictionDisposer: (() => void) | null = null
   private disposed = false
 
   constructor(ctx: Context, rootAgent: Agent, onChildRegistered?: (sessionId: string) => void) {
@@ -210,10 +267,18 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
       })
       if (spec.forkFrom !== null) {
         handle.agent.inject(
-          makeRelayMessage(`${spec.forkFrom.forkNotice}\n\n${spec.forkFrom.forkPreamble}`),
+          makeBoardWakeMessage(`${spec.forkFrom.forkNotice}\n\n${spec.forkFrom.forkPreamble}`, {
+            summary: `Fork context inherited from @${spec.forkFrom.name}`,
+            reason: 'fork_notice',
+          }),
         )
       }
-      handle.agent.followup(makeRelayMessage(`@${spec.name} ${spec.brief}`))
+      handle.agent.followup(
+        makeBoardWakeMessage(`@${spec.name} ${spec.brief}`, {
+          summary: `Assignment for @${spec.name}`,
+          reason: 'assignment',
+        }),
+      )
       this.initialDelivered.add(spec.name)
       return {
         conversationId: handle.agent.id,
@@ -233,7 +298,13 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
     }
     const agent = await this.ensureLiveAgent(member)
     if (agent === null) return
-    agent.followup(makeRelayMessage(delivery.text))
+    agent.followup(
+      makeBoardWakeMessage(delivery.text, {
+        summary: summarizeDelivery(delivery),
+        reason: delivery.reason,
+        seqs: delivery.seqs,
+      }),
+    )
   }
 
   async switchModel(member: SwarmMemberRecord, model: string, notice: string): Promise<void> {
@@ -248,7 +319,12 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
         agent.model.select(nextSelection)
       }
     }
-    agent.inject(makeRelayMessage(notice))
+    agent.inject(
+      makeBoardWakeMessage(notice, {
+        summary: `Switched model to ${model}`,
+        reason: 'model_switch',
+      }),
+    )
   }
 
   async stopMember(member: SwarmMemberRecord): Promise<void> {
@@ -361,8 +437,17 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
     publishSwarmProjection(this.rootAgent.session, snapshot)
   }
 
+  onSwarmFinished(): void {
+    this.releaseCoordinatorRestriction()
+  }
+
+  onSwarmReopened(): void {
+    this.applyCoordinatorRestriction()
+  }
+
   dispose(): void {
     this.disposed = true
+    this.releaseCoordinatorRestriction()
     for (const timer of this.timers.values()) {
       clearInterval(timer)
     }
@@ -389,6 +474,7 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
     const orchestrator = this.requireOrchestrator()
     const tools = buildSwarmToolsForMember(orchestrator, 'coordinator')
     this.disposers.push(this.rootAgent.ctx.tools.register(tools.swarm))
+    this.applyCoordinatorRestriction()
     this.disposers.push(
       this.rootAgent.ctx.systemPrompt.section({
         name: 'agy-swarm',
@@ -397,6 +483,24 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
         interpolate: false,
       }),
     )
+  }
+
+  private applyCoordinatorRestriction(): void {
+    if (this.coordinatorRestrictionDisposer !== null) return
+    this.coordinatorRestrictionDisposer = this.rootAgent.ctx.tools.restrict({
+      deny: [...SWARM_DENIED_BUILTIN_TOOLS],
+    })
+  }
+
+  private releaseCoordinatorRestriction(): void {
+    const dispose = this.coordinatorRestrictionDisposer
+    if (dispose === null) return
+    this.coordinatorRestrictionDisposer = null
+    try {
+      dispose()
+    } catch {
+      return
+    }
   }
 
   private wireCreatedHook(): void {
@@ -494,10 +598,20 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
         orchestrator.onTurnStart(memberName)
       }
     })
+    const unsubTurnStart = agent.ctx.on('session/event', (subject, event) => {
+      if (subject === agent.session && event.type === 'turn/start') {
+        orchestrator.onTurnStart(memberName)
+      }
+    })
     const unsubStop = agent.ctx.on('agent/turn-stopping', async () => {
       const guard = orchestrator.checkStop(memberName)
       if (!guard.allow) {
-        agent.steer(makeRelayMessage(guard.note))
+        agent.steer(
+          makeBoardWakeMessage(guard.note, {
+            summary: 'Unread board mention requires read_board before waiting',
+            reason: 'park_guard',
+          }),
+        )
         return
       }
       await orchestrator.settleAfterTurn(memberName)
@@ -509,7 +623,7 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
       }
       return next()
     })
-    this.disposers.push(unsubStatus, unsubStop, unsubErr)
+    this.disposers.push(unsubStatus, unsubTurnStart, unsubStop, unsubErr)
   }
 
   private shouldUseSubagentActivation(spec: CreateMemberSpec): boolean {

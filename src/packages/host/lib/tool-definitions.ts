@@ -18,6 +18,11 @@ const GENERIC_JSON_OUTPUT = {
 export const SWARM_DENIED_BUILTIN_TOOLS = [
   'subagent',
   'subagent_fork',
+  'send_message',
+  'list_agents',
+  'interrupt_agent',
+  'wait_agent',
+  'session_send_message',
   'subagent_list',
   'subagent_message',
   'subagent_interrupt',

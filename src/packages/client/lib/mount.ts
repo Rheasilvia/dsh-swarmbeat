@@ -1,7 +1,8 @@
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
-import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type {} from '@deepseek-ai/dsh-client-ui-chat/client'
+import type { UserTextNodeProps } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type { SessionActivity } from '@deepseek-ai/dsh-client-ui-session-panel/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
@@ -10,12 +11,32 @@ import { createElement, useEffect, useState } from 'react'
 import type {
   DecoratedBoardMessage,
   SwarmGraphSnapshot,
+  SwarmMemberView,
   SwarmOverviewView,
   SwarmProjectionSnapshot,
 } from '../../protocol/index.ts'
 import { en, SWARM_LOCALE_NAMESPACE, zh, type SwarmLocaleKey } from './locales.ts'
-import { SwarmBoardTab, type OverviewRenderStatus } from './SwarmBoardTab.tsx'
+import { SWARM_RUN_NODE_KIND, swarmRunConversationDefinition } from './swarm-run-definition.ts'
+import {
+  SwarmBoardTab,
+  type OverviewRenderStatus,
+  type SwarmBoardViewTab,
+} from './SwarmBoardTab.tsx'
+import { SwarmCommandCard, SwarmToolCard } from './SwarmChatCards.tsx'
+import {
+  SWARM_COMMAND_RULE_ID,
+  SwarmCommandPill,
+  swarmCommandUserTextRule,
+} from './SwarmCommandPill.tsx'
+import {
+  SWARM_LEGACY_WAKE_RULE_ID,
+  SwarmLegacyWakeBubble,
+  swarmLegacyWakeUserTextRule,
+} from './SwarmLegacyWakeBubble.tsx'
+import { SwarmRunPanel } from './SwarmRunPanel.tsx'
 import { SwarmSessionSection } from './SwarmSessionSection.tsx'
+import { SwarmStatusBar } from './SwarmStatusBar.tsx'
+import { SwarmTurnTriggerView } from './SwarmTurnTriggerView.tsx'
 import {
   fetchSwarmGraph,
   fetchSwarmMessages,
@@ -34,10 +55,29 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface SessionStandardProps {
     sessionId: string
   }
+  interface SlotMap {
+    'tool.call.toolview': {
+      kind: 'keyed'
+      scope: 'session'
+      owner: {
+        readonly phase: 'preparing' | 'start' | 'result'
+        readonly toolName: string
+        readonly block: {
+          readonly argsRaw?: string
+          readonly call?: { readonly argsRaw?: string }
+          readonly kind?: string
+          readonly content?: ReadonlyArray<{ readonly type?: string; readonly text?: string }>
+          readonly error?: { readonly name?: string; readonly code?: string }
+          readonly isError?: boolean
+        }
+      }
+    }
+  }
 }
 
 const SWARM_TAB_PROVIDER_ID = 'dsh-agy-swarm'
 const SWARM_RESOURCE_PREFIX = 'dsh-resource://agy-swarm/session/'
+const SWARM_TOOL_VIEWS = ['swarm', 'post_message', 'read_board', 'swarm_wait'] as const
 const EMPTY_ACTIVITIES: readonly SessionActivity[] = Object.freeze([])
 
 function SwarmActivityIcon() {
@@ -77,6 +117,78 @@ type SwarmSessionSectionSlotProps = PropsRuntime<'conversation.session.panel.sec
 type SwarmSessionActionsSlotProps = PropsRuntime<'conversation.session.panel.section.actions'> &
   PropsLocale<typeof SWARM_LOCALE_NAMESPACE>
 
+interface BoardTabRequest {
+  readonly swarmId: string
+  readonly tab: SwarmBoardViewTab
+  readonly nonce: number
+}
+
+const pendingBoardTabBySwarm = new Map<string, BoardTabRequest>()
+const boardTabListeners = new Map<string, Set<(req: BoardTabRequest) => void>>()
+let boardTabNonce = 0
+
+function requestBoardTab(swarmId: string, tab: SwarmBoardViewTab): BoardTabRequest {
+  boardTabNonce += 1
+  const req: BoardTabRequest = { swarmId, tab, nonce: boardTabNonce }
+  pendingBoardTabBySwarm.set(swarmId, req)
+  const listeners = boardTabListeners.get(swarmId)
+  if (listeners !== undefined) {
+    for (const listener of listeners) {
+      listener(req)
+    }
+  }
+  return req
+}
+
+function subscribeBoardTabRequest(
+  swarmId: string,
+  listener: (req: BoardTabRequest) => void,
+): () => void {
+  let set = boardTabListeners.get(swarmId)
+  if (set === undefined) {
+    set = new Set()
+    boardTabListeners.set(swarmId, set)
+  }
+  set.add(listener)
+  return () => {
+    set.delete(listener)
+    if (set.size === 0) {
+      boardTabListeners.delete(swarmId)
+    }
+  }
+}
+
+interface OpenSwarmDockHandlers {
+  openBoard: (swarmId: string) => void
+  openWorkerChat: (member: SwarmMemberView) => void
+}
+
+interface OpenSwarmRunHandlers {
+  openBoard: (swarmId: string) => void
+  openGraph: (swarmId: string) => void
+  openWorkerChat: (member: SwarmMemberView) => void
+}
+
+type SwarmDockSlotProps = PropsRuntime<'conversation.input.dock'> &
+  PropsLocale<typeof SWARM_LOCALE_NAMESPACE> &
+  InjectFace<OpenSwarmDockHandlers>
+type SwarmCommandSlotProps = PropsRuntime<'conversation.chat.commandview'> &
+  PropsLocale<typeof SWARM_LOCALE_NAMESPACE>
+type SwarmToolSlotProps = PropsRuntime<'tool.call.toolview'> &
+  PropsLocale<typeof SWARM_LOCALE_NAMESPACE>
+type SwarmRunSlotProps = PropsRuntime<'conversation.chat.node', typeof SWARM_RUN_NODE_KIND> &
+  PropsLocale<typeof SWARM_LOCALE_NAMESPACE> &
+  InjectFace<OpenSwarmRunHandlers>
+type SwarmCommandPillSlotProps = UserTextNodeProps<typeof SWARM_COMMAND_RULE_ID> &
+  PropsLocale<typeof SWARM_LOCALE_NAMESPACE> &
+  InjectFace<OpenSwarmBoardHandler>
+type SwarmLegacyWakeSlotProps = UserTextNodeProps<typeof SWARM_LEGACY_WAKE_RULE_ID> &
+  PropsLocale<typeof SWARM_LOCALE_NAMESPACE> &
+  InjectFace<OpenSwarmBoardHandler>
+type SwarmTurnTriggerSlotProps = PropsRuntime<'conversation.chat.node', 'turn-trigger'> &
+  PropsLocale<typeof SWARM_LOCALE_NAMESPACE> &
+  InjectFace<OpenSwarmBoardHandler>
+
 type SwarmSidebarTabSlotProps = PropsRuntime<'sidebar.right.pane.tab'> &
   PropsLocale<typeof SWARM_LOCALE_NAMESPACE>
 
@@ -89,6 +201,134 @@ function readSwarmProjection(
   const entry = projectionsBySession[sessionId]
   const raw = entry?.values['agySwarm']
   return raw !== undefined && raw !== null ? (raw as SwarmProjectionSnapshot) : null
+}
+
+function SwarmDockSlotComponent({
+  sessionId,
+  useSessions,
+  openBoard,
+  openWorkerChat,
+  t,
+}: SwarmDockSlotProps) {
+  const snapshot = useSessions((state) =>
+    readSwarmProjection(
+      state.projectionsBySession as Readonly<
+        Record<string, { readonly values: Readonly<Record<string, unknown>> }>
+      >,
+      sessionId,
+    ),
+  )
+  return createElement(SwarmStatusBar, {
+    snapshot,
+    t,
+    onOpenBoard: () => {
+      if (snapshot !== null) openBoard(snapshot.swarmId)
+    },
+    onOpenWorkerChat: openWorkerChat,
+  })
+}
+
+function SwarmCommandSlotComponent({ node, t }: SwarmCommandSlotProps) {
+  return createElement(SwarmCommandCard, {
+    node,
+    t,
+  })
+}
+
+function SwarmToolSlotComponent({ phase, toolName, block, t }: SwarmToolSlotProps) {
+  return createElement(SwarmToolCard, {
+    phase,
+    toolName,
+    block,
+    t,
+  })
+}
+
+function SwarmRunSlotComponent({
+  node,
+  openBoard,
+  openGraph,
+  openWorkerChat,
+  t,
+}: SwarmRunSlotProps) {
+  const snapshot = node.data.snapshot
+  return createElement(SwarmRunPanel, {
+    snapshot,
+    t,
+    onOpenBoard: () => openBoard(snapshot.swarmId),
+    onOpenGraph: () => openGraph(snapshot.swarmId),
+    onOpenWorkerChat: openWorkerChat,
+  })
+}
+
+function SwarmCommandPillSlotComponent({
+  sessionId,
+  raw,
+  interactive,
+  useSessions,
+  openBoard,
+  t,
+}: SwarmCommandPillSlotProps) {
+  const snapshot = useSessions((state) =>
+    readSwarmProjection(
+      state.projectionsBySession as Readonly<
+        Record<string, { readonly values: Readonly<Record<string, unknown>> }>
+      >,
+      sessionId,
+    ),
+  )
+  return createElement(SwarmCommandPill, {
+    raw,
+    interactive,
+    t,
+    onOpenBoard: () => openBoard(snapshot?.swarmId ?? sessionId),
+  })
+}
+
+function SwarmLegacyWakeSlotComponent({
+  sessionId,
+  raw,
+  interactive,
+  useSessions,
+  openBoard,
+  t,
+}: SwarmLegacyWakeSlotProps) {
+  const snapshot = useSessions((state) =>
+    readSwarmProjection(
+      state.projectionsBySession as Readonly<
+        Record<string, { readonly values: Readonly<Record<string, unknown>> }>
+      >,
+      sessionId,
+    ),
+  )
+  return createElement(SwarmLegacyWakeBubble, {
+    raw,
+    interactive,
+    t,
+    onOpenBoard: () => openBoard(snapshot?.swarmId ?? sessionId),
+  })
+}
+
+function SwarmTurnTriggerSlotComponent({
+  sessionId,
+  node,
+  useSessions,
+  openBoard,
+  t,
+}: SwarmTurnTriggerSlotProps) {
+  const snapshot = useSessions((state) =>
+    readSwarmProjection(
+      state.projectionsBySession as Readonly<
+        Record<string, { readonly values: Readonly<Record<string, unknown>> }>
+      >,
+      sessionId,
+    ),
+  )
+  return createElement(SwarmTurnTriggerView, {
+    node,
+    t,
+    ...(snapshot !== null ? { onOpenBoard: () => openBoard(snapshot.swarmId) } : {}),
+  })
 }
 
 function SessionSectionSlotComponent({
@@ -143,10 +383,18 @@ function SwarmSidebarBoardContainer({ sessionId, useTabInfo, t }: SwarmSidebarTa
   const [overview, setOverview] = useState<SwarmOverviewView | null>(null)
   const [overviewStatus, setOverviewStatus] = useState<OverviewRenderStatus>('empty')
   const [overviewError, setOverviewError] = useState<string | undefined>(undefined)
+  const [tabRequestState, setTabRequestState] = useState<BoardTabRequest | undefined>(() =>
+    pendingBoardTabBySwarm.get(swarmId),
+  )
+  const effectiveTabRequest =
+    tabRequestState?.swarmId === swarmId ? tabRequestState : pendingBoardTabBySwarm.get(swarmId)
 
   useEffect(() => {
     const controller = new AbortController()
     let active = true
+    const unsubTabRequest = subscribeBoardTabRequest(swarmId, (nextReq) => {
+      if (active) setTabRequestState(nextReq)
+    })
 
     async function loadInitial(): Promise<void> {
       try {
@@ -239,6 +487,7 @@ function SwarmSidebarBoardContainer({ sessionId, useTabInfo, t }: SwarmSidebarTa
       active = false
       controller.abort()
       unsubscribe()
+      unsubTabRequest()
     }
   }, [swarmId])
 
@@ -249,6 +498,9 @@ function SwarmSidebarBoardContainer({ sessionId, useTabInfo, t }: SwarmSidebarTa
     overview,
     overviewStatus,
     ...(overviewError !== undefined ? { overviewError } : {}),
+    ...(effectiveTabRequest !== undefined
+      ? { tabRequest: { tab: effectiveTabRequest.tab, nonce: effectiveTabRequest.nonce } }
+      : {}),
     t,
     onOpenWorkerChat: (member) => {
       if (member.dsh_session_id !== undefined && member.dsh_session_id.length > 0) {
@@ -333,10 +585,10 @@ export function registerSwarmClientUi(ctx: ClientContext): void {
                       .map((member) => ({
                         id: member.name,
                         status:
-                          member.state === 'working'
-                            ? 'running'
-                            : member.finished
-                              ? 'done'
+                          projection.finished || member.finished
+                            ? 'done'
+                            : member.state === 'working'
+                              ? 'running'
                               : 'inactive',
                       }))
             }
@@ -375,6 +627,144 @@ export function registerSwarmClientUi(ctx: ClientContext): void {
         locale: SWARM_LOCALE_NAMESPACE,
       },
       SessionActionsSlotComponent,
+    ),
+  )
+
+  ctx.slots.inject('conversation.input.dock', () =>
+    ctx.slots.register(
+      {
+        name: 'conversation.input.dock',
+        id: 'agy-swarm',
+        order: 20,
+        locale: SWARM_LOCALE_NAMESPACE,
+        inject: (): OpenSwarmDockHandlers => ({
+          openBoard: (swarmId: string) => {
+            sidebarOpener?.(`${SWARM_RESOURCE_PREFIX}${swarmId}`)
+          },
+          openWorkerChat: (member: SwarmMemberView) => {
+            if (typeof member.dsh_session_id === 'string' && member.dsh_session_id.length > 0) {
+              sidebarOpener?.(`dsh-resource://subagentchat/session/${member.dsh_session_id}`)
+            }
+          },
+        }),
+      },
+      SwarmDockSlotComponent,
+    ),
+  )
+
+  ctx.slots.inject('conversation.chat.commandview', () =>
+    ctx.slots.register(
+      {
+        name: 'conversation.chat.commandview',
+        key: 'agy-swarm',
+        locale: SWARM_LOCALE_NAMESPACE,
+      },
+      SwarmCommandSlotComponent,
+    ),
+  )
+
+  ctx.slots.inject('conversation.chat.node', () =>
+    ctx.slots.register(
+      {
+        name: 'conversation.chat.node',
+        key: SWARM_RUN_NODE_KIND,
+        locale: SWARM_LOCALE_NAMESPACE,
+        inject: (): OpenSwarmRunHandlers => ({
+          openBoard: (swarmId: string) => {
+            requestBoardTab(swarmId, 'board')
+            sidebarOpener?.(`${SWARM_RESOURCE_PREFIX}${swarmId}`)
+          },
+          openGraph: (swarmId: string) => {
+            requestBoardTab(swarmId, 'graph')
+            sidebarOpener?.(`${SWARM_RESOURCE_PREFIX}${swarmId}`)
+          },
+          openWorkerChat: (member: SwarmMemberView) => {
+            if (typeof member.dsh_session_id === 'string' && member.dsh_session_id.length > 0) {
+              sidebarOpener?.(`dsh-resource://subagentchat/session/${member.dsh_session_id}`)
+            }
+          },
+        }),
+      },
+      SwarmRunSlotComponent,
+    ),
+  )
+
+  for (const toolName of SWARM_TOOL_VIEWS) {
+    ctx.slots.inject('tool.call.toolview', () =>
+      ctx.slots.register(
+        {
+          name: 'tool.call.toolview',
+          key: toolName,
+          locale: SWARM_LOCALE_NAMESPACE,
+        },
+        SwarmToolSlotComponent,
+      ),
+    )
+  }
+
+  ctx.inject(['uiConversation'], (scope) => {
+    scope.effect(
+      () => scope.uiConversation.events.register(swarmRunConversationDefinition),
+      'dsh-agy-swarm: run conversation node',
+    )
+    scope.effect(
+      () => scope.uiConversation.userText.register(swarmCommandUserTextRule),
+      'dsh-agy-swarm: command user-text rule',
+    )
+    scope.effect(
+      () => scope.uiConversation.userText.register(swarmLegacyWakeUserTextRule),
+      'dsh-agy-swarm: legacy wake user-text rule',
+    )
+  })
+
+  ctx.slots.inject('conversation.user.text.node', () =>
+    ctx.slots.register(
+      {
+        name: 'conversation.user.text.node',
+        key: SWARM_COMMAND_RULE_ID,
+        priority: 100,
+        locale: SWARM_LOCALE_NAMESPACE,
+        inject: (): OpenSwarmBoardHandler => ({
+          openBoard: (swarmId: string) => {
+            sidebarOpener?.(`${SWARM_RESOURCE_PREFIX}${swarmId}`)
+          },
+        }),
+      },
+      SwarmCommandPillSlotComponent,
+    ),
+  )
+
+  ctx.slots.inject('conversation.user.text.node', () =>
+    ctx.slots.register(
+      {
+        name: 'conversation.user.text.node',
+        key: SWARM_LEGACY_WAKE_RULE_ID,
+        priority: 100,
+        locale: SWARM_LOCALE_NAMESPACE,
+        inject: (): OpenSwarmBoardHandler => ({
+          openBoard: (swarmId: string) => {
+            sidebarOpener?.(`${SWARM_RESOURCE_PREFIX}${swarmId}`)
+          },
+        }),
+      },
+      SwarmLegacyWakeSlotComponent,
+    ),
+  )
+
+  ctx.slots.inject('conversation.chat.node', () =>
+    ctx.slots.register(
+      {
+        name: 'conversation.chat.node',
+        key: 'turn-trigger',
+        priority: -10,
+        locale: SWARM_LOCALE_NAMESPACE,
+        inject: (): OpenSwarmBoardHandler => ({
+          openBoard: (swarmId: string) => {
+            sidebarOpener?.(`${SWARM_RESOURCE_PREFIX}${swarmId}`)
+          },
+        }),
+      },
+      SwarmTurnTriggerSlotComponent,
     ),
   )
 }

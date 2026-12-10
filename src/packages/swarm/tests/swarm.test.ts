@@ -483,4 +483,146 @@ describe('swarm package', () => {
     expect(coord.boardToolsUnlocked).toBe(true)
     expect(reloaded.board.member('ephemeral')).not.toBeNull()
   })
+
+  it('stops remaining non-narrator workers on [done], resets wake_mode, and reopens continuously', async () => {
+    const root = createTempDir()
+    dirs.push(root)
+    const swarmDir = join(root, 'swarm-finish-reopen')
+    const stoppedCalls: string[] = []
+    const deliveredAfterDone: string[] = []
+    let trackDeliveriesAfterDone = false
+    let finishedHookCount = 0
+    let reopenedHookCount = 0
+    const base = new ScriptedSwarmAdapter({
+      swarmDir,
+      workspaceRoot: root,
+      models: ['mock-fast'],
+    })
+    const adapter: SwarmAgentAdapter = {
+      createCoordinator: (spec) => base.createCoordinator(spec),
+      createMember: (spec) => base.createMember(spec),
+      deliverTurn: (member, delivery) => {
+        if (trackDeliveriesAfterDone) {
+          deliveredAfterDone.push(member.name)
+        }
+        return base.deliverTurn(member, delivery)
+      },
+      switchModel: (member, model, notice) => base.switchModel(member, model, notice),
+      stopMember: (member) => {
+        stoppedCalls.push(member.name)
+        base.stopMember(member)
+      },
+      listModels: () => base.listModels(),
+      startMonitorTimer: (name, intervalMs, onTick) =>
+        base.startMonitorTimer(name, intervalMs, onTick),
+      stopMonitorTimer: (name) => base.stopMonitorTimer(name),
+      onSwarmFinished: () => {
+        finishedHookCount += 1
+      },
+      onSwarmReopened: () => {
+        reopenedHookCount += 1
+      },
+    }
+
+    const orchestrator = new SwarmOrchestrator({
+      dir: swarmDir,
+      swarmId: 's-finish',
+      workspaceRoot: root,
+      adapter,
+    })
+    swarms.push(orchestrator)
+
+    orchestrator.ensureCoordinator({ model: 'mock-fast' })
+    orchestrator.onTurnStart('coordinator')
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'core',
+      brief: 'build core module',
+      workspace: 'share',
+    })
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'narrator',
+      brief: 'maintain view.json',
+    })
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'helper',
+      brief: 'killed early',
+    })
+    await orchestrator.executeTool('coordinator', 'swarm', { action: 'kill', name: 'helper' })
+    orchestrator.onTurnStart('narrator')
+    await orchestrator.executeTool('narrator', 'swarm_wait', {
+      since: orchestrator.board.head,
+      mentions_only: false,
+    })
+    orchestrator.onTurnStart('coordinator')
+
+    const coreWorkspace = orchestrator.board.member('core')?.workspace?.path
+    expect(coreWorkspace).toBeTruthy()
+    expect(existsSync(coreWorkspace!)).toBe(true)
+
+    trackDeliveriesAfterDone = true
+    await orchestrator.executeTool('coordinator', 'post_message', {
+      text: '[done] delivery complete',
+    })
+    const coreAfterDone = orchestrator.board.member('core')!
+    expect(coreAfterDone.status).toBe('stopped')
+    expect(coreAfterDone.killed).toBe(false)
+    expect(stoppedCalls).toContain('core')
+    expect(existsSync(coreWorkspace!)).toBe(true)
+
+    await orchestrator.executeTool('coordinator', 'swarm', { action: 'kill', name: 'core' })
+    await new Promise((resolve) => setTimeout(resolve, 25))
+
+    expect(orchestrator.board.finished).toBe(true)
+    expect(finishedHookCount).toBe(1)
+    expect(deliveredAfterDone).not.toContain('coordinator')
+    expect(deliveredAfterDone).toContain('narrator')
+
+    const coordDone = orchestrator.board.member('coordinator')!
+    expect(coordDone.finished).toBe(true)
+    expect(coordDone.phase).toBe('done')
+    expect(coordDone.status).toBe('waiting')
+    expect(coordDone.wake_mode).toBe('mentions')
+
+    const narratorAfterDone = orchestrator.board.member('narrator')!
+    expect(narratorAfterDone.killed).toBe(false)
+    expect(stoppedCalls).not.toContain('narrator')
+
+    const { readFileSync } = await import('node:fs')
+    const membersDisk = JSON.parse(readFileSync(join(swarmDir, 'members.json'), 'utf8')) as {
+      readonly members: Readonly<
+        Record<string, { readonly wake_mode: string; readonly phase: string }>
+      >
+    }
+    const runtimeDisk = JSON.parse(readFileSync(join(swarmDir, 'runtime.json'), 'utf8')) as {
+      readonly finished: boolean
+      readonly members: Readonly<
+        Record<string, { readonly status: string; readonly finished: boolean }>
+      >
+    }
+    expect(membersDisk.members['coordinator']?.wake_mode).toBe('mentions')
+    expect(membersDisk.members['coordinator']?.phase).toBe('done')
+    expect(runtimeDisk.finished).toBe(true)
+    expect(runtimeDisk.members['coordinator']?.status).toBe('waiting')
+    expect(runtimeDisk.members['coordinator']?.finished).toBe(true)
+
+    await orchestrator.reopen({ model: 'mock-fast' })
+    expect(orchestrator.board.finished).toBe(false)
+    expect(reopenedHookCount).toBe(1)
+    const coordReopened = orchestrator.board.member('coordinator')!
+    expect(coordReopened.finished).toBe(false)
+    expect(coordReopened.status).toBe('working')
+    expect(coordReopened.phase).toBe('running')
+    expect(orchestrator.board.posts().some((post) => post.text.includes('[reopened]'))).toBe(true)
+
+    await expect(
+      orchestrator.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'helper',
+        brief: 'should still forbid killed name',
+      }),
+    ).rejects.toThrow(/killed|cannot be reused/i)
+  })
 })

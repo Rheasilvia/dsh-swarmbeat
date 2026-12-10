@@ -59,4 +59,6 @@ export interface SwarmAgentAdapter {
   stopMonitorTimer(name: string): void
   onBoardToolsUnlocked?(member: SwarmMemberRecord): void
   onStateChanged?(snapshot: SwarmProjectionSnapshot): void
+  onSwarmFinished?(): Promise<void> | void
+  onSwarmReopened?(): void
 }

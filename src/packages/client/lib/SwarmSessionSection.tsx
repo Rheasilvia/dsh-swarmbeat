@@ -62,13 +62,16 @@ export function SwarmSessionSection({ snapshot, t, onOpenBoard }: SwarmSessionSe
 
       {previewMembers.length > 0 ? (
         <ul className={css['members']} aria-label={t('board.tabs.members')}>
-          {previewMembers.map((member) => (
-            <li key={member.name} className={css['memberChip']} data-state={member.state}>
-              <span className={css['memberDot']} aria-hidden="true" />
-              <span className={css['memberName']}>{`@${member.name}`}</span>
-              <span className={css['memberState']}>{t(`state.${member.state}`)}</span>
-            </li>
-          ))}
+          {previewMembers.map((member) => {
+            const displayState = member.finished ? 'done' : member.state
+            return (
+              <li key={member.name} className={css['memberChip']} data-state={displayState}>
+                <span className={css['memberDot']} aria-hidden="true" />
+                <span className={css['memberName']}>{`@${member.name}`}</span>
+                <span className={css['memberState']}>{t(`state.${displayState}`)}</span>
+              </li>
+            )
+          })}
         </ul>
       ) : null}
 

@@ -96,6 +96,12 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
     if (existingSwarmId !== undefined) {
       const existing = this.swarms.get(existingSwarmId)
       if (existing !== undefined) {
+        if (existing.orchestrator.board.finished) {
+          const currentSelection = rootAgent.model.current()
+          await existing.orchestrator.reopen(
+            currentSelection?.model !== undefined ? { model: currentSelection.model } : {},
+          )
+        }
         this.enqueueCoordinatorGoal(rootAgent, rawGoal)
         return { swarmId: existingSwarmId, orchestrator: existing.orchestrator }
       }
@@ -112,6 +118,7 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
       swarmId,
       workspaceRoot,
       maxLiveWorkers: this.pluginConfig.maxLiveWorkers,
+      coordinatorCoalesceMs: 1_200,
       adapter,
     })
     adapter.attachOrchestrator(orchestrator)
