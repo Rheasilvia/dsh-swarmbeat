@@ -22,3 +22,4 @@ Enforced by `.dependency-cruiser.cjs` via `pnpm run lint:boundaries`:
 2. **Entry-point boundary across packages**: files inside a package import each other freely, but reach other packages only through root entry points.
 3. **Tests through entry points**: files in `<pkg>/tests/` may import any package's root entry points and their own `tests/` fixtures, never any package's subfolders (not even their own `lib/`).
 4. **No cycles & strict layering**: `protocol` is a leaf package; `client` never imports Node packages (`board`, `wake`, `workspace`, `swarm`, `host`); Node packages never import `client`.
+5. **Client internal layering (`client/lib/`)**: one-way dependencies `domain/` (framework-free) -> `state/` -> `primitives/` -> `views/` -> `dsh/`, with `playground/` isolated from `client/index.ts` and `lib/dsh/`.

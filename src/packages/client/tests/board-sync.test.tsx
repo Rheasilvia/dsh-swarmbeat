@@ -1,6 +1,6 @@
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { SWARM_SCENARIO_FIXTURES } from '../preview.tsx'
+import { SWARM_SCENARIO_FIXTURES } from '../testing.ts'
 import {
   createBoardSyncStore,
   createFetchBoardTransport,

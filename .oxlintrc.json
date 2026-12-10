@@ -31,5 +31,13 @@
     "typescript/consistent-type-imports": "error",
     "react/rules-of-hooks": "error",
     "react/exhaustive-deps": "error"
-  }
+  },
+  "overrides": [
+    {
+      "files": ["src/packages/client/lib/views/board/SwarmBoardFeed.tsx"],
+      "rules": {
+        "react/incompatible-library": "off"
+      }
+    }
+  ]
 }

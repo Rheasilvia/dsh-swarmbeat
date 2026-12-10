@@ -1,0 +1,46 @@
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  margin-right: 4px;
+  padding: 1px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--dsw-alias-state-business-primary, rgba(77, 107, 254, 0.36));
+  background: var(--dsw-alias-state-business-tertiary, rgba(77, 107, 254, 0.14));
+  color: var(--dsw-alias-state-business-primary, #4d6bfe);
+  font-family: var(--dsw-font-markdown-code-font-family, ui-monospace, monospace);
+  font-size: 0.9em;
+  font-weight: 600;
+  line-height: 1.4;
+  vertical-align: baseline;
+  white-space: nowrap;
+}
+
+.pillButton {
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease;
+}
+
+.pillButton:hover {
+  background: var(--dsw-alias-interactive-bg-hover, rgba(77, 107, 254, 0.22));
+}
+
+.pillButton:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary, #4d6bfe);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pillButton {
+    transition: none;
+  }
+}
+
+.glyph {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}

@@ -8,7 +8,7 @@ import {
   SwarmRunPanel,
   createClientTranslator,
   swarmRunConversationDefinition,
-} from '../preview.tsx'
+} from '../testing.ts'
 
 describe('SwarmRunPanel and conversation node definition', () => {
   afterEach(() => {

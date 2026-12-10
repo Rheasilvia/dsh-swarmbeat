@@ -2,8 +2,8 @@ export {
   createBoardSyncStore,
   createStaticBoardSyncState,
   useBoardSync,
-} from './lib/board-sync-store.ts'
-export { createFetchBoardTransport } from './lib/board-transport.ts'
+} from './lib/state/board-sync-store.ts'
+export { createFetchBoardTransport } from './lib/state/board-transport.ts'
 export {
   DEFAULT_BOARD_SYNC_MAX_SWARMS,
   DEFAULT_BOARD_SYNC_PAGE_LIMIT,
@@ -27,4 +27,4 @@ export {
   type FetchBoardTransportOptions,
   type StaticBoardSyncInput,
   type SwarmBoardViewTab,
-} from './lib/board-sync-types.ts'
+} from './lib/state/board-sync-types.ts'

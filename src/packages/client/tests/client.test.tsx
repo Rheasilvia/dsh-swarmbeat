@@ -1,9 +1,15 @@
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { createElement, type ComponentType } from 'react'
+import { createElement, StrictMode, type ComponentType } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SwarmMemberView } from '../../protocol/index.ts'
 import * as clientPlugin from '../index.ts'
+import {
+  UI_PREFS_STORAGE_KEY,
+  createMemoryStorageAdapter,
+  createUiPreferencesStore,
+} from '../prefs.ts'
+import { SwarmPlaygroundWorkbench, createPlaygroundPreferencesStore } from '../preview.tsx'
 import {
   SWARM_SCENARIO_FIXTURES,
   SwarmBoardTab,
@@ -11,18 +17,16 @@ import {
   SwarmCommandPill,
   SwarmGraphPanel,
   SwarmLegacyWakeBubble,
-  SwarmPlaygroundWorkbench,
   SwarmSessionSection,
   SwarmStatusBar,
   SwarmToolCard,
-  SwarmTurnTailCard,
   SwarmTurnTriggerView,
   createClientTranslator,
   createStaticBoardSyncState,
   swarmCommandUserTextRule,
   swarmLegacyWakeUserTextRule,
   type BoardSyncState,
-} from '../preview.tsx'
+} from '../testing.ts'
 
 describe('client package', () => {
   afterEach(() => {
@@ -329,6 +333,51 @@ describe('client package', () => {
     await user.click(screen.getByRole('button', { name: /Stall/i }))
     expect(
       screen.getByRole('heading', { name: SWARM_SCENARIO_FIXTURES.stall.snapshot.title }),
+    ).toBeInTheDocument()
+
+    cleanup()
+    const storage = createMemoryStorageAdapter()
+    const pgPrefsStore = createPlaygroundPreferencesStore({ storage })
+    const uiPrefsStore = createUiPreferencesStore({ storage })
+    render(
+      <SwarmPlaygroundWorkbench playgroundPrefsStore={pgPrefsStore} uiPrefsStore={uiPrefsStore} />,
+    )
+    expect(document.documentElement.lang).toBe('zh')
+
+    const workbench = screen.getByTestId('swarm-playground-workbench')
+    const shellChildren = workbench.querySelectorAll(
+      ':scope > header, :scope > div, :scope > div > div',
+    )
+    expect(shellChildren.length).toBeGreaterThan(0)
+    for (const el of shellChildren) {
+      expect(el.getAttribute('style')).toBeNull()
+    }
+
+    await user.click(screen.getByRole('button', { name: 'EN' }))
+    expect(document.documentElement.lang).toBe('en')
+    await user.click(screen.getByRole('button', { name: /Quota/i }))
+    expect(pgPrefsStore.getSnapshot().locale).toBe('en')
+    expect(pgPrefsStore.getSnapshot().scenario).toBe('quota')
+
+    await user.click(screen.getByRole('tab', { name: 'Members' }))
+    expect(
+      uiPrefsStore.getSnapshot().swarms[SWARM_SCENARIO_FIXTURES.quota.snapshot.swarmId]?.activeTab,
+    ).toBe('members')
+    expect(storage.getItem(UI_PREFS_STORAGE_KEY)).toBeTruthy()
+    pgPrefsStore.dispose()
+    uiPrefsStore.dispose()
+
+    cleanup()
+    render(
+      <StrictMode>
+        <SwarmPlaygroundWorkbench initialLocale="en" />
+      </StrictMode>,
+    )
+    await user.click(screen.getByRole('button', { name: '中文' }))
+    expect(document.documentElement.lang).toBe('zh')
+    await user.click(screen.getByRole('button', { name: /Fork/i }))
+    expect(
+      screen.getByRole('heading', { name: SWARM_SCENARIO_FIXTURES.fork.snapshot.title }),
     ).toBeInTheDocument()
   })
 
@@ -684,6 +733,36 @@ describe('client package', () => {
         ).length,
       ).toBe(7)
 
+      const turnTriggerSlot = registeredSlots.find(
+        (entry) =>
+          entry.descriptor.name === 'conversation.chat.node' &&
+          entry.descriptor.key === 'turn-trigger',
+      )
+      expect(turnTriggerSlot).toBeDefined()
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+      const crashingNode = {
+        data: {
+          time: 1700000000000,
+          content: [{ type: 'text', text: 'Native trigger payload preserved' }],
+          get source(): never {
+            throw new Error('corrupted trigger source')
+          },
+        },
+      }
+      const triggerRender = render(
+        createElement(turnTriggerSlot!.component, {
+          sessionId: fixture.snapshot.swarmId,
+          node: crashingNode,
+          useSessions: (selector: (s: typeof currentList) => unknown) => selector(currentList),
+          openBoard: () => {},
+          t: createClientTranslator('en'),
+        }),
+      )
+      expect(
+        within(triggerRender.container).getByTestId('swarm-turn-trigger-fallback'),
+      ).toHaveTextContent('Native trigger payload preserved')
+      errorSpy.mockRestore()
+
       for (const dispose of effectDisposers) {
         dispose()
       }
@@ -747,9 +826,8 @@ describe('client package', () => {
     expect(container.firstChild).toBeNull()
   })
 
-  it('renders SwarmCommandCard, SwarmToolCard phases, and SwarmTurnTailCard', async () => {
+  it('renders SwarmCommandCard and SwarmToolCard phases', async () => {
     const user = userEvent.setup()
-    const onOpenBoard = vi.fn()
     const t = createClientTranslator('en')
 
     render(
@@ -778,11 +856,6 @@ describe('client package', () => {
           }}
           t={t}
         />
-        <SwarmTurnTailCard
-          snapshot={SWARM_SCENARIO_FIXTURES.default.snapshot}
-          t={t}
-          onOpenBoard={onOpenBoard}
-        />
       </div>,
     )
 
@@ -800,11 +873,6 @@ describe('client package', () => {
     expect(readCard).toHaveAttribute('data-state', 'ok')
     await user.click(within(readCard).getByRole('button'))
     expect(within(readCard).getByText('#4 @api checkpoint ready')).toBeInTheDocument()
-
-    const tail = screen.getByTestId('swarm-turn-tail-card')
-    expect(tail).toHaveAttribute('data-finished', 'true')
-    await user.click(within(tail).getByRole('button', { name: 'Open Swarm Board' }))
-    expect(onOpenBoard).toHaveBeenCalledTimes(1)
   })
 
   it('supports board filter chips, collapsible long markdown posts, and active/terminated member grouping', async () => {

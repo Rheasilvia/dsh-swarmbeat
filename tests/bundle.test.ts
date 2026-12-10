@@ -21,6 +21,10 @@ describe('built DSH bundles', () => {
     expect(bundleSource).not.toContain('node:fs')
     expect(bundleSource).not.toContain('node:child_process')
     expect(bundleSource).not.toContain('ZodObject')
+    expect(bundleSource).not.toContain('@tanstack/virtual-core')
+    expect(bundleSource).not.toContain('SWARM_SCENARIO_FIXTURES')
+    expect(bundleSource).not.toContain('playground.overviewSampleError')
+    expect(bundleSource).not.toContain('dsh-agy-swarm UI Playground')
 
     let registered: LoadedModuleRegistration | undefined
     const requestedModules: string[] = []
@@ -46,14 +50,30 @@ describe('built DSH bundles', () => {
       if (specifier === 'zod') {
         return zod
       }
+      if (specifier === '@tanstack/react-virtual') {
+        return {
+          elementScroll: () => undefined,
+          observeElementRect: () => () => undefined,
+          useVirtualizer: () => ({
+            getTotalSize: () => 0,
+            getVirtualItems: () => [],
+            measureElement: () => undefined,
+            scrollToIndex: () => undefined,
+          }),
+        }
+      }
       if (specifier === 'react/jsx-runtime') {
         return { jsx: () => null, jsxs: () => null, Fragment: Symbol('Fragment') }
       }
       if (specifier === 'react') {
         return {
+          Component: class {},
           createElement: () => null,
+          memo: (fn: unknown) => fn,
           useCallback: (fn: unknown) => fn,
+          useDeferredValue: (val: unknown) => val,
           useEffect: () => undefined,
+          useId: () => 'mock-id',
           useMemo: (fn: () => unknown) => fn(),
           useRef: (initial: unknown) => ({ current: initial }),
           useState: (initial: unknown) => [initial, () => undefined],
@@ -66,6 +86,7 @@ describe('built DSH bundles', () => {
     expect(requestedModules).toContain('react')
     expect(requestedModules).toContain('react/jsx-runtime')
     expect(requestedModules).toContain('zod')
+    expect(requestedModules).toContain('@tanstack/react-virtual')
     expect(Object.keys(exportsObject).sort()).toEqual(['apply', 'inject'])
     expect(exportsObject['inject']).toEqual(['slots', 'locale'])
     expect(typeof exportsObject['apply']).toBe('function')

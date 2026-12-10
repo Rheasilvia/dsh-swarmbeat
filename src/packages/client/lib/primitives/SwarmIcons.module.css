@@ -1,0 +1,21 @@
+.chevron {
+  flex: none;
+  opacity: 0.72;
+  transition-property: transform;
+  transition-duration: 140ms;
+  transition-timing-function: ease-out;
+}
+
+.chevronDownOpen {
+  transform: rotate(180deg);
+}
+
+.chevronRightOpen {
+  transform: rotate(90deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chevron {
+    transition: none;
+  }
+}

@@ -1,0 +1,137 @@
+import type { DecoratedBoardMessage, SwarmProjectionSnapshot } from '../../../protocol/index.ts'
+import { colorForBoardAgent, extractLeadingBoardStatusTag } from './board-wake-parser.ts'
+
+const LONG_CHAR_THRESHOLD = 320
+const LONG_LINE_THRESHOLD = 6
+
+export type BoardChannelFilter =
+  { readonly kind: 'all' } | { readonly kind: 'channel'; readonly channel: string }
+
+export type BoardQuickFilter =
+  | { readonly kind: 'all' }
+  | { readonly kind: 'milestones' }
+  | { readonly kind: 'checkpoint' }
+  | { readonly kind: 'done' }
+  | { readonly kind: 'agent'; readonly agent: string }
+
+export interface AnnotatedBoardMessage {
+  readonly message: DecoratedBoardMessage
+  readonly statusTag: '[done]' | '[checkpoint]' | null
+  readonly displayBody: string
+  readonly collapsible: boolean
+  readonly accent: string
+  readonly lowerAgent: string
+  readonly lowerText: string
+  readonly seqToken: string
+}
+
+export interface BoardMessageFilterCriteria {
+  readonly channel: BoardChannelFilter
+  readonly quick: BoardQuickFilter
+  readonly query: string
+}
+
+export function isLongBoardMessage(text: string): boolean {
+  if (text.length > LONG_CHAR_THRESHOLD) return true
+  let lines = 1
+  for (let i = 0; i < text.length; i += 1) {
+    if (text[i] === '\n') {
+      lines += 1
+      if (lines > LONG_LINE_THRESHOLD) return true
+    }
+  }
+  return false
+}
+
+export function deriveBoardChannels(
+  snapshot: SwarmProjectionSnapshot | null,
+  messages: readonly DecoratedBoardMessage[],
+): readonly string[] {
+  const names = new Set<string>(['main'])
+  if (snapshot !== null) {
+    for (const ch of snapshot.channels) {
+      names.add(ch.name)
+    }
+  }
+  for (const msg of messages) {
+    if (msg.channel.length > 0) names.add(msg.channel)
+  }
+  return [...names]
+}
+
+export function deriveBoardAuthors(messages: readonly DecoratedBoardMessage[]): readonly string[] {
+  const namesByLower = new Map<string, string>()
+  for (const msg of messages) {
+    const key = msg.agent.toLowerCase()
+    if (!namesByLower.has(key)) {
+      namesByLower.set(key, msg.agent)
+    }
+  }
+  return [...namesByLower.values()]
+}
+
+export function annotateBoardMessages(
+  messages: readonly DecoratedBoardMessage[],
+): readonly AnnotatedBoardMessage[] {
+  return messages.map((message) => {
+    const extracted = extractLeadingBoardStatusTag(message.text)
+    const displayBody = extracted.body.length > 0 ? extracted.body : message.text
+    return {
+      message,
+      statusTag: extracted.statusTag,
+      displayBody,
+      collapsible: isLongBoardMessage(message.text),
+      accent: colorForBoardAgent(message.agent),
+      lowerAgent: message.agent.toLowerCase(),
+      lowerText: message.text.toLowerCase(),
+      seqToken: `#${String(message.seq)}`,
+    }
+  })
+}
+
+export function filterBoardMessages(
+  annotated: readonly AnnotatedBoardMessage[],
+  criteria: BoardMessageFilterCriteria,
+): readonly AnnotatedBoardMessage[] {
+  const needle = criteria.query.trim().toLowerCase()
+  const targetAgentLower =
+    criteria.quick.kind === 'agent' ? criteria.quick.agent.toLowerCase() : null
+
+  return annotated.filter((item) => {
+    if (criteria.channel.kind === 'channel' && item.message.channel !== criteria.channel.channel) {
+      return false
+    }
+    if (
+      criteria.quick.kind === 'milestones' &&
+      item.message.agent !== 'system' &&
+      item.statusTag === null
+    ) {
+      return false
+    }
+    if (criteria.quick.kind === 'checkpoint' && item.statusTag !== '[checkpoint]') {
+      return false
+    }
+    if (criteria.quick.kind === 'done' && item.statusTag !== '[done]') {
+      return false
+    }
+    if (targetAgentLower !== null && item.lowerAgent !== targetAgentLower) {
+      return false
+    }
+    if (needle.length === 0) return true
+    return (
+      item.lowerText.includes(needle) ||
+      item.lowerAgent.includes(needle) ||
+      item.seqToken.includes(needle)
+    )
+  })
+}
+
+export function buildLatestPostByAgentMap(
+  messages: readonly DecoratedBoardMessage[],
+): ReadonlyMap<string, DecoratedBoardMessage> {
+  const map = new Map<string, DecoratedBoardMessage>()
+  for (const msg of messages) {
+    map.set(msg.agent.toLowerCase(), msg)
+  }
+  return map
+}
