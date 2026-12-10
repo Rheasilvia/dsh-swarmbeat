@@ -1,0 +1,187 @@
+import { transform, type CSSModuleExports } from 'lightningcss'
+import { readFile } from 'node:fs/promises'
+import { isBuiltin } from 'node:module'
+import { dirname, relative, resolve, sep } from 'node:path'
+import { Rolldown, type TsdownPlugin, type UserConfig } from 'tsdown'
+
+const CSS_VIRTUAL_PREFIX = '\0dsh-css:'
+const CSS_VIRTUAL_SUFFIX = '.mjs'
+const STYLE_MARKER = '/*__DSH_AGY_SWARM_META__*/'
+
+const PLATFORM_MODULES = [
+  'react',
+  'react/jsx-runtime',
+  'react-dom',
+  'react-dom/client',
+  '@deepseek-ai/cordis',
+  'zod',
+  '@tanstack/react-virtual',
+  '@deepseek-ai/dsh-client-store',
+  '@deepseek-ai/dsh-client-ui-slots',
+  '@deepseek-ai/dsh-client-ui-primitives',
+  '@deepseek-ai/dsh-client-ui-dockkit',
+] as const
+
+const PLATFORM_REQUESTS = new Set<string>(PLATFORM_MODULES)
+
+const HOST_EXTERNALS = [
+  '@deepseek-ai/cordis',
+  '@deepseek-ai/dsh-agent',
+  '@deepseek-ai/dsh-brand',
+  '@deepseek-ai/dsh-client-connection',
+  '@deepseek-ai/dsh-commands',
+  '@deepseek-ai/dsh-llm',
+  '@deepseek-ai/dsh-session',
+  '@deepseek-ai/dsh-session-projection',
+  '@deepseek-ai/dsh-session-store',
+  '@deepseek-ai/dsh-subagent',
+  '@deepseek-ai/dsh-system-prompt',
+  '@deepseek-ai/dsh-tools',
+  '@deepseek-ai/dsh-working-directory',
+  '@deepseek-ai/schemastery',
+  'zod',
+] as const
+
+function isClientExternal(specifier: string): boolean {
+  const normalized = specifier.endsWith('/client')
+    ? specifier.slice(0, -'/client'.length)
+    : specifier
+  return PLATFORM_REQUESTS.has(normalized)
+}
+
+function createClientCssPlugin(packageId: string, packageDir: string): TsdownPlugin {
+  const styles = new Map<string, { path: string; code: string }>()
+
+  return {
+    name: 'dsh-agy-swarm-client-css',
+    resolveId(source: string, importer: string | undefined) {
+      if (!source.endsWith('.module.css')) return null
+      const base = importer === undefined ? packageDir : dirname(importer)
+      return `${CSS_VIRTUAL_PREFIX}${resolve(base, source)}${CSS_VIRTUAL_SUFFIX}`
+    },
+    async load(virtualId: string) {
+      if (!virtualId.startsWith(CSS_VIRTUAL_PREFIX)) return null
+      const fileId = virtualId.slice(CSS_VIRTUAL_PREFIX.length, -CSS_VIRTUAL_SUFFIX.length)
+      this.addWatchFile(fileId)
+      const source = await readFile(fileId)
+      const compiled = transform({
+        filename: fileId,
+        code: source,
+        cssModules: { pattern: '[hash]_[local]' },
+        minify: true,
+      })
+      const classMap: Record<string, string> = {}
+      const exportsMap: CSSModuleExports = compiled.exports ?? {}
+      const entries = Object.entries(exportsMap).sort(([left], [right]) =>
+        left < right ? -1 : left > right ? 1 : 0,
+      )
+      for (const [local, exported] of entries) {
+        classMap[local] = exported.name
+      }
+      const relPath = relative(packageDir, fileId).split(sep).join('/')
+      styles.set(virtualId, {
+        path: relPath,
+        code: compiled.code.toString(),
+      })
+      return {
+        code: `export default ${JSON.stringify(classMap)};`,
+        moduleSideEffects: 'no-treeshake',
+      }
+    },
+    renderChunk(code: string, chunk: Rolldown.RenderedChunk) {
+      const markerIndex = code.indexOf(STYLE_MARKER)
+      if (markerIndex < 0 || code.indexOf(STYLE_MARKER, markerIndex + STYLE_MARKER.length) !== -1) {
+        throw new Error(
+          `tsdown: ${packageId}: missing or duplicate style marker in ${chunk.fileName}`,
+        )
+      }
+      const matched = new Map<string, string>()
+      for (const moduleId of Object.keys(chunk.modules)) {
+        const entry = styles.get(moduleId)
+        if (entry !== undefined) {
+          matched.set(entry.path, entry.code)
+        }
+      }
+      const stylesheetEntries = [...matched.entries()].map(
+        ([pathKey, cssText]) =>
+          `${JSON.stringify(pathKey)}: { text: () => ${JSON.stringify(cssText)} }`,
+      )
+      const replacement =
+        stylesheetEntries.length === 0
+          ? ''
+          : `, meta: () => ({ stylesheets: {${stylesheetEntries.join(',')}} })`
+      const output = new Rolldown.RolldownMagicString(code)
+      output.overwrite(markerIndex, markerIndex + STYLE_MARKER.length, replacement)
+      return output
+    },
+  }
+}
+
+const packageDir = import.meta.dirname
+const nodeEnv = process.env['NODE_ENV'] ?? 'production'
+
+const hostConfig: UserConfig = {
+  name: 'dsh-agy-swarm',
+  entry: {
+    index: 'src/index.ts',
+    tools: 'src/tools.ts',
+    commands: 'src/commands.ts',
+  },
+  outDir: 'lib',
+  format: 'esm',
+  platform: 'node',
+  dts: false,
+  sourcemap: true,
+  clean: false,
+  fixedExtension: false,
+  deps: {
+    neverBundle: (specifier: string) =>
+      isBuiltin(specifier) ||
+      HOST_EXTERNALS.some((pkg) => specifier === pkg || specifier.startsWith(`${pkg}/`)),
+  },
+}
+
+const clientConfig: UserConfig = {
+  name: 'dsh-agy-swarm/client',
+  entry: {
+    client: 'src/client.ts',
+  },
+  outDir: 'lib',
+  format: 'cjs',
+  platform: 'browser',
+  dts: false,
+  sourcemap: true,
+  minify: { compress: false, mangle: false },
+  clean: false,
+  fixedExtension: false,
+  deps: {
+    neverBundle: isClientExternal,
+    alwaysBundle: (specifier: string) => !isClientExternal(specifier),
+  },
+  inputOptions: {
+    resolve: {
+      conditionNames: [
+        nodeEnv === 'development' ? 'development' : 'production',
+        'browser',
+        'import',
+        'module',
+        'default',
+      ],
+    },
+  },
+  define: {
+    'process.env.NODE_ENV': JSON.stringify(nodeEnv),
+    'import.meta.env.MODE': JSON.stringify(nodeEnv),
+    'import.meta.env': JSON.stringify({ MODE: nodeEnv }),
+  },
+  plugins: [createClientCssPlugin('dsh-agy-swarm', packageDir)],
+  outputOptions: {
+    entryFileNames: 'client.js',
+    sourcemapExcludeSources: false,
+    banner: 'window.__ModuleLoader__.load({ id: "dsh-agy-swarm", factory: (require) => {',
+    intro: 'var module = { exports: {} }; var exports = module.exports;',
+    footer: `return module.exports; }${STYLE_MARKER} });`,
+  },
+}
+
+export default [hostConfig, clientConfig]

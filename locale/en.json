@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Antigravity swarm",
+    "description": "Multi-agent swarm orchestration with an append-only message board, wake engine, conversation fork handoff, and isolated workspaces.",
+    "detail": "docs/DETAIL.md"
+  }
+}

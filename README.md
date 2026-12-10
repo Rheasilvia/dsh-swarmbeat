@@ -1,0 +1,79 @@
+# dsh-agy-swarm
+
+Antigravity Native Swarm plugin bundle for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (`>=0.2.3-alpha.4 <0.3.0`).
+
+## Structure
+
+- `src/index.ts`, `src/tools.ts`, `src/commands.ts`: DSH Host Cordis plugin entry points (`dsh-agy-swarm`, `dsh-agy-swarm/tools`, `dsh-agy-swarm/commands`).
+- `src/client.ts`: DSH dynamic Web Client plugin entry point (`dsh-agy-swarm/client`), built into `lib/client.js` with `window.__ModuleLoader__.load` and compiled CSS Modules.
+- `src/packages/*`: Flat deep modules (`protocol`, `board`, `wake`, `workspace`, `swarm`, `host`, `client`) guarded by `dependency-cruiser`.
+- `playground/`: Standalone Vite 8 + React 19 preview application for inspecting UI views locally.
+- `scripts/verify-no-comments.ts`: AST-based mechanical zero-comment gate.
+
+## Commands
+
+```sh
+pnpm install
+pnpm run check
+pnpm run dev:playground
+pnpm run test:coverage
+pnpm run dev:watch
+pnpm run dev:dsh:link
+pnpm run dev:dsh:web
+pnpm run test:pack-smoke
+```
+
+## Local Integration with DeepSeek Harness (`dsh web` / `dev:web`)
+
+`dsh-agy-swarm` stays completely decoupled from `deepseek-harness` (no Git submodule, zero edits to the host repo) and isolates its dev profile and credentials under `.dsh-dev/` (`DSH_HOME`). See [ADR 0004](./docs/adr/0004-out-of-tree-dsh-dev-linking-and-pack-smoke.md).
+
+### 1. Link into an isolated `web` profile
+
+Default mode uses the published `@deepseek-ai/dsh` CLI (`0.2.3-alpha.4`, override via `DSH_CLI_VERSION`):
+
+```sh
+pnpm run dev:dsh:link
+```
+
+Or link against a built sibling `deepseek-harness` source checkout (run `pnpm install && pnpm run build:artifacts` in `deepseek-harness` first):
+
+```sh
+DSH_REPO_DIR=../deepseek-harness pnpm run dev:dsh:link
+```
+
+Put your real LLM API keys in `.dsh-dev/.env` (gitignored) or export them in your shell before starting the server.
+
+### 2. Run live Web integration (`tsdown --watch` + `dsh web`)
+
+- **Terminal 1** (rebuild plugin bundles on edit; browser UI changes trigger DSH Client stat-poll reload automatically, while Host bundle edits take effect after restarting Terminal 2):
+
+```sh
+pnpm run dev:watch
+```
+
+- **Terminal 2** (launch isolated `dsh web`, default `--no-open`; pass `--open` to open a browser):
+
+```sh
+pnpm run dev:dsh:web
+```
+
+- If co-developing `deepseek-harness` frontend/host code simultaneously via `dev:web`:
+
+```sh
+DSH_REPO_DIR=../deepseek-harness pnpm run dev:dsh:web -- --dev-web
+```
+
+## Tarball Smoke Check & Profile Installation
+
+Verify `pnpm pack` contents, exports, and bundle composition in a disposable temp `DSH_HOME`:
+
+```sh
+pnpm run test:pack-smoke
+```
+
+Install into any standard DeepSeek Harness profile:
+
+```sh
+pnpm run build
+dsh plugin --profile <profile> add /path/to/dsh-agy-swarm
+```

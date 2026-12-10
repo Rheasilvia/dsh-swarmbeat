@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Antigravity swarm tools",
+    "description": "Registers the swarm, post_message, read_board, and swarm_wait tools."
+  }
+}

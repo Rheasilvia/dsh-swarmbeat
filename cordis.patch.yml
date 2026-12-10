@@ -1,0 +1,7 @@
+- insert:
+    - id: agy-swarm
+      name: dsh-agy-swarm
+    - id: agy-swarm-tools
+      name: dsh-agy-swarm/tools
+    - id: agy-swarm-commands
+      name: dsh-agy-swarm/commands

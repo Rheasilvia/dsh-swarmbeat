@@ -1,0 +1,200 @@
+import type { Context } from '@deepseek-ai/cordis'
+import type { ConnectionFetchRoute } from '@deepseek-ai/dsh-client-connection'
+import type { SwarmOrchestrator } from '../../swarm/index.ts'
+
+export interface SwarmLookupProvider {
+  getSwarm(swarmId?: string | null): SwarmOrchestrator | null
+}
+
+const UI_MESSAGES_MAX_BYTES = 1024 * 1024
+
+function methodNotAllowedResponse(): Response {
+  return new Response(
+    JSON.stringify({ error: 'method not allowed; Swarm HTTP API is read-only' }),
+    {
+      status: 405,
+      headers: {
+        Allow: 'GET, HEAD',
+        'Content-Type': 'application/json; charset=utf-8',
+      },
+    },
+  )
+}
+
+function jsonResponse(payload: unknown, method: string, status = 200): Response {
+  return new Response(method === 'HEAD' ? null : JSON.stringify(payload), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+    },
+  })
+}
+
+function notFoundResponse(swarmId: string | null, method: string): Response {
+  return jsonResponse(
+    { error: swarmId !== null ? `swarm ${swarmId} not found` : 'no active swarm' },
+    method,
+    404,
+  )
+}
+
+function parseIntParam(raw: string | null): number | null {
+  if (raw === null || raw.trim().length === 0) return null
+  const num = Number(raw)
+  return Number.isFinite(num) ? Math.trunc(num) : null
+}
+
+function resolveRequestedSwarm(
+  provider: SwarmLookupProvider,
+  request: Request,
+): { readonly swarmIdParam: string | null; readonly swarm: SwarmOrchestrator | null } {
+  const url = new URL(request.url)
+  const rawId = url.searchParams.get('swarmId')
+  const swarmIdParam = rawId !== null && rawId.trim().length > 0 ? rawId.trim() : null
+  return {
+    swarmIdParam,
+    swarm: provider.getSwarm(swarmIdParam),
+  }
+}
+
+function createReadOnlyRoute(
+  path: string,
+  provider: SwarmLookupProvider,
+  handleGet: (swarm: SwarmOrchestrator, request: Request, url: URL) => Response | Promise<Response>,
+): ConnectionFetchRoute {
+  return {
+    path,
+    methods: ['GET', 'HEAD', 'POST'],
+    requestBody: 'buffered',
+    fetch: async (request: Request) => {
+      if (request.method !== 'GET' && request.method !== 'HEAD') {
+        return methodNotAllowedResponse()
+      }
+      const { swarmIdParam, swarm } = resolveRequestedSwarm(provider, request)
+      if (swarm === null) {
+        return notFoundResponse(swarmIdParam, request.method)
+      }
+      return handleGet(swarm, request, new URL(request.url))
+    },
+  }
+}
+
+export function registerSwarmHttpRoutes(ctx: Context, provider: SwarmLookupProvider): () => void {
+  const fiber = ctx.inject(['connection'], (scope) => {
+    const encoder = new TextEncoder()
+    const routes: ConnectionFetchRoute[] = [
+      createReadOnlyRoute('/api/agy-swarm/snapshot', provider, (swarm, request) =>
+        jsonResponse(swarm.board.projectionSummary(), request.method),
+      ),
+      createReadOnlyRoute('/api/agy-swarm/messages', provider, (swarm, request, url) => {
+        const since = parseIntParam(url.searchParams.get('since'))
+        const limit = parseIntParam(url.searchParams.get('limit'))
+        const channel = url.searchParams.get('channel')
+        const page = swarm.board.read('coordinator', {
+          since,
+          ...(limit !== null ? { limit } : {}),
+          ...(channel !== null && channel.length > 0 ? { channel } : {}),
+          maxBytes: UI_MESSAGES_MAX_BYTES,
+          advance: false,
+        })
+        return jsonResponse(page, request.method)
+      }),
+      createReadOnlyRoute('/api/agy-swarm/graph', provider, (swarm, request) =>
+        jsonResponse(swarm.board.graph(), request.method),
+      ),
+      createReadOnlyRoute('/api/agy-swarm/view', provider, (swarm, request) => {
+        try {
+          const view = swarm.board.readOverviewView()
+          return jsonResponse({ ok: true, view, head: swarm.board.head }, request.method)
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error)
+          return jsonResponse(
+            { ok: false, error: message, view: null, head: swarm.board.head },
+            request.method,
+          )
+        }
+      }),
+      createReadOnlyRoute('/api/agy-swarm/events', provider, (swarm, request) => {
+        if (request.method === 'HEAD') {
+          return new Response(null, {
+            status: 200,
+            headers: {
+              'Content-Type': 'text/event-stream; charset=utf-8',
+              'Cache-Control': 'no-cache',
+            },
+          })
+        }
+
+        let cleanup: (() => void) | null = null
+        let closed = false
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            const closeStream = (): void => {
+              if (closed) return
+              closed = true
+              const teardown = cleanup
+              cleanup = null
+              teardown?.()
+              try {
+                controller.close()
+              } catch {
+                return
+              }
+            }
+            const sendEvent = (event: string, data: unknown): void => {
+              if (closed) return
+              try {
+                const frame = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`
+                controller.enqueue(encoder.encode(frame))
+              } catch {
+                closeStream()
+              }
+            }
+            sendEvent('snapshot', swarm.board.projectionSummary())
+            const unsubPost = swarm.board.onPost((msg) => {
+              sendEvent('message', msg)
+            })
+            const unsubChange = swarm.board.onChange(() => {
+              sendEvent('snapshot', swarm.board.projectionSummary())
+            })
+            cleanup = () => {
+              unsubPost()
+              unsubChange()
+              request.signal.removeEventListener('abort', closeStream)
+            }
+            if (request.signal.aborted) {
+              closeStream()
+              return
+            }
+            request.signal.addEventListener('abort', closeStream, { once: true })
+          },
+          cancel() {
+            closed = true
+            cleanup?.()
+            cleanup = null
+          },
+        })
+
+        return new Response(stream, {
+          status: 200,
+          headers: {
+            'Content-Type': 'text/event-stream; charset=utf-8',
+            'Cache-Control': 'no-cache',
+          },
+        })
+      }),
+    ]
+
+    const disposers = routes.map((route) => scope.connection.fetch.register(route))
+    scope.effect(() => () => {
+      for (const dispose of disposers) {
+        void dispose()
+      }
+    })
+  })
+
+  return () => {
+    void fiber.dispose()
+  }
+}

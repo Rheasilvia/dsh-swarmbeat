@@ -1,0 +1,6 @@
+/lib
+/dist
+/coverage
+pnpm-lock.yaml
+/.scratch
+/.dsh-dev

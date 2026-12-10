@@ -1,0 +1,262 @@
+import { describe, expect, expectTypeOf, it } from 'vitest'
+import {
+  addressesChannel,
+  addressesMember,
+  baseNameOf,
+  buildForkNotice,
+  buildForkPreamble,
+  buildModelSwitchNotice,
+  createSwarmId,
+  getSwarmProtocolDescriptor,
+  isMonitorName,
+  isNarratorName,
+  isPlaceholderName,
+  isReservedChannelName,
+  isReservedMemberName,
+  isValidChannelName,
+  isValidMemberName,
+  NATIVE_MEMBER_KEYS,
+  normalizeDshSubagentName,
+  parseMentions,
+  seesAllChannels,
+  stripCode,
+  type NativeMemberRecord,
+  type SwarmId,
+  type SwarmMemberRole,
+  type SwarmWorkspaceMode,
+} from '../index.ts'
+import { parseSwarmOverviewView } from '../view-schema.ts'
+import {
+  buildMonitorTickPrompt,
+  buildSystemPrompt,
+  buildWorkerSection,
+  COORDINATOR_MANUAL,
+} from '../prompts.ts'
+
+describe('protocol package', () => {
+  it('exposes tier2-v1 protocol descriptor and strict native member keys', () => {
+    const descriptor = getSwarmProtocolDescriptor()
+    expect(descriptor.version).toBe('tier2-v1')
+    expect(descriptor.maxPostBytes).toBe(65536)
+    expect(descriptor.defaultPageBytes).toBe(10240)
+    expect(descriptor.maxLiveWorkersDefault).toBe(16)
+    expect(descriptor.reservedNames).toEqual(['all', 'coordinator'])
+    expect(descriptor.roles).toEqual(['coordinator', 'worker', 'verifier', 'monitor', 'narrator'])
+    expect(descriptor.states).toEqual(['working', 'waiting', 'stopped', 'killed'])
+    expect(descriptor.workspaceModes).toEqual(['inherit', 'share', 'branch'])
+    expect(NATIVE_MEMBER_KEYS).toHaveLength(15)
+    expectTypeOf<keyof NativeMemberRecord>().toEqualTypeOf<(typeof NATIVE_MEMBER_KEYS)[number]>()
+  })
+
+  it('creates branded SwarmId values and rejects blank inputs', () => {
+    const id = createSwarmId('swarm-alpha')
+    expect(id).toBe('swarm-alpha')
+    expectTypeOf(id).toEqualTypeOf<SwarmId>()
+    expect(() => createSwarmId('   ')).toThrow(TypeError)
+    expectTypeOf<SwarmMemberRole>().toEqualTypeOf<
+      'coordinator' | 'worker' | 'verifier' | 'monitor' | 'narrator'
+    >()
+    expectTypeOf<SwarmWorkspaceMode>().toEqualTypeOf<'inherit' | 'share' | 'branch'>()
+  })
+
+  it('parses mentions case-insensitively and enforces word boundaries', () => {
+    const simple = parseMentions('@Parser please take this', { roster: ['parser'] })
+    expect(simple.names).toEqual(['parser'])
+    expect(simple.all).toBe(false)
+
+    const boundary = parseMentions('@parserx is not @parser and foo@parser', {
+      roster: ['parser', 'parserx'],
+    })
+    expect(boundary.names).toEqual(['parserx', 'parser'])
+
+    const onlyPrefix = parseMentions('@parserx', { roster: ['parser'] })
+    expect(onlyPrefix.names).toEqual([])
+    expect(onlyPrefix.unknown).toEqual(['parserx'])
+  })
+
+  it('handles @all, @#channel, and ignores @#main', () => {
+    const parsed = parseMentions('@all and @#parser but not @#main', {
+      roster: ['alpha'],
+      channels: ['main', 'parser'],
+    })
+    expect(parsed.all).toBe(true)
+    expect(parsed.channels).toEqual(['parser'])
+  })
+
+  it('ignores mentions inside fenced code blocks and inline code', () => {
+    const text = '```\n@alpha\n```\n~~~\n@alpha\n~~~\n`@alpha` @beta'
+    expect(stripCode(text)).not.toContain('@alpha')
+    const parsed = parseMentions(text, { roster: ['alpha', 'beta'] })
+    expect(parsed.names).toEqual(['beta'])
+  })
+
+  it('flags all 16 placeholder mentions and addresses numbered groups by base name', () => {
+    const placeholders = [
+      'mention',
+      'name',
+      'member',
+      'members',
+      'channel',
+      'channels',
+      'agent',
+      'agents',
+      'worker',
+      'workers',
+      'someone',
+      'somebody',
+      'user',
+      'team',
+      'group',
+      'prefix',
+    ]
+    for (const placeholder of placeholders) {
+      expect(isPlaceholderName(placeholder)).toBe(true)
+    }
+
+    const parsedPlaceholders = parseMentions('@name @mention @alpha', { roster: ['alpha'] })
+    expect(parsedPlaceholders.placeholders).toEqual(['name', 'mention'])
+    expect(parsedPlaceholders.names).toEqual(['alpha'])
+
+    const groupParsed = parseMentions('@fix please take slice 2', {
+      roster: ['fix-1', 'fix-2'],
+    })
+    expect(groupParsed.names).toEqual(['fix'])
+    expect(baseNameOf('fix-2')).toBe('fix')
+    expect(addressesMember(groupParsed, { name: 'fix-2' })).toBe(true)
+    expect(addressesMember(parseMentions('@all', { roster: [] }), { name: 'alpha-2' })).toBe(true)
+    expect(addressesMember(parseMentions('@beta', { roster: ['beta'] }), { name: 'alpha-2' })).toBe(
+      false,
+    )
+  })
+
+  it('validates worker/channel reservations and seesAllChannels', () => {
+    expect(isValidMemberName('all')).toBe(false)
+    expect(isValidMemberName('coordinator')).toBe(false)
+    expect(isValidMemberName('coordinator-1')).toBe(false)
+    expect(isValidMemberName('coordinator-helper')).toBe(false)
+    expect(isReservedMemberName('coordinator-foo')).toBe(true)
+    expect(isValidMemberName('main')).toBe(true)
+    expect(isValidMemberName('here')).toBe(true)
+    expect(isValidMemberName('2-api_worker')).toBe(true)
+
+    expect(isReservedChannelName('main')).toBe(true)
+    expect(isReservedChannelName('all')).toBe(true)
+    expect(isReservedChannelName('here')).toBe(true)
+    expect(isReservedChannelName('parser')).toBe(false)
+    expect(isValidChannelName('parser-1')).toBe(true)
+    expect(isValidChannelName('1-bad')).toBe(false)
+    expect(isValidChannelName('bad_name')).toBe(false)
+
+    const channelParsed = parseMentions('@#parser please check', { channels: ['parser'] })
+    expect(seesAllChannels({ name: 'coordinator', role: 'coordinator' })).toBe(true)
+    expect(seesAllChannels({ name: 'narrator-2', role: 'worker' })).toBe(true)
+    expect(seesAllChannels({ name: 'monitor', role: 'worker' })).toBe(true)
+    expect(isNarratorName('narrator-2')).toBe(true)
+    expect(isMonitorName('monitor-1')).toBe(true)
+    expect(
+      addressesChannel(channelParsed, { name: 'coordinator', role: 'coordinator', channels: [] }),
+    ).toBe(true)
+    expect(
+      addressesChannel(channelParsed, { name: 'narrator', role: 'narrator', channels: [] }),
+    ).toBe(true)
+    expect(
+      addressesChannel(channelParsed, { name: 'monitor', role: 'monitor', channels: [] }),
+    ).toBe(true)
+    expect(addressesChannel(channelParsed, { name: 'alpha', role: 'worker', channels: [] })).toBe(
+      false,
+    )
+    expect(
+      addressesChannel(channelParsed, { name: 'alpha', role: 'worker', channels: ['parser'] }),
+    ).toBe(true)
+  })
+
+  it('normalizes Antigravity member names to valid DSH subagent names without collisions', () => {
+    const used = new Set<string>()
+    const first = normalizeDshSubagentName('worker_1', used)
+    expect(first).toBe('worker-1')
+    used.add(first)
+
+    const duplicate = normalizeDshSubagentName('worker-1', used)
+    expect(duplicate).toBe('worker-1-2')
+    used.add(duplicate)
+
+    const numeric = normalizeDshSubagentName('2_api', used)
+    expect(numeric).toBe('w-2-api')
+    expect(numeric).toMatch(/^[a-z][a-z0-9-]{0,31}$/)
+  })
+
+  it('validates narrator view.json schema and builds fork/system prompts', () => {
+    const validView = parseSwarmOverviewView({
+      version: 1,
+      as_of_seq: 12,
+      updated_at: '2026-12-10T04:00:00.000Z',
+      headline: 'Two slices running in parallel',
+      phase: { label: 'Build', index: 1, total: 3 },
+      goal: { title: 'Implement protocol layer', line: 'Ship parser, board, and wake engine.' },
+      running_summary: 'Parser finished; board tests running.',
+      threads: [
+        {
+          id: 't-core',
+          title: 'Core protocol',
+          goal: 'Implement storage and wake',
+          now: 'Verifier reviewing',
+          workstreams: ['w-board'],
+          attention: [],
+        },
+      ],
+      workstreams: [
+        {
+          id: 'w-board',
+          state: 'active',
+          short: { title: 'Board store', line: 'Writing Tier 2 tests' },
+          refs: ['#4', '@parser'],
+        },
+      ],
+      attention: [],
+      milestones: [],
+      risks: [],
+      now: { coordinator: 'Coordinating slices', parser: 'Waiting for review' },
+    })
+    expect(validView.version).toBe(1)
+    expect(validView.as_of_seq).toBe(12)
+
+    expect(() => parseSwarmOverviewView({ version: 2 })).toThrow()
+
+    const preamble = buildForkPreamble({ target: 'api-2', source: 'coordinator' })
+    expect(preamble).toBe(
+      "You are @api-2. Everything before this turn is @coordinator's memory, copied when you were started, and @coordinator is still working with its own copy — so the plans in it are not assignments to you, and anything it was part-way through it is still doing. Follow your assignment in this turn, coordinate on the board, and do not repeat @coordinator's work.",
+    )
+
+    const notice = buildForkNotice({
+      sourceConversationId: 'conv-1',
+      oldArtifactDir: '/old/artifacts',
+      newArtifactDir: '/new/artifacts',
+    })
+    expect(notice.startsWith('<fork_notice>\n')).toBe(true)
+    const importantIndex = notice.indexOf('IMPORTANT:')
+    const closeIndex = notice.indexOf('</fork_notice>')
+    expect(importantIndex).toBeGreaterThan(0)
+    expect(closeIndex).toBeGreaterThan(importantIndex)
+
+    expect(
+      buildModelSwitchNotice({
+        actor: 'coordinator',
+        model: 'deepseek/deepseek-reasoner',
+        isSelf: false,
+      }),
+    ).toContain('coordinator switched you to the model deepseek/deepseek-reasoner.')
+    expect(
+      buildModelSwitchNotice({
+        actor: 'coordinator',
+        model: 'deepseek/deepseek-reasoner',
+        isSelf: true,
+      }),
+    ).toContain('You switched to the model deepseek/deepseek-reasoner.')
+
+    expect(COORDINATOR_MANUAL).toContain('# You are the swarm coordinator')
+    expect(buildWorkerSection('alpha')).toContain('alpha')
+    expect(buildSystemPrompt({ role: 'monitor', name: 'monitor' })).toContain('swarm_monitor')
+    expect(buildSystemPrompt({ role: 'narrator', name: 'narrator' })).toContain('view.json')
+    expect(buildMonitorTickPrompt()).toBe('[monitor] tick: check the swarm for a stall')
+  })
+})

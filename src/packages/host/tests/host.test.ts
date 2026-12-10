@@ -1,0 +1,715 @@
+import { Context } from '@deepseek-ai/cordis'
+import type { Agent, AgentOptions, ModelSelection } from '@deepseek-ai/dsh-agent'
+import type { CommandDefinition, CommandInvocation } from '@deepseek-ai/dsh-commands'
+import type { ConnectionFetchRoute } from '@deepseek-ai/dsh-client-connection'
+import type { LlmFailure, UserMessage } from '@deepseek-ai/dsh-llm'
+import type { SessionEvent, SessionHeader, SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
+import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
+import { pluginRecordOf, Session } from '@deepseek-ai/dsh-session-store'
+import type { SubagentActivationSpec } from '@deepseek-ai/dsh-subagent'
+import type { ToolDefinition, ToolRestriction, ToolRunContext } from '@deepseek-ai/dsh-tools'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import * as commandsPlugin from '../commands.ts'
+import * as hostPlugin from '../index.ts'
+import * as toolsPlugin from '../tools.ts'
+
+const FIBER_STATE_ACTIVE = 2
+const FIBER_STATE_DISPOSED = 4
+
+function createInMemorySession(id: string, cwd: string): Session {
+  const events: SessionEvent[] = []
+  const header = Object.freeze({
+    version: 4 as const,
+    id: id as SessionId,
+    createdAt: Date.now(),
+    cwd,
+  }) as SessionHeader
+
+  const data = {
+    header,
+    inheritedEventCount: 0 as never,
+    get seq() {
+      return events.length as never
+    },
+    get isEmpty() {
+      return events.length === 0
+    },
+    async readEvents(from = 0, to = events.length) {
+      return Object.freeze(events.slice(from as number, to as number))
+    },
+    eventAt(seq: SessionSeq) {
+      return events[seq as number]
+    },
+    snapshotEvents(from = 0, to = events.length) {
+      return Object.freeze(events.slice(from as number, to as number))
+    },
+    evaluateState() {
+      return undefined as never
+    },
+    async fork() {
+      throw new Error('not implemented in test')
+    },
+    append(added: readonly SessionEvent[]) {
+      for (const item of added) events.push(item)
+    },
+    readonlyView() {
+      return data as never
+    },
+  }
+  return Session.fromData(data as never, { mode: 'create' })
+}
+
+interface MockAgentHandle {
+  readonly agent: Agent
+  readonly tools: Map<string, ToolDefinition>
+  readonly restrictions: ToolRestriction[]
+  readonly promptSections: Map<
+    string,
+    { readonly name: string; readonly order: number; readonly text: unknown }
+  >
+  readonly steered: UserMessage[]
+  readonly followups: UserMessage[]
+  readonly injected: UserMessage[]
+  readonly modelSelections: ModelSelection[]
+  readonly stopListeners: Array<
+    (payload: { agent: Agent; turn: number; signal: AbortSignal }) => Promise<void> | void
+  >
+  readonly statusListeners: Array<(payload: { agent: Agent; status: 'idle' | 'running' }) => void>
+  readonly requestErrorListeners: Array<
+    (
+      payload: {
+        agent: Agent
+        turn: number
+        step: number
+        provider: string
+        failure: LlmFailure
+        retryPolicy: undefined
+        signal: AbortSignal
+      },
+      next: () => Promise<undefined>,
+    ) => Promise<unknown>
+  >
+}
+
+function createMockHarness(ctx: Context, workspaceDir: string) {
+  const agents = new Map<string, MockAgentHandle>()
+  const createdListeners: Array<
+    (payload: { agent: Agent; source: 'startup' }) => Promise<void> | void
+  > = []
+  const routes = new Map<string, ConnectionFetchRoute>()
+  const commands = new Map<string, CommandDefinition>()
+  const projections = new Map<string, ProjectionDefinition<'agySwarm', unknown>>()
+  const activations: SubagentActivationSpec[] = []
+  const workingDirCalls: Array<{ sessionId: string; path: string }> = []
+
+  function createMockAgent(
+    sessionId: string,
+    options: AgentOptions = { provider: 'mock', model: 'mock-fast' },
+  ): MockAgentHandle {
+    const session = createInMemorySession(sessionId, workspaceDir)
+    const tools = new Map<string, ToolDefinition>()
+    const restrictions: ToolRestriction[] = []
+    const promptSections = new Map<
+      string,
+      { readonly name: string; readonly order: number; readonly text: unknown }
+    >()
+    const steered: UserMessage[] = []
+    const followups: UserMessage[] = []
+    const injected: UserMessage[] = []
+    const modelSelections: ModelSelection[] = []
+    const stopListeners: MockAgentHandle['stopListeners'] = []
+    const statusListeners: MockAgentHandle['statusListeners'] = []
+    const requestErrorListeners: MockAgentHandle['requestErrorListeners'] = []
+    let currentSelection: ModelSelection = {
+      provider: options.provider ?? 'mock',
+      model: options.model ?? 'mock-fast',
+    }
+
+    const agentCtx = {
+      effect: (fn: () => (() => void) | void) => fn(),
+      on: (event: string, listener: (...args: never[]) => unknown) => {
+        if (event === 'agent/turn-stopping') {
+          stopListeners.push(listener as MockAgentHandle['stopListeners'][number])
+        } else if (event === 'agent/status') {
+          statusListeners.push(listener as MockAgentHandle['statusListeners'][number])
+        } else if (event === 'agent/request-error') {
+          requestErrorListeners.push(listener as MockAgentHandle['requestErrorListeners'][number])
+        }
+        return () => {}
+      },
+      tools: {
+        register(tool: ToolDefinition) {
+          tools.set(tool.name, tool)
+          return () => {
+            tools.delete(tool.name)
+          }
+        },
+        restrict(filter: ToolRestriction) {
+          restrictions.push(filter)
+          return () => {}
+        },
+      },
+      systemPrompt: {
+        getSectionOrder: () => 600,
+        section(sec: { name: string; order: number; text: unknown }) {
+          promptSections.set(sec.name, sec)
+          return () => {
+            promptSections.delete(sec.name)
+          }
+        },
+      },
+    }
+
+    const agent = {
+      id: sessionId as SessionId,
+      options,
+      session,
+      status: 'idle' as const,
+      ctx: agentCtx as unknown as Context,
+      model: {
+        current: () => currentSelection,
+        select: (selection: Readonly<ModelSelection>) => {
+          currentSelection = { ...selection }
+          modelSelections.push({ ...selection })
+        },
+      },
+      inbox: {
+        nextTurn: [],
+        nextStep: [],
+        clear: () => {},
+        append: () => {},
+        prepend: () => {},
+        replace: () => false,
+        remove: () => false,
+        splice: () => [],
+      },
+      cancel: vi.fn(),
+      whenIdle: async () => {},
+      runMaintenance: async <T>(task: (signal: AbortSignal) => Promise<T>) =>
+        task(new AbortController().signal),
+      send: () => {},
+      followup: (msg: UserMessage) => {
+        followups.push(msg)
+      },
+      steer: (msg: UserMessage) => {
+        steered.push(msg)
+      },
+      inject: (msg: UserMessage) => {
+        injected.push(msg)
+      },
+    } as unknown as Agent
+
+    const handle: MockAgentHandle = {
+      agent,
+      tools,
+      restrictions,
+      promptSections,
+      steered,
+      followups,
+      injected,
+      modelSelections,
+      stopListeners,
+      statusListeners,
+      requestErrorListeners,
+    }
+    agents.set(sessionId, handle)
+    return handle
+  }
+
+  const services: Record<string, unknown> = {
+    tools: {
+      register: vi.fn(() => () => {}),
+      restrict: vi.fn(() => () => {}),
+    },
+    commands: {
+      register: (def: CommandDefinition) => {
+        commands.set(def.name, def)
+        return () => {
+          commands.delete(def.name)
+        }
+      },
+    },
+    systemPrompt: {
+      getSectionOrder: () => 600,
+      section: vi.fn(() => () => {}),
+    },
+    llm: {
+      listProviders: () => [{ id: 'mock', name: 'Mock', models: ['mock-fast', 'mock-backup'] }],
+      listConfigurableProviders: () => [],
+    },
+    workingDirectory: {
+      get: (session: Session) => session.header.cwd ?? workspaceDir,
+      set: async (agent: Agent, path: string) => {
+        workingDirCalls.push({ sessionId: agent.id, path })
+        return path
+      },
+    },
+    sessionProjections: {
+      register: (def: ProjectionDefinition<'agySwarm', unknown>) => {
+        projections.set(def.key, def)
+        return Promise.resolve({
+          dispose: async () => {
+            projections.delete(def.key)
+          },
+          stateOf: () => null,
+          readerFor: () => () => null,
+        })
+      },
+    },
+    connection: {
+      fetch: {
+        register: (route: ConnectionFetchRoute) => {
+          routes.set(route.path, route)
+          return async () => {
+            routes.delete(route.path)
+          }
+        },
+      },
+    },
+    agents: {
+      get: (id: string) => agents.get(id)?.agent,
+      create: async (opts: { sessionId: string; meta?: { cwd?: string } }) => {
+        const handle = createMockAgent(opts.sessionId, { provider: 'mock', model: 'mock-fast' })
+        for (const listener of createdListeners) {
+          await listener({ agent: handle.agent, source: 'startup' })
+        }
+        return { agent: handle.agent, dispose: async () => {} }
+      },
+      resume: async (opts: { resumeSessionId: string }) => {
+        const handle = agents.get(opts.resumeSessionId) ?? createMockAgent(opts.resumeSessionId)
+        return { agent: handle.agent, dispose: async () => {} }
+      },
+    },
+    subagents: {
+      startActivation: async (spec: SubagentActivationSpec) => {
+        activations.push(spec)
+        const id = spec.childId ?? (`child-${String(activations.length)}` as SessionId)
+        const handle = createMockAgent(id, spec.agentOptions)
+        for (const listener of createdListeners) {
+          await listener({ agent: handle.agent, source: 'startup' })
+        }
+        return {
+          childId: id,
+          name: spec.name ?? 'agent-1',
+          messageId: 'msg-1',
+          result: new Promise(() => {}),
+          dispose: async () => {
+            agents.delete(id)
+          },
+        }
+      },
+    },
+  }
+  for (const [serviceName, value] of Object.entries(services)) {
+    ctx.provide(serviceName, value)
+  }
+
+  ctx.on('agent/created', async (payload) => {
+    void payload
+  })
+
+  const originalOn = ctx.on.bind(ctx)
+  ctx.on = ((event: string, listener: (...args: never[]) => unknown) => {
+    if (event === 'agent/created') {
+      createdListeners.push(listener as (typeof createdListeners)[number])
+      return () => {}
+    }
+    return originalOn(event as never, listener as never)
+  }) as typeof ctx.on
+
+  return {
+    agents,
+    routes,
+    commands,
+    projections,
+    activations,
+    workingDirCalls,
+    createMockAgent,
+  }
+}
+
+describe('host package', () => {
+  const dirs: string[] = []
+  const contexts: Context[] = []
+
+  afterEach(async () => {
+    for (const ctx of contexts.splice(0)) {
+      await ctx.fiber.dispose()
+    }
+    for (const dir of dirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('validates default plugin config through Schemastery and mounts cleanly on Cordis', async () => {
+    const resolved = hostPlugin.Config({})
+    expect(resolved).toEqual({
+      enabled: true,
+      dataDir: '.swarm-data',
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const fork = await ctx.plugin(hostPlugin, resolved)
+    expect(fork.state).toBe(FIBER_STATE_ACTIVE)
+    await fork.dispose()
+    expect(fork.state).toBe(FIBER_STATE_DISPOSED)
+  })
+
+  it('declares inject contracts for tools and commands plugins', () => {
+    expect(toolsPlugin.name).toBe('agy-swarm-tools')
+    expect(toolsPlugin.inject).toEqual(['tools'])
+    expect(commandsPlugin.name).toBe('agy-swarm-commands')
+    expect(commandsPlugin.inject).toEqual(['commands'])
+  })
+
+  it('keeps non-swarm sessions isolated and activates swarm via /agy-swarm', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-agy-swarm-host-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, ws)
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const ordinarySession = mock.createMockAgent('sess-ordinary')
+    const rootSession = mock.createMockAgent('sess-root')
+
+    expect(ordinarySession.tools.size).toBe(0)
+    expect(ordinarySession.promptSections.size).toBe(0)
+    expect(rootSession.tools.size).toBe(0)
+
+    const cmd = mock.commands.get('agy-swarm')
+    expect(cmd).toBeDefined()
+    const cmdResult = await cmd!.handler({
+      commandId: 'cmd-1' as never,
+      agent: rootSession.agent,
+      rawInput: ' ship feature cleanly ',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+    expect(cmdResult.kind).toBe('success')
+
+    expect(rootSession.tools.has('swarm')).toBe(true)
+    expect(rootSession.tools.has('post_message')).toBe(false)
+    expect(rootSession.promptSections.has('agy-swarm')).toBe(true)
+    expect(ordinarySession.tools.size).toBe(0)
+
+    const records = rootSession.agent.session.snapshotEvents().map(pluginRecordOf).filter(Boolean)
+    expect(records.some((r) => r?.type === 'plugin:agy-swarm/state')).toBe(true)
+
+    const agyProjection = mock.projections.get('agySwarm')
+    expect(agyProjection).toBeDefined()
+    expect(agyProjection?.wire?.summary).toBe(false)
+    const initState = agyProjection!.init(rootSession.agent.session.header, 0 as never)
+    expect(initState).toBeNull()
+    const unrelatedEvent = {
+      seq: 0,
+      time: Date.now(),
+      type: 'user/message',
+      data: {},
+    } as unknown as SessionEvent
+    expect(agyProjection!.apply(initState, unrelatedEvent)).toBe(initState)
+
+    const swarmTool = rootSession.tools.get('swarm')!
+    const execCtx = {
+      agent: rootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    await swarmTool.execute(
+      {
+        action: 'add',
+        name: 'worker_1',
+        brief: 'Implement slice 1',
+        workspace: 'share',
+      },
+      execCtx,
+    )
+
+    expect(mock.activations).toHaveLength(1)
+    expect(mock.activations[0]?.provider).toBe('spawn')
+    expect(mock.activations[0]?.delivery).toBe('caller')
+    expect(mock.activations[0]?.name).toBe('worker-1')
+
+    const workerId = mock.activations[0]!.childId!
+    const workerHandle = mock.agents.get(workerId)!
+    expect(workerHandle.tools.has('swarm')).toBe(true)
+    expect(workerHandle.tools.has('post_message')).toBe(true)
+    expect(workerHandle.tools.has('read_board')).toBe(true)
+    expect(workerHandle.tools.has('swarm_wait')).toBe(true)
+    expect(workerHandle.promptSections.has('agy-swarm')).toBe(true)
+    expect(workerHandle.restrictions[0]?.deny).toContain('subagent')
+    expect(workerHandle.restrictions[0]?.deny).toContain('team_task_create')
+    expect(mock.workingDirCalls.some((c) => c.sessionId === workerId)).toBe(true)
+
+    for (const listener of rootSession.stopListeners) {
+      await listener({ agent: rootSession.agent, turn: 1, signal: new AbortController().signal })
+    }
+    expect(rootSession.tools.has('post_message')).toBe(false)
+
+    for (const statusListener of rootSession.statusListeners) {
+      statusListener({ agent: rootSession.agent, status: 'running' })
+    }
+    expect(rootSession.tools.has('post_message')).toBe(true)
+    expect(rootSession.tools.has('read_board')).toBe(true)
+    expect(rootSession.tools.has('swarm_wait')).toBe(true)
+
+    await swarmTool.execute({ action: 'status' }, execCtx)
+    const workerConclude = vi.fn()
+    const workerWait = workerHandle.tools.get('swarm_wait')!
+    const waitResult = await workerWait.execute({ since: 1, mentions_only: true }, {
+      agent: workerHandle.agent,
+      signal: new AbortController().signal,
+      concludeTurn: workerConclude,
+    } as unknown as ToolRunContext)
+    expect(waitResult).toMatchObject({ ok: true, parked: true })
+    expect(workerConclude).toHaveBeenCalledTimes(1)
+  })
+
+  it('enforces park guard, quota model switching, peer fork fallback, and read-only HTTP routes', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-agy-swarm-api-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, ws)
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(commandsPlugin)
+
+    const rootSession = mock.createMockAgent('sess-api')
+    await mock.commands.get('agy-swarm')!.handler({
+      commandId: 'cmd-2' as never,
+      agent: rootSession.agent,
+      rawInput: 'verify park guard and api',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const swarmTool = rootSession.tools.get('swarm')!
+    const rootExec = {
+      agent: rootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    await swarmTool.execute({ action: 'add', name: 'seed', brief: 'Hold context' }, rootExec)
+    const seedId = mock.activations[0]!.childId!
+    const seedHandle = mock.agents.get(seedId)!
+
+    const forkRes = await swarmTool.execute(
+      { action: 'add', name: 'peerfork', fork: 'seed', brief: 'Continue from seed' },
+      rootExec,
+    )
+    expect(forkRes).toMatchObject({ ok: true })
+    const peerForkHandle = [...mock.agents.values()].find(
+      (h) => h.agent.id !== 'sess-api' && h.agent.id !== seedId,
+    )!
+    expect(peerForkHandle).toBeDefined()
+
+    await rootSession.tools.get('swarm')!.execute(
+      {
+        action: 'status',
+      },
+      rootExec,
+    )
+    const seedPost = seedHandle.tools.get('post_message')!
+    const seedExec = {
+      agent: seedHandle.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    await seedPost.execute({ text: '@peerfork please check this unread mention' }, seedExec)
+
+    const parkConclude = vi.fn()
+    const blockedWait = await peerForkHandle.tools
+      .get('swarm_wait')!
+      .execute({ since: 1, mentions_only: true }, {
+        agent: peerForkHandle.agent,
+        signal: new AbortController().signal,
+        concludeTurn: parkConclude,
+      } as unknown as ToolRunContext)
+    expect(blockedWait).toMatchObject({ parked: false })
+    expect(parkConclude).not.toHaveBeenCalled()
+
+    for (const listener of peerForkHandle.stopListeners) {
+      await listener({ agent: peerForkHandle.agent, turn: 1, signal: new AbortController().signal })
+    }
+    expect(peerForkHandle.steered.length).toBeGreaterThan(0)
+
+    for (const errListener of seedHandle.requestErrorListeners) {
+      await errListener(
+        {
+          agent: seedHandle.agent,
+          turn: 1,
+          step: 1,
+          provider: 'mock',
+          failure: {
+            code: 'RATE_LIMIT',
+            message: 'RESOURCE_EXHAUSTED: quota exceeded',
+            retryable: false,
+          } as unknown as LlmFailure,
+          retryPolicy: undefined,
+          signal: new AbortController().signal,
+        },
+        async () => undefined,
+      )
+    }
+
+    await swarmTool.execute({ action: 'model', name: 'seed', model: 'mock-backup' }, rootExec)
+    expect(seedHandle.modelSelections.some((m) => m.model === 'mock-backup')).toBe(true)
+
+    const snapshotRoute = mock.routes.get('/api/agy-swarm/snapshot')!
+    expect(snapshotRoute).toBeDefined()
+    const getResp = await snapshotRoute.fetch(
+      new Request('http://localhost/api/agy-swarm/snapshot'),
+    )
+    expect(getResp.status).toBe(200)
+    const snapshotJson = (await getResp.json()) as { readonly members: readonly unknown[] }
+    expect(snapshotJson.members.length).toBeGreaterThanOrEqual(3)
+
+    const postResp = await snapshotRoute.fetch(
+      new Request('http://localhost/api/agy-swarm/snapshot', { method: 'POST', body: '{}' }),
+    )
+    expect(postResp.status).toBe(405)
+    expect(postResp.headers.get('Allow')).toBe('GET, HEAD')
+
+    const msgResp = await mock.routes
+      .get('/api/agy-swarm/messages')!
+      .fetch(new Request('http://localhost/api/agy-swarm/messages?since=0&limit=50'))
+    expect(msgResp.status).toBe(200)
+
+    const graphResp = await mock.routes
+      .get('/api/agy-swarm/graph')!
+      .fetch(new Request('http://localhost/api/agy-swarm/graph'))
+    expect(graphResp.status).toBe(200)
+
+    const viewResp = await mock.routes
+      .get('/api/agy-swarm/view')!
+      .fetch(new Request('http://localhost/api/agy-swarm/view'))
+    expect(viewResp.status).toBe(200)
+
+    const sseAbort = new AbortController()
+    const sseResp = await mock.routes
+      .get('/api/agy-swarm/events')!
+      .fetch(new Request('http://localhost/api/agy-swarm/events', { signal: sseAbort.signal }))
+    expect(sseResp.status).toBe(200)
+    expect(sseResp.headers.get('Content-Type')).toContain('text/event-stream')
+    const reader = sseResp.body!.getReader()
+    const firstChunk = await reader.read()
+    const chunkText = new TextDecoder().decode(firstChunk.value)
+    expect(chunkText).toContain('event: snapshot')
+    sseAbort.abort()
+    await reader.cancel()
+  })
+
+  it('rejects /agy-swarm from spawned worker sessions and re-attaches tools on cold resume', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-agy-swarm-resume-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, ws)
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootSession = mock.createMockAgent('root-session-resume')
+    const agyCommand = mock.commands.get('agy-swarm')!
+    const rootResult = await agyCommand.handler({
+      commandId: 'cmd-root' as never,
+      agent: rootSession.agent,
+      rawInput: 'verify root guard and cold resume',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+    expect(rootResult.kind).toBe('success')
+
+    const swarmTool = rootSession.tools.get('swarm')!
+    const rootExec = {
+      agent: rootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    await swarmTool.execute(
+      {
+        action: 'add',
+        name: 'worker-1',
+        brief: 'handle initial work then suspend',
+      },
+      rootExec,
+    )
+
+    const workerId = mock.activations[0]!.childId!
+    const initialWorkerHandle = mock.agents.get(workerId)!
+    const workerCmdResult = await agyCommand.handler({
+      commandId: 'cmd-worker' as never,
+      agent: initialWorkerHandle.agent,
+      rawInput: 'nested swarm attempt',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+    expect(workerCmdResult.kind).toBe('error')
+
+    const waitRes = await initialWorkerHandle.tools
+      .get('swarm_wait')!
+      .execute({ since: 1, mentions_only: true }, {
+        agent: initialWorkerHandle.agent,
+        signal: new AbortController().signal,
+        concludeTurn: vi.fn(),
+      } as unknown as ToolRunContext)
+    expect(waitRes).toMatchObject({ ok: true, parked: true })
+
+    mock.agents.delete(workerId)
+
+    for (const statusListener of rootSession.statusListeners) {
+      statusListener({ agent: rootSession.agent, status: 'running' })
+    }
+    await rootSession.tools
+      .get('post_message')!
+      .execute({ text: '@worker-1 please wake on cold resume' }, rootExec)
+
+    await new Promise((resolve) => setTimeout(resolve, 10))
+
+    const resumedHandle = mock.agents.get(workerId)
+    expect(resumedHandle).toBeDefined()
+    expect(resumedHandle).not.toBe(initialWorkerHandle)
+    expect(resumedHandle!.tools.has('swarm')).toBe(true)
+    expect(resumedHandle!.tools.has('post_message')).toBe(true)
+    expect(resumedHandle!.tools.has('read_board')).toBe(true)
+    expect(resumedHandle!.tools.has('swarm_wait')).toBe(true)
+    expect(resumedHandle!.restrictions[0]?.deny).toContain('subagent')
+    expect(resumedHandle!.restrictions[0]?.deny).toContain('team_task_create')
+    expect(resumedHandle!.followups.length).toBeGreaterThan(0)
+  })
+})

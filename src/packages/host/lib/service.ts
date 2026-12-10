@@ -1,0 +1,162 @@
+import { Service, type Context } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { SwarmOrchestrator } from '../../swarm/index.ts'
+import type { SwarmPluginConfig } from './config.ts'
+import { resolveSwarmRootDir } from './config.ts'
+import { DshAgentAdapter } from './dsh-adapter.ts'
+import { registerSwarmHttpRoutes, type SwarmLookupProvider } from './http-api.ts'
+import { registerSwarmProjection } from './projection.ts'
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    agySwarm: AgySwarmService
+  }
+}
+
+interface SwarmEntry {
+  readonly rootSessionId: string
+  readonly orchestrator: SwarmOrchestrator
+  readonly adapter: DshAgentAdapter
+}
+
+export class AgySwarmService extends Service implements SwarmLookupProvider {
+  private readonly pluginConfig: SwarmPluginConfig
+  private readonly swarms = new Map<string, SwarmEntry>()
+  private readonly sessionToSwarm = new Map<string, string>()
+  private readonly knownChildSessions = new Set<string>()
+  private readonly teardowns: Array<() => void> = []
+
+  constructor(ctx: Context, config: SwarmPluginConfig) {
+    super(ctx, 'agySwarm')
+    this.pluginConfig = config
+  }
+
+  protected [Service.init](): void {
+    this.teardowns.push(registerSwarmProjection(this.ctx))
+    this.teardowns.push(registerSwarmHttpRoutes(this.ctx, this))
+    this.ctx.effect(() => () => {
+      this.cleanupAll()
+    })
+  }
+
+  getSwarm(swarmId?: string | null): SwarmOrchestrator | null {
+    if (swarmId !== undefined && swarmId !== null && swarmId.length > 0) {
+      return this.swarms.get(swarmId)?.orchestrator ?? null
+    }
+    if (this.swarms.size === 1) {
+      const only = this.swarms.values().next().value
+      return only !== undefined ? only.orchestrator : null
+    }
+    return null
+  }
+
+  orchestratorForSession(sessionId: string): SwarmOrchestrator | null {
+    const swarmId = this.sessionToSwarm.get(sessionId)
+    if (swarmId === undefined) return null
+    return this.swarms.get(swarmId)?.orchestrator ?? null
+  }
+
+  async activateForAgent(
+    rootAgent: Agent,
+    rawGoal = '',
+  ): Promise<{ readonly swarmId: string; readonly orchestrator: SwarmOrchestrator }> {
+    if (!this.pluginConfig.enabled) {
+      throw new Error('agy-swarm plugin is disabled in configuration')
+    }
+    if (!this.isRootSession(rootAgent)) {
+      throw new Error('/agy-swarm can only be activated from a root Session')
+    }
+
+    const existingSwarmId = this.sessionToSwarm.get(rootAgent.id)
+    if (existingSwarmId !== undefined) {
+      const existing = this.swarms.get(existingSwarmId)
+      if (existing !== undefined) {
+        this.enqueueCoordinatorGoal(rootAgent, rawGoal)
+        return { swarmId: existingSwarmId, orchestrator: existing.orchestrator }
+      }
+    }
+
+    const rootDir = resolveSwarmRootDir(this.pluginConfig, rootAgent.id)
+    const workspaceRoot = this.resolveWorkspaceRoot(rootAgent)
+    const swarmId = rootAgent.id
+    const adapter = new DshAgentAdapter(this.ctx, rootAgent, (childId) => {
+      this.knownChildSessions.add(childId)
+    })
+    const orchestrator = new SwarmOrchestrator({
+      dir: rootDir,
+      swarmId,
+      workspaceRoot,
+      maxLiveWorkers: this.pluginConfig.maxLiveWorkers,
+      adapter,
+    })
+    adapter.attachOrchestrator(orchestrator)
+
+    const currentSelection = rootAgent.model.current()
+    const coordinatorModel = currentSelection?.model ?? 'default'
+    orchestrator.ensureCoordinator({
+      model: coordinatorModel,
+      conversationId: rootAgent.id,
+      dshSessionId: rootAgent.id,
+    })
+
+    this.swarms.set(swarmId, { rootSessionId: rootAgent.id, orchestrator, adapter })
+    this.sessionToSwarm.set(rootAgent.id, swarmId)
+
+    this.enqueueCoordinatorGoal(rootAgent, rawGoal)
+    return { swarmId, orchestrator }
+  }
+
+  private isRootSession(agent: Agent): boolean {
+    if (this.knownChildSessions.has(agent.id)) return false
+    const header = agent.session.header as {
+      readonly origin?: string
+      readonly parentSession?: string
+    }
+    if (header.origin !== undefined || header.parentSession !== undefined) {
+      return false
+    }
+    return true
+  }
+
+  private enqueueCoordinatorGoal(rootAgent: Agent, rawGoal: string): void {
+    const trimmed = rawGoal.trim()
+    if (trimmed.length === 0) return
+    rootAgent.followup(
+      createUserMessage({
+        content: [{ type: 'text', text: `/agy-swarm ${trimmed}` }],
+        source: { kind: 'user' },
+      }),
+    )
+  }
+
+  private resolveWorkspaceRoot(agent: Agent): string {
+    const wd = this.ctx.reflect.get('workingDirectory') as
+      { readonly get?: (session: Agent['session']) => string } | undefined
+    if (wd !== undefined && typeof wd.get === 'function') {
+      try {
+        return wd.get(agent.session)
+      } catch {
+        return agent.session.header.cwd ?? process.cwd()
+      }
+    }
+    return agent.session.header.cwd ?? process.cwd()
+  }
+
+  private cleanupAll(): void {
+    for (const dispose of this.teardowns.splice(0)) {
+      try {
+        dispose()
+      } catch {
+        continue
+      }
+    }
+    for (const entry of this.swarms.values()) {
+      entry.adapter.dispose()
+      entry.orchestrator.close()
+    }
+    this.swarms.clear()
+    this.sessionToSwarm.clear()
+    this.knownChildSessions.clear()
+  }
+}

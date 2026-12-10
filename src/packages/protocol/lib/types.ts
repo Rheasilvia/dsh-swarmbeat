@@ -1,0 +1,213 @@
+import type {
+  SWARM_MEMBER_ROLES,
+  SWARM_MEMBER_STATES,
+  SWARM_PROTOCOL_VERSION,
+  SWARM_WAKE_MODES,
+  SWARM_WORKSPACE_MODES,
+} from './constants.ts'
+
+declare const swarmIdBrand: unique symbol
+declare const conversationIdBrand: unique symbol
+
+export type SwarmId = string & { readonly [swarmIdBrand]: 'SwarmId' }
+export type ConversationId = string & { readonly [conversationIdBrand]: 'ConversationId' }
+export type SwarmMemberRole = (typeof SWARM_MEMBER_ROLES)[number]
+export type SwarmMemberState = (typeof SWARM_MEMBER_STATES)[number]
+export type SwarmWakeMode = (typeof SWARM_WAKE_MODES)[number]
+export type SwarmWorkspaceMode = (typeof SWARM_WORKSPACE_MODES)[number]
+
+export interface SwarmProtocolDescriptor {
+  readonly version: typeof SWARM_PROTOCOL_VERSION
+  readonly maxPostBytes: number
+  readonly defaultPageBytes: number
+  readonly maxLiveWorkersDefault: number
+  readonly reservedNames: readonly string[]
+  readonly roles: readonly SwarmMemberRole[]
+  readonly states: readonly SwarmMemberState[]
+  readonly workspaceModes: readonly SwarmWorkspaceMode[]
+}
+
+export interface WorkspaceDescriptor {
+  readonly kind: SwarmWorkspaceMode
+  readonly path: string
+  readonly owned: boolean
+  readonly worktree?: boolean
+  readonly note?: string
+}
+
+export interface NativeMemberRecord {
+  readonly conversation_id: string | null
+  readonly model: string
+  readonly role: SwarmMemberRole
+  readonly wake_mode: SwarmWakeMode
+  readonly wait_since: number
+  readonly last_read_seq: number
+  readonly last_nudged_seq: number
+  readonly last_park_blocked_seq: number
+  readonly killed: boolean
+  readonly added_by: string | null
+  readonly channels: readonly string[]
+  readonly desired_state: string
+  readonly desired_model: string
+  readonly applied_model: string
+  readonly phase: string
+}
+
+export interface NativeMembersFile {
+  readonly title: string
+  readonly members: Readonly<Record<string, NativeMemberRecord>>
+}
+
+export interface RuntimeMemberRecord {
+  readonly status: 'starting' | 'working' | 'waiting' | 'stopped'
+  readonly paused: boolean
+  readonly finished: boolean
+  readonly fork_of: string | null
+  readonly workspace: WorkspaceDescriptor | null
+  readonly boardToolsUnlocked: boolean
+  readonly step_count: number
+  readonly created_at: string
+  readonly updated_at: string
+  readonly dsh_subagent_name?: string
+  readonly dsh_session_id?: string
+}
+
+export interface RuntimeStateFile {
+  readonly swarm_id: string
+  readonly created_at: string
+  readonly finished: boolean
+  readonly members: Readonly<Record<string, RuntimeMemberRecord>>
+}
+
+export interface SwarmMemberRecord extends NativeMemberRecord, RuntimeMemberRecord {
+  readonly name: string
+  readonly sees_all_channels?: boolean
+  readonly board_tools_unlock_pending?: boolean
+}
+
+export interface BoardPostRecord {
+  readonly seq: number
+  readonly agent: string
+  readonly text: string
+  readonly time: string
+  readonly channel?: string
+}
+
+export type BoardControlOperation =
+  | {
+      readonly op: 'create'
+      readonly channel: string
+      readonly topic: string
+    }
+  | {
+      readonly op: 'archive'
+      readonly channel: string
+    }
+  | {
+      readonly op: 'subscribe' | 'unsubscribe'
+      readonly channel: string
+      readonly members: readonly string[]
+      readonly prev: Readonly<Record<string, readonly string[]>>
+      readonly next: Readonly<Record<string, readonly string[]>>
+    }
+
+export interface BoardControlRecord {
+  readonly seq: number
+  readonly agent: string
+  readonly time: string
+  readonly control: BoardControlOperation
+}
+
+export type BoardRecord = BoardPostRecord | BoardControlRecord
+
+export interface DecoratedBoardMessage {
+  readonly seq: number
+  readonly agent: string
+  readonly text: string
+  readonly time: string
+  readonly channel: string
+  readonly mentions: readonly string[]
+  readonly all?: true
+  readonly channel_mentions?: readonly string[]
+  readonly via_channel?: readonly string[]
+}
+
+export interface SwarmChannelInfo {
+  readonly name: string
+  readonly topic: string
+  readonly created_by: string
+  readonly archived: boolean
+  readonly default: boolean
+  readonly subscribers?: readonly string[]
+}
+
+export interface SwarmMemberView {
+  readonly name: string
+  readonly role: SwarmMemberRole
+  readonly state: SwarmMemberState
+  readonly status: RuntimeMemberRecord['status']
+  readonly paused: boolean
+  readonly finished: boolean
+  readonly parked_on: string
+  readonly read: number
+  readonly last_post: string
+  readonly model: string
+  readonly channels: readonly string[]
+  readonly home_channel: string
+  readonly workspace: WorkspaceDescriptor | null
+  readonly fork_of: string | null
+  readonly killed: boolean
+  readonly conversation_id: string | null
+  readonly dsh_session_id?: string
+}
+
+export interface SwarmStatusCounts {
+  readonly members: number
+  readonly live: number
+  readonly waiting: number
+  readonly working: number
+  readonly killed: number
+}
+
+export interface SwarmStatusSnapshot {
+  readonly title: string
+  readonly head: number
+  readonly finished: boolean
+  readonly killedCount: number
+  readonly counts: SwarmStatusCounts
+  readonly members: readonly SwarmMemberView[]
+}
+
+export interface SwarmGraphNode {
+  readonly id: string
+  readonly role: SwarmMemberRole
+  readonly state: SwarmMemberState
+}
+
+export interface SwarmGraphEdge {
+  readonly from: string
+  readonly to: string
+  readonly weight: number
+}
+
+export interface SwarmGraphSnapshot {
+  readonly nodes: readonly SwarmGraphNode[]
+  readonly edges: readonly SwarmGraphEdge[]
+}
+
+export interface SwarmProjectionSnapshot {
+  readonly swarmId: string
+  readonly title: string
+  readonly head: number
+  readonly finished: boolean
+  readonly counts: SwarmStatusCounts
+  readonly members: readonly SwarmMemberView[]
+  readonly channels: readonly SwarmChannelInfo[]
+}
+
+export interface SwarmModelDescriptor {
+  readonly id: string
+  readonly display_name: string
+  readonly quota_remaining: number | null
+  readonly quota_resets: string | null
+}
