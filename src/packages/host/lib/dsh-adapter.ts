@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto'
+import { mkdirSync } from 'node:fs'
+import { dirname } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { installModelSelection, type Agent, type ModelSelection } from '@deepseek-ai/dsh-agent'
 import { createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
@@ -458,7 +460,31 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
       }
     }
 
+    if (workspace !== null && workspace.owned && workspace.path.length > 0) {
+      this.grantWritableRoot(agent.session, workspace.path)
+    }
+    if (role === 'narrator' || isNarratorName(memberName)) {
+      this.grantWritableRoot(agent.session, dirname(orchestrator.board.viewFile))
+    }
+
     this.wireAgentLifecycle(agent, memberName)
+  }
+
+  private grantWritableRoot(session: Agent['session'], directory: string): void {
+    const sandboxPolicy = this.ctx.reflect.get('sandboxPolicy') as
+      | {
+          readonly registerWritableRoot?: (
+            targetSession: Agent['session'],
+            dir: string,
+          ) => () => void
+        }
+      | undefined
+    if (sandboxPolicy === undefined || typeof sandboxPolicy.registerWritableRoot !== 'function') {
+      return
+    }
+    mkdirSync(directory, { recursive: true })
+    const dispose = sandboxPolicy.registerWritableRoot(session, directory)
+    this.disposers.push(dispose)
   }
 
   private wireAgentLifecycle(agent: Agent, memberName: string): void {

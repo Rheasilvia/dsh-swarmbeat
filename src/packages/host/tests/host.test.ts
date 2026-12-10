@@ -8,7 +8,7 @@ import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
 import { pluginRecordOf, Session } from '@deepseek-ai/dsh-session-store'
 import type { SubagentActivationSpec } from '@deepseek-ai/dsh-subagent'
 import type { ToolDefinition, ToolRestriction, ToolRunContext } from '@deepseek-ai/dsh-tools'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -104,6 +104,7 @@ function createMockHarness(ctx: Context, workspaceDir: string) {
   const projections = new Map<string, ProjectionDefinition<'agySwarm', unknown>>()
   const activations: SubagentActivationSpec[] = []
   const workingDirCalls: Array<{ sessionId: string; path: string }> = []
+  const writableRoots: Array<{ sessionId: string; directory: string; disposed: boolean }> = []
 
   function createMockAgent(
     sessionId: string,
@@ -247,6 +248,15 @@ function createMockHarness(ctx: Context, workspaceDir: string) {
         return path
       },
     },
+    sandboxPolicy: {
+      registerWritableRoot: (session: Session, directory: string) => {
+        const record = { sessionId: session.id, directory, disposed: false }
+        writableRoots.push(record)
+        return () => {
+          record.disposed = true
+        }
+      },
+    },
     sessionProjections: {
       register: (def: ProjectionDefinition<'agySwarm', unknown>) => {
         projections.set(def.key, def)
@@ -327,6 +337,7 @@ function createMockHarness(ctx: Context, workspaceDir: string) {
     projections,
     activations,
     workingDirCalls,
+    writableRoots,
     createMockAgent,
   }
 }
@@ -711,5 +722,216 @@ describe('host package', () => {
     expect(resumedHandle!.restrictions[0]?.deny).toContain('subagent')
     expect(resumedHandle!.restrictions[0]?.deny).toContain('team_task_create')
     expect(resumedHandle!.followups.length).toBeGreaterThan(0)
+  })
+
+  it('registers sandbox writable roots for owned workspaces and narrator view dir across spawn and cold resume', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-agy-swarm-sandbox-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, ws)
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootSession = mock.createMockAgent('root-session-sandbox')
+    const agyCommand = mock.commands.get('agy-swarm')!
+    await agyCommand.handler({
+      commandId: 'cmd-sb' as never,
+      agent: rootSession.agent,
+      rawInput: 'verify sandbox writable roots',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const swarmTool = rootSession.tools.get('swarm')!
+    const rootExec = {
+      agent: rootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+
+    await swarmTool.execute(
+      {
+        action: 'add',
+        name: 'worker-1',
+        brief: 'own a share workspace',
+        workspace: 'share',
+      },
+      rootExec,
+    )
+    const workerId = mock.activations[0]!.childId!
+    const initialWorkerGrants = mock.writableRoots.filter((entry) => entry.sessionId === workerId)
+    expect(initialWorkerGrants).toHaveLength(1)
+    expect(initialWorkerGrants[0]?.directory).toContain('workspaces/worker-1')
+
+    await swarmTool.execute(
+      {
+        action: 'add',
+        name: 'narrator',
+        brief: 'maintain view.json',
+      },
+      rootExec,
+    )
+    const narratorId = mock.activations[1]!.childId!
+    const narratorGrants = mock.writableRoots.filter((entry) => entry.sessionId === narratorId)
+    expect(narratorGrants).toHaveLength(1)
+    expect(narratorGrants[0]?.directory).toContain('swarm_view')
+
+    const workerHandle = mock.agents.get(workerId)!
+    await workerHandle.tools.get('swarm_wait')!.execute({ since: 1, mentions_only: true }, {
+      agent: workerHandle.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext)
+
+    mock.agents.delete(workerId)
+    for (const statusListener of rootSession.statusListeners) {
+      statusListener({ agent: rootSession.agent, status: 'running' })
+    }
+    await rootSession.tools
+      .get('post_message')!
+      .execute({ text: '@worker-1 resume with writable root' }, rootExec)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+
+    const workerGrantsAfterResume = mock.writableRoots.filter(
+      (entry) => entry.sessionId === workerId,
+    )
+    expect(workerGrantsAfterResume.length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('serves persisted swarm boards read-only across fresh host restarts and rejects traversal', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-agy-swarm-restart-'))
+    const ws = join(root, 'ws')
+    const dataDir = join(root, 'data')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx1 = new Context()
+    const mock1 = createMockHarness(ctx1, ws)
+    await ctx1.plugin(hostPlugin, {
+      enabled: true,
+      dataDir,
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx1.plugin(commandsPlugin)
+
+    const rootSession = mock1.createMockAgent('persisted-root')
+    await mock1.commands.get('agy-swarm')!.handler({
+      commandId: 'cmd-restart' as never,
+      agent: rootSession.agent,
+      rawInput: 'persist before restart',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const rootExec = {
+      agent: rootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    await rootSession.tools
+      .get('swarm')!
+      .execute({ action: 'title', title: 'Persisted Demo' }, rootExec)
+    await rootSession.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: 'worker-a', brief: 'persist message test' }, rootExec)
+    for (const statusListener of rootSession.statusListeners) {
+      statusListener({ agent: rootSession.agent, status: 'running' })
+    }
+    await rootSession.tools
+      .get('post_message')!
+      .execute({ text: 'hello before restart [done]' }, rootExec)
+
+    const viewDir = join(dataDir, 'persisted-root', 'swarm_view')
+    mkdirSync(viewDir, { recursive: true })
+    writeFileSync(
+      join(viewDir, 'view.json'),
+      JSON.stringify({
+        version: 1,
+        as_of_seq: 1,
+        updated_at: '2026-12-10T08:00:00Z',
+        goal: { title: 'Persisted Overview', line: 'Survives restart' },
+        headline: 'Persisted swarm overview',
+        phase: { label: 'Done', index: 1, total: 1 },
+        running_summary: 'Completed before restart.',
+        threads: [],
+        workstreams: [
+          {
+            id: 'ws-init',
+            state: 'done',
+            short: { title: 'Init', line: 'Ready' },
+            refs: [{ seq: 1 }],
+          },
+        ],
+        milestones: [{ id: 'm-1', text: 'Posted done', refs: [{ seq: 1 }] }],
+        risks: [],
+        attention: [],
+        now: { coordinator: 'Done' },
+      }),
+      'utf8',
+    )
+
+    await ctx1.fiber.dispose()
+
+    const ctx2 = new Context()
+    contexts.push(ctx2)
+    const mock2 = createMockHarness(ctx2, ws)
+    await ctx2.plugin(hostPlugin, {
+      enabled: true,
+      dataDir,
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+
+    const snapResp = await mock2.routes
+      .get('/api/agy-swarm/snapshot')!
+      .fetch(new Request('http://localhost/api/agy-swarm/snapshot?swarmId=persisted-root'))
+    expect(snapResp.status).toBe(200)
+    const snapJson = (await snapResp.json()) as { readonly title: string }
+    expect(snapJson.title).toBe('Persisted Demo')
+
+    const msgResp = await mock2.routes
+      .get('/api/agy-swarm/messages')!
+      .fetch(new Request('http://localhost/api/agy-swarm/messages?swarmId=persisted-root&since=0'))
+    expect(msgResp.status).toBe(200)
+    const msgJson = (await msgResp.json()) as {
+      readonly messages: ReadonlyArray<{ readonly text: string }>
+    }
+    expect(msgJson.messages.some((m) => m.text.includes('hello before restart'))).toBe(true)
+
+    const viewResp = await mock2.routes
+      .get('/api/agy-swarm/view')!
+      .fetch(new Request('http://localhost/api/agy-swarm/view?swarmId=persisted-root'))
+    expect(viewResp.status).toBe(200)
+    const viewJson = (await viewResp.json()) as {
+      readonly ok: boolean
+      readonly view: { readonly milestones: ReadonlyArray<{ readonly title: string }> } | null
+    }
+    expect(viewJson.ok).toBe(true)
+    expect(viewJson.view?.milestones[0]?.title).toBe('Posted done')
+
+    const traversalResp = await mock2.routes
+      .get('/api/agy-swarm/snapshot')!
+      .fetch(new Request('http://localhost/api/agy-swarm/snapshot?swarmId=..'))
+    expect(traversalResp.status).toBe(404)
+
+    const postResp = await mock2.routes.get('/api/agy-swarm/snapshot')!.fetch(
+      new Request('http://localhost/api/agy-swarm/snapshot?swarmId=persisted-root', {
+        method: 'POST',
+        body: '{}',
+      }),
+    )
+    expect(postResp.status).toBe(405)
   })
 })

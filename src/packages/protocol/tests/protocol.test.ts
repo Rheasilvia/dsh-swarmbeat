@@ -222,6 +222,86 @@ describe('protocol package', () => {
 
     expect(() => parseSwarmOverviewView({ version: 2 })).toThrow()
 
+    const narratorPayload = parseSwarmOverviewView({
+      version: 1,
+      as_of_seq: 5,
+      updated_at: '2026-12-10T07:42:12Z',
+      goal: {
+        title: 'calc.mjs swarm demo',
+        line: 'Done: calc.mjs integrated, all 7 checks pass.',
+      },
+      headline: 'Done: calc.mjs with add and clamp is integrated into the root workspace.',
+      phase: { label: 'Complete', index: 3, total: 3 },
+      running_summary: 'Both steps finished.',
+      now: {
+        coordinator: 'Finished, posted done',
+        math: 'Retired',
+      },
+      threads: [
+        {
+          id: 't-calc',
+          title: 'calc.mjs demo',
+          goal: 'Ship add and clamp module',
+          now: 'Delivered calc.mjs',
+          workstreams: ['ws-calc'],
+          attention: ['att-review'],
+        },
+      ],
+      workstreams: [
+        {
+          id: 'ws-calc',
+          title: 'calc.mjs implementation',
+          short: { title: 'Write calc.mjs', line: 'add and clamp pass all seven checks.' },
+          owners: ['math'],
+          state: 'done',
+          note: 'Share workspace file verified.',
+          refs: [{ seq: 3 }, { member: 'math' }],
+        },
+      ],
+      milestones: [
+        { id: 'm-brief', text: 'Math owns calc.mjs; coordinator integrates', refs: [{ seq: 1 }] },
+      ],
+      risks: [{ id: 'r-cost', text: 'Always-on member adds token cost', refs: [{ seq: 2 }] }],
+      attention: [
+        {
+          id: 'att-review',
+          kind: 'decision',
+          severity: 'high',
+          title: 'Review API signature',
+          why: 'Need confirmation on clamp edge case',
+          refs: [{ seq: 4 }],
+          actions: [
+            { type: 'open_conv', target: 'coordinator', label: 'Open coordinator' },
+            { type: 'board_post', target: 3, label: 'Jump to #3' },
+          ],
+        },
+      ],
+    })
+    expect(narratorPayload.workstreams[0]?.refs).toEqual(['#3', '@math'])
+    expect(narratorPayload.milestones[0]?.title).toBe('Math owns calc.mjs; coordinator integrates')
+    expect(narratorPayload.milestones[0]?.refs).toEqual(['#1'])
+    expect(narratorPayload.risks[0]?.title).toBe('Always-on member adds token cost')
+    expect(narratorPayload.risks[0]?.severity).toBe('med')
+    expect(narratorPayload.attention[0]?.short).toEqual({
+      title: 'Review API signature',
+      line: 'Need confirmation on clamp edge case',
+    })
+    expect(narratorPayload.attention[0]?.actions).toEqual([
+      { kind: 'open_conv', label: 'Open coordinator', target: 'coordinator' },
+      { kind: 'board_post', label: 'Jump to #3', seq: 3 },
+    ])
+
+    expect(() =>
+      parseSwarmOverviewView({
+        version: 1,
+        as_of_seq: 1,
+        updated_at: '2026-12-10T07:42:12Z',
+        headline: 'Bad milestone',
+        phase: { label: 'Build', index: 1, total: 2 },
+        milestones: [{ id: 'm-empty' }],
+      }),
+    ).toThrow()
+
     const preamble = buildForkPreamble({ target: 'api-2', source: 'coordinator' })
     expect(preamble).toBe(
       "You are @api-2. Everything before this turn is @coordinator's memory, copied when you were started, and @coordinator is still working with its own copy — so the plans in it are not assignments to you, and anything it was part-way through it is still doing. Follow your assignment in this turn, coordinate on the board, and do not repeat @coordinator's work.",

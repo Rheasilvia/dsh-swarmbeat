@@ -1,5 +1,6 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { createElement, type ComponentType } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import type { SwarmMemberView } from '../../protocol/index.ts'
 import * as clientPlugin from '../index.ts'
@@ -189,5 +190,108 @@ describe('client package', () => {
     expect(
       screen.getByRole('heading', { name: SWARM_SCENARIO_FIXTURES.stall.snapshot.title }),
     ).toBeInTheDocument()
+  })
+
+  it('registers activity icon, caches sessionActivities snapshots, and hides section slot without projection', () => {
+    const registeredSlots: Array<{
+      readonly descriptor: { readonly name: string; readonly key?: string; readonly id?: string }
+      readonly component: ComponentType<Record<string, unknown>>
+    }> = []
+    let registeredActivitySource:
+      | {
+          readonly id: string
+          readonly observe: (sessionId: string) => {
+            readonly getSnapshot: () => readonly unknown[]
+          }
+        }
+      | undefined
+    let currentList: {
+      readonly projectionsBySession: Record<string, { readonly values: Record<string, unknown> }>
+    } = { projectionsBySession: {} }
+
+    const mockCtx = {
+      effect: (fn: () => (() => void) | void) => fn(),
+      locale: {
+        register: () => () => {},
+        bind: () => (key: string) => createClientTranslator('en')(key as never),
+      },
+      slots: {
+        inject: (_name: string, fn: () => unknown) => {
+          fn()
+          return () => {}
+        },
+        register: (
+          descriptor: { readonly name: string; readonly key?: string; readonly id?: string },
+          component: ComponentType<Record<string, unknown>>,
+        ) => {
+          registeredSlots.push({ descriptor, component })
+          return () => {}
+        },
+      },
+      inject: (_deps: readonly string[], fn: (scope: Record<string, unknown>) => void) => {
+        fn({
+          sidebarRight: { openResource: () => {} },
+          sidebarRightTabs: { register: () => () => {} },
+          slots: {
+            inject: () => () => {},
+            register: () => () => {},
+          },
+          effect: (effectFn: () => (() => void) | void) => effectFn(),
+          sessions: {
+            list: {
+              getSnapshot: () => currentList,
+              subscribe: () => () => {},
+            },
+          },
+          sessionActivities: {
+            registerSource: (source: typeof registeredActivitySource) => {
+              registeredActivitySource = source
+              return () => {}
+            },
+          },
+        })
+        return () => {}
+      },
+    }
+
+    clientPlugin.apply(mockCtx as never)
+
+    const activityIconEntry = registeredSlots.find(
+      (entry) =>
+        entry.descriptor.name === 'conversation.session.panel.activity.icon' &&
+        entry.descriptor.key === 'agy-swarm',
+    )
+    expect(activityIconEntry).toBeDefined()
+
+    expect(registeredActivitySource?.id).toBe('agy-swarm')
+    const observation = registeredActivitySource!.observe('sess-1')
+    const firstEmpty = observation.getSnapshot()
+    const secondEmpty = observation.getSnapshot()
+    expect(firstEmpty).toBe(secondEmpty)
+    expect(firstEmpty).toEqual([])
+
+    const fixture = SWARM_SCENARIO_FIXTURES.default
+    currentList = {
+      projectionsBySession: {
+        'sess-1': { values: { agySwarm: fixture.snapshot } },
+      },
+    }
+    const firstPopulated = observation.getSnapshot()
+    const secondPopulated = observation.getSnapshot()
+    expect(firstPopulated).toBe(secondPopulated)
+    expect(firstPopulated.length).toBeGreaterThan(0)
+
+    const sectionEntry = registeredSlots.find(
+      (entry) => entry.descriptor.name === 'conversation.session.panel.section',
+    )!
+    const { container } = render(
+      createElement(sectionEntry.component, {
+        sessionId: 'non-swarm-session',
+        useSessions: (selector: (s: typeof currentList) => unknown) => selector(currentList),
+        openBoard: () => {},
+        t: createClientTranslator('en'),
+      }),
+    )
+    expect(container.firstChild).toBeNull()
   })
 })

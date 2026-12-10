@@ -1,6 +1,9 @@
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { Board } from '../../board/index.ts'
 import { SwarmOrchestrator } from '../../swarm/index.ts'
 import type { SwarmPluginConfig } from './config.ts'
 import { resolveSwarmRootDir } from './config.ts'
@@ -49,6 +52,27 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
       return only !== undefined ? only.orchestrator : null
     }
     return null
+  }
+
+  getBoard(swarmId?: string | null): Board | null {
+    const active = this.getSwarm(swarmId)
+    if (active !== null) return active.board
+    if (swarmId === undefined || swarmId === null) return null
+    const trimmed = swarmId.trim()
+    if (
+      trimmed.length === 0 ||
+      trimmed === '.' ||
+      trimmed === '..' ||
+      trimmed.includes('/') ||
+      trimmed.includes('\\')
+    ) {
+      return null
+    }
+    const dir = resolveSwarmRootDir(this.pluginConfig, trimmed)
+    if (!existsSync(join(dir, 'members.json')) && !existsSync(join(dir, 'board.jsonl'))) {
+      return null
+    }
+    return new Board({ dir, swarmId: trimmed })
   }
 
   orchestratorForSession(sessionId: string): SwarmOrchestrator | null {

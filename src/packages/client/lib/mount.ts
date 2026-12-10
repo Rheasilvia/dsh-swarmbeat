@@ -38,6 +38,28 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
 
 const SWARM_TAB_PROVIDER_ID = 'dsh-agy-swarm'
 const SWARM_RESOURCE_PREFIX = 'dsh-resource://agy-swarm/session/'
+const EMPTY_ACTIVITIES: readonly SessionActivity[] = Object.freeze([])
+
+function SwarmActivityIcon() {
+  return createElement(
+    'svg',
+    {
+      width: 16,
+      height: 16,
+      viewBox: '0 0 16 16',
+      fill: 'none',
+      stroke: 'currentColor',
+      strokeWidth: 1.4,
+      strokeLinecap: 'round',
+      strokeLinejoin: 'round',
+      'aria-hidden': 'true',
+    },
+    createElement('circle', { cx: 8, cy: 3.5, r: 1.75 }),
+    createElement('circle', { cx: 3.5, cy: 12, r: 1.75 }),
+    createElement('circle', { cx: 12.5, cy: 12, r: 1.75 }),
+    createElement('path', { d: 'M6.9 4.9 4.5 10.4M9.1 4.9l2.4 5.5M5.25 12h5.5' }),
+  )
+}
 
 interface OpenSwarmBoardHandler {
   openBoard: (sessionId: string) => void
@@ -75,23 +97,30 @@ function SessionSectionSlotComponent({
   openBoard,
   t,
 }: SwarmSessionSectionSlotProps) {
-  const projections = useSessions((state) => state.projectionsBySession)
-  const snapshot = readSwarmProjection(
-    projections as Readonly<Record<string, { readonly values: Readonly<Record<string, unknown>> }>>,
-    sessionId,
+  const snapshot = useSessions((state) =>
+    readSwarmProjection(
+      state.projectionsBySession as Readonly<
+        Record<string, { readonly values: Readonly<Record<string, unknown>> }>
+      >,
+      sessionId,
+    ),
   )
+  if (snapshot === null) return null
   return createElement(SwarmSessionSection, {
     snapshot,
     t,
-    ...(snapshot !== null ? { onOpenBoard: () => openBoard(snapshot.swarmId) } : {}),
+    onOpenBoard: () => openBoard(snapshot.swarmId),
   })
 }
 
 function SessionActionsSlotComponent({ sessionId, useSessions }: SwarmSessionActionsSlotProps) {
-  const projections = useSessions((state) => state.projectionsBySession)
-  const snapshot = readSwarmProjection(
-    projections as Readonly<Record<string, { readonly values: Readonly<Record<string, unknown>> }>>,
-    sessionId,
+  const snapshot = useSessions((state) =>
+    readSwarmProjection(
+      state.projectionsBySession as Readonly<
+        Record<string, { readonly values: Readonly<Record<string, unknown>> }>
+      >,
+      sessionId,
+    ),
   )
   if (snapshot === null) return null
   return createElement(
@@ -268,31 +297,54 @@ export function registerSwarmClientUi(ctx: ClientContext): void {
     })
   })
 
+  ctx.slots.inject('conversation.session.panel.activity.icon', () =>
+    ctx.slots.register(
+      {
+        name: 'conversation.session.panel.activity.icon',
+        key: 'agy-swarm',
+      },
+      SwarmActivityIcon,
+    ),
+  )
+
   ctx.inject(['sessions', 'sessionActivities'], (scope) => {
     const unregisterSource = scope.sessionActivities.registerSource({
       id: 'agy-swarm',
       title: () => t('section.title'),
-      observe: (sessionId) => ({
-        getSnapshot: () => {
-          const list = scope.sessions.list.getSnapshot()
-          const projection = readSwarmProjection(
-            list.projectionsBySession as Readonly<
-              Record<string, { readonly values: Readonly<Record<string, unknown>> }>
-            >,
-            sessionId,
-          )
-          if (projection === null) return []
-          const out: SessionActivity[] = projection.members
-            .filter((member) => member.role !== 'coordinator' && !member.killed)
-            .map((member) => ({
-              id: member.name,
-              status:
-                member.state === 'working' ? 'running' : member.finished ? 'done' : 'inactive',
-            }))
-          return out
-        },
-        subscribe: (listener) => scope.sessions.list.subscribe(listener),
-      }),
+      observe: (sessionId) => {
+        let cachedList: ReturnType<typeof scope.sessions.list.getSnapshot> | undefined
+        let cached: readonly SessionActivity[] = EMPTY_ACTIVITIES
+        return {
+          getSnapshot: () => {
+            const list = scope.sessions.list.getSnapshot()
+            if (list !== cachedList) {
+              cachedList = list
+              const projection = readSwarmProjection(
+                list.projectionsBySession as Readonly<
+                  Record<string, { readonly values: Readonly<Record<string, unknown>> }>
+                >,
+                sessionId,
+              )
+              cached =
+                projection === null
+                  ? EMPTY_ACTIVITIES
+                  : projection.members
+                      .filter((member) => member.role !== 'coordinator' && !member.killed)
+                      .map((member) => ({
+                        id: member.name,
+                        status:
+                          member.state === 'working'
+                            ? 'running'
+                            : member.finished
+                              ? 'done'
+                              : 'inactive',
+                      }))
+            }
+            return cached
+          },
+          subscribe: (listener) => scope.sessions.list.subscribe(listener),
+        }
+      },
     })
     scope.effect(() => unregisterSource)
   })
