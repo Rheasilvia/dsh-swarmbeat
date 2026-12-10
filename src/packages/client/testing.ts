@@ -66,7 +66,7 @@ export {
   type SwarmScenarioFixture,
 } from './lib/playground/fixtures.ts'
 export { createClientTranslator } from './lib/playground/playground-locales.ts'
-export { createStaticBoardSyncState } from './lib/state/board-sync-store.ts'
+export { createStaticBoardSyncState } from './lib/state/useBoardSync.ts'
 export type {
   BoardOverviewState,
   BoardSyncState,
@@ -89,7 +89,7 @@ export { useBoardController } from './lib/views/board/useBoardController.ts'
 export { SwarmCommandCard, SwarmToolCard } from './lib/views/SwarmChatCards.tsx'
 export { SwarmCommandPill } from './lib/views/SwarmCommandPill.tsx'
 export { SwarmGraphPanel } from './lib/views/graph/SwarmGraphPanel.tsx'
-export { graphReplayReducer } from './lib/views/graph/useGraphReplay.ts'
+export { graphReplayReducer } from './lib/views/graph/graph-replay-reducer.ts'
 export { SwarmLegacyWakeBubble } from './lib/views/SwarmLegacyWakeBubble.tsx'
 export { SwarmRunPanel } from './lib/views/SwarmRunPanel.tsx'
 export { SwarmSessionSection } from './lib/views/SwarmSessionSection.tsx'

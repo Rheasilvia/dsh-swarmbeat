@@ -49,6 +49,12 @@
       "rules": {
         "react/incompatible-library": "off"
       }
+    },
+    {
+      "files": ["src/packages/*/lib/**/*.ts", "src/packages/*/lib/**/*.tsx"],
+      "rules": {
+        "max-lines": ["error", { "max": 400 }]
+      }
     }
   ]
 }

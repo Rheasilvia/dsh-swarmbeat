@@ -7,13 +7,8 @@ import {
 } from '#client/domain/graph-layout'
 import type { GraphTimelineEdge, GraphTimelineNode } from '#client/domain/graph-timeline'
 import { resolveMemberDisplayState } from '#client/domain/member-display'
+import type { SelectedGraphEdgeKey } from './graph-replay-reducer.ts'
 import css from './SwarmGraphPanel.module.css'
-
-export interface SelectedGraphEdgeKey {
-  readonly from: string
-  readonly to: string
-  readonly kind: 'mention' | 'all'
-}
 
 export interface SwarmGraphCanvasProps {
   readonly nodes: readonly GraphTimelineNode[]

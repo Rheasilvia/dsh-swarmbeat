@@ -12,136 +12,18 @@ import {
   type GraphUiPreferences,
   type UiPreferencesStore,
 } from '#client/state/ui-preferences-store'
-import type { SelectedGraphEdgeKey } from './SwarmGraphCanvas.tsx'
-
-export type PlaybackState =
-  | { readonly kind: 'live' }
-  | { readonly kind: 'scrub'; readonly cursor: number; readonly playing: boolean }
-
-export type SelectionState =
-  | { readonly kind: 'none' }
-  | { readonly kind: 'node'; readonly nodeId: string }
-  | { readonly kind: 'edge'; readonly edge: SelectedGraphEdgeKey }
-
-export interface GraphReplayState {
-  readonly playback: PlaybackState
-  readonly selection: SelectionState
-}
-
-export type GraphReplayAction =
-  | { readonly type: 'toStart' }
-  | { readonly type: 'prevStep'; readonly totalPosts: number }
-  | { readonly type: 'togglePlay'; readonly totalPosts: number }
-  | { readonly type: 'tickAdvance'; readonly totalPosts: number }
-  | { readonly type: 'scrub'; readonly cursor: number }
-  | { readonly type: 'goLive' }
-  | { readonly type: 'toggleNode'; readonly nodeId: string }
-  | { readonly type: 'toggleEdge'; readonly edge: SelectedGraphEdgeKey }
-
-const INITIAL_REPLAY_STATE: GraphReplayState = {
-  playback: { kind: 'live' },
-  selection: { kind: 'none' },
-}
+import {
+  clampCursor,
+  graphReplayReducer,
+  INITIAL_REPLAY_STATE,
+  type SelectedGraphEdgeKey,
+} from './graph-replay-reducer.ts'
 
 const DEFAULT_LOCAL_GRAPH_PREFS: GraphUiPreferences = {
   hideInactive: false,
   expandAll: false,
   pacing: 'even',
   speed: 1,
-}
-
-function clampCursor(value: number, totalPosts: number): number {
-  return Math.max(0, Math.min(totalPosts, value))
-}
-
-export function graphReplayReducer(
-  state: GraphReplayState,
-  action: GraphReplayAction,
-): GraphReplayState {
-  switch (action.type) {
-    case 'toStart':
-      return {
-        ...state,
-        playback: { kind: 'scrub', cursor: 0, playing: false },
-      }
-    case 'prevStep': {
-      const current =
-        state.playback.kind === 'live'
-          ? action.totalPosts
-          : clampCursor(state.playback.cursor, action.totalPosts)
-      return {
-        ...state,
-        playback: { kind: 'scrub', cursor: Math.max(0, current - 1), playing: false },
-      }
-    }
-    case 'togglePlay': {
-      if (action.totalPosts === 0) return state
-      if (state.playback.kind === 'live') {
-        return {
-          ...state,
-          playback: { kind: 'scrub', cursor: 0, playing: true },
-        }
-      }
-      const current = clampCursor(state.playback.cursor, action.totalPosts)
-      if (state.playback.playing && current < action.totalPosts) {
-        return {
-          ...state,
-          playback: { kind: 'scrub', cursor: current, playing: false },
-        }
-      }
-      return {
-        ...state,
-        playback: {
-          kind: 'scrub',
-          cursor: current >= action.totalPosts ? 0 : current,
-          playing: true,
-        },
-      }
-    }
-    case 'tickAdvance': {
-      if (state.playback.kind !== 'scrub' || !state.playback.playing) return state
-      const nextCursor = clampCursor(state.playback.cursor, action.totalPosts) + 1
-      if (nextCursor >= action.totalPosts) {
-        return {
-          ...state,
-          playback: { kind: 'live' },
-        }
-      }
-      return {
-        ...state,
-        playback: { kind: 'scrub', cursor: nextCursor, playing: true },
-      }
-    }
-    case 'scrub':
-      return {
-        ...state,
-        playback: { kind: 'scrub', cursor: action.cursor, playing: false },
-      }
-    case 'goLive':
-      return {
-        ...state,
-        playback: { kind: 'live' },
-      }
-    case 'toggleNode':
-      return {
-        ...state,
-        selection:
-          state.selection.kind === 'node' && state.selection.nodeId === action.nodeId
-            ? { kind: 'none' }
-            : { kind: 'node', nodeId: action.nodeId },
-      }
-    case 'toggleEdge':
-      return {
-        ...state,
-        selection:
-          state.selection.kind === 'edge' &&
-          state.selection.edge.from === action.edge.from &&
-          state.selection.edge.to === action.edge.to &&
-          state.selection.edge.kind === action.edge.kind
-            ? { kind: 'none' }
-            : { kind: 'edge', edge: action.edge },
-      }
-  }
 }
 
 export interface UseGraphReplayOptions {

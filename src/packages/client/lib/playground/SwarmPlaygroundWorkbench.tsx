@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import type { SwarmMemberView, SwarmProjectionSnapshot } from '#protocol'
 import type { SwarmLocaleKey } from '#client/domain/locales'
 import { workerChatResourceUri } from '#client/domain/member-display'
-import { createStaticBoardSyncState } from '#client/state/board-sync-store'
+import { createStaticBoardSyncState } from '#client/state/useBoardSync'
 import type {
   BoardOverviewState,
   BoardSyncState,

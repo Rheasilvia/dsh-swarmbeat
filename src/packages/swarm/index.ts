@@ -7,28 +7,30 @@ import {
   type SwarmTurnDelivery,
 } from './lib/adapter.ts'
 import { buildSwarmRuntimeScaffold, type SwarmRuntimeScaffold } from './lib/manifest.ts'
+import { SwarmOrchestrator } from './lib/orchestrator.ts'
 import {
   isQuotaError,
-  SwarmOrchestrator,
   type EnsureCoordinatorOptions,
   type SwarmOrchestratorOptions,
-} from './lib/orchestrator.ts'
+} from './lib/orchestrator-helpers.ts'
+import { ScriptedSwarmAdapter } from './lib/scripted-adapter.ts'
 import {
   buildDefaultScenarioSpec,
   buildForkScenarioSpec,
   buildQuotaScenarioSpec,
   buildStallScenarioSpec,
   runScriptedScenario,
-  ScriptedSwarmAdapter,
-  type RunScriptedScenarioOptions,
-  type RunScriptedScenarioResult,
-  type ScenarioForkProbe,
-  type ScenarioSliceSpec,
-  type ScenarioSpec,
-  type ScriptedConversationSnapshot,
-  type ScriptedMessage,
-  type ScriptedSwarmAdapterOptions,
-} from './lib/scripted-adapter.ts'
+} from './lib/scripted-scenarios.ts'
+import type {
+  RunScriptedScenarioOptions,
+  RunScriptedScenarioResult,
+  ScenarioForkProbe,
+  ScenarioSliceSpec,
+  ScenarioSpec,
+  ScriptedConversationSnapshot,
+  ScriptedMessage,
+  ScriptedSwarmAdapterOptions,
+} from './lib/scripted-types.ts'
 
 export {
   buildDefaultScenarioSpec,

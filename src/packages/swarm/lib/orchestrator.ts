@@ -1,19 +1,11 @@
 import { join } from 'node:path'
-import { Board, type AddMemberInput, type ReadBoardResult } from '#board'
+import { Board, type AddMemberInput } from '#board'
 import {
-  buildForkNotice,
-  buildForkPreamble,
-  buildModelSwitchNotice,
-  isMonitorName,
   isNarratorName,
-  parseMentions,
   parseSwarmOverviewView,
   SWARM_MAX_LIVE_WORKERS_DEFAULT,
   type SwarmMemberRecord,
-  type SwarmMemberRole,
-  type SwarmModelDescriptor,
   type SwarmOverviewView,
-  type SwarmWorkspaceMode,
 } from '#protocol'
 import { buildMonitorTickPrompt, buildSystemPrompt } from '#protocol/prompts'
 import {
@@ -25,80 +17,14 @@ import {
 } from '#wake'
 import { WorkspaceManager } from '#workspace'
 import type { CreatedMemberBinding, SwarmAgentAdapter, SwarmTurnDelivery } from './adapter.ts'
-
-export interface SwarmOrchestratorOptions {
-  readonly dir: string
-  readonly swarmId?: string
-  readonly workspaceRoot?: string
-  readonly maxLiveWorkers?: number
-  readonly monitorIntervalMs?: number
-  readonly coordinatorCoalesceMs?: number
-  readonly openBoardCommand?: string
-  readonly logger?: WakeLogger
-  readonly adapter: SwarmAgentAdapter
-}
-
-export interface EnsureCoordinatorOptions {
-  readonly model?: string
-  readonly conversationId?: string
-  readonly dshSessionId?: string
-}
-
-interface PlannedMemberRequest {
-  readonly name: string
-  readonly brief: string
-  readonly slice: string | null
-}
-
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-}
-
-function asString(value: unknown): string {
-  return typeof value === 'string' ? value : ''
-}
-
-function asOptionalString(value: unknown): string | undefined {
-  return typeof value === 'string' && value.length > 0 ? value : undefined
-}
-
-function asStringArray(value: unknown): readonly string[] | null {
-  if (!Array.isArray(value)) return null
-  return value.map((entry) => String(entry))
-}
-
-function asNumberArray(value: unknown): readonly number[] | null {
-  if (!Array.isArray(value)) return null
-  return value.map((entry) => Number(entry))
-}
-
-export function isQuotaError(error: unknown): boolean {
-  if (typeof error !== 'object' || error === null) {
-    return /quota|RESOURCE_EXHAUSTED|429/i.test(String(error))
-  }
-  const record = error as {
-    readonly code?: unknown
-    readonly status?: unknown
-    readonly message?: unknown
-  }
-  if (record.status === 429) return true
-  if (
-    record.code === 'quota' ||
-    record.code === 'RATE_LIMIT' ||
-    record.code === 'RESOURCE_EXHAUSTED'
-  ) {
-    return true
-  }
-  return typeof record.message === 'string' && /quota|RESOURCE_EXHAUSTED|429/i.test(record.message)
-}
-
-function parseWorkspaceMode(value: unknown): SwarmWorkspaceMode {
-  if (value === undefined || value === null || value === '') return 'inherit'
-  if (value === 'inherit' || value === 'share' || value === 'branch') return value
-  throw new Error(
-    `unsupported workspace action ${JSON.stringify(value)}; use inherit, share or branch`,
-  )
-}
+import { executePostMessage, executeReadBoard, executeWait } from './orchestrator-board-tools.ts'
+import {
+  isQuotaError,
+  type EnsureCoordinatorOptions,
+  type OrchestratorToolContext,
+  type SwarmOrchestratorOptions,
+} from './orchestrator-helpers.ts'
+import { executeManageSwarm } from './orchestrator-swarm-tool.ts'
 
 export class SwarmOrchestrator {
   readonly dir: string
@@ -114,6 +40,7 @@ export class SwarmOrchestrator {
   private readonly openBoardCommand: string
   private readonly logger: WakeLogger
   private readonly activeMonitorTimers = new Set<string>()
+  private readonly toolContext: OrchestratorToolContext
   private closed = false
 
   constructor(options: SwarmOrchestratorOptions) {
@@ -148,6 +75,20 @@ export class SwarmOrchestrator {
         await this.forwardWake(memberSnapshot, delivery)
       },
     })
+    this.toolContext = {
+      board: this.board,
+      wake: this.wake,
+      workspaces: this.workspaces,
+      adapter: this.adapter,
+      logger: this.logger,
+      maxLiveWorkers: this.maxLiveWorkers,
+      artifactDir: this.artifactDir,
+      openBoard: () => this.openBoard(),
+      isClosed: () => this.isClosed(),
+      stopMonitorTimer: (name: string) => this.stopMonitorTimer(name),
+      stopAllMonitorTimers: () => this.stopAllMonitorTimers(),
+      emitStateChanged: () => this.emitStateChanged(),
+    }
   }
 
   get artifactDir(): string {
@@ -299,13 +240,13 @@ export class SwarmOrchestrator {
 
     switch (toolName) {
       case 'swarm':
-        return this.manageSwarm(member, rawArgs)
+        return executeManageSwarm(this.toolContext, member, rawArgs)
       case 'post_message':
-        return this.postMessage(member, rawArgs)
+        return executePostMessage(this.toolContext, member, rawArgs)
       case 'read_board':
-        return this.readBoard(member, rawArgs)
+        return executeReadBoard(this.toolContext, member, rawArgs)
       case 'swarm_wait':
-        return this.wait(member, rawArgs)
+        return executeWait(this.toolContext, member, rawArgs)
     }
   }
 
@@ -414,487 +355,6 @@ export class SwarmOrchestrator {
     this.board.close()
   }
 
-  private async manageSwarm(
-    member: SwarmMemberRecord,
-    args: Readonly<Record<string, unknown>>,
-  ): Promise<Readonly<Record<string, unknown>>> {
-    const action = asString(args['action'])
-    switch (action) {
-      case 'title': {
-        if (member.role !== 'coordinator') {
-          throw new Error('only the coordinator can name the swarm')
-        }
-        this.board.setTitle(asString(args['title']))
-        this.emitStateChanged()
-        return { ok: true, title: this.board.title, open_board: this.openBoard() }
-      }
-      case 'status':
-        return { ok: true, ...this.board.status(), open_board: this.openBoard() }
-      case 'models': {
-        const models = await this.adapter.listModels()
-        return {
-          ok: true,
-          models,
-          note: 'Leave model unset to use your own model.',
-        }
-      }
-      case 'add':
-        return this.addWorkers(member, args)
-      case 'kill':
-        return this.killMembers(member, args)
-      case 'model':
-        return this.switchModel(member, args)
-      case 'channel':
-        return this.channelAction(member, args)
-      default:
-        throw new Error(
-          `unknown swarm action ${JSON.stringify(action)}; use status, models, add, model, kill, title or channel`,
-        )
-    }
-  }
-
-  private async addWorkers(
-    adder: SwarmMemberRecord,
-    args: Readonly<Record<string, unknown>>,
-  ): Promise<Readonly<Record<string, unknown>>> {
-    const rawTasks = asStringArray(args['tasks'])
-    const tasks = rawTasks !== null && rawTasks.length > 0 ? rawTasks : null
-    const rawN = args['n']
-    const n = typeof rawN === 'number' && Number.isInteger(rawN) && rawN > 0 ? rawN : null
-    if (tasks !== null && n !== null) {
-      throw new Error('use either tasks or n, not both')
-    }
-    const baseName = asString(args['name']).toLowerCase()
-    const baseBrief = asString(args['brief'])
-    const requests = buildPlannedRequests(baseName, baseBrief, tasks, n)
-
-    const rawChannels = asStringArray(args['channels'])
-    const requestedChannels = rawChannels !== null ? rawChannels.map((c) => c.toLowerCase()) : null
-    if (requestedChannels !== null) {
-      const existingChannels = new Set(this.board.listChannels().map((entry) => entry.name))
-      for (const ch of requestedChannels) {
-        if (!existingChannels.has(ch)) {
-          throw new Error(`channel ${JSON.stringify(ch)} does not exist`)
-        }
-      }
-    }
-
-    const availableModels = await this.adapter.listModels()
-    const workspaceMode = parseWorkspaceMode(args['workspace'])
-    const requestedModel = asOptionalString(args['model'])
-    const forkSource = this.resolveForkSource(asOptionalString(args['fork']))
-    const added: Array<Readonly<Record<string, unknown>>> = []
-
-    for (const request of requests) {
-      if (request.name.includes('--')) {
-        throw new Error(`invalid worker name ${JSON.stringify(request.name)}`)
-      }
-      this.board.validateAdd(request.name, {
-        by: adder.name,
-        maxLiveWorkers: this.maxLiveWorkers,
-      })
-
-      const model = resolveRequestedModel(requestedModel, adder.model, availableModels)
-      const homeChannel =
-        requestedChannels !== null && requestedChannels[0] !== undefined
-          ? requestedChannels[0]
-          : adder.role === 'worker'
-            ? this.board.homeChannelOf(adder)
-            : 'main'
-      const effectiveChannels =
-        requestedChannels !== null
-          ? requestedChannels.filter((ch) => ch !== 'main')
-          : adder.role === 'worker'
-            ? [...adder.channels]
-            : []
-      const workspace = this.workspaces.create({
-        memberName: request.name,
-        kind: workspaceMode,
-      })
-      const role = resolveMemberRole(request.name)
-      const systemPrompt = buildSystemPrompt({ role, name: request.name })
-
-      const pendingInput: AddMemberInput = {
-        name: request.name,
-        role,
-        conversation_id: null,
-        model,
-        desired_model: model,
-        applied_model: model,
-        status: 'starting',
-        phase: 'starting',
-        wake_mode: 'working',
-        wait_since: this.board.head,
-        last_read_seq: this.board.head,
-        channels: effectiveChannels,
-        added_by: adder.name,
-        workspace,
-        fork_of: forkSource !== null ? forkSource.name : null,
-        boardToolsUnlocked: true,
-      }
-      this.board.addMember(pendingInput)
-
-      let binding: CreatedMemberBinding
-      try {
-        binding = await this.adapter.createMember({
-          name: request.name,
-          role,
-          model,
-          brief: request.brief,
-          systemPrompt,
-          workspace,
-          addedBy: adder.name,
-          forkFrom:
-            forkSource !== null
-              ? {
-                  name: forkSource.name,
-                  conversationId: forkSource.conversation_id,
-                  ...(forkSource.dsh_session_id !== undefined
-                    ? { dshSessionId: forkSource.dsh_session_id }
-                    : {}),
-                  forkNotice: buildForkNotice({
-                    sourceConversationId: forkSource.conversation_id ?? forkSource.name,
-                    oldArtifactDir: join(this.artifactDir, forkSource.name),
-                    newArtifactDir: join(this.artifactDir, request.name),
-                  }),
-                  forkPreamble: buildForkPreamble({
-                    target: request.name,
-                    source: forkSource.name,
-                  }),
-                }
-              : null,
-        })
-      } catch (error) {
-        this.board.removePendingMember(request.name)
-        this.workspaces.remove(workspace)
-        throw error
-      }
-
-      this.board.updateMember(request.name, {
-        conversation_id: binding.conversationId,
-        ...(binding.dshSubagentName !== undefined
-          ? { dsh_subagent_name: binding.dshSubagentName }
-          : {}),
-        ...(binding.dshSessionId !== undefined ? { dsh_session_id: binding.dshSessionId } : {}),
-      })
-
-      const briefText = `@${request.name} ${request.brief}`
-      const posted = await this.board.append({
-        agent: adder.name,
-        text: briefText,
-        channel: homeChannel,
-      })
-      const currentAfterPost = this.board.member(request.name)
-      const alreadyRunning = currentAfterPost?.status === 'working'
-      const updatedMember = this.board.updateMember(request.name, {
-        last_read_seq: posted.seq,
-        ...(alreadyRunning
-          ? {}
-          : {
-              wait_since: posted.seq,
-              wake_mode: 'mentions',
-            }),
-      })
-
-      added.push({
-        name: request.name,
-        conversation_id: binding.conversationId,
-        fork_of: forkSource !== null ? forkSource.name : null,
-        brief_seq: posted.seq,
-        workspace,
-      })
-
-      const assignment: SwarmTurnDelivery = {
-        kind: 'assignment',
-        reason: 'assignment',
-        text: request.brief,
-        messages: [posted.message],
-        triggerSeq: posted.seq,
-        seqs: [posted.seq],
-        briefSeq: posted.seq,
-      }
-      queueMicrotask(() => {
-        if (this.closed) return
-        Promise.resolve(this.adapter.deliverTurn(updatedMember, assignment)).catch(
-          (error: unknown) => {
-            this.logger.error(`worker ${request.name} failed: ${String(error)}`)
-          },
-        )
-      })
-    }
-
-    if (adder.role === 'coordinator' && !adder.boardToolsUnlocked) {
-      this.board.updateMember(adder.name, { board_tools_unlock_pending: true })
-    }
-    this.emitStateChanged()
-
-    const firstName = typeof added[0]?.['name'] === 'string' ? added[0]['name'] : ''
-    return {
-      ok: true,
-      members: added,
-      open_board: this.openBoard(),
-      note: added.length > 1 ? `Added ${String(added.length)} workers.` : `Added ${firstName}.`,
-    }
-  }
-
-  private async killMembers(
-    actor: SwarmMemberRecord,
-    args: Readonly<Record<string, unknown>>,
-  ): Promise<Readonly<Record<string, unknown>>> {
-    const raw = asString(args['name'])
-    const targets = this.expandKillTargets(raw)
-    if (targets.length === 0) {
-      throw new Error(`no swarm member named ${JSON.stringify(raw)}`)
-    }
-    const killed: string[] = []
-    for (const targetName of targets) {
-      const target = this.board.member(targetName)
-      if (target === null) {
-        throw new Error(`no swarm member named ${JSON.stringify(targetName)}`)
-      }
-      if (target.role === 'coordinator') {
-        throw new Error('the coordinator cannot be killed')
-      }
-      if (actor.role !== 'coordinator' && target.added_by !== actor.name) {
-        throw new Error(`only the coordinator or the member that added @${target.name} can kill it`)
-      }
-      if (target.killed) continue
-      const updated = this.board.updateMember(target.name, {
-        killed: true,
-        status: 'stopped',
-        phase: 'killed',
-        wake_mode: 'working',
-        wait_since: 0,
-      })
-      this.stopMonitorTimer(target.name)
-      await this.adapter.stopMember(updated)
-      this.workspaces.remove(target.workspace)
-      killed.push(target.name)
-      await this.board.postSystem(
-        `@${target.name} killed by @${actor.name}; the name cannot be reused.`,
-      )
-    }
-    this.emitStateChanged()
-    return { ok: true, killed, open_board: this.openBoard() }
-  }
-
-  private async switchModel(
-    actor: SwarmMemberRecord,
-    args: Readonly<Record<string, unknown>>,
-  ): Promise<Readonly<Record<string, unknown>>> {
-    let rawName = asOptionalString(args['name']) ?? actor.name
-    if (rawName.startsWith('@')) rawName = rawName.slice(1)
-    const target = this.board.member(rawName)
-    if (target === null) {
-      throw new Error(`no swarm member named ${JSON.stringify(rawName)}`)
-    }
-    if (target.killed) {
-      throw new Error(`member ${JSON.stringify(rawName)} has been killed`)
-    }
-    if (
-      actor.role !== 'coordinator' &&
-      target.name !== actor.name &&
-      target.added_by !== actor.name
-    ) {
-      throw new Error('a worker can switch only its own model and the models of workers it added')
-    }
-    if (target.name !== actor.name && target.status === 'working') {
-      throw new Error(
-        `@${target.name} is working; wait for its turn to stop before switching its model`,
-      )
-    }
-    const requestedModel = asOptionalString(args['model'])
-    if (target.name === actor.name && requestedModel === undefined) {
-      throw new Error('model is required when switching your own model')
-    }
-
-    const availableModels = await this.adapter.listModels()
-    const nextModel = resolveRequestedModel(requestedModel, actor.model, availableModels)
-    const wasPaused = target.paused
-    const isSelf = target.name === actor.name
-    const updated = this.board.updateMember(target.name, {
-      model: nextModel,
-      desired_model: nextModel,
-      applied_model: nextModel,
-      paused: false,
-      status: isSelf ? target.status : 'waiting',
-      phase: wasPaused ? 'running' : target.phase,
-      wake_mode: isSelf ? target.wake_mode : 'mentions',
-      wait_since: isSelf ? target.wait_since : this.board.head,
-    })
-    const notice = buildModelSwitchNotice({
-      actor: actor.name,
-      model: nextModel,
-      isSelf,
-    })
-    await this.adapter.switchModel(updated, nextModel, notice)
-    await this.board.postSystem(
-      `Model switched: @${target.name} -> ${nextModel}${wasPaused ? ' (resuming from quota pause)' : ''}.`,
-    )
-    this.emitStateChanged()
-    return {
-      ok: true,
-      name: target.name,
-      model: nextModel,
-      conversation_id: target.conversation_id,
-      open_board: this.openBoard(),
-    }
-  }
-
-  private channelAction(
-    actor: SwarmMemberRecord,
-    args: Readonly<Record<string, unknown>>,
-  ): Readonly<Record<string, unknown>> {
-    const op = asString(args['op'])
-    switch (op) {
-      case 'list':
-        return { ok: true, channels: this.board.listChannels(), open_board: this.openBoard() }
-      case 'create': {
-        const ch = this.board.createChannel({
-          name: asString(args['channel']),
-          topic: asString(args['topic']),
-          by: actor.name,
-        })
-        this.emitStateChanged()
-        return { ok: true, channel: ch, open_board: this.openBoard() }
-      }
-      case 'archive': {
-        const ch = this.board.archiveChannel({
-          name: asString(args['channel']),
-          by: actor.name,
-        })
-        this.emitStateChanged()
-        return { ok: true, archived: ch.name, open_board: this.openBoard() }
-      }
-      case 'subscribe':
-      case 'unsubscribe': {
-        const rawTarget = asOptionalString(args['name'])
-        const targetName = rawTarget ?? actor.name
-        if (
-          actor.role !== 'coordinator' &&
-          targetName.toLowerCase() !== actor.name &&
-          this.board.member(targetName)?.added_by !== actor.name
-        ) {
-          throw new Error('a worker can move only itself and its own helpers between channels')
-        }
-        const channel = asString(args['channel'])
-        const updated =
-          op === 'subscribe'
-            ? this.board.subscribe({ name: targetName, channel, by: actor.name })
-            : this.board.unsubscribe({ name: targetName, channel, by: actor.name })
-        this.emitStateChanged()
-        return {
-          ok: true,
-          name: updated.name,
-          channels: updated.channels,
-          open_board: this.openBoard(),
-        }
-      }
-      default:
-        throw new Error(
-          `unknown channel op ${JSON.stringify(op)}; use create, archive, subscribe, unsubscribe or list`,
-        )
-    }
-  }
-
-  private async postMessage(
-    member: SwarmMemberRecord,
-    args: Readonly<Record<string, unknown>>,
-  ): Promise<Readonly<Record<string, unknown>>> {
-    const text = asString(args['text'])
-    const channel = asOptionalString(args['channel']) ?? null
-    const posted = await this.board.append({
-      agent: member.name,
-      text,
-      channel,
-    })
-    const parsed = parseMentions(text, {
-      roster: this.board.memberNames(),
-      channels: this.board.listChannels().map((ch) => ch.name),
-    })
-    if (
-      member.role === 'coordinator' &&
-      /^\s*\[done\]/.test(text) &&
-      parsed.names.length === 0 &&
-      !parsed.all
-    ) {
-      this.board.setFinished(true)
-      this.board.updateMember(member.name, {
-        finished: true,
-        status: 'waiting',
-        phase: 'done',
-        wake_mode: 'mentions',
-        wait_since: posted.seq,
-        paused: false,
-      })
-      this.stopAllMonitorTimers()
-      for (const name of this.board.memberNames()) {
-        const entry = this.board.member(name)
-        if (
-          entry === null ||
-          entry.role === 'coordinator' ||
-          entry.role === 'narrator' ||
-          isNarratorName(entry.name) ||
-          entry.killed
-        ) {
-          continue
-        }
-        const stopped = this.board.updateMember(entry.name, {
-          status: 'stopped',
-          phase: 'stopped',
-          wake_mode: 'mentions',
-          wait_since: posted.seq,
-          paused: false,
-        })
-        await this.adapter.stopMember(stopped)
-      }
-      await this.adapter.onSwarmFinished?.()
-    }
-    this.emitStateChanged()
-    return {
-      ok: true,
-      seq: posted.seq,
-      warnings: posted.warnings,
-      open_board: this.openBoard(),
-      head: this.board.head,
-    }
-  }
-
-  private readBoard(
-    member: SwarmMemberRecord,
-    args: Readonly<Record<string, unknown>>,
-  ): Readonly<Record<string, unknown>> {
-    if (args['status'] === true) {
-      return { ok: true, status: this.board.status(), open_board: this.openBoard() }
-    }
-    const sinceArg = args['since']
-    const limitArg = args['limit']
-    const page: ReadBoardResult = this.board.read(member.name, {
-      since: typeof sinceArg === 'number' ? sinceArg : null,
-      limit: typeof limitArg === 'number' ? limitArg : 20,
-      seqs: asNumberArray(args['seqs']),
-      channel: asOptionalString(args['channel']) ?? null,
-    })
-    return { ok: true, ...page, open_board: this.openBoard() }
-  }
-
-  private wait(
-    member: SwarmMemberRecord,
-    args: Readonly<Record<string, unknown>>,
-  ): Readonly<Record<string, unknown>> {
-    const sinceArg = args['since']
-    const result = this.wake.park(member.name, {
-      since: typeof sinceArg === 'number' ? sinceArg : Number.NaN,
-      mentionsOnly: args['mentions_only'] !== false,
-    })
-    this.emitStateChanged()
-    return {
-      ok: true,
-      ...result,
-      open_board: this.openBoard(),
-    }
-  }
-
   private async forwardWake(
     memberBeforeWake: SwarmMemberRecord,
     delivery: WakeDelivery,
@@ -915,77 +375,7 @@ export class SwarmOrchestrator {
     await this.adapter.deliverTurn(latest, turnDelivery)
   }
 
-  private resolveForkSource(rawFork: string | undefined): SwarmMemberRecord | null {
-    if (rawFork === undefined) return null
-    let name = rawFork.trim()
-    if (name.startsWith('@')) name = name.slice(1)
-    if (name.length === 0) {
-      throw new Error('cannot fork: an empty member name was given')
-    }
-    const source = this.board.member(name)
-    if (source === null) {
-      throw new Error(`cannot fork ${JSON.stringify(name)}: no swarm member with that name`)
-    }
-    return source
-  }
-
-  private expandKillTargets(rawName: string): readonly string[] {
-    const lower = rawName.toLowerCase()
-    if (this.board.member(lower) !== null) return [lower]
-    const pattern = new RegExp(`^${escapeRegExp(lower)}-\\d+$`)
-    return this.board.memberNames().filter((entry) => pattern.test(entry))
-  }
-
   private emitStateChanged(): void {
     this.adapter.onStateChanged?.(this.board.projectionSummary())
   }
-}
-
-function buildPlannedRequests(
-  baseName: string,
-  brief: string,
-  tasks: readonly string[] | null,
-  n: number | null,
-): readonly PlannedMemberRequest[] {
-  if (tasks !== null) {
-    return tasks.map((slice, index) => ({
-      name: `${baseName}-${String(index + 1)}`,
-      brief: `${brief}\n\nAssigned slice: ${slice}`,
-      slice,
-    }))
-  }
-  if (n !== null) {
-    const out: PlannedMemberRequest[] = []
-    for (let i = 1; i <= n; i += 1) {
-      out.push({ name: `${baseName}-${String(i)}`, brief, slice: null })
-    }
-    return out
-  }
-  return [{ name: baseName, brief, slice: null }]
-}
-
-function resolveMemberRole(name: string): SwarmMemberRole {
-  if (isNarratorName(name)) return 'narrator'
-  if (isMonitorName(name)) return 'monitor'
-  return 'worker'
-}
-
-function resolveRequestedModel(
-  requested: string | undefined,
-  fallback: string,
-  models: readonly SwarmModelDescriptor[],
-): string {
-  const key = requested ?? fallback
-  if (models.length === 0) return key
-  if (requested === undefined && (key === 'default' || key.length === 0)) {
-    const first = models[0]
-    if (first !== undefined) return first.id
-  }
-  const exact = models.find((entry) => entry.id === key)
-  if (exact !== undefined) return exact.id
-  const matched = models.find((entry) => entry.id.startsWith(key) || entry.id.includes(key))
-  if (matched !== undefined) return matched.id
-  throw new Error(
-    `model ${JSON.stringify(key)} is not one of ${models.map((m) => m.id).join(', ')}`,
-  )
 }

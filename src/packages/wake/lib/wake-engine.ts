@@ -1,69 +1,15 @@
 import type { Board } from '#board'
 import { seesAllChannels, type DecoratedBoardMessage, type SwarmMemberRecord } from '#protocol'
-
-export interface WakeLogger {
-  readonly warn: (message: string) => void
-  readonly error: (message: string) => void
-}
-
-export interface WakeDelivery {
-  readonly text: string
-  readonly messages: readonly DecoratedBoardMessage[]
-  readonly reason: string
-  readonly triggerSeq: number | null
-  readonly seqs: readonly number[]
-}
-
-export interface WakeEngineOptions {
-  readonly board: Board
-  readonly swarmId?: string
-  readonly coordinatorCoalesceMs?: number
-  readonly logger?: WakeLogger
-  readonly onWake?: (member: SwarmMemberRecord, delivery: WakeDelivery) => Promise<void> | void
-}
-
-export type ParkResult =
-  | {
-      readonly parked: true
-      readonly since: number
-      readonly mentionsOnly: boolean
-    }
-  | {
-      readonly parked: false
-      readonly blocked: true
-      readonly reason: 'unread_before_since'
-      readonly messages: readonly DecoratedBoardMessage[]
-      readonly note: string
-    }
-  | {
-      readonly parked: false
-      readonly blocked: false
-      readonly reason: 'unread'
-      readonly messages: readonly DecoratedBoardMessage[]
-    }
-
-export type StopCheckResult =
-  | { readonly allow: true }
-  | {
-      readonly allow: false
-      readonly unread: readonly DecoratedBoardMessage[]
-      readonly note: string
-    }
-
-export type SettleTurnResult =
-  | { readonly action: 'none' }
-  | { readonly action: 'parked' }
-  | {
-      readonly action: 'woke'
-      readonly blocked?: true
-      readonly messages: readonly DecoratedBoardMessage[]
-      readonly note?: string
-    }
-
-interface WakeContext {
-  readonly reason: string
-  readonly triggerSeq: number | null
-}
+import { buildWakeDeliveryNotice, collectUnreadMessages } from './wake-delivery.ts'
+import type {
+  ParkResult,
+  SettleTurnResult,
+  StopCheckResult,
+  WakeContext,
+  WakeDelivery,
+  WakeEngineOptions,
+  WakeLogger,
+} from './wake-types.ts'
 
 export class WakeEngine {
   readonly board: Board
@@ -127,15 +73,7 @@ export class WakeEngine {
     afterSeq: number,
     options: { readonly mentionsOnly?: boolean } = {},
   ): readonly DecoratedBoardMessage[] {
-    const out: DecoratedBoardMessage[] = []
-    for (const post of this.board.posts()) {
-      if (post.seq <= afterSeq || post.agent === member.name) continue
-      const decorated = this.board.decorateMessage(post)
-      if (this.concerns(member, decorated, options)) {
-        out.push(decorated)
-      }
-    }
-    return out
+    return collectUnreadMessages(this.board, member, afterSeq, options)
   }
 
   unreadMentions(member: SwarmMemberRecord): readonly DecoratedBoardMessage[] {
@@ -319,45 +257,7 @@ export class WakeEngine {
     messages: readonly DecoratedBoardMessage[],
     context: WakeContext,
   ): WakeDelivery {
-    const seqs = messages.map((msg) => msg.seq)
-    let header: string
-    const firstMsg = messages[0]
-    const lastMsg = messages[messages.length - 1]
-    if (firstMsg === undefined || lastMsg === undefined) {
-      header = 'The swarm board moved, but no post concerns you.'
-    } else if (messages.length === 1) {
-      header = `1 message from ${firstMsg.agent} (#${String(firstMsg.seq)})`
-    } else {
-      const senders = [...new Set(messages.map((msg) => msg.agent))]
-      header = `${String(messages.length)} messages from ${senders.join(', ')} (#${String(firstMsg.seq)}\u2013#${String(lastMsg.seq)})`
-    }
-    const body = messages
-      .map(
-        (msg) =>
-          `**#${String(msg.seq)} @${msg.agent}**${msg.channel !== 'main' ? ` [#${msg.channel}]` : ''}: ${msg.text}`,
-      )
-      .join('\n\n')
-    const lines = [
-      `[board] ${header}`,
-      context.reason === 'anything' ? '(wake mode: anything)' : '(wake mode: mentions)',
-      context.triggerSeq !== null ? `trigger: #${String(context.triggerSeq)}` : '',
-      messages.length > 0 ? 'You still get every message since your cursor; nothing is lost.' : '',
-      '',
-      body,
-      '',
-      `Cursor: you have read up to #${String(member.last_read_seq)}. Use read_board{since:${String(member.last_read_seq)}} to page, then swarm_wait{since:<last seq you read>} when you are done.`,
-    ].filter((line, index, arr) => {
-      if (line.length > 0) return true
-      return index > 0 && arr[index - 1] !== ''
-    })
-
-    return {
-      text: lines.join('\n'),
-      messages,
-      reason: context.reason,
-      triggerSeq: context.triggerSeq,
-      seqs,
-    }
+    return buildWakeDeliveryNotice(member, messages, context)
   }
 
   checkStop(name: string): StopCheckResult {

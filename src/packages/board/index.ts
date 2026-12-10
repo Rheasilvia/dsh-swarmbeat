@@ -1,14 +1,13 @@
-import {
-  Board,
-  createBoard,
-  type AddMemberInput,
-  type AppendPostInput,
-  type AppendPostResult,
-  type BoardOptions,
-  type BoardSnapshot,
-  type ReadBoardOptions,
-  type ReadBoardResult,
-} from './lib/board.ts'
+import { Board, createBoard } from './lib/board.ts'
+import type {
+  AddMemberInput,
+  AppendPostInput,
+  AppendPostResult,
+  BoardOptions,
+  BoardSnapshot,
+  ReadBoardOptions,
+  ReadBoardResult,
+} from './lib/board-types.ts'
 import { buildBoardStoreDescriptor, type BoardStoreDescriptor } from './lib/descriptor.ts'
 
 export { Board, createBoard }

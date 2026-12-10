@@ -1,9 +1,6 @@
-export {
-  createBoardSyncStore,
-  createStaticBoardSyncState,
-  useBoardSync,
-} from './lib/state/board-sync-store.ts'
+export { createBoardSyncStore } from './lib/state/board-sync-store.ts'
 export { createFetchBoardTransport } from './lib/state/board-transport.ts'
+export { createStaticBoardSyncState, useBoardSync } from './lib/state/useBoardSync.ts'
 export {
   DEFAULT_BOARD_SYNC_MAX_SWARMS,
   DEFAULT_BOARD_SYNC_PAGE_LIMIT,
