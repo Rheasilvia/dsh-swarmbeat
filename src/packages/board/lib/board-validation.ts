@@ -1,12 +1,13 @@
 import {
   isValidChannelName,
   isValidMemberName,
+  parseMentions,
   SWARM_MAX_LIVE_WORKERS_DEFAULT,
   SWARM_MAX_POST_BYTES,
   type SwarmMemberRecord,
 } from '#protocol'
 import { byteLength } from './fs-store.ts'
-import type { InternalChannelState, MutableMemberRecord } from './board-types.ts'
+import type { AppendPostInput, InternalChannelState, MutableMemberRecord } from './board-types.ts'
 
 export function validateMemberName(name: string): void {
   if (!isValidMemberName(name)) {
@@ -87,4 +88,55 @@ export function validatePostInput(
     throw new Error(`channel ${JSON.stringify(chName)} is archived`)
   }
   return { body, channel: chName }
+}
+
+export function prepareBoardPost(
+  membersMap: ReadonlyMap<string, MutableMemberRecord>,
+  channelsMap: ReadonlyMap<string, InternalChannelState>,
+  homeChannelOfMember: (member: SwarmMemberRecord) => string,
+  input: AppendPostInput,
+): {
+  readonly agent: string
+  readonly text: string
+  readonly channel: string
+  readonly warnings: readonly string[]
+} {
+  let body: string
+  let chName: string
+  if (input.system === true) {
+    body = input.text
+    chName = (input.channel ?? 'main').toLowerCase()
+    if (body.trim().length === 0) {
+      throw new Error('the message to post is empty')
+    }
+    if (!channelsMap.has(chName)) {
+      throw new Error(`channel ${JSON.stringify(chName)} does not exist`)
+    }
+  } else {
+    const validated = validatePostInput(membersMap, channelsMap, homeChannelOfMember, {
+      agent: input.agent,
+      text: input.text,
+      ...(input.channel !== undefined ? { channel: input.channel } : {}),
+    })
+    body = validated.body
+    chName = validated.channel
+  }
+
+  const parsed = parseMentions(body, {
+    roster: membersMap.keys(),
+    channels: channelsMap.keys(),
+  })
+  if (parsed.placeholders.length > 0) {
+    const firstPlaceholder = parsed.placeholders[0] ?? 'placeholder'
+    throw new Error(
+      `refusing placeholder mention @${firstPlaceholder}: address a real member by name, or use @all`,
+    )
+  }
+
+  return {
+    agent: input.system === true ? 'system' : input.agent.toLowerCase(),
+    text: body,
+    channel: chName,
+    warnings: parsed.unknown.map((unknownName) => `unknown or inactive member @${unknownName}`),
+  }
 }

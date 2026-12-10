@@ -1,31 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent, ModelSelection } from '@deepseek-ai/dsh-agent'
-import type {} from '@deepseek-ai/dsh-subagent'
 import type { SwarmModelDescriptor } from '#protocol'
-import type { CreateMemberSpec } from '#swarm'
-
-export function shouldUseSubagentActivation(ctx: Context, spec: CreateMemberSpec): boolean {
-  const subagents = ctx.reflect.get('subagents') as Context['subagents'] | undefined
-  if (subagents === undefined) return false
-  if (spec.forkFrom === null) return true
-  return spec.forkFrom.name === 'coordinator' && spec.addedBy === 'coordinator'
-}
-
-export function getSubagentRuntimeFromCtx(ctx: Context): NonNullable<Context['subagents']> {
-  const subagents = ctx.reflect.get('subagents') as Context['subagents'] | undefined
-  if (subagents === undefined) {
-    throw new Error('subagent runtime is unavailable for swarm worker creation')
-  }
-  return subagents
-}
-
-export function getAgentRegistryFromCtx(ctx: Context): NonNullable<Context['agents']> {
-  const agents = ctx.reflect.get('agents') as Context['agents'] | undefined
-  if (agents === undefined) {
-    throw new Error('agent registry is unavailable for swarm member operations')
-  }
-  return agents
-}
 
 export function resolveDshModelSelection(
   model: string,

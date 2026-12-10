@@ -2,7 +2,7 @@ import coordinatorPrompt from './prompts/coordinator.json' with { type: 'json' }
 import monitorPrompt from './prompts/monitor.json' with { type: 'json' }
 import narratorPrompt from './prompts/narrator.json' with { type: 'json' }
 import workerPrompt from './prompts/worker.json' with { type: 'json' }
-import { isMonitorName, isNarratorName } from './mentions.ts'
+import { resolveEffectiveRole } from './role-policy.ts'
 import type { SwarmMemberRole } from './types.ts'
 
 export const COORDINATOR_MANUAL: string = coordinatorPrompt.content
@@ -18,13 +18,14 @@ export function buildSystemPrompt(member: {
   readonly role: SwarmMemberRole
   readonly name: string
 }): string {
-  if (member.role === 'coordinator') {
+  const effectiveRole = resolveEffectiveRole(member)
+  if (effectiveRole === 'coordinator') {
     return COORDINATOR_MANUAL
   }
   const parts: string[] = [buildWorkerSection(member.name)]
-  if (member.role === 'narrator' || isNarratorName(member.name)) {
+  if (effectiveRole === 'narrator') {
     parts.push(NARRATOR_SKILL)
-  } else if (member.role === 'monitor' || isMonitorName(member.name)) {
+  } else if (effectiveRole === 'monitor') {
     parts.push(MONITOR_SKILL)
   }
   return parts.join('\n\n---\n\n')

@@ -1,8 +1,9 @@
-import { useCallback, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import { z } from 'zod'
 import type { GraphPacingMode, GraphReplaySpeed } from '#client/domain/graph-timeline'
 import type { SwarmBoardViewTab } from './board-sync-types.ts'
 import {
+  createMemoryStorageAdapter,
   createVersionedStorageStore,
   type StorageAdapter,
   type VersionedStorageStore,
@@ -271,25 +272,39 @@ export function createUiPreferencesStore(
   }
 }
 
-const noopSubscribe = (): (() => void) => () => {}
-const nullSnapshot = (): null => null
-
 export function useUiPreferences(store: UiPreferencesStore): UiPreferences {
   const subscribe = useCallback((listener: () => void) => store.subscribe(listener), [store])
   const getSnapshot = useCallback(() => store.getSnapshot(), [store])
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 }
 
-export function useOptionalUiPreferences(
-  store: UiPreferencesStore | undefined,
-): UiPreferences | null {
-  const subscribe = useCallback(
-    (listener: () => void) => (store !== undefined ? store.subscribe(listener) : noopSubscribe()),
-    [store],
+export function useResolvedUiPreferencesStore(store?: UiPreferencesStore): UiPreferencesStore {
+  const [fallbackStore, setFallbackStore] = useState<UiPreferencesStore | null>(() =>
+    store === undefined
+      ? createUiPreferencesStore({ storage: createMemoryStorageAdapter() })
+      : null,
   )
-  const getSnapshot = useCallback(
-    () => (store !== undefined ? store.getSnapshot() : nullSnapshot()),
-    [store],
+
+  if (store === undefined && fallbackStore === null) {
+    setFallbackStore(createUiPreferencesStore({ storage: createMemoryStorageAdapter() }))
+  }
+
+  useEffect(() => {
+    if (store !== undefined || fallbackStore === null) return
+    return () => {
+      fallbackStore.dispose()
+    }
+  }, [fallbackStore, store])
+
+  return (
+    store ?? fallbackStore ?? createUiPreferencesStore({ storage: createMemoryStorageAdapter() })
   )
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+}
+
+export function useResolvedUiPreferences(
+  store?: UiPreferencesStore,
+): readonly [UiPreferences, UiPreferencesStore] {
+  const resolved = useResolvedUiPreferencesStore(store)
+  const prefs = useUiPreferences(resolved)
+  return [prefs, resolved]
 }

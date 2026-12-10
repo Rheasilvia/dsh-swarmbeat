@@ -5,6 +5,9 @@ import type { DecoratedBoardMessage } from '#protocol'
 import { createMemoryStorageAdapter, createUiPreferencesStore } from '#client/prefs'
 import {
   BoardViewProvider,
+  boardViewReducer,
+  INITIAL_BOARD_VIEW_STATE,
+  isQuickFilterEqual,
   SWARM_SCENARIO_FIXTURES,
   SwarmBoardTab,
   SwarmRunPanel,
@@ -314,5 +317,49 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
     await expectNoA11yViolations(container)
     await user.click(screen.getByRole('tab', { name: 'Overview' }))
     await expectNoA11yViolations(container)
+  })
+
+  it('reduces board view commands purely without DOM', () => {
+    expect(
+      isQuickFilterEqual({ kind: 'agent', agent: 'Alice' }, { kind: 'agent', agent: 'alice' }),
+    ).toBe(true)
+
+    const toggledOn = boardViewReducer(INITIAL_BOARD_VIEW_STATE, {
+      type: 'toggleQuickFilter',
+      quick: { kind: 'milestones' },
+    })
+    expect(toggledOn.quickFilter).toEqual({ kind: 'milestones' })
+
+    const toggledOff = boardViewReducer(toggledOn, {
+      type: 'toggleQuickFilter',
+      quick: { kind: 'milestones' },
+    })
+    expect(toggledOff.quickFilter).toEqual({ kind: 'all' })
+
+    const jumped = boardViewReducer(
+      { ...toggledOn, channelFilter: 'backend', searchQuery: 'api' },
+      { type: 'jumpSeq', seq: 7 },
+    )
+    expect(jumped).toMatchObject({
+      channelFilter: '__all__',
+      quickFilter: { kind: 'all' },
+      searchQuery: '',
+      highlightedSeq: 7,
+    })
+
+    const searched = boardViewReducer(jumped, { type: 'setSearchQuery', query: 'bug' })
+    expect(searched.highlightedSeq).toBeNull()
+    expect(searched.searchQuery).toBe('bug')
+
+    const filteredAgent = boardViewReducer(
+      { ...jumped, channelFilter: 'backend', searchQuery: 'x' },
+      { type: 'filterAgent', agent: 'Alice' },
+    )
+    expect(filteredAgent).toMatchObject({
+      channelFilter: '__all__',
+      quickFilter: { kind: 'agent', agent: 'Alice' },
+      searchQuery: '',
+      highlightedSeq: null,
+    })
   })
 })

@@ -1,0 +1,183 @@
+import { dirname } from 'node:path'
+import type { Context } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import {
+  getRoleCapabilities,
+  isNarratorMember,
+  type SwarmMemberRole,
+  type WorkspaceDescriptor,
+} from '#protocol'
+import { isQuotaError, type SwarmOrchestrator } from '#swarm'
+import {
+  grantSessionWritableRoot,
+  makeBoardWakeMessage,
+  safeSectionOrder,
+} from './dsh-adapter-helpers.ts'
+import type { DshSessionRegistry } from './dsh-session-registry.ts'
+import { buildSwarmToolsForMember, SWARM_DENIED_BUILTIN_TOOLS } from './tool-definitions.ts'
+
+export interface DshAgentComposerDeps {
+  readonly ctx: Context
+  readonly registry: DshSessionRegistry
+  readonly requireOrchestrator: () => SwarmOrchestrator
+}
+
+export class DshAgentComposer {
+  private readonly ctx: Context
+  private readonly registry: DshSessionRegistry
+  private readonly requireOrchestrator: () => SwarmOrchestrator
+
+  private coordinatorInitialized = false
+  private coordinatorBoardToolsRegistered = false
+  private coordinatorRestrictionDisposer: (() => void) | null = null
+
+  constructor(deps: DshAgentComposerDeps) {
+    this.ctx = deps.ctx
+    this.registry = deps.registry
+    this.requireOrchestrator = deps.requireOrchestrator
+  }
+
+  composeCoordinator(rootAgent: Agent, systemPrompt: string): void {
+    if (this.coordinatorInitialized) return
+    this.coordinatorInitialized = true
+    const orchestrator = this.requireOrchestrator()
+    const tools = buildSwarmToolsForMember(orchestrator, 'coordinator')
+    this.registry.registerDisposer(rootAgent.ctx.tools.register(tools.swarm))
+    this.applyCoordinatorRestriction(rootAgent)
+    this.registry.registerDisposer(
+      rootAgent.ctx.systemPrompt.section({
+        name: 'agy-swarm',
+        order: safeSectionOrder(rootAgent.ctx),
+        text: systemPrompt,
+        interpolate: false,
+      }),
+    )
+  }
+
+  unlockCoordinatorBoardTools(rootAgent: Agent): void {
+    if (this.coordinatorBoardToolsRegistered) return
+    const orchestrator = this.requireOrchestrator()
+    const tools = buildSwarmToolsForMember(orchestrator, 'coordinator')
+    this.registry.registerDisposer(
+      rootAgent.ctx.tools.register(tools.post_message),
+      rootAgent.ctx.tools.register(tools.read_board),
+      rootAgent.ctx.tools.register(tools.swarm_wait),
+    )
+    this.coordinatorBoardToolsRegistered = true
+  }
+
+  applyCoordinatorRestriction(rootAgent: Agent): void {
+    if (this.coordinatorRestrictionDisposer !== null) return
+    this.coordinatorRestrictionDisposer = rootAgent.ctx.tools.restrict({
+      deny: [...SWARM_DENIED_BUILTIN_TOOLS],
+    })
+  }
+
+  releaseCoordinatorRestriction(): void {
+    const dispose = this.coordinatorRestrictionDisposer
+    if (dispose === null) return
+    this.coordinatorRestrictionDisposer = null
+    try {
+      dispose()
+    } catch {
+      return
+    }
+  }
+
+  wireAgentLifecycle(agent: Agent, memberName: string): void {
+    const orchestrator = this.requireOrchestrator()
+    const unsubStatus = agent.ctx.on('agent/status', ({ status }) => {
+      if (status === 'running') {
+        orchestrator.onTurnStart(memberName)
+      }
+    })
+    const unsubTurnStart = agent.ctx.on('session/event', (subject, event) => {
+      if (subject === agent.session && event.type === 'turn/start') {
+        orchestrator.onTurnStart(memberName)
+      }
+    })
+    const unsubStop = agent.ctx.on('agent/turn-stopping', async () => {
+      const guard = orchestrator.checkStop(memberName)
+      if (!guard.allow) {
+        agent.steer(
+          makeBoardWakeMessage(guard.note, {
+            summary: 'Unread board mention requires read_board before waiting',
+            reason: 'park_guard',
+          }),
+        )
+        return
+      }
+      await orchestrator.settleAfterTurn(memberName)
+    })
+    const unsubErr = agent.ctx.on('agent/request-error', async (payload, next) => {
+      if (isQuotaError(payload.failure)) {
+        await orchestrator.handleTurnError(memberName, payload.failure)
+        return undefined
+      }
+      return next()
+    })
+    this.registry.registerDisposer(unsubStatus, unsubTurnStart, unsubStop, unsubErr)
+  }
+
+  async composeMember(
+    agent: Agent,
+    spec: {
+      readonly memberName: string
+      readonly role: SwarmMemberRole
+      readonly baseSystemPrompt: string
+      readonly workspace: WorkspaceDescriptor | null
+    },
+  ): Promise<void> {
+    if (this.registry.hasComposed(agent)) return
+    this.registry.markComposed(agent)
+    const orchestrator = this.requireOrchestrator()
+    const tools = buildSwarmToolsForMember(orchestrator, spec.memberName)
+    const capabilities = getRoleCapabilities({ name: spec.memberName, role: spec.role })
+    const narrator = isNarratorMember({ name: spec.memberName, role: spec.role })
+
+    this.registry.registerDisposer(agent.ctx.tools.register(tools.swarm))
+    if (capabilities.canPostMessage) {
+      this.registry.registerDisposer(agent.ctx.tools.register(tools.post_message))
+    }
+    this.registry.registerDisposer(
+      agent.ctx.tools.register(tools.read_board),
+      agent.ctx.tools.register(tools.swarm_wait),
+      agent.ctx.tools.restrict({ deny: [...SWARM_DENIED_BUILTIN_TOOLS] }),
+    )
+
+    const promptText = narrator
+      ? `${spec.baseSystemPrompt}\n\nActive overview file path for this swarm: ${orchestrator.board.viewFile}`
+      : spec.baseSystemPrompt
+    this.registry.registerDisposer(
+      agent.ctx.systemPrompt.section({
+        name: 'agy-swarm',
+        order: safeSectionOrder(agent.ctx),
+        text: promptText,
+        interpolate: false,
+      }),
+    )
+
+    if (spec.workspace !== null && spec.workspace.kind !== 'inherit') {
+      const wd = this.ctx.reflect.get('workingDirectory') as
+        { set?: (target: Agent, path: string) => Promise<string> } | undefined
+      if (wd !== undefined && typeof wd.set === 'function') {
+        await wd.set(agent, spec.workspace.path)
+      }
+    }
+
+    const writableDisposers: Array<() => void> = []
+    if (spec.workspace !== null && spec.workspace.owned && spec.workspace.path.length > 0) {
+      grantSessionWritableRoot(this.ctx, agent.session, spec.workspace.path, writableDisposers)
+    }
+    if (narrator) {
+      grantSessionWritableRoot(
+        this.ctx,
+        agent.session,
+        dirname(orchestrator.board.viewFile),
+        writableDisposers,
+      )
+    }
+    this.registry.registerDisposer(...writableDisposers)
+    this.wireAgentLifecycle(agent, spec.memberName)
+  }
+}

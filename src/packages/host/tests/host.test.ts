@@ -1097,4 +1097,78 @@ describe('host package', () => {
       | undefined
     expect(orchestrator?.board.member('coordinator')?.boardToolsUnlocked).toBe(true)
   })
+
+  it('prevents DSH subagent name collisions for foo_bar vs foo-bar and supports injectable spawn strategies', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-agy-swarm-strategy-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, ws)
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootSession = mock.createMockAgent('root-collision')
+    await mock.commands.get('agy-swarm')!.handler({
+      commandId: 'cmd-col-1' as never,
+      agent: rootSession.agent,
+      rawInput: 'test subagent name collision',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const rootExec = {
+      agent: rootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+
+    await rootSession.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: 'foo_bar', brief: 'first' }, rootExec)
+    await rootSession.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: 'foo-bar', brief: 'second' }, rootExec)
+
+    expect(mock.activations.map((spec) => spec.name)).toEqual(['foo-bar', 'foo-bar-2'])
+
+    const customSpawnCalls: string[] = []
+    const customStrategy: hostPlugin.DshMemberSpawnStrategy = {
+      name: 'custom-test',
+      canHandle: (_ctx, spec) => spec.name === 'custom-worker',
+      spawn: async (_spawnCtx, spec) => {
+        customSpawnCalls.push(spec.name)
+        return {
+          conversationId: 'custom-conv-1',
+          dshSubagentName: 'custom-worker',
+          dshSessionId: 'custom-conv-1',
+        }
+      },
+    }
+    const adapter = new hostPlugin.DshAgentAdapter(ctx, rootSession.agent, {
+      spawnStrategies: [customStrategy, ...hostPlugin.createDefaultDshSpawnStrategies()],
+    })
+    const created = await adapter.createMember({
+      name: 'custom-worker',
+      role: 'worker',
+      model: 'mock-fast',
+      brief: 'custom',
+      systemPrompt: 'system',
+      workspace: { kind: 'inherit', path: ws, owned: false },
+      addedBy: 'coordinator',
+      forkFrom: null,
+    })
+    expect(customSpawnCalls).toEqual(['custom-worker'])
+    expect(created.conversationId).toBe('custom-conv-1')
+    adapter.dispose()
+  })
 })

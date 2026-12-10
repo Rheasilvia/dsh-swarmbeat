@@ -1,14 +1,11 @@
 import type { Board } from '#board'
 import {
-  isMonitorName,
-  isNarratorName,
+  resolveEffectiveRole,
   type SwarmMemberRecord,
   type SwarmMemberRole,
   type SwarmModelDescriptor,
-  type SwarmWorkspaceMode,
 } from '#protocol'
-import type { WakeEngine, WakeLogger } from '#wake'
-import type { WorkspaceManager } from '#workspace'
+import type { WakeLogger } from '#wake'
 import type { SwarmAgentAdapter } from './adapter.ts'
 
 export interface SwarmOrchestratorOptions {
@@ -35,41 +32,8 @@ interface PlannedMemberRequest {
   readonly slice: string | null
 }
 
-export interface OrchestratorToolContext {
-  readonly board: Board
-  readonly wake: WakeEngine
-  readonly workspaces: WorkspaceManager
-  readonly adapter: SwarmAgentAdapter
-  readonly logger: WakeLogger
-  readonly maxLiveWorkers: number
-  readonly artifactDir: string
-  readonly openBoard: () => string
-  readonly isClosed: () => boolean
-  readonly stopMonitorTimer: (name: string) => void
-  readonly stopAllMonitorTimers: () => void
-  readonly emitStateChanged: () => void
-}
-
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-}
-
-export function asString(value: unknown): string {
-  return typeof value === 'string' ? value : ''
-}
-
-export function asOptionalString(value: unknown): string | undefined {
-  return typeof value === 'string' && value.length > 0 ? value : undefined
-}
-
-export function asStringArray(value: unknown): readonly string[] | null {
-  if (!Array.isArray(value)) return null
-  return value.map((entry) => String(entry))
-}
-
-export function asNumberArray(value: unknown): readonly number[] | null {
-  if (!Array.isArray(value)) return null
-  return value.map((entry) => Number(entry))
 }
 
 export function isQuotaError(error: unknown): boolean {
@@ -90,14 +54,6 @@ export function isQuotaError(error: unknown): boolean {
     return true
   }
   return typeof record.message === 'string' && /quota|RESOURCE_EXHAUSTED|429/i.test(record.message)
-}
-
-export function parseWorkspaceMode(value: unknown): SwarmWorkspaceMode {
-  if (value === undefined || value === null || value === '') return 'inherit'
-  if (value === 'inherit' || value === 'share' || value === 'branch') return value
-  throw new Error(
-    `unsupported workspace action ${JSON.stringify(value)}; use inherit, share or branch`,
-  )
 }
 
 export function buildPlannedRequests(
@@ -124,9 +80,7 @@ export function buildPlannedRequests(
 }
 
 export function resolveMemberRole(name: string): SwarmMemberRole {
-  if (isNarratorName(name)) return 'narrator'
-  if (isMonitorName(name)) return 'monitor'
-  return 'worker'
+  return resolveEffectiveRole({ name })
 }
 
 export function resolveRequestedModel(

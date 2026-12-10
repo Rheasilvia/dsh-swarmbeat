@@ -16,7 +16,7 @@ import type {
   BoardSyncError,
   BoardSyncState,
   BoardTabRequest,
-  BoardTransport,
+  SwarmBoardViewTab,
 } from './board-sync-types.ts'
 
 export const EMPTY_GRAPH: SwarmGraphSnapshot = Object.freeze({ nodes: [], edges: [] })
@@ -29,52 +29,89 @@ export const INITIAL_STREAM_HEALTH: BoardStreamHealth = Object.freeze({
 
 export const MAX_UNSUBSCRIBED_SHELLS = 64
 
-export interface InternalSwarmEntry {
-  readonly swarmId: string
-  readonly listeners: Set<() => void>
-  readonly messagesBySeq: Map<number, DecoratedBoardMessage>
-  generation: number
-  abortController: AbortController | null
-  streamUnsub: (() => void) | null
-  publicState: BoardSyncState
-  stream: BoardStreamHealth
-  tabRequest?: BoardTabRequest
-  contiguousSeq: number
-  syncedHead: number
-  highestLiveSeq: number
-  isPaginating: boolean
-  isCatchingUp: boolean
-  catchUpQueued: boolean
-  fetchedViewHead: number | null
-  inFlightViewHead: number | null
-  pendingViewHead: number | null
-  graphFallbackRequested: boolean
-  pendingLiveSnapshot: SwarmProjectionSnapshot | null
-  disposed: boolean
-}
-
 export interface BoardSyncStateMetaPatch {
   readonly refresh?: BoardRefreshStatus
   readonly refreshError?: BoardSyncError | null
 }
 
-export interface BoardSyncEntryRuntime {
-  readonly transport: BoardTransport
-  readonly pageLimit: number
-  readonly isActiveGeneration: (entry: InternalSwarmEntry, generation: number) => boolean
-  readonly notify: (entry: InternalSwarmEntry) => void
-  readonly syncPublicStateWithCurrentMeta: (
-    entry: InternalSwarmEntry,
-    overrides?: BoardSyncStateMetaPatch,
-  ) => void
-  readonly updateReadyData: (
-    entry: InternalSwarmEntry,
-    patch: Partial<BoardReadyData>,
-    optionsPatch?: BoardSyncStateMetaPatch,
-  ) => void
-  readonly handleBackgroundError: (entry: InternalSwarmEntry, error: BoardSyncError) => void
-  readonly handleInitialError: (entry: InternalSwarmEntry, error: BoardSyncError) => void
+export interface SyncSessionState {
+  readonly swarmId: string
+  readonly streamGeneration: number
+  readonly requestGeneration: number
+  readonly messagesBySeq: ReadonlyMap<number, DecoratedBoardMessage>
+  readonly publicState: BoardSyncState
+  readonly stream: BoardStreamHealth
+  readonly tabRequest?: BoardTabRequest
+  readonly contiguousSeq: number
+  readonly syncedHead: number
+  readonly highestLiveSeq: number
+  readonly isPaginating: boolean
+  readonly isCatchingUp: boolean
+  readonly catchUpQueued: boolean
+  readonly fetchedViewHead: number | null
+  readonly inFlightViewHead: number | null
+  readonly pendingViewHead: number | null
+  readonly graphFallbackRequested: boolean
+  readonly pendingLiveSnapshot: SwarmProjectionSnapshot | null
+  readonly disposed: boolean
 }
+
+export type SyncSessionEvent =
+  | { readonly type: 'start_sync'; readonly forceFull: boolean }
+  | { readonly type: 'stop_sync' }
+  | { readonly type: 'dispose' }
+  | { readonly type: 'request_tab'; readonly tab: SwarmBoardViewTab; readonly nonce: number }
+  | { readonly type: 'retry'; readonly hasListeners: boolean }
+  | { readonly type: 'stream_open' }
+  | { readonly type: 'stream_error' }
+  | { readonly type: 'stream_degraded'; readonly reason: string }
+  | { readonly type: 'stream_snapshot'; readonly snapshot: SwarmProjectionSnapshot }
+  | { readonly type: 'stream_message'; readonly message: DecoratedBoardMessage }
+  | {
+      readonly type: 'full_load_ok'
+      readonly snapshot: SwarmProjectionSnapshot
+      readonly page: BoardMessagesResponse
+      readonly overview: BoardOverviewState
+      readonly viewOk: boolean
+    }
+  | { readonly type: 'full_load_error'; readonly error: BoardSyncError }
+  | {
+      readonly type: 'page_ok'
+      readonly cursor: number
+      readonly page: BoardMessagesResponse
+    }
+  | { readonly type: 'page_error'; readonly error: BoardSyncError }
+  | {
+      readonly type: 'catch_up_ok'
+      readonly snapshot: SwarmProjectionSnapshot
+      readonly page: BoardMessagesResponse
+      readonly sinceCursor: number
+      readonly beforeSyncedHead: number
+    }
+  | { readonly type: 'catch_up_error'; readonly error: BoardSyncError }
+  | {
+      readonly type: 'view_done'
+      readonly head: number
+      readonly overview: BoardOverviewState | null
+    }
+  | { readonly type: 'graph_ok'; readonly graph: SwarmGraphSnapshot }
+  | { readonly type: 'graph_error'; readonly error: BoardSyncError }
+
+export type SyncSessionEffect =
+  | { readonly type: 'abort_http' }
+  | { readonly type: 'open_stream'; readonly streamGeneration: number }
+  | { readonly type: 'close_stream' }
+  | { readonly type: 'fetch_full_load'; readonly requestGeneration: number }
+  | { readonly type: 'fetch_page'; readonly requestGeneration: number; readonly cursor: number }
+  | {
+      readonly type: 'fetch_catch_up'
+      readonly requestGeneration: number
+      readonly sinceCursor: number
+      readonly beforeSyncedHead: number
+    }
+  | { readonly type: 'fetch_view'; readonly requestGeneration: number; readonly head: number }
+  | { readonly type: 'fetch_graph'; readonly requestGeneration: number }
+  | { readonly type: 'notify' }
 
 export function createCleanStreamHealth(status: BoardStreamHealth['status']): BoardStreamHealth {
   return {
@@ -216,18 +253,4 @@ export function parseOverviewResult(result: BoardHttpResult): BoardOverviewState
   return parsed.data.view === null
     ? { status: 'empty' }
     : { status: 'ready', view: parsed.data.view }
-}
-
-export function mergeEntryMessages(
-  entry: InternalSwarmEntry,
-  incoming: readonly DecoratedBoardMessage[],
-): boolean {
-  let added = false
-  for (const msg of incoming) {
-    if (!entry.messagesBySeq.has(msg.seq)) {
-      added = true
-    }
-    entry.messagesBySeq.set(msg.seq, msg)
-  }
-  return added
 }

@@ -331,12 +331,10 @@ describe('swarm package', () => {
     expect(switched?.conversation_id).toBe(initialConvId)
     expect(wakes.some((w) => w.member === 'alpha')).toBe(true)
 
-    orchestrator.board.updateMember('alpha', {
-      status: 'stopped',
-      phase: 'stopped',
-      wake_mode: 'mentions',
-      wait_since: orchestrator.board.head,
-      last_read_seq: orchestrator.board.head,
+    orchestrator.board.markRead('alpha', orchestrator.board.head)
+    orchestrator.board.transitionMember('alpha', {
+      type: 'stop',
+      waitSince: orchestrator.board.head,
     })
 
     await orchestrator.executeTool('coordinator', 'post_message', {
@@ -624,5 +622,71 @@ describe('swarm package', () => {
         brief: 'should still forbid killed name',
       }),
     ).rejects.toThrow(/killed|cannot be reused/i)
+  })
+
+  it('validates command payloads via Zod schemas and enforces channel ACLs uniformly', async () => {
+    const root = createTempDir()
+    dirs.push(root)
+    const swarmDir = join(root, 'swarm-cmd-zod')
+    const adapter = new ScriptedSwarmAdapter({
+      swarmDir,
+      workspaceRoot: root,
+    })
+    const orchestrator = new SwarmOrchestrator({
+      dir: swarmDir,
+      workspaceRoot: root,
+      swarmId: 'cmd-zod',
+      adapter,
+    })
+    adapter.attachOrchestrator(orchestrator)
+    orchestrator.ensureCoordinator({ model: 'mock-fast' })
+
+    await expect(orchestrator.executeTool('coordinator', 'unknown_tool', {})).rejects.toThrow(
+      /unknown tool/,
+    )
+
+    await expect(
+      orchestrator.executeTool('coordinator', 'swarm', { action: 'bogus' }),
+    ).rejects.toThrow(/unknown swarm action/)
+
+    await expect(
+      orchestrator.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'bad-ws',
+        brief: 'invalid workspace',
+        workspace: 'invalid-mode',
+      }),
+    ).rejects.toThrow(/workspace/)
+
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      brief: 'alpha work',
+    })
+    orchestrator.onTurnStart('coordinator')
+
+    await expect(orchestrator.executeTool('alpha', 'swarm_wait', { since: -1 })).rejects.toThrow(
+      /swarm_wait requires since/,
+    )
+
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'beta',
+      brief: 'beta work',
+    })
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'channel',
+      op: 'create',
+      channel: 'api',
+      topic: 'API work',
+    })
+    await expect(
+      orchestrator.executeTool('alpha', 'swarm', {
+        action: 'channel',
+        op: 'subscribe',
+        channel: 'api',
+        name: 'beta',
+      }),
+    ).rejects.toThrow(/own helpers/)
   })
 })

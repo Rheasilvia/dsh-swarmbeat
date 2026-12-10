@@ -1,7 +1,9 @@
 import type {
+  SWARM_MEMBER_PHASES,
   SWARM_MEMBER_ROLES,
   SWARM_MEMBER_STATES,
   SWARM_PROTOCOL_VERSION,
+  SWARM_TOOL_NAMES,
   SWARM_WAKE_MODES,
   SWARM_WORKSPACE_MODES,
 } from './constants.ts'
@@ -13,8 +15,10 @@ export type SwarmId = string & { readonly [swarmIdBrand]: 'SwarmId' }
 export type ConversationId = string & { readonly [conversationIdBrand]: 'ConversationId' }
 export type SwarmMemberRole = (typeof SWARM_MEMBER_ROLES)[number]
 export type SwarmMemberState = (typeof SWARM_MEMBER_STATES)[number]
+export type SwarmMemberPhase = (typeof SWARM_MEMBER_PHASES)[number]
 export type SwarmWakeMode = (typeof SWARM_WAKE_MODES)[number]
 export type SwarmWorkspaceMode = (typeof SWARM_WORKSPACE_MODES)[number]
+export type SwarmToolName = (typeof SWARM_TOOL_NAMES)[number]
 
 export interface SwarmProtocolDescriptor {
   readonly version: typeof SWARM_PROTOCOL_VERSION
@@ -50,7 +54,7 @@ export interface NativeMemberRecord {
   readonly desired_state: string
   readonly desired_model: string
   readonly applied_model: string
-  readonly phase: string
+  readonly phase: SwarmMemberPhase
 }
 
 export interface NativeMembersFile {

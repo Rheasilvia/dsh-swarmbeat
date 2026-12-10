@@ -1,16 +1,15 @@
 import {
   SWARM_TOPIC_MAX_CHARS,
-  type BoardControlOperation,
-  type BoardControlRecord,
   type BoardRecord,
   type SwarmChannelInfo,
   type SwarmMemberRecord,
 } from '#protocol'
-import { appendJsonLine, nowIso } from './fs-store.ts'
+import type { BoardLog } from './board-log.ts'
+import type { BoardRoster } from './board-roster.ts'
 import {
   isControlRecord,
-  persistBoardDiskState,
-  type BoardMutableState,
+  type ChannelCreateInput,
+  type ChannelSubscriptionInput,
   type InternalChannelState,
   type MutableMemberRecord,
 } from './board-types.ts'
@@ -31,85 +30,6 @@ export function homeChannelOfMember(
     if (ch !== undefined && !ch.archived) return ch.name
   }
   return 'main'
-}
-
-function appendControlRecord(
-  state: BoardMutableState,
-  input: {
-    readonly agent: string
-    readonly control: BoardControlOperation
-  },
-): BoardControlRecord {
-  const seq = state.getHead() + 1
-  const record: BoardControlRecord = {
-    seq,
-    agent: input.agent.toLowerCase(),
-    time: nowIso(),
-    control: input.control,
-  }
-  appendJsonLine(state.boardFile, record)
-  state.messages.push(record)
-  state.setHead(seq)
-  state.emitter.emit('change')
-  return record
-}
-
-export function rebuildChannelsFromLog(
-  messages: readonly BoardRecord[],
-  channelsMap: Map<string, InternalChannelState>,
-  membersMap: Map<string, MutableMemberRecord>,
-): void {
-  channelsMap.clear()
-  channelsMap.set('main', {
-    name: 'main',
-    topic: 'Everyone is a member of main.',
-    created_by: 'system',
-    archived: false,
-    default: true,
-  })
-
-  const replayedSubscriptions = new Map<string, string[]>()
-  for (const record of messages) {
-    if (!isControlRecord(record)) continue
-    const control = record.control
-    const chName = control.channel.toLowerCase()
-    if (control.op === 'create' && chName.length > 0 && !channelsMap.has(chName)) {
-      channelsMap.set(chName, {
-        name: chName,
-        topic: control.topic,
-        created_by: record.agent,
-        archived: false,
-        default: false,
-      })
-    } else if (control.op === 'archive' && chName.length > 0) {
-      const existing = channelsMap.get(chName)
-      if (existing === undefined) {
-        channelsMap.set(chName, {
-          name: chName,
-          topic: '',
-          created_by: '',
-          archived: true,
-          default: false,
-        })
-      } else {
-        existing.archived = true
-      }
-    } else if (control.op === 'subscribe' || control.op === 'unsubscribe') {
-      for (const memberName of control.members) {
-        const nextArr = control.next[memberName]
-        if (nextArr !== undefined) {
-          replayedSubscriptions.set(memberName, [...nextArr])
-        }
-      }
-    }
-  }
-
-  for (const [name, channels] of replayedSubscriptions.entries()) {
-    const member = membersMap.get(name.toLowerCase())
-    if (member !== undefined) {
-      member.channels = channels
-    }
-  }
 }
 
 export function isChannelActiveAt(
@@ -163,66 +83,6 @@ export function channelsForMemberAt(
   return channels.map((ch) => ch.toLowerCase())
 }
 
-export function createChannelRecord(
-  state: BoardMutableState,
-  input: {
-    readonly name: string
-    readonly topic?: string
-    readonly by?: string
-    readonly archived?: boolean
-  },
-): SwarmChannelInfo {
-  const chName = validateChannelNameInput(input.name)
-  if (state.channelsMap.has(chName)) {
-    throw new Error(`channel ${JSON.stringify(chName)} already exists`)
-  }
-  const cleanTopic = (input.topic ?? '').slice(0, SWARM_TOPIC_MAX_CHARS)
-  const creator = (input.by ?? 'coordinator').toLowerCase()
-  const created: InternalChannelState = {
-    name: chName,
-    topic: cleanTopic,
-    created_by: creator,
-    archived: input.archived === true,
-    default: false,
-  }
-  state.channelsMap.set(chName, created)
-  appendControlRecord(state, {
-    agent: creator,
-    control: { op: 'create', channel: chName, topic: cleanTopic },
-  })
-  if (input.archived === true) {
-    appendControlRecord(state, {
-      agent: creator,
-      control: { op: 'archive', channel: chName },
-    })
-  }
-  return { ...created }
-}
-
-export function archiveChannelRecord(
-  state: BoardMutableState,
-  input: { readonly name: string; readonly by?: string },
-): SwarmChannelInfo {
-  const chName = input.name.toLowerCase()
-  const ch = state.channelsMap.get(chName)
-  if (ch === undefined) {
-    throw new Error(`channel ${JSON.stringify(chName)} does not exist`)
-  }
-  if (ch.default) {
-    throw new Error('channel "main" cannot be archived')
-  }
-  const actor = (input.by ?? 'coordinator').toLowerCase()
-  if (actor !== 'coordinator' && ch.created_by !== actor) {
-    throw new Error(`only the coordinator or the channel creator can archive #${chName}`)
-  }
-  ch.archived = true
-  appendControlRecord(state, {
-    agent: actor,
-    control: { op: 'archive', channel: chName },
-  })
-  return { ...ch }
-}
-
 export function listChannelInfos(
   channelsMap: ReadonlyMap<string, InternalChannelState>,
   membersMap: ReadonlyMap<string, MutableMemberRecord>,
@@ -239,78 +99,207 @@ export function listChannelInfos(
   }))
 }
 
-function updateChannelSubscription(
-  state: BoardMutableState,
-  op: 'subscribe' | 'unsubscribe',
-  channel: string,
-  targetName: string,
-  actorName: string,
-): SwarmMemberRecord {
-  const member = state.membersMap.get(targetName.toLowerCase())
-  if (member === undefined) {
-    throw new Error(`no swarm member named ${JSON.stringify(targetName)}`)
+export interface ChannelRegistryOptions {
+  readonly log: BoardLog
+  readonly roster: BoardRoster
+  readonly onChange: () => void
+}
+
+export class ChannelRegistry {
+  readonly channelsMap = new Map<string, InternalChannelState>()
+
+  private readonly log: BoardLog
+  private readonly roster: BoardRoster
+  private readonly onChange: () => void
+
+  constructor(options: ChannelRegistryOptions) {
+    this.log = options.log
+    this.roster = options.roster
+    this.onChange = options.onChange
+    this.rebuildFromLog()
   }
-  const chName = channel.toLowerCase()
-  if (op === 'subscribe') {
-    if (chName === 'main') return member
-    if (!state.channelsMap.has(chName)) {
-      throw new Error(`channel ${JSON.stringify(chName)} does not exist`)
+
+  hasChannel(name: string): boolean {
+    return this.channelsMap.has(name.toLowerCase())
+  }
+
+  getChannel(name: string): SwarmChannelInfo | null {
+    const ch = this.channelsMap.get(name.toLowerCase())
+    if (ch === undefined) return null
+    return {
+      name: ch.name,
+      topic: ch.topic,
+      created_by: ch.created_by,
+      archived: ch.archived,
+      default: ch.default,
     }
   }
-  const prevList = [...member.channels]
-  if (op === 'subscribe') {
-    if (!member.channels.includes(chName)) {
-      member.channels.push(chName)
+
+  homeChannelOf(memberOrName: SwarmMemberRecord | string): string {
+    return homeChannelOfMember(this.roster.membersMap, this.channelsMap, memberOrName)
+  }
+
+  listChannels(): readonly SwarmChannelInfo[] {
+    return listChannelInfos(this.channelsMap, this.roster.membersMap)
+  }
+
+  async createChannel(input: ChannelCreateInput): Promise<SwarmChannelInfo> {
+    return this.log.runSerialized(() => {
+      const chName = validateChannelNameInput(input.name)
+      if (this.channelsMap.has(chName)) {
+        throw new Error(`channel ${JSON.stringify(chName)} already exists`)
+      }
+      const cleanTopic = (input.topic ?? '').slice(0, SWARM_TOPIC_MAX_CHARS)
+      const creator = (input.by ?? 'coordinator').toLowerCase()
+      const created: InternalChannelState = {
+        name: chName,
+        topic: cleanTopic,
+        created_by: creator,
+        archived: input.archived === true,
+        default: false,
+      }
+      this.channelsMap.set(chName, created)
+      this.log.appendControl({
+        agent: creator,
+        control: { op: 'create', channel: chName, topic: cleanTopic },
+      })
+      if (input.archived === true) {
+        this.log.appendControl({
+          agent: creator,
+          control: { op: 'archive', channel: chName },
+        })
+      }
+      this.onChange()
+      return { ...created }
+    })
+  }
+
+  async archiveChannel(input: {
+    readonly name: string
+    readonly by?: string
+  }): Promise<SwarmChannelInfo> {
+    return this.log.runSerialized(() => {
+      const chName = input.name.toLowerCase()
+      const ch = this.channelsMap.get(chName)
+      if (ch === undefined) {
+        throw new Error(`channel ${JSON.stringify(chName)} does not exist`)
+      }
+      if (ch.default) {
+        throw new Error('channel "main" cannot be archived')
+      }
+      const actor = (input.by ?? 'coordinator').toLowerCase()
+      if (actor !== 'coordinator' && ch.created_by !== actor) {
+        throw new Error(`only the coordinator or the channel creator can archive #${chName}`)
+      }
+      ch.archived = true
+      this.log.appendControl({
+        agent: actor,
+        control: { op: 'archive', channel: chName },
+      })
+      this.onChange()
+      return { ...ch }
+    })
+  }
+
+  async subscribe(input: ChannelSubscriptionInput): Promise<SwarmMemberRecord> {
+    return this.updateSubscription('subscribe', input)
+  }
+
+  async unsubscribe(input: ChannelSubscriptionInput): Promise<SwarmMemberRecord> {
+    return this.updateSubscription('unsubscribe', input)
+  }
+
+  private async updateSubscription(
+    op: 'subscribe' | 'unsubscribe',
+    input: ChannelSubscriptionInput,
+  ): Promise<SwarmMemberRecord> {
+    return this.log.runSerialized(() => {
+      const actor = (input.by ?? 'coordinator').toLowerCase()
+      const target = (input.name ?? actor).toLowerCase()
+      const member = this.roster.mutableMember(target)
+      if (member === null) {
+        throw new Error(`no swarm member named ${JSON.stringify(target)}`)
+      }
+      const chName = input.channel.toLowerCase()
+      if (op === 'subscribe') {
+        if (chName === 'main') return member
+        if (!this.channelsMap.has(chName)) {
+          throw new Error(`channel ${JSON.stringify(chName)} does not exist`)
+        }
+      }
+      const prevList = [...member.channels]
+      const nextList =
+        op === 'subscribe'
+          ? member.channels.includes(chName)
+            ? [...member.channels]
+            : [...member.channels, chName]
+          : member.channels.filter((entry) => entry !== chName)
+
+      this.log.appendControl({
+        agent: actor,
+        control: {
+          op,
+          channel: chName,
+          members: [member.name],
+          prev: { [member.name]: prevList },
+          next: { [member.name]: nextList },
+        },
+      })
+      return this.roster.setMemberChannels(member.name, nextList)
+    })
+  }
+
+  private rebuildFromLog(): void {
+    this.channelsMap.clear()
+    this.channelsMap.set('main', {
+      name: 'main',
+      topic: 'Everyone is a member of main.',
+      created_by: 'system',
+      archived: false,
+      default: true,
+    })
+
+    const replayedSubscriptions = new Map<string, string[]>()
+    for (const record of this.log.records) {
+      if (!isControlRecord(record)) continue
+      const control = record.control
+      const chName = control.channel.toLowerCase()
+      if (control.op === 'create' && chName.length > 0 && !this.channelsMap.has(chName)) {
+        this.channelsMap.set(chName, {
+          name: chName,
+          topic: control.topic,
+          created_by: record.agent,
+          archived: false,
+          default: false,
+        })
+      } else if (control.op === 'archive' && chName.length > 0) {
+        const existing = this.channelsMap.get(chName)
+        if (existing === undefined) {
+          this.channelsMap.set(chName, {
+            name: chName,
+            topic: '',
+            created_by: '',
+            archived: true,
+            default: false,
+          })
+        } else {
+          existing.archived = true
+        }
+      } else if (control.op === 'subscribe' || control.op === 'unsubscribe') {
+        for (const memberName of control.members) {
+          const nextArr = control.next[memberName]
+          if (nextArr !== undefined) {
+            replayedSubscriptions.set(memberName, [...nextArr])
+          }
+        }
+      }
     }
-  } else {
-    member.channels = member.channels.filter((entry) => entry !== chName)
+
+    for (const [name, channels] of replayedSubscriptions.entries()) {
+      const member = this.roster.mutableMember(name)
+      if (member !== null) {
+        member.channels = channels
+      }
+    }
   }
-  const nextList = [...member.channels]
-  member.updated_at = nowIso()
-
-  appendControlRecord(state, {
-    agent: actorName,
-    control: {
-      op,
-      channel: chName,
-      members: [member.name],
-      prev: { [member.name]: prevList },
-      next: { [member.name]: nextList },
-    },
-  })
-  persistBoardDiskState(state)
-  return member
-}
-
-export function getChannelInfo(
-  channelsMap: ReadonlyMap<string, InternalChannelState>,
-  name: string,
-): SwarmChannelInfo | null {
-  const ch = channelsMap.get(name.toLowerCase())
-  if (ch === undefined) return null
-  return {
-    name: ch.name,
-    topic: ch.topic,
-    created_by: ch.created_by,
-    archived: ch.archived,
-    default: ch.default,
-  }
-}
-
-export function subscribeMemberToChannel(
-  state: BoardMutableState,
-  input: { readonly name?: string; readonly channel: string; readonly by?: string },
-): SwarmMemberRecord {
-  const actor = (input.by ?? 'coordinator').toLowerCase()
-  const target = (input.name ?? actor).toLowerCase()
-  return updateChannelSubscription(state, 'subscribe', input.channel, target, actor)
-}
-
-export function unsubscribeMemberFromChannel(
-  state: BoardMutableState,
-  input: { readonly name?: string; readonly channel: string; readonly by?: string },
-): SwarmMemberRecord {
-  const actor = (input.by ?? 'coordinator').toLowerCase()
-  const target = (input.name ?? actor).toLowerCase()
-  return updateChannelSubscription(state, 'unsubscribe', input.channel, target, actor)
 }

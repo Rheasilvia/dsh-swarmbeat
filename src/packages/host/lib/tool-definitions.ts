@@ -4,6 +4,7 @@ import {
   type ToolOutputDefinition,
   type ToolRunContext,
 } from '@deepseek-ai/dsh-tools'
+import type { SwarmToolName } from '#protocol'
 import type { SwarmOrchestrator } from '#swarm'
 
 type OutputJsonValue = Parameters<ToolOutputDefinition['render']>[1]
@@ -34,12 +35,7 @@ export const SWARM_DENIED_BUILTIN_TOOLS = [
   'team_task_delete',
 ] as const
 
-export interface MemberToolSet {
-  readonly swarm: ToolDefinition
-  readonly post_message: ToolDefinition
-  readonly read_board: ToolDefinition
-  readonly swarm_wait: ToolDefinition
-}
+export type MemberToolSet = Readonly<Record<SwarmToolName, ToolDefinition>>
 
 export function buildSwarmToolsForMember(
   orchestrator: SwarmOrchestrator,

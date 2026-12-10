@@ -1,11 +1,12 @@
 import {
   addressesChannel,
   addressesMember,
+  deriveMemberState,
+  formatMemberParkedOn,
   parseMentions,
   seesAllChannels,
   SWARM_DEFAULT_PAGE_BYTES,
   type BoardPostRecord,
-  type BoardRecord,
   type DecoratedBoardMessage,
   type ParsedMentions,
   type SwarmMemberRecord,
@@ -13,54 +14,26 @@ import {
 } from '#protocol'
 import { fitMessages } from './fs-store.ts'
 import {
-  isControlRecord,
   postsFromMessages,
-  type BoardMutableState,
+  type BoardReadView,
   type ReadBoardOptions,
   type ReadBoardResult,
 } from './board-types.ts'
 import { channelsForMemberAt, isChannelActiveAt } from './board-channels.ts'
 
-export function lastPostOfMember(
-  messages: readonly BoardRecord[],
-  name: string,
-): BoardPostRecord | null {
-  const target = name.toLowerCase()
-  for (let index = messages.length - 1; index >= 0; index--) {
-    const msg = messages[index]
-    if (msg !== undefined && !isControlRecord(msg) && msg.agent === target) {
-      return msg
-    }
-  }
-  return null
-}
-
 export function memberStateOf(member: SwarmMemberRecord | null | undefined): SwarmMemberState {
-  if (member === null || member === undefined) return 'stopped'
-  if (member.killed) return 'killed'
-  if (member.status === 'working' || member.status === 'starting') return 'working'
-  if (member.status === 'stopped') return 'stopped'
-  return 'waiting'
+  return deriveMemberState(member)
 }
 
 export function memberParkedOn(member: SwarmMemberRecord | null | undefined): string {
-  if (
-    member === null ||
-    member === undefined ||
-    member.wake_mode === 'working' ||
-    member.killed ||
-    member.wait_since === 0
-  ) {
-    return ''
-  }
-  return `${member.wake_mode === 'anything' ? 'anything' : 'mentions'} after #${String(member.wait_since)}`
+  return formatMemberParkedOn(member)
 }
 
 export function decorateBoardMessage(
-  state: BoardMutableState,
+  state: BoardReadView,
   msg: BoardPostRecord,
 ): DecoratedBoardMessage {
-  const { messages, membersMap, channelsMap } = state
+  const { records, membersMap, channelsMap } = state
   const seq = Number(msg.seq) || 0
   const parsed = parseMentions(msg.text, {
     roster: [...membersMap.keys()],
@@ -71,13 +44,13 @@ export function decorateBoardMessage(
   const channelMentions: string[] = []
   const viaSet = new Set<string>()
   for (const chName of parsed.channels) {
-    if (!isChannelActiveAt(messages, channelsMap, chName, seq)) continue
+    if (!isChannelActiveAt(records, channelsMap, chName, seq)) continue
     channelMentions.push(chName)
     for (const member of membersMap.values()) {
       if (member.killed || member.name === msg.agent || mentions.includes(member.name)) {
         continue
       }
-      if (seesAllChannels(member) || channelsForMemberAt(messages, member, seq).includes(chName)) {
+      if (seesAllChannels(member) || channelsForMemberAt(records, member, seq).includes(chName)) {
         viaSet.add(member.name)
       }
     }
@@ -100,13 +73,13 @@ export function decorateBoardMessage(
 }
 
 export function visibleMessagesForMember(
-  state: BoardMutableState,
+  state: BoardReadView,
   memberOrName: SwarmMemberRecord | string,
   options: { readonly channel?: string | null } = {},
 ): readonly DecoratedBoardMessage[] {
-  const { messages, membersMap, channelsMap } = state
+  const { records, membersMap, channelsMap } = state
   const view = options.channel ?? ''
-  const allPosts = postsFromMessages(messages)
+  const allPosts = postsFromMessages(records)
   if (view === '*') {
     return allPosts.map((msg) => decorateBoardMessage(state, msg))
   }
@@ -131,7 +104,7 @@ export function visibleMessagesForMember(
       const ch = msg.channel ?? 'main'
       if (ch === 'main' || msg.agent === member.name) return true
       const seq = Number(msg.seq) || 0
-      const subscribed = new Set(channelsForMemberAt(messages, member, seq))
+      const subscribed = new Set(channelsForMemberAt(records, member, seq))
       if (subscribed.has(ch)) return true
       let parsed = parsedCache.get(seq)
       if (parsed === undefined) {
@@ -146,7 +119,7 @@ export function visibleMessagesForMember(
       const activeParsed: ParsedMentions = {
         ...parsed,
         channels: parsed.channels.filter((chName) =>
-          isChannelActiveAt(messages, channelsMap, chName, seq),
+          isChannelActiveAt(records, channelsMap, chName, seq),
         ),
       }
       return addressesChannel(activeParsed, { ...member, channels: [...subscribed] })
@@ -155,7 +128,7 @@ export function visibleMessagesForMember(
 }
 
 export function messageConcernsMember(
-  state: BoardMutableState,
+  state: BoardReadView,
   member: SwarmMemberRecord | null | undefined,
   msg: BoardPostRecord | DecoratedBoardMessage | null | undefined,
   options: { readonly mentionsOnly?: boolean } = {},
@@ -164,7 +137,7 @@ export function messageConcernsMember(
     return false
   }
   if (msg.agent === member.name) return false
-  const { messages, membersMap, channelsMap } = state
+  const { records, membersMap, channelsMap } = state
   const mentionsOnly = options.mentionsOnly !== false
   const seq = Number(msg.seq) || 0
   const parsed = parseMentions(msg.text, {
@@ -174,7 +147,7 @@ export function messageConcernsMember(
   })
   if (addressesMember(parsed, member)) return true
   const activeChannels = parsed.channels.filter((chName) =>
-    isChannelActiveAt(messages, channelsMap, chName, seq),
+    isChannelActiveAt(records, channelsMap, chName, seq),
   )
   if (addressesChannel({ ...parsed, channels: activeChannels }, member)) return true
   if (seesAllChannels(member)) {
@@ -183,11 +156,11 @@ export function messageConcernsMember(
   if (mentionsOnly) return false
   const ch = msg.channel ?? 'main'
   if (ch === 'main') return true
-  return channelsForMemberAt(messages, member, seq).includes(ch)
+  return channelsForMemberAt(records, member, seq).includes(ch)
 }
 
 export function readMemberBoard(
-  state: BoardMutableState,
+  state: BoardReadView,
   memberName: string,
   options: ReadBoardOptions,
   markRead: (name: string, seq: number) => void,
@@ -225,7 +198,7 @@ export function readMemberBoard(
   }
   return {
     messages: returned,
-    head: state.getHead(),
+    head: state.head,
     tail_from_seq: tailFromSeq,
     trimmed: fit.trimmed,
     note: fit.trimmed

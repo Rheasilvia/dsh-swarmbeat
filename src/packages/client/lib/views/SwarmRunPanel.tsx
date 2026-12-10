@@ -1,5 +1,5 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { useId, useState } from 'react'
+import { useId } from 'react'
 import type { SwarmMemberView, SwarmProjectionSnapshot } from '#protocol'
 import { colorForBoardAgent } from '#client/domain/board-wake-parser'
 import type { SwarmLocaleKey } from '#client/domain/locales'
@@ -7,7 +7,7 @@ import { canOpenWorkerChat, resolveMemberDisplayState } from '#client/domain/mem
 import { ChevronIcon } from '#client/primitives/SwarmIcons'
 import tokensCss from '#client/primitives/tokens.module.css'
 import {
-  useOptionalUiPreferences,
+  useResolvedUiPreferences,
   type RunPanelPhaseKey,
   type UiPreferencesStore,
 } from '#client/state/ui-preferences-store'
@@ -31,7 +31,7 @@ export function SwarmRunPanel({
   onOpenWorkerChat,
 }: SwarmRunPanelProps) {
   const bodyId = useId()
-  const prefs = useOptionalUiPreferences(prefsStore)
+  const [prefs, resolvedPrefsStore] = useResolvedUiPreferences(prefsStore)
   const hasAttention = snapshot.members.some((member) => member.paused)
   const phaseKey: RunPanelPhaseKey = snapshot.finished
     ? 'finished'
@@ -39,14 +39,7 @@ export function SwarmRunPanel({
       ? 'attention'
       : 'running'
   const defaultOpen = phaseKey !== 'finished'
-  const [localOverride, setLocalOverride] = useState<{
-    readonly phaseKey: RunPanelPhaseKey
-    readonly open: boolean
-  } | null>(null)
-  const effectiveOverride =
-    prefsStore !== undefined
-      ? (prefs?.swarms[snapshot.swarmId]?.runPanelOverride ?? null)
-      : localOverride
+  const effectiveOverride = prefs.swarms[snapshot.swarmId]?.runPanelOverride ?? null
   const open =
     effectiveOverride !== null && effectiveOverride.phaseKey === phaseKey
       ? effectiveOverride.open
@@ -94,12 +87,7 @@ export function SwarmRunPanel({
           aria-expanded={open}
           aria-controls={bodyId}
           onClick={() => {
-            const nextOverride = { phaseKey, open: !open }
-            if (prefsStore !== undefined) {
-              prefsStore.setRunPanelOverride(snapshot.swarmId, nextOverride)
-            } else {
-              setLocalOverride(nextOverride)
-            }
+            resolvedPrefsStore.setRunPanelOverride(snapshot.swarmId, { phaseKey, open: !open })
           }}
         >
           <ChevronIcon open={open} direction="right" className={css['chevronColor']} />

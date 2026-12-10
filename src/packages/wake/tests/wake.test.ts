@@ -111,8 +111,8 @@ describe('wake package', () => {
 
   it('supports @#channel waking subscribers and seesAllChannels roles under mentions_only:true', async () => {
     const { board, engine, woke } = await setupWake(['alpha', 'beta', 'narrator', 'monitor'])
-    board.createChannel({ name: 'parser', topic: 'parser', by: 'coordinator' })
-    board.subscribe({ name: 'alpha', channel: 'parser', by: 'coordinator' })
+    await board.createChannel({ name: 'parser', topic: 'parser', by: 'coordinator' })
+    await board.subscribe({ name: 'alpha', channel: 'parser', by: 'coordinator' })
     engine.park('coordinator', { since: 0, mentionsOnly: true })
     engine.park('alpha', { since: 0, mentionsOnly: true })
     engine.park('beta', { since: 0, mentionsOnly: true })
@@ -133,7 +133,7 @@ describe('wake package', () => {
 
   it('blocks stale since on park when unread mentions exist in (last_read_seq, since]', async () => {
     const { board, engine } = await setupWake()
-    board.updateMember('alpha', { status: 'working', wake_mode: 'working' })
+    board.transitionMember('alpha', { type: 'resume_working' })
     await board.append({ agent: 'coordinator', text: '@alpha unread mention' })
     const blocked = engine.park('alpha', { since: 1, mentionsOnly: true })
     expect(blocked.parked).toBe(false)
@@ -171,18 +171,13 @@ describe('wake package', () => {
 
   it('logs missed-doorbell diagnostic and enforces checkStop park guard', async () => {
     const { board, engine, woke, warnings } = await setupWake()
-    board.updateMember('alpha', {
-      status: 'waiting',
-      wake_mode: 'mentions',
-      wait_since: 5,
-      last_read_seq: 0,
-    })
+    board.transitionMember('alpha', { type: 'park', since: 5, mentionsOnly: true })
     await board.append({ agent: 'coordinator', text: '@alpha missed signal' })
     await tick()
     expect(woke).toHaveLength(0)
     expect(warnings.some((line) => line.includes('rings no doorbell'))).toBe(true)
 
-    board.updateMember('alpha', { status: 'working', wake_mode: 'working', wait_since: 0 })
+    board.transitionMember('alpha', { type: 'resume_working' })
     const guard = engine.checkStop('alpha')
     expect(guard.allow).toBe(false)
     expect(board.member('alpha')?.last_park_blocked_seq).toBe(1)
@@ -199,13 +194,9 @@ describe('wake package', () => {
 
   it('ignores [quota] notices for paused members and resumes when board moves', async () => {
     const { board, engine, woke } = await setupWake()
-    board.updateMember('coordinator', { status: 'working', wake_mode: 'working' })
-    board.updateMember('alpha', {
-      status: 'waiting',
-      wake_mode: 'mentions',
-      paused: true,
-      wait_since: 0,
-    })
+    board.transitionMember('coordinator', { type: 'resume_working' })
+    board.transitionMember('alpha', { type: 'pause_quota', waitSince: 0 })
+    expect(board.member('alpha')?.phase).toBe('paused')
     await board.postSystem('@coordinator [quota] alpha exhausted quota')
     await tick()
     expect(woke).toHaveLength(0)
@@ -222,8 +213,8 @@ describe('wake package', () => {
   it('never wakes on channel control records', async () => {
     const { board, engine, woke } = await setupWake()
     engine.park('alpha', { since: 0, mentionsOnly: false })
-    board.createChannel({ name: 'parser', topic: 'parser', by: 'coordinator' })
-    board.subscribe({ name: 'alpha', channel: 'parser', by: 'coordinator' })
+    await board.createChannel({ name: 'parser', topic: 'parser', by: 'coordinator' })
+    await board.subscribe({ name: 'alpha', channel: 'parser', by: 'coordinator' })
     await tick()
     expect(woke).toHaveLength(0)
     engine.close()
@@ -234,7 +225,7 @@ describe('wake package', () => {
     const { board, engine, woke } = await setupWake(['art', 'ai', 'core'], {
       coordinatorCoalesceMs: 45,
     })
-    board.updateMember('coordinator', { status: 'waiting', wake_mode: 'mentions', wait_since: 0 })
+    board.transitionMember('coordinator', { type: 'park', since: 0, mentionsOnly: true })
 
     await board.append({ agent: 'art', text: '@coordinator first update' })
     await board.append({ agent: 'ai', text: '@coordinator second update' })
@@ -252,7 +243,7 @@ describe('wake package', () => {
     expect(coordWakes[0]?.delivery.seqs).toEqual([1, 2, 3, 4])
     expect(coordWakes[0]?.delivery.triggerSeq).toBe(3)
 
-    board.updateMember('coordinator', { status: 'waiting', wake_mode: 'mentions', wait_since: 4 })
+    board.transitionMember('coordinator', { type: 'park', since: 4, mentionsOnly: true })
     await board.append({ agent: 'art', text: '@coordinator before close' })
     engine.close()
     await tick(60)
@@ -260,10 +251,10 @@ describe('wake package', () => {
     board.close()
 
     const finishedCase = await setupWake(['worker'], { coordinatorCoalesceMs: 35 })
-    finishedCase.board.updateMember('coordinator', {
-      status: 'waiting',
-      wake_mode: 'mentions',
-      wait_since: 0,
+    finishedCase.board.transitionMember('coordinator', {
+      type: 'park',
+      since: 0,
+      mentionsOnly: true,
     })
     await finishedCase.board.append({ agent: 'worker', text: '@coordinator right before finish' })
     finishedCase.board.setFinished(true)
@@ -271,5 +262,31 @@ describe('wake package', () => {
     expect(finishedCase.woke).toHaveLength(0)
     finishedCase.engine.close()
     finishedCase.board.close()
+  })
+
+  it('keeps member phase synchronized on park/wake/settle and wakes name-detected narrator after finish', async () => {
+    const { board, engine, woke } = await setupWake(['alpha', 'narrator'])
+    expect(board.member('alpha')?.phase).toBe('starting')
+
+    engine.park('alpha', { since: 0, mentionsOnly: true })
+    expect(board.member('alpha')?.phase).toBe('waiting')
+
+    await board.append({ agent: 'coordinator', text: '@alpha start work' })
+    await tick()
+    expect(board.member('alpha')?.phase).toBe('running')
+
+    board.read('alpha', { since: 0 })
+    const settled = await engine.settleAfterTurn('alpha')
+    expect(settled.action).toBe('parked')
+    expect(board.member('alpha')?.phase).toBe('waiting')
+
+    board.transitionMember('narrator', { type: 'park', since: 0, mentionsOnly: false })
+    board.setFinished(true)
+    await board.append({ agent: 'coordinator', text: '[done] summary' })
+    await tick()
+    expect(woke.some((entry) => entry.name === 'narrator')).toBe(true)
+
+    engine.close()
+    board.close()
   })
 })

@@ -5,6 +5,7 @@ import type {
   AppendPostResult,
   BoardOptions,
   BoardSnapshot,
+  MemberMetadataPatch,
   ReadBoardOptions,
   ReadBoardResult,
 } from './lib/board-types.ts'
@@ -18,6 +19,7 @@ export type {
   BoardOptions,
   BoardSnapshot,
   BoardStoreDescriptor,
+  MemberMetadataPatch,
   ReadBoardOptions,
   ReadBoardResult,
 }

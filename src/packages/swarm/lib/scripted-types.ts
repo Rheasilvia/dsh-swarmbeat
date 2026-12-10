@@ -93,16 +93,6 @@ export interface RunScriptedScenarioResult {
   readonly conversations: Readonly<Record<string, ScriptedConversationSnapshot>>
 }
 
-export interface ScriptedSimulationState {
-  readonly conversationsMap: Map<string, MutableConversationEntry>
-  readonly simState: Map<string, { checkpointed?: boolean }>
-  coordinatorReadOnce: boolean
-  resumeHandled: boolean
-  forkProbeAdded: boolean
-  monitorAlerted: boolean
-  verifierResult: { readonly ok: boolean; readonly detail: string } | null
-}
-
 export function doneMessage(orchestrator: SwarmOrchestrator, name: string): boolean {
   const post = orchestrator.board.lastPostOf(name)
   return post !== null && /\[done\]/.test(post.text)

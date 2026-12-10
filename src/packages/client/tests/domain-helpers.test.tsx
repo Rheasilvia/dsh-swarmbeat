@@ -10,8 +10,13 @@ import {
   deriveOverviewFromBoard,
   filterBoardMessages,
   formatEdgeGeometry,
+  isSwarmToolName,
   layoutNodes,
   resolveMemberDisplayState,
+  resolveToolStateKey,
+  resolveToolTitleKey,
+  resolveTurnTriggerViewModel,
+  summarizeToolCardArgs,
   workerChatResourceUri,
 } from '#client/testing'
 
@@ -202,5 +207,91 @@ describe('client domain helpers', () => {
       { ...base, id: 'verifier', displayName: 'verifier', role: 'verifier' as const },
     ]
     expect(layoutNodes(fiveNodes).size).toBe(5)
+  })
+
+  it('resolves all turn-trigger kinds, stopReasons, board-wake precedence, and tool descriptors', () => {
+    const time = Date.parse('2026-12-10T10:00:00.000Z')
+    expect(
+      resolveTurnTriggerViewModel({ time, content: [], source: { kind: 'retry' } }, 'Wake'),
+    ).toEqual({ kind: 'compact', titleKey: 'chat.trigger.continuation' })
+
+    expect(
+      resolveTurnTriggerViewModel(
+        { time, content: [{ type: 'text', text: 'retrying' }], source: { kind: 'retry' } },
+        'Wake',
+      ),
+    ).toMatchObject({ kind: 'fallback-card', titleKey: 'chat.trigger.request' })
+
+    const simpleKinds: ReadonlyArray<readonly [Record<string, unknown>, string]> = [
+      [{ kind: 'goal' }, 'chat.trigger.goal'],
+      [{ kind: 'agent-message' }, 'chat.trigger.agent'],
+      [{ kind: 'team-message' }, 'chat.trigger.team'],
+      [{ kind: 'webhook', provider: 'github' }, 'chat.trigger.github'],
+      [{ kind: 'webhook', provider: 'linear' }, 'chat.trigger.webhook'],
+      [{ kind: 'schedule' }, 'chat.trigger.schedule'],
+      [{ kind: 'tool-jobs' }, 'chat.trigger.job'],
+      [{ kind: 'cordis-host-runner' }, 'chat.trigger.plugin'],
+      [{ kind: 'custom-unknown' }, 'chat.trigger.request'],
+      [{ kind: 'subagent-settled' }, 'chat.trigger.subagent'],
+      [{ kind: 'subagent-settled', stopReason: 'completed' }, 'chat.trigger.subagent.completed'],
+      [{ kind: 'subagent-settled', stopReason: 'aborted' }, 'chat.trigger.subagent.aborted'],
+      [{ kind: 'subagent-settled', stopReason: 'error' }, 'chat.trigger.subagent.error'],
+      [{ kind: 'subagent-settled', stopReason: 'max-tokens' }, 'chat.trigger.subagent.maxTokens'],
+      [{ kind: 'subagent-settled', stopReason: 'refusal' }, 'chat.trigger.subagent.refusal'],
+      [{ kind: 'subagent-settled', stopReason: 'mystery' }, 'chat.trigger.subagent.unknown'],
+    ]
+    for (const [source, expectedKey] of simpleKinds) {
+      expect(
+        resolveTurnTriggerViewModel(
+          { time, content: [{ type: 'text', text: 'x' }], source },
+          'Wake',
+        ),
+      ).toMatchObject({ kind: 'fallback-card', titleKey: expectedKey })
+    }
+
+    const wakeMulti = resolveTurnTriggerViewModel(
+      {
+        time,
+        content: [
+          {
+            type: 'text',
+            text: '[board] 2 updates\n(wake mode: mentions)\n\n**#1 @a**: hi\n\n**#2 @b**: yo',
+          },
+        ],
+        source: { kind: 'agy-swarm/board-wake', summary: 'Override' },
+      },
+      'Fallback',
+    )
+    expect(wakeMulti.kind).toBe('board-wake')
+    if (wakeMulti.kind === 'board-wake') {
+      expect(wakeMulti.parsed?.items).toHaveLength(2)
+      expect(wakeMulti.summary).toBe(wakeMulti.parsed?.summary)
+    }
+
+    const wakeFallback = resolveTurnTriggerViewModel(
+      {
+        time,
+        content: [{ type: 'text', text: 'plain first line' }],
+        source: { kind: 'agy-swarm/board-wake' },
+      },
+      'Fallback',
+    )
+    expect(wakeFallback).toMatchObject({ kind: 'board-wake', summary: 'plain first line' })
+
+    expect(isSwarmToolName('swarm')).toBe(true)
+    expect(isSwarmToolName('other')).toBe(false)
+    expect(resolveToolTitleKey('swarm')).toBe('chat.tool.swarm')
+    expect(resolveToolTitleKey('post_message')).toBe('chat.tool.postMessage')
+    expect(resolveToolTitleKey('read_board')).toBe('chat.tool.readBoard')
+    expect(resolveToolTitleKey('swarm_wait')).toBe('chat.tool.swarmWait')
+    expect(resolveToolTitleKey('other')).toBe('section.title')
+    expect(resolveToolStateKey('stopped')).toBe('chat.tool.stopped')
+    expect(summarizeToolCardArgs('swarm', '{"action":"add","name":"alpha"}')).toBe('add @alpha')
+    expect(summarizeToolCardArgs('swarm', '{"action":"title","title":"Build"}')).toBe(
+      'title · Build',
+    )
+    expect(summarizeToolCardArgs('read_board', '{"since":4}')).toBe('since #4')
+    expect(summarizeToolCardArgs('swarm_wait', '{"since":9}')).toBe('since #9')
+    expect(summarizeToolCardArgs('post_message', '{"text":"hello world"}')).toBe('hello world')
   })
 })

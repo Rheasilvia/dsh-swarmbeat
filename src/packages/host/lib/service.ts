@@ -110,8 +110,10 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
     const rootDir = resolveSwarmRootDir(this.pluginConfig, rootAgent.id)
     const workspaceRoot = this.resolveWorkspaceRoot(rootAgent)
     const swarmId = rootAgent.id
-    const adapter = new DshAgentAdapter(this.ctx, rootAgent, (childId) => {
-      this.knownChildSessions.add(childId)
+    const adapter = new DshAgentAdapter(this.ctx, rootAgent, {
+      onChildRegistered: (childId) => {
+        this.knownChildSessions.add(childId)
+      },
     })
     const orchestrator = new SwarmOrchestrator({
       dir: rootDir,

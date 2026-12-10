@@ -1,13 +1,12 @@
 import { join } from 'node:path'
-import { Board, type AddMemberInput } from '#board'
+import { Board } from '#board'
 import {
-  isNarratorName,
   parseSwarmOverviewView,
   SWARM_MAX_LIVE_WORKERS_DEFAULT,
   type SwarmMemberRecord,
   type SwarmOverviewView,
 } from '#protocol'
-import { buildMonitorTickPrompt, buildSystemPrompt } from '#protocol/prompts'
+import { buildMonitorTickPrompt } from '#protocol/prompts'
 import {
   WakeEngine,
   type SettleTurnResult,
@@ -16,15 +15,10 @@ import {
   type WakeLogger,
 } from '#wake'
 import { WorkspaceManager } from '#workspace'
-import type { CreatedMemberBinding, SwarmAgentAdapter, SwarmTurnDelivery } from './adapter.ts'
-import { executePostMessage, executeReadBoard, executeWait } from './orchestrator-board-tools.ts'
-import {
-  isQuotaError,
-  type EnsureCoordinatorOptions,
-  type OrchestratorToolContext,
-  type SwarmOrchestratorOptions,
-} from './orchestrator-helpers.ts'
-import { executeManageSwarm } from './orchestrator-swarm-tool.ts'
+import type { SwarmAgentAdapter, SwarmTurnDelivery } from './adapter.ts'
+import { dispatchToolCommand, type CommandRuntime } from './orchestrator-commands.ts'
+import type { EnsureCoordinatorOptions, SwarmOrchestratorOptions } from './orchestrator-helpers.ts'
+import { SwarmLifecycle } from './orchestrator-lifecycle.ts'
 
 export class SwarmOrchestrator {
   readonly dir: string
@@ -40,7 +34,8 @@ export class SwarmOrchestrator {
   private readonly openBoardCommand: string
   private readonly logger: WakeLogger
   private readonly activeMonitorTimers = new Set<string>()
-  private readonly toolContext: OrchestratorToolContext
+  private readonly lifecycle: SwarmLifecycle
+  private readonly commandRuntime: CommandRuntime
   private closed = false
 
   constructor(options: SwarmOrchestratorOptions) {
@@ -75,18 +70,26 @@ export class SwarmOrchestrator {
         await this.forwardWake(memberSnapshot, delivery)
       },
     })
-    this.toolContext = {
+    this.lifecycle = new SwarmLifecycle({
+      board: this.board,
+      workspaceRoot: this.workspaceRoot,
+      adapter: this.adapter,
+      isClosed: () => this.isClosed(),
+      stopAllMonitorTimers: () => this.stopAllMonitorTimers(),
+      emitStateChanged: () => this.emitStateChanged(),
+    })
+    this.commandRuntime = {
       board: this.board,
       wake: this.wake,
       workspaces: this.workspaces,
       adapter: this.adapter,
+      lifecycle: this.lifecycle,
       logger: this.logger,
       maxLiveWorkers: this.maxLiveWorkers,
       artifactDir: this.artifactDir,
       openBoard: () => this.openBoard(),
       isClosed: () => this.isClosed(),
       stopMonitorTimer: (name: string) => this.stopMonitorTimer(name),
-      stopAllMonitorTimers: () => this.stopAllMonitorTimers(),
       emitStateChanged: () => this.emitStateChanged(),
     }
   }
@@ -104,109 +107,15 @@ export class SwarmOrchestrator {
   }
 
   ensureCoordinator(options: EnsureCoordinatorOptions = {}): SwarmMemberRecord {
-    const existing = this.board.member('coordinator')
-    const model = options.model ?? existing?.model ?? 'default'
-    const workspace = existing?.workspace ?? {
-      kind: 'inherit' as const,
-      path: this.workspaceRoot,
-      owned: false,
-    }
-    const created: CreatedMemberBinding | undefined = this.adapter.createCoordinator?.({
-      model,
-      systemPrompt: buildSystemPrompt({ role: 'coordinator', name: 'coordinator' }),
-      workspace,
-    })
-    if (existing !== null) {
-      const updated = this.board.updateMember('coordinator', {
-        ...(options.conversationId !== undefined
-          ? { conversation_id: options.conversationId }
-          : created?.conversationId !== undefined
-            ? { conversation_id: created.conversationId }
-            : {}),
-        ...(options.dshSessionId !== undefined
-          ? { dsh_session_id: options.dshSessionId }
-          : created?.dshSessionId !== undefined
-            ? { dsh_session_id: created.dshSessionId }
-            : {}),
-      })
-      if (updated.boardToolsUnlocked) {
-        this.adapter.onBoardToolsUnlocked?.(updated)
-      }
-      this.emitStateChanged()
-      return updated
-    }
-    const conversationId =
-      options.conversationId ?? created?.conversationId ?? `conv-coordinator-${this.swarmId}`
-    const memberInput: AddMemberInput = {
-      name: 'coordinator',
-      role: 'coordinator',
-      conversation_id: conversationId,
-      model,
-      desired_model: model,
-      applied_model: model,
-      status: 'waiting',
-      phase: 'waiting',
-      wake_mode: 'mentions',
-      wait_since: 0,
-      last_read_seq: 0,
-      workspace,
-      boardToolsUnlocked: false,
-      ...(options.dshSessionId !== undefined
-        ? { dsh_session_id: options.dshSessionId }
-        : created?.dshSessionId !== undefined
-          ? { dsh_session_id: created.dshSessionId }
-          : {}),
-    }
-    const added = this.board.addMember(memberInput)
-    this.emitStateChanged()
-    return added
+    return this.lifecycle.ensureCoordinator(options)
   }
 
   async reopen(options: { readonly model?: string } = {}): Promise<SwarmMemberRecord> {
-    this.ensureCoordinator(options)
-    this.board.setFinished(false)
-    const updated = this.board.updateMember('coordinator', {
-      finished: false,
-      status: 'working',
-      phase: 'running',
-      wake_mode: 'working',
-      wait_since: 0,
-      paused: false,
-      ...(options.model !== undefined
-        ? { model: options.model, desired_model: options.model, applied_model: options.model }
-        : {}),
-    })
-    this.adapter.onSwarmReopened?.()
-    await this.board.postSystem('[reopened] Starting a new swarm round on this board.')
-    this.emitStateChanged()
-    return updated
+    return this.lifecycle.reopenSwarm(options)
   }
 
   onTurnStart(memberName: string): SwarmMemberRecord | null {
-    if (this.closed) return null
-    const member = this.board.member(memberName)
-    if (member === null || member.killed || member.finished) return null
-    let unlock = member.boardToolsUnlocked
-    let pendingUnlock = member.board_tools_unlock_pending === true
-    const unlockedNow = member.role === 'coordinator' && pendingUnlock && !unlock
-    if (unlockedNow) {
-      unlock = true
-      pendingUnlock = false
-    }
-    const updated = this.board.updateMember(member.name, {
-      status: 'working',
-      phase: 'running',
-      wake_mode: 'working',
-      wait_since: 0,
-      paused: false,
-      boardToolsUnlocked: unlock,
-      board_tools_unlock_pending: pendingUnlock,
-    })
-    if (unlockedNow) {
-      this.adapter.onBoardToolsUnlocked?.(updated)
-    }
-    this.emitStateChanged()
-    return updated
+    return this.lifecycle.onTurnStart(memberName)
   }
 
   async executeTool(
@@ -214,40 +123,7 @@ export class SwarmOrchestrator {
     toolName: string,
     rawArgs: Readonly<Record<string, unknown>>,
   ): Promise<Readonly<Record<string, unknown>>> {
-    if (
-      toolName !== 'swarm' &&
-      toolName !== 'post_message' &&
-      toolName !== 'read_board' &&
-      toolName !== 'swarm_wait'
-    ) {
-      throw new Error(`unknown tool: ${JSON.stringify(toolName)}`)
-    }
-    const member = this.board.member(memberName)
-    if (member === null || member.killed) {
-      throw new Error(`no active swarm member named ${JSON.stringify(memberName)}`)
-    }
-    if (toolName !== 'swarm' && member.role === 'coordinator' && !member.boardToolsUnlocked) {
-      throw new Error(
-        'post_message, read_board and swarm_wait are not available until your next turn; end your turn, and a post that names @coordinator wakes you.',
-      )
-    }
-    if (
-      toolName === 'post_message' &&
-      (member.role === 'narrator' || isNarratorName(member.name))
-    ) {
-      throw new Error('narrator members are read-only on the board and cannot call post_message')
-    }
-
-    switch (toolName) {
-      case 'swarm':
-        return executeManageSwarm(this.toolContext, member, rawArgs)
-      case 'post_message':
-        return executePostMessage(this.toolContext, member, rawArgs)
-      case 'read_board':
-        return executeReadBoard(this.toolContext, member, rawArgs)
-      case 'swarm_wait':
-        return executeWait(this.toolContext, member, rawArgs)
-    }
+    return dispatchToolCommand(this.commandRuntime, memberName, toolName, rawArgs)
   }
 
   checkStop(memberName: string): StopCheckResult {
@@ -273,34 +149,7 @@ export class SwarmOrchestrator {
   }
 
   async handleTurnError(memberName: string, error: unknown): Promise<void> {
-    const member = this.board.member(memberName)
-    if (member === null || member.killed) return
-    if (isQuotaError(error)) {
-      this.board.updateMember(member.name, {
-        status: 'waiting',
-        phase: 'paused',
-        paused: true,
-        wake_mode: 'mentions',
-        wait_since: this.board.head,
-      })
-      const notice = await this.board.postSystem(
-        `@coordinator [quota] ${member.name} exhausted its quota on ${member.model}. Switch its model or post to it; it will not restart on its own.`,
-      )
-      this.board.updateMember(member.name, { wait_since: notice.seq })
-      this.emitStateChanged()
-      return
-    }
-    const message = error instanceof Error ? error.message : String(error)
-    this.board.updateMember(member.name, {
-      status: 'waiting',
-      phase: 'failed',
-      wake_mode: 'mentions',
-      wait_since: this.board.head,
-    })
-    await this.board.postSystem(
-      `@coordinator [error] ${member.name} failed its turn: ${message.slice(0, 300)}`,
-    )
-    this.emitStateChanged()
+    await this.lifecycle.handleTurnError(memberName, error)
   }
 
   writeView(memberName: string, rawView: unknown): SwarmOverviewView {

@@ -1,0 +1,148 @@
+import type { Context } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { SessionId } from '@deepseek-ai/dsh-session'
+import { normalizeDshSubagentName } from '#protocol'
+import type { PendingMemberSetup } from './dsh-adapter-helpers.ts'
+
+export class DshSessionRegistry {
+  private readonly memberToSession = new Map<string, SessionId>()
+  private readonly sessionToMember = new Map<SessionId, string>()
+  private readonly allocatedSubagentNames = new Set<string>()
+  private readonly pendingSetups = new Map<SessionId, PendingMemberSetup>()
+  private readonly initialDelivered = new Set<string>()
+  private composedAgents = new WeakSet<Agent>()
+  private readonly childCleanups = new Map<string, () => Promise<void> | void>()
+  private readonly timers = new Map<string, ReturnType<typeof setInterval>>()
+  private readonly disposers: Array<() => void> = []
+
+  allocateSubagentName(swarmName: string): string {
+    const normalized = normalizeDshSubagentName(swarmName, this.allocatedSubagentNames)
+    this.allocatedSubagentNames.add(normalized)
+    return normalized
+  }
+
+  setPendingSetup(childId: SessionId, setup: PendingMemberSetup): void {
+    this.pendingSetups.set(childId, setup)
+  }
+
+  consumePendingSetup(childId: SessionId): PendingMemberSetup | undefined {
+    const setup = this.pendingSetups.get(childId)
+    if (setup !== undefined) {
+      this.pendingSetups.delete(childId)
+    }
+    return setup
+  }
+
+  deletePendingSetup(childId: SessionId): void {
+    this.pendingSetups.delete(childId)
+  }
+
+  bindMemberSession(memberName: string, sessionId: SessionId): void {
+    const lower = memberName.toLowerCase()
+    this.memberToSession.set(lower, sessionId)
+    this.sessionToMember.set(sessionId, lower)
+  }
+
+  sessionIdOf(memberName: string | null | undefined): SessionId | undefined {
+    if (memberName === null || memberName === undefined) return undefined
+    return this.memberToSession.get(memberName.toLowerCase())
+  }
+
+  markInitialDelivered(memberName: string): void {
+    this.initialDelivered.add(memberName.toLowerCase())
+  }
+
+  consumeInitialDelivered(memberName: string): boolean {
+    return this.initialDelivered.delete(memberName.toLowerCase())
+  }
+
+  hasComposed(agent: Agent): boolean {
+    return this.composedAgents.has(agent)
+  }
+
+  markComposed(agent: Agent): void {
+    this.composedAgents.add(agent)
+  }
+
+  unmarkComposed(agent: Agent): void {
+    this.composedAgents.delete(agent)
+  }
+
+  registerChildCleanup(memberName: string, cleanup: () => Promise<void> | void): void {
+    this.childCleanups.set(memberName.toLowerCase(), cleanup)
+  }
+
+  registerDisposer(...disposers: ReadonlyArray<() => void>): void {
+    this.disposers.push(...disposers)
+  }
+
+  resolveAgentByName(ctx: Context, memberName: string | null | undefined): Agent | null {
+    const sessionId = this.sessionIdOf(memberName)
+    if (sessionId === undefined) return null
+    const agents = ctx.reflect.get('agents') as Context['agents'] | undefined
+    if (agents === undefined) return null
+    return agents.get(sessionId) ?? null
+  }
+
+  startMonitorTimer(name: string, intervalMs: number, onTick: () => void): void {
+    const lower = name.toLowerCase()
+    if (this.timers.has(lower)) return
+    const timer = setInterval(onTick, intervalMs)
+    if (typeof timer.unref === 'function') timer.unref()
+    this.timers.set(lower, timer)
+  }
+
+  stopMonitorTimer(name: string): void {
+    const lower = name.toLowerCase()
+    const timer = this.timers.get(lower)
+    if (timer !== undefined) {
+      clearInterval(timer)
+      this.timers.delete(lower)
+    }
+  }
+
+  async unbindAndStopMember(ctx: Context, memberName: string): Promise<void> {
+    const lower = memberName.toLowerCase()
+    this.stopMonitorTimer(lower)
+    const agent = this.resolveAgentByName(ctx, lower)
+    if (agent !== null) {
+      this.composedAgents.delete(agent)
+      agent.cancel({ kind: 'user' })
+    }
+    const cleanup = this.childCleanups.get(lower)
+    if (cleanup !== undefined) {
+      this.childCleanups.delete(lower)
+      await Promise.resolve(cleanup()).catch(() => undefined)
+    }
+    const sessionId = this.memberToSession.get(lower)
+    if (sessionId !== undefined) {
+      this.sessionToMember.delete(sessionId)
+      this.memberToSession.delete(lower)
+    }
+    this.initialDelivered.delete(lower)
+  }
+
+  disposeAll(): void {
+    for (const timer of this.timers.values()) {
+      clearInterval(timer)
+    }
+    this.timers.clear()
+    for (const cleanup of this.childCleanups.values()) {
+      void Promise.resolve(cleanup()).catch(() => undefined)
+    }
+    this.childCleanups.clear()
+    for (const dispose of this.disposers.splice(0)) {
+      try {
+        dispose()
+      } catch {
+        continue
+      }
+    }
+    this.pendingSetups.clear()
+    this.memberToSession.clear()
+    this.sessionToMember.clear()
+    this.allocatedSubagentNames.clear()
+    this.initialDelivered.clear()
+    this.composedAgents = new WeakSet<Agent>()
+  }
+}

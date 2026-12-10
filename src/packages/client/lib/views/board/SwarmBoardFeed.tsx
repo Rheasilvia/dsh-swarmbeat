@@ -8,14 +8,13 @@ import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef } from 
 import {
   filterBoardMessages,
   type AnnotatedBoardMessage,
-  type BoardQuickFilter as DomainBoardQuickFilter,
+  type BoardQuickFilter,
 } from '#client/domain/board-filter'
 import type { SwarmLocaleKey } from '#client/domain/locales'
 import { BoardStatusTag, renderBoardMarkdown } from '#client/primitives/BoardMarkdown'
-import { type BoardQuickFilterToken, useBoardActions, useBoardState } from './BoardViewContext.tsx'
+import { isQuickFilterEqual } from './board-view-reducer.ts'
+import { useBoardActions, useBoardState } from './BoardViewContext.tsx'
 import css from './SwarmBoardFeed.module.css'
-
-export type { BoardQuickFilterToken }
 
 export interface SwarmBoardFeedProps {
   readonly t: Translate<SwarmLocaleKey>
@@ -26,18 +25,21 @@ const INITIAL_FEED_RECT = { width: 480, height: 640 } as const
 const ESTIMATED_POST_HEIGHT = 132
 const VIRTUAL_OVERSCAN = 6
 
+const QUICK_FILTER_PRESETS: ReadonlyArray<{
+  readonly key: string
+  readonly filter: BoardQuickFilter
+  readonly labelKey: SwarmLocaleKey
+}> = [
+  { key: 'all', filter: { kind: 'all' }, labelKey: 'board.filterAll' },
+  { key: 'milestones', filter: { kind: 'milestones' }, labelKey: 'board.filterMilestones' },
+  { key: 'checkpoint', filter: { kind: 'checkpoint' }, labelKey: 'board.filterCheckpoint' },
+  { key: 'done', filter: { kind: 'done' }, labelKey: 'board.filterDone' },
+]
+
 function formatClock(iso: string): string {
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return iso
   return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-}
-
-function toDomainQuickFilter(token: BoardQuickFilterToken): DomainBoardQuickFilter {
-  if (token === '__all__') return { kind: 'all' }
-  if (token === '__milestones__') return { kind: 'milestones' }
-  if (token === '__checkpoint__') return { kind: 'checkpoint' }
-  if (token === '__done__') return { kind: 'done' }
-  return { kind: 'agent', agent: token.slice('agent:'.length) }
 }
 
 interface BoardPostRowProps {
@@ -122,7 +124,7 @@ export function SwarmBoardFeed({ t, initialScrollOffset }: SwarmBoardFeedProps) 
   const {
     setScrollOffset,
     setChannelFilter,
-    setQuickFilter,
+    toggleQuickFilter,
     setSearchQuery,
     toggleFollow,
     toggleExpandedSeq,
@@ -141,7 +143,7 @@ export function SwarmBoardFeed({ t, initialScrollOffset }: SwarmBoardFeedProps) 
           channelFilter === '__all__'
             ? { kind: 'all' }
             : { kind: 'channel', channel: channelFilter },
-        quick: toDomainQuickFilter(quickFilter),
+        quick: quickFilter,
         query: deferredQuery,
       }),
     [annotatedMessages, channelFilter, deferredQuery, quickFilter],
@@ -266,52 +268,26 @@ export function SwarmBoardFeed({ t, initialScrollOffset }: SwarmBoardFeedProps) 
 
         {messages.length > 0 ? (
           <div className={css['filterStrip']}>
-            <button
-              type="button"
-              className={css['filterChip']}
-              aria-pressed={quickFilter === '__all__'}
-              onClick={() => setQuickFilter('__all__')}
-            >
-              {t('board.filterAll')}
-            </button>
-            <button
-              type="button"
-              className={css['filterChip']}
-              aria-pressed={quickFilter === '__milestones__'}
-              onClick={() =>
-                setQuickFilter(quickFilter === '__milestones__' ? '__all__' : '__milestones__')
-              }
-            >
-              {t('board.filterMilestones')}
-            </button>
-            <button
-              type="button"
-              className={css['filterChip']}
-              aria-pressed={quickFilter === '__checkpoint__'}
-              onClick={() =>
-                setQuickFilter(quickFilter === '__checkpoint__' ? '__all__' : '__checkpoint__')
-              }
-            >
-              {t('board.filterCheckpoint')}
-            </button>
-            <button
-              type="button"
-              className={css['filterChip']}
-              aria-pressed={quickFilter === '__done__'}
-              onClick={() => setQuickFilter(quickFilter === '__done__' ? '__all__' : '__done__')}
-            >
-              {t('board.filterDone')}
-            </button>
+            {QUICK_FILTER_PRESETS.map((preset) => (
+              <button
+                key={preset.key}
+                type="button"
+                className={css['filterChip']}
+                aria-pressed={isQuickFilterEqual(quickFilter, preset.filter)}
+                onClick={() => toggleQuickFilter(preset.filter)}
+              >
+                {t(preset.labelKey)}
+              </button>
+            ))}
             {authors.map((author) => {
-              const token: BoardQuickFilterToken = `agent:${author}`
-              const isPressed = quickFilter.toLowerCase() === token.toLowerCase()
+              const agentFilter: BoardQuickFilter = { kind: 'agent', agent: author }
               return (
                 <button
                   key={author}
                   type="button"
                   className={css['filterChip']}
-                  aria-pressed={isPressed}
-                  onClick={() => setQuickFilter(isPressed ? '__all__' : token)}
+                  aria-pressed={isQuickFilterEqual(quickFilter, agentFilter)}
+                  onClick={() => toggleQuickFilter(agentFilter)}
                 >
                   {`@${author}`}
                 </button>

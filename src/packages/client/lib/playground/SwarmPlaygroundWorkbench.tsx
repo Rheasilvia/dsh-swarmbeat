@@ -10,7 +10,7 @@ import type {
   SwarmBoardViewTab,
 } from '#client/state/board-sync-types'
 import {
-  createUiPreferencesStore,
+  useResolvedUiPreferencesStore,
   type UiPreferencesStore,
 } from '#client/state/ui-preferences-store'
 import { createMemoryStorageAdapter } from '#client/state/versioned-storage'
@@ -80,22 +80,16 @@ export function SwarmPlaygroundWorkbench({
         })
       : null,
   )
-  const [fallbackUiStore] = useState<UiPreferencesStore | null>(() =>
-    uiPrefsStore === undefined
-      ? createUiPreferencesStore({ storage: createMemoryStorageAdapter() })
-      : null,
-  )
 
   useEffect(() => {
     return () => {
       fallbackPgStore?.dispose()
-      fallbackUiStore?.dispose()
     }
-  }, [fallbackPgStore, fallbackUiStore])
+  }, [fallbackPgStore])
 
   const activePgStore = playgroundPrefsStore ?? fallbackPgStore
-  const activeUiStore = uiPrefsStore ?? fallbackUiStore
-  if (activePgStore === null || activeUiStore === null) {
+  const activeUiStore = useResolvedUiPreferencesStore(uiPrefsStore)
+  if (activePgStore === null) {
     throw new Error('Playground preference stores could not be initialized')
   }
 

@@ -2,6 +2,7 @@ import { describe, expect, expectTypeOf, it } from 'vitest'
 import {
   addressesChannel,
   addressesMember,
+  applyMemberLifecycleTransition,
   baseNameOf,
   BoardMessagesResponseSchema,
   BoardOverviewResponseSchema,
@@ -10,8 +11,15 @@ import {
   buildModelSwitchNotice,
   createSwarmId,
   DecoratedBoardMessageSchema,
+  deriveMemberState,
+  evaluateMemberPostWake,
+  formatMemberParkedOn,
+  getRoleCapabilities,
   getSwarmProtocolDescriptor,
+  isAuxiliaryMember,
+  isMemberWakeBlocked,
   isMonitorName,
+  isNarratorMember,
   isNarratorName,
   isPlaceholderName,
   isReservedChannelName,
@@ -20,11 +28,15 @@ import {
   isValidMemberName,
   NATIVE_MEMBER_KEYS,
   normalizeDshSubagentName,
+  normalizeMemberPhase,
   NullableSwarmProjectionSnapshotSchema,
   parseMentions,
   parseSwarmOverviewView,
+  resolveEffectiveRole,
+  ROLE_CAPABILITIES,
   seesAllChannels,
   stripCode,
+  SWARM_TOOL_NAMES,
   SwarmGraphSnapshotSchema,
   SwarmOverviewViewSchema,
   SwarmProjectionSnapshotSchema,
@@ -32,6 +44,7 @@ import {
   SwarmStateEventRecordSchema,
   type NativeMemberRecord,
   type SwarmId,
+  type SwarmMemberRecord,
   type SwarmMemberRole,
   type SwarmWorkspaceMode,
 } from '#protocol'
@@ -502,5 +515,139 @@ describe('protocol package', () => {
       }).success,
     ).toBe(false)
     expect(SwarmOverviewViewSchema.safeParse({ version: 2 }).success).toBe(false)
+  })
+
+  it('derives role capabilities and effective role consistently across name and role', () => {
+    expect(SWARM_TOOL_NAMES).toEqual(['swarm', 'post_message', 'read_board', 'swarm_wait'])
+    expect(ROLE_CAPABILITIES.coordinator.coalescesWakes).toBe(true)
+    expect(ROLE_CAPABILITIES.narrator.canPostMessage).toBe(false)
+    expect(ROLE_CAPABILITIES.narrator.wakeableAfterFinish).toBe(true)
+    expect(ROLE_CAPABILITIES.monitor.stoppedOnFinish).toBe(true)
+
+    expect(resolveEffectiveRole({ name: 'narrator', role: 'worker' })).toBe('narrator')
+    expect(resolveEffectiveRole({ name: 'narrator-2', role: 'worker' })).toBe('narrator')
+    expect(resolveEffectiveRole({ name: 'monitor-1', role: 'worker' })).toBe('monitor')
+    expect(resolveEffectiveRole({ name: 'coordinator', role: 'coordinator' })).toBe('coordinator')
+    expect(resolveEffectiveRole({ name: 'reviewer', role: 'verifier' })).toBe('verifier')
+
+    expect(isNarratorMember({ name: 'narrator', role: 'worker' })).toBe(true)
+    expect(isAuxiliaryMember({ name: 'monitor', role: 'worker' })).toBe(true)
+    expect(isAuxiliaryMember({ name: 'alpha', role: 'worker' })).toBe(false)
+    expect(getRoleCapabilities({ name: 'narrator', role: 'worker' }).canPostMessage).toBe(false)
+  })
+
+  it('computes coherent lifecycle transitions, terminal killed guard, and wake decisions', () => {
+    const baseMember: SwarmMemberRecord = {
+      name: 'alpha',
+      role: 'worker',
+      conversation_id: 'conv-alpha',
+      model: 'mock-fast',
+      desired_state: '',
+      desired_model: 'mock-fast',
+      applied_model: 'mock-fast',
+      phase: 'starting',
+      wake_mode: 'mentions',
+      wait_since: 0,
+      last_read_seq: 1,
+      last_nudged_seq: 0,
+      last_park_blocked_seq: 0,
+      killed: false,
+      added_by: 'coordinator',
+      channels: [],
+      status: 'starting',
+      paused: false,
+      finished: false,
+      fork_of: null,
+      workspace: null,
+      boardToolsUnlocked: true,
+      step_count: 0,
+      created_at: '2026-12-10T00:00:00.000Z',
+      updated_at: '2026-12-10T00:00:00.000Z',
+    }
+
+    expect(normalizeMemberPhase('paused')).toBe('paused')
+    expect(normalizeMemberPhase('unknown-legacy')).toBe('starting')
+
+    const parked = applyMemberLifecycleTransition(baseMember, {
+      type: 'park',
+      since: 3,
+      mentionsOnly: true,
+    })
+    expect(parked.patch).toEqual({
+      status: 'waiting',
+      phase: 'waiting',
+      wake_mode: 'mentions',
+      wait_since: 3,
+      paused: false,
+    })
+    const parkedMember: SwarmMemberRecord = { ...baseMember, ...parked.patch }
+    expect(deriveMemberState(parkedMember)).toBe('waiting')
+    expect(formatMemberParkedOn(parkedMember)).toBe('mentions after #3')
+
+    const paused = applyMemberLifecycleTransition(parkedMember, {
+      type: 'set_paused',
+      paused: true,
+      waitSince: 4,
+    })
+    expect(paused.patch.phase).toBe('paused')
+    expect(paused.patch.paused).toBe(true)
+    const pausedMember: SwarmMemberRecord = { ...parkedMember, ...paused.patch }
+
+    expect(
+      evaluateMemberPostWake(
+        pausedMember,
+        false,
+        { seq: 5, agent: 'system', text: '@coordinator [quota] alpha exhausted' },
+        { isChannelVisible: () => true, concernsMember: () => true },
+      ),
+    ).toEqual({ action: 'ignore' })
+
+    expect(
+      evaluateMemberPostWake(
+        pausedMember,
+        false,
+        { seq: 6, agent: 'system', text: 'Model switched: @alpha -> backup' },
+        { isChannelVisible: () => true, concernsMember: () => false },
+      ),
+    ).toEqual({ action: 'schedule_wake', reason: 'board_moved', triggerSeq: 6 })
+
+    const coord: SwarmMemberRecord = {
+      ...baseMember,
+      name: 'coordinator',
+      role: 'coordinator',
+      boardToolsUnlocked: false,
+      board_tools_unlock_pending: true,
+    }
+    const unlocked = applyMemberLifecycleTransition(coord, { type: 'start_turn' })
+    expect(unlocked.unlockedBoardTools).toBe(true)
+    expect(unlocked.patch.boardToolsUnlocked).toBe(true)
+    expect(unlocked.patch.board_tools_unlock_pending).toBe(false)
+    expect(unlocked.patch.phase).toBe('running')
+
+    const finished = applyMemberLifecycleTransition(coord, { type: 'finish', waitSince: 9 })
+    expect(finished.patch.phase).toBe('done')
+    expect(finished.patch.finished).toBe(true)
+
+    const reopened = applyMemberLifecycleTransition(
+      { ...coord, ...finished.patch },
+      { type: 'reopen', model: 'mock-backup' },
+    )
+    expect(reopened.patch.phase).toBe('running')
+    expect(reopened.patch.finished).toBe(false)
+    expect(reopened.patch.model).toBe('mock-backup')
+
+    const killed = applyMemberLifecycleTransition(baseMember, { type: 'kill' })
+    expect(killed.patch.phase).toBe('killed')
+    expect(() =>
+      applyMemberLifecycleTransition({ ...baseMember, ...killed.patch }, { type: 'wake' }),
+    ).toThrow(/killed/)
+
+    const narratorByName: SwarmMemberRecord = {
+      ...baseMember,
+      name: 'narrator',
+      role: 'worker',
+    }
+    expect(isMemberWakeBlocked(narratorByName, true)).toBe(false)
+    expect(isMemberWakeBlocked(baseMember, true)).toBe(true)
   })
 })

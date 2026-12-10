@@ -2,6 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { installModelSelection, type Agent, type ModelSelection } from '@deepseek-ai/dsh-agent'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { SwarmMemberRecord, SwarmModelDescriptor, SwarmProjectionSnapshot } from '#protocol'
+import { buildSystemPrompt } from '#protocol/prompts'
 import type {
   CreateCoordinatorSpec,
   CreatedMemberBinding,
@@ -10,62 +11,55 @@ import type {
   SwarmOrchestrator,
   SwarmTurnDelivery,
 } from '#swarm'
-import {
-  makeBoardWakeMessage,
-  safeSectionOrder,
-  summarizeDelivery,
-  type PendingMemberSetup,
-} from './dsh-adapter-helpers.ts'
-import {
-  attachDshMemberComposition,
-  createDshMemberSession,
-  ensureLiveDshAgent,
-  resolveDshAgentByName,
-  wireDshAgentLifecycle,
-  type DshLifecycleContext,
-} from './dsh-member-lifecycle.ts'
+import { makeBoardWakeMessage, summarizeDelivery } from './dsh-adapter-helpers.ts'
+import { DshAgentComposer } from './dsh-agent-composer.ts'
 import { listDshModels, resolveDshModelSelection } from './dsh-model-catalog.ts'
+import { DshSessionRegistry } from './dsh-session-registry.ts'
+import {
+  createDefaultDshSpawnStrategies,
+  getAgentRegistryFromCtx,
+  type DshMemberSpawnStrategy,
+  type DshSpawnContext,
+} from './dsh-spawn-strategies.ts'
 import { publishSwarmProjection } from './projection.ts'
-import { buildSwarmToolsForMember, SWARM_DENIED_BUILTIN_TOOLS } from './tool-definitions.ts'
+
+export interface DshAgentAdapterOptions {
+  readonly onChildRegistered?: (sessionId: string) => void
+  readonly spawnStrategies?: readonly DshMemberSpawnStrategy[]
+}
 
 export class DshAgentAdapter implements SwarmAgentAdapter {
   private readonly ctx: Context
   private readonly rootAgent: Agent
   private readonly onChildRegistered: ((sessionId: string) => void) | undefined
-  private readonly memberToSession = new Map<string, SessionId>()
-  private readonly sessionToMember = new Map<SessionId, string>()
-  private readonly pendingSetups = new Map<SessionId, PendingMemberSetup>()
-  private readonly initialDelivered = new Set<string>()
-  private composedAgents = new WeakSet<Agent>()
-  private readonly childCleanups = new Map<string, () => Promise<void> | void>()
-  private readonly timers = new Map<string, ReturnType<typeof setInterval>>()
-  private readonly disposers: Array<() => void> = []
+  private readonly spawnStrategies: readonly DshMemberSpawnStrategy[]
+  private readonly registry = new DshSessionRegistry()
+  private readonly composer: DshAgentComposer
 
   private orchestrator: SwarmOrchestrator | null = null
-  private coordinatorInitialized = false
-  private coordinatorBoardToolsRegistered = false
-  private coordinatorRestrictionDisposer: (() => void) | null = null
   private disposed = false
 
-  constructor(ctx: Context, rootAgent: Agent, onChildRegistered?: (sessionId: string) => void) {
+  constructor(ctx: Context, rootAgent: Agent, options: DshAgentAdapterOptions = {}) {
     this.ctx = ctx
     this.rootAgent = rootAgent
-    this.onChildRegistered = onChildRegistered
+    this.onChildRegistered = options.onChildRegistered
+    this.spawnStrategies = options.spawnStrategies ?? createDefaultDshSpawnStrategies()
+    this.composer = new DshAgentComposer({
+      ctx: this.ctx,
+      registry: this.registry,
+      requireOrchestrator: () => this.requireOrchestrator(),
+    })
   }
 
   attachOrchestrator(orchestrator: SwarmOrchestrator): void {
     this.orchestrator = orchestrator
     this.wireCreatedHook()
-    wireDshAgentLifecycle(this.lifecycleHost(), this.rootAgent, 'coordinator')
+    this.composer.wireAgentLifecycle(this.rootAgent, 'coordinator')
   }
 
   createCoordinator(spec: CreateCoordinatorSpec): CreatedMemberBinding {
-    this.memberToSession.set('coordinator', this.rootAgent.id)
-    this.sessionToMember.set(this.rootAgent.id, 'coordinator')
-    if (!this.coordinatorInitialized) {
-      this.coordinatorInitialized = true
-      this.registerCoordinatorToolsAndPrompt(spec.systemPrompt)
-    }
+    this.registry.bindMemberSession('coordinator', this.rootAgent.id)
+    this.composer.composeCoordinator(this.rootAgent, spec.systemPrompt)
     return {
       conversationId: this.rootAgent.id,
       dshSessionId: this.rootAgent.id,
@@ -73,12 +67,16 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
   }
 
   async createMember(spec: CreateMemberSpec): Promise<CreatedMemberBinding> {
-    return createDshMemberSession(this.lifecycleHost(), spec)
+    const strategy = this.spawnStrategies.find((candidate) => candidate.canHandle(this.ctx, spec))
+    if (strategy === undefined) {
+      throw new Error(`no DSH spawn strategy available for member ${JSON.stringify(spec.name)}`)
+    }
+    return strategy.spawn(this.createSpawnContext(), spec)
   }
 
   async deliverTurn(member: SwarmMemberRecord, delivery: SwarmTurnDelivery): Promise<void> {
     if (this.disposed) return
-    if (delivery.kind === 'assignment' && this.initialDelivered.delete(member.name)) {
+    if (delivery.kind === 'assignment' && this.registry.consumeInitialDelivered(member.name)) {
       return
     }
     const agent = await this.ensureLiveAgent(member)
@@ -113,23 +111,7 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
   }
 
   async stopMember(member: SwarmMemberRecord): Promise<void> {
-    this.stopMonitorTimer(member.name)
-    const agent = this.resolveAgentByName(member.name)
-    if (agent !== null) {
-      this.composedAgents.delete(agent)
-      agent.cancel({ kind: 'user' })
-    }
-    const cleanup = this.childCleanups.get(member.name)
-    if (cleanup !== undefined) {
-      this.childCleanups.delete(member.name)
-      await Promise.resolve(cleanup()).catch(() => undefined)
-    }
-    const sessionId = this.memberToSession.get(member.name)
-    if (sessionId !== undefined) {
-      this.sessionToMember.delete(sessionId)
-      this.memberToSession.delete(member.name)
-    }
-    this.initialDelivered.delete(member.name)
+    await this.registry.unbindAndStopMember(this.ctx, member.name)
   }
 
   async listModels(): Promise<readonly SwarmModelDescriptor[]> {
@@ -137,30 +119,17 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
   }
 
   startMonitorTimer(name: string, intervalMs: number, onTick: () => void): void {
-    const lower = name.toLowerCase()
-    if (this.disposed || this.timers.has(lower)) return
-    const timer = setInterval(onTick, intervalMs)
-    if (typeof timer.unref === 'function') timer.unref()
-    this.timers.set(lower, timer)
+    if (this.disposed) return
+    this.registry.startMonitorTimer(name, intervalMs, onTick)
   }
 
   stopMonitorTimer(name: string): void {
-    const lower = name.toLowerCase()
-    const timer = this.timers.get(lower)
-    if (timer !== undefined) {
-      clearInterval(timer)
-      this.timers.delete(lower)
-    }
+    this.registry.stopMonitorTimer(name)
   }
 
   onBoardToolsUnlocked(member: SwarmMemberRecord): void {
-    if (member.role !== 'coordinator' || this.coordinatorBoardToolsRegistered) return
-    const orchestrator = this.requireOrchestrator()
-    const tools = buildSwarmToolsForMember(orchestrator, 'coordinator')
-    this.disposers.push(this.rootAgent.ctx.tools.register(tools.post_message))
-    this.disposers.push(this.rootAgent.ctx.tools.register(tools.read_board))
-    this.disposers.push(this.rootAgent.ctx.tools.register(tools.swarm_wait))
-    this.coordinatorBoardToolsRegistered = true
+    if (member.role !== 'coordinator') return
+    this.composer.unlockCoordinatorBoardTools(this.rootAgent)
   }
 
   onStateChanged(snapshot: SwarmProjectionSnapshot): void {
@@ -168,116 +137,69 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
   }
 
   onSwarmFinished(): void {
-    this.releaseCoordinatorRestriction()
+    this.composer.releaseCoordinatorRestriction()
   }
 
   onSwarmReopened(): void {
-    this.applyCoordinatorRestriction()
+    this.composer.applyCoordinatorRestriction(this.rootAgent)
   }
 
   dispose(): void {
     this.disposed = true
-    this.releaseCoordinatorRestriction()
-    for (const timer of this.timers.values()) {
-      clearInterval(timer)
-    }
-    this.timers.clear()
-    for (const cleanup of this.childCleanups.values()) {
-      void Promise.resolve(cleanup()).catch(() => undefined)
-    }
-    this.childCleanups.clear()
-    for (const dispose of this.disposers.splice(0)) {
-      try {
-        dispose()
-      } catch {
-        continue
-      }
-    }
-    this.pendingSetups.clear()
-    this.memberToSession.clear()
-    this.sessionToMember.clear()
-    this.initialDelivered.clear()
-    this.composedAgents = new WeakSet<Agent>()
-  }
-
-  private registerCoordinatorToolsAndPrompt(systemPrompt: string): void {
-    const orchestrator = this.requireOrchestrator()
-    const tools = buildSwarmToolsForMember(orchestrator, 'coordinator')
-    this.disposers.push(this.rootAgent.ctx.tools.register(tools.swarm))
-    this.applyCoordinatorRestriction()
-    this.disposers.push(
-      this.rootAgent.ctx.systemPrompt.section({
-        name: 'agy-swarm',
-        order: safeSectionOrder(this.rootAgent.ctx),
-        text: systemPrompt,
-        interpolate: false,
-      }),
-    )
-  }
-
-  private applyCoordinatorRestriction(): void {
-    if (this.coordinatorRestrictionDisposer !== null) return
-    this.coordinatorRestrictionDisposer = this.rootAgent.ctx.tools.restrict({
-      deny: [...SWARM_DENIED_BUILTIN_TOOLS],
-    })
-  }
-
-  private releaseCoordinatorRestriction(): void {
-    const dispose = this.coordinatorRestrictionDisposer
-    if (dispose === null) return
-    this.coordinatorRestrictionDisposer = null
-    try {
-      dispose()
-    } catch {
-      return
-    }
+    this.composer.releaseCoordinatorRestriction()
+    this.registry.disposeAll()
   }
 
   private wireCreatedHook(): void {
-    const host = this.lifecycleHost()
     const unsub = this.ctx.on('agent/created', async ({ agent }) => {
-      const pending = this.pendingSetups.get(agent.id)
+      const pending = this.registry.consumePendingSetup(agent.id)
       if (pending === undefined) return
-      this.pendingSetups.delete(agent.id)
-      this.memberToSession.set(pending.spec.name, agent.id)
-      this.sessionToMember.set(agent.id, pending.spec.name)
+      this.registry.bindMemberSession(pending.spec.name, agent.id)
       if (pending.viaStartActivation) {
-        this.initialDelivered.add(pending.spec.name)
+        this.registry.markInitialDelivered(pending.spec.name)
       }
-      await attachDshMemberComposition(
-        host,
-        agent,
-        pending.spec.name,
-        pending.spec.role,
-        pending.spec.systemPrompt,
-        pending.spec.workspace,
-      )
+      await this.composer.composeMember(agent, {
+        memberName: pending.spec.name,
+        role: pending.spec.role,
+        baseSystemPrompt: pending.spec.systemPrompt,
+        workspace: pending.spec.workspace,
+      })
     })
-    this.disposers.push(unsub)
+    this.registry.registerDisposer(unsub)
   }
 
-  private lifecycleHost(): DshLifecycleContext {
+  private createSpawnContext(): DshSpawnContext {
     return {
       ctx: this.ctx,
       rootAgent: this.rootAgent,
+      registry: this.registry,
       onChildRegistered: this.onChildRegistered,
-      memberToSession: this.memberToSession,
-      sessionToMember: this.sessionToMember,
-      pendingSetups: this.pendingSetups,
-      initialDelivered: this.initialDelivered,
-      composedAgents: this.composedAgents,
-      childCleanups: this.childCleanups,
-      disposers: this.disposers,
-      requireOrchestrator: () => this.requireOrchestrator(),
+      resolveModelSelection: (model, referenceAgent) =>
+        this.resolveModelSelection(model, referenceAgent),
     }
   }
 
-  private resolveAgentByName(memberName: string | null | undefined): Agent | null {
-    return resolveDshAgentByName(this.ctx, this.memberToSession, memberName)
-  }
-
   private async ensureLiveAgent(member: SwarmMemberRecord): Promise<Agent | null> {
-    return ensureLiveDshAgent(this.lifecycleHost(), member)
+    const agentRegistry = getAgentRegistryFromCtx(this.ctx)
+    const knownId =
+      (member.dsh_session_id as SessionId | undefined) ?? this.registry.sessionIdOf(member.name)
+    if (knownId === undefined) return null
+    const live = agentRegistry.get(knownId)
+    if (live !== undefined) return live
+    if (member.killed) return null
+    const resumed = await agentRegistry.resume({ resumeSessionId: knownId })
+    this.onChildRegistered?.(resumed.agent.id)
+    this.registry.bindMemberSession(member.name, resumed.agent.id)
+    this.registry.registerChildCleanup(member.name, async () => {
+      await resumed.dispose().catch(() => undefined)
+    })
+    await this.composer.composeMember(resumed.agent, {
+      memberName: member.name,
+      role: member.role,
+      baseSystemPrompt: buildSystemPrompt({ role: member.role, name: member.name }),
+      workspace: member.workspace,
+    })
+    return resumed.agent
   }
 
   private resolveModelSelection(model: string, referenceAgent: Agent): ModelSelection {

@@ -3,7 +3,12 @@ import {
   SWARM_RESERVED_CHANNELS,
   SWARM_RESERVED_NAMES,
 } from './constants.ts'
-import type { SwarmMemberRole } from './types.ts'
+import {
+  isMonitorName,
+  isNarratorName,
+  seesAllChannels,
+  type RoleTargetMember,
+} from './role-policy.ts'
 
 const NAME_CHAR_PATTERN = /[A-Za-z0-9_-]/
 const WORKER_NAME_PATTERN = /^[a-z0-9][a-z0-9_-]{0,23}$/
@@ -35,29 +40,9 @@ export interface ParseMentionsOptions {
   readonly acceptUnknownChannels?: boolean
 }
 
-export interface MentionTargetMember {
-  readonly name: string
-  readonly role?: SwarmMemberRole
-  readonly channels?: readonly string[]
-  readonly sees_all_channels?: boolean
-}
+export type MentionTargetMember = RoleTargetMember
 
-export function isNarratorName(name: string): boolean {
-  return /^narrator(-\d+)?$/.test(name.toLowerCase())
-}
-
-export function isMonitorName(name: string): boolean {
-  return /^monitor(-\d+)?$/.test(name.toLowerCase())
-}
-
-export function seesAllChannels(member: MentionTargetMember | null | undefined): boolean {
-  if (member === null || member === undefined) return false
-  if (member.role === 'coordinator' || member.role === 'narrator' || member.role === 'monitor') {
-    return true
-  }
-  if (member.sees_all_channels === true) return true
-  return isNarratorName(member.name) || isMonitorName(member.name)
-}
+export { isMonitorName, isNarratorName, seesAllChannels }
 
 export function isNameCharacter(ch: string | undefined): boolean {
   return typeof ch === 'string' && ch.length > 0 && NAME_CHAR_PATTERN.test(ch)

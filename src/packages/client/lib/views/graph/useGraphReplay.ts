@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useReducer, useState } from 'react'
+import { useCallback, useEffect, useMemo, useReducer } from 'react'
 import type { DecoratedBoardMessage, SwarmGraphSnapshot, SwarmProjectionSnapshot } from '#protocol'
 import {
   computeReplayStepDelayMs,
@@ -8,7 +8,7 @@ import {
   type GraphTimelineSnapshot,
 } from '#client/domain/graph-timeline'
 import {
-  useOptionalUiPreferences,
+  useResolvedUiPreferences,
   type GraphUiPreferences,
   type UiPreferencesStore,
 } from '#client/state/ui-preferences-store'
@@ -18,13 +18,6 @@ import {
   INITIAL_REPLAY_STATE,
   type SelectedGraphEdgeKey,
 } from './graph-replay-reducer.ts'
-
-const DEFAULT_LOCAL_GRAPH_PREFS: GraphUiPreferences = {
-  hideInactive: false,
-  expandAll: false,
-  pacing: 'even',
-  speed: 1,
-}
 
 export interface UseGraphReplayOptions {
   readonly snapshot: SwarmProjectionSnapshot | null
@@ -62,19 +55,14 @@ export function useGraphReplay({
   prefsStore,
 }: UseGraphReplayOptions): UseGraphReplayResult {
   const [replayState, dispatch] = useReducer(graphReplayReducer, INITIAL_REPLAY_STATE)
-  const prefs = useOptionalUiPreferences(prefsStore)
-  const [localPrefs, setLocalPrefs] = useState<GraphUiPreferences>(DEFAULT_LOCAL_GRAPH_PREFS)
+  const [prefs, resolvedPrefsStore] = useResolvedUiPreferences(prefsStore)
 
-  const graphPrefs = prefs !== null ? prefs.graph : localPrefs
+  const graphPrefs = prefs.graph
   const updateGraphPrefs = useCallback(
     (patch: Partial<GraphUiPreferences>) => {
-      if (prefsStore !== undefined) {
-        prefsStore.setGraphPrefs(patch)
-      } else {
-        setLocalPrefs((prev) => ({ ...prev, ...patch }))
-      }
+      resolvedPrefsStore.setGraphPrefs(patch)
     },
-    [prefsStore],
+    [resolvedPrefsStore],
   )
 
   const isLive = replayState.playback.kind === 'live'

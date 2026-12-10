@@ -1,70 +1,29 @@
 import { EventEmitter } from 'node:events'
-import {
-  SWARM_TITLE_MAX_CHARS,
-  type BoardPostRecord,
-  type BoardRecord,
-  type DecoratedBoardMessage,
-  type SwarmChannelInfo,
-  type SwarmGraphSnapshot,
-  type SwarmMemberRecord,
-  type SwarmMemberState,
-  type SwarmOverviewView,
-  type SwarmProjectionSnapshot,
-  type SwarmStatusSnapshot,
+import { join, resolve } from 'node:path'
+import type {
+  BoardPostRecord,
+  BoardRecord,
+  DecoratedBoardMessage,
+  MemberLifecycleTransition,
+  SwarmChannelInfo,
+  SwarmGraphSnapshot,
+  SwarmMemberRecord,
+  SwarmMemberState,
+  SwarmOverviewView,
+  SwarmProjectionSnapshot,
+  SwarmStatusSnapshot,
 } from '#protocol'
-import {
-  createBoardMutableState,
-  persistMembersToDisk,
-  persistRuntimeToDisk,
-  postsFromMessages,
-  type AddMemberInput,
-  type AppendPostInput,
-  type AppendPostResult,
-  type BoardMutableState,
-  type BoardOptions,
-  type BoardSnapshot,
-  type ChannelCreateInput,
-  type ChannelSubscriptionInput,
-  type MutableMemberRecord,
-  type ReadBoardOptions,
-  type ReadBoardResult,
-  type ValidatePostInput,
-} from './board-types.ts'
-import {
-  validateChannelNameInput,
-  validateMemberAdd,
-  validateMemberName,
-  validatePostInput,
-} from './board-validation.ts'
-import {
-  archiveChannelRecord,
-  createChannelRecord,
-  getChannelInfo,
-  homeChannelOfMember,
-  listChannelInfos,
-  subscribeMemberToChannel,
-  unsubscribeMemberFromChannel,
-} from './board-channels.ts'
-import {
-  addBoardMember,
-  appendBoardPost,
-  initializeBoardDisk,
-  markBoardParkBlocked,
-  markBoardRead,
-  markBoardSeen,
-  removePendingBoardMember,
-  setBoardMemberPaused,
-  updateBoardMember,
-} from './board-members.ts'
+import { ChannelRegistry } from './board-channels.ts'
+import { BoardLog } from './board-log.ts'
 import {
   decorateBoardMessage,
-  lastPostOfMember,
   memberParkedOn,
   memberStateOf,
   messageConcernsMember,
   readMemberBoard,
   visibleMessagesForMember,
 } from './board-queries.ts'
+import { BoardRoster } from './board-roster.ts'
 import {
   buildBoardSnapshot,
   buildGraphSnapshot,
@@ -73,6 +32,26 @@ import {
   readOverviewViewFromDisk,
   writeOverviewViewToDisk,
 } from './board-snapshots.ts'
+import type {
+  AddMemberInput,
+  AppendPostInput,
+  AppendPostResult,
+  BoardOptions,
+  BoardReadView,
+  BoardSnapshot,
+  ChannelCreateInput,
+  ChannelSubscriptionInput,
+  MemberMetadataPatch,
+  ReadBoardOptions,
+  ReadBoardResult,
+  ValidatePostInput,
+} from './board-types.ts'
+import {
+  prepareBoardPost,
+  validateChannelNameInput,
+  validatePostInput,
+} from './board-validation.ts'
+import { ensureDir } from './fs-store.ts'
 
 export class Board {
   readonly dir: string
@@ -82,44 +61,54 @@ export class Board {
   readonly membersFile: string
   readonly runtimeFile: string
   readonly viewFile: string
-  messages: BoardRecord[]
-  head: number
 
   private readonly emitter = new EventEmitter()
-  private lock: Promise<void> = Promise.resolve()
-  private titleValue: string
-  private finishedFlag: boolean
-  private readonly mutableState: BoardMutableState
+  private readonly log: BoardLog
+  private readonly roster: BoardRoster
+  private readonly channelRegistry: ChannelRegistry
 
   constructor(options: BoardOptions) {
-    const init = initializeBoardDisk(options)
-    this.dir = init.dir
-    this.swarmId = init.swarmId
-    this.workspaceRoot = init.workspaceRoot
-    this.boardFile = init.boardFile
-    this.membersFile = init.membersFile
-    this.runtimeFile = init.runtimeFile
-    this.viewFile = init.viewFile
-    this.messages = init.messages
-    this.head = init.head
-    this.titleValue = init.title
-    this.finishedFlag = init.finished
-    this.mutableState = createBoardMutableState(init, this.emitter, {
-      getHead: () => this.head,
-      setHead: (seq: number) => {
-        this.head = seq
-      },
-      getTitle: () => this.titleValue,
-      getFinished: () => this.finishedFlag,
+    this.dir = resolve(options.dir)
+    this.swarmId = options.swarmId ?? (this.dir.split('/').pop() || 'swarm')
+    this.workspaceRoot = resolve(options.workspaceRoot ?? process.cwd())
+    this.boardFile = join(this.dir, 'board.jsonl')
+    this.membersFile = join(this.dir, 'members.json')
+    this.runtimeFile = join(this.dir, 'runtime.json')
+    this.viewFile = join(this.dir, 'swarm_view', 'view.json')
+
+    ensureDir(this.dir)
+    const emitChange = (): void => {
+      this.emitter.emit('change')
+    }
+    this.log = new BoardLog(this.boardFile)
+    this.roster = new BoardRoster({
+      swarmId: this.swarmId,
+      workspaceRoot: this.workspaceRoot,
+      membersFile: this.membersFile,
+      runtimeFile: this.runtimeFile,
+      onChange: emitChange,
+    })
+    this.channelRegistry = new ChannelRegistry({
+      log: this.log,
+      roster: this.roster,
+      onChange: emitChange,
     })
   }
 
+  get messages(): readonly BoardRecord[] {
+    return this.log.records
+  }
+
+  get head(): number {
+    return this.log.head
+  }
+
   get title(): string {
-    return this.titleValue
+    return this.roster.title
   }
 
   get finished(): boolean {
-    return this.finishedFlag
+    return this.roster.finished
   }
 
   onPost(listener: (message: DecoratedBoardMessage) => void): () => void {
@@ -137,29 +126,19 @@ export class Board {
   }
 
   setTitle(title: string): void {
-    this.titleValue = title.slice(0, SWARM_TITLE_MAX_CHARS)
-    this.persistMembers()
-    this.emitter.emit('change')
+    this.roster.setTitle(title)
   }
 
   setFinished(finished = true): void {
-    this.finishedFlag = finished
-    this.persistRuntime()
-    this.emitter.emit('change')
+    this.roster.setFinished(finished)
   }
 
   persistMembers(): void {
-    persistMembersToDisk(this.membersFile, this.titleValue, this.mutableState.membersMap)
+    this.roster.persistMembers()
   }
 
   persistRuntime(): void {
-    persistRuntimeToDisk(
-      this.runtimeFile,
-      this.swarmId,
-      this.mutableState.createdAt,
-      this.finishedFlag,
-      this.mutableState.membersMap,
-    )
+    this.roster.persistRuntime()
   }
 
   coordinator(): SwarmMemberRecord | null {
@@ -167,38 +146,31 @@ export class Board {
   }
 
   member(name: string): SwarmMemberRecord | null {
-    return this.mutableState.membersMap.get(name.toLowerCase()) ?? null
+    return this.roster.member(name)
   }
 
   allMembers(): readonly SwarmMemberRecord[] {
-    return [...this.mutableState.membersMap.values()]
+    return this.roster.allMembers()
   }
 
   memberNames(): readonly string[] {
-    return [...this.mutableState.membersMap.keys()]
+    return this.roster.memberNames()
   }
 
   workers(options: { readonly includeKilled?: boolean } = {}): readonly SwarmMemberRecord[] {
-    const includeKilled = options.includeKilled === true
-    return [...this.mutableState.membersMap.values()].filter(
-      (m) => m.role !== 'coordinator' && (includeKilled || !m.killed),
-    )
+    return this.roster.workers(options)
   }
 
   liveWorkers(): readonly SwarmMemberRecord[] {
-    return this.workers({ includeKilled: false })
+    return this.roster.liveWorkers()
   }
 
   liveWorkerCount(): number {
-    return this.liveWorkers().length
+    return this.roster.liveWorkerCount()
   }
 
   homeChannelOf(memberOrName: SwarmMemberRecord | string): string {
-    return homeChannelOfMember(
-      this.mutableState.membersMap,
-      this.mutableState.channelsMap,
-      memberOrName,
-    )
+    return this.channelRegistry.homeChannelOf(memberOrName)
   }
 
   isPaused(memberOrName: SwarmMemberRecord | string): boolean {
@@ -207,46 +179,58 @@ export class Board {
   }
 
   setPaused(name: string, paused: boolean): void {
-    setBoardMemberPaused(this.mutableState, name, paused)
+    if (this.member(name) === null) return
+    this.transitionMember(name, { type: 'set_paused', paused })
   }
 
   addMember(input: AddMemberInput): SwarmMemberRecord {
-    return addBoardMember(this.mutableState, input)
+    return this.roster.addMember(input)
   }
 
   removePendingMember(name: string): void {
-    removePendingBoardMember(this.mutableState, name)
+    this.roster.removePendingMember(name)
   }
 
-  updateMember(
+  transitionMember(name: string, transition: MemberLifecycleTransition): SwarmMemberRecord {
+    return this.roster.transitionMember(name, transition).member
+  }
+
+  transitionMemberDetailed(
     name: string,
-    patch: Partial<Omit<MutableMemberRecord, 'name'>>,
+    transition: MemberLifecycleTransition,
+  ): { readonly member: SwarmMemberRecord; readonly unlockedBoardTools: boolean } {
+    return this.roster.transitionMember(name, transition)
+  }
+
+  updateMemberMetadata(
+    name: string,
+    patch: MemberMetadataPatch,
     options: { readonly persist?: boolean } = {},
   ): SwarmMemberRecord {
-    return updateBoardMember(this.mutableState, name, patch, options)
+    return this.roster.updateMemberMetadata(name, patch, options)
   }
 
   markRead(name: string, seq: number): void {
-    markBoardRead(this.mutableState, name, seq)
+    this.roster.markRead(name, seq)
   }
 
   markSeen(name: string, seq: number): void {
-    markBoardSeen(this.mutableState, name, seq)
+    this.roster.markSeen(name, seq)
   }
 
   markParkBlocked(name: string, seq: number): void {
-    markBoardParkBlocked(this.mutableState, name, seq)
+    this.roster.markParkBlocked(name, seq)
   }
 
   validateName(name: string): void {
-    validateMemberName(name)
+    this.roster.validateName(name)
   }
 
   validateAdd(
     name: string,
     options: { readonly by?: string; readonly maxLiveWorkers?: number } = {},
   ): void {
-    validateMemberAdd(this.mutableState.membersMap, this.liveWorkerCount(), name, options)
+    this.roster.validateAdd(name, options)
   }
 
   validateChannelName(channel: string): string {
@@ -255,23 +239,43 @@ export class Board {
 
   validatePost(input: ValidatePostInput): { readonly body: string; readonly channel: string } {
     return validatePostInput(
-      this.mutableState.membersMap,
-      this.mutableState.channelsMap,
+      this.roster.membersMap,
+      this.channelRegistry.channelsMap,
       (member) => this.homeChannelOf(member),
       input,
     )
   }
 
   posts(): readonly BoardPostRecord[] {
-    return postsFromMessages(this.messages)
+    return this.log.posts()
   }
 
   decorateMessage(msg: BoardPostRecord): DecoratedBoardMessage {
-    return decorateBoardMessage(this.mutableState, msg)
+    return decorateBoardMessage(this.readView(), msg)
   }
 
   async append(input: AppendPostInput): Promise<AppendPostResult> {
-    return this.withLock(() => appendBoardPost(this.mutableState, input))
+    return this.log.runSerialized(() => {
+      const prepared = prepareBoardPost(
+        this.roster.membersMap,
+        this.channelRegistry.channelsMap,
+        (member) => this.homeChannelOf(member),
+        input,
+      )
+      const record = this.log.appendPost({
+        agent: prepared.agent,
+        text: prepared.text,
+        channel: prepared.channel,
+      })
+      const decorated = decorateBoardMessage(this.readView(), record)
+      this.emitter.emit('post', decorated)
+      this.emitter.emit('change')
+      return {
+        seq: record.seq,
+        message: decorated,
+        warnings: prepared.warnings,
+      }
+    })
   }
 
   async postSystem(text: string, channel = 'main'): Promise<AppendPostResult> {
@@ -282,7 +286,7 @@ export class Board {
     memberOrName: SwarmMemberRecord | string,
     options: { readonly channel?: string | null } = {},
   ): readonly DecoratedBoardMessage[] {
-    return visibleMessagesForMember(this.mutableState, memberOrName, options)
+    return visibleMessagesForMember(this.readView(), memberOrName, options)
   }
 
   concerns(
@@ -290,17 +294,17 @@ export class Board {
     msg: BoardPostRecord | DecoratedBoardMessage | null | undefined,
     options: { readonly mentionsOnly?: boolean } = {},
   ): boolean {
-    return messageConcernsMember(this.mutableState, member, msg, options)
+    return messageConcernsMember(this.readView(), member, msg, options)
   }
 
   read(memberName: string, options: ReadBoardOptions = {}): ReadBoardResult {
-    return readMemberBoard(this.mutableState, memberName, options, (name, seq) => {
+    return readMemberBoard(this.readView(), memberName, options, (name, seq) => {
       this.markRead(name, seq)
     })
   }
 
   lastPostOf(name: string): BoardPostRecord | null {
-    return lastPostOfMember(this.messages, name)
+    return this.log.lastPostOf(name)
   }
 
   stateOf(member: SwarmMemberRecord | null | undefined): SwarmMemberState {
@@ -312,47 +316,50 @@ export class Board {
   }
 
   status(): SwarmStatusSnapshot {
-    return buildStatusSnapshot(this.mutableState)
+    return buildStatusSnapshot(this.readView())
   }
 
   hasChannel(name: string): boolean {
-    return this.mutableState.channelsMap.has(name.toLowerCase())
+    return this.channelRegistry.hasChannel(name)
   }
 
   getChannel(name: string): SwarmChannelInfo | null {
-    return getChannelInfo(this.mutableState.channelsMap, name)
+    return this.channelRegistry.getChannel(name)
   }
 
-  createChannel(input: ChannelCreateInput): SwarmChannelInfo {
-    return createChannelRecord(this.mutableState, input)
+  async createChannel(input: ChannelCreateInput): Promise<SwarmChannelInfo> {
+    return this.channelRegistry.createChannel(input)
   }
 
-  archiveChannel(input: { readonly name: string; readonly by?: string }): SwarmChannelInfo {
-    return archiveChannelRecord(this.mutableState, input)
+  async archiveChannel(input: {
+    readonly name: string
+    readonly by?: string
+  }): Promise<SwarmChannelInfo> {
+    return this.channelRegistry.archiveChannel(input)
   }
 
-  subscribe(input: ChannelSubscriptionInput): SwarmMemberRecord {
-    return subscribeMemberToChannel(this.mutableState, input)
+  async subscribe(input: ChannelSubscriptionInput): Promise<SwarmMemberRecord> {
+    return this.channelRegistry.subscribe(input)
   }
 
-  unsubscribe(input: ChannelSubscriptionInput): SwarmMemberRecord {
-    return unsubscribeMemberFromChannel(this.mutableState, input)
+  async unsubscribe(input: ChannelSubscriptionInput): Promise<SwarmMemberRecord> {
+    return this.channelRegistry.unsubscribe(input)
   }
 
   listChannels(): readonly SwarmChannelInfo[] {
-    return listChannelInfos(this.mutableState.channelsMap, this.mutableState.membersMap)
+    return this.channelRegistry.listChannels()
   }
 
   graph(): SwarmGraphSnapshot {
-    return buildGraphSnapshot(this.mutableState)
+    return buildGraphSnapshot(this.readView())
   }
 
   snapshot(): BoardSnapshot {
-    return buildBoardSnapshot(this.mutableState)
+    return buildBoardSnapshot(this.readView())
   }
 
   projectionSummary(): SwarmProjectionSnapshot {
-    return buildProjectionSummary(this.mutableState)
+    return buildProjectionSummary(this.readView())
   }
 
   readOverviewView(): SwarmOverviewView | null {
@@ -367,13 +374,17 @@ export class Board {
     this.emitter.removeAllListeners()
   }
 
-  private async withLock<T>(task: () => T | Promise<T>): Promise<T> {
-    const run = this.lock.then(task, task)
-    this.lock = run.then(
-      () => undefined,
-      () => undefined,
-    )
-    return run
+  private readView(): BoardReadView {
+    return {
+      swarmId: this.swarmId,
+      title: this.roster.title,
+      finished: this.roster.finished,
+      createdAt: this.roster.createdAt,
+      head: this.log.head,
+      records: this.log.records,
+      membersMap: this.roster.membersMap,
+      channelsMap: this.channelRegistry.channelsMap,
+    }
   }
 }
 

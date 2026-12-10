@@ -1,5 +1,10 @@
 import {
+  deriveMemberState,
+  formatMemberParkedOn,
+  isAuxiliaryMember,
   parseSwarmOverviewView,
+  type BoardPostRecord,
+  type BoardRecord,
   type SwarmGraphSnapshot,
   type SwarmLatestPostSummary,
   type SwarmMemberView,
@@ -9,31 +14,37 @@ import {
 } from '#protocol'
 import { readJson, writeJsonAtomic } from './fs-store.ts'
 import {
-  isAuxiliaryRoleName,
+  isControlRecord,
   postsFromMessages,
   summarizePostText,
-  type BoardMutableState,
+  type BoardReadView,
   type BoardSnapshot,
   type MutableMemberRecord,
 } from './board-types.ts'
 import { homeChannelOfMember, listChannelInfos } from './board-channels.ts'
-import {
-  decorateBoardMessage,
-  lastPostOfMember,
-  memberParkedOn,
-  memberStateOf,
-} from './board-queries.ts'
+import { decorateBoardMessage } from './board-queries.ts'
 
-function buildMemberView(state: BoardMutableState, m: MutableMemberRecord): SwarmMemberView {
-  const last = lastPostOfMember(state.messages, m.name)
+function lastPostOfMember(records: readonly BoardRecord[], name: string): BoardPostRecord | null {
+  const target = name.toLowerCase()
+  for (let index = records.length - 1; index >= 0; index--) {
+    const msg = records[index]
+    if (msg !== undefined && !isControlRecord(msg) && msg.agent === target) {
+      return msg
+    }
+  }
+  return null
+}
+
+function buildMemberView(state: BoardReadView, m: MutableMemberRecord): SwarmMemberView {
+  const last = lastPostOfMember(state.records, m.name)
   return {
     name: m.name,
     role: m.role,
-    state: memberStateOf(m),
+    state: deriveMemberState(m),
     status: m.status,
     paused: m.paused,
     finished: m.finished,
-    parked_on: memberParkedOn(m),
+    parked_on: formatMemberParkedOn(m),
     read: m.last_read_seq,
     last_post: last !== null ? `#${String(last.seq)} ${last.time}` : '—',
     model: m.model,
@@ -47,16 +58,16 @@ function buildMemberView(state: BoardMutableState, m: MutableMemberRecord): Swar
   }
 }
 
-export function buildStatusSnapshot(state: BoardMutableState): SwarmStatusSnapshot {
+export function buildStatusSnapshot(state: BoardReadView): SwarmStatusSnapshot {
   const allMembers = [...state.membersMap.values()]
   const killedCount = allMembers.filter((m) => m.killed).length
   const rows: SwarmMemberView[] = allMembers
     .filter((m) => !m.killed)
     .map((m) => buildMemberView(state, m))
   return {
-    title: state.getTitle(),
-    head: state.getHead(),
-    finished: state.getFinished(),
+    title: state.title,
+    head: state.head,
+    finished: state.finished,
     killedCount,
     counts: {
       members: allMembers.length,
@@ -69,20 +80,20 @@ export function buildStatusSnapshot(state: BoardMutableState): SwarmStatusSnapsh
   }
 }
 
-export function buildGraphSnapshot(state: BoardMutableState): SwarmGraphSnapshot {
+export function buildGraphSnapshot(state: BoardReadView): SwarmGraphSnapshot {
   const nodes = [...state.membersMap.values()]
-    .filter((m) => !isAuxiliaryRoleName(m))
+    .filter((m) => !isAuxiliaryMember(m))
     .map((m) => ({
       id: m.name,
       role: m.role,
-      state: memberStateOf(m),
+      state: deriveMemberState(m),
     }))
   const nodeIds = new Set(nodes.map((node) => node.id))
   const edgeWeights = new Map<string, number>()
 
-  for (const msg of postsFromMessages(state.messages)) {
+  for (const msg of postsFromMessages(state.records)) {
     const author = state.membersMap.get(msg.agent.toLowerCase()) ?? null
-    if (isAuxiliaryRoleName(author)) continue
+    if (isAuxiliaryMember(author)) continue
     const decorated = decorateBoardMessage(state, msg)
     const targets = new Set<string>([...decorated.mentions, ...(decorated.via_channel ?? [])])
     if (decorated.all === true) {
@@ -110,13 +121,13 @@ export function buildGraphSnapshot(state: BoardMutableState): SwarmGraphSnapshot
   }
 }
 
-export function buildBoardSnapshot(state: BoardMutableState): BoardSnapshot {
+export function buildBoardSnapshot(state: BoardReadView): BoardSnapshot {
   const st = buildStatusSnapshot(state)
   return {
     swarm_id: state.swarmId,
-    title: state.getTitle(),
-    finished: state.getFinished(),
-    head: state.getHead(),
+    title: state.title,
+    finished: state.finished,
+    head: state.head,
     created_at: state.createdAt,
     killedCount: st.killedCount,
     counts: st.counts,
@@ -125,9 +136,9 @@ export function buildBoardSnapshot(state: BoardMutableState): BoardSnapshot {
   }
 }
 
-export function buildProjectionSummary(state: BoardMutableState): SwarmProjectionSnapshot {
+export function buildProjectionSummary(state: BoardReadView): SwarmProjectionSnapshot {
   const st = buildStatusSnapshot(state)
-  const allPosts = postsFromMessages(state.messages)
+  const allPosts = postsFromMessages(state.records)
   const latest = allPosts[allPosts.length - 1]
   const latestPost: SwarmLatestPostSummary | null =
     latest !== undefined
@@ -142,9 +153,9 @@ export function buildProjectionSummary(state: BoardMutableState): SwarmProjectio
   const projectionMembers = [...state.membersMap.values()].map((m) => buildMemberView(state, m))
   return {
     swarmId: state.swarmId,
-    title: state.getTitle(),
-    head: state.getHead(),
-    finished: state.getFinished(),
+    title: state.title,
+    head: state.head,
+    finished: state.finished,
     counts: st.counts,
     members: projectionMembers,
     channels: listChannelInfos(state.channelsMap, state.membersMap),

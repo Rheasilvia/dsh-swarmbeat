@@ -1,9 +1,4 @@
-import {
-  isMonitorName,
-  isNarratorName,
-  type SwarmMemberRecord,
-  type SwarmModelDescriptor,
-} from '#protocol'
+import { isNarratorMember, type SwarmMemberRecord, type SwarmModelDescriptor } from '#protocol'
 import type {
   CreateCoordinatorSpec,
   CreatedMemberBinding,
@@ -12,49 +7,39 @@ import type {
   SwarmTurnDelivery,
 } from './adapter.ts'
 import type { SwarmOrchestrator } from './orchestrator.ts'
-import { decideMonitorTurn, decideNarratorTurn } from './scripted-auxiliary-policy.ts'
-import { decideCoordinatorTurn } from './scripted-coordinator-policy.ts'
+import { createScenarioPolicy, type ScriptedScenarioPolicy } from './scripted-scenario-policies.ts'
 import type {
+  MutableConversationEntry,
   PolicyDecision,
-  ScenarioSpec,
   ScriptedConversationSnapshot,
   ScriptedMessage,
-  ScriptedSimulationState,
   ScriptedSwarmAdapterOptions,
 } from './scripted-types.ts'
-import { decideWorkerTurn } from './scripted-worker-policy.ts'
 
 export class ScriptedSwarmAdapter implements SwarmAgentAdapter {
   private readonly swarmDir: string
   private readonly workspaceRoot: string
   private readonly models: readonly string[]
-  private readonly taskSpec: ScenarioSpec | undefined
+  private readonly scenarioPolicy: ScriptedScenarioPolicy | null
   private readonly scripted: boolean
   private readonly onDeliverTurnCb:
     ((member: SwarmMemberRecord, delivery: SwarmTurnDelivery) => Promise<void> | void) | undefined
 
-  private readonly state: ScriptedSimulationState = {
-    conversationsMap: new Map(),
-    simState: new Map(),
-    coordinatorReadOnce: false,
-    resumeHandled: false,
-    forkProbeAdded: false,
-    monitorAlerted: false,
-    verifierResult: null,
-  }
+  private readonly conversationsMap = new Map<string, MutableConversationEntry>()
   private readonly running = new Set<string>()
   private readonly queues = new Map<string, SwarmTurnDelivery[]>()
   private readonly timers = new Map<string, ReturnType<typeof setInterval>>()
 
   private orchestrator: SwarmOrchestrator | null = null
   private seqCounter = 0
-  private quotaFailedOnce = false
+  private quotaReportedToModels = false
 
   constructor(options: ScriptedSwarmAdapterOptions) {
     this.swarmDir = options.swarmDir
     this.workspaceRoot = options.workspaceRoot
     this.models = options.models ?? ['mock-fast', 'mock-backup']
-    this.taskSpec = options.taskSpec
+    this.scenarioPolicy =
+      options.taskSpec !== undefined ? createScenarioPolicy(options.taskSpec) : null
     this.scripted = options.scripted === true
     this.onDeliverTurnCb = options.onDeliverTurn
   }
@@ -69,7 +54,7 @@ export class ScriptedSwarmAdapter implements SwarmAgentAdapter {
 
   getConversationsSnapshot(): Readonly<Record<string, ScriptedConversationSnapshot>> {
     const out: Record<string, ScriptedConversationSnapshot> = {}
-    for (const [name, conv] of this.state.conversationsMap.entries()) {
+    for (const [name, conv] of this.conversationsMap.entries()) {
       out[name] = {
         id: conv.id,
         memberName: conv.memberName,
@@ -83,7 +68,7 @@ export class ScriptedSwarmAdapter implements SwarmAgentAdapter {
   createCoordinator(spec: CreateCoordinatorSpec): CreatedMemberBinding {
     const id = this.nextConvId('coordinator')
     const messages: ScriptedMessage[] = [{ role: 'system', content: spec.systemPrompt }]
-    this.state.conversationsMap.set('coordinator', {
+    this.conversationsMap.set('coordinator', {
       id,
       memberName: 'coordinator',
       messages,
@@ -98,7 +83,7 @@ export class ScriptedSwarmAdapter implements SwarmAgentAdapter {
     const messages: ScriptedMessage[] = []
     let forkMeta: ScriptedConversationSnapshot['fork'] = null
     if (spec.forkFrom !== null) {
-      const source = this.state.conversationsMap.get(spec.forkFrom.name)
+      const source = this.conversationsMap.get(spec.forkFrom.name)
       if (source === undefined) {
         throw new Error(
           `cannot fork ${JSON.stringify(spec.forkFrom.name)}: no conversation to copy`,
@@ -131,7 +116,7 @@ export class ScriptedSwarmAdapter implements SwarmAgentAdapter {
       messages.push({ role: 'system', content: spec.systemPrompt, meta: { kind: 'system_prompt' } })
     }
 
-    this.state.conversationsMap.set(spec.name, {
+    this.conversationsMap.set(spec.name, {
       id,
       memberName: spec.name,
       messages,
@@ -150,7 +135,7 @@ export class ScriptedSwarmAdapter implements SwarmAgentAdapter {
   }
 
   switchModel(member: SwarmMemberRecord, _model: string, notice: string): void {
-    const conv = this.state.conversationsMap.get(member.name)
+    const conv = this.conversationsMap.get(member.name)
     if (conv !== undefined) {
       conv.mutableMessages.push({
         role: 'system',
@@ -166,7 +151,7 @@ export class ScriptedSwarmAdapter implements SwarmAgentAdapter {
     return this.models.map((id, index) => ({
       id,
       display_name: id,
-      quota_remaining: index === 0 && this.quotaFailedOnce ? 0 : 92,
+      quota_remaining: index === 0 && this.quotaReportedToModels ? 0 : 92,
       quota_resets: 'on the user plan cycle',
     }))
   }
@@ -220,14 +205,15 @@ export class ScriptedSwarmAdapter implements SwarmAgentAdapter {
     const started = orchestrator.onTurnStart(initialMember.name)
     if (started === null) return
 
-    const conv = this.state.conversationsMap.get(initialMember.name)
+    const conv = this.conversationsMap.get(initialMember.name)
     if (conv !== undefined) {
       conv.mutableMessages.push({ role: 'user', content: delivery.text })
     }
 
     let parkedAtEnd = false
     try {
-      if (this.isQuotaFailurePending(initialMember.name)) {
+      if (this.scenarioPolicy?.shouldFailQuotaOnce(initialMember.name) === true) {
+        this.quotaReportedToModels = true
         const quotaError = Object.assign(
           new Error(
             `RESOURCE_EXHAUSTED: ${initialMember.name} has no quota left on ${started.model}`,
@@ -242,7 +228,7 @@ export class ScriptedSwarmAdapter implements SwarmAgentAdapter {
         if (current === null || current.killed || current.finished) {
           break
         }
-        if (orchestrator.board.finished && !isNarratorName(current.name)) {
+        if (orchestrator.board.finished && !isNarratorMember(current)) {
           break
         }
         const decision = this.decide(orchestrator, current, delivery, step)
@@ -291,29 +277,14 @@ export class ScriptedSwarmAdapter implements SwarmAgentAdapter {
     delivery: SwarmTurnDelivery,
     step: number,
   ): PolicyDecision | null {
-    const spec = this.taskSpec
-    if (spec === undefined) return null
-    if (member.role === 'coordinator') {
-      return decideCoordinatorTurn(orchestrator, this.state, spec, member, delivery, step)
-    }
-    if (isMonitorName(member.name)) {
-      return decideMonitorTurn(orchestrator, this.state, member, delivery, step)
-    }
-    if (isNarratorName(member.name)) {
-      return decideNarratorTurn(orchestrator, spec, member, step)
-    }
-    return decideWorkerTurn(orchestrator, this.state, spec, member, delivery, step)
-  }
-
-  private isQuotaFailurePending(name: string): boolean {
-    if (this.taskSpec?.mode !== 'quota' || this.quotaFailedOnce) return false
-    const target =
-      this.taskSpec.quotaTarget ??
-      this.taskSpec.slices.find((s) => s.quotaFailOnce === true)?.name ??
-      this.taskSpec.slices[0]?.name
-    if (target === undefined || name !== target) return false
-    this.quotaFailedOnce = true
-    return true
+    if (this.scenarioPolicy === null) return null
+    return this.scenarioPolicy.decide({
+      orchestrator,
+      conversationsMap: this.conversationsMap,
+      member,
+      delivery,
+      step,
+    })
   }
 
   private nextConvId(name: string): string {

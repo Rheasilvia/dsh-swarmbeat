@@ -12,7 +12,7 @@ import type {
   PropsRuntime,
   Translate,
 } from '@deepseek-ai/dsh-client-ui-slots/client'
-import type { SwarmMemberView } from '#protocol'
+import { SWARM_TOOL_NAMES, type SwarmMemberView } from '#protocol'
 import type { SWARM_LOCALE_NAMESPACE, SwarmLocaleKey } from '#client/domain/locales'
 import type { BoardSyncStore, SwarmBoardViewTab } from '#client/state/board-sync-types'
 import type { UiPreferencesStore } from '#client/state/ui-preferences-store'
@@ -51,7 +51,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
 
 export const SWARM_TAB_PROVIDER_ID = 'dsh-agy-swarm'
 export const SWARM_RESOURCE_PREFIX = 'dsh-resource://agy-swarm/session/'
-export const SWARM_TOOL_VIEWS = ['swarm', 'post_message', 'read_board', 'swarm_wait'] as const
+export const SWARM_TOOL_VIEWS = SWARM_TOOL_NAMES
 
 export interface OpenSwarmBoardHandler {
   openBoard: (sessionId: string) => void

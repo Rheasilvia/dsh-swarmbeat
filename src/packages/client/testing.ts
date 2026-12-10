@@ -51,6 +51,19 @@ export {
   type SwarmWorkstreamState,
 } from './lib/domain/member-display.ts'
 export {
+  isSwarmToolName,
+  resolveToolStateKey,
+  resolveToolTitleKey,
+  summarizeToolCardArgs,
+  TOOL_CARD_DESCRIPTORS,
+  type ToolCardState,
+} from './lib/domain/tool-card-descriptors.ts'
+export {
+  resolveTurnTriggerViewModel,
+  type TurnTriggerNodeData,
+  type TurnTriggerViewModel,
+} from './lib/domain/turn-trigger-view-model.ts'
+export {
   SWARM_RUN_NODE_KIND,
   swarmRunConversationDefinition,
 } from './lib/dsh/swarm-run-definition.ts'
@@ -67,6 +80,16 @@ export {
 } from './lib/playground/fixtures.ts'
 export { createClientTranslator } from './lib/playground/playground-locales.ts'
 export { createStaticBoardSyncState } from './lib/state/useBoardSync.ts'
+export {
+  createInitialSyncSessionState,
+  reduceSyncSession,
+  type SyncTransitionResult,
+} from './lib/state/board-sync-machine.ts'
+export type {
+  SyncSessionEffect,
+  SyncSessionEvent,
+  SyncSessionState,
+} from './lib/state/board-sync-protocol.ts'
 export type {
   BoardOverviewState,
   BoardSyncState,
@@ -77,10 +100,16 @@ export {
   type SlotErrorBoundaryProps,
 } from './lib/primitives/SlotErrorBoundary.tsx'
 export {
+  boardViewReducer,
+  INITIAL_BOARD_VIEW_STATE,
+  isQuickFilterEqual,
+  type BoardViewCommand,
+  type BoardViewLocalState,
+} from './lib/views/board/board-view-reducer.ts'
+export {
   BoardViewProvider,
   useBoardActions,
   useBoardState,
-  type BoardQuickFilterToken,
   type BoardViewActions,
   type BoardViewState,
 } from './lib/views/board/BoardViewContext.tsx'

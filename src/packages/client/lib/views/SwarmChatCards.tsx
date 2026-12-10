@@ -1,6 +1,12 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { useState } from 'react'
 import type { SwarmLocaleKey } from '#client/domain/locales'
+import {
+  resolveToolStateKey,
+  resolveToolTitleKey,
+  summarizeToolCardArgs,
+  type ToolCardState,
+} from '#client/domain/tool-card-descriptors'
 import { SwarmGlyph } from '#client/primitives/SwarmIcons'
 import tokensCss from '#client/primitives/tokens.module.css'
 import css from './SwarmChatCards.module.css'
@@ -25,70 +31,6 @@ export interface SwarmToolCardProps {
     readonly isError?: boolean
   }
   readonly t: Translate<SwarmLocaleKey>
-}
-
-function safeParseArgs(raw: string | undefined): Record<string, unknown> | null {
-  if (raw === undefined || raw.trim().length === 0) return null
-  try {
-    const parsed: unknown = JSON.parse(raw)
-    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : null
-  } catch {
-    return null
-  }
-}
-
-function toolTitleKey(toolName: string): SwarmLocaleKey {
-  switch (toolName) {
-    case 'swarm':
-      return 'chat.tool.swarm'
-    case 'post_message':
-      return 'chat.tool.postMessage'
-    case 'read_board':
-      return 'chat.tool.readBoard'
-    case 'swarm_wait':
-      return 'chat.tool.swarmWait'
-    default:
-      return 'section.title'
-  }
-}
-
-function toolStateKey(state: 'preparing' | 'running' | 'stopped' | 'error' | 'ok'): SwarmLocaleKey {
-  switch (state) {
-    case 'preparing':
-      return 'chat.tool.preparing'
-    case 'running':
-      return 'chat.tool.running'
-    case 'stopped':
-      return 'chat.tool.stopped'
-    case 'error':
-      return 'chat.tool.error'
-    case 'ok':
-      return 'chat.tool.ok'
-  }
-}
-
-function summarizeToolArgs(toolName: string, raw: string | undefined): string {
-  const args = safeParseArgs(raw)
-  if (args === null) return raw?.trim().slice(0, 80) ?? ''
-  if (toolName === 'swarm') {
-    const action = typeof args['action'] === 'string' ? args['action'] : ''
-    const name = typeof args['name'] === 'string' ? args['name'] : ''
-    const title = typeof args['title'] === 'string' ? args['title'] : ''
-    if (name.length > 0) return `${action} @${name}`
-    if (title.length > 0) return `${action} · ${title}`
-    return action
-  }
-  if (toolName === 'post_message') {
-    const text = typeof args['text'] === 'string' ? args['text'].replace(/\s+/gu, ' ').trim() : ''
-    return text.length > 72 ? `${text.slice(0, 71)}…` : text
-  }
-  if (toolName === 'read_board' || toolName === 'swarm_wait') {
-    const since = args['since']
-    return typeof since === 'number' ? `since #${String(since)}` : ''
-  }
-  return ''
 }
 
 export function SwarmCommandCard({ node, t }: SwarmCommandCardProps) {
@@ -137,7 +79,7 @@ export function SwarmCommandCard({ node, t }: SwarmCommandCardProps) {
 export function SwarmToolCard({ phase, toolName, block, t }: SwarmToolCardProps) {
   const [expanded, setExpanded] = useState(false)
   const settled = phase === 'result' && block.kind !== undefined
-  const state =
+  const state: ToolCardState =
     phase === 'preparing'
       ? 'preparing'
       : !settled
@@ -149,7 +91,7 @@ export function SwarmToolCard({ phase, toolName, block, t }: SwarmToolCardProps)
             : 'ok'
 
   const rawArgs = settled ? block.call?.argsRaw : block.argsRaw
-  const summary = phase === 'preparing' ? '' : summarizeToolArgs(toolName, rawArgs)
+  const summary = phase === 'preparing' ? '' : summarizeToolCardArgs(toolName, rawArgs)
   const outputLines = settled
     ? (block.content ?? []).map((item) =>
         item.type === 'text' && item.text !== undefined ? item.text : JSON.stringify(item),
@@ -180,9 +122,9 @@ export function SwarmToolCard({ phase, toolName, block, t }: SwarmToolCardProps)
         <span className={css['iconBox']}>
           <SwarmGlyph size={14} />
         </span>
-        <span className={css['cardTitle']}>{t(toolTitleKey(toolName))}</span>
+        <span className={css['cardTitle']}>{t(resolveToolTitleKey(toolName))}</span>
         <span className={css['cardSummary']}>{summary}</span>
-        <span className={css['cardState']}>{t(toolStateKey(state))}</span>
+        <span className={css['cardState']}>{t(resolveToolStateKey(state))}</span>
       </button>
       {expanded && canExpand ? (
         <pre className={css['detailsPre']}>

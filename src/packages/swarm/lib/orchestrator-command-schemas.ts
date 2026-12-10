@@ -1,0 +1,123 @@
+import { z } from 'zod'
+import { SWARM_WORKSPACE_MODES } from '#protocol'
+
+const optionalNonEmptyString = z.preprocess(
+  (value) => (typeof value === 'string' && value.length === 0 ? undefined : value),
+  z.string().optional(),
+)
+
+export const PostMessageArgsSchema = z.object({
+  text: z.string(),
+  channel: z.preprocess(
+    (value) => (typeof value === 'string' && value.length === 0 ? null : value),
+    z.string().nullable().optional(),
+  ),
+})
+
+export const ReadBoardArgsSchema = z.object({
+  status: z.boolean().optional(),
+  since: z.number().optional(),
+  limit: z.number().optional(),
+  seqs: z.array(z.coerce.number()).optional(),
+  channel: z.preprocess(
+    (value) => (typeof value === 'string' && value.length === 0 ? null : value),
+    z.string().nullable().optional(),
+  ),
+})
+
+export const SwarmWaitArgsSchema = z.object({
+  since: z
+    .number({ error: 'swarm_wait requires since: the highest board sequence number you have read' })
+    .finite()
+    .nonnegative('swarm_wait requires since: the highest board sequence number you have read'),
+  mentions_only: z.boolean().optional(),
+})
+
+export const SwarmActionEnvelopeSchema = z.object({
+  action: z.string(),
+})
+
+export const SwarmTitleArgsSchema = z.object({
+  title: z.string(),
+})
+
+export const SwarmStatusArgsSchema = z.object({})
+
+export const SwarmModelsArgsSchema = z.object({})
+
+export const SwarmAddArgsSchema = z
+  .object({
+    name: z.string(),
+    brief: z.string(),
+    n: z.number().int().positive().optional(),
+    tasks: z.array(z.coerce.string()).optional(),
+    workspace: z.preprocess(
+      (value) => (value === undefined || value === null || value === '' ? 'inherit' : value),
+      z.enum(SWARM_WORKSPACE_MODES),
+    ),
+    fork: optionalNonEmptyString,
+    model: optionalNonEmptyString,
+    channels: z.array(z.coerce.string()).optional(),
+  })
+  .refine(
+    (value) => !(value.tasks !== undefined && value.tasks.length > 0 && value.n !== undefined),
+    {
+      message: 'use either tasks or n, not both',
+    },
+  )
+
+export type SwarmAddArgs = z.infer<typeof SwarmAddArgsSchema>
+
+export const SwarmKillArgsSchema = z.object({
+  name: z.string(),
+})
+
+export type SwarmKillArgs = z.infer<typeof SwarmKillArgsSchema>
+
+export const SwarmModelArgsSchema = z.object({
+  name: optionalNonEmptyString,
+  model: optionalNonEmptyString,
+})
+
+export type SwarmModelArgs = z.infer<typeof SwarmModelArgsSchema>
+
+export const SwarmChannelArgsSchema = z.discriminatedUnion('op', [
+  z.object({ op: z.literal('list') }),
+  z.object({
+    op: z.literal('create'),
+    channel: z.string(),
+    topic: z.string().optional().default(''),
+  }),
+  z.object({
+    op: z.literal('archive'),
+    channel: z.string(),
+  }),
+  z.object({
+    op: z.literal('subscribe'),
+    channel: z.string(),
+    name: optionalNonEmptyString,
+  }),
+  z.object({
+    op: z.literal('unsubscribe'),
+    channel: z.string(),
+    name: optionalNonEmptyString,
+  }),
+])
+
+export type SwarmChannelArgs = z.infer<typeof SwarmChannelArgsSchema>
+
+export function parseCommandArgs<T>(
+  schema: z.ZodType<T>,
+  rawArgs: Readonly<Record<string, unknown>>,
+): T {
+  const parsed = schema.safeParse(rawArgs)
+  if (!parsed.success) {
+    const first = parsed.error.issues[0]
+    if (first === undefined) {
+      throw new Error(parsed.error.message)
+    }
+    const path = first.path.length > 0 ? `${first.path.join('.')}: ` : ''
+    throw new Error(`${path}${first.message}`)
+  }
+  return parsed.data
+}

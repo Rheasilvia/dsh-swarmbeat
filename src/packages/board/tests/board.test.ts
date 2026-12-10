@@ -123,10 +123,10 @@ describe('board package', () => {
   it('reconstructs channels from control records without channels.json and preserves history', async () => {
     const { board, dir } = await setupBoard()
     expect(existsSync(join(dir, 'channels.json'))).toBe(false)
-    board.createChannel({ name: 'parser', topic: 'parser work', by: 'coordinator' })
-    board.subscribe({ name: 'alpha', channel: 'parser', by: 'coordinator' })
-    board.subscribe({ name: 'beta', channel: 'parser', by: 'coordinator' })
-    board.unsubscribe({ name: 'beta', channel: 'parser', by: 'coordinator' })
+    await board.createChannel({ name: 'parser', topic: 'parser work', by: 'coordinator' })
+    await board.subscribe({ name: 'alpha', channel: 'parser', by: 'coordinator' })
+    await board.subscribe({ name: 'beta', channel: 'parser', by: 'coordinator' })
+    await board.unsubscribe({ name: 'beta', channel: 'parser', by: 'coordinator' })
     expect(board.member('beta')?.channels).toEqual([])
 
     await board.append({ agent: 'alpha', text: 'in parser' })
@@ -138,7 +138,7 @@ describe('board package', () => {
     expect(channelPost?.channel_mentions).toEqual(['parser'])
     expect(channelPost?.via_channel).toEqual(['alpha'])
 
-    board.archiveChannel({ name: 'parser', by: 'coordinator' })
+    await board.archiveChannel({ name: 'parser', by: 'coordinator' })
     expect(board.homeChannelOf('alpha')).toBe('main')
     await board.append({ agent: 'alpha', text: 'back in main' })
     expect(existsSync(join(dir, 'channels.json'))).toBe(false)
@@ -176,14 +176,24 @@ describe('board package', () => {
     const { board, dir } = await setupBoard()
     board.addMember({ name: 'narrator', role: 'narrator', conversation_id: 'cn' })
     board.addMember({ name: 'monitor', role: 'monitor', conversation_id: 'cm' })
-    board.createChannel({ name: 'parser', topic: 'parser', by: 'coordinator' })
-    board.subscribe({ name: 'alpha', channel: 'parser', by: 'coordinator' })
+    await board.createChannel({ name: 'parser', topic: 'parser', by: 'coordinator' })
+    await board.subscribe({ name: 'alpha', channel: 'parser', by: 'coordinator' })
     await board.append({ agent: 'coordinator', text: '@#parser sync' })
     await board.append({ agent: 'alpha', text: '@narrator hidden' })
 
+    let changeEvents = 0
+    const unsubChange = board.onChange(() => {
+      changeEvents += 1
+    })
     board.setPaused('alpha', true)
+    expect(board.member('alpha')?.phase).toBe('paused')
+    expect(changeEvents).toBe(1)
+    unsubChange()
+
     board.setFinished(true)
-    board.updateMember('beta', { killed: true, fork_of: 'coordinator' })
+    board.updateMemberMetadata('beta', { fork_of: 'coordinator' })
+    board.transitionMember('beta', { type: 'kill' })
+    expect(board.member('beta')?.phase).toBe('killed')
 
     const disk = JSON.parse(readFileSync(join(dir, 'members.json'), 'utf8')) as {
       title: string
@@ -240,7 +250,7 @@ describe('board package', () => {
     expect(() => board.validateAdd('main')).not.toThrow()
     expect(() => board.validateAdd('here')).not.toThrow()
     expect(() => board.validateAdd('gamma', { maxLiveWorkers: 2 })).toThrow(/live worker/)
-    board.updateMember('beta', { killed: true })
+    board.transitionMember('beta', { type: 'kill' })
     expect(() => board.validateAdd('beta')).toThrow(/already has a member/)
     expect(() => board.validateAdd('gamma', { maxLiveWorkers: 2 })).not.toThrow()
     board.close()
@@ -265,6 +275,25 @@ describe('board package', () => {
       now: { coordinator: 'Running' },
     })
     expect(board.readOverviewView()?.headline).toBe('Active')
+    board.close()
+  })
+
+  it('serializes concurrent posts and channel control records with monotonic seq', async () => {
+    const { board, dir } = await setupBoard()
+    await Promise.all([
+      board.append({ agent: 'coordinator', text: 'first post' }),
+      board.createChannel({ name: 'backend', topic: 'backend', by: 'coordinator' }),
+      board.append({ agent: 'alpha', text: 'second post' }),
+    ])
+    await board.subscribe({ name: 'alpha', channel: 'backend', by: 'coordinator' })
+
+    expect(board.head).toBe(4)
+    expect(board.messages.map((record) => record.seq)).toEqual([1, 2, 3, 4])
+
+    const reloaded = new Board({ dir, swarmId: 'test-swarm', workspaceRoot: dir })
+    expect(reloaded.head).toBe(4)
+    expect(reloaded.messages.map((record) => record.seq)).toEqual([1, 2, 3, 4])
+    reloaded.close()
     board.close()
   })
 })

@@ -7,6 +7,7 @@ import {
   createUiPreferencesStore,
   createVersionedStorageStore,
   UI_PREFS_STORAGE_KEY,
+  useResolvedUiPreferences,
   useUiPreferences,
   type StorageAdapter,
   type UiPreferencesStore,
@@ -318,5 +319,39 @@ describe('versioned UI preferences store', () => {
       )
     })
     expect(screen.getByTestId('strict-toggle')).toHaveTextContent('true')
+  })
+
+  it('resolves ephemeral memory fallback with per-swarm isolation in standalone StrictMode', () => {
+    function StandaloneHarness({ swarmId }: { readonly swarmId: string }) {
+      const [prefs, store] = useResolvedUiPreferences(undefined)
+      const override = prefs.swarms[swarmId]?.runPanelOverride
+      return (
+        <button
+          type="button"
+          data-testid="standalone-override"
+          onClick={() => store.setRunPanelOverride(swarmId, { phaseKey: 'running', open: false })}
+        >
+          {override !== undefined ? `${swarmId}:${String(override.open)}` : `${swarmId}:default`}
+        </button>
+      )
+    }
+
+    const { rerender } = render(
+      <StrictMode>
+        <StandaloneHarness swarmId="swarm-a" />
+      </StrictMode>,
+    )
+    expect(screen.getByTestId('standalone-override')).toHaveTextContent('swarm-a:default')
+    act(() => {
+      screen.getByTestId('standalone-override').click()
+    })
+    expect(screen.getByTestId('standalone-override')).toHaveTextContent('swarm-a:false')
+
+    rerender(
+      <StrictMode>
+        <StandaloneHarness swarmId="swarm-b" />
+      </StrictMode>,
+    )
+    expect(screen.getByTestId('standalone-override')).toHaveTextContent('swarm-b:default')
   })
 })
