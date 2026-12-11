@@ -3,10 +3,10 @@ import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SwarmMemberView, SwarmProjectionSnapshot } from '@shared'
-import * as clientPlugin from '@client'
 import { SwarmRunPanel } from '@client/ui'
 import { SWARM_SCENARIO_FIXTURES } from '@fixtures/swarm-scenarios'
 import { expectNoA11yViolations } from './helpers/a11y-helper.ts'
+import { applyClientPlugin } from './helpers/client-slot-harness.ts'
 import { createClientTranslator } from './helpers/translator.ts'
 
 const SWARM_RUN_NODE_KIND = 'agy-swarm-run'
@@ -19,67 +19,11 @@ interface CapturedSwarmRunState {
 }
 
 function captureSwarmRunDefinition(): ConversationNodeDefinition<CapturedSwarmRunState> {
-  let captured: ConversationNodeDefinition<CapturedSwarmRunState> | undefined
-  const effectDisposers: Array<() => void> = []
-  const slotRegistry = {
-    inject: (_name: string, fn: () => unknown) => {
-      fn()
-      return () => {}
-    },
-    register: () => () => {},
-  }
-  const mockCtx = {
-    effect: (fn: () => (() => void) | void) => {
-      const result = fn()
-      if (typeof result === 'function') effectDisposers.push(result)
-      return result
-    },
-    locale: {
-      register: () => () => {},
-      bind: () => (key: string) => createClientTranslator('en')(key as never),
-    },
-    slots: slotRegistry,
-    inject: (_deps: readonly string[], fn: (scope: Record<string, unknown>) => void) => {
-      fn({
-        sidebarRight: { openResource: () => {} },
-        sidebarRightTabs: { register: () => () => {} },
-        slots: slotRegistry,
-        effect: (effectFn: () => (() => void) | void) => {
-          const result = effectFn()
-          if (typeof result === 'function') effectDisposers.push(result)
-          return result
-        },
-        uiConversation: {
-          events: {
-            register: (definition: ConversationNodeDefinition<CapturedSwarmRunState>) => {
-              if (definition.kind === SWARM_RUN_NODE_KIND) {
-                captured = definition
-              }
-              return () => {}
-            },
-          },
-          userText: {
-            register: () => () => {},
-          },
-        },
-        sessions: {
-          list: {
-            getSnapshot: () => ({ projectionsBySession: {} }),
-            subscribe: () => () => {},
-          },
-        },
-        sessionActivities: {
-          registerSource: () => () => {},
-        },
-      })
-      return () => {}
-    },
-  }
-
-  clientPlugin.apply(mockCtx as never)
-  for (const dispose of effectDisposers) {
-    dispose()
-  }
+  const harness = applyClientPlugin()
+  harness.disposeEffects()
+  const captured = harness.registeredEventDefinitions.find(
+    (definition) => definition.kind === SWARM_RUN_NODE_KIND,
+  ) as unknown as ConversationNodeDefinition<CapturedSwarmRunState> | undefined
   if (captured === undefined) {
     throw new Error('Expected clientPlugin.apply to register agy-swarm-run definition')
   }

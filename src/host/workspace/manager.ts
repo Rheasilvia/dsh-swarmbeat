@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
 import { basename, join, resolve, sep } from 'node:path'
-import type { SwarmWorkspaceMode, WorkspaceDescriptor } from '@shared'
+import { SWARM_WORKSPACE_MODES, type SwarmWorkspaceMode, type WorkspaceDescriptor } from '@shared'
 
 export interface WorkspaceManagerOptions {
   readonly root?: string
@@ -36,6 +36,10 @@ function sanitizeMemberDirName(name: string): string {
   return sanitized.length > 0 ? sanitized : 'member'
 }
 
+function isSwarmWorkspaceMode(value: string): value is SwarmWorkspaceMode {
+  return SWARM_WORKSPACE_MODES.some((mode) => mode === value)
+}
+
 export class WorkspaceManager {
   readonly root: string
   readonly baseDir: string
@@ -53,13 +57,13 @@ export class WorkspaceManager {
 
   create(options: CreateWorkspaceOptions): WorkspaceDescriptor {
     const kind = options.kind ?? 'inherit'
-    if (kind === 'inherit') {
-      return { kind: 'inherit', path: this.root, owned: false }
-    }
-    if (kind !== 'share' && kind !== 'branch') {
+    if (!isSwarmWorkspaceMode(kind)) {
       throw new Error(
         `unsupported workspace action ${JSON.stringify(kind)}; use inherit, share or branch`,
       )
+    }
+    if (kind === 'inherit') {
+      return { kind: 'inherit', path: this.root, owned: false }
     }
 
     mkdirSync(this.worktreeRoot, { recursive: true })
