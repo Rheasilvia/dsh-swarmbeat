@@ -51,7 +51,12 @@
       }
     },
     {
-      "files": ["src/shared/**/*.ts", "src/packages/*/lib/**/*.ts", "src/packages/*/lib/**/*.tsx"],
+      "files": [
+        "src/shared/**/*.ts",
+        "src/host/{board,wake,workspace,swarm}/**/*.ts",
+        "src/packages/*/lib/**/*.ts",
+        "src/packages/*/lib/**/*.tsx"
+      ],
       "rules": {
         "max-lines": ["error", { "max": 400 }]
       }

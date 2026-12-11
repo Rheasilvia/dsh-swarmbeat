@@ -3,7 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent, ModelSelection } from '@deepseek-ai/dsh-agent'
 import type { SessionEvent, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-subagent'
-import type { CreatedMemberBinding, CreateMemberSpec } from '#swarm'
+import type { CreatedMemberBinding, CreateMemberSpec } from '@host/swarm'
 import {
   formatInitialAssignmentPrompt,
   makeBoardWakeMessage,

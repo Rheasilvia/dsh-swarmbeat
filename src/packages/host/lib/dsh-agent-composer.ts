@@ -7,7 +7,7 @@ import {
   type SwarmMemberRole,
   type WorkspaceDescriptor,
 } from '@shared'
-import { isQuotaError, type SwarmOrchestrator } from '#swarm'
+import { isQuotaError, type SwarmOrchestrator } from '@host/swarm'
 import {
   grantSessionWritableRoot,
   makeBoardWakeMessage,

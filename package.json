@@ -61,26 +61,6 @@
     "./package.json": "./package.json"
   },
   "imports": {
-    "#board": {
-      "source": "./src/packages/board/index.ts",
-      "types": "./lib/types/packages/board/index.d.ts",
-      "default": "./src/packages/board/index.ts"
-    },
-    "#wake": {
-      "source": "./src/packages/wake/index.ts",
-      "types": "./lib/types/packages/wake/index.d.ts",
-      "default": "./src/packages/wake/index.ts"
-    },
-    "#workspace": {
-      "source": "./src/packages/workspace/index.ts",
-      "types": "./lib/types/packages/workspace/index.d.ts",
-      "default": "./src/packages/workspace/index.ts"
-    },
-    "#swarm": {
-      "source": "./src/packages/swarm/index.ts",
-      "types": "./lib/types/packages/swarm/index.d.ts",
-      "default": "./src/packages/swarm/index.ts"
-    },
     "#host": {
       "source": "./src/packages/host/index.ts",
       "types": "./lib/types/packages/host/index.d.ts",

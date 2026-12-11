@@ -10,7 +10,7 @@ import type {
   SwarmAgentAdapter,
   SwarmOrchestrator,
   SwarmTurnDelivery,
-} from '#swarm'
+} from '@host/swarm'
 import { makeBoardWakeMessage, summarizeDelivery } from './dsh-adapter-helpers.ts'
 import { DshAgentComposer } from './dsh-agent-composer.ts'
 import { listDshModels, resolveDshModelSelection } from './dsh-model-catalog.ts'
