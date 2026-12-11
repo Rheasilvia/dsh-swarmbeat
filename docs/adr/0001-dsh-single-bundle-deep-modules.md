@@ -1,6 +1,6 @@
 # ADR 0001: Single DSH Bundle Packaging, Deep Modules, and Zero-Comment Policy
 
-- **Status**: Accepted
+- **Status**: Partially superseded by ADR-0012 (Decision 2 replaced by DSH three-domain layout under `src/{shared,host,client}/`)
 - **Date**: 2026-12-10
 
 ## Context

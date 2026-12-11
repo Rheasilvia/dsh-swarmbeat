@@ -45,7 +45,7 @@ Antigravity Native Swarm 协作编排协议与 DeepSeek Harness 插件架构的�
 
 - **包合集（Bundle）**：声明 `dsh.bundle.patch` 的可安装 npm 包，向 profile 贡献 Cordis 配置补丁行。
 - **配置档案（Profile）**：`$DSH_HOME/profiles/<name>` 下的可运行组合目录，声明 `dsh.profile.bundles` 与本地 `cordis.patch.yml`。
-- **深度模块（Deep Module）**：在根入口文件背后隐藏 `lib/` 实现与 `tests/` 测试的 `src/packages/<name>/` 模块，外部仅可通过根入口导入。
+- **深度模块（Deep Module）**：通过显式声明的窄入口隐藏内部协作实现、仅允许外部经由入口导入的高内聚模块单元。
 - **接缝（Seam）**：在不修改调用方的前提下可替换实现的接口位置。
 - **动态客户端插件（Dynamic Client Plugin）**：声明 `dsh.client.platform: "web"` 并通过 `window.__ModuleLoader__.load` 懒加载注册的浏览器插件包。
 - **插槽（Slot）**：DSH Web 客户端通过 `ctx.slots.register` / `ctx.slots.inject` 挂载 React 视图扩展点的机制。
