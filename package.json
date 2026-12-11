@@ -61,16 +61,6 @@
     "./package.json": "./package.json"
   },
   "imports": {
-    "#protocol": {
-      "source": "./src/packages/protocol/index.ts",
-      "types": "./lib/types/packages/protocol/index.d.ts",
-      "default": "./src/packages/protocol/index.ts"
-    },
-    "#protocol/prompts": {
-      "source": "./src/packages/protocol/prompts.ts",
-      "types": "./lib/types/packages/protocol/prompts.d.ts",
-      "default": "./src/packages/protocol/prompts.ts"
-    },
     "#board": {
       "source": "./src/packages/board/index.ts",
       "types": "./lib/types/packages/board/index.d.ts",
@@ -143,7 +133,7 @@
     "dev:dsh:web": "tsx scripts/dsh-dev.ts web",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint --type-aware",
-    "lint:boundaries": "depcruise src playground",
+    "lint:boundaries": "depcruise src playground tests",
     "verify:no-comments": "tsx scripts/verify-no-comments.ts",
     "format": "prettier --write .",
     "format:check": "prettier --check .",

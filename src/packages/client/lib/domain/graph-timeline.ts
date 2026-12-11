@@ -7,7 +7,7 @@ import {
   type SwarmMemberRole,
   type SwarmMemberState,
   type SwarmProjectionSnapshot,
-} from '#protocol'
+} from '@shared'
 
 export type GraphPacingMode = 'even' | 'realtime'
 export type GraphReplaySpeed = 0.5 | 1 | 2 | 4

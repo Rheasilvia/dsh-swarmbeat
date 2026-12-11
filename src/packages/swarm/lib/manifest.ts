@@ -1,8 +1,8 @@
 import { describeBoardStore, type BoardStoreDescriptor } from '#board'
-import { getSwarmProtocolDescriptor, type SwarmProtocolDescriptor } from '#protocol'
+import { getSwarmProtocolDescriptor, type SwarmProtocolDescriptor } from '@shared'
 import { describeWakeEngine, type WakeEngineDescriptor } from '#wake'
 import { SUPPORTED_WORKSPACE_MODES } from '#workspace'
-import type { SwarmWorkspaceMode } from '#protocol'
+import type { SwarmWorkspaceMode } from '@shared'
 
 export interface SwarmRuntimeScaffold {
   readonly protocol: SwarmProtocolDescriptor

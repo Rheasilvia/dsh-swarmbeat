@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
-import type { SwarmMemberView } from '#protocol'
+import type { SwarmMemberView } from '@shared'
 import {
   annotateBoardMessages,
   buildLatestPostByAgentMap,

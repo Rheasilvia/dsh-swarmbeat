@@ -37,7 +37,7 @@
         "patterns": [
           {
             "group": ["../../*"],
-            "message": "Use package.json subpath imports (#protocol, #client/*, etc.) instead of deep relative paths."
+            "message": "Use @shared or package.json subpath imports (#board, #client/*, etc.) instead of deep relative paths."
           }
         ]
       }
@@ -51,7 +51,7 @@
       }
     },
     {
-      "files": ["src/packages/*/lib/**/*.ts", "src/packages/*/lib/**/*.tsx"],
+      "files": ["src/shared/**/*.ts", "src/packages/*/lib/**/*.ts", "src/packages/*/lib/**/*.tsx"],
       "rules": {
         "max-lines": ["error", { "max": 400 }]
       }

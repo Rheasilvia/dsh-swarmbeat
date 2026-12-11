@@ -1,4 +1,4 @@
-import { getSwarmProtocolDescriptor } from '#protocol'
+import { getSwarmProtocolDescriptor } from '@shared'
 
 export interface BoardStoreDescriptor {
   readonly logFileName: 'board.jsonl'

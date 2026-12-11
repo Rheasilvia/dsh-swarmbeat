@@ -3,7 +3,7 @@ import {
   SwarmGraphSnapshotSchema,
   SwarmProjectionSnapshotSchema,
   SwarmSseFrameSchema,
-} from '#protocol'
+} from '@shared'
 import { createInitialSyncSessionState, reduceSyncSession } from './board-sync-machine.ts'
 import {
   formatZodIssue,

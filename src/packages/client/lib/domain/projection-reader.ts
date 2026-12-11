@@ -1,4 +1,4 @@
-import { SwarmProjectionSnapshotSchema, type SwarmProjectionSnapshot } from '#protocol'
+import { SwarmProjectionSnapshotSchema, type SwarmProjectionSnapshot } from '@shared'
 
 export interface SidebarTabView {
   readonly navigation: { readonly address: string }

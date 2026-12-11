@@ -1,4 +1,4 @@
-import type { BoardMessagesResponse, DecoratedBoardMessage } from '#protocol'
+import type { BoardMessagesResponse, DecoratedBoardMessage } from '@shared'
 import {
   advanceContiguousFromMap,
   buildErrorState,

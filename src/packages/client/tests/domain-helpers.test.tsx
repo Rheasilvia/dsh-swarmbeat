@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { DecoratedBoardMessage, SwarmProjectionSnapshot } from '#protocol'
+import type { DecoratedBoardMessage, SwarmProjectionSnapshot } from '@shared'
 import {
   annotateBoardMessages,
   boundaryIntersection,

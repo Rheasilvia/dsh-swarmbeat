@@ -3,7 +3,7 @@ import {
   type DecoratedBoardMessage,
   type SwarmOverviewView,
   type SwarmProjectionSnapshot,
-} from '#protocol'
+} from '@shared'
 import { buildLatestPostByAgentMap } from './board-filter.ts'
 import { extractLeadingBoardStatusTag } from './board-wake-parser.ts'
 import { resolveMemberDisplayState } from './member-display.ts'

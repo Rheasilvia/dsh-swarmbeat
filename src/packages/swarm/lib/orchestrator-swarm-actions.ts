@@ -1,5 +1,5 @@
 import type { Board } from '#board'
-import { buildModelSwitchNotice, getRoleCapabilities, type SwarmMemberRecord } from '#protocol'
+import { buildModelSwitchNotice, getRoleCapabilities, type SwarmMemberRecord } from '@shared'
 import type { WakeEngine, WakeLogger } from '#wake'
 import type { WorkspaceManager } from '#workspace'
 import type { SwarmAgentAdapter } from './adapter.ts'

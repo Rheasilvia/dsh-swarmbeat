@@ -6,7 +6,7 @@ import {
   isNarratorMember,
   type SwarmMemberRole,
   type WorkspaceDescriptor,
-} from '#protocol'
+} from '@shared'
 import { isQuotaError, type SwarmOrchestrator } from '#swarm'
 import {
   grantSessionWritableRoot,

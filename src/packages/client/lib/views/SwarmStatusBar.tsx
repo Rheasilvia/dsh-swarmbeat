@@ -1,5 +1,5 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
-import type { SwarmMemberView, SwarmProjectionSnapshot } from '#protocol'
+import type { SwarmMemberView, SwarmProjectionSnapshot } from '@shared'
 import type { SwarmLocaleKey } from '#client/domain/locales'
 import { canOpenWorkerChat, resolveMemberDisplayState } from '#client/domain/member-display'
 import tokensCss from '#client/primitives/tokens.module.css'

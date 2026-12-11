@@ -1,5 +1,5 @@
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
-import type { SwarmMemberView } from '#protocol'
+import type { SwarmMemberView } from '@shared'
 import { en, SWARM_LOCALE_NAMESPACE, zh } from '#client/domain/locales'
 import { canOpenWorkerChat, workerChatResourceUri } from '#client/domain/member-display'
 import { createBoardSyncStore } from '#client/state/board-sync-store'

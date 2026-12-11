@@ -8,7 +8,7 @@ import {
   SwarmStateEventRecordSchema,
   type SwarmMemberView,
   type SwarmProjectionSnapshot,
-} from '#protocol'
+} from '@shared'
 
 export const SWARM_RUN_NODE_KIND = 'agy-swarm-run' as const
 export const SWARM_STATE_RECORD_TYPE = 'plugin:agy-swarm/state' as const

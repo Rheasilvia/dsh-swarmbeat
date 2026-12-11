@@ -5,8 +5,8 @@ import {
   SWARM_MAX_LIVE_WORKERS_DEFAULT,
   type SwarmMemberRecord,
   type SwarmOverviewView,
-} from '#protocol'
-import { buildMonitorTickPrompt } from '#protocol/prompts'
+} from '@shared'
+import { buildMonitorTickPrompt } from '@shared/prompts'
 import {
   WakeEngine,
   type SettleTurnResult,

@@ -1,7 +1,7 @@
 import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { createElement, type ComponentType, type ReactNode } from 'react'
-import type { SwarmProjectionSnapshot } from '#protocol'
+import type { SwarmProjectionSnapshot } from '@shared'
 import type { SwarmLocaleKey } from '#client/domain/locales'
 import { readSwarmProjection } from '#client/domain/projection-reader'
 import { SlotErrorBoundary } from '#client/primitives/SlotErrorBoundary'

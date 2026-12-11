@@ -12,7 +12,7 @@ import type {
   SwarmOverviewView,
   SwarmProjectionSnapshot,
   SwarmStatusSnapshot,
-} from '#protocol'
+} from '@shared'
 import { ChannelRegistry } from './board-channels.ts'
 import { BoardLog } from './board-log.ts'
 import {

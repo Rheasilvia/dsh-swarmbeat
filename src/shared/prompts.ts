@@ -6,4 +6,4 @@ export {
   MONITOR_SKILL,
   NARRATOR_SKILL,
   WORKER_SECTION,
-} from './lib/prompt-builders.ts'
+} from './prompt-builders.ts'

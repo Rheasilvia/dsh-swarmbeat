@@ -6,7 +6,7 @@ import {
   SWARM_TOOL_NAMES,
   type SwarmMemberRecord,
   type SwarmToolName,
-} from '#protocol'
+} from '@shared'
 import {
   parseCommandArgs,
   PostMessageArgsSchema,

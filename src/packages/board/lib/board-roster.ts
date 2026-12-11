@@ -9,7 +9,7 @@ import {
   type RuntimeMemberRecord,
   type RuntimeStateFile,
   type SwarmMemberRecord,
-} from '#protocol'
+} from '@shared'
 import { nowIso, readJson, writeJsonAtomic } from './fs-store.ts'
 import {
   NATIVE_KEY_SET,

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useReducer } from 'react'
-import type { DecoratedBoardMessage, SwarmGraphSnapshot, SwarmProjectionSnapshot } from '#protocol'
+import type { DecoratedBoardMessage, SwarmGraphSnapshot, SwarmProjectionSnapshot } from '@shared'
 import {
   computeReplayStepDelayMs,
   deriveGraphTimeline,

@@ -1,5 +1,5 @@
 import { createContext, useContext, type ReactNode } from 'react'
-import type { DecoratedBoardMessage, SwarmMemberView, SwarmProjectionSnapshot } from '#protocol'
+import type { DecoratedBoardMessage, SwarmMemberView, SwarmProjectionSnapshot } from '@shared'
 import type { AnnotatedBoardMessage, BoardQuickFilter } from '#client/domain/board-filter'
 import type { BoardOverviewState, SwarmBoardViewTab } from '#client/state/board-sync-types'
 

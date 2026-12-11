@@ -4,7 +4,7 @@ import {
   type CreateWorkspaceOptions,
   type WorkspaceManagerOptions,
 } from './lib/workspace-manager.ts'
-import type { SwarmWorkspaceMode, WorkspaceDescriptor } from '#protocol'
+import type { SwarmWorkspaceMode, WorkspaceDescriptor } from '@shared'
 
 export { WorkspaceManager }
 export type { CreateWorkspaceOptions, WorkspaceDescriptor, WorkspaceManagerOptions }

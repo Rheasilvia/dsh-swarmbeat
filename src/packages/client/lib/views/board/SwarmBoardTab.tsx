@@ -1,6 +1,6 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { useId, useRef, type KeyboardEvent } from 'react'
-import type { SwarmMemberView } from '#protocol'
+import type { SwarmMemberView } from '@shared'
 import type { SwarmLocaleKey } from '#client/domain/locales'
 import tokensCss from '#client/primitives/tokens.module.css'
 import type { BoardSyncState, SwarmBoardViewTab } from '#client/state/board-sync-types'

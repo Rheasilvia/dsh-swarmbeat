@@ -5,7 +5,7 @@ import {
   type DecoratedBoardMessage,
   type SwarmGraphSnapshot,
   type SwarmProjectionSnapshot,
-} from '#protocol'
+} from '@shared'
 import type {
   BoardEndpoint,
   BoardHttpResult,

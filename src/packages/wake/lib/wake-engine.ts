@@ -6,7 +6,7 @@ import {
   seesAllChannels,
   type DecoratedBoardMessage,
   type SwarmMemberRecord,
-} from '#protocol'
+} from '@shared'
 import { buildWakeDeliveryNotice, collectUnreadMessages } from './wake-delivery.ts'
 import type {
   ParkResult,

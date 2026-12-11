@@ -1,6 +1,6 @@
 import type { Board, AddMemberInput, MemberMetadataPatch } from '#board'
-import { getRoleCapabilities, type SwarmMemberRecord } from '#protocol'
-import { buildSystemPrompt } from '#protocol/prompts'
+import { getRoleCapabilities, type SwarmMemberRecord } from '@shared'
+import { buildSystemPrompt } from '@shared/prompts'
 import type { CreatedMemberBinding, SwarmAgentAdapter } from './adapter.ts'
 import { isQuotaError, type EnsureCoordinatorOptions } from './orchestrator-helpers.ts'
 

@@ -5,7 +5,7 @@ import {
   SWARM_MAX_LIVE_WORKERS_DEFAULT,
   SWARM_MAX_POST_BYTES,
   type SwarmMemberRecord,
-} from '#protocol'
+} from '@shared'
 import { byteLength } from './fs-store.ts'
 import type { AppendPostInput, InternalChannelState, MutableMemberRecord } from './board-types.ts'
 

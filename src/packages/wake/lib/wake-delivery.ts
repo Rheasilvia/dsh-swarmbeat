@@ -1,5 +1,5 @@
 import type { Board } from '#board'
-import type { DecoratedBoardMessage, SwarmMemberRecord } from '#protocol'
+import type { DecoratedBoardMessage, SwarmMemberRecord } from '@shared'
 import type { WakeContext, WakeDelivery } from './wake-types.ts'
 
 export function collectUnreadMessages(

@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it } from 'vitest'
-import type { DecoratedBoardMessage } from '#protocol'
+import type { DecoratedBoardMessage } from '@shared'
 import { createMemoryStorageAdapter, createUiPreferencesStore } from '#client/prefs'
 import {
   BoardViewProvider,

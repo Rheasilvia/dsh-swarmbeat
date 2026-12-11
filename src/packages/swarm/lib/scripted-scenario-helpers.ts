@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { isMonitorMember, isNarratorMember, type SwarmMemberRecord } from '#protocol'
+import { isMonitorMember, isNarratorMember, type SwarmMemberRecord } from '@shared'
 import type { SwarmTurnDelivery } from './adapter.ts'
 import type { SwarmOrchestrator } from './orchestrator.ts'
 import {

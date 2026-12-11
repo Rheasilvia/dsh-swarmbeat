@@ -3,7 +3,7 @@ import type {
   SwarmGraphSnapshot,
   SwarmOverviewView,
   SwarmProjectionSnapshot,
-} from '#protocol'
+} from '@shared'
 import type {
   BoardEndpoint,
   BoardHttpResult,

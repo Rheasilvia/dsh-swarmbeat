@@ -1,4 +1,4 @@
-import { SWARM_TOOL_NAMES, type SwarmToolName } from '#protocol'
+import { SWARM_TOOL_NAMES, type SwarmToolName } from '@shared'
 import type { SwarmLocaleKey } from './locales.ts'
 
 export type ToolCardState = 'preparing' | 'running' | 'stopped' | 'error' | 'ok'
