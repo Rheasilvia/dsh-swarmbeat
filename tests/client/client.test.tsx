@@ -1,7 +1,7 @@
 import type { UserTextRule } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { createElement, type ComponentType } from 'react'
+import { createElement } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SwarmMemberView } from '@shared'
 import * as clientPlugin from '@client'
@@ -19,74 +19,21 @@ import {
 } from '@client/ui'
 import { SWARM_SCENARIO_FIXTURES } from '@fixtures/swarm-scenarios'
 import { expectNoA11yViolations } from './helpers/a11y-helper.ts'
+import { applyClientPlugin, type SessionListSnapshot } from './helpers/client-slot-harness.ts'
 import { createClientTranslator } from './helpers/translator.ts'
 
 function captureRegisteredUserTextRules(): {
   readonly commandRule: UserTextRule<'agy-swarm-command'>
   readonly legacyWakeRule: UserTextRule<'agy-swarm-board-wake'>
 } {
-  let commandRule: UserTextRule<'agy-swarm-command'> | undefined
-  let legacyWakeRule: UserTextRule<'agy-swarm-board-wake'> | undefined
-  const effectDisposers: Array<() => void> = []
-  const slotRegistry = {
-    inject: (_name: string, fn: () => unknown) => {
-      fn()
-      return () => {}
-    },
-    register: () => () => {},
-  }
-  const mockCtx = {
-    effect: (fn: () => (() => void) | void) => {
-      const result = fn()
-      if (typeof result === 'function') effectDisposers.push(result)
-      return result
-    },
-    locale: {
-      register: () => () => {},
-      bind: () => (key: string) => createClientTranslator('en')(key as never),
-    },
-    slots: slotRegistry,
-    inject: (_deps: readonly string[], fn: (scope: Record<string, unknown>) => void) => {
-      fn({
-        sidebarRight: { openResource: () => {} },
-        sidebarRightTabs: { register: () => () => {} },
-        slots: slotRegistry,
-        effect: (effectFn: () => (() => void) | void) => {
-          const result = effectFn()
-          if (typeof result === 'function') effectDisposers.push(result)
-          return result
-        },
-        uiConversation: {
-          events: { register: () => () => {} },
-          userText: {
-            register: (rule: UserTextRule<never>) => {
-              if (rule.id === 'agy-swarm-command') {
-                commandRule = rule as unknown as UserTextRule<'agy-swarm-command'>
-              } else if (rule.id === 'agy-swarm-board-wake') {
-                legacyWakeRule = rule as unknown as UserTextRule<'agy-swarm-board-wake'>
-              }
-              return () => {}
-            },
-          },
-        },
-        sessions: {
-          list: {
-            getSnapshot: () => ({ projectionsBySession: {} }),
-            subscribe: () => () => {},
-          },
-        },
-        sessionActivities: {
-          registerSource: () => () => {},
-        },
-      })
-      return () => {}
-    },
-  }
-
-  clientPlugin.apply(mockCtx as never)
-  for (const dispose of effectDisposers) {
-    dispose()
-  }
+  const harness = applyClientPlugin()
+  harness.disposeEffects()
+  const commandRule = harness.registeredUserTextRules.find(
+    (rule) => rule.id === 'agy-swarm-command',
+  ) as unknown as UserTextRule<'agy-swarm-command'> | undefined
+  const legacyWakeRule = harness.registeredUserTextRules.find(
+    (rule) => rule.id === 'agy-swarm-board-wake',
+  ) as unknown as UserTextRule<'agy-swarm-board-wake'> | undefined
   if (commandRule === undefined || legacyWakeRule === undefined) {
     throw new Error('Expected clientPlugin.apply to register both userText rules')
   }
@@ -375,109 +322,16 @@ describe('client package', () => {
 
   it('registers activity icon, mounts sidebarRight board, unifies 6 open-board entry points, and rejects malformed projections', async () => {
     const user = userEvent.setup()
-    const registeredSlots: Array<{
-      readonly descriptor: {
-        readonly name: string
-        readonly key?: string
-        readonly id?: string
-        readonly priority?: number
-        readonly inject?: () => Record<string, unknown>
-      }
-      readonly component: ComponentType<Record<string, unknown>>
-    }> = []
-    const registeredUserTextRules: Array<{ readonly id: string }> = []
-    const registeredEventDefinitions: Array<{ readonly kind: string }> = []
-    const openedResources: string[] = []
-    const effectDisposers: Array<() => void> = []
-    let registeredActivitySource:
-      | {
-          readonly id: string
-          readonly observe: (sessionId: string) => {
-            readonly getSnapshot: () => readonly unknown[]
-          }
-        }
-      | undefined
-    let currentList: {
-      readonly projectionsBySession: Record<string, { readonly values: Record<string, unknown> }>
-    } = { projectionsBySession: {} }
-
-    const slotRegistry = {
-      inject: (_name: string, fn: () => unknown) => {
-        fn()
-        return () => {}
-      },
-      register: (
-        descriptor: {
-          readonly name: string
-          readonly key?: string
-          readonly id?: string
-          readonly priority?: number
-          readonly inject?: () => Record<string, unknown>
-        },
-        component: ComponentType<Record<string, unknown>>,
-      ) => {
-        registeredSlots.push({ descriptor, component })
-        return () => {}
-      },
-    }
-
-    const mockCtx = {
-      effect: (fn: () => (() => void) | void) => {
-        const result = fn()
-        if (typeof result === 'function') effectDisposers.push(result)
-        return result
-      },
-      locale: {
-        register: () => () => {},
-        bind: () => (key: string) => createClientTranslator('en')(key as never),
-      },
-      slots: slotRegistry,
-      inject: (_deps: readonly string[], fn: (scope: Record<string, unknown>) => void) => {
-        fn({
-          sidebarRight: {
-            openResource: (address: string) => {
-              openedResources.push(address)
-            },
-          },
-          sidebarRightTabs: { register: () => () => {} },
-          slots: slotRegistry,
-          effect: (effectFn: () => (() => void) | void) => {
-            const result = effectFn()
-            if (typeof result === 'function') effectDisposers.push(result)
-            return result
-          },
-          uiConversation: {
-            events: {
-              register: (definition: { readonly kind: string }) => {
-                registeredEventDefinitions.push(definition)
-                return () => {}
-              },
-            },
-            userText: {
-              register: (rule: { readonly id: string }) => {
-                registeredUserTextRules.push(rule)
-                return () => {}
-              },
-            },
-          },
-          sessions: {
-            list: {
-              getSnapshot: () => currentList,
-              subscribe: () => () => {},
-            },
-          },
-          sessionActivities: {
-            registerSource: (source: typeof registeredActivitySource) => {
-              registeredActivitySource = source
-              return () => {}
-            },
-          },
-        })
-        return () => {}
-      },
-    }
-
-    clientPlugin.apply(mockCtx as never)
+    let currentList: SessionListSnapshot = { projectionsBySession: {} }
+    const {
+      registeredSlots,
+      registeredUserTextRules,
+      registeredEventDefinitions,
+      openedResources,
+      getActivitySource,
+      disposeEffects,
+    } = applyClientPlugin({ getSessionList: () => currentList })
+    const registeredActivitySource = getActivitySource()
 
     const activityIconEntry = registeredSlots.find(
       (entry) =>
@@ -774,19 +628,14 @@ describe('client package', () => {
       expect(within(triggerRender.container).getByText('Continuing goal')).toBeInTheDocument()
       errorSpy.mockRestore()
 
-      for (const dispose of effectDisposers) {
-        dispose()
-      }
-      effectDisposers.length = 0
+      disposeEffects()
 
       const fetchCountBefore = fetchSpy.mock.calls.length
       runHandlers.openBoard(fixture.snapshot.swarmId)
       expect(fetchSpy.mock.calls.length).toBe(fetchCountBefore)
     } finally {
       fetchSpy.mockRestore()
-      for (const dispose of effectDisposers) {
-        dispose()
-      }
+      disposeEffects()
     }
   })
 

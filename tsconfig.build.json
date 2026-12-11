@@ -8,6 +8,5 @@
     "outDir": "./lib/types",
     "rootDir": "./src"
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx"],
-  "exclude": ["src/**/tests/**"]
+  "include": ["src/**/*.ts", "src/**/*.tsx"]
 }

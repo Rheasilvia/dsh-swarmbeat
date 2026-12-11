@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { isSwarmWorkspaceMode, SUPPORTED_WORKSPACE_MODES, WorkspaceManager } from '@host/workspace'
+import { WorkspaceManager } from '@host/workspace'
 
 const createdDirs: string[] = []
 
@@ -38,12 +38,17 @@ afterEach(() => {
 })
 
 describe('workspace package', () => {
-  it('validates supported workspace isolation modes', () => {
-    expect(SUPPORTED_WORKSPACE_MODES).toEqual(['inherit', 'share', 'branch'])
-    expect(isSwarmWorkspaceMode('inherit')).toBe(true)
-    expect(isSwarmWorkspaceMode('share')).toBe(true)
-    expect(isSwarmWorkspaceMode('branch')).toBe(true)
-    expect(isSwarmWorkspaceMode('unknown')).toBe(false)
+  it('supports inherit, share, and branch modes and rejects unsupported workspace modes', () => {
+    const root = makeTempDir('dsh-agy-ws-modes-')
+    const baseDir = makeTempDir('dsh-agy-ws-modes-data-')
+    const manager = new WorkspaceManager({ root, baseDir })
+
+    expect(manager.create({ memberName: 'm-inherit', kind: 'inherit' }).kind).toBe('inherit')
+    expect(manager.create({ memberName: 'm-share', kind: 'share' }).kind).toBe('share')
+    expect(manager.create({ memberName: 'm-branch', kind: 'branch' }).kind).toBe('branch')
+    expect(() => manager.create({ memberName: 'm-invalid', kind: 'unknown' as never })).toThrow(
+      /unsupported workspace action/i,
+    )
   })
 
   it('keeps inherit workspace untouched on remove', () => {

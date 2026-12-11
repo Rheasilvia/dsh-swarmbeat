@@ -264,6 +264,13 @@ module.exports = {
       },
     },
     {
+      name: 'client-dsh-layer',
+      comment: 'Client dsh layer must not import public client entrypoints or playground.',
+      severity: 'error',
+      from: { path: '^src/client/dsh/' },
+      to: { path: '^src/client/(index|sync|prefs|ui)\\.ts$|^playground/' },
+    },
+    {
       name: 'src-no-playground',
       comment: 'Production modules in src/ must never depend on playground/.',
       severity: 'error',
