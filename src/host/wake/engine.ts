@@ -1,0 +1,317 @@
+import type { Board } from '@host/board'
+import {
+  evaluateMemberPostWake,
+  getRoleCapabilities,
+  isMemberWakeBlocked,
+  seesAllChannels,
+  type DecoratedBoardMessage,
+  type SwarmMemberRecord,
+} from '@shared'
+import { buildWakeDeliveryNotice, collectUnreadMessages } from './delivery.ts'
+import type {
+  ParkResult,
+  SettleTurnResult,
+  StopCheckResult,
+  WakeContext,
+  WakeDelivery,
+  WakeEngineOptions,
+  WakeLogger,
+} from './types.ts'
+
+export class WakeEngine {
+  readonly board: Board
+  readonly swarmId: string
+
+  private readonly coordinatorCoalesceMs: number
+  private readonly logger: WakeLogger
+  private readonly onWake?:
+    ((member: SwarmMemberRecord, delivery: WakeDelivery) => Promise<void> | void) | undefined
+  private readonly pending = new Set<string>()
+  private readonly pendingContext = new Map<string, WakeContext>()
+  private readonly timers = new Map<string, ReturnType<typeof setTimeout>>()
+  private readonly unsubscribePost: () => void
+  private closed = false
+
+  constructor(options: WakeEngineOptions) {
+    this.board = options.board
+    this.swarmId = options.swarmId ?? options.board.swarmId
+    this.coordinatorCoalesceMs = Math.max(0, options.coordinatorCoalesceMs ?? 0)
+    this.logger = options.logger ?? {
+      warn: (message: string) => process.stderr.write(`${message}\n`),
+      error: (message: string) => process.stderr.write(`${message}\n`),
+    }
+    this.onWake = options.onWake
+    this.unsubscribePost = this.board.onPost((msg) => {
+      this.evaluatePost(msg)
+    })
+  }
+
+  close(): void {
+    this.closed = true
+    for (const timer of this.timers.values()) {
+      clearTimeout(timer)
+    }
+    this.timers.clear()
+    this.pendingContext.clear()
+    this.pending.clear()
+    this.unsubscribePost()
+  }
+
+  private cancelPendingTimer(name: string): void {
+    const timer = this.timers.get(name)
+    if (timer !== undefined) {
+      clearTimeout(timer)
+      this.timers.delete(name)
+    }
+    this.pendingContext.delete(name)
+    this.pending.delete(name)
+  }
+
+  concerns(
+    member: SwarmMemberRecord,
+    msg: DecoratedBoardMessage,
+    options: { readonly mentionsOnly?: boolean } = {},
+  ): boolean {
+    return this.board.concerns(member, msg, options)
+  }
+
+  unreadFor(
+    member: SwarmMemberRecord,
+    afterSeq: number,
+    options: { readonly mentionsOnly?: boolean } = {},
+  ): readonly DecoratedBoardMessage[] {
+    return collectUnreadMessages(this.board, member, afterSeq, options)
+  }
+
+  unreadMentions(member: SwarmMemberRecord): readonly DecoratedBoardMessage[] {
+    return this.unreadFor(member, Math.max(member.last_read_seq, 0), { mentionsOnly: true })
+  }
+
+  park(
+    name: string,
+    options: { readonly since: number; readonly mentionsOnly?: boolean },
+  ): ParkResult {
+    const member = this.board.member(name)
+    if (member === null) {
+      throw new Error(`no swarm member named ${JSON.stringify(name)}`)
+    }
+    if (member.killed) {
+      throw new Error(`member ${JSON.stringify(name)} has been killed`)
+    }
+    const sinceSeq = Number(options.since)
+    if (!Number.isFinite(sinceSeq) || sinceSeq < 0) {
+      throw new Error('swarm_wait requires since: the highest board sequence number you have read')
+    }
+    const mentionsOnly = options.mentionsOnly !== false
+
+    const behind: DecoratedBoardMessage[] = []
+    for (const post of this.board.posts()) {
+      if (post.seq <= member.last_read_seq || post.seq > sinceSeq || post.agent === member.name) {
+        continue
+      }
+      const decorated = this.board.decorateMessage(post)
+      if (this.concerns(member, decorated, { mentionsOnly: true })) {
+        behind.push(decorated)
+      }
+    }
+    const firstBehind = behind[0]
+    if (firstBehind !== undefined) {
+      this.cancelPendingTimer(name)
+      this.board.markParkBlocked(name, sinceSeq)
+      this.board.transitionMember(name, { type: 'block_park' })
+      return {
+        parked: false,
+        blocked: true,
+        reason: 'unread_before_since',
+        messages: behind,
+        note: `Unread #${String(firstBehind.seq)} calls on you and is not below since #${String(sinceSeq)}; read on from it with since=${String(firstBehind.seq)} until you reach the head before you swarm_wait.`,
+      }
+    }
+
+    const already = this.unreadFor(member, sinceSeq, { mentionsOnly })
+    if (already.length > 0) {
+      this.cancelPendingTimer(name)
+      this.board.transitionMember(name, { type: 'resume_working' })
+      return {
+        parked: false,
+        blocked: false,
+        reason: 'unread',
+        messages: already,
+      }
+    }
+
+    this.cancelPendingTimer(name)
+    this.board.transitionMember(name, { type: 'park', since: sinceSeq, mentionsOnly })
+    return { parked: true, since: sinceSeq, mentionsOnly }
+  }
+
+  evaluatePost(msg: DecoratedBoardMessage): void {
+    if (this.closed) return
+    for (const member of this.board.allMembers()) {
+      const decision = evaluateMemberPostWake(
+        member,
+        this.board.finished,
+        { seq: msg.seq, agent: msg.agent, text: msg.text },
+        {
+          isChannelVisible: () => {
+            const ch = msg.channel
+            return (
+              ch === 'main' ||
+              seesAllChannels(member) ||
+              member.channels.map((entry) => entry.toLowerCase()).includes(ch.toLowerCase())
+            )
+          },
+          concernsMember: (mentionsOnly) => this.concerns(member, msg, { mentionsOnly }),
+        },
+      )
+      switch (decision.action) {
+        case 'ignore':
+          continue
+        case 'self_read':
+          this.board.markRead(member.name, decision.seq)
+          continue
+        case 'schedule_wake':
+          this.scheduleWake(member.name, {
+            reason: decision.reason,
+            triggerSeq: decision.triggerSeq,
+          })
+          continue
+        case 'missed_doorbell':
+          this.logger.warn(
+            `native swarm: swarm ${this.swarmId}: #${String(msg.seq)} by ${JSON.stringify(msg.agent)} mentions parked member ${JSON.stringify(member.name)} (wake=${member.wake_mode}, wait_since=${String(decision.waitSince)}, last_read=${String(member.last_read_seq)}) but rings no doorbell`,
+          )
+          continue
+      }
+    }
+  }
+
+  scheduleWake(name: string, context: WakeContext): void {
+    if (this.closed) return
+    const member = this.board.member(name)
+    if (member === null || isMemberWakeBlocked(member, this.board.finished)) return
+    const delayMs = getRoleCapabilities(member).coalescesWakes ? this.coordinatorCoalesceMs : 0
+    if (delayMs > 0) {
+      this.pendingContext.set(name, context)
+      if (this.timers.has(name)) return
+      this.pending.add(name)
+      const timer = setTimeout(() => {
+        this.timers.delete(name)
+        const latest = this.pendingContext.get(name) ?? context
+        this.pendingContext.delete(name)
+        void this.flushScheduledWake(name, latest)
+      }, delayMs)
+      this.timers.set(name, timer)
+      return
+    }
+    if (this.pending.has(name)) return
+    this.pending.add(name)
+    queueMicrotask(() => {
+      void this.flushScheduledWake(name, context)
+    })
+  }
+
+  async wake(
+    name: string,
+    context: { readonly reason?: string; readonly triggerSeq?: number | null } = {},
+  ): Promise<WakeDelivery | null> {
+    const member = this.board.member(name)
+    if (member === null || isMemberWakeBlocked(member, this.board.finished)) return null
+    this.cancelPendingTimer(name)
+    const wakeReason = member.status === 'stopped' ? 'revive' : (context.reason ?? 'mention')
+    const messages = this.unreadFor(member, Math.max(member.last_read_seq, 0), {
+      mentionsOnly: false,
+    })
+    const lastMessage = messages[messages.length - 1]
+    if (lastMessage !== undefined) {
+      this.board.markSeen(name, lastMessage.seq)
+    }
+    this.board.transitionMember(name, { type: 'wake' })
+    const delivery = this.buildDelivery(member, messages, {
+      reason: wakeReason,
+      triggerSeq: context.triggerSeq ?? null,
+    })
+    try {
+      await this.onWake?.(member, delivery)
+    } catch (error) {
+      const text = error instanceof Error ? (error.stack ?? error.message) : String(error)
+      this.logger.error(`wake ${name} failed: ${text}`)
+    }
+    return delivery
+  }
+
+  buildDelivery(
+    member: SwarmMemberRecord,
+    messages: readonly DecoratedBoardMessage[],
+    context: WakeContext,
+  ): WakeDelivery {
+    return buildWakeDeliveryNotice(member, messages, context)
+  }
+
+  checkStop(name: string): StopCheckResult {
+    const member = this.board.member(name)
+    if (member === null || member.killed || member.finished) {
+      return { allow: true }
+    }
+    const unread = this.unreadMentions(member)
+    const firstUnread = unread[0]
+    if (firstUnread === undefined) {
+      return { allow: true }
+    }
+    this.board.markParkBlocked(name, firstUnread.seq)
+    return {
+      allow: false,
+      unread,
+      note: `Unread #${String(firstUnread.seq)} calls on you and is not on this page; read on from it with since=${String(firstUnread.seq)} until you reach the head before you swarm_wait.`,
+    }
+  }
+
+  async settleAfterTurn(
+    name: string,
+    options: { readonly finished?: boolean } = {},
+  ): Promise<SettleTurnResult> {
+    const member = this.board.member(name)
+    if (member === null || member.killed || options.finished === true) {
+      return { action: 'none' }
+    }
+    const guard = this.checkStop(name)
+    if (!guard.allow) {
+      const lastUnread = guard.unread[guard.unread.length - 1]
+      await this.wake(name, {
+        reason: 'park_guard',
+        triggerSeq: lastUnread?.seq ?? null,
+      })
+      return {
+        action: 'woke',
+        blocked: true,
+        messages: guard.unread,
+        note: guard.note,
+      }
+    }
+    const unread = this.unreadFor(member, Math.max(member.last_read_seq, 0), {
+      mentionsOnly: false,
+    })
+    const lastUnread = unread[unread.length - 1]
+    if (lastUnread !== undefined) {
+      await this.wake(name, {
+        reason: 'turn_end',
+        triggerSeq: lastUnread.seq,
+      })
+      return { action: 'woke', messages: unread }
+    }
+    this.board.transitionMember(name, {
+      type: 'park',
+      since: member.last_read_seq > 0 ? member.last_read_seq : this.board.head,
+      mentionsOnly: true,
+    })
+    return { action: 'parked' }
+  }
+
+  private async flushScheduledWake(name: string, context: WakeContext): Promise<void> {
+    this.pending.delete(name)
+    if (this.closed) return
+    const current = this.board.member(name)
+    if (current === null || isMemberWakeBlocked(current, this.board.finished)) return
+    if (current.status === 'working' && current.wake_mode === 'working') return
+    await this.wake(name, context)
+  }
+}

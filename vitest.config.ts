@@ -9,6 +9,7 @@ export default defineConfig({
       provider: 'v8',
       include: [
         'src/shared/**/*.ts',
+        'src/host/{board,wake,workspace,swarm}/**/*.ts',
         'src/packages/*/index.ts',
         'src/packages/*/lib/**/*.ts',
         'src/packages/*/lib/**/*.tsx',
@@ -22,7 +23,8 @@ export default defineConfig({
           name: 'node',
           environment: 'node',
           include: [
-            'src/packages/{board,wake,workspace,swarm,host}/tests/**/*.test.ts',
+            'tests/host/**/*.test.ts',
+            'src/packages/host/tests/**/*.test.ts',
             'tests/shared/**/*.test.ts',
             'tests/*.test.ts',
           ],

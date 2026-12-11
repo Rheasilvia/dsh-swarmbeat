@@ -3,7 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { boundContextSummary, createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
-import type { CreateMemberSpec, SwarmTurnDelivery } from '#swarm'
+import type { CreateMemberSpec, SwarmTurnDelivery } from '@host/swarm'
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {

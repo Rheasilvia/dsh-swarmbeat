@@ -82,18 +82,99 @@ module.exports = {
       to: { path: '(^|/)react(/|$)' },
     },
     {
+      name: 'src-no-tests',
+      comment: 'Production code in src/ must never import from tests/.',
+      severity: 'error',
+      from: { path: '^src/' },
+      to: { path: '^tests/' },
+    },
+    {
+      name: 'host-board-entrypoint-boundary',
+      comment:
+        'Only src/host/board/index.ts is public; internal modules are private to src/host/board/.',
+      severity: 'error',
+      from: { pathNot: '^src/host/board/' },
+      to: {
+        path: '^src/host/board/',
+        pathNot: '^src/host/board/index\\.ts$',
+      },
+    },
+    {
+      name: 'host-wake-entrypoint-boundary',
+      comment:
+        'Only src/host/wake/index.ts is public; internal modules are private to src/host/wake/.',
+      severity: 'error',
+      from: { pathNot: '^src/host/wake/' },
+      to: {
+        path: '^src/host/wake/',
+        pathNot: '^src/host/wake/index\\.ts$',
+      },
+    },
+    {
+      name: 'host-workspace-entrypoint-boundary',
+      comment:
+        'Only src/host/workspace/index.ts is public; internal modules are private to src/host/workspace/.',
+      severity: 'error',
+      from: { pathNot: '^src/host/workspace/' },
+      to: {
+        path: '^src/host/workspace/',
+        pathNot: '^src/host/workspace/index\\.ts$',
+      },
+    },
+    {
+      name: 'host-swarm-entrypoint-boundary',
+      comment:
+        'Only src/host/swarm/index.ts is public; internal modules are private to src/host/swarm/.',
+      severity: 'error',
+      from: { pathNot: '^src/host/swarm/' },
+      to: {
+        path: '^src/host/swarm/',
+        pathNot: '^src/host/swarm/index\\.ts$',
+      },
+    },
+    {
+      name: 'host-engines-dag-board',
+      comment:
+        'Host board engine may depend only on shared, never wake, workspace, swarm, or host.',
+      severity: 'error',
+      from: { path: '^src/host/board/' },
+      to: { path: `^src/host/(wake|workspace|swarm)/|^${R}/host/` },
+    },
+    {
+      name: 'host-engines-dag-workspace',
+      comment:
+        'Host workspace engine may depend only on shared, never board, wake, swarm, or host.',
+      severity: 'error',
+      from: { path: '^src/host/workspace/' },
+      to: { path: `^src/host/(board|wake|swarm)/|^${R}/host/` },
+    },
+    {
+      name: 'host-engines-dag-wake',
+      comment: 'Host wake engine may depend on shared and board, never workspace, swarm, or host.',
+      severity: 'error',
+      from: { path: '^src/host/wake/' },
+      to: { path: `^src/host/(workspace|swarm)/|^${R}/host/` },
+    },
+    {
+      name: 'host-engines-dag-swarm',
+      comment: 'Host swarm engine may depend on engines and shared, never outer host adapters.',
+      severity: 'error',
+      from: { path: '^src/host/swarm/' },
+      to: { path: `^${R}/host/` },
+    },
+    {
       name: 'client-no-node-packages',
       comment: 'Browser client package may depend only on protocol, never Node runtime packages.',
       severity: 'error',
       from: { path: `^${R}/client/` },
-      to: { path: `^${R}/(board|wake|workspace|swarm|host)/` },
+      to: { path: `^${R}/host/|^src/host/` },
     },
     {
       name: 'node-packages-no-client',
       comment: 'Node and domain packages must never depend on the browser client package.',
       severity: 'error',
-      from: { path: `^${R}/(board|wake|workspace|swarm|host)/` },
-      to: { path: `^${R}/client/` },
+      from: { path: `^${R}/host/|^src/host/(board|wake|workspace|swarm)/` },
+      to: { path: `^${R}/client/|^src/client/` },
     },
     {
       name: 'client-domain-layer',
