@@ -16,7 +16,7 @@ export default defineConfig({
         'src/client/**/*.ts',
         'src/client/**/*.tsx',
       ],
-      exclude: ['src/packages/**/tests/**', 'src/client/playground/**', 'src/client/preview.tsx'],
+      exclude: ['src/packages/**/tests/**'],
     },
     projects: [
       {
@@ -37,7 +37,7 @@ export default defineConfig({
           name: 'client',
           environment: 'jsdom',
           setupFiles: ['./vitest.client.setup.ts'],
-          include: ['tests/client/**/*.test.tsx'],
+          include: ['tests/client/**/*.test.tsx', 'tests/playground/**/*.test.tsx'],
           css: {
             modules: {
               classNameStrategy: 'non-scoped',

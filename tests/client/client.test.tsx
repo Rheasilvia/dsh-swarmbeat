@@ -1,16 +1,10 @@
 import type { UserTextRule } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { createElement, StrictMode, type ComponentType } from 'react'
+import { createElement, type ComponentType } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SwarmMemberView } from '@shared'
 import * as clientPlugin from '@client'
-import {
-  UI_PREFS_STORAGE_KEY,
-  createMemoryStorageAdapter,
-  createUiPreferencesStore,
-} from '@client/prefs'
-import { SwarmPlaygroundWorkbench, createPlaygroundPreferencesStore } from '@client/preview'
 import { createStaticBoardSyncState, type BoardSyncState } from '@client/sync'
 import {
   SwarmBoardTab,
@@ -281,7 +275,7 @@ describe('client package', () => {
     expect(screen.getByTestId('swarm-overview-error')).toHaveTextContent('Schema mismatch')
   })
 
-  it('renders discriminated BoardSyncState variants and Playground sync mode simulation', async () => {
+  it('renders discriminated BoardSyncState variants', async () => {
     const user = userEvent.setup()
     const fixture = SWARM_SCENARIO_FIXTURES.default
     const t = createClientTranslator('en')
@@ -377,80 +371,6 @@ describe('client package', () => {
     expect(screen.getByTestId('swarm-board-sync-banner')).toHaveTextContent('Catch-up timeout')
     await user.click(screen.getByRole('button', { name: 'Retry' }))
     expect(onRetry).toHaveBeenCalledTimes(3)
-
-    cleanup()
-    render(<SwarmPlaygroundWorkbench initialLocale="en" />)
-    const syncSelect = screen.getByRole('combobox', { name: 'Sync State' })
-    await user.selectOptions(syncSelect, 'error')
-    expect(screen.getByTestId('swarm-board-error')).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Retry' }))
-    expect(screen.queryByTestId('swarm-board-error')).toBeNull()
-  })
-
-  it('switches across all 4 Playground scenarios and locales', async () => {
-    const user = userEvent.setup()
-    render(<SwarmPlaygroundWorkbench initialLocale="en" />)
-
-    await user.click(screen.getByRole('button', { name: /Fork/i }))
-    expect(
-      screen.getByRole('heading', { name: SWARM_SCENARIO_FIXTURES.fork.snapshot.title }),
-    ).toBeInTheDocument()
-
-    await user.click(screen.getByRole('button', { name: /Quota/i }))
-    expect(
-      screen.getByRole('heading', { name: SWARM_SCENARIO_FIXTURES.quota.snapshot.title }),
-    ).toBeInTheDocument()
-
-    await user.click(screen.getByRole('button', { name: /Stall/i }))
-    expect(
-      screen.getByRole('heading', { name: SWARM_SCENARIO_FIXTURES.stall.snapshot.title }),
-    ).toBeInTheDocument()
-
-    cleanup()
-    const storage = createMemoryStorageAdapter()
-    const pgPrefsStore = createPlaygroundPreferencesStore({ storage })
-    const uiPrefsStore = createUiPreferencesStore({ storage })
-    const renderedWorkbench = render(
-      <SwarmPlaygroundWorkbench playgroundPrefsStore={pgPrefsStore} uiPrefsStore={uiPrefsStore} />,
-    )
-    expect(document.documentElement.lang).toBe('zh')
-    await expectNoA11yViolations(renderedWorkbench.container)
-
-    const workbench = screen.getByTestId('swarm-playground-workbench')
-    const shellChildren = workbench.querySelectorAll(
-      ':scope > header, :scope > div, :scope > div > div',
-    )
-    expect(shellChildren.length).toBeGreaterThan(0)
-    for (const el of shellChildren) {
-      expect(el.getAttribute('style')).toBeNull()
-    }
-
-    await user.click(screen.getByRole('button', { name: 'EN' }))
-    expect(document.documentElement.lang).toBe('en')
-    await user.click(screen.getByRole('button', { name: /Quota/i }))
-    expect(pgPrefsStore.getSnapshot().locale).toBe('en')
-    expect(pgPrefsStore.getSnapshot().scenario).toBe('quota')
-
-    await user.click(screen.getByRole('tab', { name: 'Members' }))
-    expect(
-      uiPrefsStore.getSnapshot().swarms[SWARM_SCENARIO_FIXTURES.quota.snapshot.swarmId]?.activeTab,
-    ).toBe('members')
-    expect(storage.getItem(UI_PREFS_STORAGE_KEY)).toBeTruthy()
-    pgPrefsStore.dispose()
-    uiPrefsStore.dispose()
-
-    cleanup()
-    render(
-      <StrictMode>
-        <SwarmPlaygroundWorkbench initialLocale="en" />
-      </StrictMode>,
-    )
-    await user.click(screen.getByRole('button', { name: '中文' }))
-    expect(document.documentElement.lang).toBe('zh')
-    await user.click(screen.getByRole('button', { name: /Fork/i }))
-    expect(
-      screen.getByRole('heading', { name: SWARM_SCENARIO_FIXTURES.fork.snapshot.title }),
-    ).toBeInTheDocument()
   })
 
   it('registers activity icon, mounts sidebarRight board, unifies 6 open-board entry points, and rejects malformed projections', async () => {

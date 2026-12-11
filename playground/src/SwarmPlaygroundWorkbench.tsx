@@ -1,7 +1,6 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { useEffect, useState } from 'react'
 import type { SwarmMemberView, SwarmProjectionSnapshot } from '@shared'
-import { workerChatResourceUri } from '@client/domain/member-display'
 import {
   createStaticBoardSyncState,
   type BoardOverviewState,
@@ -23,9 +22,10 @@ import {
   SwarmStatusBar,
   SwarmToolCard,
   SwarmTurnTriggerView,
+  swarmTokensCss,
+  workerChatResourceUri,
   type SwarmLocaleKey,
 } from '@client/ui'
-import tokensCss from '@client/components/tokens.module.css'
 import { SWARM_SCENARIO_FIXTURES, type PreviewScenarioId } from '@fixtures/swarm-scenarios'
 import { createPlaygroundTranslator, type PlaygroundLocale } from './playground-locales.ts'
 import {
@@ -172,7 +172,7 @@ export function SwarmPlaygroundWorkbench({
 
   return (
     <div
-      className={`${tokensCss['swarmTokens']} ${css['root']}`}
+      className={`${swarmTokensCss['swarmTokens']} ${css['root']}`}
       data-testid="swarm-playground-workbench"
     >
       <header className={css['topBar']}>

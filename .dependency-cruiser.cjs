@@ -87,7 +87,7 @@ module.exports = {
       name: 'src-no-tests',
       comment: 'Production code in src/ must never import from tests/.',
       severity: 'error',
-      from: { path: '^src/', pathNot: '^src/client/playground/' },
+      from: { path: '^src/' },
       to: { path: '^tests/' },
     },
     {
@@ -196,7 +196,7 @@ module.exports = {
       from: { pathNot: '^src/client/|^tests/client/unit/' },
       to: {
         path: '^src/client/',
-        pathNot: '^src/client/(index|sync|prefs|ui)\\.ts$|^src/client/preview\\.tsx$',
+        pathNot: '^src/client/(index|sync|prefs|ui)\\.ts$',
       },
     },
     {
@@ -208,15 +208,16 @@ module.exports = {
       to: {
         path: '^src/client/',
         pathNot:
-          '^src/client/(index|sync|prefs|ui)\\.ts$|^src/client/preview\\.tsx$|^src/client/(domain|state|hooks)/|^src/client/features/(board|graph)/(BoardViewContext|useBoardController|.*-reducer)\\.tsx?$',
+          '^src/client/(index|sync|prefs|ui)\\.ts$|^src/client/(domain|state|hooks)/|^src/client/features/(board|graph)/(BoardViewContext|useBoardController|.*-reducer)\\.tsx?$',
       },
     },
     {
       name: 'client-ui-no-dsh',
-      comment: 'Internal UI seam must never re-export DSH slot mounts or playground modules.',
+      comment:
+        'Internal UI seam must never re-export DSH slot mounts, client index, or playground modules.',
       severity: 'error',
       from: { path: '^src/client/ui\\.ts$' },
-      to: { path: '^src/client/(dsh|playground|preview\\.tsx|index\\.ts)' },
+      to: { path: '^src/client/(dsh|index\\.ts)|^playground/' },
     },
     {
       name: 'client-no-node-builtins',
@@ -248,7 +249,7 @@ module.exports = {
       severity: 'error',
       from: { path: '^src/client/domain/' },
       to: {
-        path: '^src/client/(state|hooks|components|features|dsh|playground|index\\.ts|sync\\.ts|prefs\\.ts|ui\\.ts|preview\\.tsx)',
+        path: '^src/client/(state|hooks|components|features|dsh|index\\.ts|sync\\.ts|prefs\\.ts|ui\\.ts)',
       },
     },
     {
@@ -264,7 +265,7 @@ module.exports = {
       severity: 'error',
       from: { path: '^src/client/state/' },
       to: {
-        path: '^src/client/(hooks|components|features|dsh|playground|index\\.ts|sync\\.ts|prefs\\.ts|ui\\.ts|preview\\.tsx)',
+        path: '^src/client/(hooks|components|features|dsh|index\\.ts|sync\\.ts|prefs\\.ts|ui\\.ts)',
       },
     },
     {
@@ -281,7 +282,7 @@ module.exports = {
       severity: 'error',
       from: { path: '^src/client/hooks/' },
       to: {
-        path: '^src/client/(components|features|dsh|playground|index\\.ts|sync\\.ts|prefs\\.ts|ui\\.ts|preview\\.tsx)',
+        path: '^src/client/(components|features|dsh|index\\.ts|sync\\.ts|prefs\\.ts|ui\\.ts)',
       },
     },
     {
@@ -290,33 +291,40 @@ module.exports = {
       severity: 'error',
       from: { path: '^src/client/components/' },
       to: {
-        path: '^src/client/(features|dsh|playground|index\\.ts|sync\\.ts|prefs\\.ts|ui\\.ts|preview\\.tsx)',
+        path: '^src/client/(features|dsh|index\\.ts|sync\\.ts|prefs\\.ts|ui\\.ts)',
       },
     },
     {
       name: 'client-features-layer',
-      comment: 'Client features layer may not depend on dsh host adapters or playground.',
+      comment: 'Client features layer may not depend on dsh host adapters.',
       severity: 'error',
       from: { path: '^src/client/features/' },
       to: {
-        path: '^src/client/(dsh|playground|index\\.ts|sync\\.ts|prefs\\.ts|ui\\.ts|preview\\.tsx)',
+        path: '^src/client/(dsh|index\\.ts|sync\\.ts|prefs\\.ts|ui\\.ts)',
       },
     },
     {
-      name: 'client-prod-no-playground',
-      comment: 'Production client modules must never depend on playground or test fixtures.',
+      name: 'src-no-playground',
+      comment: 'Production modules in src/ must never depend on playground/.',
       severity: 'error',
-      from: { path: '^src/client/', pathNot: '^src/client/(playground/|preview\\.tsx$)' },
-      to: { path: '^src/client/(playground/|preview\\.tsx$)|^tests/fixtures/' },
+      from: { path: '^src/' },
+      to: { path: '^playground/' },
     },
     {
-      name: 'client-playground-no-dsh',
-      comment:
-        'Playground modules must never depend on DSH slot mount adapters, client index, or host.',
+      name: 'tests-client-no-playground',
+      comment: 'Client tests must never depend on playground/.',
       severity: 'error',
-      from: { path: '^src/client/playground/|^playground/' },
+      from: { path: '^tests/client/' },
+      to: { path: '^playground/' },
+    },
+    {
+      name: 'playground-isolation',
+      comment:
+        'Playground may only import @client/{sync,prefs,ui}, @shared, and tests/fixtures/ — never src/client/index.ts, internal client layers, or src/host/.',
+      severity: 'error',
+      from: { path: '^playground/' },
       to: {
-        path: `^src/client/(index\\.ts$|dsh/)|^${R}/(board|wake|workspace|swarm|host)/|^src/host/`,
+        path: '^src/(?!shared/(index|prompts)\\.ts$|client/(sync|prefs|ui)\\.ts$)|^tests/(?!fixtures/)',
       },
     },
   ],
