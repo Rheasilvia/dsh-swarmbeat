@@ -154,7 +154,7 @@ const hostConfig: UserConfig = {
 const clientConfig: UserConfig = {
   name: 'dsh-agy-swarm/client',
   entry: {
-    client: 'src/client.ts',
+    client: 'src/client/index.ts',
   },
   outDir: 'lib',
   format: 'cjs',

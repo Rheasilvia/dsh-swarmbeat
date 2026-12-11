@@ -1,0 +1,136 @@
+import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { useState } from 'react'
+import type { SwarmLocaleKey } from '@client/domain/locales'
+import {
+  resolveToolStateKey,
+  resolveToolTitleKey,
+  summarizeToolCardArgs,
+  type ToolCardState,
+} from '@client/domain/tool-card-descriptors'
+import { SwarmGlyph } from '@client/components/SwarmIcons'
+import tokensCss from '@client/components/tokens.module.css'
+import css from './SwarmChatCards.module.css'
+
+export interface SwarmCommandCardProps {
+  readonly node: {
+    readonly args: string | null
+    readonly outcome: { readonly kind: 'success' | 'error'; readonly text?: string } | null
+  }
+  readonly t: Translate<SwarmLocaleKey>
+}
+
+export interface SwarmToolCardProps {
+  readonly phase: 'preparing' | 'start' | 'result'
+  readonly toolName: string
+  readonly block: {
+    readonly argsRaw?: string
+    readonly call?: { readonly argsRaw?: string }
+    readonly kind?: string
+    readonly content?: ReadonlyArray<{ readonly type?: string; readonly text?: string }>
+    readonly error?: { readonly name?: string; readonly code?: string }
+    readonly isError?: boolean
+  }
+  readonly t: Translate<SwarmLocaleKey>
+}
+
+export function SwarmCommandCard({ node, t }: SwarmCommandCardProps) {
+  const [expanded, setExpanded] = useState(false)
+  const running = node.outcome === null
+  const failed = node.outcome?.kind === 'error'
+  const state = running ? 'running' : failed ? 'error' : 'ok'
+  const statusText = running
+    ? t('chat.commandRunning')
+    : failed
+      ? t('chat.commandFailed')
+      : t('chat.commandDone')
+  const goalPreview = node.args?.trim() ?? ''
+  const detailText = node.outcome?.text ?? ''
+  const canExpand = detailText.length > 0 && (failed || detailText.includes('\n'))
+
+  return (
+    <div
+      className={`${tokensCss['swarmTokens']} ${css['cardRow']}`}
+      data-testid="swarm-command-card"
+      data-state={state}
+    >
+      <button
+        type="button"
+        className={css['rowButton']}
+        disabled={!canExpand}
+        aria-expanded={canExpand ? expanded : undefined}
+        onClick={() => {
+          if (canExpand) setExpanded((prev) => !prev)
+        }}
+      >
+        <span className={css['iconBox']}>
+          <SwarmGlyph size={14} />
+        </span>
+        <span className={css['cardTitle']}>{t('chat.commandTitle')}</span>
+        <span className={css['cardSummary']}>
+          {goalPreview.length > 0 ? `${statusText} · ${goalPreview}` : statusText}
+        </span>
+        <span className={css['cardState']}>{statusText}</span>
+      </button>
+      {expanded && canExpand ? <pre className={css['detailsPre']}>{detailText}</pre> : null}
+    </div>
+  )
+}
+
+export function SwarmToolCard({ phase, toolName, block, t }: SwarmToolCardProps) {
+  const [expanded, setExpanded] = useState(false)
+  const settled = phase === 'result' && block.kind !== undefined
+  const state: ToolCardState =
+    phase === 'preparing'
+      ? 'preparing'
+      : !settled
+        ? 'running'
+        : block.error?.code === 'interrupted'
+          ? 'stopped'
+          : block.isError
+            ? 'error'
+            : 'ok'
+
+  const rawArgs = settled ? block.call?.argsRaw : block.argsRaw
+  const summary = phase === 'preparing' ? '' : summarizeToolCardArgs(toolName, rawArgs)
+  const outputLines = settled
+    ? (block.content ?? []).map((item) =>
+        item.type === 'text' && item.text !== undefined ? item.text : JSON.stringify(item),
+      )
+    : []
+  const outputText =
+    outputLines.join('\n') ||
+    (settled && block.error !== undefined
+      ? `${block.error.name ?? 'Error'}: ${block.error.code ?? ''}`
+      : '')
+  const canExpand = outputText.length > 0 || (rawArgs !== undefined && rawArgs.trim().length > 0)
+
+  return (
+    <div
+      className={`${tokensCss['swarmTokens']} ${css['cardRow']}`}
+      data-testid={`swarm-tool-card-${toolName}`}
+      data-state={state}
+    >
+      <button
+        type="button"
+        className={css['rowButton']}
+        disabled={!canExpand}
+        aria-expanded={canExpand ? expanded : undefined}
+        onClick={() => {
+          if (canExpand) setExpanded((prev) => !prev)
+        }}
+      >
+        <span className={css['iconBox']}>
+          <SwarmGlyph size={14} />
+        </span>
+        <span className={css['cardTitle']}>{t(resolveToolTitleKey(toolName))}</span>
+        <span className={css['cardSummary']}>{summary}</span>
+        <span className={css['cardState']}>{t(resolveToolStateKey(state))}</span>
+      </button>
+      {expanded && canExpand ? (
+        <pre className={css['detailsPre']}>
+          {outputText.length > 0 ? outputText : (rawArgs ?? '')}
+        </pre>
+      ) : null}
+    </div>
+  )
+}
