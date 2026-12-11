@@ -87,7 +87,7 @@ module.exports = {
       name: 'src-no-tests',
       comment: 'Production code in src/ must never import from tests/.',
       severity: 'error',
-      from: { path: '^src/' },
+      from: { path: '^src/', pathNot: '^src/client/playground/' },
       to: { path: '^tests/' },
     },
     {
@@ -189,78 +189,135 @@ module.exports = {
       to: { path: HOST_OUTER },
     },
     {
+      name: 'client-entrypoint-boundary',
+      comment:
+        'Files outside src/client/ (except tests/client/unit/) may import only explicit client entrypoints.',
+      severity: 'error',
+      from: { pathNot: '^src/client/|^tests/client/unit/' },
+      to: {
+        path: '^src/client/',
+        pathNot: '^src/client/(index|sync|prefs|ui)\\.ts$|^src/client/preview\\.tsx$',
+      },
+    },
+    {
+      name: 'tests-client-unit-allowlist',
+      comment:
+        'Client unit tests may import explicit client entrypoints or domain/, state/, hooks/, and board/graph reducers.',
+      severity: 'error',
+      from: { path: '^tests/client/unit/' },
+      to: {
+        path: '^src/client/',
+        pathNot:
+          '^src/client/(index|sync|prefs|ui)\\.ts$|^src/client/preview\\.tsx$|^src/client/(domain|state|hooks)/|^src/client/features/(board|graph)/(BoardViewContext|useBoardController|.*-reducer)\\.tsx?$',
+      },
+    },
+    {
+      name: 'client-ui-no-dsh',
+      comment: 'Internal UI seam must never re-export DSH slot mounts or playground modules.',
+      severity: 'error',
+      from: { path: '^src/client/ui\\.ts$' },
+      to: { path: '^src/client/(dsh|playground|preview\\.tsx|index\\.ts)' },
+    },
+    {
+      name: 'client-no-node-builtins',
+      comment: 'Browser client domain must never import Node built-in modules.',
+      severity: 'error',
+      from: { path: '^src/client/' },
+      to: { dependencyTypes: ['core'] },
+    },
+    {
       name: 'client-no-node-packages',
       comment: 'Browser client package may depend only on shared, never Node runtime packages.',
       severity: 'error',
-      from: { path: `^${R}/client/|^src/client/` },
-      to: { path: `^${R}/host/|^src/host/` },
+      from: { path: '^src/client/' },
+      to: { path: '^src/host/' },
     },
     {
       name: 'node-packages-no-client',
       comment:
         'Node and domain packages must never depend on the browser client package or client UI.',
       severity: 'error',
-      from: { path: `^${R}/host/|^src/host/` },
+      from: { path: '^src/host/' },
       to: {
-        path: `^${R}/client/|^src/client/|(^|/)react(-dom)?(/|$)|@deepseek-ai/dsh-client-ui-`,
+        path: '^src/client/|(^|/)react(-dom)?(/|$)|@deepseek-ai/dsh-client-ui-',
       },
     },
     {
       name: 'client-domain-layer',
-      comment: 'Client domain layer may only import protocol or sibling domain files.',
+      comment: 'Client domain layer may only import shared or sibling domain files.',
       severity: 'error',
-      from: { path: `^${R}/client/lib/domain/` },
-      to: { path: `^${R}/client/lib/(state|primitives|views|dsh|playground)/` },
+      from: { path: '^src/client/domain/' },
+      to: {
+        path: '^src/client/(state|hooks|components|features|dsh|playground|index\\.ts|sync\\.ts|prefs\\.ts|ui\\.ts|preview\\.tsx)',
+      },
     },
     {
       name: 'client-domain-no-react',
       comment: 'Client domain layer must remain framework-free and never import React.',
       severity: 'error',
-      from: { path: `^${R}/client/lib/domain/` },
+      from: { path: '^src/client/domain/' },
       to: { path: '(^|/)react(/|$)' },
     },
     {
       name: 'client-state-layer',
+      comment: 'Client state layer may depend on domain, not hooks, components, features, or dsh.',
+      severity: 'error',
+      from: { path: '^src/client/state/' },
+      to: {
+        path: '^src/client/(hooks|components|features|dsh|playground|index\\.ts|sync\\.ts|prefs\\.ts|ui\\.ts|preview\\.tsx)',
+      },
+    },
+    {
+      name: 'client-state-no-react',
+      comment: 'Client state layer must remain framework-free and never import React.',
+      severity: 'error',
+      from: { path: '^src/client/state/' },
+      to: { path: '(^|/)react(/|$)' },
+    },
+    {
+      name: 'client-hooks-layer',
       comment:
-        'Client state layer may depend on domain, not primitives, views, dsh, or playground.',
+        'Client hooks layer may depend on domain and state, not components, features, or dsh.',
       severity: 'error',
-      from: { path: `^${R}/client/lib/state/` },
-      to: { path: `^${R}/client/lib/(primitives|views|dsh|playground)/` },
+      from: { path: '^src/client/hooks/' },
+      to: {
+        path: '^src/client/(components|features|dsh|playground|index\\.ts|sync\\.ts|prefs\\.ts|ui\\.ts|preview\\.tsx)',
+      },
     },
     {
-      name: 'client-primitives-layer',
-      comment: 'Client primitives layer may depend on domain/state, not views, dsh, or playground.',
+      name: 'client-components-layer',
+      comment: 'Client components layer may depend on domain/state/hooks, not features or dsh.',
       severity: 'error',
-      from: { path: `^${R}/client/lib/primitives/` },
-      to: { path: `^${R}/client/lib/(views|dsh|playground)/` },
+      from: { path: '^src/client/components/' },
+      to: {
+        path: '^src/client/(features|dsh|playground|index\\.ts|sync\\.ts|prefs\\.ts|ui\\.ts|preview\\.tsx)',
+      },
     },
     {
-      name: 'client-views-layer',
-      comment: 'Client views layer may not depend on dsh host adapters or playground.',
+      name: 'client-features-layer',
+      comment: 'Client features layer may not depend on dsh host adapters or playground.',
       severity: 'error',
-      from: { path: `^${R}/client/lib/views/` },
-      to: { path: `^${R}/client/lib/(dsh|playground)/` },
+      from: { path: '^src/client/features/' },
+      to: {
+        path: '^src/client/(dsh|playground|index\\.ts|sync\\.ts|prefs\\.ts|ui\\.ts|preview\\.tsx)',
+      },
     },
     {
-      name: 'client-dsh-no-playground',
-      comment: 'Production DSH mount adapters must never depend on playground fixtures or UI.',
+      name: 'client-prod-no-playground',
+      comment: 'Production client modules must never depend on playground or test fixtures.',
       severity: 'error',
-      from: { path: `^${R}/client/lib/dsh/` },
-      to: { path: `^${R}/client/lib/playground/` },
-    },
-    {
-      name: 'client-entry-no-playground',
-      comment: 'Production client index entrypoint must never depend on playground modules.',
-      severity: 'error',
-      from: { path: `^${R}/client/index\\.ts$` },
-      to: { path: `^${R}/client/lib/playground/` },
+      from: { path: '^src/client/', pathNot: '^src/client/(playground/|preview\\.tsx$)' },
+      to: { path: '^src/client/(playground/|preview\\.tsx$)|^tests/fixtures/' },
     },
     {
       name: 'client-playground-no-dsh',
-      comment: 'Playground modules must never depend on DSH slot mount adapters or client index.',
+      comment:
+        'Playground modules must never depend on DSH slot mount adapters, client index, or host.',
       severity: 'error',
-      from: { path: `^${R}/client/lib/playground/` },
-      to: { path: `^${R}/client/(index\\.ts$|lib/dsh/)` },
+      from: { path: '^src/client/playground/|^playground/' },
+      to: {
+        path: `^src/client/(index\\.ts$|dsh/)|^${R}/(board|wake|workspace|swarm|host)/|^src/host/`,
+      },
     },
   ],
   options: {

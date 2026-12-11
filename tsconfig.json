@@ -16,9 +16,20 @@
       "@host/wake": ["./src/host/wake/index.ts"],
       "@host/workspace": ["./src/host/workspace/index.ts"],
       "@host/swarm": ["./src/host/swarm/index.ts"],
-      "@client": ["./src/packages/client/index.ts"],
-      "@client/sync": ["./src/packages/client/sync.ts"],
-      "@client/prefs": ["./src/packages/client/prefs.ts"]
+      "@client": ["./src/client/index.ts"],
+      "@client/sync": ["./src/client/sync.ts"],
+      "@client/prefs": ["./src/client/prefs.ts"],
+      "@client/ui": ["./src/client/ui.ts"],
+      "@client/preview": ["./src/client/preview.tsx"],
+      "@client/domain/*": ["./src/client/domain/*"],
+      "@client/state/*": ["./src/client/state/*"],
+      "@client/hooks/*": ["./src/client/hooks/*"],
+      "@client/components/*": ["./src/client/components/*"],
+      "@client/features/*": ["./src/client/features/*"],
+      "@client/dsh/*": ["./src/client/dsh/*"],
+      "@client/playground/*": ["./src/client/playground/*"],
+      "@fixtures/swarm-scenarios": ["./tests/fixtures/swarm-scenarios/index.ts"],
+      "@fixtures/*": ["./tests/fixtures/*"]
     },
     "jsx": "react-jsx",
     "strict": true,
@@ -46,6 +57,7 @@
     "playground/**/*.tsx",
     "scripts/**/*.ts",
     "tests/**/*.ts",
+    "tests/**/*.tsx",
     "*.config.ts",
     "vitest.client.setup.ts"
   ]

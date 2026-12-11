@@ -49,7 +49,7 @@
       "default": "./lib/commands.js"
     },
     "./client": {
-      "types": "./lib/types/client.d.ts",
+      "types": "./lib/types/client/index.d.ts",
       "default": "./lib/client.js"
     },
     "./cordis.patch.yml": "./cordis.patch.yml",
@@ -60,30 +60,7 @@
     "./commands/icon": "./assets/icon.svg",
     "./package.json": "./package.json"
   },
-  "imports": {
-    "#client/prefs": "./src/packages/client/prefs.ts",
-    "#client/preview": "./src/packages/client/preview.tsx",
-    "#client/sync": "./src/packages/client/sync.ts",
-    "#client/testing": "./src/packages/client/testing.ts",
-    "#client/domain/*": "./src/packages/client/lib/domain/*.ts",
-    "#client/state/*": "./src/packages/client/lib/state/*.ts",
-    "#client/primitives/*.module.css": "./src/packages/client/lib/primitives/*.module.css",
-    "#client/primitives/*": [
-      "./src/packages/client/lib/primitives/*.tsx",
-      "./src/packages/client/lib/primitives/*.ts"
-    ],
-    "#client/views/*.module.css": "./src/packages/client/lib/views/*.module.css",
-    "#client/views/*": [
-      "./src/packages/client/lib/views/*.tsx",
-      "./src/packages/client/lib/views/*.ts"
-    ],
-    "#client/dsh/*": "./src/packages/client/lib/dsh/*.ts",
-    "#client/playground/*.module.css": "./src/packages/client/lib/playground/*.module.css",
-    "#client/playground/*": [
-      "./src/packages/client/lib/playground/*.tsx",
-      "./src/packages/client/lib/playground/*.ts"
-    ]
-  },
+  "imports": {},
   "files": [
     "assets/icon.svg",
     "cordis.patch.yml",

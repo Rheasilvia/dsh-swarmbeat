@@ -45,7 +45,7 @@
   },
   "overrides": [
     {
-      "files": ["src/packages/client/lib/views/board/SwarmBoardFeed.tsx"],
+      "files": ["src/client/features/board/SwarmBoardFeed.tsx"],
       "rules": {
         "react/incompatible-library": "off"
       }
@@ -54,8 +54,8 @@
       "files": [
         "src/shared/**/*.ts",
         "src/host/**/*.ts",
-        "src/packages/*/lib/**/*.ts",
-        "src/packages/*/lib/**/*.tsx"
+        "src/client/**/*.ts",
+        "src/client/**/*.tsx"
       ],
       "rules": {
         "max-lines": ["error", { "max": 400 }]

@@ -7,7 +7,7 @@ const dtsConfig: UserConfig = {
     index: 'src/index.ts',
     tools: 'src/tools.ts',
     commands: 'src/commands.ts',
-    client: 'src/client.ts',
+    'client/index': 'src/client/index.ts',
   },
   outDir: 'lib/types',
   format: 'esm',

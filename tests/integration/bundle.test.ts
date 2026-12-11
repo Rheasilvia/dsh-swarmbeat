@@ -124,7 +124,7 @@ describe('built DSH bundles', () => {
 
   it('emits bundled declaration entrypoints under lib/types without unresolved @ aliases', () => {
     const typesDir = resolve(process.cwd(), 'lib/types')
-    for (const entry of ['index', 'tools', 'commands', 'client']) {
+    for (const entry of ['index', 'tools', 'commands', 'client/index']) {
       const dtsPath = join(typesDir, `${entry}.d.ts`)
       const mapPath = join(typesDir, `${entry}.d.ts.map`)
       expect(existsSync(dtsPath)).toBe(true)

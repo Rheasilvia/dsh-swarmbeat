@@ -1,0 +1,212 @@
+import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { DecoratedBoardMessage, SwarmGraphSnapshot, SwarmProjectionSnapshot } from '@shared'
+import type { SwarmLocaleKey } from '@client/domain/locales'
+import { PauseIcon, PlayIcon, PrevStepIcon, ToStartIcon } from '@client/components/SwarmIcons'
+import tokensCss from '@client/components/tokens.module.css'
+import type { UiPreferencesStore } from '@client/state/preferences/store'
+import { SwarmGraphCanvas } from './SwarmGraphCanvas.tsx'
+import { SwarmGraphInspector } from './SwarmGraphInspector.tsx'
+import css from './SwarmGraphPanel.module.css'
+import { useGraphReplay } from './useGraphReplay.ts'
+
+export interface SwarmGraphPanelProps {
+  readonly snapshot: SwarmProjectionSnapshot | null
+  readonly messages: readonly DecoratedBoardMessage[]
+  readonly graph: SwarmGraphSnapshot
+  readonly prefsStore?: UiPreferencesStore
+  readonly t: Translate<SwarmLocaleKey>
+  readonly onJumpToBoardSeq?: (seq: number) => void
+  readonly onFilterBoardAgent?: (agent: string) => void
+}
+
+export function SwarmGraphPanel({
+  snapshot,
+  messages,
+  graph,
+  prefsStore,
+  t,
+  onJumpToBoardSeq,
+  onFilterBoardAgent,
+}: SwarmGraphPanelProps) {
+  const {
+    graphPrefs,
+    updateGraphPrefs,
+    isLive,
+    isPlaying,
+    effectiveCursor,
+    timeline,
+    selectedNodeId,
+    selectedEdge,
+    previewPost,
+    targetAgent,
+    durationText,
+    countPrefix,
+    toStart,
+    prevStep,
+    togglePlay,
+    scrub,
+    goLive,
+    selectNode,
+    selectEdge,
+  } = useGraphReplay({
+    snapshot,
+    messages,
+    graph,
+    ...(prefsStore !== undefined ? { prefsStore } : {}),
+  })
+
+  return (
+    <div className={`${tokensCss['swarmTokens']} ${css['root']}`} data-testid="swarm-graph-panel">
+      <div className={css['transportBar']}>
+        <button
+          type="button"
+          className={css['transportBtn']}
+          aria-label={t('graph.toStart')}
+          title={t('graph.toStart')}
+          disabled={effectiveCursor === 0}
+          onClick={toStart}
+        >
+          <ToStartIcon />
+        </button>
+
+        <button
+          type="button"
+          className={css['transportBtn']}
+          aria-label={t('graph.prevStep')}
+          title={t('graph.prevStep')}
+          disabled={effectiveCursor === 0}
+          onClick={prevStep}
+        >
+          <PrevStepIcon />
+        </button>
+
+        <button
+          type="button"
+          className={css['transportBtn']}
+          aria-label={isPlaying ? t('graph.pause') : t('graph.play')}
+          title={isPlaying ? t('graph.pause') : t('graph.play')}
+          disabled={messages.length === 0}
+          onClick={togglePlay}
+        >
+          {isPlaying ? <PauseIcon /> : <PlayIcon />}
+        </button>
+
+        <input
+          type="range"
+          data-testid="swarm-graph-scrubber"
+          className={css['scrubber']}
+          aria-label={t('graph.scrubberLabel')}
+          min={0}
+          max={Math.max(0, messages.length)}
+          value={effectiveCursor}
+          onChange={(event) => scrub(Number(event.target.value))}
+        />
+
+        <button
+          type="button"
+          data-testid="swarm-graph-live"
+          className={css['liveBtn']}
+          aria-pressed={isLive}
+          onClick={goLive}
+        >
+          <span className={css['liveDot']} aria-hidden="true" />
+          <span>{t('graph.live')}</span>
+        </button>
+      </div>
+
+      <div className={css['controlsRow']}>
+        <span className={css['statsText']} data-testid="swarm-graph-stats">
+          {`${countPrefix} ${t('graph.postsOver')} ${durationText}`}
+        </span>
+
+        <div className={css['controlsGroup']}>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={graphPrefs.hideInactive}
+            data-testid="swarm-graph-hide-inactive"
+            className={css['switchBtn']}
+            onClick={() => updateGraphPrefs({ hideInactive: !graphPrefs.hideInactive })}
+          >
+            <span className={css['switchTrack']} aria-hidden="true">
+              <span className={css['switchThumb']} />
+            </span>
+            <span>{t('graph.hideInactive')}</span>
+          </button>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={graphPrefs.expandAll}
+            data-testid="swarm-graph-expand-all"
+            className={css['switchBtn']}
+            onClick={() => updateGraphPrefs({ expandAll: !graphPrefs.expandAll })}
+          >
+            <span className={css['switchTrack']} aria-hidden="true">
+              <span className={css['switchThumb']} />
+            </span>
+            <span>{t('graph.expandAll')}</span>
+          </button>
+
+          <select
+            aria-label={t('graph.pacingLabel')}
+            className={css['miniSelect']}
+            value={graphPrefs.pacing}
+            onChange={(event) => {
+              const nextPacing = event.target.value
+              if (nextPacing === 'even' || nextPacing === 'realtime') {
+                updateGraphPrefs({ pacing: nextPacing })
+              }
+            }}
+          >
+            <option value="even">{t('graph.pacingEven')}</option>
+            <option value="realtime">{t('graph.pacingRealtime')}</option>
+          </select>
+
+          <select
+            aria-label={t('graph.speedLabel')}
+            className={css['miniSelect']}
+            value={String(graphPrefs.speed)}
+            onChange={(event) => {
+              const nextSpeed = Number(event.target.value)
+              if (nextSpeed === 0.5 || nextSpeed === 1 || nextSpeed === 2 || nextSpeed === 4) {
+                updateGraphPrefs({ speed: nextSpeed })
+              }
+            }}
+          >
+            <option value="0.5">0.5x</option>
+            <option value="1">1x</option>
+            <option value="2">2x</option>
+            <option value="4">4x</option>
+          </select>
+        </div>
+      </div>
+
+      {timeline.nodes.length === 0 ? (
+        <div className={css['previewEmpty']}>{t('graph.empty')}</div>
+      ) : (
+        <SwarmGraphCanvas
+          nodes={timeline.nodes}
+          edges={timeline.edges}
+          selectedNodeId={selectedNodeId}
+          selectedEdge={selectedEdge}
+          canvasLabel={t('graph.canvasLabel')}
+          edgeLabelPrefix={t('graph.edgeLabel')}
+          onSelectNode={selectNode}
+          onSelectEdge={selectEdge}
+        />
+      )}
+
+      <SwarmGraphInspector
+        previewPost={previewPost}
+        targetAgent={targetAgent}
+        allBroadcastCount={timeline.allBroadcastCount}
+        expandAll={graphPrefs.expandAll}
+        t={t}
+        onToggleExpandAll={() => updateGraphPrefs({ expandAll: !graphPrefs.expandAll })}
+        {...(onJumpToBoardSeq !== undefined ? { onJumpToBoardSeq } : {})}
+        {...(onFilterBoardAgent !== undefined ? { onFilterBoardAgent } : {})}
+      />
+    </div>
+  )
+}
