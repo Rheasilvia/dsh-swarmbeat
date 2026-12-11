@@ -8,8 +8,8 @@ import {
   formatInitialAssignmentPrompt,
   makeBoardWakeMessage,
   truncateToCompletedTurnPrefix,
-} from './dsh-adapter-helpers.ts'
-import type { DshSessionRegistry } from './dsh-session-registry.ts'
+} from './helpers.ts'
+import type { DshSessionRegistry } from './session-registry.ts'
 
 export function getSubagentRuntimeFromCtx(ctx: Context): NonNullable<Context['subagents']> {
   const subagents = ctx.reflect.get('subagents') as Context['subagents'] | undefined

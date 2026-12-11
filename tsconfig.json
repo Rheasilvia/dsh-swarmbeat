@@ -8,9 +8,10 @@
     "paths": {
       "@shared": ["./src/shared/index.ts"],
       "@shared/prompts": ["./src/shared/prompts.ts"],
-      "@host": ["./src/packages/host/index.ts"],
-      "@host/tools": ["./src/packages/host/tools.ts"],
-      "@host/commands": ["./src/packages/host/commands.ts"],
+      "@host": ["./src/host/index.ts"],
+      "@host/tools": ["./src/host/tools.ts"],
+      "@host/commands": ["./src/host/commands.ts"],
+      "@host/adapter": ["./src/host/adapter/index.ts"],
       "@host/board": ["./src/host/board/index.ts"],
       "@host/wake": ["./src/host/wake/index.ts"],
       "@host/workspace": ["./src/host/workspace/index.ts"],

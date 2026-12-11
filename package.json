@@ -61,11 +61,6 @@
     "./package.json": "./package.json"
   },
   "imports": {
-    "#host": {
-      "source": "./src/packages/host/index.ts",
-      "types": "./lib/types/packages/host/index.d.ts",
-      "default": "./src/packages/host/index.ts"
-    },
     "#client/prefs": "./src/packages/client/prefs.ts",
     "#client/preview": "./src/packages/client/preview.tsx",
     "#client/sync": "./src/packages/client/sync.ts",

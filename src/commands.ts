@@ -1,1 +1,1 @@
-export { apply, inject, name } from './packages/host/commands.ts'
+export { apply, inject, name } from '@host/commands'
