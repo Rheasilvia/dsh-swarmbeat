@@ -1,8 +1,13 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { installModelSelection, type Agent, type ModelSelection } from '@deepseek-ai/dsh-agent'
 import type { SessionId } from '@deepseek-ai/dsh-session'
-import type { SwarmMemberRecord, SwarmModelDescriptor, SwarmProjectionSnapshot } from '@shared'
-import { buildSystemPrompt } from '@shared/prompts'
+import {
+  isNarratorMember,
+  type SwarmMemberRecord,
+  type SwarmModelDescriptor,
+  type SwarmProjectionSnapshot,
+} from '@shared'
+import { assembleSystemPrompt } from '@shared/prompts'
 import type {
   CreateCoordinatorSpec,
   CreatedMemberBinding,
@@ -59,7 +64,10 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
 
   createCoordinator(spec: CreateCoordinatorSpec): CreatedMemberBinding {
     this.registry.bindMemberSession('coordinator', this.rootAgent.id)
-    this.composer.composeCoordinator(this.rootAgent, spec.systemPrompt)
+    this.composer.composeCoordinator(this.rootAgent, {
+      baseSystemPrompt: spec.systemPrompt,
+      ...(spec.promptSections !== undefined ? { promptSections: spec.promptSections } : {}),
+    })
     return {
       conversationId: this.rootAgent.id,
       dshSessionId: this.rootAgent.id,
@@ -162,6 +170,9 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
         memberName: pending.spec.name,
         role: pending.spec.role,
         baseSystemPrompt: pending.spec.systemPrompt,
+        ...(pending.spec.promptSections !== undefined
+          ? { promptSections: pending.spec.promptSections }
+          : {}),
         workspace: pending.spec.workspace,
       })
     })
@@ -193,10 +204,20 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
     this.registry.registerChildCleanup(member.name, async () => {
       await resumed.dispose().catch(() => undefined)
     })
+    const orchestrator = this.requireOrchestrator()
+    const narrator = isNarratorMember({ name: member.name, role: member.role })
+    const assembled = assembleSystemPrompt({
+      role: member.role,
+      name: member.name,
+      capabilities: orchestrator.promptCapabilities,
+      workspace: member.workspace,
+      ...(narrator ? { overviewFile: orchestrator.board.viewFile } : {}),
+    })
     await this.composer.composeMember(resumed.agent, {
       memberName: member.name,
       role: member.role,
-      baseSystemPrompt: buildSystemPrompt({ role: member.role, name: member.name }),
+      baseSystemPrompt: assembled.fullText,
+      promptSections: assembled.sections,
       workspace: member.workspace,
     })
     return resumed.agent

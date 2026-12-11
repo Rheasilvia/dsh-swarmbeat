@@ -1,6 +1,25 @@
+import { readFile } from 'node:fs/promises'
+import type { Plugin } from 'vite'
 import { defineConfig } from 'vitest/config'
 
+function markdownTextPlugin(): Plugin {
+  return {
+    name: 'dsh-agy-swarm-markdown-text',
+    enforce: 'pre',
+    async load(id: string) {
+      const cleanId = id.split('?')[0] ?? id
+      if (!cleanId.endsWith('.md')) return null
+      const content = await readFile(cleanId, 'utf8')
+      return {
+        code: `export default ${JSON.stringify(content)};`,
+        map: null,
+      }
+    },
+  }
+}
+
 export default defineConfig({
+  plugins: [markdownTextPlugin()],
   resolve: {
     tsconfigPaths: true,
   },
@@ -8,7 +27,7 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
       include: ['src/**/*.ts', 'src/**/*.tsx'],
-      exclude: ['src/css-modules.d.ts'],
+      exclude: ['src/css-modules.d.ts', 'src/markdown.d.ts'],
     },
     projects: [
       {

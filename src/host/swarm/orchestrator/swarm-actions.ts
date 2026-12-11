@@ -1,5 +1,6 @@
 import type { Board } from '@host/board'
 import { buildModelSwitchNotice, getRoleCapabilities, type SwarmMemberRecord } from '@shared'
+import type { PromptCapabilities } from '@shared/prompts'
 import type { WakeEngine, WakeLogger } from '@host/wake'
 import type { WorkspaceManager } from '@host/workspace'
 import type { SwarmAgentAdapter } from '../adapter.ts'
@@ -20,6 +21,7 @@ export interface CommandRuntime {
   readonly isClosed: () => boolean
   readonly stopMonitorTimer: (name: string) => void
   readonly emitStateChanged: () => void
+  readonly promptCapabilities: PromptCapabilities
 }
 
 export function requireMemberControl(

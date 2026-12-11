@@ -6,6 +6,7 @@ import type {
   SwarmProjectionSnapshot,
   WorkspaceDescriptor,
 } from '@shared'
+import type { AssembledPromptSection } from '@shared/prompts'
 
 export interface SwarmTurnDelivery {
   readonly kind: 'user' | 'assignment' | 'wake' | 'monitor_tick'
@@ -26,6 +27,7 @@ export interface CreatedMemberBinding {
 export interface CreateCoordinatorSpec {
   readonly model: string
   readonly systemPrompt: string
+  readonly promptSections?: readonly AssembledPromptSection[]
   readonly workspace: WorkspaceDescriptor
 }
 
@@ -43,6 +45,7 @@ export interface CreateMemberSpec {
   readonly model: string
   readonly brief: string
   readonly systemPrompt: string
+  readonly promptSections?: readonly AssembledPromptSection[]
   readonly workspace: WorkspaceDescriptor
   readonly addedBy: string
   readonly forkFrom: ForkSourceSpec | null

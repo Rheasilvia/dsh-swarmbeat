@@ -428,7 +428,12 @@ describe('host package', () => {
 
     expect(rootSession.tools.has('swarm')).toBe(true)
     expect(rootSession.tools.has('post_message')).toBe(false)
-    expect(rootSession.promptSections.has('agy-swarm')).toBe(true)
+    expect(rootSession.promptSections.has('agy-swarm:protocol')).toBe(true)
+    expect(rootSession.promptSections.has('agy-swarm:runtime')).toBe(false)
+    expect(rootSession.promptSections.get('agy-swarm:protocol')?.text).not.toContain(
+      'Showing the Board',
+    )
+    expect(rootSession.promptSections.get('agy-swarm:protocol')?.text).not.toContain('open_board')
     expect(ordinarySession.tools.size).toBe(0)
 
     const records = rootSession.agent.session.snapshotEvents().map(pluginRecordOf).filter(Boolean)
@@ -480,7 +485,13 @@ describe('host package', () => {
     expect(workerHandle.tools.has('post_message')).toBe(true)
     expect(workerHandle.tools.has('read_board')).toBe(true)
     expect(workerHandle.tools.has('swarm_wait')).toBe(true)
-    expect(workerHandle.promptSections.has('agy-swarm')).toBe(true)
+    expect(workerHandle.promptSections.has('agy-swarm:protocol')).toBe(true)
+    expect(workerHandle.promptSections.has('agy-swarm:runtime')).toBe(true)
+    expect(workerHandle.promptSections.get('agy-swarm:runtime')?.text).toContain('@worker_1')
+    expect(workerHandle.promptSections.get('agy-swarm:runtime')?.text).toContain('share')
+    const workerProtoOrder = workerHandle.promptSections.get('agy-swarm:protocol')?.order ?? 0
+    const workerRuntimeOrder = workerHandle.promptSections.get('agy-swarm:runtime')?.order ?? 0
+    expect(workerRuntimeOrder).toBeGreaterThan(workerProtoOrder)
     expect(workerHandle.restrictions[0]?.deny).toContain('subagent')
     expect(workerHandle.restrictions[0]?.deny).toContain('team_task_create')
     expect(mock.workingDirCalls.some((c) => c.sessionId === workerId)).toBe(true)
@@ -1176,5 +1187,76 @@ describe('host package', () => {
     expect(customSpawnCalls).toEqual(['custom-worker'])
     expect(created.conversationId).toBe('custom-conv-1')
     adapter.dispose()
+  })
+
+  it('registers identical static agy-swarm:protocol for sibling workers and runtime overview path for narrator', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-agy-swarm-prompts-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, ws)
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(commandsPlugin)
+
+    const rootSession = mock.createMockAgent('sess-prompt-sections')
+    await mock.commands.get('agy-swarm')!.handler({
+      commandId: 'cmd-sections' as never,
+      agent: rootSession.agent,
+      rawInput: 'verify prompt section splitting',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const execCtx = {
+      agent: rootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    const swarmTool = rootSession.tools.get('swarm')!
+
+    await swarmTool.execute(
+      { action: 'add', name: 'alpha', brief: 'Own part A', workspace: 'share' },
+      execCtx,
+    )
+    await swarmTool.execute(
+      { action: 'add', name: 'beta', brief: 'Own part B', workspace: 'branch' },
+      execCtx,
+    )
+    await swarmTool.execute(
+      { action: 'add', name: 'narrator', brief: 'Summarize progress into view.json' },
+      execCtx,
+    )
+
+    const alphaId = mock.activations.find((a) => a.name === 'alpha')?.childId
+    const betaId = mock.activations.find((a) => a.name === 'beta')?.childId
+    const narratorId = mock.activations.find((a) => a.name === 'narrator')?.childId
+    const alphaHandle = mock.agents.get(alphaId!)!
+    const betaHandle = mock.agents.get(betaId!)!
+    const narratorHandle = mock.agents.get(narratorId!)!
+
+    const alphaProtocol = alphaHandle.promptSections.get('agy-swarm:protocol')
+    const betaProtocol = betaHandle.promptSections.get('agy-swarm:protocol')
+    expect(alphaProtocol?.text).toBeDefined()
+    expect(alphaProtocol?.text).toBe(betaProtocol?.text)
+
+    expect(alphaHandle.promptSections.get('agy-swarm:runtime')?.text).toContain('@alpha')
+    expect(betaHandle.promptSections.get('agy-swarm:runtime')?.text).toContain('@beta')
+
+    const narratorProtocol = narratorHandle.promptSections.get('agy-swarm:protocol')?.text ?? ''
+    const narratorRuntime = narratorHandle.promptSections.get('agy-swarm:runtime')?.text ?? ''
+    expect(narratorProtocol).toContain('# You are the swarm narrator')
+    expect(narratorProtocol).not.toContain('# You are a swarm worker')
+    expect(narratorProtocol).not.toContain('view.html')
+    expect(narratorRuntime).toContain('view.json')
+    expect(narratorRuntime).toContain('@narrator')
   })
 })

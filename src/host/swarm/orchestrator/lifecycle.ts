@@ -1,6 +1,6 @@
 import type { Board, AddMemberInput, MemberMetadataPatch } from '@host/board'
 import { getRoleCapabilities, type SwarmMemberRecord } from '@shared'
-import { buildSystemPrompt } from '@shared/prompts'
+import { assembleSystemPrompt, type PromptCapabilities } from '@shared/prompts'
 import type { CreatedMemberBinding, SwarmAgentAdapter } from '../adapter.ts'
 import { isQuotaError, type EnsureCoordinatorOptions } from './helpers.ts'
 
@@ -11,6 +11,7 @@ export interface SwarmLifecycleDeps {
   readonly isClosed: () => boolean
   readonly stopAllMonitorTimers: () => void
   readonly emitStateChanged: () => void
+  readonly promptCapabilities?: Partial<PromptCapabilities>
 }
 
 export class SwarmLifecycle {
@@ -20,6 +21,7 @@ export class SwarmLifecycle {
   private readonly isClosed: () => boolean
   private readonly stopAllMonitorTimers: () => void
   private readonly emitStateChanged: () => void
+  private readonly promptCapabilities: Partial<PromptCapabilities> | undefined
 
   constructor(deps: SwarmLifecycleDeps) {
     this.board = deps.board
@@ -28,6 +30,7 @@ export class SwarmLifecycle {
     this.isClosed = deps.isClosed
     this.stopAllMonitorTimers = deps.stopAllMonitorTimers
     this.emitStateChanged = deps.emitStateChanged
+    this.promptCapabilities = deps.promptCapabilities
   }
 
   ensureCoordinator(options: EnsureCoordinatorOptions = {}): SwarmMemberRecord {
@@ -38,9 +41,16 @@ export class SwarmLifecycle {
       path: this.workspaceRoot,
       owned: false,
     }
+    const assembled = assembleSystemPrompt({
+      role: 'coordinator',
+      name: 'coordinator',
+      capabilities: this.promptCapabilities,
+      workspace,
+    })
     const created: CreatedMemberBinding | undefined = this.adapter.createCoordinator?.({
       model,
-      systemPrompt: buildSystemPrompt({ role: 'coordinator', name: 'coordinator' }),
+      systemPrompt: assembled.fullText,
+      promptSections: assembled.sections,
       workspace,
     })
     if (existing !== null) {

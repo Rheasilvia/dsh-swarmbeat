@@ -6,7 +6,11 @@ import {
   type SwarmMemberRecord,
   type SwarmOverviewView,
 } from '@shared'
-import { buildMonitorTickPrompt } from '@shared/prompts'
+import {
+  buildMonitorTickPrompt,
+  DEFAULT_PROMPT_CAPABILITIES,
+  type PromptCapabilities,
+} from '@shared/prompts'
 import {
   WakeEngine,
   type SettleTurnResult,
@@ -30,6 +34,7 @@ export class SwarmOrchestrator {
   readonly adapter: SwarmAgentAdapter
   readonly maxLiveWorkers: number
   readonly monitorIntervalMs: number
+  readonly promptCapabilities: PromptCapabilities
 
   private readonly openBoardCommand: string
   private readonly logger: WakeLogger
@@ -55,6 +60,11 @@ export class SwarmOrchestrator {
     })
     this.swarmId = this.board.swarmId
     this.openBoardCommand = options.openBoardCommand ?? `agy-swarm board --swarm ${this.swarmId}`
+    this.promptCapabilities = {
+      ...DEFAULT_PROMPT_CAPABILITIES,
+      ...options.promptCapabilities,
+      openBoard: options.promptCapabilities?.openBoard ?? this.openBoardCommand.trim().length > 0,
+    }
     this.workspaces = new WorkspaceManager({
       root: this.workspaceRoot,
       baseDir: this.board.dir,
@@ -77,6 +87,7 @@ export class SwarmOrchestrator {
       isClosed: () => this.isClosed(),
       stopAllMonitorTimers: () => this.stopAllMonitorTimers(),
       emitStateChanged: () => this.emitStateChanged(),
+      promptCapabilities: this.promptCapabilities,
     })
     this.commandRuntime = {
       board: this.board,
@@ -91,6 +102,7 @@ export class SwarmOrchestrator {
       isClosed: () => this.isClosed(),
       stopMonitorTimer: (name: string) => this.stopMonitorTimer(name),
       emitStateChanged: () => this.emitStateChanged(),
+      promptCapabilities: this.promptCapabilities,
     }
   }
 

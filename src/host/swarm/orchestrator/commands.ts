@@ -123,6 +123,7 @@ const SWARM_ACTION_COMMANDS = {
           artifactDir: runtime.artifactDir,
           openBoard: runtime.openBoard,
           isClosed: runtime.isClosed,
+          promptCapabilities: runtime.promptCapabilities,
         },
         actor,
         input,

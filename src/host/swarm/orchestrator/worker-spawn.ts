@@ -1,7 +1,12 @@
 import { join } from 'node:path'
 import type { Board, AddMemberInput } from '@host/board'
-import { buildForkNotice, buildForkPreamble, type SwarmMemberRecord } from '@shared'
-import { buildSystemPrompt } from '@shared/prompts'
+import {
+  buildForkNotice,
+  buildForkPreamble,
+  isNarratorMember,
+  type SwarmMemberRecord,
+} from '@shared'
+import { assembleSystemPrompt, type PromptCapabilities } from '@shared/prompts'
 import type { WakeLogger } from '@host/wake'
 import type { WorkspaceManager } from '@host/workspace'
 import type { CreatedMemberBinding, SwarmAgentAdapter, SwarmTurnDelivery } from '../adapter.ts'
@@ -22,6 +27,7 @@ export interface WorkerSpawnDeps {
   readonly artifactDir: string
   readonly openBoard: () => string
   readonly isClosed: () => boolean
+  readonly promptCapabilities?: Partial<PromptCapabilities>
 }
 
 export async function executeAddWorkers(
@@ -76,7 +82,14 @@ export async function executeAddWorkers(
       kind: args.workspace,
     })
     const role = resolveMemberRole(request.name)
-    const systemPrompt = buildSystemPrompt({ role, name: request.name })
+    const narrator = isNarratorMember({ name: request.name, role })
+    const assembled = assembleSystemPrompt({
+      role,
+      name: request.name,
+      capabilities: deps.promptCapabilities,
+      workspace,
+      overviewFile: narrator ? deps.board.viewFile : undefined,
+    })
 
     const pendingInput: AddMemberInput = {
       name: request.name,
@@ -105,7 +118,8 @@ export async function executeAddWorkers(
         role,
         model,
         brief: request.brief,
-        systemPrompt,
+        systemPrompt: assembled.fullText,
+        promptSections: assembled.sections,
         workspace,
         addedBy: adder.name,
         forkFrom:

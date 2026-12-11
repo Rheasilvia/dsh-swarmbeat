@@ -6,6 +6,7 @@ import {
   type SwarmModelDescriptor,
 } from '@shared'
 import type { WakeLogger } from '@host/wake'
+import type { PromptCapabilities } from '@shared/prompts'
 import type { SwarmAgentAdapter } from '../adapter.ts'
 
 export interface SwarmOrchestratorOptions {
@@ -16,6 +17,7 @@ export interface SwarmOrchestratorOptions {
   readonly monitorIntervalMs?: number
   readonly coordinatorCoalesceMs?: number
   readonly openBoardCommand?: string
+  readonly promptCapabilities?: Partial<PromptCapabilities>
   readonly logger?: WakeLogger
   readonly adapter: SwarmAgentAdapter
 }

@@ -1,5 +1,10 @@
 import { type UserConfig } from 'tsdown'
-import { isClientExternal, isHostExternal, PLATFORM_MODULES } from './tsdown.config.ts'
+import {
+  createMarkdownTextPlugin,
+  isClientExternal,
+  isHostExternal,
+  PLATFORM_MODULES,
+} from './tsdown.config.ts'
 
 const dtsConfig: UserConfig = {
   name: 'dsh-agy-swarm-dts',
@@ -18,6 +23,7 @@ const dtsConfig: UserConfig = {
     sourcemap: true,
     tsconfig: 'tsconfig.build.json',
   },
+  plugins: [createMarkdownTextPlugin()],
   deps: {
     neverBundle: (specifier: string) =>
       isHostExternal(specifier) ||

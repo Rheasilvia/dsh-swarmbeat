@@ -129,6 +129,22 @@ function createClientCssPlugin(packageId: string, packageDir: string): TsdownPlu
   }
 }
 
+export function createMarkdownTextPlugin(): TsdownPlugin {
+  return {
+    name: 'dsh-agy-swarm-markdown-text',
+    async load(id: string) {
+      const cleanId = id.split('?')[0] ?? id
+      if (!cleanId.endsWith('.md')) return null
+      this.addWatchFile(cleanId)
+      const content = await readFile(cleanId, 'utf8')
+      return {
+        code: `export default ${JSON.stringify(content)};`,
+        moduleType: 'js',
+      }
+    },
+  }
+}
+
 const packageDir = import.meta.dirname
 const nodeEnv = process.env['NODE_ENV'] ?? 'production'
 
@@ -146,6 +162,7 @@ const hostConfig: UserConfig = {
   sourcemap: true,
   clean: false,
   fixedExtension: false,
+  plugins: [createMarkdownTextPlugin()],
   deps: {
     neverBundle: isHostExternal,
   },
@@ -184,7 +201,7 @@ const clientConfig: UserConfig = {
     'import.meta.env.MODE': JSON.stringify(nodeEnv),
     'import.meta.env': JSON.stringify({ MODE: nodeEnv }),
   },
-  plugins: [createClientCssPlugin('dsh-agy-swarm', packageDir)],
+  plugins: [createMarkdownTextPlugin(), createClientCssPlugin('dsh-agy-swarm', packageDir)],
   outputOptions: {
     entryFileNames: 'client.js',
     sourcemapExcludeSources: false,

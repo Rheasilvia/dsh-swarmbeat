@@ -7,6 +7,7 @@ import {
   type SwarmMemberRole,
   type WorkspaceDescriptor,
 } from '@shared'
+import type { AssembledPromptSection } from '@shared/prompts'
 import { isQuotaError, type SwarmOrchestrator } from '@host/swarm'
 import {
   buildSwarmToolsForMember,
@@ -36,21 +37,20 @@ export class DshAgentComposer {
     this.requireOrchestrator = deps.requireOrchestrator
   }
 
-  composeCoordinator(rootAgent: Agent, systemPrompt: string): void {
+  composeCoordinator(
+    rootAgent: Agent,
+    spec: {
+      readonly baseSystemPrompt: string
+      readonly promptSections?: readonly AssembledPromptSection[]
+    },
+  ): void {
     if (this.coordinatorInitialized) return
     this.coordinatorInitialized = true
     const orchestrator = this.requireOrchestrator()
     const tools = buildSwarmToolsForMember(orchestrator, 'coordinator')
     this.registry.registerDisposer(rootAgent.ctx.tools.register(tools.swarm))
     this.applyCoordinatorRestriction(rootAgent)
-    this.registry.registerDisposer(
-      rootAgent.ctx.systemPrompt.section({
-        name: 'agy-swarm',
-        order: safeSectionOrder(rootAgent.ctx),
-        text: systemPrompt,
-        interpolate: false,
-      }),
-    )
+    this.registerPromptSections(rootAgent, spec.baseSystemPrompt, spec.promptSections)
   }
 
   unlockCoordinatorBoardTools(rootAgent: Agent): void {
@@ -124,6 +124,7 @@ export class DshAgentComposer {
       readonly memberName: string
       readonly role: SwarmMemberRole
       readonly baseSystemPrompt: string
+      readonly promptSections?: readonly AssembledPromptSection[]
       readonly workspace: WorkspaceDescriptor | null
     },
   ): Promise<void> {
@@ -144,17 +145,7 @@ export class DshAgentComposer {
       agent.ctx.tools.restrict({ deny: [...SWARM_DENIED_BUILTIN_TOOLS] }),
     )
 
-    const promptText = narrator
-      ? `${spec.baseSystemPrompt}\n\nActive overview file path for this swarm: ${orchestrator.board.viewFile}`
-      : spec.baseSystemPrompt
-    this.registry.registerDisposer(
-      agent.ctx.systemPrompt.section({
-        name: 'agy-swarm',
-        order: safeSectionOrder(agent.ctx),
-        text: promptText,
-        interpolate: false,
-      }),
-    )
+    this.registerPromptSections(agent, spec.baseSystemPrompt, spec.promptSections)
 
     if (spec.workspace !== null && spec.workspace.kind !== 'inherit') {
       const wd = this.ctx.reflect.get('workingDirectory') as
@@ -178,5 +169,34 @@ export class DshAgentComposer {
     }
     this.registry.registerDisposer(...writableDisposers)
     this.wireAgentLifecycle(agent, spec.memberName)
+  }
+
+  private registerPromptSections(
+    agent: Agent,
+    baseSystemPrompt: string,
+    promptSections?: readonly AssembledPromptSection[],
+  ): void {
+    const baseOrder = safeSectionOrder(agent.ctx)
+    const sections: readonly AssembledPromptSection[] =
+      promptSections !== undefined && promptSections.length > 0
+        ? promptSections
+        : [
+            {
+              name: 'agy-swarm:protocol',
+              role: 'protocol',
+              orderOffset: 0,
+              text: baseSystemPrompt,
+            },
+          ]
+
+    const disposers = sections.map((section) =>
+      agent.ctx.systemPrompt.section({
+        name: section.name,
+        order: baseOrder + section.orderOffset,
+        text: section.text,
+        interpolate: false,
+      }),
+    )
+    this.registry.registerDisposer(...disposers)
   }
 }

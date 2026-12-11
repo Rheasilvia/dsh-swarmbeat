@@ -48,12 +48,7 @@ import {
   type SwarmMemberRole,
   type SwarmWorkspaceMode,
 } from '@shared'
-import {
-  buildMonitorTickPrompt,
-  buildSystemPrompt,
-  buildWorkerSection,
-  COORDINATOR_MANUAL,
-} from '@shared/prompts'
+import { assembleSystemPrompt, buildMonitorTickPrompt, buildSystemPrompt } from '@shared/prompts'
 
 describe('protocol package', () => {
   it('exposes tier2-v1 protocol descriptor and strict native member keys', () => {
@@ -355,10 +350,20 @@ describe('protocol package', () => {
       }),
     ).toContain('You switched to the model deepseek/deepseek-reasoner.')
 
-    expect(COORDINATOR_MANUAL).toContain('# You are the swarm coordinator')
-    expect(buildWorkerSection('alpha')).toContain('alpha')
-    expect(buildSystemPrompt({ role: 'monitor', name: 'monitor' })).toContain('swarm_monitor')
-    expect(buildSystemPrompt({ role: 'narrator', name: 'narrator' })).toContain('view.json')
+    expect(buildSystemPrompt({ role: 'coordinator', name: 'coordinator' })).toContain(
+      '# You are the swarm coordinator',
+    )
+    expect(assembleSystemPrompt({ role: 'worker', name: 'alpha' }).fullText).toContain('alpha')
+    expect(buildSystemPrompt({ role: 'monitor', name: 'monitor' })).toContain(
+      '# You are the swarm monitor',
+    )
+    expect(
+      buildSystemPrompt({
+        role: 'narrator',
+        name: 'narrator',
+        overviewFile: '/tmp/view.json',
+      }),
+    ).toContain('view.json')
     expect(buildMonitorTickPrompt()).toBe('[monitor] tick: check the swarm for a stall')
   })
 
