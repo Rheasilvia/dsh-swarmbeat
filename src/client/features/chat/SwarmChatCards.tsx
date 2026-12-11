@@ -1,6 +1,7 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { useState } from 'react'
 import type { SwarmLocaleKey } from '@client/domain/locales'
+import { shouldRenderSwarmCommandCard } from '@client/domain/swarm-surface-state'
 import {
   resolveToolStateKey,
   resolveToolTitleKey,
@@ -35,6 +36,7 @@ export interface SwarmToolCardProps {
 
 export function SwarmCommandCard({ node, t }: SwarmCommandCardProps) {
   const [expanded, setExpanded] = useState(false)
+  if (!shouldRenderSwarmCommandCard(node)) return null
   const running = node.outcome === null
   const failed = node.outcome?.kind === 'error'
   const state = running ? 'running' : failed ? 'error' : 'ok'

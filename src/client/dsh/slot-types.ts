@@ -16,7 +16,6 @@ import { SWARM_TOOL_NAMES, type SwarmMemberView } from '@shared'
 import type { SWARM_LOCALE_NAMESPACE, SwarmLocaleKey } from '@client/domain/locales'
 import type { BoardSyncStore, SwarmBoardViewTab } from '@client/state/board-sync/types'
 import type { UiPreferencesStore } from '@client/state/preferences/store'
-import type { SWARM_RUN_NODE_KIND } from './swarm-run-definition.ts'
 import type { SWARM_COMMAND_RULE_ID, SWARM_LEGACY_WAKE_RULE_ID } from './user-text-rules.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
@@ -57,20 +56,14 @@ export interface OpenSwarmBoardHandler {
   openBoard: (sessionId: string) => void
 }
 
-export interface OpenSwarmDockHandlers {
+export interface OpenSwarmSurfaceHandlers {
   openBoard: (swarmId: string) => void
-  openWorkerChat: (member: SwarmMemberView) => void
-}
-
-export interface OpenSwarmRunHandlers {
-  openBoard: (swarmId: string) => void
-  openGraph: (swarmId: string) => void
   openWorkerChat: (member: SwarmMemberView) => void
 }
 
 export type SwarmSessionSectionSlotProps = PropsRuntime<'conversation.session.panel.section'> &
   PropsLocale<typeof SWARM_LOCALE_NAMESPACE> &
-  InjectFace<OpenSwarmBoardHandler>
+  InjectFace<OpenSwarmSurfaceHandlers>
 
 export type SwarmSessionActionsSlotProps =
   PropsRuntime<'conversation.session.panel.section.actions'> &
@@ -78,11 +71,17 @@ export type SwarmSessionActionsSlotProps =
 
 export type SwarmDockSlotProps = PropsRuntime<'conversation.input.dock'> &
   PropsLocale<typeof SWARM_LOCALE_NAMESPACE> &
-  InjectFace<OpenSwarmDockHandlers>
+  InjectFace<OpenSwarmSurfaceHandlers>
 
-export type SwarmRunSlotProps = PropsRuntime<'conversation.chat.node', typeof SWARM_RUN_NODE_KIND> &
-  PropsLocale<typeof SWARM_LOCALE_NAMESPACE> &
-  InjectFace<OpenSwarmRunHandlers>
+export type SwarmTurnProcessSlotProps = PropsRuntime<'conversation.chat.node', 'turn-process'> &
+  PropsLocale<typeof SWARM_LOCALE_NAMESPACE>
+
+export type SwarmTurnTailSlotProps = PropsRuntime<'conversation.chat.turnTail'> &
+  PropsLocale<typeof SWARM_LOCALE_NAMESPACE>
+
+export type SwarmInputPlaceholderSlotProps = PropsRuntime<'conversation.input.placeholder'> & {
+  readonly matched: { readonly active: true }
+} & PropsLocale<typeof SWARM_LOCALE_NAMESPACE>
 
 export type SwarmCommandPillSlotProps = UserTextNodeProps<typeof SWARM_COMMAND_RULE_ID> &
   PropsLocale<typeof SWARM_LOCALE_NAMESPACE> &
@@ -113,5 +112,6 @@ export interface SwarmClientRegistryDeps {
   readonly openSwarmBoard: (swarmId: string, tab?: SwarmBoardViewTab) => void
   readonly openWorkerChat: (member: SwarmMemberView) => void
   readonly injectOpenBoard: () => OpenSwarmBoardHandler
+  readonly injectOpenSurface: () => OpenSwarmSurfaceHandlers
   readonly setSidebarOpener: (opener: ((address: string) => void) | null) => void
 }

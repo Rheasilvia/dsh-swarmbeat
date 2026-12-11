@@ -1,10 +1,10 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { DecoratedBoardMessage } from '@shared'
 import { createMemoryStorageAdapter, createUiPreferencesStore } from '@client/prefs'
 import { createStaticBoardSyncState } from '@client/sync'
-import { SwarmBoardTab, SwarmRunPanel } from '@client/ui'
+import { SwarmBoardTab } from '@client/ui'
 import { SWARM_SCENARIO_FIXTURES } from '@fixtures/swarm-scenarios'
 import { expectNoA11yViolations } from './helpers/a11y-helper.ts'
 import { createClientTranslator } from './helpers/translator.ts'
@@ -162,62 +162,44 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
     expect(screen.queryByText('blocked')).toBeNull()
   })
 
-  it('persists Board activeTab/follow and SwarmRunPanel fold overrides across unmount/remount', async () => {
+  it('persists Board activeTab/follow across unmount/remount', async () => {
     const user = userEvent.setup()
     const storage = createMemoryStorageAdapter()
     const prefsStore = createUiPreferencesStore({ storage })
     const fixture = SWARM_SCENARIO_FIXTURES.default
 
     const { unmount } = render(
-      <div>
-        <SwarmBoardTab
-          syncState={createStaticBoardSyncState({
-            snapshot: fixture.snapshot,
-            messages: fixture.messages,
-            graph: fixture.graph,
-            overview: fixture.overview,
-          })}
-          prefsStore={prefsStore}
-          t={createClientTranslator('en')}
-        />
-        <SwarmRunPanel
-          snapshot={fixture.snapshot}
-          prefsStore={prefsStore}
-          t={createClientTranslator('en')}
-        />
-      </div>,
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: fixture.snapshot,
+          messages: fixture.messages,
+          graph: fixture.graph,
+          overview: fixture.overview,
+        })}
+        prefsStore={prefsStore}
+        t={createClientTranslator('en')}
+      />,
     )
 
     await user.click(screen.getByRole('button', { name: 'Following' }))
     await user.click(screen.getByRole('tab', { name: 'Members' }))
-    const runPanel = screen.getByTestId('swarm-run-panel')
-    await user.click(within(runPanel).getByRole('button', { expanded: false }))
-    expect(runPanel).toHaveAttribute('data-open', 'true')
 
     unmount()
 
     render(
-      <div>
-        <SwarmBoardTab
-          syncState={createStaticBoardSyncState({
-            snapshot: fixture.snapshot,
-            messages: fixture.messages,
-            graph: fixture.graph,
-            overview: fixture.overview,
-          })}
-          prefsStore={prefsStore}
-          t={createClientTranslator('en')}
-        />
-        <SwarmRunPanel
-          snapshot={fixture.snapshot}
-          prefsStore={prefsStore}
-          t={createClientTranslator('en')}
-        />
-      </div>,
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: fixture.snapshot,
+          messages: fixture.messages,
+          graph: fixture.graph,
+          overview: fixture.overview,
+        })}
+        prefsStore={prefsStore}
+        t={createClientTranslator('en')}
+      />,
     )
 
     expect(screen.getByRole('tab', { name: 'Members' })).toHaveAttribute('aria-selected', 'true')
-    expect(screen.getByTestId('swarm-run-panel')).toHaveAttribute('data-open', 'true')
 
     await user.click(screen.getByRole('tab', { name: 'Board' }))
     expect(screen.getByRole('button', { name: 'Follow paused' })).toHaveAttribute(

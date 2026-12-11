@@ -1,0 +1,82 @@
+.root {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: calc(33px + var(--dsh-content-font-delta, 0px));
+  border: none;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.2));
+  color: var(--dsw-alias-label-tertiary, inherit);
+  font: inherit;
+  font-size: var(--dsh-content-font-size, 14px);
+  cursor: pointer;
+  text-align: left;
+  background: transparent;
+  align-items: center;
+  padding: 0 0 8px;
+  transition: color 100ms ease-out;
+  display: flex;
+}
+
+.root:disabled {
+  cursor: default;
+}
+
+@media (hover: hover) {
+  .root:hover:not(:disabled) {
+    color: var(--dsw-alias-label-secondary, inherit);
+  }
+}
+
+.root:focus-visible {
+  outline: 2px solid var(--swarm-accent);
+  outline-offset: 2px;
+  border-radius: var(--dsw-radius-sm, 4px);
+}
+
+.chevron {
+  width: 14px;
+  height: 14px;
+  color: inherit;
+  flex: none;
+  margin-left: 4px;
+}
+
+.label {
+  min-width: 0;
+  font-size: inherit;
+  line-height: calc(24px + var(--dsh-content-font-delta, 0px));
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.durationNumber {
+  font-family: var(
+    --ds-font-family-code,
+    ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    Monaco,
+    Consolas,
+    monospace
+  );
+  font-variant-numeric: tabular-nums;
+}
+
+.visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .root {
+    transition: none;
+  }
+}

@@ -17,10 +17,11 @@ import {
   SwarmCommandCard,
   SwarmCommandPill,
   SwarmLegacyWakeBubble,
-  SwarmRunPanel,
   SwarmSessionSection,
   SwarmStatusBar,
   SwarmToolCard,
+  SwarmTurnProcessView,
+  SwarmTurnTailWaiting,
   SwarmTurnTriggerView,
   swarmTokensCss,
   workerChatResourceUri,
@@ -67,6 +68,21 @@ function buildFixtureWakePayload(snapshot: SwarmProjectionSnapshot): string {
   ].join('\n')
 }
 
+const PREVIEW_TURN_PROCESS_NODE = {
+  data: { turn: 2 },
+  location: {
+    kind: 'turn' as const,
+    turn: {
+      status: 'closed' as const,
+      start: { time: 1_700_000_000_000 },
+      end: {
+        time: 1_700_000_046_000,
+        data: { reason: { kind: 'end_turn' as const } },
+      },
+    },
+  },
+}
+
 export function SwarmPlaygroundWorkbench({
   initialLocale = 'zh',
   initialScenario = 'default',
@@ -98,6 +114,7 @@ export function SwarmPlaygroundWorkbench({
 
   const pgPrefs = usePlaygroundPreferences(activePgStore)
   const [openedChat, setOpenedChat] = useState<SwarmMemberView | null>(null)
+  const [turnProcessOpen, setTurnProcessOpen] = useState(false)
 
   const { locale, scenario, overviewMode, syncMode, boardTab } = pgPrefs
 
@@ -276,6 +293,35 @@ export function SwarmPlaygroundWorkbench({
             snapshot={fixture.snapshot}
             t={t}
             onOpenBoard={() => selectBoardTab('board')}
+            onOpenWorkerChat={(member) => setOpenedChat(member)}
+          />
+          <SwarmTurnProcessView
+            node={PREVIEW_TURN_PROCESS_NODE}
+            turnProcess={{
+              hasContent: true,
+              spec: {
+                turn: 2,
+                controlAnchorSeq: 1,
+                processStartSeq: 1,
+                answerAnchorSeq: 5,
+                answerStep: 1,
+                inlineReasoning: false,
+                messageCount: 0,
+                toolCallCount: 2,
+                subagentCount: 0,
+              },
+              foldable: true,
+              open: turnProcessOpen,
+              setOpen: setTurnProcessOpen,
+            }}
+            turnSwarm={{ finished: false, hasWorkers: true }}
+            t={t}
+          />
+          <SwarmTurnTailWaiting
+            snapshot={fixture.snapshot}
+            isLatestTurn
+            sessionRunning={false}
+            t={t}
           />
           <div className={css['commandLine']}>
             <SwarmCommandPill
@@ -326,7 +372,7 @@ export function SwarmPlaygroundWorkbench({
           />
           <SwarmCommandCard
             node={{
-              args: fixture.snapshot.title,
+              args: '',
               outcome: {
                 kind: 'success',
                 text: `Swarm active (${fixture.snapshot.swarmId})`,
@@ -345,14 +391,6 @@ export function SwarmPlaygroundWorkbench({
               content: [{ type: 'text', text: JSON.stringify(fixture.snapshot.counts) }],
             }}
             t={t}
-          />
-          <SwarmRunPanel
-            snapshot={fixture.snapshot}
-            prefsStore={activeUiStore}
-            t={t}
-            onOpenBoard={() => selectBoardTab('board')}
-            onOpenGraph={() => selectBoardTab('graph')}
-            onOpenWorkerChat={(member) => setOpenedChat(member)}
           />
         </div>
         <div className={css['boardBox']}>

@@ -1,6 +1,6 @@
 # 0007. 多 Worker 协作运行面板、协调者唤醒合批与指挥室下钻
 
-- Status: accepted
+- Status: accepted (Decision 1 superseded by ADR-0013)
 - Date: 2026-12-10
 - Deciders: `dsh-agy-swarm` maintainers
 

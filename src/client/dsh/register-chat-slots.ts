@@ -7,7 +7,6 @@ import { SwarmStatusBar } from '@client/features/session/SwarmStatusBar'
 import { SwarmTurnTriggerView } from '@client/features/chat/SwarmTurnTriggerView'
 import {
   SWARM_TOOL_VIEWS,
-  type OpenSwarmDockHandlers,
   type SwarmClientRegistryDeps,
   type SwarmCommandPillSlotProps,
   type SwarmCommandSlotProps,
@@ -120,9 +119,8 @@ const SwarmToolSlot = withSlotErrorBoundary<SwarmToolSlotProps>(SwarmToolCard, {
 
 export function registerChatSlots({
   ctx,
-  openSwarmBoard,
-  openWorkerChat,
   injectOpenBoard,
+  injectOpenSurface,
 }: SwarmClientRegistryDeps): void {
   ctx.slots.inject('conversation.input.dock', () =>
     ctx.slots.register(
@@ -131,10 +129,7 @@ export function registerChatSlots({
         id: 'agy-swarm',
         order: 20,
         locale: SWARM_LOCALE_NAMESPACE,
-        inject: (): OpenSwarmDockHandlers => ({
-          openBoard: (swarmId: string) => openSwarmBoard(swarmId, 'board'),
-          openWorkerChat,
-        }),
+        inject: injectOpenSurface,
       },
       SwarmDockSlot,
     ),

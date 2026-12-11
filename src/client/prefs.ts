@@ -12,8 +12,6 @@ export {
   UiPreferencesSchema,
   type BoardUiPreferences,
   type GraphUiPreferences,
-  type RunPanelOverride,
-  type RunPanelPhaseKey,
   type SwarmUiPreference,
   type UiPreferences,
   type UiPreferencesStore,

@@ -453,7 +453,12 @@ describe('host package', () => {
       signal: new AbortController().signal,
       concludeTurn: vi.fn(),
     } as unknown as ToolRunContext
-    await swarmTool.execute(
+    const statusPayload = (await swarmTool.execute({ action: 'status' }, execCtx)) as Record<
+      string,
+      unknown
+    >
+    expect(statusPayload['open_board']).toBe('')
+    const addPayload = (await swarmTool.execute(
       {
         action: 'add',
         name: 'worker_1',
@@ -461,7 +466,8 @@ describe('host package', () => {
         workspace: 'share',
       },
       execCtx,
-    )
+    )) as Record<string, unknown>
+    expect(addPayload['open_board']).toBe('')
 
     expect(mock.activations).toHaveLength(1)
     expect(mock.activations[0]?.provider).toBe('spawn')

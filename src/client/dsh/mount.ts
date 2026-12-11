@@ -7,11 +7,12 @@ import type { SwarmBoardViewTab } from '@client/state/board-sync/types'
 import { createUiPreferencesStore } from '@client/state/preferences/store'
 import { registerActivitySource } from './register-activity-source.ts'
 import { registerChatSlots } from './register-chat-slots.ts'
-import { registerRunPanel } from './register-run-panel.ts'
 import { registerSidebarSlots } from './register-sidebar-slots.ts'
+import { registerTurnSlots } from './register-turn-slots.ts'
 import {
   SWARM_RESOURCE_PREFIX,
   type OpenSwarmBoardHandler,
+  type OpenSwarmSurfaceHandlers,
   type SwarmClientRegistryDeps,
 } from './slot-types.ts'
 
@@ -42,6 +43,10 @@ export function registerSwarmClientUi(ctx: ClientContext): void {
   const injectOpenBoard = (): OpenSwarmBoardHandler => ({
     openBoard: (swarmId: string) => openSwarmBoard(swarmId, 'board'),
   })
+  const injectOpenSurface = (): OpenSwarmSurfaceHandlers => ({
+    openBoard: (swarmId: string) => openSwarmBoard(swarmId, 'board'),
+    openWorkerChat,
+  })
 
   const deps: SwarmClientRegistryDeps = {
     ctx,
@@ -51,6 +56,7 @@ export function registerSwarmClientUi(ctx: ClientContext): void {
     openSwarmBoard,
     openWorkerChat,
     injectOpenBoard,
+    injectOpenSurface,
     setSidebarOpener: (opener) => {
       sidebarOpener = opener
     },
@@ -59,5 +65,5 @@ export function registerSwarmClientUi(ctx: ClientContext): void {
   registerSidebarSlots(deps)
   registerActivitySource(deps)
   registerChatSlots(deps)
-  registerRunPanel(deps)
+  registerTurnSlots(deps)
 }

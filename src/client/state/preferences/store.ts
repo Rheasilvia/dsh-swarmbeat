@@ -11,16 +11,8 @@ export const UI_PREFS_STORAGE_KEY = 'dsh-agy-swarm:ui-prefs:v1'
 export const UI_PREFS_VERSION = 1
 export const UI_PREFS_MAX_SWARMS = 16
 
-export type RunPanelPhaseKey = 'running' | 'attention' | 'finished'
-
-export interface RunPanelOverride {
-  readonly phaseKey: RunPanelPhaseKey
-  readonly open: boolean
-}
-
 export interface SwarmUiPreference {
   readonly activeTab?: SwarmBoardViewTab
-  readonly runPanelOverride?: RunPanelOverride
 }
 
 export interface GraphUiPreferences {
@@ -53,26 +45,18 @@ export interface UiPreferencesStore {
   setGraphPrefs(patch: Partial<GraphUiPreferences>): void
   setBoardFollow(follow: boolean): void
   setSwarmActiveTab(swarmId: string, tab: SwarmBoardViewTab): void
-  setRunPanelOverride(swarmId: string, override: RunPanelOverride | null): void
   reset(): void
   dispose(): void
 }
 
 const SwarmBoardViewTabSchema = z.enum(['board', 'members', 'graph', 'overview'])
 
-const RunPanelOverrideSchema = z.object({
-  phaseKey: z.enum(['running', 'attention', 'finished']),
-  open: z.boolean(),
-})
-
 const SwarmUiPreferenceSchema: z.ZodType<SwarmUiPreference> = z
   .object({
     activeTab: SwarmBoardViewTabSchema.optional(),
-    runPanelOverride: RunPanelOverrideSchema.optional(),
   })
   .transform((value) => ({
     ...(value.activeTab !== undefined ? { activeTab: value.activeTab } : {}),
-    ...(value.runPanelOverride !== undefined ? { runPanelOverride: value.runPanelOverride } : {}),
   }))
 
 const GraphReplaySpeedSchema: z.ZodType<GraphReplaySpeed> = z.union([
@@ -163,7 +147,7 @@ function upsertSwarmPreference(
   const existing = Object.hasOwn(prev.swarms, swarmId) ? (prev.swarms[swarmId] ?? {}) : {}
   const updated = updater(existing)
   const nextSwarms: Record<string, SwarmUiPreference> = { ...prev.swarms }
-  const hasAnyField = updated.activeTab !== undefined || updated.runPanelOverride !== undefined
+  const hasAnyField = updated.activeTab !== undefined
   if (hasAnyField) {
     nextSwarms[swarmId] = updated
   } else {
@@ -239,24 +223,6 @@ export function createUiPreferencesStore(
             ...entry,
             activeTab: tab,
           }),
-          maxSwarms,
-        ),
-      )
-    },
-    setRunPanelOverride(swarmId, override) {
-      backing.update((prev) =>
-        upsertSwarmPreference(
-          prev,
-          swarmId,
-          (entry) => {
-            if (override === null) {
-              return entry.activeTab !== undefined ? { activeTab: entry.activeTab } : {}
-            }
-            return {
-              ...entry,
-              runPanelOverride: override,
-            }
-          },
           maxSwarms,
         ),
       )

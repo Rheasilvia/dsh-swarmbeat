@@ -43,7 +43,8 @@ describe('shared primitives and unified roster state', () => {
     expect(screen.getByTestId('custom-fb')).toHaveTextContent('boom')
   })
 
-  it('syncs data-state attribute with finished/paused state across SwarmStatusBar and SwarmSessionSection', () => {
+  it('syncs data-state attribute with finished/paused state across SwarmStatusBar and SwarmSessionSection', async () => {
+    const user = userEvent.setup()
     const base = SWARM_SCENARIO_FIXTURES.default.snapshot
     const snapshot = {
       ...base,
@@ -75,19 +76,16 @@ describe('shared primitives and unified roster state', () => {
     expect(apiChipBar).toHaveTextContent('done')
     expect(webChipBar).toHaveTextContent('paused')
 
-    const [barRegion, section] = screen.getAllByRole('region', { name: 'Swarm' })
-    expect(barRegion).toBe(statusBar)
-    expect(section).toBeDefined()
-    if (section !== undefined) {
-      expect(within(section).getByText('@api').closest('[data-state]')).toHaveAttribute(
-        'data-state',
-        'done',
-      )
-      expect(within(section).getByText('@web').closest('[data-state]')).toHaveAttribute(
-        'data-state',
-        'paused',
-      )
-    }
+    const section = screen.getByTestId('swarm-session-section')
+    await user.click(within(section).getByRole('button', { expanded: false }))
+    expect(within(section).getByText('@api').closest('[data-state]')).toHaveAttribute(
+      'data-state',
+      'done',
+    )
+    expect(within(section).getByText('@web').closest('[data-state]')).toHaveAttribute(
+      'data-state',
+      'paused',
+    )
   })
 
   it('keeps expanded SwarmLegacyWakeBubble strictly phrasing-only with zero block elements', async () => {
@@ -173,6 +171,7 @@ describe('shared primitives and unified roster state', () => {
   })
 
   it('passes axe-core A11y checks across shared primitives and card states', async () => {
+    const user = userEvent.setup()
     vi.spyOn(console, 'error').mockImplementation(() => undefined)
     const t = createClientTranslator('en')
     const wakeEnvelope = [
@@ -185,20 +184,21 @@ describe('shared primitives and unified roster state', () => {
       '',
       'Cursor: you have read up to #0. Use read_board{since:0} to page, then swarm_wait{since:<last seq you read>} when you are done.',
     ].join('\n')
+    const activeSnapshot = {
+      ...SWARM_SCENARIO_FIXTURES.default.snapshot,
+      finished: false,
+    }
 
     const { container } = render(
       <main>
         <SwarmCommandPill raw="/agy-swarm build" interactive t={t} onOpenBoard={vi.fn()} />
         <SwarmLegacyWakeBubble raw={wakeEnvelope} interactive t={t} onOpenBoard={vi.fn()} />
-        <SwarmStatusBar
-          snapshot={SWARM_SCENARIO_FIXTURES.default.snapshot}
-          t={t}
-          onOpenBoard={vi.fn()}
-        />
+        <SwarmStatusBar snapshot={activeSnapshot} t={t} onOpenBoard={vi.fn()} />
         <SwarmSessionSection
-          snapshot={SWARM_SCENARIO_FIXTURES.default.snapshot}
+          snapshot={activeSnapshot}
           t={t}
           onOpenBoard={vi.fn()}
+          onOpenWorkerChat={vi.fn()}
         />
         <SlotErrorBoundary fallbackText="Failed" retryLabel="Retry">
           <BrokenWidget />
@@ -206,6 +206,9 @@ describe('shared primitives and unified roster state', () => {
       </main>,
     )
 
+    await expectNoA11yViolations(container)
+    const section = screen.getByTestId('swarm-session-section')
+    await user.click(within(section).getByRole('button', { expanded: false }))
     await expectNoA11yViolations(container)
   })
 })

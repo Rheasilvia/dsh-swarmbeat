@@ -121,6 +121,7 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
       workspaceRoot,
       maxLiveWorkers: this.pluginConfig.maxLiveWorkers,
       coordinatorCoalesceMs: 1_200,
+      openBoardCommand: '',
       adapter,
     })
     adapter.attachOrchestrator(orchestrator)

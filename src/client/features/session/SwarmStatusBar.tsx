@@ -2,6 +2,10 @@ import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SwarmMemberView, SwarmProjectionSnapshot } from '@shared'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import { canOpenWorkerChat, resolveMemberDisplayState } from '@client/domain/member-display'
+import {
+  deriveWorkerSurfaceSummary,
+  resolveSwarmDisplayTitle,
+} from '@client/domain/swarm-surface-state'
 import tokensCss from '@client/components/tokens.module.css'
 import css from './SwarmStatusBar.module.css'
 
@@ -18,31 +22,27 @@ export function SwarmStatusBar({
   onOpenBoard,
   onOpenWorkerChat,
 }: SwarmStatusBarProps) {
-  if (snapshot === null || snapshot.finished) return null
+  const summary = deriveWorkerSurfaceSummary(snapshot)
+  if (snapshot === null || !summary.hasActiveLiveWorkers) return null
 
-  const workers = snapshot.members.filter(
-    (member) => member.role !== 'coordinator' && !member.killed,
-  )
-  const coordinator = snapshot.members.find((member) => member.role === 'coordinator')
-  const runningWorkers = workers.filter((member) => member.state === 'working').length
-  const coordinatorWaiting = coordinator?.state === 'waiting' && runningWorkers > 0
+  const titleText = resolveSwarmDisplayTitle(snapshot, t('section.title'))
   const latestPost = snapshot.latest_post ?? null
 
   return (
     <section
       className={`${tokensCss['swarmTokens']} ${css['root']}`}
       data-testid="swarm-status-bar"
-      aria-label={t('section.title')}
+      aria-label={`${titleText} (${t('board.status.running')})`}
     >
       <div className={css['body']}>
         <div className={css['topRow']}>
           <span className={css['pulseDot']} aria-hidden="true" />
           <div className={css['titleGroup']}>
-            <span className={css['title']}>{snapshot.title || snapshot.swarmId}</span>
+            <span className={css['title']}>{titleText}</span>
             <span className={css['countPill']}>
-              {`${String(runningWorkers)}/${String(Math.max(1, workers.length))} ${t('dock.runningCount')}`}
+              {`${String(summary.counts.working)}/${String(summary.counts.live)} ${t('dock.runningCount')}`}
             </span>
-            {coordinatorWaiting ? (
+            {summary.coordinatorWaitingForWorkers ? (
               <span className={css['waitingPill']}>{t('dock.coordinatorWaiting')}</span>
             ) : null}
           </div>
@@ -52,38 +52,36 @@ export function SwarmStatusBar({
         </div>
 
         <div className={css['bottomRow']}>
-          {workers.length > 0 ? (
-            <div className={css['workers']}>
-              {workers.map((member) => {
-                const canOpen = onOpenWorkerChat !== undefined && canOpenWorkerChat(member)
-                const displayState = resolveMemberDisplayState(member)
-                const stateLabel = t(`state.${displayState}`)
-                if (canOpen) {
-                  return (
-                    <button
-                      key={member.name}
-                      type="button"
-                      className={css['workerButton']}
-                      data-state={displayState}
-                      title={`${t('dock.openWorker')}: @${member.name}`}
-                      onClick={() => onOpenWorkerChat(member)}
-                    >
-                      <span className={css['workerDot']} aria-hidden="true" />
-                      <span>{`@${member.name}`}</span>
-                      <span className={css['workerStateText']}>{stateLabel}</span>
-                    </button>
-                  )
-                }
+          <div className={css['workers']}>
+            {summary.liveWorkers.map((member) => {
+              const canOpen = onOpenWorkerChat !== undefined && canOpenWorkerChat(member)
+              const displayState = resolveMemberDisplayState(member)
+              const stateLabel = t(`state.${displayState}`)
+              if (canOpen) {
                 return (
-                  <span key={member.name} className={css['workerBadge']} data-state={displayState}>
+                  <button
+                    key={member.name}
+                    type="button"
+                    className={css['workerButton']}
+                    data-state={displayState}
+                    title={`${t('dock.openWorker')}: @${member.name}`}
+                    onClick={() => onOpenWorkerChat(member)}
+                  >
                     <span className={css['workerDot']} aria-hidden="true" />
                     <span>{`@${member.name}`}</span>
                     <span className={css['workerStateText']}>{stateLabel}</span>
-                  </span>
+                  </button>
                 )
-              })}
-            </div>
-          ) : null}
+              }
+              return (
+                <span key={member.name} className={css['workerBadge']} data-state={displayState}>
+                  <span className={css['workerDot']} aria-hidden="true" />
+                  <span>{`@${member.name}`}</span>
+                  <span className={css['workerStateText']}>{stateLabel}</span>
+                </span>
+              )
+            })}
+          </div>
 
           <span className={css['latestLine']}>
             {latestPost !== null

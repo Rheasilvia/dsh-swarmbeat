@@ -11,6 +11,8 @@ export interface RegisteredSlotDescriptor {
   readonly key?: string
   readonly id?: string
   readonly priority?: number
+  readonly order?: number
+  readonly select?: (owner: never) => unknown
   readonly inject?: () => Record<string, unknown>
 }
 
@@ -40,6 +42,7 @@ export interface ClientSlotHarness {
   readonly registeredEventDefinitions: readonly ConversationNodeDefinition<never>[]
   readonly openedResources: readonly string[]
   readonly getActivitySource: () => RegisteredActivitySource | undefined
+  readonly notifySessionList: () => void
   readonly disposeEffects: () => void
 }
 
@@ -49,6 +52,7 @@ export function applyClientPlugin(options: ApplyClientPluginOptions = {}): Clien
   const registeredEventDefinitions: Array<ConversationNodeDefinition<never>> = []
   const openedResources: string[] = []
   const effectDisposers: Array<() => void> = []
+  const sessionListeners = new Set<() => void>()
   let registeredActivitySource: RegisteredActivitySource | undefined
   const getSessionList = options.getSessionList ?? (() => ({ projectionsBySession: {} }))
 
@@ -60,15 +64,21 @@ export function applyClientPlugin(options: ApplyClientPluginOptions = {}): Clien
 
   const slotRegistry = {
     inject: (_name: string, fn: () => unknown) => {
-      fn()
-      return () => {}
+      const disposer = fn()
+      return typeof disposer === 'function' ? disposer : () => {}
     },
     register: (
       descriptor: RegisteredSlotDescriptor,
       component: ComponentType<Record<string, unknown>>,
     ) => {
-      registeredSlots.push({ descriptor, component })
-      return () => {}
+      const entry: RegisteredSlotEntry = { descriptor, component }
+      registeredSlots.push(entry)
+      return () => {
+        const index = registeredSlots.indexOf(entry)
+        if (index !== -1) {
+          registeredSlots.splice(index, 1)
+        }
+      }
     },
   }
 
@@ -106,7 +116,12 @@ export function applyClientPlugin(options: ApplyClientPluginOptions = {}): Clien
         sessions: {
           list: {
             getSnapshot: getSessionList,
-            subscribe: () => () => {},
+            subscribe: (listener: () => void) => {
+              sessionListeners.add(listener)
+              return () => {
+                sessionListeners.delete(listener)
+              }
+            },
           },
         },
         sessionActivities: {
@@ -128,6 +143,11 @@ export function applyClientPlugin(options: ApplyClientPluginOptions = {}): Clien
     registeredEventDefinitions,
     openedResources,
     getActivitySource: () => registeredActivitySource,
+    notifySessionList: () => {
+      for (const listener of [...sessionListeners]) {
+        listener()
+      }
+    },
     disposeEffects: () => {
       for (const dispose of effectDisposers.splice(0, effectDisposers.length)) {
         dispose()

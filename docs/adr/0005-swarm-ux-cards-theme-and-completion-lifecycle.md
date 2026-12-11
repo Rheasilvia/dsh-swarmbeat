@@ -1,6 +1,6 @@
 # Swarm 主窗口感知、卡片化呈现、原生主题融合与完成态生命周期
 
-- **Status**: accepted (Decision 1 amended by ADR-0006)
+- **Status**: accepted (Decision 1 amended by ADR-0006 and ADR-0013)
 
 ## Context
 

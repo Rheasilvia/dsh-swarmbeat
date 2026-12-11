@@ -52,37 +52,87 @@ describe('client package', () => {
     expect(typeof clientPlugin.apply).toBe('function')
   })
 
-  it('renders read-only SwarmSessionSection in English and Chinese and opens board on click', async () => {
+  it('renders collapsible SwarmSessionSection with pure-worker details and hides without workers/history', async () => {
     const user = userEvent.setup()
     const onOpenBoard = vi.fn()
+    const onOpenWorkerChat = vi.fn<(member: SwarmMemberView) => void>()
+    const onDismissOverlay = vi.fn()
     const fixture = SWARM_SCENARIO_FIXTURES.default
 
-    const { rerender } = render(
+    const { container, rerender } = render(
       <SwarmSessionSection
-        snapshot={fixture.snapshot}
+        snapshot={null}
         t={createClientTranslator('en')}
         onOpenBoard={onOpenBoard}
       />,
     )
+    expect(container.firstChild).toBeNull()
+
+    const planningOnlySnapshot = {
+      ...fixture.snapshot,
+      swarmId: 'session-secret-uuid',
+      title: '',
+      head: 0,
+      finished: false,
+      members: fixture.snapshot.members.filter((m) => m.role === 'coordinator'),
+    }
+    rerender(
+      <SwarmSessionSection
+        snapshot={planningOnlySnapshot}
+        t={createClientTranslator('en')}
+        onOpenBoard={onOpenBoard}
+      />,
+    )
+    expect(container.firstChild).toBeNull()
+
+    const activeNoTitle = {
+      ...fixture.snapshot,
+      swarmId: 'session-secret-uuid',
+      title: '',
+      finished: false,
+      members: fixture.snapshot.members.map((m) =>
+        m.name === 'api' ? { ...m, dsh_session_id: 'child-api' } : m,
+      ),
+    }
+    rerender(
+      <SwarmSessionSection
+        snapshot={activeNoTitle}
+        t={createClientTranslator('en')}
+        onOpenBoard={onOpenBoard}
+        onOpenWorkerChat={onOpenWorkerChat}
+        onDismissOverlay={onDismissOverlay}
+      />,
+    )
 
     const region = screen.getByRole('region', { name: 'Swarm' })
-    expect(region).toBeInTheDocument()
-    expect(within(region).getByText(fixture.snapshot.title)).toBeInTheDocument()
-    expect(within(region).queryByRole('textbox')).toBeNull()
-    expect(within(region).queryByRole('form')).toBeNull()
+    expect(region).toHaveAttribute('data-expanded', 'false')
+    expect(within(region).queryByText('session-secret-uuid')).toBeNull()
+    expect(within(region).getByText('Swarm')).toBeInTheDocument()
+    expect(within(region).queryByTestId('swarm-session-details')).toBeNull()
 
-    await user.click(screen.getByRole('button', { name: 'Open Swarm Board' }))
+    await user.click(within(region).getByRole('button', { name: 'Board' }))
     expect(onOpenBoard).toHaveBeenCalledTimes(1)
+    expect(onDismissOverlay).toHaveBeenCalledTimes(1)
+
+    await user.click(within(region).getByRole('button', { expanded: false }))
+    expect(region).toHaveAttribute('data-expanded', 'true')
+    const details = within(region).getByTestId('swarm-session-details')
+    expect(within(details).queryByText('@coordinator')).toBeNull()
+    await user.click(within(details).getByRole('button', { name: '@api' }))
+    expect(onOpenWorkerChat).toHaveBeenCalledTimes(1)
+    expect(onDismissOverlay).toHaveBeenCalledTimes(2)
 
     rerender(
       <SwarmSessionSection
-        snapshot={null}
+        snapshot={{ ...fixture.snapshot, swarmId: 'session-other', title: 'Other Swarm' }}
         t={createClientTranslator('zh')}
         onOpenBoard={onOpenBoard}
       />,
     )
-    expect(screen.getByRole('region', { name: 'Swarm 协同' })).toBeInTheDocument()
-    expect(screen.getByText('尚未激活 Swarm')).toBeInTheDocument()
+    const zhRegion = screen.getByRole('region', { name: 'Swarm 协同' })
+    expect(zhRegion).toHaveAttribute('data-expanded', 'false')
+    expect(within(zhRegion).getByText('Other Swarm')).toBeInTheDocument()
+    expect(within(zhRegion).getByText('已完成')).toBeInTheDocument()
   })
 
   it('supports keyboard tab navigation across Board, Members, Graph, and Overview with read-only controls', async () => {
@@ -386,15 +436,29 @@ describe('client package', () => {
       ),
     ).toBe(true)
     expect(
-      registeredSlots.some((entry) => entry.descriptor.name === 'conversation.chat.turnTail'),
+      registeredSlots.some(
+        (entry) =>
+          entry.descriptor.name === 'conversation.chat.turnTail' &&
+          entry.descriptor.id === 'agy-swarm-waiting',
+      ),
+    ).toBe(true)
+    expect(registeredEventDefinitions.some((def) => def.kind === 'agy-swarm-run')).toBe(false)
+    expect(
+      registeredSlots.some(
+        (entry) =>
+          entry.descriptor.name === 'conversation.chat.node' &&
+          entry.descriptor.key === 'agy-swarm-run',
+      ),
     ).toBe(false)
-    expect(registeredEventDefinitions.some((def) => def.kind === 'agy-swarm-run')).toBe(true)
-    const runSlotEntry = registeredSlots.find(
-      (entry) =>
-        entry.descriptor.name === 'conversation.chat.node' &&
-        entry.descriptor.key === 'agy-swarm-run',
-    )
-    expect(runSlotEntry).toBeDefined()
+    expect(registeredEventDefinitions.some((def) => def.kind === 'agy-swarm-turn-state')).toBe(true)
+    expect(
+      registeredSlots.some(
+        (entry) =>
+          entry.descriptor.name === 'conversation.chat.node' &&
+          entry.descriptor.key === 'turn-process' &&
+          entry.descriptor.priority === -10,
+      ),
+    ).toBe(true)
     for (const toolName of ['swarm', 'post_message', 'read_board', 'swarm_wait']) {
       expect(
         registeredSlots.some(
@@ -448,26 +512,70 @@ describe('client package', () => {
     expect(finishedActivities.length).toBeGreaterThan(0)
     expect(finishedActivities.every((item) => item.status === 'done')).toBe(true)
 
-    const renderedRun = render(
-      createElement(runSlotEntry!.component, {
-        node: {
-          data: {
-            snapshot: finishedSnapshot,
-            firstSeq: 12,
-            lastSeq: 80,
-            updatedAt: 1000,
+    const actionsEntry = registeredSlots.find(
+      (entry) =>
+        entry.descriptor.name === 'conversation.session.panel.section.actions' &&
+        entry.descriptor.key === 'agy-swarm',
+    )!
+    const planningOnlyList = {
+      projectionsBySession: {
+        'sess-plan': {
+          values: {
+            agySwarm: {
+              ...fixture.snapshot,
+              head: 0,
+              finished: false,
+              members: fixture.snapshot.members.filter((m) => m.role === 'coordinator'),
+            },
           },
         },
-        openBoard: () => {},
-        openGraph: () => {},
-        openWorkerChat: () => {},
+        'sess-active': {
+          values: {
+            agySwarm: {
+              ...fixture.snapshot,
+              finished: false,
+              members: fixture.snapshot.members.map((m) =>
+                m.name === 'api'
+                  ? { ...m, state: 'working' as const }
+                  : m.role !== 'coordinator'
+                    ? { ...m, state: 'waiting' as const }
+                    : { ...m, state: 'working' as const },
+              ),
+            },
+          },
+        },
+        'sess-done': { values: { agySwarm: finishedSnapshot } },
+      },
+    }
+    const planActions = render(
+      createElement(actionsEntry.component, {
+        sessionId: 'sess-plan',
+        useSessions: (selector: (s: typeof planningOnlyList) => unknown) =>
+          selector(planningOnlyList),
         t: createClientTranslator('en'),
       }),
     )
-    expect(within(renderedRun.container).getByTestId('swarm-run-panel')).toHaveAttribute(
-      'data-phase',
-      'finished',
+    expect(planActions.container.firstChild).toBeNull()
+
+    const activeActions = render(
+      createElement(actionsEntry.component, {
+        sessionId: 'sess-active',
+        useSessions: (selector: (s: typeof planningOnlyList) => unknown) =>
+          selector(planningOnlyList),
+        t: createClientTranslator('en'),
+      }),
     )
+    expect(activeActions.container).toHaveTextContent('1/4')
+
+    const doneActions = render(
+      createElement(actionsEntry.component, {
+        sessionId: 'sess-done',
+        useSessions: (selector: (s: typeof planningOnlyList) => unknown) =>
+          selector(planningOnlyList),
+        t: createClientTranslator('en'),
+      }),
+    )
+    expect(doneActions.container).toHaveTextContent(`#${String(finishedSnapshot.head)}`)
 
     currentList = {
       projectionsBySession: {
@@ -529,17 +637,14 @@ describe('client package', () => {
       const boardTabBtn = await within(sidebarRender.container).findByRole('tab', { name: 'Board' })
       expect(boardTabBtn).toHaveAttribute('aria-selected', 'true')
 
-      const runHandlers = runSlotEntry!.descriptor.inject!() as {
+      const dockEntry = registeredSlots.find(
+        (entry) =>
+          entry.descriptor.name === 'conversation.input.dock' &&
+          entry.descriptor.id === 'agy-swarm',
+      )!
+      const dockHandlers = dockEntry.descriptor.inject!() as {
         readonly openBoard: (id: string) => void
-        readonly openGraph: (id: string) => void
       }
-      runHandlers.openGraph(fixture.snapshot.swarmId)
-      await waitFor(() => {
-        expect(within(sidebarRender.container).getByRole('tab', { name: 'Graph' })).toHaveAttribute(
-          'aria-selected',
-          'true',
-        )
-      })
 
       const openBoardSlotNames: Array<{
         readonly name: string
@@ -547,7 +652,6 @@ describe('client package', () => {
       }> = [
         { name: 'conversation.session.panel.section' },
         { name: 'conversation.input.dock' },
-        { name: 'conversation.chat.node', key: 'agy-swarm-run' },
         { name: 'conversation.user.text.node', key: 'agy-swarm-command' },
         { name: 'conversation.user.text.node', key: 'agy-swarm-board-wake' },
         { name: 'conversation.chat.node', key: 'turn-trigger' },
@@ -577,7 +681,7 @@ describe('client package', () => {
         openedResources.filter(
           (addr) => addr === `dsh-resource://agy-swarm/session/${fixture.snapshot.swarmId}`,
         ).length,
-      ).toBe(7)
+      ).toBe(5)
 
       const turnTriggerSlot = registeredSlots.find(
         (entry) =>
@@ -631,7 +735,7 @@ describe('client package', () => {
       disposeEffects()
 
       const fetchCountBefore = fetchSpy.mock.calls.length
-      runHandlers.openBoard(fixture.snapshot.swarmId)
+      dockHandlers.openBoard(fixture.snapshot.swarmId)
       expect(fetchSpy.mock.calls.length).toBe(fetchCountBefore)
     } finally {
       fetchSpy.mockRestore()
@@ -677,6 +781,32 @@ describe('client package', () => {
 
     rerender(
       <SwarmStatusBar
+        snapshot={{
+          ...activeSnapshot,
+          swarmId: 'session-hidden-uuid',
+          title: '',
+          members: activeSnapshot.members.filter((m) => m.role === 'coordinator'),
+        }}
+        t={createClientTranslator('en')}
+        onOpenBoard={onOpenBoard}
+        onOpenWorkerChat={onOpenWorkerChat}
+      />,
+    )
+    expect(container.firstChild).toBeNull()
+
+    rerender(
+      <SwarmStatusBar
+        snapshot={{ ...activeSnapshot, swarmId: 'session-hidden-uuid', title: '' }}
+        t={createClientTranslator('en')}
+        onOpenBoard={onOpenBoard}
+        onOpenWorkerChat={onOpenWorkerChat}
+      />,
+    )
+    expect(screen.queryByText('session-hidden-uuid')).toBeNull()
+    expect(within(screen.getByTestId('swarm-status-bar')).getByText('Swarm')).toBeInTheDocument()
+
+    rerender(
+      <SwarmStatusBar
         snapshot={SWARM_SCENARIO_FIXTURES.default.snapshot}
         t={createClientTranslator('en')}
         onOpenBoard={onOpenBoard}
@@ -686,15 +816,36 @@ describe('client package', () => {
     expect(container.firstChild).toBeNull()
   })
 
-  it('renders SwarmCommandCard and SwarmToolCard phases', async () => {
+  it('renders SwarmCommandCard only for bare or failed commands and renders SwarmToolCard phases', async () => {
     const user = userEvent.setup()
     const t = createClientTranslator('en')
+
+    const silentGoalRender = render(
+      <div>
+        <SwarmCommandCard
+          node={{
+            args: 'Build tank game',
+            outcome: null,
+          }}
+          t={t}
+        />
+        <SwarmCommandCard
+          node={{
+            args: 'Build tank game',
+            outcome: { kind: 'success', text: 'Activated' },
+          }}
+          t={t}
+        />
+      </div>,
+    )
+    expect(within(silentGoalRender.container).queryByTestId('swarm-command-card')).toBeNull()
+    silentGoalRender.unmount()
 
     const renderedCards = render(
       <div>
         <SwarmCommandCard
           node={{
-            args: 'Build tank game',
+            args: '',
             outcome: { kind: 'success', text: 'Activated\nswarm-1' },
           }}
           t={t}

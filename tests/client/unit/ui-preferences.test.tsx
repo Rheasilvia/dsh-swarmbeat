@@ -44,7 +44,6 @@ describe('versioned UI preferences store', () => {
     store1.setGraphPrefs({ hideInactive: true, expandAll: true, pacing: 'realtime', speed: 2 })
     store1.setBoardFollow(false)
     store1.setSwarmActiveTab('s1', 'graph')
-    store1.setRunPanelOverride('s1', { phaseKey: 'finished', open: true })
 
     const updatedSnap = store1.getSnapshot()
     expect(store1.getSnapshot()).toBe(updatedSnap)
@@ -61,7 +60,6 @@ describe('versioned UI preferences store', () => {
       swarms: {
         s1: {
           activeTab: 'graph',
-          runPanelOverride: { phaseKey: 'finished', open: true },
         },
       },
       swarmOrder: ['s1'],
@@ -161,10 +159,27 @@ describe('versioned UI preferences store', () => {
     expect(snap.swarms['swarm-1']?.activeTab).toBe('graph')
     expect(snap.swarms['swarm-17']?.activeTab).toBe('members')
     expect(snap.swarms['swarm-2']).toBeUndefined()
-
-    store.setRunPanelOverride('swarm-1', null)
-    expect(store.getSnapshot().swarms['swarm-1']?.runPanelOverride).toBeUndefined()
     store.dispose()
+
+    const legacyStorage = createMemoryStorageAdapter({
+      [UI_PREFS_STORAGE_KEY]: JSON.stringify({
+        version: 1,
+        data: {
+          graph: { hideInactive: false, expandAll: false, pacing: 'even', speed: 1 },
+          board: { follow: true },
+          swarms: {
+            'swarm-1': {
+              activeTab: 'graph',
+              runPanelOverride: { phaseKey: 'finished', open: true },
+            },
+          },
+          swarmOrder: ['swarm-1'],
+        },
+      }),
+    })
+    const fromLegacy = createUiPreferencesStore({ storage: legacyStorage })
+    expect(fromLegacy.getSnapshot().swarms['swarm-1']).toEqual({ activeTab: 'graph' })
+    fromLegacy.dispose()
 
     const oversized: Record<string, { readonly activeTab: 'board' }> = {}
     const oversizedOrder: string[] = []
@@ -274,14 +289,14 @@ describe('versioned UI preferences store', () => {
   it('resolves ephemeral memory fallback with per-swarm isolation in standalone StrictMode', () => {
     function StandaloneHarness({ swarmId }: { readonly swarmId: string }) {
       const [prefs, store] = useResolvedUiPreferences(undefined)
-      const override = prefs.swarms[swarmId]?.runPanelOverride
+      const activeTab = prefs.swarms[swarmId]?.activeTab
       return (
         <button
           type="button"
-          data-testid="standalone-override"
-          onClick={() => store.setRunPanelOverride(swarmId, { phaseKey: 'running', open: false })}
+          data-testid="standalone-tab"
+          onClick={() => store.setSwarmActiveTab(swarmId, 'graph')}
         >
-          {override !== undefined ? `${swarmId}:${String(override.open)}` : `${swarmId}:default`}
+          {activeTab !== undefined ? `${swarmId}:${activeTab}` : `${swarmId}:default`}
         </button>
       )
     }
@@ -291,17 +306,17 @@ describe('versioned UI preferences store', () => {
         <StandaloneHarness swarmId="swarm-a" />
       </StrictMode>,
     )
-    expect(screen.getByTestId('standalone-override')).toHaveTextContent('swarm-a:default')
+    expect(screen.getByTestId('standalone-tab')).toHaveTextContent('swarm-a:default')
     act(() => {
-      screen.getByTestId('standalone-override').click()
+      screen.getByTestId('standalone-tab').click()
     })
-    expect(screen.getByTestId('standalone-override')).toHaveTextContent('swarm-a:false')
+    expect(screen.getByTestId('standalone-tab')).toHaveTextContent('swarm-a:graph')
 
     rerender(
       <StrictMode>
         <StandaloneHarness swarmId="swarm-b" />
       </StrictMode>,
     )
-    expect(screen.getByTestId('standalone-override')).toHaveTextContent('swarm-b:default')
+    expect(screen.getByTestId('standalone-tab')).toHaveTextContent('swarm-b:default')
   })
 })

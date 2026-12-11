@@ -3,6 +3,10 @@ import type { SessionActivity } from '@deepseek-ai/dsh-client-ui-session-panel/c
 import { createElement } from 'react'
 import { SWARM_LOCALE_NAMESPACE } from '@client/domain/locales'
 import { readSwarmProjection } from '@client/domain/projection-reader'
+import {
+  deriveWorkerSurfaceSummary,
+  formatSessionActionsBadge,
+} from '@client/domain/swarm-surface-state'
 import { SwarmGlyph } from '@client/components/SwarmIcons'
 import { SwarmSessionSection } from '@client/features/session/SwarmSessionSection'
 import type {
@@ -32,14 +36,20 @@ const SwarmSessionSectionSlot = withSlotErrorBoundary(
     sessionId,
     useSessions,
     openBoard,
+    openWorkerChat,
+    dismissOverlay,
     t,
   }: SwarmSessionSectionSlotProps) {
     const snapshot = useSessionSwarmProjection(useSessions, sessionId)
-    if (snapshot === null) return null
+    if (snapshot === null || !deriveWorkerSurfaceSummary(snapshot).hasWorkersOrHistory) {
+      return null
+    }
     return createElement(SwarmSessionSection, {
       snapshot,
       t,
       onOpenBoard: () => openBoard(snapshot.swarmId),
+      onOpenWorkerChat: openWorkerChat,
+      onDismissOverlay: dismissOverlay,
     })
   },
   { getResetKeys: (props) => [props.sessionId] },
@@ -48,17 +58,18 @@ const SwarmSessionSectionSlot = withSlotErrorBoundary(
 const SwarmSessionActionsSlot = withSlotErrorBoundary(
   function SwarmSessionActionsSlot({ sessionId, useSessions }: SwarmSessionActionsSlotProps) {
     const snapshot = useSessionSwarmProjection(useSessions, sessionId)
-    if (snapshot === null) return null
-    return createElement(
-      'span',
-      null,
-      `${String(snapshot.counts.working)}/${String(snapshot.counts.live)}`,
-    )
+    const badge = formatSessionActionsBadge(snapshot)
+    if (badge === null) return null
+    return createElement('span', null, badge)
   },
   { getResetKeys: (props) => [props.sessionId] },
 )
 
-export function registerActivitySource({ ctx, t, injectOpenBoard }: SwarmClientRegistryDeps): void {
+export function registerActivitySource({
+  ctx,
+  t,
+  injectOpenSurface,
+}: SwarmClientRegistryDeps): void {
   ctx.slots.inject('conversation.session.panel.activity.icon', () =>
     ctx.slots.register(
       {
@@ -86,8 +97,8 @@ export function registerActivitySource({ ctx, t, injectOpenBoard }: SwarmClientR
               cached =
                 projection === null
                   ? EMPTY_ACTIVITIES
-                  : projection.members
-                      .filter((member) => member.role !== 'coordinator' && !member.killed)
+                  : deriveWorkerSurfaceSummary(projection)
+                      .allWorkers.filter((member) => !member.killed)
                       .map((member) => ({
                         id: member.name,
                         status:
@@ -115,7 +126,7 @@ export function registerActivitySource({ ctx, t, injectOpenBoard }: SwarmClientR
         order: 260,
         label: () => t('section.title'),
         locale: SWARM_LOCALE_NAMESPACE,
-        inject: injectOpenBoard,
+        inject: injectOpenSurface,
       },
       SwarmSessionSectionSlot,
     ),
