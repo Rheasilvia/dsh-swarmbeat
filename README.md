@@ -4,9 +4,11 @@ Antigravity Native Swarm plugin bundle for [DeepSeek Harness](https://github.com
 
 ## Structure
 
-- `src/index.ts`, `src/tools.ts`, `src/commands.ts`: DSH Host Cordis plugin entry points (`dsh-agy-swarm`, `dsh-agy-swarm/tools`, `dsh-agy-swarm/commands`).
-- `src/client.ts`: DSH dynamic Web Client plugin entry point (`dsh-agy-swarm/client`), built into `lib/client.js` with `window.__ModuleLoader__.load` and compiled CSS Modules.
-- `src/packages/*`: Flat deep modules (`protocol`, `board`, `wake`, `workspace`, `swarm`, `host`, `client`) guarded by `dependency-cruiser`.
+- `src/index.ts`, `src/tools.ts`, `src/commands.ts`: DSH Host Cordis plugin entry points (`dsh-agy-swarm`, `dsh-agy-swarm/tools`, `dsh-agy-swarm/commands`), delegating into `src/host/`.
+- `src/client/index.ts`: DSH dynamic Web Client plugin entry point (`dsh-agy-swarm/client`), built directly into `lib/client.js` with `window.__ModuleLoader__.load` and compiled CSS Modules.
+- `src/shared/`, `src/host/`, `src/client/`: Three-domain plugin layout (`shared` isomorphic leaf, `host` Node engines and adapters, `client` six-layer React UI) wired via `@` path aliases (`tsconfig.json` + bundled `lib/types/**/*.d.ts`) and guarded by `dependency-cruiser`.
+- `assets/icon.svg`: Comment-free DSH bundle icon.
+- `tests/`: Consolidated test suites (`shared/`, `host/`, `client/`, `playground/`, `integration/`) and shared scenario fixtures (`tests/fixtures/`).
 - `playground/`: Standalone Vite 8 + React 19 preview application for inspecting UI views locally.
 - `scripts/verify-no-comments.ts`: AST-based mechanical zero-comment gate.
 

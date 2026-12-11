@@ -1,48 +1,8 @@
-const PACKAGES_ROOT = 'src/packages'
-const R = PACKAGES_ROOT
-const PACKAGE_INTERNALS = `^${R}/[^/]+/[^/]+/`
 const HOST_OUTER =
   '^src/host/(adapter|plugins)/|^src/host/(index|tools|commands|service|http-api|projection|config)\\.ts$'
 
 module.exports = {
   forbidden: [
-    {
-      name: 'entrypoint-boundary-from-app',
-      comment:
-        'App and root code may import a package entry point (its root files), never its internal subfolders.',
-      severity: 'error',
-      from: { pathNot: `^${R}/` },
-      to: { path: PACKAGE_INTERNALS },
-    },
-    {
-      name: 'entrypoint-boundary-across-packages',
-      comment:
-        'Files inside a package may import each other freely, but may reach other packages only through their entry points.',
-      severity: 'error',
-      from: { path: `^${R}/([^/]+)/`, pathNot: `^${R}/[^/]+/tests/` },
-      to: {
-        path: PACKAGE_INTERNALS,
-        pathNot: `^${R}/$1/`,
-      },
-    },
-    {
-      name: 'tests-through-entrypoints',
-      comment:
-        'Package tests may import any package entry points and their own tests/ fixtures, never any package internals.',
-      severity: 'error',
-      from: { path: `^${R}/([^/]+)/tests/` },
-      to: {
-        path: PACKAGE_INTERNALS,
-        pathNot: `^${R}/$1/tests/`,
-      },
-    },
-    {
-      name: 'tests-folder-is-private',
-      comment: 'A package tests/ folder is reachable only from tests.',
-      severity: 'error',
-      from: { pathNot: `^${R}/[^/]+/tests/` },
-      to: { path: `^${R}/[^/]+/tests/` },
-    },
     {
       name: 'no-circular',
       comment: 'No dependency cycles.',
@@ -238,7 +198,7 @@ module.exports = {
       comment:
         'Node and domain packages must never depend on the browser client package or client UI.',
       severity: 'error',
-      from: { path: '^src/host/' },
+      from: { path: '^src/host/|^src/(index|tools|commands)\\.ts$|^tests/host/' },
       to: {
         path: '^src/client/|(^|/)react(-dom)?(/|$)|@deepseek-ai/dsh-client-ui-',
       },

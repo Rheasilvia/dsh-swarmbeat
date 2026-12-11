@@ -4,7 +4,6 @@
     "lib": ["ES2024", "DOM", "DOM.Iterable"],
     "module": "esnext",
     "moduleResolution": "bundler",
-    "customConditions": ["source"],
     "paths": {
       "@shared": ["./src/shared/index.ts"],
       "@shared/prompts": ["./src/shared/prompts.ts"],
