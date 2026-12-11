@@ -1,5 +1,5 @@
-import { existsSync, readFileSync, statSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { runInNewContext } from 'node:vm'
 import { describe, expect, it } from 'vitest'
 import * as zod from 'zod'
@@ -109,6 +109,65 @@ describe('built DSH bundles', () => {
       const fullPath = resolve(process.cwd(), rel)
       expect(existsSync(fullPath)).toBe(true)
       expect(statSync(fullPath).size).toBeGreaterThan(100)
+    }
+  })
+
+  it('places comment-free plugin icon under assets/icon.svg without root icon.svg', () => {
+    const rootIconPath = resolve(process.cwd(), 'icon.svg')
+    const assetsIconPath = resolve(process.cwd(), 'assets/icon.svg')
+    expect(existsSync(rootIconPath)).toBe(false)
+    expect(existsSync(assetsIconPath)).toBe(true)
+    const svgContent = readFileSync(assetsIconPath, 'utf8')
+    expect(svgContent.length).toBeGreaterThan(0)
+    expect(svgContent).not.toContain('<!--')
+  })
+
+  it('emits bundled declaration entrypoints under lib/types without unresolved @ aliases', () => {
+    const typesDir = resolve(process.cwd(), 'lib/types')
+    for (const entry of ['index', 'tools', 'commands', 'client']) {
+      const dtsPath = join(typesDir, `${entry}.d.ts`)
+      const mapPath = join(typesDir, `${entry}.d.ts.map`)
+      expect(existsSync(dtsPath)).toBe(true)
+      expect(statSync(dtsPath).size).toBeGreaterThan(0)
+      expect(existsSync(mapPath)).toBe(true)
+    }
+
+    const dtsFiles: string[] = []
+    const collectDtsFiles = (dir: string): void => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const fullPath = join(dir, entry.name)
+        if (entry.isDirectory()) {
+          collectDtsFiles(fullPath)
+          continue
+        }
+        if (
+          entry.isFile() &&
+          (entry.name.endsWith('.d.ts') ||
+            entry.name.endsWith('.d.mts') ||
+            entry.name.endsWith('.d.cts'))
+        ) {
+          dtsFiles.push(fullPath)
+        }
+      }
+    }
+    collectDtsFiles(typesDir)
+    expect(dtsFiles.length).toBeGreaterThanOrEqual(4)
+
+    const forbiddenAliasTokens = [
+      "'@shared",
+      '"@shared',
+      "'@host",
+      '"@host',
+      "'@client",
+      '"@client',
+      "'@fixtures",
+      '"@fixtures',
+    ]
+    for (const filePath of dtsFiles) {
+      const content = readFileSync(filePath, 'utf8')
+      for (const token of forbiddenAliasTokens) {
+        expect(content, `${filePath} should not contain ${token}`).not.toContain(token)
+      }
     }
   })
 })
