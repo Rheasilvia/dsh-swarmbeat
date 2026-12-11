@@ -4,6 +4,9 @@ import { defineConfig } from 'vite'
 export default defineConfig({
   root: 'playground',
   plugins: [react()],
+  resolve: {
+    tsconfigPaths: true,
+  },
   envPrefix: 'VITE_',
   server: {
     port: 4174,

@@ -4,7 +4,7 @@
   "description": "Antigravity Native Swarm plugin bundle for DeepSeek Harness",
   "type": "module",
   "license": "MIT",
-  "icon": "./icon.svg",
+  "icon": "./assets/icon.svg",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Rheasilvia/dsh-agy-swarm.git"
@@ -56,9 +56,8 @@
     "./locale/*.json": "./locale/*.json",
     "./tools/locale/*.json": "./locale/tools/*.json",
     "./commands/locale/*.json": "./locale/commands/*.json",
-    "./icon": "./icon.svg",
-    "./tools/icon": "./icon.svg",
-    "./commands/icon": "./icon.svg",
+    "./tools/icon": "./assets/icon.svg",
+    "./commands/icon": "./assets/icon.svg",
     "./package.json": "./package.json"
   },
   "imports": {
@@ -121,7 +120,7 @@
     ]
   },
   "files": [
-    "icon.svg",
+    "assets/icon.svg",
     "cordis.patch.yml",
     "locale/**/*.json",
     "docs/DETAIL.md",
@@ -135,7 +134,7 @@
   ],
   "scripts": {
     "build": "pnpm run build:types && pnpm run build:bundles",
-    "build:types": "tsc -p tsconfig.build.json",
+    "build:types": "tsdown --config tsdown.dts.config.ts --config-loader native",
     "build:bundles": "tsdown --config-loader native",
     "build:playground": "vite build",
     "dev:playground": "vite",

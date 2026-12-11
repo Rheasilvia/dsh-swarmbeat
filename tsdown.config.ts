@@ -8,7 +8,7 @@ const CSS_VIRTUAL_PREFIX = '\0dsh-css:'
 const CSS_VIRTUAL_SUFFIX = '.mjs'
 const STYLE_MARKER = '/*__DSH_AGY_SWARM_META__*/'
 
-const PLATFORM_MODULES = [
+export const PLATFORM_MODULES = [
   'react',
   'react/jsx-runtime',
   'react-dom',
@@ -24,7 +24,7 @@ const PLATFORM_MODULES = [
 
 const PLATFORM_REQUESTS = new Set<string>(PLATFORM_MODULES)
 
-const HOST_EXTERNALS = [
+export const HOST_EXTERNALS = [
   '@deepseek-ai/cordis',
   '@deepseek-ai/dsh-agent',
   '@deepseek-ai/dsh-brand',
@@ -42,11 +42,18 @@ const HOST_EXTERNALS = [
   'zod',
 ] as const
 
-function isClientExternal(specifier: string): boolean {
+export function isClientExternal(specifier: string): boolean {
   const normalized = specifier.endsWith('/client')
     ? specifier.slice(0, -'/client'.length)
     : specifier
   return PLATFORM_REQUESTS.has(normalized)
+}
+
+export function isHostExternal(specifier: string): boolean {
+  return (
+    isBuiltin(specifier) ||
+    HOST_EXTERNALS.some((pkg) => specifier === pkg || specifier.startsWith(`${pkg}/`))
+  )
 }
 
 function createClientCssPlugin(packageId: string, packageDir: string): TsdownPlugin {
@@ -56,7 +63,7 @@ function createClientCssPlugin(packageId: string, packageDir: string): TsdownPlu
     name: 'dsh-agy-swarm-client-css',
     async resolveId(source: string, importer: string | undefined) {
       if (!source.endsWith('.module.css')) return null
-      if (source.startsWith('#')) {
+      if (source.startsWith('#') || source.startsWith('@')) {
         const resolved = await this.resolve(source, importer, { skipSelf: true })
         if (resolved === null) return null
         return `${CSS_VIRTUAL_PREFIX}${resolved.id}${CSS_VIRTUAL_SUFFIX}`
@@ -140,9 +147,7 @@ const hostConfig: UserConfig = {
   clean: false,
   fixedExtension: false,
   deps: {
-    neverBundle: (specifier: string) =>
-      isBuiltin(specifier) ||
-      HOST_EXTERNALS.some((pkg) => specifier === pkg || specifier.startsWith(`${pkg}/`)),
+    neverBundle: isHostExternal,
   },
 }
 
