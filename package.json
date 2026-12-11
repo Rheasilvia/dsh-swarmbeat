@@ -60,7 +60,6 @@
     "./commands/icon": "./assets/icon.svg",
     "./package.json": "./package.json"
   },
-  "imports": {},
   "files": [
     "assets/icon.svg",
     "cordis.patch.yml",

@@ -7,16 +7,8 @@ export default defineConfig({
   test: {
     coverage: {
       provider: 'v8',
-      include: [
-        'src/shared/**/*.ts',
-        'src/host/**/*.ts',
-        'src/packages/*/index.ts',
-        'src/packages/*/lib/**/*.ts',
-        'src/packages/*/lib/**/*.tsx',
-        'src/client/**/*.ts',
-        'src/client/**/*.tsx',
-      ],
-      exclude: ['src/packages/**/tests/**'],
+      include: ['src/**/*.ts', 'src/**/*.tsx'],
+      exclude: ['src/css-modules.d.ts'],
     },
     projects: [
       {
