@@ -11,7 +11,7 @@ import {
   type SwarmOverviewView,
   type SwarmProjectionSnapshot,
   type SwarmStatusSnapshot,
-} from '#protocol'
+} from '@shared'
 import { readJson, writeJsonAtomic } from './fs-store.ts'
 import {
   isControlRecord,

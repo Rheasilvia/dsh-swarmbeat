@@ -1,4 +1,4 @@
-import { getSwarmProtocolDescriptor, type SwarmWorkspaceMode } from '#protocol'
+import { getSwarmProtocolDescriptor, type SwarmWorkspaceMode } from '@shared'
 
 export function listSupportedWorkspaceModes(): readonly SwarmWorkspaceMode[] {
   return getSwarmProtocolDescriptor().workspaceModes

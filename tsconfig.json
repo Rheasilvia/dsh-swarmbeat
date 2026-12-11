@@ -6,8 +6,8 @@
     "moduleResolution": "bundler",
     "customConditions": ["source"],
     "paths": {
-      "@shared": ["./src/packages/protocol/index.ts"],
-      "@shared/prompts": ["./src/packages/protocol/prompts.ts"],
+      "@shared": ["./src/shared/index.ts"],
+      "@shared/prompts": ["./src/shared/prompts.ts"],
       "@host": ["./src/packages/host/index.ts"],
       "@host/tools": ["./src/packages/host/tools.ts"],
       "@host/commands": ["./src/packages/host/commands.ts"],

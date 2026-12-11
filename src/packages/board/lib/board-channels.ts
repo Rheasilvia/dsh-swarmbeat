@@ -3,7 +3,7 @@ import {
   type BoardRecord,
   type SwarmChannelInfo,
   type SwarmMemberRecord,
-} from '#protocol'
+} from '@shared'
 import type { BoardLog } from './board-log.ts'
 import type { BoardRoster } from './board-roster.ts'
 import {

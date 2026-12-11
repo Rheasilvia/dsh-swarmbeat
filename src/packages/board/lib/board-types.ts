@@ -11,7 +11,7 @@ import {
   type SwarmStatusSnapshot,
   type SwarmWakeMode,
   type WorkspaceDescriptor,
-} from '#protocol'
+} from '@shared'
 
 export interface BoardOptions {
   readonly dir: string

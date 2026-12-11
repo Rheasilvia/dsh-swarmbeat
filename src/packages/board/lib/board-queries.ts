@@ -11,7 +11,7 @@ import {
   type ParsedMentions,
   type SwarmMemberRecord,
   type SwarmMemberState,
-} from '#protocol'
+} from '@shared'
 import { fitMessages } from './fs-store.ts'
 import {
   postsFromMessages,

@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
 import { basename, join, resolve, sep } from 'node:path'
-import type { SwarmWorkspaceMode, WorkspaceDescriptor } from '#protocol'
+import type { SwarmWorkspaceMode, WorkspaceDescriptor } from '@shared'
 
 export interface WorkspaceManagerOptions {
   readonly root?: string

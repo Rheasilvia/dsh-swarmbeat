@@ -1,8 +1,8 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { installModelSelection, type Agent, type ModelSelection } from '@deepseek-ai/dsh-agent'
 import type { SessionId } from '@deepseek-ai/dsh-session'
-import type { SwarmMemberRecord, SwarmModelDescriptor, SwarmProjectionSnapshot } from '#protocol'
-import { buildSystemPrompt } from '#protocol/prompts'
+import type { SwarmMemberRecord, SwarmModelDescriptor, SwarmProjectionSnapshot } from '@shared'
+import { buildSystemPrompt } from '@shared/prompts'
 import type {
   CreateCoordinatorSpec,
   CreatedMemberBinding,

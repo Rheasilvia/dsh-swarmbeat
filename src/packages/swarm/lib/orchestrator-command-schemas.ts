@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { SWARM_WORKSPACE_MODES } from '#protocol'
+import { SWARM_WORKSPACE_MODES } from '@shared'
 
 const optionalNonEmptyString = z.preprocess(
   (value) => (typeof value === 'string' && value.length === 0 ? undefined : value),

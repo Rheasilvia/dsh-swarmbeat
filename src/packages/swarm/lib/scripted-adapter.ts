@@ -1,4 +1,4 @@
-import { isNarratorMember, type SwarmMemberRecord, type SwarmModelDescriptor } from '#protocol'
+import { isNarratorMember, type SwarmMemberRecord, type SwarmModelDescriptor } from '@shared'
 import type {
   CreateCoordinatorSpec,
   CreatedMemberBinding,

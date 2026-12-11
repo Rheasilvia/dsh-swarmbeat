@@ -49,11 +49,37 @@ module.exports = {
       to: { circular: true },
     },
     {
-      name: 'protocol-is-leaf',
-      comment: 'Protocol package is a pure leaf and cannot depend on other packages.',
+      name: 'shared-entrypoint-boundary',
+      comment:
+        'Files outside src/shared/ may import src/shared/index.ts or src/shared/prompts.ts, never internal modules.',
       severity: 'error',
-      from: { path: `^${R}/protocol/` },
-      to: { path: `^${R}/(?!protocol/)` },
+      from: { pathNot: '^src/shared/' },
+      to: {
+        path: '^src/shared/',
+        pathNot: '^src/shared/(index|prompts)\\.ts$',
+      },
+    },
+    {
+      name: 'shared-is-leaf',
+      comment:
+        'Shared domain is a pure leaf and cannot depend on other src/, playground/, or tests/ modules.',
+      severity: 'error',
+      from: { path: '^src/shared/' },
+      to: { path: '^src/(?!shared/)|^playground/|^tests/' },
+    },
+    {
+      name: 'shared-no-node',
+      comment: 'Shared domain must remain isomorphic and never import Node built-ins.',
+      severity: 'error',
+      from: { path: '^src/shared/' },
+      to: { dependencyTypes: ['core'] },
+    },
+    {
+      name: 'shared-no-react',
+      comment: 'Shared domain must remain framework-free and never import React.',
+      severity: 'error',
+      from: { path: '^src/shared/' },
+      to: { path: '(^|/)react(/|$)' },
     },
     {
       name: 'client-no-node-packages',
@@ -66,7 +92,7 @@ module.exports = {
       name: 'node-packages-no-client',
       comment: 'Node and domain packages must never depend on the browser client package.',
       severity: 'error',
-      from: { path: `^${R}/(protocol|board|wake|workspace|swarm|host)/` },
+      from: { path: `^${R}/(board|wake|workspace|swarm|host)/` },
       to: { path: `^${R}/client/` },
     },
     {

@@ -5,7 +5,7 @@ import type {
   SwarmModelDescriptor,
   SwarmProjectionSnapshot,
   WorkspaceDescriptor,
-} from '#protocol'
+} from '@shared'
 
 export interface SwarmTurnDelivery {
   readonly kind: 'user' | 'assignment' | 'wake' | 'monitor_tick'

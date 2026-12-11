@@ -1,5 +1,5 @@
 import type { BoardSnapshot } from '#board'
-import type { BoardPostRecord, SwarmMemberRecord, SwarmWorkspaceMode } from '#protocol'
+import type { BoardPostRecord, SwarmMemberRecord, SwarmWorkspaceMode } from '@shared'
 import type { SwarmTurnDelivery } from './adapter.ts'
 import type { SwarmOrchestrator } from './orchestrator.ts'
 

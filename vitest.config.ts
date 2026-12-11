@@ -8,6 +8,7 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
       include: [
+        'src/shared/**/*.ts',
         'src/packages/*/index.ts',
         'src/packages/*/lib/**/*.ts',
         'src/packages/*/lib/**/*.tsx',
@@ -16,16 +17,19 @@ export default defineConfig({
     },
     projects: [
       {
+        extends: true,
         test: {
           name: 'node',
           environment: 'node',
           include: [
-            'src/packages/{protocol,board,wake,workspace,swarm,host}/tests/**/*.test.ts',
-            'tests/**/*.test.ts',
+            'src/packages/{board,wake,workspace,swarm,host}/tests/**/*.test.ts',
+            'tests/shared/**/*.test.ts',
+            'tests/*.test.ts',
           ],
         },
       },
       {
+        extends: true,
         test: {
           name: 'client',
           environment: 'jsdom',

@@ -2,7 +2,7 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event'
 import { createElement, StrictMode, type ComponentType } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { SwarmMemberView } from '#protocol'
+import type { SwarmMemberView } from '@shared'
 import * as clientPlugin from '../index.ts'
 import {
   UI_PREFS_STORAGE_KEY,

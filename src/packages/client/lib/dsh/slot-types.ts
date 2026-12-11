@@ -12,7 +12,7 @@ import type {
   PropsRuntime,
   Translate,
 } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { SWARM_TOOL_NAMES, type SwarmMemberView } from '#protocol'
+import { SWARM_TOOL_NAMES, type SwarmMemberView } from '@shared'
 import type { SWARM_LOCALE_NAMESPACE, SwarmLocaleKey } from '#client/domain/locales'
 import type { BoardSyncStore, SwarmBoardViewTab } from '#client/state/board-sync-types'
 import type { UiPreferencesStore } from '#client/state/ui-preferences-store'

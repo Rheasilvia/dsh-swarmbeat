@@ -1,6 +1,6 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { useEffect, useState } from 'react'
-import type { SwarmMemberView, SwarmProjectionSnapshot } from '#protocol'
+import type { SwarmMemberView, SwarmProjectionSnapshot } from '@shared'
 import type { SwarmLocaleKey } from '#client/domain/locales'
 import { workerChatResourceUri } from '#client/domain/member-display'
 import { createStaticBoardSyncState } from '#client/state/useBoardSync'

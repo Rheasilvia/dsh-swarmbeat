@@ -1,7 +1,7 @@
 import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { SwarmMemberView } from '#protocol'
+import type { SwarmMemberView } from '@shared'
 import {
   SWARM_RUN_NODE_KIND,
   SWARM_SCENARIO_FIXTURES,

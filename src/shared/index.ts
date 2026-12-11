@@ -15,7 +15,7 @@ import {
   SWARM_TOPIC_MAX_CHARS,
   SWARM_WAKE_MODES,
   SWARM_WORKSPACE_MODES,
-} from './lib/constants.ts'
+} from './constants.ts'
 import {
   applyMemberLifecycleTransition,
   deriveMemberState,
@@ -27,7 +27,7 @@ import {
   type MemberLifecycleTransition,
   type MemberPostWakeDecision,
   type MemberTransitionResult,
-} from './lib/member-lifecycle.ts'
+} from './member-lifecycle.ts'
 import {
   addressesChannel,
   addressesMember,
@@ -45,7 +45,7 @@ import {
   type MentionToken,
   type ParsedMentions,
   type ParseMentionsOptions,
-} from './lib/mentions.ts'
+} from './mentions.ts'
 import {
   buildForkNotice,
   buildForkPreamble,
@@ -53,7 +53,7 @@ import {
   type ForkNoticeOptions,
   type ForkPreambleOptions,
   type ModelSwitchNoticeOptions,
-} from './lib/notices.ts'
+} from './notices.ts'
 import {
   getRoleCapabilities,
   isAuxiliaryMember,
@@ -66,7 +66,7 @@ import {
   seesAllChannels,
   type RoleCapabilities,
   type RoleTargetMember,
-} from './lib/role-policy.ts'
+} from './role-policy.ts'
 import type {
   BoardControlOperation,
   BoardControlRecord,
@@ -98,12 +98,12 @@ import type {
   SwarmWakeMode,
   SwarmWorkspaceMode,
   WorkspaceDescriptor,
-} from './lib/types.ts'
+} from './types.ts'
 import {
   parseSwarmOverviewView,
   SwarmOverviewViewSchema,
   type SwarmOverviewView,
-} from './lib/view-schema.ts'
+} from './view-schema.ts'
 import {
   BoardMessagesResponseSchema,
   BoardOverviewResponseSchema,
@@ -123,7 +123,7 @@ import {
   type BoardOverviewResponse,
   type SwarmSseFrame,
   type SwarmStateEventRecord,
-} from './lib/wire-schemas.ts'
+} from './wire-schemas.ts'
 
 export {
   addressesChannel,

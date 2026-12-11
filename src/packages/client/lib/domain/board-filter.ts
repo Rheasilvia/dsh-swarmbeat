@@ -1,4 +1,4 @@
-import type { DecoratedBoardMessage, SwarmProjectionSnapshot } from '#protocol'
+import type { DecoratedBoardMessage, SwarmProjectionSnapshot } from '@shared'
 import { colorForBoardAgent, extractLeadingBoardStatusTag } from './board-wake-parser.ts'
 
 const LONG_CHAR_THRESHOLD = 320

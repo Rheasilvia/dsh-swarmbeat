@@ -14,7 +14,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as commandsEntry from '../src/commands.ts'
 import * as hostEntry from '../src/index.ts'
-import { NATIVE_MEMBER_KEYS } from '../src/packages/protocol/index.ts'
+import { NATIVE_MEMBER_KEYS } from '@shared'
 import * as toolsEntry from '../src/tools.ts'
 
 function createInMemorySession(id: string, cwd: string): Session {

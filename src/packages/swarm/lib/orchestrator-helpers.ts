@@ -4,7 +4,7 @@ import {
   type SwarmMemberRecord,
   type SwarmMemberRole,
   type SwarmModelDescriptor,
-} from '#protocol'
+} from '@shared'
 import type { WakeLogger } from '#wake'
 import type { SwarmAgentAdapter } from './adapter.ts'
 

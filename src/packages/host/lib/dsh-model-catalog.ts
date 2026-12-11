@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent, ModelSelection } from '@deepseek-ai/dsh-agent'
-import type { SwarmModelDescriptor } from '#protocol'
+import type { SwarmModelDescriptor } from '@shared'
 
 export function resolveDshModelSelection(
   model: string,

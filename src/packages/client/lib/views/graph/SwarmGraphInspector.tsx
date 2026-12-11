@@ -1,5 +1,5 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
-import type { DecoratedBoardMessage } from '#protocol'
+import type { DecoratedBoardMessage } from '@shared'
 import type { SwarmLocaleKey } from '#client/domain/locales'
 import css from './SwarmGraphPanel.module.css'
 

@@ -3,7 +3,7 @@ import type {
   SwarmGraphSnapshot,
   SwarmOverviewView,
   SwarmProjectionSnapshot,
-} from '#protocol'
+} from '@shared'
 
 export type PreviewScenarioId = 'default' | 'fork' | 'quota' | 'stall'
 

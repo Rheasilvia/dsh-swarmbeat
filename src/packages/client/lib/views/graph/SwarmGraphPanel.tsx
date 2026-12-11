@@ -1,5 +1,5 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
-import type { DecoratedBoardMessage, SwarmGraphSnapshot, SwarmProjectionSnapshot } from '#protocol'
+import type { DecoratedBoardMessage, SwarmGraphSnapshot, SwarmProjectionSnapshot } from '@shared'
 import type { SwarmLocaleKey } from '#client/domain/locales'
 import { PauseIcon, PlayIcon, PrevStepIcon, ToStartIcon } from '#client/primitives/SwarmIcons'
 import tokensCss from '#client/primitives/tokens.module.css'

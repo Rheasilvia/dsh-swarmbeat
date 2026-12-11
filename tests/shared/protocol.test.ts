@@ -47,13 +47,13 @@ import {
   type SwarmMemberRecord,
   type SwarmMemberRole,
   type SwarmWorkspaceMode,
-} from '#protocol'
+} from '@shared'
 import {
   buildMonitorTickPrompt,
   buildSystemPrompt,
   buildWorkerSection,
   COORDINATOR_MANUAL,
-} from '#protocol/prompts'
+} from '@shared/prompts'
 
 describe('protocol package', () => {
   it('exposes tier2-v1 protocol descriptor and strict native member keys', () => {

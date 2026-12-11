@@ -3,7 +3,7 @@ import type {
   BoardControlRecord,
   BoardPostRecord,
   BoardRecord,
-} from '#protocol'
+} from '@shared'
 import { appendJsonLine, nowIso, readJsonLines } from './fs-store.ts'
 import { isControlRecord, postsFromMessages } from './board-types.ts'
 

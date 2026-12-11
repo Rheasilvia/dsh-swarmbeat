@@ -1,5 +1,5 @@
 import type { Board } from '#board'
-import type { DecoratedBoardMessage, SwarmMemberRecord } from '#protocol'
+import type { DecoratedBoardMessage, SwarmMemberRecord } from '@shared'
 
 export interface WakeLogger {
   readonly warn: (message: string) => void

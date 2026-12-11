@@ -1,4 +1,4 @@
-import type { SwarmMemberView, SwarmOverviewView } from '#protocol'
+import type { SwarmMemberView, SwarmOverviewView } from '@shared'
 import type { SwarmLocaleKey } from './locales.ts'
 
 export type MemberDisplayState =

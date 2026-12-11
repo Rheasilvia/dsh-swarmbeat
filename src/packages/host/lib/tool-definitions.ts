@@ -4,7 +4,7 @@ import {
   type ToolOutputDefinition,
   type ToolRunContext,
 } from '@deepseek-ai/dsh-tools'
-import type { SwarmToolName } from '#protocol'
+import type { SwarmToolName } from '@shared'
 import type { SwarmOrchestrator } from '#swarm'
 
 type OutputJsonValue = Parameters<ToolOutputDefinition['render']>[1]
