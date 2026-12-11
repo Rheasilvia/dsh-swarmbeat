@@ -11,17 +11,17 @@ import type {
   SwarmOrchestrator,
   SwarmTurnDelivery,
 } from '@host/swarm'
-import { makeBoardWakeMessage, summarizeDelivery } from './dsh-adapter-helpers.ts'
-import { DshAgentComposer } from './dsh-agent-composer.ts'
-import { listDshModels, resolveDshModelSelection } from './dsh-model-catalog.ts'
-import { DshSessionRegistry } from './dsh-session-registry.ts'
+import { publishSwarmProjection } from '../projection.ts'
+import { DshAgentComposer } from './agent-composer.ts'
+import { makeBoardWakeMessage, summarizeDelivery } from './helpers.ts'
+import { listDshModels, resolveDshModelSelection } from './model-catalog.ts'
+import { DshSessionRegistry } from './session-registry.ts'
 import {
   createDefaultDshSpawnStrategies,
   getAgentRegistryFromCtx,
   type DshMemberSpawnStrategy,
   type DshSpawnContext,
-} from './dsh-spawn-strategies.ts'
-import { publishSwarmProjection } from './projection.ts'
+} from './spawn-strategies.ts'
 
 export interface DshAgentAdapterOptions {
   readonly onChildRegistered?: (sessionId: string) => void

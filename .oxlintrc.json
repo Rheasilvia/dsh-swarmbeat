@@ -53,7 +53,7 @@
     {
       "files": [
         "src/shared/**/*.ts",
-        "src/host/{board,wake,workspace,swarm}/**/*.ts",
+        "src/host/**/*.ts",
         "src/packages/*/lib/**/*.ts",
         "src/packages/*/lib/**/*.tsx"
       ],

@@ -1,1 +1,1 @@
-export { apply, inject, name } from './packages/host/tools.ts'
+export { apply, inject, name } from '@host/tools'

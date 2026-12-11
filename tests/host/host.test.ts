@@ -12,9 +12,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import * as commandsPlugin from '../commands.ts'
-import * as hostPlugin from '#host'
-import * as toolsPlugin from '../tools.ts'
+import * as commandsPlugin from '@host/commands'
+import * as hostPlugin from '@host'
+import * as toolsPlugin from '@host/tools'
 
 const FIBER_STATE_ACTIVE = 2
 const FIBER_STATE_DISPOSED = 4

@@ -12,10 +12,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import * as commandsEntry from '../src/commands.ts'
-import * as hostEntry from '../src/index.ts'
+import * as commandsEntry from '@host/commands'
+import * as hostEntry from '@host'
 import { NATIVE_MEMBER_KEYS } from '@shared'
-import * as toolsEntry from '../src/tools.ts'
+import * as toolsEntry from '@host/tools'
 
 function createInMemorySession(id: string, cwd: string): Session {
   const events: SessionEvent[] = []

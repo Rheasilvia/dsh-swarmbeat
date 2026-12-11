@@ -9,12 +9,11 @@ import {
 } from '@shared'
 import { isQuotaError, type SwarmOrchestrator } from '@host/swarm'
 import {
-  grantSessionWritableRoot,
-  makeBoardWakeMessage,
-  safeSectionOrder,
-} from './dsh-adapter-helpers.ts'
-import type { DshSessionRegistry } from './dsh-session-registry.ts'
-import { buildSwarmToolsForMember, SWARM_DENIED_BUILTIN_TOOLS } from './tool-definitions.ts'
+  buildSwarmToolsForMember,
+  SWARM_DENIED_BUILTIN_TOOLS,
+} from '../plugins/tool-definitions.ts'
+import { grantSessionWritableRoot, makeBoardWakeMessage, safeSectionOrder } from './helpers.ts'
+import type { DshSessionRegistry } from './session-registry.ts'
 
 export interface DshAgentComposerDeps {
   readonly ctx: Context

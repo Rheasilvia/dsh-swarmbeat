@@ -1,12 +1,13 @@
 import type { Context } from '@deepseek-ai/cordis'
-import { SwarmPluginConfigSchema, type SwarmPluginConfig } from './lib/config.ts'
-import { DshAgentAdapter, type DshAgentAdapterOptions } from './lib/dsh-adapter.ts'
 import {
   createDefaultDshSpawnStrategies,
+  DshAgentAdapter,
+  type DshAgentAdapterOptions,
   type DshMemberSpawnStrategy,
   type DshSpawnContext,
-} from './lib/dsh-spawn-strategies.ts'
-import { AgySwarmService } from './lib/service.ts'
+} from '@host/adapter'
+import { SwarmPluginConfigSchema, type SwarmPluginConfig } from './config.ts'
+import { AgySwarmService } from './service.ts'
 
 export { AgySwarmService, createDefaultDshSpawnStrategies, DshAgentAdapter }
 export type { DshAgentAdapterOptions, DshMemberSpawnStrategy, DshSpawnContext, SwarmPluginConfig }

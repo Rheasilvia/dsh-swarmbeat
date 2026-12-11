@@ -2,7 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { normalizeDshSubagentName } from '@shared'
-import type { PendingMemberSetup } from './dsh-adapter-helpers.ts'
+import type { PendingMemberSetup } from './helpers.ts'
 
 export class DshSessionRegistry {
   private readonly memberToSession = new Map<string, SessionId>()
