@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react'
 import { createUiPreferencesStore, type UiPreferencesStore } from '@client/prefs'
 import {
-  SwarmPlaygroundWorkbench,
   createPlaygroundPreferencesStore,
   resolvePlaygroundTheme,
   usePlaygroundPreferences,
   type PlaygroundPreferencesStore,
-} from '@client/preview'
+} from './playground-preferences.ts'
+import { SwarmPlaygroundWorkbench } from './SwarmPlaygroundWorkbench.tsx'
 
 export function App() {
   const [playgroundPrefsStore] = useState<PlaygroundPreferencesStore>(() =>

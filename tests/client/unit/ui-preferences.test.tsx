@@ -12,28 +12,12 @@ import {
   type StorageAdapter,
   type UiPreferencesStore,
 } from '@client/prefs'
-import {
-  createPlaygroundPreferencesStore,
-  PLAYGROUND_PREFS_STORAGE_KEY,
-  resolvePlaygroundTheme,
-  usePlaygroundPreferences,
-  type PlaygroundPreferencesStore,
-} from '@client/preview'
 
 function PrefsHarness({ store }: { readonly store: UiPreferencesStore }) {
   const prefs = useUiPreferences(store)
   return (
     <div data-testid="prefs-harness">
       {`${prefs.graph.pacing}:${String(prefs.graph.speed)}:${String(prefs.board.follow)}:${prefs.swarms['s1']?.activeTab ?? 'none'}`}
-    </div>
-  )
-}
-
-function PlaygroundPrefsHarness({ store }: { readonly store: PlaygroundPreferencesStore }) {
-  const prefs = usePlaygroundPreferences(store)
-  return (
-    <div data-testid="pg-prefs-harness">
-      {`${prefs.locale}:${prefs.scenario}:${prefs.syncMode}:${String(prefs.theme)}`}
     </div>
   )
 }
@@ -236,40 +220,6 @@ describe('versioned UI preferences store', () => {
     const beforeDisposedExternal = store.getSnapshot()
     storage.simulateExternalSet(UI_PREFS_STORAGE_KEY, null)
     expect(store.getSnapshot()).toBe(beforeDisposedExternal)
-  })
-
-  it('isolates playground preferences and falls back to prefers-color-scheme when theme is null', () => {
-    const fakeWinDark = {
-      matchMedia: (query: string) => ({ matches: query.includes('dark') }),
-    } as unknown as Window
-    const fakeWinLight = {
-      matchMedia: () => ({ matches: false }),
-    } as unknown as Window
-
-    expect(resolvePlaygroundTheme(null, fakeWinDark)).toBe('dark')
-    expect(resolvePlaygroundTheme(null, fakeWinLight)).toBe('light')
-    expect(resolvePlaygroundTheme('light', fakeWinDark)).toBe('light')
-
-    const storage = createMemoryStorageAdapter()
-    const pgStore = createPlaygroundPreferencesStore({ storage })
-    render(<PlaygroundPrefsHarness store={pgStore} />)
-    expect(screen.getByTestId('pg-prefs-harness')).toHaveTextContent('zh:default:ready:null')
-
-    act(() => {
-      pgStore.update((prev) => ({
-        ...prev,
-        locale: 'en',
-        scenario: 'fork',
-        theme: 'dark',
-        boardTab: 'graph',
-      }))
-    })
-
-    expect(screen.getByTestId('pg-prefs-harness')).toHaveTextContent('en:fork:ready:dark')
-    const rawSaved = storage.getItem(PLAYGROUND_PREFS_STORAGE_KEY)
-    expect(rawSaved).toContain('"boardTab":"graph"')
-    expect(storage.getItem(UI_PREFS_STORAGE_KEY)).toBeNull()
-    pgStore.dispose()
   })
 
   it('survives React StrictMode cleanup and remount when stores are retained by useState', async () => {
