@@ -1,6 +1,6 @@
 # Specification: DSH 三域架构重组、前端特性分层、`@` 别名与严密守卫
 
-**Status:** ready-for-agent
+**Status:** done
 
 ## Problem Statement
 

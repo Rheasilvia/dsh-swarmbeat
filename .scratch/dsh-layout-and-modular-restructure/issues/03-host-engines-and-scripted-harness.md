@@ -4,9 +4,9 @@
 
 **Blocked by:** 02 (迁移共享协议层至 `src/shared/` 与 `tests/shared/`)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] 迁出 `board`、`wake`、`workspace`、`swarm` 至 `src/host/{board,wake,workspace,swarm}/`，去除 `lib/` 包装层与 `board-`、`wake-`、`orchestrator-` 冗余前缀，并将编排器的 GoF 协作者归组到 `src/host/swarm/orchestrator/`。
-- [ ] 删除无生产调用的 `board` / `wake` 描述符与 `swarm` 脚手架清单及其导出，将极薄的工作区模式辅助函数内联回工作区管理器。
-- [ ] 将 `ScriptedSwarmAdapter` 与 4 套仿真场景从生产树迁至 `tests/host/swarm/scripted/`，并将四个领域子模块的单元测试全部迁入 `tests/host/`。
-- [ ] 全仓引用切换至 `@host/board`、`@host/wake`、`@host/workspace`、`@host/swarm`，更新 `tsconfig.json`、`vitest.config.ts` 与 `.dependency-cruiser.cjs` 对应规则，执行 `pnpm run check` 全项通过。
+- [x] 迁出 `board`、`wake`、`workspace`、`swarm` 至 `src/host/{board,wake,workspace,swarm}/`，去除 `lib/` 包装层与 `board-`、`wake-`、`orchestrator-` 冗余前缀，并将编排器的 GoF 协作者归组到 `src/host/swarm/orchestrator/`。
+- [x] 删除无生产调用的 `board` / `wake` 描述符与 `swarm` 脚手架清单及其导出，将极薄的工作区模式辅助函数内联回工作区管理器。
+- [x] 将 `ScriptedSwarmAdapter` 与 4 套仿真场景从生产树迁至 `tests/host/swarm/scripted/`，并将四个领域子模块的单元测试全部迁入 `tests/host/`。
+- [x] 全仓引用切换至 `@host/board`、`@host/wake`、`@host/workspace`、`@host/swarm`，更新 `tsconfig.json`、`vitest.config.ts` 与 `.dependency-cruiser.cjs` 对应规则，执行 `pnpm run check` 全项通过。
