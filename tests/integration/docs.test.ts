@@ -5,6 +5,46 @@ import { z } from 'zod'
 const read = (path: string) => readFileSync(path, 'utf8')
 const readmes = ['README.md', 'README.zh.md']
 
+it('renders a single universal dark hero banner without theme-switched picture tags in both guides', () => {
+  const bannerPath = 'docs/brand/swarmbeat-banner.svg'
+  expect(existsSync(bannerPath)).toBe(true)
+  const bannerSource = read(bannerPath)
+  expect(bannerSource.trimStart().startsWith('<svg')).toBe(true)
+  for (const file of readmes) {
+    const guide = read(file)
+    expect(guide).toMatch(
+      /<img\s+[^>]*src="docs\/brand\/swarmbeat-banner\.svg"[^>]*width="720"[^>]*alt="SwarmBeat"[^>]*>/,
+    )
+    expect(guide).not.toContain('<picture>')
+    expect(guide).not.toContain('prefers-color-scheme')
+  }
+})
+
+it('presents official release copy without prerelease labels, stale 3-host claims or scratch links', () => {
+  for (const file of [...readmes, 'docs/DETAIL.md', 'docs/DETAIL.zh.md']) {
+    const doc = read(file)
+    expect(doc).not.toMatch(/prerelease/i)
+    expect(doc).not.toContain('预发行版')
+    expect(doc).not.toContain('.scratch/')
+  }
+  for (const file of readmes) {
+    const guide = read(file)
+    expect(guide).not.toContain('all three versions')
+    expect(guide).not.toContain('仅 `0.3.0-alpha.1`')
+    expect(guide).not.toContain('only on `0.3.0-alpha.1`')
+    expect(guide).toMatch(/sdk-preset[\s\S]{0,80}0\.3\.0-alpha\.1[\s\S]{0,40}0\.3\.0-rc\.1/)
+  }
+  for (const [file, url] of [
+    ['docs/DETAIL.md', 'https://github.com/Rheasilvia/dsh-swarmbeat#readme'],
+    ['docs/DETAIL.zh.md', 'https://github.com/Rheasilvia/dsh-swarmbeat/blob/main/README.zh.md'],
+  ] as const) {
+    const detail = read(file)
+    expect(detail).toContain('dsh-swarmbeat')
+    expect(detail).toMatch(/^\/beat .+/m)
+    expect(detail).toContain(url)
+  }
+})
+
 it('points the package, guides and release assets at the same SwarmBeat repository', () => {
   const repo = 'https://github.com/Rheasilvia/dsh-swarmbeat'
   const pkg = z
@@ -43,6 +83,36 @@ it('offers the same initial collaboration screenshot and language switch in both
       if (path && !path.startsWith('https://')) expect(existsSync(path), path).toBe(true)
     }
   }
+})
+
+it('leads with dsh-market install, documents npm CLI and 24-hour pin, and folds archive fallbacks in both guides', () => {
+  const pkg = z
+    .object({ name: z.string(), version: z.string() })
+    .parse(JSON.parse(read('package.json')))
+  const archive = `${pkg.name}-${pkg.version}.tgz`
+  const powershellBlocks = readmes.map((file) => {
+    const guide = read(file)
+    const marketIndex = guide.indexOf('dsh-market')
+    const npmCliIndex = guide.indexOf(`dsh plugin --profile web add ${pkg.name}`)
+    const archiveIndex = guide.indexOf(archive)
+    expect(marketIndex).toBeGreaterThan(-1)
+    expect(npmCliIndex).toBeGreaterThan(marketIndex)
+    expect(archiveIndex).toBeGreaterThan(npmCliIndex)
+    expect(guide).toContain('dshmarket')
+    expect(guide).toContain(`${pkg.name}@${pkg.version}`)
+    expect(guide).toContain(`dsh plugin --profile desktop add ${pkg.name}`)
+    const details = [...guide.matchAll(/<details>[\s\S]*?<\/details>/g)].map((match) => match[0])
+    expect(details.length).toBeGreaterThanOrEqual(2)
+    expect(
+      details.some((block) => block.includes(archive) && block.includes(`${archive}.sha256`)),
+    ).toBe(true)
+    expect(details.some((block) => block.includes('pnpm pack'))).toBe(true)
+    return [...guide.matchAll(/```powershell\n([\s\S]*?)\n```/g)]
+      .map((block) => block[1])
+      .join('\n')
+  })
+  expect(powershellBlocks[0]).toBeTruthy()
+  expect(powershellBlocks[0]).toBe(powershellBlocks[1])
 })
 
 it('lists the supported DSH releases and the same local setup in both languages', () => {
