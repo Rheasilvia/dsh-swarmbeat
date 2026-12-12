@@ -1,0 +1,35 @@
+{
+  "os": "linux-x64",
+  "node": "v24.24.0",
+  "revision": "e6a2846",
+  "sha256": "b2a18f3c43d2e7530a196073d09a309bad0a409a6be2a5ad0ad4de2afb0f1d89",
+  "profile": "web",
+  "install": "CLI plugin --profile web add local .tgz",
+  "model": "scripted loopback HTTP",
+  "steps": [
+    "enabled",
+    "goal",
+    "parked",
+    "waiting",
+    "board",
+    "graph",
+    "overview",
+    "members",
+    "member-chat",
+    "finished",
+    "disabled",
+    "re-enabled",
+    "history",
+    "reopened",
+    "second-round",
+    "uninstalled"
+  ],
+  "browser": "159.0.8154.58",
+  "pageErrors": [],
+  "dsh": "0.2.3-alpha.4",
+  "plugin": {
+    "name": "dsh-swarmbeat",
+    "version": "0.1.0"
+  },
+  "result": "pass"
+}
