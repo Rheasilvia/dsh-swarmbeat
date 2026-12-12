@@ -1,8 +1,8 @@
-import type { ISessions, SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
+import { readSessionList, sessionProjections, type SessionList } from './session-list.ts'
 import type { SessionActivity } from '@deepseek-ai/dsh-client-ui-session-panel/client'
 import { createElement } from 'react'
 import type { SwarmMemberView } from '@shared'
-import { canOpenWorkerChat } from '@client/domain/member-display'
+import { canOpenWorkerChat, resolveMemberDisplayState } from '@client/domain/member-display'
 import { SWARM_LOCALE_NAMESPACE } from '@client/domain/locales'
 import { readSwarmProjection } from '@client/domain/projection-reader'
 import {
@@ -21,12 +21,26 @@ import { useSessionSwarmProjection, withSlotErrorBoundary } from './slot-wrapper
 interface PanelItem {
   readonly id: string
   readonly text: string
-  readonly status: 'waiting' | 'running' | 'done' | 'inactive'
+  readonly status: 'attention' | 'waiting' | 'running' | 'done' | 'inactive'
   readonly action: { readonly kind: 'goto'; readonly onClick: () => void }
 }
 
+function panelStatus(member: SwarmMemberView, done: boolean): PanelItem['status'] {
+  if (done) return 'done'
+  switch (resolveMemberDisplayState(member)) {
+    case 'working':
+      return 'running'
+    case 'waiting':
+      return 'waiting'
+    case 'paused':
+      return 'attention'
+    default:
+      return 'inactive'
+  }
+}
+
 function workerSource<Item>(
-  sessions: ISessions,
+  sessions: SessionList,
   title: () => string,
   toItem: (member: SwarmMemberView, done: boolean, swarmId: string) => Item,
 ) {
@@ -35,14 +49,14 @@ function workerSource<Item>(
     title,
     order: 260,
     observe(sessionId: string) {
-      let cachedList: SessionListState | undefined
+      let cachedList: unknown
       let cached: readonly Item[] = []
       return {
         getSnapshot() {
-          const list = sessions.list.getSnapshot()
+          const list = sessions.getSnapshot()
           if (list !== cachedList) {
             cachedList = list
-            const projection = readSwarmProjection(list.projectionsBySession, sessionId)
+            const projection = readSwarmProjection(sessionProjections(list), sessionId)
             cached =
               projection === null
                 ? []
@@ -54,7 +68,7 @@ function workerSource<Item>(
           }
           return cached
         },
-        subscribe: (listener: () => void) => sessions.list.subscribe(listener),
+        subscribe: (listener: () => void) => sessions.subscribe(listener),
       }
     },
   }
@@ -165,20 +179,15 @@ export function registerActivitySource({
   ctx.inject(['sessions', 'sessionPanelActivities'], (scope) => {
     const panel: unknown = scope.get('sessionPanelActivities')
     if (!isPanelActivities(panel)) return
-    const sessions = (scope as unknown as { readonly sessions: ISessions }).sessions
+    const sessions = readSessionList(scope.get('sessions'))
+    if (!sessions) return
     scope.effect(() =>
       register('panel', () =>
         panel.register(
           workerSource<PanelItem>(sessions, title, (member, done, swarmId) => ({
             id: member.name,
             text: '@' + member.name,
-            status: done
-              ? 'done'
-              : member.state === 'working'
-                ? 'running'
-                : member.state === 'waiting'
-                  ? 'waiting'
-                  : 'inactive',
+            status: panelStatus(member, done),
             action: {
               kind: 'goto',
               onClick: () =>
@@ -191,13 +200,18 @@ export function registerActivitySource({
   })
 
   ctx.inject(['sessions', 'sessionActivities'], (scope) => {
-    const sessions = (scope as unknown as { readonly sessions: ISessions }).sessions
+    const sessions = readSessionList(scope.get('sessions'))
+    if (!sessions) return
     scope.effect(() =>
       register('legacy', () => {
         const releaseSource = scope.sessionActivities.registerSource(
           workerSource<SessionActivity>(sessions, title, (member, done) => ({
             id: member.name,
-            status: done ? 'done' : member.state === 'working' ? 'running' : 'inactive',
+            status: done
+              ? 'done'
+              : resolveMemberDisplayState(member) === 'working'
+                ? 'running'
+                : 'inactive',
           })),
         )
         const releaseSection = ctx.slots.inject('conversation.session.panel.section', () =>

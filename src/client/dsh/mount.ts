@@ -1,5 +1,6 @@
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
-import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client'
+import { readWorkerParent } from '@client/domain/projection-reader'
+import { readSessionList, sessionProjections, type SessionList } from './session-list.ts'
 import type {} from '@deepseek-ai/dsh-subagent/client'
 import type { SwarmMemberView } from '@shared'
 import { en, SWARM_LOCALE_NAMESPACE, zh } from '@client/domain/locales'
@@ -55,26 +56,16 @@ export function registerSwarmClientUi(ctx: ClientContext): void {
   ctx.effect(() => () => syncStore.dispose(), 'dsh-swarmbeat: board sync store')
   ctx.effect(() => () => uiPrefsStore.dispose(), 'dsh-swarmbeat: ui preferences store')
 
-  let sessions: ISessions | undefined
+  let list: SessionList | undefined
   ctx.inject(['sessions'], (scope) => {
-    sessions = (scope as unknown as { readonly sessions: ISessions }).sessions
+    list = readSessionList(scope.get('sessions'))
     scope.effect(() => () => {
-      sessions = undefined
+      list = undefined
     })
   })
-  const workerAddress = (sessionId: string): string => {
-    const base = workerChatResourceUri(sessionId)
-    const projections = sessions?.list.getSnapshot().projectionsBySession
-    if (projections) {
-      for (const [parent, snapshot] of Object.entries(projections)) {
-        const entry = snapshot.values.subagentCatalog?.find((child) => child.id === sessionId)
-        if (entry && entry.mode !== 'external') {
-          return base + '?' + new URLSearchParams({ parent, mode: entry.mode }).toString()
-        }
-      }
-    }
-    return base
-  }
+  const workerAddress = (sessionId: string): string =>
+    workerChatResourceUri(sessionId) +
+    readWorkerParent(sessionProjections(list?.getSnapshot()), sessionId)
   let sidebarOpener: ((address: string) => void) | null = null
   const openSwarmBoard = (swarmId: string, tab: SwarmBoardViewTab = 'board'): void => {
     syncStore.requestTab(swarmId, tab)

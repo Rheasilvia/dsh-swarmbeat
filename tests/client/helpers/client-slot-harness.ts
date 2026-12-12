@@ -114,17 +114,20 @@ export function applyClientPlugin(options: ApplyClientPluginOptions = {}): Clien
             },
           },
         },
-        sessions: {
-          list: {
-            getSnapshot: getSessionList,
-            subscribe: (listener: () => void) => {
-              sessionListeners.add(listener)
-              return () => {
-                sessionListeners.delete(listener)
-              }
-            },
-          },
-        },
+        get: (name: string) =>
+          name !== 'sessions'
+            ? undefined
+            : {
+                list: {
+                  getSnapshot: getSessionList,
+                  subscribe: (listener: () => void) => {
+                    sessionListeners.add(listener)
+                    return () => {
+                      sessionListeners.delete(listener)
+                    }
+                  },
+                },
+              },
         sessionActivities: {
           registerSource: (source: RegisteredActivitySource) => {
             registeredActivitySource = source

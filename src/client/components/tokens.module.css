@@ -1,4 +1,5 @@
 .swarmTokens {
+  --swarm-glyph: var(--dsw-alias-label-primary, currentColor);
   --swarm-honey: #f5ad09;
   --swarm-accent: var(--dsw-alias-state-business-primary, #4d6bfe);
   --swarm-accent-bg: var(--dsw-alias-state-business-tertiary, rgba(77, 107, 254, 0.14));
