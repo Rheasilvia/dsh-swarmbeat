@@ -1,0 +1,99 @@
+{
+  "goal": {
+    "content": [
+      {
+        "type": "text",
+        "text": "/agy-swarm persist before restart"
+      }
+    ],
+    "source": {
+      "kind": "user"
+    },
+    "role": "user",
+    "id": "73bdd4ee-2b1d-4fce-9338-ae3720828a6d"
+  },
+  "projection": {
+    "type": "plugin:agy-swarm/state",
+    "seq": 4,
+    "time": 1797069479209,
+    "data": {
+      "swarmId": "persisted-root",
+      "title": "Persisted Demo",
+      "head": 2,
+      "finished": true,
+      "counts": {
+        "members": 2,
+        "live": 2,
+        "waiting": 1,
+        "working": 0,
+        "killed": 0
+      },
+      "members": [
+        {
+          "name": "coordinator",
+          "role": "coordinator",
+          "state": "waiting",
+          "status": "waiting",
+          "paused": false,
+          "finished": true,
+          "parked_on": "mentions after #2",
+          "read": 2,
+          "last_post": "#2 2026-12-12T09:57:59.208Z",
+          "model": "mock-fast",
+          "channels": [],
+          "home_channel": "main",
+          "workspace": {
+            "kind": "inherit",
+            "path": "/workspace",
+            "owned": false
+          },
+          "fork_of": null,
+          "killed": false,
+          "conversation_id": "persisted-root",
+          "dsh_session_id": "persisted-root"
+        },
+        {
+          "name": "worker-a",
+          "role": "worker",
+          "state": "stopped",
+          "status": "stopped",
+          "paused": false,
+          "finished": false,
+          "parked_on": "mentions after #2",
+          "read": 1,
+          "last_post": "—",
+          "model": "mock-fast",
+          "channels": [],
+          "home_channel": "main",
+          "workspace": {
+            "kind": "inherit",
+            "path": "/workspace",
+            "owned": false
+          },
+          "fork_of": null,
+          "killed": false,
+          "conversation_id": "ce56af3b-0f4f-40be-8770-c7cbfd10fc48",
+          "dsh_session_id": "ce56af3b-0f4f-40be-8770-c7cbfd10fc48"
+        }
+      ],
+      "channels": [
+        {
+          "name": "main",
+          "topic": "Everyone is a member of main.",
+          "created_by": "system",
+          "archived": false,
+          "default": true,
+          "subscribers": []
+        }
+      ],
+      "latest_post": {
+        "seq": 2,
+        "agent": "coordinator",
+        "channel": "main",
+        "time": "2026-12-12T09:57:59.208Z",
+        "preview": "[done] hello before restart"
+      }
+    },
+    "ignorable": true
+  }
+}

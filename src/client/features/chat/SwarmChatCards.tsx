@@ -69,7 +69,11 @@ export function SwarmCommandCard({ node, t }: SwarmCommandCardProps) {
         </span>
         <span className={css['cardTitle']}>{t('chat.commandTitle')}</span>
         <span className={css['cardSummary']}>
-          {goalPreview.length > 0 ? `${statusText} · ${goalPreview}` : statusText}
+          {goalPreview.length > 0
+            ? goalPreview
+            : state === 'ok'
+              ? t('chat.commandHint')
+              : statusText}
         </span>
         <span className={css['cardState']}>{statusText}</span>
       </button>

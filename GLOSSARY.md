@@ -49,16 +49,16 @@ Antigravity Native Swarm 协作编排协议与 DeepSeek Harness 插件架构的�
 - **接缝（Seam）**：在不修改调用方的前提下可替换实现的接口位置。
 - **动态客户端插件（Dynamic Client Plugin）**：声明 `dsh.client.platform: "web"` 并通过 `window.__ModuleLoader__.load` 懒加载注册的浏览器插件包。
 - **插槽（Slot）**：DSH Web 客户端通过 `ctx.slots.register` / `ctx.slots.inject` 挂载 React 视图扩展点的机制。
-- **Swarm 激活命令（`/agy-swarm`）**：在根会话中按需启用 Swarm 编排模式、初始化消息板并解锁协调者控制工具的斜杠命令。
+- **Swarm 激活命令（`/beat`）**：在根会话中按需启用 Swarm 编排模式、初始化消息板并解锁协调者控制工具的斜杠命令。旧命令 `/agy-swarm` 只用于展示历史会话。
 - **代理运行时适配器（SwarmAgentAdapter）**：隔离 Swarm 核心编排器与具体宿主运行时（测试脚本适配器或 DSH `ctx.subagents`/`ctx.agents` 适配器）的接缝接口。
 - **会话投影（SessionProjection `agySwarm`）**：挂载于协调者根会话的轻量只读视图状态，用于跨 Web 与 Desktop 实时推送 Swarm 摘要与成员状态。
 - **只读连接桥（`connection.fetch`）**：DSH 提供的跨 Web 与 Electron Desktop 的受鉴权 HTTP 与 SSE 路由通道，承载只读消息板查询与实时事件流。
 - **唤醒通知（Board Wake Notice）**：由消息板事件触发、以自定义非用户消息源（`agy-swarm/board-wake`）投递给休眠成员的折叠式上下文通知，保持整个协作归属同一对话分组。_Avoid_: 伪用户消息, 假气泡。
 - **实时状态栏（Swarm Status Bar）**：活跃协作期间停靠于主会话输入框上方（`conversation.input.dock`）的常驻状态条，展示运行中成员胶囊、最新消息板摘要与看板入口。_Avoid_: 底部浮窗, 进度横幅。
 - **完成态（Finished）**：协调者发布无 `@` 提及的 `[done]` 后协作组进入的终态，退出等待态、停止残留普通工作者、解除根会话工具限制并收起实时状态栏。_Avoid_: 已关闭, 归档锁定。
-- **重开协作（Reopen）**：在同一根会话已进入完成态后再次执行 `/agy-swarm`，复用原消息板序号、清除完成标记并写入 `[reopened]` 分隔记录以启动新一轮协作。_Avoid_: 重建看板, 清空重启。
+- **重开协作（Reopen）**：在同一根会话已进入完成态后再次执行 `/beat`，复用原消息板序号、清除完成标记并写入 `[reopened]` 分隔记录以启动新一轮协作。_Avoid_: 重建看板, 清空重启。
 - **派生概览（Derived Overview）**：当协作组未启用概览维护者或 `view.json` 尚未写入时，由投影快照与消息板记录自动聚合生成的只读兜底概览视图。_Avoid_: 默认占位页, 假概览。
-- **命令药丸（Command Pill）**：用户消息开头 `/agy-swarm` 经由 DSH `UserText` 规则解析后渲染的行内徽章组件，可交互态点击直达右侧消息板。_Avoid_: 命令标签, 快捷按钮。
+- **命令药丸（Command Pill）**：用户消息开头 `/beat` 或历史消息中的 `/agy-swarm` 经由 DSH `UserText` 规则解析后渲染的行内徽章组件，可交互态点击直达右侧消息板。_Avoid_: 命令标签, 快捷按钮。
 - **图谱回放（Graph Replay）**：基于消息板全量历史消息与成员快照在客户端纯函数派生的时间轴拓扑视图，支持按序号逐帧回放提及关系、`@all` 广播展开与无提及发帖状态。_Avoid_: 动画回放器, 历史重演。
 - **唤醒合批（Wake Coalescing）**：面向协调者开启的短时前导聚合窗口，将密集到达的多条提及合成为单次批量唤醒递交，避免主对话被拆分为大量碎片回合。_Avoid_: 防抖丢弃, 延迟忽略。
 - **静默检查点（Silent Checkpoint）**：工作者在不 `@coordinator` 的前提下向消息板发布阶段性 `[checkpoint]` 进展，将进度沉淀在消息板而不额外唤醒协调者回合。_Avoid_: 隐藏日志, 静默丢包。

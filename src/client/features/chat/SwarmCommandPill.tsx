@@ -4,8 +4,6 @@ import { SwarmGlyph } from '@client/components/SwarmIcons'
 import tokensCss from '@client/components/tokens.module.css'
 import css from './SwarmCommandPill.module.css'
 
-const COMMAND_TOKEN = '/agy-swarm'
-
 export interface SwarmCommandPillProps {
   readonly raw: string
   readonly interactive?: boolean
@@ -27,6 +25,7 @@ export function SwarmCommandPill({
   t,
   onOpenBoard,
 }: SwarmCommandPillProps) {
+  const token = raw.trim().split(/\s/u, 1)[0]
   const hint = t !== undefined ? t('chat.commandPillHint') : raw
   if (interactive && onOpenBoard !== undefined) {
     return (
@@ -47,7 +46,7 @@ export function SwarmCommandPill({
         }}
       >
         <CommandPillGlyph />
-        <span>{COMMAND_TOKEN}</span>
+        <span>{token}</span>
       </button>
     )
   }
@@ -59,7 +58,7 @@ export function SwarmCommandPill({
       title={raw}
     >
       <CommandPillGlyph />
-      <span>{COMMAND_TOKEN}</span>
+      <span>{token}</span>
     </span>
   )
 }

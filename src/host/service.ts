@@ -86,10 +86,10 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
     rawGoal = '',
   ): Promise<{ readonly swarmId: string; readonly orchestrator: SwarmOrchestrator }> {
     if (!this.pluginConfig.enabled) {
-      throw new Error('agy-swarm plugin is disabled in configuration')
+      throw new Error('SwarmBeat plugin is disabled in configuration')
     }
     if (!this.isRootSession(rootAgent)) {
-      throw new Error('/agy-swarm can only be activated from a root Session')
+      throw new Error('/beat can only be activated from a root session.')
     }
 
     const existingSwarmId = this.sessionToSwarm.get(rootAgent.id)
@@ -127,12 +127,17 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
     adapter.attachOrchestrator(orchestrator)
 
     const currentSelection = rootAgent.model.current()
-    const coordinatorModel = currentSelection?.model ?? 'default'
-    orchestrator.ensureCoordinator({
-      model: coordinatorModel,
-      conversationId: rootAgent.id,
-      dshSessionId: rootAgent.id,
-    })
+    if (orchestrator.board.finished) {
+      await orchestrator.reopen(
+        currentSelection?.model !== undefined ? { model: currentSelection.model } : {},
+      )
+    } else {
+      orchestrator.ensureCoordinator({
+        model: currentSelection?.model ?? 'default',
+        conversationId: rootAgent.id,
+        dshSessionId: rootAgent.id,
+      })
+    }
 
     this.swarms.set(swarmId, { rootSessionId: rootAgent.id, orchestrator, adapter })
     this.sessionToSwarm.set(rootAgent.id, swarmId)
@@ -158,7 +163,7 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
     if (trimmed.length === 0) return
     rootAgent.followup(
       createUserMessage({
-        content: [{ type: 'text', text: `/agy-swarm ${trimmed}` }],
+        content: [{ type: 'text', text: `/beat ${trimmed}` }],
         source: { kind: 'user' },
       }),
     )

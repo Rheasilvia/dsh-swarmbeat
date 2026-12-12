@@ -4,6 +4,10 @@
 
 ## Agent skills
 
+### Swarm protocol
+
+Use [swarm-protocol](.agents/skills/swarm-protocol/SKILL.md) for activation, permissions, wake delivery and lifecycle regressions. Follow [ADR-0015](docs/adr/0015-beat-command-and-legacy-session-history.md) for `/beat`. The old command in ADR-0005, ADR-0006 and ADR-0013 describes historical sessions.
+
 ### Issue tracker
 
 Local markdown files in `.scratch/`. See `docs/agents/issue-tracker.md`.

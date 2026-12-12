@@ -1,0 +1,39 @@
+{
+  "title": "Persisted Demo",
+  "members": {
+    "coordinator": {
+      "conversation_id": "persisted-root",
+      "model": "mock-fast",
+      "role": "coordinator",
+      "wake_mode": "mentions",
+      "wait_since": 2,
+      "last_read_seq": 2,
+      "last_nudged_seq": 0,
+      "last_park_blocked_seq": 0,
+      "killed": false,
+      "added_by": null,
+      "channels": [],
+      "desired_state": "",
+      "desired_model": "mock-fast",
+      "applied_model": "mock-fast",
+      "phase": "done"
+    },
+    "worker-a": {
+      "conversation_id": "ce56af3b-0f4f-40be-8770-c7cbfd10fc48",
+      "model": "mock-fast",
+      "role": "worker",
+      "wake_mode": "mentions",
+      "wait_since": 2,
+      "last_read_seq": 1,
+      "last_nudged_seq": 0,
+      "last_park_blocked_seq": 0,
+      "killed": false,
+      "added_by": "coordinator",
+      "channels": [],
+      "desired_state": "",
+      "desired_model": "mock-fast",
+      "applied_model": "mock-fast",
+      "phase": "stopped"
+    }
+  }
+}
