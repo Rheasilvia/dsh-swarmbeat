@@ -85,8 +85,6 @@ function inventory(archive: string) {
 
 const versions = {
   rc: '0.2.2-rc.5',
-  base: '0.2.3-alpha.4',
-  alpha: '0.3.0-alpha.1',
   rc3: '0.3.0-rc.1',
 }
 
@@ -115,6 +113,9 @@ function verifyEvidence(
     .object({
       engines: z.object({ node: z.string(), dsh: z.string() }),
       peerDependencies: z.record(z.string(), z.string()),
+      peerDependenciesMeta: z
+        .record(z.string(), z.object({ optional: z.boolean().optional() }))
+        .optional(),
     })
     .parse(JSON.parse(readFileSync('package.json', 'utf8')))
   const { satisfies } = z
@@ -145,15 +146,19 @@ function verifyEvidence(
         ),
       })
       .parse(JSON.parse(content))
-    assert.deepEqual(report.results.map((host) => host.dsh).sort(), [
-      versions.base,
-      versions.alpha,
-      versions.rc3,
-    ])
+    assert.deepEqual(report.results.map((host) => host.dsh).sort(), [versions.rc, versions.rc3])
     for (const { peers, dsh } of report.results) {
       for (const [name, requirement] of Object.entries(manifest.peerDependencies)) {
         const version = peers[name]
-        assert(version && satisfies(version, requirement))
+        if (version === undefined) {
+          assert.equal(
+            manifest.peerDependenciesMeta?.[name]?.optional === true &&
+              !satisfies(dsh, requirement),
+            true,
+          )
+          continue
+        }
+        assert(satisfies(version, requirement))
         if (name.startsWith('@deepseek-ai/dsh-')) assert.equal(version, dsh)
       }
     }
@@ -309,7 +314,7 @@ function verifyEvidence(
         'source DSH + directory',
         'Git',
       ]) {
-        assert(lines.includes(`Testing ${source} with DSH ${versions.base}`))
+        assert(lines.includes(`Testing ${source} with DSH ${versions.rc3}`))
         assert(
           lines.includes(
             `PASS ${source} · ${candidate.name}@${candidate.version} · host, client module, remove, restart`,

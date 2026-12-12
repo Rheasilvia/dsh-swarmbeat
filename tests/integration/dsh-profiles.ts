@@ -209,9 +209,7 @@ try {
   await once(model, 'listening')
   const identity = await run(root, ['--version'])
   strictEqual(identity.code, 0, identity.stderr)
-  const version = z
-    .enum(['0.2.2-rc.5', '0.2.3-alpha.4', '0.3.0-alpha.1', '0.3.0-rc.1'])
-    .parse(identity.stdout.trim())
+  const version = z.enum(['0.2.2-rc.5', '0.3.0-rc.1']).parse(identity.stdout.trim())
   const profiles: Profile[] = ['sdk-minimal', 'custom', 'sdk', 'acp', 'headless']
   if (version.startsWith('0.3.')) profiles.push('sdk-preset')
   for (const profile of profiles) {

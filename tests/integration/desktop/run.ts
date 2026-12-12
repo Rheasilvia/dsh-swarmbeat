@@ -210,6 +210,7 @@ try {
 } finally {
   report['routes'] = [...app.routes]
   report['frames'] = [...new Set(app.frames)]
+  model.close()
   try {
     await app.stop()
   } catch {
@@ -217,7 +218,6 @@ try {
     report['result'] = 'fail'
     process.exitCode = 1
   } finally {
-    model.close()
     rmSync(home, { recursive: true, force: true, maxRetries: 6 })
     writeFileSync(join(output, 'report.json'), JSON.stringify(report, null, 2) + '\n')
   }

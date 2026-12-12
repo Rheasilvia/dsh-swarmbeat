@@ -12,18 +12,16 @@ In this DSH Web demo, message #4 reports progress. Message #5 mentions `@command
 
 ## Choose your DSH version
 
-Use the DSH version bundled with Desktop or check `dsh --version` for Web. Start with `0.2.3-alpha.4` if you are setting up a test environment.
+Use the DSH version bundled with Desktop or check `dsh --version` for Web. Start with `0.3.0-rc.1` if you are setting up a test environment.
 
-| DSH             | Web    | Desktop app tested | Where to see workers                  |
-| --------------- | ------ | ------------------ | ------------------------------------- |
-| `0.2.2-rc.5`    | Passed | 0.2.2-rc.5*        | Subagents menu                        |
-| `0.2.3-alpha.4` | Passed | 0.2.3-alpha.4*     | Session panel → Swarm                 |
-| `0.3.0-alpha.1` | Passed | 0.3.0-alpha.1      | Session panel → individual activities |
-| `0.3.0-rc.1`    | Passed | 0.3.0-rc.1         | Session panel → individual activities |
+| DSH          | Web    | Desktop app tested | Where to see workers                  |
+| ------------ | ------ | ------------------ | ------------------------------------- |
+| `0.2.2-rc.5` | Passed | 0.2.2-rc.5*        | Subagents menu                        |
+| `0.3.0-rc.1` | Passed | 0.3.0-rc.1         | Session panel → individual activities |
 
-The Linux x64 development runs covered collaboration, restart, reopen and removal with a local scripted model. Desktop used source-built Electron apps. The two starred versions required temporary Linux runtime metadata. See the [release notes](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.1) for the downloadable archive’s macOS, Windows and Linux results. Desktop tests cover development builds only.
+The Linux x64 development runs covered collaboration, restart, reopen and removal with a local scripted model. Desktop used source-built Electron apps. The starred version required temporary Linux runtime metadata. See the [release notes](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.1) for the downloadable archive’s macOS, Windows and Linux results. Desktop tests cover development builds only.
 
-`headless`, `acp`, `sdk`, `sdk-minimal` and a custom base profile passed installation, core loading and removal across all four versions, and `sdk-preset` passed on `0.3.0-alpha.1` and `0.3.0-rc.1` (22 non-GUI runs across four versions). These checks leave collaboration idle. A text channel may send `/beat` straight to the model. [View the service matrix](docs/profile-matrix.md).
+`headless`, `acp`, `sdk`, `sdk-minimal` and a custom base profile passed installation, core loading and removal across both RC versions, and `sdk-preset` passed on `0.3.0-rc.1` (11 non-GUI runs across two RC versions). These checks leave collaboration idle. A text channel may send `/beat` straight to the model. [View the service matrix](docs/profile-matrix.md).
 
 ## Install
 
@@ -43,7 +41,7 @@ In **Desktop** or **Web** (`dsh web`), open **Plugins → Add plugin → Install
 
 > Within 24 hours of a new release, pnpm’s release-age gate may skip unpinned tags. Use `dsh-swarmbeat@0.1.1` explicitly during that window.
 
-For **Web CLI**, stop any running server, put the matching DSH CLI (for example, `@deepseek-ai/dsh@0.2.3-alpha.4`) and pnpm on your PATH, and keep the same `DSH_HOME` when restarting.
+For **Web CLI**, stop any running server, put the matching DSH CLI (for example, `@deepseek-ai/dsh@0.3.0-rc.1`) and pnpm on your PATH, and keep the same `DSH_HOME` when restarting.
 
 ```sh
 dsh --version
@@ -139,7 +137,7 @@ With the default data directory and `DSH_HOME` set, board messages, member state
 ## Troubleshooting and removal
 
 - **No command** — Check the version, profile, plugin status and root session. After a restart, try the slash menu. Old `/agy-swarm` badges still open history. Use `/beat` for new work.
-- **No panel** — Check the first worker started and the round is still active. Click the command badge to open history. Retry a failed sync or reload the client. On Desktop `0.3.0-alpha.1` at 1280 px, close a sidebar if it covers the activity panel’s left edge (`0.3.0-rc.1` fixes narrow-screen drawer clipping).
+- **No panel** — Check the first worker started and the round is still active. Click the command badge to open history. Retry a failed sync or reload the client.
 - **Install failed** — Confirm the host can reach the npm registry (or read the local archive). Within 24 hours of a new release, use `dsh-swarmbeat@0.1.1` explicitly. For Desktop initialization errors, open the app once, quit it and check which CLI you are using. [Source and build requirements](docs/agents/install-sources.md).
 
 To pause use, disable SwarmBeat in **Plugins**. To remove it, choose **Uninstall** in that profile. Or stop Web or fully quit Desktop and run only the matching CLI command. Restart and confirm ordinary chat still works and the slash command is gone.

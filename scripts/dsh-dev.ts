@@ -8,7 +8,7 @@ import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
 import { z } from 'zod'
 
-const DEFAULT_DSH_CLI_VERSION = '0.2.3-alpha.4'
+const DEFAULT_DSH_CLI_VERSION = '0.3.0-rc.1'
 const DEFAULT_DSH_HOME_DIR = '.dsh-dev'
 const DSH_CLI_ALLOW_BUILDS = [
   '@deepseek-ai/dsh-subprocess-local',

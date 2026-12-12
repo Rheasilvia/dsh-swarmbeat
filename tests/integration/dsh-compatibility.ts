@@ -17,6 +17,9 @@ const manifest = z
     name: z.literal('dsh-swarmbeat'),
     engines: z.object({ dsh: z.string() }),
     peerDependencies: z.record(z.string().regex(/^@deepseek-ai\/[a-z0-9-]+$/), z.string()),
+    peerDependenciesMeta: z
+      .record(z.string(), z.object({ optional: z.boolean().optional() }))
+      .optional(),
   })
   .parse(
     JSON.parse(
@@ -52,7 +55,17 @@ for (const host of hosts) {
   const peers: Record<string, string> = {}
   for (const [name, range] of Object.entries(manifest.peerDependencies)) {
     const direct = resolve(modules, name, 'package.json')
-    const filename = existsSync(direct) ? direct : bootRequire.resolve(name + '/package.json')
+    let filename: string
+    if (existsSync(direct)) {
+      filename = direct
+    } else {
+      try {
+        filename = bootRequire.resolve(name + '/package.json')
+      } catch (error) {
+        if (manifest.peerDependenciesMeta?.[name]?.optional) continue
+        throw error
+      }
+    }
     const { version } = z
       .object({ version: z.string() })
       .parse(JSON.parse(readFileSync(filename, 'utf8')))

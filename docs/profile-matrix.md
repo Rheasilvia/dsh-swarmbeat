@@ -4,18 +4,18 @@ These checks cover installation, core service availability and the profile's ori
 
 ## Release verification matrix
 
-Each release archive is checked on Linux x64 (Node 24.24.0 and pnpm 12) across all four supported DSH versions, and [`scripts/release.ts`](../scripts/release.ts) validates all 22 profile rows against the packed archive's SHA-256 checksum. For a public download, verify the checksum attached to the [corresponding release](https://github.com/Rheasilvia/dsh-swarmbeat/releases).
+Each release archive is checked on Linux x64 (Node 24.24.0 and pnpm 12) across both supported RC DSH versions, and [`scripts/release.ts`](../scripts/release.ts) validates all 11 profile rows against the packed archive's SHA-256 checksum. For a public download, verify the checksum attached to the [corresponding release](https://github.com/Rheasilvia/dsh-swarmbeat/releases).
 
-| Profile       | 0.2.2-rc.5  | 0.2.3-alpha.4 | 0.3.0-alpha.1 | 0.3.0-rc.1 | Operation repeated after removal                                           |
-| ------------- | ----------- | ------------- | ------------- | ---------- | -------------------------------------------------------------------------- |
-| `headless`    | Passed      | Passed        | Passed        | Passed     | One ordinary task returned `profile-ok` from a loopback model              |
-| `acp`         | Passed      | Passed        | Passed        | Passed     | ACP `initialize` returned protocol version 1 and the agent name            |
-| `sdk`         | Passed      | Passed        | Passed        | Passed     | JSON-RPC `initialize` returned the SDK server identity                     |
-| `sdk-minimal` | Passed      | Passed        | Passed        | Passed     | Same SDK handshake                                                         |
-| `sdk-preset`  | No template | No template   | Passed        | Passed     | Same SDK handshake                                                         |
-| `custom`      | Passed      | Passed        | Passed        | Passed     | The base service returned an empty list from `sessionQuery.listSessions()` |
+| Profile       | 0.2.2-rc.5  | 0.3.0-rc.1 | Operation repeated after removal                                           |
+| ------------- | ----------- | ---------- | -------------------------------------------------------------------------- |
+| `headless`    | Passed      | Passed     | One ordinary task returned `profile-ok` from a loopback model              |
+| `acp`         | Passed      | Passed     | ACP `initialize` returned protocol version 1 and the agent name            |
+| `sdk`         | Passed      | Passed     | JSON-RPC `initialize` returned the SDK server identity                     |
+| `sdk-minimal` | Passed      | Passed     | Same SDK handshake                                                         |
+| `sdk-preset`  | No template | Passed     | Same SDK handshake                                                         |
+| `custom`      | Passed      | Passed     | The base service returned an empty list from `sessionQuery.listSessions()` |
 
-All 22 runs complete installation, startup, core discovery, the profile operation, exit, removal and a second launch across all four hosts. `0.2.2-rc.5` supplies session records through `@deepseek-ai/dsh-session`. `0.2.3-alpha.4`, `0.3.0-alpha.1` and `0.3.0-rc.1` use `@deepseek-ai/dsh-session-store`. Both `0.3.0-alpha.1` and `0.3.0-rc.1` provide `sdk-preset`, whereas the two 0.2 versions omit `sdk-preset` from their shipped `@deepseek-ai/dsh-official-bundles` template lists.
+All 11 runs complete installation, startup, core discovery, the profile operation, exit, removal and a second launch across both RC hosts. `0.2.2-rc.5` supplies session records through `@deepseek-ai/dsh-session`. `0.3.0-rc.1` uses `@deepseek-ai/dsh-session-store` and provides `sdk-preset`, whereas `0.2.2-rc.5` omits `sdk-preset` from its shipped `@deepseek-ai/dsh-official-bundles` template list.
 
 ## Services observed at startup
 
@@ -34,7 +34,7 @@ In `sdk-minimal`, DSH reported `swarmbeat-commands (dsh-swarmbeat/commands): pen
 
 ## Reproduce one host version
 
-Use Node 24.24.0, pnpm 12 on PATH, an executable from the pinned DSH installation and the same prebuilt archive for all four runs. The installer may need registry access for dependencies. Run from the repository with development dependencies installed.
+Use Node 24.24.0, pnpm 12 on PATH, an executable from the pinned DSH installation and the same prebuilt archive for both RC runs. The installer may need registry access for dependencies. Run from the repository with development dependencies installed.
 
 ```sh
 pnpm exec tsx tests/integration/dsh-profiles.ts "$DSH_CLI" "$ARCHIVE" > profiles.jsonl

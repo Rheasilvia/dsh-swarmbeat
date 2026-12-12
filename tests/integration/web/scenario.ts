@@ -315,6 +315,12 @@ export async function history(page: Page, model: Provider, record: Evidence, ver
   assert.equal(reopened.text.filter((t) => t === again).length, 1)
   assert.equal(reopened.tools.filter((t) => t === 'swarm').length, 1)
   await button('/beat').nth(1).click()
+  await board.waitFor()
+  const followToggle = board.getByRole('button', { name: /^(Following|Follow paused)$/ })
+  await followToggle.waitFor()
+  if ((await followToggle.getAttribute('aria-pressed')) === 'false') {
+    await followToggle.click()
+  }
   await board
     .locator('article[data-seq="9"]')
     .getByText(/reopened/)

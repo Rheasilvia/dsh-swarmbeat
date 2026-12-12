@@ -76,12 +76,6 @@ jobs:
           - key: rc
             version: 0.2.2-rc.5
             revision: 9c2670d3bce5275e0d1610272958121af87787bb
-          - key: base
-            version: 0.2.3-alpha.4
-            revision: da0d9842537f4ce472691d53ad9467eaa5a0b0a8
-          - key: alpha
-            version: 0.3.0-alpha.1
-            revision: 741a7ae1a55f760398cf93ae3fd9dbd97cb07e90
           - key: rc3
             version: 0.3.0-rc.1
             revision: bb6cdc38265d7e445b9ae6e18ff025cc918a9b87
@@ -163,18 +157,36 @@ jobs:
         run: |
           pnpm exec tsx tests/integration/dsh-profiles.ts ../cli/node_modules/.bin/dsh ../candidate/*.tgz > "../reports/profiles-$KEY.jsonl"
       - name: Verify source installs and host requirements
-        if: runner.os == 'Linux' && matrix.host.key == 'base'
+        if: runner.os == 'Linux' && matrix.host.key == 'rc3'
         run: |
           export DSH_BIN="$(realpath ../cli/node_modules/.bin/dsh)"
           export DSH_REPO_DIR="$(realpath ../host)"
           pnpm run build
           pnpm run test:pack-smoke ../candidate/*.tgz
-          npm install --ignore-scripts --prefix ../alpha @deepseek-ai/dsh@0.3.0-alpha.1
-          npm install --ignore-scripts --prefix ../rc3 @deepseek-ai/dsh@0.3.0-rc.1
-          pnpm exec tsx tests/integration/dsh-compatibility.ts ../candidate/*.tgz 0.3.0-rc.2 ../cli/node_modules ../alpha/node_modules ../rc3/node_modules > ../reports/compatibility.json
+          npm install --ignore-scripts --prefix ../rc @deepseek-ai/dsh@0.2.2-rc.5
+          pnpm exec tsx tests/integration/dsh-compatibility.ts ../candidate/*.tgz 0.3.0-rc.2 ../rc/node_modules ../cli/node_modules > ../reports/compatibility.json
           node scripts/test-install-sources.ts ../candidate/*.tgz | tee ../reports/sources-12.log
           PATH="$(realpath ../pnpm11/node_modules/.bin):$PATH" node scripts/test-install-sources.ts ../candidate/*.tgz | tee ../reports/sources-11.log
           test -z "$(git status --porcelain)"
+      - name: Collect failure diagnostics
+        if: failure()
+        run: |
+          mkdir -p diagnostics
+          for profile in web desktop; do
+            for file in report.json failure.png; do
+              if [[ -f "../$profile/$file" ]]; then
+                mkdir -p "diagnostics/$profile"
+                cp "../$profile/$file" "diagnostics/$profile/"
+              fi
+            done
+          done
+      - uses: actions/upload-artifact@v7.0.2
+        if: failure()
+        with:
+          name: diagnostics-${{ matrix.os }}-${{ matrix.host.key }}
+          path: diagnostics
+          if-no-files-found: ignore
+          retention-days: 7
       - run: mv ../reports reports
       - uses: actions/upload-artifact@v7.0.2
         with:

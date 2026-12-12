@@ -35,7 +35,7 @@ const packageManifest = z
   .parse(JSON.parse(readFileSync('package.json', 'utf8')))
 
 describe('GitHub Actions candidate and release workflow contracts', () => {
-  it('enforces read-only 4-host 24-run verification and reusable outputs in candidate.yml', async () => {
+  it('enforces read-only 2-RC 12-run verification and reusable outputs in candidate.yml', async () => {
     const source = await loadWorkflow('.github/workflows/candidate.yml')
 
     expect(block(source, 0, 'permissions')).toBe('permissions:\n  contents: read')
@@ -64,33 +64,21 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
         revision: '9c2670d3bce5275e0d1610272958121af87787bb',
       },
       {
-        key: 'base',
-        version: '0.2.3-alpha.4',
-        revision: 'da0d9842537f4ce472691d53ad9467eaa5a0b0a8',
-      },
-      {
-        key: 'alpha',
-        version: '0.3.0-alpha.1',
-        revision: '741a7ae1a55f760398cf93ae3fd9dbd97cb07e90',
-      },
-      {
         key: 'rc3',
         version: '0.3.0-rc.1',
         revision: 'bb6cdc38265d7e445b9ae6e18ff025cc918a9b87',
       },
     ])
     expect(hosts.map((host) => host.version)).toEqual(packageManifest.engines.dsh.split(' || '))
-    expect(3 * hosts.length * 2).toBe(24)
+    expect(3 * hosts.length * 2).toBe(12)
 
     expect(clients).toContain(
-      'npm install --ignore-scripts --prefix ../alpha @deepseek-ai/dsh@0.3.0-alpha.1',
+      'npm install --ignore-scripts --prefix ../rc @deepseek-ai/dsh@0.2.2-rc.5',
     )
     expect(clients).toContain(
-      'npm install --ignore-scripts --prefix ../rc3 @deepseek-ai/dsh@0.3.0-rc.1',
+      'pnpm exec tsx tests/integration/dsh-compatibility.ts ../candidate/*.tgz 0.3.0-rc.2 ../rc/node_modules ../cli/node_modules > ../reports/compatibility.json',
     )
-    expect(clients).toContain(
-      'pnpm exec tsx tests/integration/dsh-compatibility.ts ../candidate/*.tgz 0.3.0-rc.2 ../cli/node_modules ../alpha/node_modules ../rc3/node_modules > ../reports/compatibility.json',
-    )
+    expect(clients).toContain('name: diagnostics-${{ matrix.os }}-${{ matrix.host.key }}')
 
     const verify = block(source, 2, 'verify')
     expect(verify).toContain('    needs: clients')

@@ -1,8 +1,20 @@
 import assert from 'node:assert/strict'
+import { spawnSync, type ChildProcess } from 'node:child_process'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import { z } from 'zod'
 import { view } from '../web/scenario.ts'
 import type { runtime } from './runtime.ts'
+
+function forceTerminate(child: ChildProcess) {
+  if (process.platform === 'win32' && child.pid !== undefined) {
+    spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], {
+      stdio: 'ignore',
+      windowsHide: true,
+    })
+    return
+  }
+  child.kill('SIGKILL')
+}
 
 export class Desktop {
   private application: ElectronApplication | undefined
@@ -78,9 +90,19 @@ export class Desktop {
     if (!application) return
     this.application = undefined
     const child = application.process()
-    const timer = setTimeout(() => child.kill('SIGKILL'), 25000)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const closing = application.close()
+    void closing.catch(() => undefined)
     try {
-      await application.close()
+      await Promise.race([
+        closing,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            forceTerminate(child)
+            reject(new Error('Electron timed out while quitting'))
+          }, 25000)
+        }),
+      ])
       assert.equal(child.exitCode, 0, 'Electron failed to quit normally')
     } finally {
       clearTimeout(timer)

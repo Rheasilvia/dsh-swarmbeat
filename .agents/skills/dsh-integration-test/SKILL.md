@@ -5,7 +5,7 @@ description: Verify a packed SwarmBeat candidate in isolated DSH Web and Electro
 
 # DSH Web and Desktop integration test
 
-Use a trusted prebuilt local archive, its build revision, an absolute path to a pinned DSH executable, and Chrome or Chromium. Start with DSH 0.2.3-alpha.4. Run from the plugin repository using the Node and pnpm versions in `package.json`. Keep one archive across all comparisons. Browser results cover Web only. Desktop requires its own application and profile.
+Use a trusted prebuilt local archive, its build revision, an absolute path to a pinned DSH executable, and Chrome or Chromium. Start with DSH 0.3.0-rc.1. Run from the plugin repository using the Node and pnpm versions in `package.json`. Keep one archive across all comparisons. Browser results cover Web only. Desktop requires its own application and profile.
 
 ## Run Web
 
@@ -51,7 +51,7 @@ pnpm run test:desktop "$DSH_SOURCE" "$ARCHIVE" "$results/desktop" "$REVISION"
 cat "$results/desktop/report.json"
 ```
 
-This runs the source-built Desktop application with its real Electron window, preload, Host, plugin loader and profile. On Linux it copies the Electron executable into a temporary directory and links the existing sandbox helper, libraries, bundled pnpm and Node launcher. The checkout's development project generator links its built packages into the temporary runtime. On `dsh-v0.2.2-rc.5` and `dsh-v0.2.3-alpha.4`, upstream `start:desktop` rejects Linux. On Linux only, those tags use the generator's `mac-x64` option solely to create the link tree, then set `platform` to `linux` in the temporary development descriptor before launching Linux Electron. On `dsh-v0.3.0-alpha.1` and `dsh-v0.3.0-rc.1` the generator accepts `linux-x64` directly. The report's `linuxTarget` records this distinction. These checks do not establish official Linux support on the older tags or qualify installers, packaged distributions or the optional Python payload.
+This runs the source-built Desktop application with its real Electron window, preload, Host, plugin loader and profile. On Linux it copies the Electron executable into a temporary directory and links the existing sandbox helper, libraries, bundled pnpm and Node launcher. The checkout's development project generator links its built packages into the temporary runtime. On `dsh-v0.2.2-rc.5`, upstream `start:desktop` rejects Linux. On Linux only, that tag uses the generator's `mac-x64` option solely to create the link tree, then sets `platform` to `linux` in the temporary development descriptor before launching Linux Electron. On `dsh-v0.3.0-rc.1` the generator accepts `linux-x64` directly. The report's `linuxTarget` records this distinction. These checks do not establish official Linux support on the older tag or qualify installers, packaged distributions or the optional Python payload.
 
 The runner assigns a separate HOME, DSH_HOME, agents directory and Electron user-data directory. Electron and the scripted model use ephemeral loopback ports. A synthetic local SSH_CONNECTION makes DSH use its built-in directory browser for the temporary Review workspace. No SSH connection is made. The runner attaches to the Electron renderer at `dsh-app://app/` using CDP. It records only board route names, status codes and event types with sequence numbers. Inspect PNGs before sharing.
 
@@ -59,6 +59,6 @@ Require a nonzero Desktop CLI result with initialization guidance before startup
 
 ## Supported host matrix and CI boundary
 
-Full release verification exercises four pinned DSH hosts (`rc`: `0.2.2-rc.5`, `base`: `0.2.3-alpha.4`, `alpha`: `0.3.0-alpha.1`, `rc3`: `0.3.0-rc.1`) across Linux, macOS and Windows for 24 GUI reports (8 Linux + 8 macOS + 8 Windows), plus 22 Linux non-GUI profile rows (including `sdk-preset` on `0.3.0-alpha.1` and `0.3.0-rc.1`), 12 install-source checks and the `0.3.0-rc.2` negative compatibility check. Both `0.3.0-alpha.1` and `0.3.0-rc.1` require the `0.3.x` session-panel activity checks (`panel-waiting`, `panel-running`, `panel-done`, `panel-re-enabled`, `panel-history`).
+Full release verification exercises two pinned RC DSH hosts (`rc`: `0.2.2-rc.5`, `rc3`: `0.3.0-rc.1`) across Linux, macOS and Windows for 12 GUI reports (4 Linux + 4 macOS + 4 Windows), plus 11 Linux non-GUI profile rows (including `sdk-preset` on `0.3.0-rc.1`), 12 install-source checks and the `0.3.0-rc.2` negative compatibility check. `0.3.0-rc.1` requires the `0.3.x` session-panel activity checks (`panel-waiting`, `panel-running`, `panel-done`, `panel-re-enabled`, `panel-history`).
 
 CI keeps verification read-only in [candidate.yml](../../../.github/workflows/candidate.yml) (`permissions: contents: read`, supporting `workflow_dispatch` and `workflow_call`) and isolates npm OIDC publishing plus official GitHub Release creation in [release.yml](../../../.github/workflows/release.yml) behind the protected `release` deployment environment.
