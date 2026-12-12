@@ -27,6 +27,7 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
   private readonly pluginConfig: SwarmPluginConfig
   private readonly swarms = new Map<string, SwarmEntry>()
   private readonly sessionToSwarm = new Map<string, string>()
+  private readonly waitingReaders = new Map<string, Set<(live: Board) => void>>()
   private readonly knownChildSessions = new Set<string>()
   private readonly teardowns: Array<() => void> = []
 
@@ -73,6 +74,16 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
       return null
     }
     return new Board({ dir, swarmId: trimmed })
+  }
+
+  onBoardActivation(swarmId: string, listener: (live: Board) => void): () => void {
+    const readers = this.waitingReaders.get(swarmId) ?? new Set<(live: Board) => void>()
+    readers.add(listener)
+    this.waitingReaders.set(swarmId, readers)
+    return () => {
+      readers.delete(listener)
+      if (readers.size === 0) this.waitingReaders.delete(swarmId)
+    }
   }
 
   orchestratorForSession(sessionId: string): SwarmOrchestrator | null {
@@ -141,6 +152,9 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
 
     this.swarms.set(swarmId, { rootSessionId: rootAgent.id, orchestrator, adapter })
     this.sessionToSwarm.set(rootAgent.id, swarmId)
+    const readers = this.waitingReaders.get(swarmId)
+    this.waitingReaders.delete(swarmId)
+    for (const listener of readers ?? []) listener(orchestrator.board)
 
     this.enqueueCoordinatorGoal(rootAgent, rawGoal)
     return { swarmId, orchestrator }
@@ -194,6 +208,7 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
       entry.adapter.dispose()
       entry.orchestrator.close()
     }
+    this.waitingReaders.clear()
     this.swarms.clear()
     this.sessionToSwarm.clear()
     this.knownChildSessions.clear()

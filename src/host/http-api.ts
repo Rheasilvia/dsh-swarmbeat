@@ -6,6 +6,7 @@ import type { SwarmOrchestrator } from '@host/swarm'
 export interface SwarmLookupProvider {
   getSwarm(swarmId?: string | null): SwarmOrchestrator | null
   getBoard?(swarmId?: string | null): Board | null
+  onBoardActivation(swarmId: string, listener: (live: Board) => void): () => void
 }
 
 const UI_MESSAGES_MAX_BYTES = 1024 * 1024
@@ -154,16 +155,26 @@ export function registerSwarmHttpRoutes(ctx: Context, provider: SwarmLookupProvi
                 closeStream()
               }
             }
-            sendEvent('snapshot', board.projectionSummary())
-            const unsubPost = board.onPost((msg) => {
-              sendEvent('message', msg)
-            })
-            const unsubChange = board.onChange(() => {
+            let unsubscribe: () => void
+            const follow = (live: Board): void => {
+              const unsubPost = live.onPost((msg) => sendEvent('message', msg))
+              const unsubChange = live.onChange(() =>
+                sendEvent('snapshot', live.projectionSummary()),
+              )
+              unsubscribe = () => {
+                unsubPost()
+                unsubChange()
+              }
+              sendEvent('snapshot', live.projectionSummary())
+            }
+            if (provider.getSwarm(board.swarmId) === null) {
+              unsubscribe = provider.onBoardActivation(board.swarmId, follow)
               sendEvent('snapshot', board.projectionSummary())
-            })
+            } else {
+              follow(board)
+            }
             cleanup = () => {
-              unsubPost()
-              unsubChange()
+              unsubscribe()
               request.signal.removeEventListener('abort', closeStream)
             }
             if (request.signal.aborted) {
