@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { basename } from 'node:path'
 import type { Page } from 'playwright-core'
 import type { Provider } from './provider.ts'
 
@@ -52,17 +53,12 @@ export async function startReview(
   await button('New session').filter({ hasText: 'New Session' }).click()
   await button('Add workspace').click()
   const picker = page.getByRole('dialog', { name: 'Select Workspace Directory' })
-  await picker.getByRole('button', { name: 'Edit path', exact: true }).click()
-  const path = picker.getByRole('textbox', { name: 'Edit path' })
-  await path.fill(workspace)
-  await page.keyboard.press('Enter')
-  await path.waitFor({ state: 'detached' })
-  await picker
-    .getByRole('navigation')
-    .getByRole('button', { name: 'Review', exact: true })
-    .waitFor()
+  const folder = basename(workspace)
+  const row = picker.getByRole('listitem').getByRole('button', { name: folder, exact: true })
+  await row.click()
+  await row.and(picker.locator('[aria-current="true"]')).waitFor()
   await picker.getByRole('button', { name: 'Open', exact: true }).click()
-  await button('Choose workspace').getByText('Review', { exact: true }).waitFor()
+  await button('Choose workspace').getByText(folder, { exact: true }).waitFor()
   await send('Ready for a read-only review?')
   const first = await model.next('coordinator')
   assert(first.tools.includes('subagent'))

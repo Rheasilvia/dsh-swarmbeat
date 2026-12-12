@@ -2,13 +2,13 @@ import assert from 'node:assert/strict'
 import { spawn, execFileSync, type ChildProcess } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { tmpdir, arch, platform } from 'node:os'
+import { arch, platform } from 'node:os'
 import { resolve, join } from 'node:path'
 import { chromium, type Browser, type Page } from 'playwright-core'
 import { z } from 'zod'
-import { checkArchiveSource, isolatedEnvironment } from '../environment.ts'
+import { checkArchiveSource, createProfileHome, isolatedEnvironment } from '../environment.ts'
 import { reportError } from '../reports.ts'
 import { listen } from './provider.ts'
 import { history, toggle, uninstalled, review, startReview, view } from './scenario.ts'
@@ -23,7 +23,7 @@ const tarball = resolve(tarArg)
 const output = resolve(outArg)
 const sha256 = createHash('sha256').update(readFileSync(tarball)).digest('hex')
 mkdirSync(output)
-const home = mkdtempSync(join(tmpdir(), 'swarmbeat-web-'))
+const home = createProfileHome('web')
 const workspace = join(home, 'Review')
 const dshHome = join(home, '.dsh')
 const steps: string[] = []

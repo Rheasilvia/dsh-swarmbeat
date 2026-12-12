@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+
+export function createProfileHome(client: 'web' | 'desktop') {
+  const temp = process.platform === 'win32' ? (process.env['RUNNER_TEMP'] ?? tmpdir()) : tmpdir()
+  return mkdtempSync(join(realpathSync.native(temp), 'swarmbeat-' + client + '-'))
+}
 
 export function isolatedEnvironment(home: string, url: string) {
   const env = {
