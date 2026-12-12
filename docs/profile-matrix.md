@@ -4,18 +4,18 @@ These checks cover installation, core service availability and the profile's ori
 
 ## Development run on 2026-12-12
 
-The same local `dsh-swarmbeat-0.1.0.tgz` from commit `1db674c` ran on Linux x64, Node 24.24.0 and pnpm 12.29.0. Its SHA-256 was `566d887ec2885a5449fa52b2a0ddb65e560421d2fa88234861854c551c71d18b`. Use a fresh report for each release candidate.
+The same local `dsh-swarmbeat-0.1.0.tgz` from commit `e6a2846` ran on Linux x64, Node 24.24.0 and pnpm 12.29.0. Its SHA-256 was `b2a18f3c43d2e7530a196073d09a309bad0a409a6be2a5ad0ad4de2afb0f1d89`. Use a fresh report for each release candidate.
 
 | Profile       | 0.2.2-rc.5  | 0.2.3-alpha.4 | 0.3.0-alpha.1 | Operation repeated after removal                                           |
 | ------------- | ----------- | ------------- | ------------- | -------------------------------------------------------------------------- |
-| `headless`    | Rejected    | Passed        | Passed        | One ordinary task returned `profile-ok` from a loopback model              |
-| `acp`         | Rejected    | Passed        | Passed        | ACP `initialize` returned protocol version 1 and the agent name            |
-| `sdk`         | Rejected    | Passed        | Passed        | JSON-RPC `initialize` returned the SDK server identity                     |
-| `sdk-minimal` | Rejected    | Passed        | Passed        | Same SDK handshake                                                         |
+| `headless`    | Passed      | Passed        | Passed        | One ordinary task returned `profile-ok` from a loopback model              |
+| `acp`         | Passed      | Passed        | Passed        | ACP `initialize` returned protocol version 1 and the agent name            |
+| `sdk`         | Passed      | Passed        | Passed        | JSON-RPC `initialize` returned the SDK server identity                     |
+| `sdk-minimal` | Passed      | Passed        | Passed        | Same SDK handshake                                                         |
 | `sdk-preset`  | No template | No template   | Passed        | Same SDK handshake                                                         |
-| `custom`      | Rejected    | Passed        | Passed        | The base service returned an empty list from `sessionQuery.listSessions()` |
+| `custom`      | Passed      | Passed        | Passed        | The base service returned an empty list from `sessionQuery.listSessions()` |
 
-DSH rejected all five RC installations because this build required `engines.dsh >=0.2.3-alpha.4 <0.3.0`. DSH rolled back the install. Startup, service discovery, operation, exit and removal with SwarmBeat remain untested on RC. Rerun after verifying compatibility with its older session API and updating the package constraints. The two 0.2 versions omit `sdk-preset` from their shipped `@deepseek-ai/dsh-official-bundles` template lists.
+All 16 runs completed installation, startup, core discovery, the profile operation, exit, removal and a second launch. RC supplies session records through `@deepseek-ai/dsh-session`. Both alpha versions use `@deepseek-ai/dsh-session-store`. The two 0.2 versions omit `sdk-preset` from their shipped `@deepseek-ai/dsh-official-bundles` template lists.
 
 ## Services observed at startup
 

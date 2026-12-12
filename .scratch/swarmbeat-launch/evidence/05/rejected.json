@@ -1,0 +1,14 @@
+{
+  "os": "linux-x64",
+  "node": "v24.24.0",
+  "revision": "c582b32",
+  "sha256": "289bc255e92dbdd409d6cc38ce26625ce1b6cf4d420c4ab80bb391f1a3973ca9",
+  "profile": "web",
+  "install": "CLI plugin --profile web add local .tgz",
+  "model": "scripted loopback HTTP",
+  "steps": [],
+  "browser": "159.0.8154.58",
+  "dsh": "0.2.2-rc.5",
+  "error": "Command failed: <dsh> plugin --profile web add <archive>\ndsh: initialized profile web at <temp>/.dsh/profiles/web\n\ndsh: installation rejected: Plugin dsh-swarmbeat@0.1.0 is incompatible with dsh 0.2.2-rc.5: requirements {\"engines.dsh\":\">=0.2.3-alpha.4 <0.3.0\"}. Running it may cause crashes or data loss. Update the plugin or install a plugin version compatible with this dsh runtime. To accept this risk explicitly, grant the exact-version exemption for dsh-swarmbeat@0.1.0 on dsh 0.2.2-rc.5 with `dsh plugin allow-version` or the plugin manager, then retry the installation or restart dsh. Exact-version exemption: not active.",
+  "result": "fail"
+}
