@@ -3,8 +3,8 @@
   "profile": "desktop",
   "install": "Electron Plugins and Desktop CLI, local .tgz",
   "model": "scripted HTTP loopback",
-  "revision": "e7cfa231a0d35e293c9c517a35a6cd61e1c19635",
-  "sha256": "26bf93d3ec0e7ae8858051e0cd211a76c2461290edafb5da440ffde76faf12b7",
+  "revision": "e79bed0170ee36c1dc95dfc96d80f8ff2ddf378f",
+  "sha256": "bc433868ccd370f7dd34ea518d69c959bbff5c54f1718774b6262e8035106b91",
   "steps": [
     "uninitialized",
     "installed",
