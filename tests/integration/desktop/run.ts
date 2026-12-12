@@ -40,7 +40,7 @@ const plugin = join(profile, 'node_modules', name, 'package.json')
 let interrupted = false
 function interrupt() {
   interrupted = true
-  void app.stop()
+  void app.stop().catch(() => undefined)
 }
 process.once('SIGTERM', interrupt)
 process.once('SIGINT', interrupt)
@@ -90,7 +90,7 @@ async function run() {
       path: join(output, step + '.png'),
       animations: 'disabled',
       scale: 'css',
-      mask: [page.getByText(/token=|\/home\/|\/Users\/|\/tmp\//)],
+      mask: [page.getByText(archive), page.getByText(/token=|\/home\/|\/Users\/|\/tmp\//)],
     })
     check(step)
   }
@@ -188,6 +188,7 @@ try {
         scale: 'css',
         mask: [
           app.page.locator('input,textarea'),
+          app.page.getByText(archive),
           app.page.getByText(/token=|\/home\/|\/Users\/|\/tmp\//),
         ],
       })
@@ -196,8 +197,15 @@ try {
 } finally {
   report['routes'] = [...app.routes]
   report['frames'] = [...new Set(app.frames)]
-  writeFileSync(join(output, 'report.json'), JSON.stringify(report, null, 2) + '\n')
-  await app.stop()
-  model.close()
-  rmSync(home, { recursive: true, force: true })
+  try {
+    await app.stop()
+  } catch {
+    report['cleanup'] = 'Electron required forced termination'
+    report['result'] = 'fail'
+    process.exitCode = 1
+  } finally {
+    model.close()
+    rmSync(home, { recursive: true, force: true })
+    writeFileSync(join(output, 'report.json'), JSON.stringify(report, null, 2) + '\n')
+  }
 }

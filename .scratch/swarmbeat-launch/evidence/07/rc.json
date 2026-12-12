@@ -1,0 +1,62 @@
+{
+  "os": "linux-x64",
+  "profile": "desktop",
+  "install": "Electron Plugins and Desktop CLI, local .tgz",
+  "model": "scripted HTTP loopback",
+  "revision": "3eb2f2a",
+  "sha256": "cb7a80b0030bda478797c5b10e09507e5d9a752ec973a8616ce6f385f1649644",
+  "steps": [
+    "uninitialized",
+    "installed",
+    "enabled",
+    "goal",
+    "parked",
+    "waiting",
+    "board",
+    "graph",
+    "overview",
+    "members",
+    "member-chat",
+    "finished",
+    "disabled",
+    "re-enabled",
+    "history",
+    "reopened",
+    "second-round",
+    "read-only-events",
+    "uninstalled",
+    "cli-installed",
+    "web-unchanged"
+  ],
+  "desktop": "0.2.2-rc.5",
+  "dsh": "0.2.2-rc.5",
+  "nodeVersion": "24.21.0",
+  "pnpmVersion": "11.28.5",
+  "linuxTarget": false,
+  "agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) @deepseek-ai/dsh-desktop/0.2.2-rc.5 Chrome/152.0.7977.130 Electron/44.7.0 Safari/537.36",
+  "plugin": {
+    "name": "dsh-swarmbeat",
+    "version": "0.1.0"
+  },
+  "result": "pass",
+  "routes": [
+    "GET /api/agy-swarm/snapshot 200",
+    "GET /api/agy-swarm/messages 200",
+    "GET /api/agy-swarm/view 200",
+    "GET /api/agy-swarm/events 200"
+  ],
+  "frames": [
+    "snapshot #4",
+    "snapshot #5",
+    "message #5",
+    "snapshot #6",
+    "message #6",
+    "snapshot #7",
+    "message #7",
+    "snapshot #8",
+    "message #8",
+    "snapshot #9",
+    "snapshot #10",
+    "message #10"
+  ]
+}
