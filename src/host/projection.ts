@@ -2,16 +2,14 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Session as SessionInterface, SessionSeq } from '@deepseek-ai/dsh-session'
 import type { SessionProjectionSummaryExcluded } from '@deepseek-ai/dsh-session-projection/types'
 import * as sessionExports from '@deepseek-ai/dsh-session'
+import type * as sessionStore from '@deepseek-ai/dsh-session-store'
 import {
   NullableSwarmProjectionSnapshotSchema,
   SwarmProjectionSnapshotSchema,
   type SwarmProjectionSnapshot,
 } from '@shared'
 
-type SessionRecords = Pick<
-  typeof import('@deepseek-ai/dsh-session-store'),
-  'appendPluginRecord' | 'pluginRecordOf'
->
+type SessionRecords = Pick<typeof sessionStore, 'appendPluginRecord' | 'pluginRecordOf'>
 
 function hasSessionRecords(exports: object): exports is SessionRecords {
   return (

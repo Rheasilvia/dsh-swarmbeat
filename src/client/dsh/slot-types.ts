@@ -29,6 +29,10 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
     sessionId: string
   }
   interface SlotMap {
+    'conversation.session.header.actions.subagent.footer': {
+      kind: 'list'
+      scope: 'session'
+    }
     'tool.call.toolview': {
       kind: 'keyed'
       scope: 'session'
@@ -61,7 +65,12 @@ export interface OpenSwarmSurfaceHandlers {
   openWorkerChat: (member: SwarmMemberView) => void
 }
 
-export type SwarmSessionSectionSlotProps = PropsRuntime<'conversation.session.panel.section'> &
+export type SwarmSessionSectionSlotProps = (
+  | PropsRuntime<'conversation.session.panel.section'>
+  | (PropsRuntime<'conversation.session.header.actions.subagent.footer'> & {
+      readonly dismissOverlay?: never
+    })
+) &
   PropsLocale<typeof SWARM_LOCALE_NAMESPACE> &
   InjectFace<OpenSwarmSurfaceHandlers>
 
@@ -109,6 +118,7 @@ export interface SwarmClientRegistryDeps {
   readonly syncStore: BoardSyncStore
   readonly uiPrefsStore: UiPreferencesStore
   readonly t: Translate<SwarmLocaleKey>
+  readonly workerAddress: (sessionId: string) => string
   readonly openSwarmBoard: (swarmId: string, tab?: SwarmBoardViewTab) => void
   readonly openWorkerChat: (member: SwarmMemberView) => void
   readonly injectOpenBoard: () => OpenSwarmBoardHandler

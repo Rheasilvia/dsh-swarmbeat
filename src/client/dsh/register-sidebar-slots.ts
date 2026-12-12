@@ -1,6 +1,6 @@
 import { createElement } from 'react'
 import { SWARM_LOCALE_NAMESPACE } from '@client/domain/locales'
-import { canOpenWorkerChat, workerChatResourceUri } from '@client/domain/member-display'
+import { canOpenWorkerChat } from '@client/domain/member-display'
 import { readSidebarTabView } from '@client/domain/projection-reader'
 import { SlotErrorBoundary } from '@client/components/SlotErrorBoundary'
 import { useBoardSync } from '@client/hooks/useBoardSync'
@@ -18,6 +18,7 @@ import { withSlotErrorBoundary } from './slot-wrappers.ts'
 function createSwarmSidebarBoardContainer(
   syncStore: BoardSyncStore,
   prefsStore: UiPreferencesStore,
+  workerAddress: (sessionId: string) => string,
 ) {
   return withSlotErrorBoundary(
     function SwarmSidebarBoardContainer({ sessionId, useTabInfo, t }: SwarmSidebarTabSlotProps) {
@@ -44,7 +45,7 @@ function createSwarmSidebarBoardContainer(
           onRetry: () => syncStore.retry(swarmId),
           onOpenWorkerChat: (member) => {
             if (tab !== null && canOpenWorkerChat(member)) {
-              tab.actions.openResource(workerChatResourceUri(member.dsh_session_id))
+              tab.actions.openResource(workerAddress(member.dsh_session_id))
             }
           },
         }),
@@ -60,8 +61,13 @@ export function registerSidebarSlots({
   uiPrefsStore,
   t,
   setSidebarOpener,
+  workerAddress,
 }: SwarmClientRegistryDeps): void {
-  const SwarmSidebarBoardContainer = createSwarmSidebarBoardContainer(syncStore, uiPrefsStore)
+  const SwarmSidebarBoardContainer = createSwarmSidebarBoardContainer(
+    syncStore,
+    uiPrefsStore,
+    workerAddress,
+  )
 
   ctx.inject(['sidebarRight', 'sidebarRightTabs'], (scope) => {
     setSidebarOpener((address: string) => {

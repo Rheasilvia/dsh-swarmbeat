@@ -86,7 +86,7 @@ const SwarmActivityIcon = withSlotErrorBoundary(
   },
 )
 
-const SwarmSessionSectionSlot = withSlotErrorBoundary(
+export const SwarmSessionSectionSlot = withSlotErrorBoundary(
   function SwarmSessionSectionSlot({
     sessionId,
     useSessions,
@@ -104,7 +104,7 @@ const SwarmSessionSectionSlot = withSlotErrorBoundary(
       t,
       onOpenBoard: () => openBoard(snapshot.swarmId),
       onOpenWorkerChat: openWorkerChat,
-      onDismissOverlay: dismissOverlay,
+      ...(dismissOverlay ? { onDismissOverlay: dismissOverlay } : {}),
     })
   },
   { getResetKeys: (props) => [props.sessionId] },

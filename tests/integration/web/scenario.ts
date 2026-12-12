@@ -84,6 +84,8 @@ export async function startReview(
   const read = await model.next('commands')
   assert.match(read.result, /"head":1/)
   read.call('swarm_wait', { since: 1, mentions_only: true })
+  await bar.waitFor()
+  assert.equal(await bar.evaluate((node) => getComputedStyle(node).boxSizing), 'border-box')
   await button('@commands waiting').waitFor()
   await record('parked')
 }
@@ -129,7 +131,7 @@ async function expectActivity(page: Page, version: string, count: number) {
     await section
       .locator('dt', { hasText: /^Working$/ })
       .locator('+ dd')
-      .getByText(String(count), { exact: true })
+      .filter({ hasText: new RegExp('^' + count + '$') })
       .waitFor()
     await page.keyboard.press('Escape')
     await section.waitFor({ state: 'hidden' })
