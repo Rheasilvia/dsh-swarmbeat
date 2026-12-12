@@ -1,7 +1,7 @@
 # Graph Replay 时间轴拓扑、`/agy-swarm` 命令药丸与紧凑唤醒通知行
 
 - **Status**: accepted
-- **Amends**: [ADR-0005](file:///Users/chenmengjie/Documents/Workspace/rea-agy/dsh-agy-swarm/docs/adr/0005-swarm-ux-cards-theme-and-completion-lifecycle.md) Decision 1
+- **Amends**: [ADR-0005](0005-swarm-ux-cards-theme-and-completion-lifecycle.md) Decision 1
 
 ## Context
 

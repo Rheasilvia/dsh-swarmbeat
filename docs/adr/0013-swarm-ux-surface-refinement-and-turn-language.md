@@ -1,8 +1,8 @@
 # 0013. Swarm 交互表面收敛、协同轮次状态语言与输入引导
 
 - **Status**: accepted
-- **Amends**: [ADR-0005](file:///Users/chenmengjie/Documents/Workspace/rea-agy/dsh-agy-swarm/docs/adr/0005-swarm-ux-cards-theme-and-completion-lifecycle.md) Decision 1
-- **Supersedes**: [ADR-0007](file:///Users/chenmengjie/Documents/Workspace/rea-agy/dsh-agy-swarm/docs/adr/0007-multi-worker-run-panel-wake-coalescing-and-board-drilldown.md) Decision 1
+- **Amends**: [ADR-0005](0005-swarm-ux-cards-theme-and-completion-lifecycle.md) Decision 1
+- **Supersedes**: [ADR-0007](0007-multi-worker-run-panel-wake-coalescing-and-board-drilldown.md) Decision 1
 
 ## Context
 

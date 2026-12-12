@@ -3,7 +3,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
 import { z } from 'zod'
@@ -336,7 +336,7 @@ async function runWeb(pluginRoot: string, rawArgs: readonly string[]): Promise<n
   })
 }
 
-function runPackSmoke(pluginRoot: string): void {
+function runPackSmoke(pluginRoot: string, archive?: string): void {
   const repoDir = resolveDshRepoDir(pluginRoot)
   const invocation = resolveDshInvocation(repoDir)
   const tmpRoot = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-pack-smoke-'))
@@ -346,27 +346,33 @@ function runPackSmoke(pluginRoot: string): void {
   mkdirSync(smokeHome, { recursive: true })
 
   try {
-    runCommandSync({
-      command: 'pnpm',
-      args: ['run', 'build'],
-      cwd: pluginRoot,
-      env: process.env,
-      captureStdout: false,
-    })
+    let tarballPath: string
+    if (archive !== undefined) {
+      tarballPath = resolve(archive)
+      ok(archive.endsWith('.tgz') && existsSync(tarballPath), 'Expected a local .tgz archive')
+    } else {
+      runCommandSync({
+        command: 'pnpm',
+        args: ['run', 'build'],
+        cwd: pluginRoot,
+        env: process.env,
+        captureStdout: false,
+      })
 
-    runCommandSync({
-      command: 'pnpm',
-      args: ['pack', '--pack-destination', packDir],
-      cwd: pluginRoot,
-      env: process.env,
-      captureStdout: false,
-    })
+      runCommandSync({
+        command: 'pnpm',
+        args: ['--config.ignore-scripts=true', 'pack', '--pack-destination', packDir],
+        cwd: pluginRoot,
+        env: process.env,
+        captureStdout: false,
+      })
 
-    const tarballName = readdirSync(packDir).find((entry) => entry.endsWith('.tgz'))
-    if (tarballName === undefined) {
-      throw new Error(`pnpm pack did not emit a .tgz archive in ${packDir}`)
+      const tarballName = readdirSync(packDir).find((entry) => entry.endsWith('.tgz'))
+      if (tarballName === undefined) {
+        throw new Error(`pnpm pack did not emit a .tgz archive in ${packDir}`)
+      }
+      tarballPath = join(packDir, tarballName)
     }
-    const tarballPath = join(packDir, tarballName)
     const env = withDshHomeEnv(smokeHome)
 
     runCommandSync({
@@ -387,7 +393,9 @@ function runPackSmoke(pluginRoot: string): void {
     assertSwarmRowsInDumpConfig(dumpOutput)
     verifyInstalledBundle(smokeHome)
 
-    process.stdout.write(`test:pack-smoke passed (${tarballName}, mode: ${invocation.modeLabel})\n`)
+    process.stdout.write(
+      `test:pack-smoke passed (${basename(tarballPath)}, mode: ${invocation.modeLabel})\n`,
+    )
   } finally {
     rmSync(tmpRoot, { recursive: true, force: true })
   }
@@ -409,9 +417,12 @@ async function main(): Promise<void> {
       }
       return
     }
-    case 'pack-smoke':
-      runPackSmoke(pluginRoot)
+    case 'pack-smoke': {
+      const args = stripLeadingDashDash(extraArgs)
+      ok(args.length <= 1, 'Expected at most one archive')
+      runPackSmoke(pluginRoot, args[0])
       return
+    }
     default:
       process.stderr.write('Usage: tsx scripts/dsh-dev.ts <link|web|pack-smoke> [args...]\n')
       process.exitCode = 1
