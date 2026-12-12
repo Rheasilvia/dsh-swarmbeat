@@ -5,6 +5,27 @@ import { z } from 'zod'
 const read = (path: string) => readFileSync(path, 'utf8')
 const readmes = ['README.md', 'README.zh.md']
 
+it('points the package, guides and release assets at the same SwarmBeat repository', () => {
+  const repo = 'https://github.com/Rheasilvia/dsh-swarmbeat'
+  const pkg = z
+    .object({
+      name: z.literal('dsh-swarmbeat'),
+      version: z.string(),
+      repository: z.object({ url: z.literal(`git+${repo}.git`) }),
+      homepage: z.literal(`${repo}#readme`),
+      bugs: z.object({ url: z.literal(`${repo}/issues`) }),
+    })
+    .parse(JSON.parse(read('package.json')))
+  const archive = `${pkg.name}-${pkg.version}.tgz`
+  for (const file of readmes) {
+    const guide = read(file)
+    expect(guide).toContain(`${repo}/releases/tag/v${pkg.version}`)
+    const download = `${repo}/releases/download/v${pkg.version}/${archive}`
+    expect(guide).toContain(`](${download})`)
+    expect(guide).toContain(`](${download}.sha256)`)
+  }
+})
+
 it('offers the same initial collaboration screenshot and language switch in both guides', () => {
   const shots = z
     .array(z.string().regex(/^docs\/images\/[\w-]+\.png$/))

@@ -5,13 +5,13 @@
   </picture>
 </p>
 <p align="center"><strong>Parallel agents. One shared board.</strong></p>
-<p align="center">English · <a href="README.zh.md">简体中文</a></p>
+<p align="center">English · <a href="README.zh.md">简体中文</a> · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.0">Download v0.1.0 (prerelease)</a></p>
 
 Ask one agent to check the commands in a README, another to check the defaults, and a verifier to review both findings. **SwarmBeat** lets you follow all three in one [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH) conversation.
 
-[![A /beat review in DSH Desktop with three active workers and five messages on the shared board](docs/images/board.png)](docs/images/board.png)
+[![A /beat review in DSH Web with three active workers and five messages on the shared board](docs/images/board.png)](docs/images/board.png)
 
-In this Desktop demo, message #4 reports progress. Message #5 mentions `@commands` and wakes the waiting worker. [See the handoff in Graph](docs/images/graph.png). The app is real and the demo uses scripted model replies.
+In this DSH Web demo, message #4 reports progress. Message #5 mentions `@commands` and wakes the waiting worker. [See the handoff in Graph](docs/images/graph.png). The demo uses scripted model replies.
 
 ## Choose your DSH version
 
@@ -23,15 +23,35 @@ Use the DSH version bundled with Desktop or check `dsh --version` for Web. Start
 | `0.2.3-alpha.4` | Passed | 0.2.3-alpha.4*     | Session panel → Swarm                 |
 | `0.3.0-alpha.1` | Passed | 0.3.0-alpha.1      | Session panel → individual activities |
 
-All six development runs covered collaboration, restart, reopen and removal on Linux x64 with a local scripted model. Desktop used source-built Electron apps. The two starred versions required temporary Linux runtime metadata. Packaged installers, Windows and macOS remain untested.
+The Linux x64 development runs covered collaboration, restart, reopen and removal with a local scripted model. Desktop used source-built Electron apps. The two starred versions required temporary Linux runtime metadata. See the [release notes](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.0) for the downloadable archive’s macOS, Windows and Linux results. Desktop tests cover development builds only.
 
 `headless`, `acp`, `sdk`, `sdk-minimal` and a custom base profile passed installation, core loading and removal on all three versions. `sdk-preset` exists only on `0.3.0-alpha.1`. These checks leave collaboration idle. A text channel may send `/beat` straight to the model. [View the service matrix](docs/profile-matrix.md).
 
-## Install a local build
+## Install the v0.1.0 prerelease
 
-SwarmBeat is a prerelease. Use a trusted prebuilt `dsh-swarmbeat-0.1.0.tgz` or build it from this checkout. There is no verified public download yet. Keep the archive available to the host.
+Download [dsh-swarmbeat-0.1.0.tgz](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.1.0/dsh-swarmbeat-0.1.0.tgz) and [dsh-swarmbeat-0.1.0.tgz.sha256](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.1.0/dsh-swarmbeat-0.1.0.tgz.sha256) into the same directory. The `.tgz` contains the built plugin. GitHub's automatic source archives require a build.
 
-To build with Node 24.24.0 and pnpm 12.29.0, run these commands at the repository root. If you already have the archive, set `ARCHIVE` to its absolute path instead.
+From that directory, verify the checksum before installing. On macOS or Linux with `shasum`, expect `OK`.
+
+```sh
+shasum -a 256 -c dsh-swarmbeat-0.1.0.tgz.sha256
+ARCHIVE="$PWD/dsh-swarmbeat-0.1.0.tgz"
+```
+
+On Windows, run this in PowerShell. Continue only if the check finishes without an error.
+
+```powershell
+$ARCHIVE = (Resolve-Path .\dsh-swarmbeat-0.1.0.tgz).Path
+$expected = (Get-Content "$ARCHIVE.sha256" -Raw).Split(' ')[0]
+if ((Get-FileHash $ARCHIVE -Algorithm SHA256).Hash -ne $expected) { throw 'SHA-256 mismatch' }
+```
+
+Keep the archive where the host can read it. Use the package name `dsh-swarmbeat` to identify the plugin after installation.
+
+<details>
+<summary>Build from a source checkout</summary>
+
+At the repository root, use Node 24.24.0 and pnpm 12.29.0. A local build can have a different checksum from the release download.
 
 ```sh
 pnpm install --frozen-lockfile --ignore-scripts
@@ -41,6 +61,8 @@ pnpm pack --ignore-scripts --pack-destination "$pack_dir"
 ARCHIVE="$pack_dir/dsh-swarmbeat-0.1.0.tgz"
 printf '%s\n' "$ARCHIVE"
 ```
+
+</details>
 
 ### Desktop app
 
@@ -119,4 +141,4 @@ dsh plugin --profile desktop remove dsh-swarmbeat
 
 SwarmBeat is an independent plugin inspired by Antigravity’s collaboration model. It runs on DeepSeek Harness and needs no Antigravity CLI or login. Thanks to the DSH contributors for the agent runtime and client extension points.
 
-[Contributing and local development](CONTRIBUTING.md) · [MIT license](LICENSE)
+[Contributing and local development](CONTRIBUTING.md) · [Report an issue](https://github.com/Rheasilvia/dsh-swarmbeat/issues) · [MIT license](LICENSE)

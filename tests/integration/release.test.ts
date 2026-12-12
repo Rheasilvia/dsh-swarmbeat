@@ -16,8 +16,8 @@ beforeAll(() => {
 })
 afterAll(() => rmSync(dir, { force: true, recursive: true }))
 
-const run = (mode: string, input = archive) =>
-  spawnSync(process.execPath, ['scripts/release.ts', input, mode], { encoding: 'utf8' })
+const run = (mode: string, input = archive, ...flags: string[]) =>
+  spawnSync(process.execPath, ['scripts/release.ts', input, mode, ...flags], { encoding: 'utf8' })
 
 it('records the actual packed bytes without qualifying a release from inventory alone', () => {
   const result = run('--inventory')
@@ -84,7 +84,13 @@ const webSteps =
     ' ',
   )
 
-function writeWebReport(input: string, key: string, dsh: string, steps: string[]) {
+function writeWebReport(
+  input: string,
+  key: string,
+  dsh: string,
+  steps: string[],
+  os = 'linux-x64',
+) {
   mkdirSync(join(input, 'web-' + key), { recursive: true })
   const candidate = currentCandidate()
   writeFileSync(
@@ -94,7 +100,7 @@ function writeWebReport(input: string, key: string, dsh: string, steps: string[]
       sha256: candidate.sha256,
       profile: 'web',
       install: 'CLI plugin --profile web add local .tgz',
-      os: 'linux-x64',
+      os,
       node: 'v24.24.0',
       model: 'scripted loopback HTTP',
       browser: '159.0.8154.58',
@@ -173,4 +179,19 @@ it('requires ordered steps, matching runtimes, service transitions, read-only tr
   const invalid = run(input)
   expect(invalid.status).toBe(1)
   for (const file of Object.keys(damaged)) expect(invalid.stderr).toContain(file + ' failed')
+})
+
+it('requires native macOS and Windows reports for the same cross-platform archive', () => {
+  const input = join(dir, 'cross-platform')
+  writeWebReport(join(input, 'macos'), 'base', '0.2.3-alpha.4', webSteps, 'darwin-arm64')
+  writeWebReport(join(input, 'windows'), 'base', '0.2.3-alpha.4', webSteps, 'win32-x64')
+  writeWebReport(join(input, 'windows'), 'rc', '0.2.2-rc.5', webSteps, 'linux-x64')
+  const result = run(input, archive, '--cross-platform')
+  expect(result.status).toBe(1)
+  expect(result.stderr).toContain('windows/web-rc/report.json failed')
+  expect(result.stderr).toContain('macos/desktop-alpha/report.json missing')
+  expect(result.stderr).toContain('windows/desktop-base/report.json missing')
+  expect(result.stderr).toContain('web-base/report.json missing')
+  expect(result.stderr).not.toContain('macos/web-base/report.json')
+  expect(result.stderr).not.toContain('windows/web-base/report.json')
 })

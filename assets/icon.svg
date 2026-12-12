@@ -1,9 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="#1d1d1d" style="color-scheme:light dark;fill:light-dark(#1d1d1d,#f7f7f7)">
-  <title>SwarmBeat</title>
-  <g transform="translate(-6.32 .56) scale(.08)">
-    <path d="M304 92 339 112 339 152 304 172 269 152 269 112Z"/>
-    <path d="M298 183Q302 186 299 190Q254 235 182 284Q178 286 179 281L184 258C143 237 143 185 179 160C206 140 241 141 270 162Z"/>
-    <path transform="translate(608 0) scale(-1 1)" d="M298 183Q302 186 299 190Q254 235 182 284Q178 286 179 281L184 258C143 237 143 185 179 160C206 140 241 141 270 162Z"/>
-    <path fill="#f5ad09" d="M275 218H333L354 251H254ZM246 265H362L373 282L363 298H245L235 282ZM253 311H355L335 344H273Z"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="#1B1D24" style="color-scheme:light dark;fill:light-dark(#1B1D24,#F4F5FA)">
+<title>SwarmBeat</title>
+<g transform="translate(4 4) scale(.28)"><g transform="translate(2 3)"><g transform="rotate(-28 49 62)"><path d="M36 35C25 27 16 6 30 1Q48 -5 47 35ZM51 35C53 5 78 2 78 16Q78 27 63 35Z"/>
+<path fill-rule="evenodd" d="M5 62Q18 40 39 40H70A22 22 0 0 1 70 84H39Q18 84 5 62ZM81 60A4.4 4.4 0 1 1 72.2 60A4.4 4.4 0 1 1 81 60Z"/>
+<path fill="#FFAD00" style="color-scheme:light dark;fill:light-dark(#FFAD00,#FFB81F)" d="M31 41Q21 62 31 83Q34 84 39 84H45Q35 62 45 40H39Q34 40 31 41ZM54 40Q44 62 54 84H67Q57 62 67 40Z"/></g></g></g>
 </svg>

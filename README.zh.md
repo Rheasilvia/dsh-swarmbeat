@@ -5,13 +5,13 @@
   </picture>
 </p>
 <p align="center"><strong>多个智能体，共用一块消息板。</strong></p>
-<p align="center"><a href="README.md">English</a> · 简体中文</p>
+<p align="center"><a href="README.md">English</a> · 简体中文 · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.0">下载 v0.1.0 预发行版</a></p>
 
 一名工作者核对 README 里的命令，另一名检查配置默认值，验证者独立复核两人的结论。用 **SwarmBeat**，你可以在同一个 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）会话里跟进三人的进度。
 
-[![DSH 桌面端的 /beat 复核任务，三名工作者正在执行，消息板上已有五条消息](docs/images/board.png)](docs/images/board.png)
+[![DSH Web 的 /beat 复核任务，三名工作者正在执行，消息板上已有五条消息](docs/images/board.png)](docs/images/board.png)
 
-第 4 条消息只报告进度。第 5 条消息提及 `@commands`，唤醒了正在等待的工作者。[查看这次交接的关系图](docs/images/graph.png)。截图来自真实桌面应用，演示使用脚本化模型回复。
+第 4 条消息只报告进度。第 5 条消息提及 `@commands`，唤醒了正在等待的工作者。[查看这次交接的关系图](docs/images/graph.png)。截图来自 DSH Web，演示使用脚本化模型回复。
 
 ## 选择 DSH 版本
 
@@ -23,15 +23,35 @@
 | `0.2.3-alpha.4` | 通过 | 0.2.3-alpha.4*        | 会话面板 → Swarm          |
 | `0.3.0-alpha.1` | 通过 | 0.3.0-alpha.1         | 会话面板 → 各成员的活动项 |
 
-六组开发环境测试均在 Linux x64 上使用本机脚本化模型，覆盖协作、重启、重开和卸载。桌面端使用从源码构建的 Electron 应用，带星号的两个版本需要临时调整 Linux 运行时元数据。尚未测试打包发行版、Windows 或 macOS。
+Linux x64 开发环境测试使用本机脚本化模型，覆盖协作、重启、重开和卸载。桌面端采用从源码构建的 Electron 应用，带星号的两个版本需要临时调整 Linux 运行时元数据。本次下载包在 macOS、Windows 和 Linux 上的结果见[发行说明](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.0)。桌面端测试仅覆盖开发构建，未验证官方安装程序。
 
 `headless`、`acp`、`sdk`、`sdk-minimal` 和仅含基础服务的自定义配置档案在三版均通过安装、核心加载和卸载检查。仅 `0.3.0-alpha.1` 提供 `sdk-preset`。这些检查未启动协作，文本通道可能把 `/beat` 直接发给模型。[查看服务矩阵](docs/profile-matrix.md)。
 
-## 安装本地构建包
+## 安装 v0.1.0 预发行版
 
-SwarmBeat 处于预发布阶段，目前没有经过验证的公开下载地址。请使用可信的 `dsh-swarmbeat-0.1.0.tgz` 预构建包，也可以从当前源码构建。请保留压缩包，确保宿主能继续访问。
+将 [dsh-swarmbeat-0.1.0.tgz](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.1.0/dsh-swarmbeat-0.1.0.tgz) 和 [dsh-swarmbeat-0.1.0.tgz.sha256](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.1.0/dsh-swarmbeat-0.1.0.tgz.sha256) 下载到同一目录。`.tgz` 是可直接安装的插件包。GitHub 自动生成的源码压缩包需要先构建。
 
-在仓库根目录使用 Node 24.24.0 和 pnpm 12.29.0 执行以下命令。已有压缩包时，直接把 `ARCHIVE` 设为它的绝对路径即可。
+安装前先在下载目录核对校验值。macOS 或装有 `shasum` 的 Linux 可运行下方命令，确认显示 `OK`。
+
+```sh
+shasum -a 256 -c dsh-swarmbeat-0.1.0.tgz.sha256
+ARCHIVE="$PWD/dsh-swarmbeat-0.1.0.tgz"
+```
+
+Windows 用户请在 PowerShell 中执行以下命令。确认没有报错后再安装。
+
+```powershell
+$ARCHIVE = (Resolve-Path .\dsh-swarmbeat-0.1.0.tgz).Path
+$expected = (Get-Content "$ARCHIVE.sha256" -Raw).Split(' ')[0]
+if ((Get-FileHash $ARCHIVE -Algorithm SHA256).Hash -ne $expected) { throw 'SHA-256 mismatch' }
+```
+
+请将压缩包保留在宿主可读取的位置。安装后核对插件包名为 `dsh-swarmbeat`。
+
+<details>
+<summary>从源码自行构建</summary>
+
+在仓库根目录使用 Node 24.24.0 和 pnpm 12.29.0 执行以下命令。自行构建的包可能与发行附件的校验值不同。
 
 ```sh
 pnpm install --frozen-lockfile --ignore-scripts
@@ -41,6 +61,8 @@ pnpm pack --ignore-scripts --pack-destination "$pack_dir"
 ARCHIVE="$pack_dir/dsh-swarmbeat-0.1.0.tgz"
 printf '%s\n' "$ARCHIVE"
 ```
+
+</details>
 
 ### Desktop 应用
 
@@ -119,4 +141,4 @@ dsh plugin --profile desktop remove dsh-swarmbeat
 
 SwarmBeat 是借鉴 Antigravity 协作方式的独立插件，运行于 DeepSeek Harness，无需安装或登录 Antigravity CLI。感谢 DSH 贡献者提供智能体运行时和客户端扩展接口。
 
-[贡献指南与本地联调](CONTRIBUTING.md) · [MIT 许可证](LICENSE)
+[贡献指南与本地联调](CONTRIBUTING.md) · [反馈问题](https://github.com/Rheasilvia/dsh-swarmbeat/issues) · [MIT 许可证](LICENSE)

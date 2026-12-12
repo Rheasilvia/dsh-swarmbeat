@@ -49,6 +49,12 @@ node scripts/release.ts "$ARCHIVE" "$results"
 
 Require a zero exit and `local dry run`. Check the six GUI reports, 16 profile rows and 12 source results against both README tables. Check the negative path with `node scripts/release.ts "$ARCHIVE" "$(mktemp -d)"` in a separate shell. Expect exit 1, `BLOCKED` and missing filenames. For a mismatch, preserve the first diagnostic, identify the host and digest, and rerun the affected setup in a fresh directory. Keep failed attempts separate.
 
+## Cross-platform release check
+
+The local Linux rehearsal above covers six GUI runs. For a public candidate, also collect the same three Web and three Desktop reports on macOS and Windows using the frozen archive. Add the directories `macos/{web,desktop}-{rc,base,alpha}` and `windows/{web,desktop}-{rc,base,alpha}` under the results directory. Run `node scripts/release.ts "$ARCHIVE" "$results" --cross-platform` to require all 18 reports. Linux keeps the original report paths and the profile, source and compatibility checks.
+
+The manual [candidate workflow](../../../.github/workflows/candidate.yml) performs this check on isolated runners. Its `candidate` artifact holds the bytes to inspect. Keep distribution separate. The workflow cannot create releases, push tags or publish packages.
+
 ## Review before distribution
 
 - Inspect `git ls-files .scratch .agents` and `git rev-list --objects --all`. Check all reachable blobs, commit messages and author metadata locally for credentials, contact information and absolute links. Inspect screenshots, image metadata, packed source maps, dependency licenses, original artwork and attribution. Report locations and counts without printing sensitive values. Escalate unresolved findings to the maintainer.

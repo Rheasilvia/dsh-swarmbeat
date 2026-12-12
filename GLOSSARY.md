@@ -43,6 +43,8 @@ Antigravity Native Swarm 协作编排协议与 DeepSeek Harness 插件架构的�
 
 ## DeepSeek Harness 插件术语
 
+- **SwarmBeat** 是插件展示名，GitHub 仓库为 [Rheasilvia/dsh-swarmbeat](https://github.com/Rheasilvia/dsh-swarmbeat)，安装包名为 `dsh-swarmbeat`。新任务使用 `/beat`。历史会话入口见 [ADR-0015](docs/adr/0015-beat-command-and-legacy-session-history.md)。
+
 - **包合集（Bundle）**：声明 `dsh.bundle.patch` 的可安装 npm 包，向 profile 贡献 Cordis 配置补丁行。
 - **配置档案（Profile）**：`$DSH_HOME/profiles/<name>` 下的可运行组合目录，声明 `dsh.profile.bundles` 与本地 `cordis.patch.yml`。
 - **深度模块（Deep Module）**：通过显式声明的窄入口隐藏内部协作实现、仅允许外部经由入口导入的高内聚模块单元。

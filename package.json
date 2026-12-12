@@ -7,8 +7,18 @@
   "icon": "./assets/icon.svg",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Rheasilvia/dsh-agy-swarm.git"
+    "url": "git+https://github.com/Rheasilvia/dsh-swarmbeat.git"
   },
+  "homepage": "https://github.com/Rheasilvia/dsh-swarmbeat#readme",
+  "bugs": {
+    "url": "https://github.com/Rheasilvia/dsh-swarmbeat/issues"
+  },
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "multi-agent",
+    "swarmbeat"
+  ],
   "main": "lib/index.js",
   "types": "lib/types/index.d.ts",
   "engines": {

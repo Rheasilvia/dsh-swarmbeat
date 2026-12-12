@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { arch, platform, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { checkArchiveSource } from '../environment.ts'
 import { reportError } from '../reports.ts'
 import { z } from 'zod'
 import { listen } from '../web/provider.ts'
@@ -117,7 +118,7 @@ async function run() {
       dsh: z.object({ profile: z.object({ bundles: z.array(z.string()) }) }),
     })
     .parse(JSON.parse(readFileSync(join(profile, 'package.json'), 'utf8')))
-  assert.equal(declaration.dependencies[name], 'file:' + archive)
+  checkArchiveSource(declaration.dependencies[name], archive)
   assert.equal(declaration.dsh.profile.bundles.filter((value) => value === name).length, 1)
   assert.equal(readFileSync(web, 'utf8'), before)
   const workspace = join(home, 'Review')
@@ -194,7 +195,7 @@ try {
     process.exitCode = 1
   } finally {
     model.close()
-    rmSync(home, { recursive: true, force: true })
+    rmSync(home, { recursive: true, force: true, maxRetries: 6 })
     writeFileSync(join(output, 'report.json'), JSON.stringify(report, null, 2) + '\n')
   }
 }

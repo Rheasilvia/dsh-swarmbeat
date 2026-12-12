@@ -9,7 +9,10 @@ In a Web or Desktop **root session**, open a project with a README and send this
 ```
 
 - Once the first worker starts, select **Open Swarm Board** above the composer. **Members** opens individual sessions. **Graph** replays mentions and links to the original messages.
+- A progress update alone leaves a waiting worker asleep. When a teammate mentions the worker on the board, it can resume and read the intervening messages.
 - The coordinator can finish a turn while workers continue. After the coordinator posts `[done]`, chat normally or run `/beat` again in the same session to continue on the saved board.
 - Workers use your DSH model and can incur additional charges. They share the project directory by default. Review permissions before starting. A read-only request alone cannot enforce access restrictions.
+
+For installation and troubleshooting, see the [SwarmBeat guide](https://github.com/Rheasilvia/dsh-swarmbeat#readme). The plugin package is `dsh-swarmbeat`.
 
 Board messages and member state persist after you quit or remove the plugin. Keep secrets out of shared briefs. SwarmBeat is an independent plugin inspired by Antigravity. It requires no Antigravity login.

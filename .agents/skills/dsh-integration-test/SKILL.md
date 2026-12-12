@@ -9,7 +9,7 @@ Use a trusted prebuilt local archive, its build revision, an absolute path to a 
 
 ## Run Web
 
-Set `CLI`, `ARCHIVE`, and `REVISION` to the inputs above. Set `CHROME_BIN` if Chrome is outside `/usr/bin/google-chrome`. The CLI calls pnpm and may need package registry access. Never pass a personal profile, model key, session, task, or real workspace.
+Set `CLI`, `ARCHIVE`, and `REVISION` to the inputs above. The runner uses the installed Chrome channel by default. Set `CHROME_BIN` to override the executable. On Windows pass the CLI’s `@deepseek-ai/dsh/lib/bin.js` file to launch it through Node. The CLI calls pnpm and may need package registry access. Never pass a personal profile, model key, session, task, or real workspace.
 
 ```sh
 pnpm install --frozen-lockfile --ignore-scripts
@@ -18,7 +18,7 @@ pnpm run test:web "$CLI" "$ARCHIVE" "$results/web" "$REVISION"
 cat "$results/web/report.json"
 ```
 
-The runner creates its own temporary home, DSH_HOME, agents directory and Review workspace. It runs `dsh plugin --profile web add` on the archive and binds Web and the scripted HTTP model to separate loopback ports chosen by the OS. Only the model replies are scripted. Chrome uses a fresh browser context and the genuine DSH Loader, composer, tools, sessions, connection and plugin manager. The review text is a fixture. This exercise verifies delivery and lifecycle. It does not evaluate model judgment.
+The runner creates its own temporary home, DSH_HOME, agents directory and Review workspace. A synthetic loopback `SSH_CONNECTION` selects the in-app folder picker without opening an SSH connection. The scenario waits for the workspace button to show Review before sending the first message. It runs `dsh plugin --profile web add` on the archive and binds Web and the scripted HTTP model to separate loopback ports chosen by the OS. Only the model replies are scripted. Chrome uses a fresh browser context and the genuine DSH Loader, composer, tools, sessions, connection and plugin manager. The review text is a fixture. This exercise verifies delivery and lifecycle. It does not evaluate model judgment.
 
 ## Check the evidence
 
@@ -39,9 +39,9 @@ To check the activity assertion on the baseline, pack a disposable checkout with
 
 Normal exit, interruption and assertion failure close the browser, stop the owned CLI process and model listener, and remove the temporary home. After a forced kill, verify process ownership and the exact temporary directory before cleaning up. Retain the output directory for review. Report blocked or failed stages explicitly.
 
-## Run Desktop on Linux x64
+## Run Desktop on macOS, Windows and Linux
 
-Use an isolated, trusted DSH checkout of the target tag with matching workspace dependencies, built Web, CLI, Desktop Host and Electron shell artifacts, and an installed Linux Electron distribution. Use the checkout's pinned pnpm to install its dependencies and run `pnpm run build:artifacts`. If Electron's lifecycle script did not run, run `node install.js` inside `apps/desktop/node_modules/electron` in that disposable checkout. Require an X display and the system's root-owned Chrome sandbox helper at `/opt/google/chrome/chrome-sandbox` or `CHROME_DEVEL_SANDBOX`. Keep the sandbox enabled. A missing prerequisite blocks this check.
+Use an isolated, trusted DSH checkout of the target tag with matching workspace dependencies, built Web, CLI, Desktop Host and Electron shell artifacts, and an installed native Electron distribution. Use the checkout's pinned pnpm to install its dependencies and run `pnpm run build:artifacts`. If Electron's lifecycle script did not run, run `node install.js` inside `apps/desktop/node_modules/electron` in that disposable checkout. On macOS use the native arm64 or x64 application. On Windows x64 use electron.exe and a short checkout path. Windows uses temporary user and application data folders and directory junctions. On Linux x64 require an X display and the system's root-owned Chrome sandbox helper at `/opt/google/chrome/chrome-sandbox` or `CHROME_DEVEL_SANDBOX`. Keep the sandbox enabled. A missing prerequisite blocks this check.
 
 From the SwarmBeat repo, set `DSH_SOURCE` to the built DSH checkout root and use the same trusted archive and revision as Web.
 
@@ -51,7 +51,7 @@ pnpm run test:desktop "$DSH_SOURCE" "$ARCHIVE" "$results/desktop" "$REVISION"
 cat "$results/desktop/report.json"
 ```
 
-This runs the source-built Desktop application with its real Electron window, preload, Host, plugin loader and profile. It copies the Electron executable into a temporary directory and links the existing sandbox helper, libraries, bundled pnpm and Node launcher. The checkout's development project generator links its built packages into the temporary runtime. On `dsh-v0.2.2-rc.5` and `dsh-v0.2.3-alpha.4`, upstream `start:desktop` rejects Linux. Those tags use the generator's `mac-x64` option solely to create the link tree, then set `platform` to `linux` in the temporary development descriptor before launching Linux Electron. On `dsh-v0.3.0-alpha.1` the generator accepts `linux-x64` directly. The report's `linuxTarget` records this distinction. These checks do not establish official Linux support on the older tags or qualify installers, packaged distributions, Windows, macOS or the optional Python payload.
+This runs the source-built Desktop application with its real Electron window, preload, Host, plugin loader and profile. On Linux it copies the Electron executable into a temporary directory and links the existing sandbox helper, libraries, bundled pnpm and Node launcher. The checkout's development project generator links its built packages into the temporary runtime. On `dsh-v0.2.2-rc.5` and `dsh-v0.2.3-alpha.4`, upstream `start:desktop` rejects Linux. On Linux only, those tags use the generator's `mac-x64` option solely to create the link tree, then set `platform` to `linux` in the temporary development descriptor before launching Linux Electron. On `dsh-v0.3.0-alpha.1` the generator accepts `linux-x64` directly. The report's `linuxTarget` records this distinction. These checks do not establish official Linux support on the older tags or qualify installers, packaged distributions or the optional Python payload.
 
 The runner assigns a separate HOME, DSH_HOME, agents directory and Electron user-data directory. Electron and the scripted model use ephemeral loopback ports. A synthetic local SSH_CONNECTION makes DSH use its built-in directory browser for the temporary Review workspace. No SSH connection is made. The runner attaches to the Electron renderer at `dsh-app://app/` using CDP. It records only board route names, status codes and event types with sequence numbers. Inspect PNGs before sharing.
 

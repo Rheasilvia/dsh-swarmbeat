@@ -1,7 +1,9 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { render } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
+import { SwarmGlyph } from '@client/ui'
 
 function readArtwork(file: string) {
   const source = readFileSync(resolve(file), 'utf8')
@@ -15,6 +17,19 @@ function readArtwork(file: string) {
 }
 
 describe('SwarmBeat artwork', () => {
+  it('keeps the flight silhouette in sync across the plugin, command badges and both wordmarks', () => {
+    const paths = (element: Element) =>
+      Array.from(element.querySelectorAll('path'), (path) => path.getAttribute('d'))
+    const icon = paths(readArtwork('assets/icon.svg'))
+    expect(icon).toHaveLength(3)
+    const { container } = render(<SwarmGlyph />)
+    expect(paths(container)).toEqual(icon)
+    for (const theme of ['light', 'dark']) {
+      const logo = readArtwork(`docs/brand/swarmbeat-${theme}.svg`)
+      expect(paths(logo).slice(0, icon.length)).toEqual(icon)
+    }
+  })
+
   it('provides a self-contained icon for the bundle and both plugin rows', () => {
     const manifest = z
       .object({

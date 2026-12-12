@@ -1,5 +1,7 @@
 # Contributing to SwarmBeat
 
+The [SwarmBeat repository](https://github.com/Rheasilvia/dsh-swarmbeat) and the installable package both use `dsh-swarmbeat`. Use `/beat` in new examples. Preserve existing preference keys, board storage and history routes when updating names so users can reopen earlier sessions. See [ADR-0015](docs/adr/0015-beat-command-and-legacy-session-history.md).
+
 Use Node 24.24.0 and pnpm 12.29.0 for the baseline. Keep changes in this checkout and use a disposable DSH profile. Never commit model credentials, real sessions or personally identifying screenshots.
 
 ```sh
@@ -9,6 +11,10 @@ pnpm run test:pack-smoke
 ```
 
 The first check verifies the zero-comment policy, dependency boundaries, lint, types, both builds and Vitest. The pack check installs the archive into a temporary Web profile and verifies the Cordis entries, client registration and both localized detail pages. It requires access to package dependencies. A successful config dump alone cannot prove that the application works.
+
+## Verify a release candidate
+
+The manual [candidate workflow](.github/workflows/candidate.yml) builds one archive on Linux. It checks the same bytes in Web and source-built Electron on macOS, Windows and Linux for all three pinned DSH versions. The final job checks the commit, digest, platform, steps and Linux profile and source reports. A run has read-only repository permissions. Only the archive, checksum, inventory and test reports are retained for seven days. See the [release guide](.agents/skills/release/SKILL.md) for local verification.
 
 ## Develop against DSH
 

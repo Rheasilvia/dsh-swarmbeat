@@ -11,6 +11,7 @@ export function reportError(error: unknown, paths: Readonly<Record<string, strin
   }
   return message
     .replace(/token=[^\s]+/gu, 'token=<redacted>')
+    .replace(/[a-z]:[\\/]Users[\\/][^\s]+/giu, '<path>')
     .replace(/\/(?:home|Users)\/[^\s]+/gu, '<path>')
     .split('\n')
     .slice(0, 4)

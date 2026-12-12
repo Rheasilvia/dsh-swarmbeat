@@ -56,6 +56,7 @@ export async function startReview(
   await path.fill(workspace)
   await path.press('Enter')
   await button('Open').click()
+  await button('Choose workspace').getByText('Review', { exact: true }).waitFor()
   await send('Ready for a read-only review?')
   const first = await model.next('coordinator')
   assert(first.tools.includes('subagent'))

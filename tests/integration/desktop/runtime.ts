@@ -12,6 +12,7 @@ import {
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { z } from 'zod'
+import { isolatedEnvironment } from '../environment.ts'
 
 function version(dir: string) {
   return z
@@ -21,6 +22,10 @@ function version(dir: string) {
 
 function sandboxedElectron(app: string, home: string) {
   const dist = join(app, 'node_modules/electron/dist')
+  if (process.platform === 'darwin') return join(dist, 'Electron.app/Contents/MacOS/Electron')
+  if (process.platform === 'win32') return join(dist, 'electron.exe')
+  assert.equal(process.platform, 'linux')
+  assert(process.env['DISPLAY'], 'Requires a Linux X display')
   const shell = join(home, 'shell')
   const helper = process.env['CHROME_DEVEL_SANDBOX'] ?? '/opt/google/chrome/chrome-sandbox'
   const stat = statSync(helper)
@@ -37,9 +42,7 @@ function sandboxedElectron(app: string, home: string) {
 }
 
 export async function runtime(repo: string, home: string, url: string) {
-  assert.equal(process.platform, 'linux')
-  assert.equal(process.arch, 'x64')
-  assert(process.env['DISPLAY'], 'Requires a Linux X display')
+  assert(process.arch === 'x64' || (process.platform === 'darwin' && process.arch === 'arm64'))
   const app = join(repo, 'apps/desktop')
   const cliDir = join(repo, 'apps/cli')
   const hostDir = join(repo, 'apps/desktop-host')
@@ -49,21 +52,14 @@ export async function runtime(repo: string, home: string, url: string) {
   const pnpm = join(app, 'node_modules/pnpm')
   const electron = sandboxedElectron(app, home)
   const env = {
-    PATH: process.env['PATH'],
+    ...isolatedEnvironment(home, url),
     DISPLAY: process.env['DISPLAY'],
     XAUTHORITY: process.env['XAUTHORITY'],
     LANG: 'en_US.UTF-8',
-    SSH_CONNECTION: '127.0.0.1 55555 127.0.0.1 22',
-    HOME: home,
-    DSH_HOME: join(home, '.dsh'),
-    DSH_AGENTS_HOME: join(home, '.agents'),
-    DSH_TELEMETRY_DISABLED: '1',
     DSH_DESKTOP_USER_DATA_DIR: join(home, 'user-data'),
     DSH_DESKTOP_OPEN_DEVTOOLS: '0',
     DSH_DESKTOP_PRIMARY_RUNTIME_DIR: primary,
     DSH_DESKTOP_DSH_DIR: projectDir,
-    DEEPSEEK_API_KEY: 'local-model-only',
-    DEEPSEEK_BASE_URL: url,
   }
   const nodeEnv = { ...env, ELECTRON_RUN_AS_NODE: '1' }
   const nodeVersion = execFileSync(electron, ['-p', 'process.versions.node'], {
@@ -75,17 +71,25 @@ export async function runtime(repo: string, home: string, url: string) {
   const dsh = version(cliDir)
   const { DESKTOP_HOST_PROTOCOL_VERSION } = z
     .object({ DESKTOP_HOST_PROTOCOL_VERSION: z.number() })
-    .parse(await import(join(app, 'src/host-protocol.ts')))
+    .parse(await import(pathToFileURL(join(app, 'src/host-protocol.ts')).href))
   const { prepareDevelopmentProject } = z
     .object({
       prepareDevelopmentProject: z.custom<(options: unknown) => string>(
         (v) => typeof v === 'function',
       ),
     })
-    .parse(await import(join(app, 'scripts/development-project.ts')))
+    .parse(await import(pathToFileURL(join(app, 'scripts/development-project.ts')).href))
   const linuxTarget = readFileSync(join(app, 'scripts/desktop-build-paths.mjs'), 'utf8').includes(
     "'linux-x64'",
   )
+  const target =
+    process.platform === 'win32'
+      ? 'win-x64'
+      : process.platform === 'darwin'
+        ? 'mac-' + process.arch
+        : linuxTarget
+          ? 'linux-x64'
+          : 'mac-x64'
   prepareDevelopmentProject({
     projectDir,
     cliDir,
@@ -98,9 +102,9 @@ export async function runtime(repo: string, home: string, url: string) {
       pnpmVersion,
       hostProtocolVersion: DESKTOP_HOST_PROTOCOL_VERSION,
     },
-    target: linuxTarget ? 'linux-x64' : 'mac-x64',
+    target,
   })
-  if (!linuxTarget) {
+  if (process.platform === 'linux' && !linuxTarget) {
     const file = join(projectDir, 'desktop-runtime.json')
     const metadata = z
       .looseObject({ platform: z.literal('darwin'), arch: z.literal('x64') })
@@ -108,8 +112,9 @@ export async function runtime(repo: string, home: string, url: string) {
     writeFileSync(file, JSON.stringify({ ...metadata, platform: process.platform }))
   }
   mkdirSync(join(primary, 'dependencies'), { recursive: true })
-  symlinkSync(pnpm, join(primary, 'dependencies/pnpm'))
-  symlinkSync(join(app, 'scripts/node-bin'), join(support, 'bin'))
+  const linkType = process.platform === 'win32' ? 'junction' : 'dir'
+  symlinkSync(pnpm, join(primary, 'dependencies/pnpm'), linkType)
+  symlinkSync(join(app, 'scripts/node-bin'), join(support, 'bin'), linkType)
   const entry = pathToFileURL(join(hostDir, 'lib/cli.js')).href
   const launch =
     'import {runDesktopCli} from ' +
@@ -130,6 +135,6 @@ export async function runtime(repo: string, home: string, url: string) {
     app,
     env,
     cli,
-    versions: { desktop, dsh, nodeVersion, pnpmVersion, linuxTarget },
+    versions: { desktop, dsh, nodeVersion, pnpmVersion, linuxTarget, target },
   }
 }

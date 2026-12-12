@@ -8,6 +8,7 @@ import { tmpdir, arch, platform } from 'node:os'
 import { resolve, join } from 'node:path'
 import { chromium, type Browser, type Page } from 'playwright-core'
 import { z } from 'zod'
+import { checkArchiveSource, isolatedEnvironment } from '../environment.ts'
 import { reportError } from '../reports.ts'
 import { listen } from './provider.ts'
 import { history, toggle, uninstalled, review, startReview, view } from './scenario.ts'
@@ -69,19 +70,15 @@ async function run() {
   const provider = await listen()
   model = provider
   const env = {
-    PATH: process.env['PATH'],
-    HOME: home,
-    DSH_HOME: dshHome,
-    DSH_TELEMETRY_DISABLED: '1',
+    ...isolatedEnvironment(home, provider.url),
     pnpm_config_package_import_method: 'copy',
-    DSH_AGENTS_HOME: join(home, '.agents'),
-    DEEPSEEK_API_KEY: 'local-model-only',
-    DEEPSEEK_BASE_URL: provider.url,
   }
+  const executable = cli.endsWith('.js') ? process.execPath : cli
+  const prefix = cli.endsWith('.js') ? [cli] : []
   const options = { env, cwd: workspace }
 
   const invoke = (...args: string[]) =>
-    execFileSync(cli, args, {
+    execFileSync(executable, [...prefix, ...args], {
       ...options,
       stdio: ['ignore', 'pipe', 'pipe'],
       encoding: 'utf8',
@@ -92,7 +89,11 @@ async function run() {
 
   async function start(page: Page) {
     assert(!interrupted, 'Run interrupted')
-    const child = spawn(cli, ['web', '--host', '127.0.0.1', '--no-open', '--port', '0'], options)
+    const child = spawn(
+      executable,
+      [...prefix, 'web', '--host', '127.0.0.1', '--no-open', '--port', '0'],
+      options,
+    )
     host = child
     const url = await new Promise<string>((accept, reject) => {
       let buffer = ''
@@ -132,7 +133,9 @@ async function run() {
   browser = await chromium.launch({
     handleSIGINT: false,
     handleSIGTERM: false,
-    executablePath: process.env['CHROME_BIN'] ?? '/usr/bin/google-chrome',
+    ...(process.env['CHROME_BIN']
+      ? { executablePath: process.env['CHROME_BIN'] }
+      : { channel: 'chrome' }),
   })
   report['browser'] = browser.version()
   const tab = await browser.newPage({ locale: 'en-US', viewport: { width: 1570, height: 920 } })
@@ -160,7 +163,7 @@ async function run() {
   const source = z
     .object({ dependencies: z.object({ 'dsh-swarmbeat': z.string() }) })
     .parse(profile('./package.json'))
-  assert.equal(source.dependencies['dsh-swarmbeat'], 'file:' + tarball)
+  checkArchiveSource(source.dependencies['dsh-swarmbeat'], tarball)
   report['plugin'] = manifest
   console.log({ version, manifest, sha256 })
   await start(tab)
@@ -202,5 +205,5 @@ try {
   await browser?.close().catch(() => undefined)
   await stopHost()
   model?.close()
-  rmSync(home, { recursive: true, force: true })
+  rmSync(home, { recursive: true, force: true, maxRetries: 6 })
 }

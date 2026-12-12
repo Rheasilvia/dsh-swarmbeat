@@ -9,3 +9,8 @@ it('keeps four diagnostic lines without tokens, private paths or terminal markup
     '<temp> <dsh> <path>\ntoken=<redacted>\nline 3\nline 4',
   )
 })
+
+it('scrubs Windows user paths in both native and URL notation', () => {
+  const reason = new Error('D:\\Users\\tester\\project C:/Users/tester/secrets')
+  expect(reportError(reason, {})).toBe('<path> <path>')
+})

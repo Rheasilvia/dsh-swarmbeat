@@ -1,5 +1,7 @@
 # Verify SwarmBeat installation sources
 
+For a released version, download the prebuilt `.tgz` and its `.sha256` from [SwarmBeat releases](https://github.com/Rheasilvia/dsh-swarmbeat/releases). Verify the checksum as described in the [installation guide](../../README.md) and use that archive for the binary tests. GitHub’s automatic source archives omit `lib/`.
+
 Use a trusted SwarmBeat checkout on Linux with Git, Node 24.24.0, pnpm 12.29.0 and an executable npm installation of `@deepseek-ai/dsh@0.2.3-alpha.4` on PATH. Set `DSH_BIN` to an absolute CLI path to select a different installation. To repeat the test with the package manager version used by this Desktop release, put pnpm 11.28.5 first on PATH and reuse the same tarball.
 
 ```sh

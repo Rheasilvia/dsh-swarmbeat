@@ -4,7 +4,7 @@ These checks cover installation, core service availability and the profile's ori
 
 ## Development run on 2026-12-12
 
-The same local `dsh-swarmbeat-0.1.0.tgz` from commit `e6a2846` ran on Linux x64, Node 24.24.0 and pnpm 12.29.0. Its SHA-256 was `b2a18f3c43d2e7530a196073d09a309bad0a409a6be2a5ad0ad4de2afb0f1d89`. Use a fresh report for each release candidate.
+The [development archive](../.scratch/swarmbeat-launch/evidence/11/dry-run.json) from commit `e79bed0` ran on Linux x64, Node 24.24.0 and pnpm 12.29.0. Its SHA-256 was `bc433868ccd370f7dd34ea518d69c959bbff5c54f1718774b6262e8035106b91`. For a public download, verify the checksum attached to the [corresponding release](https://github.com/Rheasilvia/dsh-swarmbeat/releases).
 
 | Profile       | 0.2.2-rc.5  | 0.2.3-alpha.4 | 0.3.0-alpha.1 | Operation repeated after removal                                           |
 | ------------- | ----------- | ------------- | ------------- | -------------------------------------------------------------------------- |

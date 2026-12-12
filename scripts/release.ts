@@ -75,7 +75,11 @@ function inventory(archive: string) {
 
 const versions = { rc: '0.2.2-rc.5', base: '0.2.3-alpha.4', alpha: '0.3.0-alpha.1' }
 
-function verifyEvidence(dir: string, candidate: ReturnType<typeof inventory>) {
+function verifyEvidence(
+  dir: string,
+  candidate: ReturnType<typeof inventory>,
+  crossPlatform: boolean,
+) {
   const failures: string[] = []
   function check(file: string, validate: (content: string) => void) {
     const path = resolve(dir, file)
@@ -150,9 +154,18 @@ function verifyEvidence(dir: string, candidate: ReturnType<typeof inventory>) {
       idle: z.boolean(),
     }),
   })
+  const clients = [
+    { prefix: '', os: z.literal('linux-x64') },
+    ...(crossPlatform
+      ? [
+          { prefix: 'macos/', os: z.enum(['darwin-arm64', 'darwin-x64']) },
+          { prefix: 'windows/', os: z.literal('win32-x64') },
+        ]
+      : []),
+  ].flatMap((platform) => ['web', 'desktop'].map((profile) => ({ ...platform, profile })))
   for (const [key, dsh] of Object.entries(versions)) {
-    for (const profile of ['web', 'desktop']) {
-      check(`${profile}-${key}/report.json`, (content) => {
+    for (const { prefix, os, profile } of clients) {
+      check(`${prefix}${profile}-${key}/report.json`, (content) => {
         const raw: unknown = JSON.parse(content)
         const report = z
           .object({
@@ -160,7 +173,7 @@ function verifyEvidence(dir: string, candidate: ReturnType<typeof inventory>) {
             revision: z.literal(candidate.revision),
             profile: z.literal(profile),
             dsh: z.literal(dsh),
-            os: z.literal('linux-x64'),
+            os,
             plugin: z.object({ name: z.literal(candidate.name), version: pluginVersion }),
             result: z.literal('pass'),
             steps: z.array(z.string()),
@@ -288,16 +301,27 @@ function verifyEvidence(dir: string, candidate: ReturnType<typeof inventory>) {
   }
   if (!candidate.revision) failures.push('Run from the clean Git checkout that built this archive')
   if (failures.length) throw new Error(failures.join('\n'))
+  return clients.length * Object.keys(versions).length
 }
 
 function main() {
-  const [archive, mode] = process.argv.slice(2)
-  assert(archive && mode, 'Usage: node scripts/release.ts ARCHIVE (--inventory | RESULTS_DIR)')
+  const [archive, mode, flag, ...extra] = process.argv.slice(2)
+  const crossPlatform = flag === '--cross-platform'
+  assert(!extra.length && (flag === undefined || (crossPlatform && mode !== '--inventory')))
+  assert(
+    archive && mode,
+    'Usage: node scripts/release.ts ARCHIVE (--inventory | RESULTS_DIR [--cross-platform])',
+  )
   const candidate = inventory(resolve(archive))
-  if (mode !== '--inventory') verifyEvidence(mode, candidate)
+  const clients =
+    mode === '--inventory' ? undefined : verifyEvidence(mode, candidate, crossPlatform)
   console.log(
     JSON.stringify(
-      { mode: mode === '--inventory' ? 'inventory' : 'local dry run', ...candidate },
+      {
+        mode: mode === '--inventory' ? 'inventory' : 'local dry run',
+        ...candidate,
+        ...(crossPlatform && { clients }),
+      },
       null,
       2,
     ),

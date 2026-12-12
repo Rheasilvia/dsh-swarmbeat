@@ -10,17 +10,21 @@ export function SwarmGlyph({ size = 14 }: SwarmGlyphProps) {
     <svg
       width={size}
       height={size}
-      viewBox="0 0 16 16"
+      viewBox="0 0 36 36"
       className={`${tokensCss['swarmTokens']} ${css['bee']}`}
       aria-hidden="true"
     >
-      <path d="M8 1 9.7 2V4L8 5 6.3 4V2Z" />
-      <path d="M7.5 6 1.5 11.6 1.8 10C-2 7.5 2 1 6 4.8Z" />
-      <path d="M8.5 6 14.5 11.6 14.2 10C18 7.5 14 1 10 4.8Z" />
-      <path
-        className={css['abdomen']}
-        d="M6.7 8H9.3L10.5 10H5.5ZM5 10.7H11L11.5 11.5 11 12.3H5L4.5 11.5ZM5.5 13H10.5L9.3 15H6.7Z"
-      />
+      <g transform="translate(.6 .6) scale(.348) translate(2 3) rotate(-28 49 62)">
+        <path d="M36 35C25 27 16 6 30 1Q48 -5 47 35ZM51 35C53 5 78 2 78 16Q78 27 63 35Z" />
+        <path
+          fillRule="evenodd"
+          d="M5 62Q18 40 39 40H70A22 22 0 0 1 70 84H39Q18 84 5 62ZM81 60A4.4 4.4 0 1 1 72.2 60A4.4 4.4 0 1 1 81 60Z"
+        />
+        <path
+          className={css['abdomen']}
+          d="M31 41Q21 62 31 83Q34 84 39 84H45Q35 62 45 40H39Q34 40 31 41ZM54 40Q44 62 54 84H67Q57 62 67 40Z"
+        />
+      </g>
     </svg>
   )
 }
