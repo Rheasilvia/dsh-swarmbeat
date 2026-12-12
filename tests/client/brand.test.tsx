@@ -24,10 +24,19 @@ describe('SwarmBeat artwork', () => {
     expect(icon).toHaveLength(3)
     const { container } = render(<SwarmGlyph />)
     expect(paths(container)).toEqual(icon)
-    for (const theme of ['light', 'dark']) {
+    for (const theme of ['light', 'dark', 'banner']) {
       const logo = readArtwork(`docs/brand/swarmbeat-${theme}.svg`)
       expect(paths(logo).slice(0, icon.length)).toEqual(icon)
     }
+  })
+
+  it('provides a dark rounded hero banner canvas around the light wordmark', () => {
+    const banner = readArtwork('docs/brand/swarmbeat-banner.svg')
+    const canvas = banner.querySelector('rect')
+    expect(canvas).not.toBeNull()
+    expect(canvas?.getAttribute('fill')).toBe('#13161E')
+    expect(canvas?.getAttribute('stroke')).toBe('#2A3040')
+    expect(canvas?.getAttribute('rx')).toBe('24')
   })
 
   it('provides a self-contained icon for the bundle and both plugin rows', () => {
@@ -44,7 +53,7 @@ describe('SwarmBeat artwork', () => {
     }
   })
 
-  it.each(['light', 'dark'])('offers scalable standalone %s lettering', (theme) => {
+  it.each(['light', 'dark', 'banner'])('offers scalable standalone %s lettering', (theme) => {
     const svg = readArtwork(`docs/brand/swarmbeat-${theme}.svg`)
     expect(svg.getAttribute('width')).toBe('720')
     expect(svg.hasAttribute('viewBox')).toBe(true)
