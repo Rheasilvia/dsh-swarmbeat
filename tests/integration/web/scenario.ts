@@ -78,3 +78,196 @@ export async function startReview(
   await button('@commands waiting').waitFor()
   await record('parked')
 }
+
+const progress = 'The default workspace mode is inherit.'
+const mention = '@commands Confirm the activation command.'
+const verified = '@coordinator [done] Both checks agree with README.'
+const summary =
+  'Both checks passed. Use /beat in a root session. The default workspace mode is inherit.'
+
+export async function review(page: Page, model: Provider, record: Evidence) {
+  const { button, text, bar, board, tab, send } = view(page)
+  for (const name of ['defaults', 'verifier'] as const) {
+    const next = await model.next('coordinator')
+    assert.match(next.result, /"kind":"inherit"/)
+    next.call('swarm', { action: 'add', name, brief: prompts[name] })
+  }
+  const coordinator = await model.next('coordinator')
+  assert.match(coordinator.result, /"brief_seq":3/)
+  coordinator.say('Two workers are checking README. A verifier will review their findings.')
+  const defaults = await model.next('defaults')
+  const verifier = await model.next('verifier')
+  await bar.getByText(/Coordinator waiting/).waitFor()
+  defaults.call('post_message', { text: '[checkpoint] ' + progress })
+  const update = await model.next('defaults')
+  assert.match(update.result, /"seq":4/)
+  await bar.getByText(/Latest #4/).waitFor()
+  assert(await button('@commands waiting').isVisible())
+  model.idle()
+  await button('Open Swarm Board').click()
+  const post = (seq: number) => board.locator('article[data-seq="' + seq + '"]')
+  await post(4).getByText(progress).waitFor()
+  await page.getByRole('button', { name: /Session panel .*Swarm 2/ }).waitFor()
+  await record('waiting')
+  update.call('post_message', { text: mention })
+  const wake = await model.next('commands')
+  const notice = wake.text.filter((t) => t.startsWith('[board]'))
+  assert.equal(notice.length, 1)
+  assert(
+    notice[0]?.includes('trigger: #5') &&
+      notice[0].includes(progress) &&
+      notice[0].includes(mention),
+  )
+  const sent = await model.next('defaults')
+  model.idle()
+  await post(5).getByText(mention).waitFor()
+  await button('@commands working').waitFor()
+  await page.getByRole('button', { name: /Session panel .*Swarm 3/ }).waitFor()
+  assert.equal(await board.getByRole('textbox').count(), 0)
+  assert.deepEqual(
+    await board
+      .getByRole('article')
+      .evaluateAll((nodes) => nodes.map((n) => n.getAttribute('data-seq'))),
+    ['1', '2', '3', '4', '5'],
+  )
+  await record('board')
+  await tab('Graph').click()
+  await page.getByRole('img', { name: 'Swarm mention topology graph' }).waitFor()
+  await button('Jump to #5').waitFor()
+  await record('graph')
+  await button('Previous step').click()
+  await button('Jump to #4').click()
+  await board.locator('article[data-seq="4"][data-highlighted="true"]').waitFor()
+  await tab('Overview').click()
+  await page
+    .getByRole('region', { name: 'Milestones' })
+    .getByText(/default workspace mode/)
+    .waitFor()
+  await record('overview')
+  await tab('Members').click()
+  await board.getByRole('button', { name: '@verifier', exact: true }).waitFor()
+  await record('members')
+  await button('@commands').click()
+  const chat = page.getByRole('tab', { name: /^commands/, selected: true })
+  await chat.waitFor()
+  await page.getByRole('button', { name: /updates .*#2.*#5/ }).waitFor()
+  await record('member-chat')
+  await chat.getByRole('button', { name: 'Close' }).click()
+  await tab('Board').click()
+  sent.say('Defaults checked.')
+  wake.call('read_board', { since: 1 })
+  const unread = await model.next('commands')
+  assert(unread.result.includes(mention))
+  unread.call('post_message', { text: '[done] /beat activates coordination in a root session.' })
+  ;(await model.next('commands')).say('Command checked.')
+  verifier.call('read_board', { since: 0 })
+  const checks = await model.next('verifier')
+  assert(checks.result.includes(progress) && checks.result.includes('/beat activates'))
+  checks.call('post_message', { text: verified })
+  ;(await model.next('verifier')).say('Review complete.')
+  const follow = await model.next('coordinator')
+  assert(follow.text.some((t) => t.includes(verified)))
+  follow.call('read_board', { since: 3 })
+  const findings = await model.next('coordinator')
+  assert(findings.result.includes(verified))
+  findings.call('post_message', { text: '[done] ' + summary })
+  const finish = await model.next('coordinator')
+  assert.match(finish.result, /"seq":8/)
+  finish.say(summary)
+  await post(8).getByText(summary).waitFor()
+  await bar.waitFor({ state: 'hidden' })
+  await button('Collapse right sidebar').click()
+  await send('Can we continue a normal conversation?')
+  const normal = await model.next('coordinator')
+  assert(normal.tools.includes('subagent'))
+  normal.say('Yes, the review is complete.')
+  await text('Yes, the review is complete.').waitFor()
+  model.idle()
+  await record('finished')
+}
+
+async function noCommand(page: Page) {
+  const { input } = view(page)
+  await input.fill('/')
+  await page.getByRole('option', { name: /^Compact / }).waitFor()
+  assert.equal(await page.getByRole('option', { name: /^beat / }).count(), 0)
+  await input.press('Escape')
+  await input.fill('')
+}
+
+export async function toggle(page: Page, record: Evidence) {
+  const { button, enabled, discover, input } = view(page)
+  const disabled = page.getByRole('switch', {
+    name: 'Enable SwarmBeat',
+    checked: false,
+    disabled: false,
+  })
+  await button('Plugins').click()
+  await enabled.click()
+  await disabled.waitFor()
+  await record('disabled')
+  await button('New session').first().click()
+  await noCommand(page)
+  await button('Plugins').click()
+  await disabled.click()
+  await page
+    .getByRole('switch', { name: 'Enable SwarmBeat', checked: true, disabled: false })
+    .waitFor()
+  await button('New session').first().click()
+  await discover()
+  await record('re-enabled')
+  await input.press('Escape')
+  await input.fill('')
+}
+
+export async function history(page: Page, model: Provider, record: Evidence) {
+  const { button, board, activate, tab, bar, text } = view(page)
+  await page.getByRole('treeitem', { name: /README review/ }).click()
+  await button('/beat').click()
+  await tab('Board').click()
+  await board.locator('article[data-seq="8"]').getByText(summary).waitFor()
+  await board
+    .locator('article[data-seq="1"]')
+    .getByText(prompts.commands, { exact: false })
+    .waitFor()
+  assert.equal(await bar.count(), 0)
+  await record('history')
+  await button('Collapse right sidebar').click()
+  const again = '/beat Recheck the previous review.'
+  await activate(again)
+  const reopened = await model.next('coordinator')
+  assert.equal(reopened.text.filter((t) => t === again).length, 1)
+  assert.equal(reopened.tools.filter((t) => t === 'swarm').length, 1)
+  await button('/beat').nth(1).click()
+  await board
+    .locator('article[data-seq="9"]')
+    .getByText(/reopened/)
+    .waitFor()
+  await record('reopened')
+  reopened.call('read_board', { since: 8 })
+  const second = await model.next('coordinator')
+  assert.match(second.result, /reopened/)
+  second.call('post_message', { text: '[done] Review confirmed.' })
+  const closed = await model.next('coordinator')
+  assert.match(closed.result, /"seq":10/)
+  closed.say('The second review is complete.')
+  await text('The second review is complete.').waitFor()
+  await bar.waitFor({ state: 'hidden' })
+  model.idle()
+}
+
+export async function uninstalled(page: Page, model: Provider, record: Evidence) {
+  const { button, send, text } = view(page)
+  await button('Plugins').click()
+  await button('View Voice input').waitFor()
+  assert.equal(await page.getByRole('switch', { name: 'Enable SwarmBeat' }).count(), 0)
+  await button('New session').first().click()
+  await noCommand(page)
+  await send('Ready for a new task?')
+  const normal = await model.next('coordinator')
+  assert(normal.tools.includes('subagent') && !normal.tools.includes('swarm'))
+  normal.say('Ready for a new task.')
+  await text('Ready for a new task.').waitFor()
+  model.idle()
+  await record('uninstalled')
+}
