@@ -1,0 +1,40 @@
+{
+  "os": "linux-x64",
+  "profile": "desktop",
+  "install": "Electron Plugins and Desktop CLI, local .tgz",
+  "model": "scripted HTTP loopback",
+  "revision": "d174093",
+  "sha256": "333aa31ede15b4a2cd0d410ed48db1233b760614b5ae03248d46c12fed75d686",
+  "steps": [
+    "uninitialized",
+    "installed",
+    "enabled",
+    "goal",
+    "parked",
+    "waiting"
+  ],
+  "desktop": "0.2.3-alpha.4",
+  "dsh": "0.2.3-alpha.4",
+  "nodeVersion": "24.22.3",
+  "pnpmVersion": "11.28.5",
+  "linuxTarget": false,
+  "agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) @deepseek-ai/dsh-desktop/0.2.3-alpha.4 Chrome/152.0.7977.169 Electron/44.11.5 Safari/537.36",
+  "plugin": {
+    "name": "dsh-swarmbeat",
+    "version": "0.1.0"
+  },
+  "error": "The board button covers the coordinator waiting status",
+  "result": "fail",
+  "routes": [
+    "GET /api/agy-swarm/snapshot 200",
+    "GET /api/agy-swarm/messages 200",
+    "GET /api/agy-swarm/view 200",
+    "GET /api/agy-swarm/events 200"
+  ],
+  "frames": [
+    "snapshot #4",
+    "snapshot #5",
+    "message #5"
+  ],
+  "cleanup": "Electron required forced termination"
+}
