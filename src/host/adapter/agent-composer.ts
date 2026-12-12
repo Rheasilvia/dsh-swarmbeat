@@ -16,6 +16,14 @@ import {
 import { grantSessionWritableRoot, makeBoardWakeMessage, safeSectionOrder } from './helpers.ts'
 import type { DshSessionRegistry } from './session-registry.ts'
 
+function restrictBuiltinTools({ tools }: Context): () => void {
+  const deny =
+    'definitions' in tools && typeof tools.definitions === 'function'
+      ? SWARM_DENIED_BUILTIN_TOOLS.filter((name) => tools.get(name) !== undefined)
+      : [...SWARM_DENIED_BUILTIN_TOOLS]
+  return tools.restrict({ deny })
+}
+
 export interface DshAgentComposerDeps {
   readonly ctx: Context
   readonly registry: DshSessionRegistry
@@ -67,9 +75,7 @@ export class DshAgentComposer {
 
   applyCoordinatorRestriction(rootAgent: Agent): void {
     if (this.coordinatorRestrictionDisposer !== null) return
-    this.coordinatorRestrictionDisposer = rootAgent.ctx.tools.restrict({
-      deny: [...SWARM_DENIED_BUILTIN_TOOLS],
-    })
+    this.coordinatorRestrictionDisposer = restrictBuiltinTools(rootAgent.ctx)
   }
 
   releaseCoordinatorRestriction(): void {
@@ -142,7 +148,7 @@ export class DshAgentComposer {
     this.registry.registerDisposer(
       agent.ctx.tools.register(tools.read_board),
       agent.ctx.tools.register(tools.swarm_wait),
-      agent.ctx.tools.restrict({ deny: [...SWARM_DENIED_BUILTIN_TOOLS] }),
+      restrictBuiltinTools(agent.ctx),
     )
 
     this.registerPromptSections(agent, spec.baseSystemPrompt, spec.promptSections)

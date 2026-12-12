@@ -63,14 +63,23 @@ export async function startReview(
   first.say('Ready.')
   await text('Ready.').waitFor()
   await activate(goal)
+  const failed = page.getByTestId('swarm-command-card').and(page.locator('[data-state="error"]'))
+  await button('/beat').or(failed).waitFor()
+  if (await failed.isVisible()) {
+    await failed.getByRole('button').click()
+    throw new Error(await failed.locator('pre').innerText())
+  }
   const root = await model.next('coordinator')
   assert.equal(root.text.filter((t) => t === goal).length, 1)
   assert(!root.tools.includes('post_message'))
-  await button('/beat').waitFor()
+  assert(!root.tools.includes('subagent'))
+  assert(!root.tools.includes('send_message'))
   assert.equal(await bar.count(), 0)
   await record('goal')
   root.call('swarm', { action: 'add', name: 'commands', brief: prompts.commands })
   const worker = await model.next('commands')
+  assert(!worker.tools.includes('subagent'))
+  assert(!worker.tools.includes('send_message'))
   worker.call('read_board', { since: 0 })
   const read = await model.next('commands')
   assert.match(read.result, /"head":1/)
@@ -85,7 +94,26 @@ const verified = '@coordinator [done] Both checks agree with README.'
 const summary =
   'Both checks passed. Use /beat in a root session. The default workspace mode is inherit.'
 
-export async function review(page: Page, model: Provider, record: Evidence) {
+async function expectActivity(page: Page, version: string, count: number) {
+  if (version === '0.2.2-rc.5') {
+    const { button, bar } = view(page)
+    await bar.getByText(count + '/3 running', { exact: true }).waitFor()
+    await button('3 subagents').click()
+    const section = page.getByRole('region', { name: 'Swarm', exact: true })
+    await section.getByRole('button', { name: 'Swarm', exact: true }).click()
+    await section
+      .locator('dt', { hasText: /^Working$/ })
+      .locator('+ dd')
+      .getByText(String(count), { exact: true })
+      .waitFor()
+    await page.keyboard.press('Escape')
+    await section.waitFor({ state: 'hidden' })
+    return
+  }
+  await page.getByRole('button', { name: new RegExp('Session panel .*Swarm ' + count) }).waitFor()
+}
+
+export async function review(page: Page, model: Provider, record: Evidence, version: string) {
   const { button, text, bar, board, tab, send } = view(page)
   for (const name of ['defaults', 'verifier'] as const) {
     const next = await model.next('coordinator')
@@ -107,7 +135,7 @@ export async function review(page: Page, model: Provider, record: Evidence) {
   await button('Open Swarm Board').click()
   const post = (seq: number) => board.locator('article[data-seq="' + seq + '"]')
   await post(4).getByText(progress).waitFor()
-  await page.getByRole('button', { name: /Session panel .*Swarm 2/ }).waitFor()
+  await expectActivity(page, version, 2)
   await record('waiting')
   update.call('post_message', { text: mention })
   const wake = await model.next('commands')
@@ -122,7 +150,7 @@ export async function review(page: Page, model: Provider, record: Evidence) {
   model.idle()
   await post(5).getByText(mention).waitFor()
   await button('@commands working').waitFor()
-  await page.getByRole('button', { name: /Session panel .*Swarm 3/ }).waitFor()
+  await expectActivity(page, version, 3)
   assert.equal(await board.getByRole('textbox').count(), 0)
   assert.deepEqual(
     await board

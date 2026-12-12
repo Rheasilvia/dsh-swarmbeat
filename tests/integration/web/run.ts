@@ -165,7 +165,7 @@ async function run() {
   console.log({ version, manifest, sha256 })
   await start(tab)
   await startReview(tab, workspace, provider, record)
-  await review(tab, provider, record)
+  await review(tab, provider, record, version)
   await toggle(tab, record)
   await tab.goto('about:blank')
   await stopHost()
