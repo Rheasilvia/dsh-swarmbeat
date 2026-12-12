@@ -1,3 +1,4 @@
+export { SwarmGlyph } from './components/SwarmIcons.tsx'
 export { SwarmBoardTab } from './features/board/SwarmBoardTab.tsx'
 export { SwarmGraphPanel } from './features/graph/SwarmGraphPanel.tsx'
 export { SwarmCommandCard, SwarmToolCard } from './features/chat/SwarmChatCards.tsx'

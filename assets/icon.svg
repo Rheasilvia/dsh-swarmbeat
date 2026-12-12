@@ -1,8 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-  <circle cx="12" cy="5.5" r="2.25" />
-  <circle cx="5.5" cy="17.5" r="2.25" />
-  <circle cx="18.5" cy="17.5" r="2.25" />
-  <path d="M10.8 7.4L6.7 15.6" />
-  <path d="M13.2 7.4L17.3 15.6" />
-  <path d="M7.75 17.5H16.25" />
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="#1d1d1d" style="color-scheme:light dark;fill:light-dark(#1d1d1d,#f7f7f7)">
+  <title>SwarmBeat</title>
+  <g transform="translate(-6.32 .56) scale(.08)">
+    <path d="M304 92 339 112 339 152 304 172 269 152 269 112Z"/>
+    <path d="M298 183Q302 186 299 190Q254 235 182 284Q178 286 179 281L184 258C143 237 143 185 179 160C206 140 241 141 270 162Z"/>
+    <path transform="translate(608 0) scale(-1 1)" d="M298 183Q302 186 299 190Q254 235 182 284Q178 286 179 281L184 258C143 237 143 185 179 160C206 140 241 141 270 162Z"/>
+    <path fill="#f5ad09" d="M275 218H333L354 251H254ZM246 265H362L373 282L363 298H245L235 282ZM253 311H355L335 344H273Z"/>
+  </g>
 </svg>

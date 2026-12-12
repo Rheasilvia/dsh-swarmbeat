@@ -19,3 +19,12 @@
     transition: none;
   }
 }
+
+.bee {
+  flex: none;
+  fill: var(--dsw-alias-label-primary, currentColor);
+}
+
+.abdomen {
+  fill: var(--swarm-honey);
+}

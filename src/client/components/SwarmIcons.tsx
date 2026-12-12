@@ -1,29 +1,26 @@
 import css from './SwarmIcons.module.css'
+import tokensCss from './tokens.module.css'
 
 export interface SwarmGlyphProps {
   readonly size?: number
-  readonly strokeWidth?: number
-  readonly className?: string | undefined
 }
 
-export function SwarmGlyph({ size = 14, strokeWidth = 1.5, className }: SwarmGlyphProps) {
+export function SwarmGlyph({ size = 14 }: SwarmGlyphProps) {
   return (
     <svg
       width={size}
       height={size}
       viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={strokeWidth}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={className}
+      className={`${tokensCss['swarmTokens']} ${css['bee']}`}
       aria-hidden="true"
     >
-      <circle cx={8} cy={3.5} r={1.75} />
-      <circle cx={3.5} cy={12} r={1.75} />
-      <circle cx={12.5} cy={12} r={1.75} />
-      <path d="M6.9 4.9 4.5 10.4M9.1 4.9l2.4 5.5M5.25 12h5.5" />
+      <path d="M8 1 9.7 2V4L8 5 6.3 4V2Z" />
+      <path d="M7.5 6 1.5 11.6 1.8 10C-2 7.5 2 1 6 4.8Z" />
+      <path d="M8.5 6 14.5 11.6 14.2 10C18 7.5 14 1 10 4.8Z" />
+      <path
+        className={css['abdomen']}
+        d="M6.7 8H9.3L10.5 10H5.5ZM5 10.7H11L11.5 11.5 11 12.3H5L4.5 11.5ZM5.5 13H10.5L9.3 15H6.7Z"
+      />
     </svg>
   )
 }
