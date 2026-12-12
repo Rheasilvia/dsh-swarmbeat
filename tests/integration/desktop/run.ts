@@ -73,6 +73,18 @@ async function run() {
   assert(existsSync(join(profile, 'package.json')))
   async function record(step: string) {
     assert.deepEqual(app.errors, [])
+    if (step === 'board') {
+      const { bar, button } = view(page)
+      const hint = await bar.getByText('Coordinator waiting', { exact: true }).boundingBox()
+      const open = await button('Open Swarm Board').boundingBox()
+      assert(hint && open)
+      assert(
+        hint.x + hint.width <= open.x ||
+          hint.y >= open.y + open.height ||
+          hint.y + hint.height <= open.y,
+        'The board button covers the coordinator waiting status',
+      )
+    }
     assert.equal(await page.getByTestId('swarm-slot-error-fallback').count(), 0)
     await page.screenshot({
       path: join(output, step + '.png'),
@@ -111,18 +123,18 @@ async function run() {
   const workspace = join(home, 'Review')
   mkdirSync(workspace)
   await startReview(page, workspace, model, record)
-  await review(page, model, record)
-  await toggle(page, record)
+  await review(page, model, record, host.versions.dsh)
+  await toggle(page, record, host.versions.dsh)
   await app.stop()
   assert(cli(...command, 'list').includes(name))
   page = await app.start(host)
-  await history(page, model, record)
+  await history(page, model, record, host.versions.dsh)
   await record('second-round')
   assert(app.routes.has('GET /api/agy-swarm/snapshot 200'))
   assert(app.routes.has('GET /api/agy-swarm/events 200'))
   assert([...app.routes].every((route) => route.startsWith('GET ')))
-  assert(app.frames.includes('snapshot'))
-  for (const seq of [5, 9, 10])
+  assert(app.frames.includes('snapshot #9'))
+  for (const seq of [5, 10])
     assert.equal(
       app.frames.filter((frame) => frame === 'message #' + seq).length,
       1,

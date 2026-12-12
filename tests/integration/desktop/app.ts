@@ -63,7 +63,10 @@ export class Desktop {
     })
     session.on('Network.eventSourceMessageReceived', ({ requestId, eventName, data }) => {
       if (!streams.has(requestId)) return
-      if (eventName === 'snapshot') this.frames.push('snapshot')
+      if (eventName === 'snapshot') {
+        const snapshot = z.object({ head: z.number() }).safeParse(JSON.parse(data))
+        if (snapshot.success) this.frames.push('snapshot #' + snapshot.data.head)
+      }
       if (eventName === 'message') {
         const message = z.object({ seq: z.number() }).safeParse(JSON.parse(data))
         if (message.success) this.frames.push('message #' + message.data.seq)
