@@ -215,13 +215,14 @@ export async function toggle(page: Page, record: Evidence) {
     .waitFor()
   await button('New session').first().click()
   await discover()
-  await record('re-enabled')
   await input.press('Escape')
   await input.fill('')
+  await openOriginal(page)
+  await record('re-enabled')
 }
 
-export async function history(page: Page, model: Provider, record: Evidence) {
-  const { button, board, activate, tab, bar, text } = view(page)
+async function openOriginal(page: Page) {
+  const { button, board, tab, bar } = view(page)
   await page.getByRole('treeitem', { name: /README review/ }).click()
   await button('/beat').click()
   await tab('Board').click()
@@ -231,6 +232,11 @@ export async function history(page: Page, model: Provider, record: Evidence) {
     .getByText(prompts.commands, { exact: false })
     .waitFor()
   assert.equal(await bar.count(), 0)
+}
+
+export async function history(page: Page, model: Provider, record: Evidence) {
+  const { button, board, activate, bar, text } = view(page)
+  await openOriginal(page)
   await record('history')
   await button('Collapse right sidebar').click()
   const again = '/beat Recheck the previous review.'
@@ -265,6 +271,7 @@ export async function uninstalled(page: Page, model: Provider, record: Evidence)
   await noCommand(page)
   await send('Ready for a new task?')
   const normal = await model.next('coordinator')
+  assert(normal.text.includes('Ready for a new task?'))
   assert(normal.tools.includes('subagent') && !normal.tools.includes('swarm'))
   normal.say('Ready for a new task.')
   await text('Ready for a new task.').waitFor()
