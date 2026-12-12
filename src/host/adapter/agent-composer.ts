@@ -20,7 +20,7 @@ function restrictBuiltinTools(agent: Agent): () => void {
   const { tools } = agent.ctx
   const deny =
     'definitions' in tools && typeof tools.definitions === 'function'
-      ? SWARM_DENIED_BUILTIN_TOOLS.filter((name) => tools.get(name, agent) !== undefined)
+      ? SWARM_DENIED_BUILTIN_TOOLS.filter((name) => tools.get(name) !== undefined)
       : [...SWARM_DENIED_BUILTIN_TOOLS]
   return tools.restrict({ deny })
 }

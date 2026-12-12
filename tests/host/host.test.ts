@@ -12,7 +12,7 @@ import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
 import { pluginRecordOf, Session } from '@deepseek-ai/dsh-session-store'
 import type { SubagentActivationSpec } from '@deepseek-ai/dsh-subagent'
 import type { ToolDefinition, ToolRestriction, ToolRunContext } from '@deepseek-ai/dsh-tools'
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -20,6 +20,11 @@ import legacySession from '@fixtures/legacy-swarm/session.json'
 import * as commandsPlugin from '@host/commands'
 import * as hostPlugin from '@host'
 import * as toolsPlugin from '@host/tools'
+
+vi.mock(import('node:fs'), async (original) => {
+  const fs = await original()
+  return { ...fs, appendFileSync: vi.fn(fs.appendFileSync) }
+})
 
 const FIBER_STATE_ACTIVE = 2
 const FIBER_STATE_DISPOSED = 4
@@ -860,6 +865,120 @@ describe('host package', () => {
     )
     expect(workerGrantsAfterResume.length).toBeGreaterThanOrEqual(2)
   })
+
+  it('keeps registered RC tools denied after an earlier agent restriction is lifted', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'swarmbeat-tools-'))
+    dirs.push(root)
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, root)
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: root,
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    const session = mock.createMockAgent('rc-root')
+    const tools = session.agent.ctx.tools
+    const registered = [{ name: 'subagent' }, { name: 'send_message' }]
+    Object.assign(tools, {
+      definitions: () => registered,
+      get: (name: string, scope?: Agent) => {
+        if (scope && session.restrictions.some(({ deny }) => deny?.includes(name))) return undefined
+        return registered.find((tool) => tool.name === name)
+      },
+    })
+    const release = tools.restrict({ deny: ['send_message'] })
+    await ctx.agySwarm.activateForAgent(session.agent)
+    release()
+    expect(tools.get('send_message', session.agent)).toBeUndefined()
+    expect(session.restrictions[0]?.deny?.toSorted()).toEqual(['send_message', 'subagent'])
+  })
+
+  async function finishedSession(mode: string) {
+    const root = mkdtempSync(join(tmpdir(), 'swarmbeat-retry-'))
+    dirs.push(root)
+    cpSync(
+      new URL('../fixtures/legacy-swarm/persisted-root/', import.meta.url),
+      join(root, 'persisted-root'),
+      { recursive: true },
+    )
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, root)
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: root,
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(commandsPlugin)
+    const session = mock.createMockAgent('persisted-root')
+    const beat = (rawInput: string) =>
+      mock.commands.get('beat')!.handler({
+        commandId: 'cmd-retry' as never,
+        agent: session.agent,
+        rawInput,
+        attachments: [],
+        signal: new AbortController().signal,
+      } as CommandInvocation)
+    if (mode === 'in memory') {
+      expect(await beat('')).toMatchObject({ kind: 'success' })
+      await session.tools.get('post_message')!.execute({ text: '[done] completed again' }, {
+        agent: session.agent,
+        signal: new AbortController().signal,
+        concludeTurn: vi.fn(),
+      } as unknown as ToolRunContext)
+    }
+    const board = () => ctx.agySwarm.getBoard('persisted-root')!
+    return { session, beat, board }
+  }
+
+  it.each(['after restart', 'in memory'])(
+    'reopens only once for concurrent /beat goals %s',
+    async (mode) => {
+      const { beat, board, session } = await finishedSession(mode)
+      const head = board().head
+      expect(await Promise.all([beat('first'), beat('second')])).toMatchObject([
+        { kind: 'success' },
+        { kind: 'success' },
+      ])
+      expect(session.restrictions).toHaveLength(1)
+      expect(session.followups).toMatchObject([
+        { content: [{ text: '/beat first' }] },
+        { content: [{ text: '/beat second' }] },
+      ])
+      expect(board().head).toBe(head + 1)
+    },
+  )
+
+  it.each(['after restart', 'in memory'])(
+    'preserves a finished board %s when /beat cannot append and allows a single retry',
+    async (mode) => {
+      const { beat, board, session } = await finishedSession(mode)
+      const head = board().head
+      const tools = [...session.tools.keys()]
+      const prompts = [...session.promptSections.keys()]
+      vi.mocked(appendFileSync).mockImplementationOnce(() => {
+        throw new Error('ENOSPC: board.jsonl')
+      })
+      expect(await beat('dropped')).toMatchObject({ kind: 'error', text: 'ENOSPC: board.jsonl' })
+      expect(session.restrictions).toHaveLength(0)
+      expect([...session.tools.keys()]).toEqual(tools)
+      expect([...session.promptSections.keys()]).toEqual(prompts)
+      expect(session.followups).toHaveLength(0)
+      expect(board().finished).toBe(true)
+      expect(board().coordinator()?.finished).toBe(true)
+      expect(board().head).toBe(head)
+      expect(await beat('retry')).toMatchObject({ kind: 'success' })
+      expect(session.restrictions).toHaveLength(1)
+      expect(session.followups).toMatchObject([{ content: [{ text: '/beat retry' }] }])
+      expect(board().finished).toBe(false)
+      expect(board().posts().slice(head)).toMatchObject([
+        { seq: head + 1, text: '[reopened] Starting a new swarm round on this board.' },
+      ])
+    },
+  )
 
   it('reopens a finished pre-rename board after restart via /beat, preserving its projection and sequence', async () => {
     const root = mkdtempSync(join(tmpdir(), 'swarmbeat-legacy-'))

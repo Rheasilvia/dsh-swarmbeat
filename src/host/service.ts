@@ -26,6 +26,7 @@ interface SwarmEntry {
 export class AgySwarmService extends Service implements SwarmLookupProvider {
   private readonly pluginConfig: SwarmPluginConfig
   private readonly swarms = new Map<string, SwarmEntry>()
+  private readonly activations = new Map<string, Promise<SwarmEntry>>()
   private readonly sessionToSwarm = new Map<string, string>()
   private readonly waitingReaders = new Map<string, Set<(live: Board) => void>>()
   private readonly knownChildSessions = new Set<string>()
@@ -103,6 +104,22 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
       throw new Error('/beat can only be activated from a root session.')
     }
 
+    const sessionId = rootAgent.id
+    let activation = this.activations.get(sessionId)
+    if (!activation) {
+      activation = this.activateRoot(rootAgent)
+      this.activations.set(sessionId, activation)
+    }
+    try {
+      const { orchestrator } = await activation
+      this.enqueueCoordinatorGoal(rootAgent, rawGoal)
+      return { swarmId: orchestrator.swarmId, orchestrator }
+    } finally {
+      if (this.activations.get(sessionId) === activation) this.activations.delete(sessionId)
+    }
+  }
+
+  private async activateRoot(rootAgent: Agent): Promise<SwarmEntry> {
     const existingSwarmId = this.sessionToSwarm.get(rootAgent.id)
     if (existingSwarmId !== undefined) {
       const existing = this.swarms.get(existingSwarmId)
@@ -113,8 +130,7 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
             currentSelection?.model !== undefined ? { model: currentSelection.model } : {},
           )
         }
-        this.enqueueCoordinatorGoal(rootAgent, rawGoal)
-        return { swarmId: existingSwarmId, orchestrator: existing.orchestrator }
+        return existing
       }
     }
 
@@ -135,29 +151,35 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
       openBoardCommand: '',
       adapter,
     })
-    adapter.attachOrchestrator(orchestrator)
+    try {
+      adapter.attachOrchestrator(orchestrator)
 
-    const currentSelection = rootAgent.model.current()
-    if (orchestrator.board.finished) {
-      await orchestrator.reopen(
-        currentSelection?.model !== undefined ? { model: currentSelection.model } : {},
-      )
-    } else {
-      orchestrator.ensureCoordinator({
-        model: currentSelection?.model ?? 'default',
-        conversationId: rootAgent.id,
-        dshSessionId: rootAgent.id,
-      })
+      const currentSelection = rootAgent.model.current()
+      if (orchestrator.board.finished) {
+        await orchestrator.reopen(
+          currentSelection?.model !== undefined ? { model: currentSelection.model } : {},
+        )
+      } else {
+        orchestrator.ensureCoordinator({
+          model: currentSelection?.model ?? 'default',
+          conversationId: rootAgent.id,
+          dshSessionId: rootAgent.id,
+        })
+      }
+    } catch (error) {
+      adapter.dispose()
+      orchestrator.close()
+      throw error
     }
 
-    this.swarms.set(swarmId, { rootSessionId: rootAgent.id, orchestrator, adapter })
+    const entry = { rootSessionId: rootAgent.id, orchestrator, adapter }
+    this.swarms.set(swarmId, entry)
     this.sessionToSwarm.set(rootAgent.id, swarmId)
     const readers = this.waitingReaders.get(swarmId)
     this.waitingReaders.delete(swarmId)
     for (const listener of readers ?? []) listener(orchestrator.board)
 
-    this.enqueueCoordinatorGoal(rootAgent, rawGoal)
-    return { swarmId, orchestrator }
+    return entry
   }
 
   private isRootSession(agent: Agent): boolean {

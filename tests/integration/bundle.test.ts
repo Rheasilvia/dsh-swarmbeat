@@ -18,6 +18,7 @@ describe('built DSH bundles', () => {
     const manifest: unknown = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
     expect(manifest).toMatchObject({
       name: 'dsh-swarmbeat',
+      engines: { node: '24.21.0 || ^24.22.3 || >=26.13.1' },
       dsh: { bundle: { patch: './cordis.patch.yml' }, client: { platform: 'web' } },
     })
     const patch = readFileSync(join(root, 'cordis.patch.yml'), 'utf8')
