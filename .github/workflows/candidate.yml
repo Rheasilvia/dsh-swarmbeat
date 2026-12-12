@@ -27,15 +27,15 @@ jobs:
       - name: Freeze one archive for all platforms
         run: |
           test -z "$(git status --porcelain)"
-          mkdir ../candidate
-          pnpm pack --ignore-scripts --pack-destination ../candidate
-          node scripts/release.ts ../candidate/*.tgz --inventory | tee ../candidate/inventory.json
-          cd ../candidate
+          mkdir candidate
+          pnpm pack --ignore-scripts --pack-destination candidate
+          node scripts/release.ts candidate/*.tgz --inventory | tee candidate/inventory.json
+          cd candidate
           for file in *.tgz; do sha256sum "$file" > "$file.sha256"; done
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: candidate
-          path: ../candidate
+          path: candidate
           if-no-files-found: error
           retention-days: 7
 
@@ -73,9 +73,10 @@ jobs:
       - uses: actions/download-artifact@v8.0.2
         with:
           name: candidate
-          path: ../candidate
+          path: candidate
       - name: Install isolated CLI and build tools
         run: |
+          mv candidate ../candidate
           if [[ "$RUNNER_OS" == macOS ]]; then
             (cd ../candidate && shasum -a 256 -c *.sha256)
           else
@@ -130,10 +131,11 @@ jobs:
           node scripts/test-install-sources.ts ../candidate/*.tgz | tee ../reports/sources-12.log
           PATH="$(realpath ../pnpm11/node_modules/.bin):$PATH" node scripts/test-install-sources.ts ../candidate/*.tgz | tee ../reports/sources-11.log
           test -z "$(git status --porcelain)"
+      - run: mv ../reports reports
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: reports-${{ matrix.os }}-${{ matrix.host.key }}
-          path: ../reports
+          path: reports
           if-no-files-found: error
           retention-days: 7
 
@@ -151,13 +153,13 @@ jobs:
       - uses: actions/download-artifact@v8.0.2
         with:
           name: candidate
-          path: ../candidate
+          path: candidate
       - uses: actions/download-artifact@v8.0.2
         with:
           pattern: reports-*
-          path: ../reports
+          path: reports
           merge-multiple: true
       - run: npm install --global pnpm@12.29.0
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: pnpm run build
-      - run: node scripts/release.ts ../candidate/*.tgz ../reports --cross-platform
+      - run: node scripts/release.ts candidate/*.tgz reports --cross-platform
