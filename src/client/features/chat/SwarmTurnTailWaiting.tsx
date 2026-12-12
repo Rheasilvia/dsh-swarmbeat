@@ -37,7 +37,7 @@ export function SwarmTurnTailWaiting({
       aria-live="polite"
     >
       <span className={css['glyph']}>
-        <SwarmGlyph size={14} strokeWidth={1.5} />
+        <SwarmGlyph size={14} />
       </span>
       <span className={css['text']}>{`${t('chat.turnTail.workersRunning')}${workerSummary}…`}</span>
     </output>

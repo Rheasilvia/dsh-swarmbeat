@@ -20,7 +20,7 @@ const EMPTY_ACTIVITIES: readonly SessionActivity[] = Object.freeze([])
 
 const SwarmActivityIcon = withSlotErrorBoundary(
   function SwarmActivityIcon() {
-    return createElement(SwarmGlyph, { size: 16, strokeWidth: 1.4 })
+    return createElement(SwarmGlyph, { size: 16 })
   },
   {
     fallback: () =>
