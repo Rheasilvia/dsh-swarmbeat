@@ -44,3 +44,4 @@ $ dsh web --dump-config
 - 用 `dsh web --host 127.0.0.1 --port 0 --no-open` 启动，真实 Chrome 中关闭首次引导，Plugins 页显示 SwarmBeat。记录并转发真实 `window.__ModuleLoader__.load` 调用，104 项注册中仅一项 ID 为 `dsh-swarmbeat`。未输入凭据或调用模型。
 - 旧清单、旧客户端注册和旧联调断言分别在迁移前失败。迁移后 `pnpm run check` 通过 141 个测试，另一个临时 DSH_HOME 中 `pnpm run dev:dsh:link -- --skip-build` 通过。`pnpm run test:pack-smoke` 在独立档案中验证安装包入口、声明、语言包、图标、补丁与注册。
 - `git remote get-url origin` 核实仓库仍为 `Rheasilvia/dsh-agy-swarm`，保留仓库地址。历史 ADR、旧工单、两项偏好存储键保留原标识。README 安装示例使用本地压缩包。协议记录、磁盘定位、资源路由与工具名保持兼容。
+- 补充负例。在独立临时副本的 `lib/tools.js` 引用未随包发出的 `./shared-missing.js`，原冒烟错误通过。增加递归检查后，同一负例在安装目录报告缺失文件，原始包仍通过。该检查覆盖四个入口的相对导入，宿主提供的依赖仍由真实 Web 验证。

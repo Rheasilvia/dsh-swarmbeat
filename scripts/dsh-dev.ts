@@ -5,6 +5,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { runInNewContext } from 'node:vm'
+import ts from 'typescript'
 import { z } from 'zod'
 
 const DEFAULT_DSH_CLI_VERSION = '0.2.3-alpha.4'
@@ -176,6 +177,18 @@ function assertSwarmRowsInDumpConfig(dumpOutput: string): void {
   }
 }
 
+function verifyBundleImports(file: string, seen: Set<string>): void {
+  if (seen.has(file)) return
+  seen.add(file)
+  const source = readFileSync(file, 'utf8')
+  ok(source.length > 0, `Empty bundle file: ${file}`)
+  for (const { fileName } of ts.preProcessFile(source, true, true).importedFiles) {
+    if (fileName.startsWith('./') || fileName.startsWith('../')) {
+      verifyBundleImports(resolve(dirname(file), fileName), seen)
+    }
+  }
+}
+
 function verifyInstalledBundle(dshHome: string): void {
   const web = createRequire(join(dshHome, 'profiles/web/package.json'))
   const manifest = web.resolve('dsh-swarmbeat/package.json')
@@ -188,11 +201,12 @@ function verifyInstalledBundle(dshHome: string): void {
       exports: z.record(z.string(), z.unknown()),
     })
     .parse(JSON.parse(readFileSync(manifest, 'utf8')))
+  const checkedFiles = new Set<string>()
   for (const entry of [...HOST_ENTRIES, 'dsh-swarmbeat/client']) {
     const subpath = entry.replace(pkg.name, '.')
     const { types } = z.object({ types: z.string() }).parse(pkg.exports[subpath])
     ok(readFileSync(join(root, types)).length > 0)
-    ok(readFileSync(web.resolve(entry)).length > 0)
+    verifyBundleImports(web.resolve(entry), checkedFiles)
   }
   for (const entry of HOST_ENTRIES) {
     for (const lang of ['en', 'zh']) {
