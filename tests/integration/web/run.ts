@@ -73,6 +73,7 @@ async function run() {
     HOME: home,
     DSH_HOME: dshHome,
     DSH_TELEMETRY_DISABLED: '1',
+    pnpm_config_package_import_method: 'copy',
     DSH_AGENTS_HOME: join(home, '.agents'),
     DEEPSEEK_API_KEY: 'local-model-only',
     DEEPSEEK_BASE_URL: provider.url,
@@ -139,6 +140,7 @@ async function run() {
   tab.setDefaultTimeout(12500)
 
   const errors: string[] = []
+  report['pageErrors'] = errors
   tab.on('pageerror', (e) => errors.push(e.name))
   async function record(step: string) {
     assert.deepEqual(errors, [])
@@ -155,6 +157,10 @@ async function run() {
   const manifest = z
     .object({ name: z.literal('dsh-swarmbeat'), version: z.string() })
     .parse(profile('dsh-swarmbeat/package.json'))
+  const source = z
+    .object({ dependencies: z.object({ 'dsh-swarmbeat': z.string() }) })
+    .parse(profile('./package.json'))
+  assert.equal(source.dependencies['dsh-swarmbeat'], 'file:' + tarball)
   report['plugin'] = manifest
   console.log({ version, manifest, sha256 })
   await start(tab)

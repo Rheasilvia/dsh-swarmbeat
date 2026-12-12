@@ -1,0 +1,23 @@
+{
+  "os": "linux-x64",
+  "node": "v24.24.0",
+  "revision": "1db674c-fault",
+  "sha256": "ca25c8ca5eb0e958e9d24bac8caa00912a7719839613fe9825ef5cc368ce15bc",
+  "profile": "web",
+  "install": "CLI plugin --profile web add local .tgz",
+  "model": "scripted loopback HTTP",
+  "steps": [
+    "enabled",
+    "goal",
+    "parked"
+  ],
+  "browser": "159.0.8154.58",
+  "pageErrors": [],
+  "dsh": "0.2.3-alpha.4",
+  "plugin": {
+    "name": "dsh-swarmbeat",
+    "version": "0.1.0"
+  },
+  "error": "locator.waitFor: Timeout 12500ms exceeded.\nCall log:\n  - waiting for getByRole('button', { name: /Session panel .*Swarm 2/ }) to be visible\n",
+  "result": "fail"
+}
