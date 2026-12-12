@@ -35,11 +35,18 @@ Linux x64 开发环境测试使用本机脚本化模型，覆盖协作、重启�
 
 若市场目录尚未同步，可直接通过下方的 npm 包名或 GitHub Release 压缩包安装。
 
-### npm 与 CLI
+### DSH 桌面端与 Web（应用内安装）
 
-在 **Desktop** 或 **Web**（`dsh web`）中打开「插件 → 添加插件 → 安装第三方插件」，在「包名或地址」中输入 `dsh-swarmbeat`，点击「安装」，核对 `dsh-swarmbeat` 和版本后选择「立即启用」。如有提示，重启应用。`desktop` 和 Web 使用独立的配置档案。
+在 **DSH Desktop（桌面端）** 或 **DSH Web**（`dsh web`）中直接通过图形界面安装，无需打开终端：
+
+1. 打开「插件 → 添加插件 → 安装第三方插件」。
+2. 在「包名或地址」中输入 `dsh-swarmbeat`，点击「安装」。
+3. 核对 `dsh-swarmbeat` 和版本后，选择「立即启用」。
+4. 如有提示，重启应用。`desktop` 与 Web 使用独立的配置档案。
 
 > 新版本发布后 24 小时内，pnpm 的发布时长限制可能跳过未指定版本的安装；此时请显式使用 `dsh-swarmbeat@0.1.1`。
+
+### CLI 安装（Web 与 Desktop）
 
 通过 **Web CLI** 安装时，先停止运行中的服务，确认 PATH 中有对应版本的 DSH CLI（例如 `@deepseek-ai/dsh@0.3.0-rc.1`）和 pnpm，重启时保持 `DSH_HOME` 一致。
 

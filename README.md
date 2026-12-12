@@ -35,11 +35,18 @@ With `dshmarket` installed in DSH Web or Desktop:
 
 If the catalog has not synced yet, install directly via npm or the GitHub Release archive below.
 
-### npm and CLI
+### DSH Desktop and Web (In-App)
 
-In **Desktop** or **Web** (`dsh web`), open **Plugins → Add plugin → Install a third-party plugin**, enter `dsh-swarmbeat` in **Package name or address**, click **Install**, verify `dsh-swarmbeat` and the version, then choose **Enable now**. Restart if prompted. Desktop’s `desktop` profile is separate from Web.
+Install directly in **DSH Desktop** or **DSH Web** (`dsh web`) without using a terminal:
+
+1. Open **Plugins → Add plugin → Install a third-party plugin**.
+2. Enter `dsh-swarmbeat` in **Package name or address** and click **Install**.
+3. Verify `dsh-swarmbeat` and the version, then choose **Enable now**.
+4. Restart if prompted. Desktop’s `desktop` profile is separate from Web.
 
 > Within 24 hours of a new release, pnpm’s release-age gate may skip unpinned tags. Use `dsh-swarmbeat@0.1.1` explicitly during that window.
+
+### CLI (Web and Desktop)
 
 For **Web CLI**, stop any running server, put the matching DSH CLI (for example, `@deepseek-ai/dsh@0.3.0-rc.1`) and pnpm on your PATH, and keep the same `DSH_HOME` when restarting.
 
