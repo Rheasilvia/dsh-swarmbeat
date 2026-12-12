@@ -1,6 +1,8 @@
 import type { ISessions, SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionActivity } from '@deepseek-ai/dsh-client-ui-session-panel/client'
 import { createElement } from 'react'
+import type { SwarmMemberView } from '@shared'
+import { canOpenWorkerChat } from '@client/domain/member-display'
 import { SWARM_LOCALE_NAMESPACE } from '@client/domain/locales'
 import { readSwarmProjection } from '@client/domain/projection-reader'
 import {
@@ -16,7 +18,60 @@ import type {
 } from './slot-types.ts'
 import { useSessionSwarmProjection, withSlotErrorBoundary } from './slot-wrappers.ts'
 
-const EMPTY_ACTIVITIES: readonly SessionActivity[] = Object.freeze([])
+interface PanelItem {
+  readonly id: string
+  readonly text: string
+  readonly status: 'waiting' | 'running' | 'done' | 'inactive'
+  readonly action: { readonly kind: 'goto'; readonly onClick: () => void }
+}
+
+function workerSource<Item>(
+  sessions: ISessions,
+  title: () => string,
+  toItem: (member: SwarmMemberView, done: boolean, swarmId: string) => Item,
+) {
+  return {
+    id: 'agy-swarm',
+    title,
+    order: 260,
+    observe(sessionId: string) {
+      let cachedList: SessionListState | undefined
+      let cached: readonly Item[] = []
+      return {
+        getSnapshot() {
+          const list = sessions.list.getSnapshot()
+          if (list !== cachedList) {
+            cachedList = list
+            const projection = readSwarmProjection(list.projectionsBySession, sessionId)
+            cached =
+              projection === null
+                ? []
+                : deriveWorkerSurfaceSummary(projection)
+                    .allWorkers.filter((member) => !member.killed)
+                    .map((member) =>
+                      toItem(member, projection.finished || member.finished, projection.swarmId),
+                    )
+          }
+          return cached
+        },
+        subscribe: (listener: () => void) => sessions.list.subscribe(listener),
+      }
+    },
+  }
+}
+
+interface PanelActivities {
+  register: (activity: ReturnType<typeof workerSource<PanelItem>>) => () => void
+}
+
+function isPanelActivities(service: unknown): service is PanelActivities {
+  return (
+    typeof service === 'object' &&
+    service !== null &&
+    'register' in service &&
+    typeof service.register === 'function'
+  )
+}
 
 const SwarmActivityIcon = withSlotErrorBoundary(
   function SwarmActivityIcon() {
@@ -65,10 +120,35 @@ const SwarmSessionActionsSlot = withSlotErrorBoundary(
   { getResetKeys: (props) => [props.sessionId] },
 )
 
+type Install = () => () => void
+
+function activityRegistration() {
+  const available: { panel?: Install; legacy?: Install } = {}
+  let active: Install | undefined
+  let dispose: (() => void) | undefined
+  function select() {
+    const next = available.panel ?? available.legacy
+    if (active === next) return
+    dispose?.()
+    active = next
+    dispose = next?.()
+  }
+  return (kind: keyof typeof available, install: Install) => {
+    available[kind] = install
+    select()
+    return () => {
+      delete available[kind]
+      select()
+    }
+  }
+}
+
 export function registerActivitySource({
   ctx,
   t,
   injectOpenSurface,
+  openSwarmBoard,
+  openWorkerChat,
 }: SwarmClientRegistryDeps): void {
   ctx.slots.inject('conversation.session.panel.activity.icon', () =>
     ctx.slots.register(
@@ -80,66 +160,75 @@ export function registerActivitySource({
     ),
   )
 
-  ctx.inject(['sessions', 'sessionActivities'], (scope) => {
-    const clientSessions = (scope as unknown as { readonly sessions: ISessions }).sessions
-    const unregisterSource = scope.sessionActivities.registerSource({
-      id: 'agy-swarm',
-      title: () => t('section.title'),
-      observe: (sessionId) => {
-        let cachedList: SessionListState | undefined
-        let cached: readonly SessionActivity[] = EMPTY_ACTIVITIES
-        return {
-          getSnapshot: () => {
-            const list = clientSessions.list.getSnapshot()
-            if (list !== cachedList) {
-              cachedList = list
-              const projection = readSwarmProjection(list.projectionsBySession, sessionId)
-              cached =
-                projection === null
-                  ? EMPTY_ACTIVITIES
-                  : deriveWorkerSurfaceSummary(projection)
-                      .allWorkers.filter((member) => !member.killed)
-                      .map((member) => ({
-                        id: member.name,
-                        status:
-                          projection.finished || member.finished
-                            ? 'done'
-                            : member.state === 'working'
-                              ? 'running'
-                              : 'inactive',
-                      }))
-            }
-            return cached
-          },
-          subscribe: (listener) => clientSessions.list.subscribe(listener),
-        }
-      },
-    })
-    scope.effect(() => unregisterSource)
+  const register = activityRegistration()
+  const title = () => t('section.title')
+  ctx.inject(['sessions', 'sessionPanelActivities'], (scope) => {
+    const panel: unknown = scope.get('sessionPanelActivities')
+    if (!isPanelActivities(panel)) return
+    const sessions = (scope as unknown as { readonly sessions: ISessions }).sessions
+    scope.effect(() =>
+      register('panel', () =>
+        panel.register(
+          workerSource<PanelItem>(sessions, title, (member, done, swarmId) => ({
+            id: member.name,
+            text: '@' + member.name,
+            status: done
+              ? 'done'
+              : member.state === 'working'
+                ? 'running'
+                : member.state === 'waiting'
+                  ? 'waiting'
+                  : 'inactive',
+            action: {
+              kind: 'goto',
+              onClick: () =>
+                canOpenWorkerChat(member) ? openWorkerChat(member) : openSwarmBoard(swarmId),
+            },
+          })),
+        ),
+      ),
+    )
   })
 
-  ctx.slots.inject('conversation.session.panel.section', () =>
-    ctx.slots.register(
-      {
-        name: 'conversation.session.panel.section',
-        id: 'agy-swarm',
-        order: 260,
-        label: () => t('section.title'),
-        locale: SWARM_LOCALE_NAMESPACE,
-        inject: injectOpenSurface,
-      },
-      SwarmSessionSectionSlot,
-    ),
-  )
-
-  ctx.slots.inject('conversation.session.panel.section.actions', () =>
-    ctx.slots.register(
-      {
-        name: 'conversation.session.panel.section.actions',
-        key: 'agy-swarm',
-        locale: SWARM_LOCALE_NAMESPACE,
-      },
-      SwarmSessionActionsSlot,
-    ),
-  )
+  ctx.inject(['sessions', 'sessionActivities'], (scope) => {
+    const sessions = (scope as unknown as { readonly sessions: ISessions }).sessions
+    scope.effect(() =>
+      register('legacy', () => {
+        const releaseSource = scope.sessionActivities.registerSource(
+          workerSource<SessionActivity>(sessions, title, (member, done) => ({
+            id: member.name,
+            status: done ? 'done' : member.state === 'working' ? 'running' : 'inactive',
+          })),
+        )
+        const releaseSection = ctx.slots.inject('conversation.session.panel.section', () =>
+          ctx.slots.register(
+            {
+              name: 'conversation.session.panel.section',
+              id: 'agy-swarm',
+              order: 260,
+              label: () => t('section.title'),
+              locale: SWARM_LOCALE_NAMESPACE,
+              inject: injectOpenSurface,
+            },
+            SwarmSessionSectionSlot,
+          ),
+        )
+        const releaseActions = ctx.slots.inject('conversation.session.panel.section.actions', () =>
+          ctx.slots.register(
+            {
+              name: 'conversation.session.panel.section.actions',
+              key: 'agy-swarm',
+              locale: SWARM_LOCALE_NAMESPACE,
+            },
+            SwarmSessionActionsSlot,
+          ),
+        )
+        return () => {
+          releaseActions()
+          releaseSection()
+          releaseSource()
+        }
+      }),
+    )
+  })
 }

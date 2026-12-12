@@ -96,6 +96,31 @@ const verified = '@coordinator [done] Both checks agree with README.'
 const summary =
   'Both checks passed. Use /beat in a root session. The default workspace mode is inherit.'
 
+async function checkPanel(
+  page: Page,
+  state: 'running' | 'waiting' | 'done',
+  record: Evidence,
+  step = 'panel-' + state,
+) {
+  const toggle = page.getByRole('button', { name: /^Session panel( |$)/ })
+  await toggle.click()
+  const section = page.locator('[data-session-panel-activities="agy-swarm"]')
+  for (const worker of ['commands', 'defaults', 'verifier']) {
+    const expected = worker === 'commands' || state === 'done' ? state : 'running'
+    const row = section.locator(
+      `[data-activity-row="${worker}"][data-activity-status="${expected}"]`,
+    )
+    await row
+      .locator('[data-activity-text]')
+      .getByText('@' + worker, { exact: true })
+      .waitFor()
+  }
+  assert.equal(await section.locator('[data-activity-row]').count(), 3)
+  await record(step)
+  await toggle.click()
+  await section.waitFor({ state: 'hidden' })
+}
+
 async function expectActivity(page: Page, version: string, count: number) {
   if (version === '0.2.2-rc.5') {
     const { button, bar } = view(page)
@@ -138,6 +163,7 @@ export async function review(page: Page, model: Provider, record: Evidence, vers
   const post = (seq: number) => board.locator('article[data-seq="' + seq + '"]')
   await post(4).getByText(progress).waitFor()
   await expectActivity(page, version, 2)
+  if (version === '0.3.0-alpha.1') await checkPanel(page, 'waiting', record)
   await record('waiting')
   update.call('post_message', { text: mention })
   const wake = await model.next('commands')
@@ -153,6 +179,7 @@ export async function review(page: Page, model: Provider, record: Evidence, vers
   await post(5).getByText(mention).waitFor()
   await button('@commands working').waitFor()
   await expectActivity(page, version, 3)
+  if (version === '0.3.0-alpha.1') await checkPanel(page, 'running', record)
   assert.equal(await board.getByRole('textbox').count(), 0)
   assert.deepEqual(
     await board
@@ -205,6 +232,7 @@ export async function review(page: Page, model: Provider, record: Evidence, vers
   assert.match(finish.result, /"seq":8/)
   finish.say(summary)
   await post(8).getByText(summary).waitFor()
+  if (version === '0.3.0-alpha.1') await checkPanel(page, 'done', record)
   await bar.waitFor({ state: 'hidden' })
   await button('Collapse right sidebar').click()
   await send('Can we continue a normal conversation?')
@@ -225,7 +253,7 @@ async function noCommand(page: Page) {
   await input.fill('')
 }
 
-export async function toggle(page: Page, record: Evidence) {
+export async function toggle(page: Page, record: Evidence, version?: string) {
   const { button, enabled, discover, input } = view(page)
   const disabled = page.getByRole('switch', {
     name: 'Enable SwarmBeat',
@@ -248,6 +276,7 @@ export async function toggle(page: Page, record: Evidence) {
   await input.press('Escape')
   await input.fill('')
   await openOriginal(page)
+  if (version === '0.3.0-alpha.1') await checkPanel(page, 'done', record, 'panel-re-enabled')
   await record('re-enabled')
 }
 
@@ -264,9 +293,10 @@ async function openOriginal(page: Page) {
   assert.equal(await bar.count(), 0)
 }
 
-export async function history(page: Page, model: Provider, record: Evidence) {
+export async function history(page: Page, model: Provider, record: Evidence, version?: string) {
   const { button, board, activate, bar, text } = view(page)
   await openOriginal(page)
+  if (version === '0.3.0-alpha.1') await checkPanel(page, 'done', record, 'panel-history')
   await record('history')
   await button('Collapse right sidebar').click()
   const again = '/beat Recheck the previous review.'
