@@ -1,0 +1,191 @@
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { arch, platform, tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { stripVTControlCharacters } from 'node:util'
+import { z } from 'zod'
+import { listen } from '../web/provider.ts'
+import { history, review, startReview, toggle, uninstalled, view } from '../web/scenario.ts'
+import { Desktop } from './app.ts'
+import { runtime } from './runtime.ts'
+
+const [repoArg, archiveArg, out, revision] = process.argv.slice(2)
+assert(
+  repoArg && archiveArg && archiveArg.endsWith('.tgz') && out && revision,
+  'Usage: pnpm run test:desktop DSH_SOURCE CANDIDATE.tgz OUTPUT REVISION',
+)
+const repo = resolve(repoArg)
+const archive = resolve(archiveArg)
+const output = resolve(out)
+const sha256 = createHash('sha256').update(readFileSync(archive)).digest('hex')
+mkdirSync(output)
+const home = mkdtempSync(join(tmpdir(), 'swarmbeat-desktop-'))
+const model = await listen()
+const app = new Desktop()
+const steps: string[] = []
+const report: Record<string, unknown> = {
+  os: platform() + '-' + arch(),
+  profile: 'desktop',
+  install: 'Electron Plugins and Desktop CLI, local .tgz',
+  model: 'scripted HTTP loopback',
+  revision,
+  sha256,
+  steps,
+}
+const name = 'dsh-swarmbeat'
+const profile = join(home, '.dsh/profiles/desktop')
+const web = join(home, '.dsh/profiles/web/package.json')
+const plugin = join(profile, 'node_modules', name, 'package.json')
+let interrupted = false
+function interrupt() {
+  interrupted = true
+  void app.stop()
+}
+process.once('SIGTERM', interrupt)
+process.once('SIGINT', interrupt)
+
+async function run() {
+  const host = await runtime(repo, home, model.url)
+  Object.assign(report, host.versions)
+  function cli(...args: string[]) {
+    const res = host.cli(...args)
+    assert.equal(res.status, 0, res.stderr)
+    return res.stdout.trim()
+  }
+  function check(step: string) {
+    assert(!interrupted)
+    steps.push(step)
+    console.log('OK', step)
+  }
+  const command = ['plugin', '--profile', 'desktop']
+  assert.equal(cli('--version'), host.versions.dsh)
+  const first = host.cli(...command, 'list')
+  assert.equal(first.status, 1)
+  assert.match(first.stderr, /initialize its profile, then fully quit/)
+  assert(!existsSync(profile))
+  check('uninitialized')
+  cli('plugin', '--profile', 'web', 'list')
+  const before = readFileSync(web, 'utf8')
+  let page = await app.start(host)
+  report['agent'] = await page.evaluate(() => navigator.userAgent)
+  assert.match(String(report['agent']), /Electron\//)
+  assert(existsSync(join(profile, 'package.json')))
+  async function record(step: string) {
+    assert.deepEqual(app.errors, [])
+    assert.equal(await page.getByTestId('swarm-slot-error-fallback').count(), 0)
+    await page.screenshot({
+      path: join(output, step + '.png'),
+      animations: 'disabled',
+      scale: 'css',
+      mask: [page.getByText(/token=|\/home\/|\/Users\/|\/tmp\//)],
+    })
+    check(step)
+  }
+  const { button, enabled } = view(page)
+  await button('Plugins').click()
+  await button('Choose how to add a plugin').click()
+  await page.getByRole('menuitem', { name: /Install a third-party/ }).click()
+  await page.getByRole('textbox', { name: 'Package name or address' }).fill(archive)
+  await button('Install').click()
+  const installed = page.getByRole('dialog', { name: 'Installed', exact: true })
+  await installed.waitFor({ timeout: 90000 })
+  await installed.getByText('Tarball', { exact: true }).waitFor()
+  const manifest = z
+    .object({ name: z.literal(name), version: z.string() })
+    .parse(JSON.parse(readFileSync(plugin, 'utf8')))
+  report['plugin'] = manifest
+  await installed.getByText('Version ' + manifest.version).waitFor()
+  await record('installed')
+  await button('Enable now').click()
+  await enabled.waitFor()
+  const declaration = z
+    .object({
+      dependencies: z.record(z.string(), z.string()),
+      dsh: z.object({ profile: z.object({ bundles: z.array(z.string()) }) }),
+    })
+    .parse(JSON.parse(readFileSync(join(profile, 'package.json'), 'utf8')))
+  assert.equal(declaration.dependencies[name], 'file:' + archive)
+  assert.equal(declaration.dsh.profile.bundles.filter((value) => value === name).length, 1)
+  assert.equal(readFileSync(web, 'utf8'), before)
+  const workspace = join(home, 'Review')
+  mkdirSync(workspace)
+  await startReview(page, workspace, model, record)
+  await review(page, model, record)
+  await toggle(page, record)
+  await app.stop()
+  assert(cli(...command, 'list').includes(name))
+  page = await app.start(host)
+  await history(page, model, record)
+  await record('second-round')
+  assert(app.routes.has('GET /api/agy-swarm/snapshot 200'))
+  assert(app.routes.has('GET /api/agy-swarm/events 200'))
+  assert([...app.routes].every((route) => route.startsWith('GET ')))
+  assert(app.frames.includes('snapshot'))
+  for (const seq of [5, 9, 10])
+    assert.equal(
+      app.frames.filter((frame) => frame === 'message #' + seq).length,
+      1,
+      'event #' + seq,
+    )
+  check('read-only-events')
+  await app.stop()
+  cli(...command, 'remove', name)
+  assert(!existsSync(plugin))
+  page = await app.start(host)
+  await uninstalled(page, model, record)
+  await app.stop()
+  cli(...command, 'add', archive)
+  assert(cli(...command, 'list').includes(name))
+  page = await app.start(host)
+  await view(page).button('Plugins').click()
+  await view(page).enabled.waitFor()
+  await view(page).button('New session').filter({ hasText: 'New Session' }).click()
+  await view(page).discover()
+  await record('cli-installed')
+  await app.stop()
+  cli(...command, 'remove', name)
+  assert.equal(readFileSync(web, 'utf8'), before)
+  check('web-unchanged')
+}
+try {
+  await run()
+  report['result'] = 'pass'
+} catch (error) {
+  const reason = stripVTControlCharacters(
+    error instanceof Error ? error.message : 'Unexpected error',
+  )
+    .replaceAll(home, '<temp>')
+    .replaceAll(repo, '<host>')
+    .replaceAll(archive, '<archive>')
+    .replaceAll(process.cwd(), '<repo>')
+    .replace(/token=[^\s]+/gu, 'token=<redacted>')
+    .replace(/\/(?:home|Users)\/[^\s]+/gu, '<path>')
+    .split('\n')
+    .slice(0, 4)
+    .join('\n')
+  report['error'] = reason
+  report['result'] = interrupted ? 'interrupted' : 'fail'
+  console.error(reason)
+  process.exitCode = 1
+  if (app.page && !app.page.isClosed()) {
+    await app.page
+      .screenshot({
+        path: join(output, 'failure.png'),
+        timeout: 4000,
+        scale: 'css',
+        mask: [
+          app.page.locator('input,textarea'),
+          app.page.getByText(/token=|\/home\/|\/Users\/|\/tmp\//),
+        ],
+      })
+      .catch(() => undefined)
+  }
+} finally {
+  report['routes'] = [...app.routes]
+  report['frames'] = [...new Set(app.frames)]
+  writeFileSync(join(output, 'report.json'), JSON.stringify(report, null, 2) + '\n')
+  await app.stop()
+  model.close()
+  rmSync(home, { recursive: true, force: true })
+}

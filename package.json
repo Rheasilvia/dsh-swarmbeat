@@ -95,6 +95,7 @@
     "test:pack-smoke": "tsx scripts/dsh-dev.ts pack-smoke",
     "check": "pnpm run verify:no-comments && pnpm run lint:boundaries && pnpm run lint && pnpm run typecheck && pnpm run build && pnpm run build:playground && pnpm run test",
     "prepare": "tsx scripts/prepare.ts",
+    "test:desktop": "tsx tests/integration/desktop/run.ts",
     "test:web": "tsx tests/integration/web/run.ts"
   },
   "dependencies": {
