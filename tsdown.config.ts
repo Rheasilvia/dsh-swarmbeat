@@ -118,10 +118,7 @@ function createClientCssPlugin(packageId: string, packageDir: string): TsdownPlu
         ([pathKey, cssText]) =>
           `${JSON.stringify(pathKey)}: { text: () => ${JSON.stringify(cssText)} }`,
       )
-      const replacement =
-        stylesheetEntries.length === 0
-          ? ''
-          : `, meta: () => ({ stylesheets: {${stylesheetEntries.join(',')}} })`
+      const replacement = `{ ${stylesheetEntries.join(',')} }`
       const output = new Rolldown.RolldownMagicString(code)
       output.overwrite(markerIndex, markerIndex + STYLE_MARKER.length, replacement)
       return output
@@ -205,9 +202,9 @@ const clientConfig: UserConfig = {
   outputOptions: {
     entryFileNames: 'client.js',
     sourcemapExcludeSources: false,
-    banner: 'window.__ModuleLoader__.load({ id: "dsh-swarmbeat", factory: (require) => {',
+    banner: `(() => { const swarmbeatMetadata = () => ({ stylesheets: ${STYLE_MARKER} }); window.__ModuleLoader__.load({ id: "dsh-swarmbeat", meta: swarmbeatMetadata, factory: (require) => {`,
     intro: 'var module = { exports: {} }; var exports = module.exports;',
-    footer: `return module.exports; }${STYLE_MARKER} });`,
+    footer: 'return module.exports; } }); })();',
   },
 }
 
