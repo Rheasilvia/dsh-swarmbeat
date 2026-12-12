@@ -106,18 +106,20 @@ function verifyEvidence(dir: string, candidate: ReturnType<typeof inventory>) {
             revision: z.literal(candidate.revision),
             profile: z.literal(profile),
             dsh: z.literal(dsh),
-            desktop: profile === 'desktop' ? z.literal(dsh) : z.undefined(),
+            desktop: profile === 'desktop' ? z.literal(dsh) : z.undefined().optional(),
             plugin: z.object({ name: z.literal(candidate.name), version: pluginVersion }),
             result: z.literal('pass'),
             steps: z.array(z.string()),
           })
           .parse(JSON.parse(content))
         const required = [
+          'enabled',
           'goal',
           'parked',
           'waiting',
           'board',
           'members',
+          'member-chat',
           'graph',
           'overview',
           'finished',
@@ -128,8 +130,22 @@ function verifyEvidence(dir: string, candidate: ReturnType<typeof inventory>) {
           'second-round',
           'uninstalled',
         ]
+        if (key === 'alpha')
+          required.push(
+            'panel-waiting',
+            'panel-running',
+            'panel-done',
+            'panel-re-enabled',
+            'panel-history',
+          )
         if (profile === 'desktop')
-          required.push('read-only-events', 'cli-installed', 'web-unchanged')
+          required.push(
+            'uninitialized',
+            'installed',
+            'read-only-events',
+            'cli-installed',
+            'web-unchanged',
+          )
         assert(required.every((step) => report.steps.includes(step)))
       })
     }

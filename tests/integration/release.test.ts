@@ -69,3 +69,58 @@ it('rejects reports for another candidate even when every evidence file exists',
   expect(result.stderr).toContain('profiles-rc.jsonl')
   expect(result.stderr).toContain('sources-12.log')
 })
+
+let inventory: { revision: string | null; sha256: string; version: string } | undefined
+function currentCandidate() {
+  inventory ??= z
+    .object({ revision: z.string().nullable(), sha256: z.string(), version: z.string() })
+    .parse(JSON.parse(run('--inventory').stdout))
+  return inventory
+}
+
+const webSteps =
+  'enabled goal parked waiting board graph overview members member-chat finished disabled re-enabled history reopened second-round uninstalled'.split(
+    ' ',
+  )
+
+function writeWebReport(input: string, key: string, dsh: string, steps: string[]) {
+  mkdirSync(join(input, 'web-' + key), { recursive: true })
+  const candidate = currentCandidate()
+  writeFileSync(
+    join(input, 'web-' + key, 'report.json'),
+    JSON.stringify({
+      revision: candidate.revision,
+      sha256: candidate.sha256,
+      profile: 'web',
+      dsh,
+      plugin: { name: 'dsh-swarmbeat', version: candidate.version },
+      result: 'pass',
+      steps,
+    }),
+  )
+}
+
+it('accepts a Web report that omits the Desktop app version', () => {
+  const input = join(dir, 'web-only')
+  writeWebReport(input, 'base', '0.2.3-alpha.4', webSteps)
+  const result = run(input)
+  expect(result.status).toBe(1)
+  expect(result.stderr).toContain('desktop-base/report.json missing')
+  expect(result.stderr).not.toContain('web-base/report.json')
+})
+
+it('blocks missing activation, member conversation and alpha panel checks despite passing labels', () => {
+  const input = join(dir, 'incomplete')
+  writeWebReport(input, 'rc', '0.2.2-rc.5', webSteps.slice(1))
+  writeWebReport(
+    input,
+    'base',
+    '0.2.3-alpha.4',
+    webSteps.filter((step) => step !== 'member-chat'),
+  )
+  writeWebReport(input, 'alpha', '0.3.0-alpha.1', webSteps)
+  const result = run(input)
+  expect(result.status).toBe(1)
+  for (const key of ['rc', 'base', 'alpha'])
+    expect(result.stderr).toContain(`web-${key}/report.json failed`)
+})
