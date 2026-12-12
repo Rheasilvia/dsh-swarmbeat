@@ -285,6 +285,11 @@ export async function toggle(page: Page, record: Evidence, version?: string) {
 
 async function openOriginal(page: Page) {
   const { button, board, tab, bar } = view(page)
+  const workspace = page
+    .getByRole('treeitem', { name: /^Review\b/ })
+    .and(page.locator('[aria-expanded]'))
+  await workspace.waitFor()
+  if ((await workspace.getAttribute('aria-expanded')) === 'false') await workspace.click()
   await page.getByRole('treeitem', { name: /README review/ }).click()
   await button('/beat').click()
   await tab('Board').click()

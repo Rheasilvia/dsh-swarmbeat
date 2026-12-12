@@ -106,34 +106,23 @@ async function run() {
   await installed.getByText('Tarball', { exact: true }).waitFor()
   const packageInfo = z.object({ name: z.literal(name), version: z.string() })
   const manifest = packageInfo.parse(JSON.parse(readFileSync(plugin, 'utf8')))
-  const listings: string[] = []
-  report['cliListings'] = listings
   function verifyInstallation() {
-    const listing = cli(...command, 'list', '--json', '--depth=0')
-    assert(listing, 'Desktop CLI returned no package list')
     const dependency = z.object({ version: z.literal(manifest.version) })
-    const packages = z.tuple([z.object({ dependencies: z.object({ [name]: dependency }) })])
-    const [current] = z
-      .tuple([
-        z.object({
-          path: z.string(),
-          dependencies: z.record(z.string(), z.unknown()).optional(),
-        }),
-      ])
-      .parse(JSON.parse(listing))
-    assert.equal(
-      realpathSync.native(current.path),
-      realpathSync.native(profile),
-      'Unexpected Desktop profile',
-    )
-    if (process.platform === 'win32' && current.dependencies?.[name] === undefined) {
-      const locked = cli(...command, 'list', '--json', '--depth=0', '--lockfile-only')
-      packages.parse(JSON.parse(locked))
-      listings.push('lockfile and installed manifest')
-      console.log('NOTE Windows list omitted the package. Verified lockfile and installed files.')
-    } else {
-      packages.parse(JSON.parse(listing))
-      listings.push('direct dependency and installed manifest')
+    const listing = z.tuple([
+      z.object({
+        path: z.string(),
+        dependencies: z.object({ [name]: dependency }),
+      }),
+    ])
+    for (const flags of [[], ['--lockfile-only']]) {
+      const output = cli(...command, 'list', '--json', '--depth=0', ...flags)
+      assert(output, 'Desktop CLI returned no package list')
+      const [current] = listing.parse(JSON.parse(output))
+      assert.equal(
+        realpathSync.native(current.path),
+        realpathSync.native(profile),
+        'Unexpected Desktop profile',
+      )
     }
     const saved = z
       .object({ dependencies: z.record(z.string(), z.string()) })
