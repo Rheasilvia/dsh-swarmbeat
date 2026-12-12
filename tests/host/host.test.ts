@@ -900,6 +900,12 @@ describe('host package', () => {
       head: 2,
       messages: [{ seq: 1 }, { seq: 2, text: '[done] hello before restart' }],
     })
+    const events = await mock.routes
+      .get('/api/agy-swarm/events')!
+      .fetch(new Request('http://localhost/api/agy-swarm/events?swarmId=persisted-root'))
+    const reader = events.body!.getReader()
+    const frame = async () => new TextDecoder().decode((await reader.read()).value)
+    expect(await frame()).toContain('"head":2')
     const result = await mock.commands.get('beat')!.handler({
       commandId: 'cmd-reopen' as never,
       agent: session.agent,
@@ -908,6 +914,15 @@ describe('host package', () => {
       signal: new AbortController().signal,
     } as CommandInvocation)
     expect(result.kind).toBe('success')
+    const timer = setTimeout(() => {
+      void reader.cancel()
+    }, 500)
+    try {
+      expect(await frame()).toContain('"head":3')
+    } finally {
+      clearTimeout(timer)
+      await reader.cancel()
+    }
     expect(session.followups).toMatchObject([{ content: [{ text: '/beat continue' }] }])
     expect(session.restrictions).toHaveLength(1)
     expect(await messages()).toMatchObject({

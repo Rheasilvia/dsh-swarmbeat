@@ -1,0 +1,138 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { once } from 'node:events'
+import { createServer, type ServerResponse } from 'node:http'
+import { json } from 'node:stream/consumers'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { z } from 'zod'
+import { sessionTitle, prompts } from './scenario.ts'
+
+const requestSchema = z.object({
+  messages: z.array(
+    z.object({
+      role: z.string(),
+      content: z.array(
+        z.object({
+          text: z.string().optional(),
+          is_error: z.boolean().optional(),
+          content: z.array(z.object({ text: z.string() })).optional(),
+        }),
+      ),
+    }),
+  ),
+  tools: z.array(z.object({ name: z.string() })).default([]),
+})
+
+type Actor = 'coordinator' | keyof typeof prompts
+type Input = Record<string, string | boolean | number>
+
+function respond(response: ServerResponse, name: string, input?: Input) {
+  const id = randomUUID()
+  response.writeHead(200, { 'content-type': 'text/event-stream' })
+  const events = [
+    {
+      type: 'message_start',
+      message: { id, model: 'test-model', usage: { input_tokens: 5, output_tokens: 0 } },
+    },
+    {
+      type: 'content_block_start',
+      index: 0,
+      content_block: input
+        ? { type: 'tool_use', name, id, input: {} }
+        : { type: 'text', text: name },
+    },
+    ...(input
+      ? [
+          {
+            type: 'content_block_delta',
+            index: 0,
+            delta: { type: 'input_json_delta', partial_json: JSON.stringify(input) },
+          },
+        ]
+      : []),
+    { type: 'content_block_stop', index: 0 },
+    {
+      type: 'message_delta',
+      delta: { stop_reason: input ? 'tool_use' : 'end_turn' },
+      usage: { output_tokens: 2 },
+    },
+    { type: 'message_stop' },
+  ]
+  response.end(events.map((event) => 'data: ' + JSON.stringify(event) + '\n\n').join(''))
+}
+
+function turn(response: ServerResponse, data: unknown) {
+  const { messages, tools: definitions } = requestSchema.parse(data)
+  const tools = definitions.map((t) => t.name)
+  const messagesFromUser = messages.filter((m) => m.role === 'user')
+  const text = messagesFromUser.flatMap((m) => m.content.flatMap((c) => (c.text ? [c.text] : [])))
+  const last = messagesFromUser.at(-1)?.content ?? []
+  assert(!last.some((c) => c.is_error), 'DSH rejected the previous tool call')
+  const result = last.flatMap((c) => c.content?.map((v) => v.text) ?? []).join('')
+  const actor =
+    Object.entries(prompts).find(([name, brief]) => text.includes('@' + name + ' ' + brief))?.[0] ??
+    'coordinator'
+  return {
+    actor,
+    text,
+    tools,
+    result,
+    say: (message: string) => respond(response, message),
+    call: (name: string, input: Input) => {
+      assert(tools.includes(name), actor + ' missing ' + name)
+      respond(response, name, input)
+    },
+  }
+}
+
+export type Provider = Awaited<ReturnType<typeof listen>>
+export async function listen() {
+  const queue: ReturnType<typeof turn>[] = []
+  let failure: unknown
+  const server = createServer((req, res) => {
+    void json(req)
+      .then((data) => {
+        const request = turn(res, data)
+        if (
+          !request.tools.length ||
+          request.text.some((s) => s.startsWith('Generate the session title'))
+        )
+          request.say(sessionTitle)
+        else queue.push(request)
+      })
+      .catch((error: unknown) => {
+        failure = error
+        res.writeHead(400).end()
+      })
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const address = server.address()
+  assert(address && typeof address === 'object')
+  return {
+    url: 'http://127.0.0.1:' + address.port,
+    close() {
+      server.close()
+      server.closeAllConnections()
+    },
+    idle() {
+      if (failure) throw failure
+      assert.deepEqual(
+        queue.map((t) => t.actor),
+        [],
+      )
+    },
+    async next(actor: Actor) {
+      const deadline = Date.now() + 15000
+      while (Date.now() < deadline) {
+        if (failure) throw failure
+        const index = queue.findIndex((t) => t.actor === actor)
+        if (index >= 0) return queue.splice(index, 1)[0]!
+        await sleep(25)
+      }
+      throw new Error(
+        'No model turn for ' + actor + ' (pending ' + queue.map((t) => t.actor).join(', ') + ')',
+      )
+    },
+  }
+}
