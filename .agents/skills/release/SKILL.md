@@ -36,10 +36,11 @@ pnpm run test:desktop "$DSH_SOURCE" "$ARCHIVE" "$results/desktop-$key" "$REVISIO
 pnpm exec tsx tests/integration/dsh-profiles.ts "$CLI" "$ARCHIVE" > "$results/profiles-$key.jsonl"
 ```
 
-Set `DSH_BIN` to the baseline CLI and `PNPM11_BIN` to the directory containing pnpm 11.28.5. Keep [source tests](../../../docs/agents/install-sources.md) on the same clean commit. The local registry and HTTP tests serve the archive. Git and directory tests use source.
+Set `BASE_MODULES` and `TARGET_MODULES` to the isolated baseline and 0.3.0-alpha.1 CLI dependency directories containing `@deepseek-ai/dsh-app-boot`. Set `DSH_BIN` to the baseline CLI and `PNPM11_BIN` to the directory containing pnpm 11.28.5. Keep [source tests](../../../docs/agents/install-sources.md) on the same clean commit. The local registry and HTTP tests serve the archive. Git and directory tests use source.
 
 ```sh
 export DSH_BIN DSH_REPO_DIR
+pnpm exec tsx tests/integration/dsh-compatibility.ts "$ARCHIVE" 0.3.0-alpha.2 "$BASE_MODULES" "$TARGET_MODULES" > "$results/compatibility.json"
 node scripts/test-install-sources.ts "$ARCHIVE" > "$results/sources-12.log"
 PATH="$PNPM11_BIN:$PATH" node scripts/test-install-sources.ts "$ARCHIVE" > "$results/sources-11.log"
 test -z "$(git status --porcelain)"

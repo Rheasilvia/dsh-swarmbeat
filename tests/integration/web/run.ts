@@ -8,7 +8,7 @@ import { tmpdir, arch, platform } from 'node:os'
 import { resolve, join } from 'node:path'
 import { chromium, type Browser, type Page } from 'playwright-core'
 import { z } from 'zod'
-import { stripVTControlCharacters } from 'node:util'
+import { reportError } from '../reports.ts'
 import { listen } from './provider.ts'
 import { history, toggle, uninstalled, review, startReview, view } from './scenario.ts'
 
@@ -184,17 +184,7 @@ try {
   await run()
   saveReport('pass')
 } catch (error) {
-  const message = error instanceof Error ? error.message : 'Unknown error'
-  const reason = stripVTControlCharacters(message)
-    .replaceAll(home, '<temp>')
-    .replaceAll(tarball, '<archive>')
-    .replaceAll(cli, '<dsh>')
-    .replaceAll(process.cwd(), '<repo>')
-    .replace(/token=[^\s]+/gu, 'token=<redacted>')
-    .replace(/\/(?:home|Users)\/[^\s]+/gu, '<path>')
-    .split('\n')
-    .slice(0, 4)
-    .join('\n')
+  const reason = reportError(error, { temp: home, archive: tarball, dsh: cli })
   report['error'] = reason
   saveReport(interrupted ? 'interrupted' : 'fail')
   if (page && !page.isClosed()) {

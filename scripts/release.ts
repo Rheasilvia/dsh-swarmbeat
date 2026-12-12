@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { z } from 'zod'
 
@@ -91,68 +92,150 @@ function verifyEvidence(dir: string, candidate: ReturnType<typeof inventory>) {
 
   const sha256 = z.literal(candidate.sha256)
   const pluginVersion = z.literal(candidate.version)
+  const manifest = z
+    .object({
+      engines: z.object({ node: z.string(), dsh: z.string() }),
+      peerDependencies: z.record(z.string(), z.string()),
+    })
+    .parse(JSON.parse(readFileSync('package.json', 'utf8')))
+  const { satisfies } = z
+    .object({
+      satisfies: z.function({ input: [z.string(), z.string()], output: z.boolean() }),
+    })
+    .parse(createRequire(import.meta.url)('semver'))
+  const node = z.string().refine((version) => satisfies(version, manifest.engines.node))
+
+  check('compatibility.json', (content) => {
+    const range = z.literal(manifest.engines.dsh)
+    const report = z
+      .object({
+        sha256,
+        engines: range,
+        results: z.array(
+          z.object({
+            dsh: z.string(),
+            peers: z.record(z.string(), z.string()),
+            negative: z.object({
+              name: z.literal(candidate.name),
+              version: pluginVersion,
+              exempted: z.literal(false),
+              runtimeVersion: z.literal('0.3.0-alpha.2'),
+              requirements: z.object({ 'engines.dsh': range }),
+            }),
+          }),
+        ),
+      })
+      .parse(JSON.parse(content))
+    assert.deepEqual(report.results.map((host) => host.dsh).sort(), [versions.base, versions.alpha])
+    for (const { peers, dsh } of report.results) {
+      for (const [name, requirement] of Object.entries(manifest.peerDependencies)) {
+        const version = peers[name]
+        assert(version && satisfies(version, requirement))
+        if (name.startsWith('@deepseek-ai/dsh-')) assert.equal(version, dsh)
+      }
+    }
+  })
+
   const launch = z.object({
     ready: z.literal(true),
     passed: z.literal(true),
     operation: z.literal(true),
     exit: z.literal(0),
+    services: z.object({
+      commands: z.boolean(),
+      subagents: z.boolean(),
+      sessions: z.literal(true),
+      connection: z.boolean(),
+      core: z.boolean(),
+      idle: z.boolean(),
+    }),
   })
   for (const [key, dsh] of Object.entries(versions)) {
     for (const profile of ['web', 'desktop']) {
       check(`${profile}-${key}/report.json`, (content) => {
+        const raw: unknown = JSON.parse(content)
         const report = z
           .object({
             sha256,
             revision: z.literal(candidate.revision),
             profile: z.literal(profile),
             dsh: z.literal(dsh),
-            desktop: profile === 'desktop' ? z.literal(dsh) : z.undefined().optional(),
+            os: z.literal('linux-x64'),
             plugin: z.object({ name: z.literal(candidate.name), version: pluginVersion }),
             result: z.literal('pass'),
             steps: z.array(z.string()),
           })
-          .parse(JSON.parse(content))
+          .parse(raw)
+        const panel = (step: string) => (key === 'alpha' ? ['panel-' + step] : [])
         const required = [
           'enabled',
           'goal',
           'parked',
+          ...panel('waiting'),
           'waiting',
+          ...panel('running'),
           'board',
-          'members',
-          'member-chat',
           'graph',
           'overview',
+          'members',
+          'member-chat',
+          ...panel('done'),
           'finished',
           'disabled',
+          ...panel('re-enabled'),
           're-enabled',
+          ...panel('history'),
           'history',
           'reopened',
           'second-round',
-          'uninstalled',
         ]
-        if (key === 'alpha')
-          required.push(
-            'panel-waiting',
-            'panel-running',
-            'panel-done',
-            'panel-re-enabled',
-            'panel-history',
+        if (profile === 'desktop') {
+          required.unshift('uninitialized', 'installed')
+          required.push('read-only-events', 'uninstalled', 'cli-installed', 'web-unchanged')
+          const { routes, frames } = z
+            .object({
+              desktop: z.literal(dsh),
+              nodeVersion: node,
+              pnpmVersion: z.literal('11.28.5'),
+              install: z.literal('Electron Plugins and Desktop CLI, local .tgz'),
+              model: z.literal('scripted HTTP loopback'),
+              agent: z.string().includes('Electron/'),
+              routes: z.array(z.string()),
+              frames: z.array(z.string()),
+            })
+            .parse(raw)
+          assert.deepEqual(
+            routes.sort(),
+            ['events', 'messages', 'snapshot', 'view'].map(
+              (route) => 'GET /api/agy-swarm/' + route + ' 200',
+            ),
           )
-        if (profile === 'desktop')
-          required.push(
-            'uninitialized',
-            'installed',
-            'read-only-events',
-            'cli-installed',
-            'web-unchanged',
+          const events = ['message #5', 'snapshot #9', 'message #10']
+          assert.deepEqual(
+            frames.filter((frame) => events.includes(frame)),
+            events,
           )
-        assert(required.every((step) => report.steps.includes(step)))
+        } else {
+          required.push('uninstalled')
+          z.object({
+            desktop: z.undefined().optional(),
+            node,
+            install: z.literal('CLI plugin --profile web add local .tgz'),
+            model: z.literal('scripted loopback HTTP'),
+            browser: z.string().min(1),
+            pageErrors: z.array(z.never()),
+          }).parse(raw)
+        }
+        assert.deepEqual(report.steps, required)
       })
     }
     check(`profiles-${key}.jsonl`, (content) => {
       const row = z.object({
         sha256,
         pluginVersion,
+        node,
+        platform: z.literal('linux'),
+        arch: z.literal('x64'),
         version: z.literal(dsh),
         profile: z.string(),
         install: z.literal(true),
@@ -160,7 +243,18 @@ function verifyEvidence(dir: string, candidate: ReturnType<typeof inventory>) {
         remove: z.literal(true),
         restored: launch,
       })
-      const profiles = content.split(/\r?\n/).map((line) => row.parse(JSON.parse(line)).profile)
+      const profiles = content.split(/\r?\n/).map((line) => {
+        const { profile, loaded, restored } = row.parse(JSON.parse(line))
+        const services = {
+          commands: profile !== 'sdk-minimal',
+          subagents: profile !== 'sdk-minimal',
+          sessions: true,
+          connection: profile === 'sdk' || profile === 'sdk-preset',
+        }
+        assert.deepEqual(loaded.services, { ...services, core: true, idle: true })
+        assert.deepEqual(restored.services, { ...services, core: false, idle: false })
+        return profile
+      })
       const expected = ['acp', 'custom', 'headless', 'sdk', 'sdk-minimal']
       if (key === 'alpha') expected.push('sdk-preset')
       assert.deepEqual(profiles.sort(), expected)
@@ -170,7 +264,10 @@ function verifyEvidence(dir: string, candidate: ReturnType<typeof inventory>) {
   for (const major of [11, 12]) {
     check(`sources-${major}.log`, (content) => {
       const lines = content.split(/\r?\n/)
-      assert(lines[0]?.includes(`pnpm ${major}.`))
+      const pnpm = major === 11 ? '11.28.5' : '12.29.0'
+      const runtime = /^linux\/x64 · Node (v\S+) · pnpm (\S+)$/.exec(lines[0] ?? '')
+      assert.equal(runtime?.[2], pnpm)
+      node.parse(runtime?.[1])
       assert.equal(lines[1], `Git ${candidate.revision} · archive SHA-256 ${candidate.sha256}`)
       for (const source of [
         'registry',
