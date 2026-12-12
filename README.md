@@ -1,82 +1,122 @@
-# SwarmBeat
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/swarmbeat-dark.svg">
+    <img src="docs/brand/swarmbeat-light.svg" width="720" alt="SwarmBeat">
+  </picture>
+</p>
+<p align="center"><strong>Parallel agents. One shared board.</strong></p>
+<p align="center">English · <a href="README.zh.md">简体中文</a></p>
 
-Independent multi-agent coordination plugin for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (`>=0.2.3-alpha.4 <0.3.0`).
+Ask one agent to check the commands in a README, another to check the defaults, and a verifier to review both findings. **SwarmBeat** lets you follow all three in one [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH) conversation.
 
-## Structure
+[![A /beat review in DSH Desktop with three active workers and five messages on the shared board](docs/images/board.png)](docs/images/board.png)
 
-- `src/index.ts`, `src/tools.ts`, `src/commands.ts`: DSH Host Cordis plugin entry points (`dsh-swarmbeat`, `dsh-swarmbeat/tools`, `dsh-swarmbeat/commands`), delegating into `src/host/`.
-- `src/client/index.ts`: DSH dynamic Web Client plugin entry point (`dsh-swarmbeat/client`), built directly into `lib/client.js` with `window.__ModuleLoader__.load` and compiled CSS Modules.
-- `src/shared/`, `src/host/`, `src/client/`: Three-domain plugin layout (`shared` isomorphic leaf, `host` Node engines and adapters, `client` six-layer React UI) wired via `@` path aliases (`tsconfig.json` + bundled `lib/types/**/*.d.ts`) and guarded by `dependency-cruiser`.
-- `assets/icon.svg`: Comment-free DSH bundle icon.
-- `tests/`: Consolidated test suites (`shared/`, `host/`, `client/`, `playground/`, `integration/`) and shared scenario fixtures (`tests/fixtures/`).
-- `playground/`: Standalone Vite 8 + React 19 preview application for inspecting UI views locally.
-- `scripts/verify-no-comments.ts`: AST-based mechanical zero-comment gate.
+In this Desktop demo, message #4 reports progress. Message #5 mentions `@commands` and wakes the waiting worker. [See the handoff in Graph](docs/images/graph.png). The app is real and the demo uses scripted model replies.
 
-## Commands
+## Choose your DSH version
 
-```sh
-pnpm install
-pnpm run check
-pnpm run dev:playground
-pnpm run test:coverage
-pnpm run dev:watch
-pnpm run dev:dsh:link
-pnpm run dev:dsh:web
-pnpm run test:pack-smoke
-```
+Use the DSH version bundled with Desktop or check `dsh --version` for Web. Start with `0.2.3-alpha.4` if you are setting up a test environment.
 
-## Local Integration with DeepSeek Harness (`dsh web` / `dev:web`)
+| DSH             | Web    | Desktop app tested | Where to see workers                  |
+| --------------- | ------ | ------------------ | ------------------------------------- |
+| `0.2.2-rc.5`    | Passed | 0.2.2-rc.5*        | Subagents menu                        |
+| `0.2.3-alpha.4` | Passed | 0.2.3-alpha.4*     | Session panel → Swarm                 |
+| `0.3.0-alpha.1` | Passed | 0.3.0-alpha.1      | Session panel → individual activities |
 
-`dsh-swarmbeat` stays completely decoupled from `deepseek-harness` (no Git submodule, zero edits to the host repo) and isolates its dev profile and credentials under `.dsh-dev/` (`DSH_HOME`). See [ADR 0004](./docs/adr/0004-out-of-tree-dsh-dev-linking-and-pack-smoke.md).
+All six development runs covered collaboration, restart, reopen and removal on Linux x64 with a local scripted model. Desktop used source-built Electron apps. The two starred versions required temporary Linux runtime metadata. Packaged installers, Windows and macOS remain untested.
 
-### 1. Link into an isolated `web` profile
+`headless`, `acp`, `sdk`, `sdk-minimal` and a custom base profile passed installation, core loading and removal on all three versions. `sdk-preset` exists only on `0.3.0-alpha.1`. These checks leave collaboration idle. A text channel may send `/beat` straight to the model. [View the service matrix](docs/profile-matrix.md).
 
-Default mode uses the published `@deepseek-ai/dsh` CLI (`0.2.3-alpha.4`, override via `DSH_CLI_VERSION`):
+## Install a local build
 
-```sh
-pnpm run dev:dsh:link
-```
+SwarmBeat is a prerelease. Use a trusted prebuilt `dsh-swarmbeat-0.1.0.tgz` or build it from this checkout. There is no verified public download yet. Keep the archive available to the host.
 
-Or link against a built sibling `deepseek-harness` source checkout (run `pnpm install && pnpm run build:artifacts` in `deepseek-harness` first):
+To build with Node 24.24.0 and pnpm 12.29.0, run these commands at the repository root. If you already have the archive, set `ARCHIVE` to its absolute path instead.
 
 ```sh
-DSH_REPO_DIR=../deepseek-harness pnpm run dev:dsh:link
-```
-
-Put your real LLM API keys in `.dsh-dev/.env` (gitignored) or export them in your shell before starting the server.
-
-### 2. Run live Web integration (`tsdown --watch` + `dsh web`)
-
-- **Terminal 1** (rebuild plugin bundles on edit; browser UI changes trigger DSH Client stat-poll reload automatically, while Host bundle edits take effect after restarting Terminal 2):
-
-```sh
-pnpm run dev:watch
-```
-
-- **Terminal 2** (launch isolated `dsh web`, default `--no-open`; pass `--open` to open a browser):
-
-```sh
-pnpm run dev:dsh:web
-```
-
-- If co-developing `deepseek-harness` frontend/host code simultaneously via `dev:web`:
-
-```sh
-DSH_REPO_DIR=../deepseek-harness pnpm run dev:dsh:web -- --dev-web
-```
-
-## Tarball Smoke Check & Profile Installation
-
-Verify `pnpm pack` contents, exports, and bundle composition in a disposable temp `DSH_HOME`:
-
-```sh
-pnpm run test:pack-smoke
-```
-
-Install the prebuilt local archive into an isolated Web profile from this checkout:
-
-```sh
+pnpm install --frozen-lockfile --ignore-scripts
 pnpm run build
-pnpm pack
-DSH_HOME="$PWD/.dsh-dev" dsh plugin --profile web add "$PWD/dsh-swarmbeat-0.1.0.tgz"
+pack_dir="$(mktemp -d)"
+pnpm pack --ignore-scripts --pack-destination "$pack_dir"
+ARCHIVE="$pack_dir/dsh-swarmbeat-0.1.0.tgz"
+printf '%s\n' "$ARCHIVE"
 ```
+
+### Desktop app
+
+1. Open Desktop and choose **Plugins → Add plugin → Install a third-party plugin**.
+2. Paste the absolute archive path into **Package name or address**. Click **Install**, verify `dsh-swarmbeat` and the version, then choose **Enable now**.
+3. Restart if prompted. Open a project in Desktop. Its `desktop` profile is separate from Web.
+
+### Web
+
+Start `dsh web` and open **Plugins** in that browser session. Follow the same installation steps using a path **on the Web server**. Alternatively, stop the server and use its CLI below. Use the same `DSH_HOME` when restarting.
+
+### CLI
+
+For Web, put the matching DSH CLI (for example, `@deepseek-ai/dsh@0.2.3-alpha.4`) and pnpm on your PATH. From the shell where you set `ARCHIVE`, run the following.
+
+```sh
+dsh --version
+dsh plugin --profile web add "$ARCHIVE"
+dsh plugin --profile web list
+dsh web
+```
+
+For Desktop, launch the app once to initialize its profile, then **quit it completely**. Use the app's own CLI and verify its version. The standalone npm CLI cannot manage this reserved profile. Reopen Desktop after installation.
+
+```sh
+dsh --version
+dsh plugin --profile desktop list
+dsh plugin --profile desktop add "$ARCHIVE"
+```
+
+## Try a read-only review
+
+Check that SwarmBeat is enabled in **Plugins** and that ordinary chat works with your DSH model. Open a project containing a README. In a **root session**, send this request once.
+
+```text
+/beat Ask two workers to check the README commands and configuration defaults separately, read-only. Have a verifier review both findings and summarize discrepancies.
+```
+
+1. The root session becomes the coordinator. The status bar appears above the composer when the first worker starts. A coordinator reply can finish while workers are still running.
+2. Click **Open Swarm Board** or the `/beat` badge. Read numbered briefs in **Board**, inspect a worker’s session in **Members**, and check milestones in **Overview**. In **Graph**, step back and select **Jump to** to find the original message.
+3. Once the coordinator posts `[done]`, the status bar closes. Ask a normal follow-up or reopen the original session after restart. Click the badge to review history. Sending `/beat` with a new goal in the same session appends `[reopened]` and continues the numbering.
+
+## Permissions, cost and history
+
+Workers make additional calls through your configured DSH model. Briefs and board messages are visible to other members and may enter model requests. Keep secrets out. A read-only prompt is a request, so restrict tool and file permissions in DSH before starting.
+
+When the coordinator creates a worker, the `workspace` option determines where it works.
+
+| Mode                | Effect                                                                                                                                                                  |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `inherit` (omitted) | Uses the root project directory. Concurrent edits can conflict.                                                                                                         |
+| `share`             | Creates a private copy for that worker, skipping top-level `.git` and `node_modules`. Other files, including local secrets, can be copied.                              |
+| `branch`            | Tries a detached Git worktree at `HEAD`. Uncommitted changes stay behind. Without a repository, commit or successful worktree creation it falls back to a private copy. |
+
+Copies and worktrees consume disk space and provide no security boundary. Review and integrate changes before terminating a worker, which can remove its private directory.
+
+With the default data directory and `DSH_HOME` set, board messages, member state and runtime data persist under `$DSH_HOME/agy-swarm/<rootSessionId>/`. Otherwise the default is `.swarm-data/<rootSessionId>/` relative to the host working directory. DSH also saves session history. Quitting, disabling or uninstalling leaves that data in place.
+
+## Troubleshooting and removal
+
+- **No command** — Check the version, profile, plugin status and root session. After a restart, try the slash menu. Old `/agy-swarm` badges still open history. Use `/beat` for new work.
+- **No panel** — Check the first worker started and the round is still active. Click the command badge to open history. Retry a failed sync or reload the client. On Desktop `0.3.0-alpha.1` at 1280 px, close a sidebar if it covers the activity panel’s left edge.
+- **Install failed** — Confirm the host can read the archive and reach the dependency registry. For Desktop initialization errors, open the app once, quit it and check which CLI you are using. [Source and build requirements](docs/agents/install-sources.md).
+
+To pause use, disable SwarmBeat in **Plugins**. To remove it, choose **Uninstall** in that profile. Or stop Web or fully quit Desktop and run only the matching CLI command. Restart and confirm ordinary chat still works and the slash command is gone.
+
+```sh
+dsh plugin --profile web remove dsh-swarmbeat
+```
+
+```sh
+dsh plugin --profile desktop remove dsh-swarmbeat
+```
+
+## Credits and development
+
+SwarmBeat is an independent plugin inspired by Antigravity’s collaboration model. It runs on DeepSeek Harness and needs no Antigravity CLI or login. Thanks to the DSH contributors for the agent runtime and client extension points.
+
+[Contributing and local development](CONTRIBUTING.md) · [MIT license](LICENSE)
