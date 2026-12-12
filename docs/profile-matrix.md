@@ -2,20 +2,20 @@
 
 These checks cover installation, core service availability and the profile's original operation. They leave the Swarm idle. A command service can exist even if a text channel sends `/beat` directly to a model. No row establishes activation through that channel or a working graphical client.
 
-## Development run on 2026-12-12
+## Release verification matrix
 
-The [development archive](../.scratch/swarmbeat-launch/evidence/11/dry-run.json) from commit `e79bed0` ran on Linux x64, Node 24.24.0 and pnpm 12.29.0. Its SHA-256 was `bc433868ccd370f7dd34ea518d69c959bbff5c54f1718774b6262e8035106b91`. For a public download, verify the checksum attached to the [corresponding release](https://github.com/Rheasilvia/dsh-swarmbeat/releases).
+Each release archive is checked on Linux x64 (Node 24.24.0 and pnpm 12) across all four supported DSH versions, and [`scripts/release.ts`](../scripts/release.ts) validates all 22 profile rows against the packed archive's SHA-256 checksum. For a public download, verify the checksum attached to the [corresponding release](https://github.com/Rheasilvia/dsh-swarmbeat/releases).
 
-| Profile       | 0.2.2-rc.5  | 0.2.3-alpha.4 | 0.3.0-alpha.1 | Operation repeated after removal                                           |
-| ------------- | ----------- | ------------- | ------------- | -------------------------------------------------------------------------- |
-| `headless`    | Passed      | Passed        | Passed        | One ordinary task returned `profile-ok` from a loopback model              |
-| `acp`         | Passed      | Passed        | Passed        | ACP `initialize` returned protocol version 1 and the agent name            |
-| `sdk`         | Passed      | Passed        | Passed        | JSON-RPC `initialize` returned the SDK server identity                     |
-| `sdk-minimal` | Passed      | Passed        | Passed        | Same SDK handshake                                                         |
-| `sdk-preset`  | No template | No template   | Passed        | Same SDK handshake                                                         |
-| `custom`      | Passed      | Passed        | Passed        | The base service returned an empty list from `sessionQuery.listSessions()` |
+| Profile       | 0.2.2-rc.5  | 0.2.3-alpha.4 | 0.3.0-alpha.1 | 0.3.0-rc.1 | Operation repeated after removal                                           |
+| ------------- | ----------- | ------------- | ------------- | ---------- | -------------------------------------------------------------------------- |
+| `headless`    | Passed      | Passed        | Passed        | Passed     | One ordinary task returned `profile-ok` from a loopback model              |
+| `acp`         | Passed      | Passed        | Passed        | Passed     | ACP `initialize` returned protocol version 1 and the agent name            |
+| `sdk`         | Passed      | Passed        | Passed        | Passed     | JSON-RPC `initialize` returned the SDK server identity                     |
+| `sdk-minimal` | Passed      | Passed        | Passed        | Passed     | Same SDK handshake                                                         |
+| `sdk-preset`  | No template | No template   | Passed        | Passed     | Same SDK handshake                                                         |
+| `custom`      | Passed      | Passed        | Passed        | Passed     | The base service returned an empty list from `sessionQuery.listSessions()` |
 
-All 16 runs completed installation, startup, core discovery, the profile operation, exit, removal and a second launch. RC supplies session records through `@deepseek-ai/dsh-session`. Both alpha versions use `@deepseek-ai/dsh-session-store`. The two 0.2 versions omit `sdk-preset` from their shipped `@deepseek-ai/dsh-official-bundles` template lists.
+All 22 runs complete installation, startup, core discovery, the profile operation, exit, removal and a second launch across all four hosts. `0.2.2-rc.5` supplies session records through `@deepseek-ai/dsh-session`. `0.2.3-alpha.4`, `0.3.0-alpha.1` and `0.3.0-rc.1` use `@deepseek-ai/dsh-session-store`. Both `0.3.0-alpha.1` and `0.3.0-rc.1` provide `sdk-preset`, whereas the two 0.2 versions omit `sdk-preset` from their shipped `@deepseek-ai/dsh-official-bundles` template lists.
 
 ## Services observed at startup
 
@@ -34,7 +34,7 @@ In `sdk-minimal`, DSH reported `swarmbeat-commands (dsh-swarmbeat/commands): pen
 
 ## Reproduce one host version
 
-Use Node 24.24.0, pnpm 12 on PATH, an executable from the pinned DSH installation and the same prebuilt archive for all three runs. The installer may need registry access for dependencies. Run from the repository with development dependencies installed.
+Use Node 24.24.0, pnpm 12 on PATH, an executable from the pinned DSH installation and the same prebuilt archive for all four runs. The installer may need registry access for dependencies. Run from the repository with development dependencies installed.
 
 ```sh
 pnpm exec tsx tests/integration/dsh-profiles.ts "$DSH_CLI" "$ARCHIVE" > profiles.jsonl
