@@ -1,6 +1,6 @@
 # AGENTS.md
 
-`dsh-agy-swarm` is a TypeScript DeepSeek Harness plugin bundle implementing Antigravity Native Swarm orchestration.
+`dsh-swarmbeat` is a TypeScript DeepSeek Harness plugin bundle implementing Antigravity Native Swarm orchestration.
 
 ## Agent skills
 

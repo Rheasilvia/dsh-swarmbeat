@@ -13,6 +13,18 @@ interface LoadedModuleRegistration {
 }
 
 describe('built DSH bundles', () => {
+  it('declares the SwarmBeat package and its three Cordis entries', () => {
+    const root = process.cwd()
+    const manifest: unknown = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
+    expect(manifest).toMatchObject({
+      name: 'dsh-swarmbeat',
+      dsh: { bundle: { patch: './cordis.patch.yml' }, client: { platform: 'web' } },
+    })
+    const patch = readFileSync(join(root, 'cordis.patch.yml'), 'utf8')
+    const rows = [...patch.matchAll(/^\s*name: (\S+)$/gm)].map((row) => row[1])
+    expect(rows).toEqual(['dsh-swarmbeat', 'dsh-swarmbeat/tools', 'dsh-swarmbeat/commands'])
+  })
+
   it('emits window.__ModuleLoader__.load wrapper with compiled CSS Modules metadata and external platform modules', () => {
     const clientBundlePath = resolve(process.cwd(), 'lib/client.js')
     expect(existsSync(clientBundlePath)).toBe(true)
@@ -24,27 +36,27 @@ describe('built DSH bundles', () => {
     expect(bundleSource).not.toContain('@tanstack/virtual-core')
     expect(bundleSource).not.toContain('SWARM_SCENARIO_FIXTURES')
     expect(bundleSource).not.toContain('playground.overviewSampleError')
-    expect(bundleSource).not.toContain('dsh-agy-swarm UI Playground')
+    expect(bundleSource).not.toContain('SwarmBeat UI Playground')
     expect(bundleSource).not.toContain('axe-core')
 
-    let registered: LoadedModuleRegistration | undefined
+    const registrations: LoadedModuleRegistration[] = []
     const requestedModules: string[] = []
 
     const mockWindow = {
       __ModuleLoader__: {
         load(entry: LoadedModuleRegistration) {
-          registered = entry
+          registrations.push(entry)
         },
       },
     }
 
     runInNewContext(bundleSource, { window: mockWindow })
 
-    expect(registered).toBeDefined()
+    expect(registrations.map((entry) => entry.id)).toEqual(['dsh-swarmbeat'])
+    const [registered] = registrations
     if (registered === undefined) {
       throw new Error('Expected bundle to invoke window.__ModuleLoader__.load')
     }
-    expect(registered.id).toBe('dsh-agy-swarm')
 
     const exportsObject = registered.factory((specifier) => {
       requestedModules.push(specifier)

@@ -12,7 +12,7 @@ import {
 } from './scripted/scenarios.ts'
 
 function createTempDir(): string {
-  return mkdtempSync(join(tmpdir(), 'dsh-agy-swarm-scenario-'))
+  return mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-scenario-'))
 }
 
 function lastTextOf(

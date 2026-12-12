@@ -1,7 +1,7 @@
 {
-  "name": "dsh-agy-swarm",
+  "name": "dsh-swarmbeat",
   "version": "0.1.0",
-  "description": "Antigravity Native Swarm plugin bundle for DeepSeek Harness",
+  "description": "SwarmBeat — multi-agent coordination with a shared message board for DeepSeek Harness",
   "type": "module",
   "license": "MIT",
   "icon": "./assets/icon.svg",

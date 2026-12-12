@@ -164,11 +164,11 @@ export function registerChatSlots({
   ctx.inject(['uiConversation'], (scope) => {
     scope.effect(
       () => scope.uiConversation.userText.register(swarmCommandUserTextRule),
-      'dsh-agy-swarm: command user-text rule',
+      'dsh-swarmbeat: command user-text rule',
     )
     scope.effect(
       () => scope.uiConversation.userText.register(swarmLegacyWakeUserTextRule),
-      'dsh-agy-swarm: legacy wake user-text rule',
+      'dsh-swarmbeat: legacy wake user-text rule',
     )
   })
 

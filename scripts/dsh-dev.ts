@@ -1,7 +1,12 @@
+import { deepStrictEqual, ok } from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
+import { runInNewContext } from 'node:vm'
+import ts from 'typescript'
+import { z } from 'zod'
 
 const DEFAULT_DSH_CLI_VERSION = '0.2.3-alpha.4'
 const DEFAULT_DSH_HOME_DIR = '.dsh-dev'
@@ -11,12 +16,7 @@ const DSH_CLI_ALLOW_BUILDS = [
   'node-pty',
   'protobufjs',
 ] as const
-const REQUIRED_DUMP_TOKENS = [
-  'dsh-agy-swarm',
-  'dsh-agy-swarm/tools',
-  'dsh-agy-swarm/commands',
-  'agy-swarm',
-] as const
+const HOST_ENTRIES = ['dsh-swarmbeat', 'dsh-swarmbeat/tools', 'dsh-swarmbeat/commands'] as const
 
 interface DshInvocation {
   readonly command: string
@@ -170,12 +170,60 @@ function runInteractive(options: {
 }
 
 function assertSwarmRowsInDumpConfig(dumpOutput: string): void {
-  const missing = REQUIRED_DUMP_TOKENS.filter((token) => !dumpOutput.includes(token))
-  if (missing.length > 0) {
-    throw new Error(
-      `dsh web --dump-config did not include expected swarm bundle entries: ${missing.join(', ')}`,
-    )
+  const rows = dumpOutput.split(/\r?\n/).map((line) => line.trim())
+  for (const entry of HOST_ENTRIES) {
+    const matches = rows.filter((row) => row === `name: ${entry}` || row === `name: '${entry}'`)
+    deepStrictEqual(matches.length, 1, `Expected one ${entry} in dsh web --dump-config`)
   }
+}
+
+function verifyBundleImports(file: string, seen: Set<string>): void {
+  if (seen.has(file)) return
+  seen.add(file)
+  const source = readFileSync(file, 'utf8')
+  ok(source.length > 0, `Empty bundle file: ${file}`)
+  for (const { fileName } of ts.preProcessFile(source, true, true).importedFiles) {
+    if (fileName.startsWith('./') || fileName.startsWith('../')) {
+      verifyBundleImports(resolve(dirname(file), fileName), seen)
+    }
+  }
+}
+
+function verifyInstalledBundle(dshHome: string): void {
+  const web = createRequire(join(dshHome, 'profiles/web/package.json'))
+  const manifest = web.resolve('dsh-swarmbeat/package.json')
+  const root = dirname(manifest)
+  const pkg = z
+    .object({
+      name: z.literal('dsh-swarmbeat'),
+      version: z.string(),
+      icon: z.string(),
+      exports: z.record(z.string(), z.unknown()),
+    })
+    .parse(JSON.parse(readFileSync(manifest, 'utf8')))
+  const checkedFiles = new Set<string>()
+  for (const entry of [...HOST_ENTRIES, 'dsh-swarmbeat/client']) {
+    const subpath = entry.replace(pkg.name, '.')
+    const { types } = z.object({ types: z.string() }).parse(pkg.exports[subpath])
+    ok(readFileSync(join(root, types)).length > 0)
+    verifyBundleImports(web.resolve(entry), checkedFiles)
+  }
+  for (const entry of HOST_ENTRIES) {
+    for (const lang of ['en', 'zh']) {
+      JSON.parse(readFileSync(web.resolve(`${entry}/locale/${lang}.json`), 'utf8'))
+    }
+  }
+  ok(readFileSync(join(root, pkg.icon)).length > 0)
+  ok(readFileSync(web.resolve('dsh-swarmbeat/cordis.patch.yml')).length > 0)
+  const registrations: string[] = []
+  const load = ({ id }: { readonly id: string }) => registrations.push(id)
+  runInNewContext(readFileSync(web.resolve('dsh-swarmbeat/client'), 'utf8'), {
+    window: { __ModuleLoader__: { load } },
+  })
+  deepStrictEqual(registrations, [pkg.name])
+  process.stdout.write(
+    `Verified ${pkg.name}@${pkg.version} entries, declarations, locales, icon, patch and client registration\n`,
+  )
 }
 
 function runLink(pluginRoot: string, rawArgs: readonly string[]): void {
@@ -274,7 +322,7 @@ async function runWeb(pluginRoot: string, rawArgs: readonly string[]): Promise<n
 function runPackSmoke(pluginRoot: string): void {
   const repoDir = resolveDshRepoDir(pluginRoot)
   const invocation = resolveDshInvocation(repoDir)
-  const tmpRoot = mkdtempSync(join(tmpdir(), 'dsh-agy-swarm-pack-smoke-'))
+  const tmpRoot = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-pack-smoke-'))
   const packDir = join(tmpRoot, 'pack')
   const smokeHome = join(tmpRoot, 'dsh-home')
   mkdirSync(packDir, { recursive: true })
@@ -320,6 +368,7 @@ function runPackSmoke(pluginRoot: string): void {
       captureStdout: true,
     })
     assertSwarmRowsInDumpConfig(dumpOutput)
+    verifyInstalledBundle(smokeHome)
 
     process.stdout.write(`test:pack-smoke passed (${tarballName}, mode: ${invocation.modeLabel})\n`)
   } finally {

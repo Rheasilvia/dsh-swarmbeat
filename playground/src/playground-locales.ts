@@ -2,7 +2,7 @@ import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { en as prodEn, zh as prodZh, type SwarmLocaleKey } from '@client/ui'
 
 export const playgroundZh = {
-  'playground.title': 'dsh-agy-swarm 协同看板演练场',
+  'playground.title': 'SwarmBeat 协同看板演练场',
   'playground.scenario.default': '默认并发交付 (Default)',
   'playground.scenario.fork': '无损分叉传承 (Fork)',
   'playground.scenario.quota': '配额暂停切模 (Quota)',
@@ -30,7 +30,7 @@ export type PlaygroundLocaleKey = keyof typeof playgroundZh
 export type CombinedPlaygroundLocaleKey = SwarmLocaleKey | PlaygroundLocaleKey
 
 export const playgroundEn: Record<PlaygroundLocaleKey, string> = {
-  'playground.title': 'dsh-agy-swarm UI Playground',
+  'playground.title': 'SwarmBeat UI Playground',
   'playground.scenario.default': 'Default Delivery',
   'playground.scenario.fork': 'Fork Handoff',
   'playground.scenario.quota': 'Quota Switch',

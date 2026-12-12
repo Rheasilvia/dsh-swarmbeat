@@ -112,7 +112,7 @@ export function registerTurnSlots({ ctx }: SwarmClientRegistryDeps): void {
   ctx.inject(['uiConversation'], (scope) => {
     scope.effect(
       () => scope.uiConversation.events.register(swarmTurnStateConversationDefinition),
-      'dsh-agy-swarm: turn state node',
+      'dsh-swarmbeat: turn state node',
     )
   })
 
@@ -176,7 +176,7 @@ export function registerTurnSlots({ ctx }: SwarmClientRegistryDeps): void {
         unregisterPlaceholder = null
         activeIds = new Set()
       },
-      'dsh-agy-swarm: reactive input placeholder',
+      'dsh-swarmbeat: reactive input placeholder',
     )
   })
 }

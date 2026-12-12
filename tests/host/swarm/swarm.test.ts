@@ -6,7 +6,7 @@ import { SwarmOrchestrator, type SwarmAgentAdapter } from '@host/swarm'
 import { ScriptedSwarmAdapter } from './scripted/adapter.ts'
 
 function createTempDir(): string {
-  return mkdtempSync(join(tmpdir(), 'dsh-agy-swarm-unit-'))
+  return mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-unit-'))
 }
 
 describe('swarm package', () => {

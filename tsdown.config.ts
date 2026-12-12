@@ -6,7 +6,7 @@ import { Rolldown, type TsdownPlugin, type UserConfig } from 'tsdown'
 
 const CSS_VIRTUAL_PREFIX = '\0dsh-css:'
 const CSS_VIRTUAL_SUFFIX = '.mjs'
-const STYLE_MARKER = '/*__DSH_AGY_SWARM_META__*/'
+const STYLE_MARKER = '/*__DSH_SWARMBEAT_META__*/'
 
 export const PLATFORM_MODULES = [
   'react',
@@ -60,7 +60,7 @@ function createClientCssPlugin(packageId: string, packageDir: string): TsdownPlu
   const styles = new Map<string, { path: string; code: string }>()
 
   return {
-    name: 'dsh-agy-swarm-client-css',
+    name: 'dsh-swarmbeat-client-css',
     async resolveId(source: string, importer: string | undefined) {
       if (!source.endsWith('.module.css')) return null
       if (source.startsWith('@')) {
@@ -131,7 +131,7 @@ function createClientCssPlugin(packageId: string, packageDir: string): TsdownPlu
 
 export function createMarkdownTextPlugin(): TsdownPlugin {
   return {
-    name: 'dsh-agy-swarm-markdown-text',
+    name: 'dsh-swarmbeat-markdown-text',
     async load(id: string) {
       const cleanId = id.split('?')[0] ?? id
       if (!cleanId.endsWith('.md')) return null
@@ -149,7 +149,7 @@ const packageDir = import.meta.dirname
 const nodeEnv = process.env['NODE_ENV'] ?? 'production'
 
 const hostConfig: UserConfig = {
-  name: 'dsh-agy-swarm',
+  name: 'dsh-swarmbeat',
   entry: {
     index: 'src/index.ts',
     tools: 'src/tools.ts',
@@ -169,7 +169,7 @@ const hostConfig: UserConfig = {
 }
 
 const clientConfig: UserConfig = {
-  name: 'dsh-agy-swarm/client',
+  name: 'dsh-swarmbeat/client',
   entry: {
     client: 'src/client/index.ts',
   },
@@ -201,11 +201,11 @@ const clientConfig: UserConfig = {
     'import.meta.env.MODE': JSON.stringify(nodeEnv),
     'import.meta.env': JSON.stringify({ MODE: nodeEnv }),
   },
-  plugins: [createMarkdownTextPlugin(), createClientCssPlugin('dsh-agy-swarm', packageDir)],
+  plugins: [createMarkdownTextPlugin(), createClientCssPlugin('dsh-swarmbeat', packageDir)],
   outputOptions: {
     entryFileNames: 'client.js',
     sourcemapExcludeSources: false,
-    banner: 'window.__ModuleLoader__.load({ id: "dsh-agy-swarm", factory: (require) => {',
+    banner: 'window.__ModuleLoader__.load({ id: "dsh-swarmbeat", factory: (require) => {',
     intro: 'var module = { exports: {} }; var exports = module.exports;',
     footer: `return module.exports; }${STYLE_MARKER} });`,
   },

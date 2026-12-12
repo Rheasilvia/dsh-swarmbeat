@@ -388,14 +388,14 @@ describe('host package', () => {
   })
 
   it('declares inject contracts for tools and commands plugins', () => {
-    expect(toolsPlugin.name).toBe('agy-swarm-tools')
+    expect(toolsPlugin.name).toBe('swarmbeat-tools')
     expect(toolsPlugin.inject).toEqual(['tools'])
     expect(commandsPlugin.name).toBe('swarmbeat-commands')
     expect(commandsPlugin.inject).toEqual(['commands'])
   })
 
   it('keeps non-swarm sessions isolated and activates swarm via /beat', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'dsh-agy-swarm-host-'))
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-host-'))
     const ws = join(root, 'ws')
     mkdirSync(ws, { recursive: true })
     dirs.push(root)
@@ -545,7 +545,7 @@ describe('host package', () => {
   })
 
   it('enforces park guard, quota model switching, peer fork fallback, and read-only HTTP routes', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'dsh-agy-swarm-api-'))
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-api-'))
     const ws = join(root, 'ws')
     mkdirSync(ws, { recursive: true })
     dirs.push(root)
@@ -688,7 +688,7 @@ describe('host package', () => {
   })
 
   it('rejects /beat from spawned worker sessions and re-attaches tools on cold resume', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'dsh-agy-swarm-resume-'))
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-resume-'))
     const ws = join(root, 'ws')
     mkdirSync(ws, { recursive: true })
     dirs.push(root)
@@ -777,7 +777,7 @@ describe('host package', () => {
   })
 
   it('registers sandbox writable roots for owned workspaces and narrator view dir across spawn and cold resume', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'dsh-agy-swarm-sandbox-'))
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-sandbox-'))
     const ws = join(root, 'ws')
     mkdirSync(ws, { recursive: true })
     dirs.push(root)
@@ -921,7 +921,7 @@ describe('host package', () => {
   })
 
   it('serves persisted swarm boards read-only across fresh host restarts and rejects traversal', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'dsh-agy-swarm-restart-'))
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-restart-'))
     const ws = join(root, 'ws')
     const dataDir = join(root, 'data')
     mkdirSync(ws, { recursive: true })
@@ -1047,7 +1047,7 @@ describe('host package', () => {
   })
 
   it('denies send_message/list_agents on coordinator & workers, uses board-wake notices, and toggles restriction across [done] and reopen', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'dsh-agy-swarm-lifecycle-'))
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-lifecycle-'))
     const ws = join(root, 'ws')
     mkdirSync(ws, { recursive: true })
     dirs.push(root)
@@ -1151,7 +1151,7 @@ describe('host package', () => {
   })
 
   it('unlocks coordinator board tools on back-to-back session/event turn/start without agent/status running transition', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'dsh-agy-swarm-turnstart-'))
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-turnstart-'))
     const ws = join(root, 'ws')
     mkdirSync(ws, { recursive: true })
     dirs.push(root)
@@ -1210,7 +1210,7 @@ describe('host package', () => {
   })
 
   it('prevents DSH subagent name collisions for foo_bar vs foo-bar and supports injectable spawn strategies', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'dsh-agy-swarm-strategy-'))
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-strategy-'))
     const ws = join(root, 'ws')
     mkdirSync(ws, { recursive: true })
     dirs.push(root)
@@ -1284,7 +1284,7 @@ describe('host package', () => {
   })
 
   it('registers identical static agy-swarm:protocol for sibling workers and runtime overview path for narrator', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'dsh-agy-swarm-prompts-'))
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-prompts-'))
     const ws = join(root, 'ws')
     mkdirSync(ws, { recursive: true })
     dirs.push(root)

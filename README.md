@@ -1,11 +1,11 @@
-# dsh-agy-swarm
+# SwarmBeat
 
-Antigravity Native Swarm plugin bundle for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (`>=0.2.3-alpha.4 <0.3.0`).
+Independent multi-agent coordination plugin for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (`>=0.2.3-alpha.4 <0.3.0`).
 
 ## Structure
 
-- `src/index.ts`, `src/tools.ts`, `src/commands.ts`: DSH Host Cordis plugin entry points (`dsh-agy-swarm`, `dsh-agy-swarm/tools`, `dsh-agy-swarm/commands`), delegating into `src/host/`.
-- `src/client/index.ts`: DSH dynamic Web Client plugin entry point (`dsh-agy-swarm/client`), built directly into `lib/client.js` with `window.__ModuleLoader__.load` and compiled CSS Modules.
+- `src/index.ts`, `src/tools.ts`, `src/commands.ts`: DSH Host Cordis plugin entry points (`dsh-swarmbeat`, `dsh-swarmbeat/tools`, `dsh-swarmbeat/commands`), delegating into `src/host/`.
+- `src/client/index.ts`: DSH dynamic Web Client plugin entry point (`dsh-swarmbeat/client`), built directly into `lib/client.js` with `window.__ModuleLoader__.load` and compiled CSS Modules.
 - `src/shared/`, `src/host/`, `src/client/`: Three-domain plugin layout (`shared` isomorphic leaf, `host` Node engines and adapters, `client` six-layer React UI) wired via `@` path aliases (`tsconfig.json` + bundled `lib/types/**/*.d.ts`) and guarded by `dependency-cruiser`.
 - `assets/icon.svg`: Comment-free DSH bundle icon.
 - `tests/`: Consolidated test suites (`shared/`, `host/`, `client/`, `playground/`, `integration/`) and shared scenario fixtures (`tests/fixtures/`).
@@ -27,7 +27,7 @@ pnpm run test:pack-smoke
 
 ## Local Integration with DeepSeek Harness (`dsh web` / `dev:web`)
 
-`dsh-agy-swarm` stays completely decoupled from `deepseek-harness` (no Git submodule, zero edits to the host repo) and isolates its dev profile and credentials under `.dsh-dev/` (`DSH_HOME`). See [ADR 0004](./docs/adr/0004-out-of-tree-dsh-dev-linking-and-pack-smoke.md).
+`dsh-swarmbeat` stays completely decoupled from `deepseek-harness` (no Git submodule, zero edits to the host repo) and isolates its dev profile and credentials under `.dsh-dev/` (`DSH_HOME`). See [ADR 0004](./docs/adr/0004-out-of-tree-dsh-dev-linking-and-pack-smoke.md).
 
 ### 1. Link into an isolated `web` profile
 
@@ -73,9 +73,10 @@ Verify `pnpm pack` contents, exports, and bundle composition in a disposable tem
 pnpm run test:pack-smoke
 ```
 
-Install into any standard DeepSeek Harness profile:
+Install the prebuilt local archive into an isolated Web profile from this checkout:
 
 ```sh
 pnpm run build
-dsh plugin --profile <profile> add /path/to/dsh-agy-swarm
+pnpm pack
+DSH_HOME="$PWD/.dsh-dev" dsh plugin --profile web add "$PWD/dsh-swarmbeat-0.1.0.tgz"
 ```

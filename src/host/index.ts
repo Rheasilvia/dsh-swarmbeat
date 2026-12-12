@@ -12,7 +12,7 @@ import { AgySwarmService } from './service.ts'
 export { AgySwarmService, createDefaultDshSpawnStrategies, DshAgentAdapter }
 export type { DshAgentAdapterOptions, DshMemberSpawnStrategy, DshSpawnContext, SwarmPluginConfig }
 
-export const name = 'agy-swarm'
+export const name = 'swarmbeat'
 export const Config = SwarmPluginConfigSchema
 
 export function apply(ctx: Context, config: SwarmPluginConfig): void {

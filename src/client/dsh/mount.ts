@@ -21,14 +21,14 @@ export const clientInject = ['slots', 'locale'] as const
 export function registerSwarmClientUi(ctx: ClientContext): void {
   ctx.effect(
     () => ctx.locale.register(SWARM_LOCALE_NAMESPACE, { en, zh }),
-    'dsh-agy-swarm: dictionaries',
+    'dsh-swarmbeat: dictionaries',
   )
   const t = ctx.locale.bind(SWARM_LOCALE_NAMESPACE)
 
   const syncStore = createBoardSyncStore()
   const uiPrefsStore = createUiPreferencesStore()
-  ctx.effect(() => () => syncStore.dispose(), 'dsh-agy-swarm: board sync store')
-  ctx.effect(() => () => uiPrefsStore.dispose(), 'dsh-agy-swarm: ui preferences store')
+  ctx.effect(() => () => syncStore.dispose(), 'dsh-swarmbeat: board sync store')
+  ctx.effect(() => () => uiPrefsStore.dispose(), 'dsh-swarmbeat: ui preferences store')
 
   let sidebarOpener: ((address: string) => void) | null = null
   const openSwarmBoard = (swarmId: string, tab: SwarmBoardViewTab = 'board'): void => {

@@ -1,4 +1,4 @@
-# dsh-agy-swarm Glossary
+# dsh-swarmbeat Glossary
 
 Antigravity Native Swarm 协作编排协议与 DeepSeek Harness 插件架构的统一领域词表。文档、ADR、需求规格、测试与代码标识符统一使用本词表定义的术语，禁止同义漂移。
 

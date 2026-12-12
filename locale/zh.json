@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Antigravity Swarm 协同编排",
+    "title": "SwarmBeat 协同编排",
     "description": "面向 DeepSeek Harness 的多代理 Swarm 编排插件，提供追加式消息板、唤醒引擎、会话分叉交接与工作区隔离。",
     "detail": "docs/DETAIL.md"
   }
