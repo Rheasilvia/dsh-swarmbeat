@@ -210,7 +210,24 @@ function verifyInstalledBundle(dshHome: string): void {
   }
   for (const entry of HOST_ENTRIES) {
     for (const lang of ['en', 'zh']) {
-      JSON.parse(readFileSync(web.resolve(`${entry}/locale/${lang}.json`), 'utf8'))
+      const metadata = z
+        .object({
+          meta: z.object({
+            title: z.string().min(1),
+            description: z.string().min(1),
+            detail: z.string().optional(),
+          }),
+        })
+        .parse(JSON.parse(readFileSync(web.resolve(`${entry}/locale/${lang}.json`), 'utf8'))).meta
+      if (entry === pkg.name) {
+        const detail = metadata.detail
+        ok(detail, `Missing ${lang} plugin detail`)
+        const guide = readFileSync(join(root, detail), 'utf8')
+        ok(
+          guide.includes('/beat') && guide.includes(lang === 'zh' ? '根会话' : 'root session'),
+          `Missing ${lang} activation guide in ${detail}`,
+        )
+      }
     }
   }
   ok(readFileSync(join(root, pkg.icon)).length > 0)

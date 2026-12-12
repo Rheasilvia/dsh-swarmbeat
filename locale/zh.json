@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "SwarmBeat 协同编排",
-    "description": "面向 DeepSeek Harness 的多代理 Swarm 编排插件，提供追加式消息板、唤醒引擎、会话分叉交接与工作区隔离。",
-    "detail": "docs/DETAIL.md"
+    "title": "SwarmBeat 多智能体协作",
+    "description": "输入 /beat 分派任务，在共享消息板上查看进度、回放交接过程。",
+    "detail": "docs/DETAIL.zh.md"
   }
 }

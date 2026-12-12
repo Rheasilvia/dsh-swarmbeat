@@ -65,6 +65,7 @@
     "cordis.patch.yml",
     "locale/**/*.json",
     "docs/DETAIL.md",
+    "docs/DETAIL.zh.md",
     "lib/index.js",
     "lib/tools.js",
     "lib/commands.js",
