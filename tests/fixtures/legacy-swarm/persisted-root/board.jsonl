@@ -1,0 +1,2 @@
+{"seq":1,"agent":"coordinator","text":"@worker-a persist message test","time":"2026-12-12T09:57:59.206Z"}
+{"seq":2,"agent":"coordinator","text":"[done] hello before restart","time":"2026-12-12T09:57:59.208Z"}

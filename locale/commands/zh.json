@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Antigravity Swarm 命令",
-    "description": "在协调者会话中注册 /agy-swarm 命令。"
+    "title": "SwarmBeat 命令",
+    "description": "在根会话中注册 /beat 命令。"
   }
 }

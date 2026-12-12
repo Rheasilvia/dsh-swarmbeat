@@ -17,6 +17,7 @@ import {
   SwarmToolCard,
   SwarmTurnTriggerView,
 } from '@client/ui'
+import legacySession from '@fixtures/legacy-swarm/session.json'
 import { SWARM_SCENARIO_FIXTURES } from '@fixtures/swarm-scenarios'
 import { expectNoA11yViolations } from './helpers/a11y-helper.ts'
 import { applyClientPlugin, type SessionListSnapshot } from './helpers/client-slot-harness.ts'
@@ -1090,11 +1091,71 @@ describe('client package', () => {
     expect(screen.getByTestId('swarm-graph-node-coordinator')).toBeInTheDocument()
   })
 
-  it('matches only leading /agy-swarm tokens and opens board when interactive', async () => {
+  it.each(['en', 'zh'] as const)('shows a bare /beat hint in %s', (locale) => {
+    const harness = applyClientPlugin()
+    try {
+      const slot = harness.registeredSlots.find(
+        ({ descriptor }) =>
+          descriptor.name === 'conversation.chat.commandview' && descriptor.key === 'beat',
+      )
+      const t = createClientTranslator(locale)
+      render(
+        createElement(slot!.component, { node: { args: '', outcome: { kind: 'success' } }, t }),
+      )
+      expect(screen.getByTestId('swarm-command-card')).toHaveTextContent('/beat')
+      expect(t('section.emptyHint')).toContain('/beat')
+    } finally {
+      harness.disposeEffects()
+    }
+  })
+
+  it.each([
+    ['/beat', '/beat review changes'],
+    ['/agy-swarm', legacySession.goal.content[0]!.text],
+  ])('opens the original board from a %s command pill', async (token, text) => {
+    const harness = applyClientPlugin()
+    try {
+      const user = userEvent.setup()
+      const { commandRule } = captureRegisteredUserTextRules()
+      const match = commandRule.match(text, 0, { read: () => undefined })
+      expect(match?.data).toMatchObject({ name: token.slice(1) })
+      const slot = harness.registeredSlots.find(
+        ({ descriptor }) =>
+          descriptor.name === 'conversation.user.text.node' && descriptor.key === match?.id,
+      )!
+      const list = {
+        projectionsBySession: { history: { values: { agySwarm: legacySession.projection.data } } },
+      }
+      render(
+        createElement(slot.component, {
+          ...slot.descriptor.inject?.(),
+          sessionId: 'history',
+          raw: text.slice(match!.start, match!.end),
+          interactive: true,
+          useSessions: (selector: (state: typeof list) => unknown) => selector(list),
+          t: createClientTranslator('en'),
+        }),
+      )
+      await user.click(screen.getByRole('button', { name: token }))
+      expect(harness.openedResources).toEqual(['dsh-resource://agy-swarm/session/persisted-root'])
+    } finally {
+      harness.disposeEffects()
+    }
+  })
+
+  it('matches only leading /beat and legacy tokens and opens board when interactive', async () => {
     const user = userEvent.setup()
     const { commandRule: swarmCommandUserTextRule } = captureRegisteredUserTextRules()
     const read = () => undefined
 
+    expect(swarmCommandUserTextRule.match('  /beat', 0, { read })).toMatchObject({
+      start: 2,
+      end: 7,
+      data: { name: 'beat' },
+    })
+    expect(swarmCommandUserTextRule.match('explain /beat flow', 0, { read })).toBeUndefined()
+    expect(swarmCommandUserTextRule.match('/beat-v2', 0, { read })).toBeUndefined()
+    expect(swarmCommandUserTextRule.match('/beatles', 0, { read })).toBeUndefined()
     expect(swarmCommandUserTextRule.match('/agy-swarm build game', 0, { read })).toEqual({
       id: 'agy-swarm-command',
       start: 0,

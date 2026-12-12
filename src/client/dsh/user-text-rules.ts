@@ -3,12 +3,12 @@ import { isStrictLegacyBoardWakeEnvelope } from '@client/domain/board-wake-parse
 
 export const SWARM_COMMAND_RULE_ID = 'agy-swarm-command' as const
 export const SWARM_LEGACY_WAKE_RULE_ID = 'agy-swarm-board-wake' as const
-const COMMAND_TOKEN = '/agy-swarm'
+export const SWARM_DISPLAY_COMMANDS = ['beat', 'agy-swarm'] as const
 
 declare module '@deepseek-ai/dsh-client-ui-conversation/client' {
   interface UserTextDataMap {
     'agy-swarm-command': {
-      readonly name: 'agy-swarm'
+      readonly name: (typeof SWARM_DISPLAY_COMMANDS)[number]
     }
     'agy-swarm-board-wake': {
       readonly kind: 'board-wake'
@@ -22,14 +22,17 @@ export const swarmCommandUserTextRule: UserTextRule<typeof SWARM_COMMAND_RULE_ID
   match(text, from) {
     const trimmedStart = text.search(/\S/u)
     if (trimmedStart < 0 || from > trimmedStart) return undefined
-    const end = trimmedStart + COMMAND_TOKEN.length
-    if (text.slice(trimmedStart, end) !== COMMAND_TOKEN) return undefined
+    const name = SWARM_DISPLAY_COMMANDS.find((command) =>
+      text.startsWith(`/${command}`, trimmedStart),
+    )
+    if (name === undefined) return undefined
+    const end = trimmedStart + name.length + 1
     if (end < text.length && !/\s/u.test(text.slice(end, end + 1))) return undefined
     return {
       id: SWARM_COMMAND_RULE_ID,
       start: trimmedStart,
       end,
-      data: { name: 'agy-swarm' },
+      data: { name },
     }
   },
 }

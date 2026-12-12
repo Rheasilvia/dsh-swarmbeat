@@ -325,7 +325,7 @@ export function SwarmPlaygroundWorkbench({
           />
           <div className={css['commandLine']}>
             <SwarmCommandPill
-              raw="/agy-swarm"
+              raw="/beat"
               interactive
               t={t}
               onOpenBoard={() => selectBoardTab('board')}

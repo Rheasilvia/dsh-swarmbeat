@@ -3,7 +3,7 @@ import type { SwarmLocaleKey } from './zh.ts'
 export const en: Record<SwarmLocaleKey, string> = {
   'section.title': 'Swarm',
   'section.emptyTitle': 'No active swarm',
-  'section.emptyHint': 'Run /agy-swarm [goal] to start a coordinated swarm board.',
+  'section.emptyHint': 'Run /beat [goal] to start a coordinated swarm board.',
   'section.openBoard': 'Open Swarm Board',
   'section.finished': 'Finished',
   'section.active': 'Active',
@@ -108,6 +108,7 @@ export const en: Record<SwarmLocaleKey, string> = {
   'chat.commandTitle': 'Swarm Launch',
   'chat.commandRunning': 'Activating swarm…',
   'chat.commandDone': 'Swarm activated',
+  'chat.commandHint': 'Send /beat [goal] to start work.',
   'chat.commandFailed': 'Swarm launch failed',
   'chat.tool.swarm': 'Swarm control',
   'chat.tool.postMessage': 'Board post',

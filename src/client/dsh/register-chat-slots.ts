@@ -22,6 +22,7 @@ import {
 } from './slot-wrappers.ts'
 import {
   SWARM_COMMAND_RULE_ID,
+  SWARM_DISPLAY_COMMANDS,
   SWARM_LEGACY_WAKE_RULE_ID,
   swarmCommandUserTextRule,
   swarmLegacyWakeUserTextRule,
@@ -135,17 +136,18 @@ export function registerChatSlots({
     ),
   )
 
-  ctx.slots.inject('conversation.chat.commandview', () =>
-    ctx.slots.register(
-      {
-        name: 'conversation.chat.commandview',
-        key: 'agy-swarm',
-        locale: SWARM_LOCALE_NAMESPACE,
-      },
-      SwarmCommandSlot,
-    ),
-  )
-
+  for (const key of SWARM_DISPLAY_COMMANDS) {
+    ctx.slots.inject('conversation.chat.commandview', () =>
+      ctx.slots.register(
+        {
+          name: 'conversation.chat.commandview',
+          key,
+          locale: SWARM_LOCALE_NAMESPACE,
+        },
+        SwarmCommandSlot,
+      ),
+    )
+  }
   for (const toolName of SWARM_TOOL_VIEWS) {
     ctx.slots.inject('tool.call.toolview', () =>
       ctx.slots.register(

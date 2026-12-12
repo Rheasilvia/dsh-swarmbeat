@@ -322,7 +322,7 @@ describe('dsh-agy-swarm end-to-end integration', () => {
     await ctx.plugin(commandsEntry)
 
     const rootAgent = harness.spawnAgent('e2e-root')
-    const activationRes = await harness.commands.get('agy-swarm')!.handler({
+    const activationRes = await harness.commands.get('beat')!.handler({
       commandId: 'cmd-e2e' as never,
       agent: rootAgent.agent,
       rawInput: 'execute end to end flow',
