@@ -1,4 +1,4 @@
-import type { ISessions, SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
+import { readSessionList, sessionProjections } from './session-list.ts'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import { createElement, useSyncExternalStore } from 'react'
 import { SWARM_LOCALE_NAMESPACE } from '@client/domain/locales'
@@ -87,10 +87,10 @@ const SwarmInputPlaceholderSlot = withSlotErrorBoundary(
   { getResetKeys: (props) => [props.sessionId] },
 )
 
-function collectActivePlaceholderSessions(list: SessionListState): Set<string> {
+function collectActivePlaceholderSessions(list: unknown): Set<string> {
   const active = new Set<string>()
-  const projections = list?.projectionsBySession
-  if (projections === undefined) return active
+  const projections = sessionProjections(list)
+  if (!projections || typeof projections !== 'object') return active
   for (const sessionId of Object.keys(projections)) {
     const snapshot = readSwarmProjection(projections, sessionId)
     if (deriveWorkerSurfaceSummary(snapshot).hasActiveLiveWorkers) {
@@ -141,12 +141,13 @@ export function registerTurnSlots({ ctx }: SwarmClientRegistryDeps): void {
   )
 
   ctx.inject(['sessions'], (scope) => {
-    const clientSessions = (scope as unknown as { readonly sessions: ISessions }).sessions
+    const clientSessions = readSessionList(scope.get('sessions'))
+    if (!clientSessions) return
     let activeIds = new Set<string>()
     let unregisterPlaceholder: (() => void) | null = null
 
     const syncPlaceholderRegistration = (): void => {
-      const nextIds = collectActivePlaceholderSessions(clientSessions.list.getSnapshot())
+      const nextIds = collectActivePlaceholderSessions(clientSessions.getSnapshot())
       if (sameStringSet(activeIds, nextIds)) return
       activeIds = nextIds
       unregisterPlaceholder?.()
@@ -168,7 +169,7 @@ export function registerTurnSlots({ ctx }: SwarmClientRegistryDeps): void {
     }
 
     syncPlaceholderRegistration()
-    const unsubscribe = clientSessions.list.subscribe(syncPlaceholderRegistration)
+    const unsubscribe = clientSessions.subscribe(syncPlaceholderRegistration)
     scope.effect(
       () => () => {
         unsubscribe()

@@ -53,6 +53,35 @@ describe('client package', () => {
     expect(typeof clientPlugin.apply).toBe('function')
   })
 
+  it.each([
+    { catalog: {}, query: '' },
+    { catalog: [null, { id: 'worker', mode: 'external' }], query: '' },
+    { catalog: [{ id: 'worker', mode: 'continuable' }], query: '?parent=root&mode=continuable' },
+  ])('opens the worker chat safely with catalog $catalog', ({ catalog, query }) => {
+    const harness = applyClientPlugin({
+      getSessionList: () => ({
+        projectionsBySession: { root: { values: { subagentCatalog: catalog } } },
+      }),
+    })
+    try {
+      const section = harness.registeredSlots.find(
+        ({ descriptor }) => descriptor.name === 'conversation.session.panel.section',
+      )
+      const open = section?.descriptor.inject?.()['openWorkerChat']
+      const isOpener = (
+        fn: unknown,
+      ): fn is (member: Pick<SwarmMemberView, 'dsh_session_id' | 'role'>) => void =>
+        typeof fn === 'function'
+      if (!isOpener(open)) throw new Error('Missing worker chat action')
+      open({ role: 'worker', dsh_session_id: 'worker' })
+      expect(harness.openedResources).toEqual([
+        'dsh-resource://subagentchat/session/worker' + query,
+      ])
+    } finally {
+      harness.disposeEffects()
+    }
+  })
+
   it('renders collapsible SwarmSessionSection with pure-worker details and hides without workers/history', async () => {
     const user = userEvent.setup()
     const onOpenBoard = vi.fn()

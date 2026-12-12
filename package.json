@@ -12,7 +12,7 @@
   "main": "lib/index.js",
   "types": "lib/types/index.d.ts",
   "engines": {
-    "node": "^24.22.3 || >=26.13.1",
+    "node": "24.21.0 || ^24.22.3 || >=26.13.1",
     "pnpm": ">=11.28.5 <13.0.0",
     "dsh": "0.2.2-rc.5 || 0.2.3-alpha.4 || 0.3.0-alpha.1"
   },
@@ -170,6 +170,7 @@
     "prettier": "^3.6.2",
     "react": "~19.3.1",
     "react-dom": "~19.3.1",
+    "semver": "7.8.6",
     "tsdown": "~0.22.14",
     "tsx": "~4.23.15",
     "typescript": "~6.0.3",

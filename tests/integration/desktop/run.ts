@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { arch, platform, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { stripVTControlCharacters } from 'node:util'
+import { reportError } from '../reports.ts'
 import { z } from 'zod'
 import { listen } from '../web/provider.ts'
 import { history, review, startReview, toggle, uninstalled, view } from '../web/scenario.ts'
@@ -164,18 +164,7 @@ try {
   await run()
   report['result'] = 'pass'
 } catch (error) {
-  const reason = stripVTControlCharacters(
-    error instanceof Error ? error.message : 'Unexpected error',
-  )
-    .replaceAll(home, '<temp>')
-    .replaceAll(repo, '<host>')
-    .replaceAll(archive, '<archive>')
-    .replaceAll(process.cwd(), '<repo>')
-    .replace(/token=[^\s]+/gu, 'token=<redacted>')
-    .replace(/\/(?:home|Users)\/[^\s]+/gu, '<path>')
-    .split('\n')
-    .slice(0, 4)
-    .join('\n')
+  const reason = reportError(error, { temp: home, host: repo, archive })
   report['error'] = reason
   report['result'] = interrupted ? 'interrupted' : 'fail'
   console.error(reason)

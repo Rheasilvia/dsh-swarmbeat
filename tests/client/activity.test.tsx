@@ -45,6 +45,14 @@ it('follows worker identities and state in the new session panel without a legac
       { id: 'api', text: '@api', status: 'running' },
       { id: 'verifier', text: '@verifier', status: 'waiting' },
     ])
+    snapshot.members = snapshot.members.map((member) =>
+      member.name === 'verifier' ? { ...member, paused: true } : member,
+    )
+    current = list()
+    expect(observation.getSnapshot()).toMatchObject([
+      { id: 'api', status: 'running' },
+      { id: 'verifier', status: 'attention' },
+    ])
     snapshot.finished = true
     current = list()
     expect(observation.getSnapshot()).toMatchObject([

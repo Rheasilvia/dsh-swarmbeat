@@ -50,6 +50,7 @@ it('blocks the local rehearsal when a required environment has no evidence', () 
   expect(result.stderr).toContain('desktop-alpha/report.json')
   expect(result.stderr).toContain('profiles-base.jsonl')
   expect(result.stderr).toContain('sources-11.log')
+  expect(result.stderr).toContain('compatibility.json missing')
 })
 
 it('rejects reports for another candidate even when every evidence file exists', () => {
@@ -92,6 +93,12 @@ function writeWebReport(input: string, key: string, dsh: string, steps: string[]
       revision: candidate.revision,
       sha256: candidate.sha256,
       profile: 'web',
+      install: 'CLI plugin --profile web add local .tgz',
+      os: 'linux-x64',
+      node: 'v24.24.0',
+      model: 'scripted loopback HTTP',
+      browser: '159.0.8154.58',
+      pageErrors: [],
       dsh,
       plugin: { name: 'dsh-swarmbeat', version: candidate.version },
       result: 'pass',
@@ -123,4 +130,47 @@ it('blocks missing activation, member conversation and alpha panel checks despit
   expect(result.status).toBe(1)
   for (const key of ['rc', 'base', 'alpha'])
     expect(result.stderr).toContain(`web-${key}/report.json failed`)
+})
+
+it('requires ordered steps, matching runtimes, service transitions, read-only transport and host compatibility', () => {
+  const input = join(dir, 'contradictions')
+  const fixtures = '.scratch/swarmbeat-launch/evidence/11'
+  const previous = z
+    .object({ revision: z.string(), sha256: z.string() })
+    .parse(JSON.parse(readFileSync(join(fixtures, 'dry-run.json'), 'utf8')))
+  const candidate = currentCandidate()
+  const damaged = {
+    'profiles-rc.jsonl': ['"services"', '"absent"'],
+    'profiles-base.jsonl': ['"core":true', '"core":false'],
+    'profiles-alpha.jsonl': ['"core":false', '"core":true'],
+    'web-rc/report.json': ['"install"', '"missing"'],
+    'web-base/report.json': ['"enabled",\n    "goal"', '"goal", "enabled"'],
+    'web-alpha/report.json': ['v24.24.0', 'v24.20.0'],
+    'desktop-rc/report.json': ['"routes"', '"absent"'],
+    'desktop-base/report.json': ['GET /api/agy-swarm/messages', 'POST /api/agy-swarm/messages'],
+    'desktop-alpha/report.json': ['message #5', 'message #10'],
+    'compatibility.json': ['"exempted": false', '"exempted": true'],
+    'sources-11.log': ['11.28.5', '11.28.4'],
+    'sources-12.log': ['12.29.0', '12.28.0'],
+  } as const
+  for (const file of Object.keys(damaged)) {
+    mkdirSync(join(input, file, '..'), { recursive: true })
+    writeFileSync(
+      join(input, file),
+      readFileSync(join(fixtures, file), 'utf8')
+        .replaceAll(previous.revision, candidate.revision ?? '')
+        .replaceAll(previous.sha256, candidate.sha256),
+    )
+  }
+  const valid = run(input)
+  expect(valid.status, valid.stderr).toBe(0)
+  for (const [file, [before, after]] of Object.entries(damaged)) {
+    const path = join(input, file)
+    const raw = readFileSync(path, 'utf8')
+    expect(raw).toContain(before)
+    writeFileSync(path, raw.replace(before, after))
+  }
+  const invalid = run(input)
+  expect(invalid.status).toBe(1)
+  for (const file of Object.keys(damaged)) expect(invalid.stderr).toContain(file + ' failed')
 })

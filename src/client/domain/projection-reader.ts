@@ -57,3 +57,20 @@ export function readSidebarTabView(tab: unknown): SidebarTabView | null {
     },
   }
 }
+
+export function readWorkerParent(projections: unknown, sessionId: string): string {
+  if (!isRecord(projections)) return ''
+  for (const [parent, snapshot] of Object.entries(projections)) {
+    if (!parent || !isRecord(snapshot) || !isRecord(snapshot['values'])) continue
+    const catalog: unknown = snapshot['values']['subagentCatalog']
+    if (!Array.isArray(catalog)) continue
+    for (const child of catalog) {
+      if (!isRecord(child) || child['id'] !== sessionId) continue
+      const mode = child['mode']
+      if (mode === 'continuable' || mode === 'one-shot' || mode === 'unknown') {
+        return '?' + new URLSearchParams({ parent, mode }).toString()
+      }
+    }
+  }
+  return ''
+}

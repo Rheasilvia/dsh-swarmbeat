@@ -123,13 +123,13 @@ export class SwarmLifecycle {
 
   async reopenSwarm(options: { readonly model?: string } = {}): Promise<SwarmMemberRecord> {
     this.ensureCoordinator(options)
+    await this.board.postSystem('[reopened] Starting a new swarm round on this board.')
     this.board.setFinished(false)
     const updated = this.board.transitionMember('coordinator', {
       type: 'reopen',
       ...(options.model !== undefined ? { model: options.model } : {}),
     })
     this.adapter.onSwarmReopened?.()
-    await this.board.postSystem('[reopened] Starting a new swarm round on this board.')
     this.emitStateChanged()
     return updated
   }
