@@ -1,0 +1,21 @@
+{
+  "os": "linux-x64",
+  "node": "v24.24.0",
+  "revision": "882e8cfac0313272d48c8e8f4c654556a745408d",
+  "sha256": "013bb3334ed677727071a6eb726dba123f28cd684e974a850b2eb52de5f0bc6f",
+  "profile": "web",
+  "install": "CLI plugin --profile web add local .tgz",
+  "model": "scripted loopback HTTP",
+  "steps": [
+    "enabled"
+  ],
+  "browser": "159.0.8154.58",
+  "pageErrors": [],
+  "dsh": "0.2.2-rc.5",
+  "plugin": {
+    "name": "dsh-swarmbeat",
+    "version": "0.1.0"
+  },
+  "error": "The expression evaluated to a falsy value:\n\n  assert(!root.tools.includes('subagent'))\n",
+  "result": "fail"
+}

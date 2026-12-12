@@ -1,5 +1,5 @@
 linux/x64 · Node v24.24.0 · pnpm 12.29.0
-Git e7cfa231a0d35e293c9c517a35a6cd61e1c19635 · archive SHA-256 26bf93d3ec0e7ae8858051e0cd211a76c2461290edafb5da440ffde76faf12b7
+Git e79bed0170ee36c1dc95dfc96d80f8ff2ddf378f · archive SHA-256 bc433868ccd370f7dd34ea518d69c959bbff5c54f1718774b6262e8035106b91
 Testing registry with DSH 0.2.3-alpha.4
 PASS registry · dsh-swarmbeat@0.1.0 · host, client module, remove, restart
 Testing HTTP with DSH 0.2.3-alpha.4
