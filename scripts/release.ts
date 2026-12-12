@@ -8,6 +8,17 @@ import { z } from 'zod'
 
 const digest = (file: string) => createHash('sha256').update(readFileSync(file)).digest('hex')
 
+function assertNoLockstepDependencies(dependencies: Record<string, string> | undefined) {
+  const forbidden = Object.keys(dependencies ?? {}).filter((name) =>
+    name.startsWith('@deepseek-ai/dsh'),
+  )
+  assert.deepEqual(
+    forbidden,
+    [],
+    `Forbidden @deepseek-ai/dsh* packages in dependencies (declare in peerDependencies instead): ${forbidden.join(', ')}`,
+  )
+}
+
 function inventory(archive: string) {
   const tar = (...args: string[]) => execFileSync('tar', args, { encoding: 'utf8' }).trim()
   const entries = ['index', 'tools', 'commands', 'client']
@@ -48,19 +59,18 @@ function inventory(archive: string) {
       `Stale or empty archive file ${file}`,
     )
   }
-  const pkg = z
-    .looseObject({
-      name: z.literal('dsh-swarmbeat'),
-      version: z.string(),
-      scripts: z.record(z.string(), z.string()),
-    })
-    .parse(JSON.parse(readFileSync('package.json', 'utf8')))
+  const manifestSchema = z.looseObject({
+    name: z.literal('dsh-swarmbeat'),
+    version: z.string(),
+    dependencies: z.record(z.string(), z.string()).optional(),
+    scripts: z.record(z.string(), z.string()),
+  })
+  const packedPkg = manifestSchema.parse(JSON.parse(tar('-xOzf', archive, 'package/package.json')))
+  assertNoLockstepDependencies(packedPkg.dependencies)
+  const pkg = manifestSchema.parse(JSON.parse(readFileSync('package.json', 'utf8')))
+  assertNoLockstepDependencies(pkg.dependencies)
   delete pkg.scripts['prepare']
-  assert.deepEqual(
-    JSON.parse(tar('-xOzf', archive, 'package/package.json')),
-    pkg,
-    'Unexpected packed manifest',
-  )
+  assert.deepEqual(packedPkg, pkg, 'Unexpected packed manifest')
   return {
     name: pkg.name,
     version: pkg.version,
@@ -73,7 +83,12 @@ function inventory(archive: string) {
   }
 }
 
-const versions = { rc: '0.2.2-rc.5', base: '0.2.3-alpha.4', alpha: '0.3.0-alpha.1' }
+const versions = {
+  rc: '0.2.2-rc.5',
+  base: '0.2.3-alpha.4',
+  alpha: '0.3.0-alpha.1',
+  rc3: '0.3.0-rc.1',
+}
 
 function verifyEvidence(
   dir: string,
@@ -123,14 +138,18 @@ function verifyEvidence(
               name: z.literal(candidate.name),
               version: pluginVersion,
               exempted: z.literal(false),
-              runtimeVersion: z.literal('0.3.0-alpha.2'),
+              runtimeVersion: z.literal('0.3.0-rc.2'),
               requirements: z.object({ 'engines.dsh': range }),
             }),
           }),
         ),
       })
       .parse(JSON.parse(content))
-    assert.deepEqual(report.results.map((host) => host.dsh).sort(), [versions.base, versions.alpha])
+    assert.deepEqual(report.results.map((host) => host.dsh).sort(), [
+      versions.base,
+      versions.alpha,
+      versions.rc3,
+    ])
     for (const { peers, dsh } of report.results) {
       for (const [name, requirement] of Object.entries(manifest.peerDependencies)) {
         const version = peers[name]
@@ -179,7 +198,7 @@ function verifyEvidence(
             steps: z.array(z.string()),
           })
           .parse(raw)
-        const panel = (step: string) => (key === 'alpha' ? ['panel-' + step] : [])
+        const panel = (step: string) => (key === 'alpha' || key === 'rc3' ? ['panel-' + step] : [])
         const required = [
           'enabled',
           'goal',
@@ -269,7 +288,7 @@ function verifyEvidence(
         return profile
       })
       const expected = ['acp', 'custom', 'headless', 'sdk', 'sdk-minimal']
-      if (key === 'alpha') expected.push('sdk-preset')
+      if (key === 'alpha' || key === 'rc3') expected.push('sdk-preset')
       assert.deepEqual(profiles.sort(), expected)
     })
   }

@@ -5,7 +5,7 @@
   </picture>
 </p>
 <p align="center"><strong>多个智能体，共用一块消息板。</strong></p>
-<p align="center"><a href="README.md">English</a> · 简体中文 · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.0">下载 v0.1.0 预发行版</a></p>
+<p align="center"><a href="README.md">English</a> · 简体中文 · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.1">下载 v0.1.1 预发行版</a></p>
 
 一名工作者核对 README 里的命令，另一名检查配置默认值，验证者独立复核两人的结论。用 **SwarmBeat**，你可以在同一个 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）会话里跟进三人的进度。
 
@@ -22,26 +22,27 @@
 | `0.2.2-rc.5`    | 通过 | 0.2.2-rc.5*           | 子代理菜单（Subagents）   |
 | `0.2.3-alpha.4` | 通过 | 0.2.3-alpha.4*        | 会话面板 → Swarm          |
 | `0.3.0-alpha.1` | 通过 | 0.3.0-alpha.1         | 会话面板 → 各成员的活动项 |
+| `0.3.0-rc.1`    | 通过 | 0.3.0-rc.1            | 会话面板 → 各成员的活动项 |
 
-Linux x64 开发环境测试使用本机脚本化模型，覆盖协作、重启、重开和卸载。桌面端采用从源码构建的 Electron 应用，带星号的两个版本需要临时调整 Linux 运行时元数据。本次下载包在 macOS、Windows 和 Linux 上的结果见[发行说明](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.0)。桌面端测试仅覆盖开发构建，未验证官方安装程序。
+Linux x64 开发环境测试使用本机脚本化模型，覆盖协作、重启、重开和卸载。桌面端采用从源码构建的 Electron 应用，带星号的两个版本需要临时调整 Linux 运行时元数据。本次下载包在 macOS、Windows 和 Linux 上的结果见[发行说明](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.1)。桌面端测试仅覆盖开发构建，未验证官方安装程序。
 
 `headless`、`acp`、`sdk`、`sdk-minimal` 和仅含基础服务的自定义配置档案在三版均通过安装、核心加载和卸载检查。仅 `0.3.0-alpha.1` 提供 `sdk-preset`。这些检查未启动协作，文本通道可能把 `/beat` 直接发给模型。[查看服务矩阵](docs/profile-matrix.md)。
 
-## 安装 v0.1.0 预发行版
+## 安装 v0.1.1 预发行版
 
-将 [dsh-swarmbeat-0.1.0.tgz](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.1.0/dsh-swarmbeat-0.1.0.tgz) 和 [dsh-swarmbeat-0.1.0.tgz.sha256](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.1.0/dsh-swarmbeat-0.1.0.tgz.sha256) 下载到同一目录。`.tgz` 是可直接安装的插件包。GitHub 自动生成的源码压缩包需要先构建。
+将 [dsh-swarmbeat-0.1.1.tgz](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.1.1/dsh-swarmbeat-0.1.1.tgz) 和 [dsh-swarmbeat-0.1.1.tgz.sha256](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.1.1/dsh-swarmbeat-0.1.1.tgz.sha256) 下载到同一目录。`.tgz` 是可直接安装的插件包。GitHub 自动生成的源码压缩包需要先构建。
 
 安装前先在下载目录核对校验值。macOS 或装有 `shasum` 的 Linux 可运行下方命令，确认显示 `OK`。
 
 ```sh
-shasum -a 256 -c dsh-swarmbeat-0.1.0.tgz.sha256
-ARCHIVE="$PWD/dsh-swarmbeat-0.1.0.tgz"
+shasum -a 256 -c dsh-swarmbeat-0.1.1.tgz.sha256
+ARCHIVE="$PWD/dsh-swarmbeat-0.1.1.tgz"
 ```
 
 Windows 用户请在 PowerShell 中执行以下命令。确认没有报错后再安装。
 
 ```powershell
-$ARCHIVE = (Resolve-Path .\dsh-swarmbeat-0.1.0.tgz).Path
+$ARCHIVE = (Resolve-Path .\dsh-swarmbeat-0.1.1.tgz).Path
 $expected = (Get-Content "$ARCHIVE.sha256" -Raw).Split(' ')[0]
 if ((Get-FileHash $ARCHIVE -Algorithm SHA256).Hash -ne $expected) { throw 'SHA-256 mismatch' }
 ```
@@ -58,7 +59,7 @@ pnpm install --frozen-lockfile --ignore-scripts
 pnpm run build
 pack_dir="$(mktemp -d)"
 pnpm pack --ignore-scripts --pack-destination "$pack_dir"
-ARCHIVE="$pack_dir/dsh-swarmbeat-0.1.0.tgz"
+ARCHIVE="$pack_dir/dsh-swarmbeat-0.1.1.tgz"
 printf '%s\n' "$ARCHIVE"
 ```
 

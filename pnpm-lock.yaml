@@ -8,12 +8,6 @@ importers:
 
   .:
     dependencies:
-      '@deepseek-ai/dsh-brand':
-        specifier: 0.2.3-alpha.4
-        version: 0.2.3-alpha.4(@deepseek-ai/cordis@4.2.0-alpha.3)
-      '@deepseek-ai/schemastery':
-        specifier: 3.20.0-alpha.3
-        version: 3.20.0-alpha.3
       zod:
         specifier: 4.6.6
         version: 4.6.6
@@ -93,6 +87,9 @@ importers:
       '@deepseek-ai/dsh-working-directory':
         specifier: 0.2.3-alpha.4
         version: 0.2.3-alpha.4(84ac4a552d1bd52084c41e70c59c4a4a)
+      '@deepseek-ai/schemastery':
+        specifier: 3.20.0-alpha.3
+        version: 3.20.0-alpha.3
       '@tanstack/react-virtual':
         specifier: ~3.14.32
         version: 3.14.32(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
