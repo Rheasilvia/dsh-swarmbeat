@@ -325,7 +325,9 @@ it('blocks a tarball whose dependencies include any @deepseek-ai/dsh* package', 
 })
 
 it('blocks the local rehearsal when a required environment has no evidence', () => {
-  const result = run(dir)
+  const input = join(dir, 'empty-evidence')
+  mkdirSync(input)
+  const result = run(input)
   expect(result.status).toBe(1)
   expect(result.stderr).toContain('web-rc/report.json')
   expect(result.stderr).toContain('desktop-alpha/report.json')
@@ -334,26 +336,33 @@ it('blocks the local rehearsal when a required environment has no evidence', () 
   expect(result.stderr).toContain('profiles-base.jsonl')
   expect(result.stderr).toContain('profiles-rc3.jsonl')
   expect(result.stderr).toContain('sources-11.log')
+  expect(result.stderr).toContain('sources-12.log')
   expect(result.stderr).toContain('compatibility.json missing')
 })
 
 it('rejects reports for another candidate even when every evidence file exists', () => {
+  const input = join(dir, 'stale-candidate')
+  mkdirSync(input)
   const stale = JSON.stringify({ sha256: '0'.repeat(64), result: 'pass' })
   for (const key of ['rc', 'base', 'alpha', 'rc3']) {
     for (const profile of ['web', 'desktop']) {
-      const path = join(dir, `${profile}-${key}`)
+      const path = join(input, `${profile}-${key}`)
       mkdirSync(path)
       writeFileSync(join(path, 'report.json'), stale)
     }
-    writeFileSync(join(dir, `profiles-${key}.jsonl`), stale)
+    writeFileSync(join(input, `profiles-${key}.jsonl`), stale)
   }
-  for (const major of [11, 12]) writeFileSync(join(dir, `sources-${major}.log`), 'PASS')
-  const result = run(dir)
+  writeFileSync(join(input, 'compatibility.json'), stale)
+  for (const major of [11, 12]) writeFileSync(join(input, `sources-${major}.log`), 'PASS')
+  const result = run(input)
   expect(result.status).toBe(1)
+  expect(result.stderr).toContain('compatibility.json failed')
   expect(result.stderr).toContain('web-base/report.json')
   expect(result.stderr).toContain('web-rc3/report.json')
+  expect(result.stderr).toContain('desktop-alpha/report.json')
   expect(result.stderr).toContain('profiles-rc.jsonl')
   expect(result.stderr).toContain('profiles-rc3.jsonl')
+  expect(result.stderr).toContain('sources-11.log')
   expect(result.stderr).toContain('sources-12.log')
 })
 
@@ -386,6 +395,13 @@ it('blocks missing activation, member conversation and 0.3.x panel checks despit
 it('requires ordered steps, matching runtimes, service transitions, read-only transport and 4-host compatibility', () => {
   const input = join(dir, 'contradictions')
   writeCompleteEvidence(input)
+  const profileRowCount = (Object.keys(hostVersions) as HostKey[]).reduce((total, key) => {
+    const lines = readFileSync(join(input, `profiles-${key}.jsonl`), 'utf8')
+      .trim()
+      .split('\n')
+    return total + lines.length
+  }, 0)
+  expect(profileRowCount).toBe(22)
   const valid = run(input)
   expect(valid.status, valid.stderr).toBe(0)
   const damaged = {
@@ -416,12 +432,85 @@ it('requires ordered steps, matching runtimes, service transitions, read-only tr
   for (const file of Object.keys(damaged)) expect(invalid.stderr).toContain(file + ' failed')
 })
 
+it('rejects compatibility reports with a stale negative version, missing 0.3.0-rc.1 host or out-of-range peer', () => {
+  const cases: {
+    name: string
+    mutate: (report: {
+      results: {
+        dsh: string
+        negative: { runtimeVersion: string }
+        peers: Record<string, string>
+      }[]
+    }) => void
+  }[] = [
+    {
+      name: 'wrong-negative-version',
+      mutate: (report) => {
+        for (const host of report.results) host.negative.runtimeVersion = '0.3.0-alpha.2'
+      },
+    },
+    {
+      name: 'missing-rc3-host',
+      mutate: (report) => {
+        report.results = report.results.filter((host) => host.dsh !== hostVersions.rc3)
+      },
+    },
+    {
+      name: 'out-of-range-schemastery',
+      mutate: (report) => {
+        const rc3 = report.results.find((host) => host.dsh === hostVersions.rc3)
+        if (!rc3) throw new Error('Missing rc3 host fixture')
+        rc3.peers['@deepseek-ai/schemastery'] = '3.18.0'
+      },
+    },
+    {
+      name: 'mismatched-lockstep-peer',
+      mutate: (report) => {
+        const rc3 = report.results.find((host) => host.dsh === hostVersions.rc3)
+        if (!rc3) throw new Error('Missing rc3 host fixture')
+        rc3.peers['@deepseek-ai/dsh-agent'] = hostVersions.alpha
+      },
+    },
+  ]
+  const compatSchema = z.looseObject({
+    results: z.array(
+      z.looseObject({
+        dsh: z.string(),
+        negative: z.looseObject({ runtimeVersion: z.string() }),
+        peers: z.record(z.string(), z.string()),
+      }),
+    ),
+  })
+  for (const { name, mutate } of cases) {
+    const input = join(dir, 'compat-' + name)
+    writeCompleteEvidence(input)
+    const compatPath = join(input, 'compatibility.json')
+    const parsed = compatSchema.parse(JSON.parse(readFileSync(compatPath, 'utf8')))
+    mutate(parsed)
+    writeFileSync(compatPath, JSON.stringify(parsed, null, 2))
+    const result = run(input)
+    expect(result.status, name).toBe(1)
+    expect(result.stderr, name).toContain('compatibility.json failed')
+  }
+})
+
 it('qualifies all 24 cross-platform client reports and rejects missing or mismatched OS reports', () => {
   const full = join(dir, 'cross-platform-full')
   writeCompleteEvidence(full, true)
   const ok = run(full, archive, '--cross-platform')
   expect(ok.status, ok.stderr).toBe(0)
   expect(JSON.parse(ok.stdout)).toMatchObject({ mode: 'local dry run', clients: 24 })
+
+  const macosRc3 = join(full, 'macos', 'web-rc3', 'report.json')
+  writeFileSync(macosRc3, readFileSync(macosRc3, 'utf8').replace('"panel-done"', '"panel-missing"'))
+  const windowsRc3 = join(full, 'windows', 'desktop-rc3', 'report.json')
+  writeFileSync(windowsRc3, readFileSync(windowsRc3, 'utf8').replace('win32-x64', 'linux-x64'))
+  const faulted = run(full, archive, '--cross-platform')
+  expect(faulted.status).toBe(1)
+  expect(faulted.stderr).toContain('macos/web-rc3/report.json failed')
+  expect(faulted.stderr).toContain('windows/desktop-rc3/report.json failed')
+  expect(faulted.stderr).not.toContain('web-rc3/report.json missing')
+  expect(faulted.stderr).not.toContain('macos/desktop-rc3/report.json')
 
   const partial = join(dir, 'cross-platform-partial')
   writeWebReport(join(partial, 'macos'), 'base', hostVersions.base, baseWebSteps, 'darwin-arm64')
