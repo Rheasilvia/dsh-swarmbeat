@@ -14,7 +14,7 @@ The first check verifies the zero-comment policy, dependency boundaries, lint, t
 
 ## Verify a release candidate
 
-The manual [candidate workflow](.github/workflows/candidate.yml) builds one archive on Linux. It checks the same bytes in Web and source-built Electron on macOS, Windows and Linux for all three pinned DSH versions. The final job checks the commit, digest, platform, steps and Linux profile and source reports. A run has read-only repository permissions. Only the archive, checksum, inventory and test reports are retained for seven days. See the [release guide](.agents/skills/release/SKILL.md) for local verification.
+The manual [candidate workflow](.github/workflows/candidate.yml) builds one archive on Linux. It checks the same bytes in Web and source-built Electron on macOS, Windows and Linux for all four pinned DSH versions (24 GUI runs). The final job checks the commit, digest, platform, steps and Linux profile (22 rows), compatibility (`0.3.0-rc.2` negative check) and source reports. A candidate run has strictly read-only repository permissions; official npm OIDC publishing and GitHub Release creation live in the separate [release workflow](.github/workflows/release.yml) behind the `release` environment approval gate. Only the archive, checksum, inventory and test reports are retained for seven days. See the [release guide](.agents/skills/release/SKILL.md) for local verification.
 
 ## Develop against DSH
 
