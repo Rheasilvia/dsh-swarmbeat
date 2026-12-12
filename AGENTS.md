@@ -8,6 +8,10 @@
 
 Use [swarm-protocol](.agents/skills/swarm-protocol/SKILL.md) for activation, permissions, wake delivery and lifecycle regressions. Follow [ADR-0015](docs/adr/0015-beat-command-and-legacy-session-history.md) for `/beat`. The old command in ADR-0005, ADR-0006 and ADR-0013 describes historical sessions.
 
+### Release and integration
+
+Use [swarm-ui](.agents/skills/swarm-ui/SKILL.md) for artwork and client review, [dsh-integration-test](.agents/skills/dsh-integration-test/SKILL.md) for isolated Web and Electron runs, [dsh-compatibility](.agents/skills/dsh-compatibility/SKILL.md) for host changes and [project-docs](.agents/skills/project-docs/SKILL.md) for bilingual guides. Use [release](.agents/skills/release/SKILL.md) to verify one local candidate. All six skills are contributor tools and stay outside the plugin package.
+
 ### Issue tracker
 
 Local markdown files in `.scratch/`. See `docs/agents/issue-tracker.md`.

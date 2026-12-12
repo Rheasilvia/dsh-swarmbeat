@@ -6,7 +6,7 @@
 
 ## Context
 
-在 [ADR-0008](file:///Users/mengjiechen/Documents/rea-agy/dsh-agy-swarm/docs/adr/0008-client-board-sync-store-and-protocol-wire-schemas.md) 收口协议校验与侧栏同步存储后，客户端包 `src/packages/client/` 与独立演练场 `playground/` 仍存在四类架构与体验债务：
+在 [ADR-0008](0008-client-board-sync-store-and-protocol-wire-schemas.md) 收口协议校验与侧栏同步存储后，客户端包 `src/packages/client/` 与独立演练场 `playground/` 仍存在四类架构与体验债务：
 
 1. **目录扁平与门面耦合**：`client/lib/` 下全部文件平铺在同一层级，`.dependency-cruiser.cjs` 缺少客户端内部单向依赖规则；演练场夹具 `fixtures.ts` 与 `playground.*` 词典混入生产构建图谱；`preview.tsx` 兼具演练场入口与近 30 个测试导出；`mount.ts` 对多个 slot 重复书写 `useSessions` 投影选择与透传包装。
 2. **UI 偏好零持久化**：Graph 控件（`hideInactive`、`expandAll`、`pacing`、`speed`）、Board 自动跟随、`SwarmRunPanel` 手动折叠覆盖与演练场主题/语言/场景在切换标签或刷新页面后全部丢失。
