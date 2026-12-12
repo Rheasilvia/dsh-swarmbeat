@@ -1,13 +1,13 @@
 ---
 name: dsh-integration-test
-description: Verify a packed SwarmBeat candidate in a real isolated DSH Web profile after changes to installation, activation, live updates, session history or the client.
+description: Verify a packed SwarmBeat candidate in isolated DSH Web and Electron Desktop profiles after changes to installation, activation, live updates, session history or the client.
 ---
 
-# DSH Web integration test
+# DSH Web and Desktop integration test
 
 Use a trusted prebuilt local archive, its build revision, an absolute path to a pinned DSH executable, and Chrome or Chromium. Start with DSH 0.2.3-alpha.4. Run from the plugin repository using the Node and pnpm versions in `package.json`. Keep one archive across all comparisons. Browser results cover Web only. Desktop requires its own application and profile.
 
-## Run
+## Run Web
 
 Set `CLI`, `ARCHIVE`, and `REVISION` to the inputs above. Set `CHROME_BIN` if Chrome is outside `/usr/bin/google-chrome`. The CLI calls pnpm and may need package registry access. Never pass a personal profile, model key, session, task, or real workspace.
 
@@ -38,3 +38,21 @@ Use the last successful step, sanitized error and `failure.png` when available. 
 To check the activity assertion on the baseline, pack a disposable checkout with the `sessionActivities.registerSource` registration omitted and mark that archive as a fault fixture. Run the same command in a separate output directory. It should fail after parking when two active workers are absent from the session panel, even though the board has #4. An earlier install or startup failure leaves that negative check unverified.
 
 Normal exit, interruption and assertion failure close the browser, stop the owned CLI process and model listener, and remove the temporary home. After a forced kill, verify process ownership and the exact temporary directory before cleaning up. Retain the output directory for review. Report blocked or failed stages explicitly.
+
+## Run Desktop on Linux x64
+
+Use an isolated, trusted DSH checkout of the target tag with matching workspace dependencies, built Web, CLI, Desktop Host and Electron shell artifacts, and an installed Linux Electron distribution. Use the checkout's pinned pnpm to install its dependencies and run `pnpm run build:artifacts`. If Electron's lifecycle script did not run, run `node install.js` inside `apps/desktop/node_modules/electron` in that disposable checkout. Require an X display and the system's root-owned Chrome sandbox helper at `/opt/google/chrome/chrome-sandbox` or `CHROME_DEVEL_SANDBOX`. Keep the sandbox enabled. A missing prerequisite blocks this check.
+
+From the SwarmBeat repo, set `DSH_SOURCE` to the built DSH checkout root and use the same trusted archive and revision as Web.
+
+```sh
+results=$(mktemp -d)
+pnpm run test:desktop "$DSH_SOURCE" "$ARCHIVE" "$results/desktop" "$REVISION"
+cat "$results/desktop/report.json"
+```
+
+This runs the source-built Desktop application with its real Electron window, preload, Host, plugin loader and profile. It copies the Electron executable into a temporary directory and links the existing sandbox helper, libraries, bundled pnpm and Node launcher. The checkout's development project generator links its built packages into the temporary runtime. On `dsh-v0.2.2-rc.5` and `dsh-v0.2.3-alpha.4`, upstream `start:desktop` rejects Linux. Those tags use the generator's `mac-x64` option solely to create the link tree, then set `platform` to `linux` in the temporary development descriptor before launching Linux Electron. On `dsh-v0.3.0-alpha.1` the generator accepts `linux-x64` directly. The report's `linuxTarget` records this distinction. These checks do not establish official Linux support on the older tags or qualify installers, packaged distributions, Windows, macOS or the optional Python payload.
+
+The runner assigns a separate HOME, DSH_HOME, agents directory and Electron user-data directory. Electron and the scripted model use ephemeral loopback ports. A synthetic local SSH_CONNECTION makes DSH use its built-in directory browser for the temporary Review workspace. No SSH connection is made. The runner attaches to the Electron renderer at `dsh-app://app/` using CDP. It records only board route names, status codes and event types with sequence numbers. Inspect PNGs before sharing.
+
+Require a nonzero Desktop CLI result with initialization guidance before startup. The Electron Plugins page must install the archive and enable a single SwarmBeat entry. Check the shared scenario above, including the host's activity surface, GET-only board traffic, the live mention at #5, a snapshot at #9 and completion at #10. After each full exit the runner uses the Desktop Host's own `runDesktopCli` with Electron RunAsNode and the matching pnpm. Verify removal, ordinary chat on restart, CLI reinstallation, one command suggestion on the next launch and unchanged Web package metadata. A standalone npm CLI cannot manage the reserved Desktop profile. For a failed check, retain the sanitized report and matching screenshots, verify version and runtime ownership, then rerun in a fresh output directory. Never retry against a user's existing Desktop profile.
