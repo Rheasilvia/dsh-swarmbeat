@@ -1,19 +1,24 @@
 import { existsSync, readFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
 import { expect, it } from 'vitest'
 import { z } from 'zod'
 
 const read = (path: string) => readFileSync(path, 'utf8')
 const readmes = ['README.md', 'README.zh.md']
 
-it('renders a single universal dark hero banner without theme-switched picture tags in both guides', () => {
+it('renders a single universal dark hero banner via raw GitHub URL without picture tags in both guides', () => {
   const bannerPath = 'docs/brand/swarmbeat-banner.svg'
+  const bannerUrl =
+    'https://raw.githubusercontent.com/Rheasilvia/dsh-swarmbeat/main/docs/brand/swarmbeat-banner.svg'
   expect(existsSync(bannerPath)).toBe(true)
   const bannerSource = read(bannerPath)
   expect(bannerSource.trimStart().startsWith('<svg')).toBe(true)
   for (const file of readmes) {
     const guide = read(file)
     expect(guide).toMatch(
-      /<img\s+[^>]*src="docs\/brand\/swarmbeat-banner\.svg"[^>]*width="720"[^>]*alt="SwarmBeat"[^>]*>/,
+      new RegExp(
+        `<img\\s+[^>]*src="${bannerUrl.replaceAll('.', '\\.')}"[^>]*width="720"[^>]*alt="SwarmBeat"[^>]*>`,
+      ),
     )
     expect(guide).not.toContain('<picture>')
     expect(guide).not.toContain('prefers-color-scheme')
@@ -133,4 +138,19 @@ it('lists the supported DSH releases and the same local setup in both languages'
     return shell
   })
   expect(commands[0]).toBe(commands[1])
+})
+
+it('keeps relative links valid in contributor and release guides', () => {
+  const contributorDocs = [
+    'CONTRIBUTING.md',
+    '.agents/skills/release/SKILL.md',
+    '.agents/skills/dsh-integration-test/SKILL.md',
+  ]
+  for (const docPath of contributorDocs) {
+    const content = read(docPath)
+    for (const [, target] of content.matchAll(/\]\(([^)#]+)(?:#[^)]*)?\)/g)) {
+      if (!target || target.startsWith('https://') || target.startsWith('http://')) continue
+      expect(existsSync(resolve(dirname(docPath), target)), `${docPath} -> ${target}`).toBe(true)
+    }
+  }
 })

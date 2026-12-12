@@ -42,27 +42,9 @@ function currentCandidate() {
   return cachedCandidate
 }
 
-const baseWebSteps = [
-  'enabled',
-  'goal',
-  'parked',
-  'waiting',
-  'board',
-  'graph',
-  'overview',
-  'members',
-  'member-chat',
-  'finished',
-  'disabled',
-  're-enabled',
-  'history',
-  'reopened',
-  'second-round',
-  'uninstalled',
-]
-
 function stepsFor(profile: 'web' | 'desktop', key: HostKey) {
-  const panel = (step: string) => (key === 'alpha' || key === 'rc3' ? ['panel-' + step] : [])
+  const dsh = hostVersions[key]
+  const panel = (step: string) => (dsh.startsWith('0.3.') ? ['panel-' + step] : [])
   const core = [
     'enabled',
     'goal',
@@ -170,7 +152,7 @@ function writeDesktopReport(input: string, key: HostKey, dsh: string, os = 'linu
 function writeProfiles(input: string, key: HostKey, dsh: string) {
   const candidate = currentCandidate()
   const profiles = ['acp', 'custom', 'headless', 'sdk', 'sdk-minimal']
-  if (key === 'alpha' || key === 'rc3') profiles.push('sdk-preset')
+  if (dsh.startsWith('0.3.')) profiles.push('sdk-preset')
   const rows = profiles.map((profile) => {
     const services = {
       commands: profile !== 'sdk-minimal',
@@ -368,7 +350,7 @@ it('rejects reports for another candidate even when every evidence file exists',
 
 it('accepts a Web report that omits the Desktop app version', () => {
   const input = join(dir, 'web-only')
-  writeWebReport(input, 'base', hostVersions.base, baseWebSteps)
+  writeWebReport(input, 'base', hostVersions.base, stepsFor('web', 'base'))
   const result = run(input)
   expect(result.status).toBe(1)
   expect(result.stderr).toContain('desktop-base/report.json missing')
@@ -377,15 +359,16 @@ it('accepts a Web report that omits the Desktop app version', () => {
 
 it('blocks missing activation, member conversation and 0.3.x panel checks despite passing labels', () => {
   const input = join(dir, 'incomplete')
-  writeWebReport(input, 'rc', hostVersions.rc, baseWebSteps.slice(1))
+  const baseSteps = stepsFor('web', 'base')
+  writeWebReport(input, 'rc', hostVersions.rc, baseSteps.slice(1))
   writeWebReport(
     input,
     'base',
     hostVersions.base,
-    baseWebSteps.filter((step) => step !== 'member-chat'),
+    baseSteps.filter((step) => step !== 'member-chat'),
   )
-  writeWebReport(input, 'alpha', hostVersions.alpha, baseWebSteps)
-  writeWebReport(input, 'rc3', hostVersions.rc3, baseWebSteps)
+  writeWebReport(input, 'alpha', hostVersions.alpha, baseSteps)
+  writeWebReport(input, 'rc3', hostVersions.rc3, baseSteps)
   const result = run(input)
   expect(result.status).toBe(1)
   for (const key of ['rc', 'base', 'alpha', 'rc3'])
@@ -499,7 +482,10 @@ it('qualifies all 24 cross-platform client reports and rejects missing or mismat
   writeCompleteEvidence(full, true)
   const ok = run(full, archive, '--cross-platform')
   expect(ok.status, ok.stderr).toBe(0)
-  expect(JSON.parse(ok.stdout)).toMatchObject({ mode: 'local dry run', clients: 24 })
+  const dryRun = z
+    .looseObject({ mode: z.literal('local dry run'), clients: z.literal(24) })
+    .parse(JSON.parse(ok.stdout))
+  expect(dryRun).toMatchObject({ mode: 'local dry run', clients: 24 })
 
   const macosRc3 = join(full, 'macos', 'web-rc3', 'report.json')
   writeFileSync(macosRc3, readFileSync(macosRc3, 'utf8').replace('"panel-done"', '"panel-missing"'))
@@ -513,9 +499,27 @@ it('qualifies all 24 cross-platform client reports and rejects missing or mismat
   expect(faulted.stderr).not.toContain('macos/desktop-rc3/report.json')
 
   const partial = join(dir, 'cross-platform-partial')
-  writeWebReport(join(partial, 'macos'), 'base', hostVersions.base, baseWebSteps, 'darwin-arm64')
-  writeWebReport(join(partial, 'windows'), 'base', hostVersions.base, baseWebSteps, 'win32-x64')
-  writeWebReport(join(partial, 'windows'), 'rc', hostVersions.rc, baseWebSteps, 'linux-x64')
+  writeWebReport(
+    join(partial, 'macos'),
+    'base',
+    hostVersions.base,
+    stepsFor('web', 'base'),
+    'darwin-arm64',
+  )
+  writeWebReport(
+    join(partial, 'windows'),
+    'base',
+    hostVersions.base,
+    stepsFor('web', 'base'),
+    'win32-x64',
+  )
+  writeWebReport(
+    join(partial, 'windows'),
+    'rc',
+    hostVersions.rc,
+    stepsFor('web', 'rc'),
+    'linux-x64',
+  )
   const result = run(partial, archive, '--cross-platform')
   expect(result.status).toBe(1)
   expect(result.stderr).toContain('windows/web-rc/report.json failed')

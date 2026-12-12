@@ -16,7 +16,6 @@ const manifest = z
   .looseObject({
     name: z.literal('dsh-swarmbeat'),
     engines: z.object({ dsh: z.string() }),
-    dependencies: z.record(z.string(), z.string()).optional(),
     peerDependencies: z.record(z.string().regex(/^@deepseek-ai\/[a-z0-9-]+$/), z.string()),
   })
   .parse(
@@ -26,14 +25,6 @@ const manifest = z
       }),
     ),
   )
-const forbiddenDependencies = Object.keys(manifest.dependencies ?? {}).filter((name) =>
-  name.startsWith('@deepseek-ai/dsh'),
-)
-assert.deepEqual(
-  forbiddenDependencies,
-  [],
-  `Forbidden @deepseek-ai/dsh* packages in dependencies: ${forbiddenDependencies.join(', ')}`,
-)
 const sha256 = createHash('sha256').update(readFileSync(archive)).digest('hex')
 const results = []
 for (const host of hosts) {

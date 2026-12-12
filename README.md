@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/brand/swarmbeat-banner.svg" width="720" alt="SwarmBeat">
+  <img src="https://raw.githubusercontent.com/Rheasilvia/dsh-swarmbeat/main/docs/brand/swarmbeat-banner.svg" width="720" alt="SwarmBeat">
 </p>
 <p align="center"><strong>Parallel agents. One shared board.</strong></p>
 <p align="center">English · <a href="README.zh.md">简体中文</a> · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.1">v0.1.1 Release</a></p>

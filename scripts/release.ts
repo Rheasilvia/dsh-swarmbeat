@@ -198,7 +198,7 @@ function verifyEvidence(
             steps: z.array(z.string()),
           })
           .parse(raw)
-        const panel = (step: string) => (key === 'alpha' || key === 'rc3' ? ['panel-' + step] : [])
+        const panel = (step: string) => (dsh.startsWith('0.3.') ? ['panel-' + step] : [])
         const required = [
           'enabled',
           'goal',
@@ -288,7 +288,7 @@ function verifyEvidence(
         return profile
       })
       const expected = ['acp', 'custom', 'headless', 'sdk', 'sdk-minimal']
-      if (key === 'alpha' || key === 'rc3') expected.push('sdk-preset')
+      if (dsh.startsWith('0.3.')) expected.push('sdk-preset')
       assert.deepEqual(profiles.sort(), expected)
     })
   }
