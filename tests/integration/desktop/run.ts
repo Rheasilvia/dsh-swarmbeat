@@ -104,9 +104,16 @@ async function run() {
   const installed = page.getByRole('dialog', { name: 'Installed', exact: true })
   await installed.waitFor({ timeout: 90000 })
   await installed.getByText('Tarball', { exact: true }).waitFor()
-  const manifest = z
-    .object({ name: z.literal(name), version: z.string() })
-    .parse(JSON.parse(readFileSync(plugin, 'utf8')))
+  const packageInfo = z.object({ name: z.literal(name), version: z.string() })
+  const manifest = packageInfo.parse(JSON.parse(readFileSync(plugin, 'utf8')))
+  function verifyInstallation() {
+    const listing = cli(...command, 'list', '--json', '--depth=0')
+    assert(listing, 'Desktop CLI returned no package list')
+    const dependency = z.object({ version: z.literal(manifest.version) })
+    const profileInfo = z.object({ dependencies: z.object({ [name]: dependency }) })
+    z.tuple([profileInfo]).parse(JSON.parse(listing))
+    assert.deepEqual(packageInfo.parse(JSON.parse(readFileSync(plugin, 'utf8'))), manifest)
+  }
   report['plugin'] = manifest
   await installed.getByText('Version ' + manifest.version).waitFor()
   await record('installed')
@@ -127,7 +134,7 @@ async function run() {
   await review(page, model, record, host.versions.dsh)
   await toggle(page, record, host.versions.dsh)
   await app.stop()
-  assert(cli(...command, 'list').includes(name))
+  verifyInstallation()
   page = await app.start(host)
   await history(page, model, record, host.versions.dsh)
   await record('second-round')
@@ -149,7 +156,7 @@ async function run() {
   await uninstalled(page, model, record)
   await app.stop()
   cli(...command, 'add', archive)
-  assert(cli(...command, 'list').includes(name))
+  verifyInstallation()
   page = await app.start(host)
   await view(page).button('Plugins').click()
   await view(page).enabled.waitFor()

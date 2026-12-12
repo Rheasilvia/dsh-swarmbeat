@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import {
+  closeSync,
   copyFileSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
   statSync,
@@ -123,12 +125,21 @@ export async function runtime(repo: string, home: string, url: string) {
     JSON.stringify(support) +
     ')'
   function cli(...args: string[]) {
-    return spawnSync(electron, ['--input-type=module', '-e', launch, 'dsh', ...args], {
-      cwd: home,
-      env: nodeEnv,
-      encoding: 'utf8',
-      timeout: 90000,
-    })
+    const path = join(home, 'desktop-cli.stdout')
+    const fd = openSync(path, 'w')
+    try {
+      const result = spawnSync(electron, ['--input-type=module', '-e', launch, 'dsh', ...args], {
+        cwd: home,
+        env: nodeEnv,
+        stdio: ['ignore', fd, 'pipe'],
+        encoding: 'utf8',
+        timeout: 90000,
+        windowsHide: true,
+      })
+      return { ...result, stdout: readFileSync(path, 'utf8') }
+    } finally {
+      closeSync(fd)
+    }
   }
   return {
     electron,
