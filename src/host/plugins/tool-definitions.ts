@@ -44,7 +44,7 @@ export function buildSwarmToolsForMember(
   const swarm = defineTool({
     name: 'swarm',
     description:
-      'Manage the Antigravity native swarm (actions: status, models, add, model, kill, title, channel).',
+      'Manage the SwarmBeat session (actions: status, models, add, model, kill, title, channel).',
     parameters: {
       action: {
         type: 'string',

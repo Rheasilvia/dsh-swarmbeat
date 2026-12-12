@@ -4,7 +4,7 @@ import { defineConfig } from 'vitest/config'
 
 function markdownTextPlugin(): Plugin {
   return {
-    name: 'dsh-agy-swarm-markdown-text',
+    name: 'dsh-swarmbeat-markdown-text',
     enforce: 'pre',
     async load(id: string) {
       const cleanId = id.split('?')[0] ?? id

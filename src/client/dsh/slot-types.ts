@@ -48,7 +48,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   }
 }
 
-export const SWARM_TAB_PROVIDER_ID = 'dsh-agy-swarm'
+export const SWARM_TAB_PROVIDER_ID = 'dsh-swarmbeat'
 export const SWARM_RESOURCE_PREFIX = 'dsh-resource://agy-swarm/session/'
 export const SWARM_TOOL_VIEWS = SWARM_TOOL_NAMES
 

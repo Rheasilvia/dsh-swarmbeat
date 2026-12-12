@@ -287,7 +287,7 @@ function setupE2EHarness(ctx: Context, wsDir: string) {
   return { agents, routes, commands, projections, activations, seededCreates, wdMoves, spawnAgent }
 }
 
-describe('dsh-agy-swarm end-to-end integration', () => {
+describe('dsh-swarmbeat end-to-end integration', () => {
   const dirs: string[] = []
   const contexts: Context[] = []
 
@@ -301,7 +301,7 @@ describe('dsh-agy-swarm end-to-end integration', () => {
   })
 
   it('runs complete Tier 2 disk + DSH host + read-only SSE + workspace cleanup lifecycle', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'dsh-agy-swarm-e2e-'))
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-e2e-'))
     const ws = join(root, 'ws')
     const dataDir = join(root, 'data')
     mkdirSync(ws, { recursive: true })

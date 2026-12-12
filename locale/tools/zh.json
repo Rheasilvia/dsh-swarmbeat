@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Antigravity Swarm 工具集",
+    "title": "SwarmBeat 工具集",
     "description": "注册 swarm、post_message、read_board 与 swarm_wait 模型工具。"
   }
 }

@@ -1,7 +1,7 @@
 - insert:
-    - id: agy-swarm
-      name: dsh-agy-swarm
-    - id: agy-swarm-tools
-      name: dsh-agy-swarm/tools
-    - id: agy-swarm-commands
-      name: dsh-agy-swarm/commands
+    - id: swarmbeat
+      name: dsh-swarmbeat
+    - id: swarmbeat-tools
+      name: dsh-swarmbeat/tools
+    - id: swarmbeat-commands
+      name: dsh-swarmbeat/commands

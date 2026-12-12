@@ -7,7 +7,7 @@ import {
 } from './tsdown.config.ts'
 
 const dtsConfig: UserConfig = {
-  name: 'dsh-agy-swarm-dts',
+  name: 'dsh-swarmbeat-dts',
   entry: {
     index: 'src/index.ts',
     tools: 'src/tools.ts',
