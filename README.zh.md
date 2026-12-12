@@ -1,11 +1,8 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/swarmbeat-dark.svg">
-    <img src="docs/brand/swarmbeat-light.svg" width="720" alt="SwarmBeat">
-  </picture>
+  <img src="https://raw.githubusercontent.com/Rheasilvia/dsh-swarmbeat/main/docs/brand/swarmbeat-banner.svg" width="720" alt="SwarmBeat">
 </p>
 <p align="center"><strong>多个智能体，共用一块消息板。</strong></p>
-<p align="center"><a href="README.md">English</a> · 简体中文 · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.0">下载 v0.1.0 预发行版</a></p>
+<p align="center"><a href="README.md">English</a> · 简体中文 · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.1">v0.1.1 正式版</a></p>
 
 一名工作者核对 README 里的命令，另一名检查配置默认值，验证者独立复核两人的结论。用 **SwarmBeat**，你可以在同一个 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）会话里跟进三人的进度。
 
@@ -22,31 +19,78 @@
 | `0.2.2-rc.5`    | 通过 | 0.2.2-rc.5*           | 子代理菜单（Subagents）   |
 | `0.2.3-alpha.4` | 通过 | 0.2.3-alpha.4*        | 会话面板 → Swarm          |
 | `0.3.0-alpha.1` | 通过 | 0.3.0-alpha.1         | 会话面板 → 各成员的活动项 |
+| `0.3.0-rc.1`    | 通过 | 0.3.0-rc.1            | 会话面板 → 各成员的活动项 |
 
-Linux x64 开发环境测试使用本机脚本化模型，覆盖协作、重启、重开和卸载。桌面端采用从源码构建的 Electron 应用，带星号的两个版本需要临时调整 Linux 运行时元数据。本次下载包在 macOS、Windows 和 Linux 上的结果见[发行说明](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.0)。桌面端测试仅覆盖开发构建，未验证官方安装程序。
+Linux x64 开发环境测试使用本机脚本化模型，覆盖协作、重启、重开和卸载。桌面端采用从源码构建的 Electron 应用，带星号的两个版本需要临时调整 Linux 运行时元数据。本次发行包在 macOS、Windows 和 Linux 上的结果见[发行说明](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.1)。桌面端测试仅覆盖开发构建，未验证官方安装程序。
 
-`headless`、`acp`、`sdk`、`sdk-minimal` 和仅含基础服务的自定义配置档案在三版均通过安装、核心加载和卸载检查。仅 `0.3.0-alpha.1` 提供 `sdk-preset`。这些检查未启动协作，文本通道可能把 `/beat` 直接发给模型。[查看服务矩阵](docs/profile-matrix.md)。
+`headless`、`acp`、`sdk`、`sdk-minimal` 和仅含基础服务的自定义配置档案在四版均通过安装、核心加载和卸载检查，`sdk-preset` 在 `0.3.0-alpha.1` 和 `0.3.0-rc.1` 上均通过（跨四版共 22 组非 GUI 检查）。这些检查未启动协作，文本通道可能把 `/beat` 直接发给模型。[查看服务矩阵](docs/profile-matrix.md)。
 
-## 安装 v0.1.0 预发行版
+## 安装
 
-将 [dsh-swarmbeat-0.1.0.tgz](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.1.0/dsh-swarmbeat-0.1.0.tgz) 和 [dsh-swarmbeat-0.1.0.tgz.sha256](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.1.0/dsh-swarmbeat-0.1.0.tgz.sha256) 下载到同一目录。`.tgz` 是可直接安装的插件包。GitHub 自动生成的源码压缩包需要先构建。
+### 插件市场（`dsh-market`）
+
+在已安装 `dshmarket` 的 DSH Web 或 Desktop 中：
+
+1. 打开「插件 → 插件市场」。
+2. 搜索 `dsh-swarmbeat`，点击「安装」并启用。
+3. 如有提示，重启应用。
+
+若市场目录尚未同步，可直接通过下方的 npm 包名或 GitHub Release 压缩包安装。
+
+### npm 与 CLI
+
+在 **Desktop** 或 **Web**（`dsh web`）中打开「插件 → 添加插件 → 安装第三方插件」，在「包名或地址」中输入 `dsh-swarmbeat`，点击「安装」，核对 `dsh-swarmbeat` 和版本后选择「立即启用」。如有提示，重启应用。`desktop` 和 Web 使用独立的配置档案。
+
+> 新版本发布后 24 小时内，pnpm 的发布时长限制可能跳过未指定版本的安装；此时请显式使用 `dsh-swarmbeat@0.1.1`。
+
+通过 **Web CLI** 安装时，先停止运行中的服务，确认 PATH 中有对应版本的 DSH CLI（例如 `@deepseek-ai/dsh@0.2.3-alpha.4`）和 pnpm，重启时保持 `DSH_HOME` 一致。
+
+```sh
+dsh --version
+dsh plugin --profile web add dsh-swarmbeat
+dsh plugin --profile web list
+dsh web
+```
+
+通过 **Desktop CLI** 安装时，先打开一次应用初始化配置档案，再**完全退出**。使用应用自带的 CLI，先核对版本。独立安装的 npm CLI 无法管理这个保留档案。安装后重新打开桌面应用。
+
+```sh
+dsh --version
+dsh plugin --profile desktop list
+dsh plugin --profile desktop add dsh-swarmbeat
+```
+
+<details>
+<summary>通过 GitHub Release 压缩包安装（.tgz + SHA-256）</summary>
+
+将 [dsh-swarmbeat-0.1.1.tgz](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.1.1/dsh-swarmbeat-0.1.1.tgz) 和 [dsh-swarmbeat-0.1.1.tgz.sha256](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.1.1/dsh-swarmbeat-0.1.1.tgz.sha256) 下载到同一目录。`.tgz` 是可直接安装的插件包。GitHub 自动生成的源码压缩包需要先构建。
 
 安装前先在下载目录核对校验值。macOS 或装有 `shasum` 的 Linux 可运行下方命令，确认显示 `OK`。
 
 ```sh
-shasum -a 256 -c dsh-swarmbeat-0.1.0.tgz.sha256
-ARCHIVE="$PWD/dsh-swarmbeat-0.1.0.tgz"
+shasum -a 256 -c dsh-swarmbeat-0.1.1.tgz.sha256
+ARCHIVE="$PWD/dsh-swarmbeat-0.1.1.tgz"
 ```
 
 Windows 用户请在 PowerShell 中执行以下命令。确认没有报错后再安装。
 
 ```powershell
-$ARCHIVE = (Resolve-Path .\dsh-swarmbeat-0.1.0.tgz).Path
+$ARCHIVE = (Resolve-Path .\dsh-swarmbeat-0.1.1.tgz).Path
 $expected = (Get-Content "$ARCHIVE.sha256" -Raw).Split(' ')[0]
 if ((Get-FileHash $ARCHIVE -Algorithm SHA256).Hash -ne $expected) { throw 'SHA-256 mismatch' }
 ```
 
-请将压缩包保留在宿主可读取的位置。安装后核对插件包名为 `dsh-swarmbeat`。
+请将压缩包保留在宿主可读取的位置（在 Web 页面安装时请填写 Web 服务器上的路径）。在「插件 → 添加插件 → 安装第三方插件」的「包名或地址」中粘贴绝对路径，或将 `"$ARCHIVE"` 传给对应的 CLI（`desktop` 需先完全退出应用并使用应用自带 CLI）。
+
+```sh
+dsh plugin --profile web add "$ARCHIVE"
+```
+
+```sh
+dsh plugin --profile desktop add "$ARCHIVE"
+```
+
+</details>
 
 <details>
 <summary>从源码自行构建</summary>
@@ -58,40 +102,11 @@ pnpm install --frozen-lockfile --ignore-scripts
 pnpm run build
 pack_dir="$(mktemp -d)"
 pnpm pack --ignore-scripts --pack-destination "$pack_dir"
-ARCHIVE="$pack_dir/dsh-swarmbeat-0.1.0.tgz"
+ARCHIVE="$pack_dir/dsh-swarmbeat-0.1.1.tgz"
 printf '%s\n' "$ARCHIVE"
 ```
 
 </details>
-
-### Desktop 应用
-
-1. 打开桌面应用，选择「插件 → 添加插件 → 安装第三方插件」。
-2. 在「包名或地址」中粘贴压缩包的绝对路径。点击「安装」，核对 `dsh-swarmbeat` 和版本，选择「立即启用」。
-3. 如有提示，重启应用。在桌面端打开项目。`desktop` 和 Web 使用独立的配置档案。
-
-### Web
-
-启动 `dsh web`，在当前浏览器会话中打开「插件」，按上面的步骤安装。请填写 **Web 服务器上**的压缩包路径。也可以停止服务，使用下方的 CLI 安装。重启时保持 `DSH_HOME` 一致。
-
-### CLI
-
-安装到 Web 时，先确认 PATH 中有对应版本的 DSH CLI（例如 `@deepseek-ai/dsh@0.2.3-alpha.4`）和 pnpm。在设置 `ARCHIVE` 的终端里执行以下命令。
-
-```sh
-dsh --version
-dsh plugin --profile web add "$ARCHIVE"
-dsh plugin --profile web list
-dsh web
-```
-
-安装到 Desktop 时，先打开一次应用初始化配置档案，再**完全退出**。使用应用自带的 CLI，先核对版本。独立安装的 npm CLI 无法管理这个保留档案。安装后重新打开桌面应用。
-
-```sh
-dsh --version
-dsh plugin --profile desktop list
-dsh plugin --profile desktop add "$ARCHIVE"
-```
 
 ## 试一次只读复核
 
@@ -124,8 +139,8 @@ dsh plugin --profile desktop add "$ARCHIVE"
 ## 排障与卸载
 
 - **找不到命令**。核对版本、配置档案和插件状态，确认在根会话中，重启后再查看斜杠菜单。旧的 `/agy-swarm` 徽标仍可打开历史记录，新任务请用 `/beat`。
-- **看不到面板**。确认首名工作者已经启动且本轮协作尚未完成。查看历史时点击命令徽标。同步失败可点击「重试」或重新加载客户端。Desktop `0.3.0-alpha.1` 的窗口宽度为 1280 像素时，若活动浮层左缘被遮住，可收起一侧边栏。
-- **安装失败**。确认宿主能读取压缩包、访问依赖仓库。若桌面端提示尚未初始化，先打开一次应用再完全退出，并检查 CLI 来源。[安装来源与构建要求](docs/agents/install-sources.md)。
+- **看不到面板**。确认首名工作者已经启动且本轮协作尚未完成。查看历史时点击命令徽标。同步失败可点击「重试」或重新加载客户端。Desktop `0.3.0-alpha.1` 的窗口宽度为 1280 像素时，若活动浮层左缘被遮住，可收起一侧边栏（`0.3.0-rc.1` 已修复窄屏抽屉遮挡问题）。
+- **安装失败**。确认宿主能访问 npm 仓库（或读取本地压缩包）；新版本发布后 24 小时内请显式指定 `dsh-swarmbeat@0.1.1`。若桌面端提示尚未初始化，先打开一次应用再完全退出，并检查 CLI 来源。[安装来源与构建要求](docs/agents/install-sources.md)。
 
 临时停用可在「插件」里关闭 SwarmBeat。要移除插件，在目标配置档案中选择「卸载」。也可以先停止 Web 或完全退出 Desktop，只运行对应的一条 CLI 命令。重启后确认可以正常对话，且命令已消失。
 

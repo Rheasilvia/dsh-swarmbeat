@@ -101,10 +101,12 @@ const summary =
 
 async function checkPanel(
   page: Page,
+  version: string | undefined,
   state: 'running' | 'waiting' | 'done',
   record: Evidence,
   step = 'panel-' + state,
 ) {
+  if (!version?.startsWith('0.3.')) return
   const toggle = page.getByRole('button', { name: /^Session panel( |$)/ })
   await toggle.click()
   const section = page.locator('[data-session-panel-activities="agy-swarm"]')
@@ -166,7 +168,7 @@ export async function review(page: Page, model: Provider, record: Evidence, vers
   const post = (seq: number) => board.locator('article[data-seq="' + seq + '"]')
   await post(4).getByText(progress).waitFor()
   await expectActivity(page, version, 2)
-  if (version === '0.3.0-alpha.1') await checkPanel(page, 'waiting', record)
+  await checkPanel(page, version, 'waiting', record)
   await record('waiting')
   update.call('post_message', { text: mention })
   const wake = await model.next('commands')
@@ -182,7 +184,7 @@ export async function review(page: Page, model: Provider, record: Evidence, vers
   await post(5).getByText(mention).waitFor()
   await button('@commands working').waitFor()
   await expectActivity(page, version, 3)
-  if (version === '0.3.0-alpha.1') await checkPanel(page, 'running', record)
+  await checkPanel(page, version, 'running', record)
   assert.equal(await board.getByRole('textbox').count(), 0)
   assert.deepEqual(
     await board
@@ -235,7 +237,7 @@ export async function review(page: Page, model: Provider, record: Evidence, vers
   assert.match(finish.result, /"seq":8/)
   finish.say(summary)
   await post(8).getByText(summary).waitFor()
-  if (version === '0.3.0-alpha.1') await checkPanel(page, 'done', record)
+  await checkPanel(page, version, 'done', record)
   await bar.waitFor({ state: 'hidden' })
   await button('Collapse right sidebar').click()
   await send('Can we continue a normal conversation?')
@@ -279,7 +281,7 @@ export async function toggle(page: Page, record: Evidence, version?: string) {
   await input.press('Escape')
   await input.fill('')
   await openOriginal(page)
-  if (version === '0.3.0-alpha.1') await checkPanel(page, 'done', record, 'panel-re-enabled')
+  await checkPanel(page, version, 'done', record, 'panel-re-enabled')
   await record('re-enabled')
 }
 
@@ -304,7 +306,7 @@ async function openOriginal(page: Page) {
 export async function history(page: Page, model: Provider, record: Evidence, version?: string) {
   const { button, board, activate, bar, text } = view(page)
   await openOriginal(page)
-  if (version === '0.3.0-alpha.1') await checkPanel(page, 'done', record, 'panel-history')
+  await checkPanel(page, version, 'done', record, 'panel-history')
   await record('history')
   await button('Collapse right sidebar').click()
   const again = '/beat Recheck the previous review.'

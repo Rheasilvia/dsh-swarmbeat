@@ -2,15 +2,15 @@ import { z } from 'zod'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 const [archive, rejected, ...hosts] = process.argv.slice(2)
 assert(
-  archive && rejected && hosts.length === 2,
-  'Expected archive, unsupported version and two CLI node_modules directories',
+  archive && rejected && hosts.length >= 2,
+  'Expected archive, unsupported version and at least two CLI node_modules directories',
 )
 const manifest = z
   .looseObject({
@@ -36,9 +36,10 @@ for (const host of hosts) {
       getDshRuntimeVersion: z.function(),
     })
     .parse(await import(pathToFileURL(boot).href))
+  const bootRequire = createRequire(boot)
   const semver = z
     .object({ satisfies: z.function({ input: [z.string(), z.string()], output: z.boolean() }) })
-    .parse(createRequire(boot)('semver'))
+    .parse(bootRequire('semver'))
   const dsh = z.string().parse(getDshRuntimeVersion())
   const negative = z
     .looseObject({
@@ -50,7 +51,8 @@ for (const host of hosts) {
   assert.equal(evaluatePluginCompatibility(manifest), undefined)
   const peers: Record<string, string> = {}
   for (const [name, range] of Object.entries(manifest.peerDependencies)) {
-    const filename = resolve(modules, name, 'package.json')
+    const direct = resolve(modules, name, 'package.json')
+    const filename = existsSync(direct) ? direct : bootRequire.resolve(name + '/package.json')
     const { version } = z
       .object({ version: z.string() })
       .parse(JSON.parse(readFileSync(filename, 'utf8')))

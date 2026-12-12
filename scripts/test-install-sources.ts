@@ -193,9 +193,7 @@ const registry = createServer((request, response) => {
       }),
     )
   } else if (
-    /^\/(?:@deepseek-ai%2f(?:dsh-brand|schemastery|cosmokit)|@standard-schema%2fspec|zod)$/i.test(
-      route,
-    )
+    /^\/(?:@deepseek-ai%2f(?:schemastery|cosmokit)|@standard-schema%2fspec|zod)$/i.test(route)
   ) {
     response.writeHead(302, { location: 'https://registry.npmjs.org' + route })
     response.end()

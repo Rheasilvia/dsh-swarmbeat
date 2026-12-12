@@ -1,0 +1,155 @@
+import { readFileSync } from 'node:fs'
+import prettier from 'prettier'
+import { describe, expect, it } from 'vitest'
+import { z } from 'zod'
+
+async function loadWorkflow(path: string): Promise<string> {
+  const source = readFileSync(path, 'utf8')
+  await prettier.format(source, { parser: 'yaml' })
+  return source.replaceAll('\r\n', '\n')
+}
+
+function block(source: string, indent: number, key: string): string {
+  const lines = source.split('\n')
+  const prefix = ' '.repeat(indent) + key + ':'
+  const start = lines.findIndex((line) => line === prefix || line.startsWith(prefix + ' '))
+  if (start < 0) throw new Error(`Missing YAML block "${key}" at indent ${String(indent)}`)
+  const out = [lines[start] ?? '']
+  for (let i = start + 1; i < lines.length; i++) {
+    const line = lines[i] ?? ''
+    if (line.trim() !== '' && !line.trimStart().startsWith('#')) {
+      const lineIndent = line.length - line.trimStart().length
+      if (lineIndent <= indent) break
+    }
+    out.push(line)
+  }
+  return out.join('\n').trimEnd()
+}
+
+const packageManifest = z
+  .object({
+    name: z.literal('dsh-swarmbeat'),
+    version: z.string(),
+    engines: z.object({ dsh: z.string() }),
+  })
+  .parse(JSON.parse(readFileSync('package.json', 'utf8')))
+
+describe('GitHub Actions candidate and release workflow contracts', () => {
+  it('enforces read-only 4-host 24-run verification and reusable outputs in candidate.yml', async () => {
+    const source = await loadWorkflow('.github/workflows/candidate.yml')
+
+    expect(block(source, 0, 'permissions')).toBe('permissions:\n  contents: read')
+    expect(source).not.toMatch(/:\s*write\b/)
+
+    const triggers = block(source, 0, 'on')
+    expect(triggers).toContain('  workflow_dispatch:')
+    const callOutputs = block(triggers, 4, 'outputs')
+    for (const name of ['version', 'archive', 'sha256']) {
+      expect(callOutputs).toContain(`value: \${{ jobs.pack.outputs.${name} }}`)
+    }
+
+    const clients = block(source, 2, 'clients')
+    expect(clients).toContain('    needs: pack')
+    expect(clients).toContain('      fail-fast: false')
+    expect(clients).toContain('        os: [ubuntu-24.04, macos-15, windows-2025]')
+
+    const hosts = [
+      ...clients.matchAll(/- key: (\S+)\n\s+version: (\S+)\n\s+revision: ([0-9a-f]{40})/g),
+    ].map((match) => ({ key: match[1], version: match[2], revision: match[3] }))
+
+    expect(hosts).toEqual([
+      {
+        key: 'rc',
+        version: '0.2.2-rc.5',
+        revision: '9c2670d3bce5275e0d1610272958121af87787bb',
+      },
+      {
+        key: 'base',
+        version: '0.2.3-alpha.4',
+        revision: 'da0d9842537f4ce472691d53ad9467eaa5a0b0a8',
+      },
+      {
+        key: 'alpha',
+        version: '0.3.0-alpha.1',
+        revision: '741a7ae1a55f760398cf93ae3fd9dbd97cb07e90',
+      },
+      {
+        key: 'rc3',
+        version: '0.3.0-rc.1',
+        revision: 'bb6cdc38265d7e445b9ae6e18ff025cc918a9b87',
+      },
+    ])
+    expect(hosts.map((host) => host.version)).toEqual(packageManifest.engines.dsh.split(' || '))
+    expect(3 * hosts.length * 2).toBe(24)
+
+    expect(clients).toContain(
+      'npm install --ignore-scripts --prefix ../alpha @deepseek-ai/dsh@0.3.0-alpha.1',
+    )
+    expect(clients).toContain(
+      'npm install --ignore-scripts --prefix ../rc3 @deepseek-ai/dsh@0.3.0-rc.1',
+    )
+    expect(clients).toContain(
+      'pnpm exec tsx tests/integration/dsh-compatibility.ts ../candidate/*.tgz 0.3.0-rc.2 ../cli/node_modules ../alpha/node_modules ../rc3/node_modules > ../reports/compatibility.json',
+    )
+
+    const verify = block(source, 2, 'verify')
+    expect(verify).toContain('    needs: clients')
+    expect(verify).toContain('node scripts/release.ts candidate/*.tgz reports --cross-platform')
+  })
+
+  it('gates OIDC provenance publish and official GitHub Release behind preflight, candidate.yml and release environment', async () => {
+    const source = await loadWorkflow('.github/workflows/release.yml')
+
+    expect(block(source, 0, 'permissions')).toBe('permissions:\n  contents: read')
+    const triggers = block(source, 0, 'on')
+    expect(triggers).toContain('  workflow_dispatch:')
+    expect(triggers).toContain('      version:')
+    expect(triggers).toContain('        required: true')
+    expect(triggers).toContain('        type: string')
+    expect(triggers).not.toMatch(/^\s{2}(?:push|pull_request|workflow_call):/m)
+
+    const preflight = block(source, 2, 'preflight')
+    expect(preflight).not.toMatch(/:\s*write\b/)
+    expect(preflight).toContain('fetch-depth: 0')
+    expect(preflight).toContain('persist-credentials: false')
+    expect(preflight).toContain('^[0-9]+\\.[0-9]+\\.[0-9]+$')
+    expect(preflight).toContain('git rev-parse -q --verify "refs/tags/v')
+    expect(preflight).toContain('gh release view "v')
+    expect(preflight).toContain('npm view "dsh-swarmbeat@')
+
+    const candidate = block(source, 2, 'candidate')
+    expect(candidate).toContain('    needs: preflight')
+    expect(candidate).toContain('    uses: ./.github/workflows/candidate.yml')
+    expect(block(candidate, 4, 'permissions')).toBe('    permissions:\n      contents: read')
+    expect(candidate).not.toMatch(/:\s*write\b/)
+
+    const publish = block(source, 2, 'publish')
+    expect(publish).toContain('    needs: [preflight, candidate]')
+    expect(publish).toContain('    environment: release')
+    expect(block(publish, 4, 'permissions')).toBe(
+      '    permissions:\n      id-token: write\n      contents: write',
+    )
+    expect(publish).toContain("node-version: '24.24.0'")
+    expect(publish).not.toContain('registry-url:')
+    expect(publish).toContain('npm_supports_oidc()')
+    expect(publish).toContain('npm install --global npm@11')
+    expect(publish).toContain('sha256sum -c')
+    expect(publish).toContain('CANDIDATE_SHA256')
+    expect(publish).toContain(
+      'npm publish "./candidate/${ARCHIVE}" --access public --provenance --registry https://registry.npmjs.org',
+    )
+    expect(publish).not.toContain('npm publish "candidate/')
+    expect(publish).toContain('engines.dsh')
+    for (const version of packageManifest.engines.dsh.split(' || ')) {
+      expect(publish).not.toContain(version)
+    }
+    expect(publish).toContain('gh release create "v${TARGET_VERSION}"')
+    expect(publish).toContain('--target "$GITHUB_SHA"')
+    expect(publish).toContain('--latest')
+    expect(publish).not.toContain('--prerelease')
+    expect(publish).toContain('.tgz.sha256')
+    expect(publish).toContain(
+      'curl -fsS -X PUT "https://registry.npmmirror.com/-/package/dsh-swarmbeat/syncs" || echo "::warning::',
+    )
+  })
+})
