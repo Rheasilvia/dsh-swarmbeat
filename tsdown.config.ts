@@ -76,8 +76,9 @@ function createClientCssPlugin(packageId: string, packageDir: string): TsdownPlu
       const fileId = virtualId.slice(CSS_VIRTUAL_PREFIX.length, -CSS_VIRTUAL_SUFFIX.length)
       this.addWatchFile(fileId)
       const source = await readFile(fileId)
+      const relPath = relative(packageDir, fileId).split(sep).join('/')
       const compiled = transform({
-        filename: fileId,
+        filename: relPath,
         code: source,
         cssModules: { pattern: '[hash]_[local]' },
         minify: true,
@@ -90,7 +91,6 @@ function createClientCssPlugin(packageId: string, packageDir: string): TsdownPlu
       for (const [local, exported] of entries) {
         classMap[local] = exported.name
       }
-      const relPath = relative(packageDir, fileId).split(sep).join('/')
       styles.set(virtualId, {
         path: relPath,
         code: compiled.code.toString(),

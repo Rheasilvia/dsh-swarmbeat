@@ -18,7 +18,7 @@ pnpm run test:web "$CLI" "$ARCHIVE" "$results/web" "$REVISION"
 cat "$results/web/report.json"
 ```
 
-The runner creates its own temporary home, DSH_HOME, agents directory and Review workspace. A synthetic loopback `SSH_CONNECTION` selects the in-app folder picker without opening an SSH connection. The scenario waits for the workspace button to show Review before sending the first message. It runs `dsh plugin --profile web add` on the archive and binds Web and the scripted HTTP model to separate loopback ports chosen by the OS. Only the model replies are scripted. Chrome uses a fresh browser context and the genuine DSH Loader, composer, tools, sessions, connection and plugin manager. The review text is a fixture. This exercise verifies delivery and lifecycle. It does not evaluate model judgment.
+The runner creates its own temporary home, DSH_HOME, agents directory and Review workspace. A synthetic loopback `SSH_CONNECTION` selects the in-app folder picker without opening an SSH connection. The scenario waits for the Review breadcrumb before opening the folder, then for the workspace button to show Review before sending the first message. It runs `dsh plugin --profile web add` on the archive and binds Web and the scripted HTTP model to separate loopback ports chosen by the OS. Only the model replies are scripted. Chrome uses a fresh browser context and the genuine DSH Loader, composer, tools, sessions, connection and plugin manager. The review text is a fixture. This exercise verifies delivery and lifecycle. It does not evaluate model judgment.
 
 ## Check the evidence
 

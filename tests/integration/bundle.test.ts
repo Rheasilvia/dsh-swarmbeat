@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { runInNewContext } from 'node:vm'
+import { transform } from 'lightningcss'
 import { describe, expect, it } from 'vitest'
 import * as zod from 'zod'
 
@@ -110,6 +111,14 @@ describe('built DSH bundles', () => {
 
     const metadata = registered.meta?.()
     expect(metadata?.stylesheets).toBeDefined()
+    const iconPath = 'src/client/components/SwarmIcons.module.css'
+    const iconSheet = transform({
+      filename: iconPath,
+      code: readFileSync(iconPath),
+      cssModules: { pattern: '[hash]_[local]' },
+      minify: true,
+    })
+    expect(metadata?.stylesheets?.[iconPath]?.text()).toBe(iconSheet.code.toString())
     const cssEntries = Object.values(metadata?.stylesheets ?? {})
     expect(cssEntries.length).toBeGreaterThan(0)
     const firstCss = cssEntries[0]?.text() ?? ''

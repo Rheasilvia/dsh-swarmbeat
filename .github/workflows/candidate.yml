@@ -63,6 +63,19 @@ jobs:
       VERSION: ${{ matrix.host.version }}
       REVISION: ${{ matrix.host.revision }}
     steps:
+      - name: Prepare the system Chrome sandbox for Linux Electron
+        if: runner.os == 'Linux'
+        run: |
+          helper=/opt/google/chrome/chrome-sandbox
+          test -f "$helper"
+          test ! -L "$helper"
+          test "$(stat -c %u "$helper")" = 0
+          dpkg-query -S "$helper" | grep '^google-chrome-stable: '
+          if [[ -f /var/lib/dpkg/info/google-chrome-stable.md5sums ]]; then
+            (cd / && grep '  opt/google/chrome/chrome-sandbox$' /var/lib/dpkg/info/google-chrome-stable.md5sums | md5sum -c -)
+          fi
+          sudo install -o root -g root -m 4755 "$helper" /usr/local/sbin/chrome-devel-sandbox
+          echo "CHROME_DEVEL_SANDBOX=/usr/local/sbin/chrome-devel-sandbox" >> "$GITHUB_ENV"
       - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
