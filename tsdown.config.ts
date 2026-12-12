@@ -27,7 +27,6 @@ const PLATFORM_REQUESTS = new Set<string>(PLATFORM_MODULES)
 export const HOST_EXTERNALS = [
   '@deepseek-ai/cordis',
   '@deepseek-ai/dsh-agent',
-  '@deepseek-ai/dsh-brand',
   '@deepseek-ai/dsh-client-connection',
   '@deepseek-ai/dsh-commands',
   '@deepseek-ai/dsh-llm',

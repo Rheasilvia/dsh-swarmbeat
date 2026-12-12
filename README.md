@@ -5,7 +5,7 @@
   </picture>
 </p>
 <p align="center"><strong>Parallel agents. One shared board.</strong></p>
-<p align="center">English · <a href="README.zh.md">简体中文</a> · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.0">Download v0.1.0 (prerelease)</a></p>
+<p align="center">English · <a href="README.zh.md">简体中文</a> · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.1">Download v0.1.1 (prerelease)</a></p>
 
 Ask one agent to check the commands in a README, another to check the defaults, and a verifier to review both findings. **SwarmBeat** lets you follow all three in one [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH) conversation.
 
@@ -22,26 +22,27 @@ Use the DSH version bundled with Desktop or check `dsh --version` for Web. Start
 | `0.2.2-rc.5`    | Passed | 0.2.2-rc.5*        | Subagents menu                        |
 | `0.2.3-alpha.4` | Passed | 0.2.3-alpha.4*     | Session panel → Swarm                 |
 | `0.3.0-alpha.1` | Passed | 0.3.0-alpha.1      | Session panel → individual activities |
+| `0.3.0-rc.1`    | Passed | 0.3.0-rc.1         | Session panel → individual activities |
 
-The Linux x64 development runs covered collaboration, restart, reopen and removal with a local scripted model. Desktop used source-built Electron apps. The two starred versions required temporary Linux runtime metadata. See the [release notes](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.0) for the downloadable archive’s macOS, Windows and Linux results. Desktop tests cover development builds only.
+The Linux x64 development runs covered collaboration, restart, reopen and removal with a local scripted model. Desktop used source-built Electron apps. The two starred versions required temporary Linux runtime metadata. See the [release notes](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.1) for the downloadable archive’s macOS, Windows and Linux results. Desktop tests cover development builds only.
 
 `headless`, `acp`, `sdk`, `sdk-minimal` and a custom base profile passed installation, core loading and removal on all three versions. `sdk-preset` exists only on `0.3.0-alpha.1`. These checks leave collaboration idle. A text channel may send `/beat` straight to the model. [View the service matrix](docs/profile-matrix.md).
 
-## Install the v0.1.0 prerelease
+## Install the v0.1.1 prerelease
 
-Download [dsh-swarmbeat-0.1.0.tgz](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.1.0/dsh-swarmbeat-0.1.0.tgz) and [dsh-swarmbeat-0.1.0.tgz.sha256](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.1.0/dsh-swarmbeat-0.1.0.tgz.sha256) into the same directory. The `.tgz` contains the built plugin. GitHub's automatic source archives require a build.
+Download [dsh-swarmbeat-0.1.1.tgz](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.1.1/dsh-swarmbeat-0.1.1.tgz) and [dsh-swarmbeat-0.1.1.tgz.sha256](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.1.1/dsh-swarmbeat-0.1.1.tgz.sha256) into the same directory. The `.tgz` contains the built plugin. GitHub's automatic source archives require a build.
 
 From that directory, verify the checksum before installing. On macOS or Linux with `shasum`, expect `OK`.
 
 ```sh
-shasum -a 256 -c dsh-swarmbeat-0.1.0.tgz.sha256
-ARCHIVE="$PWD/dsh-swarmbeat-0.1.0.tgz"
+shasum -a 256 -c dsh-swarmbeat-0.1.1.tgz.sha256
+ARCHIVE="$PWD/dsh-swarmbeat-0.1.1.tgz"
 ```
 
 On Windows, run this in PowerShell. Continue only if the check finishes without an error.
 
 ```powershell
-$ARCHIVE = (Resolve-Path .\dsh-swarmbeat-0.1.0.tgz).Path
+$ARCHIVE = (Resolve-Path .\dsh-swarmbeat-0.1.1.tgz).Path
 $expected = (Get-Content "$ARCHIVE.sha256" -Raw).Split(' ')[0]
 if ((Get-FileHash $ARCHIVE -Algorithm SHA256).Hash -ne $expected) { throw 'SHA-256 mismatch' }
 ```
@@ -58,7 +59,7 @@ pnpm install --frozen-lockfile --ignore-scripts
 pnpm run build
 pack_dir="$(mktemp -d)"
 pnpm pack --ignore-scripts --pack-destination "$pack_dir"
-ARCHIVE="$pack_dir/dsh-swarmbeat-0.1.0.tgz"
+ARCHIVE="$pack_dir/dsh-swarmbeat-0.1.1.tgz"
 printf '%s\n' "$ARCHIVE"
 ```
 
