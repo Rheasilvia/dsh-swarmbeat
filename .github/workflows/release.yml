@@ -122,11 +122,17 @@ jobs:
           test "$actual_sha256" = "$CANDIDATE_SHA256"
           tar_meta="$(tar -xOzf "candidate/${expected_archive}" package/package.json | node -p "const p = JSON.parse(require('node:fs').readFileSync(0, 'utf8')); p.name + '@' + p.version")"
           test "$tar_meta" = "dsh-swarmbeat@${TARGET_VERSION}"
-      - name: Publish verified archive to npm with OIDC provenance
+      - name: Publish verified archive to npm with provenance
         env:
           ARCHIVE: ${{ needs.candidate.outputs.archive }}
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
-          npm publish "./candidate/${ARCHIVE}" --access public --provenance --registry https://registry.npmjs.org
+          if [[ -n "$NPM_TOKEN" ]]; then
+            env "npm_config_//registry.npmjs.org/:_authToken=${NPM_TOKEN}" \
+              npm publish "./candidate/${ARCHIVE}" --access public --provenance --registry https://registry.npmjs.org
+          else
+            npm publish "./candidate/${ARCHIVE}" --access public --provenance --registry https://registry.npmjs.org
+          fi
       - name: Create official GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -149,7 +155,7 @@ jobs:
           Official release of **SwarmBeat** (\`dsh-swarmbeat@${TARGET_VERSION}\`) for DeepSeek Harness (DSH).
 
           ### Verification & Provenance
-          - **npm package**: [\`dsh-swarmbeat@${TARGET_VERSION}\`](https://www.npmjs.com/package/dsh-swarmbeat/v/${TARGET_VERSION}) (published from the exact frozen tarball with npm OIDC provenance)
+          - **npm package**: [\`dsh-swarmbeat@${TARGET_VERSION}\`](https://www.npmjs.com/package/dsh-swarmbeat/v/${TARGET_VERSION}) (published from the exact frozen tarball with npm provenance)
           - **Source commit**: \`${GITHUB_SHA}\`
           - **Archive**: \`dsh-swarmbeat-${TARGET_VERSION}.tgz\`
           - **SHA-256**: \`${CANDIDATE_SHA256}\`
@@ -165,7 +171,7 @@ jobs:
           DeepSeek Harness（DSH）协作插件 **SwarmBeat**（\`dsh-swarmbeat@${TARGET_VERSION}\`）正式版。
 
           ### 验收与溯源信息
-          - **npm 包**：[\`dsh-swarmbeat@${TARGET_VERSION}\`](https://www.npmjs.com/package/dsh-swarmbeat/v/${TARGET_VERSION})（由同一份验收冻结的 \`.tgz\` 通过 npm OIDC Provenance 发布）
+          - **npm 包**：[\`dsh-swarmbeat@${TARGET_VERSION}\`](https://www.npmjs.com/package/dsh-swarmbeat/v/${TARGET_VERSION})（由同一份验收冻结的 \`.tgz\` 通过 npm Provenance 发布）
           - **源码提交**：\`${GITHUB_SHA}\`
           - **压缩包**：\`dsh-swarmbeat-${TARGET_VERSION}.tgz\`
           - **SHA-256**：\`${CANDIDATE_SHA256}\`

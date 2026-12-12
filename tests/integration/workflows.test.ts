@@ -110,6 +110,7 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
 
     const preflight = block(source, 2, 'preflight')
     expect(preflight).not.toMatch(/:\s*write\b/)
+    expect(preflight).not.toContain('secrets.NPM_TOKEN')
     expect(preflight).toContain('fetch-depth: 0')
     expect(preflight).toContain('persist-credentials: false')
     expect(preflight).toContain('^[0-9]+\\.[0-9]+\\.[0-9]+$')
@@ -135,6 +136,8 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
     expect(publish).toContain('npm install --global npm@11')
     expect(publish).toContain('sha256sum -c')
     expect(publish).toContain('CANDIDATE_SHA256')
+    expect(publish).toContain('NPM_TOKEN: ${{ secrets.NPM_TOKEN }}')
+    expect(publish).toContain('env "npm_config_//registry.npmjs.org/:_authToken=${NPM_TOKEN}"')
     expect(publish).toContain(
       'npm publish "./candidate/${ARCHIVE}" --access public --provenance --registry https://registry.npmjs.org',
     )
