@@ -89,7 +89,8 @@ export function applyClientPlugin(options: ApplyClientPluginOptions = {}): Clien
       bind: () => (key: string) => createClientTranslator('en')(key as never),
     },
     slots: slotRegistry,
-    inject: (_deps: readonly string[], fn: (scope: Record<string, unknown>) => void) => {
+    inject: (deps: readonly string[], fn: (scope: Record<string, unknown>) => void) => {
+      if (deps.includes('sessionPanelActivities')) return () => {}
       fn({
         sidebarRight: {
           openResource: (address: string) => {
