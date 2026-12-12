@@ -1,0 +1,19 @@
+Empty evidence directory · exit 1
+BLOCKED web-rc/report.json missing
+desktop-rc/report.json missing
+profiles-rc.jsonl missing
+web-base/report.json missing
+desktop-base/report.json missing
+profiles-base.jsonl missing
+web-alpha/report.json missing
+desktop-alpha/report.json missing
+profiles-alpha.jsonl missing
+sources-11.log missing
+sources-12.log missing
+
+Missing member-chat, enabled, panel-history and panel-running steps plus one mismatched digest · exit 1
+BLOCKED web-rc/report.json failed or does not match this candidate
+web-base/report.json failed or does not match this candidate
+desktop-base/report.json failed or does not match this candidate
+web-alpha/report.json failed or does not match this candidate
+desktop-alpha/report.json failed or does not match this candidate

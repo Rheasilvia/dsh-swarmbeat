@@ -1,0 +1,14 @@
+linux/x64 · Node v24.24.0 · pnpm 12.29.0
+Git e7cfa231a0d35e293c9c517a35a6cd61e1c19635 · archive SHA-256 26bf93d3ec0e7ae8858051e0cd211a76c2461290edafb5da440ffde76faf12b7
+Testing registry with DSH 0.2.3-alpha.4
+PASS registry · dsh-swarmbeat@0.1.0 · host, client module, remove, restart
+Testing HTTP with DSH 0.2.3-alpha.4
+PASS HTTP · dsh-swarmbeat@0.1.0 · host, client module, remove, restart
+Testing archive with DSH 0.2.3-alpha.4
+PASS archive · dsh-swarmbeat@0.1.0 · host, client module, remove, restart
+Testing directory with DSH 0.2.3-alpha.4
+PASS directory · dsh-swarmbeat@0.1.0 · host, client module, remove, restart
+Testing source DSH + directory with DSH 0.2.3-alpha.4
+PASS source DSH + directory · dsh-swarmbeat@0.1.0 · host, client module, remove, restart
+Testing Git with DSH 0.2.3-alpha.4
+PASS Git · dsh-swarmbeat@0.1.0 · host, client module, remove, restart
