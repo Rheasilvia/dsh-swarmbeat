@@ -281,4 +281,108 @@ describe('wake package', () => {
     engine.close()
     board.close()
   })
+
+  it('preserves explicit mentions_only:false park on settleAfterTurn and wakes on unaddressed posts', async () => {
+    const { board, engine, woke } = await setupWake(['alpha', 'narrator'])
+    board.transitionMember('narrator', { type: 'resume_working' })
+    await board.append({ agent: 'coordinator', text: '@alpha start' })
+    board.read('narrator', { since: 0 })
+
+    const parked = engine.park('narrator', { since: board.head, mentionsOnly: false })
+    expect(parked.parked).toBe(true)
+    expect(board.member('narrator')?.wake_mode).toBe('anything')
+
+    const settled = await engine.settleAfterTurn('narrator')
+    expect(settled.action).toBe('parked')
+    expect(board.member('narrator')?.wake_mode).toBe('anything')
+    expect(board.member('narrator')?.wait_since).toBe(1)
+
+    await board.append({ agent: 'alpha', text: 'unaddressed progress post' })
+    await tick()
+    expect(woke.some((entry) => entry.name === 'narrator')).toBe(true)
+
+    engine.close()
+    board.close()
+  })
+
+  it('preserves explicit mentions_only:true park on settleAfterTurn without spurious turn_end wakes', async () => {
+    const { board, engine, woke } = await setupWake(['alpha', 'beta'])
+    board.transitionMember('alpha', { type: 'resume_working' })
+    await board.append({ agent: 'coordinator', text: '@alpha start' })
+    board.read('alpha', { since: 0 })
+    await board.append({ agent: 'beta', text: 'unaddressed peer chatter' })
+
+    const parked = engine.park('alpha', { since: 1, mentionsOnly: true })
+    expect(parked.parked).toBe(true)
+
+    const settled = await engine.settleAfterTurn('alpha')
+    expect(settled.action).toBe('parked')
+    expect(board.member('alpha')?.wake_mode).toBe('mentions')
+    expect(board.member('alpha')?.wait_since).toBe(1)
+    await tick()
+    expect(woke.some((entry) => entry.name === 'alpha')).toBe(false)
+
+    await board.append({ agent: 'beta', text: '@alpha your turn now' })
+    await tick()
+    const alphaWakes = woke.filter((entry) => entry.name === 'alpha')
+    expect(alphaWakes).toHaveLength(1)
+    expect(alphaWakes[0]?.delivery.messages.map((m) => m.seq)).toEqual([2, 3])
+
+    engine.close()
+    board.close()
+  })
+
+  it('does not overwrite paused or failed members during checkStop or settleAfterTurn', async () => {
+    const { board, engine, woke } = await setupWake(['alpha', 'beta'])
+    board.transitionMember('alpha', { type: 'resume_working' })
+    board.transitionMember('beta', { type: 'resume_working' })
+    await board.append({ agent: 'coordinator', text: '@alpha @beta unread mention' })
+    board.transitionMember('alpha', { type: 'pause_quota', waitSince: 0 })
+    board.transitionMember('beta', { type: 'fail_turn', waitSince: 0 })
+
+    expect(engine.checkStop('alpha').allow).toBe(true)
+    expect(engine.checkStop('beta').allow).toBe(true)
+
+    const settledAlpha = await engine.settleAfterTurn('alpha')
+    const settledBeta = await engine.settleAfterTurn('beta')
+    expect(settledAlpha.action).toBe('none')
+    expect(settledBeta.action).toBe('none')
+    expect(board.member('alpha')?.phase).toBe('paused')
+    expect(board.member('alpha')?.paused).toBe(true)
+    expect(board.member('beta')?.phase).toBe('failed')
+    expect(woke).toHaveLength(0)
+
+    engine.close()
+    board.close()
+  })
+
+  it('wakes an explicitly parked member cleanly when a matching mention arrives after wait_since before settleAfterTurn', async () => {
+    const { board, engine, woke } = await setupWake(['alpha', 'beta'])
+    board.transitionMember('alpha', { type: 'resume_working' })
+    await board.append({ agent: 'coordinator', text: '@alpha initial brief' })
+    board.read('alpha', { since: 0 })
+
+    const parked = engine.park('alpha', { since: 1, mentionsOnly: true })
+    expect(parked.parked).toBe(true)
+
+    await board.append({ agent: 'beta', text: '@alpha arrived right after park' })
+    await tick()
+    woke.length = 0
+
+    board.transitionMember('alpha', { type: 'park', since: 1, mentionsOnly: true })
+    expect(engine.checkStop('alpha').allow).toBe(true)
+    expect(board.member('alpha')?.last_park_blocked_seq).toBe(0)
+
+    const settled = await engine.settleAfterTurn('alpha')
+    expect(settled.action).toBe('woke')
+    if (settled.action === 'woke') {
+      expect(settled.blocked).toBeUndefined()
+      expect(settled.messages.map((m) => m.seq)).toEqual([2])
+    }
+    expect(woke).toHaveLength(1)
+    expect(woke[0]?.delivery.reason).toBe('mention')
+
+    engine.close()
+    board.close()
+  })
 })

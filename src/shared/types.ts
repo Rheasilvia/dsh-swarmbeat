@@ -74,6 +74,7 @@ export interface RuntimeMemberRecord {
   readonly updated_at: string
   readonly dsh_subagent_name?: string
   readonly dsh_session_id?: string
+  readonly board_tools_unlock_pending?: boolean
 }
 
 export interface RuntimeStateFile {
@@ -86,7 +87,6 @@ export interface RuntimeStateFile {
 export interface SwarmMemberRecord extends NativeMemberRecord, RuntimeMemberRecord {
   readonly name: string
   readonly sees_all_channels?: boolean
-  readonly board_tools_unlock_pending?: boolean
 }
 
 export interface BoardPostRecord {

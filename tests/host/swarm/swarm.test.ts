@@ -1,12 +1,30 @@
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { SwarmOrchestrator, type SwarmAgentAdapter } from '@host/swarm'
+import { SwarmOrchestrator, type SwarmAgentAdapter, type SwarmTurnDelivery } from '@host/swarm'
 import { ScriptedSwarmAdapter } from './scripted/adapter.ts'
 
 function createTempDir(): string {
   return mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-unit-'))
+}
+
+function wrapScriptedAdapter(
+  base: ScriptedSwarmAdapter,
+  overrides: Partial<SwarmAgentAdapter> = {},
+): SwarmAgentAdapter {
+  return {
+    createCoordinator: (spec) => base.createCoordinator(spec),
+    createMember: (spec) => base.createMember(spec),
+    deliverTurn: (member, delivery) => base.deliverTurn(member, delivery),
+    switchModel: (member, model, notice) => base.switchModel(member, model, notice),
+    stopMember: (member) => base.stopMember(member),
+    listModels: () => base.listModels(),
+    startMonitorTimer: (name, intervalMs, onTick) =>
+      base.startMonitorTimer(name, intervalMs, onTick),
+    stopMonitorTimer: (name) => base.stopMonitorTimer(name),
+    ...overrides,
+  }
 }
 
 describe('swarm package', () => {
@@ -401,7 +419,7 @@ describe('swarm package', () => {
     })
     let failSpawn = true
     let createCoordinatorCount = 0
-    const adapter: SwarmAgentAdapter = {
+    const adapter = wrapScriptedAdapter(base, {
       createCoordinator: (spec) => {
         createCoordinatorCount += 1
         return base.createCoordinator(spec)
@@ -412,14 +430,7 @@ describe('swarm package', () => {
         }
         return base.createMember(spec)
       },
-      deliverTurn: (member, delivery) => base.deliverTurn(member, delivery),
-      switchModel: (member, model, notice) => base.switchModel(member, model, notice),
-      stopMember: (member) => base.stopMember(member),
-      listModels: () => base.listModels(),
-      startMonitorTimer: (name, intervalMs, onTick) =>
-        base.startMonitorTimer(name, intervalMs, onTick),
-      stopMonitorTimer: (name) => base.stopMonitorTimer(name),
-    }
+    })
 
     const first = new SwarmOrchestrator({
       dir: swarmDir,
@@ -484,31 +495,24 @@ describe('swarm package', () => {
       workspaceRoot: root,
       models: ['mock-fast'],
     })
-    const adapter: SwarmAgentAdapter = {
-      createCoordinator: (spec) => base.createCoordinator(spec),
-      createMember: (spec) => base.createMember(spec),
+    const adapter = wrapScriptedAdapter(base, {
       deliverTurn: (member, delivery) => {
         if (trackDeliveriesAfterDone) {
           deliveredAfterDone.push(member.name)
         }
         return base.deliverTurn(member, delivery)
       },
-      switchModel: (member, model, notice) => base.switchModel(member, model, notice),
       stopMember: (member) => {
         stoppedCalls.push(member.name)
         base.stopMember(member)
       },
-      listModels: () => base.listModels(),
-      startMonitorTimer: (name, intervalMs, onTick) =>
-        base.startMonitorTimer(name, intervalMs, onTick),
-      stopMonitorTimer: (name) => base.stopMonitorTimer(name),
       onSwarmFinished: () => {
         finishedHookCount += 1
       },
       onSwarmReopened: () => {
         reopenedHookCount += 1
       },
-    }
+    })
 
     const orchestrator = new SwarmOrchestrator({
       dir: swarmDir,
@@ -576,7 +580,6 @@ describe('swarm package', () => {
     expect(narratorAfterDone.killed).toBe(false)
     expect(stoppedCalls).not.toContain('narrator')
 
-    const { readFileSync } = await import('node:fs')
     const membersDisk = JSON.parse(readFileSync(join(swarmDir, 'members.json'), 'utf8')) as {
       readonly members: Readonly<
         Record<string, { readonly wake_mode: string; readonly phase: string }>
@@ -676,5 +679,382 @@ describe('swarm package', () => {
         name: 'beta',
       }),
     ).rejects.toThrow(/own helpers/)
+  })
+
+  it('auto-starts monitor timer with stall pre-check, re-entrancy guard, and reload/reopen restoration', async () => {
+    const root = createTempDir()
+    dirs.push(root)
+    const swarmDir = join(root, 'swarm-monitor-wiring')
+    const startedTimers: string[] = []
+    const stoppedTimers: string[] = []
+    const monitorDeliveries: SwarmTurnDelivery[] = []
+    let releaseSlowTick: () => void = () => {}
+    let hasSlowGate = false
+
+    const createTrackedAdapter = (targetDir: string) => {
+      const base = new ScriptedSwarmAdapter({
+        swarmDir: targetDir,
+        workspaceRoot: root,
+        models: ['mock-fast'],
+      })
+      return wrapScriptedAdapter(base, {
+        deliverTurn: async (member, delivery) => {
+          if (delivery.kind === 'monitor_tick') {
+            monitorDeliveries.push(delivery)
+            if (!hasSlowGate && monitorDeliveries.length === 1) {
+              hasSlowGate = true
+              await new Promise<void>((resolve) => {
+                releaseSlowTick = resolve
+              })
+            }
+          }
+          return base.deliverTurn(member, delivery)
+        },
+        startMonitorTimer: (name, intervalMs, onTick) => {
+          startedTimers.push(name)
+          base.startMonitorTimer(name, intervalMs, onTick)
+        },
+        stopMonitorTimer: (name) => {
+          stoppedTimers.push(name)
+          base.stopMonitorTimer(name)
+        },
+      })
+    }
+
+    const first = new SwarmOrchestrator({
+      dir: swarmDir,
+      swarmId: 'monitor-wiring',
+      workspaceRoot: root,
+      monitorIntervalMs: 20,
+      adapter: createTrackedAdapter(swarmDir),
+    })
+    swarms.push(first)
+
+    first.ensureCoordinator({ model: 'mock-fast' })
+    first.onTurnStart('coordinator')
+    await first.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'worker',
+      brief: 'build feature',
+    })
+    await first.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'monitor',
+      brief: 'watch stalls',
+    })
+
+    expect(startedTimers).toEqual(['monitor'])
+
+    await first.settleAfterTurn('coordinator')
+    first.onTurnStart('monitor')
+    await first.executeTool('monitor', 'read_board', { since: 0 })
+    await first.executeTool('monitor', 'swarm_wait', {
+      since: first.board.head,
+      mentions_only: true,
+    })
+    await first.settleAfterTurn('monitor')
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    expect(monitorDeliveries).toHaveLength(0)
+
+    first.onTurnStart('worker')
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    expect(monitorDeliveries).toHaveLength(0)
+
+    await first.executeTool('worker', 'post_message', {
+      text: '[done] finished without mentioning coordinator',
+    })
+    await first.settleAfterTurn('worker')
+
+    await new Promise((resolve) => setTimeout(resolve, 75))
+    expect(monitorDeliveries).toHaveLength(1)
+
+    releaseSlowTick()
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    first.onTurnStart('monitor')
+    const countWhileWorking = monitorDeliveries.length
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    expect(monitorDeliveries).toHaveLength(countWhileWorking)
+
+    first.board.transitionMember('monitor', {
+      type: 'pause_quota',
+      waitSince: first.board.head,
+    })
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    expect(monitorDeliveries).toHaveLength(countWhileWorking)
+    first.board.setPaused('monitor', false)
+
+    first.close()
+
+    startedTimers.length = 0
+    const reloaded = new SwarmOrchestrator({
+      dir: swarmDir,
+      swarmId: 'monitor-wiring',
+      workspaceRoot: root,
+      monitorIntervalMs: 20,
+      adapter: createTrackedAdapter(swarmDir),
+    })
+    swarms.push(reloaded)
+    reloaded.ensureCoordinator({ model: 'mock-fast' })
+    expect(startedTimers).toEqual(['monitor'])
+
+    reloaded.onTurnStart('coordinator')
+    await reloaded.executeTool('coordinator', 'post_message', {
+      text: '[done] completed after restart',
+    })
+    expect(stoppedTimers).toContain('monitor')
+
+    startedTimers.length = 0
+    await reloaded.reopen({ model: 'mock-fast' })
+    expect(startedTimers).toEqual(['monitor'])
+
+    stoppedTimers.length = 0
+    await reloaded.executeTool('coordinator', 'swarm', {
+      action: 'kill',
+      name: 'monitor',
+    })
+    expect(stoppedTimers).toContain('monitor')
+
+    await reloaded.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'monitor-2',
+      brief: 'watch self-stop',
+    })
+    stoppedTimers.length = 0
+    reloaded.board.transitionMember('monitor-2', { type: 'kill' })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(stoppedTimers).toContain('monitor-2')
+    reloaded.close()
+
+    startedTimers.length = 0
+    const afterKilledReload = new SwarmOrchestrator({
+      dir: swarmDir,
+      swarmId: 'monitor-wiring',
+      workspaceRoot: root,
+      monitorIntervalMs: 20,
+      adapter: createTrackedAdapter(swarmDir),
+    })
+    swarms.push(afterKilledReload)
+    afterKilledReload.ensureCoordinator({ model: 'mock-fast' })
+    expect(startedTimers).toEqual([])
+  })
+
+  it('persists board_tools_unlock_pending across restart and unlocks legacy coordinators with workers', async () => {
+    const root = createTempDir()
+    dirs.push(root)
+    const swarmDir = join(root, 'swarm-unlock-persist')
+    const base = new ScriptedSwarmAdapter({
+      swarmDir,
+      workspaceRoot: root,
+      models: ['mock-fast'],
+    })
+
+    const first = new SwarmOrchestrator({
+      dir: swarmDir,
+      swarmId: 'unlock-persist',
+      workspaceRoot: root,
+      adapter: base,
+    })
+    swarms.push(first)
+
+    first.ensureCoordinator({ model: 'mock-fast' })
+    first.onTurnStart('coordinator')
+    await first.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      brief: 'build alpha',
+    })
+    expect(first.board.member('coordinator')?.boardToolsUnlocked).toBe(false)
+    expect(first.board.member('coordinator')?.board_tools_unlock_pending).toBe(true)
+    await first.settleAfterTurn('coordinator')
+    first.close()
+
+    const membersDisk = JSON.parse(readFileSync(join(swarmDir, 'members.json'), 'utf8')) as {
+      members: Record<string, Record<string, unknown>>
+    }
+    expect(membersDisk.members['coordinator']).toBeDefined()
+    expect('board_tools_unlock_pending' in (membersDisk.members['coordinator'] ?? {})).toBe(false)
+
+    const runtimeFile = join(swarmDir, 'runtime.json')
+    const persistedRuntime = JSON.parse(readFileSync(runtimeFile, 'utf8')) as {
+      members: Record<string, Record<string, unknown>>
+    }
+    expect(persistedRuntime.members['coordinator']?.['board_tools_unlock_pending']).toBe(true)
+
+    const reloaded = new SwarmOrchestrator({
+      dir: swarmDir,
+      swarmId: 'unlock-persist',
+      workspaceRoot: root,
+      adapter: new ScriptedSwarmAdapter({
+        swarmDir,
+        workspaceRoot: root,
+        models: ['mock-fast'],
+      }),
+    })
+    swarms.push(reloaded)
+    reloaded.ensureCoordinator({ model: 'mock-fast' })
+    reloaded.onTurnStart('coordinator')
+    expect(reloaded.board.member('coordinator')?.boardToolsUnlocked).toBe(true)
+    expect(reloaded.board.member('coordinator')?.board_tools_unlock_pending).toBe(false)
+    reloaded.close()
+
+    const rawRuntime = JSON.parse(readFileSync(runtimeFile, 'utf8')) as {
+      swarm_id: string
+      created_at: string
+      finished: boolean
+      members: Record<string, Record<string, unknown>>
+    }
+    rawRuntime.members['coordinator'] = {
+      ...rawRuntime.members['coordinator'],
+      boardToolsUnlocked: false,
+    }
+    delete rawRuntime.members['coordinator']['board_tools_unlock_pending']
+    writeFileSync(runtimeFile, JSON.stringify(rawRuntime, null, 2), 'utf8')
+
+    const legacyReloaded = new SwarmOrchestrator({
+      dir: swarmDir,
+      swarmId: 'unlock-persist',
+      workspaceRoot: root,
+      adapter: new ScriptedSwarmAdapter({
+        swarmDir,
+        workspaceRoot: root,
+        models: ['mock-fast'],
+      }),
+    })
+    swarms.push(legacyReloaded)
+    legacyReloaded.ensureCoordinator({ model: 'mock-fast' })
+    legacyReloaded.onTurnStart('coordinator')
+    expect(legacyReloaded.board.member('coordinator')?.boardToolsUnlocked).toBe(true)
+  })
+
+  it('warns on unaddressed worker [done]/[stall] posts while keeping checkpoints silent and add notes explicit', async () => {
+    const root = createTempDir()
+    dirs.push(root)
+    const swarmDir = join(root, 'swarm-post-warnings')
+    const adapter = new ScriptedSwarmAdapter({
+      swarmDir,
+      workspaceRoot: root,
+      models: ['mock-fast'],
+    })
+    const orchestrator = new SwarmOrchestrator({
+      dir: swarmDir,
+      swarmId: 'post-warnings',
+      workspaceRoot: root,
+      adapter,
+    })
+    swarms.push(orchestrator)
+
+    orchestrator.ensureCoordinator({ model: 'mock-fast' })
+    orchestrator.onTurnStart('coordinator')
+    const addResult = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      brief: 'build alpha',
+    })
+    expect(String(addResult['note'])).toMatch(/@coordinator/i)
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'peer',
+      brief: 'review alpha',
+    })
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'dead',
+      brief: 'killed early',
+    })
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'monitor',
+      brief: 'watch stalls',
+    })
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'kill',
+      name: 'dead',
+    })
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'channel',
+      op: 'create',
+      channel: 'live',
+      topic: 'Live channel',
+    })
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'channel',
+      op: 'create',
+      channel: 'old',
+      topic: 'Old channel',
+    })
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'channel',
+      op: 'archive',
+      channel: 'old',
+    })
+    orchestrator.board.read('coordinator', { since: 0 })
+    await orchestrator.settleAfterTurn('coordinator')
+
+    orchestrator.onTurnStart('alpha')
+    const checkpointResult = await orchestrator.executeTool('alpha', 'post_message', {
+      text: '[checkpoint] slice compiled',
+    })
+    expect(checkpointResult['warnings']).toEqual([])
+
+    const unaddressedDone = await orchestrator.executeTool('alpha', 'post_message', {
+      text: '[done] all work finished',
+    })
+    expect(Array.isArray(unaddressedDone['warnings'])).toBe(true)
+    expect((unaddressedDone['warnings'] as readonly string[]).length).toBeGreaterThan(0)
+    expect((unaddressedDone['warnings'] as readonly string[])[0]).toMatch(/@coordinator/)
+    expect((unaddressedDone['warnings'] as readonly string[])[0]).toMatch(/mentions/)
+
+    const unaddressedStall = await orchestrator.executeTool('alpha', 'post_message', {
+      text: '[stall] blocked on missing interface',
+    })
+    expect((unaddressedStall['warnings'] as readonly string[]).length).toBeGreaterThan(0)
+
+    const unaddressedQuota = await orchestrator.executeTool('alpha', 'post_message', {
+      text: '[quota] rate limited',
+    })
+    expect((unaddressedQuota['warnings'] as readonly string[]).length).toBeGreaterThan(0)
+
+    const selfMentionDone = await orchestrator.executeTool('alpha', 'post_message', {
+      text: '[done] @alpha self ping',
+    })
+    expect((selfMentionDone['warnings'] as readonly string[]).length).toBeGreaterThan(0)
+
+    const killedMentionDone = await orchestrator.executeTool('alpha', 'post_message', {
+      text: '[done] @dead cannot wake',
+    })
+    expect((killedMentionDone['warnings'] as readonly string[]).length).toBeGreaterThan(0)
+
+    const archivedChannelDone = await orchestrator.executeTool('alpha', 'post_message', {
+      text: '[done] @#old archived channel',
+    })
+    expect((archivedChannelDone['warnings'] as readonly string[]).length).toBeGreaterThan(0)
+
+    const peerMentionDone = await orchestrator.executeTool('alpha', 'post_message', {
+      text: '@peer [done] ready for peer review',
+    })
+    expect(peerMentionDone['warnings']).toEqual([])
+
+    const activeChannelDone = await orchestrator.executeTool('alpha', 'post_message', {
+      text: '@#live [done] posted to active channel',
+    })
+    expect(activeChannelDone['warnings']).toEqual([])
+
+    const addressedDone = await orchestrator.executeTool('alpha', 'post_message', {
+      text: '@coordinator [done] all work finished',
+    })
+    expect(addressedDone['warnings']).toEqual([])
+
+    orchestrator.onTurnStart('monitor')
+    const monitorStall = await orchestrator.executeTool('monitor', 'post_message', {
+      text: '[stall] auxiliary alert without mention',
+    })
+    expect(monitorStall['warnings']).toEqual([])
+
+    orchestrator.onTurnStart('coordinator')
+    const coordDone = await orchestrator.executeTool('coordinator', 'post_message', {
+      text: '[done] summary complete',
+    })
+    expect(coordDone['warnings']).toEqual([])
+    expect(orchestrator.board.finished).toBe(true)
   })
 })

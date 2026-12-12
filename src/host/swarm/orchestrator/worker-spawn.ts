@@ -3,6 +3,7 @@ import type { Board, AddMemberInput } from '@host/board'
 import {
   buildForkNotice,
   buildForkPreamble,
+  isMonitorMember,
   isNarratorMember,
   type SwarmMemberRecord,
 } from '@shared'
@@ -27,6 +28,7 @@ export interface WorkerSpawnDeps {
   readonly artifactDir: string
   readonly openBoard: () => string
   readonly isClosed: () => boolean
+  readonly startMonitorTimer: (name: string) => void
   readonly promptCapabilities?: Partial<PromptCapabilities>
 }
 
@@ -167,6 +169,9 @@ export async function executeAddWorkers(
       type: 'complete_assignment',
       briefSeq: posted.seq,
     })
+    if (isMonitorMember({ name: request.name, role })) {
+      deps.startMonitorTimer(request.name)
+    }
 
     added.push({
       name: request.name,
@@ -195,14 +200,20 @@ export async function executeAddWorkers(
     })
   }
 
+  let unlockPendingNote = false
   if (adder.role === 'coordinator' && !adder.boardToolsUnlocked) {
     deps.board.transitionMember(adder.name, { type: 'mark_unlock_pending' })
+    unlockPendingNote = true
   }
 
   const firstName = typeof added[0]?.['name'] === 'string' ? added[0]['name'] : ''
+  const baseNote =
+    added.length > 1 ? `Added ${String(added.length)} workers.` : `Added ${firstName}.`
   return {
     ok: true,
     members: added,
-    note: added.length > 1 ? `Added ${String(added.length)} workers.` : `Added ${firstName}.`,
+    note: unlockPendingNote
+      ? `${baseNote} Board tools unlock on your next turn; end this turn after adding initial workers—workers must @coordinator to wake you.`
+      : baseNote,
   }
 }

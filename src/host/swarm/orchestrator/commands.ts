@@ -7,6 +7,7 @@ import {
   type SwarmMemberRecord,
   type SwarmToolName,
 } from '@shared'
+import { shouldWarnUnaddressedPost } from './helpers.ts'
 import {
   parseCommandArgs,
   PostMessageArgsSchema,
@@ -123,6 +124,7 @@ const SWARM_ACTION_COMMANDS = {
           artifactDir: runtime.artifactDir,
           openBoard: runtime.openBoard,
           isClosed: runtime.isClosed,
+          startMonitorTimer: runtime.startMonitorTimer,
           promptCapabilities: runtime.promptCapabilities,
         },
         actor,
@@ -178,6 +180,7 @@ const BOARD_TOOL_COMMANDS: Readonly<Record<Exclude<SwarmToolName, 'swarm'>, AnyC
         roster: runtime.board.memberNames(),
         channels: runtime.board.listChannels().map((ch) => ch.name),
       })
+      const warnings = [...posted.warnings]
       if (
         actor.role === 'coordinator' &&
         /^\s*\[done\]/.test(input.text) &&
@@ -185,11 +188,15 @@ const BOARD_TOOL_COMMANDS: Readonly<Record<Exclude<SwarmToolName, 'swarm'>, AnyC
         !parsed.all
       ) {
         await runtime.lifecycle.finishSwarm(actor, posted.seq)
+      } else if (shouldWarnUnaddressedPost(runtime.board, actor, input.text)) {
+        warnings.push(
+          'No member was @mentioned; @coordinator is parked in mentions mode and will not wake from this post. Post a follow-up mentioning @coordinator (or the next @peer) if someone should act now.',
+        )
       }
       return {
         ok: true,
         seq: posted.seq,
-        warnings: posted.warnings,
+        warnings,
         head: runtime.board.head,
       }
     },

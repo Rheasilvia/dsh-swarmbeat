@@ -62,6 +62,7 @@ function pickRuntimeMember(member: MutableMemberRecord): RuntimeMemberRecord {
       ? { dsh_subagent_name: member.dsh_subagent_name }
       : {}),
     ...(member.dsh_session_id !== undefined ? { dsh_session_id: member.dsh_session_id } : {}),
+    ...(member.board_tools_unlock_pending === true ? { board_tools_unlock_pending: true } : {}),
   }
 }
 
@@ -373,8 +374,18 @@ export class BoardRoster {
         updated_at: rt?.updated_at ?? now,
         ...(rt?.dsh_subagent_name !== undefined ? { dsh_subagent_name: rt.dsh_subagent_name } : {}),
         ...(rt?.dsh_session_id !== undefined ? { dsh_session_id: rt.dsh_session_id } : {}),
+        ...(rt?.board_tools_unlock_pending === true ? { board_tools_unlock_pending: true } : {}),
       }
       this.membersMap.set(lower, hydrated)
+    }
+    const coord = this.membersMap.get('coordinator')
+    if (
+      coord !== undefined &&
+      this.membersMap.size > 1 &&
+      !coord.boardToolsUnlocked &&
+      coord.board_tools_unlock_pending !== true
+    ) {
+      coord.board_tools_unlock_pending = true
     }
   }
 }

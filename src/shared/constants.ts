@@ -1,6 +1,6 @@
 export const SWARM_PROTOCOL_VERSION = 'tier2-v1' as const
 export const SWARM_MAX_POST_BYTES = 65536
-export const SWARM_DEFAULT_PAGE_BYTES = 10240
+export const SWARM_DEFAULT_PAGE_BYTES = 32768
 export const SWARM_MAX_LIVE_WORKERS_DEFAULT = 16
 export const SWARM_TITLE_MAX_CHARS = 120
 export const SWARM_TOPIC_MAX_CHARS = 200

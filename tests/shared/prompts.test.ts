@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { SwarmOverviewViewSchema } from '@shared'
+import { ROLE_CAPABILITIES, SWARM_MEMBER_ROLES, SwarmOverviewViewSchema } from '@shared'
 import * as promptsModule from '@shared/prompts'
 import {
   assembleSystemPrompt,
@@ -91,6 +91,8 @@ describe('assembleSystemPrompt', () => {
     expect(alphaProtocol?.text).toContain('read_board')
     expect(alphaProtocol?.text).toContain('swarm_wait')
     expect(alphaProtocol?.text).toContain('swarm{action:"channel"')
+    expect(alphaProtocol?.text).not.toContain('replying directly to the user')
+    expect(alphaProtocol?.text).toContain('not delivered')
     expect(alphaProtocol?.text).not.toContain('alpha')
     expect(alphaProtocol?.text).not.toContain('beta')
     expect(alphaProtocol?.text).not.toMatch(/\{\{[^}]+\}\}/)
@@ -123,6 +125,8 @@ describe('assembleSystemPrompt', () => {
     expect(dshCoordinator.fullText).toContain('swarm_wait')
     expect(dshCoordinator.fullText).toContain('[checkpoint]')
     expect(dshCoordinator.fullText).toContain('[done]')
+    expect(dshCoordinator.fullText).toContain('mentions')
+    expect(dshCoordinator.fullText).toContain('@coordinator')
     expect(dshCoordinator.fullText).toContain('Swarm Monitor')
     expect(dshCoordinator.fullText).toContain('Swarm Channels')
     expect(dshCoordinator.fullText).not.toContain('Showing the Board')
@@ -156,6 +160,7 @@ describe('assembleSystemPrompt', () => {
     expect(monitor.sections[0]?.text).toContain('swarm_wait')
     expect(monitor.sections[0]?.text).not.toContain('# You are a swarm worker')
     expect(monitor.sections[0]?.text).not.toContain('do not apply')
+    expect(monitor.sections[0]?.text).not.toContain('10 minutes')
     expect(monitor.sections[1]?.text).toContain('@monitor')
     expect(monitor.sections[1]?.text).toContain('monitor')
   })
@@ -176,6 +181,8 @@ describe('assembleSystemPrompt', () => {
     expect(protocolText).toContain('swarm_wait{mentions_only: false, since: LAST}')
     expect(protocolText).not.toContain('# You are a swarm worker')
     expect(protocolText).not.toContain('do not apply')
+    expect(protocolText).not.toContain('through `post_message`')
+    expect(protocolText).toContain('Never call `post_message`')
     expect(narrator.sections[1]?.text).toContain('@narrator')
     expect(narrator.sections[1]?.text).toContain('/tmp/swarm/view.json')
 
@@ -223,5 +230,32 @@ describe('assembleSystemPrompt', () => {
     }
 
     expect(buildMonitorTickPrompt()).toBe('[monitor] tick: check the swarm for a stall')
+  })
+
+  it('enforces prompt invariants against ROLE_CAPABILITIES across every role', () => {
+    for (const role of SWARM_MEMBER_ROLES) {
+      const prompt = buildSystemPrompt({
+        role,
+        name: role === 'worker' ? 'alpha' : role,
+        capabilities: { channels: true, monitor: true, narrator: true, openBoard: false },
+        workspace:
+          role === 'worker'
+            ? { kind: 'share', path: '/tmp/ws/alpha' }
+            : { kind: 'inherit', path: '/tmp/ws' },
+        overviewFile: role === 'narrator' ? '/tmp/ws/view.json' : undefined,
+      })
+      const caps = ROLE_CAPABILITIES[role]
+      if (!caps.canPostMessage) {
+        expect(prompt).toContain('Never call `post_message`')
+        expect(prompt).not.toMatch(/through\s+`post_message`/i)
+        expect(prompt).not.toMatch(/(?<!Never )call\s+`post_message`/i)
+      }
+      if (!caps.canSetTitle) {
+        expect(prompt).not.toContain('swarm{action:"title"')
+      }
+      if (role !== 'coordinator') {
+        expect(prompt).not.toContain('replying directly to the user')
+      }
+    }
   })
 })

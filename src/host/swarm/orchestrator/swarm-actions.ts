@@ -19,6 +19,7 @@ export interface CommandRuntime {
   readonly artifactDir: string
   readonly openBoard: () => string
   readonly isClosed: () => boolean
+  readonly startMonitorTimer: (name: string) => void
   readonly stopMonitorTimer: (name: string) => void
   readonly emitStateChanged: () => void
   readonly promptCapabilities: PromptCapabilities

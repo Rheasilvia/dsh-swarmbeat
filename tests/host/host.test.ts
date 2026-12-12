@@ -1502,4 +1502,92 @@ describe('host package', () => {
     expect(narratorRuntime).toContain('view.json')
     expect(narratorRuntime).toContain('@narrator')
   })
+
+  it('preserves narrator mentions_only:false through swarm_wait and agent/turn-stopping', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-narrator-park-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, ws)
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(commandsPlugin)
+
+    const rootSession = mock.createMockAgent('sess-narrator-park')
+    await mock.commands.get('beat')!.handler({
+      commandId: 'cmd-narrator-park' as never,
+      agent: rootSession.agent,
+      rawInput: 'verify narrator wake_mode across turn-stopping',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const rootExec = {
+      agent: rootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    await rootSession.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: 'alpha', brief: 'work slice' }, rootExec)
+    await rootSession.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: 'narrator', brief: 'maintain view.json' }, rootExec)
+
+    const alphaId = mock.activations.find((a) => a.name === 'alpha')!.childId!
+    const narratorId = mock.activations.find((a) => a.name === 'narrator')!.childId!
+    const alphaHandle = mock.agents.get(alphaId)!
+    const narratorHandle = mock.agents.get(narratorId)!
+
+    const service = ctx.agySwarm
+    const orchestrator = service.getSwarm('sess-narrator-park')!
+    orchestrator.onTurnStart('narrator')
+
+    const narratorConclude = vi.fn()
+    const narratorExec = {
+      agent: narratorHandle.agent,
+      signal: new AbortController().signal,
+      concludeTurn: narratorConclude,
+    } as unknown as ToolRunContext
+    await narratorHandle.tools.get('read_board')!.execute({ since: 0, limit: 20 }, narratorExec)
+    const waitResult = (await narratorHandle.tools
+      .get('swarm_wait')!
+      .execute({ since: orchestrator.board.head, mentions_only: false }, narratorExec)) as {
+      readonly parked: boolean
+    }
+    expect(waitResult.parked).toBe(true)
+    expect(narratorConclude).toHaveBeenCalledTimes(1)
+
+    for (const stopListener of narratorHandle.stopListeners) {
+      await stopListener({
+        agent: narratorHandle.agent,
+        turn: 1,
+        signal: new AbortController().signal,
+      })
+    }
+
+    expect(orchestrator.board.member('narrator')?.wake_mode).toBe('anything')
+
+    orchestrator.onTurnStart('alpha')
+    await alphaHandle.tools
+      .get('post_message')!
+      .execute({ text: '[checkpoint] alpha unaddressed update' }, {
+        agent: alphaHandle.agent,
+        signal: new AbortController().signal,
+        concludeTurn: vi.fn(),
+      } as unknown as ToolRunContext)
+    await new Promise((resolve) => setTimeout(resolve, 35))
+
+    expect(narratorHandle.followups.length).toBeGreaterThan(0)
+    const lastFollowup = narratorHandle.followups[narratorHandle.followups.length - 1]
+    expect(lastFollowup?.source.kind).toBe('agy-swarm/board-wake')
+  })
 })

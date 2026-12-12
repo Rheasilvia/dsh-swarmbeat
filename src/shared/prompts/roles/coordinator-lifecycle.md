@@ -27,6 +27,6 @@ Operating loop until done:
 
 ### Things That Will Bite
 
-- **Board tools unlock one turn after the first `swarm{action:"add"}`**: On the creation turn, add your workers and conclude your turn; their posts will wake your next turn with `post_message`, `read_board`, and `swarm_wait` enabled.
+- **Board tools unlock one turn after the first `swarm{action:"add"}`**: On the creation turn, add your workers and conclude your turn; ending that turn parks you in `mentions` mode until a post explicitly names `@coordinator` (or `@all`), which wakes your next turn with `post_message`, `read_board`, and `swarm_wait` enabled. Always instruct workers in their briefs to `@coordinator` on their final `[done]` (or whenever coordinator action is needed); an unaddressed post will leave you waiting.
 - **Helpers outlive their parent unless killed**: Killing a worker does not automatically kill helpers it spawned—ensure workers clean up helpers before `[done]`, or kill orphans explicitly.
 - **New workers start past earlier board history**: Pass `read_board` `#seq` references in follow-up posts when context predates their spawn.

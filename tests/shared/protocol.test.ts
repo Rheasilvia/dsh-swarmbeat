@@ -55,7 +55,7 @@ describe('protocol package', () => {
     const descriptor = getSwarmProtocolDescriptor()
     expect(descriptor.version).toBe('tier2-v1')
     expect(descriptor.maxPostBytes).toBe(65536)
-    expect(descriptor.defaultPageBytes).toBe(10240)
+    expect(descriptor.defaultPageBytes).toBe(32768)
     expect(descriptor.maxLiveWorkersDefault).toBe(16)
     expect(descriptor.reservedNames).toEqual(['all', 'coordinator'])
     expect(descriptor.roles).toEqual(['coordinator', 'worker', 'verifier', 'monitor', 'narrator'])

@@ -35,5 +35,5 @@ When stalled, identify the root cause and post once:
 
 ### Deduplication & Dormancy
 
-- **Do not repeat yourself**: Never post the same stall alert on consecutive ticks. Re-alert only when board state changes or after 3 additional ticks (~10 minutes) without movement, and stop repeating after 3 unanswered alerts on the same stall.
+- **Do not repeat yourself**: Never post the same stall alert on consecutive ticks. Re-alert only when board state changes or after 3 additional ticks without movement, and stop repeating after 3 unanswered alerts on the same stall.
 - **Go dormant quietly**: Once coordinator posts `[done]`, or no task workers remain, or board head is unchanged for ~5 quiet ticks with nothing in flight, stay silent or park cleanly with `swarm_wait{since: LAST, mentions_only: false}`.

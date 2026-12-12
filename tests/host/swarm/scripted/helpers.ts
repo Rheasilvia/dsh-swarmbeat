@@ -124,7 +124,6 @@ export function decideMonitorTurn(
   state: { monitorAlerted: boolean },
 ): PolicyDecision {
   if (delivery.kind === 'assignment') {
-    orchestrator.startMonitorTimer(member.name)
     return {
       text: '',
       calls: [{ name: 'swarm_wait', args: { since: member.last_read_seq, mentions_only: true } }],
@@ -139,7 +138,6 @@ export function decideMonitorTurn(
     }
   }
   if (orchestrator.board.finished) {
-    orchestrator.stopMonitorTimer(member.name)
     return { text: '', calls: [], done: true }
   }
   const status = orchestrator.board.status()

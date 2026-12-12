@@ -9,6 +9,7 @@ export interface SwarmLifecycleDeps {
   readonly workspaceRoot: string
   readonly adapter: SwarmAgentAdapter
   readonly isClosed: () => boolean
+  readonly resumeLiveMonitorTimers: () => void
   readonly stopAllMonitorTimers: () => void
   readonly emitStateChanged: () => void
   readonly promptCapabilities?: Partial<PromptCapabilities>
@@ -19,6 +20,7 @@ export class SwarmLifecycle {
   private readonly workspaceRoot: string
   private readonly adapter: SwarmAgentAdapter
   private readonly isClosed: () => boolean
+  private readonly resumeLiveMonitorTimers: () => void
   private readonly stopAllMonitorTimers: () => void
   private readonly emitStateChanged: () => void
   private readonly promptCapabilities: Partial<PromptCapabilities> | undefined
@@ -28,6 +30,7 @@ export class SwarmLifecycle {
     this.workspaceRoot = deps.workspaceRoot
     this.adapter = deps.adapter
     this.isClosed = deps.isClosed
+    this.resumeLiveMonitorTimers = deps.resumeLiveMonitorTimers
     this.stopAllMonitorTimers = deps.stopAllMonitorTimers
     this.emitStateChanged = deps.emitStateChanged
     this.promptCapabilities = deps.promptCapabilities
@@ -70,6 +73,7 @@ export class SwarmLifecycle {
       if (updated.boardToolsUnlocked) {
         this.adapter.onBoardToolsUnlocked?.(updated)
       }
+      this.resumeLiveMonitorTimers()
       this.emitStateChanged()
       return updated
     }
@@ -96,6 +100,7 @@ export class SwarmLifecycle {
           : {}),
     }
     const added = this.board.addMember(memberInput)
+    this.resumeLiveMonitorTimers()
     this.emitStateChanged()
     return added
   }
@@ -130,6 +135,7 @@ export class SwarmLifecycle {
       ...(options.model !== undefined ? { model: options.model } : {}),
     })
     this.adapter.onSwarmReopened?.()
+    this.resumeLiveMonitorTimers()
     this.emitStateChanged()
     return updated
   }

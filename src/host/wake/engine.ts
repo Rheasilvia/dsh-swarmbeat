@@ -249,10 +249,20 @@ export class WakeEngine {
 
   checkStop(name: string): StopCheckResult {
     const member = this.board.member(name)
-    if (member === null || member.killed || member.finished) {
+    if (
+      member === null ||
+      member.killed ||
+      member.finished ||
+      member.paused ||
+      member.phase === 'failed'
+    ) {
       return { allow: true }
     }
-    const unread = this.unreadMentions(member)
+    const rawUnread = this.unreadMentions(member)
+    const unread =
+      member.status === 'waiting' && member.wake_mode !== 'working'
+        ? rawUnread.filter((msg) => msg.seq <= member.wait_since)
+        : rawUnread
     const firstUnread = unread[0]
     if (firstUnread === undefined) {
       return { allow: true }
@@ -273,6 +283,9 @@ export class WakeEngine {
     if (member === null || member.killed || options.finished === true) {
       return { action: 'none' }
     }
+    if (member.paused || member.phase === 'failed') {
+      return { action: 'none' }
+    }
     const guard = this.checkStop(name)
     if (!guard.allow) {
       const lastUnread = guard.unread[guard.unread.length - 1]
@@ -287,16 +300,19 @@ export class WakeEngine {
         note: guard.note,
       }
     }
+    if (member.status === 'waiting' && member.wake_mode !== 'working') {
+      const mentionsOnly = member.wake_mode !== 'anything'
+      const pendingAfterWait = this.unreadFor(member, member.wait_since, { mentionsOnly })
+      if (pendingAfterWait.length > 0) {
+        return this.wakeTurnMessages(name, pendingAfterWait, mentionsOnly ? 'mention' : 'anything')
+      }
+      return { action: 'parked' }
+    }
     const unread = this.unreadFor(member, Math.max(member.last_read_seq, 0), {
       mentionsOnly: false,
     })
-    const lastUnread = unread[unread.length - 1]
-    if (lastUnread !== undefined) {
-      await this.wake(name, {
-        reason: 'turn_end',
-        triggerSeq: lastUnread.seq,
-      })
-      return { action: 'woke', messages: unread }
+    if (unread.length > 0) {
+      return this.wakeTurnMessages(name, unread, 'turn_end')
     }
     this.board.transitionMember(name, {
       type: 'park',
@@ -304,6 +320,21 @@ export class WakeEngine {
       mentionsOnly: true,
     })
     return { action: 'parked' }
+  }
+
+  private async wakeTurnMessages(
+    name: string,
+    messages: readonly DecoratedBoardMessage[],
+    reason: string,
+  ): Promise<SettleTurnResult> {
+    const last = messages[messages.length - 1]
+    if (last !== undefined) {
+      await this.wake(name, {
+        reason,
+        triggerSeq: last.seq,
+      })
+    }
+    return { action: 'woke', messages }
   }
 
   private async flushScheduledWake(name: string, context: WakeContext): Promise<void> {

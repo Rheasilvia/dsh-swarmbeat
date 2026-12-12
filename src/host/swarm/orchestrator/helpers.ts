@@ -1,5 +1,8 @@
 import type { Board } from '@host/board'
 import {
+  deriveMemberState,
+  isAuxiliaryMember,
+  parseMentions,
   resolveEffectiveRole,
   type SwarmMemberRecord,
   type SwarmMemberRole,
@@ -127,4 +130,51 @@ export function expandKillMemberTargets(board: Board, rawName: string): readonly
   if (board.member(lower) !== null) return [lower]
   const pattern = new RegExp(`^${escapeRegExp(lower)}-\\d+$`)
   return board.memberNames().filter((entry) => pattern.test(entry))
+}
+
+export function isSwarmStalledForMonitor(members: readonly SwarmMemberRecord[]): boolean {
+  const nonAuxiliary = members.filter((member) => !member.killed && !isAuxiliaryMember(member))
+  return (
+    nonAuxiliary.length > 0 &&
+    nonAuxiliary.every((member) => {
+      const state = deriveMemberState(member)
+      return state === 'waiting' || state === 'stopped'
+    })
+  )
+}
+
+export function shouldWarnUnaddressedPost(
+  board: Board,
+  actor: SwarmMemberRecord,
+  text: string,
+): boolean {
+  if (
+    actor.role === 'coordinator' ||
+    isAuxiliaryMember(actor) ||
+    !/^\s*\[(done|stall|quota)\]/i.test(text)
+  ) {
+    return false
+  }
+  const liveOtherRoster = board
+    .allMembers()
+    .filter((member) => !member.killed && member.name !== actor.name)
+    .map((member) => member.name)
+  const activeChannels = board
+    .listChannels()
+    .filter((ch) => !ch.archived)
+    .map((ch) => ch.name)
+  const effective = parseMentions(text, {
+    roster: liveOtherRoster,
+    channels: activeChannels,
+  })
+  if (effective.names.length > 0 || effective.all || effective.channels.length > 0) {
+    return false
+  }
+  const coordinator = board.coordinator()
+  return (
+    coordinator !== null &&
+    !coordinator.finished &&
+    coordinator.wake_mode !== 'anything' &&
+    deriveMemberState(coordinator) !== 'working'
+  )
 }

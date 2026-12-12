@@ -210,7 +210,6 @@ export class ScriptedSwarmAdapter implements SwarmAgentAdapter {
       conv.mutableMessages.push({ role: 'user', content: delivery.text })
     }
 
-    let parkedAtEnd = false
     try {
       if (this.scenarioPolicy?.shouldFailQuotaOnce(initialMember.name) === true) {
         this.quotaReportedToModels = true
@@ -249,7 +248,6 @@ export class ScriptedSwarmAdapter implements SwarmAgentAdapter {
           })
           if (call.name === 'swarm_wait' && result['parked'] === true) {
             parked = true
-            parkedAtEnd = true
             break
           }
           if (orchestrator.board.finished) {
@@ -265,7 +263,6 @@ export class ScriptedSwarmAdapter implements SwarmAgentAdapter {
       return
     }
 
-    if (parkedAtEnd) return
     const latest = orchestrator.board.member(initialMember.name)
     if (latest === null || latest.killed || latest.finished || orchestrator.board.finished) return
     await orchestrator.settleAfterTurn(latest.name, { finished: latest.finished })
