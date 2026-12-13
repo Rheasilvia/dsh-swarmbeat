@@ -71,13 +71,12 @@ export function applyAgentPreset(
   agentPresets: AgentPresetsServiceLike | undefined,
 ): void {
   if (agentPreset === undefined || agentPresets === undefined) return
-  const composeFrom = agentPresets.composeFrom
-  if (typeof composeFrom !== 'function') {
+  if (typeof agentPresets.composeFrom !== 'function') {
     failBoundary(`cannot compose agent preset ${JSON.stringify(agentPreset)} onto seeded child`)
   }
   const composedResult = tryBoundary(
     `failed to compose agent preset ${JSON.stringify(agentPreset)} onto seeded child`,
-    () => composeFrom(childCtx, delegatingParent.ctx),
+    () => agentPresets.composeFrom!(childCtx, delegatingParent.ctx),
   )
   if (composedResult !== undefined && composedResult !== agentPreset) {
     failBoundary(

@@ -3203,6 +3203,177 @@ describe('host package', () => {
     expect(mock.agents.get(mock.agentCreates[1]!.sessionId)).toBeUndefined()
   })
 
+  it('executes explicit forks cleanly with class-instance permission services without detaching this', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-class-instance-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    interface SnapshotReadableSession {
+      readonly snapshotEvents: () => readonly { readonly type: unknown; readonly data: unknown }[]
+    }
+
+    class LastEventReader {
+      protected readField(
+        session: SnapshotReadableSession,
+        eventType: string,
+        key: string,
+      ): string | undefined {
+        const events = session.snapshotEvents()
+        for (let i = events.length - 1; i >= 0; i -= 1) {
+          const ev = events[i]
+          if (ev !== undefined && (ev.type as string) === eventType) {
+            const val = (ev.data as Readonly<Record<string, unknown>>)[key]
+            if (typeof val === 'string') return val
+          }
+        }
+        return undefined
+      }
+    }
+
+    class ClassPermissionPresets extends LastEventReader {
+      private readonly defaultPreset = 'workspace-write'
+
+      current(session: SnapshotReadableSession): string {
+        return this.readField(session, 'permission/preset', 'preset') ?? this.defaultPreset
+      }
+    }
+
+    class ClassSandboxPolicy extends LastEventReader {
+      readonly defaultMode = 'workspace-write'
+
+      overrideOf(session: SnapshotReadableSession): string | undefined {
+        return this.readField(session, 'sandbox/mode', 'mode')
+      }
+
+      resolve(request?: { readonly session?: SnapshotReadableSession }): { readonly mode: string } {
+        return {
+          mode:
+            (request?.session !== undefined ? this.overrideOf(request.session) : undefined) ??
+            this.defaultMode,
+        }
+      }
+    }
+
+    class ClassApprovalService extends LastEventReader {
+      overrideOf(session: SnapshotReadableSession): string | undefined {
+        return this.readField(session, 'approval/policy', 'policy')
+      }
+    }
+
+    class ClassAgentPresetsService {
+      private readonly composed = new WeakMap<object, string>()
+
+      setParentPreset(ctx: object, preset: string): void {
+        this.composed.set(ctx, preset)
+      }
+
+      composedPreset(targetCtx: object): string | undefined {
+        return this.composed.get(targetCtx)
+      }
+
+      composeFrom(childCtx: object, parentCtx: object): string | undefined {
+        const preset = this.composed.get(parentCtx)
+        if (preset !== undefined) {
+          this.composed.set(childCtx, preset)
+        }
+        return preset
+      }
+
+      presetForSession(session: Session): string | null {
+        return session.header.agentPreset ?? null
+      }
+    }
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, ws)
+
+    const permSvc = new ClassPermissionPresets()
+    const approvalSvc = new ClassApprovalService()
+    const agentPresetsSvc = new ClassAgentPresetsService()
+    const existingSandboxPolicy = ctx.reflect.get('sandboxPolicy') as Record<string, unknown>
+    Object.setPrototypeOf(existingSandboxPolicy, ClassSandboxPolicy.prototype)
+    existingSandboxPolicy['defaultMode'] = 'workspace-write'
+    const sandboxSvc = existingSandboxPolicy as unknown as ClassSandboxPolicy
+
+    ctx.provide('permissionPresets', permSvc)
+    ctx.provide('approval', approvalSvc)
+    ctx.provide('agentPresets', agentPresetsSvc)
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootSession = mock.createMockAgent('sess-class-instance')
+    agentPresetsSvc.setParentPreset(rootSession.agent.ctx, 'class-preset')
+    ;(rootSession.agent.session as unknown as { append(t: string, d: unknown): void }).append(
+      'permission/preset',
+      { preset: 'auto' },
+    )
+    ;(rootSession.agent.session as unknown as { append(t: string, d: unknown): void }).append(
+      'sandbox/mode',
+      { mode: 'workspace-write', source: 'user' },
+    )
+
+    await mock.commands.get('beat')!.handler({
+      commandId: 'cmd-class-inst' as never,
+      agent: rootSession.agent,
+      rawInput: 'verify class-instance services preserve this',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    rootSession.agent.session.append('turn/start', { turn: 1 })
+    rootSession.agent.session.append(
+      'assistant/message',
+      {
+        turn: 1,
+        step: 1,
+        message: createAssistantMessage({
+          content: [{ type: 'text', text: 'CLASS_INST_FACT' }],
+          source: { provider: 'mock', model: 'mock-fast' },
+        }),
+        stream: [],
+      },
+      { surfaceOp: 'append' },
+    )
+    rootSession.agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+
+    const coordSwarm = rootSession.tools.get('swarm')!
+    const rootExec = {
+      agent: rootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+
+    const autoRes = (await coordSwarm.execute(
+      { action: 'add', name: 'child-auto', fork: 'coordinator', brief: 'fork with class services' },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(autoRes).toMatchObject({ ok: true })
+    const autoChild = mock.agents.get(mock.agentCreates[0]!.sessionId)!
+    expect(sandboxSvc.overrideOf(autoChild.agent.session)).toBe('workspace-write')
+    expect(approvalSvc.overrideOf(autoChild.agent.session)).toBe('never')
+    expect(permSvc.current(autoChild.agent.session)).toBe('auto')
+    expect(agentPresetsSvc.composedPreset(autoChild.agent.ctx)).toBe('class-preset')
+
+    ;(rootSession.agent.session as unknown as { append(t: string, d: unknown): void }).append(
+      'permission/preset',
+      { preset: 'workspace-write' },
+    )
+    const wsRes = (await coordSwarm.execute(
+      { action: 'add', name: 'child-ws', fork: 'coordinator', brief: 'workspace-write fork check' },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(wsRes).toMatchObject({ ok: true })
+  })
+
   it('cleans up DSH child handles, writable roots, subagent names, and knownChildSessions on mid-batch partial_failure while unlocking coordinator tools on next turn', async () => {
     const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-partial-host-'))
     const ws = join(root, 'ws')

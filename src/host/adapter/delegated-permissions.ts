@@ -240,7 +240,7 @@ export function applyAndVerifyDelegatedBoundary(input: {
   if (expectedSandboxMode !== undefined) {
     const verifySandbox =
       typeof sandboxPolicy?.overrideOf === 'function'
-        ? sandboxPolicy.overrideOf
+        ? (session: Session) => sandboxPolicy.overrideOf!(session)
         : typeof sandboxPolicy?.resolve === 'function'
           ? (session: Session) => sandboxPolicy.resolve!({ session })?.mode
           : failBoundary('sandboxPolicy service cannot verify delegated sandbox mode')
@@ -255,13 +255,17 @@ export function applyAndVerifyDelegatedBoundary(input: {
   }
 
   if (captured.approvalPolicy !== undefined) {
+    const verifyApproval =
+      typeof approval?.overrideOf === 'function'
+        ? (session: Session) => approval.overrideOf!(session)
+        : undefined
     appendVerifiedDelegatedEvent(
       childSession,
       'approval/policy',
       'policy',
       captured.approvalPolicy,
       true,
-      approval?.overrideOf,
+      verifyApproval,
     )
   } else if (hasSeedEventType(seedEvents, 'approval/policy')) {
     failBoundary('cannot fork seeded session containing approval/policy without approval service')
@@ -269,13 +273,17 @@ export function applyAndVerifyDelegatedBoundary(input: {
 
   const callerPreset = captured.callerPermissionPreset
   if (isElevatedPermissionPreset(callerPreset)) {
+    const verifyPreset =
+      typeof permissionPresets?.current === 'function'
+        ? (session: Session) => permissionPresets.current!(session)
+        : undefined
     appendVerifiedDelegatedEvent(
       childSession,
       'permission/preset',
       'preset',
       callerPreset,
       false,
-      permissionPresets?.current,
+      verifyPreset,
     )
   } else if (hasSeedEventType(seedEvents, 'permission/preset')) {
     if (callerPreset === undefined) {
