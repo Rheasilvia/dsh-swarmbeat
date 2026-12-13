@@ -68,11 +68,18 @@ function defineCommand<TArgs>(spec: CommandSpec<TArgs>): AnyCommandSpec {
       }
       spec.authorize?.(actor)
       const payload = await spec.execute(runtime, actor, parsed.data)
-      if (payload['ok'] === false) {
+      const hasPartialStarted =
+        payload['ok'] === false &&
+        Array.isArray(payload['started']) &&
+        payload['started'].length > 0
+      if (payload['ok'] === false && !hasPartialStarted) {
         return payload
       }
       if (spec.mutatesState) {
         runtime.emitStateChanged()
+      }
+      if (payload['ok'] === false) {
+        return payload
       }
       return spec.includeOpenBoard ? { ...payload, open_board: runtime.openBoard() } : payload
     },

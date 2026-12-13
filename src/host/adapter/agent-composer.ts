@@ -130,7 +130,17 @@ export class DshAgentComposer {
       }
       return next()
     })
-    this.registry.registerDisposer(unsubStatus, unsubTurnStart, unsubStop, unsubErr)
+    if (memberName === 'coordinator') {
+      this.registry.registerDisposer(unsubStatus, unsubTurnStart, unsubStop, unsubErr)
+    } else {
+      this.registry.registerMemberDisposer(
+        memberName,
+        unsubStatus,
+        unsubTurnStart,
+        unsubStop,
+        unsubErr,
+      )
+    }
   }
 
   async composeMember(
@@ -150,17 +160,21 @@ export class DshAgentComposer {
     const capabilities = getRoleCapabilities({ name: spec.memberName, role: spec.role })
     const narrator = isNarratorMember({ name: spec.memberName, role: spec.role })
 
-    this.registry.registerDisposer(agent.ctx.tools.register(tools.swarm))
+    this.registry.registerMemberDisposer(spec.memberName, agent.ctx.tools.register(tools.swarm))
     if (capabilities.canPostMessage) {
-      this.registry.registerDisposer(agent.ctx.tools.register(tools.post_message))
+      this.registry.registerMemberDisposer(
+        spec.memberName,
+        agent.ctx.tools.register(tools.post_message),
+      )
     }
-    this.registry.registerDisposer(
+    this.registry.registerMemberDisposer(
+      spec.memberName,
       agent.ctx.tools.register(tools.read_board),
       agent.ctx.tools.register(tools.swarm_wait),
       restrictBuiltinTools(agent),
     )
 
-    this.registerPromptSections(agent, spec.baseSystemPrompt, spec.promptSections)
+    this.registerPromptSections(agent, spec.baseSystemPrompt, spec.promptSections, spec.memberName)
 
     if (spec.workspace !== null && spec.workspace.kind !== 'inherit') {
       const wd = this.ctx.reflect.get('workingDirectory') as
@@ -182,7 +196,7 @@ export class DshAgentComposer {
         writableDisposers,
       )
     }
-    this.registry.registerDisposer(...writableDisposers)
+    this.registry.registerMemberDisposer(spec.memberName, ...writableDisposers)
     this.wireAgentLifecycle(agent, spec.memberName)
   }
 
@@ -190,6 +204,7 @@ export class DshAgentComposer {
     agent: Agent,
     baseSystemPrompt: string,
     promptSections?: readonly AssembledPromptSection[],
+    memberName?: string,
   ): void {
     const baseOrder = safeSectionOrder(agent.ctx)
     const sections: readonly AssembledPromptSection[] =
@@ -212,6 +227,10 @@ export class DshAgentComposer {
         interpolate: false,
       }),
     )
-    this.registry.registerDisposer(...disposers)
+    if (memberName !== undefined) {
+      this.registry.registerMemberDisposer(memberName, ...disposers)
+    } else {
+      this.registry.registerDisposer(...disposers)
+    }
   }
 }

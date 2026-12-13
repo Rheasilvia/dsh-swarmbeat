@@ -32,7 +32,7 @@ export interface WorkerSpawnDeps {
 async function cleanupFailedMemberSpawn(
   deps: WorkerSpawnDeps,
   memberName: string,
-  workspace: WorkspaceDescriptor,
+  workspace: WorkspaceDescriptor | null,
   created: boolean,
 ): Promise<void> {
   if (deps.adapter.cleanupFailedMember !== undefined) {
@@ -45,6 +45,43 @@ async function cleanupFailedMemberSpawn(
   }
   deps.board.removePendingMember(memberName)
   deps.workspaces.remove(workspace)
+}
+
+function maybeMarkCoordinatorUnlockPending(board: Board, adderName: string): boolean {
+  const latestAdder = board.member(adderName)
+  if (
+    latestAdder !== null &&
+    latestAdder.role === 'coordinator' &&
+    !latestAdder.boardToolsUnlocked
+  ) {
+    board.transitionMember(latestAdder.name, { type: 'mark_unlock_pending' })
+    return true
+  }
+  return false
+}
+
+function buildRuntimeAddFailure(
+  error: unknown,
+  started: readonly string[],
+  failedName: string,
+  unattempted: readonly string[],
+): Readonly<Record<string, unknown>> {
+  const reason = error instanceof Error ? error.message : String(error)
+  if (
+    started.length === 0 &&
+    error instanceof SwarmAddCodedError &&
+    error.code !== 'partial_failure'
+  ) {
+    return createAddFailure(error.code, reason)
+  }
+  return {
+    ok: false,
+    code: 'partial_failure',
+    reason,
+    started,
+    failed: [failedName],
+    unattempted,
+  }
 }
 
 export async function executeAddWorkers(
@@ -67,42 +104,12 @@ export async function executeAddWorkers(
   const { requests, homeChannel, effectiveChannels, model, forkSource, forkSnapshot } =
     preflight.plan
   const added: Array<Readonly<Record<string, unknown>>> = []
+  const startedNames: string[] = []
 
-  for (const request of requests) {
-    const workspace = deps.workspaces.create({
-      memberName: request.name,
-      kind: args.workspace,
-    })
+  for (let index = 0; index < requests.length; index += 1) {
+    const request = requests[index]!
     const role = resolveMemberRole(request.name)
     const narrator = isNarratorMember({ name: request.name, role })
-    const assembled = assembleSystemPrompt({
-      role,
-      name: request.name,
-      capabilities: deps.promptCapabilities,
-      workspace,
-      overviewFile: narrator ? deps.board.viewFile : undefined,
-    })
-
-    const pendingInput: AddMemberInput = {
-      name: request.name,
-      role,
-      conversation_id: null,
-      model,
-      desired_model: model,
-      applied_model: model,
-      status: 'starting',
-      phase: 'starting',
-      wake_mode: 'working',
-      wait_since: deps.board.head,
-      last_read_seq: deps.board.head,
-      channels: effectiveChannels,
-      added_by: adder.name,
-      workspace,
-      fork_of: forkSource !== null ? forkSource.name : null,
-      boardToolsUnlocked: true,
-    }
-    deps.board.addMember(pendingInput)
-
     const forkNotice =
       forkSource !== null
         ? buildForkNotice({
@@ -118,9 +125,45 @@ export async function executeAddWorkers(
             source: forkSource.name,
           })
         : null
+    const briefText = `@${request.name} ${request.brief}`
 
+    let workspace: WorkspaceDescriptor | null = null
+    let created = false
     let binding: CreatedMemberBinding
+    let posted: AppendPostResult
+    let updatedMember: SwarmMemberRecord
     try {
+      workspace = deps.workspaces.create({
+        memberName: request.name,
+        kind: args.workspace,
+      })
+      const assembled = assembleSystemPrompt({
+        role,
+        name: request.name,
+        capabilities: deps.promptCapabilities,
+        workspace,
+        overviewFile: narrator ? deps.board.viewFile : undefined,
+      })
+      const pendingInput: AddMemberInput = {
+        name: request.name,
+        role,
+        conversation_id: null,
+        model,
+        desired_model: model,
+        applied_model: model,
+        status: 'starting',
+        phase: 'starting',
+        wake_mode: 'working',
+        wait_since: deps.board.head,
+        last_read_seq: deps.board.head,
+        channels: effectiveChannels,
+        added_by: adder.name,
+        workspace,
+        fork_of: forkSource !== null ? forkSource.name : null,
+        boardToolsUnlocked: true,
+      }
+      deps.board.addMember(pendingInput)
+
       binding = await deps.adapter.createMember({
         name: request.name,
         role,
@@ -146,18 +189,8 @@ export async function executeAddWorkers(
               }
             : null,
       })
-    } catch (error) {
-      await cleanupFailedMemberSpawn(deps, request.name, workspace, false)
-      if (error instanceof SwarmAddCodedError) {
-        return createAddFailure(error.code, error.message)
-      }
-      throw error
-    }
+      created = true
 
-    const briefText = `@${request.name} ${request.brief}`
-    let posted: AppendPostResult
-    let updatedMember: SwarmMemberRecord
-    try {
       deps.board.updateMemberMetadata(request.name, {
         conversation_id: binding.conversationId,
         ...(binding.dshSubagentName !== undefined
@@ -177,16 +210,22 @@ export async function executeAddWorkers(
         briefSeq: posted.seq,
       })
     } catch (error) {
-      await cleanupFailedMemberSpawn(deps, request.name, workspace, true)
-      if (error instanceof SwarmAddCodedError) {
-        return createAddFailure(error.code, error.message)
+      await cleanupFailedMemberSpawn(deps, request.name, workspace, created)
+      if (startedNames.length > 0) {
+        maybeMarkCoordinatorUnlockPending(deps.board, adder.name)
       }
-      throw error
+      return buildRuntimeAddFailure(
+        error,
+        startedNames,
+        request.name,
+        requests.slice(index + 1).map((entry) => entry.name),
+      )
     }
     if (isMonitorMember({ name: request.name, role })) {
       deps.startMonitorTimer(request.name)
     }
 
+    startedNames.push(request.name)
     added.push({
       name: request.name,
       conversation_id: binding.conversationId,
@@ -217,11 +256,7 @@ export async function executeAddWorkers(
     })
   }
 
-  let unlockPendingNote = false
-  if (adder.role === 'coordinator' && !adder.boardToolsUnlocked) {
-    deps.board.transitionMember(adder.name, { type: 'mark_unlock_pending' })
-    unlockPendingNote = true
-  }
+  const unlockPendingNote = maybeMarkCoordinatorUnlockPending(deps.board, adder.name)
 
   const firstName = typeof added[0]?.['name'] === 'string' ? added[0]['name'] : ''
   const baseNote =

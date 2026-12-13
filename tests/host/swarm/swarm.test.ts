@@ -35,6 +35,38 @@ function expectAddError(
   }
 }
 
+function expectPartialFailure(
+  result: Readonly<Record<string, unknown>>,
+  expected: {
+    readonly started: readonly string[]
+    readonly failed: readonly string[]
+    readonly unattempted: readonly string[]
+    readonly reasonPattern?: RegExp
+  },
+): void {
+  expect(Object.keys(result).sort()).toEqual([
+    'code',
+    'failed',
+    'ok',
+    'reason',
+    'started',
+    'unattempted',
+  ])
+  expect(result['ok']).toBe(false)
+  expect(result['code']).toBe('partial_failure')
+  expect(typeof result['reason']).toBe('string')
+  if (expected.reasonPattern !== undefined) {
+    expect(result['reason']).toMatch(expected.reasonPattern)
+  } else {
+    expect((result['reason'] as string).length).toBeGreaterThan(0)
+  }
+  expect(result['started']).toEqual(expected.started)
+  expect(result['failed']).toEqual(expected.failed)
+  expect(result['unattempted']).toEqual(expected.unattempted)
+  const combined = [...expected.started, ...expected.failed, ...expected.unattempted]
+  expect(new Set(combined).size).toBe(combined.length)
+}
+
 function wrapScriptedAdapter(
   base: ScriptedSwarmAdapter,
   overrides: Partial<SwarmAgentAdapter> = {},
@@ -480,14 +512,26 @@ describe('swarm package', () => {
     first.ensureCoordinator({ model: 'mock-fast' })
     first.onTurnStart('coordinator')
 
-    await expect(
-      first.executeTool('coordinator', 'swarm', {
-        action: 'add',
-        name: 'ephemeral',
-        brief: 'should roll back cleanly',
-        workspace: 'share',
-      }),
-    ).rejects.toThrow(/spawn failed intentionally/)
+    const failAddRes = await first.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'ephemeral',
+      brief: 'should roll back cleanly',
+      workspace: 'share',
+    })
+    expect(Object.keys(failAddRes).sort()).toEqual([
+      'code',
+      'failed',
+      'ok',
+      'reason',
+      'started',
+      'unattempted',
+    ])
+    expect(failAddRes['ok']).toBe(false)
+    expect(failAddRes['code']).toBe('partial_failure')
+    expect(String(failAddRes['reason'])).toMatch(/spawn failed intentionally/)
+    expect(failAddRes['started']).toEqual([])
+    expect(failAddRes['failed']).toEqual(['ephemeral'])
+    expect(failAddRes['unattempted']).toEqual([])
 
     expect(first.board.member('ephemeral')).toBeNull()
     expect(existsSync(join(swarmDir, 'workspaces', 'ephemeral'))).toBe(false)
@@ -1827,15 +1871,27 @@ describe('swarm package', () => {
     })
 
     const headBefore = orchestrator.board.head
-    await expect(
-      orchestrator.executeTool('coordinator', 'swarm', {
-        action: 'add',
-        name: 'beta',
-        fork: 'alpha',
-        brief: 'retryable brief',
-        workspace: 'share',
-      }),
-    ).rejects.toThrow(/ENOSPC: board write failed/)
+    const failAppendRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'beta',
+      fork: 'alpha',
+      brief: 'retryable brief',
+      workspace: 'share',
+    })
+    expect(Object.keys(failAppendRes).sort()).toEqual([
+      'code',
+      'failed',
+      'ok',
+      'reason',
+      'started',
+      'unattempted',
+    ])
+    expect(failAppendRes['ok']).toBe(false)
+    expect(failAppendRes['code']).toBe('partial_failure')
+    expect(String(failAppendRes['reason'])).toMatch(/ENOSPC: board write failed/)
+    expect(failAppendRes['started']).toEqual([])
+    expect(failAppendRes['failed']).toEqual(['beta'])
+    expect(failAppendRes['unattempted']).toEqual([])
 
     expect(events).toEqual(['createMember'])
     expect(orchestrator.board.member('beta')).toBeNull()
@@ -1946,5 +2002,336 @@ describe('swarm package', () => {
     const allText = forkConv.messages.map((m) => m.content).join('\n')
     expect(allText).toContain('PRIVATE_CLOSED_FACT')
     expect(allText).not.toContain('PRIVATE_OPEN_FACT')
+  })
+
+  it('halts batch immediately on mid-batch runtime failure, rolls back failed member, preserves started members, and supports clean retry', async () => {
+    const root = createTempDir()
+    dirs.push(root)
+    const swarmDir = join(root, 'swarm-partial-failure-batch')
+    const base = new ScriptedSwarmAdapter({
+      swarmDir,
+      workspaceRoot: root,
+      models: ['mock-fast'],
+    })
+    const createdAttempts: string[] = []
+    const cleanedUp: string[] = []
+    const deliveredTo = new Map<string, number>()
+    let failTarget: { readonly name: string; readonly error: Error } | null = {
+      name: 'batch-2',
+      error: new Error('runtime create failure on batch-2'),
+    }
+
+    const adapter = wrapScriptedAdapter(base, {
+      createMember: (spec) => {
+        createdAttempts.push(spec.name)
+        if (failTarget !== null && spec.name === failTarget.name) {
+          throw failTarget.error
+        }
+        return base.createMember(spec)
+      },
+      cleanupFailedMember: (memberName) => {
+        cleanedUp.push(memberName)
+        base.cleanupFailedMember(memberName)
+      },
+      deliverTurn: (member, delivery) => {
+        deliveredTo.set(member.name, (deliveredTo.get(member.name) ?? 0) + 1)
+        return base.deliverTurn(member, delivery)
+      },
+    })
+
+    const orchestrator = new SwarmOrchestrator({
+      dir: swarmDir,
+      swarmId: 's-partial-batch',
+      workspaceRoot: root,
+      maxLiveWorkers: 16,
+      adapter,
+    })
+    swarms.push(orchestrator)
+
+    orchestrator.ensureCoordinator({ model: 'mock-fast' })
+    orchestrator.onTurnStart('coordinator')
+
+    const partialNRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'batch',
+      n: 3,
+      brief: 'execute parallel slice',
+      workspace: 'share',
+    })
+    expectPartialFailure(partialNRes, {
+      started: ['batch-1'],
+      failed: ['batch-2'],
+      unattempted: ['batch-3'],
+      reasonPattern: /runtime create failure on batch-2/,
+    })
+    expect(createdAttempts).toEqual(['batch-1', 'batch-2'])
+    expect(cleanedUp).toEqual(['batch-2'])
+    expect(orchestrator.board.member('batch-1')).not.toBeNull()
+    expect(orchestrator.board.member('batch-2')).toBeNull()
+    expect(orchestrator.board.member('batch-3')).toBeNull()
+    expect(existsSync(join(swarmDir, 'workspaces', 'batch-1'))).toBe(true)
+    expect(existsSync(join(swarmDir, 'workspaces', 'batch-2'))).toBe(false)
+    expect(existsSync(join(swarmDir, 'workspaces', 'batch-3'))).toBe(false)
+    expect(base.getConversationsSnapshot()['batch-1']).toBeDefined()
+    expect(base.getConversationsSnapshot()['batch-2']).toBeUndefined()
+    expect(base.getConversationsSnapshot()['batch-3']).toBeUndefined()
+
+    await Promise.resolve()
+    expect(deliveredTo.get('batch-1')).toBe(1)
+
+    const membersDisk = JSON.parse(readFileSync(join(swarmDir, 'members.json'), 'utf8')) as {
+      readonly members: Readonly<Record<string, unknown>>
+    }
+    expect(Object.keys(membersDisk.members).sort()).toEqual(['batch-1', 'coordinator'])
+    const batch1BriefPosts = orchestrator.board
+      .posts()
+      .filter((p) => p.text.includes('@batch-1 execute parallel slice'))
+    expect(batch1BriefPosts).toHaveLength(1)
+    expect(orchestrator.board.posts().some((p) => p.text.includes('@batch-2'))).toBe(false)
+    expect(orchestrator.board.posts().some((p) => p.text.includes('@batch-3'))).toBe(false)
+
+    failTarget = null
+    expect(
+      await orchestrator.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'batch-2',
+        brief: 'execute parallel slice',
+        workspace: 'share',
+      }),
+    ).toMatchObject({ ok: true })
+    expect(
+      await orchestrator.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'batch-3',
+        brief: 'execute parallel slice',
+        workspace: 'share',
+      }),
+    ).toMatchObject({ ok: true })
+    await Promise.resolve()
+    expect(deliveredTo.get('batch-1')).toBe(1)
+    expect(deliveredTo.get('batch-2')).toBe(1)
+    expect(deliveredTo.get('batch-3')).toBe(1)
+
+    orchestrator.onTurnStart('batch-1')
+    base.recordCompletedTurn('batch-1', [
+      { role: 'user', content: 'analyze slice' },
+      { role: 'assistant', content: 'BATCH_1_CLOSED_FACT' },
+    ])
+
+    createdAttempts.length = 0
+    cleanedUp.length = 0
+    const origAppend = orchestrator.board.append.bind(orchestrator.board)
+    let failAppendOnName: string | null = 'forktask-2'
+    vi.spyOn(orchestrator.board, 'append').mockImplementation(async (input) => {
+      if (failAppendOnName !== null && input.text.includes(`@${failAppendOnName}`)) {
+        failAppendOnName = null
+        throw new Error('ENOSPC: board append failed on forktask-2')
+      }
+      return origAppend(input)
+    })
+
+    const partialTasksRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'forktask',
+      tasks: ['part a', 'part b', 'part c'],
+      fork: 'batch-1',
+      brief: 'continue investigation',
+      workspace: 'share',
+    })
+    expectPartialFailure(partialTasksRes, {
+      started: ['forktask-1'],
+      failed: ['forktask-2'],
+      unattempted: ['forktask-3'],
+      reasonPattern: /ENOSPC: board append failed on forktask-2/,
+    })
+    expect(createdAttempts).toEqual(['forktask-1', 'forktask-2'])
+    expect(cleanedUp).toEqual(['forktask-2'])
+    expect(orchestrator.board.member('forktask-1')).not.toBeNull()
+    expect(orchestrator.board.member('forktask-2')).toBeNull()
+    expect(orchestrator.board.member('forktask-3')).toBeNull()
+    expect(existsSync(join(swarmDir, 'workspaces', 'forktask-2'))).toBe(false)
+    expect(base.getConversationsSnapshot()['forktask-2']).toBeUndefined()
+
+    await Promise.resolve()
+    expect(deliveredTo.get('forktask-1')).toBe(1)
+
+    expect(
+      await orchestrator.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'forktask-2',
+        fork: 'batch-1',
+        brief: 'continue investigation\n\nAssigned slice: part b',
+        workspace: 'share',
+      }),
+    ).toMatchObject({ ok: true })
+    expect(
+      await orchestrator.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'forktask-3',
+        fork: 'batch-1',
+        brief: 'continue investigation\n\nAssigned slice: part c',
+        workspace: 'share',
+      }),
+    ).toMatchObject({ ok: true })
+    await Promise.resolve()
+    expect(deliveredTo.get('forktask-1')).toBe(1)
+    expect(deliveredTo.get('forktask-2')).toBe(1)
+    expect(deliveredTo.get('forktask-3')).toBe(1)
+
+    createdAttempts.length = 0
+    failTarget = {
+      name: 'coded-1',
+      error: new SwarmAddCodedError('fork_boundary_unsupported', 'coded failure on #1'),
+    }
+    const codedFirstRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'coded',
+      n: 3,
+      fork: 'batch-1',
+      brief: 'coded #1 check',
+    })
+    expectAddError(codedFirstRes, 'fork_boundary_unsupported', /coded failure on #1/)
+    expect(createdAttempts).toEqual(['coded-1'])
+    expect(orchestrator.board.member('coded-1')).toBeNull()
+
+    createdAttempts.length = 0
+    failTarget = {
+      name: 'coded-2',
+      error: new SwarmAddCodedError('fork_boundary_unsupported', 'coded failure on #2'),
+    }
+    const codedSecondRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'coded',
+      n: 3,
+      fork: 'batch-1',
+      brief: 'coded #2 check',
+    })
+    expectPartialFailure(codedSecondRes, {
+      started: ['coded-1'],
+      failed: ['coded-2'],
+      unattempted: ['coded-3'],
+      reasonPattern: /coded failure on #2/,
+    })
+    expect(createdAttempts).toEqual(['coded-1', 'coded-2'])
+
+    const origWorkspaceCreate = orchestrator.workspaces.create.bind(orchestrator.workspaces)
+    let failWorkspaceOn = 'wsfail-2'
+    vi.spyOn(orchestrator.workspaces, 'create').mockImplementation((opts) => {
+      if (opts.memberName === failWorkspaceOn) {
+        failWorkspaceOn = ''
+        throw new Error('EACCES: workspace create failed')
+      }
+      return origWorkspaceCreate(opts)
+    })
+    const wsFailRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'wsfail',
+      n: 3,
+      brief: 'workspace failure mid-batch',
+      workspace: 'share',
+    })
+    expectPartialFailure(wsFailRes, {
+      started: ['wsfail-1'],
+      failed: ['wsfail-2'],
+      unattempted: ['wsfail-3'],
+      reasonPattern: /EACCES: workspace create failed/,
+    })
+    expect(orchestrator.board.member('wsfail-1')).not.toBeNull()
+    expect(orchestrator.board.member('wsfail-2')).toBeNull()
+    expect(orchestrator.board.member('wsfail-3')).toBeNull()
+  })
+
+  it('publishes state projection and unlocks coordinator board tools on next turn when partial_failure occurs on Turn 1 with started.length > 0', async () => {
+    const root = createTempDir()
+    dirs.push(root)
+    const swarmDir = join(root, 'swarm-partial-unlock')
+    const base = new ScriptedSwarmAdapter({
+      swarmDir,
+      workspaceRoot: root,
+      models: ['mock-fast'],
+    })
+    const snapshots: Array<Readonly<Record<string, unknown>>> = []
+    const unlockedMembers: string[] = []
+    let failName: string | null = 'alpha-1'
+
+    const adapter = wrapScriptedAdapter(base, {
+      createMember: (spec) => {
+        if (failName !== null && spec.name === failName) {
+          throw new Error(`boom on ${spec.name}`)
+        }
+        return base.createMember(spec)
+      },
+      onStateChanged: (snapshot) => {
+        snapshots.push(snapshot as unknown as Readonly<Record<string, unknown>>)
+      },
+      onBoardToolsUnlocked: (member) => {
+        unlockedMembers.push(member.name)
+      },
+    })
+
+    const orchestrator = new SwarmOrchestrator({
+      dir: swarmDir,
+      swarmId: 's-partial-unlock',
+      workspaceRoot: root,
+      maxLiveWorkers: 6,
+      adapter,
+    })
+    swarms.push(orchestrator)
+
+    orchestrator.ensureCoordinator({ model: 'mock-fast' })
+    orchestrator.onTurnStart('coordinator')
+    const snapshotsBeforeFail0 = snapshots.length
+
+    const zeroStartedRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      n: 3,
+      brief: 'fail on #1',
+    })
+    expectPartialFailure(zeroStartedRes, {
+      started: [],
+      failed: ['alpha-1'],
+      unattempted: ['alpha-2', 'alpha-3'],
+      reasonPattern: /boom on alpha-1/,
+    })
+    expect(snapshots).toHaveLength(snapshotsBeforeFail0)
+    expect(orchestrator.board.member('coordinator')?.board_tools_unlock_pending).not.toBe(true)
+
+    orchestrator.onTurnStart('coordinator')
+    expect(orchestrator.board.member('coordinator')?.boardToolsUnlocked).toBe(false)
+
+    failName = 'beta-2'
+    const snapshotsBeforePartial = snapshots.length
+    const partialStartedRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'beta',
+      n: 3,
+      brief: 'fail on #2',
+    })
+    expectPartialFailure(partialStartedRes, {
+      started: ['beta-1'],
+      failed: ['beta-2'],
+      unattempted: ['beta-3'],
+      reasonPattern: /boom on beta-2/,
+    })
+
+    expect(snapshots).toHaveLength(snapshotsBeforePartial + 1)
+    const latestProjection = snapshots[snapshots.length - 1] as {
+      readonly members: ReadonlyArray<{ readonly name: string }>
+    }
+    expect(latestProjection.members.map((m) => m.name).sort()).toEqual(['beta-1', 'coordinator'])
+    expect(orchestrator.board.member('coordinator')?.board_tools_unlock_pending).toBe(true)
+    expect(orchestrator.board.member('coordinator')?.boardToolsUnlocked).toBe(false)
+
+    expect(orchestrator.checkStop('coordinator')).toEqual({ allow: true })
+    await orchestrator.settleAfterTurn('coordinator')
+
+    orchestrator.onTurnStart('coordinator')
+    expect(orchestrator.board.member('coordinator')?.boardToolsUnlocked).toBe(true)
+    expect(orchestrator.board.member('coordinator')?.board_tools_unlock_pending).toBe(false)
+    expect(unlockedMembers).toEqual(['coordinator'])
+
+    const readRes = await orchestrator.executeTool('coordinator', 'read_board', { since: 0 })
+    expect(readRes).toMatchObject({ ok: true })
   })
 })

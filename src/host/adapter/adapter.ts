@@ -151,10 +151,21 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
   }
 
   async cleanupFailedMember(memberName: string): Promise<void> {
-    const sessionId = this.registry.sessionIdOf(memberName)
+    const sessionIds = new Set<string>()
+    const boundId = this.registry.sessionIdOf(memberName)
+    if (boundId !== undefined) {
+      sessionIds.add(boundId)
+    }
+    const boardSessionId = this.orchestrator?.board.member(memberName)?.dsh_session_id
+    if (boardSessionId !== undefined) {
+      sessionIds.add(boardSessionId)
+    }
+    for (const pendingId of this.registry.clearPendingSetupsForMember(memberName)) {
+      sessionIds.add(pendingId)
+    }
     await this.registry.unbindAndStopMember(this.ctx, memberName)
     this.registry.releaseSubagentName(memberName)
-    if (sessionId !== undefined) {
+    for (const sessionId of sessionIds) {
       this.onChildUnregistered?.(sessionId)
     }
   }

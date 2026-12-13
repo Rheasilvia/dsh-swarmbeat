@@ -13,6 +13,7 @@ export class DshSessionRegistry {
   private readonly initialDelivered = new Set<string>()
   private composedAgents = new WeakSet<Agent>()
   private readonly childCleanups = new Map<string, () => Promise<void> | void>()
+  private readonly memberDisposers = new Map<string, Array<() => void>>()
   private readonly timers = new Map<string, ReturnType<typeof setInterval>>()
   private readonly disposers: Array<() => void> = []
 
@@ -47,6 +48,18 @@ export class DshSessionRegistry {
 
   deletePendingSetup(childId: SessionId): void {
     this.pendingSetups.delete(childId)
+  }
+
+  clearPendingSetupsForMember(memberName: string): readonly SessionId[] {
+    const lower = memberName.toLowerCase()
+    const cleared: SessionId[] = []
+    for (const [childId, setup] of this.pendingSetups.entries()) {
+      if (setup.spec.name.toLowerCase() === lower) {
+        this.pendingSetups.delete(childId)
+        cleared.push(childId)
+      }
+    }
+    return cleared
   }
 
   bindMemberSession(memberName: string, sessionId: SessionId): void {
@@ -84,6 +97,13 @@ export class DshSessionRegistry {
     this.childCleanups.set(memberName.toLowerCase(), cleanup)
   }
 
+  registerMemberDisposer(memberName: string, ...disposers: ReadonlyArray<() => void>): void {
+    const lower = memberName.toLowerCase()
+    const existing = this.memberDisposers.get(lower) ?? []
+    existing.push(...disposers)
+    this.memberDisposers.set(lower, existing)
+  }
+
   registerDisposer(...disposers: ReadonlyArray<() => void>): void {
     this.disposers.push(...disposers)
   }
@@ -116,10 +136,22 @@ export class DshSessionRegistry {
   async unbindAndStopMember(ctx: Context, memberName: string): Promise<void> {
     const lower = memberName.toLowerCase()
     this.stopMonitorTimer(lower)
+    this.clearPendingSetupsForMember(lower)
     const agent = this.resolveAgentByName(ctx, lower)
     if (agent !== null) {
       this.composedAgents.delete(agent)
       agent.cancel({ kind: 'user' })
+    }
+    const disposers = this.memberDisposers.get(lower)
+    if (disposers !== undefined) {
+      this.memberDisposers.delete(lower)
+      for (const dispose of disposers.splice(0)) {
+        try {
+          dispose()
+        } catch {
+          continue
+        }
+      }
     }
     const cleanup = this.childCleanups.get(lower)
     if (cleanup !== undefined) {
@@ -139,6 +171,16 @@ export class DshSessionRegistry {
       clearInterval(timer)
     }
     this.timers.clear()
+    for (const disposers of this.memberDisposers.values()) {
+      for (const dispose of disposers.splice(0)) {
+        try {
+          dispose()
+        } catch {
+          continue
+        }
+      }
+    }
+    this.memberDisposers.clear()
     for (const cleanup of this.childCleanups.values()) {
       void Promise.resolve(cleanup()).catch(() => undefined)
     }

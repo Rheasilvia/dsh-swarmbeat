@@ -86,6 +86,9 @@ export const SubagentActivationSpawnStrategy: DshMemberSpawnStrategy = {
         signal: controller.signal,
       })
       activation.result.catch(() => undefined)
+      if (activation.childId !== childId) {
+        spawnCtx.onChildRegistered?.(activation.childId)
+      }
       spawnCtx.registry.registerChildCleanup(spec.name, async () => {
         controller.abort()
         await activation.dispose().catch(() => undefined)
@@ -96,9 +99,14 @@ export const SubagentActivationSpawnStrategy: DshMemberSpawnStrategy = {
         dshSessionId: activation.childId,
       }
     } catch (error) {
+      const boundId = spawnCtx.registry.sessionIdOf(spec.name)
       spawnCtx.registry.deletePendingSetup(childId)
+      await spawnCtx.registry.unbindAndStopMember(spawnCtx.ctx, spec.name).catch(() => undefined)
       spawnCtx.registry.releaseSubagentName(spec.name)
       spawnCtx.onChildUnregistered?.(childId)
+      if (boundId !== undefined && boundId !== childId) {
+        spawnCtx.onChildUnregistered?.(boundId)
+      }
       throw error
     }
   },
@@ -256,16 +264,23 @@ export const SeededAgentSpawnStrategy: DshMemberSpawnStrategy = {
       spawnCtx.registry.registerChildCleanup(spec.name, async () => {
         await handle.dispose().catch(() => undefined)
       })
+      if (handle.agent.id !== childId) {
+        spawnCtx.onChildRegistered?.(handle.agent.id)
+      }
       return {
         conversationId: handle.agent.id,
         dshSubagentName,
         dshSessionId: handle.agent.id,
       }
     } catch (error) {
+      const boundId = spawnCtx.registry.sessionIdOf(spec.name)
       spawnCtx.registry.deletePendingSetup(childId)
       await spawnCtx.registry.unbindAndStopMember(spawnCtx.ctx, spec.name).catch(() => undefined)
       spawnCtx.registry.releaseSubagentName(spec.name)
       spawnCtx.onChildUnregistered?.(childId)
+      if (boundId !== undefined && boundId !== childId) {
+        spawnCtx.onChildUnregistered?.(boundId)
+      }
       throw error
     }
   },
