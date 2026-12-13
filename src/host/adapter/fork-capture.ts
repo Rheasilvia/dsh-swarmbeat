@@ -1,6 +1,11 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type { SessionEvent, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
+import type {
+  SessionEvent,
+  SessionId,
+  SessionLogOffset,
+  SessionMessageProjection,
+} from '@deepseek-ai/dsh-session'
 import { deriveMemberState, type SwarmMemberRecord } from '@shared'
 import type {
   CapturedForkCursor,
@@ -8,6 +13,7 @@ import type {
   ForkSourceState,
   PreparedForkSnapshot,
 } from '@host/swarm'
+import { normalizeCompletedTurnForkPrefix } from './fork-tail-normalization.ts'
 import type { DshSessionRegistry } from './session-registry.ts'
 
 export function findLiveDshAgent(
@@ -133,22 +139,28 @@ export function prepareDshForkSnapshot(
     0 as SessionLogOffset,
     cursor.exclusiveOffset as SessionLogOffset,
   )
-  const prefix = sliceThroughLatestEndedTurn(boundedEvents, cursor.exclusiveOffset)
-  if (prefix.length === 0) {
-    return {
-      ok: false,
-      code: 'no_ended_turn',
-      reason: `cannot fork ${JSON.stringify(cursor.sourceName)}: no turn has ended yet; wait for a turn to end or issue a fresh cold-start request with a complete brief`,
-    }
+  const sessions = deps.ctx.reflect.get('sessions') as
+    { readonly messageProjections?: readonly SessionMessageProjection[] } | undefined
+  const normalized = normalizeCompletedTurnForkPrefix({
+    sourceName: cursor.sourceName,
+    sourceSessionId: cursor.sourceSessionId,
+    events: boundedEvents,
+    exclusiveOffset: cursor.exclusiveOffset,
+    ...(sessions?.messageProjections !== undefined
+      ? { projections: sessions.messageProjections }
+      : {}),
+  })
+  if (!normalized.ok) {
+    return normalized
   }
   return {
     ok: true,
     value: {
       sourceName: cursor.sourceName,
       sourceSessionId: cursor.sourceSessionId,
-      endSeq: prefix.length,
+      endSeq: normalized.value.parentEndSeq,
       sourceState: cursor.sourceState,
-      payload: prefix,
+      payload: normalized.value.events,
     },
   }
 }

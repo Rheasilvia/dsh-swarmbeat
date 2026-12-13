@@ -1,5 +1,10 @@
 export { DshAgentAdapter, type DshAgentAdapterOptions } from './adapter.ts'
 export {
+  normalizeCompletedTurnForkPrefix,
+  type NormalizedForkPrefix,
+  type NormalizeForkPrefixInput,
+} from './fork-tail-normalization.ts'
+export {
   createDefaultDshSpawnStrategies,
   type DshMemberSpawnStrategy,
   type DshSpawnContext,
