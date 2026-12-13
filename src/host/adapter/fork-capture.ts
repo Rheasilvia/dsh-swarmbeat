@@ -9,6 +9,7 @@ import type {
   PreparedForkSnapshot,
 } from '@host/swarm'
 import type { DshSessionRegistry } from './session-registry.ts'
+import { readPersistedForkPrefix } from './persisted-fork-reader.ts'
 
 export function findLiveDshAgent(
   ctx: Context,
@@ -107,18 +108,38 @@ export function captureDshForkCursor(
   }
 }
 
-export function prepareDshForkSnapshot(
+export async function prepareDshForkSnapshot(
   deps: {
     readonly ctx: Context
     readonly rootAgent: Agent
   },
   cursor: CapturedForkCursor,
-): ForkBoundaryResult<PreparedForkSnapshot> {
-  if (cursor.sourceState !== 'active' || cursor.exclusiveOffset === null) {
+): Promise<ForkBoundaryResult<PreparedForkSnapshot>> {
+  if (cursor.sourceState !== 'active') {
+    const persisted = await readPersistedForkPrefix(
+      deps.ctx,
+      cursor.sourceName,
+      cursor.sourceSessionId,
+    )
+    if (!persisted.ok) {
+      return persisted
+    }
+    return {
+      ok: true,
+      value: {
+        sourceName: cursor.sourceName,
+        sourceSessionId: cursor.sourceSessionId,
+        endSeq: persisted.value.length,
+        sourceState: cursor.sourceState,
+        payload: persisted.value,
+      },
+    }
+  }
+  if (cursor.exclusiveOffset === null) {
     return {
       ok: false,
       code: 'source_unavailable',
-      reason: `cannot fork ${JSON.stringify(cursor.sourceName)}: source member is ${cursor.sourceState} and has no active session available`,
+      reason: `cannot fork ${JSON.stringify(cursor.sourceName)}: active source has no fork cursor offset`,
     }
   }
   const liveAgent = findLiveDshAgent(deps.ctx, deps.rootAgent, cursor.sourceSessionId)

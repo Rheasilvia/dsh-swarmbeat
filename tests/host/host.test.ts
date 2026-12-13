@@ -15,6 +15,7 @@ import {
   createAssistantMessage,
   createUserMessage,
   type LlmFailure,
+  type ToolCallId,
   type UserMessage,
 } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent, SessionHeader, SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
@@ -2810,5 +2811,694 @@ describe('host package', () => {
     )) as Record<string, unknown>
     expect(retryOk).toMatchObject({ ok: true })
     expect(orchestrator.board.member('blocked-fork')?.dsh_subagent_name).toBe('blocked-fork')
+  })
+
+  it('flushes persistence on kill and stop and forks killed and stopped sources via read-only persistence without agents.resume', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-persisted-forks-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, ws)
+
+    const pendingWrites = new Map<string, readonly SessionEvent[]>()
+    const durableLogs = new Map<string, readonly SessionEvent[]>()
+    const openOps: Array<{
+      readonly id: string
+      readonly access: string
+      readCalls: number
+      closeCalls: number
+    }> = []
+    let sessionsFlushCalls = 0
+    let persistenceFlushCalls = 0
+
+    ctx.provide('sessions', {
+      get: (id: string) => mock.agents.get(id)?.agent.session,
+      flush: async (session: Session) => {
+        if (mock.agents.get(session.id)?.agent.session !== session) {
+          throw new Error(`session "${session.id}" is not live in this store`)
+        }
+        sessionsFlushCalls += 1
+        pendingWrites.set(session.id, [...session.snapshotEvents()])
+        return true
+      },
+    })
+
+    ctx.provide('sessionPersistence', {
+      open: async (id: string, access: string) => {
+        const record = { id, access, readCalls: 0, closeCalls: 0 }
+        openOps.push(record)
+        if (access !== 'read') {
+          throw new Error(`expected read access, got ${access}`)
+        }
+        if (!durableLogs.has(id)) {
+          const err = new Error(`session "${id}" not found`)
+          err.name = 'SessionPersistenceNotFoundError'
+          throw err
+        }
+        return {
+          header: { id },
+          read: async (offset = 0) => {
+            record.readCalls += 1
+            const all = durableLogs.get(id) ?? []
+            return { eventState: 'shared-frozen', events: all.slice(offset) }
+          },
+          close: async () => {
+            record.closeCalls += 1
+          },
+        }
+      },
+      flush: async () => {
+        persistenceFlushCalls += 1
+        for (const [id, events] of pendingWrites.entries()) {
+          durableLogs.set(id, events)
+        }
+        pendingWrites.clear()
+      },
+    })
+
+    const agentsSvc = ctx.reflect.get('agents') as {
+      resume: (opts: { resumeSessionId: string }) => Promise<unknown>
+    }
+    const resumeSpy = vi.spyOn(agentsSvc, 'resume')
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootSession = mock.createMockAgent('sess-persisted-root')
+    await mock.commands.get('beat')!.handler({
+      commandId: 'cmd-persisted-forks' as never,
+      agent: rootSession.agent,
+      rawInput: 'verify persisted inactive forks',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const rootExec = {
+      agent: rootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    const coordSwarm = rootSession.tools.get('swarm')!
+
+    await coordSwarm.execute({ action: 'add', name: 'alpha', brief: 'alpha task' }, rootExec)
+    await coordSwarm.execute({ action: 'add', name: 'beta', brief: 'beta task' }, rootExec)
+    for (const statusListener of rootSession.statusListeners) {
+      statusListener({ agent: rootSession.agent, status: 'running' })
+    }
+
+    const alphaId = mock.activations[0]!.childId!
+    const alphaHandle = mock.agents.get(alphaId)!
+    const betaId = mock.activations[1]!.childId!
+    const betaHandle = mock.agents.get(betaId)!
+    for (const listener of alphaHandle.statusListeners) {
+      listener({ agent: alphaHandle.agent, status: 'running' })
+    }
+    for (const listener of betaHandle.statusListeners) {
+      listener({ agent: betaHandle.agent, status: 'running' })
+    }
+
+    alphaHandle.agent.session.append('turn/start', { turn: 1 })
+    alphaHandle.agent.session.append(
+      'assistant/message',
+      {
+        turn: 1,
+        step: 1,
+        message: createAssistantMessage({
+          content: [{ type: 'text', text: 'PERSISTED_KILLED_TURN1' }],
+          source: { provider: 'mock', model: 'mock-fast' },
+        }),
+        stream: [],
+      },
+      { surfaceOp: 'append' },
+    )
+    alphaHandle.agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    const alphaTurn1EndSeq = Number(alphaHandle.agent.session.seq)
+
+    alphaHandle.agent.session.append('turn/start', { turn: 2 })
+    alphaHandle.agent.session.append(
+      'assistant/message',
+      {
+        turn: 2,
+        step: 1,
+        message: createAssistantMessage({
+          content: [{ type: 'text', text: 'PERSISTED_KILLED_OPEN_TURN2' }],
+          source: { provider: 'mock', model: 'mock-fast' },
+        }),
+        stream: [],
+      },
+      { surfaceOp: 'append' },
+    )
+
+    betaHandle.agent.session.append('turn/start', { turn: 1 })
+    betaHandle.agent.session.append(
+      'assistant/message',
+      {
+        turn: 1,
+        step: 1,
+        message: createAssistantMessage({
+          content: [{ type: 'text', text: 'PERSISTED_STOPPED_TURN1' }],
+          source: { provider: 'mock', model: 'mock-fast' },
+        }),
+        stream: [],
+      },
+      { surfaceOp: 'append' },
+    )
+    betaHandle.agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    const betaTurn1EndSeq = Number(betaHandle.agent.session.seq)
+
+    expect(durableLogs.has(alphaId)).toBe(false)
+    expect(durableLogs.has(betaId)).toBe(false)
+
+    await coordSwarm.execute({ action: 'kill', name: 'alpha' }, rootExec)
+    expect(sessionsFlushCalls).toBeGreaterThanOrEqual(1)
+    expect(persistenceFlushCalls).toBeGreaterThanOrEqual(1)
+    expect(durableLogs.has(alphaId)).toBe(true)
+    expect(mock.agents.get(alphaId)).toBeUndefined()
+
+    const coordPost = rootSession.tools.get('post_message')!
+    await coordPost.execute({ text: '[done] pausing round' }, rootExec)
+    expect(durableLogs.has(betaId)).toBe(true)
+    expect(mock.agents.get(betaId)).toBeUndefined()
+
+    await mock.commands.get('beat')!.handler({
+      commandId: 'cmd-persisted-reopen' as never,
+      agent: rootSession.agent,
+      rawInput: 'reopen to fork stopped beta',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const orchestrator = ctx.agySwarm.getSwarm('sess-persisted-root')!
+    const forkKilledRes = (await coordSwarm.execute(
+      { action: 'add', name: 'alpha-next', fork: 'alpha', brief: 'continue from killed alpha' },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(forkKilledRes).toMatchObject({ ok: true })
+    await Promise.resolve()
+
+    const forkStoppedRes = (await coordSwarm.execute(
+      { action: 'add', name: 'beta-next', fork: 'beta', brief: 'continue from stopped beta' },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(forkStoppedRes).toMatchObject({ ok: true })
+    await Promise.resolve()
+
+    expect(resumeSpy).not.toHaveBeenCalled()
+    expect(openOps).toHaveLength(2)
+    expect(openOps[0]).toEqual({ id: alphaId, access: 'read', readCalls: 1, closeCalls: 1 })
+    expect(openOps[1]).toEqual({ id: betaId, access: 'read', readCalls: 1, closeCalls: 1 })
+
+    const alphaNextCreate = mock.agentCreates[0]!
+    expect(alphaNextCreate.inheritedEventCount).toBe(alphaTurn1EndSeq)
+    expect(alphaNextCreate.seed).toHaveLength(alphaTurn1EndSeq)
+    expect(JSON.stringify(alphaNextCreate.seed)).toContain('PERSISTED_KILLED_TURN1')
+    expect(JSON.stringify(alphaNextCreate.seed)).not.toContain('PERSISTED_KILLED_OPEN_TURN2')
+    const alphaNextHandle = mock.agents.get(alphaNextCreate.sessionId)!
+    const alphaNextFollowupText = (
+      alphaNextHandle.followups[0]!.content[0] as { readonly text: string }
+    ).text
+    expect(alphaNextFollowupText).toContain('<fork_notice>')
+    expect(alphaNextFollowupText).toContain('@alpha has been terminated and will not continue')
+    expect(alphaNextFollowupText).not.toContain('still working')
+    expect(alphaNextFollowupText).toContain('@alpha-next continue from killed alpha')
+
+    const alphaRecord = orchestrator.board.member('alpha')!
+    expect(alphaRecord.killed).toBe(true)
+    expect(alphaRecord.status).toBe('stopped')
+    expect(alphaRecord.phase).toBe('killed')
+    const reuseKilledRes = (await coordSwarm.execute(
+      { action: 'add', name: 'alpha', brief: 'cannot reuse killed name' },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(reuseKilledRes['ok']).toBe(false)
+    expect(reuseKilledRes['code']).toBe('invalid_request')
+
+    const betaNextCreate = mock.agentCreates[1]!
+    expect(betaNextCreate.inheritedEventCount).toBe(betaTurn1EndSeq)
+    expect(betaNextCreate.seed).toHaveLength(betaTurn1EndSeq)
+    expect(JSON.stringify(betaNextCreate.seed)).toContain('PERSISTED_STOPPED_TURN1')
+    const betaNextHandle = mock.agents.get(betaNextCreate.sessionId)!
+    const betaNextFollowupText = (
+      betaNextHandle.followups[0]!.content[0] as { readonly text: string }
+    ).text
+    expect(betaNextFollowupText).toContain('<fork_notice>')
+    expect(betaNextFollowupText).toContain('@beta has stopped and will not continue')
+    expect(betaNextFollowupText).not.toContain('still working')
+    expect(betaNextFollowupText).toContain('@beta-next continue from stopped beta')
+
+    expect(orchestrator.board.member('beta')?.status).toBe('stopped')
+    expect(orchestrator.board.member('beta')?.killed).toBe(false)
+    expect(mock.agents.get(betaId)).toBeUndefined()
+  })
+
+  it('rejects unreadable persistence with source_unavailable, strips synthetic read-time repairs, and closes handles on every path', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-persisted-edge-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctxNoPersistence = new Context()
+    contexts.push(ctxNoPersistence)
+    const mockNoPersistence = createMockHarness(ctxNoPersistence, ws)
+    const resumeSpyNoPersistence = vi.spyOn(
+      ctxNoPersistence.reflect.get('agents') as {
+        resume: (opts: { resumeSessionId: string }) => Promise<unknown>
+      },
+      'resume',
+    )
+
+    await ctxNoPersistence.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data-no-pers'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctxNoPersistence.plugin(toolsPlugin)
+    await ctxNoPersistence.plugin(commandsPlugin)
+
+    const rootNoPers = mockNoPersistence.createMockAgent('sess-no-pers')
+    await mockNoPersistence.commands.get('beat')!.handler({
+      commandId: 'cmd-no-pers' as never,
+      agent: rootNoPers.agent,
+      rawInput: 'verify missing persistence service',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+    const swarmNoPers = rootNoPers.tools.get('swarm')!
+    const execNoPers = {
+      agent: rootNoPers.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    await swarmNoPers.execute({ action: 'add', name: 'killed-no-pers', brief: 'x' }, execNoPers)
+    await swarmNoPers.execute({ action: 'kill', name: 'killed-no-pers' }, execNoPers)
+
+    const orchNoPers = ctxNoPersistence.agySwarm.getSwarm('sess-no-pers')!
+    const headBeforeNoPers = orchNoPers.board.head
+    const missingServiceRes = (await swarmNoPers.execute(
+      { action: 'add', name: 'successor', fork: 'killed-no-pers', brief: 'needs persistence' },
+      execNoPers,
+    )) as Record<string, unknown>
+    expect(Object.keys(missingServiceRes).sort()).toEqual(['code', 'ok', 'reason'])
+    expect(missingServiceRes['ok']).toBe(false)
+    expect(missingServiceRes['code']).toBe('source_unavailable')
+    expect(orchNoPers.board.member('successor')).toBeNull()
+    expect(orchNoPers.board.head).toBe(headBeforeNoPers)
+    expect(resumeSpyNoPersistence).not.toHaveBeenCalled()
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, ws)
+
+    type PersistedEntry = {
+      readonly headerId?: string
+      readonly readError?: Error
+      readonly events: readonly Record<string, unknown>[]
+    }
+    const persisted = new Map<string, PersistedEntry>()
+    const handleEvents: Array<{ readonly id: string; closeCalls: number }> = []
+
+    ctx.provide('sessionPersistence', {
+      open: async (id: string, access: string) => {
+        if (access !== 'read') throw new Error(`unexpected access ${access}`)
+        const entry = persisted.get(id)
+        if (entry === undefined) {
+          const err = new Error(`missing session ${id}`)
+          err.name = 'SessionPersistenceNotFoundError'
+          throw err
+        }
+        const tracked = { id, closeCalls: 0 }
+        handleEvents.push(tracked)
+        return {
+          header: { id: entry.headerId ?? id },
+          read: async () => {
+            if (entry.readError !== undefined) throw entry.readError
+            return { eventState: 'shared-frozen', events: entry.events }
+          },
+          close: async () => {
+            tracked.closeCalls += 1
+          },
+        }
+      },
+      flush: async () => {},
+    })
+
+    const resumeSpy = vi.spyOn(
+      ctx.reflect.get('agents') as {
+        resume: (opts: { resumeSessionId: string }) => Promise<unknown>
+      },
+      'resume',
+    )
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data-edge'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootSession = mock.createMockAgent('sess-persisted-edge')
+    await mock.commands.get('beat')!.handler({
+      commandId: 'cmd-persisted-edge' as never,
+      agent: rootSession.agent,
+      rawInput: 'verify read-only persistence edge cases',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+    const coordSwarm = rootSession.tools.get('swarm')!
+    const rootExec = {
+      agent: rootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    const orchestrator = ctx.agySwarm.getSwarm('sess-persisted-edge')!
+
+    const registerStoppedMember = (name: string, sessionId: string, killed: boolean): void => {
+      orchestrator.board.addMember({
+        name,
+        role: 'worker',
+        conversation_id: sessionId,
+        dsh_session_id: sessionId,
+        model: 'mock-fast',
+        status: 'stopped',
+        phase: killed ? 'killed' : 'stopped',
+        killed,
+        added_by: 'coordinator',
+      })
+    }
+
+    registerStoppedMember('missing-log', 'sess-missing', true)
+    registerStoppedMember('read-throws', 'sess-read-err', false)
+    registerStoppedMember('corrupt-gap', 'sess-corrupt-gap', true)
+    registerStoppedMember('header-mismatch', 'sess-hdr-mismatch', false)
+    registerStoppedMember('empty-log', 'sess-empty', true)
+    registerStoppedMember('meta-only', 'sess-meta', false)
+    registerStoppedMember('open-repaired-interrupted', 'sess-open-int', true)
+    registerStoppedMember('open-repaired-forked', 'sess-open-forked', false)
+    registerStoppedMember('open-repaired-ignorable', 'sess-open-ign', true)
+    registerStoppedMember('closed-plus-repaired-tail', 'sess-closed-repaired', true)
+
+    persisted.set('sess-read-err', {
+      readError: new Error('EIO: disk read failed'),
+      events: [],
+    })
+    persisted.set('sess-corrupt-gap', {
+      events: [
+        { type: 'turn/start', seq: 0, time: 100, data: { turn: 1 } },
+        {
+          type: 'turn/end',
+          seq: 2,
+          time: 101,
+          data: { turn: 1, reason: { kind: 'completed' } },
+        },
+      ],
+    })
+    persisted.set('sess-hdr-mismatch', {
+      headerId: 'sess-someone-else',
+      events: [
+        { type: 'turn/start', seq: 0, time: 100, data: { turn: 1 } },
+        {
+          type: 'turn/end',
+          seq: 1,
+          time: 101,
+          data: { turn: 1, reason: { kind: 'completed' } },
+        },
+      ],
+    })
+    persisted.set('sess-empty', { events: [] })
+    persisted.set('sess-meta', {
+      events: [
+        {
+          type: 'request/header',
+          seq: 0,
+          time: 100,
+          data: { header: { config: { provider: 'mock', model: 'mock-fast' } }, reason: 'initial' },
+        },
+      ],
+    })
+    persisted.set('sess-open-int', {
+      events: [
+        { type: 'turn/start', seq: 0, time: 100, data: { turn: 1 } },
+        {
+          type: 'assistant/message',
+          seq: 1,
+          time: 101,
+          surfaceOp: 'append',
+          data: {
+            turn: 1,
+            step: 1,
+            message: createAssistantMessage({
+              content: [
+                {
+                  type: 'tool-call',
+                  id: 'call-1' as ToolCallId,
+                  name: 'read_file',
+                  arguments: '{}',
+                },
+              ],
+              source: { provider: 'mock', model: 'mock-fast' },
+            }),
+            stream: [],
+          },
+        },
+        {
+          type: 'tool/result',
+          seq: 2,
+          time: 101,
+          surfaceOp: 'append',
+          data: {
+            turn: 1,
+            step: 1,
+            message: {
+              id: 'interrupted-tool-result-call-1-2',
+              role: 'tool',
+              toolCallId: 'call-1',
+              isError: true,
+              source: { kind: 'tool', callId: 'call-1' },
+              content: [{ type: 'text', text: 'interrupted' }],
+            },
+            error: { name: 'ToolNotStartedError', code: 'TOOL_NOT_STARTED' },
+          },
+        },
+        { type: 'step/end', seq: 3, time: 101, data: { turn: 1, step: 1 } },
+        {
+          type: 'turn/end',
+          seq: 4,
+          time: 101,
+          data: { turn: 1, reason: { kind: 'interrupted' } },
+        },
+      ],
+    })
+    persisted.set('sess-open-forked', {
+      events: [
+        { type: 'turn/start', seq: 0, time: 100, data: { turn: 1 } },
+        {
+          type: 'tool/result',
+          seq: 1,
+          time: 101,
+          surfaceOp: 'append',
+          data: {
+            turn: 1,
+            step: 1,
+            message: {
+              id: 'forked-tool-result-call-2-1',
+              role: 'tool',
+              toolCallId: 'call-2',
+              isError: true,
+              source: { kind: 'tool', callId: 'call-2' },
+              content: [{ type: 'text', text: 'forked' }],
+            },
+            error: { name: 'ToolOutcomeUnknownError', code: 'TOOL_OUTCOME_UNKNOWN' },
+          },
+        },
+        {
+          type: 'turn/end',
+          seq: 2,
+          time: 101,
+          data: { turn: 1, reason: { kind: 'forked' } },
+        },
+      ],
+    })
+    persisted.set('sess-open-ign', {
+      events: [
+        { type: 'turn/start', seq: 0, time: 100, data: { turn: 1 } },
+        {
+          type: 'session/repair',
+          seq: 1,
+          time: 101,
+          ignorable: true,
+          data: { repair: true },
+        },
+        {
+          type: 'turn/end',
+          seq: 2,
+          time: 101,
+          ignorable: true,
+          data: { turn: 1, reason: { kind: 'completed' } },
+        },
+      ],
+    })
+    persisted.set('sess-closed-repaired', {
+      events: [
+        { type: 'turn/start', seq: 0, time: 100, data: { turn: 1 } },
+        {
+          type: 'plugin:agy-swarm/state',
+          seq: 1,
+          time: 101,
+          ignorable: true,
+          data: { swarmId: 'sess-persisted-edge' },
+        },
+        {
+          type: 'assistant/message',
+          seq: 2,
+          time: 102,
+          surfaceOp: 'append',
+          data: {
+            turn: 1,
+            step: 1,
+            message: createAssistantMessage({
+              content: [{ type: 'text', text: 'REAL_TURN1_EVIDENCE' }],
+              source: { provider: 'mock', model: 'mock-fast' },
+            }),
+            stream: [],
+          },
+        },
+        {
+          type: 'turn/end',
+          seq: 3,
+          time: 103,
+          data: { turn: 1, reason: { kind: 'completed' } },
+        },
+        { type: 'turn/start', seq: 4, time: 200, data: { turn: 2 } },
+        {
+          type: 'assistant/message',
+          seq: 5,
+          time: 201,
+          surfaceOp: 'append',
+          data: {
+            turn: 2,
+            step: 1,
+            message: createAssistantMessage({
+              content: [{ type: 'text', text: 'INTERRUPTED_TURN2_TAIL' }],
+              source: { provider: 'mock', model: 'mock-fast' },
+            }),
+            stream: [],
+          },
+        },
+        {
+          type: 'tool/result',
+          seq: 6,
+          time: 201,
+          surfaceOp: 'append',
+          data: {
+            turn: 2,
+            step: 1,
+            message: {
+              id: 'interrupted-tool-result-call-9-6',
+              role: 'tool',
+              toolCallId: 'call-9',
+              isError: true,
+              source: { kind: 'tool', callId: 'call-9' },
+              content: [{ type: 'text', text: 'interrupted' }],
+            },
+            error: { name: 'ToolOutcomeUnknownError', code: 'TOOL_OUTCOME_UNKNOWN' },
+          },
+        },
+        { type: 'step/end', seq: 7, time: 201, data: { turn: 2, step: 1 } },
+        {
+          type: 'turn/end',
+          seq: 8,
+          time: 201,
+          data: { turn: 2, reason: { kind: 'interrupted' } },
+        },
+        {
+          type: 'session/repair-note',
+          seq: 9,
+          time: 201,
+          ignorable: true,
+          data: { synthetic: true },
+        },
+      ],
+    })
+
+    const headBefore = orchestrator.board.head
+    const expectedRejections: ReadonlyArray<
+      readonly [string, 'source_unavailable' | 'no_ended_turn']
+    > = [
+      ['missing-log', 'source_unavailable'],
+      ['read-throws', 'source_unavailable'],
+      ['corrupt-gap', 'source_unavailable'],
+      ['header-mismatch', 'source_unavailable'],
+      ['empty-log', 'no_ended_turn'],
+      ['meta-only', 'no_ended_turn'],
+      ['open-repaired-interrupted', 'no_ended_turn'],
+      ['open-repaired-forked', 'no_ended_turn'],
+      ['open-repaired-ignorable', 'no_ended_turn'],
+    ]
+
+    for (const [idx, [sourceName, expectedCode]] of expectedRejections.entries()) {
+      const targetName = `child-${String(idx)}`
+      const res = (await coordSwarm.execute(
+        {
+          action: 'add',
+          name: targetName,
+          fork: sourceName,
+          brief: 'should fail cleanly',
+        },
+        rootExec,
+      )) as Record<string, unknown>
+      expect(Object.keys(res).sort()).toEqual(['code', 'ok', 'reason'])
+      expect(res['ok']).toBe(false)
+      expect(res['code']).toBe(expectedCode)
+      expect(orchestrator.board.member(targetName)).toBeNull()
+    }
+    expect(orchestrator.board.head).toBe(headBefore)
+    expect(mock.agentCreates).toHaveLength(0)
+
+    const validForkRes = (await coordSwarm.execute(
+      {
+        action: 'add',
+        name: 'child-valid',
+        fork: 'closed-plus-repaired-tail',
+        brief: 'continue from real turn 1',
+      },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(validForkRes).toMatchObject({ ok: true })
+    await Promise.resolve()
+
+    expect(mock.agentCreates).toHaveLength(1)
+    const createOpts = mock.agentCreates[0]!
+    expect(createOpts.inheritedEventCount).toBe(4)
+    expect(createOpts.seed).toHaveLength(4)
+    const seedJson = JSON.stringify(createOpts.seed)
+    expect(seedJson).toContain('REAL_TURN1_EVIDENCE')
+    expect(seedJson).toContain('plugin:agy-swarm/state')
+    expect(seedJson).not.toContain('INTERRUPTED_TURN2_TAIL')
+    expect(seedJson).not.toContain('interrupted-tool-result')
+    expect(seedJson).not.toContain('session/repair-note')
+
+    const validHandle = mock.agents.get(createOpts.sessionId)!
+    const validText = (validHandle.followups[0]!.content[0] as { readonly text: string }).text
+    expect(validText).toContain(
+      '@closed-plus-repaired-tail has been terminated and will not continue',
+    )
+
+    expect(resumeSpy).not.toHaveBeenCalled()
+    expect(handleEvents.length).toBeGreaterThanOrEqual(8)
+    for (const ev of handleEvents) {
+      expect(ev.closeCalls).toBe(1)
+    }
   })
 })

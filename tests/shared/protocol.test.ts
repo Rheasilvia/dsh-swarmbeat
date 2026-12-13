@@ -323,6 +323,33 @@ describe('protocol package', () => {
     expect(preamble).toBe(
       "You are @api-2. Everything before this turn is @coordinator's memory, copied when you were started, and @coordinator is still working with its own copy — so the plans in it are not assignments to you, and anything it was part-way through it is still doing. Follow your assignment in this turn, coordinate on the board, and do not repeat @coordinator's work.",
     )
+    expect(
+      buildForkPreamble({ target: 'api-2', source: 'coordinator', sourceState: 'active' }),
+    ).toBe(preamble)
+
+    const stoppedPreamble = buildForkPreamble({
+      target: 'successor',
+      source: 'alpha',
+      sourceState: 'stopped',
+    })
+    expect(stoppedPreamble).toContain('You are @successor.')
+    expect(stoppedPreamble).toContain("@alpha's memory")
+    expect(stoppedPreamble).toContain('@alpha has stopped and will not continue')
+    expect(stoppedPreamble).toContain('not assignments to you')
+    expect(stoppedPreamble).not.toContain('still working')
+    expect(stoppedPreamble).not.toContain('still doing')
+
+    const killedPreamble = buildForkPreamble({
+      target: 'successor',
+      source: 'alpha',
+      sourceState: 'killed',
+    })
+    expect(killedPreamble).toContain('You are @successor.')
+    expect(killedPreamble).toContain("@alpha's memory")
+    expect(killedPreamble).toContain('@alpha has been terminated and will not continue')
+    expect(killedPreamble).toContain('not assignments to you')
+    expect(killedPreamble).not.toContain('still working')
+    expect(killedPreamble).not.toContain('still doing')
 
     const notice = buildForkNotice({
       sourceConversationId: 'conv-1',

@@ -10,6 +10,7 @@ export interface ForkNoticeOptions {
 export interface ForkPreambleOptions {
   readonly target: string
   readonly source: string
+  readonly sourceState?: 'active' | 'stopped' | 'killed'
 }
 
 export interface ModelSwitchNoticeOptions {
@@ -18,8 +19,19 @@ export interface ModelSwitchNoticeOptions {
   readonly isSelf: boolean
 }
 
-export function buildForkPreamble({ target, source }: ForkPreambleOptions): string {
-  return `You are @${target}. Everything before this turn is @${source}'s memory, copied when you were started, and @${source} is still working with its own copy — so the plans in it are not assignments to you, and anything it was part-way through it is still doing. Follow your assignment in this turn, coordinate on the board, and do not repeat @${source}'s work.`
+export function buildForkPreamble({
+  target,
+  source,
+  sourceState = 'active',
+}: ForkPreambleOptions): string {
+  if (sourceState === 'active') {
+    return `You are @${target}. Everything before this turn is @${source}'s memory, copied when you were started, and @${source} is still working with its own copy — so the plans in it are not assignments to you, and anything it was part-way through it is still doing. Follow your assignment in this turn, coordinate on the board, and do not repeat @${source}'s work.`
+  }
+  const statusClause =
+    sourceState === 'killed'
+      ? `@${source} has been terminated and will not continue`
+      : `@${source} has stopped and will not continue`
+  return `You are @${target}. Everything before this turn is @${source}'s memory, copied when you were started, and ${statusClause} — so the plans in it are not assignments to you, and anything it was part-way through will not be completed by @${source}. Follow your assignment in this turn and coordinate on the board.`
 }
 
 export function buildForkNotice({
