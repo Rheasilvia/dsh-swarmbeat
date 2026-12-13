@@ -7,8 +7,10 @@ import {
   type SwarmMemberRecord,
   type SwarmToolName,
 } from '@shared'
+import { createAddFailure } from './add-preflight.ts'
 import { shouldWarnUnaddressedPost } from './helpers.ts'
 import {
+  formatCommandValidationError,
   parseCommandArgs,
   PostMessageArgsSchema,
   ReadBoardArgsSchema,
@@ -37,6 +39,7 @@ interface CommandSpec<TArgs> {
   readonly mutatesState: boolean
   readonly includeOpenBoard: boolean
   readonly authorize?: (actor: SwarmMemberRecord) => void
+  readonly onValidationError?: (reason: string) => Readonly<Record<string, unknown>>
   readonly execute: (
     runtime: CommandRuntime,
     actor: SwarmMemberRecord,
@@ -55,9 +58,19 @@ type AnyCommandSpec = {
 function defineCommand<TArgs>(spec: CommandSpec<TArgs>): AnyCommandSpec {
   return {
     run: async (runtime, actor, rawArgs) => {
-      const input = parseCommandArgs(spec.schema, rawArgs)
+      const parsed = spec.schema.safeParse(rawArgs)
+      if (!parsed.success) {
+        const reason = formatCommandValidationError(parsed.error)
+        if (spec.onValidationError !== undefined) {
+          return spec.onValidationError(reason)
+        }
+        throw new Error(reason)
+      }
       spec.authorize?.(actor)
-      const payload = await spec.execute(runtime, actor, input)
+      const payload = await spec.execute(runtime, actor, parsed.data)
+      if (payload['ok'] === false) {
+        return payload
+      }
       if (spec.mutatesState) {
         runtime.emitStateChanged()
       }
@@ -113,6 +126,7 @@ const SWARM_ACTION_COMMANDS = {
     schema: SwarmAddArgsSchema,
     mutatesState: true,
     includeOpenBoard: true,
+    onValidationError: (reason) => createAddFailure('invalid_request', reason),
     execute: async (runtime, actor, input) =>
       executeAddWorkers(
         {

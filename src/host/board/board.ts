@@ -46,7 +46,7 @@ import type {
   ReadBoardResult,
   ValidatePostInput,
 } from './types.ts'
-import { prepareBoardPost, validateChannelNameInput, validatePostInput } from './validation.ts'
+import { prepareBoardPost, validateChannelNameInput } from './validation.ts'
 import { ensureDir } from './fs-store.ts'
 
 export class Board {
@@ -234,12 +234,20 @@ export class Board {
   }
 
   validatePost(input: ValidatePostInput): { readonly body: string; readonly channel: string } {
-    return validatePostInput(
+    const prepared = prepareBoardPost(
       this.roster.membersMap,
       this.channelRegistry.channelsMap,
       (member) => this.homeChannelOf(member),
-      input,
+      {
+        agent: input.agent,
+        text: input.text,
+        ...(input.channel !== undefined ? { channel: input.channel } : {}),
+      },
+      input.additionalRosterNames !== undefined
+        ? { additionalRosterNames: input.additionalRosterNames }
+        : {},
     )
+    return { body: prepared.text, channel: prepared.channel }
   }
 
   posts(): readonly BoardPostRecord[] {

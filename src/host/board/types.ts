@@ -160,6 +160,7 @@ export interface ValidatePostInput {
   readonly agent: string
   readonly text: string
   readonly channel?: string | null
+  readonly additionalRosterNames?: readonly string[]
 }
 
 export interface BoardReadView {

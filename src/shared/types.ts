@@ -1,4 +1,5 @@
 import type {
+  SWARM_ADD_ERROR_CODES,
   SWARM_MEMBER_PHASES,
   SWARM_MEMBER_ROLES,
   SWARM_MEMBER_STATES,
@@ -19,6 +20,7 @@ export type SwarmMemberPhase = (typeof SWARM_MEMBER_PHASES)[number]
 export type SwarmWakeMode = (typeof SWARM_WAKE_MODES)[number]
 export type SwarmWorkspaceMode = (typeof SWARM_WORKSPACE_MODES)[number]
 export type SwarmToolName = (typeof SWARM_TOOL_NAMES)[number]
+export type SwarmAddErrorCode = (typeof SWARM_ADD_ERROR_CODES)[number]
 
 export interface SwarmProtocolDescriptor {
   readonly version: typeof SWARM_PROTOCOL_VERSION

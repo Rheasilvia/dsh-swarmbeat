@@ -95,6 +95,7 @@ export function prepareBoardPost(
   channelsMap: ReadonlyMap<string, InternalChannelState>,
   homeChannelOfMember: (member: SwarmMemberRecord) => string,
   input: AppendPostInput,
+  options: { readonly additionalRosterNames?: readonly string[] } = {},
 ): {
   readonly agent: string
   readonly text: string
@@ -123,7 +124,10 @@ export function prepareBoardPost(
   }
 
   const parsed = parseMentions(body, {
-    roster: membersMap.keys(),
+    roster:
+      options.additionalRosterNames !== undefined && options.additionalRosterNames.length > 0
+        ? [...membersMap.keys(), ...options.additionalRosterNames]
+        : membersMap.keys(),
     channels: channelsMap.keys(),
   })
   if (parsed.placeholders.length > 0) {

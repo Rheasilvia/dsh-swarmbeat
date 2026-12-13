@@ -12,12 +12,8 @@ import type { WakeLogger } from '@host/wake'
 import type { WorkspaceManager } from '@host/workspace'
 import type { CreatedMemberBinding, SwarmAgentAdapter, SwarmTurnDelivery } from '../adapter.ts'
 import type { SwarmAddArgs } from './command-schemas.ts'
-import {
-  buildPlannedRequests,
-  resolveForkSourceMember,
-  resolveMemberRole,
-  resolveRequestedModel,
-} from './helpers.ts'
+import { preflightAddWorkers } from './add-preflight.ts'
+import { resolveMemberRole } from './helpers.ts'
 
 export interface WorkerSpawnDeps {
   readonly board: Board
@@ -37,48 +33,22 @@ export async function executeAddWorkers(
   adder: SwarmMemberRecord,
   args: SwarmAddArgs,
 ): Promise<Readonly<Record<string, unknown>>> {
-  const tasks = args.tasks !== undefined && args.tasks.length > 0 ? args.tasks : null
-  const n = args.n ?? null
-  const baseName = args.name.toLowerCase()
-  const requests = buildPlannedRequests(baseName, args.brief, tasks, n)
-
-  const requestedChannels =
-    args.channels !== undefined ? args.channels.map((ch) => ch.toLowerCase()) : null
-  if (requestedChannels !== null) {
-    const existingChannels = new Set(deps.board.listChannels().map((entry) => entry.name))
-    for (const ch of requestedChannels) {
-      if (!existingChannels.has(ch)) {
-        throw new Error(`channel ${JSON.stringify(ch)} does not exist`)
-      }
-    }
+  const preflight = await preflightAddWorkers(
+    {
+      board: deps.board,
+      adapter: deps.adapter,
+      maxLiveWorkers: deps.maxLiveWorkers,
+    },
+    adder,
+    args,
+  )
+  if (!preflight.ok) {
+    return preflight
   }
-
-  const availableModels = await deps.adapter.listModels()
-  const forkSource = resolveForkSourceMember(deps.board, args.fork)
+  const { requests, homeChannel, effectiveChannels, model, forkSource } = preflight.plan
   const added: Array<Readonly<Record<string, unknown>>> = []
 
   for (const request of requests) {
-    if (request.name.includes('--')) {
-      throw new Error(`invalid worker name ${JSON.stringify(request.name)}`)
-    }
-    deps.board.validateAdd(request.name, {
-      by: adder.name,
-      maxLiveWorkers: deps.maxLiveWorkers,
-    })
-
-    const model = resolveRequestedModel(args.model, adder.model, availableModels)
-    const homeChannel =
-      requestedChannels !== null && requestedChannels[0] !== undefined
-        ? requestedChannels[0]
-        : adder.role === 'worker'
-          ? deps.board.homeChannelOf(adder)
-          : 'main'
-    const effectiveChannels =
-      requestedChannels !== null
-        ? requestedChannels.filter((ch) => ch !== 'main')
-        : adder.role === 'worker'
-          ? [...adder.channels]
-          : []
     const workspace = deps.workspaces.create({
       memberName: request.name,
       kind: args.workspace,

@@ -1590,4 +1590,145 @@ describe('host package', () => {
     const lastFollowup = narratorHandle.followups[narratorHandle.followups.length - 1]
     expect(lastFollowup?.source.kind).toBe('agy-swarm/board-wake')
   })
+
+  it('returns structured atomic preflight errors from the DSH swarm tool for cold starts and explicit forks', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-add-preflight-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, ws)
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 2,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootSession = mock.createMockAgent('sess-add-preflight')
+    await mock.commands.get('beat')!.handler({
+      commandId: 'cmd-add-preflight' as never,
+      agent: rootSession.agent,
+      rawInput: 'verify structured preflight through DSH tool',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const swarmTool = rootSession.tools.get('swarm')!
+    const rootExec = {
+      agent: rootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    const orchestrator = ctx.agySwarm.getSwarm('sess-add-preflight')!
+
+    const invalidCases: Array<{
+      readonly args: Readonly<Record<string, unknown>>
+      readonly code: 'invalid_request' | 'quota_exceeded' | 'source_unavailable'
+    }> = [
+      {
+        args: { action: 'add', name: 'bad--worker', brief: 'invalid name' },
+        code: 'invalid_request',
+      },
+      { args: { action: 'add', name: 'alpha', brief: '   ' }, code: 'invalid_request' },
+      { args: { action: 'add', name: 'alpha', brief: 'Ask @member' }, code: 'invalid_request' },
+      {
+        args: { action: 'add', name: 'alpha', brief: 'missing ch', channels: ['nope'] },
+        code: 'invalid_request',
+      },
+      {
+        args: { action: 'add', name: 'alpha', brief: 'bad model', model: 'no-such-model' },
+        code: 'invalid_request',
+      },
+      {
+        args: { action: 'add', name: 'batch', n: 3, brief: 'exceeds limit 2' },
+        code: 'quota_exceeded',
+      },
+      {
+        args: { action: 'add', name: 'batch', tasks: ['a', 'b', 'c'], brief: 'exceeds limit 2' },
+        code: 'quota_exceeded',
+      },
+      {
+        args: { action: 'add', name: 'alpha', fork: 'ghost', brief: 'unknown fork source' },
+        code: 'source_unavailable',
+      },
+      {
+        args: { action: 'add', name: 'alpha', fork: '   ', brief: 'blank fork source' },
+        code: 'invalid_request',
+      },
+      {
+        args: { action: 'add', name: 'alpha', fork: 'coordinator', brief: 'Ask @name' },
+        code: 'invalid_request',
+      },
+      {
+        args: {
+          action: 'add',
+          name: 'alpha',
+          fork: 'coordinator',
+          model: 'bad-model',
+          brief: 'bad model',
+        },
+        code: 'invalid_request',
+      },
+      {
+        args: { action: 'add', name: 'forkbatch', fork: 'coordinator', n: 3, brief: 'quota' },
+        code: 'quota_exceeded',
+      },
+    ]
+
+    const expectAddFailureEnvelope = (
+      result: Readonly<Record<string, unknown>>,
+      code: 'invalid_request' | 'quota_exceeded' | 'source_unavailable',
+      pattern?: RegExp,
+    ): void => {
+      expect(Object.keys(result).sort()).toEqual(['code', 'ok', 'reason'])
+      expect(result['ok']).toBe(false)
+      expect(result['code']).toBe(code)
+      expect(typeof result['reason']).toBe('string')
+      if (pattern !== undefined) {
+        expect(result['reason']).toMatch(pattern)
+      } else {
+        expect((result['reason'] as string).length).toBeGreaterThan(0)
+      }
+    }
+
+    for (const testCase of invalidCases) {
+      const result = (await swarmTool.execute(testCase.args, rootExec)) as Record<string, unknown>
+      expectAddFailureEnvelope(result, testCase.code)
+      expect(mock.activations).toHaveLength(0)
+      expect(mock.agents.size).toBe(1)
+      expect(orchestrator.board.head).toBe(0)
+      expect(orchestrator.board.member('coordinator')?.board_tools_unlock_pending).not.toBe(true)
+    }
+
+    const alphaRes = (await swarmTool.execute(
+      { action: 'add', name: 'alpha', brief: 'work slice 1' },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(alphaRes).toMatchObject({ ok: true, open_board: '' })
+
+    const forkRes = (await swarmTool.execute(
+      { action: 'add', name: 'beta', fork: 'alpha', brief: 'fork slice 2' },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(forkRes).toMatchObject({ ok: true, open_board: '' })
+
+    const agentsBeforeOverflow = mock.agents.size
+    const activationsBeforeOverflow = mock.activations.length
+    const headBeforeOverflow = orchestrator.board.head
+
+    const overflowRes = (await swarmTool.execute(
+      { action: 'add', name: 'gamma', fork: 'alpha', brief: 'over capacity 2' },
+      rootExec,
+    )) as Record<string, unknown>
+    expectAddFailureEnvelope(overflowRes, 'quota_exceeded', /limit 2/)
+    expect(mock.agents.size).toBe(agentsBeforeOverflow)
+    expect(mock.activations).toHaveLength(activationsBeforeOverflow)
+    expect(orchestrator.board.head).toBe(headBeforeOverflow)
+  })
 })

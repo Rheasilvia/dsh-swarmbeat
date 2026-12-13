@@ -9,6 +9,22 @@ function createTempDir(): string {
   return mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-unit-'))
 }
 
+function expectAddError(
+  result: Readonly<Record<string, unknown>>,
+  code: 'invalid_request' | 'quota_exceeded' | 'source_unavailable',
+  reasonPattern?: RegExp,
+): void {
+  expect(Object.keys(result).sort()).toEqual(['code', 'ok', 'reason'])
+  expect(result['ok']).toBe(false)
+  expect(result['code']).toBe(code)
+  expect(typeof result['reason']).toBe('string')
+  if (reasonPattern !== undefined) {
+    expect(result['reason']).toMatch(reasonPattern)
+  } else {
+    expect((result['reason'] as string).length).toBeGreaterThan(0)
+  }
+}
+
 function wrapScriptedAdapter(
   base: ScriptedSwarmAdapter,
   overrides: Partial<SwarmAgentAdapter> = {},
@@ -185,23 +201,27 @@ describe('swarm package', () => {
       workspace: 'share',
     })
 
-    await expect(
-      orchestrator.executeTool('coordinator', 'swarm', {
+    expectAddError(
+      await orchestrator.executeTool('coordinator', 'swarm', {
         action: 'add',
         name: 'bad',
         n: 2,
         tasks: ['a', 'b'],
         brief: 'conflict',
       }),
-    ).rejects.toThrow(/tasks or n/i)
+      'invalid_request',
+      /tasks or n/i,
+    )
 
-    await expect(
-      orchestrator.executeTool('coordinator', 'swarm', {
+    expectAddError(
+      await orchestrator.executeTool('coordinator', 'swarm', {
         action: 'add',
         name: 'bad--name',
         brief: 'double dash',
       }),
-    ).rejects.toThrow()
+      'invalid_request',
+      /invalid worker name/i,
+    )
 
     await expect(
       orchestrator.executeTool('narrator', 'post_message', { text: 'should never post' }),
@@ -238,13 +258,15 @@ describe('swarm package', () => {
       brief: 'assist worker-1',
     })
 
-    await expect(
-      orchestrator.executeTool('coordinator', 'swarm', {
+    expectAddError(
+      await orchestrator.executeTool('coordinator', 'swarm', {
         action: 'add',
         name: 'overflow',
         brief: 'exceeds maxLiveWorkers',
       }),
-    ).rejects.toThrow(/limit|max/i)
+      'quota_exceeded',
+      /limit|max/i,
+    )
 
     await expect(
       orchestrator.executeTool('coordinator', 'swarm', {
@@ -267,13 +289,15 @@ describe('swarm package', () => {
     })
     expect(existsSync(worker1Ws!)).toBe(false)
 
-    await expect(
-      orchestrator.executeTool('coordinator', 'swarm', {
+    expectAddError(
+      await orchestrator.executeTool('coordinator', 'swarm', {
         action: 'add',
         name: 'worker-1',
         brief: 'reuse killed name',
       }),
-    ).rejects.toThrow(/killed|cannot be reused/i)
+      'invalid_request',
+      /killed|cannot be reused/i,
+    )
 
     await orchestrator.executeTool('helper', 'swarm_wait', { since: 0 }).catch(() => undefined)
   })
@@ -606,13 +630,15 @@ describe('swarm package', () => {
     expect(coordReopened.phase).toBe('running')
     expect(orchestrator.board.posts().some((post) => post.text.includes('[reopened]'))).toBe(true)
 
-    await expect(
-      orchestrator.executeTool('coordinator', 'swarm', {
+    expectAddError(
+      await orchestrator.executeTool('coordinator', 'swarm', {
         action: 'add',
         name: 'helper',
         brief: 'should still forbid killed name',
       }),
-    ).rejects.toThrow(/killed|cannot be reused/i)
+      'invalid_request',
+      /killed|cannot be reused/i,
+    )
   })
 
   it('validates command payloads via Zod schemas and enforces channel ACLs uniformly', async () => {
@@ -640,14 +666,16 @@ describe('swarm package', () => {
       orchestrator.executeTool('coordinator', 'swarm', { action: 'bogus' }),
     ).rejects.toThrow(/unknown swarm action/)
 
-    await expect(
-      orchestrator.executeTool('coordinator', 'swarm', {
+    expectAddError(
+      await orchestrator.executeTool('coordinator', 'swarm', {
         action: 'add',
         name: 'bad-ws',
         brief: 'invalid workspace',
         workspace: 'invalid-mode',
       }),
-    ).rejects.toThrow(/workspace/)
+      'invalid_request',
+      /workspace/,
+    )
 
     await orchestrator.executeTool('coordinator', 'swarm', {
       action: 'add',
@@ -1056,5 +1084,284 @@ describe('swarm package', () => {
     })
     expect(coordDone['warnings']).toEqual([])
     expect(orchestrator.board.finished).toBe(true)
+  })
+
+  it('validates single and batch swarm add preflight atomically with structured errors', async () => {
+    const root = createTempDir()
+    dirs.push(root)
+    const swarmDir = join(root, 'swarm-preflight-atomic')
+    const base = new ScriptedSwarmAdapter({
+      swarmDir,
+      workspaceRoot: root,
+      models: ['mock-fast', 'mock-backup'],
+    })
+    let createMemberCalls = 0
+    let listModelsCalls = 0
+    let stateChanges = 0
+    const adapter = wrapScriptedAdapter(base, {
+      createMember: (spec) => {
+        createMemberCalls += 1
+        return base.createMember(spec)
+      },
+      listModels: () => {
+        listModelsCalls += 1
+        return base.listModels()
+      },
+      onStateChanged: () => {
+        stateChanges += 1
+      },
+    })
+    const orchestrator = new SwarmOrchestrator({
+      dir: swarmDir,
+      swarmId: 's-preflight',
+      workspaceRoot: root,
+      maxLiveWorkers: 4,
+      adapter,
+    })
+    swarms.push(orchestrator)
+
+    orchestrator.ensureCoordinator({ model: 'mock-fast' })
+    orchestrator.onTurnStart('coordinator')
+    stateChanges = 0
+
+    const assertAtomicFailure = (
+      result: Readonly<Record<string, unknown>>,
+      code: 'invalid_request' | 'quota_exceeded' | 'source_unavailable',
+      expected: {
+        readonly createCalls: number
+        readonly head: number
+        readonly stateChanges: number
+        readonly liveWorkers: number
+      },
+    ): void => {
+      expectAddError(result, code)
+      expect(createMemberCalls).toBe(expected.createCalls)
+      expect(orchestrator.board.head).toBe(expected.head)
+      expect(stateChanges).toBe(expected.stateChanges)
+      expect(orchestrator.board.liveWorkerCount()).toBe(expected.liveWorkers)
+    }
+
+    const initialState = { createCalls: 0, head: 0, stateChanges: 0, liveWorkers: 0 }
+    const invalidNamePayloads = [
+      { action: 'add', name: '', brief: 'empty name' },
+      { action: 'add', name: 'bad--name', brief: 'double dash' },
+      { action: 'add', name: 'all', brief: 'reserved name' },
+      { action: 'add', name: 'coordinator', brief: 'reserved coordinator' },
+      { action: 'add', name: 'coordinator-1', brief: 'reserved prefix' },
+      { action: 'add', name: 'coordinator', n: 2, brief: 'reserved group' },
+      { action: 'add', name: 'a'.repeat(22), n: 10, brief: 'batch suffix exceeds 24 chars' },
+    ]
+    for (const payload of invalidNamePayloads) {
+      assertAtomicFailure(
+        await orchestrator.executeTool('coordinator', 'swarm', payload),
+        'invalid_request',
+        initialState,
+      )
+    }
+    expect(orchestrator.board.member('coordinator')?.board_tools_unlock_pending).toBe(false)
+
+    const emptyBriefRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      brief: '   ',
+    })
+    assertAtomicFailure(emptyBriefRes, 'invalid_request', initialState)
+
+    const oversizedSingle = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      brief: 'x'.repeat(65536),
+    })
+    assertAtomicFailure(oversizedSingle, 'invalid_request', initialState)
+
+    const oversizedBatch = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      tasks: ['ok', 'y'.repeat(65530)],
+      brief: 'batch overflow',
+    })
+    assertAtomicFailure(oversizedBatch, 'invalid_request', initialState)
+    expect(orchestrator.board.member('alpha-1')).toBeNull()
+
+    const placeholderSingle = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      brief: 'Ask @member and @worker to help',
+    })
+    assertAtomicFailure(placeholderSingle, 'invalid_request', initialState)
+
+    const placeholderBatch = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      tasks: ['first slice', 'second slice with @name'],
+      brief: 'Coordinate cleanly',
+    })
+    assertAtomicFailure(placeholderBatch, 'invalid_request', initialState)
+    expect(orchestrator.board.member('alpha-1')).toBeNull()
+
+    const missingChannel = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      brief: 'run in missing channel',
+      channels: ['missing'],
+    })
+    assertAtomicFailure(missingChannel, 'invalid_request', initialState)
+    expect(listModelsCalls).toBe(0)
+
+    const unknownModel = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      brief: 'run on unknown model',
+      model: 'nonexistent-model',
+    })
+    assertAtomicFailure(unknownModel, 'invalid_request', initialState)
+
+    const blankModel = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      brief: 'run on blank model',
+      model: '   ',
+    })
+    assertAtomicFailure(blankModel, 'invalid_request', initialState)
+
+    const forkUnknownSource = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      fork: 'ghost',
+      brief: 'fork missing member',
+    })
+    assertAtomicFailure(forkUnknownSource, 'source_unavailable', initialState)
+
+    const forkBlankSource = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      fork: '@',
+      brief: 'fork blank name',
+    })
+    assertAtomicFailure(forkBlankSource, 'invalid_request', initialState)
+
+    const forkBadName = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'bad--fork',
+      fork: 'coordinator',
+      brief: 'fork with bad name',
+    })
+    assertAtomicFailure(forkBadName, 'invalid_request', initialState)
+
+    const listCallsBeforeQuota = listModelsCalls
+    const forkQuotaOverflow = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'forkbatch',
+      n: 5,
+      fork: 'coordinator',
+      brief: 'exceeds maxLiveWorkers',
+    })
+    assertAtomicFailure(forkQuotaOverflow, 'quota_exceeded', initialState)
+    expect(listModelsCalls).toBe(listCallsBeforeQuota)
+
+    const addGroupWorker = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'worker',
+      n: 2,
+      brief: 'Handle @worker group assignment',
+      workspace: 'share',
+    })
+    expect(addGroupWorker).toMatchObject({ ok: true })
+    expect(createMemberCalls).toBe(2)
+
+    orchestrator.onTurnStart('coordinator')
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'channel',
+      op: 'create',
+      channel: 'closed-ch',
+      topic: 'Archived channel',
+    })
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'channel',
+      op: 'archive',
+      channel: 'closed-ch',
+    })
+
+    const lateState = {
+      createCalls: 2,
+      head: orchestrator.board.head,
+      stateChanges,
+      liveWorkers: 2,
+    }
+
+    const archivedChannel = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'gamma',
+      brief: 'archived target',
+      channels: ['closed-ch'],
+    })
+    assertAtomicFailure(archivedChannel, 'invalid_request', lateState)
+
+    const listCallsBeforeBatchQuota = listModelsCalls
+    const batchQuotaN = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'extra',
+      n: 3,
+      brief: '3 more exceeds cap 4',
+      workspace: 'share',
+    })
+    assertAtomicFailure(batchQuotaN, 'quota_exceeded', lateState)
+    expect(existsSync(join(swarmDir, 'workspaces', 'extra-1'))).toBe(false)
+    expect(listModelsCalls).toBe(listCallsBeforeBatchQuota)
+
+    const batchQuotaTasks = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'taskbatch',
+      tasks: ['s1', 's2', 's3'],
+      brief: '3 tasks exceeds cap 4',
+      workspace: 'share',
+    })
+    assertAtomicFailure(batchQuotaTasks, 'quota_exceeded', lateState)
+    expect(existsSync(join(swarmDir, 'workspaces', 'taskbatch-1'))).toBe(false)
+    expect(listModelsCalls).toBe(listCallsBeforeBatchQuota)
+
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'kill',
+      name: 'worker-1',
+    })
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'dup-2',
+      brief: 'occupy second slot before batch',
+    })
+    const dupState = {
+      createCalls: 3,
+      head: orchestrator.board.head,
+      stateChanges,
+      liveWorkers: 2,
+    }
+
+    const midBatchDuplicate = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'dup',
+      n: 2,
+      brief: 'hits existing dup-2 on second item',
+      workspace: 'share',
+    })
+    assertAtomicFailure(midBatchDuplicate, 'invalid_request', dupState)
+    expect(orchestrator.board.member('dup-1')).toBeNull()
+    expect(existsSync(join(swarmDir, 'workspaces', 'dup-1'))).toBe(false)
+
+    const killedMidBatch = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'worker',
+      n: 2,
+      brief: 'hits killed worker-1 and existing worker-2',
+    })
+    assertAtomicFailure(killedMidBatch, 'invalid_request', dupState)
+
+    const forkWithBadModel = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'forked',
+      fork: 'worker-2',
+      brief: 'invalid model on fork',
+      model: 'missing-model',
+    })
+    assertAtomicFailure(forkWithBadModel, 'invalid_request', dupState)
   })
 })

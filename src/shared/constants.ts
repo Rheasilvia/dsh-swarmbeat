@@ -26,6 +26,14 @@ export const SWARM_MEMBER_PHASES = [
 export const SWARM_WAKE_MODES = ['working', 'mentions', 'anything'] as const
 export const SWARM_WORKSPACE_MODES = ['inherit', 'share', 'branch'] as const
 export const SWARM_TOOL_NAMES = ['swarm', 'post_message', 'read_board', 'swarm_wait'] as const
+export const SWARM_ADD_ERROR_CODES = [
+  'invalid_request',
+  'quota_exceeded',
+  'source_unavailable',
+  'no_ended_turn',
+  'fork_boundary_unsupported',
+  'partial_failure',
+] as const
 
 export const SWARM_RESERVED_NAMES = ['all', 'coordinator'] as const
 export const SWARM_RESERVED_CHANNELS = ['main', 'all', 'here'] as const

@@ -106,18 +106,22 @@ export const SwarmChannelArgsSchema = z.discriminatedUnion('op', [
 
 export type SwarmChannelArgs = z.infer<typeof SwarmChannelArgsSchema>
 
+export function formatCommandValidationError(error: z.ZodError): string {
+  const first = error.issues[0]
+  if (first === undefined) {
+    return error.message
+  }
+  const path = first.path.length > 0 ? `${first.path.join('.')}: ` : ''
+  return `${path}${first.message}`
+}
+
 export function parseCommandArgs<T>(
   schema: z.ZodType<T>,
   rawArgs: Readonly<Record<string, unknown>>,
 ): T {
   const parsed = schema.safeParse(rawArgs)
   if (!parsed.success) {
-    const first = parsed.error.issues[0]
-    if (first === undefined) {
-      throw new Error(parsed.error.message)
-    }
-    const path = first.path.length > 0 ? `${first.path.join('.')}: ` : ''
-    throw new Error(`${path}${first.message}`)
+    throw new Error(formatCommandValidationError(parsed.error))
   }
   return parsed.data
 }
