@@ -21,7 +21,7 @@ import type {
 } from '@host/swarm'
 import { publishSwarmProjection } from '../projection.ts'
 import { DshAgentComposer } from './agent-composer.ts'
-import { captureDshForkCursor, prepareDshForkSnapshot } from './fork-capture.ts'
+import { captureDshForkCursor, findLiveDshAgent, prepareDshForkSnapshot } from './fork-capture.ts'
 import { makeBoardWakeMessage, summarizeDelivery } from './helpers.ts'
 import { listDshModels, resolveDshModelSelection } from './model-catalog.ts'
 import { DshSessionRegistry } from './session-registry.ts'
@@ -100,7 +100,9 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
     )
   }
 
-  prepareForkSnapshot(cursor: CapturedForkCursor): ForkBoundaryResult<PreparedForkSnapshot> {
+  prepareForkSnapshot(
+    cursor: CapturedForkCursor,
+  ): Promise<ForkBoundaryResult<PreparedForkSnapshot>> {
     return prepareDshForkSnapshot(
       {
         ctx: this.ctx,
@@ -147,14 +149,53 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
   }
 
   async stopMember(member: SwarmMemberRecord): Promise<void> {
+    const sessionId =
+      this.registry.sessionIdOf(member.name) ?? member.dsh_session_id ?? member.conversation_id
+    const liveAgent =
+      this.registry.resolveAgentByName(this.ctx, member.name) ??
+      (sessionId !== null && sessionId.length > 0
+        ? findLiveDshAgent(this.ctx, this.rootAgent, sessionId)
+        : undefined)
+    if (liveAgent !== undefined && liveAgent !== null) {
+      const sessions = this.ctx.reflect.get('sessions') as
+        | {
+            readonly get?: (id: SessionId) => Agent['session'] | undefined
+            readonly flush?: (session: Agent['session']) => Promise<boolean>
+          }
+        | undefined
+      if (
+        sessions !== undefined &&
+        typeof sessions.get === 'function' &&
+        typeof sessions.flush === 'function' &&
+        sessions.get(liveAgent.id) === liveAgent.session
+      ) {
+        await sessions.flush(liveAgent.session).catch(() => undefined)
+      }
+    }
     await this.registry.unbindAndStopMember(this.ctx, member.name)
+    const persistence = this.ctx.reflect.get('sessionPersistence') as
+      { readonly flush?: () => Promise<void> } | undefined
+    if (persistence !== undefined && typeof persistence.flush === 'function') {
+      await persistence.flush().catch(() => undefined)
+    }
   }
 
   async cleanupFailedMember(memberName: string): Promise<void> {
-    const sessionId = this.registry.sessionIdOf(memberName)
+    const sessionIds = new Set<string>()
+    const boundId = this.registry.sessionIdOf(memberName)
+    if (boundId !== undefined) {
+      sessionIds.add(boundId)
+    }
+    const boardSessionId = this.orchestrator?.board.member(memberName)?.dsh_session_id
+    if (boardSessionId !== undefined) {
+      sessionIds.add(boardSessionId)
+    }
+    for (const pendingId of this.registry.clearPendingSetupsForMember(memberName)) {
+      sessionIds.add(pendingId)
+    }
     await this.registry.unbindAndStopMember(this.ctx, memberName)
     this.registry.releaseSubagentName(memberName)
-    if (sessionId !== undefined) {
+    for (const sessionId of sessionIds) {
       this.onChildUnregistered?.(sessionId)
     }
   }
