@@ -294,13 +294,17 @@ function verifyOverrideMatch(
   service: SessionOverrideServiceLike | undefined,
   childSession: Session,
   expected: string | undefined,
+  allowedUnpinnedDefault?: string,
 ): void {
   if (typeof service?.overrideOf !== 'function') return
   const actual = tryBoundary(`cannot verify child ${eventType}`, () =>
     service.overrideOf!(childSession),
   )
   if (expected === undefined) {
-    if (actual !== undefined) {
+    if (
+      actual !== undefined &&
+      (allowedUnpinnedDefault === undefined || actual !== allowedUnpinnedDefault)
+    ) {
       failBoundary(`child session unexpectedly gained ${eventType} ${JSON.stringify(actual)}`)
     }
   } else if (actual !== expected) {
@@ -325,6 +329,7 @@ export function verifyChildDelegatedPermissions(input: {
     sandboxPolicy,
     childSession,
     resolveExpectedSandboxMode(captured, seedEvents),
+    captured.effectiveSandboxMode,
   )
   verifyOverrideMatch('approval/policy', approval, childSession, captured.approvalPolicy)
 

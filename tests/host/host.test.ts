@@ -3070,6 +3070,139 @@ describe('host package', () => {
     })
   })
 
+  it('allows DSH pinInitialPermission default sandbox mode on unswitched child creation while failing closed on mismatch', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-pin-initial-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, ws)
+
+    const readLastEventData = (
+      session: {
+        readonly snapshotEvents: () => readonly {
+          readonly type: unknown
+          readonly data: unknown
+        }[]
+      },
+      eventType: string,
+    ): Readonly<Record<string, unknown>> | undefined => {
+      const events = session.snapshotEvents()
+      for (let i = events.length - 1; i >= 0; i -= 1) {
+        const ev = events[i]
+        if (ev !== undefined && (ev.type as string) === eventType) {
+          return ev.data as Readonly<Record<string, unknown>>
+        }
+      }
+      return undefined
+    }
+
+    const existingSandboxPolicy = ctx.reflect.get('sandboxPolicy') as {
+      defaultMode?: string
+      overrideOf?: (session: Session) => string | undefined
+      resolve?: (request?: { readonly session?: Session }) => { readonly mode?: string }
+    }
+    existingSandboxPolicy.defaultMode = 'workspace-write'
+    existingSandboxPolicy.overrideOf = (session: Session) => {
+      const ev = readLastEventData(session, 'sandbox/mode')
+      return typeof ev?.['mode'] === 'string' ? ev['mode'] : undefined
+    }
+    existingSandboxPolicy.resolve = (request?: { readonly session?: Session }) => ({
+      mode:
+        (request?.session !== undefined
+          ? existingSandboxPolicy.overrideOf?.(request.session)
+          : undefined) ?? 'workspace-write',
+    })
+
+    let pinOnCreatedMode: 'workspace-write' | 'danger-full-access' = 'workspace-write'
+    ctx.on('agent/created', ({ agent }) => {
+      if (agent.session.header.origin === 'subagent') {
+        ;(agent.session as unknown as { append(t: string, d: unknown): void }).append(
+          'sandbox/mode',
+          { mode: pinOnCreatedMode },
+        )
+      }
+    })
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootSession = mock.createMockAgent('sess-pin-initial')
+    await mock.commands.get('beat')!.handler({
+      commandId: 'cmd-pin-initial' as never,
+      agent: rootSession.agent,
+      rawInput: 'verify pinInitialPermission default sandbox compatibility',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    rootSession.agent.session.append('turn/start', { turn: 1 })
+    rootSession.agent.session.append(
+      'assistant/message',
+      {
+        turn: 1,
+        step: 1,
+        message: createAssistantMessage({
+          content: [{ type: 'text', text: 'COORD_UNSWITCHED_FACT' }],
+          source: { provider: 'mock', model: 'mock-fast' },
+        }),
+        stream: [],
+      },
+      { surfaceOp: 'append' },
+    )
+    rootSession.agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+
+    const coordSwarm = rootSession.tools.get('swarm')!
+    const rootExec = {
+      agent: rootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    const orchestrator = ctx.agySwarm.getSwarm('sess-pin-initial')!
+
+    const okRes = (await coordSwarm.execute(
+      {
+        action: 'add',
+        name: 'child-default-pin',
+        fork: 'coordinator',
+        brief: 'default mode pinned at agent/created should succeed',
+      },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(okRes).toMatchObject({ ok: true })
+    const createdHandle = mock.agents.get(mock.agentCreates[0]!.sessionId)!
+    expect(readLastEventData(createdHandle.agent.session, 'sandbox/mode')).toEqual({
+      mode: 'workspace-write',
+    })
+
+    pinOnCreatedMode = 'danger-full-access'
+    const headBeforeFail = orchestrator.board.head
+    const badRes = (await coordSwarm.execute(
+      {
+        action: 'add',
+        name: 'child-bad-pin',
+        fork: 'coordinator',
+        brief: 'mismatched elevated mode pinned at agent/created must fail closed',
+        workspace: 'share',
+      },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(Object.keys(badRes).sort()).toEqual(['code', 'ok', 'reason'])
+    expect(badRes['ok']).toBe(false)
+    expect(badRes['code']).toBe('fork_boundary_unsupported')
+    expect(orchestrator.board.member('child-bad-pin')).toBeNull()
+    expect(orchestrator.board.head).toBe(headBeforeFail)
+    expect(mock.agents.get(mock.agentCreates[1]!.sessionId)).toBeUndefined()
+  })
+
   it('cleans up DSH child handles, writable roots, subagent names, and knownChildSessions on mid-batch partial_failure while unlocking coordinator tools on next turn', async () => {
     const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-partial-host-'))
     const ws = join(root, 'ws')
