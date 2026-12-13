@@ -2,7 +2,7 @@
   <img src="https://raw.githubusercontent.com/Rheasilvia/dsh-swarmbeat/main/docs/brand/swarmbeat-banner.svg" width="720" alt="SwarmBeat">
 </p>
 <p align="center"><strong>Parallel agents. One shared board.</strong></p>
-<p align="center">English · <a href="README.zh.md">简体中文</a> · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.3">v0.1.3 Release</a></p>
+<p align="center">English · <a href="README.zh.md">Simplified Chinese</a> · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.3">v0.1.3 Release</a></p>
 
 Ask one agent to check the commands in a README, another to check the defaults, and a verifier to review both findings. **SwarmBeat** lets you follow all three in one [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH) conversation.
 

@@ -1,6 +1,6 @@
 # Domain Docs
 
-How the engineering skills should consume this repo's domain documentation when exploring the codebase.
+Write core project documentation in English, including the glossary, architecture decisions, and evaluation plans. Keep translations of user guides in separate locale-specific files.
 
 ## Before exploring, read these
 

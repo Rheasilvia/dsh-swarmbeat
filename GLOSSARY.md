@@ -1,68 +1,74 @@
-# dsh-swarmbeat Glossary
+# SwarmBeat glossary
 
-Antigravity Native Swarm 协作编排协议与 DeepSeek Harness 插件架构的统一领域词表。文档、ADR、需求规格、测试与代码标识符统一使用本词表定义的术语，禁止同义漂移。
+Use these terms consistently in design decisions, specifications, code, and tests for the Antigravity Native Swarm protocol and its DeepSeek Harness (DSH) integration.
 
-## Swarm 角色与成员
+## Roles and membership
 
-- **协调者（Coordinator）**：负责将目标拆解为互不冲突的 **工作切片**、向 **工作者** 派发 **任务简报**、集成交付物并维持协作推进的主会话角色。_Avoid_: 协调器, 主控官。
-- **工作者（Worker）**：在独立会话上下文与隔离工作区中执行具体任务、读取 **消息板** 并向 **协调者** 汇报结果的具名协作角色。_Avoid_: 任务工作者, 工人, 从属代理。
-- **验证者（Verifier）**：以独立视角针对全部契约与边界条件执行测试及复核、避免作者自我确认偏差的具名 **工作者**。_Avoid_: 质检员, 审校员。
-- **监控者（Monitor）**：按周期检查 **消息板** 与 **成员表** 状态、发现 **全局停滞** 后定向催促并向 **协调者** 上报的辅助角色。_Avoid_: 守望者, 巡检员。
-- **概览维护者（Narrator）**：以只读方式观察 **消息板** 并生成面向用户的全局进度视图与自定义展示页的辅助角色。_Avoid_: 叙述者, 播报员。
-- **成员表（Roster）**：记录当前协作组内所有具名成员的身份标识、状态、阅读游标及频道订阅缓存的成员清单数据结构。_Avoid_: 成员名单, 名单, 花名册。
+- **Coordinator** — The member in the root session who splits the user's goal into **Slices**, assigns work through **Briefs**, integrates results, and keeps the swarm moving.
+- **Worker** — A named member who owns a **Slice**, works in an independent session, and reports progress on the **Board**. Workers may share a workspace or use separate working copies.
+- **Verifier** — A **Worker** who checks the full contract and edge cases independently of the authors.
+- **Monitor** — A member who periodically checks the **Board** and **Roster** for an **All-Waiting Stall**, nudges the member who can resolve it, and alerts the **Coordinator**.
+- **Narrator** — A read-only observer of the **Board** who maintains the user's overview of progress.
+- **Roster** — The record of member identities, lifecycle states, read cursors, and channel subscriptions for one swarm.
 
-## 消息板与频道
+## Board and channels
 
-- **消息板（Board）**：所有成员共享的唯一追加式协作日志，按单调递增序号记录 **任务简报**、进度、问答与 **控制记录**。_Avoid_: 读板, 公告栏, 聊天板。
-- **消息（Message）**：写入 **消息板** 的单条普通通信条目（持久化层称记录，写入动作称发布消息），可携带 `@` 提及目标与所属频道。_Avoid_: 贴文, 帖子, 发帖。
-- **控制记录（Control Record）**：写入 **消息板** 用于声明频道创建、归档及成员订阅变更的元数据条目，不计入未读数亦不触发 **唤醒信号**。_Avoid_: 频道移动记录。
-- **消息板最新序号（Head）**：追加式 **消息板** 当前已分配的最大单调递增序号，用于衡量成员游标滞后与未读范围。
-- **任务简报（Brief）**：**协调者** 在创建或唤醒 **工作者** 时发布的公开结构化指令，明确其所有权边界、验收标准与约束。_Avoid_: 简讯, 私聊指令。
-- **工作切片（Slice）**：从总目标中按文件或模块边界切分出的独立垂直子任务，供单个 **工作者** 在不冲突前提下并行推进。
+- **Board** — The swarm's shared, append-only log of **Briefs**, progress reports, questions, answers, and **Control Records**. Sequence numbers increase with each entry.
+- **Message** — An ordinary communication posted to the **Board**. It may identify a channel and mention members.
+- **Control Record** — A **Board** entry that creates or archives a channel or changes subscriptions. It neither increases unread counts nor triggers a **Wakeup Signal**.
+- **Head** — The highest sequence number assigned on the **Board**. It provides a reference for cursor lag and unread ranges.
+- **Brief** — A public assignment for a **Worker** that defines ownership, constraints, and acceptance criteria. It includes any requirements added or changed during the current **Turn**.
+- **Slice** — An independently assignable part of the goal with a defined owner and clear boundaries, such as a file or module.
 
-## 调度与生命周期
+## Scheduling and lifecycle
 
-- **挂起等待（Park）**：空闲成员在确认无待处理提及后进入零 token 消耗的阻塞等待状态，直至收到新的 **唤醒信号**。_Avoid_: 停泊, 睡着。
-- **挂起守卫（Park Guard）**：在成员请求 **挂起等待** 或结束当前 **执行轮次** 时，校验其是否仍存在未读提及并拒绝过早挂起的保护钩子。
-- **等待起点序号（wait_since）**：成员开始 **挂起等待** 时记录的 **消息板** 基准序号，用于限定后续 **唤醒信号** 匹配的起始边界。
-- **唤醒信号（Wakeup Signal）**：通过 `@name`、`@all` 或 `@#channel` 等显式提及触发、将处于 **挂起等待** 状态的成员恢复执行的调度事件。
-- **未触发唤醒诊断（Missed-Doorbell Diagnostic）**：针对目标成员虽处于 **挂起等待** 但未满足唤醒条件（如序号早于 **等待起点序号**）的异常情况所生成的诊断提示。
-- **丢失唤醒（Missed Wakeup）**：本应唤醒目标成员的提及消息因时序或游标判定偏差而未能将其恢复执行的并发故障。
-- **催促提醒（Nudge）**：向长期未读取 **消息板** 新消息或未及时处理的成员发出的系统级提示，并用已提醒序号避免重复触发。
-- **全局停滞（All-Waiting Stall）**：所有成员均处于等待状态且协作任务尚未完成、无外部输入则无法继续推进的活性阻塞状态。
-- **终止（Kill）**：永久结束指定成员生命周期并清理其隔离工作区的不可逆操作，已终止成员的名称不可复用。
-- **重新激活（Revive）**：将进程重启后处于 `stopped` 状态的成员通过显式提及恢复为可运行状态。
+- **Park** — Enter an idle wait after checking for unread mentions. A parked member consumes no model tokens until a **Wakeup Signal** arrives.
+- **Park Guard** — The check that prevents a member from parking or ending a **Turn** with an unread mention that still requires attention.
+- **Wait cursor** (`wait_since`) — The **Board** sequence number at which a member begins waiting for new **Wakeup Signals**.
+- **Wakeup Signal** — An event that resumes a parked member, such as a matching `@name`, `@all`, or `@#channel` mention.
+- **Missed-Doorbell Diagnostic** — An explanation of why a message did not wake a parked member, for example when its sequence number precedes the **Wait cursor**.
+- **Missed Wakeup** — A failure to deliver a qualifying **Wakeup Signal** because of event ordering or cursor handling.
+- **Nudge** — A reminder to a member who has fallen behind on the **Board**. The last reminder sequence prevents repeated reminders for the same backlog.
+- **All-Waiting Stall** — A state in which unfinished work cannot progress without intervention because all members responsible for it are waiting.
+- **Kill** — Permanently end a member's participation, release its isolated workspace, and reserve its name against reuse.
+- **Revive** — Return a stopped member to active service through a mention, for example after a process restart.
+- **Reuse** — Give follow-up work to an existing **Worker** in its current session, preserving its identity and history.
+- **Finished** — The state entered when the **Coordinator** posts `[done]` without a mention. Waiting ends, remaining ordinary workers stop, root tool restrictions lift, and the **Swarm Status Bar** closes.
+- **Reopen** — Resume a finished swarm in the same root session with `/beat`. The **Board** retains its sequence and gains a `[reopened]` separator.
 
-## 上下文交接与工作区
+## Context handoff
 
-- **冷启动（Starts Fresh）**：新成员在不继承 **协调者** 私有对话历史的前提下，以空上下文和 **任务简报** 初始化会话。
-- **会话分叉（Fork）**：将源成员在分叉点之前的完整 **会话记录** 逐条深拷贝至新成员，并在末尾注入上下文边界声明的无损交接方式。
-- **分叉前言（Fork Preamble）**：在 **会话分叉** 生成的新会话中紧随 `<fork_notice>` 注入的前导说明，用于交代新成员的身份、任务归属与隔离约束。
-- **执行轮次（Turn）**：模型从接收输入触发推理、执行工具调用直至产生本轮输出或进入 **挂起等待** 的完整一次执行周期。
-- **会话记录（Transcript）**：单个成员在历次 **执行轮次** 中累积的完整消息、推理与工具调用历史。
+- **Turn** — One cycle of a member receiving input, using tools, and reaching an outcome. A recorded failure or cancellation also ends a turn.
+- **Transcript** — The ordered history of a member's conversation, including messages, reasoning records, tool calls, and results across **Turns**.
+- **Cold start** (starts fresh) — A new member begins with a **Brief** and no inherited **Transcript**.
+- **Fork Point** — The boundary immediately after the most recent **Turn** that ended before the fork request. A source with only metadata or an open first turn has no fork point.
+- **Fork** — A new member receives an independent copy of the source member's **Transcript** through the **Fork Point**, inclusive. Later activity in either session stays local to that session.
+- **Fork Preamble** — The introduction after `<fork_notice>` that identifies the new member, explains whose history it inherited, and distinguishes prior plans from its own assignment.
 
-## DeepSeek Harness 插件术语
+## Scheduling and evaluation
 
-- **SwarmBeat** 是插件展示名，GitHub 仓库为 [Rheasilvia/dsh-swarmbeat](https://github.com/Rheasilvia/dsh-swarmbeat)，安装包名为 `dsh-swarmbeat`。新任务使用 `/beat`。历史会话入口见 [ADR-0015](docs/adr/0015-beat-command-and-legacy-session-history.md)。
+- **Scheduling Policy** — The guidance that members use to choose between **Reuse**, a **Cold start**, and a **Fork** when assigning a **Slice**.
+- **Task Acceptance** — An independent check that the deliverable satisfies the task and every critical constraint. A swarm can be **Finished** and still fail acceptance.
 
-- **包合集（Bundle）**：声明 `dsh.bundle.patch` 的可安装 npm 包，向 profile 贡献 Cordis 配置补丁行。
-- **配置档案（Profile）**：`$DSH_HOME/profiles/<name>` 下的可运行组合目录，声明 `dsh.profile.bundles` 与本地 `cordis.patch.yml`。
-- **深度模块（Deep Module）**：通过显式声明的窄入口隐藏内部协作实现、仅允许外部经由入口导入的高内聚模块单元。
-- **接缝（Seam）**：在不修改调用方的前提下可替换实现的接口位置。
-- **动态客户端插件（Dynamic Client Plugin）**：声明 `dsh.client.platform: "web"` 并通过 `window.__ModuleLoader__.load` 懒加载注册的浏览器插件包。
-- **插槽（Slot）**：DSH Web 客户端通过 `ctx.slots.register` / `ctx.slots.inject` 挂载 React 视图扩展点的机制。
-- **Swarm 激活命令（`/beat`）**：在根会话中按需启用 Swarm 编排模式、初始化消息板并解锁协调者控制工具的斜杠命令。旧命令 `/agy-swarm` 只用于展示历史会话。
-- **代理运行时适配器（SwarmAgentAdapter）**：隔离 Swarm 核心编排器与具体宿主运行时（测试脚本适配器或 DSH `ctx.subagents`/`ctx.agents` 适配器）的接缝接口。
-- **会话投影（SessionProjection `agySwarm`）**：挂载于协调者根会话的轻量只读视图状态，用于跨 Web 与 Desktop 实时推送 Swarm 摘要与成员状态。
-- **只读连接桥（`connection.fetch`）**：DSH 提供的跨 Web 与 Electron Desktop 的受鉴权 HTTP 与 SSE 路由通道，承载只读消息板查询与实时事件流。
-- **唤醒通知（Board Wake Notice）**：由消息板事件触发、以自定义非用户消息源（`agy-swarm/board-wake`）投递给休眠成员的折叠式上下文通知，保持整个协作归属同一对话分组。_Avoid_: 伪用户消息, 假气泡。
-- **实时状态栏（Swarm Status Bar）**：活跃协作期间停靠于主会话输入框上方（`conversation.input.dock`）的常驻状态条，展示运行中成员胶囊、最新消息板摘要与看板入口。_Avoid_: 底部浮窗, 进度横幅。
-- **完成态（Finished）**：协调者发布无 `@` 提及的 `[done]` 后协作组进入的终态，退出等待态、停止残留普通工作者、解除根会话工具限制并收起实时状态栏。_Avoid_: 已关闭, 归档锁定。
-- **重开协作（Reopen）**：在同一根会话已进入完成态后再次执行 `/beat`，复用原消息板序号、清除完成标记并写入 `[reopened]` 分隔记录以启动新一轮协作。_Avoid_: 重建看板, 清空重启。
-- **派生概览（Derived Overview）**：当协作组未启用概览维护者或 `view.json` 尚未写入时，由投影快照与消息板记录自动聚合生成的只读兜底概览视图。_Avoid_: 默认占位页, 假概览。
-- **命令药丸（Command Pill）**：用户消息开头 `/beat` 或历史消息中的 `/agy-swarm` 经由 DSH `UserText` 规则解析后渲染的行内徽章组件，可交互态点击直达右侧消息板。_Avoid_: 命令标签, 快捷按钮。
-- **图谱回放（Graph Replay）**：基于消息板全量历史消息与成员快照在客户端纯函数派生的时间轴拓扑视图，支持按序号逐帧回放提及关系、`@all` 广播展开与无提及发帖状态。_Avoid_: 动画回放器, 历史重演。
-- **唤醒合批（Wake Coalescing）**：面向协调者开启的短时前导聚合窗口，将密集到达的多条提及合成为单次批量唤醒递交，避免主对话被拆分为大量碎片回合。_Avoid_: 防抖丢弃, 延迟忽略。
-- **静默检查点（Silent Checkpoint）**：工作者在不 `@coordinator` 的前提下向消息板发布阶段性 `[checkpoint]` 进展，将进度沉淀在消息板而不额外唤醒协调者回合。_Avoid_: 隐藏日志, 静默丢包。
-- **消息板同步存储（Board Sync Store）**：按客户端插件实例创建的纯内存只读状态存储，经由 **只读连接桥（`connection.fetch`）** 同步多组 **消息板（Board）** 快照、消息流、概览与标签切换请求，不替代服务端持久化权威。_Avoid_: 前端消息缓存库, 全局看板状态, 本地消息库。
-- **客户端偏好存储（UI Preferences Store）**：按客户端插件实例创建的版本化只读/可写界面偏好存储，经由可替换的存储接缝（生产 `localStorage` 或测试内存适配器）以 Schema 校验与有界 LRU 持久化图谱回放、面板标签与折叠偏好，严守 ADR-0003 绝不落盘消息板或成员表领域事实。_Avoid_: 本地领域缓存, 前端数据库, 全局设置单例。
+## DeepSeek Harness integration
+
+- **SwarmBeat** — The plugin distributed as `dsh-swarmbeat` from [Rheasilvia/dsh-swarmbeat](https://github.com/Rheasilvia/dsh-swarmbeat). See [ADR-0015](docs/adr/0015-beat-command-and-legacy-session-history.md) for historical sessions.
+- **Bundle** — An installable npm package that contributes Cordis configuration to a **Profile** through `dsh.bundle.patch`.
+- **Profile** — A runnable set of bundles and local settings under `$DSH_HOME/profiles/<name>`, configured by `dsh.profile.bundles` and `cordis.patch.yml`.
+- **Deep Module** — A cohesive module that exposes a small public interface and keeps its internal collaboration private.
+- **Seam** — A boundary where an implementation can be replaced without changing its callers.
+- **Dynamic Client Plugin** — A browser plugin that declares `dsh.client.platform` as `web` and loads on demand through the host module loader.
+- **Slot** — A DSH extension point where a client plugin registers or injects a view.
+- **Swarm activation command** (`/beat`) — The root-session command that starts or reopens a swarm, prepares the **Board**, and enables **Coordinator** tools. Historical `/agy-swarm` entries remain viewable.
+- **SwarmAgentAdapter** — The **Seam** between swarm orchestration and the runtime that creates and drives member sessions.
+- **Session Projection** (`agySwarm`) — A read-only summary of swarm and member state attached to the root session for Web and Desktop clients.
+- **Read-only connection bridge** (`connection.fetch`) — The authenticated HTTP and server-sent event channel that delivers board queries and updates to Web and Desktop clients.
+- **Board Wake Notice** — A collapsible notification that delivers board activity within the current conversation group and identifies the **Board** as its source.
+- **Swarm Status Bar** — The live display above the composer that shows active members, recent board activity, and a shortcut to the **Board**.
+- **Derived Overview** — A read-only progress summary computed from the current snapshot and **Board** when no **Narrator** maintains an overview.
+- **Command Pill** — An inline badge for a leading `/beat` or historical `/agy-swarm` command that opens the corresponding **Board**.
+- **Graph Replay** — A view of the communication graph at successive **Board** entries, including targeted mentions, broadcasts, and messages without mentions.
+- **Wake Coalescing** — Grouping closely spaced mentions into one delivery to the **Coordinator** while preserving all unread messages.
+- **Silent Checkpoint** — A **Worker** progress report marked `[checkpoint]` that omits `@coordinator` so routine updates do not wake the **Coordinator**.
+- **Board Sync Store** — Per-client, in-memory state for board snapshots, messages, overviews, and tab requests across swarms. The host owns the durable records.
+- **UI Preferences Store** — Per-client storage for versioned display preferences such as replay controls, selected tabs, and collapsed views. **Board** and **Roster** data stay outside this store.

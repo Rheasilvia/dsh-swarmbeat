@@ -8,75 +8,76 @@
 
 ## Context
 
-在完成 ADR-0008 至 ADR-0011 的多轮重构后，`dsh-agy-swarm` 在包结构、前后端分层与构建风格上仍存在六类结构性摩擦：
+Six structural problems remained after ADR-0008 through ADR-0011.
 
-1. **`src/packages/*/lib/` 多层嵌套与官方 DSH 插件风格割裂**：7 个子包统一套在 `src/packages/<name>/lib/` 下，而官方 DSH 插件（如 `dsh-experimental-liveshare`、`dsh-deepseek-chat-import`）直接以运行时域组织 `src/`；同时根目录还保留了多余的 `src/client.ts` 薄转发。
-2. **文件名前缀平铺（Prefix-Stutter）**：尽管 ADR-0011 已将编排器与 DSH 适配器拆分为 GoF 协作者，但 `orchestrator-*`（7 个）、`scripted-*`（5 个）、`dsh-*`（6 个）、`board-*`（8 个）与 `wake-*`（3 个）仍平铺在各 `lib/` 目录中，缺少按 GoF 协作者或职责划分的语义子目录。
-3. **测试代码、仿真夹具与薄脚手架混入 `src/`**：`ScriptedSwarmAdapter` 及 4 套仿真场景、`SwarmPlaygroundWorkbench`、演练场词典/偏好、共用场景夹具以及 126 行巨型 `client/testing.ts` barrel 均驻留在 `src/` 下，既拉宽了生产声明与源码树，又需要额外的隔离特例规则；同时 `board/wake` 的 `descriptor.ts`、`swarm/manifest.ts` 与 9 行 `workspace/modes.ts` 属于无生产调用的极薄脚手架模块。
-4. **前端特性半分组、状态/Hook 混放**：`client/lib/views/` 中 `board/` 与 `graph/` 已按特性内聚，但仍有 7 组视图文件散落在 `views/` 顶层；`state/` 同时混放纯状态机与 React Hook（`useBoardSync.ts` 与混导 Hook 的 `ui-preferences-store.ts`）。
-5. **根目录图标与冗长导出**：`icon.svg` 位于仓库根目录，且 `package.json#exports` 多配了一条与根 `icon` 重复的 `"./icon"` 导出。
-6. **路径别名偏离前端习惯**：`package.json` `"imports"` 采用 `#` 前缀，而前端开发更熟悉 `@` 前缀（`@shared`、`@host/*`、`@client/*`、`@fixtures/*`）；直接切换到 `tsconfig.json` `paths` 若不配合声明打包会导致已发布 `.d.ts` 泄漏未解析别名。
+1. Seven packages repeated the `src/packages/<name>/lib/` nesting. DSH plugins such as `dsh-experimental-liveshare` and `dsh-deepseek-chat-import` organize `src/` by runtime. Our root also had an extra `src/client.ts` forwarding module.
+2. ADR-0011 separated the orchestrator and DSH adapter into collaborators, but files still sat in flat directories. Seven names started with `orchestrator-`, five with `scripted-`, six with `dsh-`, eight with `board-`, and three with `wake-`.
+3. `ScriptedSwarmAdapter` and four scenarios, `SwarmPlaygroundWorkbench`, playground locales and preferences, shared fixtures, and a 126-line `client/testing.ts` barrel expanded the production tree and declarations. They required special isolation rules. The board and wake descriptors, `swarm/manifest.ts`, and the nine-line `workspace/modes.ts` had no production callers.
+4. Only `board/` and `graph/` had feature directories under `client/lib/views/`. Seven groups of views remained at the top level. `state/` mixed pure state machines with React hooks in `useBoardSync.ts` and `ui-preferences-store.ts`.
+5. `icon.svg` sat at the repository root. The `./icon` export duplicated the package's `icon` field.
+6. The package used `#` subpath imports. The client team preferred `@shared`, `@host/*`, `@client/*`, and `@fixtures/*`, but switching directly to TypeScript paths would leave unresolved aliases in published declarations.
 
-本 ADR 在保留 **ADR-0001** 第 1、3、4 项核心决策（单根 DSH Bundle、独立 Vite 8 演练场、机械化零注释策略）的基础上，统一确定面向 DSH 插件惯例与现代前端工程实践的目标架构。
+Keep decisions 1, 3, and 4 from ADR-0001 covering a single root bundle, a standalone Vite 8 playground, and mechanical enforcement of the zero-comment rule.
 
 ## Decisions
 
-### 1. DSH 运行时三域布局（`src/{shared,host,client}/`），取消 `src/packages/` 与 `lib/`
+### 1. Organize production code by runtime
 
-- **`src/` 100% 只含生产代码**：顶层保留薄宿主入口（`src/index.ts`、`src/tools.ts`、`src/commands.ts`、`src/css-modules.d.ts`）与三大运行时域：
-  - `src/shared/`：纯同构叶模块（协议类型、常量、角色策略、成员生命周期状态机、提及解析、提示词构建、线缆 Zod Schema），严禁引入 `node:*` 与 `react`。
-  - `src/host/`：Node 运行时后端与插件实现，按领域与 GoF 协作者拆分子目录——`board/`、`wake/`、`workspace/`、`swarm/`（含 `orchestrator/` 子目录）、`adapter/`（DSH Cordis 适配器及策略/组合器/目录/注册表）、`plugins/`（工具与命令插件定义），以及 `service.ts`、`http-api.ts`、`projection.ts`、`config.ts`、`index.ts`、`tools.ts`、`commands.ts`。剥离 `board-`、`wake-`、`orchestrator-`、`dsh-` 等冗余前缀。
-  - `src/client/`：浏览器端动态插件。**删除多余的 `src/client.ts` 薄转发**，由 `tsdown` 直接以 `src/client/index.ts` 作为入口构建 `lib/client.js`，并将 `package.json#exports["./client"].types` 对齐至 `./lib/types/client/index.d.ts`。
-- 仍严格遵守客户端导出纪律：`src/client/index.ts` 仅导出 Cordis 动态加载所需的 `{ inject, apply }`；为 `playground/` 与测试保留窄内部缝隙 `src/client/{sync,prefs,ui}.ts`（不写入 `package.json#exports`）。
+Reserve `src/` for production. Keep `src/index.ts`, `src/tools.ts`, and `src/commands.ts` thin and retain `src/css-modules.d.ts`. Remove the intermediate `src/packages/` and per-package `lib/` directories.
 
-### 2. 根目录资产收整与 DSH Manifest 清理
+- `src/shared/` contains portable leaf modules for protocol types, constants, role policy, member lifecycle, mention parsing, prompt construction, and Zod wire schemas. Keep Node and React dependencies out.
+- `src/host/` contains the Node runtime and plugin. Group collaborators in `board/`, `wake/`, `workspace/`, `swarm/` with `orchestrator/`, `adapter/` with Cordis strategies, composers, catalogs, and registries, and `plugins/` with tool and command definitions. Keep `service.ts`, `http-api.ts`, `projection.ts`, `config.ts`, `index.ts`, `tools.ts`, and `commands.ts` at the host boundary. Drop redundant filename prefixes.
+- `src/client/` contains the browser plugin. Remove `src/client.ts` and build `lib/client.js` directly from `src/client/index.ts` with `tsdown`. Point `package.json#exports["./client"].types` at `./lib/types/client/index.d.ts`.
 
-- 将 `icon.svg` 迁至 `assets/icon.svg`，同步更新 `package.json` 的 `"icon"`、`"files"` 以及子插件导出 `"./tools/icon"`、`"./commands/icon"` 指向 `./assets/icon.svg`。
-- 移除 `package.json#exports` 中冗余的 `"./icon"` 导出，仅保留根 `"icon"` 字段与子入口 `<specifier>/icon`（与 `@deepseek-ai/dsh-package-manifest` 一致）。
+Export only `inject` and `apply` from the Cordis client entry point. Keep `src/client/{sync,prefs,ui}.ts` available to tests and the playground, outside the package exports.
 
-### 3. 前端六层特性优先架构（`src/client/`）与独立演练场
+### 2. Consolidate assets and clean up the DSH manifest
 
-- 将客户端内部重组为严格单向的六层结构，明确分离框架无关状态与 React 适配：
-  1. `domain/`（无 React，含 `locales/{index,en,zh}.ts`）
-  2. `state/`（**无 React**，拆分为 `board-sync/` 与 `preferences/` 纯状态机与存储引擎）
-  3. `hooks/`（`useBoardSync.ts`、`useUiPreferences.ts`）
-  4. `components/`（共享 UI 原语与 `tokens.module.css`）
-  5. `features/`（按特性内聚：`board/`、`graph/`、`chat/`、`session/`）
-  6. `dsh/`（DSH 插槽装配、活动源与命令规则）
-- 将 `SwarmPlaygroundWorkbench`（含样式）、`playground-locales` 与 `playground-preferences` 彻底迁出 `src/client/` 至根目录 `playground/src/`，**删除 `src/client/preview.tsx`**；演练场仅通过 `@client/{ui,prefs,sync}` 与 `@fixtures/swarm-scenarios` 装配，不再需要依赖客户端包内的隔离特例。
+Move the icon to `assets/icon.svg`. Update `icon`, `files`, `./tools/icon`, and `./commands/icon` in `package.json`. Remove the redundant `./icon` export. The root field and subplugin `<specifier>/icon` entries follow the contract in `@deepseek-ai/dsh-package-manifest`.
 
-### 4. 纯净测试隔离、中性夹具、去 Barrel 与删减薄脚手架
+### 3. Separate six client layers and isolate the playground
 
-- **测试统一迁至根目录 `tests/`**：按 `tests/shared/`、`tests/host/`、`tests/client/`（含 `unit/`、`helpers/` 与组件行为/无障碍测试）、`tests/integration/` 组织。
-- **迁出 `ScriptedSwarmAdapter` 与共享夹具**：将 `ScriptedSwarmAdapter` 及 4 套仿真场景从 `src/` 迁至 `tests/host/swarm/scripted/`；将 4 套共享场景夹具迁至独立中立目录 `tests/fixtures/swarm-scenarios/`（经 `@fixtures/swarm-scenarios` 供 `playground/` 与 `tests/client/` 平等复用，消除反向依赖）。
-- **删除 126 行 `client/testing.ts` 大 barrel**：组件与集成测试一律走真实边界 `@client/{sync,prefs,ui}`；纯算法与纯状态机单测统一收归 `tests/client/unit/` 并由 `.dependency-cruiser.cjs` 显式放行直测 `@client/domain/*` 与 `@client/state/*`。
-- **删除无生产调用的薄脚手架**：删除 `board/descriptor.ts`、`wake/descriptor.ts` 与 `swarm/manifest.ts` 及其仅用于自测的导出；将 9 行 `workspace/modes.ts` 内联回 `workspace/manager.ts`。
+Each layer may depend on earlier layers in the following order.
 
-### 5. `@` 路径别名（`tsconfig.json#paths`）与声明发布安全
+1. `domain/` contains pure domain logic and `locales/{index,en,zh}.ts`.
+2. `state/` contains React-free `board-sync/` and `preferences/` stores.
+3. `hooks/` contains `useBoardSync.ts` and `useUiPreferences.ts`.
+4. `components/` contains shared view primitives and `tokens.module.css`.
+5. `features/` groups `board/`, `graph/`, `chat/`, and `session/`.
+6. `dsh/` registers slots, activity sources, and command rules.
 
-- 使用 `tsconfig.json` `compilerOptions.paths` 统一配置 `@shared`、`@shared/prompts`、`@host`、`@host/{tools,commands,board,wake,workspace,swarm,adapter}`、`@client`、`@client/{sync,prefs,ui}`、`@client/{domain,state,hooks,components,features,dsh}/*` 及 `@fixtures/*`，替代 `package.json#imports`（`#`）。
-- 构建与测试工具链零新增外部依赖：
-  - Vite 8 / Vitest 4 启用原生 `resolve.tsconfigPaths: true`（测试与演练场共享同一配置解析）。
-  - 更新 `tsdown.config.ts` 的 `createClientCssPlugin` 支持解析 `@client/*` CSS Module。
-  - 升级 `build:types`（利用 `tsdown` 内置 `rolldown-plugin-dts` 开启 `emitDtsOnly: true` 与 `sourcemap: true`）打包生成 `lib/types/`，由 `tests/integration/bundle.test.ts` 机械断言全部产出 `.d.ts` 文件中**零未解析的 `@shared` / `@host` / `@client` / `@fixtures` 别名泄漏**。
+Move `SwarmPlaygroundWorkbench`, its styles, `playground-locales`, and `playground-preferences` to `playground/src/`. Delete `src/client/preview.tsx`. The playground assembles the client through `@client/{ui,prefs,sync}` without exceptions to the dependency rules.
 
-### 6. 显式入口白名单（Explicit-Allowlist）深模块守卫
+### 4. Separate tests and fixtures from production
 
-- 升级 `.dependency-cruiser.cjs`，以“显式声明各模块公开入口白名单”替代单纯按 `src/packages/<name>/` 深度判定，强制执行：
-  - **私有内部隔离**：跨模块与来自 `tests/`（`tests/client/unit/` 白名单直测 `domain/` 与 `state/` 除外）及 `playground/` 的导入只能命中显式公开入口。
-  - **三域与运行时隔离**：`shared/` 与 `client/` 禁止引入 `node:*`；`shared/` 为纯叶模块；`host/` 与 `client/` 双向隔离；`host/` 内部严格单向 DAG（`board`/`workspace` → `wake` → `swarm` → `adapter`/`service`/`http-api`/`plugins`）。
-  - **客户端六层单向依赖**：`domain/` → `state/` → `hooks/` → `components/` → `features/` → `dsh/`，且 `domain/` 与 `state/` 禁止引入 `react`。
-  - **演练场隔离**：`playground/` 禁止引入 `src/client/index.ts`、`src/client/dsh/` 与 `src/host/`。
-- `.oxlintrc.json` 同步在 `src/**/*.{ts,tsx}` 上实施 `max-lines: 400` 与 `no-restricted-imports`（禁止 `../../*`）。
+- Move tests to `tests/shared/`, `tests/host/`, `tests/client/`, and `tests/integration/`. Keep client unit tests, helpers, component tests, and accessibility checks under `tests/client/`.
+- Move `ScriptedSwarmAdapter` and its four scenarios to `tests/host/swarm/scripted/`. Share the four independent scenario fixtures through `@fixtures/swarm-scenarios` from `tests/fixtures/swarm-scenarios/` so the playground and client tests can both import them.
+- Remove the `client/testing.ts` barrel. Component and integration tests use `@client/{sync,prefs,ui}`. Put pure algorithm and state-machine tests under `tests/client/unit/`, explicitly allowed to import `@client/domain/*` and `@client/state/*`.
+- Delete `board/descriptor.ts`, `wake/descriptor.ts`, `swarm/manifest.ts`, and their test-only exports. Inline `workspace/modes.ts` in `workspace/manager.ts`.
 
-## Considered Options
+### 5. Resolve aliases and publish portable declarations
 
-1. **顶层骨架**：保留 `src/packages/*` vs 取消包装层并向官方 DSH 插件风格靠拢。选择后者，使生产源码树直观表达 DSH 的 `shared / host / client` 运行时边界。
-2. **图标位置**：保留根 `./icon.svg` 对齐 27 个官方插件 vs 迁入 `assets/icon.svg`。`dsh-package-manifest` 仅要求 relative path ≤ 256 KiB 且 realpath 位于包目录内，选择迁入 `./assets/icon.svg` 以保持仓库根目录整洁，并保留此权衡记录避免后续误改回根目录。
-3. **路径别名风格**：保留 Node 原生 `#` subpath imports vs 切换前端惯用的 `@` 别名。选择 `@` 别名并配合 `rolldown-plugin-dts` 打包 `.d.ts` 与 `bundle.test.ts` 泄漏断言，兼顾前端可读性与 npm 包声明发布安全。
+Replace `package.json#imports` with `tsconfig.json` paths for `@shared`, `@shared/prompts`, `@host`, `@host/{tools,commands,board,wake,workspace,swarm,adapter}`, `@client`, `@client/{sync,prefs,ui}`, `@client/{domain,state,hooks,components,features,dsh}/*`, and `@fixtures/*`.
+
+Use the existing toolchain. Enable `resolve.tsconfigPaths: true` in Vite 8 and Vitest 4. Extend `createClientCssPlugin` in `tsdown.config.ts` to resolve `@client/*` CSS Modules. Have `build:types` bundle `lib/types/` using the `rolldown-plugin-dts` support in `tsdown` with `emitDtsOnly: true` and `sourcemap: true`. In `tests/integration/bundle.test.ts`, reject any unresolved `@shared`, `@host`, `@client`, or `@fixtures` alias in emitted `.d.ts` files.
+
+### 6. Enforce explicit public entry points
+
+Replace the old package-depth checks in `.dependency-cruiser.cjs` with explicit entry point allowlists.
+
+- Cross-module, test, and playground imports use public entry points, with the unit-test exceptions above.
+- Keep `shared/` a leaf and keep `node:*` out of both `shared/` and `client/`. Isolate host and client in both directions. Order host layers from `board` and `workspace` through `wake` and `swarm` to the adapter, service, HTTP API, and plugins.
+- Enforce the six client layers and prohibit React in `domain/` and `state/`.
+- Block playground imports from `src/client/index.ts`, `src/client/dsh/`, and `src/host/`.
+
+In `.oxlintrc.json` cap `src/**/*.{ts,tsx}` at 400 lines per file and reject deep relative imports matching `../../*`.
+
+## Considered options
+
+1. Keeping `src/packages/*` would preserve the old package boundaries. The three runtime directories make the DSH execution environments visible directly in the source tree.
+2. Keeping `./icon.svg` would match 27 official plugins. The manifest accepts a relative path inside the package with a file size of at most 256 KiB. Moving the file to `assets/` keeps the root uncluttered.
+3. Node's native `#` subpath imports avoid a declaration bundling step. The chosen `@` paths follow client conventions, and bundling plus the artifact test protects consumers.
 
 ## Consequences
 
-- `src/` 成为 100% 纯生产目录，测试、仿真器与演练场全部与生产实现解耦。
-- 所有模块以清晰的 GoF / React 特性子目录代替前缀平铺，并由 `.dependency-cruiser.cjs`、`oxlint` 与 `bundle.test.ts` 机械守卫单向依赖与声明安全。
-- `GLOSSARY.md` 中“深度模块（Deep Module）”词条同步脱离具体 `src/packages/` 路径实现绑定，改为机制定义。
+The production tree excludes tests, simulators, and playground code. Dependency checks, lint rules, and bundle tests enforce runtime isolation and portable declarations. The glossary now defines a deep module by its interface and responsibilities independently of its location.
