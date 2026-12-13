@@ -43,12 +43,15 @@ Use these terms consistently in design decisions, specifications, code, and test
 - **Cold start** (starts fresh) — A new member begins with a **Brief** and no inherited **Transcript**.
 - **Fork Point** — The boundary immediately after the most recent **Turn** that ended before the fork request. A source with only metadata or an open first turn has no fork point.
 - **Fork** — A new member receives an independent copy of the source member's **Transcript** through the **Fork Point**, inclusive. Later activity in either session stays local to that session.
-- **Fork Preamble** — The introduction after `<fork_notice>` that identifies the new member, explains whose history it inherited, and distinguishes prior plans from its own assignment.
+- **Fork Preamble** — The introduction after `<fork_notice>` that identifies the new member, explains whose history it inherited, states whether the source member remains active or has stopped or been killed, and distinguishes prior plans from its own assignment.
 
 ## Scheduling and evaluation
 
 - **Scheduling Policy** — The guidance that members use to choose between **Reuse**, a **Cold start**, and a **Fork** when assigning a **Slice**.
 - **Task Acceptance** — An independent check that the deliverable satisfies the task and every critical constraint. A swarm can be **Finished** and still fail acceptance.
+- **Stalled Without Done** — A trial exit state in which the swarm never became **Finished**, yet the **Coordinator** and all non-auxiliary live **Workers** remain idle with no pending wake timers past a quiescence grace window; evaluated independently from **Task Acceptance**.
+- **Symmetric History Fixture** — A deterministic scripted setup for historical evaluation tasks that writes identical prior events without calling a live model and mounts each policy arm's wording from startup so prefix caching and instructions stay symmetric.
+- **Held-out Suite** — Frozen evaluation tasks kept separate from prompt tuning and used only to qualify a frozen candidate **Scheduling Policy**, spanning both SwarmBeat stateful tasks (Track A) and pinned Harbor Hub external benchmark tasks (Track B).
 
 ## DeepSeek Harness integration
 

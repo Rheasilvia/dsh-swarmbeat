@@ -48,7 +48,7 @@ Open the local URL printed by DSH. Keep it private. Use a dedicated test model i
 
 ## Find the right checks
 
-- The [explicit fork specification](docs/specs/explicit-forks.md) defines the handoff contract. The [scheduling policy evaluation specification](docs/specs/scheduling-policy-evaluation.md) defines the independent A/B tool and links to the experiment plan.
+- The [explicit fork specification](docs/specs/explicit-forks.md) defines the handoff contract. The [Harbor runner specification](docs/specs/harbor-evaluation-infrastructure.md) covers prompt, configuration and build comparisons. The [first scheduling experiment](docs/specs/scheduling-policy-evaluation.md) holds the runtime fixed. See the [local Harbor findings](docs/harbor-evaluation.md) for the tested DSH entry points and their limits.
 - [Architecture](AGENTS.md) and [domain terms](GLOSSARY.md) describe the shared protocol, Node Host, React client and fixtures. Read [the activation decision](docs/adr/0015-beat-command-and-legacy-session-history.md) before changing historical records.
 - For [protocol](.agents/skills/swarm-protocol/SKILL.md) and [UI](.agents/skills/swarm-ui/SKILL.md) changes, exercise the public behavior, including failure cases.
 - For host changes compare [version differences](.agents/skills/dsh-compatibility/SKILL.md), run the [real Web and Desktop flows](.agents/skills/dsh-integration-test/SKILL.md) with a scripted model and review [other profiles](docs/profile-matrix.md).
