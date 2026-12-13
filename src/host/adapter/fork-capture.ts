@@ -1,6 +1,11 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type { SessionEvent, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
+import type {
+  SessionEvent,
+  SessionId,
+  SessionLogOffset,
+  SessionMessageProjection,
+} from '@deepseek-ai/dsh-session'
 import { deriveMemberState, type SwarmMemberRecord } from '@shared'
 import type {
   CapturedForkCursor,
@@ -8,6 +13,7 @@ import type {
   ForkSourceState,
   PreparedForkSnapshot,
 } from '@host/swarm'
+import { normalizeCompletedTurnForkPrefix } from './fork-tail-normalization.ts'
 import type { DshSessionRegistry } from './session-registry.ts'
 import { readPersistedForkPrefix } from './persisted-fork-reader.ts'
 
@@ -108,6 +114,40 @@ export function captureDshForkCursor(
   }
 }
 
+function normalizeForkSnapshot(input: {
+  readonly ctx: Context
+  readonly sourceName: string
+  readonly sourceSessionId: string
+  readonly sourceState: ForkSourceState
+  readonly events: readonly SessionEvent[]
+  readonly exclusiveOffset?: number
+}): ForkBoundaryResult<PreparedForkSnapshot> {
+  const sessions = input.ctx.reflect.get('sessions') as
+    { readonly messageProjections?: readonly SessionMessageProjection[] } | undefined
+  const normalized = normalizeCompletedTurnForkPrefix({
+    sourceName: input.sourceName,
+    sourceSessionId: input.sourceSessionId,
+    events: input.events,
+    ...(input.exclusiveOffset !== undefined ? { exclusiveOffset: input.exclusiveOffset } : {}),
+    ...(sessions?.messageProjections !== undefined
+      ? { projections: sessions.messageProjections }
+      : {}),
+  })
+  if (!normalized.ok) {
+    return normalized
+  }
+  return {
+    ok: true,
+    value: {
+      sourceName: input.sourceName,
+      sourceSessionId: input.sourceSessionId,
+      endSeq: normalized.value.parentEndSeq,
+      sourceState: input.sourceState,
+      payload: normalized.value.events,
+    },
+  }
+}
+
 export async function prepareDshForkSnapshot(
   deps: {
     readonly ctx: Context
@@ -124,16 +164,13 @@ export async function prepareDshForkSnapshot(
     if (!persisted.ok) {
       return persisted
     }
-    return {
-      ok: true,
-      value: {
-        sourceName: cursor.sourceName,
-        sourceSessionId: cursor.sourceSessionId,
-        endSeq: persisted.value.length,
-        sourceState: cursor.sourceState,
-        payload: persisted.value,
-      },
-    }
+    return normalizeForkSnapshot({
+      ctx: deps.ctx,
+      sourceName: cursor.sourceName,
+      sourceSessionId: cursor.sourceSessionId,
+      sourceState: cursor.sourceState,
+      events: persisted.value,
+    })
   }
   if (cursor.exclusiveOffset === null) {
     return {
@@ -154,22 +191,12 @@ export async function prepareDshForkSnapshot(
     0 as SessionLogOffset,
     cursor.exclusiveOffset as SessionLogOffset,
   )
-  const prefix = sliceThroughLatestEndedTurn(boundedEvents, cursor.exclusiveOffset)
-  if (prefix.length === 0) {
-    return {
-      ok: false,
-      code: 'no_ended_turn',
-      reason: `cannot fork ${JSON.stringify(cursor.sourceName)}: no turn has ended yet; wait for a turn to end or issue a fresh cold-start request with a complete brief`,
-    }
-  }
-  return {
-    ok: true,
-    value: {
-      sourceName: cursor.sourceName,
-      sourceSessionId: cursor.sourceSessionId,
-      endSeq: prefix.length,
-      sourceState: cursor.sourceState,
-      payload: prefix,
-    },
-  }
+  return normalizeForkSnapshot({
+    ctx: deps.ctx,
+    sourceName: cursor.sourceName,
+    sourceSessionId: cursor.sourceSessionId,
+    sourceState: cursor.sourceState,
+    events: boundedEvents,
+    exclusiveOffset: cursor.exclusiveOffset,
+  })
 }

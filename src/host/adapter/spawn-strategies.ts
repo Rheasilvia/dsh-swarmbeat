@@ -1,7 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent, ModelSelection } from '@deepseek-ai/dsh-agent'
-import type { SessionEvent, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
+import type {
+  SessionEvent,
+  SessionId,
+  SessionLogOffset,
+  SessionMessageProjection,
+} from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-subagent'
 import { SwarmAddCodedError, type CreatedMemberBinding, type CreateMemberSpec } from '@host/swarm'
 import {
@@ -10,11 +15,8 @@ import {
   isForkBoundaryRejection,
   validateSeedPrefixForFork,
 } from './delegated-permissions.ts'
-import {
-  extractForkSnapshotEvents,
-  findLiveDshAgent,
-  sliceThroughLatestEndedTurn,
-} from './fork-capture.ts'
+import { extractForkSnapshotEvents, findLiveDshAgent } from './fork-capture.ts'
+import { normalizeCompletedTurnForkPrefix } from './fork-tail-normalization.ts'
 import { formatInitialAssignmentPrompt } from './helpers.ts'
 import type { DshSessionRegistry } from './session-registry.ts'
 
@@ -151,22 +153,8 @@ export const SeededAgentSpawnStrategy: DshMemberSpawnStrategy = {
         }
       }
       const snapshotEvents = snapshot !== undefined ? extractForkSnapshotEvents(snapshot) : null
-      const rawSeed: readonly SessionEvent[] =
-        snapshotEvents !== null
-          ? snapshotEvents
-          : snapshot !== undefined && sourceAgent !== undefined
-            ? sliceThroughLatestEndedTurn(
-                sourceAgent.session.snapshotEvents(
-                  0 as SessionLogOffset,
-                  snapshot.endSeq as SessionLogOffset,
-                ),
-                snapshot.endSeq,
-              )
-            : sourceAgent !== undefined
-              ? sliceThroughLatestEndedTurn(sourceAgent.session.snapshotEvents())
-              : []
-      const selection = spawnCtx.resolveModelSelection(spec.model, sourceAgent ?? delegatingParent)
-      const inheritedCount = snapshot?.endSeq ?? rawSeed.length
+      let rawSeed: readonly SessionEvent[] = []
+      let parentEndSeq = 0
       if (spec.forkFrom !== null) {
         if (sourceSessionId === undefined || sourceSessionId.length === 0) {
           throw new SwarmAddCodedError(
@@ -174,6 +162,43 @@ export const SeededAgentSpawnStrategy: DshMemberSpawnStrategy = {
             `cannot fork ${JSON.stringify(spec.forkFrom.name)}: missing source session identity`,
           )
         }
+        if (snapshotEvents !== null) {
+          rawSeed = snapshotEvents
+          parentEndSeq = Math.min(snapshot?.endSeq ?? rawSeed.length, rawSeed.length)
+        } else {
+          const fallbackEvents =
+            snapshot !== undefined && sourceAgent !== undefined
+              ? sourceAgent.session.snapshotEvents(
+                  0 as SessionLogOffset,
+                  snapshot.endSeq as SessionLogOffset,
+                )
+              : sourceAgent !== undefined
+                ? sourceAgent.session.snapshotEvents()
+                : []
+          const sessions = spawnCtx.ctx.reflect.get('sessions') as
+            { readonly messageProjections?: readonly SessionMessageProjection[] } | undefined
+          const normalized = normalizeCompletedTurnForkPrefix({
+            sourceName: spec.forkFrom.name,
+            sourceSessionId,
+            events: fallbackEvents,
+            ...(snapshot !== undefined ? { exclusiveOffset: snapshot.endSeq } : {}),
+            ...(sessions?.messageProjections !== undefined
+              ? { projections: sessions.messageProjections }
+              : {}),
+          })
+          if (!normalized.ok) {
+            throw new SwarmAddCodedError(
+              normalized.code === 'no_ended_turn' ? 'fork_boundary_unsupported' : normalized.code,
+              normalized.reason,
+            )
+          }
+          rawSeed = normalized.value.events
+          parentEndSeq = normalized.value.parentEndSeq
+        }
+      }
+      const selection = spawnCtx.resolveModelSelection(spec.model, sourceAgent ?? delegatingParent)
+      const inheritedCount = rawSeed.length
+      if (spec.forkFrom !== null) {
         validateSeedPrefixForFork(spec.forkFrom.name, rawSeed, inheritedCount)
       }
       if (
@@ -221,7 +246,7 @@ export const SeededAgentSpawnStrategy: DshMemberSpawnStrategy = {
                 inheritedEventCount: inheritedCount as SessionLogOffset,
                 parentSource: {
                   sessionId: sourceSessionId as SessionId,
-                  endSeq: inheritedCount as SessionLogOffset,
+                  endSeq: parentEndSeq as SessionLogOffset,
                 },
               }
             : {}),
