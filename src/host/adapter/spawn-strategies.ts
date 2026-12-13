@@ -4,11 +4,8 @@ import type { Agent, ModelSelection } from '@deepseek-ai/dsh-agent'
 import type { SessionEvent, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-subagent'
 import type { CreatedMemberBinding, CreateMemberSpec } from '@host/swarm'
-import {
-  formatInitialAssignmentPrompt,
-  makeBoardWakeMessage,
-  truncateToCompletedTurnPrefix,
-} from './helpers.ts'
+import { extractForkSnapshotEvents, sliceThroughLatestEndedTurn } from './fork-capture.ts'
+import { formatInitialAssignmentPrompt, makeBoardWakeMessage } from './helpers.ts'
 import type { DshSessionRegistry } from './session-registry.ts'
 
 export function getSubagentRuntimeFromCtx(ctx: Context): NonNullable<Context['subagents']> {
@@ -112,40 +109,57 @@ export const SeededAgentSpawnStrategy: DshMemberSpawnStrategy = {
 
     try {
       const agentRegistry = getAgentRegistryFromCtx(spawnCtx.ctx)
+      const snapshot = spec.forkFrom?.snapshot
+      const sourceSessionId = snapshot?.sourceSessionId ?? spec.forkFrom?.dshSessionId
       let sourceAgent =
-        spec.forkFrom?.dshSessionId !== undefined
-          ? agentRegistry.get(spec.forkFrom.dshSessionId as SessionId)
-          : undefined
-      if (sourceAgent === undefined && spec.forkFrom?.dshSessionId !== undefined) {
+        sourceSessionId !== undefined ? agentRegistry.get(sourceSessionId as SessionId) : undefined
+      if (
+        sourceAgent === undefined &&
+        sourceSessionId !== undefined &&
+        (snapshot === undefined || snapshot.sourceState === 'active')
+      ) {
         const resumedSource = await agentRegistry
-          .resume({ resumeSessionId: spec.forkFrom.dshSessionId as SessionId })
+          .resume({ resumeSessionId: sourceSessionId as SessionId })
           .catch(() => null)
         if (resumedSource !== null) {
           sourceAgent = resumedSource.agent
         }
       }
+      const snapshotEvents = snapshot !== undefined ? extractForkSnapshotEvents(snapshot) : null
       const rawSeed: readonly SessionEvent[] =
-        sourceAgent !== undefined
-          ? truncateToCompletedTurnPrefix(sourceAgent.session.snapshotEvents())
-          : []
+        snapshotEvents !== null
+          ? snapshotEvents
+          : snapshot !== undefined && sourceAgent !== undefined
+            ? sliceThroughLatestEndedTurn(
+                sourceAgent.session.snapshotEvents(
+                  0 as SessionLogOffset,
+                  snapshot.endSeq as SessionLogOffset,
+                ),
+                snapshot.endSeq,
+              )
+            : sourceAgent !== undefined
+              ? sliceThroughLatestEndedTurn(sourceAgent.session.snapshotEvents())
+              : []
       const selection = spawnCtx.resolveModelSelection(
         spec.model,
         sourceAgent ?? spawnCtx.rootAgent,
       )
+      const parentSessionId =
+        (sourceSessionId as SessionId | undefined) ?? sourceAgent?.id ?? spawnCtx.rootAgent.id
       const handle = await agentRegistry.create({
         sessionId: childId,
         agentOptions: selection,
         meta: {
           cwd: spec.workspace.path,
-          parentSession: sourceAgent?.id ?? spawnCtx.rootAgent.id,
+          parentSession: parentSessionId,
           isSeeded: spec.forkFrom !== null,
         },
-        ...(rawSeed.length > 0 && sourceAgent !== undefined
+        ...(rawSeed.length > 0 && sourceSessionId !== undefined
           ? {
               seed: rawSeed,
               inheritedEventCount: rawSeed.length as SessionLogOffset,
               parentSource: {
-                sessionId: sourceAgent.id,
+                sessionId: parentSessionId,
                 endSeq: rawSeed.length as SessionLogOffset,
               },
             }

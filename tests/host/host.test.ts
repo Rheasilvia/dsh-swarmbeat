@@ -1,12 +1,22 @@
 import { Context } from '@deepseek-ai/cordis'
-import type { Agent, AgentOptions, ModelSelection } from '@deepseek-ai/dsh-agent'
+import type {
+  Agent,
+  AgentOptions,
+  CreateAgentOptions,
+  ModelSelection,
+} from '@deepseek-ai/dsh-agent'
 import {
   parseCommand,
   type CommandDefinition,
   type CommandInvocation,
 } from '@deepseek-ai/dsh-commands'
 import type { ConnectionFetchRoute } from '@deepseek-ai/dsh-client-connection'
-import type { LlmFailure, UserMessage } from '@deepseek-ai/dsh-llm'
+import {
+  createAssistantMessage,
+  createUserMessage,
+  type LlmFailure,
+  type UserMessage,
+} from '@deepseek-ai/dsh-llm'
 import type { SessionEvent, SessionHeader, SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
 import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
 import { pluginRecordOf, Session } from '@deepseek-ai/dsh-session-store'
@@ -107,7 +117,14 @@ interface MockAgentHandle {
   >
 }
 
-function createMockHarness(ctx: Context, workspaceDir: string) {
+function createMockHarness(
+  ctx: Context,
+  workspaceDir: string,
+  hooks: {
+    onListProviders?: () => void
+    onAgentCreate?: (opts: CreateAgentOptions) => void
+  } = {},
+) {
   const agents = new Map<string, MockAgentHandle>()
   const createdListeners: Array<
     (payload: { agent: Agent; source: 'startup' }) => Promise<void> | void
@@ -116,6 +133,7 @@ function createMockHarness(ctx: Context, workspaceDir: string) {
   const commands = new Map<string, CommandDefinition>()
   const projections = new Map<string, ProjectionDefinition<'agySwarm', unknown>>()
   const activations: SubagentActivationSpec[] = []
+  const agentCreates: CreateAgentOptions[] = []
   const workingDirCalls: Array<{ sessionId: string; path: string }> = []
   const writableRoots: Array<{ sessionId: string; directory: string; disposed: boolean }> = []
 
@@ -258,7 +276,10 @@ function createMockHarness(ctx: Context, workspaceDir: string) {
       section: vi.fn(() => () => {}),
     },
     llm: {
-      listProviders: () => [{ id: 'mock', name: 'Mock', models: ['mock-fast', 'mock-backup'] }],
+      listProviders: () => {
+        hooks.onListProviders?.()
+        return [{ id: 'mock', name: 'Mock', models: ['mock-fast', 'mock-backup'] }]
+      },
       listConfigurableProviders: () => [],
     },
     workingDirectory: {
@@ -301,7 +322,9 @@ function createMockHarness(ctx: Context, workspaceDir: string) {
     },
     agents: {
       get: (id: string) => agents.get(id)?.agent,
-      create: async (opts: { sessionId: string; meta?: { cwd?: string } }) => {
+      create: async (opts: CreateAgentOptions) => {
+        agentCreates.push(opts)
+        hooks.onAgentCreate?.(opts)
         const handle = createMockAgent(opts.sessionId, { provider: 'mock', model: 'mock-fast' })
         for (const listener of createdListeners) {
           await listener({ agent: handle.agent, source: 'startup' })
@@ -356,6 +379,7 @@ function createMockHarness(ctx: Context, workspaceDir: string) {
     commands,
     projections,
     activations,
+    agentCreates,
     workingDirCalls,
     writableRoots,
     createMockAgent,
@@ -585,6 +609,24 @@ describe('host package', () => {
     await swarmTool.execute({ action: 'add', name: 'seed', brief: 'Hold context' }, rootExec)
     const seedId = mock.activations[0]!.childId!
     const seedHandle = mock.agents.get(seedId)!
+    for (const listener of seedHandle.statusListeners) {
+      listener({ agent: seedHandle.agent, status: 'running' })
+    }
+    seedHandle.agent.session.append('turn/start', { turn: 1 })
+    seedHandle.agent.session.append(
+      'assistant/message',
+      {
+        turn: 1,
+        step: 1,
+        message: createAssistantMessage({
+          content: [{ type: 'text', text: 'seed turn 1 complete' }],
+          source: { provider: 'mock', model: 'mock-fast' },
+        }),
+        stream: [],
+      },
+      { surfaceOp: 'append' },
+    )
+    seedHandle.agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
 
     const forkRes = await swarmTool.execute(
       { action: 'add', name: 'peerfork', fork: 'seed', brief: 'Continue from seed' },
@@ -1711,6 +1753,26 @@ describe('host package', () => {
       rootExec,
     )) as Record<string, unknown>
     expect(alphaRes).toMatchObject({ ok: true, open_board: '' })
+    const alphaId = mock.activations[0]!.childId!
+    const alphaHandle = mock.agents.get(alphaId)!
+    for (const listener of alphaHandle.statusListeners) {
+      listener({ agent: alphaHandle.agent, status: 'running' })
+    }
+    alphaHandle.agent.session.append('turn/start', { turn: 1 })
+    alphaHandle.agent.session.append(
+      'assistant/message',
+      {
+        turn: 1,
+        step: 1,
+        message: createAssistantMessage({
+          content: [{ type: 'text', text: 'alpha turn 1 complete' }],
+          source: { provider: 'mock', model: 'mock-fast' },
+        }),
+        stream: [],
+      },
+      { surfaceOp: 'append' },
+    )
+    alphaHandle.agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
 
     const forkRes = (await swarmTool.execute(
       { action: 'add', name: 'beta', fork: 'alpha', brief: 'fork slice 2' },
@@ -1730,5 +1792,209 @@ describe('host package', () => {
     expect(mock.agents.size).toBe(agentsBeforeOverflow)
     expect(mock.activations).toHaveLength(activationsBeforeOverflow)
     expect(orchestrator.board.head).toBe(headBeforeOverflow)
+  })
+
+  it('captures DSH session Fork Point below exclusive offset, rejects empty/metadata/open/starting sources, and shares one immutable batch boundary', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-fork-capture-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    let listProvidersCalls = 0
+    let onListProvidersHook: (() => void) | undefined
+    let onAgentCreateHook: ((opts: CreateAgentOptions) => void) | undefined
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, ws, {
+      onListProviders: () => {
+        listProvidersCalls += 1
+        onListProvidersHook?.()
+      },
+      onAgentCreate: (opts) => {
+        onAgentCreateHook?.(opts)
+      },
+    })
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootSession = mock.createMockAgent('sess-fork-capture')
+    await mock.commands.get('beat')!.handler({
+      commandId: 'cmd-fork-capture' as never,
+      agent: rootSession.agent,
+      rawInput: 'verify DSH fork point capture',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const swarmTool = rootSession.tools.get('swarm')!
+    const rootExec = {
+      agent: rootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    const orchestrator = ctx.agySwarm.getSwarm('sess-fork-capture')!
+
+    await swarmTool.execute({ action: 'add', name: 'alpha', brief: 'gather evidence' }, rootExec)
+    const alphaId = mock.activations[0]!.childId!
+    const alphaHandle = mock.agents.get(alphaId)!
+
+    const listCallsBeforeStarting = listProvidersCalls
+    const startingRes = (await swarmTool.execute(
+      { action: 'add', name: 'beta', fork: 'alpha', brief: 'fork while starting' },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(Object.keys(startingRes).sort()).toEqual(['code', 'ok', 'reason'])
+    expect(startingRes['ok']).toBe(false)
+    expect(startingRes['code']).toBe('source_unavailable')
+    expect(listProvidersCalls).toBe(listCallsBeforeStarting)
+    expect(mock.agentCreates).toHaveLength(0)
+
+    const emptyCoordRes = (await swarmTool.execute(
+      { action: 'add', name: 'beta-coord', fork: 'coordinator', brief: 'fork empty coordinator' },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(Object.keys(emptyCoordRes).sort()).toEqual(['code', 'ok', 'reason'])
+    expect(emptyCoordRes['ok']).toBe(false)
+    expect(emptyCoordRes['code']).toBe('no_ended_turn')
+    expect(String(emptyCoordRes['reason'])).toMatch(/cold start|fresh/i)
+    expect(mock.activations).toHaveLength(1)
+
+    for (const listener of alphaHandle.statusListeners) {
+      listener({ agent: alphaHandle.agent, status: 'running' })
+    }
+
+    const emptyRes = (await swarmTool.execute(
+      { action: 'add', name: 'beta', fork: 'alpha', brief: 'fork empty log' },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(Object.keys(emptyRes).sort()).toEqual(['code', 'ok', 'reason'])
+    expect(emptyRes['ok']).toBe(false)
+    expect(emptyRes['code']).toBe('no_ended_turn')
+    expect(String(emptyRes['reason'])).toMatch(/cold start|fresh/i)
+    expect(String(emptyRes['reason'])).toMatch(/brief/i)
+    expect(mock.agentCreates).toHaveLength(0)
+
+    alphaHandle.agent.session.append('request/header', {
+      header: { config: { provider: 'mock', model: 'mock-fast' } },
+      reason: 'initial',
+    })
+    const metaOnlyRes = (await swarmTool.execute(
+      { action: 'add', name: 'beta', fork: 'alpha', brief: 'fork metadata-only log' },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(metaOnlyRes['ok']).toBe(false)
+    expect(metaOnlyRes['code']).toBe('no_ended_turn')
+    expect(mock.agentCreates).toHaveLength(0)
+
+    alphaHandle.agent.session.append('turn/start', { turn: 1 })
+    alphaHandle.agent.session.append(
+      'user/message',
+      createUserMessage({
+        content: [{ type: 'text', text: 'first turn prompt' }],
+        source: { kind: 'user' },
+      }),
+      { surfaceOp: 'append' },
+    )
+    alphaHandle.agent.session.append(
+      'assistant/message',
+      {
+        turn: 1,
+        step: 1,
+        message: createAssistantMessage({
+          content: [{ type: 'text', text: 'FACT_DSH_TURN_1' }],
+          source: { provider: 'mock', model: 'mock-fast' },
+        }),
+        stream: [],
+      },
+      { surfaceOp: 'append' },
+    )
+
+    onListProvidersHook = () => {
+      alphaHandle.agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    }
+    const openFirstTurnRes = (await swarmTool.execute(
+      { action: 'add', name: 'beta', fork: 'alpha', brief: 'fork open first turn' },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(openFirstTurnRes['ok']).toBe(false)
+    expect(openFirstTurnRes['code']).toBe('no_ended_turn')
+    expect(mock.agentCreates).toHaveLength(0)
+
+    const turn1EndSeq = Number(alphaHandle.agent.session.seq)
+    alphaHandle.agent.session.append('request/header', {
+      header: { config: { provider: 'mock', model: 'mock-fast' } },
+      reason: 'change',
+    })
+    alphaHandle.agent.session.append('turn/start', { turn: 2 })
+    alphaHandle.agent.session.append(
+      'assistant/message',
+      {
+        turn: 2,
+        step: 1,
+        message: createAssistantMessage({
+          content: [{ type: 'text', text: 'FACT_DSH_OPEN_TURN_2' }],
+          source: { provider: 'mock', model: 'mock-fast' },
+        }),
+        stream: [],
+      },
+      { surfaceOp: 'append' },
+    )
+
+    onListProvidersHook = () => {
+      onListProvidersHook = undefined
+      alphaHandle.agent.session.append('turn/end', { turn: 2, reason: { kind: 'completed' } })
+    }
+    let batchCreateCount = 0
+    onAgentCreateHook = () => {
+      batchCreateCount += 1
+      if (batchCreateCount === 1) {
+        alphaHandle.agent.session.append('turn/start', { turn: 3 })
+        alphaHandle.agent.session.append(
+          'assistant/message',
+          {
+            turn: 3,
+            step: 1,
+            message: createAssistantMessage({
+              content: [{ type: 'text', text: 'FACT_DSH_BETWEEN_CHILDREN' }],
+              source: { provider: 'mock', model: 'mock-fast' },
+            }),
+            stream: [],
+          },
+          { surfaceOp: 'append' },
+        )
+        alphaHandle.agent.session.append('turn/end', { turn: 3, reason: { kind: 'completed' } })
+      }
+    }
+
+    const headBeforeBatch = orchestrator.board.head
+    const batchRes = (await swarmTool.execute(
+      { action: 'add', name: 'peer', n: 2, fork: 'alpha', brief: 'inherit turn 1 only' },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(batchRes).toMatchObject({ ok: true })
+    expect(orchestrator.board.head).toBe(headBeforeBatch + 2)
+    expect(mock.agentCreates).toHaveLength(2)
+
+    for (const createCall of mock.agentCreates) {
+      expect(createCall.meta?.isSeeded).toBe(true)
+      expect(createCall.inheritedEventCount).toBe(turn1EndSeq)
+      expect(createCall.parentSource).toEqual({
+        sessionId: alphaId,
+        endSeq: turn1EndSeq,
+      })
+      expect(createCall.seed).toHaveLength(turn1EndSeq)
+      const serialized = JSON.stringify(createCall.seed)
+      expect(serialized).toContain('FACT_DSH_TURN_1')
+      expect(serialized).not.toContain('FACT_DSH_OPEN_TURN_2')
+      expect(serialized).not.toContain('FACT_DSH_BETWEEN_CHILDREN')
+      expect(createCall.seed?.[turn1EndSeq - 1]?.type).toBe('turn/end')
+    }
   })
 })
