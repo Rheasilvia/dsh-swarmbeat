@@ -2318,18 +2318,30 @@ describe('host package', () => {
       return originalAppend(input)
     })
 
-    await expect(
-      coordSwarm.execute(
-        {
-          action: 'add',
-          name: 'beta',
-          fork: 'alpha',
-          brief: 'retryable seeded brief',
-          workspace: 'share',
-        },
-        rootExec,
-      ),
-    ).rejects.toThrow(/ENOSPC: simulated board failure/)
+    const failAppendRes = (await coordSwarm.execute(
+      {
+        action: 'add',
+        name: 'beta',
+        fork: 'alpha',
+        brief: 'retryable seeded brief',
+        workspace: 'share',
+      },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(Object.keys(failAppendRes).sort()).toEqual([
+      'code',
+      'failed',
+      'ok',
+      'reason',
+      'started',
+      'unattempted',
+    ])
+    expect(failAppendRes['ok']).toBe(false)
+    expect(failAppendRes['code']).toBe('partial_failure')
+    expect(String(failAppendRes['reason'])).toMatch(/ENOSPC: simulated board failure/)
+    expect(failAppendRes['started']).toEqual([])
+    expect(failAppendRes['failed']).toEqual(['beta'])
+    expect(failAppendRes['unattempted']).toEqual([])
 
     expect(mock.agentCreates).toHaveLength(1)
     const failedBetaId = mock.agentCreates[0]!.sessionId
@@ -2810,5 +2822,348 @@ describe('host package', () => {
     )) as Record<string, unknown>
     expect(retryOk).toMatchObject({ ok: true })
     expect(orchestrator.board.member('blocked-fork')?.dsh_subagent_name).toBe('blocked-fork')
+  })
+
+  it('cleans up DSH child handles, writable roots, subagent names, and knownChildSessions on mid-batch partial_failure while unlocking coordinator tools on next turn', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-partial-host-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, ws)
+
+    let failSandboxVerify = false
+    const existingSandboxPolicy = ctx.reflect.get('sandboxPolicy') as {
+      overrideOf?: (session: Session) => string | undefined
+    }
+    existingSandboxPolicy.overrideOf = (session: Session) => {
+      if (failSandboxVerify && session.header.origin === 'subagent') {
+        return undefined
+      }
+      const events = session.snapshotEvents()
+      for (let i = events.length - 1; i >= 0; i -= 1) {
+        const ev = events[i]
+        if (ev !== undefined && String(ev.type) === 'sandbox/mode') {
+          const data = ev.data as unknown as { readonly mode?: unknown }
+          return typeof data.mode === 'string' ? data.mode : undefined
+        }
+      }
+      return undefined
+    }
+
+    const subagentsSvc = ctx.reflect.get('subagents') as {
+      startActivation: (spec: SubagentActivationSpec) => Promise<{
+        readonly childId: SessionId
+        readonly name: string
+        readonly messageId: string
+        readonly result: Promise<unknown>
+        readonly dispose: () => Promise<void>
+      }>
+    }
+    const origStartActivation = subagentsSvc.startActivation.bind(subagentsSvc)
+    let failActivationAfterCreatedFor: string | null = 'batch-2'
+    subagentsSvc.startActivation = async (spec) => {
+      const activation = await origStartActivation(spec)
+      if (spec.label === failActivationAfterCreatedFor) {
+        failActivationAfterCreatedFor = null
+        await activation.dispose()
+        throw new Error('simulated startActivation failure after agent/created')
+      }
+      return activation
+    }
+
+    const agentsSvc = ctx.reflect.get('agents') as {
+      create: (opts: CreateAgentOptions) => Promise<unknown>
+    }
+    const origAgentCreate = agentsSvc.create.bind(agentsSvc)
+    let stripSetupOnNextCreate = false
+    agentsSvc.create = async (opts) => {
+      if (stripSetupOnNextCreate) {
+        const withoutSetup: CreateAgentOptions = { ...opts }
+        delete (withoutSetup as { setup?: unknown }).setup
+        return origAgentCreate(withoutSetup)
+      }
+      return origAgentCreate(opts)
+    }
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 12,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootSession = mock.createMockAgent('sess-partial-host')
+    ;(rootSession.agent.session as unknown as { append(t: string, d: unknown): void }).append(
+      'sandbox/mode',
+      { mode: 'workspace-write', source: 'user' },
+    )
+    await mock.commands.get('beat')!.handler({
+      commandId: 'cmd-partial-host' as never,
+      agent: rootSession.agent,
+      rawInput: 'verify host partial failure rollback and unlock',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const coordSwarm = rootSession.tools.get('swarm')!
+    const rootExec = {
+      agent: rootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    const orchestrator = ctx.agySwarm.getSwarm('sess-partial-host')!
+
+    for (const listener of rootSession.statusListeners) {
+      listener({ agent: rootSession.agent, status: 'running' })
+    }
+    expect(rootSession.tools.has('post_message')).toBe(false)
+
+    const projectionsBefore = rootSession.agent.session
+      .snapshotEvents()
+      .map((ev) => pluginRecordOf(ev))
+      .filter((record) => record?.type === 'plugin:agy-swarm/state').length
+
+    const partialRes = (await coordSwarm.execute(
+      {
+        action: 'add',
+        name: 'batch',
+        n: 3,
+        brief: 'run host batch',
+        workspace: 'share',
+      },
+      rootExec,
+    )) as Record<string, unknown>
+
+    expect(Object.keys(partialRes).sort()).toEqual([
+      'code',
+      'failed',
+      'ok',
+      'reason',
+      'started',
+      'unattempted',
+    ])
+    expect(partialRes['ok']).toBe(false)
+    expect(partialRes['code']).toBe('partial_failure')
+    expect(String(partialRes['reason'])).toMatch(
+      /simulated startActivation failure after agent\/created/,
+    )
+    expect(partialRes['started']).toEqual(['batch-1'])
+    expect(partialRes['failed']).toEqual(['batch-2'])
+    expect(partialRes['unattempted']).toEqual(['batch-3'])
+
+    expect(mock.activations).toHaveLength(2)
+    const batch1Id = mock.activations[0]!.childId!
+    const batch2FailedId = mock.activations[1]!.childId!
+    expect(mock.agents.get(batch1Id)).toBeDefined()
+    expect(mock.agents.get(batch2FailedId)).toBeUndefined()
+    expect(orchestrator.board.member('batch-1')).not.toBeNull()
+    expect(orchestrator.board.member('batch-2')).toBeNull()
+    expect(orchestrator.board.member('batch-3')).toBeNull()
+    expect(existsSync(join(root, 'data', 'sess-partial-host', 'workspaces', 'batch-1'))).toBe(true)
+    expect(existsSync(join(root, 'data', 'sess-partial-host', 'workspaces', 'batch-2'))).toBe(false)
+
+    const batch1Writable = mock.writableRoots.filter((entry) => entry.sessionId === batch1Id)
+    const batch2Writable = mock.writableRoots.filter((entry) => entry.sessionId === batch2FailedId)
+    expect(batch1Writable).toHaveLength(1)
+    expect(batch1Writable[0]?.disposed).toBe(false)
+    expect(batch2Writable).toHaveLength(1)
+    expect(batch2Writable[0]?.disposed).toBe(true)
+
+    const projectionsAfter = rootSession.agent.session
+      .snapshotEvents()
+      .map((ev) => pluginRecordOf(ev))
+      .filter((record) => record?.type === 'plugin:agy-swarm/state')
+    expect(projectionsAfter.length).toBeGreaterThan(projectionsBefore)
+    const latestProjectionData = projectionsAfter[projectionsAfter.length - 1]?.data as {
+      readonly members?: ReadonlyArray<{ readonly name: string }>
+    }
+    expect(latestProjectionData.members?.map((m) => m.name).sort()).toEqual([
+      'batch-1',
+      'coordinator',
+    ])
+
+    for (const listener of rootSession.stopListeners) {
+      await listener({ agent: rootSession.agent, turn: 1, signal: new AbortController().signal })
+    }
+    expect(rootSession.steered).toHaveLength(0)
+    expect(rootSession.tools.has('post_message')).toBe(false)
+
+    for (const listener of rootSession.sessionEventListeners) {
+      listener(rootSession.agent.session, { type: 'turn/start' })
+    }
+    expect(rootSession.tools.has('post_message')).toBe(true)
+    expect(rootSession.tools.has('read_board')).toBe(true)
+    expect(rootSession.tools.has('swarm_wait')).toBe(true)
+
+    expect(
+      await coordSwarm.execute(
+        { action: 'add', name: 'batch-2', brief: 'retry batch-2', workspace: 'share' },
+        rootExec,
+      ),
+    ).toMatchObject({ ok: true })
+    expect(
+      await coordSwarm.execute(
+        { action: 'add', name: 'batch-3', brief: 'retry batch-3', workspace: 'share' },
+        rootExec,
+      ),
+    ).toMatchObject({ ok: true })
+    expect(orchestrator.board.member('batch-2')?.dsh_subagent_name).toBe('batch-2')
+    expect(orchestrator.board.member('batch-3')?.dsh_subagent_name).toBe('batch-3')
+    expect(mock.activations.filter((a) => a.label === 'batch-1')).toHaveLength(1)
+
+    const origAppend = orchestrator.board.append.bind(orchestrator.board)
+    let failAppendFor: string | null = 'coldappend-2'
+    vi.spyOn(orchestrator.board, 'append').mockImplementation(async (input) => {
+      if (failAppendFor !== null && input.text.includes(`@${failAppendFor}`)) {
+        failAppendFor = null
+        throw new Error('ENOSPC: board append failed on coldappend-2')
+      }
+      return origAppend(input)
+    })
+    const coldAppendRes = (await coordSwarm.execute(
+      {
+        action: 'add',
+        name: 'coldappend',
+        n: 3,
+        brief: 'fail append on #2',
+        workspace: 'share',
+      },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(coldAppendRes).toMatchObject({
+      ok: false,
+      code: 'partial_failure',
+      started: ['coldappend-1'],
+      failed: ['coldappend-2'],
+      unattempted: ['coldappend-3'],
+    })
+    const coldAppend2Id = mock.activations[mock.activations.length - 1]!.childId!
+    expect(mock.agents.get(coldAppend2Id)).toBeUndefined()
+    expect(
+      mock.writableRoots
+        .filter((entry) => entry.sessionId === coldAppend2Id)
+        .every((entry) => entry.disposed),
+    ).toBe(true)
+    expect(existsSync(join(root, 'data', 'sess-partial-host', 'workspaces', 'coldappend-2'))).toBe(
+      false,
+    )
+
+    const batch1Handle = mock.agents.get(batch1Id)!
+    for (const listener of batch1Handle.statusListeners) {
+      listener({ agent: batch1Handle.agent, status: 'running' })
+    }
+    batch1Handle.agent.session.append('turn/start', { turn: 1 })
+    batch1Handle.agent.session.append(
+      'assistant/message',
+      {
+        turn: 1,
+        step: 1,
+        message: createAssistantMessage({
+          content: [{ type: 'text', text: 'BATCH1_SEEDED_FACT' }],
+          source: { provider: 'mock', model: 'mock-fast' },
+        }),
+        stream: [],
+      },
+      { surfaceOp: 'append' },
+    )
+    batch1Handle.agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+
+    let createIdx = 0
+    const origCreateForTasks = agentsSvc.create
+    agentsSvc.create = async (opts) => {
+      createIdx += 1
+      if (createIdx === 2) {
+        stripSetupOnNextCreate = true
+        failSandboxVerify = true
+        try {
+          return await origCreateForTasks(opts)
+        } finally {
+          stripSetupOnNextCreate = false
+        }
+      }
+      return origCreateForTasks(opts)
+    }
+
+    const forkBatchRes = (await coordSwarm.execute(
+      {
+        action: 'add',
+        name: 'forkbatch',
+        tasks: ['slice 1', 'slice 2', 'slice 3'],
+        fork: 'batch-1',
+        brief: 'fork batch partial failure',
+        workspace: 'share',
+      },
+      rootExec,
+    )) as Record<string, unknown>
+    failSandboxVerify = false
+    expect(forkBatchRes).toMatchObject({
+      ok: false,
+      code: 'partial_failure',
+      started: ['forkbatch-1'],
+      failed: ['forkbatch-2'],
+      unattempted: ['forkbatch-3'],
+    })
+    expect(mock.agentCreates).toHaveLength(2)
+    const fork1Id = mock.agentCreates[0]!.sessionId
+    const fork2FailedId = mock.agentCreates[1]!.sessionId
+    expect(mock.agents.get(fork1Id)).toBeDefined()
+    expect(mock.agents.get(fork2FailedId)).toBeUndefined()
+    expect(
+      mock.writableRoots
+        .filter((entry) => entry.sessionId === fork2FailedId)
+        .every((entry) => entry.disposed),
+    ).toBe(true)
+    expect(existsSync(join(root, 'data', 'sess-partial-host', 'workspaces', 'forkbatch-2'))).toBe(
+      false,
+    )
+
+    await Promise.resolve()
+    const fork1FollowupsBeforeRetry = mock.agents.get(fork1Id)!.followups.length
+    expect(fork1FollowupsBeforeRetry).toBe(1)
+
+    expect(
+      await coordSwarm.execute(
+        {
+          action: 'add',
+          name: 'forkbatch-2',
+          fork: 'batch-1',
+          brief: 'retry slice 2',
+          workspace: 'share',
+        },
+        rootExec,
+      ),
+    ).toMatchObject({ ok: true })
+    expect(
+      await coordSwarm.execute(
+        {
+          action: 'add',
+          name: 'forkbatch-3',
+          fork: 'batch-1',
+          brief: 'retry slice 3',
+          workspace: 'share',
+        },
+        rootExec,
+      ),
+    ).toMatchObject({ ok: true })
+    await Promise.resolve()
+    expect(orchestrator.board.member('forkbatch-2')?.dsh_subagent_name).toBe('forkbatch-2')
+    expect(orchestrator.board.member('forkbatch-3')?.dsh_subagent_name).toBe('forkbatch-3')
+    expect(mock.agents.get(fork1Id)!.followups).toHaveLength(fork1FollowupsBeforeRetry)
+
+    const startedProbe = mock.createMockAgent(batch1Id)
+    await expect(ctx.agySwarm.activateForAgent(startedProbe.agent, '')).rejects.toThrow(
+      /root session/,
+    )
+    for (const clearedId of [batch2FailedId, coldAppend2Id, fork2FailedId]) {
+      const probe = mock.createMockAgent(clearedId)
+      await expect(ctx.agySwarm.activateForAgent(probe.agent, '')).resolves.toMatchObject({
+        swarmId: clearedId,
+      })
+    }
   })
 })
