@@ -19,6 +19,7 @@ export type SwarmMemberState = (typeof SWARM_MEMBER_STATES)[number]
 export type SwarmMemberPhase = (typeof SWARM_MEMBER_PHASES)[number]
 export type SwarmWakeMode = (typeof SWARM_WAKE_MODES)[number]
 export type SwarmWorkspaceMode = (typeof SWARM_WORKSPACE_MODES)[number]
+export type ForkSourceState = 'active' | 'stopped' | 'killed'
 export type SwarmToolName = (typeof SWARM_TOOL_NAMES)[number]
 export type SwarmAddErrorCode = (typeof SWARM_ADD_ERROR_CODES)[number]
 

@@ -1273,6 +1273,14 @@ describe('swarm package', () => {
     })
     assertAtomicFailure(unknownModel, 'invalid_request', initialState)
 
+    const emptyModel = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      brief: 'run on empty model',
+      model: '',
+    })
+    assertAtomicFailure(emptyModel, 'invalid_request', initialState)
+
     const blankModel = await orchestrator.executeTool('coordinator', 'swarm', {
       action: 'add',
       name: 'alpha',
@@ -1280,6 +1288,14 @@ describe('swarm package', () => {
       model: '   ',
     })
     assertAtomicFailure(blankModel, 'invalid_request', initialState)
+
+    const forkEmptyString = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      fork: '',
+      brief: 'fork empty string',
+    })
+    assertAtomicFailure(forkEmptyString, 'invalid_request', initialState)
 
     const forkUnknownSource = await orchestrator.executeTool('coordinator', 'swarm', {
       action: 'add',

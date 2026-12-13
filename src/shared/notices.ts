@@ -1,3 +1,5 @@
+import type { ForkSourceState } from './types.ts'
+
 export interface ForkNoticeOptions {
   readonly sourceConversationId: string
   readonly oldArtifactDir: string
@@ -10,7 +12,7 @@ export interface ForkNoticeOptions {
 export interface ForkPreambleOptions {
   readonly target: string
   readonly source: string
-  readonly sourceState?: 'active' | 'stopped' | 'killed'
+  readonly sourceState?: ForkSourceState
 }
 
 export interface ModelSwitchNoticeOptions {

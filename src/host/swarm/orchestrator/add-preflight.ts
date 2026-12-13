@@ -1,17 +1,13 @@
 import type { Board } from '@host/board'
 import {
-  deriveMemberState,
+  deriveForkSourceState,
   getRoleCapabilities,
+  isMemberStarting,
   isValidMemberName,
   type SwarmAddErrorCode,
   type SwarmMemberRecord,
 } from '@shared'
-import type {
-  CapturedForkCursor,
-  ForkSourceState,
-  PreparedForkSnapshot,
-  SwarmAgentAdapter,
-} from '../adapter.ts'
+import type { CapturedForkCursor, PreparedForkSnapshot, SwarmAgentAdapter } from '../adapter.ts'
 import type { SwarmAddArgs } from './command-schemas.ts'
 import {
   buildPlannedRequests,
@@ -239,18 +235,11 @@ function validateBoardPreflight(
   }
 }
 
-export function deriveForkSourceState(member: SwarmMemberRecord): ForkSourceState {
-  const state = deriveMemberState(member)
-  if (state === 'killed') return 'killed'
-  if (state === 'stopped') return 'stopped'
-  return 'active'
-}
-
 function captureInitialForkCursor(
   adapter: SwarmAgentAdapter,
   source: SwarmMemberRecord,
 ): { readonly ok: true; readonly value: CapturedForkCursor } | SwarmAddFailure {
-  if (source.status === 'starting') {
+  if (isMemberStarting(source)) {
     return createAddFailure(
       'source_unavailable',
       `cannot fork ${JSON.stringify(source.name)}: member is still starting and has no initialized session yet`,

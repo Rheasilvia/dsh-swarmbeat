@@ -12,12 +12,12 @@ import { SwarmAddCodedError, type CreatedMemberBinding, type CreateMemberSpec } 
 import {
   applyAndVerifyDelegatedBoundary,
   captureDelegatedBoundary,
-  isForkBoundaryRejection,
-  validateSeedPrefixForFork,
+  verifyChildDelegatedPermissions,
 } from './delegated-permissions.ts'
 import { extractForkSnapshotEvents, findLiveDshAgent } from './fork-capture.ts'
+import { isForkBoundaryRejection, validateSeedPrefixForFork } from './fork-prefix-validation.ts'
 import { normalizeCompletedTurnForkPrefix } from './fork-tail-normalization.ts'
-import { formatInitialAssignmentPrompt } from './helpers.ts'
+import { flushLiveSession, formatInitialAssignmentPrompt } from './helpers.ts'
 import type { DshSessionRegistry } from './session-registry.ts'
 
 export function getSubagentRuntimeFromCtx(ctx: Context): NonNullable<Context['subagents']> {
@@ -49,6 +49,21 @@ export interface DshMemberSpawnStrategy {
   readonly name: string
   canHandle(ctx: Context, spec: CreateMemberSpec): boolean
   spawn(spawnCtx: DshSpawnContext, spec: CreateMemberSpec): Promise<CreatedMemberBinding>
+}
+
+async function rollbackFailedSpawn(
+  spawnCtx: DshSpawnContext,
+  memberName: string,
+  childId: SessionId,
+): Promise<void> {
+  const boundId = spawnCtx.registry.sessionIdOf(memberName)
+  spawnCtx.registry.deletePendingSetup(childId)
+  await spawnCtx.registry.unbindAndStopMember(spawnCtx.ctx, memberName).catch(() => undefined)
+  spawnCtx.registry.releaseSubagentName(memberName)
+  spawnCtx.onChildUnregistered?.(childId)
+  if (boundId !== undefined && boundId !== childId) {
+    spawnCtx.onChildUnregistered?.(boundId)
+  }
 }
 
 export const SubagentActivationSpawnStrategy: DshMemberSpawnStrategy = {
@@ -101,14 +116,7 @@ export const SubagentActivationSpawnStrategy: DshMemberSpawnStrategy = {
         dshSessionId: activation.childId,
       }
     } catch (error) {
-      const boundId = spawnCtx.registry.sessionIdOf(spec.name)
-      spawnCtx.registry.deletePendingSetup(childId)
-      await spawnCtx.registry.unbindAndStopMember(spawnCtx.ctx, spec.name).catch(() => undefined)
-      spawnCtx.registry.releaseSubagentName(spec.name)
-      spawnCtx.onChildUnregistered?.(childId)
-      if (boundId !== undefined && boundId !== childId) {
-        spawnCtx.onChildUnregistered?.(boundId)
-      }
+      await rollbackFailedSpawn(spawnCtx, spec.name, childId)
       throw error
     }
   },
@@ -206,20 +214,7 @@ export const SeededAgentSpawnStrategy: DshMemberSpawnStrategy = {
         sourceAgent !== undefined &&
         (snapshot === undefined || snapshot.sourceState === 'active')
       ) {
-        const sessions = spawnCtx.ctx.reflect.get('sessions') as
-          | {
-              readonly get?: (id: SessionId) => Agent['session'] | undefined
-              readonly flush?: (session: Agent['session']) => Promise<boolean>
-            }
-          | undefined
-        if (
-          sessions !== undefined &&
-          typeof sessions.get === 'function' &&
-          typeof sessions.flush === 'function' &&
-          sessions.get(sourceAgent.id) === sourceAgent.session
-        ) {
-          await sessions.flush(sourceAgent.session).catch(() => undefined)
-        }
+        await flushLiveSession(spawnCtx.ctx, sourceAgent)
       }
       let setupInvoked = false
       let handle: Awaited<ReturnType<typeof agentRegistry.create>>
@@ -257,6 +252,7 @@ export const SeededAgentSpawnStrategy: DshMemberSpawnStrategy = {
               childSession: childAgent.session,
               delegatingParent,
               captured: capturedBoundary,
+              seedEvents: rawSeed,
             })
           },
         })
@@ -273,18 +269,24 @@ export const SeededAgentSpawnStrategy: DshMemberSpawnStrategy = {
         }
         throw error
       }
-      if (!setupInvoked) {
-        try {
+      try {
+        if (!setupInvoked) {
           applyAndVerifyDelegatedBoundary({
             childCtx: handle.agent.ctx,
             childSession: handle.agent.session,
             delegatingParent,
             captured: capturedBoundary,
+            seedEvents: rawSeed,
           })
-        } catch (error) {
-          await handle.dispose().catch(() => undefined)
-          throw error
         }
+        verifyChildDelegatedPermissions({
+          childAgent: handle.agent,
+          captured: capturedBoundary,
+          seedEvents: rawSeed,
+        })
+      } catch (error) {
+        await handle.dispose().catch(() => undefined)
+        throw error
       }
       spawnCtx.registry.registerChildCleanup(spec.name, async () => {
         await handle.dispose().catch(() => undefined)
@@ -298,14 +300,7 @@ export const SeededAgentSpawnStrategy: DshMemberSpawnStrategy = {
         dshSessionId: handle.agent.id,
       }
     } catch (error) {
-      const boundId = spawnCtx.registry.sessionIdOf(spec.name)
-      spawnCtx.registry.deletePendingSetup(childId)
-      await spawnCtx.registry.unbindAndStopMember(spawnCtx.ctx, spec.name).catch(() => undefined)
-      spawnCtx.registry.releaseSubagentName(spec.name)
-      spawnCtx.onChildUnregistered?.(childId)
-      if (boundId !== undefined && boundId !== childId) {
-        spawnCtx.onChildUnregistered?.(boundId)
-      }
+      await rollbackFailedSpawn(spawnCtx, spec.name, childId)
       throw error
     }
   },

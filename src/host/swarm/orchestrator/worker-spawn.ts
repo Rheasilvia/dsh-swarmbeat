@@ -3,6 +3,8 @@ import type { AppendPostResult, AddMemberInput, Board } from '@host/board'
 import {
   buildForkNotice,
   buildForkPreamble,
+  deriveForkSourceState,
+  getRoleCapabilities,
   isMonitorMember,
   isNarratorMember,
   type SwarmMemberRecord,
@@ -13,12 +15,7 @@ import type { WakeLogger } from '@host/wake'
 import type { WorkspaceManager } from '@host/workspace'
 import type { CreatedMemberBinding, SwarmAgentAdapter, SwarmTurnDelivery } from '../adapter.ts'
 import type { SwarmAddArgs } from './command-schemas.ts'
-import {
-  createAddFailure,
-  deriveForkSourceState,
-  preflightAddWorkers,
-  SwarmAddCodedError,
-} from './add-preflight.ts'
+import { createAddFailure, preflightAddWorkers, SwarmAddCodedError } from './add-preflight.ts'
 import { resolveMemberRole } from './helpers.ts'
 
 export interface WorkerSpawnDeps {
@@ -56,7 +53,7 @@ function maybeMarkCoordinatorUnlockPending(board: Board, adderName: string): boo
   const latestAdder = board.member(adderName)
   if (
     latestAdder !== null &&
-    latestAdder.role === 'coordinator' &&
+    getRoleCapabilities(latestAdder).requiresBoardToolUnlock &&
     !latestAdder.boardToolsUnlocked
   ) {
     board.transitionMember(latestAdder.name, { type: 'mark_unlock_pending' })

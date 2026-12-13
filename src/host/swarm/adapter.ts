@@ -1,5 +1,6 @@
 import type {
   DecoratedBoardMessage,
+  ForkSourceState,
   SwarmMemberRecord,
   SwarmMemberRole,
   SwarmModelDescriptor,
@@ -31,7 +32,7 @@ export interface CreateCoordinatorSpec {
   readonly workspace: WorkspaceDescriptor
 }
 
-export type ForkSourceState = 'active' | 'stopped' | 'killed'
+export type { ForkSourceState }
 
 export interface CapturedForkCursor {
   readonly sourceName: string
