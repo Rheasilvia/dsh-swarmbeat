@@ -2,6 +2,10 @@
 
 `dsh-swarmbeat` is a TypeScript DeepSeek Harness plugin bundle implementing Antigravity Native Swarm orchestration.
 
+## Git branches
+
+Use `dev/<topic>` for development and specifications. Use `test/<topic>` for dedicated testing and experiment branches. See [branch naming](CONTRIBUTING.md#branch-naming).
+
 ## Agent skills
 
 ### Swarm protocol
@@ -14,7 +18,7 @@ Use [swarm-ui](.agents/skills/swarm-ui/SKILL.md) for artwork and client review, 
 
 ### Issue tracker
 
-Local markdown files in `.scratch/`. See `docs/agents/issue-tracker.md`.
+Keep local issues and draft specs in `.scratch/`. Commit shared specifications under `docs/specs/`. See [the local tracker guide](docs/agents/issue-tracker.md).
 
 ### Triage labels
 

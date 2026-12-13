@@ -12,6 +12,17 @@ pnpm run test:pack-smoke
 
 The first check verifies the zero-comment policy, dependency boundaries, lint, types, both builds and Vitest. The pack check installs the archive into a temporary Web profile and verifies the Cordis entries, client registration and both localized detail pages. It requires access to package dependencies. A successful config dump alone cannot prove that the application works.
 
+## Branch naming
+
+Choose the prefix by the purpose of the branch.
+
+| Purpose                                                  | Pattern        | Example                |
+| -------------------------------------------------------- | -------------- | ---------------------- |
+| Development, including specifications and implementation | `dev/<topic>`  | `dev/fork-scheduling`  |
+| Dedicated testing, regression checks, or experiments     | `test/<topic>` | `test/fork-scheduling` |
+
+Reusing the topic makes a related pair easy to find. Tests that accompany a feature can stay with the implementation on its development branch.
+
 ## Verify a release candidate
 
 The manual [candidate workflow](.github/workflows/candidate.yml) builds one archive on Linux. It checks the same bytes in Web and source-built Electron on macOS, Windows and Linux for both pinned RC DSH versions (12 GUI runs across 6 matrix jobs). The final job checks the commit, digest, platform, steps and Linux profile (11 rows), compatibility (`0.3.0-rc.2` negative check) and source reports. A candidate run has strictly read-only repository permissions; official npm publishing with provenance and GitHub Release creation live in the separate [release workflow](.github/workflows/release.yml) behind the `release` environment approval gate. Only the archive, checksum, inventory and test reports are retained for seven days. See the [release guide](.agents/skills/release/SKILL.md) for local verification.
@@ -37,6 +48,7 @@ Open the local URL printed by DSH. Keep it private. Use a dedicated test model i
 
 ## Find the right checks
 
+- The [explicit fork specification](docs/specs/explicit-forks.md) defines the handoff contract. The [scheduling policy evaluation specification](docs/specs/scheduling-policy-evaluation.md) defines the independent A/B tool and links to the experiment plan.
 - [Architecture](AGENTS.md) and [domain terms](GLOSSARY.md) describe the shared protocol, Node Host, React client and fixtures. Read [the activation decision](docs/adr/0015-beat-command-and-legacy-session-history.md) before changing historical records.
 - For [protocol](.agents/skills/swarm-protocol/SKILL.md) and [UI](.agents/skills/swarm-ui/SKILL.md) changes, exercise the public behavior, including failure cases.
 - For host changes compare [version differences](.agents/skills/dsh-compatibility/SKILL.md), run the [real Web and Desktop flows](.agents/skills/dsh-integration-test/SKILL.md) with a scripted model and review [other profiles](docs/profile-matrix.md).
