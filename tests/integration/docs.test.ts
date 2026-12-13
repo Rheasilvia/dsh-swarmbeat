@@ -142,9 +142,21 @@ it('lists the supported DSH releases and the same local setup in both languages'
 
 it('keeps relative links valid in contributor and release guides', () => {
   const contributorDocs = [
+    'AGENTS.md',
     'CONTRIBUTING.md',
-    '.agents/skills/release/SKILL.md',
+    'GLOSSARY.md',
+    'CODING_STANDARDS.md',
+    'docs/profile-matrix.md',
+    'docs/agents/domain.md',
+    'docs/agents/install-sources.md',
+    'docs/agents/issue-tracker.md',
+    'docs/agents/triage-labels.md',
+    '.agents/skills/dsh-compatibility/SKILL.md',
     '.agents/skills/dsh-integration-test/SKILL.md',
+    '.agents/skills/project-docs/SKILL.md',
+    '.agents/skills/release/SKILL.md',
+    '.agents/skills/swarm-protocol/SKILL.md',
+    '.agents/skills/swarm-ui/SKILL.md',
   ]
   for (const docPath of contributorDocs) {
     const content = read(docPath)

@@ -27,6 +27,6 @@ Record the passing counts or first failed assertion and reproduction command on 
 
 When diagnosing a live DSH Desktop stall without mutating user state:
 
-- Swarm board & member state: `~/.dsh/profiles/desktop/.swarm-data/<sessionId>/{board.jsonl,members.json,runtime.json}`.
+- Swarm board & member state: `~/.dsh/profiles/desktop/.swarm-data/<sessionId>/{board.jsonl,members.json,runtime.json}` (or `$DSH_HOME/agy-swarm/<sessionId>/` when `DSH_HOME` is set).
 - Compressed session transcripts: `~/.dsh/sessions/<encoded-cwd>/<sessionId>/session.v4.jsonl.zstd` (read via `zstd -dc`, filtering out `hook/invoked` and `hook/result` noise).
 - Never edit or replay a user's live `.swarm-data` or profile files during diagnosis.

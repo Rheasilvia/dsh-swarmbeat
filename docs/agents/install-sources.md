@@ -8,7 +8,7 @@ Use a trusted SwarmBeat checkout on Linux with Git, Node 24.24.0, pnpm 12.29.0 a
 pnpm install --frozen-lockfile --ignore-scripts
 pnpm run build
 pack_dir="$(mktemp -d)"
-pnpm pack --pack-destination "$pack_dir"
+pnpm pack --ignore-scripts --pack-destination "$pack_dir"
 DSH_REPO_DIR=../deepseek-harness node scripts/test-install-sources.ts "$pack_dir"/*.tgz
 ```
 
