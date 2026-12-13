@@ -6,7 +6,12 @@ export interface SelectedGraphEdgeKey {
 
 export type PlaybackState =
   | { readonly kind: 'live' }
-  | { readonly kind: 'scrub'; readonly cursor: number; readonly playing: boolean }
+  | {
+      readonly kind: 'scrub'
+      readonly cursor: number
+      readonly playing: boolean
+      readonly paused: boolean
+    }
 
 export type SelectionState =
   | { readonly kind: 'none' }
@@ -45,7 +50,7 @@ export function graphReplayReducer(
     case 'toStart':
       return {
         ...state,
-        playback: { kind: 'scrub', cursor: 0, playing: false },
+        playback: { kind: 'scrub', cursor: 0, playing: false, paused: false },
       }
     case 'prevStep': {
       const current =
@@ -54,7 +59,12 @@ export function graphReplayReducer(
           : clampCursor(state.playback.cursor, action.totalPosts)
       return {
         ...state,
-        playback: { kind: 'scrub', cursor: Math.max(0, current - 1), playing: false },
+        playback: {
+          kind: 'scrub',
+          cursor: Math.max(0, current - 1),
+          playing: false,
+          paused: false,
+        },
       }
     }
     case 'togglePlay': {
@@ -62,14 +72,14 @@ export function graphReplayReducer(
       if (state.playback.kind === 'live') {
         return {
           ...state,
-          playback: { kind: 'scrub', cursor: 0, playing: true },
+          playback: { kind: 'scrub', cursor: 0, playing: true, paused: false },
         }
       }
       const current = clampCursor(state.playback.cursor, action.totalPosts)
       if (state.playback.playing && current < action.totalPosts) {
         return {
           ...state,
-          playback: { kind: 'scrub', cursor: current, playing: false },
+          playback: { kind: 'scrub', cursor: current, playing: false, paused: true },
         }
       }
       return {
@@ -78,6 +88,7 @@ export function graphReplayReducer(
           kind: 'scrub',
           cursor: current >= action.totalPosts ? 0 : current,
           playing: true,
+          paused: false,
         },
       }
     }
@@ -92,13 +103,13 @@ export function graphReplayReducer(
       }
       return {
         ...state,
-        playback: { kind: 'scrub', cursor: nextCursor, playing: true },
+        playback: { kind: 'scrub', cursor: nextCursor, playing: true, paused: false },
       }
     }
     case 'scrub':
       return {
         ...state,
-        playback: { kind: 'scrub', cursor: action.cursor, playing: false },
+        playback: { kind: 'scrub', cursor: action.cursor, playing: false, paused: false },
       }
     case 'goLive':
       return {

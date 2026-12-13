@@ -28,7 +28,9 @@ export interface UseGraphReplayResult {
   readonly updateGraphPrefs: (patch: Partial<GraphUiPreferences>) => void
   readonly isLive: boolean
   readonly isPlaying: boolean
+  readonly isPaused: boolean
   readonly effectiveCursor: number
+  readonly stepDelayMs: number
   readonly timeline: GraphTimelineSnapshot
   readonly selectedNodeId: string | null
   readonly selectedEdge: SelectedGraphEdgeKey | null
@@ -72,21 +74,23 @@ export function useGraphReplay({
     replayState.playback.playing &&
     messages.length > 0 &&
     effectiveCursor < messages.length
+  const isPaused =
+    replayState.playback.kind === 'scrub' && replayState.playback.paused && !isPlaying
 
+  const stepDelayMs = computeReplayStepDelayMs(
+    messages,
+    effectiveCursor,
+    graphPrefs.pacing,
+    graphPrefs.speed,
+  )
   useEffect(() => {
     if (!isPlaying) return
-    const delay = computeReplayStepDelayMs(
-      messages,
-      effectiveCursor,
-      graphPrefs.pacing,
-      graphPrefs.speed,
-    )
     const timer = setTimeout(() => {
       dispatch({ type: 'tickAdvance', totalPosts: messages.length })
-    }, delay)
+    }, stepDelayMs)
 
     return () => clearTimeout(timer)
-  }, [effectiveCursor, graphPrefs.pacing, graphPrefs.speed, isPlaying, messages])
+  }, [effectiveCursor, isPlaying, messages.length, stepDelayMs])
 
   const timeline = useMemo(
     () =>
@@ -171,7 +175,9 @@ export function useGraphReplay({
     updateGraphPrefs,
     isLive,
     isPlaying,
+    isPaused,
     effectiveCursor,
+    stepDelayMs,
     timeline,
     selectedNodeId,
     selectedEdge,

@@ -5,6 +5,7 @@ import { SwarmCommandPill } from '@client/features/chat/SwarmCommandPill'
 import { SwarmLegacyWakeBubble } from '@client/features/chat/SwarmLegacyWakeBubble'
 import { SwarmStatusBar } from '@client/features/session/SwarmStatusBar'
 import { SwarmTurnTriggerView } from '@client/features/chat/SwarmTurnTriggerView'
+import { SwarmCommandMenuIconSlot } from './SwarmCommandMenuIcon.tsx'
 import {
   SWARM_TOOL_VIEWS,
   type SwarmClientRegistryDeps,
@@ -123,6 +124,13 @@ export function registerChatSlots({
   injectOpenBoard,
   injectOpenSurface,
 }: SwarmClientRegistryDeps): void {
+  ctx.slots.inject('conversation.input.overlay', () =>
+    ctx.slots.register(
+      { name: 'conversation.input.overlay', id: 'swarmbeat-command-icon' },
+      SwarmCommandMenuIconSlot,
+    ),
+  )
+
   ctx.slots.inject('conversation.input.dock', () =>
     ctx.slots.register(
       {

@@ -33,7 +33,9 @@ export function SwarmGraphPanel({
     updateGraphPrefs,
     isLive,
     isPlaying,
+    isPaused,
     effectiveCursor,
+    stepDelayMs,
     timeline,
     selectedNodeId,
     selectedEdge,
@@ -54,6 +56,9 @@ export function SwarmGraphPanel({
     graph,
     ...(prefsStore !== undefined ? { prefsStore } : {}),
   })
+
+  const inReplay = isPlaying || isPaused
+  const signalDurationMs = inReplay ? Math.min(stepDelayMs, 1800) : 900
 
   return (
     <div className={`${tokensCss['swarmTokens']} ${css['root']}`} data-testid="swarm-graph-panel">
@@ -186,8 +191,10 @@ export function SwarmGraphPanel({
         <div className={css['previewEmpty']}>{t('graph.empty')}</div>
       ) : (
         <SwarmGraphCanvas
-          nodes={timeline.nodes}
-          edges={timeline.edges}
+          timeline={timeline}
+          signalDurationMs={signalDurationMs}
+          paused={isPaused}
+          fast={inReplay && (graphPrefs.speed === 4 || stepDelayMs < 300)}
           selectedNodeId={selectedNodeId}
           selectedEdge={selectedEdge}
           canvasLabel={t('graph.canvasLabel')}

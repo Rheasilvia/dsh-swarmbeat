@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { basename } from 'node:path'
-import type { Page } from 'playwright-core'
+import type { Locator, Page } from 'playwright-core'
 import type { Provider } from './provider.ts'
 
 export const goal =
@@ -13,6 +13,27 @@ export const prompts = {
 }
 export type Evidence = (step: string) => Promise<void>
 
+async function textMetrics(run: Locator) {
+  return run.evaluate(async (node) => {
+    await document.fonts.ready
+    const cap = document.createElement('span')
+    cap.style.cssText = 'display:inline-block;width:0;height:1cap;vertical-align:baseline'
+    node.prepend(cap)
+    const { top, bottom } = cap.getBoundingClientRect()
+    cap.remove()
+    return { baseline: bottom, center: (top + bottom) / 2 }
+  })
+}
+
+async function checkCommandPill(page: Page) {
+  const pill = page.getByTestId('swarm-command-pill')
+  const command = await textMetrics(pill.getByText('/beat', { exact: true }))
+  const body = await textMetrics(page.getByText(goal.slice('/beat '.length), { exact: true }))
+  const bee = await pill.locator('svg').boundingBox()
+  assert(bee && Math.abs(bee.y + bee.height / 2 - command.center) < 1, 'Misaligned /beat icon')
+  assert(Math.abs(command.baseline - body.baseline) < 1, 'Misaligned /beat baseline')
+}
+
 export function view(page: Page) {
   const button = (name: string) => page.getByRole('button', { name, exact: true })
   const input = page.locator('[data-composer-input][contenteditable="true"]').first()
@@ -22,14 +43,17 @@ export function view(page: Page) {
     await input.fill(message)
     await input.press('Enter')
   }
-  const discover = async () => {
-    await input.fill('/beat')
+  const discover = async (query: '/' | '/beat' = '/beat') => {
+    await input.fill(query)
     const option = page.getByRole('option', { name: /^beat / })
     await option.waitFor()
+    const icon = await option.locator('svg[aria-hidden="true"]').boundingBox()
+    const label = await option.getByText('beat', { exact: true }).boundingBox()
+    assert(icon && label && icon.x + icon.width <= label.x, 'Expected an icon before /beat')
     return option
   }
   const activate = async (message: string) => {
-    await (await discover()).click()
+    await (await discover('/')).click()
     await input.press('End')
     await page.keyboard.insertText(' ' + message.slice(6))
     await input.press('Enter')
@@ -78,6 +102,7 @@ export async function startReview(
   assert(!root.tools.includes('subagent'))
   assert(!root.tools.includes('send_message'))
   assert.equal(await bar.count(), 0)
+  await checkCommandPill(page)
   await record('goal')
   root.call('swarm', { action: 'add', name: 'commands', brief: prompts.commands })
   const worker = await model.next('commands')
@@ -196,8 +221,23 @@ export async function review(page: Page, model: Provider, record: Evidence, vers
   await tab('Graph').click()
   await page.getByRole('img', { name: 'Swarm mention topology graph' }).waitFor()
   await button('Jump to #5').waitFor()
+  const signals = page.getByTestId('swarm-graph-panel').locator('[data-signal="edge"]')
+  assert.equal(await signals.count(), 1)
+  const delivery = page.getByTestId('swarm-graph-edge-defaults-commands')
+  const head = delivery.locator('[data-signal="head"]')
+  assert(
+    await head.evaluate((node) => {
+      if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        return node.getAnimations().length === 0
+      }
+      const style = getComputedStyle(node)
+      return style.offsetPath !== 'none' && style.animationName !== 'none'
+    }),
+    'Expected the #5 signal to follow the defaults to commands route',
+  )
   await record('graph')
   await button('Previous step').click()
+  assert.equal(await signals.count(), 0)
   await button('Jump to #4').click()
   await board.locator('article[data-seq="4"][data-highlighted="true"]').waitFor()
   await tab('Overview').click()

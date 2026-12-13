@@ -11,14 +11,6 @@ export interface SwarmCommandPillProps {
   readonly onOpenBoard?: () => void
 }
 
-function CommandPillGlyph() {
-  return (
-    <span className={css['glyph']} aria-hidden="true">
-      <SwarmGlyph size={13} />
-    </span>
-  )
-}
-
 export function SwarmCommandPill({
   raw,
   interactive = false,
@@ -27,6 +19,14 @@ export function SwarmCommandPill({
 }: SwarmCommandPillProps) {
   const token = raw.trim().split(/\s/u, 1)[0]
   const hint = t !== undefined ? t('chat.commandPillHint') : raw
+  const content = (
+    <>
+      <span className={css['glyph']} aria-hidden="true">
+        <SwarmGlyph size={13} />
+      </span>
+      <span className={css['label']}>{token}</span>
+    </>
+  )
   if (interactive && onOpenBoard !== undefined) {
     return (
       <button
@@ -45,8 +45,7 @@ export function SwarmCommandPill({
           onOpenBoard()
         }}
       >
-        <CommandPillGlyph />
-        <span>{token}</span>
+        {content}
       </button>
     )
   }
@@ -57,8 +56,7 @@ export function SwarmCommandPill({
       className={`${tokensCss['swarmTokens']} ${css['pill']}`}
       title={raw}
     >
-      <CommandPillGlyph />
-      <span>{token}</span>
+      {content}
     </span>
   )
 }

@@ -1,24 +1,38 @@
-import { memo, useId, useMemo, useState } from 'react'
+import { memo, useId, useMemo, useState, type CSSProperties } from 'react'
 import {
   formatEdgeGeometry,
   GRAPH_SVG_HEIGHT,
   GRAPH_SVG_WIDTH,
   layoutNodes,
 } from '@client/domain/graph-layout'
-import type { GraphTimelineEdge, GraphTimelineNode } from '@client/domain/graph-timeline'
+import type {
+  GraphTimelineEdge,
+  GraphTimelineNode,
+  GraphTimelineSnapshot,
+} from '@client/domain/graph-timeline'
 import { resolveMemberDisplayState } from '@client/domain/member-display'
 import type { SelectedGraphEdgeKey } from './graph-replay-reducer.ts'
+import { EdgeSignal, NodeSignal } from './GraphMessageSignal.tsx'
+import signal from './GraphMessageSignal.module.css'
 import css from './SwarmGraphPanel.module.css'
 
 export interface SwarmGraphCanvasProps {
-  readonly nodes: readonly GraphTimelineNode[]
-  readonly edges: readonly GraphTimelineEdge[]
+  readonly timeline: GraphTimelineSnapshot
+  readonly signalDurationMs: number
+  readonly paused: boolean
+  readonly fast: boolean
   readonly selectedNodeId: string | null
   readonly selectedEdge: SelectedGraphEdgeKey | null
   readonly canvasLabel: string
   readonly edgeLabelPrefix: string
   readonly onSelectNode: (nodeId: string) => void
   readonly onSelectEdge: (edge: GraphTimelineEdge) => void
+}
+
+const arrowFills = {
+  mention: 'var(--dsw-alias-label-tertiary, rgba(148, 163, 184, 0.72))',
+  active: 'var(--swarm-accent)',
+  signal: 'var(--swarm-graph-signal)',
 }
 
 function dotClassForNode(node: GraphTimelineNode): string | undefined {
@@ -31,8 +45,10 @@ function dotClassForNode(node: GraphTimelineNode): string | undefined {
 }
 
 export const SwarmGraphCanvas = memo(function SwarmGraphCanvas({
-  nodes,
-  edges,
+  timeline: { nodes, edges, currentPost },
+  signalDurationMs,
+  paused,
+  fast,
   selectedNodeId,
   selectedEdge,
   canvasLabel,
@@ -43,6 +59,17 @@ export const SwarmGraphCanvas = memo(function SwarmGraphCanvas({
   const markerId = useId()
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null)
 
+  const sender = currentPost?.agent.toLowerCase()
+  const { currentEdges, recipients } = useMemo(() => {
+    const currentEdges = new Set<GraphTimelineEdge>()
+    const recipients = new Set<string>()
+    for (const edge of edges) {
+      if (edge.latestSeq !== currentPost?.seq || edge.from !== sender) continue
+      currentEdges.add(edge)
+      recipients.add(edge.to)
+    }
+    return { currentEdges, recipients }
+  }, [edges, currentPost?.seq, sender])
   const layout = useMemo(() => layoutNodes(nodes), [nodes])
   const pairKeys = useMemo(
     () => new Set(edges.map((edge) => `${edge.from}\u0000${edge.to}`)),
@@ -69,33 +96,26 @@ export const SwarmGraphCanvas = memo(function SwarmGraphCanvas({
       <svg
         aria-label={canvasLabel}
         viewBox={`0 0 ${String(GRAPH_SVG_WIDTH)} ${String(GRAPH_SVG_HEIGHT)}`}
-        className={css['svg']}
+        className={`${css['svg']} ${signal['canvas']}`}
+        data-paused={paused || undefined}
+        data-fast={fast || undefined}
+        style={{ '--signal-duration': `${String(signalDurationMs)}ms` } as CSSProperties}
       >
         <title>{canvasLabel}</title>
         <defs>
-          <marker
-            id={`${markerId}-mention`}
-            markerWidth={7}
-            markerHeight={7}
-            refX={5.5}
-            refY={3.5}
-            orient="auto"
-          >
-            <path
-              d="M0.5,0.5 L6.5,3.5 L0.5,6.5 z"
-              fill="var(--dsw-alias-label-tertiary, rgba(148, 163, 184, 0.72))"
-            />
-          </marker>
-          <marker
-            id={`${markerId}-active`}
-            markerWidth={7}
-            markerHeight={7}
-            refX={5.5}
-            refY={3.5}
-            orient="auto"
-          >
-            <path d="M0.5,0.5 L6.5,3.5 L0.5,6.5 z" fill="var(--swarm-accent)" />
-          </marker>
+          {Object.entries(arrowFills).map(([kind, fill]) => (
+            <marker
+              key={kind}
+              id={markerId + '-' + kind}
+              markerWidth={7}
+              markerHeight={7}
+              refX={5.5}
+              refY={3.5}
+              orient="auto"
+            >
+              <path d="M0.5,0.5 L6.5,3.5 L0.5,6.5 z" fill={fill} />
+            </marker>
+          ))}
         </defs>
 
         {edges.map((edge) => {
@@ -104,6 +124,8 @@ export const SwarmGraphCanvas = memo(function SwarmGraphCanvas({
           if (fromPos === undefined || toPos === undefined) return null
           const hasReciprocal = pairKeys.has(`${edge.to}\u0000${edge.from}`)
           const geom = formatEdgeGeometry(fromPos, toPos, hasReciprocal)
+          const carrying = currentEdges.has(edge)
+          const strokeWidth = 1.25 + Math.min(2.6, (edge.count - 1) * 0.55)
           const isSelectedEdge =
             selectedEdge !== null &&
             selectedEdge.from === edge.from &&
@@ -142,7 +164,7 @@ export const SwarmGraphCanvas = memo(function SwarmGraphCanvas({
               <path
                 d={geom.path}
                 className={css['edgePath']}
-                strokeWidth={1.25 + Math.min(2.6, (edge.count - 1) * 0.55)}
+                strokeWidth={strokeWidth}
                 strokeDasharray={edge.kind === 'all' ? '5 4' : undefined}
                 markerEnd={
                   isFocusActive || edge.kind === 'all'
@@ -150,8 +172,20 @@ export const SwarmGraphCanvas = memo(function SwarmGraphCanvas({
                     : `url(#${markerId}-mention)`
                 }
               />
+              {carrying && (
+                <EdgeSignal
+                  key={currentPost?.seq}
+                  path={geom.path}
+                  width={strokeWidth}
+                  broadcast={edge.kind === 'all'}
+                  markerId={markerId}
+                />
+              )}
               {showCount ? (
-                <>
+                <g
+                  key={carrying ? `count-${currentPost?.seq}` : 'count'}
+                  className={carrying ? signal['count'] : undefined}
+                >
                   <circle cx={geom.labelX} cy={geom.labelY} r={9} className={css['edgeLabelBg']} />
                   <text
                     x={geom.labelX}
@@ -161,7 +195,7 @@ export const SwarmGraphCanvas = memo(function SwarmGraphCanvas({
                   >
                     {String(edge.count)}
                   </text>
-                </>
+                </g>
               ) : null}
             </g>
           )
@@ -219,6 +253,9 @@ export const SwarmGraphCanvas = memo(function SwarmGraphCanvas({
                 strokeDasharray={node.postedWithoutMention ? '4 3' : undefined}
               />
               <circle cx={rx + 15} cy={pos.y} r={3.5} className={dotClass} />
+              {(node.id === sender || recipients.has(node.id)) && (
+                <NodeSignal key={currentPost?.seq} position={pos} sending={node.id === sender} />
+              )}
               <text x={rx + 25} y={pos.y + 4} textAnchor="start" className={css['nodeLabel']}>
                 {node.displayName}
               </text>

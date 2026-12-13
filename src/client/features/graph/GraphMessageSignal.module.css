@@ -1,0 +1,192 @@
+.canvas[data-paused] {
+  --signal-play-state: paused;
+}
+
+.signal {
+  pointer-events: none;
+  fill: var(--swarm-graph-signal);
+}
+
+.route,
+.packet,
+.traveller,
+.echo,
+.outline,
+.count {
+  animation-duration: var(--signal-duration);
+  animation-play-state: var(--signal-play-state, running);
+  animation-timing-function: linear;
+  animation-fill-mode: both;
+}
+
+.route {
+  fill: none;
+  stroke: var(--swarm-graph-signal);
+  stroke-linecap: round;
+  animation-name: trace;
+}
+
+.packet {
+  animation-name: glow;
+}
+
+.traveller {
+  offset-path: var(--signal-path);
+  offset-rotate: 0deg;
+  animation-name: transfer;
+  animation-timing-function: cubic-bezier(0.333, 0.16, 0.667, 0.84);
+}
+
+.count,
+.echo {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.count {
+  animation-name: countBeat;
+  pointer-events: none;
+}
+
+.count circle {
+  stroke: var(--swarm-graph-signal);
+}
+
+.count text {
+  fill: var(--swarm-graph-signal);
+}
+
+.echo {
+  fill: none;
+  stroke: var(--swarm-graph-signal);
+  stroke-width: 1.25;
+  animation-name: echo;
+  animation-duration: calc(var(--signal-duration) * 0.38);
+}
+
+.outline {
+  stroke: var(--swarm-graph-signal);
+  animation-name: dispatch;
+}
+
+.signal[data-signal='receive'] .outline {
+  animation-name: arrival;
+}
+
+.signal[data-signal='receive'] .echo {
+  animation-delay: calc(var(--signal-duration) * 0.62);
+}
+
+@keyframes transfer {
+  0%,
+  5.5% {
+    offset-distance: 0%;
+  }
+  73.5%,
+  100% {
+    offset-distance: 100%;
+  }
+}
+
+@keyframes glow {
+  0%,
+  85%,
+  100% {
+    opacity: 0;
+  }
+  13%,
+  66.5% {
+    opacity: 1;
+  }
+}
+
+@keyframes trace {
+  0% {
+    opacity: 0.18;
+  }
+  8% {
+    opacity: 0.28;
+  }
+  73% {
+    opacity: 0.48;
+  }
+  100% {
+    opacity: 0.22;
+  }
+}
+
+@keyframes countBeat {
+  0%,
+  29%,
+  62%,
+  100% {
+    transform: scale(1);
+  }
+  39.5% {
+    transform: scale(1.16);
+  }
+}
+
+@keyframes echo {
+  from {
+    opacity: 0;
+    transform: scale(1);
+  }
+  15% {
+    opacity: 0.52;
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.14, 1.5);
+  }
+}
+
+@keyframes dispatch {
+  0% {
+    opacity: 0.44;
+  }
+  11% {
+    opacity: 1;
+  }
+  38% {
+    opacity: 0.56;
+  }
+  100% {
+    opacity: 0.09;
+  }
+}
+
+@keyframes arrival {
+  0%,
+  55% {
+    opacity: 0.13;
+  }
+  74% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0.33;
+  }
+}
+
+.canvas[data-fast] .signal *,
+.canvas[data-fast] .count {
+  animation: none;
+}
+
+.canvas[data-fast] .packet,
+.canvas[data-fast] .echo {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .signal *,
+  .count {
+    animation: none;
+  }
+
+  .packet,
+  .echo {
+    display: none;
+  }
+}

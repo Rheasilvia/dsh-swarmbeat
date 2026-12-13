@@ -29,6 +29,28 @@ export function SwarmGlyph({ size = 14 }: SwarmGlyphProps) {
   )
 }
 
+export function SwarmOutlineIcon() {
+  return (
+    <svg
+      width={14}
+      height={14}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <g transform="rotate(-28 8.5 10)">
+        <path d="M6.25 6.75C3.5 5.25 3.5 1.5 5.75 1.5C7.5 1.5 8.5 3.5 8.5 6.75C8.75 4.5 9.5 2.5 11.25 2.5C13.75 2.5 13.25 5.5 10.5 6.75" />
+        <path d="M1.25 10Q3.5 6.75 6.5 6.75H11.5A3.25 3.25 0 0 1 11.5 13.25H6.5Q3.5 13.25 1.25 10Z" />
+        <path d="M6.5 6.75Q4.75 10 6.5 13.25M9.5 6.75Q7.75 10 9.5 13.25" />
+        <circle cx="12" cy="9.75" r=".75" fill="currentColor" stroke="none" />
+      </g>
+    </svg>
+  )
+}
+
 export interface ChevronIconProps {
   readonly open: boolean
   readonly direction?: 'down' | 'right'

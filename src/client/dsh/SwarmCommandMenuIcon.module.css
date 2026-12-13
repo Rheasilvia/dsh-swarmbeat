@@ -1,0 +1,7 @@
+.icon {
+  display: inline-flex;
+  order: -1;
+  flex: none;
+  color: var(--swarm-menu-icon);
+  pointer-events: none;
+}

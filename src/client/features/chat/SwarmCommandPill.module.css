@@ -44,3 +44,14 @@
   align-items: center;
   flex: none;
 }
+
+.label {
+  align-self: baseline;
+}
+
+@supports (text-box: trim-both cap alphabetic) {
+  .label {
+    text-box: trim-both cap alphabetic;
+    padding-block: calc((1lh - 1cap) / 2);
+  }
+}
