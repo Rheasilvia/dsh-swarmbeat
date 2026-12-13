@@ -1,7 +1,7 @@
 # 0017. Explicit forks and transcript boundaries
 
 - **Status**: Accepted
-- **Implementation**: Pending
+- **Implementation**: Implemented
 - **Date**: 2026-12-13
 - **Extends**: [ADR-0002](0002-subagent-backing-and-peer-fork-fallback.md)
 

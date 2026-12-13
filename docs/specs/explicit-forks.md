@@ -1,8 +1,8 @@
 # Reliable context handoff for swarm workers
 
-Status: ready-for-agent
+Status: implemented
 
-Design approved in [ADR-0017](../adr/0017-explicit-forks-and-transcript-boundaries.md). Implementation is pending.
+Design approved in [ADR-0017](../adr/0017-explicit-forks-and-transcript-boundaries.md). Implemented on `dev/fork-and-harbor-eval`.
 
 The [local Harbor controls](../harbor-evaluation.md#verify-history-separately) reproduced a false first-turn inheritance notice on both supported hosts. On the same hosts a coordinator fork after an ended turn inherited the exact captured events, while a cold start excluded them.
 
