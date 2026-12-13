@@ -1,5 +1,8 @@
 export { DshAgentAdapter, type DshAgentAdapterOptions } from './adapter.ts'
-export { buildSessionHeaderFallback, checkSessionLogFallback } from './fork-prefix-validation.ts'
+export {
+  buildSessionHeaderFallback,
+  checkSessionLogFallback,
+} from './session-validation-fallback.ts'
 export {
   normalizeCompletedTurnForkPrefix,
   type NormalizedForkPrefix,

@@ -2,7 +2,6 @@ import * as sessionExports from '@deepseek-ai/dsh-session'
 import {
   deriveEventMessage,
   KNOWN_SESSION_EVENT_TYPES,
-  SESSION_FORMAT_VERSION,
   type SessionLogOffset,
   type SessionEvent,
   type SessionHeader,
@@ -13,6 +12,14 @@ import {
 import type { Message } from '@deepseek-ai/dsh-llm'
 import type * as sessionStore from '@deepseek-ai/dsh-session-store'
 import { SwarmAddCodedError } from '@host/swarm'
+import {
+  buildSessionHeaderFallback,
+  checkSessionLogFallback,
+  isInheritedSeedMarkerEvent,
+  isNonNegativeSafeInt,
+} from './session-validation-fallback.ts'
+
+export { isNonNegativeSafeInt }
 
 type SessionStoreValidationExports = Pick<typeof sessionStore, 'foldSurface' | 'validateSessionLog'>
 
@@ -81,12 +88,6 @@ const runtimeCheckSessionLog =
 
 export function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-export function isNonNegativeSafeInt(value: unknown): value is number {
-  return (
-    typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && !Object.is(value, -0)
-  )
 }
 
 export function collectTurnEndKinds(events: readonly SessionEvent[]): ReadonlyMap<number, string> {
@@ -196,73 +197,6 @@ function fallbackSurfaceNodes(events: readonly SessionEvent[]): {
   return { nodes, projectedMessages: new Map() }
 }
 
-export function buildSessionHeaderFallback(
-  id: SessionId,
-  meta?: { readonly isSeeded?: boolean },
-): SessionHeader {
-  return {
-    version: SESSION_FORMAT_VERSION,
-    id,
-    createdAt: Date.now(),
-    isSeeded: meta?.isSeeded ?? false,
-  } as SessionHeader
-}
-
-export function checkSessionLogFallback(
-  id: SessionId,
-  header: SessionHeader | undefined,
-  seed: readonly SessionEvent[] | undefined,
-  inheritedEventCount: SessionLogOffset | undefined,
-): {
-  readonly header: SessionHeader
-  readonly inheritedEventCount: SessionLogOffset
-  readonly events: readonly SessionEvent[]
-} {
-  if (header === undefined || header.id !== id) {
-    throw new Error(`session header identity mismatch for ${JSON.stringify(id)}`)
-  }
-  const events = seed ?? []
-  for (let i = 0; i < events.length; i += 1) {
-    const event = events[i]
-    if (event === undefined) {
-      throw new Error(`missing session event at seq ${String(i)}`)
-    }
-    if (typeof event.type !== 'string' || event.type.length === 0) {
-      throw new Error(`session event at seq ${String(i)} has invalid type`)
-    }
-    const seq = Number(event.seq)
-    if (!isNonNegativeSafeInt(seq) || seq !== i) {
-      throw new Error(`session event seq ${String(event.seq)} is not contiguous at ${String(i)}`)
-    }
-    if (!isNonNegativeSafeInt(event.time) || event.data === undefined) {
-      throw new Error(`session event at seq ${String(i)} has invalid timestamp or data`)
-    }
-    const serialized: string | undefined = JSON.stringify(event.data)
-    if (typeof serialized !== 'string') {
-      throw new Error(`session event at seq ${String(i)} data is not JSON-serializable`)
-    }
-  }
-  const inheritedNum = inheritedEventCount === undefined ? 0 : Number(inheritedEventCount)
-  if (!isNonNegativeSafeInt(inheritedNum) || inheritedNum > events.length) {
-    throw new Error(
-      `invalid inheritedEventCount ${String(inheritedNum)} for ${String(events.length)} events`,
-    )
-  }
-  if (events.length > 0 && inheritedNum < events.length) {
-    if (!isInheritedSeedMarkerEvent(events[inheritedNum])) {
-      throw new Error('seed extends past inheritedEventCount without session/end-seed marker')
-    }
-    if (events.slice(inheritedNum + 1).some(isInheritedSeedMarkerEvent)) {
-      throw new Error('duplicate session/end-seed marker after inherited cut')
-    }
-  }
-  return {
-    header,
-    inheritedEventCount: inheritedNum as SessionLogOffset,
-    events: [...events],
-  }
-}
-
 export function assertSurfaceToolCallPairing(
   events: readonly SessionEvent[],
   projections: readonly SessionMessageProjection[],
@@ -330,13 +264,6 @@ export function makeForkValidationHeader(sessionId: SessionId, isSeeded: boolean
   return runtimeBuildSessionHeader !== undefined
     ? runtimeBuildSessionHeader(sessionId, { isSeeded })
     : buildSessionHeaderFallback(sessionId, { isSeeded })
-}
-
-function isInheritedSeedMarkerEvent(event: SessionEvent | undefined): boolean {
-  return (
-    event?.type === 'session/end-seed' &&
-    (event.data as { readonly inherited?: unknown } | undefined)?.inherited === true
-  )
 }
 
 export function validateSeedPrefixForFork(

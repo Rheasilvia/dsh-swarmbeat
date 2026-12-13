@@ -949,6 +949,20 @@ describe('normalizeCompletedTurnForkPrefix', () => {
     expect(checked.events).toHaveLength(1)
     expect(Number(checked.inheritedEventCount)).toBe(1)
 
+    const unseededHeader = buildSessionHeaderFallback(id, { isSeeded: false })
+    const unseededChecked = checkSessionLogFallback(
+      id,
+      unseededHeader,
+      [makeUserEvent(0, 'open turn without turn/end')],
+      SessionLogOffset(0),
+    )
+    expect(unseededChecked.events).toHaveLength(1)
+    expect(Number(unseededChecked.inheritedEventCount)).toBe(0)
+
+    expect(() => checkSessionLogFallback(id, unseededHeader, events, SessionLogOffset(1))).toThrow(
+      /unseeded/i,
+    )
+
     expect(() =>
       checkSessionLogFallback('other-id' as SessionId, header, events, SessionLogOffset(1)),
     ).toThrow(/mismatch/i)
