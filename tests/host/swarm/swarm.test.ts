@@ -1,8 +1,13 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
-import { SwarmOrchestrator, type SwarmAgentAdapter, type SwarmTurnDelivery } from '@host/swarm'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  SwarmAddCodedError,
+  SwarmOrchestrator,
+  type SwarmAgentAdapter,
+  type SwarmTurnDelivery,
+} from '@host/swarm'
 import { ScriptedSwarmAdapter } from './scripted/adapter.ts'
 
 function createTempDir(): string {
@@ -11,7 +16,12 @@ function createTempDir(): string {
 
 function expectAddError(
   result: Readonly<Record<string, unknown>>,
-  code: 'invalid_request' | 'quota_exceeded' | 'source_unavailable' | 'no_ended_turn',
+  code:
+    | 'invalid_request'
+    | 'quota_exceeded'
+    | 'source_unavailable'
+    | 'no_ended_turn'
+    | 'fork_boundary_unsupported',
   reasonPattern?: RegExp,
 ): void {
   expect(Object.keys(result).sort()).toEqual(['code', 'ok', 'reason'])
@@ -37,6 +47,7 @@ function wrapScriptedAdapter(
     deliverTurn: (member, delivery) => base.deliverTurn(member, delivery),
     switchModel: (member, model, notice) => base.switchModel(member, model, notice),
     stopMember: (member) => base.stopMember(member),
+    cleanupFailedMember: (memberName) => base.cleanupFailedMember(memberName),
     listModels: () => base.listModels(),
     startMonitorTimer: (name, intervalMs, onTick) =>
       base.startMonitorTimer(name, intervalMs, onTick),
@@ -1687,5 +1698,253 @@ describe('swarm package', () => {
       expect(t1Text).not.toContain(forbidden)
       expect(t2Text).not.toContain(forbidden)
     }
+  })
+
+  it('returns structured fork_boundary_unsupported without orphan workers or board posts on coded creation failure', async () => {
+    const root = createTempDir()
+    dirs.push(root)
+    const swarmDir = join(root, 'swarm-fork-boundary-unsupported')
+    const base = new ScriptedSwarmAdapter({
+      swarmDir,
+      workspaceRoot: root,
+      models: ['mock-fast'],
+    })
+    let stateChanges = 0
+    let deliverTurnCalls = 0
+    const adapter = wrapScriptedAdapter(base, {
+      createMember: (spec) => {
+        if (spec.forkFrom !== null) {
+          throw new SwarmAddCodedError(
+            'fork_boundary_unsupported',
+            'delegated permission preset could not be verified on child',
+          )
+        }
+        return base.createMember(spec)
+      },
+      deliverTurn: (member, delivery) => {
+        deliverTurnCalls += 1
+        return base.deliverTurn(member, delivery)
+      },
+      onStateChanged: () => {
+        stateChanges += 1
+      },
+    })
+    const orchestrator = new SwarmOrchestrator({
+      dir: swarmDir,
+      swarmId: 's-boundary-unsupported',
+      workspaceRoot: root,
+      maxLiveWorkers: 4,
+      adapter,
+    })
+    swarms.push(orchestrator)
+
+    orchestrator.ensureCoordinator({ model: 'mock-fast' })
+    orchestrator.onTurnStart('coordinator')
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      brief: 'build source history',
+    })
+    orchestrator.onTurnStart('alpha')
+    base.recordCompletedTurn('alpha', [
+      { role: 'user', content: 'investigate' },
+      { role: 'assistant', content: 'PRIVATE_CLOSED_FACT' },
+    ])
+
+    const headBefore = orchestrator.board.head
+    const stateChangesBefore = stateChanges
+    const deliveriesBefore = deliverTurnCalls
+    const liveWorkersBefore = orchestrator.board.liveWorkerCount()
+
+    const failedRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'beta',
+      fork: 'alpha',
+      brief: 'continue from alpha',
+      workspace: 'share',
+    })
+    expectAddError(failedRes, 'fork_boundary_unsupported', /delegated permission preset/i)
+    expect(orchestrator.board.member('beta')).toBeNull()
+    expect(orchestrator.board.head).toBe(headBefore)
+    expect(orchestrator.board.liveWorkerCount()).toBe(liveWorkersBefore)
+    expect(stateChanges).toBe(stateChangesBefore)
+    expect(deliverTurnCalls).toBe(deliveriesBefore)
+    expect(existsSync(join(swarmDir, 'workspaces', 'beta'))).toBe(false)
+    expect(base.getConversationsSnapshot()['beta']).toBeUndefined()
+  })
+
+  it('appends brief before dispatching initial turn and cleans up created child, member, and workspace if board.append fails', async () => {
+    const root = createTempDir()
+    dirs.push(root)
+    const swarmDir = join(root, 'swarm-brief-before-dispatch')
+    const base = new ScriptedSwarmAdapter({
+      swarmDir,
+      workspaceRoot: root,
+      models: ['mock-fast'],
+    })
+    const events: string[] = []
+    const adapter = wrapScriptedAdapter(base, {
+      createMember: (spec) => {
+        if (spec.name === 'beta') events.push('createMember')
+        return base.createMember(spec)
+      },
+      deliverTurn: (member, delivery) => {
+        if (member.name === 'beta') events.push('deliverTurn')
+        return base.deliverTurn(member, delivery)
+      },
+    })
+    const orchestrator = new SwarmOrchestrator({
+      dir: swarmDir,
+      swarmId: 's-brief-order',
+      workspaceRoot: root,
+      maxLiveWorkers: 4,
+      adapter,
+    })
+    swarms.push(orchestrator)
+
+    orchestrator.ensureCoordinator({ model: 'mock-fast' })
+    orchestrator.onTurnStart('coordinator')
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      brief: 'build source history',
+    })
+    orchestrator.onTurnStart('alpha')
+    base.recordCompletedTurn('alpha', [
+      { role: 'user', content: 'investigate' },
+      { role: 'assistant', content: 'PRIVATE_FACT_1' },
+    ])
+
+    const originalAppend = orchestrator.board.append.bind(orchestrator.board)
+    let failNextAppend = true
+    vi.spyOn(orchestrator.board, 'append').mockImplementation(async (input) => {
+      if (failNextAppend) {
+        failNextAppend = false
+        throw new Error('ENOSPC: board write failed')
+      }
+      if (input.text.includes('@beta')) events.push('board.append')
+      return originalAppend(input)
+    })
+
+    const headBefore = orchestrator.board.head
+    await expect(
+      orchestrator.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'beta',
+        fork: 'alpha',
+        brief: 'retryable brief',
+        workspace: 'share',
+      }),
+    ).rejects.toThrow(/ENOSPC: board write failed/)
+
+    expect(events).toEqual(['createMember'])
+    expect(orchestrator.board.member('beta')).toBeNull()
+    expect(orchestrator.board.head).toBe(headBefore)
+    expect(orchestrator.board.liveWorkerCount()).toBe(1)
+    expect(existsSync(join(swarmDir, 'workspaces', 'beta'))).toBe(false)
+    expect(base.getConversationsSnapshot()['beta']).toBeUndefined()
+
+    events.length = 0
+    const retryRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'beta',
+      fork: 'alpha',
+      brief: 'retryable brief',
+      workspace: 'share',
+    })
+    expect(retryRes).toMatchObject({ ok: true })
+    await Promise.resolve()
+    expect(events).toEqual(['createMember', 'board.append', 'deliverTurn'])
+  })
+
+  it('delivers one combined initial message (<fork_notice>, Fork Preamble, @name brief) after board.append with zero duplicate assignments', async () => {
+    const root = createTempDir()
+    dirs.push(root)
+    const swarmDir = join(root, 'swarm-combined-initial-msg')
+    const base = new ScriptedSwarmAdapter({
+      swarmDir,
+      workspaceRoot: root,
+      models: ['mock-fast'],
+    })
+    let preDeliveryMessages: readonly { readonly role: string; readonly content: string }[] = []
+    const forkDeliveries: SwarmTurnDelivery[] = []
+    const adapter = wrapScriptedAdapter(base, {
+      createMember: (spec) => {
+        const binding = base.createMember(spec)
+        if (spec.name === 'forkling') {
+          preDeliveryMessages = base.getConversationsSnapshot()['forkling']?.messages ?? []
+        }
+        return binding
+      },
+      deliverTurn: (member, delivery) => {
+        if (member.name === 'forkling') {
+          forkDeliveries.push(delivery)
+        }
+        return base.deliverTurn(member, delivery)
+      },
+    })
+    const orchestrator = new SwarmOrchestrator({
+      dir: swarmDir,
+      swarmId: 's-combined-msg',
+      workspaceRoot: root,
+      maxLiveWorkers: 4,
+      adapter,
+    })
+    swarms.push(orchestrator)
+
+    orchestrator.ensureCoordinator({ model: 'mock-fast' })
+    orchestrator.onTurnStart('coordinator')
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      brief: 'investigate auth',
+    })
+    orchestrator.onTurnStart('alpha')
+    base.recordCompletedTurn('alpha', [
+      { role: 'user', content: 'check auth settings' },
+      { role: 'assistant', content: 'PRIVATE_CLOSED_FACT' },
+    ])
+    const expectedClosedLen = base.getConversationsSnapshot()['alpha']!.messages.length
+    base.beginOpenTurn('alpha', { role: 'user', content: 'open turn 2 input' })
+    base.appendMetadata('alpha', { role: 'assistant', content: 'PRIVATE_OPEN_FACT' })
+
+    const addRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'forkling',
+      fork: 'alpha',
+      brief: 'verify new retry limit 2',
+    })
+    expect(addRes).toMatchObject({ ok: true })
+    await Promise.resolve()
+
+    expect(preDeliveryMessages.some((m) => m.content.includes('<fork_notice>'))).toBe(false)
+    expect(preDeliveryMessages.some((m) => m.content.includes("@alpha's memory"))).toBe(false)
+    expect(
+      preDeliveryMessages.some((m) => m.content.includes('@forkling verify new retry limit 2')),
+    ).toBe(false)
+
+    expect(forkDeliveries).toHaveLength(1)
+    const deliveryText = forkDeliveries[0]!.text
+    const idxOpen = deliveryText.indexOf('<fork_notice>')
+    const idxClose = deliveryText.indexOf('</fork_notice>')
+    const idxPreamble = deliveryText.indexOf(
+      "You are @forkling. Everything before this turn is @alpha's memory",
+    )
+    const idxBrief = deliveryText.indexOf('@forkling verify new retry limit 2')
+    expect(idxOpen).toBeGreaterThanOrEqual(0)
+    expect(idxClose).toBeGreaterThan(idxOpen)
+    expect(idxPreamble).toBeGreaterThan(idxClose)
+    expect(idxBrief).toBeGreaterThan(idxPreamble)
+
+    const forkConv = base.getConversationsSnapshot()['forkling']!
+    expect(forkConv.fork?.atMessage).toBe(expectedClosedLen)
+    const tailAfterFork = forkConv.messages.slice(expectedClosedLen)
+    const tailUserMessages = tailAfterFork.filter((m) => m.role === 'user')
+    expect(tailUserMessages).toHaveLength(1)
+    expect(tailUserMessages[0]!.content).toBe(deliveryText)
+
+    const allText = forkConv.messages.map((m) => m.content).join('\n')
+    expect(allText).toContain('PRIVATE_CLOSED_FACT')
+    expect(allText).not.toContain('PRIVATE_OPEN_FACT')
   })
 })

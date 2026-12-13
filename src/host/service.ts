@@ -141,6 +141,9 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
       onChildRegistered: (childId) => {
         this.knownChildSessions.add(childId)
       },
+      onChildUnregistered: (childId) => {
+        this.knownChildSessions.delete(childId)
+      },
     })
     const orchestrator = new SwarmOrchestrator({
       dir: rootDir,

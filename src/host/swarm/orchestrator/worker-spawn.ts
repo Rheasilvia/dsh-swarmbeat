@@ -1,18 +1,19 @@
 import { join } from 'node:path'
-import type { Board, AddMemberInput } from '@host/board'
+import type { AppendPostResult, AddMemberInput, Board } from '@host/board'
 import {
   buildForkNotice,
   buildForkPreamble,
   isMonitorMember,
   isNarratorMember,
   type SwarmMemberRecord,
+  type WorkspaceDescriptor,
 } from '@shared'
 import { assembleSystemPrompt, type PromptCapabilities } from '@shared/prompts'
 import type { WakeLogger } from '@host/wake'
 import type { WorkspaceManager } from '@host/workspace'
 import type { CreatedMemberBinding, SwarmAgentAdapter, SwarmTurnDelivery } from '../adapter.ts'
 import type { SwarmAddArgs } from './command-schemas.ts'
-import { preflightAddWorkers } from './add-preflight.ts'
+import { createAddFailure, preflightAddWorkers, SwarmAddCodedError } from './add-preflight.ts'
 import { resolveMemberRole } from './helpers.ts'
 
 export interface WorkerSpawnDeps {
@@ -26,6 +27,24 @@ export interface WorkerSpawnDeps {
   readonly isClosed: () => boolean
   readonly startMonitorTimer: (name: string) => void
   readonly promptCapabilities?: Partial<PromptCapabilities>
+}
+
+async function cleanupFailedMemberSpawn(
+  deps: WorkerSpawnDeps,
+  memberName: string,
+  workspace: WorkspaceDescriptor,
+  created: boolean,
+): Promise<void> {
+  if (deps.adapter.cleanupFailedMember !== undefined) {
+    await Promise.resolve(deps.adapter.cleanupFailedMember(memberName)).catch(() => undefined)
+  } else if (created) {
+    const failedMember = deps.board.member(memberName)
+    if (failedMember !== null) {
+      await Promise.resolve(deps.adapter.stopMember(failedMember)).catch(() => undefined)
+    }
+  }
+  deps.board.removePendingMember(memberName)
+  deps.workspaces.remove(workspace)
 }
 
 export async function executeAddWorkers(
@@ -84,6 +103,22 @@ export async function executeAddWorkers(
     }
     deps.board.addMember(pendingInput)
 
+    const forkNotice =
+      forkSource !== null
+        ? buildForkNotice({
+            sourceConversationId: forkSource.conversation_id ?? forkSource.name,
+            oldArtifactDir: join(deps.artifactDir, forkSource.name),
+            newArtifactDir: join(deps.artifactDir, request.name),
+          })
+        : null
+    const forkPreamble =
+      forkSource !== null
+        ? buildForkPreamble({
+            target: request.name,
+            source: forkSource.name,
+          })
+        : null
+
     let binding: CreatedMemberBinding
     try {
       binding = await deps.adapter.createMember({
@@ -96,7 +131,7 @@ export async function executeAddWorkers(
         workspace,
         addedBy: adder.name,
         forkFrom:
-          forkSource !== null
+          forkSource !== null && forkNotice !== null && forkPreamble !== null
             ? {
                 name: forkSource.name,
                 conversationId: forkSource.conversation_id,
@@ -106,43 +141,48 @@ export async function executeAddWorkers(
                 ...(forkSnapshot !== null
                   ? { snapshot: forkSnapshot, sourceState: forkSnapshot.sourceState }
                   : {}),
-                forkNotice: buildForkNotice({
-                  sourceConversationId: forkSource.conversation_id ?? forkSource.name,
-                  oldArtifactDir: join(deps.artifactDir, forkSource.name),
-                  newArtifactDir: join(deps.artifactDir, request.name),
-                }),
-                forkPreamble: buildForkPreamble({
-                  target: request.name,
-                  source: forkSource.name,
-                }),
+                forkNotice,
+                forkPreamble,
               }
             : null,
       })
     } catch (error) {
-      deps.board.removePendingMember(request.name)
-      deps.workspaces.remove(workspace)
+      await cleanupFailedMemberSpawn(deps, request.name, workspace, false)
+      if (error instanceof SwarmAddCodedError) {
+        return createAddFailure(error.code, error.message)
+      }
       throw error
     }
 
-    deps.board.updateMemberMetadata(request.name, {
-      conversation_id: binding.conversationId,
-      ...(binding.dshSubagentName !== undefined
-        ? { dsh_subagent_name: binding.dshSubagentName }
-        : {}),
-      ...(binding.dshSessionId !== undefined ? { dsh_session_id: binding.dshSessionId } : {}),
-    })
-
     const briefText = `@${request.name} ${request.brief}`
-    const posted = await deps.board.append({
-      agent: adder.name,
-      text: briefText,
-      channel: homeChannel,
-    })
-    deps.board.markRead(request.name, posted.seq)
-    const updatedMember = deps.board.transitionMember(request.name, {
-      type: 'complete_assignment',
-      briefSeq: posted.seq,
-    })
+    let posted: AppendPostResult
+    let updatedMember: SwarmMemberRecord
+    try {
+      deps.board.updateMemberMetadata(request.name, {
+        conversation_id: binding.conversationId,
+        ...(binding.dshSubagentName !== undefined
+          ? { dsh_subagent_name: binding.dshSubagentName }
+          : {}),
+        ...(binding.dshSessionId !== undefined ? { dsh_session_id: binding.dshSessionId } : {}),
+      })
+
+      posted = await deps.board.append({
+        agent: adder.name,
+        text: briefText,
+        channel: homeChannel,
+      })
+      deps.board.markRead(request.name, posted.seq)
+      updatedMember = deps.board.transitionMember(request.name, {
+        type: 'complete_assignment',
+        briefSeq: posted.seq,
+      })
+    } catch (error) {
+      await cleanupFailedMemberSpawn(deps, request.name, workspace, true)
+      if (error instanceof SwarmAddCodedError) {
+        return createAddFailure(error.code, error.message)
+      }
+      throw error
+    }
     if (isMonitorMember({ name: request.name, role })) {
       deps.startMonitorTimer(request.name)
     }
@@ -158,7 +198,10 @@ export async function executeAddWorkers(
     const assignment: SwarmTurnDelivery = {
       kind: 'assignment',
       reason: 'assignment',
-      text: request.brief,
+      text:
+        forkNotice !== null && forkPreamble !== null
+          ? `${forkNotice}\n\n${forkPreamble}\n\n${briefText}`
+          : request.brief,
       messages: [posted.message],
       triggerSeq: posted.seq,
       seqs: [posted.seq],

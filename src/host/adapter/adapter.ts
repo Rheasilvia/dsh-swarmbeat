@@ -34,6 +34,7 @@ import {
 
 export interface DshAgentAdapterOptions {
   readonly onChildRegistered?: (sessionId: string) => void
+  readonly onChildUnregistered?: (sessionId: string) => void
   readonly spawnStrategies?: readonly DshMemberSpawnStrategy[]
 }
 
@@ -41,6 +42,7 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
   private readonly ctx: Context
   private readonly rootAgent: Agent
   private readonly onChildRegistered: ((sessionId: string) => void) | undefined
+  private readonly onChildUnregistered: ((sessionId: string) => void) | undefined
   private readonly spawnStrategies: readonly DshMemberSpawnStrategy[]
   private readonly registry = new DshSessionRegistry()
   private readonly composer: DshAgentComposer
@@ -52,6 +54,7 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
     this.ctx = ctx
     this.rootAgent = rootAgent
     this.onChildRegistered = options.onChildRegistered
+    this.onChildUnregistered = options.onChildUnregistered
     this.spawnStrategies = options.spawnStrategies ?? createDefaultDshSpawnStrategies()
     this.composer = new DshAgentComposer({
       ctx: this.ctx,
@@ -147,6 +150,15 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
     await this.registry.unbindAndStopMember(this.ctx, member.name)
   }
 
+  async cleanupFailedMember(memberName: string): Promise<void> {
+    const sessionId = this.registry.sessionIdOf(memberName)
+    await this.registry.unbindAndStopMember(this.ctx, memberName)
+    this.registry.releaseSubagentName(memberName)
+    if (sessionId !== undefined) {
+      this.onChildUnregistered?.(sessionId)
+    }
+  }
+
   async listModels(): Promise<readonly SwarmModelDescriptor[]> {
     return listDshModels(this.ctx, this.rootAgent)
   }
@@ -210,6 +222,7 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
       rootAgent: this.rootAgent,
       registry: this.registry,
       onChildRegistered: this.onChildRegistered,
+      onChildUnregistered: this.onChildUnregistered,
       resolveModelSelection: (model, referenceAgent) =>
         this.resolveModelSelection(model, referenceAgent),
     }

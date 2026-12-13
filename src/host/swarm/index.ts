@@ -15,9 +15,10 @@ import {
   type EnsureCoordinatorOptions,
   type SwarmOrchestratorOptions,
 } from './orchestrator/helpers.ts'
+import { SwarmAddCodedError } from './orchestrator/add-preflight.ts'
 import { SwarmOrchestrator } from './orchestrator/orchestrator.ts'
 
-export { isQuotaError, SwarmOrchestrator }
+export { isQuotaError, SwarmAddCodedError, SwarmOrchestrator }
 
 export type {
   CapturedForkCursor,
