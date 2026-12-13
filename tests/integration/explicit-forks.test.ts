@@ -1,0 +1,2676 @@
+import { Context } from '@deepseek-ai/cordis'
+import type {
+  Agent,
+  AgentOptions,
+  CreateAgentOptions,
+  ModelSelection,
+} from '@deepseek-ai/dsh-agent'
+import type { CommandDefinition, CommandInvocation } from '@deepseek-ai/dsh-commands'
+import type { ConnectionFetchRoute } from '@deepseek-ai/dsh-client-connection'
+import {
+  createAssistantMessage,
+  createUserMessage,
+  type ToolCallId,
+  type UserMessage,
+} from '@deepseek-ai/dsh-llm'
+import {
+  buildSessionHeader,
+  checkSessionLog,
+  interruptedTurnClosers,
+  SessionLogOffset,
+  SessionSeq,
+  TOOL_NOT_STARTED,
+  TOOL_OUTCOME_UNKNOWN,
+  type Session as SessionInterface,
+  type SessionEvent,
+  type SessionHeader,
+  type SessionId,
+} from '@deepseek-ai/dsh-session'
+import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
+import { pluginRecordOf, SessionStore, validateSessionLog } from '@deepseek-ai/dsh-session-store'
+import type { SubagentActivationSpec } from '@deepseek-ai/dsh-subagent'
+import type { ToolDefinition, ToolRestriction, ToolRunContext } from '@deepseek-ai/dsh-tools'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import * as commandsEntry from '@host/commands'
+import * as hostEntry from '@host'
+import * as toolsEntry from '@host/tools'
+
+type DshHostVersion = '0.2.2-rc.5' | '0.3.0-rc.1'
+
+interface DshHostProfile {
+  readonly hostVersion: DshHostVersion
+  readonly validateParentSource: boolean
+}
+
+const DSH_HOST_PROFILES: readonly DshHostProfile[] = [
+  { hostVersion: '0.2.2-rc.5', validateParentSource: false },
+  { hostVersion: '0.3.0-rc.1', validateParentSource: true },
+]
+
+interface DualHostAgentHandle {
+  readonly agent: Agent
+  readonly tools: Map<string, ToolDefinition>
+  readonly restrictions: ToolRestriction[]
+  readonly followups: UserMessage[]
+  readonly injected: UserMessage[]
+  readonly steered: UserMessage[]
+  readonly modelSelections: ModelSelection[]
+  readonly stopListeners: Array<
+    (payload: { agent: Agent; turn: number; signal: AbortSignal }) => Promise<void> | void
+  >
+  readonly statusListeners: Array<(payload: { agent: Agent; status: 'idle' | 'running' }) => void>
+  readonly disposeSession: () => void
+}
+
+interface PersistenceOpenRecord {
+  readonly id: string
+  readonly access: string
+  readCalls: number
+  closeCalls: number
+}
+
+interface PersistedFixtureEntry {
+  readonly headerId?: string
+  readonly readError?: Error
+  readonly events: readonly Record<string, unknown>[]
+}
+
+interface RecordedCreateCall {
+  readonly sessionId: string
+  readonly meta: CreateAgentOptions['meta']
+  readonly seed?: readonly SessionEvent[]
+  readonly inheritedEventCount?: SessionLogOffset
+  readonly parentSource?: CreateAgentOptions['parentSource']
+}
+
+interface DualHostHarnessHooks {
+  onListProviders?: () => void
+  onAgentCreate?: (opts: CreateAgentOptions) => void
+  shouldFailStartActivation?: (spec: SubagentActivationSpec) => string | null
+  failNextSessionFlush?: boolean
+  failPresetCompose?: boolean
+  failPermissionVerify?: boolean
+  failSandboxVerify?: boolean
+  omitSessionPersistence?: boolean
+}
+
+function readLastSessionEventData(
+  session: SessionInterface,
+  eventType: string,
+): Readonly<Record<string, unknown>> | undefined {
+  const events = session.snapshotEvents()
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const ev = events[i]
+    if (ev !== undefined && String(ev.type) === eventType) {
+      return ev.data as unknown as Readonly<Record<string, unknown>>
+    }
+  }
+  return undefined
+}
+
+function createWritableSessionData(
+  header: SessionHeader,
+  initialEvents: readonly SessionEvent[],
+  inheritedEventCount: SessionLogOffset,
+) {
+  const events: SessionEvent[] = [...initialEvents]
+  const data = {
+    header,
+    inheritedEventCount,
+    get seq() {
+      return SessionLogOffset(events.length)
+    },
+    get isEmpty() {
+      return events.length === 0
+    },
+    async readEvents(from = 0, to = events.length) {
+      return Object.freeze(events.slice(Number(from), Number(to)))
+    },
+    eventAt(seq: SessionSeq) {
+      return events[Number(seq)]
+    },
+    snapshotEvents(from = 0, to = events.length) {
+      return Object.freeze(events.slice(Number(from), Number(to)))
+    },
+    evaluateState() {
+      return undefined as never
+    },
+    async fork() {
+      throw new Error('use explicit seeded fork')
+    },
+    append(added: readonly SessionEvent[]) {
+      for (const item of added) events.push(item)
+    },
+    readonlyView() {
+      return data as never
+    },
+    async close() {},
+  }
+  return data
+}
+
+async function createDualHostHarness(
+  ctx: Context,
+  profile: DshHostProfile,
+  wsDir: string,
+  hooks: DualHostHarnessHooks = {},
+) {
+  await ctx.plugin(SessionStore)
+  const sessionStore = ctx.reflect.get('sessions') as SessionStore
+
+  const agents = new Map<string, DualHostAgentHandle>()
+  const agentCreates: RecordedCreateCall[] = []
+  const resumeCalls: string[] = []
+  const activations: SubagentActivationSpec[] = []
+  const commands = new Map<string, CommandDefinition>()
+  const routes = new Map<string, ConnectionFetchRoute>()
+  const projections = new Map<string, ProjectionDefinition<'agySwarm', unknown>>()
+  const writableRoots: Array<{ sessionId: string; directory: string; disposed: boolean }> = []
+  const composedPresets = new WeakMap<object, string>()
+  const durableLogs = new Map<
+    string,
+    { readonly header?: { readonly id?: string }; readonly events: readonly SessionEvent[] }
+  >()
+  const pendingWrites = new Map<string, readonly SessionEvent[]>()
+  const rawFixtures = new Map<string, PersistedFixtureEntry>()
+  const openOps: PersistenceOpenRecord[] = []
+  let sessionsFlushCalls = 0
+  let persistenceFlushCalls = 0
+
+  const createdListeners: Array<
+    (payload: { agent: Agent; source: 'startup' }) => Promise<void> | void
+  > = []
+
+  ctx.on('session/flush', (session) => {
+    sessionsFlushCalls += 1
+    if (hooks.failNextSessionFlush) {
+      hooks.failNextSessionFlush = false
+      throw new Error('simulated session flush failure')
+    }
+    const snapshot = [...session.snapshotEvents()]
+    pendingWrites.set(session.id, snapshot)
+    durableLogs.set(session.id, { header: session.header, events: snapshot })
+  })
+
+  if (!hooks.omitSessionPersistence) {
+    ctx.provide('sessionPersistence', {
+      open: async (id: string, access: string) => {
+        if (access !== 'read') {
+          throw new Error(`unexpected persistence access ${access}`)
+        }
+        const fixture = rawFixtures.get(id)
+        const durable = durableLogs.get(id)
+        if (fixture === undefined && durable === undefined) {
+          const err = new Error(`session "${id}" not found`)
+          err.name = 'SessionPersistenceNotFoundError'
+          throw err
+        }
+        const op: PersistenceOpenRecord = { id, access, readCalls: 0, closeCalls: 0 }
+        openOps.push(op)
+        return {
+          header: { id: fixture?.headerId ?? durable?.header?.id ?? id },
+          read: async (offset = 0) => {
+            op.readCalls += 1
+            if (fixture !== undefined) {
+              if (fixture.readError !== undefined) throw fixture.readError
+              return { eventState: 'shared-frozen', events: fixture.events.slice(offset) }
+            }
+            return { eventState: 'shared-frozen', events: (durable?.events ?? []).slice(offset) }
+          },
+          close: async () => {
+            op.closeCalls += 1
+          },
+        }
+      },
+      flush: async () => {
+        persistenceFlushCalls += 1
+        for (const [id, events] of pendingWrites.entries()) {
+          const existing = durableLogs.get(id)
+          durableLogs.set(id, {
+            ...(existing?.header !== undefined ? { header: existing.header } : {}),
+            events,
+          })
+        }
+        pendingWrites.clear()
+      },
+    })
+  }
+
+  ctx.provide('permissionPresets', {
+    current: (session: SessionInterface) => {
+      if (hooks.failPermissionVerify && session.header.origin === 'subagent') {
+        return 'default'
+      }
+      const ev = readLastSessionEventData(session, 'permission/preset')
+      return typeof ev?.['preset'] === 'string' ? ev['preset'] : 'default'
+    },
+  })
+
+  ctx.provide('sandboxPolicy', {
+    overrideOf: (session: SessionInterface) => {
+      if (hooks.failSandboxVerify && session.header.origin === 'subagent') {
+        return undefined
+      }
+      const ev = readLastSessionEventData(session, 'sandbox/mode')
+      return typeof ev?.['mode'] === 'string' ? ev['mode'] : undefined
+    },
+    registerWritableRoot: (session: SessionInterface, directory: string) => {
+      const entry = { sessionId: session.id, directory, disposed: false }
+      writableRoots.push(entry)
+      return () => {
+        entry.disposed = true
+      }
+    },
+  })
+
+  ctx.provide('approval', {
+    overrideOf: (session: SessionInterface) => {
+      const ev = readLastSessionEventData(session, 'approval/policy')
+      return typeof ev?.['policy'] === 'string' ? ev['policy'] : undefined
+    },
+  })
+
+  ctx.provide('agentPresets', {
+    composedPreset: (targetCtx: object) => composedPresets.get(targetCtx),
+    composeFrom: (childCtx: object, parentCtx: object) => {
+      if (hooks.failPresetCompose) {
+        throw new Error('Parent preset revision is unavailable')
+      }
+      const preset = composedPresets.get(parentCtx)
+      if (preset !== undefined) {
+        composedPresets.set(childCtx, preset)
+      }
+      return preset
+    },
+    presetForSession: (session: SessionInterface) => session.header.agentPreset ?? null,
+  })
+
+  function buildAgentHandle(
+    sessionId: string,
+    opts: AgentOptions,
+    session: SessionInterface,
+    detachSession: () => void,
+  ): DualHostAgentHandle {
+    const tools = new Map<string, ToolDefinition>()
+    const restrictions: ToolRestriction[] = []
+    const followups: UserMessage[] = []
+    const injected: UserMessage[] = []
+    const steered: UserMessage[] = []
+    const modelSelections: ModelSelection[] = []
+    const stopListeners: DualHostAgentHandle['stopListeners'] = []
+    const statusListeners: DualHostAgentHandle['statusListeners'] = []
+    const contextCleanupFns: Array<() => void> = []
+    let currentSelection: ModelSelection = {
+      provider: opts.provider ?? 'mock',
+      model: opts.model ?? 'mock-fast',
+    }
+
+    const reflectAccessor = ctx.reflect as unknown as {
+      readonly get: (key: string) => unknown
+    }
+    const agentCtx = {
+      get: (key: string) => reflectAccessor.get(key),
+      reflect: {
+        get: (key: string) => reflectAccessor.get(key),
+      },
+      effect: (fn: () => (() => void) | void) => {
+        const cleanup = fn()
+        if (typeof cleanup === 'function') contextCleanupFns.push(cleanup)
+        return () => {
+          if (typeof cleanup === 'function') cleanup()
+        }
+      },
+      on: (event: string, listener: (...args: never[]) => unknown) => {
+        if (event === 'agent/turn-stopping') {
+          const typed = listener as DualHostAgentHandle['stopListeners'][number]
+          stopListeners.push(typed)
+          return () => {
+            const idx = stopListeners.indexOf(typed)
+            if (idx >= 0) stopListeners.splice(idx, 1)
+          }
+        }
+        if (event === 'agent/status') {
+          const typed = listener as DualHostAgentHandle['statusListeners'][number]
+          statusListeners.push(typed)
+          return () => {
+            const idx = statusListeners.indexOf(typed)
+            if (idx >= 0) statusListeners.splice(idx, 1)
+          }
+        }
+        const unsub = ctx.on(event as never, listener as never)
+        contextCleanupFns.push(unsub)
+        return unsub
+      },
+      tools: {
+        register: (tool: ToolDefinition) => {
+          tools.set(tool.name, tool)
+          return () => {
+            tools.delete(tool.name)
+          }
+        },
+        restrict: (filter: ToolRestriction) => {
+          restrictions.push(filter)
+          return () => {
+            const idx = restrictions.indexOf(filter)
+            if (idx >= 0) restrictions.splice(idx, 1)
+          }
+        },
+      },
+      systemPrompt: {
+        getSectionOrder: () => 600,
+        section: () => () => {},
+      },
+    }
+
+    const agent = {
+      id: sessionId as SessionId,
+      options: opts,
+      session,
+      status: 'idle' as const,
+      ctx: agentCtx as unknown as Context,
+      model: {
+        current: () => currentSelection,
+        select: (next: Readonly<ModelSelection>) => {
+          currentSelection = { ...next }
+          modelSelections.push({ ...next })
+        },
+      },
+      inbox: {
+        nextTurn: [],
+        nextStep: [],
+        clear: () => {},
+        append: () => {},
+        prepend: () => {},
+        replace: () => false,
+        remove: () => false,
+        splice: () => [],
+      },
+      cancel: vi.fn(),
+      whenIdle: async () => {},
+      runMaintenance: async <T>(task: (signal: AbortSignal) => Promise<T>) =>
+        task(new AbortController().signal),
+      send: () => {},
+      followup: (msg: UserMessage) => {
+        followups.push(msg)
+      },
+      steer: (msg: UserMessage) => {
+        steered.push(msg)
+      },
+      inject: (msg: UserMessage) => {
+        injected.push(msg)
+      },
+    } as unknown as Agent
+
+    const disposeSession = (): void => {
+      agents.delete(sessionId)
+      for (const fn of contextCleanupFns.splice(0)) {
+        try {
+          fn()
+        } catch {
+          continue
+        }
+      }
+      detachSession()
+    }
+
+    const handle: DualHostAgentHandle = {
+      agent,
+      tools,
+      restrictions,
+      followups,
+      injected,
+      steered,
+      modelSelections,
+      stopListeners,
+      statusListeners,
+      disposeSession,
+    }
+    agents.set(sessionId, handle)
+    return handle
+  }
+
+  function spawnRootAgent(
+    sessionId: string,
+    opts: AgentOptions = { provider: 'mock', model: 'mock-fast' },
+  ): DualHostAgentHandle {
+    const header = buildSessionHeader(sessionId as SessionId, { cwd: wsDir, isSeeded: false })
+    const data = createWritableSessionData(header, [], SessionLogOffset(0))
+    const session = sessionStore.prepare(data as never, { mode: 'create' })
+    const detach = sessionStore.enter(session)
+    sessionStore.announce(session)
+    return buildAgentHandle(sessionId, opts, session, detach)
+  }
+
+  ctx.provide('tools', { register: () => () => {}, restrict: () => () => {} })
+  ctx.provide('commands', {
+    register: (def: CommandDefinition) => {
+      commands.set(def.name, def)
+      return () => {
+        commands.delete(def.name)
+      }
+    },
+  })
+  ctx.provide('systemPrompt', { getSectionOrder: () => 600, section: () => () => {} })
+  ctx.provide('llm', {
+    listProviders: () => {
+      hooks.onListProviders?.()
+      return [{ id: 'mock', name: 'Mock', models: ['mock-fast', 'mock-backup'] }]
+    },
+    listConfigurableProviders: () => [],
+  })
+  ctx.provide('workingDirectory', {
+    get: (session: SessionInterface) => session.header.cwd ?? wsDir,
+    set: async (_agent: Agent, path: string) => path,
+  })
+  ctx.provide('sessionProjections', {
+    register: (def: ProjectionDefinition<'agySwarm', unknown>) => {
+      projections.set(def.key, def)
+      return Promise.resolve({
+        dispose: async () => {
+          projections.delete(def.key)
+        },
+        stateOf: () => null,
+        readerFor: () => () => null,
+      })
+    },
+  })
+  ctx.provide('connection', {
+    fetch: {
+      register: (route: ConnectionFetchRoute) => {
+        routes.set(route.path, route)
+        return async () => {
+          routes.delete(route.path)
+        }
+      },
+    },
+  })
+
+  ctx.provide('agents', {
+    get: (id: string) => agents.get(id)?.agent,
+    create: async (opts: CreateAgentOptions) => {
+      hooks.onAgentCreate?.(opts)
+      agentCreates.push({
+        sessionId: opts.sessionId,
+        meta: opts.meta,
+        ...(opts.seed !== undefined ? { seed: opts.seed } : {}),
+        ...(opts.inheritedEventCount !== undefined
+          ? { inheritedEventCount: opts.inheritedEventCount }
+          : {}),
+        ...(opts.parentSource !== undefined ? { parentSource: opts.parentSource } : {}),
+      })
+
+      const isSeeded = Boolean(opts.meta?.isSeeded)
+      if (isSeeded && opts.seed === undefined) {
+        throw new Error('seeded session requires an explicit constructor seed')
+      }
+
+      const header = buildSessionHeader(opts.sessionId, opts.meta)
+      const checked = checkSessionLog(
+        opts.sessionId,
+        header,
+        opts.seed,
+        opts.inheritedEventCount,
+        'snapshot',
+      )
+      validateSessionLog(
+        checked.header,
+        checked.events,
+        checked.inheritedEventCount,
+        undefined,
+        sessionStore.messageProjections,
+      )
+
+      if (profile.validateParentSource && isSeeded) {
+        if (opts.parentSource === undefined) {
+          throw Object.assign(new Error('seeded session requires parentSource'), {
+            code: 'INVALID_BOUNDARY',
+            name: 'SessionForkError',
+          })
+        }
+        const persistedParent = durableLogs.get(opts.parentSource.sessionId)
+        const endSeq = Number(opts.parentSource.endSeq)
+        if (persistedParent === undefined || persistedParent.events.length < endSeq) {
+          throw Object.assign(new Error('fork parent prefix not persisted'), {
+            code: 'SESSION_FORK_PREFIX_NOT_PERSISTED',
+            name: 'SessionForkError',
+          })
+        }
+        if (checked.events.length < endSeq) {
+          throw Object.assign(new Error('parentSource endSeq exceeds seed length'), {
+            code: 'INVALID_BOUNDARY',
+            name: 'SessionForkError',
+          })
+        }
+        for (let i = 0; i < endSeq; i += 1) {
+          if (JSON.stringify(checked.events[i]) !== JSON.stringify(persistedParent.events[i])) {
+            throw Object.assign(new Error(`seed mismatch with parent at seq ${String(i)}`), {
+              code: 'INVALID_BOUNDARY',
+              name: 'SessionForkError',
+            })
+          }
+        }
+      }
+
+      const data = createWritableSessionData(
+        checked.header,
+        checked.events,
+        checked.inheritedEventCount,
+      )
+      const session = sessionStore.prepare(data as never, { mode: 'create' })
+      const detachSession = sessionStore.enter(session)
+      sessionStore.announce(session)
+
+      const handle = buildAgentHandle(
+        opts.sessionId,
+        opts.agentOptions ?? {},
+        session,
+        detachSession,
+      )
+      try {
+        await opts.setup?.(handle.agent.ctx, handle.agent)
+        for (const fn of createdListeners) {
+          await fn({ agent: handle.agent, source: 'startup' })
+        }
+      } catch (error) {
+        handle.disposeSession()
+        throw error
+      }
+      return {
+        agent: handle.agent,
+        dispose: async () => {
+          handle.disposeSession()
+        },
+      }
+    },
+    resume: async (opts: { readonly resumeSessionId: string }) => {
+      resumeCalls.push(opts.resumeSessionId)
+      const existing = agents.get(opts.resumeSessionId)
+      if (existing !== undefined) {
+        return {
+          agent: existing.agent,
+          dispose: async () => {
+            existing.disposeSession()
+          },
+        }
+      }
+      const fallback = spawnRootAgent(opts.resumeSessionId)
+      return {
+        agent: fallback.agent,
+        dispose: async () => {
+          fallback.disposeSession()
+        },
+      }
+    },
+  })
+
+  ctx.provide('subagents', {
+    startActivation: async (spec: SubagentActivationSpec) => {
+      activations.push(spec)
+      const id = spec.childId ?? (`child-${String(activations.length)}` as SessionId)
+      const parentHeader = spec.parent.session.header
+      const depth = (parentHeader.delegationDepth ?? 0) + 1
+      const header = buildSessionHeader(id, {
+        cwd: spec.cwd ?? wsDir,
+        parentSession: spec.parent.id,
+        isSeeded: false,
+        origin: 'subagent',
+        delegationDepth: depth,
+      })
+      const data = createWritableSessionData(header, [], SessionLogOffset(0))
+      const session = sessionStore.prepare(data as never, { mode: 'create' })
+      const detachSession = sessionStore.enter(session)
+      sessionStore.announce(session)
+      const handle = buildAgentHandle(id, spec.agentOptions ?? {}, session, detachSession)
+      const promptText = spec.prompt.map((part) => ('text' in part ? part.text : '')).join('\n')
+      session.append(
+        'user/message',
+        createUserMessage({
+          content: [{ type: 'text', text: promptText }],
+          source: { kind: 'user' },
+        }),
+        { surfaceOp: 'append' },
+      )
+      for (const fn of createdListeners) {
+        await fn({ agent: handle.agent, source: 'startup' })
+      }
+      const failReason = hooks.shouldFailStartActivation?.(spec) ?? null
+      if (failReason !== null) {
+        handle.disposeSession()
+        throw new Error(failReason)
+      }
+      return {
+        childId: id,
+        name: spec.name ?? 'worker',
+        messageId: 'msg-init',
+        result: new Promise(() => {}),
+        dispose: async () => {
+          handle.disposeSession()
+        },
+      }
+    },
+  })
+
+  const originalOn = ctx.on.bind(ctx)
+  ctx.on = ((event: string, listener: (...args: never[]) => unknown) => {
+    if (event === 'agent/created') {
+      createdListeners.push(listener as (typeof createdListeners)[number])
+      return () => {}
+    }
+    return originalOn(event as never, listener as never)
+  }) as typeof ctx.on
+
+  return {
+    sessionStore,
+    agents,
+    agentCreates,
+    resumeCalls,
+    activations,
+    commands,
+    routes,
+    projections,
+    writableRoots,
+    composedPresets,
+    durableLogs,
+    pendingWrites,
+    rawFixtures,
+    openOps,
+    getSessionsFlushCalls: () => sessionsFlushCalls,
+    getPersistenceFlushCalls: () => persistenceFlushCalls,
+    spawnRootAgent,
+  }
+}
+
+function appendCompletedOrOpenTurn(
+  session: SessionInterface,
+  options: {
+    readonly turn: number
+    readonly userText: string
+    readonly assistantText: string
+    readonly closeTurn: boolean
+  },
+): void {
+  session.append('turn/start', { turn: options.turn })
+  session.append('step/start', { turn: options.turn, step: 1 })
+  session.append(
+    'user/message',
+    createUserMessage({
+      content: [{ type: 'text', text: options.userText }],
+      source: { kind: 'user' },
+    }),
+    { surfaceOp: 'append' },
+  )
+  session.append(
+    'assistant/message',
+    {
+      turn: options.turn,
+      step: 1,
+      message: createAssistantMessage({
+        content: [{ type: 'text', text: options.assistantText }],
+        source: { provider: 'mock', model: 'mock-fast' },
+      }),
+      stream: [],
+    },
+    { surfaceOp: 'append' },
+  )
+  if (options.closeTurn) {
+    session.append('step/end', { turn: options.turn, step: 1 })
+    session.append('turn/end', { turn: options.turn, reason: { kind: 'completed' } })
+  }
+}
+
+describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (profile) => {
+  const dirs: string[] = []
+  const contexts: Context[] = []
+
+  afterEach(async () => {
+    for (const ctx of contexts.splice(0)) {
+      await ctx.fiber.dispose()
+    }
+    for (const dir of dirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('inherits exact closed-turn boundaries for coordinator, self, and peer forks vs cold start', async () => {
+    const root = mkdtempSync(join(tmpdir(), `dsh-forks-${profile.hostVersion}-`))
+    const ws = join(root, 'ws')
+    const dataDir = join(root, 'data')
+    mkdirSync(ws, { recursive: true })
+    writeFileSync(join(ws, 'app.ts'), 'export const retryLimit = 2\n', 'utf8')
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const harness = await createDualHostHarness(ctx, profile, ws)
+
+    await ctx.plugin(hostEntry, {
+      enabled: true,
+      dataDir,
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsEntry)
+    await ctx.plugin(commandsEntry)
+
+    const rootHandle = harness.spawnRootAgent('root-forks')
+    const beatRes = await harness.commands.get('beat')!.handler({
+      commandId: 'cmd-beat' as never,
+      agent: rootHandle.agent,
+      rawInput: 'investigate and branch cleanly',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+    expect(beatRes.kind).toBe('success')
+
+    const coordSwarm = rootHandle.tools.get('swarm')!
+    const rootExec = {
+      agent: rootHandle.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+
+    appendCompletedOrOpenTurn(rootHandle.agent.session, {
+      turn: 1,
+      userText: 'Analyze baseline retry limit: 5',
+      assistantText: 'COORD_PRIVATE_FACT_A_CLOSED_T1 old retry limit: 5',
+      closeTurn: true,
+    })
+    const coordEndSeq = Number(rootHandle.agent.session.seq)
+
+    appendCompletedOrOpenTurn(rootHandle.agent.session, {
+      turn: 2,
+      userText: 'Current open turn correction: retry limit: 2',
+      assistantText: 'COORD_PRIVATE_FACT_B_OPEN_T2',
+      closeTurn: false,
+    })
+
+    const alphaRes = (await coordSwarm.execute(
+      { action: 'add', name: 'alpha', brief: 'gather peer investigation' },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(alphaRes).toMatchObject({ ok: true })
+    expect(harness.activations).toHaveLength(1)
+    expect(harness.activations[0]?.provider).toBe('spawn')
+
+    const alphaId = harness.activations[0]!.childId!
+    const alphaHandle = harness.agents.get(alphaId)!
+    for (const listener of alphaHandle.statusListeners) {
+      listener({ agent: alphaHandle.agent, status: 'running' })
+    }
+    appendCompletedOrOpenTurn(alphaHandle.agent.session, {
+      turn: 1,
+      userText: 'Peer Turn 1 prompt',
+      assistantText: 'PEER_PRIVATE_FACT_A_CLOSED_T1',
+      closeTurn: true,
+    })
+    const alphaEndSeq = Number(alphaHandle.agent.session.seq)
+    appendCompletedOrOpenTurn(alphaHandle.agent.session, {
+      turn: 2,
+      userText: 'Peer Turn 2 prompt',
+      assistantText: 'PEER_PRIVATE_FACT_B_OPEN_T2',
+      closeTurn: false,
+    })
+
+    const coordForkRes = (await coordSwarm.execute(
+      {
+        action: 'add',
+        name: 'coord-child',
+        fork: 'coordinator',
+        brief: 'Implement fix using retry limit: 2',
+      },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(coordForkRes).toMatchObject({ ok: true })
+
+    const alphaSwarm = alphaHandle.tools.get('swarm')!
+    const alphaExec = {
+      agent: alphaHandle.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    const selfForkRes = (await alphaSwarm.execute(
+      { action: 'add', name: 'self-child', fork: 'alpha', brief: 'Delegate self sub-slice' },
+      alphaExec,
+    )) as Record<string, unknown>
+    expect(selfForkRes).toMatchObject({ ok: true })
+
+    const peerForkRes = (await coordSwarm.execute(
+      { action: 'add', name: 'peer-child', fork: 'alpha', brief: 'Peer continuation slice' },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(peerForkRes).toMatchObject({ ok: true })
+
+    const coldCtrlRes = (await coordSwarm.execute(
+      { action: 'add', name: 'cold-ctrl', brief: 'Fresh independent verification' },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(coldCtrlRes).toMatchObject({ ok: true })
+
+    await Promise.resolve()
+
+    expect(harness.agentCreates).toHaveLength(3)
+    expect(harness.activations).toHaveLength(2)
+    expect(harness.activations[1]?.provider).toBe('spawn')
+
+    const orchestrator = ctx.agySwarm.getSwarm('root-forks')!
+    const boardJson = JSON.stringify(orchestrator.board.posts())
+    expect(boardJson).not.toContain('COORD_PRIVATE_FACT_A_CLOSED_T1')
+    expect(boardJson).not.toContain('COORD_PRIVATE_FACT_B_OPEN_T2')
+    expect(boardJson).not.toContain('PEER_PRIVATE_FACT_A_CLOSED_T1')
+    expect(boardJson).not.toContain('PEER_PRIVATE_FACT_B_OPEN_T2')
+
+    const forkExpectations = [
+      {
+        createCall: harness.agentCreates[0]!,
+        childName: 'coord-child',
+        sourceName: 'coordinator',
+        sourceSession: rootHandle.agent.session,
+        expectedEndSeq: coordEndSeq,
+        expectedFact: 'COORD_PRIVATE_FACT_A_CLOSED_T1',
+        excludedFact: 'COORD_PRIVATE_FACT_B_OPEN_T2',
+        expectedBrief: '@coord-child Implement fix using retry limit: 2',
+      },
+      {
+        createCall: harness.agentCreates[1]!,
+        childName: 'self-child',
+        sourceName: 'alpha',
+        sourceSession: alphaHandle.agent.session,
+        expectedEndSeq: alphaEndSeq,
+        expectedFact: 'PEER_PRIVATE_FACT_A_CLOSED_T1',
+        excludedFact: 'PEER_PRIVATE_FACT_B_OPEN_T2',
+        expectedBrief: '@self-child Delegate self sub-slice',
+      },
+      {
+        createCall: harness.agentCreates[2]!,
+        childName: 'peer-child',
+        sourceName: 'alpha',
+        sourceSession: alphaHandle.agent.session,
+        expectedEndSeq: alphaEndSeq,
+        expectedFact: 'PEER_PRIVATE_FACT_A_CLOSED_T1',
+        excludedFact: 'PEER_PRIVATE_FACT_B_OPEN_T2',
+        expectedBrief: '@peer-child Peer continuation slice',
+      },
+    ] as const
+
+    for (const item of forkExpectations) {
+      expect(item.createCall.meta?.isSeeded).toBe(true)
+      expect(item.createCall.meta?.origin).toBe('subagent')
+      expect(Number(item.createCall.inheritedEventCount)).toBe(item.expectedEndSeq)
+      if (profile.validateParentSource) {
+        expect(item.createCall.parentSource).toEqual({
+          sessionId: item.sourceSession.id,
+          endSeq: item.expectedEndSeq,
+        })
+      }
+
+      const childHandle = harness.agents.get(item.createCall.sessionId)!
+      expect(childHandle).toBeDefined()
+      expect(Number(childHandle.agent.session.inheritedEventCount)).toBe(item.expectedEndSeq)
+
+      const inheritedSlice = childHandle.agent.session.snapshotEvents(
+        SessionLogOffset(0),
+        SessionLogOffset(item.expectedEndSeq),
+      )
+      const expectedSourcePrefix = item.sourceSession.snapshotEvents(
+        SessionLogOffset(0),
+        SessionLogOffset(item.expectedEndSeq),
+      )
+      expect(inheritedSlice).toEqual(expectedSourcePrefix)
+
+      const checked = checkSessionLog(
+        childHandle.agent.id,
+        childHandle.agent.session.header,
+        childHandle.agent.session.snapshotEvents(),
+        childHandle.agent.session.inheritedEventCount,
+        'snapshot',
+      )
+      validateSessionLog(
+        checked.header,
+        checked.events,
+        checked.inheritedEventCount,
+        undefined,
+        harness.sessionStore.messageProjections,
+      )
+
+      const derivedJson = JSON.stringify(childHandle.agent.session.deriveMessages())
+      expect(derivedJson).toContain(item.expectedFact)
+      expect(derivedJson).not.toContain(item.excludedFact)
+
+      expect(childHandle.injected).toHaveLength(0)
+      expect(childHandle.followups).toHaveLength(1)
+      const followup = childHandle.followups[0]!
+      expect(followup.source.kind).toBe('agy-swarm/board-wake')
+      const block = followup.content[0] as { readonly type: string; readonly text: string }
+      expect(block.type).toBe('text')
+
+      const idxNoticeOpen = block.text.indexOf('<fork_notice>')
+      const idxNoticeClose = block.text.indexOf('</fork_notice>')
+      const idxPreamble = block.text.indexOf(
+        `You are @${item.childName}. Everything before this turn is @${item.sourceName}'s memory, copied when you were started, and @${item.sourceName} is still working with its own copy`,
+      )
+      const idxBrief = block.text.indexOf(item.expectedBrief)
+      expect(idxNoticeOpen).toBeGreaterThanOrEqual(0)
+      expect(idxNoticeClose).toBeGreaterThan(idxNoticeOpen)
+      expect(idxPreamble).toBeGreaterThan(idxNoticeClose)
+      expect(idxBrief).toBeGreaterThan(idxPreamble)
+    }
+
+    const coldChildId = harness.activations[1]!.childId!
+    const coldChildHandle = harness.agents.get(coldChildId)!
+    expect(coldChildHandle.agent.session.header.isSeeded).toBe(false)
+    expect(Number(coldChildHandle.agent.session.inheritedEventCount)).toBe(0)
+    const coldDerivedJson = JSON.stringify(coldChildHandle.agent.session.deriveMessages())
+    expect(coldDerivedJson).not.toContain('COORD_PRIVATE_FACT_A_CLOSED_T1')
+    expect(coldDerivedJson).not.toContain('COORD_PRIVATE_FACT_B_OPEN_T2')
+    expect(coldDerivedJson).not.toContain('PEER_PRIVATE_FACT_A_CLOSED_T1')
+    expect(coldDerivedJson).not.toContain('PEER_PRIVATE_FACT_B_OPEN_T2')
+    expect(coldDerivedJson).not.toContain('<fork_notice>')
+  })
+
+  it('normalizes failed and cancelled turn-end tool tails and locks one immutable prefix across concurrent batch races', async () => {
+    const root = mkdtempSync(join(tmpdir(), `dsh-forks-race-${profile.hostVersion}-`))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    let listHook: (() => void) | undefined
+    let createHook: ((opts: CreateAgentOptions) => void) | undefined
+    const harness = await createDualHostHarness(ctx, profile, ws, {
+      onListProviders: () => listHook?.(),
+      onAgentCreate: (opts) => createHook?.(opts),
+    })
+
+    await ctx.plugin(hostEntry, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 10,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsEntry)
+    await ctx.plugin(commandsEntry)
+
+    const rootHandle = harness.spawnRootAgent('root-race')
+    await harness.commands.get('beat')!.handler({
+      commandId: 'cmd-race' as never,
+      agent: rootHandle.agent,
+      rawInput: 'verify failed/cancelled tails and batch race',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const coordSwarm = rootHandle.tools.get('swarm')!
+    const rootExec = {
+      agent: rootHandle.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+
+    await coordSwarm.execute(
+      { action: 'add', name: 'alpha', brief: 'run cancelled tail' },
+      rootExec,
+    )
+    const alphaId = harness.activations[0]!.childId!
+    const alphaHandle = harness.agents.get(alphaId)!
+    for (const listener of alphaHandle.statusListeners) {
+      listener({ agent: alphaHandle.agent, status: 'running' })
+    }
+
+    const abortStartedId = 'call_abort_started' as ToolCallId
+    const abortNotStartedId = 'call_abort_not_started' as ToolCallId
+    alphaHandle.agent.session.append('turn/start', { turn: 1 })
+    alphaHandle.agent.session.append('step/start', { turn: 1, step: 1 })
+    alphaHandle.agent.session.append(
+      'user/message',
+      createUserMessage({
+        content: [{ type: 'text', text: 'CANCEL_T1_USER' }],
+        source: { kind: 'user' },
+      }),
+      { surfaceOp: 'append' },
+    )
+    alphaHandle.agent.session.append(
+      'assistant/message',
+      {
+        turn: 1,
+        step: 1,
+        message: createAssistantMessage({
+          content: [
+            { type: 'text', text: 'CANCELLED_TURN1_FACT' },
+            { type: 'tool-call', id: abortStartedId, name: 'read_file', arguments: '{}' },
+            { type: 'tool-call', id: abortNotStartedId, name: 'grep', arguments: '{}' },
+          ],
+          source: { provider: 'mock', model: 'mock-fast' },
+        }),
+        stream: [],
+      },
+      { surfaceOp: 'append' },
+    )
+    alphaHandle.agent.session.append('tool/call', {
+      turn: 1,
+      step: 1,
+      callId: abortStartedId,
+      name: 'read_file',
+      arguments: '{}',
+    })
+    const verbatimAbortPrefixLen = Number(alphaHandle.agent.session.seq)
+    alphaHandle.agent.session.append('turn/end', {
+      turn: 1,
+      reason: { kind: 'aborted', reason: { kind: 'user' } },
+    })
+
+    appendCompletedOrOpenTurn(alphaHandle.agent.session, {
+      turn: 2,
+      userText: 'open turn after cancel',
+      assistantText: 'OPEN_AFTER_CANCEL_FACT',
+      closeTurn: false,
+    })
+
+    const cancelForkRes = (await coordSwarm.execute(
+      { action: 'add', name: 'beta-cancel', fork: 'alpha', brief: 'resume after cancel' },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(cancelForkRes).toMatchObject({ ok: true })
+    expect(harness.agentCreates).toHaveLength(1)
+
+    const cancelCreate = harness.agentCreates[0]!
+    const cancelChild = harness.agents.get(cancelCreate.sessionId)!
+    const checkedCancel = checkSessionLog(
+      cancelChild.agent.id,
+      cancelChild.agent.session.header,
+      cancelChild.agent.session.snapshotEvents(),
+      cancelChild.agent.session.inheritedEventCount,
+      'snapshot',
+    )
+    validateSessionLog(
+      checkedCancel.header,
+      checkedCancel.events,
+      checkedCancel.inheritedEventCount,
+      undefined,
+      harness.sessionStore.messageProjections,
+    )
+    if (profile.validateParentSource) {
+      expect(cancelCreate.parentSource).toEqual({
+        sessionId: alphaId,
+        endSeq: verbatimAbortPrefixLen,
+      })
+      expect(Number(cancelCreate.parentSource?.endSeq)).toBeLessThan(
+        Number(cancelCreate.inheritedEventCount),
+      )
+    }
+    const cancelMsgs = cancelChild.agent.session.deriveMessages()
+    expect(cancelMsgs.map((m) => m.role)).toEqual(['user', 'user', 'assistant', 'tool', 'tool'])
+    expect(cancelMsgs.filter((m) => m.role === 'tool').map((m) => m.toolCallId)).toEqual([
+      abortStartedId,
+      abortNotStartedId,
+    ])
+    const cancelEventsJson = JSON.stringify(cancelChild.agent.session.snapshotEvents())
+    expect(cancelEventsJson).toContain(TOOL_OUTCOME_UNKNOWN)
+    expect(cancelEventsJson).toContain(TOOL_NOT_STARTED)
+    const cancelSerialized = JSON.stringify(cancelMsgs)
+    expect(cancelSerialized).toContain('CANCELLED_TURN1_FACT')
+    expect(cancelSerialized).not.toContain('OPEN_AFTER_CANCEL_FACT')
+
+    const failedCallId = 'call_failed_err' as ToolCallId
+    rootHandle.agent.session.append('turn/start', { turn: 1 })
+    rootHandle.agent.session.append('step/start', { turn: 1, step: 1 })
+    rootHandle.agent.session.append(
+      'user/message',
+      createUserMessage({
+        content: [{ type: 'text', text: 'FAIL_T1_USER' }],
+        source: { kind: 'user' },
+      }),
+      { surfaceOp: 'append' },
+    )
+    rootHandle.agent.session.append(
+      'assistant/message',
+      {
+        turn: 1,
+        step: 1,
+        message: createAssistantMessage({
+          content: [
+            { type: 'text', text: 'FAILED_TURN1_FACT' },
+            { type: 'tool-call', id: failedCallId, name: 'bash', arguments: '{}' },
+          ],
+          source: { provider: 'mock', model: 'mock-fast' },
+        }),
+        stream: [],
+      },
+      { surfaceOp: 'append' },
+    )
+    rootHandle.agent.session.append('tool/call', {
+      turn: 1,
+      step: 1,
+      callId: failedCallId,
+      name: 'bash',
+      arguments: '{}',
+    })
+    const verbatimErrorPrefixLen = Number(rootHandle.agent.session.seq)
+    rootHandle.agent.session.append('step/end', { turn: 1, step: 1 })
+    rootHandle.agent.session.append('turn/end', {
+      turn: 1,
+      reason: { kind: 'error', error: { message: 'execution error', code: 'TOOL_EXEC_FAIL' } },
+    })
+
+    appendCompletedOrOpenTurn(rootHandle.agent.session, {
+      turn: 2,
+      userText: 'open turn after error',
+      assistantText: 'OPEN_AFTER_FAIL_FACT',
+      closeTurn: false,
+    })
+
+    const failForkRes = (await coordSwarm.execute(
+      { action: 'add', name: 'beta-fail', fork: 'coordinator', brief: 'resume after error' },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(failForkRes).toMatchObject({ ok: true })
+    expect(harness.agentCreates).toHaveLength(2)
+
+    const failCreate = harness.agentCreates[1]!
+    const failChild = harness.agents.get(failCreate.sessionId)!
+    validateSessionLog(
+      failChild.agent.session.header,
+      failChild.agent.session.snapshotEvents(),
+      failChild.agent.session.inheritedEventCount,
+      undefined,
+      harness.sessionStore.messageProjections,
+    )
+    if (profile.validateParentSource) {
+      expect(failCreate.parentSource).toEqual({
+        sessionId: rootHandle.agent.id,
+        endSeq: verbatimErrorPrefixLen,
+      })
+    }
+    const failMsgs = failChild.agent.session.deriveMessages()
+    expect(failMsgs.map((m) => m.role)).toEqual(['user', 'assistant', 'tool'])
+    const failEventsJson = JSON.stringify(failChild.agent.session.snapshotEvents())
+    expect(failEventsJson).toContain(TOOL_OUTCOME_UNKNOWN)
+    const failSerialized = JSON.stringify(failMsgs)
+    expect(failSerialized).toContain('FAILED_TURN1_FACT')
+    expect(failSerialized).not.toContain('OPEN_AFTER_FAIL_FACT')
+
+    await coordSwarm.execute({ action: 'add', name: 'racer', brief: 'run race source' }, rootExec)
+    const racerId = harness.activations[1]!.childId!
+    const racerHandle = harness.agents.get(racerId)!
+    for (const listener of racerHandle.statusListeners) {
+      listener({ agent: racerHandle.agent, status: 'running' })
+    }
+    appendCompletedOrOpenTurn(racerHandle.agent.session, {
+      turn: 1,
+      userText: 'race t1',
+      assistantText: 'RACE_TURN1_FACT',
+      closeTurn: true,
+    })
+    const raceTurn1EndSeq = Number(racerHandle.agent.session.seq)
+    appendCompletedOrOpenTurn(racerHandle.agent.session, {
+      turn: 2,
+      userText: 'race t2',
+      assistantText: 'RACE_OPEN_TURN2_FACT',
+      closeTurn: false,
+    })
+
+    listHook = () => {
+      listHook = undefined
+      racerHandle.agent.session.append('step/end', { turn: 2, step: 1 })
+      racerHandle.agent.session.append('turn/end', { turn: 2, reason: { kind: 'completed' } })
+      appendCompletedOrOpenTurn(racerHandle.agent.session, {
+        turn: 3,
+        userText: 'race t3 during listModels',
+        assistantText: 'RACE_TURN3_DURING_LIST_FACT',
+        closeTurn: true,
+      })
+    }
+
+    let batchCreateStep = 0
+    createHook = () => {
+      batchCreateStep += 1
+      if (batchCreateStep === 1) {
+        appendCompletedOrOpenTurn(racerHandle.agent.session, {
+          turn: 4,
+          userText: 'race t4 between children',
+          assistantText: 'RACE_TURN4_BETWEEN_CHILDREN_FACT',
+          closeTurn: true,
+        })
+      }
+    }
+
+    const createsBeforeBatch = harness.agentCreates.length
+    const batchRes = (await coordSwarm.execute(
+      {
+        action: 'add',
+        name: 'batch',
+        tasks: ['slice A', 'slice B', 'slice C'],
+        fork: 'racer',
+        brief: 'parallel hypothesis test',
+      },
+      rootExec,
+    )) as Record<string, unknown>
+    createHook = undefined
+    expect(batchRes).toMatchObject({ ok: true })
+    await Promise.resolve()
+
+    const batchCreates = harness.agentCreates.slice(createsBeforeBatch)
+    expect(batchCreates).toHaveLength(3)
+    for (const entry of batchCreates) {
+      expect(Number(entry.inheritedEventCount)).toBe(raceTurn1EndSeq)
+      if (profile.validateParentSource) {
+        expect(entry.parentSource).toEqual({
+          sessionId: racerId,
+          endSeq: raceTurn1EndSeq,
+        })
+      }
+      const childHandle = harness.agents.get(entry.sessionId)!
+      expect(childHandle.injected).toHaveLength(0)
+      expect(childHandle.followups).toHaveLength(1)
+      const inherited = childHandle.agent.session.snapshotEvents(
+        SessionLogOffset(0),
+        SessionLogOffset(raceTurn1EndSeq),
+      )
+      expect(inherited).toEqual(
+        racerHandle.agent.session.snapshotEvents(
+          SessionLogOffset(0),
+          SessionLogOffset(raceTurn1EndSeq),
+        ),
+      )
+      const derivedJson = JSON.stringify(childHandle.agent.session.deriveMessages())
+      expect(derivedJson).toContain('RACE_TURN1_FACT')
+      expect(derivedJson).not.toContain('RACE_OPEN_TURN2_FACT')
+      expect(derivedJson).not.toContain('RACE_TURN3_DURING_LIST_FACT')
+      expect(derivedJson).not.toContain('RACE_TURN4_BETWEEN_CHILDREN_FACT')
+    }
+  })
+
+  it('forks killed and stopped sources via read-only persistence without resume, strips synthetic repairs, and rejects missing or unreadable logs', async () => {
+    const root = mkdtempSync(join(tmpdir(), `dsh-forks-persisted-${profile.hostVersion}-`))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const harness = await createDualHostHarness(ctx, profile, ws)
+
+    await ctx.plugin(hostEntry, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 12,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsEntry)
+    await ctx.plugin(commandsEntry)
+
+    const rootHandle = harness.spawnRootAgent('root-persisted')
+    await harness.commands.get('beat')!.handler({
+      commandId: 'cmd-persisted' as never,
+      agent: rootHandle.agent,
+      rawInput: 'verify killed and stopped persisted forks',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const coordSwarm = rootHandle.tools.get('swarm')!
+    const rootExec = {
+      agent: rootHandle.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+
+    await coordSwarm.execute({ action: 'add', name: 'alpha', brief: 'slice alpha' }, rootExec)
+    await coordSwarm.execute({ action: 'add', name: 'beta', brief: 'slice beta' }, rootExec)
+    for (const listener of rootHandle.statusListeners) {
+      listener({ agent: rootHandle.agent, status: 'running' })
+    }
+
+    const alphaId = harness.activations[0]!.childId!
+    const alphaHandle = harness.agents.get(alphaId)!
+    const betaId = harness.activations[1]!.childId!
+    const betaHandle = harness.agents.get(betaId)!
+    for (const listener of alphaHandle.statusListeners) {
+      listener({ agent: alphaHandle.agent, status: 'running' })
+    }
+    for (const listener of betaHandle.statusListeners) {
+      listener({ agent: betaHandle.agent, status: 'running' })
+    }
+
+    appendCompletedOrOpenTurn(alphaHandle.agent.session, {
+      turn: 1,
+      userText: 'alpha t1',
+      assistantText: 'KILLED_CLOSED_FACT',
+      closeTurn: true,
+    })
+    const alphaClosedEndSeq = Number(alphaHandle.agent.session.seq)
+    appendCompletedOrOpenTurn(alphaHandle.agent.session, {
+      turn: 2,
+      userText: 'alpha t2 open',
+      assistantText: 'KILLED_OPEN_FACT',
+      closeTurn: false,
+    })
+
+    appendCompletedOrOpenTurn(betaHandle.agent.session, {
+      turn: 1,
+      userText: 'beta t1',
+      assistantText: 'STOPPED_CLOSED_FACT',
+      closeTurn: true,
+    })
+    const betaClosedEndSeq = Number(betaHandle.agent.session.seq)
+
+    expect(harness.durableLogs.has(alphaId)).toBe(false)
+    expect(harness.durableLogs.has(betaId)).toBe(false)
+
+    await coordSwarm.execute({ action: 'kill', name: 'alpha' }, rootExec)
+    expect(harness.getSessionsFlushCalls()).toBeGreaterThanOrEqual(1)
+    expect(harness.getPersistenceFlushCalls()).toBeGreaterThanOrEqual(1)
+    expect(harness.durableLogs.has(alphaId)).toBe(true)
+    expect(harness.agents.get(alphaId)).toBeUndefined()
+
+    const coordPost = rootHandle.tools.get('post_message')!
+    await coordPost.execute({ text: '[done] pausing round for stop persistence test' }, rootExec)
+    expect(harness.durableLogs.has(betaId)).toBe(true)
+    expect(harness.agents.get(betaId)).toBeUndefined()
+
+    await harness.commands.get('beat')!.handler({
+      commandId: 'cmd-reopen' as never,
+      agent: rootHandle.agent,
+      rawInput: 'reopen round to fork stopped beta',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const orchestrator = ctx.agySwarm.getSwarm('root-persisted')!
+    const alphaHeirRes = (await coordSwarm.execute(
+      { action: 'add', name: 'alpha-heir', fork: 'alpha', brief: 'continue killed alpha' },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(alphaHeirRes).toMatchObject({ ok: true })
+    await Promise.resolve()
+
+    const betaHeirRes = (await coordSwarm.execute(
+      { action: 'add', name: 'beta-heir', fork: 'beta', brief: 'continue stopped beta' },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(betaHeirRes).toMatchObject({ ok: true })
+    await Promise.resolve()
+
+    expect(harness.resumeCalls).toHaveLength(0)
+    expect(harness.openOps).toHaveLength(2)
+    expect(harness.openOps[0]).toEqual({ id: alphaId, access: 'read', readCalls: 1, closeCalls: 1 })
+    expect(harness.openOps[1]).toEqual({ id: betaId, access: 'read', readCalls: 1, closeCalls: 1 })
+
+    const alphaHeirCreate = harness.agentCreates[0]!
+    expect(Number(alphaHeirCreate.inheritedEventCount)).toBe(alphaClosedEndSeq)
+    const alphaHeirHandle = harness.agents.get(alphaHeirCreate.sessionId)!
+    validateSessionLog(
+      alphaHeirHandle.agent.session.header,
+      alphaHeirHandle.agent.session.snapshotEvents(),
+      alphaHeirHandle.agent.session.inheritedEventCount,
+      undefined,
+      harness.sessionStore.messageProjections,
+    )
+    const alphaHeirDerived = JSON.stringify(alphaHeirHandle.agent.session.deriveMessages())
+    expect(alphaHeirDerived).toContain('KILLED_CLOSED_FACT')
+    expect(alphaHeirDerived).not.toContain('KILLED_OPEN_FACT')
+    expect(alphaHeirHandle.injected).toHaveLength(0)
+    expect(alphaHeirHandle.followups).toHaveLength(1)
+    const alphaHeirText = (alphaHeirHandle.followups[0]!.content[0] as { readonly text: string })
+      .text
+    expect(alphaHeirText).toContain('<fork_notice>')
+    expect(alphaHeirText).toContain('@alpha has been terminated and will not continue')
+    expect(alphaHeirText).not.toContain('still working')
+    expect(alphaHeirText).toContain('@alpha-heir continue killed alpha')
+
+    const alphaMember = orchestrator.board.member('alpha')!
+    expect(alphaMember.killed).toBe(true)
+    expect(alphaMember.status).toBe('stopped')
+    expect(alphaMember.phase).toBe('killed')
+    const reuseKilledRes = (await coordSwarm.execute(
+      { action: 'add', name: 'alpha', brief: 'cannot reuse killed name' },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(reuseKilledRes['ok']).toBe(false)
+    expect(reuseKilledRes['code']).toBe('invalid_request')
+
+    const betaHeirCreate = harness.agentCreates[1]!
+    expect(Number(betaHeirCreate.inheritedEventCount)).toBe(betaClosedEndSeq)
+    const betaHeirHandle = harness.agents.get(betaHeirCreate.sessionId)!
+    validateSessionLog(
+      betaHeirHandle.agent.session.header,
+      betaHeirHandle.agent.session.snapshotEvents(),
+      betaHeirHandle.agent.session.inheritedEventCount,
+      undefined,
+      harness.sessionStore.messageProjections,
+    )
+    const betaHeirDerived = JSON.stringify(betaHeirHandle.agent.session.deriveMessages())
+    expect(betaHeirDerived).toContain('STOPPED_CLOSED_FACT')
+    expect(betaHeirHandle.injected).toHaveLength(0)
+    expect(betaHeirHandle.followups).toHaveLength(1)
+    const betaHeirText = (betaHeirHandle.followups[0]!.content[0] as { readonly text: string }).text
+    expect(betaHeirText).toContain('<fork_notice>')
+    expect(betaHeirText).toContain('@beta has stopped and will not continue')
+    expect(betaHeirText).not.toContain('still working')
+    expect(betaHeirText).toContain('@beta-heir continue stopped beta')
+    expect(orchestrator.board.member('beta')?.status).toBe('stopped')
+    expect(orchestrator.board.member('beta')?.killed).toBe(false)
+    expect(harness.agents.get(betaId)).toBeUndefined()
+
+    const registerStoppedFixture = (name: string, sessionId: string, killed: boolean): void => {
+      orchestrator.board.addMember({
+        name,
+        role: 'worker',
+        conversation_id: sessionId,
+        dsh_session_id: sessionId,
+        model: 'mock-fast',
+        status: 'stopped',
+        phase: killed ? 'killed' : 'stopped',
+        killed,
+        added_by: 'coordinator',
+      })
+    }
+
+    registerStoppedFixture('missing-log', 'sess-missing', true)
+    registerStoppedFixture('read-throws', 'sess-read-throws', false)
+    registerStoppedFixture('corrupt-gap', 'sess-corrupt-gap', true)
+    registerStoppedFixture('hdr-mismatch', 'sess-hdr-mismatch', false)
+    registerStoppedFixture('empty-persisted', 'sess-empty-persisted', true)
+    registerStoppedFixture('open-repaired-t1', 'sess-open-repaired-t1', true)
+    registerStoppedFixture('open-repaired-ignorable', 'sess-open-repaired-ign', false)
+    registerStoppedFixture('closed-plus-repaired-t2', 'sess-closed-plus-repaired-t2', false)
+    registerStoppedFixture('killed-aborted-plus-int-t2', 'sess-killed-aborted-int-t2', true)
+
+    harness.rawFixtures.set('sess-empty-persisted', { events: [] })
+    harness.rawFixtures.set('sess-open-repaired-ign', {
+      events: [
+        { type: 'turn/start', seq: 0, time: 100, data: { turn: 1 } },
+        { type: 'session/repair', seq: 1, time: 101, ignorable: true, data: { repair: true } },
+        {
+          type: 'turn/end',
+          seq: 2,
+          time: 102,
+          ignorable: true,
+          data: { turn: 1, reason: { kind: 'completed' } },
+        },
+      ],
+    })
+
+    harness.rawFixtures.set('sess-read-throws', {
+      readError: new Error('EIO: disk read failed'),
+      events: [],
+    })
+    harness.rawFixtures.set('sess-corrupt-gap', {
+      events: [
+        { type: 'turn/start', seq: 0, time: 100, data: { turn: 1 } },
+        {
+          type: 'turn/end',
+          seq: 2,
+          time: 101,
+          data: { turn: 1, reason: { kind: 'completed' } },
+        },
+      ],
+    })
+    harness.rawFixtures.set('sess-hdr-mismatch', {
+      headerId: 'sess-other',
+      events: [
+        { type: 'turn/start', seq: 0, time: 100, data: { turn: 1 } },
+        {
+          type: 'turn/end',
+          seq: 1,
+          time: 101,
+          data: { turn: 1, reason: { kind: 'completed' } },
+        },
+      ],
+    })
+
+    const openT1CallId = 'call_open_t1' as ToolCallId
+    const openT1Events: SessionEvent[] = [
+      { type: 'turn/start', seq: SessionSeq(0), time: 100, data: { turn: 1 } },
+      { type: 'step/start', seq: SessionSeq(1), time: 101, data: { turn: 1, step: 1 } },
+      {
+        type: 'user/message',
+        seq: SessionSeq(2),
+        time: 102,
+        surfaceOp: 'append',
+        data: createUserMessage({
+          content: [{ type: 'text', text: 'open t1 user' }],
+          source: { kind: 'user' },
+        }),
+      },
+      {
+        type: 'assistant/message',
+        seq: SessionSeq(3),
+        time: 103,
+        surfaceOp: 'append',
+        data: {
+          turn: 1,
+          step: 1,
+          message: createAssistantMessage({
+            content: [
+              { type: 'text', text: 'OPEN_T1_REPAIRED_ONLY' },
+              { type: 'tool-call', id: openT1CallId, name: 'read_file', arguments: '{}' },
+            ],
+            source: { provider: 'mock', model: 'mock-fast' },
+          }),
+          stream: [],
+        },
+      },
+      {
+        type: 'tool/call',
+        seq: SessionSeq(4),
+        time: 104,
+        data: { turn: 1, step: 1, callId: openT1CallId, name: 'read_file', arguments: '{}' },
+      },
+    ]
+    const repairedOpenT1: readonly SessionEvent[] = [
+      ...openT1Events,
+      ...interruptedTurnClosers(openT1Events),
+    ]
+    harness.rawFixtures.set('sess-open-repaired-t1', {
+      events: repairedOpenT1 as unknown as readonly Record<string, unknown>[],
+    })
+
+    const openT2CallId = 'call_open_t2' as ToolCallId
+    const closedPlusOpenT2Events: SessionEvent[] = [
+      { type: 'turn/start', seq: SessionSeq(0), time: 100, data: { turn: 1 } },
+      { type: 'step/start', seq: SessionSeq(1), time: 101, data: { turn: 1, step: 1 } },
+      {
+        type: 'user/message',
+        seq: SessionSeq(2),
+        time: 102,
+        surfaceOp: 'append',
+        data: createUserMessage({
+          content: [{ type: 'text', text: 'real t1 user' }],
+          source: { kind: 'user' },
+        }),
+      },
+      {
+        type: 'assistant/message',
+        seq: SessionSeq(3),
+        time: 103,
+        surfaceOp: 'append',
+        data: {
+          turn: 1,
+          step: 1,
+          message: createAssistantMessage({
+            content: [{ type: 'text', text: 'REAL_COMPLETED_T1_FACT' }],
+            source: { provider: 'mock', model: 'mock-fast' },
+          }),
+          stream: [],
+        },
+      },
+      { type: 'step/end', seq: SessionSeq(4), time: 104, data: { turn: 1, step: 1 } },
+      {
+        type: 'turn/end',
+        seq: SessionSeq(5),
+        time: 105,
+        data: { turn: 1, reason: { kind: 'completed' } },
+      },
+      { type: 'turn/start', seq: SessionSeq(6), time: 200, data: { turn: 2 } },
+      { type: 'step/start', seq: SessionSeq(7), time: 201, data: { turn: 2, step: 1 } },
+      {
+        type: 'user/message',
+        seq: SessionSeq(8),
+        time: 202,
+        surfaceOp: 'append',
+        data: createUserMessage({
+          content: [{ type: 'text', text: 'open t2 user' }],
+          source: { kind: 'user' },
+        }),
+      },
+      {
+        type: 'assistant/message',
+        seq: SessionSeq(9),
+        time: 203,
+        surfaceOp: 'append',
+        data: {
+          turn: 2,
+          step: 1,
+          message: createAssistantMessage({
+            content: [
+              { type: 'text', text: 'INTERRUPTED_T2_TAIL_FACT' },
+              { type: 'tool-call', id: openT2CallId, name: 'bash', arguments: '{}' },
+            ],
+            source: { provider: 'mock', model: 'mock-fast' },
+          }),
+          stream: [],
+        },
+      },
+      {
+        type: 'tool/call',
+        seq: SessionSeq(10),
+        time: 204,
+        data: { turn: 2, step: 1, callId: openT2CallId, name: 'bash', arguments: '{}' },
+      },
+    ]
+    const repairedClosedPlusT2: readonly SessionEvent[] = [
+      ...closedPlusOpenT2Events,
+      ...interruptedTurnClosers(closedPlusOpenT2Events),
+    ]
+    harness.rawFixtures.set('sess-closed-plus-repaired-t2', {
+      events: repairedClosedPlusT2 as unknown as readonly Record<string, unknown>[],
+    })
+    harness.durableLogs.set('sess-closed-plus-repaired-t2', {
+      header: buildSessionHeader('sess-closed-plus-repaired-t2' as SessionId, { isSeeded: false }),
+      events: repairedClosedPlusT2,
+    })
+
+    const killedAbortedCallId = 'call_killed_aborted_t1' as ToolCallId
+    const killedAbortedPlusIntT2: SessionEvent[] = [
+      { type: 'turn/start', seq: SessionSeq(0), time: 100, data: { turn: 1 } },
+      { type: 'step/start', seq: SessionSeq(1), time: 101, data: { turn: 1, step: 1 } },
+      {
+        type: 'user/message',
+        seq: SessionSeq(2),
+        time: 102,
+        surfaceOp: 'append',
+        data: createUserMessage({
+          content: [{ type: 'text', text: 'killed aborted t1 user' }],
+          source: { kind: 'user' },
+        }),
+      },
+      {
+        type: 'assistant/message',
+        seq: SessionSeq(3),
+        time: 103,
+        surfaceOp: 'append',
+        data: {
+          turn: 1,
+          step: 1,
+          message: createAssistantMessage({
+            content: [
+              { type: 'text', text: 'KILLED_ABORTED_T1_FACT' },
+              { type: 'tool-call', id: killedAbortedCallId, name: 'read_file', arguments: '{}' },
+            ],
+            source: { provider: 'mock', model: 'mock-fast' },
+          }),
+          stream: [],
+        },
+      },
+      {
+        type: 'tool/call',
+        seq: SessionSeq(4),
+        time: 104,
+        data: { turn: 1, step: 1, callId: killedAbortedCallId, name: 'read_file', arguments: '{}' },
+      },
+      {
+        type: 'turn/end',
+        seq: SessionSeq(5),
+        time: 105,
+        data: { turn: 1, reason: { kind: 'aborted', reason: { kind: 'user' } } },
+      },
+      { type: 'turn/start', seq: SessionSeq(6), time: 200, data: { turn: 2 } },
+      { type: 'step/start', seq: SessionSeq(7), time: 201, data: { turn: 2, step: 1 } },
+      {
+        type: 'user/message',
+        seq: SessionSeq(8),
+        time: 202,
+        surfaceOp: 'append',
+        data: createUserMessage({
+          content: [{ type: 'text', text: 'killed int t2 user' }],
+          source: { kind: 'user' },
+        }),
+      },
+      {
+        type: 'assistant/message',
+        seq: SessionSeq(9),
+        time: 203,
+        surfaceOp: 'append',
+        data: {
+          turn: 2,
+          step: 1,
+          message: createAssistantMessage({
+            content: [{ type: 'text', text: 'KILLED_INT_T2_TAIL' }],
+            source: { provider: 'mock', model: 'mock-fast' },
+          }),
+          stream: [],
+        },
+      },
+    ]
+    const repairedKilledAbortedPlusIntT2: readonly SessionEvent[] = [
+      ...killedAbortedPlusIntT2,
+      ...interruptedTurnClosers(killedAbortedPlusIntT2),
+    ]
+    harness.rawFixtures.set('sess-killed-aborted-int-t2', {
+      events: repairedKilledAbortedPlusIntT2 as unknown as readonly Record<string, unknown>[],
+    })
+    harness.durableLogs.set('sess-killed-aborted-int-t2', {
+      header: buildSessionHeader('sess-killed-aborted-int-t2' as SessionId, { isSeeded: false }),
+      events: repairedKilledAbortedPlusIntT2,
+    })
+
+    const headBeforeRejections = orchestrator.board.head
+    const createsBeforeRejections = harness.agentCreates.length
+    const expectedRejections: ReadonlyArray<
+      readonly [string, 'source_unavailable' | 'no_ended_turn']
+    > = [
+      ['missing-log', 'source_unavailable'],
+      ['read-throws', 'source_unavailable'],
+      ['corrupt-gap', 'source_unavailable'],
+      ['hdr-mismatch', 'source_unavailable'],
+      ['empty-persisted', 'no_ended_turn'],
+      ['open-repaired-t1', 'no_ended_turn'],
+      ['open-repaired-ignorable', 'no_ended_turn'],
+    ]
+
+    for (const [idx, [sourceName, expectedCode]] of expectedRejections.entries()) {
+      const childName = `bad-persisted-${String(idx)}`
+      const res = (await coordSwarm.execute(
+        { action: 'add', name: childName, fork: sourceName, brief: 'must reject cleanly' },
+        rootExec,
+      )) as Record<string, unknown>
+      expect(Object.keys(res).sort()).toEqual(['code', 'ok', 'reason'])
+      expect(res['ok']).toBe(false)
+      expect(res['code']).toBe(expectedCode)
+      expect(orchestrator.board.member(childName)).toBeNull()
+    }
+    expect(orchestrator.board.head).toBe(headBeforeRejections)
+    expect(harness.agentCreates).toHaveLength(createsBeforeRejections)
+
+    const validRepairedForkRes = (await coordSwarm.execute(
+      {
+        action: 'add',
+        name: 't1-from-repaired-t2',
+        fork: 'closed-plus-repaired-t2',
+        brief: 'inherit only real completed turn 1',
+      },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(validRepairedForkRes).toMatchObject({ ok: true })
+    await Promise.resolve()
+
+    expect(harness.agentCreates).toHaveLength(createsBeforeRejections + 1)
+    const repairedT2Create = harness.agentCreates[createsBeforeRejections]!
+    expect(Number(repairedT2Create.inheritedEventCount)).toBe(6)
+    const repairedT2Child = harness.agents.get(repairedT2Create.sessionId)!
+    validateSessionLog(
+      repairedT2Child.agent.session.header,
+      repairedT2Child.agent.session.snapshotEvents(),
+      repairedT2Child.agent.session.inheritedEventCount,
+      undefined,
+      harness.sessionStore.messageProjections,
+    )
+    const repairedT2Derived = JSON.stringify(repairedT2Child.agent.session.deriveMessages())
+    expect(repairedT2Derived).toContain('REAL_COMPLETED_T1_FACT')
+    expect(repairedT2Derived).not.toContain('INTERRUPTED_T2_TAIL_FACT')
+    expect(repairedT2Derived).not.toContain('interrupted-tool-result')
+    const repairedT2Followup = (
+      repairedT2Child.followups[0]!.content[0] as { readonly text: string }
+    ).text
+    expect(repairedT2Followup).toContain(
+      '@closed-plus-repaired-t2 has stopped and will not continue',
+    )
+
+    const killedAbortedForkRes = (await coordSwarm.execute(
+      {
+        action: 'add',
+        name: 't1-from-killed-aborted',
+        fork: 'killed-aborted-plus-int-t2',
+        brief: 'normalize killed aborted turn 1 and exclude interrupted turn 2',
+      },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(killedAbortedForkRes).toMatchObject({ ok: true })
+    await Promise.resolve()
+
+    const killedAbortedCreate = harness.agentCreates[createsBeforeRejections + 1]!
+    const killedAbortedChild = harness.agents.get(killedAbortedCreate.sessionId)!
+    validateSessionLog(
+      killedAbortedChild.agent.session.header,
+      killedAbortedChild.agent.session.snapshotEvents(),
+      killedAbortedChild.agent.session.inheritedEventCount,
+      undefined,
+      harness.sessionStore.messageProjections,
+    )
+    if (profile.validateParentSource) {
+      expect(killedAbortedCreate.parentSource).toEqual({
+        sessionId: 'sess-killed-aborted-int-t2',
+        endSeq: 5,
+      })
+    }
+    const killedAbortedMsgs = killedAbortedChild.agent.session.deriveMessages()
+    expect(killedAbortedMsgs.map((m) => m.role)).toEqual(['user', 'assistant', 'tool'])
+    expect(JSON.stringify(killedAbortedMsgs)).toContain('KILLED_ABORTED_T1_FACT')
+    expect(JSON.stringify(killedAbortedMsgs)).not.toContain('KILLED_INT_T2_TAIL')
+    expect(JSON.stringify(killedAbortedChild.agent.session.snapshotEvents())).toContain(
+      TOOL_OUTCOME_UNKNOWN,
+    )
+    const killedAbortedFollowup = (
+      killedAbortedChild.followups[0]!.content[0] as { readonly text: string }
+    ).text
+    expect(killedAbortedFollowup).toContain(
+      '@killed-aborted-plus-int-t2 has been terminated and will not continue',
+    )
+
+    expect(harness.resumeCalls).toHaveLength(0)
+    for (const op of harness.openOps) {
+      expect(op.access).toBe('read')
+      expect(op.closeCalls).toBe(1)
+    }
+
+    const ctxNoPers = new Context()
+    contexts.push(ctxNoPers)
+    const noPersHarness = await createDualHostHarness(ctxNoPers, profile, ws, {
+      omitSessionPersistence: true,
+    })
+    await ctxNoPers.plugin(hostEntry, {
+      enabled: true,
+      dataDir: join(root, 'data-no-pers'),
+      maxLiveWorkers: 6,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctxNoPers.plugin(toolsEntry)
+    await ctxNoPers.plugin(commandsEntry)
+    const noPersRoot = noPersHarness.spawnRootAgent('root-no-pers')
+    await noPersHarness.commands.get('beat')!.handler({
+      commandId: 'cmd-no-pers' as never,
+      agent: noPersRoot.agent,
+      rawInput: 'verify missing sessionPersistence service',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+    const noPersSwarm = noPersRoot.tools.get('swarm')!
+    const noPersExec = {
+      agent: noPersRoot.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    await noPersSwarm.execute({ action: 'add', name: 'gone', brief: 'to be killed' }, noPersExec)
+    await noPersSwarm.execute({ action: 'kill', name: 'gone' }, noPersExec)
+    const noPersOrch = ctxNoPers.agySwarm.getSwarm('root-no-pers')!
+    const noPersHeadBefore = noPersOrch.board.head
+    const missingServiceRes = (await noPersSwarm.execute(
+      { action: 'add', name: 'heir', fork: 'gone', brief: 'cannot read without service' },
+      noPersExec,
+    )) as Record<string, unknown>
+    expect(Object.keys(missingServiceRes).sort()).toEqual(['code', 'ok', 'reason'])
+    expect(missingServiceRes['ok']).toBe(false)
+    expect(missingServiceRes['code']).toBe('source_unavailable')
+    expect(noPersOrch.board.member('heir')).toBeNull()
+    expect(noPersOrch.board.head).toBe(noPersHeadBefore)
+    expect(noPersHarness.resumeCalls).toHaveLength(0)
+  })
+
+  it('delegates permissions on seeded children across both hosts and fails closed with fork_boundary_unsupported on gaps', async () => {
+    const root = mkdtempSync(join(tmpdir(), `dsh-forks-perms-${profile.hostVersion}-`))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const hooks: DualHostHarnessHooks = {}
+    const harness = await createDualHostHarness(ctx, profile, ws, hooks)
+
+    await ctx.plugin(hostEntry, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 10,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsEntry)
+    await ctx.plugin(commandsEntry)
+
+    const rootHandle = harness.spawnRootAgent('root-perms')
+    harness.composedPresets.set(rootHandle.agent.ctx, 'strict-preset')
+    ;(rootHandle.agent.session as unknown as { append(t: string, d: unknown): void }).append(
+      'permission/preset',
+      { preset: 'auto' },
+    )
+    ;(rootHandle.agent.session as unknown as { append(t: string, d: unknown): void }).append(
+      'sandbox/mode',
+      { mode: 'workspace-write', source: 'user' },
+    )
+
+    await harness.commands.get('beat')!.handler({
+      commandId: 'cmd-perms' as never,
+      agent: rootHandle.agent,
+      rawInput: 'verify delegated permissions and boundary rejections',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const coordSwarm = rootHandle.tools.get('swarm')!
+    const rootExec = {
+      agent: rootHandle.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    const orchestrator = ctx.agySwarm.getSwarm('root-perms')!
+
+    appendCompletedOrOpenTurn(rootHandle.agent.session, {
+      turn: 1,
+      userText: 'coord turn 1',
+      assistantText: 'COORD_PERMS_FACT',
+      closeTurn: true,
+    })
+
+    const childRes = (await coordSwarm.execute(
+      {
+        action: 'add',
+        name: 'perm-child',
+        fork: 'coordinator',
+        brief: 'verify delegated permissions',
+      },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(childRes).toMatchObject({ ok: true })
+    await Promise.resolve()
+
+    expect(harness.agentCreates).toHaveLength(1)
+    const childCreate = harness.agentCreates[0]!
+    expect(childCreate.meta).toMatchObject({
+      isSeeded: true,
+      origin: 'subagent',
+      delegationDepth: 1,
+      agentPreset: 'strict-preset',
+      parentSession: rootHandle.agent.id,
+    })
+    const childHandle = harness.agents.get(childCreate.sessionId)!
+    expect(childHandle.agent.options.subagentDepth).toBe(1)
+    expect(harness.composedPresets.get(childHandle.agent.ctx)).toBe('strict-preset')
+    expect(readLastSessionEventData(childHandle.agent.session, 'sandbox/mode')).toEqual({
+      mode: 'workspace-write',
+      source: 'delegation',
+    })
+    expect(readLastSessionEventData(childHandle.agent.session, 'approval/policy')).toEqual({
+      policy: 'never',
+      source: 'delegation',
+    })
+    expect(readLastSessionEventData(childHandle.agent.session, 'permission/preset')).toEqual({
+      preset: 'auto',
+    })
+    validateSessionLog(
+      childHandle.agent.session.header,
+      childHandle.agent.session.snapshotEvents(),
+      childHandle.agent.session.inheritedEventCount,
+      undefined,
+      harness.sessionStore.messageProjections,
+    )
+
+    for (const listener of childHandle.statusListeners) {
+      listener({ agent: childHandle.agent, status: 'running' })
+    }
+    appendCompletedOrOpenTurn(childHandle.agent.session, {
+      turn: 2,
+      userText: 'child turn 2',
+      assistantText: 'CHILD_PERMS_FACT',
+      closeTurn: true,
+    })
+    ;(childHandle.agent.session as unknown as { append(t: string, d: unknown): void }).append(
+      'permission/preset',
+      { preset: 'danger-full-access' },
+    )
+    ;(childHandle.agent.session as unknown as { append(t: string, d: unknown): void }).append(
+      'sandbox/mode',
+      { mode: 'read-only', source: 'user' },
+    )
+
+    const grandchildRes = (await childHandle.tools
+      .get('swarm')!
+      .execute(
+        { action: 'add', name: 'perm-grandchild', fork: 'perm-child', brief: 'depth 2 check' },
+        {
+          agent: childHandle.agent,
+          signal: new AbortController().signal,
+          concludeTurn: vi.fn(),
+        } as unknown as ToolRunContext,
+      )) as Record<string, unknown>
+    expect(grandchildRes).toMatchObject({ ok: true })
+    await Promise.resolve()
+
+    expect(harness.agentCreates).toHaveLength(2)
+    const grandchildCreate = harness.agentCreates[1]!
+    expect(grandchildCreate.meta).toMatchObject({
+      isSeeded: true,
+      origin: 'subagent',
+      delegationDepth: 2,
+      agentPreset: 'strict-preset',
+      parentSession: childHandle.agent.id,
+    })
+    const grandchildHandle = harness.agents.get(grandchildCreate.sessionId)!
+    expect(grandchildHandle.agent.options.subagentDepth).toBe(2)
+    expect(readLastSessionEventData(grandchildHandle.agent.session, 'permission/preset')).toEqual({
+      preset: 'danger-full-access',
+    })
+    expect(readLastSessionEventData(grandchildHandle.agent.session, 'sandbox/mode')).toEqual({
+      mode: 'read-only',
+      source: 'delegation',
+    })
+    expect(readLastSessionEventData(grandchildHandle.agent.session, 'approval/policy')).toEqual({
+      policy: 'never',
+      source: 'delegation',
+    })
+    validateSessionLog(
+      grandchildHandle.agent.session.header,
+      grandchildHandle.agent.session.snapshotEvents(),
+      grandchildHandle.agent.session.inheritedEventCount,
+      undefined,
+      harness.sessionStore.messageProjections,
+    )
+
+    const assertFailClosed = async (
+      enableFailure: () => void,
+      disableFailure: () => void,
+    ): Promise<void> => {
+      const headBefore = orchestrator.board.head
+      const createsBefore = harness.agentCreates.length
+      enableFailure()
+      const res = (await coordSwarm.execute(
+        {
+          action: 'add',
+          name: 'blocked-perm',
+          fork: 'coordinator',
+          brief: 'must fail closed',
+          workspace: 'share',
+        },
+        rootExec,
+      )) as Record<string, unknown>
+      disableFailure()
+      expect(Object.keys(res).sort()).toEqual(['code', 'ok', 'reason'])
+      expect(res['ok']).toBe(false)
+      expect(res['code']).toBe('fork_boundary_unsupported')
+      expect(orchestrator.board.member('blocked-perm')).toBeNull()
+      expect(orchestrator.board.head).toBe(headBefore)
+      expect(existsSync(join(root, 'data', 'root-perms', 'workspaces', 'blocked-perm'))).toBe(false)
+      for (const created of harness.agentCreates.slice(createsBefore)) {
+        expect(harness.agents.get(created.sessionId)).toBeUndefined()
+        const roots = harness.writableRoots.filter((entry) => entry.sessionId === created.sessionId)
+        expect(roots.every((entry) => entry.disposed)).toBe(true)
+      }
+    }
+
+    await assertFailClosed(
+      () => {
+        hooks.failPresetCompose = true
+      },
+      () => {
+        hooks.failPresetCompose = false
+      },
+    )
+    await assertFailClosed(
+      () => {
+        hooks.failSandboxVerify = true
+      },
+      () => {
+        hooks.failSandboxVerify = false
+      },
+    )
+    await assertFailClosed(
+      () => {
+        hooks.failPermissionVerify = true
+      },
+      () => {
+        hooks.failPermissionVerify = false
+      },
+    )
+    if (profile.validateParentSource) {
+      await assertFailClosed(
+        () => {
+          harness.durableLogs.delete(rootHandle.agent.id)
+          hooks.failNextSessionFlush = true
+        },
+        () => {
+          hooks.failNextSessionFlush = false
+        },
+      )
+    } else {
+      harness.durableLogs.delete(rootHandle.agent.id)
+      hooks.failNextSessionFlush = true
+      const uncoupledRes = (await coordSwarm.execute(
+        {
+          action: 'add',
+          name: 'uncoupled-v022',
+          fork: 'coordinator',
+          brief: '0.2.2-rc.5 ignores parentSource persistence lag',
+          workspace: 'share',
+        },
+        rootExec,
+      )) as Record<string, unknown>
+      hooks.failNextSessionFlush = false
+      expect(uncoupledRes).toMatchObject({ ok: true })
+      const agentsSvc = ctx.reflect.get('agents') as {
+        create: (opts: CreateAgentOptions) => Promise<unknown>
+      }
+      await expect(
+        agentsSvc.create({
+          sessionId: 'missing-seed-check' as SessionId,
+          meta: { cwd: ws, isSeeded: true },
+        }),
+      ).rejects.toThrow(/seed/)
+    }
+
+    const retryOk = (await coordSwarm.execute(
+      {
+        action: 'add',
+        name: 'blocked-perm',
+        fork: 'coordinator',
+        brief: 'succeeds cleanly after recovery',
+        workspace: 'share',
+      },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(retryOk).toMatchObject({ ok: true })
+    expect(orchestrator.board.member('blocked-perm')?.dsh_subagent_name).toBe('blocked-perm')
+  })
+
+  it('enforces all six structured swarm add codes and recovers cleanly from Turn 1 mid-batch partial_failure', async () => {
+    const root = mkdtempSync(join(tmpdir(), `dsh-forks-codes-${profile.hostVersion}-`))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    let failActivationTarget: string | null = 'coldzero-1'
+    let failCreateOnCall: number | null = null
+    let createCallCounter = 0
+    const hooks: DualHostHarnessHooks = {
+      shouldFailStartActivation: (spec) => {
+        if (failActivationTarget !== null && spec.label === failActivationTarget) {
+          failActivationTarget = null
+          return `simulated activation failure after agent/created for ${spec.label}`
+        }
+        return null
+      },
+      onAgentCreate: () => {
+        createCallCounter += 1
+        if (failCreateOnCall !== null && createCallCounter === failCreateOnCall) {
+          failCreateOnCall = null
+          hooks.failSandboxVerify = true
+        }
+      },
+    }
+    const harness = await createDualHostHarness(ctx, profile, ws, hooks)
+
+    await ctx.plugin(hostEntry, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 10,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsEntry)
+    await ctx.plugin(commandsEntry)
+
+    const rootHandle = harness.spawnRootAgent('root-codes')
+    ;(rootHandle.agent.session as unknown as { append(t: string, d: unknown): void }).append(
+      'sandbox/mode',
+      { mode: 'workspace-write', source: 'user' },
+    )
+    await harness.commands.get('beat')!.handler({
+      commandId: 'cmd-codes' as never,
+      agent: rootHandle.agent,
+      rawInput: 'verify all six swarm add codes and Turn 1 partial_failure recovery',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const coordSwarm = rootHandle.tools.get('swarm')!
+    const rootExec = {
+      agent: rootHandle.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    const orchestrator = ctx.agySwarm.getSwarm('root-codes')!
+
+    for (const listener of rootHandle.statusListeners) {
+      listener({ agent: rootHandle.agent, status: 'running' })
+    }
+    expect(rootHandle.tools.has('post_message')).toBe(false)
+    expect(rootHandle.tools.has('read_board')).toBe(false)
+    expect(rootHandle.tools.has('swarm_wait')).toBe(false)
+
+    const coordTurn1NoEndedRes = (await coordSwarm.execute(
+      { action: 'add', name: 'coord-t1-fail', fork: 'coordinator', brief: 'no ended turn yet' },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(Object.keys(coordTurn1NoEndedRes).sort()).toEqual(['code', 'ok', 'reason'])
+    expect(coordTurn1NoEndedRes['ok']).toBe(false)
+    expect(coordTurn1NoEndedRes['code']).toBe('no_ended_turn')
+    expect(orchestrator.board.member('coord-t1-fail')).toBeNull()
+
+    const projectionsBeforeZero = rootHandle.agent.session
+      .snapshotEvents()
+      .map((ev) => pluginRecordOf(ev))
+      .filter((record) => record?.type === 'plugin:agy-swarm/state').length
+
+    const zeroStartedRes = (await coordSwarm.execute(
+      { action: 'add', name: 'coldzero', n: 2, brief: 'fail on first', workspace: 'share' },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(Object.keys(zeroStartedRes).sort()).toEqual([
+      'code',
+      'failed',
+      'ok',
+      'reason',
+      'started',
+      'unattempted',
+    ])
+    expect(zeroStartedRes['ok']).toBe(false)
+    expect(zeroStartedRes['code']).toBe('partial_failure')
+    expect(zeroStartedRes['started']).toEqual([])
+    expect(zeroStartedRes['failed']).toEqual(['coldzero-1'])
+    expect(zeroStartedRes['unattempted']).toEqual(['coldzero-2'])
+    expect(
+      rootHandle.agent.session
+        .snapshotEvents()
+        .map((ev) => pluginRecordOf(ev))
+        .filter((record) => record?.type === 'plugin:agy-swarm/state').length,
+    ).toBe(projectionsBeforeZero)
+    expect(orchestrator.board.member('coordinator')?.board_tools_unlock_pending).not.toBe(true)
+
+    failActivationTarget = 'coldbatch-2'
+    const coldPartialRes = (await coordSwarm.execute(
+      {
+        action: 'add',
+        name: 'coldbatch',
+        tasks: ['slice 1', 'slice 2', 'slice 3'],
+        brief: 'turn 1 partial failure batch',
+        workspace: 'share',
+      },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(Object.keys(coldPartialRes).sort()).toEqual([
+      'code',
+      'failed',
+      'ok',
+      'reason',
+      'started',
+      'unattempted',
+    ])
+    expect(coldPartialRes['ok']).toBe(false)
+    expect(coldPartialRes['code']).toBe('partial_failure')
+    expect(coldPartialRes['started']).toEqual(['coldbatch-1'])
+    expect(coldPartialRes['failed']).toEqual(['coldbatch-2'])
+    expect(coldPartialRes['unattempted']).toEqual(['coldbatch-3'])
+
+    const cold1Id = harness.activations.find((a) => a.label === 'coldbatch-1')!.childId!
+    const cold2FailedId = harness.activations.find((a) => a.label === 'coldbatch-2')!.childId!
+    expect(harness.agents.get(cold1Id)).toBeDefined()
+    expect(harness.agents.get(cold2FailedId)).toBeUndefined()
+    expect(orchestrator.board.member('coldbatch-1')).not.toBeNull()
+    expect(orchestrator.board.member('coldbatch-2')).toBeNull()
+    expect(orchestrator.board.member('coldbatch-3')).toBeNull()
+    expect(existsSync(join(root, 'data', 'root-codes', 'workspaces', 'coldbatch-1'))).toBe(true)
+    expect(existsSync(join(root, 'data', 'root-codes', 'workspaces', 'coldbatch-2'))).toBe(false)
+    expect(
+      harness.writableRoots
+        .filter((entry) => entry.sessionId === cold2FailedId)
+        .every((entry) => entry.disposed),
+    ).toBe(true)
+
+    const projectionsAfterPartial = rootHandle.agent.session
+      .snapshotEvents()
+      .map((ev) => pluginRecordOf(ev))
+      .filter((record) => record?.type === 'plugin:agy-swarm/state')
+    expect(projectionsAfterPartial.length).toBeGreaterThan(projectionsBeforeZero)
+    const latestProjData = projectionsAfterPartial[projectionsAfterPartial.length - 1]?.data as {
+      readonly members?: ReadonlyArray<{ readonly name: string }>
+    }
+    expect(latestProjData.members?.map((m) => m.name).sort()).toEqual([
+      'coldbatch-1',
+      'coordinator',
+    ])
+
+    expect(orchestrator.board.member('coordinator')?.board_tools_unlock_pending).toBe(true)
+    expect(orchestrator.board.member('coordinator')?.boardToolsUnlocked).toBe(false)
+
+    for (const stopListener of rootHandle.stopListeners) {
+      await stopListener({
+        agent: rootHandle.agent,
+        turn: 1,
+        signal: new AbortController().signal,
+      })
+    }
+    expect(rootHandle.tools.has('post_message')).toBe(false)
+
+    rootHandle.agent.session.append('turn/start', { turn: 2 })
+    expect(rootHandle.tools.has('post_message')).toBe(true)
+    expect(rootHandle.tools.has('read_board')).toBe(true)
+    expect(rootHandle.tools.has('swarm_wait')).toBe(true)
+    expect(orchestrator.board.member('coordinator')?.boardToolsUnlocked).toBe(true)
+
+    const cold1Handle = harness.agents.get(cold1Id)!
+    await expect(ctx.agySwarm.activateForAgent(cold1Handle.agent, '')).rejects.toThrow(
+      /root session/,
+    )
+    const cold2FailedProbe = harness.spawnRootAgent(cold2FailedId)
+    await expect(ctx.agySwarm.activateForAgent(cold2FailedProbe.agent, '')).resolves.toMatchObject({
+      swarmId: cold2FailedId,
+    })
+
+    for (const listener of cold1Handle.statusListeners) {
+      listener({ agent: cold1Handle.agent, status: 'running' })
+    }
+    appendCompletedOrOpenTurn(cold1Handle.agent.session, {
+      turn: 1,
+      userText: 'source t1',
+      assistantText: 'FORK_BATCH_SOURCE_FACT',
+      closeTurn: true,
+    })
+
+    failCreateOnCall = createCallCounter + 2
+    const forkPartialRes = (await coordSwarm.execute(
+      {
+        action: 'add',
+        name: 'forkbatch',
+        tasks: ['slice A', 'slice B', 'slice C'],
+        fork: 'coldbatch-1',
+        brief: 'fork batch partial failure',
+        workspace: 'share',
+      },
+      rootExec,
+    )) as Record<string, unknown>
+    hooks.failSandboxVerify = false
+    expect(Object.keys(forkPartialRes).sort()).toEqual([
+      'code',
+      'failed',
+      'ok',
+      'reason',
+      'started',
+      'unattempted',
+    ])
+    expect(forkPartialRes['ok']).toBe(false)
+    expect(forkPartialRes['code']).toBe('partial_failure')
+    expect(forkPartialRes['started']).toEqual(['forkbatch-1'])
+    expect(forkPartialRes['failed']).toEqual(['forkbatch-2'])
+    expect(forkPartialRes['unattempted']).toEqual(['forkbatch-3'])
+
+    await Promise.resolve()
+    expect(harness.agentCreates).toHaveLength(2)
+    const fork1Create = harness.agentCreates[0]!
+    const fork2FailedCreate = harness.agentCreates[1]!
+    const fork1Handle = harness.agents.get(fork1Create.sessionId)!
+    expect(fork1Handle).toBeDefined()
+    expect(harness.agents.get(fork2FailedCreate.sessionId)).toBeUndefined()
+    expect(existsSync(join(root, 'data', 'root-codes', 'workspaces', 'forkbatch-2'))).toBe(false)
+    expect(
+      harness.writableRoots
+        .filter((entry) => entry.sessionId === fork2FailedCreate.sessionId)
+        .every((entry) => entry.disposed),
+    ).toBe(true)
+    await expect(ctx.agySwarm.activateForAgent(fork1Handle.agent, '')).rejects.toThrow(
+      /root session/,
+    )
+    const fork2FailedProbe = harness.spawnRootAgent(fork2FailedCreate.sessionId)
+    await expect(ctx.agySwarm.activateForAgent(fork2FailedProbe.agent, '')).resolves.toMatchObject({
+      swarmId: fork2FailedCreate.sessionId,
+    })
+    const fork1FollowupsBeforeRetry = fork1Handle.followups.length
+    expect(fork1FollowupsBeforeRetry).toBe(1)
+
+    const retry2Res = (await coordSwarm.execute(
+      {
+        action: 'add',
+        name: 'forkbatch-2',
+        fork: 'coldbatch-1',
+        brief: 'retry slice B',
+        workspace: 'share',
+      },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(retry2Res).toMatchObject({ ok: true })
+    const retry3Res = (await coordSwarm.execute(
+      {
+        action: 'add',
+        name: 'forkbatch-3',
+        fork: 'coldbatch-1',
+        brief: 'retry slice C',
+        workspace: 'share',
+      },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(retry3Res).toMatchObject({ ok: true })
+    await Promise.resolve()
+
+    expect(orchestrator.board.member('forkbatch-2')?.dsh_subagent_name).toBe('forkbatch-2')
+    expect(orchestrator.board.member('forkbatch-3')?.dsh_subagent_name).toBe('forkbatch-3')
+    expect(fork1Handle.followups).toHaveLength(fork1FollowupsBeforeRetry)
+
+    const retry2Create = harness.agentCreates[2]!
+    const retry3Create = harness.agentCreates[3]!
+    for (const created of [retry2Create, retry3Create]) {
+      const handle = harness.agents.get(created.sessionId)!
+      validateSessionLog(
+        handle.agent.session.header,
+        handle.agent.session.snapshotEvents(),
+        handle.agent.session.inheritedEventCount,
+        undefined,
+        harness.sessionStore.messageProjections,
+      )
+      expect(JSON.stringify(handle.agent.session.deriveMessages())).toContain(
+        'FORK_BATCH_SOURCE_FACT',
+      )
+    }
+
+    await coordSwarm.execute(
+      { action: 'channel', op: 'create', channel: 'archived-ch', topic: 'old' },
+      rootExec,
+    )
+    await coordSwarm.execute({ action: 'channel', op: 'archive', channel: 'archived-ch' }, rootExec)
+    await coordSwarm.execute(
+      { action: 'add', name: 'starting-w', brief: 'not started yet' },
+      rootExec,
+    )
+
+    const startingWorkerId = harness.activations.find((a) => a.label === 'starting-w')!.childId!
+    const startingWorkerHandle = harness.agents.get(startingWorkerId)!
+    await coordSwarm.execute({ action: 'add', name: 'meta-w', brief: 'metadata only' }, rootExec)
+    const metaWorkerId = harness.activations.find((a) => a.label === 'meta-w')!.childId!
+    const metaWorkerHandle = harness.agents.get(metaWorkerId)!
+    for (const listener of metaWorkerHandle.statusListeners) {
+      listener({ agent: metaWorkerHandle.agent, status: 'running' })
+    }
+    metaWorkerHandle.agent.session.append('request/header', {
+      header: { config: { provider: 'mock', model: 'mock-fast' } },
+      reason: 'initial',
+    })
+    metaWorkerHandle.agent.session.append(
+      'system/message',
+      {
+        turn: 0,
+        step: 0,
+        message: {
+          id: 'sys-meta-1' as never,
+          role: 'system',
+          source: { kind: 'system-prompt' },
+          content: [{ type: 'text', text: 'system prompt metadata' }],
+        },
+      },
+      { surfaceOp: 'append' },
+    )
+
+    const badToolWorkerRes = (await coordSwarm.execute(
+      { action: 'add', name: 'bad-boundary', brief: 'unrepairable log' },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(badToolWorkerRes).toMatchObject({ ok: true })
+    const badBoundaryId = harness.activations.find((a) => a.label === 'bad-boundary')!.childId!
+    const badBoundaryHandle = harness.agents.get(badBoundaryId)!
+    for (const listener of badBoundaryHandle.statusListeners) {
+      listener({ agent: badBoundaryHandle.agent, status: 'running' })
+    }
+    badBoundaryHandle.agent.session.append('turn/start', { turn: 1 })
+    badBoundaryHandle.agent.session.append('step/start', { turn: 1, step: 1 })
+    badBoundaryHandle.agent.session.append(
+      'user/message',
+      createUserMessage({
+        content: [{ type: 'text', text: 'bad orphan call' }],
+        source: { kind: 'user' },
+      }),
+      { surfaceOp: 'append' },
+    )
+    badBoundaryHandle.agent.session.append('tool/call', {
+      turn: 1,
+      step: 1,
+      callId: 'orphan_call_err' as ToolCallId,
+      name: 'bash',
+      arguments: '{}',
+    })
+    badBoundaryHandle.agent.session.append('turn/end', {
+      turn: 1,
+      reason: { kind: 'error', error: { message: 'broken', code: 'BROKEN' } },
+    })
+
+    const headBeforePreflight = orchestrator.board.head
+    const createsBeforePreflight = harness.agentCreates.length
+    const activationsBeforePreflight = harness.activations.length
+
+    const preflightCases: ReadonlyArray<{
+      readonly label: string
+      readonly args: Readonly<Record<string, unknown>>
+      readonly expectedCode:
+        | 'invalid_request'
+        | 'quota_exceeded'
+        | 'source_unavailable'
+        | 'no_ended_turn'
+        | 'fork_boundary_unsupported'
+    }> = [
+      {
+        label: 'invalid name',
+        args: { action: 'add', name: 'Bad--Name', brief: 'x' },
+        expectedCode: 'invalid_request',
+      },
+      {
+        label: 'reserved name all',
+        args: { action: 'add', name: 'all', brief: 'x' },
+        expectedCode: 'invalid_request',
+      },
+      {
+        label: 'empty brief',
+        args: { action: 'add', name: 'valid-1', brief: '   ' },
+        expectedCode: 'invalid_request',
+      },
+      {
+        label: 'missing channel',
+        args: { action: 'add', name: 'valid-2', brief: 'x', channels: ['no-such-channel'] },
+        expectedCode: 'invalid_request',
+      },
+      {
+        label: 'archived channel',
+        args: { action: 'add', name: 'valid-3', brief: 'x', channels: ['archived-ch'] },
+        expectedCode: 'invalid_request',
+      },
+      {
+        label: 'unknown model',
+        args: { action: 'add', name: 'valid-4', brief: 'x', model: 'unknown-model-xyz' },
+        expectedCode: 'invalid_request',
+      },
+      {
+        label: 'duplicate existing name',
+        args: { action: 'add', name: 'coldbatch-1', brief: 'x' },
+        expectedCode: 'invalid_request',
+      },
+      {
+        label: 'empty fork string',
+        args: { action: 'add', name: 'valid-5', fork: '@', brief: 'x' },
+        expectedCode: 'invalid_request',
+      },
+      {
+        label: 'quota exceeded',
+        args: { action: 'add', name: 'quota', n: 4, brief: 'exceeds maxLiveWorkers=10' },
+        expectedCode: 'quota_exceeded',
+      },
+      {
+        label: 'unknown fork source',
+        args: { action: 'add', name: 'valid-6', fork: 'nonexistent-member', brief: 'x' },
+        expectedCode: 'source_unavailable',
+      },
+      {
+        label: 'starting source',
+        args: { action: 'add', name: 'valid-7', fork: 'starting-w', brief: 'x' },
+        expectedCode: 'source_unavailable',
+      },
+      {
+        label: 'metadata-only source',
+        args: { action: 'add', name: 'valid-8', fork: 'meta-w', brief: 'x' },
+        expectedCode: 'no_ended_turn',
+      },
+      {
+        label: 'unrepairable fork boundary',
+        args: { action: 'add', name: 'valid-10', fork: 'bad-boundary', brief: 'x' },
+        expectedCode: 'fork_boundary_unsupported',
+      },
+    ]
+
+    for (const testCase of preflightCases) {
+      const targetName = String(testCase.args['name'])
+      const res = (await coordSwarm.execute(testCase.args, rootExec)) as Record<string, unknown>
+      expect(Object.keys(res).sort()).toEqual(['code', 'ok', 'reason'])
+      expect(res['ok']).toBe(false)
+      expect(res['code'], testCase.label).toBe(testCase.expectedCode)
+      if (targetName !== 'coldbatch-1') {
+        expect(orchestrator.board.member(targetName)).toBeNull()
+      }
+    }
+
+    for (const listener of startingWorkerHandle.statusListeners) {
+      listener({ agent: startingWorkerHandle.agent, status: 'running' })
+    }
+    const openFirstTurnRes = (await coordSwarm.execute(
+      { action: 'add', name: 'valid-open-t1', fork: 'starting-w', brief: 'open turn 1' },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(Object.keys(openFirstTurnRes).sort()).toEqual(['code', 'ok', 'reason'])
+    expect(openFirstTurnRes['ok']).toBe(false)
+    expect(openFirstTurnRes['code']).toBe('no_ended_turn')
+    expect(orchestrator.board.member('valid-open-t1')).toBeNull()
+
+    appendCompletedOrOpenTurn(startingWorkerHandle.agent.session, {
+      turn: 1,
+      userText: 'open t1 user',
+      assistantText: 'OPEN_T1_ONLY',
+      closeTurn: false,
+    })
+    const openInProgressRes = (await coordSwarm.execute(
+      { action: 'add', name: 'valid-open-progress', fork: 'starting-w', brief: 'open turn 1' },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(Object.keys(openInProgressRes).sort()).toEqual(['code', 'ok', 'reason'])
+    expect(openInProgressRes['ok']).toBe(false)
+    expect(openInProgressRes['code']).toBe('no_ended_turn')
+    expect(orchestrator.board.member('valid-open-progress')).toBeNull()
+
+    expect(orchestrator.board.head).toBe(headBeforePreflight)
+    expect(harness.agentCreates).toHaveLength(createsBeforePreflight)
+    expect(harness.activations).toHaveLength(activationsBeforePreflight)
+
+    const origBoardAppend = orchestrator.board.append.bind(orchestrator.board)
+    let failAppendTarget: string | null = 'appendfail-2'
+    const appendSpy = vi.spyOn(orchestrator.board, 'append').mockImplementation(async (input) => {
+      if (failAppendTarget !== null && input.text.includes(`@${failAppendTarget}`)) {
+        failAppendTarget = null
+        throw new Error('ENOSPC: simulated board append failure on appendfail-2')
+      }
+      return origBoardAppend(input)
+    })
+    const createsBeforeAppendFail = harness.agentCreates.length
+    const appendFailRes = (await coordSwarm.execute(
+      {
+        action: 'add',
+        name: 'appendfail',
+        n: 3,
+        fork: 'coldbatch-1',
+        brief: 'rollback after board.append fails on #2',
+        workspace: 'share',
+      },
+      rootExec,
+    )) as Record<string, unknown>
+    appendSpy.mockRestore()
+    expect(appendFailRes).toMatchObject({
+      ok: false,
+      code: 'partial_failure',
+      started: ['appendfail-1'],
+      failed: ['appendfail-2'],
+      unattempted: ['appendfail-3'],
+    })
+    const appendFail2Id = harness.agentCreates[createsBeforeAppendFail + 1]!.sessionId
+    expect(harness.agents.get(appendFail2Id)).toBeUndefined()
+    expect(orchestrator.board.member('appendfail-2')).toBeNull()
+    expect(existsSync(join(root, 'data', 'root-codes', 'workspaces', 'appendfail-2'))).toBe(false)
+    expect(
+      harness.writableRoots
+        .filter((entry) => entry.sessionId === appendFail2Id)
+        .every((entry) => entry.disposed),
+    ).toBe(true)
+  })
+})
