@@ -47,9 +47,22 @@ export function view(page: Page) {
     await input.fill(query)
     const option = page.getByRole('option', { name: /^beat / })
     await option.waitFor()
-    const icon = await option.locator('svg[aria-hidden="true"]').boundingBox()
-    const label = await option.getByText('beat', { exact: true }).boundingBox()
-    assert(icon && label && icon.x + icon.width <= label.x, 'Expected an icon before /beat')
+    const icon = option.locator('svg[aria-hidden="true"]')
+    await icon.waitFor()
+    const placed = await option.evaluate((node) => {
+      const svg = node.querySelector('svg[aria-hidden="true"]')?.getBoundingClientRect()
+      const label = [...node.children]
+        .find((child) => child.textContent === 'beat' && !child.hasAttribute('aria-hidden'))
+        ?.getBoundingClientRect()
+      return (
+        svg !== undefined &&
+        label !== undefined &&
+        svg.width > 0 &&
+        svg.height > 0 &&
+        svg.right <= label.left
+      )
+    })
+    assert(placed, 'Expected an icon before /beat')
     return option
   }
   const activate = async (message: string) => {
