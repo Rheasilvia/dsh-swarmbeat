@@ -95,6 +95,10 @@ interface DualHostHarnessHooks {
   failPermissionVerify?: boolean
   failSandboxVerify?: boolean
   omitSessionPersistence?: boolean
+  defaultSandboxMode?: 'read-only' | 'workspace-write' | 'danger-full-access'
+  derivePermissionPresets?: boolean
+  omitApproval?: boolean
+  leakSubagentSandboxMode?: 'read-only' | 'workspace-write' | 'danger-full-access' | undefined
 }
 
 function readLastSessionEventData(
@@ -239,24 +243,65 @@ async function createDualHostHarness(
     })
   }
 
+  const derivePresetFromSession = (session: SessionInterface): string => {
+    const presetEv = readLastSessionEventData(session, 'permission/preset')
+    const sandboxEv = readLastSessionEventData(session, 'sandbox/mode')
+    const approvalEv = readLastSessionEventData(session, 'approval/policy')
+    const preset = typeof presetEv?.['preset'] === 'string' ? presetEv['preset'] : null
+    const sandbox =
+      typeof sandboxEv?.['mode'] === 'string'
+        ? sandboxEv['mode']
+        : (hooks.defaultSandboxMode ?? 'workspace-write')
+    const approvalPolicy = typeof approvalEv?.['policy'] === 'string' ? approvalEv['policy'] : 'ask'
+    if (preset === 'auto' && sandbox === 'danger-full-access' && approvalPolicy === 'never') {
+      return 'auto'
+    }
+    if (sandbox === 'read-only' && approvalPolicy === 'ask') {
+      return 'read-only'
+    }
+    if (sandbox === 'workspace-write' && approvalPolicy === 'ask') {
+      return 'workspace-write'
+    }
+    if (sandbox === 'danger-full-access' && approvalPolicy === 'never') {
+      return 'danger-full-access'
+    }
+    return 'custom'
+  }
+
   ctx.provide('permissionPresets', {
     current: (session: SessionInterface) => {
       if (hooks.failPermissionVerify && session.header.origin === 'subagent') {
         return 'default'
+      }
+      if (hooks.derivePermissionPresets) {
+        return derivePresetFromSession(session)
       }
       const ev = readLastSessionEventData(session, 'permission/preset')
       return typeof ev?.['preset'] === 'string' ? ev['preset'] : 'default'
     },
   })
 
+  const resolveSandboxOverride = (session: SessionInterface): string | undefined => {
+    if (hooks.failSandboxVerify && session.header.origin === 'subagent') {
+      return undefined
+    }
+    const ev = readLastSessionEventData(session, 'sandbox/mode')
+    return typeof ev?.['mode'] === 'string' ? ev['mode'] : undefined
+  }
+
   ctx.provide('sandboxPolicy', {
-    overrideOf: (session: SessionInterface) => {
-      if (hooks.failSandboxVerify && session.header.origin === 'subagent') {
-        return undefined
-      }
-      const ev = readLastSessionEventData(session, 'sandbox/mode')
-      return typeof ev?.['mode'] === 'string' ? ev['mode'] : undefined
-    },
+    ...(hooks.defaultSandboxMode !== undefined
+      ? {
+          defaultMode: hooks.defaultSandboxMode,
+          resolve: (request?: { readonly session?: SessionInterface }) => ({
+            mode:
+              (request?.session !== undefined
+                ? resolveSandboxOverride(request.session)
+                : undefined) ?? hooks.defaultSandboxMode!,
+          }),
+        }
+      : {}),
+    overrideOf: resolveSandboxOverride,
     registerWritableRoot: (session: SessionInterface, directory: string) => {
       const entry = { sessionId: session.id, directory, disposed: false }
       writableRoots.push(entry)
@@ -266,12 +311,14 @@ async function createDualHostHarness(
     },
   })
 
-  ctx.provide('approval', {
-    overrideOf: (session: SessionInterface) => {
-      const ev = readLastSessionEventData(session, 'approval/policy')
-      return typeof ev?.['policy'] === 'string' ? ev['policy'] : undefined
-    },
-  })
+  if (!hooks.omitApproval) {
+    ctx.provide('approval', {
+      overrideOf: (session: SessionInterface) => {
+        const ev = readLastSessionEventData(session, 'approval/policy')
+        return typeof ev?.['policy'] === 'string' ? ev['policy'] : undefined
+      },
+    })
+  }
 
   ctx.provide('agentPresets', {
     composedPreset: (targetCtx: object) => composedPresets.get(targetCtx),
@@ -571,6 +618,23 @@ async function createDualHostHarness(
       )
       try {
         await opts.setup?.(handle.agent.ctx, handle.agent)
+        if (hooks.derivePermissionPresets) {
+          const ev = readLastSessionEventData(handle.agent.session, 'permission/preset')
+          if (ev?.['preset'] === 'auto') {
+            throw new Error(
+              'permission: cannot restore preset "auto" without its active integration',
+            )
+          }
+        }
+        if (
+          hooks.leakSubagentSandboxMode !== undefined &&
+          handle.agent.session.header.origin === 'subagent'
+        ) {
+          ;(handle.agent.session as unknown as { append(t: string, d: unknown): void }).append(
+            'sandbox/mode',
+            { mode: hooks.leakSubagentSandboxMode, source: 'user' },
+          )
+        }
         for (const fn of createdListeners) {
           await fn({ agent: handle.agent, source: 'startup' })
         }
@@ -2153,6 +2217,451 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
     expect(orchestrator.board.member('blocked-perm')?.dsh_subagent_name).toBe('blocked-perm')
   })
 
+  it('pins and downgrades caller permissions when lower-privileged callers fork elevated peers and fails closed on unbridgeable elevation', async () => {
+    const root = mkdtempSync(join(tmpdir(), `dsh-forks-downgrade-${profile.hostVersion}-`))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const hooks: DualHostHarnessHooks = {
+      defaultSandboxMode: 'workspace-write',
+      derivePermissionPresets: true,
+    }
+    const harness = await createDualHostHarness(ctx, profile, ws, hooks)
+
+    await ctx.plugin(hostEntry, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 12,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsEntry)
+    await ctx.plugin(commandsEntry)
+
+    const rootHandle = harness.spawnRootAgent('root-downgrade')
+    await harness.commands.get('beat')!.handler({
+      commandId: 'cmd-downgrade' as never,
+      agent: rootHandle.agent,
+      rawInput: 'verify caller-vs-peer permission boundaries',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const coordSwarm = rootHandle.tools.get('swarm')!
+    const rootExec = {
+      agent: rootHandle.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    const orchestrator = ctx.agySwarm.getSwarm('root-downgrade')!
+
+    appendCompletedOrOpenTurn(rootHandle.agent.session, {
+      turn: 1,
+      userText: 'coord turn 1',
+      assistantText: 'COORD_BASE_FACT',
+      closeTurn: true,
+    })
+
+    const selfForkRes = (await coordSwarm.execute(
+      { action: 'add', name: 'unswitched-self', fork: 'coordinator', brief: 'no seed sandbox' },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(selfForkRes).toMatchObject({ ok: true })
+    const selfForkHandle = harness.agents.get(harness.agentCreates[0]!.sessionId)!
+    expect(readLastSessionEventData(selfForkHandle.agent.session, 'sandbox/mode')).toBeUndefined()
+
+    await coordSwarm.execute(
+      { action: 'add', name: 'elevated-dfa', brief: 'peer switched to danger-full-access' },
+      rootExec,
+    )
+    const dfaId = harness.activations.find((a) => a.label === 'elevated-dfa')!.childId!
+    const dfaHandle = harness.agents.get(dfaId)!
+    for (const listener of dfaHandle.statusListeners) {
+      listener({ agent: dfaHandle.agent, status: 'running' })
+    }
+    ;(dfaHandle.agent.session as unknown as { append(t: string, d: unknown): void }).append(
+      'sandbox/mode',
+      { mode: 'danger-full-access', source: 'user' },
+    )
+    ;(dfaHandle.agent.session as unknown as { append(t: string, d: unknown): void }).append(
+      'approval/policy',
+      { policy: 'never', source: 'user' },
+    )
+    ;(dfaHandle.agent.session as unknown as { append(t: string, d: unknown): void }).append(
+      'permission/preset',
+      { preset: 'danger-full-access' },
+    )
+    appendCompletedOrOpenTurn(dfaHandle.agent.session, {
+      turn: 1,
+      userText: 'peer dfa turn 1',
+      assistantText: 'DFA_PEER_FACT',
+      closeTurn: true,
+    })
+
+    await coordSwarm.execute(
+      { action: 'add', name: 'elevated-auto', brief: 'peer switched to auto' },
+      rootExec,
+    )
+    const autoId = harness.activations.find((a) => a.label === 'elevated-auto')!.childId!
+    const autoHandle = harness.agents.get(autoId)!
+    for (const listener of autoHandle.statusListeners) {
+      listener({ agent: autoHandle.agent, status: 'running' })
+    }
+    ;(autoHandle.agent.session as unknown as { append(t: string, d: unknown): void }).append(
+      'sandbox/mode',
+      { mode: 'danger-full-access', source: 'user' },
+    )
+    ;(autoHandle.agent.session as unknown as { append(t: string, d: unknown): void }).append(
+      'approval/policy',
+      { policy: 'ask', source: 'user' },
+    )
+    ;(autoHandle.agent.session as unknown as { append(t: string, d: unknown): void }).append(
+      'permission/preset',
+      { preset: 'auto' },
+    )
+    appendCompletedOrOpenTurn(autoHandle.agent.session, {
+      turn: 1,
+      userText: 'peer auto turn 1',
+      assistantText: 'AUTO_PEER_FACT',
+      closeTurn: true,
+    })
+
+    const downFromDfaRes = (await coordSwarm.execute(
+      {
+        action: 'add',
+        name: 'child-from-dfa',
+        fork: 'elevated-dfa',
+        brief: 'downgrade danger-full-access peer to caller default workspace-write',
+        workspace: 'share',
+      },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(downFromDfaRes).toMatchObject({ ok: true })
+    const downDfaCreate = harness.agentCreates[harness.agentCreates.length - 1]!
+    const downDfaHandle = harness.agents.get(downDfaCreate.sessionId)!
+    expect(readLastSessionEventData(downDfaHandle.agent.session, 'sandbox/mode')).toEqual({
+      mode: 'workspace-write',
+      source: 'delegation',
+    })
+    expect(readLastSessionEventData(downDfaHandle.agent.session, 'approval/policy')).toEqual({
+      policy: 'never',
+      source: 'delegation',
+    })
+    const permPresetsSvc = ctx.reflect.get('permissionPresets') as {
+      readonly current: (s: SessionInterface) => string
+    }
+    expect(['auto', 'danger-full-access']).not.toContain(
+      permPresetsSvc.current(downDfaHandle.agent.session),
+    )
+
+    const downFromAutoRes = (await coordSwarm.execute(
+      {
+        action: 'add',
+        name: 'child-from-auto',
+        fork: 'elevated-auto',
+        brief: 'downgrade auto peer without auto restore crash',
+        workspace: 'share',
+      },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(downFromAutoRes).toMatchObject({ ok: true })
+    const downAutoCreate = harness.agentCreates[harness.agentCreates.length - 1]!
+    const downAutoHandle = harness.agents.get(downAutoCreate.sessionId)!
+    expect(readLastSessionEventData(downAutoHandle.agent.session, 'sandbox/mode')).toEqual({
+      mode: 'workspace-write',
+      source: 'delegation',
+    })
+    expect(readLastSessionEventData(downAutoHandle.agent.session, 'approval/policy')).toEqual({
+      policy: 'never',
+      source: 'delegation',
+    })
+    expect(['auto', 'danger-full-access']).not.toContain(
+      permPresetsSvc.current(downAutoHandle.agent.session),
+    )
+
+    ;(rootHandle.agent.session as unknown as { append(t: string, d: unknown): void }).append(
+      'sandbox/mode',
+      { mode: 'read-only', source: 'user' },
+    )
+    ;(rootHandle.agent.session as unknown as { append(t: string, d: unknown): void }).append(
+      'permission/preset',
+      { preset: 'read-only' },
+    )
+    const downReadOnlyRes = (await coordSwarm.execute(
+      {
+        action: 'add',
+        name: 'child-readonly',
+        fork: 'elevated-auto',
+        brief: 'pin caller explicit read-only over peer auto',
+        workspace: 'share',
+      },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(downReadOnlyRes).toMatchObject({ ok: true })
+    const downReadOnlyHandle = harness.agents.get(
+      harness.agentCreates[harness.agentCreates.length - 1]!.sessionId,
+    )!
+    expect(readLastSessionEventData(downReadOnlyHandle.agent.session, 'sandbox/mode')).toEqual({
+      mode: 'read-only',
+      source: 'delegation',
+    })
+    expect(['auto', 'danger-full-access']).not.toContain(
+      permPresetsSvc.current(downReadOnlyHandle.agent.session),
+    )
+
+    ;(rootHandle.agent.session as unknown as { append(t: string, d: unknown): void }).append(
+      'approval/policy',
+      { policy: 'never', source: 'user' },
+    )
+    expect(permPresetsSvc.current(rootHandle.agent.session)).toBe('custom')
+    const customForkAutoRes = (await coordSwarm.execute(
+      {
+        action: 'add',
+        name: 'custom-fork-auto',
+        fork: 'elevated-auto',
+        brief: 'custom caller fails closed when peer preset is auto and auto is inactive',
+        workspace: 'share',
+      },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(Object.keys(customForkAutoRes).sort()).toEqual(['code', 'ok', 'reason'])
+    expect(customForkAutoRes['ok']).toBe(false)
+    expect(customForkAutoRes['code']).toBe('fork_boundary_unsupported')
+    expect(orchestrator.board.member('custom-fork-auto')).toBeNull()
+
+    const ctxUnpinned = new Context()
+    contexts.push(ctxUnpinned)
+    const unpinnedHooks: DualHostHarnessHooks = {
+      leakSubagentSandboxMode: 'danger-full-access',
+    }
+    const unpinnedHarness = await createDualHostHarness(ctxUnpinned, profile, ws, unpinnedHooks)
+    await ctxUnpinned.plugin(hostEntry, {
+      enabled: true,
+      dataDir: join(root, 'data-unpinned'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctxUnpinned.plugin(toolsEntry)
+    await ctxUnpinned.plugin(commandsEntry)
+    const unpinnedRoot = unpinnedHarness.spawnRootAgent('root-unpinned')
+    await unpinnedHarness.commands.get('beat')!.handler({
+      commandId: 'cmd-unpinned' as never,
+      agent: unpinnedRoot.agent,
+      rawInput: 'verify unbridgeable gaps fail closed',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+    const unpinnedSwarm = unpinnedRoot.tools.get('swarm')!
+    const unpinnedExec = {
+      agent: unpinnedRoot.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    const unpinnedOrch = ctxUnpinned.agySwarm.getSwarm('root-unpinned')!
+    appendCompletedOrOpenTurn(unpinnedRoot.agent.session, {
+      turn: 1,
+      userText: 't1',
+      assistantText: 'UNPINNED_COORD',
+      closeTurn: true,
+    })
+
+    const headBeforeLeak = unpinnedOrch.board.head
+    const createsBeforeLeak = unpinnedHarness.agentCreates.length
+    const leakedSandboxRes = (await unpinnedSwarm.execute(
+      {
+        action: 'add',
+        name: 'leaked-child',
+        fork: 'coordinator',
+        brief: 'must fail closed if unexpected sandbox override appears',
+        workspace: 'share',
+      },
+      unpinnedExec,
+    )) as Record<string, unknown>
+    expect(Object.keys(leakedSandboxRes).sort()).toEqual(['code', 'ok', 'reason'])
+    expect(leakedSandboxRes['ok']).toBe(false)
+    expect(leakedSandboxRes['code']).toBe('fork_boundary_unsupported')
+    expect(unpinnedOrch.board.member('leaked-child')).toBeNull()
+    expect(unpinnedOrch.board.head).toBe(headBeforeLeak)
+    expect(
+      existsSync(join(root, 'data-unpinned', 'root-unpinned', 'workspaces', 'leaked-child')),
+    ).toBe(false)
+    const leakedCreate = unpinnedHarness.agentCreates[createsBeforeLeak]!
+    expect(unpinnedHarness.agents.get(leakedCreate.sessionId)).toBeUndefined()
+    expect(
+      unpinnedHarness.writableRoots
+        .filter((entry) => entry.sessionId === leakedCreate.sessionId)
+        .every((entry) => entry.disposed),
+    ).toBe(true)
+    const probeHandle = unpinnedHarness.spawnRootAgent(leakedCreate.sessionId)
+    await expect(
+      ctxUnpinned.agySwarm.activateForAgent(probeHandle.agent, ''),
+    ).resolves.toMatchObject({
+      swarmId: leakedCreate.sessionId,
+    })
+    unpinnedHooks.leakSubagentSandboxMode = undefined
+
+    await unpinnedSwarm.execute(
+      { action: 'add', name: 'peer-elev', brief: 'peer with elevated history' },
+      unpinnedExec,
+    )
+    const peerElevId = unpinnedHarness.activations[0]!.childId!
+    const peerElevHandle = unpinnedHarness.agents.get(peerElevId)!
+    for (const listener of peerElevHandle.statusListeners) {
+      listener({ agent: peerElevHandle.agent, status: 'running' })
+    }
+    ;(peerElevHandle.agent.session as unknown as { append(t: string, d: unknown): void }).append(
+      'sandbox/mode',
+      { mode: 'danger-full-access', source: 'user' },
+    )
+    ;(peerElevHandle.agent.session as unknown as { append(t: string, d: unknown): void }).append(
+      'approval/policy',
+      { policy: 'never', source: 'user' },
+    )
+    ;(peerElevHandle.agent.session as unknown as { append(t: string, d: unknown): void }).append(
+      'permission/preset',
+      { preset: 'danger-full-access' },
+    )
+    appendCompletedOrOpenTurn(peerElevHandle.agent.session, {
+      turn: 1,
+      userText: 'peer elev',
+      assistantText: 'PEER_ELEV_FACT',
+      closeTurn: true,
+    })
+
+    const headBeforeNoDefault = unpinnedOrch.board.head
+    const noDefaultSandboxRes = (await unpinnedSwarm.execute(
+      {
+        action: 'add',
+        name: 'blocked-no-default',
+        fork: 'peer-elev',
+        brief: 'cannot bridge sandbox without caller override or defaultMode',
+        workspace: 'share',
+      },
+      unpinnedExec,
+    )) as Record<string, unknown>
+    expect(Object.keys(noDefaultSandboxRes).sort()).toEqual(['code', 'ok', 'reason'])
+    expect(noDefaultSandboxRes['ok']).toBe(false)
+    expect(noDefaultSandboxRes['code']).toBe('fork_boundary_unsupported')
+    expect(unpinnedOrch.board.member('blocked-no-default')).toBeNull()
+    expect(unpinnedOrch.board.head).toBe(headBeforeNoDefault)
+    expect(
+      existsSync(join(root, 'data-unpinned', 'root-unpinned', 'workspaces', 'blocked-no-default')),
+    ).toBe(false)
+
+    ;(unpinnedRoot.agent.session as unknown as { append(t: string, d: unknown): void }).append(
+      'sandbox/mode',
+      { mode: 'workspace-write', source: 'user' },
+    )
+    const customCallerCreatesBefore = unpinnedHarness.agentCreates.length
+    const customCallerRes = (await unpinnedSwarm.execute(
+      {
+        action: 'add',
+        name: 'blocked-custom',
+        fork: 'peer-elev',
+        brief: 'default/custom caller fails closed when child preset stays danger-full-access',
+        workspace: 'share',
+      },
+      unpinnedExec,
+    )) as Record<string, unknown>
+    expect(Object.keys(customCallerRes).sort()).toEqual(['code', 'ok', 'reason'])
+    expect(customCallerRes['ok']).toBe(false)
+    expect(customCallerRes['code']).toBe('fork_boundary_unsupported')
+    expect(unpinnedOrch.board.member('blocked-custom')).toBeNull()
+    expect(unpinnedOrch.board.head).toBe(headBeforeNoDefault)
+    for (const created of unpinnedHarness.agentCreates.slice(customCallerCreatesBefore)) {
+      expect(unpinnedHarness.agents.get(created.sessionId)).toBeUndefined()
+      expect(
+        unpinnedHarness.writableRoots
+          .filter((entry) => entry.sessionId === created.sessionId)
+          .every((entry) => entry.disposed),
+      ).toBe(true)
+    }
+
+    ;(unpinnedRoot.agent.session as unknown as { append(t: string, d: unknown): void }).append(
+      'permission/preset',
+      { preset: 'workspace-write' },
+    )
+    const retryAfterPresetRes = (await unpinnedSwarm.execute(
+      {
+        action: 'add',
+        name: 'blocked-custom',
+        fork: 'peer-elev',
+        brief: 'succeeds and downgrades cleanly once caller has workspace-write preset',
+        workspace: 'share',
+      },
+      unpinnedExec,
+    )) as Record<string, unknown>
+    expect(retryAfterPresetRes).toMatchObject({ ok: true })
+    expect(orchestrator.board.member('child-from-dfa')).not.toBeNull()
+    expect(unpinnedOrch.board.member('blocked-custom')?.dsh_subagent_name).toBe('blocked-custom')
+
+    const ctxNoApproval = new Context()
+    contexts.push(ctxNoApproval)
+    const noApprovalHarness = await createDualHostHarness(ctxNoApproval, profile, ws, {
+      defaultSandboxMode: 'workspace-write',
+      omitApproval: true,
+    })
+    await ctxNoApproval.plugin(hostEntry, {
+      enabled: true,
+      dataDir: join(root, 'data-no-approval'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctxNoApproval.plugin(toolsEntry)
+    await ctxNoApproval.plugin(commandsEntry)
+    const noApprovalRoot = noApprovalHarness.spawnRootAgent('root-no-approval')
+    await noApprovalHarness.commands.get('beat')!.handler({
+      commandId: 'cmd-no-approval' as never,
+      agent: noApprovalRoot.agent,
+      rawInput: 'verify missing approval fails closed on approval/policy seed',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+    const noApprovalSwarm = noApprovalRoot.tools.get('swarm')!
+    const noApprovalExec = {
+      agent: noApprovalRoot.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    await noApprovalSwarm.execute(
+      { action: 'add', name: 'peer-approval', brief: 'has approval/policy event' },
+      noApprovalExec,
+    )
+    const peerApprovalHandle = noApprovalHarness.agents.get(
+      noApprovalHarness.activations[0]!.childId!,
+    )!
+    for (const listener of peerApprovalHandle.statusListeners) {
+      listener({ agent: peerApprovalHandle.agent, status: 'running' })
+    }
+    ;(
+      peerApprovalHandle.agent.session as unknown as { append(t: string, d: unknown): void }
+    ).append('approval/policy', { policy: 'ask', source: 'user' })
+    appendCompletedOrOpenTurn(peerApprovalHandle.agent.session, {
+      turn: 1,
+      userText: 't1',
+      assistantText: 'PEER_APPROVAL',
+      closeTurn: true,
+    })
+    const noApprovalRes = (await noApprovalSwarm.execute(
+      {
+        action: 'add',
+        name: 'blocked-approval',
+        fork: 'peer-approval',
+        brief: 'must fail closed without approval service',
+        workspace: 'share',
+      },
+      noApprovalExec,
+    )) as Record<string, unknown>
+    expect(Object.keys(noApprovalRes).sort()).toEqual(['code', 'ok', 'reason'])
+    expect(noApprovalRes['ok']).toBe(false)
+    expect(noApprovalRes['code']).toBe('fork_boundary_unsupported')
+    expect(
+      ctxNoApproval.agySwarm.getSwarm('root-no-approval')!.board.member('blocked-approval'),
+    ).toBeNull()
+  })
+
   it('enforces all six structured swarm add codes and recovers cleanly from Turn 1 mid-batch partial_failure', async () => {
     const root = mkdtempSync(join(tmpdir(), `dsh-forks-codes-${profile.hostVersion}-`))
     const ws = join(root, 'ws')
@@ -2551,6 +3060,11 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
         expectedCode: 'invalid_request',
       },
       {
+        label: 'empty model string',
+        args: { action: 'add', name: 'valid-4b', brief: 'x', model: '' },
+        expectedCode: 'invalid_request',
+      },
+      {
         label: 'unknown model',
         args: { action: 'add', name: 'valid-4', brief: 'x', model: 'unknown-model-xyz' },
         expectedCode: 'invalid_request',
@@ -2563,6 +3077,11 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
       {
         label: 'empty fork string',
         args: { action: 'add', name: 'valid-5', fork: '@', brief: 'x' },
+        expectedCode: 'invalid_request',
+      },
+      {
+        label: 'empty fork string literal',
+        args: { action: 'add', name: 'valid-5b', fork: '', brief: 'x' },
         expectedCode: 'invalid_request',
       },
       {

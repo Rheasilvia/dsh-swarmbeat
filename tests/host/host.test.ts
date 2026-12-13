@@ -46,6 +46,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import legacySession from '@fixtures/legacy-swarm/session.json'
 import * as commandsPlugin from '@host/commands'
+import { DshAgentAdapter } from '@host/adapter'
 import * as hostPlugin from '@host'
 import * as toolsPlugin from '@host/tools'
 
@@ -2652,7 +2653,12 @@ describe('host package', () => {
     let failSandboxVerify = false
     const composedPresets = new WeakMap<object, string>()
     const readLastEventData = (
-      session: Session,
+      session: {
+        readonly snapshotEvents: () => readonly {
+          readonly type: unknown
+          readonly data: unknown
+        }[]
+      },
       eventType: string,
     ): Readonly<Record<string, unknown>> | undefined => {
       const events = session.snapshotEvents()
@@ -2832,6 +2838,369 @@ describe('host package', () => {
     )) as Record<string, unknown>
     expect(retryOk).toMatchObject({ ok: true })
     expect(orchestrator.board.member('blocked-fork')?.dsh_subagent_name).toBe('blocked-fork')
+  })
+
+  it('rejects malformed fork snapshot payloads via runtime type guard and falls back to live normalized prefix', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-bad-snapshot-payload-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, ws)
+    const rootSession = mock.createMockAgent('sess-bad-payload')
+    rootSession.agent.session.append('turn/start', { turn: 1 })
+    rootSession.agent.session.append(
+      'user/message',
+      createUserMessage({
+        content: [{ type: 'text', text: 'LIVE_TURN_INPUT' }],
+        source: { kind: 'user' },
+      }),
+      { surfaceOp: 'append' },
+    )
+    rootSession.agent.session.append(
+      'assistant/message',
+      {
+        turn: 1,
+        step: 1,
+        message: createAssistantMessage({
+          content: [{ type: 'text', text: 'LIVE_VERBATIM_FACT' }],
+          source: { provider: 'mock', model: 'mock-fast' },
+        }),
+        stream: [],
+      },
+      { surfaceOp: 'append' },
+    )
+    rootSession.agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    const liveEndSeq = Number(rootSession.agent.session.seq)
+
+    const adapter = new DshAgentAdapter(ctx, rootSession.agent)
+    const binding = await adapter.createMember({
+      name: 'child-from-invalid-payload',
+      role: 'worker',
+      model: 'mock-fast',
+      brief: 'fallback to live session events',
+      systemPrompt: 'worker prompt',
+      workspace: { kind: 'inherit', path: ws, owned: false },
+      addedBy: 'coordinator',
+      forkFrom: {
+        name: 'coordinator',
+        conversationId: rootSession.agent.id,
+        dshSessionId: rootSession.agent.id,
+        forkNotice: '<fork_notice>\n</fork_notice>',
+        forkPreamble: 'You are @child-from-invalid-payload.',
+        sourceState: 'active',
+        snapshot: {
+          sourceName: 'coordinator',
+          sourceSessionId: rootSession.agent.id,
+          endSeq: liveEndSeq,
+          sourceState: 'active',
+          payload: [{ type: 'turn/start', seq: 'bad-seq', time: 1, data: {} }],
+        },
+      },
+    })
+    const created = mock.agents.get(binding.dshSessionId!)!
+    expect(created).toBeDefined()
+    expect(JSON.stringify(created.agent.session.snapshotEvents())).toContain('LIVE_VERBATIM_FACT')
+  })
+
+  it('downgrades elevated peer permissions to caller deployment mode and fails closed on unbridgeable preset elevation', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-peer-perms-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, ws)
+
+    const readLastEventData = (
+      session: {
+        readonly snapshotEvents: () => readonly {
+          readonly type: unknown
+          readonly data: unknown
+        }[]
+      },
+      eventType: string,
+    ): Readonly<Record<string, unknown>> | undefined => {
+      const events = session.snapshotEvents()
+      for (let i = events.length - 1; i >= 0; i -= 1) {
+        const ev = events[i]
+        if (ev !== undefined && (ev.type as string) === eventType) {
+          return ev.data as Readonly<Record<string, unknown>>
+        }
+      }
+      return undefined
+    }
+
+    ctx.provide('permissionPresets', {
+      current: (session: Session) => {
+        const ev = readLastEventData(session, 'permission/preset')
+        return typeof ev?.['preset'] === 'string' ? ev['preset'] : 'default'
+      },
+    })
+    const existingSandboxPolicy = ctx.reflect.get('sandboxPolicy') as {
+      defaultMode?: string
+      overrideOf?: (session: Session) => string | undefined
+      resolve?: (request?: { readonly session?: Session }) => { readonly mode?: string }
+    }
+    existingSandboxPolicy.defaultMode = 'workspace-write'
+    existingSandboxPolicy.overrideOf = (session: Session) => {
+      const ev = readLastEventData(session, 'sandbox/mode')
+      return typeof ev?.['mode'] === 'string' ? ev['mode'] : undefined
+    }
+    existingSandboxPolicy.resolve = (request?: { readonly session?: Session }) => ({
+      mode:
+        (request?.session !== undefined
+          ? existingSandboxPolicy.overrideOf?.(request.session)
+          : undefined) ?? 'workspace-write',
+    })
+    ctx.provide('approval', {
+      overrideOf: (session: Session) => {
+        const ev = readLastEventData(session, 'approval/policy')
+        return typeof ev?.['policy'] === 'string' ? ev['policy'] : undefined
+      },
+    })
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootSession = mock.createMockAgent('sess-peer-perms')
+    await mock.commands.get('beat')!.handler({
+      commandId: 'cmd-peer-perms' as never,
+      agent: rootSession.agent,
+      rawInput: 'verify peer permission downgrade',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const coordSwarm = rootSession.tools.get('swarm')!
+    const rootExec = {
+      agent: rootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    const orchestrator = ctx.agySwarm.getSwarm('sess-peer-perms')!
+
+    await coordSwarm.execute({ action: 'add', name: 'peer-high', brief: 'elevated peer' }, rootExec)
+    const peerId = mock.activations[0]!.childId!
+    const peerHandle = mock.agents.get(peerId)!
+    for (const listener of peerHandle.statusListeners) {
+      listener({ agent: peerHandle.agent, status: 'running' })
+    }
+    ;(peerHandle.agent.session as unknown as { append(t: string, d: unknown): void }).append(
+      'sandbox/mode',
+      { mode: 'danger-full-access', source: 'user' },
+    )
+    ;(peerHandle.agent.session as unknown as { append(t: string, d: unknown): void }).append(
+      'permission/preset',
+      { preset: 'auto' },
+    )
+    peerHandle.agent.session.append('turn/start', { turn: 1 })
+    peerHandle.agent.session.append(
+      'assistant/message',
+      {
+        turn: 1,
+        step: 1,
+        message: createAssistantMessage({
+          content: [{ type: 'text', text: 'ELEVATED_PEER_FACT' }],
+          source: { provider: 'mock', model: 'mock-fast' },
+        }),
+        stream: [],
+      },
+      { surfaceOp: 'append' },
+    )
+    peerHandle.agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+
+    const headBeforeFail = orchestrator.board.head
+    const failDefaultCaller = (await coordSwarm.execute(
+      {
+        action: 'add',
+        name: 'blocked-default',
+        fork: 'peer-high',
+        brief: 'default caller cannot mask auto preset in non-deriving mock',
+        workspace: 'share',
+      },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(Object.keys(failDefaultCaller).sort()).toEqual(['code', 'ok', 'reason'])
+    expect(failDefaultCaller['ok']).toBe(false)
+    expect(failDefaultCaller['code']).toBe('fork_boundary_unsupported')
+    expect(orchestrator.board.member('blocked-default')).toBeNull()
+    expect(orchestrator.board.head).toBe(headBeforeFail)
+    expect(existsSync(join(root, 'data', 'sess-peer-perms', 'workspaces', 'blocked-default'))).toBe(
+      false,
+    )
+    const failedCreateId = mock.agentCreates[0]!.sessionId
+    expect(mock.agents.get(failedCreateId)).toBeUndefined()
+
+    ;(rootSession.agent.session as unknown as { append(t: string, d: unknown): void }).append(
+      'permission/preset',
+      { preset: 'workspace-write' },
+    )
+    const okDowngrade = (await coordSwarm.execute(
+      {
+        action: 'add',
+        name: 'blocked-default',
+        fork: 'peer-high',
+        brief: 'downgrades to deployment default workspace-write',
+        workspace: 'share',
+      },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(okDowngrade).toMatchObject({ ok: true })
+    const okHandle = mock.agents.get(mock.agentCreates[1]!.sessionId)!
+    expect(readLastEventData(okHandle.agent.session, 'sandbox/mode')).toEqual({
+      mode: 'workspace-write',
+      source: 'delegation',
+    })
+    expect(readLastEventData(okHandle.agent.session, 'approval/policy')).toEqual({
+      policy: 'never',
+      source: 'delegation',
+    })
+    expect(readLastEventData(okHandle.agent.session, 'permission/preset')).toEqual({
+      preset: 'workspace-write',
+    })
+  })
+
+  it('allows DSH pinInitialPermission default sandbox mode on unswitched child creation while failing closed on mismatch', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-pin-initial-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, ws)
+
+    const readLastEventData = (
+      session: {
+        readonly snapshotEvents: () => readonly {
+          readonly type: unknown
+          readonly data: unknown
+        }[]
+      },
+      eventType: string,
+    ): Readonly<Record<string, unknown>> | undefined => {
+      const events = session.snapshotEvents()
+      for (let i = events.length - 1; i >= 0; i -= 1) {
+        const ev = events[i]
+        if (ev !== undefined && (ev.type as string) === eventType) {
+          return ev.data as Readonly<Record<string, unknown>>
+        }
+      }
+      return undefined
+    }
+
+    const existingSandboxPolicy = ctx.reflect.get('sandboxPolicy') as {
+      defaultMode?: string
+      overrideOf?: (session: Session) => string | undefined
+      resolve?: (request?: { readonly session?: Session }) => { readonly mode?: string }
+    }
+    existingSandboxPolicy.defaultMode = 'workspace-write'
+    existingSandboxPolicy.overrideOf = (session: Session) => {
+      const ev = readLastEventData(session, 'sandbox/mode')
+      return typeof ev?.['mode'] === 'string' ? ev['mode'] : undefined
+    }
+    existingSandboxPolicy.resolve = (request?: { readonly session?: Session }) => ({
+      mode:
+        (request?.session !== undefined
+          ? existingSandboxPolicy.overrideOf?.(request.session)
+          : undefined) ?? 'workspace-write',
+    })
+
+    let pinOnCreatedMode: 'workspace-write' | 'danger-full-access' = 'workspace-write'
+    ctx.on('agent/created', ({ agent }) => {
+      if (agent.session.header.origin === 'subagent') {
+        ;(agent.session as unknown as { append(t: string, d: unknown): void }).append(
+          'sandbox/mode',
+          { mode: pinOnCreatedMode },
+        )
+      }
+    })
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootSession = mock.createMockAgent('sess-pin-initial')
+    await mock.commands.get('beat')!.handler({
+      commandId: 'cmd-pin-initial' as never,
+      agent: rootSession.agent,
+      rawInput: 'verify pinInitialPermission default sandbox compatibility',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    rootSession.agent.session.append('turn/start', { turn: 1 })
+    rootSession.agent.session.append(
+      'assistant/message',
+      {
+        turn: 1,
+        step: 1,
+        message: createAssistantMessage({
+          content: [{ type: 'text', text: 'COORD_UNSWITCHED_FACT' }],
+          source: { provider: 'mock', model: 'mock-fast' },
+        }),
+        stream: [],
+      },
+      { surfaceOp: 'append' },
+    )
+    rootSession.agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+
+    const coordSwarm = rootSession.tools.get('swarm')!
+    const rootExec = {
+      agent: rootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    const orchestrator = ctx.agySwarm.getSwarm('sess-pin-initial')!
+
+    const okRes = (await coordSwarm.execute(
+      {
+        action: 'add',
+        name: 'child-default-pin',
+        fork: 'coordinator',
+        brief: 'default mode pinned at agent/created should succeed',
+      },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(okRes).toMatchObject({ ok: true })
+    const createdHandle = mock.agents.get(mock.agentCreates[0]!.sessionId)!
+    expect(readLastEventData(createdHandle.agent.session, 'sandbox/mode')).toEqual({
+      mode: 'workspace-write',
+    })
+
+    pinOnCreatedMode = 'danger-full-access'
+    const headBeforeFail = orchestrator.board.head
+    const badRes = (await coordSwarm.execute(
+      {
+        action: 'add',
+        name: 'child-bad-pin',
+        fork: 'coordinator',
+        brief: 'mismatched elevated mode pinned at agent/created must fail closed',
+        workspace: 'share',
+      },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(Object.keys(badRes).sort()).toEqual(['code', 'ok', 'reason'])
+    expect(badRes['ok']).toBe(false)
+    expect(badRes['code']).toBe('fork_boundary_unsupported')
+    expect(orchestrator.board.member('child-bad-pin')).toBeNull()
+    expect(orchestrator.board.head).toBe(headBeforeFail)
+    expect(mock.agents.get(mock.agentCreates[1]!.sessionId)).toBeUndefined()
   })
 
   it('cleans up DSH child handles, writable roots, subagent names, and knownChildSessions on mid-batch partial_failure while unlocking coordinator tools on next turn', async () => {

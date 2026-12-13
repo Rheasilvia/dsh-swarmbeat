@@ -1,6 +1,7 @@
 import { SWARM_MEMBER_PHASES } from './constants.ts'
 import { getRoleCapabilities } from './role-policy.ts'
 import type {
+  ForkSourceState,
   RuntimeMemberRecord,
   SwarmMemberPhase,
   SwarmMemberRecord,
@@ -251,6 +252,17 @@ export function deriveMemberState(member: SwarmMemberRecord | null | undefined):
   if (member.status === 'working' || member.status === 'starting') return 'working'
   if (member.status === 'stopped') return 'stopped'
   return 'waiting'
+}
+
+export function isMemberStarting(member: SwarmMemberRecord | null | undefined): boolean {
+  return member !== null && member !== undefined && !member.killed && member.status === 'starting'
+}
+
+export function deriveForkSourceState(member: SwarmMemberRecord): ForkSourceState {
+  const state = deriveMemberState(member)
+  if (state === 'killed') return 'killed'
+  if (state === 'stopped') return 'stopped'
+  return 'active'
 }
 
 export function formatMemberParkedOn(member: SwarmMemberRecord | null | undefined): string {

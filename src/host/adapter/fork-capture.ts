@@ -6,13 +6,14 @@ import type {
   SessionLogOffset,
   SessionMessageProjection,
 } from '@deepseek-ai/dsh-session'
-import { deriveMemberState, type SwarmMemberRecord } from '@shared'
-import type {
-  CapturedForkCursor,
-  ForkBoundaryResult,
-  ForkSourceState,
-  PreparedForkSnapshot,
-} from '@host/swarm'
+import {
+  deriveForkSourceState,
+  isMemberStarting,
+  type ForkSourceState,
+  type SwarmMemberRecord,
+} from '@shared'
+import type { CapturedForkCursor, ForkBoundaryResult, PreparedForkSnapshot } from '@host/swarm'
+import { isRecord } from './fork-prefix-validation.ts'
 import { normalizeCompletedTurnForkPrefix } from './fork-tail-normalization.ts'
 import type { DshSessionRegistry } from './session-registry.ts'
 import { readPersistedForkPrefix } from './persisted-fork-reader.ts'
@@ -28,33 +29,30 @@ export function findLiveDshAgent(
   return rootAgent.id === sessionId ? rootAgent : undefined
 }
 
-export function sliceThroughLatestEndedTurn(
-  events: readonly SessionEvent[],
-  exclusiveOffset?: number,
-): readonly SessionEvent[] {
-  const limit =
-    exclusiveOffset !== undefined
-      ? Math.min(events.length, Math.max(0, exclusiveOffset))
-      : events.length
-  let lastTurnEndIndex = -1
-  for (let i = 0; i < limit; i += 1) {
-    const event = events[i]
-    if (event === undefined) continue
-    if (exclusiveOffset !== undefined && Number(event.seq) >= exclusiveOffset) break
-    if (event.type === 'turn/end') {
-      lastTurnEndIndex = i
-    }
-  }
-  return lastTurnEndIndex >= 0
-    ? Object.freeze(events.slice(0, lastTurnEndIndex + 1))
-    : Object.freeze([])
+function isSessionEvent(value: unknown): value is SessionEvent {
+  if (!isRecord(value)) return false
+  const type = value['type']
+  const seq = value['seq']
+  const time = value['time']
+  return (
+    typeof type === 'string' &&
+    typeof seq === 'number' &&
+    Number.isInteger(seq) &&
+    typeof time === 'number' &&
+    Number.isInteger(time) &&
+    value['data'] !== undefined
+  )
+}
+
+function isSessionEventArray(value: unknown): value is readonly SessionEvent[] {
+  return Array.isArray(value) && value.every(isSessionEvent)
 }
 
 export function extractForkSnapshotEvents(
   snapshot: PreparedForkSnapshot,
 ): readonly SessionEvent[] | null {
-  if (!Array.isArray(snapshot.payload)) return null
-  return snapshot.payload as readonly SessionEvent[]
+  if (!isSessionEventArray(snapshot.payload)) return null
+  return snapshot.payload
 }
 
 export function captureDshForkCursor(
@@ -65,7 +63,7 @@ export function captureDshForkCursor(
   },
   source: SwarmMemberRecord,
 ): ForkBoundaryResult<CapturedForkCursor> {
-  if (source.status === 'starting') {
+  if (isMemberStarting(source)) {
     return {
       ok: false,
       code: 'source_unavailable',
@@ -81,9 +79,7 @@ export function captureDshForkCursor(
       reason: `cannot fork ${JSON.stringify(source.name)}: member has no initialized session yet`,
     }
   }
-  const derived = deriveMemberState(source)
-  const sourceState: ForkSourceState =
-    derived === 'killed' ? 'killed' : derived === 'stopped' ? 'stopped' : 'active'
+  const sourceState = deriveForkSourceState(source)
   if (sourceState !== 'active') {
     return {
       ok: true,

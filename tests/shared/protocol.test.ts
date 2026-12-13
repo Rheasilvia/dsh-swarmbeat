@@ -11,12 +11,14 @@ import {
   buildModelSwitchNotice,
   createSwarmId,
   DecoratedBoardMessageSchema,
+  deriveForkSourceState,
   deriveMemberState,
   evaluateMemberPostWake,
   formatMemberParkedOn,
   getRoleCapabilities,
   getSwarmProtocolDescriptor,
   isAuxiliaryMember,
+  isMemberStarting,
   isMemberWakeBlocked,
   isMonitorName,
   isNarratorMember,
@@ -42,6 +44,8 @@ import {
   SwarmProjectionSnapshotSchema,
   SwarmSseFrameSchema,
   SwarmStateEventRecordSchema,
+  type ForkNoticeOptions,
+  type ForkSourceState,
   type NativeMemberRecord,
   type SwarmId,
   type SwarmMemberRecord,
@@ -681,5 +685,18 @@ describe('protocol package', () => {
     }
     expect(isMemberWakeBlocked(narratorByName, true)).toBe(false)
     expect(isMemberWakeBlocked(baseMember, true)).toBe(true)
+
+    expect(isMemberStarting(baseMember)).toBe(true)
+    expect(deriveForkSourceState(baseMember)).toBe('active')
+    expect(isMemberStarting(parkedMember)).toBe(false)
+    expect(deriveForkSourceState(parkedMember)).toBe('active')
+    const stoppedMember: SwarmMemberRecord = { ...baseMember, status: 'stopped', phase: 'stopped' }
+    expect(isMemberStarting(stoppedMember)).toBe(false)
+    expect(deriveForkSourceState(stoppedMember)).toBe('stopped')
+    const killedMember: SwarmMemberRecord = { ...baseMember, ...killed.patch }
+    expect(isMemberStarting(killedMember)).toBe(false)
+    expect(deriveForkSourceState(killedMember)).toBe('killed')
+    expectTypeOf<ForkSourceState>().toEqualTypeOf<'active' | 'stopped' | 'killed'>()
+    expectTypeOf<ForkNoticeOptions>().not.toBeNever()
   })
 })

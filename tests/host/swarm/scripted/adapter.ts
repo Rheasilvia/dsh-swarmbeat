@@ -1,6 +1,8 @@
 import {
-  deriveMemberState,
+  deriveForkSourceState,
+  isMemberStarting,
   isNarratorMember,
+  type ForkSourceState,
   type SwarmMemberRecord,
   type SwarmModelDescriptor,
 } from '@shared'
@@ -10,7 +12,6 @@ import type {
   CreatedMemberBinding,
   CreateMemberSpec,
   ForkBoundaryResult,
-  ForkSourceState,
   PreparedForkSnapshot,
   SwarmAgentAdapter,
   SwarmOrchestrator,
@@ -135,7 +136,7 @@ export class ScriptedSwarmAdapter implements SwarmAgentAdapter {
   }
 
   captureForkCursor(source: SwarmMemberRecord): ForkBoundaryResult<CapturedForkCursor> {
-    if (source.status === 'starting') {
+    if (isMemberStarting(source)) {
       return {
         ok: false,
         code: 'source_unavailable',
@@ -151,9 +152,7 @@ export class ScriptedSwarmAdapter implements SwarmAgentAdapter {
         reason: `cannot fork ${JSON.stringify(source.name)}: member has no initialized session yet`,
       }
     }
-    const derived = deriveMemberState(source)
-    const sourceState: ForkSourceState =
-      derived === 'killed' ? 'killed' : derived === 'stopped' ? 'stopped' : 'active'
+    const sourceState: ForkSourceState = deriveForkSourceState(source)
     if (sourceState !== 'active') {
       return {
         ok: true,

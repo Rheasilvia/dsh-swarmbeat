@@ -13,6 +13,7 @@ import {
 } from '@deepseek-ai/dsh-session'
 import type { Message } from '@deepseek-ai/dsh-llm'
 import type * as sessionStore from '@deepseek-ai/dsh-session-store'
+import { SwarmAddCodedError } from '@host/swarm'
 
 type SessionStoreValidationExports = Pick<typeof sessionStore, 'foldSurface' | 'validateSessionLog'>
 
@@ -216,4 +217,65 @@ export function validateForkSessionPrefix(
 
 export function makeForkValidationHeader(sessionId: SessionId, isSeeded: boolean): SessionHeader {
   return buildSessionHeader(sessionId, { isSeeded })
+}
+
+function isInheritedSeedMarkerEvent(event: SessionEvent | undefined): boolean {
+  return (
+    event?.type === 'session/end-seed' &&
+    (event.data as { readonly inherited?: unknown } | undefined)?.inherited === true
+  )
+}
+
+export function validateSeedPrefixForFork(
+  sourceName: string,
+  seed: readonly SessionEvent[],
+  inheritedEventCount: number,
+): void {
+  if (seed.length === 0 || inheritedEventCount <= 0 || inheritedEventCount > seed.length) {
+    throw new SwarmAddCodedError(
+      'fork_boundary_unsupported',
+      `cannot fork ${JSON.stringify(sourceName)}: invalid inherited boundary (${String(inheritedEventCount)}/${String(seed.length)})`,
+    )
+  }
+  for (let i = 0; i < seed.length; i += 1) {
+    const event = seed[i]
+    if (event === undefined || Number(event.seq) !== i) {
+      throw new SwarmAddCodedError(
+        'fork_boundary_unsupported',
+        `cannot fork ${JSON.stringify(sourceName)}: seed events are not contiguous from seq 0`,
+      )
+    }
+  }
+  if (seed.length !== inheritedEventCount) {
+    if (!isInheritedSeedMarkerEvent(seed[inheritedEventCount])) {
+      throw new SwarmAddCodedError(
+        'fork_boundary_unsupported',
+        `cannot fork ${JSON.stringify(sourceName)}: seed length exceeds inherited prefix without session/end-seed marker`,
+      )
+    }
+    if (seed.slice(inheritedEventCount + 1).some(isInheritedSeedMarkerEvent)) {
+      throw new SwarmAddCodedError(
+        'fork_boundary_unsupported',
+        `cannot fork ${JSON.stringify(sourceName)}: duplicate inherited seed marker after cut`,
+      )
+    }
+  }
+}
+
+export function isForkBoundaryRejection(error: unknown): boolean {
+  if (error instanceof SwarmAddCodedError) return error.code === 'fork_boundary_unsupported'
+  if (typeof error === 'object' && error !== null) {
+    const record = error as { readonly code?: unknown; readonly name?: unknown }
+    if (
+      record.code === 'SESSION_FORK_PREFIX_NOT_PERSISTED' ||
+      record.code === 'INVALID_BOUNDARY' ||
+      record.code === 'UNSUPPORTED_CAPABILITY' ||
+      record.name === 'SessionForkError'
+    ) {
+      return true
+    }
+  }
+  return /seeded session|inherited event count|parentSource|fork parent|fork boundary|cannot restore preset/i.test(
+    error instanceof Error ? error.message : String(error),
+  )
 }

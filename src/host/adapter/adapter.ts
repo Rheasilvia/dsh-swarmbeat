@@ -22,7 +22,7 @@ import type {
 import { publishSwarmProjection } from '../projection.ts'
 import { DshAgentComposer } from './agent-composer.ts'
 import { captureDshForkCursor, findLiveDshAgent, prepareDshForkSnapshot } from './fork-capture.ts'
-import { makeBoardWakeMessage, summarizeDelivery } from './helpers.ts'
+import { flushLiveSession, makeBoardWakeMessage, summarizeDelivery } from './helpers.ts'
 import { listDshModels, resolveDshModelSelection } from './model-catalog.ts'
 import { DshSessionRegistry } from './session-registry.ts'
 import {
@@ -157,20 +157,7 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
         ? findLiveDshAgent(this.ctx, this.rootAgent, sessionId)
         : undefined)
     if (liveAgent !== undefined && liveAgent !== null) {
-      const sessions = this.ctx.reflect.get('sessions') as
-        | {
-            readonly get?: (id: SessionId) => Agent['session'] | undefined
-            readonly flush?: (session: Agent['session']) => Promise<boolean>
-          }
-        | undefined
-      if (
-        sessions !== undefined &&
-        typeof sessions.get === 'function' &&
-        typeof sessions.flush === 'function' &&
-        sessions.get(liveAgent.id) === liveAgent.session
-      ) {
-        await sessions.flush(liveAgent.session).catch(() => undefined)
-      }
+      await flushLiveSession(this.ctx, liveAgent)
     }
     await this.registry.unbindAndStopMember(this.ctx, member.name)
     const persistence = this.ctx.reflect.get('sessionPersistence') as
