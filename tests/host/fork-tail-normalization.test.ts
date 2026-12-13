@@ -19,7 +19,11 @@ import {
 } from '@deepseek-ai/dsh-session'
 import { Session, validateSessionLog } from '@deepseek-ai/dsh-session-store'
 import { describe, expect, it } from 'vitest'
-import { normalizeCompletedTurnForkPrefix } from '@host/adapter'
+import {
+  buildSessionHeaderFallback,
+  checkSessionLogFallback,
+  normalizeCompletedTurnForkPrefix,
+} from '@host/adapter'
 
 function makeUserEvent(seq: number, text: string, time = 1_700_000_000_000 + seq): SessionEvent {
   const message: UserMessage = createUserMessage({
@@ -932,5 +936,51 @@ describe('normalizeCompletedTurnForkPrefix', () => {
     if (!mismatchedRes.ok) {
       expect(mismatchedRes.code).toBe('fork_boundary_unsupported')
     }
+  })
+
+  it('validates contiguous 0.2.2-rc.5 headers and seed boundaries via fallback helpers', () => {
+    const id = 'sess-fallback-check' as SessionId
+    const header = buildSessionHeaderFallback(id, { isSeeded: true })
+    expect(header.id).toBe(id)
+    expect(header.isSeeded).toBe(true)
+
+    const events = [makeUserEvent(0, 'hello')]
+    const checked = checkSessionLogFallback(id, header, events, SessionLogOffset(1))
+    expect(checked.events).toHaveLength(1)
+    expect(Number(checked.inheritedEventCount)).toBe(1)
+
+    expect(() =>
+      checkSessionLogFallback('other-id' as SessionId, header, events, SessionLogOffset(1)),
+    ).toThrow(/mismatch/i)
+    expect(() =>
+      checkSessionLogFallback(id, header, [makeUserEvent(2, 'gap')], SessionLogOffset(1)),
+    ).toThrow(/contiguous/i)
+    expect(() =>
+      checkSessionLogFallback(
+        id,
+        header,
+        [
+          {
+            type: 'user/message',
+            seq: SessionSeq(0),
+            time: 1_700_000_000_000,
+            data: BigInt(1) as unknown as UserMessage,
+            surfaceOp: 'append',
+          },
+        ],
+        SessionLogOffset(1),
+      ),
+    ).toThrow()
+    expect(() => checkSessionLogFallback(id, header, events, SessionLogOffset(5))).toThrow(
+      /inheritedEventCount/i,
+    )
+    expect(() =>
+      checkSessionLogFallback(
+        id,
+        header,
+        [makeUserEvent(0, 'a'), makeUserEvent(1, 'b')],
+        SessionLogOffset(1),
+      ),
+    ).toThrow(/end-seed/i)
   })
 })
