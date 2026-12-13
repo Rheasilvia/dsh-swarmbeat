@@ -2334,4 +2334,163 @@ describe('swarm package', () => {
     const readRes = await orchestrator.executeTool('coordinator', 'read_board', { since: 0 })
     expect(readRes).toMatchObject({ ok: true })
   })
+
+  it('forks killed and stopped sources with inactive-source Fork Preamble while preserving killed state and name reservation', async () => {
+    const root = createTempDir()
+    dirs.push(root)
+    const swarmDir = join(root, 'swarm-inactive-forks')
+    const deliveries = new Map<string, SwarmTurnDelivery[]>()
+    const adapter = new ScriptedSwarmAdapter({
+      swarmDir,
+      workspaceRoot: root,
+      models: ['mock-fast'],
+      onDeliverTurn: (member, delivery) => {
+        const list = deliveries.get(member.name) ?? []
+        list.push(delivery)
+        deliveries.set(member.name, list)
+      },
+    })
+    const orchestrator = new SwarmOrchestrator({
+      dir: swarmDir,
+      swarmId: 's-inactive-forks',
+      workspaceRoot: root,
+      maxLiveWorkers: 6,
+      adapter,
+    })
+    swarms.push(orchestrator)
+
+    orchestrator.ensureCoordinator({ model: 'mock-fast' })
+    orchestrator.onTurnStart('coordinator')
+
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      brief: 'investigate before kill',
+    })
+    orchestrator.onTurnStart('coordinator')
+    orchestrator.onTurnStart('alpha')
+    adapter.recordCompletedTurn('alpha', [
+      { role: 'user', content: 'check module A' },
+      { role: 'assistant', content: 'KILLED_CLOSED_FACT' },
+    ])
+    adapter.beginOpenTurn('alpha', { role: 'user', content: 'open turn input' })
+    adapter.appendMetadata('alpha', { role: 'assistant', content: 'KILLED_OPEN_FACT' })
+
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'beta',
+      brief: 'investigate before stop',
+    })
+    orchestrator.onTurnStart('beta')
+    adapter.recordCompletedTurn('beta', [
+      { role: 'user', content: 'check module B' },
+      { role: 'assistant', content: 'STOPPED_CLOSED_FACT' },
+    ])
+
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'unended',
+      brief: 'never finished turn',
+    })
+    orchestrator.onTurnStart('unended')
+    adapter.beginOpenTurn('unended', { role: 'user', content: 'open first turn only' })
+
+    await orchestrator.executeTool('coordinator', 'swarm', { action: 'kill', name: 'alpha' })
+    await orchestrator.executeTool('coordinator', 'swarm', { action: 'kill', name: 'unended' })
+
+    await orchestrator.executeTool('coordinator', 'post_message', {
+      text: '[done] pausing round',
+    })
+    expect(orchestrator.board.member('beta')?.status).toBe('stopped')
+    await orchestrator.reopen({ model: 'mock-fast' })
+    expect(orchestrator.board.member('beta')?.status).toBe('stopped')
+
+    const killedNoTurnRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'from-unended',
+      fork: 'unended',
+      brief: 'should fail with no_ended_turn',
+    })
+    expectAddError(killedNoTurnRes, 'no_ended_turn', /cold start|fresh/i)
+    expect(orchestrator.board.member('from-unended')).toBeNull()
+
+    orchestrator.board.addMember({
+      name: 'lost-stopped',
+      role: 'worker',
+      conversation_id: 'conv-missing-stopped',
+      model: 'mock-fast',
+      status: 'stopped',
+      phase: 'stopped',
+      added_by: 'coordinator',
+    })
+    const missingHistoryRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'from-lost',
+      fork: 'lost-stopped',
+      brief: 'should fail with source_unavailable',
+    })
+    expectAddError(missingHistoryRes, 'source_unavailable')
+    expect(orchestrator.board.member('from-lost')).toBeNull()
+
+    const killedForkRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha-next',
+      fork: 'alpha',
+      brief: 'take over from killed alpha',
+    })
+    expect(killedForkRes).toMatchObject({ ok: true })
+    await Promise.resolve()
+
+    const alphaAfterFork = orchestrator.board.member('alpha')!
+    expect(alphaAfterFork.killed).toBe(true)
+    expect(alphaAfterFork.status).toBe('stopped')
+    expect(alphaAfterFork.phase).toBe('killed')
+
+    expectAddError(
+      await orchestrator.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'alpha',
+        brief: 'cannot reuse killed name after fork',
+      }),
+      'invalid_request',
+      /killed|cannot be reused/i,
+    )
+
+    const alphaNextDelivery = deliveries.get('alpha-next')?.[0]?.text ?? ''
+    expect(alphaNextDelivery).toContain('<fork_notice>')
+    expect(alphaNextDelivery).toContain('@alpha has been terminated and will not continue')
+    expect(alphaNextDelivery).not.toContain('still working')
+    expect(alphaNextDelivery).toContain('@alpha-next take over from killed alpha')
+
+    const alphaNextConv = adapter
+      .getConversationsSnapshot()
+      ['alpha-next']!.messages.map((m) => m.content)
+      .join('\n')
+    expect(alphaNextConv).toContain('KILLED_CLOSED_FACT')
+    expect(alphaNextConv).not.toContain('KILLED_OPEN_FACT')
+
+    const stoppedForkRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'beta-next',
+      fork: 'beta',
+      brief: 'take over from stopped beta',
+    })
+    expect(stoppedForkRes).toMatchObject({ ok: true })
+    await Promise.resolve()
+
+    expect(orchestrator.board.member('beta')?.status).toBe('stopped')
+    expect(orchestrator.board.member('beta')?.killed).toBe(false)
+
+    const betaNextDelivery = deliveries.get('beta-next')?.[0]?.text ?? ''
+    expect(betaNextDelivery).toContain('<fork_notice>')
+    expect(betaNextDelivery).toContain('@beta has stopped and will not continue')
+    expect(betaNextDelivery).not.toContain('still working')
+    expect(betaNextDelivery).toContain('@beta-next take over from stopped beta')
+
+    const betaNextConv = adapter
+      .getConversationsSnapshot()
+      ['beta-next']!.messages.map((m) => m.content)
+      .join('\n')
+    expect(betaNextConv).toContain('STOPPED_CLOSED_FACT')
+  })
 })

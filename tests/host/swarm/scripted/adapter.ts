@@ -184,11 +184,11 @@ export class ScriptedSwarmAdapter implements SwarmAgentAdapter {
   }
 
   prepareForkSnapshot(cursor: CapturedForkCursor): ForkBoundaryResult<PreparedForkSnapshot> {
-    if (cursor.sourceState !== 'active' || cursor.exclusiveOffset === null) {
+    if (cursor.sourceState === 'active' && cursor.exclusiveOffset === null) {
       return {
         ok: false,
         code: 'source_unavailable',
-        reason: `cannot fork ${JSON.stringify(cursor.sourceName)}: source member is ${cursor.sourceState} and has no active session available`,
+        reason: `cannot fork ${JSON.stringify(cursor.sourceName)}: active source has no fork cursor offset`,
       }
     }
     const conv = this.conversationsMap.get(cursor.sourceName)
@@ -201,7 +201,7 @@ export class ScriptedSwarmAdapter implements SwarmAgentAdapter {
     }
     let latestEndOffset: number | null = null
     for (const offset of conv.turnEndOffsets) {
-      if (offset <= cursor.exclusiveOffset) {
+      if (cursor.exclusiveOffset === null || offset <= cursor.exclusiveOffset) {
         latestEndOffset = offset
       }
     }
@@ -209,7 +209,7 @@ export class ScriptedSwarmAdapter implements SwarmAgentAdapter {
       return {
         ok: false,
         code: 'no_ended_turn',
-        reason: `cannot fork ${JSON.stringify(cursor.sourceName)}: no turn has ended yet; wait for a turn to end or issue a fresh cold-start request with a complete brief`,
+        reason: `cannot fork ${JSON.stringify(cursor.sourceName)}: no turn has ended yet; ${cursor.sourceState === 'active' ? 'wait for a turn to end or ' : ''}issue a fresh cold-start request with a complete brief`,
       }
     }
     const payload = Object.freeze(
@@ -290,7 +290,9 @@ export class ScriptedSwarmAdapter implements SwarmAgentAdapter {
     }
   }
 
-  stopMember(_member: SwarmMemberRecord): void {}
+  stopMember(member: SwarmMemberRecord): void {
+    this.queues.delete(member.name.toLowerCase())
+  }
 
   cleanupFailedMember(memberName: string): void {
     const lower = memberName.toLowerCase()

@@ -13,7 +13,12 @@ import type { WakeLogger } from '@host/wake'
 import type { WorkspaceManager } from '@host/workspace'
 import type { CreatedMemberBinding, SwarmAgentAdapter, SwarmTurnDelivery } from '../adapter.ts'
 import type { SwarmAddArgs } from './command-schemas.ts'
-import { createAddFailure, preflightAddWorkers, SwarmAddCodedError } from './add-preflight.ts'
+import {
+  createAddFailure,
+  deriveForkSourceState,
+  preflightAddWorkers,
+  SwarmAddCodedError,
+} from './add-preflight.ts'
 import { resolveMemberRole } from './helpers.ts'
 
 export interface WorkerSpawnDeps {
@@ -118,11 +123,14 @@ export async function executeAddWorkers(
             newArtifactDir: join(deps.artifactDir, request.name),
           })
         : null
+    const forkSourceState =
+      forkSource !== null ? (forkSnapshot?.sourceState ?? deriveForkSourceState(forkSource)) : null
     const forkPreamble =
-      forkSource !== null
+      forkSource !== null && forkSourceState !== null
         ? buildForkPreamble({
             target: request.name,
             source: forkSource.name,
+            sourceState: forkSourceState,
           })
         : null
     const briefText = `@${request.name} ${request.brief}`
@@ -183,7 +191,9 @@ export async function executeAddWorkers(
                   : {}),
                 ...(forkSnapshot !== null
                   ? { snapshot: forkSnapshot, sourceState: forkSnapshot.sourceState }
-                  : {}),
+                  : forkSourceState !== null
+                    ? { sourceState: forkSourceState }
+                    : {}),
                 forkNotice,
                 forkPreamble,
               }

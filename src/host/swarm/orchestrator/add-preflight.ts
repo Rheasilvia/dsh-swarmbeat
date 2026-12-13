@@ -239,7 +239,7 @@ function validateBoardPreflight(
   }
 }
 
-function deriveForkSourceState(member: SwarmMemberRecord): ForkSourceState {
+export function deriveForkSourceState(member: SwarmMemberRecord): ForkSourceState {
   const state = deriveMemberState(member)
   if (state === 'killed') return 'killed'
   if (state === 'stopped') return 'stopped'
