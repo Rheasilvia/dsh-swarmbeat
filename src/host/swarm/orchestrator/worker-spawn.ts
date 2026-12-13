@@ -45,7 +45,8 @@ export async function executeAddWorkers(
   if (!preflight.ok) {
     return preflight
   }
-  const { requests, homeChannel, effectiveChannels, model, forkSource } = preflight.plan
+  const { requests, homeChannel, effectiveChannels, model, forkSource, forkSnapshot } =
+    preflight.plan
   const added: Array<Readonly<Record<string, unknown>>> = []
 
   for (const request of requests) {
@@ -101,6 +102,9 @@ export async function executeAddWorkers(
                 conversationId: forkSource.conversation_id,
                 ...(forkSource.dsh_session_id !== undefined
                   ? { dshSessionId: forkSource.dsh_session_id }
+                  : {}),
+                ...(forkSnapshot !== null
+                  ? { snapshot: forkSnapshot, sourceState: forkSnapshot.sourceState }
                   : {}),
                 forkNotice: buildForkNotice({
                   sourceConversationId: forkSource.conversation_id ?? forkSource.name,

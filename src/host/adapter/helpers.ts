@@ -2,7 +2,6 @@ import { mkdirSync } from 'node:fs'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { boundContextSummary, createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
-import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { CreateMemberSpec, SwarmTurnDelivery } from '@host/swarm'
 
 declare module '@deepseek-ai/dsh-llm' {
@@ -96,25 +95,6 @@ export function formatInitialAssignmentPrompt(spec: CreateMemberSpec): string {
     parts.unshift(spec.forkFrom.forkNotice, spec.forkFrom.forkPreamble)
   }
   return parts.join('\n\n')
-}
-
-export function truncateToCompletedTurnPrefix(
-  events: readonly SessionEvent[],
-): readonly SessionEvent[] {
-  let lastBoundary = events.length
-  let openTurnStartIndex: number | null = null
-  for (let i = 0; i < events.length; i += 1) {
-    const type = events[i]?.type
-    if (type === 'turn/start') {
-      openTurnStartIndex = i
-    } else if (type === 'turn/end') {
-      openTurnStartIndex = null
-      lastBoundary = i + 1
-    }
-  }
-  return openTurnStartIndex !== null
-    ? events.slice(0, openTurnStartIndex)
-    : events.slice(0, lastBoundary)
 }
 
 export function grantSessionWritableRoot(

@@ -9,15 +9,19 @@ import {
 } from '@shared'
 import { assembleSystemPrompt } from '@shared/prompts'
 import type {
+  CapturedForkCursor,
   CreateCoordinatorSpec,
   CreatedMemberBinding,
   CreateMemberSpec,
+  ForkBoundaryResult,
+  PreparedForkSnapshot,
   SwarmAgentAdapter,
   SwarmOrchestrator,
   SwarmTurnDelivery,
 } from '@host/swarm'
 import { publishSwarmProjection } from '../projection.ts'
 import { DshAgentComposer } from './agent-composer.ts'
+import { captureDshForkCursor, prepareDshForkSnapshot } from './fork-capture.ts'
 import { makeBoardWakeMessage, summarizeDelivery } from './helpers.ts'
 import { listDshModels, resolveDshModelSelection } from './model-catalog.ts'
 import { DshSessionRegistry } from './session-registry.ts'
@@ -80,6 +84,27 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
       throw new Error(`no DSH spawn strategy available for member ${JSON.stringify(spec.name)}`)
     }
     return strategy.spawn(this.createSpawnContext(), spec)
+  }
+
+  captureForkCursor(source: SwarmMemberRecord): ForkBoundaryResult<CapturedForkCursor> {
+    return captureDshForkCursor(
+      {
+        ctx: this.ctx,
+        rootAgent: this.rootAgent,
+        registry: this.registry,
+      },
+      source,
+    )
+  }
+
+  prepareForkSnapshot(cursor: CapturedForkCursor): ForkBoundaryResult<PreparedForkSnapshot> {
+    return prepareDshForkSnapshot(
+      {
+        ctx: this.ctx,
+        rootAgent: this.rootAgent,
+      },
+      cursor,
+    )
   }
 
   async deliverTurn(member: SwarmMemberRecord, delivery: SwarmTurnDelivery): Promise<void> {

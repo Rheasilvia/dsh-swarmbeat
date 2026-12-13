@@ -1,11 +1,17 @@
 import type { Board } from '@host/board'
 import {
+  deriveMemberState,
   getRoleCapabilities,
   isValidMemberName,
   type SwarmAddErrorCode,
   type SwarmMemberRecord,
 } from '@shared'
-import type { SwarmAgentAdapter } from '../adapter.ts'
+import type {
+  CapturedForkCursor,
+  ForkSourceState,
+  PreparedForkSnapshot,
+  SwarmAgentAdapter,
+} from '../adapter.ts'
 import type { SwarmAddArgs } from './command-schemas.ts'
 import {
   buildPlannedRequests,
@@ -25,6 +31,7 @@ export interface ValidatedAddPlan {
   readonly effectiveChannels: readonly string[]
   readonly model: string
   readonly forkSource: SwarmMemberRecord | null
+  readonly forkSnapshot: PreparedForkSnapshot | null
 }
 
 export type AddPreflightResult =
@@ -222,6 +229,48 @@ function validateBoardPreflight(
   }
 }
 
+function deriveForkSourceState(member: SwarmMemberRecord): ForkSourceState {
+  const state = deriveMemberState(member)
+  if (state === 'killed') return 'killed'
+  if (state === 'stopped') return 'stopped'
+  return 'active'
+}
+
+function captureInitialForkCursor(
+  adapter: SwarmAgentAdapter,
+  source: SwarmMemberRecord,
+): { readonly ok: true; readonly value: CapturedForkCursor } | SwarmAddFailure {
+  if (source.status === 'starting') {
+    return createAddFailure(
+      'source_unavailable',
+      `cannot fork ${JSON.stringify(source.name)}: member is still starting and has no initialized session yet`,
+    )
+  }
+  const sourceSessionId = source.dsh_session_id ?? source.conversation_id
+  if (sourceSessionId === null || sourceSessionId.length === 0) {
+    return createAddFailure(
+      'source_unavailable',
+      `cannot fork ${JSON.stringify(source.name)}: member has no initialized session yet`,
+    )
+  }
+  if (adapter.captureForkCursor !== undefined) {
+    const captured = adapter.captureForkCursor(source)
+    if (!captured.ok) {
+      return createAddFailure(captured.code, captured.reason)
+    }
+    return captured
+  }
+  return {
+    ok: true,
+    value: {
+      sourceName: source.name,
+      sourceSessionId,
+      exclusiveOffset: null,
+      sourceState: deriveForkSourceState(source),
+    },
+  }
+}
+
 export async function preflightAddWorkers(
   deps: AddPreflightDeps,
   adder: SwarmMemberRecord,
@@ -243,12 +292,30 @@ export async function preflightAddWorkers(
     return initial
   }
 
+  let forkCursor: CapturedForkCursor | null = null
+  if (initial.forkSource !== null) {
+    const captured = captureInitialForkCursor(deps.adapter, initial.forkSource)
+    if (!captured.ok) {
+      return captured
+    }
+    forkCursor = captured.value
+  }
+
   const availableModels = await deps.adapter.listModels()
   let model: string
   try {
     model = resolveRequestedModel(args.model, initial.adder.model, availableModels)
   } catch (error) {
     return createAddFailure('invalid_request', errorMessageOf(error))
+  }
+
+  let forkSnapshot: PreparedForkSnapshot | null = null
+  if (forkCursor !== null && deps.adapter.prepareForkSnapshot !== undefined) {
+    const prepared = await deps.adapter.prepareForkSnapshot(forkCursor)
+    if (!prepared.ok) {
+      return createAddFailure(prepared.code, prepared.reason)
+    }
+    forkSnapshot = prepared.value
   }
 
   const confirmed = validateBoardPreflight(
@@ -270,6 +337,7 @@ export async function preflightAddWorkers(
       effectiveChannels: confirmed.effectiveChannels,
       model,
       forkSource: confirmed.forkSource,
+      forkSnapshot,
     },
   }
 }

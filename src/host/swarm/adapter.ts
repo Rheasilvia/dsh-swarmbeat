@@ -31,12 +31,39 @@ export interface CreateCoordinatorSpec {
   readonly workspace: WorkspaceDescriptor
 }
 
+export type ForkSourceState = 'active' | 'stopped' | 'killed'
+
+export interface CapturedForkCursor {
+  readonly sourceName: string
+  readonly sourceSessionId: string
+  readonly exclusiveOffset: number | null
+  readonly sourceState: ForkSourceState
+}
+
+export interface PreparedForkSnapshot {
+  readonly sourceName: string
+  readonly sourceSessionId: string
+  readonly endSeq: number
+  readonly sourceState: ForkSourceState
+  readonly payload?: unknown
+}
+
+export type ForkBoundaryResult<T> =
+  | { readonly ok: true; readonly value: T }
+  | {
+      readonly ok: false
+      readonly code: 'source_unavailable' | 'no_ended_turn' | 'fork_boundary_unsupported'
+      readonly reason: string
+    }
+
 export interface ForkSourceSpec {
   readonly name: string
   readonly conversationId: string | null
   readonly dshSessionId?: string
   readonly forkNotice: string
   readonly forkPreamble: string
+  readonly snapshot?: PreparedForkSnapshot
+  readonly sourceState?: ForkSourceState
 }
 
 export interface CreateMemberSpec {
@@ -54,6 +81,10 @@ export interface CreateMemberSpec {
 export interface SwarmAgentAdapter {
   createCoordinator?(spec: CreateCoordinatorSpec): CreatedMemberBinding
   createMember(spec: CreateMemberSpec): Promise<CreatedMemberBinding> | CreatedMemberBinding
+  captureForkCursor?(source: SwarmMemberRecord): ForkBoundaryResult<CapturedForkCursor>
+  prepareForkSnapshot?(
+    cursor: CapturedForkCursor,
+  ): Promise<ForkBoundaryResult<PreparedForkSnapshot>> | ForkBoundaryResult<PreparedForkSnapshot>
   deliverTurn(member: SwarmMemberRecord, delivery: SwarmTurnDelivery): Promise<void> | void
   switchModel(member: SwarmMemberRecord, model: string, notice: string): Promise<void> | void
   stopMember(member: SwarmMemberRecord): Promise<void> | void

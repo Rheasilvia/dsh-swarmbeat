@@ -11,7 +11,7 @@ function createTempDir(): string {
 
 function expectAddError(
   result: Readonly<Record<string, unknown>>,
-  code: 'invalid_request' | 'quota_exceeded' | 'source_unavailable',
+  code: 'invalid_request' | 'quota_exceeded' | 'source_unavailable' | 'no_ended_turn',
   reasonPattern?: RegExp,
 ): void {
   expect(Object.keys(result).sort()).toEqual(['code', 'ok', 'reason'])
@@ -32,6 +32,8 @@ function wrapScriptedAdapter(
   return {
     createCoordinator: (spec) => base.createCoordinator(spec),
     createMember: (spec) => base.createMember(spec),
+    captureForkCursor: (source) => base.captureForkCursor(source),
+    prepareForkSnapshot: (cursor) => base.prepareForkSnapshot(cursor),
     deliverTurn: (member, delivery) => base.deliverTurn(member, delivery),
     switchModel: (member, model, notice) => base.switchModel(member, model, notice),
     stopMember: (member) => base.stopMember(member),
@@ -1329,6 +1331,7 @@ describe('swarm package', () => {
       name: 'dup-2',
       brief: 'occupy second slot before batch',
     })
+    orchestrator.onTurnStart('worker-2')
     const dupState = {
       createCalls: 3,
       head: orchestrator.board.head,
@@ -1363,5 +1366,326 @@ describe('swarm package', () => {
       model: 'missing-model',
     })
     assertAtomicFailure(forkWithBadModel, 'invalid_request', dupState)
+  })
+
+  it('rejects starting and uninitialized fork sources synchronously with source_unavailable before listModels', async () => {
+    const root = createTempDir()
+    dirs.push(root)
+    const swarmDir = join(root, 'swarm-fork-source-unavailable')
+    const base = new ScriptedSwarmAdapter({
+      swarmDir,
+      workspaceRoot: root,
+      models: ['mock-fast'],
+    })
+    let listModelsCalls = 0
+    let createMemberCalls = 0
+    let stateChanges = 0
+    const adapter = wrapScriptedAdapter(base, {
+      createMember: (spec) => {
+        createMemberCalls += 1
+        return base.createMember(spec)
+      },
+      listModels: () => {
+        listModelsCalls += 1
+        return base.listModels()
+      },
+      onStateChanged: () => {
+        stateChanges += 1
+      },
+    })
+    const orchestrator = new SwarmOrchestrator({
+      dir: swarmDir,
+      swarmId: 's-fork-unavail',
+      workspaceRoot: root,
+      maxLiveWorkers: 4,
+      adapter,
+    })
+    swarms.push(orchestrator)
+
+    orchestrator.ensureCoordinator({ model: 'mock-fast' })
+    orchestrator.onTurnStart('coordinator')
+
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'starting-worker',
+      brief: 'still starting',
+    })
+
+    const callsBeforeStartingFork = listModelsCalls
+    const createsBeforeStartingFork = createMemberCalls
+    const headBeforeStartingFork = orchestrator.board.head
+    const stateChangesBeforeStartingFork = stateChanges
+
+    const startingForkRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'child-from-starting',
+      fork: 'starting-worker',
+      brief: 'fork while starting',
+    })
+    expectAddError(startingForkRes, 'source_unavailable')
+    expect(listModelsCalls).toBe(callsBeforeStartingFork)
+    expect(createMemberCalls).toBe(createsBeforeStartingFork)
+    expect(orchestrator.board.head).toBe(headBeforeStartingFork)
+    expect(stateChanges).toBe(stateChangesBeforeStartingFork)
+    expect(orchestrator.board.member('child-from-starting')).toBeNull()
+
+    orchestrator.board.addMember({
+      name: 'no-session-worker',
+      role: 'worker',
+      conversation_id: null,
+      model: 'mock-fast',
+      status: 'waiting',
+      phase: 'waiting',
+      added_by: 'coordinator',
+    })
+    const callsBeforeNoSession = listModelsCalls
+    const stateChangesBeforeNoSession = stateChanges
+
+    const noSessionForkRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'child-from-null-session',
+      fork: 'no-session-worker',
+      brief: 'fork without session id',
+    })
+    expectAddError(noSessionForkRes, 'source_unavailable')
+    expect(listModelsCalls).toBe(callsBeforeNoSession)
+    expect(createMemberCalls).toBe(createsBeforeStartingFork)
+    expect(orchestrator.board.head).toBe(headBeforeStartingFork)
+    expect(stateChanges).toBe(stateChangesBeforeNoSession)
+    expect(orchestrator.board.member('child-from-null-session')).toBeNull()
+  })
+
+  it('captures fork cursor synchronously before listModels and rejects empty, metadata-only, and open-first-turn sources with no_ended_turn', async () => {
+    const root = createTempDir()
+    dirs.push(root)
+    const swarmDir = join(root, 'swarm-fork-no-ended-turn')
+    const base = new ScriptedSwarmAdapter({
+      swarmDir,
+      workspaceRoot: root,
+      models: ['mock-fast'],
+    })
+    const callOrder: string[] = []
+    let completeTurnDuringListModels = false
+    const adapter = wrapScriptedAdapter(base, {
+      captureForkCursor: (source) => {
+        callOrder.push('captureForkCursor')
+        return base.captureForkCursor(source)
+      },
+      prepareForkSnapshot: (cursor) => {
+        callOrder.push('prepareForkSnapshot')
+        return base.prepareForkSnapshot(cursor)
+      },
+      listModels: async () => {
+        callOrder.push('listModels')
+        await Promise.resolve()
+        if (completeTurnDuringListModels) {
+          base.recordCompletedTurn('alpha', [
+            { role: 'assistant', content: 'COMPLETED_DURING_LIST_MODELS' },
+          ])
+        }
+        return base.listModels()
+      },
+    })
+    const orchestrator = new SwarmOrchestrator({
+      dir: swarmDir,
+      swarmId: 's-no-ended-turn',
+      workspaceRoot: root,
+      maxLiveWorkers: 6,
+      adapter,
+    })
+    swarms.push(orchestrator)
+
+    orchestrator.ensureCoordinator({ model: 'mock-fast' })
+    orchestrator.onTurnStart('coordinator')
+
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      brief: 'worker without ended turn',
+    })
+    orchestrator.onTurnStart('alpha')
+
+    const headBefore = orchestrator.board.head
+
+    const emptyCoordRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'child-empty-coord',
+      fork: 'coordinator',
+      brief: 'fork empty coordinator',
+    })
+    expectAddError(emptyCoordRes, 'no_ended_turn', /cold start|fresh/i)
+    expect(String(emptyCoordRes['reason'])).toMatch(/brief/i)
+    expect(orchestrator.board.member('child-empty-coord')).toBeNull()
+    expect(orchestrator.board.head).toBe(headBefore)
+
+    const emptyWorkerRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'child-empty-worker',
+      fork: 'alpha',
+      brief: 'fork empty worker',
+    })
+    expectAddError(emptyWorkerRes, 'no_ended_turn', /cold start|fresh/i)
+    expect(orchestrator.board.member('child-empty-worker')).toBeNull()
+    expect(orchestrator.board.head).toBe(headBefore)
+
+    base.appendMetadata('alpha', {
+      role: 'system',
+      content: 'request-header-metadata',
+      meta: { kind: 'metadata' },
+    })
+    const metadataOnlyRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'child-meta-only',
+      fork: 'alpha',
+      brief: 'fork metadata-only prefix',
+    })
+    expectAddError(metadataOnlyRes, 'no_ended_turn', /cold start|fresh/i)
+    expect(orchestrator.board.member('child-meta-only')).toBeNull()
+    expect(orchestrator.board.head).toBe(headBefore)
+
+    base.beginOpenTurn('alpha', { role: 'user', content: 'open first turn prompt' })
+    base.appendMetadata('alpha', { role: 'assistant', content: 'in-progress turn 1 output' })
+    callOrder.length = 0
+    completeTurnDuringListModels = true
+    const openFirstTurnRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'child-open-first-turn',
+      fork: 'alpha',
+      brief: 'fork while first turn is open',
+    })
+    expectAddError(openFirstTurnRes, 'no_ended_turn', /cold start|fresh/i)
+    expect(orchestrator.board.member('child-open-first-turn')).toBeNull()
+    expect(orchestrator.board.head).toBe(headBefore)
+    expect(callOrder).toEqual(['captureForkCursor', 'listModels', 'prepareForkSnapshot'])
+  })
+
+  it('shares one immutable Fork Point across a batch even when the source completes turns during listModels and between child creations', async () => {
+    const root = createTempDir()
+    dirs.push(root)
+    const swarmDir = join(root, 'swarm-fork-batch-immutable')
+    const base = new ScriptedSwarmAdapter({
+      swarmDir,
+      workspaceRoot: root,
+      models: ['mock-fast'],
+    })
+    let mutateDuringListModels = false
+    let mutateBetweenCreates = false
+    let batchCreateCount = 0
+    let turnTag = 'N'
+    const adapter = wrapScriptedAdapter(base, {
+      listModels: async () => {
+        await Promise.resolve()
+        if (mutateDuringListModels) {
+          mutateDuringListModels = false
+          base.recordCompletedTurn('alpha', [
+            { role: 'assistant', content: `FACT_DURING_LIST_MODELS_${turnTag}` },
+          ])
+        }
+        return base.listModels()
+      },
+      createMember: (spec) => {
+        const binding = base.createMember(spec)
+        if (mutateBetweenCreates && spec.forkFrom !== null) {
+          batchCreateCount += 1
+          if (batchCreateCount === 1) {
+            base.recordCompletedTurn('alpha', [
+              { role: 'user', content: 'turn between creates' },
+              { role: 'assistant', content: `FACT_BETWEEN_CREATIONS_${turnTag}` },
+            ])
+          }
+        }
+        return binding
+      },
+    })
+    const orchestrator = new SwarmOrchestrator({
+      dir: swarmDir,
+      swarmId: 's-batch-fork-point',
+      workspaceRoot: root,
+      maxLiveWorkers: 8,
+      adapter,
+    })
+    swarms.push(orchestrator)
+
+    orchestrator.ensureCoordinator({ model: 'mock-fast' })
+    orchestrator.onTurnStart('coordinator')
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      brief: 'build source history',
+    })
+    orchestrator.onTurnStart('alpha')
+
+    base.recordCompletedTurn('alpha', [
+      { role: 'user', content: 'investigate auth' },
+      { role: 'assistant', content: 'FACT_TURN_1' },
+    ])
+    const expectedPrefixLength = base.getConversationsSnapshot()['alpha']!.messages.length
+
+    base.appendMetadata('alpha', {
+      role: 'system',
+      content: 'BETWEEN_TURN_META',
+      meta: { kind: 'metadata' },
+    })
+    base.beginOpenTurn('alpha', { role: 'user', content: 'FACT_OPEN_TURN_2' })
+
+    mutateDuringListModels = true
+    mutateBetweenCreates = true
+
+    const batchNRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'batch',
+      n: 2,
+      fork: 'alpha',
+      brief: 'continue from turn 1',
+    })
+    expect(batchNRes).toMatchObject({ ok: true })
+
+    const snapshotsAfterN = base.getConversationsSnapshot()
+    const b1 = snapshotsAfterN['batch-1']!
+    const b2 = snapshotsAfterN['batch-2']!
+    expect(b1.fork?.atMessage).toBe(expectedPrefixLength)
+    expect(b2.fork?.atMessage).toBe(expectedPrefixLength)
+
+    const b1Text = b1.messages.map((m) => m.content).join('\n')
+    const b2Text = b2.messages.map((m) => m.content).join('\n')
+    expect(b1Text).toContain('FACT_TURN_1')
+    expect(b2Text).toContain('FACT_TURN_1')
+    for (const forbidden of [
+      'BETWEEN_TURN_META',
+      'FACT_OPEN_TURN_2',
+      'FACT_DURING_LIST_MODELS_N',
+      'FACT_BETWEEN_CREATIONS_N',
+    ]) {
+      expect(b1Text).not.toContain(forbidden)
+      expect(b2Text).not.toContain(forbidden)
+    }
+
+    const expectedTaskPrefixLength = snapshotsAfterN['alpha']!.messages.length
+    turnTag = 'TASKS'
+    batchCreateCount = 0
+    mutateDuringListModels = true
+    mutateBetweenCreates = true
+    const batchTasksRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'taskfork',
+      tasks: ['part a', 'part b'],
+      fork: 'alpha',
+      brief: 'parallel task fork',
+    })
+    expect(batchTasksRes).toMatchObject({ ok: true })
+
+    const snapshotsAfterTasks = base.getConversationsSnapshot()
+    const t1 = snapshotsAfterTasks['taskfork-1']!
+    const t2 = snapshotsAfterTasks['taskfork-2']!
+    expect(t1.fork?.atMessage).toBe(expectedTaskPrefixLength)
+    expect(t2.fork?.atMessage).toBe(expectedTaskPrefixLength)
+    const t1Text = t1.messages.map((m) => m.content).join('\n')
+    const t2Text = t2.messages.map((m) => m.content).join('\n')
+    expect(t1Text).toContain('FACT_BETWEEN_CREATIONS_N')
+    expect(t2Text).toContain('FACT_BETWEEN_CREATIONS_N')
+    for (const forbidden of ['FACT_DURING_LIST_MODELS_TASKS', 'FACT_BETWEEN_CREATIONS_TASKS']) {
+      expect(t1Text).not.toContain(forbidden)
+      expect(t2Text).not.toContain(forbidden)
+    }
   })
 })

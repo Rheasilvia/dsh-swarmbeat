@@ -1,8 +1,13 @@
 import { Context } from '@deepseek-ai/cordis'
-import type { Agent, AgentOptions, ModelSelection } from '@deepseek-ai/dsh-agent'
+import type {
+  Agent,
+  AgentOptions,
+  CreateAgentOptions,
+  ModelSelection,
+} from '@deepseek-ai/dsh-agent'
 import type { CommandDefinition, CommandInvocation } from '@deepseek-ai/dsh-commands'
 import type { ConnectionFetchRoute } from '@deepseek-ai/dsh-client-connection'
-import type { LlmFailure, UserMessage } from '@deepseek-ai/dsh-llm'
+import { createAssistantMessage, type LlmFailure, type UserMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent, SessionHeader, SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
 import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
 import { pluginRecordOf, Session } from '@deepseek-ai/dsh-session-store'
@@ -95,7 +100,13 @@ function setupE2EHarness(ctx: Context, wsDir: string) {
   const commands = new Map<string, CommandDefinition>()
   const projections = new Map<string, ProjectionDefinition<'agySwarm', unknown>>()
   const activations: SubagentActivationSpec[] = []
-  const seededCreates: Array<{ readonly sessionId: string; readonly isSeeded: boolean }> = []
+  const seededCreates: Array<{
+    readonly sessionId: string
+    readonly isSeeded: boolean
+    readonly seed?: readonly SessionEvent[]
+    readonly inheritedEventCount?: number
+    readonly parentSource?: CreateAgentOptions['parentSource']
+  }> = []
   const wdMoves: Array<{ readonly sessionId: string; readonly path: string }> = []
 
   function spawnAgent(
@@ -239,8 +250,16 @@ function setupE2EHarness(ctx: Context, wsDir: string) {
     },
     agents: {
       get: (id: string) => agents.get(id)?.agent,
-      create: async (opts: { sessionId: string; meta?: { isSeeded?: boolean } }) => {
-        seededCreates.push({ sessionId: opts.sessionId, isSeeded: Boolean(opts.meta?.isSeeded) })
+      create: async (opts: CreateAgentOptions) => {
+        seededCreates.push({
+          sessionId: opts.sessionId,
+          isSeeded: Boolean(opts.meta?.isSeeded),
+          ...(opts.seed !== undefined ? { seed: opts.seed } : {}),
+          ...(opts.inheritedEventCount !== undefined
+            ? { inheritedEventCount: Number(opts.inheritedEventCount) }
+            : {}),
+          ...(opts.parentSource !== undefined ? { parentSource: opts.parentSource } : {}),
+        })
         const handle = spawnAgent(opts.sessionId)
         for (const fn of createdListeners) {
           await fn({ agent: handle.agent, source: 'startup' })
@@ -349,11 +368,69 @@ describe('dsh-swarmbeat end-to-end integration', () => {
     expect(existsSync(alphaSharedFile)).toBe(true)
     expect(harness.wdMoves.some((m) => m.sessionId === alphaId)).toBe(true)
 
-    await coordSwarm.execute(
+    const forkStarting = (await coordSwarm.execute(
+      { action: 'add', name: 'beta', fork: 'alpha', brief: 'Peer fork while starting' },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(forkStarting).toMatchObject({ ok: false, code: 'source_unavailable' })
+
+    for (const listener of alphaHandle.statusListeners) {
+      listener({ agent: alphaHandle.agent, status: 'running' })
+    }
+    const forkNoEndedTurn = (await coordSwarm.execute(
+      { action: 'add', name: 'beta', fork: 'alpha', brief: 'Peer fork before ended turn' },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(forkNoEndedTurn).toMatchObject({ ok: false, code: 'no_ended_turn' })
+
+    alphaHandle.agent.session.append('turn/start', { turn: 1 })
+    alphaHandle.agent.session.append(
+      'assistant/message',
+      {
+        turn: 1,
+        step: 1,
+        message: createAssistantMessage({
+          content: [{ type: 'text', text: 'ALPHA_TURN_1_FACT' }],
+          source: { provider: 'mock', model: 'mock-fast' },
+        }),
+        stream: [],
+      },
+      { surfaceOp: 'append' },
+    )
+    alphaHandle.agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    const turn1EndSeq = Number(alphaHandle.agent.session.seq)
+
+    alphaHandle.agent.session.append('request/header', {
+      header: { config: { provider: 'mock', model: 'mock-fast' } },
+      reason: 'change',
+    })
+    alphaHandle.agent.session.append('turn/start', { turn: 2 })
+    alphaHandle.agent.session.append(
+      'assistant/message',
+      {
+        turn: 2,
+        step: 1,
+        message: createAssistantMessage({
+          content: [{ type: 'text', text: 'ALPHA_OPEN_TURN_2' }],
+          source: { provider: 'mock', model: 'mock-fast' },
+        }),
+        stream: [],
+      },
+      { surfaceOp: 'append' },
+    )
+
+    const betaRes = await coordSwarm.execute(
       { action: 'add', name: 'beta', fork: 'alpha', brief: 'Peer fork slice' },
       rootExec,
     )
+    expect(betaRes).toMatchObject({ ok: true })
     expect(harness.seededCreates.some((c) => c.isSeeded)).toBe(true)
+    const seededBeta = harness.seededCreates.find((c) => c.isSeeded)!
+    expect(seededBeta.inheritedEventCount).toBe(turn1EndSeq)
+    expect(seededBeta.parentSource).toEqual({ sessionId: alphaId, endSeq: turn1EndSeq })
+    const seededBetaJson = JSON.stringify(seededBeta.seed)
+    expect(seededBetaJson).toContain('ALPHA_TURN_1_FACT')
+    expect(seededBetaJson).not.toContain('ALPHA_OPEN_TURN_2')
 
     for (const listener of rootAgent.statusListeners) {
       listener({ agent: rootAgent.agent, status: 'running' })

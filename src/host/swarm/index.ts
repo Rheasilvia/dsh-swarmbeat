@@ -1,8 +1,12 @@
 import type {
+  CapturedForkCursor,
   CreateCoordinatorSpec,
   CreatedMemberBinding,
   CreateMemberSpec,
+  ForkBoundaryResult,
   ForkSourceSpec,
+  ForkSourceState,
+  PreparedForkSnapshot,
   SwarmAgentAdapter,
   SwarmTurnDelivery,
 } from './adapter.ts'
@@ -16,11 +20,15 @@ import { SwarmOrchestrator } from './orchestrator/orchestrator.ts'
 export { isQuotaError, SwarmOrchestrator }
 
 export type {
+  CapturedForkCursor,
   CreateCoordinatorSpec,
   CreatedMemberBinding,
   CreateMemberSpec,
   EnsureCoordinatorOptions,
+  ForkBoundaryResult,
   ForkSourceSpec,
+  ForkSourceState,
+  PreparedForkSnapshot,
   SwarmAgentAdapter,
   SwarmOrchestratorOptions,
   SwarmTurnDelivery,
