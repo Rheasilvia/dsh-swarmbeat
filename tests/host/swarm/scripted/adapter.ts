@@ -116,16 +116,6 @@ export class ScriptedSwarmAdapter implements SwarmAgentAdapter {
       }
       messages.push({
         role: 'system',
-        content: spec.forkFrom.forkNotice,
-        meta: { kind: 'fork_notice' },
-      })
-      messages.push({
-        role: 'user',
-        content: spec.forkFrom.forkPreamble,
-        meta: { kind: 'fork_preamble' },
-      })
-      messages.push({
-        role: 'system',
         content: spec.systemPrompt,
         meta: { kind: 'worker_section' },
       })
@@ -275,7 +265,17 @@ export class ScriptedSwarmAdapter implements SwarmAgentAdapter {
     if (this.onDeliverTurnCb !== undefined) {
       await this.onDeliverTurnCb(member, delivery)
     }
-    if (!this.scripted || this.orchestrator === null) return
+    if (!this.scripted || this.orchestrator === null) {
+      const conv = this.conversationsMap.get(member.name)
+      if (conv !== undefined) {
+        conv.mutableMessages.push({
+          role: 'user',
+          content: delivery.text,
+          meta: { kind: delivery.kind, reason: delivery.reason },
+        })
+      }
+      return
+    }
     await this.runTurn(member.name, delivery)
   }
 
@@ -291,6 +291,13 @@ export class ScriptedSwarmAdapter implements SwarmAgentAdapter {
   }
 
   stopMember(_member: SwarmMemberRecord): void {}
+
+  cleanupFailedMember(memberName: string): void {
+    const lower = memberName.toLowerCase()
+    this.stopMonitorTimer(lower)
+    this.queues.delete(lower)
+    this.conversationsMap.delete(lower)
+  }
 
   listModels(): readonly SwarmModelDescriptor[] {
     return this.models.map((id, index) => ({

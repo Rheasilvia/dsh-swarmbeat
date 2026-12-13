@@ -3,9 +3,19 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent, ModelSelection } from '@deepseek-ai/dsh-agent'
 import type { SessionEvent, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-subagent'
-import type { CreatedMemberBinding, CreateMemberSpec } from '@host/swarm'
-import { extractForkSnapshotEvents, sliceThroughLatestEndedTurn } from './fork-capture.ts'
-import { formatInitialAssignmentPrompt, makeBoardWakeMessage } from './helpers.ts'
+import { SwarmAddCodedError, type CreatedMemberBinding, type CreateMemberSpec } from '@host/swarm'
+import {
+  applyAndVerifyDelegatedBoundary,
+  captureDelegatedBoundary,
+  isForkBoundaryRejection,
+  validateSeedPrefixForFork,
+} from './delegated-permissions.ts'
+import {
+  extractForkSnapshotEvents,
+  findLiveDshAgent,
+  sliceThroughLatestEndedTurn,
+} from './fork-capture.ts'
+import { formatInitialAssignmentPrompt } from './helpers.ts'
 import type { DshSessionRegistry } from './session-registry.ts'
 
 export function getSubagentRuntimeFromCtx(ctx: Context): NonNullable<Context['subagents']> {
@@ -29,6 +39,7 @@ export interface DshSpawnContext {
   readonly rootAgent: Agent
   readonly registry: DshSessionRegistry
   readonly onChildRegistered: ((sessionId: string) => void) | undefined
+  readonly onChildUnregistered?: ((sessionId: string) => void) | undefined
   readonly resolveModelSelection: (model: string, referenceAgent: Agent) => ModelSelection
 }
 
@@ -41,10 +52,9 @@ export interface DshMemberSpawnStrategy {
 export const SubagentActivationSpawnStrategy: DshMemberSpawnStrategy = {
   name: 'subagent-activation',
   canHandle(ctx: Context, spec: CreateMemberSpec): boolean {
+    if (spec.forkFrom !== null) return false
     const subagents = ctx.reflect.get('subagents') as Context['subagents'] | undefined
-    if (subagents === undefined) return false
-    if (spec.forkFrom === null) return true
-    return spec.forkFrom.name === 'coordinator' && spec.addedBy === 'coordinator'
+    return subagents !== undefined
   },
   async spawn(spawnCtx: DshSpawnContext, spec: CreateMemberSpec): Promise<CreatedMemberBinding> {
     const childId = randomUUID() as SessionId
@@ -60,7 +70,7 @@ export const SubagentActivationSpawnStrategy: DshMemberSpawnStrategy = {
       const subagentRuntime = getSubagentRuntimeFromCtx(spawnCtx.ctx)
       const parentAgent =
         spawnCtx.registry.resolveAgentByName(spawnCtx.ctx, spec.addedBy) ?? spawnCtx.rootAgent
-      const provider = spec.forkFrom !== null ? 'fork' : 'spawn'
+      const provider = 'spawn'
       const controller = new AbortController()
       const selection = spawnCtx.resolveModelSelection(spec.model, parentAgent)
       const activation = await subagentRuntime.startActivation({
@@ -87,6 +97,8 @@ export const SubagentActivationSpawnStrategy: DshMemberSpawnStrategy = {
       }
     } catch (error) {
       spawnCtx.registry.deletePendingSetup(childId)
+      spawnCtx.registry.releaseSubagentName(spec.name)
+      spawnCtx.onChildUnregistered?.(childId)
       throw error
     }
   },
@@ -109,10 +121,15 @@ export const SeededAgentSpawnStrategy: DshMemberSpawnStrategy = {
 
     try {
       const agentRegistry = getAgentRegistryFromCtx(spawnCtx.ctx)
+      const delegatingParent =
+        spawnCtx.registry.resolveAgentByName(spawnCtx.ctx, spec.addedBy) ?? spawnCtx.rootAgent
+      const capturedBoundary = captureDelegatedBoundary(spawnCtx.ctx, delegatingParent, spec.name)
       const snapshot = spec.forkFrom?.snapshot
       const sourceSessionId = snapshot?.sourceSessionId ?? spec.forkFrom?.dshSessionId
       let sourceAgent =
-        sourceSessionId !== undefined ? agentRegistry.get(sourceSessionId as SessionId) : undefined
+        sourceSessionId !== undefined
+          ? findLiveDshAgent(spawnCtx.ctx, spawnCtx.rootAgent, sourceSessionId)
+          : undefined
       if (
         sourceAgent === undefined &&
         sourceSessionId !== undefined &&
@@ -140,49 +157,105 @@ export const SeededAgentSpawnStrategy: DshMemberSpawnStrategy = {
             : sourceAgent !== undefined
               ? sliceThroughLatestEndedTurn(sourceAgent.session.snapshotEvents())
               : []
-      const selection = spawnCtx.resolveModelSelection(
-        spec.model,
-        sourceAgent ?? spawnCtx.rootAgent,
-      )
-      const parentSessionId =
-        (sourceSessionId as SessionId | undefined) ?? sourceAgent?.id ?? spawnCtx.rootAgent.id
-      const handle = await agentRegistry.create({
-        sessionId: childId,
-        agentOptions: selection,
-        meta: {
-          cwd: spec.workspace.path,
-          parentSession: parentSessionId,
-          isSeeded: spec.forkFrom !== null,
-        },
-        ...(rawSeed.length > 0 && sourceSessionId !== undefined
-          ? {
-              seed: rawSeed,
-              inheritedEventCount: rawSeed.length as SessionLogOffset,
-              parentSource: {
-                sessionId: parentSessionId,
-                endSeq: rawSeed.length as SessionLogOffset,
-              },
+      const selection = spawnCtx.resolveModelSelection(spec.model, sourceAgent ?? delegatingParent)
+      const inheritedCount = snapshot?.endSeq ?? rawSeed.length
+      if (spec.forkFrom !== null) {
+        if (sourceSessionId === undefined || sourceSessionId.length === 0) {
+          throw new SwarmAddCodedError(
+            'fork_boundary_unsupported',
+            `cannot fork ${JSON.stringify(spec.forkFrom.name)}: missing source session identity`,
+          )
+        }
+        validateSeedPrefixForFork(spec.forkFrom.name, rawSeed, inheritedCount)
+      }
+      if (
+        spec.forkFrom !== null &&
+        sourceAgent !== undefined &&
+        (snapshot === undefined || snapshot.sourceState === 'active')
+      ) {
+        const sessions = spawnCtx.ctx.reflect.get('sessions') as
+          | {
+              readonly get?: (id: SessionId) => Agent['session'] | undefined
+              readonly flush?: (session: Agent['session']) => Promise<boolean>
             }
-          : {}),
-      })
+          | undefined
+        if (
+          sessions !== undefined &&
+          typeof sessions.get === 'function' &&
+          typeof sessions.flush === 'function' &&
+          sessions.get(sourceAgent.id) === sourceAgent.session
+        ) {
+          await sessions.flush(sourceAgent.session).catch(() => undefined)
+        }
+      }
+      let setupInvoked = false
+      let handle: Awaited<ReturnType<typeof agentRegistry.create>>
+      try {
+        handle = await agentRegistry.create({
+          sessionId: childId,
+          agentOptions: {
+            ...selection,
+            subagentDepth: capturedBoundary.delegationDepth,
+          },
+          meta: {
+            cwd: spec.workspace.path,
+            parentSession: delegatingParent.id,
+            isSeeded: spec.forkFrom !== null,
+            origin: 'subagent',
+            delegationDepth: capturedBoundary.delegationDepth,
+            ...(capturedBoundary.agentPreset !== undefined
+              ? { agentPreset: capturedBoundary.agentPreset }
+              : {}),
+          },
+          ...(spec.forkFrom !== null && sourceSessionId !== undefined
+            ? {
+                seed: rawSeed,
+                inheritedEventCount: inheritedCount as SessionLogOffset,
+                parentSource: {
+                  sessionId: sourceSessionId as SessionId,
+                  endSeq: inheritedCount as SessionLogOffset,
+                },
+              }
+            : {}),
+          setup: (childCtx, childAgent) => {
+            setupInvoked = true
+            applyAndVerifyDelegatedBoundary({
+              childCtx,
+              childSession: childAgent.session,
+              delegatingParent,
+              captured: capturedBoundary,
+            })
+          },
+        })
+      } catch (error) {
+        if (error instanceof SwarmAddCodedError) {
+          throw error
+        }
+        if (spec.forkFrom !== null && isForkBoundaryRejection(error)) {
+          throw new SwarmAddCodedError(
+            'fork_boundary_unsupported',
+            error instanceof Error ? error.message : String(error),
+            { cause: error },
+          )
+        }
+        throw error
+      }
+      if (!setupInvoked) {
+        try {
+          applyAndVerifyDelegatedBoundary({
+            childCtx: handle.agent.ctx,
+            childSession: handle.agent.session,
+            delegatingParent,
+            captured: capturedBoundary,
+          })
+        } catch (error) {
+          await handle.dispose().catch(() => undefined)
+          throw error
+        }
+      }
       spawnCtx.registry.registerChildCleanup(spec.name, async () => {
         await handle.dispose().catch(() => undefined)
       })
-      if (spec.forkFrom !== null) {
-        handle.agent.inject(
-          makeBoardWakeMessage(`${spec.forkFrom.forkNotice}\n\n${spec.forkFrom.forkPreamble}`, {
-            summary: `Fork context inherited from @${spec.forkFrom.name}`,
-            reason: 'fork_notice',
-          }),
-        )
-      }
-      handle.agent.followup(
-        makeBoardWakeMessage(`@${spec.name} ${spec.brief}`, {
-          summary: `Assignment for @${spec.name}`,
-          reason: 'assignment',
-        }),
-      )
-      spawnCtx.registry.markInitialDelivered(spec.name)
       return {
         conversationId: handle.agent.id,
         dshSubagentName,
@@ -190,6 +263,9 @@ export const SeededAgentSpawnStrategy: DshMemberSpawnStrategy = {
       }
     } catch (error) {
       spawnCtx.registry.deletePendingSetup(childId)
+      await spawnCtx.registry.unbindAndStopMember(spawnCtx.ctx, spec.name).catch(() => undefined)
+      spawnCtx.registry.releaseSubagentName(spec.name)
+      spawnCtx.onChildUnregistered?.(childId)
       throw error
     }
   },

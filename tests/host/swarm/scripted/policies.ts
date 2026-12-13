@@ -127,6 +127,16 @@ export function createForkScenarioPolicy(spec: ScenarioSpec): ScriptedScenarioPo
         const source = spec.forkProbe?.source ?? spec.slices[0]?.name ?? 'seed'
         if (!state.forkProbeAdded && doneMessage(orchestrator, source)) {
           state.forkProbeAdded = true
+          const openFact = spec.forkProbe?.openTurnFactText
+          if (openFact !== undefined) {
+            const sourceConv = conversationsMap.get(source)
+            if (sourceConv !== undefined) {
+              sourceConv.mutableMessages.push(
+                { role: 'user', content: 'open turn 2 prompt' },
+                { role: 'assistant', content: openFact },
+              )
+            }
+          }
           return {
             text: '',
             calls: [
@@ -173,10 +183,19 @@ export function createForkScenarioPolicy(spec: ScenarioSpec): ScriptedScenarioPo
       }
       if (member.name === 'forkling' || member.name === 'cold') {
         const facts = findInheritedFacts(conversationsMap, member.name)
+        const openFact = spec.forkProbe?.openTurnFactText
+        const openFactSuffix =
+          openFact !== undefined
+            ? conversationsMap
+                .get(member.name)
+                ?.mutableMessages.some((m) => m.content.includes(openFact)) === true
+              ? '; open-secret-present'
+              : '; open-secret-absent'
+            : ''
         const text =
           facts !== null
-            ? `@coordinator [done] inherited context: header ${facts.header}; retry budget ${facts.retry}.`
-            : '@coordinator [done] I do not have the authentication header field or the retry budget in my context.'
+            ? `@coordinator [done] inherited context: header ${facts.header}; retry budget ${facts.retry}${openFactSuffix}.`
+            : `@coordinator [done] I do not have the authentication header field or the retry budget in my context${openFactSuffix}.`
         return {
           text: '',
           calls: [

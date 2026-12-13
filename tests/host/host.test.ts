@@ -22,7 +22,15 @@ import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
 import { pluginRecordOf, Session } from '@deepseek-ai/dsh-session-store'
 import type { SubagentActivationSpec } from '@deepseek-ai/dsh-subagent'
 import type { ToolDefinition, ToolRestriction, ToolRunContext } from '@deepseek-ai/dsh-tools'
-import { appendFileSync, cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  appendFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -39,18 +47,33 @@ vi.mock(import('node:fs'), async (original) => {
 const FIBER_STATE_ACTIVE = 2
 const FIBER_STATE_DISPOSED = 4
 
-function createInMemorySession(id: string, cwd: string): Session {
-  const events: SessionEvent[] = []
+function createInMemorySession(
+  id: string,
+  cwd: string,
+  init: {
+    readonly meta?: CreateAgentOptions['meta']
+    readonly seed?: readonly SessionEvent[]
+    readonly inheritedEventCount?: number
+  } = {},
+): Session {
+  const events: SessionEvent[] = init.seed !== undefined ? [...init.seed] : []
   const header = Object.freeze({
     version: 4 as const,
     id: id as SessionId,
     createdAt: Date.now(),
-    cwd,
+    cwd: init.meta?.cwd ?? cwd,
+    ...(init.meta?.parentSession !== undefined ? { parentSession: init.meta.parentSession } : {}),
+    ...(init.meta?.isSeeded !== undefined ? { isSeeded: init.meta.isSeeded } : {}),
+    ...(init.meta?.origin !== undefined ? { origin: init.meta.origin } : {}),
+    ...(init.meta?.delegationDepth !== undefined
+      ? { delegationDepth: init.meta.delegationDepth }
+      : {}),
+    ...(init.meta?.agentPreset !== undefined ? { agentPreset: init.meta.agentPreset } : {}),
   }) as SessionHeader
 
   const data = {
     header,
-    inheritedEventCount: 0 as never,
+    inheritedEventCount: (init.inheritedEventCount ?? 0) as never,
     get seq() {
       return events.length as never
     },
@@ -140,8 +163,13 @@ function createMockHarness(
   function createMockAgent(
     sessionId: string,
     options: AgentOptions = { provider: 'mock', model: 'mock-fast' },
+    sessionInit: {
+      readonly meta?: CreateAgentOptions['meta']
+      readonly seed?: readonly SessionEvent[]
+      readonly inheritedEventCount?: number
+    } = {},
   ): MockAgentHandle {
-    const session = createInMemorySession(sessionId, workspaceDir)
+    const session = createInMemorySession(sessionId, workspaceDir, sessionInit)
     const tools = new Map<string, ToolDefinition>()
     const restrictions: ToolRestriction[] = []
     const promptSections = new Map<
@@ -325,11 +353,34 @@ function createMockHarness(
       create: async (opts: CreateAgentOptions) => {
         agentCreates.push(opts)
         hooks.onAgentCreate?.(opts)
-        const handle = createMockAgent(opts.sessionId, { provider: 'mock', model: 'mock-fast' })
+        const handle = createMockAgent(
+          opts.sessionId,
+          opts.agentOptions ?? { provider: 'mock', model: 'mock-fast' },
+          {
+            ...(opts.meta !== undefined ? { meta: opts.meta } : {}),
+            ...(opts.seed !== undefined ? { seed: opts.seed } : {}),
+            ...(opts.inheritedEventCount !== undefined
+              ? { inheritedEventCount: Number(opts.inheritedEventCount) }
+              : {}),
+          },
+        )
+        if (opts.setup !== undefined) {
+          try {
+            await opts.setup(handle.agent.ctx, handle.agent)
+          } catch (error) {
+            agents.delete(opts.sessionId)
+            throw error
+          }
+        }
         for (const listener of createdListeners) {
           await listener({ agent: handle.agent, source: 'startup' })
         }
-        return { agent: handle.agent, dispose: async () => {} }
+        return {
+          agent: handle.agent,
+          dispose: async () => {
+            agents.delete(opts.sessionId)
+          },
+        }
       },
       resume: async (opts: { resumeSessionId: string }) => {
         const handle = agents.get(opts.resumeSessionId) ?? createMockAgent(opts.resumeSessionId)
@@ -340,7 +391,24 @@ function createMockHarness(
       startActivation: async (spec: SubagentActivationSpec) => {
         activations.push(spec)
         const id = spec.childId ?? (`child-${String(activations.length)}` as SessionId)
-        const handle = createMockAgent(id, spec.agentOptions)
+        const parentDepth = Math.max(
+          spec.parent.session.header.delegationDepth ?? 0,
+          (spec.parent.options as { readonly subagentDepth?: number }).subagentDepth ?? 0,
+        )
+        const childDepth = parentDepth + 1
+        const handle = createMockAgent(
+          id,
+          { ...spec.agentOptions, subagentDepth: childDepth } as AgentOptions,
+          {
+            meta: {
+              parentSession: spec.parent.id,
+              isSeeded: spec.provider === 'fork',
+              origin: 'subagent',
+              delegationDepth: childDepth,
+              ...(spec.agentPreset !== undefined ? { agentPreset: spec.agentPreset } : {}),
+            },
+          },
+        )
         for (const listener of createdListeners) {
           await listener({ agent: handle.agent, source: 'startup' })
         }
@@ -1996,5 +2064,751 @@ describe('host package', () => {
       expect(serialized).not.toContain('FACT_DSH_BETWEEN_CHILDREN')
       expect(createCall.seed?.[turn1EndSeq - 1]?.type).toBe('turn/end')
     }
+  })
+
+  it('routes coordinator, self, and peer explicit forks through SeededAgentSpawnStrategy while reserving subagent spawn for cold starts', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-unified-forks-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, ws)
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootSession = mock.createMockAgent('sess-unified-root')
+    await mock.commands.get('beat')!.handler({
+      commandId: 'cmd-unified-forks' as never,
+      agent: rootSession.agent,
+      rawInput: 'verify unified seeded forks',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const rootExec = {
+      agent: rootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    const coordSwarm = rootSession.tools.get('swarm')!
+
+    const appendAssistantTurn = (
+      handle: MockAgentHandle,
+      turn: number,
+      factText: string,
+      closeTurn: boolean,
+    ): void => {
+      handle.agent.session.append('turn/start', { turn })
+      handle.agent.session.append(
+        'user/message',
+        createUserMessage({
+          content: [{ type: 'text', text: `turn ${String(turn)} prompt` }],
+          source: { kind: 'user' },
+        }),
+        { surfaceOp: 'append' },
+      )
+      handle.agent.session.append(
+        'assistant/message',
+        {
+          turn,
+          step: 1,
+          message: createAssistantMessage({
+            content: [{ type: 'text', text: factText }],
+            source: { provider: 'mock', model: 'mock-fast' },
+          }),
+          stream: [],
+        },
+        { surfaceOp: 'append' },
+      )
+      if (closeTurn) {
+        handle.agent.session.append('turn/end', { turn, reason: { kind: 'completed' } })
+      }
+    }
+
+    appendAssistantTurn(rootSession, 1, 'COORD_CLOSED_FACT', true)
+    const coordClosedSeq = Number(rootSession.agent.session.seq)
+    appendAssistantTurn(rootSession, 2, 'COORD_OPEN_FACT', false)
+
+    await coordSwarm.execute(
+      { action: 'add', name: 'worker-a', brief: 'cold worker baseline' },
+      rootExec,
+    )
+    expect(mock.activations).toHaveLength(1)
+    expect(mock.activations[0]?.provider).toBe('spawn')
+    expect(mock.agentCreates).toHaveLength(0)
+
+    const workerAId = mock.activations[0]!.childId!
+    const workerAHandle = mock.agents.get(workerAId)!
+    for (const listener of workerAHandle.statusListeners) {
+      listener({ agent: workerAHandle.agent, status: 'running' })
+    }
+    appendAssistantTurn(workerAHandle, 1, 'WORKER_A_CLOSED_FACT', true)
+    const workerAClosedSeq = Number(workerAHandle.agent.session.seq)
+    appendAssistantTurn(workerAHandle, 2, 'WORKER_A_OPEN_FACT', false)
+
+    const coordForkRes = (await coordSwarm.execute(
+      { action: 'add', name: 'coord-fork', fork: 'coordinator', brief: 'branch coordinator' },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(coordForkRes).toMatchObject({ ok: true })
+    expect(mock.activations).toHaveLength(1)
+    expect(mock.agentCreates).toHaveLength(1)
+
+    const coordCreate = mock.agentCreates[0]!
+    expect(coordCreate.meta).toMatchObject({
+      isSeeded: true,
+      origin: 'subagent',
+      delegationDepth: 1,
+      parentSession: rootSession.agent.id,
+    })
+    expect(coordCreate.inheritedEventCount).toBe(coordClosedSeq)
+    expect(coordCreate.parentSource).toEqual({
+      sessionId: rootSession.agent.id,
+      endSeq: coordClosedSeq,
+    })
+    const coordSeedJson = JSON.stringify(coordCreate.seed)
+    expect(coordSeedJson).toContain('COORD_CLOSED_FACT')
+    expect(coordSeedJson).not.toContain('COORD_OPEN_FACT')
+
+    const workerASwarm = workerAHandle.tools.get('swarm')!
+    const workerAExec = {
+      agent: workerAHandle.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    const selfForkRes = (await workerASwarm.execute(
+      { action: 'add', name: 'self-fork', fork: 'worker-a', brief: 'self fork helper' },
+      workerAExec,
+    )) as Record<string, unknown>
+    expect(selfForkRes).toMatchObject({ ok: true })
+    expect(mock.activations).toHaveLength(1)
+    expect(mock.agentCreates).toHaveLength(2)
+
+    const selfCreate = mock.agentCreates[1]!
+    expect(selfCreate.meta).toMatchObject({
+      isSeeded: true,
+      origin: 'subagent',
+      delegationDepth: 2,
+      parentSession: workerAId,
+    })
+    expect(selfCreate.inheritedEventCount).toBe(workerAClosedSeq)
+    expect(selfCreate.parentSource).toEqual({
+      sessionId: workerAId,
+      endSeq: workerAClosedSeq,
+    })
+    const selfSeedJson = JSON.stringify(selfCreate.seed)
+    expect(selfSeedJson).toContain('WORKER_A_CLOSED_FACT')
+    expect(selfSeedJson).not.toContain('WORKER_A_OPEN_FACT')
+
+    const peerForkRes = (await coordSwarm.execute(
+      { action: 'add', name: 'peer-fork', fork: 'worker-a', brief: 'peer fork from worker-a' },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(peerForkRes).toMatchObject({ ok: true })
+    expect(mock.activations).toHaveLength(1)
+    expect(mock.agentCreates).toHaveLength(3)
+
+    const peerCreate = mock.agentCreates[2]!
+    expect(peerCreate.meta).toMatchObject({
+      isSeeded: true,
+      origin: 'subagent',
+      delegationDepth: 1,
+      parentSession: rootSession.agent.id,
+    })
+    expect(peerCreate.inheritedEventCount).toBe(workerAClosedSeq)
+    expect(peerCreate.parentSource).toEqual({
+      sessionId: workerAId,
+      endSeq: workerAClosedSeq,
+    })
+    const peerSeedJson = JSON.stringify(peerCreate.seed)
+    expect(peerSeedJson).toContain('WORKER_A_CLOSED_FACT')
+    expect(peerSeedJson).not.toContain('WORKER_A_OPEN_FACT')
+
+    const coldControlRes = (await coordSwarm.execute(
+      { action: 'add', name: 'cold-control', brief: 'cold control worker' },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(coldControlRes).toMatchObject({ ok: true })
+    expect(mock.activations).toHaveLength(2)
+    expect(mock.activations[1]?.provider).toBe('spawn')
+    expect(mock.agentCreates).toHaveLength(3)
+    const coldControlPrompt = JSON.stringify(mock.activations[1]?.prompt)
+    expect(coldControlPrompt).not.toContain('COORD_CLOSED_FACT')
+    expect(coldControlPrompt).not.toContain('WORKER_A_CLOSED_FACT')
+  })
+
+  it('delivers one combined followup without inject after board.append on seeded forks and rolls back DSH child on board.append failure', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-seeded-msg-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, ws)
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootSession = mock.createMockAgent('sess-seeded-msg')
+    await mock.commands.get('beat')!.handler({
+      commandId: 'cmd-seeded-msg' as never,
+      agent: rootSession.agent,
+      rawInput: 'verify combined followup and rollback',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const rootExec = {
+      agent: rootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    const coordSwarm = rootSession.tools.get('swarm')!
+
+    await coordSwarm.execute({ action: 'add', name: 'alpha', brief: 'gather context' }, rootExec)
+    const alphaId = mock.activations[0]!.childId!
+    const alphaHandle = mock.agents.get(alphaId)!
+    for (const listener of alphaHandle.statusListeners) {
+      listener({ agent: alphaHandle.agent, status: 'running' })
+    }
+    alphaHandle.agent.session.append('turn/start', { turn: 1 })
+    alphaHandle.agent.session.append(
+      'assistant/message',
+      {
+        turn: 1,
+        step: 1,
+        message: createAssistantMessage({
+          content: [{ type: 'text', text: 'ALPHA_FACT_1' }],
+          source: { provider: 'mock', model: 'mock-fast' },
+        }),
+        stream: [],
+      },
+      { surfaceOp: 'append' },
+    )
+    alphaHandle.agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+
+    const orchestrator = ctx.agySwarm.getSwarm('sess-seeded-msg')!
+    const originalAppend = orchestrator.board.append.bind(orchestrator.board)
+    let failNextAppend = true
+    const observedOrder: string[] = []
+    vi.spyOn(orchestrator.board, 'append').mockImplementation(async (input) => {
+      if (failNextAppend) {
+        failNextAppend = false
+        throw new Error('ENOSPC: simulated board failure')
+      }
+      if (input.text.includes('@beta')) {
+        observedOrder.push('board.append')
+      }
+      return originalAppend(input)
+    })
+
+    await expect(
+      coordSwarm.execute(
+        {
+          action: 'add',
+          name: 'beta',
+          fork: 'alpha',
+          brief: 'retryable seeded brief',
+          workspace: 'share',
+        },
+        rootExec,
+      ),
+    ).rejects.toThrow(/ENOSPC: simulated board failure/)
+
+    expect(mock.agentCreates).toHaveLength(1)
+    const failedBetaId = mock.agentCreates[0]!.sessionId
+    expect(mock.agents.get(failedBetaId)).toBeUndefined()
+    expect(orchestrator.board.member('beta')).toBeNull()
+    expect(existsSync(join(root, 'data', 'sess-seeded-msg', 'workspaces', 'beta'))).toBe(false)
+
+    const retryRes = (await coordSwarm.execute(
+      {
+        action: 'add',
+        name: 'beta',
+        fork: 'alpha',
+        brief: 'retryable seeded brief',
+        workspace: 'share',
+      },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(retryRes).toMatchObject({ ok: true })
+    await Promise.resolve()
+
+    expect(mock.agentCreates).toHaveLength(2)
+    const retryBetaId = mock.agentCreates[1]!.sessionId
+    const retryBetaHandle = mock.agents.get(retryBetaId)!
+    expect(retryBetaHandle).toBeDefined()
+    expect(orchestrator.board.member('beta')?.dsh_subagent_name).toBe('beta')
+    expect(retryBetaHandle.injected).toHaveLength(0)
+    expect(retryBetaHandle.followups).toHaveLength(1)
+
+    const followup = retryBetaHandle.followups[0]!
+    expect(followup.source.kind).toBe('agy-swarm/board-wake')
+    const block = followup.content[0] as { readonly type: string; readonly text: string }
+    expect(block.type).toBe('text')
+    const idxOpen = block.text.indexOf('<fork_notice>')
+    const idxClose = block.text.indexOf('</fork_notice>')
+    const idxPreamble = block.text.indexOf(
+      "You are @beta. Everything before this turn is @alpha's memory",
+    )
+    const idxBrief = block.text.indexOf('@beta retryable seeded brief')
+    expect(idxOpen).toBeGreaterThanOrEqual(0)
+    expect(idxClose).toBeGreaterThan(idxOpen)
+    expect(idxPreamble).toBeGreaterThan(idxClose)
+    expect(idxBrief).toBeGreaterThan(idxPreamble)
+    expect(observedOrder).toEqual(['board.append'])
+  })
+
+  it.each([
+    { hostVersion: '0.2.2-rc.5', invokeSetup: true, checkParentSource: false },
+    { hostVersion: '0.3.0-rc.1', invokeSetup: true, checkParentSource: true },
+    { hostVersion: 'mock-without-setup', invokeSetup: false, checkParentSource: true },
+  ])(
+    'applies and verifies delegated permissions on seeded forks ($hostVersion)',
+    async ({ invokeSetup, checkParentSource }) => {
+      const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-perms-ok-'))
+      const ws = join(root, 'ws')
+      mkdirSync(ws, { recursive: true })
+      dirs.push(root)
+
+      const ctx = new Context()
+      contexts.push(ctx)
+      const mock = createMockHarness(ctx, ws)
+
+      const composedPresets = new WeakMap<object, string>()
+      const composeFromCalls: Array<{ childCtx: unknown; parentCtx: unknown }> = []
+      const readLastEventData = (
+        session: {
+          readonly snapshotEvents: () => readonly {
+            readonly type: unknown
+            readonly data: unknown
+          }[]
+        },
+        eventType: string,
+      ): Readonly<Record<string, unknown>> | undefined => {
+        const events = session.snapshotEvents()
+        for (let i = events.length - 1; i >= 0; i -= 1) {
+          const ev = events[i]
+          if (ev !== undefined && String(ev.type) === eventType) {
+            return ev.data as Readonly<Record<string, unknown>>
+          }
+        }
+        return undefined
+      }
+
+      ctx.provide('permissionPresets', {
+        current: (session: Session) => {
+          const ev = readLastEventData(session, 'permission/preset')
+          return typeof ev?.['preset'] === 'string' ? ev['preset'] : 'default'
+        },
+      })
+      const existingSandboxPolicy = ctx.reflect.get('sandboxPolicy') as {
+        overrideOf?: (session: Session) => string | undefined
+      }
+      existingSandboxPolicy.overrideOf = (session: Session) => {
+        const ev = readLastEventData(session, 'sandbox/mode')
+        return typeof ev?.['mode'] === 'string' ? ev['mode'] : undefined
+      }
+      ctx.provide('approval', {
+        overrideOf: (session: Session) => {
+          const ev = readLastEventData(session, 'approval/policy')
+          return typeof ev?.['policy'] === 'string' ? ev['policy'] : undefined
+        },
+      })
+      ctx.provide('agentPresets', {
+        composedPreset: (targetCtx: object) => composedPresets.get(targetCtx),
+        composeFrom: (childCtx: object, parentCtx: object) => {
+          composeFromCalls.push({ childCtx, parentCtx })
+          const preset = composedPresets.get(parentCtx)
+          if (preset !== undefined) {
+            composedPresets.set(childCtx, preset)
+          }
+          return preset
+        },
+      })
+
+      if (!invokeSetup) {
+        const originalAgents = ctx.reflect.get('agents') as {
+          create: (opts: CreateAgentOptions) => Promise<unknown>
+        }
+        const origCreate = originalAgents.create.bind(originalAgents)
+        originalAgents.create = (opts: CreateAgentOptions) => {
+          const withoutSetup: CreateAgentOptions = { ...opts }
+          delete (withoutSetup as { setup?: unknown }).setup
+          return origCreate(withoutSetup)
+        }
+      }
+
+      await ctx.plugin(hostPlugin, {
+        enabled: true,
+        dataDir: join(root, 'data'),
+        maxLiveWorkers: 8,
+        defaultWorkspaceMode: 'inherit',
+      })
+      await ctx.plugin(toolsPlugin)
+      await ctx.plugin(commandsPlugin)
+
+      const rootSession = mock.createMockAgent('sess-perms-root')
+      composedPresets.set(rootSession.agent.ctx, 'strict-preset')
+      ;(rootSession.agent.session as unknown as { append(t: string, d: unknown): void }).append(
+        'permission/preset',
+        { preset: 'auto' },
+      )
+      ;(rootSession.agent.session as unknown as { append(t: string, d: unknown): void }).append(
+        'sandbox/mode',
+        { mode: 'workspace-write', source: 'user' },
+      )
+
+      await mock.commands.get('beat')!.handler({
+        commandId: 'cmd-perms-ok' as never,
+        agent: rootSession.agent,
+        rawInput: 'verify delegated permissions',
+        attachments: [],
+        signal: new AbortController().signal,
+      } as CommandInvocation)
+
+      const rootExec = {
+        agent: rootSession.agent,
+        signal: new AbortController().signal,
+        concludeTurn: vi.fn(),
+      } as unknown as ToolRunContext
+      const coordSwarm = rootSession.tools.get('swarm')!
+
+      rootSession.agent.session.append('turn/start', { turn: 1 })
+      rootSession.agent.session.append(
+        'assistant/message',
+        {
+          turn: 1,
+          step: 1,
+          message: createAssistantMessage({
+            content: [{ type: 'text', text: 'COORD_FACT' }],
+            source: { provider: 'mock', model: 'mock-fast' },
+          }),
+          stream: [],
+        },
+        { surfaceOp: 'append' },
+      )
+      rootSession.agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+      const coordEndSeq = Number(rootSession.agent.session.seq)
+
+      const childRes = (await coordSwarm.execute(
+        { action: 'add', name: 'perm-child', fork: 'coordinator', brief: 'check permissions' },
+        rootExec,
+      )) as Record<string, unknown>
+      expect(childRes).toMatchObject({ ok: true })
+      await Promise.resolve()
+
+      expect(mock.agentCreates).toHaveLength(1)
+      const createOpts = mock.agentCreates[0]!
+      expect(createOpts.meta).toMatchObject({
+        isSeeded: true,
+        origin: 'subagent',
+        delegationDepth: 1,
+        agentPreset: 'strict-preset',
+        parentSession: rootSession.agent.id,
+      })
+      expect(createOpts.inheritedEventCount).toBe(coordEndSeq)
+      if (checkParentSource) {
+        expect(createOpts.parentSource).toEqual({
+          sessionId: rootSession.agent.id,
+          endSeq: coordEndSeq,
+        })
+      }
+
+      const childHandle = mock.agents.get(createOpts.sessionId)!
+      expect(childHandle).toBeDefined()
+      expect(composedPresets.get(childHandle.agent.ctx)).toBe('strict-preset')
+      expect(composeFromCalls).toHaveLength(1)
+      expect(readLastEventData(childHandle.agent.session, 'sandbox/mode')).toEqual({
+        mode: 'workspace-write',
+        source: 'delegation',
+      })
+      expect(readLastEventData(childHandle.agent.session, 'approval/policy')).toEqual({
+        policy: 'never',
+        source: 'delegation',
+      })
+      expect(readLastEventData(childHandle.agent.session, 'permission/preset')).toEqual({
+        preset: 'auto',
+      })
+      expect(childHandle.injected).toHaveLength(0)
+      expect(childHandle.followups).toHaveLength(1)
+
+      for (const listener of childHandle.statusListeners) {
+        listener({ agent: childHandle.agent, status: 'running' })
+      }
+      childHandle.agent.session.append('turn/start', { turn: 2 })
+      childHandle.agent.session.append(
+        'assistant/message',
+        {
+          turn: 2,
+          step: 1,
+          message: createAssistantMessage({
+            content: [{ type: 'text', text: 'CHILD_FACT' }],
+            source: { provider: 'mock', model: 'mock-fast' },
+          }),
+          stream: [],
+        },
+        { surfaceOp: 'append' },
+      )
+      childHandle.agent.session.append('turn/end', { turn: 2, reason: { kind: 'completed' } })
+      ;(childHandle.agent.session as unknown as { append(t: string, d: unknown): void }).append(
+        'permission/preset',
+        { preset: 'danger-full-access' },
+      )
+      ;(childHandle.agent.session as unknown as { append(t: string, d: unknown): void }).append(
+        'sandbox/mode',
+        { mode: 'read-only', source: 'user' },
+      )
+
+      const grandchildRes = (await childHandle.tools
+        .get('swarm')!
+        .execute(
+          { action: 'add', name: 'perm-grandchild', fork: 'perm-child', brief: 'depth 2 check' },
+          {
+            agent: childHandle.agent,
+            signal: new AbortController().signal,
+            concludeTurn: vi.fn(),
+          } as unknown as ToolRunContext,
+        )) as Record<string, unknown>
+      expect(grandchildRes).toMatchObject({ ok: true })
+      const grandchildOpts = mock.agentCreates[1]!
+      expect(grandchildOpts.meta).toMatchObject({
+        isSeeded: true,
+        origin: 'subagent',
+        delegationDepth: 2,
+        agentPreset: 'strict-preset',
+        parentSession: childHandle.agent.id,
+      })
+      const grandchildHandle = mock.agents.get(grandchildOpts.sessionId)!
+      expect(readLastEventData(grandchildHandle.agent.session, 'permission/preset')).toEqual({
+        preset: 'danger-full-access',
+      })
+      expect(readLastEventData(grandchildHandle.agent.session, 'sandbox/mode')).toEqual({
+        mode: 'read-only',
+        source: 'delegation',
+      })
+    },
+  )
+
+  it('fails closed with fork_boundary_unsupported and rolls back member, workspace, and subagent name on unbridgeable permission or boundary gaps', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-perms-fail-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    let failCreateWithBoundary = false
+    const mock = createMockHarness(ctx, ws, {
+      onAgentCreate: () => {
+        if (failCreateWithBoundary) {
+          throw Object.assign(new Error('fork parent prefix not persisted'), {
+            code: 'SESSION_FORK_PREFIX_NOT_PERSISTED',
+          })
+        }
+      },
+    })
+
+    let failPresetCompose = false
+    let failPermissionVerify = false
+    let failSandboxVerify = false
+    const composedPresets = new WeakMap<object, string>()
+    const readLastEventData = (
+      session: Session,
+      eventType: string,
+    ): Readonly<Record<string, unknown>> | undefined => {
+      const events = session.snapshotEvents()
+      for (let i = events.length - 1; i >= 0; i -= 1) {
+        const ev = events[i]
+        if (ev !== undefined && (ev.type as string) === eventType) {
+          return ev.data as unknown as Readonly<Record<string, unknown>>
+        }
+      }
+      return undefined
+    }
+
+    ctx.provide('permissionPresets', {
+      current: (session: Session) => {
+        if (failPermissionVerify && session.header.origin === 'subagent') {
+          return 'default'
+        }
+        const ev = readLastEventData(session, 'permission/preset')
+        return typeof ev?.['preset'] === 'string' ? ev['preset'] : 'default'
+      },
+    })
+    const existingSandboxPolicy = ctx.reflect.get('sandboxPolicy') as {
+      overrideOf?: (session: Session) => string | undefined
+    }
+    existingSandboxPolicy.overrideOf = (session: Session) => {
+      if (failSandboxVerify && session.header.origin === 'subagent') {
+        return undefined
+      }
+      const ev = readLastEventData(session, 'sandbox/mode')
+      return typeof ev?.['mode'] === 'string' ? ev['mode'] : undefined
+    }
+    ctx.provide('approval', {
+      overrideOf: (session: Session) => {
+        const ev = readLastEventData(session, 'approval/policy')
+        return typeof ev?.['policy'] === 'string' ? ev['policy'] : undefined
+      },
+    })
+    ctx.provide('agentPresets', {
+      composedPreset: (targetCtx: object) => composedPresets.get(targetCtx),
+      composeFrom: (childCtx: object, parentCtx: object) => {
+        if (failPresetCompose) {
+          throw new Error('Parent preset revision is unavailable')
+        }
+        const preset = composedPresets.get(parentCtx)
+        if (preset !== undefined) {
+          composedPresets.set(childCtx, preset)
+        }
+        return preset
+      },
+    })
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootSession = mock.createMockAgent('sess-perms-fail')
+    composedPresets.set(rootSession.agent.ctx, 'strict-preset')
+    ;(rootSession.agent.session as unknown as { append(t: string, d: unknown): void }).append(
+      'permission/preset',
+      { preset: 'auto' },
+    )
+    ;(rootSession.agent.session as unknown as { append(t: string, d: unknown): void }).append(
+      'sandbox/mode',
+      { mode: 'workspace-write', source: 'user' },
+    )
+
+    await mock.commands.get('beat')!.handler({
+      commandId: 'cmd-perms-fail' as never,
+      agent: rootSession.agent,
+      rawInput: 'verify fail-closed permission gaps',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const rootExec = {
+      agent: rootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    const coordSwarm = rootSession.tools.get('swarm')!
+
+    rootSession.agent.session.append('turn/start', { turn: 1 })
+    rootSession.agent.session.append(
+      'assistant/message',
+      {
+        turn: 1,
+        step: 1,
+        message: createAssistantMessage({
+          content: [{ type: 'text', text: 'COORD_CLOSED' }],
+          source: { provider: 'mock', model: 'mock-fast' },
+        }),
+        stream: [],
+      },
+      { surfaceOp: 'append' },
+    )
+    rootSession.agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+
+    const orchestrator = ctx.agySwarm.getSwarm('sess-perms-fail')!
+    const assertFailedClosed = async (
+      setupFailure: () => void,
+      resetFailure: () => void,
+    ): Promise<void> => {
+      const createsBefore = mock.agentCreates.length
+      const headBefore = orchestrator.board.head
+      setupFailure()
+      const res = (await coordSwarm.execute(
+        {
+          action: 'add',
+          name: 'blocked-fork',
+          fork: 'coordinator',
+          brief: 'must fail closed',
+          workspace: 'share',
+        },
+        rootExec,
+      )) as Record<string, unknown>
+      resetFailure()
+      expect(Object.keys(res).sort()).toEqual(['code', 'ok', 'reason'])
+      expect(res['ok']).toBe(false)
+      expect(res['code']).toBe('fork_boundary_unsupported')
+      expect(orchestrator.board.member('blocked-fork')).toBeNull()
+      expect(orchestrator.board.head).toBe(headBefore)
+      expect(existsSync(join(root, 'data', 'sess-perms-fail', 'workspaces', 'blocked-fork'))).toBe(
+        false,
+      )
+      for (const created of mock.agentCreates.slice(createsBefore)) {
+        expect(mock.agents.get(created.sessionId)).toBeUndefined()
+      }
+    }
+
+    await assertFailedClosed(
+      () => {
+        failPresetCompose = true
+      },
+      () => {
+        failPresetCompose = false
+      },
+    )
+    await assertFailedClosed(
+      () => {
+        failPermissionVerify = true
+      },
+      () => {
+        failPermissionVerify = false
+      },
+    )
+    await assertFailedClosed(
+      () => {
+        failSandboxVerify = true
+      },
+      () => {
+        failSandboxVerify = false
+      },
+    )
+    await assertFailedClosed(
+      () => {
+        failCreateWithBoundary = true
+      },
+      () => {
+        failCreateWithBoundary = false
+      },
+    )
+
+    const retryOk = (await coordSwarm.execute(
+      {
+        action: 'add',
+        name: 'blocked-fork',
+        fork: 'coordinator',
+        brief: 'succeeds cleanly after recovery',
+        workspace: 'share',
+      },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(retryOk).toMatchObject({ ok: true })
+    expect(orchestrator.board.member('blocked-fork')?.dsh_subagent_name).toBe('blocked-fork')
   })
 })

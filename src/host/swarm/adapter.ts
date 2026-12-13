@@ -88,6 +88,7 @@ export interface SwarmAgentAdapter {
   deliverTurn(member: SwarmMemberRecord, delivery: SwarmTurnDelivery): Promise<void> | void
   switchModel(member: SwarmMemberRecord, model: string, notice: string): Promise<void> | void
   stopMember(member: SwarmMemberRecord): Promise<void> | void
+  cleanupFailedMember?(memberName: string): Promise<void> | void
   listModels(): Promise<readonly SwarmModelDescriptor[]> | readonly SwarmModelDescriptor[]
   startMonitorTimer(name: string, intervalMs: number, onTick: () => void): void
   stopMonitorTimer(name: string): void

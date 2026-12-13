@@ -39,6 +39,7 @@ export interface ScenarioSliceSpec {
 
 export interface ScenarioForkProbe {
   readonly source: string
+  readonly openTurnFactText?: string
 }
 
 export interface ScenarioSpec {

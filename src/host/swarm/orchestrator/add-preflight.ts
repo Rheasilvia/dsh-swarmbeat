@@ -55,6 +55,16 @@ export function createAddFailure(code: SwarmAddErrorCode, reason: string): Swarm
   return { ok: false, code, reason }
 }
 
+export class SwarmAddCodedError extends Error {
+  readonly code: SwarmAddErrorCode
+
+  constructor(code: SwarmAddErrorCode, message: string, options?: ErrorOptions) {
+    super(message, options)
+    this.name = 'SwarmAddCodedError'
+    this.code = code
+  }
+}
+
 function errorMessageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }

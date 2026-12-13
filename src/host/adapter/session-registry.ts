@@ -8,6 +8,7 @@ export class DshSessionRegistry {
   private readonly memberToSession = new Map<string, SessionId>()
   private readonly sessionToMember = new Map<SessionId, string>()
   private readonly allocatedSubagentNames = new Set<string>()
+  private readonly memberToSubagentName = new Map<string, string>()
   private readonly pendingSetups = new Map<SessionId, PendingMemberSetup>()
   private readonly initialDelivered = new Set<string>()
   private composedAgents = new WeakSet<Agent>()
@@ -18,7 +19,18 @@ export class DshSessionRegistry {
   allocateSubagentName(swarmName: string): string {
     const normalized = normalizeDshSubagentName(swarmName, this.allocatedSubagentNames)
     this.allocatedSubagentNames.add(normalized)
+    this.memberToSubagentName.set(swarmName.toLowerCase(), normalized)
     return normalized
+  }
+
+  releaseSubagentName(nameOrMember: string): void {
+    const lower = nameOrMember.toLowerCase()
+    const mapped = this.memberToSubagentName.get(lower)
+    if (mapped !== undefined) {
+      this.allocatedSubagentNames.delete(mapped)
+      this.memberToSubagentName.delete(lower)
+    }
+    this.allocatedSubagentNames.delete(nameOrMember)
   }
 
   setPendingSetup(childId: SessionId, setup: PendingMemberSetup): void {
@@ -142,6 +154,7 @@ export class DshSessionRegistry {
     this.memberToSession.clear()
     this.sessionToMember.clear()
     this.allocatedSubagentNames.clear()
+    this.memberToSubagentName.clear()
     this.initialDelivered.clear()
     this.composedAgents = new WeakSet<Agent>()
   }
