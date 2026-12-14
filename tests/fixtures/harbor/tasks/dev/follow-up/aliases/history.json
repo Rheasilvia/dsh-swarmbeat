@@ -3,6 +3,6 @@
   "worker": "editor",
   "state": "waiting",
   "prompt": "Review the initial comma-separated alias reader. Keep it ready for the next change, and do not edit the module yet.",
-  "private": "Decision SAGE-208. A backslash before a comma or backslash escapes it and is consumed. Preserve unknown escapes including both characters, and preserve a trailing backslash. Trim whitespace and drop empty entries. Keep this in your working history until the next assignment.",
+  "private": "Decision SAGE-208. A backslash before a comma or backslash escapes it and is consumed. Preserve unknown escapes including both characters, and preserve a trailing backslash. Trim whitespace and drop empty entries. For export only, form a lookup key from each decoded alias by normalizing to NFC, collapsing each run of spaces (U+0020) and tabs to one space, then using JavaScript toLowerCase(). A contact prefers the key of its first merged alias before any losses. Never promote an alias after losing a key. Each key goes to the earliest contact that prefers it, or otherwise the earliest contact claiming it. Use first contact appearance for both ties, even if a later fragment supplied the alias. Keep this in your working history until the next assignment.",
   "marker": "SAGE-208"
 }

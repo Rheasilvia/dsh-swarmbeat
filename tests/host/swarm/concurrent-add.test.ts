@@ -39,6 +39,30 @@ it('grants the last worker slot to only one concurrent caller', async () => {
   expect(swarm.board.head).toBe(2)
 })
 
+it('closes a team once, after pending assignments, on an unaddressed coordinator post', async () => {
+  const { swarm, add } = setup()
+  await add('coordinator', 'alpha')
+  swarm.onTurnStart('coordinator')
+  const post = (text: string) => swarm.executeTool('coordinator', 'post_message', { text })
+  await swarm.executeTool('coordinator', 'swarm', {
+    action: 'channel',
+    op: 'create',
+    channel: 'api',
+  })
+  await post('[done] @#api check the change')
+  expect(swarm.board.finished).toBe(false)
+  const pending = add('coordinator', 'beta')
+  await expect(post('[done] Too early')).rejects.toThrow(/adding/)
+  await expect(pending).resolves.toMatchObject({ ok: true })
+  const closed = await Promise.allSettled([post('[done] Checked'), post('[done] Duplicate')])
+  expect(closed.map((entry) => entry.status)).toEqual(['fulfilled', 'rejected'])
+  expect(swarm.board.finished).toBe(true)
+  expect(swarm.board.posts().filter((entry) => entry.text.startsWith('[done]'))).toMatchObject([
+    { text: '[done] @#api check the change' },
+    { text: '[done] Checked' },
+  ])
+})
+
 it('preserves one worker, its ownership and its brief when callers compete for a name', async () => {
   const { swarm, adapter, add } = setup()
   expect(await add('coordinator', 'alpha')).toMatchObject({ ok: true })
@@ -218,6 +242,10 @@ it('does not dispatch a worker killed while its session was being created', asyn
   expect(swarm.board.member('alpha')?.killed).toBe(true)
   expect(swarm.board.posts().some((message) => message.text.includes('check retries'))).toBe(false)
   expect(await add('coordinator', 'alpha')).toMatchObject({ ok: false, code: 'invalid_request' })
+  await expect(
+    swarm.executeTool('coordinator', 'swarm', { action: 'finish', summary: 'Checked directly' }),
+  ).resolves.toMatchObject({ ok: true })
+  expect(swarm.board.finished).toBe(true)
 })
 
 it.each([{ limit: 1 }, { since: 2 }, { seqs: [3] }])(

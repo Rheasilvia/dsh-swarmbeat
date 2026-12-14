@@ -13,3 +13,6 @@ timeout_sec = 300
 environment_mode = "separate"
 network_mode = "no-network"
 timeout_sec = 30
+
+[metadata]
+forbidden_paths = ["statement.ts"]

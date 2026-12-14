@@ -53,7 +53,7 @@ def bounds(selection: Manifest, prices: Pricing, count: int) -> dict:
     }
 
 
-def freeze_plan(manifest: Path) -> dict:
+def freeze_plan(manifest: Path, *, as_pilot: bool = False) -> dict:
     root = manifest.parent.parent
     digests = {}
 
@@ -68,6 +68,10 @@ def freeze_plan(manifest: Path) -> dict:
             raise ValueError(f"Invalid YAML in {path.name}") from None
 
     selection = Manifest.model_validate(read_yaml(manifest))
+    if as_pilot and selection.design != "paired":
+        raise ValueError("Expected a paired pilot")
+    if selection.pilot and selection.design != "single":
+        raise ValueError("Only a single calibration can reference a pilot")
     if selection.design != "single" and not selection.baseline:
         raise ValueError("Missing baseline for comparison")
     lock = read_yaml(root / "suites" / f"{selection.suite}.yaml")
@@ -143,12 +147,17 @@ def freeze_plan(manifest: Path) -> dict:
     ):
         selection.budget.total_usd = 15.0
     inputs = {
-        **selection.model_dump(),
+        **selection.model_dump(exclude={"pilot"}),
         "suite": {"id": selection.suite, **suite.model_dump()},
         "pricing": {"id": selection.pricing, **prices.model_dump()},
         "variants": variants,
         "digests": digests,
     }
+    if selection.pilot:
+        pilot = freeze_plan(
+            manifest.with_name(f"{selection.pilot}.yaml"), as_pilot=True
+        )
+        inputs["pilot_plan_id"] = pilot["plan_id"]
     schedule = expand(selection, suite, cells)
     plan_id = fingerprint({**inputs, "schedule": schedule})
     for row in schedule:

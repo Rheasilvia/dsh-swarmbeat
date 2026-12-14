@@ -1,12 +1,14 @@
-export function retry({
-  status,
-  attempt,
-  headers,
-}: {
+export interface Attempt {
   status: number | null
+  retryAfter?: string
   attempt: number
   headers: Record<string, string>
-}) {
+}
+
+export function retry({ status, attempt, headers, retryAfter }: Attempt) {
   if (![null, 429, 503].includes(status) || ![0, 1].includes(attempt)) return null
-  return { delay: 125 * 2 ** attempt, headers }
+  const seconds = retryAfter?.trim() ?? ''
+  const hint = status !== null && /^[0-9]+$/u.test(seconds) ? Math.min(30, Number(seconds)) : 0
+  const delay = Math.max(125 * 2 ** attempt, hint * 1000)
+  return { delay, headers: { ...headers } }
 }

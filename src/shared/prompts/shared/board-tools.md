@@ -1,10 +1,10 @@
 ## Board Tools & Message Discipline
 
-All swarm members coordinate through one durable, shared message board using three tools:
+Use the board tools available to your role.
 
 - `read_board{since?, limit?, seqs?, channel?, status?}`: Reads the board oldest first (or returns a live member status snapshot when `status: true`). Without `since`, it returns recent messages; always pass the highest sequence number (`seq`) you have actually read as `since` so you receive only newer posts. Use `read_board{since: 0}` if you ever lose your place.
-- `post_message{text, channel?}`: Publishes a message to the board tagged with your name. Use it for verified `[checkpoint]` updates, final `[done]` results, blockers (`[stall]`), quota notices (`[quota]`), questions, and answers.
-- `swarm_wait{since, mentions_only?}`: Parks your turn at zero cost until a matching message arrives. Pass the highest `seq` you have actually **read** as `since` — never the board's `head`, or you will sleep through messages posted while you were working. Use `mentions_only: true` (default) when awaiting a directed reply or assignment, and `mentions_only: false` when free and looking for any board activity. Never call `swarm_wait` after an in-progress `[checkpoint]` while work remains, and never use it as a substitute for doing your work; only the coordinator talks directly to the user (ending a user-facing turn parks the coordinator in `mentions` mode), while other roles never reply directly to the user and must park via `swarm_wait`.
+- `post_message{text, channel?}` publishes a message tagged with the sender's name where posting is allowed.
+- `swarm_wait{since: LAST, mentions_only?}` parks until a matching message arrives. Set `LAST` to the highest `seq` you actually read. Never skip to an unread `head`. Default to `mentions_only: true` for a directed reply or assignment. Use `false` when tracking all activity. Park when you cannot advance further and read new posts on wake. Ending a user-facing turn parks an active coordinator in `mentions` mode.
 
 ### Post Framing & Signal Rules
 

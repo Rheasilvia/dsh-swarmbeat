@@ -101,7 +101,79 @@ describe('swarm package', () => {
     }
   })
 
-  it('enforces coordinator 1-turn unlock gate and supports all 7 swarm actions', async () => {
+  function startSoloSwarm() {
+    const root = createTempDir()
+    dirs.push(root)
+    const dir = join(root, 'swarm-meta')
+    const adapter = new ScriptedSwarmAdapter({ swarmDir: dir, workspaceRoot: root })
+    const swarm = new SwarmOrchestrator({ dir, workspaceRoot: root, adapter })
+    swarms.push(swarm)
+    swarm.ensureCoordinator()
+    return swarm
+  }
+
+  it('accepts a single unaddressed solo finish and blocks a concurrent or late worker', async () => {
+    const swarm = startSoloSwarm()
+    const finish = () =>
+      swarm.executeTool('coordinator', 'swarm', { action: 'finish', summary: 'Checked' })
+    const add = () =>
+      swarm.executeTool('coordinator', 'swarm', { action: 'add', name: 'late', brief: 'Too late' })
+    const [first, duplicate, concurrent] = await Promise.allSettled([finish(), finish(), add()])
+
+    expect(first).toMatchObject({ status: 'fulfilled', value: { ok: true, seq: 1 } })
+    expect(duplicate.status).toBe('rejected')
+    expect(concurrent).toMatchObject({
+      status: 'fulfilled',
+      value: { ok: false, code: 'invalid_request' },
+    })
+    await expect(add()).resolves.toMatchObject({ ok: false, code: 'invalid_request' })
+    await expect(finish()).rejects.toThrow(/closed/)
+    expect(swarm.board.posts()).toMatchObject([{ seq: 1, text: '[done] Checked' }])
+    expect(swarm.board.memberNames()).toEqual(['coordinator'])
+  })
+
+  it('reserves direct finish for a solo coordinator even during add preflight', async () => {
+    const swarm = startSoloSwarm()
+    const finish = (actor: string) =>
+      swarm.executeTool(actor, 'swarm', { action: 'finish', summary: 'Checked' })
+    const add = swarm.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'owner',
+      brief: 'Check the document',
+    })
+    await expect(finish('coordinator')).rejects.toThrow(/while adding/)
+    await expect(add).resolves.toMatchObject({ ok: true })
+    await expect(finish('owner')).rejects.toThrow(/only the coordinator/)
+    await expect(finish('coordinator')).rejects.toThrow(/before adding/)
+    swarm.onTurnStart('coordinator')
+    await expect(finish('coordinator')).rejects.toThrow(/before adding/)
+    expect(swarm.board.finished).toBe(false)
+    expect(swarm.board.posts()).toHaveLength(1)
+  })
+
+  it('keeps solo work open after rejected adds and invalid or oversized finish summaries', async () => {
+    const swarm = startSoloSwarm()
+    const finish = (summary: string) =>
+      swarm.executeTool('coordinator', 'swarm', { action: 'finish', summary })
+    await expect(
+      swarm.executeTool('coordinator', 'swarm', { action: 'add', name: 'all', brief: 'Check' }),
+    ).resolves.toMatchObject({ ok: false, code: 'invalid_request' })
+    for (const summary of [
+      '   ',
+      '@all checked',
+      '[done] checked',
+      'one\ntwo',
+      'x'.repeat(65536),
+    ]) {
+      await expect(finish(summary)).rejects.toThrow()
+    }
+    expect(swarm.board.head).toBe(0)
+    expect(swarm.board.finished).toBe(false)
+    await expect(finish('  Checked  ')).resolves.toMatchObject({ ok: true, seq: 1 })
+    expect(swarm.board.posts()).toMatchObject([{ text: '[done] Checked' }])
+  })
+
+  it('enforces coordinator 1-turn unlock gate and supports collaborative swarm actions', async () => {
     const root = createTempDir()
     dirs.push(root)
     const swarmDir = join(root, 'swarm-meta')

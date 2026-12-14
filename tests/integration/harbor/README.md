@@ -1,10 +1,10 @@
 # Local Harbor evaluation
 
-This workspace tests a packed SwarmBeat build on DSH `0.2.2-rc.5` and `0.3.0-rc.1`. Use Docker with a Linux engine, the repository Node and pnpm versions, and uv with Python 3.12. The Python dependencies are pinned in [uv.lock](uv.lock). Initial image builds need registry access. Each agent runs in a disposable Docker task with DSH Full Access, a new profile and an allowlist for the local capture proxy. Keep personal profiles, checkouts and API keys outside the task.
+Use the [Harbor evaluation skill](../../../.agents/skills/harbor-evaluation/SKILL.md) for task design and screening decisions. This workspace tests a packed SwarmBeat build on DSH `0.2.2-rc.5` and `0.3.0-rc.1`. Use the repository Node and pnpm versions and uv with Python 3.12. Docker trials need a Linux engine and initial registry access.
 
 ## Prepare a candidate
 
-From the repo root, build and inspect the tarball. Use a fresh run directory for each experiment. The package lock in [corrected.yaml](variants/builds/corrected.yaml) refers to one tested archive. For a different build, record the revision and SHA-256 in a new build variant and select it in the manifest. Archive identity includes documentation and source maps.
+From the repo root, build and inspect the tarball or use the exact archive pinned in [corrected.yaml](variants/builds/corrected.yaml). For a different build, record its revision and SHA-256 in a new build variant and select it in all relevant manifests. Archive identity includes documentation and source maps.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -22,12 +22,43 @@ cd tests/integration/harbor
 export LITELLM_LOCAL_MODEL_COST_MAP=True HARBOR_TELEMETRY=0
 uv sync --locked
 uv run --locked python -m pytest -q
-uv run --locked python -m runner plan experiments/pilot.yaml --output "$RUN/plan.json"
+uv run --locked python -m runner plan experiments/calibration.yaml --output "$RUN/calibration.json"
+uv run --locked python -m runner plan experiments/pilot.yaml --output "$RUN/pilot.json"
 ```
 
-Check the resolved task, host, model, budget and digest before launching. A launcher patch contains synthetic history and the temporary proxy token. The driver removes it before creating any session. If it cannot remove the file, the run fails. The controller also rejects captured tool results containing the launcher configuration. The historical `experiments/smoke.yaml` and `HARBOR_TEST_ARCHIVE` tests select the older control build in `candidate.yaml`. Use `qualified-smoke.yaml` and `HARBOR_CORRECTED_ARCHIVE` for the corrected build. Docker tests skip without the corresponding paths.
+The two [Track A development](suites/development.yaml) plans use `corrected`, `standard`, DSH `0.3.0-rc.1` and `deepseek-flash` with thinking off, temperature 1.0, `top_p` 1 and 4096 output tokens. Verify all pins before sampling. Freeze `shipped` and [handoff](variants/prompts/handoff.yaml) together. Only the declared role instructions and tool descriptions may differ between arms.
+
+## Check local inputs
+
+`runner plan` reads the declared hashes without inspecting the tarball or task directories. Before Docker replay, compare the actual files with both plans. [archives_by_build](study/qualification.py) checks the archive SHA-256. [check_fixtures](study/selfcheck.py) verifies each task digest and returns the missed check ID for each single-omission control.
+
+```sh
+uv run --locked python - "$TGZ" "$RUN/calibration.json" "$RUN/pilot.json" <<'PY'
+import json, sys
+from hashlib import sha256
+from pathlib import Path
+from runner.plan import fixture_digest
+from runner.stage import FIXTURES
+from study.qualification import archives_by_build
+from study.selfcheck import check_fixtures
+
+archive, *plans = map(Path, sys.argv[1:])
+print(archive.name, sha256(archive.read_bytes()).hexdigest())
+for path in plans:
+    plan = json.loads(path.read_text())
+    archives_by_build(plan, [archive])
+    for task in plan["suite"]["tasks"]:
+        root = FIXTURES / "tasks" / task["split"] / task["category"] / task["id"]
+        print(root.name, fixture_digest(root))
+    print(path.name, check_fixtures(plan))
+PY
+```
+
+Stop on any mismatch. After an intentional input change, update the relevant lock and regenerate both plans before repeating this check.
 
 ## Verify offline
+
+The tests above skip Docker unless `HARBOR_TEST_ARCHIVE` (historical `candidate`) or `HARBOR_CORRECTED_ARCHIVE` is set. The following controls use Docker and scripted replies. Require DSH Full Access for the coordinator and every child only in disposable tasks with new profiles and a local proxy allowlist. Keep personal profiles, checkouts and secrets out. The launcher removes its temporary proxy token and history file before session creation. Exposure of launcher configuration in tool results invalidates a trial.
 
 ```sh
 uv run --locked python -m runner trial experiments/qualified-smoke.yaml \
@@ -38,13 +69,13 @@ uv run --locked python -m study.replay experiments/pilot.yaml \
   --archive "$TGZ" --output "$RUN/study" --jobs 2
 ```
 
-The scripted smoke writes a known answer. On the development tasks the same script deliberately writes the wrong file and announces completion. All six independent verifiers must reject it. The replay also tests reference solutions, empty workspaces and single omissions. Separate fork controls compare the entire ended source prefix, a private marker, the reported source and the notice. Cold children inherit zero events. A first-turn request without history must fail before creation.
+The scripted smoke writes a known answer. On development tasks it deliberately writes the wrong file and announces completion. All six separate verifiers must reject it. Replay checks the reference solution (1), unchanged workspace (0) and single omitted constraint (0, naming the miss). Fork controls compare the ended source prefix, private marker, reported source and notice. Cold children inherit zero events. A first-turn fork without history must fail before creation.
 
-The pilot contains 18 pairs with alternating order. A matched replay compares normalized provider requests within each block. Repeat `--archive` once per distinct build when replaying or scheduling a multi-build manifest. The general `runner report` command includes prompt-by-build acceptance interactions for complete factorial cells. Scripted and paid attempts must be reported separately. History setup uses scripted DSH events only. A waiting or killed member already present at setup does not count as work delegated during measurement. Each policy uses its own rendered instructions from session startup. The two inputs can share host text before the first approved change. Report provider cache usage instead of assuming complete cache separation. Keep raw requests, logs, receipts and ledgers private under `.scratch/harbor/`. The controller rejects an unqualified scheduling plan if the host, archive, inputs or measuring code change.
+Check matching workspaces, board facts, ended turns and member states. Seed history deterministically with zero live calls. Apply the variant at `/beat` activation for prior turns and from startup for existing swarms. Replay compares normalized provider requests within each block. Both arms may share host text before the first edit. Measure cache hits from provider usage.
 
 ## Qualify the explicit fork smoke
 
-The release check allows only packaged plugin files. Preparation runs scripted controls on both DSH pins, replays approved wording and tool changes, and tests that a second worker cannot enter a full one-worker roster.
+The release check inspects package contents. Preparation runs scripted controls on both DSH pins, replays wording and tool changes, and tests that a second worker cannot enter a full one-worker roster.
 
 ```sh
 uv run --locked python -m scripts.smoke --archive "$TGZ" --check-release
@@ -53,7 +84,11 @@ uv run --locked python -m scripts.smoke --prepare --archive "$TGZ" --ledger "$RU
 
 ## Run paid trials
 
-Supply `DEEPSEEK_API_KEY` in the controller environment. The following commands send synthetic task content to DeepSeek and incur charges. Pass the same SQLite ledger for all attempts that share a cap. Incomplete usage retains the reservation and makes cost unavailable. The ledger charges at the pinned peak rate for conservative budgeting. Invoice prices can differ.
+Every `--live` command sends synthetic task content to DeepSeek and incurs charges. Use paid inference only when the user authorizes it. Honor the manifest cap and any lower user limit. Supply `DEEPSEEK_API_KEY` only in the controller environment. Keep requests, logs, receipts and ledgers private under `.scratch/harbor/`.
+
+### Check live delivery
+
+The smoke probes share a USD 1 ledger. Reuse it for retries with new attempt directories. For one host pass `--host` with its exact pin to both fork preparation and live execution. Match `--thinking` across both if enabled.
 
 ```sh
 uv run --locked python -m scripts.smoke --live --archive "$TGZ" \
@@ -62,23 +97,43 @@ uv run --locked python -m runner trial experiments/delegation.yaml --live \
   --archive "$TGZ" --output "$RUN/delegation" --ledger "$RUN/smoke.sqlite" --max-usd 1
 uv run --locked python -m runner report experiments/delegation.yaml \
   "$RUN/delegation" --output "$RUN/smoke-report.json"
-uv run --locked python -m study.schedule experiments/calibration.yaml --live \
-  --archive "$TGZ" --output "$RUN/study" --jobs 2 --max-usd 15
 ```
 
-The fork smoke checks each host's inherited event prefix, marker, actual worker action, report, closure, tool schemas, model usage and grading. For one host pass `--host` with its exact pin to both smoke commands. For thinking mode pass `--thinking` at both preparation and live execution. Keep the ledger for all retries and give each paid attempt a fresh directory.
+Confirm inherited history, variant delivery, tool schemas, real usage, cost and independent grading in the fork smoke. For explicit delegation require measured worker activity, normal completion and no coordinator file edits. Exclude workers present only during setup. Tool edit counters miss shell writes.
 
-Read `study/calibration/difficulty.json` before proceeding. Each task needs at least two valid observations with both a success and a failure. Missing evidence, a ceiling or a floor blocks paid policy comparison. Revise the task, update the fixture digest and use a fresh output directory to requalify changed inputs. Changing directories creates a new ledger, so account for earlier spend when setting its cap.
+### Calibrate the baseline
+
+Calibration and pilot share `$RUN/study/usage.sqlite`. Set `STUDY_CAP_USD` to the authorized ceiling for this ledger, at most USD 15. Deduct charges and outstanding reservations from other ledgers covered by the same authorization, including earlier fixture versions. Keep the same ceiling across both commands. The ledger uses pinned peak rates and retains reservations on missing usage. Both development manifests set a 10-minute (600 s) deadline per trial, a 15 s idle grace period and a USD 1 trial cap. The runner default remains 300 s.
+
+```sh
+uv run --locked python -m study.schedule experiments/calibration.yaml --live \
+  --archive "$TGZ" --output "$RUN/study" --jobs 2 --max-usd "${STUDY_CAP_USD:?set the authorized ledger cap}"
+cat "$RUN/study/calibration/difficulty.json"
+```
+
+The 48 planned slots are an upper bound. Keep up to `--jobs` trials running, with one active `shipped` attempt per task and at most eight attempts per task. When a slot opens, start the next eligible trial in frozen order without waiting for slower tasks. Stop each at the first valid pass and valid failure. A verified paid timeout consumes a slot and counts under both `invalid` and `timeouts`. It contributes neither a pass nor a failure. Report `accepted / valid`, valid failures, timeouts and unstarted slots per task.
+
+Require all six statuses to be `ready`. After eight attempts, fewer than two valid results leave a task incomplete. Otherwise, passing every valid trial means a ceiling and failing every valid trial means a floor. Once the controller detects corrupt evidence, a provider error or a budget abort, it starts no new attempts and waits for running attempts to finish. It verifies the full calibration ledger before reporting completion. Only interrupted calibration can resume. Append `--resume` to the same command for a contiguous per-task prefix with matching plan, replay key, attempts and ledger.
+
+Calibration binds the entire pilot plan, including the `handoff` wording, even on resume. For a changed task, compute its digest with `runner.plan.fixture_digest` and update the suite lock. After any pilot plan change, freeze both plans again, replay and recalibrate in a fresh study directory. Preserve earlier spending. The pilot rechecks both controls, the frozen inputs, raw results and ledger against the paid calibration evidence. Changes to the measurement code can invalidate earlier controls.
+
+### Screen the candidate
+
+Run three repetitions per task with alternating order (18 pairs, 36 planned trials). Each pair runs sequentially even with parallel jobs.
 
 ```sh
 uv run --locked python -m study.schedule experiments/pilot.yaml --live \
-  --archive "$TGZ" --output "$RUN/study" --jobs 2 --max-usd 15
+  --archive "$TGZ" --output "$RUN/study" --jobs 2 --max-usd "${STUDY_CAP_USD:?use the same ledger cap}"
 uv run --locked python -m study.report experiments/pilot.yaml \
   "$RUN"/study/pilot/[0-9]* --output "$RUN/paired.json"
 ```
 
-Compare acceptance, participation and exit separately. A valid `stalled_without_done` can receive a passing reward. A correct direct solution counts for ordinary tasks. The delegation smoke also requires a measured worker and checks normal completion. Tool-based edit counts omit writes performed through shell commands. A screening result alone cannot authorize production changes. Follow [the adoption gates](../../../docs/adr/0018-harbor-evaluation-architecture-and-adoption-gates.md).
+Count a correct direct solution on ordinary tasks. A valid `stalled_without_done` can pass and a `finished` trial can fail. Report measured forks, cold starts, reuse, polling, park guards and edits separately. Show both, baseline-only, candidate-only, neither and incomplete pairs per task. Retain missed check IDs, invalid trials and unstarted cases. Compare median time to acceptance and all-attempt spend per acceptance at comparable quality. Cost per acceptance is unavailable with missing usage or zero acceptances.
 
-## External tasks
+Independently recheck new critical misses under identical conditions. A repeat while the baseline passes blocks adoption. Keep scripted and paid evidence, hosts, models, tracks and verifier modes separate. Even a positive screening result requires [held-out and source verification](../../../docs/adr/0018-harbor-evaluation-architecture-and-adoption-gates.md).
 
-Track B requires a trusted, locally cached Harbor task under `.scratch/harbor/hub/<dataset@version>/<task-id>/`. Pin the task tree digest, immutable base image digest and original verifier mode in a separate suite. Set the task's `environment.docker_image` to the corresponding repository. Run `study.replay` on the external suite before invoking `runner trial --index N --live` with its matching archive. Keep the budget ledger in the replay output directory. The runner builds a Docker overlay, records the installed host and running image digests, and retains the task's original workspace and verifier. Keep shared and separate verifier reports apart. The synthetic overlay test exercises the integration. External dataset selection and held-out acceptance remain separate experiments.
+## Other experiments
+
+Repeat `--archive` once per distinct build when replaying or scheduling a multi-build manifest. Use `runner report` for prompt-by-build acceptance interactions on complete factorial cells.
+
+Track B requires a trusted, locally cached Harbor task under `.scratch/harbor/hub/<dataset@version>/<task-id>/`. Pin the task tree digest, immutable base image digest and original verifier mode in a separate suite. Set the task's `environment.docker_image` to the corresponding repository. Run `study.replay` on the external suite before invoking `runner trial --index N --live` with its matching archive. Keep the budget ledger in the replay output directory. The runner builds a Docker overlay, records the installed host and running image digests, and retains the task's original workspace and verifier.

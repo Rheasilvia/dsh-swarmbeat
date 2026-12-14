@@ -9,8 +9,6 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_development_pilot_is_paired_and_pinned():
     plan = freeze_plan(ROOT / 'experiments/pilot.yaml')
-    assert plan['budget']['total_usd'] == 15
-    assert plan['timeouts']['trial_seconds'] == 300
     assert len(plan['trials']) == 36
     order = defaultdict(list)
     for row in plan['trials']:
@@ -36,4 +34,8 @@ def test_calibration_covers_the_same_tasks_without_handoff_edits():
     for field in ['suite', 'host', 'permission_mode', 'sampling', 'transport', 'model', 'pricing']:
         assert base[field] == pilot[field]
     assert {row['prompt'] for row in base['trials']} == {'shipped'}
-    assert len(base['trials']) == 12
+    assert base['sampling'] == {'max_tokens': 4096, 'temperature': 1.0, 'top_p': 1}
+    assert Counter(row['task'] for row in base['trials']) == {
+        case['id']: 8 for case in pilot['suite']['tasks']
+    }
+    assert len(base['trials']) == 48

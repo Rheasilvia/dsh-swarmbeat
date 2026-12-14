@@ -24,6 +24,30 @@ def archive(tmp_path):
     return path
 
 
+@pytest.mark.parametrize(
+    ("experiment", "wall_seconds"), [("calibration", 28_800), ("pilot", 21_600)]
+)
+def test_development_trials_stage_the_ten_minute_limit(
+    tmp_path, archive, experiment, wall_seconds
+):
+    plan = freeze_plan(ROOT / f"experiments/{experiment}.yaml")
+    row = plan["trials"][0]
+    plan["variants"]["build"][row["build"]]["archive_sha256"] = sha256(
+        archive.read_bytes()
+    ).hexdigest()
+    task = tmp_path / row["task"]
+    driver = stage(plan, row, archive, task)
+    config = tomllib.loads((task / "task.toml").read_text())
+
+    assert config["agent"]["timeout_sec"] == 600
+    assert driver["timeoutMs"] == 600_000
+    assert driver["graceMs"] == 15_000
+    assert plan["timeouts"] == {"trial_seconds": 600, "grace_seconds": 15}
+    assert plan["bounds"]["wall_seconds"] == wall_seconds
+    assert plan["budget"] == {"trial_usd": 1, "total_usd": 15}
+    assert plan["bounds"]["spend_usd"] == 15
+
+
 def prepare(tmp_path, archive, name):
     plan = freeze_plan(ROOT / "experiments/pilot.yaml")
     row = next(
