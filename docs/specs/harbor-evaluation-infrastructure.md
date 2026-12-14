@@ -1,6 +1,6 @@
 # Local Harbor experiments for SwarmBeat
 
-Status: ready-for-agent
+Status: [Local implementation](../../tests/integration/harbor/README.md) under verification
 
 The [local probes](../harbor-evaluation.md) exercised the DSH entry points with scripted replies. Design approved in [ADR-0018](../adr/0018-harbor-evaluation-architecture-and-adoption-gates.md). This specification covers the reusable runner. The [first scheduling experiment](scheduling-policy-evaluation.md) defines its own tasks and adoption criteria.
 

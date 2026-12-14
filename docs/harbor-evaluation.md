@@ -1,6 +1,8 @@
 # Local Harbor evaluation of SwarmBeat
 
-On 2026-12-13, local Docker probes ran real DSH sessions and packed SwarmBeat builds against a scripted model. They independently varied role instructions, worker limits and wake behavior. Harbor checked the file a worker wrote. Both DSH versions also reproduced a first-turn fork with an inheritance notice and zero inherited events. The [scheduling experiment](fork-evaluation.md) still needs qualification against the [explicit fork contract](specs/explicit-forks.md), the [reusable runner](specs/harbor-evaluation-infrastructure.md), historical tasks, budget controls and autonomous model runs.
+The [local runner](../tests/integration/harbor/README.md) uses a pinned DSH host, a packed plugin and separate evidence for file acceptance, worker participation and closure. A coordinator can solve an ordinary task directly. Use the explicit delegation smoke to test worker execution. A correct deliverable alone cannot qualify a fork.
+
+The original 2026-12-13 Docker probes used scripted model responses and reproduced first-turn inheritance notices with zero inherited events. The corrected build rejects that request with `no_ended_turn`. The historical measurements below describe the original builds. The [scheduling study](specs/scheduling-policy-evaluation.md) defines the gates for changing the default policy.
 
 ## Choose the execution path
 
@@ -121,4 +123,4 @@ On both tags, asking for `fork: coordinator` during the first root turn created 
 
 For a positive control on each tag, the driver completed an ordinary root turn containing a synthetic private marker, captured the events through `turn/end` and then issued `/beat`. With a coordinator fork, the worker's inherited prefix matched the source event for event and the provider saw the marker. With a cold start, the worker inherited zero events and the marker was absent. The driver also read the flushed root log with a read-only persistence handle. The exact prefix length varied across attempts. Always compare against that attempt's own source.
 
-The original probes used synthetic tasks and no paid model. They leave peer and killed-source forks, batch races, the reusable runner, live scheduling quality, real billing, training traces and the six-category pilot unverified.
+The current replay independently verifies cold, warm and missing-history behavior before the scheduling study. Its positive control checks the exact source prefix through the last ended turn. It cannot establish freshness of historical transcripts that lack a recorded end boundary, nor can it guarantee that model context compression preserves every token.
