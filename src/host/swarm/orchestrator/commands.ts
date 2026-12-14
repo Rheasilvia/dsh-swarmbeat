@@ -142,6 +142,7 @@ const SWARM_ACTION_COMMANDS = {
           adapter: runtime.adapter,
           logger: runtime.logger,
           maxLiveWorkers: runtime.maxLiveWorkers,
+          reservedWorkerNames: runtime.reservedWorkerNames,
           artifactDir: runtime.artifactDir,
           openBoard: runtime.openBoard,
           isClosed: runtime.isClosed,

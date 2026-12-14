@@ -16,6 +16,7 @@ export interface CommandRuntime {
   readonly lifecycle: SwarmLifecycle
   readonly logger: WakeLogger
   readonly maxLiveWorkers: number
+  readonly reservedWorkerNames: Set<string>
   readonly artifactDir: string
   readonly openBoard: () => string
   readonly isClosed: () => boolean

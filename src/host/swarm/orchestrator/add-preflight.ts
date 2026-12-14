@@ -37,6 +37,7 @@ export interface AddPreflightDeps {
   readonly board: Board
   readonly adapter: SwarmAgentAdapter
   readonly maxLiveWorkers: number
+  readonly reservedWorkerNames: Set<string>
 }
 
 interface BoardPreflightSnapshot {
@@ -67,6 +68,7 @@ function errorMessageOf(error: unknown): string {
 
 function validatePlannedNames(
   board: Board,
+  reservedWorkerNames: ReadonlySet<string>,
   requests: readonly PlannedMemberRequest[],
 ): SwarmAddFailure | null {
   const seenPlannedNames = new Set<string>()
@@ -84,7 +86,7 @@ function validatePlannedNames(
       )
     }
     seenPlannedNames.add(request.name)
-    if (board.member(request.name) !== null) {
+    if (reservedWorkerNames.has(request.name) || board.member(request.name) !== null) {
       return createAddFailure(
         'invalid_request',
         `the swarm already has a member named ${JSON.stringify(request.name)}; killed names cannot be reused`,
@@ -182,11 +184,10 @@ function resolveForkSource(
 }
 
 function validateBoardPreflight(
-  board: Board,
+  { board, maxLiveWorkers, reservedWorkerNames }: AddPreflightDeps,
   adderName: string,
   args: SwarmAddArgs,
   requests: readonly PlannedMemberRequest[],
-  maxLiveWorkers: number,
 ): BoardPreflightSnapshot | SwarmAddFailure {
   const latestAdder = board.member(adderName)
   if (latestAdder === null || latestAdder.killed) {
@@ -198,7 +199,7 @@ function validateBoardPreflight(
   if (args.brief.trim().length === 0) {
     return createAddFailure('invalid_request', 'brief cannot be empty')
   }
-  const nameFailure = validatePlannedNames(board, requests)
+  const nameFailure = validatePlannedNames(board, reservedWorkerNames, requests)
   if (nameFailure !== null) {
     return nameFailure
   }
@@ -219,11 +220,14 @@ function validateBoardPreflight(
   if (!forkResult.ok) {
     return forkResult
   }
-  const liveWorkerCount = board.liveWorkerCount()
+  const reservedCount = [...reservedWorkerNames].filter(
+    (name) => board.member(name) === null,
+  ).length
+  const liveWorkerCount = board.liveWorkerCount() + reservedCount
   if (maxLiveWorkers > 0 && liveWorkerCount + requests.length > maxLiveWorkers) {
     return createAddFailure(
       'quota_exceeded',
-      `cannot add ${String(requests.length)} worker(s): swarm already has ${String(liveWorkerCount)} live worker(s) (limit ${String(maxLiveWorkers)}); kill a finished worker to free a slot`,
+      `cannot add ${String(requests.length)} worker(s): swarm already has ${String(liveWorkerCount)} live or reserved worker(s) (limit ${String(maxLiveWorkers)}); kill a finished worker to free a slot`,
     )
   }
   return {
@@ -280,13 +284,7 @@ export async function preflightAddWorkers(
   const baseName = args.name.toLowerCase()
   const requests = buildPlannedRequests(baseName, args.brief, tasks, n)
 
-  const initial = validateBoardPreflight(
-    deps.board,
-    adder.name,
-    args,
-    requests,
-    deps.maxLiveWorkers,
-  )
+  const initial = validateBoardPreflight(deps, adder.name, args, requests)
   if (!initial.ok) {
     return initial
   }
@@ -317,17 +315,14 @@ export async function preflightAddWorkers(
     forkSnapshot = prepared.value
   }
 
-  const confirmed = validateBoardPreflight(
-    deps.board,
-    adder.name,
-    args,
-    requests,
-    deps.maxLiveWorkers,
-  )
+  const confirmed = validateBoardPreflight(deps, adder.name, args, requests)
   if (!confirmed.ok) {
     return confirmed
   }
 
+  for (const request of requests) {
+    deps.reservedWorkerNames.add(request.name)
+  }
   return {
     ok: true,
     plan: {
