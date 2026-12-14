@@ -114,12 +114,17 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
   }
 
   async deliverTurn(member: SwarmMemberRecord, delivery: SwarmTurnDelivery): Promise<void> {
-    if (this.disposed) return
-    if (delivery.kind === 'assignment' && this.registry.consumeInitialDelivered(member.name)) {
-      return
+    let agent: Agent | null
+    if (delivery.kind === 'assignment') {
+      if (this.disposed) throw new Error('cannot dispatch an assignment after swarm disposal')
+      if (this.registry.consumeInitialDelivered(member.name)) return
+      agent = this.registry.resolveAgentByName(this.ctx, member.name)
+      if (agent === null) throw new Error(`cannot dispatch to unavailable worker @${member.name}`)
+    } else {
+      if (this.disposed) return
+      agent = await this.ensureLiveAgent(member)
+      if (agent === null) return
     }
-    const agent = await this.ensureLiveAgent(member)
-    if (agent === null) return
     agent.followup(
       makeBoardWakeMessage(delivery.text, {
         summary: summarizeDelivery(delivery),
