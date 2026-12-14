@@ -29,6 +29,14 @@ def main() -> None:
     trial.add_argument(
         "--max-usd", type=float, help="Additional ledger-wide spending ceiling"
     )
+    report = commands.add_parser(
+        "report", help="Summarize attempts for one frozen schedule"
+    )
+    report.add_argument("manifest", type=Path)
+    report.add_argument(
+        "attempts", type=Path, nargs="*", help="Attempt directories in run order"
+    )
+    report.add_argument("--output", type=Path)
     args = parser.parse_args()
     try:
         resolved = freeze_plan(args.manifest)
@@ -49,6 +57,10 @@ def main() -> None:
             if not result["valid"]:
                 raise SystemExit(1)
             return
+        if args.command == "report":
+            from .report import build_report
+
+            resolved = build_report(resolved, args.attempts)
         frozen = json.dumps(resolved, indent=2, sort_keys=True)
     except ValidationError as error:
         details = error.errors(include_input=False)[0]
