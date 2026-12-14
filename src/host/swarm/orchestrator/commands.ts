@@ -129,6 +129,17 @@ async function executeBoardPost(
         'No member was @mentioned; @coordinator is parked in mentions mode and will not wake from this post. Post a follow-up mentioning @coordinator (or the next @peer) if someone should act now.',
       )
     }
+    if (!closing) {
+      const current = runtime.board.member(actor.name) ?? actor
+      if (current.last_read_seq < posted.seq) {
+        const firstUnread = runtime.wake.unreadMentions(current).find((msg) => msg.seq < posted.seq)
+        if (firstUnread !== undefined) {
+          warnings.push(
+            `Unread #${String(firstUnread.seq)} calls on you. Call read_board with since=${String(current.last_read_seq)} and no filters to catch up.`,
+          )
+        }
+      }
+    }
     return {
       ok: true,
       seq: posted.seq,

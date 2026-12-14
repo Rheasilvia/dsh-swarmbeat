@@ -150,6 +150,10 @@ export function messageConcernsMember(
   return channelsForMemberAt(state.records, member, msg.seq).includes(ch)
 }
 
+function unreadMentionNote(unreadSeq: number, sinceSeq: number): string {
+  return `Unread #${String(unreadSeq)} calls on you. Call read_board with since=${String(sinceSeq)} and no filters to catch up.`
+}
+
 function firstSkippedMention(
   state: BoardReadView,
   member: SwarmMemberRecord,
@@ -162,6 +166,18 @@ function firstSkippedMention(
   for (const message of messages) {
     if (message.seq >= tail) break
     if (message.seq <= member.last_read_seq || included.has(message.seq)) continue
+    if (messageConcernsMember(state, member, message)) return message.seq
+  }
+  return null
+}
+
+function firstUnreadMention(
+  state: BoardReadView,
+  member: SwarmMemberRecord,
+  messages: readonly DecoratedBoardMessage[],
+): number | null {
+  for (const message of messages) {
+    if (message.seq <= member.last_read_seq) continue
     if (messageConcernsMember(state, member, message)) return message.seq
   }
   return null
@@ -205,12 +221,19 @@ export function readMemberBoard(
   let note = fit.trimmed
     ? `page trimmed to fit ${String(maxBytes)} bytes; read on from #${String(tailFromSeq)} with since=${String(tailFromSeq)}`
     : null
-  if (options.advance !== false && returned.length > 0) {
-    const skipped = firstSkippedMention(state, member, messages, returned, tailFromSeq)
-    const readThrough = skipped === null ? tailFromSeq : skipped - 1
-    markRead(memberName, readThrough)
-    if (skipped !== null) {
-      note = `Unread #${String(skipped)} calls on you. Call read_board with since=${String(readThrough)} and no filters to catch up.`
+  if (options.advance !== false) {
+    if (returned.length > 0) {
+      const skipped = firstSkippedMention(state, member, messages, returned, tailFromSeq)
+      const readThrough = skipped === null ? tailFromSeq : skipped - 1
+      markRead(memberName, readThrough)
+      if (skipped !== null) {
+        note = unreadMentionNote(skipped, readThrough)
+      }
+    } else {
+      const unread = firstUnreadMention(state, member, messages)
+      if (unread !== null) {
+        note = unreadMentionNote(unread, member.last_read_seq)
+      }
     }
   }
   return {

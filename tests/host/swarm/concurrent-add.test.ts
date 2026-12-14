@@ -395,3 +395,94 @@ it('does not address a kill confirmation to a numbered worker with the same base
   })
   expect(swarm.checkStop('team-1')).toEqual({ allow: true })
 })
+
+it('flags skipped unread mentions on empty polling and filtered read_board calls', async () => {
+  const { swarm, add } = setup()
+  await add('coordinator', 'alpha')
+  swarm.onTurnStart('alpha')
+  swarm.onTurnStart('coordinator')
+  await swarm.executeTool('coordinator', 'post_message', { text: '@alpha use two retries' })
+
+  const skippedExactBoundary = await swarm.executeTool('alpha', 'read_board', { since: 2 })
+  expect(skippedExactBoundary).toMatchObject({
+    messages: [],
+    tail_from_seq: 2,
+    note: 'Unread #2 calls on you. Call read_board with since=1 and no filters to catch up.',
+  })
+  expect(swarm.board.member('alpha')?.last_read_seq).toBe(1)
+
+  const emptyChannel = await swarm.executeTool('alpha', 'read_board', {
+    channel: 'other',
+    since: 1,
+  })
+  expect(emptyChannel).toMatchObject({
+    messages: [],
+    note: 'Unread #2 calls on you. Call read_board with since=1 and no filters to catch up.',
+  })
+  expect(swarm.board.member('alpha')?.last_read_seq).toBe(1)
+
+  const emptySeqs = await swarm.executeTool('alpha', 'read_board', { seqs: [99] })
+  expect(emptySeqs).toMatchObject({
+    messages: [],
+    note: 'Unread #2 calls on you. Call read_board with since=1 and no filters to catch up.',
+  })
+  expect(swarm.board.member('alpha')?.last_read_seq).toBe(1)
+
+  await swarm.executeTool('alpha', 'post_message', { text: '[checkpoint] editing retries' })
+  const skippedSelfHead = await swarm.executeTool('alpha', 'read_board', { since: 3 })
+  expect(skippedSelfHead).toMatchObject({
+    messages: [],
+    tail_from_seq: 3,
+    note: 'Unread #2 calls on you. Call read_board with since=1 and no filters to catch up.',
+  })
+  expect(swarm.board.member('alpha')?.last_read_seq).toBe(1)
+
+  await swarm.executeTool('alpha', 'read_board', { since: 1 })
+  expect(swarm.board.member('alpha')?.last_read_seq).toBe(3)
+  expect(await swarm.executeTool('alpha', 'read_board', { since: 3 })).toMatchObject({
+    messages: [],
+    tail_from_seq: 3,
+    note: null,
+  })
+
+  await swarm.executeTool('coordinator', 'post_message', { text: 'ordinary status update' })
+  expect(await swarm.executeTool('alpha', 'read_board', { since: 4 })).toMatchObject({
+    messages: [],
+    tail_from_seq: 4,
+    note: null,
+  })
+  expect(swarm.board.member('alpha')?.last_read_seq).toBe(3)
+})
+
+it('warns on post_message when earlier mentions are still unread', async () => {
+  const { swarm, add } = setup()
+  await add('coordinator', 'alpha')
+  swarm.onTurnStart('alpha')
+  swarm.onTurnStart('coordinator')
+  await swarm.executeTool('coordinator', 'post_message', { text: '@alpha use two retries' })
+
+  const skippedPost = await swarm.executeTool('alpha', 'post_message', {
+    text: '[checkpoint] editing retries',
+  })
+  expect(skippedPost).toMatchObject({
+    ok: true,
+    seq: 3,
+    warnings: ['Unread #2 calls on you. Call read_board with since=1 and no filters to catch up.'],
+  })
+  expect(swarm.board.member('alpha')?.last_read_seq).toBe(1)
+
+  await swarm.executeTool('alpha', 'read_board', { since: 1 })
+  expect(swarm.board.member('alpha')?.last_read_seq).toBe(3)
+
+  const caughtUpPost = await swarm.executeTool('alpha', 'post_message', {
+    text: '[checkpoint] caught up',
+  })
+  expect(caughtUpPost).toMatchObject({ ok: true, warnings: [] })
+
+  await swarm.executeTool('coordinator', 'post_message', { text: 'ordinary status update' })
+  const pastOrdinaryPost = await swarm.executeTool('alpha', 'post_message', {
+    text: '[checkpoint] past ordinary post',
+  })
+  expect(pastOrdinaryPost).toMatchObject({ ok: true, warnings: [] })
+  expect(swarm.board.member('alpha')?.last_read_seq).toBe(6)
+})
