@@ -1,6 +1,6 @@
 # Local Harbor evaluation of SwarmBeat
 
-On 2026-12-13, local Docker probes ran real DSH sessions and packed SwarmBeat builds against a scripted model. They independently varied role instructions, worker limits and wake behavior. Harbor checked the file a worker wrote. Both DSH versions also reproduced a first-turn fork with an inheritance notice and zero inherited events. The [scheduling experiment](fork-evaluation.md) still needs the [explicit fork contract](specs/explicit-forks.md), the [reusable runner](specs/harbor-evaluation-infrastructure.md), historical tasks, budget controls and autonomous model runs.
+On 2026-12-13, local Docker probes ran real DSH sessions and packed SwarmBeat builds against a scripted model. They independently varied role instructions, worker limits and wake behavior. Harbor checked the file a worker wrote. Both DSH versions also reproduced a first-turn fork with an inheritance notice and zero inherited events. The [scheduling experiment](fork-evaluation.md) still needs qualification against the [explicit fork contract](specs/explicit-forks.md), the [reusable runner](specs/harbor-evaluation-infrastructure.md), historical tasks, budget controls and autonomous model runs.
 
 ## Choose the execution path
 
@@ -22,12 +22,20 @@ The [stock OpenEnv adapter](https://github.com/openenv/OpenEnv/blob/v1.0.0/src/o
 
 In a negative control with the plugin installed on `0.3.0-rc.1`, [headless](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.1/packages/bundle/headless/src/index.ts) sent the literal `/beat` text to the model. The built-in subagent tool remained available, the swarm tool was absent and no board appeared. SDK text routing also limits slash commands to selected built-ins on [0.2.2-rc.5](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/packages/sdk/server/src/query-input.ts) and [0.3.0-rc.1](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.1/packages/sdk/server/src/query-input.ts). [Profile startup](profile-matrix.md) alone cannot prove activation.
 
-The working path uses a test-only Cordis driver. Build the task image with a pinned CLI and `dsh plugin --profile custom add /opt/swarmbeat.tgz`. Give every container its own HOME, DSH_HOME and DSH_AGENTS_HOME. Use `dsh custom --patch /tmp/driver.yml` to load the driver and route the model. The driver performs these steps.
+The working path uses a test-only Cordis driver. Build the task image with a pinned CLI and `dsh plugin --profile custom add /opt/swarmbeat.tgz`. Give every container its own HOME, DSH_HOME and DSH_AGENTS_HOME. Copy the [Harbor DSH helpers](../tests/integration/harbor/dsh/) into `/opt/probe` alongside the driver. Launch `sh /opt/probe/start.sh` in the task container. The driver performs these steps.
 
 1. On app readiness, create one root agent in the task directory. Reconstruct any required prior turns within this trial.
 2. Call the [command registry](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.1/packages/interaction/commands/src/index.ts#L339-L365) with `commands.execute(agent, line, [], signal)`, where `line` is `/beat <goal>`. The [registered handler](../src/host/plugins/commands-plugin.ts) dispatches the goal. Sending a second follow-up would duplicate it.
 3. Check one command start and successful settlement, the root's active swarm, the goal appearing once and the coordinator's initial tool set. Allow the coordinator to park and wake. A temporarily idle root can still have a working child.
 4. Wait for completion or timeout, flush the session and stop the driver. Validate the output independently. Keep driver status, swarm completion and task acceptance as separate fields.
+
+## Require DSH Full Access in Harbor
+
+The [launcher](../tests/integration/harbor/dsh/start.sh) sets `DSH_PERMISSION_MODE=danger-full-access` for `dsh custom --patch /tmp/driver.yml` inside the disposable task container. Both [0.2.2-rc.5](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/packages/bundle/base/cordis.patch.yml#L243-L276) and [0.3.0-rc.1](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.1/packages/bundle/base/cordis.patch.yml#L262-L295) support this preset. Keep it fixed across scripted and live arms. Leave personal profiles, SwarmBeat role restrictions, Docker privileges and verifier isolation unchanged.
+
+Before creating the root, register `const permissions = observeHarborPermissions(ctx)` from [permissions.ts](../tests/integration/harbor/dsh/permissions.ts). At `agent/created` it checks the effective preset and sandbox mode (both `danger-full-access`) and approval policy (`never`) for the coordinator and every child, including fresh and forked workers. It checks again during `system-prompt/assemble` and when issuing the receipt, without repairing a child override. Save `permissions(swarm.board.allMembers())` in the receipt. A mismatch, failed check or missing member evidence invalidates the trial even if the verifier awards a positive score.
+
+On 2026-12-14 the local probes tested the same packed `afc747c` build on both hosts. Each host produced seven valid Full Access receipts covering the two worker limits, an ended-turn fork, a cold control, two wordings and a deliberately wrong deliverable. The wrong deliverable scored zero. In a separate negative control on each host, setting the launcher to `workspace-write` failed the permission check before any coordinator or worker request. These scripted checks cover the local probes. The reusable runner remains pending.
 
 ## Configure the installed plugin
 

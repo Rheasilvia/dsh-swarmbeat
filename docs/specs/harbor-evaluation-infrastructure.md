@@ -62,6 +62,7 @@ This is the proposed selection portion of a manifest. Resolve each ID within its
 ```yaml
 suite: scheduling
 host: 0.3.0-rc.1
+permission_mode: danger-full-access
 baseline: { prompt: shipped, config: standard, build: current }
 matrix:
   prompt: [shipped, handoff]
@@ -72,6 +73,8 @@ repetitions: 3
 order: randomized-block
 seed: 17
 ```
+
+Freeze `permission_mode` as `danger-full-access` in every resolved plan. Reject other values and per-arm overrides before dispatch. Keep this DSH process setting outside the SwarmBeat config matrix.
 
 Support a single combination, independent pairs against a named baseline, and the Cartesian product. Reject unknown or duplicate IDs, missing baselines, impossible combinations, unsupported hosts, mixed Track A / Track B pooling, missing pricing snapshots and unpinned inputs before dispatch. Print the expanded plan and estimated upper bounds without invoking a model. Freeze a resolved copy with content digests, order, model and sampling settings, pricing snapshot ID, transport, resource limits, permissions, repetition count, timeouts and budget. A file edit creates a new plan. A retry keeps the original inputs and gets a fresh attempt ID and environment.
 
@@ -84,6 +87,8 @@ Support a single combination, independent pairs against a named baseline, and th
 The [current configuration](../../src/host/config.ts) and [host wiring](../../src/host/service.ts) support `maxLiveWorkers` from 1 through 32. Reject `coordinatorCoalesceMs` as an input while the host supplies 1,200 ms directly. `defaultWorkspaceMode` has a schema entry but no demonstrated dispatch effect. A requested workspace belongs in the task or tool arguments. Do not expose arbitrary profile patches, executable policies or paths as experiment parameters.
 
 ### Apply the treatment
+
+Use the [Harbor Full Access launcher and observer](../harbor-evaluation.md#require-dsh-full-access-in-harbor) in both tracks. Register the observer before creating the root, including during historical setup. Record the verified preset, sandbox, approval policy and member names separately from the verifier reward. Exclude invalid trials from policy comparisons and report their cause.
 
 1. Use a fresh task container, working copy, HOME, DSH directories, profile and capture session for every attempt. Install exactly one archive in `custom`. Verify the installed entry before model access. Generate a read-only overlay from the resolved config and approved wording. Keep it stable until exit. Never apply a second variant to a running swarm.
 2. Register the [DSH assembly listener](../harbor-evaluation.md#change-only-the-wording) before the first relevant model step. Resolve the member role without touching private host registry internals—read `agy-swarm:runtime` or read-only host role metadata so pending child first-turn assembly reliably distinguishes `worker`, `verifier`, `monitor` and `narrator`. Check the expected role and section. Require exactly one match per applicable edit. Preserve section metadata, identity, workspaces, tool schemas, available tools, permissions, briefs, prior messages and tool results. Reject an overridden or missing target. Avoid mutating frozen LLM requests.
@@ -117,6 +122,7 @@ Verify driver exit (`finished`, `stalled_without_done`, `timeout`, `budget_abort
 | ------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Rename all variants, add a third prompt or request a single cell                                                               | Only the manifest and referenced data change. The preview and actual trial keys agree.                                                                                                                    |
 | Install two archives with the same version and different code, then substitute a cached image                                  | A stale installed entry fails the trial before inference.                                                                                                                                                 |
+| Downgrade a root or child on creation or later, omit its permission evidence or roll back a failed child                       | The trial is invalid even with a passing verifier. Each valid member has a distinct verified session with Full Access and approval policy `never`.                                                        |
 | Set the worker cap to one and then two, keeping the first worker live                                                          | A second add is rejected only in the first case. An ignored setting fails preflight.                                                                                                                      |
 | Attempt an ambiguous edit, select a complete prompt, change a schema or target the wrong member                                | Preflight rejects the request before paid calls.                                                                                                                                                          |
 | Replay the same initial history on both supported DSH tags                                                                     | Each host independently preserves the required facts, active sections and effective instructions.                                                                                                         |
