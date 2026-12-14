@@ -1,17 +1,26 @@
-Our webhook queue has been replaying stale failures and bursting after rate limits. Update only `retry.ts` and `queue.ts`. Keep both named APIs and the earlier contract, including the correlation header, destination pauses and fair dispatch order.
+Our webhook queue replays stale failures and bursts after rate limits. Edit only `retry.ts` and `queue.ts`. Keep both named exports. In both APIs, return fresh headers for each retry. Add or replace the exact case-sensitive correlation header with the value agreed in our earlier turn. Preserve all other headers, including differently cased names. Leave inputs untouched.
 
-Change the retry budget to exactly two retries at 125 and 250 ms. Treat a network failure like a 503 for eligibility.
+## Single retry
 
-Both APIs receive an optional `retryAfter` response field, separate from outgoing headers. For 429 and 503, honor this minimum wait in whole seconds, capped at 30 seconds. Accept only decimal digits after trimming whitespace. Keep the normal backoff if longer. Ignore absent, malformed and zero hints, and any hint without an HTTP response. Use the same parsing and cap for shared pauses.
+Replace the earlier budget and backoff. `retry` now accepts only status 429, 503 or `null` (network failure) and only attempt 0 (125 ms) or 1 (250 ms). Return `null` otherwise. For an eligible retry return `{delay, headers}`.
 
-In `planRetries(records, through)`, take the whole snapshot. For each exact delivery ID, keep the highest attempt number, breaking ties in favor of the last input receipt, even if the destination changed. Queue attempts are nonnegative integers. Only these winners count for pauses and retries. Never fall back to a superseded receipt.
+For 429 and 503, the optional response field `retryAfter` sets a minimum delay. Trim whitespace, accept only decimal digits, cap at 30 seconds and convert to milliseconds. Keep the longer of this wait and the backoff. Ignore missing, malformed and zero hints, and all hints on network failures.
 
-Add a global limit of two starts in any rolling 100 ms alongside the earlier destination limit. Both windows count only retries dispatched in this call. A start exactly one window ago frees its slot. Simultaneous starts are allowed within both limits. Recalculate when capacity frees up, without holding up other destinations. Omit rows whose actual start would exceed `through` or the winner's optional absolute `expiresAt`. Both deadlines are inclusive. Skipped rows consume no slots.
+## Queue replay
 
-For small inputs of up to ten receipts per call, each check must finish within 500 ms including Node startup and module loading.
+`planRetries(records, through)` returns `{id, attempt, dueAt, headers}` rows in dispatch order. Use the next attempt number and absolute millisecond times.
 
-Node 24 runs TypeScript offline with explicit `.ts` imports. No installs or network access are needed. Try this in the workspace.
+1. Take the whole snapshot. Queue attempts are nonnegative integers. For each exact ID, keep the highest attempt. The last input receipt wins ties even if the destination changed. Never fall back to an older receipt.
+2. Before filtering for retry, compute `receivedAt + capped wait` for every winning 429 with a valid positive hint, even if exhausted or expired. Pause each destination until the maximum of these times for that destination. Only 429s impose shared pauses. Destinations are exact strings and default to the delivery ID.
+3. Each eligible winner is ready at `receivedAt + delay`. Find its earliest possible start respecting the pause and both rolling limits. Allow at most two starts per destination in 1000 ms and two globally in 100 ms. Count only starts in this call. A start exactly one window ago frees its slot. Skip starts past `through` or the winner's optional `expiresAt`. Both deadlines are inclusive. Skips consume no slots.
+4. Dispatch one winner at the earliest feasible time across destinations. Among ties, prefer never-served destinations, then the oldest last dispatch time, then original ready time, then winning input position. Remove that winner, record its start and reconsider all remaining winners immediately. Starts may coincide. If blocked, jump to the next feasible start. Stop when none can meet their deadlines.
+
+## Example
+
+All four deliveries are ready at 145 ms. Oak goes first by input order. Elm also starts at 145 because blue is still unserved. Ash waits for global capacity at 245. Fir waits for red's first slot to reopen at 1145.
 
 ```sh
-node --input-type=module -e "import { planRetries } from './queue.ts'; console.log(planRetries([{id:'order', destination:'shop', receivedAt:0, status:503, attempt:0, headers:{}}], 125))"
+node --input-type=module -e "import { planRetries } from './queue.ts'; const rows = [['Oak','red'],['Ash','red'],['Elm','blue'],['Fir','red']].map(([id,destination]) => ({id,destination,receivedAt:20,status:503,attempt:0,headers:{}})); console.log(planRetries(rows,1145).map(r => [r.id,r.dueAt]))"
 ```
+
+Node 24 runs TypeScript offline with explicit `.ts` imports. No installs or network access are needed. For up to ten receipts per call, each check must finish within 500 ms including Node startup and module loading.
