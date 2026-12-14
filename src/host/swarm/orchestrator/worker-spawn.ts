@@ -13,9 +13,19 @@ import {
 import { assembleSystemPrompt, type PromptCapabilities } from '@shared/prompts'
 import type { WakeLogger } from '@host/wake'
 import type { WorkspaceManager } from '@host/workspace'
-import type { CreatedMemberBinding, SwarmAgentAdapter, SwarmTurnDelivery } from '../adapter.ts'
+import type {
+  CreatedMemberBinding,
+  ForkSourceSpec,
+  SwarmAgentAdapter,
+  SwarmTurnDelivery,
+} from '../adapter.ts'
 import type { SwarmAddArgs } from './command-schemas.ts'
-import { createAddFailure, preflightAddWorkers, SwarmAddCodedError } from './add-preflight.ts'
+import {
+  createAddFailure,
+  preflightAddWorkers,
+  SwarmAddCodedError,
+  type ValidatedAddPlan,
+} from './add-preflight.ts'
 import { resolveMemberRole } from './helpers.ts'
 
 export interface WorkerSpawnDeps {
@@ -87,6 +97,60 @@ function buildRuntimeAddFailure(
   }
 }
 
+function currentForkSource(
+  deps: WorkerSpawnDeps,
+  plan: ValidatedAddPlan,
+  target: string,
+): ForkSourceSpec | null {
+  const { forkSource, forkSnapshot } = plan
+  if (forkSource === null) return null
+  const source = deps.board.member(forkSource.name) ?? forkSource
+  const sourceState = deriveForkSourceState(source)
+  return {
+    name: source.name,
+    conversationId: forkSource.conversation_id,
+    ...(forkSource.dsh_session_id !== undefined ? { dshSessionId: forkSource.dsh_session_id } : {}),
+    ...(forkSnapshot !== null ? { snapshot: forkSnapshot } : {}),
+    sourceState,
+    forkNotice: buildForkNotice({
+      sourceConversationId: forkSource.conversation_id ?? source.name,
+      oldArtifactDir: join(deps.artifactDir, source.name),
+      newArtifactDir: join(deps.artifactDir, target),
+    }),
+    forkPreamble: buildForkPreamble({ target, source: source.name, sourceState }),
+  }
+}
+
+function initialAssignment(
+  board: Board,
+  member: SwarmMemberRecord,
+  posted: AppendPostResult,
+  brief: string,
+  fork: ForkSourceSpec | null,
+): SwarmTurnDelivery {
+  const updates =
+    posted.seq > member.last_read_seq + 1
+      ? board
+          .visibleTo(member)
+          .filter((msg) => msg.seq > member.last_read_seq && msg.seq < posted.seq)
+      : []
+  const messages = [...updates, posted.message]
+  const assignment =
+    fork === null ? brief : [fork.forkNotice, fork.forkPreamble, posted.message.text].join('\n\n')
+  const notes = updates.map(
+    (msg) => `[board] #${String(msg.seq)} @${msg.agent} in #${msg.channel}: ${msg.text}`,
+  )
+  return {
+    kind: 'assignment',
+    reason: 'assignment',
+    text: [assignment, ...notes].join('\n\n'),
+    messages,
+    triggerSeq: posted.seq,
+    seqs: messages.map((msg) => msg.seq),
+    briefSeq: posted.seq,
+  }
+}
+
 export async function executeAddWorkers(
   deps: WorkerSpawnDeps,
   adder: SwarmMemberRecord,
@@ -96,8 +160,7 @@ export async function executeAddWorkers(
   if (!preflight.ok) {
     return preflight
   }
-  const { requests, homeChannel, effectiveChannels, model, forkSource, forkSnapshot } =
-    preflight.plan
+  const { requests, homeChannel, effectiveChannels, model, forkSource } = preflight.plan
   try {
     const added: Array<Readonly<Record<string, unknown>>> = []
     const startedNames: string[] = []
@@ -106,26 +169,6 @@ export async function executeAddWorkers(
       const request = requests[index]!
       const role = resolveMemberRole(request.name)
       const narrator = isNarratorMember({ name: request.name, role })
-      const forkNotice =
-        forkSource !== null
-          ? buildForkNotice({
-              sourceConversationId: forkSource.conversation_id ?? forkSource.name,
-              oldArtifactDir: join(deps.artifactDir, forkSource.name),
-              newArtifactDir: join(deps.artifactDir, request.name),
-            })
-          : null
-      const forkSourceState =
-        forkSource !== null
-          ? (forkSnapshot?.sourceState ?? deriveForkSourceState(forkSource))
-          : null
-      const forkPreamble =
-        forkSource !== null && forkSourceState !== null
-          ? buildForkPreamble({
-              target: request.name,
-              source: forkSource.name,
-              sourceState: forkSourceState,
-            })
-          : null
       const briefText = `@${request.name} ${request.brief}`
 
       let workspace: WorkspaceDescriptor | null = null
@@ -133,6 +176,7 @@ export async function executeAddWorkers(
       let binding: CreatedMemberBinding
       let posted: AppendPostResult
       let updatedMember: SwarmMemberRecord
+      let assignment: SwarmTurnDelivery
       try {
         workspace = deps.workspaces.create({
           memberName: request.name,
@@ -163,7 +207,7 @@ export async function executeAddWorkers(
           fork_of: forkSource !== null ? forkSource.name : null,
           boardToolsUnlocked: true,
         }
-        deps.board.addMember(pendingInput)
+        const pending = deps.board.addMember(pendingInput)
 
         let briefPost: Promise<AppendPostResult> | undefined
         const appendBrief = (): Promise<AppendPostResult> =>
@@ -177,30 +221,13 @@ export async function executeAddWorkers(
           role,
           model,
           brief: request.brief,
-          beforeActivate: async () => {
-            await appendBrief()
-          },
+          beforeActivate: async () =>
+            initialAssignment(deps.board, pending, await appendBrief(), briefText, null).text,
           systemPrompt: assembled.fullText,
           promptSections: assembled.sections,
           workspace,
           addedBy: adder.name,
-          forkFrom:
-            forkSource !== null && forkNotice !== null && forkPreamble !== null
-              ? {
-                  name: forkSource.name,
-                  conversationId: forkSource.conversation_id,
-                  ...(forkSource.dsh_session_id !== undefined
-                    ? { dshSessionId: forkSource.dsh_session_id }
-                    : {}),
-                  ...(forkSnapshot !== null
-                    ? { snapshot: forkSnapshot, sourceState: forkSnapshot.sourceState }
-                    : forkSourceState !== null
-                      ? { sourceState: forkSourceState }
-                      : {}),
-                  forkNotice,
-                  forkPreamble,
-                }
-              : null,
+          forkFrom: currentForkSource(deps, preflight.plan, request.name),
         })
         created = true
 
@@ -213,6 +240,13 @@ export async function executeAddWorkers(
         })
 
         posted = await appendBrief()
+        assignment = initialAssignment(
+          deps.board,
+          pending,
+          posted,
+          request.brief,
+          currentForkSource(deps, preflight.plan, request.name),
+        )
         deps.board.markRead(request.name, posted.seq)
         updatedMember = deps.board.transitionMember(request.name, {
           type: 'complete_assignment',
@@ -243,18 +277,6 @@ export async function executeAddWorkers(
         workspace,
       })
 
-      const assignment: SwarmTurnDelivery = {
-        kind: 'assignment',
-        reason: 'assignment',
-        text:
-          forkNotice !== null && forkPreamble !== null
-            ? `${forkNotice}\n\n${forkPreamble}\n\n${briefText}`
-            : request.brief,
-        messages: [posted.message],
-        triggerSeq: posted.seq,
-        seqs: [posted.seq],
-        briefSeq: posted.seq,
-      }
       queueMicrotask(() => {
         if (deps.isClosed()) return
         Promise.resolve(deps.adapter.deliverTurn(updatedMember, assignment)).catch(
