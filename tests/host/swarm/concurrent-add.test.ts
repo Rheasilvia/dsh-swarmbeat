@@ -83,16 +83,21 @@ it('does not acknowledge a pending mention when the worker posts a progress upda
   await swarm.executeTool('coordinator', 'post_message', { text: '@alpha use two retries' })
   await swarm.executeTool('alpha', 'post_message', { text: '[checkpoint] editing the retry loop' })
 
-  expect(swarm.checkStop('alpha')).toMatchObject({
+  const stop = swarm.checkStop('alpha')
+  expect(stop).toMatchObject({
     allow: false,
     unread: [{ seq: 2, text: '@alpha use two retries' }],
   })
   expect(swarm.board.member('alpha')?.last_read_seq).toBe(1)
-  expect(await swarm.executeTool('alpha', 'swarm_wait', { since: 3 })).toMatchObject({
-    parked: false,
-    blocked: true,
-  })
-  await swarm.executeTool('alpha', 'read_board', { since: 1 })
+  const wait = await swarm.executeTool('alpha', 'swarm_wait', { since: 3 })
+  expect(wait).toMatchObject({ parked: false, blocked: true })
+  if (stop.allow) throw new Error('expected a park guard')
+  expect(stop.note).toContain('since=1')
+  expect(wait['note']).toContain('since=1')
+  const page = await swarm.executeTool('alpha', 'read_board', { since: 1 })
+  expect(page['messages']).toContainEqual(
+    expect.objectContaining({ seq: 2, text: '@alpha use two retries' }),
+  )
   expect(swarm.checkStop('alpha')).toEqual({ allow: true })
 })
 
