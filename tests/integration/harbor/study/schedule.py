@@ -102,6 +102,12 @@ def main():
     run_schedule(plan, archives, folder, args.jobs, args.max_usd)
 
 
+def write_difficulty(folder, progress):
+    report = json.dumps(progress, indent=2)
+    (folder / "difficulty.json").write_text(report)
+    print(report, flush=True)
+
+
 def run_schedule(plan, archives, folder, jobs, limit):
     calibration = plan["design"] == "single"
     progress = calibration_summary(plan, folder) if calibration else None
@@ -136,12 +142,11 @@ def run_schedule(plan, archives, folder, jobs, limit):
                     for group in blocks(plan, progress)
                     if group[0] not in in_flight
                 ]
-                if not groups and not active:
-                    progress = read_calibration(plan, folder)
-                report = json.dumps(progress, indent=2)
-                (folder / "difficulty.json").write_text(report)
-                print(report, flush=True)
-    if progress:
+                if groups or active:
+                    write_difficulty(folder, progress)
+    if calibration:
+        progress = read_calibration(plan, folder)
+        write_difficulty(folder, progress)
         count = sum(task["attempted"] for task in progress.values())
         ready = sum(task["status"] == "ready" for task in progress.values())
         print(
