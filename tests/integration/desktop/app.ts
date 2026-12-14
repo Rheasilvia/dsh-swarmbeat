@@ -38,6 +38,9 @@ export class Desktop {
     const page = context.pages()[0] ?? (await context.waitForEvent('page'))
     this.page = page
     page.setDefaultTimeout(15000)
+    await page.addLocatorHandler(view(page).button('Continue'), async (notice) => {
+      await notice.click()
+    })
     page.on('pageerror', (e) => this.errors.push(e.name))
     const session = await context.newCDPSession(page)
     await session.send('Network.enable')
@@ -71,17 +74,15 @@ export class Desktop {
       .getByRole('navigation', { name: 'Global panels' })
       .getByRole('button', { name: 'Plugins' })
     await plugins.waitFor()
-    for (const label of ['Continue', 'Close']) {
-      if (
-        await button(label)
-          .waitFor({ timeout: 900 })
-          .then(
-            () => true,
-            () => false,
-          )
-      )
-        await button(label).click()
-    }
+    if (
+      await button('Close')
+        .waitFor({ timeout: 900 })
+        .then(
+          () => true,
+          () => false,
+        )
+    )
+      await button('Close').click()
     return page
   }
 

@@ -120,14 +120,6 @@ async function run() {
     await page.goto(url)
     const { button } = view(page)
     await button('Plugins').waitFor()
-    const notice = button('Continue')
-    if (
-      await notice.waitFor({ timeout: 1200 }).then(
-        () => true,
-        () => false,
-      )
-    )
-      await notice.click()
   }
 
   browser = await chromium.launch({
@@ -141,6 +133,9 @@ async function run() {
   const tab = await browser.newPage({ locale: 'en-US', viewport: { width: 1570, height: 920 } })
   page = tab
   tab.setDefaultTimeout(12500)
+  await tab.addLocatorHandler(view(tab).button('Continue'), async (notice) => {
+    await notice.click()
+  })
 
   const errors: string[] = []
   report['pageErrors'] = errors
