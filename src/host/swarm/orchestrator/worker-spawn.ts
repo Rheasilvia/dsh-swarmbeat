@@ -33,6 +33,7 @@ export interface WorkerSpawnDeps {
   readonly adapter: SwarmAgentAdapter
   readonly maxLiveWorkers: number
   readonly reservedWorkerNames: Set<string>
+  readonly missedMentions: Map<string, Set<number>>
   readonly artifactDir: string
   readonly isClosed: () => boolean
   readonly startMonitorTimer: (name: string) => void
@@ -44,6 +45,8 @@ async function cleanupFailedMemberSpawn(
   memberName: string,
   workspace: WorkspaceDescriptor | null,
   created: boolean,
+  start: number,
+  attemptedBrief: number | undefined,
 ): Promise<void> {
   if (deps.adapter.cleanupFailedMember !== undefined) {
     await Promise.resolve(deps.adapter.cleanupFailedMember(memberName)).catch(() => undefined)
@@ -52,6 +55,20 @@ async function cleanupFailedMemberSpawn(
     if (failedMember !== null) {
       await Promise.resolve(deps.adapter.stopMember(failedMember)).catch(() => undefined)
     }
+  }
+  const failed = deps.board.member(memberName)
+  if (failed && !failed.killed && deps.board.head > start) {
+    const pending = deps.missedMentions.get(memberName) ?? new Set<number>()
+    for (const msg of deps.board.visibleTo(failed)) {
+      if (
+        msg.seq > start &&
+        msg.seq !== attemptedBrief &&
+        deps.board.concerns(failed, msg, { mentionsOnly: true })
+      ) {
+        pending.add(msg.seq)
+      }
+    }
+    if (pending.size) deps.missedMentions.set(memberName, pending)
   }
   deps.board.removePendingMember(memberName)
   deps.workspaces.remove(workspace)
@@ -134,11 +151,15 @@ function initialAssignment(
   fork: ForkSourceSpec | null,
 ): SwarmTurnDelivery {
   const member = requireDispatchTarget(deps, target)
+  const pending = deps.missedMentions.get(target)
   const updates =
-    posted.seq > member.last_read_seq + 1
+    pending || posted.seq > member.last_read_seq + 1
       ? deps.board
           .visibleTo(member)
-          .filter((msg) => msg.seq > member.last_read_seq && msg.seq < posted.seq)
+          .filter(
+            (msg) =>
+              (msg.seq > member.last_read_seq || pending?.has(msg.seq)) && msg.seq < posted.seq,
+          )
       : []
   const messages = [...updates, posted.message]
   const assignment =
@@ -180,6 +201,8 @@ export async function executeAddWorkers(
       let workspace: WorkspaceDescriptor | null = null
       let created = false
       let binding: CreatedMemberBinding
+      const start = deps.board.head
+      let attemptedBrief: number | undefined
       let posted: AppendPostResult
       try {
         workspace = deps.workspaces.create({
@@ -216,11 +239,16 @@ export async function executeAddWorkers(
         let briefPost: Promise<AppendPostResult> | undefined
         const appendBrief = (): Promise<AppendPostResult> => {
           requireDispatchTarget(deps, request.name)
-          return (briefPost ??= deps.board.append({
-            agent: adder.name,
-            text: briefText,
-            channel: homeChannel,
-          }))
+          return (briefPost ??= deps.board
+            .append({
+              agent: adder.name,
+              text: briefText,
+              channel: homeChannel,
+            })
+            .then((entry) => {
+              attemptedBrief = entry.seq
+              return entry
+            }))
         }
         binding = await deps.adapter.createMember({
           name: request.name,
@@ -259,8 +287,16 @@ export async function executeAddWorkers(
           type: 'complete_assignment',
           briefSeq: posted.seq,
         })
+        deps.missedMentions.delete(request.name)
       } catch (error) {
-        await cleanupFailedMemberSpawn(deps, request.name, workspace, created)
+        await cleanupFailedMemberSpawn(
+          deps,
+          request.name,
+          workspace,
+          created,
+          start,
+          attemptedBrief,
+        )
         if (startedNames.length > 0) {
           maybeMarkCoordinatorUnlockPending(deps.board, adder.name)
         }

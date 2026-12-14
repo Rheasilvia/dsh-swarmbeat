@@ -105,6 +105,7 @@ export class SwarmOrchestrator {
       lifecycle: this.lifecycle,
       maxLiveWorkers: this.maxLiveWorkers,
       reservedWorkerNames: new Set(),
+      missedMentions: new Map(),
       artifactDir: this.artifactDir,
       openBoard: () => this.openBoard(),
       isClosed: () => this.isClosed(),

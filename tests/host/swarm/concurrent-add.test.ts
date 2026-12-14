@@ -101,6 +101,30 @@ it('does not acknowledge a pending mention when the worker posts a progress upda
   expect(swarm.checkStop('alpha')).toEqual({ allow: true })
 })
 
+it('keeps a pending correction when a rejected assignment is retried by name', async () => {
+  const { swarm, adapter, add } = setup()
+  expect(await add('coordinator', 'alpha')).toMatchObject({ ok: true })
+  swarm.onTurnStart('alpha')
+  adapter.recordCompletedTurn('alpha', [{ role: 'assistant', content: 'original limit is five' }])
+  const create = adapter.createMember.bind(adapter)
+  vi.spyOn(swarm.adapter, 'createMember').mockImplementationOnce(async (spec) => {
+    const binding = create(spec)
+    await swarm.executeTool('alpha', 'post_message', { text: '@helper use only two' })
+    return binding
+  })
+  vi.spyOn(swarm.adapter, 'deliverTurn').mockRejectedValueOnce(new Error('offline'))
+  expect(await add('coordinator', 'helper', { fork: 'alpha' })).toMatchObject({ ok: false })
+  expect(await add('coordinator', 'helper', { fork: 'alpha' })).toMatchObject({ ok: true })
+  const child = adapter.getConversationsSnapshot()['helper']!
+  const prompt = child.messages
+    .slice(child.fork?.atMessage)
+    .map((msg) => msg.content)
+    .join(' ')
+  expect(prompt.match(/@helper use only two/g)).toHaveLength(1)
+  expect(prompt.match(/@helper check retries/g)).toHaveLength(1)
+  expect(swarm.board.member('helper')?.last_read_seq).toBe(4)
+})
+
 it('delivers corrections received while starting a fork once with its initial assignment', async () => {
   const { swarm, adapter, add } = setup()
   expect(await add('coordinator', 'alpha')).toMatchObject({ ok: true })
