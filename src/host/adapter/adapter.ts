@@ -121,9 +121,9 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
       agent = this.registry.resolveAgentByName(this.ctx, member.name)
       if (agent === null) throw new Error(`cannot dispatch to unavailable worker @${member.name}`)
     } else {
-      if (this.disposed) return
+      if (this.disposed) throw new Error('cannot wake after swarm disposal')
       agent = await this.ensureLiveAgent(member)
-      if (agent === null) return
+      if (agent === null) throw new Error(`cannot wake unavailable member @${member.name}`)
     }
     agent.followup(
       makeBoardWakeMessage(delivery.text, {

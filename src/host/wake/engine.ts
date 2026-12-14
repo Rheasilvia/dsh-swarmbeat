@@ -233,20 +233,43 @@ export class WakeEngine {
       mentionsOnly: false,
     })
     const lastMessage = messages[messages.length - 1]
-    if (lastMessage !== undefined) {
-      this.board.markSeen(name, lastMessage.seq)
-    }
+    const before = { ...member }
+    const head = this.board.head
     this.board.transitionMember(name, { type: 'wake' })
     const delivery = this.buildDelivery(member, messages, {
       reason: wakeReason,
       triggerSeq: context.triggerSeq ?? null,
     })
     try {
-      await this.onWake?.(member, delivery)
+      await this.onWake?.(before, delivery)
     } catch (error) {
       const text = error instanceof Error ? (error.stack ?? error.message) : String(error)
       this.logger.error(`wake ${name} failed: ${text}`)
+      if (
+        this.closed ||
+        this.board.member(name) !== member ||
+        member.status !== 'working' ||
+        isMemberWakeBlocked(member, this.board.finished)
+      )
+        return null
+      if (before.status === 'stopped') {
+        this.board.transitionMember(name, { type: 'stop', waitSince: before.wait_since })
+      } else if (before.paused) {
+        this.board.transitionMember(name, { type: 'pause_quota', waitSince: before.wait_since })
+      } else {
+        this.board.transitionMember(name, {
+          type: 'park',
+          since: before.wait_since,
+          mentionsOnly: before.wake_mode !== 'anything',
+        })
+      }
+      const next = this.unreadFor(member, head, { mentionsOnly: member.wake_mode !== 'anything' })
+      if (next.length > 0)
+        this.scheduleWake(name, { reason: 'board_moved', triggerSeq: next.at(-1)?.seq ?? null })
+      return null
     }
+    if (lastMessage && this.board.member(name) === member)
+      this.board.markSeen(name, lastMessage.seq)
     return delivery
   }
 
@@ -300,10 +323,11 @@ export class WakeEngine {
     const guard = this.checkStop(name)
     if (!guard.allow) {
       const lastUnread = guard.unread[guard.unread.length - 1]
-      await this.wake(name, {
+      const delivered = await this.wake(name, {
         reason: 'park_guard',
         triggerSeq: lastUnread?.seq ?? null,
       })
+      if (!delivered) return { action: 'none' }
       return {
         action: 'woke',
         blocked: true,
@@ -340,10 +364,8 @@ export class WakeEngine {
   ): Promise<SettleTurnResult> {
     const last = messages[messages.length - 1]
     if (last !== undefined) {
-      await this.wake(name, {
-        reason,
-        triggerSeq: last.seq,
-      })
+      const delivered = await this.wake(name, { reason, triggerSeq: last.seq })
+      if (!delivered) return { action: 'none' }
     }
     return { action: 'woke', messages }
   }
