@@ -153,6 +153,7 @@ it('keeps relative links valid in contributor and release guides', () => {
     'docs/agents/triage-labels.md',
     '.agents/skills/dsh-compatibility/SKILL.md',
     '.agents/skills/dsh-integration-test/SKILL.md',
+    '.agents/skills/harbor-evaluation/SKILL.md',
     '.agents/skills/project-docs/SKILL.md',
     '.agents/skills/release/SKILL.md',
     '.agents/skills/swarm-protocol/SKILL.md',

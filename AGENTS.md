@@ -14,7 +14,9 @@ Use [swarm-protocol](.agents/skills/swarm-protocol/SKILL.md) for activation, per
 
 ### Release and integration
 
-Use [swarm-ui](.agents/skills/swarm-ui/SKILL.md) for artwork and client review, [dsh-integration-test](.agents/skills/dsh-integration-test/SKILL.md) for isolated Web and Electron runs, [dsh-compatibility](.agents/skills/dsh-compatibility/SKILL.md) for host changes and [project-docs](.agents/skills/project-docs/SKILL.md) for bilingual guides. Use [release](.agents/skills/release/SKILL.md) to verify one local candidate. All six skills are contributor tools and stay outside the plugin package.
+Use [swarm-ui](.agents/skills/swarm-ui/SKILL.md) for artwork and client review, [dsh-integration-test](.agents/skills/dsh-integration-test/SKILL.md) for isolated Web and Electron runs, [dsh-compatibility](.agents/skills/dsh-compatibility/SKILL.md) for host changes and [project-docs](.agents/skills/project-docs/SKILL.md) for bilingual guides. Use [release](.agents/skills/release/SKILL.md) to verify one local candidate.
+
+Use [harbor-evaluation](.agents/skills/harbor-evaluation/SKILL.md) to design Harbor tasks, calibrate difficulty and compare scheduling policies. All seven skills are contributor tools and stay outside the plugin package.
 
 ### Issue tracker
 
