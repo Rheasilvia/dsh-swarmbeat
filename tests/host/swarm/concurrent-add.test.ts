@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { expect, it, onTestFinished } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
 import { SwarmOrchestrator } from '@host/swarm'
 import { ScriptedSwarmAdapter } from './scripted/adapter.ts'
 
@@ -56,4 +56,19 @@ it('preserves one worker, its ownership and its brief when callers compete for a
   expect(swarm.board.posts().filter((post) => post.text.includes('@left'))).toEqual([
     expect.objectContaining({ agent: caller, text: '@left check retries' }),
   ])
+})
+
+it('publishes the cold brief once before a host starts the first turn during creation', async () => {
+  const { swarm, adapter, add } = setup()
+  const create = adapter.createMember.bind(adapter)
+  const atActivation: string[] = []
+  vi.spyOn(swarm.adapter, 'createMember').mockImplementationOnce(async (spec) => {
+    await spec.beforeActivate?.()
+    atActivation.push(...swarm.board.posts().map((post) => post.text))
+    return create(spec)
+  })
+
+  expect(await add('coordinator', 'alpha')).toMatchObject({ ok: true })
+  expect(atActivation).toEqual(['@alpha check retries'])
+  expect(swarm.board.head).toBe(1)
 })

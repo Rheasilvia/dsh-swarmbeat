@@ -165,11 +165,21 @@ export async function executeAddWorkers(
         }
         deps.board.addMember(pendingInput)
 
+        let briefPost: Promise<AppendPostResult> | undefined
+        const appendBrief = (): Promise<AppendPostResult> =>
+          (briefPost ??= deps.board.append({
+            agent: adder.name,
+            text: briefText,
+            channel: homeChannel,
+          }))
         binding = await deps.adapter.createMember({
           name: request.name,
           role,
           model,
           brief: request.brief,
+          beforeActivate: async () => {
+            await appendBrief()
+          },
           systemPrompt: assembled.fullText,
           promptSections: assembled.sections,
           workspace,
@@ -202,11 +212,7 @@ export async function executeAddWorkers(
           ...(binding.dshSessionId !== undefined ? { dsh_session_id: binding.dshSessionId } : {}),
         })
 
-        posted = await deps.board.append({
-          agent: adder.name,
-          text: briefText,
-          channel: homeChannel,
-        })
+        posted = await appendBrief()
         deps.board.markRead(request.name, posted.seq)
         updatedMember = deps.board.transitionMember(request.name, {
           type: 'complete_assignment',
