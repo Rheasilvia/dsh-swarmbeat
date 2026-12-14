@@ -56,7 +56,7 @@ uv run --locked python -m scripts.smoke --prepare --archive "$TGZ" --ledger "$RU
 
 ## Run paid trials
 
-Every `--live` command sends synthetic task content to DeepSeek and incurs charges. Require explicit authorization and a spending cap. Supply `DEEPSEEK_API_KEY` only in the controller environment. Keep requests, logs, receipts and ledgers private under `.scratch/harbor/`.
+Every `--live` command sends synthetic task content to DeepSeek and incurs charges. Use paid inference only when the user authorizes it. Honor the manifest cap and any lower user limit. Supply `DEEPSEEK_API_KEY` only in the controller environment. Keep requests, logs, receipts and ledgers private under `.scratch/harbor/`.
 
 ### Check live delivery
 
@@ -87,7 +87,7 @@ The 48 planned slots are an upper bound. Each wave runs one `shipped` attempt pe
 
 Require all six statuses to be `ready`. After eight attempts, fewer than two valid results leave a task incomplete. Otherwise, passing every valid trial means a ceiling and failing every valid trial means a floor. Stop on corrupt evidence, provider errors or budget aborts. Only interrupted calibration can resume. Append `--resume` to the same command for a contiguous per-task prefix with matching plan, replay key, attempts and ledger.
 
-For a changed task, compute its digest with `runner.plan.fixture_digest` and update the suite lock. Freeze both plans again, replay and recalibrate in a fresh study directory. Preserve earlier spending. The pilot rechecks both controls, the frozen inputs, raw results and ledger against the paid calibration evidence. Changes to the measurement code can invalidate earlier controls.
+Calibration binds the entire pilot plan, including the `handoff` wording, even on resume. For a changed task, compute its digest with `runner.plan.fixture_digest` and update the suite lock. After any pilot plan change, freeze both plans again, replay and recalibrate in a fresh study directory. Preserve earlier spending. The pilot rechecks both controls, the frozen inputs, raw results and ledger against the paid calibration evidence. Changes to the measurement code can invalidate earlier controls.
 
 ### Screen the candidate
 

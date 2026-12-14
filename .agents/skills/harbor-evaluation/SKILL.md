@@ -5,14 +5,15 @@ description: Design and qualify Harbor tasks, run SwarmBeat scheduling policy co
 
 # Harbor evaluation
 
-Use the [runner guide](../../../tests/integration/harbor/README.md) for commands and the [study design](../../../docs/specs/scheduling-policy-evaluation.md) for comparison rules. Default to offline work. Live inference needs explicit authorization covering the experiment and spending limit. Neither this skill nor an available key grants it.
+Use the [runner guide](../../../tests/integration/harbor/README.md) for commands and the [study design](../../../docs/specs/scheduling-policy-evaluation.md) for comparison rules. Default to offline work. Use paid inference only when the user authorizes it. Honor the manifest cap and any lower user limit.
 
 ## Qualify the tasks
 
 1. Give each [Track A task](../../../tests/fixtures/harbor/tasks/dev) an independently checkable deliverable. Specify available offline tools and allowed files. Leave the scheduling choice to the model. Keep answers and hidden checks outside the agent workspace. Verify oracle, no-op and single-omission rewards (1, 0, 0) and the missed check ID.
 2. Freeze the baseline, candidate, packed archive, configuration, DSH host, model, sampling, timeouts and budget. Vary only approved wording. Use disposable Full Access containers, synthetic inputs and a fresh profile per trial. Keep `DEEPSEEK_API_KEY` on the controller and raw evidence private under `.scratch/harbor/`.
 3. Script identical starting files, ended turns, facts, board and worker states without live inference. Apply each arm at activation for pre-`/beat` history and from startup for post-`/beat` history. Replay both plans. Verify activation, permissions, fork boundaries and matched requests. Confirm the bounded live smoke before paid screening.
-4. Calibrate each task on the shipped baseline. Stop at the first valid pass and valid failure or eight attempts. A verified paid timeout consumes a slot without supplying a verdict. Require every task to be ready. For a ceiling, add interacting requirements or evidence across files. For a floor, check solvability, tooling and ambiguous instructions. Replace or revise the task, update its digest, replay and recalibrate the frozen suite within the remaining budget.
+4. Calibrate each task on the shipped baseline. Calibration binds the frozen pilot plan, including the `handoff` wording, even on resume. Stop at the first valid pass and valid failure or eight attempts. A verified paid timeout consumes a slot without supplying a verdict. Require every task to be ready.
+5. For a ceiling, add interacting requirements or evidence across files. For a floor, check solvability, tooling and ambiguous instructions. Replace or revise the task and update its digest. Any pilot plan change requires fresh replay and calibration within the remaining budget.
 
 ## Interpret the pilot
 
