@@ -296,3 +296,17 @@ it('keeps channel mentions readable across filtered pages and subscription chang
   expect(page).toMatchObject({ messages: [{ seq: 3 }, { seq: 6 }], note: null })
   expect(swarm.checkStop('alpha')).toEqual({ allow: true })
 })
+
+it('does not address a kill confirmation to a numbered worker with the same base name', async () => {
+  const { swarm, add } = setup()
+  expect(await add('coordinator', 'team-1')).toMatchObject({ ok: true })
+  swarm.onTurnStart('team-1')
+  expect(await add('team-1', 'team')).toMatchObject({ ok: true })
+  expect(
+    await swarm.executeTool('team-1', 'swarm', { action: 'kill', name: 'team' }),
+  ).toMatchObject({
+    ok: true,
+    killed: ['team'],
+  })
+  expect(swarm.checkStop('team-1')).toEqual({ allow: true })
+})

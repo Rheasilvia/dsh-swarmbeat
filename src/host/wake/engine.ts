@@ -1,6 +1,8 @@
 import type { Board } from '@host/board'
 import {
+  deriveMemberState,
   evaluateMemberPostWake,
+  isMemberStarting,
   getRoleCapabilities,
   isMemberWakeBlocked,
   seesAllChannels,
@@ -228,7 +230,8 @@ export class WakeEngine {
     const member = this.board.member(name)
     if (member === null || isMemberWakeBlocked(member, this.board.finished)) return null
     this.cancelPendingTimer(name)
-    const wakeReason = member.status === 'stopped' ? 'revive' : (context.reason ?? 'mention')
+    const wakeReason =
+      deriveMemberState(member) === 'stopped' ? 'revive' : (context.reason ?? 'mention')
     const messages = this.unreadFor(member, Math.max(member.last_read_seq, 0), {
       mentionsOnly: false,
     })
@@ -248,11 +251,12 @@ export class WakeEngine {
       if (
         this.closed ||
         this.board.member(name) !== member ||
-        member.status !== 'working' ||
+        deriveMemberState(member) !== 'working' ||
+        isMemberStarting(member) ||
         isMemberWakeBlocked(member, this.board.finished)
       )
         return null
-      if (before.status === 'stopped') {
+      if (deriveMemberState(before) === 'stopped') {
         this.board.transitionMember(name, { type: 'stop', waitSince: before.wait_since })
       } else if (before.paused) {
         this.board.transitionMember(name, { type: 'pause_quota', waitSince: before.wait_since })
@@ -294,7 +298,7 @@ export class WakeEngine {
     }
     const rawUnread = this.unreadMentions(member)
     const unread =
-      member.status === 'waiting' && member.wake_mode !== 'working'
+      deriveMemberState(member) === 'waiting' && member.wake_mode !== 'working'
         ? rawUnread.filter((msg) => msg.seq <= member.wait_since)
         : rawUnread
     const firstUnread = unread[0]
@@ -335,7 +339,7 @@ export class WakeEngine {
         note: guard.note,
       }
     }
-    if (member.status === 'waiting' && member.wake_mode !== 'working') {
+    if (deriveMemberState(member) === 'waiting' && member.wake_mode !== 'working') {
       const mentionsOnly = member.wake_mode !== 'anything'
       const pendingAfterWait = this.unreadFor(member, member.wait_since, { mentionsOnly })
       if (pendingAfterWait.length > 0) {
@@ -375,7 +379,7 @@ export class WakeEngine {
     if (this.closed) return
     const current = this.board.member(name)
     if (current === null || isMemberWakeBlocked(current, this.board.finished)) return
-    if (current.status === 'working' && current.wake_mode === 'working') return
+    if (deriveMemberState(current) === 'working' && current.wake_mode === 'working') return
     await this.wake(name, context)
   }
 }
