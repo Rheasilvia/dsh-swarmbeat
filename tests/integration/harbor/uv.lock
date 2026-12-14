@@ -1906,9 +1906,11 @@ version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
     { name = "harbor" },
+    { name = "httpx" },
     { name = "openenv" },
     { name = "pydantic" },
     { name = "pyyaml" },
+    { name = "starlette" },
     { name = "tomli-w" },
 ]
 
@@ -1920,9 +1922,11 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "harbor", specifier = "==0.25.0" },
+    { name = "httpx", specifier = "==0.28.1" },
     { name = "openenv", specifier = "==1.0.0" },
     { name = "pydantic", specifier = ">=2.12,<3" },
     { name = "pyyaml", specifier = ">=6,<7" },
+    { name = "starlette", specifier = "==1.10.0" },
     { name = "tomli-w", specifier = ">=1.2,<2" },
 ]
 
