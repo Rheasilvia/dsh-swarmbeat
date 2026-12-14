@@ -1,0 +1,59 @@
+import json
+
+from openenv.harbor.deepseek_harness import DSH_KEY_ENV, InterceptDeepSeekHarness
+
+
+class SwarmBeat(InterceptDeepSeekHarness):
+    @staticmethod
+    def name():
+        return "swarmbeat-local"
+
+    def get_version_command(self):
+        return "dsh --version"
+
+    def configure(self, plan: dict, config: dict):
+        self.host = plan["host"]
+        self.driver = config
+        self._intercept_config.update(
+            web_fetch=False,
+            effort="high" if plan["thinking"] else "none",
+            context_window=plan["pricing"]["context_tokens"],
+            max_tokens=plan["sampling"]["max_tokens"],
+        )
+
+    async def install(self, environment):
+        await self.exec_as_agent(
+            environment,
+            command=(
+                'set -eu; test "$(dsh --version)" = "$PIN"; '
+                'test -z "${DEEPSEEK_API_KEY+x}"; test ! -e /tests/test.sh; '
+                'test ! -e /tmp/receipt.json; test "$HOME" = /opt/isolated; '
+                'cd "$DSH_HOME/profiles/custom"; '
+                'echo "$ENTRY  node_modules/dsh-swarmbeat/lib/index.js" | sha256sum --check -; '
+                'cp pnpm-lock.yaml /logs/agent/profile-lock.yaml; '
+                'cp /opt/cli/pnpm-lock.yaml /logs/agent/cli-lock.yaml'
+            ),
+            env={"PIN": self.host, "ENTRY": self.driver["installedHost"]},
+        )
+
+    async def run(self, instruction, environment, context):
+        patch = [
+            *self._patch(),
+            {"id": "swarmbeat", "config": {"maxLiveWorkers": self.driver["maxLiveWorkers"]}},
+            {"insert": [{"id": "local-driver", "name": "/opt/probe/driver.ts", "config": self.driver}]},
+        ]
+        await self._upload_config_text(
+            environment,
+            content=json.dumps(patch),
+            remote_path="/tmp/driver.yml",
+            filename="driver.yml",
+        )
+        await self.exec_as_agent(
+            environment,
+            command=(
+                "set -eu; chmod 444 /tmp/driver.yml; "
+                "sh /opt/probe/start.sh > /logs/agent/status.log 2>&1; "
+                "cp /tmp/receipt.json /logs/agent/receipt.json"
+            ),
+            env={"GOAL": instruction.strip(), DSH_KEY_ENV: self._intercept_config["api_key"]},
+        )
