@@ -9,6 +9,7 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from .evidence import validate_evidence
 from .provider import ScriptedProvider
 from .stage import FIXTURES, stage
 
@@ -98,16 +99,19 @@ def run_trial(plan: dict, index: int, archive: Path, output: Path, script: Path 
     errors = provider.errors
     if not outcome.ok or outcome.error or not raw or raw.get("exception_info"):
         errors.append(outcome.exception_type or "Invalid Harbor trial")
-    if not receipt or receipt.get("commandRuns") != 1 or receipt.get("deliveries") != 1:
-        errors.append("Missing activation")
+    children = set(provider.counts) - {"root", "other"}
+    errors.extend(validate_evidence(
+        raw, receipt, config, plan["host"], plan["suite"]["verifier"], children
+    ))
     if not provider.counts["root"] or outcome.n_turns != sum(provider.counts.values()):
         errors.append("Incomplete capture")
     result = {
         "key": row["key"],
         "trial_id": outcome.trial_name,
+        "harbor_id": raw.get("id"),
         "valid": not errors,
         "errors": errors,
-        "driver_exit": receipt.get("exit"),
+        "driver_exit": "timeout" if outcome.exception_type == "AgentTimeoutError" else receipt.get("exit"),
         "finished": receipt.get("finished"),
         "verifier": raw.get("verifier_environment_mode"),
         "track": plan["suite"]["track"],

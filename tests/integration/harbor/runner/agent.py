@@ -22,19 +22,26 @@ class SwarmBeat(InterceptDeepSeekHarness):
         )
 
     async def install(self, environment):
-        await self.exec_as_agent(
+        installation = await self.exec_as_agent(
             environment,
             command=(
                 'set -eu; test "$(dsh --version)" = "$PIN"; '
                 'test -z "${DEEPSEEK_API_KEY+x}"; test ! -e /tests/test.sh; '
                 'test ! -e /tmp/receipt.json; test "$HOME" = /opt/isolated; '
                 'cd "$DSH_HOME/profiles/custom"; '
-                'echo "$ENTRY  node_modules/dsh-swarmbeat/lib/index.js" | sha256sum --check -; '
+                'sha256sum node_modules/dsh-swarmbeat/lib/index.js; '
                 'cp pnpm-lock.yaml /logs/agent/profile-lock.yaml; '
                 'cp /opt/cli/pnpm-lock.yaml /logs/agent/cli-lock.yaml'
             ),
-            env={"PIN": self.host, "ENTRY": self.driver["installedHost"]},
+            env={"PIN": self.host},
         )
+        digest = installation.stdout.split()[0]
+        (self.logs_dir / "installation.json").write_text(json.dumps({
+            "installedHost": digest,
+            "host": self.host,
+        }))
+        if digest != self.driver["installedHost"]:
+            raise ValueError("Installed host digest mismatch before inference")
 
     async def run(self, instruction, environment, context):
         patch = [

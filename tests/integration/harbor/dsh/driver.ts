@@ -5,6 +5,20 @@ import { settle } from './settle.ts'
 import type { DriverConfig, DriverContext } from './context.ts'
 import { observeHarborPermissions } from './permissions.ts'
 
+function rejectedForCapacity(text: string) {
+  try {
+    const result: unknown = JSON.parse(text)
+    return (
+      typeof result === 'object' &&
+      result !== null &&
+      'code' in result &&
+      result.code === 'quota_exceeded'
+    )
+  } catch {
+    return false
+  }
+}
+
 async function run(ctx: DriverContext, config: DriverConfig) {
   const permissions = observeHarborPermissions(ctx)
   const agents = new Map<string, Agent>()
@@ -52,6 +66,13 @@ async function run(ctx: DriverContext, config: DriverConfig) {
     commandRuns: events.filter((event) => event.type === 'command/run').length,
     commandResults: events.filter((event) => event.type === 'command/done').length,
     deliveries,
+    quotaRejected: events.some(
+      (event) =>
+        event.type === 'tool/result' &&
+        event.data.message.content.some(
+          (part) => part.type === 'text' && rejectedForCapacity(part.text),
+        ),
+    ),
   }
   writeFileSync('/tmp/receipt.json', JSON.stringify(receipt))
 }
