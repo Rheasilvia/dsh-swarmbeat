@@ -170,7 +170,7 @@ def test_paid_deadline_consumes_a_slot_without_substituting_for_a_valid_failure(
         tmp_path,
         6,
         exit="timeout",
-        elapsed_seconds=304,
+        elapsed_seconds=plan["timeouts"]["trial_seconds"],
         errors=["Trial deadline expired"],
         verifier=None,
     )
@@ -411,7 +411,7 @@ def test_timeout_with_an_open_reservation_is_visible_and_blocks_more_spend(tmp_p
         tmp_path,
         6,
         exit="timeout",
-        elapsed_seconds=304,
+        elapsed_seconds=plan["timeouts"]["trial_seconds"] + 4,
         errors=["Trial deadline expired"],
         usage=[None],
         spend_usd=None,

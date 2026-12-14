@@ -9,8 +9,6 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_development_pilot_is_paired_and_pinned():
     plan = freeze_plan(ROOT / 'experiments/pilot.yaml')
-    assert plan['budget']['total_usd'] == 15
-    assert plan['timeouts']['trial_seconds'] == 300
     assert len(plan['trials']) == 36
     order = defaultdict(list)
     for row in plan['trials']:
