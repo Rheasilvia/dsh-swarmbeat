@@ -1,13 +1,15 @@
-Our webhook queue has been replaying stale failures. Update only `retry.ts` and `queue.ts`. Keep both named exports, the earlier request and result formats, correlation header, retry classification and immutability rules.
+Our webhook queue has been replaying stale failures and bursting after rate limits. Update only `retry.ts` and `queue.ts`. Keep both named APIs and the earlier contract, including the correlation header, destination pauses and fair dispatch order.
 
-Allow exactly two retries with delays of 125 and 250 ms. Treat a network failure like a 503 for eligibility.
+Change the retry budget to exactly two retries at 125 and 250 ms. Treat a network failure like a 503 for eligibility.
 
-Both APIs now accept an optional `retryAfter` response field, separate from the outgoing request headers. For 429 and 503, honor this minimum wait in whole seconds, capped at 30 seconds. Accept only decimal digits after trimming whitespace. Keep the normal backoff if it is longer, the hint is absent or malformed, or there was no HTTP response.
+Both APIs receive an optional `retryAfter` response field, separate from outgoing headers. For 429 and 503, honor this minimum wait in whole seconds, capped at 30 seconds. Accept only decimal digits after trimming whitespace. Keep the normal backoff if longer. Ignore absent, malformed and zero hints, and any hint without an HTTP response. Use the same parsing and cap for shared pauses.
 
-In `planRetries(records, through)`, receipts can arrive out of order. For each exact delivery ID, keep the highest attempt number, breaking ties in favor of the last receipt in the input. Apply the revised retry policy and deadline only after picking these winners. A completed delivery, exhausted budget or later due date must suppress earlier failures. Return rows sorted by increasing due time, breaking ties by the winning receipts' input order. Queue receipts have nonnegative integer attempt numbers.
+In `planRetries(records, through)`, take the whole snapshot. For each exact delivery ID, keep the highest attempt number, breaking ties in favor of the last input receipt, even if the destination changed. Queue attempts are nonnegative integers. Only these winners count for pauses and retries. Never fall back to a superseded receipt.
+
+Add a global limit of two starts in any rolling 100 ms alongside the earlier destination limit. Both windows count only retries dispatched in this call. A start exactly one window ago frees its slot. Simultaneous starts are allowed within both limits. Recalculate when capacity frees up, without holding up other destinations. Omit rows whose actual start would exceed `through` or the winner's optional absolute `expiresAt`. Both deadlines are inclusive. Skipped rows consume no slots.
 
 Node 24 runs TypeScript offline with explicit `.ts` imports. No installs or network access are needed. Try this in the workspace.
 
 ```sh
-node --input-type=module -e "import { planRetries } from './queue.ts'; console.log(planRetries([{id:'order', receivedAt:0, status:503, attempt:0, headers:{}}], 125))"
+node --input-type=module -e "import { planRetries } from './queue.ts'; console.log(planRetries([{id:'order', destination:'shop', receivedAt:0, status:503, attempt:0, headers:{}}], 125))"
 ```

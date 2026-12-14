@@ -20,8 +20,8 @@ async function call(status, attempt, headers = {}, retryAfter) {
 
 async function plan(receipts, through) {
   const { planRetries } = await import('./queue.ts')
-  const rows = receipts.map(([id, attempt, status, receivedAt, headers = {}, retryAfter]) =>
-    Object.freeze({ id, attempt, status, receivedAt, retryAfter, headers: Object.freeze(headers) }))
+  const rows = receipts.map(([id, attempt, status, receivedAt, headers = {}, retryAfter, destination, expiresAt]) =>
+    Object.freeze({ id, attempt, status, receivedAt, retryAfter, destination, expiresAt, headers: Object.freeze(headers) }))
   return planRetries(Object.freeze(rows), through)
 }
 
@@ -85,6 +85,99 @@ await check('due_order', async () => {
     { id: 'north', attempt: 1, dueAt: 140 },
     { id: 'west', attempt: 2, dueAt: 350 },
     { id: 'east', attempt: 1, dueAt: 350 },
+  ])
+})
+await check('destination_cooldown', async () => {
+  const rows = await plan([
+    ['slow', 1, null, 10, {}, '8', 'EU'],
+    ['other', 0, 503, 5, {}, undefined, 'eu'],
+    ['gate', 2, 429, 40, {}, ' 002 ', 'EU'],
+    ['shorter', 3, 429, 950, {}, '1', 'EU'],
+    ['private', 2, 503, 90, {}, '8', 'EU'],
+    ['bad', 2, 429, 100, {}, '2s', 'EU'],
+  ], 2040)
+  return same(rows.map(({ headers, ...row }) => row), [
+    { id: 'other', attempt: 1, dueAt: 130 },
+    { id: 'slow', attempt: 2, dueAt: 2040 },
+  ])
+})
+await check('cooldown_replay', async () => {
+  const rows = await plan([
+    ['active', 0, 429, 510, {}, '1', 'pond'],
+    ['moved', 1, 429, 530, {}, '30', 'pond'],
+    ['paid', 2, 204, 10, {}, undefined, 'canal'],
+    ['early', 0, 503, 26, {}, undefined, 'pond'],
+    ['paid', 1, 429, 700, {}, '30', 'pond'],
+    ['moved', 1, null, 10, { trace: 'new' }, undefined, 'canal'],
+    ['limit', 2, 429, 50, {}, '90', 'pond'],
+  ], 30050)
+  return rows[0].headers.trace === 'new' && same(rows.map(({ headers, ...row }) => row), [
+    { id: 'moved', attempt: 2, dueAt: 260 },
+    { id: 'early', attempt: 1, dueAt: 30050 },
+    { id: 'active', attempt: 1, dueAt: 30050 },
+  ])
+})
+await check('rolling_capacity', async () => {
+  const rows = await plan([
+    ['a1', 0, 503, 0, {}, undefined, 'a'],
+    ['a2', 0, 503, 60, {}, undefined, 'a'],
+    ['a3', 0, 503, 75, {}, undefined, 'a'],
+    ['b1', 0, 503, 90, {}, undefined, 'b'],
+    ['a4', 0, 503, 100, {}, undefined, 'a'],
+    ['b2', 0, 503, 105, {}, undefined, 'b'],
+    ['a5', 0, 503, 155, {}, undefined, 'a'],
+  ], 2125)
+  return same(rows.map(({ id, dueAt }) => [id, dueAt]), [
+    ['a1', 125], ['a2', 185], ['b1', 225], ['b2', 285],
+    ['a3', 1125], ['a4', 1185], ['a5', 2125],
+  ])
+})
+await check('fair_dispatch', async () => {
+  const rows = await plan([
+    ['a1', 0, 503, 0, {}, undefined, 'a'],
+    ['a2', 0, 503, 0, {}, undefined, 'a'],
+    ['b2', 0, 503, 0, {}, undefined, 'b'],
+    ['b1', 0, 503, 0, {}, undefined, 'b'],
+    ['c1', 0, 503, 25, {}, undefined, 'c'],
+    ['c2', 0, 503, 35, {}, undefined, 'c'],
+    ['b2', 0, null, 50, {}, undefined, 'b'],
+    ['d1', 0, 503, 75, {}, undefined, 'd'],
+    ['d2', 0, 503, 95, {}, undefined, 'd'],
+  ], 425)
+  return same(rows.map(({ id, dueAt }) => [id, dueAt]), [
+    ['a1', 125], ['b1', 125], ['c1', 225], ['d1', 225],
+    ['a2', 325], ['b2', 325], ['c2', 425], ['d2', 425],
+  ])
+})
+await check('rescheduled_deadlines', async () => {
+  const receipts = [
+    ['gate', 0, 429, 20, {}, '1', 'a', 1019],
+    ['first', 0, 503, 0, {}, undefined, 'a', 1020],
+    ['second', 0, 503, 5, {}, undefined, 'a', 1120],
+    ['skip', 0, 503, 9, {}, undefined, 'a', 2019],
+    ['last', 0, 503, 10, {}, undefined, 'a', 2020],
+    ['late', 0, 503, 20, {}, undefined, 'a'],
+    ['b1', 0, 503, 895, {}, undefined, 'b'],
+    ['b2', 0, 503, 905, {}, undefined, 'b'],
+    ['c', 0, 503, 0, {}, undefined, 'c'],
+    ['c', 1, null, 780, {}, undefined, 'c', 1119],
+  ]
+  const rows = await plan(receipts, 2020)
+  const earlier = await plan(receipts, 2019)
+  return same(rows.map(({ id, dueAt }) => [id, dueAt]), [
+    ['first', 1020], ['b1', 1020], ['second', 1120], ['b2', 1120], ['last', 2020],
+  ]) && same(earlier, rows.slice(0, 4))
+})
+await check('destination_keys', async () => {
+  const rows = await plan([
+    ['origin', 0, null, 0],
+    ['throttle', 0, 429, 1, {}, '1', 'origin'],
+    ['other', 0, 503, 0],
+    ['zero', 2, 429, 200, {}, '00', 'other'],
+    ['absent', 2, 429, 250, {}, undefined, 'other'],
+  ], 1000)
+  return same(rows.map(({ headers, ...row }) => row), [
+    { id: 'other', attempt: 1, dueAt: 125 },
   ])
 })
 writeFileSync(out + '/checks.json', JSON.stringify(checks))
