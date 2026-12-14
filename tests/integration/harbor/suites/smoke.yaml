@@ -1,0 +1,7 @@
+track: A
+verifier: separate
+tasks:
+  - id: smoke
+    split: dev
+    category: independent
+    sha256: 14a529d23e8cb39b2b4e83834515b327ec0ba381bf987281dfffdaadfe82c013

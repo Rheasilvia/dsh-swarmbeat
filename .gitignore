@@ -10,3 +10,7 @@ node_modules/
 .DS_Store
 .scratch/*
 !.scratch/.gitkeep
+
+.venv/
+__pycache__/
+.pytest_cache/

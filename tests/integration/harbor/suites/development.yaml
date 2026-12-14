@@ -1,0 +1,27 @@
+track: A
+verifier: separate
+tasks:
+  - id: aliases
+    split: dev
+    category: follow-up
+    sha256: afb143c56b4b290123bc5291a1598b26feaf7733c05184dffa9cc8269a40bfb5
+  - id: migration
+    split: dev
+    category: handoff
+    sha256: edefcdebc7991674a6f588ef0a7a5c0c80b197a8afc661fa26675c8fb2345130
+  - id: ledger
+    split: dev
+    category: independent
+    sha256: 9349381ccdc800374cfdd06a24ec60fc715734298641151dd03abb747451a5ff
+  - id: drift
+    split: dev
+    category: investigation
+    sha256: e34dc547d9bc57d643301c5416d95eb420ec21c182bf7570b3b3fd26ba7f5961
+  - id: retry
+    split: dev
+    category: multi-turn
+    sha256: bdc3fe97027de334456ba1c8513d42da1aa9103b5f2d4dabceda0e9eab7c7818
+  - id: review
+    split: dev
+    category: verification
+    sha256: a9d62e30cb17e74c5f6bf73f9ec240e333aafc2edaba6449ee2b34eccc9ea6e4
