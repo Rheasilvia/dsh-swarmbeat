@@ -103,7 +103,6 @@ export class SwarmOrchestrator {
       workspaces: this.workspaces,
       adapter: this.adapter,
       lifecycle: this.lifecycle,
-      logger: this.logger,
       maxLiveWorkers: this.maxLiveWorkers,
       reservedWorkerNames: new Set(),
       artifactDir: this.artifactDir,

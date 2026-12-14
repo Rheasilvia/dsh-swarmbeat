@@ -11,7 +11,6 @@ import {
   type WorkspaceDescriptor,
 } from '@shared'
 import { assembleSystemPrompt, type PromptCapabilities } from '@shared/prompts'
-import type { WakeLogger } from '@host/wake'
 import type { WorkspaceManager } from '@host/workspace'
 import type {
   CreatedMemberBinding,
@@ -32,11 +31,9 @@ export interface WorkerSpawnDeps {
   readonly board: Board
   readonly workspaces: WorkspaceManager
   readonly adapter: SwarmAgentAdapter
-  readonly logger: WakeLogger
   readonly maxLiveWorkers: number
   readonly reservedWorkerNames: Set<string>
   readonly artifactDir: string
-  readonly openBoard: () => string
   readonly isClosed: () => boolean
   readonly startMonitorTimer: (name: string) => void
   readonly promptCapabilities?: Partial<PromptCapabilities>
@@ -121,16 +118,25 @@ function currentForkSource(
   }
 }
 
+function requireDispatchTarget(deps: WorkerSpawnDeps, name: string): SwarmMemberRecord {
+  const target = deps.board.member(name)
+  if (deps.isClosed() || deps.board.finished || target === null || target.killed) {
+    throw new Error(`cannot dispatch an assignment to inactive member @${name}`)
+  }
+  return target
+}
+
 function initialAssignment(
-  board: Board,
-  member: SwarmMemberRecord,
+  deps: WorkerSpawnDeps,
+  target: string,
   posted: AppendPostResult,
   brief: string,
   fork: ForkSourceSpec | null,
 ): SwarmTurnDelivery {
+  const member = requireDispatchTarget(deps, target)
   const updates =
     posted.seq > member.last_read_seq + 1
-      ? board
+      ? deps.board
           .visibleTo(member)
           .filter((msg) => msg.seq > member.last_read_seq && msg.seq < posted.seq)
       : []
@@ -175,8 +181,6 @@ export async function executeAddWorkers(
       let created = false
       let binding: CreatedMemberBinding
       let posted: AppendPostResult
-      let updatedMember: SwarmMemberRecord
-      let assignment: SwarmTurnDelivery
       try {
         workspace = deps.workspaces.create({
           memberName: request.name,
@@ -207,22 +211,24 @@ export async function executeAddWorkers(
           fork_of: forkSource !== null ? forkSource.name : null,
           boardToolsUnlocked: true,
         }
-        const pending = deps.board.addMember(pendingInput)
+        deps.board.addMember(pendingInput)
 
         let briefPost: Promise<AppendPostResult> | undefined
-        const appendBrief = (): Promise<AppendPostResult> =>
-          (briefPost ??= deps.board.append({
+        const appendBrief = (): Promise<AppendPostResult> => {
+          requireDispatchTarget(deps, request.name)
+          return (briefPost ??= deps.board.append({
             agent: adder.name,
             text: briefText,
             channel: homeChannel,
           }))
+        }
         binding = await deps.adapter.createMember({
           name: request.name,
           role,
           model,
           brief: request.brief,
           beforeActivate: async () =>
-            initialAssignment(deps.board, pending, await appendBrief(), briefText, null).text,
+            initialAssignment(deps, request.name, await appendBrief(), briefText, null).text,
           systemPrompt: assembled.fullText,
           promptSections: assembled.sections,
           workspace,
@@ -231,7 +237,7 @@ export async function executeAddWorkers(
         })
         created = true
 
-        deps.board.updateMemberMetadata(request.name, {
+        const member = deps.board.updateMemberMetadata(request.name, {
           conversation_id: binding.conversationId,
           ...(binding.dshSubagentName !== undefined
             ? { dsh_subagent_name: binding.dshSubagentName }
@@ -240,15 +246,16 @@ export async function executeAddWorkers(
         })
 
         posted = await appendBrief()
-        assignment = initialAssignment(
-          deps.board,
-          pending,
+        const assignment = initialAssignment(
+          deps,
+          request.name,
           posted,
           request.brief,
           currentForkSource(deps, preflight.plan, request.name),
         )
+        await deps.adapter.deliverTurn(member, assignment)
         deps.board.markRead(request.name, posted.seq)
-        updatedMember = deps.board.transitionMember(request.name, {
+        deps.board.transitionMember(request.name, {
           type: 'complete_assignment',
           briefSeq: posted.seq,
         })
@@ -275,15 +282,6 @@ export async function executeAddWorkers(
         fork_of: forkSource !== null ? forkSource.name : null,
         brief_seq: posted.seq,
         workspace,
-      })
-
-      queueMicrotask(() => {
-        if (deps.isClosed()) return
-        Promise.resolve(deps.adapter.deliverTurn(updatedMember, assignment)).catch(
-          (error: unknown) => {
-            deps.logger.error(`worker ${request.name} failed: ${String(error)}`)
-          },
-        )
       })
     }
 

@@ -275,7 +275,9 @@ export class ScriptedSwarmAdapter implements SwarmAgentAdapter {
       }
       return
     }
-    await this.runTurn(member.name, delivery)
+    setImmediate(() => {
+      void this.runTurn(member.name, delivery)
+    })
   }
 
   switchModel(member: SwarmMemberRecord, _model: string, notice: string): void {
