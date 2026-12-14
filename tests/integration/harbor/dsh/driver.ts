@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import { attribution } from './attribution.ts'
 import { settle } from './settle.ts'
 import type { DriverConfig, DriverContext } from './context.ts'
 import { observeHarborPermissions } from './permissions.ts'
@@ -65,6 +66,7 @@ async function run(ctx: DriverContext, config: DriverConfig) {
     finished: swarm.board.finished,
     maxLiveWorkers: swarm.maxLiveWorkers,
     permissions: permissions(roster),
+    telemetry: attribution(agents, roster),
     wording: wording(roster),
     members: roster.map(({ name }) => name),
     commandRuns: events.filter((event) => event.type === 'command/run').length,

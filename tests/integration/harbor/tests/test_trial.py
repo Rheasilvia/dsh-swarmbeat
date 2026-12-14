@@ -39,6 +39,8 @@ def test_real_beat_docker_trial_delivers_once_and_grades_separately(
     assert result["calls"] > 0
     record = attempt / "raw" / result["trial_id"] / "agent" / "installation.json"
     image = json.loads(record.read_text())["image_sha256"]
+    assert result["image_sha256"] == image
+    assert result["receipt"]["activeWorkers"] == ["reviewer"]
     assert image.startswith("sha256:") and len(image) == 71
     assert result["receipt"]["permissions"] == {
         "preset": "danger-full-access",
@@ -76,6 +78,7 @@ def test_coordinator_only_idle_is_also_a_stall(tmp_path: Path, archive: Path):
     result = run_trial(plan, 0, archive, tmp_path / "attempt", script)
     assert result["valid"] and result["driver_exit"] == "stalled_without_done"
     assert result["receipt"]["members"] == ["coordinator"]
+    assert result["receipt"]["activeWorkers"] == []
     assert result["reward"] == 0
 
 
