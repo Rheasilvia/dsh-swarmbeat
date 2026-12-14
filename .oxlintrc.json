@@ -17,6 +17,7 @@
     "/lib/**",
     "/dist/**",
     "node_modules/**",
+    "**/.venv/**",
     "/coverage/**",
     "/.dsh-dev/**",
     ".dependency-cruiser.cjs"

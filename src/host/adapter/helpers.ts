@@ -1,8 +1,8 @@
 import { mkdirSync } from 'node:fs'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { SessionId } from '@deepseek-ai/dsh-session'
 import { boundContextSummary, createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
-import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { CreateMemberSpec, SwarmTurnDelivery } from '@host/swarm'
 
 declare module '@deepseek-ai/dsh-llm' {
@@ -98,25 +98,6 @@ export function formatInitialAssignmentPrompt(spec: CreateMemberSpec): string {
   return parts.join('\n\n')
 }
 
-export function truncateToCompletedTurnPrefix(
-  events: readonly SessionEvent[],
-): readonly SessionEvent[] {
-  let lastBoundary = events.length
-  let openTurnStartIndex: number | null = null
-  for (let i = 0; i < events.length; i += 1) {
-    const type = events[i]?.type
-    if (type === 'turn/start') {
-      openTurnStartIndex = i
-    } else if (type === 'turn/end') {
-      openTurnStartIndex = null
-      lastBoundary = i + 1
-    }
-  }
-  return openTurnStartIndex !== null
-    ? events.slice(0, openTurnStartIndex)
-    : events.slice(0, lastBoundary)
-}
-
 export function grantSessionWritableRoot(
   ctx: Context,
   session: Agent['session'],
@@ -134,4 +115,21 @@ export function grantSessionWritableRoot(
   mkdirSync(directory, { recursive: true })
   const dispose = sandboxPolicy.registerWritableRoot(session, directory)
   disposers.push(dispose)
+}
+
+export async function flushLiveSession(ctx: Context, agent: Agent): Promise<void> {
+  const sessions = ctx.reflect.get('sessions') as
+    | {
+        readonly get?: (id: SessionId) => Agent['session'] | undefined
+        readonly flush?: (session: Agent['session']) => Promise<boolean>
+      }
+    | undefined
+  if (
+    sessions !== undefined &&
+    typeof sessions.get === 'function' &&
+    typeof sessions.flush === 'function' &&
+    sessions.get(agent.id) === agent.session
+  ) {
+    await sessions.flush(agent.session).catch(() => undefined)
+  }
 }

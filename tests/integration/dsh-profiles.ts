@@ -12,9 +12,24 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { createServer } from 'node:http'
+import { createRequire } from 'node:module'
 import { arch, platform, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { z } from 'zod'
+
+const require = createRequire(import.meta.url)
+const semver = z
+  .object({
+    valid: z.function({ input: [z.string()], output: z.string().nullable() }),
+    satisfies: z.function({
+      input: [z.string(), z.string(), z.object({ includePrerelease: z.boolean() }).optional()],
+      output: z.boolean(),
+    }),
+  })
+  .parse(require('semver'))
+const enginesDsh = z
+  .object({ engines: z.object({ dsh: z.string() }) })
+  .parse(JSON.parse(readFileSync('package.json', 'utf8'))).engines.dsh
 
 const observation = z.object({
   commands: z.boolean(),
@@ -209,7 +224,13 @@ try {
   await once(model, 'listening')
   const identity = await run(root, ['--version'])
   strictEqual(identity.code, 0, identity.stderr)
-  const version = z.enum(['0.2.2-rc.5', '0.3.0-rc.1']).parse(identity.stdout.trim())
+  const version = identity.stdout.trim()
+  strictEqual(
+    semver.valid(version) !== null &&
+      semver.satisfies(version, enginesDsh, { includePrerelease: true }),
+    true,
+    `Unsupported DSH runtime ${version} for engines.dsh=${enginesDsh}`,
+  )
   const profiles: Profile[] = ['sdk-minimal', 'custom', 'sdk', 'acp', 'headless']
   if (version.startsWith('0.3.')) profiles.push('sdk-preset')
   for (const profile of profiles) {

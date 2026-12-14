@@ -1,5 +1,6 @@
 import {
   NATIVE_MEMBER_KEYS,
+  SWARM_ADD_ERROR_CODES,
   SWARM_DEFAULT_PAGE_BYTES,
   SWARM_MAX_LIVE_WORKERS_DEFAULT,
   SWARM_MAX_POST_BYTES,
@@ -18,9 +19,11 @@ import {
 } from './constants.ts'
 import {
   applyMemberLifecycleTransition,
+  deriveForkSourceState,
   deriveMemberState,
   evaluateMemberPostWake,
   formatMemberParkedOn,
+  isMemberStarting,
   isMemberWakeBlocked,
   normalizeMemberPhase,
   type MemberLifecyclePatch,
@@ -74,6 +77,7 @@ import type {
   BoardRecord,
   ConversationId,
   DecoratedBoardMessage,
+  ForkSourceState,
   NativeMemberRecord,
   NativeMembersFile,
   RuntimeMemberRecord,
@@ -97,6 +101,7 @@ import type {
   SwarmToolName,
   SwarmWakeMode,
   SwarmWorkspaceMode,
+  SwarmAddErrorCode,
   WorkspaceDescriptor,
 } from './types.ts'
 import {
@@ -136,11 +141,13 @@ export {
   buildForkPreamble,
   buildModelSwitchNotice,
   DecoratedBoardMessageSchema,
+  deriveForkSourceState,
   deriveMemberState,
   evaluateMemberPostWake,
   formatMemberParkedOn,
   getRoleCapabilities,
   isAuxiliaryMember,
+  isMemberStarting,
   isMemberWakeBlocked,
   isMonitorMember,
   isMonitorName,
@@ -162,6 +169,7 @@ export {
   ROLE_CAPABILITIES,
   seesAllChannels,
   stripCode,
+  SWARM_ADD_ERROR_CODES,
   SWARM_DEFAULT_PAGE_BYTES,
   SWARM_MAX_LIVE_WORKERS_DEFAULT,
   SWARM_MAX_POST_BYTES,
@@ -201,6 +209,7 @@ export type {
   DecoratedBoardMessage,
   ForkNoticeOptions,
   ForkPreambleOptions,
+  ForkSourceState,
   MemberLifecyclePatch,
   MemberLifecycleTransition,
   MemberPostWakeDecision,
@@ -238,6 +247,7 @@ export type {
   SwarmToolName,
   SwarmWakeMode,
   SwarmWorkspaceMode,
+  SwarmAddErrorCode,
   WorkspaceDescriptor,
 }
 

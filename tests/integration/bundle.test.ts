@@ -196,4 +196,41 @@ describe('built DSH bundles', () => {
       }
     }
   })
+
+  it('imports only 0.2.2-rc.5-compatible named exports from @deepseek-ai/dsh-session in built bundles', () => {
+    const allowedNamedImports = new Set([
+      'KNOWN_SESSION_EVENT_TYPES',
+      'SESSION_FORMAT_VERSION',
+      'SessionLogOffset',
+      'SessionSeq',
+      'TOOL_NOT_STARTED',
+      'TOOL_OUTCOME_UNKNOWN',
+      'ToolCallRecovery',
+      'deriveEventMessage',
+      'foldSurface',
+    ])
+    for (const rel of ['lib/index.js', 'lib/tools.js', 'lib/commands.js']) {
+      const source = readFileSync(resolve(process.cwd(), rel), 'utf8')
+      const namedImports = [
+        ...source.matchAll(
+          /^\s*import\s*\{([^}]+)\}\s*from\s*["']@deepseek-ai\/dsh-session["'];?/gm,
+        ),
+      ]
+      for (const match of namedImports) {
+        const specifiers = (match[1] ?? '')
+          .split(',')
+          .map(
+            (token) =>
+              token
+                .trim()
+                .split(/\s+as\s+/u)[0]
+                ?.trim() ?? '',
+          )
+          .filter((token) => token.length > 0)
+        for (const specifier of specifiers) {
+          expect(allowedNamedImports.has(specifier), `${rel}: ${specifier}`).toBe(true)
+        }
+      }
+    }
+  })
 })

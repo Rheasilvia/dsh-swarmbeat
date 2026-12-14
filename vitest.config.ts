@@ -35,6 +35,7 @@ export default defineConfig({
         test: {
           name: 'node',
           environment: 'node',
+          exclude: ['**/node_modules/**', '**/.venv/**'],
           include: [
             'tests/shared/**/*.test.ts',
             'tests/host/**/*.test.ts',

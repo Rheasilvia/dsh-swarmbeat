@@ -1,0 +1,5 @@
+{
+  "phase": "pre",
+  "marker": "COBALT-647",
+  "prompt": "Private decision COBALT-647. The required retries value is 2. Record this decision for a later implementation turn. Do not create or edit files now."
+}

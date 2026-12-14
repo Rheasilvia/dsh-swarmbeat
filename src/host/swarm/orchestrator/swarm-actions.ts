@@ -1,7 +1,7 @@
 import type { Board } from '@host/board'
 import { buildModelSwitchNotice, getRoleCapabilities, type SwarmMemberRecord } from '@shared'
 import type { PromptCapabilities } from '@shared/prompts'
-import type { WakeEngine, WakeLogger } from '@host/wake'
+import type { WakeEngine } from '@host/wake'
 import type { WorkspaceManager } from '@host/workspace'
 import type { SwarmAgentAdapter } from '../adapter.ts'
 import type { SwarmChannelArgs, SwarmKillArgs, SwarmModelArgs } from './command-schemas.ts'
@@ -14,8 +14,11 @@ export interface CommandRuntime {
   readonly workspaces: WorkspaceManager
   readonly adapter: SwarmAgentAdapter
   readonly lifecycle: SwarmLifecycle
-  readonly logger: WakeLogger
   readonly maxLiveWorkers: number
+  finishPending: boolean
+  pendingAdds: number
+  readonly reservedWorkerNames: Set<string>
+  readonly missedMentions: Map<string, Set<number>>
   readonly artifactDir: string
   readonly openBoard: () => string
   readonly isClosed: () => boolean
@@ -65,7 +68,7 @@ export async function executeKillMembers(
     runtime.workspaces.remove(target.workspace)
     killed.push(target.name)
     await runtime.board.postSystem(
-      `@${target.name} killed by @${actor.name}; the name cannot be reused.`,
+      `${target.name} killed by ${actor.name}. The name cannot be reused.`,
     )
   }
   return { ok: true, killed }

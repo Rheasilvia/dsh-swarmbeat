@@ -1,12 +1,70 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
-import { SwarmOrchestrator, type SwarmAgentAdapter, type SwarmTurnDelivery } from '@host/swarm'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  SwarmAddCodedError,
+  SwarmOrchestrator,
+  type SwarmAgentAdapter,
+  type SwarmTurnDelivery,
+} from '@host/swarm'
 import { ScriptedSwarmAdapter } from './scripted/adapter.ts'
 
 function createTempDir(): string {
   return mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-unit-'))
+}
+
+function expectAddError(
+  result: Readonly<Record<string, unknown>>,
+  code:
+    | 'invalid_request'
+    | 'quota_exceeded'
+    | 'source_unavailable'
+    | 'no_ended_turn'
+    | 'fork_boundary_unsupported',
+  reasonPattern?: RegExp,
+): void {
+  expect(Object.keys(result).sort()).toEqual(['code', 'ok', 'reason'])
+  expect(result['ok']).toBe(false)
+  expect(result['code']).toBe(code)
+  expect(typeof result['reason']).toBe('string')
+  if (reasonPattern !== undefined) {
+    expect(result['reason']).toMatch(reasonPattern)
+  } else {
+    expect((result['reason'] as string).length).toBeGreaterThan(0)
+  }
+}
+
+function expectPartialFailure(
+  result: Readonly<Record<string, unknown>>,
+  expected: {
+    readonly started: readonly string[]
+    readonly failed: readonly string[]
+    readonly unattempted: readonly string[]
+    readonly reasonPattern?: RegExp
+  },
+): void {
+  expect(Object.keys(result).sort()).toEqual([
+    'code',
+    'failed',
+    'ok',
+    'reason',
+    'started',
+    'unattempted',
+  ])
+  expect(result['ok']).toBe(false)
+  expect(result['code']).toBe('partial_failure')
+  expect(typeof result['reason']).toBe('string')
+  if (expected.reasonPattern !== undefined) {
+    expect(result['reason']).toMatch(expected.reasonPattern)
+  } else {
+    expect((result['reason'] as string).length).toBeGreaterThan(0)
+  }
+  expect(result['started']).toEqual(expected.started)
+  expect(result['failed']).toEqual(expected.failed)
+  expect(result['unattempted']).toEqual(expected.unattempted)
+  const combined = [...expected.started, ...expected.failed, ...expected.unattempted]
+  expect(new Set(combined).size).toBe(combined.length)
 }
 
 function wrapScriptedAdapter(
@@ -16,9 +74,12 @@ function wrapScriptedAdapter(
   return {
     createCoordinator: (spec) => base.createCoordinator(spec),
     createMember: (spec) => base.createMember(spec),
+    captureForkCursor: (source) => base.captureForkCursor(source),
+    prepareForkSnapshot: (cursor) => base.prepareForkSnapshot(cursor),
     deliverTurn: (member, delivery) => base.deliverTurn(member, delivery),
     switchModel: (member, model, notice) => base.switchModel(member, model, notice),
     stopMember: (member) => base.stopMember(member),
+    cleanupFailedMember: (memberName) => base.cleanupFailedMember(memberName),
     listModels: () => base.listModels(),
     startMonitorTimer: (name, intervalMs, onTick) =>
       base.startMonitorTimer(name, intervalMs, onTick),
@@ -40,7 +101,7 @@ describe('swarm package', () => {
     }
   })
 
-  it('enforces coordinator 1-turn unlock gate and supports all 7 swarm actions', async () => {
+  it('enforces coordinator 1-turn unlock gate and supports collaborative swarm actions', async () => {
     const root = createTempDir()
     dirs.push(root)
     const swarmDir = join(root, 'swarm-meta')
@@ -185,23 +246,27 @@ describe('swarm package', () => {
       workspace: 'share',
     })
 
-    await expect(
-      orchestrator.executeTool('coordinator', 'swarm', {
+    expectAddError(
+      await orchestrator.executeTool('coordinator', 'swarm', {
         action: 'add',
         name: 'bad',
         n: 2,
         tasks: ['a', 'b'],
         brief: 'conflict',
       }),
-    ).rejects.toThrow(/tasks or n/i)
+      'invalid_request',
+      /tasks or n/i,
+    )
 
-    await expect(
-      orchestrator.executeTool('coordinator', 'swarm', {
+    expectAddError(
+      await orchestrator.executeTool('coordinator', 'swarm', {
         action: 'add',
         name: 'bad--name',
         brief: 'double dash',
       }),
-    ).rejects.toThrow()
+      'invalid_request',
+      /invalid worker name/i,
+    )
 
     await expect(
       orchestrator.executeTool('narrator', 'post_message', { text: 'should never post' }),
@@ -238,13 +303,15 @@ describe('swarm package', () => {
       brief: 'assist worker-1',
     })
 
-    await expect(
-      orchestrator.executeTool('coordinator', 'swarm', {
+    expectAddError(
+      await orchestrator.executeTool('coordinator', 'swarm', {
         action: 'add',
         name: 'overflow',
         brief: 'exceeds maxLiveWorkers',
       }),
-    ).rejects.toThrow(/limit|max/i)
+      'quota_exceeded',
+      /limit|max/i,
+    )
 
     await expect(
       orchestrator.executeTool('coordinator', 'swarm', {
@@ -267,13 +334,15 @@ describe('swarm package', () => {
     })
     expect(existsSync(worker1Ws!)).toBe(false)
 
-    await expect(
-      orchestrator.executeTool('coordinator', 'swarm', {
+    expectAddError(
+      await orchestrator.executeTool('coordinator', 'swarm', {
         action: 'add',
         name: 'worker-1',
         brief: 'reuse killed name',
       }),
-    ).rejects.toThrow(/killed|cannot be reused/i)
+      'invalid_request',
+      /killed|cannot be reused/i,
+    )
 
     await orchestrator.executeTool('helper', 'swarm_wait', { since: 0 }).catch(() => undefined)
   })
@@ -443,14 +512,26 @@ describe('swarm package', () => {
     first.ensureCoordinator({ model: 'mock-fast' })
     first.onTurnStart('coordinator')
 
-    await expect(
-      first.executeTool('coordinator', 'swarm', {
-        action: 'add',
-        name: 'ephemeral',
-        brief: 'should roll back cleanly',
-        workspace: 'share',
-      }),
-    ).rejects.toThrow(/spawn failed intentionally/)
+    const failAddRes = await first.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'ephemeral',
+      brief: 'should roll back cleanly',
+      workspace: 'share',
+    })
+    expect(Object.keys(failAddRes).sort()).toEqual([
+      'code',
+      'failed',
+      'ok',
+      'reason',
+      'started',
+      'unattempted',
+    ])
+    expect(failAddRes['ok']).toBe(false)
+    expect(failAddRes['code']).toBe('partial_failure')
+    expect(String(failAddRes['reason'])).toMatch(/spawn failed intentionally/)
+    expect(failAddRes['started']).toEqual([])
+    expect(failAddRes['failed']).toEqual(['ephemeral'])
+    expect(failAddRes['unattempted']).toEqual([])
 
     expect(first.board.member('ephemeral')).toBeNull()
     expect(existsSync(join(swarmDir, 'workspaces', 'ephemeral'))).toBe(false)
@@ -606,13 +687,15 @@ describe('swarm package', () => {
     expect(coordReopened.phase).toBe('running')
     expect(orchestrator.board.posts().some((post) => post.text.includes('[reopened]'))).toBe(true)
 
-    await expect(
-      orchestrator.executeTool('coordinator', 'swarm', {
+    expectAddError(
+      await orchestrator.executeTool('coordinator', 'swarm', {
         action: 'add',
         name: 'helper',
         brief: 'should still forbid killed name',
       }),
-    ).rejects.toThrow(/killed|cannot be reused/i)
+      'invalid_request',
+      /killed|cannot be reused/i,
+    )
   })
 
   it('validates command payloads via Zod schemas and enforces channel ACLs uniformly', async () => {
@@ -640,14 +723,16 @@ describe('swarm package', () => {
       orchestrator.executeTool('coordinator', 'swarm', { action: 'bogus' }),
     ).rejects.toThrow(/unknown swarm action/)
 
-    await expect(
-      orchestrator.executeTool('coordinator', 'swarm', {
+    expectAddError(
+      await orchestrator.executeTool('coordinator', 'swarm', {
         action: 'add',
         name: 'bad-ws',
         brief: 'invalid workspace',
         workspace: 'invalid-mode',
       }),
-    ).rejects.toThrow(/workspace/)
+      'invalid_request',
+      /workspace/,
+    )
 
     await orchestrator.executeTool('coordinator', 'swarm', {
       action: 'add',
@@ -1056,5 +1141,1372 @@ describe('swarm package', () => {
     })
     expect(coordDone['warnings']).toEqual([])
     expect(orchestrator.board.finished).toBe(true)
+  })
+
+  it('validates single and batch swarm add preflight atomically with structured errors', async () => {
+    const root = createTempDir()
+    dirs.push(root)
+    const swarmDir = join(root, 'swarm-preflight-atomic')
+    const base = new ScriptedSwarmAdapter({
+      swarmDir,
+      workspaceRoot: root,
+      models: ['mock-fast', 'mock-backup'],
+    })
+    let createMemberCalls = 0
+    let listModelsCalls = 0
+    let stateChanges = 0
+    const adapter = wrapScriptedAdapter(base, {
+      createMember: (spec) => {
+        createMemberCalls += 1
+        return base.createMember(spec)
+      },
+      listModels: () => {
+        listModelsCalls += 1
+        return base.listModels()
+      },
+      onStateChanged: () => {
+        stateChanges += 1
+      },
+    })
+    const orchestrator = new SwarmOrchestrator({
+      dir: swarmDir,
+      swarmId: 's-preflight',
+      workspaceRoot: root,
+      maxLiveWorkers: 4,
+      adapter,
+    })
+    swarms.push(orchestrator)
+
+    orchestrator.ensureCoordinator({ model: 'mock-fast' })
+    orchestrator.onTurnStart('coordinator')
+    stateChanges = 0
+
+    const assertAtomicFailure = (
+      result: Readonly<Record<string, unknown>>,
+      code: 'invalid_request' | 'quota_exceeded' | 'source_unavailable',
+      expected: {
+        readonly createCalls: number
+        readonly head: number
+        readonly stateChanges: number
+        readonly liveWorkers: number
+      },
+    ): void => {
+      expectAddError(result, code)
+      expect(createMemberCalls).toBe(expected.createCalls)
+      expect(orchestrator.board.head).toBe(expected.head)
+      expect(stateChanges).toBe(expected.stateChanges)
+      expect(orchestrator.board.liveWorkerCount()).toBe(expected.liveWorkers)
+    }
+
+    const initialState = { createCalls: 0, head: 0, stateChanges: 0, liveWorkers: 0 }
+    const invalidNamePayloads = [
+      { action: 'add', name: '', brief: 'empty name' },
+      { action: 'add', name: 'bad--name', brief: 'double dash' },
+      { action: 'add', name: 'all', brief: 'reserved name' },
+      { action: 'add', name: 'coordinator', brief: 'reserved coordinator' },
+      { action: 'add', name: 'coordinator-1', brief: 'reserved prefix' },
+      { action: 'add', name: 'coordinator', n: 2, brief: 'reserved group' },
+      { action: 'add', name: 'a'.repeat(22), n: 10, brief: 'batch suffix exceeds 24 chars' },
+    ]
+    for (const payload of invalidNamePayloads) {
+      assertAtomicFailure(
+        await orchestrator.executeTool('coordinator', 'swarm', payload),
+        'invalid_request',
+        initialState,
+      )
+    }
+    expect(orchestrator.board.member('coordinator')?.board_tools_unlock_pending).toBe(false)
+
+    const emptyBriefRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      brief: '   ',
+    })
+    assertAtomicFailure(emptyBriefRes, 'invalid_request', initialState)
+
+    const oversizedSingle = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      brief: 'x'.repeat(65536),
+    })
+    assertAtomicFailure(oversizedSingle, 'invalid_request', initialState)
+
+    const oversizedBatch = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      tasks: ['ok', 'y'.repeat(65530)],
+      brief: 'batch overflow',
+    })
+    assertAtomicFailure(oversizedBatch, 'invalid_request', initialState)
+    expect(orchestrator.board.member('alpha-1')).toBeNull()
+
+    const placeholderSingle = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      brief: 'Ask @member and @worker to help',
+    })
+    assertAtomicFailure(placeholderSingle, 'invalid_request', initialState)
+
+    const placeholderBatch = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      tasks: ['first slice', 'second slice with @name'],
+      brief: 'Coordinate cleanly',
+    })
+    assertAtomicFailure(placeholderBatch, 'invalid_request', initialState)
+    expect(orchestrator.board.member('alpha-1')).toBeNull()
+
+    const missingChannel = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      brief: 'run in missing channel',
+      channels: ['missing'],
+    })
+    assertAtomicFailure(missingChannel, 'invalid_request', initialState)
+    expect(listModelsCalls).toBe(0)
+
+    const unknownModel = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      brief: 'run on unknown model',
+      model: 'nonexistent-model',
+    })
+    assertAtomicFailure(unknownModel, 'invalid_request', initialState)
+
+    const emptyModel = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      brief: 'run on empty model',
+      model: '',
+    })
+    assertAtomicFailure(emptyModel, 'invalid_request', initialState)
+
+    const blankModel = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      brief: 'run on blank model',
+      model: '   ',
+    })
+    assertAtomicFailure(blankModel, 'invalid_request', initialState)
+
+    const forkEmptyString = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      fork: '',
+      brief: 'fork empty string',
+    })
+    assertAtomicFailure(forkEmptyString, 'invalid_request', initialState)
+
+    const forkUnknownSource = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      fork: 'ghost',
+      brief: 'fork missing member',
+    })
+    assertAtomicFailure(forkUnknownSource, 'source_unavailable', initialState)
+
+    const forkBlankSource = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      fork: '@',
+      brief: 'fork blank name',
+    })
+    assertAtomicFailure(forkBlankSource, 'invalid_request', initialState)
+
+    const forkBadName = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'bad--fork',
+      fork: 'coordinator',
+      brief: 'fork with bad name',
+    })
+    assertAtomicFailure(forkBadName, 'invalid_request', initialState)
+
+    const listCallsBeforeQuota = listModelsCalls
+    const forkQuotaOverflow = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'forkbatch',
+      n: 5,
+      fork: 'coordinator',
+      brief: 'exceeds maxLiveWorkers',
+    })
+    assertAtomicFailure(forkQuotaOverflow, 'quota_exceeded', initialState)
+    expect(listModelsCalls).toBe(listCallsBeforeQuota)
+
+    const addGroupWorker = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'worker',
+      n: 2,
+      brief: 'Handle @worker group assignment',
+      workspace: 'share',
+    })
+    expect(addGroupWorker).toMatchObject({ ok: true })
+    expect(createMemberCalls).toBe(2)
+
+    orchestrator.onTurnStart('coordinator')
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'channel',
+      op: 'create',
+      channel: 'closed-ch',
+      topic: 'Archived channel',
+    })
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'channel',
+      op: 'archive',
+      channel: 'closed-ch',
+    })
+
+    const lateState = {
+      createCalls: 2,
+      head: orchestrator.board.head,
+      stateChanges,
+      liveWorkers: 2,
+    }
+
+    const archivedChannel = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'gamma',
+      brief: 'archived target',
+      channels: ['closed-ch'],
+    })
+    assertAtomicFailure(archivedChannel, 'invalid_request', lateState)
+
+    const listCallsBeforeBatchQuota = listModelsCalls
+    const batchQuotaN = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'extra',
+      n: 3,
+      brief: '3 more exceeds cap 4',
+      workspace: 'share',
+    })
+    assertAtomicFailure(batchQuotaN, 'quota_exceeded', lateState)
+    expect(existsSync(join(swarmDir, 'workspaces', 'extra-1'))).toBe(false)
+    expect(listModelsCalls).toBe(listCallsBeforeBatchQuota)
+
+    const batchQuotaTasks = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'taskbatch',
+      tasks: ['s1', 's2', 's3'],
+      brief: '3 tasks exceeds cap 4',
+      workspace: 'share',
+    })
+    assertAtomicFailure(batchQuotaTasks, 'quota_exceeded', lateState)
+    expect(existsSync(join(swarmDir, 'workspaces', 'taskbatch-1'))).toBe(false)
+    expect(listModelsCalls).toBe(listCallsBeforeBatchQuota)
+
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'kill',
+      name: 'worker-1',
+    })
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'dup-2',
+      brief: 'occupy second slot before batch',
+    })
+    orchestrator.onTurnStart('worker-2')
+    const dupState = {
+      createCalls: 3,
+      head: orchestrator.board.head,
+      stateChanges,
+      liveWorkers: 2,
+    }
+
+    const midBatchDuplicate = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'dup',
+      n: 2,
+      brief: 'hits existing dup-2 on second item',
+      workspace: 'share',
+    })
+    assertAtomicFailure(midBatchDuplicate, 'invalid_request', dupState)
+    expect(orchestrator.board.member('dup-1')).toBeNull()
+    expect(existsSync(join(swarmDir, 'workspaces', 'dup-1'))).toBe(false)
+
+    const killedMidBatch = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'worker',
+      n: 2,
+      brief: 'hits killed worker-1 and existing worker-2',
+    })
+    assertAtomicFailure(killedMidBatch, 'invalid_request', dupState)
+
+    const forkWithBadModel = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'forked',
+      fork: 'worker-2',
+      brief: 'invalid model on fork',
+      model: 'missing-model',
+    })
+    assertAtomicFailure(forkWithBadModel, 'invalid_request', dupState)
+  })
+
+  it('rejects starting and uninitialized fork sources synchronously with source_unavailable before listModels', async () => {
+    const root = createTempDir()
+    dirs.push(root)
+    const swarmDir = join(root, 'swarm-fork-source-unavailable')
+    const base = new ScriptedSwarmAdapter({
+      swarmDir,
+      workspaceRoot: root,
+      models: ['mock-fast'],
+    })
+    let listModelsCalls = 0
+    let createMemberCalls = 0
+    let stateChanges = 0
+    const adapter = wrapScriptedAdapter(base, {
+      createMember: (spec) => {
+        createMemberCalls += 1
+        return base.createMember(spec)
+      },
+      listModels: () => {
+        listModelsCalls += 1
+        return base.listModels()
+      },
+      onStateChanged: () => {
+        stateChanges += 1
+      },
+    })
+    const orchestrator = new SwarmOrchestrator({
+      dir: swarmDir,
+      swarmId: 's-fork-unavail',
+      workspaceRoot: root,
+      maxLiveWorkers: 4,
+      adapter,
+    })
+    swarms.push(orchestrator)
+
+    orchestrator.ensureCoordinator({ model: 'mock-fast' })
+    orchestrator.onTurnStart('coordinator')
+
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'starting-worker',
+      brief: 'still starting',
+    })
+
+    const callsBeforeStartingFork = listModelsCalls
+    const createsBeforeStartingFork = createMemberCalls
+    const headBeforeStartingFork = orchestrator.board.head
+    const stateChangesBeforeStartingFork = stateChanges
+
+    const startingForkRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'child-from-starting',
+      fork: 'starting-worker',
+      brief: 'fork while starting',
+    })
+    expectAddError(startingForkRes, 'source_unavailable')
+    expect(listModelsCalls).toBe(callsBeforeStartingFork)
+    expect(createMemberCalls).toBe(createsBeforeStartingFork)
+    expect(orchestrator.board.head).toBe(headBeforeStartingFork)
+    expect(stateChanges).toBe(stateChangesBeforeStartingFork)
+    expect(orchestrator.board.member('child-from-starting')).toBeNull()
+
+    orchestrator.board.addMember({
+      name: 'no-session-worker',
+      role: 'worker',
+      conversation_id: null,
+      model: 'mock-fast',
+      status: 'waiting',
+      phase: 'waiting',
+      added_by: 'coordinator',
+    })
+    const callsBeforeNoSession = listModelsCalls
+    const stateChangesBeforeNoSession = stateChanges
+
+    const noSessionForkRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'child-from-null-session',
+      fork: 'no-session-worker',
+      brief: 'fork without session id',
+    })
+    expectAddError(noSessionForkRes, 'source_unavailable')
+    expect(listModelsCalls).toBe(callsBeforeNoSession)
+    expect(createMemberCalls).toBe(createsBeforeStartingFork)
+    expect(orchestrator.board.head).toBe(headBeforeStartingFork)
+    expect(stateChanges).toBe(stateChangesBeforeNoSession)
+    expect(orchestrator.board.member('child-from-null-session')).toBeNull()
+  })
+
+  it('captures fork cursor synchronously before listModels and rejects empty, metadata-only, and open-first-turn sources with no_ended_turn', async () => {
+    const root = createTempDir()
+    dirs.push(root)
+    const swarmDir = join(root, 'swarm-fork-no-ended-turn')
+    const base = new ScriptedSwarmAdapter({
+      swarmDir,
+      workspaceRoot: root,
+      models: ['mock-fast'],
+    })
+    const callOrder: string[] = []
+    let completeTurnDuringListModels = false
+    const adapter = wrapScriptedAdapter(base, {
+      captureForkCursor: (source) => {
+        callOrder.push('captureForkCursor')
+        return base.captureForkCursor(source)
+      },
+      prepareForkSnapshot: (cursor) => {
+        callOrder.push('prepareForkSnapshot')
+        return base.prepareForkSnapshot(cursor)
+      },
+      listModels: async () => {
+        callOrder.push('listModels')
+        await Promise.resolve()
+        if (completeTurnDuringListModels) {
+          base.recordCompletedTurn('alpha', [
+            { role: 'assistant', content: 'COMPLETED_DURING_LIST_MODELS' },
+          ])
+        }
+        return base.listModels()
+      },
+    })
+    const orchestrator = new SwarmOrchestrator({
+      dir: swarmDir,
+      swarmId: 's-no-ended-turn',
+      workspaceRoot: root,
+      maxLiveWorkers: 6,
+      adapter,
+    })
+    swarms.push(orchestrator)
+
+    orchestrator.ensureCoordinator({ model: 'mock-fast' })
+    orchestrator.onTurnStart('coordinator')
+
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      brief: 'worker without ended turn',
+    })
+    orchestrator.onTurnStart('alpha')
+
+    const headBefore = orchestrator.board.head
+
+    const emptyCoordRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'child-empty-coord',
+      fork: 'coordinator',
+      brief: 'fork empty coordinator',
+    })
+    expectAddError(emptyCoordRes, 'no_ended_turn', /cold start|fresh/i)
+    expect(String(emptyCoordRes['reason'])).toMatch(/brief/i)
+    expect(orchestrator.board.member('child-empty-coord')).toBeNull()
+    expect(orchestrator.board.head).toBe(headBefore)
+
+    const emptyWorkerRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'child-empty-worker',
+      fork: 'alpha',
+      brief: 'fork empty worker',
+    })
+    expectAddError(emptyWorkerRes, 'no_ended_turn', /cold start|fresh/i)
+    expect(orchestrator.board.member('child-empty-worker')).toBeNull()
+    expect(orchestrator.board.head).toBe(headBefore)
+
+    base.appendMetadata('alpha', {
+      role: 'system',
+      content: 'request-header-metadata',
+      meta: { kind: 'metadata' },
+    })
+    const metadataOnlyRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'child-meta-only',
+      fork: 'alpha',
+      brief: 'fork metadata-only prefix',
+    })
+    expectAddError(metadataOnlyRes, 'no_ended_turn', /cold start|fresh/i)
+    expect(orchestrator.board.member('child-meta-only')).toBeNull()
+    expect(orchestrator.board.head).toBe(headBefore)
+
+    base.beginOpenTurn('alpha', { role: 'user', content: 'open first turn prompt' })
+    base.appendMetadata('alpha', { role: 'assistant', content: 'in-progress turn 1 output' })
+    callOrder.length = 0
+    completeTurnDuringListModels = true
+    const openFirstTurnRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'child-open-first-turn',
+      fork: 'alpha',
+      brief: 'fork while first turn is open',
+    })
+    expectAddError(openFirstTurnRes, 'no_ended_turn', /cold start|fresh/i)
+    expect(orchestrator.board.member('child-open-first-turn')).toBeNull()
+    expect(orchestrator.board.head).toBe(headBefore)
+    expect(callOrder).toEqual(['captureForkCursor', 'listModels', 'prepareForkSnapshot'])
+  })
+
+  it('shares one immutable Fork Point across a batch even when the source completes turns during listModels and between child creations', async () => {
+    const root = createTempDir()
+    dirs.push(root)
+    const swarmDir = join(root, 'swarm-fork-batch-immutable')
+    const base = new ScriptedSwarmAdapter({
+      swarmDir,
+      workspaceRoot: root,
+      models: ['mock-fast'],
+    })
+    let mutateDuringListModels = false
+    let mutateBetweenCreates = false
+    let batchCreateCount = 0
+    let turnTag = 'N'
+    const adapter = wrapScriptedAdapter(base, {
+      listModels: async () => {
+        await Promise.resolve()
+        if (mutateDuringListModels) {
+          mutateDuringListModels = false
+          base.recordCompletedTurn('alpha', [
+            { role: 'assistant', content: `FACT_DURING_LIST_MODELS_${turnTag}` },
+          ])
+        }
+        return base.listModels()
+      },
+      createMember: (spec) => {
+        const binding = base.createMember(spec)
+        if (mutateBetweenCreates && spec.forkFrom !== null) {
+          batchCreateCount += 1
+          if (batchCreateCount === 1) {
+            base.recordCompletedTurn('alpha', [
+              { role: 'user', content: 'turn between creates' },
+              { role: 'assistant', content: `FACT_BETWEEN_CREATIONS_${turnTag}` },
+            ])
+          }
+        }
+        return binding
+      },
+    })
+    const orchestrator = new SwarmOrchestrator({
+      dir: swarmDir,
+      swarmId: 's-batch-fork-point',
+      workspaceRoot: root,
+      maxLiveWorkers: 8,
+      adapter,
+    })
+    swarms.push(orchestrator)
+
+    orchestrator.ensureCoordinator({ model: 'mock-fast' })
+    orchestrator.onTurnStart('coordinator')
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      brief: 'build source history',
+    })
+    orchestrator.onTurnStart('alpha')
+
+    base.recordCompletedTurn('alpha', [
+      { role: 'user', content: 'investigate auth' },
+      { role: 'assistant', content: 'FACT_TURN_1' },
+    ])
+    const expectedPrefixLength = base.getConversationsSnapshot()['alpha']!.messages.length
+
+    base.appendMetadata('alpha', {
+      role: 'system',
+      content: 'BETWEEN_TURN_META',
+      meta: { kind: 'metadata' },
+    })
+    base.beginOpenTurn('alpha', { role: 'user', content: 'FACT_OPEN_TURN_2' })
+
+    mutateDuringListModels = true
+    mutateBetweenCreates = true
+
+    const batchNRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'batch',
+      n: 2,
+      fork: 'alpha',
+      brief: 'continue from turn 1',
+    })
+    expect(batchNRes).toMatchObject({ ok: true })
+
+    const snapshotsAfterN = base.getConversationsSnapshot()
+    const b1 = snapshotsAfterN['batch-1']!
+    const b2 = snapshotsAfterN['batch-2']!
+    expect(b1.fork?.atMessage).toBe(expectedPrefixLength)
+    expect(b2.fork?.atMessage).toBe(expectedPrefixLength)
+
+    const b1Text = b1.messages.map((m) => m.content).join('\n')
+    const b2Text = b2.messages.map((m) => m.content).join('\n')
+    expect(b1Text).toContain('FACT_TURN_1')
+    expect(b2Text).toContain('FACT_TURN_1')
+    for (const forbidden of [
+      'BETWEEN_TURN_META',
+      'FACT_OPEN_TURN_2',
+      'FACT_DURING_LIST_MODELS_N',
+      'FACT_BETWEEN_CREATIONS_N',
+    ]) {
+      expect(b1Text).not.toContain(forbidden)
+      expect(b2Text).not.toContain(forbidden)
+    }
+
+    const expectedTaskPrefixLength = snapshotsAfterN['alpha']!.messages.length
+    turnTag = 'TASKS'
+    batchCreateCount = 0
+    mutateDuringListModels = true
+    mutateBetweenCreates = true
+    const batchTasksRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'taskfork',
+      tasks: ['part a', 'part b'],
+      fork: 'alpha',
+      brief: 'parallel task fork',
+    })
+    expect(batchTasksRes).toMatchObject({ ok: true })
+
+    const snapshotsAfterTasks = base.getConversationsSnapshot()
+    const t1 = snapshotsAfterTasks['taskfork-1']!
+    const t2 = snapshotsAfterTasks['taskfork-2']!
+    expect(t1.fork?.atMessage).toBe(expectedTaskPrefixLength)
+    expect(t2.fork?.atMessage).toBe(expectedTaskPrefixLength)
+    const t1Text = t1.messages.map((m) => m.content).join('\n')
+    const t2Text = t2.messages.map((m) => m.content).join('\n')
+    expect(t1Text).toContain('FACT_BETWEEN_CREATIONS_N')
+    expect(t2Text).toContain('FACT_BETWEEN_CREATIONS_N')
+    for (const forbidden of ['FACT_DURING_LIST_MODELS_TASKS', 'FACT_BETWEEN_CREATIONS_TASKS']) {
+      expect(t1Text).not.toContain(forbidden)
+      expect(t2Text).not.toContain(forbidden)
+    }
+  })
+
+  it('returns structured fork_boundary_unsupported without orphan workers or board posts on coded creation failure', async () => {
+    const root = createTempDir()
+    dirs.push(root)
+    const swarmDir = join(root, 'swarm-fork-boundary-unsupported')
+    const base = new ScriptedSwarmAdapter({
+      swarmDir,
+      workspaceRoot: root,
+      models: ['mock-fast'],
+    })
+    let stateChanges = 0
+    let deliverTurnCalls = 0
+    const adapter = wrapScriptedAdapter(base, {
+      createMember: (spec) => {
+        if (spec.forkFrom !== null) {
+          throw new SwarmAddCodedError(
+            'fork_boundary_unsupported',
+            'delegated permission preset could not be verified on child',
+          )
+        }
+        return base.createMember(spec)
+      },
+      deliverTurn: (member, delivery) => {
+        deliverTurnCalls += 1
+        return base.deliverTurn(member, delivery)
+      },
+      onStateChanged: () => {
+        stateChanges += 1
+      },
+    })
+    const orchestrator = new SwarmOrchestrator({
+      dir: swarmDir,
+      swarmId: 's-boundary-unsupported',
+      workspaceRoot: root,
+      maxLiveWorkers: 4,
+      adapter,
+    })
+    swarms.push(orchestrator)
+
+    orchestrator.ensureCoordinator({ model: 'mock-fast' })
+    orchestrator.onTurnStart('coordinator')
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      brief: 'build source history',
+    })
+    orchestrator.onTurnStart('alpha')
+    base.recordCompletedTurn('alpha', [
+      { role: 'user', content: 'investigate' },
+      { role: 'assistant', content: 'PRIVATE_CLOSED_FACT' },
+    ])
+
+    const headBefore = orchestrator.board.head
+    const stateChangesBefore = stateChanges
+    const deliveriesBefore = deliverTurnCalls
+    const liveWorkersBefore = orchestrator.board.liveWorkerCount()
+
+    const failedRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'beta',
+      fork: 'alpha',
+      brief: 'continue from alpha',
+      workspace: 'share',
+    })
+    expectAddError(failedRes, 'fork_boundary_unsupported', /delegated permission preset/i)
+    expect(orchestrator.board.member('beta')).toBeNull()
+    expect(orchestrator.board.head).toBe(headBefore)
+    expect(orchestrator.board.liveWorkerCount()).toBe(liveWorkersBefore)
+    expect(stateChanges).toBe(stateChangesBefore)
+    expect(deliverTurnCalls).toBe(deliveriesBefore)
+    expect(existsSync(join(swarmDir, 'workspaces', 'beta'))).toBe(false)
+    expect(base.getConversationsSnapshot()['beta']).toBeUndefined()
+  })
+
+  it('appends brief before dispatching initial turn and cleans up created child, member, and workspace if board.append fails', async () => {
+    const root = createTempDir()
+    dirs.push(root)
+    const swarmDir = join(root, 'swarm-brief-before-dispatch')
+    const base = new ScriptedSwarmAdapter({
+      swarmDir,
+      workspaceRoot: root,
+      models: ['mock-fast'],
+    })
+    const events: string[] = []
+    const adapter = wrapScriptedAdapter(base, {
+      createMember: (spec) => {
+        if (spec.name === 'beta') events.push('createMember')
+        return base.createMember(spec)
+      },
+      deliverTurn: (member, delivery) => {
+        if (member.name === 'beta') events.push('deliverTurn')
+        return base.deliverTurn(member, delivery)
+      },
+    })
+    const orchestrator = new SwarmOrchestrator({
+      dir: swarmDir,
+      swarmId: 's-brief-order',
+      workspaceRoot: root,
+      maxLiveWorkers: 4,
+      adapter,
+    })
+    swarms.push(orchestrator)
+
+    orchestrator.ensureCoordinator({ model: 'mock-fast' })
+    orchestrator.onTurnStart('coordinator')
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      brief: 'build source history',
+    })
+    orchestrator.onTurnStart('alpha')
+    base.recordCompletedTurn('alpha', [
+      { role: 'user', content: 'investigate' },
+      { role: 'assistant', content: 'PRIVATE_FACT_1' },
+    ])
+
+    const originalAppend = orchestrator.board.append.bind(orchestrator.board)
+    let failNextAppend = true
+    vi.spyOn(orchestrator.board, 'append').mockImplementation(async (input) => {
+      if (failNextAppend) {
+        failNextAppend = false
+        throw new Error('ENOSPC: board write failed')
+      }
+      if (input.text.includes('@beta')) events.push('board.append')
+      return originalAppend(input)
+    })
+
+    const headBefore = orchestrator.board.head
+    const failAppendRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'beta',
+      fork: 'alpha',
+      brief: 'retryable brief',
+      workspace: 'share',
+    })
+    expect(Object.keys(failAppendRes).sort()).toEqual([
+      'code',
+      'failed',
+      'ok',
+      'reason',
+      'started',
+      'unattempted',
+    ])
+    expect(failAppendRes['ok']).toBe(false)
+    expect(failAppendRes['code']).toBe('partial_failure')
+    expect(String(failAppendRes['reason'])).toMatch(/ENOSPC: board write failed/)
+    expect(failAppendRes['started']).toEqual([])
+    expect(failAppendRes['failed']).toEqual(['beta'])
+    expect(failAppendRes['unattempted']).toEqual([])
+
+    expect(events).toEqual(['createMember'])
+    expect(orchestrator.board.member('beta')).toBeNull()
+    expect(orchestrator.board.head).toBe(headBefore)
+    expect(orchestrator.board.liveWorkerCount()).toBe(1)
+    expect(existsSync(join(swarmDir, 'workspaces', 'beta'))).toBe(false)
+    expect(base.getConversationsSnapshot()['beta']).toBeUndefined()
+
+    events.length = 0
+    const retryRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'beta',
+      fork: 'alpha',
+      brief: 'retryable brief',
+      workspace: 'share',
+    })
+    expect(retryRes).toMatchObject({ ok: true })
+    await Promise.resolve()
+    expect(events).toEqual(['createMember', 'board.append', 'deliverTurn'])
+  })
+
+  it('delivers one combined initial message (<fork_notice>, Fork Preamble, @name brief) after board.append with zero duplicate assignments', async () => {
+    const root = createTempDir()
+    dirs.push(root)
+    const swarmDir = join(root, 'swarm-combined-initial-msg')
+    const base = new ScriptedSwarmAdapter({
+      swarmDir,
+      workspaceRoot: root,
+      models: ['mock-fast'],
+    })
+    let preDeliveryMessages: readonly { readonly role: string; readonly content: string }[] = []
+    const forkDeliveries: SwarmTurnDelivery[] = []
+    const adapter = wrapScriptedAdapter(base, {
+      createMember: (spec) => {
+        const binding = base.createMember(spec)
+        if (spec.name === 'forkling') {
+          preDeliveryMessages = base.getConversationsSnapshot()['forkling']?.messages ?? []
+        }
+        return binding
+      },
+      deliverTurn: (member, delivery) => {
+        if (member.name === 'forkling') {
+          forkDeliveries.push(delivery)
+        }
+        return base.deliverTurn(member, delivery)
+      },
+    })
+    const orchestrator = new SwarmOrchestrator({
+      dir: swarmDir,
+      swarmId: 's-combined-msg',
+      workspaceRoot: root,
+      maxLiveWorkers: 4,
+      adapter,
+    })
+    swarms.push(orchestrator)
+
+    orchestrator.ensureCoordinator({ model: 'mock-fast' })
+    orchestrator.onTurnStart('coordinator')
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      brief: 'investigate auth',
+    })
+    orchestrator.onTurnStart('alpha')
+    base.recordCompletedTurn('alpha', [
+      { role: 'user', content: 'check auth settings' },
+      { role: 'assistant', content: 'PRIVATE_CLOSED_FACT' },
+    ])
+    const expectedClosedLen = base.getConversationsSnapshot()['alpha']!.messages.length
+    base.beginOpenTurn('alpha', { role: 'user', content: 'open turn 2 input' })
+    base.appendMetadata('alpha', { role: 'assistant', content: 'PRIVATE_OPEN_FACT' })
+
+    const addRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'forkling',
+      fork: 'alpha',
+      brief: 'verify new retry limit 2',
+    })
+    expect(addRes).toMatchObject({ ok: true })
+    await Promise.resolve()
+
+    expect(preDeliveryMessages.some((m) => m.content.includes('<fork_notice>'))).toBe(false)
+    expect(preDeliveryMessages.some((m) => m.content.includes("@alpha's memory"))).toBe(false)
+    expect(
+      preDeliveryMessages.some((m) => m.content.includes('@forkling verify new retry limit 2')),
+    ).toBe(false)
+
+    expect(forkDeliveries).toHaveLength(1)
+    const deliveryText = forkDeliveries[0]!.text
+    const idxOpen = deliveryText.indexOf('<fork_notice>')
+    const idxClose = deliveryText.indexOf('</fork_notice>')
+    const idxPreamble = deliveryText.indexOf(
+      "You are @forkling. Everything before this turn is @alpha's memory",
+    )
+    const idxBrief = deliveryText.indexOf('@forkling verify new retry limit 2')
+    expect(idxOpen).toBeGreaterThanOrEqual(0)
+    expect(idxClose).toBeGreaterThan(idxOpen)
+    expect(idxPreamble).toBeGreaterThan(idxClose)
+    expect(idxBrief).toBeGreaterThan(idxPreamble)
+
+    const forkConv = base.getConversationsSnapshot()['forkling']!
+    expect(forkConv.fork?.atMessage).toBe(expectedClosedLen)
+    const tailAfterFork = forkConv.messages.slice(expectedClosedLen)
+    const tailUserMessages = tailAfterFork.filter((m) => m.role === 'user')
+    expect(tailUserMessages).toHaveLength(1)
+    expect(tailUserMessages[0]!.content).toBe(deliveryText)
+
+    const allText = forkConv.messages.map((m) => m.content).join('\n')
+    expect(allText).toContain('PRIVATE_CLOSED_FACT')
+    expect(allText).not.toContain('PRIVATE_OPEN_FACT')
+  })
+
+  it('halts batch immediately on mid-batch runtime failure, rolls back failed member, preserves started members, and supports clean retry', async () => {
+    const root = createTempDir()
+    dirs.push(root)
+    const swarmDir = join(root, 'swarm-partial-failure-batch')
+    const base = new ScriptedSwarmAdapter({
+      swarmDir,
+      workspaceRoot: root,
+      models: ['mock-fast'],
+    })
+    const createdAttempts: string[] = []
+    const cleanedUp: string[] = []
+    const deliveredTo = new Map<string, number>()
+    let failTarget: { readonly name: string; readonly error: Error } | null = {
+      name: 'batch-2',
+      error: new Error('runtime create failure on batch-2'),
+    }
+
+    const adapter = wrapScriptedAdapter(base, {
+      createMember: (spec) => {
+        createdAttempts.push(spec.name)
+        if (failTarget !== null && spec.name === failTarget.name) {
+          throw failTarget.error
+        }
+        return base.createMember(spec)
+      },
+      cleanupFailedMember: (memberName) => {
+        cleanedUp.push(memberName)
+        base.cleanupFailedMember(memberName)
+      },
+      deliverTurn: (member, delivery) => {
+        deliveredTo.set(member.name, (deliveredTo.get(member.name) ?? 0) + 1)
+        return base.deliverTurn(member, delivery)
+      },
+    })
+
+    const orchestrator = new SwarmOrchestrator({
+      dir: swarmDir,
+      swarmId: 's-partial-batch',
+      workspaceRoot: root,
+      maxLiveWorkers: 16,
+      adapter,
+    })
+    swarms.push(orchestrator)
+
+    orchestrator.ensureCoordinator({ model: 'mock-fast' })
+    orchestrator.onTurnStart('coordinator')
+
+    const partialNRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'batch',
+      n: 3,
+      brief: 'execute parallel slice',
+      workspace: 'share',
+    })
+    expectPartialFailure(partialNRes, {
+      started: ['batch-1'],
+      failed: ['batch-2'],
+      unattempted: ['batch-3'],
+      reasonPattern: /runtime create failure on batch-2/,
+    })
+    expect(createdAttempts).toEqual(['batch-1', 'batch-2'])
+    expect(cleanedUp).toEqual(['batch-2'])
+    expect(orchestrator.board.member('batch-1')).not.toBeNull()
+    expect(orchestrator.board.member('batch-2')).toBeNull()
+    expect(orchestrator.board.member('batch-3')).toBeNull()
+    expect(existsSync(join(swarmDir, 'workspaces', 'batch-1'))).toBe(true)
+    expect(existsSync(join(swarmDir, 'workspaces', 'batch-2'))).toBe(false)
+    expect(existsSync(join(swarmDir, 'workspaces', 'batch-3'))).toBe(false)
+    expect(base.getConversationsSnapshot()['batch-1']).toBeDefined()
+    expect(base.getConversationsSnapshot()['batch-2']).toBeUndefined()
+    expect(base.getConversationsSnapshot()['batch-3']).toBeUndefined()
+
+    await Promise.resolve()
+    expect(deliveredTo.get('batch-1')).toBe(1)
+
+    const membersDisk = JSON.parse(readFileSync(join(swarmDir, 'members.json'), 'utf8')) as {
+      readonly members: Readonly<Record<string, unknown>>
+    }
+    expect(Object.keys(membersDisk.members).sort()).toEqual(['batch-1', 'coordinator'])
+    const batch1BriefPosts = orchestrator.board
+      .posts()
+      .filter((p) => p.text.includes('@batch-1 execute parallel slice'))
+    expect(batch1BriefPosts).toHaveLength(1)
+    expect(orchestrator.board.posts().some((p) => p.text.includes('@batch-2'))).toBe(false)
+    expect(orchestrator.board.posts().some((p) => p.text.includes('@batch-3'))).toBe(false)
+
+    failTarget = null
+    expect(
+      await orchestrator.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'batch-2',
+        brief: 'execute parallel slice',
+        workspace: 'share',
+      }),
+    ).toMatchObject({ ok: true })
+    expect(
+      await orchestrator.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'batch-3',
+        brief: 'execute parallel slice',
+        workspace: 'share',
+      }),
+    ).toMatchObject({ ok: true })
+    await Promise.resolve()
+    expect(deliveredTo.get('batch-1')).toBe(1)
+    expect(deliveredTo.get('batch-2')).toBe(1)
+    expect(deliveredTo.get('batch-3')).toBe(1)
+
+    orchestrator.onTurnStart('batch-1')
+    base.recordCompletedTurn('batch-1', [
+      { role: 'user', content: 'analyze slice' },
+      { role: 'assistant', content: 'BATCH_1_CLOSED_FACT' },
+    ])
+
+    createdAttempts.length = 0
+    cleanedUp.length = 0
+    const origAppend = orchestrator.board.append.bind(orchestrator.board)
+    let failAppendOnName: string | null = 'forktask-2'
+    vi.spyOn(orchestrator.board, 'append').mockImplementation(async (input) => {
+      if (failAppendOnName !== null && input.text.includes(`@${failAppendOnName}`)) {
+        failAppendOnName = null
+        throw new Error('ENOSPC: board append failed on forktask-2')
+      }
+      return origAppend(input)
+    })
+
+    const partialTasksRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'forktask',
+      tasks: ['part a', 'part b', 'part c'],
+      fork: 'batch-1',
+      brief: 'continue investigation',
+      workspace: 'share',
+    })
+    expectPartialFailure(partialTasksRes, {
+      started: ['forktask-1'],
+      failed: ['forktask-2'],
+      unattempted: ['forktask-3'],
+      reasonPattern: /ENOSPC: board append failed on forktask-2/,
+    })
+    expect(createdAttempts).toEqual(['forktask-1', 'forktask-2'])
+    expect(cleanedUp).toEqual(['forktask-2'])
+    expect(orchestrator.board.member('forktask-1')).not.toBeNull()
+    expect(orchestrator.board.member('forktask-2')).toBeNull()
+    expect(orchestrator.board.member('forktask-3')).toBeNull()
+    expect(existsSync(join(swarmDir, 'workspaces', 'forktask-2'))).toBe(false)
+    expect(base.getConversationsSnapshot()['forktask-2']).toBeUndefined()
+
+    await Promise.resolve()
+    expect(deliveredTo.get('forktask-1')).toBe(1)
+
+    expect(
+      await orchestrator.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'forktask-2',
+        fork: 'batch-1',
+        brief: 'continue investigation\n\nAssigned slice: part b',
+        workspace: 'share',
+      }),
+    ).toMatchObject({ ok: true })
+    expect(
+      await orchestrator.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'forktask-3',
+        fork: 'batch-1',
+        brief: 'continue investigation\n\nAssigned slice: part c',
+        workspace: 'share',
+      }),
+    ).toMatchObject({ ok: true })
+    await Promise.resolve()
+    expect(deliveredTo.get('forktask-1')).toBe(1)
+    expect(deliveredTo.get('forktask-2')).toBe(1)
+    expect(deliveredTo.get('forktask-3')).toBe(1)
+
+    createdAttempts.length = 0
+    failTarget = {
+      name: 'coded-1',
+      error: new SwarmAddCodedError('fork_boundary_unsupported', 'coded failure on #1'),
+    }
+    const codedFirstRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'coded',
+      n: 3,
+      fork: 'batch-1',
+      brief: 'coded #1 check',
+    })
+    expectAddError(codedFirstRes, 'fork_boundary_unsupported', /coded failure on #1/)
+    expect(createdAttempts).toEqual(['coded-1'])
+    expect(orchestrator.board.member('coded-1')).toBeNull()
+
+    createdAttempts.length = 0
+    failTarget = {
+      name: 'coded-2',
+      error: new SwarmAddCodedError('fork_boundary_unsupported', 'coded failure on #2'),
+    }
+    const codedSecondRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'coded',
+      n: 3,
+      fork: 'batch-1',
+      brief: 'coded #2 check',
+    })
+    expectPartialFailure(codedSecondRes, {
+      started: ['coded-1'],
+      failed: ['coded-2'],
+      unattempted: ['coded-3'],
+      reasonPattern: /coded failure on #2/,
+    })
+    expect(createdAttempts).toEqual(['coded-1', 'coded-2'])
+
+    const origWorkspaceCreate = orchestrator.workspaces.create.bind(orchestrator.workspaces)
+    let failWorkspaceOn = 'wsfail-2'
+    vi.spyOn(orchestrator.workspaces, 'create').mockImplementation((opts) => {
+      if (opts.memberName === failWorkspaceOn) {
+        failWorkspaceOn = ''
+        throw new Error('EACCES: workspace create failed')
+      }
+      return origWorkspaceCreate(opts)
+    })
+    const wsFailRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'wsfail',
+      n: 3,
+      brief: 'workspace failure mid-batch',
+      workspace: 'share',
+    })
+    expectPartialFailure(wsFailRes, {
+      started: ['wsfail-1'],
+      failed: ['wsfail-2'],
+      unattempted: ['wsfail-3'],
+      reasonPattern: /EACCES: workspace create failed/,
+    })
+    expect(orchestrator.board.member('wsfail-1')).not.toBeNull()
+    expect(orchestrator.board.member('wsfail-2')).toBeNull()
+    expect(orchestrator.board.member('wsfail-3')).toBeNull()
+  })
+
+  it('publishes state projection and unlocks coordinator board tools on next turn when partial_failure occurs on Turn 1 with started.length > 0', async () => {
+    const root = createTempDir()
+    dirs.push(root)
+    const swarmDir = join(root, 'swarm-partial-unlock')
+    const base = new ScriptedSwarmAdapter({
+      swarmDir,
+      workspaceRoot: root,
+      models: ['mock-fast'],
+    })
+    const snapshots: Array<Readonly<Record<string, unknown>>> = []
+    const unlockedMembers: string[] = []
+    let failName: string | null = 'alpha-1'
+
+    const adapter = wrapScriptedAdapter(base, {
+      createMember: (spec) => {
+        if (failName !== null && spec.name === failName) {
+          throw new Error(`boom on ${spec.name}`)
+        }
+        return base.createMember(spec)
+      },
+      onStateChanged: (snapshot) => {
+        snapshots.push(snapshot as unknown as Readonly<Record<string, unknown>>)
+      },
+      onBoardToolsUnlocked: (member) => {
+        unlockedMembers.push(member.name)
+      },
+    })
+
+    const orchestrator = new SwarmOrchestrator({
+      dir: swarmDir,
+      swarmId: 's-partial-unlock',
+      workspaceRoot: root,
+      maxLiveWorkers: 6,
+      adapter,
+    })
+    swarms.push(orchestrator)
+
+    orchestrator.ensureCoordinator({ model: 'mock-fast' })
+    orchestrator.onTurnStart('coordinator')
+    const snapshotsBeforeFail0 = snapshots.length
+
+    const zeroStartedRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      n: 3,
+      brief: 'fail on #1',
+    })
+    expectPartialFailure(zeroStartedRes, {
+      started: [],
+      failed: ['alpha-1'],
+      unattempted: ['alpha-2', 'alpha-3'],
+      reasonPattern: /boom on alpha-1/,
+    })
+    expect(snapshots).toHaveLength(snapshotsBeforeFail0)
+    expect(orchestrator.board.member('coordinator')?.board_tools_unlock_pending).not.toBe(true)
+
+    orchestrator.onTurnStart('coordinator')
+    expect(orchestrator.board.member('coordinator')?.boardToolsUnlocked).toBe(false)
+
+    failName = 'beta-2'
+    const snapshotsBeforePartial = snapshots.length
+    const partialStartedRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'beta',
+      n: 3,
+      brief: 'fail on #2',
+    })
+    expectPartialFailure(partialStartedRes, {
+      started: ['beta-1'],
+      failed: ['beta-2'],
+      unattempted: ['beta-3'],
+      reasonPattern: /boom on beta-2/,
+    })
+
+    expect(snapshots).toHaveLength(snapshotsBeforePartial + 1)
+    const latestProjection = snapshots[snapshots.length - 1] as {
+      readonly members: ReadonlyArray<{ readonly name: string }>
+    }
+    expect(latestProjection.members.map((m) => m.name).sort()).toEqual(['beta-1', 'coordinator'])
+    expect(orchestrator.board.member('coordinator')?.board_tools_unlock_pending).toBe(true)
+    expect(orchestrator.board.member('coordinator')?.boardToolsUnlocked).toBe(false)
+
+    expect(orchestrator.checkStop('coordinator')).toEqual({ allow: true })
+    await orchestrator.settleAfterTurn('coordinator')
+
+    orchestrator.onTurnStart('coordinator')
+    expect(orchestrator.board.member('coordinator')?.boardToolsUnlocked).toBe(true)
+    expect(orchestrator.board.member('coordinator')?.board_tools_unlock_pending).toBe(false)
+    expect(unlockedMembers).toEqual(['coordinator'])
+
+    const readRes = await orchestrator.executeTool('coordinator', 'read_board', { since: 0 })
+    expect(readRes).toMatchObject({ ok: true })
+  })
+
+  it('forks killed and stopped sources with inactive-source Fork Preamble while preserving killed state and name reservation', async () => {
+    const root = createTempDir()
+    dirs.push(root)
+    const swarmDir = join(root, 'swarm-inactive-forks')
+    const deliveries = new Map<string, SwarmTurnDelivery[]>()
+    const adapter = new ScriptedSwarmAdapter({
+      swarmDir,
+      workspaceRoot: root,
+      models: ['mock-fast'],
+      onDeliverTurn: (member, delivery) => {
+        const list = deliveries.get(member.name) ?? []
+        list.push(delivery)
+        deliveries.set(member.name, list)
+      },
+    })
+    const orchestrator = new SwarmOrchestrator({
+      dir: swarmDir,
+      swarmId: 's-inactive-forks',
+      workspaceRoot: root,
+      maxLiveWorkers: 6,
+      adapter,
+    })
+    swarms.push(orchestrator)
+
+    orchestrator.ensureCoordinator({ model: 'mock-fast' })
+    orchestrator.onTurnStart('coordinator')
+
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      brief: 'investigate before kill',
+    })
+    orchestrator.onTurnStart('coordinator')
+    orchestrator.onTurnStart('alpha')
+    adapter.recordCompletedTurn('alpha', [
+      { role: 'user', content: 'check module A' },
+      { role: 'assistant', content: 'KILLED_CLOSED_FACT' },
+    ])
+    adapter.beginOpenTurn('alpha', { role: 'user', content: 'open turn input' })
+    adapter.appendMetadata('alpha', { role: 'assistant', content: 'KILLED_OPEN_FACT' })
+
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'beta',
+      brief: 'investigate before stop',
+    })
+    orchestrator.onTurnStart('beta')
+    adapter.recordCompletedTurn('beta', [
+      { role: 'user', content: 'check module B' },
+      { role: 'assistant', content: 'STOPPED_CLOSED_FACT' },
+    ])
+
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'unended',
+      brief: 'never finished turn',
+    })
+    orchestrator.onTurnStart('unended')
+    adapter.beginOpenTurn('unended', { role: 'user', content: 'open first turn only' })
+
+    await orchestrator.executeTool('coordinator', 'swarm', { action: 'kill', name: 'alpha' })
+    await orchestrator.executeTool('coordinator', 'swarm', { action: 'kill', name: 'unended' })
+
+    await orchestrator.executeTool('coordinator', 'post_message', {
+      text: '[done] pausing round',
+    })
+    expect(orchestrator.board.member('beta')?.status).toBe('stopped')
+    await orchestrator.reopen({ model: 'mock-fast' })
+    expect(orchestrator.board.member('beta')?.status).toBe('stopped')
+
+    const killedNoTurnRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'from-unended',
+      fork: 'unended',
+      brief: 'should fail with no_ended_turn',
+    })
+    expectAddError(killedNoTurnRes, 'no_ended_turn', /cold start|fresh/i)
+    expect(orchestrator.board.member('from-unended')).toBeNull()
+
+    orchestrator.board.addMember({
+      name: 'lost-stopped',
+      role: 'worker',
+      conversation_id: 'conv-missing-stopped',
+      model: 'mock-fast',
+      status: 'stopped',
+      phase: 'stopped',
+      added_by: 'coordinator',
+    })
+    const missingHistoryRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'from-lost',
+      fork: 'lost-stopped',
+      brief: 'should fail with source_unavailable',
+    })
+    expectAddError(missingHistoryRes, 'source_unavailable')
+    expect(orchestrator.board.member('from-lost')).toBeNull()
+
+    const killedForkRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha-next',
+      fork: 'alpha',
+      brief: 'take over from killed alpha',
+    })
+    expect(killedForkRes).toMatchObject({ ok: true })
+    await Promise.resolve()
+
+    const alphaAfterFork = orchestrator.board.member('alpha')!
+    expect(alphaAfterFork.killed).toBe(true)
+    expect(alphaAfterFork.status).toBe('stopped')
+    expect(alphaAfterFork.phase).toBe('killed')
+
+    expectAddError(
+      await orchestrator.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'alpha',
+        brief: 'cannot reuse killed name after fork',
+      }),
+      'invalid_request',
+      /killed|cannot be reused/i,
+    )
+
+    const alphaNextDelivery = deliveries.get('alpha-next')?.[0]?.text ?? ''
+    expect(alphaNextDelivery).toContain('<fork_notice>')
+    expect(alphaNextDelivery).toContain('@alpha has been terminated and will not continue')
+    expect(alphaNextDelivery).not.toContain('still working')
+    expect(alphaNextDelivery).toContain('@alpha-next take over from killed alpha')
+
+    const alphaNextConv = adapter
+      .getConversationsSnapshot()
+      ['alpha-next']!.messages.map((m) => m.content)
+      .join('\n')
+    expect(alphaNextConv).toContain('KILLED_CLOSED_FACT')
+    expect(alphaNextConv).not.toContain('KILLED_OPEN_FACT')
+
+    const stoppedForkRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'beta-next',
+      fork: 'beta',
+      brief: 'take over from stopped beta',
+    })
+    expect(stoppedForkRes).toMatchObject({ ok: true })
+    await Promise.resolve()
+
+    expect(orchestrator.board.member('beta')?.status).toBe('stopped')
+    expect(orchestrator.board.member('beta')?.killed).toBe(false)
+
+    const betaNextDelivery = deliveries.get('beta-next')?.[0]?.text ?? ''
+    expect(betaNextDelivery).toContain('<fork_notice>')
+    expect(betaNextDelivery).toContain('@beta has stopped and will not continue')
+    expect(betaNextDelivery).not.toContain('still working')
+    expect(betaNextDelivery).toContain('@beta-next take over from stopped beta')
+
+    const betaNextConv = adapter
+      .getConversationsSnapshot()
+      ['beta-next']!.messages.map((m) => m.content)
+      .join('\n')
+    expect(betaNextConv).toContain('STOPPED_CLOSED_FACT')
   })
 })

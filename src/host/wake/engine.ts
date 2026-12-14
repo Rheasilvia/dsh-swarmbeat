@@ -1,6 +1,8 @@
 import type { Board } from '@host/board'
 import {
+  deriveMemberState,
   evaluateMemberPostWake,
+  isMemberStarting,
   getRoleCapabilities,
   isMemberWakeBlocked,
   seesAllChannels,
@@ -17,6 +19,10 @@ import type {
   WakeEngineOptions,
   WakeLogger,
 } from './types.ts'
+
+function parkGuardNote(member: SwarmMemberRecord, firstUnread: DecoratedBoardMessage): string {
+  return `Unread #${String(firstUnread.seq)} calls on you. Call read_board with since=${String(member.last_read_seq)} and continue to the head before you swarm_wait.`
+}
 
 export class WakeEngine {
   readonly board: Board
@@ -124,7 +130,7 @@ export class WakeEngine {
         blocked: true,
         reason: 'unread_before_since',
         messages: behind,
-        note: `Unread #${String(firstBehind.seq)} calls on you and is not below since #${String(sinceSeq)}; read on from it with since=${String(firstBehind.seq)} until you reach the head before you swarm_wait.`,
+        note: parkGuardNote(member, firstBehind),
       }
     }
 
@@ -167,9 +173,16 @@ export class WakeEngine {
       switch (decision.action) {
         case 'ignore':
           continue
-        case 'self_read':
-          this.board.markRead(member.name, decision.seq)
+        case 'self_read': {
+          const receivedThrough = Math.max(member.last_read_seq, member.last_nudged_seq)
+          if (
+            decision.seq === receivedThrough + 1 ||
+            this.unreadFor(member, receivedThrough, { mentionsOnly: true }).length === 0
+          ) {
+            this.board.markRead(member.name, decision.seq)
+          }
           continue
+        }
         case 'schedule_wake':
           this.scheduleWake(member.name, {
             reason: decision.reason,
@@ -217,25 +230,50 @@ export class WakeEngine {
     const member = this.board.member(name)
     if (member === null || isMemberWakeBlocked(member, this.board.finished)) return null
     this.cancelPendingTimer(name)
-    const wakeReason = member.status === 'stopped' ? 'revive' : (context.reason ?? 'mention')
+    const wakeReason =
+      deriveMemberState(member) === 'stopped' ? 'revive' : (context.reason ?? 'mention')
     const messages = this.unreadFor(member, Math.max(member.last_read_seq, 0), {
       mentionsOnly: false,
     })
     const lastMessage = messages[messages.length - 1]
-    if (lastMessage !== undefined) {
-      this.board.markSeen(name, lastMessage.seq)
-    }
+    const before = { ...member }
+    const head = this.board.head
     this.board.transitionMember(name, { type: 'wake' })
     const delivery = this.buildDelivery(member, messages, {
       reason: wakeReason,
       triggerSeq: context.triggerSeq ?? null,
     })
     try {
-      await this.onWake?.(member, delivery)
+      await this.onWake?.(before, delivery)
     } catch (error) {
       const text = error instanceof Error ? (error.stack ?? error.message) : String(error)
       this.logger.error(`wake ${name} failed: ${text}`)
+      if (
+        this.closed ||
+        this.board.member(name) !== member ||
+        deriveMemberState(member) !== 'working' ||
+        isMemberStarting(member) ||
+        isMemberWakeBlocked(member, this.board.finished)
+      )
+        return null
+      if (deriveMemberState(before) === 'stopped') {
+        this.board.transitionMember(name, { type: 'stop', waitSince: before.wait_since })
+      } else if (before.paused) {
+        this.board.transitionMember(name, { type: 'pause_quota', waitSince: before.wait_since })
+      } else {
+        this.board.transitionMember(name, {
+          type: 'park',
+          since: before.wait_since,
+          mentionsOnly: before.wake_mode !== 'anything',
+        })
+      }
+      const next = this.unreadFor(member, head, { mentionsOnly: member.wake_mode !== 'anything' })
+      if (next.length > 0)
+        this.scheduleWake(name, { reason: 'board_moved', triggerSeq: next.at(-1)?.seq ?? null })
+      return null
     }
+    if (lastMessage && this.board.member(name) === member)
+      this.board.markSeen(name, lastMessage.seq)
     return delivery
   }
 
@@ -260,7 +298,7 @@ export class WakeEngine {
     }
     const rawUnread = this.unreadMentions(member)
     const unread =
-      member.status === 'waiting' && member.wake_mode !== 'working'
+      deriveMemberState(member) === 'waiting' && member.wake_mode !== 'working'
         ? rawUnread.filter((msg) => msg.seq <= member.wait_since)
         : rawUnread
     const firstUnread = unread[0]
@@ -271,7 +309,7 @@ export class WakeEngine {
     return {
       allow: false,
       unread,
-      note: `Unread #${String(firstUnread.seq)} calls on you and is not on this page; read on from it with since=${String(firstUnread.seq)} until you reach the head before you swarm_wait.`,
+      note: parkGuardNote(member, firstUnread),
     }
   }
 
@@ -289,10 +327,11 @@ export class WakeEngine {
     const guard = this.checkStop(name)
     if (!guard.allow) {
       const lastUnread = guard.unread[guard.unread.length - 1]
-      await this.wake(name, {
+      const delivered = await this.wake(name, {
         reason: 'park_guard',
         triggerSeq: lastUnread?.seq ?? null,
       })
+      if (!delivered) return { action: 'none' }
       return {
         action: 'woke',
         blocked: true,
@@ -300,7 +339,7 @@ export class WakeEngine {
         note: guard.note,
       }
     }
-    if (member.status === 'waiting' && member.wake_mode !== 'working') {
+    if (deriveMemberState(member) === 'waiting' && member.wake_mode !== 'working') {
       const mentionsOnly = member.wake_mode !== 'anything'
       const pendingAfterWait = this.unreadFor(member, member.wait_since, { mentionsOnly })
       if (pendingAfterWait.length > 0) {
@@ -329,10 +368,8 @@ export class WakeEngine {
   ): Promise<SettleTurnResult> {
     const last = messages[messages.length - 1]
     if (last !== undefined) {
-      await this.wake(name, {
-        reason,
-        triggerSeq: last.seq,
-      })
+      const delivered = await this.wake(name, { reason, triggerSeq: last.seq })
+      if (!delivered) return { action: 'none' }
     }
     return { action: 'woke', messages }
   }
@@ -342,7 +379,7 @@ export class WakeEngine {
     if (this.closed) return
     const current = this.board.member(name)
     if (current === null || isMemberWakeBlocked(current, this.board.finished)) return
-    if (current.status === 'working' && current.wake_mode === 'working') return
+    if (deriveMemberState(current) === 'working' && current.wake_mode === 'working') return
     await this.wake(name, context)
   }
 }

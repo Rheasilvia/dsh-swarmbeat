@@ -31,7 +31,7 @@ export interface EnsureCoordinatorOptions {
   readonly dshSessionId?: string
 }
 
-interface PlannedMemberRequest {
+export interface PlannedMemberRequest {
   readonly name: string
   readonly brief: string
   readonly slice: string | null
@@ -93,6 +93,9 @@ export function resolveRequestedModel(
   fallback: string,
   models: readonly SwarmModelDescriptor[],
 ): string {
+  if (requested !== undefined && requested.trim().length === 0) {
+    throw new Error('model cannot be empty')
+  }
   const key = requested ?? fallback
   if (models.length === 0) return key
   if (requested === undefined && (key === 'default' || key.length === 0)) {
@@ -106,23 +109,6 @@ export function resolveRequestedModel(
   throw new Error(
     `model ${JSON.stringify(key)} is not one of ${models.map((m) => m.id).join(', ')}`,
   )
-}
-
-export function resolveForkSourceMember(
-  board: Board,
-  rawFork: string | undefined,
-): SwarmMemberRecord | null {
-  if (rawFork === undefined) return null
-  let name = rawFork.trim()
-  if (name.startsWith('@')) name = name.slice(1)
-  if (name.length === 0) {
-    throw new Error('cannot fork: an empty member name was given')
-  }
-  const source = board.member(name)
-  if (source === null) {
-    throw new Error(`cannot fork ${JSON.stringify(name)}: no swarm member with that name`)
-  }
-  return source
 }
 
 export function expandKillMemberTargets(board: Board, rawName: string): readonly string[] {
@@ -141,6 +127,27 @@ export function isSwarmStalledForMonitor(members: readonly SwarmMemberRecord[]):
       return state === 'waiting' || state === 'stopped'
     })
   )
+}
+
+export function hasTaskAssignmentThisRound(board: Board): boolean {
+  const workers = board
+    .workers({ includeKilled: true })
+    .filter((member) => !isAuxiliaryMember(member) && member.conversation_id !== null)
+  const posts = board.posts()
+  const start = posts.findLastIndex(
+    (post) => post.agent === 'system' && post.text.startsWith('[reopened]'),
+  )
+  return posts
+    .slice(start + 1)
+    .some(
+      (post) =>
+        post.agent === 'coordinator' &&
+        workers.some(
+          (member) =>
+            Math.max(member.last_read_seq, member.last_nudged_seq) >= post.seq &&
+            board.concerns(member, post, { mentionsOnly: true }),
+        ),
+    )
 }
 
 export function shouldWarnUnaddressedPost(

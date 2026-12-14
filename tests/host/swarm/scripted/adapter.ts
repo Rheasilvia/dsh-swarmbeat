@@ -1,8 +1,18 @@
-import { isNarratorMember, type SwarmMemberRecord, type SwarmModelDescriptor } from '@shared'
+import {
+  deriveForkSourceState,
+  isMemberStarting,
+  isNarratorMember,
+  type ForkSourceState,
+  type SwarmMemberRecord,
+  type SwarmModelDescriptor,
+} from '@shared'
 import type {
+  CapturedForkCursor,
   CreateCoordinatorSpec,
   CreatedMemberBinding,
   CreateMemberSpec,
+  ForkBoundaryResult,
+  PreparedForkSnapshot,
   SwarmAgentAdapter,
   SwarmOrchestrator,
   SwarmTurnDelivery,
@@ -73,6 +83,7 @@ export class ScriptedSwarmAdapter implements SwarmAgentAdapter {
       memberName: 'coordinator',
       messages,
       mutableMessages: messages,
+      turnEndOffsets: [],
       fork: null,
     })
     return { conversationId: id }
@@ -89,24 +100,21 @@ export class ScriptedSwarmAdapter implements SwarmAgentAdapter {
           `cannot fork ${JSON.stringify(spec.forkFrom.name)}: no conversation to copy`,
         )
       }
-      for (const item of source.mutableMessages) {
+      const snapshot = spec.forkFrom.snapshot
+      const copiedMessages =
+        snapshot !== undefined && Array.isArray(snapshot.payload)
+          ? (snapshot.payload as readonly ScriptedMessage[])
+          : snapshot !== undefined
+            ? source.mutableMessages.slice(0, snapshot.endSeq)
+            : source.mutableMessages
+      for (const item of copiedMessages) {
         messages.push({ ...item })
       }
       forkMeta = {
         fromMember: spec.forkFrom.name,
         fromConversationId: spec.forkFrom.conversationId,
-        atMessage: source.mutableMessages.length,
+        atMessage: copiedMessages.length,
       }
-      messages.push({
-        role: 'system',
-        content: spec.forkFrom.forkNotice,
-        meta: { kind: 'fork_notice' },
-      })
-      messages.push({
-        role: 'user',
-        content: spec.forkFrom.forkPreamble,
-        meta: { kind: 'fork_preamble' },
-      })
       messages.push({
         role: 'system',
         content: spec.systemPrompt,
@@ -121,17 +129,155 @@ export class ScriptedSwarmAdapter implements SwarmAgentAdapter {
       memberName: spec.name,
       messages,
       mutableMessages: messages,
+      turnEndOffsets: [],
       fork: forkMeta,
     })
     return { conversationId: id }
+  }
+
+  captureForkCursor(source: SwarmMemberRecord): ForkBoundaryResult<CapturedForkCursor> {
+    if (isMemberStarting(source)) {
+      return {
+        ok: false,
+        code: 'source_unavailable',
+        reason: `cannot fork ${JSON.stringify(source.name)}: member is still starting and has no initialized session yet`,
+      }
+    }
+    const conv = this.conversationsMap.get(source.name)
+    const sourceSessionId = source.dsh_session_id ?? source.conversation_id ?? conv?.id ?? null
+    if (sourceSessionId === null || sourceSessionId.length === 0) {
+      return {
+        ok: false,
+        code: 'source_unavailable',
+        reason: `cannot fork ${JSON.stringify(source.name)}: member has no initialized session yet`,
+      }
+    }
+    const sourceState: ForkSourceState = deriveForkSourceState(source)
+    if (sourceState !== 'active') {
+      return {
+        ok: true,
+        value: {
+          sourceName: source.name,
+          sourceSessionId,
+          exclusiveOffset: null,
+          sourceState,
+        },
+      }
+    }
+    if (conv === undefined) {
+      return {
+        ok: false,
+        code: 'source_unavailable',
+        reason: `cannot fork ${JSON.stringify(source.name)}: no scripted conversation is available`,
+      }
+    }
+    return {
+      ok: true,
+      value: {
+        sourceName: source.name,
+        sourceSessionId,
+        exclusiveOffset: conv.mutableMessages.length,
+        sourceState: 'active',
+      },
+    }
+  }
+
+  prepareForkSnapshot(cursor: CapturedForkCursor): ForkBoundaryResult<PreparedForkSnapshot> {
+    if (cursor.sourceState === 'active' && cursor.exclusiveOffset === null) {
+      return {
+        ok: false,
+        code: 'source_unavailable',
+        reason: `cannot fork ${JSON.stringify(cursor.sourceName)}: active source has no fork cursor offset`,
+      }
+    }
+    const conv = this.conversationsMap.get(cursor.sourceName)
+    if (conv === undefined) {
+      return {
+        ok: false,
+        code: 'source_unavailable',
+        reason: `cannot fork ${JSON.stringify(cursor.sourceName)}: no scripted conversation is available`,
+      }
+    }
+    let latestEndOffset: number | null = null
+    for (const offset of conv.turnEndOffsets) {
+      if (cursor.exclusiveOffset === null || offset <= cursor.exclusiveOffset) {
+        latestEndOffset = offset
+      }
+    }
+    if (latestEndOffset === null) {
+      return {
+        ok: false,
+        code: 'no_ended_turn',
+        reason: `cannot fork ${JSON.stringify(cursor.sourceName)}: no turn has ended yet; ${cursor.sourceState === 'active' ? 'wait for a turn to end or ' : ''}issue a fresh cold-start request with a complete brief`,
+      }
+    }
+    const payload = Object.freeze(
+      conv.mutableMessages.slice(0, latestEndOffset).map((m) => ({ ...m })),
+    )
+    return {
+      ok: true,
+      value: {
+        sourceName: cursor.sourceName,
+        sourceSessionId: cursor.sourceSessionId,
+        endSeq: latestEndOffset,
+        sourceState: cursor.sourceState,
+        payload,
+      },
+    }
+  }
+
+  appendMetadata(memberName: string, message: ScriptedMessage): void {
+    const conv = this.conversationsMap.get(memberName)
+    if (conv === undefined) {
+      throw new Error(`no scripted conversation for ${JSON.stringify(memberName)}`)
+    }
+    conv.mutableMessages.push({ ...message })
+  }
+
+  beginOpenTurn(memberName: string, message: ScriptedMessage): void {
+    const conv = this.conversationsMap.get(memberName)
+    if (conv === undefined) {
+      throw new Error(`no scripted conversation for ${JSON.stringify(memberName)}`)
+    }
+    conv.mutableMessages.push({ ...message })
+  }
+
+  recordCompletedTurn(memberName: string, messages: readonly ScriptedMessage[] = []): void {
+    const conv = this.conversationsMap.get(memberName)
+    if (conv === undefined) {
+      throw new Error(`no scripted conversation for ${JSON.stringify(memberName)}`)
+    }
+    const items =
+      messages.length > 0
+        ? messages
+        : [
+            { role: 'user' as const, content: 'turn input' },
+            { role: 'assistant' as const, content: 'turn output' },
+          ]
+    for (const item of items) {
+      conv.mutableMessages.push({ ...item })
+    }
+    conv.turnEndOffsets.push(conv.mutableMessages.length)
   }
 
   async deliverTurn(member: SwarmMemberRecord, delivery: SwarmTurnDelivery): Promise<void> {
     if (this.onDeliverTurnCb !== undefined) {
       await this.onDeliverTurnCb(member, delivery)
     }
-    if (!this.scripted || this.orchestrator === null) return
-    await this.runTurn(member.name, delivery)
+    if (!this.scripted || this.orchestrator === null) {
+      const conv = this.conversationsMap.get(member.name)
+      if (conv !== undefined) {
+        conv.mutableMessages.push({
+          role: 'user',
+          content: delivery.text,
+          meta: { kind: delivery.kind, reason: delivery.reason },
+        })
+      }
+      return
+    }
+    setImmediate(() => {
+      void this.runTurn(member.name, delivery)
+    })
   }
 
   switchModel(member: SwarmMemberRecord, _model: string, notice: string): void {
@@ -145,7 +291,16 @@ export class ScriptedSwarmAdapter implements SwarmAgentAdapter {
     }
   }
 
-  stopMember(_member: SwarmMemberRecord): void {}
+  stopMember(member: SwarmMemberRecord): void {
+    this.queues.delete(member.name.toLowerCase())
+  }
+
+  cleanupFailedMember(memberName: string): void {
+    const lower = memberName.toLowerCase()
+    this.stopMonitorTimer(lower)
+    this.queues.delete(lower)
+    this.conversationsMap.delete(lower)
+  }
 
   listModels(): readonly SwarmModelDescriptor[] {
     return this.models.map((id, index) => ({
@@ -259,10 +414,16 @@ export class ScriptedSwarmAdapter implements SwarmAgentAdapter {
         if (decision.done) break
       }
     } catch (error) {
+      if (conv !== undefined) {
+        conv.turnEndOffsets.push(conv.mutableMessages.length)
+      }
       await orchestrator.handleTurnError(initialMember.name, error)
       return
     }
 
+    if (conv !== undefined) {
+      conv.turnEndOffsets.push(conv.mutableMessages.length)
+    }
     const latest = orchestrator.board.member(initialMember.name)
     if (latest === null || latest.killed || latest.finished || orchestrator.board.finished) return
     await orchestrator.settleAfterTurn(latest.name, { finished: latest.finished })

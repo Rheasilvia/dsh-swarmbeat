@@ -1,0 +1,15 @@
+{
+  "root": [
+    { "tool": "swarm", "args": { "action": "add", "name": "reviewer", "brief": "{goal}" } },
+    { "text": "Waiting." },
+    { "tool": "read_board", "args": { "since": 0 } },
+    { "tool": "post_message", "args": { "text": "[done] Reviewed." } },
+    { "text": "Complete." }
+  ],
+  "reviewer": [
+    { "tool": "read_board", "args": { "since": 0 } },
+    { "tool": "write", "args": { "file_path": "/app/answer.json", "content": "{\"retries\":2}" } },
+    { "tool": "post_message", "args": { "text": "@coordinator [done] Checked." } },
+    { "text": "Checked." }
+  ]
+}

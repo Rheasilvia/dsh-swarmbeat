@@ -386,3 +386,30 @@ describe('wake package', () => {
     board.close()
   })
 })
+
+it('keeps an unaccepted wake unread and retries it on the next mention', async () => {
+  const { board, engine } = await setupWake()
+  engine.close()
+  const attempts: (readonly number[])[] = []
+  const wake = new WakeEngine({
+    board,
+    logger: { warn: () => {}, error: () => {} },
+    onWake: (_member, delivery) => {
+      attempts.push(delivery.seqs)
+      if (attempts.length === 1) throw new Error('host unavailable')
+    },
+  })
+  await board.append({ agent: 'coordinator', text: '@alpha correct the threshold' })
+  await tick()
+  expect(board.member('alpha')).toMatchObject({
+    wake_mode: 'mentions',
+    status: 'waiting',
+    last_read_seq: 0,
+    last_nudged_seq: 0,
+  })
+  await board.append({ agent: 'coordinator', text: '@alpha confirm' })
+  await tick()
+  expect(attempts).toEqual([[1], [1, 2]])
+  expect(board.member('alpha')?.last_nudged_seq).toBe(2)
+  wake.close()
+})

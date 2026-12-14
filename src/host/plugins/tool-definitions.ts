@@ -50,10 +50,17 @@ export function buildSwarmToolsForMember(
         type: 'string',
         required: true,
         enum: ['status', 'models', 'add', 'model', 'kill', 'title', 'channel'],
-        description: 'Swarm action to perform.',
+        description:
+          memberName === 'coordinator'
+            ? 'Swarm action to perform. During /beat, use add to launch a task worker (or check status on reopened rounds before reassigning an existing owner via post_message @name); never poll status while waiting.'
+            : 'Swarm action to perform.',
       },
       name: { type: 'string', description: 'Worker or group name.' },
-      brief: { type: 'string', description: 'Self-contained worker assignment brief.' },
+      brief: {
+        type: 'string',
+        description:
+          'Public assignment with scope, current-turn changes, checks and who to notify.',
+      },
       n: { type: 'integer', description: 'Count of homogeneous worker copies.' },
       tasks: {
         type: 'array',
@@ -62,7 +69,8 @@ export function buildSwarmToolsForMember(
       },
       fork: {
         type: 'string',
-        description: 'Existing member name to fork conversation history from.',
+        description:
+          'Source member for history through its last ended turn, even if stopped or killed. Omit for a fresh start.',
       },
       workspace: {
         type: 'string',

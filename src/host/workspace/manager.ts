@@ -83,7 +83,12 @@ export class WorkspaceManager {
       }
     }
 
-    this.copyTree(this.root, dest, ['.git', 'node_modules', '.agy-swarm', basename(this.baseDir)])
+    try {
+      this.copyTree(this.root, dest, ['.git', 'node_modules', '.agy-swarm', basename(this.baseDir)])
+    } catch (error) {
+      rmSync(dest, { recursive: true, force: true })
+      throw error
+    }
     return {
       kind,
       path: dest,

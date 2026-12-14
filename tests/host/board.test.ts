@@ -111,6 +111,24 @@ describe('board package', () => {
     board.close()
   })
 
+  it('validates post preflight with placeholder rejection and additionalRosterNames', async () => {
+    const { board } = await setupBoard()
+    expect(() => board.validatePost({ agent: 'coordinator', text: '@worker do slice' })).toThrow(
+      /placeholder mention/,
+    )
+    expect(
+      board.validatePost({
+        agent: 'coordinator',
+        text: '@worker do slice',
+        additionalRosterNames: ['worker'],
+      }),
+    ).toEqual({
+      body: '@worker do slice',
+      channel: 'main',
+    })
+    board.close()
+  })
+
   it('reconstructs channels from control records without channels.json and preserves history', async () => {
     const { board, dir } = await setupBoard()
     expect(existsSync(join(dir, 'channels.json'))).toBe(false)

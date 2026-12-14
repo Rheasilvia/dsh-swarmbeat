@@ -11,12 +11,14 @@ import {
   buildModelSwitchNotice,
   createSwarmId,
   DecoratedBoardMessageSchema,
+  deriveForkSourceState,
   deriveMemberState,
   evaluateMemberPostWake,
   formatMemberParkedOn,
   getRoleCapabilities,
   getSwarmProtocolDescriptor,
   isAuxiliaryMember,
+  isMemberStarting,
   isMemberWakeBlocked,
   isMonitorName,
   isNarratorMember,
@@ -42,6 +44,8 @@ import {
   SwarmProjectionSnapshotSchema,
   SwarmSseFrameSchema,
   SwarmStateEventRecordSchema,
+  type ForkNoticeOptions,
+  type ForkSourceState,
   type NativeMemberRecord,
   type SwarmId,
   type SwarmMemberRecord,
@@ -323,6 +327,33 @@ describe('protocol package', () => {
     expect(preamble).toBe(
       "You are @api-2. Everything before this turn is @coordinator's memory, copied when you were started, and @coordinator is still working with its own copy — so the plans in it are not assignments to you, and anything it was part-way through it is still doing. Follow your assignment in this turn, coordinate on the board, and do not repeat @coordinator's work.",
     )
+    expect(
+      buildForkPreamble({ target: 'api-2', source: 'coordinator', sourceState: 'active' }),
+    ).toBe(preamble)
+
+    const stoppedPreamble = buildForkPreamble({
+      target: 'successor',
+      source: 'alpha',
+      sourceState: 'stopped',
+    })
+    expect(stoppedPreamble).toContain('You are @successor.')
+    expect(stoppedPreamble).toContain("@alpha's memory")
+    expect(stoppedPreamble).toContain('@alpha has stopped and will not continue')
+    expect(stoppedPreamble).toContain('not assignments to you')
+    expect(stoppedPreamble).not.toContain('still working')
+    expect(stoppedPreamble).not.toContain('still doing')
+
+    const killedPreamble = buildForkPreamble({
+      target: 'successor',
+      source: 'alpha',
+      sourceState: 'killed',
+    })
+    expect(killedPreamble).toContain('You are @successor.')
+    expect(killedPreamble).toContain("@alpha's memory")
+    expect(killedPreamble).toContain('@alpha has been terminated and will not continue')
+    expect(killedPreamble).toContain('not assignments to you')
+    expect(killedPreamble).not.toContain('still working')
+    expect(killedPreamble).not.toContain('still doing')
 
     const notice = buildForkNotice({
       sourceConversationId: 'conv-1',
@@ -654,5 +685,18 @@ describe('protocol package', () => {
     }
     expect(isMemberWakeBlocked(narratorByName, true)).toBe(false)
     expect(isMemberWakeBlocked(baseMember, true)).toBe(true)
+
+    expect(isMemberStarting(baseMember)).toBe(true)
+    expect(deriveForkSourceState(baseMember)).toBe('active')
+    expect(isMemberStarting(parkedMember)).toBe(false)
+    expect(deriveForkSourceState(parkedMember)).toBe('active')
+    const stoppedMember: SwarmMemberRecord = { ...baseMember, status: 'stopped', phase: 'stopped' }
+    expect(isMemberStarting(stoppedMember)).toBe(false)
+    expect(deriveForkSourceState(stoppedMember)).toBe('stopped')
+    const killedMember: SwarmMemberRecord = { ...baseMember, ...killed.patch }
+    expect(isMemberStarting(killedMember)).toBe(false)
+    expect(deriveForkSourceState(killedMember)).toBe('killed')
+    expectTypeOf<ForkSourceState>().toEqualTypeOf<'active' | 'stopped' | 'killed'>()
+    expectTypeOf<ForkNoticeOptions>().not.toBeNever()
   })
 })

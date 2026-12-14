@@ -296,6 +296,7 @@ module.exports = {
     },
   ],
   options: {
+    exclude: { path: '(^|/)\\.venv/' },
     doNotFollow: { path: 'node_modules' },
     tsConfig: { fileName: 'tsconfig.json' },
     enhancedResolveOptions: {

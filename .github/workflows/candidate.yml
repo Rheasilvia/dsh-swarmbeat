@@ -77,8 +77,8 @@ jobs:
             version: 0.2.2-rc.5
             revision: 9c2670d3bce5275e0d1610272958121af87787bb
           - key: rc3
-            version: 0.3.0-rc.1
-            revision: bb6cdc38265d7e445b9ae6e18ff025cc918a9b87
+            version: 0.3.0-rc.2
+            revision: 3c8592f5417a5cb74e52832ac656260f3a3b58ee
     runs-on: ${{ matrix.os }}
     name: ${{ matrix.os }} / DSH ${{ matrix.host.version }}
     timeout-minutes: 40
@@ -164,7 +164,7 @@ jobs:
           pnpm run build
           pnpm run test:pack-smoke ../candidate/*.tgz
           npm install --ignore-scripts --prefix ../rc @deepseek-ai/dsh@0.2.2-rc.5
-          pnpm exec tsx tests/integration/dsh-compatibility.ts ../candidate/*.tgz 0.3.0-rc.2 ../rc/node_modules ../cli/node_modules > ../reports/compatibility.json
+          pnpm exec tsx tests/integration/dsh-compatibility.ts ../candidate/*.tgz 0.4.0-rc.1 ../rc/node_modules ../cli/node_modules > ../reports/compatibility.json
           node scripts/test-install-sources.ts ../candidate/*.tgz | tee ../reports/sources-12.log
           PATH="$(realpath ../pnpm11/node_modules/.bin):$PATH" node scripts/test-install-sources.ts ../candidate/*.tgz | tee ../reports/sources-11.log
           test -z "$(git status --porcelain)"

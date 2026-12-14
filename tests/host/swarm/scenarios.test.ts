@@ -85,6 +85,57 @@ describe('swarm scripted scenarios', () => {
     expect(forkConv!.messages.some((m) => m.content.includes("@seed's memory"))).toBe(true)
   })
 
+  it('inherits closed-turn private fact, excludes open-turn fact, keeps cold-start clean, and delivers combined initial message in order', async () => {
+    const root = createTempDir()
+    dirs.push(root)
+    const swarmDir = join(root, 'swarm-fork-closed-vs-open')
+    const baseSpec = buildForkScenarioSpec()
+    const openSecret = 'OPEN_TURN_SECRET_99'
+    const result = await runScriptedScenario({
+      dir: swarmDir,
+      workspaceRoot: root,
+      swarmId: 'scn-fork-boundary',
+      spec: {
+        ...baseSpec,
+        forkProbe: {
+          source: 'seed',
+          openTurnFactText: openSecret,
+        },
+      },
+    })
+
+    expect(result.finished).toBe(true)
+    const forkConv = result.conversations['forkling']!
+    const coldConv = result.conversations['cold']!
+    const forkText = forkConv.messages.map((m) => m.content).join('\n')
+    const coldText = coldConv.messages.map((m) => m.content).join('\n')
+
+    expect(forkText).toContain('X-Swarm-Auth')
+    expect(forkText).not.toContain(openSecret)
+    expect(coldText).not.toContain('X-Swarm-Auth')
+    expect(coldText).not.toContain(openSecret)
+
+    expect(lastTextOf(result.messages, 'forkling')).toContain('X-Swarm-Auth')
+    expect(lastTextOf(result.messages, 'forkling')).toContain('open-secret-absent')
+    expect(lastTextOf(result.messages, 'cold')).toContain('do not have')
+
+    const forkAt = forkConv.fork?.atMessage ?? 0
+    expect(forkAt).toBeGreaterThan(0)
+    const postForkUsers = forkConv.messages.slice(forkAt).filter((m) => m.role === 'user')
+    expect(postForkUsers).toHaveLength(1)
+    const initialMsg = postForkUsers[0]!.content
+    const idxOpen = initialMsg.indexOf('<fork_notice>')
+    const idxClose = initialMsg.indexOf('</fork_notice>')
+    const idxPreamble = initialMsg.indexOf(
+      "You are @forkling. Everything before this turn is @seed's memory",
+    )
+    const idxBrief = initialMsg.indexOf('@forkling Using the context you inherited')
+    expect(idxOpen).toBeGreaterThanOrEqual(0)
+    expect(idxClose).toBeGreaterThan(idxOpen)
+    expect(idxPreamble).toBeGreaterThan(idxClose)
+    expect(idxBrief).toBeGreaterThan(idxPreamble)
+  })
+
   it('runs the quota scenario pausing worker, preserving conversation_id, switching model, and resuming', async () => {
     const root = createTempDir()
     dirs.push(root)

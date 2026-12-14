@@ -85,7 +85,7 @@ function inventory(archive: string) {
 
 const versions = {
   rc: '0.2.2-rc.5',
-  rc3: '0.3.0-rc.1',
+  rc3: '0.3.0-rc.2',
 }
 
 function verifyEvidence(
@@ -139,14 +139,14 @@ function verifyEvidence(
               name: z.literal(candidate.name),
               version: pluginVersion,
               exempted: z.literal(false),
-              runtimeVersion: z.literal('0.3.0-rc.2'),
+              runtimeVersion: z.literal('0.4.0-rc.1'),
               requirements: z.object({ 'engines.dsh': range }),
             }),
           }),
         ),
       })
       .parse(JSON.parse(content))
-    assert.deepEqual(report.results.map((host) => host.dsh).sort(), [versions.rc, versions.rc3])
+    assert.deepEqual(report.results.map((host) => host.dsh).sort(), Object.values(versions).sort())
     for (const { peers, dsh } of report.results) {
       for (const [name, requirement] of Object.entries(manifest.peerDependencies)) {
         const version = peers[name]

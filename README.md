@@ -2,7 +2,7 @@
   <img src="https://raw.githubusercontent.com/Rheasilvia/dsh-swarmbeat/main/docs/brand/swarmbeat-banner.svg" width="720" alt="SwarmBeat">
 </p>
 <p align="center"><strong>Parallel agents. One shared board.</strong></p>
-<p align="center">English · <a href="README.zh.md">简体中文</a> · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.3">v0.1.3 Release</a></p>
+<p align="center">English · <a href="README.zh.md">Simplified Chinese</a> · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.3">v0.1.3 Release</a></p>
 
 Ask one agent to check the commands in a README, another to check the defaults, and a verifier to review both findings. **SwarmBeat** lets you follow all three in one [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH) conversation.
 
@@ -12,16 +12,16 @@ In this DSH Web demo, message #4 reports progress. Message #5 mentions `@command
 
 ## Choose your DSH version
 
-Use the DSH version bundled with Desktop or check `dsh --version` for Web. Start with `0.3.0-rc.1` if you are setting up a test environment.
+Use the DSH version bundled with Desktop or check `dsh --version` for Web. SwarmBeat declares compatibility across `0.2.2-rc.5 || ^0.3.0-rc.1`; start with `0.3.0-rc.2` (or `0.3.0-rc.1`) if you are setting up a test environment.
 
-| DSH          | Web    | Desktop app tested | Where to see workers                  |
-| ------------ | ------ | ------------------ | ------------------------------------- |
-| `0.2.2-rc.5` | Passed | 0.2.2-rc.5*        | Subagents menu                        |
-| `0.3.0-rc.1` | Passed | 0.3.0-rc.1         | Session panel → individual activities |
+| DSH          | Web        | Desktop app tested | Where to see workers                  |
+| ------------ | ---------- | ------------------ | ------------------------------------- |
+| `0.2.2-rc.5` | Passed     | 0.2.2-rc.5*        | Subagents menu                        |
+| `0.3.0-rc.2` | Pending CI | 0.3.0-rc.2 (local) | Session panel → individual activities |
 
 The Linux x64 development runs covered collaboration, restart, reopen and removal with a local scripted model. Desktop used source-built Electron apps. The starred version required temporary Linux runtime metadata. See the [release notes](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.3) for the downloadable archive’s macOS, Windows and Linux results. Desktop tests cover development builds only.
 
-`headless`, `acp`, `sdk`, `sdk-minimal` and a custom base profile passed installation, core loading and removal across both RC versions, and `sdk-preset` passed on `0.3.0-rc.1` (11 non-GUI runs across two RC versions). These checks leave collaboration idle. A text channel may send `/beat` straight to the model. [View the service matrix](docs/profile-matrix.md).
+`headless`, `acp`, `sdk`, `sdk-minimal` and a custom base profile passed installation, core loading and removal across the tested RC versions, and `sdk-preset` covers `0.3.0-rc.2` (11 non-GUI runs across the two verified anchor hosts). These checks leave collaboration idle. A text channel may send `/beat` straight to the model. [View the service matrix](docs/profile-matrix.md).
 
 ## Install
 
@@ -48,7 +48,7 @@ Install directly in **DSH Desktop** or **DSH Web** (`dsh web`) without using a t
 
 ### CLI (Web and Desktop)
 
-For **Web CLI**, stop any running server, put the matching DSH CLI (for example, `@deepseek-ai/dsh@0.3.0-rc.1`) and pnpm on your PATH, and keep the same `DSH_HOME` when restarting.
+For **Web CLI**, stop any running server, put the matching DSH CLI (for example, `@deepseek-ai/dsh@0.3.0-rc.2`) and pnpm on your PATH, and keep the same `DSH_HOME` when restarting.
 
 ```sh
 dsh --version
@@ -123,7 +123,15 @@ Check that SwarmBeat is enabled in **Plugins** and that ordinary chat works with
 
 1. The root session becomes the coordinator. The status bar appears above the composer when the first worker starts. A coordinator reply can finish while workers are still running.
 2. Click **Open Swarm Board** or the `/beat` badge. Read numbered briefs in **Board**, inspect a worker’s session in **Members**, and check milestones in **Overview**. In **Graph**, step back and select **Jump to** to find the original message.
-3. Once the coordinator posts `[done]`, the status bar closes. Ask a normal follow-up or reopen the original session after restart. Click the badge to review history. Sending `/beat` with a new goal in the same session appends `[reopened]` and continues the numbering.
+3. Once the coordinator posts `[done]`, the status bar closes. You can chat normally or click the badge to review past activity, even after a restart. Sending `/beat` with a new goal in the same session appends `[reopened]` and continues the numbering.
+
+### How does the coordinator delegate?
+
+Every `/beat` round requires at least one worker, even for a simple request like `/beat Find the required Node version in this README`. Workers handle implementation, builds, tests and fixes. The coordinator assigns tasks, tracks progress, integrates completed changes, checks the combined result and reports back.
+
+For complex tasks, the coordinator groups dependent steps and assigns independent work in parallel. When you reopen a round, the coordinator can give follow-up work to the original worker if its session can resume.
+
+New workers start fresh with a brief by default. If a handoff needs more context, `fork` copies the source session’s history through the last turn that ended, even if the source worker was terminated. The coordinator passes changes from the current turn in the brief or on the board.
 
 ## Permissions, cost and history
 

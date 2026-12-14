@@ -21,6 +21,7 @@ export interface ScriptedConversationSnapshot {
 
 export type MutableConversationEntry = ScriptedConversationSnapshot & {
   mutableMessages: ScriptedMessage[]
+  turnEndOffsets: number[]
 }
 
 export interface ScenarioSliceSpec {
@@ -38,6 +39,7 @@ export interface ScenarioSliceSpec {
 
 export interface ScenarioForkProbe {
   readonly source: string
+  readonly openTurnFactText?: string
 }
 
 export interface ScenarioSpec {

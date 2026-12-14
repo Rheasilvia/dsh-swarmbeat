@@ -1,7 +1,18 @@
 import { existsSync, readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { dirname, resolve } from 'node:path'
 import { expect, it } from 'vitest'
 import { z } from 'zod'
+
+const require = createRequire(import.meta.url)
+const semver = z
+  .object({
+    satisfies: z.function({
+      input: [z.string(), z.string(), z.object({ includePrerelease: z.boolean() }).optional()],
+      output: z.boolean(),
+    }),
+  })
+  .parse(require('semver'))
 
 const read = (path: string) => readFileSync(path, 'utf8')
 const readmes = ['README.md', 'README.zh.md']
@@ -37,7 +48,7 @@ it('presents official release copy without prerelease labels, stale 3-host claim
     expect(guide).not.toContain('all three versions')
     expect(guide).not.toContain('仅 `0.3.0-alpha.1`')
     expect(guide).not.toContain('only on `0.3.0-alpha.1`')
-    expect(guide).toMatch(/sdk-preset[\s\S]{0,80}0\.3\.0-rc\.1/)
+    expect(guide).toMatch(/sdk-preset[\s\S]{0,80}0\.3\.0-rc\.2/)
   }
   for (const [file, url] of [
     ['docs/DETAIL.md', 'https://github.com/Rheasilvia/dsh-swarmbeat#readme'],
@@ -124,10 +135,20 @@ it('lists the supported DSH releases and the same local setup in both languages'
   const pkg = z
     .object({ name: z.string(), version: z.string(), engines: z.object({ dsh: z.string() }) })
     .parse(JSON.parse(read('package.json')))
+  const verifiedHosts = [
+    ...read('.github/workflows/candidate.yml').matchAll(
+      /- key: \S+\n\s+version: (\S+)\n\s+revision: [0-9a-f]{40}/g,
+    ),
+  ].map((match) => match[1] ?? '')
+  expect(verifiedHosts.length).toBeGreaterThanOrEqual(2)
+  for (const host of verifiedHosts) {
+    expect(semver.satisfies(host, pkg.engines.dsh, { includePrerelease: true }), host).toBe(true)
+  }
   const commands = readmes.map((file) => {
     const guide = read(file)
     const rows = [...guide.matchAll(/^\|\s*`([0-9][^`]+)`\s*\|/gm)].map((row) => row[1])
-    expect(rows).toEqual(pkg.engines.dsh.split(' || '))
+    expect(rows).toEqual(verifiedHosts)
+    expect(guide).toContain(pkg.engines.dsh)
     expect(guide).toContain(`${pkg.name}-${pkg.version}.tgz`)
     expect(guide).toMatch(/^\/beat .+/m)
     const shell = [...guide.matchAll(/```sh\n([\s\S]*?)\n```/g)].map((block) => block[1]).join('\n')
@@ -153,6 +174,7 @@ it('keeps relative links valid in contributor and release guides', () => {
     'docs/agents/triage-labels.md',
     '.agents/skills/dsh-compatibility/SKILL.md',
     '.agents/skills/dsh-integration-test/SKILL.md',
+    '.agents/skills/harbor-evaluation/SKILL.md',
     '.agents/skills/project-docs/SKILL.md',
     '.agents/skills/release/SKILL.md',
     '.agents/skills/swarm-protocol/SKILL.md',
