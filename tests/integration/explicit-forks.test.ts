@@ -912,6 +912,33 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
     })
   })
 
+  it('reports an unavailable initial recipient instead of resuming it to deliver an assignment', async () => {
+    const { ctx, coordinator, harness, swarm, add, child } = await startSwarm()
+    appendCompletedOrOpenTurn(coordinator.agent.session, {
+      turn: 1,
+      userText: 'investigate',
+      assistantText: 'evidence',
+      closeTurn: true,
+    })
+    let lost = false
+    ctx.on('agent/created', ({ agent }) => {
+      if (lost) return
+      lost = true
+      harness.agents.get(agent.id)!.disposeSession()
+    })
+    const fork = { fork: 'coordinator' }
+    expect(await add('reader', fork)).toMatchObject({
+      ok: false,
+      code: 'partial_failure',
+      failed: ['reader'],
+      started: [],
+    })
+    expect(harness.resumeCalls).toHaveLength(0)
+    expect(swarm.board.member('reader')).toBeNull()
+    expect(await add('reader', fork)).toMatchObject({ ok: true })
+    expect(child('reader').followups).toHaveLength(1)
+  })
+
   it('never resumes a source killed while the first child of a fork batch is being created', async () => {
     const { ctx, swarm, harness, add, child } = await startSwarm()
     expect(await add('alpha')).toMatchObject({ ok: true })
