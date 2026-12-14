@@ -8,7 +8,7 @@ import {
   type SwarmToolName,
 } from '@shared'
 import { createAddFailure } from './add-preflight.ts'
-import { shouldWarnUnaddressedPost } from './helpers.ts'
+import { hasTaskAssignmentThisRound, shouldWarnUnaddressedPost } from './helpers.ts'
 import {
   formatCommandValidationError,
   parseCommandArgs,
@@ -17,7 +17,6 @@ import {
   SwarmActionEnvelopeSchema,
   SwarmAddArgsSchema,
   SwarmChannelArgsSchema,
-  SwarmFinishArgsSchema,
   SwarmKillArgsSchema,
   SwarmModelArgsSchema,
   SwarmModelsArgsSchema,
@@ -109,6 +108,11 @@ async function executeBoardPost(
     if (runtime.pendingAdds > 0) {
       throw new Error('cannot finish while adding members')
     }
+    if (!hasTaskAssignmentThisRound(runtime.board)) {
+      throw new Error(
+        'Delegate this round to a task worker before closing. Add a worker or mention an existing owner and wait for results.',
+      )
+    }
     runtime.finishPending = true
   }
   try {
@@ -149,29 +153,6 @@ const SWARM_ACTION_COMMANDS = {
     execute: (runtime, _actor, input) => {
       runtime.board.setTitle(input.title)
       return { ok: true, title: runtime.board.title }
-    },
-  }),
-
-  finish: defineCommand({
-    schema: SwarmFinishArgsSchema,
-    mutatesState: true,
-    includeOpenBoard: true,
-    authorize: (actor) => {
-      if (actor.role !== 'coordinator') {
-        throw new Error('only the coordinator can finish the swarm')
-      }
-    },
-    execute: (runtime, actor, input) => {
-      if (
-        runtime.board.liveWorkerCount() > 0 ||
-        actor.boardToolsUnlocked ||
-        actor.board_tools_unlock_pending
-      ) {
-        throw new Error(
-          'finish is only available before adding members. Use post_message with [done] once board tools unlock.',
-        )
-      }
-      return executeBoardPost(runtime, actor, { text: `[done] ${input.summary}` })
     },
   }),
 

@@ -585,6 +585,11 @@ describe('host package', () => {
     expect(agyProjection!.apply(initState, unrelatedEvent)).toBe(initState)
 
     const swarmTool = rootSession.tools.get('swarm')!
+    expect(swarmTool.parameters).not.toHaveProperty('properties.summary')
+    expect(swarmTool.parameters).not.toHaveProperty(
+      'properties.action.enum',
+      expect.arrayContaining(['finish']),
+    )
     const execCtx = {
       agent: rootSession.agent,
       signal: new AbortController().signal,
@@ -657,86 +662,6 @@ describe('host package', () => {
     } as unknown as ToolRunContext)
     expect(waitResult).toMatchObject({ ok: true, parked: true })
     expect(workerConclude).toHaveBeenCalledTimes(1)
-  })
-
-  it('lets the coordinator finish without workers via /beat and delegate after reopening', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'swarmbeat-solo-'))
-    dirs.push(root)
-    const ctx = new Context()
-    contexts.push(ctx)
-    const mock = createMockHarness(ctx, root)
-    await ctx.plugin(hostPlugin, hostPlugin.Config({ dataDir: join(root, 'data') }))
-    await ctx.plugin(toolsPlugin)
-    await ctx.plugin(commandsPlugin)
-
-    const rootSession = mock.createMockAgent('root-solo')
-    const { agent } = rootSession
-    const signal = new AbortController().signal
-    const exec = { agent, signal, concludeTurn: vi.fn() } as unknown as ToolRunContext
-    const beat = (id: string, rawInput: string) =>
-      mock.commands.get('beat')!.handler({
-        commandId: CommandId(id),
-        agent,
-        rawInput,
-        attachments: [],
-        signal,
-      })
-    const projection = mock.projections.get('agySwarm')!
-    const snapshot = () =>
-      agent.session
-        .snapshotEvents()
-        .reduce(
-          (state, event) => projection.apply(state, event),
-          projection.init(agent.session.header, agent.session.inheritedEventCount),
-        )
-
-    expect(await beat('cmd-solo', 'Fix a typo')).toMatchObject({ kind: 'success' })
-    expect(rootSession.restrictions).toHaveLength(1)
-    expect([...rootSession.tools.keys()]).toEqual(['swarm'])
-    const swarm = rootSession.tools.get('swarm')!
-    expect(await swarm.execute({ action: 'finish', summary: 'Fixed typo' }, exec)).toMatchObject({
-      ok: true,
-    })
-    expect(swarm.parameters).toHaveProperty(
-      'properties.action.enum',
-      expect.arrayContaining(['finish']),
-    )
-    expect(swarm.parameters).toHaveProperty('properties.summary.type', 'string')
-    expect(mock.activations).toHaveLength(0)
-    expect(mock.agentCreates).toHaveLength(0)
-    expect(snapshot()).toMatchObject({
-      swarmId: 'root-solo',
-      head: 1,
-      finished: true,
-      members: [{ name: 'coordinator', finished: true }],
-      latest_post: { seq: 1, agent: 'coordinator', preview: '[done] Fixed typo' },
-    })
-    expect(rootSession.restrictions).toHaveLength(0)
-    for (const name of ['post_message', 'read_board', 'swarm_wait']) {
-      expect(rootSession.tools.has(name)).toBe(false)
-    }
-
-    expect(await beat('cmd-review', 'Review the full guide')).toMatchObject({ kind: 'success' })
-    expect(snapshot()).toMatchObject({ swarmId: 'root-solo', head: 2, finished: false })
-    expect(rootSession.restrictions).toHaveLength(1)
-    expect(
-      await rootSession.tools
-        .get('swarm')!
-        .execute({ action: 'add', name: 'reviewer', brief: 'Review the full guide' }, exec),
-    ).toMatchObject({ ok: true })
-    expect(mock.activations).toMatchObject([{ name: 'reviewer' }])
-    expect(rootSession.tools.has('read_board')).toBe(false)
-    for (const listener of rootSession.sessionEventListeners) {
-      listener(agent.session, { type: 'turn/start' })
-    }
-    const history = await rootSession.tools.get('read_board')!.execute({ seqs: [1, 2] }, exec)
-    expect(history).toMatchObject({
-      messages: [
-        { seq: 1, text: '[done] Fixed typo' },
-        { seq: 2, agent: 'system' },
-      ],
-    })
-    expect(history).toHaveProperty('messages.1.text', expect.stringMatching(/^\[reopened\]/))
   })
 
   it('enforces park guard, quota model switching, peer fork fallback, and read-only HTTP routes', async () => {
@@ -1139,7 +1064,7 @@ describe('host package', () => {
     const session = mock.createMockAgent('persisted-root')
     const beat = (rawInput: string) =>
       mock.commands.get('beat')!.handler({
-        commandId: 'cmd-retry' as never,
+        commandId: CommandId('cmd-retry'),
         agent: session.agent,
         rawInput,
         attachments: [],
@@ -1147,11 +1072,15 @@ describe('host package', () => {
       } as CommandInvocation)
     if (mode === 'in memory') {
       expect(await beat('')).toMatchObject({ kind: 'success' })
-      await session.tools.get('post_message')!.execute({ text: '[done] completed again' }, {
+      const exec = {
         agent: session.agent,
         signal: new AbortController().signal,
         concludeTurn: vi.fn(),
-      } as unknown as ToolRunContext)
+      } as unknown as ToolRunContext
+      await session.tools
+        .get('swarm')!
+        .execute({ action: 'add', name: 'reviewer', brief: 'Verify the reopened goal' }, exec)
+      await session.tools.get('post_message')!.execute({ text: '[done] completed again' }, exec)
     }
     const board = () => ctx.agySwarm.getBoard('persisted-root')!
     return { session, beat, board }
@@ -1437,6 +1366,17 @@ describe('host package', () => {
     expect(rootSession.restrictions[0]?.deny).toContain('interrupt_agent')
     expect(rootSession.restrictions[0]?.deny).toContain('wait_agent')
     expect(rootSession.restrictions[0]?.deny).toContain('session_send_message')
+    const executionTools = [
+      'write',
+      'edit',
+      'apply_patch',
+      'bash',
+      'pwsh',
+      'terminal_send',
+      'workflow',
+    ]
+    expect(rootSession.restrictions[0]?.deny).toEqual(expect.arrayContaining(executionTools))
+    expect(rootSession.restrictions[0]?.deny).not.toContain('read')
 
     const rootExec = {
       agent: rootSession.agent,
@@ -1451,6 +1391,9 @@ describe('host package', () => {
     const workerHandle = mock.agents.get(workerId)!
     expect(workerHandle.restrictions[0]?.deny).toContain('send_message')
     expect(workerHandle.restrictions[0]?.deny).toContain('list_agents')
+    for (const name of executionTools) {
+      expect(workerHandle.restrictions[0]?.deny).not.toContain(name)
+    }
 
     for (const statusListener of rootSession.statusListeners) {
       statusListener({ agent: rootSession.agent, status: 'running' })
@@ -1504,6 +1447,7 @@ describe('host package', () => {
     } as CommandInvocation)
 
     expect(rootSession.restrictions).toHaveLength(1)
+    expect(rootSession.restrictions[0]?.deny).toEqual(expect.arrayContaining(executionTools))
     expect(rootSession.restrictions[0]?.deny).toContain('send_message')
   })
 

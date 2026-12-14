@@ -39,6 +39,51 @@ it('grants the last worker slot to only one concurrent caller', async () => {
   expect(swarm.board.head).toBe(2)
 })
 
+it('requires a task worker even for a simple goal and rejects the former solo action', async () => {
+  const { swarm, add } = setup()
+  const finish = () =>
+    swarm.executeTool('coordinator', 'swarm', { action: 'finish', summary: 'Fixed typo' })
+  await expect(finish()).rejects.toThrow(/unknown swarm action/)
+  expect(await add('coordinator', 'all')).toMatchObject({ ok: false })
+  await expect(finish()).rejects.toThrow(/unknown swarm action/)
+  expect(swarm.board.head).toBe(0)
+  expect(swarm.board.finished).toBe(false)
+  expect(await add('coordinator', 'editor')).toMatchObject({ ok: true })
+  swarm.onTurnStart('coordinator')
+  await expect(finish()).rejects.toThrow(/unknown swarm action/)
+  await swarm.executeTool('coordinator', 'post_message', { text: '[done] Verified typo fix' })
+  expect(swarm.board.finished).toBe(true)
+})
+
+it('excludes observers and allows closing after a task worker has been cleaned up', async () => {
+  const { swarm, add } = setup()
+  const close = () => swarm.executeTool('coordinator', 'post_message', { text: '[done] Verified' })
+  await add('coordinator', 'monitor')
+  await add('coordinator', 'narrator')
+  swarm.onTurnStart('coordinator')
+  await expect(close()).rejects.toThrow(/task worker/)
+  expect(swarm.board.head).toBe(2)
+  expect(swarm.board.finished).toBe(false)
+  await add('coordinator', 'author')
+  await swarm.executeTool('coordinator', 'swarm', { action: 'kill', name: 'author' })
+  await expect(close()).resolves.toMatchObject({ ok: true })
+})
+
+it('requires delegation again on reopen and allows reusing a stopped owner', async () => {
+  const { swarm, add } = setup()
+  await add('coordinator', 'owner')
+  swarm.onTurnStart('coordinator')
+  const post = (text: string) => swarm.executeTool('coordinator', 'post_message', { text })
+  await post('[done] First round')
+  await swarm.reopen()
+  await expect(post('[done] No assignment')).rejects.toThrow(/task worker/)
+  expect(swarm.board.finished).toBe(false)
+  await post('@owner check the follow-up')
+  await vi.waitFor(() => expect(swarm.board.member('owner')?.last_nudged_seq).toBe(4))
+  await expect(post('[done] Second round')).resolves.toMatchObject({ ok: true })
+  expect(swarm.board.memberNames()).toEqual(['coordinator', 'owner'])
+})
+
 it('closes a team once, after pending assignments, on an unaddressed coordinator post', async () => {
   const { swarm, add } = setup()
   await add('coordinator', 'alpha')
@@ -54,8 +99,19 @@ it('closes a team once, after pending assignments, on an unaddressed coordinator
   const pending = add('coordinator', 'beta')
   await expect(post('[done] Too early')).rejects.toThrow(/adding/)
   await expect(pending).resolves.toMatchObject({ ok: true })
-  const closed = await Promise.allSettled([post('[done] Checked'), post('[done] Duplicate')])
-  expect(closed.map((entry) => entry.status)).toEqual(['fulfilled', 'rejected'])
+  const late = () => add('coordinator', 'late')
+  const closed = await Promise.allSettled([
+    post('[done] Checked'),
+    post('[done] Duplicate'),
+    late(),
+  ])
+  expect(closed[0].status).toBe('fulfilled')
+  expect(closed[1].status).toBe('rejected')
+  expect(closed[2]).toMatchObject({
+    status: 'fulfilled',
+    value: { ok: false, code: 'invalid_request' },
+  })
+  expect(await late()).toMatchObject({ ok: false, code: 'invalid_request' })
   expect(swarm.board.finished).toBe(true)
   expect(swarm.board.posts().filter((entry) => entry.text.startsWith('[done]'))).toMatchObject([
     { text: '[done] @#api check the change' },
@@ -244,8 +300,9 @@ it('does not dispatch a worker killed while its session was being created', asyn
   expect(await add('coordinator', 'alpha')).toMatchObject({ ok: false, code: 'invalid_request' })
   await expect(
     swarm.executeTool('coordinator', 'swarm', { action: 'finish', summary: 'Checked directly' }),
-  ).resolves.toMatchObject({ ok: true })
-  expect(swarm.board.finished).toBe(true)
+  ).rejects.toThrow(/unknown swarm action/)
+  expect(swarm.board.finished).toBe(false)
+  expect(await add('coordinator', 'replacement')).toMatchObject({ ok: true })
 })
 
 it.each([{ limit: 1 }, { since: 2 }, { seqs: [3] }])(

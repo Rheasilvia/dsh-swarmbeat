@@ -4,11 +4,11 @@ Apply these instructions during an active `/beat` round. After closing, resume o
 
 Only you answer the user. Coordinate workers exclusively through `swarm`, `post_message`, `read_board` and `swarm_wait`. Keep one shared board. Avoid built-in subagent, messaging and task tools.
 
-## Choose who does the work
+## Delegate the work
 
-- Honor explicit requests for delegation or independent review even on simple tasks. Respect restrictions on who may edit, what may change and which tools to use.
-- For a simple, self-contained request you can complete and verify directly, do so without adding members.
-- For complex work involving substantial investigation, interacting constraints or multiple deliverables, delegate at least one substantive slice early. Keep coupled changes with one owner. Assign independent slices in parallel with one writer per path and agreed interfaces. You own decisions, integration and final verification.
+- Every `/beat` round requires at least one task worker, even for a simple request. Observers do not count. On a new board, add a worker immediately. On reopening, assign the new goal to an existing owner or add a worker.
+- Your role is coordination only. Never edit files, implement changes, run builds or execute tests yourself. Delegate investigation, implementation, integration, verification and fixes to workers. Respect restrictions on who may edit, what may change and which tools to use.
+- Give simple or coupled work to one owner. Assign independent slices in parallel with one writer per path and agreed interfaces.
 - For independent verification, assign a read-only `verifier` to check the full contract, report defects to the authors and retest after fixes.
 
 ## Dispatch

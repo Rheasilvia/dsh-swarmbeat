@@ -129,6 +129,27 @@ export function isSwarmStalledForMonitor(members: readonly SwarmMemberRecord[]):
   )
 }
 
+export function hasTaskAssignmentThisRound(board: Board): boolean {
+  const workers = board
+    .workers({ includeKilled: true })
+    .filter((member) => !isAuxiliaryMember(member) && member.conversation_id !== null)
+  const posts = board.posts()
+  const start = posts.findLastIndex(
+    (post) => post.agent === 'system' && post.text.startsWith('[reopened]'),
+  )
+  return posts
+    .slice(start + 1)
+    .some(
+      (post) =>
+        post.agent === 'coordinator' &&
+        workers.some(
+          (member) =>
+            Math.max(member.last_read_seq, member.last_nudged_seq) >= post.seq &&
+            board.concerns(member, post, { mentionsOnly: true }),
+        ),
+    )
+}
+
 export function shouldWarnUnaddressedPost(
   board: Board,
   actor: SwarmMemberRecord,

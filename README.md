@@ -125,11 +125,11 @@ Check that SwarmBeat is enabled in **Plugins** and that ordinary chat works with
 2. Click **Open Swarm Board** or the `/beat` badge. Read numbered briefs in **Board**, inspect a worker’s session in **Members**, and check milestones in **Overview**. In **Graph**, step back and select **Jump to** to find the original message.
 3. Once the coordinator posts `[done]`, the status bar closes. You can chat normally or click the badge to review past activity, even after a restart. Sending `/beat` with a new goal in the same session appends `[reopened]` and continues the numbering.
 
-### When does the coordinator delegate?
+### How does the coordinator delegate?
 
-For a simple, self-contained request like `/beat Find the required Node version in this README`, the coordinator can answer directly without adding a worker. The `swarm` tool’s internal `finish` action records `[done]` on the board. No extra command is needed.
+Every `/beat` round requires at least one worker, even for a simple request like `/beat Find the required Node version in this README`. The coordinator assigns tasks, tracks progress and summarizes results. Workers investigate, edit code, integrate changes and run checks.
 
-If you explicitly ask for workers, the coordinator delegates. For complex tasks, it groups dependent steps and runs independent work in parallel. If the original worker is waiting, the coordinator can send follow-ups to that same session.
+For complex tasks, the coordinator groups dependent steps and assigns independent work in parallel. When you reopen a round, the coordinator can give follow-up work to the original worker if its session can resume.
 
 New workers start fresh with a brief by default. If a handoff needs more context, `fork` copies the source session’s history through the last turn that ended, even if the source worker was terminated. The coordinator passes changes from the current turn in the brief or on the board.
 

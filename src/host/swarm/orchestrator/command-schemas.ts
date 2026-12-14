@@ -41,16 +41,6 @@ export const SwarmTitleArgsSchema = z.object({
   title: z.string(),
 })
 
-export const SwarmFinishArgsSchema = z.object({
-  summary: z
-    .string()
-    .trim()
-    .min(1)
-    .refine((text) => !/[@\r\n]|^\[done\]/i.test(text), {
-      message: 'use one line without @ or a [done] prefix',
-    }),
-})
-
 export const SwarmStatusArgsSchema = z.object({})
 
 export const SwarmModelsArgsSchema = z.object({})

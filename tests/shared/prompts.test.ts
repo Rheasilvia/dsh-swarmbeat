@@ -145,13 +145,15 @@ describe('assembleSystemPrompt', () => {
     expect(fullCapCoordinator.fullText).not.toContain('## Swarm Channels')
   })
 
-  it('assigns simple work directly and delegates complex work or an explicit request for workers', () => {
+  it('requires a task worker on every /beat round and keeps the coordinator out of implementation', () => {
     const { fullText } = assembleSystemPrompt({ role: 'coordinator', name: 'coordinator' })
 
-    expect(fullText).toMatch(/simple.*directly.*without adding/i)
-    expect(fullText).toMatch(/complex.*delegate.*slice/i)
-    expect(fullText).toMatch(/explicit.*delegation.*simple/i)
-    expect(fullText).not.toMatch(/always start with at least one task worker|do not do the work/i)
+    expect(fullText).toMatch(/every .*\/beat.*at least one task worker.*simple/i)
+    expect(fullText).toMatch(/new board.*add.*worker/i)
+    expect(fullText).toMatch(/reopen.*assign.*existing.*or add/i)
+    expect(fullText).toMatch(/observers do not count/i)
+    expect(fullText).toMatch(/never edit files.*builds.*tests/i)
+    expect(fullText).not.toMatch(/complete and verify directly|without adding members/i)
   })
 
   it.each(['coordinator', 'worker'] as const)(
@@ -177,34 +179,34 @@ describe('assembleSystemPrompt', () => {
     expect(fullText).not.toMatch(/kill idle workers|kill all helpers/i)
   })
 
-  it('requires applied evidence and verification of the integrated result before closure', () => {
+  it('requires worker verification and coordinator review of the evidence before closure', () => {
     const { fullText } = assembleSystemPrompt({ role: 'coordinator', name: 'coordinator' })
 
-    expect(fullText).toMatch(/evidence.*applied/i)
-    expect(fullText).toMatch(/integrated.*cross-slice.*rerun/i)
-    expect(fullText).not.toContain('answer immediately')
+    expect(fullText).toMatch(/review.*evidence.*applied/i)
+    expect(fullText).toMatch(/worker.*integrated.*cross-slice.*rerun/i)
+    expect(fullText).not.toMatch(
+      /answer immediately|resolve the blocker yourself|yourself or through a verifier/i,
+    )
   })
 
-  it('reserves finish for a solo coordinator and closes an unlocked board with one unaddressed post', () => {
+  it('allows closure only after delegation by a single unaddressed coordinator post', () => {
     const { fullText } = assembleSystemPrompt({ role: 'coordinator', name: 'coordinator' })
 
     expect(fullText).toMatch(/ordinary chat.*until.*\/beat/i)
-    expect(fullText).toMatch(/before adding any member.*swarm\{action:"finish", summary:/i)
-    expect(fullText).toMatch(/nonempty.*one.line.*without `@`.*`\[done\]`/i)
-    expect(fullText).toMatch(/pending.*never use `finish`.*end.*turn.*@coordinator/i)
+    expect(fullText).toMatch(/no task worker.*retry.*open/i)
+    expect(fullText).toMatch(/partial_failure.*end.*turn.*@coordinator/i)
     expect(fullText).toMatch(/unlocked.*post_message\{text:"\[done\] [^@"]+"\}.*no `@`/i)
     for (const role of SWARM_MEMBER_ROLES) {
-      if (role === 'coordinator') continue
       expect(assembleSystemPrompt({ role, name: role }).fullText).not.toContain('action:"finish"')
     }
   })
 
-  it('lands isolated edits before removing workspaces and preserves inherited owners', () => {
+  it('assigns integration to a worker before removing isolated workspaces and preserves inherited owners', () => {
     const { fullText } = assembleSystemPrompt({ role: 'coordinator', name: 'coordinator' })
 
     expect(fullText).toMatch(/`share`.*private copy.*`\.git`/i)
     expect(fullText).toMatch(/`branch`.*detached.*worktree.*private copy/i)
-    expect(fullText).toMatch(/integrate.*verify.*before.*kill/i)
+    expect(fullText).toMatch(/worker.*integrate.*verify.*before.*kill/i)
     expect(fullText).toMatch(/keep.*`inherit`.*follow-up/i)
   })
 

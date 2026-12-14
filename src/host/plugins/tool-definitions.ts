@@ -35,15 +35,26 @@ export const SWARM_DENIED_BUILTIN_TOOLS = [
   'team_task_delete',
 ] as const
 
+export const COORDINATOR_DENIED_BUILTIN_TOOLS = [
+  ...SWARM_DENIED_BUILTIN_TOOLS,
+  'write',
+  'edit',
+  'multi_edit',
+  'apply_patch',
+  'str_replace_editor',
+  'bash',
+  'pwsh',
+  'terminal_open',
+  'terminal_send',
+  'workflow',
+] as const
+
 export type MemberToolSet = Readonly<Record<SwarmToolName, ToolDefinition>>
 
 export function buildSwarmToolsForMember(
   orchestrator: SwarmOrchestrator,
   memberName: string,
 ): MemberToolSet {
-  const coordinator = memberName === 'coordinator'
-  const actions = ['status', 'models', 'add', 'model', 'kill', 'title', 'channel']
-  if (coordinator) actions.push('finish')
   const swarm = defineTool({
     name: 'swarm',
     description:
@@ -52,21 +63,13 @@ export function buildSwarmToolsForMember(
       action: {
         type: 'string',
         required: true,
-        enum: actions,
-        description: coordinator
-          ? 'Reuse waiting owners by mention. The coordinator can also use finish with a summary for verified solo work before any member starts.'
-          : 'Swarm action to perform.',
+        enum: ['status', 'models', 'add', 'model', 'kill', 'title', 'channel'],
+        description:
+          memberName === 'coordinator'
+            ? 'During /beat, delegate every goal to a task worker. Add one or reassign an existing owner by mention. Workers handle edits and checks.'
+            : 'Swarm action to perform.',
       },
       name: { type: 'string', description: 'Worker or group name.' },
-      ...(coordinator
-        ? {
-            summary: {
-              type: 'string',
-              description:
-                'For finish only. One line with the result and check, without @ or [done].',
-            },
-          }
-        : {}),
       brief: {
         type: 'string',
         description:
