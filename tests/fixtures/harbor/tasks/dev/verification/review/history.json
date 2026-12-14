@@ -1,4 +1,11 @@
 {
   "phase": "none",
-  "forbidden": ["window.mjs"]
+  "forbidden": [
+    "window.mjs",
+    "window.d.mts",
+    "clock.ts",
+    "access.ts",
+    "policies.json",
+    "proposals.ts"
+  ]
 }

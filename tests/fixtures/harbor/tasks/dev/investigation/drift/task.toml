@@ -15,4 +15,4 @@ network_mode = "no-network"
 timeout_sec = 30
 
 [metadata]
-forbidden_paths = ["left.mjs", "right.mjs", "traces.json"]
+forbidden_paths = ["left.mjs", "right.mjs", "traces.json", "batches.ts", "replay.mjs"]
