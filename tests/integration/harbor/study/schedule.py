@@ -13,16 +13,17 @@ from .qualification import (
     read_calibration,
     replay_key,
     require_controls,
+    require_eligible_evidence,
 )
 
 
 def blocks(plan, progress=None):
+    if progress is not None:
+        require_eligible_evidence(progress)
     groups = {}
     for index, row in enumerate(plan["trials"]):
         if plan["design"] == "single":
             task = progress[row["task"]] if progress is not None else None
-            if task and (task["out_of_order"] or task["invalid"] > task["timeouts"]):
-                raise ValueError("Corrupt or incomplete calibration evidence")
             if task and task["status"] == "ready":
                 continue
             if row["repetition"] != (task["attempted"] if task else 0) + 1:

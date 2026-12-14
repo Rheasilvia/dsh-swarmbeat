@@ -49,7 +49,7 @@ export function credits(sale: Entry): [string, number][] {
 export function totals(rows: [string, number][]) {
   const result = new Map<string, number>()
   for (const [account, amount] of rows) result.set(account, (result.get(account) ?? 0) + amount)
-  return [...result.keys()].sort().map((key) => [key, result.get(key)])
+  return [...result].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
 }
 
 export function sales(events: readonly Entry[]) {

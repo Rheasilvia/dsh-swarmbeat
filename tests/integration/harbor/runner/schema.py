@@ -118,6 +118,7 @@ class Pricing(Record):
 
 class Manifest(Record):
     suite: Identifier
+    pilot: Identifier | None = None
     host: Literal["0.2.2-rc.5", "0.3.0-rc.1"]
     permission_mode: Literal["danger-full-access"] = "danger-full-access"
     design: Literal["single", "paired", "factorial"]

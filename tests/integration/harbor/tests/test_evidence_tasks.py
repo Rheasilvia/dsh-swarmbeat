@@ -131,3 +131,45 @@ def test_cannot_change_evidence_to_fit_the_answer(tmp_path, name, product, check
     score, checks = grade(task, "oracle")
     assert score == 0
     assert not checks[check]
+
+
+def test_linked_refund_breaks_equal_credits_by_original_share_order(tmp_path):
+    task = shutil.copytree(TASKS / "independent/ledger", tmp_path / "ledger")
+    refund = task / "solution/refunds.ts"
+    refund.write_text(
+        refund.read_text().replace(
+            "credits(sale)",
+            "credits(sale).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)",
+        )
+    )
+    score, checks = grade(task, "oracle")
+    assert score == 0
+    assert [key for key, passed in checks.items() if not passed] == ["refunds"]
+
+
+def test_ledger_solution_typechecks_with_the_unmodified_statement(tmp_path):
+    task = TASKS / "independent/ledger"
+    workspace = shutil.copytree(task / "environment/workspace", tmp_path / "app")
+    shutil.copytree(task / "solution", workspace, dirs_exist_ok=True)
+    modules = TASKS.parents[4] / "node_modules"
+    subprocess.run(
+        [
+            modules / ".bin/tsc",
+            "--strict",
+            "--noEmit",
+            "--skipLibCheck",
+            "--module",
+            "esnext",
+            "--target",
+            "es2024",
+            "--types",
+            "node",
+            "--typeRoots",
+            modules / "@types",
+            "--allowImportingTsExtensions",
+            "statement.ts",
+        ],
+        cwd=workspace,
+        check=True,
+        timeout=20,
+    )

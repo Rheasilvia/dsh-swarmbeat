@@ -12,7 +12,7 @@ tasks:
   - id: ledger
     split: dev
     category: independent
-    sha256: e89957f20306159b941059025b69de513ed64a362de9549a0406e4543085ced0
+    sha256: 8e10a6055c4c772566e21f2842297e36ae8d2765d986765327e2014149a323c7
   - id: drift
     split: dev
     category: investigation

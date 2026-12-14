@@ -2,6 +2,7 @@ suite: development
 host: 0.3.0-rc.1
 permission_mode: danger-full-access
 design: single
+pilot: pilot
 matrix:
   prompt: [shipped]
   config: [standard]

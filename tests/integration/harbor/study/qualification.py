@@ -1,19 +1,56 @@
 import json
+import re
 import sqlite3
 from collections import Counter
 from contextlib import closing
+from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 
+from runner.evidence import validate_evidence
 from runner.plan import fingerprint, freeze_plan
 from runner.report import read_attempt
 from runner.stage import ROOT
 
-from .assessment import assess
 from .screen import readiness
+from .selfcheck import check_fixtures, verifier
 
 
-def observation(plan, row, folder, seen):
+@dataclass(frozen=True)
+class Observation:
+    accepted: bool | None = None
+    timeout: bool = False
+    unresolved_usage: bool = False
+
+
+def valid_driver(plan, row, raw, record):
+    result = json.loads((raw / "result.json").read_text())
+    receipt = json.loads((raw / "agent/receipt.json").read_text())
+    config = {
+        "installedHost": record["host_sha256"],
+        "maxLiveWorkers": plan["variants"]["config"][row["config"]]["maxLiveWorkers"],
+    }
+    children = {
+        call["member"] for call in record["wording"] if call["role"] != "coordinator"
+    }
+    receipt["activeWorkers"] = sorted(
+        {
+            call["member"]
+            for call in record["wording"]
+            if call["role"] in ("worker", "verifier")
+        }
+    )
+    return (
+        re.fullmatch(r"[a-f0-9]{64}", config["installedHost"]) is not None
+        and receipt == record["receipt"]
+        and receipt["exit"] == record["driver_exit"]
+        and not validate_evidence(
+            result, receipt, config, plan["host"], plan["suite"]["verifier"], children
+        )
+    )
+
+
+def observation(plan, row, folder, seen) -> Observation:
     try:
         _, evidence = read_attempt(folder, plan, {row["key"]: row})
         record = json.loads((folder / "attempt.json").read_text())
@@ -26,34 +63,43 @@ def observation(plan, row, folder, seen):
             or not all(value for _, value in identifiers)
             or seen.intersection(identifiers)
             or not evidence["calls"]
-            or evidence["spend_usd"] is None
         ):
-            return None
+            return Observation()
         seen.update(identifiers)
-        if (
+        timeout = (
             evidence["driver_exit"] == "timeout"
             and record["valid"] is False
             and record["reward"] is None
             and evidence["elapsed_seconds"] >= plan["timeouts"]["trial_seconds"]
-            and {"Trial deadline expired", "AgentTimeoutError"}.intersection(
+            and not {"Trial deadline expired", "AgentTimeoutError"}.isdisjoint(
                 record["errors"]
             )
-        ):
-            return "timeout"
+        )
+        unresolved = evidence["spend_usd"] is None or evidence["reserved_usd"] != 0
+        if timeout or unresolved:
+            return Observation(timeout=timeout, unresolved_usage=unresolved)
+        raw = folder / "raw" / evidence["trial_id"]
         checks = record["checks"]
+        original = json.loads((raw / "verifier/checks.json").read_text())
+        task = next(
+            task for task in plan["suite"]["tasks"] if task["id"] == row["task"]
+        )
         if (
             evidence["accepted"] is not None
             and not record["errors"]
             and record["verifier"] == plan["suite"]["verifier"]
-            and checks
-            and all(type(value) is bool for value in checks.values())
+            and checks == original
+            and all(
+                type(value) is bool for value in (*checks.values(), *original.values())
+            )
+            and verifier(task).matches(checks)
             and all(checks.values()) == evidence["accepted"]
-            and assess(record)["task_accepted"] == evidence["accepted"]
+            and valid_driver(plan, row, raw, record)
         ):
-            return evidence["accepted"]
+            return Observation(accepted=evidence["accepted"])
     except (AttributeError, KeyError, OSError, TypeError, ValueError):
-        return None
-    return None
+        return Observation()
+    return Observation()
 
 
 def calibration_summary(plan: dict, folder: Path) -> dict:
@@ -64,15 +110,16 @@ def calibration_summary(plan: dict, folder: Path) -> dict:
         directory = folder / str(index)
         if directory.exists():
             samples = values[row["task"]]
-            if (
-                row["repetition"] != len(samples) + 1
-                or True in samples
-                and False in samples
-            ):
+            prior = {sample.accepted for sample in samples}
+            if row["repetition"] != len(samples) + 1 or {True, False} <= prior:
                 out_of_order.add(row["task"])
             samples.append(observation(plan, row, directory, seen))
     samples = {
-        task: [value for value in rows if value != "timeout"]
+        task: [
+            sample.accepted
+            for sample in rows
+            if not sample.timeout or sample.unresolved_usage
+        ]
         for task, rows in values.items()
     }
     result = {}
@@ -81,21 +128,42 @@ def calibration_summary(plan: dict, folder: Path) -> dict:
         unstarted = plan["repetitions"] - len(rows)
         if task in out_of_order or (status != "ready" and unstarted):
             status = "incomplete"
-        valid = sum(isinstance(value, bool) for value in rows)
+        accepted = samples[task].count(True)
+        failed = samples[task].count(False)
+        valid = accepted + failed
         result[task] = {
             "status": status,
             "out_of_order": task in out_of_order,
             "attempted": len(rows),
             "unstarted": unstarted,
             "invalid": len(rows) - valid,
-            "timeouts": rows.count("timeout"),
-            "accepted": rows.count(True),
+            "timeouts": sum(sample.timeout for sample in rows),
+            "unresolved_usage": sum(sample.unresolved_usage for sample in rows),
+            "accepted": accepted,
+            "failed": failed,
             "valid": valid,
         }
     return result
 
 
+def require_eligible_evidence(summary: dict) -> None:
+    if any(
+        row["out_of_order"]
+        or row["unresolved_usage"]
+        or row["invalid"] > row["timeouts"]
+        for row in summary.values()
+    ):
+        raise ValueError("Corrupt or incomplete calibration evidence")
+
+
+def require_current_pilot(plan: dict) -> None:
+    current = freeze_plan(ROOT / "experiments/calibration.yaml")
+    if not current.get("pilot_plan_id") or plan != current:
+        raise ValueError("Calibration must match the current frozen pilot")
+
+
 def read_calibration(plan: dict, folder: Path) -> dict:
+    require_current_pilot(plan)
     manifest = folder / "plan.json"
     if not manifest.is_file() or json.loads(manifest.read_text()) != plan:
         raise ValueError("Missing or incompatible calibration plan")
@@ -103,11 +171,7 @@ def read_calibration(plan: dict, folder: Path) -> dict:
     if not control.is_file() or control.read_text() != replay_key(plan):
         raise ValueError("Missing or stale calibration replay key")
     result = calibration_summary(plan, folder)
-    if any(
-        row["out_of_order"] or row["invalid"] > row["timeouts"]
-        for row in result.values()
-    ):
-        raise ValueError("Corrupt or incomplete calibration evidence")
+    require_eligible_evidence(result)
     ledger = folder.parent / "usage.sqlite"
     if not ledger.is_file():
         raise ValueError("Missing calibration ledger")
@@ -179,14 +243,8 @@ def validate_controls(plan: dict, key: str, record: dict) -> dict:
             or record["trials"] != len(plan["trials"])
         ):
             raise ValueError("Stale replay")
-        if plan["suite"]["track"] == "A":
-            checks = record["checks"]
-            if (
-                not isinstance(checks, dict)
-                or set(checks) != {task["id"] for task in plan["suite"]["tasks"]}
-                or not all(checks.values())
-            ):
-                raise ValueError("Missing verifier controls")
+        if plan["suite"]["track"] == "A" and record["checks"] != check_fixtures(plan):
+            raise ValueError("Missing or inconsistent verifier controls")
         verify_replay(plan, record["signatures"])
         for name, build in plan["variants"]["build"].items():
             history = record["history"][name]
@@ -219,18 +277,22 @@ def require_controls(plan: dict, archive: Path, root: Path) -> None:
             not (p["edits"] or p["tools"]) for p in plan["variants"]["prompt"].values()
         )
     ):
-        from .selfcheck import check_fixtures
-
         check_fixtures(plan)
         return
     path = root / "controls" / key / "passed.json"
     read_controls(plan, key, path)
-    if (
-        plan["suite"]["track"] == "A"
-        and plan["suite"]["id"] == "development"
-        and plan["design"] != "single"
-    ):
+    if plan["suite"]["track"] == "A" and plan["suite"]["id"] == "development":
+        if plan["design"] == "single":
+            require_current_pilot(plan)
+            return
         calibration = freeze_plan(ROOT / "experiments/calibration.yaml")
+        if (
+            plan["design"] == "paired"
+            and len(plan["variants"]["build"]) == 1
+            and len(plan["variants"]["config"]) == 1
+            and plan["plan_id"] != calibration.get("pilot_plan_id")
+        ):
+            raise ValueError("Comparison differs from the frozen pilot")
         for field in (
             "suite",
             "model",

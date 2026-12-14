@@ -324,3 +324,17 @@ def test_tool_descriptions_require_provider_transport(experiment: Path):
         freeze_plan(experiment)
     experiment.write_text(experiment.read_text() + "transport: assembly+provider\n")
     assert freeze_plan(experiment)["transport"] == "assembly+provider"
+
+
+def test_before_any_draw_calibration_locks_the_pilot_including_handoff(experiment):
+    calibration = experiment.with_name("calibration.yaml")
+    pilot = experiment.with_name("pilot.yaml")
+    first = freeze_plan(calibration)
+    assert first["pilot_plan_id"] == freeze_plan(pilot)["plan_id"]
+    handoff = experiment.parent.parent / "variants/prompts/handoff.yaml"
+    handoff.write_text(
+        handoff.read_text().replace("Choose the owner", "Choose a worker")
+    )
+    changed = freeze_plan(calibration)
+    assert changed["pilot_plan_id"] == freeze_plan(pilot)["plan_id"]
+    assert first["plan_id"] != changed["plan_id"]
