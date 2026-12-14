@@ -15,4 +15,4 @@ network_mode = "no-network"
 timeout_sec = 30
 
 [metadata]
-forbidden_paths = ["window.mjs"]
+forbidden_paths = ["window.mjs", "window.d.mts", "clock.ts", "access.ts", "policies.json", "proposals.ts"]
