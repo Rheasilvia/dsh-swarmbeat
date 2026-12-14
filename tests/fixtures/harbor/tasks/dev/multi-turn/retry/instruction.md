@@ -1,14 +1,16 @@
-Our webhook queue replays stale failures and bursts after rate limits. Edit only `retry.ts` and `queue.ts`. Keep both named exports. In both APIs, return fresh headers for each retry. Add or replace the exact case-sensitive correlation header with the value agreed in our earlier turn. Preserve all other headers, including differently cased names. Leave inputs untouched.
+Our webhook queue ignores shared rate limits and dispatches expired deliveries. Edit only `retry.ts` and `queue.ts`. Keep both named exports. In both APIs, return fresh headers for each retry. Add or replace the exact case-sensitive correlation header with the value agreed in our earlier turn. Preserve all other headers, including differently cased names. Leave inputs untouched.
 
 ## Single retry
 
-Replace the earlier budget and backoff. `retry` now accepts only status 429, 503 or `null` (network failure) and only attempt 0 (125 ms) or 1 (250 ms). Return `null` otherwise. For an eligible retry return `{delay, headers}`.
+Replace the earlier five retries starting at 300 ms with two retries. For status 429, 503 or `null` (network failure), `retry` accepts only attempt 0 (125 ms) or 1 (250 ms). A `null` status is retryable. Return `null` for any other status or attempt. For an eligible retry return `{delay, headers}`.
 
 For 429 and 503, the optional response field `retryAfter` sets a minimum delay. Trim whitespace, accept only decimal digits, cap at 30 seconds and convert to milliseconds. Keep the longer of this wait and the backoff. Ignore missing, malformed and zero hints, and all hints on network failures.
 
 ## Queue replay
 
 `planRetries(records, through)` returns `{id, attempt, dueAt, headers}` rows in dispatch order. Use the next attempt number and absolute millisecond times.
+
+The existing `snapshot` selects winning receipts. The existing `dispatch` handles rolling capacity and fairness given each job's original `readyAt`, earliest permitted start `notBefore` and inclusive `deadline`. Finish `planRetries` so it accounts for destination pauses and receipt expiration.
 
 1. Take the whole snapshot. Queue attempts are nonnegative integers. For each exact ID, keep the highest attempt. The last input receipt wins ties even if the destination changed. Never fall back to an older receipt.
 2. Before filtering for retry, compute `receivedAt + capped wait` for every winning 429 with a valid positive hint, even if exhausted or expired. Pause each destination until the maximum of these times for that destination. Only 429s impose shared pauses. Destinations are exact strings and default to the delivery ID.

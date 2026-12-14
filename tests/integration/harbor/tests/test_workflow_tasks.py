@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import shlex
@@ -11,13 +12,37 @@ from runner.history import fixture_history
 from study.selfcheck import TASKS, grade
 
 
-def test_fixing_only_the_single_request_leaves_replay_broken(tmp_path):
+def test_retry_starting_policy_keeps_network_failures_and_old_backoff():
+    task = TASKS / "multi-turn/retry"
+    result = subprocess.run(
+        [
+            "node", "--input-type=module", "-e",
+            """
+import { retry } from './retry.ts'
+const delays = [0, 1, 4, 5].map(attempt => retry({ status: null, attempt, headers: {} })?.delay)
+console.log(JSON.stringify(delays))
+""",
+        ],
+        cwd=task / "environment/workspace",
+        check=True,
+        capture_output=True,
+        timeout=5,
+    )
+    assert json.loads(result.stdout) == [300, 600, 4800, None]
+
+
+def test_retry_policy_alone_leaves_shared_pauses_and_expiry_unhandled(tmp_path):
     task = shutil.copytree(TASKS / "multi-turn/retry", tmp_path / "retry")
     (task / "solution/queue.ts").unlink(missing_ok=True)
     score, checks = grade(task, "oracle")
     assert score == 0
-    assert checks["latest_limit"] and checks["classification"]
-    assert not checks["replay"]
+    assert len(checks) == 13
+    assert {key for key, passed in checks.items() if not passed} == {
+        "destination_cooldown",
+        "cooldown_replay",
+        "rescheduled_deadlines",
+        "destination_keys",
+    }
 
 
 def test_retry_backoff_alone_cannot_ignore_webhook_rate_limits(tmp_path):
