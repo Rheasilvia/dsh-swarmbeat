@@ -1,0 +1,86 @@
+import json
+from collections import defaultdict
+from hashlib import sha256
+from pathlib import Path
+
+from runner.plan import fingerprint, freeze_plan
+from runner.stage import ROOT
+
+from .assessment import assess
+from .screen import readiness
+
+
+def calibration_summary(plan: dict, folder: Path) -> dict:
+    values = defaultdict(list)
+    seen = set()
+    for index, row in enumerate(plan["trials"]):
+        path = folder / str(index) / "attempt.json"
+        trial = json.loads(path.read_text()) if path.is_file() else {}
+        identifier = trial.get("trial_id")
+        valid = (
+            identifier and identifier not in seen and trial.get("key") == row["key"]
+            and trial.get("usage") and trial.get("spend_usd") is not None
+            and trial.get("verifier") == plan["suite"]["verifier"]
+        )
+        values[row["task"]].append(assess(trial)["task_accepted"] if valid else None)
+        seen.add(identifier)
+    statuses = readiness(values, values)
+    return {
+        task: {"status": status, "accepted": values[task].count(True),
+               "valid": len(values[task]) - values[task].count(None)}
+        for task, status in statuses.items()
+    }
+
+
+def verify_replay(plan: dict, traces: dict) -> None:
+    blocks = {}
+    for row in plan["trials"]:
+        signature = traces.get(row["key"])
+        if not signature:
+            raise ValueError("Scripted replay incomplete")
+        if signature != blocks.setdefault(row["block"], signature):
+            raise ValueError(f"Scripted request alignment failed for {row['block']}")
+
+
+def control_key(plan: dict, archive: Path) -> str:
+    digest = sha256(archive.read_bytes()).hexdigest()
+    if digest not in {x["archive_sha256"] for x in plan["variants"]["build"].values()}:
+        raise ValueError("Unrecognized archive digest")
+    sources = {
+        path.relative_to(ROOT).as_posix(): sha256(path.read_bytes()).hexdigest()
+        for area in ("runner", "dsh", "study")
+        for path in sorted((ROOT / area).rglob("*"))
+        if path.is_file() and "__pycache__" not in path.parts
+    }
+    return fingerprint([plan["plan_id"], digest, sources])
+
+
+def require_controls(plan: dict, archive: Path, root: Path) -> None:
+    if plan["suite"]["track"] != "A":
+        return
+    key = control_key(plan, archive)
+    if plan["suite"]["id"] in {"smoke", "delegation"} and all(
+        not (p["edits"] or p["tools"]) for p in plan["variants"]["prompt"].values()
+    ):
+        from .selfcheck import check_fixtures
+
+        check_fixtures(plan)
+        return
+    path = root / "controls" / key / "passed.json"
+    if not path.is_file() or json.loads(path.read_text()).get("control_key") != key:
+        raise ValueError("Run study.replay for this exact plan and archive before live inference")
+    if plan["suite"]["id"] == "development" and plan["design"] != "single":
+        calibration = freeze_plan(ROOT / "experiments/calibration.yaml")
+        for field in (
+            "suite", "model", "sampling", "host", "permission_mode", "pricing",
+            "transport", "resources", "thinking", "timeouts",
+        ):
+            if plan[field] != calibration[field]:
+                raise ValueError(f"Incompatible calibration {field}")
+        for axis, name in plan["baseline"].items():
+            reference = calibration["trials"][0][axis]
+            if plan["variants"][axis][name] != calibration["variants"][axis][reference]:
+                raise ValueError(f"Incompatible calibration {axis}")
+        result = calibration_summary(calibration, root / "calibration")
+        if any(task["status"] != "ready" for task in result.values()):
+            raise ValueError(f"Baseline calibration blocks pilot: {result}")
