@@ -102,13 +102,13 @@ def observation(plan, row, folder, seen) -> Observation:
     return Observation()
 
 
-def calibration_summary(plan: dict, folder: Path) -> dict:
+def calibration_summary(plan: dict, folder: Path, *, in_flight=frozenset()) -> dict:
     values = {task["id"]: [] for task in plan["suite"]["tasks"]}
     seen = set()
     out_of_order = set()
     for index, row in enumerate(plan["trials"]):
         directory = folder / str(index)
-        if directory.exists():
+        if index not in in_flight and directory.exists():
             samples = values[row["task"]]
             prior = {sample.accepted for sample in samples}
             if row["repetition"] != len(samples) + 1 or {True, False} <= prior:
