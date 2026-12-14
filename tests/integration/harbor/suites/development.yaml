@@ -20,7 +20,7 @@ tasks:
   - id: retry
     split: dev
     category: multi-turn
-    sha256: 7466b40e7ba6e089905912e30e0eb6ae7a5b9d022caf9601902903b8ef7af98d
+    sha256: f9858a994f60619fa7f8ddfa80af30f992e24cee37a623f305dabf682972c67e
   - id: review
     split: dev
     category: verification
