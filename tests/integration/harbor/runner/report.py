@@ -1,9 +1,10 @@
 import json
 import re
 from collections import Counter, defaultdict
-from statistics import median
+from itertools import product
+from statistics import mean, median
 
-from .billing import NANO
+from .billing import NANO, attempt_mode, validate_usage
 from .plan import fingerprint
 
 AXES = ("prompt", "config", "build")
@@ -24,7 +25,7 @@ def identifier(value):
     return value
 
 
-def billing(record):
+def billing(plan, record):
     fields = (
         "prompt_tokens",
         "prompt_cache_hit_tokens",
@@ -32,14 +33,14 @@ def billing(record):
         "completion_tokens",
         "nano_usd",
     )
-    calls = [
-        call
-        for call in record["usage"]
-        if isinstance(call, dict)
-        and all(type(call.get(name)) is int and call[name] >= 0 for name in fields)
-        and call["prompt_cache_hit_tokens"] + call["prompt_cache_miss_tokens"]
-        == call["prompt_tokens"]
-    ]
+    calls = []
+    for call in record["usage"]:
+        try:
+            charge = validate_usage(plan, call)
+        except ValueError:
+            continue
+        if type(call.get("nano_usd")) is int and call["nano_usd"] == charge["nano_usd"]:
+            calls.append(charge)
     totals = {field: sum(call[field] for call in calls) for field in fields}
     usd = totals["nano_usd"] / NANO
     complete = (
@@ -52,6 +53,23 @@ def billing(record):
         "spend_usd": usd if complete else None,
         "reserved_usd": float(record.get("reserved_usd", 0)),
     }
+
+
+def verified_forks(forks):
+    count = 0
+    for fork in forks:
+        inherited = fork.get("inheritedEventCount")
+        source = fork.get("sourcePrefixSize")
+        if (
+            type(fork.get("samePrefix")) is not bool
+            or type(fork.get("seeded")) is not bool
+            or type(inherited) is not int
+            or type(source) is not int
+        ):
+            return None
+        if fork["samePrefix"] and fork["seeded"] and inherited == source > 0:
+            count += 1
+    return count
 
 
 def activity(receipt, task):
@@ -73,8 +91,13 @@ def activity(receipt, task):
         "reused_workers": len(prior & active) if "activeWorkers" in receipt else None,
         "cold_starts": len(spawned) - len(forks) if "workers" in receipt else None,
         "forks": len(forks) if "workers" in receipt else None,
-        "fork_points": [int(w["inheritedEventCount"]) for w in forks],
-        "verified_forks": sum(w.get("samePrefix") is True for w in forks),
+        "fork_points": [
+            w["inheritedEventCount"]
+            if type(w.get("inheritedEventCount")) is int
+            else None
+            for w in forks
+        ],
+        "verified_forks": verified_forks(forks) if "workers" in receipt else None,
         "empty_read_board_polls": telemetry.get("empty_read_board_polls"),
         "park_guard_triggers": telemetry.get("park_guard_triggers"),
         "coordinator_file_edits": edits,
@@ -127,6 +150,7 @@ def read_attempt(folder, plan, by_key):
     )
     task = next(t for t in suite["tasks"] if t["id"] == by_key[key]["task"])
     return key, {
+        "mode": attempt_mode(record),
         "trial_id": trial,
         "harbor_id": harbor,
         "attempt_id": identifier(record["attempt_id"]),
@@ -138,7 +162,7 @@ def read_attempt(folder, plan, by_key):
             for name, passed in record["checks"].items()
             if passed is False
         ),
-        **billing(record),
+        **billing(plan, record),
         "behavior": activity(record["receipt"], task),
     }
 
@@ -218,12 +242,62 @@ def policy(plan, values, cells):
     }
 
 
+def interactions(plan, cells):
+    if plan["design"] != "factorial":
+        return
+    variants = plan["variants"]
+    base_prompt = plan["baseline"]["prompt"]
+    base_build = plan["baseline"]["build"]
+    blocks = defaultdict(dict)
+    for cell in cells:
+        blocks[cell["block"]][tuple(cell[axis] for axis in AXES)] = cell["accepted"]
+    complete = [block for block in blocks.values() if None not in block.values()]
+    for prompt, config, build in product(*(variants[axis] for axis in AXES)):
+        if prompt == base_prompt or build == base_build:
+            continue
+        prompts = [base_prompt, prompt]
+        builds = [base_build, build]
+        effects = {}
+        for b in builds:
+            effects[b] = (
+                mean(
+                    block[prompt, config, b] - block[base_prompt, config, b]
+                    for block in complete
+                )
+                if complete
+                else None
+            )
+        yield {
+            "config": config,
+            "prompts": prompts,
+            "builds": builds,
+            "complete_blocks": len(complete),
+            "prompt_effect_by_build": effects,
+            "build_effect_by_prompt": {
+                p: mean(
+                    block[p, config, build] - block[p, config, base_build]
+                    for block in complete
+                )
+                if complete
+                else None
+                for p in prompts
+            },
+            "acceptance_interaction": effects[build] - effects[base_build]
+            if complete
+            else None,
+        }
+
+
 def build_report(plan, folders):
     by_key = {row["key"]: row for row in plan["trials"]}
     attempts = defaultdict(list)
     seen = set()
+    mode = None
     for folder in folders:
         key, attempt = read_attempt(folder, plan, by_key)
+        if mode and attempt["mode"] != mode:
+            raise ValueError("Cannot combine scripted and live modes")
+        mode = attempt["mode"]
         for field in ("attempt_id", "trial_id", "harbor_id"):
             if attempt[field] is None:
                 continue
@@ -237,6 +311,7 @@ def build_report(plan, folders):
     for cell in cells:
         policies[tuple(cell[axis] for axis in AXES)].append(cell)
     return {
+        "mode": mode,
         "plan_id": plan["plan_id"],
         "host": plan["host"],
         "model": plan["model"],
@@ -250,5 +325,6 @@ def build_report(plan, folders):
         "incomplete_blocks": sorted(
             {c["block"] for c in cells if c["accepted"] is None}
         ),
+        "interactions": list(interactions(plan, cells)),
         "policies": [policy(plan, values, group) for values, group in policies.items()],
     }

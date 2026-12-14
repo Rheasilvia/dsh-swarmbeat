@@ -233,6 +233,7 @@ def execute(plan, index, archive, output, script, setup, paid=None):
     elif outcome and outcome.exception_type == "AgentTimeoutError":
         exit = "timeout"
     result = {
+        "mode": "live" if paid else "scripted",
         "wording": wording,
         "key": row["key"],
         "attempt_id": paid.ledger.attempt_id if paid else secrets.token_hex(16),

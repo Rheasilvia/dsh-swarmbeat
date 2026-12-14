@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { attribution } from './attribution.ts'
-import { workerEvidence } from './forks.ts'
+import { observeForks } from './forks.ts'
 import { replayHistory } from './history.ts'
 import { settle } from './settle.ts'
 import type { DriverConfig, DriverContext } from './context.ts'
@@ -29,8 +29,10 @@ async function run(ctx: DriverContext, config: DriverConfig) {
   const wording = observeHarborWording(ctx, sessionId, config.prompt.edits)
   const permissions = observeHarborPermissions(ctx)
   const prepare = replayHistory(ctx, config, sessionId, wording)
+  const forks = observeForks()
   const agents = new Map<string, Agent>()
   ctx.on('agent/created', ({ agent }: { agent: Agent }) => {
+    forks.created(agent.session)
     agents.set(agent.session.id, agent)
   })
   const entry = ctx.get('profileContext').dir + '/node_modules/dsh-swarmbeat/lib/index.js'
@@ -45,7 +47,7 @@ async function run(ctx: DriverContext, config: DriverConfig) {
   await agent.whenIdle()
   const goal = process.env['GOAL']?.trim()
   if (!goal) throw new Error('Missing trial goal')
-  const { prefix, history, message, swarm } = await prepare(agent, agents, goal)
+  const { history, message, swarm } = await prepare(agent, agents, goal)
   const exit = await settle(agents, swarm, started + config.timeoutMs, config.graceMs)
   if (exit === 'finished') await agent.whenIdle()
   await ctx.get('sessions').flush(agent.session)
@@ -59,7 +61,7 @@ async function run(ctx: DriverContext, config: DriverConfig) {
   const roster = swarm.board.allMembers()
   const receipt = {
     history,
-    workers: workerEvidence(agents, roster, prefix),
+    workers: forks.evidence(roster),
     installedHost,
     exit,
     elapsedMs: Date.now() - started,

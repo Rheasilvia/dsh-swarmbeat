@@ -239,6 +239,7 @@ def test_setup_and_measured_requests_must_agree_before_post_history_counts(fault
     [
         {"seeded": False, "inheritedEventCount": 0},
         {"inheritedEventCount": 13},
+        {"sourcePrefixSize": None},
         {"samePrefix": False},
         {"marker": False},
         {"reported": None},

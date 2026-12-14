@@ -15,6 +15,10 @@ def test_simple_direct_completion_requires_an_independent_pass_but_no_worker():
 def test_explicit_delegation_has_a_distinct_requirement():
     trial = dict(valid=True, reward=1, driver_exit='finished',
                  receipt={'members': ['coordinator', 'editor']})
+    assert not assess(trial, require_delegation=True)['passed']
+    trial['receipt']['workers'] = [{'name': 'editor', 'role': 'worker'}]
+    assert not assess(trial, require_delegation=True)['passed']
+    trial['receipt']['activeWorkers'] = ['editor']
     assert assess(trial, require_delegation=True)['passed']
     assert not assess({**trial, 'reward': 0})['passed']
     assert assess({**trial, 'valid': False})['passed'] is None
@@ -36,4 +40,8 @@ def test_preexisting_roster_is_not_evidence_of_measured_delegation():
     assert not assess(trial)['delegated']
     assert not assess(trial, require_delegation=True)['passed']
     trial['receipt']['activeWorkers'] = ['editor']
+    assert not assess(trial, require_delegation=True)['passed']
+    trial['receipt']['workers'] = [{'name': 'editor', 'role': 'monitor'}]
+    assert not assess(trial, require_delegation=True)['passed']
+    trial['receipt']['workers'][0]['role'] = 'verifier'
     assert assess(trial, require_delegation=True)['passed']

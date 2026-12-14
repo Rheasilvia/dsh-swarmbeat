@@ -142,6 +142,7 @@ def test_ordinary_acceptance_does_not_prove_worker_completion():
         "receipt": {
             "members": ["coordinator", "editor"],
             "activeWorkers": ["editor"],
+            "workers": [{"name": "editor", "role": "worker"}],
             "telemetry": {"coordinator_file_edits": 0},
         },
     }

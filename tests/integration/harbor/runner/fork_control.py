@@ -56,6 +56,7 @@ def require_control(mode: str, evidence: dict) -> None:
         evidence["requested"] != (None if mode == "cold" else "coordinator")
         or evidence["reported"] != ("coordinator" if fork else None)
         or evidence["rejected"] is not empty
+        or type(size) is not int
         or (size == 0) != empty
         or size < 0
         or evidence["inheritedEventCount"] != (size if fork else 0)

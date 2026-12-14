@@ -1,4 +1,3 @@
-import { snapshotPrefix } from './forks.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
@@ -222,12 +221,11 @@ export function replayHistory(
       workspace,
       wording: startup,
     }
-    const prefix = snapshotPrefix(agent)
     preparing = false
     if (active) {
       followup(agent, goal)
-      return { prefix, history, message: goal, swarm: active }
+      return { history, message: goal, swarm: active }
     }
-    return { prefix, history, message: '/beat ' + goal, swarm: await activate(agent, goal) }
+    return { history, message: '/beat ' + goal, swarm: await activate(agent, goal) }
   }
 }

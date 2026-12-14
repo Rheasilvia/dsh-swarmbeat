@@ -216,3 +216,119 @@ def test_report_excludes_contradictory_raw_reward_and_untrusted_telemetry(tmp_pa
     report = build_report(plan, [trial])
     assert report["cells"][0]["accepted"] is None
     assert "DO-NOT-REPORT" not in json.dumps(report)
+
+
+def test_report_refuses_scripted_results_with_unbilled_live_attempts(tmp_path):
+    from runner.report import build_report
+
+    plan = freeze_plan(ROOT / "experiments/delegation.yaml")
+    scripted = attempt(plan, tmp_path / "offline", 0)
+    aborted = attempt(plan, tmp_path / "aborted", 0, "budget_aborted")
+    for folder, fields in [(scripted, {}), (aborted, {"mode": "live"})]:
+        path = folder / "attempt.json"
+        data = json.loads(path.read_text())
+        data.update(usage=[], spend_usd=None, **fields)
+        path.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="mode"):
+        build_report(plan, [scripted, aborted])
+    assert build_report(plan, [scripted])["mode"] == "scripted"
+    assert build_report(plan, [aborted])["mode"] == "live"
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        {"total_tokens": 107},
+        {"completion_tokens": 4097, "total_tokens": 4197, "nano_usd": 4928760},
+        {
+            "prompt_tokens": 1000001,
+            "prompt_cache_miss_tokens": 999941,
+            "total_tokens": 1000006,
+            "nano_usd": 299988660,
+        },
+        {"nano_usd": 1},
+    ],
+)
+def test_report_hides_cost_and_cache_ratios_for_invalid_charges(tmp_path, fault):
+    from runner.report import build_report
+
+    plan = freeze_plan(ROOT / "experiments/delegation.yaml")
+    folder = attempt(plan, tmp_path / "one", 0)
+    path = folder / "attempt.json"
+    data = json.loads(path.read_text())
+    data["usage"][0].update(fault)
+    data["spend_usd"] = data["usage"][0]["nano_usd"] / 1e9
+    path.write_text(json.dumps(data))
+    policy = build_report(plan, [folder])["policies"][0]
+    assert policy["known_spend_usd"] == 0
+    assert policy["cost_per_accepted_usd"] is policy["cache_hit_ratio"] is None
+
+
+def test_factorial_interaction_uses_only_complete_matched_blocks(tmp_path):
+    from runner.report import build_report
+
+    plan = freeze_plan(ROOT / "experiments/pilot.yaml")
+    plan["design"] = "factorial"
+    plan["variants"]["build"]["candidate"] = {"archive_sha256": "1" * 64}
+    plan["trials"] = [
+        {
+            **plan["trials"][0],
+            "prompt": p,
+            "build": b,
+            "block": block,
+            "key": f"{block}/{p}/{b}",
+        }
+        for block in ("complete", "partial")
+        for p in ("shipped", "handoff")
+        for b in ("corrected", "candidate")
+    ]
+    rows = [
+        attempt(plan, tmp_path / str(i), i, reward=reward)
+        for i, reward in enumerate([0, 1, 1, 1, 1, 0, 0])
+    ]
+    report = build_report(plan, rows)
+    assert report["incomplete_blocks"] == ["partial"]
+    assert report["interactions"] == [
+        {
+            "config": "standard",
+            "prompts": ["shipped", "handoff"],
+            "builds": ["corrected", "candidate"],
+            "complete_blocks": 1,
+            "prompt_effect_by_build": {"corrected": 1, "candidate": 0},
+            "build_effect_by_prompt": {"shipped": 1, "handoff": 0},
+            "acceptance_interaction": -1,
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    "evidence,verified",
+    [
+        ({"samePrefix": True, "seeded": True, "sourcePrefixSize": 26}, 1),
+        ({"samePrefix": False, "seeded": True, "sourcePrefixSize": 27}, 0),
+        ({"samePrefix": True, "seeded": False, "sourcePrefixSize": 26}, 0),
+        ({"samePrefix": None, "seeded": True, "sourcePrefixSize": None}, None),
+        ({}, None),
+    ],
+)
+def test_report_distinguishes_missing_from_negative_fork_evidence(
+    tmp_path, evidence, verified
+):
+    from runner.report import build_report
+
+    plan = freeze_plan(ROOT / "experiments/delegation.yaml")
+    folder = attempt(plan, tmp_path / "trial", 0)
+    path = folder / "attempt.json"
+    data = json.loads(path.read_text())
+    data["receipt"]["workers"] = [
+        {
+            "name": "copy",
+            "role": "worker",
+            "fork_of": "prior",
+            "inheritedEventCount": 26,
+            **evidence,
+        }
+    ]
+    path.write_text(json.dumps(data))
+    report = build_report(plan, [folder])
+    assert report["cells"][0]["attempts"][0]["behavior"]["verified_forks"] == verified

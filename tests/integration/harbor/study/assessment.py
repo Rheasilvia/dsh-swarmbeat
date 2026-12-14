@@ -1,13 +1,12 @@
-import re
-
-
 def assess(trial: dict, *, require_delegation: bool = False) -> dict:
     receipt = trial.get("receipt") or {}
     members = receipt.get("members") or []
-    participants = receipt.get("activeWorkers", members)
+    participants = receipt.get("activeWorkers") or []
     delegated = any(
-        not re.fullmatch(r"coordinator|(?:monitor|narrator)(?:-\d+)?", name, re.IGNORECASE)
-        for name in participants if name in members
+        worker.get("role") in {"worker", "verifier"}
+        and worker.get("name") in members
+        and worker["name"] in participants
+        for worker in receipt.get("workers") or []
     )
     state = trial.get("driver_exit")
     finished = state == "finished"

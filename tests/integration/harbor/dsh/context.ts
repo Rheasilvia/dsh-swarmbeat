@@ -16,10 +16,7 @@ export interface Swarm {
     allMembers(): readonly SwarmMemberRecord[]
     graph(): SwarmGraphSnapshot
   }
-  readonly wake: {
-    readonly pending: ReadonlySet<string>
-    readonly timers: ReadonlyMap<string, unknown>
-  }
+  readonly wake: unknown
   readonly maxLiveWorkers: number
 }
 

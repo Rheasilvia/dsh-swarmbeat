@@ -6,8 +6,56 @@ from uuid import uuid4
 NANO = 1_000_000_000
 
 
+def attempt_mode(record):
+    mode = record.get("mode", "live" if record.get("usage") else "scripted")
+    if mode not in ("live", "scripted") or (mode == "scripted" and record.get("usage")):
+        raise ValueError("Invalid attempt mode")
+    return mode
+
+
 def ceiling(amount):
     return int(amount.to_integral_value(rounding=ROUND_CEILING))
+
+
+def pricing_rates(plan):
+    return {
+        key: Decimal(str(value)) * 1000
+        for key, value in plan["pricing"]["usd_per_million"].items()
+    }
+
+
+def validate_usage(plan, usage):
+    keys = (
+        "prompt_cache_hit_tokens",
+        "prompt_cache_miss_tokens",
+        "completion_tokens",
+        "prompt_tokens",
+    )
+    if not isinstance(usage, dict) or not all(
+        type(usage.get(k)) is int and usage[k] >= 0 for k in keys
+    ):
+        raise ValueError("Missing usage")
+    hit, miss, completion, prompt = (usage[k] for k in keys)
+    total = usage.get("total_tokens", prompt + completion)
+    if (
+        hit + miss != prompt
+        or prompt > plan["pricing"]["context_tokens"]
+        or completion > plan["sampling"]["max_tokens"]
+        or type(total) is not int
+        or total != prompt + completion
+    ):
+        raise ValueError("Inconsistent usage")
+    rates = pricing_rates(plan)
+    amount = ceiling(
+        hit * rates["cache_hit"]
+        + miss * rates["cache_miss"]
+        + completion * rates["completion"]
+    )
+    return {
+        **{k: usage[k] for k in keys},
+        "total_tokens": total,
+        "nano_usd": amount,
+    }
 
 
 class Ledger:
@@ -16,16 +64,12 @@ class Ledger:
         self.key = row["key"]
         self.plan_id = plan["plan_id"]
         self.attempt_id = uuid4().hex
-        prices = plan["pricing"]
-        self.rates = {
-            key: Decimal(str(value)) * 1000
-            for key, value in prices["usd_per_million"].items()
-        }
-        self.context = prices["context_tokens"]
-        self.max_tokens = plan["sampling"]["max_tokens"]
+        self.plan = plan
+        rates = pricing_rates(plan)
         self.reserve_nano = ceiling(
-            max(self.rates["cache_hit"], self.rates["cache_miss"]) * self.context
-            + self.rates["completion"] * self.max_tokens
+            max(rates["cache_hit"], rates["cache_miss"])
+            * plan["pricing"]["context_tokens"]
+            + rates["completion"] * plan["sampling"]["max_tokens"]
         )
         self.trial_limit = int(Decimal(str(plan["budget"]["trial_usd"])) * NANO)
         self.plan_limit = int(Decimal(str(plan["budget"]["total_usd"])) * NANO)
@@ -64,36 +108,10 @@ class Ledger:
             ).lastrowid
 
     def reconcile(self, call, usage):
-        keys = (
-            "prompt_cache_hit_tokens",
-            "prompt_cache_miss_tokens",
-            "completion_tokens",
-            "prompt_tokens",
-        )
-        if not isinstance(usage, dict) or not all(
-            type(usage.get(k)) is int and usage[k] >= 0 for k in keys
-        ):
-            raise ValueError("Missing usage")
-        hit, miss, completion, prompt = (usage[k] for k in keys)
-        if (
-            hit + miss != prompt
-            or prompt > self.context
-            or completion > self.max_tokens
-            or usage.get("total_tokens", prompt + completion) != prompt + completion
-        ):
-            raise ValueError("Inconsistent usage")
-        amount = ceiling(
-            hit * self.rates["cache_hit"]
-            + miss * self.rates["cache_miss"]
-            + completion * self.rates["completion"]
-        )
+        charge = validate_usage(self.plan, usage)
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute(
                 "UPDATE calls SET charged=? WHERE id=? AND attempt=?",
-                (amount, call, self.attempt_id),
+                (charge["nano_usd"], call, self.attempt_id),
             )
-        return {
-            **{k: usage[k] for k in keys},
-            "total_tokens": prompt + completion,
-            "nano_usd": amount,
-        }
+        return charge

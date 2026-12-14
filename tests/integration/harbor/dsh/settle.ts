@@ -2,8 +2,21 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Swarm } from './context.ts'
 
+export function hasPendingWake(wake: unknown) {
+  if (
+    typeof wake !== 'object' ||
+    wake === null ||
+    !('pending' in wake) ||
+    !(wake.pending instanceof Set) ||
+    !('timers' in wake) ||
+    !(wake.timers instanceof Map)
+  )
+    throw new Error('Unsupported SwarmBeat wake evidence')
+  return wake.pending.size > 0 || wake.timers.size > 0
+}
+
 function idleSnapshot(agents: ReadonlyMap<string, Agent>, swarm: Swarm) {
-  if (swarm.wake.pending.size || swarm.wake.timers.size) return
+  if (hasPendingWake(swarm.wake)) return
   const roster = new Map(swarm.board.allMembers().map((member) => [member.name, member]))
   const live = swarm.board
     .graph()
