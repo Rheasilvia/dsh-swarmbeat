@@ -4,9 +4,11 @@ version = "0.1.0"
 requires-python = "==3.12.*"
 dependencies = [
     "harbor==0.25.0",
+    "httpx==0.28.1",
     "openenv==1.0.0",
     "pydantic>=2.12,<3",
     "pyyaml>=6,<7",
+    "starlette==1.10.0",
     "tomli-w>=1.2,<2",
 ]
 
@@ -15,6 +17,10 @@ dev = ["pytest>=9,<10"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[[tool.uv.index]]
+url = "https://mirrors.aliyun.com/pypi/simple"
+default = true
 
 [[tool.uv.index]]
 name = "pypi"
