@@ -21,7 +21,7 @@ const run = (mode: string, input = archive, ...flags: string[]) =>
 
 const hostVersions = {
   rc: '0.2.2-rc.5',
-  rc3: '0.3.0-rc.1',
+  rc3: '0.3.0-rc.2',
 } as const
 type HostKey = keyof typeof hostVersions
 
@@ -207,7 +207,7 @@ function writeCompatibility(input: string) {
         name: 'dsh-swarmbeat',
         version: candidate.version,
         exempted: false,
-        runtimeVersion: '0.3.0-rc.2',
+        runtimeVersion: '0.4.0-rc.1',
         requirements: { 'engines.dsh': manifestInfo.engines.dsh },
       },
       peers,
@@ -405,7 +405,7 @@ it('requires ordered steps, matching runtimes, service transitions, read-only tr
   for (const file of Object.keys(damaged)) expect(invalid.stderr).toContain(file + ' failed')
 })
 
-it('rejects compatibility reports with a stale negative version, missing 0.3.0-rc.1 host or out-of-range peer', () => {
+it('rejects compatibility reports with a stale negative version, missing 0.3.0-rc.2 host or out-of-range peer', () => {
   const cases: {
     name: string
     mutate: (report: {
@@ -419,7 +419,7 @@ it('rejects compatibility reports with a stale negative version, missing 0.3.0-r
     {
       name: 'wrong-negative-version',
       mutate: (report) => {
-        for (const host of report.results) host.negative.runtimeVersion = '0.3.0-alpha.2'
+        for (const host of report.results) host.negative.runtimeVersion = '0.3.0-rc.2'
       },
     },
     {

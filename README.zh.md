@@ -12,16 +12,16 @@
 
 ## 选择 DSH 版本
 
-桌面端请查看应用内置的 DSH 版本，Web 端运行 `dsh --version`。首次搭建测试环境时，建议从 `0.3.0-rc.1` 开始。
+桌面端请查看应用内置的 DSH 版本，Web 端运行 `dsh --version`。SwarmBeat 声明兼容范围为 `0.2.2-rc.5 || ^0.3.0-rc.1`；首次搭建测试环境时，建议从 `0.3.0-rc.2`（或 `0.3.0-rc.1`）开始。
 
-| DSH          | Web  | 已测 Desktop 应用版本 | 查看工作者的位置          |
-| ------------ | ---- | --------------------- | ------------------------- |
-| `0.2.2-rc.5` | 通过 | 0.2.2-rc.5*           | 子代理菜单（Subagents）   |
-| `0.3.0-rc.1` | 通过 | 0.3.0-rc.1            | 会话面板 → 各成员的活动项 |
+| DSH          | Web   | 已测 Desktop 应用版本 | 查看工作者的位置          |
+| ------------ | ----- | --------------------- | ------------------------- |
+| `0.2.2-rc.5` | 通过  | 0.2.2-rc.5*           | 子代理菜单（Subagents）   |
+| `0.3.0-rc.2` | 待 CI | 0.3.0-rc.2（本地）    | 会话面板 → 各成员的活动项 |
 
 Linux x64 开发环境测试使用本机脚本化模型，覆盖协作、重启、重开和卸载。桌面端采用从源码构建的 Electron 应用，带星号的版本需要临时调整 Linux 运行时元数据。本次发行包在 macOS、Windows 和 Linux 上的结果见[发行说明](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.3)。桌面端测试仅覆盖开发构建，未验证官方安装程序。
 
-`headless`、`acp`、`sdk`、`sdk-minimal` 和仅含基础服务的自定义配置档案在两版 RC 均通过安装、核心加载和卸载检查，`sdk-preset` 在 `0.3.0-rc.1` 上通过（跨两版 RC 共 11 组非 GUI 检查）。这些检查未启动协作，文本通道可能把 `/beat` 直接发给模型。[查看服务矩阵](docs/profile-matrix.md)。
+`headless`、`acp`、`sdk`、`sdk-minimal` 和仅含基础服务的自定义配置档案在已测 RC 版本均通过安装、核心加载和卸载检查，`sdk-preset` 对应 `0.3.0-rc.2`（覆盖两个锚点宿主共 11 组非 GUI 检查）。这些检查未启动协作，文本通道可能把 `/beat` 直接发给模型。[查看服务矩阵](docs/profile-matrix.md)。
 
 ## 安装
 
@@ -48,7 +48,7 @@ Linux x64 开发环境测试使用本机脚本化模型，覆盖协作、重启�
 
 ### CLI 安装（Web 与 Desktop）
 
-通过 **Web CLI** 安装时，先停止运行中的服务，确认 PATH 中有对应版本的 DSH CLI（例如 `@deepseek-ai/dsh@0.3.0-rc.1`）和 pnpm，重启时保持 `DSH_HOME` 一致。
+通过 **Web CLI** 安装时，先停止运行中的服务，确认 PATH 中有对应版本的 DSH CLI（例如 `@deepseek-ai/dsh@0.3.0-rc.2`）和 pnpm，重启时保持 `DSH_HOME` 一致。
 
 ```sh
 dsh --version

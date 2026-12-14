@@ -28,7 +28,7 @@ Inspect the revision, version, lockfile and archive SHA-256 and exact file list.
 
 ## Collect evidence
 
-Run this block twice. Set `key` to `rc` for `0.2.2-rc.5` and `rc3` for `0.3.0-rc.1`. Set `CLI` and `DSH_SOURCE` to the corresponding absolute executable and built checkout. Use the same results directory.
+Run this block twice. Set `key` to `rc` for `0.2.2-rc.5` and `rc3` for `0.3.0-rc.2`. Set `CLI` and `DSH_SOURCE` to the corresponding absolute executable and built checkout. Use the same results directory.
 
 ```sh
 pnpm run test:web "$CLI" "$ARCHIVE" "$results/web-$key" "$REVISION"
@@ -36,26 +36,26 @@ pnpm run test:desktop "$DSH_SOURCE" "$ARCHIVE" "$results/desktop-$key" "$REVISIO
 pnpm exec tsx tests/integration/dsh-profiles.ts "$CLI" "$ARCHIVE" > "$results/profiles-$key.jsonl"
 ```
 
-Set `RC_MODULES` and `RC3_MODULES` to the isolated `0.2.2-rc.5` and `0.3.0-rc.1` CLI dependency directories containing `@deepseek-ai/dsh-app-boot`. Set `DSH_BIN` to the `0.3.0-rc.1` CLI and `PNPM11_BIN` to the directory containing pnpm 11.28.5. Keep [source tests](../../../docs/agents/install-sources.md) on the same clean commit. The local registry and HTTP tests serve the archive. Git and directory tests use source.
+Set `RC_MODULES` and `RC3_MODULES` to the isolated `0.2.2-rc.5` and `0.3.0-rc.2` CLI dependency directories containing `@deepseek-ai/dsh-app-boot`. Set `DSH_BIN` to the `0.3.0-rc.2` CLI and `PNPM11_BIN` to the directory containing pnpm 11.28.5. Keep [source tests](../../../docs/agents/install-sources.md) on the same clean commit. The local registry and HTTP tests serve the archive. Git and directory tests use source.
 
 ```sh
 export DSH_BIN DSH_REPO_DIR
-pnpm exec tsx tests/integration/dsh-compatibility.ts "$ARCHIVE" 0.3.0-rc.2 "$RC_MODULES" "$RC3_MODULES" > "$results/compatibility.json"
+pnpm exec tsx tests/integration/dsh-compatibility.ts "$ARCHIVE" 0.4.0-rc.1 "$RC_MODULES" "$RC3_MODULES" > "$results/compatibility.json"
 node scripts/test-install-sources.ts "$ARCHIVE" > "$results/sources-12.log"
 PATH="$PNPM11_BIN:$PATH" node scripts/test-install-sources.ts "$ARCHIVE" > "$results/sources-11.log"
 test -z "$(git status --porcelain)"
 node scripts/release.ts "$ARCHIVE" "$results"
 ```
 
-Require a zero exit and `local dry run`. Check the four Linux GUI reports (two RC hosts × Web and Desktop), 11 non-GUI profile rows (5 on `rc`, 6 on `rc3` including `sdk-preset`), 2-RC compatibility (rejecting `0.3.0-rc.2`) and 12 source results against both README tables. Check the negative path with `node scripts/release.ts "$ARCHIVE" "$(mktemp -d)"` in a separate shell. Expect exit 1, `BLOCKED` and missing filenames. For a mismatch, preserve the first diagnostic, identify the host and digest, and rerun the affected setup in a fresh directory. Keep failed attempts separate.
+Require a zero exit and `local dry run`. Check the four Linux GUI reports (two anchor RC hosts × Web and Desktop), 11 non-GUI profile rows (5 on `rc`, 6 on `rc3` including `sdk-preset`), 2-anchor compatibility (`engines.dsh: 0.2.2-rc.5 || ^0.3.0-rc.1`, rejecting `0.4.0-rc.1`) and 12 source results against both README tables. Check the negative path with `node scripts/release.ts "$ARCHIVE" "$(mktemp -d)"` in a separate shell. Expect exit 1, `BLOCKED` and missing filenames. For a mismatch, preserve the first diagnostic, identify the host and digest, and rerun the affected setup in a fresh directory. Keep failed attempts separate.
 
 ## Cross-platform release check and approval-gated release
 
-The local Linux rehearsal above covers four GUI runs. For a public candidate, also collect the same two Web and two Desktop reports on macOS and Windows using the frozen archive. Add the directories `macos/{web,desktop}-{rc,rc3}` and `windows/{web,desktop}-{rc,rc3}` under the results directory. Run `node scripts/release.ts "$ARCHIVE" "$results" --cross-platform` to require all 12 GUI reports (4 Linux + 4 macOS + 4 Windows). Linux keeps the original report paths and the 11 profile rows, 12 source results and `0.3.0-rc.2` negative compatibility checks.
+The local Linux rehearsal above covers four GUI runs. For a public candidate, also collect the same two Web and two Desktop reports on macOS and Windows using the frozen archive. Add the directories `macos/{web,desktop}-{rc,rc3}` and `windows/{web,desktop}-{rc,rc3}` under the results directory. Run `node scripts/release.ts "$ARCHIVE" "$results" --cross-platform` to require all 12 GUI reports (4 Linux + 4 macOS + 4 Windows). Linux keeps the original report paths and the 11 profile rows, 12 source results and `0.4.0-rc.1` negative compatibility checks.
 
 Keep candidate verification strictly separated from distribution privileges:
 
-- **Read-only candidate verification** ([candidate.yml](../../../.github/workflows/candidate.yml)): supports both manual `workflow_dispatch` and reusable `workflow_call` with `permissions: contents: read` only. It freezes one `.tgz`, exposes `version`, `archive` and `sha256` outputs, runs the 2-RC × 3-OS (12 GUI) + 11 Linux non-GUI + 12 source + `0.3.0-rc.2` compatibility matrix on isolated runners, and verifies everything with `--cross-platform`. Its `candidate` artifact holds the exact bytes to inspect; it can never tag, create releases or publish packages.
+- **Read-only candidate verification** ([candidate.yml](../../../.github/workflows/candidate.yml)): supports both manual `workflow_dispatch` and reusable `workflow_call` with `permissions: contents: read` only. It freezes one `.tgz`, exposes `version`, `archive` and `sha256` outputs, runs the 2-anchor × 3-OS (12 GUI) + 11 Linux non-GUI + 12 source + `0.4.0-rc.1` compatibility matrix on isolated runners, and verifies everything with `--cross-platform`. Its `candidate` artifact holds the exact bytes to inspect; it can never tag, create releases or publish packages.
 - **Approval-gated official release** ([release.yml](../../../.github/workflows/release.yml)): manual `workflow_dispatch` with a required `version` input. Its read-only `preflight` job verifies stable semver format, `package.json` match and absence of existing Git tag, GitHub Release and npm version; its `candidate` job reuses `./.github/workflows/candidate.yml` with `contents: read`; only after the full matrix passes does the `publish` job wait for human approval in the protected `release` deployment environment with scoped `id-token: write` and `contents: write` permissions. After approval, it ensures npm `>= 11.5.1`, verifies the downloaded `candidate` archive filename and SHA-256 against the verified outputs, publishes that exact frozen `.tgz` (`--access public --provenance`) using the `release` environment's `NPM_TOKEN` secret when present or npm OIDC Trusted Publishing when unset, creates the official non-prerelease `--latest` GitHub Release attaching the same `.tgz` and `.sha256`, and triggers best-effort `npmmirror` sync.
 
 ## Review before distribution

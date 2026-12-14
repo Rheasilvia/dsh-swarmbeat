@@ -56,6 +56,8 @@ Use these terms consistently in design decisions, specifications, code, and test
 ## DeepSeek Harness integration
 
 - **SwarmBeat** — The plugin distributed as `dsh-swarmbeat` from [Rheasilvia/dsh-swarmbeat](https://github.com/Rheasilvia/dsh-swarmbeat). See [ADR-0015](docs/adr/0015-beat-command-and-legacy-session-history.md) for historical sessions.
+- **Declared Compatibility Range** — The semver range in `package.json` (`engines.dsh` and host `peerDependencies`) defining which DSH versions may load SwarmBeat without blocking startup.
+- **Verified Host Matrix** — The pinned set of concrete DSH anchor versions and commits built and exercised end-to-end by candidate and release verification.
 - **Bundle** — An installable npm package that contributes Cordis configuration to a **Profile** through `dsh.bundle.patch`.
 - **Profile** — A runnable set of bundles and local settings under `$DSH_HOME/profiles/<name>`, configured by `dsh.profile.bundles` and `cordis.patch.yml`.
 - **Deep Module** — A cohesive module that exposes a small public interface and keeps its internal collaboration private.

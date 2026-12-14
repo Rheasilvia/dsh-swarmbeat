@@ -1,7 +1,18 @@
 import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import prettier from 'prettier'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
+
+const require = createRequire(import.meta.url)
+const semver = z
+  .object({
+    satisfies: z.function({
+      input: [z.string(), z.string(), z.object({ includePrerelease: z.boolean() }).optional()],
+      output: z.boolean(),
+    }),
+  })
+  .parse(require('semver'))
 
 async function loadWorkflow(path: string): Promise<string> {
   const source = readFileSync(path, 'utf8')
@@ -55,7 +66,7 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
 
     const hosts = [
       ...clients.matchAll(/- key: (\S+)\n\s+version: (\S+)\n\s+revision: ([0-9a-f]{40})/g),
-    ].map((match) => ({ key: match[1], version: match[2], revision: match[3] }))
+    ].map((match) => ({ key: match[1] ?? '', version: match[2] ?? '', revision: match[3] ?? '' }))
 
     expect(hosts).toEqual([
       {
@@ -65,18 +76,23 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
       },
       {
         key: 'rc3',
-        version: '0.3.0-rc.1',
-        revision: 'bb6cdc38265d7e445b9ae6e18ff025cc918a9b87',
+        version: '0.3.0-rc.2',
+        revision: '3c8592f5417a5cb74e52832ac656260f3a3b58ee',
       },
     ])
-    expect(hosts.map((host) => host.version)).toEqual(packageManifest.engines.dsh.split(' || '))
+    for (const host of hosts) {
+      expect(
+        semver.satisfies(host.version, packageManifest.engines.dsh, { includePrerelease: true }),
+        host.version,
+      ).toBe(true)
+    }
     expect(3 * hosts.length * 2).toBe(12)
 
     expect(clients).toContain(
       'npm install --ignore-scripts --prefix ../rc @deepseek-ai/dsh@0.2.2-rc.5',
     )
     expect(clients).toContain(
-      'pnpm exec tsx tests/integration/dsh-compatibility.ts ../candidate/*.tgz 0.3.0-rc.2 ../rc/node_modules ../cli/node_modules > ../reports/compatibility.json',
+      'pnpm exec tsx tests/integration/dsh-compatibility.ts ../candidate/*.tgz 0.4.0-rc.1 ../rc/node_modules ../cli/node_modules > ../reports/compatibility.json',
     )
     expect(clients).toContain('name: diagnostics-${{ matrix.os }}-${{ matrix.host.key }}')
 
@@ -131,8 +147,12 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
     )
     expect(publish).not.toContain('npm publish "candidate/')
     expect(publish).toContain('engines.dsh')
-    for (const version of packageManifest.engines.dsh.split(' || ')) {
-      expect(publish).not.toContain(version)
+    expect(publish).toContain('.github/workflows/candidate.yml')
+    const candidateSource = await loadWorkflow('.github/workflows/candidate.yml')
+    for (const match of candidateSource.matchAll(
+      /- key: \S+\n\s+version: (\S+)\n\s+revision: [0-9a-f]{40}/g,
+    )) {
+      if (match[1]) expect(publish).not.toContain(match[1])
     }
     expect(publish).toContain('gh release create "v${TARGET_VERSION}"')
     expect(publish).toContain('--target "$GITHUB_SHA"')

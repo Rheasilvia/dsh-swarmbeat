@@ -1,6 +1,6 @@
 # 0016. Stable releases, dependency boundaries, and dsh-market compatibility
 
-- **Status**: Accepted
+- **Status**: Accepted (exact-enumeration rule superseded by [ADR-0019](0019-semver-compatibility-range-and-anchor-host-matrix.md))
 - **Date**: 2026-12-12
 
 ## Context
@@ -15,7 +15,7 @@ Version `v0.1.0` shipped as an offline `.tgz` attached to a GitHub prerelease. I
 
 - Preserve the historical `v0.1.0` tag. Release the corrected dependency boundary and compatibility matrix as `0.1.1`, the first stable version.
 - Reject host-coupled `@deepseek-ai/dsh*` entries in `dependencies` during release checks. Remove `@deepseek-ai/dsh-brand`. Move `@deepseek-ai/schemastery` to `peerDependencies` with the range `^3.19.0 || ^3.20.0-alpha.3` and verify all non-GUI profiles.
-- Enumerate `0.2.2-rc.5 || 0.3.0-rc.1` in `engines.dsh` and the corresponding host peer ranges. The optional `dsh-session-store` peer targets `0.3.0-rc.1`. Require six CI jobs across two hosts and three platforms, covering 12 client checks and 11 non-GUI profile checks. Use `0.3.0-rc.2` to verify that unsupported versions are rejected.
+- Enumerate `0.2.2-rc.5 || 0.3.0-rc.1` in `engines.dsh` and the corresponding host peer ranges. The optional `dsh-session-store` peer targets `0.3.0-rc.1`. Require six CI jobs across two hosts and three platforms, covering 12 client checks and 11 non-GUI profile checks. Use `0.3.0-rc.2` to verify that unsupported versions are rejected. (Superseded for `engines.dsh` ranges and anchor host selection by [ADR-0019](0019-semver-compatibility-range-and-anchor-host-matrix.md).)
 - Publish the first npm package manually with `--tag prerelease` to reserve the name. Configure trusted publishing through OIDC and approval through the `release` environment. The workflow publishes with `--provenance`, using `NPM_TOKEN` when present and switching to OIDC when removed. Publish the same `.tgz` archive and its `.sha256` digest on a stable GitHub Release. Submit one YAML entry in the `workflow` category to `awesome-dsh-plugin` with a square bitmap icon hosted on GitHub. Omit `tarball:` so `probe-npm` can resolve the release.
 - Use one dark SVG banner with rounded corners in both guides. This avoids theme mismatches on GitHub, invisible artwork on npm's white background, and rendering differences in the market. Retain the transparent light and dark wordmarks for the playground.
 

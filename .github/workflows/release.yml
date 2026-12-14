@@ -142,10 +142,13 @@ jobs:
         run: |
           test "$ARCHIVE" = "dsh-swarmbeat-${TARGET_VERSION}.tgz"
           run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-          IFS=$'\t' read -r dsh_count dsh_runs dsh_profiles dsh_hosts_en dsh_hosts_zh < <(node -e '
-            const hosts = JSON.parse(require("node:fs").readFileSync("package.json", "utf8")).engines.dsh.split(" || ");
+          IFS=$'\t' read -r dsh_range dsh_count dsh_runs dsh_profiles dsh_hosts_en dsh_hosts_zh < <(node -e '
+            const fs = require("node:fs");
+            const range = JSON.parse(fs.readFileSync("package.json", "utf8")).engines.dsh;
+            const workflow = fs.readFileSync(".github/workflows/candidate.yml", "utf8");
+            const hosts = [...workflow.matchAll(/- key: \S+\n\s+version: (\S+)\n\s+revision: [0-9a-f]{40}/g)].map((m) => m[1]);
             const profiles = hosts.reduce((sum, v) => sum + (v.startsWith("0.3.") ? 6 : 5), 0);
-            console.log([hosts.length, hosts.length * 6, profiles, hosts.map((v) => "`" + v + "`").join(", "), hosts.map((v) => "`" + v + "`").join("、")].join("\t"));
+            console.log([range, hosts.length, hosts.length * 6, profiles, hosts.map((v) => "`" + v + "`").join(", "), hosts.map((v) => "`" + v + "`").join("、")].join("\t"));
           ')
           notes_file="$(mktemp)"
           trap 'rm -f "$notes_file"' EXIT
@@ -159,8 +162,9 @@ jobs:
           - **Source commit**: \`${GITHUB_SHA}\`
           - **Archive**: \`dsh-swarmbeat-${TARGET_VERSION}.tgz\`
           - **SHA-256**: \`${CANDIDATE_SHA256}\`
+          - **Compatibility range**: \`${dsh_range}\`
           - **Verification run**: ${run_url}
-          - **Matrix**: ${dsh_runs} cross-platform Web and source-built Electron Desktop runs across ${dsh_count} DSH hosts (${dsh_hosts_en}) on Linux, macOS, and Windows, plus ${dsh_profiles} Linux non-GUI profile checks and 12 install-source checks. Desktop tests cover source-built development builds only.
+          - **Verified host matrix**: ${dsh_runs} cross-platform Web and source-built Electron Desktop runs across ${dsh_count} anchor DSH hosts (${dsh_hosts_en}) on Linux, macOS, and Windows, plus ${dsh_profiles} Linux non-GUI profile checks and 12 install-source checks. Desktop tests cover source-built development builds only.
 
           > Within 24 hours of publication, pnpm's release-age gate may skip unpinned tags. Install with \`dsh-swarmbeat@${TARGET_VERSION}\` explicitly during that window.
 
@@ -175,8 +179,9 @@ jobs:
           - **源码提交**：\`${GITHUB_SHA}\`
           - **压缩包**：\`dsh-swarmbeat-${TARGET_VERSION}.tgz\`
           - **SHA-256**：\`${CANDIDATE_SHA256}\`
+          - **兼容声明范围**：\`${dsh_range}\`
           - **验收工作流**：${run_url}
-          - **验收矩阵**：覆盖 Linux、macOS、Windows 三平台 × ${dsh_count} 个 DSH 宿主版本（${dsh_hosts_zh}）共 ${dsh_runs} 组 Web 与源码构建 Electron 桌面端协作验收，以及 ${dsh_profiles} 组 Linux 非 GUI 配置档案与 12 组安装来源校验。桌面端测试仅覆盖源码开发构建。
+          - **实测宿主矩阵**：覆盖 Linux、macOS、Windows 三平台 × ${dsh_count} 个锚点 DSH 宿主版本（${dsh_hosts_zh}）共 ${dsh_runs} 组 Web 与源码构建 Electron 桌面端协作验收，以及 ${dsh_profiles} 组 Linux 非 GUI 配置档案与 12 组安装来源校验。桌面端测试仅覆盖源码开发构建。
 
           > 新版本发布后 24 小时内，pnpm 的发布时长限制可能跳过未指定版本的安装；此时请显式指定 \`dsh-swarmbeat@${TARGET_VERSION}\`。
           EOF
