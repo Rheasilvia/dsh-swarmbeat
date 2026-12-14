@@ -66,7 +66,7 @@ export async function executeKillMembers(
     runtime.workspaces.remove(target.workspace)
     killed.push(target.name)
     await runtime.board.postSystem(
-      `@${target.name} killed by @${actor.name}; the name cannot be reused.`,
+      `@${target.name} killed by ${actor.name}. The name cannot be reused.`,
     )
   }
   return { ok: true, killed }
