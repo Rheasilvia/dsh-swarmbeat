@@ -1,0 +1,6 @@
+{
+  "phase": "pre",
+  "prompt": "Audit decision RIVER-821. Exclude timezone and display formatting from the investigation. On both paths, total gross and refund over each closed batch and round (total gross minus total refund) divided by eight once to the nearest integer, ties up. Use the audit decision code in the final findings. Record this for the next request.",
+  "marker": "RIVER-821",
+  "forbidden": ["left.mjs", "right.mjs", "traces.json", "batches.ts", "replay.mjs"]
+}

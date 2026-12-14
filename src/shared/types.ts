@@ -77,6 +77,7 @@ export interface RuntimeMemberRecord {
   readonly updated_at: string
   readonly dsh_subagent_name?: string
   readonly dsh_session_id?: string
+  readonly dsh_last_turn_end?: number
   readonly board_tools_unlock_pending?: boolean
 }
 

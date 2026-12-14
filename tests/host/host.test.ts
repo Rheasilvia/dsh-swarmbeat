@@ -6,6 +6,7 @@ import type {
   ModelSelection,
 } from '@deepseek-ai/dsh-agent'
 import {
+  CommandId,
   parseCommand,
   type CommandDefinition,
   type CommandInvocation,
@@ -47,6 +48,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import legacySession from '@fixtures/legacy-swarm/session.json'
 import * as commandsPlugin from '@host/commands'
 import { DshAgentAdapter } from '@host/adapter'
+import { Board } from '@host/board'
 import * as hostPlugin from '@host'
 import * as toolsPlugin from '@host/tools'
 
@@ -375,16 +377,14 @@ function createMockHarness(
               : {}),
           },
         )
-        if (opts.setup !== undefined) {
-          try {
-            await opts.setup(handle.agent.ctx, handle.agent)
-          } catch (error) {
-            agents.delete(opts.sessionId)
-            throw error
+        try {
+          await opts.setup?.(handle.agent.ctx, handle.agent)
+          for (const listener of createdListeners) {
+            await listener({ agent: handle.agent, source: 'startup' })
           }
-        }
-        for (const listener of createdListeners) {
-          await listener({ agent: handle.agent, source: 'startup' })
+        } catch (error) {
+          agents.delete(opts.sessionId)
+          throw error
         }
         return {
           agent: handle.agent,
@@ -614,6 +614,13 @@ describe('host package', () => {
     const workerId = mock.activations[0]!.childId!
     const workerHandle = mock.agents.get(workerId)!
     expect(workerHandle.tools.has('swarm')).toBe(true)
+    const workerSwarm = workerHandle.tools.get('swarm')!
+    expect(workerSwarm.description).toBe(swarmTool.description)
+    expect(workerSwarm.parameters).not.toHaveProperty('properties.summary')
+    expect(workerSwarm.parameters).not.toHaveProperty(
+      'properties.action.enum',
+      expect.arrayContaining(['finish']),
+    )
     expect(workerHandle.tools.has('post_message')).toBe(true)
     expect(workerHandle.tools.has('read_board')).toBe(true)
     expect(workerHandle.tools.has('swarm_wait')).toBe(true)
@@ -650,6 +657,86 @@ describe('host package', () => {
     } as unknown as ToolRunContext)
     expect(waitResult).toMatchObject({ ok: true, parked: true })
     expect(workerConclude).toHaveBeenCalledTimes(1)
+  })
+
+  it('lets the coordinator finish without workers via /beat and delegate after reopening', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'swarmbeat-solo-'))
+    dirs.push(root)
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, root)
+    await ctx.plugin(hostPlugin, hostPlugin.Config({ dataDir: join(root, 'data') }))
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootSession = mock.createMockAgent('root-solo')
+    const { agent } = rootSession
+    const signal = new AbortController().signal
+    const exec = { agent, signal, concludeTurn: vi.fn() } as unknown as ToolRunContext
+    const beat = (id: string, rawInput: string) =>
+      mock.commands.get('beat')!.handler({
+        commandId: CommandId(id),
+        agent,
+        rawInput,
+        attachments: [],
+        signal,
+      })
+    const projection = mock.projections.get('agySwarm')!
+    const snapshot = () =>
+      agent.session
+        .snapshotEvents()
+        .reduce(
+          (state, event) => projection.apply(state, event),
+          projection.init(agent.session.header, agent.session.inheritedEventCount),
+        )
+
+    expect(await beat('cmd-solo', 'Fix a typo')).toMatchObject({ kind: 'success' })
+    expect(rootSession.restrictions).toHaveLength(1)
+    expect([...rootSession.tools.keys()]).toEqual(['swarm'])
+    const swarm = rootSession.tools.get('swarm')!
+    expect(await swarm.execute({ action: 'finish', summary: 'Fixed typo' }, exec)).toMatchObject({
+      ok: true,
+    })
+    expect(swarm.parameters).toHaveProperty(
+      'properties.action.enum',
+      expect.arrayContaining(['finish']),
+    )
+    expect(swarm.parameters).toHaveProperty('properties.summary.type', 'string')
+    expect(mock.activations).toHaveLength(0)
+    expect(mock.agentCreates).toHaveLength(0)
+    expect(snapshot()).toMatchObject({
+      swarmId: 'root-solo',
+      head: 1,
+      finished: true,
+      members: [{ name: 'coordinator', finished: true }],
+      latest_post: { seq: 1, agent: 'coordinator', preview: '[done] Fixed typo' },
+    })
+    expect(rootSession.restrictions).toHaveLength(0)
+    for (const name of ['post_message', 'read_board', 'swarm_wait']) {
+      expect(rootSession.tools.has(name)).toBe(false)
+    }
+
+    expect(await beat('cmd-review', 'Review the full guide')).toMatchObject({ kind: 'success' })
+    expect(snapshot()).toMatchObject({ swarmId: 'root-solo', head: 2, finished: false })
+    expect(rootSession.restrictions).toHaveLength(1)
+    expect(
+      await rootSession.tools
+        .get('swarm')!
+        .execute({ action: 'add', name: 'reviewer', brief: 'Review the full guide' }, exec),
+    ).toMatchObject({ ok: true })
+    expect(mock.activations).toMatchObject([{ name: 'reviewer' }])
+    expect(rootSession.tools.has('read_board')).toBe(false)
+    for (const listener of rootSession.sessionEventListeners) {
+      listener(agent.session, { type: 'turn/start' })
+    }
+    const history = await rootSession.tools.get('read_board')!.execute({ seqs: [1, 2] }, exec)
+    expect(history).toMatchObject({
+      messages: [
+        { seq: 1, text: '[done] Fixed typo' },
+        { seq: 2, agent: 'system' },
+      ],
+    })
+    expect(history).toHaveProperty('messages.1.text', expect.stringMatching(/^\[reopened\]/))
   })
 
   it('enforces park guard, quota model switching, peer fork fallback, and read-only HTTP routes', async () => {
@@ -2826,6 +2913,19 @@ describe('host package', () => {
       },
     )
 
+    const wd = ctx.reflect.get('workingDirectory') as Record<string, unknown>
+    for (const method of ['get', 'set']) {
+      const original = wd[method]
+      await assertFailedClosed(
+        () => {
+          wd[method] = true
+        },
+        () => {
+          wd[method] = original
+        },
+      )
+    }
+
     const retryOk = (await coordSwarm.execute(
       {
         action: 'add',
@@ -3592,13 +3692,12 @@ describe('host package', () => {
       failed: ['coldappend-2'],
       unattempted: ['coldappend-3'],
     })
-    const coldAppend2Id = mock.activations[mock.activations.length - 1]!.childId!
-    expect(mock.agents.get(coldAppend2Id)).toBeUndefined()
     expect(
-      mock.writableRoots
-        .filter((entry) => entry.sessionId === coldAppend2Id)
-        .every((entry) => entry.disposed),
-    ).toBe(true)
+      mock.activations
+        .filter((spec) => spec.label?.startsWith('coldappend'))
+        .map((spec) => spec.label),
+    ).toEqual(['coldappend-1'])
+    expect(orchestrator.board.member('coldappend-2')).toBeNull()
     expect(existsSync(join(root, 'data', 'sess-partial-host', 'workspaces', 'coldappend-2'))).toBe(
       false,
     )
@@ -3709,12 +3808,129 @@ describe('host package', () => {
     await expect(ctx.agySwarm.activateForAgent(startedProbe.agent, '')).rejects.toThrow(
       /root session/,
     )
-    for (const clearedId of [batch2FailedId, coldAppend2Id, fork2FailedId]) {
+    for (const clearedId of [batch2FailedId, fork2FailedId]) {
       const probe = mock.createMockAgent(clearedId)
       await expect(ctx.agySwarm.activateForAgent(probe.agent, '')).resolves.toMatchObject({
         swarmId: clearedId,
       })
     }
+  })
+
+  it('rejects malformed persisted turn boundaries per source while retaining legacy histories', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-invalid-boundary-'))
+    dirs.push(dir)
+    const ctx = new Context()
+    contexts.push(ctx)
+    const agent = createMockHarness(ctx, dir).createMockAgent('root').agent
+    const adapter = new DshAgentAdapter(ctx, agent)
+    ctx.provide('sessionPersistence', {
+      open: async () => ({
+        read: async () => ({ events: [] }),
+        close: async () => {},
+      }),
+    })
+    const invalid = [null, '1', -3, 2.5, false, {}, [1], Number.MAX_SAFE_INTEGER + 1]
+    const stopped = { status: 'stopped', dsh_session_id: 'worker' }
+    const members = {
+      legacy: stopped,
+      zero: { ...stopped, dsh_last_turn_end: 0 },
+      ...Object.fromEntries(
+        invalid.map((value, index) => [
+          `bad-${String(index)}`,
+          { ...stopped, dsh_last_turn_end: value },
+        ]),
+      ),
+    }
+    writeFileSync(join(dir, 'runtime.json'), JSON.stringify({ members }))
+    const board = new Board({ dir })
+    for (const index of invalid.keys()) {
+      const source = board.member(`bad-${String(index)}`)!
+      expect(adapter.captureForkCursor(source)).toMatchObject({
+        ok: false,
+        code: 'source_unavailable',
+      })
+    }
+    expect(adapter.captureForkCursor(board.member('zero')!)).toMatchObject({
+      ok: true,
+      value: { requiredTurnEnd: 0 },
+    })
+    const legacy = adapter.captureForkCursor(board.member('legacy')!)
+    expect(legacy.ok).toBe(true)
+    if (legacy.ok) {
+      expect(await adapter.prepareForkSnapshot(legacy.value)).toMatchObject({
+        ok: false,
+        code: 'no_ended_turn',
+      })
+    }
+    board.close()
+  })
+
+  it('blocks forks during termination and requires the cancelled turn even when persistence lags', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-kill-fork-'))
+    dirs.push(root)
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, root)
+    const flushing = Promise.withResolvers<void>()
+    const finishFlush = Promise.withResolvers<void>()
+    let persisted: readonly SessionEvent[] = []
+    ctx.provide('sessions', {
+      get: (id: string) => mock.agents.get(id)?.agent.session,
+      flush: async () => {
+        flushing.resolve()
+        await finishFlush.promise
+        return true
+      },
+    })
+    ctx.provide('sessionPersistence', {
+      open: async () => ({
+        read: async () => ({ events: persisted }),
+        close: async () => {},
+      }),
+    })
+    await ctx.plugin(hostPlugin, { enabled: true, dataDir: join(root, 'data') })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+    const coordinator = mock.createMockAgent('kill-fork')
+    await mock.commands.get('beat')!.handler({
+      commandId: 'kill-fork' as never,
+      agent: coordinator.agent,
+      rawInput: 'verify cancellation',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+    const exec = {
+      agent: coordinator.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    const swarm = coordinator.tools.get('swarm')!
+    await swarm.execute({ action: 'add', name: 'alpha', brief: 'investigate' }, exec)
+    const agent = mock.agents.get(mock.activations[0]!.childId!)!.agent
+    const session = agent.session
+    session.append('turn/start', { turn: 1 })
+    session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    persisted = session.snapshotEvents()
+    session.append('turn/start', { turn: 2 })
+    vi.spyOn(agent, 'cancel').mockImplementationOnce(() => {
+      session.append('turn/end', { turn: 2, reason: { kind: 'aborted', reason: { kind: 'user' } } })
+    })
+    const fork = () =>
+      swarm.execute({ action: 'add', name: 'next', fork: 'alpha', brief: 'continue' }, exec)
+    const kill = swarm.execute({ action: 'kill', name: 'alpha' }, exec)
+    await flushing.promise
+    const duringStop = await fork()
+    finishFlush.resolve()
+    await kill
+    expect(duringStop).toMatchObject({ ok: false, code: 'source_unavailable' })
+    expect(await fork()).toMatchObject({ ok: false, code: 'source_unavailable' })
+    expect(mock.agentCreates).toHaveLength(0)
+    persisted = session.snapshotEvents()
+    expect(await fork()).toMatchObject({ ok: true })
+    expect(mock.agentCreates[0]?.seed?.at(-1)).toMatchObject({
+      type: 'turn/end',
+      data: { turn: 2, reason: { kind: 'aborted' } },
+    })
   })
 
   it('flushes persistence on kill and stop and forks killed and stopped sources via read-only persistence without agents.resume', async () => {

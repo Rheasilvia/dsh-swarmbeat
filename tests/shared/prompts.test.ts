@@ -145,6 +145,78 @@ describe('assembleSystemPrompt', () => {
     expect(fullCapCoordinator.fullText).not.toContain('## Swarm Channels')
   })
 
+  it('assigns simple work directly and delegates complex work or an explicit request for workers', () => {
+    const { fullText } = assembleSystemPrompt({ role: 'coordinator', name: 'coordinator' })
+
+    expect(fullText).toMatch(/simple.*directly.*without adding/i)
+    expect(fullText).toMatch(/complex.*delegate.*slice/i)
+    expect(fullText).toMatch(/explicit.*delegation.*simple/i)
+    expect(fullText).not.toMatch(/always start with at least one task worker|do not do the work/i)
+  })
+
+  it.each(['coordinator', 'worker'] as const)(
+    'guides %s assignments using the source and turn boundary',
+    (role) => {
+      const { fullText } = assembleSystemPrompt({ role, name: role })
+
+      expect(fullText).toMatch(/reuse.*`waiting`.*@name/i)
+      expect(fullText).toMatch(/independent.*cold.*omit.*`fork`/i)
+      expect(fullText).toMatch(/fork: "<member>".*ended turn/i)
+      expect(fullText).toMatch(/killed.*source.*new name/i)
+      expect(fullText).toMatch(/open turn.*brief.*@name/i)
+    },
+  )
+
+  it('preserves active assignments at capacity and gives the next actor work before parking', () => {
+    const { fullText } = assembleSystemPrompt({ role: 'coordinator', name: 'coordinator' })
+
+    expect(fullText).toMatch(/quota_exceeded.*reuse/i)
+    expect(fullText).toMatch(/partial_failure.*`started`/i)
+    expect(fullText).toMatch(/everyone.*waiting.*@name/i)
+    expect(fullText).toMatch(/swarm_wait.*poll/i)
+    expect(fullText).not.toMatch(/kill idle workers|kill all helpers/i)
+  })
+
+  it('requires applied evidence and verification of the integrated result before closure', () => {
+    const { fullText } = assembleSystemPrompt({ role: 'coordinator', name: 'coordinator' })
+
+    expect(fullText).toMatch(/evidence.*applied/i)
+    expect(fullText).toMatch(/integrated.*cross-slice.*rerun/i)
+    expect(fullText).not.toContain('answer immediately')
+  })
+
+  it('reserves finish for a solo coordinator and closes an unlocked board with one unaddressed post', () => {
+    const { fullText } = assembleSystemPrompt({ role: 'coordinator', name: 'coordinator' })
+
+    expect(fullText).toMatch(/ordinary chat.*until.*\/beat/i)
+    expect(fullText).toMatch(/before adding any member.*swarm\{action:"finish", summary:/i)
+    expect(fullText).toMatch(/nonempty.*one.line.*without `@`.*`\[done\]`/i)
+    expect(fullText).toMatch(/pending.*never use `finish`.*end.*turn.*@coordinator/i)
+    expect(fullText).toMatch(/unlocked.*post_message\{text:"\[done\] [^@"]+"\}.*no `@`/i)
+    for (const role of SWARM_MEMBER_ROLES) {
+      if (role === 'coordinator') continue
+      expect(assembleSystemPrompt({ role, name: role }).fullText).not.toContain('action:"finish"')
+    }
+  })
+
+  it('lands isolated edits before removing workspaces and preserves inherited owners', () => {
+    const { fullText } = assembleSystemPrompt({ role: 'coordinator', name: 'coordinator' })
+
+    expect(fullText).toMatch(/`share`.*private copy.*`\.git`/i)
+    expect(fullText).toMatch(/`branch`.*detached.*worktree.*private copy/i)
+    expect(fullText).toMatch(/integrate.*verify.*before.*kill/i)
+    expect(fullText).toMatch(/keep.*`inherit`.*follow-up/i)
+  })
+
+  it('routes verified worker results to the coordinator and helper results to their owner', () => {
+    const { fullText } = assembleSystemPrompt({ role: 'worker', name: 'parser' })
+
+    expect(fullText).toMatch(/brief.*inherited plans/i)
+    expect(fullText).toMatch(/evidence.*applied/i)
+    expect(fullText).toMatch(/@coordinator \[done\].*helper.*@owner \[done\]/i)
+    expect(fullText).not.toMatch(/kill all helpers|only.*@coordinator.*final `\[done\]`/i)
+  })
+
   it('assembles standalone monitor without worker instructions or cron drift', () => {
     const monitor = assembleSystemPrompt({
       role: 'worker',

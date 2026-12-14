@@ -15,6 +15,7 @@ import {
 import type { CapturedForkCursor, ForkBoundaryResult, PreparedForkSnapshot } from '@host/swarm'
 import { isRecord } from './fork-prefix-validation.ts'
 import { normalizeCompletedTurnForkPrefix } from './fork-tail-normalization.ts'
+import { flushLiveSession } from './helpers.ts'
 import type { DshSessionRegistry } from './session-registry.ts'
 import { readPersistedForkPrefix } from './persisted-fork-reader.ts'
 
@@ -81,12 +82,21 @@ export function captureDshForkCursor(
   }
   const sourceState = deriveForkSourceState(source)
   if (sourceState !== 'active') {
+    const turnEnd = source.dsh_last_turn_end
+    if (turnEnd !== undefined && (!Number.isSafeInteger(turnEnd) || turnEnd < 0)) {
+      return {
+        ok: false,
+        code: 'source_unavailable',
+        reason: `cannot fork ${JSON.stringify(source.name)}: invalid recorded turn boundary`,
+      }
+    }
     return {
       ok: true,
       value: {
         sourceName: source.name,
         sourceSessionId,
         exclusiveOffset: null,
+        ...(turnEnd !== undefined ? { requiredTurnEnd: turnEnd } : {}),
         sourceState,
       },
     }
@@ -156,6 +166,7 @@ export async function prepareDshForkSnapshot(
       deps.ctx,
       cursor.sourceName,
       cursor.sourceSessionId,
+      cursor.requiredTurnEnd,
     )
     if (!persisted.ok) {
       return persisted
@@ -187,7 +198,7 @@ export async function prepareDshForkSnapshot(
     0 as SessionLogOffset,
     cursor.exclusiveOffset as SessionLogOffset,
   )
-  return normalizeForkSnapshot({
+  const snapshot = normalizeForkSnapshot({
     ctx: deps.ctx,
     sourceName: cursor.sourceName,
     sourceSessionId: cursor.sourceSessionId,
@@ -195,4 +206,6 @@ export async function prepareDshForkSnapshot(
     events: boundedEvents,
     exclusiveOffset: cursor.exclusiveOffset,
   })
+  if (snapshot.ok) await flushLiveSession(deps.ctx, liveAgent)
+  return snapshot
 }

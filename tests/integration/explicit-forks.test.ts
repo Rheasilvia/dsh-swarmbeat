@@ -30,7 +30,8 @@ import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
 import { pluginRecordOf, SessionStore, validateSessionLog } from '@deepseek-ai/dsh-session-store'
 import type { SubagentActivationSpec } from '@deepseek-ai/dsh-subagent'
 import type { ToolDefinition, ToolRestriction, ToolRunContext } from '@deepseek-ai/dsh-tools'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import type {} from '@deepseek-ai/dsh-working-directory'
+import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -508,10 +509,19 @@ async function createDualHostHarness(
     },
     listConfigurableProviders: () => [],
   })
-  ctx.provide('workingDirectory', {
-    get: (session: SessionInterface) => session.header.cwd ?? wsDir,
-    set: async (_agent: Agent, path: string) => path,
-  })
+  const changeEvent =
+    profile.hostVersion === '0.2.2-rc.5' ? 'working-directory/change' : 'workspace-root/change'
+  const workingDirectory = {
+    get: (session: SessionInterface) => {
+      const cwd = readLastSessionEventData(session, changeEvent)?.['cwd']
+      return typeof cwd === 'string' ? cwd : (session.header.cwd ?? wsDir)
+    },
+    set: async (agent: Agent, cwd: string) => {
+      if (workingDirectory.get(agent.session) !== cwd) agent.session.append(changeEvent, { cwd })
+      return cwd
+    },
+  }
+  ctx.provide('workingDirectory', workingDirectory)
   ctx.provide('sessionProjections', {
     register: (def: ProjectionDefinition<'agySwarm', unknown>) => {
       projections.set(def.key, def)
@@ -736,6 +746,7 @@ async function createDualHostHarness(
     routes,
     projections,
     writableRoots,
+    workingDirectory,
     composedPresets,
     durableLogs,
     pendingWrites,
@@ -797,6 +808,231 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
       rmSync(dir, { recursive: true, force: true })
     }
   })
+
+  async function startSwarm(
+    hooks: DualHostHarnessHooks = {},
+    root = mkdtempSync(join(tmpdir(), 'dsh-handoff-')),
+  ) {
+    if (!dirs.includes(root)) dirs.push(root)
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    const ctx = new Context()
+    contexts.push(ctx)
+    const harness = await createDualHostHarness(ctx, profile, ws, hooks)
+    await ctx.plugin(hostEntry, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsEntry)
+    await ctx.plugin(commandsEntry)
+    const coordinator = harness.spawnRootAgent('root-handoff')
+    await ctx.agySwarm.activateForAgent(coordinator.agent, 'verify handoff')
+    const swarm = ctx.agySwarm.getSwarm(coordinator.agent.id)!
+    const add = (name: string, options: Readonly<Record<string, unknown>> = {}) =>
+      swarm.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name,
+        brief: `verify ${name}`,
+        ...options,
+      })
+    const child = (name: string) => harness.agents.get(swarm.board.member(name)!.dsh_session_id!)!
+    return { ctx, root, ws, swarm, harness, coordinator, add, child }
+  }
+
+  it('keeps a colliding DSH name reserved when a rejected fork is retried', async () => {
+    const { swarm, coordinator, add } = await startSwarm()
+    appendCompletedOrOpenTurn(coordinator.agent.session, {
+      turn: 1,
+      userText: 'investigate',
+      assistantText: 'share this result',
+      closeTurn: true,
+    })
+    const fork = { fork: 'coordinator' }
+    expect(await add('foo_bar', fork)).toMatchObject({ ok: true })
+    const log = swarm.board.boardFile
+    renameSync(log, `${log}.bak`)
+    mkdirSync(log)
+    expect(await add('foo-bar', fork)).toMatchObject({ code: 'partial_failure' })
+    rmSync(log, { recursive: true })
+    renameSync(`${log}.bak`, log)
+    expect(await add('foo-bar', fork)).toMatchObject({ ok: true })
+    expect(swarm.board.member('foo_bar')?.dsh_subagent_name).toBe('foo-bar')
+    expect(swarm.board.member('foo-bar')?.dsh_subagent_name).toBe('foo-bar-2')
+  })
+
+  it.each(['inherit', 'share', 'branch'])(
+    'writes in the planned %s workspace after replaying a source directory change',
+    async (workspace) => {
+      const { ws, swarm, coordinator, harness, add, child } = await startSwarm()
+      expect(await add('alpha')).toMatchObject({ ok: true })
+      const source = child('alpha')
+      for (const listener of source.statusListeners) {
+        listener({ agent: source.agent, status: 'running' })
+      }
+      const sourceDir = join(ws, 'source')
+      mkdirSync(sourceDir)
+      await harness.workingDirectory.set(source.agent, sourceDir)
+      appendCompletedOrOpenTurn(source.agent.session, {
+        turn: 1,
+        userText: 'investigate from subdirectory',
+        assistantText: 'handoff',
+        closeTurn: true,
+      })
+      expect(await add('writer', { fork: 'alpha', workspace })).toMatchObject({ ok: true })
+      const session = child('writer').agent.session
+      const planned = swarm.board.member('writer')!.workspace!.path
+      const actual = harness.workingDirectory.get(session)
+      writeFileSync(join(actual, 'result'), 'checked')
+      expect(existsSync(join(sourceDir, 'result'))).toBe(false)
+      expect(existsSync(join(planned, 'result'))).toBe(true)
+      expect(actual).toBe(planned)
+      expect(harness.workingDirectory.get(coordinator.agent.session)).toBe(ws)
+      expect(harness.workingDirectory.get(source.agent.session)).toBe(sourceDir)
+    },
+  )
+
+  it('lets a coordinator end the turn after replacing a killed worker unless a real mention is unread', async () => {
+    const { swarm, add } = await startSwarm()
+    expect(await add('alpha')).toMatchObject({ ok: true })
+    expect(
+      await swarm.executeTool('coordinator', 'swarm', { action: 'kill', name: 'alpha' }),
+    ).toMatchObject({ ok: true })
+    expect(await add('successor')).toMatchObject({ ok: true })
+    swarm.onTurnStart('coordinator')
+    expect(swarm.checkStop('coordinator')).toEqual({ allow: true })
+    swarm.onTurnStart('successor')
+    expect(
+      await swarm.executeTool('successor', 'post_message', { text: '@coordinator need help' }),
+    ).toMatchObject({ ok: true })
+    expect(swarm.checkStop('coordinator')).toMatchObject({
+      allow: false,
+      unread: [{ agent: 'successor' }],
+    })
+  })
+
+  it('reports an unavailable initial recipient instead of resuming it to deliver an assignment', async () => {
+    const { ctx, coordinator, harness, swarm, add, child } = await startSwarm()
+    appendCompletedOrOpenTurn(coordinator.agent.session, {
+      turn: 1,
+      userText: 'investigate',
+      assistantText: 'evidence',
+      closeTurn: true,
+    })
+    let lost = false
+    ctx.on('agent/created', ({ agent }) => {
+      if (lost) return
+      lost = true
+      harness.agents.get(agent.id)!.disposeSession()
+    })
+    const fork = { fork: 'coordinator' }
+    expect(await add('reader', fork)).toMatchObject({
+      ok: false,
+      code: 'partial_failure',
+      failed: ['reader'],
+      started: [],
+    })
+    expect(harness.resumeCalls).toHaveLength(0)
+    expect(swarm.board.member('reader')).toBeNull()
+    expect(await add('reader', fork)).toMatchObject({ ok: true })
+    expect(child('reader').followups).toHaveLength(1)
+  })
+
+  it('never resumes a source killed while the first child of a fork batch is being created', async () => {
+    const { ctx, swarm, harness, add, child } = await startSwarm()
+    expect(await add('alpha')).toMatchObject({ ok: true })
+    const source = child('alpha')
+    for (const listener of source.statusListeners) {
+      listener({ agent: source.agent, status: 'running' })
+    }
+    appendCompletedOrOpenTurn(source.agent.session, {
+      turn: 1,
+      userText: 'investigate',
+      assistantText: 'fixed evidence',
+      closeTurn: true,
+    })
+    const prefix = source.agent.session.snapshotEvents()
+    ctx.on('agent/created', async () => {
+      if (swarm.board.member('alpha')?.killed) return
+      expect(
+        await swarm.executeTool('coordinator', 'swarm', { action: 'kill', name: 'alpha' }),
+      ).toMatchObject({ ok: true })
+    })
+    expect(await add('pair', { fork: 'alpha', n: 2 })).toMatchObject({ ok: true })
+    expect(swarm.board.member('alpha')?.killed).toBe(true)
+    expect(harness.agents.has(source.agent.id)).toBe(false)
+    expect(harness.resumeCalls).not.toContain(source.agent.id)
+    for (const name of ['pair-1', 'pair-2']) {
+      const worker = child(name)
+      const session = worker.agent.session
+      expect(session.snapshotEvents(0 as SessionLogOffset, session.inheritedEventCount)).toEqual(
+        prefix,
+      )
+      expect(JSON.stringify(worker.followups)).toContain(
+        '@alpha has been terminated and will not continue',
+      )
+    }
+  })
+
+  it.each(['kill', 'stop'])(
+    'rejects a contiguous stale log after %s until the last ended turn is durable, even after reload',
+    async (action) => {
+      const hooks: DualHostHarnessHooks = {}
+      const { ctx, root, swarm, harness, add, child } = await startSwarm(hooks)
+      expect(await add('alpha')).toMatchObject({ ok: true })
+      const source = child('alpha').agent
+      swarm.onTurnStart('alpha')
+      appendCompletedOrOpenTurn(source.session, {
+        turn: 1,
+        userText: 'investigate',
+        assistantText: 'first result',
+        closeTurn: true,
+      })
+      await harness.sessionStore.flush(source.session)
+      const previous = harness.durableLogs.get(source.id)!
+      appendCompletedOrOpenTurn(source.session, {
+        turn: 2,
+        userText: 'revise',
+        assistantText: 'last result',
+        closeTurn: true,
+      })
+      const latest = source.session.snapshotEvents()
+      hooks.failNextSessionFlush = true
+      if (action === 'kill') {
+        expect(
+          await swarm.executeTool('coordinator', 'swarm', { action: 'kill', name: 'alpha' }),
+        ).toMatchObject({ ok: true })
+      } else {
+        swarm.onTurnStart('coordinator')
+        expect(
+          await swarm.executeTool('coordinator', 'post_message', { text: '[done] checked' }),
+        ).toMatchObject({ ok: true })
+        await swarm.reopen()
+      }
+      const fork = { fork: 'alpha' }
+      const head = swarm.board.head
+      expect(hooks.failNextSessionFlush).toBe(false)
+      expect(await add('reader', fork)).toMatchObject({ ok: false, code: 'source_unavailable' })
+      expect(swarm.board.head).toBe(head)
+      expect(swarm.board.member('reader')).toBeNull()
+      expect(harness.openOps.at(-1)?.closeCalls).toBe(1)
+      await ctx.fiber.dispose()
+      const reloaded = await startSwarm({}, root)
+      reloaded.harness.durableLogs.set(source.id, previous)
+      expect(await reloaded.add('reader', fork)).toMatchObject({
+        ok: false,
+        code: 'source_unavailable',
+      })
+      reloaded.harness.durableLogs.set(source.id, { events: latest })
+      expect(await reloaded.add('reader', fork)).toMatchObject({ ok: true })
+      const session = reloaded.child('reader').agent.session
+      expect(session.snapshotEvents(SessionLogOffset(0), session.inheritedEventCount)).toEqual(
+        latest,
+      )
+      expect(reloaded.harness.resumeCalls).toHaveLength(0)
+    },
+  )
 
   it('inherits exact closed-turn boundaries for coordinator, self, and peer forks vs cold start', async () => {
     const root = mkdtempSync(join(tmpdir(), `dsh-forks-${profile.hostVersion}-`))

@@ -1,0 +1,20 @@
+{
+  "start": 1,
+  "end": 0,
+  "minute": 0,
+  "actual": true,
+  "expected": false,
+  "controlMinute": 1,
+  "controlResult": true,
+  "weekly": {
+    "graveyard": [194, 95, 1190, 6855],
+    "west": [423, 630, 480, 1920],
+    "daily": [6, 0, 225, null],
+    "cutoff": [3, 0, 4200, null],
+    "office": [0, 0, null, null],
+    "paused": [0, 0, null, null]
+  },
+  "firstDenial": { "policy": "west", "tick": 1920, "minute": 0, "day": 1, "owner": 0 },
+  "repairs": { "clock": [1656, 1755], "endpoint": [610, 725], "owner": [16, 0] },
+  "recommend": ["endpoint", "owner"]
+}

@@ -41,6 +41,9 @@ export function buildSwarmToolsForMember(
   orchestrator: SwarmOrchestrator,
   memberName: string,
 ): MemberToolSet {
+  const coordinator = memberName === 'coordinator'
+  const actions = ['status', 'models', 'add', 'model', 'kill', 'title', 'channel']
+  if (coordinator) actions.push('finish')
   const swarm = defineTool({
     name: 'swarm',
     description:
@@ -49,11 +52,26 @@ export function buildSwarmToolsForMember(
       action: {
         type: 'string',
         required: true,
-        enum: ['status', 'models', 'add', 'model', 'kill', 'title', 'channel'],
-        description: 'Swarm action to perform.',
+        enum: actions,
+        description: coordinator
+          ? 'Reuse waiting owners by mention. The coordinator can also use finish with a summary for verified solo work before any member starts.'
+          : 'Swarm action to perform.',
       },
       name: { type: 'string', description: 'Worker or group name.' },
-      brief: { type: 'string', description: 'Self-contained worker assignment brief.' },
+      ...(coordinator
+        ? {
+            summary: {
+              type: 'string',
+              description:
+                'For finish only. One line with the result and check, without @ or [done].',
+            },
+          }
+        : {}),
+      brief: {
+        type: 'string',
+        description:
+          'Public assignment with scope, current-turn changes, checks and who to notify.',
+      },
       n: { type: 'integer', description: 'Count of homogeneous worker copies.' },
       tasks: {
         type: 'array',
@@ -62,7 +80,8 @@ export function buildSwarmToolsForMember(
       },
       fork: {
         type: 'string',
-        description: 'Existing member name to fork conversation history from.',
+        description:
+          'Source member for history through its last ended turn, even if stopped or killed. Omit for a fresh start.',
       },
       workspace: {
         type: 'string',

@@ -38,6 +38,7 @@ export interface CapturedForkCursor {
   readonly sourceName: string
   readonly sourceSessionId: string
   readonly exclusiveOffset: number | null
+  readonly requiredTurnEnd?: number
   readonly sourceState: ForkSourceState
 }
 
@@ -72,6 +73,7 @@ export interface CreateMemberSpec {
   readonly role: SwarmMemberRole
   readonly model: string
   readonly brief: string
+  readonly beforeActivate?: () => Promise<string>
   readonly systemPrompt: string
   readonly promptSections?: readonly AssembledPromptSection[]
   readonly workspace: WorkspaceDescriptor

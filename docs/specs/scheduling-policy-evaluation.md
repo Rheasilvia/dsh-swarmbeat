@@ -2,7 +2,7 @@
 
 Status: ready-for-agent
 
-The [local Harbor probes](../harbor-evaluation.md) verified the integration with a scripted model. Design approved in [ADR-0018](../adr/0018-harbor-evaluation-architecture-and-adoption-gates.md). Live comparisons depend on the [Harbor runner](harbor-evaluation-infrastructure.md) and the [explicit fork contract](explicit-forks.md). Both are pending.
+The [local Harbor probes](../harbor-evaluation.md) verified the integration with a scripted model. Design approved in [ADR-0018](../adr/0018-harbor-evaluation-architecture-and-adoption-gates.md). Live comparisons depend on the [Harbor runner](harbor-evaluation-infrastructure.md) and qualification against the [explicit fork contract](explicit-forks.md).
 
 ## Problem statement
 
@@ -35,7 +35,7 @@ The test driver edits only approved passages of `agy-swarm:protocol` during DSH 
 
 ### Run one trial
 
-Use the [isolated trial lifecycle](harbor-evaluation-infrastructure.md#apply-the-treatment) and [DSH command registry](../harbor-evaluation.md#activate-the-plugin). Verify the active swarm and the initial tool set before interpreting the first decision.
+Use the [isolated trial lifecycle](harbor-evaluation-infrastructure.md#apply-the-treatment) and [DSH command registry](../harbor-evaluation.md#activate-the-plugin). Require [DSH Full Access](../harbor-evaluation.md#require-dsh-full-access-in-harbor) for both arms from setup through dispatch. Verify the active swarm and the initial tool set before interpreting the first decision.
 
 For historical tasks, use a **Symmetric History Fixture**: a deterministic setup script creates the required ended turns, worker identities and lifecycle states with zero live model calls during setup. On pre-`/beat` histories (_Multi-turn change_, _Parallel investigation_), mount each policy arm symmetrically at `/beat` activation. On post-`/beat` histories (_Worker handoff_, _Follow-up work_), mount each policy arm's wording from session startup so both arms run with a single clean protocol prefix, zero mid-run `<system-reminder>` duplication or instruction conflict, and zero cross-trial DeepSeek server-side cache bleed. Verify identical initial workspace files, board state, facts and turn boundaries with synthetic markers before the measured dispatch, and leave the scheduling choice to the model.
 
@@ -43,7 +43,7 @@ For historical tasks, use a **Symmetric History Fixture**: a deterministic setup
 
 Generate the schedule from the manifest. Each candidate has its own pairs against the named baseline. Key a pair by experiment, candidate, task version, initial history, host, model settings and repetition. Record the run order before dispatch. Follow a two-stage dual-track progression:
 
-1. **Track A development pilot**: one candidate, six SwarmBeat stateful tasks (using git-baseline + workspace patch + offline `separate verifier`) and three repetitions, alternating which policy goes first (18 pairs / 36 planned runs; default `deepseek-chat`, default 5-minute trial limit and \$15 pilot cap). Use this stage only for screening and refining policy candidates.
+1. **Track A development pilot**: one candidate, six SwarmBeat stateful tasks (using git-baseline + workspace patch + offline `separate verifier`) and three repetitions, alternating which policy goes first (18 pairs / 36 planned runs; default `deepseek-flash`, default 5-minute trial limit and \$15 pilot cap). Use this stage only for screening and refining policy candidates.
 2. **Frozen Held-out Suite qualification**: lock the refined candidate and evaluate it across both **Track A held-out** (6 independent SwarmBeat stateful tasks) and **Track B external benchmarks** (10–15 curated, digest-pinned Harbor Hub tasks such as `terminal-bench@2.0` via overlay cached images). Changing these inputs must change the schedule without a code edit.
 
 Use the [runner's attempt accounting and limits](harbor-evaluation-infrastructure.md#schedule-cost-and-results). Live Harbor + DSH + SwarmBeat trials authenticate to the real DeepSeek provider on the controller via `DEEPSEEK_API_KEY` under the runner's credential-isolation and budget rules. Keep incomplete pairs, infrastructure failures, timeouts, `stalled_without_done` exits and unstarted cases visible. Analyze each DSH version, model and evaluation track (Track A vs Track B) strictly separately without pooling.

@@ -24,6 +24,7 @@ import { DshAgentComposer } from './agent-composer.ts'
 import { captureDshForkCursor, findLiveDshAgent, prepareDshForkSnapshot } from './fork-capture.ts'
 import { flushLiveSession, makeBoardWakeMessage, summarizeDelivery } from './helpers.ts'
 import { listDshModels, resolveDshModelSelection } from './model-catalog.ts'
+import { findLatestRealTurnEndIndex } from './persisted-fork-reader.ts'
 import { DshSessionRegistry } from './session-registry.ts'
 import {
   createDefaultDshSpawnStrategies,
@@ -44,6 +45,7 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
   private readonly onChildRegistered: ((sessionId: string) => void) | undefined
   private readonly onChildUnregistered: ((sessionId: string) => void) | undefined
   private readonly spawnStrategies: readonly DshMemberSpawnStrategy[]
+  private readonly stoppingMembers = new Map<string, Promise<void>>()
   private readonly registry = new DshSessionRegistry()
   private readonly composer: DshAgentComposer
 
@@ -90,6 +92,13 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
   }
 
   captureForkCursor(source: SwarmMemberRecord): ForkBoundaryResult<CapturedForkCursor> {
+    if (this.stoppingMembers.has(source.name)) {
+      return {
+        ok: false,
+        code: 'source_unavailable',
+        reason: `cannot fork ${JSON.stringify(source.name)}: session is still stopping`,
+      }
+    }
     return captureDshForkCursor(
       {
         ctx: this.ctx,
@@ -113,12 +122,17 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
   }
 
   async deliverTurn(member: SwarmMemberRecord, delivery: SwarmTurnDelivery): Promise<void> {
-    if (this.disposed) return
-    if (delivery.kind === 'assignment' && this.registry.consumeInitialDelivered(member.name)) {
-      return
+    let agent: Agent | null
+    if (delivery.kind === 'assignment') {
+      if (this.disposed) throw new Error('cannot dispatch an assignment after swarm disposal')
+      if (this.registry.consumeInitialDelivered(member.name)) return
+      agent = this.registry.resolveAgentByName(this.ctx, member.name)
+      if (agent === null) throw new Error(`cannot dispatch to unavailable worker @${member.name}`)
+    } else {
+      if (this.disposed) throw new Error('cannot wake after swarm disposal')
+      agent = await this.ensureLiveAgent(member)
+      if (agent === null) throw new Error(`cannot wake unavailable member @${member.name}`)
     }
-    const agent = await this.ensureLiveAgent(member)
-    if (agent === null) return
     agent.followup(
       makeBoardWakeMessage(delivery.text, {
         summary: summarizeDelivery(delivery),
@@ -148,7 +162,19 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
     )
   }
 
-  async stopMember(member: SwarmMemberRecord): Promise<void> {
+  stopMember(member: SwarmMemberRecord): Promise<void> {
+    const pending = this.stoppingMembers.get(member.name)
+    if (pending !== undefined) return pending
+    const stop = Promise.resolve()
+      .then(() => this.stopSession(member))
+      .finally(() => {
+        this.stoppingMembers.delete(member.name)
+      })
+    this.stoppingMembers.set(member.name, stop)
+    return stop
+  }
+
+  private async stopSession(member: SwarmMemberRecord): Promise<void> {
     const sessionId =
       this.registry.sessionIdOf(member.name) ?? member.dsh_session_id ?? member.conversation_id
     const liveAgent =
@@ -156,15 +182,29 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
       (sessionId !== null && sessionId.length > 0
         ? findLiveDshAgent(this.ctx, this.rootAgent, sessionId)
         : undefined)
-    if (liveAgent !== undefined && liveAgent !== null) {
-      await flushLiveSession(this.ctx, liveAgent)
+    let recorded = member.dsh_last_turn_end ?? -1
+    const recordBoundary = (): boolean => {
+      if (liveAgent === undefined) return false
+      const lastEnd = findLatestRealTurnEndIndex(liveAgent.session.snapshotEvents())
+      if (lastEnd <= recorded) return false
+      this.requireOrchestrator().board.updateMemberMetadata(member.name, {
+        dsh_last_turn_end: lastEnd,
+      })
+      recorded = lastEnd
+      return true
     }
-    await this.registry.unbindAndStopMember(this.ctx, member.name)
+    recordBoundary()
+    if (liveAgent !== undefined) await flushLiveSession(this.ctx, liveAgent)
+    await this.registry.unbindAndStopMember(this.ctx, member.name, async (agent) => {
+      await agent.whenIdle()
+      if (recordBoundary()) await flushLiveSession(this.ctx, agent)
+    })
     const persistence = this.ctx.reflect.get('sessionPersistence') as
       { readonly flush?: () => Promise<void> } | undefined
     if (persistence !== undefined && typeof persistence.flush === 'function') {
       await persistence.flush().catch(() => undefined)
     }
+    recordBoundary()
   }
 
   async cleanupFailedMember(memberName: string): Promise<void> {
@@ -233,6 +273,7 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
       }
       await this.composer.composeMember(agent, {
         memberName: pending.spec.name,
+        forked: pending.spec.forkFrom !== null,
         role: pending.spec.role,
         baseSystemPrompt: pending.spec.systemPrompt,
         ...(pending.spec.promptSections !== undefined

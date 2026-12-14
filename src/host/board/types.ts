@@ -75,6 +75,7 @@ export interface MutableMemberRecord {
   updated_at: string
   dsh_subagent_name?: string
   dsh_session_id?: string
+  dsh_last_turn_end?: number
   sees_all_channels?: boolean
   board_tools_unlock_pending?: boolean
 }
@@ -83,6 +84,7 @@ export interface MemberMetadataPatch {
   readonly conversation_id?: string | null
   readonly dsh_subagent_name?: string
   readonly dsh_session_id?: string
+  readonly dsh_last_turn_end?: number
   readonly fork_of?: string | null
   readonly workspace?: WorkspaceDescriptor | null
   readonly step_count?: number

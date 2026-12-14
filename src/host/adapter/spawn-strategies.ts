@@ -90,6 +90,7 @@ export const SubagentActivationSpawnStrategy: DshMemberSpawnStrategy = {
       const provider = 'spawn'
       const controller = new AbortController()
       const selection = spawnCtx.resolveModelSelection(spec.model, parentAgent)
+      const initialPrompt = await spec.beforeActivate?.()
       const activation = await subagentRuntime.startActivation({
         provider,
         delivery: 'caller',
@@ -98,7 +99,7 @@ export const SubagentActivationSpawnStrategy: DshMemberSpawnStrategy = {
         childId,
         cwd: spec.workspace.path,
         parent: parentAgent,
-        prompt: [{ type: 'text', text: formatInitialAssignmentPrompt(spec) }],
+        prompt: [{ type: 'text', text: initialPrompt ?? formatInitialAssignmentPrompt(spec) }],
         agentOptions: selection,
         signal: controller.signal,
       })
@@ -144,22 +145,6 @@ export const SeededAgentSpawnStrategy: DshMemberSpawnStrategy = {
       const capturedBoundary = captureDelegatedBoundary(spawnCtx.ctx, delegatingParent, spec.name)
       const snapshot = spec.forkFrom?.snapshot
       const sourceSessionId = snapshot?.sourceSessionId ?? spec.forkFrom?.dshSessionId
-      let sourceAgent =
-        sourceSessionId !== undefined
-          ? findLiveDshAgent(spawnCtx.ctx, spawnCtx.rootAgent, sourceSessionId)
-          : undefined
-      if (
-        sourceAgent === undefined &&
-        sourceSessionId !== undefined &&
-        (snapshot === undefined || snapshot.sourceState === 'active')
-      ) {
-        const resumedSource = await agentRegistry
-          .resume({ resumeSessionId: sourceSessionId as SessionId })
-          .catch(() => null)
-        if (resumedSource !== null) {
-          sourceAgent = resumedSource.agent
-        }
-      }
       const snapshotEvents = snapshot !== undefined ? extractForkSnapshotEvents(snapshot) : null
       let rawSeed: readonly SessionEvent[] = []
       let parentEndSeq = 0
@@ -174,6 +159,7 @@ export const SeededAgentSpawnStrategy: DshMemberSpawnStrategy = {
           rawSeed = snapshotEvents
           parentEndSeq = Math.min(snapshot?.endSeq ?? rawSeed.length, rawSeed.length)
         } else {
+          const sourceAgent = findLiveDshAgent(spawnCtx.ctx, spawnCtx.rootAgent, sourceSessionId)
           const fallbackEvents =
             snapshot !== undefined && sourceAgent !== undefined
               ? sourceAgent.session.snapshotEvents(
@@ -202,19 +188,13 @@ export const SeededAgentSpawnStrategy: DshMemberSpawnStrategy = {
           }
           rawSeed = normalized.value.events
           parentEndSeq = normalized.value.parentEndSeq
+          if (sourceAgent !== undefined) await flushLiveSession(spawnCtx.ctx, sourceAgent)
         }
       }
-      const selection = spawnCtx.resolveModelSelection(spec.model, sourceAgent ?? delegatingParent)
+      const selection = spawnCtx.resolveModelSelection(spec.model, delegatingParent)
       const inheritedCount = rawSeed.length
       if (spec.forkFrom !== null) {
         validateSeedPrefixForFork(spec.forkFrom.name, rawSeed, inheritedCount)
-      }
-      if (
-        spec.forkFrom !== null &&
-        sourceAgent !== undefined &&
-        (snapshot === undefined || snapshot.sourceState === 'active')
-      ) {
-        await flushLiveSession(spawnCtx.ctx, sourceAgent)
       }
       let setupInvoked = false
       let handle: Awaited<ReturnType<typeof agentRegistry.create>>
