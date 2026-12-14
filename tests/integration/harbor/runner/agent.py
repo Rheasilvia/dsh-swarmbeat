@@ -12,6 +12,7 @@ class SwarmBeat(InterceptDeepSeekHarness):
         return "dsh --version"
 
     def configure(self, plan: dict, config: dict):
+        self.track = plan["suite"]["track"]
         self.host = plan["host"]
         self.driver = config
         self._intercept_config.update(
@@ -64,3 +65,5 @@ class SwarmBeat(InterceptDeepSeekHarness):
             ),
             env={"GOAL": instruction.strip(), DSH_KEY_ENV: self._intercept_config["api_key"]},
         )
+        if self.track == "A":
+            await self.exec_as_agent(environment, command="sh /opt/probe/workspace.sh export")
