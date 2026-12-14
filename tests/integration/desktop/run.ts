@@ -158,7 +158,7 @@ async function run() {
   assert(app.routes.has('GET /api/agy-swarm/events 200'))
   assert([...app.routes].every((route) => route.startsWith('GET ')))
   assert(app.frames.includes('snapshot #9'))
-  for (const seq of [5, 10])
+  for (const seq of [5, 10, 12])
     assert.equal(
       app.frames.filter((frame) => frame === 'message #' + seq).length,
       1,

@@ -136,7 +136,7 @@ function writeDesktopReport(input: string, key: HostKey, dsh: string, os = 'linu
           'GET /api/agy-swarm/snapshot 200',
           'GET /api/agy-swarm/view 200',
         ],
-        frames: ['message #5', 'snapshot #9', 'message #10'],
+        frames: ['message #5', 'snapshot #9', 'message #10', 'message #12'],
         plugin: { name: 'dsh-swarmbeat', version: candidate.version },
         result: 'pass',
         steps: stepsFor('desktop', key),

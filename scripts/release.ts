@@ -247,7 +247,7 @@ function verifyEvidence(
               (route) => 'GET /api/agy-swarm/' + route + ' 200',
             ),
           )
-          const events = ['message #5', 'snapshot #9', 'message #10']
+          const events = ['message #5', 'snapshot #9', 'message #10', 'message #12']
           assert.deepEqual(
             frames.filter((frame) => events.includes(frame)),
             events,
