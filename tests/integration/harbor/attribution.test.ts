@@ -3,7 +3,12 @@ import { SessionSeq, type SessionEvent } from '@deepseek-ai/dsh-session'
 import { expect, it } from 'vitest'
 import { attribution } from './dsh/attribution.ts'
 
-function invocation(name: string, text: string, isError = false): SessionEvent[] {
+function invocation(
+  name: string,
+  text: string,
+  isError = false,
+  argumentsJson = '{}',
+): SessionEvent[] {
   const step = { turn: 1, step: 1 }
   const callId = name as ToolCallId
   const message = createToolResultMessage({ callId, content: [{ type: 'text', text }], isError })
@@ -12,7 +17,7 @@ function invocation(name: string, text: string, isError = false): SessionEvent[]
       type: 'tool/call',
       seq: SessionSeq(0),
       time: 1,
-      data: { ...step, name, callId, arguments: '{}' },
+      data: { ...step, name, callId, arguments: argumentsJson },
     },
     {
       type: 'tool/result',
@@ -50,11 +55,35 @@ it('attributes completed tool results and park guards only to measured, non-inhe
       seq: SessionSeq(3),
       data: { turn: 1, reason: { kind: 'interrupted' } },
     },
-    ...invocation('write', 'done'),
-    ...invocation('edit', 'denied', true),
+    ...invocation('write', 'done', false, JSON.stringify({ file_path: '/app/out.ts' })),
+    ...invocation('write', 'tmp', false, JSON.stringify({ file_path: '/tmp/scratch.txt' })),
+    ...invocation(
+      'apply_patch',
+      'tmp',
+      false,
+      JSON.stringify({ input: '*** Update File: /tmp/notes.md\n@@' }),
+    ),
+    ...invocation(
+      'apply_patch',
+      'src',
+      false,
+      JSON.stringify({ input: '*** Update File: /app/src/main.ts\n@@' }),
+    ),
+    ...invocation('edit', 'denied', true, JSON.stringify({ file_path: '/app/out.ts' })),
     ...invocation('read_board', '{"ok":true,"status":{}}'),
+    ...invocation('read', 'a', false, JSON.stringify({ file_path: '/app/a.ts', offset: 1 })),
+    ...invocation('read', 'a', false, JSON.stringify({ file_path: '/app/a.ts/', offset: 1 })),
+    ...invocation('read', 'a', false, JSON.stringify({ file_path: '/app/a.ts', offset: 50 })),
+    ...invocation('read', 'err', true, JSON.stringify({ file_path: '/app/a.ts', offset: 50 })),
   ]
-  const child: SessionEvent[] = [...root, ...poll, wake, ...invocation('write', 'done')]
+  const child: SessionEvent[] = [
+    ...root,
+    ...poll,
+    wake,
+    ...invocation('write', 'done'),
+    ...invocation('grep', 'm1', false, JSON.stringify({ pattern: 'foo', path: '/app' })),
+    ...invocation('grep', 'm2', false, JSON.stringify({ pattern: 'foo', path: '/app/' })),
+  ]
   const agents = new Map([
     ['root', { session: { inheritedEventCount: 0, snapshotEvents: () => root } }],
     ['worker', { session: { inheritedEventCount: root.length, snapshotEvents: () => child } }],
@@ -66,6 +95,8 @@ it('attributes completed tool results and park guards only to measured, non-inhe
   expect(attribution(agents, members, { coordinator: 1 })).toEqual({
     empty_read_board_polls: 1,
     park_guard_triggers: 1,
-    coordinator_file_edits: 1,
+    coordinator_file_edits: 4,
+    coordinator_workspace_edits: 2,
+    repeated_investigation: 2,
   })
 })

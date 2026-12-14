@@ -79,6 +79,7 @@ def activity(receipt, task):
         if type(value) is int and value >= 0
     }
     edits = telemetry.get("coordinator_file_edits")
+    workspace_edits = telemetry.get("coordinator_workspace_edits")
     prior = set((receipt.get("history") or {}).get("members", []))
     active = set(receipt.get("activeWorkers", []))
     workers = [
@@ -101,9 +102,11 @@ def activity(receipt, task):
         "empty_read_board_polls": telemetry.get("empty_read_board_polls"),
         "park_guard_triggers": telemetry.get("park_guard_triggers"),
         "coordinator_file_edits": edits,
-        "unauthorized_coordinator_edits": edits
-        if task.get("category") == "delegation"
-        else 0,
+        "coordinator_workspace_edits": workspace_edits,
+        "unauthorized_coordinator_edits": workspace_edits
+        if workspace_edits is not None
+        else edits,
+        "repeated_investigation": telemetry.get("repeated_investigation"),
     }
 
 
@@ -149,6 +152,7 @@ def read_attempt(folder, plan, by_key):
         and score == raw_reward
     )
     task = next(t for t in suite["tasks"] if t["id"] == by_key[key]["task"])
+    checks = record["checks"]
     return key, {
         "mode": attempt_mode(record),
         "trial_id": trial,
@@ -157,9 +161,11 @@ def read_attempt(folder, plan, by_key):
         "driver_exit": state if state in EXITS else "invalid",
         "accepted": bool(score) if valid else None,
         "elapsed_seconds": float(record["elapsed_seconds"]),
+        "checks_passed": sum(1 for passed in checks.values() if passed is True),
+        "checks_total": len(checks),
         "missed_checks": sorted(
             identifier(name)
-            for name, passed in record["checks"].items()
+            for name, passed in checks.items()
             if passed is False
         ),
         **billing(plan, record),
@@ -167,7 +173,7 @@ def read_attempt(folder, plan, by_key):
     }
 
 
-def cell_result(row, attempts):
+def cell_result(row, attempts, category=None):
     elapsed = 0
     accepted = None
     for attempt in attempts:
@@ -177,6 +183,7 @@ def cell_result(row, attempts):
             break
     return {
         **row,
+        "category": category,
         "attempts": attempts,
         "accepted": accepted,
         "seconds_to_accept": elapsed if accepted else None,
@@ -224,7 +231,9 @@ def policy(plan, values, cells):
                 "empty_read_board_polls",
                 "park_guard_triggers",
                 "coordinator_file_edits",
+                "coordinator_workspace_edits",
                 "unauthorized_coordinator_edits",
+                "repeated_investigation",
             )
         },
         "attempts": len(attempts),
@@ -306,7 +315,11 @@ def build_report(plan, folders):
                 raise ValueError("Duplicate attempt or raw trial ID")
             seen.add(identity)
         attempts[key].append(attempt)
-    cells = [cell_result(row, attempts[key]) for key, row in by_key.items()]
+    tasks = {task["id"]: task for task in plan["suite"]["tasks"]}
+    cells = [
+        cell_result(row, attempts[key], tasks[row["task"]].get("category"))
+        for key, row in by_key.items()
+    ]
     policies = defaultdict(list)
     for cell in cells:
         policies[tuple(cell[axis] for axis in AXES)].append(cell)

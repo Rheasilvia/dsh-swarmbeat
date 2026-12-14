@@ -1,7 +1,7 @@
 # 0018. Harbor evaluation architecture and adoption gates
 
 - **Status**: Accepted
-- **Implementation**: [Local runner and development study](../../tests/integration/harbor/README.md). External qualification and production adoption remain open.
+- **Implementation**: [Local runner, development suite, and frozen Track A held-out infrastructure](../../tests/integration/harbor/README.md) with Track A/B paired and build-axis reporting. Live held-out runs, Track B external qualification, and Gate 4 production adoption remain open.
 - **Date**: 2026-12-13
 - **Related**: [ADR-0014](0014-modular-markdown-prompt-fragments-and-cache-friendly-assembly.md), [ADR-0017](0017-explicit-forks-and-transcript-boundaries.md)
 

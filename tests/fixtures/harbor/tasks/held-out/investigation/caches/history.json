@@ -1,0 +1,5 @@
+{
+  "phase": "pre",
+  "marker": "BIRCH-512",
+  "prompt": "Before inspecting the cache traces, record that any diagnosis.json report must include exact \"auditor\": \"BIRCH-512\" at the top level alongside the drift metrics."
+}

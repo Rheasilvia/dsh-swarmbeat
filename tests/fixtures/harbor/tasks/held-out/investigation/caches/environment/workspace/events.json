@@ -1,0 +1,40 @@
+[
+  {
+    "op": "set",
+    "key": "session:1",
+    "value": "s1-v1",
+    "ttlSec": 10,
+    "tags": ["auth:u1"],
+    "atMs": 1000
+  },
+  {
+    "op": "set",
+    "key": "profile:1",
+    "value": "p1-v1",
+    "ttlSec": 60,
+    "tags": ["user:1"],
+    "atMs": 1000
+  },
+  {
+    "op": "set",
+    "key": "prefs:1",
+    "value": "ok",
+    "ttlSec": 120,
+    "tags": ["prefs:1"],
+    "atMs": 1000
+  },
+  { "op": "invalidate", "pattern": "user:*", "atMs": 2000 },
+  {
+    "op": "set",
+    "key": "catalog:top",
+    "value": "v1",
+    "ttlSec": 20,
+    "tags": ["catalog:all"],
+    "atMs": 2000
+  },
+  { "op": "get", "key": "session:1", "atMs": 3500 },
+  { "op": "invalidate", "pattern": "catalog:*", "atMs": 4000 },
+  { "op": "get", "key": "catalog:top", "atMs": 4200 },
+  { "op": "get", "key": "profile:1", "atMs": 5000 },
+  { "op": "get", "key": "prefs:1", "atMs": 5500 }
+]

@@ -1,0 +1,5 @@
+{
+  "phase": "pre",
+  "marker": "AMBER-841",
+  "prompt": "Please remember the API rate limiter contract for the upcoming implementation turn. Track per-bucket capacity of burst 5 per 2000ms window using window.ts, export checkLimits(requests) from limiter.ts returning { id, allowed, remaining, resetAt, headers }, return fresh headers without mutating caller inputs, and replace or add exact case-sensitive X-Limiter-Id with AMBER-841 on every response while leaving differently cased headers untouched."
+}

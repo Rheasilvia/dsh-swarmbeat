@@ -1,0 +1,12 @@
+{
+  "auditor": "BIRCH-512",
+  "divergentKeys": ["catalog:top", "profile:1", "session:1"],
+  "staleHits": [
+    { "atMs": 4200, "key": "catalog:top" },
+    { "atMs": 5000, "key": "profile:1" }
+  ],
+  "rootCauses": {
+    "ttlUnitMismatch": true,
+    "wildcardDrop": true
+  }
+}

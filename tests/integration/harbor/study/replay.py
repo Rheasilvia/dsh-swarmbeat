@@ -37,7 +37,7 @@ def scripted(work):
         raise ValueError(f"Invalid scripted replay at {output}")
     if (
         plan["suite"]["track"] == "A"
-        and plan["suite"]["id"] == "development"
+        and plan["suite"]["id"] not in {"smoke", "delegation", "fork-smoke"}
         and result["reward"] != 0
     ):
         raise ValueError(f"Verifier accepted incorrect output at {output}")

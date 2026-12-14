@@ -1,0 +1,18 @@
+schema_version = "1.4"
+artifacts = ["/tmp/workspace.patch"]
+
+[environment]
+cpus = 2
+memory_mb = 2560
+storage_mb = 5120
+
+[agent]
+timeout_sec = 300
+
+[verifier]
+environment_mode = "separate"
+network_mode = "no-network"
+timeout_sec = 30
+
+[metadata]
+forbidden_paths = ["routes.ts"]

@@ -58,3 +58,31 @@ def test_calibration_requires_valid_nontrivial_baselines():
     assert readiness(['a','b','c','d'], {'a':[True,True],'b':[False,False],'c':[True,False]}) == {
         'a':'ceiling','b':'floor','c':'ready','d':'incomplete'
     }
+
+
+def test_category_metrics_track_per_arm_acceptance_and_critical_check_rates():
+    rows = [
+        Result(block='routes/0', task='routes', category='follow-up', arm='shipped',
+               accepted=False, seconds=100, usd=Decimal('0.10'), misses=('alias',),
+               checks_passed=2, checks_total=3),
+        Result(block='routes/0', task='routes', category='follow-up', arm='handoff',
+               accepted=True, seconds=80, usd=Decimal('0.08'), misses=(),
+               checks_passed=3, checks_total=3),
+        Result(block='flags/0', task='flags', category='handoff', arm='shipped',
+               accepted=True, seconds=90, usd=Decimal('0.09'), misses=(),
+               checks_passed=4, checks_total=4),
+        Result(block='flags/0', task='flags', category='handoff', arm='handoff',
+               accepted=True, seconds=70, usd=Decimal('0.07'), misses=(),
+               checks_passed=4, checks_total=4),
+    ]
+    result = compare(rows, 'shipped', 'handoff')
+    follow_up = result['categories']['follow-up']
+    assert follow_up['pairs'] == {'candidate_only': 1}
+    assert follow_up['shipped']['accepted'] == 0
+    assert follow_up['shipped']['critical_checks_passed'] == 2
+    assert follow_up['shipped']['critical_checks_total'] == 3
+    assert follow_up['shipped']['critical_check_pass_rate'] == pytest.approx(2 / 3)
+    assert follow_up['shipped']['missed_checks'] == {'alias': 1}
+    assert follow_up['handoff']['critical_check_pass_rate'] == 1.0
+    assert result['categories']['handoff']['pairs'] == {'both': 1}
+    assert result['qualifies']

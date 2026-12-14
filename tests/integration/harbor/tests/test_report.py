@@ -115,10 +115,11 @@ def test_incomplete_usage_hides_unit_cost_but_keeps_every_paid_reservation(tmp_p
 
 
 @pytest.mark.parametrize(
-    "manifest, unauthorized", [("delegation", 1), ("calibration", 0)]
+    "manifest, workspace_edits, repeated, unauthorized",
+    [("delegation", 1, 2, 1), ("calibration", None, None, 1), ("calibration", 0, 1, 0)],
 )
 def test_report_counts_participating_historical_workers_and_observed_actions(
-    tmp_path, manifest, unauthorized
+    tmp_path, manifest, workspace_edits, repeated, unauthorized
 ):
     from runner.report import build_report
 
@@ -126,6 +127,15 @@ def test_report_counts_participating_historical_workers_and_observed_actions(
     trial = attempt(plan, tmp_path / "trial", 0)
     path = trial / "attempt.json"
     data = json.loads(path.read_text())
+    telemetry = {
+        "empty_read_board_polls": 2,
+        "park_guard_triggers": 3,
+        "coordinator_file_edits": 1,
+    }
+    if workspace_edits is not None:
+        telemetry["coordinator_workspace_edits"] = workspace_edits
+    if repeated is not None:
+        telemetry["repeated_investigation"] = repeated
     data["receipt"].update(
         history={"members": ["coordinator", "prior", "inactive"]},
         members=["coordinator", "prior", "inactive", "new", "copy", "watcher"],
@@ -144,22 +154,24 @@ def test_report_counts_participating_historical_workers_and_observed_actions(
             },
             {"role": "monitor", "name": "watcher", "fork_of": None},
         ],
-        telemetry={
-            "empty_read_board_polls": 2,
-            "park_guard_triggers": 3,
-            "coordinator_file_edits": 1,
-        },
+        telemetry=telemetry,
     )
     path.write_text(json.dumps(data))
     report = build_report(plan, [trial])
-    behavior = report["cells"][0]["attempts"][0]["behavior"]
+    attempt_row = report["cells"][0]["attempts"][0]
+    behavior = attempt_row["behavior"]
     assert behavior["spawned_workers"] == 2 and behavior["reused_workers"] == 1
     assert behavior["cold_starts"] == 1 and behavior["forks"] == 1
     assert behavior["fork_points"] == [26]
     assert (
         behavior["empty_read_board_polls"] == 2 and behavior["park_guard_triggers"] == 3
     )
+    assert behavior["coordinator_workspace_edits"] == workspace_edits
+    assert behavior["repeated_investigation"] == repeated
     assert behavior["unauthorized_coordinator_edits"] == unauthorized
+    assert attempt_row["checks_total"] == len(data["checks"])
+    assert attempt_row["checks_passed"] == sum(1 for v in data["checks"].values() if v)
+    assert report["cells"][0]["category"] == plan["suite"]["tasks"][0]["category"]
     assert report["policies"][0]["worker_distribution"] == {"2": 1}
 
 

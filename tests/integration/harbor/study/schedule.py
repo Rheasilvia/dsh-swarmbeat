@@ -35,9 +35,13 @@ def blocks(plan, progress=None):
 def validate_output(plan, root, *, resume=False):
     if not os.environ.get("DEEPSEEK_API_KEY", "").strip():
         raise ValueError("Missing DeepSeek controller credential")
-    if plan["suite"]["track"] != "A" or plan["suite"]["id"] != "development":
-        raise ValueError("Expected a Track A development schedule")
-    folder = root / ("calibration" if plan["design"] == "single" else "pilot")
+    suite = plan["suite"]
+    if plan["design"] == "single":
+        if suite["track"] != "A" or suite["id"] != "development":
+            raise ValueError("Expected a Track A development schedule")
+        folder = root / "calibration"
+    else:
+        folder = root / ("pilot" if suite["id"] == "development" else suite["id"])
     if resume:
         if plan["design"] != "single":
             raise ValueError("Only calibration can resume")
@@ -73,7 +77,7 @@ def execute_block(work):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Run one frozen live development schedule"
+        description="Run one frozen live study schedule"
     )
     parser.add_argument("manifest", type=Path)
     parser.add_argument("--live", required=True, action="store_true")

@@ -81,7 +81,11 @@ def test_factorial_development_blocks_can_run_with_both_pinned_builds(
     assert validate_output(plan, tmp_path) == tmp_path / "pilot"
     assert blocks(plan) == [[0, 1, 2, 3]]
     assert archives_by_build(plan, list(reversed(archives.values()))) == archives
-    plan["suite"]["track"] = "B"
+    plan["suite"] = {**plan["suite"], "track": "B", "id": "track-b-subset"}
+    assert validate_output(plan, tmp_path) == tmp_path / "track-b-subset"
+    plan["suite"] = {**plan["suite"], "track": "A", "id": "held-out"}
+    assert validate_output(plan, tmp_path) == tmp_path / "held-out"
+    plan["design"] = "single"
     with pytest.raises(ValueError, match="development"):
         validate_output(plan, tmp_path)
 
