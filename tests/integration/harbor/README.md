@@ -28,6 +28,34 @@ uv run --locked python -m runner plan experiments/pilot.yaml --output "$RUN/pilo
 
 The two [Track A development](suites/development.yaml) plans use `corrected`, `standard`, DSH `0.3.0-rc.1` and `deepseek-flash` with thinking off, temperature 0.7, `top_p` 1 and 4096 output tokens. Verify all pins before sampling. Freeze `shipped` and [handoff](variants/prompts/handoff.yaml) together. Only the declared role instructions and tool descriptions may differ between arms.
 
+## Check local inputs
+
+`runner plan` reads the declared hashes without inspecting the tarball or task directories. Before Docker replay, compare the actual files with both plans. [archives_by_build](study/qualification.py) checks the archive SHA-256. [check_fixtures](study/selfcheck.py) verifies each task digest and returns the missed check ID for each single-omission control.
+
+```sh
+uv run --locked python - "$TGZ" "$RUN/calibration.json" "$RUN/pilot.json" <<'PY'
+import json, sys
+from hashlib import sha256
+from pathlib import Path
+from runner.plan import fixture_digest
+from runner.stage import FIXTURES
+from study.qualification import archives_by_build
+from study.selfcheck import check_fixtures
+
+archive, *plans = map(Path, sys.argv[1:])
+print(archive.name, sha256(archive.read_bytes()).hexdigest())
+for path in plans:
+    plan = json.loads(path.read_text())
+    archives_by_build(plan, [archive])
+    for task in plan["suite"]["tasks"]:
+        root = FIXTURES / "tasks" / task["split"] / task["category"] / task["id"]
+        print(root.name, fixture_digest(root))
+    print(path.name, check_fixtures(plan))
+PY
+```
+
+Stop on any mismatch. After an intentional input change, update the relevant lock and regenerate both plans before repeating this check.
+
 ## Verify offline
 
 The tests above skip Docker unless `HARBOR_TEST_ARCHIVE` (historical `candidate`) or `HARBOR_CORRECTED_ARCHIVE` is set. The following controls use Docker and scripted replies. Require DSH Full Access for the coordinator and every child only in disposable tasks with new profiles and a local proxy allowlist. Keep personal profiles, checkouts and secrets out. The launcher removes its temporary proxy token and history file before session creation. Exposure of launcher configuration in tool results invalidates a trial.
