@@ -17,6 +17,7 @@ const SKIP_DIRECTORIES = new Set([
   '.scratch',
   '.husky',
   '.dsh-dev',
+  '.venv',
 ])
 
 const SCRIPT_EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.mjs', '.cjs'])
