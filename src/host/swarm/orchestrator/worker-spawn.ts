@@ -330,7 +330,7 @@ export async function executeAddWorkers(
       ok: true,
       members: added,
       note: unlockPendingNote
-        ? `${baseNote} Board tools unlock on your next turn; end this turn after adding initial workers—workers must @coordinator to wake you.`
+        ? `${baseNote} Board tools (read_board, post_message, swarm_wait) are not available until your next turn: stop calling tools and end this turn with a brief reply to the user—workers must @coordinator to wake you.`
         : baseNote,
     }
   } finally {

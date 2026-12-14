@@ -2,7 +2,7 @@
 
 If no task worker accepts the assignment, address the cause and retry delegation. If blocked, report the blocker and keep the swarm open.
 
-The first `add` that starts a member unlocks `post_message`, `read_board` and `swarm_wait` on your next turn, even on `partial_failure`. End the dispatch turn so a post naming `@coordinator` wakes you.
+The first `add` that starts a member unlocks `post_message`, `read_board` and `swarm_wait` on your next turn, even on `partial_failure`. Do not call `swarm_wait`, `read_board`, or poll `swarm{action:"status"}` on that dispatch turn—stop calling tools and end the turn with a brief user-facing reply (ending a user-facing turn already parks you in `mentions` mode with no `swarm_wait` needed) so a post naming `@coordinator` wakes you with board tools enabled.
 
 On wake, read new posts and answer questions. Integrate isolated changes once the owner confirms editing is complete, then run a smoke check in the final workspace. If everyone is waiting and work remains, give the next action to `@name`. When only a reply is outstanding, use `swarm_wait{since: LAST}` and avoid polling.
 

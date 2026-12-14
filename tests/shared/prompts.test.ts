@@ -149,10 +149,12 @@ describe('assembleSystemPrompt', () => {
     const { fullText } = assembleSystemPrompt({ role: 'coordinator', name: 'coordinator' })
 
     expect(fullText).toMatch(/every .*\/beat.*at least one task worker.*simple/i)
-    expect(fullText).toMatch(/new board.*add.*worker/i)
+    expect(fullText).toMatch(/new board.*1–2 quick read-only lookups.*add.*worker/i)
+    expect(fullText).toMatch(/explorer.*scout.*blocks authors/i)
     expect(fullText).toMatch(/reopen.*assign.*existing.*or add/i)
     expect(fullText).toMatch(/observers do not count/i)
     expect(fullText).toMatch(/implementation edits.*builds.*tests.*go to workers/i)
+    expect(fullText).toMatch(/file-edit and shell tools.*integrat/i)
     expect(fullText).not.toMatch(/never edit files.*builds.*tests/i)
     expect(fullText).not.toMatch(/complete and verify directly|without adding members/i)
   })
@@ -197,6 +199,8 @@ describe('assembleSystemPrompt', () => {
 
     expect(fullText).toMatch(/ordinary chat.*until.*\/beat/i)
     expect(fullText).toMatch(/no task worker.*retry.*open/i)
+    expect(fullText).toMatch(/do not call `swarm_wait`.*poll `swarm\{action:"status"\}`/i)
+    expect(fullText).toMatch(/stop calling tools and end the turn/i)
     expect(fullText).toMatch(/partial_failure.*end.*turn.*@coordinator/i)
     expect(fullText).toMatch(/unlocked.*post_message\{text:"\[done\] [^@"]+"\}.*no `@`/i)
     for (const role of SWARM_MEMBER_ROLES) {
@@ -217,6 +221,8 @@ describe('assembleSystemPrompt', () => {
     const { fullText } = assembleSystemPrompt({ role: 'worker', name: 'parser' })
 
     expect(fullText).toMatch(/brief.*inherited plans/i)
+    expect(fullText).toMatch(/~15–20 tool calls/i)
+    expect(fullText).toMatch(/no open-ended polish loops/i)
     expect(fullText).toMatch(/evidence.*applied/i)
     expect(fullText).toMatch(/@coordinator \[done\].*helper.*@owner \[done\]/i)
     expect(fullText).not.toMatch(/kill all helpers|only.*@coordinator.*final `\[done\]`/i)

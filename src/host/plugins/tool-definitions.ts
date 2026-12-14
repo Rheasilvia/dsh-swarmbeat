@@ -52,7 +52,7 @@ export function buildSwarmToolsForMember(
         enum: ['status', 'models', 'add', 'model', 'kill', 'title', 'channel'],
         description:
           memberName === 'coordinator'
-            ? 'During /beat, delegate every goal to a task worker. Add one or reassign an existing owner by mention.'
+            ? 'Swarm action to perform. During /beat, use add to launch a task worker (or check status on reopened rounds before reassigning an existing owner via post_message @name); never poll status while waiting.'
             : 'Swarm action to perform.',
       },
       name: { type: 'string', description: 'Worker or group name.' },

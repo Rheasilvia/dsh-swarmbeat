@@ -160,7 +160,17 @@ const SWARM_ACTION_COMMANDS = {
     schema: SwarmStatusArgsSchema,
     mutatesState: false,
     includeOpenBoard: true,
-    execute: (runtime) => ({ ok: true, ...runtime.board.status() }),
+    execute: (runtime, actor) => ({
+      ok: true,
+      ...runtime.board.status(),
+      ...(getRoleCapabilities(actor).requiresBoardToolUnlock &&
+      !actor.boardToolsUnlocked &&
+      actor.board_tools_unlock_pending === true
+        ? {
+            note: 'Board tools (read_board, post_message, swarm_wait) remain locked until you end this turn. Stop calling tools and send a brief message to the user now so your next turn wakes with board tools unlocked.',
+          }
+        : {}),
+    }),
   }),
 
   models: defineCommand({

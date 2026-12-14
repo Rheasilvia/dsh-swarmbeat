@@ -600,6 +600,7 @@ describe('host package', () => {
       unknown
     >
     expect(statusPayload['open_board']).toBe('')
+    expect(statusPayload['note']).toBeUndefined()
     const addPayload = (await swarmTool.execute(
       {
         action: 'add',
@@ -610,6 +611,13 @@ describe('host package', () => {
       execCtx,
     )) as Record<string, unknown>
     expect(addPayload['open_board']).toBe('')
+    const lockedStatusPayload = (await swarmTool.execute({ action: 'status' }, execCtx)) as Record<
+      string,
+      unknown
+    >
+    expect(lockedStatusPayload['note']).toEqual(
+      expect.stringMatching(/remain locked until you end this turn.*Stop calling tools/i),
+    )
 
     expect(mock.activations).toHaveLength(1)
     expect(mock.activations[0]?.provider).toBe('spawn')
@@ -621,6 +629,14 @@ describe('host package', () => {
     expect(workerHandle.tools.has('swarm')).toBe(true)
     const workerSwarm = workerHandle.tools.get('swarm')!
     expect(workerSwarm.description).toBe(swarmTool.description)
+    expect(swarmTool.parameters).toHaveProperty(
+      'properties.action.description',
+      expect.stringMatching(/add.*status.*post_message @name.*never poll status/i),
+    )
+    expect(workerSwarm.parameters).toHaveProperty(
+      'properties.action.description',
+      'Swarm action to perform.',
+    )
     expect(workerSwarm.parameters).not.toHaveProperty('properties.summary')
     expect(workerSwarm.parameters).not.toHaveProperty(
       'properties.action.enum',
