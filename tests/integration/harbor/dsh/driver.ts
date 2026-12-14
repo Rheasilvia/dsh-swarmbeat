@@ -1,23 +1,20 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
-import { setTimeout as sleep } from 'node:timers/promises'
-import type { DriverConfig, DriverContext, Swarm } from './context.ts'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import { settle } from './settle.ts'
+import type { DriverConfig, DriverContext } from './context.ts'
 import { observeHarborPermissions } from './permissions.ts'
-
-async function settle(swarm: Swarm, deadline: number) {
-  while (Date.now() < deadline) {
-    if (swarm.board.finished) return 'finished'
-    await sleep(100)
-  }
-  return 'timeout'
-}
 
 async function run(ctx: DriverContext, config: DriverConfig) {
   const permissions = observeHarborPermissions(ctx)
+  const agents = new Map<string, Agent>()
+  ctx.on('agent/created', ({ agent }: { agent: Agent }) => {
+    agents.set(agent.session.id, agent)
+  })
   const entry = ctx.get('profileContext').dir + '/node_modules/dsh-swarmbeat/lib/index.js'
   const installedHost = createHash('sha256').update(readFileSync(entry)).digest('hex')
   if (installedHost !== config.installedHost) throw new Error('Installed host mismatch')
-  const deadline = Date.now() + config.timeoutMs
+  const started = Date.now()
   const { agent } = await ctx.get('agents').create({
     sessionId: 'session-' + randomUUID(),
     meta: { cwd: process.cwd() },
@@ -33,7 +30,7 @@ async function run(ctx: DriverContext, config: DriverConfig) {
   const swarm = ctx.get('agySwarm').getSwarm(agent.id)
   if (result?.result.kind !== 'success' || !swarm) throw new Error('Missing /beat activation')
   if (swarm.maxLiveWorkers !== config.maxLiveWorkers) throw new Error('Worker cap mismatch')
-  const exit = await settle(swarm, deadline)
+  const exit = await settle(agents, swarm, started + config.timeoutMs, config.graceMs)
   if (exit === 'finished') await agent.whenIdle()
   await ctx.get('sessions').flush(agent.session)
   const events = agent.session.snapshotEvents()
@@ -47,6 +44,7 @@ async function run(ctx: DriverContext, config: DriverConfig) {
   const receipt = {
     installedHost,
     exit,
+    elapsedMs: Date.now() - started,
     finished: swarm.board.finished,
     maxLiveWorkers: swarm.maxLiveWorkers,
     permissions: permissions(roster),

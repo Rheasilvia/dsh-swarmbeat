@@ -43,3 +43,17 @@ def test_real_beat_docker_trial_delivers_once_and_grades_separately(tmp_path: Pa
     }
     assert result["receipt"]["commandRuns"] == result["receipt"]["deliveries"] == 1
     assert result["receipt"]["installedHost"] == result["host_sha256"]
+
+
+def test_idle_without_done_grades_workspace_before_deadline(tmp_path: Path, archive: Path):
+    plan = freeze_plan(SMOKE)
+    plan["timeouts"] = {"trial_seconds": 12, "grace_seconds": 1}
+    replies = json.loads((ROOT.parents[1] / "fixtures/harbor/providers/smoke.json").read_text())
+    replies["root"] = replies["root"][:2]
+    replies["reviewer"] = replies["reviewer"][:2] + [{"text": "File ready."}]
+    script = tmp_path / "stall.json"
+    script.write_text(json.dumps(replies))
+    result = run_trial(plan, 0, archive, tmp_path / "attempt", script)
+    assert result["valid"] and result["driver_exit"] == "stalled_without_done"
+    assert result["finished"] is False and result["reward"] == 1
+    assert 1000 <= result["receipt"]["elapsedMs"] < 12000

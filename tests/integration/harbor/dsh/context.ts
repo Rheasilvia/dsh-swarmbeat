@@ -1,4 +1,5 @@
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { SwarmGraphSnapshot } from '@shared'
 import type { observeHarborPermissions } from './permissions.ts'
 
 export interface Member {
@@ -10,7 +11,7 @@ export interface Swarm {
   readonly board: {
     readonly finished: boolean
     allMembers(): readonly Member[]
-    graph(): { nodes: readonly { name: string; state: string }[] }
+    graph(): SwarmGraphSnapshot
   }
   readonly wake: {
     readonly pending: ReadonlySet<string>
@@ -45,6 +46,7 @@ interface Services {
 }
 
 export type DriverContext = Parameters<typeof observeHarborPermissions>[0] & {
+  on(event: 'agent/created', listener: (event: { agent: Agent }) => void): void
   get<K extends keyof Services>(key: K): Services[K]
 }
 
