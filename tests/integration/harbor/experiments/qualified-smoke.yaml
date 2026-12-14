@@ -1,0 +1,12 @@
+suite: smoke
+host: 0.3.0-rc.1
+permission_mode: danger-full-access
+design: single
+matrix:
+  prompt: [shipped]
+  config: [standard]
+  build: [corrected]
+model: deepseek-flash
+thinking: false
+sampling: { max_tokens: 4096, temperature: 0, top_p: 1 }
+pricing: flash-2026-12-14
