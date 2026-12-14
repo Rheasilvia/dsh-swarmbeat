@@ -8,7 +8,7 @@ import {
   type WorkspaceDescriptor,
 } from '@shared'
 import type { AssembledPromptSection } from '@shared/prompts'
-import { isQuotaError, type SwarmOrchestrator } from '@host/swarm'
+import { isQuotaError, SwarmAddCodedError, type SwarmOrchestrator } from '@host/swarm'
 import {
   buildSwarmToolsForMember,
   SWARM_DENIED_BUILTIN_TOOLS,
@@ -147,6 +147,7 @@ export class DshAgentComposer {
     agent: Agent,
     spec: {
       readonly memberName: string
+      readonly forked?: boolean
       readonly role: SwarmMemberRole
       readonly baseSystemPrompt: string
       readonly promptSections?: readonly AssembledPromptSection[]
@@ -176,11 +177,21 @@ export class DshAgentComposer {
 
     this.registerPromptSections(agent, spec.baseSystemPrompt, spec.promptSections, spec.memberName)
 
-    if (spec.workspace !== null && spec.workspace.kind !== 'inherit') {
+    if (spec.workspace !== null && (spec.forked || spec.workspace.kind !== 'inherit')) {
       const wd = this.ctx.reflect.get('workingDirectory') as
-        { set?: (target: Agent, path: string) => Promise<string> } | undefined
-      if (wd !== undefined && typeof wd.set === 'function') {
-        await wd.set(agent, spec.workspace.path)
+        | {
+            get?: (session: Agent['session']) => string
+            set?: (target: Agent, path: string) => Promise<string>
+          }
+        | undefined
+      if (spec.workspace.kind !== 'inherit' || wd?.get?.(agent.session) !== spec.workspace.path) {
+        await wd?.set?.(agent, spec.workspace.path)
+      }
+      if (spec.forked && wd?.get?.(agent.session) !== spec.workspace.path) {
+        throw new SwarmAddCodedError(
+          'fork_boundary_unsupported',
+          `cannot verify the workspace for forked worker ${JSON.stringify(spec.memberName)}`,
+        )
       }
     }
 

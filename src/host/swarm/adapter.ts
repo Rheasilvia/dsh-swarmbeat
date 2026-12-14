@@ -38,6 +38,7 @@ export interface CapturedForkCursor {
   readonly sourceName: string
   readonly sourceSessionId: string
   readonly exclusiveOffset: number | null
+  readonly requiredTurnEnd?: number
   readonly sourceState: ForkSourceState
 }
 

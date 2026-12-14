@@ -152,15 +152,12 @@ function stripTrailingSyntheticRepairs(events: readonly SessionEvent[]): readonl
   return events.slice(0, end)
 }
 
-function findLatestRealTurnEndIndex(events: readonly SessionEvent[]): number {
-  let lastIndex = -1
-  for (let i = 0; i < events.length; i += 1) {
-    const event = events[i]
-    if (event !== undefined && event.type === 'turn/end' && !isSyntheticTurnEnd(event)) {
-      lastIndex = i
-    }
-  }
-  return lastIndex
+function isRecordedTurnEnd(event: SessionEvent): boolean {
+  return event.type === 'turn/end' && !isSyntheticTurnEnd(event)
+}
+
+export function findLatestRealTurnEndIndex(events: readonly SessionEvent[]): number {
+  return events.findLastIndex(isRecordedTurnEnd)
 }
 
 function readPersistenceService(ctx: Context): SessionPersistenceServiceLike | undefined {
@@ -179,6 +176,7 @@ export async function readPersistedForkPrefix(
   ctx: Context,
   sourceName: string,
   sessionId: string,
+  requiredTurnEnd?: number,
 ): Promise<ForkBoundaryResult<readonly SessionEvent[]>> {
   const persistence = readPersistenceService(ctx)
   if (persistence === undefined) {
@@ -237,6 +235,16 @@ export async function readPersistedForkPrefix(
       }
     }
     const cleaned = stripTrailingSyntheticRepairs(validated)
+    if (requiredTurnEnd !== undefined) {
+      const boundary = cleaned[requiredTurnEnd]
+      if (boundary === undefined || !isRecordedTurnEnd(boundary)) {
+        return {
+          ok: false,
+          code: 'source_unavailable',
+          reason: `cannot fork ${JSON.stringify(sourceName)}: persisted session is missing the recorded turn end at seq ${String(requiredTurnEnd)}`,
+        }
+      }
+    }
     const lastTurnEndIndex = findLatestRealTurnEndIndex(cleaned)
     if (lastTurnEndIndex < 0) {
       return {

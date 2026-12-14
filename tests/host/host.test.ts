@@ -3592,13 +3592,12 @@ describe('host package', () => {
       failed: ['coldappend-2'],
       unattempted: ['coldappend-3'],
     })
-    const coldAppend2Id = mock.activations[mock.activations.length - 1]!.childId!
-    expect(mock.agents.get(coldAppend2Id)).toBeUndefined()
     expect(
-      mock.writableRoots
-        .filter((entry) => entry.sessionId === coldAppend2Id)
-        .every((entry) => entry.disposed),
-    ).toBe(true)
+      mock.activations
+        .filter((spec) => spec.label?.startsWith('coldappend'))
+        .map((spec) => spec.label),
+    ).toEqual(['coldappend-1'])
+    expect(orchestrator.board.member('coldappend-2')).toBeNull()
     expect(existsSync(join(root, 'data', 'sess-partial-host', 'workspaces', 'coldappend-2'))).toBe(
       false,
     )
@@ -3709,7 +3708,7 @@ describe('host package', () => {
     await expect(ctx.agySwarm.activateForAgent(startedProbe.agent, '')).rejects.toThrow(
       /root session/,
     )
-    for (const clearedId of [batch2FailedId, coldAppend2Id, fork2FailedId]) {
+    for (const clearedId of [batch2FailedId, fork2FailedId]) {
       const probe = mock.createMockAgent(clearedId)
       await expect(ctx.agySwarm.activateForAgent(probe.agent, '')).resolves.toMatchObject({
         swarmId: clearedId,

@@ -24,14 +24,13 @@ export class DshSessionRegistry {
     return normalized
   }
 
-  releaseSubagentName(nameOrMember: string): void {
-    const lower = nameOrMember.toLowerCase()
+  releaseSubagentName(memberName: string): void {
+    const lower = memberName.toLowerCase()
     const mapped = this.memberToSubagentName.get(lower)
     if (mapped !== undefined) {
       this.allocatedSubagentNames.delete(mapped)
       this.memberToSubagentName.delete(lower)
     }
-    this.allocatedSubagentNames.delete(nameOrMember)
   }
 
   setPendingSetup(childId: SessionId, setup: PendingMemberSetup): void {

@@ -24,6 +24,7 @@ import { DshAgentComposer } from './agent-composer.ts'
 import { captureDshForkCursor, findLiveDshAgent, prepareDshForkSnapshot } from './fork-capture.ts'
 import { flushLiveSession, makeBoardWakeMessage, summarizeDelivery } from './helpers.ts'
 import { listDshModels, resolveDshModelSelection } from './model-catalog.ts'
+import { findLatestRealTurnEndIndex } from './persisted-fork-reader.ts'
 import { DshSessionRegistry } from './session-registry.ts'
 import {
   createDefaultDshSpawnStrategies,
@@ -157,6 +158,12 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
         ? findLiveDshAgent(this.ctx, this.rootAgent, sessionId)
         : undefined)
     if (liveAgent !== undefined && liveAgent !== null) {
+      const lastEnd = findLatestRealTurnEndIndex(liveAgent.session.snapshotEvents())
+      if (lastEnd > (member.dsh_last_turn_end ?? -1)) {
+        this.requireOrchestrator().board.updateMemberMetadata(member.name, {
+          dsh_last_turn_end: lastEnd,
+        })
+      }
       await flushLiveSession(this.ctx, liveAgent)
     }
     await this.registry.unbindAndStopMember(this.ctx, member.name)
@@ -233,6 +240,7 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
       }
       await this.composer.composeMember(agent, {
         memberName: pending.spec.name,
+        forked: pending.spec.forkFrom !== null,
         role: pending.spec.role,
         baseSystemPrompt: pending.spec.systemPrompt,
         ...(pending.spec.promptSections !== undefined

@@ -62,6 +62,9 @@ function pickRuntimeMember(member: MutableMemberRecord): RuntimeMemberRecord {
       ? { dsh_subagent_name: member.dsh_subagent_name }
       : {}),
     ...(member.dsh_session_id !== undefined ? { dsh_session_id: member.dsh_session_id } : {}),
+    ...(member.dsh_last_turn_end !== undefined
+      ? { dsh_last_turn_end: member.dsh_last_turn_end }
+      : {}),
     ...(member.board_tools_unlock_pending === true ? { board_tools_unlock_pending: true } : {}),
   }
 }
@@ -374,6 +377,7 @@ export class BoardRoster {
         updated_at: rt?.updated_at ?? now,
         ...(rt?.dsh_subagent_name !== undefined ? { dsh_subagent_name: rt.dsh_subagent_name } : {}),
         ...(rt?.dsh_session_id !== undefined ? { dsh_session_id: rt.dsh_session_id } : {}),
+        ...(rt?.dsh_last_turn_end !== undefined ? { dsh_last_turn_end: rt.dsh_last_turn_end } : {}),
         ...(rt?.board_tools_unlock_pending === true ? { board_tools_unlock_pending: true } : {}),
       }
       this.membersMap.set(lower, hydrated)
