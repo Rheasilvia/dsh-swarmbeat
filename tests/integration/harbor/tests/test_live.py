@@ -171,6 +171,30 @@ def test_capture_streams_usage_and_tool_fragments_with_controller_only_auth(tmp_
     asyncio.run(go())
 
 
+@pytest.mark.parametrize("experiment", ["calibration", "pilot"])
+def test_controller_allows_the_full_ten_minutes_then_cancels(
+    tmp_path, monkeypatch, experiment
+):
+    from runner.live import DeepSeekProvider
+
+    plan = freeze_plan(ROOT / f"experiments/{experiment}.yaml")
+    provider = DeepSeekProvider(plan, plan["trials"][0], tmp_path / "ledger", "test")
+
+    with asyncio.Runner() as runner:
+        loop = runner.get_loop()
+        elapsed = 0
+        monkeypatch.setattr(loop, "time", lambda: elapsed)
+        trial = loop.create_task(provider.control(asyncio.Event().wait()))
+        runner.run(asyncio.sleep(0))
+        elapsed = 599
+        runner.run(asyncio.sleep(0))
+        assert provider.exit is None and not trial.done()
+        elapsed = 600
+        runner.run(asyncio.sleep(0))
+        assert provider.exit == "timeout"
+        assert loop.run_until_complete(trial) is None
+
+
 def test_shared_ledger_blocks_a_racing_call_and_cancels_driver_before_retry(tmp_path):
     async def go():
         started = asyncio.Event()

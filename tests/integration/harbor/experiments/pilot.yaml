@@ -9,10 +9,10 @@ matrix:
   build: [corrected]
 model: deepseek-flash
 thinking: false
-sampling: { max_tokens: 4096, temperature: 0.7, top_p: 1 }
+sampling: { max_tokens: 4096, temperature: 1.0, top_p: 1 }
 pricing: flash-2026-12-14
 transport: assembly+provider
 repetitions: 3
 order: alternating
 budget: { total_usd: 15, trial_usd: 1 }
-timeouts: { trial_seconds: 300, grace_seconds: 15 }
+timeouts: { trial_seconds: 600, grace_seconds: 15 }

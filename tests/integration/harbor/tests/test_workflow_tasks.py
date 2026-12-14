@@ -3,6 +3,7 @@ import re
 import shlex
 import shutil
 import subprocess
+from time import monotonic
 
 import pytest
 
@@ -30,6 +31,51 @@ export function retry({ status, attempt, headers }) {
     score, checks = grade(task, "oracle")
     assert score == 0
     assert {check for check, passed in checks.items() if not passed} == {"retry_after"}
+
+
+def test_retry_spin_fails_only_the_stuck_criteria(tmp_path):
+    task = shutil.copytree(TASKS / "multi-turn/retry", tmp_path / "retry")
+    queue = task / "solution/queue.ts"
+    queue.write_text(
+        queue.read_text().replace("planRetries", "schedule")
+        + """
+export function planRetries(records, through) {
+  while (through === 2125) {}
+  if (through === 2020) return new Promise(() => {})
+  return schedule(records, through)
+}
+"""
+    )
+    start = monotonic()
+    reward, checks = grade(task, "oracle")
+    assert monotonic() - start < 8
+    assert reward == 0
+    assert checks["fair_dispatch"] and checks["destination_keys"]
+    assert {key for key, passed in checks.items() if not passed} == {
+        "rolling_capacity",
+        "rescheduled_deadlines",
+    }
+
+
+def test_malformed_queue_results_fail_queue_checks(tmp_path):
+    task = shutil.copytree(TASKS / "multi-turn/retry", tmp_path / "retry")
+    (task / "solution/queue.ts").write_text(
+        "export function planRetries() { return new Array(2) }"
+    )
+    reward, checks = grade(task, "oracle")
+    assert reward == 0
+    assert {key for key, passed in checks.items() if passed} == {
+        "scope",
+        "latest_limit",
+        "classification",
+    }
+
+
+def test_interrupted_retry_check_cannot_report_a_grade(tmp_path):
+    task = shutil.copytree(TASKS / "multi-turn/retry", tmp_path / "retry")
+    (task / "solution/queue.ts").write_text("process.exit(0)")
+    with pytest.raises(subprocess.CalledProcessError):
+        grade(task, "oracle")
 
 
 @pytest.mark.parametrize("path", ["multi-turn/retry", "handoff/migration", "follow-up/aliases"])

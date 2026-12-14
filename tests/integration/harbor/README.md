@@ -26,7 +26,7 @@ uv run --locked python -m runner plan experiments/calibration.yaml --output "$RU
 uv run --locked python -m runner plan experiments/pilot.yaml --output "$RUN/pilot.json"
 ```
 
-The two [Track A development](suites/development.yaml) plans use `corrected`, `standard`, DSH `0.3.0-rc.1` and `deepseek-flash` with thinking off, temperature 0.7, `top_p` 1 and 4096 output tokens. Verify all pins before sampling. Freeze `shipped` and [handoff](variants/prompts/handoff.yaml) together. Only the declared role instructions and tool descriptions may differ between arms.
+The two [Track A development](suites/development.yaml) plans use `corrected`, `standard`, DSH `0.3.0-rc.1` and `deepseek-flash` with thinking off, temperature 1.0, `top_p` 1 and 4096 output tokens. Verify all pins before sampling. Freeze `shipped` and [handoff](variants/prompts/handoff.yaml) together. Only the declared role instructions and tool descriptions may differ between arms.
 
 ## Check local inputs
 
@@ -103,7 +103,7 @@ Confirm inherited history, variant delivery, tool schemas, real usage, cost and 
 
 ### Calibrate the baseline
 
-Calibration and pilot share `$RUN/study/usage.sqlite`. Set `STUDY_CAP_USD` to the authorized ceiling for this ledger, at most USD 15. Deduct charges and outstanding reservations from other ledgers covered by the same authorization, including earlier fixture versions. Keep the same ceiling across both commands. The ledger uses pinned peak rates and retains reservations on missing usage. Each development trial has a USD 1 cap, 300 s deadline and 15 s idle grace period.
+Calibration and pilot share `$RUN/study/usage.sqlite`. Set `STUDY_CAP_USD` to the authorized ceiling for this ledger, at most USD 15. Deduct charges and outstanding reservations from other ledgers covered by the same authorization, including earlier fixture versions. Keep the same ceiling across both commands. The ledger uses pinned peak rates and retains reservations on missing usage. Both development manifests set a 10-minute (600 s) deadline per trial, a 15 s idle grace period and a USD 1 trial cap. The runner default remains 300 s.
 
 ```sh
 uv run --locked python -m study.schedule experiments/calibration.yaml --live \
@@ -111,9 +111,9 @@ uv run --locked python -m study.schedule experiments/calibration.yaml --live \
 cat "$RUN/study/calibration/difficulty.json"
 ```
 
-The 48 planned slots are an upper bound. Each wave runs one `shipped` attempt per unresolved task, up to eight per task. Stop each at the first valid pass and valid failure. A verified paid timeout consumes a slot and counts under both `invalid` and `timeouts`. It contributes neither a pass nor a failure. Report `accepted / valid`, valid failures, timeouts and unstarted slots per task.
+The 48 planned slots are an upper bound. Keep up to `--jobs` trials running, with one active `shipped` attempt per task and at most eight attempts per task. When a slot opens, start the next eligible trial in frozen order without waiting for slower tasks. Stop each at the first valid pass and valid failure. A verified paid timeout consumes a slot and counts under both `invalid` and `timeouts`. It contributes neither a pass nor a failure. Report `accepted / valid`, valid failures, timeouts and unstarted slots per task.
 
-Require all six statuses to be `ready`. After eight attempts, fewer than two valid results leave a task incomplete. Otherwise, passing every valid trial means a ceiling and failing every valid trial means a floor. Stop on corrupt evidence, provider errors or budget aborts. Only interrupted calibration can resume. Append `--resume` to the same command for a contiguous per-task prefix with matching plan, replay key, attempts and ledger.
+Require all six statuses to be `ready`. After eight attempts, fewer than two valid results leave a task incomplete. Otherwise, passing every valid trial means a ceiling and failing every valid trial means a floor. Once the controller detects corrupt evidence, a provider error or a budget abort, it starts no new attempts and waits for running attempts to finish. It verifies the full calibration ledger before reporting completion. Only interrupted calibration can resume. Append `--resume` to the same command for a contiguous per-task prefix with matching plan, replay key, attempts and ledger.
 
 Calibration binds the entire pilot plan, including the `handoff` wording, even on resume. For a changed task, compute its digest with `runner.plan.fixture_digest` and update the suite lock. After any pilot plan change, freeze both plans again, replay and recalibrate in a fresh study directory. Preserve earlier spending. The pilot rechecks both controls, the frozen inputs, raw results and ledger against the paid calibration evidence. Changes to the measurement code can invalidate earlier controls.
 
