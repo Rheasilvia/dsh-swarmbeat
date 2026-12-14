@@ -104,6 +104,8 @@ export class SwarmOrchestrator {
       adapter: this.adapter,
       lifecycle: this.lifecycle,
       maxLiveWorkers: this.maxLiveWorkers,
+      finishPending: false,
+      pendingAdds: 0,
       reservedWorkerNames: new Set(),
       missedMentions: new Map(),
       artifactDir: this.artifactDir,

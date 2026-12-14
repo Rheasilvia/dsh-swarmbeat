@@ -15,6 +15,8 @@ export interface CommandRuntime {
   readonly adapter: SwarmAgentAdapter
   readonly lifecycle: SwarmLifecycle
   readonly maxLiveWorkers: number
+  finishPending: boolean
+  pendingAdds: number
   readonly reservedWorkerNames: Set<string>
   readonly missedMentions: Map<string, Set<number>>
   readonly artifactDir: string

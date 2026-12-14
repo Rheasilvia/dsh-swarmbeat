@@ -17,6 +17,7 @@ import {
   SwarmActionEnvelopeSchema,
   SwarmAddArgsSchema,
   SwarmChannelArgsSchema,
+  SwarmFinishArgsSchema,
   SwarmKillArgsSchema,
   SwarmModelArgsSchema,
   SwarmModelsArgsSchema,
@@ -92,6 +93,49 @@ function isToolName(value: string): value is SwarmToolName {
   return SWARM_TOOL_NAME_SET.has(value)
 }
 
+async function executeBoardPost(
+  runtime: CommandRuntime,
+  actor: SwarmMemberRecord,
+  input: z.infer<typeof PostMessageArgsSchema>,
+): Promise<Readonly<Record<string, unknown>>> {
+  const closing =
+    actor.role === 'coordinator' &&
+    /^\s*\[done\]/.test(input.text) &&
+    parseMentions(input.text, { acceptUnknownChannels: true }).ordered.length === 0
+  if (closing) {
+    if (runtime.board.finished || runtime.finishPending || runtime.isClosed()) {
+      throw new Error('the swarm is already closed')
+    }
+    if (runtime.pendingAdds > 0) {
+      throw new Error('cannot finish while adding members')
+    }
+    runtime.finishPending = true
+  }
+  try {
+    const posted = await runtime.board.append({
+      agent: actor.name,
+      text: input.text,
+      channel: input.channel ?? null,
+    })
+    const warnings = [...posted.warnings]
+    if (closing) {
+      await runtime.lifecycle.finishSwarm(actor, posted.seq)
+    } else if (shouldWarnUnaddressedPost(runtime.board, actor, input.text)) {
+      warnings.push(
+        'No member was @mentioned; @coordinator is parked in mentions mode and will not wake from this post. Post a follow-up mentioning @coordinator (or the next @peer) if someone should act now.',
+      )
+    }
+    return {
+      ok: true,
+      seq: posted.seq,
+      warnings,
+      head: runtime.board.head,
+    }
+  } finally {
+    if (closing) runtime.finishPending = false
+  }
+}
+
 const SWARM_ACTION_COMMANDS = {
   title: defineCommand({
     schema: SwarmTitleArgsSchema,
@@ -105,6 +149,29 @@ const SWARM_ACTION_COMMANDS = {
     execute: (runtime, _actor, input) => {
       runtime.board.setTitle(input.title)
       return { ok: true, title: runtime.board.title }
+    },
+  }),
+
+  finish: defineCommand({
+    schema: SwarmFinishArgsSchema,
+    mutatesState: true,
+    includeOpenBoard: true,
+    authorize: (actor) => {
+      if (actor.role !== 'coordinator') {
+        throw new Error('only the coordinator can finish the swarm')
+      }
+    },
+    execute: (runtime, actor, input) => {
+      if (
+        runtime.board.liveWorkerCount() > 0 ||
+        actor.boardToolsUnlocked ||
+        actor.board_tools_unlock_pending
+      ) {
+        throw new Error(
+          'finish is only available before adding members. Use post_message with [done] once board tools unlock.',
+        )
+      }
+      return executeBoardPost(runtime, actor, { text: `[done] ${input.summary}` })
     },
   }),
 
@@ -134,23 +201,20 @@ const SWARM_ACTION_COMMANDS = {
     mutatesState: true,
     includeOpenBoard: true,
     onValidationError: (reason) => createAddFailure('invalid_request', reason),
-    execute: async (runtime, actor, input) =>
-      executeAddWorkers(
-        {
-          board: runtime.board,
-          workspaces: runtime.workspaces,
-          adapter: runtime.adapter,
-          maxLiveWorkers: runtime.maxLiveWorkers,
-          reservedWorkerNames: runtime.reservedWorkerNames,
-          missedMentions: runtime.missedMentions,
-          artifactDir: runtime.artifactDir,
-          isClosed: runtime.isClosed,
-          startMonitorTimer: runtime.startMonitorTimer,
-          promptCapabilities: runtime.promptCapabilities,
-        },
-        actor,
-        input,
-      ),
+    execute: async (runtime, actor, input) => {
+      if (runtime.finishPending || runtime.board.finished || runtime.isClosed()) {
+        return createAddFailure(
+          'invalid_request',
+          'cannot add members to a closing or finished swarm',
+        )
+      }
+      runtime.pendingAdds += 1
+      try {
+        return await executeAddWorkers(runtime, actor, input)
+      } finally {
+        runtime.pendingAdds -= 1
+      }
+    },
   }),
 
   kill: defineCommand({
@@ -191,36 +255,7 @@ const BOARD_TOOL_COMMANDS: Readonly<Record<Exclude<SwarmToolName, 'swarm'>, AnyC
         throw new Error('narrator members are read-only on the board and cannot call post_message')
       }
     },
-    execute: async (runtime, actor, input) => {
-      const posted = await runtime.board.append({
-        agent: actor.name,
-        text: input.text,
-        channel: input.channel ?? null,
-      })
-      const parsed = parseMentions(input.text, {
-        roster: runtime.board.memberNames(),
-        channels: runtime.board.listChannels().map((ch) => ch.name),
-      })
-      const warnings = [...posted.warnings]
-      if (
-        actor.role === 'coordinator' &&
-        /^\s*\[done\]/.test(input.text) &&
-        parsed.names.length === 0 &&
-        !parsed.all
-      ) {
-        await runtime.lifecycle.finishSwarm(actor, posted.seq)
-      } else if (shouldWarnUnaddressedPost(runtime.board, actor, input.text)) {
-        warnings.push(
-          'No member was @mentioned; @coordinator is parked in mentions mode and will not wake from this post. Post a follow-up mentioning @coordinator (or the next @peer) if someone should act now.',
-        )
-      }
-      return {
-        ok: true,
-        seq: posted.seq,
-        warnings,
-        head: runtime.board.head,
-      }
-    },
+    execute: executeBoardPost,
   }),
 
   read_board: defineCommand({
@@ -284,7 +319,7 @@ export async function dispatchToolCommand(
     const envelope = parseCommandArgs(SwarmActionEnvelopeSchema, rawArgs)
     if (!isSwarmActionName(envelope.action)) {
       throw new Error(
-        `unknown swarm action ${JSON.stringify(envelope.action)}; use status, models, add, model, kill, title or channel`,
+        `unknown swarm action ${JSON.stringify(envelope.action)}; use ${Object.keys(SWARM_ACTION_COMMANDS).join(', ')}`,
       )
     }
     return SWARM_ACTION_COMMANDS[envelope.action].run(runtime, member, rawArgs)
