@@ -51,6 +51,7 @@ def control_key(plan: dict, archive: Path) -> str:
         for area in ("runner", "dsh", "study")
         for path in sorted((ROOT / area).rglob("*"))
         if path.is_file() and "__pycache__" not in path.parts
+        and path.name not in {"report.py", "__main__.py"}
     }
     return fingerprint([plan["plan_id"], digest, sources])
 
