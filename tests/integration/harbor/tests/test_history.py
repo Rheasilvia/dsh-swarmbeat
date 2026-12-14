@@ -280,3 +280,35 @@ def test_multiline_decisions_in_text_blocks_reach_the_scripted_provider():
     assert (
         json.loads(response["tool_calls"][0]["function"]["arguments"])["brief"] == goal
     )
+
+
+def test_shell_cannot_obtain_setup_from_launcher_patch(tmp_path, archive):
+    plan = freeze_plan(PILOT)
+    prompt = next(i for i, row in enumerate(plan["trials"]) if row["task"] == "migration")
+    replies = tmp_path / "inspect.json"
+    replies.write_text(json.dumps({"root": [
+        {"tool": "bash", "args": {"description": "Check setup cleanup", "command":
+            "if test -e /tmp/driver.yml; then echo exposed_config; else echo clean_start; fi"}},
+        {"text": "Checked."}
+    ]}))
+    plan["timeouts"]["grace_seconds"] = 1
+    output = tmp_path / "inspect"
+    receipt = run_trial(plan, prompt, archive, output, replies)
+    assert receipt["valid"], receipt["errors"]
+    requests = json.loads((output / "capture.json").read_text())
+    results = [
+        str(m["content"]) for request in requests for m in request["messages"]
+        if m["role"] == "tool" and ("exposed_config" in str(m["content"])
+                                    or "clean_start" in str(m["content"]))
+    ]
+    assert results and all("clean_start" in item and "exposed_config" not in item for item in results)
+
+
+def test_config_in_a_tool_response_invalidates_an_otherwise_valid_trial():
+    from runner.history import verify_private_setup
+
+    leaked = {"role": "tool", "content": '[{"installedHost":"pinned","maxLiveWorkers":1}]'}
+    with pytest.raises(ValueError, match="launcher"):
+        verify_private_setup([{"messages": [leaked]}], "pinned")
+    mention = {"role": "user", "content": "The tool description mentions maxLiveWorkers"}
+    verify_private_setup([{"messages": [mention]}], "pinned")

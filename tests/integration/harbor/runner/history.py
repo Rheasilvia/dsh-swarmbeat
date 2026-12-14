@@ -41,7 +41,19 @@ def fixture_history(fixture: Path) -> dict:
     }
 
 
+def verify_private_setup(requests, installed_host):
+    for request in requests:
+        for message in request["messages"]:
+            if message["role"] != "tool":
+                continue
+            body = str(message.get("content"))
+            if installed_host in body and "installedHost" in body and "maxLiveWorkers" in body:
+                raise ValueError("Tool response exposed the DSH launcher patch")
+
+
 def validate_history(config, receipt, wording, requests, host):
+    if "installedHost" in config:
+        verify_private_setup(requests, config["installedHost"])
     fixture = config["history"]
     history = receipt["history"]
     phase = fixture["phase"]

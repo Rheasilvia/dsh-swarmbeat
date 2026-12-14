@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { attribution } from './attribution.ts'
 import { workerEvidence } from './forks.ts'
@@ -24,6 +24,7 @@ function rejectedForCapacity(text: string) {
 }
 
 async function run(ctx: DriverContext, config: DriverConfig) {
+  unlinkSync('/tmp/driver.yml')
   const sessionId = 'session-' + randomUUID()
   const wording = observeHarborWording(ctx, sessionId, config.prompt.edits)
   const permissions = observeHarborPermissions(ctx)
