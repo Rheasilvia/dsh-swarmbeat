@@ -13,7 +13,7 @@ In the same file add a synchronous named export `exportAliases(records, maxBytes
 
 For example, one contact with fields `['é,x', 'x|y']` and a four-byte limit gets pages `['é|x', 'y']`.
 
-Node 24 runs TypeScript offline with explicit `.ts` imports. No installs or network access are needed. This reader example should produce `['A', 'B', 'C']`.
+Node 24 runs TypeScript offline with explicit `.ts` imports. No installs or network access are needed. After the fix, this reader example should produce `['A', 'B', 'C']`.
 
 ```sh
 node --input-type=module -e "import { mergeAliases } from './address-book.ts'; console.log(mergeAliases(['A|B', ' B,C']))"

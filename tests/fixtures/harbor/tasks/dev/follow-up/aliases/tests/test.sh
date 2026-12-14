@@ -64,6 +64,13 @@ await check('alias_owner', () =>
     { id: 'a', pages: ['Port|PORT'] },
     { id: 'c', pages: [] },
     { id: 'd', pages: ['BLUE|Sea|Blue'] }
+  ] }) &&
+  same(batch([
+    { id: 'west', fields: ['ab|x\\|  y|cd'] },
+    { id: 'east', fields: ['X\\| Y'] }
+  ], 5), { ok: true, contacts: [
+    { id: 'west', pages: ['ab|cd'] },
+    { id: 'east', pages: ['X\\| Y'] }
   ] }))
 
 await check('lookup_keys', () =>

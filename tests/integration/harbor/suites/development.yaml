@@ -4,7 +4,7 @@ tasks:
   - id: aliases
     split: dev
     category: follow-up
-    sha256: f8dc62d7b39837ffb26af67a76ef7a5914b4646c659fbeb72c14aab99f7be8d0
+    sha256: 9823dbb36274e1d60eee3f3606a0e680104a42f9b9dc58878ab4142f4643ef91
   - id: migration
     split: dev
     category: handoff
