@@ -104,3 +104,27 @@ it('rejects a complete-prompt override before streaming even when a user quotes 
   )
   expect(() => probe.receipt([])).toThrow()
 })
+
+it('retains DSH paragraph boundaries when the host emits one content block per section', async () => {
+  const probe = trial([])
+  await probe.assemble('root', [{ name: 'agy-swarm:protocol', text: 'Root' }])
+  probe.stream({
+    sessionId: 'root',
+    messages: [
+      {
+        role: 'system',
+        content: [
+          { type: 'text', text: 'Lead' },
+          { type: 'text', text: 'Root' },
+        ],
+      },
+    ],
+    tools: [{ name: 'swarm' }],
+  })
+  expect(probe.receipt([{ name: 'coordinator', dsh_session_id: 'root' }])[0]).toMatchObject({
+    offset: 6,
+    count: 4,
+    role: 'coordinator',
+    position: 0,
+  })
+})
