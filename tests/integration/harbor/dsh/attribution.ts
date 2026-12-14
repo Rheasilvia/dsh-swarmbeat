@@ -130,11 +130,11 @@ export function attribution(
     coordinator_workspace_edits: 0,
     repeated_investigation: 0,
   }
+  const seenInvestigations = new Set<string>()
   for (const member of roster) {
     const agent = member.dsh_session_id && agents.get(member.dsh_session_id)
     if (!agent) return null
     const calls = new Map<string, RecordedCall>()
-    const seenInvestigations = new Set<string>()
     let skip = setup[member.name] ?? 0
     const { session } = agent
     for (const event of session.snapshotEvents().slice(session.inheritedEventCount)) {

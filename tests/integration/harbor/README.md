@@ -128,7 +128,7 @@ uv run --locked python -m study.report experiments/pilot.yaml \
   "$RUN"/study/pilot/[0-9]* --output "$RUN/paired.json"
 ```
 
-Count a correct direct solution on ordinary tasks. A valid `stalled_without_done` can pass and a `finished` trial can fail. Report measured forks, cold starts, reuse, polling, park guards and edits separately. Show both, baseline-only, candidate-only, neither and incomplete pairs per task. Retain missed check IDs, invalid trials and unstarted cases. Compare median time to acceptance and all-attempt spend per acceptance at comparable quality. Cost per acceptance is unavailable with missing usage or zero acceptances.
+Score file acceptance independently of delegation (including direct answers on historical baselines). A valid `stalled_without_done` can pass and a `finished` trial can fail. Report measured forks, cold starts, reuse, polling, park guards and edits separately. Show both, baseline-only, candidate-only, neither and incomplete pairs per task. Retain missed check IDs, invalid trials and unstarted cases. Compare median time to acceptance and all-attempt spend per acceptance at comparable quality. Cost per acceptance is unavailable with missing usage or zero acceptances.
 
 Independently recheck new critical misses under identical conditions. A repeat while the baseline passes blocks adoption. Keep scripted and paid evidence, hosts, models, tracks and verifier modes separate. Even a positive screening result requires [held-out and source verification](../../../docs/adr/0018-harbor-evaluation-architecture-and-adoption-gates.md).
 

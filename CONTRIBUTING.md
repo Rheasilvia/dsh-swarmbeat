@@ -25,11 +25,11 @@ Reusing the topic makes a related pair easy to find. Tests that accompany a feat
 
 ## Verify a release candidate
 
-The manual [candidate workflow](.github/workflows/candidate.yml) builds one archive on Linux. It checks the same bytes in Web and source-built Electron on macOS, Windows and Linux for both pinned RC DSH versions (12 GUI runs across 6 matrix jobs). The final job checks the commit, digest, platform, steps and Linux profile (11 rows), compatibility (`0.3.0-rc.2` negative check) and source reports. A candidate run has strictly read-only repository permissions; official npm publishing with provenance and GitHub Release creation live in the separate [release workflow](.github/workflows/release.yml) behind the `release` environment approval gate. Only the archive, checksum, inventory and test reports are retained for seven days. See the [release guide](.agents/skills/release/SKILL.md) for local verification.
+The manual [candidate workflow](.github/workflows/candidate.yml) builds one archive on Linux. It checks the same bytes in Web and source-built Electron on macOS, Windows and Linux for both pinned RC DSH versions (12 GUI runs across 6 matrix jobs). The final job checks the commit, digest, platform, steps and Linux profile (11 rows), compatibility (`0.4.0-rc.1` negative check) and source reports. A candidate run has strictly read-only repository permissions; official npm publishing with provenance and GitHub Release creation live in the separate [release workflow](.github/workflows/release.yml) behind the `release` environment approval gate. Only the archive, checksum, inventory and test reports are retained for seven days. See the [release guide](.agents/skills/release/SKILL.md) for local verification.
 
 ## Develop against DSH
 
-Use a clean shell without personal credentials. Choose one host and use the same environment in both terminals. The helper uses the npm CLI at `0.3.0-rc.1` unless overridden by `DSH_CLI_VERSION`. For source integration, set `DSH_REPO_DIR` to a separate, built DSH checkout in both terminals. See [host preparation and installation sources](docs/agents/install-sources.md).
+Use a clean shell without personal credentials. Choose one host and use the same environment in both terminals. The helper uses the npm CLI at `0.3.0-rc.2` unless overridden by `DSH_CLI_VERSION`. For source integration, set `DSH_REPO_DIR` to a separate, built DSH checkout in both terminals. See [host preparation and installation sources](docs/agents/install-sources.md).
 
 ```sh
 export DSH_HOME="$PWD/.dsh-dev"

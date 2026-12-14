@@ -1,6 +1,6 @@
 # Local Harbor evaluation of SwarmBeat
 
-The [local runner](../tests/integration/harbor/README.md) uses a pinned DSH host, a packed plugin and separate evidence for file acceptance, worker participation and closure. A coordinator can solve an ordinary task directly. Use the explicit delegation smoke to test worker execution. A correct deliverable alone cannot qualify a fork.
+The [local runner](../tests/integration/harbor/README.md) uses a pinned DSH host, a packed plugin and separate evidence for file acceptance, worker participation and closure. The Harbor grader scores task deliverables independently of delegation (historical baselines such as 6fbcb92 could answer directly, whereas current builds require at least one task worker per /beat round). Use the explicit delegation smoke to test worker execution. A correct deliverable alone cannot qualify a fork.
 
 The original 2026-12-13 Docker probes used scripted model responses and reproduced first-turn inheritance notices with zero inherited events. The corrected build rejects that request with `no_ended_turn`. The historical measurements below describe the original builds. The [scheduling study](specs/scheduling-policy-evaluation.md) defines the gates for changing the default policy.
 

@@ -9,7 +9,7 @@ Use a clean, trusted Git checkout with full history, Linux x64, Git, tar, Node 2
 
 ## Freeze one candidate
 
-Run from the repository root. Set `DSH_REPO_DIR` to the built `0.3.0-rc.1` host. The pack smoke accepts the chosen archive directly. Without an argument it builds a separate temporary archive.
+Run from the repository root. Set `DSH_REPO_DIR` to the built `0.3.0-rc.2` host. The pack smoke accepts the chosen archive directly. Without an argument it builds a separate temporary archive.
 
 ```sh
 set -eu

@@ -100,3 +100,33 @@ it('attributes completed tool results and park guards only to measured, non-inhe
     repeated_investigation: 2,
   })
 })
+
+it('counts repeated investigations across different members', () => {
+  const root: SessionEvent[] = invocation(
+    'read',
+    'shared',
+    false,
+    JSON.stringify({ file_path: '/app/shared.ts', offset: 1 }),
+  )
+  const worker: SessionEvent[] = invocation(
+    'read',
+    'shared',
+    false,
+    JSON.stringify({ file_path: '/app/shared.ts/', offset: 1 }),
+  )
+  const agents = new Map([
+    ['root', { session: { inheritedEventCount: 0, snapshotEvents: () => root } }],
+    ['worker', { session: { inheritedEventCount: 0, snapshotEvents: () => worker } }],
+  ])
+  const members = [
+    { name: 'coordinator', dsh_session_id: 'root' },
+    { name: 'writer', dsh_session_id: 'worker' },
+  ]
+  expect(attribution(agents, members, {})).toEqual({
+    empty_read_board_polls: 0,
+    park_guard_triggers: 0,
+    coordinator_file_edits: 0,
+    coordinator_workspace_edits: 0,
+    repeated_investigation: 1,
+  })
+})
