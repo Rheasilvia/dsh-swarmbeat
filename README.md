@@ -14,10 +14,10 @@ In this DSH Web demo, message #4 reports progress. Message #5 mentions `@command
 
 Use the DSH version bundled with Desktop or check `dsh --version` for Web. SwarmBeat declares compatibility across `0.2.2-rc.5 || ^0.3.0-rc.1`; start with `0.3.0-rc.2` (or `0.3.0-rc.1`) if you are setting up a test environment.
 
-| DSH          | Web        | Desktop app tested | Where to see workers                  |
-| ------------ | ---------- | ------------------ | ------------------------------------- |
-| `0.2.2-rc.5` | Passed     | 0.2.2-rc.5*        | Subagents menu                        |
-| `0.3.0-rc.2` | Pending CI | 0.3.0-rc.2 (local) | Session panel → individual activities |
+| DSH          | Web    | Desktop app tested | Where to see workers                  |
+| ------------ | ------ | ------------------ | ------------------------------------- |
+| `0.2.2-rc.5` | Passed | 0.2.2-rc.5*        | Subagents menu                        |
+| `0.3.0-rc.2` | Passed | 0.3.0-rc.2         | Session panel → individual activities |
 
 The Linux x64 development runs covered collaboration, restart, reopen and removal with a local scripted model. Desktop used source-built Electron apps. The starred version required temporary Linux runtime metadata. See the [release notes](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.4) for the downloadable archive’s macOS, Windows and Linux results. Desktop tests cover development builds only.
 
