@@ -16,6 +16,12 @@ The probe used Python 3.12, Harbor 0.25.0, OpenEnv 1.0.0, Docker Desktop on Appl
 
 The source review used a read-only DeepSeek Harness checkout. The local tags resolved to [`0.2.2-rc.5` at `9c2670d3bc`](https://github.com/deepseek-ai/deepseek-harness/tree/9c2670d3bce5275e0d1610272958121af87787bb) and [`0.3.0-rc.1` at `bb6cdc3826`](https://github.com/deepseek-ai/deepseek-harness/tree/bb6cdc38265d7e445b9ae6e18ff025cc918a9b87). The containers used the corresponding pinned CLI packages. The host checkout and daily profiles were never mounted.
 
+## Select a model and budget
+
+On 2026-12-14 the authenticated DeepSeek model list returned `deepseek-flash` and `deepseek-v4-pro`. The current experiments use `deepseek-flash` with thinking disabled. This updates the original `deepseek-chat` selection in [ADR-0018](adr/0018-harbor-evaluation-architecture-and-adoption-gates.md). Prices come from the [official price table](https://api-docs.deepseek.com/quick_start/pricing/) and are pinned in the [Flash snapshot](../tests/integration/harbor/variants/pricing/flash-2026-12-14.yaml). Reserve at peak rates. Report token-based cost estimates separately from any provider invoice.
+
+The [simple file task](../tests/integration/harbor/experiments/qualified-smoke.yaml) leaves delegation implicit. The [delegation smoke](../tests/integration/harbor/experiments/delegation.yaml) explicitly requests one worker. Both grade the same file. Keep the two plans separate. A correct file alone cannot demonstrate a successful handoff.
+
 ## Activate the plugin
 
 The [stock OpenEnv adapter](https://github.com/openenv/OpenEnv/blob/v1.0.0/src/openenv/harbor/deepseek_harness.py) defaults to DSH `0.2.2-rc.1`, outside [SwarmBeat's host range](../package.json). It runs headless and does not install SwarmBeat. Changing the version alone leaves the entry point unresolved.
@@ -115,4 +121,4 @@ On both tags, asking for `fork: coordinator` during the first root turn created 
 
 For a positive control on each tag, the driver completed an ordinary root turn containing a synthetic private marker, captured the events through `turn/end` and then issued `/beat`. With a coordinator fork, the worker's inherited prefix matched the source event for event and the provider saw the marker. With a cold start, the worker inherited zero events and the marker was absent. The driver also read the flushed root log with a read-only persistence handle. The exact prefix length varied across attempts. Always compare against that attempt's own source.
 
-These probes used synthetic tasks and no paid model. They leave peer and killed-source forks, batch races, the reusable runner, live scheduling quality, real billing, training traces and the six-category pilot unverified.
+The original probes used synthetic tasks and no paid model. They leave peer and killed-source forks, batch races, the reusable runner, live scheduling quality, real billing, training traces and the six-category pilot unverified.

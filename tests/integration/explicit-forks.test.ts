@@ -893,6 +893,52 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
     },
   )
 
+  it('lets a coordinator end the turn after replacing a killed worker unless a real mention is unread', async () => {
+    const { swarm, add } = await startSwarm()
+    expect(await add('alpha')).toMatchObject({ ok: true })
+    expect(
+      await swarm.executeTool('coordinator', 'swarm', { action: 'kill', name: 'alpha' }),
+    ).toMatchObject({ ok: true })
+    expect(await add('successor')).toMatchObject({ ok: true })
+    swarm.onTurnStart('coordinator')
+    expect(swarm.checkStop('coordinator')).toEqual({ allow: true })
+    swarm.onTurnStart('successor')
+    expect(
+      await swarm.executeTool('successor', 'post_message', { text: '@coordinator need help' }),
+    ).toMatchObject({ ok: true })
+    expect(swarm.checkStop('coordinator')).toMatchObject({
+      allow: false,
+      unread: [{ agent: 'successor' }],
+    })
+  })
+
+  it('reports an unavailable initial recipient instead of resuming it to deliver an assignment', async () => {
+    const { ctx, coordinator, harness, swarm, add, child } = await startSwarm()
+    appendCompletedOrOpenTurn(coordinator.agent.session, {
+      turn: 1,
+      userText: 'investigate',
+      assistantText: 'evidence',
+      closeTurn: true,
+    })
+    let lost = false
+    ctx.on('agent/created', ({ agent }) => {
+      if (lost) return
+      lost = true
+      harness.agents.get(agent.id)!.disposeSession()
+    })
+    const fork = { fork: 'coordinator' }
+    expect(await add('reader', fork)).toMatchObject({
+      ok: false,
+      code: 'partial_failure',
+      failed: ['reader'],
+      started: [],
+    })
+    expect(harness.resumeCalls).toHaveLength(0)
+    expect(swarm.board.member('reader')).toBeNull()
+    expect(await add('reader', fork)).toMatchObject({ ok: true })
+    expect(child('reader').followups).toHaveLength(1)
+  })
+
   it('never resumes a source killed while the first child of a fork batch is being created', async () => {
     const { ctx, swarm, harness, add, child } = await startSwarm()
     expect(await add('alpha')).toMatchObject({ ok: true })

@@ -18,6 +18,10 @@ import type {
   WakeLogger,
 } from './types.ts'
 
+function parkGuardNote(member: SwarmMemberRecord, firstUnread: DecoratedBoardMessage): string {
+  return `Unread #${String(firstUnread.seq)} calls on you. Call read_board with since=${String(member.last_read_seq)} and continue to the head before you swarm_wait.`
+}
+
 export class WakeEngine {
   readonly board: Board
   readonly swarmId: string
@@ -124,7 +128,7 @@ export class WakeEngine {
         blocked: true,
         reason: 'unread_before_since',
         messages: behind,
-        note: `Unread #${String(firstBehind.seq)} calls on you and is not below since #${String(sinceSeq)}; read on from it with since=${String(firstBehind.seq)} until you reach the head before you swarm_wait.`,
+        note: parkGuardNote(member, firstBehind),
       }
     }
 
@@ -278,7 +282,7 @@ export class WakeEngine {
     return {
       allow: false,
       unread,
-      note: `Unread #${String(firstUnread.seq)} calls on you and is not on this page; read on from it with since=${String(firstUnread.seq)} until you reach the head before you swarm_wait.`,
+      note: parkGuardNote(member, firstUnread),
     }
   }
 
