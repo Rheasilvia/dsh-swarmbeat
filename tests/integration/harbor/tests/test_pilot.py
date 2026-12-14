@@ -28,3 +28,12 @@ def test_development_pilot_is_paired_and_pinned():
     assert plan['permission_mode'] == 'danger-full-access'
     assert plan['transport'] == 'assembly+provider'
     assert plan['variants']['prompt']['shipped'] == {'edits': [], 'tools': []}
+
+
+def test_calibration_covers_the_same_tasks_without_handoff_edits():
+    base = freeze_plan(ROOT / 'experiments/calibration.yaml')
+    pilot = freeze_plan(ROOT / 'experiments/pilot.yaml')
+    for field in ['suite', 'host', 'permission_mode', 'sampling', 'transport', 'model', 'pricing']:
+        assert base[field] == pilot[field]
+    assert {row['prompt'] for row in base['trials']} == {'shipped'}
+    assert len(base['trials']) == 12
