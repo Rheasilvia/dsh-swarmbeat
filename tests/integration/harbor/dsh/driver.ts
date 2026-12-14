@@ -2,6 +2,8 @@ import { createHash, randomUUID } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { attribution } from './attribution.ts'
+import { workerEvidence } from './forks.ts'
+import { replayHistory } from './history.ts'
 import { settle } from './settle.ts'
 import type { DriverConfig, DriverContext } from './context.ts'
 import { observeHarborPermissions } from './permissions.ts'
@@ -25,6 +27,7 @@ async function run(ctx: DriverContext, config: DriverConfig) {
   const sessionId = 'session-' + randomUUID()
   const wording = observeHarborWording(ctx, sessionId, config.prompt.edits)
   const permissions = observeHarborPermissions(ctx)
+  const prepare = replayHistory(ctx, config, sessionId, wording)
   const agents = new Map<string, Agent>()
   ctx.on('agent/created', ({ agent }: { agent: Agent }) => {
     agents.set(agent.session.id, agent)
@@ -41,13 +44,7 @@ async function run(ctx: DriverContext, config: DriverConfig) {
   await agent.whenIdle()
   const goal = process.env['GOAL']?.trim()
   if (!goal) throw new Error('Missing trial goal')
-  const message = '/beat ' + goal
-  const result = await ctx
-    .get('commands')
-    .execute(agent, message, [], AbortSignal.timeout(config.timeoutMs))
-  const swarm = ctx.get('agySwarm').getSwarm(agent.id)
-  if (result?.result.kind !== 'success' || !swarm) throw new Error('Missing /beat activation')
-  if (swarm.maxLiveWorkers !== config.maxLiveWorkers) throw new Error('Worker cap mismatch')
+  const { prefix, history, message, swarm } = await prepare(agent, agents, goal)
   const exit = await settle(agents, swarm, started + config.timeoutMs, config.graceMs)
   if (exit === 'finished') await agent.whenIdle()
   await ctx.get('sessions').flush(agent.session)
@@ -60,14 +57,16 @@ async function run(ctx: DriverContext, config: DriverConfig) {
   ).length
   const roster = swarm.board.allMembers()
   const receipt = {
+    history,
+    workers: workerEvidence(agents, roster, prefix),
     installedHost,
     exit,
     elapsedMs: Date.now() - started,
     finished: swarm.board.finished,
     maxLiveWorkers: swarm.maxLiveWorkers,
     permissions: permissions(roster),
-    telemetry: attribution(agents, roster),
-    wording: wording(roster),
+    telemetry: attribution(agents, roster, history.endedTurns),
+    wording: wording(roster).slice(history.wording.length),
     members: roster.map(({ name }) => name),
     commandRuns: events.filter((event) => event.type === 'command/run').length,
     commandResults: events.filter((event) => event.type === 'command/done').length,

@@ -7,10 +7,19 @@ from pathlib import Path
 from threading import Thread
 
 
+def user_messages(messages):
+    return [
+        m["content"] if isinstance(m["content"], str) else
+        "".join(part["text"] for part in m["content"] if part["type"] == "text")
+        for m in messages if m["role"] == "user"
+    ]
+
+
 class ScriptedProvider:
     def __init__(self, script: Path, goal: str):
         self.script = json.loads(script.read_text())
         self.goal = goal
+        self.history = {}
         self.counts = Counter()
         self.requests = []
         self.errors = []
@@ -21,7 +30,7 @@ class ScriptedProvider:
         if not tools.intersection(("swarm", "read_board")):
             self.counts["other"] += 1
             return {"role": "assistant", "content": "Review"}
-        users = [str(m["content"]) for m in request["messages"] if m["role"] == "user"]
+        users = user_messages(request["messages"])
         actor = next((
             name for name in self.script if name != "root" and
             any(f"@{name} " in message for message in users)
@@ -29,7 +38,8 @@ class ScriptedProvider:
         index = self.counts[actor]
         self.counts[actor] += 1
         if actor == "root" and index == 0:
-            if sum(s.count("/beat " + self.goal) for s in users) != 1 or "swarm" not in tools:
+            goal = self.goal if self.history.get("phase") == "post" else "/beat " + self.goal
+            if users.count(goal) != 1 or "swarm" not in tools:
                 self.errors.append("Missing /beat delivery or initial tools")
         step = self.script[actor][index]
         if "text" in step:

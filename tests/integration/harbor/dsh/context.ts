@@ -1,5 +1,6 @@
+import type { History } from './history.ts'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type { SwarmGraphSnapshot } from '@shared'
+import type { BoardRecord, SwarmGraphSnapshot, SwarmMemberRecord } from '@shared'
 import type { observeHarborPermissions } from './permissions.ts'
 import type { observeHarborWording, RoleEdit } from './wording.ts'
 
@@ -11,7 +12,8 @@ export interface Member {
 export interface Swarm {
   readonly board: {
     readonly finished: boolean
-    allMembers(): readonly Member[]
+    readonly messages: readonly BoardRecord[]
+    allMembers(): readonly SwarmMemberRecord[]
     graph(): SwarmGraphSnapshot
   }
   readonly wake: {
@@ -53,6 +55,7 @@ export type DriverContext = Parameters<typeof observeHarborPermissions>[0] &
   }
 
 export interface DriverConfig {
+  history?: History
   prompt: { edits: readonly RoleEdit[] }
   installedHost: string
   maxLiveWorkers: number

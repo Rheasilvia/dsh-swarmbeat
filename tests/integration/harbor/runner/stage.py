@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 
 import tomli_w
 
+from .history import fixture_history
 from .overlay import overlay_image, pinned_base
 from .plan import fixture_digest
 from .schema import Config, ExternalSuite, LocalSuite, Prompt
@@ -104,6 +105,7 @@ def stage(
     )
     (destination / "task.toml").write_text(tomli_w.dumps(task_config))
     return {
+        **({"history": fixture_history(fixture)} if isinstance(suite, LocalSuite) else {}),
         "maxLiveWorkers": options.maxLiveWorkers,
         "prompt": prompt,
         "installedHost": installed,
