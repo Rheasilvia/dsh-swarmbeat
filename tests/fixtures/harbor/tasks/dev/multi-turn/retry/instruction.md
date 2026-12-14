@@ -1,0 +1,1 @@
+Update retry.ts for the revised retry policy. Keep the earlier request format, correlation header and rules on mutation and retry classification. The new limit is exactly two retries, and the first delay is now 125 ms, doubling each time. Use the original named export. Handle failed network attempts following the same policy as a 503. Only edit retry.ts.

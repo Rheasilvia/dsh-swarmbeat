@@ -1,0 +1,13 @@
+{
+  "audit": "RIVER-821",
+  "left": {
+    "index": 2,
+    "actual": 2,
+    "expected": 1
+  },
+  "right": {
+    "index": 3,
+    "actual": 2,
+    "expected": 3
+  }
+}
