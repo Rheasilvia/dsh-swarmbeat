@@ -26,7 +26,7 @@ uv run --locked python -m runner plan experiments/calibration.yaml --output "$RU
 uv run --locked python -m runner plan experiments/pilot.yaml --output "$RUN/pilot.json"
 ```
 
-The two [Track A development](suites/development.yaml) plans use `corrected`, `standard`, DSH `0.3.0-rc.1` and `deepseek-flash` with thinking off, temperature 0.7, `top_p` 1 and 4096 output tokens. Verify all pins before sampling. Freeze `shipped` and [handoff](variants/prompts/handoff.yaml) together. Only the declared role instructions and tool descriptions may differ between arms.
+The two [Track A development](suites/development.yaml) plans use `corrected`, `standard`, DSH `0.3.0-rc.1` and `deepseek-flash` with thinking off, temperature 1.0, `top_p` 1 and 4096 output tokens. Verify all pins before sampling. Freeze `shipped` and [handoff](variants/prompts/handoff.yaml) together. Only the declared role instructions and tool descriptions may differ between arms.
 
 ## Check local inputs
 

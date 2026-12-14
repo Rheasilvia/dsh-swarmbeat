@@ -34,7 +34,7 @@ def test_calibration_covers_the_same_tasks_without_handoff_edits():
     for field in ['suite', 'host', 'permission_mode', 'sampling', 'transport', 'model', 'pricing']:
         assert base[field] == pilot[field]
     assert {row['prompt'] for row in base['trials']} == {'shipped'}
-    assert base['sampling']['temperature'] == 0.7
+    assert base['sampling'] == {'max_tokens': 4096, 'temperature': 1.0, 'top_p': 1}
     assert Counter(row['task'] for row in base['trials']) == {
         case['id']: 8 for case in pilot['suite']['tasks']
     }
