@@ -1,6 +1,6 @@
 import json
 from collections import Counter
-
+from copy import deepcopy
 from hashlib import sha256
 
 from .plan import fingerprint
@@ -83,10 +83,34 @@ def system_text(message: dict, position: int) -> tuple[str, str]:
     return "", ""
 
 
+def source_section(section: str, role: str, prompt: Prompt) -> str:
+    ranges = []
+    for edit in prompt.edits:
+        if edit.role != role:
+            continue
+        start = section.find(edit.after)
+        if start < 0 or start != section.rfind(edit.after):
+            raise ValueError("Missing or ambiguous protocol edit")
+        ranges.append((start, start + len(edit.after), edit.before))
+    last = len(section)
+    for start, end, before in sorted(ranges, reverse=True):
+        if end > last:
+            raise ValueError("Overlapping protocol edits")
+        section = section[:start] + before + section[end:]
+        last = start
+    return section
+
+
 def validate_wording(receipt: dict, requests: list[dict], prompt: dict) -> list[dict]:
+    variant = Prompt.model_validate(prompt)
     calls = list(receipt.get("wording", []))
     if not calls:
         raise ValueError("Missing DSH wording evidence")
+    for call in calls:
+        if (call["member"] == "coordinator") != (call["role"] == "coordinator"):
+            raise ValueError("Wrong member for role")
+        if "members" in receipt and call["member"] not in receipt["members"]:
+            raise ValueError("Unknown member")
     deliveries = []
     for index, request in enumerate(requests):
         tools = [entry["function"] for entry in request.get("tools", [])]
@@ -105,11 +129,27 @@ def validate_wording(receipt: dict, requests: list[dict], prompt: dict) -> list[
             section = system[start : start + call["count"]]
             if digest(section) != call["sha256"]:
                 raise ValueError("Mismatched protocol digest")
+            if (
+                digest(source_section(section, call["role"], variant))
+                != call["source_sha256"]
+            ):
+                raise ValueError("Unapproved protocol edit")
+            provider_only = []
+            for edit in variant.tools:
+                if edit.name not in names:
+                    continue
+                if (
+                    names.count(edit.name) != 1
+                    or tools[names.index(edit.name)].get("description") != edit.after
+                ):
+                    raise ValueError("Missing or ambiguous tool description")
+                provider_only.append(edit.name)
             deliveries.append(
                 {
                     **call,
                     "index": index,
                     "delivery": delivery,
+                    "provider_only": provider_only,
                     "tools_sha256": fingerprint({"tools": request["tools"]}),
                 }
             )
@@ -122,3 +162,63 @@ def validate_wording(receipt: dict, requests: list[dict], prompt: dict) -> list[
     if calls:
         raise ValueError("Unmatched DSH requests")
     return deliveries
+
+
+def normalize_fixture(messages: list[dict]):
+    ids = {}
+    for message in messages:
+        for tool in message.get("tool_calls", []):
+            tool["id"] = ids.setdefault(tool["id"], len(ids))
+        if message["role"] != "tool":
+            continue
+        if "tool_call_id" in message:
+            message["tool_call_id"] = ids[message["tool_call_id"]]
+        text = message.get("content")
+        if not isinstance(text, str) or not text.startswith("{"):
+            continue
+        try:
+            result = json.loads(text)
+        except ValueError:
+            continue
+        for record in result.get("messages", []):
+            if "seq" in record and "time" in record:
+                record["time"] = "<board-time>"
+        for member in result.get("members", []):
+            if "conversation_id" in member:
+                member["conversation_id"] = member["name"]
+        message["content"] = result
+
+
+def replay_signature(receipt: dict, requests: list[dict], prompt: dict) -> dict:
+    variant = Prompt.model_validate(prompt)
+    deliveries = validate_wording(receipt, requests, prompt)
+    if any(
+        not any(c["role"] == edit.role for c in deliveries) for edit in variant.edits
+    ):
+        raise ValueError("Scripted preflight has an unobserved role")
+    if any(
+        not any(edit.name in c["provider_only"] for c in deliveries)
+        for edit in variant.tools
+    ):
+        raise ValueError("Scripted preflight has an unobserved tool")
+    by_index = {call["index"]: call for call in deliveries}
+    traces = {}
+    for index, request in enumerate(deepcopy(requests)):
+        call = by_index.get(index)
+        messages = request["messages"]
+        if call:
+            position = call["position"]
+            _, system = system_text(messages[position], position)
+            start = call["offset"]
+            end = start + call["count"]
+            source = source_section(system[start:end], call["role"], variant)
+            messages[position]["content"] = system[:start] + source + system[end:]
+            for tool in request["tools"]:
+                function = tool["function"]
+                for edit in variant.tools:
+                    if function["name"] == edit.name:
+                        function["description"] = edit.before
+        normalize_fixture(messages)
+        member = call["member"] if call else "<other>"
+        traces.setdefault(member, []).append(fingerprint(request))
+    return traces

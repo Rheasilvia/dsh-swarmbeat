@@ -95,7 +95,10 @@ interface Protocol {
 function evidence(request: Call, protocol: Protocol) {
   const systems = request.messages.flatMap((message, position) => {
     if (message.role !== 'system') return []
-    const text = message.content.map((part) => part.text).join('\n\n')
+    const text = message.content
+      .map((part) => part.text)
+      .filter(Boolean)
+      .join('\n\n')
     return text.includes(protocol.text) ? [{ text, position }] : []
   })
   const system = systems.at(-1)

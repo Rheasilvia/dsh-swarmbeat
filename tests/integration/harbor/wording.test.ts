@@ -128,3 +128,25 @@ it('retains DSH paragraph boundaries when the host emits one content block per s
     position: 0,
   })
 })
+
+it('omits retired sections from the digest of a later DSH system update', async () => {
+  const probe = trial([])
+  await probe.assemble('root', [{ name: 'agy-swarm:protocol', text: 'Root' }])
+  probe.stream({
+    sessionId: 'root',
+    messages: [
+      { role: 'user', content: [{ type: 'text', text: 'Earlier request' }] },
+      {
+        role: 'system',
+        content: [
+          { type: 'text', text: 'Root' },
+          { type: 'text', text: '' },
+        ],
+      },
+    ],
+    tools: [{ name: 'swarm' }],
+  })
+  const [call] = probe.receipt([{ name: 'coordinator', dsh_session_id: 'root' }])
+  expect(call?.system_sha256).toBe(call?.sha256)
+  expect(call?.position).toBe(1)
+})
