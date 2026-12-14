@@ -219,3 +219,80 @@ it('does not dispatch a worker killed while its session was being created', asyn
   expect(swarm.board.posts().some((message) => message.text.includes('check retries'))).toBe(false)
   expect(await add('coordinator', 'alpha')).toMatchObject({ ok: false, code: 'invalid_request' })
 })
+
+it.each([{ limit: 1 }, { since: 2 }, { seqs: [3] }])(
+  'keeps a mention unread when a worker reads only a later checkpoint with %j',
+  async (args) => {
+    const { swarm, add } = setup()
+    await add('coordinator', 'alpha')
+    swarm.onTurnStart('alpha')
+    swarm.onTurnStart('coordinator')
+    await swarm.executeTool('coordinator', 'post_message', { text: '@alpha use two retries' })
+    await swarm.executeTool('coordinator', 'post_message', { text: '[checkpoint] reviewing' })
+
+    const latest = await swarm.executeTool('alpha', 'read_board', args)
+    expect(latest).toMatchObject({ messages: [{ seq: 3 }], tail_from_seq: 3 })
+    expect(swarm.checkStop('alpha')).toMatchObject({ allow: false, unread: [{ seq: 2 }] })
+    expect(await swarm.executeTool('alpha', 'swarm_wait', { since: 3 })).toMatchObject({
+      parked: false,
+      blocked: true,
+    })
+
+    const page = await swarm.executeTool('alpha', 'read_board', { since: 1 })
+    expect(page).toMatchObject({ messages: [{ seq: 2 }, { seq: 3 }] })
+    expect(await swarm.executeTool('alpha', 'swarm_wait', { since: 3 })).toMatchObject({
+      parked: true,
+    })
+  },
+)
+
+it('points a sparse board read back to the first omitted mention without blocking on ordinary posts', async () => {
+  const { swarm, add } = setup()
+  await add('coordinator', 'alpha')
+  swarm.onTurnStart('alpha')
+  swarm.onTurnStart('coordinator')
+  for (const text of ['progress', '@alpha check API', 'progress', '@all use v2', 'ready']) {
+    await swarm.executeTool('coordinator', 'post_message', { text })
+  }
+
+  const page = await swarm.executeTool('alpha', 'read_board', { seqs: [3, 6] })
+  expect(page).toMatchObject({ messages: [{ seq: 3 }, { seq: 6 }], tail_from_seq: 6 })
+  expect(swarm.board.member('alpha')?.last_read_seq).toBe(4)
+  expect(page['note']).toContain('since=4')
+  expect(swarm.checkStop('alpha')).toMatchObject({ allow: false, unread: [{ seq: 5 }] })
+
+  const rest = await swarm.executeTool('alpha', 'read_board', { since: 4 })
+  expect(rest).toMatchObject({ messages: [{ seq: 5 }, { seq: 6 }], note: null })
+  expect(swarm.board.member('alpha')?.last_read_seq).toBe(6)
+  expect(swarm.checkStop('alpha')).toEqual({ allow: true })
+})
+
+it('keeps channel mentions readable across filtered pages and subscription changes', async () => {
+  const { swarm, add } = setup()
+  const channel = (op: string) =>
+    swarm.executeTool('coordinator', 'swarm', {
+      action: 'channel',
+      op,
+      channel: 'api',
+      name: 'alpha',
+    })
+  await channel('create')
+  await add('coordinator', 'alpha', { channels: ['api'] })
+  swarm.onTurnStart('alpha')
+  swarm.onTurnStart('coordinator')
+  const post = (text: string) =>
+    swarm.executeTool('coordinator', 'post_message', { text, channel: 'api' })
+  await post('@#api use two retries')
+  await channel('unsubscribe')
+  await post('@#api this is for current subscribers')
+  await swarm.executeTool('coordinator', 'post_message', { text: 'progress' })
+
+  const main = await swarm.executeTool('alpha', 'read_board', { channel: 'main' })
+  expect(main).toMatchObject({ messages: [{ seq: 6 }], tail_from_seq: 6 })
+  expect(swarm.checkStop('alpha')).toMatchObject({ allow: false, unread: [{ seq: 3 }] })
+
+  await channel('subscribe')
+  const page = await swarm.executeTool('alpha', 'read_board', { since: 2 })
+  expect(page).toMatchObject({ messages: [{ seq: 3 }, { seq: 6 }], note: null })
+  expect(swarm.checkStop('alpha')).toEqual({ allow: true })
+})

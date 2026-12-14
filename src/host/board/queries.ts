@@ -137,26 +137,34 @@ export function messageConcernsMember(
     return false
   }
   if (msg.agent === member.name) return false
-  const { records, membersMap, channelsMap } = state
   const mentionsOnly = options.mentionsOnly !== false
-  const seq = Number(msg.seq) || 0
-  const parsed = parseMentions(msg.text, {
-    roster: [...membersMap.keys()],
-    channels: channelsMap.keys(),
-    acceptUnknownChannels: true,
-  })
-  if (addressesMember(parsed, member)) return true
-  const activeChannels = parsed.channels.filter((chName) =>
-    isChannelActiveAt(records, channelsMap, chName, seq),
-  )
-  if (addressesChannel({ ...parsed, channels: activeChannels }, member)) return true
+  const message = 'mentions' in msg ? msg : decorateBoardMessage(state, msg)
+  if (addressesMember({ names: message.mentions, all: message.all === true }, member)) return true
+  if (message.via_channel?.includes(member.name)) return true
   if (seesAllChannels(member)) {
     return !mentionsOnly
   }
   if (mentionsOnly) return false
   const ch = msg.channel ?? 'main'
   if (ch === 'main') return true
-  return channelsForMemberAt(records, member, seq).includes(ch)
+  return channelsForMemberAt(state.records, member, msg.seq).includes(ch)
+}
+
+function firstSkippedMention(
+  state: BoardReadView,
+  member: SwarmMemberRecord,
+  messages: readonly DecoratedBoardMessage[],
+  returned: readonly DecoratedBoardMessage[],
+  tail: number,
+): number | null {
+  if (tail <= member.last_read_seq + 1) return null
+  const included = new Set(returned.map((msg) => msg.seq))
+  for (const message of messages) {
+    if (message.seq >= tail) break
+    if (message.seq <= member.last_read_seq || included.has(message.seq)) continue
+    if (messageConcernsMember(state, member, message)) return message.seq
+  }
+  return null
 }
 
 export function readMemberBoard(
@@ -169,9 +177,10 @@ export function readMemberBoard(
   if (member === null) {
     throw new Error(`no swarm member named ${JSON.stringify(memberName)}`)
   }
-  const visible = visibleMessagesForMember(state, member, {
-    ...(options.channel !== undefined ? { channel: options.channel } : {}),
-  })
+  const channel = options.channel?.toLowerCase() ?? ''
+  const messages = visibleMessagesForMember(state, member, { channel: channel ? '*' : null })
+  const visible =
+    channel && channel !== '*' ? messages.filter((msg) => msg.channel === channel) : messages
   const limit = Math.max(1, Number(options.limit) || 20)
   const maxBytes = options.maxBytes ?? SWARM_DEFAULT_PAGE_BYTES
   let chosen: readonly DecoratedBoardMessage[]
@@ -193,16 +202,22 @@ export function readMemberBoard(
   const returned = fit.messages
   const lastReturned = returned[returned.length - 1]
   const tailFromSeq = lastReturned !== undefined ? lastReturned.seq : Number(options.since) || 0
+  let note = fit.trimmed
+    ? `page trimmed to fit ${String(maxBytes)} bytes; read on from #${String(tailFromSeq)} with since=${String(tailFromSeq)}`
+    : null
   if (options.advance !== false && returned.length > 0) {
-    markRead(memberName, tailFromSeq)
+    const skipped = firstSkippedMention(state, member, messages, returned, tailFromSeq)
+    const readThrough = skipped === null ? tailFromSeq : skipped - 1
+    markRead(memberName, readThrough)
+    if (skipped !== null) {
+      note = `Unread #${String(skipped)} calls on you. Call read_board with since=${String(readThrough)} and no filters to catch up.`
+    }
   }
   return {
     messages: returned,
     head: state.head,
     tail_from_seq: tailFromSeq,
     trimmed: fit.trimmed,
-    note: fit.trimmed
-      ? `page trimmed to fit ${String(maxBytes)} bytes; read on from #${String(tailFromSeq)} with since=${String(tailFromSeq)}`
-      : null,
+    note,
   }
 }

@@ -159,7 +159,7 @@ export function baseNameOf(name: string): string {
 }
 
 export function addressesMember(
-  parsed: ParsedMentions | null | undefined,
+  parsed: Pick<ParsedMentions, 'names' | 'all'> | null | undefined,
   member: MentionTargetMember | null | undefined,
 ): boolean {
   if (parsed === null || parsed === undefined || member === null || member === undefined) {
