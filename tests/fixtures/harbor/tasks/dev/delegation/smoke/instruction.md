@@ -1,0 +1,1 @@
+Delegate the implementation to one swarm worker. Have that worker update answer.json to contain the JSON object {"retries":2} and report completion to the coordinator. The coordinator must not edit files. Confirm the worker's result and finish the swarm with an unaddressed [done] post on the board.
