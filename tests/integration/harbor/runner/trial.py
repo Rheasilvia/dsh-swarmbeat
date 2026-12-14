@@ -227,6 +227,12 @@ def execute(plan, index, archive, output, script, setup, paid=None):
         )
     ):
         errors.append("Missing or inconsistent verifier checks")
+    elif paid and outcome and plan["suite"]["track"] == "A":
+        from study.selfcheck import verifier
+
+        task_spec = next(t for t in plan["suite"]["tasks"] if t["id"] == row["task"])
+        if not verifier(task_spec).matches(checks):
+            errors.append("Unexpected verifier checks")
     exit = receipt.get("exit")
     if paid and paid.exit:
         exit = paid.exit

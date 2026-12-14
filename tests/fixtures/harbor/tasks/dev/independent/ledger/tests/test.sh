@@ -54,7 +54,8 @@ await check('weighted_shares', async ()=>{
 await check('refunds', async ()=>{
   const {refunds: debit} = await import('./refunds.ts')
   const expected = [['A',1],['Z',6],['__proto__',1],['a',2],['p',1],['q',2],['z',1]]
-  return same(debit(refunds),expected) && same(debit([]),[]) && same(debit(refunds),expected)
+  const tie = batch([0,2,{shares:[['z',1],['A',1]]}],[1,-1,{reverses:0}])
+  return same(debit(tie),[['z',1]]) && same(debit(refunds),expected) && same(debit([]),[]) && same(debit(refunds),expected)
 })
 await check('composed_balances', async ()=>{
   const {statement} = await import('./statement.ts')
