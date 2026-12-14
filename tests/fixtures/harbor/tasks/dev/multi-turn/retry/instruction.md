@@ -8,6 +8,8 @@ In `planRetries(records, through)`, take the whole snapshot. For each exact deli
 
 Add a global limit of two starts in any rolling 100 ms alongside the earlier destination limit. Both windows count only retries dispatched in this call. A start exactly one window ago frees its slot. Simultaneous starts are allowed within both limits. Recalculate when capacity frees up, without holding up other destinations. Omit rows whose actual start would exceed `through` or the winner's optional absolute `expiresAt`. Both deadlines are inclusive. Skipped rows consume no slots.
 
+For small inputs of up to ten receipts per call, each check must finish within 500 ms including Node startup and module loading.
+
 Node 24 runs TypeScript offline with explicit `.ts` imports. No installs or network access are needed. Try this in the workspace.
 
 ```sh
