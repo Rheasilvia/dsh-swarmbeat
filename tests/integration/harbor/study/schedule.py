@@ -1,7 +1,7 @@
 import argparse
 import json
 import os
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from pathlib import Path
 
 from runner.plan import freeze_plan
@@ -99,21 +99,48 @@ def main():
         folder.mkdir(mode=0o700, parents=True)
         (folder / "plan.json").write_text(json.dumps(plan, indent=2))
         (folder / "replay_key.txt").write_text(replay_key(plan))
-    progress = calibration_summary(plan, folder) if args.resume else None
-    with ProcessPoolExecutor(max_workers=args.jobs) as pool:
-        while groups := blocks(plan, progress):
-            for start in range(0, len(groups), args.jobs):
-                work = [
-                    (plan, indexes, archives, folder, args.max_usd)
-                    for indexes in groups[start : start + args.jobs]
+    run_schedule(plan, archives, folder, args.jobs, args.max_usd)
+
+
+def run_schedule(plan, archives, folder, jobs, limit):
+    calibration = plan["design"] == "single"
+    progress = calibration_summary(plan, folder) if calibration else None
+    groups = blocks(plan, progress)
+    if calibration:
+        expected = {task: row["attempted"] for task, row in progress.items()}
+    active = {}
+    with ProcessPoolExecutor(max_workers=jobs) as pool:
+        while groups or active:
+            while groups and len(active) < jobs:
+                if any(future.done() for future in active):
+                    break
+                indexes = groups.pop(0)
+                work = (plan, indexes, archives, folder, limit)
+                active[pool.submit(execute_block, work)] = indexes
+            done, _ = wait(active, return_when=FIRST_COMPLETED)
+            for future in done:
+                future.result()
+                indexes = active.pop(future)
+                if calibration:
+                    expected[plan["trials"][indexes[0]]["task"]] += 1
+            if calibration:
+                in_flight = {indexes[0] for indexes in active.values()}
+                progress = calibration_summary(plan, folder, in_flight=in_flight)
+                if any(
+                    progress[task]["attempted"] != count
+                    for task, count in expected.items()
+                ):
+                    raise ValueError("Missing or unexpected calibration evidence")
+                groups = [
+                    group
+                    for group in blocks(plan, progress)
+                    if group[0] not in in_flight
                 ]
-                list(pool.map(execute_block, work))
-            if plan["design"] != "single":
-                break
-            progress = calibration_summary(plan, folder)
-            report = json.dumps(progress, indent=2)
-            (folder / "difficulty.json").write_text(report)
-            print(report, flush=True)
+                if not groups and not active:
+                    progress = read_calibration(plan, folder)
+                report = json.dumps(progress, indent=2)
+                (folder / "difficulty.json").write_text(report)
+                print(report, flush=True)
     if progress:
         count = sum(task["attempted"] for task in progress.values())
         ready = sum(task["status"] == "ready" for task in progress.values())
