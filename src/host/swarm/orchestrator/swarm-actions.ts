@@ -1,7 +1,7 @@
 import type { Board } from '@host/board'
 import { buildModelSwitchNotice, getRoleCapabilities, type SwarmMemberRecord } from '@shared'
 import type { PromptCapabilities } from '@shared/prompts'
-import type { WakeEngine, WakeLogger } from '@host/wake'
+import type { WakeEngine } from '@host/wake'
 import type { WorkspaceManager } from '@host/workspace'
 import type { SwarmAgentAdapter } from '../adapter.ts'
 import type { SwarmChannelArgs, SwarmKillArgs, SwarmModelArgs } from './command-schemas.ts'
@@ -14,7 +14,6 @@ export interface CommandRuntime {
   readonly workspaces: WorkspaceManager
   readonly adapter: SwarmAgentAdapter
   readonly lifecycle: SwarmLifecycle
-  readonly logger: WakeLogger
   readonly maxLiveWorkers: number
   readonly reservedWorkerNames: Set<string>
   readonly artifactDir: string
