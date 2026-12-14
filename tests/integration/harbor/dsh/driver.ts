@@ -4,6 +4,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { settle } from './settle.ts'
 import type { DriverConfig, DriverContext } from './context.ts'
 import { observeHarborPermissions } from './permissions.ts'
+import { observeHarborWording } from './wording.ts'
 
 function rejectedForCapacity(text: string) {
   try {
@@ -20,6 +21,8 @@ function rejectedForCapacity(text: string) {
 }
 
 async function run(ctx: DriverContext, config: DriverConfig) {
+  const sessionId = 'session-' + randomUUID()
+  const wording = observeHarborWording(ctx, sessionId, config.prompt.edits)
   const permissions = observeHarborPermissions(ctx)
   const agents = new Map<string, Agent>()
   ctx.on('agent/created', ({ agent }: { agent: Agent }) => {
@@ -30,7 +33,7 @@ async function run(ctx: DriverContext, config: DriverConfig) {
   if (installedHost !== config.installedHost) throw new Error('Installed host mismatch')
   const started = Date.now()
   const { agent } = await ctx.get('agents').create({
-    sessionId: 'session-' + randomUUID(),
+    sessionId,
     meta: { cwd: process.cwd() },
     agentOptions: ctx.get('agentDefaultModel').currentSelection(),
   })
@@ -62,6 +65,7 @@ async function run(ctx: DriverContext, config: DriverConfig) {
     finished: swarm.board.finished,
     maxLiveWorkers: swarm.maxLiveWorkers,
     permissions: permissions(roster),
+    wording: wording(roster),
     members: roster.map(({ name }) => name),
     commandRuns: events.filter((event) => event.type === 'command/run').length,
     commandResults: events.filter((event) => event.type === 'command/done').length,

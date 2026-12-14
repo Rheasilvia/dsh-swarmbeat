@@ -1,6 +1,7 @@
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SwarmGraphSnapshot } from '@shared'
 import type { observeHarborPermissions } from './permissions.ts'
+import type { observeHarborWording, RoleEdit } from './wording.ts'
 
 export interface Member {
   readonly name: string
@@ -45,12 +46,14 @@ interface Services {
   sessions: { flush(session: Agent['session']): Promise<void> }
 }
 
-export type DriverContext = Parameters<typeof observeHarborPermissions>[0] & {
-  on(event: 'agent/created', listener: (event: { agent: Agent }) => void): void
-  get<K extends keyof Services>(key: K): Services[K]
-}
+export type DriverContext = Parameters<typeof observeHarborPermissions>[0] &
+  Parameters<typeof observeHarborWording>[0] & {
+    on(event: 'agent/created', listener: (event: { agent: Agent }) => void): void
+    get<K extends keyof Services>(key: K): Services[K]
+  }
 
 export interface DriverConfig {
+  prompt: { edits: readonly RoleEdit[] }
   installedHost: string
   maxLiveWorkers: number
   timeoutMs: number

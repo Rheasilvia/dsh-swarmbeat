@@ -12,6 +12,7 @@ from tempfile import TemporaryDirectory
 from .evidence import validate_evidence
 from .provider import ScriptedProvider
 from .stage import FIXTURES, stage
+from .wording import provider_adapter, validate_wording
 
 
 def capture_interface():
@@ -42,7 +43,10 @@ async def rollout(plan, config, task, output, provider):
             capture_level="text",
             max_model_calls=64,
         )
-        instance = uvicorn.Server(uvicorn.Config(proxy.app, log_level="warning"))
+        app = proxy.app
+        if plan["transport"] == "assembly+provider":
+            app = provider_adapter(app, config["prompt"])
+        instance = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
         active = asyncio.create_task(instance.serve(sockets=[binding]))
         try:
             while not instance.started:
@@ -105,7 +109,13 @@ def run_trial(plan: dict, index: int, archive: Path, output: Path, script: Path 
     ))
     if not provider.counts["root"] or outcome.n_turns != sum(provider.counts.values()):
         errors.append("Incomplete capture")
+    try:
+        wording = validate_wording(receipt, provider.requests, config["prompt"])
+    except (KeyError, TypeError, ValueError):
+        wording = []
+        errors.append("Missing or inconsistent wording evidence")
     result = {
+        "wording": wording,
         "key": row["key"],
         "trial_id": outcome.trial_name,
         "harbor_id": raw.get("id"),
