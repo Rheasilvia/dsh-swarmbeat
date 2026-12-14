@@ -1,6 +1,33 @@
+import asyncio
 import json
+import re
 
 from openenv.harbor.deepseek_harness import DSH_KEY_ENV, InterceptDeepSeekHarness
+
+
+async def image_id(session: str) -> str:
+    from harbor.environments.docker.docker import _sanitize_docker_compose_project_name
+
+    async def docker(*args: str) -> str:
+        process = await asyncio.create_subprocess_exec(
+            "docker", *args, stdout=asyncio.subprocess.PIPE
+        )
+        output, _ = await process.communicate()
+        if process.returncode:
+            raise ValueError("Cannot inspect Harbor task image")
+        return output.decode().strip()
+
+    project = _sanitize_docker_compose_project_name(session)
+    container = await docker(
+        "ps", "-q", "--filter", f"label=com.docker.compose.project={project}",
+        "--filter", "label=com.docker.compose.service=main",
+    )
+    if not re.fullmatch("[0-9a-f]{12,64}", container):
+        raise ValueError("Expected one running Harbor task container")
+    image = await docker("container", "inspect", "--format", "{{.Image}}", container)
+    if not re.fullmatch("sha256:[0-9a-f]{64}", image):
+        raise ValueError("Missing Docker image digest")
+    return image
 
 
 class SwarmBeat(InterceptDeepSeekHarness):
@@ -38,6 +65,7 @@ class SwarmBeat(InterceptDeepSeekHarness):
         )
         digest = installation.stdout.split()[0]
         (self.logs_dir / "installation.json").write_text(json.dumps({
+            "image_sha256": await image_id(environment.session_id),
             "installedHost": digest,
             "host": self.host,
         }))

@@ -26,3 +26,14 @@ def test_auxiliary_agents_do_not_count_as_delegation():
     trial = dict(valid=True, reward=1, driver_exit='finished',
                  receipt={'members': ['coordinator', 'monitor-1', 'narrator-9']})
     assert not assess(trial, require_delegation=True)['passed']
+
+
+def test_preexisting_roster_is_not_evidence_of_measured_delegation():
+    trial = dict(valid=True, reward=1, driver_exit='finished', receipt={
+        'members': ['coordinator', 'editor', 'retired'],
+        'activeWorkers': [],
+    })
+    assert not assess(trial)['delegated']
+    assert not assess(trial, require_delegation=True)['passed']
+    trial['receipt']['activeWorkers'] = ['editor']
+    assert assess(trial, require_delegation=True)['passed']

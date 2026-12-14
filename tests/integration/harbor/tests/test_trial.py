@@ -37,6 +37,9 @@ def test_real_beat_docker_trial_delivers_once_and_grades_separately(
     assert result["valid"] and result["driver_exit"] == "finished"
     assert result["verifier"] == "separate" and result["reward"] == 1
     assert result["calls"] > 0
+    record = attempt / "raw" / result["trial_id"] / "agent" / "installation.json"
+    image = json.loads(record.read_text())["image_sha256"]
+    assert image.startswith("sha256:") and len(image) == 71
     assert result["receipt"]["permissions"] == {
         "preset": "danger-full-access",
         "approval": "never",

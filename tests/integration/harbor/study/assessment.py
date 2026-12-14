@@ -4,9 +4,10 @@ import re
 def assess(trial: dict, *, require_delegation: bool = False) -> dict:
     receipt = trial.get("receipt") or {}
     members = receipt.get("members") or []
+    participants = receipt.get("activeWorkers", members)
     delegated = any(
         not re.fullmatch(r"coordinator|(?:monitor|narrator)(?:-\d+)?", name, re.IGNORECASE)
-        for name in members
+        for name in participants if name in members
     )
     state = trial.get("driver_exit")
     finished = state == "finished"
