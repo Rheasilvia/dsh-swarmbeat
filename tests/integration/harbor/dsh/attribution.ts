@@ -33,7 +33,7 @@ export function attribution(
   const counts = {
     empty_read_board_polls: 0,
     park_guard_triggers: 0,
-    unauthorized_coordinator_edits: 0,
+    coordinator_file_edits: 0,
   }
   for (const member of roster) {
     const agent = member.dsh_session_id && agents.get(member.dsh_session_id)
@@ -66,7 +66,7 @@ export function attribution(
         member.name === 'coordinator' &&
         ['write', 'edit', 'multi_edit', 'apply_patch'].includes(tool)
       )
-        counts.unauthorized_coordinator_edits++
+        counts.coordinator_file_edits++
     }
   }
   return counts

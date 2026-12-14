@@ -66,6 +66,6 @@ it('attributes completed tool results and park guards only to measured, non-inhe
   expect(attribution(agents, members, { coordinator: 1 })).toEqual({
     empty_read_board_polls: 1,
     park_guard_triggers: 1,
-    unauthorized_coordinator_edits: 1,
+    coordinator_file_edits: 1,
   })
 })
