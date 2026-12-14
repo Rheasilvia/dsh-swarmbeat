@@ -7,7 +7,7 @@ from hashlib import sha256
 from pathlib import Path
 
 from .plan import fixture_digest
-from .schema import Config, LocalTask
+from .schema import Config, LocalTask, Prompt
 
 ROOT = Path(__file__).resolve().parents[1]
 DSH = ROOT / "dsh"
@@ -35,9 +35,10 @@ def stage(plan: dict, row: dict, archive: Path, destination: Path) -> dict:
         raise ValueError("Unsupported DSH pin")
     host = plan["host"]
     options = Config.model_validate(plan["variants"]["config"][row["config"]])
-    prompt = plan["variants"]["prompt"][row["prompt"]]
-    if prompt["edits"] or prompt["tools"]:
-        raise ValueError("This driver requires shipped wording")
+    prompt = Prompt.model_validate(plan["variants"]["prompt"][row["prompt"]]).model_dump()
+    if prompt["tools"] and plan["transport"] != "assembly+provider":
+        raise ValueError("Tool edits require assembly+provider transport")
+
     environment = destination / "environment"
     shutil.copytree(fixture / "environment/workspace", environment / "workspace")
     shutil.copytree(fixture / "tests", destination / "tests")
