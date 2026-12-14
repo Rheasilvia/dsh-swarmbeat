@@ -167,9 +167,16 @@ export class WakeEngine {
       switch (decision.action) {
         case 'ignore':
           continue
-        case 'self_read':
-          this.board.markRead(member.name, decision.seq)
+        case 'self_read': {
+          const receivedThrough = Math.max(member.last_read_seq, member.last_nudged_seq)
+          if (
+            decision.seq === receivedThrough + 1 ||
+            this.unreadFor(member, receivedThrough, { mentionsOnly: true }).length === 0
+          ) {
+            this.board.markRead(member.name, decision.seq)
+          }
           continue
+        }
         case 'schedule_wake':
           this.scheduleWake(member.name, {
             reason: decision.reason,

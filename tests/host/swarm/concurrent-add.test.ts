@@ -62,13 +62,61 @@ it('publishes the cold brief once before a host starts the first turn during cre
   const { swarm, adapter, add } = setup()
   const create = adapter.createMember.bind(adapter)
   const atActivation: string[] = []
+  let prompt: string | undefined
   vi.spyOn(swarm.adapter, 'createMember').mockImplementationOnce(async (spec) => {
-    await spec.beforeActivate?.()
+    prompt = await spec.beforeActivate?.()
     atActivation.push(...swarm.board.posts().map((post) => post.text))
     return create(spec)
   })
 
   expect(await add('coordinator', 'alpha')).toMatchObject({ ok: true })
   expect(atActivation).toEqual(['@alpha check retries'])
+  expect(prompt).toBe('@alpha check retries')
   expect(swarm.board.head).toBe(1)
+})
+
+it('does not acknowledge a pending mention when the worker posts a progress update', async () => {
+  const { swarm, add } = setup()
+  expect(await add('coordinator', 'alpha')).toMatchObject({ ok: true })
+  swarm.onTurnStart('alpha')
+  swarm.onTurnStart('coordinator')
+  await swarm.executeTool('coordinator', 'post_message', { text: '@alpha use two retries' })
+  await swarm.executeTool('alpha', 'post_message', { text: '[checkpoint] editing the retry loop' })
+
+  expect(swarm.checkStop('alpha')).toMatchObject({
+    allow: false,
+    unread: [{ seq: 2, text: '@alpha use two retries' }],
+  })
+  expect(swarm.board.member('alpha')?.last_read_seq).toBe(1)
+  expect(await swarm.executeTool('alpha', 'swarm_wait', { since: 3 })).toMatchObject({
+    parked: false,
+    blocked: true,
+  })
+  await swarm.executeTool('alpha', 'read_board', { since: 1 })
+  expect(swarm.checkStop('alpha')).toEqual({ allow: true })
+})
+
+it('delivers corrections received while starting a fork once with its initial assignment', async () => {
+  const { swarm, adapter, add } = setup()
+  expect(await add('coordinator', 'alpha')).toMatchObject({ ok: true })
+  swarm.onTurnStart('alpha')
+  adapter.recordCompletedTurn('alpha', [{ role: 'assistant', content: 'original limit is five' }])
+  const create = adapter.createMember.bind(adapter)
+  vi.spyOn(swarm.adapter, 'createMember').mockImplementationOnce(async (spec) => {
+    const binding = create(spec)
+    await swarm.executeTool('alpha', 'post_message', { text: '@helper use two retries' })
+    return binding
+  })
+
+  expect(await add('coordinator', 'helper', { fork: 'alpha' })).toMatchObject({ ok: true })
+  const child = adapter.getConversationsSnapshot()['helper']!
+  const inputs = child.messages
+    .slice(child.fork?.atMessage)
+    .filter((message) => message.role === 'user')
+  expect(inputs).toHaveLength(1)
+  expect(inputs[0]?.content.match(/@helper use two retries/g)).toHaveLength(1)
+  expect(inputs[0]?.content.match(/@helper check retries/g)).toHaveLength(1)
+  expect(swarm.board.member('helper')?.last_read_seq).toBe(3)
+  swarm.onTurnStart('helper')
+  expect(swarm.checkStop('helper')).toEqual({ allow: true })
 })

@@ -72,7 +72,7 @@ export interface CreateMemberSpec {
   readonly role: SwarmMemberRole
   readonly model: string
   readonly brief: string
-  readonly beforeActivate?: () => Promise<void>
+  readonly beforeActivate?: () => Promise<string>
   readonly systemPrompt: string
   readonly promptSections?: readonly AssembledPromptSection[]
   readonly workspace: WorkspaceDescriptor
