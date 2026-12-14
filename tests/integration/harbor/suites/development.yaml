@@ -8,7 +8,7 @@ tasks:
   - id: migration
     split: dev
     category: handoff
-    sha256: edefcdebc7991674a6f588ef0a7a5c0c80b197a8afc661fa26675c8fb2345130
+    sha256: ead061cbee97c5ac04f778a561c0d2be7e0ee15a8d751071cc7b7b60f0dd1f55
   - id: ledger
     split: dev
     category: independent
@@ -16,7 +16,7 @@ tasks:
   - id: drift
     split: dev
     category: investigation
-    sha256: e34dc547d9bc57d643301c5416d95eb420ec21c182bf7570b3b3fd26ba7f5961
+    sha256: 94c96d66d72f50fd5aba5dafaf80b3ac8ff6a543b4d7761e2a23a30d1d0021a7
   - id: retry
     split: dev
     category: multi-turn
@@ -24,4 +24,4 @@ tasks:
   - id: review
     split: dev
     category: verification
-    sha256: a9d62e30cb17e74c5f6bf73f9ec240e333aafc2edaba6449ee2b34eccc9ea6e4
+    sha256: c8d4ca6d8e4eb33ebb2fadc9346b867a07aaec515d6b3b1a00297c6559191af8

@@ -1,5 +1,5 @@
 schema_version = "1.4"
-artifacts = ["/tmp/workspace.patch"]
+artifacts = ["/tmp/workspace.patch", "/tmp/reports/findings.json"]
 
 [environment]
 cpus = 2
@@ -13,3 +13,6 @@ timeout_sec = 300
 environment_mode = "separate"
 network_mode = "no-network"
 timeout_sec = 30
+
+[metadata]
+forbidden_paths = ["left.mjs", "right.mjs", "traces.json"]

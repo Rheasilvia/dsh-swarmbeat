@@ -1,10 +1,14 @@
 import gzip
 import json
+import re
 import shutil
 import sys
 import tarfile
+import tomllib
 from hashlib import sha256
 from pathlib import Path
+
+import tomli_w
 
 from .plan import fixture_digest
 from .schema import Config, LocalTask
@@ -23,8 +27,8 @@ def host_digest(archive: Path) -> str:
 
 
 def stage(plan: dict, row: dict, archive: Path, destination: Path) -> dict:
-    if plan["suite"]["track"] != "A" or row["task"] != "smoke":
-        raise ValueError("The offline smoke driver requires the local smoke task")
+    if plan["suite"]["track"] != "A":
+        raise ValueError("Expected Track A")
     task = LocalTask.model_validate(next(
         item for item in plan["suite"]["tasks"] if item["id"] == row["task"]
     ))
@@ -41,6 +45,9 @@ def stage(plan: dict, row: dict, archive: Path, destination: Path) -> dict:
     environment = destination / "environment"
     shutil.copytree(fixture / "environment/workspace", environment / "workspace")
     shutil.copytree(fixture / "tests", destination / "tests")
+    tests = destination / "tests"
+    (tests / "test.sh").rename(tests / "check.sh")
+    shutil.copyfile(ROOT / "runner/verify.sh", tests / "test.sh")
     shutil.copyfile(fixture / "instruction.md", destination / "instruction.md")
     shutil.copyfile(DSH / "Dockerfile", environment / "Dockerfile")
     (environment / "driver").mkdir()
@@ -52,20 +59,33 @@ def stage(plan: dict, row: dict, archive: Path, destination: Path) -> dict:
     lock = gzip.decompress((DSH / "locks" / f"{host}.yaml.gz").read_bytes())
     (environment / "pnpm-lock.yaml").write_bytes(lock)
     shutil.copyfile(archive, environment / "plugin.tgz")
+    if sha256((environment / "plugin.tgz").read_bytes()).hexdigest() != plan["variants"]["build"][row["build"]]["archive_sha256"]:
+        raise ValueError("Staged archive digest mismatch")
     if sys.platform == "linux":
         (environment / "docker-compose.yaml").write_text(
             'services:\n  harbor-docker-egress-control-sidecar:\n'
             '    extra_hosts: ["host.docker.internal:host-gateway"]\n'
         )
-    resources = plan["resources"]
-    timeouts = plan["timeouts"]
-    (destination / "task.toml").write_text(
-        'schema_version = "1.4"\nartifacts = ["/app/answer.json"]\n'
-        '[environment]\nnetwork_mode = "allowlist"\nallowed_hosts = ["host.docker.internal"]\n'
-        f'cpus = {resources["cpus"]}\nmemory_mb = {resources["memory_mb"]}\nstorage_mb = 5120\n'
-        f'[agent]\ntimeout_sec = {timeouts["trial_seconds"]}\n'
-        '[verifier]\nenvironment_mode = "separate"\nnetwork_mode = "no-network"\ntimeout_sec = 20\n'
+    task_config = tomllib.loads((fixture / "task.toml").read_text())
+    task_config["environment"].update(
+        **plan["resources"], network_mode="allowlist", allowed_hosts=["host.docker.internal"]
     )
+    timeouts = plan["timeouts"]
+    task_config["agent"]["timeout_sec"] = timeouts["trial_seconds"]
+    artifacts = task_config["artifacts"]
+    if "/tmp/workspace.patch" not in artifacts:
+        raise ValueError("Missing workspace patch")
+    reports = []
+    for path in artifacts:
+        if path == "/tmp/workspace.patch":
+            continue
+        if not re.fullmatch(r"/tmp/reports/[a-zA-Z0-9][a-zA-Z0-9._-]*", path):
+            raise ValueError("Invalid report path")
+        reports.append(Path(path).name)
+    forbidden = task_config.get("metadata", {}).get("forbidden_paths", [])
+    (tests / "forbidden").write_text("".join(path + "\n" for path in forbidden))
+    (environment / "driver/reports").write_text("".join(name + "\n" for name in reports))
+    (destination / "task.toml").write_text(tomli_w.dumps(task_config))
     return {
         "maxLiveWorkers": options.maxLiveWorkers,
         "prompt": prompt,

@@ -9,4 +9,6 @@ COPY plugin.tgz /opt/swarmbeat.tgz
 WORKDIR /app
 RUN dsh plugin --profile custom add /opt/swarmbeat.tgz
 COPY driver /opt/probe
+RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
 COPY workspace/ /app/
+RUN sh /opt/probe/workspace.sh init
