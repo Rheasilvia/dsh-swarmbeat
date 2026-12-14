@@ -132,7 +132,11 @@ export class DshSessionRegistry {
     }
   }
 
-  async unbindAndStopMember(ctx: Context, memberName: string): Promise<void> {
+  async unbindAndStopMember(
+    ctx: Context,
+    memberName: string,
+    beforeDispose?: (agent: Agent) => Promise<void>,
+  ): Promise<void> {
     const lower = memberName.toLowerCase()
     this.stopMonitorTimer(lower)
     this.clearPendingSetupsForMember(lower)
@@ -140,6 +144,7 @@ export class DshSessionRegistry {
     if (agent !== null) {
       this.composedAgents.delete(agent)
       agent.cancel({ kind: 'user' })
+      if (beforeDispose !== undefined) await beforeDispose(agent)
     }
     const disposers = this.memberDisposers.get(lower)
     if (disposers !== undefined) {

@@ -45,6 +45,7 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
   private readonly onChildRegistered: ((sessionId: string) => void) | undefined
   private readonly onChildUnregistered: ((sessionId: string) => void) | undefined
   private readonly spawnStrategies: readonly DshMemberSpawnStrategy[]
+  private readonly stoppingMembers = new Map<string, Promise<void>>()
   private readonly registry = new DshSessionRegistry()
   private readonly composer: DshAgentComposer
 
@@ -91,6 +92,13 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
   }
 
   captureForkCursor(source: SwarmMemberRecord): ForkBoundaryResult<CapturedForkCursor> {
+    if (this.stoppingMembers.has(source.name)) {
+      return {
+        ok: false,
+        code: 'source_unavailable',
+        reason: `cannot fork ${JSON.stringify(source.name)}: session is still stopping`,
+      }
+    }
     return captureDshForkCursor(
       {
         ctx: this.ctx,
@@ -154,7 +162,19 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
     )
   }
 
-  async stopMember(member: SwarmMemberRecord): Promise<void> {
+  stopMember(member: SwarmMemberRecord): Promise<void> {
+    const pending = this.stoppingMembers.get(member.name)
+    if (pending !== undefined) return pending
+    const stop = Promise.resolve()
+      .then(() => this.stopSession(member))
+      .finally(() => {
+        this.stoppingMembers.delete(member.name)
+      })
+    this.stoppingMembers.set(member.name, stop)
+    return stop
+  }
+
+  private async stopSession(member: SwarmMemberRecord): Promise<void> {
     const sessionId =
       this.registry.sessionIdOf(member.name) ?? member.dsh_session_id ?? member.conversation_id
     const liveAgent =
@@ -162,21 +182,29 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
       (sessionId !== null && sessionId.length > 0
         ? findLiveDshAgent(this.ctx, this.rootAgent, sessionId)
         : undefined)
-    if (liveAgent !== undefined && liveAgent !== null) {
+    let recorded = member.dsh_last_turn_end ?? -1
+    const recordBoundary = (): boolean => {
+      if (liveAgent === undefined) return false
       const lastEnd = findLatestRealTurnEndIndex(liveAgent.session.snapshotEvents())
-      if (lastEnd > (member.dsh_last_turn_end ?? -1)) {
-        this.requireOrchestrator().board.updateMemberMetadata(member.name, {
-          dsh_last_turn_end: lastEnd,
-        })
-      }
-      await flushLiveSession(this.ctx, liveAgent)
+      if (lastEnd <= recorded) return false
+      this.requireOrchestrator().board.updateMemberMetadata(member.name, {
+        dsh_last_turn_end: lastEnd,
+      })
+      recorded = lastEnd
+      return true
     }
-    await this.registry.unbindAndStopMember(this.ctx, member.name)
+    recordBoundary()
+    if (liveAgent !== undefined) await flushLiveSession(this.ctx, liveAgent)
+    await this.registry.unbindAndStopMember(this.ctx, member.name, async (agent) => {
+      await agent.whenIdle()
+      if (recordBoundary()) await flushLiveSession(this.ctx, agent)
+    })
     const persistence = this.ctx.reflect.get('sessionPersistence') as
       { readonly flush?: () => Promise<void> } | undefined
     if (persistence !== undefined && typeof persistence.flush === 'function') {
       await persistence.flush().catch(() => undefined)
     }
+    recordBoundary()
   }
 
   async cleanupFailedMember(memberName: string): Promise<void> {

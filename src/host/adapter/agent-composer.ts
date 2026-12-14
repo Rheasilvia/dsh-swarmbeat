@@ -184,13 +184,23 @@ export class DshAgentComposer {
             set?: (target: Agent, path: string) => Promise<string>
           }
         | undefined
-      if (spec.workspace.kind !== 'inherit' || wd?.get?.(agent.session) !== spec.workspace.path) {
-        await wd?.set?.(agent, spec.workspace.path)
-      }
-      if (spec.forked && wd?.get?.(agent.session) !== spec.workspace.path) {
+      try {
+        const matches = () =>
+          typeof wd?.get === 'function' && wd.get(agent.session) === spec.workspace?.path
+        if (spec.workspace.kind !== 'inherit' || !matches()) {
+          if (typeof wd?.set === 'function') {
+            await wd.set(agent, spec.workspace.path)
+          } else if (spec.forked) {
+            throw new Error('working directory setter unavailable')
+          }
+        }
+        if (spec.forked && !matches()) throw new Error('working directory not confirmed')
+      } catch (cause) {
+        if (!spec.forked) throw cause
         throw new SwarmAddCodedError(
           'fork_boundary_unsupported',
           `cannot verify the workspace for forked worker ${JSON.stringify(spec.memberName)}`,
+          { cause },
         )
       }
     }

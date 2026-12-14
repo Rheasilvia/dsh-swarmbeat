@@ -82,15 +82,21 @@ export function captureDshForkCursor(
   }
   const sourceState = deriveForkSourceState(source)
   if (sourceState !== 'active') {
+    const turnEnd = source.dsh_last_turn_end
+    if (turnEnd !== undefined && (!Number.isSafeInteger(turnEnd) || turnEnd < 0)) {
+      return {
+        ok: false,
+        code: 'source_unavailable',
+        reason: `cannot fork ${JSON.stringify(source.name)}: invalid recorded turn boundary`,
+      }
+    }
     return {
       ok: true,
       value: {
         sourceName: source.name,
         sourceSessionId,
         exclusiveOffset: null,
-        ...(source.dsh_last_turn_end !== undefined
-          ? { requiredTurnEnd: source.dsh_last_turn_end }
-          : {}),
+        ...(turnEnd !== undefined ? { requiredTurnEnd: turnEnd } : {}),
         sourceState,
       },
     }
