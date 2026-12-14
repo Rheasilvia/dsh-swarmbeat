@@ -17,6 +17,12 @@ Use the [runner guide](../../../tests/integration/harbor/README.md) for commands
 
 ## Interpret the pilot
 
-Keep the candidate fixed across three alternating pairs per task. Count correct direct deliveries and valid `stalled_without_done` passes. Require worker participation only in explicit delegation probes. Report acceptance, measured participation and completion separately. Retain invalid, missing and timed-out trials. Compare paired outcomes and missed checks per task before time and cost.
+Keep the candidate fixed across three alternating pairs per task. Count correct direct deliveries and valid `stalled_without_done` passes. Require worker participation only in explicit delegation probes. Report acceptance, measured participation and completion separately. Retain invalid, missing and timed-out trials. Compare paired outcomes and missed checks per task before time and cost. Check for a shared cause across misses and label offline sensitivity analyses separately, since missed checks alone cannot establish context loss.
 
 Recheck each new critical miss in an independent matched pair within authorization. A repeated miss while the baseline passes blocks adoption. Keep the shipped policy on inconclusive evidence. Development screening cannot establish release readiness. Follow [ADR-0018](../../../docs/adr/0018-harbor-evaluation-architecture-and-adoption-gates.md) for frozen held-out, external and packed-source verification.
+
+## Diagnose timeouts on large tasks
+
+Preserve the original plan, runs and scores, including timeouts. Select only a few original pairs where at least one arm timed out. Freeze their pair IDs and a modestly longer trial deadline (for example, 900 s after 600 s) in a separate diagnostic plan. Keep the same tasks, locks and all other trial settings. Repeat preflight and scripted replay in a fresh directory. Deduct spend and outstanding reservations across prior ledgers from the authorized cap.
+
+Run one matched pair per selected case, with both arms in their original order and a fresh profile per trial. Report these results separately. Independent generations cannot isolate the effect of extra time or replace pilot scores. A new formal pilot at the longer deadline requires fresh replay and full baseline calibration.
