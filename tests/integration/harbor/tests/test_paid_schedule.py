@@ -149,6 +149,28 @@ def run_offline(monkeypatch, calibration, trial, jobs=1):
     schedule.run_schedule(plan, {"corrected": root}, root, jobs=jobs, limit=15)
 
 
+@pytest.mark.parametrize("stale", [False, True])
+def test_completed_calibration_resume_restores_difficulty_without_new_trials(
+    calibration, monkeypatch, stale
+):
+    plan, root = calibration
+    report = root / "difficulty.json"
+    for index in range(12):
+        billed_attempt(plan, root, index, int(index < 6))
+    if stale:
+        report.write_text("{}")
+
+    def unexpected_trial(*args, **kwargs):
+        pytest.fail("Completed calibration must not dispatch another trial")
+
+    run_offline(monkeypatch, calibration, unexpected_trial)
+    progress = json.loads(report.read_text())
+    assert len(progress) == 6
+    assert all(
+        t["attempted"] == 2 and t["status"] == "ready" for t in progress.values()
+    )
+
+
 def test_a_slow_partial_attempt_does_not_block_other_tasks(calibration, monkeypatch):
     plan, root = calibration
     writing = Event()
