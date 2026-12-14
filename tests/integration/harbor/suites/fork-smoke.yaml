@@ -1,0 +1,7 @@
+track: A
+verifier: separate
+tasks:
+  - id: fork-smoke
+    split: dev
+    category: delegation
+    sha256: 88dfb26e66b0ea3723805a6e51da0b2c44e073ba31ee9124122519ef4e83b441
