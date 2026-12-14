@@ -11,14 +11,14 @@ import type { AssembledPromptSection } from '@shared/prompts'
 import { isQuotaError, SwarmAddCodedError, type SwarmOrchestrator } from '@host/swarm'
 import {
   buildSwarmToolsForMember,
-  COORDINATOR_DENIED_BUILTIN_TOOLS,
   SWARM_DENIED_BUILTIN_TOOLS,
 } from '../plugins/tool-definitions.ts'
 import { grantSessionWritableRoot, makeBoardWakeMessage, safeSectionOrder } from './helpers.ts'
 import type { DshSessionRegistry } from './session-registry.ts'
 
-function restrictBuiltinTools(agent: Agent, deny: readonly string[]): () => void {
+function restrictBuiltinTools(agent: Agent): () => void {
   const { tools } = agent.ctx
+  const deny = [...SWARM_DENIED_BUILTIN_TOOLS]
   try {
     return tools.restrict({ deny })
   } catch (error) {
@@ -84,10 +84,7 @@ export class DshAgentComposer {
 
   applyCoordinatorRestriction(rootAgent: Agent): void {
     if (this.coordinatorRestrictionDisposer !== null) return
-    this.coordinatorRestrictionDisposer = restrictBuiltinTools(
-      rootAgent,
-      COORDINATOR_DENIED_BUILTIN_TOOLS,
-    )
+    this.coordinatorRestrictionDisposer = restrictBuiltinTools(rootAgent)
   }
 
   releaseCoordinatorRestriction(): void {
@@ -175,7 +172,7 @@ export class DshAgentComposer {
       spec.memberName,
       agent.ctx.tools.register(tools.read_board),
       agent.ctx.tools.register(tools.swarm_wait),
-      restrictBuiltinTools(agent, SWARM_DENIED_BUILTIN_TOOLS),
+      restrictBuiltinTools(agent),
     )
 
     this.registerPromptSections(agent, spec.baseSystemPrompt, spec.promptSections, spec.memberName)

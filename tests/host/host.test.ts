@@ -1366,17 +1366,21 @@ describe('host package', () => {
     expect(rootSession.restrictions[0]?.deny).toContain('interrupt_agent')
     expect(rootSession.restrictions[0]?.deny).toContain('wait_agent')
     expect(rootSession.restrictions[0]?.deny).toContain('session_send_message')
-    const executionTools = [
-      'write',
-      'edit',
-      'apply_patch',
-      'bash',
-      'pwsh',
-      'terminal_send',
-      'workflow',
-    ]
-    expect(rootSession.restrictions[0]?.deny).toEqual(expect.arrayContaining(executionTools))
-    expect(rootSession.restrictions[0]?.deny).not.toContain('read')
+    const expectExecutionToolsUnrestricted = () => {
+      for (const name of [
+        'read',
+        'write',
+        'edit',
+        'apply_patch',
+        'bash',
+        'pwsh',
+        'terminal_send',
+        'workflow',
+      ]) {
+        expect(rootSession.restrictions[0]?.deny).not.toContain(name)
+      }
+    }
+    expectExecutionToolsUnrestricted()
 
     const rootExec = {
       agent: rootSession.agent,
@@ -1391,9 +1395,7 @@ describe('host package', () => {
     const workerHandle = mock.agents.get(workerId)!
     expect(workerHandle.restrictions[0]?.deny).toContain('send_message')
     expect(workerHandle.restrictions[0]?.deny).toContain('list_agents')
-    for (const name of executionTools) {
-      expect(workerHandle.restrictions[0]?.deny).not.toContain(name)
-    }
+    expect(workerHandle.restrictions[0]?.deny).toEqual(rootSession.restrictions[0]?.deny)
 
     for (const statusListener of rootSession.statusListeners) {
       statusListener({ agent: rootSession.agent, status: 'running' })
@@ -1447,7 +1449,7 @@ describe('host package', () => {
     } as CommandInvocation)
 
     expect(rootSession.restrictions).toHaveLength(1)
-    expect(rootSession.restrictions[0]?.deny).toEqual(expect.arrayContaining(executionTools))
+    expectExecutionToolsUnrestricted()
     expect(rootSession.restrictions[0]?.deny).toContain('send_message')
   })
 

@@ -127,7 +127,7 @@ Check that SwarmBeat is enabled in **Plugins** and that ordinary chat works with
 
 ### How does the coordinator delegate?
 
-Every `/beat` round requires at least one worker, even for a simple request like `/beat Find the required Node version in this README`. The coordinator assigns tasks, tracks progress and summarizes results. Workers investigate, edit code, integrate changes and run checks.
+Every `/beat` round requires at least one worker, even for a simple request like `/beat Find the required Node version in this README`. Workers handle implementation, builds, tests and fixes. The coordinator assigns tasks, tracks progress, integrates completed changes, checks the combined result and reports back.
 
 For complex tasks, the coordinator groups dependent steps and assigns independent work in parallel. When you reopen a round, the coordinator can give follow-up work to the original worker if its session can resume.
 

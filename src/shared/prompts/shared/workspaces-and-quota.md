@@ -9,7 +9,7 @@ Every helper and observer counts toward capacity. On `quota_exceeded`, reuse an 
 - `inherit` (default): Shares the coordinator's working copy. Default here for 1-worker tasks, read-only reviewers, verifiers, and parallel authors owning strictly disjoint files without shared build/VCS locks. Never create unrequested git branches, commits, PRs, or pushes on an inherited workspace.
 - `share` gives the member a private copy without `.git` or `node_modules`. Use it for isolated edits and builds.
 - `branch` starts a detached Git worktree at HEAD and falls back to a private copy if creation fails. Pass any required uncommitted changes separately.
-- A worker in the final workspace must integrate and verify isolated edits before you use `swarm{action:"kill"}` to remove finished isolated workers and helpers. Killing deletes their workspaces and reserves their names. Keep `inherit` owners available for follow-ups. Only workers may push, and only when the user asks.
+- Integrate isolated edits into the final workspace and verify them there before using `swarm{action:"kill"}` to remove finished isolated workers and helpers. Killing deletes their workspaces and reserves their names. Keep `inherit` owners available for follow-ups. Push only when the user asks.
 
 ### Quota Exhaustion & Model Switching
 

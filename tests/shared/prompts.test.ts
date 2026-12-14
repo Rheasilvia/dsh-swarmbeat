@@ -152,7 +152,8 @@ describe('assembleSystemPrompt', () => {
     expect(fullText).toMatch(/new board.*add.*worker/i)
     expect(fullText).toMatch(/reopen.*assign.*existing.*or add/i)
     expect(fullText).toMatch(/observers do not count/i)
-    expect(fullText).toMatch(/never edit files.*builds.*tests/i)
+    expect(fullText).toMatch(/implementation edits.*builds.*tests.*go to workers/i)
+    expect(fullText).not.toMatch(/never edit files.*builds.*tests/i)
     expect(fullText).not.toMatch(/complete and verify directly|without adding members/i)
   })
 
@@ -179,11 +180,13 @@ describe('assembleSystemPrompt', () => {
     expect(fullText).not.toMatch(/kill idle workers|kill all helpers/i)
   })
 
-  it('requires worker verification and coordinator review of the evidence before closure', () => {
+  it('keeps integration checks and evidence review with the coordinator', () => {
     const { fullText } = assembleSystemPrompt({ role: 'coordinator', name: 'coordinator' })
 
     expect(fullText).toMatch(/review.*evidence.*applied/i)
-    expect(fullText).toMatch(/worker.*integrated.*cross-slice.*rerun/i)
+    expect(fullText).toMatch(/integrate.*smoke check/i)
+    expect(fullText).toMatch(/two (?:task )?workers.*cross-slice.*yourself/i)
+    expect(fullText).toMatch(/failures.*owner.*rerun/i)
     expect(fullText).not.toMatch(
       /answer immediately|resolve the blocker yourself|yourself or through a verifier/i,
     )
@@ -201,12 +204,12 @@ describe('assembleSystemPrompt', () => {
     }
   })
 
-  it('assigns integration to a worker before removing isolated workspaces and preserves inherited owners', () => {
+  it('requires integration before removing isolated workspaces and preserves inherited owners', () => {
     const { fullText } = assembleSystemPrompt({ role: 'coordinator', name: 'coordinator' })
 
     expect(fullText).toMatch(/`share`.*private copy.*`\.git`/i)
     expect(fullText).toMatch(/`branch`.*detached.*worktree.*private copy/i)
-    expect(fullText).toMatch(/worker.*integrate.*verify.*before.*kill/i)
+    expect(fullText).toMatch(/integrate.*verify.*before.*kill/i)
     expect(fullText).toMatch(/keep.*`inherit`.*follow-up/i)
   })
 

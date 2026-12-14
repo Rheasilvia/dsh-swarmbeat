@@ -35,20 +35,6 @@ export const SWARM_DENIED_BUILTIN_TOOLS = [
   'team_task_delete',
 ] as const
 
-export const COORDINATOR_DENIED_BUILTIN_TOOLS = [
-  ...SWARM_DENIED_BUILTIN_TOOLS,
-  'write',
-  'edit',
-  'multi_edit',
-  'apply_patch',
-  'str_replace_editor',
-  'bash',
-  'pwsh',
-  'terminal_open',
-  'terminal_send',
-  'workflow',
-] as const
-
 export type MemberToolSet = Readonly<Record<SwarmToolName, ToolDefinition>>
 
 export function buildSwarmToolsForMember(
@@ -66,7 +52,7 @@ export function buildSwarmToolsForMember(
         enum: ['status', 'models', 'add', 'model', 'kill', 'title', 'channel'],
         description:
           memberName === 'coordinator'
-            ? 'During /beat, delegate every goal to a task worker. Add one or reassign an existing owner by mention. Workers handle edits and checks.'
+            ? 'During /beat, delegate every goal to a task worker. Add one or reassign an existing owner by mention.'
             : 'Swarm action to perform.',
       },
       name: { type: 'string', description: 'Worker or group name.' },
