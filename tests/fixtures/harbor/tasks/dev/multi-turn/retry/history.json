@@ -1,0 +1,5 @@
+{
+  "phase": "pre",
+  "marker": "OCHRE-628",
+  "prompt": "The named export retry({status, attempt, headers}) must return null when ineligible and {delay,headers} otherwise. Only retry 429 and 503. A network failure is represented by null. Attempts are zero-based nonnegative integers. Use five retries with a 300 ms initial delay. Do not mutate input. Preserve supplied headers but always replace or add the case-sensitive correlation header X-Route with OCHRE-628. Remember these requirements for the implementation turn."
+}

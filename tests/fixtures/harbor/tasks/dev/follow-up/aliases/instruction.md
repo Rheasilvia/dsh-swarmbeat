@@ -1,0 +1,1 @@
+Extend the alias reader that the waiting editor worked on. Keep their agreed escaping rules and filtering behavior. Add support for an unescaped vertical bar as an additional delimiter, including consecutive mixed delimiters. A backslash followed by a literal bar must preserve that bar. Keep the named export splitAliases(text) in aliases.ts. Edit only aliases.ts.
