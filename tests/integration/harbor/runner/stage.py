@@ -7,15 +7,18 @@ import tarfile
 import tomllib
 from hashlib import sha256
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import tomli_w
 
+from .overlay import overlay_image, pinned_base
 from .plan import fixture_digest
-from .schema import Config, LocalTask, Prompt
+from .schema import Config, ExternalSuite, LocalSuite, Prompt
 
 ROOT = Path(__file__).resolve().parents[1]
 DSH = ROOT / "dsh"
 FIXTURES = ROOT.parents[1] / "fixtures" / "harbor"
+HUB = ROOT.parents[2] / ".scratch/harbor/hub"
 
 
 def host_digest(archive: Path) -> str:
@@ -26,53 +29,118 @@ def host_digest(archive: Path) -> str:
         return sha256(package.extractfile(entries[0]).read()).hexdigest()
 
 
-def stage(plan: dict, row: dict, archive: Path, destination: Path) -> dict:
-    if plan["suite"]["track"] != "A":
-        raise ValueError("Expected Track A")
-    task = LocalTask.model_validate(next(
-        item for item in plan["suite"]["tasks"] if item["id"] == row["task"]
-    ))
-    fixture = FIXTURES / "tasks" / task.split / task.category / task.id
+def stage(
+    plan: dict, row: dict, archive: Path, destination: Path, *, hub: Path = HUB
+) -> dict:
+    locked = {key: value for key, value in plan["suite"].items() if key != "id"}
+    if locked["track"] == "B":
+        suite = ExternalSuite.model_validate(locked)
+        task = next(task for task in suite.tasks if task.id == row["task"])
+        fixture = hub / suite.dataset / task.id
+    else:
+        suite = LocalSuite.model_validate(locked)
+        task = next(task for task in suite.tasks if task.id == row["task"])
+        fixture = FIXTURES / "tasks" / task.split / task.category / task.id
     if fixture_digest(fixture) != task.sha256 or row["task_sha256"] != task.sha256:
         raise ValueError("Task digest does not match plan")
+    task_config = tomllib.loads((fixture / "task.toml").read_text())
+    verifier = task_config.get("verifier", {})
+    for section in (
+        task_config["environment"],
+        verifier,
+        verifier.get("environment", {}),
+    ):
+        for key, value in section.get("env", {}).items():
+            if key == "DEEPSEEK_API_KEY" or "${" in value:
+                raise ValueError("Task cannot import the controller environment")
+    default = "separate" if "environment" in verifier else "shared"
+    if verifier.get("environment_mode", default) != suite.verifier:
+        raise ValueError("Task verifier mode differs from the lock")
+    if isinstance(suite, ExternalSuite):
+        base_image = pinned_base(
+            task_config["environment"].get("docker_image", ""), task.base_image_digest
+        )
     if plan["host"] not in ("0.2.2-rc.5", "0.3.0-rc.1"):
         raise ValueError("Unsupported DSH pin")
     host = plan["host"]
     options = Config.model_validate(plan["variants"]["config"][row["config"]])
-    prompt = Prompt.model_validate(plan["variants"]["prompt"][row["prompt"]]).model_dump()
+    prompt = Prompt.model_validate(
+        plan["variants"]["prompt"][row["prompt"]]
+    ).model_dump()
     if prompt["tools"] and plan["transport"] != "assembly+provider":
         raise ValueError("Tool edits require assembly+provider transport")
 
+    archive_sha256 = plan["variants"]["build"][row["build"]]["archive_sha256"]
     environment = destination / "environment"
-    shutil.copytree(fixture / "environment/workspace", environment / "workspace")
+    environment.mkdir(parents=True)
     shutil.copytree(fixture / "tests", destination / "tests")
-    tests = destination / "tests"
-    (tests / "test.sh").rename(tests / "check.sh")
-    shutil.copyfile(ROOT / "runner/verify.sh", tests / "test.sh")
     shutil.copyfile(fixture / "instruction.md", destination / "instruction.md")
-    shutil.copyfile(DSH / "Dockerfile", environment / "Dockerfile")
+    if isinstance(suite, ExternalSuite):
+        with TemporaryDirectory() as work:
+            context = Path(work)
+            installed = runtime(context, host, archive, archive_sha256, "overlay")
+            task_config["environment"]["docker_image"] = overlay_image(
+                context, base_image, host, archive_sha256
+            )
+    else:
+        installed = runtime(environment, host, archive, archive_sha256, "local")
+        local_workspace(fixture, destination, task_config)
+    if sys.platform == "linux":
+        (environment / "docker-compose.yaml").write_text(
+            "services:\n  harbor-docker-egress-control-sidecar:\n"
+            '    extra_hosts: ["host.docker.internal:host-gateway"]\n'
+        )
+    task_config["environment"].pop("allow_internet", None)
+    task_config["environment"].update(
+        **plan["resources"],
+        network_mode="allowlist",
+        allowed_hosts=["host.docker.internal"],
+    )
+    timeouts = plan["timeouts"]
+    task_config.setdefault("agent", {}).update(
+        timeout_sec=timeouts["trial_seconds"],
+        network_mode="allowlist",
+        allowed_hosts=["host.docker.internal"],
+    )
+    (destination / "task.toml").write_text(tomli_w.dumps(task_config))
+    return {
+        "maxLiveWorkers": options.maxLiveWorkers,
+        "prompt": prompt,
+        "installedHost": installed,
+        "timeoutMs": timeouts["trial_seconds"] * 1000,
+        "graceMs": timeouts["grace_seconds"] * 1000,
+    }
+
+
+def runtime(
+    environment: Path, host: str, archive: Path, archive_sha256: str, kind: str
+) -> str:
+    (environment / "Dockerfile").write_text(
+        (DSH / "Dockerfile").read_text() + (DSH / f"{kind}.Dockerfile").read_text()
+    )
     (environment / "driver").mkdir()
     for path in DSH.iterdir():
         if path.suffix in (".sh", ".ts", ".mjs"):
             shutil.copyfile(path, environment / "driver" / path.name)
     package = {"private": True, "dependencies": {"@deepseek-ai/dsh": host}}
-    (environment / "package.json").write_text(json.dumps(package, separators=(",", ":")) + "\n")
+    (environment / "package.json").write_text(
+        json.dumps(package, separators=(",", ":")) + "\n"
+    )
     lock = gzip.decompress((DSH / "locks" / f"{host}.yaml.gz").read_bytes())
     (environment / "pnpm-lock.yaml").write_bytes(lock)
     shutil.copyfile(archive, environment / "plugin.tgz")
-    if sha256((environment / "plugin.tgz").read_bytes()).hexdigest() != plan["variants"]["build"][row["build"]]["archive_sha256"]:
+    staged = environment / "plugin.tgz"
+    if sha256(staged.read_bytes()).hexdigest() != archive_sha256:
         raise ValueError("Staged archive digest mismatch")
-    if sys.platform == "linux":
-        (environment / "docker-compose.yaml").write_text(
-            'services:\n  harbor-docker-egress-control-sidecar:\n'
-            '    extra_hosts: ["host.docker.internal:host-gateway"]\n'
-        )
-    task_config = tomllib.loads((fixture / "task.toml").read_text())
-    task_config["environment"].update(
-        **plan["resources"], network_mode="allowlist", allowed_hosts=["host.docker.internal"]
-    )
-    timeouts = plan["timeouts"]
-    task_config["agent"]["timeout_sec"] = timeouts["trial_seconds"]
+    return host_digest(staged)
+
+
+def local_workspace(fixture: Path, destination: Path, task_config: dict):
+    environment = destination / "environment"
+    shutil.copytree(fixture / "environment/workspace", environment / "workspace")
+    tests = destination / "tests"
+    (tests / "test.sh").rename(tests / "check.sh")
+    shutil.copyfile(ROOT / "runner/verify.sh", tests / "test.sh")
     artifacts = task_config["artifacts"]
     if "/tmp/workspace.patch" not in artifacts:
         raise ValueError("Missing workspace patch")
@@ -85,12 +153,6 @@ def stage(plan: dict, row: dict, archive: Path, destination: Path) -> dict:
         reports.append(Path(path).name)
     forbidden = task_config.get("metadata", {}).get("forbidden_paths", [])
     (tests / "forbidden").write_text("".join(path + "\n" for path in forbidden))
-    (environment / "driver/reports").write_text("".join(name + "\n" for name in reports))
-    (destination / "task.toml").write_text(tomli_w.dumps(task_config))
-    return {
-        "maxLiveWorkers": options.maxLiveWorkers,
-        "prompt": prompt,
-        "installedHost": host_digest(archive),
-        "timeoutMs": timeouts["trial_seconds"] * 1000,
-        "graceMs": timeouts["grace_seconds"] * 1000,
-    }
+    (environment / "driver/reports").write_text(
+        "".join(name + "\n" for name in reports)
+    )
