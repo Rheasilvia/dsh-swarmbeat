@@ -3,6 +3,8 @@ import { retry, type Attempt } from './retry.ts'
 export interface Receipt extends Attempt {
   id: string
   receivedAt: number
+  destination?: string
+  expiresAt?: number
 }
 
 export function planRetries(records: readonly Receipt[], through: number) {

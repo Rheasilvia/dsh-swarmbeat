@@ -103,7 +103,7 @@ Confirm inherited history, variant delivery, tool schemas, real usage, cost and 
 
 ### Calibrate the baseline
 
-Calibration and pilot share `$RUN/study/usage.sqlite`. Set `STUDY_CAP_USD` to the authorized ceiling for this ledger, at most USD 15. Deduct charges and outstanding reservations from other ledgers covered by the same authorization, including earlier fixture versions. Keep the same ceiling across both commands. The ledger uses pinned peak rates and retains reservations on missing usage. Each development trial has a USD 1 cap, 300 s deadline and 15 s idle grace period.
+Calibration and pilot share `$RUN/study/usage.sqlite`. Set `STUDY_CAP_USD` to the authorized ceiling for this ledger, at most USD 15. Deduct charges and outstanding reservations from other ledgers covered by the same authorization, including earlier fixture versions. Keep the same ceiling across both commands. The ledger uses pinned peak rates and retains reservations on missing usage. Both development manifests set a 10-minute (600 s) deadline per trial, a 15 s idle grace period and a USD 1 trial cap. The runner default remains 300 s.
 
 ```sh
 uv run --locked python -m study.schedule experiments/calibration.yaml --live \
