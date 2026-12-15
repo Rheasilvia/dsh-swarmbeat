@@ -16,10 +16,11 @@ The first check verifies the zero-comment policy, dependency boundaries, lint, t
 
 Choose the prefix by the purpose of the branch.
 
-| Purpose                                                  | Pattern        | Example                |
-| -------------------------------------------------------- | -------------- | ---------------------- |
-| Development, including specifications and implementation | `dev/<topic>`  | `dev/fork-scheduling`  |
-| Dedicated testing, regression checks, or experiments     | `test/<topic>` | `test/fork-scheduling` |
+| Purpose                                                  | Pattern        | Example                  |
+| -------------------------------------------------------- | -------------- | ------------------------ |
+| Development, including specifications and implementation | `dev/<topic>`  | `dev/fork-scheduling`    |
+| Bug fixes                                                | `fix/<topic>`  | `fix/cold-resume-preset` |
+| Dedicated testing, regression checks, or experiments     | `test/<topic>` | `test/fork-scheduling`   |
 
 Reusing the topic makes a related pair easy to find. Tests that accompany a feature can stay with the implementation on its development branch.
 

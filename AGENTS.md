@@ -4,7 +4,7 @@
 
 ## Git branches
 
-Use `dev/<topic>` for development and specifications. Use `test/<topic>` for dedicated testing and experiment branches. See [branch naming](CONTRIBUTING.md#branch-naming).
+Use `dev/<topic>` for development and specifications, `fix/<topic>` for bug fixes, and `test/<topic>` for dedicated testing and experiment branches. See [branch naming](CONTRIBUTING.md#branch-naming).
 
 ## Agent skills
 
