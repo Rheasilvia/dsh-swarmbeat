@@ -130,7 +130,6 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
     let agent: Agent | null
     if (delivery.kind === 'assignment') {
       if (this.disposed) throw new Error('cannot dispatch an assignment after swarm disposal')
-      if (this.registry.consumeInitialDelivered(member.name)) return
       agent = this.registry.resolveAgentByName(this.ctx, member.name)
       if (agent === null) throw new Error(`cannot dispatch to unavailable worker @${member.name}`)
     } else {
@@ -256,9 +255,6 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
       const pending = this.registry.consumePendingSetup(agent.id)
       if (pending === undefined) return
       this.registry.bindMemberSession(pending.spec.name, agent.id)
-      if (pending.viaStartActivation) {
-        this.registry.markInitialDelivered(pending.spec.name)
-      }
       await this.composer.composeMember(agent, {
         memberName: pending.spec.name,
         forked: pending.spec.forkFrom !== null,

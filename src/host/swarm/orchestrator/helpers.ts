@@ -3,9 +3,7 @@ import {
   deriveMemberState,
   isAuxiliaryMember,
   parseMentions,
-  resolveEffectiveRole,
   type SwarmMemberRecord,
-  type SwarmMemberRole,
   type SwarmModelDescriptor,
 } from '@shared'
 import type { WakeLogger } from '@host/wake'
@@ -82,10 +80,6 @@ export function buildPlannedRequests(
     return out
   }
   return [{ name: baseName, brief, slice: null }]
-}
-
-export function resolveMemberRole(name: string): SwarmMemberRole {
-  return resolveEffectiveRole({ name })
 }
 
 export function resolveRequestedModel(

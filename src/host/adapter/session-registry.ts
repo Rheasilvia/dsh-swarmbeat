@@ -40,7 +40,6 @@ function normalizeDshSubagentName(
 export interface PendingMemberSetup {
   readonly spec: CreateMemberSpec
   readonly dshSubagentName: string
-  readonly viaStartActivation: boolean
 }
 
 export class DshSessionRegistry {
@@ -49,7 +48,6 @@ export class DshSessionRegistry {
   private readonly allocatedSubagentNames = new Set<string>()
   private readonly memberToSubagentName = new Map<string, string>()
   private readonly pendingSetups = new Map<SessionId, PendingMemberSetup>()
-  private readonly initialDelivered = new Set<string>()
   private composedAgents = new WeakSet<Agent>()
   private readonly childCleanups = new Map<string, () => Promise<void> | void>()
   private readonly memberDisposers = new Map<string, Array<() => void>>()
@@ -105,14 +103,6 @@ export class DshSessionRegistry {
   sessionIdOf(memberName: string | null | undefined): SessionId | undefined {
     if (memberName === null || memberName === undefined) return undefined
     return this.memberToSession.get(memberName.toLowerCase())
-  }
-
-  markInitialDelivered(memberName: string): void {
-    this.initialDelivered.add(memberName.toLowerCase())
-  }
-
-  consumeInitialDelivered(memberName: string): boolean {
-    return this.initialDelivered.delete(memberName.toLowerCase())
   }
 
   hasComposed(agent: Agent): boolean {
@@ -202,7 +192,6 @@ export class DshSessionRegistry {
       this.sessionToMember.delete(sessionId)
       this.memberToSession.delete(lower)
     }
-    this.initialDelivered.delete(lower)
   }
 
   async rollbackMember(
@@ -264,7 +253,6 @@ export class DshSessionRegistry {
     this.sessionToMember.clear()
     this.allocatedSubagentNames.clear()
     this.memberToSubagentName.clear()
-    this.initialDelivered.clear()
     this.composedAgents = new WeakSet<Agent>()
   }
 }

@@ -23,13 +23,14 @@ import {
 } from '@host/wake'
 import { WorkspaceManager } from '@host/workspace'
 import type { SwarmAgentAdapter, SwarmTurnDelivery } from '../adapter.ts'
-import { dispatchToolCommand, type CommandRuntime } from './commands.ts'
+import { dispatchToolCommand, type CommandContext } from './commands.ts'
 import {
   isSwarmStalledForMonitor,
   type EnsureCoordinatorOptions,
   type SwarmOrchestratorOptions,
 } from './helpers.ts'
 import { SwarmLifecycle } from './lifecycle.ts'
+import { WorkerSpawner } from './worker-spawner.ts'
 
 export class SwarmOrchestrator {
   readonly dir: string
@@ -48,7 +49,8 @@ export class SwarmOrchestrator {
   private readonly activeMonitorTimers = new Set<string>()
   private readonly inFlightMonitorTicks = new Set<string>()
   private readonly lifecycle: SwarmLifecycle
-  private readonly commandRuntime: CommandRuntime
+  private readonly spawner: WorkerSpawner
+  private readonly commandContext: CommandContext
   private closed = false
 
   constructor(options: SwarmOrchestratorOptions) {
@@ -98,24 +100,27 @@ export class SwarmOrchestrator {
       emitStateChanged: () => this.emitStateChanged(),
       promptCapabilities: this.promptCapabilities,
     })
-    this.commandRuntime = {
+    this.spawner = new WorkerSpawner({
+      board: this.board,
+      workspaces: this.workspaces,
+      adapter: this.adapter,
+      maxLiveWorkers: this.maxLiveWorkers,
+      artifactDir: this.artifactDir,
+      isClosed: () => this.isClosed(),
+      isClosingOrFinished: () => this.lifecycle.isClosingOrFinished(),
+      startMonitorTimer: (name: string) => this.startMonitorTimer(name),
+      promptCapabilities: this.promptCapabilities,
+    })
+    this.commandContext = {
       board: this.board,
       wake: this.wake,
       workspaces: this.workspaces,
       adapter: this.adapter,
       lifecycle: this.lifecycle,
-      maxLiveWorkers: this.maxLiveWorkers,
-      finishPending: false,
-      pendingAdds: 0,
-      reservedWorkerNames: new Set(),
-      missedMentions: new Map(),
-      artifactDir: this.artifactDir,
+      spawner: this.spawner,
       openBoard: () => this.openBoard(),
-      isClosed: () => this.isClosed(),
-      startMonitorTimer: (name: string) => this.startMonitorTimer(name),
       stopMonitorTimer: (name: string) => this.stopMonitorTimer(name),
       emitStateChanged: () => this.emitStateChanged(),
-      promptCapabilities: this.promptCapabilities,
     }
   }
 
@@ -148,7 +153,7 @@ export class SwarmOrchestrator {
     toolName: string,
     rawArgs: Readonly<Record<string, unknown>>,
   ): Promise<Readonly<Record<string, unknown>>> {
-    return dispatchToolCommand(this.commandRuntime, memberName, toolName, rawArgs)
+    return dispatchToolCommand(this.commandContext, memberName, toolName, rawArgs)
   }
 
   checkStop(memberName: string): StopCheckResult {

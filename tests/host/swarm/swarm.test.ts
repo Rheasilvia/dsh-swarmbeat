@@ -2510,4 +2510,206 @@ describe('swarm package', () => {
       .join('\n')
     expect(betaNextConv).toContain('STOPPED_CLOSED_FACT')
   })
+
+  it('runs generic board-field fork availability check only when captureForkCursor is omitted', async () => {
+    const root = createTempDir()
+    dirs.push(root)
+    const swarmDir = join(root, 'swarm-generic-fork-fallback')
+    const base = new ScriptedSwarmAdapter({
+      swarmDir,
+      workspaceRoot: root,
+      models: ['mock-fast'],
+    })
+    const adapter: SwarmAgentAdapter = {
+      createCoordinator: (spec) => base.createCoordinator(spec),
+      createMember: (spec) => base.createMember(spec),
+      deliverTurn: (member, delivery) => base.deliverTurn(member, delivery),
+      switchModel: (member, model, notice) => base.switchModel(member, model, notice),
+      stopMember: (member) => base.stopMember(member),
+      cleanupFailedMember: (memberName) => base.cleanupFailedMember(memberName),
+      listModels: () => base.listModels(),
+      startMonitorTimer: (name, intervalMs, onTick) =>
+        base.startMonitorTimer(name, intervalMs, onTick),
+      stopMonitorTimer: (name) => base.stopMonitorTimer(name),
+    }
+    const orchestrator = new SwarmOrchestrator({
+      dir: swarmDir,
+      swarmId: 's-generic-fork-fallback',
+      workspaceRoot: root,
+      maxLiveWorkers: 5,
+      adapter,
+    })
+    swarms.push(orchestrator)
+
+    orchestrator.ensureCoordinator({ model: 'mock-fast' })
+    orchestrator.onTurnStart('coordinator')
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'starting-worker',
+      brief: 'still starting',
+    })
+    expectAddError(
+      await orchestrator.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'child-starting',
+        fork: 'starting-worker',
+        brief: 'should fail while starting',
+      }),
+      'source_unavailable',
+    )
+
+    orchestrator.board.addMember({
+      name: 'no-session',
+      role: 'worker',
+      conversation_id: null,
+      model: 'mock-fast',
+      status: 'waiting',
+      phase: 'waiting',
+      added_by: 'coordinator',
+    })
+    expectAddError(
+      await orchestrator.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'child-no-session',
+        fork: 'no-session',
+        brief: 'should fail without session id',
+      }),
+      'source_unavailable',
+    )
+
+    orchestrator.onTurnStart('starting-worker')
+    base.recordCompletedTurn('starting-worker', [{ role: 'assistant', content: 'GENERIC_OK' }])
+    expect(
+      await orchestrator.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'child-ok',
+        fork: 'starting-worker',
+        brief: 'should succeed with board conversation_id',
+      }),
+    ).toMatchObject({ ok: true })
+  })
+
+  it('skips deliverTurn when createMember returns initialTurnDelivered: true after running beforeActivate', async () => {
+    const root = createTempDir()
+    dirs.push(root)
+    const swarmDir = join(root, 'swarm-single-initial-delivery')
+    const base = new ScriptedSwarmAdapter({
+      swarmDir,
+      workspaceRoot: root,
+      models: ['mock-fast'],
+    })
+    const deliverTurnSpy = vi.fn((member, delivery) => base.deliverTurn(member, delivery))
+    const promptsAtActivation: Array<string | undefined> = []
+    const adapter = wrapScriptedAdapter(base, {
+      createMember: async (spec) => {
+        promptsAtActivation.push(await spec.beforeActivate?.())
+        const binding = base.createMember(spec)
+        return { ...binding, initialTurnDelivered: true }
+      },
+      deliverTurn: deliverTurnSpy,
+    })
+    const orchestrator = new SwarmOrchestrator({
+      dir: swarmDir,
+      swarmId: 's-single-initial-delivery',
+      workspaceRoot: root,
+      maxLiveWorkers: 4,
+      adapter,
+    })
+    swarms.push(orchestrator)
+
+    orchestrator.ensureCoordinator({ model: 'mock-fast' })
+    orchestrator.onTurnStart('coordinator')
+
+    const res = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      brief: 'single initial delivery',
+    })
+    expect(res).toMatchObject({ ok: true })
+    expect(promptsAtActivation).toEqual(['@alpha single initial delivery'])
+    expect(deliverTurnSpy).not.toHaveBeenCalled()
+    expect(orchestrator.board.head).toBe(1)
+    expect(orchestrator.board.member('alpha')?.last_read_seq).toBe(1)
+    expect(orchestrator.board.member('alpha')?.wait_since).toBe(1)
+  })
+
+  it('emits state changes for mutating channel actions only and not for list or invalid actions', async () => {
+    const root = createTempDir()
+    dirs.push(root)
+    const swarmDir = join(root, 'swarm-channel-state-changes')
+    const base = new ScriptedSwarmAdapter({
+      swarmDir,
+      workspaceRoot: root,
+      models: ['mock-fast'],
+    })
+    let stateChanges = 0
+    const adapter = wrapScriptedAdapter(base, {
+      onStateChanged: () => {
+        stateChanges += 1
+      },
+    })
+    const orchestrator = new SwarmOrchestrator({
+      dir: swarmDir,
+      swarmId: 's-channel-state',
+      workspaceRoot: root,
+      maxLiveWorkers: 4,
+      adapter,
+    })
+    swarms.push(orchestrator)
+
+    orchestrator.ensureCoordinator({ model: 'mock-fast' })
+    orchestrator.onTurnStart('coordinator')
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      brief: 'channel subscriber',
+    })
+
+    stateChanges = 0
+    await orchestrator.executeTool('coordinator', 'swarm', { action: 'channel', op: 'list' })
+    expect(stateChanges).toBe(0)
+
+    await expect(
+      orchestrator.executeTool('coordinator', 'swarm', {
+        action: 'channel',
+        op: 'create',
+        channel: 'Invalid_Name',
+      }),
+    ).rejects.toThrow()
+    expect(stateChanges).toBe(0)
+
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'channel',
+      op: 'create',
+      channel: 'api',
+      topic: 'API work',
+    })
+    expect(stateChanges).toBe(1)
+
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'channel',
+      op: 'subscribe',
+      channel: 'api',
+      name: 'alpha',
+    })
+    expect(stateChanges).toBe(2)
+
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'channel',
+      op: 'unsubscribe',
+      channel: 'api',
+      name: 'alpha',
+    })
+    expect(stateChanges).toBe(3)
+
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'channel',
+      op: 'archive',
+      channel: 'api',
+    })
+    expect(stateChanges).toBe(4)
+
+    await orchestrator.executeTool('coordinator', 'swarm', { action: 'channel', op: 'list' })
+    expect(stateChanges).toBe(4)
+  })
 })

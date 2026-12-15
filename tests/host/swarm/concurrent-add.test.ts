@@ -486,3 +486,41 @@ it('warns on post_message when earlier mentions are still unread', async () => {
   expect(pastOrdinaryPost).toMatchObject({ ok: true, warnings: [] })
   expect(swarm.board.member('alpha')?.last_read_seq).toBe(6)
 })
+
+it('serializes overlapping name reservations and quota across async listModels barriers and releases failed slots', async () => {
+  const { swarm, add } = setup(3)
+  const gate = Promise.withResolvers<void>()
+  let listCalls = 0
+  vi.spyOn(swarm.adapter, 'listModels').mockImplementation(async () => {
+    listCalls += 1
+    await gate.promise
+    return ['mock-fast'].map((id) => ({
+      id,
+      display_name: id,
+      quota_remaining: 92,
+      quota_resets: 'on the user plan cycle',
+    }))
+  })
+
+  const first = add('coordinator', 'team', { n: 2 })
+  const second = add('coordinator', 'team-2')
+  await vi.waitFor(() => expect(listCalls).toBe(2))
+  gate.resolve()
+
+  const [res1, res2] = await Promise.all([first, second])
+  expect([res1['ok'], res2['ok']].filter(Boolean)).toHaveLength(1)
+  const failed = res1['ok'] ? res2 : res1
+  expect(failed).toMatchObject({ ok: false, code: 'invalid_request' })
+
+  if (res1['ok']) {
+    expect(await add('coordinator', 'team-3')).toMatchObject({ ok: true })
+    expect(await add('coordinator', 'team-4')).toMatchObject({
+      ok: false,
+      code: 'quota_exceeded',
+    })
+  } else {
+    expect(await add('coordinator', 'team-1')).toMatchObject({ ok: true })
+    expect(await add('coordinator', 'team-3')).toMatchObject({ ok: true })
+  }
+  expect(swarm.board.liveWorkerCount()).toBe(3)
+})

@@ -68,7 +68,6 @@ export const SubagentActivationSpawnStrategy: DshMemberSpawnStrategy = {
     spawnCtx.registry.setPendingSetup(childId, {
       spec,
       dshSubagentName,
-      viaStartActivation: true,
     })
 
     try {
@@ -103,6 +102,7 @@ export const SubagentActivationSpawnStrategy: DshMemberSpawnStrategy = {
         conversationId: activation.childId,
         dshSubagentName,
         dshSessionId: activation.childId,
+        initialTurnDelivered: true,
       }
     } catch (error) {
       await spawnCtx.registry.rollbackMember(spawnCtx.ctx, spec.name, {
@@ -126,7 +126,6 @@ export const SeededAgentSpawnStrategy: DshMemberSpawnStrategy = {
     spawnCtx.registry.setPendingSetup(childId, {
       spec,
       dshSubagentName,
-      viaStartActivation: false,
     })
 
     try {

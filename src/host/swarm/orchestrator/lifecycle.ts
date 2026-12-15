@@ -1,8 +1,12 @@
-import type { Board, AddMemberInput, MemberMetadataPatch } from '@host/board'
+import type { AddMemberInput, AppendPostResult, Board, MemberMetadataPatch } from '@host/board'
 import { deriveMemberState, getRoleCapabilities, type SwarmMemberRecord } from '@shared'
 import { assembleSystemPrompt, type PromptCapabilities } from '@shared/prompts'
 import type { CreatedMemberBinding, SwarmAgentAdapter } from '../adapter.ts'
-import { isQuotaError, type EnsureCoordinatorOptions } from './helpers.ts'
+import {
+  hasTaskAssignmentThisRound,
+  isQuotaError,
+  type EnsureCoordinatorOptions,
+} from './helpers.ts'
 
 function formatCodeAndMessage(
   code: string | undefined,
@@ -63,6 +67,7 @@ export class SwarmLifecycle {
   private readonly stopAllMonitorTimers: () => void
   private readonly emitStateChanged: () => void
   private readonly promptCapabilities: Partial<PromptCapabilities> | undefined
+  private finishPending = false
 
   constructor(deps: SwarmLifecycleDeps) {
     this.board = deps.board
@@ -144,7 +149,39 @@ export class SwarmLifecycle {
     return added
   }
 
-  async finishSwarm(coordinator: SwarmMemberRecord, doneSeq: number): Promise<void> {
+  isClosingOrFinished(): boolean {
+    return this.finishPending || this.board.finished || this.isClosed()
+  }
+
+  async finishFromCoordinatorPost(
+    coordinator: SwarmMemberRecord,
+    options: {
+      readonly hasPendingAdds: boolean
+      readonly postMessage: () => Promise<AppendPostResult>
+    },
+  ): Promise<AppendPostResult> {
+    if (this.isClosingOrFinished()) {
+      throw new Error('the swarm is already closed')
+    }
+    if (options.hasPendingAdds) {
+      throw new Error('cannot finish while adding members')
+    }
+    if (!hasTaskAssignmentThisRound(this.board)) {
+      throw new Error(
+        'Delegate this round to a task worker before closing. Add a worker or mention an existing owner and wait for results.',
+      )
+    }
+    this.finishPending = true
+    try {
+      const posted = await options.postMessage()
+      await this.finishSwarm(coordinator, posted.seq)
+      return posted
+    } finally {
+      this.finishPending = false
+    }
+  }
+
+  private async finishSwarm(coordinator: SwarmMemberRecord, doneSeq: number): Promise<void> {
     this.board.setFinished(true)
     this.board.transitionMember(coordinator.name, {
       type: 'finish',

@@ -23,6 +23,7 @@ export interface CreatedMemberBinding {
   readonly conversationId: string
   readonly dshSubagentName?: string
   readonly dshSessionId?: string
+  readonly initialTurnDelivered?: boolean
 }
 
 export interface CreateCoordinatorSpec {

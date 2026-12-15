@@ -50,6 +50,7 @@ import * as commandsPlugin from '@host/commands'
 import { DshAgentAdapter } from '@host/adapter'
 import { Board } from '@host/board'
 import * as hostPlugin from '@host'
+import { SwarmOrchestrator, type SwarmAgentAdapter } from '@host/swarm'
 import * as toolsPlugin from '@host/tools'
 
 vi.mock(import('node:fs'), async (original) => {
@@ -5953,5 +5954,173 @@ describe('host package', () => {
     expect(reflectBeat.kind).toBe('success')
 
     adapter.dispose()
+  })
+
+  it('delegates fork source availability to captureForkCursor so DshSessionRegistry.sessionIdOf fallback resolves null board fields', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-fork-registry-fallback-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, ws)
+    const rootSession = mock.createMockAgent('root-fork-fallback')
+    const baseAdapter = new DshAgentAdapter(ctx, rootSession.agent)
+    const adapter: SwarmAgentAdapter = {
+      createCoordinator: (spec) => baseAdapter.createCoordinator(spec),
+      createMember: async (spec) => {
+        const binding = await baseAdapter.createMember(spec)
+        if (spec.name === 'alpha') {
+          return { conversationId: '' }
+        }
+        return binding
+      },
+      captureForkCursor: (source) => baseAdapter.captureForkCursor(source),
+      prepareForkSnapshot: (cursor) => baseAdapter.prepareForkSnapshot(cursor),
+      deliverTurn: (member, delivery) => baseAdapter.deliverTurn(member, delivery),
+      switchModel: (member, model, notice) => baseAdapter.switchModel(member, model, notice),
+      stopMember: (member) => baseAdapter.stopMember(member),
+      cleanupFailedMember: (memberName) => baseAdapter.cleanupFailedMember(memberName),
+      listModels: () => baseAdapter.listModels(),
+      startMonitorTimer: (name, intervalMs, onTick) =>
+        baseAdapter.startMonitorTimer(name, intervalMs, onTick),
+      stopMonitorTimer: (name) => baseAdapter.stopMonitorTimer(name),
+      onBoardToolsUnlocked: (member) => baseAdapter.onBoardToolsUnlocked(member),
+      onStateChanged: (snapshot) => baseAdapter.onStateChanged(snapshot),
+      onSwarmFinished: () => baseAdapter.onSwarmFinished(),
+      onSwarmReopened: () => baseAdapter.onSwarmReopened(),
+    }
+
+    const orchestrator = new SwarmOrchestrator({
+      dir: join(root, 'board'),
+      swarmId: 'fork-registry-fallback',
+      workspaceRoot: ws,
+      maxLiveWorkers: 4,
+      adapter,
+    })
+    baseAdapter.attachOrchestrator(orchestrator)
+    orchestrator.ensureCoordinator({
+      model: 'mock-fast',
+      conversationId: rootSession.agent.id,
+      dshSessionId: rootSession.agent.id,
+    })
+    orchestrator.onTurnStart('coordinator')
+
+    const addAlpha = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      brief: 'produce closed turn history',
+    })
+    expect(addAlpha).toMatchObject({ ok: true })
+    const alphaId = mock.activations[0]!.childId!
+    const alphaHandle = mock.agents.get(alphaId)!
+    alphaHandle.agent.session.append('turn/start', { turn: 1 })
+    alphaHandle.agent.session.append(
+      'assistant/message',
+      {
+        turn: 1,
+        step: 1,
+        message: createAssistantMessage({
+          content: [{ type: 'text', text: 'REGISTRY_FALLBACK_FACT' }],
+          source: { provider: 'mock', model: 'mock-fast' },
+        }),
+        stream: [],
+      },
+      { surfaceOp: 'append' },
+    )
+    alphaHandle.agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    orchestrator.onTurnStart('alpha')
+    orchestrator.board.updateMemberMetadata('alpha', { conversation_id: null })
+
+    expect(orchestrator.board.member('alpha')?.conversation_id).toBeNull()
+    expect(orchestrator.board.member('alpha')?.dsh_session_id).toBeUndefined()
+
+    const forkRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'beta',
+      fork: 'alpha',
+      brief: 'inherit closed turn via registry session fallback',
+    })
+    expect(forkRes).toMatchObject({ ok: true })
+    const betaCreate = mock.agentCreates.find((entry) => entry.parentSource !== undefined)
+    expect(betaCreate?.parentSource?.sessionId).toBe(alphaId)
+    expect(JSON.stringify(betaCreate?.seed ?? [])).toContain('REGISTRY_FALLBACK_FACT')
+
+    baseAdapter.dispose()
+    orchestrator.close()
+  })
+
+  it('delivers cold-start initial brief once via subagent startActivation with initialTurnDelivered: true and skips deliverTurn', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-single-delivery-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, ws)
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 4,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootSession = mock.createMockAgent('root-single-delivery')
+    await mock.commands.get('beat')!.handler({
+      commandId: 'cmd-single-delivery' as never,
+      agent: rootSession.agent,
+      rawInput: 'verify single initial delivery',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const orchestrator = ctx.agySwarm.getSwarm('root-single-delivery')!
+    const deliverSpy = vi.spyOn(orchestrator.adapter, 'deliverTurn')
+    const rootExec = {
+      agent: rootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+
+    const addRes = await rootSession.tools.get('swarm')!.execute(
+      {
+        action: 'add',
+        name: 'alpha',
+        brief: 'deliver once via activation',
+      },
+      rootExec,
+    )
+    expect(addRes).toMatchObject({ ok: true })
+    expect(mock.activations).toHaveLength(1)
+    expect(mock.activations[0]?.prompt).toEqual([
+      { type: 'text', text: '@alpha deliver once via activation' },
+    ])
+    expect(deliverSpy).not.toHaveBeenCalled()
+
+    const alphaId = mock.activations[0]!.childId!
+    const alphaHandle = mock.agents.get(alphaId)!
+    expect(alphaHandle.followups).toHaveLength(0)
+
+    await alphaHandle.tools.get('swarm_wait')!.execute({ since: 1, mentions_only: true }, {
+      agent: alphaHandle.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext)
+    for (const listener of rootSession.statusListeners) {
+      listener({ agent: rootSession.agent, status: 'running' })
+    }
+    await rootSession.tools
+      .get('post_message')!
+      .execute({ text: '@alpha follow-up wake' }, rootExec)
+
+    await vi.waitFor(() => {
+      expect(deliverSpy).toHaveBeenCalledTimes(1)
+    })
+    expect(alphaHandle.followups).toHaveLength(1)
   })
 })
