@@ -24,6 +24,7 @@ import {
   flushSessionPersistence,
   lookupOptionalService,
   requireDshAgents,
+  type DshSessionCompatProbe,
 } from '../dsh-compat.ts'
 import { publishSwarmProjection } from '../projection.ts'
 import { DshAgentComposer } from './agent-composer.ts'
@@ -35,15 +36,16 @@ import { DshSessionRegistry } from './session-registry.ts'
 import {
   createDefaultDshSpawnStrategies,
   createDshForkCompat,
-  type DshMemberSpawnStrategy,
   type DshSpawnContext,
 } from './spawn-strategies.ts'
 import { makeBoardWakeMessage, summarizeDelivery } from './wake-notice.ts'
 
+export type { DshSessionCompatProbe }
+
 export interface DshAgentAdapterOptions {
   readonly onChildRegistered?: (sessionId: string) => void
   readonly onChildUnregistered?: (sessionId: string) => void
-  readonly spawnStrategies?: readonly DshMemberSpawnStrategy[]
+  readonly sessionCompatProbe?: () => DshSessionCompatProbe
 }
 
 export class DshAgentAdapter implements SwarmAgentAdapter {
@@ -51,7 +53,6 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
   private readonly rootAgent: Agent
   private readonly onChildRegistered: ((sessionId: string) => void) | undefined
   private readonly onChildUnregistered: ((sessionId: string) => void) | undefined
-  private readonly spawnStrategies: readonly DshMemberSpawnStrategy[]
   private readonly stoppingMembers = new Map<string, Promise<void>>()
   private readonly resumingMembers = new Map<string, Promise<Agent | null>>()
   private readonly registry = new DshSessionRegistry()
@@ -66,8 +67,7 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
     this.rootAgent = rootAgent
     this.onChildRegistered = options.onChildRegistered
     this.onChildUnregistered = options.onChildUnregistered
-    this.spawnStrategies = options.spawnStrategies ?? createDefaultDshSpawnStrategies()
-    this.forkCompat = createDshForkCompat(this.ctx, this.rootAgent)
+    this.forkCompat = createDshForkCompat(this.ctx, this.rootAgent, options.sessionCompatProbe)
     this.composer = new DshAgentComposer({
       ctx: this.ctx,
       registry: this.registry,
@@ -94,7 +94,9 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
   }
 
   async createMember(spec: CreateMemberSpec): Promise<CreatedMemberBinding> {
-    const strategy = this.spawnStrategies.find((candidate) => candidate.canHandle(this.ctx, spec))
+    const strategy = createDefaultDshSpawnStrategies().find((candidate) =>
+      candidate.canHandle(this.ctx, spec),
+    )
     if (strategy === undefined) {
       throw new Error(`no DSH spawn strategy available for member ${JSON.stringify(spec.name)}`)
     }

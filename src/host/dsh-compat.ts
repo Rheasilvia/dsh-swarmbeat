@@ -172,6 +172,12 @@ export async function flushSessionPersistence(ctx: Context): Promise<void> {
   }
 }
 
+interface CheckedSessionLog {
+  readonly header: SessionHeader
+  readonly inheritedEventCount: SessionLogOffset
+  readonly events: readonly SessionEvent[]
+}
+
 type BuildSessionHeaderFn = (id: SessionId, meta?: { readonly isSeeded?: boolean }) => SessionHeader
 type CheckSessionLogFn = (
   id: SessionId,
@@ -179,19 +185,18 @@ type CheckSessionLogFn = (
   seed: readonly SessionEvent[] | undefined,
   inheritedEventCount: SessionLogOffset | undefined,
   mode: 'snapshot',
-) => {
-  readonly header: SessionHeader
-  readonly inheritedEventCount: SessionLogOffset
-  readonly events: readonly SessionEvent[]
+) => CheckedSessionLog
+
+export interface DshSessionCompatProbe {
+  readonly buildSessionHeader?: BuildSessionHeaderFn | undefined
+  readonly checkSessionLog?: CheckSessionLogFn | undefined
+  readonly validateSessionLog?: typeof sessionStore.validateSessionLog | undefined
+  readonly foldSurface?: typeof sessionStore.foldSurface | undefined
 }
 
-interface ResolvedSessionCompat {
+interface ResolvedSessionCompat extends DshSessionCompatProbe {
   readonly appendPluginRecord: typeof sessionStore.appendPluginRecord | undefined
   readonly pluginRecordOf: typeof sessionStore.pluginRecordOf | undefined
-  readonly validateSessionLog: typeof sessionStore.validateSessionLog | undefined
-  readonly foldSurface: typeof sessionStore.foldSurface | undefined
-  readonly buildSessionHeader: BuildSessionHeaderFn | undefined
-  readonly checkSessionLog: CheckSessionLogFn | undefined
 }
 
 let cachedOptionalStore: object | null | undefined
@@ -257,7 +262,7 @@ export function isInheritedSeedMarkerEvent(event: SessionEvent | undefined): boo
   )
 }
 
-export function buildSessionHeaderFallback(
+function buildSessionHeaderFallback(
   id: SessionId,
   meta?: { readonly isSeeded?: boolean },
 ): SessionHeader {
@@ -269,16 +274,12 @@ export function buildSessionHeaderFallback(
   } as SessionHeader
 }
 
-export function checkSessionLogFallback(
+function checkSessionLogFallback(
   id: SessionId,
   header: SessionHeader | undefined,
   seed: readonly SessionEvent[] | undefined,
   inheritedEventCount: SessionLogOffset | undefined,
-): {
-  readonly header: SessionHeader
-  readonly inheritedEventCount: SessionLogOffset
-  readonly events: readonly SessionEvent[]
-} {
+): CheckedSessionLog {
   if (header === undefined || header.id !== id) {
     throw new Error(`session header identity mismatch for ${JSON.stringify(id)}`)
   }
@@ -349,49 +350,44 @@ function fallbackSurfaceNodes(events: readonly SessionEvent[]): {
   return { nodes, projectedMessages: new Map() }
 }
 
-export function foldSessionSurface(
-  events: readonly SessionEvent[],
-  projections: readonly SessionMessageProjection[],
-): {
-  readonly nodes: readonly SessionSeq[]
-  readonly projectedMessages: ReadonlyMap<SessionSeq, Message>
-} {
-  return resolveSessionCompat().foldSurface?.(events, projections) ?? fallbackSurfaceNodes(events)
-}
-
-export function buildSessionHeaderCompat(id: SessionId, isSeeded: boolean): SessionHeader {
-  const fn = resolveSessionCompat().buildSessionHeader
-  return fn !== undefined ? fn(id, { isSeeded }) : buildSessionHeaderFallback(id, { isSeeded })
-}
-
-export function checkSessionLogCompat(
-  id: SessionId,
-  header: SessionHeader,
-  events: readonly SessionEvent[],
-  inheritedEventCount: SessionLogOffset,
-): {
-  readonly header: SessionHeader
-  readonly inheritedEventCount: SessionLogOffset
-  readonly events: readonly SessionEvent[]
-} {
-  const fn = resolveSessionCompat().checkSessionLog
-  return fn !== undefined
-    ? fn(id, header, events, inheritedEventCount, 'snapshot')
-    : checkSessionLogFallback(id, header, events, inheritedEventCount)
-}
-
-export function validateSessionLogCompat(
-  header: SessionHeader,
-  events: readonly SessionEvent[],
-  inheritedEventCount: SessionLogOffset,
-  surfaceValidator: SurfaceTransitionValidator | undefined,
-  projections: readonly SessionMessageProjection[],
-): void {
-  resolveSessionCompat().validateSessionLog?.(
-    header,
-    events,
-    inheritedEventCount,
-    surfaceValidator as never,
-    projections,
-  )
+export function createForkValidationCompat(probe?: () => DshSessionCompatProbe) {
+  const resolveProbe = (): DshSessionCompatProbe =>
+    probe !== undefined ? probe() : resolveSessionCompat()
+  return {
+    buildSessionHeader: (id: SessionId, isSeeded: boolean): SessionHeader => {
+      const fn = resolveProbe().buildSessionHeader
+      return fn !== undefined ? fn(id, { isSeeded }) : buildSessionHeaderFallback(id, { isSeeded })
+    },
+    checkSessionLog: (
+      id: SessionId,
+      header: SessionHeader,
+      events: readonly SessionEvent[],
+      inheritedEventCount: SessionLogOffset,
+    ): CheckedSessionLog => {
+      const fn = resolveProbe().checkSessionLog
+      return fn !== undefined
+        ? fn(id, header, events, inheritedEventCount, 'snapshot')
+        : checkSessionLogFallback(id, header, events, inheritedEventCount)
+    },
+    validateSessionLog: (
+      header: SessionHeader,
+      events: readonly SessionEvent[],
+      inheritedEventCount: SessionLogOffset,
+      surfaceValidator: SurfaceTransitionValidator | undefined,
+      projections: readonly SessionMessageProjection[],
+    ): void => {
+      resolveProbe().validateSessionLog?.(
+        header,
+        events,
+        inheritedEventCount,
+        surfaceValidator as never,
+        projections,
+      )
+    },
+    foldSessionSurface: (
+      events: readonly SessionEvent[],
+      projections: readonly SessionMessageProjection[],
+    ) => resolveProbe().foldSurface?.(events, projections) ?? fallbackSurfaceNodes(events),
+    isNonNegativeSafeInt,
+  }
 }

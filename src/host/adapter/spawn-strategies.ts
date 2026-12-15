@@ -5,15 +5,12 @@ import type { SessionEvent, SessionId, SessionLogOffset } from '@deepseek-ai/dsh
 import type {} from '@deepseek-ai/dsh-subagent'
 import { SwarmAddCodedError, type CreatedMemberBinding, type CreateMemberSpec } from '@host/swarm'
 import {
-  buildSessionHeaderCompat,
-  checkSessionLogCompat,
+  createForkValidationCompat,
   flushLiveSession,
-  foldSessionSurface,
-  isNonNegativeSafeInt,
   lookupOptionalService,
   requireDshAgents,
   requireDshSubagents,
-  validateSessionLogCompat,
+  type DshSessionCompatProbe,
 } from '../dsh-compat.ts'
 import { captureDelegatedBoundary } from './delegated-permissions.ts'
 import {
@@ -21,18 +18,14 @@ import {
   prepareLiveForkEvents,
   type ForkCompat,
 } from './fork/capture.ts'
-import { isForkBoundaryRejection, type ForkValidationCompat } from './fork/validation.ts'
+import { isForkBoundaryRejection } from './fork/validation.ts'
 import type { DshSessionRegistry } from './session-registry.ts'
 
-export const DEFAULT_FORK_VALIDATION_COMPAT: ForkValidationCompat = {
-  buildSessionHeader: buildSessionHeaderCompat,
-  checkSessionLog: checkSessionLogCompat,
-  validateSessionLog: validateSessionLogCompat,
-  foldSessionSurface,
-  isNonNegativeSafeInt,
-}
-
-export function createDshForkCompat(ctx: Context, rootAgent: Agent): ForkCompat {
+export function createDshForkCompat(
+  ctx: Context,
+  rootAgent: Agent,
+  sessionCompatProbe?: () => DshSessionCompatProbe,
+): ForkCompat {
   return {
     findLiveAgent: (sessionId) => {
       const fromRegistry = lookupOptionalService(ctx, 'agents')?.get(sessionId as SessionId)
@@ -42,7 +35,7 @@ export function createDshForkCompat(ctx: Context, rootAgent: Agent): ForkCompat 
     flushLiveSession: (agent) => flushLiveSession(ctx, agent),
     getSessionPersistence: () => lookupOptionalService(ctx, 'sessionPersistence'),
     getMessageProjections: () => lookupOptionalService(ctx, 'sessions')?.messageProjections,
-    validation: DEFAULT_FORK_VALIDATION_COMPAT,
+    validation: createForkValidationCompat(sessionCompatProbe),
   }
 }
 

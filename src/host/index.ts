@@ -1,16 +1,14 @@
 import type { Context } from '@deepseek-ai/cordis'
 import {
-  createDefaultDshSpawnStrategies,
   DshAgentAdapter,
   type DshAgentAdapterOptions,
-  type DshMemberSpawnStrategy,
-  type DshSpawnContext,
+  type DshSessionCompatProbe,
 } from '@host/adapter'
 import { SwarmPluginConfigSchema, type SwarmPluginConfig } from './config.ts'
 import { AgySwarmService } from './service.ts'
 
-export { AgySwarmService, createDefaultDshSpawnStrategies, DshAgentAdapter }
-export type { DshAgentAdapterOptions, DshMemberSpawnStrategy, DshSpawnContext, SwarmPluginConfig }
+export { AgySwarmService, DshAgentAdapter }
+export type { DshAgentAdapterOptions, DshSessionCompatProbe, SwarmPluginConfig }
 
 export const name = 'swarmbeat'
 export const Config = SwarmPluginConfigSchema

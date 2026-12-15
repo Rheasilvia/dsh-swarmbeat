@@ -1591,7 +1591,7 @@ describe('host package', () => {
     expect(orchestrator?.board.member('coordinator')?.boardToolsUnlocked).toBe(true)
   })
 
-  it('prevents DSH subagent name collisions for foo_bar vs foo-bar and supports injectable spawn strategies', async () => {
+  it('prevents DSH subagent name collisions for foo_bar vs foo-bar', async () => {
     const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-strategy-'))
     const ws = join(root, 'ws')
     mkdirSync(ws, { recursive: true })
@@ -1651,36 +1651,6 @@ describe('host package', () => {
     for (const activation of mock.activations) {
       expect(activation.name).toMatch(/^[a-z][a-z0-9-]{0,31}$/)
     }
-
-    const customSpawnCalls: string[] = []
-    const customStrategy: hostPlugin.DshMemberSpawnStrategy = {
-      name: 'custom-test',
-      canHandle: (_ctx, spec) => spec.name === 'custom-worker',
-      spawn: async (_spawnCtx, spec) => {
-        customSpawnCalls.push(spec.name)
-        return {
-          conversationId: 'custom-conv-1',
-          dshSubagentName: 'custom-worker',
-          dshSessionId: 'custom-conv-1',
-        }
-      },
-    }
-    const adapter = new hostPlugin.DshAgentAdapter(ctx, rootSession.agent, {
-      spawnStrategies: [customStrategy, ...hostPlugin.createDefaultDshSpawnStrategies()],
-    })
-    const created = await adapter.createMember({
-      name: 'custom-worker',
-      role: 'worker',
-      model: 'mock-fast',
-      brief: 'custom',
-      systemPrompt: 'system',
-      workspace: { kind: 'inherit', path: ws, owned: false },
-      addedBy: 'coordinator',
-      forkFrom: null,
-    })
-    expect(customSpawnCalls).toEqual(['custom-worker'])
-    expect(created.conversationId).toBe('custom-conv-1')
-    adapter.dispose()
   })
 
   it('registers identical static agy-swarm:protocol for sibling workers and runtime overview path for narrator', async () => {
