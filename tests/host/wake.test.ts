@@ -1,9 +1,9 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
-import { createBoard, type Board } from '@host/board'
-import { WakeEngine, type WakeDelivery } from '@host/wake'
+import { afterEach, describe, expect, expectTypeOf, it } from 'vitest'
+import { Board } from '@host/board'
+import { resolveWakeReason, WakeEngine, type WakeDelivery } from '@host/wake'
 
 const createdDirs: string[] = []
 
@@ -24,7 +24,7 @@ async function setupWake(
 }> {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-agy-wake-'))
   createdDirs.push(dir)
-  const board = await createBoard({ dir, swarmId: 'wake', workspaceRoot: dir })
+  const board = new Board({ dir, swarmId: 'wake', workspaceRoot: dir })
   board.addMember({
     name: 'coordinator',
     role: 'coordinator',
@@ -381,6 +381,60 @@ describe('wake package', () => {
     }
     expect(woke).toHaveLength(1)
     expect(woke[0]?.delivery.reason).toBe('mention')
+
+    engine.close()
+    board.close()
+  })
+
+  it('bounds park and checkStop unread queries by maxSeq without dropping post-wait mentions', async () => {
+    const { board, engine } = await setupWake()
+    board.transitionMember('alpha', { type: 'resume_working' })
+    await board.append({ agent: 'coordinator', text: '@alpha first mention' })
+    await board.append({ agent: 'coordinator', text: '@alpha second mention' })
+
+    const blocked = engine.park('alpha', { since: 1, mentionsOnly: true })
+    expect(blocked.parked).toBe(false)
+    if (!blocked.parked && blocked.blocked) {
+      expect(blocked.messages.map((m) => m.seq)).toEqual([1])
+    }
+    expect(engine.unreadMentions(board.member('alpha')!).map((m) => m.seq)).toEqual([1, 2])
+
+    board.transitionMember('alpha', { type: 'park', since: 1, mentionsOnly: true })
+    const guard = engine.checkStop('alpha')
+    expect(guard.allow).toBe(false)
+    if (!guard.allow) {
+      expect(guard.unread.map((m) => m.seq)).toEqual([1])
+    }
+
+    board.markRead('alpha', 1)
+    expect(engine.checkStop('alpha').allow).toBe(true)
+    expect(engine.unreadMentions(board.member('alpha')!).map((m) => m.seq)).toEqual([2])
+
+    engine.close()
+    board.close()
+  })
+
+  it('derives revive reason for stopped members via shared wake-reason helper and narrows WakeEngine seam', async () => {
+    const { board, engine, woke } = await setupWake()
+    board.transitionMember('alpha', { type: 'stop', waitSince: 0 })
+    const stoppedAlpha = board.member('alpha')!
+    expect(resolveWakeReason(stoppedAlpha, 'mention')).toBe('revive')
+
+    await board.append({ agent: 'coordinator', text: '@alpha wake after stop' })
+    await tick()
+    expect(woke).toHaveLength(1)
+    expect(woke[0]?.delivery.reason).toBe('revive')
+
+    const workingAlpha = board.member('alpha')!
+    expect(resolveWakeReason(workingAlpha, 'anything')).toBe('anything')
+    expect(resolveWakeReason(workingAlpha)).toBe('mention')
+
+    type WakeMethodKeys = {
+      [K in keyof WakeEngine]: WakeEngine[K] extends (...args: never[]) => unknown ? K : never
+    }[keyof WakeEngine]
+    expectTypeOf<WakeMethodKeys>().toEqualTypeOf<
+      'park' | 'checkStop' | 'settleAfterTurn' | 'unreadMentions' | 'close'
+    >()
 
     engine.close()
     board.close()

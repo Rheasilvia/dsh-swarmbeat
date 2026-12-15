@@ -3,8 +3,6 @@ import {
   formatMemberParkedOn,
   isAuxiliaryMember,
   parseSwarmOverviewView,
-  type BoardPostRecord,
-  type BoardRecord,
   type SwarmGraphSnapshot,
   type SwarmLatestPostSummary,
   type SwarmMemberView,
@@ -14,7 +12,6 @@ import {
 } from '@shared'
 import { readJson, writeJsonAtomic } from './fs-store.ts'
 import {
-  isControlRecord,
   postsFromMessages,
   summarizePostText,
   type BoardReadView,
@@ -22,18 +19,8 @@ import {
   type MutableMemberRecord,
 } from './types.ts'
 import { homeChannelOfMember, listChannelInfos } from './channels.ts'
+import { lastPostOfMember } from './log.ts'
 import { decorateBoardMessage } from './queries.ts'
-
-function lastPostOfMember(records: readonly BoardRecord[], name: string): BoardPostRecord | null {
-  const target = name.toLowerCase()
-  for (let index = records.length - 1; index >= 0; index--) {
-    const msg = records[index]
-    if (msg !== undefined && !isControlRecord(msg) && msg.agent === target) {
-      return msg
-    }
-  }
-  return null
-}
 
 function buildMemberView(state: BoardReadView, m: MutableMemberRecord): SwarmMemberView {
   const last = lastPostOfMember(state.records, m.name)

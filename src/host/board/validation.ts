@@ -1,46 +1,11 @@
 import {
   isValidChannelName,
-  isValidMemberName,
   parseMentions,
-  SWARM_MAX_LIVE_WORKERS_DEFAULT,
   SWARM_MAX_POST_BYTES,
   type SwarmMemberRecord,
 } from '@shared'
 import { byteLength } from './fs-store.ts'
 import type { AppendPostInput, InternalChannelState, MutableMemberRecord } from './types.ts'
-
-export function validateMemberName(name: string): void {
-  if (!isValidMemberName(name)) {
-    throw new Error(
-      `invalid worker name ${JSON.stringify(name)}: use lowercase letters, digits, - or _, starting with a letter or digit, at most 24 characters; "all", "coordinator", and "coordinator-*" are reserved`,
-    )
-  }
-}
-
-export function validateMemberAdd(
-  membersMap: ReadonlyMap<string, MutableMemberRecord>,
-  liveWorkerCount: number,
-  name: string,
-  options: { readonly by?: string; readonly maxLiveWorkers?: number } = {},
-): void {
-  validateMemberName(name)
-  if (membersMap.has(name.toLowerCase())) {
-    throw new Error(
-      `the swarm already has a member named ${JSON.stringify(name)}; killed names cannot be reused`,
-    )
-  }
-  const cap = options.maxLiveWorkers ?? SWARM_MAX_LIVE_WORKERS_DEFAULT
-  if (cap > 0 && liveWorkerCount >= cap) {
-    throw new Error(
-      `cannot add worker(s): swarm already has ${String(liveWorkerCount)} live worker(s) (limit ${String(cap)}); kill a finished worker to free a slot`,
-    )
-  }
-  const adderName = options.by ?? 'coordinator'
-  const adder = membersMap.get(adderName.toLowerCase()) ?? null
-  if (adder === null || adder.killed) {
-    throw new Error(`member ${JSON.stringify(adderName)} cannot add workers`)
-  }
-}
 
 export function validateChannelNameInput(channel: string): string {
   const lower = channel.toLowerCase()
