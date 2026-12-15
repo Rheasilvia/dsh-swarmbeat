@@ -14,9 +14,8 @@ import { SwarmLegacyWakeBubble } from '@client/features/chat/SwarmLegacyWakeBubb
 import { SwarmTurnTriggerView } from '@client/features/chat/SwarmTurnTriggerView'
 import { SwarmStatusBar } from '@client/features/session/SwarmStatusBar'
 import { SwarmCommandMenuIconSlot } from './SwarmCommandMenuIcon.tsx'
-import { useSessionSwarmProjection } from './host-state.ts'
+import { isRecord, useSessionSwarmProjection } from './host-state.ts'
 import {
-  isSlotRecord,
   readOptionalLocaleString,
   withSlotErrorBoundary,
   type OpenSwarmBoardHandler,
@@ -106,14 +105,14 @@ function renderTurnTriggerPlainFallback(props: unknown): ReactNode {
     readOptionalLocaleString(props, 'slot.errorFallback') ?? 'Swarm view failed to render'
   let plainText = ''
   try {
-    if (isSlotRecord(props)) {
+    if (isRecord(props)) {
       const node = props['node']
-      const data = isSlotRecord(node) ? node['data'] : undefined
-      const content = isSlotRecord(data) ? data['content'] : undefined
+      const data = isRecord(node) ? node['data'] : undefined
+      const content = isRecord(data) ? data['content'] : undefined
       if (Array.isArray(content)) {
         const parts: string[] = []
         for (const item of content) {
-          if (isSlotRecord(item) && item['type'] === 'text' && typeof item['text'] === 'string') {
+          if (isRecord(item) && item['type'] === 'text' && typeof item['text'] === 'string') {
             parts.push(item['text'])
           }
         }

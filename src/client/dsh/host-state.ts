@@ -13,8 +13,12 @@ export interface SidebarTabView {
 
 const projectionCache = new WeakMap<object, SwarmProjectionSnapshot | null>()
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function isOpenResourceFn(value: unknown): value is (address: string) => void {
+  return typeof value === 'function'
 }
 
 function isSessionList(value: unknown): value is SessionList {
@@ -73,13 +77,12 @@ export function readSidebarTabView(tab: unknown): SidebarTabView | null {
   if (!isRecord(navigation) || !isRecord(actions)) return null
   const address = navigation['address']
   const openResource = actions['openResource']
-  if (typeof address !== 'string' || typeof openResource !== 'function') return null
-  const openResourceFn = openResource as (nextAddress: string) => void
+  if (typeof address !== 'string' || !isOpenResourceFn(openResource)) return null
   return {
     navigation: { address },
     actions: {
       openResource: (nextAddress: string) => {
-        openResourceFn.call(actions, nextAddress)
+        openResource.call(actions, nextAddress)
       },
     },
   }

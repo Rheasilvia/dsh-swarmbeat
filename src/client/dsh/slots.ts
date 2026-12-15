@@ -10,6 +10,7 @@ import { createElement, type ComponentType, type ReactNode } from 'react'
 import type { SwarmMemberView } from '@shared'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import { SlotErrorBoundary } from '@client/components/SlotErrorBoundary'
+import { isRecord } from './host-state.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
@@ -57,12 +58,8 @@ export interface OpenSwarmSurfaceHandlers {
   openWorkerChat: (member: SwarmMemberView) => void
 }
 
-export function isSlotRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
 export function readOptionalLocaleString(props: unknown, key: SwarmLocaleKey): string | undefined {
-  if (!isSlotRecord(props)) return undefined
+  if (!isRecord(props)) return undefined
   const tCandidate = props['t']
   if (typeof tCandidate !== 'function') return undefined
   try {

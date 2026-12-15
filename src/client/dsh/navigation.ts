@@ -2,7 +2,7 @@ import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type { SwarmMemberView } from '@shared'
 import { canOpenWorkerChat } from '@client/domain/member-display'
-import type { BoardSyncStore, SwarmBoardViewTab } from '@client/state/board-sync'
+import type { BoardSyncStore } from '@client/state/board-sync'
 import {
   readSessionList,
   readWorkerParent,
@@ -17,7 +17,7 @@ import {
 } from './slots.ts'
 
 export interface SwarmNavigation {
-  readonly openBoard: (swarmId: string, tab?: SwarmBoardViewTab) => void
+  readonly openBoard: (swarmId: string) => void
   readonly openWorkerChat: (member: SwarmMemberView) => void
   readonly openWorkerInTab: (tab: SidebarTabView | null, member: SwarmMemberView) => void
   readonly injectOpenBoard: () => OpenSwarmBoardHandler
@@ -54,8 +54,8 @@ export function createSwarmNavigation(
     workerChatResourceUri(sessionId) +
     readWorkerParent(sessionProjections(list?.getSnapshot()), sessionId)
 
-  const openBoard = (swarmId: string, tab: SwarmBoardViewTab = 'board'): void => {
-    syncStore.requestTab(swarmId, tab)
+  const openBoard = (swarmId: string): void => {
+    syncStore.requestTab(swarmId, 'board')
     sidebarOpener?.(`${SWARM_RESOURCE_PREFIX}${swarmId}`)
   }
 
@@ -71,12 +71,10 @@ export function createSwarmNavigation(
     }
   }
 
-  const injectOpenBoard = (): OpenSwarmBoardHandler => ({
-    openBoard: (swarmId: string) => openBoard(swarmId, 'board'),
-  })
+  const injectOpenBoard = (): OpenSwarmBoardHandler => ({ openBoard })
 
   const injectOpenSurface = (): OpenSwarmSurfaceHandlers => ({
-    openBoard: (swarmId: string) => openBoard(swarmId, 'board'),
+    openBoard,
     openWorkerChat,
   })
 
