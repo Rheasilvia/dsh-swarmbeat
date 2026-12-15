@@ -395,15 +395,24 @@ export class ScriptedSwarmAdapter implements SwarmAgentAdapter {
         let parked = false
         let finishedNow = false
         for (const call of decision.calls) {
-          const result = await orchestrator.executeTool(current.name, call.name, call.args)
-          conv?.mutableMessages.push({
-            role: 'tool',
-            content: JSON.stringify(result),
-            meta: { name: call.name },
-          })
-          if (call.name === 'swarm_wait' && result['parked'] === true) {
-            parked = true
-            break
+          if (call.name === 'swarm_wait') {
+            const waitResult = await orchestrator.executeTool(current.name, 'swarm_wait', call.args)
+            conv?.mutableMessages.push({
+              role: 'tool',
+              content: JSON.stringify(waitResult),
+              meta: { name: call.name },
+            })
+            if (waitResult.parked) {
+              parked = true
+              break
+            }
+          } else {
+            const result = await orchestrator.executeTool(current.name, call.name, call.args)
+            conv?.mutableMessages.push({
+              role: 'tool',
+              content: JSON.stringify(result),
+              meta: { name: call.name },
+            })
           }
           if (orchestrator.board.finished) {
             finishedNow = true

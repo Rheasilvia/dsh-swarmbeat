@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import { DshAgentAdapter } from '@host/adapter'
+import { DshAgentAdapter, type DshAdapterRuntime } from '@host/adapter'
 import { Board } from '@host/board'
 import { SwarmOrchestrator } from '@host/swarm'
 import type { SwarmPluginConfig } from './config.ts'
@@ -22,6 +22,33 @@ interface SwarmEntry {
   readonly rootSessionId: string
   readonly orchestrator: SwarmOrchestrator
   readonly adapter: DshAgentAdapter
+}
+
+function createSwarmRuntimeBridge(orchestrator: SwarmOrchestrator): DshAdapterRuntime {
+  return {
+    resolveMember: (memberName) => orchestrator.board.member(memberName),
+    assembleMemberPrompt: (target) => orchestrator.assembleMemberPrompt(target),
+    recordLastTurnEnd: (memberName, lastTurnEnd) => {
+      orchestrator.recordLastTurnEnd(memberName, lastTurnEnd)
+    },
+    onTurnStart: (memberName) => {
+      orchestrator.onTurnStart(memberName)
+    },
+    onTurnStopping: (memberName, onBlocked) => {
+      const guard = orchestrator.checkStop(memberName)
+      if (!guard.allow) {
+        onBlocked(guard.note)
+        return Promise.resolve()
+      }
+      return orchestrator.settleAfterTurn(memberName).then(() => undefined)
+    },
+    onTurnError: (memberName, error) => orchestrator.handleTurnError(memberName, error),
+    onTurnAborted: (memberName) => {
+      orchestrator.handleTurnAborted(memberName)
+    },
+    executeTool: (memberName, toolName, rawArgs) =>
+      orchestrator.executeTool(memberName, toolName, rawArgs),
+  }
 }
 
 export class AgySwarmService extends Service implements SwarmLookupProvider {
@@ -157,7 +184,7 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
       adapter,
     })
     try {
-      adapter.attachOrchestrator(orchestrator)
+      adapter.bindRuntime(createSwarmRuntimeBridge(orchestrator))
 
       const currentSelection = rootAgent.model.current()
       if (orchestrator.board.finished) {

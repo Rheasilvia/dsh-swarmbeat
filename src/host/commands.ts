@@ -1,3 +1,3 @@
-import { apply, inject, name } from './plugins/commands-plugin.ts'
+import { apply, inject, name } from './plugins/commands.ts'
 
 export { apply, inject, name }

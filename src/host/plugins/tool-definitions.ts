@@ -4,10 +4,41 @@ import {
   type ToolOutputDefinition,
   type ToolRunContext,
 } from '@deepseek-ai/dsh-tools'
-import type { SwarmToolName } from '@shared'
-import type { SwarmOrchestrator } from '@host/swarm'
+import {
+  SWARM_ACTION_NAMES,
+  SWARM_CHANNEL_OPS,
+  SWARM_TOOL_NAMES,
+  SWARM_WORKSPACE_MODES,
+  type SwarmToolName,
+} from '@shared'
+import type { SwarmToolExecutor } from '@host/swarm'
 
 type OutputJsonValue = Parameters<ToolOutputDefinition['render']>[1]
+
+function toOutputJsonValue(value: unknown): OutputJsonValue {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') {
+    return value
+  }
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : null
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => toOutputJsonValue(item))
+  }
+  if (typeof value === 'object') {
+    const out: Record<string, OutputJsonValue> = {}
+    for (const [key, entry] of Object.entries(value)) {
+      if (entry !== undefined) {
+        out[key] = toOutputJsonValue(entry)
+      }
+    }
+    return out
+  }
+  if (typeof value === 'bigint') {
+    return value.toString()
+  }
+  return null
+}
 
 const GENERIC_JSON_OUTPUT = {
   schema: { type: 'json' as const },
@@ -37,19 +68,20 @@ export const SWARM_DENIED_BUILTIN_TOOLS = [
 
 export type MemberToolSet = Readonly<Record<SwarmToolName, ToolDefinition>>
 
+const [SWARM_TOOL, POST_MESSAGE_TOOL, READ_BOARD_TOOL, SWARM_WAIT_TOOL] = SWARM_TOOL_NAMES
+
 export function buildSwarmToolsForMember(
-  orchestrator: SwarmOrchestrator,
+  executeTool: SwarmToolExecutor,
   memberName: string,
 ): MemberToolSet {
   const swarm = defineTool({
-    name: 'swarm',
-    description:
-      'Manage the SwarmBeat session (actions: status, models, add, model, kill, title, channel).',
+    name: SWARM_TOOL,
+    description: `Manage the SwarmBeat session (actions: ${SWARM_ACTION_NAMES.join(', ')}).`,
     parameters: {
       action: {
         type: 'string',
         required: true,
-        enum: ['status', 'models', 'add', 'model', 'kill', 'title', 'channel'],
+        enum: SWARM_ACTION_NAMES,
         description:
           memberName === 'coordinator'
             ? 'Swarm action to perform. During /beat, use add to launch a task worker (or check status on reopened rounds before reassigning an existing owner via post_message @name); never poll status while waiting.'
@@ -74,7 +106,7 @@ export function buildSwarmToolsForMember(
       },
       workspace: {
         type: 'string',
-        enum: ['inherit', 'share', 'branch'],
+        enum: SWARM_WORKSPACE_MODES,
         description: 'Workspace isolation mode.',
       },
       model: { type: 'string', description: 'Target model identifier.' },
@@ -86,7 +118,7 @@ export function buildSwarmToolsForMember(
       title: { type: 'string', description: 'Swarm title (coordinator only).' },
       op: {
         type: 'string',
-        enum: ['create', 'archive', 'subscribe', 'unsubscribe', 'list'],
+        enum: SWARM_CHANNEL_OPS,
         description: 'Channel operation.',
       },
       channel: { type: 'string', description: 'Target channel name.' },
@@ -94,17 +126,13 @@ export function buildSwarmToolsForMember(
     },
     output: GENERIC_JSON_OUTPUT,
     execute: async (args) => {
-      const result = await orchestrator.executeTool(
-        memberName,
-        'swarm',
-        args as Readonly<Record<string, unknown>>,
-      )
-      return result as OutputJsonValue
+      const result = await executeTool(memberName, 'swarm', args)
+      return toOutputJsonValue(result)
     },
   })
 
   const postMessage = defineTool({
-    name: 'post_message',
+    name: POST_MESSAGE_TOOL,
     description:
       'Post a message on the swarm board; use @name, @group, @all, or @#channel to wake parked members.',
     parameters: {
@@ -113,17 +141,13 @@ export function buildSwarmToolsForMember(
     },
     output: GENERIC_JSON_OUTPUT,
     execute: async (args) => {
-      const result = await orchestrator.executeTool(
-        memberName,
-        'post_message',
-        args as Readonly<Record<string, unknown>>,
-      )
-      return result as OutputJsonValue
+      const result = await executeTool(memberName, 'post_message', args)
+      return toOutputJsonValue(result)
     },
   })
 
   const readBoard = defineTool({
-    name: 'read_board',
+    name: READ_BOARD_TOOL,
     description: 'Read a bounded page of messages from the swarm board.',
     parameters: {
       since: { type: 'integer', description: 'Read posts strictly after this sequence number.' },
@@ -138,17 +162,13 @@ export function buildSwarmToolsForMember(
     },
     output: GENERIC_JSON_OUTPUT,
     execute: async (args) => {
-      const result = await orchestrator.executeTool(
-        memberName,
-        'read_board',
-        args as Readonly<Record<string, unknown>>,
-      )
-      return result as OutputJsonValue
+      const result = await executeTool(memberName, 'read_board', args)
+      return toOutputJsonValue(result)
     },
   })
 
   const swarmWait = defineTool({
-    name: 'swarm_wait',
+    name: SWARM_WAIT_TOOL,
     description:
       'Park this agent at zero cost until a matching @mention or board post arrives; fails closed if unread messages exist.',
     parameters: {
@@ -164,15 +184,11 @@ export function buildSwarmToolsForMember(
     },
     output: GENERIC_JSON_OUTPUT,
     execute: async (args, exec: ToolRunContext) => {
-      const result = await orchestrator.executeTool(
-        memberName,
-        'swarm_wait',
-        args as Readonly<Record<string, unknown>>,
-      )
-      if (result['parked'] === true) {
+      const result = await executeTool(memberName, 'swarm_wait', args)
+      if (result.parked) {
         exec.concludeTurn()
       }
-      return result as OutputJsonValue
+      return toOutputJsonValue(result)
     },
   })
 

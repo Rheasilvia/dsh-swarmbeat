@@ -33,7 +33,7 @@ In a negative control with the plugin installed on `0.3.0-rc.1`, [headless](http
 The working path uses a test-only Cordis driver. Build the task image with a pinned CLI and `dsh plugin --profile custom add /opt/swarmbeat.tgz`. Give every container its own HOME, DSH_HOME and DSH_AGENTS_HOME. Copy the [Harbor DSH helpers](../tests/integration/harbor/dsh/) into `/opt/probe` alongside the driver. Launch `sh /opt/probe/start.sh` in the task container. The driver performs these steps.
 
 1. On app readiness, create one root agent in the task directory. Reconstruct any required prior turns within this trial.
-2. Call the [command registry](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.1/packages/interaction/commands/src/index.ts#L339-L365) with `commands.execute(agent, line, [], signal)`, where `line` is `/beat <goal>`. The [registered handler](../src/host/plugins/commands-plugin.ts) dispatches the goal. Sending a second follow-up would duplicate it.
+2. Call the [command registry](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.1/packages/interaction/commands/src/index.ts#L339-L365) with `commands.execute(agent, line, [], signal)`, where `line` is `/beat <goal>`. The [registered handler](../src/host/plugins/commands.ts) dispatches the goal. Sending a second follow-up would duplicate it.
 3. Check one command start and successful settlement, the root's active swarm, the goal appearing once and the coordinator's initial tool set. Allow the coordinator to park and wake. A temporarily idle root can still have a working child.
 4. Wait for completion or timeout, flush the session and stop the driver. Validate the output independently. Keep driver status, swarm completion and task acceptance as separate fields.
 

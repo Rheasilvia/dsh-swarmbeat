@@ -5,9 +5,8 @@ import {
   type SwarmMemberRecord,
   type SwarmWorkspaceMode,
 } from '@shared'
-import type { PromptCapabilities } from '@shared/prompts'
 import type { WorkspaceManager } from '@host/workspace'
-import type { SwarmAgentAdapter } from '../adapter.ts'
+import type { SwarmAgentAdapter, SwarmMemberPrompt, SwarmPromptTarget } from '../adapter.ts'
 import {
   createAddFailure,
   preflightAddWorkers,
@@ -34,7 +33,7 @@ export interface WorkerSpawnerOptions {
   readonly isClosed: () => boolean
   readonly isClosingOrFinished: () => boolean
   readonly startMonitorTimer: (name: string) => void
-  readonly promptCapabilities: PromptCapabilities
+  readonly assembleMemberPrompt: (target: SwarmPromptTarget) => SwarmMemberPrompt
 }
 
 export class WorkerSpawner {
@@ -47,7 +46,7 @@ export class WorkerSpawner {
   private readonly isClosed: () => boolean
   private readonly isClosingOrFinished: () => boolean
   private readonly startMonitorTimer: (name: string) => void
-  private readonly promptCapabilities: PromptCapabilities
+  private readonly assembleMemberPrompt: (target: SwarmPromptTarget) => SwarmMemberPrompt
   private readonly reservedWorkerNames = new Set<string>()
   private readonly missedMentions = new Map<string, Set<number>>()
   private pendingAdds = 0
@@ -62,7 +61,7 @@ export class WorkerSpawner {
     this.isClosed = options.isClosed
     this.isClosingOrFinished = options.isClosingOrFinished
     this.startMonitorTimer = options.startMonitorTimer
-    this.promptCapabilities = options.promptCapabilities
+    this.assembleMemberPrompt = options.assembleMemberPrompt
   }
 
   hasPendingAdds(): boolean {
@@ -169,7 +168,7 @@ export class WorkerSpawner {
           adapter: this.adapter,
           artifactDir: this.artifactDir,
           isClosed: this.isClosed,
-          promptCapabilities: this.promptCapabilities,
+          assembleMemberPrompt: this.assembleMemberPrompt,
           adder,
           workspaceKind,
           plan,

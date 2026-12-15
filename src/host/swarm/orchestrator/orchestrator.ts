@@ -3,13 +3,16 @@ import { Board } from '@host/board'
 import {
   deriveMemberState,
   isMonitorMember,
+  isNarratorMember,
   parseSwarmOverviewView,
   SWARM_MAX_LIVE_WORKERS_DEFAULT,
   type SwarmMemberRecord,
   type SwarmOverviewView,
+  type SwarmToolName,
   type SwarmWorkspaceMode,
 } from '@shared'
 import {
+  assembleSystemPrompt,
   buildMonitorTickPrompt,
   DEFAULT_PROMPT_CAPABILITIES,
   type PromptCapabilities,
@@ -23,7 +26,12 @@ import {
   type WakeLogger,
 } from '@host/wake'
 import { WorkspaceManager } from '@host/workspace'
-import type { SwarmAgentAdapter, SwarmTurnDelivery } from '../adapter.ts'
+import type {
+  SwarmAgentAdapter,
+  SwarmMemberPrompt,
+  SwarmPromptTarget,
+  SwarmTurnDelivery,
+} from '../adapter.ts'
 import { dispatchToolCommand, type CommandContext } from './commands.ts'
 import {
   isSwarmStalledForMonitor,
@@ -31,6 +39,7 @@ import {
   type SwarmOrchestratorOptions,
 } from './helpers.ts'
 import { SwarmLifecycle } from './lifecycle.ts'
+import type { SwarmToolOutcome } from './tool-outcomes.ts'
 import { WorkerSpawner } from './worker-spawner.ts'
 
 export class SwarmOrchestrator {
@@ -101,7 +110,7 @@ export class SwarmOrchestrator {
       resumeLiveMonitorTimers: () => this.resumeLiveMonitorTimers(),
       stopAllMonitorTimers: () => this.stopAllMonitorTimers(),
       emitStateChanged: () => this.emitStateChanged(),
-      promptCapabilities: this.promptCapabilities,
+      assembleMemberPrompt: (target) => this.assembleMemberPrompt(target),
     })
     this.spawner = new WorkerSpawner({
       board: this.board,
@@ -113,7 +122,7 @@ export class SwarmOrchestrator {
       isClosed: () => this.isClosed(),
       isClosingOrFinished: () => this.lifecycle.isClosingOrFinished(),
       startMonitorTimer: (name: string) => this.startMonitorTimer(name),
-      promptCapabilities: this.promptCapabilities,
+      assembleMemberPrompt: (target) => this.assembleMemberPrompt(target),
     })
     this.commandContext = {
       board: this.board,
@@ -140,6 +149,23 @@ export class SwarmOrchestrator {
     return this.closed
   }
 
+  assembleMemberPrompt(target: SwarmPromptTarget): SwarmMemberPrompt {
+    const narrator = isNarratorMember({ name: target.name, role: target.role })
+    const overviewFile = narrator ? this.board.viewFile : undefined
+    const assembled = assembleSystemPrompt({
+      role: target.role,
+      name: target.name,
+      capabilities: this.promptCapabilities,
+      workspace: target.workspace,
+      ...(overviewFile !== undefined ? { overviewFile } : {}),
+    })
+    return {
+      fullText: assembled.fullText,
+      sections: assembled.sections,
+      ...(overviewFile !== undefined ? { overviewFile } : {}),
+    }
+  }
+
   ensureCoordinator(options: EnsureCoordinatorOptions = {}): SwarmMemberRecord {
     return this.lifecycle.ensureCoordinator(options)
   }
@@ -152,11 +178,33 @@ export class SwarmOrchestrator {
     return this.lifecycle.onTurnStart(memberName)
   }
 
+  recordLastTurnEnd(memberName: string, lastTurnEnd: number): void {
+    if (this.closed || !Number.isSafeInteger(lastTurnEnd) || lastTurnEnd < 0) {
+      return
+    }
+    const existing = this.board.member(memberName)
+    if (existing === null) return
+    if (existing.dsh_last_turn_end !== undefined && lastTurnEnd <= existing.dsh_last_turn_end) {
+      return
+    }
+    this.board.updateMemberMetadata(memberName, { dsh_last_turn_end: lastTurnEnd })
+  }
+
+  async executeTool<T extends SwarmToolName>(
+    memberName: string,
+    toolName: T,
+    rawArgs: Readonly<Record<string, unknown>>,
+  ): Promise<SwarmToolOutcome<T>>
   async executeTool(
     memberName: string,
     toolName: string,
     rawArgs: Readonly<Record<string, unknown>>,
-  ): Promise<Readonly<Record<string, unknown>>> {
+  ): Promise<SwarmToolOutcome>
+  async executeTool(
+    memberName: string,
+    toolName: string,
+    rawArgs: Readonly<Record<string, unknown>>,
+  ): Promise<SwarmToolOutcome> {
     return dispatchToolCommand(this.commandContext, memberName, toolName, rawArgs)
   }
 

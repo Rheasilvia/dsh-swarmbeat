@@ -173,9 +173,12 @@ it('does not acknowledge a pending mention when the worker posts a progress upda
   expect(wait).toMatchObject({ parked: false, blocked: true })
   if (stop.allow) throw new Error('expected a park guard')
   expect(stop.note).toContain('since=1')
-  expect(wait['note']).toContain('since=1')
+  expect(wait).toMatchObject({ parked: false, blocked: true })
+  if (wait.parked || !wait.blocked) throw new Error('expected blocked wait result')
+  expect(wait.note).toContain('since=1')
   const page = await swarm.executeTool('alpha', 'read_board', { since: 1 })
-  expect(page['messages']).toContainEqual(
+  if ('status' in page) throw new Error('expected board messages page')
+  expect(page.messages).toContainEqual(
     expect.objectContaining({ seq: 2, text: '@alpha use two retries' }),
   )
   expect(swarm.checkStop('alpha')).toEqual({ allow: true })
@@ -343,7 +346,8 @@ it('points a sparse board read back to the first omitted mention without blockin
   const page = await swarm.executeTool('alpha', 'read_board', { seqs: [3, 6] })
   expect(page).toMatchObject({ messages: [{ seq: 3 }, { seq: 6 }], tail_from_seq: 6 })
   expect(swarm.board.member('alpha')?.last_read_seq).toBe(4)
-  expect(page['note']).toContain('since=4')
+  if ('status' in page) throw new Error('expected board messages page')
+  expect(page.note).toContain('since=4')
   expect(swarm.checkStop('alpha')).toMatchObject({ allow: false, unread: [{ seq: 5 }] })
 
   const rest = await swarm.executeTool('alpha', 'read_board', { since: 4 })

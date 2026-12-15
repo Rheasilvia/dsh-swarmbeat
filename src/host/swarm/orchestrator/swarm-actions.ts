@@ -1,9 +1,27 @@
+import type { z } from 'zod'
 import type { Board } from '@host/board'
-import { buildModelSwitchNotice, getRoleCapabilities, type SwarmMemberRecord } from '@shared'
+import {
+  buildModelSwitchNotice,
+  getRoleCapabilities,
+  parseMentions,
+  type SwarmMemberRecord,
+} from '@shared'
+import type { WakeEngine } from '@host/wake'
 import type { WorkspaceManager } from '@host/workspace'
 import type { SwarmAgentAdapter } from '../adapter.ts'
-import type { SwarmChannelArgs, SwarmKillArgs, SwarmModelArgs } from './command-schemas.ts'
-import { expandKillMemberTargets, resolveRequestedModel } from './helpers.ts'
+import type {
+  PostMessageArgsSchema,
+  SwarmChannelArgs,
+  SwarmKillArgs,
+  SwarmModelArgs,
+} from './command-schemas.ts'
+import {
+  expandKillMemberTargets,
+  resolveRequestedModel,
+  shouldWarnUnaddressedPost,
+} from './helpers.ts'
+import type { SwarmLifecycle } from './lifecycle.ts'
+import type { SwarmChannelActionResult } from './tool-outcomes.ts'
 
 export function requireMemberControl(
   actor: SwarmMemberRecord,
@@ -122,7 +140,7 @@ export async function executeChannelAction(
   board: Board,
   actor: SwarmMemberRecord,
   input: SwarmChannelArgs,
-): Promise<{ readonly ok: true } & Readonly<Record<string, unknown>>> {
+): Promise<SwarmChannelActionResult> {
   switch (input.op) {
     case 'list':
       return { ok: true, channels: board.listChannels() }
@@ -171,5 +189,69 @@ export async function executeChannelAction(
         channels: updated.channels,
       }
     }
+  }
+}
+
+export async function executeBoardPost(
+  deps: {
+    readonly board: Board
+    readonly wake: WakeEngine
+    readonly lifecycle: SwarmLifecycle
+    readonly hasPendingAdds: () => boolean
+  },
+  actor: SwarmMemberRecord,
+  input: z.infer<typeof PostMessageArgsSchema>,
+): Promise<{
+  readonly ok: true
+  readonly seq: number
+  readonly warnings: readonly string[]
+  readonly head: number
+}> {
+  const closing =
+    actor.role === 'coordinator' &&
+    /^\s*\[done\]/.test(input.text) &&
+    parseMentions(input.text, { acceptUnknownChannels: true }).ordered.length === 0
+  if (closing) {
+    const posted = await deps.lifecycle.finishFromCoordinatorPost(actor, {
+      hasPendingAdds: deps.hasPendingAdds(),
+      postMessage: () =>
+        deps.board.append({
+          agent: actor.name,
+          text: input.text,
+          channel: input.channel ?? null,
+        }),
+    })
+    return {
+      ok: true,
+      seq: posted.seq,
+      warnings: [...posted.warnings],
+      head: deps.board.head,
+    }
+  }
+  const posted = await deps.board.append({
+    agent: actor.name,
+    text: input.text,
+    channel: input.channel ?? null,
+  })
+  const warnings = [...posted.warnings]
+  if (shouldWarnUnaddressedPost(deps.board, actor, input.text)) {
+    warnings.push(
+      'No member was @mentioned; @coordinator is parked in mentions mode and will not wake from this post. Post a follow-up mentioning @coordinator (or the next @peer) if someone should act now.',
+    )
+  }
+  const current = deps.board.member(actor.name) ?? actor
+  if (current.last_read_seq < posted.seq) {
+    const firstUnread = deps.wake.unreadMentions(current).find((msg) => msg.seq < posted.seq)
+    if (firstUnread !== undefined) {
+      warnings.push(
+        `Unread #${String(firstUnread.seq)} calls on you. Call read_board with since=${String(current.last_read_seq)} and no filters to catch up.`,
+      )
+    }
+  }
+  return {
+    ok: true,
+    seq: posted.seq,
+    warnings,
+    head: deps.board.head,
   }
 }

@@ -1,7 +1,11 @@
 import type { AddMemberInput, AppendPostResult, Board, MemberMetadataPatch } from '@host/board'
 import { deriveMemberState, getRoleCapabilities, type SwarmMemberRecord } from '@shared'
-import { assembleSystemPrompt, type PromptCapabilities } from '@shared/prompts'
-import type { CreatedMemberBinding, SwarmAgentAdapter } from '../adapter.ts'
+import type {
+  CreatedMemberBinding,
+  SwarmAgentAdapter,
+  SwarmMemberPrompt,
+  SwarmPromptTarget,
+} from '../adapter.ts'
 import {
   hasTaskAssignmentThisRound,
   isQuotaError,
@@ -55,7 +59,7 @@ export interface SwarmLifecycleDeps {
   readonly resumeLiveMonitorTimers: () => void
   readonly stopAllMonitorTimers: () => void
   readonly emitStateChanged: () => void
-  readonly promptCapabilities?: Partial<PromptCapabilities>
+  readonly assembleMemberPrompt: (target: SwarmPromptTarget) => SwarmMemberPrompt
 }
 
 export class SwarmLifecycle {
@@ -66,7 +70,7 @@ export class SwarmLifecycle {
   private readonly resumeLiveMonitorTimers: () => void
   private readonly stopAllMonitorTimers: () => void
   private readonly emitStateChanged: () => void
-  private readonly promptCapabilities: Partial<PromptCapabilities> | undefined
+  private readonly assembleMemberPrompt: (target: SwarmPromptTarget) => SwarmMemberPrompt
   private finishPending = false
 
   constructor(deps: SwarmLifecycleDeps) {
@@ -77,7 +81,7 @@ export class SwarmLifecycle {
     this.resumeLiveMonitorTimers = deps.resumeLiveMonitorTimers
     this.stopAllMonitorTimers = deps.stopAllMonitorTimers
     this.emitStateChanged = deps.emitStateChanged
-    this.promptCapabilities = deps.promptCapabilities
+    this.assembleMemberPrompt = deps.assembleMemberPrompt
   }
 
   ensureCoordinator(options: EnsureCoordinatorOptions = {}): SwarmMemberRecord {
@@ -88,10 +92,9 @@ export class SwarmLifecycle {
       path: this.workspaceRoot,
       owned: false,
     }
-    const assembled = assembleSystemPrompt({
+    const assembled = this.assembleMemberPrompt({
       role: 'coordinator',
       name: 'coordinator',
-      capabilities: this.promptCapabilities,
       workspace,
     })
     const created: CreatedMemberBinding | undefined = this.adapter.createCoordinator?.({

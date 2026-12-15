@@ -1,13 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { installModelSelection, type Agent, type ModelSelection } from '@deepseek-ai/dsh-agent'
 import type { SessionId } from '@deepseek-ai/dsh-session'
-import {
-  isNarratorMember,
-  type SwarmMemberRecord,
-  type SwarmModelDescriptor,
-  type SwarmProjectionSnapshot,
-} from '@shared'
-import { assembleSystemPrompt } from '@shared/prompts'
+import type { SwarmMemberRecord, SwarmModelDescriptor, SwarmProjectionSnapshot } from '@shared'
 import type {
   CapturedForkCursor,
   CreateCoordinatorSpec,
@@ -16,7 +10,6 @@ import type {
   ForkBoundaryResult,
   PreparedForkSnapshot,
   SwarmAgentAdapter,
-  SwarmOrchestrator,
   SwarmTurnDelivery,
 } from '@host/swarm'
 import {
@@ -28,10 +21,11 @@ import {
 } from '../dsh-compat.ts'
 import { publishSwarmProjection } from '../projection.ts'
 import { DshAgentComposer } from './agent-composer.ts'
-import { composeResumedAgentPreset } from './agent-presets.ts'
 import { captureDshForkCursor, prepareDshForkSnapshot, type ForkCompat } from './fork/capture.ts'
 import { findLatestRealTurnEndIndex } from './fork/validation.ts'
+import { resumeDshMember } from './member-resume.ts'
 import { listDshModels, resolveDshModelSelection } from './model-catalog.ts'
+import type { DshAdapterRuntime } from './runtime.ts'
 import { DshSessionRegistry } from './session-registry.ts'
 import {
   createDefaultDshSpawnStrategies,
@@ -40,12 +34,13 @@ import {
 } from './spawn-strategies.ts'
 import { makeBoardWakeMessage, summarizeDelivery } from './wake-notice.ts'
 
-export type { DshSessionCompatProbe }
+export type { DshAdapterRuntime, DshSessionCompatProbe }
 
 export interface DshAgentAdapterOptions {
   readonly onChildRegistered?: (sessionId: string) => void
   readonly onChildUnregistered?: (sessionId: string) => void
   readonly sessionCompatProbe?: () => DshSessionCompatProbe
+  readonly runtime?: DshAdapterRuntime
 }
 
 export class DshAgentAdapter implements SwarmAgentAdapter {
@@ -59,7 +54,7 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
   private readonly composer: DshAgentComposer
   private readonly forkCompat: ForkCompat
 
-  private orchestrator: SwarmOrchestrator | null = null
+  private runtime: DshAdapterRuntime | null = null
   private disposed = false
 
   constructor(ctx: Context, rootAgent: Agent, options: DshAgentAdapterOptions = {}) {
@@ -71,12 +66,21 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
     this.composer = new DshAgentComposer({
       ctx: this.ctx,
       registry: this.registry,
-      requireOrchestrator: () => this.requireOrchestrator(),
+      requireRuntime: () => this.requireRuntime(),
     })
+    if (options.runtime !== undefined) {
+      this.bindRuntime(options.runtime)
+    }
   }
 
-  attachOrchestrator(orchestrator: SwarmOrchestrator): void {
-    this.orchestrator = orchestrator
+  bindRuntime(runtime: DshAdapterRuntime): void {
+    if (this.disposed) {
+      throw new Error('Cannot bind runtime to a disposed DshAgentAdapter')
+    }
+    if (this.runtime !== null) {
+      throw new Error('DshAgentAdapter runtime is already bound')
+    }
+    this.runtime = runtime
     this.wireCreatedHook()
     this.composer.wireAgentLifecycle(this.rootAgent, 'coordinator')
   }
@@ -191,9 +195,7 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
       if (liveAgent === undefined) return false
       const lastEnd = findLatestRealTurnEndIndex(liveAgent.session.snapshotEvents())
       if (lastEnd <= recorded) return false
-      this.requireOrchestrator().board.updateMemberMetadata(member.name, {
-        dsh_last_turn_end: lastEnd,
-      })
+      this.runtime?.recordLastTurnEnd(member.name, lastEnd)
       recorded = lastEnd
       return true
     }
@@ -209,7 +211,7 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
 
   async cleanupFailedMember(memberName: string): Promise<void> {
     await this.registry.rollbackMember(this.ctx, memberName, {
-      extraSessionIds: [this.orchestrator?.board.member(memberName)?.dsh_session_id],
+      extraSessionIds: [this.runtime?.resolveMember(memberName)?.dsh_session_id],
       onChildUnregistered: this.onChildUnregistered,
     })
   }
@@ -263,6 +265,9 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
         ...(pending.spec.promptSections !== undefined
           ? { promptSections: pending.spec.promptSections }
           : {}),
+        ...(pending.spec.overviewFile !== undefined
+          ? { overviewFile: pending.spec.overviewFile }
+          : {}),
         workspace: pending.spec.workspace,
       })
     })
@@ -293,73 +298,34 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
     const key = member.name.toLowerCase()
     const pending = this.resumingMembers.get(key)
     if (pending !== undefined) return pending
-    const resuming = this.resumeMember(member, knownId).finally(() => {
+    const resuming = resumeDshMember({
+      ctx: this.ctx,
+      rootAgent: this.rootAgent,
+      registry: this.registry,
+      composer: this.composer,
+      isDisposed: () => this.disposed,
+      getRuntime: () => this.runtime,
+      requireRuntime: () => this.requireRuntime(),
+      ...(this.onChildRegistered !== undefined
+        ? { onChildRegistered: this.onChildRegistered }
+        : {}),
+      member,
+      knownId,
+    }).finally(() => {
       this.resumingMembers.delete(key)
     })
     this.resumingMembers.set(key, resuming)
     return resuming
   }
 
-  private async resumeMember(member: SwarmMemberRecord, knownId: SessionId): Promise<Agent | null> {
-    const agentRegistry = requireDshAgents(this.ctx)
-    const referenceParent =
-      this.registry.resolveAgentByName(this.ctx, member.added_by) ?? this.rootAgent
-    const resumed = await agentRegistry.resume({
-      resumeSessionId: knownId,
-      setup: async (childCtx, childAgent) => {
-        await composeResumedAgentPreset({
-          childCtx,
-          childAgent,
-          referenceParent,
-          hostCtx: this.ctx,
-        })
-      },
-    })
-    try {
-      const latestMember = this.orchestrator?.board.member(member.name)
-      if (this.disposed || latestMember?.killed === true) {
-        await resumed.dispose().catch(() => undefined)
-        return null
-      }
-      const targetMember = latestMember ?? member
-      this.registry.disposeMemberDisposers(targetMember.name)
-      const orchestrator = this.requireOrchestrator()
-      const narrator = isNarratorMember({ name: targetMember.name, role: targetMember.role })
-      const assembled = assembleSystemPrompt({
-        role: targetMember.role,
-        name: targetMember.name,
-        capabilities: orchestrator.promptCapabilities,
-        workspace: targetMember.workspace,
-        ...(narrator ? { overviewFile: orchestrator.board.viewFile } : {}),
-      })
-      await this.composer.composeMember(resumed.agent, {
-        memberName: targetMember.name,
-        role: targetMember.role,
-        baseSystemPrompt: assembled.fullText,
-        promptSections: assembled.sections,
-        workspace: targetMember.workspace,
-      })
-      this.onChildRegistered?.(resumed.agent.id)
-      this.registry.bindMemberSession(targetMember.name, resumed.agent.id)
-      this.registry.registerChildCleanup(targetMember.name, async () => {
-        await resumed.dispose().catch(() => undefined)
-      })
-      return resumed.agent
-    } catch (error) {
-      this.registry.disposeMemberDisposers(member.name)
-      await resumed.dispose().catch(() => undefined)
-      throw error
-    }
-  }
-
   private resolveModelSelection(model: string, referenceAgent: Agent): ModelSelection {
     return resolveDshModelSelection(model, referenceAgent, this.rootAgent)
   }
 
-  private requireOrchestrator(): SwarmOrchestrator {
-    if (this.orchestrator === null) {
-      throw new Error('DshAgentAdapter orchestrator is not attached')
+  private requireRuntime(): DshAdapterRuntime {
+    if (this.runtime === null) {
+      throw new Error('DshAgentAdapter runtime is not bound')
     }
-    return this.orchestrator
+    return this.runtime
   }
 }

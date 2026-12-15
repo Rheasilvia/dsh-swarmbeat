@@ -5,19 +5,19 @@ import {
   buildForkPreamble,
   deriveForkSourceState,
   getRoleCapabilities,
-  isNarratorMember,
   resolveEffectiveRole,
   type SwarmMemberRecord,
   type SwarmMemberRole,
   type SwarmWorkspaceMode,
   type WorkspaceDescriptor,
 } from '@shared'
-import { assembleSystemPrompt, type PromptCapabilities } from '@shared/prompts'
 import type { WorkspaceManager } from '@host/workspace'
 import type {
   CreatedMemberBinding,
   ForkSourceSpec,
   SwarmAgentAdapter,
+  SwarmMemberPrompt,
+  SwarmPromptTarget,
   SwarmTurnDelivery,
 } from '../adapter.ts'
 import {
@@ -59,7 +59,7 @@ export interface SpawnWorkerInput {
   readonly adapter: SwarmAgentAdapter
   readonly artifactDir: string
   readonly isClosed: () => boolean
-  readonly promptCapabilities: PromptCapabilities
+  readonly assembleMemberPrompt: (target: SwarmPromptTarget) => SwarmMemberPrompt
   readonly adder: SwarmMemberRecord
   readonly workspaceKind: SwarmWorkspaceMode
   readonly plan: ValidatedAddPlan
@@ -224,7 +224,6 @@ export async function spawnWorkerMember(
 ): Promise<{ readonly summary: AddedMemberSummary; readonly role: SwarmMemberRole }> {
   const { board, workspaces, adapter, artifactDir, isClosed, adder, plan, request } = input
   const role = resolveEffectiveRole({ name: request.name })
-  const narrator = isNarratorMember({ name: request.name, role })
   const briefText = `@${request.name} ${request.brief}`
 
   let workspace: WorkspaceDescriptor | null = null
@@ -239,12 +238,10 @@ export async function spawnWorkerMember(
       memberName: request.name,
       kind: input.workspaceKind,
     })
-    const assembled = assembleSystemPrompt({
+    const assembled = input.assembleMemberPrompt({
       role,
       name: request.name,
-      capabilities: input.promptCapabilities,
       workspace,
-      overviewFile: narrator ? board.viewFile : undefined,
     })
     const pendingInput: AddMemberInput = {
       name: request.name,
@@ -298,6 +295,7 @@ export async function spawnWorkerMember(
         ).text,
       systemPrompt: assembled.fullText,
       promptSections: assembled.sections,
+      ...(assembled.overviewFile !== undefined ? { overviewFile: assembled.overviewFile } : {}),
       workspace,
       addedBy: adder.name,
       forkFrom: currentForkSource(board, artifactDir, plan, request.name),

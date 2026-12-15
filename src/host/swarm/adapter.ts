@@ -9,6 +9,18 @@ import type {
 } from '@shared'
 import type { AssembledPromptSection } from '@shared/prompts'
 
+export interface SwarmPromptTarget {
+  readonly name: string
+  readonly role: SwarmMemberRole
+  readonly workspace: WorkspaceDescriptor | null
+}
+
+export interface SwarmMemberPrompt {
+  readonly fullText: string
+  readonly sections: readonly AssembledPromptSection[]
+  readonly overviewFile?: string
+}
+
 export interface SwarmTurnDelivery {
   readonly kind: 'user' | 'assignment' | 'wake' | 'monitor_tick'
   readonly reason: string
@@ -30,6 +42,7 @@ export interface CreateCoordinatorSpec {
   readonly model: string
   readonly systemPrompt: string
   readonly promptSections?: readonly AssembledPromptSection[]
+  readonly overviewFile?: string
   readonly workspace: WorkspaceDescriptor
 }
 
@@ -77,6 +90,7 @@ export interface CreateMemberSpec {
   readonly beforeActivate?: () => Promise<string>
   readonly systemPrompt: string
   readonly promptSections?: readonly AssembledPromptSection[]
+  readonly overviewFile?: string
   readonly workspace: WorkspaceDescriptor
   readonly addedBy: string
   readonly forkFrom: ForkSourceSpec | null

@@ -2,8 +2,9 @@ import type { z } from 'zod'
 import type { Board, ReadBoardResult } from '@host/board'
 import {
   getRoleCapabilities,
-  parseMentions,
+  SWARM_ACTION_NAMES,
   SWARM_TOOL_NAMES,
+  type SwarmActionName,
   type SwarmMemberRecord,
   type SwarmToolName,
 } from '@shared'
@@ -17,6 +18,7 @@ import {
   PostMessageArgsSchema,
   ReadBoardArgsSchema,
   SwarmActionEnvelopeSchema,
+  SwarmActionNameSchema,
   SwarmAddArgsSchema,
   SwarmChannelArgsSchema,
   SwarmKillArgsSchema,
@@ -26,9 +28,26 @@ import {
   SwarmTitleArgsSchema,
   SwarmWaitArgsSchema,
 } from './command-schemas.ts'
-import { shouldWarnUnaddressedPost } from './helpers.ts'
 import type { SwarmLifecycle } from './lifecycle.ts'
-import { executeChannelAction, executeKillMembers, executeSwitchModel } from './swarm-actions.ts'
+import {
+  executeBoardPost,
+  executeChannelAction,
+  executeKillMembers,
+  executeSwitchModel,
+} from './swarm-actions.ts'
+import type {
+  SwarmActionToolOutcome,
+  SwarmAddToolOutcome,
+  SwarmKillToolOutcome,
+  SwarmModelsToolOutcome,
+  SwarmModelToolOutcome,
+  SwarmPostMessageToolOutcome,
+  SwarmReadBoardToolOutcome,
+  SwarmStatusToolOutcome,
+  SwarmTitleToolOutcome,
+  SwarmToolOutcome,
+  SwarmWaitToolOutcome,
+} from './tool-outcomes.ts'
 import type { SwarmAddOutcome } from './worker-spawn.ts'
 import type { WorkerSpawner } from './worker-spawner.ts'
 
@@ -46,12 +65,11 @@ export interface CommandContext {
 
 type CommandResult = { readonly ok: true } | { readonly ok: false }
 
-interface CommandSpec<TArgs, TResult extends CommandResult> {
+interface BaseCommandSpec<TArgs, TResult extends CommandResult, TOutcome> {
   readonly schema: z.ZodType<TArgs>
   readonly mutatesState: boolean | ((input: NoInfer<TArgs>, result: NoInfer<TResult>) => boolean)
-  readonly includeOpenBoard: boolean
   readonly authorize?: (actor: SwarmMemberRecord) => void
-  readonly onValidationError?: (reason: string) => TResult
+  readonly onValidationError?: (reason: string) => TOutcome
   readonly execute: (
     ctx: CommandContext,
     actor: SwarmMemberRecord,
@@ -59,46 +77,78 @@ interface CommandSpec<TArgs, TResult extends CommandResult> {
   ) => Promise<TResult> | TResult
 }
 
-type AnyCommandSpec = {
+type AnyCommandSpec<TOutcome> = {
   readonly run: (
     ctx: CommandContext,
     actor: SwarmMemberRecord,
     rawArgs: Readonly<Record<string, unknown>>,
-  ) => Promise<Readonly<Record<string, unknown>>>
+  ) => Promise<TOutcome>
 }
 
-function toRecord<T extends CommandResult>(result: T): Readonly<Record<string, unknown>> {
-  return { ...result }
+async function runCommandSpec<TArgs, TResult extends CommandResult, TOutcome>(
+  ctx: CommandContext,
+  actor: SwarmMemberRecord,
+  rawArgs: Readonly<Record<string, unknown>>,
+  spec: BaseCommandSpec<TArgs, TResult, TOutcome>,
+  finalize: (result: TResult, openBoard: string) => TOutcome,
+): Promise<TOutcome> {
+  const parsed = spec.schema.safeParse(rawArgs)
+  if (!parsed.success) {
+    const reason = formatCommandValidationError(parsed.error)
+    if (spec.onValidationError !== undefined) {
+      return spec.onValidationError(reason)
+    }
+    throw new Error(reason)
+  }
+  spec.authorize?.(actor)
+  const result = await spec.execute(ctx, actor, parsed.data)
+  const shouldEmit =
+    typeof spec.mutatesState === 'function'
+      ? spec.mutatesState(parsed.data, result)
+      : result.ok && spec.mutatesState
+  if (shouldEmit) {
+    ctx.emitStateChanged()
+  }
+  return finalize(result, ctx.openBoard())
 }
 
-function defineCommand<TArgs, TResult extends CommandResult>(
-  spec: CommandSpec<TArgs, TResult>,
-): AnyCommandSpec {
+function defineDirectCommand<TArgs, TResult extends CommandResult>(
+  spec: BaseCommandSpec<TArgs, TResult, TResult>,
+): AnyCommandSpec<TResult> {
   return {
-    run: async (ctx, actor, rawArgs) => {
-      const parsed = spec.schema.safeParse(rawArgs)
-      if (!parsed.success) {
-        const reason = formatCommandValidationError(parsed.error)
-        if (spec.onValidationError !== undefined) {
-          return toRecord(spec.onValidationError(reason))
-        }
-        throw new Error(reason)
-      }
-      spec.authorize?.(actor)
-      const result = await spec.execute(ctx, actor, parsed.data)
-      const shouldEmit =
-        typeof spec.mutatesState === 'function'
-          ? spec.mutatesState(parsed.data, result)
-          : result.ok && spec.mutatesState
-      if (shouldEmit) {
-        ctx.emitStateChanged()
-      }
-      if (!result.ok) {
-        return toRecord(result)
-      }
-      const record = toRecord(result)
-      return spec.includeOpenBoard ? { ...record, open_board: ctx.openBoard() } : record
-    },
+    run: (ctx, actor, rawArgs) => runCommandSpec(ctx, actor, rawArgs, spec, (result) => result),
+  }
+}
+
+function defineOpenBoardCommand<TArgs, TResult extends { readonly ok: true }>(spec: {
+  readonly schema: z.ZodType<TArgs>
+  readonly mutatesState: boolean | ((input: NoInfer<TArgs>) => boolean)
+  readonly authorize?: (actor: SwarmMemberRecord) => void
+  readonly execute: (
+    ctx: CommandContext,
+    actor: SwarmMemberRecord,
+    input: TArgs,
+  ) => Promise<TResult> | TResult
+}): AnyCommandSpec<TResult & { readonly open_board: string }> {
+  const { mutatesState } = spec
+  return {
+    run: (ctx, actor, rawArgs) =>
+      runCommandSpec(
+        ctx,
+        actor,
+        rawArgs,
+        {
+          schema: spec.schema,
+          mutatesState:
+            typeof mutatesState === 'function' ? (input) => mutatesState(input) : mutatesState,
+          ...(spec.authorize !== undefined ? { authorize: spec.authorize } : {}),
+          execute: spec.execute,
+        },
+        (result, openBoard) => ({
+          ...result,
+          open_board: openBoard,
+        }),
+      ),
   }
 }
 
@@ -108,70 +158,12 @@ function isToolName(value: string): value is SwarmToolName {
   return SWARM_TOOL_NAME_SET.has(value)
 }
 
-async function executeBoardPost(
-  ctx: CommandContext,
-  actor: SwarmMemberRecord,
-  input: z.infer<typeof PostMessageArgsSchema>,
-): Promise<{
-  readonly ok: true
-  readonly seq: number
-  readonly warnings: readonly string[]
-  readonly head: number
-}> {
-  const closing =
-    actor.role === 'coordinator' &&
-    /^\s*\[done\]/.test(input.text) &&
-    parseMentions(input.text, { acceptUnknownChannels: true }).ordered.length === 0
-  if (closing) {
-    const posted = await ctx.lifecycle.finishFromCoordinatorPost(actor, {
-      hasPendingAdds: ctx.spawner.hasPendingAdds(),
-      postMessage: () =>
-        ctx.board.append({
-          agent: actor.name,
-          text: input.text,
-          channel: input.channel ?? null,
-        }),
-    })
-    return {
-      ok: true,
-      seq: posted.seq,
-      warnings: [...posted.warnings],
-      head: ctx.board.head,
-    }
-  }
-  const posted = await ctx.board.append({
-    agent: actor.name,
-    text: input.text,
-    channel: input.channel ?? null,
-  })
-  const warnings = [...posted.warnings]
-  if (shouldWarnUnaddressedPost(ctx.board, actor, input.text)) {
-    warnings.push(
-      'No member was @mentioned; @coordinator is parked in mentions mode and will not wake from this post. Post a follow-up mentioning @coordinator (or the next @peer) if someone should act now.',
-    )
-  }
-  const current = ctx.board.member(actor.name) ?? actor
-  if (current.last_read_seq < posted.seq) {
-    const firstUnread = ctx.wake.unreadMentions(current).find((msg) => msg.seq < posted.seq)
-    if (firstUnread !== undefined) {
-      warnings.push(
-        `Unread #${String(firstUnread.seq)} calls on you. Call read_board with since=${String(current.last_read_seq)} and no filters to catch up.`,
-      )
-    }
-  }
-  return {
-    ok: true,
-    seq: posted.seq,
-    warnings,
-    head: ctx.board.head,
-  }
-}
-
-const SWARM_ACTION_COMMANDS = {
-  title: defineCommand({
+const SWARM_ACTION_COMMANDS: {
+  readonly [K in SwarmActionName]: AnyCommandSpec<SwarmActionToolOutcome>
+} = {
+  title: defineOpenBoardCommand({
     schema: SwarmTitleArgsSchema,
     mutatesState: true,
-    includeOpenBoard: true,
     authorize: (actor) => {
       if (!getRoleCapabilities(actor).canSetTitle) {
         throw new Error('only the coordinator can name the swarm')
@@ -179,16 +171,15 @@ const SWARM_ACTION_COMMANDS = {
     },
     execute: (ctx, _actor, input) => {
       ctx.board.setTitle(input.title)
-      return { ok: true, title: ctx.board.title }
+      return { ok: true as const, title: ctx.board.title }
     },
-  }),
+  }) satisfies AnyCommandSpec<SwarmTitleToolOutcome>,
 
-  status: defineCommand({
+  status: defineOpenBoardCommand({
     schema: SwarmStatusArgsSchema,
     mutatesState: false,
-    includeOpenBoard: true,
     execute: (ctx, actor) => ({
-      ok: true,
+      ok: true as const,
       ...ctx.board.status(),
       ...(getRoleCapabilities(actor).requiresBoardToolUnlock &&
       !actor.boardToolsUnlocked &&
@@ -198,35 +189,43 @@ const SWARM_ACTION_COMMANDS = {
           }
         : {}),
     }),
-  }),
+  }) satisfies AnyCommandSpec<SwarmStatusToolOutcome>,
 
-  models: defineCommand({
+  models: defineDirectCommand({
     schema: SwarmModelsArgsSchema,
     mutatesState: false,
-    includeOpenBoard: false,
     execute: async (ctx) => {
       const models = await ctx.adapter.listModels()
       return {
-        ok: true,
+        ok: true as const,
         models,
         note: 'Leave model unset to use your own model.',
       }
     },
-  }),
+  }) satisfies AnyCommandSpec<SwarmModelsToolOutcome>,
 
-  add: defineCommand({
-    schema: SwarmAddArgsSchema,
-    mutatesState: (_input, result: SwarmAddOutcome) =>
-      result.ok || (result.code === 'partial_failure' && result.started.length > 0),
-    includeOpenBoard: true,
-    onValidationError: (reason) => createAddFailure('invalid_request', reason),
-    execute: (ctx, actor, input) => ctx.spawner.addWorkers(actor, input),
-  }),
+  add: {
+    run: (ctx, actor, rawArgs) =>
+      runCommandSpec(
+        ctx,
+        actor,
+        rawArgs,
+        {
+          schema: SwarmAddArgsSchema,
+          mutatesState: (_input, result: SwarmAddOutcome) =>
+            result.ok || (result.code === 'partial_failure' && result.started.length > 0),
+          onValidationError: (reason) => createAddFailure('invalid_request', reason),
+          execute: (commandCtx, commandActor, input) =>
+            commandCtx.spawner.addWorkers(commandActor, input),
+        },
+        (result, openBoard): SwarmAddToolOutcome =>
+          result.ok ? { ...result, open_board: openBoard } : result,
+      ),
+  } satisfies AnyCommandSpec<SwarmAddToolOutcome>,
 
-  kill: defineCommand({
+  kill: defineOpenBoardCommand({
     schema: SwarmKillArgsSchema,
     mutatesState: true,
-    includeOpenBoard: true,
     execute: (ctx, actor, input) =>
       executeKillMembers(
         {
@@ -238,12 +237,11 @@ const SWARM_ACTION_COMMANDS = {
         actor,
         input,
       ),
-  }),
+  }) satisfies AnyCommandSpec<SwarmKillToolOutcome>,
 
-  model: defineCommand({
+  model: defineOpenBoardCommand({
     schema: SwarmModelArgsSchema,
     mutatesState: true,
-    includeOpenBoard: true,
     execute: (ctx, actor, input) =>
       executeSwitchModel(
         {
@@ -253,42 +251,45 @@ const SWARM_ACTION_COMMANDS = {
         actor,
         input,
       ),
-  }),
+  }) satisfies AnyCommandSpec<SwarmModelToolOutcome>,
 
-  channel: defineCommand({
+  channel: defineOpenBoardCommand({
     schema: SwarmChannelArgsSchema,
-    mutatesState: (input, result) => result.ok && input.op !== 'list',
-    includeOpenBoard: true,
+    mutatesState: (input) => input.op !== 'list',
     execute: (ctx, actor, input) => executeChannelAction(ctx.board, actor, input),
   }),
-} as const
-
-type SwarmActionName = keyof typeof SWARM_ACTION_COMMANDS
-
-function isSwarmActionName(value: string): value is SwarmActionName {
-  return Object.hasOwn(SWARM_ACTION_COMMANDS, value)
 }
 
-const BOARD_TOOL_COMMANDS: Readonly<Record<Exclude<SwarmToolName, 'swarm'>, AnyCommandSpec>> = {
-  post_message: defineCommand({
+const BOARD_TOOL_COMMANDS: {
+  readonly [K in Exclude<SwarmToolName, 'swarm'>]: AnyCommandSpec<SwarmToolOutcome<K>>
+} = {
+  post_message: defineOpenBoardCommand({
     schema: PostMessageArgsSchema,
     mutatesState: true,
-    includeOpenBoard: true,
     authorize: (actor) => {
       if (!getRoleCapabilities(actor).canPostMessage) {
         throw new Error('narrator members are read-only on the board and cannot call post_message')
       }
     },
-    execute: executeBoardPost,
-  }),
+    execute: (ctx, actor, input) =>
+      executeBoardPost(
+        {
+          board: ctx.board,
+          wake: ctx.wake,
+          lifecycle: ctx.lifecycle,
+          hasPendingAdds: () => ctx.spawner.hasPendingAdds(),
+        },
+        actor,
+        input,
+      ),
+  }) satisfies AnyCommandSpec<SwarmPostMessageToolOutcome>,
 
-  read_board: defineCommand({
+  read_board: defineOpenBoardCommand({
     schema: ReadBoardArgsSchema,
     mutatesState: false,
-    includeOpenBoard: true,
     execute: (ctx, actor, input) => {
       if (input.status === true) {
-        return { ok: true, status: ctx.board.status() }
+        return { ok: true as const, status: ctx.board.status() }
       }
       const page: ReadBoardResult = ctx.board.read(actor.name, {
         since: input.since ?? null,
@@ -296,33 +297,44 @@ const BOARD_TOOL_COMMANDS: Readonly<Record<Exclude<SwarmToolName, 'swarm'>, AnyC
         seqs: input.seqs ?? null,
         channel: input.channel ?? null,
       })
-      return { ok: true, ...page }
+      return { ok: true as const, ...page }
     },
-  }),
+  }) satisfies AnyCommandSpec<SwarmReadBoardToolOutcome>,
 
-  swarm_wait: defineCommand({
+  swarm_wait: defineOpenBoardCommand({
     schema: SwarmWaitArgsSchema,
     mutatesState: true,
-    includeOpenBoard: true,
     execute: (ctx, actor, input) => {
       const result = ctx.wake.park(actor.name, {
         since: input.since,
         mentionsOnly: input.mentions_only !== false,
       })
       return {
-        ok: true,
+        ok: true as const,
         ...result,
       }
     },
-  }),
+  }) satisfies AnyCommandSpec<SwarmWaitToolOutcome>,
 }
 
+export async function dispatchToolCommand<T extends SwarmToolName>(
+  ctx: CommandContext,
+  memberName: string,
+  toolName: T,
+  rawArgs: Readonly<Record<string, unknown>>,
+): Promise<SwarmToolOutcome<T>>
 export async function dispatchToolCommand(
   ctx: CommandContext,
   memberName: string,
   toolName: string,
   rawArgs: Readonly<Record<string, unknown>>,
-): Promise<Readonly<Record<string, unknown>>> {
+): Promise<SwarmToolOutcome>
+export async function dispatchToolCommand(
+  ctx: CommandContext,
+  memberName: string,
+  toolName: string,
+  rawArgs: Readonly<Record<string, unknown>>,
+): Promise<SwarmToolOutcome> {
   if (!isToolName(toolName)) {
     throw new Error(`unknown tool: ${JSON.stringify(toolName)}`)
   }
@@ -341,12 +353,13 @@ export async function dispatchToolCommand(
   }
   if (toolName === 'swarm') {
     const envelope = parseCommandArgs(SwarmActionEnvelopeSchema, rawArgs)
-    if (!isSwarmActionName(envelope.action)) {
+    const parsedAction = SwarmActionNameSchema.safeParse(envelope.action)
+    if (!parsedAction.success) {
       throw new Error(
-        `unknown swarm action ${JSON.stringify(envelope.action)}; use ${Object.keys(SWARM_ACTION_COMMANDS).join(', ')}`,
+        `unknown swarm action ${JSON.stringify(envelope.action)}; use ${SWARM_ACTION_NAMES.join(', ')}`,
       )
     }
-    return SWARM_ACTION_COMMANDS[envelope.action].run(ctx, member, rawArgs)
+    return SWARM_ACTION_COMMANDS[parsedAction.data].run(ctx, member, rawArgs)
   }
   return BOARD_TOOL_COMMANDS[toolName].run(ctx, member, rawArgs)
 }
