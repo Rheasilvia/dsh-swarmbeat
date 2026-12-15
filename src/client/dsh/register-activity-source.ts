@@ -1,22 +1,46 @@
-import { readSessionList, sessionProjections, type SessionList } from './session-list.ts'
+import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { SessionActivity } from '@deepseek-ai/dsh-client-ui-session-panel/client'
+import type {
+  InjectFace,
+  PropsLocale,
+  PropsRuntime,
+  Translate,
+} from '@deepseek-ai/dsh-client-ui-slots/client'
 import { createElement } from 'react'
-import type { SwarmMemberView } from '@shared'
+import type { SwarmMemberView, SwarmProjectionSnapshot } from '@shared'
+import { SWARM_LOCALE_NAMESPACE, type SwarmLocaleKey } from '@client/domain/locales'
 import { canOpenWorkerChat, resolveMemberDisplayState } from '@client/domain/member-display'
-import { SWARM_LOCALE_NAMESPACE } from '@client/domain/locales'
-import { readSwarmProjection } from '@client/domain/projection-reader'
-import {
-  deriveWorkerSurfaceSummary,
-  formatSessionActionsBadge,
-} from '@client/domain/swarm-surface-state'
+import { deriveWorkerSurfaceSummary } from '@client/domain/swarm-surface-state'
 import { SwarmGlyph } from '@client/components/SwarmIcons'
 import { SwarmSessionSection } from '@client/features/session/SwarmSessionSection'
-import type {
-  SwarmClientRegistryDeps,
-  SwarmSessionActionsSlotProps,
-  SwarmSessionSectionSlotProps,
-} from './slot-types.ts'
-import { useSessionSwarmProjection, withSlotErrorBoundary } from './slot-wrappers.ts'
+import {
+  readSessionList,
+  readSwarmProjection,
+  sessionProjections,
+  useSessionSwarmProjection,
+  type SessionList,
+} from './host-state.ts'
+import { withSlotErrorBoundary, type OpenSwarmSurfaceHandlers } from './slots.ts'
+
+type SwarmSessionSectionSlotProps = (
+  | PropsRuntime<'conversation.session.panel.section'>
+  | (PropsRuntime<'conversation.session.header.actions.subagent.footer'> & {
+      readonly dismissOverlay?: never
+    })
+) &
+  PropsLocale<typeof SWARM_LOCALE_NAMESPACE> &
+  InjectFace<OpenSwarmSurfaceHandlers>
+
+type SwarmSessionActionsSlotProps = PropsRuntime<'conversation.session.panel.section.actions'> &
+  PropsLocale<typeof SWARM_LOCALE_NAMESPACE>
+
+export interface RegisterActivitySourceOptions {
+  readonly ctx: ClientContext
+  readonly t: Translate<SwarmLocaleKey>
+  readonly openBoard: (swarmId: string) => void
+  readonly openWorkerChat: (member: SwarmMemberView) => void
+  readonly injectOpenSurface: () => OpenSwarmSurfaceHandlers
+}
 
 interface PanelItem {
   readonly id: string
@@ -37,6 +61,16 @@ function panelStatus(member: SwarmMemberView, done: boolean): PanelItem['status'
     default:
       return 'inactive'
   }
+}
+
+function formatSessionActionsBadge(snapshot: SwarmProjectionSnapshot | null): string | null {
+  if (snapshot === null) return null
+  const summary = deriveWorkerSurfaceSummary(snapshot)
+  if (!summary.hasWorkersOrHistory) return null
+  if (snapshot.finished || summary.counts.live === 0) {
+    return `#${String(snapshot.head)}`
+  }
+  return `${String(summary.counts.working)}/${String(summary.counts.live)}`
 }
 
 function workerSource<Item>(
@@ -100,7 +134,7 @@ const SwarmActivityIcon = withSlotErrorBoundary(
   },
 )
 
-export const SwarmSessionSectionSlot = withSlotErrorBoundary(
+const SwarmSessionSectionSlot = withSlotErrorBoundary(
   function SwarmSessionSectionSlot({
     sessionId,
     useSessions,
@@ -110,9 +144,7 @@ export const SwarmSessionSectionSlot = withSlotErrorBoundary(
     t,
   }: SwarmSessionSectionSlotProps) {
     const snapshot = useSessionSwarmProjection(useSessions, sessionId)
-    if (snapshot === null || !deriveWorkerSurfaceSummary(snapshot).hasWorkersOrHistory) {
-      return null
-    }
+    if (snapshot === null) return null
     return createElement(SwarmSessionSection, {
       snapshot,
       t,
@@ -160,10 +192,10 @@ function activityRegistration() {
 export function registerActivitySource({
   ctx,
   t,
-  injectOpenSurface,
-  openSwarmBoard,
+  openBoard,
   openWorkerChat,
-}: SwarmClientRegistryDeps): void {
+  injectOpenSurface,
+}: RegisterActivitySourceOptions): void {
   ctx.slots.inject('conversation.session.panel.activity.icon', () =>
     ctx.slots.register(
       {
@@ -171,6 +203,18 @@ export function registerActivitySource({
         key: 'agy-swarm',
       },
       SwarmActivityIcon,
+    ),
+  )
+
+  ctx.slots.inject('conversation.session.header.actions.subagent.footer', () =>
+    ctx.slots.register(
+      {
+        name: 'conversation.session.header.actions.subagent.footer',
+        id: 'agy-swarm',
+        locale: SWARM_LOCALE_NAMESPACE,
+        inject: injectOpenSurface,
+      },
+      SwarmSessionSectionSlot,
     ),
   )
 
@@ -191,7 +235,7 @@ export function registerActivitySource({
             action: {
               kind: 'goto',
               onClick: () =>
-                canOpenWorkerChat(member) ? openWorkerChat(member) : openSwarmBoard(swarmId),
+                canOpenWorkerChat(member) ? openWorkerChat(member) : openBoard(swarmId),
             },
           })),
         ),

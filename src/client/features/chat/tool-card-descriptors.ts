@@ -1,5 +1,5 @@
 import { SWARM_TOOL_NAMES, type SwarmToolName } from '@shared'
-import type { SwarmLocaleKey } from './locales/index.ts'
+import type { SwarmLocaleKey } from '@client/domain/locales'
 
 export type ToolCardState = 'preparing' | 'running' | 'stopped' | 'error' | 'ok'
 
@@ -23,7 +23,7 @@ function summarizeSince(args: Readonly<Record<string, unknown>>): string {
   return typeof since === 'number' ? `since #${String(since)}` : ''
 }
 
-export const TOOL_CARD_DESCRIPTORS: Readonly<Record<SwarmToolName, ToolCardDescriptor>> = {
+const TOOL_CARD_DESCRIPTORS: Readonly<Record<SwarmToolName, ToolCardDescriptor>> = {
   swarm: {
     titleKey: 'chat.tool.swarm',
     summarizeArgs: (args) => {
@@ -64,8 +64,16 @@ function safeParseArgs(raw: string | undefined): Readonly<Record<string, unknown
   }
 }
 
-export function isSwarmToolName(name: string): name is SwarmToolName {
+function isSwarmToolName(name: string): name is SwarmToolName {
   return SWARM_TOOL_SET.has(name)
+}
+
+export function shouldRenderSwarmCommandCard(node: {
+  readonly args: string | null
+  readonly outcome: { readonly kind: 'success' | 'error'; readonly text?: string } | null
+}): boolean {
+  if (node.outcome?.kind === 'error') return true
+  return (node.args?.trim() ?? '').length === 0
 }
 
 export function resolveToolTitleKey(toolName: string): SwarmLocaleKey {

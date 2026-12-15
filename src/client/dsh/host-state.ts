@@ -1,4 +1,10 @@
+import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
 import { SwarmProjectionSnapshotSchema, type SwarmProjectionSnapshot } from '@shared'
+
+export interface SessionList {
+  readonly getSnapshot: () => unknown
+  readonly subscribe: (listener: () => void) => () => void
+}
 
 export interface SidebarTabView {
   readonly navigation: { readonly address: string }
@@ -7,7 +13,7 @@ export interface SidebarTabView {
 
 const projectionCache = new WeakMap<object, SwarmProjectionSnapshot | null>()
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
@@ -15,7 +21,24 @@ function isOpenResourceFn(value: unknown): value is (address: string) => void {
   return typeof value === 'function'
 }
 
-export function parseCachedSwarmProjection(raw: unknown): SwarmProjectionSnapshot | null {
+function isSessionList(value: unknown): value is SessionList {
+  return (
+    isRecord(value) &&
+    typeof value['getSnapshot'] === 'function' &&
+    typeof value['subscribe'] === 'function'
+  )
+}
+
+export function readSessionList(service: unknown): SessionList | undefined {
+  if (!isRecord(service)) return undefined
+  return isSessionList(service['list']) ? service['list'] : undefined
+}
+
+export function sessionProjections(snapshot: unknown): unknown {
+  return isRecord(snapshot) ? snapshot['projectionsBySession'] : undefined
+}
+
+function parseCachedSwarmProjection(raw: unknown): SwarmProjectionSnapshot | null {
   if (!isRecord(raw)) return null
   if (projectionCache.has(raw)) {
     return projectionCache.get(raw) ?? null
@@ -38,6 +61,13 @@ export function readSwarmProjection(
   const values = entry['values']
   if (!isRecord(values)) return null
   return parseCachedSwarmProjection(values['agySwarm'])
+}
+
+export function useSessionSwarmProjection(
+  useSessions: <R>(selector: (state: SessionListState) => R) => R,
+  sessionId: string,
+): SwarmProjectionSnapshot | null {
+  return useSessions((state) => readSwarmProjection(state.projectionsBySession, sessionId))
 }
 
 export function readSidebarTabView(tab: unknown): SidebarTabView | null {

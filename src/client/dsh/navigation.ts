@@ -1,0 +1,88 @@
+import type { Context as ClientContext } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
+import type { SwarmMemberView } from '@shared'
+import { canOpenWorkerChat } from '@client/domain/member-display'
+import type { BoardSyncStore } from '@client/state/board-sync'
+import {
+  readSessionList,
+  readWorkerParent,
+  sessionProjections,
+  type SessionList,
+  type SidebarTabView,
+} from './host-state.ts'
+import {
+  SWARM_RESOURCE_PREFIX,
+  type OpenSwarmBoardHandler,
+  type OpenSwarmSurfaceHandlers,
+} from './slots.ts'
+
+export interface SwarmNavigation {
+  readonly openBoard: (swarmId: string) => void
+  readonly openWorkerChat: (member: SwarmMemberView) => void
+  readonly openWorkerInTab: (tab: SidebarTabView | null, member: SwarmMemberView) => void
+  readonly injectOpenBoard: () => OpenSwarmBoardHandler
+  readonly injectOpenSurface: () => OpenSwarmSurfaceHandlers
+}
+
+function workerChatResourceUri(sessionId: string): string {
+  return `dsh-resource://subagentchat/session/${sessionId}`
+}
+
+export function createSwarmNavigation(
+  ctx: ClientContext,
+  syncStore: BoardSyncStore,
+): SwarmNavigation {
+  let list: SessionList | undefined
+  ctx.inject(['sessions'], (scope) => {
+    list = readSessionList(scope.get('sessions'))
+    scope.effect(() => () => {
+      list = undefined
+    })
+  })
+
+  let sidebarOpener: ((address: string) => void) | null = null
+  ctx.inject(['sidebarRight', 'sidebarRightTabs'], (scope) => {
+    sidebarOpener = (address: string) => {
+      scope.sidebarRight.openResource(address)
+    }
+    scope.effect(() => () => {
+      sidebarOpener = null
+    })
+  })
+
+  const workerAddress = (sessionId: string): string =>
+    workerChatResourceUri(sessionId) +
+    readWorkerParent(sessionProjections(list?.getSnapshot()), sessionId)
+
+  const openBoard = (swarmId: string): void => {
+    syncStore.requestTab(swarmId, 'board')
+    sidebarOpener?.(`${SWARM_RESOURCE_PREFIX}${swarmId}`)
+  }
+
+  const openWorkerChat = (member: SwarmMemberView): void => {
+    if (canOpenWorkerChat(member)) {
+      sidebarOpener?.(workerAddress(member.dsh_session_id))
+    }
+  }
+
+  const openWorkerInTab = (tab: SidebarTabView | null, member: SwarmMemberView): void => {
+    if (tab !== null && canOpenWorkerChat(member)) {
+      tab.actions.openResource(workerAddress(member.dsh_session_id))
+    }
+  }
+
+  const injectOpenBoard = (): OpenSwarmBoardHandler => ({ openBoard })
+
+  const injectOpenSurface = (): OpenSwarmSurfaceHandlers => ({
+    openBoard,
+    openWorkerChat,
+  })
+
+  return {
+    openBoard,
+    openWorkerChat,
+    openWorkerInTab,
+    injectOpenBoard,
+    injectOpenSurface,
+  }
+}

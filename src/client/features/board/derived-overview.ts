@@ -1,15 +1,33 @@
-import {
-  stripCode,
-  type DecoratedBoardMessage,
-  type SwarmOverviewView,
-  type SwarmProjectionSnapshot,
-} from '@shared'
-import { buildLatestPostByAgentMap } from './board-filter.ts'
-import { extractLeadingBoardStatusTag } from './board-wake-parser.ts'
-import { resolveMemberDisplayState } from './member-display.ts'
+import type { DecoratedBoardMessage, SwarmOverviewView, SwarmProjectionSnapshot } from '@shared'
+import { extractLeadingBoardStatusTag } from '@client/domain/board-wake-parser'
+import type { SwarmLocaleKey } from '@client/domain/locales'
+import { resolveMemberDisplayState } from '@client/domain/member-display'
+
+export type SwarmWorkstreamState = SwarmOverviewView['workstreams'][number]['state']
 
 type DerivedWorkstream = SwarmOverviewView['workstreams'][number]
 type DerivedMilestone = SwarmOverviewView['milestones'][number]
+
+export function workstreamStateLocaleKey(state: SwarmWorkstreamState): SwarmLocaleKey {
+  switch (state) {
+    case 'active':
+      return 'workstream.active'
+    case 'queued':
+      return 'workstream.queued'
+    case 'blocked':
+      return 'workstream.blocked'
+    case 'review':
+      return 'workstream.review'
+    case 'done':
+      return 'workstream.done'
+    case 'failed':
+      return 'workstream.failed'
+  }
+}
+
+export function workstreamIdForMember(name: string): string {
+  return `ws-${name.replace(/[^a-z0-9-]/gu, '-') || 'member'}`
+}
 
 function firstLinePreview(text: string, maxLen = 110): string {
   const line =
@@ -21,26 +39,17 @@ function firstLinePreview(text: string, maxLen = 110): string {
   return `${line.slice(0, maxLen - 1)}…`
 }
 
-function hasMilestoneTag(text: string, tag: 'done' | 'checkpoint'): boolean {
-  const leading = extractLeadingBoardStatusTag(text).statusTag
-  if (tag === 'done' && leading === '[done]') return true
-  if (tag === 'checkpoint' && leading === '[checkpoint]') return true
-  const stripped = stripCode(text)
-  return tag === 'done' ? /\[done\]/u.test(stripped) : /\[checkpoint\]/u.test(stripped)
-}
-
-function hasAnyMilestoneTag(text: string): boolean {
-  const leading = extractLeadingBoardStatusTag(text).statusTag
-  if (leading !== null) return true
-  return /\[(?:done|checkpoint)\]/u.test(stripCode(text))
-}
-
 function workstreamStateForMember(
   member: SwarmProjectionSnapshot['members'][number],
   latestPostText: string | undefined,
 ): DerivedWorkstream['state'] {
   if (member.killed || member.finished) return 'done'
-  if (latestPostText !== undefined && hasMilestoneTag(latestPostText, 'done')) return 'done'
+  if (
+    latestPostText !== undefined &&
+    extractLeadingBoardStatusTag(latestPostText).statusTag === '[done]'
+  ) {
+    return 'done'
+  }
   if (member.paused) return 'blocked'
   if (member.state === 'working') return 'active'
   return 'queued'
@@ -50,21 +59,19 @@ export function deriveOverviewFromBoard(
   snapshot: SwarmProjectionSnapshot,
   messages: readonly DecoratedBoardMessage[],
   headlineText: string,
+  postsByAgent: ReadonlyMap<string, DecoratedBoardMessage>,
 ): SwarmOverviewView {
-  const postsByAgent = buildLatestPostByAgentMap(messages)
-
   const workstreams: DerivedWorkstream[] = snapshot.members
     .filter((member) => member.role !== 'coordinator' && member.role !== 'narrator')
     .map((member) => {
       const latestPost = postsByAgent.get(member.name.toLowerCase())
       const state = workstreamStateForMember(member, latestPost?.text)
-      const safeId = member.name.replace(/[^a-z0-9-]/gu, '-') || 'member'
       const line =
         latestPost !== undefined
           ? `#${String(latestPost.seq)} · ${firstLinePreview(latestPost.text, 96)}`
           : `${member.role} · ${resolveMemberDisplayState(member)}`
       return {
-        id: `ws-${safeId}`,
+        id: workstreamIdForMember(member.name),
         state,
         short: {
           title: `@${member.name}`,
@@ -75,7 +82,7 @@ export function deriveOverviewFromBoard(
     })
 
   const milestones: DerivedMilestone[] = messages
-    .filter((msg) => hasAnyMilestoneTag(msg.text))
+    .filter((msg) => extractLeadingBoardStatusTag(msg.text).statusTag !== null)
     .slice(-8)
     .map((msg) => ({
       id: `ms-${String(msg.seq)}`,

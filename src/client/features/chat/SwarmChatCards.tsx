@@ -1,16 +1,16 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { useState } from 'react'
 import type { SwarmLocaleKey } from '@client/domain/locales'
-import { shouldRenderSwarmCommandCard } from '@client/domain/swarm-surface-state'
-import {
-  resolveToolStateKey,
-  resolveToolTitleKey,
-  summarizeToolCardArgs,
-  type ToolCardState,
-} from '@client/domain/tool-card-descriptors'
 import { SwarmGlyph } from '@client/components/SwarmIcons'
 import tokensCss from '@client/components/tokens.module.css'
 import css from './SwarmChatCards.module.css'
+import {
+  resolveToolStateKey,
+  resolveToolTitleKey,
+  shouldRenderSwarmCommandCard,
+  summarizeToolCardArgs,
+  type ToolCardState,
+} from './tool-card-descriptors.ts'
 
 export interface SwarmCommandCardProps {
   readonly node: {

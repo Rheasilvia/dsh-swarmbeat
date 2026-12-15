@@ -1,5 +1,8 @@
-import { parseBoardWakePayload, type ParsedBoardWakePayload } from './board-wake-parser.ts'
-import type { SwarmLocaleKey } from './locales/index.ts'
+import {
+  parseBoardWakePayload,
+  type ParsedBoardWakePayload,
+} from '@client/domain/board-wake-parser'
+import type { SwarmLocaleKey } from '@client/domain/locales'
 
 export interface TurnTriggerNodeData {
   readonly time: number

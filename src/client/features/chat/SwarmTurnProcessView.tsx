@@ -1,15 +1,15 @@
 import type { TurnProcessOwnerProps } from '@deepseek-ai/dsh-client-ui-chat/client'
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SwarmLocaleKey } from '@client/domain/locales'
-import {
-  formatTurnDurationParts,
-  resolveTurnProcessPresentation,
-  type SwarmTurnPhaseMetadata,
-  type TurnProcessStatusKind,
-} from '@client/domain/swarm-surface-state'
+import type { SwarmTurnPhaseMetadata } from '@client/domain/swarm-surface-state'
 import { ChevronIcon } from '@client/components/SwarmIcons'
 import tokensCss from '@client/components/tokens.module.css'
 import css from './SwarmTurnProcessView.module.css'
+import {
+  formatTurnDurationParts,
+  resolveTurnProcessPresentation,
+  type TurnProcessStatusKind,
+} from './turn-process-presentation.ts'
 
 export interface SwarmTurnProcessLocation {
   readonly kind: string

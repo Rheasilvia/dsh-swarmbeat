@@ -1,27 +1,92 @@
-import { readSessionList, sessionProjections } from './session-list.ts'
+import type { Context as ClientContext } from '@deepseek-ai/cordis'
+import type { SessionEventLike } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
+import type { ChatConversationViewNode } from '@deepseek-ai/dsh-client-ui-chat/client'
+import type {
+  ConversationNodeContext,
+  ConversationNodeDefinition,
+} from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { createElement, useSyncExternalStore } from 'react'
+import { SwarmStateEventRecordSchema, type SwarmProjectionSnapshot } from '@shared'
 import { SWARM_LOCALE_NAMESPACE } from '@client/domain/locales'
-import { readSwarmProjection } from '@client/domain/projection-reader'
 import {
   deriveWorkerSurfaceSummary,
-  resolveInputPlaceholderMode,
   type SwarmTurnPhaseMetadata,
 } from '@client/domain/swarm-surface-state'
 import { SwarmTurnProcessView } from '@client/features/chat/SwarmTurnProcessView'
 import { SwarmTurnTailWaiting } from '@client/features/chat/SwarmTurnTailWaiting'
 import { SwarmInputPlaceholder } from '@client/features/session/SwarmInputPlaceholder'
-import type {
-  SwarmClientRegistryDeps,
-  SwarmInputPlaceholderSlotProps,
-  SwarmTurnProcessSlotProps,
-  SwarmTurnTailSlotProps,
-} from './slot-types.ts'
-import { useSessionSwarmProjection, withSlotErrorBoundary } from './slot-wrappers.ts'
 import {
-  SWARM_TURN_STATE_NODE_KIND,
-  swarmTurnStateConversationDefinition,
-} from './swarm-turn-state-definition.ts'
+  readSessionList,
+  readSwarmProjection,
+  sessionProjections,
+  useSessionSwarmProjection,
+} from './host-state.ts'
+import { withSlotErrorBoundary } from './slots.ts'
+
+const SWARM_TURN_STATE_NODE_KIND = 'agy-swarm-turn-state' as const
+
+declare module '@deepseek-ai/dsh-client-ui-chat/client' {
+  interface ChatNodeDataMap {
+    'agy-swarm-turn-state': SwarmTurnPhaseMetadata
+  }
+}
+
+type SwarmTurnProcessSlotProps = PropsRuntime<'conversation.chat.node', 'turn-process'> &
+  PropsLocale<typeof SWARM_LOCALE_NAMESPACE>
+
+type SwarmTurnTailSlotProps = PropsRuntime<'conversation.chat.turnTail'> &
+  PropsLocale<typeof SWARM_LOCALE_NAMESPACE>
+
+type SwarmInputPlaceholderSlotProps = PropsRuntime<'conversation.input.placeholder'> & {
+  readonly matched: { readonly active: true }
+} & PropsLocale<typeof SWARM_LOCALE_NAMESPACE>
+
+function readStateSnapshot(event: SessionEventLike): SwarmProjectionSnapshot | null {
+  const parsed = SwarmStateEventRecordSchema.safeParse(event)
+  return parsed.success ? parsed.data.data : null
+}
+
+const swarmTurnStateConversationDefinition: ConversationNodeDefinition<SwarmTurnPhaseMetadata> = {
+  kind: SWARM_TURN_STATE_NODE_KIND,
+  target: 'chat',
+  match(event) {
+    if (readStateSnapshot(event) === null) return null
+    return { id: String(event.seq), role: 'start' }
+  },
+  start(_context, match) {
+    const snapshot = readStateSnapshot(match.event)
+    if (snapshot === null) {
+      throw new Error('agy-swarm-turn-state start requires plugin:agy-swarm/state')
+    }
+    const summary = deriveWorkerSurfaceSummary(snapshot)
+    return {
+      finished: snapshot.finished,
+      hasWorkers: summary.counts.total > 0,
+    }
+  },
+  update(context) {
+    return context.state
+  },
+  buildViewNode(
+    context: ConversationNodeContext<SwarmTurnPhaseMetadata>,
+  ): ChatConversationViewNode | null {
+    if (context.start === undefined || context.state === undefined) return null
+    const loc = context.start.location
+    if (loc.kind !== 'turn' && loc.kind !== 'step') return null
+    return {
+      key: context.key,
+      kind: SWARM_TURN_STATE_NODE_KIND,
+      id: context.id,
+      target: 'chat',
+      anchorSeq: context.start.event.seq,
+      location: loc,
+      visibility: 'hidden',
+      data: context.state,
+    }
+  },
+}
 
 const EMPTY_TURN_SWARM: readonly SwarmTurnPhaseMetadata[] = Object.freeze([])
 
@@ -80,9 +145,7 @@ const SwarmInputPlaceholderSlot = withSlotErrorBoundary(
     t,
   }: SwarmInputPlaceholderSlotProps) {
     const snapshot = useSessionSwarmProjection(useSessions, sessionId)
-    const mode = resolveInputPlaceholderMode(snapshot)
-    if (mode === 'none') return null
-    return createElement(SwarmInputPlaceholder, { mode, t })
+    return createElement(SwarmInputPlaceholder, { snapshot, t })
   },
   { getResetKeys: (props) => [props.sessionId] },
 )
@@ -108,7 +171,7 @@ function sameStringSet(left: ReadonlySet<string>, right: ReadonlySet<string>): b
   return true
 }
 
-export function registerTurnSlots({ ctx }: SwarmClientRegistryDeps): void {
+export function registerTurnSlots(ctx: ClientContext): void {
   ctx.inject(['uiConversation'], (scope) => {
     scope.effect(
       () => scope.uiConversation.events.register(swarmTurnStateConversationDefinition),

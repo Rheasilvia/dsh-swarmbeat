@@ -1,5 +1,6 @@
 import type { DecoratedBoardMessage, SwarmProjectionSnapshot } from '@shared'
-import { colorForBoardAgent, extractLeadingBoardStatusTag } from './board-wake-parser.ts'
+import { extractLeadingBoardStatusTag } from '@client/domain/board-wake-parser'
+import { colorForBoardAgent } from '@client/domain/member-display'
 
 const LONG_CHAR_THRESHOLD = 320
 const LONG_LINE_THRESHOLD = 6
@@ -29,6 +30,14 @@ export interface BoardMessageFilterCriteria {
   readonly channel: BoardChannelFilter
   readonly quick: BoardQuickFilter
   readonly query: string
+}
+
+export function isQuickFilterEqual(left: BoardQuickFilter, right: BoardQuickFilter): boolean {
+  if (left.kind !== right.kind) return false
+  if (left.kind === 'agent' && right.kind === 'agent') {
+    return left.agent.toLowerCase() === right.agent.toLowerCase()
+  }
+  return true
 }
 
 export function isLongBoardMessage(text: string): boolean {

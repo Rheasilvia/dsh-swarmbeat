@@ -1,0 +1,65 @@
+# 0021. Client deep seams, feature locality, and zero-allowlist testing
+
+- **Status**: Accepted
+- **Date**: 2026-12-15
+- **Amends**: [ADR-0009](0009-client-layering-ui-preferences-and-virtualized-board.md), [ADR-0011](0011-gof-collaborators-lifecycle-state-and-async-board-lock.md), [ADR-0012](0012-dsh-three-domain-layout-at-aliases-and-strict-guardrails.md)
+- **Related**: [ADR-0008](0008-client-board-sync-store-and-protocol-wire-schemas.md), [ADR-0010](0010-subpath-imports-frontend-patterns-and-a11y-guardrails.md), [ADR-0020](0020-host-deep-seams-and-single-authorities.md)
+
+## Context
+
+Following [ADR-0008](0008-client-board-sync-store-and-protocol-wire-schemas.md) through [ADR-0012](0012-dsh-three-domain-layout-at-aliases-and-strict-guardrails.md) and the host deepening in [ADR-0020](0020-host-deep-seams-and-single-authorities.md), an architectural audit of `src/client/`, `playground/`, and `tests/client/` identified four structural friction points:
+
+1. **Fragmented DSH adapter & wide registry bag (`src/client/dsh/` + `domain/projection-reader.ts`)**: `domain/projection-reader.ts` held DSH-specific `projectionsBySession` / `subagentCatalog` / `sidebar.right.pane.tab` readers whose sole callers all lived inside `src/client/dsh/`. Meanwhile, `session-list.ts` and `slot-wrappers.ts` split session projection reading across three files, `SwarmClientRegistryDeps` passed a 10-field parameter bag plus mutable `setSidebarOpener` back-patching into registrars (while `registerTurnSlots` used 1/10 fields), `mount.ts` registered `conversation.session.header.actions.subagent.footer` outside `register-activity-source.ts`, and `slot-types.ts`, `user-text-rules.ts`, `swarm-turn-state-definition.ts`, and `renderTurnTriggerPlainFallback` fragmented single-caller slot definitions across 12 thin files.
+2. **Leaky `state/` internals & bloated `@client/{ui,sync,prefs}` seams**: `createStaticBoardSyncState` (React-free) sat inside `hooks/useBoardSync.ts` importing `state/board-sync/protocol.ts`. Neither `state/board-sync/` nor `state/preferences/` exposed an `index.ts` boundary in `.dependency-cruiser.cjs`; inside `board-sync/`, `protocol.ts` mixed wire decoding (`session.ts` only), `BoardSyncState` builders, and machine internals while `transitions.ts` split a single event reducer away from `machine.ts`. `state/preferences/store.ts` imported graph pacing/speed types from `domain/graph-timeline.ts` and duplicated `SwarmBoardViewTab` schema values. `@client/{ui,sync,prefs}` carried 25 zero-caller exports plus 3 playground-only leaks (`swarmTokensCss`, `workerChatResourceUri`, `useResolvedUiPreferencesStore`). `useResolvedUiPreferencesStore` allocated a fallback store during render (`setFallbackStore`) and risked an un-disposed second instance on transitions from defined to `undefined`. `SwarmInputPlaceholder` took a pre-derived `mode` instead of `snapshot`, unlike all sibling session views.
+3. **Single-feature `domain/` scatter, dead board context surface, and test bypasses**: `src/client/domain/` hosted six single-feature modules (`tool-card-descriptors`, `turn-trigger-view-model`, `board-filter`, `derived-overview`, `graph-timeline`, `graph-layout`) and five single-caller UI helpers inside `swarm-surface-state.ts`, hurting locality and forcing `tests/client/unit/` to maintain `tests-client-unit-allowlist` in `.dependency-cruiser.cjs` (`domain/`, `state/`, `hooks/`, `BoardViewContext`, `useBoardController`, `*-reducer`). Splitting `board-filter` and `derived-overview` from `features/board/` introduced an `'__all__'` vs `BoardChannelFilter` representation mismatch, duplicate `workstreamId` normalization, duplicate `latestPostByAgent` scans, 6 dead fields on `BoardViewContext` (plus dead `setQuickFilter`), and divergent `[done]`/`[checkpoint]` matching (`derived-overview` scanned mid-sentence with `stripCode` while `board-filter` checked leading status tags). `SwarmBoardTab` bypassed `resolveSwarmDisplayTitle`, and `SwarmSessionSectionSlot` duplicated `SwarmSessionSection`'s `!hasWorkersOrHistory` guard.
+4. **Parent-directory stutter in client & playground**: `playground/src/playground-{locales,preferences}.ts` and `*-reducer.ts` files repeated parent directory names while `scripts/verify-naming.ts` checked `no-directory-stutter` only under `src/host/` and `src/shared/`.
+
+## Decisions
+
+### 1. Consolidate the DSH adapter inside `src/client/dsh/` (Refines ADR-0010 §2, ADR-0012 §3)
+
+- Relocate `domain/projection-reader.ts` into `src/client/dsh/` and merge it with `dsh/session-list.ts` and `useSessionSwarmProjection` into `src/client/dsh/host-state.ts`. Joint Cordis scopes in `register-activity-source.ts` and `register-turn-slots.ts` retain their `ctx.inject` registrations and reuse `host-state.ts`.
+- Create `src/client/dsh/navigation.ts` (absorbing `workerChatResourceUri`) to self-inject `['sessions']` and `['sidebarRight', 'sidebarRightTabs']` internally, replacing `SwarmClientRegistryDeps` and `setSidebarOpener` back-patching with narrow per-registrar arguments (`registerTurnSlots(ctx)`, `registerSidebarSlots` receiving only `openWorkerInTab`, etc.).
+- Merge `slot-types.ts` and `slot-wrappers.ts` into `src/client/dsh/slots.ts` (removing `SWARM_TOOL_VIEWS` in favor of `SWARM_TOOL_NAMES` from `@shared`). Move single-caller `Swarm*SlotProps` types, `renderTurnTriggerPlainFallback`, `user-text-rules.ts`, and `swarm-turn-state-definition.ts` into their owning `register-*.ts` modules, and move `conversation.session.header.actions.subagent.footer` plus `formatSessionActionsBadge` into `register-activity-source.ts` (dropping the duplicate `!hasWorkersOrHistory` check in `SwarmSessionSectionSlot`).
+
+### 2. Encapsulate `state/{board-sync,preferences}/` seams, prune `@client/{ui,sync,prefs}`, and align `SwarmInputPlaceholder` (Amends ADR-0011 §5, ADR-0012 §3)
+
+- Add `src/client/state/board-sync/index.ts` and `src/client/state/preferences/index.ts`, enforced by `.dependency-cruiser.cjs` (`client-state-board-sync-entrypoint-boundary` and `client-state-preferences-entrypoint-boundary`).
+- Dissolve `board-sync/protocol.ts` and `board-sync/transitions.ts` along cohesive DAG lines: keep wire Zod decoding private inside `session.ts`; inline `MAX_UNSUBSCRIBED_SHELLS` into `store.ts`; consolidate public builders, `SWARM_BOARD_VIEW_TABS`, and `createStaticBoardSyncState` (moved out of `hooks/useBoardSync.ts`) in `types.ts`; split internal machine state, cursor math, and pagination helpers into `model.ts` and stream transitions into `stream.ts` alongside `machine.ts` and `transport.ts`.
+- Move `GraphPacingMode` and `GraphReplaySpeed` into `state/preferences/store.ts` (where their Zod schemas live) and derive `SwarmBoardViewTabSchema` from `SWARM_BOARD_VIEW_TABS` imported through `@client/state/board-sync`.
+- Un-export `useResolvedUiPreferencesStore` in `hooks/useUiPreferences.ts` and initialize its ephemeral memory store unconditionally via lazy `useState` disposed on unmount, eliminating render-phase `setState` and leaked fallback instances.
+- Prune the 25 unused exports and 3 playground-only exports (`swarmTokensCss`, `workerChatResourceUri`, `useResolvedUiPreferencesStore`) from `@client/{ui,sync,prefs}`. Update `SwarmPlaygroundWorkbench` to consume `--dsw-alias-*` tokens from `playground/src/styles.css`, display raw `dsh_session_id` in its preview notice, and manage both ephemeral fallback stores uniformly via a local hook.
+- Align `SwarmInputPlaceholder` to accept `snapshot: SwarmProjectionSnapshot | null` and own `resolveInputPlaceholderMode` internally, returning `null` when inactive.
+
+### 3. Reserve `src/client/domain/` for cross-feature logic and deepen `features/{board,graph,chat}/` (Amends ADR-0009, ADR-0011 §5, ADR-0012 §3)
+
+- Keep only cross-feature pure modules in `src/client/domain/`: `locales/`, `member-display.ts` (absorbing `colorForBoardAgent`), `board-wake-parser.ts`, and `swarm-surface-state.ts` (retaining only `SwarmTurnPhaseMetadata`, `WorkerSurfaceSummary`, `deriveWorkerSurfaceSummary`, `resolveSwarmDisplayTitle`).
+- Relocate single-feature pure modules as sibling `.ts` files inside their owning features:
+  - `features/chat/`: `tool-card-descriptors.ts` (absorbing `shouldRenderSwarmCommandCard`; keeping `TOOL_CARD_DESCRIPTORS` and `isSwarmToolName` private), `turn-trigger-view-model.ts`, and `turn-process-presentation.ts` (`formatTurnDurationParts`, `resolveTurnProcessPresentation`).
+  - `features/graph/`: `timeline.ts`, `layout.ts` (keeping `computePillWidth` and `boundaryIntersection` private), and fold `graph-replay-reducer.ts` into `useGraphReplay.ts` (exporting only `SelectedGraphEdgeKey`).
+  - `features/board/`: `filter.ts` (absorbing `isQuickFilterEqual`), `derived-overview.ts` (absorbing `workstreamStateLocaleKey` and unified `workstreamIdForMember`), trim 6 unused fields (`swarmId`, `activeTab`, `selectTab`, `setQuickFilter`, `filterAgent`, `onRetry`) from `BoardViewContext.tsx`, and fold `board-view-reducer.ts` into `useBoardController.ts` (returning `filterAgent` directly for `SwarmBoardTab` -> `SwarmGraphPanel`).
+- Unify cross-module invariants: replace `'__all__'` in board state/reducer/context with `BoardChannelFilter` (keeping `'__all__'` strictly at `SwarmBoardFeed`'s `<select>` DOM boundary); pass `latestPostByAgent` from `useBoardController` into `deriveOverviewFromBoard` via `SwarmOverviewPane`; align `SwarmBoardTab` title rendering to `resolveSwarmDisplayTitle`; and standardize `[done]`/`[checkpoint]` milestone detection in `derived-overview.ts` onto `extractLeadingBoardStatusTag` (dropping `stripCode` from `derived-overview.ts`, amending ADR-0009, so mid-sentence instructions such as `@stuck [nudge] ... post @coordinator [done].` are not misclassified as milestones).
+
+### 4. Eliminate `tests/client/unit/` and `tests-client-unit-allowlist` (Amends ADR-0012 §4)
+
+- Move `tests/client/unit/ui-preferences.test.tsx` to `tests/client/ui-preferences.test.tsx`.
+- Migrate all observable behavioral coverage from the remaining seven files in `tests/client/unit/` into `tests/client/{board-sync,board-views,graph-views,primitives,swarm-turn-ux}.test.tsx` driven exclusively through `@client` and `@client/{sync,prefs,ui}`.
+- Delete `tests/client/unit/` and remove `tests-client-unit-allowlist` from `.dependency-cruiser.cjs`, tightening `client-entrypoint-boundary` to reject all non-`src/client/` imports outside `@client` and `@client/{sync,prefs,ui}` (matching the zero-allowlist host standard in [ADR-0020](0020-host-deep-seams-and-single-authorities.md)).
+
+### 5. Extend parent-directory stutter checks to `src/client/` and `playground/`
+
+- Rename `playground/src/playground-locales.ts` and `playground/src/playground-preferences.ts` to `locales.ts` and `preferences.ts`.
+- Extend `checkDirectoryStutter` in `scripts/verify-naming.ts` to cover `src/client/` and `playground/` (in addition to `src/host/` and `src/shared/`), checking the parent directory name when the immediate directory is `src/`.
+
+## Considered options
+
+- **Keep a narrow `tests-client-unit-allowlist` for `src/client/domain/` or `features/graph/{timeline,layout}.ts`**: Rejected so client tests follow the same zero-allowlist public-seam rule as `src/host/` and `src/shared/` ([ADR-0020](0020-host-deep-seams-and-single-authorities.md)), preventing tests from coupling to internal helpers.
+- **Inline all pure derivations directly into `.tsx` component files**: Rejected to preserve framework-free `.ts` separation for non-trivial pure computations (`filter.ts`, `derived-overview.ts`, `timeline.ts`, `layout.ts`, `tool-card-descriptors.ts`, `turn-trigger-view-model.ts`, `turn-process-presentation.ts`) while still co-locating them inside their owning feature directories.
+- **Keep `derived-overview.ts` scanning mid-sentence `[done]`/`[checkpoint]` with `stripCode`**: Rejected because `board-filter.ts` and `derived-overview.ts` disagreed on what constituted a status milestone and mid-sentence mentions like `@stuck [nudge] ... post @coordinator [done].` triggered false completion/milestone state.
+
+## Consequences
+
+- `src/client/` and `playground/` organize logic around cohesive feature and adapter seams (`dsh/`, `state/{board-sync,preferences}/index.ts`, `features/{board,graph,chat,session}/`), with `domain/` narrowed to four cross-feature modules.
+- `.dependency-cruiser.cjs` enforces zero test allowlists repository-wide (`src/shared/`, `src/host/`, and `src/client/`), and `scripts/verify-naming.ts` guards directory-stutter hygiene across all source and playground directories.
+- Non-observable internal unit assertions dropped during test migration (`wakeMode`/`triggerSeq`/`cursorSeq` parser fields, `BoardActionsContext` reference identity across search typing, `useBoardState`/`useBoardActions` outside-`BoardViewProvider` throw guards, `computePillWidth`/`boundaryIntersection` exact pixel arithmetic, and `isSwarmToolName` boolean helper) remain covered indirectly via their observable UI and plugin contracts.
+- `GLOSSARY.md` and historical ADR files `0001`–`0020` remain unchanged.

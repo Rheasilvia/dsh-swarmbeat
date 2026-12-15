@@ -5,7 +5,9 @@ import type {
   SwarmProjectionSnapshot,
 } from '@shared'
 
-export type SwarmBoardViewTab = 'board' | 'members' | 'graph' | 'overview'
+export const SWARM_BOARD_VIEW_TABS = ['board', 'members', 'graph', 'overview'] as const
+
+export type SwarmBoardViewTab = (typeof SWARM_BOARD_VIEW_TABS)[number]
 
 export type BoardEndpoint = 'snapshot' | 'messages' | 'graph' | 'view'
 
@@ -150,3 +152,112 @@ export const IDLE_BOARD_SYNC_STATE: Extract<BoardSyncState, { readonly status: '
     status: 'idle',
     swarmId: null,
   })
+
+export const EMPTY_GRAPH: SwarmGraphSnapshot = Object.freeze({ nodes: [], edges: [] })
+
+export const INITIAL_STREAM_HEALTH: BoardStreamHealth = Object.freeze({
+  status: 'idle',
+  degraded: false,
+  malformedFrameCount: 0,
+})
+
+export function createCleanStreamHealth(status: BoardStreamHealth['status']): BoardStreamHealth {
+  return {
+    status,
+    degraded: false,
+    malformedFrameCount: 0,
+  }
+}
+
+export function buildLoadingState(
+  swarmId: string,
+  stream: BoardStreamHealth,
+  tabRequest?: BoardTabRequest,
+): BoardSyncState {
+  return {
+    status: 'loading',
+    swarmId,
+    stream,
+    ...(tabRequest !== undefined ? { tabRequest } : {}),
+  }
+}
+
+export function buildErrorState(
+  swarmId: string,
+  error: BoardSyncError,
+  stream: BoardStreamHealth,
+  tabRequest?: BoardTabRequest,
+): BoardSyncState {
+  return {
+    status: 'error',
+    swarmId,
+    error,
+    stream,
+    ...(tabRequest !== undefined ? { tabRequest } : {}),
+  }
+}
+
+export function buildReadyState(
+  swarmId: string,
+  data: BoardReadyData,
+  stream: BoardStreamHealth,
+  refresh: BoardRefreshStatus,
+  refreshError?: BoardSyncError,
+  tabRequest?: BoardTabRequest,
+): BoardSyncState {
+  return {
+    status: 'ready',
+    swarmId,
+    data,
+    stream,
+    refresh,
+    ...(refreshError !== undefined ? { refreshError } : {}),
+    ...(tabRequest !== undefined ? { tabRequest } : {}),
+  }
+}
+
+export function computeMaxSeq(
+  messages: readonly DecoratedBoardMessage[],
+  snapshotHead: number,
+  fallback = 0,
+): number {
+  let max = Math.max(snapshotHead, fallback)
+  for (const msg of messages) {
+    if (msg.seq > max) max = msg.seq
+  }
+  return max
+}
+
+export function createStaticBoardSyncState(input: StaticBoardSyncInput): BoardSyncState {
+  const overview: BoardOverviewState =
+    input.overview === undefined || input.overview === null
+      ? { status: 'empty' }
+      : 'status' in input.overview
+        ? input.overview
+        : { status: 'ready', view: input.overview }
+
+  const stream: BoardStreamHealth = {
+    status: input.stream?.status ?? 'idle',
+    degraded: input.stream?.degraded ?? false,
+    malformedFrameCount: input.stream?.malformedFrameCount ?? 0,
+    ...(input.stream?.lastMalformedReason !== undefined
+      ? { lastMalformedReason: input.stream.lastMalformedReason }
+      : {}),
+  }
+
+  return buildReadyState(
+    input.snapshot.swarmId,
+    {
+      snapshot: input.snapshot,
+      messages: input.messages,
+      graph: input.graph ?? EMPTY_GRAPH,
+      overview,
+      lastSeq: computeMaxSeq(input.messages, input.snapshot.head),
+      hasMoreHistory: false,
+    },
+    stream,
+    input.refresh ?? 'idle',
+    input.refreshError,
+    input.tabRequest,
+  )
+}

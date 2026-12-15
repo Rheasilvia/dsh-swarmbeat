@@ -1,23 +1,13 @@
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
-import { readWorkerParent } from '@client/domain/projection-reader'
-import { readSessionList, sessionProjections, type SessionList } from './session-list.ts'
-import type {} from '@deepseek-ai/dsh-subagent/client'
-import type { SwarmMemberView } from '@shared'
 import { en, SWARM_LOCALE_NAMESPACE, zh } from '@client/domain/locales'
-import { canOpenWorkerChat, workerChatResourceUri } from '@client/domain/member-display'
-import { createBoardSyncStore } from '@client/state/board-sync/store'
-import type { SwarmBoardViewTab } from '@client/state/board-sync/types'
-import { createUiPreferencesStore } from '@client/state/preferences/store'
-import { registerActivitySource, SwarmSessionSectionSlot } from './register-activity-source.ts'
+import { createBoardSyncStore } from '@client/state/board-sync'
+import { createUiPreferencesStore } from '@client/state/preferences'
+import { createSwarmNavigation } from './navigation.ts'
+import { registerActivitySource } from './register-activity-source.ts'
 import { registerChatSlots } from './register-chat-slots.ts'
 import { registerSidebarSlots } from './register-sidebar-slots.ts'
 import { registerTurnSlots } from './register-turn-slots.ts'
-import {
-  SWARM_RESOURCE_PREFIX,
-  type OpenSwarmBoardHandler,
-  type OpenSwarmSurfaceHandlers,
-  type SwarmClientRegistryDeps,
-} from './slot-types.ts'
+import type {} from './slots.ts'
 
 declare const swarmbeatMetadata: () => {
   readonly stylesheets: Record<string, { text: () => string }>
@@ -56,62 +46,26 @@ export function registerSwarmClientUi(ctx: ClientContext): void {
   ctx.effect(() => () => syncStore.dispose(), 'dsh-swarmbeat: board sync store')
   ctx.effect(() => () => uiPrefsStore.dispose(), 'dsh-swarmbeat: ui preferences store')
 
-  let list: SessionList | undefined
-  ctx.inject(['sessions'], (scope) => {
-    list = readSessionList(scope.get('sessions'))
-    scope.effect(() => () => {
-      list = undefined
-    })
-  })
-  const workerAddress = (sessionId: string): string =>
-    workerChatResourceUri(sessionId) +
-    readWorkerParent(sessionProjections(list?.getSnapshot()), sessionId)
-  let sidebarOpener: ((address: string) => void) | null = null
-  const openSwarmBoard = (swarmId: string, tab: SwarmBoardViewTab = 'board'): void => {
-    syncStore.requestTab(swarmId, tab)
-    sidebarOpener?.(`${SWARM_RESOURCE_PREFIX}${swarmId}`)
-  }
-  const openWorkerChat = (member: SwarmMemberView): void => {
-    if (canOpenWorkerChat(member)) {
-      sidebarOpener?.(workerAddress(member.dsh_session_id))
-    }
-  }
-  const injectOpenBoard = (): OpenSwarmBoardHandler => ({
-    openBoard: (swarmId: string) => openSwarmBoard(swarmId, 'board'),
-  })
-  const injectOpenSurface = (): OpenSwarmSurfaceHandlers => ({
-    openBoard: (swarmId: string) => openSwarmBoard(swarmId, 'board'),
-    openWorkerChat,
-  })
+  const navigation = createSwarmNavigation(ctx, syncStore)
 
-  const deps: SwarmClientRegistryDeps = {
+  registerSidebarSlots({
     ctx,
     syncStore,
     uiPrefsStore,
     t,
-    openSwarmBoard,
-    openWorkerChat,
-    workerAddress,
-    injectOpenBoard,
-    injectOpenSurface,
-    setSidebarOpener: (opener) => {
-      sidebarOpener = opener
-    },
-  }
-
-  registerSidebarSlots(deps)
-  registerActivitySource(deps)
-  ctx.slots.inject('conversation.session.header.actions.subagent.footer', () =>
-    ctx.slots.register(
-      {
-        name: 'conversation.session.header.actions.subagent.footer',
-        id: 'agy-swarm',
-        locale: SWARM_LOCALE_NAMESPACE,
-        inject: injectOpenSurface,
-      },
-      SwarmSessionSectionSlot,
-    ),
-  )
-  registerChatSlots(deps)
-  registerTurnSlots(deps)
+    openWorkerInTab: navigation.openWorkerInTab,
+  })
+  registerActivitySource({
+    ctx,
+    t,
+    openBoard: navigation.openBoard,
+    openWorkerChat: navigation.openWorkerChat,
+    injectOpenSurface: navigation.injectOpenSurface,
+  })
+  registerChatSlots({
+    ctx,
+    injectOpenBoard: navigation.injectOpenBoard,
+    injectOpenSurface: navigation.injectOpenSurface,
+  })
+  registerTurnSlots(ctx)
 }

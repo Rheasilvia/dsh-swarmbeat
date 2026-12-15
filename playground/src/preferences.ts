@@ -1,13 +1,13 @@
 import { useCallback, useSyncExternalStore } from 'react'
 import { z } from 'zod'
-import type { SwarmBoardViewTab } from '@client/sync'
 import {
   createVersionedStorageStore,
   type StorageAdapter,
   type VersionedStorageStore,
 } from '@client/prefs'
+import type { SwarmBoardViewTab } from '@client/sync'
 import type { PreviewScenarioId } from '@fixtures/swarm-scenarios'
-import type { PlaygroundLocale } from './playground-locales.ts'
+import type { PlaygroundLocale } from './locales.ts'
 
 export const PLAYGROUND_PREFS_STORAGE_KEY = 'dsh-agy-swarm:playground-prefs:v1'
 export const PLAYGROUND_PREFS_VERSION = 1

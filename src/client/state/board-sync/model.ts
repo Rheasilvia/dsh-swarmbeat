@@ -1,18 +1,107 @@
-import type { BoardMessagesResponse, DecoratedBoardMessage } from '@shared'
+import type {
+  BoardMessagesResponse,
+  DecoratedBoardMessage,
+  SwarmGraphSnapshot,
+  SwarmProjectionSnapshot,
+} from '@shared'
 import {
-  advanceContiguousFromMap,
   buildErrorState,
   buildLoadingState,
   buildReadyState,
   INITIAL_STREAM_HEALTH,
-  materializeMessages,
-  shouldContinuePagination,
-  type BoardSyncStateMetaPatch,
-  type SyncSessionEffect,
-  type SyncSessionEvent,
-  type SyncSessionState,
-} from './protocol.ts'
-import type { BoardReadyData, BoardSyncState } from './types.ts'
+  type BoardOverviewState,
+  type BoardReadyData,
+  type BoardRefreshStatus,
+  type BoardStreamHealth,
+  type BoardSyncError,
+  type BoardSyncState,
+  type BoardTabRequest,
+  type SwarmBoardViewTab,
+} from './types.ts'
+
+export interface BoardSyncStateMetaPatch {
+  readonly refresh?: BoardRefreshStatus
+  readonly refreshError?: BoardSyncError | null
+}
+
+export interface SyncSessionState {
+  readonly swarmId: string
+  readonly streamGeneration: number
+  readonly requestGeneration: number
+  readonly messagesBySeq: ReadonlyMap<number, DecoratedBoardMessage>
+  readonly publicState: BoardSyncState
+  readonly stream: BoardStreamHealth
+  readonly tabRequest?: BoardTabRequest
+  readonly contiguousSeq: number
+  readonly syncedHead: number
+  readonly highestLiveSeq: number
+  readonly isPaginating: boolean
+  readonly isCatchingUp: boolean
+  readonly catchUpQueued: boolean
+  readonly fetchedViewHead: number | null
+  readonly inFlightViewHead: number | null
+  readonly pendingViewHead: number | null
+  readonly graphFallbackRequested: boolean
+  readonly pendingLiveSnapshot: SwarmProjectionSnapshot | null
+  readonly disposed: boolean
+}
+
+export type SyncSessionEvent =
+  | { readonly type: 'start_sync'; readonly forceFull: boolean }
+  | { readonly type: 'stop_sync' }
+  | { readonly type: 'dispose' }
+  | { readonly type: 'request_tab'; readonly tab: SwarmBoardViewTab; readonly nonce: number }
+  | { readonly type: 'retry'; readonly hasListeners: boolean }
+  | { readonly type: 'stream_open' }
+  | { readonly type: 'stream_error' }
+  | { readonly type: 'stream_degraded'; readonly reason: string }
+  | { readonly type: 'stream_snapshot'; readonly snapshot: SwarmProjectionSnapshot }
+  | { readonly type: 'stream_message'; readonly message: DecoratedBoardMessage }
+  | {
+      readonly type: 'full_load_ok'
+      readonly snapshot: SwarmProjectionSnapshot
+      readonly page: BoardMessagesResponse
+      readonly overview: BoardOverviewState
+      readonly viewOk: boolean
+    }
+  | { readonly type: 'full_load_error'; readonly error: BoardSyncError }
+  | {
+      readonly type: 'page_ok'
+      readonly cursor: number
+      readonly page: BoardMessagesResponse
+    }
+  | { readonly type: 'page_error'; readonly error: BoardSyncError }
+  | {
+      readonly type: 'catch_up_ok'
+      readonly snapshot: SwarmProjectionSnapshot
+      readonly page: BoardMessagesResponse
+      readonly sinceCursor: number
+      readonly beforeSyncedHead: number
+    }
+  | { readonly type: 'catch_up_error'; readonly error: BoardSyncError }
+  | {
+      readonly type: 'view_done'
+      readonly head: number
+      readonly overview: BoardOverviewState | null
+    }
+  | { readonly type: 'graph_ok'; readonly graph: SwarmGraphSnapshot }
+  | { readonly type: 'graph_error'; readonly error: BoardSyncError }
+
+export type SyncSessionEffect =
+  | { readonly type: 'abort_http' }
+  | { readonly type: 'open_stream'; readonly streamGeneration: number }
+  | { readonly type: 'close_stream' }
+  | { readonly type: 'fetch_full_load'; readonly requestGeneration: number }
+  | { readonly type: 'fetch_page'; readonly requestGeneration: number; readonly cursor: number }
+  | {
+      readonly type: 'fetch_catch_up'
+      readonly requestGeneration: number
+      readonly sinceCursor: number
+      readonly beforeSyncedHead: number
+    }
+  | { readonly type: 'fetch_view'; readonly requestGeneration: number; readonly head: number }
+  | { readonly type: 'fetch_graph'; readonly requestGeneration: number }
+  | { readonly type: 'notify' }
 
 export interface SyncTransitionResult {
   readonly state: SyncSessionState
@@ -40,6 +129,27 @@ export function createInitialSyncSessionState(swarmId: string): SyncSessionState
     pendingLiveSnapshot: null,
     disposed: false,
   }
+}
+
+export function materializeMessages(
+  bySeq: ReadonlyMap<number, DecoratedBoardMessage>,
+): readonly DecoratedBoardMessage[] {
+  return [...bySeq.values()].sort((left, right) => left.seq - right.seq)
+}
+
+function advanceContiguousFromMap(
+  bySeq: ReadonlyMap<number, DecoratedBoardMessage>,
+  baseSeq: number,
+): number {
+  let cursor = baseSeq
+  while (bySeq.has(cursor + 1)) {
+    cursor += 1
+  }
+  return cursor
+}
+
+function shouldContinuePagination(page: BoardMessagesResponse, pageLimit: number): boolean {
+  return page.trimmed || (page.messages.length >= pageLimit && page.tail_from_seq < page.head)
 }
 
 function buildNextReadyState(
@@ -238,133 +348,4 @@ export function resetForFreshFullLoad(
   }
   effects.push({ type: 'fetch_full_load', requestGeneration })
   return { state: next, effects }
-}
-
-export type StreamSessionEvent = Extract<
-  SyncSessionEvent,
-  {
-    readonly type:
-      'stream_open' | 'stream_error' | 'stream_degraded' | 'stream_snapshot' | 'stream_message'
-  }
->
-
-export function reduceStreamEvent(
-  state: SyncSessionState,
-  event: StreamSessionEvent,
-): SyncTransitionResult {
-  switch (event.type) {
-    case 'stream_open': {
-      const wasReconnecting = state.stream.status === 'reconnecting'
-      const withLiveStream: SyncSessionState = {
-        ...state,
-        stream: { ...state.stream, status: 'live' },
-      }
-      if (wasReconnecting && withLiveStream.publicState.status === 'error') {
-        return resetForFreshFullLoad(withLiveStream, {
-          bumpStreamGeneration: false,
-          connectingStream: false,
-        })
-      }
-      const next = withSyncedMeta(withLiveStream)
-      const effects: SyncSessionEffect[] = [{ type: 'notify' }]
-      if (wasReconnecting && next.publicState.status === 'ready') {
-        return { state: triggerCatchUp(next, effects), effects }
-      }
-      return { state: next, effects }
-    }
-
-    case 'stream_error':
-      return {
-        state: withSyncedMeta({
-          ...state,
-          stream: { ...state.stream, status: 'reconnecting' },
-        }),
-        effects: [{ type: 'notify' }],
-      }
-
-    case 'stream_degraded':
-      return {
-        state: withSyncedMeta({
-          ...state,
-          stream: {
-            status: state.stream.status === 'idle' ? 'live' : state.stream.status,
-            degraded: true,
-            malformedFrameCount: state.stream.malformedFrameCount + 1,
-            lastMalformedReason: event.reason,
-          },
-        }),
-        effects: [{ type: 'notify' }],
-      }
-
-    case 'stream_snapshot': {
-      const incoming = event.snapshot
-      const withLive: SyncSessionState = {
-        ...state,
-        stream: { ...state.stream, status: 'live' },
-      }
-      if (withLive.publicState.status !== 'ready') {
-        const pendingLiveSnapshot =
-          withLive.pendingLiveSnapshot === null || incoming.head > withLive.pendingLiveSnapshot.head
-            ? incoming
-            : withLive.pendingLiveSnapshot
-        return {
-          state: withSyncedMeta({ ...withLive, pendingLiveSnapshot }),
-          effects: [{ type: 'notify' }],
-        }
-      }
-      const current = withLive.publicState.data.snapshot
-      const nextSnapshot = incoming.head >= current.head ? incoming : current
-      let next = withUpdatedReadyData(withLive, {
-        snapshot: nextSnapshot,
-        lastSeq: Math.max(withLive.publicState.data.lastSeq, nextSnapshot.head),
-      })
-      const effects: SyncSessionEffect[] = [{ type: 'notify' }]
-      next = scheduleView(next, nextSnapshot.head, effects)
-      if (next.publicState.status === 'ready' && next.publicState.data.messages.length === 0) {
-        next = scheduleGraphFallback(next, effects)
-      }
-      if (nextSnapshot.head > next.syncedHead && !next.isPaginating && !next.isCatchingUp) {
-        next = triggerCatchUp(next, effects)
-      }
-      return { state: next, effects }
-    }
-
-    case 'stream_message': {
-      const msg = event.message
-      const messagesBySeq = mergeMessagesMap(state.messagesBySeq, [msg])
-      const highestLiveSeq = Math.max(state.highestLiveSeq, msg.seq)
-      let contiguousSeq = state.contiguousSeq
-      let syncedHead = state.syncedHead
-      let gapDetected = false
-      if (!state.isPaginating) {
-        if (msg.seq <= contiguousSeq + 1) {
-          contiguousSeq = Math.max(contiguousSeq, msg.seq)
-        } else {
-          gapDetected = true
-        }
-        syncedHead = Math.max(syncedHead, msg.seq)
-      }
-      const base: SyncSessionState = {
-        ...state,
-        stream: { ...state.stream, status: 'live' },
-        messagesBySeq,
-        highestLiveSeq,
-        contiguousSeq,
-        syncedHead,
-      }
-      if (base.publicState.status === 'ready') {
-        const materialized = materializeMessages(messagesBySeq)
-        let next = withUpdatedReadyData(base, {
-          messages: materialized,
-          lastSeq: Math.max(base.publicState.data.lastSeq, msg.seq),
-        })
-        const effects: SyncSessionEffect[] = [{ type: 'notify' }]
-        if (gapDetected) {
-          next = triggerCatchUp(next, effects)
-        }
-        return { state: next, effects }
-      }
-      return { state: withSyncedMeta(base), effects: [{ type: 'notify' }] }
-    }
-  }
 }

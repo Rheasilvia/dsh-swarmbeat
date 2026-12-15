@@ -1,24 +1,31 @@
+import type { Context as ClientContext } from '@deepseek-ai/cordis'
+import type { PropsLocale, PropsRuntime, Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { createElement } from 'react'
-import { SWARM_LOCALE_NAMESPACE } from '@client/domain/locales'
-import { canOpenWorkerChat } from '@client/domain/member-display'
-import { readSidebarTabView } from '@client/domain/projection-reader'
+import type { SwarmMemberView } from '@shared'
+import { SWARM_LOCALE_NAMESPACE, type SwarmLocaleKey } from '@client/domain/locales'
 import { SlotErrorBoundary } from '@client/components/SlotErrorBoundary'
-import { useBoardSync } from '@client/hooks/useBoardSync'
-import type { BoardSyncStore } from '@client/state/board-sync/types'
-import type { UiPreferencesStore } from '@client/state/preferences/store'
 import { SwarmBoardTab } from '@client/features/board/SwarmBoardTab'
-import {
-  SWARM_RESOURCE_PREFIX,
-  SWARM_TAB_PROVIDER_ID,
-  type SwarmClientRegistryDeps,
-  type SwarmSidebarTabSlotProps,
-} from './slot-types.ts'
-import { withSlotErrorBoundary } from './slot-wrappers.ts'
+import { useBoardSync } from '@client/hooks/useBoardSync'
+import type { BoardSyncStore } from '@client/state/board-sync'
+import type { UiPreferencesStore } from '@client/state/preferences'
+import { readSidebarTabView, type SidebarTabView } from './host-state.ts'
+import { SWARM_RESOURCE_PREFIX, SWARM_TAB_PROVIDER_ID, withSlotErrorBoundary } from './slots.ts'
+
+type SwarmSidebarTabSlotProps = PropsRuntime<'sidebar.right.pane.tab'> &
+  PropsLocale<typeof SWARM_LOCALE_NAMESPACE>
+
+export interface RegisterSidebarSlotsOptions {
+  readonly ctx: ClientContext
+  readonly syncStore: BoardSyncStore
+  readonly uiPrefsStore: UiPreferencesStore
+  readonly t: Translate<SwarmLocaleKey>
+  readonly openWorkerInTab: (tab: SidebarTabView | null, member: SwarmMemberView) => void
+}
 
 function createSwarmSidebarBoardContainer(
   syncStore: BoardSyncStore,
   prefsStore: UiPreferencesStore,
-  workerAddress: (sessionId: string) => string,
+  openWorkerInTab: (tab: SidebarTabView | null, member: SwarmMemberView) => void,
 ) {
   return withSlotErrorBoundary(
     function SwarmSidebarBoardContainer({ sessionId, useTabInfo, t }: SwarmSidebarTabSlotProps) {
@@ -43,11 +50,7 @@ function createSwarmSidebarBoardContainer(
           prefsStore,
           t,
           onRetry: () => syncStore.retry(swarmId),
-          onOpenWorkerChat: (member) => {
-            if (tab !== null && canOpenWorkerChat(member)) {
-              tab.actions.openResource(workerAddress(member.dsh_session_id))
-            }
-          },
+          onOpenWorkerChat: (member) => openWorkerInTab(tab, member),
         }),
       )
     },
@@ -60,19 +63,15 @@ export function registerSidebarSlots({
   syncStore,
   uiPrefsStore,
   t,
-  setSidebarOpener,
-  workerAddress,
-}: SwarmClientRegistryDeps): void {
+  openWorkerInTab,
+}: RegisterSidebarSlotsOptions): void {
   const SwarmSidebarBoardContainer = createSwarmSidebarBoardContainer(
     syncStore,
     uiPrefsStore,
-    workerAddress,
+    openWorkerInTab,
   )
 
   ctx.inject(['sidebarRight', 'sidebarRightTabs'], (scope) => {
-    setSidebarOpener((address: string) => {
-      scope.sidebarRight.openResource(address)
-    })
     const unregisterType = scope.sidebarRightTabs.register({
       id: SWARM_TAB_PROVIDER_ID,
       kind: 'agy-swarm',
@@ -91,7 +90,6 @@ export function registerSidebarSlots({
       ),
     )
     scope.effect(() => () => {
-      setSidebarOpener(null)
       unregisterSlot()
       unregisterType()
     })

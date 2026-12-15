@@ -1,10 +1,9 @@
 import { createContext, useContext, type ReactNode } from 'react'
 import type { DecoratedBoardMessage, SwarmMemberView, SwarmProjectionSnapshot } from '@shared'
-import type { AnnotatedBoardMessage, BoardQuickFilter } from '@client/domain/board-filter'
-import type { BoardOverviewState, SwarmBoardViewTab } from '@client/state/board-sync/types'
+import type { BoardOverviewState } from '@client/state/board-sync'
+import type { AnnotatedBoardMessage, BoardChannelFilter, BoardQuickFilter } from './filter.ts'
 
 export interface BoardViewState {
-  readonly swarmId: string
   readonly snapshot: SwarmProjectionSnapshot
   readonly messages: readonly DecoratedBoardMessage[]
   readonly overview: BoardOverviewState
@@ -13,8 +12,7 @@ export interface BoardViewState {
   readonly authors: readonly string[]
   readonly knownSeqs: ReadonlySet<number>
   readonly latestPostByAgent: ReadonlyMap<string, DecoratedBoardMessage>
-  readonly activeTab: SwarmBoardViewTab
-  readonly channelFilter: string
+  readonly channelFilter: BoardChannelFilter
   readonly quickFilter: BoardQuickFilter
   readonly searchQuery: string
   readonly follow: boolean
@@ -23,18 +21,14 @@ export interface BoardViewState {
 }
 
 export interface BoardViewActions {
-  readonly selectTab: (tab: SwarmBoardViewTab) => void
-  readonly setChannelFilter: (next: string) => void
-  readonly setQuickFilter: (next: BoardQuickFilter) => void
+  readonly setChannelFilter: (next: BoardChannelFilter) => void
   readonly toggleQuickFilter: (next: BoardQuickFilter) => void
   readonly setSearchQuery: (next: string) => void
   readonly toggleFollow: () => void
   readonly toggleExpandedSeq: (seq: number) => void
   readonly jumpSeq: (seq: number) => void
-  readonly filterAgent: (agent: string) => void
   readonly getInitialScrollOffset: () => number
   readonly setScrollOffset: (offset: number) => void
-  readonly onRetry?: () => void
   readonly onOpenWorkerChat?: (member: SwarmMemberView) => void
 }
 

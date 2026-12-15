@@ -5,7 +5,7 @@ import {
   resolvePlaygroundTheme,
   usePlaygroundPreferences,
   type PlaygroundPreferencesStore,
-} from './playground-preferences.ts'
+} from './preferences.ts'
 import { SwarmPlaygroundWorkbench } from './SwarmPlaygroundWorkbench.tsx'
 
 export function App() {

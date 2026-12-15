@@ -17,28 +17,6 @@ export interface ParsedBoardWakePayload {
   readonly raw: string
 }
 
-const AGENT_COLORS = [
-  '#6b84ff',
-  '#14b8a6',
-  '#f59e0b',
-  '#a78bfa',
-  '#f43f5e',
-  '#38bdf8',
-  '#22c55e',
-  '#c084fc',
-] as const
-
-const SYSTEM_AGENT_COLOR = '#d97706'
-
-export function colorForBoardAgent(name: string): string {
-  if (name === 'system') return SYSTEM_AGENT_COLOR
-  let hash = 0
-  for (const ch of name) {
-    hash = (hash * 31 + ch.charCodeAt(0)) >>> 0
-  }
-  return AGENT_COLORS[hash % AGENT_COLORS.length] ?? '#6b84ff'
-}
-
 export function extractLeadingBoardStatusTag(text: string): {
   readonly statusTag: '[done]' | '[checkpoint]' | null
   readonly body: string

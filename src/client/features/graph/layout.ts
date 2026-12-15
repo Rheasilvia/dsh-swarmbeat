@@ -1,4 +1,4 @@
-import type { GraphTimelineNode } from './graph-timeline.ts'
+import type { GraphTimelineNode } from './timeline.ts'
 
 export const GRAPH_SVG_WIDTH = 640
 export const GRAPH_SVG_HEIGHT = 340
@@ -18,7 +18,7 @@ export interface GraphEdgeGeometry {
   readonly labelY: number
 }
 
-export function computePillWidth(label: string): number {
+function computePillWidth(label: string): number {
   return Math.max(88, Math.min(176, 40 + label.length * 7.2))
 }
 
@@ -89,7 +89,7 @@ export function layoutNodes(
   return map
 }
 
-export function boundaryIntersection(
+function boundaryIntersection(
   center: {
     readonly x: number
     readonly y: number

@@ -5,22 +5,23 @@ import {
   useVirtualizer,
 } from '@tanstack/react-virtual'
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef } from 'react'
-import {
-  filterBoardMessages,
-  type AnnotatedBoardMessage,
-  type BoardQuickFilter,
-} from '@client/domain/board-filter'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import { BoardStatusTag, renderBoardMarkdown } from '@client/components/BoardMarkdown'
-import { isQuickFilterEqual } from './board-view-reducer.ts'
 import { useBoardActions, useBoardState } from './BoardViewContext.tsx'
 import css from './SwarmBoardFeed.module.css'
+import {
+  filterBoardMessages,
+  isQuickFilterEqual,
+  type AnnotatedBoardMessage,
+  type BoardQuickFilter,
+} from './filter.ts'
 
 export interface SwarmBoardFeedProps {
   readonly t: Translate<SwarmLocaleKey>
   readonly initialScrollOffset?: number
 }
 
+const ALL_CHANNELS_VALUE = '__all__'
 const INITIAL_FEED_RECT = { width: 480, height: 640 } as const
 const ESTIMATED_POST_HEIGHT = 132
 const VIRTUAL_OVERSCAN = 6
@@ -139,10 +140,7 @@ export function SwarmBoardFeed({ t, initialScrollOffset }: SwarmBoardFeedProps) 
   const filteredMessages = useMemo(
     () =>
       filterBoardMessages(annotatedMessages, {
-        channel:
-          channelFilter === '__all__'
-            ? { kind: 'all' }
-            : { kind: 'channel', channel: channelFilter },
+        channel: channelFilter,
         quick: quickFilter,
         query: deferredQuery,
       }),
@@ -234,10 +232,17 @@ export function SwarmBoardFeed({ t, initialScrollOffset }: SwarmBoardFeedProps) 
             <select
               aria-label={t('board.channelLabel')}
               className={css['channelSelect']}
-              value={channelFilter}
-              onChange={(event) => setChannelFilter(event.target.value)}
+              value={channelFilter.kind === 'all' ? ALL_CHANNELS_VALUE : channelFilter.channel}
+              onChange={(event) => {
+                const value = event.target.value
+                setChannelFilter(
+                  value === ALL_CHANNELS_VALUE
+                    ? { kind: 'all' }
+                    : { kind: 'channel', channel: value },
+                )
+              }}
             >
-              <option value="__all__">{t('board.allChannels')}</option>
+              <option value={ALL_CHANNELS_VALUE}>{t('board.allChannels')}</option>
               {channels.map((ch) => (
                 <option key={ch} value={ch}>
                   {`#${ch}`}

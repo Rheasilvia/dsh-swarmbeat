@@ -175,6 +175,7 @@ it('keeps relative links valid in contributor and release guides', () => {
     'docs/specs/harbor-evaluation-infrastructure.md',
     'docs/specs/scheduling-policy-evaluation.md',
     'docs/adr/0020-host-deep-seams-and-single-authorities.md',
+    'docs/adr/0021-client-deep-seams-feature-locality-and-zero-allowlist-testing.md',
     'docs/agents/domain.md',
     'docs/agents/install-sources.md',
     'docs/agents/issue-tracker.md',

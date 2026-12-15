@@ -9,7 +9,7 @@ import {
 } from '@client/sync'
 import {
   createMemoryStorageAdapter,
-  useResolvedUiPreferencesStore,
+  createUiPreferencesStore,
   type UiPreferencesStore,
 } from '@client/prefs'
 import {
@@ -23,19 +23,17 @@ import {
   SwarmTurnProcessView,
   SwarmTurnTailWaiting,
   SwarmTurnTriggerView,
-  swarmTokensCss,
-  workerChatResourceUri,
   type SwarmLocaleKey,
 } from '@client/ui'
 import { SWARM_SCENARIO_FIXTURES, type PreviewScenarioId } from '@fixtures/swarm-scenarios'
-import { createPlaygroundTranslator, type PlaygroundLocale } from './playground-locales.ts'
+import { createPlaygroundTranslator, type PlaygroundLocale } from './locales.ts'
 import {
   createPlaygroundPreferencesStore,
   usePlaygroundPreferences,
   type PlaygroundOverviewPresetMode,
   type PlaygroundPreferencesStore,
   type PlaygroundSyncPresetMode,
-} from './playground-preferences.ts'
+} from './preferences.ts'
 import css from './SwarmPlaygroundWorkbench.module.css'
 
 export type PreviewLocale = PlaygroundLocale
@@ -83,6 +81,15 @@ const PREVIEW_TURN_PROCESS_NODE = {
   },
 }
 
+function useFallbackStore<T extends { dispose(): void }>(
+  provided: T | undefined,
+  create: () => T,
+): T {
+  const [fallback] = useState<T>(create)
+  useEffect(() => () => fallback.dispose(), [fallback])
+  return provided ?? fallback
+}
+
 export function SwarmPlaygroundWorkbench({
   initialLocale = 'zh',
   initialScenario = 'default',
@@ -91,26 +98,15 @@ export function SwarmPlaygroundWorkbench({
   uiPrefsStore,
   onToggleTheme,
 }: SwarmPlaygroundWorkbenchProps) {
-  const [fallbackPgStore] = useState<PlaygroundPreferencesStore | null>(() =>
-    playgroundPrefsStore === undefined
-      ? createPlaygroundPreferencesStore({
-          storage: createMemoryStorageAdapter(),
-          defaults: { locale: initialLocale, scenario: initialScenario },
-        })
-      : null,
+  const activePgStore = useFallbackStore(playgroundPrefsStore, () =>
+    createPlaygroundPreferencesStore({
+      storage: createMemoryStorageAdapter(),
+      defaults: { locale: initialLocale, scenario: initialScenario },
+    }),
   )
-
-  useEffect(() => {
-    return () => {
-      fallbackPgStore?.dispose()
-    }
-  }, [fallbackPgStore])
-
-  const activePgStore = playgroundPrefsStore ?? fallbackPgStore
-  const activeUiStore = useResolvedUiPreferencesStore(uiPrefsStore)
-  if (activePgStore === null) {
-    throw new Error('Playground preference stores could not be initialized')
-  }
+  const activeUiStore = useFallbackStore(uiPrefsStore, () =>
+    createUiPreferencesStore({ storage: createMemoryStorageAdapter() }),
+  )
 
   const pgPrefs = usePlaygroundPreferences(activePgStore)
   const [openedChat, setOpenedChat] = useState<SwarmMemberView | null>(null)
@@ -188,10 +184,7 @@ export function SwarmPlaygroundWorkbench({
           })
 
   return (
-    <div
-      className={`${swarmTokensCss['swarmTokens']} ${css['root']}`}
-      data-testid="swarm-playground-workbench"
-    >
+    <div className={css['root']} data-testid="swarm-playground-workbench">
       <header className={css['topBar']}>
         <h1 className={css['title']}>{pt('playground.title')}</h1>
         <div className={css['topActions']}>
@@ -282,7 +275,7 @@ export function SwarmPlaygroundWorkbench({
 
       {openedChat !== null ? (
         <output className={css['chatNotice']}>
-          {`${pt('playground.chatOpened')} @${openedChat.name} (${workerChatResourceUri(openedChat.dsh_session_id ?? '')})`}
+          {`${pt('playground.chatOpened')} @${openedChat.name} (${openedChat.dsh_session_id ?? ''})`}
         </output>
       ) : null}
 

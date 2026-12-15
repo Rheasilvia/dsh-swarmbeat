@@ -1,33 +1,135 @@
-import { createElement } from 'react'
+import type { Context as ClientContext } from '@deepseek-ai/cordis'
+import type {
+  UserTextNodeProps,
+  UserTextRule,
+} from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { createElement, type ReactNode } from 'react'
+import { SWARM_TOOL_NAMES } from '@shared'
+import { isStrictLegacyBoardWakeEnvelope } from '@client/domain/board-wake-parser'
 import { SWARM_LOCALE_NAMESPACE } from '@client/domain/locales'
 import { SwarmCommandCard, SwarmToolCard } from '@client/features/chat/SwarmChatCards'
 import { SwarmCommandPill } from '@client/features/chat/SwarmCommandPill'
 import { SwarmLegacyWakeBubble } from '@client/features/chat/SwarmLegacyWakeBubble'
-import { SwarmStatusBar } from '@client/features/session/SwarmStatusBar'
 import { SwarmTurnTriggerView } from '@client/features/chat/SwarmTurnTriggerView'
+import { SwarmStatusBar } from '@client/features/session/SwarmStatusBar'
 import { SwarmCommandMenuIconSlot } from './SwarmCommandMenuIcon.tsx'
+import { isRecord, useSessionSwarmProjection } from './host-state.ts'
 import {
-  SWARM_TOOL_VIEWS,
-  type SwarmClientRegistryDeps,
-  type SwarmCommandPillSlotProps,
-  type SwarmCommandSlotProps,
-  type SwarmDockSlotProps,
-  type SwarmLegacyWakeSlotProps,
-  type SwarmToolSlotProps,
-  type SwarmTurnTriggerSlotProps,
-} from './slot-types.ts'
-import {
-  renderTurnTriggerPlainFallback,
-  useSessionSwarmProjection,
+  readOptionalLocaleString,
   withSlotErrorBoundary,
-} from './slot-wrappers.ts'
-import {
-  SWARM_COMMAND_RULE_ID,
-  SWARM_DISPLAY_COMMANDS,
-  SWARM_LEGACY_WAKE_RULE_ID,
-  swarmCommandUserTextRule,
-  swarmLegacyWakeUserTextRule,
-} from './user-text-rules.ts'
+  type OpenSwarmBoardHandler,
+  type OpenSwarmSurfaceHandlers,
+} from './slots.ts'
+
+const SWARM_COMMAND_RULE_ID = 'agy-swarm-command' as const
+const SWARM_LEGACY_WAKE_RULE_ID = 'agy-swarm-board-wake' as const
+const SWARM_DISPLAY_COMMANDS = ['beat', 'agy-swarm'] as const
+
+declare module '@deepseek-ai/dsh-client-ui-conversation/client' {
+  interface UserTextDataMap {
+    'agy-swarm-command': {
+      readonly name: (typeof SWARM_DISPLAY_COMMANDS)[number]
+    }
+    'agy-swarm-board-wake': {
+      readonly kind: 'board-wake'
+    }
+  }
+}
+
+const swarmCommandUserTextRule: UserTextRule<typeof SWARM_COMMAND_RULE_ID> = {
+  id: SWARM_COMMAND_RULE_ID,
+  order: 15,
+  match(text, from) {
+    const trimmedStart = text.search(/\S/u)
+    if (trimmedStart < 0 || from > trimmedStart) return undefined
+    const name = SWARM_DISPLAY_COMMANDS.find((command) =>
+      text.startsWith(`/${command}`, trimmedStart),
+    )
+    if (name === undefined) return undefined
+    const end = trimmedStart + name.length + 1
+    if (end < text.length && !/\s/u.test(text.slice(end, end + 1))) return undefined
+    return {
+      id: SWARM_COMMAND_RULE_ID,
+      start: trimmedStart,
+      end,
+      data: { name },
+    }
+  },
+}
+
+const swarmLegacyWakeUserTextRule: UserTextRule<typeof SWARM_LEGACY_WAKE_RULE_ID> = {
+  id: SWARM_LEGACY_WAKE_RULE_ID,
+  order: 10,
+  match(text, from) {
+    if (from !== 0 || !isStrictLegacyBoardWakeEnvelope(text)) return undefined
+    return {
+      id: SWARM_LEGACY_WAKE_RULE_ID,
+      start: 0,
+      end: text.length,
+      data: { kind: 'board-wake' },
+    }
+  },
+}
+
+type SwarmDockSlotProps = PropsRuntime<'conversation.input.dock'> &
+  PropsLocale<typeof SWARM_LOCALE_NAMESPACE> &
+  InjectFace<OpenSwarmSurfaceHandlers>
+
+type SwarmCommandPillSlotProps = UserTextNodeProps<typeof SWARM_COMMAND_RULE_ID> &
+  PropsLocale<typeof SWARM_LOCALE_NAMESPACE> &
+  InjectFace<OpenSwarmBoardHandler>
+
+type SwarmLegacyWakeSlotProps = UserTextNodeProps<typeof SWARM_LEGACY_WAKE_RULE_ID> &
+  PropsLocale<typeof SWARM_LOCALE_NAMESPACE> &
+  InjectFace<OpenSwarmBoardHandler>
+
+type SwarmTurnTriggerSlotProps = PropsRuntime<'conversation.chat.node', 'turn-trigger'> &
+  PropsLocale<typeof SWARM_LOCALE_NAMESPACE> &
+  InjectFace<OpenSwarmBoardHandler>
+
+type SwarmCommandSlotProps = PropsRuntime<'conversation.chat.commandview'> &
+  PropsLocale<typeof SWARM_LOCALE_NAMESPACE>
+
+type SwarmToolSlotProps = PropsRuntime<'tool.call.toolview'> &
+  PropsLocale<typeof SWARM_LOCALE_NAMESPACE>
+
+export interface RegisterChatSlotsOptions {
+  readonly ctx: ClientContext
+  readonly injectOpenBoard: () => OpenSwarmBoardHandler
+  readonly injectOpenSurface: () => OpenSwarmSurfaceHandlers
+}
+
+function renderTurnTriggerPlainFallback(props: unknown): ReactNode {
+  const fallbackTitle =
+    readOptionalLocaleString(props, 'slot.errorFallback') ?? 'Swarm view failed to render'
+  let plainText = ''
+  try {
+    if (isRecord(props)) {
+      const node = props['node']
+      const data = isRecord(node) ? node['data'] : undefined
+      const content = isRecord(data) ? data['content'] : undefined
+      if (Array.isArray(content)) {
+        const parts: string[] = []
+        for (const item of content) {
+          if (isRecord(item) && item['type'] === 'text' && typeof item['text'] === 'string') {
+            parts.push(item['text'])
+          }
+        }
+        plainText = parts.join('\n')
+      }
+    }
+  } catch {
+    plainText = ''
+  }
+
+  return createElement(
+    'section',
+    { 'data-testid': 'swarm-turn-trigger-fallback' },
+    createElement('div', null, fallbackTitle),
+    plainText.length > 0 ? createElement('pre', null, plainText) : null,
+  )
+}
 
 const SwarmDockSlot = withSlotErrorBoundary(
   function SwarmDockSlot({
@@ -123,7 +225,7 @@ export function registerChatSlots({
   ctx,
   injectOpenBoard,
   injectOpenSurface,
-}: SwarmClientRegistryDeps): void {
+}: RegisterChatSlotsOptions): void {
   ctx.slots.inject('conversation.input.overlay', () =>
     ctx.slots.register(
       { name: 'conversation.input.overlay', id: 'swarmbeat-command-icon' },
@@ -156,7 +258,7 @@ export function registerChatSlots({
       ),
     )
   }
-  for (const toolName of SWARM_TOOL_VIEWS) {
+  for (const toolName of SWARM_TOOL_NAMES) {
     ctx.slots.inject('tool.call.toolview', () =>
       ctx.slots.register(
         {

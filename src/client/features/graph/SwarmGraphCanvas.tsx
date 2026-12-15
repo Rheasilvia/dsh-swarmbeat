@@ -1,20 +1,11 @@
 import { memo, useId, useMemo, useState, type CSSProperties } from 'react'
-import {
-  formatEdgeGeometry,
-  GRAPH_SVG_HEIGHT,
-  GRAPH_SVG_WIDTH,
-  layoutNodes,
-} from '@client/domain/graph-layout'
-import type {
-  GraphTimelineEdge,
-  GraphTimelineNode,
-  GraphTimelineSnapshot,
-} from '@client/domain/graph-timeline'
 import { resolveMemberDisplayState } from '@client/domain/member-display'
-import type { SelectedGraphEdgeKey } from './graph-replay-reducer.ts'
 import { EdgeSignal, NodeSignal } from './GraphMessageSignal.tsx'
 import signal from './GraphMessageSignal.module.css'
 import css from './SwarmGraphPanel.module.css'
+import { formatEdgeGeometry, GRAPH_SVG_HEIGHT, GRAPH_SVG_WIDTH, layoutNodes } from './layout.ts'
+import type { GraphTimelineEdge, GraphTimelineNode, GraphTimelineSnapshot } from './timeline.ts'
+import type { SelectedGraphEdgeKey } from './useGraphReplay.ts'
 
 export interface SwarmGraphCanvasProps {
   readonly timeline: GraphTimelineSnapshot

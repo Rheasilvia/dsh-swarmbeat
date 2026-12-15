@@ -1,14 +1,17 @@
-import { buildLoadingState, INITIAL_STREAM_HEALTH, MAX_UNSUBSCRIBED_SHELLS } from './protocol.ts'
 import { SwarmSyncSession } from './session.ts'
+import { createFetchBoardTransport } from './transport.ts'
 import {
+  buildLoadingState,
   DEFAULT_BOARD_SYNC_MAX_SWARMS,
   DEFAULT_BOARD_SYNC_PAGE_LIMIT,
   IDLE_BOARD_SYNC_STATE,
+  INITIAL_STREAM_HEALTH,
   type BoardSyncState,
   type BoardSyncStore,
   type BoardSyncStoreOptions,
 } from './types.ts'
-import { createFetchBoardTransport } from './transport.ts'
+
+const MAX_UNSUBSCRIBED_SHELLS = 64
 
 export function createBoardSyncStore(options: BoardSyncStoreOptions = {}): BoardSyncStore {
   const maxSwarms = options.maxSwarms ?? DEFAULT_BOARD_SYNC_MAX_SWARMS

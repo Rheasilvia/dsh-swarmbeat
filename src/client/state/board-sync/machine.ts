@@ -1,25 +1,25 @@
 import {
-  buildErrorState,
-  buildReadyState,
-  computeMaxSeq,
-  createCleanStreamHealth,
-  EMPTY_GRAPH,
-  type SyncSessionEffect,
-  type SyncSessionEvent,
-  type SyncSessionState,
-} from './protocol.ts'
-import {
   createInitialSyncSessionState,
   mergePageAndComputeCursor,
-  reduceStreamEvent,
   resetForFreshFullLoad,
   scheduleGraphFallback,
   scheduleView,
   triggerCatchUp,
   withSyncedMeta,
   withUpdatedReadyData,
+  type SyncSessionEffect,
+  type SyncSessionEvent,
+  type SyncSessionState,
   type SyncTransitionResult,
-} from './transitions.ts'
+} from './model.ts'
+import { reduceStreamEvent } from './stream.ts'
+import {
+  buildErrorState,
+  buildReadyState,
+  computeMaxSeq,
+  createCleanStreamHealth,
+  EMPTY_GRAPH,
+} from './types.ts'
 
 export { createInitialSyncSessionState, type SyncTransitionResult }
 
