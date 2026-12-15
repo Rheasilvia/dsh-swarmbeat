@@ -24,7 +24,6 @@ import {
   isValidChannelName,
   isValidMemberName,
   NATIVE_MEMBER_KEYS,
-  normalizeDshSubagentName,
   normalizeMemberPhase,
   NullableSwarmProjectionSnapshotSchema,
   parseMentions,
@@ -86,6 +85,7 @@ describe('protocol package', () => {
       'SWARM_RESERVED_CHANNELS',
       'SWARM_PROTOCOL_VERSION',
       'getSwarmProtocolDescriptor',
+      'normalizeDshSubagentName',
     ]
     for (const key of prunedExports) {
       expect(key in sharedModule).toBe(false)
@@ -209,21 +209,6 @@ describe('protocol package', () => {
     expect(
       addressesChannel(channelParsed, { name: 'alpha', role: 'worker', channels: ['parser'] }),
     ).toBe(true)
-  })
-
-  it('normalizes Antigravity member names to valid DSH subagent names without collisions', () => {
-    const used = new Set<string>()
-    const first = normalizeDshSubagentName('worker_1', used)
-    expect(first).toBe('worker-1')
-    used.add(first)
-
-    const duplicate = normalizeDshSubagentName('worker-1', used)
-    expect(duplicate).toBe('worker-1-2')
-    used.add(duplicate)
-
-    const numeric = normalizeDshSubagentName('2_api', used)
-    expect(numeric).toBe('w-2-api')
-    expect(numeric).toMatch(/^[a-z][a-z0-9-]{0,31}$/)
   })
 
   it('validates narrator view.json schema and builds fork/system prompts', () => {

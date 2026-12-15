@@ -1631,8 +1631,26 @@ describe('host package', () => {
     await rootSession.tools
       .get('swarm')!
       .execute({ action: 'add', name: 'foo-bar', brief: 'second' }, rootExec)
+    await rootSession.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: '2_api', brief: 'numeric prefix' }, rootExec)
+    await rootSession.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: 'lead', brief: 'reserved lead name' }, rootExec)
+    await rootSession.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: 'w_lead', brief: 'collides with normalized lead' }, rootExec)
 
-    expect(mock.activations.map((spec) => spec.name)).toEqual(['foo-bar', 'foo-bar-2'])
+    expect(mock.activations.map((spec) => spec.name)).toEqual([
+      'foo-bar',
+      'foo-bar-2',
+      'w-2-api',
+      'w-lead',
+      'w-lead-2',
+    ])
+    for (const activation of mock.activations) {
+      expect(activation.name).toMatch(/^[a-z][a-z0-9-]{0,31}$/)
+    }
 
     const customSpawnCalls: string[] = []
     const customStrategy: hostPlugin.DshMemberSpawnStrategy = {
@@ -3028,6 +3046,162 @@ describe('host package', () => {
     const created = mock.agents.get(binding.dshSessionId!)!
     expect(created).toBeDefined()
     expect(JSON.stringify(created.agent.session.snapshotEvents())).toContain('LIVE_VERBATIM_FACT')
+
+    const nonContiguousBinding = await adapter.createMember({
+      name: 'child-from-non-contiguous-payload',
+      role: 'worker',
+      model: 'mock-fast',
+      brief: 'fallback on non-contiguous snapshot payload',
+      systemPrompt: 'worker prompt',
+      workspace: { kind: 'inherit', path: ws, owned: false },
+      addedBy: 'coordinator',
+      forkFrom: {
+        name: 'coordinator',
+        conversationId: rootSession.agent.id,
+        dshSessionId: rootSession.agent.id,
+        forkNotice: '<fork_notice>\n</fork_notice>',
+        forkPreamble: 'You are @child-from-non-contiguous-payload.',
+        sourceState: 'active',
+        snapshot: {
+          sourceName: 'coordinator',
+          sourceSessionId: rootSession.agent.id,
+          endSeq: liveEndSeq,
+          sourceState: 'active',
+          payload: [
+            { type: 'turn/start', seq: 0, time: 1, data: { turn: 1 } },
+            {
+              type: 'turn/end',
+              seq: 2,
+              time: 2,
+              data: { turn: 1, reason: { kind: 'completed' } },
+            },
+          ],
+        },
+      },
+    })
+    expect(
+      JSON.stringify(
+        mock.agents.get(nonContiguousBinding.dshSessionId!)!.agent.session.snapshotEvents(),
+      ),
+    ).toContain('LIVE_VERBATIM_FACT')
+  })
+
+  it('reuses a prepared live fork snapshot in createMember without re-reading or re-flushing, and falls back when snapshot is omitted', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-reuse-snapshot-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, ws)
+    let flushCalls = 0
+    const rootSession = mock.createMockAgent('sess-reuse-snapshot')
+    ctx.provide('sessions', {
+      get: (id: string) => (id === rootSession.agent.id ? rootSession.agent.session : undefined),
+      flush: async () => {
+        flushCalls += 1
+        return true
+      },
+    })
+
+    rootSession.agent.session.append('turn/start', { turn: 1 })
+    rootSession.agent.session.append(
+      'user/message',
+      createUserMessage({
+        content: [{ type: 'text', text: 'LIVE_REUSE_INPUT' }],
+        source: { kind: 'user' },
+      }),
+      { surfaceOp: 'append' },
+    )
+    rootSession.agent.session.append(
+      'assistant/message',
+      {
+        turn: 1,
+        step: 1,
+        message: createAssistantMessage({
+          content: [{ type: 'text', text: 'LIVE_REUSE_FACT' }],
+          source: { provider: 'mock', model: 'mock-fast' },
+        }),
+        stream: [],
+      },
+      { surfaceOp: 'append' },
+    )
+    rootSession.agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+
+    const board = new Board({ dir: join(root, 'board') })
+    board.addMember({
+      name: 'coordinator',
+      role: 'coordinator',
+      conversation_id: rootSession.agent.id,
+      dsh_session_id: rootSession.agent.id,
+      model: 'mock-fast',
+      status: 'working',
+      phase: 'running',
+      added_by: 'coordinator',
+    })
+    const adapter = new DshAgentAdapter(ctx, rootSession.agent)
+    const coordRecord = board.member('coordinator')!
+    const cursor = adapter.captureForkCursor(coordRecord)
+    expect(cursor.ok).toBe(true)
+    if (!cursor.ok) return
+    const prepared = await adapter.prepareForkSnapshot(cursor.value)
+    expect(prepared.ok).toBe(true)
+    if (!prepared.ok) return
+    expect(flushCalls).toBe(1)
+
+    const snapshotSpy = vi.spyOn(rootSession.agent.session, 'snapshotEvents')
+    flushCalls = 0
+    const fromPrepared = await adapter.createMember({
+      name: 'child-reused',
+      role: 'worker',
+      model: 'mock-fast',
+      brief: 'reuse prepared snapshot',
+      systemPrompt: 'worker prompt',
+      workspace: { kind: 'inherit', path: ws, owned: false },
+      addedBy: 'coordinator',
+      forkFrom: {
+        name: 'coordinator',
+        conversationId: rootSession.agent.id,
+        dshSessionId: rootSession.agent.id,
+        forkNotice: '<fork_notice>\n</fork_notice>',
+        forkPreamble: 'You are @child-reused.',
+        sourceState: 'active',
+        snapshot: prepared.value,
+      },
+    })
+    expect(snapshotSpy).not.toHaveBeenCalled()
+    expect(flushCalls).toBe(0)
+    expect(
+      JSON.stringify(mock.agents.get(fromPrepared.dshSessionId!)!.agent.session.snapshotEvents()),
+    ).toContain('LIVE_REUSE_FACT')
+
+    const fromFallback = await adapter.createMember({
+      name: 'child-fallback',
+      role: 'worker',
+      model: 'mock-fast',
+      brief: 'fallback without prepared snapshot',
+      systemPrompt: 'worker prompt',
+      workspace: { kind: 'inherit', path: ws, owned: false },
+      addedBy: 'coordinator',
+      forkFrom: {
+        name: 'coordinator',
+        conversationId: rootSession.agent.id,
+        dshSessionId: rootSession.agent.id,
+        forkNotice: '<fork_notice>\n</fork_notice>',
+        forkPreamble: 'You are @child-fallback.',
+        sourceState: 'active',
+      },
+    })
+    expect(snapshotSpy).toHaveBeenCalledTimes(1)
+    expect(flushCalls).toBe(1)
+    expect(
+      JSON.stringify(mock.agents.get(fromFallback.dshSessionId!)!.agent.session.snapshotEvents()),
+    ).toContain('LIVE_REUSE_FACT')
+
+    snapshotSpy.mockRestore()
+    adapter.dispose()
+    board.close()
   })
 
   it('downgrades elevated peer permissions to caller deployment mode and fails closed on unbridgeable preset elevation', async () => {

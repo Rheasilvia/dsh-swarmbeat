@@ -1,9 +1,41 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionId } from '@deepseek-ai/dsh-session'
-import { normalizeDshSubagentName } from '@shared'
 import type { CreateMemberSpec } from '@host/swarm'
 import { lookupOptionalService } from '../dsh-compat.ts'
+
+const DSH_SUBAGENT_MAX_LENGTH = 32
+
+function normalizeDshSubagentName(
+  swarmName: string,
+  existingNames: ReadonlySet<string> = new Set(),
+): string {
+  const dashed = swarmName
+    .toLowerCase()
+    .replace(/_/g, '-')
+    .replace(/[^a-z0-9-]/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '')
+  const letterPrefixed = /^[a-z]/.test(dashed)
+    ? dashed
+    : `w-${dashed.length > 0 ? dashed : 'agent'}`
+  const base = letterPrefixed.slice(0, DSH_SUBAGENT_MAX_LENGTH)
+  const reservedLeadAdjusted = base === 'lead' ? 'w-lead' : base
+
+  if (!existingNames.has(reservedLeadAdjusted)) {
+    return reservedLeadAdjusted
+  }
+
+  for (let suffixIndex = 2; suffixIndex < 10000; suffixIndex++) {
+    const suffix = `-${String(suffixIndex)}`
+    const truncated = reservedLeadAdjusted.slice(0, DSH_SUBAGENT_MAX_LENGTH - suffix.length)
+    const candidate = `${truncated}${suffix}`
+    if (!existingNames.has(candidate)) {
+      return candidate
+    }
+  }
+  throw new Error(`Unable to allocate unique DSH subagent name for ${swarmName}`)
+}
 
 export interface PendingMemberSetup {
   readonly spec: CreateMemberSpec

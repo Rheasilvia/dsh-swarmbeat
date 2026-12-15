@@ -997,4 +997,56 @@ describe('normalizeCompletedTurnForkPrefix', () => {
       ),
     ).toThrow(/end-seed/i)
   })
+
+  it('ignores synthetic ignorable and forked turn/end markers when scanning for a Fork Point', () => {
+    const ignorableOnly = normalizeCompletedTurnForkPrefix({
+      sourceName: 'alpha',
+      sourceSessionId: 'sess-ignorable-turn-end',
+      events: [
+        { type: 'turn/start', seq: SessionSeq(0), time: 1_700_000_000_000, data: { turn: 1 } },
+        makeUserEvent(1, 'open turn'),
+        {
+          type: 'turn/end',
+          seq: SessionSeq(2),
+          time: 1_700_000_000_002,
+          ignorable: true,
+          data: { turn: 1, reason: { kind: 'completed' } },
+        },
+      ],
+    })
+    expect(ignorableOnly.ok).toBe(false)
+    if (!ignorableOnly.ok) {
+      expect(ignorableOnly.code).toBe('no_ended_turn')
+    }
+
+    const realPlusSynthetic = normalizeCompletedTurnForkPrefix({
+      sourceName: 'alpha',
+      sourceSessionId: 'sess-real-plus-synthetic',
+      events: [
+        { type: 'turn/start', seq: SessionSeq(0), time: 1_700_000_000_000, data: { turn: 1 } },
+        makeUserEvent(1, 'turn 1'),
+        makeAssistantTextEvent(2, 1, 1, 'REAL_TURN_1'),
+        {
+          type: 'turn/end',
+          seq: SessionSeq(3),
+          time: 1_700_000_000_003,
+          data: { turn: 1, reason: { kind: 'completed' } },
+        },
+        { type: 'turn/start', seq: SessionSeq(4), time: 1_700_000_000_004, data: { turn: 2 } },
+        makeUserEvent(5, 'turn 2 synthetic'),
+        {
+          type: 'turn/end',
+          seq: SessionSeq(6),
+          time: 1_700_000_000_006,
+          data: { turn: 2, reason: { kind: 'forked' } },
+        },
+      ],
+    })
+    expect(realPlusSynthetic.ok).toBe(true)
+    if (realPlusSynthetic.ok) {
+      expect(realPlusSynthetic.value.parentEndSeq).toBe(4)
+      expect(JSON.stringify(realPlusSynthetic.value.events)).toContain('REAL_TURN_1')
+      expect(JSON.stringify(realPlusSynthetic.value.events)).not.toContain('turn 2 synthetic')
+    }
+  })
 })

@@ -28,12 +28,13 @@ import {
 import { publishSwarmProjection } from '../projection.ts'
 import { DshAgentComposer } from './agent-composer.ts'
 import { composeResumedAgentPreset } from './agent-presets.ts'
-import { captureDshForkCursor, findLiveDshAgent, prepareDshForkSnapshot } from './fork-capture.ts'
+import { captureDshForkCursor, prepareDshForkSnapshot, type ForkCompat } from './fork/capture.ts'
+import { findLatestRealTurnEndIndex } from './fork/validation.ts'
 import { listDshModels, resolveDshModelSelection } from './model-catalog.ts'
-import { findLatestRealTurnEndIndex } from './persisted-fork-reader.ts'
 import { DshSessionRegistry } from './session-registry.ts'
 import {
   createDefaultDshSpawnStrategies,
+  createDshForkCompat,
   type DshMemberSpawnStrategy,
   type DshSpawnContext,
 } from './spawn-strategies.ts'
@@ -55,6 +56,7 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
   private readonly resumingMembers = new Map<string, Promise<Agent | null>>()
   private readonly registry = new DshSessionRegistry()
   private readonly composer: DshAgentComposer
+  private readonly forkCompat: ForkCompat
 
   private orchestrator: SwarmOrchestrator | null = null
   private disposed = false
@@ -65,6 +67,7 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
     this.onChildRegistered = options.onChildRegistered
     this.onChildUnregistered = options.onChildUnregistered
     this.spawnStrategies = options.spawnStrategies ?? createDefaultDshSpawnStrategies()
+    this.forkCompat = createDshForkCompat(this.ctx, this.rootAgent)
     this.composer = new DshAgentComposer({
       ctx: this.ctx,
       registry: this.registry,
@@ -108,9 +111,8 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
     }
     return captureDshForkCursor(
       {
-        ctx: this.ctx,
-        rootAgent: this.rootAgent,
-        registry: this.registry,
+        compat: this.forkCompat,
+        sessionIdOf: (memberName) => this.registry.sessionIdOf(memberName),
       },
       source,
     )
@@ -119,13 +121,7 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
   prepareForkSnapshot(
     cursor: CapturedForkCursor,
   ): Promise<ForkBoundaryResult<PreparedForkSnapshot>> {
-    return prepareDshForkSnapshot(
-      {
-        ctx: this.ctx,
-        rootAgent: this.rootAgent,
-      },
-      cursor,
-    )
+    return prepareDshForkSnapshot({ compat: this.forkCompat }, cursor)
   }
 
   async deliverTurn(member: SwarmMemberRecord, delivery: SwarmTurnDelivery): Promise<void> {
@@ -187,7 +183,7 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
     const liveAgent =
       this.registry.resolveAgentByName(this.ctx, member.name) ??
       (sessionId !== null && sessionId.length > 0
-        ? findLiveDshAgent(this.ctx, this.rootAgent, sessionId)
+        ? this.forkCompat.findLiveAgent(sessionId)
         : undefined)
     let recorded = member.dsh_last_turn_end ?? -1
     const recordBoundary = (): boolean => {
@@ -284,6 +280,7 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
       onChildUnregistered: this.onChildUnregistered,
       resolveModelSelection: (model, referenceAgent) =>
         this.resolveModelSelection(model, referenceAgent),
+      forkCompat: this.forkCompat,
     }
   }
 

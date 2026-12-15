@@ -8,7 +8,6 @@ import { seesAllChannels, type RoleTargetMember } from './role-policy.ts'
 const NAME_CHAR_PATTERN = /[A-Za-z0-9_-]/
 const WORKER_NAME_PATTERN = /^[a-z0-9][a-z0-9_-]{0,23}$/
 const CHANNEL_NAME_PATTERN = /^[a-z][a-z0-9-]{0,23}$/
-const DSH_SUBAGENT_MAX_LENGTH = 32
 const PLACEHOLDER_SET = new Set<string>(SWARM_PLACEHOLDER_NAMES)
 const RESERVED_CHANNEL_SET = new Set<string>(SWARM_RESERVED_CHANNELS)
 const RESERVED_WORKER_SET = new Set<string>(SWARM_RESERVED_NAMES)
@@ -199,35 +198,4 @@ function isReservedChannelName(name: string): boolean {
 
 export function isValidChannelName(name: string): boolean {
   return CHANNEL_NAME_PATTERN.test(name) && !isReservedChannelName(name)
-}
-
-export function normalizeDshSubagentName(
-  swarmName: string,
-  existingNames: ReadonlySet<string> = new Set(),
-): string {
-  const dashed = swarmName
-    .toLowerCase()
-    .replace(/_/g, '-')
-    .replace(/[^a-z0-9-]/g, '-')
-    .replace(/-+/g, '-')
-    .replace(/^-+|-+$/g, '')
-  const letterPrefixed = /^[a-z]/.test(dashed)
-    ? dashed
-    : `w-${dashed.length > 0 ? dashed : 'agent'}`
-  const base = letterPrefixed.slice(0, DSH_SUBAGENT_MAX_LENGTH)
-  const reservedLeadAdjusted = base === 'lead' ? 'w-lead' : base
-
-  if (!existingNames.has(reservedLeadAdjusted)) {
-    return reservedLeadAdjusted
-  }
-
-  for (let suffixIndex = 2; suffixIndex < 10000; suffixIndex++) {
-    const suffix = `-${String(suffixIndex)}`
-    const truncated = reservedLeadAdjusted.slice(0, DSH_SUBAGENT_MAX_LENGTH - suffix.length)
-    const candidate = `${truncated}${suffix}`
-    if (!existingNames.has(candidate)) {
-      return candidate
-    }
-  }
-  throw new Error(`Unable to allocate unique DSH subagent name for ${swarmName}`)
 }

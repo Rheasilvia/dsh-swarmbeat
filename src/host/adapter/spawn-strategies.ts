@@ -5,16 +5,46 @@ import type { SessionEvent, SessionId, SessionLogOffset } from '@deepseek-ai/dsh
 import type {} from '@deepseek-ai/dsh-subagent'
 import { SwarmAddCodedError, type CreatedMemberBinding, type CreateMemberSpec } from '@host/swarm'
 import {
+  buildSessionHeaderCompat,
+  checkSessionLogCompat,
   flushLiveSession,
+  foldSessionSurface,
+  isNonNegativeSafeInt,
   lookupOptionalService,
   requireDshAgents,
   requireDshSubagents,
+  validateSessionLogCompat,
 } from '../dsh-compat.ts'
 import { captureDelegatedBoundary } from './delegated-permissions.ts'
-import { extractForkSnapshotEvents, findLiveDshAgent } from './fork-capture.ts'
-import { isForkBoundaryRejection, validateSeedPrefixForFork } from './fork-prefix-validation.ts'
-import { normalizeCompletedTurnForkPrefix } from './fork-tail-normalization.ts'
+import {
+  extractForkSnapshotEvents,
+  prepareLiveForkEvents,
+  type ForkCompat,
+} from './fork/capture.ts'
+import { isForkBoundaryRejection, type ForkValidationCompat } from './fork/validation.ts'
 import type { DshSessionRegistry } from './session-registry.ts'
+
+export const DEFAULT_FORK_VALIDATION_COMPAT: ForkValidationCompat = {
+  buildSessionHeader: buildSessionHeaderCompat,
+  checkSessionLog: checkSessionLogCompat,
+  validateSessionLog: validateSessionLogCompat,
+  foldSessionSurface,
+  isNonNegativeSafeInt,
+}
+
+export function createDshForkCompat(ctx: Context, rootAgent: Agent): ForkCompat {
+  return {
+    findLiveAgent: (sessionId) => {
+      const fromRegistry = lookupOptionalService(ctx, 'agents')?.get(sessionId as SessionId)
+      if (fromRegistry !== undefined) return fromRegistry
+      return rootAgent.id === sessionId ? rootAgent : undefined
+    },
+    flushLiveSession: (agent) => flushLiveSession(ctx, agent),
+    getSessionPersistence: () => lookupOptionalService(ctx, 'sessionPersistence'),
+    getMessageProjections: () => lookupOptionalService(ctx, 'sessions')?.messageProjections,
+    validation: DEFAULT_FORK_VALIDATION_COMPAT,
+  }
+}
 
 export interface DshSpawnContext {
   readonly ctx: Context
@@ -23,6 +53,7 @@ export interface DshSpawnContext {
   readonly onChildRegistered: ((sessionId: string) => void) | undefined
   readonly onChildUnregistered?: ((sessionId: string) => void) | undefined
   readonly resolveModelSelection: (model: string, referenceAgent: Agent) => ModelSelection
+  readonly forkCompat?: ForkCompat
 }
 
 export interface DshMemberSpawnStrategy {
@@ -109,6 +140,8 @@ export const SeededAgentSpawnStrategy: DshMemberSpawnStrategy = {
       const agentRegistry = requireDshAgents(spawnCtx.ctx)
       const delegatingParent =
         spawnCtx.registry.resolveAgentByName(spawnCtx.ctx, spec.addedBy) ?? spawnCtx.rootAgent
+      const forkCompat =
+        spawnCtx.forkCompat ?? createDshForkCompat(spawnCtx.ctx, spawnCtx.rootAgent)
       const capturedBoundary = captureDelegatedBoundary(spawnCtx.ctx, delegatingParent, spec.name)
       const snapshot = spec.forkFrom?.snapshot
       const sourceSessionId = snapshot?.sourceSessionId ?? spec.forkFrom?.dshSessionId
@@ -123,45 +156,43 @@ export const SeededAgentSpawnStrategy: DshMemberSpawnStrategy = {
           )
         }
         if (snapshotEvents !== null) {
-          rawSeed = snapshotEvents
-          parentEndSeq = Math.min(snapshot?.endSeq ?? rawSeed.length, rawSeed.length)
-        } else {
-          const sourceAgent = findLiveDshAgent(spawnCtx.ctx, spawnCtx.rootAgent, sourceSessionId)
-          const fallbackEvents =
-            snapshot !== undefined && sourceAgent !== undefined
-              ? sourceAgent.session.snapshotEvents(
-                  0 as SessionLogOffset,
-                  snapshot.endSeq as SessionLogOffset,
-                )
-              : sourceAgent !== undefined
-                ? sourceAgent.session.snapshotEvents()
-                : []
-          const sessions = lookupOptionalService(spawnCtx.ctx, 'sessions')
-          const normalized = normalizeCompletedTurnForkPrefix({
-            sourceName: spec.forkFrom.name,
-            sourceSessionId,
-            events: fallbackEvents,
-            ...(snapshot !== undefined ? { exclusiveOffset: snapshot.endSeq } : {}),
-            ...(sessions?.messageProjections !== undefined
-              ? { projections: sessions.messageProjections }
-              : {}),
-          })
-          if (!normalized.ok) {
+          if (snapshotEvents.length === 0) {
             throw new SwarmAddCodedError(
-              normalized.code === 'no_ended_turn' ? 'fork_boundary_unsupported' : normalized.code,
-              normalized.reason,
+              'fork_boundary_unsupported',
+              `cannot fork ${JSON.stringify(spec.forkFrom.name)}: invalid inherited boundary (0/0)`,
             )
           }
-          rawSeed = normalized.value.events
-          parentEndSeq = normalized.value.parentEndSeq
-          if (sourceAgent !== undefined) await flushLiveSession(spawnCtx.ctx, sourceAgent)
+          rawSeed = snapshotEvents
+          const candidateEndSeq = snapshot?.endSeq
+          parentEndSeq =
+            candidateEndSeq !== undefined &&
+            Number.isSafeInteger(candidateEndSeq) &&
+            candidateEndSeq >= 0
+              ? Math.min(candidateEndSeq, rawSeed.length)
+              : rawSeed.length
+        } else {
+          const livePrepared = await prepareLiveForkEvents(
+            { compat: forkCompat },
+            {
+              sourceName: spec.forkFrom.name,
+              sourceSessionId,
+              ...(snapshot !== undefined ? { exclusiveOffset: snapshot.endSeq } : {}),
+            },
+          )
+          if (!livePrepared.ok) {
+            throw new SwarmAddCodedError(
+              livePrepared.code === 'no_ended_turn'
+                ? 'fork_boundary_unsupported'
+                : livePrepared.code,
+              livePrepared.reason,
+            )
+          }
+          rawSeed = livePrepared.value.events
+          parentEndSeq = livePrepared.value.parentEndSeq
         }
       }
       const selection = spawnCtx.resolveModelSelection(spec.model, delegatingParent)
       const inheritedCount = rawSeed.length
-      if (spec.forkFrom !== null) {
-        validateSeedPrefixForFork(spec.forkFrom.name, rawSeed, inheritedCount)
-      }
       let handle: Awaited<ReturnType<typeof agentRegistry.create>>
       try {
         handle = await capturedBoundary.createAndVerifyChild(rawSeed, (setup) =>
