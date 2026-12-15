@@ -1,28 +1,10 @@
+export { useResolvedUiPreferences, useUiPreferences } from './hooks/useUiPreferences.ts'
 export {
-  useResolvedUiPreferences,
-  useResolvedUiPreferencesStore,
-  useUiPreferences,
-} from './hooks/useUiPreferences.ts'
-export {
-  createDefaultUiPreferences,
-  createUiPreferencesStore,
-  UI_PREFS_MAX_SWARMS,
-  UI_PREFS_STORAGE_KEY,
-  UI_PREFS_VERSION,
-  UiPreferencesSchema,
-  type BoardUiPreferences,
-  type GraphUiPreferences,
-  type SwarmUiPreference,
-  type UiPreferences,
-  type UiPreferencesStore,
-  type UiPreferencesStoreOptions,
-} from './state/preferences/store.ts'
-export {
-  createBrowserLocalStorageAdapter,
   createMemoryStorageAdapter,
+  createUiPreferencesStore,
   createVersionedStorageStore,
-  type MemoryStorageAdapter,
+  UI_PREFS_STORAGE_KEY,
   type StorageAdapter,
+  type UiPreferencesStore,
   type VersionedStorageStore,
-  type VersionedStorageStoreOptions,
-} from './state/preferences/versioned-storage.ts'
+} from './state/preferences/index.ts'

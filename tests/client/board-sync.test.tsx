@@ -597,4 +597,58 @@ describe('Board Sync Store & BoardTransport seam', () => {
       Object.defineProperty(globalThis, 'EventSource', { value: originalEs, configurable: true })
     }
   })
+
+  it('clears stale pre-error live messages and restarts a clean full load on SSE reopen from error', async () => {
+    const fixture = SWARM_SCENARIO_FIXTURES.default
+    const staleFirstMessage = fixture.messages[0]!
+    const freshMessages = fixture.messages.slice(1, 3)
+    const transport = createMemoryBoardTransport({
+      swarms: {
+        's-machine': {
+          snapshot: { ...fixture.snapshot, swarmId: 's-machine', head: 3 },
+          messages: freshMessages,
+          graph: fixture.graph,
+          overview: fixture.overview,
+        },
+      },
+    })
+
+    const deferredSnapshot = transport.deferNext('snapshot')
+    const store = createBoardSyncStore({ transport })
+    const unsub = store.subscribe('s-machine', () => {})
+    await flushMicrotasks()
+
+    transport.emitMessage('s-machine', staleFirstMessage)
+    deferredSnapshot.reject(new Error('offline'))
+    await flushMicrotasks()
+
+    const errored = store.getSnapshot('s-machine')
+    expect(errored.status).toBe('error')
+
+    transport.emitError('s-machine')
+    const reconnecting = store.getSnapshot('s-machine')
+    expect(reconnecting.status).toBe('error')
+    if (reconnecting.status === 'error') {
+      expect(reconnecting.stream.status).toBe('reconnecting')
+    }
+
+    transport.emitOpen('s-machine')
+    const reopened = store.getSnapshot('s-machine')
+    expect(reopened.status).toBe('loading')
+    if (reopened.status === 'loading') {
+      expect(reopened.stream.status).toBe('live')
+    }
+
+    await flushMicrotasks()
+    const recovered = store.getSnapshot('s-machine')
+    expect(recovered.status).toBe('ready')
+    if (recovered.status === 'ready') {
+      expect(recovered.stream.status).toBe('live')
+      expect(recovered.data.messages.some((msg) => msg.seq === staleFirstMessage.seq)).toBe(false)
+      expect(recovered.data.messages.map((msg) => msg.seq)).toEqual(freshMessages.map((m) => m.seq))
+    }
+
+    unsub()
+    store.dispose()
+  })
 })

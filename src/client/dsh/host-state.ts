@@ -1,4 +1,10 @@
+import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
 import { SwarmProjectionSnapshotSchema, type SwarmProjectionSnapshot } from '@shared'
+
+export interface SessionList {
+  readonly getSnapshot: () => unknown
+  readonly subscribe: (listener: () => void) => () => void
+}
 
 export interface SidebarTabView {
   readonly navigation: { readonly address: string }
@@ -11,11 +17,24 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function isOpenResourceFn(value: unknown): value is (address: string) => void {
-  return typeof value === 'function'
+function isSessionList(value: unknown): value is SessionList {
+  return (
+    isRecord(value) &&
+    typeof value['getSnapshot'] === 'function' &&
+    typeof value['subscribe'] === 'function'
+  )
 }
 
-export function parseCachedSwarmProjection(raw: unknown): SwarmProjectionSnapshot | null {
+export function readSessionList(service: unknown): SessionList | undefined {
+  if (!isRecord(service)) return undefined
+  return isSessionList(service['list']) ? service['list'] : undefined
+}
+
+export function sessionProjections(snapshot: unknown): unknown {
+  return isRecord(snapshot) ? snapshot['projectionsBySession'] : undefined
+}
+
+function parseCachedSwarmProjection(raw: unknown): SwarmProjectionSnapshot | null {
   if (!isRecord(raw)) return null
   if (projectionCache.has(raw)) {
     return projectionCache.get(raw) ?? null
@@ -40,6 +59,13 @@ export function readSwarmProjection(
   return parseCachedSwarmProjection(values['agySwarm'])
 }
 
+export function useSessionSwarmProjection(
+  useSessions: <R>(selector: (state: SessionListState) => R) => R,
+  sessionId: string,
+): SwarmProjectionSnapshot | null {
+  return useSessions((state) => readSwarmProjection(state.projectionsBySession, sessionId))
+}
+
 export function readSidebarTabView(tab: unknown): SidebarTabView | null {
   if (!isRecord(tab)) return null
   const navigation = tab['navigation']
@@ -47,12 +73,13 @@ export function readSidebarTabView(tab: unknown): SidebarTabView | null {
   if (!isRecord(navigation) || !isRecord(actions)) return null
   const address = navigation['address']
   const openResource = actions['openResource']
-  if (typeof address !== 'string' || !isOpenResourceFn(openResource)) return null
+  if (typeof address !== 'string' || typeof openResource !== 'function') return null
+  const openResourceFn = openResource as (nextAddress: string) => void
   return {
     navigation: { address },
     actions: {
       openResource: (nextAddress: string) => {
-        openResource.call(actions, nextAddress)
+        openResourceFn.call(actions, nextAddress)
       },
     },
   }

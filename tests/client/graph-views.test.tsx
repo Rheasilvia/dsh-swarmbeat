@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { DecoratedBoardMessage, SwarmProjectionSnapshot } from '@shared'
 import { createMemoryStorageAdapter, createUiPreferencesStore } from '@client/prefs'
 import { createStaticBoardSyncState } from '@client/sync'
 import { SwarmBoardTab, SwarmGraphPanel } from '@client/ui'
@@ -198,5 +199,258 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
       />,
     )
     await expectNoA11yViolations(container)
+  })
+
+  it('excludes narrator/monitor, retains killed workers, steps backward, and toggles node selection', async () => {
+    const user = userEvent.setup()
+    const baseMember = SWARM_SCENARIO_FIXTURES.default.snapshot.members[0]!
+    const snapshot: SwarmProjectionSnapshot = {
+      swarmId: 's-graph',
+      title: 'Graph Replay',
+      head: 4,
+      finished: false,
+      counts: { members: 5, live: 4, waiting: 4, working: 0, killed: 1 },
+      channels: [],
+      members: [
+        { ...baseMember, name: 'coordinator', role: 'coordinator', state: 'waiting' },
+        { ...baseMember, name: 'alpha', role: 'worker', state: 'working' },
+        { ...baseMember, name: 'beta', role: 'worker', state: 'killed', killed: true },
+        { ...baseMember, name: 'narrator', role: 'narrator', state: 'waiting' },
+        { ...baseMember, name: 'monitor', role: 'monitor', state: 'waiting' },
+      ],
+    }
+    const messages: readonly DecoratedBoardMessage[] = [
+      {
+        seq: 1,
+        agent: 'coordinator',
+        text: '@alpha implement lexer',
+        time: '2026-12-10T10:00:00.000Z',
+        channel: 'main',
+        mentions: ['alpha'],
+      },
+      {
+        seq: 2,
+        agent: 'alpha',
+        text: '@all interface is ready',
+        time: '2026-12-10T10:01:30.000Z',
+        channel: 'main',
+        mentions: [],
+        all: true,
+      },
+      {
+        seq: 3,
+        agent: 'beta',
+        text: 'notes posted without mentions',
+        time: '2026-12-10T10:02:00.000Z',
+        channel: 'main',
+        mentions: [],
+      },
+      {
+        seq: 4,
+        agent: 'system',
+        text: '@beta killed by @coordinator; the name cannot be reused.',
+        time: '2026-12-10T10:03:00.000Z',
+        channel: 'main',
+        mentions: ['beta', 'coordinator'],
+      },
+    ]
+
+    const { container } = render(
+      <SwarmGraphPanel
+        snapshot={snapshot}
+        messages={messages}
+        graph={{ nodes: [], edges: [] }}
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    expect(screen.queryByTestId('swarm-graph-node-narrator')).toBeNull()
+    expect(screen.queryByTestId('swarm-graph-node-monitor')).toBeNull()
+    const betaNode = screen.getByTestId('swarm-graph-node-beta')
+    expect(betaNode).toHaveAttribute('data-killed', 'true')
+    expect(betaNode).toHaveAttribute('data-no-mention', 'true')
+    expect(screen.getByTestId('swarm-graph-all-badge')).toHaveTextContent('@all 1')
+    expect(container.querySelector('[data-kind="all"]')).toBeNull()
+
+    await user.click(screen.getByTestId('swarm-graph-expand-all'))
+    expect(container.querySelectorAll('[data-kind="all"]')).toHaveLength(2)
+
+    const alphaNode = screen.getByTestId('swarm-graph-node-alpha')
+    await user.click(alphaNode)
+    expect(alphaNode).toHaveAttribute('aria-current', 'true')
+    await user.click(alphaNode)
+    expect(alphaNode).not.toHaveAttribute('aria-current')
+
+    await user.click(screen.getByRole('button', { name: 'Previous step' }))
+    expect(screen.getByTestId('swarm-graph-stats')).toHaveTextContent('3/4 posts')
+
+    await user.click(screen.getByTestId('swarm-graph-hide-inactive'))
+    await user.click(screen.getByRole('button', { name: 'Jump to start' }))
+    expect(screen.getByTestId('swarm-graph-stats')).toHaveTextContent('0/4 posts over 0s')
+    expect(screen.getByTestId('swarm-graph-node-alpha')).toBeInTheDocument()
+
+    fireEvent.change(screen.getByRole('slider'), { target: { value: '1' } })
+    expect(screen.getByTestId('swarm-graph-stats')).toHaveTextContent('1/4 posts')
+    expect(screen.queryByTestId('swarm-graph-node-beta')).toBeNull()
+  })
+
+  it('formats duration spans and realtime pacing delays across replay', () => {
+    vi.useFakeTimers()
+    const baseSnapshot = SWARM_SCENARIO_FIXTURES.default.snapshot
+    const emptyGraph = { nodes: [], edges: [] }
+    const mkMsg = (seq: number, time: string): DecoratedBoardMessage => ({
+      seq,
+      agent: seq === 1 ? 'coordinator' : 'api',
+      text: seq === 1 ? '@api start' : '@coordinator update',
+      time,
+      channel: 'main',
+      mentions: [seq === 1 ? 'api' : 'coordinator'],
+    })
+
+    const { rerender } = render(
+      <SwarmGraphPanel
+        snapshot={baseSnapshot}
+        messages={[mkMsg(1, '2026-12-10T10:00:00.000Z'), mkMsg(2, '2026-12-10T10:00:42.000Z')]}
+        graph={emptyGraph}
+        t={createClientTranslator('en')}
+      />,
+    )
+    expect(screen.getByTestId('swarm-graph-stats')).toHaveTextContent('2 posts over 42s')
+
+    rerender(
+      <SwarmGraphPanel
+        snapshot={baseSnapshot}
+        messages={[mkMsg(1, '2026-12-10T10:00:00.000Z'), mkMsg(2, '2026-12-10T10:06:29.000Z')]}
+        graph={emptyGraph}
+        t={createClientTranslator('en')}
+      />,
+    )
+    expect(screen.getByTestId('swarm-graph-stats')).toHaveTextContent('2 posts over 6m 29s')
+
+    const prefsStore = createUiPreferencesStore({ storage: createMemoryStorageAdapter() })
+    prefsStore.setGraphPrefs({ pacing: 'realtime', speed: 2 })
+    rerender(
+      <SwarmGraphPanel
+        snapshot={baseSnapshot}
+        messages={[mkMsg(1, '2026-12-10T10:00:00.000Z'), mkMsg(2, '2026-12-10T11:01:00.000Z')]}
+        graph={emptyGraph}
+        prefsStore={prefsStore}
+        t={createClientTranslator('en')}
+      />,
+    )
+    expect(screen.getByTestId('swarm-graph-stats')).toHaveTextContent('2 posts over 1h 1m')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Play replay' }))
+    act(() => {
+      vi.advanceTimersByTime(450)
+    })
+    expect(screen.getByTestId('swarm-graph-stats')).toHaveTextContent('1/2 posts')
+
+    act(() => {
+      vi.advanceTimersByTime(1900)
+    })
+    expect(screen.getByTestId('swarm-graph-stats')).toHaveTextContent('1/2 posts')
+
+    act(() => {
+      vi.advanceTimersByTime(100)
+    })
+    expect(screen.getByTestId('swarm-graph-stats')).toHaveTextContent('2 posts over 1h 1m')
+    prefsStore.dispose()
+  })
+
+  it('renders empty state, bounded pill widths, 3-vs-5 node layouts, and distinct reciprocal edge geometry', () => {
+    const baseMember = SWARM_SCENARIO_FIXTURES.default.snapshot.members[0]!
+    const { container, rerender } = render(
+      <SwarmGraphPanel
+        snapshot={null}
+        messages={[]}
+        graph={{ nodes: [], edges: [] }}
+        t={createClientTranslator('en')}
+      />,
+    )
+    expect(screen.getByText('No graph nodes available.')).toBeInTheDocument()
+
+    const threeNodeSnap: SwarmProjectionSnapshot = {
+      swarmId: 's-layout',
+      title: 'Layout',
+      head: 1,
+      finished: false,
+      counts: { members: 3, live: 3, waiting: 3, working: 0, killed: 0 },
+      channels: [],
+      members: [
+        { ...baseMember, name: 'coordinator', role: 'coordinator', state: 'waiting' },
+        { ...baseMember, name: 'a', role: 'worker', state: 'waiting' },
+        {
+          ...baseMember,
+          name: 'very-long-worker-identifier-name',
+          role: 'worker',
+          state: 'waiting',
+        },
+      ],
+    }
+    const oneWayMsg: DecoratedBoardMessage = {
+      seq: 1,
+      agent: 'coordinator',
+      text: '@a check',
+      time: '2026-12-10T10:00:00.000Z',
+      channel: 'main',
+      mentions: ['a'],
+    }
+
+    rerender(
+      <SwarmGraphPanel
+        snapshot={threeNodeSnap}
+        messages={[oneWayMsg]}
+        graph={{ nodes: [], edges: [] }}
+        t={createClientTranslator('en')}
+      />,
+    )
+    const coordRect = screen.getByTestId('swarm-graph-node-coordinator').querySelector('rect')!
+    const shortRect = screen.getByTestId('swarm-graph-node-a').querySelector('rect')!
+    const longRect = screen
+      .getByTestId('swarm-graph-node-very-long-worker-identifier-name')
+      .querySelector('rect')!
+    expect(Number(coordRect.getAttribute('y'))).toBeLessThan(Number(shortRect.getAttribute('y')))
+    expect(Number(shortRect.getAttribute('width'))).toBe(88)
+    expect(Number(longRect.getAttribute('width'))).toBe(176)
+
+    const singlePath = screen
+      .getByTestId('swarm-graph-edge-coordinator-a')
+      .querySelector('path')
+      ?.getAttribute('d')
+
+    const replyMsg: DecoratedBoardMessage = {
+      seq: 2,
+      agent: 'a',
+      text: '@coordinator done',
+      time: '2026-12-10T10:01:00.000Z',
+      channel: 'main',
+      mentions: ['coordinator'],
+    }
+    const fiveNodeSnap: SwarmProjectionSnapshot = {
+      ...threeNodeSnap,
+      counts: { members: 5, live: 5, waiting: 5, working: 0, killed: 0 },
+      members: [
+        ...threeNodeSnap.members,
+        { ...baseMember, name: 'db', role: 'worker', state: 'waiting' },
+        { ...baseMember, name: 'verifier', role: 'verifier', state: 'waiting' },
+      ],
+    }
+    rerender(
+      <SwarmGraphPanel
+        snapshot={fiveNodeSnap}
+        messages={[oneWayMsg, replyMsg]}
+        graph={{ nodes: [], edges: [] }}
+        t={createClientTranslator('en')}
+      />,
+    )
+    expect(container.querySelectorAll('[data-testid^="swarm-graph-node-"]')).toHaveLength(5)
+    const reciprocalPath = screen
+      .getByTestId('swarm-graph-edge-coordinator-a')
+      .querySelector('path')
+      ?.getAttribute('d')
+    expect(singlePath).toContain('M ')
+    expect(reciprocalPath).toContain('M ')
+    expect(singlePath).not.toBe(reciprocalPath)
   })
 })

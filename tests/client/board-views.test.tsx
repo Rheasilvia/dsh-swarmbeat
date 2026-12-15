@@ -1,7 +1,7 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, describe, expect, it } from 'vitest'
-import type { DecoratedBoardMessage } from '@shared'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { DecoratedBoardMessage, SwarmMemberView } from '@shared'
 import { createMemoryStorageAdapter, createUiPreferencesStore } from '@client/prefs'
 import { createStaticBoardSyncState } from '@client/sync'
 import { SwarmBoardTab } from '@client/ui'
@@ -229,5 +229,178 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
     await expectNoA11yViolations(container)
     await user.click(screen.getByRole('tab', { name: 'Overview' }))
     await expectNoA11yViolations(container)
+  })
+
+  it('toggles quick filters on/off, resets filters on jumpSeq, and clears highlights on search', async () => {
+    const user = userEvent.setup()
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const messages: readonly DecoratedBoardMessage[] = [
+      ...base.messages,
+      {
+        seq: 7,
+        agent: 'api',
+        text: '@coordinator [checkpoint] contract validated.',
+        time: '2026-12-10T12:04:20.000Z',
+        channel: 'review',
+        mentions: ['coordinator'],
+      },
+    ]
+    render(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: base.snapshot,
+          messages,
+          graph: base.graph,
+          overview: base.overview,
+        })}
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    const milestonesBtn = screen.getByRole('button', { name: 'Milestones' })
+    await user.click(milestonesBtn)
+    expect(milestonesBtn).toHaveAttribute('aria-pressed', 'true')
+    const milestoneCount = screen.getAllByTestId('swarm-board-post').length
+    expect(milestoneCount).toBeLessThan(messages.length)
+
+    await user.click(milestonesBtn)
+    expect(milestonesBtn).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getAllByTestId('swarm-board-post')).toHaveLength(messages.length)
+
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Channel filter' }), 'review')
+    await user.click(screen.getByRole('button', { name: '[checkpoint]' }))
+    await user.type(screen.getByRole('searchbox'), 'contract')
+    expect(screen.getAllByTestId('swarm-board-post')).toHaveLength(1)
+
+    await user.click(screen.getByRole('tab', { name: 'Overview' }))
+    await user.click(screen.getByRole('button', { name: '#4' }))
+    expect(screen.getByRole('combobox', { name: 'Channel filter' })).toHaveValue('__all__')
+    expect(screen.getByRole('searchbox')).toHaveValue('')
+    expect(screen.getByRole('button', { name: '[checkpoint]' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    )
+    expect(
+      screen.getAllByTestId('swarm-board-post').some((el) => el.dataset['highlighted'] === 'true'),
+    ).toBe(true)
+
+    await user.type(screen.getByRole('searchbox'), 'Board')
+    const searchedPosts = screen.getAllByTestId('swarm-board-post')
+    expect(searchedPosts.length).toBeGreaterThan(0)
+    expect(searchedPosts.some((el) => el.dataset['highlighted'] === 'true')).toBe(false)
+  })
+
+  it('derives overview ignoring backticked/fenced/mid-sentence tags, resolves title/member states, and matches workstream IDs', async () => {
+    const user = userEvent.setup()
+    const baseMember = {
+      ...SWARM_SCENARIO_FIXTURES.default.snapshot.members[0]!,
+      finished: false,
+      paused: false,
+      killed: false,
+    }
+    const onOpenWorkerChat = vi.fn<(member: SwarmMemberView) => void>()
+    const snapshot = {
+      ...SWARM_SCENARIO_FIXTURES.default.snapshot,
+      swarmId: 's-overview-derived',
+      title: '   ',
+      head: 4,
+      finished: false,
+      members: [
+        {
+          ...baseMember,
+          name: 'coordinator',
+          role: 'coordinator' as const,
+          state: 'working' as const,
+          dsh_session_id: 'sess-coord',
+        },
+        {
+          ...baseMember,
+          name: 'Alice',
+          role: 'worker' as const,
+          state: 'working' as const,
+          dsh_session_id: 'sess-alice',
+        },
+        {
+          ...baseMember,
+          name: 'bob',
+          role: 'worker' as const,
+          state: 'waiting' as const,
+          paused: true,
+        },
+        {
+          ...baseMember,
+          name: '___',
+          role: 'worker' as const,
+          state: 'working' as const,
+          finished: true,
+          paused: true,
+          killed: true,
+          dsh_session_id: 'sess-sym',
+        },
+        {
+          ...baseMember,
+          name: 'charlie',
+          role: 'worker' as const,
+          state: 'working' as const,
+          killed: true,
+          dsh_session_id: '',
+        },
+      ],
+    }
+    const messages: readonly DecoratedBoardMessage[] = [
+      {
+        seq: 1,
+        agent: 'Alice',
+        text: 'Documented `[done]`, `[checkpoint]`, and `@all` in inline code:\n```\n@all inside fence\n[done] inside fence\n```',
+        time: '2026-12-10T10:00:00.000Z',
+        channel: 'main',
+        mentions: [],
+      },
+      {
+        seq: 2,
+        agent: 'bob',
+        text: '@stuck [nudge] please continue and post @coordinator [done].',
+        time: '2026-12-10T10:01:00.000Z',
+        channel: 'main',
+        mentions: ['coordinator'],
+      },
+    ]
+
+    render(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot,
+          messages,
+          graph: { nodes: [], edges: [] },
+          overview: { status: 'empty' },
+        })}
+        initialTab="overview"
+        t={createClientTranslator('en')}
+        onOpenWorkerChat={onOpenWorkerChat}
+      />,
+    )
+
+    expect(screen.getByRole('heading', { name: 'Swarm Board' })).toBeInTheDocument()
+    const overviewRegion = screen.getByRole('region', { name: 'Workstreams' })
+    expect(within(overviewRegion).getByText('@Alice').closest('article')).toHaveTextContent(
+      'active',
+    )
+    expect(within(overviewRegion).getByText('@bob').closest('article')).toHaveTextContent('blocked')
+    expect(within(overviewRegion).getByText('@___').closest('article')).toHaveTextContent('done')
+    expect(screen.queryByRole('region', { name: 'Milestones' })).toBeNull()
+
+    const symCard = within(overviewRegion).getByText('@___').closest('article')!
+    await user.click(within(symCard).getByRole('button', { name: 'Chat' }))
+    expect(onOpenWorkerChat).toHaveBeenCalledWith(expect.objectContaining({ name: '___' }))
+
+    await user.click(screen.getByRole('tab', { name: 'Members' }))
+    const activeGroup = screen.getByRole('region', { name: 'Active members' })
+    const terminatedGroup = screen.getByRole('region', { name: 'Terminated members' })
+    expect(within(activeGroup).queryByRole('button', { name: '@coordinator' })).toBeNull()
+    expect(within(activeGroup).getByRole('button', { name: '@Alice' })).toBeInTheDocument()
+    expect(within(activeGroup).queryByRole('button', { name: '@bob' })).toBeNull()
+    expect(within(terminatedGroup).queryByRole('button', { name: '@charlie' })).toBeNull()
+    expect(within(terminatedGroup).getByText('@___').closest('div')).toHaveTextContent('done')
+    expect(within(terminatedGroup).getByText('@charlie').closest('div')).toHaveTextContent('killed')
   })
 })

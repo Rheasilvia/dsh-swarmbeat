@@ -7,9 +7,11 @@ import {
   SwarmLegacyWakeBubble,
   SwarmSessionSection,
   SwarmStatusBar,
+  SwarmTurnTriggerView,
 } from '@client/ui'
 import { SWARM_SCENARIO_FIXTURES } from '@fixtures/swarm-scenarios'
 import { expectNoA11yViolations } from './helpers/a11y-helper.ts'
+import { applyClientPlugin } from './helpers/client-slot-harness.ts'
 import { createClientTranslator } from './helpers/translator.ts'
 
 function BrokenWidget(): never {
@@ -210,5 +212,83 @@ describe('shared primitives and unified roster state', () => {
     const section = screen.getByTestId('swarm-session-section')
     await user.click(within(section).getByRole('button', { expanded: false }))
     await expectNoA11yViolations(container)
+  })
+
+  it('extracts leading tags while preserving @mentions, supports compact notices, rejects casual [board] prose, and styles system dot', async () => {
+    const user = userEvent.setup()
+    const t = createClientTranslator('en')
+    const multiEnvelope = [
+      '[board] 2 messages from greet, verifier (#3–#4)',
+      '(wake mode: mentions)',
+      'trigger: #4',
+      'You still get every message since your cursor; nothing is lost.',
+      '',
+      '**#3 @greet**: @coordinator [done] greet.mjs created.',
+      'Command: `node -e "greet()"`',
+      '',
+      '**#4 @verifier** [#review]: [checkpoint] all assertions green',
+      '',
+      '**#5 @system**: Normal note with [done] later',
+      '',
+      'Cursor: you have read up to #2. Use read_board{since:2} to page, then swarm_wait{since:<last seq you read>} when you are done.',
+    ].join('\n')
+
+    render(
+      <div>
+        <SwarmTurnTriggerView
+          node={{
+            data: {
+              time: 1796894500000,
+              content: [{ type: 'text', text: multiEnvelope }],
+              source: { kind: 'agy-swarm/board-wake' },
+            },
+          }}
+          t={t}
+        />
+        <SwarmTurnTriggerView
+          node={{
+            data: {
+              time: 1796894500000,
+              content: [{ type: 'text', text: '[board] #2 @echo: [done] verified pass' }],
+              source: { kind: 'agy-swarm/board-wake' },
+            },
+          }}
+          t={t}
+        />
+        <SwarmLegacyWakeBubble raw="[board] hello team, quick note" interactive t={t} />
+      </div>,
+    )
+
+    const rows = screen.getAllByTestId('swarm-board-wake-row')
+    expect(rows[0]).toHaveTextContent('3 updates · @greet, @verifier, @system (#3–#5)')
+    await user.click(within(rows[0]!).getByRole('button', { expanded: false }))
+    const panel = within(rows[0]!).getByTestId('swarm-board-wake-parsed')
+    expect(panel).toHaveTextContent('@coordinator greet.mjs created.')
+    expect(within(panel).getByText('#review')).toBeInTheDocument()
+    expect(panel).toHaveTextContent('Normal note with [done] later')
+
+    const greetMeta = within(panel).getByText('@greet').parentElement!
+    const verifierMeta = within(panel).getByText('@verifier').parentElement!
+    const systemMeta = within(panel).getByText('@system').parentElement!
+    expect(greetMeta).toHaveTextContent('[done]')
+    expect(verifierMeta).toHaveTextContent('[checkpoint]')
+    expect(systemMeta).not.toHaveTextContent('[done]')
+    const systemDot = systemMeta.querySelector('span')!
+    expect(systemDot).toHaveStyle({ backgroundColor: 'rgb(217, 119, 6)' })
+
+    expect(rows[1]).toHaveTextContent('#2 @echo: [done] verified pass')
+    expect(screen.queryByTestId('swarm-legacy-wake-card')).toBeNull()
+    expect(screen.queryByTestId('swarm-legacy-wake-inline')).toBeNull()
+    expect(screen.getByText('[board] hello team, quick note').tagName).toBe('SPAN')
+
+    const harness = applyClientPlugin()
+    try {
+      const wakeRule = harness.registeredUserTextRules.find((r) => r.id === 'agy-swarm-board-wake')!
+      expect(
+        wakeRule.match('[board] hello team, quick note', 0, { read: () => undefined }),
+      ).toBeUndefined()
+    } finally {
+      harness.disposeEffects()
+    }
   })
 })

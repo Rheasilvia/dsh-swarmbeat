@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import {
+  createMemoryStorageAdapter,
   createUiPreferencesStore,
   type UiPreferences,
   type UiPreferencesStore,
-} from '@client/state/preferences/store'
-import { createMemoryStorageAdapter } from '@client/state/preferences/versioned-storage'
+} from '@client/state/preferences'
 
 export function useUiPreferences(store: UiPreferencesStore): UiPreferences {
   const subscribe = useCallback((listener: () => void) => store.subscribe(listener), [store])
@@ -12,27 +12,14 @@ export function useUiPreferences(store: UiPreferencesStore): UiPreferences {
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 }
 
-export function useResolvedUiPreferencesStore(store?: UiPreferencesStore): UiPreferencesStore {
-  const [fallbackStore, setFallbackStore] = useState<UiPreferencesStore | null>(() =>
-    store === undefined
-      ? createUiPreferencesStore({ storage: createMemoryStorageAdapter() })
-      : null,
+function useResolvedUiPreferencesStore(store?: UiPreferencesStore): UiPreferencesStore {
+  const [fallbackStore] = useState<UiPreferencesStore>(() =>
+    createUiPreferencesStore({ storage: createMemoryStorageAdapter() }),
   )
 
-  if (store === undefined && fallbackStore === null) {
-    setFallbackStore(createUiPreferencesStore({ storage: createMemoryStorageAdapter() }))
-  }
+  useEffect(() => () => fallbackStore.dispose(), [fallbackStore])
 
-  useEffect(() => {
-    if (store !== undefined || fallbackStore === null) return
-    return () => {
-      fallbackStore.dispose()
-    }
-  }, [fallbackStore, store])
-
-  return (
-    store ?? fallbackStore ?? createUiPreferencesStore({ storage: createMemoryStorageAdapter() })
-  )
+  return store ?? fallbackStore
 }
 
 export function useResolvedUiPreferences(

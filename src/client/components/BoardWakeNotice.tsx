@@ -1,5 +1,6 @@
 import { useId, useState } from 'react'
-import { colorForBoardAgent, type ParsedBoardWakePayload } from '@client/domain/board-wake-parser'
+import type { ParsedBoardWakePayload } from '@client/domain/board-wake-parser'
+import { colorForBoardAgent } from '@client/domain/member-display'
 import { BoardStatusTag, renderBoardMarkdown } from './BoardMarkdown.tsx'
 import { ChevronIcon, SwarmGlyph } from './SwarmIcons.tsx'
 import css from './BoardWakeNotice.module.css'

@@ -1,11 +1,13 @@
 import { z } from 'zod'
-import type { GraphPacingMode, GraphReplaySpeed } from '@client/domain/graph-timeline'
-import type { SwarmBoardViewTab } from '@client/state/board-sync/types'
+import { SWARM_BOARD_VIEW_TABS, type SwarmBoardViewTab } from '@client/state/board-sync'
 import {
   createVersionedStorageStore,
   type StorageAdapter,
   type VersionedStorageStore,
 } from './versioned-storage.ts'
+
+export type GraphPacingMode = 'even' | 'realtime'
+export type GraphReplaySpeed = 0.5 | 1 | 2 | 4
 
 export const UI_PREFS_STORAGE_KEY = 'dsh-agy-swarm:ui-prefs:v1'
 export const UI_PREFS_VERSION = 1
@@ -49,7 +51,7 @@ export interface UiPreferencesStore {
   dispose(): void
 }
 
-const SwarmBoardViewTabSchema = z.enum(['board', 'members', 'graph', 'overview'])
+const SwarmBoardViewTabSchema = z.enum(SWARM_BOARD_VIEW_TABS)
 
 const SwarmUiPreferenceSchema: z.ZodType<SwarmUiPreference> = z
   .object({

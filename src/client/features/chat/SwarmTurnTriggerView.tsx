@@ -1,14 +1,11 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { useId, useState } from 'react'
 import type { SwarmLocaleKey } from '@client/domain/locales'
-import {
-  resolveTurnTriggerViewModel,
-  type TurnTriggerNodeData,
-} from '@client/domain/turn-trigger-view-model'
 import { BoardWakeNotice } from '@client/components/BoardWakeNotice'
 import { ChevronIcon } from '@client/components/SwarmIcons'
 import tokensCss from '@client/components/tokens.module.css'
 import css from './SwarmTurnTriggerView.module.css'
+import { resolveTurnTriggerViewModel, type TurnTriggerNodeData } from './turn-trigger-view-model.ts'
 
 export type SwarmTurnTriggerNodeData = TurnTriggerNodeData
 

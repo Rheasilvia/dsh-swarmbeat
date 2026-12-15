@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react'
-import type { PositionedGraphNode } from '@client/domain/graph-layout'
+import type { PositionedGraphNode } from './layout.ts'
 import css from './GraphMessageSignal.module.css'
 
 const trail = Array.from({ length: 15 }, (_, index) => (index + 1) / 15)

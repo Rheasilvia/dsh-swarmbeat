@@ -2,8 +2,17 @@ import { act, cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createElement } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { SwarmProjectionSnapshot } from '@shared'
-import { SwarmInputPlaceholder, SwarmTurnProcessView, SwarmTurnTailWaiting } from '@client/ui'
+import type { SwarmMemberView, SwarmProjectionSnapshot } from '@shared'
+import {
+  SwarmCommandCard,
+  SwarmInputPlaceholder,
+  SwarmSessionSection,
+  SwarmStatusBar,
+  SwarmToolCard,
+  SwarmTurnProcessView,
+  SwarmTurnTailWaiting,
+  SwarmTurnTriggerView,
+} from '@client/ui'
 import { SWARM_SCENARIO_FIXTURES } from '@fixtures/swarm-scenarios'
 import { expectNoA11yViolations } from './helpers/a11y-helper.ts'
 import { applyClientPlugin, type SessionListSnapshot } from './helpers/client-slot-harness.ts'
@@ -479,7 +488,7 @@ describe('Swarm turn UX, tail waiting, and reactive input placeholder', () => {
     render(
       <div>
         <SwarmTurnTailWaiting snapshot={fourWorking} isLatestTurn sessionRunning={false} t={zhT} />
-        <SwarmInputPlaceholder mode="workers-running" t={zhT} />
+        <SwarmInputPlaceholder snapshot={fourWorking} t={zhT} />
       </div>,
     )
 
@@ -489,5 +498,268 @@ describe('Swarm turn UX, tail waiting, and reactive input placeholder', () => {
     expect(screen.getByTestId('swarm-input-placeholder')).toHaveTextContent(
       '工作者运行中，输入消息将发送给协调者…',
     )
+  })
+
+  it('covers all turn-trigger source kinds, tool card descriptors, command visibility, and turn durations', () => {
+    const enT = createClientTranslator('en')
+    const time = Date.parse('2026-12-10T10:00:00.000Z')
+    const triggerCases: ReadonlyArray<readonly [Record<string, unknown>, string]> = [
+      [{ kind: 'goal' }, 'Continuing goal'],
+      [{ kind: 'agent-message' }, 'Task message received'],
+      [{ kind: 'team-message' }, 'Team message received'],
+      [{ kind: 'webhook', provider: 'github' }, 'GitHub event received'],
+      [{ kind: 'webhook', provider: 'linear' }, 'External event received'],
+      [{ kind: 'schedule' }, 'Automation task'],
+      [{ kind: 'tool-jobs' }, 'Background task updated'],
+      [{ kind: 'cordis-host-runner' }, 'Plugin status updated'],
+      [{ kind: 'custom-unknown' }, 'Execution requested'],
+      [{ kind: 'subagent-settled' }, 'Subtask status updated'],
+      [{ kind: 'subagent-settled', stopReason: 'completed' }, 'Subagent run completed'],
+      [{ kind: 'subagent-settled', stopReason: 'aborted' }, 'Subagent run stopped'],
+      [{ kind: 'subagent-settled', stopReason: 'error' }, 'Subagent run failed'],
+      [{ kind: 'subagent-settled', stopReason: 'max-tokens' }, 'Subagent reached the token limit'],
+      [{ kind: 'subagent-settled', stopReason: 'refusal' }, 'Subagent declined the task'],
+      [{ kind: 'subagent-settled', stopReason: 'mystery' }, 'Subagent run ended unexpectedly'],
+    ]
+
+    render(
+      <div>
+        {triggerCases.map(([source], idx) => (
+          <SwarmTurnTriggerView
+            key={idx}
+            node={{ data: { time, content: [{ type: 'text', text: 'x' }], source } }}
+            t={enT}
+          />
+        ))}
+        <SwarmTurnTriggerView
+          node={{
+            data: {
+              time,
+              content: [{ type: 'text', text: 'retrying' }],
+              source: { kind: 'retry' },
+            },
+          }}
+          t={enT}
+        />
+        <SwarmTurnTriggerView
+          node={{
+            data: {
+              time,
+              content: [
+                {
+                  type: 'text',
+                  text: '[board] 2 updates\n(wake mode: mentions)\n\n**#1 @a**: hi\n\n**#2 @b**: yo',
+                },
+              ],
+              source: { kind: 'agy-swarm/board-wake', summary: 'Override' },
+            },
+          }}
+          t={enT}
+        />
+        <SwarmTurnTriggerView
+          node={{
+            data: {
+              time,
+              content: [{ type: 'text', text: 'plain first line' }],
+              source: { kind: 'agy-swarm/board-wake' },
+            },
+          }}
+          t={enT}
+        />
+      </div>,
+    )
+
+    expect(screen.getAllByText('Execution requested').length).toBe(2)
+    for (const [, expected] of triggerCases) {
+      expect(screen.getAllByText(expected).length).toBeGreaterThanOrEqual(1)
+    }
+    expect(screen.getByText('2 updates · @a, @b (#1–#2)')).toBeInTheDocument()
+    expect(screen.getByText('plain first line')).toBeInTheDocument()
+
+    cleanup()
+    render(
+      <div>
+        <SwarmCommandCard
+          node={{ args: 'Build', outcome: { kind: 'error', text: 'Fail' } }}
+          t={enT}
+        />
+        <SwarmCommandCard node={{ args: '   ', outcome: { kind: 'success' } }} t={enT} />
+        <SwarmToolCard
+          phase="start"
+          toolName="swarm"
+          block={{ argsRaw: JSON.stringify({ action: 'add', name: 'alpha' }) }}
+          t={enT}
+        />
+        <SwarmToolCard
+          phase="result"
+          toolName="swarm"
+          block={{
+            kind: 'result',
+            call: { argsRaw: JSON.stringify({ action: 'title', title: 'Build' }) },
+          }}
+          t={enT}
+        />
+        <SwarmToolCard
+          phase="result"
+          toolName="swarm_wait"
+          block={{
+            kind: 'result',
+            call: { argsRaw: JSON.stringify({ since: 9 }) },
+            error: { code: 'interrupted' },
+          }}
+          t={enT}
+        />
+        <SwarmToolCard phase="start" toolName="other" block={{ argsRaw: 'raw-text' }} t={enT} />
+      </div>,
+    )
+    expect(screen.getAllByTestId('swarm-command-card')).toHaveLength(2)
+    expect(screen.getAllByTestId('swarm-tool-card-swarm')[0]).toHaveTextContent('add @alpha')
+    expect(screen.getAllByTestId('swarm-tool-card-swarm')[1]).toHaveTextContent('title · Build')
+    const waitCard = screen.getByTestId('swarm-tool-card-swarm_wait')
+    expect(waitCard).toHaveAttribute('data-state', 'stopped')
+    expect(waitCard).toHaveTextContent('since #9')
+    expect(waitCard).toHaveTextContent('Interrupted')
+    expect(screen.getByTestId('swarm-tool-card-other')).toHaveTextContent('Swarm')
+
+    cleanup()
+    const setOpen = vi.fn()
+    const tp = { hasContent: true, spec: {} as never, foldable: true, open: true, setOpen }
+    render(
+      <div>
+        <SwarmTurnProcessView
+          node={{
+            data: { turn: 1 },
+            location: makeTurnLocation({ turn: 1, status: 'closed', durationMs: 200 }) as never,
+          }}
+          turnProcess={tp}
+          t={enT}
+        />
+        <SwarmTurnProcessView
+          node={{
+            data: { turn: 2 },
+            location: makeTurnLocation({ turn: 2, status: 'closed', durationMs: 65_000 }) as never,
+          }}
+          turnProcess={tp}
+          turnSwarm={{ finished: false, hasWorkers: false }}
+          t={enT}
+        />
+        <SwarmTurnProcessView
+          node={{
+            data: { turn: 3 },
+            location: makeTurnLocation({
+              turn: 3,
+              status: 'closed',
+              durationMs: 3_723_000,
+            }) as never,
+          }}
+          turnProcess={tp}
+          turnSwarm={{ finished: false, hasWorkers: true }}
+          t={enT}
+        />
+        <SwarmTurnProcessView
+          node={{
+            data: { turn: 4 },
+            location: makeTurnLocation({
+              turn: 4,
+              status: 'closed',
+              reasonKind: 'interrupted',
+            }) as never,
+          }}
+          turnProcess={tp}
+          turnSwarm={{ finished: false, hasWorkers: true }}
+          t={enT}
+        />
+        <SwarmTurnProcessView
+          node={{
+            data: { turn: 5 },
+            location: makeTurnLocation({ turn: 5, status: 'closed', reasonKind: 'error' }) as never,
+          }}
+          turnProcess={tp}
+          turnSwarm={{ finished: false, hasWorkers: true }}
+          t={enT}
+        />
+      </div>,
+    )
+    const buttons = screen.getAllByTestId('swarm-turn-process')
+    expect(buttons[0]).toHaveTextContent('Completed in 1s')
+    expect(buttons[1]).toHaveTextContent('Completed in 1m 5s')
+    expect(buttons[2]).toHaveTextContent('Coordinated in 1h 2m 3s')
+    expect(buttons[3]).toHaveTextContent('Stopped')
+    expect(buttons[3]).toBeDisabled()
+    expect(buttons[4]).toHaveTextContent('Failed')
+    expect(buttons[4]).toBeDisabled()
+  })
+
+  it('derives placeholder visibility, trimmed title, and reopened #head actions badge uniformly across phases', () => {
+    const enT = createClientTranslator('en')
+    const base = makeActiveSnapshot()
+    const baseWorker = base.members.find((m) => m.role !== 'coordinator')!
+    const reopenedStopped = makeActiveSnapshot({
+      head: 9,
+      finished: false,
+      title: '  Pelican Animation  ',
+      members: [
+        base.members.find((m) => m.role === 'coordinator') as SwarmMemberView,
+        { ...baseWorker, name: 'animator', state: 'stopped', status: 'stopped', killed: false },
+      ],
+    })
+    const activeTwo = makeActiveSnapshot({
+      head: 4,
+      title: '   ',
+      members: [
+        base.members.find((m) => m.role === 'coordinator') as SwarmMemberView,
+        { ...baseWorker, name: 'a', state: 'working' },
+        { ...baseWorker, name: 'b', state: 'waiting' },
+      ],
+    })
+
+    const { container } = render(
+      <div>
+        <SwarmInputPlaceholder snapshot={null} t={enT} />
+        <SwarmInputPlaceholder snapshot={reopenedStopped} t={enT} />
+        <SwarmInputPlaceholder snapshot={{ ...activeTwo, finished: true }} t={enT} />
+        <SwarmStatusBar snapshot={activeTwo} t={enT} onOpenBoard={vi.fn()} />
+        <SwarmSessionSection snapshot={reopenedStopped} t={enT} />
+      </div>,
+    )
+    expect(container.querySelectorAll('[data-testid="swarm-input-placeholder"]')).toHaveLength(0)
+    expect(within(screen.getByTestId('swarm-status-bar')).getByText('Swarm')).toBeInTheDocument()
+    expect(screen.getByTestId('swarm-session-section')).toHaveTextContent('Pelican Animation')
+
+    const currentList: SessionListSnapshot = {
+      projectionsBySession: {
+        'sess-reopened': { values: { agySwarm: reopenedStopped } },
+        'sess-active': { values: { agySwarm: activeTwo } },
+      },
+    }
+    const { registeredSlots, disposeEffects } = applyClientPlugin({
+      getSessionList: () => currentList,
+    })
+    try {
+      const actionsSlot = registeredSlots.find(
+        (entry) =>
+          entry.descriptor.name === 'conversation.session.panel.section.actions' &&
+          entry.descriptor.key === 'agy-swarm',
+      )!
+      const reopenedBadge = render(
+        createElement(actionsSlot.component, {
+          sessionId: 'sess-reopened',
+          useSessions: (selector: (list: SessionListSnapshot) => unknown) => selector(currentList),
+          t: enT,
+        }),
+      )
+      expect(reopenedBadge.container).toHaveTextContent('#9')
+
+      const activeBadge = render(
+        createElement(actionsSlot.component, {
+          sessionId: 'sess-active',
+          useSessions: (selector: (list: SessionListSnapshot) => unknown) => selector(currentList),
+          t: enT,
+        }),
+      )
+      expect(activeBadge.container).toHaveTextContent('1/2')
+    } finally {
+      disposeEffects()
+    }
   })
 })

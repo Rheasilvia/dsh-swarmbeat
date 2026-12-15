@@ -1,21 +1,18 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import type { SwarmMemberView } from '@shared'
+import { useResolvedUiPreferences } from '@client/hooks/useUiPreferences'
+import type { BoardSyncState, BoardTabRequest, SwarmBoardViewTab } from '@client/state/board-sync'
+import type { UiPreferencesStore } from '@client/state/preferences'
+import type { BoardViewActions, BoardViewState } from './BoardViewContext.tsx'
 import {
   annotateBoardMessages,
   buildLatestPostByAgentMap,
   deriveBoardAuthors,
   deriveBoardChannels,
+  isQuickFilterEqual,
+  type BoardChannelFilter,
   type BoardQuickFilter,
-} from '@client/domain/board-filter'
-import type {
-  BoardSyncState,
-  BoardTabRequest,
-  SwarmBoardViewTab,
-} from '@client/state/board-sync/types'
-import { useResolvedUiPreferences } from '@client/hooks/useUiPreferences'
-import type { UiPreferencesStore } from '@client/state/preferences/store'
-import { boardViewReducer, INITIAL_BOARD_VIEW_STATE } from './board-view-reducer.ts'
-import type { BoardViewActions, BoardViewState } from './BoardViewContext.tsx'
+} from './filter.ts'
 
 export type ReadyBoardSyncState = Extract<BoardSyncState, { readonly status: 'ready' }>
 
@@ -23,22 +20,93 @@ export interface UseBoardControllerOptions {
   readonly syncState: ReadyBoardSyncState
   readonly initialTab: SwarmBoardViewTab
   readonly prefsStore?: UiPreferencesStore
-  readonly onRetry?: () => void
   readonly onOpenWorkerChat?: (member: SwarmMemberView) => void
 }
 
 export interface BoardControllerResult {
   readonly activeTab: SwarmBoardViewTab
   readonly selectTab: (tab: SwarmBoardViewTab) => void
+  readonly filterAgent: (agent: string) => void
   readonly state: BoardViewState
   readonly actions: BoardViewActions
+}
+
+interface BoardViewLocalState {
+  readonly channelFilter: BoardChannelFilter
+  readonly quickFilter: BoardQuickFilter
+  readonly searchQuery: string
+  readonly highlightedSeq: number | null
+  readonly expandedSeqs: ReadonlySet<number>
+}
+
+type BoardViewCommand =
+  | { readonly type: 'setChannelFilter'; readonly channel: BoardChannelFilter }
+  | { readonly type: 'toggleQuickFilter'; readonly quick: BoardQuickFilter }
+  | { readonly type: 'setSearchQuery'; readonly query: string }
+  | { readonly type: 'clearHighlight' }
+  | { readonly type: 'toggleExpandedSeq'; readonly seq: number }
+  | { readonly type: 'jumpSeq'; readonly seq: number }
+  | { readonly type: 'filterAgent'; readonly agent: string }
+
+const INITIAL_BOARD_VIEW_STATE: BoardViewLocalState = {
+  channelFilter: { kind: 'all' },
+  quickFilter: { kind: 'all' },
+  searchQuery: '',
+  highlightedSeq: null,
+  expandedSeqs: new Set<number>(),
+}
+
+function boardViewReducer(
+  state: BoardViewLocalState,
+  command: BoardViewCommand,
+): BoardViewLocalState {
+  switch (command.type) {
+    case 'setChannelFilter':
+      return { ...state, channelFilter: command.channel }
+    case 'toggleQuickFilter': {
+      if (command.quick.kind === 'all') {
+        return { ...state, quickFilter: { kind: 'all' } }
+      }
+      return {
+        ...state,
+        quickFilter: isQuickFilterEqual(state.quickFilter, command.quick)
+          ? { kind: 'all' }
+          : command.quick,
+      }
+    }
+    case 'setSearchQuery':
+      return { ...state, searchQuery: command.query, highlightedSeq: null }
+    case 'clearHighlight':
+      return state.highlightedSeq === null ? state : { ...state, highlightedSeq: null }
+    case 'toggleExpandedSeq': {
+      const next = new Set(state.expandedSeqs)
+      if (next.has(command.seq)) next.delete(command.seq)
+      else next.add(command.seq)
+      return { ...state, expandedSeqs: next }
+    }
+    case 'jumpSeq':
+      return {
+        ...state,
+        channelFilter: { kind: 'all' },
+        quickFilter: { kind: 'all' },
+        searchQuery: '',
+        highlightedSeq: command.seq,
+      }
+    case 'filterAgent':
+      return {
+        ...state,
+        channelFilter: { kind: 'all' },
+        quickFilter: { kind: 'agent', agent: command.agent },
+        searchQuery: '',
+        highlightedSeq: null,
+      }
+  }
 }
 
 export function useBoardController({
   syncState,
   initialTab,
   prefsStore,
-  onRetry,
   onOpenWorkerChat,
 }: UseBoardControllerOptions): BoardControllerResult {
   const { snapshot, messages, overview } = syncState.data
@@ -101,11 +169,7 @@ export function useBoardController({
   }, [resolvedPrefsStore])
 
   const setChannelFilter = useCallback(
-    (channel: string): void => dispatch({ type: 'setChannelFilter', channel }),
-    [],
-  )
-  const setQuickFilter = useCallback(
-    (quick: BoardQuickFilter): void => dispatch({ type: 'setQuickFilter', quick }),
+    (channel: BoardChannelFilter): void => dispatch({ type: 'setChannelFilter', channel }),
     [],
   )
   const toggleQuickFilter = useCallback(
@@ -146,7 +210,6 @@ export function useBoardController({
 
   const state = useMemo<BoardViewState>(
     () => ({
-      swarmId: syncState.swarmId,
       snapshot,
       messages,
       overview,
@@ -155,7 +218,6 @@ export function useBoardController({
       authors,
       knownSeqs,
       latestPostByAgent,
-      activeTab,
       channelFilter: viewState.channelFilter,
       quickFilter: viewState.quickFilter,
       searchQuery: viewState.searchQuery,
@@ -164,7 +226,6 @@ export function useBoardController({
       expandedSeqs: viewState.expandedSeqs,
     }),
     [
-      activeTab,
       annotatedMessages,
       authors,
       channels,
@@ -174,36 +235,27 @@ export function useBoardController({
       messages,
       overview,
       snapshot,
-      syncState.swarmId,
       viewState,
     ],
   )
 
   const actions = useMemo<BoardViewActions>(
     () => ({
-      selectTab,
       setChannelFilter,
-      setQuickFilter,
       toggleQuickFilter,
       setSearchQuery,
       toggleFollow,
       toggleExpandedSeq,
       jumpSeq,
-      filterAgent,
       getInitialScrollOffset,
       setScrollOffset,
-      ...(onRetry !== undefined ? { onRetry } : {}),
       ...(onOpenWorkerChat !== undefined ? { onOpenWorkerChat } : {}),
     }),
     [
-      filterAgent,
       getInitialScrollOffset,
       jumpSeq,
       onOpenWorkerChat,
-      onRetry,
-      selectTab,
       setChannelFilter,
-      setQuickFilter,
       setScrollOffset,
       setSearchQuery,
       toggleExpandedSeq,
@@ -215,6 +267,7 @@ export function useBoardController({
   return {
     activeTab,
     selectTab,
+    filterAgent,
     state,
     actions,
   }

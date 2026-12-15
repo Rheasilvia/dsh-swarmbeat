@@ -156,28 +156,47 @@ function checkFilenameCase(fullPath: string, relPosix: string): NamingViolation 
 }
 
 function checkDirectoryStutter(fullPath: string, relPosix: string): NamingViolation | null {
-  if (!relPosix.startsWith('src/host/') && !relPosix.startsWith('src/shared/')) {
+  if (
+    !relPosix.startsWith('src/host/') &&
+    !relPosix.startsWith('src/shared/') &&
+    !relPosix.startsWith('src/client/') &&
+    !relPosix.startsWith('playground/')
+  ) {
     return null
   }
   const { stem, suffix } = stripMultiSuffix(basename(fullPath))
   if (suffix !== '.ts' && suffix !== '.md') {
     return null
   }
-  const dir = basename(dirname(fullPath))
+  const parentDir = dirname(fullPath)
+  const dir = basename(parentDir)
   if (stem === dir) {
     return null
   }
-  const tokens = new Set<string>([dir])
-  if (dir.endsWith('s') && dir.length > 3) {
-    tokens.add(dir.slice(0, -1))
+  const tokens = new Map<string, string>()
+  const addToken = (name: string, label: string): void => {
+    if (name.length < 3) return
+    if (!tokens.has(name)) tokens.set(name, label)
+    if (name.endsWith('s') && name.length > 3) {
+      const singular = name.slice(0, -1)
+      if (singular.length >= 3 && !tokens.has(singular)) {
+        tokens.set(singular, label)
+      }
+    }
   }
-  for (const token of tokens) {
-    if (token.length < 3) continue
+  addToken(dir, dir)
+  if (dir === 'src') {
+    const grandDir = basename(dirname(parentDir))
+    if (grandDir.length > 0 && grandDir !== '.') {
+      addToken(grandDir, `${grandDir}/${dir}`)
+    }
+  }
+  for (const [token, dirLabel] of tokens) {
     if (stem.startsWith(`${token}-`) || stem.endsWith(`-${token}`)) {
       return {
         file: relPosix,
         rule: 'no-directory-stutter',
-        detail: `filename ${JSON.stringify(basename(fullPath))} repeats parent directory ${JSON.stringify(dir)}`,
+        detail: `filename ${JSON.stringify(basename(fullPath))} repeats parent directory ${JSON.stringify(dirLabel)}`,
       }
     }
   }

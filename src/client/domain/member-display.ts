@@ -1,10 +1,29 @@
-import type { SwarmMemberView, SwarmOverviewView } from '@shared'
-import type { SwarmLocaleKey } from './locales/index.ts'
+import type { SwarmMemberView } from '@shared'
 
 export type MemberDisplayState =
   'starting' | 'working' | 'waiting' | 'stopped' | 'killed' | 'paused' | 'done'
 
-export type SwarmWorkstreamState = SwarmOverviewView['workstreams'][number]['state']
+const AGENT_COLORS = [
+  '#6b84ff',
+  '#14b8a6',
+  '#f59e0b',
+  '#a78bfa',
+  '#f43f5e',
+  '#38bdf8',
+  '#22c55e',
+  '#c084fc',
+] as const
+
+const SYSTEM_AGENT_COLOR = '#d97706'
+
+export function colorForBoardAgent(name: string): string {
+  if (name === 'system') return SYSTEM_AGENT_COLOR
+  let hash = 0
+  for (const ch of name) {
+    hash = (hash * 31 + ch.charCodeAt(0)) >>> 0
+  }
+  return AGENT_COLORS[hash % AGENT_COLORS.length] ?? '#6b84ff'
+}
 
 export function resolveMemberDisplayState(
   member: Pick<SwarmMemberView, 'finished' | 'paused' | 'killed' | 'state'>,
@@ -25,25 +44,4 @@ export function canOpenWorkerChat(
     typeof member.dsh_session_id === 'string' &&
     member.dsh_session_id.length > 0
   )
-}
-
-export function workerChatResourceUri(sessionId: string): string {
-  return `dsh-resource://subagentchat/session/${sessionId}`
-}
-
-export function workstreamStateLocaleKey(state: SwarmWorkstreamState): SwarmLocaleKey {
-  switch (state) {
-    case 'active':
-      return 'workstream.active'
-    case 'queued':
-      return 'workstream.queued'
-    case 'blocked':
-      return 'workstream.blocked'
-    case 'review':
-      return 'workstream.review'
-    case 'done':
-      return 'workstream.done'
-    case 'failed':
-      return 'workstream.failed'
-  }
 }

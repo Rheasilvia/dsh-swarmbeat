@@ -15,7 +15,7 @@ import {
   resolvePlaygroundTheme,
   usePlaygroundPreferences,
   type PlaygroundPreferencesStore,
-} from '@playground/playground-preferences'
+} from '@playground/preferences'
 import { expectNoA11yViolations } from '../client/helpers/a11y-helper.ts'
 
 function PlaygroundPrefsHarness({ store }: { readonly store: PlaygroundPreferencesStore }) {

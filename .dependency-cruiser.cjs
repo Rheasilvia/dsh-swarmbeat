@@ -150,25 +150,34 @@ module.exports = {
     },
     {
       name: 'client-entrypoint-boundary',
-      comment:
-        'Files outside src/client/ (except tests/client/unit/) may import only explicit client entrypoints.',
+      comment: 'Files outside src/client/ may import only explicit client entrypoints.',
       severity: 'error',
-      from: { pathNot: '^src/client/|^tests/client/unit/' },
+      from: { pathNot: '^src/client/' },
       to: {
         path: '^src/client/',
         pathNot: '^src/client/(index|sync|prefs|ui)\\.ts$',
       },
     },
     {
-      name: 'tests-client-unit-allowlist',
+      name: 'client-state-board-sync-entrypoint-boundary',
       comment:
-        'Client unit tests may import explicit client entrypoints or domain/, state/, hooks/, and board/graph reducers.',
+        'Only src/client/state/board-sync/index.ts is public; internal board-sync modules are private.',
       severity: 'error',
-      from: { path: '^tests/client/unit/' },
+      from: { pathNot: '^src/client/state/board-sync/' },
       to: {
-        path: '^src/client/',
-        pathNot:
-          '^src/client/(index|sync|prefs|ui)\\.ts$|^src/client/(domain|state|hooks)/|^src/client/features/(board|graph)/(BoardViewContext|useBoardController|.*-reducer)\\.tsx?$',
+        path: '^src/client/state/board-sync/',
+        pathNot: '^src/client/state/board-sync/index\\.ts$',
+      },
+    },
+    {
+      name: 'client-state-preferences-entrypoint-boundary',
+      comment:
+        'Only src/client/state/preferences/index.ts is public; internal preferences modules are private.',
+      severity: 'error',
+      from: { pathNot: '^src/client/state/preferences/' },
+      to: {
+        path: '^src/client/state/preferences/',
+        pathNot: '^src/client/state/preferences/index\\.ts$',
       },
     },
     {

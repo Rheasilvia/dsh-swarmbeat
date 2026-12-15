@@ -8,9 +8,7 @@ import {
   type SwarmMemberState,
   type SwarmProjectionSnapshot,
 } from '@shared'
-
-export type GraphPacingMode = 'even' | 'realtime'
-export type GraphReplaySpeed = 0.5 | 1 | 2 | 4
+import type { GraphPacingMode, GraphReplaySpeed } from '@client/state/preferences'
 
 export interface GraphTimelineNode {
   readonly id: string

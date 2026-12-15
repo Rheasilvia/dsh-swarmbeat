@@ -3,7 +3,7 @@ import type { DecoratedBoardMessage, SwarmGraphSnapshot, SwarmProjectionSnapshot
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import { PauseIcon, PlayIcon, PrevStepIcon, ToStartIcon } from '@client/components/SwarmIcons'
 import tokensCss from '@client/components/tokens.module.css'
-import type { UiPreferencesStore } from '@client/state/preferences/store'
+import type { UiPreferencesStore } from '@client/state/preferences'
 import { SwarmGraphCanvas } from './SwarmGraphCanvas.tsx'
 import { SwarmGraphInspector } from './SwarmGraphInspector.tsx'
 import css from './SwarmGraphPanel.module.css'

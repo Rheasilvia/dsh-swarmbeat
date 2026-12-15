@@ -1,18 +1,21 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { useMemo } from 'react'
-import { colorForBoardAgent } from '@client/domain/board-wake-parser'
-import { deriveOverviewFromBoard } from '@client/domain/derived-overview'
 import type { SwarmLocaleKey } from '@client/domain/locales'
-import { canOpenWorkerChat, workstreamStateLocaleKey } from '@client/domain/member-display'
+import { canOpenWorkerChat, colorForBoardAgent } from '@client/domain/member-display'
 import { useBoardActions, useBoardState } from './BoardViewContext.tsx'
 import css from './SwarmOverviewPane.module.css'
+import {
+  deriveOverviewFromBoard,
+  workstreamIdForMember,
+  workstreamStateLocaleKey,
+} from './derived-overview.ts'
 
 export interface SwarmOverviewPaneProps {
   readonly t: Translate<SwarmLocaleKey>
 }
 
 export function SwarmOverviewPane({ t }: SwarmOverviewPaneProps) {
-  const { snapshot, messages, overview, knownSeqs } = useBoardState()
+  const { snapshot, messages, overview, knownSeqs, latestPostByAgent } = useBoardState()
   const { jumpSeq, onOpenWorkerChat } = useBoardActions()
   const headSeq = snapshot.head
   const isDerived = overview.status === 'empty'
@@ -24,8 +27,8 @@ export function SwarmOverviewPane({ t }: SwarmOverviewPaneProps) {
     () =>
       overview.status === 'ready'
         ? overview.view
-        : deriveOverviewFromBoard(snapshot, messages, headlineText),
-    [headlineText, messages, overview, snapshot],
+        : deriveOverviewFromBoard(snapshot, messages, headlineText, latestPostByAgent),
+    [headlineText, latestPostByAgent, messages, overview, snapshot],
   )
 
   if (overview.status === 'error') {
@@ -81,7 +84,7 @@ export function SwarmOverviewPane({ t }: SwarmOverviewPaneProps) {
                 snapshot.members.find(
                   (m) =>
                     m.name.toLowerCase() === normalizedTitle ||
-                    `ws-${m.name.replace(/[^a-z0-9-]/gu, '-')}` === ws.id,
+                    workstreamIdForMember(m.name) === ws.id,
                 ) ?? null
               const dotName = matchedMember?.name ?? (normalizedTitle || ws.id)
               const firstRefSeq = ws.refs

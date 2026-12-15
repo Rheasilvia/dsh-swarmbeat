@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { SwarmOutlineIcon } from '@client/components/SwarmIcons'
 import tokensCss from '@client/components/tokens.module.css'
-import { withSlotErrorBoundary } from './slot-wrappers.ts'
+import { withSlotErrorBoundary } from './slots.ts'
 import css from './SwarmCommandMenuIcon.module.css'
 
 function findBeatOption(overlay: Element): Element | null {

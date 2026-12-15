@@ -29,3 +29,10 @@ Judgement-call conventions enforced during `/code-review` (mechanical rules live
 - Drive `src/host/` and `src/shared/` tests strictly through public `@host/*` and `@shared/*` entry points with zero host test allowlists in `.dependency-cruiser.cjs`.
 - Keep DSH version probing and optional Cordis service lookups centralized in `src/host/dsh-compat.ts`, passing compat helpers explicitly into nested `src/host/adapter/fork/` modules instead of introducing deep relative imports.
 - Keep small 3–6 file flat groups un-nested (such as `src/shared/prompts/{capabilities,roles}/`) and omit parent-directory prefixes or suffixes on files inside subdirectory modules.
+
+## Client Seams & Feature Locality (ADR-0021)
+
+- Drive all `src/client/` tests strictly through `@client` and `@client/{sync,prefs,ui}` with zero client test allowlists in `.dependency-cruiser.cjs`.
+- Reserve `src/client/domain/` for genuinely cross-feature pure modules (`locales/`, `member-display.ts`, `board-wake-parser.ts`, `swarm-surface-state.ts`); keep single-feature pure `.ts` modules inside their owning `src/client/features/{board,graph,chat}/` directory.
+- Route all cross-layer imports of `state/board-sync/` and `state/preferences/` through their `index.ts` boundaries, and keep DSH projection reading and sidebar navigation encapsulated inside `src/client/dsh/`.
+- Omit parent-directory prefixes or suffixes on `.ts`/`.md` files across `src/client/` and `playground/` (including `playground/src/`).

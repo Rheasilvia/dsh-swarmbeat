@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { createStaticBoardSyncState, IDLE_BOARD_SYNC_STATE } from '@client/sync'
 import { SwarmBoardTab, SwarmGlyph, SwarmSessionSection, SwarmStatusBar } from '@client/ui'
 import { SWARM_SCENARIO_FIXTURES } from '@fixtures/swarm-scenarios'
-import { createClientTranslator } from './playground-locales.ts'
+import { createClientTranslator } from './locales.ts'
 
 const t = createClientTranslator('en')
 

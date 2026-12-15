@@ -286,9 +286,19 @@ describe('versioned UI preferences store', () => {
     expect(screen.getByTestId('strict-toggle')).toHaveTextContent('true')
   })
 
-  it('resolves ephemeral memory fallback with per-swarm isolation in standalone StrictMode', () => {
-    function StandaloneHarness({ swarmId }: { readonly swarmId: string }) {
-      const [prefs, store] = useResolvedUiPreferences(undefined)
+  it('resolves ephemeral memory fallback across StrictMode mount and defined-to-undefined transitions', () => {
+    const errorSpy = vi.spyOn(console, 'error')
+    const explicitStore = createUiPreferencesStore({ storage: createMemoryStorageAdapter() })
+    explicitStore.setSwarmActiveTab('swarm-a', 'members')
+
+    function StandaloneHarness({
+      swarmId,
+      storeProp,
+    }: {
+      readonly swarmId: string
+      readonly storeProp?: UiPreferencesStore
+    }) {
+      const [prefs, store] = useResolvedUiPreferences(storeProp)
       const activeTab = prefs.swarms[swarmId]?.activeTab
       return (
         <button
@@ -301,16 +311,26 @@ describe('versioned UI preferences store', () => {
       )
     }
 
-    const { rerender } = render(
+    const { rerender, unmount } = render(
+      <StrictMode>
+        <StandaloneHarness swarmId="swarm-a" storeProp={explicitStore} />
+      </StrictMode>,
+    )
+    expect(screen.getByTestId('standalone-tab')).toHaveTextContent('swarm-a:members')
+
+    rerender(
       <StrictMode>
         <StandaloneHarness swarmId="swarm-a" />
       </StrictMode>,
     )
+    expect(errorSpy).not.toHaveBeenCalled()
     expect(screen.getByTestId('standalone-tab')).toHaveTextContent('swarm-a:default')
+
     act(() => {
       screen.getByTestId('standalone-tab').click()
     })
     expect(screen.getByTestId('standalone-tab')).toHaveTextContent('swarm-a:graph')
+    expect(explicitStore.getSnapshot().swarms['swarm-a']?.activeTab).toBe('members')
 
     rerender(
       <StrictMode>
@@ -318,5 +338,7 @@ describe('versioned UI preferences store', () => {
       </StrictMode>,
     )
     expect(screen.getByTestId('standalone-tab')).toHaveTextContent('swarm-b:default')
+    unmount()
+    explicitStore.dispose()
   })
 })

@@ -2,9 +2,10 @@ import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { useId, useRef, type KeyboardEvent } from 'react'
 import type { SwarmMemberView } from '@shared'
 import type { SwarmLocaleKey } from '@client/domain/locales'
+import { resolveSwarmDisplayTitle } from '@client/domain/swarm-surface-state'
 import tokensCss from '@client/components/tokens.module.css'
-import type { BoardSyncState, SwarmBoardViewTab } from '@client/state/board-sync/types'
-import type { UiPreferencesStore } from '@client/state/preferences/store'
+import type { BoardSyncState, SwarmBoardViewTab } from '@client/state/board-sync'
+import type { UiPreferencesStore } from '@client/state/preferences'
 import { SwarmGraphPanel } from '@client/features/graph/SwarmGraphPanel'
 import { BoardViewProvider } from './BoardViewContext.tsx'
 import { SwarmBoardFeed } from './SwarmBoardFeed.tsx'
@@ -105,11 +106,10 @@ function SwarmBoardReadyView({
   const baseId = useId()
   const tabRefs = useRef<Partial<Record<SwarmBoardViewTab, HTMLButtonElement | null>>>({})
 
-  const { activeTab, selectTab, state, actions } = useBoardController({
+  const { activeTab, selectTab, filterAgent, state, actions } = useBoardController({
     syncState,
     initialTab,
     ...(prefsStore !== undefined ? { prefsStore } : {}),
-    ...(onRetry !== undefined ? { onRetry } : {}),
     ...(onOpenWorkerChat !== undefined ? { onOpenWorkerChat } : {}),
   })
 
@@ -140,7 +140,7 @@ function SwarmBoardReadyView({
       : t('board.status.waiting')
 
   const memberTabCount = snapshot.members.length
-  const titleText = snapshot.title || t('board.title')
+  const titleText = resolveSwarmDisplayTitle(snapshot, t('board.title'))
 
   const showSyncBanner =
     syncState.stream.status === 'reconnecting' ||
@@ -263,7 +263,7 @@ function SwarmBoardReadyView({
                 {...(prefsStore !== undefined ? { prefsStore } : {})}
                 t={t}
                 onJumpToBoardSeq={actions.jumpSeq}
-                onFilterBoardAgent={actions.filterAgent}
+                onFilterBoardAgent={filterAgent}
               />
             </div>
           ) : null}
