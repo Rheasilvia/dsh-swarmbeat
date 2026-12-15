@@ -866,7 +866,7 @@ describe('swarm package', () => {
     })
     await new Promise((resolve) => setTimeout(resolve, 60))
     expect(monitorDeliveries).toHaveLength(countWhileWorking)
-    first.board.setPaused('monitor', false)
+    first.board.transitionMember('monitor', { type: 'set_paused', paused: false })
 
     first.close()
 
@@ -1203,6 +1203,7 @@ describe('swarm package', () => {
       { action: 'add', name: '', brief: 'empty name' },
       { action: 'add', name: 'bad--name', brief: 'double dash' },
       { action: 'add', name: 'all', brief: 'reserved name' },
+      { action: 'add', name: 'All', brief: 'mixed-case reserved name' },
       { action: 'add', name: 'coordinator', brief: 'reserved coordinator' },
       { action: 'add', name: 'coordinator-1', brief: 'reserved prefix' },
       { action: 'add', name: 'coordinator', n: 2, brief: 'reserved group' },

@@ -14,6 +14,7 @@ import {
   type PromptCapabilities,
 } from '@shared/prompts'
 import {
+  resolveWakeReason,
   WakeEngine,
   type SettleTurnResult,
   type StopCheckResult,
@@ -266,7 +267,7 @@ export class SwarmOrchestrator {
     if (this.closed) return
     const latest = this.board.member(memberBeforeWake.name)
     if (latest === null || latest.killed) return
-    const reason = memberBeforeWake.status === 'stopped' ? 'revive' : delivery.reason
+    const reason = resolveWakeReason(memberBeforeWake, delivery.reason)
     const turnDelivery: SwarmTurnDelivery = {
       kind: 'wake',
       reason,
