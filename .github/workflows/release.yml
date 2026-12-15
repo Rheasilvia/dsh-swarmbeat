@@ -36,6 +36,10 @@ jobs:
           TARGET_VERSION: ${{ inputs.version }}
           GH_TOKEN: ${{ github.token }}
         run: |
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "::error::Release workflow must run from refs/heads/main, got: $GITHUB_REF"
+            exit 1
+          fi
           if [[ ! "$TARGET_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "::error::Release version must be a stable semver X.Y.Z, got: $TARGET_VERSION"
             exit 1

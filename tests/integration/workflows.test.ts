@@ -46,6 +46,39 @@ const packageManifest = z
   .parse(JSON.parse(readFileSync('package.json', 'utf8')))
 
 describe('GitHub Actions candidate and release workflow contracts', () => {
+  it('deduplicates Check SwarmBeat runs and runs read-only host-smoke on candidate.yml anchors', async () => {
+    const source = await loadWorkflow('.github/workflows/check.yml')
+
+    expect(block(source, 0, 'permissions')).toBe('permissions:\n  contents: read')
+    expect(source).not.toMatch(/:\s*write\b/)
+
+    const triggers = block(source, 0, 'on')
+    expect(triggers).toContain('  push:')
+    expect(triggers).toContain('    branches: [main]')
+    expect(triggers).toContain('  pull_request:')
+
+    const concurrency = block(source, 0, 'concurrency')
+    expect(concurrency).toContain('cancel-in-progress:')
+
+    const check = block(source, 2, 'check')
+    expect(check).toContain('pnpm run check')
+
+    const hostSmoke = block(source, 2, 'host-smoke')
+    expect(hostSmoke).toContain('    needs: check')
+    expect(hostSmoke).toContain('.github/workflows/candidate.yml')
+    expect(hostSmoke).toContain('dsh-profiles.ts')
+    expect(hostSmoke).toContain('dsh-compatibility.ts')
+    expect(hostSmoke).toContain('test:pack-smoke')
+    expect(hostSmoke).not.toContain('0.4.0-rc.1')
+
+    const candidateSource = await loadWorkflow('.github/workflows/candidate.yml')
+    for (const match of candidateSource.matchAll(
+      /- key: \S+\n\s+version: (\S+)\n\s+revision: [0-9a-f]{40}/g,
+    )) {
+      if (match[1]) expect(hostSmoke).not.toContain(match[1])
+    }
+  })
+
   it('enforces read-only 2-RC 12-run verification and reusable outputs in candidate.yml', async () => {
     const source = await loadWorkflow('.github/workflows/candidate.yml')
 
@@ -54,6 +87,17 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
 
     const triggers = block(source, 0, 'on')
     expect(triggers).toContain('  workflow_dispatch:')
+    expect(triggers).toContain('  pull_request:')
+    expect(triggers).toContain('types: [labeled]')
+
+    const concurrency = block(source, 0, 'concurrency')
+    expect(concurrency).toContain('cancel-in-progress:')
+    expect(concurrency).toContain('workflow_call')
+
+    const pack = block(source, 2, 'pack')
+    expect(pack).toContain(
+      "if: github.event_name != 'pull_request' || github.event.label.name == 'verify-candidate'",
+    )
     const callOutputs = block(triggers, 4, 'outputs')
     for (const name of ['version', 'archive', 'sha256']) {
       expect(callOutputs).toContain(`value: \${{ jobs.pack.outputs.${name} }}`)
@@ -115,6 +159,8 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
     const preflight = block(source, 2, 'preflight')
     expect(preflight).not.toMatch(/:\s*write\b/)
     expect(preflight).not.toContain('secrets.NPM_TOKEN')
+    expect(preflight).toContain('GITHUB_REF')
+    expect(preflight).toContain('refs/heads/main')
     expect(preflight).toContain('fetch-depth: 0')
     expect(preflight).toContain('persist-credentials: false')
     expect(preflight).toContain('^[0-9]+\\.[0-9]+\\.[0-9]+$')
