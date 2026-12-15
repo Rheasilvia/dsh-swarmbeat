@@ -1,4 +1,3 @@
-import * as sessionExports from '@deepseek-ai/dsh-session'
 import {
   deriveEventMessage,
   KNOWN_SESSION_EVENT_TYPES,
@@ -7,84 +6,19 @@ import {
   type SessionHeader,
   type SessionId,
   type SessionMessageProjection,
-  type SessionSeq,
 } from '@deepseek-ai/dsh-session'
 import type { Message } from '@deepseek-ai/dsh-llm'
-import type * as sessionStore from '@deepseek-ai/dsh-session-store'
 import { SwarmAddCodedError } from '@host/swarm'
 import {
-  buildSessionHeaderFallback,
-  checkSessionLogFallback,
+  buildSessionHeaderCompat,
+  checkSessionLogCompat,
+  foldSessionSurface,
   isInheritedSeedMarkerEvent,
   isNonNegativeSafeInt,
-} from './session-validation-fallback.ts'
+  validateSessionLogCompat,
+} from '../dsh-compat.ts'
 
 export { isNonNegativeSafeInt }
-
-type SessionStoreValidationExports = Pick<typeof sessionStore, 'foldSurface' | 'validateSessionLog'>
-
-type BuildSessionHeaderFn = (id: SessionId, meta?: { readonly isSeeded?: boolean }) => SessionHeader
-
-type CheckSessionLogFn = (
-  id: SessionId,
-  header: SessionHeader | undefined,
-  seed: readonly SessionEvent[] | undefined,
-  inheritedEventCount: SessionLogOffset | undefined,
-  mode: 'snapshot',
-) => {
-  readonly header: SessionHeader
-  readonly inheritedEventCount: SessionLogOffset
-  readonly events: readonly SessionEvent[]
-}
-
-function hasStoreValidation(exports: object): exports is SessionStoreValidationExports {
-  return (
-    'validateSessionLog' in exports &&
-    typeof exports.validateSessionLog === 'function' &&
-    'foldSurface' in exports &&
-    typeof exports.foldSurface === 'function'
-  )
-}
-
-function readOptionalExport<T>(exports: object, key: string): T | undefined {
-  if (!(key in exports)) return undefined
-  const value = (exports as Readonly<Record<string, unknown>>)[key]
-  return typeof value === 'function' ? (value as T) : undefined
-}
-
-async function loadOptionalSessionStore(): Promise<object | undefined> {
-  try {
-    return (await import('@deepseek-ai/dsh-session-store')) as object
-  } catch {
-    return undefined
-  }
-}
-
-const optionalSessionStore = await loadOptionalSessionStore()
-
-const storeValidation: SessionStoreValidationExports | undefined = hasStoreValidation(
-  sessionExports,
-)
-  ? sessionExports
-  : optionalSessionStore !== undefined && hasStoreValidation(optionalSessionStore)
-    ? optionalSessionStore
-    : undefined
-
-const surfaceFolder =
-  storeValidation?.foldSurface ??
-  readOptionalExport<typeof sessionStore.foldSurface>(sessionExports, 'foldSurface')
-
-const runtimeBuildSessionHeader =
-  readOptionalExport<BuildSessionHeaderFn>(sessionExports, 'buildSessionHeader') ??
-  (optionalSessionStore !== undefined
-    ? readOptionalExport<BuildSessionHeaderFn>(optionalSessionStore, 'buildSessionHeader')
-    : undefined)
-
-const runtimeCheckSessionLog =
-  readOptionalExport<CheckSessionLogFn>(sessionExports, 'checkSessionLog') ??
-  (optionalSessionStore !== undefined
-    ? readOptionalExport<CheckSessionLogFn>(optionalSessionStore, 'checkSessionLog')
-    : undefined)
 
 export function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -177,38 +111,18 @@ export function assertKnownEventTypes(events: readonly SessionEvent[]): void {
   }
 }
 
-function fallbackSurfaceNodes(events: readonly SessionEvent[]): {
-  readonly nodes: readonly SessionSeq[]
-  readonly projectedMessages: ReadonlyMap<SessionSeq, Message>
-} {
-  const nodes: SessionSeq[] = []
-  for (const event of events) {
-    if (event.surfaceOp === 'append') {
-      nodes.push(event.seq)
-    } else if (event.surfaceOp !== undefined) {
-      const startIdx = nodes.indexOf(event.surfaceOp.startSeq)
-      const endIdx = nodes.indexOf(event.surfaceOp.endSeq)
-      if (startIdx < 0 || endIdx < startIdx) {
-        throw new Error(`invalid surface replace range at seq ${String(event.seq)}`)
-      }
-      nodes.splice(startIdx, endIdx - startIdx + 1, event.seq)
-    }
-  }
-  return { nodes, projectedMessages: new Map() }
-}
-
 export function assertSurfaceToolCallPairing(
   events: readonly SessionEvent[],
   projections: readonly SessionMessageProjection[],
 ): void {
-  const folded = surfaceFolder?.(events, projections) ?? fallbackSurfaceNodes(events)
+  const folded = foldSessionSurface(events, projections)
   const pendingSurfaceCalls = new Set<string>()
   for (const seq of folded.nodes) {
     const event = events[Number(seq)]
     if (event === undefined) {
       throw new Error(`surface node seq ${String(seq)} out of bounds`)
     }
-    const msg = deriveEventMessage(event, folded.projectedMessages)
+    const msg: Message | null = deriveEventMessage(event, folded.projectedMessages)
     if (msg === null) continue
     if (msg.role === 'assistant') {
       if (pendingSurfaceCalls.size > 0) {
@@ -245,12 +159,9 @@ export function validateForkSessionPrefix(
   inheritedEventCount: SessionLogOffset,
   projections: readonly SessionMessageProjection[],
 ): readonly SessionEvent[] {
-  const checked =
-    runtimeCheckSessionLog !== undefined
-      ? runtimeCheckSessionLog(sessionId, header, events, inheritedEventCount, 'snapshot')
-      : checkSessionLogFallback(sessionId, header, events, inheritedEventCount)
+  const checked = checkSessionLogCompat(sessionId, header, events, inheritedEventCount)
   assertKnownEventTypes(checked.events)
-  storeValidation?.validateSessionLog(
+  validateSessionLogCompat(
     checked.header,
     checked.events,
     checked.inheritedEventCount,
@@ -261,9 +172,7 @@ export function validateForkSessionPrefix(
 }
 
 export function makeForkValidationHeader(sessionId: SessionId, isSeeded: boolean): SessionHeader {
-  return runtimeBuildSessionHeader !== undefined
-    ? runtimeBuildSessionHeader(sessionId, { isSeeded })
-    : buildSessionHeaderFallback(sessionId, { isSeeded })
+  return buildSessionHeaderCompat(sessionId, isSeeded)
 }
 
 export function validateSeedPrefixForFork(

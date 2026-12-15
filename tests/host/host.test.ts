@@ -5675,4 +5675,139 @@ describe('host package', () => {
     ).rejects.toThrow(/cannot bind preset/)
     expect(mock.agents.get(workerId)).toBeUndefined()
   })
+
+  it('resolves optional Cordis services via ctx.get when ctx.reflect is absent across commands and adapter', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-compat-get-only-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, ws)
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+
+    const registeredGetOnlyCommands = new Map<string, CommandDefinition>()
+    const getOnlyCtx = {
+      get: (key: string): unknown => ctx.reflect.get(key),
+      on: ctx.on.bind(ctx),
+      effect: ctx.effect.bind(ctx),
+      inject: ctx.inject.bind(ctx),
+      commands: {
+        register: (def: CommandDefinition) => {
+          registeredGetOnlyCommands.set(def.name, def)
+          return () => {
+            registeredGetOnlyCommands.delete(def.name)
+          }
+        },
+      },
+    } as unknown as Context
+
+    commandsPlugin.apply(getOnlyCtx)
+    const beatCmd = registeredGetOnlyCommands.get('beat')!
+    expect(beatCmd).toBeDefined()
+
+    const rootSession = mock.createMockAgent('root-get-only')
+    const res = await beatCmd.handler({
+      commandId: 'cmd-get-only' as never,
+      agent: rootSession.agent,
+      rawInput: 'start via get-only ctx',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+    expect(res.kind).toBe('success')
+
+    let flushPersistenceCalls = 0
+    ctx.provide('sessionPersistence', {
+      flush: async () => {
+        flushPersistenceCalls += 1
+      },
+      open: async () => {
+        throw new Error('unused in live fork')
+      },
+    })
+
+    const adapter = new DshAgentAdapter(getOnlyCtx, rootSession.agent)
+    const models = await adapter.listModels()
+    expect(models.map((m) => m.id)).toContain('mock-fast')
+
+    const created = await adapter.createMember({
+      name: 'get-only-worker',
+      role: 'worker',
+      model: 'mock-fast',
+      brief: 'check get-only adapter path',
+      systemPrompt: 'system',
+      workspace: { kind: 'inherit', path: ws, owned: false },
+      addedBy: 'coordinator',
+      forkFrom: null,
+    })
+    expect(created.dshSessionId).toBeDefined()
+
+    rootSession.agent.session.append('turn/start', { turn: 1 })
+    rootSession.agent.session.append(
+      'assistant/message',
+      {
+        turn: 1,
+        step: 1,
+        message: createAssistantMessage({
+          content: [{ type: 'text', text: 'GET_ONLY_TURN' }],
+          source: { provider: 'mock', model: 'mock-fast' },
+        }),
+        stream: [],
+      },
+      { surfaceOp: 'append' },
+    )
+    rootSession.agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+
+    const orchestrator = ctx.agySwarm.getSwarm('root-get-only')!
+    const coordRecord = orchestrator.board.member('coordinator')!
+    const cursor = adapter.captureForkCursor(coordRecord)
+    expect(cursor.ok).toBe(true)
+    if (cursor.ok) {
+      const snapshot = await adapter.prepareForkSnapshot(cursor.value)
+      expect(snapshot.ok).toBe(true)
+    }
+    await adapter.stopMember({
+      ...coordRecord,
+      name: 'get-only-worker',
+      role: 'worker',
+      dsh_session_id: created.dshSessionId!,
+      conversation_id: created.conversationId,
+    })
+    expect(flushPersistenceCalls).toBe(1)
+
+    const registeredReflectOnlyCommands = new Map<string, CommandDefinition>()
+    const reflectOnlyCtx = {
+      reflect: { get: (key: string): unknown => ctx.reflect.get(key) },
+      on: ctx.on.bind(ctx),
+      effect: ctx.effect.bind(ctx),
+      inject: ctx.inject.bind(ctx),
+      commands: {
+        register: (def: CommandDefinition) => {
+          registeredReflectOnlyCommands.set(def.name, def)
+          return () => {
+            registeredReflectOnlyCommands.delete(def.name)
+          }
+        },
+      },
+    } as unknown as Context
+    commandsPlugin.apply(reflectOnlyCtx)
+    const reflectBeat = await registeredReflectOnlyCommands.get('beat')!.handler({
+      commandId: 'cmd-reflect-only' as never,
+      agent: rootSession.agent,
+      rawInput: 're-verify via reflect-only ctx',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+    expect(reflectBeat.kind).toBe('success')
+
+    adapter.dispose()
+  })
 })

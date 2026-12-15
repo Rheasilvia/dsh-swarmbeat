@@ -144,24 +144,24 @@ export function createMarkdownTextPlugin(): TsdownPlugin {
 const packageDir = import.meta.dirname
 const nodeEnv = process.env['NODE_ENV'] ?? 'production'
 
-const hostConfig: UserConfig = {
-  name: 'dsh-swarmbeat',
-  entry: {
-    index: 'src/index.ts',
-    tools: 'src/tools.ts',
-    commands: 'src/commands.ts',
-  },
-  outDir: 'lib',
-  format: 'esm',
-  platform: 'node',
-  dts: false,
-  sourcemap: true,
-  clean: false,
-  fixedExtension: false,
-  plugins: [createMarkdownTextPlugin()],
-  deps: {
-    neverBundle: isHostExternal,
-  },
+function createHostEntryConfig(entryName: string, entryPath: string): UserConfig {
+  return {
+    name: `dsh-swarmbeat/${entryName}`,
+    entry: {
+      [entryName]: entryPath,
+    },
+    outDir: 'lib',
+    format: 'esm',
+    platform: 'node',
+    dts: false,
+    sourcemap: true,
+    clean: false,
+    fixedExtension: false,
+    plugins: [createMarkdownTextPlugin()],
+    deps: {
+      neverBundle: isHostExternal,
+    },
+  }
 }
 
 const clientConfig: UserConfig = {
@@ -207,4 +207,9 @@ const clientConfig: UserConfig = {
   },
 }
 
-export default [hostConfig, clientConfig]
+export default [
+  createHostEntryConfig('index', 'src/index.ts'),
+  createHostEntryConfig('tools', 'src/tools.ts'),
+  createHostEntryConfig('commands', 'src/commands.ts'),
+  clientConfig,
+]

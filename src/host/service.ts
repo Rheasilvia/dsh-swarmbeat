@@ -8,6 +8,7 @@ import { Board } from '@host/board'
 import { SwarmOrchestrator } from '@host/swarm'
 import type { SwarmPluginConfig } from './config.ts'
 import { resolveSwarmRootDir } from './config.ts'
+import { lookupOptionalService } from './dsh-compat.ts'
 import { registerSwarmHttpRoutes, type SwarmLookupProvider } from './http-api.ts'
 import { registerSwarmProjection } from './projection.ts'
 
@@ -209,8 +210,7 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
   }
 
   private resolveWorkspaceRoot(agent: Agent): string {
-    const wd = this.ctx.reflect.get('workingDirectory') as
-      { readonly get?: (session: Agent['session']) => string } | undefined
+    const wd = lookupOptionalService(this.ctx, 'workingDirectory')
     if (wd !== undefined && typeof wd.get === 'function') {
       try {
         return wd.get(agent.session)

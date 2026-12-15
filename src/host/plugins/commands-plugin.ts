@@ -1,5 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-commands'
+import { lookupOptionalService } from '../dsh-compat.ts'
 
 export const name = 'swarmbeat-commands'
 export const inject = ['commands'] as const
@@ -10,7 +11,7 @@ export function apply(ctx: Context): void {
     description: 'Start or reopen SwarmBeat in the root session',
     input: { hint: '[goal]' },
     handler: async ({ agent, rawInput }) => {
-      const service = ctx.reflect.get('agySwarm') as Context['agySwarm'] | undefined
+      const service = lookupOptionalService<Context['agySwarm']>(ctx, 'agySwarm')
       if (service === undefined) {
         return {
           kind: 'error',

@@ -1,3 +1,4 @@
+import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -13,8 +14,36 @@ import {
   buildSwarmToolsForMember,
   SWARM_DENIED_BUILTIN_TOOLS,
 } from '../plugins/tool-definitions.ts'
-import { grantSessionWritableRoot, makeBoardWakeMessage, safeSectionOrder } from './helpers.ts'
+import { lookupOptionalService } from '../dsh-compat.ts'
 import type { DshSessionRegistry } from './session-registry.ts'
+import { makeBoardWakeMessage } from './wake-notice.ts'
+
+function safeSectionOrder(agentCtx: Context): number {
+  const promptSvc = lookupOptionalService(agentCtx, 'systemPrompt')
+  if (promptSvc !== undefined && typeof promptSvc.getSectionOrder === 'function') {
+    try {
+      return promptSvc.getSectionOrder('TEAM_POLICY') + 10
+    } catch {
+      return 610
+    }
+  }
+  return 610
+}
+
+function grantSessionWritableRoot(
+  ctx: Context,
+  session: Agent['session'],
+  directory: string,
+  disposers: Array<() => void>,
+): void {
+  const sandboxPolicy = lookupOptionalService(ctx, 'sandboxPolicy')
+  if (sandboxPolicy === undefined || typeof sandboxPolicy.registerWritableRoot !== 'function') {
+    return
+  }
+  mkdirSync(directory, { recursive: true })
+  const dispose = sandboxPolicy.registerWritableRoot(session, directory)
+  disposers.push(dispose)
+}
 
 function restrictBuiltinTools(agent: Agent): () => void {
   const { tools } = agent.ctx
@@ -199,12 +228,7 @@ export class DshAgentComposer {
     this.registerPromptSections(agent, spec.baseSystemPrompt, spec.promptSections, spec.memberName)
 
     if (spec.workspace !== null && (spec.forked || spec.workspace.kind !== 'inherit')) {
-      const wd = this.ctx.reflect.get('workingDirectory') as
-        | {
-            get?: (session: Agent['session']) => string
-            set?: (target: Agent, path: string) => Promise<string>
-          }
-        | undefined
+      const wd = lookupOptionalService(this.ctx, 'workingDirectory')
       try {
         const matches = () =>
           typeof wd?.get === 'function' && wd.get(agent.session) === spec.workspace?.path

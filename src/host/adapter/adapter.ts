@@ -19,20 +19,25 @@ import type {
   SwarmOrchestrator,
   SwarmTurnDelivery,
 } from '@host/swarm'
+import {
+  flushLiveSession,
+  flushSessionPersistence,
+  lookupOptionalService,
+  requireDshAgents,
+} from '../dsh-compat.ts'
 import { publishSwarmProjection } from '../projection.ts'
 import { DshAgentComposer } from './agent-composer.ts'
-import { composeResumedAgentPreset } from './delegated-boundary-helpers.ts'
+import { composeResumedAgentPreset } from './agent-presets.ts'
 import { captureDshForkCursor, findLiveDshAgent, prepareDshForkSnapshot } from './fork-capture.ts'
-import { flushLiveSession, makeBoardWakeMessage, summarizeDelivery } from './helpers.ts'
 import { listDshModels, resolveDshModelSelection } from './model-catalog.ts'
 import { findLatestRealTurnEndIndex } from './persisted-fork-reader.ts'
 import { DshSessionRegistry } from './session-registry.ts'
 import {
   createDefaultDshSpawnStrategies,
-  getAgentRegistryFromCtx,
   type DshMemberSpawnStrategy,
   type DshSpawnContext,
 } from './spawn-strategies.ts'
+import { makeBoardWakeMessage, summarizeDelivery } from './wake-notice.ts'
 
 export interface DshAgentAdapterOptions {
   readonly onChildRegistered?: (sessionId: string) => void
@@ -151,7 +156,7 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
     try {
       agent.model.select(nextSelection)
     } catch {
-      if (typeof (agent.ctx as { readonly tools?: unknown }).tools === 'object') {
+      if (lookupOptionalService(agent.ctx, 'tools') !== undefined) {
         installModelSelection(agent.ctx)
         agent.model.select(nextSelection)
       }
@@ -201,32 +206,15 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
       await agent.whenIdle()
       if (recordBoundary()) await flushLiveSession(this.ctx, agent)
     })
-    const persistence = this.ctx.reflect.get('sessionPersistence') as
-      { readonly flush?: () => Promise<void> } | undefined
-    if (persistence !== undefined && typeof persistence.flush === 'function') {
-      await persistence.flush().catch(() => undefined)
-    }
+    await flushSessionPersistence(this.ctx)
     recordBoundary()
   }
 
   async cleanupFailedMember(memberName: string): Promise<void> {
-    const sessionIds = new Set<string>()
-    const boundId = this.registry.sessionIdOf(memberName)
-    if (boundId !== undefined) {
-      sessionIds.add(boundId)
-    }
-    const boardSessionId = this.orchestrator?.board.member(memberName)?.dsh_session_id
-    if (boardSessionId !== undefined) {
-      sessionIds.add(boardSessionId)
-    }
-    for (const pendingId of this.registry.clearPendingSetupsForMember(memberName)) {
-      sessionIds.add(pendingId)
-    }
-    await this.registry.unbindAndStopMember(this.ctx, memberName)
-    this.registry.releaseSubagentName(memberName)
-    for (const sessionId of sessionIds) {
-      this.onChildUnregistered?.(sessionId)
-    }
+    await this.registry.rollbackMember(this.ctx, memberName, {
+      extraSessionIds: [this.orchestrator?.board.member(memberName)?.dsh_session_id],
+      onChildUnregistered: this.onChildUnregistered,
+    })
   }
 
   async listModels(): Promise<readonly SwarmModelDescriptor[]> {
@@ -300,7 +288,7 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
   }
 
   private async ensureLiveAgent(member: SwarmMemberRecord): Promise<Agent | null> {
-    const agentRegistry = getAgentRegistryFromCtx(this.ctx)
+    const agentRegistry = requireDshAgents(this.ctx)
     const knownId =
       (member.dsh_session_id as SessionId | undefined) ?? this.registry.sessionIdOf(member.name)
     if (knownId === undefined) return null
@@ -318,7 +306,7 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
   }
 
   private async resumeMember(member: SwarmMemberRecord, knownId: SessionId): Promise<Agent | null> {
-    const agentRegistry = getAgentRegistryFromCtx(this.ctx)
+    const agentRegistry = requireDshAgents(this.ctx)
     const referenceParent =
       this.registry.resolveAgentByName(this.ctx, member.added_by) ?? this.rootAgent
     const resumed = await agentRegistry.resume({

@@ -1,11 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type {
-  SessionEvent,
-  SessionId,
-  SessionLogOffset,
-  SessionMessageProjection,
-} from '@deepseek-ai/dsh-session'
+import type { SessionEvent, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import {
   deriveForkSourceState,
   isMemberStarting,
@@ -13,9 +8,9 @@ import {
   type SwarmMemberRecord,
 } from '@shared'
 import type { CapturedForkCursor, ForkBoundaryResult, PreparedForkSnapshot } from '@host/swarm'
+import { flushLiveSession, lookupOptionalService } from '../dsh-compat.ts'
 import { isRecord } from './fork-prefix-validation.ts'
 import { normalizeCompletedTurnForkPrefix } from './fork-tail-normalization.ts'
-import { flushLiveSession } from './helpers.ts'
 import type { DshSessionRegistry } from './session-registry.ts'
 import { readPersistedForkPrefix } from './persisted-fork-reader.ts'
 
@@ -24,7 +19,7 @@ export function findLiveDshAgent(
   rootAgent: Agent,
   sessionId: string,
 ): Agent | undefined {
-  const agents = ctx.reflect.get('agents') as Context['agents'] | undefined
+  const agents = lookupOptionalService(ctx, 'agents')
   const fromRegistry = agents?.get(sessionId as SessionId)
   if (fromRegistry !== undefined) return fromRegistry
   return rootAgent.id === sessionId ? rootAgent : undefined
@@ -128,8 +123,7 @@ function normalizeForkSnapshot(input: {
   readonly events: readonly SessionEvent[]
   readonly exclusiveOffset?: number
 }): ForkBoundaryResult<PreparedForkSnapshot> {
-  const sessions = input.ctx.reflect.get('sessions') as
-    { readonly messageProjections?: readonly SessionMessageProjection[] } | undefined
+  const sessions = lookupOptionalService(input.ctx, 'sessions')
   const normalized = normalizeCompletedTurnForkPrefix({
     sourceName: input.sourceName,
     sourceSessionId: input.sourceSessionId,

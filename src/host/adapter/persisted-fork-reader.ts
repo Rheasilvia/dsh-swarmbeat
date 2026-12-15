@@ -6,19 +6,7 @@ import {
   type SessionEvent,
 } from '@deepseek-ai/dsh-session'
 import type { ForkBoundaryResult } from '@host/swarm'
-
-interface PersistedSessionHandleLike {
-  readonly header?: { readonly id?: unknown }
-  read(
-    offset?: number,
-    length?: number,
-  ): Promise<{ readonly events?: readonly unknown[] } | undefined>
-  close(): Promise<void>
-}
-
-interface SessionPersistenceServiceLike {
-  open(id: string, access: 'read' | 'write'): Promise<PersistedSessionHandleLike>
-}
+import { lookupOptionalService, type DshPersistedSessionHandle } from '../dsh-compat.ts'
 
 function errorMessageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
@@ -160,26 +148,14 @@ export function findLatestRealTurnEndIndex(events: readonly SessionEvent[]): num
   return events.findLastIndex(isRecordedTurnEnd)
 }
 
-function readPersistenceService(ctx: Context): SessionPersistenceServiceLike | undefined {
-  const fromReflect = (
-    ctx as { readonly reflect?: { readonly get?: (name: string) => unknown } }
-  ).reflect?.get?.('sessionPersistence')
-  const candidate =
-    fromReflect ?? (ctx as { readonly get?: (name: string) => unknown }).get?.('sessionPersistence')
-  if (!isPlainRecord(candidate) || typeof candidate['open'] !== 'function') {
-    return undefined
-  }
-  return candidate as unknown as SessionPersistenceServiceLike
-}
-
 export async function readPersistedForkPrefix(
   ctx: Context,
   sourceName: string,
   sessionId: string,
   requiredTurnEnd?: number,
 ): Promise<ForkBoundaryResult<readonly SessionEvent[]>> {
-  const persistence = readPersistenceService(ctx)
-  if (persistence === undefined) {
+  const persistence = lookupOptionalService(ctx, 'sessionPersistence')
+  if (persistence === undefined || typeof persistence.open !== 'function') {
     return {
       ok: false,
       code: 'source_unavailable',
@@ -187,7 +163,7 @@ export async function readPersistedForkPrefix(
     }
   }
 
-  let handle: PersistedSessionHandleLike
+  let handle: DshPersistedSessionHandle
   try {
     handle = await persistence.open(sessionId, 'read')
   } catch (error: unknown) {
