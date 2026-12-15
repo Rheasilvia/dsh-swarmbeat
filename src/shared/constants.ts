@@ -1,4 +1,3 @@
-export const SWARM_PROTOCOL_VERSION = 'tier2-v1' as const
 export const SWARM_MAX_POST_BYTES = 65536
 export const SWARM_DEFAULT_PAGE_BYTES = 32768
 export const SWARM_MAX_LIVE_WORKERS_DEFAULT = 16
@@ -26,6 +25,16 @@ export const SWARM_MEMBER_PHASES = [
 export const SWARM_WAKE_MODES = ['working', 'mentions', 'anything'] as const
 export const SWARM_WORKSPACE_MODES = ['inherit', 'share', 'branch'] as const
 export const SWARM_TOOL_NAMES = ['swarm', 'post_message', 'read_board', 'swarm_wait'] as const
+export const SWARM_ACTION_NAMES = [
+  'status',
+  'models',
+  'add',
+  'model',
+  'kill',
+  'title',
+  'channel',
+] as const
+export const SWARM_CHANNEL_OPS = ['create', 'archive', 'subscribe', 'unsubscribe', 'list'] as const
 export const SWARM_ADD_ERROR_CODES = [
   'invalid_request',
   'quota_exceeded',

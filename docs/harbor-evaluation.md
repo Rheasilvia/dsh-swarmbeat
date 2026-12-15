@@ -33,7 +33,7 @@ In a negative control with the plugin installed on `0.3.0-rc.1`, [headless](http
 The working path uses a test-only Cordis driver. Build the task image with a pinned CLI and `dsh plugin --profile custom add /opt/swarmbeat.tgz`. Give every container its own HOME, DSH_HOME and DSH_AGENTS_HOME. Copy the [Harbor DSH helpers](../tests/integration/harbor/dsh/) into `/opt/probe` alongside the driver. Launch `sh /opt/probe/start.sh` in the task container. The driver performs these steps.
 
 1. On app readiness, create one root agent in the task directory. Reconstruct any required prior turns within this trial.
-2. Call the [command registry](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.1/packages/interaction/commands/src/index.ts#L339-L365) with `commands.execute(agent, line, [], signal)`, where `line` is `/beat <goal>`. The [registered handler](../src/host/plugins/commands-plugin.ts) dispatches the goal. Sending a second follow-up would duplicate it.
+2. Call the [command registry](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.1/packages/interaction/commands/src/index.ts#L339-L365) with `commands.execute(agent, line, [], signal)`, where `line` is `/beat <goal>`. The [registered handler](../src/host/plugins/commands.ts) dispatches the goal. Sending a second follow-up would duplicate it.
 3. Check one command start and successful settlement, the root's active swarm, the goal appearing once and the coordinator's initial tool set. Allow the coordinator to park and wake. A temporarily idle root can still have a working child.
 4. Wait for completion or timeout, flush the session and stop the driver. Validate the output independently. Keep driver status, swarm completion and task acceptance as separate fields.
 
@@ -59,11 +59,11 @@ This excerpt changes the live worker limit. The actual launch also supplies the 
 
 Read `ctx.get('agySwarm').getSwarm(agent.id).maxLiveWorkers` after activation. On `0.3.0-rc.1`, the same scripted coordinator attempted two adds while the first worker remained live. A cap of one produced the quota error and no second member. A cap of two produced the second member and two additional model calls. Both files passed the verifier.
 
-The [schema](../src/host/config.ts) alone cannot confirm an effect. [Host construction](../src/host/service.ts) passes the configured worker cap, supplies a fixed 1,200 ms wake delay and does not pass `defaultWorkspaceMode` to the orchestrator. Limit the initial configuration experiments to the verified worker cap.
+The [schema](../src/host/config.ts) alone cannot confirm an effect. [Host construction](../src/host/service.ts) passes the configured worker cap, supplies a fixed 1,200 ms wake delay, and forwards `defaultWorkspaceMode` into [the orchestrator](../src/host/swarm/orchestrator/orchestrator.ts) so omitted `workspace` arguments on `swarm add` apply it for ordinary workers and verifiers while read-only `monitor` and `narrator` roles stay on `inherit`. Harbor's [pinned experiment config schema](../tests/integration/harbor/runner/schema.py) intentionally keeps excluding `defaultWorkspaceMode`, so limit the initial configuration experiments to the verified worker cap.
 
 ## Change only the wording
 
-The [role fragments](../src/shared/prompt-builders.ts) are [bundled at build time](adr/0014-modular-markdown-prompt-fragments-and-cache-friendly-assembly.md). [Tool definitions](../src/host/plugins/tool-definitions.ts) also ship in the archive. DSH [freezes agent-loop requests](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.1/packages/llm/llm/src/index.ts#L62-L78). Keep all policy selection on the evaluation controller.
+The [role fragments](../src/shared/prompts.ts) are [bundled at build time](adr/0014-modular-markdown-prompt-fragments-and-cache-friendly-assembly.md). [Tool definitions](../src/host/plugins/tool-definitions.ts) also ship in the archive. DSH [freezes agent-loop requests](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.1/packages/llm/llm/src/index.ts#L62-L78). Keep all policy selection on the evaluation controller.
 
 ### Role guidance inside DSH
 

@@ -1,18 +1,25 @@
 import type { Board } from '@host/board'
-import type { DecoratedBoardMessage, SwarmMemberRecord } from '@shared'
+import { deriveMemberState, type DecoratedBoardMessage, type SwarmMemberRecord } from '@shared'
 import type { WakeContext, WakeDelivery } from './types.ts'
+
+export function resolveWakeReason(member: SwarmMemberRecord, fallbackReason = 'mention'): string {
+  return deriveMemberState(member) === 'stopped' ? 'revive' : fallbackReason
+}
 
 export function collectUnreadMessages(
   board: Board,
   member: SwarmMemberRecord,
   afterSeq: number,
-  options: { readonly mentionsOnly?: boolean } = {},
+  options: { readonly mentionsOnly?: boolean; readonly maxSeq?: number } = {},
 ): readonly DecoratedBoardMessage[] {
   const out: DecoratedBoardMessage[] = []
+  const concernOptions =
+    options.mentionsOnly !== undefined ? { mentionsOnly: options.mentionsOnly } : {}
   for (const post of board.posts()) {
     if (post.seq <= afterSeq || post.agent === member.name) continue
+    if (options.maxSeq !== undefined && post.seq > options.maxSeq) continue
     const decorated = board.decorateMessage(post)
-    if (board.concerns(member, decorated, options)) {
+    if (board.concerns(member, decorated, concernOptions)) {
       out.push(decorated)
     }
   }

@@ -131,6 +131,17 @@ describe('built DSH bundles', () => {
   })
 
   it('builds non-empty host ESM bundles for index, tools, and commands', () => {
+    expect(readdirSync(resolve(process.cwd(), 'lib')).sort()).toEqual([
+      'client.js',
+      'client.js.map',
+      'commands.js',
+      'commands.js.map',
+      'index.js',
+      'index.js.map',
+      'tools.js',
+      'tools.js.map',
+      'types',
+    ])
     for (const rel of ['lib/index.js', 'lib/tools.js', 'lib/commands.js']) {
       const fullPath = resolve(process.cwd(), rel)
       expect(existsSync(fullPath)).toBe(true)

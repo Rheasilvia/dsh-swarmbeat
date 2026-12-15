@@ -1,5 +1,10 @@
 import { z } from 'zod'
-import { SWARM_WORKSPACE_MODES } from '@shared'
+import {
+  SWARM_ACTION_NAMES,
+  SWARM_CHANNEL_OPS,
+  SWARM_WORKSPACE_MODES,
+  type SwarmChannelOp,
+} from '@shared'
 
 const optionalNonEmptyString = z.preprocess(
   (value) => (typeof value === 'string' && value.length === 0 ? undefined : value),
@@ -33,6 +38,8 @@ export const SwarmWaitArgsSchema = z.object({
   mentions_only: z.boolean().optional(),
 })
 
+export const SwarmActionNameSchema = z.enum(SWARM_ACTION_NAMES)
+
 export const SwarmActionEnvelopeSchema = z.object({
   action: z.string(),
 })
@@ -52,8 +59,8 @@ export const SwarmAddArgsSchema = z
     n: z.number().int().positive().optional(),
     tasks: z.array(z.coerce.string()).optional(),
     workspace: z.preprocess(
-      (value) => (value === undefined || value === null || value === '' ? 'inherit' : value),
-      z.enum(SWARM_WORKSPACE_MODES),
+      (value) => (value === undefined || value === null || value === '' ? undefined : value),
+      z.enum(SWARM_WORKSPACE_MODES).optional(),
     ),
     fork: z.string().optional(),
     model: z.string().optional(),
@@ -81,30 +88,40 @@ export const SwarmModelArgsSchema = z.object({
 
 export type SwarmModelArgs = z.infer<typeof SwarmModelArgsSchema>
 
-export const SwarmChannelArgsSchema = z.discriminatedUnion('op', [
-  z.object({ op: z.literal('list') }),
-  z.object({
+export const SwarmChannelOpSchema = z.enum(SWARM_CHANNEL_OPS)
+
+const CHANNEL_OP_SCHEMAS = {
+  create: z.object({
     op: z.literal('create'),
     channel: z.string(),
     topic: z.string().optional().default(''),
   }),
-  z.object({
+  archive: z.object({
     op: z.literal('archive'),
     channel: z.string(),
   }),
-  z.object({
+  subscribe: z.object({
     op: z.literal('subscribe'),
     channel: z.string(),
     name: optionalNonEmptyString,
   }),
-  z.object({
+  unsubscribe: z.object({
     op: z.literal('unsubscribe'),
     channel: z.string(),
     name: optionalNonEmptyString,
   }),
-])
+  list: z.object({ op: z.literal('list') }),
+} as const satisfies { readonly [K in SwarmChannelOp]: z.ZodType<{ readonly op: K }> }
 
-export type SwarmChannelArgs = z.infer<typeof SwarmChannelArgsSchema>
+export type SwarmChannelArgs = z.infer<(typeof CHANNEL_OP_SCHEMAS)[SwarmChannelOp]>
+
+export const SwarmChannelArgsSchema: z.ZodType<SwarmChannelArgs> = z.discriminatedUnion('op', [
+  CHANNEL_OP_SCHEMAS.create,
+  CHANNEL_OP_SCHEMAS.archive,
+  CHANNEL_OP_SCHEMAS.subscribe,
+  CHANNEL_OP_SCHEMAS.unsubscribe,
+  CHANNEL_OP_SCHEMAS.list,
+])
 
 export function formatCommandValidationError(error: z.ZodError): string {
   const first = error.issues[0]

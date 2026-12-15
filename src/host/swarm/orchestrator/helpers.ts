@@ -3,10 +3,10 @@ import {
   deriveMemberState,
   isAuxiliaryMember,
   parseMentions,
-  resolveEffectiveRole,
   type SwarmMemberRecord,
   type SwarmMemberRole,
   type SwarmModelDescriptor,
+  type SwarmWorkspaceMode,
 } from '@shared'
 import type { WakeLogger } from '@host/wake'
 import type { PromptCapabilities } from '@shared/prompts'
@@ -16,6 +16,7 @@ export interface SwarmOrchestratorOptions {
   readonly dir: string
   readonly swarmId?: string
   readonly workspaceRoot?: string
+  readonly defaultWorkspaceMode?: SwarmWorkspaceMode
   readonly maxLiveWorkers?: number
   readonly monitorIntervalMs?: number
   readonly coordinatorCoalesceMs?: number
@@ -84,8 +85,14 @@ export function buildPlannedRequests(
   return [{ name: baseName, brief, slice: null }]
 }
 
-export function resolveMemberRole(name: string): SwarmMemberRole {
-  return resolveEffectiveRole({ name })
+export function resolveMemberWorkspaceMode(
+  requested: SwarmWorkspaceMode | undefined,
+  defaultMode: SwarmWorkspaceMode,
+  member: { readonly name: string; readonly role?: SwarmMemberRole },
+): SwarmWorkspaceMode {
+  if (requested !== undefined) return requested
+  if (isAuxiliaryMember(member)) return 'inherit'
+  return defaultMode
 }
 
 export function resolveRequestedModel(

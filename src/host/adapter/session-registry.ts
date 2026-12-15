@@ -1,8 +1,46 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionId } from '@deepseek-ai/dsh-session'
-import { normalizeDshSubagentName } from '@shared'
-import type { PendingMemberSetup } from './helpers.ts'
+import type { CreateMemberSpec } from '@host/swarm'
+import { lookupOptionalService } from '../dsh-compat.ts'
+
+const DSH_SUBAGENT_MAX_LENGTH = 32
+
+function normalizeDshSubagentName(
+  swarmName: string,
+  existingNames: ReadonlySet<string> = new Set(),
+): string {
+  const dashed = swarmName
+    .toLowerCase()
+    .replace(/_/g, '-')
+    .replace(/[^a-z0-9-]/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '')
+  const letterPrefixed = /^[a-z]/.test(dashed)
+    ? dashed
+    : `w-${dashed.length > 0 ? dashed : 'agent'}`
+  const base = letterPrefixed.slice(0, DSH_SUBAGENT_MAX_LENGTH)
+  const reservedLeadAdjusted = base === 'lead' ? 'w-lead' : base
+
+  if (!existingNames.has(reservedLeadAdjusted)) {
+    return reservedLeadAdjusted
+  }
+
+  for (let suffixIndex = 2; suffixIndex < 10000; suffixIndex++) {
+    const suffix = `-${String(suffixIndex)}`
+    const truncated = reservedLeadAdjusted.slice(0, DSH_SUBAGENT_MAX_LENGTH - suffix.length)
+    const candidate = `${truncated}${suffix}`
+    if (!existingNames.has(candidate)) {
+      return candidate
+    }
+  }
+  throw new Error(`Unable to allocate unique DSH subagent name for ${swarmName}`)
+}
+
+export interface PendingMemberSetup {
+  readonly spec: CreateMemberSpec
+  readonly dshSubagentName: string
+}
 
 export class DshSessionRegistry {
   private readonly memberToSession = new Map<string, SessionId>()
@@ -10,7 +48,6 @@ export class DshSessionRegistry {
   private readonly allocatedSubagentNames = new Set<string>()
   private readonly memberToSubagentName = new Map<string, string>()
   private readonly pendingSetups = new Map<SessionId, PendingMemberSetup>()
-  private readonly initialDelivered = new Set<string>()
   private composedAgents = new WeakSet<Agent>()
   private readonly childCleanups = new Map<string, () => Promise<void> | void>()
   private readonly memberDisposers = new Map<string, Array<() => void>>()
@@ -45,11 +82,7 @@ export class DshSessionRegistry {
     return setup
   }
 
-  deletePendingSetup(childId: SessionId): void {
-    this.pendingSetups.delete(childId)
-  }
-
-  clearPendingSetupsForMember(memberName: string): readonly SessionId[] {
+  private clearPendingSetupsForMember(memberName: string): readonly SessionId[] {
     const lower = memberName.toLowerCase()
     const cleared: SessionId[] = []
     for (const [childId, setup] of this.pendingSetups.entries()) {
@@ -72,24 +105,12 @@ export class DshSessionRegistry {
     return this.memberToSession.get(memberName.toLowerCase())
   }
 
-  markInitialDelivered(memberName: string): void {
-    this.initialDelivered.add(memberName.toLowerCase())
-  }
-
-  consumeInitialDelivered(memberName: string): boolean {
-    return this.initialDelivered.delete(memberName.toLowerCase())
-  }
-
   hasComposed(agent: Agent): boolean {
     return this.composedAgents.has(agent)
   }
 
   markComposed(agent: Agent): void {
     this.composedAgents.add(agent)
-  }
-
-  unmarkComposed(agent: Agent): void {
-    this.composedAgents.delete(agent)
   }
 
   registerChildCleanup(memberName: string, cleanup: () => Promise<void> | void): void {
@@ -110,7 +131,7 @@ export class DshSessionRegistry {
   resolveAgentByName(ctx: Context, memberName: string | null | undefined): Agent | null {
     const sessionId = this.sessionIdOf(memberName)
     if (sessionId === undefined) return null
-    const agents = ctx.reflect.get('agents') as Context['agents'] | undefined
+    const agents = lookupOptionalService(ctx, 'agents')
     if (agents === undefined) return null
     return agents.get(sessionId) ?? null
   }
@@ -171,7 +192,34 @@ export class DshSessionRegistry {
       this.sessionToMember.delete(sessionId)
       this.memberToSession.delete(lower)
     }
-    this.initialDelivered.delete(lower)
+  }
+
+  async rollbackMember(
+    ctx: Context,
+    memberName: string,
+    options?: {
+      readonly extraSessionIds?: readonly (string | undefined)[] | undefined
+      readonly onChildUnregistered?: ((sessionId: string) => void) | undefined
+    },
+  ): Promise<void> {
+    const sessionIds = new Set<string>()
+    const boundId = this.sessionIdOf(memberName)
+    if (boundId !== undefined) {
+      sessionIds.add(boundId)
+    }
+    for (const extraId of options?.extraSessionIds ?? []) {
+      if (extraId !== undefined && extraId.length > 0) {
+        sessionIds.add(extraId)
+      }
+    }
+    for (const pendingId of this.clearPendingSetupsForMember(memberName)) {
+      sessionIds.add(pendingId)
+    }
+    await this.unbindAndStopMember(ctx, memberName).catch(() => undefined)
+    this.releaseSubagentName(memberName)
+    for (const sessionId of sessionIds) {
+      options?.onChildUnregistered?.(sessionId)
+    }
   }
 
   disposeAll(): void {
@@ -205,7 +253,6 @@ export class DshSessionRegistry {
     this.sessionToMember.clear()
     this.allocatedSubagentNames.clear()
     this.memberToSubagentName.clear()
-    this.initialDelivered.clear()
     this.composedAgents = new WeakSet<Agent>()
   }
 }

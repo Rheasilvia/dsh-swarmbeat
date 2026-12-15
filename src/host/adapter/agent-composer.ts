@@ -1,3 +1,4 @@
+import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -8,13 +9,42 @@ import {
   type WorkspaceDescriptor,
 } from '@shared'
 import type { AssembledPromptSection } from '@shared/prompts'
-import { isQuotaError, SwarmAddCodedError, type SwarmOrchestrator } from '@host/swarm'
+import { isQuotaError, SwarmAddCodedError } from '@host/swarm'
 import {
   buildSwarmToolsForMember,
   SWARM_DENIED_BUILTIN_TOOLS,
 } from '../plugins/tool-definitions.ts'
-import { grantSessionWritableRoot, makeBoardWakeMessage, safeSectionOrder } from './helpers.ts'
+import { lookupOptionalService } from '../dsh-compat.ts'
+import type { DshAdapterRuntime } from './runtime.ts'
 import type { DshSessionRegistry } from './session-registry.ts'
+import { makeBoardWakeMessage } from './wake-notice.ts'
+
+function safeSectionOrder(agentCtx: Context): number {
+  const promptSvc = lookupOptionalService(agentCtx, 'systemPrompt')
+  if (promptSvc !== undefined && typeof promptSvc.getSectionOrder === 'function') {
+    try {
+      return promptSvc.getSectionOrder('TEAM_POLICY') + 10
+    } catch {
+      return 610
+    }
+  }
+  return 610
+}
+
+function grantSessionWritableRoot(
+  ctx: Context,
+  session: Agent['session'],
+  directory: string,
+  disposers: Array<() => void>,
+): void {
+  const sandboxPolicy = lookupOptionalService(ctx, 'sandboxPolicy')
+  if (sandboxPolicy === undefined || typeof sandboxPolicy.registerWritableRoot !== 'function') {
+    return
+  }
+  mkdirSync(directory, { recursive: true })
+  const dispose = sandboxPolicy.registerWritableRoot(session, directory)
+  disposers.push(dispose)
+}
 
 function restrictBuiltinTools(agent: Agent): () => void {
   const { tools } = agent.ctx
@@ -36,13 +66,13 @@ function restrictBuiltinTools(agent: Agent): () => void {
 export interface DshAgentComposerDeps {
   readonly ctx: Context
   readonly registry: DshSessionRegistry
-  readonly requireOrchestrator: () => SwarmOrchestrator
+  readonly requireRuntime: () => DshAdapterRuntime
 }
 
 export class DshAgentComposer {
   private readonly ctx: Context
   private readonly registry: DshSessionRegistry
-  private readonly requireOrchestrator: () => SwarmOrchestrator
+  private readonly requireRuntime: () => DshAdapterRuntime
 
   private coordinatorInitialized = false
   private coordinatorBoardToolsRegistered = false
@@ -51,7 +81,7 @@ export class DshAgentComposer {
   constructor(deps: DshAgentComposerDeps) {
     this.ctx = deps.ctx
     this.registry = deps.registry
-    this.requireOrchestrator = deps.requireOrchestrator
+    this.requireRuntime = deps.requireRuntime
   }
 
   composeCoordinator(
@@ -63,8 +93,8 @@ export class DshAgentComposer {
   ): void {
     if (this.coordinatorInitialized) return
     this.coordinatorInitialized = true
-    const orchestrator = this.requireOrchestrator()
-    const tools = buildSwarmToolsForMember(orchestrator, 'coordinator')
+    const runtime = this.requireRuntime()
+    const tools = buildSwarmToolsForMember(runtime.executeTool, 'coordinator')
     this.registry.registerDisposer(rootAgent.ctx.tools.register(tools.swarm))
     this.applyCoordinatorRestriction(rootAgent)
     this.registerPromptSections(rootAgent, spec.baseSystemPrompt, spec.promptSections)
@@ -72,8 +102,8 @@ export class DshAgentComposer {
 
   unlockCoordinatorBoardTools(rootAgent: Agent): void {
     if (this.coordinatorBoardToolsRegistered) return
-    const orchestrator = this.requireOrchestrator()
-    const tools = buildSwarmToolsForMember(orchestrator, 'coordinator')
+    const runtime = this.requireRuntime()
+    const tools = buildSwarmToolsForMember(runtime.executeTool, 'coordinator')
     this.registry.registerDisposer(
       rootAgent.ctx.tools.register(tools.post_message),
       rootAgent.ctx.tools.register(tools.read_board),
@@ -99,18 +129,18 @@ export class DshAgentComposer {
   }
 
   wireAgentLifecycle(agent: Agent, memberName: string): void {
-    const orchestrator = this.requireOrchestrator()
+    const runtime = this.requireRuntime()
     let quotaHandledTurn: number | null = null
     const unsubStatus = agent.ctx.on('agent/status', ({ status }) => {
       if (status === 'running') {
-        orchestrator.onTurnStart(memberName)
+        runtime.onTurnStart(memberName)
       }
     })
     const unsubSessionEvent = agent.ctx.on('session/event', (subject, event) => {
       if (subject !== agent.session) return
       if (event.type === 'turn/start') {
         quotaHandledTurn = null
-        orchestrator.onTurnStart(memberName)
+        runtime.onTurnStart(memberName)
         return
       }
       if (event.type === 'turn/end') {
@@ -120,33 +150,30 @@ export class DshAgentComposer {
           const alreadyHandled = quotaHandledTurn === turn
           quotaHandledTurn = null
           if (!alreadyHandled) {
-            void orchestrator.handleTurnError(memberName, reason.error).catch(() => undefined)
+            void runtime.onTurnError(memberName, reason.error).catch(() => undefined)
           }
           return
         }
         if (reason.kind === 'aborted') {
           quotaHandledTurn = null
-          orchestrator.handleTurnAborted(memberName)
+          runtime.onTurnAborted(memberName)
         }
       }
     })
-    const unsubStop = agent.ctx.on('agent/turn-stopping', async () => {
-      const guard = orchestrator.checkStop(memberName)
-      if (!guard.allow) {
+    const unsubStop = agent.ctx.on('agent/turn-stopping', () =>
+      runtime.onTurnStopping(memberName, (note) => {
         agent.steer(
-          makeBoardWakeMessage(guard.note, {
+          makeBoardWakeMessage(note, {
             summary: 'Unread board mention requires read_board before waiting',
             reason: 'park_guard',
           }),
         )
-        return
-      }
-      await orchestrator.settleAfterTurn(memberName)
-    })
+      }),
+    )
     const unsubErr = agent.ctx.on('agent/request-error', async (payload, next) => {
       if (isQuotaError(payload.failure)) {
         quotaHandledTurn = typeof payload.turn === 'number' ? payload.turn : null
-        await orchestrator.handleTurnError(memberName, payload.failure)
+        await runtime.onTurnError(memberName, payload.failure)
         return undefined
       }
       return next()
@@ -172,13 +199,14 @@ export class DshAgentComposer {
       readonly role: SwarmMemberRole
       readonly baseSystemPrompt: string
       readonly promptSections?: readonly AssembledPromptSection[]
+      readonly overviewFile?: string
       readonly workspace: WorkspaceDescriptor | null
     },
   ): Promise<void> {
     if (this.registry.hasComposed(agent)) return
     this.registry.markComposed(agent)
-    const orchestrator = this.requireOrchestrator()
-    const tools = buildSwarmToolsForMember(orchestrator, spec.memberName)
+    const runtime = this.requireRuntime()
+    const tools = buildSwarmToolsForMember(runtime.executeTool, spec.memberName)
     const capabilities = getRoleCapabilities({ name: spec.memberName, role: spec.role })
     const narrator = isNarratorMember({ name: spec.memberName, role: spec.role })
 
@@ -199,12 +227,7 @@ export class DshAgentComposer {
     this.registerPromptSections(agent, spec.baseSystemPrompt, spec.promptSections, spec.memberName)
 
     if (spec.workspace !== null && (spec.forked || spec.workspace.kind !== 'inherit')) {
-      const wd = this.ctx.reflect.get('workingDirectory') as
-        | {
-            get?: (session: Agent['session']) => string
-            set?: (target: Agent, path: string) => Promise<string>
-          }
-        | undefined
+      const wd = lookupOptionalService(this.ctx, 'workingDirectory')
       try {
         const matches = () =>
           typeof wd?.get === 'function' && wd.get(agent.session) === spec.workspace?.path
@@ -230,11 +253,11 @@ export class DshAgentComposer {
     if (spec.workspace !== null && spec.workspace.owned && spec.workspace.path.length > 0) {
       grantSessionWritableRoot(this.ctx, agent.session, spec.workspace.path, writableDisposers)
     }
-    if (narrator) {
+    if (narrator && spec.overviewFile !== undefined && spec.overviewFile.length > 0) {
       grantSessionWritableRoot(
         this.ctx,
         agent.session,
-        dirname(orchestrator.board.viewFile),
+        dirname(spec.overviewFile),
         writableDisposers,
       )
     }

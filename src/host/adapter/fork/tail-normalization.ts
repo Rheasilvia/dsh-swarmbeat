@@ -12,11 +12,12 @@ import {
   assertSurfaceToolCallPairing,
   assertToolCallShape,
   collectTurnEndKinds,
-  isNonNegativeSafeInt,
+  findLatestRealTurnEndIndex,
   isRecord,
-  makeForkValidationHeader,
+  validateContiguousSessionEvents,
   validateForkSessionPrefix,
-} from './fork-prefix-validation.ts'
+  type ForkValidationCompat,
+} from './validation.ts'
 
 export interface NormalizeForkPrefixInput {
   readonly sourceName: string
@@ -31,6 +32,12 @@ export interface NormalizedForkPrefix {
   readonly inheritedEventCount: number
   readonly parentEndSeq: number
   readonly repaired: boolean
+}
+
+interface PendingToolEntry {
+  readonly turn: number
+  readonly step: number
+  started: boolean
 }
 
 function failUnsupported(sourceName: string, detail: string): ForkBoundaryResult<never> {
@@ -102,18 +109,15 @@ function remapEventForSeq(
   return next as unknown as SessionEvent
 }
 
-interface PendingToolEntry {
-  readonly turn: number
-  readonly step: number
-  started: boolean
-}
-
-function repairClosedTurns(events: readonly SessionEvent[]): {
+function repairClosedTurns(
+  events: readonly SessionEvent[],
+  compat: ForkValidationCompat,
+): {
   readonly events: readonly SessionEvent[]
   readonly parentEndSeq: number
   readonly repaired: boolean
 } {
-  const turnEndKindsByStart = collectTurnEndKinds(events)
+  const turnEndKindsByStart = collectTurnEndKinds(events, compat)
   const recovery = new ToolCallRecovery({ kind: 'interrupted' })
   const pendingTools = new Map<string, PendingToolEntry>()
   const output: SessionEvent[] = []
@@ -155,7 +159,7 @@ function repairClosedTurns(events: readonly SessionEvent[]): {
       const kind = turnEndKindsByStart.get(i)
       currentTurnRepairable = kind !== undefined && isRepairableTurnEndKind(kind)
     } else if (event.type === 'step/start') {
-      const { turn, step } = assertStepBoundaryShape(event)
+      const { turn, step } = assertStepBoundaryShape(event, compat)
       if (openTurn === null || turn !== openTurn || openStep !== null) {
         throw new Error(
           `step/start at seq ${String(event.seq)} has invalid turn/step state (openTurn=${String(openTurn)}, openStep=${String(openStep)})`,
@@ -164,7 +168,7 @@ function repairClosedTurns(events: readonly SessionEvent[]): {
       closeOrFailPendingToolCalls(`step/start seq ${String(event.seq)}`)
       openStep = step
     } else if (event.type === 'step/end') {
-      const { turn, step } = assertStepBoundaryShape(event)
+      const { turn, step } = assertStepBoundaryShape(event, compat)
       if (openTurn === null || openStep === null || turn !== openTurn || step !== openStep) {
         throw new Error(
           `step/end at seq ${String(event.seq)} does not match open turn/step (${String(openTurn)}/${String(openStep)})`,
@@ -225,14 +229,17 @@ function repairClosedTurns(events: readonly SessionEvent[]): {
         })
       }
     } else if (event.type === 'tool/call') {
-      const { turn, step, callId } = assertToolCallShape(event)
+      const { turn, step, callId } = assertToolCallShape(event, compat)
       const entry = pendingTools.get(callId)
       if (entry === undefined || entry.started || entry.turn !== turn || entry.step !== step) {
         throw new Error(`orphan or duplicate tool/call ${JSON.stringify(callId)}`)
       }
       entry.started = true
     } else if (event.type === 'tool/result') {
-      if (!isNonNegativeSafeInt(event.data.turn) || !isNonNegativeSafeInt(event.data.step)) {
+      if (
+        !compat.isNonNegativeSafeInt(event.data.turn) ||
+        !compat.isNonNegativeSafeInt(event.data.step)
+      ) {
         throw new Error(`tool/result at seq ${String(event.seq)} has invalid turn/step`)
       }
       if (event.surfaceOp === 'append') {
@@ -263,75 +270,44 @@ function repairClosedTurns(events: readonly SessionEvent[]): {
   }
 }
 
-export function normalizeCompletedTurnForkPrefix(
-  input: NormalizeForkPrefixInput,
+function resolveValidationId(sourceSessionId: string): SessionId {
+  return (sourceSessionId.length > 0 ? sourceSessionId : 'fork-prefix-validation') as SessionId
+}
+
+export function normalizeValidatedForkPrefix(
+  input: {
+    readonly sourceName: string
+    readonly sourceSessionId: string
+    readonly events: readonly SessionEvent[]
+    readonly projections?: readonly SessionMessageProjection[]
+  },
+  compat: ForkValidationCompat,
 ): ForkBoundaryResult<NormalizedForkPrefix> {
-  const limit =
-    input.exclusiveOffset !== undefined
-      ? Math.min(input.events.length, Math.max(0, input.exclusiveOffset))
-      : input.events.length
-
-  let lastTurnEndIndex = -1
-  for (let i = 0; i < limit; i += 1) {
-    const event = input.events[i]
-    if (!isRecord(event)) {
-      return failUnsupported(input.sourceName, `event at index ${String(i)} has invalid envelope`)
-    }
-    if (Number(event.seq) !== i) {
-      return failUnsupported(
-        input.sourceName,
-        `event at index ${String(i)} has seq ${String(event.seq)} (expected ${String(i)})`,
-      )
-    }
-    if (event.type === 'turn/end') {
-      lastTurnEndIndex = i
-    }
-  }
-
-  const validationId = (
-    input.sourceSessionId.length > 0 ? input.sourceSessionId : 'fork-prefix-validation'
-  ) as SessionId
+  const validationId = resolveValidationId(input.sourceSessionId)
   const projections = input.projections ?? []
-
-  if (lastTurnEndIndex < 0) {
-    const openBounded = Object.freeze(input.events.slice(0, limit))
-    try {
-      validateForkSessionPrefix(
-        validationId,
-        makeForkValidationHeader(validationId, false),
-        openBounded,
-        SessionLogOffset(0),
-        projections,
-      )
-    } catch (error) {
-      return failUnsupported(
-        input.sourceName,
-        error instanceof Error ? error.message : String(error),
-      )
-    }
-    return noEndedTurn(input.sourceName)
-  }
-
-  const sliced = Object.freeze(input.events.slice(0, lastTurnEndIndex + 1))
-  const header = makeForkValidationHeader(validationId, true)
+  const header = compat.buildSessionHeader(validationId, true)
 
   try {
     const initialChecked = validateForkSessionPrefix(
       validationId,
       header,
-      sliced,
-      SessionLogOffset(sliced.length),
+      input.events,
+      SessionLogOffset(input.events.length),
       projections,
+      compat,
     )
-    const repairedPrefix = repairClosedTurns(initialChecked)
-    const validatedEvents = validateForkSessionPrefix(
-      validationId,
-      header,
-      repairedPrefix.events,
-      SessionLogOffset(repairedPrefix.events.length),
-      projections,
-    )
-    assertSurfaceToolCallPairing(validatedEvents, projections)
+    const repairedPrefix = repairClosedTurns(initialChecked, compat)
+    const validatedEvents = repairedPrefix.repaired
+      ? validateForkSessionPrefix(
+          validationId,
+          header,
+          repairedPrefix.events,
+          SessionLogOffset(repairedPrefix.events.length),
+          projections,
+          compat,
+        )
+      : initialChecked
+    assertSurfaceToolCallPairing(validatedEvents, projections, compat)
 
     return {
       ok: true,
@@ -345,4 +321,52 @@ export function normalizeCompletedTurnForkPrefix(
   } catch (error) {
     return failUnsupported(input.sourceName, error instanceof Error ? error.message : String(error))
   }
+}
+
+export function normalizeCompletedTurnForkPrefix(
+  input: NormalizeForkPrefixInput,
+  compat: ForkValidationCompat,
+): ForkBoundaryResult<NormalizedForkPrefix> {
+  const limit =
+    input.exclusiveOffset !== undefined
+      ? Math.min(input.events.length, Math.max(0, input.exclusiveOffset))
+      : input.events.length
+
+  const checked = validateContiguousSessionEvents(input.events, limit)
+  if (!checked.ok) {
+    return failUnsupported(input.sourceName, checked.detail)
+  }
+
+  const lastTurnEndIndex = findLatestRealTurnEndIndex(checked.events)
+  const projections = input.projections ?? []
+
+  if (lastTurnEndIndex < 0) {
+    const validationId = resolveValidationId(input.sourceSessionId)
+    try {
+      validateForkSessionPrefix(
+        validationId,
+        compat.buildSessionHeader(validationId, false),
+        checked.events,
+        SessionLogOffset(0),
+        projections,
+        compat,
+      )
+    } catch (error) {
+      return failUnsupported(
+        input.sourceName,
+        error instanceof Error ? error.message : String(error),
+      )
+    }
+    return noEndedTurn(input.sourceName)
+  }
+
+  return normalizeValidatedForkPrefix(
+    {
+      sourceName: input.sourceName,
+      sourceSessionId: input.sourceSessionId,
+      events: Object.freeze(checked.events.slice(0, lastTurnEndIndex + 1)),
+      ...(input.projections !== undefined ? { projections: input.projections } : {}),
+    },
+    compat,
+  )
 }

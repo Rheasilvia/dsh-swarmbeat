@@ -1,14 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type { Session } from '@deepseek-ai/dsh-session'
 import { SwarmAddCodedError } from '@host/swarm'
-
-export interface AgentPresetsServiceLike {
-  readonly composedPreset?: (ctx: Context) => string | undefined
-  readonly composeFrom?: (childCtx: Context, parentCtx: Context) => string | undefined
-  readonly presetForSession?: (session: Session) => string | null
-  readonly mount?: (ctx: Context, id?: string) => Promise<unknown>
-}
+import { lookupOptionalService, type DshAgentPresetsService } from '../dsh-compat.ts'
 
 export function failBoundary(message: string, cause?: unknown): never {
   throw cause === undefined
@@ -24,24 +17,8 @@ export function tryBoundary<T>(prefix: string, run: () => T): T {
   }
 }
 
-function readServiceFrom(ctx: Context, name: string): unknown {
-  const record = ctx as unknown as {
-    readonly get?: (key: string) => unknown
-    readonly reflect?: { readonly get?: (key: string) => unknown }
-  }
-  return typeof record.get === 'function' ? record.get.call(ctx, name) : record.reflect?.get?.(name)
-}
-
-export function lookupOptionalService<T>(
-  primaryCtx: Context,
-  fallbackCtx: Context,
-  name: string,
-): T | undefined {
-  return (readServiceFrom(primaryCtx, name) ?? readServiceFrom(fallbackCtx, name)) as T | undefined
-}
-
 export function captureAgentPreset(
-  agentPresets: AgentPresetsServiceLike | undefined,
+  agentPresets: DshAgentPresetsService | undefined,
   delegatingParent: Agent,
 ): string | undefined {
   if (agentPresets === undefined) return undefined
@@ -69,7 +46,7 @@ export function applyAgentPreset(
   childCtx: Context,
   delegatingParent: Agent,
   agentPreset: string | undefined,
-  agentPresets: AgentPresetsServiceLike | undefined,
+  agentPresets: DshAgentPresetsService | undefined,
 ): void {
   if (agentPreset === undefined || agentPresets === undefined) return
   if (typeof agentPresets.composeFrom !== 'function') {
@@ -98,15 +75,15 @@ function lookupAgentPresets(
   childCtx: Context,
   referenceParentCtx: Context,
   hostCtx: Context,
-): AgentPresetsServiceLike | undefined {
+): DshAgentPresetsService | undefined {
   return (
-    lookupOptionalService<AgentPresetsServiceLike>(childCtx, hostCtx, 'agentPresets') ??
-    lookupOptionalService<AgentPresetsServiceLike>(referenceParentCtx, hostCtx, 'agentPresets')
+    lookupOptionalService(childCtx, 'agentPresets', hostCtx) ??
+    lookupOptionalService(referenceParentCtx, 'agentPresets', hostCtx)
   )
 }
 
 function verifyResumedPresetBound(
-  agentPresets: AgentPresetsServiceLike,
+  agentPresets: DshAgentPresetsService,
   childCtx: Context,
   expected?: string,
 ): void {
@@ -122,7 +99,7 @@ function verifyResumedPresetBound(
 }
 
 async function mountDefaultPreset(
-  agentPresets: AgentPresetsServiceLike,
+  agentPresets: DshAgentPresetsService,
   childCtx: Context,
 ): Promise<void> {
   if (typeof agentPresets.mount !== 'function') {
@@ -133,7 +110,7 @@ async function mountDefaultPreset(
 }
 
 async function mountResumedPresetWithFallback(
-  agentPresets: AgentPresetsServiceLike,
+  agentPresets: DshAgentPresetsService,
   childCtx: Context,
   recordedPreset: string | undefined,
 ): Promise<void> {

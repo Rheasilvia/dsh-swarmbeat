@@ -1,6 +1,8 @@
 pnpm exec lint-staged
 pnpm run verify:no-comments
+pnpm run verify:naming
 pnpm run lint:boundaries
 pnpm run lint
 pnpm run typecheck
+pnpm run build
 pnpm run test

@@ -6,7 +6,6 @@ import {
   buildMonitorTickPrompt,
   buildSystemPrompt,
   DEFAULT_PROMPT_CAPABILITIES,
-  renderPromptTemplate,
 } from '@shared/prompts'
 
 const FORBIDDEN_DRIFT_PATTERNS = [
@@ -21,38 +20,32 @@ const FORBIDDEN_DRIFT_PATTERNS = [
   '%[1]s',
 ] as const
 
-describe('renderPromptTemplate', () => {
-  it('interpolates declared placeholders and preserves single-brace JSON blocks', () => {
-    const template = [
-      'Hello @{{name}} ({{role}})',
-      '```json',
-      '{ "goal": "ship", "threads": [{ "status": "active" }] }',
-      '```',
-    ].join('\n')
-
-    const rendered = renderPromptTemplate(template, {
-      name: 'narrator',
-      role: 'narrator',
-    })
-
-    expect(rendered).toContain('Hello @narrator (narrator)')
-    expect(rendered).toContain('{ "goal": "ship", "threads": [{ "status": "active" }] }')
-  })
-
-  it('throws when a placeholder variable is unresolved', () => {
-    expect(() => renderPromptTemplate('Path: {{missingVar}}', {})).toThrow(
-      /Unresolved prompt template placeholder.*missingVar/,
-    )
-  })
-})
-
 describe('assembleSystemPrompt', () => {
-  it('removes legacy monolithic prompt exports', () => {
+  it('removes legacy monolithic and internal template exports while keeping ADR-0014 §5 API', () => {
     expect('COORDINATOR_MANUAL' in promptsModule).toBe(false)
     expect('WORKER_SECTION' in promptsModule).toBe(false)
     expect('MONITOR_SKILL' in promptsModule).toBe(false)
     expect('NARRATOR_SKILL' in promptsModule).toBe(false)
     expect('buildWorkerSection' in promptsModule).toBe(false)
+    expect('renderPromptTemplate' in promptsModule).toBe(false)
+    expect(typeof assembleSystemPrompt).toBe('function')
+    expect(typeof buildSystemPrompt).toBe('function')
+    expect(typeof buildMonitorTickPrompt).toBe('function')
+    expect(DEFAULT_PROMPT_CAPABILITIES).toBeDefined()
+  })
+
+  it('interpolates runtime placeholders and preserves single-brace JSON blocks', () => {
+    const narrator = assembleSystemPrompt({
+      role: 'narrator',
+      name: 'narrator-1',
+      overviewFile: '/tmp/swarm/$view.json',
+    })
+    const runtimeText = narrator.sections[1]?.text ?? ''
+    expect(runtimeText).toContain('@narrator-1')
+    expect(runtimeText).toContain('`narrator`')
+    expect(runtimeText).toContain('/tmp/swarm/$view.json')
+    expect(runtimeText).not.toMatch(/\{\{[^}]+\}\}/)
+    expect(narrator.sections[0]?.text).toContain('"version": 1')
   })
 
   it('uses DSH-compatible default capabilities', () => {

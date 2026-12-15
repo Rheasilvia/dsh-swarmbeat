@@ -3,11 +3,12 @@ import { join } from 'node:path'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import { DshAgentAdapter } from '@host/adapter'
+import { DshAgentAdapter, type DshAdapterRuntime } from '@host/adapter'
 import { Board } from '@host/board'
 import { SwarmOrchestrator } from '@host/swarm'
 import type { SwarmPluginConfig } from './config.ts'
 import { resolveSwarmRootDir } from './config.ts'
+import { lookupOptionalService } from './dsh-compat.ts'
 import { registerSwarmHttpRoutes, type SwarmLookupProvider } from './http-api.ts'
 import { registerSwarmProjection } from './projection.ts'
 
@@ -21,6 +22,33 @@ interface SwarmEntry {
   readonly rootSessionId: string
   readonly orchestrator: SwarmOrchestrator
   readonly adapter: DshAgentAdapter
+}
+
+function createSwarmRuntimeBridge(orchestrator: SwarmOrchestrator): DshAdapterRuntime {
+  return {
+    resolveMember: (memberName) => orchestrator.board.member(memberName),
+    assembleMemberPrompt: (target) => orchestrator.assembleMemberPrompt(target),
+    recordLastTurnEnd: (memberName, lastTurnEnd) => {
+      orchestrator.recordLastTurnEnd(memberName, lastTurnEnd)
+    },
+    onTurnStart: (memberName) => {
+      orchestrator.onTurnStart(memberName)
+    },
+    onTurnStopping: (memberName, onBlocked) => {
+      const guard = orchestrator.checkStop(memberName)
+      if (!guard.allow) {
+        onBlocked(guard.note)
+        return Promise.resolve()
+      }
+      return orchestrator.settleAfterTurn(memberName).then(() => undefined)
+    },
+    onTurnError: (memberName, error) => orchestrator.handleTurnError(memberName, error),
+    onTurnAborted: (memberName) => {
+      orchestrator.handleTurnAborted(memberName)
+    },
+    executeTool: (memberName, toolName, rawArgs) =>
+      orchestrator.executeTool(memberName, toolName, rawArgs),
+  }
 }
 
 export class AgySwarmService extends Service implements SwarmLookupProvider {
@@ -149,13 +177,14 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
       dir: rootDir,
       swarmId,
       workspaceRoot,
+      defaultWorkspaceMode: this.pluginConfig.defaultWorkspaceMode,
       maxLiveWorkers: this.pluginConfig.maxLiveWorkers,
       coordinatorCoalesceMs: 1_200,
       openBoardCommand: '',
       adapter,
     })
     try {
-      adapter.attachOrchestrator(orchestrator)
+      adapter.bindRuntime(createSwarmRuntimeBridge(orchestrator))
 
       const currentSelection = rootAgent.model.current()
       if (orchestrator.board.finished) {
@@ -209,8 +238,7 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
   }
 
   private resolveWorkspaceRoot(agent: Agent): string {
-    const wd = this.ctx.reflect.get('workingDirectory') as
-      { readonly get?: (session: Agent['session']) => string } | undefined
+    const wd = lookupOptionalService(this.ctx, 'workingDirectory')
     if (wd !== undefined && typeof wd.get === 'function') {
       try {
         return wd.get(agent.session)

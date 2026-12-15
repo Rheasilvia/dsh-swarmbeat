@@ -1,9 +1,9 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, expectTypeOf, it } from 'vitest'
 import { SWARM_MAX_POST_BYTES } from '@shared'
-import { Board, createBoard } from '@host/board'
+import { Board } from '@host/board'
 
 const createdDirs: string[] = []
 
@@ -13,9 +13,9 @@ function makeTempDir(): string {
   return dir
 }
 
-async function setupBoard(): Promise<{ readonly board: Board; readonly dir: string }> {
+function setupBoard(): { readonly board: Board; readonly dir: string } {
   const dir = makeTempDir()
-  const board = await createBoard({ dir, swarmId: 'test-swarm', workspaceRoot: dir })
+  const board = new Board({ dir, swarmId: 'test-swarm', workspaceRoot: dir })
   board.addMember({
     name: 'coordinator',
     role: 'coordinator',
@@ -49,7 +49,7 @@ afterEach(() => {
 
 describe('board package', () => {
   it('appends ordered durable records and omits persisted mentions/via_channel on disk', async () => {
-    const { board, dir } = await setupBoard()
+    const { board, dir } = setupBoard()
     const first = await board.append({ agent: 'coordinator', text: '@alpha one' })
     const second = await board.append({ agent: 'alpha', text: 'two' })
     expect(first.seq).toBe(1)
@@ -71,7 +71,7 @@ describe('board package', () => {
   })
 
   it('advances cursor only across returned messages under a byte cap', async () => {
-    const { board } = await setupBoard()
+    const { board } = setupBoard()
     for (let i = 1; i <= 6; i++) {
       await board.append({ agent: 'coordinator', text: `message-${String(i)}-${'x'.repeat(80)}` })
     }
@@ -91,7 +91,7 @@ describe('board package', () => {
 
   it('rejects placeholders and oversized messages without consuming seq', async () => {
     expect(SWARM_MAX_POST_BYTES).toBe(65536)
-    const { board } = await setupBoard()
+    const { board } = setupBoard()
     await expect(board.append({ agent: 'coordinator', text: '@name take this' })).rejects.toThrow(
       /placeholder mention/,
     )
@@ -112,7 +112,7 @@ describe('board package', () => {
   })
 
   it('validates post preflight with placeholder rejection and additionalRosterNames', async () => {
-    const { board } = await setupBoard()
+    const { board } = setupBoard()
     expect(() => board.validatePost({ agent: 'coordinator', text: '@worker do slice' })).toThrow(
       /placeholder mention/,
     )
@@ -130,7 +130,7 @@ describe('board package', () => {
   })
 
   it('reconstructs channels from control records without channels.json and preserves history', async () => {
-    const { board, dir } = await setupBoard()
+    const { board, dir } = setupBoard()
     expect(existsSync(join(dir, 'channels.json'))).toBe(false)
     await board.createChannel({ name: 'parser', topic: 'parser work', by: 'coordinator' })
     await board.subscribe({ name: 'alpha', channel: 'parser', by: 'coordinator' })
@@ -168,7 +168,7 @@ describe('board package', () => {
   })
 
   it('tolerates a torn final JSONL line on reload', async () => {
-    const { board, dir } = await setupBoard()
+    const { board, dir } = setupBoard()
     await board.append({ agent: 'coordinator', text: 'durable line' })
     board.close()
 
@@ -182,7 +182,7 @@ describe('board package', () => {
   })
 
   it('persists strictly 15 native fields in members.json and omits killed/auxiliary roles from status/graph', async () => {
-    const { board, dir } = await setupBoard()
+    const { board, dir } = setupBoard()
     board.addMember({ name: 'narrator', role: 'narrator', conversation_id: 'cn' })
     board.addMember({ name: 'monitor', role: 'monitor', conversation_id: 'cm' })
     await board.createChannel({ name: 'parser', topic: 'parser', by: 'coordinator' })
@@ -194,7 +194,7 @@ describe('board package', () => {
     const unsubChange = board.onChange(() => {
       changeEvents += 1
     })
-    board.setPaused('alpha', true)
+    board.transitionMember('alpha', { type: 'set_paused', paused: true })
     expect(board.member('alpha')?.phase).toBe('paused')
     expect(changeEvents).toBe(1)
     unsubChange()
@@ -203,6 +203,17 @@ describe('board package', () => {
     board.updateMemberMetadata('beta', { fork_of: 'coordinator' })
     board.transitionMember('beta', { type: 'kill' })
     expect(board.member('beta')?.phase).toBe('killed')
+
+    const runtimeDisk = JSON.parse(readFileSync(join(dir, 'runtime.json'), 'utf8')) as {
+      swarm_id: string
+      created_at: string
+      finished: boolean
+      members: Record<string, Record<string, unknown>>
+    }
+    expect(runtimeDisk.swarm_id).toBe('test-swarm')
+    expect(runtimeDisk.finished).toBe(true)
+    expect(runtimeDisk.members['alpha']?.['paused']).toBe(true)
+    expect(runtimeDisk.members['beta']?.['fork_of']).toBe('coordinator')
 
     const disk = JSON.parse(readFileSync(join(dir, 'members.json'), 'utf8')) as {
       title: string
@@ -233,7 +244,10 @@ describe('board package', () => {
     expect(status.killedCount).toBe(1)
     expect(status.finished).toBe(true)
     expect(status.members.some((m) => m.name === 'beta')).toBe(false)
-    expect(status.members.find((m) => m.name === 'alpha')?.state).toBe('waiting')
+    const alphaStatus = status.members.find((m) => m.name === 'alpha')
+    expect(alphaStatus?.state).toBe('waiting')
+    expect(alphaStatus?.last_post).toMatch(/^#4 /)
+    expect(board.lastPostOf('alpha')?.seq).toBe(4)
 
     const projection = board.projectionSummary()
     expect(projection.counts.live).toBe(4)
@@ -241,6 +255,7 @@ describe('board package', () => {
     const killedBeta = projection.members.find((m) => m.name === 'beta')
     expect(killedBeta?.killed).toBe(true)
     expect(killedBeta?.state).toBe('killed')
+    expect(killedBeta?.last_post).toBe('—')
 
     const graph = board.graph()
     expect(graph.nodes.some((n) => n.id === 'narrator' || n.id === 'monitor')).toBe(false)
@@ -251,22 +266,40 @@ describe('board package', () => {
     board.close()
   })
 
-  it('enforces live worker cap and permanent killed name reservation', async () => {
-    const { board } = await setupBoard()
-    expect(() => board.validateAdd('alpha')).toThrow(/already has a member/)
-    expect(() => board.validateAdd('All')).toThrow(/invalid worker name/)
-    expect(() => board.validateAdd('coordinator-1')).toThrow(/invalid worker name/)
-    expect(() => board.validateAdd('main')).not.toThrow()
-    expect(() => board.validateAdd('here')).not.toThrow()
-    expect(() => board.validateAdd('gamma', { maxLiveWorkers: 2 })).toThrow(/live worker/)
+  it('tracks live worker count, retains killed members permanently across reload, and exposes a narrowed seam', async () => {
+    const { board, dir } = setupBoard()
+    expect(board.liveWorkerCount()).toBe(2)
+    expect(board.workers().map((m) => m.name)).toEqual(['alpha', 'beta'])
     board.transitionMember('beta', { type: 'kill' })
-    expect(() => board.validateAdd('beta')).toThrow(/already has a member/)
-    expect(() => board.validateAdd('gamma', { maxLiveWorkers: 2 })).not.toThrow()
+    expect(board.liveWorkerCount()).toBe(1)
+    expect(board.workers().map((m) => m.name)).toEqual(['alpha'])
+    expect(board.workers({ includeKilled: true }).map((m) => m.name)).toEqual(['alpha', 'beta'])
+    expect(board.member('beta')?.killed).toBe(true)
     board.close()
+
+    const reloaded = new Board({ dir, swarmId: 'test-swarm', workspaceRoot: dir })
+    expect(reloaded.liveWorkerCount()).toBe(1)
+    expect(reloaded.member('beta')?.killed).toBe(true)
+    reloaded.close()
+
+    type RemovedBoardKey = Extract<
+      keyof Board,
+      | 'validateName'
+      | 'validateChannelName'
+      | 'validateAdd'
+      | 'stateOf'
+      | 'parkedOn'
+      | 'hasChannel'
+      | 'isPaused'
+      | 'persistMembers'
+      | 'persistRuntime'
+      | 'setPaused'
+    >
+    expectTypeOf<RemovedBoardKey>().toBeNever()
   })
 
   it('atomically reads and writes overview view.json', async () => {
-    const { board } = await setupBoard()
+    const { board } = setupBoard()
     expect(board.readOverviewView()).toBeNull()
     board.writeOverviewViewAtomic({
       version: 1,
@@ -288,7 +321,7 @@ describe('board package', () => {
   })
 
   it('serializes concurrent posts and channel control records with monotonic seq', async () => {
-    const { board, dir } = await setupBoard()
+    const { board, dir } = setupBoard()
     await Promise.all([
       board.append({ agent: 'coordinator', text: 'first post' }),
       board.createChannel({ name: 'backend', topic: 'backend', by: 'coordinator' }),

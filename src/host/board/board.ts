@@ -8,7 +8,6 @@ import type {
   SwarmChannelInfo,
   SwarmGraphSnapshot,
   SwarmMemberRecord,
-  SwarmMemberState,
   SwarmOverviewView,
   SwarmProjectionSnapshot,
   SwarmStatusSnapshot,
@@ -17,8 +16,6 @@ import { ChannelRegistry } from './channels.ts'
 import { BoardLog } from './log.ts'
 import {
   decorateBoardMessage,
-  memberParkedOn,
-  memberStateOf,
   messageConcernsMember,
   readMemberBoard,
   visibleMessagesForMember,
@@ -46,7 +43,7 @@ import type {
   ReadBoardResult,
   ValidatePostInput,
 } from './types.ts'
-import { prepareBoardPost, validateChannelNameInput } from './validation.ts'
+import { prepareBoardPost } from './validation.ts'
 import { ensureDir } from './fs-store.ts'
 
 export class Board {
@@ -129,14 +126,6 @@ export class Board {
     this.roster.setFinished(finished)
   }
 
-  persistMembers(): void {
-    this.roster.persistMembers()
-  }
-
-  persistRuntime(): void {
-    this.roster.persistRuntime()
-  }
-
   coordinator(): SwarmMemberRecord | null {
     return this.member('coordinator')
   }
@@ -167,16 +156,6 @@ export class Board {
 
   homeChannelOf(memberOrName: SwarmMemberRecord | string): string {
     return this.channelRegistry.homeChannelOf(memberOrName)
-  }
-
-  isPaused(memberOrName: SwarmMemberRecord | string): boolean {
-    const member = typeof memberOrName === 'string' ? this.member(memberOrName) : memberOrName
-    return member !== null && member.paused
-  }
-
-  setPaused(name: string, paused: boolean): void {
-    if (this.member(name) === null) return
-    this.transitionMember(name, { type: 'set_paused', paused })
   }
 
   addMember(input: AddMemberInput): SwarmMemberRecord {
@@ -216,21 +195,6 @@ export class Board {
 
   markParkBlocked(name: string, seq: number): void {
     this.roster.markParkBlocked(name, seq)
-  }
-
-  validateName(name: string): void {
-    this.roster.validateName(name)
-  }
-
-  validateAdd(
-    name: string,
-    options: { readonly by?: string; readonly maxLiveWorkers?: number } = {},
-  ): void {
-    this.roster.validateAdd(name, options)
-  }
-
-  validateChannelName(channel: string): string {
-    return validateChannelNameInput(channel)
   }
 
   validatePost(input: ValidatePostInput): { readonly body: string; readonly channel: string } {
@@ -311,20 +275,8 @@ export class Board {
     return this.log.lastPostOf(name)
   }
 
-  stateOf(member: SwarmMemberRecord | null | undefined): SwarmMemberState {
-    return memberStateOf(member)
-  }
-
-  parkedOn(member: SwarmMemberRecord | null | undefined): string {
-    return memberParkedOn(member)
-  }
-
   status(): SwarmStatusSnapshot {
     return buildStatusSnapshot(this.readView())
-  }
-
-  hasChannel(name: string): boolean {
-    return this.channelRegistry.hasChannel(name)
   }
 
   getChannel(name: string): SwarmChannelInfo | null {
@@ -390,11 +342,4 @@ export class Board {
       channelsMap: this.channelRegistry.channelsMap,
     }
   }
-}
-
-export async function createBoard(options: BoardOptions): Promise<Board> {
-  const board = new Board(options)
-  board.persistMembers()
-  board.persistRuntime()
-  return board
 }

@@ -8,6 +8,8 @@ import type {
   ForkSourceState,
   PreparedForkSnapshot,
   SwarmAgentAdapter,
+  SwarmMemberPrompt,
+  SwarmPromptTarget,
   SwarmTurnDelivery,
 } from './adapter.ts'
 import {
@@ -17,6 +19,27 @@ import {
 } from './orchestrator/helpers.ts'
 import { SwarmAddCodedError } from './orchestrator/add-preflight.ts'
 import { SwarmOrchestrator } from './orchestrator/orchestrator.ts'
+import type {
+  SwarmActionToolOutcome,
+  SwarmAddFailure,
+  SwarmAddPartialFailure,
+  SwarmAddPreflightErrorCode,
+  SwarmAddSuccess,
+  SwarmAddToolOutcome,
+  SwarmChannelActionResult,
+  SwarmChannelToolOutcome,
+  SwarmKillToolOutcome,
+  SwarmModelsToolOutcome,
+  SwarmModelToolOutcome,
+  SwarmPostMessageToolOutcome,
+  SwarmReadBoardToolOutcome,
+  SwarmStatusToolOutcome,
+  SwarmTitleToolOutcome,
+  SwarmToolExecutor,
+  SwarmToolOutcome,
+  SwarmToolOutcomeMap,
+  SwarmWaitToolOutcome,
+} from './orchestrator/tool-outcomes.ts'
 
 export { isQuotaError, SwarmAddCodedError, SwarmOrchestrator }
 
@@ -30,7 +53,28 @@ export type {
   ForkSourceSpec,
   ForkSourceState,
   PreparedForkSnapshot,
+  SwarmActionToolOutcome,
+  SwarmAddFailure,
+  SwarmAddPartialFailure,
+  SwarmAddPreflightErrorCode,
+  SwarmAddSuccess,
+  SwarmAddToolOutcome,
   SwarmAgentAdapter,
+  SwarmChannelActionResult,
+  SwarmChannelToolOutcome,
+  SwarmKillToolOutcome,
+  SwarmMemberPrompt,
+  SwarmModelsToolOutcome,
+  SwarmModelToolOutcome,
   SwarmOrchestratorOptions,
+  SwarmPostMessageToolOutcome,
+  SwarmPromptTarget,
+  SwarmReadBoardToolOutcome,
+  SwarmStatusToolOutcome,
+  SwarmTitleToolOutcome,
+  SwarmToolExecutor,
+  SwarmToolOutcome,
+  SwarmToolOutcomeMap,
   SwarmTurnDelivery,
+  SwarmWaitToolOutcome,
 }

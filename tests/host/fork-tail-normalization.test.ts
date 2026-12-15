@@ -1,3 +1,5 @@
+import { Context } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import {
   createAssistantMessage,
   createDeveloperMessage,
@@ -15,15 +17,14 @@ import {
   TOOL_NOT_STARTED,
   TOOL_OUTCOME_UNKNOWN,
   type SessionEvent,
+  type SessionHeader,
   type SessionId,
 } from '@deepseek-ai/dsh-session'
 import { Session, validateSessionLog } from '@deepseek-ai/dsh-session-store'
-import { describe, expect, it } from 'vitest'
-import {
-  buildSessionHeaderFallback,
-  checkSessionLogFallback,
-  normalizeCompletedTurnForkPrefix,
-} from '@host/adapter'
+import { describe, expect, it, vi } from 'vitest'
+import type { SwarmMemberRecord } from '@shared'
+import { DshAgentAdapter, type DshAgentAdapterOptions } from '@host/adapter'
+import type { ForkBoundaryResult, PreparedForkSnapshot } from '@host/swarm'
 
 function makeUserEvent(seq: number, text: string, time = 1_700_000_000_000 + seq): SessionEvent {
   const message: UserMessage = createUserMessage({
@@ -107,11 +108,108 @@ function constructChildSession(
   return Session.fromData(data as never, { mode: 'create' })
 }
 
-describe('normalizeCompletedTurnForkPrefix', () => {
-  it('returns no_ended_turn for empty, metadata-only, and open-first-turn logs', () => {
-    const empty = normalizeCompletedTurnForkPrefix({
+function makeLiveAgent(sessionId: string, events: readonly SessionEvent[]): Agent {
+  return {
+    id: sessionId as SessionId,
+    session: {
+      id: sessionId as SessionId,
+      get seq() {
+        return SessionLogOffset(events.length)
+      },
+      snapshotEvents(from = 0, to = events.length) {
+        return Object.freeze(events.slice(Number(from), Number(to)))
+      },
+    },
+  } as unknown as Agent
+}
+
+function makeSourceMember(
+  name: string,
+  sessionId: string,
+  overrides: Partial<SwarmMemberRecord> = {},
+): SwarmMemberRecord {
+  return {
+    name,
+    role: 'worker',
+    conversation_id: sessionId,
+    dsh_session_id: sessionId,
+    model: 'mock-fast',
+    desired_model: 'mock-fast',
+    applied_model: 'mock-fast',
+    desired_state: 'working',
+    wake_mode: 'mentions',
+    wait_since: 0,
+    last_read_seq: 0,
+    last_nudged_seq: 0,
+    last_park_blocked_seq: 0,
+    killed: false,
+    added_by: 'coordinator',
+    channels: ['general'],
+    phase: 'running',
+    status: 'working',
+    paused: false,
+    finished: false,
+    fork_of: null,
+    workspace: null,
+    boardToolsUnlocked: true,
+    step_count: 0,
+    created_at: '2026-01-01T00:00:00.000Z',
+    updated_at: '2026-01-01T00:00:00.000Z',
+    ...overrides,
+  }
+}
+
+function snapshotEventsOf(snapshot: PreparedForkSnapshot): readonly SessionEvent[] {
+  expect(Array.isArray(snapshot.payload)).toBe(true)
+  return snapshot.payload as readonly SessionEvent[]
+}
+
+async function prepareForkViaAdapter(input: {
+  readonly sourceName: string
+  readonly sourceSessionId: string
+  readonly events: readonly SessionEvent[]
+  readonly postCursorEvents?: readonly SessionEvent[]
+  readonly adapterOptions?: DshAgentAdapterOptions
+  readonly persisted?: boolean
+  readonly memberOverrides?: Partial<SwarmMemberRecord>
+}): Promise<ForkBoundaryResult<PreparedForkSnapshot>> {
+  const ctx = new Context()
+  const mutableEvents = [...input.events]
+  const rootAgent = makeLiveAgent(input.sourceSessionId, mutableEvents)
+  if (input.persisted === true) {
+    ctx.provide('sessionPersistence', {
+      open: async (id: string) => ({
+        header: { id },
+        read: async () => ({ events: mutableEvents }),
+        close: async () => undefined,
+      }),
+    })
+  }
+  const adapter = new DshAgentAdapter(ctx, rootAgent, input.adapterOptions)
+  try {
+    const source = makeSourceMember(
+      input.sourceName,
+      input.sourceSessionId,
+      input.persisted === true
+        ? { status: 'stopped', phase: 'stopped', ...input.memberOverrides }
+        : input.memberOverrides,
+    )
+    const cursor = adapter.captureForkCursor(source)
+    if (!cursor.ok) return cursor
+    if (input.postCursorEvents !== undefined) {
+      mutableEvents.push(...input.postCursorEvents)
+    }
+    return await adapter.prepareForkSnapshot(cursor.value)
+  } finally {
+    adapter.dispose()
+  }
+}
+
+describe('DshAgentAdapter.prepareForkSnapshot', () => {
+  it('returns no_ended_turn for empty, metadata-only, and open-first-turn logs', async () => {
+    const empty = await prepareForkViaAdapter({
       sourceName: 'alpha',
-      sourceSessionId: 'sess-alpha',
+      sourceSessionId: 'sess-alpha-empty',
       events: [],
     })
     expect(empty.ok).toBe(false)
@@ -119,9 +217,9 @@ describe('normalizeCompletedTurnForkPrefix', () => {
       expect(empty.code).toBe('no_ended_turn')
     }
 
-    const metadataOnly = normalizeCompletedTurnForkPrefix({
+    const metadataOnly = await prepareForkViaAdapter({
       sourceName: 'alpha',
-      sourceSessionId: 'sess-alpha',
+      sourceSessionId: 'sess-alpha-meta',
       events: [
         {
           type: 'request/header',
@@ -139,9 +237,9 @@ describe('normalizeCompletedTurnForkPrefix', () => {
       expect(metadataOnly.code).toBe('no_ended_turn')
     }
 
-    const openFirstTurn = normalizeCompletedTurnForkPrefix({
+    const openFirstTurn = await prepareForkViaAdapter({
       sourceName: 'alpha',
-      sourceSessionId: 'sess-alpha',
+      sourceSessionId: 'sess-alpha-open',
       events: [
         { type: 'turn/start', seq: SessionSeq(0), time: 1_700_000_000_000, data: { turn: 1 } },
         makeUserEvent(1, 'hello'),
@@ -154,7 +252,7 @@ describe('normalizeCompletedTurnForkPrefix', () => {
     }
   })
 
-  it('preserves failed and cancelled closed turns through turn/end and excludes later events', () => {
+  it('preserves failed and cancelled closed turns through turn/end and excludes later events', async () => {
     const failedLog: SessionEvent[] = [
       { type: 'turn/start', seq: SessionSeq(0), time: 1_700_000_000_000, data: { turn: 1 } },
       {
@@ -179,27 +277,21 @@ describe('normalizeCompletedTurnForkPrefix', () => {
       makeAssistantTextEvent(7, 2, 1, 'LATER_OPEN_FACT'),
     ]
 
-    const failedNormalized = normalizeCompletedTurnForkPrefix({
+    const failedNormalized = await prepareForkViaAdapter({
       sourceName: 'alpha',
-      sourceSessionId: 'sess-alpha',
+      sourceSessionId: 'sess-alpha-failed',
       events: failedLog,
-      exclusiveOffset: 8,
     })
     expect(failedNormalized.ok).toBe(true)
     if (failedNormalized.ok) {
-      expect(failedNormalized.value.repaired).toBe(false)
-      expect(failedNormalized.value.inheritedEventCount).toBe(6)
-      expect(failedNormalized.value.parentEndSeq).toBe(6)
-      expect(failedNormalized.value.events).toHaveLength(6)
-      expect(failedNormalized.value.events[5]?.type).toBe('turn/end')
-      expect(JSON.stringify(failedNormalized.value.events)).toContain('FAILED_TURN_FACT')
-      expect(JSON.stringify(failedNormalized.value.events)).not.toContain('LATER_OPEN_FACT')
+      const payload = snapshotEventsOf(failedNormalized.value)
+      expect(failedNormalized.value.endSeq).toBe(6)
+      expect(payload).toHaveLength(6)
+      expect(payload[5]?.type).toBe('turn/end')
+      expect(JSON.stringify(payload)).toContain('FAILED_TURN_FACT')
+      expect(JSON.stringify(payload)).not.toContain('LATER_OPEN_FACT')
 
-      const childSession = constructChildSession(
-        'sess-child-failed',
-        failedNormalized.value.events,
-        failedNormalized.value.inheritedEventCount,
-      )
+      const childSession = constructChildSession('sess-child-failed', payload, payload.length)
       expect(childSession.inheritedEventCount).toBe(6)
     }
 
@@ -230,23 +322,23 @@ describe('normalizeCompletedTurnForkPrefix', () => {
       },
     ]
 
-    const cancelledNormalized = normalizeCompletedTurnForkPrefix({
+    const cancelledNormalized = await prepareForkViaAdapter({
       sourceName: 'alpha',
-      sourceSessionId: 'sess-alpha',
-      events: cancelledLog,
-      exclusiveOffset: 7,
+      sourceSessionId: 'sess-alpha-cancelled',
+      events: cancelledLog.slice(0, 7),
+      postCursorEvents: cancelledLog.slice(7),
     })
     expect(cancelledNormalized.ok).toBe(true)
     if (cancelledNormalized.ok) {
-      expect(cancelledNormalized.value.repaired).toBe(false)
-      expect(cancelledNormalized.value.inheritedEventCount).toBe(6)
-      expect(cancelledNormalized.value.parentEndSeq).toBe(6)
-      expect(JSON.stringify(cancelledNormalized.value.events)).toContain('CANCELLED_TURN_FACT')
-      expect(JSON.stringify(cancelledNormalized.value.events)).not.toContain('TURN_2_EXCLUDED')
+      const payload = snapshotEventsOf(cancelledNormalized.value)
+      expect(cancelledNormalized.value.endSeq).toBe(6)
+      expect(payload).toHaveLength(6)
+      expect(JSON.stringify(payload)).toContain('CANCELLED_TURN_FACT')
+      expect(JSON.stringify(payload)).not.toContain('TURN_2_EXCLUDED')
     }
   })
 
-  it('repairs unclosed tool-call blocks, tool/call entries, and open step/start before cancelled turn/end', () => {
+  it('repairs unclosed tool-call blocks, tool/call entries, and open step/start before cancelled turn/end', async () => {
     const callStarted = 'call_started' as ToolCallId
     const callNotStarted = 'call_not_started' as ToolCallId
     const assistantMsg = createAssistantMessage({
@@ -295,18 +387,18 @@ describe('normalizeCompletedTurnForkPrefix', () => {
       makeAssistantTextEvent(7, 2, 1, 'OPEN_TURN_2_SHOULD_EXCLUDE'),
     ]
 
-    const result = normalizeCompletedTurnForkPrefix({
+    const result = await prepareForkViaAdapter({
       sourceName: 'alpha',
-      sourceSessionId: 'sess-alpha',
+      sourceSessionId: 'sess-alpha-repair',
       events,
     })
     expect(result.ok).toBe(true)
     if (!result.ok) return
 
-    expect(result.value.repaired).toBe(true)
-    expect(result.value.parentEndSeq).toBe(5)
-    expect(result.value.inheritedEventCount).toBe(9)
-    expect(result.value.events.map((e) => e.type)).toEqual([
+    const payload = snapshotEventsOf(result.value)
+    expect(result.value.endSeq).toBe(5)
+    expect(payload).toHaveLength(9)
+    expect(payload.map((e) => e.type)).toEqual([
       'turn/start',
       'step/start',
       'user/message',
@@ -317,10 +409,10 @@ describe('normalizeCompletedTurnForkPrefix', () => {
       'step/end',
       'turn/end',
     ])
-    expect(result.value.events.map((e) => Number(e.seq))).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8])
+    expect(payload.map((e) => Number(e.seq))).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8])
 
-    const startedResult = result.value.events[5]
-    const notStartedResult = result.value.events[6]
+    const startedResult = payload[5]
+    const notStartedResult = payload[6]
     expect(startedResult?.type).toBe('tool/result')
     if (startedResult?.type === 'tool/result') {
       expect(startedResult.data.message.toolCallId).toBe(callStarted)
@@ -335,24 +427,20 @@ describe('normalizeCompletedTurnForkPrefix', () => {
       expect(notStartedResult.data.error?.code).toBe(TOOL_NOT_STARTED)
       expect(notStartedResult.sourceEventSeqs).toBeUndefined()
     }
-    expect(result.value.events[7]).toMatchObject({ type: 'step/end', data: { turn: 1, step: 1 } })
-    expect(result.value.events[8]).toMatchObject({
+    expect(payload[7]).toMatchObject({ type: 'step/end', data: { turn: 1, step: 1 } })
+    expect(payload[8]).toMatchObject({
       type: 'turn/end',
       data: { turn: 1, reason: { kind: 'aborted' } },
     })
 
-    const childSession = constructChildSession(
-      'sess-child-repaired-abort',
-      result.value.events,
-      result.value.inheritedEventCount,
-    )
+    const childSession = constructChildSession('sess-child-repaired-abort', payload, payload.length)
     const messages = childSession.deriveMessages()
     expect(messages.map((m) => m.role)).toEqual(['user', 'assistant', 'tool', 'tool'])
     const toolMsgs = messages.filter((m) => m.role === 'tool')
     expect(toolMsgs.map((m) => m.toolCallId)).toEqual([callStarted, callNotStarted])
   })
 
-  it('repairs missing tool/result before existing step/end and closes open step/start without tool calls on error turn/end', () => {
+  it('repairs missing tool/result before existing step/end and closes open step/start without tool calls on error turn/end', async () => {
     const callDone = 'call_done' as ToolCallId
     const callMissing = 'call_missing' as ToolCallId
     const assistantMsg = createAssistantMessage({
@@ -417,17 +505,17 @@ describe('normalizeCompletedTurnForkPrefix', () => {
       },
     ]
 
-    const closedStepRes = normalizeCompletedTurnForkPrefix({
+    const closedStepRes = await prepareForkViaAdapter({
       sourceName: 'alpha',
       sourceSessionId: 'sess-closed-step',
       events: eventsWithClosedStep,
     })
     expect(closedStepRes.ok).toBe(true)
     if (closedStepRes.ok) {
-      expect(closedStepRes.value.repaired).toBe(true)
-      expect(closedStepRes.value.parentEndSeq).toBe(7)
-      expect(closedStepRes.value.inheritedEventCount).toBe(10)
-      expect(closedStepRes.value.events.map((e) => e.type)).toEqual([
+      const payload = snapshotEventsOf(closedStepRes.value)
+      expect(closedStepRes.value.endSeq).toBe(7)
+      expect(payload).toHaveLength(10)
+      expect(payload.map((e) => e.type)).toEqual([
         'turn/start',
         'step/start',
         'user/message',
@@ -439,18 +527,14 @@ describe('normalizeCompletedTurnForkPrefix', () => {
         'step/end',
         'turn/end',
       ])
-      const repairedEvent = closedStepRes.value.events[7]
+      const repairedEvent = payload[7]
       expect(repairedEvent?.type).toBe('tool/result')
       if (repairedEvent?.type === 'tool/result') {
         expect(repairedEvent.data.message.toolCallId).toBe(callMissing)
         expect(repairedEvent.data.error?.code).toBe(TOOL_OUTCOME_UNKNOWN)
         expect(repairedEvent.sourceEventSeqs).toEqual([6])
       }
-      const child = constructChildSession(
-        'sess-child-closed-step',
-        closedStepRes.value.events,
-        closedStepRes.value.inheritedEventCount,
-      )
+      const child = constructChildSession('sess-child-closed-step', payload, payload.length)
       expect(child.deriveMessages().map((m) => m.role)).toEqual([
         'user',
         'assistant',
@@ -479,29 +563,29 @@ describe('normalizeCompletedTurnForkPrefix', () => {
       },
     ]
 
-    const openStepRes = normalizeCompletedTurnForkPrefix({
+    const openStepRes = await prepareForkViaAdapter({
       sourceName: 'alpha',
       sourceSessionId: 'sess-open-step',
       events: openStepNoTools,
     })
     expect(openStepRes.ok).toBe(true)
     if (openStepRes.ok) {
-      expect(openStepRes.value.repaired).toBe(true)
-      expect(openStepRes.value.parentEndSeq).toBe(3)
-      expect(openStepRes.value.inheritedEventCount).toBe(5)
-      expect(openStepRes.value.events.map((e) => e.type)).toEqual([
+      const payload = snapshotEventsOf(openStepRes.value)
+      expect(openStepRes.value.endSeq).toBe(3)
+      expect(payload).toHaveLength(5)
+      expect(payload.map((e) => e.type)).toEqual([
         'turn/start',
         'step/start',
         'user/message',
         'step/end',
         'turn/end',
       ])
-      expect(openStepRes.value.events[3]).toMatchObject({
+      expect(payload[3]).toMatchObject({
         type: 'step/end',
         seq: 3,
         data: { turn: 1, step: 1 },
       })
-      expect(openStepRes.value.events[4]).toMatchObject({
+      expect(payload[4]).toMatchObject({
         type: 'turn/end',
         seq: 4,
         data: { turn: 1 },
@@ -509,7 +593,7 @@ describe('normalizeCompletedTurnForkPrefix', () => {
     }
   })
 
-  it('remaps downstream seq references (sourceEventSeqs, replace, headerSeq) when inserting earlier repair events', () => {
+  it('remaps downstream seq references (sourceEventSeqs, replace, headerSeq) when inserting earlier repair events', async () => {
     const c1 = 'call_1' as ToolCallId
     const c2 = 'call_2' as ToolCallId
     const a1 = createAssistantMessage({
@@ -643,7 +727,7 @@ describe('normalizeCompletedTurnForkPrefix', () => {
       },
     ]
 
-    const result = normalizeCompletedTurnForkPrefix({
+    const result = await prepareForkViaAdapter({
       sourceName: 'alpha',
       sourceSessionId: 'sess-remap',
       events,
@@ -651,16 +735,16 @@ describe('normalizeCompletedTurnForkPrefix', () => {
     expect(result.ok).toBe(true)
     if (!result.ok) return
 
-    expect(result.value.repaired).toBe(true)
-    expect(result.value.parentEndSeq).toBe(4)
-    expect(result.value.inheritedEventCount).toBe(18)
+    const payload = snapshotEventsOf(result.value)
+    expect(result.value.endSeq).toBe(4)
+    expect(payload).toHaveLength(18)
 
-    const devMsg = result.value.events[10]
+    const devMsg = payload[10]
     expect(devMsg?.type).toBe('developer/message')
     if (devMsg?.type === 'developer/message') {
       expect(devMsg.data.headerSeq).toBe(7)
     }
-    const replaceMsg = result.value.events[15]
+    const replaceMsg = payload[15]
     expect(replaceMsg?.type).toBe('tool/result')
     if (replaceMsg?.type === 'tool/result') {
       expect(replaceMsg.surfaceOp).toEqual({ op: 'replace', startSeq: 14, endSeq: 14 })
@@ -670,14 +754,10 @@ describe('normalizeCompletedTurnForkPrefix', () => {
     const childId = 'sess-child-remap' as SessionId
     validateSessionLog(
       buildSessionHeader(childId, { isSeeded: true }),
-      result.value.events,
-      SessionLogOffset(result.value.inheritedEventCount),
+      payload,
+      SessionLogOffset(18),
     )
-    const child = constructChildSession(
-      childId,
-      result.value.events,
-      result.value.inheritedEventCount,
-    )
+    const child = constructChildSession(childId, payload, payload.length)
     expect(child.deriveMessages().map((m) => m.role)).toEqual([
       'user',
       'assistant',
@@ -689,7 +769,7 @@ describe('normalizeCompletedTurnForkPrefix', () => {
     ])
   })
 
-  it('fails closed with fork_boundary_unsupported on non-contiguous seqs, corrupted envelopes, and invalid surface transitions', () => {
+  it('fails closed with fork_boundary_unsupported on non-contiguous seqs, corrupted envelopes, and invalid surface transitions', async () => {
     const gapBeforeTurnEnd: SessionEvent[] = [
       { type: 'turn/start', seq: SessionSeq(0), time: 1_700_000_000_000, data: { turn: 1 } },
       makeUserEvent(1, 'hello'),
@@ -701,11 +781,10 @@ describe('normalizeCompletedTurnForkPrefix', () => {
         data: { turn: 1, reason: { kind: 'error', error: { message: 'err', code: 'ERR' } } },
       },
     ]
-    const gapWithOffset = normalizeCompletedTurnForkPrefix({
+    const gapWithOffset = await prepareForkViaAdapter({
       sourceName: 'alpha',
       sourceSessionId: 'sess-gap',
       events: gapBeforeTurnEnd,
-      exclusiveOffset: 4,
     })
     expect(gapWithOffset.ok).toBe(false)
     if (!gapWithOffset.ok) {
@@ -716,7 +795,7 @@ describe('normalizeCompletedTurnForkPrefix', () => {
       { type: 'turn/start', seq: SessionSeq(0), time: 1_700_000_000_000, data: { turn: 1 } },
       makeUserEvent(2, 'gap without turn end'),
     ]
-    const gapOpenRes = normalizeCompletedTurnForkPrefix({
+    const gapOpenRes = await prepareForkViaAdapter({
       sourceName: 'alpha',
       sourceSessionId: 'sess-gap-open',
       events: gapOpenOnly,
@@ -762,7 +841,7 @@ describe('normalizeCompletedTurnForkPrefix', () => {
         data: { turn: 1, reason: { kind: 'aborted', reason: { kind: 'user' } } },
       },
     ]
-    const invalidSurfaceRes = normalizeCompletedTurnForkPrefix({
+    const invalidSurfaceRes = await prepareForkViaAdapter({
       sourceName: 'alpha',
       sourceSessionId: 'sess-bad-surface',
       events: invalidSurfaceReplace,
@@ -787,7 +866,7 @@ describe('normalizeCompletedTurnForkPrefix', () => {
         data: { turn: 1, reason: { kind: 'error', error: { message: 'err', code: 'ERR' } } },
       },
     ] as unknown as SessionEvent[]
-    const unknownRes = normalizeCompletedTurnForkPrefix({
+    const unknownRes = await prepareForkViaAdapter({
       sourceName: 'alpha',
       sourceSessionId: 'sess-unknown-required',
       events: unknownRequiredEvent,
@@ -798,7 +877,7 @@ describe('normalizeCompletedTurnForkPrefix', () => {
     }
   })
 
-  it('fails closed with fork_boundary_unsupported on unrepairable tool/turn/step structures', () => {
+  it('fails closed with fork_boundary_unsupported on unrepairable tool/turn/step structures', async () => {
     const orphanCallId = 'call_orphan' as ToolCallId
 
     const orphanToolCall: SessionEvent[] = [
@@ -823,7 +902,7 @@ describe('normalizeCompletedTurnForkPrefix', () => {
         data: { turn: 1, reason: { kind: 'error', error: { message: 'err', code: 'ERR' } } },
       },
     ]
-    const orphanCallRes = normalizeCompletedTurnForkPrefix({
+    const orphanCallRes = await prepareForkViaAdapter({
       sourceName: 'alpha',
       sourceSessionId: 'sess-orphan-call',
       events: orphanToolCall,
@@ -865,7 +944,7 @@ describe('normalizeCompletedTurnForkPrefix', () => {
         data: { turn: 1, reason: { kind: 'aborted', reason: { kind: 'user' } } },
       },
     ]
-    const orphanResultRes = normalizeCompletedTurnForkPrefix({
+    const orphanResultRes = await prepareForkViaAdapter({
       sourceName: 'alpha',
       sourceSessionId: 'sess-orphan-result',
       events: orphanToolResult,
@@ -907,7 +986,7 @@ describe('normalizeCompletedTurnForkPrefix', () => {
         data: { turn: 1, reason: { kind: 'completed' } },
       },
     ]
-    const completedDanglingRes = normalizeCompletedTurnForkPrefix({
+    const completedDanglingRes = await prepareForkViaAdapter({
       sourceName: 'alpha',
       sourceSessionId: 'sess-completed-dangling',
       events: completedWithDanglingToolCall,
@@ -927,7 +1006,7 @@ describe('normalizeCompletedTurnForkPrefix', () => {
         data: { turn: 99, reason: { kind: 'error', error: { message: 'err', code: 'ERR' } } },
       },
     ]
-    const mismatchedRes = normalizeCompletedTurnForkPrefix({
+    const mismatchedRes = await prepareForkViaAdapter({
       sourceName: 'alpha',
       sourceSessionId: 'sess-mismatch-turn',
       events: mismatchedTurnEnd,
@@ -938,63 +1017,257 @@ describe('normalizeCompletedTurnForkPrefix', () => {
     }
   })
 
-  it('validates contiguous 0.2.2-rc.5 headers and seed boundaries via fallback helpers', () => {
-    const id = 'sess-fallback-check' as SessionId
-    const header = buildSessionHeaderFallback(id, { isSeeded: true })
-    expect(header.id).toBe(id)
-    expect(header.isSeeded).toBe(true)
+  it('exercises DSH 0.2.2-rc.5 header, unseeded cut, serialization, and surface fallback through prepareForkSnapshot', async () => {
+    const legacyProbeOptions: DshAgentAdapterOptions = {
+      sessionCompatProbe: () => ({}),
+    }
+    const closedTurn: SessionEvent[] = [
+      { type: 'turn/start', seq: SessionSeq(0), time: 1_700_000_000_000, data: { turn: 1 } },
+      makeUserEvent(1, 'hello'),
+      makeAssistantTextEvent(2, 1, 1, 'FALLBACK_COMPLETED_FACT'),
+      {
+        type: 'turn/end',
+        seq: SessionSeq(3),
+        time: 1_700_000_000_003,
+        data: { turn: 1, reason: { kind: 'completed' } },
+      },
+    ]
 
-    const events = [makeUserEvent(0, 'hello')]
-    const checked = checkSessionLogFallback(id, header, events, SessionLogOffset(1))
-    expect(checked.events).toHaveLength(1)
-    expect(Number(checked.inheritedEventCount)).toBe(1)
+    const liveClosedRes = await prepareForkViaAdapter({
+      sourceName: 'alpha',
+      sourceSessionId: 'sess-fallback-live',
+      events: closedTurn,
+      adapterOptions: legacyProbeOptions,
+    })
+    expect(liveClosedRes.ok).toBe(true)
+    if (liveClosedRes.ok) {
+      const payload = snapshotEventsOf(liveClosedRes.value)
+      expect(liveClosedRes.value.endSeq).toBe(4)
+      expect(payload).toHaveLength(4)
+      expect(JSON.stringify(payload)).toContain('FALLBACK_COMPLETED_FACT')
+    }
 
-    const unseededHeader = buildSessionHeaderFallback(id, { isSeeded: false })
-    const unseededChecked = checkSessionLogFallback(
-      id,
-      unseededHeader,
-      [makeUserEvent(0, 'open turn without turn/end')],
-      SessionLogOffset(0),
+    const persistedClosedRes = await prepareForkViaAdapter({
+      sourceName: 'alpha',
+      sourceSessionId: 'sess-fallback-persisted',
+      events: closedTurn,
+      persisted: true,
+      adapterOptions: legacyProbeOptions,
+    })
+    expect(persistedClosedRes.ok).toBe(true)
+    if (persistedClosedRes.ok) {
+      expect(persistedClosedRes.value.sourceState).toBe('stopped')
+      expect(persistedClosedRes.value.endSeq).toBe(4)
+      expect(snapshotEventsOf(persistedClosedRes.value)).toHaveLength(4)
+    }
+
+    const openUnseededRes = await prepareForkViaAdapter({
+      sourceName: 'alpha',
+      sourceSessionId: 'sess-fallback-unseeded',
+      events: [makeUserEvent(0, 'open turn without turn/end')],
+      adapterOptions: legacyProbeOptions,
+    })
+    expect(openUnseededRes.ok).toBe(false)
+    if (!openUnseededRes.ok) {
+      expect(openUnseededRes.code).toBe('no_ended_turn')
+    }
+
+    const nonSerializableOpenRes = await prepareForkViaAdapter({
+      sourceName: 'alpha',
+      sourceSessionId: 'sess-fallback-bigint-open',
+      events: [
+        {
+          type: 'user/message',
+          seq: SessionSeq(0),
+          time: 1_700_000_000_000,
+          data: BigInt(1) as unknown as UserMessage,
+          surfaceOp: 'append',
+        },
+      ],
+      adapterOptions: legacyProbeOptions,
+    })
+    expect(nonSerializableOpenRes.ok).toBe(false)
+    if (!nonSerializableOpenRes.ok) {
+      expect(nonSerializableOpenRes.code).toBe('fork_boundary_unsupported')
+    }
+
+    const nonJsonClosedRes = await prepareForkViaAdapter({
+      sourceName: 'alpha',
+      sourceSessionId: 'sess-fallback-func-closed',
+      events: [
+        { type: 'turn/start', seq: SessionSeq(0), time: 1_700_000_000_000, data: { turn: 1 } },
+        {
+          type: 'user/message',
+          seq: SessionSeq(1),
+          time: 1_700_000_000_001,
+          data: (() => undefined) as unknown as UserMessage,
+          surfaceOp: 'append',
+        },
+        {
+          type: 'turn/end',
+          seq: SessionSeq(2),
+          time: 1_700_000_000_002,
+          data: { turn: 1, reason: { kind: 'completed' } },
+        },
+      ],
+      adapterOptions: legacyProbeOptions,
+    })
+    expect(nonJsonClosedRes.ok).toBe(false)
+    if (!nonJsonClosedRes.ok) {
+      expect(nonJsonClosedRes.code).toBe('fork_boundary_unsupported')
+      expect(nonJsonClosedRes.reason).toMatch(/not JSON-serializable/i)
+    }
+
+    const invalidFallbackSurfaceRes = await prepareForkViaAdapter({
+      sourceName: 'alpha',
+      sourceSessionId: 'sess-fallback-surface',
+      events: [
+        { type: 'turn/start', seq: SessionSeq(0), time: 1_700_000_000_000, data: { turn: 1 } },
+        {
+          type: 'user/message',
+          seq: SessionSeq(1),
+          time: 1_700_000_000_001,
+          data: createUserMessage({
+            content: [{ type: 'text', text: 'invalid replace range' }],
+            source: { kind: 'user' },
+          }),
+          surfaceOp: { op: 'replace', startSeq: SessionSeq(99), endSeq: SessionSeq(99) },
+        },
+        {
+          type: 'turn/end',
+          seq: SessionSeq(2),
+          time: 1_700_000_000_002,
+          data: { turn: 1, reason: { kind: 'completed' } },
+        },
+      ],
+      adapterOptions: legacyProbeOptions,
+    })
+    expect(invalidFallbackSurfaceRes.ok).toBe(false)
+    if (!invalidFallbackSurfaceRes.ok) {
+      expect(invalidFallbackSurfaceRes.code).toBe('fork_boundary_unsupported')
+      expect(invalidFallbackSurfaceRes.reason).toMatch(/invalid surface replace range/i)
+    }
+
+    const observedValidations: Array<{
+      readonly id: string
+      readonly isSeeded: boolean | undefined
+      readonly eventCount: number
+      readonly inheritedCount: number
+    }> = []
+    const validateSpy = vi.fn(
+      (header: SessionHeader, evs?: readonly SessionEvent[], inherited?: SessionLogOffset) => {
+        observedValidations.push({
+          id: header.id,
+          isSeeded: header.isSeeded,
+          eventCount: evs?.length ?? 0,
+          inheritedCount: Number(inherited ?? 0),
+        })
+      },
     )
-    expect(unseededChecked.events).toHaveLength(1)
-    expect(Number(unseededChecked.inheritedEventCount)).toBe(0)
 
-    expect(() => checkSessionLogFallback(id, unseededHeader, events, SessionLogOffset(1))).toThrow(
-      /unseeded/i,
-    )
+    const spiedClosed = await prepareForkViaAdapter({
+      sourceName: 'alpha',
+      sourceSessionId: 'sess-compat-hook',
+      events: closedTurn,
+      adapterOptions: { sessionCompatProbe: () => ({ validateSessionLog: validateSpy }) },
+    })
+    expect(spiedClosed.ok).toBe(true)
 
-    expect(() =>
-      checkSessionLogFallback('other-id' as SessionId, header, events, SessionLogOffset(1)),
-    ).toThrow(/mismatch/i)
-    expect(() =>
-      checkSessionLogFallback(id, header, [makeUserEvent(2, 'gap')], SessionLogOffset(1)),
-    ).toThrow(/contiguous/i)
-    expect(() =>
-      checkSessionLogFallback(
-        id,
-        header,
-        [
-          {
-            type: 'user/message',
-            seq: SessionSeq(0),
-            time: 1_700_000_000_000,
-            data: BigInt(1) as unknown as UserMessage,
-            surfaceOp: 'append',
+    const spiedOpen = await prepareForkViaAdapter({
+      sourceName: 'alpha',
+      sourceSessionId: 'sess-compat-hook-open',
+      events: [makeUserEvent(0, 'open')],
+      adapterOptions: { sessionCompatProbe: () => ({ validateSessionLog: validateSpy }) },
+    })
+    expect(spiedOpen.ok).toBe(false)
+    if (!spiedOpen.ok) {
+      expect(spiedOpen.code).toBe('no_ended_turn')
+    }
+
+    expect(observedValidations).toEqual([
+      {
+        id: 'sess-compat-hook',
+        isSeeded: true,
+        eventCount: 4,
+        inheritedCount: 4,
+      },
+      {
+        id: 'sess-compat-hook-open',
+        isSeeded: false,
+        eventCount: 1,
+        inheritedCount: 0,
+      },
+    ])
+
+    const rejectedRes = await prepareForkViaAdapter({
+      sourceName: 'alpha',
+      sourceSessionId: 'sess-compat-hook-reject',
+      events: closedTurn,
+      adapterOptions: {
+        sessionCompatProbe: () => ({
+          validateSessionLog: () => {
+            throw new Error('rejected by host store')
           },
-        ],
-        SessionLogOffset(1),
-      ),
-    ).toThrow()
-    expect(() => checkSessionLogFallback(id, header, events, SessionLogOffset(5))).toThrow(
-      /inheritedEventCount/i,
-    )
-    expect(() =>
-      checkSessionLogFallback(
-        id,
-        header,
-        [makeUserEvent(0, 'a'), makeUserEvent(1, 'b')],
-        SessionLogOffset(1),
-      ),
-    ).toThrow(/end-seed/i)
+        }),
+      },
+    })
+    expect(rejectedRes.ok).toBe(false)
+    if (!rejectedRes.ok) {
+      expect(rejectedRes.code).toBe('fork_boundary_unsupported')
+      expect(rejectedRes.reason).toContain('rejected by host store')
+    }
+  })
+
+  it('ignores synthetic ignorable and forked turn/end markers when scanning for a Fork Point', async () => {
+    const ignorableOnly = await prepareForkViaAdapter({
+      sourceName: 'alpha',
+      sourceSessionId: 'sess-ignorable-turn-end',
+      events: [
+        { type: 'turn/start', seq: SessionSeq(0), time: 1_700_000_000_000, data: { turn: 1 } },
+        makeUserEvent(1, 'open turn'),
+        {
+          type: 'turn/end',
+          seq: SessionSeq(2),
+          time: 1_700_000_000_002,
+          ignorable: true,
+          data: { turn: 1, reason: { kind: 'completed' } },
+        },
+      ],
+    })
+    expect(ignorableOnly.ok).toBe(false)
+    if (!ignorableOnly.ok) {
+      expect(ignorableOnly.code).toBe('no_ended_turn')
+    }
+
+    const realPlusSynthetic = await prepareForkViaAdapter({
+      sourceName: 'alpha',
+      sourceSessionId: 'sess-real-plus-synthetic',
+      events: [
+        { type: 'turn/start', seq: SessionSeq(0), time: 1_700_000_000_000, data: { turn: 1 } },
+        makeUserEvent(1, 'turn 1'),
+        makeAssistantTextEvent(2, 1, 1, 'REAL_TURN_1'),
+        {
+          type: 'turn/end',
+          seq: SessionSeq(3),
+          time: 1_700_000_000_003,
+          data: { turn: 1, reason: { kind: 'completed' } },
+        },
+        { type: 'turn/start', seq: SessionSeq(4), time: 1_700_000_000_004, data: { turn: 2 } },
+        makeUserEvent(5, 'turn 2 synthetic'),
+        {
+          type: 'turn/end',
+          seq: SessionSeq(6),
+          time: 1_700_000_000_006,
+          data: { turn: 2, reason: { kind: 'forked' } },
+        },
+      ],
+    })
+    expect(realPlusSynthetic.ok).toBe(true)
+    if (realPlusSynthetic.ok) {
+      const payload = snapshotEventsOf(realPlusSynthetic.value)
+      expect(realPlusSynthetic.value.endSeq).toBe(4)
+      expect(JSON.stringify(payload)).toContain('REAL_TURN_1')
+      expect(JSON.stringify(payload)).not.toContain('turn 2 synthetic')
+    }
   })
 })

@@ -17,7 +17,6 @@ import {
   type MemberMetadataPatch,
   type MutableMemberRecord,
 } from './types.ts'
-import { validateMemberAdd, validateMemberName } from './validation.ts'
 
 export interface BoardRosterOptions {
   readonly swarmId: string
@@ -122,7 +121,7 @@ export class BoardRoster {
     this.onChange()
   }
 
-  persistMembers(): void {
+  private persistMembers(): void {
     const members: Record<string, NativeMemberRecord> = {}
     for (const [name, member] of this.membersMap.entries()) {
       members[name] = pickNativeMember(member)
@@ -134,7 +133,7 @@ export class BoardRoster {
     writeJsonAtomic(this.membersFile, payload)
   }
 
-  persistRuntime(): void {
+  private persistRuntime(): void {
     const members: Record<string, RuntimeMemberRecord> = {}
     for (const [name, member] of this.membersMap.entries()) {
       members[name] = pickRuntimeMember(member)
@@ -148,7 +147,7 @@ export class BoardRoster {
     writeJsonAtomic(this.runtimeFile, payload)
   }
 
-  persistAll(): void {
+  private persistAll(): void {
     this.persistMembers()
     this.persistRuntime()
   }
@@ -313,17 +312,6 @@ export class BoardRoster {
       this.persistAll()
       this.onChange()
     }
-  }
-
-  validateName(name: string): void {
-    validateMemberName(name)
-  }
-
-  validateAdd(
-    name: string,
-    options: { readonly by?: string; readonly maxLiveWorkers?: number } = {},
-  ): void {
-    validateMemberAdd(this.membersMap, this.liveWorkerCount(), name, options)
   }
 
   private requireMutableMember(name: string): MutableMemberRecord {

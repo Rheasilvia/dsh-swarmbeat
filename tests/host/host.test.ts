@@ -33,6 +33,7 @@ import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
 import { pluginRecordOf, Session } from '@deepseek-ai/dsh-session-store'
 import type { SubagentActivationSpec } from '@deepseek-ai/dsh-subagent'
 import type { ToolDefinition, ToolRestriction, ToolRunContext } from '@deepseek-ai/dsh-tools'
+import { spawnSync } from 'node:child_process'
 import {
   appendFileSync,
   cpSync,
@@ -46,10 +47,17 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import legacySession from '@fixtures/legacy-swarm/session.json'
+import {
+  SWARM_ACTION_NAMES,
+  SWARM_CHANNEL_OPS,
+  SWARM_TOOL_NAMES,
+  SWARM_WORKSPACE_MODES,
+} from '@shared'
 import * as commandsPlugin from '@host/commands'
 import { DshAgentAdapter } from '@host/adapter'
 import { Board } from '@host/board'
 import * as hostPlugin from '@host'
+import { SwarmOrchestrator, type SwarmAgentAdapter } from '@host/swarm'
 import * as toolsPlugin from '@host/tools'
 
 vi.mock(import('node:fs'), async (original) => {
@@ -59,6 +67,42 @@ vi.mock(import('node:fs'), async (original) => {
 
 const FIBER_STATE_ACTIVE = 2
 const FIBER_STATE_DISPOSED = 4
+
+const HOST_GIT_ENV_OVERRIDES = [
+  'GIT_DIR',
+  'GIT_WORK_TREE',
+  'GIT_INDEX_FILE',
+  'GIT_COMMON_DIR',
+  'GIT_OBJECT_DIRECTORY',
+  'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+  'GIT_PREFIX',
+] as const
+
+function readRuntimePromptText(
+  agents: ReadonlyMap<string, MockAgentHandle>,
+  sessionId: string | undefined,
+): string {
+  const raw =
+    sessionId !== undefined
+      ? agents.get(sessionId)?.promptSections.get('agy-swarm:runtime')?.text
+      : undefined
+  return typeof raw === 'string' ? raw : ''
+}
+
+function initGitWorkspace(dir: string): void {
+  const env: NodeJS.ProcessEnv = { ...process.env }
+  for (const key of HOST_GIT_ENV_OVERRIDES) {
+    Reflect.deleteProperty(env, key)
+  }
+  const run = (args: readonly string[]) =>
+    spawnSync('git', [...args], { cwd: dir, env, encoding: 'utf8' }).status
+  expect(run(['init'])).toBe(0)
+  expect(run(['config', 'user.email', 'test@example.com'])).toBe(0)
+  expect(run(['config', 'user.name', 'Test User'])).toBe(0)
+  writeFileSync(join(dir, 'tracked.txt'), 'v1\n', 'utf8')
+  expect(run(['add', 'tracked.txt'])).toBe(0)
+  expect(run(['commit', '-m', 'init'])).toBe(0)
+}
 
 function createInMemorySession(
   id: string,
@@ -1591,7 +1635,7 @@ describe('host package', () => {
     expect(orchestrator?.board.member('coordinator')?.boardToolsUnlocked).toBe(true)
   })
 
-  it('prevents DSH subagent name collisions for foo_bar vs foo-bar and supports injectable spawn strategies', async () => {
+  it('prevents DSH subagent name collisions for foo_bar vs foo-bar', async () => {
     const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-strategy-'))
     const ws = join(root, 'ws')
     mkdirSync(ws, { recursive: true })
@@ -1631,38 +1675,26 @@ describe('host package', () => {
     await rootSession.tools
       .get('swarm')!
       .execute({ action: 'add', name: 'foo-bar', brief: 'second' }, rootExec)
+    await rootSession.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: '2_api', brief: 'numeric prefix' }, rootExec)
+    await rootSession.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: 'lead', brief: 'reserved lead name' }, rootExec)
+    await rootSession.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: 'w_lead', brief: 'collides with normalized lead' }, rootExec)
 
-    expect(mock.activations.map((spec) => spec.name)).toEqual(['foo-bar', 'foo-bar-2'])
-
-    const customSpawnCalls: string[] = []
-    const customStrategy: hostPlugin.DshMemberSpawnStrategy = {
-      name: 'custom-test',
-      canHandle: (_ctx, spec) => spec.name === 'custom-worker',
-      spawn: async (_spawnCtx, spec) => {
-        customSpawnCalls.push(spec.name)
-        return {
-          conversationId: 'custom-conv-1',
-          dshSubagentName: 'custom-worker',
-          dshSessionId: 'custom-conv-1',
-        }
-      },
+    expect(mock.activations.map((spec) => spec.name)).toEqual([
+      'foo-bar',
+      'foo-bar-2',
+      'w-2-api',
+      'w-lead',
+      'w-lead-2',
+    ])
+    for (const activation of mock.activations) {
+      expect(activation.name).toMatch(/^[a-z][a-z0-9-]{0,31}$/)
     }
-    const adapter = new hostPlugin.DshAgentAdapter(ctx, rootSession.agent, {
-      spawnStrategies: [customStrategy, ...hostPlugin.createDefaultDshSpawnStrategies()],
-    })
-    const created = await adapter.createMember({
-      name: 'custom-worker',
-      role: 'worker',
-      model: 'mock-fast',
-      brief: 'custom',
-      systemPrompt: 'system',
-      workspace: { kind: 'inherit', path: ws, owned: false },
-      addedBy: 'coordinator',
-      forkFrom: null,
-    })
-    expect(customSpawnCalls).toEqual(['custom-worker'])
-    expect(created.conversationId).toBe('custom-conv-1')
-    adapter.dispose()
   })
 
   it('registers identical static agy-swarm:protocol for sibling workers and runtime overview path for narrator', async () => {
@@ -3028,6 +3060,162 @@ describe('host package', () => {
     const created = mock.agents.get(binding.dshSessionId!)!
     expect(created).toBeDefined()
     expect(JSON.stringify(created.agent.session.snapshotEvents())).toContain('LIVE_VERBATIM_FACT')
+
+    const nonContiguousBinding = await adapter.createMember({
+      name: 'child-from-non-contiguous-payload',
+      role: 'worker',
+      model: 'mock-fast',
+      brief: 'fallback on non-contiguous snapshot payload',
+      systemPrompt: 'worker prompt',
+      workspace: { kind: 'inherit', path: ws, owned: false },
+      addedBy: 'coordinator',
+      forkFrom: {
+        name: 'coordinator',
+        conversationId: rootSession.agent.id,
+        dshSessionId: rootSession.agent.id,
+        forkNotice: '<fork_notice>\n</fork_notice>',
+        forkPreamble: 'You are @child-from-non-contiguous-payload.',
+        sourceState: 'active',
+        snapshot: {
+          sourceName: 'coordinator',
+          sourceSessionId: rootSession.agent.id,
+          endSeq: liveEndSeq,
+          sourceState: 'active',
+          payload: [
+            { type: 'turn/start', seq: 0, time: 1, data: { turn: 1 } },
+            {
+              type: 'turn/end',
+              seq: 2,
+              time: 2,
+              data: { turn: 1, reason: { kind: 'completed' } },
+            },
+          ],
+        },
+      },
+    })
+    expect(
+      JSON.stringify(
+        mock.agents.get(nonContiguousBinding.dshSessionId!)!.agent.session.snapshotEvents(),
+      ),
+    ).toContain('LIVE_VERBATIM_FACT')
+  })
+
+  it('reuses a prepared live fork snapshot in createMember without re-reading or re-flushing, and falls back when snapshot is omitted', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-reuse-snapshot-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, ws)
+    let flushCalls = 0
+    const rootSession = mock.createMockAgent('sess-reuse-snapshot')
+    ctx.provide('sessions', {
+      get: (id: string) => (id === rootSession.agent.id ? rootSession.agent.session : undefined),
+      flush: async () => {
+        flushCalls += 1
+        return true
+      },
+    })
+
+    rootSession.agent.session.append('turn/start', { turn: 1 })
+    rootSession.agent.session.append(
+      'user/message',
+      createUserMessage({
+        content: [{ type: 'text', text: 'LIVE_REUSE_INPUT' }],
+        source: { kind: 'user' },
+      }),
+      { surfaceOp: 'append' },
+    )
+    rootSession.agent.session.append(
+      'assistant/message',
+      {
+        turn: 1,
+        step: 1,
+        message: createAssistantMessage({
+          content: [{ type: 'text', text: 'LIVE_REUSE_FACT' }],
+          source: { provider: 'mock', model: 'mock-fast' },
+        }),
+        stream: [],
+      },
+      { surfaceOp: 'append' },
+    )
+    rootSession.agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+
+    const board = new Board({ dir: join(root, 'board') })
+    board.addMember({
+      name: 'coordinator',
+      role: 'coordinator',
+      conversation_id: rootSession.agent.id,
+      dsh_session_id: rootSession.agent.id,
+      model: 'mock-fast',
+      status: 'working',
+      phase: 'running',
+      added_by: 'coordinator',
+    })
+    const adapter = new DshAgentAdapter(ctx, rootSession.agent)
+    const coordRecord = board.member('coordinator')!
+    const cursor = adapter.captureForkCursor(coordRecord)
+    expect(cursor.ok).toBe(true)
+    if (!cursor.ok) return
+    const prepared = await adapter.prepareForkSnapshot(cursor.value)
+    expect(prepared.ok).toBe(true)
+    if (!prepared.ok) return
+    expect(flushCalls).toBe(1)
+
+    const snapshotSpy = vi.spyOn(rootSession.agent.session, 'snapshotEvents')
+    flushCalls = 0
+    const fromPrepared = await adapter.createMember({
+      name: 'child-reused',
+      role: 'worker',
+      model: 'mock-fast',
+      brief: 'reuse prepared snapshot',
+      systemPrompt: 'worker prompt',
+      workspace: { kind: 'inherit', path: ws, owned: false },
+      addedBy: 'coordinator',
+      forkFrom: {
+        name: 'coordinator',
+        conversationId: rootSession.agent.id,
+        dshSessionId: rootSession.agent.id,
+        forkNotice: '<fork_notice>\n</fork_notice>',
+        forkPreamble: 'You are @child-reused.',
+        sourceState: 'active',
+        snapshot: prepared.value,
+      },
+    })
+    expect(snapshotSpy).not.toHaveBeenCalled()
+    expect(flushCalls).toBe(0)
+    expect(
+      JSON.stringify(mock.agents.get(fromPrepared.dshSessionId!)!.agent.session.snapshotEvents()),
+    ).toContain('LIVE_REUSE_FACT')
+
+    const fromFallback = await adapter.createMember({
+      name: 'child-fallback',
+      role: 'worker',
+      model: 'mock-fast',
+      brief: 'fallback without prepared snapshot',
+      systemPrompt: 'worker prompt',
+      workspace: { kind: 'inherit', path: ws, owned: false },
+      addedBy: 'coordinator',
+      forkFrom: {
+        name: 'coordinator',
+        conversationId: rootSession.agent.id,
+        dshSessionId: rootSession.agent.id,
+        forkNotice: '<fork_notice>\n</fork_notice>',
+        forkPreamble: 'You are @child-fallback.',
+        sourceState: 'active',
+      },
+    })
+    expect(snapshotSpy).toHaveBeenCalledTimes(1)
+    expect(flushCalls).toBe(1)
+    expect(
+      JSON.stringify(mock.agents.get(fromFallback.dshSessionId!)!.agent.session.snapshotEvents()),
+    ).toContain('LIVE_REUSE_FACT')
+
+    snapshotSpy.mockRestore()
+    adapter.dispose()
+    board.close()
   })
 
   it('downgrades elevated peer permissions to caller deployment mode and fails closed on unbridgeable preset elevation', async () => {
@@ -5674,5 +5862,845 @@ describe('host package', () => {
       }),
     ).rejects.toThrow(/cannot bind preset/)
     expect(mock.agents.get(workerId)).toBeUndefined()
+  })
+
+  it('resolves optional Cordis services via ctx.get when ctx.reflect is absent across commands and adapter', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-compat-get-only-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, ws)
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+
+    const registeredGetOnlyCommands = new Map<string, CommandDefinition>()
+    const getOnlyCtx = {
+      get: (key: string): unknown => ctx.reflect.get(key),
+      on: ctx.on.bind(ctx),
+      effect: ctx.effect.bind(ctx),
+      inject: ctx.inject.bind(ctx),
+      commands: {
+        register: (def: CommandDefinition) => {
+          registeredGetOnlyCommands.set(def.name, def)
+          return () => {
+            registeredGetOnlyCommands.delete(def.name)
+          }
+        },
+      },
+    } as unknown as Context
+
+    commandsPlugin.apply(getOnlyCtx)
+    const beatCmd = registeredGetOnlyCommands.get('beat')!
+    expect(beatCmd).toBeDefined()
+
+    const rootSession = mock.createMockAgent('root-get-only')
+    const res = await beatCmd.handler({
+      commandId: 'cmd-get-only' as never,
+      agent: rootSession.agent,
+      rawInput: 'start via get-only ctx',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+    expect(res.kind).toBe('success')
+
+    let flushPersistenceCalls = 0
+    ctx.provide('sessionPersistence', {
+      flush: async () => {
+        flushPersistenceCalls += 1
+      },
+      open: async () => {
+        throw new Error('unused in live fork')
+      },
+    })
+
+    const adapter = new DshAgentAdapter(getOnlyCtx, rootSession.agent)
+    const models = await adapter.listModels()
+    expect(models.map((m) => m.id)).toContain('mock-fast')
+
+    const created = await adapter.createMember({
+      name: 'get-only-worker',
+      role: 'worker',
+      model: 'mock-fast',
+      brief: 'check get-only adapter path',
+      systemPrompt: 'system',
+      workspace: { kind: 'inherit', path: ws, owned: false },
+      addedBy: 'coordinator',
+      forkFrom: null,
+    })
+    expect(created.dshSessionId).toBeDefined()
+
+    rootSession.agent.session.append('turn/start', { turn: 1 })
+    rootSession.agent.session.append(
+      'assistant/message',
+      {
+        turn: 1,
+        step: 1,
+        message: createAssistantMessage({
+          content: [{ type: 'text', text: 'GET_ONLY_TURN' }],
+          source: { provider: 'mock', model: 'mock-fast' },
+        }),
+        stream: [],
+      },
+      { surfaceOp: 'append' },
+    )
+    rootSession.agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+
+    const orchestrator = ctx.agySwarm.getSwarm('root-get-only')!
+    const coordRecord = orchestrator.board.member('coordinator')!
+    const cursor = adapter.captureForkCursor(coordRecord)
+    expect(cursor.ok).toBe(true)
+    if (cursor.ok) {
+      const snapshot = await adapter.prepareForkSnapshot(cursor.value)
+      expect(snapshot.ok).toBe(true)
+    }
+    await adapter.stopMember({
+      ...coordRecord,
+      name: 'get-only-worker',
+      role: 'worker',
+      dsh_session_id: created.dshSessionId!,
+      conversation_id: created.conversationId,
+    })
+    expect(flushPersistenceCalls).toBe(1)
+
+    const registeredReflectOnlyCommands = new Map<string, CommandDefinition>()
+    const reflectOnlyCtx = {
+      reflect: { get: (key: string): unknown => ctx.reflect.get(key) },
+      on: ctx.on.bind(ctx),
+      effect: ctx.effect.bind(ctx),
+      inject: ctx.inject.bind(ctx),
+      commands: {
+        register: (def: CommandDefinition) => {
+          registeredReflectOnlyCommands.set(def.name, def)
+          return () => {
+            registeredReflectOnlyCommands.delete(def.name)
+          }
+        },
+      },
+    } as unknown as Context
+    commandsPlugin.apply(reflectOnlyCtx)
+    const reflectBeat = await registeredReflectOnlyCommands.get('beat')!.handler({
+      commandId: 'cmd-reflect-only' as never,
+      agent: rootSession.agent,
+      rawInput: 're-verify via reflect-only ctx',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+    expect(reflectBeat.kind).toBe('success')
+
+    adapter.dispose()
+  })
+
+  it('delegates fork source availability to captureForkCursor so DshSessionRegistry.sessionIdOf fallback resolves null board fields', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-fork-registry-fallback-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, ws)
+    const rootSession = mock.createMockAgent('root-fork-fallback')
+    const baseAdapter = new DshAgentAdapter(ctx, rootSession.agent)
+    const adapter: SwarmAgentAdapter = {
+      createCoordinator: (spec) => baseAdapter.createCoordinator(spec),
+      createMember: async (spec) => {
+        const binding = await baseAdapter.createMember(spec)
+        if (spec.name === 'alpha') {
+          return { conversationId: '' }
+        }
+        return binding
+      },
+      captureForkCursor: (source) => baseAdapter.captureForkCursor(source),
+      prepareForkSnapshot: (cursor) => baseAdapter.prepareForkSnapshot(cursor),
+      deliverTurn: (member, delivery) => baseAdapter.deliverTurn(member, delivery),
+      switchModel: (member, model, notice) => baseAdapter.switchModel(member, model, notice),
+      stopMember: (member) => baseAdapter.stopMember(member),
+      cleanupFailedMember: (memberName) => baseAdapter.cleanupFailedMember(memberName),
+      listModels: () => baseAdapter.listModels(),
+      startMonitorTimer: (name, intervalMs, onTick) =>
+        baseAdapter.startMonitorTimer(name, intervalMs, onTick),
+      stopMonitorTimer: (name) => baseAdapter.stopMonitorTimer(name),
+      onBoardToolsUnlocked: (member) => baseAdapter.onBoardToolsUnlocked(member),
+      onStateChanged: (snapshot) => baseAdapter.onStateChanged(snapshot),
+      onSwarmFinished: () => baseAdapter.onSwarmFinished(),
+      onSwarmReopened: () => baseAdapter.onSwarmReopened(),
+    }
+
+    const orchestrator = new SwarmOrchestrator({
+      dir: join(root, 'board'),
+      swarmId: 'fork-registry-fallback',
+      workspaceRoot: ws,
+      maxLiveWorkers: 4,
+      adapter,
+    })
+    baseAdapter.bindRuntime({
+      resolveMember: (name) => orchestrator.board.member(name),
+      assembleMemberPrompt: (target) => orchestrator.assembleMemberPrompt(target),
+      recordLastTurnEnd: (memberName, lastTurnEnd) => {
+        orchestrator.recordLastTurnEnd(memberName, lastTurnEnd)
+      },
+      onTurnStart: (memberName) => {
+        orchestrator.onTurnStart(memberName)
+      },
+      onTurnStopping: (memberName, onBlocked) => {
+        const guard = orchestrator.checkStop(memberName)
+        if (!guard.allow) {
+          onBlocked(guard.note)
+          return Promise.resolve()
+        }
+        return orchestrator.settleAfterTurn(memberName).then(() => undefined)
+      },
+      onTurnError: (memberName, error) => orchestrator.handleTurnError(memberName, error),
+      onTurnAborted: (memberName) => {
+        orchestrator.handleTurnAborted(memberName)
+      },
+      executeTool: (memberName, toolName, rawArgs) =>
+        orchestrator.executeTool(memberName, toolName, rawArgs),
+    })
+    orchestrator.ensureCoordinator({
+      model: 'mock-fast',
+      conversationId: rootSession.agent.id,
+      dshSessionId: rootSession.agent.id,
+    })
+    orchestrator.onTurnStart('coordinator')
+
+    const addAlpha = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      brief: 'produce closed turn history',
+    })
+    expect(addAlpha).toMatchObject({ ok: true })
+    const alphaId = mock.activations[0]!.childId!
+    const alphaHandle = mock.agents.get(alphaId)!
+    alphaHandle.agent.session.append('turn/start', { turn: 1 })
+    alphaHandle.agent.session.append(
+      'assistant/message',
+      {
+        turn: 1,
+        step: 1,
+        message: createAssistantMessage({
+          content: [{ type: 'text', text: 'REGISTRY_FALLBACK_FACT' }],
+          source: { provider: 'mock', model: 'mock-fast' },
+        }),
+        stream: [],
+      },
+      { surfaceOp: 'append' },
+    )
+    alphaHandle.agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    orchestrator.onTurnStart('alpha')
+    orchestrator.board.updateMemberMetadata('alpha', { conversation_id: null })
+
+    expect(orchestrator.board.member('alpha')?.conversation_id).toBeNull()
+    expect(orchestrator.board.member('alpha')?.dsh_session_id).toBeUndefined()
+
+    const forkRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'beta',
+      fork: 'alpha',
+      brief: 'inherit closed turn via registry session fallback',
+    })
+    expect(forkRes).toMatchObject({ ok: true })
+    const betaCreate = mock.agentCreates.find((entry) => entry.parentSource !== undefined)
+    expect(betaCreate?.parentSource?.sessionId).toBe(alphaId)
+    expect(JSON.stringify(betaCreate?.seed ?? [])).toContain('REGISTRY_FALLBACK_FACT')
+
+    baseAdapter.dispose()
+    orchestrator.close()
+  })
+
+  it('delivers cold-start initial brief once via subagent startActivation with initialTurnDelivered: true and skips deliverTurn', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-single-delivery-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, ws)
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 4,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootSession = mock.createMockAgent('root-single-delivery')
+    await mock.commands.get('beat')!.handler({
+      commandId: 'cmd-single-delivery' as never,
+      agent: rootSession.agent,
+      rawInput: 'verify single initial delivery',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const orchestrator = ctx.agySwarm.getSwarm('root-single-delivery')!
+    const deliverSpy = vi.spyOn(orchestrator.adapter, 'deliverTurn')
+    const rootExec = {
+      agent: rootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+
+    const addRes = await rootSession.tools.get('swarm')!.execute(
+      {
+        action: 'add',
+        name: 'alpha',
+        brief: 'deliver once via activation',
+      },
+      rootExec,
+    )
+    expect(addRes).toMatchObject({ ok: true })
+    expect(mock.activations).toHaveLength(1)
+    expect(mock.activations[0]?.prompt).toEqual([
+      { type: 'text', text: '@alpha deliver once via activation' },
+    ])
+    expect(deliverSpy).not.toHaveBeenCalled()
+
+    const alphaId = mock.activations[0]!.childId!
+    const alphaHandle = mock.agents.get(alphaId)!
+    expect(alphaHandle.followups).toHaveLength(0)
+
+    await alphaHandle.tools.get('swarm_wait')!.execute({ since: 1, mentions_only: true }, {
+      agent: alphaHandle.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext)
+    for (const listener of rootSession.statusListeners) {
+      listener({ agent: rootSession.agent, status: 'running' })
+    }
+    await rootSession.tools
+      .get('post_message')!
+      .execute({ text: '@alpha follow-up wake' }, rootExec)
+
+    await vi.waitFor(() => {
+      expect(deliverSpy).toHaveBeenCalledTimes(1)
+    })
+    expect(alphaHandle.followups).toHaveLength(1)
+  })
+
+  it('threads defaultWorkspaceMode from AgySwarmService config for workers and verifiers while keeping monitor and narrator on inherit', async () => {
+    const shareRoot = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-default-ws-share-'))
+    const shareWs = join(shareRoot, 'ws')
+    mkdirSync(shareWs, { recursive: true })
+    dirs.push(shareRoot)
+
+    const shareCtx = new Context()
+    contexts.push(shareCtx)
+    const shareMock = createMockHarness(shareCtx, shareWs)
+
+    await shareCtx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(shareRoot, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'share',
+    })
+    await shareCtx.plugin(toolsPlugin)
+    await shareCtx.plugin(commandsPlugin)
+
+    const shareRootSession = shareMock.createMockAgent('root-ws-share')
+    await shareMock.commands.get('beat')!.handler({
+      commandId: 'cmd-ws-share' as never,
+      agent: shareRootSession.agent,
+      rawInput: 'verify defaultWorkspaceMode share',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const shareOrch = shareCtx.agySwarm.getSwarm('root-ws-share')!
+    expect(shareOrch.defaultWorkspaceMode).toBe('share')
+
+    const shareExec = {
+      agent: shareRootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    const shareSwarmTool = shareRootSession.tools.get('swarm')!
+
+    const shareAlphaRes = await shareSwarmTool.execute(
+      { action: 'add', name: 'alpha', brief: 'omitted share worker' },
+      shareExec,
+    )
+    await shareSwarmTool.execute(
+      { action: 'add', name: 'verifier', brief: 'omitted share verifier' },
+      shareExec,
+    )
+    await shareSwarmTool.execute(
+      { action: 'add', name: 'monitor', brief: 'omitted share monitor' },
+      shareExec,
+    )
+    await shareSwarmTool.execute(
+      { action: 'add', name: 'narrator', brief: 'omitted share narrator' },
+      shareExec,
+    )
+    await shareSwarmTool.execute(
+      {
+        action: 'add',
+        name: 'beta',
+        brief: 'explicit inherit under share default',
+        workspace: 'inherit',
+      },
+      shareExec,
+    )
+
+    for (const workerName of ['alpha', 'verifier']) {
+      const ws = shareOrch.board.member(workerName)?.workspace
+      expect(ws?.kind).toBe('share')
+      expect(ws?.owned).toBe(true)
+      const activation = shareMock.activations.find((entry) => entry.name === workerName)
+      expect(activation?.cwd).toBe(ws?.path)
+      expect(
+        shareMock.workingDirCalls.some(
+          (call) => call.sessionId === activation?.childId && call.path === ws?.path,
+        ),
+      ).toBe(true)
+      expect(
+        shareMock.writableRoots.some(
+          (rootEntry) =>
+            rootEntry.sessionId === activation?.childId && rootEntry.directory === ws?.path,
+        ),
+      ).toBe(true)
+      const runtimeText = readRuntimePromptText(shareMock.agents, activation?.childId)
+      expect(runtimeText).toContain('workspace mode is `share`')
+    }
+    expect(shareAlphaRes).toMatchObject({
+      ok: true,
+      members: [{ name: 'alpha', workspace: shareOrch.board.member('alpha')?.workspace }],
+    })
+
+    for (const inheritName of ['monitor', 'narrator', 'beta']) {
+      const ws = shareOrch.board.member(inheritName)?.workspace
+      expect(ws).toEqual({ kind: 'inherit', path: shareWs, owned: false })
+      const activation = shareMock.activations.find((entry) => entry.name === inheritName)
+      expect(activation?.cwd).toBe(shareWs)
+      expect(shareMock.workingDirCalls.some((call) => call.sessionId === activation?.childId)).toBe(
+        false,
+      )
+      const runtimeText = readRuntimePromptText(shareMock.agents, activation?.childId)
+      expect(runtimeText).not.toContain('workspace mode is')
+    }
+
+    const branchRoot = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-default-ws-branch-'))
+    const branchWs = join(branchRoot, 'ws')
+    mkdirSync(branchWs, { recursive: true })
+    initGitWorkspace(branchWs)
+    dirs.push(branchRoot)
+
+    const branchCtx = new Context()
+    contexts.push(branchCtx)
+    const branchMock = createMockHarness(branchCtx, branchWs)
+
+    await branchCtx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(branchRoot, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'branch',
+    })
+    await branchCtx.plugin(toolsPlugin)
+    await branchCtx.plugin(commandsPlugin)
+
+    const branchRootSession = branchMock.createMockAgent('root-ws-branch')
+    await branchMock.commands.get('beat')!.handler({
+      commandId: 'cmd-ws-branch' as never,
+      agent: branchRootSession.agent,
+      rawInput: 'verify defaultWorkspaceMode branch',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const branchOrch = branchCtx.agySwarm.getSwarm('root-ws-branch')!
+    expect(branchOrch.defaultWorkspaceMode).toBe('branch')
+
+    const branchExec = {
+      agent: branchRootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    const branchSwarmTool = branchRootSession.tools.get('swarm')!
+
+    await branchSwarmTool.execute(
+      { action: 'add', name: 'alpha', brief: 'omitted branch worker' },
+      branchExec,
+    )
+    await branchSwarmTool.execute(
+      { action: 'add', name: 'verifier', brief: 'omitted branch verifier' },
+      branchExec,
+    )
+    await branchSwarmTool.execute(
+      { action: 'add', name: 'monitor', brief: 'omitted branch monitor' },
+      branchExec,
+    )
+    await branchSwarmTool.execute(
+      { action: 'add', name: 'narrator', brief: 'omitted branch narrator' },
+      branchExec,
+    )
+    await branchSwarmTool.execute(
+      {
+        action: 'add',
+        name: 'explicit-share',
+        brief: 'explicit share under branch default',
+        workspace: 'share',
+      },
+      branchExec,
+    )
+
+    for (const workerName of ['alpha', 'verifier']) {
+      const ws = branchOrch.board.member(workerName)?.workspace
+      expect(ws?.kind).toBe('branch')
+      expect(ws?.owned).toBe(true)
+      expect(ws?.worktree).toBe(true)
+      expect(existsSync(join(ws!.path, 'tracked.txt'))).toBe(true)
+      const activation = branchMock.activations.find((entry) => entry.name === workerName)
+      expect(activation?.cwd).toBe(ws?.path)
+      const runtimeText = readRuntimePromptText(branchMock.agents, activation?.childId)
+      expect(runtimeText).toContain('workspace mode is `branch`')
+    }
+    for (const auxName of ['monitor', 'narrator']) {
+      expect(branchOrch.board.member(auxName)?.workspace).toEqual({
+        kind: 'inherit',
+        path: branchWs,
+        owned: false,
+      })
+    }
+    expect(branchOrch.board.member('explicit-share')?.workspace).toMatchObject({
+      kind: 'share',
+      owned: true,
+      worktree: false,
+    })
+
+    const inheritRoot = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-default-ws-inherit-'))
+    const inheritWs = join(inheritRoot, 'ws')
+    mkdirSync(inheritWs, { recursive: true })
+    dirs.push(inheritRoot)
+
+    const inheritCtx = new Context()
+    contexts.push(inheritCtx)
+    const inheritMock = createMockHarness(inheritCtx, inheritWs)
+
+    await inheritCtx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(inheritRoot, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await inheritCtx.plugin(toolsPlugin)
+    await inheritCtx.plugin(commandsPlugin)
+
+    const inheritRootSession = inheritMock.createMockAgent('root-ws-inherit')
+    await inheritMock.commands.get('beat')!.handler({
+      commandId: 'cmd-ws-inherit' as never,
+      agent: inheritRootSession.agent,
+      rawInput: 'verify defaultWorkspaceMode inherit',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const inheritOrch = inheritCtx.agySwarm.getSwarm('root-ws-inherit')!
+    expect(inheritOrch.defaultWorkspaceMode).toBe('inherit')
+    const inheritExec = {
+      agent: inheritRootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    const inheritSwarmTool = inheritRootSession.tools.get('swarm')!
+
+    await inheritSwarmTool.execute(
+      { action: 'add', name: 'alpha', brief: 'omitted inherit worker' },
+      inheritExec,
+    )
+    await inheritSwarmTool.execute(
+      { action: 'add', name: 'verifier', brief: 'omitted inherit verifier' },
+      inheritExec,
+    )
+    await inheritSwarmTool.execute(
+      {
+        action: 'add',
+        name: 'explicit-share',
+        brief: 'explicit share under inherit default',
+        workspace: 'share',
+      },
+      inheritExec,
+    )
+    expect(inheritOrch.board.member('alpha')?.workspace).toEqual({
+      kind: 'inherit',
+      path: inheritWs,
+      owned: false,
+    })
+    expect(inheritOrch.board.member('verifier')?.workspace).toEqual({
+      kind: 'inherit',
+      path: inheritWs,
+      owned: false,
+    })
+    expect(inheritOrch.board.member('explicit-share')?.workspace).toMatchObject({
+      kind: 'share',
+      owned: true,
+    })
+  })
+
+  it('derives DSH tool schema enums from canonical shared constants and concludes turn only when parked', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-tool-enums-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, ws)
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 4,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootSession = mock.createMockAgent('root-tool-enums')
+    await mock.commands.get('beat')!.handler({
+      commandId: 'cmd-tool-enums' as never,
+      agent: rootSession.agent,
+      rawInput: 'verify tool enum parity',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const swarmTool = rootSession.tools.get('swarm')!
+    expect(swarmTool.parameters).toHaveProperty('properties.action.enum', [...SWARM_ACTION_NAMES])
+    expect(swarmTool.parameters).toHaveProperty('properties.op.enum', [...SWARM_CHANNEL_OPS])
+    expect(swarmTool.parameters).toHaveProperty('properties.workspace.enum', [
+      ...SWARM_WORKSPACE_MODES,
+    ])
+
+    const rootExec = {
+      agent: rootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    await swarmTool.execute(
+      { action: 'add', name: 'alpha', brief: 'check wait conclude' },
+      rootExec,
+    )
+    for (const listener of rootSession.statusListeners) {
+      listener({ agent: rootSession.agent, status: 'running' })
+    }
+    expect([...SWARM_TOOL_NAMES].every((tool) => rootSession.tools.has(tool))).toBe(true)
+
+    const alphaId = mock.activations[0]!.childId!
+    const alphaHandle = mock.agents.get(alphaId)!
+    expect([...SWARM_TOOL_NAMES].every((tool) => alphaHandle.tools.has(tool))).toBe(true)
+    await rootSession.tools
+      .get('post_message')!
+      .execute({ text: '@alpha unread mention' }, rootExec)
+
+    const blockedConclude = vi.fn()
+    const blockedRes = await alphaHandle.tools
+      .get('swarm_wait')!
+      .execute({ since: 2, mentions_only: true }, {
+        agent: alphaHandle.agent,
+        signal: new AbortController().signal,
+        concludeTurn: blockedConclude,
+      } as unknown as ToolRunContext)
+    expect(blockedRes).toMatchObject({ ok: true, parked: false, blocked: true })
+    expect(blockedConclude).not.toHaveBeenCalled()
+
+    await alphaHandle.tools.get('read_board')!.execute({ since: 1 }, {
+      agent: alphaHandle.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext)
+    const parkedConclude = vi.fn()
+    const parkedRes = await alphaHandle.tools
+      .get('swarm_wait')!
+      .execute({ since: 2, mentions_only: true }, {
+        agent: alphaHandle.agent,
+        signal: new AbortController().signal,
+        concludeTurn: parkedConclude,
+      } as unknown as ToolRunContext)
+    expect(parkedRes).toMatchObject({ ok: true, parked: true })
+    expect(parkedConclude).toHaveBeenCalledTimes(1)
+  })
+
+  it('operates via narrow DshAdapterRuntime callbacks without attachOrchestrator across standalone stop, cold resume, and narrator overview', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-narrow-runtime-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, ws)
+
+    const standaloneRoot = mock.createMockAgent('standalone-stop')
+    standaloneRoot.agent.session.append('turn/start', { turn: 1 })
+    standaloneRoot.agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    const standaloneAdapter = new DshAgentAdapter(ctx, standaloneRoot.agent)
+    expect('attachOrchestrator' in standaloneAdapter).toBe(false)
+    await expect(
+      standaloneAdapter.stopMember({
+        name: 'coordinator',
+        role: 'coordinator',
+        conversation_id: standaloneRoot.agent.id,
+        dsh_session_id: standaloneRoot.agent.id,
+        model: 'mock-fast',
+        desired_model: 'mock-fast',
+        applied_model: 'mock-fast',
+        status: 'working',
+        phase: 'running',
+        wake_mode: 'working',
+        wait_since: 0,
+        last_read_seq: 0,
+        last_nudged_seq: 0,
+        last_park_blocked_seq: 0,
+        killed: false,
+        added_by: null,
+        channels: [],
+        desired_state: 'working',
+        paused: false,
+        finished: false,
+        fork_of: null,
+        workspace: { kind: 'inherit', path: ws, owned: false },
+        boardToolsUnlocked: true,
+        step_count: 0,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      }),
+    ).resolves.toBeUndefined()
+    standaloneAdapter.dispose()
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootSession = mock.createMockAgent('root-narrow-runtime')
+    await mock.commands.get('beat')!.handler({
+      commandId: 'cmd-narrow-runtime' as never,
+      agent: rootSession.agent,
+      rawInput: 'verify narrow runtime bridge on cold resume and stop',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const orchestrator = ctx.agySwarm.getSwarm('root-narrow-runtime')!
+    const rootExec = {
+      agent: rootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    await rootSession.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: 'narrator', brief: 'observe board' }, rootExec)
+    await rootSession.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: 'alpha', brief: 'complete turn then stop' }, rootExec)
+
+    const narratorId = mock.activations.find((a) => a.name === 'narrator')!.childId!
+    const alphaId = mock.activations.find((a) => a.name === 'alpha')!.childId!
+    const narratorHandle = mock.agents.get(narratorId)!
+    const alphaHandle = mock.agents.get(alphaId)!
+
+    const narratorExec = {
+      agent: narratorHandle.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    await narratorHandle.tools.get('read_board')!.execute({ since: 0 }, narratorExec)
+    const waitRes = await narratorHandle.tools
+      .get('swarm_wait')!
+      .execute({ since: orchestrator.board.head, mentions_only: false }, narratorExec)
+    expect(waitRes).toMatchObject({ ok: true, parked: true })
+    mock.agents.delete(narratorId)
+
+    for (const listener of rootSession.statusListeners) {
+      listener({ agent: rootSession.agent, status: 'running' })
+    }
+    await rootSession.tools
+      .get('post_message')!
+      .execute({ text: 'status ping for narrator cold resume' }, rootExec)
+
+    await vi.waitFor(() => {
+      expect(mock.agents.get(narratorId)).toBeDefined()
+    })
+    const resumedNarrator = mock.agents.get(narratorId)!
+    expect(resumedNarrator.promptSections.get('agy-swarm:runtime')?.text).toContain(
+      orchestrator.board.viewFile,
+    )
+    expect(
+      mock.writableRoots.filter((entry) => entry.sessionId === narratorId).length,
+    ).toBeGreaterThanOrEqual(2)
+
+    alphaHandle.agent.session.append('turn/start', { turn: 1 })
+    alphaHandle.agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    const expectedTurnEnd = Number(alphaHandle.agent.session.seq) - 1
+    await rootSession.tools.get('swarm')!.execute({ action: 'kill', name: 'alpha' }, rootExec)
+    expect(orchestrator.board.member('alpha')?.dsh_last_turn_end).toBe(expectedTurnEnd)
+
+    const recordedTurnEnds: Array<{ readonly memberName: string; readonly lastTurnEnd: number }> =
+      []
+    const killedRoot = mock.createMockAgent('killed-guard-root')
+    const killedWorker = mock.createMockAgent('killed-guard-worker')
+    mock.agents.delete('killed-guard-worker')
+    const coordMember = orchestrator.board.member('coordinator')!
+    const guardedMember = {
+      ...coordMember,
+      name: 'beta',
+      killed: false,
+      dsh_session_id: killedWorker.agent.id,
+      conversation_id: killedWorker.agent.id,
+    }
+    const runtimeAdapter = new DshAgentAdapter(ctx, killedRoot.agent, {
+      runtime: {
+        resolveMember: (memberName) =>
+          memberName === 'beta' ? { ...guardedMember, killed: true } : null,
+        assembleMemberPrompt: (target) => orchestrator.assembleMemberPrompt(target),
+        recordLastTurnEnd: (memberName, lastTurnEnd) => {
+          recordedTurnEnds.push({ memberName, lastTurnEnd })
+        },
+        onTurnStart: () => {},
+        onTurnStopping: async () => {},
+        onTurnError: async () => {},
+        onTurnAborted: () => {},
+        executeTool: (memberName, toolName, rawArgs) =>
+          orchestrator.executeTool(memberName, toolName, rawArgs),
+      },
+    })
+    killedRoot.agent.session.append('turn/start', { turn: 1 })
+    killedRoot.agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    await runtimeAdapter.stopMember({
+      ...guardedMember,
+      name: 'coordinator',
+      dsh_session_id: killedRoot.agent.id,
+      conversation_id: killedRoot.agent.id,
+    })
+    expect(recordedTurnEnds).toEqual([{ memberName: 'coordinator', lastTurnEnd: 1 }])
+
+    await expect(
+      runtimeAdapter.deliverTurn(guardedMember, {
+        kind: 'wake',
+        reason: 'mention',
+        text: 'should discard resume for killed member',
+        messages: [],
+        triggerSeq: 9,
+        seqs: [9],
+      }),
+    ).rejects.toThrow(/cannot wake unavailable member/)
+    expect(mock.agents.get(killedWorker.agent.id)).toBeUndefined()
+    runtimeAdapter.dispose()
   })
 })

@@ -1,35 +1,29 @@
 import { describe, expect, expectTypeOf, it } from 'vitest'
+import * as sharedModule from '@shared'
 import {
   addressesChannel,
   addressesMember,
   applyMemberLifecycleTransition,
-  baseNameOf,
   BoardMessagesResponseSchema,
   BoardOverviewResponseSchema,
   buildForkNotice,
   buildForkPreamble,
   buildModelSwitchNotice,
-  createSwarmId,
   DecoratedBoardMessageSchema,
   deriveForkSourceState,
   deriveMemberState,
   evaluateMemberPostWake,
   formatMemberParkedOn,
   getRoleCapabilities,
-  getSwarmProtocolDescriptor,
   isAuxiliaryMember,
   isMemberStarting,
   isMemberWakeBlocked,
   isMonitorName,
   isNarratorMember,
   isNarratorName,
-  isPlaceholderName,
-  isReservedChannelName,
-  isReservedMemberName,
   isValidChannelName,
   isValidMemberName,
   NATIVE_MEMBER_KEYS,
-  normalizeDshSubagentName,
   normalizeMemberPhase,
   NullableSwarmProjectionSnapshotSchema,
   parseMentions,
@@ -38,16 +32,26 @@ import {
   ROLE_CAPABILITIES,
   seesAllChannels,
   stripCode,
+  SWARM_ACTION_NAMES,
+  SWARM_CHANNEL_OPS,
+  SWARM_DEFAULT_PAGE_BYTES,
+  SWARM_MAX_LIVE_WORKERS_DEFAULT,
+  SWARM_MAX_POST_BYTES,
+  SWARM_MEMBER_ROLES,
+  SWARM_MEMBER_STATES,
   SWARM_TOOL_NAMES,
+  SWARM_WORKSPACE_MODES,
   SwarmGraphSnapshotSchema,
   SwarmOverviewViewSchema,
   SwarmProjectionSnapshotSchema,
   SwarmSseFrameSchema,
   SwarmStateEventRecordSchema,
+  WorkspaceDescriptorSchema,
   type ForkNoticeOptions,
   type ForkSourceState,
   type NativeMemberRecord,
-  type SwarmId,
+  type SwarmActionName,
+  type SwarmChannelOp,
   type SwarmMemberRecord,
   type SwarmMemberRole,
   type SwarmWorkspaceMode,
@@ -55,29 +59,37 @@ import {
 import { assembleSystemPrompt, buildMonitorTickPrompt, buildSystemPrompt } from '@shared/prompts'
 
 describe('protocol package', () => {
-  it('exposes tier2-v1 protocol descriptor and strict native member keys', () => {
-    const descriptor = getSwarmProtocolDescriptor()
-    expect(descriptor.version).toBe('tier2-v1')
-    expect(descriptor.maxPostBytes).toBe(65536)
-    expect(descriptor.defaultPageBytes).toBe(32768)
-    expect(descriptor.maxLiveWorkersDefault).toBe(16)
-    expect(descriptor.reservedNames).toEqual(['all', 'coordinator'])
-    expect(descriptor.roles).toEqual(['coordinator', 'worker', 'verifier', 'monitor', 'narrator'])
-    expect(descriptor.states).toEqual(['working', 'waiting', 'stopped', 'killed'])
-    expect(descriptor.workspaceModes).toEqual(['inherit', 'share', 'branch'])
+  it('exposes canonical protocol constants, strict native member keys, and prunes dead exports', () => {
+    expect(SWARM_MAX_POST_BYTES).toBe(65536)
+    expect(SWARM_DEFAULT_PAGE_BYTES).toBe(32768)
+    expect(SWARM_MAX_LIVE_WORKERS_DEFAULT).toBe(16)
+    expect(SWARM_MEMBER_ROLES).toEqual(['coordinator', 'worker', 'verifier', 'monitor', 'narrator'])
+    expect(SWARM_MEMBER_STATES).toEqual(['working', 'waiting', 'stopped', 'killed'])
+    expect(SWARM_WORKSPACE_MODES).toEqual(['inherit', 'share', 'branch'])
     expect(NATIVE_MEMBER_KEYS).toHaveLength(15)
     expectTypeOf<keyof NativeMemberRecord>().toEqualTypeOf<(typeof NATIVE_MEMBER_KEYS)[number]>()
-  })
-
-  it('creates branded SwarmId values and rejects blank inputs', () => {
-    const id = createSwarmId('swarm-alpha')
-    expect(id).toBe('swarm-alpha')
-    expectTypeOf(id).toEqualTypeOf<SwarmId>()
-    expect(() => createSwarmId('   ')).toThrow(TypeError)
     expectTypeOf<SwarmMemberRole>().toEqualTypeOf<
       'coordinator' | 'worker' | 'verifier' | 'monitor' | 'narrator'
     >()
     expectTypeOf<SwarmWorkspaceMode>().toEqualTypeOf<'inherit' | 'share' | 'branch'>()
+
+    const prunedExports = [
+      'isNameCharacter',
+      'baseNameOf',
+      'isPlaceholderName',
+      'isReservedMemberName',
+      'isReservedChannelName',
+      'createSwarmId',
+      'SWARM_PLACEHOLDER_NAMES',
+      'SWARM_RESERVED_NAMES',
+      'SWARM_RESERVED_CHANNELS',
+      'SWARM_PROTOCOL_VERSION',
+      'getSwarmProtocolDescriptor',
+      'normalizeDshSubagentName',
+    ]
+    for (const key of prunedExports) {
+      expect(key in sharedModule).toBe(false)
+    }
   })
 
   it('parses mentions case-insensitively and enforces word boundaries', () => {
@@ -130,9 +142,12 @@ describe('protocol package', () => {
       'group',
       'prefix',
     ]
-    for (const placeholder of placeholders) {
-      expect(isPlaceholderName(placeholder)).toBe(true)
-    }
+    const allPlaceholders = parseMentions(
+      placeholders.map((placeholder) => `@${placeholder}`).join(' '),
+      { roster: ['alpha'] },
+    )
+    expect(allPlaceholders.placeholders).toEqual(placeholders)
+    expect(allPlaceholders.names).toEqual([])
 
     const parsedPlaceholders = parseMentions('@name @mention @alpha', { roster: ['alpha'] })
     expect(parsedPlaceholders.placeholders).toEqual(['name', 'mention'])
@@ -142,7 +157,6 @@ describe('protocol package', () => {
       roster: ['fix-1', 'fix-2'],
     })
     expect(groupParsed.names).toEqual(['fix'])
-    expect(baseNameOf('fix-2')).toBe('fix')
     expect(addressesMember(groupParsed, { name: 'fix-2' })).toBe(true)
     expect(addressesMember(parseMentions('@all', { roster: [] }), { name: 'alpha-2' })).toBe(true)
     expect(addressesMember(parseMentions('@beta', { roster: ['beta'] }), { name: 'alpha-2' })).toBe(
@@ -155,15 +169,21 @@ describe('protocol package', () => {
     expect(isValidMemberName('coordinator')).toBe(false)
     expect(isValidMemberName('coordinator-1')).toBe(false)
     expect(isValidMemberName('coordinator-helper')).toBe(false)
-    expect(isReservedMemberName('coordinator-foo')).toBe(true)
+    expect(isValidMemberName('coordinator-foo')).toBe(false)
+    expect(isValidMemberName('bad--name')).toBe(false)
+    expect(isValidMemberName('a--b')).toBe(false)
+    expect(isValidMemberName('foo--')).toBe(false)
+    expect(isValidMemberName('a---b')).toBe(false)
     expect(isValidMemberName('main')).toBe(true)
     expect(isValidMemberName('here')).toBe(true)
     expect(isValidMemberName('2-api_worker')).toBe(true)
+    expect(isValidMemberName('alpha-1')).toBe(true)
+    expect(isValidMemberName('a-b-c')).toBe(true)
 
-    expect(isReservedChannelName('main')).toBe(true)
-    expect(isReservedChannelName('all')).toBe(true)
-    expect(isReservedChannelName('here')).toBe(true)
-    expect(isReservedChannelName('parser')).toBe(false)
+    expect(isValidChannelName('main')).toBe(false)
+    expect(isValidChannelName('all')).toBe(false)
+    expect(isValidChannelName('here')).toBe(false)
+    expect(isValidChannelName('parser')).toBe(true)
     expect(isValidChannelName('parser-1')).toBe(true)
     expect(isValidChannelName('1-bad')).toBe(false)
     expect(isValidChannelName('bad_name')).toBe(false)
@@ -189,21 +209,6 @@ describe('protocol package', () => {
     expect(
       addressesChannel(channelParsed, { name: 'alpha', role: 'worker', channels: ['parser'] }),
     ).toBe(true)
-  })
-
-  it('normalizes Antigravity member names to valid DSH subagent names without collisions', () => {
-    const used = new Set<string>()
-    const first = normalizeDshSubagentName('worker_1', used)
-    expect(first).toBe('worker-1')
-    used.add(first)
-
-    const duplicate = normalizeDshSubagentName('worker-1', used)
-    expect(duplicate).toBe('worker-1-2')
-    used.add(duplicate)
-
-    const numeric = normalizeDshSubagentName('2_api', used)
-    expect(numeric).toBe('w-2-api')
-    expect(numeric).toMatch(/^[a-z][a-z0-9-]{0,31}$/)
   })
 
   it('validates narrator view.json schema and builds fork/system prompts', () => {
@@ -551,10 +556,38 @@ describe('protocol package', () => {
       }).success,
     ).toBe(false)
     expect(SwarmOverviewViewSchema.safeParse({ version: 2 }).success).toBe(false)
+
+    for (const mode of SWARM_WORKSPACE_MODES) {
+      expect(
+        WorkspaceDescriptorSchema.parse({ kind: mode, path: '/tmp/ws', owned: mode !== 'inherit' })
+          .kind,
+      ).toBe(mode)
+    }
+    expect(
+      WorkspaceDescriptorSchema.safeParse({ kind: 'isolated', path: '/tmp/ws', owned: true })
+        .success,
+    ).toBe(false)
   })
 
   it('derives role capabilities and effective role consistently across name and role', () => {
     expect(SWARM_TOOL_NAMES).toEqual(['swarm', 'post_message', 'read_board', 'swarm_wait'])
+    expect(SWARM_ACTION_NAMES).toEqual([
+      'status',
+      'models',
+      'add',
+      'model',
+      'kill',
+      'title',
+      'channel',
+    ])
+    expect(SWARM_CHANNEL_OPS).toEqual(['create', 'archive', 'subscribe', 'unsubscribe', 'list'])
+    expect(SWARM_WORKSPACE_MODES).toEqual(['inherit', 'share', 'branch'])
+    expectTypeOf<SwarmActionName>().toEqualTypeOf<
+      'status' | 'models' | 'add' | 'model' | 'kill' | 'title' | 'channel'
+    >()
+    expectTypeOf<SwarmChannelOp>().toEqualTypeOf<
+      'create' | 'archive' | 'subscribe' | 'unsubscribe' | 'list'
+    >()
     expect(ROLE_CAPABILITIES.coordinator.coalescesWakes).toBe(true)
     expect(ROLE_CAPABILITIES.narrator.canPostMessage).toBe(false)
     expect(ROLE_CAPABILITIES.narrator.wakeableAfterFinish).toBe(true)

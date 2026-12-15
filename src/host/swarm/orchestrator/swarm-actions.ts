@@ -1,32 +1,27 @@
+import type { z } from 'zod'
 import type { Board } from '@host/board'
-import { buildModelSwitchNotice, getRoleCapabilities, type SwarmMemberRecord } from '@shared'
-import type { PromptCapabilities } from '@shared/prompts'
+import {
+  buildModelSwitchNotice,
+  getRoleCapabilities,
+  parseMentions,
+  type SwarmMemberRecord,
+} from '@shared'
 import type { WakeEngine } from '@host/wake'
 import type { WorkspaceManager } from '@host/workspace'
 import type { SwarmAgentAdapter } from '../adapter.ts'
-import type { SwarmChannelArgs, SwarmKillArgs, SwarmModelArgs } from './command-schemas.ts'
-import { expandKillMemberTargets, resolveRequestedModel } from './helpers.ts'
+import type {
+  PostMessageArgsSchema,
+  SwarmChannelArgs,
+  SwarmKillArgs,
+  SwarmModelArgs,
+} from './command-schemas.ts'
+import {
+  expandKillMemberTargets,
+  resolveRequestedModel,
+  shouldWarnUnaddressedPost,
+} from './helpers.ts'
 import type { SwarmLifecycle } from './lifecycle.ts'
-
-export interface CommandRuntime {
-  readonly board: Board
-  readonly wake: WakeEngine
-  readonly workspaces: WorkspaceManager
-  readonly adapter: SwarmAgentAdapter
-  readonly lifecycle: SwarmLifecycle
-  readonly maxLiveWorkers: number
-  finishPending: boolean
-  pendingAdds: number
-  readonly reservedWorkerNames: Set<string>
-  readonly missedMentions: Map<string, Set<number>>
-  readonly artifactDir: string
-  readonly openBoard: () => string
-  readonly isClosed: () => boolean
-  readonly startMonitorTimer: (name: string) => void
-  readonly stopMonitorTimer: (name: string) => void
-  readonly emitStateChanged: () => void
-  readonly promptCapabilities: PromptCapabilities
-}
+import type { SwarmChannelActionResult } from './tool-outcomes.ts'
 
 export function requireMemberControl(
   actor: SwarmMemberRecord,
@@ -40,17 +35,22 @@ export function requireMemberControl(
 }
 
 export async function executeKillMembers(
-  runtime: CommandRuntime,
+  deps: {
+    readonly board: Board
+    readonly workspaces: WorkspaceManager
+    readonly adapter: SwarmAgentAdapter
+    readonly stopMonitorTimer: (name: string) => void
+  },
   actor: SwarmMemberRecord,
   input: SwarmKillArgs,
-): Promise<Readonly<Record<string, unknown>>> {
-  const targets = expandKillMemberTargets(runtime.board, input.name)
+): Promise<{ readonly ok: true; readonly killed: readonly string[] }> {
+  const targets = expandKillMemberTargets(deps.board, input.name)
   if (targets.length === 0) {
     throw new Error(`no swarm member named ${JSON.stringify(input.name)}`)
   }
   const killed: string[] = []
   for (const targetName of targets) {
-    const target = runtime.board.member(targetName)
+    const target = deps.board.member(targetName)
     if (target === null) {
       throw new Error(`no swarm member named ${JSON.stringify(targetName)}`)
     }
@@ -62,12 +62,12 @@ export async function executeKillMembers(
       errorMessage: `only the coordinator or the member that added @${target.name} can kill it`,
     })
     if (target.killed) continue
-    const updated = runtime.board.transitionMember(target.name, { type: 'kill' })
-    runtime.stopMonitorTimer(target.name)
-    await runtime.adapter.stopMember(updated)
-    runtime.workspaces.remove(target.workspace)
+    const updated = deps.board.transitionMember(target.name, { type: 'kill' })
+    deps.stopMonitorTimer(target.name)
+    await deps.adapter.stopMember(updated)
+    deps.workspaces.remove(target.workspace)
     killed.push(target.name)
-    await runtime.board.postSystem(
+    await deps.board.postSystem(
       `${target.name} killed by ${actor.name}. The name cannot be reused.`,
     )
   }
@@ -75,13 +75,21 @@ export async function executeKillMembers(
 }
 
 export async function executeSwitchModel(
-  runtime: CommandRuntime,
+  deps: {
+    readonly board: Board
+    readonly adapter: SwarmAgentAdapter
+  },
   actor: SwarmMemberRecord,
   input: SwarmModelArgs,
-): Promise<Readonly<Record<string, unknown>>> {
+): Promise<{
+  readonly ok: true
+  readonly name: string
+  readonly model: string
+  readonly conversation_id: string | null
+}> {
   let rawName = input.name ?? actor.name
   if (rawName.startsWith('@')) rawName = rawName.slice(1)
-  const target = runtime.board.member(rawName)
+  const target = deps.board.member(rawName)
   if (target === null) {
     throw new Error(`no swarm member named ${JSON.stringify(rawName)}`)
   }
@@ -101,23 +109,23 @@ export async function executeSwitchModel(
     throw new Error('model is required when switching your own model')
   }
 
-  const availableModels = await runtime.adapter.listModels()
+  const availableModels = await deps.adapter.listModels()
   const nextModel = resolveRequestedModel(input.model, actor.model, availableModels)
   const wasPaused = target.paused
   const isSelf = target.name === actor.name
-  const updated = runtime.board.transitionMember(target.name, {
+  const updated = deps.board.transitionMember(target.name, {
     type: 'switch_model',
     model: nextModel,
     isSelf,
-    head: runtime.board.head,
+    head: deps.board.head,
   })
   const notice = buildModelSwitchNotice({
     actor: actor.name,
     model: nextModel,
     isSelf,
   })
-  await runtime.adapter.switchModel(updated, nextModel, notice)
-  await runtime.board.postSystem(
+  await deps.adapter.switchModel(updated, nextModel, notice)
+  await deps.board.postSystem(
     `Model switched: @${target.name} -> ${nextModel}${wasPaused ? ' (resuming from quota pause)' : ''}.`,
   )
   return {
@@ -129,34 +137,32 @@ export async function executeSwitchModel(
 }
 
 export async function executeChannelAction(
-  runtime: CommandRuntime,
+  board: Board,
   actor: SwarmMemberRecord,
   input: SwarmChannelArgs,
-): Promise<Readonly<Record<string, unknown>>> {
+): Promise<SwarmChannelActionResult> {
   switch (input.op) {
     case 'list':
-      return { ok: true, channels: runtime.board.listChannels() }
+      return { ok: true, channels: board.listChannels() }
     case 'create': {
-      const ch = await runtime.board.createChannel({
+      const ch = await board.createChannel({
         name: input.channel,
         topic: input.topic,
         by: actor.name,
       })
-      runtime.emitStateChanged()
       return { ok: true, channel: ch }
     }
     case 'archive': {
-      const ch = await runtime.board.archiveChannel({
+      const ch = await board.archiveChannel({
         name: input.channel,
         by: actor.name,
       })
-      runtime.emitStateChanged()
       return { ok: true, archived: ch.name }
     }
     case 'subscribe':
     case 'unsubscribe': {
       const targetName = input.name ?? actor.name
-      const targetMember = runtime.board.member(targetName)
+      const targetMember = board.member(targetName)
       if (targetMember !== null) {
         requireMemberControl(actor, targetMember, {
           allowSelf: true,
@@ -167,22 +173,85 @@ export async function executeChannelAction(
       }
       const updated =
         input.op === 'subscribe'
-          ? await runtime.board.subscribe({
+          ? await board.subscribe({
               name: targetName,
               channel: input.channel,
               by: actor.name,
             })
-          : await runtime.board.unsubscribe({
+          : await board.unsubscribe({
               name: targetName,
               channel: input.channel,
               by: actor.name,
             })
-      runtime.emitStateChanged()
       return {
         ok: true,
         name: updated.name,
         channels: updated.channels,
       }
     }
+  }
+}
+
+export async function executeBoardPost(
+  deps: {
+    readonly board: Board
+    readonly wake: WakeEngine
+    readonly lifecycle: SwarmLifecycle
+    readonly hasPendingAdds: () => boolean
+  },
+  actor: SwarmMemberRecord,
+  input: z.infer<typeof PostMessageArgsSchema>,
+): Promise<{
+  readonly ok: true
+  readonly seq: number
+  readonly warnings: readonly string[]
+  readonly head: number
+}> {
+  const closing =
+    actor.role === 'coordinator' &&
+    /^\s*\[done\]/.test(input.text) &&
+    parseMentions(input.text, { acceptUnknownChannels: true }).ordered.length === 0
+  if (closing) {
+    const posted = await deps.lifecycle.finishFromCoordinatorPost(actor, {
+      hasPendingAdds: deps.hasPendingAdds(),
+      postMessage: () =>
+        deps.board.append({
+          agent: actor.name,
+          text: input.text,
+          channel: input.channel ?? null,
+        }),
+    })
+    return {
+      ok: true,
+      seq: posted.seq,
+      warnings: [...posted.warnings],
+      head: deps.board.head,
+    }
+  }
+  const posted = await deps.board.append({
+    agent: actor.name,
+    text: input.text,
+    channel: input.channel ?? null,
+  })
+  const warnings = [...posted.warnings]
+  if (shouldWarnUnaddressedPost(deps.board, actor, input.text)) {
+    warnings.push(
+      'No member was @mentioned; @coordinator is parked in mentions mode and will not wake from this post. Post a follow-up mentioning @coordinator (or the next @peer) if someone should act now.',
+    )
+  }
+  const current = deps.board.member(actor.name) ?? actor
+  if (current.last_read_seq < posted.seq) {
+    const firstUnread = deps.wake.unreadMentions(current).find((msg) => msg.seq < posted.seq)
+    if (firstUnread !== undefined) {
+      warnings.push(
+        `Unread #${String(firstUnread.seq)} calls on you. Call read_board with since=${String(current.last_read_seq)} and no filters to catch up.`,
+      )
+    }
+  }
+  return {
+    ok: true,
+    seq: posted.seq,
+    warnings,
+    head: deps.board.head,
   }
 }

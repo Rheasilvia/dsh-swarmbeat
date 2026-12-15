@@ -1,6 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent, ModelSelection } from '@deepseek-ai/dsh-agent'
 import type { SwarmModelDescriptor } from '@shared'
+import { lookupOptionalService } from '../dsh-compat.ts'
 
 export function resolveDshModelSelection(
   model: string,
@@ -23,19 +24,7 @@ export function resolveDshModelSelection(
 
 export function listDshModels(ctx: Context, rootAgent: Agent): readonly SwarmModelDescriptor[] {
   const out = new Map<string, SwarmModelDescriptor>()
-  const llm = ctx.reflect.get('llm') as
-    | {
-        listProviders?: () => readonly {
-          readonly id: string
-          readonly name: string
-          readonly models?: readonly string[]
-        }[]
-        listConfigurableProviders?: () => readonly {
-          readonly id?: string
-          readonly models?: readonly { readonly id: string; readonly name?: string }[]
-        }[]
-      }
-    | undefined
+  const llm = lookupOptionalService(ctx, 'llm')
 
   if (llm !== undefined && typeof llm.listProviders === 'function') {
     for (const provider of llm.listProviders()) {

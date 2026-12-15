@@ -173,9 +173,12 @@ it('does not acknowledge a pending mention when the worker posts a progress upda
   expect(wait).toMatchObject({ parked: false, blocked: true })
   if (stop.allow) throw new Error('expected a park guard')
   expect(stop.note).toContain('since=1')
-  expect(wait['note']).toContain('since=1')
+  expect(wait).toMatchObject({ parked: false, blocked: true })
+  if (wait.parked || !wait.blocked) throw new Error('expected blocked wait result')
+  expect(wait.note).toContain('since=1')
   const page = await swarm.executeTool('alpha', 'read_board', { since: 1 })
-  expect(page['messages']).toContainEqual(
+  if ('status' in page) throw new Error('expected board messages page')
+  expect(page.messages).toContainEqual(
     expect.objectContaining({ seq: 2, text: '@alpha use two retries' }),
   )
   expect(swarm.checkStop('alpha')).toEqual({ allow: true })
@@ -343,7 +346,8 @@ it('points a sparse board read back to the first omitted mention without blockin
   const page = await swarm.executeTool('alpha', 'read_board', { seqs: [3, 6] })
   expect(page).toMatchObject({ messages: [{ seq: 3 }, { seq: 6 }], tail_from_seq: 6 })
   expect(swarm.board.member('alpha')?.last_read_seq).toBe(4)
-  expect(page['note']).toContain('since=4')
+  if ('status' in page) throw new Error('expected board messages page')
+  expect(page.note).toContain('since=4')
   expect(swarm.checkStop('alpha')).toMatchObject({ allow: false, unread: [{ seq: 5 }] })
 
   const rest = await swarm.executeTool('alpha', 'read_board', { since: 4 })
@@ -485,4 +489,42 @@ it('warns on post_message when earlier mentions are still unread', async () => {
   })
   expect(pastOrdinaryPost).toMatchObject({ ok: true, warnings: [] })
   expect(swarm.board.member('alpha')?.last_read_seq).toBe(6)
+})
+
+it('serializes overlapping name reservations and quota across async listModels barriers and releases failed slots', async () => {
+  const { swarm, add } = setup(3)
+  const gate = Promise.withResolvers<void>()
+  let listCalls = 0
+  vi.spyOn(swarm.adapter, 'listModels').mockImplementation(async () => {
+    listCalls += 1
+    await gate.promise
+    return ['mock-fast'].map((id) => ({
+      id,
+      display_name: id,
+      quota_remaining: 92,
+      quota_resets: 'on the user plan cycle',
+    }))
+  })
+
+  const first = add('coordinator', 'team', { n: 2 })
+  const second = add('coordinator', 'team-2')
+  await vi.waitFor(() => expect(listCalls).toBe(2))
+  gate.resolve()
+
+  const [res1, res2] = await Promise.all([first, second])
+  expect([res1['ok'], res2['ok']].filter(Boolean)).toHaveLength(1)
+  const failed = res1['ok'] ? res2 : res1
+  expect(failed).toMatchObject({ ok: false, code: 'invalid_request' })
+
+  if (res1['ok']) {
+    expect(await add('coordinator', 'team-3')).toMatchObject({ ok: true })
+    expect(await add('coordinator', 'team-4')).toMatchObject({
+      ok: false,
+      code: 'quota_exceeded',
+    })
+  } else {
+    expect(await add('coordinator', 'team-1')).toMatchObject({ ok: true })
+    expect(await add('coordinator', 'team-3')).toMatchObject({ ok: true })
+  }
+  expect(swarm.board.liveWorkerCount()).toBe(3)
 })

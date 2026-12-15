@@ -1,13 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { installModelSelection, type Agent, type ModelSelection } from '@deepseek-ai/dsh-agent'
 import type { SessionId } from '@deepseek-ai/dsh-session'
-import {
-  isNarratorMember,
-  type SwarmMemberRecord,
-  type SwarmModelDescriptor,
-  type SwarmProjectionSnapshot,
-} from '@shared'
-import { assembleSystemPrompt } from '@shared/prompts'
+import type { SwarmMemberRecord, SwarmModelDescriptor, SwarmProjectionSnapshot } from '@shared'
 import type {
   CapturedForkCursor,
   CreateCoordinatorSpec,
@@ -16,28 +10,33 @@ import type {
   ForkBoundaryResult,
   PreparedForkSnapshot,
   SwarmAgentAdapter,
-  SwarmOrchestrator,
   SwarmTurnDelivery,
 } from '@host/swarm'
+import {
+  flushLiveSession,
+  flushSessionPersistence,
+  lookupOptionalService,
+  requireDshAgents,
+  type DshSessionCompatProbe,
+} from '../dsh-compat.ts'
 import { publishSwarmProjection } from '../projection.ts'
 import { DshAgentComposer } from './agent-composer.ts'
-import { composeResumedAgentPreset } from './delegated-boundary-helpers.ts'
-import { captureDshForkCursor, findLiveDshAgent, prepareDshForkSnapshot } from './fork-capture.ts'
-import { flushLiveSession, makeBoardWakeMessage, summarizeDelivery } from './helpers.ts'
+import { captureDshForkCursor, prepareDshForkSnapshot, type ForkCompat } from './fork/capture.ts'
+import { findLatestRealTurnEndIndex } from './fork/validation.ts'
+import { resumeDshMember } from './member-resume.ts'
 import { listDshModels, resolveDshModelSelection } from './model-catalog.ts'
-import { findLatestRealTurnEndIndex } from './persisted-fork-reader.ts'
+import type { DshAdapterRuntime } from './runtime.ts'
 import { DshSessionRegistry } from './session-registry.ts'
-import {
-  createDefaultDshSpawnStrategies,
-  getAgentRegistryFromCtx,
-  type DshMemberSpawnStrategy,
-  type DshSpawnContext,
-} from './spawn-strategies.ts'
+import { createDshForkCompat, spawnDshMember, type DshSpawnContext } from './spawn-strategies.ts'
+import { makeBoardWakeMessage, summarizeDelivery } from './wake-notice.ts'
+
+export type { DshAdapterRuntime, DshSessionCompatProbe }
 
 export interface DshAgentAdapterOptions {
   readonly onChildRegistered?: (sessionId: string) => void
   readonly onChildUnregistered?: (sessionId: string) => void
-  readonly spawnStrategies?: readonly DshMemberSpawnStrategy[]
+  readonly sessionCompatProbe?: () => DshSessionCompatProbe
+  readonly runtime?: DshAdapterRuntime
 }
 
 export class DshAgentAdapter implements SwarmAgentAdapter {
@@ -45,13 +44,13 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
   private readonly rootAgent: Agent
   private readonly onChildRegistered: ((sessionId: string) => void) | undefined
   private readonly onChildUnregistered: ((sessionId: string) => void) | undefined
-  private readonly spawnStrategies: readonly DshMemberSpawnStrategy[]
   private readonly stoppingMembers = new Map<string, Promise<void>>()
   private readonly resumingMembers = new Map<string, Promise<Agent | null>>()
   private readonly registry = new DshSessionRegistry()
   private readonly composer: DshAgentComposer
+  private readonly forkCompat: ForkCompat
 
-  private orchestrator: SwarmOrchestrator | null = null
+  private runtime: DshAdapterRuntime | null = null
   private disposed = false
 
   constructor(ctx: Context, rootAgent: Agent, options: DshAgentAdapterOptions = {}) {
@@ -59,16 +58,25 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
     this.rootAgent = rootAgent
     this.onChildRegistered = options.onChildRegistered
     this.onChildUnregistered = options.onChildUnregistered
-    this.spawnStrategies = options.spawnStrategies ?? createDefaultDshSpawnStrategies()
+    this.forkCompat = createDshForkCompat(this.ctx, this.rootAgent, options.sessionCompatProbe)
     this.composer = new DshAgentComposer({
       ctx: this.ctx,
       registry: this.registry,
-      requireOrchestrator: () => this.requireOrchestrator(),
+      requireRuntime: () => this.requireRuntime(),
     })
+    if (options.runtime !== undefined) {
+      this.bindRuntime(options.runtime)
+    }
   }
 
-  attachOrchestrator(orchestrator: SwarmOrchestrator): void {
-    this.orchestrator = orchestrator
+  bindRuntime(runtime: DshAdapterRuntime): void {
+    if (this.disposed) {
+      throw new Error('Cannot bind runtime to a disposed DshAgentAdapter')
+    }
+    if (this.runtime !== null) {
+      throw new Error('DshAgentAdapter runtime is already bound')
+    }
+    this.runtime = runtime
     this.wireCreatedHook()
     this.composer.wireAgentLifecycle(this.rootAgent, 'coordinator')
   }
@@ -85,12 +93,8 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
     }
   }
 
-  async createMember(spec: CreateMemberSpec): Promise<CreatedMemberBinding> {
-    const strategy = this.spawnStrategies.find((candidate) => candidate.canHandle(this.ctx, spec))
-    if (strategy === undefined) {
-      throw new Error(`no DSH spawn strategy available for member ${JSON.stringify(spec.name)}`)
-    }
-    return strategy.spawn(this.createSpawnContext(), spec)
+  createMember(spec: CreateMemberSpec): Promise<CreatedMemberBinding> {
+    return spawnDshMember(this.createSpawnContext(), spec)
   }
 
   captureForkCursor(source: SwarmMemberRecord): ForkBoundaryResult<CapturedForkCursor> {
@@ -103,9 +107,8 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
     }
     return captureDshForkCursor(
       {
-        ctx: this.ctx,
-        rootAgent: this.rootAgent,
-        registry: this.registry,
+        compat: this.forkCompat,
+        sessionIdOf: (memberName) => this.registry.sessionIdOf(memberName),
       },
       source,
     )
@@ -114,20 +117,13 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
   prepareForkSnapshot(
     cursor: CapturedForkCursor,
   ): Promise<ForkBoundaryResult<PreparedForkSnapshot>> {
-    return prepareDshForkSnapshot(
-      {
-        ctx: this.ctx,
-        rootAgent: this.rootAgent,
-      },
-      cursor,
-    )
+    return prepareDshForkSnapshot({ compat: this.forkCompat }, cursor)
   }
 
   async deliverTurn(member: SwarmMemberRecord, delivery: SwarmTurnDelivery): Promise<void> {
     let agent: Agent | null
     if (delivery.kind === 'assignment') {
       if (this.disposed) throw new Error('cannot dispatch an assignment after swarm disposal')
-      if (this.registry.consumeInitialDelivered(member.name)) return
       agent = this.registry.resolveAgentByName(this.ctx, member.name)
       if (agent === null) throw new Error(`cannot dispatch to unavailable worker @${member.name}`)
     } else {
@@ -151,7 +147,7 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
     try {
       agent.model.select(nextSelection)
     } catch {
-      if (typeof (agent.ctx as { readonly tools?: unknown }).tools === 'object') {
+      if (lookupOptionalService(agent.ctx, 'tools') !== undefined) {
         installModelSelection(agent.ctx)
         agent.model.select(nextSelection)
       }
@@ -182,16 +178,14 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
     const liveAgent =
       this.registry.resolveAgentByName(this.ctx, member.name) ??
       (sessionId !== null && sessionId.length > 0
-        ? findLiveDshAgent(this.ctx, this.rootAgent, sessionId)
+        ? this.forkCompat.findLiveAgent(sessionId)
         : undefined)
     let recorded = member.dsh_last_turn_end ?? -1
     const recordBoundary = (): boolean => {
       if (liveAgent === undefined) return false
       const lastEnd = findLatestRealTurnEndIndex(liveAgent.session.snapshotEvents())
       if (lastEnd <= recorded) return false
-      this.requireOrchestrator().board.updateMemberMetadata(member.name, {
-        dsh_last_turn_end: lastEnd,
-      })
+      this.runtime?.recordLastTurnEnd(member.name, lastEnd)
       recorded = lastEnd
       return true
     }
@@ -201,32 +195,15 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
       await agent.whenIdle()
       if (recordBoundary()) await flushLiveSession(this.ctx, agent)
     })
-    const persistence = this.ctx.reflect.get('sessionPersistence') as
-      { readonly flush?: () => Promise<void> } | undefined
-    if (persistence !== undefined && typeof persistence.flush === 'function') {
-      await persistence.flush().catch(() => undefined)
-    }
+    await flushSessionPersistence(this.ctx)
     recordBoundary()
   }
 
   async cleanupFailedMember(memberName: string): Promise<void> {
-    const sessionIds = new Set<string>()
-    const boundId = this.registry.sessionIdOf(memberName)
-    if (boundId !== undefined) {
-      sessionIds.add(boundId)
-    }
-    const boardSessionId = this.orchestrator?.board.member(memberName)?.dsh_session_id
-    if (boardSessionId !== undefined) {
-      sessionIds.add(boardSessionId)
-    }
-    for (const pendingId of this.registry.clearPendingSetupsForMember(memberName)) {
-      sessionIds.add(pendingId)
-    }
-    await this.registry.unbindAndStopMember(this.ctx, memberName)
-    this.registry.releaseSubagentName(memberName)
-    for (const sessionId of sessionIds) {
-      this.onChildUnregistered?.(sessionId)
-    }
+    await this.registry.rollbackMember(this.ctx, memberName, {
+      extraSessionIds: [this.runtime?.resolveMember(memberName)?.dsh_session_id],
+      onChildUnregistered: this.onChildUnregistered,
+    })
   }
 
   async listModels(): Promise<readonly SwarmModelDescriptor[]> {
@@ -270,9 +247,6 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
       const pending = this.registry.consumePendingSetup(agent.id)
       if (pending === undefined) return
       this.registry.bindMemberSession(pending.spec.name, agent.id)
-      if (pending.viaStartActivation) {
-        this.registry.markInitialDelivered(pending.spec.name)
-      }
       await this.composer.composeMember(agent, {
         memberName: pending.spec.name,
         forked: pending.spec.forkFrom !== null,
@@ -280,6 +254,9 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
         baseSystemPrompt: pending.spec.systemPrompt,
         ...(pending.spec.promptSections !== undefined
           ? { promptSections: pending.spec.promptSections }
+          : {}),
+        ...(pending.spec.overviewFile !== undefined
+          ? { overviewFile: pending.spec.overviewFile }
           : {}),
         workspace: pending.spec.workspace,
       })
@@ -296,11 +273,12 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
       onChildUnregistered: this.onChildUnregistered,
       resolveModelSelection: (model, referenceAgent) =>
         this.resolveModelSelection(model, referenceAgent),
+      forkCompat: this.forkCompat,
     }
   }
 
   private async ensureLiveAgent(member: SwarmMemberRecord): Promise<Agent | null> {
-    const agentRegistry = getAgentRegistryFromCtx(this.ctx)
+    const agentRegistry = requireDshAgents(this.ctx)
     const knownId =
       (member.dsh_session_id as SessionId | undefined) ?? this.registry.sessionIdOf(member.name)
     if (knownId === undefined) return null
@@ -310,73 +288,34 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
     const key = member.name.toLowerCase()
     const pending = this.resumingMembers.get(key)
     if (pending !== undefined) return pending
-    const resuming = this.resumeMember(member, knownId).finally(() => {
+    const resuming = resumeDshMember({
+      ctx: this.ctx,
+      rootAgent: this.rootAgent,
+      registry: this.registry,
+      composer: this.composer,
+      isDisposed: () => this.disposed,
+      getRuntime: () => this.runtime,
+      requireRuntime: () => this.requireRuntime(),
+      ...(this.onChildRegistered !== undefined
+        ? { onChildRegistered: this.onChildRegistered }
+        : {}),
+      member,
+      knownId,
+    }).finally(() => {
       this.resumingMembers.delete(key)
     })
     this.resumingMembers.set(key, resuming)
     return resuming
   }
 
-  private async resumeMember(member: SwarmMemberRecord, knownId: SessionId): Promise<Agent | null> {
-    const agentRegistry = getAgentRegistryFromCtx(this.ctx)
-    const referenceParent =
-      this.registry.resolveAgentByName(this.ctx, member.added_by) ?? this.rootAgent
-    const resumed = await agentRegistry.resume({
-      resumeSessionId: knownId,
-      setup: async (childCtx, childAgent) => {
-        await composeResumedAgentPreset({
-          childCtx,
-          childAgent,
-          referenceParent,
-          hostCtx: this.ctx,
-        })
-      },
-    })
-    try {
-      const latestMember = this.orchestrator?.board.member(member.name)
-      if (this.disposed || latestMember?.killed === true) {
-        await resumed.dispose().catch(() => undefined)
-        return null
-      }
-      const targetMember = latestMember ?? member
-      this.registry.disposeMemberDisposers(targetMember.name)
-      const orchestrator = this.requireOrchestrator()
-      const narrator = isNarratorMember({ name: targetMember.name, role: targetMember.role })
-      const assembled = assembleSystemPrompt({
-        role: targetMember.role,
-        name: targetMember.name,
-        capabilities: orchestrator.promptCapabilities,
-        workspace: targetMember.workspace,
-        ...(narrator ? { overviewFile: orchestrator.board.viewFile } : {}),
-      })
-      await this.composer.composeMember(resumed.agent, {
-        memberName: targetMember.name,
-        role: targetMember.role,
-        baseSystemPrompt: assembled.fullText,
-        promptSections: assembled.sections,
-        workspace: targetMember.workspace,
-      })
-      this.onChildRegistered?.(resumed.agent.id)
-      this.registry.bindMemberSession(targetMember.name, resumed.agent.id)
-      this.registry.registerChildCleanup(targetMember.name, async () => {
-        await resumed.dispose().catch(() => undefined)
-      })
-      return resumed.agent
-    } catch (error) {
-      this.registry.disposeMemberDisposers(member.name)
-      await resumed.dispose().catch(() => undefined)
-      throw error
-    }
-  }
-
   private resolveModelSelection(model: string, referenceAgent: Agent): ModelSelection {
     return resolveDshModelSelection(model, referenceAgent, this.rootAgent)
   }
 
-  private requireOrchestrator(): SwarmOrchestrator {
-    if (this.orchestrator === null) {
-      throw new Error('DshAgentAdapter orchestrator is not attached')
+  private requireRuntime(): DshAdapterRuntime {
+    if (this.runtime === null) {
+      throw new Error('DshAgentAdapter runtime is not bound')
     }
-    return this.orchestrator
+    return this.runtime
   }
 }

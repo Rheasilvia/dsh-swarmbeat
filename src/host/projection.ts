@@ -1,28 +1,12 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Session as SessionInterface, SessionSeq } from '@deepseek-ai/dsh-session'
 import type { SessionProjectionSummaryExcluded } from '@deepseek-ai/dsh-session-projection/types'
-import * as sessionExports from '@deepseek-ai/dsh-session'
-import type * as sessionStore from '@deepseek-ai/dsh-session-store'
 import {
   NullableSwarmProjectionSnapshotSchema,
   SwarmProjectionSnapshotSchema,
   type SwarmProjectionSnapshot,
 } from '@shared'
-
-type SessionRecords = Pick<typeof sessionStore, 'appendPluginRecord' | 'pluginRecordOf'>
-
-function hasSessionRecords(exports: object): exports is SessionRecords {
-  return (
-    'appendPluginRecord' in exports &&
-    typeof exports.appendPluginRecord === 'function' &&
-    'pluginRecordOf' in exports &&
-    typeof exports.pluginRecordOf === 'function'
-  )
-}
-
-const { appendPluginRecord, pluginRecordOf } = hasSessionRecords(sessionExports)
-  ? sessionExports
-  : await import('@deepseek-ai/dsh-session-store')
+import { appendPluginRecord, pluginRecordOf } from './dsh-compat.ts'
 
 export const SWARM_PLUGIN_RECORD_TYPE = 'plugin:agy-swarm/state' as const
 

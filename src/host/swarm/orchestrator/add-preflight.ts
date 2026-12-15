@@ -15,9 +15,11 @@ import {
   type PlannedMemberRequest,
 } from './helpers.ts'
 
+export type SwarmAddPreflightErrorCode = Exclude<SwarmAddErrorCode, 'partial_failure'>
+
 export type SwarmAddFailure = {
   readonly ok: false
-  readonly code: SwarmAddErrorCode
+  readonly code: SwarmAddPreflightErrorCode
   readonly reason: string
 }
 
@@ -30,25 +32,29 @@ export interface ValidatedAddPlan {
   readonly forkSnapshot: PreparedForkSnapshot | null
 }
 
-export type AddPreflightResult =
-  { readonly ok: true; readonly plan: ValidatedAddPlan } | SwarmAddFailure
+export type AddPreflightPrepared =
+  | {
+      readonly ok: true
+      readonly requests: readonly PlannedMemberRequest[]
+      readonly model: string
+      readonly forkSnapshot: PreparedForkSnapshot | null
+    }
+  | SwarmAddFailure
 
-export interface AddPreflightDeps {
-  readonly board: Board
-  readonly adapter: SwarmAgentAdapter
-  readonly maxLiveWorkers: number
-  readonly reservedWorkerNames: Set<string>
-}
+export type BoardPreflightResult =
+  | {
+      readonly ok: true
+      readonly adder: SwarmMemberRecord
+      readonly homeChannel: string
+      readonly effectiveChannels: readonly string[]
+      readonly forkSource: SwarmMemberRecord | null
+    }
+  | SwarmAddFailure
 
-interface BoardPreflightSnapshot {
-  readonly ok: true
-  readonly adder: SwarmMemberRecord
-  readonly homeChannel: string
-  readonly effectiveChannels: readonly string[]
-  readonly forkSource: SwarmMemberRecord | null
-}
-
-export function createAddFailure(code: SwarmAddErrorCode, reason: string): SwarmAddFailure {
+export function createAddFailure(
+  code: SwarmAddPreflightErrorCode,
+  reason: string,
+): SwarmAddFailure {
   return { ok: false, code, reason }
 }
 
@@ -73,7 +79,7 @@ function validatePlannedNames(
 ): SwarmAddFailure | null {
   const seenPlannedNames = new Set<string>()
   for (const request of requests) {
-    if (request.name.includes('--') || !isValidMemberName(request.name)) {
+    if (!isValidMemberName(request.name)) {
       return createAddFailure(
         'invalid_request',
         `invalid worker name ${JSON.stringify(request.name)}: use lowercase letters, digits, - or _, starting with a letter or digit, at most 24 characters; "all", "coordinator", and "coordinator-*" are reserved`,
@@ -183,12 +189,14 @@ function resolveForkSource(
   return { ok: true, forkSource: source }
 }
 
-function validateBoardPreflight(
-  { board, maxLiveWorkers, reservedWorkerNames }: AddPreflightDeps,
+export function validateBoardPreflight(
+  board: Board,
+  maxLiveWorkers: number,
+  reservedWorkerNames: ReadonlySet<string>,
   adderName: string,
   args: SwarmAddArgs,
   requests: readonly PlannedMemberRequest[],
-): BoardPreflightSnapshot | SwarmAddFailure {
+): BoardPreflightResult {
   const latestAdder = board.member(adderName)
   if (latestAdder === null || latestAdder.killed) {
     return createAddFailure(
@@ -243,6 +251,13 @@ function captureInitialForkCursor(
   adapter: SwarmAgentAdapter,
   source: SwarmMemberRecord,
 ): { readonly ok: true; readonly value: CapturedForkCursor } | SwarmAddFailure {
+  if (adapter.captureForkCursor !== undefined) {
+    const captured = adapter.captureForkCursor(source)
+    if (!captured.ok) {
+      return createAddFailure(captured.code, captured.reason)
+    }
+    return captured
+  }
   if (isMemberStarting(source)) {
     return createAddFailure(
       'source_unavailable',
@@ -256,13 +271,6 @@ function captureInitialForkCursor(
       `cannot fork ${JSON.stringify(source.name)}: member has no initialized session yet`,
     )
   }
-  if (adapter.captureForkCursor !== undefined) {
-    const captured = adapter.captureForkCursor(source)
-    if (!captured.ok) {
-      return createAddFailure(captured.code, captured.reason)
-    }
-    return captured
-  }
   return {
     ok: true,
     value: {
@@ -275,30 +283,40 @@ function captureInitialForkCursor(
 }
 
 export async function preflightAddWorkers(
-  deps: AddPreflightDeps,
+  board: Board,
+  adapter: SwarmAgentAdapter,
+  maxLiveWorkers: number,
+  reservedWorkerNames: ReadonlySet<string>,
   adder: SwarmMemberRecord,
   args: SwarmAddArgs,
-): Promise<AddPreflightResult> {
+): Promise<AddPreflightPrepared> {
   const tasks = args.tasks !== undefined && args.tasks.length > 0 ? args.tasks : null
   const n = args.n ?? null
   const baseName = args.name.toLowerCase()
   const requests = buildPlannedRequests(baseName, args.brief, tasks, n)
 
-  const initial = validateBoardPreflight(deps, adder.name, args, requests)
+  const initial = validateBoardPreflight(
+    board,
+    maxLiveWorkers,
+    reservedWorkerNames,
+    adder.name,
+    args,
+    requests,
+  )
   if (!initial.ok) {
     return initial
   }
 
   let forkCursor: CapturedForkCursor | null = null
   if (initial.forkSource !== null) {
-    const captured = captureInitialForkCursor(deps.adapter, initial.forkSource)
+    const captured = captureInitialForkCursor(adapter, initial.forkSource)
     if (!captured.ok) {
       return captured
     }
     forkCursor = captured.value
   }
 
-  const availableModels = await deps.adapter.listModels()
+  const availableModels = await adapter.listModels()
   let model: string
   try {
     model = resolveRequestedModel(args.model, initial.adder.model, availableModels)
@@ -307,31 +325,18 @@ export async function preflightAddWorkers(
   }
 
   let forkSnapshot: PreparedForkSnapshot | null = null
-  if (forkCursor !== null && deps.adapter.prepareForkSnapshot !== undefined) {
-    const prepared = await deps.adapter.prepareForkSnapshot(forkCursor)
+  if (forkCursor !== null && adapter.prepareForkSnapshot !== undefined) {
+    const prepared = await adapter.prepareForkSnapshot(forkCursor)
     if (!prepared.ok) {
       return createAddFailure(prepared.code, prepared.reason)
     }
     forkSnapshot = prepared.value
   }
 
-  const confirmed = validateBoardPreflight(deps, adder.name, args, requests)
-  if (!confirmed.ok) {
-    return confirmed
-  }
-
-  for (const request of requests) {
-    deps.reservedWorkerNames.add(request.name)
-  }
   return {
     ok: true,
-    plan: {
-      requests,
-      homeChannel: confirmed.homeChannel,
-      effectiveChannels: confirmed.effectiveChannels,
-      model,
-      forkSource: confirmed.forkSource,
-      forkSnapshot,
-    },
+    requests,
+    model,
+    forkSnapshot,
   }
 }

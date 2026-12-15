@@ -119,10 +119,6 @@ export class ChannelRegistry {
     this.rebuildFromLog()
   }
 
-  hasChannel(name: string): boolean {
-    return this.channelsMap.has(name.toLowerCase())
-  }
-
   getChannel(name: string): SwarmChannelInfo | null {
     const ch = this.channelsMap.get(name.toLowerCase())
     if (ch === undefined) return null
