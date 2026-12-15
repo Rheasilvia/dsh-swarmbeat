@@ -3256,6 +3256,16 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
       reason: { kind: 'error', error: { message: 'broken', code: 'BROKEN' } },
     })
 
+    await vi.waitFor(() => {
+      expect(
+        orchestrator.board
+          .posts()
+          .some(
+            (post) => post.agent === 'system' && post.text.includes('bad-boundary failed its turn'),
+          ),
+      ).toBe(true)
+    })
+
     const headBeforePreflight = orchestrator.board.head
     const createsBeforePreflight = harness.agentCreates.length
     const activationsBeforePreflight = harness.activations.length

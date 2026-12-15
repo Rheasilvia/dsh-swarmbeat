@@ -132,6 +132,20 @@ export class DshSessionRegistry {
     }
   }
 
+  disposeMemberDisposers(memberName: string): void {
+    const lower = memberName.toLowerCase()
+    const disposers = this.memberDisposers.get(lower)
+    if (disposers === undefined) return
+    this.memberDisposers.delete(lower)
+    for (const dispose of disposers.splice(0)) {
+      try {
+        dispose()
+      } catch {
+        continue
+      }
+    }
+  }
+
   async unbindAndStopMember(
     ctx: Context,
     memberName: string,
@@ -146,17 +160,7 @@ export class DshSessionRegistry {
       agent.cancel({ kind: 'user' })
       if (beforeDispose !== undefined) await beforeDispose(agent)
     }
-    const disposers = this.memberDisposers.get(lower)
-    if (disposers !== undefined) {
-      this.memberDisposers.delete(lower)
-      for (const dispose of disposers.splice(0)) {
-        try {
-          dispose()
-        } catch {
-          continue
-        }
-      }
-    }
+    this.disposeMemberDisposers(lower)
     const cleanup = this.childCleanups.get(lower)
     if (cleanup !== undefined) {
       this.childCleanups.delete(lower)

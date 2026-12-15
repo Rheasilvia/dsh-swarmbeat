@@ -135,7 +135,7 @@ interface MockAgentHandle {
   >
   readonly statusListeners: Array<(payload: { agent: Agent; status: 'idle' | 'running' }) => void>
   readonly sessionEventListeners: Array<
-    (session: Agent['session'], event: { readonly type: string }) => void
+    (session: Agent['session'], event: { readonly type: string; readonly data?: unknown }) => void
   >
   readonly requestErrorListeners: Array<
     (
@@ -148,7 +148,7 @@ interface MockAgentHandle {
         retryPolicy: undefined
         signal: AbortSignal
       },
-      next: () => Promise<undefined>,
+      next: () => Promise<unknown>,
     ) => Promise<unknown>
   >
 }
@@ -159,17 +159,23 @@ function createMockHarness(
   hooks: {
     onListProviders?: () => void
     onAgentCreate?: (opts: CreateAgentOptions) => void
+    onAgentResume?: (opts: {
+      readonly resumeSessionId: string
+      readonly setup?: (childCtx: Context, childAgent: Agent) => Promise<void> | void
+    }) => Promise<void> | void
   } = {},
 ) {
   const agents = new Map<string, MockAgentHandle>()
+  const persistedHeaders = new Map<string, CreateAgentOptions['meta']>()
   const createdListeners: Array<
-    (payload: { agent: Agent; source: 'startup' }) => Promise<void> | void
+    (payload: { agent: Agent; source: 'startup' | 'resume' }) => Promise<void> | void
   > = []
   const routes = new Map<string, ConnectionFetchRoute>()
   const commands = new Map<string, CommandDefinition>()
   const projections = new Map<string, ProjectionDefinition<'agySwarm', unknown>>()
   const activations: SubagentActivationSpec[] = []
   const agentCreates: CreateAgentOptions[] = []
+  const agentResumes: Array<{ readonly resumeSessionId: string; readonly hasSetup: boolean }> = []
   const workingDirCalls: Array<{ sessionId: string; path: string }> = []
   const writableRoots: Array<{ sessionId: string; directory: string; disposed: boolean }> = []
 
@@ -182,6 +188,9 @@ function createMockHarness(
       readonly inheritedEventCount?: number
     } = {},
   ): MockAgentHandle {
+    if (sessionInit.meta !== undefined) {
+      persistedHeaders.set(sessionId, sessionInit.meta)
+    }
     const session = createInMemorySession(sessionId, workspaceDir, sessionInit)
     const tools = new Map<string, ToolDefinition>()
     const restrictions: ToolRestriction[] = []
@@ -393,9 +402,45 @@ function createMockHarness(
           },
         }
       },
-      resume: async (opts: { resumeSessionId: string }) => {
-        const handle = agents.get(opts.resumeSessionId) ?? createMockAgent(opts.resumeSessionId)
-        return { agent: handle.agent, dispose: async () => {} }
+      resume: async (opts: {
+        readonly resumeSessionId: string
+        readonly setup?: (childCtx: Context, childAgent: Agent) => Promise<void> | void
+      }) => {
+        agentResumes.push({
+          resumeSessionId: opts.resumeSessionId,
+          hasSetup: typeof opts.setup === 'function',
+        })
+        await hooks.onAgentResume?.(opts)
+        const existing = agents.get(opts.resumeSessionId)
+        if (existing !== undefined) {
+          return {
+            agent: existing.agent,
+            dispose: async () => {
+              agents.delete(opts.resumeSessionId)
+            },
+          }
+        }
+        const header = persistedHeaders.get(opts.resumeSessionId)
+        const handle = createMockAgent(
+          opts.resumeSessionId,
+          undefined,
+          header !== undefined ? { meta: header } : {},
+        )
+        try {
+          await opts.setup?.(handle.agent.ctx, handle.agent)
+          for (const listener of createdListeners) {
+            await listener({ agent: handle.agent, source: 'resume' })
+          }
+        } catch (error) {
+          agents.delete(opts.resumeSessionId)
+          throw error
+        }
+        return {
+          agent: handle.agent,
+          dispose: async () => {
+            agents.delete(opts.resumeSessionId)
+          },
+        }
       },
     },
     subagents: {
@@ -407,6 +452,15 @@ function createMockHarness(
           (spec.parent.options as { readonly subagentDepth?: number }).subagentDepth ?? 0,
         )
         const childDepth = parentDepth + 1
+        const agentPresetsSvc = ctx.reflect.get('agentPresets') as
+          | {
+              readonly composedPreset?: (c: Context) => string | undefined
+              readonly mount?: (c: Context, id?: string) => Promise<unknown>
+              readonly composeFrom?: (c: Context, p: Context) => string | undefined
+            }
+          | undefined
+        const resolvedPreset =
+          spec.agentPreset ?? agentPresetsSvc?.composedPreset?.(spec.parent.ctx)
         const handle = createMockAgent(
           id,
           { ...spec.agentOptions, subagentDepth: childDepth } as AgentOptions,
@@ -416,10 +470,17 @@ function createMockHarness(
               isSeeded: spec.provider === 'fork',
               origin: 'subagent',
               delegationDepth: childDepth,
-              ...(spec.agentPreset !== undefined ? { agentPreset: spec.agentPreset } : {}),
+              ...(resolvedPreset !== undefined ? { agentPreset: resolvedPreset } : {}),
             },
           },
         )
+        if (agentPresetsSvc !== undefined) {
+          if (spec.agentPreset !== undefined && typeof agentPresetsSvc.mount === 'function') {
+            await agentPresetsSvc.mount(handle.agent.ctx, spec.agentPreset)
+          } else if (typeof agentPresetsSvc.composeFrom === 'function') {
+            agentPresetsSvc.composeFrom(handle.agent.ctx, spec.parent.ctx)
+          }
+        }
         for (const listener of createdListeners) {
           await listener({ agent: handle.agent, source: 'startup' })
         }
@@ -459,6 +520,8 @@ function createMockHarness(
     projections,
     activations,
     agentCreates,
+    agentResumes,
+    persistedHeaders,
     workingDirCalls,
     writableRoots,
     createMockAgent,
@@ -4937,5 +5000,679 @@ describe('host package', () => {
     expect(mock.activations).toHaveLength(activationsBefore)
     expect(orchestrator.board.head).toBe(headBefore)
     expect(orchestrator.board.member('beta-gap')).toBeNull()
+  })
+
+  it('cold resume binds the session agent preset inside setup via composeFrom or mount with default fallback and fails closed if unbindable', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-cold-preset-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const composedPresets = new WeakMap<object, string>()
+    const composeFromCalls: Array<{ childCtx: object; parentCtx: object }> = []
+    const mountCalls: Array<{ childCtx: object; id: string | undefined }> = []
+    let failSpecificMount = false
+    let failDefaultMount = false
+
+    const mock = createMockHarness(ctx, ws)
+    ctx.provide('agentPresets', {
+      composedPreset: (targetCtx: object) => composedPresets.get(targetCtx),
+      composeFrom: (childCtx: object, parentCtx: object) => {
+        composeFromCalls.push({ childCtx, parentCtx })
+        const preset = composedPresets.get(parentCtx)
+        if (preset !== undefined) {
+          composedPresets.set(childCtx, preset)
+        }
+        return preset
+      },
+      presetForSession: (session: Session) => session.header.agentPreset ?? null,
+      mount: async (childCtx: object, id?: string) => {
+        mountCalls.push({ childCtx, id })
+        if (id === 'deleted-custom' && failSpecificMount) {
+          throw new Error(`Unknown agent preset: ${id}`)
+        }
+        if (id === undefined && failDefaultMount) {
+          throw new Error('No default agent preset is configured')
+        }
+        const resolved = id ?? 'standard'
+        composedPresets.set(childCtx, resolved)
+        return { id: resolved }
+      },
+    })
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootSession = mock.createMockAgent('root-cold-preset')
+    composedPresets.set(rootSession.agent.ctx, 'ptc')
+    await mock.commands.get('beat')!.handler({
+      commandId: 'cmd-cold-preset' as never,
+      agent: rootSession.agent,
+      rawInput: 'verify cold resume preset composition',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const swarmTool = rootSession.tools.get('swarm')!
+    const rootExec = {
+      agent: rootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    await swarmTool.execute(
+      { action: 'add', name: 'worker-1', brief: 'run under ptc then park' },
+      rootExec,
+    )
+
+    const workerId = mock.activations[0]!.childId!
+    const initialWorker = mock.agents.get(workerId)!
+    expect(composedPresets.get(initialWorker.agent.ctx)).toBe('ptc')
+
+    let presetSeenOnCreated: string | undefined
+    ctx.on('agent/created', ({ agent }) => {
+      if (agent.id === workerId) {
+        presetSeenOnCreated = composedPresets.get(agent.ctx)
+      }
+    })
+
+    const parkWorker = async (handle: MockAgentHandle, since: number): Promise<void> => {
+      const exec = {
+        agent: handle.agent,
+        signal: new AbortController().signal,
+        concludeTurn: vi.fn(),
+      } as unknown as ToolRunContext
+      await handle.tools.get('read_board')!.execute({ since: Math.max(0, since - 1) }, exec)
+      const waitRes = await handle.tools
+        .get('swarm_wait')!
+        .execute({ since, mentions_only: true }, exec)
+      expect(waitRes).toMatchObject({ ok: true, parked: true })
+    }
+
+    await parkWorker(initialWorker, 1)
+    mock.agents.delete(workerId)
+
+    for (const statusListener of rootSession.statusListeners) {
+      statusListener({ agent: rootSession.agent, status: 'running' })
+    }
+    await rootSession.tools
+      .get('post_message')!
+      .execute({ text: '@worker-1 wake with same parent preset' }, rootExec)
+    await new Promise((resolve) => setTimeout(resolve, 15))
+
+    const resumedSame = mock.agents.get(workerId)!
+    expect(resumedSame).toBeDefined()
+    expect(composedPresets.get(resumedSame.agent.ctx)).toBe('ptc')
+    expect(presetSeenOnCreated).toBe('ptc')
+    expect(composeFromCalls.some((call) => call.childCtx === resumedSame.agent.ctx)).toBe(true)
+    expect(resumedSame.tools.has('swarm')).toBe(true)
+    expect(resumedSame.tools.has('post_message')).toBe(true)
+    expect(resumedSame.tools.has('read_board')).toBe(true)
+    expect(resumedSame.tools.has('swarm_wait')).toBe(true)
+
+    await parkWorker(resumedSame, 2)
+    mock.agents.delete(workerId)
+    composedPresets.set(rootSession.agent.ctx, 'standard')
+
+    await rootSession.tools
+      .get('post_message')!
+      .execute({ text: '@worker-1 wake when parent preset differs' }, rootExec)
+    await new Promise((resolve) => setTimeout(resolve, 15))
+
+    const resumedMount = mock.agents.get(workerId)!
+    expect(resumedMount).toBeDefined()
+    expect(composedPresets.get(resumedMount.agent.ctx)).toBe('ptc')
+    expect(
+      mountCalls.some((call) => call.childCtx === resumedMount.agent.ctx && call.id === 'ptc'),
+    ).toBe(true)
+
+    await parkWorker(resumedMount, 3)
+    mock.agents.delete(workerId)
+    mock.persistedHeaders.set(workerId, {
+      ...mock.persistedHeaders.get(workerId),
+      agentPreset: 'deleted-custom',
+    })
+    failSpecificMount = true
+
+    await rootSession.tools
+      .get('post_message')!
+      .execute({ text: '@worker-1 wake with deleted preset falls back to default' }, rootExec)
+    await new Promise((resolve) => setTimeout(resolve, 15))
+
+    const resumedFallback = mock.agents.get(workerId)!
+    expect(resumedFallback).toBeDefined()
+    expect(composedPresets.get(resumedFallback.agent.ctx)).toBe('standard')
+    expect(
+      mountCalls.some(
+        (call) => call.childCtx === resumedFallback.agent.ctx && call.id === undefined,
+      ),
+    ).toBe(true)
+
+    await parkWorker(resumedFallback, 4)
+    mock.agents.delete(workerId)
+    failDefaultMount = true
+
+    const orchestrator = ctx.agySwarm.getSwarm('root-cold-preset')!
+    const workerRecord = orchestrator.board.member('worker-1')!
+    await expect(
+      orchestrator.adapter.deliverTurn(workerRecord, {
+        kind: 'wake',
+        reason: 'mention',
+        text: 'must fail closed',
+        messages: [],
+        triggerSeq: 5,
+        seqs: [5],
+      }),
+    ).rejects.toThrow()
+    expect(mock.agents.get(workerId)).toBeUndefined()
+  })
+
+  it('deduplicates concurrent cold resume calls for the same parked worker', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-concurrent-resume-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    let releaseResume!: () => void
+    const resumeGate = new Promise<void>((resolve) => {
+      releaseResume = resolve
+    })
+    let resumeEntered!: () => void
+    const resumeEnteredPromise = new Promise<void>((resolve) => {
+      resumeEntered = resolve
+    })
+    const mock = createMockHarness(ctx, ws, {
+      onAgentResume: async () => {
+        resumeEntered()
+        await resumeGate
+      },
+    })
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootSession = mock.createMockAgent('root-concurrent-resume')
+    await mock.commands.get('beat')!.handler({
+      commandId: 'cmd-conc-resume' as never,
+      agent: rootSession.agent,
+      rawInput: 'verify concurrent cold resume deduplication',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const rootExec = {
+      agent: rootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    await rootSession.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: 'worker-1', brief: 'deduplicate resume' }, rootExec)
+
+    const workerId = mock.activations[0]!.childId!
+    const initialWorker = mock.agents.get(workerId)!
+    await initialWorker.tools.get('swarm_wait')!.execute({ since: 1, mentions_only: true }, {
+      agent: initialWorker.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext)
+    mock.agents.delete(workerId)
+
+    const orchestrator = ctx.agySwarm.getSwarm('root-concurrent-resume')!
+    const workerRecord = orchestrator.board.member('worker-1')!
+    const deliveryA = orchestrator.adapter.deliverTurn(workerRecord, {
+      kind: 'wake',
+      reason: 'mention',
+      text: 'wake-1',
+      messages: [],
+      triggerSeq: 2,
+      seqs: [2],
+    })
+    await resumeEnteredPromise
+    const deliveryB = orchestrator.adapter.deliverTurn(workerRecord, {
+      kind: 'wake',
+      reason: 'mention',
+      text: 'wake-2',
+      messages: [],
+      triggerSeq: 3,
+      seqs: [3],
+    })
+
+    releaseResume()
+    await Promise.all([deliveryA, deliveryB])
+
+    expect(mock.agentResumes).toHaveLength(1)
+    expect(mock.agents.get(workerId)?.followups).toHaveLength(2)
+  })
+
+  it('converges non-quota turn/end errors without blocking request-error retries and deduplicates quota turn/end', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-turn-end-err-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, ws)
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootSession = mock.createMockAgent('root-turn-end-err')
+    await mock.commands.get('beat')!.handler({
+      commandId: 'cmd-turn-end-err' as never,
+      agent: rootSession.agent,
+      rawInput: 'verify turn/end error handling',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const rootExec = {
+      agent: rootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    await rootSession.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: 'render-dev', brief: 'render frames' }, rootExec)
+    await rootSession.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: 'quota-dev', brief: 'hit quota' }, rootExec)
+
+    const renderId = mock.activations[0]!.childId!
+    const quotaId = mock.activations[1]!.childId!
+    const renderHandle = mock.agents.get(renderId)!
+    const quotaHandle = mock.agents.get(quotaId)!
+    const orchestrator = ctx.agySwarm.getSwarm('root-turn-end-err')!
+
+    for (const listener of renderHandle.statusListeners) {
+      listener({ agent: renderHandle.agent, status: 'running' })
+    }
+    const nextRetry = vi.fn(async () => ({ kind: 'retry' as const }))
+    const overflowFailure = {
+      code: 'CONTEXT_WINDOW_EXCEEDED',
+      message: "This model's maximum context length is 1048576 tokens.",
+      status: 400,
+    } as unknown as LlmFailure
+
+    for (const errListener of renderHandle.requestErrorListeners) {
+      const action = await errListener(
+        {
+          agent: renderHandle.agent,
+          turn: 2,
+          step: 40,
+          provider: 'mock',
+          failure: overflowFailure,
+          retryPolicy: undefined,
+          signal: new AbortController().signal,
+        },
+        nextRetry,
+      )
+      expect(action).toEqual({ kind: 'retry' })
+    }
+    expect(nextRetry).toHaveBeenCalledTimes(1)
+    expect(orchestrator.board.member('render-dev')?.phase).toBe('running')
+
+    for (const listener of renderHandle.sessionEventListeners) {
+      listener(renderHandle.agent.session, {
+        type: 'turn/end',
+        data: { turn: 2, reason: { kind: 'error', error: overflowFailure } },
+      })
+    }
+    await new Promise((resolve) => setTimeout(resolve, 15))
+
+    const failedRender = orchestrator.board.member('render-dev')!
+    expect(failedRender.phase).toBe('failed')
+    expect(failedRender.status).toBe('waiting')
+    expect(failedRender.wake_mode).toBe('mentions')
+    const errorPosts = orchestrator.board
+      .posts()
+      .filter((p) => p.agent === 'system' && p.text.includes('[error]'))
+    expect(errorPosts).toHaveLength(1)
+    expect(errorPosts[0]!.text).toContain('@coordinator')
+    expect(errorPosts[0]!.text).toContain('render-dev')
+    expect(errorPosts[0]!.text).toContain('CONTEXT_WINDOW_EXCEEDED')
+    expect(errorPosts[0]!.text).toContain('1048576 tokens')
+    expect(errorPosts[0]!.text).not.toContain('[object Object]')
+
+    for (const listener of quotaHandle.statusListeners) {
+      listener({ agent: quotaHandle.agent, status: 'running' })
+    }
+    const quotaFailure = {
+      code: 'RESOURCE_EXHAUSTED',
+      status: 429,
+      message: 'quota exhausted',
+    } as unknown as LlmFailure
+    for (const errListener of quotaHandle.requestErrorListeners) {
+      await errListener(
+        {
+          agent: quotaHandle.agent,
+          turn: 1,
+          step: 1,
+          provider: 'mock',
+          failure: quotaFailure,
+          retryPolicy: undefined,
+          signal: new AbortController().signal,
+        },
+        async () => undefined,
+      )
+    }
+    for (const listener of quotaHandle.sessionEventListeners) {
+      listener(quotaHandle.agent.session, {
+        type: 'turn/end',
+        data: { turn: 1, reason: { kind: 'error', error: quotaFailure } },
+      })
+    }
+    await new Promise((resolve) => setTimeout(resolve, 15))
+
+    const pausedQuota = orchestrator.board.member('quota-dev')!
+    expect(pausedQuota.phase).toBe('paused')
+    expect(pausedQuota.paused).toBe(true)
+    const quotaPosts = orchestrator.board
+      .posts()
+      .filter((p) => p.agent === 'system' && p.text.includes('[quota]'))
+    expect(quotaPosts).toHaveLength(1)
+    expect(
+      orchestrator.board.posts().filter((p) => p.agent === 'system' && p.text.includes('[error]')),
+    ).toHaveLength(1)
+  })
+
+  it('converges turn/end aborted to waiting without error and preserves stopped or killed members', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-turn-end-abort-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, ws)
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootSession = mock.createMockAgent('root-turn-end-abort')
+    await mock.commands.get('beat')!.handler({
+      commandId: 'cmd-turn-end-abort' as never,
+      agent: rootSession.agent,
+      rawInput: 'verify turn/end aborted convergence',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const rootExec = {
+      agent: rootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    await rootSession.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: 'worker-a', brief: 'abort active turn' }, rootExec)
+    await rootSession.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: 'worker-k', brief: 'kill then emit abort' }, rootExec)
+
+    const workerAId = mock.activations[0]!.childId!
+    const workerKId = mock.activations[1]!.childId!
+    const workerA = mock.agents.get(workerAId)!
+    const workerK = mock.agents.get(workerKId)!
+    const orchestrator = ctx.agySwarm.getSwarm('root-turn-end-abort')!
+
+    for (const listener of workerA.statusListeners) {
+      listener({ agent: workerA.agent, status: 'running' })
+    }
+    expect(orchestrator.board.member('worker-a')?.phase).toBe('running')
+
+    for (const listener of workerA.sessionEventListeners) {
+      listener(workerA.agent.session, {
+        type: 'turn/end',
+        data: { turn: 1, reason: { kind: 'aborted', reason: { kind: 'user' } } },
+      })
+    }
+    await new Promise((resolve) => setTimeout(resolve, 15))
+
+    const parkedA = orchestrator.board.member('worker-a')!
+    expect(parkedA.status).toBe('waiting')
+    expect(parkedA.phase).toBe('waiting')
+    expect(parkedA.wake_mode).toBe('mentions')
+    expect(
+      orchestrator.board.posts().filter((p) => p.agent === 'system' && p.text.includes('[error]')),
+    ).toHaveLength(0)
+
+    await rootSession.tools.get('swarm')!.execute({ action: 'kill', name: 'worker-k' }, rootExec)
+    expect(orchestrator.board.member('worker-k')?.killed).toBe(true)
+
+    for (const listener of workerK.sessionEventListeners) {
+      listener(workerK.agent.session, {
+        type: 'turn/end',
+        data: { turn: 1, reason: { kind: 'aborted', reason: { kind: 'user' } } },
+      })
+    }
+    expect(orchestrator.board.member('worker-k')?.killed).toBe(true)
+    expect(orchestrator.board.member('worker-k')?.phase).toBe('killed')
+
+    await rootSession.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: 'worker-p', brief: 'pause then abort' }, rootExec)
+    await rootSession.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: 'worker-f', brief: 'fail then abort' }, rootExec)
+    await rootSession.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: 'worker-s', brief: 'stop then abort' }, rootExec)
+
+    const workerP = mock.agents.get(mock.activations[2]!.childId!)!
+    const workerF = mock.agents.get(mock.activations[3]!.childId!)!
+    const workerS = mock.agents.get(mock.activations[4]!.childId!)!
+
+    for (const errListener of workerP.requestErrorListeners) {
+      await errListener(
+        {
+          agent: workerP.agent,
+          turn: 1,
+          step: 1,
+          provider: 'mock',
+          failure: {
+            code: 'RESOURCE_EXHAUSTED',
+            status: 429,
+            message: 'quota',
+          } as unknown as LlmFailure,
+          retryPolicy: undefined,
+          signal: new AbortController().signal,
+        },
+        async () => undefined,
+      )
+    }
+    for (const listener of workerP.sessionEventListeners) {
+      listener(workerP.agent.session, {
+        type: 'turn/end',
+        data: { turn: 1, reason: { kind: 'aborted', reason: { kind: 'user' } } },
+      })
+    }
+    expect(orchestrator.board.member('worker-p')?.phase).toBe('paused')
+    expect(orchestrator.board.member('worker-p')?.paused).toBe(true)
+
+    for (const listener of workerF.sessionEventListeners) {
+      listener(workerF.agent.session, {
+        type: 'turn/end',
+        data: {
+          turn: 1,
+          reason: { kind: 'error', error: { code: 'BROKEN', message: 'crash' } },
+        },
+      })
+    }
+    await vi.waitFor(() => {
+      expect(orchestrator.board.member('worker-f')?.phase).toBe('failed')
+    })
+    for (const listener of workerF.sessionEventListeners) {
+      listener(workerF.agent.session, {
+        type: 'turn/end',
+        data: { turn: 2, reason: { kind: 'aborted', reason: { kind: 'user' } } },
+      })
+    }
+    expect(orchestrator.board.member('worker-f')?.phase).toBe('failed')
+
+    orchestrator.board.transitionMember('worker-s', { type: 'stop', waitSince: 1 })
+    for (const listener of workerS.sessionEventListeners) {
+      listener(workerS.agent.session, {
+        type: 'turn/end',
+        data: { turn: 1, reason: { kind: 'aborted', reason: { kind: 'user' } } },
+      })
+    }
+    expect(orchestrator.board.member('worker-s')?.status).toBe('stopped')
+    expect(orchestrator.board.member('worker-s')?.phase).toBe('stopped')
+
+    for (const listener of rootSession.statusListeners) {
+      listener({ agent: rootSession.agent, status: 'running' })
+    }
+    await rootSession.tools.get('post_message')!.execute({ text: '[done] all checked' }, rootExec)
+    expect(orchestrator.board.member('coordinator')?.finished).toBe(true)
+    expect(orchestrator.board.member('coordinator')?.phase).toBe('done')
+
+    for (const listener of rootSession.sessionEventListeners) {
+      listener(rootSession.agent.session, {
+        type: 'turn/end',
+        data: { turn: 2, reason: { kind: 'aborted', reason: { kind: 'user' } } },
+      })
+      listener(rootSession.agent.session, {
+        type: 'turn/end',
+        data: {
+          turn: 3,
+          reason: { kind: 'error', error: { code: 'LATE', message: 'post-done err' } },
+        },
+      })
+    }
+    await new Promise((resolve) => setTimeout(resolve, 15))
+    expect(orchestrator.board.member('coordinator')?.finished).toBe(true)
+    expect(orchestrator.board.member('coordinator')?.phase).toBe('done')
+  })
+
+  it('disposes resumed handle on post-resume composeMember failure and rejects mismatched preset without mount', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-resume-rollback-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const composedPresets = new WeakMap<object, string>()
+    const mock = createMockHarness(ctx, ws)
+    ctx.provide('agentPresets', {
+      composedPreset: (targetCtx: object) => composedPresets.get(targetCtx),
+      composeFrom: (childCtx: object, parentCtx: object) => {
+        const preset = composedPresets.get(parentCtx)
+        if (preset !== undefined) {
+          composedPresets.set(childCtx, preset)
+        }
+        return preset
+      },
+      presetForSession: (session: Session) => session.header.agentPreset ?? null,
+    })
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootSession = mock.createMockAgent('root-resume-rollback')
+    composedPresets.set(rootSession.agent.ctx, 'ptc')
+    await mock.commands.get('beat')!.handler({
+      commandId: 'cmd-resume-rollback' as never,
+      agent: rootSession.agent,
+      rawInput: 'verify post-resume rollback and mismatched preset fail-closed',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const rootExec = {
+      agent: rootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    await rootSession.tools
+      .get('swarm')!
+      .execute(
+        { action: 'add', name: 'worker-share', brief: 'share ws', workspace: 'share' },
+        rootExec,
+      )
+
+    const workerId = mock.activations[0]!.childId!
+    const initialWorker = mock.agents.get(workerId)!
+    const waitExec = {
+      agent: initialWorker.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    await initialWorker.tools.get('read_board')!.execute({ since: 0 }, waitExec)
+    await initialWorker.tools
+      .get('swarm_wait')!
+      .execute({ since: 1, mentions_only: true }, waitExec)
+    mock.agents.delete(workerId)
+
+    const wd = ctx.reflect.get('workingDirectory') as {
+      set: (agent: Agent, path: string) => Promise<string>
+    }
+    const origSet = wd.set
+    wd.set = async () => {
+      throw new Error('simulated workingDirectory.set failure on resume')
+    }
+
+    const orchestrator = ctx.agySwarm.getSwarm('root-resume-rollback')!
+    const workerRecord = orchestrator.board.member('worker-share')!
+    await expect(
+      orchestrator.adapter.deliverTurn(workerRecord, {
+        kind: 'wake',
+        reason: 'mention',
+        text: 'wake fails in composeMember',
+        messages: [],
+        triggerSeq: 2,
+        seqs: [2],
+      }),
+    ).rejects.toThrow(/workingDirectory\.set failure/)
+    expect(mock.agents.get(workerId)).toBeUndefined()
+
+    wd.set = origSet
+    composedPresets.set(rootSession.agent.ctx, 'standard')
+    await expect(
+      orchestrator.adapter.deliverTurn(workerRecord, {
+        kind: 'wake',
+        reason: 'mention',
+        text: 'mismatched preset without mount must fail closed',
+        messages: [],
+        triggerSeq: 3,
+        seqs: [3],
+      }),
+    ).rejects.toThrow(/cannot bind preset/)
+    expect(mock.agents.get(workerId)).toBeUndefined()
   })
 })

@@ -176,6 +176,10 @@ export class SwarmOrchestrator {
     await this.lifecycle.handleTurnError(memberName, error)
   }
 
+  handleTurnAborted(memberName: string): void {
+    this.lifecycle.handleTurnAborted(memberName)
+  }
+
   writeView(memberName: string, rawView: unknown): SwarmOverviewView {
     const member = this.board.member(memberName)
     if (member === null) {

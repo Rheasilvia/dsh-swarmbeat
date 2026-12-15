@@ -11,6 +11,7 @@ export const prompts = {
   defaults: 'Check the default workspace mode.',
   verifier: 'Review both findings independently.',
 }
+let commandsTurn1Tools: readonly string[] | undefined
 export type Evidence = (step: string) => Promise<void>
 
 async function textMetrics(run: Locator) {
@@ -83,6 +84,7 @@ export async function startReview(
   model: Provider,
   record: Evidence,
 ) {
+  commandsTurn1Tools = undefined
   const { button, enabled, send, activate, text, bar } = view(page)
   await button('Plugins').click()
   await enabled.waitFor()
@@ -119,8 +121,10 @@ export async function startReview(
   await record('goal')
   root.call('swarm', { action: 'add', name: 'commands', brief: prompts.commands })
   const worker = await model.next('commands')
+  assert(worker.tools.includes('read'), 'Worker missing preset read tool on Turn 1')
   assert(!worker.tools.includes('subagent'))
   assert(!worker.tools.includes('send_message'))
+  commandsTurn1Tools = [...worker.tools].sort()
   worker.call('read_board', { since: 0 })
   const read = await model.next('commands')
   assert.match(read.result, /"head":1/)
@@ -210,6 +214,15 @@ export async function review(page: Page, model: Provider, record: Evidence, vers
   await record('waiting')
   update.call('post_message', { text: mention })
   const wake = await model.next('commands')
+  assert(wake.tools.includes('read'), 'Cold-resumed worker lost preset read tool')
+  assert(!wake.tools.includes('subagent'))
+  assert(!wake.tools.includes('send_message'))
+  assert(commandsTurn1Tools !== undefined, 'Missing Turn 1 tool snapshot for commands worker')
+  assert.deepEqual(
+    [...wake.tools].sort(),
+    commandsTurn1Tools,
+    'Cold-resumed worker tool catalog drifted from Turn 1',
+  )
   const notice = wake.text.filter((t) => t.startsWith('[board]'))
   assert.equal(notice.length, 1)
   assert(
