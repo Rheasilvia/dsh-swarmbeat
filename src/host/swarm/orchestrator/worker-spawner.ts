@@ -156,13 +156,13 @@ export class WorkerSpawner {
     for (let index = 0; index < plan.requests.length; index += 1) {
       const request = plan.requests[index]!
       try {
-        const memberRole = resolveEffectiveRole({ name: request.name })
+        const role = resolveEffectiveRole({ name: request.name })
         const workspaceKind = resolveMemberWorkspaceMode(
           args.workspace,
           this.defaultWorkspaceMode,
-          { name: request.name, role: memberRole },
+          { name: request.name, role },
         )
-        const { summary, role } = await spawnWorkerMember({
+        const summary = await spawnWorkerMember({
           board: this.board,
           workspaces: this.workspaces,
           adapter: this.adapter,
@@ -170,6 +170,7 @@ export class WorkerSpawner {
           isClosed: this.isClosed,
           assembleMemberPrompt: this.assembleMemberPrompt,
           adder,
+          role,
           workspaceKind,
           plan,
           request,

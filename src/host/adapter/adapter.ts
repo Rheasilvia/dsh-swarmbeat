@@ -27,11 +27,7 @@ import { resumeDshMember } from './member-resume.ts'
 import { listDshModels, resolveDshModelSelection } from './model-catalog.ts'
 import type { DshAdapterRuntime } from './runtime.ts'
 import { DshSessionRegistry } from './session-registry.ts'
-import {
-  createDefaultDshSpawnStrategies,
-  createDshForkCompat,
-  type DshSpawnContext,
-} from './spawn-strategies.ts'
+import { createDshForkCompat, spawnDshMember, type DshSpawnContext } from './spawn-strategies.ts'
 import { makeBoardWakeMessage, summarizeDelivery } from './wake-notice.ts'
 
 export type { DshAdapterRuntime, DshSessionCompatProbe }
@@ -97,14 +93,8 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
     }
   }
 
-  async createMember(spec: CreateMemberSpec): Promise<CreatedMemberBinding> {
-    const strategy = createDefaultDshSpawnStrategies().find((candidate) =>
-      candidate.canHandle(this.ctx, spec),
-    )
-    if (strategy === undefined) {
-      throw new Error(`no DSH spawn strategy available for member ${JSON.stringify(spec.name)}`)
-    }
-    return strategy.spawn(this.createSpawnContext(), spec)
+  createMember(spec: CreateMemberSpec): Promise<CreatedMemberBinding> {
+    return spawnDshMember(this.createSpawnContext(), spec)
   }
 
   captureForkCursor(source: SwarmMemberRecord): ForkBoundaryResult<CapturedForkCursor> {

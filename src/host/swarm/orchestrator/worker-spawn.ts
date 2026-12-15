@@ -5,7 +5,6 @@ import {
   buildForkPreamble,
   deriveForkSourceState,
   getRoleCapabilities,
-  resolveEffectiveRole,
   type SwarmMemberRecord,
   type SwarmMemberRole,
   type SwarmWorkspaceMode,
@@ -61,6 +60,7 @@ export interface SpawnWorkerInput {
   readonly isClosed: () => boolean
   readonly assembleMemberPrompt: (target: SwarmPromptTarget) => SwarmMemberPrompt
   readonly adder: SwarmMemberRecord
+  readonly role: SwarmMemberRole
   readonly workspaceKind: SwarmWorkspaceMode
   readonly plan: ValidatedAddPlan
   readonly request: PlannedMemberRequest
@@ -170,6 +170,23 @@ function currentForkSource(
   }
 }
 
+function refreshForkSourceForAssignment(
+  board: Board,
+  fork: ForkSourceSpec | null,
+  target: string,
+): ForkSourceSpec | null {
+  if (fork === null) return null
+  const latest = board.member(fork.name)
+  if (latest === null) return fork
+  const sourceState = deriveForkSourceState(latest)
+  if (sourceState === fork.sourceState) return fork
+  return {
+    ...fork,
+    sourceState,
+    forkPreamble: buildForkPreamble({ target, source: fork.name, sourceState }),
+  }
+}
+
 function requireDispatchTarget(
   board: Board,
   isClosed: () => boolean,
@@ -219,11 +236,8 @@ function initialAssignment(
   }
 }
 
-export async function spawnWorkerMember(
-  input: SpawnWorkerInput,
-): Promise<{ readonly summary: AddedMemberSummary; readonly role: SwarmMemberRole }> {
-  const { board, workspaces, adapter, artifactDir, isClosed, adder, plan, request } = input
-  const role = resolveEffectiveRole({ name: request.name })
+export async function spawnWorkerMember(input: SpawnWorkerInput): Promise<AddedMemberSummary> {
+  const { board, workspaces, adapter, artifactDir, isClosed, adder, role, plan, request } = input
   const briefText = `@${request.name} ${request.brief}`
 
   let workspace: WorkspaceDescriptor | null = null
@@ -278,6 +292,7 @@ export async function spawnWorkerMember(
         }))
     }
 
+    const forkFrom = currentForkSource(board, artifactDir, plan, request.name)
     binding = await adapter.createMember({
       name: request.name,
       role,
@@ -298,7 +313,7 @@ export async function spawnWorkerMember(
       ...(assembled.overviewFile !== undefined ? { overviewFile: assembled.overviewFile } : {}),
       workspace,
       addedBy: adder.name,
-      forkFrom: currentForkSource(board, artifactDir, plan, request.name),
+      forkFrom,
     })
     created = true
 
@@ -319,7 +334,7 @@ export async function spawnWorkerMember(
         request.name,
         posted,
         request.brief,
-        currentForkSource(board, artifactDir, plan, request.name),
+        refreshForkSourceForAssignment(board, forkFrom, request.name),
       )
       await adapter.deliverTurn(member, assignment)
     }
@@ -330,14 +345,11 @@ export async function spawnWorkerMember(
     })
 
     return {
-      role,
-      summary: {
-        name: request.name,
-        conversation_id: binding.conversationId,
-        fork_of: plan.forkSource !== null ? plan.forkSource.name : null,
-        brief_seq: posted.seq,
-        workspace,
-      },
+      name: request.name,
+      conversation_id: binding.conversationId,
+      fork_of: plan.forkSource !== null ? plan.forkSource.name : null,
+      brief_seq: posted.seq,
+      workspace,
     }
   } catch (error) {
     await cleanupFailedMemberSpawn(

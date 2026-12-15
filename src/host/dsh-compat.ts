@@ -249,13 +249,13 @@ export const pluginRecordOf: typeof sessionStore.pluginRecordOf = (event) => {
   return resolveSessionCompat().pluginRecordOf?.(event)
 }
 
-export function isNonNegativeSafeInt(value: unknown): value is number {
+function isNonNegativeSafeInt(value: unknown): value is number {
   return (
     typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && !Object.is(value, -0)
   )
 }
 
-export function isInheritedSeedMarkerEvent(event: SessionEvent | undefined): boolean {
+function isInheritedSeedMarkerEvent(event: SessionEvent | undefined): boolean {
   return (
     event?.type === 'session/end-seed' &&
     (event.data as { readonly inherited?: unknown } | undefined)?.inherited === true

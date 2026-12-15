@@ -63,7 +63,7 @@ The [schema](../src/host/config.ts) alone cannot confirm an effect. [Host constr
 
 ## Change only the wording
 
-The [role fragments](../src/shared/prompt-builders.ts) are [bundled at build time](adr/0014-modular-markdown-prompt-fragments-and-cache-friendly-assembly.md). [Tool definitions](../src/host/plugins/tool-definitions.ts) also ship in the archive. DSH [freezes agent-loop requests](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.1/packages/llm/llm/src/index.ts#L62-L78). Keep all policy selection on the evaluation controller.
+The [role fragments](../src/shared/prompts.ts) are [bundled at build time](adr/0014-modular-markdown-prompt-fragments-and-cache-friendly-assembly.md). [Tool definitions](../src/host/plugins/tool-definitions.ts) also ship in the archive. DSH [freezes agent-loop requests](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.1/packages/llm/llm/src/index.ts#L62-L78). Keep all policy selection on the evaluation controller.
 
 ### Role guidance inside DSH
 
