@@ -23,3 +23,9 @@ Judgement-call conventions enforced during `/code-review` (mechanical rules live
 ## Persistence Parity (ADR-0003)
 
 - Keep `members.json` strictly at the 15 native fields (`NATIVE_MEMBER_KEYS`). Host-internal runtime flags (such as `board_tools_unlock_pending`) belong exclusively in `runtime.json`.
+
+## Host Seams & Naming Hygiene (ADR-0020)
+
+- Drive `src/host/` and `src/shared/` tests strictly through public `@host/*` and `@shared/*` entry points with zero host test allowlists in `.dependency-cruiser.cjs`.
+- Keep DSH version probing and optional Cordis service lookups centralized in `src/host/dsh-compat.ts`, passing compat helpers explicitly into nested `src/host/adapter/fork/` modules instead of introducing deep relative imports.
+- Keep small 3–6 file flat groups un-nested (such as `src/shared/prompts/{capabilities,roles}/`) and omit parent-directory prefixes or suffixes on files inside subdirectory modules.
