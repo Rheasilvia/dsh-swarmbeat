@@ -1,4 +1,4 @@
-import { Board, createBoard } from './board.ts'
+import { Board } from './board.ts'
 import type {
   AddMemberInput,
   AppendPostInput,
@@ -10,7 +10,7 @@ import type {
   ReadBoardResult,
 } from './types.ts'
 
-export { Board, createBoard }
+export { Board }
 export type {
   AddMemberInput,
   AppendPostInput,

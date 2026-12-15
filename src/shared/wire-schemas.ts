@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { SWARM_MEMBER_ROLES, SWARM_MEMBER_STATES } from './constants.ts'
+import { SWARM_MEMBER_ROLES, SWARM_MEMBER_STATES, SWARM_WORKSPACE_MODES } from './constants.ts'
 import type {
   DecoratedBoardMessage,
   SwarmChannelInfo,
@@ -45,7 +45,7 @@ export interface SwarmStateEventRecord {
 
 export const WorkspaceDescriptorSchema: z.ZodType<WorkspaceDescriptor> = z
   .object({
-    kind: z.enum(['inherit', 'share', 'branch']),
+    kind: z.enum(SWARM_WORKSPACE_MODES),
     path: z.string(),
     owned: z.boolean(),
     worktree: z.boolean().optional(),

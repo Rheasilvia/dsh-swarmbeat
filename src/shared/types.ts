@@ -1,19 +1,15 @@
 import type {
+  SWARM_ACTION_NAMES,
   SWARM_ADD_ERROR_CODES,
+  SWARM_CHANNEL_OPS,
   SWARM_MEMBER_PHASES,
   SWARM_MEMBER_ROLES,
   SWARM_MEMBER_STATES,
-  SWARM_PROTOCOL_VERSION,
   SWARM_TOOL_NAMES,
   SWARM_WAKE_MODES,
   SWARM_WORKSPACE_MODES,
 } from './constants.ts'
 
-declare const swarmIdBrand: unique symbol
-declare const conversationIdBrand: unique symbol
-
-export type SwarmId = string & { readonly [swarmIdBrand]: 'SwarmId' }
-export type ConversationId = string & { readonly [conversationIdBrand]: 'ConversationId' }
 export type SwarmMemberRole = (typeof SWARM_MEMBER_ROLES)[number]
 export type SwarmMemberState = (typeof SWARM_MEMBER_STATES)[number]
 export type SwarmMemberPhase = (typeof SWARM_MEMBER_PHASES)[number]
@@ -21,18 +17,9 @@ export type SwarmWakeMode = (typeof SWARM_WAKE_MODES)[number]
 export type SwarmWorkspaceMode = (typeof SWARM_WORKSPACE_MODES)[number]
 export type ForkSourceState = 'active' | 'stopped' | 'killed'
 export type SwarmToolName = (typeof SWARM_TOOL_NAMES)[number]
+export type SwarmActionName = (typeof SWARM_ACTION_NAMES)[number]
+export type SwarmChannelOp = (typeof SWARM_CHANNEL_OPS)[number]
 export type SwarmAddErrorCode = (typeof SWARM_ADD_ERROR_CODES)[number]
-
-export interface SwarmProtocolDescriptor {
-  readonly version: typeof SWARM_PROTOCOL_VERSION
-  readonly maxPostBytes: number
-  readonly defaultPageBytes: number
-  readonly maxLiveWorkersDefault: number
-  readonly reservedNames: readonly string[]
-  readonly roles: readonly SwarmMemberRole[]
-  readonly states: readonly SwarmMemberState[]
-  readonly workspaceModes: readonly SwarmWorkspaceMode[]
-}
 
 export interface WorkspaceDescriptor {
   readonly kind: SwarmWorkspaceMode

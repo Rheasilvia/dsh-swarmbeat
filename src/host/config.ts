@@ -1,6 +1,6 @@
 import { join, resolve } from 'node:path'
 import z from '@deepseek-ai/schemastery'
-import { getSwarmProtocolDescriptor, type SwarmWorkspaceMode } from '@shared'
+import { SWARM_WORKSPACE_MODES, type SwarmWorkspaceMode } from '@shared'
 
 export interface SwarmPluginConfig {
   readonly enabled: boolean
@@ -15,9 +15,7 @@ export const SwarmPluginConfigSchema: z<SwarmPluginConfigInput, SwarmPluginConfi
   enabled: z.boolean().default(true),
   dataDir: z.string().default('.swarm-data'),
   maxLiveWorkers: z.natural().min(1).max(32).default(8),
-  defaultWorkspaceMode: z
-    .union([...getSwarmProtocolDescriptor().workspaceModes])
-    .default('inherit'),
+  defaultWorkspaceMode: z.union([...SWARM_WORKSPACE_MODES]).default('inherit'),
 })
 
 export function resolveSwarmRootDir(config: SwarmPluginConfig, rootSessionId: string): string {

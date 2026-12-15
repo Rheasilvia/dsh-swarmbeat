@@ -9,7 +9,7 @@ import {
   type DecoratedBoardMessage,
   type SwarmMemberRecord,
 } from '@shared'
-import { buildWakeDeliveryNotice, collectUnreadMessages } from './delivery.ts'
+import { buildWakeDeliveryNotice, collectUnreadMessages, resolveWakeReason } from './delivery.ts'
 import type {
   ParkResult,
   SettleTurnResult,
@@ -73,7 +73,7 @@ export class WakeEngine {
     this.pending.delete(name)
   }
 
-  concerns(
+  private concerns(
     member: SwarmMemberRecord,
     msg: DecoratedBoardMessage,
     options: { readonly mentionsOnly?: boolean } = {},
@@ -81,10 +81,10 @@ export class WakeEngine {
     return this.board.concerns(member, msg, options)
   }
 
-  unreadFor(
+  private unreadFor(
     member: SwarmMemberRecord,
     afterSeq: number,
-    options: { readonly mentionsOnly?: boolean } = {},
+    options: { readonly mentionsOnly?: boolean; readonly maxSeq?: number } = {},
   ): readonly DecoratedBoardMessage[] {
     return collectUnreadMessages(this.board, member, afterSeq, options)
   }
@@ -110,16 +110,10 @@ export class WakeEngine {
     }
     const mentionsOnly = options.mentionsOnly !== false
 
-    const behind: DecoratedBoardMessage[] = []
-    for (const post of this.board.posts()) {
-      if (post.seq <= member.last_read_seq || post.seq > sinceSeq || post.agent === member.name) {
-        continue
-      }
-      const decorated = this.board.decorateMessage(post)
-      if (this.concerns(member, decorated, { mentionsOnly: true })) {
-        behind.push(decorated)
-      }
-    }
+    const behind = this.unreadFor(member, Math.max(member.last_read_seq, 0), {
+      mentionsOnly: true,
+      maxSeq: sinceSeq,
+    })
     const firstBehind = behind[0]
     if (firstBehind !== undefined) {
       this.cancelPendingTimer(name)
@@ -151,7 +145,7 @@ export class WakeEngine {
     return { parked: true, since: sinceSeq, mentionsOnly }
   }
 
-  evaluatePost(msg: DecoratedBoardMessage): void {
+  private evaluatePost(msg: DecoratedBoardMessage): void {
     if (this.closed) return
     for (const member of this.board.allMembers()) {
       const decision = evaluateMemberPostWake(
@@ -198,7 +192,7 @@ export class WakeEngine {
     }
   }
 
-  scheduleWake(name: string, context: WakeContext): void {
+  private scheduleWake(name: string, context: WakeContext): void {
     if (this.closed) return
     const member = this.board.member(name)
     if (member === null || isMemberWakeBlocked(member, this.board.finished)) return
@@ -223,15 +217,14 @@ export class WakeEngine {
     })
   }
 
-  async wake(
+  private async wake(
     name: string,
     context: { readonly reason?: string; readonly triggerSeq?: number | null } = {},
   ): Promise<WakeDelivery | null> {
     const member = this.board.member(name)
     if (member === null || isMemberWakeBlocked(member, this.board.finished)) return null
     this.cancelPendingTimer(name)
-    const wakeReason =
-      deriveMemberState(member) === 'stopped' ? 'revive' : (context.reason ?? 'mention')
+    const wakeReason = resolveWakeReason(member, context.reason)
     const messages = this.unreadFor(member, Math.max(member.last_read_seq, 0), {
       mentionsOnly: false,
     })
@@ -277,7 +270,7 @@ export class WakeEngine {
     return delivery
   }
 
-  buildDelivery(
+  private buildDelivery(
     member: SwarmMemberRecord,
     messages: readonly DecoratedBoardMessage[],
     context: WakeContext,
@@ -296,11 +289,14 @@ export class WakeEngine {
     ) {
       return { allow: true }
     }
-    const rawUnread = this.unreadMentions(member)
-    const unread =
+    const maxSeq =
       deriveMemberState(member) === 'waiting' && member.wake_mode !== 'working'
-        ? rawUnread.filter((msg) => msg.seq <= member.wait_since)
-        : rawUnread
+        ? member.wait_since
+        : undefined
+    const unread = this.unreadFor(member, Math.max(member.last_read_seq, 0), {
+      mentionsOnly: true,
+      ...(maxSeq !== undefined ? { maxSeq } : {}),
+    })
     const firstUnread = unread[0]
     if (firstUnread === undefined) {
       return { allow: true }

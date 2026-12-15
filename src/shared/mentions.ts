@@ -3,12 +3,7 @@ import {
   SWARM_RESERVED_CHANNELS,
   SWARM_RESERVED_NAMES,
 } from './constants.ts'
-import {
-  isMonitorName,
-  isNarratorName,
-  seesAllChannels,
-  type RoleTargetMember,
-} from './role-policy.ts'
+import { seesAllChannels, type RoleTargetMember } from './role-policy.ts'
 
 const NAME_CHAR_PATTERN = /[A-Za-z0-9_-]/
 const WORKER_NAME_PATTERN = /^[a-z0-9][a-z0-9_-]{0,23}$/
@@ -42,9 +37,7 @@ export interface ParseMentionsOptions {
 
 export type MentionTargetMember = RoleTargetMember
 
-export { isMonitorName, isNarratorName, seesAllChannels }
-
-export function isNameCharacter(ch: string | undefined): boolean {
+function isNameCharacter(ch: string | undefined): boolean {
   return typeof ch === 'string' && ch.length > 0 && NAME_CHAR_PATTERN.test(ch)
 }
 
@@ -154,7 +147,7 @@ export function parseMentions(text: string, options: ParseMentionsOptions = {}):
   }
 }
 
-export function baseNameOf(name: string): string {
+function baseNameOf(name: string): string {
   return name.replace(/-\d+$/, '')
 }
 
@@ -191,25 +184,21 @@ export function addressesChannel(
   return parsed.channels.some((ch) => subscribed.has(ch.toLowerCase()))
 }
 
-export function isReservedMemberName(name: string): boolean {
+function isReservedMemberName(name: string): boolean {
   const lower = name.toLowerCase()
   return RESERVED_WORKER_SET.has(lower) || lower.startsWith('coordinator-')
 }
 
 export function isValidMemberName(name: string): boolean {
-  return WORKER_NAME_PATTERN.test(name) && !isReservedMemberName(name)
+  return WORKER_NAME_PATTERN.test(name) && !name.includes('--') && !isReservedMemberName(name)
 }
 
-export function isReservedChannelName(name: string): boolean {
+function isReservedChannelName(name: string): boolean {
   return RESERVED_CHANNEL_SET.has(name.toLowerCase())
 }
 
 export function isValidChannelName(name: string): boolean {
   return CHANNEL_NAME_PATTERN.test(name) && !isReservedChannelName(name)
-}
-
-export function isPlaceholderName(name: string): boolean {
-  return PLACEHOLDER_SET.has(name.toLowerCase())
 }
 
 export function normalizeDshSubagentName(

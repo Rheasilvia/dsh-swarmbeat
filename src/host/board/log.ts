@@ -7,6 +7,20 @@ import type {
 import { appendJsonLine, nowIso, readJsonLines } from './fs-store.ts'
 import { isControlRecord, postsFromMessages } from './types.ts'
 
+export function lastPostOfMember(
+  records: readonly BoardRecord[],
+  name: string,
+): BoardPostRecord | null {
+  const target = name.toLowerCase()
+  for (let index = records.length - 1; index >= 0; index--) {
+    const msg = records[index]
+    if (msg !== undefined && !isControlRecord(msg) && msg.agent === target) {
+      return msg
+    }
+  }
+  return null
+}
+
 export class BoardLog {
   readonly boardFile: string
 
@@ -36,14 +50,7 @@ export class BoardLog {
   }
 
   lastPostOf(name: string): BoardPostRecord | null {
-    const target = name.toLowerCase()
-    for (let index = this.recordsList.length - 1; index >= 0; index--) {
-      const msg = this.recordsList[index]
-      if (msg !== undefined && !isControlRecord(msg) && msg.agent === target) {
-        return msg
-      }
-    }
-    return null
+    return lastPostOfMember(this.recordsList, name)
   }
 
   async runSerialized<T>(task: () => T | Promise<T>): Promise<T> {

@@ -1,8 +1,6 @@
 import {
   addressesChannel,
   addressesMember,
-  deriveMemberState,
-  formatMemberParkedOn,
   parseMentions,
   seesAllChannels,
   SWARM_DEFAULT_PAGE_BYTES,
@@ -10,7 +8,6 @@ import {
   type DecoratedBoardMessage,
   type ParsedMentions,
   type SwarmMemberRecord,
-  type SwarmMemberState,
 } from '@shared'
 import { fitMessages } from './fs-store.ts'
 import {
@@ -20,14 +17,6 @@ import {
   type ReadBoardResult,
 } from './types.ts'
 import { channelsForMemberAt, isChannelActiveAt } from './channels.ts'
-
-export function memberStateOf(member: SwarmMemberRecord | null | undefined): SwarmMemberState {
-  return deriveMemberState(member)
-}
-
-export function memberParkedOn(member: SwarmMemberRecord | null | undefined): string {
-  return formatMemberParkedOn(member)
-}
 
 export function decorateBoardMessage(
   state: BoardReadView,
