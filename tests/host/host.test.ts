@@ -33,6 +33,7 @@ import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
 import { pluginRecordOf, Session } from '@deepseek-ai/dsh-session-store'
 import type { SubagentActivationSpec } from '@deepseek-ai/dsh-subagent'
 import type { ToolDefinition, ToolRestriction, ToolRunContext } from '@deepseek-ai/dsh-tools'
+import { spawnSync } from 'node:child_process'
 import {
   appendFileSync,
   cpSync,
@@ -60,6 +61,42 @@ vi.mock(import('node:fs'), async (original) => {
 
 const FIBER_STATE_ACTIVE = 2
 const FIBER_STATE_DISPOSED = 4
+
+const HOST_GIT_ENV_OVERRIDES = [
+  'GIT_DIR',
+  'GIT_WORK_TREE',
+  'GIT_INDEX_FILE',
+  'GIT_COMMON_DIR',
+  'GIT_OBJECT_DIRECTORY',
+  'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+  'GIT_PREFIX',
+] as const
+
+function readRuntimePromptText(
+  agents: ReadonlyMap<string, MockAgentHandle>,
+  sessionId: string | undefined,
+): string {
+  const raw =
+    sessionId !== undefined
+      ? agents.get(sessionId)?.promptSections.get('agy-swarm:runtime')?.text
+      : undefined
+  return typeof raw === 'string' ? raw : ''
+}
+
+function initGitWorkspace(dir: string): void {
+  const env: NodeJS.ProcessEnv = { ...process.env }
+  for (const key of HOST_GIT_ENV_OVERRIDES) {
+    Reflect.deleteProperty(env, key)
+  }
+  const run = (args: readonly string[]) =>
+    spawnSync('git', [...args], { cwd: dir, env, encoding: 'utf8' }).status
+  expect(run(['init'])).toBe(0)
+  expect(run(['config', 'user.email', 'test@example.com'])).toBe(0)
+  expect(run(['config', 'user.name', 'Test User'])).toBe(0)
+  writeFileSync(join(dir, 'tracked.txt'), 'v1\n', 'utf8')
+  expect(run(['add', 'tracked.txt'])).toBe(0)
+  expect(run(['commit', '-m', 'init'])).toBe(0)
+}
 
 function createInMemorySession(
   id: string,
@@ -6122,5 +6159,263 @@ describe('host package', () => {
       expect(deliverSpy).toHaveBeenCalledTimes(1)
     })
     expect(alphaHandle.followups).toHaveLength(1)
+  })
+
+  it('threads defaultWorkspaceMode from AgySwarmService config for workers and verifiers while keeping monitor and narrator on inherit', async () => {
+    const shareRoot = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-default-ws-share-'))
+    const shareWs = join(shareRoot, 'ws')
+    mkdirSync(shareWs, { recursive: true })
+    dirs.push(shareRoot)
+
+    const shareCtx = new Context()
+    contexts.push(shareCtx)
+    const shareMock = createMockHarness(shareCtx, shareWs)
+
+    await shareCtx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(shareRoot, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'share',
+    })
+    await shareCtx.plugin(toolsPlugin)
+    await shareCtx.plugin(commandsPlugin)
+
+    const shareRootSession = shareMock.createMockAgent('root-ws-share')
+    await shareMock.commands.get('beat')!.handler({
+      commandId: 'cmd-ws-share' as never,
+      agent: shareRootSession.agent,
+      rawInput: 'verify defaultWorkspaceMode share',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const shareOrch = shareCtx.agySwarm.getSwarm('root-ws-share')!
+    expect(shareOrch.defaultWorkspaceMode).toBe('share')
+
+    const shareExec = {
+      agent: shareRootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    const shareSwarmTool = shareRootSession.tools.get('swarm')!
+
+    const shareAlphaRes = await shareSwarmTool.execute(
+      { action: 'add', name: 'alpha', brief: 'omitted share worker' },
+      shareExec,
+    )
+    await shareSwarmTool.execute(
+      { action: 'add', name: 'verifier', brief: 'omitted share verifier' },
+      shareExec,
+    )
+    await shareSwarmTool.execute(
+      { action: 'add', name: 'monitor', brief: 'omitted share monitor' },
+      shareExec,
+    )
+    await shareSwarmTool.execute(
+      { action: 'add', name: 'narrator', brief: 'omitted share narrator' },
+      shareExec,
+    )
+    await shareSwarmTool.execute(
+      {
+        action: 'add',
+        name: 'beta',
+        brief: 'explicit inherit under share default',
+        workspace: 'inherit',
+      },
+      shareExec,
+    )
+
+    for (const workerName of ['alpha', 'verifier']) {
+      const ws = shareOrch.board.member(workerName)?.workspace
+      expect(ws?.kind).toBe('share')
+      expect(ws?.owned).toBe(true)
+      const activation = shareMock.activations.find((entry) => entry.name === workerName)
+      expect(activation?.cwd).toBe(ws?.path)
+      expect(
+        shareMock.workingDirCalls.some(
+          (call) => call.sessionId === activation?.childId && call.path === ws?.path,
+        ),
+      ).toBe(true)
+      expect(
+        shareMock.writableRoots.some(
+          (rootEntry) =>
+            rootEntry.sessionId === activation?.childId && rootEntry.directory === ws?.path,
+        ),
+      ).toBe(true)
+      const runtimeText = readRuntimePromptText(shareMock.agents, activation?.childId)
+      expect(runtimeText).toContain('workspace mode is `share`')
+    }
+    expect(shareAlphaRes).toMatchObject({
+      ok: true,
+      members: [{ name: 'alpha', workspace: shareOrch.board.member('alpha')?.workspace }],
+    })
+
+    for (const inheritName of ['monitor', 'narrator', 'beta']) {
+      const ws = shareOrch.board.member(inheritName)?.workspace
+      expect(ws).toEqual({ kind: 'inherit', path: shareWs, owned: false })
+      const activation = shareMock.activations.find((entry) => entry.name === inheritName)
+      expect(activation?.cwd).toBe(shareWs)
+      expect(shareMock.workingDirCalls.some((call) => call.sessionId === activation?.childId)).toBe(
+        false,
+      )
+      const runtimeText = readRuntimePromptText(shareMock.agents, activation?.childId)
+      expect(runtimeText).not.toContain('workspace mode is')
+    }
+
+    const branchRoot = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-default-ws-branch-'))
+    const branchWs = join(branchRoot, 'ws')
+    mkdirSync(branchWs, { recursive: true })
+    initGitWorkspace(branchWs)
+    dirs.push(branchRoot)
+
+    const branchCtx = new Context()
+    contexts.push(branchCtx)
+    const branchMock = createMockHarness(branchCtx, branchWs)
+
+    await branchCtx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(branchRoot, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'branch',
+    })
+    await branchCtx.plugin(toolsPlugin)
+    await branchCtx.plugin(commandsPlugin)
+
+    const branchRootSession = branchMock.createMockAgent('root-ws-branch')
+    await branchMock.commands.get('beat')!.handler({
+      commandId: 'cmd-ws-branch' as never,
+      agent: branchRootSession.agent,
+      rawInput: 'verify defaultWorkspaceMode branch',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const branchOrch = branchCtx.agySwarm.getSwarm('root-ws-branch')!
+    expect(branchOrch.defaultWorkspaceMode).toBe('branch')
+
+    const branchExec = {
+      agent: branchRootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    const branchSwarmTool = branchRootSession.tools.get('swarm')!
+
+    await branchSwarmTool.execute(
+      { action: 'add', name: 'alpha', brief: 'omitted branch worker' },
+      branchExec,
+    )
+    await branchSwarmTool.execute(
+      { action: 'add', name: 'verifier', brief: 'omitted branch verifier' },
+      branchExec,
+    )
+    await branchSwarmTool.execute(
+      { action: 'add', name: 'monitor', brief: 'omitted branch monitor' },
+      branchExec,
+    )
+    await branchSwarmTool.execute(
+      { action: 'add', name: 'narrator', brief: 'omitted branch narrator' },
+      branchExec,
+    )
+    await branchSwarmTool.execute(
+      {
+        action: 'add',
+        name: 'explicit-share',
+        brief: 'explicit share under branch default',
+        workspace: 'share',
+      },
+      branchExec,
+    )
+
+    for (const workerName of ['alpha', 'verifier']) {
+      const ws = branchOrch.board.member(workerName)?.workspace
+      expect(ws?.kind).toBe('branch')
+      expect(ws?.owned).toBe(true)
+      expect(ws?.worktree).toBe(true)
+      expect(existsSync(join(ws!.path, 'tracked.txt'))).toBe(true)
+      const activation = branchMock.activations.find((entry) => entry.name === workerName)
+      expect(activation?.cwd).toBe(ws?.path)
+      const runtimeText = readRuntimePromptText(branchMock.agents, activation?.childId)
+      expect(runtimeText).toContain('workspace mode is `branch`')
+    }
+    for (const auxName of ['monitor', 'narrator']) {
+      expect(branchOrch.board.member(auxName)?.workspace).toEqual({
+        kind: 'inherit',
+        path: branchWs,
+        owned: false,
+      })
+    }
+    expect(branchOrch.board.member('explicit-share')?.workspace).toMatchObject({
+      kind: 'share',
+      owned: true,
+      worktree: false,
+    })
+
+    const inheritRoot = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-default-ws-inherit-'))
+    const inheritWs = join(inheritRoot, 'ws')
+    mkdirSync(inheritWs, { recursive: true })
+    dirs.push(inheritRoot)
+
+    const inheritCtx = new Context()
+    contexts.push(inheritCtx)
+    const inheritMock = createMockHarness(inheritCtx, inheritWs)
+
+    await inheritCtx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(inheritRoot, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await inheritCtx.plugin(toolsPlugin)
+    await inheritCtx.plugin(commandsPlugin)
+
+    const inheritRootSession = inheritMock.createMockAgent('root-ws-inherit')
+    await inheritMock.commands.get('beat')!.handler({
+      commandId: 'cmd-ws-inherit' as never,
+      agent: inheritRootSession.agent,
+      rawInput: 'verify defaultWorkspaceMode inherit',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const inheritOrch = inheritCtx.agySwarm.getSwarm('root-ws-inherit')!
+    expect(inheritOrch.defaultWorkspaceMode).toBe('inherit')
+    const inheritExec = {
+      agent: inheritRootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    const inheritSwarmTool = inheritRootSession.tools.get('swarm')!
+
+    await inheritSwarmTool.execute(
+      { action: 'add', name: 'alpha', brief: 'omitted inherit worker' },
+      inheritExec,
+    )
+    await inheritSwarmTool.execute(
+      { action: 'add', name: 'verifier', brief: 'omitted inherit verifier' },
+      inheritExec,
+    )
+    await inheritSwarmTool.execute(
+      {
+        action: 'add',
+        name: 'explicit-share',
+        brief: 'explicit share under inherit default',
+        workspace: 'share',
+      },
+      inheritExec,
+    )
+    expect(inheritOrch.board.member('alpha')?.workspace).toEqual({
+      kind: 'inherit',
+      path: inheritWs,
+      owned: false,
+    })
+    expect(inheritOrch.board.member('verifier')?.workspace).toEqual({
+      kind: 'inherit',
+      path: inheritWs,
+      owned: false,
+    })
+    expect(inheritOrch.board.member('explicit-share')?.workspace).toMatchObject({
+      kind: 'share',
+      owned: true,
+    })
   })
 })

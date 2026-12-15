@@ -150,6 +150,7 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
       dir: rootDir,
       swarmId,
       workspaceRoot,
+      defaultWorkspaceMode: this.pluginConfig.defaultWorkspaceMode,
       maxLiveWorkers: this.pluginConfig.maxLiveWorkers,
       coordinatorCoalesceMs: 1_200,
       openBoardCommand: '',

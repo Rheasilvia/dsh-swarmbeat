@@ -52,8 +52,8 @@ export const SwarmAddArgsSchema = z
     n: z.number().int().positive().optional(),
     tasks: z.array(z.coerce.string()).optional(),
     workspace: z.preprocess(
-      (value) => (value === undefined || value === null || value === '' ? 'inherit' : value),
-      z.enum(SWARM_WORKSPACE_MODES),
+      (value) => (value === undefined || value === null || value === '' ? undefined : value),
+      z.enum(SWARM_WORKSPACE_MODES).optional(),
     ),
     fork: z.string().optional(),
     model: z.string().optional(),

@@ -7,6 +7,7 @@ import {
   SWARM_MAX_LIVE_WORKERS_DEFAULT,
   type SwarmMemberRecord,
   type SwarmOverviewView,
+  type SwarmWorkspaceMode,
 } from '@shared'
 import {
   buildMonitorTickPrompt,
@@ -40,6 +41,7 @@ export class SwarmOrchestrator {
   readonly wake: WakeEngine
   readonly workspaces: WorkspaceManager
   readonly adapter: SwarmAgentAdapter
+  readonly defaultWorkspaceMode: SwarmWorkspaceMode
   readonly maxLiveWorkers: number
   readonly monitorIntervalMs: number
   readonly promptCapabilities: PromptCapabilities
@@ -56,6 +58,7 @@ export class SwarmOrchestrator {
   constructor(options: SwarmOrchestratorOptions) {
     this.dir = options.dir
     this.workspaceRoot = options.workspaceRoot ?? process.cwd()
+    this.defaultWorkspaceMode = options.defaultWorkspaceMode ?? 'inherit'
     this.maxLiveWorkers = options.maxLiveWorkers ?? SWARM_MAX_LIVE_WORKERS_DEFAULT
     this.monitorIntervalMs = options.monitorIntervalMs ?? 30_000
     this.adapter = options.adapter
@@ -104,6 +107,7 @@ export class SwarmOrchestrator {
       board: this.board,
       workspaces: this.workspaces,
       adapter: this.adapter,
+      defaultWorkspaceMode: this.defaultWorkspaceMode,
       maxLiveWorkers: this.maxLiveWorkers,
       artifactDir: this.artifactDir,
       isClosed: () => this.isClosed(),

@@ -59,7 +59,7 @@ This excerpt changes the live worker limit. The actual launch also supplies the 
 
 Read `ctx.get('agySwarm').getSwarm(agent.id).maxLiveWorkers` after activation. On `0.3.0-rc.1`, the same scripted coordinator attempted two adds while the first worker remained live. A cap of one produced the quota error and no second member. A cap of two produced the second member and two additional model calls. Both files passed the verifier.
 
-The [schema](../src/host/config.ts) alone cannot confirm an effect. [Host construction](../src/host/service.ts) passes the configured worker cap, supplies a fixed 1,200 ms wake delay and does not pass `defaultWorkspaceMode` to the orchestrator. Limit the initial configuration experiments to the verified worker cap.
+The [schema](../src/host/config.ts) alone cannot confirm an effect. [Host construction](../src/host/service.ts) passes the configured worker cap, supplies a fixed 1,200 ms wake delay, and forwards `defaultWorkspaceMode` into [the orchestrator](../src/host/swarm/orchestrator/orchestrator.ts) so omitted `workspace` arguments on `swarm add` apply it for ordinary workers and verifiers while read-only `monitor` and `narrator` roles stay on `inherit`. Harbor's [pinned experiment config schema](../tests/integration/harbor/runner/schema.py) intentionally keeps excluding `defaultWorkspaceMode`, so limit the initial configuration experiments to the verified worker cap.
 
 ## Change only the wording
 

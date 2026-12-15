@@ -1,5 +1,10 @@
 import type { Board } from '@host/board'
-import { isMonitorMember, type SwarmMemberRecord } from '@shared'
+import {
+  isMonitorMember,
+  resolveEffectiveRole,
+  type SwarmMemberRecord,
+  type SwarmWorkspaceMode,
+} from '@shared'
 import type { PromptCapabilities } from '@shared/prompts'
 import type { WorkspaceManager } from '@host/workspace'
 import type { SwarmAgentAdapter } from '../adapter.ts'
@@ -10,7 +15,7 @@ import {
   type ValidatedAddPlan,
 } from './add-preflight.ts'
 import type { SwarmAddArgs } from './command-schemas.ts'
-import type { PlannedMemberRequest } from './helpers.ts'
+import { resolveMemberWorkspaceMode, type PlannedMemberRequest } from './helpers.ts'
 import {
   buildRuntimeAddFailure,
   maybeMarkCoordinatorUnlockPending,
@@ -23,6 +28,7 @@ export interface WorkerSpawnerOptions {
   readonly board: Board
   readonly workspaces: WorkspaceManager
   readonly adapter: SwarmAgentAdapter
+  readonly defaultWorkspaceMode: SwarmWorkspaceMode
   readonly maxLiveWorkers: number
   readonly artifactDir: string
   readonly isClosed: () => boolean
@@ -35,6 +41,7 @@ export class WorkerSpawner {
   private readonly board: Board
   private readonly workspaces: WorkspaceManager
   private readonly adapter: SwarmAgentAdapter
+  private readonly defaultWorkspaceMode: SwarmWorkspaceMode
   private readonly maxLiveWorkers: number
   private readonly artifactDir: string
   private readonly isClosed: () => boolean
@@ -49,6 +56,7 @@ export class WorkerSpawner {
     this.board = options.board
     this.workspaces = options.workspaces
     this.adapter = options.adapter
+    this.defaultWorkspaceMode = options.defaultWorkspaceMode
     this.maxLiveWorkers = options.maxLiveWorkers
     this.artifactDir = options.artifactDir
     this.isClosed = options.isClosed
@@ -149,6 +157,12 @@ export class WorkerSpawner {
     for (let index = 0; index < plan.requests.length; index += 1) {
       const request = plan.requests[index]!
       try {
+        const memberRole = resolveEffectiveRole({ name: request.name })
+        const workspaceKind = resolveMemberWorkspaceMode(
+          args.workspace,
+          this.defaultWorkspaceMode,
+          { name: request.name, role: memberRole },
+        )
         const { summary, role } = await spawnWorkerMember({
           board: this.board,
           workspaces: this.workspaces,
@@ -157,7 +171,7 @@ export class WorkerSpawner {
           isClosed: this.isClosed,
           promptCapabilities: this.promptCapabilities,
           adder,
-          workspaceKind: args.workspace,
+          workspaceKind,
           plan,
           request,
           pendingMissedSeqs: this.missedMentions.get(request.name),
