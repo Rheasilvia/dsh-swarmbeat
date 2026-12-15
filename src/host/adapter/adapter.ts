@@ -21,6 +21,7 @@ import type {
 } from '@host/swarm'
 import { publishSwarmProjection } from '../projection.ts'
 import { DshAgentComposer } from './agent-composer.ts'
+import { composeResumedAgentPreset } from './delegated-boundary-helpers.ts'
 import { captureDshForkCursor, findLiveDshAgent, prepareDshForkSnapshot } from './fork-capture.ts'
 import { flushLiveSession, makeBoardWakeMessage, summarizeDelivery } from './helpers.ts'
 import { listDshModels, resolveDshModelSelection } from './model-catalog.ts'
@@ -46,6 +47,7 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
   private readonly onChildUnregistered: ((sessionId: string) => void) | undefined
   private readonly spawnStrategies: readonly DshMemberSpawnStrategy[]
   private readonly stoppingMembers = new Map<string, Promise<void>>()
+  private readonly resumingMembers = new Map<string, Promise<Agent | null>>()
   private readonly registry = new DshSessionRegistry()
   private readonly composer: DshAgentComposer
 
@@ -305,29 +307,66 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
     const live = agentRegistry.get(knownId)
     if (live !== undefined) return live
     if (member.killed) return null
-    const resumed = await agentRegistry.resume({ resumeSessionId: knownId })
-    this.onChildRegistered?.(resumed.agent.id)
-    this.registry.bindMemberSession(member.name, resumed.agent.id)
-    this.registry.registerChildCleanup(member.name, async () => {
+    const key = member.name.toLowerCase()
+    const pending = this.resumingMembers.get(key)
+    if (pending !== undefined) return pending
+    const resuming = this.resumeMember(member, knownId).finally(() => {
+      this.resumingMembers.delete(key)
+    })
+    this.resumingMembers.set(key, resuming)
+    return resuming
+  }
+
+  private async resumeMember(member: SwarmMemberRecord, knownId: SessionId): Promise<Agent | null> {
+    const agentRegistry = getAgentRegistryFromCtx(this.ctx)
+    const referenceParent =
+      this.registry.resolveAgentByName(this.ctx, member.added_by) ?? this.rootAgent
+    const resumed = await agentRegistry.resume({
+      resumeSessionId: knownId,
+      setup: async (childCtx, childAgent) => {
+        await composeResumedAgentPreset({
+          childCtx,
+          childAgent,
+          referenceParent,
+          hostCtx: this.ctx,
+        })
+      },
+    })
+    try {
+      const latestMember = this.orchestrator?.board.member(member.name)
+      if (this.disposed || latestMember?.killed === true) {
+        await resumed.dispose().catch(() => undefined)
+        return null
+      }
+      const targetMember = latestMember ?? member
+      this.registry.disposeMemberDisposers(targetMember.name)
+      const orchestrator = this.requireOrchestrator()
+      const narrator = isNarratorMember({ name: targetMember.name, role: targetMember.role })
+      const assembled = assembleSystemPrompt({
+        role: targetMember.role,
+        name: targetMember.name,
+        capabilities: orchestrator.promptCapabilities,
+        workspace: targetMember.workspace,
+        ...(narrator ? { overviewFile: orchestrator.board.viewFile } : {}),
+      })
+      await this.composer.composeMember(resumed.agent, {
+        memberName: targetMember.name,
+        role: targetMember.role,
+        baseSystemPrompt: assembled.fullText,
+        promptSections: assembled.sections,
+        workspace: targetMember.workspace,
+      })
+      this.onChildRegistered?.(resumed.agent.id)
+      this.registry.bindMemberSession(targetMember.name, resumed.agent.id)
+      this.registry.registerChildCleanup(targetMember.name, async () => {
+        await resumed.dispose().catch(() => undefined)
+      })
+      return resumed.agent
+    } catch (error) {
+      this.registry.disposeMemberDisposers(member.name)
       await resumed.dispose().catch(() => undefined)
-    })
-    const orchestrator = this.requireOrchestrator()
-    const narrator = isNarratorMember({ name: member.name, role: member.role })
-    const assembled = assembleSystemPrompt({
-      role: member.role,
-      name: member.name,
-      capabilities: orchestrator.promptCapabilities,
-      workspace: member.workspace,
-      ...(narrator ? { overviewFile: orchestrator.board.viewFile } : {}),
-    })
-    await this.composer.composeMember(resumed.agent, {
-      memberName: member.name,
-      role: member.role,
-      baseSystemPrompt: assembled.fullText,
-      promptSections: assembled.sections,
-      workspace: member.workspace,
-    })
-    return resumed.agent
+      throw error
+    }
   }
 
   private resolveModelSelection(model: string, referenceAgent: Agent): ModelSelection {

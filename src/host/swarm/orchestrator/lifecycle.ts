@@ -1,8 +1,47 @@
 import type { Board, AddMemberInput, MemberMetadataPatch } from '@host/board'
-import { getRoleCapabilities, type SwarmMemberRecord } from '@shared'
+import { deriveMemberState, getRoleCapabilities, type SwarmMemberRecord } from '@shared'
 import { assembleSystemPrompt, type PromptCapabilities } from '@shared/prompts'
 import type { CreatedMemberBinding, SwarmAgentAdapter } from '../adapter.ts'
 import { isQuotaError, type EnsureCoordinatorOptions } from './helpers.ts'
+
+function formatCodeAndMessage(
+  code: string | undefined,
+  message: string | undefined,
+): string | undefined {
+  if (message !== undefined && code !== undefined && !message.includes(code)) {
+    return `${code}: ${message}`
+  }
+  return message ?? code
+}
+
+function readOptionalStringField(value: object, key: string): string | undefined {
+  if (!(key in value)) return undefined
+  const raw = (value as Readonly<Record<string, unknown>>)[key]
+  if (typeof raw !== 'string') return undefined
+  const trimmed = raw.trim()
+  return trimmed.length > 0 ? trimmed : undefined
+}
+
+function formatTurnErrorMessage(error: unknown): string {
+  if (error instanceof Error) {
+    const code = readOptionalStringField(error, 'code')
+    return formatCodeAndMessage(code, error.message) ?? 'turn ended with error'
+  }
+  if (typeof error === 'object' && error !== null) {
+    const message = readOptionalStringField(error, 'message')
+    const code = readOptionalStringField(error, 'code')
+    const formatted = formatCodeAndMessage(code, message)
+    if (formatted !== undefined) return formatted
+    try {
+      return JSON.stringify(error) ?? 'turn ended with error'
+    } catch {
+      return 'turn ended with error'
+    }
+  }
+  if (typeof error === 'string') return error.length > 0 ? error : 'turn ended with error'
+  if (typeof error === 'number' || typeof error === 'boolean') return String(error)
+  return 'turn ended with error'
+}
 
 export interface SwarmLifecycleDeps {
   readonly board: Board
@@ -156,8 +195,9 @@ export class SwarmLifecycle {
   }
 
   async handleTurnError(memberName: string, error: unknown): Promise<void> {
+    if (this.isClosed()) return
     const member = this.board.member(memberName)
-    if (member === null || member.killed) return
+    if (member === null || member.killed || member.finished) return
     if (isQuotaError(error)) {
       this.board.transitionMember(member.name, {
         type: 'pause_quota',
@@ -173,14 +213,35 @@ export class SwarmLifecycle {
       this.emitStateChanged()
       return
     }
-    const message = error instanceof Error ? error.message : String(error)
+    const message = formatTurnErrorMessage(error)
     this.board.transitionMember(member.name, {
       type: 'fail_turn',
       waitSince: this.board.head,
     })
+    const prefix = member.role === 'coordinator' ? '' : '@coordinator '
     await this.board.postSystem(
-      `@coordinator [error] ${member.name} failed its turn: ${message.slice(0, 300)}`,
+      `${prefix}[error] ${member.name} failed its turn: ${message.slice(0, 300)}`,
     )
+    this.emitStateChanged()
+  }
+
+  handleTurnAborted(memberName: string): void {
+    if (this.isClosed()) return
+    const member = this.board.member(memberName)
+    if (
+      member === null ||
+      member.finished ||
+      member.paused ||
+      member.phase === 'failed' ||
+      deriveMemberState(member) !== 'working'
+    ) {
+      return
+    }
+    this.board.transitionMember(member.name, {
+      type: 'park',
+      since: member.last_read_seq > 0 ? member.last_read_seq : this.board.head,
+      mentionsOnly: true,
+    })
     this.emitStateChanged()
   }
 }

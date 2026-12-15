@@ -100,14 +100,34 @@ export class DshAgentComposer {
 
   wireAgentLifecycle(agent: Agent, memberName: string): void {
     const orchestrator = this.requireOrchestrator()
+    let quotaHandledTurn: number | null = null
     const unsubStatus = agent.ctx.on('agent/status', ({ status }) => {
       if (status === 'running') {
         orchestrator.onTurnStart(memberName)
       }
     })
-    const unsubTurnStart = agent.ctx.on('session/event', (subject, event) => {
-      if (subject === agent.session && event.type === 'turn/start') {
+    const unsubSessionEvent = agent.ctx.on('session/event', (subject, event) => {
+      if (subject !== agent.session) return
+      if (event.type === 'turn/start') {
+        quotaHandledTurn = null
         orchestrator.onTurnStart(memberName)
+        return
+      }
+      if (event.type === 'turn/end') {
+        const turn = event.data.turn
+        const reason = event.data.reason
+        if (reason.kind === 'error') {
+          const alreadyHandled = quotaHandledTurn === turn
+          quotaHandledTurn = null
+          if (!alreadyHandled) {
+            void orchestrator.handleTurnError(memberName, reason.error).catch(() => undefined)
+          }
+          return
+        }
+        if (reason.kind === 'aborted') {
+          quotaHandledTurn = null
+          orchestrator.handleTurnAborted(memberName)
+        }
       }
     })
     const unsubStop = agent.ctx.on('agent/turn-stopping', async () => {
@@ -125,18 +145,19 @@ export class DshAgentComposer {
     })
     const unsubErr = agent.ctx.on('agent/request-error', async (payload, next) => {
       if (isQuotaError(payload.failure)) {
+        quotaHandledTurn = typeof payload.turn === 'number' ? payload.turn : null
         await orchestrator.handleTurnError(memberName, payload.failure)
         return undefined
       }
       return next()
     })
     if (memberName === 'coordinator') {
-      this.registry.registerDisposer(unsubStatus, unsubTurnStart, unsubStop, unsubErr)
+      this.registry.registerDisposer(unsubStatus, unsubSessionEvent, unsubStop, unsubErr)
     } else {
       this.registry.registerMemberDisposer(
         memberName,
         unsubStatus,
-        unsubTurnStart,
+        unsubSessionEvent,
         unsubStop,
         unsubErr,
       )

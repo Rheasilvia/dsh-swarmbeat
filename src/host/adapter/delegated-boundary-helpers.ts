@@ -7,6 +7,7 @@ export interface AgentPresetsServiceLike {
   readonly composedPreset?: (ctx: Context) => string | undefined
   readonly composeFrom?: (childCtx: Context, parentCtx: Context) => string | undefined
   readonly presetForSession?: (session: Session) => string | null
+  readonly mount?: (ctx: Context, id?: string) => Promise<unknown>
 }
 
 export function failBoundary(message: string, cause?: unknown): never {
@@ -90,5 +91,118 @@ export function applyAgentPreset(
         `child agent preset verification failed: expected ${JSON.stringify(agentPreset)}, got ${JSON.stringify(verifiedPreset)}`,
       )
     }
+  }
+}
+
+function lookupAgentPresets(
+  childCtx: Context,
+  referenceParentCtx: Context,
+  hostCtx: Context,
+): AgentPresetsServiceLike | undefined {
+  return (
+    lookupOptionalService<AgentPresetsServiceLike>(childCtx, hostCtx, 'agentPresets') ??
+    lookupOptionalService<AgentPresetsServiceLike>(referenceParentCtx, hostCtx, 'agentPresets')
+  )
+}
+
+function verifyResumedPresetBound(
+  agentPresets: AgentPresetsServiceLike,
+  childCtx: Context,
+  expected?: string,
+): void {
+  if (typeof agentPresets.composedPreset !== 'function') {
+    throw new Error('agentPresets service cannot verify composed preset on resumed member')
+  }
+  const actual = agentPresets.composedPreset(childCtx)
+  if (actual === undefined || (expected !== undefined && actual !== expected)) {
+    throw new Error(
+      `resumed member agent preset verification failed: expected ${JSON.stringify(expected ?? 'default')}, got ${JSON.stringify(actual)}`,
+    )
+  }
+}
+
+async function mountDefaultPreset(
+  agentPresets: AgentPresetsServiceLike,
+  childCtx: Context,
+): Promise<void> {
+  if (typeof agentPresets.mount !== 'function') {
+    throw new Error('agentPresets service cannot mount fallback default preset on resumed member')
+  }
+  await agentPresets.mount(childCtx, undefined)
+  verifyResumedPresetBound(agentPresets, childCtx)
+}
+
+async function mountResumedPresetWithFallback(
+  agentPresets: AgentPresetsServiceLike,
+  childCtx: Context,
+  recordedPreset: string | undefined,
+): Promise<void> {
+  if (recordedPreset === undefined) {
+    await mountDefaultPreset(agentPresets, childCtx)
+    return
+  }
+  let recordedFailure: unknown
+  try {
+    await agentPresets.mount!(childCtx, recordedPreset)
+    verifyResumedPresetBound(agentPresets, childCtx, recordedPreset)
+    return
+  } catch (error) {
+    recordedFailure = error
+  }
+  try {
+    await mountDefaultPreset(agentPresets, childCtx)
+  } catch (fallbackError) {
+    const recordedMsg =
+      recordedFailure instanceof Error ? recordedFailure.message : String(recordedFailure)
+    const fallbackMsg =
+      fallbackError instanceof Error ? fallbackError.message : String(fallbackError)
+    throw new Error(
+      `cannot bind recorded agent preset ${JSON.stringify(recordedPreset)} (${recordedMsg}) or fallback default preset (${fallbackMsg})`,
+      { cause: fallbackError },
+    )
+  }
+}
+
+export async function composeResumedAgentPreset(input: {
+  readonly childCtx: Context
+  readonly childAgent: Agent
+  readonly referenceParent: Agent
+  readonly hostCtx: Context
+}): Promise<void> {
+  const agentPresets = lookupAgentPresets(input.childCtx, input.referenceParent.ctx, input.hostCtx)
+  if (agentPresets === undefined) return
+  if (agentPresets.composedPreset?.(input.childCtx) !== undefined) return
+
+  const recordedPreset =
+    agentPresets.presetForSession?.(input.childAgent.session) ??
+    input.childAgent.session.header.agentPreset ??
+    undefined
+  const parentComposed = agentPresets.composedPreset?.(input.referenceParent.ctx)
+
+  if (
+    parentComposed !== undefined &&
+    (recordedPreset === undefined || recordedPreset === parentComposed) &&
+    typeof agentPresets.composeFrom === 'function'
+  ) {
+    try {
+      agentPresets.composeFrom(input.childCtx, input.referenceParent.ctx)
+      verifyResumedPresetBound(agentPresets, input.childCtx, parentComposed)
+      return
+    } catch (error) {
+      if (typeof agentPresets.mount !== 'function') {
+        throw error
+      }
+    }
+  }
+
+  if (typeof agentPresets.mount === 'function') {
+    await mountResumedPresetWithFallback(agentPresets, input.childCtx, recordedPreset)
+    return
+  }
+
+  if (recordedPreset !== undefined || parentComposed !== undefined) {
+    throw new Error(
+      `agentPresets service cannot bind preset ${JSON.stringify(recordedPreset ?? parentComposed)} on resumed member`,
+    )
   }
 }
