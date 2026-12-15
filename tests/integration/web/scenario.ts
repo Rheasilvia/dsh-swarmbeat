@@ -356,9 +356,24 @@ async function openOriginal(page: Page) {
   const workspace = page
     .getByRole('treeitem', { name: /^Review\b/ })
     .and(page.locator('[aria-expanded]'))
+  const expanded = workspace.and(page.locator('[aria-expanded="true"]'))
+  const session = page.getByRole('treeitem', { name: /README review/ })
   await workspace.waitFor()
-  if ((await workspace.getAttribute('aria-expanded')) === 'false') await workspace.click()
-  await page.getByRole('treeitem', { name: /README review/ }).click()
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    if ((await workspace.getAttribute('aria-expanded')) === 'false') {
+      await workspace.click()
+    }
+    let ready = false
+    try {
+      await expanded.waitFor({ timeout: 2000 })
+      await session.waitFor({ timeout: 2000 })
+      ready = true
+    } catch {
+      ready = false
+    }
+    if (ready) break
+  }
+  await session.click()
   await button('/beat').click()
   await tab('Board').click()
   await board.locator('article[data-seq="8"]').getByText(summary).waitFor()
