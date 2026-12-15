@@ -1,13 +1,24 @@
 name: Check SwarmBeat
 
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
 jobs:
   check:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7.0.1
@@ -19,3 +30,42 @@ jobs:
       - run: npm install --global --ignore-scripts pnpm@12.29.0
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: pnpm run check
+
+  host-smoke:
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: '24.24.0'
+      - run: npm install --global --ignore-scripts pnpm@12.29.0
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Run non-GUI host compatibility and pack smoke checks
+        run: |
+          set -euo pipefail
+          IFS=$'\t' read -r rc_version rc3_version rejected_version < <(node -e '
+            const fs = require("node:fs");
+            const src = fs.readFileSync(".github/workflows/candidate.yml", "utf8");
+            const hosts = new Map([...src.matchAll(/- key: (\S+)\n\s+version: (\S+)\n\s+revision: [0-9a-f]{40}/g)].map((m) => [m[1], m[2]]));
+            const rc = hosts.get("rc");
+            const rc3 = hosts.get("rc3");
+            const rejected = src.match(/dsh-compatibility\.ts \S+ (\S+)/)?.[1];
+            if (!rc || !rc3 || !rejected) process.exit(1);
+            console.log([rc, rc3, rejected].join("\t"));
+          ')
+          pnpm run build
+          mkdir -p ../candidate ../reports
+          pnpm pack --ignore-scripts --pack-destination ../candidate
+          archives=(../candidate/*.tgz)
+          test "${#archives[@]}" -eq 1
+          npm install --ignore-scripts --prefix ../rc "@deepseek-ai/dsh@${rc_version}"
+          npm install --ignore-scripts --prefix ../rc3 "@deepseek-ai/dsh@${rc3_version}"
+          pnpm exec tsx tests/integration/dsh-profiles.ts ../rc/node_modules/.bin/dsh "${archives[0]}" > ../reports/profiles-rc.jsonl
+          pnpm exec tsx tests/integration/dsh-profiles.ts ../rc3/node_modules/.bin/dsh "${archives[0]}" > ../reports/profiles-rc3.jsonl
+          pnpm exec tsx tests/integration/dsh-compatibility.ts "${archives[0]}" "${rejected_version}" ../rc/node_modules ../rc3/node_modules > ../reports/compatibility.json
+          DSH_CLI_VERSION="${rc3_version}" pnpm run test:pack-smoke "${archives[0]}"
+          test -z "$(git status --porcelain)"
