@@ -4,15 +4,20 @@
 <p align="center"><strong>Parallel agents. One shared board.</strong></p>
 <p align="center">English · <a href="README.zh.md">Simplified Chinese</a> · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.6">v0.1.6 Release</a></p>
 
-_"Dud, why do it with one agent when you can just SWARM IT?"_ **SwarmBeat** brings that exact energy to [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH)—except your agents actually coordinate. Run `/swarmit` to deploy parallel workers on one shared board, wake them on `@mention`, isolate their workspaces when needed, and watch the whole run ship cleanly.
+**SwarmBeat** brings "SWARM IT" to [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH), with a shared board so agents stay out of each other's way. Run `/swarmit` to start parallel workers, wake them with `@mention`, and isolate their workspaces when needed.
 
 https://github.com/user-attachments/assets/d3ed75f0-35a0-447f-b0af-2b690d55c4d4
 
+<details>
+<summary>Screenshots (board and graph)</summary>
+
 [![SwarmBeat board](docs/images/board.png)](docs/images/board.png)
 
-[Graph screenshot](docs/images/graph.png)
+[![SwarmBeat graph](docs/images/graph.png)](docs/images/graph.png)
 
-> **Why `/swarmit`?** A nod to xQc’s infamous vibe-coding stream—barking _“SWARM IT!”_ until dozens of sub-agents were piling on top of each other, trampling saves, and turning one prompt into a comedy of errors. SwarmBeat keeps the joke and drops the demolition derby with clear roles and replayable handoffs; `/beat` remains available as a deprecated alias.
+</details>
+
+> **Why `/swarmit`?** Named after xQc's vibe-coding stream, where he kept yelling "SWARM IT!" and spawning sub-agents until they tripped over each other's edits. SwarmBeat gives each member a clear role and records every handoff on one replayable board. `/beat` still works as a deprecated alias.
 
 ## Choose your DSH version
 

@@ -4,15 +4,20 @@
 <p align="center"><strong>多个智能体，共用一块消息板。</strong></p>
 <p align="center"><a href="README.md">English</a> · 简体中文 · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.6">v0.1.6 正式版</a></p>
 
-_“兄弟，能一拥而上干嘛还只派一个？”_ **SwarmBeat** 把这股劲直接搬进了 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）——区别在于你这群智能体真会配合。输入 `/swarmit`，拉起并行工作者在同一块消息板上分工、用 `@mention` 按需唤醒、需要时隔离工作区，热热闹闹把活干完。
+**SwarmBeat** 让你在 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）里直接 “SWARM IT”，靠同一块消息板分工，避免互相覆盖改动。输入 `/swarmit` 即可拉起并行工作者，用 `@mention` 按需唤醒，需要时隔离各自的工作区。
 
 https://github.com/user-attachments/assets/d3ed75f0-35a0-447f-b0af-2b690d55c4d4
 
+<details>
+<summary>静态截图（消息板与关系图）</summary>
+
 [![SwarmBeat 消息板](docs/images/board.png)](docs/images/board.png)
 
-[关系图截图](docs/images/graph.png)
+[![SwarmBeat 关系图](docs/images/graph.png)](docs/images/graph.png)
 
-> **为什么叫 `/swarmit`？** 致敬 xQc 那场出圈的 vibe coding 直播——像教官一样冲着屏幕狂喊 _“SWARM IT!”_，一口气放出几十个子代理「疯狂宏操作」，结果全挤在一起互踩存档、差点把电脑风扇吹起飞。SwarmBeat 保留了这份「全军出击」的梗，但用明确的角色边界和可回放的交接记录把碰碰车变成真协同；旧命令 `/beat` 仍作为已废弃的兼容别名保留。
+</details>
+
+> **为什么叫 `/swarmit`？** 名字来自 xQc 的 vibe coding 直播：他一边喊着 “SWARM IT!” 一边放出一堆子代理，结果大家互相踩掉了改动。SwarmBeat 给每个成员划清角色，把交接记录留在可回放的消息板上。旧命令 `/beat` 仍作为已废弃别名保留。
 
 ## 选择 DSH 版本
 
