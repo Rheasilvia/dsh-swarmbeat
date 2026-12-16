@@ -100,6 +100,7 @@ function makeActiveSnapshot(
 describe('Swarm turn UX, tail waiting, and reactive input placeholder', () => {
   afterEach(() => {
     cleanup()
+    vi.useRealTimers()
     vi.restoreAllMocks()
   })
 
@@ -761,5 +762,378 @@ describe('Swarm turn UX, tail waiting, and reactive input placeholder', () => {
     } finally {
       disposeEffects()
     }
+  })
+
+  it('formats live waiting elapsed timer from 1s floor across second/minute/hour transitions in en and zh', () => {
+    vi.useFakeTimers()
+    const baseTime = 1_700_000_000_000
+    vi.setSystemTime(baseTime)
+    const enT = createClientTranslator('en')
+    const zhT = createClientTranslator('zh')
+    const snapshot = makeActiveSnapshot()
+
+    const { rerender } = render(
+      <SwarmTurnTailWaiting
+        snapshot={snapshot}
+        isLatestTurn
+        sessionRunning={false}
+        waitingSince={baseTime + 2_000}
+        t={enT}
+      />,
+    )
+    expect(screen.getByTestId('swarm-turn-tail-elapsed')).toHaveTextContent('1s')
+
+    rerender(
+      <SwarmTurnTailWaiting
+        snapshot={snapshot}
+        isLatestTurn
+        sessionRunning={false}
+        waitingSince={baseTime - 400}
+        t={enT}
+      />,
+    )
+    expect(screen.getByTestId('swarm-turn-tail-elapsed')).toHaveTextContent('1s')
+
+    rerender(
+      <SwarmTurnTailWaiting
+        snapshot={snapshot}
+        isLatestTurn
+        sessionRunning={false}
+        waitingSince={baseTime}
+        t={enT}
+      />,
+    )
+    expect(screen.getByTestId('swarm-turn-tail-elapsed')).toHaveTextContent('1s')
+
+    act(() => {
+      vi.advanceTimersByTime(59_000)
+    })
+    expect(screen.getByTestId('swarm-turn-tail-elapsed')).toHaveTextContent('59s')
+
+    act(() => {
+      vi.advanceTimersByTime(1_000)
+    })
+    expect(screen.getByTestId('swarm-turn-tail-elapsed')).toHaveTextContent('1m 0s')
+
+    act(() => {
+      vi.advanceTimersByTime(3_540_000)
+    })
+    expect(screen.getByTestId('swarm-turn-tail-elapsed')).toHaveTextContent('1h 0m 0s')
+
+    rerender(
+      <SwarmTurnTailWaiting
+        snapshot={snapshot}
+        isLatestTurn
+        sessionRunning={false}
+        waitingSince={baseTime + 3_600_000}
+        t={zhT}
+      />,
+    )
+    expect(screen.getByTestId('swarm-turn-tail-elapsed')).toHaveTextContent('1s')
+
+    act(() => {
+      vi.advanceTimersByTime(60_000)
+    })
+    expect(screen.getByTestId('swarm-turn-tail-elapsed')).toHaveTextContent('1m 0s')
+
+    act(() => {
+      vi.advanceTimersByTime(3_540_000)
+    })
+    expect(screen.getByTestId('swarm-turn-tail-elapsed')).toHaveTextContent('1h 0m 0s')
+  })
+
+  it('persists elapsed time across remount and recomputes immediately on waitingSince change', () => {
+    vi.useFakeTimers()
+    const baseTime = 1_700_000_000_000
+    vi.setSystemTime(baseTime)
+    const enT = createClientTranslator('en')
+    const snapshot = makeActiveSnapshot()
+    const waitingSince = baseTime - 5_000
+
+    const firstMount = render(
+      <SwarmTurnTailWaiting
+        snapshot={snapshot}
+        isLatestTurn
+        sessionRunning={false}
+        waitingSince={waitingSince}
+        t={enT}
+      />,
+    )
+    expect(screen.getByTestId('swarm-turn-tail-elapsed')).toHaveTextContent('5s')
+
+    firstMount.unmount()
+    vi.advanceTimersByTime(70_000)
+
+    const secondMount = render(
+      <SwarmTurnTailWaiting
+        snapshot={snapshot}
+        isLatestTurn
+        sessionRunning={false}
+        waitingSince={waitingSince}
+        t={enT}
+      />,
+    )
+    expect(screen.getByTestId('swarm-turn-tail-elapsed')).toHaveTextContent('1m 15s')
+
+    act(() => {
+      vi.advanceTimersByTime(1_000)
+    })
+    expect(screen.getByTestId('swarm-turn-tail-elapsed')).toHaveTextContent('1m 16s')
+
+    secondMount.rerender(
+      <SwarmTurnTailWaiting
+        snapshot={snapshot}
+        isLatestTurn
+        sessionRunning={false}
+        waitingSince={baseTime + 71_000 - 12_000}
+        t={enT}
+      />,
+    )
+    expect(screen.getByTestId('swarm-turn-tail-elapsed')).toHaveTextContent('12s')
+  })
+
+  it('omits swarm-turn-tail-elapsed when waitingSince is missing, undefined, or non-finite', () => {
+    const enT = createClientTranslator('en')
+    const snapshot = makeActiveSnapshot()
+
+    const { rerender } = render(
+      <SwarmTurnTailWaiting snapshot={snapshot} isLatestTurn sessionRunning={false} t={enT} />,
+    )
+    expect(screen.getByTestId('swarm-turn-tail-waiting')).toHaveTextContent(
+      'Workers running: @api…',
+    )
+    expect(screen.queryByTestId('swarm-turn-tail-elapsed')).toBeNull()
+
+    rerender(
+      <SwarmTurnTailWaiting
+        snapshot={snapshot}
+        isLatestTurn
+        sessionRunning={false}
+        waitingSince={undefined}
+        t={enT}
+      />,
+    )
+    expect(screen.queryByTestId('swarm-turn-tail-elapsed')).toBeNull()
+
+    rerender(
+      <SwarmTurnTailWaiting
+        snapshot={snapshot}
+        isLatestTurn
+        sessionRunning={false}
+        waitingSince={Number.NaN}
+        t={enT}
+      />,
+    )
+    expect(screen.queryByTestId('swarm-turn-tail-elapsed')).toBeNull()
+
+    rerender(
+      <SwarmTurnTailWaiting
+        snapshot={snapshot}
+        isLatestTurn
+        sessionRunning={false}
+        waitingSince={Number.POSITIVE_INFINITY}
+        t={enT}
+      />,
+    )
+    expect(screen.queryByTestId('swarm-turn-tail-elapsed')).toBeNull()
+  })
+
+  it('passes turn.end.time from SwarmTurnTailSlot when closed and omits timer when turn.end is missing or not closed', () => {
+    vi.useFakeTimers()
+    const closedTurn = makeTurnLocation({ turn: 2, status: 'closed', durationMs: 46_000 }).turn
+    vi.setSystemTime(closedTurn.end!.time + 4_000)
+
+    const activeSnapshot = makeActiveSnapshot()
+    const currentList: SessionListSnapshot = {
+      projectionsBySession: {
+        'sess-1': { values: { agySwarm: activeSnapshot } },
+      },
+    }
+    const chatStore = makeChatStore({ turnOrder: [1, 2] })
+    const { registeredSlots, disposeEffects } = applyClientPlugin({
+      getSessionList: () => currentList,
+    })
+
+    try {
+      const turnTailSlot = registeredSlots.find(
+        (entry) =>
+          entry.descriptor.name === 'conversation.chat.turnTail' &&
+          entry.descriptor.id === 'agy-swarm-waiting',
+      )!
+
+      const closedView = render(
+        createElement(turnTailSlot.component, {
+          sessionId: 'sess-1',
+          turn: closedTurn,
+          seq: 8,
+          useSessions: (selector: (list: SessionListSnapshot) => unknown) => selector(currentList),
+          useChat: (selector: (chat: typeof chatStore) => unknown) => selector(chatStore),
+          t: createClientTranslator('en'),
+        }),
+      )
+      expect(within(closedView.container).getByTestId('swarm-turn-tail-elapsed')).toHaveTextContent(
+        '4s',
+      )
+
+      act(() => {
+        vi.advanceTimersByTime(1_000)
+      })
+      expect(within(closedView.container).getByTestId('swarm-turn-tail-elapsed')).toHaveTextContent(
+        '5s',
+      )
+
+      closedView.rerender(
+        createElement(turnTailSlot.component, {
+          sessionId: 'sess-1',
+          turn: { ...closedTurn, end: undefined },
+          seq: 8,
+          useSessions: (selector: (list: SessionListSnapshot) => unknown) => selector(currentList),
+          useChat: (selector: (chat: typeof chatStore) => unknown) => selector(chatStore),
+          t: createClientTranslator('en'),
+        }),
+      )
+      expect(
+        within(closedView.container).getByTestId('swarm-turn-tail-waiting'),
+      ).toBeInTheDocument()
+      expect(within(closedView.container).queryByTestId('swarm-turn-tail-elapsed')).toBeNull()
+
+      closedView.rerender(
+        createElement(turnTailSlot.component, {
+          sessionId: 'sess-1',
+          turn: { ...closedTurn, status: 'unknown' as const },
+          seq: 8,
+          useSessions: (selector: (list: SessionListSnapshot) => unknown) => selector(currentList),
+          useChat: (selector: (chat: typeof chatStore) => unknown) => selector(chatStore),
+          t: createClientTranslator('en'),
+        }),
+      )
+      expect(
+        within(closedView.container).getByTestId('swarm-turn-tail-waiting'),
+      ).toBeInTheDocument()
+      expect(within(closedView.container).queryByTestId('swarm-turn-tail-elapsed')).toBeNull()
+    } finally {
+      disposeEffects()
+    }
+  })
+
+  it('clears waiting timer interval on unmount, sessionRunning, non-latest turn, and idle workers', () => {
+    vi.useFakeTimers()
+    const baseTime = 1_700_000_000_000
+    vi.setSystemTime(baseTime)
+    const enT = createClientTranslator('en')
+    const activeSnapshot = makeActiveSnapshot()
+    const noWorkingSnapshot = makeActiveSnapshot({
+      members: activeSnapshot.members.map((member) => ({ ...member, state: 'waiting' as const })),
+    })
+    const waitingSince = baseTime - 2_000
+
+    const view = render(
+      <SwarmTurnTailWaiting
+        snapshot={activeSnapshot}
+        isLatestTurn
+        sessionRunning={false}
+        waitingSince={waitingSince}
+        t={enT}
+      />,
+    )
+    expect(vi.getTimerCount()).toBe(1)
+
+    view.rerender(
+      <SwarmTurnTailWaiting
+        snapshot={activeSnapshot}
+        isLatestTurn
+        sessionRunning
+        waitingSince={waitingSince}
+        t={enT}
+      />,
+    )
+    expect(vi.getTimerCount()).toBe(0)
+    expect(screen.queryByTestId('swarm-turn-tail-waiting')).toBeNull()
+
+    view.rerender(
+      <SwarmTurnTailWaiting
+        snapshot={activeSnapshot}
+        isLatestTurn
+        sessionRunning={false}
+        waitingSince={waitingSince}
+        t={enT}
+      />,
+    )
+    expect(vi.getTimerCount()).toBe(1)
+
+    view.rerender(
+      <SwarmTurnTailWaiting
+        snapshot={activeSnapshot}
+        isLatestTurn={false}
+        sessionRunning={false}
+        waitingSince={waitingSince}
+        t={enT}
+      />,
+    )
+    expect(vi.getTimerCount()).toBe(0)
+    expect(screen.queryByTestId('swarm-turn-tail-waiting')).toBeNull()
+
+    view.rerender(
+      <SwarmTurnTailWaiting
+        snapshot={activeSnapshot}
+        isLatestTurn
+        sessionRunning={false}
+        waitingSince={waitingSince}
+        t={enT}
+      />,
+    )
+    expect(vi.getTimerCount()).toBe(1)
+
+    view.rerender(
+      <SwarmTurnTailWaiting
+        snapshot={noWorkingSnapshot}
+        isLatestTurn
+        sessionRunning={false}
+        waitingSince={waitingSince}
+        t={enT}
+      />,
+    )
+    expect(vi.getTimerCount()).toBe(0)
+    expect(screen.queryByTestId('swarm-turn-tail-waiting')).toBeNull()
+
+    view.rerender(
+      <SwarmTurnTailWaiting
+        snapshot={activeSnapshot}
+        isLatestTurn
+        sessionRunning={false}
+        waitingSince={waitingSince}
+        t={enT}
+      />,
+    )
+    expect(vi.getTimerCount()).toBe(1)
+
+    view.unmount()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('places aria-hidden elapsed timer immediately after status text inside polite output and passes axe', async () => {
+    const enT = createClientTranslator('en')
+    const { container } = render(
+      <main>
+        <SwarmTurnTailWaiting
+          snapshot={makeActiveSnapshot()}
+          isLatestTurn
+          sessionRunning={false}
+          waitingSince={Date.now() - 5_000}
+          t={enT}
+        />
+      </main>,
+    )
+
+    const output = screen.getByTestId('swarm-turn-tail-waiting')
+    expect(output.tagName).toBe('OUTPUT')
+    expect(output).toHaveAttribute('aria-live', 'polite')
+
+    const statusText = within(output).getByText('Workers running: @api…')
+    const elapsed = within(output).getByTestId('swarm-turn-tail-elapsed')
+    expect(elapsed).toHaveAttribute('aria-hidden', 'true')
+    expect(statusText.nextElementSibling).toBe(elapsed)
+
+    await expectNoA11yViolations(container)
   })
 })

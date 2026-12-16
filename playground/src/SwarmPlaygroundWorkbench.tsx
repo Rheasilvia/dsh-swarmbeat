@@ -66,6 +66,12 @@ function buildFixtureWakePayload(snapshot: SwarmProjectionSnapshot): string {
   ].join('\n')
 }
 
+const PREVIEW_WAITING_ELAPSED_MS = 12_000
+
+function createPreviewWaitingSince(): number {
+  return Date.now() - PREVIEW_WAITING_ELAPSED_MS
+}
+
 const PREVIEW_TURN_PROCESS_NODE = {
   data: { turn: 2 },
   location: {
@@ -111,6 +117,7 @@ export function SwarmPlaygroundWorkbench({
   const pgPrefs = usePlaygroundPreferences(activePgStore)
   const [openedChat, setOpenedChat] = useState<SwarmMemberView | null>(null)
   const [turnProcessOpen, setTurnProcessOpen] = useState(false)
+  const [previewWaitingSince] = useState(createPreviewWaitingSince)
 
   const { locale, scenario, overviewMode, syncMode, boardTab } = pgPrefs
 
@@ -314,6 +321,7 @@ export function SwarmPlaygroundWorkbench({
             snapshot={fixture.snapshot}
             isLatestTurn
             sessionRunning={false}
+            waitingSince={previewWaitingSince}
             t={t}
           />
           <div className={css['commandLine']}>
