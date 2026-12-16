@@ -1,3 +1,4 @@
+import { SWARM_MEMBER_ROLES } from './constants.ts'
 import type { SwarmMemberRole } from './types.ts'
 
 export interface RoleCapabilities {
@@ -42,17 +43,6 @@ export const ROLE_CAPABILITIES: Readonly<Record<SwarmMemberRole, RoleCapabilitie
     requiresBoardToolUnlock: false,
     coalescesWakes: false,
   },
-  verifier: {
-    seesAllChannels: false,
-    isAuxiliary: false,
-    canPostMessage: true,
-    wakeableAfterFinish: false,
-    stoppedOnFinish: true,
-    canBeKilled: true,
-    canSetTitle: false,
-    requiresBoardToolUnlock: false,
-    coalescesWakes: false,
-  },
   monitor: {
     seesAllChannels: true,
     isAuxiliary: true,
@@ -77,12 +67,34 @@ export const ROLE_CAPABILITIES: Readonly<Record<SwarmMemberRole, RoleCapabilitie
   },
 }
 
+const CANONICAL_ROLE_SET = new Set<string>(SWARM_MEMBER_ROLES)
+
+export function isSwarmMemberRole(raw: unknown): raw is SwarmMemberRole {
+  return typeof raw === 'string' && CANONICAL_ROLE_SET.has(raw)
+}
+
+export function parseCanonicalMemberRole(raw: unknown): SwarmMemberRole {
+  if (isSwarmMemberRole(raw)) return raw
+  throw new Error(
+    `invalid swarm member role ${JSON.stringify(raw)}: expected one of ${SWARM_MEMBER_ROLES.join(', ')}`,
+  )
+}
+
+export function normalizeLegacyMemberRole(raw: unknown): SwarmMemberRole {
+  if (raw === undefined || raw === 'verifier') return 'worker'
+  return parseCanonicalMemberRole(raw)
+}
+
 export function isNarratorName(name: string): boolean {
   return /^narrator(-\d+)?$/.test(name.toLowerCase())
 }
 
 export function isMonitorName(name: string): boolean {
   return /^monitor(-\d+)?$/.test(name.toLowerCase())
+}
+
+export function isVerifierName(name: string): boolean {
+  return /^verifier(-\d+)?$/.test(name.toLowerCase())
 }
 
 export function resolveEffectiveRole(member: {
@@ -92,8 +104,7 @@ export function resolveEffectiveRole(member: {
   if (member.role === 'coordinator') return 'coordinator'
   if (member.role === 'narrator' || isNarratorName(member.name)) return 'narrator'
   if (member.role === 'monitor' || isMonitorName(member.name)) return 'monitor'
-  if (member.role === 'verifier') return 'verifier'
-  return member.role ?? 'worker'
+  return 'worker'
 }
 
 export function getRoleCapabilities(member: {

@@ -1,6 +1,10 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SwarmLocaleKey } from '@client/domain/locales'
-import { canOpenWorkerChat, resolveMemberDisplayState } from '@client/domain/member-display'
+import {
+  canOpenWorkerChat,
+  resolveMemberDisplayRole,
+  resolveMemberDisplayState,
+} from '@client/domain/member-display'
 import { useBoardActions, useBoardState } from './BoardViewContext.tsx'
 import css from './SwarmMembersPane.module.css'
 
@@ -58,7 +62,7 @@ export function SwarmMembersPane({ t }: SwarmMembersPaneProps) {
                       ) : (
                         <span className={css['memberStaticName']}>{`@${member.name}`}</span>
                       )}
-                      <span className={css['rolePill']}>{member.role}</span>
+                      <span className={css['rolePill']}>{resolveMemberDisplayRole(member)}</span>
                       <span className={css['statePill']} data-state={badgeState}>
                         {t(`state.${badgeState}`)}
                       </span>

@@ -100,8 +100,7 @@ function selectProtocolFragments(
       if (capabilities.openBoard) fragments.push(capFragments.coordinatorOpenBoard)
       return fragments
     }
-    case 'worker':
-    case 'verifier': {
+    case 'worker': {
       const fragments: string[] = [
         roles.workerCore,
         shared.boardTools,

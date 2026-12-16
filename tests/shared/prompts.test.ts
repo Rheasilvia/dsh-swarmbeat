@@ -18,6 +18,10 @@ const FORBIDDEN_DRIFT_PATTERNS = [
   'swarm_narrator',
   '<swarm_worker>',
   '%[1]s',
+  '[checkpoint]',
+  '-j4',
+  '15–20',
+  '15-20',
 ] as const
 
 describe('assembleSystemPrompt', () => {
@@ -116,7 +120,7 @@ describe('assembleSystemPrompt', () => {
     expect(dshCoordinator.fullText).toContain('post_message')
     expect(dshCoordinator.fullText).toContain('read_board')
     expect(dshCoordinator.fullText).toContain('swarm_wait')
-    expect(dshCoordinator.fullText).toContain('[checkpoint]')
+    expect(dshCoordinator.fullText).not.toContain('[checkpoint]')
     expect(dshCoordinator.fullText).toContain('[done]')
     expect(dshCoordinator.fullText).toContain('mentions')
     expect(dshCoordinator.fullText).toContain('@coordinator')
@@ -214,7 +218,7 @@ describe('assembleSystemPrompt', () => {
     const { fullText } = assembleSystemPrompt({ role: 'worker', name: 'parser' })
 
     expect(fullText).toMatch(/brief.*inherited plans/i)
-    expect(fullText).toMatch(/~15–20 tool calls/i)
+    expect(fullText).not.toMatch(/15[–-]20\s+tool\s+calls|-j4|\[checkpoint\]/i)
     expect(fullText).toMatch(/no open-ended polish loops/i)
     expect(fullText).toMatch(/evidence.*applied/i)
     expect(fullText).toMatch(/@coordinator \[done\].*helper.*@owner \[done\]/i)
@@ -276,11 +280,20 @@ describe('assembleSystemPrompt', () => {
     expect(workerWithOverview.sections[1]?.text).not.toContain('/tmp/swarm/view.json')
   })
 
+  it('assembles verifier workers under the worker role with identical protocol prefix', () => {
+    const worker = assembleSystemPrompt({ role: 'worker', name: 'alpha' })
+    const verifier = assembleSystemPrompt({ role: 'worker', name: 'verifier' })
+
+    expect(verifier.effectiveRole).toBe('worker')
+    expect(verifier.sections[0]?.text).toBe(worker.sections[0]?.text)
+    expect(verifier.sections[1]?.text).toContain('@verifier')
+    expect(verifier.sections[1]?.text).toContain('effective role: `worker`')
+  })
+
   it('leaves zero unresolved placeholders or legacy drift across every role and capability combination', () => {
-    const roles = ['coordinator', 'worker', 'verifier', 'monitor', 'narrator'] as const
     const booleans = [false, true] as const
 
-    for (const role of roles) {
+    for (const role of SWARM_MEMBER_ROLES) {
       for (const channels of booleans) {
         for (const monitor of booleans) {
           for (const narrator of booleans) {
