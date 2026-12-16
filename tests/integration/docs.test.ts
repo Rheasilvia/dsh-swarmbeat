@@ -56,7 +56,7 @@ it('presents official release copy without prerelease labels, stale 3-host claim
   ] as const) {
     const detail = read(file)
     expect(detail).toContain('dsh-swarmbeat')
-    expect(detail).toMatch(/^\/beat .+/m)
+    expect(detail).toMatch(/^\/swarmit .+/m)
     expect(detail).toContain(url)
   }
 })
@@ -150,7 +150,7 @@ it('lists the supported DSH releases and the same local setup in both languages'
     expect(rows).toEqual(verifiedHosts)
     expect(guide).toContain(pkg.engines.dsh)
     expect(guide).toContain(`${pkg.name}-${pkg.version}.tgz`)
-    expect(guide).toMatch(/^\/beat .+/m)
+    expect(guide).toMatch(/^\/swarmit .+/m)
     const shell = [...guide.matchAll(/```sh\n([\s\S]*?)\n```/g)].map((block) => block[1]).join('\n')
     for (const profile of ['web', 'desktop']) {
       expect(shell).toContain(`plugin --profile ${profile} add`)
@@ -178,6 +178,7 @@ it('keeps relative links valid in contributor and release guides', () => {
     'docs/adr/0020-host-deep-seams-and-single-authorities.md',
     'docs/adr/0021-client-deep-seams-feature-locality-and-zero-allowlist-testing.md',
     'docs/adr/0022-native-protocol-calibration-and-dsh-host-boundaries.md',
+    'docs/adr/0023-swarmit-command-and-beat-compatibility.md',
     'docs/agents/domain.md',
     'docs/agents/install-sources.md',
     'docs/agents/issue-tracker.md',

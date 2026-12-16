@@ -224,7 +224,7 @@ function verifyInstalledBundle(dshHome: string): void {
         ok(detail, `Missing ${lang} plugin detail`)
         const guide = readFileSync(join(root, detail), 'utf8')
         ok(
-          guide.includes('/beat') && guide.includes(lang === 'zh' ? '根会话' : 'root session'),
+          guide.includes('/swarmit') && guide.includes(lang === 'zh' ? '根会话' : 'root session'),
           `Missing ${lang} activation guide in ${detail}`,
         )
       }
