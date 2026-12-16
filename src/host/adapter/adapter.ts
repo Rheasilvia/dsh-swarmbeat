@@ -276,6 +276,7 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
       await this.composer.composeMember(agent, {
         memberName: pending.spec.name,
         forked: pending.spec.forkFrom !== null,
+        ...(pending.initialTurnViaSubagent ? { initialTurnViaSubagent: true } : {}),
         role: pending.spec.role,
         baseSystemPrompt: pending.spec.systemPrompt,
         ...(pending.spec.promptSections !== undefined

@@ -950,4 +950,200 @@ describe('DSH turn hooks (DeferPark, self-switch bypass, head_hook, and Nudge)',
     })
     expect(postDoneStep).toEqual({ kind: 'enter', messages: [userMsg] })
   })
+
+  it('skips head_hook and nudge once for cold-start subagent activation initial turns across DSH 0.2 and 0.3 message sources', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-subagent-prestep-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = setupHookHarness(ctx, ws)
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootHandle = mock.createMockAgent('root-subagent-prestep')
+    await mock.commands.get('beat')!.handler({
+      commandId: 'cmd-subagent-prestep' as never,
+      agent: rootHandle.agent,
+      rawInput: 'verify initial activation pre-step hook',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const orchestrator = ctx.agySwarm.getSwarm('root-subagent-prestep')!
+    emitTurnStart(rootHandle, 1)
+    for (const name of ['alpha', 'beta', 'gamma', 'delta'] as const) {
+      await rootHandle.tools
+        .get('swarm')!
+        .execute(
+          { action: 'add', name, brief: `${name} slice` },
+          makeExecCtx(rootHandle.agent).execCtx,
+        )
+    }
+    await emitTurnStopping(rootHandle, 1)
+    emitTurnEnd(rootHandle, 1)
+
+    emitTurnStart(rootHandle, 2)
+    await rootHandle.tools
+      .get('post_message')!
+      .execute(
+        { text: 'unaddressed update after worker spawns' },
+        makeExecCtx(rootHandle.agent).execCtx,
+      )
+    const headBeforeWorkers = orchestrator.board.head
+
+    const snapshotMsg = createUserMessage({
+      content: [{ type: 'text', text: 'runtime snapshot' }],
+      source: {
+        kind: 'model-selection',
+        form: 'snapshot',
+        sections: [{ name: 'runtime', text: 'runtime snapshot' }],
+      },
+    })
+
+    const alphaHandle = mock.agents.get(mock.activations[0]!.childId!)!
+    const alphaNudgedBefore = orchestrator.board.member('alpha')!.last_nudged_seq
+    expect(alphaNudgedBefore).toBeLessThan(headBeforeWorkers)
+    const alphaRelayMsg = createUserMessage({
+      content: [{ type: 'text', text: '@alpha alpha slice' }],
+      source: {
+        kind: 'agent-message',
+        form: 'relay',
+        senderSessionId: rootHandle.agent.id,
+      },
+    })
+
+    emitTurnStart(alphaHandle, 1)
+    expect(
+      await runPreStep(alphaHandle, {
+        turn: 1,
+        step: 1,
+        messages: [alphaRelayMsg],
+        downstream: { kind: 'reject' },
+      }),
+    ).toEqual({ kind: 'reject' })
+    expect(orchestrator.board.member('alpha')!.last_nudged_seq).toBe(alphaNudgedBefore)
+
+    expect(
+      await runPreStep(alphaHandle, {
+        turn: 1,
+        step: 1,
+        messages: [snapshotMsg],
+      }),
+    ).toEqual({ kind: 'enter', messages: [snapshotMsg] })
+    expect(orchestrator.board.member('alpha')!.last_nudged_seq).toBe(alphaNudgedBefore)
+
+    expect(
+      await runPreStep(alphaHandle, {
+        turn: 1,
+        step: 1,
+        messages: [alphaRelayMsg],
+        downstream: { kind: 'enter', messages: [alphaRelayMsg, snapshotMsg] },
+      }),
+    ).toEqual({ kind: 'enter', messages: [alphaRelayMsg, snapshotMsg] })
+    expect(orchestrator.board.member('alpha')!.last_nudged_seq).toBe(alphaNudgedBefore)
+
+    emitTurnEnd(alphaHandle, 1)
+    emitTurnStart(alphaHandle, 2)
+    const alphaUserMsg = createUserMessage({
+      content: [{ type: 'text', text: 'follow-up user prompt' }],
+      source: { kind: 'user' },
+    })
+    const alphaTurn2Step = await runPreStep(alphaHandle, {
+      turn: 2,
+      step: 1,
+      messages: [alphaUserMsg],
+    })
+    expect(alphaTurn2Step.kind).toBe('enter')
+    if (alphaTurn2Step.kind !== 'enter') throw new Error('expected enter')
+    expect(alphaTurn2Step.messages).toHaveLength(2)
+    expect(alphaTurn2Step.messages[0]).toBe(alphaUserMsg)
+    expect(alphaTurn2Step.messages[1]?.content).toEqual([
+      {
+        type: 'text',
+        text: `[board] the latest message is #${String(headBeforeWorkers)} (you have read up to #${String(orchestrator.board.member('alpha')!.last_read_seq)}). Read anything you have missed, and wait for messages when you have nothing left to do.`,
+      },
+    ])
+    expect(orchestrator.board.member('alpha')!.last_nudged_seq).toBe(headBeforeWorkers)
+
+    const betaHandle = mock.agents.get(mock.activations[1]!.childId!)!
+    const betaNudgedBefore = orchestrator.board.member('beta')!.last_nudged_seq
+    expect(betaNudgedBefore).toBeLessThan(headBeforeWorkers)
+    const betaUserMsg = createUserMessage({
+      content: [{ type: 'text', text: '@beta beta slice' }],
+      source: { kind: 'user' },
+    })
+    emitTurnStart(betaHandle, 1)
+    expect(
+      await runPreStep(betaHandle, {
+        turn: 1,
+        step: 1,
+        messages: [betaUserMsg],
+      }),
+    ).toEqual({ kind: 'enter', messages: [betaUserMsg] })
+    expect(orchestrator.board.member('beta')!.last_nudged_seq).toBe(betaNudgedBefore)
+
+    const gammaHandle = mock.agents.get(mock.activations[2]!.childId!)!
+    const gammaRelayMsg = createUserMessage({
+      content: [{ type: 'text', text: '@gamma gamma slice' }],
+      source: {
+        kind: 'agent-message',
+        form: 'relay',
+        senderSessionId: rootHandle.agent.id,
+      },
+    })
+    const gammaExtraUserMsg = createUserMessage({
+      content: [{ type: 'text', text: 'extra user prompt coalesced into turn 1' }],
+      source: { kind: 'user' },
+    })
+    emitTurnStart(gammaHandle, 1)
+    const gammaCoalescedStep = await runPreStep(gammaHandle, {
+      turn: 1,
+      step: 1,
+      messages: [gammaRelayMsg, gammaExtraUserMsg],
+    })
+    expect(gammaCoalescedStep.kind).toBe('enter')
+    if (gammaCoalescedStep.kind !== 'enter') throw new Error('expected enter')
+    expect(gammaCoalescedStep.messages).toHaveLength(3)
+    expect(gammaCoalescedStep.messages[2]?.content).toEqual([
+      {
+        type: 'text',
+        text: `[board] the latest message is #${String(headBeforeWorkers)} (you have read up to #${String(orchestrator.board.member('gamma')!.last_read_seq)}). Read anything you have missed, and wait for messages when you have nothing left to do.`,
+      },
+    ])
+    expect(orchestrator.board.member('gamma')!.last_nudged_seq).toBe(headBeforeWorkers)
+
+    const deltaHandle = mock.agents.get(mock.activations[3]!.childId!)!
+    emitTurnStart(deltaHandle, 1)
+    emitTurnEnd(deltaHandle, 1)
+    emitTurnStart(deltaHandle, 2)
+    const deltaUserMsg = createUserMessage({
+      content: [{ type: 'text', text: 'user prompt after skipped turn 1 pre-step' }],
+      source: { kind: 'user' },
+    })
+    const deltaTurn2Step = await runPreStep(deltaHandle, {
+      turn: 2,
+      step: 1,
+      messages: [deltaUserMsg],
+    })
+    expect(deltaTurn2Step.kind).toBe('enter')
+    if (deltaTurn2Step.kind !== 'enter') throw new Error('expected enter')
+    expect(deltaTurn2Step.messages).toHaveLength(2)
+    expect(deltaTurn2Step.messages[1]?.content).toEqual([
+      {
+        type: 'text',
+        text: `[board] the latest message is #${String(headBeforeWorkers)} (you have read up to #${String(orchestrator.board.member('delta')!.last_read_seq)}). Read anything you have missed, and wait for messages when you have nothing left to do.`,
+      },
+    ])
+    expect(orchestrator.board.member('delta')!.last_nudged_seq).toBe(headBeforeWorkers)
+  })
 })

@@ -1,9 +1,21 @@
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
 import type { StreamChunk, UserMessage } from '@deepseek-ai/dsh-llm'
-import { isQuotaError } from '@host/swarm'
+import type {} from '@deepseek-ai/dsh-subagent'
+import { isQuotaError, type PreStepContext } from '@host/swarm'
 import type { DshAdapterRuntime } from './runtime.ts'
 import type { DshSessionRegistry } from './session-registry.ts'
 import { makeBoardWakeMessage, makeHeadHookMessage } from './wake-notice.ts'
+
+export interface DshAgentLifecycleOptions {
+  readonly initialTurnViaSubagent?: boolean
+}
+
+function isSubagentActivationMessage(message: UserMessage): boolean {
+  return (
+    message.source.kind === 'user' ||
+    (message.source.kind === 'agent-message' && message.source.form === 'relay')
+  )
+}
 
 function isVisibleAssistantChunk(chunk: StreamChunk): boolean {
   if (chunk.type === 'text-delta') {
@@ -33,10 +45,12 @@ export function wireDshAgentLifecycle(
   runtime: DshAdapterRuntime,
   agent: Agent,
   memberName: string,
+  options: DshAgentLifecycleOptions = {},
 ): void {
   let quotaHandledTurn: number | null = null
   let committedVisibleText = false
   let pendingAttemptVisibleText = false
+  let pendingInitialActivation = options.initialTurnViaSubagent === true
 
   const unsubStatus = agent.ctx.on('agent/status', ({ status }) => {
     if (status === 'running') {
@@ -68,6 +82,7 @@ export function wireDshAgentLifecycle(
     if (event.type === 'turn/end') {
       const turn = event.data.turn
       const reason = event.data.reason
+      pendingInitialActivation = false
       committedVisibleText = false
       pendingAttemptVisibleText = false
       if (reason.kind === 'error') {
@@ -115,9 +130,21 @@ export function wireDshAgentLifecycle(
       const decision = await next()
       if (decision.kind === 'reject' || signal.aborted) return decision
       if (step !== 1 || decision.messages.length === 0) return decision
+      let preStepMessages: PreStepContext['messages'] = messages
+      if (pendingInitialActivation) {
+        const activationIndex = messages.findIndex(isSubagentActivationMessage)
+        if (activationIndex !== -1) {
+          pendingInitialActivation = false
+          preStepMessages = messages.map((msg, index) =>
+            index === activationIndex
+              ? { source: { kind: 'agy-swarm/board-wake', form: 'notice', reason: 'assignment' } }
+              : msg,
+          )
+        }
+      }
       const hookResult = runtime.onPreStep?.(memberName, {
         step,
-        messages,
+        messages: preStepMessages,
       })
       if (hookResult === null || hookResult === undefined) {
         return decision

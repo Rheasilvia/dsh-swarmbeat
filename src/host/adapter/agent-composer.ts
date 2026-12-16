@@ -18,7 +18,7 @@ import {
 import { lookupOptionalService } from '../dsh-compat.ts'
 import type { DshAdapterRuntime } from './runtime.ts'
 import type { DshSessionRegistry } from './session-registry.ts'
-import { wireDshAgentLifecycle } from './turn-hooks.ts'
+import { wireDshAgentLifecycle, type DshAgentLifecycleOptions } from './turn-hooks.ts'
 
 function safeSectionOrder(agentCtx: Context): number {
   const promptSvc = lookupOptionalService(agentCtx, 'systemPrompt')
@@ -140,8 +140,8 @@ export class DshAgentComposer {
     }
   }
 
-  wireAgentLifecycle(agent: Agent, memberName: string): void {
-    wireDshAgentLifecycle(this.registry, this.requireRuntime(), agent, memberName)
+  wireAgentLifecycle(agent: Agent, memberName: string, options?: DshAgentLifecycleOptions): void {
+    wireDshAgentLifecycle(this.registry, this.requireRuntime(), agent, memberName, options)
   }
 
   async composeMember(
@@ -149,6 +149,7 @@ export class DshAgentComposer {
     spec: {
       readonly memberName: string
       readonly forked?: boolean
+      readonly initialTurnViaSubagent?: boolean
       readonly role: SwarmMemberRole
       readonly baseSystemPrompt: string
       readonly promptSections?: readonly AssembledPromptSection[]
@@ -224,7 +225,11 @@ export class DshAgentComposer {
       )
     }
     this.registry.registerMemberDisposer(spec.memberName, ...writableDisposers)
-    this.wireAgentLifecycle(agent, spec.memberName)
+    this.wireAgentLifecycle(
+      agent,
+      spec.memberName,
+      spec.initialTurnViaSubagent ? { initialTurnViaSubagent: true } : undefined,
+    )
   }
 
   private registerPromptSections(
