@@ -1,3 +1,8 @@
+import {
+  SWARM_MAX_LIVE_WORKERS_DEFAULT,
+  SWARM_MAX_LIVE_WORKERS_MAX,
+  SWARM_MAX_LIVE_WORKERS_MIN,
+} from '@shared'
 import type { SwarmLocaleKey } from './zh.ts'
 
 export const en: Record<SwarmLocaleKey, string> = {
@@ -155,4 +160,46 @@ export const en: Record<SwarmLocaleKey, string> = {
   'chat.trigger.plugin': 'Plugin status updated',
   'slot.errorFallback': 'Swarm view failed to render',
   'slot.retry': 'Retry',
+  'settings.title': 'SwarmBeat Settings',
+  'settings.subtitle': 'Saves to your active DSH profile patch without stopping live swarms.',
+  'settings.tier.live': 'Live-applied',
+  'settings.tier.liveHint':
+    'Applies to the next matching operation without stopping active swarms.',
+  'settings.tier.activation': 'Activation-scoped',
+  'settings.tier.activationHint':
+    'Applies to newly activated swarms; running and reopened swarms keep their captured values.',
+  'settings.field.enabled.label': 'Enable SwarmBeat',
+  'settings.field.enabled.hint': 'Allow /swarmit and /beat activations in root sessions.',
+  'settings.field.maxLiveWorkers.label': 'Max live workers',
+  'settings.field.maxLiveWorkers.hint': `Range ${SWARM_MAX_LIVE_WORKERS_MIN}–${SWARM_MAX_LIVE_WORKERS_MAX} (default ${SWARM_MAX_LIVE_WORKERS_DEFAULT}). Lowering keeps existing workers alive.`,
+  'settings.field.defaultWorkspaceMode.label': 'Default workspace mode',
+  'settings.field.defaultWorkspaceMode.hint':
+    'Used for fresh workers omitting workspace. Monitor and narrator stay on inherit.',
+  'settings.field.dataDir.label': 'Board data directory',
+  'settings.field.dataDir.hint':
+    'Applies only to newly activated swarms; does not migrate existing boards on disk and sets where uncached historical boards are looked up.',
+  'settings.field.channels.label': 'Board channels',
+  'settings.field.channels.hint': 'Enable topic channels for newly activated swarms.',
+  'settings.field.variant.label': 'Prompt variant',
+  'settings.field.variant.hint': 'Coordinator posture for newly activated swarms.',
+  'settings.option.workspace.inherit': 'inherit',
+  'settings.option.workspace.share': 'share',
+  'settings.option.workspace.branch': 'branch',
+  'settings.option.variant.base': 'base',
+  'settings.option.variant.coordination': 'coordination',
+  'settings.option.variant.sizing': 'sizing',
+  'settings.state.on': 'On',
+  'settings.state.off': 'Off',
+  'settings.action.save': 'Save',
+  'settings.action.saving': 'Saving…',
+  'settings.action.cancel': 'Cancel',
+  'settings.status.loading': 'Loading settings…',
+  'settings.status.unavailable': 'Settings editor is unavailable on this host.',
+  'settings.status.readOnly': 'Settings are read-only in this session.',
+  'settings.error.dataDirRequired': 'Enter a non-empty directory path.',
+  'settings.error.maxLiveWorkersRange': `Enter a whole number from ${SWARM_MAX_LIVE_WORKERS_MIN} to ${SWARM_MAX_LIVE_WORKERS_MAX}.`,
+  'settings.error.saveRefused':
+    'Unable to save settings (overridden by CLI --patch or modified concurrently).',
+  'settings.error.saveFailed':
+    'Failed to save settings. Your edits are preserved so you can retry.',
 }
