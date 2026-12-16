@@ -1,7 +1,7 @@
 # 0022. Native 285 MB protocol calibration and DSH host boundaries
 
 - **Status**: Accepted
-- **Implementation**: Planned
+- **Implementation**: Implemented
 - **Date**: 2026-12-16
 - **Amends**: [ADR-0005](0005-swarm-ux-cards-theme-and-completion-lifecycle.md) (decision 1), [ADR-0007](0007-multi-worker-run-panel-wake-coalescing-and-board-drilldown.md) (decision 2), [ADR-0014](0014-modular-markdown-prompt-fragments-and-cache-friendly-assembly.md) (decision 2), [ADR-0017](0017-explicit-forks-and-transcript-boundaries.md)
 

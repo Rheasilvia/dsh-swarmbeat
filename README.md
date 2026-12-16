@@ -127,23 +127,40 @@ Check that SwarmBeat is enabled in **Plugins** and that ordinary chat works with
 
 ### How does the coordinator delegate?
 
-Every `/beat` round requires at least one worker, even for a simple request like `/beat Find the required Node version in this README`. Workers handle implementation, builds, tests and fixes. The coordinator assigns tasks, tracks progress, integrates completed changes, checks the combined result and reports back.
+Under the default `base` (and `coordination`) `variant`, every `/beat` round requires at least one task worker, even for a simple request like `/beat Find the required Node version in this README` (observers do not count). Under `variant: "sizing"`, the coordinator can handle small, non-splittable tasks directly and close with `[done]` and zero workers. Workers handle implementation, builds, tests and fixes; a verifier (`verifier` or `verifier-<n>`) runs as a `worker` member with a Verifier badge in the UI. Active prompts omit routine `[checkpoint]` posts, and the Board shows the `[checkpoint]` filter chip only when `[checkpoint]` messages exist in the feed.
 
-For complex tasks, the coordinator groups dependent steps and assigns independent work in parallel. When you reopen a round, the coordinator can give follow-up work to the original worker if its session can resume.
+For complex tasks, the coordinator groups dependent steps and assigns independent work in parallel. When you reopen a round—or resume after a host restart, where surviving non-killed members mount as `stopped`—the coordinator can give follow-up work to an existing owner or revive a `stopped` worker by mentioning `@name` on the board. Coordinator board tools stay unlocked across reloads when workers exist and unlock after turn one even if zero workers started.
 
-New workers start fresh with a brief by default. If a handoff needs more context, `fork` copies the source session’s history through the last turn that ended, even if the source worker was terminated. The coordinator passes changes from the current turn in the brief or on the board.
+When the coordinator calls `swarm_wait` during a user-initiated turn without having sent a visible reply yet, parking defers until turn end so the coordinator answers you directly instead of ending silently. Quota pauses and `swarm{action:"model"}` transitions (including base-name numbered groups, `all`, and self-switching by `monitor` or `narrator`) update live session state privately without posting synthetic system notices to the shared board.
+
+New workers start fresh with a brief by default. If a handoff needs more context, `fork` copies the source session’s history through the last turn that ended, even if the source worker is `stopped` or `killed`, while source subagents (`ctx.subagents`) and background jobs (`ctx.jobs`) remain separate and uninherited. The coordinator passes changes from the current turn in the brief or on the board.
+
+When `channels` is enabled (the default), large swarms can split traffic across `#main` and custom channels via `swarm{action:"channel"}` while `*` grants all-channel visibility: `@name` and `@all` wake across channels, `@#channel` wakes subscribers of that channel, and `@#main` is rejected in favor of `@all`. A built-in rate limit of 600 posts per minute protects the board against runaway posting loops.
+
+## Configuration
+
+Configure SwarmBeat in your DSH plugin settings or profile patch:
+
+| Option                 | Values (Default)                                  | Effect                                                                                                                                                                  |
+| ---------------------- | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `enabled`              | `boolean` (`true`)                                | Enables or disables `/beat` activation in the profile.                                                                                                                  |
+| `dataDir`              | `string` (`".swarm-data"`)                        | Base storage directory (`$DSH_HOME/agy-swarm/<rootSessionId>/` when left default with `DSH_HOME` set).                                                                  |
+| `maxLiveWorkers`       | `1`–`32` (`8`)                                    | Maximum concurrent live non-coordinator members in one swarm.                                                                                                           |
+| `defaultWorkspaceMode` | `"inherit" \| "share" \| "branch"` (`"inherit"`)  | Default workspace mode when `swarm` `add` omits `workspace` for fresh task workers (`monitor` and `narrator` stay on `inherit`).                                        |
+| `channels`             | `boolean` (`true`)                                | Enables multi-channel board parameters, `swarm{action:"channel"}`, and channel prompt guidance; set `false` to strip channel controls for single-board runs.            |
+| `variant`              | `"base" \| "coordination" \| "sizing"` (`"base"`) | Selects coordination posture (`base` enforces delegation, `coordination` emphasizes verifier cadence and build isolation, `sizing` allows zero-worker `[done]` rounds). |
 
 ## Permissions, cost and history
 
 Workers make additional calls through your configured DSH model. Briefs and board messages are visible to other members and may enter model requests. Keep secrets out. A read-only prompt is a request, so restrict tool and file permissions in DSH before starting.
 
-When the coordinator creates a worker, the `workspace` option determines where it works.
+When the coordinator creates a worker, the `workspace` option (falling back to `defaultWorkspaceMode` for fresh starts) determines where it works. When `fork` is passed without `workspace` and the source owns `share` or `branch` workspaces, SwarmBeat clones every source `share`/`branch` workspace for the child with uncommitted changes preserved—and rolls back newly cloned workspaces atomically if any clone fails. Pass `workspace: "inherit"` explicitly to keep the root project directory on a fork.
 
-| Mode                | Effect                                                                                                                                                                  |
-| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `inherit` (omitted) | Uses the root project directory. Concurrent edits can conflict.                                                                                                         |
-| `share`             | Creates a private copy for that worker, skipping top-level `.git` and `node_modules`. Other files, including local secrets, can be copied.                              |
-| `branch`            | Tries a detached Git worktree at `HEAD`. Uncommitted changes stay behind. Without a repository, commit or successful worktree creation it falls back to a private copy. |
+| Mode                | Effect                                                                                                                                                                                                                               |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `inherit` (omitted) | Uses the root project directory by default (unless `defaultWorkspaceMode` overrides fresh spawns, or `fork` clones source `share`/`branch` workspaces). Pass `workspace: "inherit"` explicitly to avoid cloning. Edits can conflict. |
+| `share`             | Creates a private copy for that worker, skipping top-level `.git` and `node_modules`. Other files, including local secrets, can be copied.                                                                                           |
+| `branch`            | Tries a detached Git worktree at `HEAD`. Uncommitted changes stay behind on fresh creation (cloned on `fork`). Without a repository, commit or successful worktree creation it falls back to a private copy.                         |
 
 Copies and worktrees consume disk space and provide no security boundary. Review and integrate changes before terminating a worker, which can remove its private directory.
 
