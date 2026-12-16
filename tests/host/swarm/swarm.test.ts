@@ -4748,4 +4748,114 @@ describe('swarm package', () => {
         ),
     ).toHaveLength(0)
   })
+
+  it('threads variant and injects active non-main worker channel paragraphs into runtime while keeping protocol identical', async () => {
+    const root = createTempDir()
+    dirs.push(root)
+    const swarmDir = join(root, 'swarm-variant-channels')
+    const adapter = new ScriptedSwarmAdapter({
+      swarmDir,
+      workspaceRoot: root,
+      models: ['mock-fast'],
+    })
+    const orchestrator = new SwarmOrchestrator({
+      dir: swarmDir,
+      swarmId: 'variant-channels',
+      workspaceRoot: root,
+      variant: 'coordination',
+      openBoardCommand: '',
+      adapter,
+    })
+    swarms.push(orchestrator)
+
+    orchestrator.ensureCoordinator({ model: 'mock-fast' })
+    orchestrator.onTurnStart('coordinator')
+
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'channel',
+      op: 'create',
+      channel: 'api',
+      topic: 'backend endpoints',
+    })
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'channel',
+      op: 'create',
+      channel: 'web',
+      topic: 'frontend ui',
+    })
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'channel',
+      op: 'create',
+      channel: 'docs',
+      topic: 'docs only',
+    })
+
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      brief: 'build backend and ui bridge',
+      channels: ['api', 'web'],
+    })
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'beta',
+      brief: 'write docs',
+      channels: ['docs'],
+    })
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'gamma',
+      brief: 'main only',
+    })
+
+    const snapshots = adapter.getConversationsSnapshot()
+    const coordPrompt = snapshots['coordinator']!.messages[0]!.content
+    const alphaPrompt = snapshots['alpha']!.messages[0]!.content
+    const betaPrompt = snapshots['beta']!.messages[0]!.content
+    const gammaPrompt = snapshots['gamma']!.messages[0]!.content
+
+    expect(coordPrompt).toContain('breadth-first suite across the full external contract')
+    expect(alphaPrompt).toContain('You are in #api, #web and')
+    expect(alphaPrompt).toContain("in #api (post_message's default)")
+    expect(betaPrompt).toContain('You are in #docs and')
+    expect(betaPrompt).toContain("in #docs (post_message's default)")
+    expect(gammaPrompt).not.toContain('The board is split into channels')
+
+    const alphaSections = orchestrator.assembleMemberPrompt({
+      name: 'alpha',
+      role: 'worker',
+      workspace: orchestrator.board.member('alpha')!.workspace,
+    })
+    const betaSections = orchestrator.assembleMemberPrompt({
+      name: 'beta',
+      role: 'worker',
+      workspace: orchestrator.board.member('beta')!.workspace,
+    })
+    expect(alphaSections.sections[0]?.text).toBe(betaSections.sections[0]?.text)
+
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'channel',
+      op: 'subscribe',
+      channel: '*',
+      name: 'alpha',
+    })
+    const wildcardAlpha = orchestrator.assembleMemberPrompt({
+      name: 'alpha',
+      role: 'worker',
+      workspace: orchestrator.board.member('alpha')!.workspace,
+    })
+    expect(wildcardAlpha.sections[1]?.text).not.toContain('The board is split into channels')
+
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'channel',
+      op: 'archive',
+      channel: 'docs',
+    })
+    const archivedBeta = orchestrator.assembleMemberPrompt({
+      name: 'beta',
+      role: 'worker',
+      workspace: orchestrator.board.member('beta')!.workspace,
+    })
+    expect(archivedBeta.sections[1]?.text).not.toContain('The board is split into channels')
+  })
 })

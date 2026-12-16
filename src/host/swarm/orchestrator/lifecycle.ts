@@ -4,6 +4,7 @@ import {
   deriveMemberState,
   getRoleCapabilities,
   type SwarmMemberRecord,
+  type SwarmPromptVariant,
 } from '@shared'
 import type {
   CreatedMemberBinding,
@@ -60,6 +61,7 @@ export interface SwarmLifecycleDeps {
   readonly board: Board
   readonly workspaceRoot: string
   readonly adapter: SwarmAgentAdapter
+  readonly variant?: SwarmPromptVariant
   readonly isClosed: () => boolean
   readonly resumeLiveMonitorTimers: () => void
   readonly stopAllMonitorTimers: () => void
@@ -72,6 +74,7 @@ export class SwarmLifecycle {
   private readonly board: Board
   private readonly workspaceRoot: string
   private readonly adapter: SwarmAgentAdapter
+  private readonly variant: SwarmPromptVariant
   private readonly isClosed: () => boolean
   private readonly resumeLiveMonitorTimers: () => void
   private readonly stopAllMonitorTimers: () => void
@@ -85,6 +88,7 @@ export class SwarmLifecycle {
     this.board = deps.board
     this.workspaceRoot = deps.workspaceRoot
     this.adapter = deps.adapter
+    this.variant = deps.variant ?? 'base'
     this.isClosed = deps.isClosed
     this.resumeLiveMonitorTimers = deps.resumeLiveMonitorTimers
     this.stopAllMonitorTimers = deps.stopAllMonitorTimers
@@ -178,7 +182,7 @@ export class SwarmLifecycle {
     if (options.hasPendingAdds) {
       throw new Error('cannot finish while adding members')
     }
-    if (!hasTaskAssignmentThisRound(this.board)) {
+    if (!hasTaskAssignmentThisRound(this.board, this.variant)) {
       throw new Error(
         'Delegate this round to a task worker before closing. Add a worker or mention an existing owner and wait for results.',
       )

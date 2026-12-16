@@ -8,6 +8,7 @@ import {
   SWARM_MAX_LIVE_WORKERS_DEFAULT,
   type SwarmMemberRecord,
   type SwarmOverviewView,
+  type SwarmPromptVariant,
   type SwarmToolName,
   type SwarmWorkspaceMode,
 } from '@shared'
@@ -15,6 +16,7 @@ import {
   assembleSystemPrompt,
   buildMonitorTickPrompt,
   DEFAULT_PROMPT_CAPABILITIES,
+  normalizePromptVariant,
   type PromptCapabilities,
 } from '@shared/prompts'
 import {
@@ -35,6 +37,7 @@ import type {
 import { dispatchToolCommand, type CommandContext } from './commands.ts'
 import {
   isSwarmStalledForMonitor,
+  resolveWorkerPromptChannels,
   type EnsureCoordinatorOptions,
   type SwarmOrchestratorOptions,
 } from './helpers.ts'
@@ -54,6 +57,7 @@ export class SwarmOrchestrator {
   readonly maxLiveWorkers: number
   readonly monitorIntervalMs: number
   readonly channelsEnabled: boolean
+  readonly variant: SwarmPromptVariant
   readonly promptCapabilities: PromptCapabilities
 
   private readonly openBoardCommand: string
@@ -85,6 +89,7 @@ export class SwarmOrchestrator {
     this.openBoardCommand = options.openBoardCommand ?? `agy-swarm board --swarm ${this.swarmId}`
     const channelsEnabled = options.channels ?? options.promptCapabilities?.channels ?? true
     this.channelsEnabled = channelsEnabled
+    this.variant = normalizePromptVariant(options.variant)
     this.promptCapabilities = {
       ...DEFAULT_PROMPT_CAPABILITIES,
       ...options.promptCapabilities,
@@ -110,6 +115,7 @@ export class SwarmOrchestrator {
       board: this.board,
       workspaceRoot: this.workspaceRoot,
       adapter: this.adapter,
+      variant: this.variant,
       isClosed: () => this.isClosed(),
       resumeLiveMonitorTimers: () => this.resumeLiveMonitorTimers(),
       stopAllMonitorTimers: () => this.stopAllMonitorTimers(),
@@ -160,12 +166,18 @@ export class SwarmOrchestrator {
   assembleMemberPrompt(target: SwarmPromptTarget): SwarmMemberPrompt {
     const narrator = isNarratorMember({ name: target.name, role: target.role })
     const overviewFile = narrator ? this.board.viewFile : undefined
+    const workerChannels = resolveWorkerPromptChannels(this.board, target)
     const assembled = assembleSystemPrompt({
       role: target.role,
       name: target.name,
+      variant: this.variant,
       capabilities: this.promptCapabilities,
       workspace: target.workspace,
       ...(overviewFile !== undefined ? { overviewFile } : {}),
+      ...(workerChannels.channels !== undefined ? { channels: workerChannels.channels } : {}),
+      ...(workerChannels.homeChannel !== undefined
+        ? { homeChannel: workerChannels.homeChannel }
+        : {}),
     })
     return {
       fullText: assembled.fullText,

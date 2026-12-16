@@ -5,6 +5,7 @@ import type {
   SWARM_MEMBER_PHASES,
   SWARM_MEMBER_ROLES,
   SWARM_MEMBER_STATES,
+  SWARM_PROMPT_VARIANTS,
   SWARM_TOOL_NAMES,
   SWARM_WAKE_MODES,
   SWARM_WORKSPACE_MODES,
@@ -15,6 +16,7 @@ export type SwarmMemberState = (typeof SWARM_MEMBER_STATES)[number]
 export type SwarmMemberPhase = (typeof SWARM_MEMBER_PHASES)[number]
 export type SwarmWakeMode = (typeof SWARM_WAKE_MODES)[number]
 export type SwarmWorkspaceMode = (typeof SWARM_WORKSPACE_MODES)[number]
+export type SwarmPromptVariant = (typeof SWARM_PROMPT_VARIANTS)[number]
 export type ForkSourceState = 'active' | 'stopped' | 'killed'
 export type SwarmToolName = (typeof SWARM_TOOL_NAMES)[number]
 export type SwarmActionName = (typeof SWARM_ACTION_NAMES)[number]
