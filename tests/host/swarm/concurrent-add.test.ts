@@ -345,14 +345,35 @@ it('points a sparse board read back to the first omitted mention without blockin
 
   const page = await swarm.executeTool('alpha', 'read_board', { seqs: [3, 6] })
   expect(page).toMatchObject({ messages: [{ seq: 3 }, { seq: 6 }], tail_from_seq: 6 })
-  expect(swarm.board.member('alpha')?.last_read_seq).toBe(4)
+  expect(swarm.board.member('alpha')?.last_read_seq).toBe(1)
+  expect(swarm.board.member('alpha')?.last_nudged_seq).toBe(0)
   if ('status' in page) throw new Error('expected board messages page')
-  expect(page.note).toContain('since=4')
-  expect(swarm.checkStop('alpha')).toMatchObject({ allow: false, unread: [{ seq: 5 }] })
+  expect(page.missed_note).toBe(
+    'Unread #5 calls on you and is not on this page; more after it may too. Read on from it with since=4 until you reach the head before you swarm_wait.',
+  )
+  expect(page.note).toBe(page.missed_note)
+  expect(swarm.checkStop('alpha')).toMatchObject({
+    allow: false,
+    unread: [{ seq: 3 }, { seq: 5 }],
+  })
 
-  const rest = await swarm.executeTool('alpha', 'read_board', { since: 4 })
-  expect(rest).toMatchObject({ messages: [{ seq: 5 }, { seq: 6 }], note: null })
+  const jumpBlocked = await swarm.executeTool('alpha', 'read_board', { since: 4 })
+  expect(jumpBlocked).toMatchObject({
+    messages: [{ seq: 5 }, { seq: 6 }],
+    missed_note:
+      'Unread #3 calls on you and is not on this page; more after it may too. Read on from it with since=2 until you reach the head before you swarm_wait.',
+  })
+  expect(swarm.board.member('alpha')?.last_read_seq).toBe(1)
+
+  const rest = await swarm.executeTool('alpha', 'read_board', { since: 2 })
+  expect(rest).toMatchObject({
+    messages: [{ seq: 3 }, { seq: 4 }, { seq: 5 }, { seq: 6 }],
+    cut_note: null,
+    missed_note: null,
+    note: null,
+  })
   expect(swarm.board.member('alpha')?.last_read_seq).toBe(6)
+  expect(swarm.board.member('alpha')?.last_nudged_seq).toBe(6)
   expect(swarm.checkStop('alpha')).toEqual({ allow: true })
 })
 
@@ -439,11 +460,15 @@ it('flags skipped unread mentions on empty polling and filtered read_board calls
   swarm.onTurnStart('coordinator')
   await swarm.executeTool('coordinator', 'post_message', { text: '@alpha use two retries' })
 
+  const expectedMissed =
+    'Unread #2 calls on you and is not on this page; more after it may too. Read on from it with since=1 until you reach the head before you swarm_wait.'
+
   const skippedExactBoundary = await swarm.executeTool('alpha', 'read_board', { since: 2 })
   expect(skippedExactBoundary).toMatchObject({
     messages: [],
     tail_from_seq: 2,
-    note: 'Unread #2 calls on you. Call read_board with since=1 and no filters to catch up.',
+    missed_note: expectedMissed,
+    note: expectedMissed,
   })
   expect(swarm.board.member('alpha')?.last_read_seq).toBe(1)
 
@@ -453,14 +478,16 @@ it('flags skipped unread mentions on empty polling and filtered read_board calls
   })
   expect(emptyChannel).toMatchObject({
     messages: [],
-    note: 'Unread #2 calls on you. Call read_board with since=1 and no filters to catch up.',
+    missed_note: expectedMissed,
+    note: expectedMissed,
   })
   expect(swarm.board.member('alpha')?.last_read_seq).toBe(1)
 
   const emptySeqs = await swarm.executeTool('alpha', 'read_board', { seqs: [99] })
   expect(emptySeqs).toMatchObject({
     messages: [],
-    note: 'Unread #2 calls on you. Call read_board with since=1 and no filters to catch up.',
+    missed_note: expectedMissed,
+    note: expectedMissed,
   })
   expect(swarm.board.member('alpha')?.last_read_seq).toBe(1)
 
@@ -469,7 +496,8 @@ it('flags skipped unread mentions on empty polling and filtered read_board calls
   expect(skippedSelfHead).toMatchObject({
     messages: [],
     tail_from_seq: 3,
-    note: 'Unread #2 calls on you. Call read_board with since=1 and no filters to catch up.',
+    missed_note: expectedMissed,
+    note: expectedMissed,
   })
   expect(swarm.board.member('alpha')?.last_read_seq).toBe(1)
 

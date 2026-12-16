@@ -9,7 +9,7 @@ import {
   type ParsedMentions,
   type SwarmMemberRecord,
 } from '@shared'
-import { fitMessages } from './fs-store.ts'
+import { fitMessages, fitMessagesNewest } from './fs-store.ts'
 import {
   postsFromMessages,
   type BoardReadView,
@@ -145,97 +145,155 @@ export function messageConcernsMember(
   return memberChannels.includes('*') || memberChannels.includes(ch)
 }
 
-function unreadMentionNote(unreadSeq: number, sinceSeq: number): string {
-  return `Unread #${String(unreadSeq)} calls on you. Call read_board with since=${String(sinceSeq)} and no filters to catch up.`
-}
-
-function firstSkippedMention(
+function canAdvanceReadCursor(
   state: BoardReadView,
   member: SwarmMemberRecord,
-  messages: readonly DecoratedBoardMessage[],
-  returned: readonly DecoratedBoardMessage[],
-  tail: number,
+  allPosts: readonly BoardPostRecord[],
+  returnedSeqs: ReadonlySet<number>,
+  tailFromSeq: number,
+  context: {
+    readonly hasSeqs: boolean
+    readonly hasSince: boolean
+    readonly channelView: string
+  },
+): boolean {
+  if (context.hasSeqs || context.channelView.length > 0 || !context.hasSince) {
+    return false
+  }
+  const oldCursor = Number(member.last_read_seq) || 0
+  if (tailFromSeq <= oldCursor) {
+    return false
+  }
+  return !allPosts.some(
+    (msg) =>
+      msg.seq > oldCursor &&
+      msg.seq <= tailFromSeq &&
+      !returnedSeqs.has(msg.seq) &&
+      msg.agent !== member.name &&
+      messageConcernsMember(state, member, msg, { mentionsOnly: true }),
+  )
+}
+
+function findFirstMissedMention(
+  state: BoardReadView,
+  member: SwarmMemberRecord,
+  allPosts: readonly BoardPostRecord[],
+  returnedSeqs: ReadonlySet<number>,
+  afterCursor: number,
 ): number | null {
-  if (tail <= member.last_read_seq + 1) return null
-  const included = new Set(returned.map((msg) => msg.seq))
-  for (const message of messages) {
-    if (message.seq >= tail) break
-    if (message.seq <= member.last_read_seq || included.has(message.seq)) continue
-    if (messageConcernsMember(state, member, message)) return message.seq
+  for (const msg of allPosts) {
+    if (msg.seq <= afterCursor || msg.agent === member.name || returnedSeqs.has(msg.seq)) {
+      continue
+    }
+    if (messageConcernsMember(state, member, msg, { mentionsOnly: true })) {
+      return msg.seq
+    }
   }
   return null
 }
 
-function firstUnreadMention(
-  state: BoardReadView,
-  member: SwarmMemberRecord,
-  messages: readonly DecoratedBoardMessage[],
-): number | null {
-  for (const message of messages) {
-    if (message.seq <= member.last_read_seq) continue
-    if (messageConcernsMember(state, member, message)) return message.seq
+function formatCutNote(
+  mode: 'seqs' | 'oldest' | 'newest',
+  returnedCount: number,
+  chosenCount: number,
+  tailFromSeq: number,
+  channelView: string,
+): string {
+  const suffix =
+    mode !== 'seqs' && channelView.length > 0
+      ? ` Pass channel ${JSON.stringify(channelView)} again.`
+      : ''
+  if (mode === 'oldest') {
+    return `Only the oldest ${String(returnedCount)} of ${String(chosenCount)} messages fit in the output; read on with since=${String(tailFromSeq)}.${suffix}`
   }
-  return null
+  if (mode === 'newest') {
+    return `Only the newest ${String(returnedCount)} of ${String(chosenCount)} messages fit in the output; read older ones with since.${suffix}`
+  }
+  return `Only ${String(returnedCount)} of ${String(chosenCount)} messages asked for fit in the output; ask for the rest by seqs.${suffix}`
 }
 
 export function readMemberBoard(
   state: BoardReadView,
   memberName: string,
   options: ReadBoardOptions,
-  markRead: (name: string, seq: number) => void,
+  markCursor: (name: string, seq: number) => void,
 ): ReadBoardResult {
   const member = state.membersMap.get(memberName.toLowerCase()) ?? null
   if (member === null) {
     throw new Error(`no swarm member named ${JSON.stringify(memberName)}`)
   }
-  const channel = options.channel?.toLowerCase() ?? ''
-  const messages = visibleMessagesForMember(state, member, { channel: channel ? '*' : null })
-  const visible =
-    channel && channel !== '*' ? messages.filter((msg) => msg.channel === channel) : messages
-  const limit = Math.max(1, Number(options.limit) || 20)
+  const hasSeqs = Array.isArray(options.seqs)
+  const hasSince =
+    options.since !== null && options.since !== undefined && Number.isFinite(Number(options.since))
+  const channelView = options.channel?.toLowerCase() ?? ''
+  const visible = hasSeqs
+    ? visibleMessagesForMember(state, member)
+    : visibleMessagesForMember(state, member, { channel: channelView || null })
+  const rawLimit =
+    options.limit !== undefined && options.limit !== null ? Number(options.limit) : Number.NaN
+  const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.floor(rawLimit)) : 20
   const maxBytes = options.maxBytes ?? SWARM_DEFAULT_PAGE_BYTES
-  let chosen: readonly DecoratedBoardMessage[]
 
-  if (Array.isArray(options.seqs)) {
-    const wanted = new Set(options.seqs.map(Number))
+  let chosen: readonly DecoratedBoardMessage[]
+  let mode: 'seqs' | 'oldest' | 'newest'
+  if (hasSeqs) {
+    const wanted = new Set((options.seqs ?? []).map(Number))
     chosen = visible.filter((msg) => wanted.has(msg.seq))
-  } else if (options.since !== null && options.since !== undefined) {
+    mode = 'seqs'
+  } else if (hasSince) {
     const sinceSeq = Number(options.since)
     chosen = visible
       .filter((msg) => msg.seq > sinceSeq)
       .sort((left, right) => left.seq - right.seq)
       .slice(0, limit)
+    mode = 'oldest'
   } else {
     chosen = visible.slice(-limit)
+    mode = 'newest'
   }
 
-  const fit = fitMessages(chosen, maxBytes)
+  const fit =
+    mode === 'newest' ? fitMessagesNewest(chosen, maxBytes) : fitMessages(chosen, maxBytes)
   const returned = fit.messages
   const lastReturned = returned[returned.length - 1]
-  const tailFromSeq = lastReturned !== undefined ? lastReturned.seq : Number(options.since) || 0
-  let note = fit.trimmed
-    ? `page trimmed to fit ${String(maxBytes)} bytes; read on from #${String(tailFromSeq)} with since=${String(tailFromSeq)}`
-    : null
-  if (options.advance !== false) {
-    if (returned.length > 0) {
-      const skipped = firstSkippedMention(state, member, messages, returned, tailFromSeq)
-      const readThrough = skipped === null ? tailFromSeq : skipped - 1
-      markRead(memberName, readThrough)
-      if (skipped !== null) {
-        note = unreadMentionNote(skipped, readThrough)
-      }
-    } else {
-      const unread = firstUnreadMention(state, member, messages)
-      if (unread !== null) {
-        note = unreadMentionNote(unread, member.last_read_seq)
-      }
-    }
+  const tailFromSeq =
+    lastReturned !== undefined ? lastReturned.seq : hasSince ? Number(options.since) || 0 : 0
+
+  const allPosts = postsFromMessages(state.records)
+  const returnedSeqs = new Set(returned.map((msg) => msg.seq))
+  const priorReadSeq = Number(member.last_read_seq) || 0
+  let resultingReadSeq = priorReadSeq
+  if (
+    options.advance !== false &&
+    returned.length > 0 &&
+    canAdvanceReadCursor(state, member, allPosts, returnedSeqs, tailFromSeq, {
+      hasSeqs,
+      hasSince,
+      channelView,
+    })
+  ) {
+    markCursor(member.name, tailFromSeq)
+    resultingReadSeq = Math.max(priorReadSeq, tailFromSeq)
   }
+
+  const cutNote = fit.trimmed
+    ? formatCutNote(mode, returned.length, chosen.length, tailFromSeq, channelView)
+    : null
+  const missedSeq = findFirstMissedMention(state, member, allPosts, returnedSeqs, resultingReadSeq)
+  const missedNote =
+    missedSeq !== null
+      ? `Unread #${String(missedSeq)} calls on you and is not on this page; more after it may too. Read on from it with since=${String(missedSeq - 1)} until you reach the head before you swarm_wait.`
+      : null
+  const notes = [cutNote, missedNote].filter((entry): entry is string => entry !== null)
+  const note = notes.length > 0 ? notes.join('\n') : null
+
   return {
     messages: returned,
     head: state.head,
     tail_from_seq: tailFromSeq,
     trimmed: fit.trimmed,
+    cut_note: cutNote,
+    missed_note: missedNote,
     note,
   }
 }
