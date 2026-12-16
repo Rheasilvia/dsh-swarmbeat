@@ -1,6 +1,6 @@
 # Native 285 MB protocol calibration
 
-Status: ready-for-agent
+Status: implemented
 
 Design approved in [ADR-0022](../adr/0022-native-protocol-calibration-and-dsh-host-boundaries.md). Target branch: `dev/protocol-calibration-285mb`. Shared vocabulary is defined in the [SwarmBeat glossary](../../GLOSSARY.md).
 
@@ -238,4 +238,4 @@ Per [ADR-0022](../adr/0022-native-protocol-calibration-and-dsh-host-boundaries.m
 
 - **Amendment to explicit-forks spec**: [explicit-forks.md](explicit-forks.md) previously stated that workspace selection stays separate on a **Fork**. Per [ADR-0022](../adr/0022-native-protocol-calibration-and-dsh-host-boundaries.md), this specification amends that rule so a forked `add` without an explicit `workspace` argument clones the source's `share`/`branch` workspaces with atomic rollback, while passing `workspace: "inherit"` selects the root workspace. Active subagents, background jobs, and member identity remain separate.
 - **Harbor evaluation comparability**: Because `variant` defaults to `'base'`, existing [Harbor evaluation infrastructure](harbor-evaluation-infrastructure.md) and [scheduling policy evaluation](scheduling-policy-evaluation.md) baselines retain the mandatory-delegation close guard unless a scenario explicitly configures `'coordination'` or `'sizing'`.
-- **Documentation & release updates**: Bilingual user guides and release documentation remain untouched until implementation tickets complete and [ADR-0022](../adr/0022-native-protocol-calibration-and-dsh-host-boundaries.md) moves from `Planned` to `Implemented`.
+- **Documentation & release updates**: [ADR-0022](../adr/0022-native-protocol-calibration-and-dsh-host-boundaries.md) is `Implemented`; [explicit-forks.md](explicit-forks.md) and the bilingual user guides ([README.md](../../README.md), [README.zh.md](../../README.zh.md), [DETAIL.md](../DETAIL.md), and [DETAIL.zh.md](../DETAIL.zh.md)) are updated to reflect the calibrated protocol behavior and the `variant`/`channels` configuration options.

@@ -9,9 +9,11 @@ In a Web or Desktop **root session**, open a project with a README and send this
 ```
 
 - Once the first worker starts, select **Open Swarm Board** above the composer. **Members** opens individual sessions. **Graph** replays mentions and links to the original messages.
-- A progress update alone leaves a waiting worker asleep. When a teammate mentions the worker on the board, it can resume and read the intervening messages.
+- A progress update alone leaves a waiting worker asleep. Mentioning `@name`, `@all`, or an active `@#channel` (when `channels` is enabled) wakes waiting members and revives `stopped` workers after a host restart.
+- Quota pauses and `swarm{action:"model"}` switches stay off the board and update live member status privately. If the coordinator calls `swarm_wait` before replying to your turn, it answers first and parks at turn end.
 - The coordinator can finish a turn while workers continue. After the coordinator posts `[done]`, chat normally or run `/beat` again in the same session to continue on the saved board.
-- Workers use your DSH model and can incur additional charges. They share the project directory by default. Review permissions before starting. A read-only request alone cannot enforce access restrictions.
+- Configure `variant` (`base`, `coordination`, `sizing`; default `base`), `channels` (`true` by default; `false` strips channel tools and routing), `maxLiveWorkers` (`8`), `defaultWorkspaceMode` (`inherit`), `dataDir` (`.swarm-data`), and `enabled` (`true`). Default `base` and `coordination` require at least one task worker, while `sizing` allows zero-worker `[done]` on small non-splittable tasks.
+- Workers use your DSH model and can incur additional charges. Fresh workers inherit the root directory when `defaultWorkspaceMode` is `inherit`, while `fork` clones a source worker's `share`/`branch` workspace with atomic rollback unless `workspace: "inherit"` is specified. Review permissions before starting. A read-only request alone cannot enforce access restrictions.
 
 For installation and troubleshooting, see the [SwarmBeat guide](https://github.com/Rheasilvia/dsh-swarmbeat#readme). The plugin package is `dsh-swarmbeat`.
 
