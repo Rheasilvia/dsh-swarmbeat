@@ -1,6 +1,8 @@
 export const SWARM_MAX_POST_BYTES = 65536
 export const SWARM_DEFAULT_PAGE_BYTES = 32768
-export const SWARM_MAX_LIVE_WORKERS_DEFAULT = 16
+export const SWARM_MAX_LIVE_WORKERS_MIN = 1
+export const SWARM_MAX_LIVE_WORKERS_MAX = 32
+export const SWARM_MAX_LIVE_WORKERS_DEFAULT = 8
 export const SWARM_TITLE_MAX_CHARS = 120
 export const SWARM_TOPIC_MAX_BYTES = 1024
 
@@ -21,6 +23,9 @@ export const SWARM_WORKSPACE_MODES = ['inherit', 'share', 'branch'] as const
 export const SWARM_PROMPT_VARIANTS = ['base', 'coordination', 'sizing'] as const
 export const SWARM_PRIMARY_COMMAND = 'swarmit'
 export const SWARM_DEPRECATED_COMMAND = 'beat'
+export const SWARM_SETTINGS_SUBCOMMAND = 'settings'
+export const SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE =
+  'SwarmBeat settings opened. On non-GUI hosts, edit the swarmbeat config in your profile cordis.patch.yml.'
 export const SWARM_REGISTERED_COMMANDS = [SWARM_PRIMARY_COMMAND, SWARM_DEPRECATED_COMMAND] as const
 export const SWARM_DISPLAY_COMMANDS = [...SWARM_REGISTERED_COMMANDS, 'agy-swarm'] as const
 
@@ -30,6 +35,14 @@ export function isSwarmRegisteredCommand(
   raw: unknown,
 ): raw is (typeof SWARM_REGISTERED_COMMANDS)[number] {
   return typeof raw === 'string' && REGISTERED_COMMAND_SET.has(raw)
+}
+
+export function isSwarmSettingsInvocation(commandName: unknown, rawInput: unknown): boolean {
+  return (
+    commandName === SWARM_PRIMARY_COMMAND &&
+    typeof rawInput === 'string' &&
+    rawInput.trim().toLowerCase() === SWARM_SETTINGS_SUBCOMMAND
+  )
 }
 
 export const SWARM_TOOL_NAMES = ['swarm', 'post_message', 'read_board', 'swarm_wait'] as const

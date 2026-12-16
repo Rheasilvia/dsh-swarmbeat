@@ -5531,4 +5531,77 @@ describe('swarm package', () => {
     expect(orchestrator.board.member('coordinator')?.last_park_blocked_seq).toBe(0)
     expect(wakes.filter((entry) => entry.member === 'coordinator').at(-1)?.reason).toBe('turn_end')
   })
+
+  it('defaults static SwarmOrchestrator limits to 8/inherit and honors optional live getter callbacks', async () => {
+    const root = createTempDir()
+    dirs.push(root)
+
+    const staticAdapter = new ScriptedSwarmAdapter({
+      swarmDir: join(root, 'swarm-static'),
+      workspaceRoot: root,
+      models: ['mock-fast'],
+    })
+    const staticOrch = new SwarmOrchestrator({
+      dir: join(root, 'swarm-static'),
+      swarmId: 'static-defaults',
+      workspaceRoot: root,
+      adapter: staticAdapter,
+    })
+    swarms.push(staticOrch)
+    expect(staticOrch.maxLiveWorkers).toBe(8)
+    expect(staticOrch.defaultWorkspaceMode).toBe('inherit')
+
+    let liveMax = 2
+    let liveMode: 'inherit' | 'share' | 'branch' = 'inherit'
+    const liveDir = join(root, 'swarm-live-getters')
+    const liveAdapter = new ScriptedSwarmAdapter({
+      swarmDir: liveDir,
+      workspaceRoot: root,
+      models: ['mock-fast'],
+    })
+    const liveOrch = new SwarmOrchestrator({
+      dir: liveDir,
+      swarmId: 'live-getters',
+      workspaceRoot: root,
+      maxLiveWorkers: 99,
+      defaultWorkspaceMode: 'branch',
+      getMaxLiveWorkers: () => liveMax,
+      getDefaultWorkspaceMode: () => liveMode,
+      adapter: liveAdapter,
+    })
+    swarms.push(liveOrch)
+    liveOrch.ensureCoordinator({ model: 'mock-fast' })
+    liveOrch.onTurnStart('coordinator')
+
+    expect(
+      await liveOrch.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'alpha',
+        brief: 'inherits initial mode',
+      }),
+    ).toMatchObject({ ok: true })
+    expect(liveOrch.board.member('alpha')?.workspace?.kind).toBe('inherit')
+
+    liveMax = 1
+    liveMode = 'share'
+    expect(liveOrch.maxLiveWorkers).toBe(1)
+    expect(liveOrch.defaultWorkspaceMode).toBe('share')
+    expect(
+      await liveOrch.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'beta',
+        brief: 'blocked at cap 1',
+      }),
+    ).toMatchObject({ ok: false, code: 'quota_exceeded' })
+
+    liveMax = 3
+    expect(
+      await liveOrch.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'beta',
+        brief: 'inherits updated share mode',
+      }),
+    ).toMatchObject({ ok: true })
+    expect(liveOrch.board.member('beta')?.workspace?.kind).toBe('share')
+  })
 })
