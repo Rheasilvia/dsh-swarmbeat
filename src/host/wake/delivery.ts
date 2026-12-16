@@ -32,23 +32,30 @@ export function buildWakeDeliveryNotice(
   context: WakeContext,
 ): WakeDelivery {
   const seqs = messages.map((msg) => msg.seq)
+  const quotaNotice =
+    context.reason === 'quota_pause' && context.pausedMember !== undefined
+      ? `@${context.pausedMember.name} paused on quota (${context.pausedMember.model}). Switch its model with swarm{action:"model", name:${JSON.stringify(context.pausedMember.name)}} or post to it; it will not restart on its own.`
+      : ''
   let header: string
   const firstMsg = messages[0]
   const lastMsg = messages[messages.length - 1]
   if (firstMsg === undefined || lastMsg === undefined) {
-    header = 'The swarm board moved, but no post concerns you.'
+    header =
+      quotaNotice.length > 0 ? quotaNotice : 'The swarm board moved, but no post concerns you.'
   } else if (messages.length === 1) {
     header = `1 message from ${firstMsg.agent} (#${String(firstMsg.seq)})`
   } else {
     const senders = [...new Set(messages.map((msg) => msg.agent))]
     header = `${String(messages.length)} messages from ${senders.join(', ')} (#${String(firstMsg.seq)}\u2013#${String(lastMsg.seq)})`
   }
-  const body = messages
-    .map(
-      (msg) =>
-        `**#${String(msg.seq)} @${msg.agent}**${msg.channel !== 'main' ? ` [#${msg.channel}]` : ''}: ${msg.text}`,
-    )
-    .join('\n\n')
+  const messageLines = messages.map(
+    (msg) =>
+      `**#${String(msg.seq)} @${msg.agent}**${msg.channel !== 'main' ? ` [#${msg.channel}]` : ''}: ${msg.text}`,
+  )
+  const body =
+    quotaNotice.length > 0 && messages.length > 0
+      ? [quotaNotice, ...messageLines].join('\n\n')
+      : messageLines.join('\n\n')
   const lines = [
     `[board] ${header}`,
     context.reason === 'anything' ? '(wake mode: anything)' : '(wake mode: mentions)',

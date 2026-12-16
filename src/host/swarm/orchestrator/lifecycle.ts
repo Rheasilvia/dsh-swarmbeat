@@ -1,5 +1,11 @@
 import type { AddMemberInput, AppendPostResult, Board, MemberMetadataPatch } from '@host/board'
-import { deriveMemberState, getRoleCapabilities, type SwarmMemberRecord } from '@shared'
+import {
+  buildQuotaWarningNotice,
+  deriveMemberState,
+  getRoleCapabilities,
+  type SwarmMemberRecord,
+  type SwarmPromptVariant,
+} from '@shared'
 import type {
   CreatedMemberBinding,
   SwarmAgentAdapter,
@@ -55,33 +61,40 @@ export interface SwarmLifecycleDeps {
   readonly board: Board
   readonly workspaceRoot: string
   readonly adapter: SwarmAgentAdapter
+  readonly variant?: SwarmPromptVariant
   readonly isClosed: () => boolean
   readonly resumeLiveMonitorTimers: () => void
   readonly stopAllMonitorTimers: () => void
   readonly emitStateChanged: () => void
   readonly assembleMemberPrompt: (target: SwarmPromptTarget) => SwarmMemberPrompt
+  readonly wakeCoordinatorOnQuotaPause?: (pausedMember: SwarmMemberRecord) => Promise<void> | void
 }
 
 export class SwarmLifecycle {
   private readonly board: Board
   private readonly workspaceRoot: string
   private readonly adapter: SwarmAgentAdapter
+  private readonly variant: SwarmPromptVariant
   private readonly isClosed: () => boolean
   private readonly resumeLiveMonitorTimers: () => void
   private readonly stopAllMonitorTimers: () => void
   private readonly emitStateChanged: () => void
   private readonly assembleMemberPrompt: (target: SwarmPromptTarget) => SwarmMemberPrompt
+  private readonly wakeCoordinatorOnQuotaPause:
+    ((pausedMember: SwarmMemberRecord) => Promise<void> | void) | undefined
   private finishPending = false
 
   constructor(deps: SwarmLifecycleDeps) {
     this.board = deps.board
     this.workspaceRoot = deps.workspaceRoot
     this.adapter = deps.adapter
+    this.variant = deps.variant ?? 'base'
     this.isClosed = deps.isClosed
     this.resumeLiveMonitorTimers = deps.resumeLiveMonitorTimers
     this.stopAllMonitorTimers = deps.stopAllMonitorTimers
     this.emitStateChanged = deps.emitStateChanged
     this.assembleMemberPrompt = deps.assembleMemberPrompt
+    this.wakeCoordinatorOnQuotaPause = deps.wakeCoordinatorOnQuotaPause
   }
 
   ensureCoordinator(options: EnsureCoordinatorOptions = {}): SwarmMemberRecord {
@@ -169,7 +182,7 @@ export class SwarmLifecycle {
     if (options.hasPendingAdds) {
       throw new Error('cannot finish while adding members')
     }
-    if (!hasTaskAssignmentThisRound(this.board)) {
+    if (!hasTaskAssignmentThisRound(this.board, this.variant)) {
       throw new Error(
         'Delegate this round to a task worker before closing. Add a worker or mention an existing owner and wait for results.',
       )
@@ -278,17 +291,18 @@ export class SwarmLifecycle {
     const member = this.board.member(memberName)
     if (member === null || member.killed || member.finished) return
     if (isQuotaError(error)) {
-      this.board.transitionMember(member.name, {
+      const pausedMember = this.board.transitionMember(member.name, {
         type: 'pause_quota',
         waitSince: this.board.head,
       })
-      const notice = await this.board.postSystem(
-        `@coordinator [quota] ${member.name} exhausted its quota on ${member.model}. Switch its model or post to it; it will not restart on its own.`,
-      )
-      this.board.transitionMember(member.name, {
-        type: 'pause_quota',
-        waitSince: notice.seq,
+      const warning = buildQuotaWarningNotice({ model: member.model })
+      await this.adapter.injectNotice?.(pausedMember, warning, {
+        summary: `Low quota on ${member.model}`,
+        reason: 'quota_warning',
       })
+      if (member.name !== 'coordinator') {
+        await this.wakeCoordinatorOnQuotaPause?.(pausedMember)
+      }
       this.markFirstTurnUnlockPending(member.name)
       this.emitStateChanged()
       return

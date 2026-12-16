@@ -25,6 +25,7 @@ export type SwarmTitleToolOutcome = {
 
 export type SwarmStatusToolOutcome = {
   readonly ok: true
+  readonly text: string
   readonly note?: string
   readonly open_board: string
 } & SwarmStatusSnapshot
@@ -44,10 +45,18 @@ export type SwarmKillToolOutcome = {
   readonly open_board: string
 }
 
+export interface SwarmModelSwitchResultItem {
+  readonly name: string
+  readonly model: string
+  readonly conversation_id: string | null
+}
+
 export type SwarmModelToolOutcome = {
   readonly ok: true
   readonly name: string
   readonly model: string
+  readonly targets: readonly string[]
+  readonly results: readonly SwarmModelSwitchResultItem[]
   readonly conversation_id: string | null
   readonly open_board: string
 }
@@ -75,6 +84,7 @@ export type SwarmReadBoardToolOutcome =
   | {
       readonly ok: true
       readonly status: SwarmStatusSnapshot
+      readonly text: string
       readonly open_board: string
     }
   | ({ readonly ok: true; readonly open_board: string } & ReadBoardResult)

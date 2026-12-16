@@ -16,6 +16,7 @@ import type {
   SwarmAgentAdapter,
   SwarmOrchestrator,
   SwarmTurnDelivery,
+  SwitchModelOptions,
 } from '@host/swarm'
 import { createScenarioPolicy, type ScriptedScenarioPolicy } from './policies.ts'
 import type {
@@ -280,13 +281,46 @@ export class ScriptedSwarmAdapter implements SwarmAgentAdapter {
     })
   }
 
-  switchModel(member: SwarmMemberRecord, _model: string, notice: string): void {
+  injectNotice(
+    member: SwarmMemberRecord,
+    notice: string,
+    options?: { readonly summary?: string; readonly reason?: string },
+  ): void {
     const conv = this.conversationsMap.get(member.name)
     if (conv !== undefined) {
       conv.mutableMessages.push({
         role: 'system',
         content: notice,
-        meta: { kind: 'model_switch' },
+        meta: { kind: options?.reason ?? 'notice' },
+      })
+    }
+  }
+
+  switchModel(
+    member: SwarmMemberRecord,
+    _model: string,
+    notice: string,
+    options?: SwitchModelOptions,
+  ): void {
+    const conv = this.conversationsMap.get(member.name)
+    if (conv !== undefined) {
+      conv.mutableMessages.push({
+        role: 'system',
+        content: notice,
+        meta: { kind: 'model_switch', isSelf: options?.isSelf === true },
+      })
+    }
+    if (this.scripted && this.orchestrator !== null && options?.isSelf !== true) {
+      const delivery: SwarmTurnDelivery = {
+        kind: 'wake',
+        reason: 'model_switch',
+        text: notice,
+        messages: [],
+        triggerSeq: null,
+        seqs: [],
+      }
+      setImmediate(() => {
+        void this.runTurn(member.name, delivery)
       })
     }
   }
@@ -362,7 +396,11 @@ export class ScriptedSwarmAdapter implements SwarmAgentAdapter {
 
     const conv = this.conversationsMap.get(initialMember.name)
     if (conv !== undefined) {
-      conv.mutableMessages.push({ role: 'user', content: delivery.text })
+      conv.mutableMessages.push({
+        role: 'user',
+        content: delivery.text,
+        meta: { kind: delivery.kind, reason: delivery.reason },
+      })
     }
 
     try {

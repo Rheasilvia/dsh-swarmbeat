@@ -2,10 +2,11 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, onTestFinished, vi } from 'vitest'
+import type { SwarmPromptVariant } from '@shared'
 import { SwarmOrchestrator } from '@host/swarm'
 import { ScriptedSwarmAdapter } from './scripted/adapter.ts'
 
-function setup(maxLiveWorkers = 4) {
+function setup(maxLiveWorkers = 4, variant: SwarmPromptVariant = 'base') {
   const workspaceRoot = mkdtempSync(join(tmpdir(), 'swarm-concurrent-add-'))
   const dir = join(workspaceRoot, 'board')
   const adapter = new ScriptedSwarmAdapter({ swarmDir: dir, workspaceRoot, models: ['mock-fast'] })
@@ -15,6 +16,7 @@ function setup(maxLiveWorkers = 4) {
     maxLiveWorkers,
     swarmId: 'concurrent-add',
     workspaceRoot,
+    variant,
   })
   onTestFinished(() => {
     swarm.close()
@@ -587,4 +589,38 @@ it('serializes overlapping name reservations and quota across async listModels b
     expect(await add('coordinator', 'team-3')).toMatchObject({ ok: true })
   }
   expect(swarm.board.liveWorkerCount()).toBe(3)
+})
+
+it('relaxes the task-assignment close guard only for variant sizing while keeping base and coordination guarded', async () => {
+  for (const variant of ['base', 'coordination'] as const) {
+    const { swarm } = setup(4, variant)
+    await swarm.settleAfterTurn('coordinator')
+    swarm.onTurnEnd('coordinator')
+    await expect(
+      swarm.executeTool('coordinator', 'post_message', { text: '[done] Completed solo' }),
+    ).rejects.toThrow(/task worker/)
+    expect(swarm.board.finished).toBe(false)
+  }
+
+  const { swarm, add } = setup(4, 'sizing')
+  await swarm.settleAfterTurn('coordinator')
+  swarm.onTurnEnd('coordinator')
+  await swarm.executeTool('coordinator', 'post_message', {
+    text: '[done] @all keep open when mentioning',
+  })
+  expect(swarm.board.finished).toBe(false)
+
+  await expect(
+    swarm.executeTool('coordinator', 'post_message', { text: '[done] Fixed small issue directly' }),
+  ).resolves.toMatchObject({ ok: true })
+  expect(swarm.board.finished).toBe(true)
+
+  await swarm.reopen()
+  await add('coordinator', 'monitor')
+  swarm.onTurnStart('coordinator')
+  await expect(
+    swarm.executeTool('coordinator', 'post_message', { text: '[done] Reopened solo close' }),
+  ).resolves.toMatchObject({ ok: true })
+  expect(swarm.board.finished).toBe(true)
+  expect(swarm.board.member('monitor')?.status).toBe('stopped')
 })
