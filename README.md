@@ -28,7 +28,7 @@ Use the DSH version bundled with Desktop, or check `dsh --version` for Web. Swar
 | `0.2.2-rc.5` | Passed | 0.2.2-rc.5*        | Subagents menu                        |
 | `0.3.0-rc.3` | Passed | 0.3.0-rc.3         | Session panel → individual activities |
 
-The Linux x64 development runs covered collaboration, restart, reopen, and removal with a local scripted model. Desktop used source-built Electron apps. The starred version required temporary Linux runtime metadata. See the [release notes](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.6) for the downloadable archive's macOS, Windows, and Linux results (verified before advancing the `0.3.x` anchor to `0.3.0-rc.3`). Desktop tests cover development builds only.
+The Linux x64 development runs covered collaboration, restart, reopen, and removal with a local scripted model. Desktop used source-built Electron apps. The starred version required temporary Linux runtime metadata. See the [release notes](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.6) for the downloadable archive's macOS, Windows, and Linux results. Desktop tests cover development builds only.
 
 `headless`, `acp`, `sdk`, `sdk-minimal`, and a custom base profile passed installation, core loading, and removal across the tested RC versions, and `sdk-preset` covers `0.3.0-rc.3` (11 non-GUI runs across the two verified anchor hosts). These checks leave collaboration idle. A text channel may send `/swarmit` straight to the model. [View the service matrix](docs/profile-matrix.md).
 
