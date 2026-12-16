@@ -274,7 +274,6 @@ it('documents /swarmit settings, two-tier config semantics, --patch refusal, and
       [
         '/swarmit settings',
         '[goal | settings]',
-        '/beat settings',
         'Live-applied',
         'Activation-scoped',
         '`1`–`32` (`8`)',
@@ -297,7 +296,6 @@ it('documents /swarmit settings, two-tier config semantics, --patch refusal, and
       [
         '/swarmit settings',
         '[goal | settings]',
-        '/beat settings',
         '即时生效',
         '激活时锁定',
         '`1`–`32`（默认 `8`）',
@@ -319,7 +317,6 @@ it('documents /swarmit settings, two-tier config semantics, --patch refusal, and
       'docs/DETAIL.md',
       [
         '/swarmit settings',
-        '/beat settings',
         'Live-applied',
         'Activation-scoped',
         'cordis.patch.yml',
@@ -340,7 +337,6 @@ it('documents /swarmit settings, two-tier config semantics, --patch refusal, and
       'docs/DETAIL.zh.md',
       [
         '/swarmit settings',
-        '/beat settings',
         '即时生效',
         '激活时锁定',
         'cordis.patch.yml',

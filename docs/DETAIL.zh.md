@@ -11,8 +11,8 @@
 - 首名工作者启动后，点击输入框上方的「打开 Swarm 看板」。在「成员」里查看各自的会话，在「关系图」里回放提及并跳回原消息。
 - 普通进度消息不会唤醒正在等待的工作者。用 `@name`、`@all` 或已订阅的 `@#channel`（启用 `channels` 时）提及成员后，等待中的工作者会唤醒，宿主重启后处于 `stopped` 的工作者也会随之恢复。
 - 配额暂停与 `swarm{action:"model"}` 切模只更新会话状态，不向消息板写入合成消息；若协调者在用户轮次尚未回复就调用 `swarm_wait`，会先回复再于轮次结束时停泊。
-- 协调者结束一次回复时，工作者可能还在执行。协调者发布 `[done]` 后，可以正常追问，也可以在同一会话再次输入 `/swarmit`（或已废弃别名 `/beat`），沿用原消息板继续协作。
-- 在**根会话**输入精确的 `/swarmit settings`（即使 `enabled` 为 `false` 也可打开）可在输入框上方打开设置浮层而不启动或重开协作；`/swarmit settings <更多内容>` 仍作普通目标处理，`/beat` 保持 `[goal]` 提示（`/beat settings` 仍作 `/beat` 目标），无界面宿主会提示编辑 `cordis.patch.yml`。修改通过 DSH 原生 `SettingsForms`（`autoGenerate: true`）/ `ctx.configForms` 管线原子保存至**配置档案**补丁（`cordis.patch.yml`，若已覆盖则为 `$DSH_HOME/cordis.patch.yml`）并在 `configForms` 消费者间保持同步；已发布的 DSH `0.2.2-rc.5` 与 `0.3.0-rc.2`「插件」页面尚未渲染 `autoGenerate` 模式表单（受限于 `@deepseek-ai/dsh-settings`），请使用 `/swarmit settings` 或直接编辑 `cordis.patch.yml`。若被命令行 `--patch` 覆盖，保存会被拒绝并提示只读冲突。
+- 协调者结束一次回复时，工作者可能还在执行。协调者发布 `[done]` 后，可以正常追问，也可以在同一会话再次输入 `/swarmit`，沿用原消息板继续协作（`/beat` 已废弃）。
+- 在**根会话**输入精确的 `/swarmit settings`（即使 `enabled` 为 `false` 也可打开）可在输入框上方打开设置浮层而不启动或重开协作；`/swarmit settings <更多内容>` 仍作普通目标处理，无界面宿主会提示编辑 `cordis.patch.yml`。修改通过 DSH 原生 `SettingsForms`（`autoGenerate: true`）/ `ctx.configForms` 管线原子保存至**配置档案**补丁（`cordis.patch.yml`，若已覆盖则为 `$DSH_HOME/cordis.patch.yml`）并在 `configForms` 消费者间保持同步；已发布的 DSH `0.2.2-rc.5` 与 `0.3.0-rc.3`「插件」页面尚未渲染 `autoGenerate` 模式表单（受限于 `@deepseek-ai/dsh-settings`），请使用 `/swarmit settings` 或直接编辑 `cordis.patch.yml`。若被命令行 `--patch` 覆盖，保存会被拒绝并提示只读冲突。
 - **即时生效**项（`enabled`、`maxLiveWorkers` 范围 `1`–`32` 默认 `8` 且调低不杀活成员、`defaultWorkspaceMode` 默认 `inherit` 且 `monitor`/`narrator` 始终为 `inherit`）在下次操作时生效且不中断运行中的协作；**激活时锁定**项（`dataDir` 默认 `.swarm-data`、`channels` 默认 `true`、`variant` 支持 `base` / `coordination` / `sizing`）在首次激活时固定（含内存中重开），修改 `dataDir` 不会迁移磁盘上的已有消息板并决定未缓存历史消息板的检索位置。默认的 `base` 与 `coordination` 要求至少分派一名任务工作者，而 `sizing` 允许小任务在零工作者时以 `[done]` 结束。
 - 工作者使用 DSH 已配置的模型，会增加调用费用。新建工作者在 `defaultWorkspaceMode` 为 `inherit` 时共用项目目录，而 `fork` 会默认克隆源成员的 `share`/`branch` 工作区（失败时原子回滚），除非显式指定 `workspace: "inherit"`。开始前请核对权限，仅在请求中写明「只读」无法限制文件访问。
 

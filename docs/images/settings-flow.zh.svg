@@ -1,0 +1,111 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="464" viewBox="0 0 960 464" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans SC', 'Segoe UI', sans-serif">
+  <title>SwarmBeat 对话内配置流程与生效时机</title>
+  <defs>
+    <marker id="arr-gold" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#FFB81F"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#4ADE80"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#7B93FF"/>
+    </marker>
+    <marker id="arr-muted" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#5A6580"/>
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#F87171"/>
+    </marker>
+  </defs>
+
+  <rect x="1" y="1" width="958" height="462" rx="18" fill="#13161E" stroke="#2A3040" stroke-width="2"/>
+
+  <circle cx="38" cy="34" r="5" fill="#FFB81F"/>
+  <text x="52" y="39" font-size="16" font-weight="700" fill="#F4F5FA">对话内配置流程与生效时机</text>
+  <text x="932" y="39" font-size="12" fill="#8590A8" text-anchor="end">提示：[goal | settings] · 免重启 · 不消耗请求</text>
+  <line x1="28" y1="56" x2="932" y2="56" stroke="#232938" stroke-width="1"/>
+
+  <rect x="28" y="76" width="264" height="96" rx="12" fill="#1C1A14" stroke="#6E541C" stroke-width="1.5"/>
+  <text x="44" y="97" font-size="11" font-weight="700" fill="#FFB81F">1. 输入命令</text>
+  <rect x="44" y="106" width="156" height="24" rx="6" fill="#292418" stroke="#5A4517" stroke-width="1"/>
+  <text x="122" y="122" font-size="11.5" font-weight="600" fill="#F4F5FA" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace">/swarmit settings</text>
+  <text x="44" y="146" font-size="11" fill="#B8C0D4">根会话 · 去首尾空白 · 忽略大小写</text>
+  <text x="44" y="161" font-size="11" fill="#4ADE80">enabled: false 时仍可打开</text>
+
+  <line x1="160" y1="172" x2="160" y2="188" stroke="#5A6580" stroke-width="1.4" stroke-dasharray="3 3" marker-end="url(#arr-muted)"/>
+
+  <rect x="28" y="192" width="264" height="98" rx="12" fill="#181C26" stroke="#2D3548" stroke-width="1"/>
+  <text x="44" y="211" font-size="10.5" font-weight="600" fill="#8590A8">其他输入或场景</text>
+  <text x="44" y="230" font-size="10.5" fill="#B8C0D4">附带后缀词 → 普通目标</text>
+  <text x="44" y="247" font-size="10.5" fill="#B8C0D4">非根子会话 → 拒绝</text>
+  <text x="44" y="264" font-size="10.5" fill="#B8C0D4">无界面宿主 → 编辑 cordis.patch.yml</text>
+  <text x="44" y="281" font-size="10.5" fill="#8590A8">未选工作区 / 有附件 → 不可用</text>
+
+  <line x1="292" y1="124" x2="330" y2="124" stroke="#FFB81F" stroke-width="1.6" marker-end="url(#arr-gold)"/>
+
+  <rect x="334" y="76" width="264" height="114" rx="12" fill="#151C2E" stroke="#354880" stroke-width="1.5"/>
+  <text x="350" y="97" font-size="11" font-weight="700" fill="#7B93FF">2. 设置浮层</text>
+  <text x="350" y="118" font-size="11.5" fill="#F4F5FA">在输入框上方弹出，不启动协作</text>
+  <text x="350" y="135" font-size="11" fill="#B8C0D4">仅当前标签页与会话弹出</text>
+  <text x="350" y="150" font-size="11" fill="#8590A8">刷新页面或回放历史不弹出</text>
+  <rect x="350" y="159" width="54" height="22" rx="6" fill="#13261C" stroke="#24593B" stroke-width="1"/>
+  <text x="377" y="174" font-size="11" font-weight="600" fill="#4ADE80" text-anchor="middle">保存</text>
+  <rect x="412" y="159" width="54" height="22" rx="6" fill="#222838" stroke="#343D52" stroke-width="1"/>
+  <text x="439" y="174" font-size="11" fill="#B8C0D4" text-anchor="middle">重置</text>
+
+  <line x1="466" y1="190" x2="466" y2="206" stroke="#F87171" stroke-width="1.4" stroke-dasharray="3 3" marker-end="url(#arr-red)"/>
+
+  <rect x="334" y="210" width="264" height="80" rx="12" fill="#251619" stroke="#632A32" stroke-width="1.2"/>
+  <text x="350" y="229" font-size="10.5" font-weight="700" fill="#F87171">写入保护</text>
+  <text x="350" y="248" font-size="11" fill="#FCA5A5">只读会话 → 禁用编辑</text>
+  <text x="350" y="265" font-size="11" fill="#FCA5A5">命令行 --patch 或并发修改 →</text>
+  <text x="350" y="280" font-size="10.5" fill="#F3B8BF">内联拒绝并刷新最新快照</text>
+
+  <line x1="598" y1="124" x2="636" y2="124" stroke="#4ADE80" stroke-width="1.6" marker-end="url(#arr-green)"/>
+  <text x="617" y="116" font-size="10" fill="#4ADE80" text-anchor="middle">保存</text>
+
+  <rect x="640" y="76" width="292" height="122" rx="12" fill="#13261C" stroke="#24593B" stroke-width="1.5"/>
+  <text x="656" y="97" font-size="11" font-weight="700" fill="#4ADE80">3. 原子写入配置补丁</text>
+  <text x="656" y="119" font-size="10.5" fill="#D7F5E3" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace">SettingsForms (autoGenerate: true)</text>
+  <text x="656" y="136" font-size="10.5" fill="#4ADE80" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace">→ ctx.configForms（跨消费者同步）</text>
+  <line x1="656" y1="149" x2="916" y2="149" stroke="#20442F" stroke-width="1"/>
+  <text x="656" y="168" font-size="10.5" fill="#F4F5FA" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace">.../profiles/&lt;name&gt;/cordis.patch.yml</text>
+  <text x="656" y="185" font-size="10.5" fill="#9ED6B5">全局已覆盖时写 $DSH_HOME/cordis.patch.yml</text>
+
+  <rect x="640" y="210" width="292" height="80" rx="12" fill="#181C26" stroke="#2D3548" stroke-width="1"/>
+  <text x="656" y="232" font-size="11" fill="#F4F5FA">先重置再保存 → 移除 id: swarmbeat</text>
+  <line x1="656" y1="244" x2="916" y2="244" stroke="#262D3D" stroke-width="1"/>
+  <text x="656" y="262" font-size="10.5" fill="#8590A8">DSH 0.2.2-rc.5 / 0.3.0-rc.3 插件页：</text>
+  <text x="656" y="278" font-size="10.5" fill="#8590A8">尚未渲染 autoGenerate 模式表单</text>
+
+  <line x1="786" y1="290" x2="786" y2="309" stroke="#343D52" stroke-width="1.4"/>
+  <line x1="248" y1="309" x2="786" y2="309" stroke="#343D52" stroke-width="1.4"/>
+  <line x1="248" y1="309" x2="248" y2="324" stroke="#4ADE80" stroke-width="1.5" marker-end="url(#arr-green)"/>
+  <line x1="712" y1="309" x2="712" y2="324" stroke="#7B93FF" stroke-width="1.5" marker-end="url(#arr-blue)"/>
+  <rect x="384" y="299" width="192" height="20" rx="6" fill="#13161E" stroke="#2D3548" stroke-width="1"/>
+  <text x="480" y="313" font-size="10" font-weight="600" fill="#8590A8" text-anchor="middle">保存后生效时机（无需重启）</text>
+
+  <rect x="28" y="328" width="440" height="112" rx="12" fill="#13261C" stroke="#24593B" stroke-width="1.5"/>
+  <rect x="44" y="342" width="76" height="22" rx="6" fill="#1B3A28"/>
+  <text x="82" y="357" font-size="11" font-weight="700" fill="#4ADE80" text-anchor="middle">即时生效</text>
+  <rect x="44" y="372" width="64" height="22" rx="6" fill="#183324" stroke="#24593B" stroke-width="1"/>
+  <text x="76" y="387" font-size="10.5" fill="#E6FAEE" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace">enabled</text>
+  <rect x="116" y="372" width="110" height="22" rx="6" fill="#183324" stroke="#24593B" stroke-width="1"/>
+  <text x="171" y="387" font-size="10.5" fill="#E6FAEE" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace">maxLiveWorkers</text>
+  <rect x="234" y="372" width="148" height="22" rx="6" fill="#183324" stroke="#24593B" stroke-width="1"/>
+  <text x="308" y="387" font-size="10.5" fill="#E6FAEE" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace">defaultWorkspaceMode</text>
+  <text x="44" y="412" font-size="11.5" fill="#D7F5E3">下次对应操作立即采用，不中断活跃协作。</text>
+  <text x="44" y="428" font-size="11" fill="#9ED6B5">调低上限不会终止已启动成员，仅阻塞新增。</text>
+
+  <rect x="492" y="328" width="440" height="112" rx="12" fill="#151C2E" stroke="#354880" stroke-width="1.5"/>
+  <rect x="508" y="342" width="88" height="22" rx="6" fill="#202B47"/>
+  <text x="552" y="357" font-size="11" font-weight="700" fill="#7B93FF" text-anchor="middle">激活时锁定</text>
+  <rect x="508" y="372" width="64" height="22" rx="6" fill="#1C2640" stroke="#354880" stroke-width="1"/>
+  <text x="540" y="387" font-size="10.5" fill="#E3E8FF" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace">dataDir</text>
+  <rect x="580" y="372" width="72" height="22" rx="6" fill="#1C2640" stroke="#354880" stroke-width="1"/>
+  <text x="616" y="387" font-size="10.5" fill="#E3E8FF" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace">channels</text>
+  <rect x="660" y="372" width="66" height="22" rx="6" fill="#1C2640" stroke="#354880" stroke-width="1"/>
+  <text x="693" y="387" font-size="10.5" fill="#E3E8FF" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace">variant</text>
+  <text x="508" y="412" font-size="11.5" fill="#E3E8FF">首次激活时固定（含内存中重开的已完成协作）。</text>
+  <text x="508" y="428" font-size="11" fill="#A8B5D9">仅对新激活协作生效；不迁移已有消息板。</text>
+</svg>
