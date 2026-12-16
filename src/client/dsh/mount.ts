@@ -7,6 +7,7 @@ import { registerActivitySource } from './register-activity-source.ts'
 import { registerChatSlots } from './register-chat-slots.ts'
 import { registerSidebarSlots } from './register-sidebar-slots.ts'
 import { registerTurnSlots } from './register-turn-slots.ts'
+import { createSwarmSettingsController } from './settings-controller.ts'
 import type {} from './slots.ts'
 
 declare const swarmbeatMetadata: () => {
@@ -47,6 +48,8 @@ export function registerSwarmClientUi(ctx: ClientContext): void {
   ctx.effect(() => () => uiPrefsStore.dispose(), 'dsh-swarmbeat: ui preferences store')
 
   const navigation = createSwarmNavigation(ctx, syncStore)
+  const settingsController = createSwarmSettingsController(ctx)
+  ctx.effect(() => () => settingsController.dispose(), 'dsh-swarmbeat: settings controller')
 
   registerSidebarSlots({
     ctx,
@@ -66,6 +69,8 @@ export function registerSwarmClientUi(ctx: ClientContext): void {
     ctx,
     injectOpenBoard: navigation.injectOpenBoard,
     injectOpenSurface: navigation.injectOpenSurface,
+    settingsController,
+    fallbackT: t,
   })
   registerTurnSlots(ctx)
 }

@@ -4,7 +4,7 @@ import type {
 } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { ComponentType } from 'react'
 import * as clientPlugin from '@client'
-import { createClientTranslator } from './translator.ts'
+import { createClientTranslator, type ClientTestLocale } from './translator.ts'
 
 export interface RegisteredSlotDescriptor {
   readonly name: string
@@ -32,8 +32,20 @@ export interface SessionListSnapshot {
   readonly projectionsBySession: Record<string, { readonly values: Record<string, unknown> }>
 }
 
+export interface FakeConfigForm {
+  readonly getSnapshot: () => unknown
+  readonly subscribe: (listener: () => void) => () => void
+  readonly mutate: (ops: readonly unknown[], expectedRevision?: number) => Promise<boolean>
+}
+
+export interface FakeConfigFormsService {
+  readonly get: (entryId: string) => unknown
+}
+
 export interface ApplyClientPluginOptions {
   readonly getSessionList?: () => SessionListSnapshot
+  readonly configForms?: FakeConfigFormsService
+  readonly locale?: ClientTestLocale
 }
 
 export interface ClientSlotHarness {
@@ -43,6 +55,7 @@ export interface ClientSlotHarness {
   readonly openedResources: readonly string[]
   readonly getActivitySource: () => RegisteredActivitySource | undefined
   readonly notifySessionList: () => void
+  readonly emitCommandExecuted: (sessionId: string, name: string, result: unknown) => void
   readonly disposeEffects: () => void
 }
 
@@ -53,8 +66,10 @@ export function applyClientPlugin(options: ApplyClientPluginOptions = {}): Clien
   const openedResources: string[] = []
   const effectDisposers: Array<() => void> = []
   const sessionListeners = new Set<() => void>()
+  const eventListeners = new Map<string, Set<(...args: unknown[]) => void>>()
   let registeredActivitySource: RegisteredActivitySource | undefined
   const getSessionList = options.getSessionList ?? (() => ({ projectionsBySession: {} }))
+  const locale = options.locale ?? 'en'
 
   const collectEffect = (fn: () => (() => void) | void) => {
     const result = fn()
@@ -84,13 +99,56 @@ export function applyClientPlugin(options: ApplyClientPluginOptions = {}): Clien
 
   const mockCtx = {
     effect: collectEffect,
+    on: (eventName: string, listener: (...args: unknown[]) => void) => {
+      let listeners = eventListeners.get(eventName)
+      if (listeners === undefined) {
+        listeners = new Set()
+        eventListeners.set(eventName, listeners)
+      }
+      listeners.add(listener)
+      const dispose = () => {
+        const current = eventListeners.get(eventName)
+        if (current === undefined) return false
+        const removed = current.delete(listener)
+        if (current.size === 0) eventListeners.delete(eventName)
+        return removed
+      }
+      effectDisposers.push(() => {
+        dispose()
+      })
+      return dispose
+    },
     locale: {
       register: () => () => {},
-      bind: () => (key: string) => createClientTranslator('en')(key as never),
+      bind: () => (key: string) => createClientTranslator(locale)(key as never),
     },
     slots: slotRegistry,
     inject: (deps: readonly string[], fn: (scope: Record<string, unknown>) => void) => {
       if (deps.includes('sessionPanelActivities')) return () => {}
+      if (deps.includes('configForms')) {
+        if (options.configForms === undefined) return () => {}
+        const scopeDisposers: Array<() => void> = []
+        const scopeEffect = (effectFn: () => (() => void) | void) => {
+          const result = effectFn()
+          if (typeof result === 'function') {
+            scopeDisposers.push(result)
+            effectDisposers.push(result)
+          }
+          return result
+        }
+        fn({
+          configForms: options.configForms,
+          effect: scopeEffect,
+          get: (name: string) => (name === 'configForms' ? options.configForms : undefined),
+        })
+        return {
+          dispose: () => {
+            for (const dispose of scopeDisposers.splice(0, scopeDisposers.length)) {
+              dispose()
+            }
+          },
+        }
+      }
       fn({
         sidebarRight: {
           openResource: (address: string) => {
@@ -150,6 +208,13 @@ export function applyClientPlugin(options: ApplyClientPluginOptions = {}): Clien
     notifySessionList: () => {
       for (const listener of [...sessionListeners]) {
         listener()
+      }
+    },
+    emitCommandExecuted: (sessionId: string, name: string, result: unknown) => {
+      const listeners = eventListeners.get('command/executed')
+      if (listeners === undefined) return
+      for (const listener of [...listeners]) {
+        listener(sessionId, name, result)
       }
     },
     disposeEffects: () => {
