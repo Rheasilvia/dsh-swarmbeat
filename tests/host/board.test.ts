@@ -1141,6 +1141,291 @@ describe('board package', () => {
     board.close()
   })
 
+  it('ignores since, limit, and channel when seqs is supplied and enforces 32 KiB default page cap', async () => {
+    const { board } = setupBoard()
+    await board.createChannel({ name: 'parser', topic: 'parser', by: 'coordinator' })
+    await board.createChannel({ name: 'secret', topic: 'secret', by: 'coordinator' })
+    await board.subscribe({ name: 'alpha', channel: 'parser', by: 'coordinator' })
+    const mainPost = await board.append({ agent: 'coordinator', text: '@alpha main post' })
+    const secretPost = await board.append({
+      agent: 'coordinator',
+      text: 'unsubscribed secret',
+      channel: 'secret',
+    })
+    const parserPost = await board.append({
+      agent: 'coordinator',
+      text: 'parser post',
+      channel: 'parser',
+    })
+    const third = await board.append({ agent: 'coordinator', text: 'third ' + 'x'.repeat(50) })
+    const fourth = await board.append({ agent: 'coordinator', text: 'fourth ' + 'y'.repeat(50) })
+
+    const exact = board.read('alpha', {
+      seqs: [mainPost.seq, secretPost.seq, parserPost.seq],
+      channel: 'parser',
+      since: 100,
+      limit: 1,
+    })
+    expect(exact.messages.map((m) => m.seq)).toEqual([mainPost.seq, parserPost.seq])
+    expect(exact.trimmed).toBe(false)
+    expect(exact.cut_note).toBeNull()
+    expect(exact.missed_note).toBeNull()
+    expect(exact.note).toBeNull()
+    expect(board.member('alpha')?.last_read_seq).toBe(0)
+    expect(board.member('alpha')?.last_nudged_seq).toBe(0)
+
+    const seqUniverse = [mainPost.seq, parserPost.seq, third.seq, fourth.seq]
+    const trimmedSeqs = board.read('alpha', {
+      seqs: seqUniverse,
+      channel: 'parser',
+      since: 100,
+      limit: 1,
+      maxBytes: 180,
+    })
+    expect(trimmedSeqs.trimmed).toBe(true)
+    expect(trimmedSeqs.messages.length).toBeLessThan(seqUniverse.length)
+    expect(trimmedSeqs.cut_note).toBe(
+      `Only ${String(trimmedSeqs.messages.length)} of ${String(seqUniverse.length)} messages asked for fit in the output; ask for the rest by seqs.`,
+    )
+    expect(trimmedSeqs.cut_note).not.toContain('Pass channel')
+    expect(trimmedSeqs.missed_note).toBeNull()
+    expect(board.member('alpha')?.last_read_seq).toBe(0)
+
+    const capDir = makeTempDir()
+    const capBoard = new Board({ dir: capDir, swarmId: 'cap-32k', workspaceRoot: capDir })
+    capBoard.addMember({ name: 'coordinator', role: 'coordinator', conversation_id: 'c0' })
+    capBoard.addMember({ name: 'alpha', role: 'worker', conversation_id: 'c1', status: 'waiting' })
+    await capBoard.append({ agent: 'coordinator', text: 'a'.repeat(20_000) })
+    const singleFits = capBoard.read('alpha', { since: 0, advance: false })
+    expect(singleFits.trimmed).toBe(false)
+    expect(singleFits.messages).toHaveLength(1)
+
+    await capBoard.append({ agent: 'coordinator', text: 'b'.repeat(20_000) })
+    const pairTrims = capBoard.read('alpha', { since: 0, advance: false })
+    expect(pairTrims.trimmed).toBe(true)
+    expect(pairTrims.messages).toHaveLength(1)
+    expect(pairTrims.cut_note).toBe(
+      'Only the oldest 1 of 2 messages fit in the output; read on with since=1.',
+    )
+    capBoard.close()
+    board.close()
+  })
+
+  it('trims oldest-first for since reads, newest-tail for default reads, appends channel suffix, and clamps limit', async () => {
+    const { board } = setupBoard()
+    await board.createChannel({ name: 'parser', topic: 'parser', by: 'coordinator' })
+    await board.subscribe({ name: 'alpha', channel: 'parser', by: 'coordinator' })
+
+    const m1 = await board.append({ agent: 'coordinator', text: `first ${'x'.repeat(40)}` })
+    const m2 = await board.append({ agent: 'coordinator', text: `second ${'y'.repeat(40)}` })
+    const m3 = await board.append({ agent: 'coordinator', text: `third ${'z'.repeat(40)}` })
+    const m4 = await board.append({ agent: 'coordinator', text: `fourth ${'w'.repeat(40)}` })
+
+    const oldest = board.read('alpha', { since: 0, limit: 4, maxBytes: 180 })
+    expect(oldest.trimmed).toBe(true)
+    expect(oldest.messages.map((m) => m.seq)).toEqual([m1.seq])
+    expect(oldest.tail_from_seq).toBe(m1.seq)
+    expect(oldest.cut_note).toBe(
+      `Only the oldest 1 of 4 messages fit in the output; read on with since=${String(m1.seq)}.`,
+    )
+    expect(oldest.missed_note).toBeNull()
+    expect(oldest.note).toBe(oldest.cut_note)
+
+    const newest = board.read('alpha', { limit: 4, maxBytes: 180 })
+    expect(newest.trimmed).toBe(true)
+    expect(newest.messages.map((m) => m.seq)).toEqual([m4.seq])
+    expect(newest.tail_from_seq).toBe(m4.seq)
+    expect(newest.cut_note).toBe(
+      'Only the newest 1 of 4 messages fit in the output; read older ones with since.',
+    )
+    expect(newest.note).toBe(newest.cut_note)
+
+    const newestTwo = board.read('alpha', { limit: 4, maxBytes: 360 })
+    expect(newestTwo.trimmed).toBe(true)
+    expect(newestTwo.messages.map((m) => m.seq)).toEqual([m3.seq, m4.seq])
+    expect(newestTwo.tail_from_seq).toBe(m4.seq)
+    expect(newestTwo.cut_note).toBe(
+      'Only the newest 2 of 4 messages fit in the output; read older ones with since.',
+    )
+
+    const p1 = await board.append({
+      agent: 'coordinator',
+      text: `parser-1 ${'p'.repeat(40)}`,
+      channel: 'parser',
+    })
+    const p2 = await board.append({
+      agent: 'coordinator',
+      text: `parser-2 ${'q'.repeat(40)}`,
+      channel: 'parser',
+    })
+
+    const channelOldest = board.read('alpha', {
+      since: 0,
+      channel: 'parser',
+      limit: 2,
+      maxBytes: 180,
+    })
+    expect(channelOldest.trimmed).toBe(true)
+    expect(channelOldest.messages.map((m) => m.seq)).toEqual([p1.seq])
+    expect(channelOldest.cut_note).toBe(
+      `Only the oldest 1 of 2 messages fit in the output; read on with since=${String(p1.seq)}. Pass channel "parser" again.`,
+    )
+
+    const channelNewest = board.read('alpha', { channel: 'parser', limit: 2, maxBytes: 180 })
+    expect(channelNewest.trimmed).toBe(true)
+    expect(channelNewest.messages.map((m) => m.seq)).toEqual([p2.seq])
+    expect(channelNewest.cut_note).toBe(
+      'Only the newest 1 of 2 messages fit in the output; read older ones with since. Pass channel "parser" again.',
+    )
+
+    expect(board.read('alpha', { since: 99 }).tail_from_seq).toBe(99)
+    expect(board.read('alpha', { channel: 'empty' }).tail_from_seq).toBe(0)
+    expect(board.read('alpha', { since: m1.seq, limit: 0 }).messages.map((m) => m.seq)).toEqual([
+      m2.seq,
+    ])
+    expect(board.read('alpha', { since: m1.seq, limit: 2.9 }).messages.map((m) => m.seq)).toEqual([
+      m2.seq,
+      m3.seq,
+    ])
+
+    const singleOldest = board.read('alpha', { since: p1.seq, limit: 1, maxBytes: 50 })
+    expect(singleOldest.trimmed).toBe(true)
+    expect(singleOldest.messages.map((m) => m.seq)).toEqual([p2.seq])
+    expect(singleOldest.cut_note).toBe(
+      `Only the oldest 1 of 1 messages fit in the output; read on with since=${String(p2.seq)}.`,
+    )
+
+    const singleNewest = board.read('alpha', { limit: 1, maxBytes: 50 })
+    expect(singleNewest.trimmed).toBe(true)
+    expect(singleNewest.messages.map((m) => m.seq)).toEqual([p2.seq])
+    expect(singleNewest.cut_note).toBe(
+      'Only the newest 1 of 1 messages fit in the output; read older ones with since.',
+    )
+
+    board.close()
+  })
+
+  it('advances MarkSeen cursors only on contiguous unfiltered since reads and computes missed_note after advance', async () => {
+    const { board } = setupBoard()
+    await board.createChannel({ name: 'parser', topic: 'parser', by: 'coordinator' })
+    await board.subscribe({ name: 'alpha', channel: 'parser', by: 'coordinator' })
+
+    const ordinary = await board.append({ agent: 'coordinator', text: 'initial ordinary note' })
+    const mention1 = await board.append({
+      agent: 'coordinator',
+      text: `@alpha handle first ${'a'.repeat(50)}`,
+    })
+    const selfPost = await board.append({
+      agent: 'alpha',
+      text: 'alpha self post',
+      channel: 'main',
+    })
+    const parserMention = await board.append({
+      agent: 'coordinator',
+      text: '@#parser channel mention',
+      channel: 'parser',
+    })
+    const mention2 = await board.append({
+      agent: 'coordinator',
+      text: `@alpha handle second ${'b'.repeat(50)}`,
+    })
+
+    const newestPage = board.read('alpha', { limit: 2 })
+    expect(newestPage.messages.map((m) => m.seq)).toEqual([parserMention.seq, mention2.seq])
+    expect(board.member('alpha')?.last_read_seq).toBe(0)
+    expect(board.member('alpha')?.last_nudged_seq).toBe(0)
+    expect(newestPage.missed_note).toBe(
+      `Unread #${String(mention1.seq)} calls on you and is not on this page; more after it may too. Read on from it with since=${String(mention1.seq - 1)} until you reach the head before you swarm_wait.`,
+    )
+    expect(newestPage.note).toBe(newestPage.missed_note)
+
+    const mainFilterPage = board.read('alpha', { since: 0, channel: 'main' })
+    expect(mainFilterPage.messages.length).toBeGreaterThan(0)
+    expect(board.member('alpha')?.last_read_seq).toBe(0)
+    expect(board.member('alpha')?.last_nudged_seq).toBe(0)
+
+    const parserFilterPage = board.read('alpha', { since: 0, channel: 'parser' })
+    expect(parserFilterPage.messages.map((m) => m.seq)).toEqual([parserMention.seq])
+    expect(board.member('alpha')?.last_read_seq).toBe(0)
+    expect(board.member('alpha')?.last_nudged_seq).toBe(0)
+
+    const wildcardAllPage = board.read('alpha', { since: 0, channel: '*' })
+    expect(wildcardAllPage.messages).toHaveLength(5)
+    expect(wildcardAllPage.missed_note).toBeNull()
+    expect(board.member('alpha')?.last_read_seq).toBe(0)
+    expect(board.member('alpha')?.last_nudged_seq).toBe(0)
+
+    const wildcardSkipPage = board.read('alpha', { since: mention1.seq, channel: '*' })
+    expect(wildcardSkipPage.messages.map((m) => m.seq)).toEqual([
+      selfPost.seq,
+      parserMention.seq,
+      mention2.seq,
+    ])
+    expect(wildcardSkipPage.missed_note).toBe(
+      `Unread #${String(mention1.seq)} calls on you and is not on this page; more after it may too. Read on from it with since=${String(mention1.seq - 1)} until you reach the head before you swarm_wait.`,
+    )
+    expect(board.member('alpha')?.last_read_seq).toBe(0)
+    expect(board.member('alpha')?.last_nudged_seq).toBe(0)
+
+    const seqsPage = board.read('alpha', { seqs: [parserMention.seq, mention2.seq] })
+    expect(seqsPage.messages.map((m) => m.seq)).toEqual([parserMention.seq, mention2.seq])
+    expect(board.member('alpha')?.last_read_seq).toBe(0)
+    expect(board.member('alpha')?.last_nudged_seq).toBe(0)
+    expect(seqsPage.missed_note).toBe(
+      `Unread #${String(mention1.seq)} calls on you and is not on this page; more after it may too. Read on from it with since=${String(mention1.seq - 1)} until you reach the head before you swarm_wait.`,
+    )
+
+    const skippedPage = board.read('alpha', { since: mention1.seq })
+    expect(skippedPage.messages.map((m) => m.seq)).toEqual([
+      selfPost.seq,
+      parserMention.seq,
+      mention2.seq,
+    ])
+    expect(board.member('alpha')?.last_read_seq).toBe(0)
+    expect(board.member('alpha')?.last_nudged_seq).toBe(0)
+    expect(skippedPage.missed_note).toBe(
+      `Unread #${String(mention1.seq)} calls on you and is not on this page; more after it may too. Read on from it with since=${String(mention1.seq - 1)} until you reach the head before you swarm_wait.`,
+    )
+
+    const noAdvance = board.read('alpha', { since: ordinary.seq, limit: 1, advance: false })
+    expect(noAdvance.messages.map((m) => m.seq)).toEqual([mention1.seq])
+    expect(board.member('alpha')?.last_read_seq).toBe(0)
+    expect(board.member('alpha')?.last_nudged_seq).toBe(0)
+    expect(noAdvance.missed_note).toBe(
+      `Unread #${String(parserMention.seq)} calls on you and is not on this page; more after it may too. Read on from it with since=${String(parserMention.seq - 1)} until you reach the head before you swarm_wait.`,
+    )
+
+    const trimmedAdvance = board.read('alpha', { since: ordinary.seq, limit: 4, maxBytes: 220 })
+    expect(trimmedAdvance.trimmed).toBe(true)
+    expect(trimmedAdvance.messages.map((m) => m.seq)).toEqual([mention1.seq])
+    expect(trimmedAdvance.tail_from_seq).toBe(mention1.seq)
+    expect(board.member('alpha')?.last_read_seq).toBe(mention1.seq)
+    expect(board.member('alpha')?.last_nudged_seq).toBe(mention1.seq)
+    expect(trimmedAdvance.cut_note).toBe(
+      `Only the oldest 1 of 4 messages fit in the output; read on with since=${String(mention1.seq)}.`,
+    )
+    expect(trimmedAdvance.missed_note).toBe(
+      `Unread #${String(parserMention.seq)} calls on you and is not on this page; more after it may too. Read on from it with since=${String(parserMention.seq - 1)} until you reach the head before you swarm_wait.`,
+    )
+    expect(trimmedAdvance.note).toBe(`${trimmedAdvance.cut_note}\n${trimmedAdvance.missed_note}`)
+
+    const skipSelfPage = board.read('alpha', { since: selfPost.seq })
+    expect(skipSelfPage.messages.map((m) => m.seq)).toEqual([parserMention.seq, mention2.seq])
+    expect(board.member('alpha')?.last_read_seq).toBe(mention2.seq)
+    expect(board.member('alpha')?.last_nudged_seq).toBe(mention2.seq)
+    expect(skipSelfPage.cut_note).toBeNull()
+    expect(skipSelfPage.missed_note).toBeNull()
+    expect(skipSelfPage.note).toBeNull()
+
+    board.updateMemberMetadata('alpha', { last_nudged_seq: 1 })
+    const backwardRead = board.read('alpha', { since: 0, limit: 1 })
+    expect(backwardRead.tail_from_seq).toBe(ordinary.seq)
+    expect(board.member('alpha')?.last_read_seq).toBe(mention2.seq)
+    expect(board.member('alpha')?.last_nudged_seq).toBe(1)
+
+    board.close()
+  })
+
   it('includes tail_from_seq and per-member unread and last_park_blocked_seq on status and projection', async () => {
     const { board } = setupBoard()
     expect(board.status().tail_from_seq).toBe(0)

@@ -132,6 +132,8 @@ export interface ReadBoardResult {
   readonly head: number
   readonly tail_from_seq: number
   readonly trimmed: boolean
+  readonly cut_note: string | null
+  readonly missed_note: string | null
   readonly note: string | null
 }
 

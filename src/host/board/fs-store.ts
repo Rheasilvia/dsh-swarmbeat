@@ -65,21 +65,41 @@ export interface FitMessagesResult<T> {
   readonly trimmed: boolean
 }
 
-export function fitMessages<T>(messages: readonly T[], maxBytes: number): FitMessagesResult<T> {
-  if (messages.length === 0) {
-    return { messages: [], trimmed: false }
+function fitMessagesInOrder<T>(
+  messages: readonly T[],
+  maxBytes: number,
+  fromNewest: boolean,
+): FitMessagesResult<T> {
+  if (messages.length === 0 || !Number.isFinite(maxBytes) || maxBytes <= 0) {
+    return { messages, trimmed: false }
   }
   const kept: T[] = []
-  let total = 0
-  for (let index = 0; index < messages.length; index++) {
+  let total = 2
+  const count = messages.length
+  for (let offset = 0; offset < count; offset += 1) {
+    const index = fromNewest ? count - 1 - offset : offset
     const msg = messages[index]
     if (msg === undefined) continue
     const size = byteLength(JSON.stringify(msg)) + 1
-    if (kept.length > 0 && total + size > maxBytes) {
-      return { messages: kept, trimmed: true }
+    if (total + size > maxBytes) {
+      if (kept.length === 0) {
+        kept.push(msg)
+      }
+      return { messages: fromNewest ? kept.reverse() : kept, trimmed: true }
     }
     kept.push(msg)
     total += size
   }
-  return { messages: kept, trimmed: false }
+  return { messages: fromNewest ? kept.reverse() : kept, trimmed: false }
+}
+
+export function fitMessages<T>(messages: readonly T[], maxBytes: number): FitMessagesResult<T> {
+  return fitMessagesInOrder(messages, maxBytes, false)
+}
+
+export function fitMessagesNewest<T>(
+  messages: readonly T[],
+  maxBytes: number,
+): FitMessagesResult<T> {
+  return fitMessagesInOrder(messages, maxBytes, true)
 }

@@ -306,12 +306,21 @@ const BOARD_TOOL_COMMANDS: {
         const text = ctx.board.formatMonitorStatus(status, { channels: ctx.channelsEnabled })
         return { ok: true as const, status, text }
       }
+      const beforeRead = actor.last_read_seq
+      const beforeNudged = actor.last_nudged_seq
       const page: ReadBoardResult = ctx.board.read(actor.name, {
         since: input.since ?? null,
         limit: input.limit ?? 20,
         seqs: input.seqs ?? null,
         channel: input.channel ?? null,
       })
+      const after = ctx.board.member(actor.name)
+      if (
+        after !== null &&
+        (after.last_read_seq !== beforeRead || after.last_nudged_seq !== beforeNudged)
+      ) {
+        ctx.emitStateChanged()
+      }
       return { ok: true as const, ...page }
     },
   }) satisfies AnyCommandSpec<SwarmReadBoardToolOutcome>,
