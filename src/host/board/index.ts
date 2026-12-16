@@ -5,6 +5,7 @@ import {
   type RateLimitDecision,
   type RateLimiterOptions,
 } from './rate-limiter.ts'
+import { readPersistedSwarmStatus, type MountRecoveryReport } from './recovery.ts'
 import {
   formatMonitorStatusMarkdown,
   formatSwarmStatusMarkdown,
@@ -19,11 +20,18 @@ import type {
   BoardOptions,
   BoardSnapshot,
   MemberMetadataPatch,
+  PersistedSwarmStatus,
   ReadBoardOptions,
   ReadBoardResult,
 } from './types.ts'
 
-export { Board, formatMonitorStatusMarkdown, formatSwarmStatusMarkdown, RateLimiter }
+export {
+  Board,
+  formatMonitorStatusMarkdown,
+  formatSwarmStatusMarkdown,
+  RateLimiter,
+  readPersistedSwarmStatus,
+}
 export type {
   AddMemberInput,
   AppendPostInput,
@@ -32,6 +40,8 @@ export type {
   BoardRateLimiter,
   BoardSnapshot,
   MemberMetadataPatch,
+  MountRecoveryReport,
+  PersistedSwarmStatus,
   RateLimitDecision,
   RateLimiterOptions,
   ReadBoardOptions,

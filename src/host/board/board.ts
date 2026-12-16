@@ -21,6 +21,7 @@ import {
   visibleMessagesForMember,
 } from './queries.ts'
 import { sharedRateLimiter, type BoardRateLimiter } from './rate-limiter.ts'
+import type { MountRecoveryReport } from './recovery.ts'
 import { BoardRoster } from './roster.ts'
 import {
   buildBoardSnapshot,
@@ -89,6 +90,9 @@ export class Board {
       membersFile: this.membersFile,
       runtimeFile: this.runtimeFile,
       recoverOnMount,
+      ...(options.liveMemberStates !== undefined
+        ? { liveMemberStates: options.liveMemberStates }
+        : {}),
       onChange: emitChange,
     })
     this.channelRegistry = new ChannelRegistry({
@@ -115,6 +119,10 @@ export class Board {
 
   get finished(): boolean {
     return this.roster.finished
+  }
+
+  get mountRecovery(): MountRecoveryReport {
+    return this.roster.mountRecovery
   }
 
   onPost(listener: (message: DecoratedBoardMessage) => void): () => void {

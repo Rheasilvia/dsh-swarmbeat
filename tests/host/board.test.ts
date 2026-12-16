@@ -9,7 +9,7 @@ import {
   SwarmProjectionSnapshotSchema,
   type SwarmMemberRole,
 } from '@shared'
-import { Board, RateLimiter } from '@host/board'
+import { Board, RateLimiter, readPersistedSwarmStatus } from '@host/board'
 
 const createdDirs: string[] = []
 
@@ -1651,5 +1651,231 @@ describe('board package', () => {
       '`@legacy-failed` addressed nobody (inactive member)',
     ])
     board.close()
+  })
+
+  it('probes persisted swarm status without creating missing directories and classifies mount recovery buckets while preserving live workers', () => {
+    const parent = makeTempDir()
+    const missingDir = join(parent, 'does-not-exist')
+    expect(readPersistedSwarmStatus(missingDir)).toBe('missing')
+    expect(existsSync(missingDir)).toBe(false)
+
+    const boardDir = join(parent, 'swarm-mount-buckets')
+    const seed = new Board({ dir: boardDir, swarmId: 'mount-buckets', workspaceRoot: parent })
+    expect(seed.mountRecovery).toEqual({
+      recovered: false,
+      mutated: false,
+      interrupted: [],
+      waiting: [],
+      paused: [],
+      live: [],
+      hasStoppedWorkers: false,
+    })
+    seed.addMember({
+      name: 'coordinator',
+      role: 'coordinator',
+      conversation_id: 'root',
+      status: 'waiting',
+      boardToolsUnlocked: false,
+    })
+    seed.addMember({
+      name: 'worker-working',
+      role: 'worker',
+      conversation_id: 's-working',
+      dsh_session_id: 's-working',
+      status: 'working',
+      phase: 'running',
+      wake_mode: 'working',
+    })
+    seed.addMember({
+      name: 'worker-paused',
+      role: 'worker',
+      conversation_id: 's-paused',
+      dsh_session_id: 's-paused',
+      status: 'waiting',
+      phase: 'paused',
+      paused: true,
+    })
+    seed.addMember({
+      name: 'worker-waiting',
+      role: 'worker',
+      conversation_id: 's-waiting',
+      dsh_session_id: 's-waiting',
+      status: 'waiting',
+      phase: 'waiting',
+      wake_mode: 'mentions',
+      wait_since: 3,
+      last_read_seq: 3,
+    })
+    seed.addMember({
+      name: 'worker-live-run',
+      role: 'worker',
+      conversation_id: 's-live-run',
+      dsh_session_id: 's-live-run',
+      status: 'working',
+      phase: 'running',
+      wake_mode: 'working',
+    })
+    seed.addMember({
+      name: 'worker-live-idle',
+      role: 'worker',
+      conversation_id: 's-live-idle',
+      dsh_session_id: 's-live-idle',
+      status: 'working',
+      phase: 'running',
+      wake_mode: 'working',
+      last_read_seq: 5,
+    })
+    seed.addMember({
+      name: 'worker-killed',
+      role: 'worker',
+      conversation_id: 's-killed',
+      dsh_session_id: 's-killed',
+      status: 'stopped',
+      phase: 'killed',
+      killed: true,
+    })
+    expect(readPersistedSwarmStatus(boardDir)).toBe('unfinished')
+    seed.close()
+
+    const liveMemberStates = new Map<string, 'idle' | 'running'>([
+      ['s-live-run', 'running'],
+      ['s-live-idle', 'idle'],
+    ])
+    const mounted = new Board({
+      dir: boardDir,
+      swarmId: 'mount-buckets',
+      workspaceRoot: parent,
+      liveMemberStates,
+    })
+    expect(mounted.mountRecovery).toEqual({
+      recovered: true,
+      mutated: true,
+      interrupted: ['worker-working'],
+      waiting: ['worker-waiting'],
+      paused: ['worker-paused'],
+      live: ['worker-live-run', 'worker-live-idle'],
+      hasStoppedWorkers: true,
+    })
+    expect(mounted.member('worker-working')).toMatchObject({
+      status: 'stopped',
+      phase: 'stopped',
+      wake_mode: 'mentions',
+      wait_since: 0,
+      paused: false,
+    })
+    expect(mounted.member('worker-paused')).toMatchObject({
+      status: 'stopped',
+      phase: 'stopped',
+      paused: false,
+    })
+    expect(mounted.member('worker-waiting')).toMatchObject({
+      status: 'stopped',
+      phase: 'stopped',
+    })
+    expect(mounted.member('worker-live-run')).toMatchObject({
+      status: 'working',
+      phase: 'running',
+      wake_mode: 'working',
+      wait_since: 0,
+      paused: false,
+    })
+    expect(mounted.member('worker-live-idle')).toMatchObject({
+      status: 'waiting',
+      phase: 'waiting',
+      wake_mode: 'mentions',
+      wait_since: 5,
+      paused: false,
+    })
+    expect(mounted.member('coordinator')?.boardToolsUnlocked).toBe(true)
+
+    mounted.setFinished(true)
+    expect(readPersistedSwarmStatus(boardDir)).toBe('finished')
+    mounted.close()
+
+    const finishedMount = new Board({
+      dir: boardDir,
+      swarmId: 'mount-buckets',
+      workspaceRoot: parent,
+    })
+    expect(finishedMount.mountRecovery).toEqual({
+      recovered: false,
+      mutated: false,
+      interrupted: [],
+      waiting: [],
+      paused: [],
+      live: [],
+      hasStoppedWorkers: false,
+    })
+    finishedMount.close()
+  })
+
+  it('syncs a persisted working coordinator to waiting on offline or idle mount while keeping running coordinators working', () => {
+    const parent = makeTempDir()
+    const boardDir = join(parent, 'swarm-coord-recovery')
+    const seed = new Board({ dir: boardDir, swarmId: 'coord-recovery', workspaceRoot: parent })
+    seed.addMember({
+      name: 'coordinator',
+      role: 'coordinator',
+      conversation_id: 'root-coord',
+      dsh_session_id: 'root-coord',
+      status: 'working',
+      phase: 'running',
+      wake_mode: 'working',
+      wait_since: 0,
+      last_read_seq: 4,
+      boardToolsUnlocked: false,
+    })
+    seed.transitionMember('coordinator', { type: 'mark_unlock_pending' })
+    seed.close()
+
+    const mountedRunning = new Board({
+      dir: boardDir,
+      swarmId: 'coord-recovery',
+      workspaceRoot: parent,
+      liveMemberStates: new Map([['root-coord', 'running']]),
+    })
+    expect(mountedRunning.mountRecovery.recovered).toBe(true)
+    expect(mountedRunning.mountRecovery.mutated).toBe(true)
+    expect(mountedRunning.member('coordinator')).toMatchObject({
+      status: 'working',
+      phase: 'running',
+      wake_mode: 'working',
+      wait_since: 0,
+      boardToolsUnlocked: true,
+      board_tools_unlock_pending: false,
+    })
+    mountedRunning.close()
+
+    const mountedIdle = new Board({
+      dir: boardDir,
+      swarmId: 'coord-recovery',
+      workspaceRoot: parent,
+      liveMemberStates: new Map([['root-coord', 'idle']]),
+    })
+    expect(mountedIdle.mountRecovery.recovered).toBe(true)
+    expect(mountedIdle.mountRecovery.mutated).toBe(true)
+    expect(mountedIdle.member('coordinator')).toMatchObject({
+      status: 'waiting',
+      phase: 'waiting',
+      wake_mode: 'mentions',
+      wait_since: 4,
+      boardToolsUnlocked: true,
+    })
+    mountedIdle.close()
+
+    const mountedSteady = new Board({
+      dir: boardDir,
+      swarmId: 'coord-recovery',
+      workspaceRoot: parent,
+    })
+    expect(mountedSteady.mountRecovery.recovered).toBe(true)
+    expect(mountedSteady.mountRecovery.mutated).toBe(false)
+    expect(mountedSteady.member('coordinator')).toMatchObject({
+      status: 'waiting',
+      phase: 'waiting',
+      wake_mode: 'mentions',
+      wait_since: 4,
+    })
+    mountedSteady.close()
   })
 })

@@ -15,23 +15,15 @@ import {
   type SwarmMemberRecord,
 } from '@shared'
 import { nowIso, readJson, writeJsonAtomic } from './fs-store.ts'
-import { recoverRosterOnMount } from './recovery.ts'
+import { recoverRosterOnMount, type MountRecoveryReport } from './recovery.ts'
 import {
   NATIVE_KEY_SET,
   parseRuntimeWorkspaces,
   type AddMemberInput,
+  type BoardRosterOptions,
   type MemberMetadataPatch,
   type MutableMemberRecord,
 } from './types.ts'
-
-export interface BoardRosterOptions {
-  readonly swarmId: string
-  readonly workspaceRoot: string
-  readonly membersFile: string
-  readonly runtimeFile: string
-  readonly recoverOnMount?: boolean
-  readonly onChange: () => void
-}
 
 function pickNativeMember(member: MutableMemberRecord): NativeMemberRecord {
   return {
@@ -83,6 +75,7 @@ export class BoardRoster {
   readonly runtimeFile: string
   readonly createdAt: string
   readonly membersMap = new Map<string, MutableMemberRecord>()
+  readonly mountRecovery: MountRecoveryReport
 
   private titleValue: string
   private finishedFlag: boolean
@@ -107,10 +100,14 @@ export class BoardRoster {
     this.createdAt = diskRuntime.created_at
     this.finishedFlag = Boolean(diskRuntime.finished)
     this.hydrateMembersFromDisk(diskRoster, diskRuntime)
-    if (options.recoverOnMount === true) {
-      if (recoverRosterOnMount(this.membersMap, this.finishedFlag)) {
-        this.persistAll()
-      }
+    this.mountRecovery = recoverRosterOnMount(this.membersMap, this.finishedFlag, {
+      enabled: options.recoverOnMount === true,
+      ...(options.liveMemberStates !== undefined
+        ? { liveMemberStates: options.liveMemberStates }
+        : {}),
+    })
+    if (this.mountRecovery.mutated) {
+      this.persistAll()
     }
   }
 

@@ -165,6 +165,7 @@ function createInMemorySession(
 
 interface MockAgentHandle {
   readonly agent: Agent
+  readonly setStatus: (status: 'idle' | 'running') => void
   readonly tools: Map<string, ToolDefinition>
   readonly restrictions: ToolRestriction[]
   readonly promptSections: Map<
@@ -215,6 +216,7 @@ function createMockHarness(
   const createdListeners: Array<
     (payload: { agent: Agent; source: 'startup' | 'resume' }) => Promise<void> | void
   > = []
+  const disposedListeners: Array<(payload: { agent: Agent }) => void> = []
   const routes = new Map<string, ConnectionFetchRoute>()
   const commands = new Map<string, CommandDefinition>()
   const projections = new Map<string, ProjectionDefinition<'agySwarm', unknown>>()
@@ -251,6 +253,7 @@ function createMockHarness(
     const statusListeners: MockAgentHandle['statusListeners'] = []
     const sessionEventListeners: MockAgentHandle['sessionEventListeners'] = []
     const requestErrorListeners: MockAgentHandle['requestErrorListeners'] = []
+    let currentStatus: 'idle' | 'running' = 'idle'
     let currentSelection: ModelSelection = {
       provider: options.provider ?? 'mock',
       model: options.model ?? 'mock-fast',
@@ -300,7 +303,9 @@ function createMockHarness(
       id: sessionId as SessionId,
       options,
       session,
-      status: 'idle' as const,
+      get status() {
+        return currentStatus
+      },
       ctx: agentCtx as unknown as Context,
       model: {
         current: () => currentSelection,
@@ -337,6 +342,9 @@ function createMockHarness(
 
     const handle: MockAgentHandle = {
       agent,
+      setStatus: (status) => {
+        currentStatus = status
+      },
       tools,
       restrictions,
       promptSections,
@@ -417,6 +425,7 @@ function createMockHarness(
     },
     agents: {
       get: (id: string) => agents.get(id)?.agent,
+      list: () => [...agents.values()].map((handle) => handle.agent),
       create: async (opts: CreateAgentOptions) => {
         agentCreates.push(opts)
         hooks.onAgentCreate?.(opts)
@@ -552,8 +561,20 @@ function createMockHarness(
   const originalOn = ctx.on.bind(ctx)
   ctx.on = ((event: string, listener: (...args: never[]) => unknown) => {
     if (event === 'agent/created') {
-      createdListeners.push(listener as (typeof createdListeners)[number])
-      return () => {}
+      const fn = listener as (typeof createdListeners)[number]
+      createdListeners.push(fn)
+      return () => {
+        const idx = createdListeners.indexOf(fn)
+        if (idx >= 0) createdListeners.splice(idx, 1)
+      }
+    }
+    if (event === 'agent/disposed') {
+      const fn = listener as (typeof disposedListeners)[number]
+      disposedListeners.push(fn)
+      return () => {
+        const idx = disposedListeners.indexOf(fn)
+        if (idx >= 0) disposedListeners.splice(idx, 1)
+      }
     }
     return originalOn(event as never, listener as never)
   }) as typeof ctx.on
@@ -570,6 +591,16 @@ function createMockHarness(
     workingDirCalls,
     writableRoots,
     createMockAgent,
+    emitAgentCreated: async (agent: Agent, source: 'startup' | 'resume') => {
+      for (const listener of [...createdListeners]) {
+        await listener({ agent, source })
+      }
+    },
+    emitAgentDisposed: (agent: Agent) => {
+      for (const listener of [...disposedListeners]) {
+        listener({ agent })
+      }
+    },
   }
 }
 
@@ -1711,6 +1742,688 @@ describe('host package', () => {
     expect(resumedWorker1.tools.has('swarm_wait')).toBe(true)
     expect(orch2.board.member('worker-1')?.status).toBe('working')
     expect(mock2.agentResumes).toHaveLength(1)
+  })
+
+  describe('restart recovery auto-rehydration', () => {
+    async function seedPersistedSwarm(options: {
+      readonly workspaceDir: string
+      readonly rootId: string
+      readonly dataDir: string
+      readonly finish?: boolean
+    }): Promise<{ readonly workerId: string }> {
+      const ctx1 = new Context()
+      const mock1 = createMockHarness(ctx1, options.workspaceDir)
+      await ctx1.plugin(hostPlugin, {
+        enabled: true,
+        dataDir: options.dataDir,
+        maxLiveWorkers: 8,
+        defaultWorkspaceMode: 'inherit',
+      })
+      await ctx1.plugin(toolsPlugin)
+      await ctx1.plugin(commandsPlugin)
+
+      const root1 = mock1.createMockAgent(options.rootId)
+      await mock1.commands.get('swarmit')!.handler({
+        commandId: `cmd-seed-${options.rootId}` as never,
+        agent: root1.agent,
+        rawInput: 'work before restart',
+        attachments: [],
+        signal: new AbortController().signal,
+      } as CommandInvocation)
+
+      const exec1 = {
+        agent: root1.agent,
+        signal: new AbortController().signal,
+        concludeTurn: vi.fn(),
+      } as unknown as ToolRunContext
+      await root1.tools
+        .get('swarm')!
+        .execute({ action: 'add', name: 'worker-1', brief: 'work before restart' }, exec1)
+
+      const orch1 = ctx1.agySwarm.getSwarm(options.rootId)!
+      const workerId = orch1.board.member('worker-1')!.dsh_session_id!
+      if (options.finish === true) {
+        for (const listener of root1.statusListeners) {
+          listener({ agent: root1.agent, status: 'running' })
+        }
+        await root1.tools.get('post_message')!.execute({ text: '[done] all done' }, exec1)
+        expect(orch1.board.finished).toBe(true)
+      } else {
+        expect(orch1.board.finished).toBe(false)
+      }
+
+      await ctx1.fiber.dispose()
+      return { workerId }
+    }
+
+    it('auto-rehydrates unfinished swarm when root session resumes without a slash command', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-auto-resume-'))
+      const ws = join(root, 'ws')
+      const dataDir = join(root, 'data')
+      mkdirSync(ws, { recursive: true })
+      dirs.push(root)
+
+      await seedPersistedSwarm({
+        workspaceDir: ws,
+        rootId: 'root-auto-resume',
+        dataDir,
+      })
+
+      const ctx2 = new Context()
+      contexts.push(ctx2)
+      const mock2 = createMockHarness(ctx2, ws)
+      await ctx2.plugin(hostPlugin, {
+        enabled: true,
+        dataDir,
+        maxLiveWorkers: 8,
+        defaultWorkspaceMode: 'inherit',
+      })
+      await ctx2.plugin(toolsPlugin)
+      await ctx2.plugin(commandsPlugin)
+
+      await ctx2.agents.resume({ resumeSessionId: 'root-auto-resume' as SessionId })
+
+      expect(ctx2.agySwarm.getSwarm('root-auto-resume')).not.toBeNull()
+      const root2 = mock2.agents.get('root-auto-resume')!
+      expect(root2.tools.has('swarm')).toBe(true)
+      expect(root2.tools.has('post_message')).toBe(true)
+      expect(root2.tools.has('read_board')).toBe(true)
+      expect(root2.tools.has('swarm_wait')).toBe(true)
+      expect(root2.restrictions.length).toBeGreaterThan(0)
+    })
+
+    it('rehydrates already-live root session when plugin starts after session resume', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-live-on-init-'))
+      const ws = join(root, 'ws')
+      const dataDir = join(root, 'data')
+      mkdirSync(ws, { recursive: true })
+      dirs.push(root)
+
+      await seedPersistedSwarm({
+        workspaceDir: ws,
+        rootId: 'root-live-on-init',
+        dataDir,
+      })
+
+      const ctx2 = new Context()
+      contexts.push(ctx2)
+      const mock2 = createMockHarness(ctx2, ws)
+      const root2 = mock2.createMockAgent('root-live-on-init')
+
+      await ctx2.plugin(hostPlugin, {
+        enabled: true,
+        dataDir,
+        maxLiveWorkers: 8,
+        defaultWorkspaceMode: 'inherit',
+      })
+      await ctx2.plugin(toolsPlugin)
+      await ctx2.plugin(commandsPlugin)
+
+      await vi.waitFor(() => {
+        expect(ctx2.agySwarm.getSwarm('root-live-on-init')).not.toBeNull()
+      })
+      expect(root2.tools.has('read_board')).toBe(true)
+      expect(root2.restrictions.length).toBeGreaterThan(0)
+    })
+
+    it('re-composes already-live worker when woken after host restart', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-live-worker-'))
+      const ws = join(root, 'ws')
+      const dataDir = join(root, 'data')
+      mkdirSync(ws, { recursive: true })
+      dirs.push(root)
+
+      const { workerId } = await seedPersistedSwarm({
+        workspaceDir: ws,
+        rootId: 'root-live-worker',
+        dataDir,
+      })
+
+      const ctx2 = new Context()
+      contexts.push(ctx2)
+      const mock2 = createMockHarness(ctx2, ws)
+      await ctx2.plugin(hostPlugin, {
+        enabled: true,
+        dataDir,
+        maxLiveWorkers: 8,
+        defaultWorkspaceMode: 'inherit',
+      })
+      await ctx2.plugin(toolsPlugin)
+      await ctx2.plugin(commandsPlugin)
+
+      const root2 = mock2.createMockAgent('root-live-worker')
+      mock2.persistedHeaders.set(workerId, {
+        parentSession: 'root-live-worker' as SessionId,
+        origin: 'subagent',
+        delegationDepth: 1,
+      })
+      await ctx2.agents.resume({ resumeSessionId: workerId as SessionId })
+      expect(mock2.agents.get(workerId)!.tools.size).toBe(0)
+
+      await mock2.commands.get('beat')!.handler({
+        commandId: 'cmd-live-worker-reopen' as never,
+        agent: root2.agent,
+        rawInput: 'continue after restart',
+        attachments: [],
+        signal: new AbortController().signal,
+      } as CommandInvocation)
+
+      for (const listener of root2.statusListeners) {
+        listener({ agent: root2.agent, status: 'running' })
+      }
+      const exec2 = {
+        agent: root2.agent,
+        signal: new AbortController().signal,
+        concludeTurn: vi.fn(),
+      } as unknown as ToolRunContext
+      await root2.tools.get('post_message')!.execute({ text: '@worker-1 please continue' }, exec2)
+
+      await vi.waitFor(() => {
+        expect(mock2.agents.get(workerId)?.followups.length ?? 0).toBeGreaterThan(0)
+      })
+      const worker1 = mock2.agents.get(workerId)!
+      expect(worker1.tools.has('swarm')).toBe(true)
+      expect(worker1.tools.has('post_message')).toBe(true)
+      expect(worker1.tools.has('read_board')).toBe(true)
+      expect(worker1.tools.has('swarm_wait')).toBe(true)
+    })
+
+    it('does not auto-activate a finished swarm when root session resumes', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-finished-resume-'))
+      const ws = join(root, 'ws')
+      const dataDir = join(root, 'data')
+      mkdirSync(ws, { recursive: true })
+      dirs.push(root)
+
+      await seedPersistedSwarm({
+        workspaceDir: ws,
+        rootId: 'root-finished-resume',
+        dataDir,
+        finish: true,
+      })
+
+      const ctx2 = new Context()
+      contexts.push(ctx2)
+      const mock2 = createMockHarness(ctx2, ws)
+      await ctx2.plugin(hostPlugin, {
+        enabled: true,
+        dataDir,
+        maxLiveWorkers: 8,
+        defaultWorkspaceMode: 'inherit',
+      })
+      await ctx2.plugin(toolsPlugin)
+      await ctx2.plugin(commandsPlugin)
+
+      await ctx2.agents.resume({ resumeSessionId: 'root-finished-resume' as SessionId })
+
+      expect(ctx2.agySwarm.getSwarm('root-finished-resume')).toBeNull()
+      const root2 = mock2.agents.get('root-finished-resume')!
+      expect(root2.tools.size).toBe(0)
+      expect(root2.restrictions).toHaveLength(0)
+    })
+
+    it('does not auto-activate when disabled, ignores startup creation, and creates no swarm dir for unrelated sessions', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-disabled-startup-'))
+      const ws = join(root, 'ws')
+      const dataDir = join(root, 'data')
+      mkdirSync(ws, { recursive: true })
+      dirs.push(root)
+
+      await seedPersistedSwarm({
+        workspaceDir: ws,
+        rootId: 'root-disabled-resume',
+        dataDir,
+      })
+
+      const ctxDisabled = new Context()
+      contexts.push(ctxDisabled)
+      const mockDisabled = createMockHarness(ctxDisabled, ws)
+      await ctxDisabled.plugin(hostPlugin, {
+        enabled: false,
+        dataDir,
+        maxLiveWorkers: 8,
+        defaultWorkspaceMode: 'inherit',
+      })
+      await ctxDisabled.plugin(toolsPlugin)
+      await ctxDisabled.plugin(commandsPlugin)
+
+      await ctxDisabled.agents.resume({ resumeSessionId: 'root-disabled-resume' as SessionId })
+      expect(ctxDisabled.agySwarm.getSwarm('root-disabled-resume')).toBeNull()
+      expect(mockDisabled.agents.get('root-disabled-resume')!.tools.size).toBe(0)
+
+      const ctxStartup = new Context()
+      contexts.push(ctxStartup)
+      const mockStartup = createMockHarness(ctxStartup, ws)
+      await ctxStartup.plugin(hostPlugin, {
+        enabled: true,
+        dataDir,
+        maxLiveWorkers: 8,
+        defaultWorkspaceMode: 'inherit',
+      })
+      await ctxStartup.plugin(toolsPlugin)
+      await ctxStartup.plugin(commandsPlugin)
+
+      const startupRoot = mockStartup.createMockAgent('root-disabled-resume')
+      await mockStartup.emitAgentCreated(startupRoot.agent, 'startup')
+      expect(ctxStartup.agySwarm.getSwarm('root-disabled-resume')).toBeNull()
+
+      await ctxStartup.agents.resume({ resumeSessionId: 'unrelated-root-session' as SessionId })
+      expect(ctxStartup.agySwarm.getSwarm('unrelated-root-session')).toBeNull()
+      expect(existsSync(join(dataDir, 'unrelated-root-session'))).toBe(false)
+    })
+
+    it('contains mount errors during agent/created resume without rejecting DSH session recovery', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-resume-err-'))
+      const ws = join(root, 'ws')
+      const dataDir = join(root, 'data')
+      mkdirSync(ws, { recursive: true })
+      dirs.push(root)
+
+      await seedPersistedSwarm({
+        workspaceDir: ws,
+        rootId: 'root-resume-err',
+        dataDir,
+      })
+
+      const ctx2 = new Context()
+      contexts.push(ctx2)
+      createMockHarness(ctx2, ws)
+      await ctx2.plugin(hostPlugin, {
+        enabled: true,
+        dataDir,
+        maxLiveWorkers: 8,
+        defaultWorkspaceMode: 'inherit',
+      })
+      await ctx2.plugin(toolsPlugin)
+      await ctx2.plugin(commandsPlugin)
+
+      const warnSpy = vi.spyOn(ctx2.logger, 'warn').mockImplementation(() => {})
+      const handle = await ctx2.agents.resume({
+        resumeSessionId: 'root-resume-err' as SessionId,
+        setup: (_childCtx, childAgent) => {
+          vi.spyOn(childAgent.ctx.tools, 'register').mockImplementation(() => {
+            throw new Error('simulated registration failure')
+          })
+        },
+      })
+      expect(handle.agent.id).toBe('root-resume-err')
+      expect(ctx2.agySwarm.getSwarm('root-resume-err')).toBeNull()
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining('swarm auto-rehydrate failed for root-resume-err'),
+      )
+      warnSpy.mockRestore()
+    })
+
+    it('keeps already-live running workers in working state and composes them at mount', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-live-running-mount-'))
+      const ws = join(root, 'ws')
+      const dataDir = join(root, 'data')
+      mkdirSync(ws, { recursive: true })
+      dirs.push(root)
+
+      const { workerId } = await seedPersistedSwarm({
+        workspaceDir: ws,
+        rootId: 'root-live-running-mount',
+        dataDir,
+      })
+
+      const ctx2 = new Context()
+      contexts.push(ctx2)
+      const mock2 = createMockHarness(ctx2, ws)
+      await ctx2.plugin(hostPlugin, {
+        enabled: true,
+        dataDir,
+        maxLiveWorkers: 8,
+        defaultWorkspaceMode: 'inherit',
+      })
+      await ctx2.plugin(toolsPlugin)
+      await ctx2.plugin(commandsPlugin)
+
+      const liveWorker = mock2.createMockAgent(workerId, undefined, {
+        meta: {
+          parentSession: 'root-live-running-mount' as SessionId,
+          origin: 'subagent',
+          delegationDepth: 1,
+        },
+      })
+      liveWorker.setStatus('running')
+      expect(liveWorker.tools.size).toBe(0)
+
+      await ctx2.agents.resume({ resumeSessionId: 'root-live-running-mount' as SessionId })
+
+      const orch2 = ctx2.agySwarm.getSwarm('root-live-running-mount')!
+      expect(orch2).not.toBeNull()
+      expect(orch2.board.member('worker-1')?.status).toBe('working')
+      expect(orch2.board.member('worker-1')?.phase).toBe('running')
+      expect(orch2.board.mountRecovery.live).toEqual(['worker-1'])
+      expect(orch2.board.mountRecovery.interrupted).toEqual([])
+      expect(liveWorker.tools.has('swarm')).toBe(true)
+      expect(liveWorker.tools.has('post_message')).toBe(true)
+      expect(liveWorker.tools.has('read_board')).toBe(true)
+      expect(liveWorker.tools.has('swarm_wait')).toBe(true)
+    })
+
+    it('re-composes a worker inserted live after mount when woken via @mention', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-post-mount-live-'))
+      const ws = join(root, 'ws')
+      const dataDir = join(root, 'data')
+      mkdirSync(ws, { recursive: true })
+      dirs.push(root)
+
+      const { workerId } = await seedPersistedSwarm({
+        workspaceDir: ws,
+        rootId: 'root-post-mount-live',
+        dataDir,
+      })
+
+      const ctx2 = new Context()
+      contexts.push(ctx2)
+      const mock2 = createMockHarness(ctx2, ws)
+      await ctx2.plugin(hostPlugin, {
+        enabled: true,
+        dataDir,
+        maxLiveWorkers: 8,
+        defaultWorkspaceMode: 'inherit',
+      })
+      await ctx2.plugin(toolsPlugin)
+      await ctx2.plugin(commandsPlugin)
+
+      await ctx2.agents.resume({ resumeSessionId: 'root-post-mount-live' as SessionId })
+      const root2 = mock2.agents.get('root-post-mount-live')!
+
+      const postMountWorker = mock2.createMockAgent(workerId, undefined, {
+        meta: {
+          parentSession: 'root-post-mount-live' as SessionId,
+          origin: 'subagent',
+          delegationDepth: 1,
+        },
+      })
+      expect(postMountWorker.tools.size).toBe(0)
+
+      for (const listener of root2.statusListeners) {
+        listener({ agent: root2.agent, status: 'running' })
+      }
+      const exec2 = {
+        agent: root2.agent,
+        signal: new AbortController().signal,
+        concludeTurn: vi.fn(),
+      } as unknown as ToolRunContext
+      await root2.tools.get('post_message')!.execute({ text: '@worker-1 wake live' }, exec2)
+
+      await vi.waitFor(() => {
+        expect(postMountWorker.followups.length).toBeGreaterThan(0)
+      })
+      expect(postMountWorker.tools.has('swarm')).toBe(true)
+      expect(postMountWorker.tools.has('post_message')).toBe(true)
+      expect(postMountWorker.tools.has('read_board')).toBe(true)
+      expect(postMountWorker.tools.has('swarm_wait')).toBe(true)
+    })
+
+    it('syncs coordinator to working when activated mid-turn on a running root agent', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-midturn-sync-'))
+      const ws = join(root, 'ws')
+      const dataDir = join(root, 'data')
+      mkdirSync(ws, { recursive: true })
+      dirs.push(root)
+
+      await seedPersistedSwarm({
+        workspaceDir: ws,
+        rootId: 'root-midturn-sync',
+        dataDir,
+      })
+
+      const ctx2 = new Context()
+      contexts.push(ctx2)
+      const mock2 = createMockHarness(ctx2, ws)
+      await ctx2.plugin(hostPlugin, {
+        enabled: true,
+        dataDir,
+        maxLiveWorkers: 8,
+        defaultWorkspaceMode: 'inherit',
+      })
+      await ctx2.plugin(toolsPlugin)
+      await ctx2.plugin(commandsPlugin)
+
+      const root2 = mock2.createMockAgent('root-midturn-sync')
+      root2.setStatus('running')
+      await mock2.commands.get('beat')!.handler({
+        commandId: 'cmd-midturn-sync' as never,
+        agent: root2.agent,
+        rawInput: 'resume mid-turn',
+        attachments: [],
+        signal: new AbortController().signal,
+      } as CommandInvocation)
+
+      const orch2 = ctx2.agySwarm.getSwarm('root-midturn-sync')!
+      expect(orch2.board.member('coordinator')?.status).toBe('working')
+      expect(orch2.board.member('coordinator')?.phase).toBe('running')
+    })
+
+    it('releases SwarmEntry on root agent/disposed, rehydrates on subsequent resume, and ignores stale disposals', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-disposed-root-'))
+      const ws = join(root, 'ws')
+      const dataDir = join(root, 'data')
+      mkdirSync(ws, { recursive: true })
+      dirs.push(root)
+
+      await seedPersistedSwarm({
+        workspaceDir: ws,
+        rootId: 'root-disposed-cycle',
+        dataDir,
+      })
+
+      const ctx2 = new Context()
+      contexts.push(ctx2)
+      const mock2 = createMockHarness(ctx2, ws)
+      await ctx2.plugin(hostPlugin, {
+        enabled: true,
+        dataDir,
+        maxLiveWorkers: 8,
+        defaultWorkspaceMode: 'inherit',
+      })
+      await ctx2.plugin(toolsPlugin)
+      await ctx2.plugin(commandsPlugin)
+
+      const firstHandle = await ctx2.agents.resume({
+        resumeSessionId: 'root-disposed-cycle' as SessionId,
+      })
+      const firstOrch = ctx2.agySwarm.getSwarm('root-disposed-cycle')!
+      expect(firstOrch).not.toBeNull()
+
+      mock2.emitAgentDisposed(firstHandle.agent)
+      await firstHandle.dispose()
+      expect(ctx2.agySwarm.getSwarm('root-disposed-cycle')).toBeNull()
+      expect(firstOrch.isClosed()).toBe(true)
+
+      const secondHandle = await ctx2.agents.resume({
+        resumeSessionId: 'root-disposed-cycle' as SessionId,
+      })
+      const secondOrch = ctx2.agySwarm.getSwarm('root-disposed-cycle')!
+      expect(secondOrch).not.toBeNull()
+      expect(secondOrch).not.toBe(firstOrch)
+      expect(secondOrch.isClosed()).toBe(false)
+
+      mock2.emitAgentDisposed(firstHandle.agent)
+      expect(ctx2.agySwarm.getSwarm('root-disposed-cycle')).toBe(secondOrch)
+      expect(secondOrch.isClosed()).toBe(false)
+      expect(mock2.agents.get('root-disposed-cycle')?.tools.has('read_board')).toBe(true)
+      expect(secondHandle.agent.id).toBe('root-disposed-cycle')
+    })
+
+    it('retries auto-rehydrate for a replacement root session when an in-flight activation is disposed', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-inflight-dispose-'))
+      const ws = join(root, 'ws')
+      const dataDir = join(root, 'data')
+      mkdirSync(ws, { recursive: true })
+      dirs.push(root)
+
+      await seedPersistedSwarm({
+        workspaceDir: ws,
+        rootId: 'root-inflight-dispose',
+        dataDir,
+      })
+
+      const ctx2 = new Context()
+      contexts.push(ctx2)
+      const mock2 = createMockHarness(ctx2, ws)
+      await ctx2.plugin(hostPlugin, {
+        enabled: true,
+        dataDir,
+        maxLiveWorkers: 8,
+        defaultWorkspaceMode: 'inherit',
+      })
+      await ctx2.plugin(toolsPlugin)
+      await ctx2.plugin(commandsPlugin)
+
+      let signalEntered!: () => void
+      const entered = new Promise<void>((resolve) => {
+        signalEntered = resolve
+      })
+      let releaseFirst!: () => void
+      const firstGate = new Promise<void>((resolve) => {
+        releaseFirst = resolve
+      })
+      const reattachSpy = vi
+        .spyOn(DshAgentAdapter.prototype, 'reattachLiveMembers')
+        .mockImplementationOnce(async () => {
+          signalEntered()
+          await firstGate
+        })
+
+      try {
+        const agent1 = mock2.createMockAgent('root-inflight-dispose')
+        const firstResume = mock2.emitAgentCreated(agent1.agent, 'resume')
+        await entered
+
+        mock2.emitAgentDisposed(agent1.agent)
+        const agent2 = mock2.createMockAgent('root-inflight-dispose')
+        const secondResume = mock2.emitAgentCreated(agent2.agent, 'resume')
+
+        releaseFirst()
+        await Promise.all([firstResume, secondResume])
+
+        const orch2 = ctx2.agySwarm.getSwarm('root-inflight-dispose')
+        expect(orch2).not.toBeNull()
+        expect(orch2?.isClosed()).toBe(false)
+        expect(agent2.tools.has('swarm')).toBe(true)
+        expect(agent2.tools.has('read_board')).toBe(true)
+      } finally {
+        reattachSpy.mockRestore()
+      }
+    })
+
+    it('contains synchronous root inspection errors during agent/created without rejecting resume', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-corrupt-session-'))
+      const ws = join(root, 'ws')
+      const dataDir = join(root, 'data')
+      mkdirSync(ws, { recursive: true })
+      dirs.push(root)
+
+      const ctx2 = new Context()
+      contexts.push(ctx2)
+      const mock2 = createMockHarness(ctx2, ws)
+      await ctx2.plugin(hostPlugin, {
+        enabled: true,
+        dataDir,
+        maxLiveWorkers: 8,
+        defaultWorkspaceMode: 'inherit',
+      })
+      await ctx2.plugin(toolsPlugin)
+      await ctx2.plugin(commandsPlugin)
+
+      const warnSpy = vi.spyOn(ctx2.logger, 'warn').mockImplementation(() => {})
+      const badAgent = {
+        id: 'root-corrupt-session' as SessionId,
+        get session(): Agent['session'] {
+          throw new Error('corrupt session getter')
+        },
+      } as unknown as Agent
+
+      await expect(mock2.emitAgentCreated(badAgent, 'resume')).resolves.toBeUndefined()
+      expect(ctx2.agySwarm.getSwarm('root-corrupt-session')).toBeNull()
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining('swarm auto-rehydrate failed for root-corrupt-session'),
+      )
+      warnSpy.mockRestore()
+    })
+
+    it('disposes reopened swarm and rejects activation if root agent is disposed during reopen', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-reopen-dispose-'))
+      const ws = join(root, 'ws')
+      const dataDir = join(root, 'data')
+      mkdirSync(ws, { recursive: true })
+      dirs.push(root)
+
+      const ctx = new Context()
+      contexts.push(ctx)
+      const mock = createMockHarness(ctx, ws)
+      await ctx.plugin(hostPlugin, {
+        enabled: true,
+        dataDir,
+        maxLiveWorkers: 8,
+        defaultWorkspaceMode: 'inherit',
+      })
+      await ctx.plugin(toolsPlugin)
+      await ctx.plugin(commandsPlugin)
+
+      const rootHandle = mock.createMockAgent('root-reopen-dispose')
+      await mock.commands.get('swarmit')!.handler({
+        commandId: 'cmd-rd-1' as never,
+        agent: rootHandle.agent,
+        rawInput: 'round 1',
+        attachments: [],
+        signal: new AbortController().signal,
+      } as CommandInvocation)
+      const exec = {
+        agent: rootHandle.agent,
+        signal: new AbortController().signal,
+        concludeTurn: vi.fn(),
+      } as unknown as ToolRunContext
+      await rootHandle.tools
+        .get('swarm')!
+        .execute({ action: 'add', name: 'worker-1', brief: 'work round 1' }, exec)
+      for (const listener of rootHandle.statusListeners) {
+        listener({ agent: rootHandle.agent, status: 'running' })
+      }
+      await rootHandle.tools.get('post_message')!.execute({ text: '[done] round 1 done' }, exec)
+
+      const orch = ctx.agySwarm.getSwarm('root-reopen-dispose')!
+      expect(orch.board.finished).toBe(true)
+
+      const origReopen = orch.reopen.bind(orch)
+      let signalReopenEntered!: () => void
+      const reopenEntered = new Promise<void>((resolve) => {
+        signalReopenEntered = resolve
+      })
+      let releaseReopen!: () => void
+      const reopenGate = new Promise<void>((resolve) => {
+        releaseReopen = resolve
+      })
+      const reopenSpy = vi.spyOn(orch, 'reopen').mockImplementationOnce(async (options) => {
+        signalReopenEntered()
+        await reopenGate
+        return origReopen(options)
+      })
+
+      try {
+        const activationPromise = ctx.agySwarm.activateForAgent(
+          rootHandle.agent,
+          'round 2',
+          'swarmit',
+        )
+        await reopenEntered
+        mock.emitAgentDisposed(rootHandle.agent)
+        releaseReopen()
+
+        await expect(activationPromise).rejects.toThrow(
+          'SwarmBeat root session is no longer active.',
+        )
+        expect(ctx.agySwarm.getSwarm('root-reopen-dispose')).toBeNull()
+        expect(orch.isClosed()).toBe(true)
+      } finally {
+        reopenSpy.mockRestore()
+      }
+    })
   })
 
   it('denies send_message/list_agents on coordinator & workers, uses board-wake notices, and toggles restriction across [done] and reopen', async () => {
@@ -7087,6 +7800,7 @@ describe('host package', () => {
     const guardedMember = {
       ...coordMember,
       name: 'beta',
+      role: 'worker' as const,
       killed: false,
       dsh_session_id: killedWorker.agent.id,
       conversation_id: killedWorker.agent.id,
@@ -7110,7 +7824,7 @@ describe('host package', () => {
     killedRoot.agent.session.append('turn/start', { turn: 1 })
     killedRoot.agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
     await runtimeAdapter.stopMember({
-      ...guardedMember,
+      ...coordMember,
       name: 'coordinator',
       dsh_session_id: killedRoot.agent.id,
       conversation_id: killedRoot.agent.id,
