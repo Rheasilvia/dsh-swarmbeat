@@ -4,7 +4,7 @@ import type { Locator, Page } from 'playwright-core'
 import type { Provider } from './provider.ts'
 
 export const goal =
-  '/beat 请两名工作者分别只读核对 README 的命令和配置默认值，由验证者复核，最后汇总差异。'
+  '/swarmit 请两名工作者分别只读核对 README 的命令和配置默认值，由验证者复核，最后汇总差异。'
 export const sessionTitle = 'README review'
 export const prompts = {
   commands: 'Check the activation command in README.',
@@ -28,11 +28,11 @@ async function textMetrics(run: Locator) {
 
 async function checkCommandPill(page: Page) {
   const pill = page.getByTestId('swarm-command-pill')
-  const command = await textMetrics(pill.getByText('/beat', { exact: true }))
-  const body = await textMetrics(page.getByText(goal.slice('/beat '.length), { exact: true }))
+  const command = await textMetrics(pill.getByText('/swarmit', { exact: true }))
+  const body = await textMetrics(page.getByText(goal.slice('/swarmit '.length), { exact: true }))
   const bee = await pill.locator('svg').boundingBox()
-  assert(bee && Math.abs(bee.y + bee.height / 2 - command.center) < 1, 'Misaligned /beat icon')
-  assert(Math.abs(command.baseline - body.baseline) < 1, 'Misaligned /beat baseline')
+  assert(bee && Math.abs(bee.y + bee.height / 2 - command.center) < 1, 'Misaligned /swarmit icon')
+  assert(Math.abs(command.baseline - body.baseline) < 1, 'Misaligned /swarmit baseline')
 }
 
 export function view(page: Page) {
@@ -44,16 +44,20 @@ export function view(page: Page) {
     await input.fill(message)
     await input.press('Enter')
   }
-  const discover = async (query: '/' | '/beat' = '/beat') => {
+  const discover = async (
+    query: '/' | '/swarmit' | '/beat' = '/swarmit',
+    command: 'swarmit' | 'beat' = query === '/beat' ? 'beat' : 'swarmit',
+  ) => {
     await input.fill(query)
-    const option = page.getByRole('option', { name: /^beat / })
+    const option = page.getByRole('option', { name: new RegExp('^' + command + ' ') })
     await option.waitFor()
     const icon = option.locator('svg[aria-hidden="true"]')
-    await icon.waitFor()
-    const placed = await option.evaluate((node) => {
+    await icon.first().waitFor()
+    assert.equal(await icon.count(), 1)
+    const placed = await option.evaluate((node, expectedLabel) => {
       const svg = node.querySelector('svg[aria-hidden="true"]')?.getBoundingClientRect()
       const label = [...node.children]
-        .find((child) => child.textContent === 'beat' && !child.hasAttribute('aria-hidden'))
+        .find((child) => child.textContent === expectedLabel && !child.hasAttribute('aria-hidden'))
         ?.getBoundingClientRect()
       return (
         svg !== undefined &&
@@ -62,14 +66,21 @@ export function view(page: Page) {
         svg.height > 0 &&
         svg.right <= label.left
       )
-    })
-    assert(placed, 'Expected an icon before /beat')
+    }, command)
+    assert(placed, 'Expected an icon before /' + command)
     return option
   }
   const activate = async (message: string) => {
-    await (await discover('/')).click()
+    const spaceIndex = message.indexOf(' ')
+    const rawCommand = spaceIndex >= 0 ? message.slice(1, spaceIndex) : message.slice(1)
+    assert(
+      message.startsWith('/') && (rawCommand === 'swarmit' || rawCommand === 'beat'),
+      'Unsupported command: ' + message,
+    )
+    const body = spaceIndex >= 0 ? message.slice(spaceIndex + 1) : ''
+    await (await discover('/', rawCommand)).click()
     await input.press('End')
-    await page.keyboard.insertText(' ' + message.slice(6))
+    if (body.length > 0) await page.keyboard.insertText(' ' + body)
     await input.press('Enter')
   }
   const enabled = page.getByRole('switch', { name: 'Enable SwarmBeat', checked: true })
@@ -106,7 +117,7 @@ export async function startReview(
   await text('Ready.').waitFor()
   await activate(goal)
   const failed = page.getByTestId('swarm-command-card').and(page.locator('[data-state="error"]'))
-  await button('/beat').or(failed).waitFor()
+  await button('/swarmit').or(failed).waitFor()
   if (await failed.isVisible()) {
     await failed.getByRole('button').click()
     throw new Error(await failed.locator('pre').innerText())
@@ -139,7 +150,7 @@ const progress = 'The default workspace mode is inherit.'
 const mention = '@commands Confirm the activation command.'
 const verified = '@coordinator [done] Both checks agree with README.'
 const summary =
-  'Both checks passed. Use /beat in a root session. The default workspace mode is inherit.'
+  'Both checks passed. Use /swarmit in a root session. The default workspace mode is inherit.'
 
 async function checkPanel(
   page: Page,
@@ -188,7 +199,7 @@ async function expectActivity(page: Page, version: string, count: number) {
 }
 
 export async function review(page: Page, model: Provider, record: Evidence, version: string) {
-  const { button, text, bar, board, tab, send } = view(page)
+  const { button, text, bar, board, tab, send, discover, input } = view(page)
   for (const name of ['defaults', 'verifier'] as const) {
     const next = await model.next('coordinator')
     assert.match(next.result, /"kind":"inherit"/)
@@ -200,6 +211,12 @@ export async function review(page: Page, model: Provider, record: Evidence, vers
   const defaults = await model.next('defaults')
   const verifier = await model.next('verifier')
   await bar.getByText(/Coordinator waiting/).waitFor()
+  const waitingRow = page.getByTestId('swarm-turn-tail-waiting')
+  await waitingRow.waitFor()
+  const waitingElapsed = waitingRow.getByTestId('swarm-turn-tail-elapsed')
+  await waitingElapsed.waitFor()
+  assert.equal(await waitingElapsed.getAttribute('aria-hidden'), 'true')
+  assert.match((await waitingElapsed.innerText()).trim(), /^(?:\d+h )?(?:\d+m )?\d+s$/)
   defaults.call('post_message', { text: '[checkpoint] ' + progress })
   const update = await model.next('defaults')
   assert.match(update.result, /"seq":4/)
@@ -243,6 +260,7 @@ export async function review(page: Page, model: Provider, record: Evidence, vers
       .evaluateAll((nodes) => nodes.map((n) => n.getAttribute('data-seq'))),
     ['1', '2', '3', '4', '5'],
   )
+  assert(await waitingElapsed.isVisible())
   await record('board')
   await tab('Graph').click()
   await page.getByRole('img', { name: 'Swarm mention topology graph' }).waitFor()
@@ -282,15 +300,23 @@ export async function review(page: Page, model: Provider, record: Evidence, vers
   await record('member-chat')
   await chat.getByRole('button', { name: 'Close' }).click()
   await tab('Board').click()
+  const beatOption = await discover('/', 'beat')
+  await beatOption.getByText('Deprecated alias for /swarmit').waitFor()
+  await beatOption.click()
+  await input.press('End')
+  await input.press('Enter')
+  const aliasCard = page.getByTestId('swarm-command-card').and(page.locator('[data-state="ok"]'))
+  await aliasCard.waitFor()
+  assert.match(await aliasCard.innerText(), /\/swarmit \[goal\]/)
   sent.say('Defaults checked.')
   wake.call('read_board', { since: 1 })
   const unread = await model.next('commands')
   assert(unread.result.includes(mention))
-  unread.call('post_message', { text: '[done] /beat activates coordination in a root session.' })
+  unread.call('post_message', { text: '[done] /swarmit activates coordination in a root session.' })
   ;(await model.next('commands')).say('Command checked.')
   verifier.call('read_board', { since: 0 })
   const checks = await model.next('verifier')
-  assert(checks.result.includes(progress) && checks.result.includes('/beat activates'))
+  assert(checks.result.includes(progress) && checks.result.includes('/swarmit activates'))
   checks.call('post_message', { text: verified })
   ;(await model.next('verifier')).say('Review complete.')
   const follow = await model.next('coordinator')
@@ -319,6 +345,7 @@ async function noCommand(page: Page) {
   const { input } = view(page)
   await input.fill('/')
   await page.getByRole('option', { name: /^Compact / }).waitFor()
+  assert.equal(await page.getByRole('option', { name: /^swarmit / }).count(), 0)
   assert.equal(await page.getByRole('option', { name: /^beat / }).count(), 0)
   await input.press('Escape')
   await input.fill('')
@@ -344,6 +371,10 @@ export async function toggle(page: Page, record: Evidence, version?: string) {
     .waitFor()
   await button('New session').filter({ hasText: 'New Session' }).click()
   await discover()
+  await input.press('Escape')
+  await input.fill('')
+  const beatOption = await discover('/', 'beat')
+  await beatOption.getByText('Deprecated alias for /swarmit').waitFor()
   await input.press('Escape')
   await input.fill('')
   await openOriginal(page)
@@ -374,7 +405,7 @@ async function openOriginal(page: Page) {
     if (ready) break
   }
   await session.click()
-  await button('/beat').click()
+  await button('/swarmit').click()
   await tab('Board').click()
   await board.locator('article[data-seq="8"]').getByText(summary).waitFor()
   await board
@@ -390,12 +421,12 @@ export async function history(page: Page, model: Provider, record: Evidence, ver
   await checkPanel(page, version, 'done', record, 'panel-history')
   await record('history')
   await button('Collapse right sidebar').click()
-  const again = '/beat Recheck the previous review.'
+  const again = '/swarmit Recheck the previous review.'
   await activate(again)
   const reopened = await model.next('coordinator')
   assert.equal(reopened.text.filter((t) => t === again).length, 1)
   assert.equal(reopened.tools.filter((t) => t === 'swarm').length, 1)
-  await button('/beat').nth(1).click()
+  await button('/swarmit').nth(1).click()
   await board.waitFor()
   const followToggle = board.getByRole('button', { name: /^(Following|Follow paused)$/ })
   await followToggle.waitFor()
