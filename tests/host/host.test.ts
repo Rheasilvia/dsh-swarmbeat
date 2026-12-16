@@ -1525,6 +1525,9 @@ describe('host package', () => {
       .execute({ action: 'add', name: 'worker-1', brief: 'work before restart' }, exec1)
     await root1.tools
       .get('swarm')!
+      .execute({ action: 'add', name: 'worker-paused', brief: 'paused before restart' }, exec1)
+    await root1.tools
+      .get('swarm')!
       .execute({ action: 'add', name: 'worker-killed', brief: 'killed before restart' }, exec1)
     await root1.tools.get('swarm')!.execute({ action: 'kill', name: 'worker-killed' }, exec1)
 
@@ -1533,13 +1536,33 @@ describe('host package', () => {
     for (const listener of worker1Handle.statusListeners) {
       listener({ agent: worker1Handle.agent, status: 'running' })
     }
+    const workerPausedId = mock1.activations.find((a) => a.name === 'worker-paused')!.childId!
+    const workerPausedHandle = mock1.agents.get(workerPausedId)!
+    for (const listener of workerPausedHandle.statusListeners) {
+      listener({ agent: workerPausedHandle.agent, status: 'running' })
+    }
+    for (const errListener of workerPausedHandle.requestErrorListeners) {
+      await errListener(
+        {
+          agent: workerPausedHandle.agent,
+          turn: 1,
+          step: 1,
+          provider: 'mock',
+          failure: {
+            code: 'RESOURCE_EXHAUSTED',
+            status: 429,
+            message: 'quota exhausted',
+          } as unknown as LlmFailure,
+          retryPolicy: undefined,
+          signal: new AbortController().signal,
+        },
+        async () => ({ kind: 'abort' }),
+      )
+    }
     const orch1 = ctx1.agySwarm.getSwarm('root-restart-revive')!
-    orch1.board.transitionMember('worker-1', {
-      type: 'pause_quota',
-      waitSince: 1,
-    })
-    orch1.board.transitionMember('worker-1', { type: 'wake' })
     expect(orch1.board.member('worker-1')?.status).toBe('working')
+    expect(orch1.board.member('worker-paused')?.paused).toBe(true)
+    expect(orch1.board.member('coordinator')?.boardToolsUnlocked).toBe(false)
 
     await ctx1.fiber.dispose()
 
@@ -1557,6 +1580,7 @@ describe('host package', () => {
 
     const readOnlyBoard = ctx2.agySwarm.getBoard('root-restart-revive')
     expect(readOnlyBoard?.member('worker-1')?.status).toBe('working')
+    expect(readOnlyBoard?.member('worker-paused')?.paused).toBe(true)
 
     const root2 = mock2.createMockAgent('root-restart-revive')
     await mock2.commands.get('beat')!.handler({
@@ -1569,6 +1593,13 @@ describe('host package', () => {
 
     const orch2 = ctx2.agySwarm.getSwarm('root-restart-revive')!
     expect(orch2.board.member('worker-1')).toMatchObject({
+      status: 'stopped',
+      phase: 'stopped',
+      wake_mode: 'mentions',
+      wait_since: 0,
+      paused: false,
+    })
+    expect(orch2.board.member('worker-paused')).toMatchObject({
       status: 'stopped',
       phase: 'stopped',
       wake_mode: 'mentions',

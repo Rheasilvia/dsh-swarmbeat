@@ -7,12 +7,28 @@ import type {
   SwarmMemberRecord,
   SwarmMemberState,
   SwarmWakeMode,
+  WorkspaceDescriptor,
 } from './types.ts'
 
 const PHASE_SET = new Set<string>(SWARM_MEMBER_PHASES)
+const RUNTIME_STATUS_SET = new Set<string>(['starting', 'working', 'waiting', 'stopped'])
 
 export function normalizeMemberPhase(raw: unknown): SwarmMemberPhase {
   return typeof raw === 'string' && PHASE_SET.has(raw) ? (raw as SwarmMemberPhase) : 'starting'
+}
+
+export function normalizeMemberStatus(raw: unknown): RuntimeMemberRecord['status'] {
+  if (typeof raw === 'string' && RUNTIME_STATUS_SET.has(raw)) {
+    return raw as RuntimeMemberRecord['status']
+  }
+  if (isLegacyInactiveStatus(raw)) {
+    return 'waiting'
+  }
+  return 'starting'
+}
+
+export function isLegacyInactiveStatus(raw: unknown): boolean {
+  return raw === 'inactive' || raw === 'failed'
 }
 
 export interface MemberLifecyclePatch {
@@ -256,6 +272,16 @@ export function applyMemberLifecycleTransition(
         unlockedBoardTools: false,
       }
   }
+}
+
+export function memberWorkspacesOf(member: {
+  readonly workspace: WorkspaceDescriptor | null
+  readonly workspaces?: readonly WorkspaceDescriptor[] | undefined
+}): readonly WorkspaceDescriptor[] {
+  if (member.workspaces !== undefined && member.workspaces.length > 0) {
+    return member.workspaces
+  }
+  return member.workspace !== null ? [member.workspace] : []
 }
 
 export function deriveMemberState(member: SwarmMemberRecord | null | undefined): SwarmMemberState {

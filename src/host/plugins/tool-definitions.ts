@@ -120,22 +120,23 @@ const GENERIC_JSON_OUTPUT = {
   ],
 }
 
-function createSwarmOutput(channelsEnabled: boolean) {
+function createStatusMarkdownOutput(options: {
+  readonly isStatusCall: (args: Readonly<Record<string, unknown>>) => boolean
+  readonly extractStatusInput: (
+    value: Readonly<Record<string, unknown>>,
+  ) => SwarmStatusRenderInput | null
+  readonly formatStatus: (input: SwarmStatusRenderInput) => string
+}) {
   return {
     schema: { type: 'json' as const },
     render: (args: unknown, value: OutputJsonValue) => {
-      if (isPlainRecord(args) && args['action'] === 'status' && isPlainRecord(value)) {
+      if (isPlainRecord(args) && options.isStatusCall(args) && isPlainRecord(value)) {
         if (typeof value['text'] === 'string') {
           return [{ type: 'text' as const, text: value['text'] }]
         }
-        const statusInput = toStatusRenderInput(value)
+        const statusInput = options.extractStatusInput(value)
         if (statusInput !== null) {
-          return [
-            {
-              type: 'text' as const,
-              text: formatSwarmStatusMarkdown(statusInput, { channelsEnabled }),
-            },
-          ]
+          return [{ type: 'text' as const, text: options.formatStatus(statusInput) }]
         }
       }
       return [{ type: 'text' as const, text: JSON.stringify(value) }]
@@ -143,28 +144,23 @@ function createSwarmOutput(channelsEnabled: boolean) {
   }
 }
 
+function createSwarmOutput(channelsEnabled: boolean) {
+  return createStatusMarkdownOutput({
+    isStatusCall: (args) => args['action'] === 'status',
+    extractStatusInput: (value) => toStatusRenderInput(value),
+    formatStatus: (input) => formatSwarmStatusMarkdown(input, { channelsEnabled }),
+  })
+}
+
 function createReadBoardOutput(channelsEnabled: boolean) {
-  return {
-    schema: { type: 'json' as const },
-    render: (args: unknown, value: OutputJsonValue) => {
-      if (isPlainRecord(args) && args['status'] === true && isPlainRecord(value)) {
-        if (typeof value['text'] === 'string') {
-          return [{ type: 'text' as const, text: value['text'] }]
-        }
-        const statusTarget = isPlainRecord(value['status']) ? value['status'] : value
-        const statusInput = toStatusRenderInput(statusTarget, value['channels'])
-        if (statusInput !== null) {
-          return [
-            {
-              type: 'text' as const,
-              text: formatMonitorStatusMarkdown(statusInput, { channelsEnabled }),
-            },
-          ]
-        }
-      }
-      return [{ type: 'text' as const, text: JSON.stringify(value) }]
+  return createStatusMarkdownOutput({
+    isStatusCall: (args) => args['status'] === true,
+    extractStatusInput: (value) => {
+      const statusTarget = isPlainRecord(value['status']) ? value['status'] : value
+      return toStatusRenderInput(statusTarget, value['channels'])
     },
-  }
+    formatStatus: (input) => formatMonitorStatusMarkdown(input, { channelsEnabled }),
+  })
 }
 
 export const SWARM_DENIED_BUILTIN_TOOLS = [

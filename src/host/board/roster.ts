@@ -1,7 +1,9 @@
 import {
   applyMemberLifecycleTransition,
+  isLegacyInactiveStatus,
   normalizeLegacyMemberRole,
   normalizeMemberPhase,
+  normalizeMemberStatus,
   parseCanonicalMemberRole,
   SWARM_TITLE_MAX_CHARS,
   type MemberLifecycleTransition,
@@ -367,8 +369,11 @@ export class BoardRoster {
         desired_state: nat?.desired_state ?? '',
         desired_model: nat?.desired_model ?? '',
         applied_model: nat?.applied_model ?? '',
-        phase: normalizeMemberPhase(nat?.phase),
-        status: rt?.status ?? 'starting',
+        phase:
+          !nat?.killed && isLegacyInactiveStatus(rt?.status)
+            ? 'failed'
+            : normalizeMemberPhase(nat?.phase),
+        status: normalizeMemberStatus(rt?.status),
         paused: Boolean(rt?.paused),
         finished: Boolean(rt?.finished),
         fork_of: rt?.fork_of ?? null,

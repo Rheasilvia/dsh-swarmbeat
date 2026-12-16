@@ -19,6 +19,8 @@ import {
   formatMemberParkedOn,
   getRoleCapabilities,
   isAuxiliaryMember,
+  isCoordinatorMember,
+  isLegacyInactiveStatus,
   isMemberStarting,
   isMemberWakeBlocked,
   isMonitorName,
@@ -28,9 +30,11 @@ import {
   isValidMemberName,
   isVerifierName,
   matchGroupMembers,
+  memberWorkspacesOf,
   NATIVE_MEMBER_KEYS,
   normalizeLegacyMemberRole,
   normalizeMemberPhase,
+  normalizeMemberStatus,
   NullableSwarmProjectionSnapshotSchema,
   parseCanonicalMemberRole,
   parseMentions,
@@ -876,9 +880,27 @@ describe('protocol package', () => {
     expect(() => normalizeLegacyMemberRole('admin')).toThrow(/invalid swarm member role/i)
 
     expect(isNarratorMember({ name: 'narrator', role: 'worker' })).toBe(true)
+    expect(isCoordinatorMember({ name: 'coordinator', role: 'coordinator' })).toBe(true)
+    expect(isCoordinatorMember({ name: 'alpha', role: 'worker' })).toBe(false)
+    expect(isCoordinatorMember(null)).toBe(false)
     expect(isAuxiliaryMember({ name: 'monitor', role: 'worker' })).toBe(true)
     expect(isAuxiliaryMember({ name: 'alpha', role: 'worker' })).toBe(false)
     expect(getRoleCapabilities({ name: 'narrator', role: 'worker' }).canPostMessage).toBe(false)
+    expect(normalizeMemberStatus('working')).toBe('working')
+    expect(normalizeMemberStatus('inactive')).toBe('waiting')
+    expect(normalizeMemberStatus('failed')).toBe('waiting')
+    expect(normalizeMemberStatus('unknown')).toBe('starting')
+    expect(isLegacyInactiveStatus('inactive')).toBe(true)
+    expect(isLegacyInactiveStatus('failed')).toBe(true)
+    expect(isLegacyInactiveStatus('waiting')).toBe(false)
+
+    const primaryWs = { kind: 'share' as const, path: '/tmp/ws1', owned: true }
+    const secondaryWs = { kind: 'branch' as const, path: '/tmp/ws2', owned: true }
+    expect(
+      memberWorkspacesOf({ workspace: primaryWs, workspaces: [primaryWs, secondaryWs] }),
+    ).toEqual([primaryWs, secondaryWs])
+    expect(memberWorkspacesOf({ workspace: primaryWs, workspaces: [] })).toEqual([primaryWs])
+    expect(memberWorkspacesOf({ workspace: null })).toEqual([])
   })
 
   it('computes coherent lifecycle transitions, terminal killed guard, and wake decisions', () => {

@@ -57,8 +57,7 @@ export function validatePostInput(
 }
 
 function isInactiveMember(member: MutableMemberRecord): boolean {
-  const statusValue: string = member.status
-  return statusValue === 'inactive' || statusValue === 'failed' || member.phase === 'failed'
+  return member.phase === 'failed'
 }
 
 function formatPlaceholderMentionError(placeholder: string): string {
