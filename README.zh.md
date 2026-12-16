@@ -28,7 +28,7 @@ https://github.com/user-attachments/assets/d3ed75f0-35a0-447f-b0af-2b690d55c4d4
 | `0.2.2-rc.5` | 通过 | 0.2.2-rc.5*           | 子代理菜单（Subagents）   |
 | `0.3.0-rc.3` | 通过 | 0.3.0-rc.3            | 会话面板 → 各成员的活动项 |
 
-Linux x64 开发测试使用本机脚本化模型，覆盖协作、重启、重开和卸载。桌面端采用从源码构建的 Electron 应用，带星号的版本需要临时调整 Linux 运行时元数据。发行包在 macOS、Windows 和 Linux 上的结果见[发行说明](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.6)（对应推进 `0.3.x` 锚点至 `0.3.0-rc.3` 前的验证结果）。桌面端测试仅覆盖开发构建，未验证官方安装程序。
+Linux x64 开发测试使用本机脚本化模型，覆盖协作、重启、重开和卸载。桌面端采用从源码构建的 Electron 应用，带星号的版本需要临时调整 Linux 运行时元数据。发行包在 macOS、Windows 和 Linux 上的结果见[发行说明](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.6)。桌面端测试仅覆盖开发构建，未验证官方安装程序。
 
 `headless`、`acp`、`sdk`、`sdk-minimal` 和仅含基础服务的自定义配置档案在已测 RC 版本均通过安装、核心加载和卸载检查，`sdk-preset` 对应 `0.3.0-rc.3`（两个已验证锚点宿主共 11 组非 GUI 检查）。这些检查未启动协作，文本通道可能把 `/swarmit` 直接发给模型。[查看服务矩阵](docs/profile-matrix.md)。
 
