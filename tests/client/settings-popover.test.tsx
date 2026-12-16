@@ -702,6 +702,63 @@ describe('Settings Popover command correlation, slot, and lifecycle', () => {
     }
   })
 
+  it('restores focus to data-composer-input when opened while DSH submitting set contenteditable="false" and activeElement fell back to body', async () => {
+    const user = userEvent.setup()
+    const fake = createFakeConfigForms()
+    const harness = applyClientPlugin({ configForms: fake.service })
+
+    const composerCard = document.createElement('div')
+    composerCard.setAttribute('data-composer-card', '')
+    const overlayAnchor = document.createElement('div')
+    overlayAnchor.setAttribute('data-composer-overlay', '')
+    const composerInput = document.createElement('div')
+    composerInput.setAttribute('data-composer-input', '')
+    composerInput.setAttribute('role', 'textbox')
+    composerInput.setAttribute('contenteditable', 'false')
+    composerCard.append(overlayAnchor, composerInput)
+    document.body.append(composerCard)
+
+    try {
+      const slot = getSettingsOverlaySlot(harness)!
+      render(
+        createElement(slot.component, { sessionId: 'sess-1', t: createClientTranslator('en') }),
+        { container: overlayAnchor },
+      )
+
+      expect(document.activeElement).toBe(document.body)
+      await act(async () => {
+        harness.emitCommandExecuted('sess-1', 'swarmit', {
+          kind: 'success',
+          text: SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE,
+        })
+      })
+      composerInput.setAttribute('contenteditable', 'true')
+
+      fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(document.activeElement).toBe(composerInput)
+
+      composerInput.setAttribute('contenteditable', 'false')
+      composerInput.blur()
+      await act(async () => {
+        harness.emitCommandExecuted('sess-1', 'swarmit', {
+          kind: 'success',
+          text: SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE,
+        })
+      })
+      composerInput.setAttribute('contenteditable', 'true')
+      await user.click(screen.getByRole('switch', { name: 'Enable SwarmBeat' }))
+      await user.click(screen.getByRole('button', { name: 'Save' }))
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).toBeNull()
+      })
+      expect(document.activeElement).toBe(composerInput)
+    } finally {
+      composerCard.remove()
+      harness.disposeEffects()
+    }
+  })
+
   it('validates blank dataDir and invalid maxLiveWorkers in English and Chinese and permits inclusive bounds 1 and 32', async () => {
     const user = userEvent.setup()
     const fake = createFakeConfigForms()

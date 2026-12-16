@@ -1,5 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react'
 
+function resolveComposerFallback(popoverEl: HTMLElement | null): HTMLElement | null {
+  const card = popoverEl?.closest('[data-composer-card]')
+  if (!(card instanceof HTMLElement)) return null
+  const editable = card.querySelector(
+    '[contenteditable="true"], [contenteditable=""], textarea, [data-composer-input]',
+  )
+  return editable instanceof HTMLElement ? editable : null
+}
+
 function resolvePreviousFocusTarget(popoverEl: HTMLElement | null): HTMLElement | null {
   const active = document.activeElement
   if (
@@ -11,12 +20,18 @@ function resolvePreviousFocusTarget(popoverEl: HTMLElement | null): HTMLElement 
     const editableAncestor = active.closest('[contenteditable="true"], [contenteditable=""]')
     return editableAncestor instanceof HTMLElement ? editableAncestor : active
   }
-  const card = popoverEl?.closest('[data-composer-card]')
-  if (card instanceof HTMLElement) {
-    const editable = card.querySelector('[contenteditable="true"], [contenteditable=""], textarea')
-    if (editable instanceof HTMLElement) return editable
-  }
-  return null
+  return resolveComposerFallback(popoverEl)
+}
+
+function focusElementWithoutScroll(target: HTMLElement): void {
+  target.focus({ preventScroll: true })
+}
+
+function resolveRestoreTarget(
+  saved: HTMLElement | null,
+  popoverEl: HTMLElement | null,
+): HTMLElement | null {
+  return saved !== null && saved.isConnected ? saved : resolveComposerFallback(popoverEl)
 }
 
 export interface UsePopoverFocusDismissOptions {
@@ -66,10 +81,10 @@ export function usePopoverFocusDismiss({
       cleanupPostClick?.()
       cleanupPostClick = null
       if (focusWasInside) {
-        const previous = previousFocusRef.current
+        const previous = resolveRestoreTarget(previousFocusRef.current, dialog)
         if (previous !== null && previous.isConnected && !focusRestoredRef.current) {
           focusRestoredRef.current = true
-          previous.focus()
+          focusElementWithoutScroll(previous)
         }
         const restoreIfBodyFocused = (): void => {
           if (
@@ -77,7 +92,7 @@ export function usePopoverFocusDismiss({
             previous.isConnected &&
             (document.activeElement === document.body || document.activeElement === null)
           ) {
-            previous.focus()
+            focusElementWithoutScroll(previous)
           }
         }
         const onPostClick = (): void => {
@@ -108,10 +123,10 @@ export function usePopoverFocusDismiss({
   return {
     dismissWithFocusRestore: () => {
       if (!focusRestoredRef.current) {
-        const previous = previousFocusRef.current
+        const previous = resolveRestoreTarget(previousFocusRef.current, dialogRef.current)
         if (previous !== null && previous.isConnected) {
           focusRestoredRef.current = true
-          previous.focus()
+          focusElementWithoutScroll(previous)
         }
       }
       onCloseRef.current()
