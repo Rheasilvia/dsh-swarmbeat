@@ -2,10 +2,13 @@ import type { Board } from '@host/board'
 import {
   deriveMemberState,
   isAuxiliaryMember,
+  matchGroupMembers,
   parseMentions,
+  resolveEffectiveRole,
   type SwarmMemberRecord,
   type SwarmMemberRole,
   type SwarmModelDescriptor,
+  type SwarmPromptVariant,
   type SwarmWorkspaceMode,
 } from '@shared'
 import type { WakeLogger } from '@host/wake'
@@ -21,6 +24,8 @@ export interface SwarmOrchestratorOptions {
   readonly monitorIntervalMs?: number
   readonly coordinatorCoalesceMs?: number
   readonly openBoardCommand?: string
+  readonly channels?: boolean
+  readonly variant?: SwarmPromptVariant
   readonly promptCapabilities?: Partial<PromptCapabilities>
   readonly logger?: WakeLogger
   readonly adapter: SwarmAgentAdapter
@@ -36,10 +41,6 @@ export interface PlannedMemberRequest {
   readonly name: string
   readonly brief: string
   readonly slice: string | null
-}
-
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
 export function isQuotaError(error: unknown): boolean {
@@ -62,6 +63,14 @@ export function isQuotaError(error: unknown): boolean {
   return typeof record.message === 'string' && /quota|RESOURCE_EXHAUSTED|429/i.test(record.message)
 }
 
+function buildPoolShardingInstruction(baseName: string, copyIndex: number, total: number): string {
+  return (
+    `copy ${String(copyIndex)} of ${String(total)} in the @${baseName} group; ` +
+    `when sharding a directory, list, or stream of @${baseName} posts without per-worker assignments, ` +
+    `take items where 0-based index mod ${String(total)} == ${String(copyIndex - 1)} unless directed otherwise`
+  )
+}
+
 export function buildPlannedRequests(
   baseName: string,
   brief: string,
@@ -78,7 +87,9 @@ export function buildPlannedRequests(
   if (n !== null) {
     const out: PlannedMemberRequest[] = []
     for (let i = 1; i <= n; i += 1) {
-      out.push({ name: `${baseName}-${String(i)}`, brief, slice: null })
+      const workerBrief =
+        n > 1 ? `${brief}\n\n${buildPoolShardingInstruction(baseName, i, n)}` : brief
+      out.push({ name: `${baseName}-${String(i)}`, brief: workerBrief, slice: null })
     }
     return out
   }
@@ -121,8 +132,7 @@ export function resolveRequestedModel(
 export function expandKillMemberTargets(board: Board, rawName: string): readonly string[] {
   const lower = rawName.toLowerCase()
   if (board.member(lower) !== null) return [lower]
-  const pattern = new RegExp(`^${escapeRegExp(lower)}-\\d+$`)
-  return board.memberNames().filter((entry) => pattern.test(entry))
+  return matchGroupMembers(lower, board.memberNames())
 }
 
 export function isSwarmStalledForMonitor(members: readonly SwarmMemberRecord[]): boolean {
@@ -136,7 +146,11 @@ export function isSwarmStalledForMonitor(members: readonly SwarmMemberRecord[]):
   )
 }
 
-export function hasTaskAssignmentThisRound(board: Board): boolean {
+export function hasTaskAssignmentThisRound(
+  board: Board,
+  variant: SwarmPromptVariant = 'base',
+): boolean {
+  if (variant === 'sizing') return true
   const workers = board
     .workers({ includeKilled: true })
     .filter((member) => !isAuxiliaryMember(member) && member.conversation_id !== null)
@@ -157,21 +171,18 @@ export function hasTaskAssignmentThisRound(board: Board): boolean {
     )
 }
 
-export function shouldWarnUnaddressedPost(
-  board: Board,
-  actor: SwarmMemberRecord,
-  text: string,
-): boolean {
-  if (
-    actor.role === 'coordinator' ||
-    isAuxiliaryMember(actor) ||
-    !/^\s*\[(done|stall|quota)\]/i.test(text)
-  ) {
-    return false
-  }
+export function isCheckpointPost(text: string): boolean {
+  return /^\s*\[checkpoint\]/i.test(text)
+}
+
+export function shouldTrackUnaddressedWorkerPost(actor: SwarmMemberRecord): boolean {
+  return actor.role !== 'coordinator' && !isAuxiliaryMember(actor)
+}
+
+export function hasEffectiveBoardMention(board: Board, actorName: string, text: string): boolean {
   const liveOtherRoster = board
     .allMembers()
-    .filter((member) => !member.killed && member.name !== actor.name)
+    .filter((member) => !member.killed && member.name !== actorName)
     .map((member) => member.name)
   const activeChannels = board
     .listChannels()
@@ -181,14 +192,71 @@ export function shouldWarnUnaddressedPost(
     roster: liveOtherRoster,
     channels: activeChannels,
   })
-  if (effective.names.length > 0 || effective.all || effective.channels.length > 0) {
-    return false
-  }
+  return effective.names.length > 0 || effective.all || effective.channels.length > 0
+}
+
+export function isCoordinatorSilentOnUnaddressed(
+  board: Board,
+  options?: { readonly coordinatorDeferredPark?: boolean },
+): boolean {
   const coordinator = board.coordinator()
   return (
     coordinator !== null &&
     !coordinator.finished &&
     coordinator.wake_mode !== 'anything' &&
-    deriveMemberState(coordinator) !== 'working'
+    (deriveMemberState(coordinator) !== 'working' || options?.coordinatorDeferredPark === true)
   )
+}
+
+export function shouldWarnUnaddressedPost(
+  board: Board,
+  actor: SwarmMemberRecord,
+  text: string,
+  options?: { readonly coordinatorDeferredPark?: boolean },
+): boolean {
+  if (!shouldTrackUnaddressedWorkerPost(actor) || !/^\s*\[(done|stall|quota)\]/i.test(text)) {
+    return false
+  }
+  if (hasEffectiveBoardMention(board, actor.name, text)) {
+    return false
+  }
+  return isCoordinatorSilentOnUnaddressed(board, options)
+}
+
+export function resolveWorkerPromptChannels(
+  board: Board,
+  target: {
+    readonly name: string
+    readonly role: SwarmMemberRole
+    readonly channels?: readonly string[]
+    readonly homeChannel?: string
+  },
+): { readonly channels?: readonly string[]; readonly homeChannel?: string } {
+  if (resolveEffectiveRole({ name: target.name, role: target.role }) !== 'worker') {
+    return {}
+  }
+  const existing = board.member(target.name)
+  const rawChannels = target.channels ?? existing?.channels
+  if (rawChannels === undefined) return {}
+  const normalized = rawChannels.map((ch) => ch.trim().replace(/^#/, '').toLowerCase())
+  if (normalized.includes('*')) {
+    return { channels: ['*'] }
+  }
+  const hasExplicit = target.channels !== undefined
+  const active = normalized.filter((ch) => {
+    if (ch.length === 0 || ch === 'main') return false
+    const info = board.getChannel(ch)
+    return hasExplicit ? info?.archived !== true : info !== null && !info.archived
+  })
+  const requestedHome = target.homeChannel?.trim().replace(/^#/, '').toLowerCase()
+  if (requestedHome !== undefined && requestedHome !== 'main' && active.includes(requestedHome)) {
+    return { channels: active, homeChannel: requestedHome }
+  }
+  if (existing !== null) {
+    const boardHome = board.homeChannelOf(existing)
+    if (boardHome !== 'main' && active.includes(boardHome)) {
+      return { channels: active, homeChannel: boardHome }
+    }
+  }
+  return { channels: active }
 }

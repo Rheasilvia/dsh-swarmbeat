@@ -27,7 +27,7 @@ pnpm run test:pack-smoke
 tar -tzf "$ARCHIVE"
 ```
 
-The tests check both guides against the package and screenshot list. The pack smoke builds its own temporary package, installs it and reads the details via the exported locales. Also verify the specific candidate archive. Compare both `locale/{en,zh}.json` files and the Markdown paths in `meta.detail` against the checkout. Both titles and descriptions must describe SwarmBeat. Both pages must teach `/beat` in the corresponding language. Keep contributor skills and review images out of runtime files.
+The tests check both guides against the package and screenshot list. The pack smoke builds its own temporary package, installs it and reads the details via the exported locales. Also verify the specific candidate archive. Compare both `locale/{en,zh}.json` files and the Markdown paths in `meta.detail` against the checkout. Both titles and descriptions must describe SwarmBeat. Both pages must teach `/swarmit` in the corresponding language. Keep contributor skills and review images out of runtime files.
 
 Follow each README in a fresh disposable home using an isolated DSH_HOME and a scripted local model. For the [Web and Desktop checks](../dsh-integration-test/SKILL.md), give the runner the same archive and check version, profile, source and hash. Verify the ordinary session, read-only example, board, activity surface, replay, restart, reopen and removal. Check the app CLI only after initialization and full exit. A passing config dump or screenshot cannot replace this run.
 

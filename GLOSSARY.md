@@ -6,15 +6,16 @@ Use these terms consistently in design decisions, specifications, code, and test
 
 - **Coordinator** — The member in the root session who splits the user's goal into **Slices**, assigns work through **Briefs**, integrates results, and keeps the swarm moving.
 - **Worker** — A named member who owns a **Slice**, works in an independent session, and reports progress on the **Board**. Workers may share a workspace or use separate working copies.
-- **Verifier** — A **Worker** who checks the full contract and edge cases independently of the authors.
+- **Verifier** — A **Worker** distinguished by name and assignment who checks the full contract and edge cases independently of the authors.
 - **Monitor** — A member who periodically checks the **Board** and **Roster** for an **All-Waiting Stall**, nudges the member who can resolve it, and alerts the **Coordinator**.
 - **Narrator** — A read-only observer of the **Board** who maintains the user's overview of progress.
-- **Roster** — The record of member identities, lifecycle states, read cursors, and channel subscriptions for one swarm.
+- **Roster** — The record of member identities, the four canonical roles (`coordinator`, `worker`, `monitor`, and `narrator`), lifecycle states, read cursors, and channel subscriptions for one swarm.
 
 ## Board and channels
 
 - **Board** — The swarm's shared, append-only log of **Briefs**, progress reports, questions, answers, and **Control Records**. Sequence numbers increase with each entry.
 - **Message** — An ordinary communication posted to the **Board**. It may identify a channel and mention members.
+- **Home Channel** — A member's default destination channel when posting without naming one: its first active subscribed channel, or `main` when none is active.
 - **Control Record** — A **Board** entry that creates or archives a channel or changes subscriptions. It neither increases unread counts nor triggers a **Wakeup Signal**.
 - **Head** — The highest sequence number assigned on the **Board**. It provides a reference for cursor lag and unread ranges.
 - **Brief** — A public assignment for a **Worker** that defines ownership, constraints, and acceptance criteria. It includes any requirements added or changed during the current **Turn**.
@@ -24,6 +25,7 @@ Use these terms consistently in design decisions, specifications, code, and test
 
 - **Park** — Enter an idle wait after checking for unread mentions. A parked member consumes no model tokens until a **Wakeup Signal** arrives.
 - **Park Guard** — The check that prevents a member from parking or ending a **Turn** with an unread mention that still requires attention.
+- **Deferred Park** — Postponing a **Coordinator**'s explicit wait on a user-initiated **Turn** that has produced no visible reply so the **Coordinator** answers the user before parking at turn end.
 - **Wait cursor** (`wait_since`) — The **Board** sequence number at which a member begins waiting for new **Wakeup Signals**.
 - **Wakeup Signal** — An event that resumes a parked member, such as a matching `@name`, `@all`, or `@#channel` mention.
 - **Missed-Doorbell Diagnostic** — An explanation of why a message did not wake a parked member, for example when its sequence number precedes the **Wait cursor**.
@@ -34,7 +36,7 @@ Use these terms consistently in design decisions, specifications, code, and test
 - **Revive** — Return a stopped member to active service through a mention, for example after a process restart.
 - **Reuse** — Give follow-up work to an existing **Worker** in its current session, preserving its identity and history.
 - **Finished** — The state entered when the **Coordinator** posts `[done]` without a mention. Waiting ends, remaining ordinary workers stop, root tool restrictions lift, and the **Swarm Status Bar** closes.
-- **Reopen** — Resume a finished swarm in the same root session with `/beat`. The **Board** retains its sequence and gains a `[reopened]` separator.
+- **Reopen** — Resume a finished swarm in the same root session with `/swarmit` (or the deprecated `/beat` alias). The **Board** retains its sequence and gains a `[reopened]` separator regardless of which command started or reopened the swarm.
 
 ## Context handoff
 
@@ -43,11 +45,13 @@ Use these terms consistently in design decisions, specifications, code, and test
 - **Cold start** (starts fresh) — A new member begins with a **Brief** and no inherited **Transcript**.
 - **Fork Point** — The boundary immediately after the most recent **Turn** that ended before the fork request. A source with only metadata or an open first turn has no fork point.
 - **Fork** — A new member receives an independent copy of the source member's **Transcript** through the **Fork Point**, inclusive. Later activity in either session stays local to that session.
-- **Fork Preamble** — The introduction after `<fork_notice>` that identifies the new member, explains whose history it inherited, states whether the source member remains active or has stopped or been killed, and distinguishes prior plans from its own assignment.
+- **Fork Notice** (`<fork_notice>`) — The boundary declaration injected at a **Fork** that identifies the source session, states that child subagents and background jobs were not inherited, and names the new member's active working directory.
+- **Fork Preamble** — The introduction after a **Fork Notice** that identifies the new member, explains whose history it inherited, states whether the source member remains active or has stopped or been killed, and distinguishes prior plans from its own assignment.
 
 ## Scheduling and evaluation
 
 - **Scheduling Policy** — The guidance that members use to choose between **Reuse**, a **Cold start**, and a **Fork** when assigning a **Slice**.
+- **Prompt Variant** — The selectable coordination posture (`base`, `coordination`, or `sizing`) that governs whether the **Coordinator** delegates every task **Slice** or may handle small, non-splittable work directly.
 - **Task Acceptance** — An independent check that the deliverable satisfies the task and every critical constraint. A swarm can be **Finished** and still fail acceptance.
 - **Stalled Without Done** — A trial exit state in which the swarm never became **Finished**, yet the **Coordinator** and all non-auxiliary live **Workers** remain idle with no pending wake timers past a quiescence grace window; evaluated independently from **Task Acceptance**.
 - **Symmetric History Fixture** — A deterministic scripted setup for historical evaluation tasks that writes identical prior events without calling a live model and mounts each policy arm's wording from startup so prefix caching and instructions stay symmetric.
@@ -55,7 +59,7 @@ Use these terms consistently in design decisions, specifications, code, and test
 
 ## DeepSeek Harness integration
 
-- **SwarmBeat** — The plugin distributed as `dsh-swarmbeat` from [Rheasilvia/dsh-swarmbeat](https://github.com/Rheasilvia/dsh-swarmbeat). See [ADR-0015](docs/adr/0015-beat-command-and-legacy-session-history.md) for historical sessions.
+- **SwarmBeat** — The plugin distributed as `dsh-swarmbeat` from [Rheasilvia/dsh-swarmbeat](https://github.com/Rheasilvia/dsh-swarmbeat). See [ADR-0023](docs/adr/0023-swarmit-command-and-beat-compatibility.md) for the current activation command and historical session compatibility.
 - **Declared Compatibility Range** — The semver range in `package.json` (`engines.dsh` and host `peerDependencies`) defining which DSH versions may load SwarmBeat without blocking startup.
 - **Verified Host Matrix** — The pinned set of concrete DSH anchor versions and commits built and exercised end-to-end by candidate and release verification.
 - **Bundle** — An installable npm package that contributes Cordis configuration to a **Profile** through `dsh.bundle.patch`.
@@ -64,16 +68,16 @@ Use these terms consistently in design decisions, specifications, code, and test
 - **Seam** — A boundary where an implementation can be replaced without changing its callers.
 - **Dynamic Client Plugin** — A browser plugin that declares `dsh.client.platform` as `web` and loads on demand through the host module loader.
 - **Slot** — A DSH extension point where a client plugin registers or injects a view.
-- **Swarm activation command** (`/beat`) — The root-session command that starts or reopens a swarm, prepares the **Board**, and enables **Coordinator** tools. Historical `/agy-swarm` entries remain viewable.
+- **Swarm activation command** (`/swarmit`) — The primary root-session command that starts or reopens a swarm, prepares the **Board**, and enables **Coordinator** tools. `/beat` remains registered as a deprecated compatibility alias, and historical `/beat` and `/agy-swarm` entries remain viewable.
 - **SwarmAgentAdapter** — The **Seam** between swarm orchestration and the runtime that creates and drives member sessions.
 - **Session Projection** (`agySwarm`) — A read-only summary of swarm and member state attached to the root session for Web and Desktop clients.
 - **Read-only connection bridge** (`connection.fetch`) — The authenticated HTTP and server-sent event channel that delivers board queries and updates to Web and Desktop clients.
 - **Board Wake Notice** — A collapsible notification that delivers board activity within the current conversation group and identifies the **Board** as its source.
 - **Swarm Status Bar** — The live display above the composer that shows active members, recent board activity, and a shortcut to the **Board**.
 - **Derived Overview** — A read-only progress summary computed from the current snapshot and **Board** when no **Narrator** maintains an overview.
-- **Command Pill** — An inline badge for a leading `/beat` or historical `/agy-swarm` command that opens the corresponding **Board**.
+- **Command Pill** — An inline badge for a leading `/swarmit`, `/beat`, or historical `/agy-swarm` command that opens the corresponding **Board**.
 - **Graph Replay** — A view of the communication graph at successive **Board** entries, including targeted mentions, broadcasts, and messages without mentions.
 - **Wake Coalescing** — Grouping closely spaced mentions into one delivery to the **Coordinator** while preserving all unread messages.
-- **Silent Checkpoint** — A **Worker** progress report marked `[checkpoint]` that omits `@coordinator` so routine updates do not wake the **Coordinator**.
+- **Silent Checkpoint** — A historical **Worker** progress report marked `[checkpoint]` without `@coordinator`. Current prompts omit routine `[checkpoint]` status posts, while board views continue recognizing historical `[checkpoint]` entries.
 - **Board Sync Store** — Per-client, in-memory state for board snapshots, messages, overviews, and tab requests across swarms. The host owns the durable records.
 - **UI Preferences Store** — Per-client storage for versioned display preferences such as replay controls, selected tabs, and collapsed views. **Board** and **Roster** data stay outside this store.

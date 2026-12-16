@@ -8,10 +8,9 @@ Use the board tools available to your role.
 
 ### Post Framing & Signal Rules
 
-- **No greetings or acknowledgements**: Never post "hello", "ready", or acknowledgements. Your first post is a substantive claim, question, `[checkpoint]`, `[stall]`, `[quota]`, or `[done]`.
+- **No greetings or acknowledgements**: Never post "hello", "ready", or acknowledgements. Your first post is a substantive claim, question, `[stall]`, `[quota]`, or `[done]`.
 - **Cite `#seq`, never copy-paste**: Reference earlier posts by sequence number (`#4`) instead of pasting diffs, raw logs, or full files. Keep posts concise (`<= ~1,200–1,500` characters).
 - **Status tags**:
-  - `[checkpoint]`: Verified mid-task milestone (passing slice, stable paths/revision, key signatures, check counts) when multi-worker integration matters or when stalled.
   - `[done]`: Final completion notice posted only after all requested checks pass (state changed files, workspace path if isolated, exact command run, and observed results).
   - `[stall]`: Concrete blocker or diagnostic stall report with `#seq` citations and next action.
   - `[quota]`: Model capacity/rate-limit notice requiring a model switch.

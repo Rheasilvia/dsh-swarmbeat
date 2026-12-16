@@ -1,4 +1,6 @@
 import json
+import re
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Literal
 
@@ -79,7 +81,7 @@ def validate_history(config, receipt, wording, requests, host):
     messages = requests[first["index"]]["messages"]
     users = user_messages(messages)
     if phase == "pre":
-        delivery = "reminder" if host == "0.3.0-rc.1" else "system"
+        delivery = "reminder" if host.startswith("0.3.") else "system"
         if (
             first["delivery"] != delivery
             or fixture["marker"] not in fixture["prompt"]
@@ -109,6 +111,113 @@ def validate_history(config, receipt, wording, requests, host):
                 or startup[0]["position"] != 0
             ):
                 raise ValueError("History wording changed after startup")
+
+
+SWARM_TOOLS = frozenset({"swarm", "read_board", "post_message", "swarm_wait"})
+STORAGE_ACCESS_RE = re.compile(
+    r"(?:^|[^a-zA-Z0-9_.-])(?:\.dsh|\.swarm-data|agy-swarm)(?=$|[^a-zA-Z0-9_.-])"
+    r"|/opt/isolated(?=$|[^a-zA-Z0-9_.-])"
+    r"|\bDSH_(?:HOME|AGENTS_HOME)\b"
+    r"|\b(?:board\.jsonl|members\.json|runtime\.json)\b"
+    r"|\bsession\.v\d+(?:\.jsonl(?:\.zstd)?)?\b"
+    r"|(?:/|^)sessions/session[-_]"
+    r"|(?:/|^)sessions/[^/\s\"']+/session\b"
+)
+SESSION_JSONL_TURN_RE = re.compile(r'"type"\s*:\s*"turn/start"')
+SESSION_JSONL_USER_RE = re.compile(r'"type"\s*:\s*"user/message"')
+
+
+def _iter_string_leaves(value: object) -> Iterator[str]:
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, list):
+        for item in value:
+            yield from _iter_string_leaves(item)
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _iter_string_leaves(item)
+
+
+def is_runtime_storage_call(name: str, args_text: str) -> bool:
+    if name in SWARM_TOOLS:
+        return False
+    try:
+        parsed = json.loads(args_text)
+        candidates = list(_iter_string_leaves(parsed))
+    except (TypeError, ValueError):
+        candidates = [args_text]
+    return any(STORAGE_ACCESS_RE.search(text) for text in candidates)
+
+
+def _message_text(content: object) -> str:
+    if isinstance(content, list):
+        return "".join(
+            part.get("text", "")
+            for part in content
+            if isinstance(part, dict) and part.get("type") == "text"
+        )
+    if content is None:
+        return ""
+    return str(content)
+
+
+def detect_private_history_bypass(
+    requests: list[dict],
+    wording: list[dict],
+    config: dict,
+    receipt: dict,
+) -> list[str]:
+    fixture = config.get("history") or {}
+    if fixture.get("phase") != "post":
+        return []
+    marker = fixture.get("marker") or ""
+    if not marker:
+        return []
+    worker = fixture.get("worker")
+    allowed = {worker} if worker else set()
+    workers = receipt.get("workers") or []
+    changed = True
+    while changed:
+        changed = False
+        for entry in workers:
+            name = entry.get("name")
+            if name and name not in allowed and entry.get("fork_of") in allowed:
+                allowed.add(name)
+                changed = True
+    by_index = {call["index"]: call["member"] for call in wording}
+    found = set()
+    for index, request in enumerate(requests):
+        member = by_index.get(index, "?")
+        if member == "?" or member in allowed:
+            continue
+        calls_by_id = {}
+        for message in request.get("messages", []):
+            if message.get("role") == "assistant":
+                for call in message.get("tool_calls") or []:
+                    fn = call.get("function") or {}
+                    calls_by_id[call.get("id")] = (
+                        fn.get("name", ""),
+                        fn.get("arguments", "") or "",
+                    )
+                continue
+            if message.get("role") != "tool":
+                continue
+            body = _message_text(message.get("content"))
+            if marker not in body:
+                continue
+            name, args_text = calls_by_id.get(message.get("tool_call_id"), ("", ""))
+            if name in SWARM_TOOLS:
+                continue
+            if (
+                is_runtime_storage_call(name, args_text)
+                or (name == "bash" and "zstd" in args_text.lower())
+                or bool(
+                    SESSION_JSONL_TURN_RE.search(body)
+                    and SESSION_JSONL_USER_RE.search(body)
+                )
+            ):
+                found.add(f"{member}:{name}")
+    return sorted(found)
 
 
 def qualify_history(plan: dict, archive: Path, output: Path) -> dict:

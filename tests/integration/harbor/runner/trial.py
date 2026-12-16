@@ -213,6 +213,15 @@ def execute(plan, index, archive, output, script, setup, paid=None):
             raw, receipt, config, plan["host"], plan["suite"]["verifier"], children
         )
     )
+    bypasses = []
+    if config.get("history"):
+        from .history import detect_private_history_bypass
+
+        bypasses = detect_private_history_bypass(
+            provider.requests, wording, config, receipt
+        )
+        if bypasses:
+            errors.append("Private history bypass via DSH storage")
     reward = outcome.reward if outcome else None
     if outcome and (type(reward) not in (float, int) or reward not in (0, 1)):
         errors.append("Invalid verifier result")
@@ -247,6 +256,7 @@ def execute(plan, index, archive, output, script, setup, paid=None):
         "harbor_id": raw.get("id") or getattr(provider, "harbor_id", None),
         "valid": not errors,
         "errors": errors,
+        "private_history_bypass": bool(bypasses),
         "driver_exit": exit,
         "finished": receipt.get("finished"),
         "verifier": raw.get("verifier_environment_mode"),

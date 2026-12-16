@@ -1,6 +1,6 @@
 # SwarmBeat outside Web and Desktop
 
-These checks cover installation, core service availability and the profile's original operation. They leave the Swarm idle. A command service can exist even if a text channel sends `/beat` directly to a model. No row establishes activation through that channel or a working graphical client.
+These checks cover installation, core service availability and the profile's original operation. They leave the Swarm idle. A command service can exist even if a text channel sends `/swarmit` directly to a model. No row establishes activation through that channel or a working graphical client.
 
 ## Release verification matrix
 

@@ -2,15 +2,9 @@ export const SWARM_MAX_POST_BYTES = 65536
 export const SWARM_DEFAULT_PAGE_BYTES = 32768
 export const SWARM_MAX_LIVE_WORKERS_DEFAULT = 16
 export const SWARM_TITLE_MAX_CHARS = 120
-export const SWARM_TOPIC_MAX_CHARS = 200
+export const SWARM_TOPIC_MAX_BYTES = 1024
 
-export const SWARM_MEMBER_ROLES = [
-  'coordinator',
-  'worker',
-  'verifier',
-  'monitor',
-  'narrator',
-] as const
+export const SWARM_MEMBER_ROLES = ['coordinator', 'worker', 'monitor', 'narrator'] as const
 export const SWARM_MEMBER_STATES = ['working', 'waiting', 'stopped', 'killed'] as const
 export const SWARM_MEMBER_PHASES = [
   'starting',
@@ -24,6 +18,20 @@ export const SWARM_MEMBER_PHASES = [
 ] as const
 export const SWARM_WAKE_MODES = ['working', 'mentions', 'anything'] as const
 export const SWARM_WORKSPACE_MODES = ['inherit', 'share', 'branch'] as const
+export const SWARM_PROMPT_VARIANTS = ['base', 'coordination', 'sizing'] as const
+export const SWARM_PRIMARY_COMMAND = 'swarmit'
+export const SWARM_DEPRECATED_COMMAND = 'beat'
+export const SWARM_REGISTERED_COMMANDS = [SWARM_PRIMARY_COMMAND, SWARM_DEPRECATED_COMMAND] as const
+export const SWARM_DISPLAY_COMMANDS = [...SWARM_REGISTERED_COMMANDS, 'agy-swarm'] as const
+
+const REGISTERED_COMMAND_SET = new Set<string>(SWARM_REGISTERED_COMMANDS)
+
+export function isSwarmRegisteredCommand(
+  raw: unknown,
+): raw is (typeof SWARM_REGISTERED_COMMANDS)[number] {
+  return typeof raw === 'string' && REGISTERED_COMMAND_SET.has(raw)
+}
+
 export const SWARM_TOOL_NAMES = ['swarm', 'post_message', 'read_board', 'swarm_wait'] as const
 export const SWARM_ACTION_NAMES = [
   'status',
@@ -47,24 +55,11 @@ export const SWARM_ADD_ERROR_CODES = [
 export const SWARM_RESERVED_NAMES = ['all', 'coordinator'] as const
 export const SWARM_RESERVED_CHANNELS = ['main', 'all', 'here'] as const
 
-export const SWARM_PLACEHOLDER_NAMES = [
-  'mention',
-  'name',
-  'member',
-  'members',
-  'channel',
-  'channels',
-  'agent',
-  'agents',
-  'worker',
-  'workers',
-  'someone',
-  'somebody',
-  'user',
-  'team',
-  'group',
-  'prefix',
-] as const
+export const SWARM_PLACEHOLDER_NAMES = ['mention', 'name'] as const
+
+export const SWARM_SILENT_USER_WAIT_REMINDER =
+  '[swarm] swarm_wait ends the turn without sending a visible reply to the user. Answer the user directly and end your turn without calling swarm_wait — ending your turn already parks you on the board.'
+export const SWARM_SILENT_USER_WAIT_REMINDER_MARKER = 'swarm_silent_user_wait_reminder'
 
 export const NATIVE_MEMBER_KEYS = [
   'conversation_id',

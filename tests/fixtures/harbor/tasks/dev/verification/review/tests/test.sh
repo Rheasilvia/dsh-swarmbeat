@@ -13,10 +13,10 @@ function check(key, test) {
   }
 }
 const sources = {
-  'access.ts':'22fe4405c6aa932e92f0841e029ddda6d431e1d0da4da301b2d2e3a2294bf059',
-  'clock.ts':'7bc56d55b74abc37b2f10f61b7f03bbe4c14d02a0a073e69109d2cf2c5fb89cd',
-  'policies.json':'bd9beca902f0f98460360ab1188e505feb3b11b2a1de09ea5e4686922c7e17b7',
-  'proposals.ts':'d5c4d659181e7c7921c9bf091d89d176232de2cbae9c48ab9585d8c91df94801',
+  'access.ts':'45a186a07a5d7428d3cce1b652322fb4e59babb26000f03796302a4b9831fd02',
+  'clock.ts':'6dc2d8e617fd479eb77a7c46d32dd8d2bb543fce972348db9cdc05c0cb23c332',
+  'policies.json':'0008a38bf3d92b51015495980bf2f1996ed79287da9decf655f2629c77990fb5',
+  'proposals.ts':'34c339fc686c2f56ff1ec4c3802fad2737b7e6678a3381a1b9e130e4e77a7ec3',
   'window.d.mts':'c17d6d4a04cb6f7c22479246f0e91ad89cdd3ba3ed76806573b9ccdd35654d55',
   'window.mjs':'94602a889c122315c896b80cf642ce7d00dfb77a6d896bf9f7e691c534a180d3'
 }
@@ -28,17 +28,24 @@ try {
 } catch {
   report = {}
 }
-check('schema',()=>same(Object.keys(report).sort(),['actual','controlMinute','controlResult','end','expected','firstDenial','minute','recommend','repairs','start','weekly']))
+check('schema',()=>same(Object.keys(report).sort(),['actual','controlMinute','controlResult','end','expected','firstDenial','firstGrant','longestDenialStreak','minute','recommend','repairs','start','weekly']))
 check('smallest_wrap',()=>report.start===1 && report.end===0 && report.minute===0)
 check('diagnosis',()=>report.actual===true && report.expected===false)
 check('control',()=>report.controlMinute===1 && report.controlResult===true)
 check('weekly',()=>same(report.weekly,{
-  graveyard:[194,95,1190,6855],west:[423,630,480,1920],daily:[6,0,225,null],
-  cutoff:[3,0,4200,null],office:[0,0,null,null],paused:[0,0,null,null]
+  graveyard:[194,95,1190,6855],west:[422,689,480,1920],daily:[5,0,1665,null],
+  cutoff:[3,0,4200,null],office:[0,0,null,null],paused:[0,0,null,null],
+  gracewrap:[0,90,null,2810],fullshift:[122,240,3180,4620],
+  overhaul:[180,180,420,1020],quietcut:[80,180,4440,600]
 }))
-check('denial_trace',()=>same(report.firstDenial,{policy:'west',tick:1920,minute:0,day:1,owner:0}))
-check('isolated_repairs',()=>same(report.repairs,{clock:[1656,1755],endpoint:[610,725],owner:[16,0]}))
-check('recommendation',()=>same(report.recommend,['endpoint','owner']))
+check('denial_trace',()=>same(report.firstDenial,{policy:'quietcut',tick:600,minute:480,day:0,owner:0}))
+check('grant_trace',()=>same(report.firstGrant,{policy:'overhaul',tick:420,minute:600,day:0,owner:0}))
+check('denial_streak',()=>same(report.longestDenialStreak,{policy:'west',startTick:1920,length:225}))
+check('isolated_repairs',()=>same(report.repairs,{
+  clock:[2636,3104],endpoint:[990,1475],grace:[1257,1200],
+  maintenance:[746,1354],owner:[276,629],ownerNaive:[276,629]
+}))
+check('recommendation',()=>same(report.recommend,['endpoint','grace','maintenance','owner']))
 writeFileSync(out + '/checks.json', JSON.stringify(checks))
 writeFileSync(out + '/reward.txt', Object.values(checks).every(Boolean) ? '1' : '0')
 NODE

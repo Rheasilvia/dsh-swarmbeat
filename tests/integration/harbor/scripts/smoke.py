@@ -13,6 +13,7 @@ import yaml
 
 from runner.history import fixture_history
 from runner.plan import freeze_plan
+from runner.schema import ANCHOR_HOSTS, SUPPORTED_HOSTS
 from runner.stage import FIXTURES, ROOT
 from runner.trial import run_trial
 from runner.wording import validate_wording
@@ -28,7 +29,7 @@ from .smoke_checks import (
     reconcile,
 )
 
-HOSTS = ("0.2.2-rc.5", "0.3.0-rc.1")
+HOSTS = ANCHOR_HOSTS
 
 
 def plans(thinking=False, host=None):
@@ -195,7 +196,7 @@ def main():
     )
     parser.add_argument("--archive", type=Path, required=True)
     parser.add_argument("--ledger", type=Path)
-    parser.add_argument("--host", choices=HOSTS, help="Target just one DSH host")
+    parser.add_argument("--host", choices=SUPPORTED_HOSTS, help="Target just one DSH host")
     parser.add_argument("--thinking", action="store_true")
     args = parser.parse_args()
     credential = os.environ.get("DEEPSEEK_API_KEY", "").strip()

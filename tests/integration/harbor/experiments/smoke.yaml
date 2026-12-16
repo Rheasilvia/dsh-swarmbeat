@@ -1,5 +1,5 @@
 suite: smoke
-host: 0.3.0-rc.1
+host: 0.3.0-rc.2
 permission_mode: danger-full-access
 design: single
 matrix:

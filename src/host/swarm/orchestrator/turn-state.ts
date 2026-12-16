@@ -1,0 +1,349 @@
+import type { Board } from '@host/board'
+import {
+  buildHeadHookNotice,
+  getRoleCapabilities,
+  isCoordinatorMember,
+  SWARM_SILENT_USER_WAIT_REMINDER,
+  SWARM_SILENT_USER_WAIT_REMINDER_MARKER,
+  type SwarmMemberRecord,
+} from '@shared'
+import type { SettleTurnResult, StopCheckResult, WakeEngine } from '@host/wake'
+import { isCoordinatorSilentOnUnaddressed, shouldTrackUnaddressedWorkerPost } from './helpers.ts'
+import type { SwarmWaitDeferredResult, SwarmWaitResult } from './tool-outcomes.ts'
+
+export interface TurnStartOptions {
+  readonly userInitiated?: boolean
+  readonly boardWake?: boolean
+}
+
+export interface PreStepMessage {
+  readonly source: {
+    readonly kind?: string | undefined
+    readonly form?: string | undefined
+    readonly reason?: string | undefined
+  }
+}
+
+export interface PreStepContext {
+  readonly step: number
+  readonly messages: readonly PreStepMessage[]
+}
+
+export interface PreStepOutcome {
+  readonly headHookText: string
+}
+
+interface MemberTurnState {
+  userInitiated: boolean
+  boardWakeTurn: boolean
+  visibleAssistantText: boolean
+  selfModelSwitch: boolean
+  deferredPark: boolean
+  deferredMentionsOnly: boolean
+  unaddressedPostSeq: number | null
+  unaddressedPostWarnedSeq: number | null
+}
+
+function emptyTurnState(options: TurnStartOptions = {}): MemberTurnState {
+  const boardWakeTurn = options.boardWake === true
+  const userInitiated = !boardWakeTurn && options.userInitiated === true
+  return {
+    userInitiated,
+    boardWakeTurn,
+    visibleAssistantText: false,
+    selfModelSwitch: false,
+    deferredPark: false,
+    deferredMentionsOnly: true,
+    unaddressedPostSeq: null,
+    unaddressedPostWarnedSeq: null,
+  }
+}
+
+function inputMessagesOf(messages: readonly PreStepMessage[]): readonly PreStepMessage[] {
+  return messages.filter((msg) => msg.source.form !== 'snapshot')
+}
+
+export function isBoardWakeTriggerBatch(messages: readonly PreStepMessage[]): boolean {
+  const inputMessages = inputMessagesOf(messages)
+  if (inputMessages.length === 0) return false
+  const hasBoardWake = inputMessages.some((msg) => msg.source.kind === 'agy-swarm/board-wake')
+  const hasNonBoardWake = inputMessages.some((msg) => msg.source.kind !== 'agy-swarm/board-wake')
+  return hasBoardWake && !hasNonBoardWake
+}
+
+export function buildDeferredWaitResult(): SwarmWaitDeferredResult {
+  return {
+    ok: true as const,
+    parked: false as const,
+    deferred: true as const,
+    reminder: SWARM_SILENT_USER_WAIT_REMINDER,
+    text: SWARM_SILENT_USER_WAIT_REMINDER,
+    marker: SWARM_SILENT_USER_WAIT_REMINDER_MARKER,
+    note: SWARM_SILENT_USER_WAIT_REMINDER,
+  }
+}
+
+export function executeSwarmWait(
+  deps: { readonly board: Board; readonly wake: WakeEngine; readonly turnState: TurnStateTracker },
+  actor: SwarmMemberRecord,
+  input: { readonly since: number; readonly mentions_only?: boolean | undefined },
+): SwarmWaitResult {
+  if (deps.turnState.shouldDeferCoordinatorWait(actor)) {
+    deps.turnState.markDeferredPark(actor.name, input.mentions_only !== false)
+    return buildDeferredWaitResult()
+  }
+  if (
+    !deps.turnState.hasSelfModelSwitch(actor.name) &&
+    deps.wake.unreadMentions(actor).length === 0
+  ) {
+    const note = deps.turnState.consumeUnaddressedPostWarning(deps.board, actor)
+    if (note !== null) {
+      return {
+        ok: true as const,
+        parked: false as const,
+        blocked: true as const,
+        reason: 'unaddressed_post' as const,
+        messages: [] as const,
+        note,
+      }
+    }
+  }
+  const result = deps.wake.park(actor.name, {
+    since: input.since,
+    mentionsOnly: input.mentions_only !== false,
+    bypassWaitCheck: deps.turnState.hasSelfModelSwitch(actor.name),
+  })
+  if (result.parked) {
+    deps.turnState.clearDeferredPark(actor.name)
+  }
+  return {
+    ok: true as const,
+    ...result,
+  }
+}
+
+export class TurnStateTracker {
+  private readonly states = new Map<string, MemberTurnState>()
+
+  reset(memberName: string, options: TurnStartOptions = {}): void {
+    this.states.set(memberName.toLowerCase(), emptyTurnState(options))
+  }
+
+  clear(memberName: string): void {
+    this.states.delete(memberName.toLowerCase())
+  }
+
+  private ensure(memberName: string): MemberTurnState {
+    const lower = memberName.toLowerCase()
+    const existing = this.states.get(lower)
+    if (existing !== undefined) return existing
+    const created = emptyTurnState()
+    this.states.set(lower, created)
+    return created
+  }
+
+  setVisibleAssistantText(memberName: string, visible: boolean): void {
+    this.ensure(memberName).visibleAssistantText = visible
+  }
+
+  markSelfModelSwitch(memberName: string): void {
+    this.ensure(memberName).selfModelSwitch = true
+  }
+
+  hasSelfModelSwitch(memberName: string): boolean {
+    return this.states.get(memberName.toLowerCase())?.selfModelSwitch === true
+  }
+
+  shouldDeferCoordinatorWait(actor: SwarmMemberRecord): boolean {
+    if (!isCoordinatorMember(actor)) return false
+    const state = this.states.get(actor.name.toLowerCase())
+    if (state === undefined) return false
+    return (
+      state.userInitiated &&
+      !state.boardWakeTurn &&
+      !state.visibleAssistantText &&
+      !state.selfModelSwitch
+    )
+  }
+
+  markDeferredPark(memberName: string, mentionsOnly: boolean): void {
+    const state = this.ensure(memberName)
+    state.deferredPark = true
+    state.deferredMentionsOnly = mentionsOnly
+  }
+
+  clearDeferredPark(memberName: string): void {
+    const state = this.states.get(memberName.toLowerCase())
+    if (state !== undefined) {
+      state.deferredPark = false
+    }
+  }
+
+  deferredParkOf(memberName: string): { readonly active: boolean; readonly mentionsOnly: boolean } {
+    const state = this.states.get(memberName.toLowerCase())
+    return {
+      active: state?.deferredPark === true,
+      mentionsOnly: state?.deferredMentionsOnly !== false,
+    }
+  }
+
+  recordWorkerPost(
+    memberName: string,
+    seq: number,
+    outcome: {
+      readonly addressed: boolean
+      readonly checkpoint: boolean
+      readonly warned: boolean
+    },
+  ): void {
+    const state = this.ensure(memberName)
+    if (outcome.addressed) {
+      state.unaddressedPostSeq = null
+      state.unaddressedPostWarnedSeq = null
+      return
+    }
+    if (outcome.checkpoint) {
+      return
+    }
+    state.unaddressedPostSeq = seq
+    if (outcome.warned) {
+      state.unaddressedPostWarnedSeq = seq
+    }
+  }
+
+  consumeUnaddressedPostWarning(board: Board, actor: SwarmMemberRecord): string | null {
+    if (this.hasSelfModelSwitch(actor.name) || !shouldTrackUnaddressedWorkerPost(actor)) {
+      return null
+    }
+    const state = this.states.get(actor.name.toLowerCase())
+    if (
+      state === undefined ||
+      state.unaddressedPostSeq === null ||
+      state.unaddressedPostWarnedSeq === state.unaddressedPostSeq
+    ) {
+      return null
+    }
+    if (
+      !isCoordinatorSilentOnUnaddressed(board, {
+        coordinatorDeferredPark: this.deferredParkOf('coordinator').active,
+      })
+    ) {
+      return null
+    }
+    const seq = state.unaddressedPostSeq
+    state.unaddressedPostWarnedSeq = seq
+    return `Your post #${String(seq)} had no @mention, so nobody was woken (@coordinator is in mentions mode). Post a brief follow-up mentioning @coordinator or the next @peer if someone should act or reply; otherwise end your turn again to leave it as a passive note.`
+  }
+
+  handlePreStep(
+    deps: { readonly board: Board; readonly wake: WakeEngine; readonly isClosed: () => boolean },
+    memberName: string,
+    context: PreStepContext,
+  ): PreStepOutcome | null {
+    if (deps.isClosed() || deps.board.finished) return null
+    const member = deps.board.member(memberName)
+    if (member === null || member.killed || member.finished) return null
+    if (context.step !== 1) return null
+    const inputMessages = inputMessagesOf(context.messages)
+    if (inputMessages.length === 0) return null
+
+    const state = this.ensure(member.name)
+    if (isBoardWakeTriggerBatch(inputMessages)) {
+      state.boardWakeTurn = true
+      state.userInitiated = false
+      return null
+    }
+    state.boardWakeTurn = false
+    state.userInitiated = inputMessages.some((msg) => msg.source.kind === 'user')
+    const head = deps.board.head
+    const headHookText = buildHeadHookNotice(head, member.last_read_seq)
+    deps.wake.nudge(member.name, head, false)
+    return { headHookText }
+  }
+
+  async settleTurn(
+    deps: {
+      readonly board: Board
+      readonly wake: WakeEngine
+      readonly isClosed: () => boolean
+      readonly markFirstTurnUnlockPending: (name: string) => void
+      readonly emitStateChanged: () => void
+    },
+    memberName: string,
+    options: { readonly finished?: boolean; readonly bypassParkGuard?: boolean } = {},
+  ): Promise<SettleTurnResult> {
+    if (deps.isClosed()) return { action: 'none' }
+    const current = deps.board.member(memberName)
+    if (current === null || current.killed || current.finished || deps.board.finished) {
+      return { action: 'none' }
+    }
+    const bypassParkGuard = options.bypassParkGuard ?? this.hasSelfModelSwitch(memberName)
+    const deferred = this.deferredParkOf(memberName)
+    const boardToolsLocked =
+      getRoleCapabilities(current).requiresBoardToolUnlock && !current.boardToolsUnlocked
+    const settled = await deps.wake.settleAfterTurn(memberName, {
+      ...options,
+      bypassParkGuard,
+      ...(boardToolsLocked ? { boardToolsLocked: true } : {}),
+      ...(deferred.active
+        ? { deferredPark: true, deferredMentionsOnly: deferred.mentionsOnly }
+        : {}),
+    })
+    if (settled.action !== 'woke') {
+      this.clearDeferredPark(memberName)
+    }
+    deps.markFirstTurnUnlockPending(memberName)
+    deps.emitStateChanged()
+    return settled
+  }
+
+  checkStop(
+    deps: { readonly board: Board; readonly wake: WakeEngine },
+    memberName: string,
+  ): StopCheckResult {
+    if (this.hasSelfModelSwitch(memberName)) {
+      return { allow: true }
+    }
+    const member = deps.board.member(memberName)
+    if (
+      member !== null &&
+      getRoleCapabilities(member).requiresBoardToolUnlock &&
+      !member.boardToolsUnlocked
+    ) {
+      return { allow: true }
+    }
+    const wakeGuard = deps.wake.checkStop(memberName)
+    if (!wakeGuard.allow) {
+      return wakeGuard
+    }
+    if (member !== null) {
+      const note = this.consumeUnaddressedPostWarning(deps.board, member)
+      if (note !== null) {
+        return {
+          allow: false,
+          unread: [],
+          note,
+          reason: 'unaddressed_post',
+        }
+      }
+    }
+    return { allow: true }
+  }
+}
+
+export function recordMemberTurnEnd(
+  board: Board,
+  closed: boolean,
+  memberName: string,
+  lastTurnEnd: number,
+): void {
+  if (closed || !Number.isSafeInteger(lastTurnEnd) || lastTurnEnd < 0) {
+    return
+  }
+  const existing = board.member(memberName)
+  if (existing === null) return
+  if (existing.dsh_last_turn_end !== undefined && lastTurnEnd <= existing.dsh_last_turn_end) {
+    return
+  }
+  board.updateMemberMetadata(memberName, { dsh_last_turn_end: lastTurnEnd })
+}

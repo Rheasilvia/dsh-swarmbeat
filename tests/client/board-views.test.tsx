@@ -409,4 +409,157 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
     expect(aliceNode).toHaveAttribute('data-no-mention', 'true')
     expect(aliceNode).toHaveAttribute('aria-label', expect.stringContaining('@Alice '))
   })
+
+  it('derives the verifier badge strictly from ^verifier(-\\d+)?$ while keeping snapshot roles as worker', async () => {
+    const user = userEvent.setup()
+    const baseMember = {
+      ...SWARM_SCENARIO_FIXTURES.default.snapshot.members[0]!,
+      finished: false,
+      paused: false,
+      killed: false,
+    }
+    const members: readonly SwarmMemberView[] = [
+      { ...baseMember, name: 'coordinator', role: 'coordinator', state: 'waiting' },
+      { ...baseMember, name: 'verifier', role: 'worker', state: 'waiting' },
+      { ...baseMember, name: 'verifier-2', role: 'worker', state: 'working' },
+      { ...baseMember, name: 'verifier-alt', role: 'worker', state: 'waiting' },
+      { ...baseMember, name: 'alpha-verifier', role: 'worker', state: 'waiting' },
+      { ...baseMember, name: 'reviewer', role: 'worker', state: 'waiting' },
+    ]
+    const snapshot = {
+      ...SWARM_SCENARIO_FIXTURES.default.snapshot,
+      head: 0,
+      finished: false,
+      counts: { members: members.length, live: members.length, waiting: 5, working: 1, killed: 0 },
+      members,
+    }
+
+    const { container } = render(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot,
+          messages: [],
+          graph: { nodes: [], edges: [] },
+          overview: { status: 'empty' },
+        })}
+        initialTab="members"
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    expect(
+      snapshot.members.filter((m) => m.name !== 'coordinator').every((m) => m.role === 'worker'),
+    ).toBe(true)
+
+    for (const [name, expectedRole] of [
+      ['verifier', 'verifier'],
+      ['verifier-2', 'verifier'],
+      ['verifier-alt', 'worker'],
+      ['alpha-verifier', 'worker'],
+      ['reviewer', 'worker'],
+    ] as const) {
+      const primary = screen.getByText(`@${name}`).parentElement!
+      expect(within(primary).getByText(expectedRole)).toBeInTheDocument()
+      const unexpectedRole = expectedRole === 'verifier' ? 'worker' : 'verifier'
+      expect(within(primary).queryByText(unexpectedRole)).toBeNull()
+    }
+
+    await expectNoA11yViolations(container)
+
+    await user.click(screen.getByRole('tab', { name: 'Overview' }))
+    const workstreams = screen.getByRole('region', { name: 'Workstreams' })
+    expect(within(workstreams).getByText('@verifier').closest('article')).toHaveTextContent(
+      'verifier · waiting',
+    )
+    expect(within(workstreams).getByText('@verifier-2').closest('article')).toHaveTextContent(
+      'verifier · working',
+    )
+    expect(within(workstreams).getByText('@reviewer').closest('article')).toHaveTextContent(
+      'worker · waiting',
+    )
+    await expectNoA11yViolations(container)
+  })
+
+  it('shows the [checkpoint] quick-filter chip only when a [checkpoint] post exists in the current feed', async () => {
+    const user = userEvent.setup()
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const inlineOnlyMessages: readonly DecoratedBoardMessage[] = [
+      ...base.messages,
+      {
+        seq: 7,
+        agent: 'api',
+        text: 'Mentioned `[checkpoint]` inline without a leading tag.',
+        time: '2026-12-10T12:04:15.000Z',
+        channel: 'main',
+        mentions: [],
+      },
+    ]
+
+    const { container, rerender } = render(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: { ...base.snapshot, head: 7 },
+          messages: inlineOnlyMessages,
+          graph: base.graph,
+          overview: base.overview,
+        })}
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    expect(screen.getByRole('button', { name: 'All' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Milestones' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '[done]' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '[checkpoint]' })).toBeNull()
+    await expectNoA11yViolations(container)
+
+    const withCheckpointMessages: readonly DecoratedBoardMessage[] = [
+      ...inlineOnlyMessages,
+      {
+        seq: 8,
+        agent: 'api',
+        text: '@coordinator [checkpoint] contract validated.',
+        time: '2026-12-10T12:04:20.000Z',
+        channel: 'main',
+        mentions: ['coordinator'],
+      },
+    ]
+
+    rerender(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: { ...base.snapshot, head: 8 },
+          messages: withCheckpointMessages,
+          graph: base.graph,
+          overview: base.overview,
+        })}
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    const checkpointChip = screen.getByRole('button', { name: '[checkpoint]' })
+    expect(checkpointChip).toBeInTheDocument()
+    await user.click(checkpointChip)
+    expect(checkpointChip).toHaveAttribute('aria-pressed', 'true')
+    const filteredPosts = screen.getAllByTestId('swarm-board-post')
+    expect(filteredPosts).toHaveLength(1)
+    expect(filteredPosts[0]).toHaveAttribute('data-seq', '8')
+    await expectNoA11yViolations(container)
+
+    rerender(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: base.snapshot,
+          messages: base.messages,
+          graph: base.graph,
+          overview: base.overview,
+        })}
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    expect(screen.queryByRole('button', { name: '[checkpoint]' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getAllByTestId('swarm-board-post')).toHaveLength(base.messages.length)
+  })
 })

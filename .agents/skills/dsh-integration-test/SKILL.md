@@ -24,7 +24,7 @@ The runner creates its own temporary home, DSH_HOME, agents directory and Review
 
 Require exit code zero, a passing report, the expected CLI and plugin versions, matching archive SHA-256, and all of these observations in order.
 
-1. The plugin switch is on. An ordinary prompt retains the built-in subagent tool. One root `/beat` goal reaches the coordinator before any status bar appears.
+1. The plugin switch is on. An ordinary prompt retains the built-in subagent tool. One root `/swarmit` goal (with `/beat` also verified as a deprecated alias) reaches the coordinator before any status bar appears.
 2. The commands worker reads #1 and parks. Defaults and the verifier join. Progress #4 leaves the worker waiting. Mention #5 wakes it once with both messages. The session activity count changes from two to three.
 3. Check the read-only Board, Graph replay from #5 to highlighted #4, Overview milestones, Members and the worker conversation. The verifier reports to the coordinator, which closes the round at #8. The bar disappears and an ordinary follow-up works.
 4. Disabling removes the command. Enabling restores one suggestion. Restarting the host retains #1–8. The existing stream shows #9 `[reopened]` and the second round reaches #10. After removal and another restart, a new session has its ordinary tools and no command.

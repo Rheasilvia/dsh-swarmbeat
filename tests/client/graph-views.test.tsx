@@ -433,7 +433,7 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
       members: [
         ...threeNodeSnap.members,
         { ...baseMember, name: 'db', role: 'worker', state: 'waiting' },
-        { ...baseMember, name: 'verifier', role: 'verifier', state: 'waiting' },
+        { ...baseMember, name: 'verifier', role: 'worker', state: 'waiting' },
       ],
     }
     rerender(
@@ -452,5 +452,118 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
     expect(singlePath).toContain('M ')
     expect(reciprocalPath).toContain('M ')
     expect(singlePath).not.toBe(reciprocalPath)
+  })
+
+  it('expands @group mentions to [1-9]\\d* member edges in Graph Replay without -0/-01 or self-edges', async () => {
+    const baseMember = SWARM_SCENARIO_FIXTURES.default.snapshot.members[0]!
+    const snapshot: SwarmProjectionSnapshot = {
+      swarmId: 's-group-graph',
+      title: 'Group Graph',
+      head: 3,
+      finished: false,
+      counts: { members: 7, live: 7, waiting: 7, working: 0, killed: 0 },
+      channels: [],
+      members: [
+        { ...baseMember, name: 'coordinator', role: 'coordinator', state: 'waiting' },
+        { ...baseMember, name: 'fix-0', role: 'worker', state: 'waiting' },
+        { ...baseMember, name: 'fix-01', role: 'worker', state: 'waiting' },
+        { ...baseMember, name: 'fix-1', role: 'worker', state: 'waiting' },
+        { ...baseMember, name: 'fix-2', role: 'worker', state: 'waiting' },
+        { ...baseMember, name: 'team', role: 'worker', state: 'waiting' },
+        { ...baseMember, name: 'team-1', role: 'worker', state: 'waiting' },
+      ],
+    }
+    const messages: readonly DecoratedBoardMessage[] = [
+      {
+        seq: 1,
+        agent: 'coordinator',
+        text: '@fix coordinate',
+        time: '2026-12-10T10:00:00.000Z',
+        channel: 'main',
+        mentions: ['fix'],
+      },
+      {
+        seq: 2,
+        agent: 'fix-1',
+        text: '@fix sync',
+        time: '2026-12-10T10:01:00.000Z',
+        channel: 'main',
+        mentions: ['fix'],
+      },
+      {
+        seq: 3,
+        agent: 'coordinator',
+        text: '@team exact only',
+        time: '2026-12-10T10:02:00.000Z',
+        channel: 'main',
+        mentions: ['team'],
+      },
+    ]
+
+    const { container } = render(
+      <SwarmGraphPanel
+        snapshot={snapshot}
+        messages={messages}
+        graph={{ nodes: [], edges: [] }}
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    expect(screen.getByTestId('swarm-graph-edge-coordinator-fix-1')).toBeInTheDocument()
+    expect(screen.getByTestId('swarm-graph-edge-coordinator-fix-2')).toBeInTheDocument()
+    expect(screen.getByTestId('swarm-graph-edge-fix-1-fix-2')).toBeInTheDocument()
+    expect(screen.getByTestId('swarm-graph-edge-coordinator-team')).toBeInTheDocument()
+    expect(screen.queryByTestId('swarm-graph-edge-coordinator-fix-0')).toBeNull()
+    expect(screen.queryByTestId('swarm-graph-edge-coordinator-fix-01')).toBeNull()
+    expect(screen.queryByTestId('swarm-graph-edge-fix-1-fix-1')).toBeNull()
+    expect(screen.queryByTestId('swarm-graph-edge-coordinator-team-1')).toBeNull()
+    await expectNoA11yViolations(container)
+  })
+
+  it('derives verifier graph node aria-labels strictly from ^verifier(-\\d+)?$', async () => {
+    const baseMember = {
+      ...SWARM_SCENARIO_FIXTURES.default.snapshot.members[0]!,
+      finished: false,
+      paused: false,
+      killed: false,
+    }
+    const snapshot: SwarmProjectionSnapshot = {
+      swarmId: 's-verifier-labels',
+      title: 'Verifier Labels',
+      head: 0,
+      finished: false,
+      counts: { members: 5, live: 5, waiting: 5, working: 0, killed: 0 },
+      channels: [],
+      members: [
+        { ...baseMember, name: 'coordinator', role: 'coordinator', state: 'waiting' },
+        { ...baseMember, name: 'verifier', role: 'worker', state: 'waiting' },
+        { ...baseMember, name: 'verifier-2', role: 'worker', state: 'working' },
+        { ...baseMember, name: 'verifier-alt', role: 'worker', state: 'waiting' },
+        { ...baseMember, name: 'reviewer', role: 'worker', state: 'waiting' },
+      ],
+    }
+
+    const { container } = render(
+      <SwarmGraphPanel
+        snapshot={snapshot}
+        messages={[]}
+        graph={{ nodes: [], edges: [] }}
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    expect(
+      screen.getByRole('graphics-symbol', { name: '@verifier (verifier, waiting)' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('graphics-symbol', { name: '@verifier-2 (verifier, working)' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('graphics-symbol', { name: '@verifier-alt (worker, waiting)' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('graphics-symbol', { name: '@reviewer (worker, waiting)' }),
+    ).toBeInTheDocument()
+    await expectNoA11yViolations(container)
   })
 })

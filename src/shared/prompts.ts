@@ -1,6 +1,10 @@
 import { PROMPT_FRAGMENTS } from './prompts/registry.ts'
 import { resolveEffectiveRole } from './role-policy.ts'
-import type { SwarmMemberRole, SwarmWorkspaceMode } from './types.ts'
+import type { SwarmMemberRole, SwarmPromptVariant, SwarmWorkspaceMode } from './types.ts'
+
+export type PromptVariant = SwarmPromptVariant
+
+export const DEFAULT_PROMPT_VARIANT: PromptVariant = 'base'
 
 export interface PromptCapabilities {
   readonly channels: boolean
@@ -32,6 +36,7 @@ export interface AssembledPromptSection {
 
 export interface AssembledSystemPrompt {
   readonly effectiveRole: SwarmMemberRole
+  readonly variant: PromptVariant
   readonly sections: readonly AssembledPromptSection[]
   readonly fullText: string
 }
@@ -39,9 +44,19 @@ export interface AssembledSystemPrompt {
 export interface BuildSystemPromptOptions {
   readonly role: SwarmMemberRole
   readonly name: string
+  readonly variant?: PromptVariant | undefined
   readonly capabilities?: Partial<PromptCapabilities> | undefined
   readonly workspace?: PromptWorkspaceSpec | null | undefined
   readonly overviewFile?: string | undefined
+  readonly channels?: readonly string[] | undefined
+  readonly homeChannel?: string | undefined
+}
+
+export function normalizePromptVariant(value?: unknown): PromptVariant {
+  if (typeof value !== 'string') return DEFAULT_PROMPT_VARIANT
+  const normalized = value.trim().toLowerCase()
+  if (normalized === 'coordination' || normalized === 'sizing') return normalized
+  return DEFAULT_PROMPT_VARIANT
 }
 
 const PLACEHOLDER_PATTERN = /\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g
@@ -81,18 +96,29 @@ function joinMarkdownFragments(fragments: readonly string[]): string {
 
 function selectProtocolFragments(
   effectiveRole: SwarmMemberRole,
+  variant: PromptVariant,
   capabilities: PromptCapabilities,
 ): readonly string[] {
   const { shared, roles, capabilities: capFragments } = PROMPT_FRAGMENTS
+  const workspacesAndQuota =
+    variant === 'coordination' ? shared.workspacesAndQuotaCoordination : shared.workspacesAndQuota
 
   switch (effectiveRole) {
     case 'coordinator': {
+      const core =
+        variant === 'coordination'
+          ? roles.coordinatorCoreCoordination
+          : variant === 'sizing'
+            ? roles.coordinatorCoreSizing
+            : roles.coordinatorCore
+      const lifecycle =
+        variant === 'sizing' ? roles.coordinatorLifecycleSizing : roles.coordinatorLifecycle
       const fragments: string[] = [
-        roles.coordinatorCore,
-        roles.coordinatorLifecycle,
+        core,
+        lifecycle,
         shared.boardTools,
         shared.addressing,
-        shared.workspacesAndQuota,
+        workspacesAndQuota,
       ]
       if (capabilities.channels) fragments.push(capFragments.channels)
       if (capabilities.monitor) fragments.push(capFragments.coordinatorMonitor)
@@ -100,16 +126,13 @@ function selectProtocolFragments(
       if (capabilities.openBoard) fragments.push(capFragments.coordinatorOpenBoard)
       return fragments
     }
-    case 'worker':
-    case 'verifier': {
-      const fragments: string[] = [
-        roles.workerCore,
-        shared.boardTools,
-        shared.addressing,
-        shared.workspacesAndQuota,
-      ]
+    case 'worker': {
+      const core = variant === 'sizing' ? roles.workerCoreSizing : roles.workerCore
+      const helpers =
+        variant === 'coordination' ? roles.workerHelpersCoordination : roles.workerHelpers
+      const fragments: string[] = [core, shared.boardTools, shared.addressing, workspacesAndQuota]
       if (capabilities.channels) fragments.push(capFragments.channels)
-      fragments.push(roles.workerHelpers)
+      fragments.push(helpers)
       return fragments
     }
     case 'monitor': {
@@ -125,8 +148,30 @@ function selectProtocolFragments(
   }
 }
 
+function renderWorkerChannelsParagraph(
+  effectiveRole: SwarmMemberRole,
+  capabilities: PromptCapabilities,
+  options: BuildSystemPromptOptions,
+): string | null {
+  if (!capabilities.channels || effectiveRole !== 'worker') return null
+  const normalized = (options.channels ?? [])
+    .map((ch) => ch.trim().replace(/^#/, '').toLowerCase())
+    .filter((ch) => ch.length > 0)
+  if (normalized.includes('*')) return null
+  const nonMain = [...new Set(normalized.filter((ch) => ch !== 'main'))]
+  if (nonMain.length === 0) return null
+  const rawHome = (options.homeChannel ?? '').trim().replace(/^#/, '').toLowerCase()
+  const homeChannel =
+    rawHome.length > 0 && rawHome !== 'main' && nonMain.includes(rawHome) ? rawHome : nonMain[0]!
+  return renderPromptTemplate(PROMPT_FRAGMENTS.runtime.workerChannels, {
+    channels: nonMain.map((ch) => `#${ch}`).join(', '),
+    homeChannel,
+  })
+}
+
 function buildRuntimeText(
   effectiveRole: SwarmMemberRole,
+  capabilities: PromptCapabilities,
   options: BuildSystemPromptOptions,
 ): string {
   const { runtime } = PROMPT_FRAGMENTS
@@ -166,15 +211,23 @@ function buildRuntimeText(
     )
   }
 
+  const workerChannels = renderWorkerChannelsParagraph(effectiveRole, capabilities, options)
+  if (workerChannels !== null) {
+    parts.push(workerChannels)
+  }
+
   return joinMarkdownFragments(parts)
 }
 
 export function assembleSystemPrompt(options: BuildSystemPromptOptions): AssembledSystemPrompt {
   const effectiveRole = resolveEffectiveRole({ name: options.name, role: options.role })
+  const variant = normalizePromptVariant(options.variant)
   const capabilities = resolveCapabilities(options.capabilities)
-  const protocolRaw = joinMarkdownFragments(selectProtocolFragments(effectiveRole, capabilities))
+  const protocolRaw = joinMarkdownFragments(
+    selectProtocolFragments(effectiveRole, variant, capabilities),
+  )
   const protocolText = renderPromptTemplate(protocolRaw, {})
-  const runtimeText = buildRuntimeText(effectiveRole, options)
+  const runtimeText = buildRuntimeText(effectiveRole, capabilities, options)
 
   const sections: AssembledPromptSection[] = [
     {
@@ -196,6 +249,7 @@ export function assembleSystemPrompt(options: BuildSystemPromptOptions): Assembl
 
   return {
     effectiveRole,
+    variant,
     sections,
     fullText: sections.map((section) => section.text).join('\n\n'),
   }

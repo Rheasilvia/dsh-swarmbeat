@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "SwarmBeat 命令",
-    "description": "在根会话中注册 /beat 命令。"
+    "description": "在根会话中注册 /swarmit 命令（及已废弃的 /beat 兼容别名）。"
   }
 }

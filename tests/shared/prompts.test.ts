@@ -1,11 +1,17 @@
 import { describe, expect, it } from 'vitest'
-import { ROLE_CAPABILITIES, SWARM_MEMBER_ROLES, SwarmOverviewViewSchema } from '@shared'
+import {
+  ROLE_CAPABILITIES,
+  SWARM_MEMBER_ROLES,
+  SWARM_PROMPT_VARIANTS,
+  SwarmOverviewViewSchema,
+} from '@shared'
 import * as promptsModule from '@shared/prompts'
 import {
   assembleSystemPrompt,
   buildMonitorTickPrompt,
   buildSystemPrompt,
   DEFAULT_PROMPT_CAPABILITIES,
+  DEFAULT_PROMPT_VARIANT,
 } from '@shared/prompts'
 
 const FORBIDDEN_DRIFT_PATTERNS = [
@@ -18,6 +24,11 @@ const FORBIDDEN_DRIFT_PATTERNS = [
   'swarm_narrator',
   '<swarm_worker>',
   '%[1]s',
+  '[checkpoint]',
+  '-j4',
+  '15–20',
+  '15-20',
+  '/beat',
 ] as const
 
 describe('assembleSystemPrompt', () => {
@@ -116,7 +127,7 @@ describe('assembleSystemPrompt', () => {
     expect(dshCoordinator.fullText).toContain('post_message')
     expect(dshCoordinator.fullText).toContain('read_board')
     expect(dshCoordinator.fullText).toContain('swarm_wait')
-    expect(dshCoordinator.fullText).toContain('[checkpoint]')
+    expect(dshCoordinator.fullText).not.toContain('[checkpoint]')
     expect(dshCoordinator.fullText).toContain('[done]')
     expect(dshCoordinator.fullText).toContain('mentions')
     expect(dshCoordinator.fullText).toContain('@coordinator')
@@ -138,10 +149,10 @@ describe('assembleSystemPrompt', () => {
     expect(fullCapCoordinator.fullText).not.toContain('## Swarm Channels')
   })
 
-  it('requires a task worker on every /beat round and keeps the coordinator out of implementation', () => {
+  it('requires a task worker on every /swarmit round and keeps the coordinator out of implementation', () => {
     const { fullText } = assembleSystemPrompt({ role: 'coordinator', name: 'coordinator' })
 
-    expect(fullText).toMatch(/every .*\/beat.*at least one task worker.*simple/i)
+    expect(fullText).toMatch(/every .*\/swarmit.*at least one task worker.*simple/i)
     expect(fullText).toMatch(/new board.*1–2 quick read-only lookups.*add.*worker/i)
     expect(fullText).toMatch(/explorer.*scout.*blocks authors/i)
     expect(fullText).toMatch(/reopen.*assign.*existing.*or add/i)
@@ -190,7 +201,7 @@ describe('assembleSystemPrompt', () => {
   it('allows closure only after delegation by a single unaddressed coordinator post', () => {
     const { fullText } = assembleSystemPrompt({ role: 'coordinator', name: 'coordinator' })
 
-    expect(fullText).toMatch(/ordinary chat.*until.*\/beat/i)
+    expect(fullText).toMatch(/ordinary chat.*until.*\/swarmit/i)
     expect(fullText).toMatch(/no task worker.*retry.*open/i)
     expect(fullText).toMatch(/do not call `swarm_wait`.*poll `swarm\{action:"status"\}`/i)
     expect(fullText).toMatch(/stop calling tools and end the turn/i)
@@ -214,7 +225,7 @@ describe('assembleSystemPrompt', () => {
     const { fullText } = assembleSystemPrompt({ role: 'worker', name: 'parser' })
 
     expect(fullText).toMatch(/brief.*inherited plans/i)
-    expect(fullText).toMatch(/~15–20 tool calls/i)
+    expect(fullText).not.toMatch(/15[–-]20\s+tool\s+calls|-j4|\[checkpoint\]/i)
     expect(fullText).toMatch(/no open-ended polish loops/i)
     expect(fullText).toMatch(/evidence.*applied/i)
     expect(fullText).toMatch(/@coordinator \[done\].*helper.*@owner \[done\]/i)
@@ -276,28 +287,42 @@ describe('assembleSystemPrompt', () => {
     expect(workerWithOverview.sections[1]?.text).not.toContain('/tmp/swarm/view.json')
   })
 
+  it('assembles verifier workers under the worker role with identical protocol prefix', () => {
+    const worker = assembleSystemPrompt({ role: 'worker', name: 'alpha' })
+    const verifier = assembleSystemPrompt({ role: 'worker', name: 'verifier' })
+
+    expect(verifier.effectiveRole).toBe('worker')
+    expect(verifier.sections[0]?.text).toBe(worker.sections[0]?.text)
+    expect(verifier.sections[1]?.text).toContain('@verifier')
+    expect(verifier.sections[1]?.text).toContain('effective role: `worker`')
+  })
+
   it('leaves zero unresolved placeholders or legacy drift across every role and capability combination', () => {
-    const roles = ['coordinator', 'worker', 'verifier', 'monitor', 'narrator'] as const
     const booleans = [false, true] as const
 
-    for (const role of roles) {
-      for (const channels of booleans) {
-        for (const monitor of booleans) {
-          for (const narrator of booleans) {
-            for (const openBoard of booleans) {
-              const prompt = buildSystemPrompt({
-                role,
-                name: role === 'worker' ? 'alpha' : role,
-                capabilities: { channels, monitor, narrator, openBoard },
-                workspace:
-                  role === 'worker'
-                    ? { kind: 'share', path: '/tmp/ws/alpha' }
-                    : { kind: 'inherit', path: '/tmp/ws' },
-                overviewFile: role === 'narrator' ? '/tmp/ws/view.json' : undefined,
-              })
-              expect(prompt).not.toMatch(/\{\{[^}]+\}\}/)
-              for (const forbidden of FORBIDDEN_DRIFT_PATTERNS) {
-                expect(prompt).not.toContain(forbidden)
+    for (const variant of SWARM_PROMPT_VARIANTS) {
+      for (const role of SWARM_MEMBER_ROLES) {
+        for (const channels of booleans) {
+          for (const monitor of booleans) {
+            for (const narrator of booleans) {
+              for (const openBoard of booleans) {
+                const prompt = buildSystemPrompt({
+                  role,
+                  name: role === 'worker' ? 'alpha' : role,
+                  variant,
+                  capabilities: { channels, monitor, narrator, openBoard },
+                  workspace:
+                    role === 'worker'
+                      ? { kind: 'share', path: '/tmp/ws/alpha' }
+                      : { kind: 'inherit', path: '/tmp/ws' },
+                  overviewFile: role === 'narrator' ? '/tmp/ws/view.json' : undefined,
+                  channels: role === 'worker' ? ['api', 'web'] : undefined,
+                  homeChannel: role === 'worker' ? 'api' : undefined,
+                })
+                expect(prompt).not.toMatch(/\{\{[^}]+\}\}/)
+                for (const forbidden of FORBIDDEN_DRIFT_PATTERNS) {
+                  expect(prompt).not.toContain(forbidden)
+                }
               }
             }
           }
@@ -309,28 +334,279 @@ describe('assembleSystemPrompt', () => {
   })
 
   it('enforces prompt invariants against ROLE_CAPABILITIES across every role', () => {
+    for (const variant of SWARM_PROMPT_VARIANTS) {
+      for (const role of SWARM_MEMBER_ROLES) {
+        const prompt = buildSystemPrompt({
+          role,
+          name: role === 'worker' ? 'alpha' : role,
+          variant,
+          capabilities: { channels: true, monitor: true, narrator: true, openBoard: false },
+          workspace:
+            role === 'worker'
+              ? { kind: 'share', path: '/tmp/ws/alpha' }
+              : { kind: 'inherit', path: '/tmp/ws' },
+          overviewFile: role === 'narrator' ? '/tmp/ws/view.json' : undefined,
+        })
+        const caps = ROLE_CAPABILITIES[role]
+        if (!caps.canPostMessage) {
+          expect(prompt).toContain('Never call `post_message`')
+          expect(prompt).not.toMatch(/through\s+`post_message`/i)
+          expect(prompt).not.toMatch(/(?<!Never )call\s+`post_message`/i)
+        }
+        if (!caps.canSetTitle) {
+          expect(prompt).not.toContain('swarm{action:"title"')
+        }
+        if (role !== 'coordinator') {
+          expect(prompt).not.toContain('replying directly to the user')
+        }
+      }
+    }
+  })
+
+  it('supports base, coordination, and sizing variants while keeping agy-swarm:protocol identical per (role, variant, channels)', () => {
+    expect(DEFAULT_PROMPT_VARIANT).toBe('base')
+    const baseDefault = assembleSystemPrompt({ role: 'coordinator', name: 'coordinator' })
+    const baseExplicit = assembleSystemPrompt({
+      role: 'coordinator',
+      name: 'coordinator',
+      variant: 'base',
+    })
+    expect(baseDefault.variant).toBe('base')
+    expect(baseDefault.fullText).toBe(baseExplicit.fullText)
+
+    const coordCoordination = assembleSystemPrompt({
+      role: 'coordinator',
+      name: 'coordinator',
+      variant: 'coordination',
+    })
+    expect(coordCoordination.variant).toBe('coordination')
+    expect(coordCoordination.sections[0]?.text).not.toBe(baseExplicit.sections[0]?.text)
+    expect(coordCoordination.fullText).toMatch(/every .*\/swarmit.*at least one task worker/i)
+    expect(coordCoordination.fullText).toMatch(/one verifier per two to four workers/i)
+    expect(coordCoordination.fullText).toMatch(
+      /breadth-first suite across the full external contract/i,
+    )
+    expect(coordCoordination.fullText).toMatch(/2\+.*parallel authors.*locked builds/i)
+    expect(coordCoordination.fullText).toMatch(/fall back immediately to .*inherit.*disjoint/i)
+
+    const workerCoordination = assembleSystemPrompt({
+      role: 'worker',
+      name: 'alpha',
+      variant: 'coordination',
+    })
+    expect(workerCoordination.sections[0]?.text).not.toBe(
+      assembleSystemPrompt({ role: 'worker', name: 'alpha', variant: 'base' }).sections[0]?.text,
+    )
+    expect(workerCoordination.fullText).toMatch(
+      /workspace:"share".*overlapping locked builds|overlapping locked builds/i,
+    )
+    expect(workerCoordination.fullText).toMatch(
+      /fall back immediately to disjoint files on .*inherit/i,
+    )
+
+    const coordSizing = assembleSystemPrompt({
+      role: 'coordinator',
+      name: 'coordinator',
+      variant: 'sizing',
+    })
+    expect(coordSizing.variant).toBe('sizing')
+    expect(coordSizing.sections[0]?.text).not.toBe(baseExplicit.sections[0]?.text)
+    expect(coordSizing.sections[0]?.text).not.toBe(coordCoordination.sections[0]?.text)
+    expect(coordSizing.fullText).not.toMatch(
+      /every .*\/swarmit.*requires at least one task worker/i,
+    )
+    expect(coordSizing.fullText).toMatch(/small, sequential or tightly coupled work yourself/i)
+    expect(coordSizing.fullText).toMatch(/doing it yourself when the work does not split/i)
+    expect(coordSizing.fullText).toMatch(/brief only what is real/i)
+    expect(coordSizing.fullText).toMatch(/verifiers, when the change needs a second pair of eyes/i)
+    expect(coordSizing.fullText).toMatch(/zero task workers/i)
+
+    const workerSizing = assembleSystemPrompt({
+      role: 'worker',
+      name: 'alpha',
+      variant: 'sizing',
+    })
+    expect(workerSizing.sections[0]?.text).not.toBe(
+      assembleSystemPrompt({ role: 'worker', name: 'alpha', variant: 'base' }).sections[0]?.text,
+    )
+    expect(workerSizing.fullText).toMatch(/refused.*do not retry the same command or path/i)
+
+    for (const variant of SWARM_PROMPT_VARIANTS) {
+      for (const channelsEnabled of [true, false] as const) {
+        const workerA = assembleSystemPrompt({
+          role: 'worker',
+          name: 'alpha',
+          variant,
+          capabilities: { channels: channelsEnabled, openBoard: false },
+          workspace: { kind: 'share', path: '/tmp/ws/alpha' },
+          channels: ['api', 'web'],
+          homeChannel: 'api',
+        })
+        const workerB = assembleSystemPrompt({
+          role: 'worker',
+          name: 'beta',
+          variant,
+          capabilities: { channels: channelsEnabled, openBoard: false },
+          workspace: { kind: 'branch', path: '/tmp/ws/beta' },
+          channels: ['docs'],
+          homeChannel: 'docs',
+        })
+        const workerMain = assembleSystemPrompt({
+          role: 'worker',
+          name: 'gamma',
+          variant,
+          capabilities: { channels: channelsEnabled, openBoard: false },
+          workspace: { kind: 'inherit', path: '/tmp/ws' },
+        })
+        expect(workerA.sections[0]?.text).toBe(workerB.sections[0]?.text)
+        expect(workerA.sections[0]?.text).toBe(workerMain.sections[0]?.text)
+
+        const coordA = assembleSystemPrompt({
+          role: 'coordinator',
+          name: 'coordinator',
+          variant,
+          capabilities: { channels: channelsEnabled, openBoard: false },
+        })
+        const coordB = assembleSystemPrompt({
+          role: 'coordinator',
+          name: 'coordinator',
+          variant,
+          capabilities: { channels: channelsEnabled, openBoard: false },
+          workspace: { kind: 'inherit', path: '/tmp/other' },
+        })
+        expect(coordA.sections[0]?.text).toBe(coordB.sections[0]?.text)
+      }
+    }
+  })
+
+  it('injects the native worker channels paragraph into agy-swarm:runtime only for eligible workers', () => {
+    const expectedParagraph = [
+      'Channels:',
+      '',
+      'The board is split into channels, one per work area. You are in #api, #web and',
+      "#main; you see their posts, and any post that names you. Post your area's work",
+      'in #api (post_message\'s default); use #main (post_message{channel:"main"})',
+      'only for what the whole swarm needs: results, decisions, asks of other areas.',
+      '@name reaches anyone, whatever channel it is posted in. read_board{channel}',
+      'reads another channel when you need it.',
+    ].join('\n')
+
+    const worker = assembleSystemPrompt({
+      role: 'worker',
+      name: 'alpha',
+      channels: ['main', 'API', '#web', 'api'],
+    })
+    const plainWorker = assembleSystemPrompt({
+      role: 'worker',
+      name: 'alpha',
+    })
+    expect(worker.sections[0]?.text).toBe(plainWorker.sections[0]?.text)
+    expect(worker.sections[1]?.name).toBe('agy-swarm:runtime')
+    expect(worker.sections[1]?.text).toContain(expectedParagraph)
+    expect(worker.sections[1]?.text.startsWith('## Instance Identity')).toBe(true)
+
+    const customHome = assembleSystemPrompt({
+      role: 'worker',
+      name: 'beta',
+      channels: ['api', 'web'],
+      homeChannel: 'web',
+    })
+    expect(customHome.sections[1]?.text).toContain('You are in #api, #web and')
+    expect(customHome.sections[1]?.text).toContain("in #web (post_message's default)")
+
+    const fallbackHome = assembleSystemPrompt({
+      role: 'worker',
+      name: 'gamma',
+      channels: ['api', 'web'],
+      homeChannel: 'main',
+    })
+    expect(fallbackHome.sections[1]?.text).toContain("in #api (post_message's default)")
+
+    const verifier = assembleSystemPrompt({
+      role: 'worker',
+      name: 'verifier',
+      channels: ['api'],
+    })
+    expect(verifier.sections[1]?.text).toContain('You are in #api and')
+    expect(verifier.sections[1]?.text).toContain("in #api (post_message's default)")
+
+    const wildcardOnly = assembleSystemPrompt({
+      role: 'worker',
+      name: 'delta',
+      channels: ['*'],
+    })
+    expect(wildcardOnly.sections[1]?.text).not.toContain('Channels:')
+
+    const wildcardMixed = assembleSystemPrompt({
+      role: 'worker',
+      name: 'epsilon',
+      channels: ['*', 'api'],
+    })
+    expect(wildcardMixed.sections[1]?.text).not.toContain('Channels:')
+
+    const mainOnly = assembleSystemPrompt({
+      role: 'worker',
+      name: 'zeta',
+      channels: ['main'],
+    })
+    expect(mainOnly.sections[1]?.text).not.toContain('Channels:')
+
+    const disabledChannels = assembleSystemPrompt({
+      role: 'worker',
+      name: 'eta',
+      capabilities: { channels: false },
+      channels: ['api', 'web'],
+      homeChannel: 'api',
+    })
+    expect(disabledChannels.sections[1]?.text).not.toContain('Channels:')
+
+    for (const nonWorker of [
+      assembleSystemPrompt({ role: 'coordinator', name: 'coordinator', channels: ['api'] }),
+      assembleSystemPrompt({ role: 'monitor', name: 'monitor', channels: ['api'] }),
+      assembleSystemPrompt({
+        role: 'narrator',
+        name: 'narrator',
+        channels: ['api'],
+        overviewFile: '/tmp/view.json',
+      }),
+    ]) {
+      expect(nonWorker.sections[1]?.text ?? '').not.toContain('The board is split into channels')
+    }
+  })
+
+  it('teaches /swarmit across all coordinator variants and keeps static protocol sections byte-identical per tuple', () => {
+    for (const variant of SWARM_PROMPT_VARIANTS) {
+      const coord = assembleSystemPrompt({ role: 'coordinator', name: 'coordinator', variant })
+      expect(coord.fullText).toContain('/swarmit')
+      expect(coord.fullText).not.toContain('/beat')
+    }
+
     for (const role of SWARM_MEMBER_ROLES) {
-      const prompt = buildSystemPrompt({
-        role,
-        name: role === 'worker' ? 'alpha' : role,
-        capabilities: { channels: true, monitor: true, narrator: true, openBoard: false },
-        workspace:
-          role === 'worker'
-            ? { kind: 'share', path: '/tmp/ws/alpha' }
-            : { kind: 'inherit', path: '/tmp/ws' },
-        overviewFile: role === 'narrator' ? '/tmp/ws/view.json' : undefined,
-      })
-      const caps = ROLE_CAPABILITIES[role]
-      if (!caps.canPostMessage) {
-        expect(prompt).toContain('Never call `post_message`')
-        expect(prompt).not.toMatch(/through\s+`post_message`/i)
-        expect(prompt).not.toMatch(/(?<!Never )call\s+`post_message`/i)
-      }
-      if (!caps.canSetTitle) {
-        expect(prompt).not.toContain('swarm{action:"title"')
-      }
-      if (role !== 'coordinator') {
-        expect(prompt).not.toContain('replying directly to the user')
+      for (const variant of SWARM_PROMPT_VARIANTS) {
+        for (const channelsEnabled of [false, true] as const) {
+          const first = assembleSystemPrompt({
+            role,
+            name: role === 'coordinator' ? 'coordinator' : `${role}-1`,
+            variant,
+            capabilities: { channels: channelsEnabled },
+            workspace: { kind: 'share', path: '/tmp/ws/one' },
+            overviewFile: role === 'narrator' ? '/tmp/ws/one-view.json' : undefined,
+            channels: role === 'worker' ? ['api'] : undefined,
+            homeChannel: role === 'worker' ? 'api' : undefined,
+          })
+          const second = assembleSystemPrompt({
+            role,
+            name: role === 'coordinator' ? 'coordinator' : `${role}-2`,
+            variant,
+            capabilities: { channels: channelsEnabled },
+            workspace: { kind: 'branch', path: '/tmp/ws/two' },
+            overviewFile: role === 'narrator' ? '/tmp/ws/two-view.json' : undefined,
+            channels: role === 'worker' ? ['docs'] : undefined,
+            homeChannel: role === 'worker' ? 'docs' : undefined,
+          })
+          expect(first.sections[0]?.name).toBe('agy-swarm:protocol')
+          expect(first.sections[0]?.text).toBe(second.sections[0]?.text)
+        }
       }
     }
   })

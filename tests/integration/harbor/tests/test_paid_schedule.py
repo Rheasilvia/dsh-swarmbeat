@@ -150,7 +150,9 @@ def run_offline(monkeypatch, calibration, trial, jobs=1):
     plan, root = calibration
     monkeypatch.setattr(schedule, "ProcessPoolExecutor", ThreadPoolExecutor)
     monkeypatch.setattr(schedule, "run_trial", trial)
-    schedule.run_schedule(plan, {"corrected": root}, root, jobs=jobs, limit=15)
+    schedule.run_schedule(
+        plan, {name: root for name in plan["variants"]["build"]}, root, jobs=jobs, limit=15
+    )
 
 
 @pytest.mark.parametrize("stale", [False, True])

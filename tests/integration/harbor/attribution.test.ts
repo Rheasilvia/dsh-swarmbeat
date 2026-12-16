@@ -95,9 +95,12 @@ it('attributes completed tool results and park guards only to measured, non-inhe
   expect(attribution(agents, members, { coordinator: 1 })).toEqual({
     empty_read_board_polls: 1,
     park_guard_triggers: 1,
+    unaddressed_post_guards: 0,
     coordinator_file_edits: 4,
     coordinator_workspace_edits: 2,
     repeated_investigation: 2,
+    max_tokens_truncations: 0,
+    runtime_storage_reads: 0,
   })
 })
 
@@ -125,8 +128,68 @@ it('counts repeated investigations across different members', () => {
   expect(attribution(agents, members, {})).toEqual({
     empty_read_board_polls: 0,
     park_guard_triggers: 0,
+    unaddressed_post_guards: 0,
     coordinator_file_edits: 0,
     coordinator_workspace_edits: 0,
     repeated_investigation: 1,
+    max_tokens_truncations: 0,
+    runtime_storage_reads: 0,
+  })
+})
+
+it('counts unaddressed post guards, max-tokens truncations, and runtime storage reads without matching workspace sessions files', () => {
+  const unaddressedWake: SessionEvent = {
+    type: 'user/message',
+    time: 3,
+    seq: SessionSeq(0),
+    surfaceOp: 'append',
+    data: createUserMessage({
+      content: [{ type: 'text', text: 'Address coordinator' }],
+      source: {
+        kind: 'agy-swarm/board-wake',
+        form: 'notice',
+        summary: 'Address coordinator',
+        reason: 'unaddressed_post',
+      },
+    }),
+  }
+  const maxTokensEnd: SessionEvent = {
+    type: 'turn/end',
+    time: 4,
+    seq: SessionSeq(1),
+    data: { turn: 2, reason: { kind: 'max-tokens' } },
+  }
+  const events: SessionEvent[] = [
+    unaddressedWake,
+    ...invocation(
+      'read',
+      'session',
+      false,
+      JSON.stringify({ file_path: '$DSH_HOME/sessions/session-1/session.v4.jsonl.zstd' }),
+    ),
+    ...invocation('bash', 'denied', true, JSON.stringify({ command: 'ls /opt/isolated ' })),
+    ...invocation('read', 'board', false, JSON.stringify({ file_path: '/tmp/board.jsonl' })),
+    ...invocation('read', 'app', false, JSON.stringify({ file_path: '/app/sessions.ts' })),
+    ...invocation(
+      'post_message',
+      'ok',
+      false,
+      JSON.stringify({ text: 'Do not read .dsh or board.jsonl' }),
+    ),
+    maxTokensEnd,
+  ]
+  const agents = new Map([
+    ['root', { session: { inheritedEventCount: 0, snapshotEvents: () => events } }],
+  ])
+  const members = [{ name: 'coordinator', dsh_session_id: 'root' }]
+  expect(attribution(agents, members, {})).toEqual({
+    empty_read_board_polls: 0,
+    park_guard_triggers: 0,
+    unaddressed_post_guards: 1,
+    coordinator_file_edits: 0,
+    coordinator_workspace_edits: 0,
+    repeated_investigation: 0,
+    max_tokens_truncations: 1,
+    runtime_storage_reads: 3,
   })
 })

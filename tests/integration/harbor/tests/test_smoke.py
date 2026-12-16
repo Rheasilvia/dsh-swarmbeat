@@ -7,7 +7,7 @@ def test_two_host_smoke_qualifies_the_same_pinned_fork_task():
     from scripts.smoke import plans
 
     hosts = plans()
-    assert [p["host"] for p in hosts] == ["0.2.2-rc.5", "0.3.0-rc.1"]
+    assert [p["host"] for p in hosts] == ["0.2.2-rc.5", "0.3.0-rc.2"]
     assert sum(p["timeouts"]["trial_seconds"] for p in hosts) <= 300
     for plan in hosts:
         assert plan["model"] == "deepseek-flash" and not plan["thinking"]

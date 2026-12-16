@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "SwarmBeat 多智能体协作",
-    "description": "输入 /beat 分派任务，在共享消息板上查看进度、回放交接过程。",
+    "description": "输入 /swarmit 分派任务，在共享消息板上查看进度、回放交接过程。",
     "detail": "docs/DETAIL.zh.md"
   }
 }

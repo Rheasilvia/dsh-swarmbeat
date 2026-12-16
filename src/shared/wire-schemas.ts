@@ -50,6 +50,7 @@ export const WorkspaceDescriptorSchema: z.ZodType<WorkspaceDescriptor> = z
     owned: z.boolean(),
     worktree: z.boolean().optional(),
     note: z.string().optional(),
+    forked_from: z.string().optional(),
   })
   .transform((value): WorkspaceDescriptor => {
     return {
@@ -58,6 +59,7 @@ export const WorkspaceDescriptorSchema: z.ZodType<WorkspaceDescriptor> = z
       owned: value.owned,
       ...(value.worktree !== undefined ? { worktree: value.worktree } : {}),
       ...(value.note !== undefined ? { note: value.note } : {}),
+      ...(value.forked_from !== undefined ? { forked_from: value.forked_from } : {}),
     }
   })
 
@@ -72,10 +74,15 @@ export const SwarmMemberViewSchema: z.ZodType<SwarmMemberView> = z
     parked_on: z.string(),
     read: z.number(),
     last_post: z.string(),
+    last_park_blocked_seq: z.number().optional(),
+    unread: z.number().optional(),
+    node: z.string().optional(),
+    last_seen: z.string().optional(),
     model: z.string(),
     channels: z.array(z.string()),
     home_channel: z.string(),
     workspace: WorkspaceDescriptorSchema.nullable(),
+    workspaces: z.array(WorkspaceDescriptorSchema).optional(),
     fork_of: z.string().nullable(),
     killed: z.boolean(),
     conversation_id: z.string().nullable(),
@@ -92,10 +99,17 @@ export const SwarmMemberViewSchema: z.ZodType<SwarmMemberView> = z
       parked_on: value.parked_on,
       read: value.read,
       last_post: value.last_post,
+      ...(value.last_park_blocked_seq !== undefined
+        ? { last_park_blocked_seq: value.last_park_blocked_seq }
+        : {}),
+      ...(value.unread !== undefined ? { unread: value.unread } : {}),
+      ...(value.node !== undefined ? { node: value.node } : {}),
+      ...(value.last_seen !== undefined ? { last_seen: value.last_seen } : {}),
       model: value.model,
       channels: value.channels,
       home_channel: value.home_channel,
       workspace: value.workspace,
+      ...(value.workspaces !== undefined ? { workspaces: value.workspaces } : {}),
       fork_of: value.fork_of,
       killed: value.killed,
       conversation_id: value.conversation_id,

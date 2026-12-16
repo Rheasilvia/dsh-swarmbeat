@@ -1,9 +1,11 @@
-import type { ForkSourceState } from './types.ts'
+import type { ForkSourceState, SwarmMemberRole } from './types.ts'
 
 export interface ForkNoticeOptions {
   readonly sourceConversationId: string
-  readonly oldArtifactDir: string
-  readonly newArtifactDir: string
+  readonly workspacePath?: string
+  readonly sourceWorkspacePath?: string
+  readonly oldArtifactDir?: string
+  readonly newArtifactDir?: string
   readonly droppedSubagents?: boolean
   readonly canceledTasks?: boolean
   readonly notes?: readonly string[]
@@ -19,6 +21,13 @@ export interface ModelSwitchNoticeOptions {
   readonly actor: string
   readonly model: string
   readonly isSelf: boolean
+  readonly targetRole?: SwarmMemberRole
+}
+
+export interface QuotaWarningNoticeOptions {
+  readonly model: string
+  readonly remaining?: string | number | null
+  readonly resets?: string | null
 }
 
 export function buildForkPreamble({
@@ -38,6 +47,8 @@ export function buildForkPreamble({
 
 export function buildForkNotice({
   sourceConversationId,
+  workspacePath,
+  sourceWorkspacePath,
   oldArtifactDir,
   newArtifactDir,
   droppedSubagents = true,
@@ -46,11 +57,37 @@ export function buildForkNotice({
 }: ForkNoticeOptions): string {
   const lines: string[] = [
     '<fork_notice>',
-    `This conversation was branched from a previous conversation (ID: ${sourceConversationId}).`,
-    'Your active artifact directory has changed:',
-    `- Old artifact directory (referenced in past steps): ${oldArtifactDir}`,
-    `- New artifact directory (use for all new work): ${newArtifactDir}`,
+    `This conversation was branched from a previous session (ID: ${sourceConversationId}).`,
   ]
+  const hasWorkspacePath = workspacePath !== undefined && workspacePath.length > 0
+  if (hasWorkspacePath) {
+    if (
+      sourceWorkspacePath !== undefined &&
+      sourceWorkspacePath.length > 0 &&
+      sourceWorkspacePath !== workspacePath
+    ) {
+      lines.push(
+        'Your active writable workspace path has changed:',
+        `- Source workspace path (referenced in past steps): ${sourceWorkspacePath}`,
+        `- Active writable workspace path (use for all file edits and commands): ${workspacePath}`,
+      )
+    } else {
+      lines.push(
+        `Your active writable workspace path (use for all file edits and commands): ${workspacePath}`,
+      )
+    }
+  }
+  const hasOldArtifactDir = oldArtifactDir !== undefined && oldArtifactDir.length > 0
+  const hasNewArtifactDir = newArtifactDir !== undefined && newArtifactDir.length > 0
+  if (hasOldArtifactDir || hasNewArtifactDir) {
+    lines.push('Your active artifact directory has changed:')
+    if (hasOldArtifactDir) {
+      lines.push(`- Old artifact directory (referenced in past steps): ${oldArtifactDir}`)
+    }
+    if (hasNewArtifactDir) {
+      lines.push(`- New artifact directory (use for all new work): ${newArtifactDir}`)
+    }
+  }
   for (const note of notes) {
     if (note.length > 0) {
       lines.push(note)
@@ -58,24 +95,72 @@ export function buildForkNotice({
   }
   if (droppedSubagents) {
     lines.push(
-      'The subagents invoked in the history above are NOT yours: they belong to the source conversation and were not branched with it. They are not listed among your subagents, and you cannot message, inspect or kill them. Invoke your own if you need them.',
+      'The subagents (ctx.subagents) invoked in the inherited transcript are NOT yours: they belong to the source conversation and were not branched with it. They are not listed among your subagents, and you cannot message, inspect, or kill them. Spawn your own if you need them.',
     )
   }
   if (canceledTasks) {
     lines.push(
-      'The background tasks in the history above are NOT yours: they belong to the source conversation and were not branched with it. They are marked cancelled here and will send you no output. Start your own if you need them.',
+      'The background jobs (ctx.jobs) in the inherited transcript are NOT yours: they belong to the source conversation and were not branched with it. They cannot be messaged, inspected, or killed, and will send you no output. Start your own if you need them.',
     )
   }
-  lines.push(
-    'IMPORTANT: For all future file edits, artifact creation, and run_command invocations, you MUST use the new artifact directory. Do not reference the old one.',
-    '</fork_notice>',
-  )
+  if (hasWorkspacePath) {
+    lines.push(
+      `IMPORTANT: For all future file edits and commands, use your active writable workspace path: ${workspacePath}`,
+    )
+  }
+  if (hasNewArtifactDir) {
+    lines.push(
+      `IMPORTANT: For all future artifact creation, use the new artifact directory: ${newArtifactDir}`,
+    )
+  }
+  lines.push('</fork_notice>')
   return lines.join('\n')
 }
 
-export function buildModelSwitchNotice({ actor, model, isSelf }: ModelSwitchNoticeOptions): string {
+export function buildModelSwitchNotice({
+  actor,
+  model,
+  isSelf,
+  targetRole,
+}: ModelSwitchNoticeOptions): string {
+  const actorLower = actor.toLowerCase()
+  const isCoordinatorTarget =
+    targetRole !== undefined
+      ? targetRole === 'coordinator'
+      : actorLower === 'coordinator' || actorLower === '@coordinator'
   if (isSelf) {
-    return `You switched to the model ${model}. Continue coordinating the swarm from where you left off.`
+    return isCoordinatorTarget
+      ? `You switched to the model ${model}. Continue coordinating the swarm from where you left off.`
+      : `You switched to the model ${model}. If your assignment is unfinished, carry on with it where you left off; otherwise call swarm_wait.`
   }
-  return `${actor} switched you to the model ${model}. If your assignment is unfinished, carry on with it where you left off; otherwise call swarm_wait.`
+  const actorLabel =
+    actorLower === 'coordinator' || actorLower === '@coordinator'
+      ? 'coordinator'
+      : actor.startsWith('@')
+        ? actor
+        : `@${actor}`
+  return `${actorLabel} switched you to the model ${model}. If your assignment is unfinished, carry on with it where you left off; otherwise call swarm_wait.`
+}
+
+export function buildQuotaWarningNotice({
+  model,
+  remaining = '0%',
+  resets = null,
+}: QuotaWarningNoticeOptions): string {
+  const remainingLabel =
+    typeof remaining === 'number'
+      ? `${String(remaining)}%`
+      : remaining !== null && remaining.trim().length > 0
+        ? remaining
+        : '0%'
+  const resetsSuffix =
+    resets !== null && resets.trim().length > 0 ? `, resets at ${resets.trim()}` : ''
+  return `[quota] model ${model} is low on quota (${remainingLabel} remaining${resetsSuffix}) — check swarm{action:"models"} or switch models with swarm{action:"model"}.`
+}
+
+export function buildHeadHookNotice(head: number, lastReadSeq: number): string {
+  if (head === 0) {
+    return '[board] nothing has been posted yet. Wait for messages rather than looping.'
+  }
+  return `[board] the latest message is #${String(head)} (you have read up to #${String(lastReadSeq)}). Read anything you have missed, and wait for messages when you have nothing left to do.`
 }

@@ -458,13 +458,15 @@ describe('client package', () => {
           entry.descriptor.id === 'agy-swarm',
       ),
     ).toBe(true)
-    expect(
-      registeredSlots.some(
-        (entry) =>
-          entry.descriptor.name === 'conversation.chat.commandview' &&
-          entry.descriptor.key === 'agy-swarm',
-      ),
-    ).toBe(true)
+    for (const commandKey of ['swarmit', 'beat', 'agy-swarm'] as const) {
+      expect(
+        registeredSlots.some(
+          (entry) =>
+            entry.descriptor.name === 'conversation.chat.commandview' &&
+            entry.descriptor.key === commandKey,
+        ),
+      ).toBe(true)
+    }
     expect(
       registeredSlots.some(
         (entry) =>
@@ -1120,25 +1122,33 @@ describe('client package', () => {
     expect(screen.getByTestId('swarm-graph-node-coordinator')).toBeInTheDocument()
   })
 
-  it.each(['en', 'zh'] as const)('shows a bare /beat hint in %s', (locale) => {
+  it.each([
+    ['swarmit', 'en', '/swarmit [goal]'],
+    ['swarmit', 'zh', '/swarmit [目标]'],
+    ['beat', 'en', '/swarmit [goal]'],
+    ['beat', 'zh', '/swarmit [目标]'],
+    ['agy-swarm', 'en', '/swarmit [goal]'],
+    ['agy-swarm', 'zh', '/swarmit [目标]'],
+  ] as const)('shows a bare /%s hint in %s', (commandKey, locale, expectedHint) => {
     const harness = applyClientPlugin()
     try {
       const slot = harness.registeredSlots.find(
         ({ descriptor }) =>
-          descriptor.name === 'conversation.chat.commandview' && descriptor.key === 'beat',
+          descriptor.name === 'conversation.chat.commandview' && descriptor.key === commandKey,
       )
       const t = createClientTranslator(locale)
       render(
         createElement(slot!.component, { node: { args: '', outcome: { kind: 'success' } }, t }),
       )
-      expect(screen.getByTestId('swarm-command-card')).toHaveTextContent('/beat')
-      expect(t('section.emptyHint')).toContain('/beat')
+      expect(screen.getByTestId('swarm-command-card')).toHaveTextContent(expectedHint)
+      expect(t('section.emptyHint')).toContain(expectedHint)
     } finally {
       harness.disposeEffects()
     }
   })
 
   it.each([
+    ['/swarmit', '/swarmit review changes'],
     ['/beat', '/beat review changes'],
     ['/agy-swarm', legacySession.goal.content[0]!.text],
   ])('opens the original board from a %s command pill', async (token, text) => {
@@ -1172,10 +1182,32 @@ describe('client package', () => {
     }
   })
 
-  it('matches only leading /beat and legacy tokens and opens board when interactive', async () => {
+  it('matches only leading /swarmit, /beat, and legacy tokens and opens board when interactive', async () => {
     const user = userEvent.setup()
     const { commandRule: swarmCommandUserTextRule } = captureRegisteredUserTextRules()
     const read = () => undefined
+
+    expect(swarmCommandUserTextRule.match('/swarmit', 0, { read })).toEqual({
+      id: 'agy-swarm-command',
+      start: 0,
+      end: 8,
+      data: { name: 'swarmit' },
+    })
+    expect(swarmCommandUserTextRule.match('  /swarmit', 0, { read })).toEqual({
+      id: 'agy-swarm-command',
+      start: 2,
+      end: 10,
+      data: { name: 'swarmit' },
+    })
+    expect(swarmCommandUserTextRule.match('  /swarmit\tgo', 0, { read })).toEqual({
+      id: 'agy-swarm-command',
+      start: 2,
+      end: 10,
+      data: { name: 'swarmit' },
+    })
+    expect(swarmCommandUserTextRule.match('explain /swarmit flow', 0, { read })).toBeUndefined()
+    expect(swarmCommandUserTextRule.match('/swarmit-v2', 0, { read })).toBeUndefined()
+    expect(swarmCommandUserTextRule.match('/swarmits', 0, { read })).toBeUndefined()
 
     expect(swarmCommandUserTextRule.match('  /beat', 0, { read })).toMatchObject({
       start: 2,

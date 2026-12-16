@@ -1,3 +1,4 @@
+import type { StopBlockReason } from '@host/wake'
 import type {
   CapturedForkCursor,
   CreateCoordinatorSpec,
@@ -11,6 +12,7 @@ import type {
   SwarmMemberPrompt,
   SwarmPromptTarget,
   SwarmTurnDelivery,
+  SwitchModelOptions,
 } from './adapter.ts'
 import {
   isQuotaError,
@@ -30,6 +32,7 @@ import type {
   SwarmChannelToolOutcome,
   SwarmKillToolOutcome,
   SwarmModelsToolOutcome,
+  SwarmModelSwitchResultItem,
   SwarmModelToolOutcome,
   SwarmPostMessageToolOutcome,
   SwarmReadBoardToolOutcome,
@@ -38,8 +41,15 @@ import type {
   SwarmToolExecutor,
   SwarmToolOutcome,
   SwarmToolOutcomeMap,
+  SwarmWaitDeferredOutcome,
   SwarmWaitToolOutcome,
 } from './orchestrator/tool-outcomes.ts'
+import type {
+  PreStepContext,
+  PreStepMessage,
+  PreStepOutcome,
+  TurnStartOptions,
+} from './orchestrator/turn-state.ts'
 
 export { isQuotaError, SwarmAddCodedError, SwarmOrchestrator }
 
@@ -53,6 +63,10 @@ export type {
   ForkSourceSpec,
   ForkSourceState,
   PreparedForkSnapshot,
+  PreStepContext,
+  PreStepMessage,
+  PreStepOutcome,
+  StopBlockReason,
   SwarmActionToolOutcome,
   SwarmAddFailure,
   SwarmAddPartialFailure,
@@ -65,6 +79,7 @@ export type {
   SwarmKillToolOutcome,
   SwarmMemberPrompt,
   SwarmModelsToolOutcome,
+  SwarmModelSwitchResultItem,
   SwarmModelToolOutcome,
   SwarmOrchestratorOptions,
   SwarmPostMessageToolOutcome,
@@ -76,5 +91,8 @@ export type {
   SwarmToolOutcome,
   SwarmToolOutcomeMap,
   SwarmTurnDelivery,
+  SwarmWaitDeferredOutcome,
   SwarmWaitToolOutcome,
+  SwitchModelOptions,
+  TurnStartOptions,
 }

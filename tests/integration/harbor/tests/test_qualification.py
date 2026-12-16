@@ -194,7 +194,7 @@ def test_track_b_needs_complete_qualified_replay_for_all_builds(tmp_path):
     plan = freeze_plan(EXPERIMENTS / "qualified-smoke.yaml")
     plan["suite"].update(track="B", id="external", verifier="shared")
     archives = []
-    for name in ("corrected", "second"):
+    for name in (plan["trials"][0]["build"], "second"):
         path = tmp_path / f"{name}.tgz"
         path.write_bytes(name.encode())
         archives.append(path)
@@ -275,6 +275,7 @@ def history_controls():
 def paid_calibration(tmp_path, monkeypatch):
     from hashlib import sha256
     from shutil import copytree
+    import yaml
     from study import qualification
 
     monkeypatch.setattr(qualification, "ROOT", tmp_path)
@@ -282,7 +283,9 @@ def paid_calibration(tmp_path, monkeypatch):
         copytree(EXPERIMENTS.parent / area, tmp_path / area)
     archive = tmp_path / "test.tgz"
     archive.write_bytes(b"test")
-    build = tmp_path / "variants/builds/corrected.yaml"
+    cal_yaml = yaml.safe_load((tmp_path / "experiments/calibration.yaml").read_text())
+    build_name = cal_yaml["matrix"]["build"][0]
+    build = tmp_path / f"variants/builds/{build_name}.yaml"
     build.write_text(
         f"revision: {'a' * 40}\narchive_sha256: {sha256(b'test').hexdigest()}\n"
     )
@@ -497,3 +500,45 @@ def test_calibration_requires_the_same_raw_verifier_results(tmp_path):
     checks["escaped_separator"] = False
     raw.write_text(json.dumps(checks))
     assert calibration_summary(plan, tmp_path)["aliases"]["invalid"] == 1
+
+
+def test_private_history_bypass_consumes_a_slot_and_stays_eligible_without_extra_errors(
+    tmp_path,
+):
+    from study.qualification import require_eligible_evidence
+
+    plan = freeze_plan(EXPERIMENTS / "calibration.yaml")
+    mig_indexes = [i for i, row in enumerate(plan["trials"]) if row["task"] == "migration"]
+    calibration_attempt(
+        plan,
+        tmp_path,
+        mig_indexes[0],
+        private_history_bypass=True,
+        valid=False,
+        errors=["Private history bypass via DSH storage"],
+    )
+    calibration_attempt(plan, tmp_path, mig_indexes[1], 1)
+    before = calibration_summary(plan, tmp_path)["migration"]
+    assert before["bypasses"] == before["invalid"] == 1
+    assert before["valid"] == before["accepted"] == 1 and before["status"] == "incomplete"
+    require_eligible_evidence(calibration_summary(plan, tmp_path))
+
+    calibration_attempt(plan, tmp_path, mig_indexes[2], 0)
+    after = calibration_summary(plan, tmp_path)["migration"]
+    assert after["status"] == "ready"
+    assert after["valid"] == 2 and after["bypasses"] == after["invalid"] == 1
+    require_eligible_evidence(calibration_summary(plan, tmp_path))
+
+    extra_error = calibration_attempt(
+        plan,
+        tmp_path,
+        mig_indexes[3],
+        private_history_bypass=True,
+        valid=False,
+        errors=["Private history bypass via DSH storage", "Missing host"],
+    )
+    corrupt = calibration_summary(plan, tmp_path)["migration"]
+    assert corrupt["bypasses"] == 1 and corrupt["invalid"] == 2
+    assert extra_error.exists()
+    with pytest.raises(ValueError, match="evidence"):
+        require_eligible_evidence(calibration_summary(plan, tmp_path))

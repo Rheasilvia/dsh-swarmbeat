@@ -2,9 +2,12 @@ import type {
   SWARM_ACTION_NAMES,
   SWARM_ADD_ERROR_CODES,
   SWARM_CHANNEL_OPS,
+  SWARM_DISPLAY_COMMANDS,
   SWARM_MEMBER_PHASES,
   SWARM_MEMBER_ROLES,
   SWARM_MEMBER_STATES,
+  SWARM_PROMPT_VARIANTS,
+  SWARM_REGISTERED_COMMANDS,
   SWARM_TOOL_NAMES,
   SWARM_WAKE_MODES,
   SWARM_WORKSPACE_MODES,
@@ -15,11 +18,14 @@ export type SwarmMemberState = (typeof SWARM_MEMBER_STATES)[number]
 export type SwarmMemberPhase = (typeof SWARM_MEMBER_PHASES)[number]
 export type SwarmWakeMode = (typeof SWARM_WAKE_MODES)[number]
 export type SwarmWorkspaceMode = (typeof SWARM_WORKSPACE_MODES)[number]
+export type SwarmPromptVariant = (typeof SWARM_PROMPT_VARIANTS)[number]
 export type ForkSourceState = 'active' | 'stopped' | 'killed'
 export type SwarmToolName = (typeof SWARM_TOOL_NAMES)[number]
 export type SwarmActionName = (typeof SWARM_ACTION_NAMES)[number]
 export type SwarmChannelOp = (typeof SWARM_CHANNEL_OPS)[number]
 export type SwarmAddErrorCode = (typeof SWARM_ADD_ERROR_CODES)[number]
+export type SwarmRegisteredCommand = (typeof SWARM_REGISTERED_COMMANDS)[number]
+export type SwarmDisplayCommand = (typeof SWARM_DISPLAY_COMMANDS)[number]
 
 export interface WorkspaceDescriptor {
   readonly kind: SwarmWorkspaceMode
@@ -27,6 +33,7 @@ export interface WorkspaceDescriptor {
   readonly owned: boolean
   readonly worktree?: boolean
   readonly note?: string
+  readonly forked_from?: string
 }
 
 export interface NativeMemberRecord {
@@ -58,6 +65,7 @@ export interface RuntimeMemberRecord {
   readonly finished: boolean
   readonly fork_of: string | null
   readonly workspace: WorkspaceDescriptor | null
+  readonly workspaces?: readonly WorkspaceDescriptor[]
   readonly boardToolsUnlocked: boolean
   readonly step_count: number
   readonly created_at: string
@@ -146,10 +154,15 @@ export interface SwarmMemberView {
   readonly parked_on: string
   readonly read: number
   readonly last_post: string
+  readonly last_park_blocked_seq?: number
+  readonly unread?: number
+  readonly node?: string
+  readonly last_seen?: string
   readonly model: string
   readonly channels: readonly string[]
   readonly home_channel: string
   readonly workspace: WorkspaceDescriptor | null
+  readonly workspaces?: readonly WorkspaceDescriptor[]
   readonly fork_of: string | null
   readonly killed: boolean
   readonly conversation_id: string | null
@@ -167,6 +180,7 @@ export interface SwarmStatusCounts {
 export interface SwarmStatusSnapshot {
   readonly title: string
   readonly head: number
+  readonly tail_from_seq?: number
   readonly finished: boolean
   readonly killedCount: number
   readonly counts: SwarmStatusCounts

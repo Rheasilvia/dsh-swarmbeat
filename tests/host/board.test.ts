@@ -1,9 +1,15 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, expectTypeOf, it } from 'vitest'
-import { SWARM_MAX_POST_BYTES } from '@shared'
-import { Board } from '@host/board'
+import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
+import {
+  NATIVE_MEMBER_KEYS,
+  SWARM_MAX_POST_BYTES,
+  SwarmGraphSnapshotSchema,
+  SwarmProjectionSnapshotSchema,
+  type SwarmMemberRole,
+} from '@shared'
+import { Board, RateLimiter } from '@host/board'
 
 const createdDirs: string[] = []
 
@@ -93,7 +99,7 @@ describe('board package', () => {
     expect(SWARM_MAX_POST_BYTES).toBe(65536)
     const { board } = setupBoard()
     await expect(board.append({ agent: 'coordinator', text: '@name take this' })).rejects.toThrow(
-      /placeholder mention/,
+      'invalid argument: placeholder mention: `@name` addresses nobody; name a swarm member or `@all` (wrap placeholders in backticks to quote them)',
     )
     expect(board.head).toBe(0)
 
@@ -104,26 +110,146 @@ describe('board package', () => {
 
     const valid = await board.append({ agent: 'coordinator', text: '@nobody hello' })
     expect(valid.seq).toBe(1)
-    expect(valid.warnings).toHaveLength(1)
+    expect(valid.warnings).toEqual(['`@nobody` addressed nobody (unknown member)'])
 
     await board.append({ agent: 'alpha', text: 'x'.repeat(SWARM_MAX_POST_BYTES) })
     expect(board.head).toBe(2)
     board.close()
   })
 
-  it('validates post preflight with placeholder rejection and additionalRosterNames', async () => {
+  it('rejects @#main and placeholders on append while emitting deduplicated categorized warnings', async () => {
     const { board } = setupBoard()
-    expect(() => board.validatePost({ agent: 'coordinator', text: '@worker do slice' })).toThrow(
-      /placeholder mention/,
+    await board.createChannel({ name: 'old', topic: 'old', by: 'coordinator' })
+    await board.archiveChannel({ name: 'old', by: 'coordinator' })
+    await board.createChannel({ name: 'live', topic: 'live', by: 'coordinator' })
+    board.transitionMember('beta', { type: 'kill' })
+    board.addMember({
+      name: 'failed',
+      role: 'worker',
+      conversation_id: 'cf',
+      status: 'waiting',
+      phase: 'failed',
+    })
+    board.addMember({
+      name: 'sleepy',
+      role: 'worker',
+      conversation_id: 'cs',
+      status: 'stopped',
+      phase: 'stopped',
+    })
+    board.addMember({ name: 'mix-1', role: 'worker', conversation_id: 'cm1', killed: true })
+    board.addMember({ name: 'mix-2', role: 'worker', conversation_id: 'cm2', status: 'waiting' })
+    board.addMember({ name: 'deadgrp-1', role: 'worker', conversation_id: 'cd1', killed: true })
+    board.addMember({
+      name: 'deadgrp-2',
+      role: 'worker',
+      conversation_id: 'cd2',
+      status: 'waiting',
+      phase: 'failed',
+    })
+    board.addMember({
+      name: 'failgrp-0',
+      role: 'worker',
+      conversation_id: 'cf0',
+      status: 'waiting',
+    })
+    board.addMember({
+      name: 'failgrp-1',
+      role: 'worker',
+      conversation_id: 'cf1',
+      status: 'waiting',
+      phase: 'failed',
+    })
+    board.addMember({
+      name: 'zerogrp-0',
+      role: 'worker',
+      conversation_id: 'cz0',
+      status: 'waiting',
+    })
+    board.addMember({
+      name: 'zerogrp-01',
+      role: 'worker',
+      conversation_id: 'cz1',
+      status: 'waiting',
+    })
+
+    const headBefore = board.head
+    for (const mainText of ['@#main hi', '@#MAIN.x hi', '`@#main` literal', '```\n@#main\n```']) {
+      await expect(board.append({ agent: 'coordinator', text: mainText })).rejects.toThrow(
+        'invalid argument: `@#main` is everyone; write `@all`',
+      )
+      expect(board.head).toBe(headBefore)
+    }
+
+    for (const phText of ['@<mention> hi', '@name(x) hi', '@mention hi']) {
+      await expect(board.append({ agent: 'coordinator', text: phText })).rejects.toThrow(
+        /invalid argument: placeholder mention:/,
+      )
+      expect(board.head).toBe(headBefore)
+    }
+
+    const quoted = await board.append({
+      agent: 'coordinator',
+      text: '`@name` ``@<mention>`` @sleepy @#live @#main_x @#main-2',
+    })
+    expect(quoted.warnings).toEqual(['`@#main-2` addressed nobody (unknown channel)'])
+
+    const inCodeChannels = await board.append({
+      agent: 'coordinator',
+      text: '`@#ghost` and ```\n@#old\n``` and ``@ghost``',
+    })
+    expect(inCodeChannels.warnings).toEqual([
+      '`@#ghost` addressed nobody (unknown channel)',
+      '`@#old` addressed nobody (archived channel)',
+    ])
+
+    const categorized = await board.append({
+      agent: 'coordinator',
+      text: '@ghost @beta @failed @#ghost @#old @ghost @mix @deadgrp @failgrp @zerogrp',
+    })
+    expect(categorized.warnings).toEqual([
+      '`@ghost` addressed nobody (unknown member)',
+      '`@beta` addressed nobody (killed member)',
+      '`@failed` addressed nobody (inactive member)',
+      '`@#ghost` addressed nobody (unknown channel)',
+      '`@#old` addressed nobody (archived channel)',
+      '`@deadgrp` addressed nobody (killed member)',
+      '`@failgrp` addressed nobody (inactive member)',
+      '`@zerogrp` addressed nobody (unknown member)',
+    ])
+
+    const sys = await board.postSystem('@ghost @name @#main system notice')
+    expect(sys.warnings).toEqual([])
+    board.close()
+  })
+
+  it('validates post preflight with placeholder rejection, quoted bypass, and additionalRosterNames', async () => {
+    const { board } = setupBoard()
+    expect(() => board.validatePost({ agent: 'coordinator', text: '@name do slice' })).toThrow(
+      'invalid argument: placeholder mention: `@name` addresses nobody; name a swarm member or `@all` (wrap placeholders in backticks to quote them)',
+    )
+    expect(() =>
+      board.validatePost({ agent: 'coordinator', text: 'Ask @<mention> to check' }),
+    ).toThrow(
+      'invalid argument: placeholder mention: `@<mention>` addresses nobody; name a swarm member or `@all` (wrap placeholders in backticks to quote them)',
     )
     expect(
       board.validatePost({
         agent: 'coordinator',
-        text: '@worker do slice',
-        additionalRosterNames: ['worker'],
+        text: 'Ask @member and `@name` and `@<mention>` in @#main',
       }),
     ).toEqual({
-      body: '@worker do slice',
+      body: 'Ask @member and `@name` and `@<mention>` in @#main',
+      channel: 'main',
+    })
+    expect(
+      board.validatePost({
+        agent: 'coordinator',
+        text: '@name do slice',
+        additionalRosterNames: ['name'],
+      }),
+    ).toEqual({
+      body: '@name do slice',
       channel: 'main',
     })
     board.close()
@@ -336,6 +462,1194 @@ describe('board package', () => {
     expect(reloaded.head).toBe(4)
     expect(reloaded.messages.map((record) => record.seq)).toEqual([1, 2, 3, 4])
     reloaded.close()
+    board.close()
+  })
+
+  it('expands @group mentions into directed graph edges strictly for [1-9]\\d* members', async () => {
+    const { board } = setupBoard()
+    board.addMember({ name: 'fix-0', role: 'worker', conversation_id: 'cf0', status: 'waiting' })
+    board.addMember({ name: 'fix-01', role: 'worker', conversation_id: 'cf01', status: 'waiting' })
+    board.addMember({ name: 'fix-1', role: 'worker', conversation_id: 'cf1', status: 'waiting' })
+    board.addMember({ name: 'fix-2', role: 'worker', conversation_id: 'cf2', status: 'waiting' })
+    board.addMember({ name: 'team', role: 'worker', conversation_id: 'ct0', status: 'waiting' })
+    board.addMember({ name: 'team-1', role: 'worker', conversation_id: 'ct1', status: 'waiting' })
+
+    await board.append({ agent: 'coordinator', text: '@fix coordinate' })
+    await board.append({ agent: 'fix-1', text: '@fix sync' })
+    await board.append({ agent: 'coordinator', text: '@team exact only' })
+
+    const graph = board.graph()
+    expect(graph.edges).toEqual([
+      { from: 'coordinator', to: 'fix-1', weight: 1 },
+      { from: 'coordinator', to: 'fix-2', weight: 1 },
+      { from: 'fix-1', to: 'fix-2', weight: 1 },
+      { from: 'coordinator', to: 'team', weight: 1 },
+    ])
+    board.close()
+  })
+
+  it('rejects non-canonical roles on roster writes and normalizes legacy verifier entries on read', () => {
+    const { board, dir } = setupBoard()
+    expect(() =>
+      board.addMember({
+        name: 'legacy-write',
+        role: 'verifier' as unknown as SwarmMemberRole,
+      }),
+    ).toThrow(/invalid swarm member role/i)
+    expect(board.member('legacy-write')).toBeNull()
+    const writtenBefore = JSON.parse(readFileSync(join(dir, 'members.json'), 'utf8')) as {
+      members: Record<string, { role: string }>
+    }
+    expect(writtenBefore.members['legacy-write']).toBeUndefined()
+    board.close()
+
+    const legacyDir = makeTempDir()
+    writeFileSync(
+      join(legacyDir, 'members.json'),
+      `${JSON.stringify(
+        {
+          title: 'Legacy Board',
+          members: {
+            coordinator: {
+              conversation_id: 'c0',
+              model: 'mock-fast',
+              role: 'coordinator',
+              wake_mode: 'mentions',
+              wait_since: 0,
+              last_read_seq: 0,
+              last_nudged_seq: 0,
+              last_park_blocked_seq: 0,
+              killed: false,
+              added_by: null,
+              channels: [],
+              desired_state: '',
+              desired_model: 'mock-fast',
+              applied_model: 'mock-fast',
+              phase: 'waiting',
+            },
+            verifier: {
+              conversation_id: 'c1',
+              model: 'mock-fast',
+              role: 'verifier',
+              wake_mode: 'mentions',
+              wait_since: 1,
+              last_read_seq: 1,
+              last_nudged_seq: 0,
+              last_park_blocked_seq: 0,
+              killed: false,
+              added_by: 'coordinator',
+              channels: [],
+              desired_state: '',
+              desired_model: 'mock-fast',
+              applied_model: 'mock-fast',
+              phase: 'waiting',
+            },
+            reviewer: {
+              conversation_id: 'c2',
+              model: 'mock-fast',
+              role: 'verifier',
+              wake_mode: 'mentions',
+              wait_since: 1,
+              last_read_seq: 1,
+              last_nudged_seq: 0,
+              last_park_blocked_seq: 0,
+              killed: false,
+              added_by: 'coordinator',
+              channels: [],
+              desired_state: '',
+              desired_model: 'mock-fast',
+              applied_model: 'mock-fast',
+              phase: 'waiting',
+            },
+          },
+        },
+        null,
+        2,
+      )}\n`,
+      'utf8',
+    )
+
+    const reloaded = new Board({
+      dir: legacyDir,
+      swarmId: 'legacy-swarm',
+      workspaceRoot: legacyDir,
+    })
+    expect(reloaded.member('verifier')?.role).toBe('worker')
+    expect(reloaded.member('reviewer')?.role).toBe('worker')
+    expect(reloaded.status().members.map((m) => [m.name, m.role])).toEqual([
+      ['coordinator', 'coordinator'],
+      ['verifier', 'worker'],
+      ['reviewer', 'worker'],
+    ])
+    expect(SwarmProjectionSnapshotSchema.parse(reloaded.projectionSummary()).members).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: 'verifier', role: 'worker' }),
+        expect.objectContaining({ name: 'reviewer', role: 'worker' }),
+      ]),
+    )
+    expect(SwarmGraphSnapshotSchema.parse(reloaded.graph()).nodes).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: 'verifier', role: 'worker' }),
+        expect.objectContaining({ id: 'reviewer', role: 'worker' }),
+      ]),
+    )
+
+    reloaded.markRead('verifier', 2)
+    const persisted = JSON.parse(readFileSync(join(legacyDir, 'members.json'), 'utf8')) as {
+      members: Record<string, { role: string }>
+    }
+    expect(persisted.members['verifier']?.role).toBe('worker')
+    expect(persisted.members['reviewer']?.role).toBe('worker')
+    reloaded.close()
+  })
+
+  it('persists multi-workspace descriptors in runtime.json while keeping members.json strictly at 15 native keys', () => {
+    const { board, dir } = setupBoard()
+    const multiWorkspaces = [
+      {
+        kind: 'branch' as const,
+        path: join(dir, 'workspaces', 'multi'),
+        owned: true,
+        worktree: true,
+      },
+      {
+        kind: 'share' as const,
+        path: join(dir, 'workspaces', 'multi-2'),
+        owned: true,
+        worktree: false,
+      },
+    ]
+    board.addMember({
+      name: 'multi',
+      role: 'worker',
+      workspace: multiWorkspaces[0]!,
+      workspaces: multiWorkspaces,
+    })
+    expect(board.member('multi')?.workspaces).toEqual(multiWorkspaces)
+    expect(board.projectionSummary().members.find((m) => m.name === 'multi')?.workspaces).toEqual(
+      multiWorkspaces,
+    )
+    board.close()
+
+    const reloaded = new Board({ dir, swarmId: 'test-swarm', workspaceRoot: dir })
+    expect(reloaded.member('multi')?.workspaces).toEqual(multiWorkspaces)
+    const membersDisk = JSON.parse(readFileSync(join(dir, 'members.json'), 'utf8')) as {
+      members: Record<string, Record<string, unknown>>
+    }
+    expect(Object.keys(membersDisk.members['multi'] ?? {}).sort()).toEqual(
+      [...NATIVE_MEMBER_KEYS].sort(),
+    )
+    expect(membersDisk.members['multi']?.['workspaces']).toBeUndefined()
+    reloaded.close()
+  })
+
+  it('enforces burst capacity via injectable RateLimiter and rejects excess posts without advancing head', async () => {
+    const dir = makeTempDir()
+    const time = 1000
+    const rateLimiter = new RateLimiter({
+      capacity: 2,
+      ratePerSecond: 10,
+      now: () => time,
+    })
+    const board = new Board({ dir, swarmId: 'rl-burst', workspaceRoot: dir, rateLimiter })
+    board.addMember({ name: 'coordinator', role: 'coordinator', conversation_id: 'c0' })
+
+    const first = await board.append({ agent: 'coordinator', text: 'one' })
+    const second = await board.append({ agent: 'coordinator', text: 'two' })
+    expect(first.seq).toBe(1)
+    expect(second.seq).toBe(2)
+
+    await expect(board.append({ agent: 'coordinator', text: 'three' })).rejects.toThrow(
+      'posting too fast; slow down and retry (limit 600 posts a minute)',
+    )
+    expect(board.head).toBe(2)
+    expect(readFileSync(join(dir, 'board.jsonl'), 'utf8').trim().split('\n')).toHaveLength(2)
+    board.close()
+  })
+
+  it('refills tokens at ratePerSecond, accumulates fractional intervals, caps at capacity, and clamps backward clock jumps', async () => {
+    const dir = makeTempDir()
+    let time = 1000
+    const rateLimiter = new RateLimiter({
+      capacity: 2,
+      ratePerSecond: 10,
+      now: () => time,
+    })
+    const board = new Board({ dir, swarmId: 'rl-refill', workspaceRoot: dir, rateLimiter })
+    board.addMember({ name: 'coordinator', role: 'coordinator', conversation_id: 'c0' })
+
+    await board.append({ agent: 'coordinator', text: 'p1' })
+    await board.append({ agent: 'coordinator', text: 'p2' })
+
+    time += 0.05
+    await expect(board.append({ agent: 'coordinator', text: 'too-soon' })).rejects.toThrow(
+      'posting too fast; slow down and retry (limit 600 posts a minute)',
+    )
+
+    time += 0.05
+    const recovered = await board.append({ agent: 'coordinator', text: 'p3' })
+    expect(recovered.seq).toBe(3)
+    await expect(board.append({ agent: 'coordinator', text: 'drained-again' })).rejects.toThrow(
+      'posting too fast; slow down and retry (limit 600 posts a minute)',
+    )
+
+    time += 100
+    expect((await board.append({ agent: 'coordinator', text: 'p4' })).seq).toBe(4)
+    expect((await board.append({ agent: 'coordinator', text: 'p5' })).seq).toBe(5)
+    await expect(board.append({ agent: 'coordinator', text: 'capped' })).rejects.toThrow(
+      'posting too fast; slow down and retry (limit 600 posts a minute)',
+    )
+
+    time -= 50
+    await expect(board.append({ agent: 'coordinator', text: 'backward-clock' })).rejects.toThrow(
+      'posting too fast; slow down and retry (limit 600 posts a minute)',
+    )
+    time += 0.1
+    expect((await board.append({ agent: 'coordinator', text: 'p6' })).seq).toBe(6)
+    board.close()
+  })
+
+  it('exempts Control Records from rate limiting and does not spend tokens on invalid appends', async () => {
+    const dir = makeTempDir()
+    let time = 1000
+    const rateLimiter = new RateLimiter({
+      capacity: 1,
+      ratePerSecond: 10,
+      now: () => time,
+    })
+    const board = new Board({ dir, swarmId: 'rl-control', workspaceRoot: dir, rateLimiter })
+    board.addMember({ name: 'coordinator', role: 'coordinator', conversation_id: 'c0' })
+    board.addMember({ name: 'alpha', role: 'worker', conversation_id: 'c1' })
+
+    await expect(board.append({ agent: 'coordinator', text: '   ' })).rejects.toThrow(/empty/)
+    await expect(board.append({ agent: 'coordinator', text: '@name invalid' })).rejects.toThrow(
+      /placeholder mention/,
+    )
+    await expect(board.append({ agent: 'coordinator', text: '@#main invalid' })).rejects.toThrow(
+      /`@#main` is everyone/,
+    )
+
+    let postEvents = 0
+    board.onPost(() => {
+      postEvents += 1
+    })
+
+    const posted = await board.append({ agent: 'coordinator', text: 'uses single token' })
+    expect(posted.seq).toBe(1)
+    expect(postEvents).toBe(1)
+
+    await expect(board.append({ agent: 'alpha', text: 'blocked post' })).rejects.toThrow(
+      'posting too fast; slow down and retry (limit 600 posts a minute)',
+    )
+    expect(postEvents).toBe(1)
+
+    const ch = await board.createChannel({ name: 'ops', topic: 'ops channel', by: 'coordinator' })
+    expect(ch.name).toBe('ops')
+    await board.subscribe({ name: 'alpha', channel: 'ops', by: 'coordinator' })
+    await board.unsubscribe({ name: 'alpha', channel: 'ops', by: 'coordinator' })
+    const archived = await board.archiveChannel({ name: 'ops', by: 'coordinator' })
+    expect(archived.archived).toBe(true)
+    expect(board.head).toBe(5)
+
+    await expect(
+      board.append({ agent: 'coordinator', text: 'still rate limited' }),
+    ).rejects.toThrow('posting too fast; slow down and retry (limit 600 posts a minute)')
+
+    time += 0.1
+    const afterRefill = await board.append({ agent: 'alpha', text: 'recovered' })
+    expect(afterRefill.seq).toBe(6)
+    expect(postEvents).toBe(2)
+    board.close()
+  })
+
+  it('enforces a default process-level 600-capacity 10/s rate limiter shared across Board instances', async () => {
+    const dirA = makeTempDir()
+    const dirB = makeTempDir()
+    vi.useFakeTimers({ toFake: ['Date'], now: 1_000_000 })
+    vi.resetModules()
+    try {
+      const { Board: IsolatedBoard } = await import('@host/board')
+      const boardA = new IsolatedBoard({ dir: dirA, swarmId: 'rl-default-a', workspaceRoot: dirA })
+      const boardB = new IsolatedBoard({ dir: dirB, swarmId: 'rl-default-b', workspaceRoot: dirB })
+      try {
+        boardA.addMember({ name: 'coordinator', role: 'coordinator', conversation_id: 'ca' })
+        boardB.addMember({ name: 'coordinator', role: 'coordinator', conversation_id: 'cb' })
+
+        for (let i = 1; i <= 300; i += 1) {
+          await boardA.append({ agent: 'coordinator', text: `a-${String(i)}` })
+          await boardB.append({ agent: 'coordinator', text: `b-${String(i)}` })
+        }
+        expect(boardA.head).toBe(300)
+        expect(boardB.head).toBe(300)
+
+        await expect(boardB.append({ agent: 'coordinator', text: 'b-301' })).rejects.toThrow(
+          'posting too fast; slow down and retry (limit 600 posts a minute)',
+        )
+        await expect(boardA.append({ agent: 'coordinator', text: 'a-301' })).rejects.toThrow(
+          'posting too fast; slow down and retry (limit 600 posts a minute)',
+        )
+
+        const ch = await boardA.createChannel({
+          name: 'urgent',
+          topic: 'control exempt',
+          by: 'coordinator',
+        })
+        expect(ch.name).toBe('urgent')
+
+        vi.advanceTimersByTime(100)
+        const refilled = await boardB.append({ agent: 'coordinator', text: 'b-recovered' })
+        expect(refilled.seq).toBe(301)
+
+        await expect(
+          boardA.append({ agent: 'coordinator', text: 'a-still-limited' }),
+        ).rejects.toThrow('posting too fast; slow down and retry (limit 600 posts a minute)')
+      } finally {
+        boardA.close()
+        boardB.close()
+      }
+    } finally {
+      vi.useRealTimers()
+      vi.resetModules()
+    }
+  })
+
+  it('recovers unfinished boards on new host mount while preserving in-process re-reads, killed members, and finished boards', async () => {
+    const dir = makeTempDir()
+    const active = new Board({ dir, swarmId: 'recovery-swarm', workspaceRoot: dir })
+    active.addMember({
+      name: 'coordinator',
+      role: 'coordinator',
+      conversation_id: 'c-coord',
+      status: 'waiting',
+      phase: 'waiting',
+      wake_mode: 'mentions',
+      wait_since: 2,
+      last_read_seq: 2,
+      boardToolsUnlocked: false,
+    })
+    active.addMember({
+      name: 'alpha',
+      role: 'worker',
+      conversation_id: 'c-alpha',
+      dsh_session_id: 'sess-alpha',
+      status: 'working',
+      phase: 'running',
+      wake_mode: 'working',
+      wait_since: 3,
+      last_read_seq: 2,
+      paused: false,
+      channels: ['api'],
+    })
+    active.addMember({
+      name: 'monitor',
+      role: 'monitor',
+      conversation_id: 'c-mon',
+      status: 'waiting',
+      phase: 'paused',
+      wake_mode: 'anything',
+      wait_since: 4,
+      paused: true,
+    })
+    active.addMember({
+      name: 'narrator',
+      role: 'narrator',
+      conversation_id: 'c-nar',
+      status: 'waiting',
+      phase: 'waiting',
+      wake_mode: 'anything',
+      wait_since: 4,
+      paused: false,
+    })
+    active.addMember({
+      name: 'dead',
+      role: 'worker',
+      conversation_id: 'c-dead',
+      status: 'waiting',
+      phase: 'waiting',
+    })
+    active.transitionMember('dead', { type: 'kill' })
+
+    const inProcessRead = new Board({ dir, swarmId: 'recovery-swarm', workspaceRoot: dir })
+    expect(inProcessRead.member('alpha')).toMatchObject({
+      status: 'working',
+      wake_mode: 'working',
+      wait_since: 3,
+    })
+    expect(inProcessRead.member('monitor')).toMatchObject({
+      status: 'waiting',
+      wake_mode: 'anything',
+      wait_since: 4,
+      paused: true,
+    })
+    expect(inProcessRead.member('coordinator')?.boardToolsUnlocked).toBe(false)
+    inProcessRead.close()
+
+    const readOnlyProbe = new Board({
+      dir,
+      swarmId: 'recovery-swarm',
+      workspaceRoot: dir,
+      readOnly: true,
+    })
+    expect(readOnlyProbe.member('alpha')?.status).toBe('working')
+    readOnlyProbe.close()
+
+    active.close()
+
+    const remounted = new Board({ dir, swarmId: 'recovery-swarm', workspaceRoot: dir })
+    expect(remounted.member('alpha')).toMatchObject({
+      status: 'stopped',
+      phase: 'stopped',
+      wake_mode: 'mentions',
+      wait_since: 0,
+      paused: false,
+      last_read_seq: 2,
+      channels: ['api'],
+      dsh_session_id: 'sess-alpha',
+    })
+    expect(remounted.member('monitor')).toMatchObject({
+      status: 'stopped',
+      phase: 'stopped',
+      wake_mode: 'mentions',
+      wait_since: 0,
+      paused: false,
+    })
+    expect(remounted.member('narrator')).toMatchObject({
+      status: 'stopped',
+      phase: 'stopped',
+      wake_mode: 'mentions',
+      wait_since: 0,
+      paused: false,
+    })
+    expect(remounted.member('dead')).toMatchObject({
+      killed: true,
+      status: 'stopped',
+      phase: 'killed',
+      wake_mode: 'working',
+      wait_since: 0,
+    })
+    expect(remounted.member('coordinator')).toMatchObject({
+      status: 'waiting',
+      phase: 'waiting',
+      wake_mode: 'mentions',
+      wait_since: 2,
+      last_read_seq: 2,
+      boardToolsUnlocked: true,
+    })
+    const disk = JSON.parse(readFileSync(join(dir, 'members.json'), 'utf8')) as {
+      members: Record<string, Record<string, unknown>>
+    }
+    expect(Object.keys(disk.members['alpha'] ?? {})).toHaveLength(15)
+    remounted.close()
+
+    const finishedDir = makeTempDir()
+    const finishedBoard = new Board({
+      dir: finishedDir,
+      swarmId: 'finished-swarm',
+      workspaceRoot: finishedDir,
+    })
+    finishedBoard.addMember({
+      name: 'coordinator',
+      role: 'coordinator',
+      conversation_id: 'c0',
+      status: 'waiting',
+      phase: 'done',
+      finished: true,
+      boardToolsUnlocked: false,
+    })
+    finishedBoard.addMember({
+      name: 'alpha',
+      role: 'worker',
+      conversation_id: 'c1',
+      status: 'waiting',
+      phase: 'waiting',
+      wake_mode: 'anything',
+      wait_since: 5,
+    })
+    finishedBoard.setFinished(true)
+    finishedBoard.close()
+
+    const remountedFinished = new Board({
+      dir: finishedDir,
+      swarmId: 'finished-swarm',
+      workspaceRoot: finishedDir,
+    })
+    expect(remountedFinished.finished).toBe(true)
+    expect(remountedFinished.member('alpha')).toMatchObject({
+      status: 'waiting',
+      phase: 'waiting',
+      wake_mode: 'anything',
+      wait_since: 5,
+    })
+    expect(remountedFinished.member('coordinator')?.boardToolsUnlocked).toBe(false)
+    remountedFinished.close()
+
+    const coordOnlyDir = makeTempDir()
+    const coordOnly = new Board({
+      dir: coordOnlyDir,
+      swarmId: 'coord-only',
+      workspaceRoot: coordOnlyDir,
+    })
+    coordOnly.addMember({
+      name: 'coordinator',
+      role: 'coordinator',
+      conversation_id: 'c0',
+      status: 'waiting',
+      phase: 'waiting',
+      boardToolsUnlocked: false,
+    })
+    coordOnly.close()
+
+    const remountedCoordOnly = new Board({
+      dir: coordOnlyDir,
+      swarmId: 'coord-only',
+      workspaceRoot: coordOnlyDir,
+    })
+    expect(remountedCoordOnly.member('coordinator')).toMatchObject({
+      status: 'waiting',
+      boardToolsUnlocked: false,
+    })
+    remountedCoordOnly.close()
+  })
+
+  it('validates channel topic up to 1024 UTF-8 bytes without truncation and rejects @ or line breaks', async () => {
+    const { board, dir } = setupBoard()
+    const exactAscii = 'a'.repeat(1024)
+    const createdAscii = await board.createChannel({
+      name: 'ascii-max',
+      topic: exactAscii,
+      by: 'coordinator',
+    })
+    expect(createdAscii.topic).toBe(exactAscii)
+
+    const exactUtf8 = 'é'.repeat(512)
+    const createdUtf8 = await board.createChannel({
+      name: 'utf8-max',
+      topic: exactUtf8,
+      by: 'coordinator',
+    })
+    expect(createdUtf8.topic).toBe(exactUtf8)
+
+    await expect(
+      board.createChannel({ name: 'too-long-ascii', topic: 'a'.repeat(1025), by: 'coordinator' }),
+    ).rejects.toThrow('topic is longer than 1024 bytes')
+
+    await expect(
+      board.createChannel({
+        name: 'too-long-utf8',
+        topic: `${'é'.repeat(512)}a`,
+        by: 'coordinator',
+      }),
+    ).rejects.toThrow('topic is longer than 1024 bytes')
+
+    for (const badTopic of ['ping @alpha', 'line1\nline2', 'line1\rline2']) {
+      await expect(
+        board.createChannel({ name: 'bad-topic', topic: badTopic, by: 'coordinator' }),
+      ).rejects.toThrow("a topic may not contain '@' or line breaks")
+    }
+
+    const reloaded = new Board({ dir, swarmId: 'test-swarm', workspaceRoot: dir })
+    expect(reloaded.getChannel('ascii-max')?.topic).toBe(exactAscii)
+    expect(reloaded.getChannel('utf8-max')?.topic).toBe(exactUtf8)
+    reloaded.close()
+    board.close()
+  })
+
+  it('enforces subscription invariants, main protection, wildcard * subscriptions, and home channel fallback', async () => {
+    const { board, dir } = setupBoard()
+    await board.createChannel({ name: 'api', topic: 'API', by: 'coordinator' })
+    await board.createChannel({ name: 'old', topic: 'Old', by: 'coordinator' })
+    await board.archiveChannel({ name: 'old', by: 'coordinator' })
+    board.transitionMember('beta', { type: 'kill' })
+
+    await expect(
+      board.subscribe({ name: 'ghost', channel: 'api', by: 'coordinator' }),
+    ).rejects.toThrow('invalid argument: not a member of this swarm: "ghost"')
+    await expect(
+      board.unsubscribe({ name: 'ghost', channel: 'api', by: 'coordinator' }),
+    ).rejects.toThrow('invalid argument: not a member of this swarm: "ghost"')
+
+    await expect(
+      board.subscribe({ name: 'beta', channel: 'api', by: 'coordinator' }),
+    ).rejects.toThrow('invalid argument: member was killed')
+    await expect(
+      board.unsubscribe({ name: 'beta', channel: 'api', by: 'coordinator' }),
+    ).rejects.toThrow('invalid argument: member was killed')
+
+    await expect(
+      board.subscribe({ name: 'alpha', channel: 'missing', by: 'coordinator' }),
+    ).rejects.toThrow('no such channel: #missing')
+    await expect(
+      board.unsubscribe({ name: 'alpha', channel: 'missing', by: 'coordinator' }),
+    ).rejects.toThrow('no such channel: #missing')
+    await expect(
+      board.subscribe({ name: 'alpha', channel: 'old', by: 'coordinator' }),
+    ).rejects.toThrow('channel #old is archived')
+    await expect(
+      board.unsubscribe({ name: 'alpha', channel: 'old', by: 'coordinator' }),
+    ).rejects.toThrow('channel #old is archived')
+
+    const headBeforeMainSub = board.head
+    const noopMain = await board.subscribe({ name: 'alpha', channel: 'main', by: 'coordinator' })
+    expect(noopMain.channels).toEqual([])
+    expect(board.head).toBe(headBeforeMainSub)
+    await expect(
+      board.unsubscribe({ name: 'alpha', channel: 'main', by: 'coordinator' }),
+    ).rejects.toThrow(
+      'invalid argument: every member is always in #main: it cannot be unsubscribed from',
+    )
+
+    const wildAlpha = await board.subscribe({ name: 'alpha', channel: '*', by: 'coordinator' })
+    expect(wildAlpha.channels).toEqual(['*'])
+    expect(board.homeChannelOf('alpha')).toBe('main')
+
+    await expect(
+      board.subscribe({ name: 'alpha', channel: 'api', by: 'coordinator' }),
+    ).rejects.toThrow(
+      'invalid argument: "alpha" is subscribed to every channel (*); unsubscribe it from * first',
+    )
+    await expect(
+      board.unsubscribe({ name: 'alpha', channel: 'api', by: 'coordinator' }),
+    ).rejects.toThrow(
+      'invalid argument: "alpha" is subscribed to every channel (*); unsubscribe it from * first',
+    )
+
+    await board.append({ agent: 'coordinator', text: 'visible via wildcard', channel: 'api' })
+    await board.append({ agent: 'coordinator', text: '@#api wildcard mention', channel: 'api' })
+    expect(board.visibleTo('alpha').map((m) => m.text)).toEqual([
+      'visible via wildcard',
+      '@#api wildcard mention',
+    ])
+    const mentionMsg = board.posts()[1]!
+    expect(board.decorateMessage(mentionMsg).via_channel).toContain('alpha')
+    expect(board.concerns(board.member('alpha'), mentionMsg, { mentionsOnly: true })).toBe(true)
+
+    const reloadedWild = new Board({ dir, swarmId: 'test-swarm', workspaceRoot: dir })
+    expect(reloadedWild.member('alpha')?.channels).toEqual(['*'])
+    expect(reloadedWild.homeChannelOf('alpha')).toBe('main')
+    reloadedWild.close()
+
+    await board.unsubscribe({ name: 'alpha', channel: '*', by: 'coordinator' })
+    expect(board.member('alpha')?.channels).toEqual([])
+    expect(board.concerns(board.member('alpha'), mentionMsg, { mentionsOnly: true })).toBe(true)
+
+    await board.subscribe({ name: 'alpha', channel: 'api', by: 'coordinator' })
+    expect(board.homeChannelOf('alpha')).toBe('api')
+    await board.subscribe({ name: 'alpha', channel: '*', by: 'coordinator' })
+    expect(board.member('alpha')?.channels).toEqual(['api', '*'])
+    expect(board.homeChannelOf('alpha')).toBe('api')
+
+    board.close()
+  })
+
+  it('ignores since, limit, and channel when seqs is supplied and enforces 32 KiB default page cap', async () => {
+    const { board } = setupBoard()
+    await board.createChannel({ name: 'parser', topic: 'parser', by: 'coordinator' })
+    await board.createChannel({ name: 'secret', topic: 'secret', by: 'coordinator' })
+    await board.subscribe({ name: 'alpha', channel: 'parser', by: 'coordinator' })
+    const mainPost = await board.append({ agent: 'coordinator', text: '@alpha main post' })
+    const secretPost = await board.append({
+      agent: 'coordinator',
+      text: 'unsubscribed secret',
+      channel: 'secret',
+    })
+    const parserPost = await board.append({
+      agent: 'coordinator',
+      text: 'parser post',
+      channel: 'parser',
+    })
+    const third = await board.append({ agent: 'coordinator', text: 'third ' + 'x'.repeat(50) })
+    const fourth = await board.append({ agent: 'coordinator', text: 'fourth ' + 'y'.repeat(50) })
+
+    const exact = board.read('alpha', {
+      seqs: [mainPost.seq, secretPost.seq, parserPost.seq],
+      channel: 'parser',
+      since: 100,
+      limit: 1,
+    })
+    expect(exact.messages.map((m) => m.seq)).toEqual([mainPost.seq, parserPost.seq])
+    expect(exact.trimmed).toBe(false)
+    expect(exact.cut_note).toBeNull()
+    expect(exact.missed_note).toBeNull()
+    expect(exact.note).toBeNull()
+    expect(board.member('alpha')?.last_read_seq).toBe(0)
+    expect(board.member('alpha')?.last_nudged_seq).toBe(0)
+
+    const seqUniverse = [mainPost.seq, parserPost.seq, third.seq, fourth.seq]
+    const trimmedSeqs = board.read('alpha', {
+      seqs: seqUniverse,
+      channel: 'parser',
+      since: 100,
+      limit: 1,
+      maxBytes: 180,
+    })
+    expect(trimmedSeqs.trimmed).toBe(true)
+    expect(trimmedSeqs.messages.length).toBeLessThan(seqUniverse.length)
+    expect(trimmedSeqs.cut_note).toBe(
+      `Only ${String(trimmedSeqs.messages.length)} of ${String(seqUniverse.length)} messages asked for fit in the output; ask for the rest by seqs.`,
+    )
+    expect(trimmedSeqs.cut_note).not.toContain('Pass channel')
+    expect(trimmedSeqs.missed_note).toBeNull()
+    expect(board.member('alpha')?.last_read_seq).toBe(0)
+
+    const capDir = makeTempDir()
+    const capBoard = new Board({ dir: capDir, swarmId: 'cap-32k', workspaceRoot: capDir })
+    capBoard.addMember({ name: 'coordinator', role: 'coordinator', conversation_id: 'c0' })
+    capBoard.addMember({ name: 'alpha', role: 'worker', conversation_id: 'c1', status: 'waiting' })
+    await capBoard.append({ agent: 'coordinator', text: 'a'.repeat(20_000) })
+    const singleFits = capBoard.read('alpha', { since: 0, advance: false })
+    expect(singleFits.trimmed).toBe(false)
+    expect(singleFits.messages).toHaveLength(1)
+
+    await capBoard.append({ agent: 'coordinator', text: 'b'.repeat(20_000) })
+    const pairTrims = capBoard.read('alpha', { since: 0, advance: false })
+    expect(pairTrims.trimmed).toBe(true)
+    expect(pairTrims.messages).toHaveLength(1)
+    expect(pairTrims.cut_note).toBe(
+      'Only the oldest 1 of 2 messages fit in the output; read on with since=1.',
+    )
+    capBoard.close()
+    board.close()
+  })
+
+  it('trims oldest-first for since reads, newest-tail for default reads, appends channel suffix, and clamps limit', async () => {
+    const { board } = setupBoard()
+    await board.createChannel({ name: 'parser', topic: 'parser', by: 'coordinator' })
+    await board.subscribe({ name: 'alpha', channel: 'parser', by: 'coordinator' })
+
+    const m1 = await board.append({ agent: 'coordinator', text: `first ${'x'.repeat(40)}` })
+    const m2 = await board.append({ agent: 'coordinator', text: `second ${'y'.repeat(40)}` })
+    const m3 = await board.append({ agent: 'coordinator', text: `third ${'z'.repeat(40)}` })
+    const m4 = await board.append({ agent: 'coordinator', text: `fourth ${'w'.repeat(40)}` })
+
+    const oldest = board.read('alpha', { since: 0, limit: 4, maxBytes: 180 })
+    expect(oldest.trimmed).toBe(true)
+    expect(oldest.messages.map((m) => m.seq)).toEqual([m1.seq])
+    expect(oldest.tail_from_seq).toBe(m1.seq)
+    expect(oldest.cut_note).toBe(
+      `Only the oldest 1 of 4 messages fit in the output; read on with since=${String(m1.seq)}.`,
+    )
+    expect(oldest.missed_note).toBeNull()
+    expect(oldest.note).toBe(oldest.cut_note)
+
+    const newest = board.read('alpha', { limit: 4, maxBytes: 180 })
+    expect(newest.trimmed).toBe(true)
+    expect(newest.messages.map((m) => m.seq)).toEqual([m4.seq])
+    expect(newest.tail_from_seq).toBe(m4.seq)
+    expect(newest.cut_note).toBe(
+      'Only the newest 1 of 4 messages fit in the output; read older ones with since.',
+    )
+    expect(newest.note).toBe(newest.cut_note)
+
+    const newestTwo = board.read('alpha', { limit: 4, maxBytes: 360 })
+    expect(newestTwo.trimmed).toBe(true)
+    expect(newestTwo.messages.map((m) => m.seq)).toEqual([m3.seq, m4.seq])
+    expect(newestTwo.tail_from_seq).toBe(m4.seq)
+    expect(newestTwo.cut_note).toBe(
+      'Only the newest 2 of 4 messages fit in the output; read older ones with since.',
+    )
+
+    const p1 = await board.append({
+      agent: 'coordinator',
+      text: `parser-1 ${'p'.repeat(40)}`,
+      channel: 'parser',
+    })
+    const p2 = await board.append({
+      agent: 'coordinator',
+      text: `parser-2 ${'q'.repeat(40)}`,
+      channel: 'parser',
+    })
+
+    const channelOldest = board.read('alpha', {
+      since: 0,
+      channel: 'parser',
+      limit: 2,
+      maxBytes: 180,
+    })
+    expect(channelOldest.trimmed).toBe(true)
+    expect(channelOldest.messages.map((m) => m.seq)).toEqual([p1.seq])
+    expect(channelOldest.cut_note).toBe(
+      `Only the oldest 1 of 2 messages fit in the output; read on with since=${String(p1.seq)}. Pass channel "parser" again.`,
+    )
+
+    const channelNewest = board.read('alpha', { channel: 'parser', limit: 2, maxBytes: 180 })
+    expect(channelNewest.trimmed).toBe(true)
+    expect(channelNewest.messages.map((m) => m.seq)).toEqual([p2.seq])
+    expect(channelNewest.cut_note).toBe(
+      'Only the newest 1 of 2 messages fit in the output; read older ones with since. Pass channel "parser" again.',
+    )
+
+    expect(board.read('alpha', { since: 99 }).tail_from_seq).toBe(99)
+    expect(board.read('alpha', { channel: 'empty' }).tail_from_seq).toBe(0)
+    expect(board.read('alpha', { since: m1.seq, limit: 0 }).messages.map((m) => m.seq)).toEqual([
+      m2.seq,
+    ])
+    expect(board.read('alpha', { since: m1.seq, limit: 2.9 }).messages.map((m) => m.seq)).toEqual([
+      m2.seq,
+      m3.seq,
+    ])
+
+    const singleOldest = board.read('alpha', { since: p1.seq, limit: 1, maxBytes: 50 })
+    expect(singleOldest.trimmed).toBe(true)
+    expect(singleOldest.messages.map((m) => m.seq)).toEqual([p2.seq])
+    expect(singleOldest.cut_note).toBe(
+      `Only the oldest 1 of 1 messages fit in the output; read on with since=${String(p2.seq)}.`,
+    )
+
+    const singleNewest = board.read('alpha', { limit: 1, maxBytes: 50 })
+    expect(singleNewest.trimmed).toBe(true)
+    expect(singleNewest.messages.map((m) => m.seq)).toEqual([p2.seq])
+    expect(singleNewest.cut_note).toBe(
+      'Only the newest 1 of 1 messages fit in the output; read older ones with since.',
+    )
+
+    board.close()
+  })
+
+  it('advances MarkSeen cursors only on contiguous unfiltered since reads and computes missed_note after advance', async () => {
+    const { board } = setupBoard()
+    await board.createChannel({ name: 'parser', topic: 'parser', by: 'coordinator' })
+    await board.subscribe({ name: 'alpha', channel: 'parser', by: 'coordinator' })
+
+    const ordinary = await board.append({ agent: 'coordinator', text: 'initial ordinary note' })
+    const mention1 = await board.append({
+      agent: 'coordinator',
+      text: `@alpha handle first ${'a'.repeat(50)}`,
+    })
+    const selfPost = await board.append({
+      agent: 'alpha',
+      text: 'alpha self post',
+      channel: 'main',
+    })
+    const parserMention = await board.append({
+      agent: 'coordinator',
+      text: '@#parser channel mention',
+      channel: 'parser',
+    })
+    const mention2 = await board.append({
+      agent: 'coordinator',
+      text: `@alpha handle second ${'b'.repeat(50)}`,
+    })
+
+    const newestPage = board.read('alpha', { limit: 2 })
+    expect(newestPage.messages.map((m) => m.seq)).toEqual([parserMention.seq, mention2.seq])
+    expect(board.member('alpha')?.last_read_seq).toBe(0)
+    expect(board.member('alpha')?.last_nudged_seq).toBe(0)
+    expect(newestPage.missed_note).toBe(
+      `Unread #${String(mention1.seq)} calls on you and is not on this page; more after it may too. Read on from it with since=${String(mention1.seq - 1)} until you reach the head before you swarm_wait.`,
+    )
+    expect(newestPage.note).toBe(newestPage.missed_note)
+
+    const mainFilterPage = board.read('alpha', { since: 0, channel: 'main' })
+    expect(mainFilterPage.messages.length).toBeGreaterThan(0)
+    expect(board.member('alpha')?.last_read_seq).toBe(0)
+    expect(board.member('alpha')?.last_nudged_seq).toBe(0)
+
+    const parserFilterPage = board.read('alpha', { since: 0, channel: 'parser' })
+    expect(parserFilterPage.messages.map((m) => m.seq)).toEqual([parserMention.seq])
+    expect(board.member('alpha')?.last_read_seq).toBe(0)
+    expect(board.member('alpha')?.last_nudged_seq).toBe(0)
+
+    const wildcardAllPage = board.read('alpha', { since: 0, channel: '*' })
+    expect(wildcardAllPage.messages).toHaveLength(5)
+    expect(wildcardAllPage.missed_note).toBeNull()
+    expect(board.member('alpha')?.last_read_seq).toBe(0)
+    expect(board.member('alpha')?.last_nudged_seq).toBe(0)
+
+    const wildcardSkipPage = board.read('alpha', { since: mention1.seq, channel: '*' })
+    expect(wildcardSkipPage.messages.map((m) => m.seq)).toEqual([
+      selfPost.seq,
+      parserMention.seq,
+      mention2.seq,
+    ])
+    expect(wildcardSkipPage.missed_note).toBe(
+      `Unread #${String(mention1.seq)} calls on you and is not on this page; more after it may too. Read on from it with since=${String(mention1.seq - 1)} until you reach the head before you swarm_wait.`,
+    )
+    expect(board.member('alpha')?.last_read_seq).toBe(0)
+    expect(board.member('alpha')?.last_nudged_seq).toBe(0)
+
+    const seqsPage = board.read('alpha', { seqs: [parserMention.seq, mention2.seq] })
+    expect(seqsPage.messages.map((m) => m.seq)).toEqual([parserMention.seq, mention2.seq])
+    expect(board.member('alpha')?.last_read_seq).toBe(0)
+    expect(board.member('alpha')?.last_nudged_seq).toBe(0)
+    expect(seqsPage.missed_note).toBe(
+      `Unread #${String(mention1.seq)} calls on you and is not on this page; more after it may too. Read on from it with since=${String(mention1.seq - 1)} until you reach the head before you swarm_wait.`,
+    )
+
+    const skippedPage = board.read('alpha', { since: mention1.seq })
+    expect(skippedPage.messages.map((m) => m.seq)).toEqual([
+      selfPost.seq,
+      parserMention.seq,
+      mention2.seq,
+    ])
+    expect(board.member('alpha')?.last_read_seq).toBe(0)
+    expect(board.member('alpha')?.last_nudged_seq).toBe(0)
+    expect(skippedPage.missed_note).toBe(
+      `Unread #${String(mention1.seq)} calls on you and is not on this page; more after it may too. Read on from it with since=${String(mention1.seq - 1)} until you reach the head before you swarm_wait.`,
+    )
+
+    const noAdvance = board.read('alpha', { since: ordinary.seq, limit: 1, advance: false })
+    expect(noAdvance.messages.map((m) => m.seq)).toEqual([mention1.seq])
+    expect(board.member('alpha')?.last_read_seq).toBe(0)
+    expect(board.member('alpha')?.last_nudged_seq).toBe(0)
+    expect(noAdvance.missed_note).toBe(
+      `Unread #${String(parserMention.seq)} calls on you and is not on this page; more after it may too. Read on from it with since=${String(parserMention.seq - 1)} until you reach the head before you swarm_wait.`,
+    )
+
+    const trimmedAdvance = board.read('alpha', { since: ordinary.seq, limit: 4, maxBytes: 220 })
+    expect(trimmedAdvance.trimmed).toBe(true)
+    expect(trimmedAdvance.messages.map((m) => m.seq)).toEqual([mention1.seq])
+    expect(trimmedAdvance.tail_from_seq).toBe(mention1.seq)
+    expect(board.member('alpha')?.last_read_seq).toBe(mention1.seq)
+    expect(board.member('alpha')?.last_nudged_seq).toBe(mention1.seq)
+    expect(trimmedAdvance.cut_note).toBe(
+      `Only the oldest 1 of 4 messages fit in the output; read on with since=${String(mention1.seq)}.`,
+    )
+    expect(trimmedAdvance.missed_note).toBe(
+      `Unread #${String(parserMention.seq)} calls on you and is not on this page; more after it may too. Read on from it with since=${String(parserMention.seq - 1)} until you reach the head before you swarm_wait.`,
+    )
+    expect(trimmedAdvance.note).toBe(`${trimmedAdvance.cut_note}\n${trimmedAdvance.missed_note}`)
+
+    const skipSelfPage = board.read('alpha', { since: selfPost.seq })
+    expect(skipSelfPage.messages.map((m) => m.seq)).toEqual([parserMention.seq, mention2.seq])
+    expect(board.member('alpha')?.last_read_seq).toBe(mention2.seq)
+    expect(board.member('alpha')?.last_nudged_seq).toBe(mention2.seq)
+    expect(skipSelfPage.cut_note).toBeNull()
+    expect(skipSelfPage.missed_note).toBeNull()
+    expect(skipSelfPage.note).toBeNull()
+
+    board.updateMemberMetadata('alpha', { last_nudged_seq: 1 })
+    const backwardRead = board.read('alpha', { since: 0, limit: 1 })
+    expect(backwardRead.tail_from_seq).toBe(ordinary.seq)
+    expect(board.member('alpha')?.last_read_seq).toBe(mention2.seq)
+    expect(board.member('alpha')?.last_nudged_seq).toBe(1)
+
+    board.close()
+  })
+
+  it('includes tail_from_seq and per-member unread and last_park_blocked_seq on status and projection', async () => {
+    const { board } = setupBoard()
+    expect(board.status().tail_from_seq).toBe(0)
+
+    await board.createChannel({ name: 'api', topic: 'API', by: 'coordinator' })
+    await board.createChannel({ name: 'ui', topic: 'UI', by: 'coordinator' })
+    await board.subscribe({ name: 'alpha', channel: 'api', by: 'coordinator' })
+    await board.subscribe({ name: 'beta', channel: 'ui', by: 'coordinator' })
+
+    const p1 = await board.append({ agent: 'coordinator', text: 'boot on main' })
+    board.markRead('alpha', p1.seq)
+    board.markRead('beta', p1.seq)
+
+    await board.append({ agent: 'alpha', text: 'alpha self post on api', channel: 'api' })
+    await board.append({ agent: 'coordinator', text: 'api work item', channel: 'api' })
+    const p4 = await board.append({ agent: 'coordinator', text: 'ui work item', channel: 'ui' })
+    await board.append({ agent: 'coordinator', text: '@alpha check ui too', channel: 'ui' })
+    board.markParkBlocked('alpha', p4.seq)
+
+    const status = board.status()
+    expect(status.head).toBe(board.head)
+    expect(status.tail_from_seq).toBe(board.head)
+
+    const alphaRow = status.members.find((m) => m.name === 'alpha')
+    const betaRow = status.members.find((m) => m.name === 'beta')
+    const coordRow = status.members.find((m) => m.name === 'coordinator')
+
+    expect(alphaRow?.unread).toBe(2)
+    expect(alphaRow?.last_park_blocked_seq).toBe(p4.seq)
+    expect(betaRow?.unread).toBe(2)
+    expect(betaRow?.last_park_blocked_seq).toBe(0)
+    expect(coordRow?.unread).toBe(1)
+
+    const parsedProjection = SwarmProjectionSnapshotSchema.parse(board.projectionSummary())
+    const parsedAlpha = parsedProjection.members.find((m) => m.name === 'alpha')
+    expect(parsedAlpha?.unread).toBe(2)
+    expect(parsedAlpha?.last_park_blocked_seq).toBe(p4.seq)
+
+    board.close()
+  })
+
+  it('renders compact statusMarkdown with title/swarmId fallback, stopped hint, and channels gating', async () => {
+    const { board } = setupBoard()
+    const posted = await board.append({ agent: 'alpha', text: 'initial slice' })
+    board.transitionMember('beta', { type: 'kill' })
+
+    expect(board.statusMarkdown()).toBe(
+      [
+        'swarm status (test-swarm)',
+        '2 agent(s), 2 waiting',
+        '- **@coordinator** (waiting), last seen —',
+        `- **@alpha** (waiting), last seen #${String(posted.seq)} ${posted.message.time}`,
+        'channels: #main',
+        'board: local (test-swarm)',
+      ].join('\n'),
+    )
+
+    board.setTitle('Release Prep')
+    board.addMember({ name: 'gamma', role: 'worker', status: 'stopped' })
+    await board.createChannel({ name: 'review', topic: 'Review', by: 'coordinator' })
+
+    expect(board.statusMarkdown()).toBe(
+      [
+        'swarm status (Release Prep)',
+        '3 agent(s), 2 waiting, 1 stopped (a post naming one revives it)',
+        '- **@coordinator** (waiting), last seen —',
+        `- **@alpha** (waiting), last seen #${String(posted.seq)} ${posted.message.time}`,
+        '- **@gamma** (stopped), last seen —',
+        'channels: #main, #review',
+        'board: local (test-swarm)',
+      ].join('\n'),
+    )
+
+    expect(board.statusMarkdown(undefined, { channels: false })).toBe(
+      [
+        'swarm status (Release Prep)',
+        '3 agent(s), 2 waiting, 1 stopped (a post naming one revives it)',
+        '- **@coordinator** (waiting), last seen —',
+        `- **@alpha** (waiting), last seen #${String(posted.seq)} ${posted.message.time}`,
+        '- **@gamma** (stopped), last seen —',
+        'board: local (test-swarm)',
+      ].join('\n'),
+    )
+
+    board.close()
+  })
+
+  it('renders formatMonitorStatus with conditional park blocked, channels/unread, node/last seen, and empty rows', async () => {
+    const emptyDir = makeTempDir()
+    const emptyBoard = new Board({ dir: emptyDir, swarmId: 'empty-swarm', workspaceRoot: emptyDir })
+    expect(emptyBoard.formatMonitorStatus()).toBe(
+      [
+        'swarm status (board #0)',
+        'head: #0',
+        '| member | state | parked on | read | last post |',
+        '|---|---|---|---|---|',
+        'no live members',
+      ].join('\n'),
+    )
+    emptyBoard.close()
+
+    const { board } = setupBoard()
+    board.transitionMember('beta', { type: 'kill' })
+    board.transitionMember('coordinator', { type: 'park', since: 0, mentionsOnly: true })
+    const p1 = await board.append({ agent: 'alpha', text: 'first post' })
+    board.markRead('alpha', p1.seq)
+    board.transitionMember('alpha', { type: 'park', since: p1.seq, mentionsOnly: false })
+
+    expect(board.formatMonitorStatus()).toBe(
+      [
+        'swarm status (board #1)',
+        'head: #1',
+        'tail_from_seq: #1',
+        '1 killed omitted',
+        '| member | state | parked on | read | last post |',
+        '|---|---|---|---|---|',
+        '| @coordinator | waiting | — | #0 | — |',
+        `| @alpha | waiting | anything after #1 | #1 | #${String(p1.seq)} ${p1.message.time} |`,
+      ].join('\n'),
+    )
+
+    await board.createChannel({ name: 'api', topic: 'API', by: 'coordinator' })
+    await board.createChannel({ name: 'ui', topic: 'UI', by: 'coordinator' })
+    await board.subscribe({ name: 'alpha', channel: 'api', by: 'coordinator' })
+    await board.subscribe({ name: 'alpha', channel: 'ui', by: 'coordinator' })
+    const p2 = await board.append({
+      agent: 'coordinator',
+      text: '@alpha review api',
+      channel: 'api',
+    })
+    board.markParkBlocked('alpha', p2.seq)
+
+    expect(board.formatMonitorStatus()).toBe(
+      [
+        `swarm status (board #${String(board.head)})`,
+        `head: #${String(board.head)}`,
+        `tail_from_seq: #${String(board.head)}`,
+        '1 killed omitted',
+        '| member | state | parked on | read | last post | park blocked | channels | unread |',
+        '|---|---|---|---|---|---|---|---|',
+        `| @coordinator | waiting | — | #0 | #${String(p2.seq)} ${p2.message.time} | — | — | 1 |`,
+        `| @alpha | waiting | anything after #1 | #1 | #${String(p1.seq)} ${p1.message.time} | #${String(p2.seq)} | #api #ui | 1 |`,
+      ].join('\n'),
+    )
+
+    board.markRead('alpha', p2.seq)
+    const afterCatchup = board.formatMonitorStatus()
+    expect(afterCatchup).not.toContain('park blocked')
+    expect(afterCatchup).toContain(
+      '| member | state | parked on | read | last post | channels | unread |',
+    )
+
+    const baseStatus = board.status()
+    const withNode = {
+      ...baseStatus,
+      members: baseStatus.members.map((member, index) =>
+        index === 1
+          ? {
+              ...member,
+              node: 'remote-node-1',
+              last_seen: '2026-12-10T12:00:00.000Z',
+            }
+          : member,
+      ),
+    }
+    const nodeTable = board.formatMonitorStatus(withNode)
+    expect(nodeTable).toContain(
+      '| member | state | parked on | read | last post | channels | unread | node | last seen |',
+    )
+    expect(nodeTable).toContain(`| — | #${String(p2.seq)} ${p2.message.time} |`)
+    expect(nodeTable).toContain('| remote-node-1 | 2026-12-10T12:00:00.000Z |')
+    expect(board.formatMonitorStatus(baseStatus, { channels: false })).not.toContain('channels')
+
+    board.close()
+  })
+
+  it('normalizes legacy inactive and failed runtime statuses on mount without widening member status', async () => {
+    const dir = makeTempDir()
+    const seed = new Board({ dir, swarmId: 'legacy-status-swarm', workspaceRoot: dir })
+    seed.addMember({
+      name: 'coordinator',
+      role: 'coordinator',
+      conversation_id: 'c0',
+      status: 'waiting',
+    })
+    seed.addMember({
+      name: 'legacy-inactive',
+      role: 'worker',
+      conversation_id: 'c1',
+      status: 'waiting',
+    })
+    seed.addMember({
+      name: 'legacy-failed',
+      role: 'worker',
+      conversation_id: 'c2',
+      status: 'waiting',
+    })
+    seed.close()
+
+    const runtimePath = join(dir, 'runtime.json')
+    const rawRuntime = JSON.parse(readFileSync(runtimePath, 'utf8')) as {
+      members: Record<string, Record<string, unknown>>
+    }
+    rawRuntime.members['legacy-inactive']!['status'] = 'inactive'
+    rawRuntime.members['legacy-failed']!['status'] = 'failed'
+    writeFileSync(runtimePath, `${JSON.stringify(rawRuntime, null, 2)}\n`, 'utf8')
+
+    const board = new Board({
+      dir,
+      swarmId: 'legacy-status-swarm',
+      workspaceRoot: dir,
+      recoverOnMount: false,
+    })
+    expect(board.member('legacy-inactive')).toMatchObject({ status: 'waiting', phase: 'failed' })
+    expect(board.member('legacy-failed')).toMatchObject({ status: 'waiting', phase: 'failed' })
+
+    const posted = await board.append({
+      agent: 'coordinator',
+      text: '@legacy-inactive @legacy-failed check',
+    })
+    expect(posted.warnings).toEqual([
+      '`@legacy-inactive` addressed nobody (inactive member)',
+      '`@legacy-failed` addressed nobody (inactive member)',
+    ])
     board.close()
   })
 })

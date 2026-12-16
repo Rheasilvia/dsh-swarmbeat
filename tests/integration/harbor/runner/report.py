@@ -101,12 +101,15 @@ def activity(receipt, task):
         "verified_forks": verified_forks(forks) if "workers" in receipt else None,
         "empty_read_board_polls": telemetry.get("empty_read_board_polls"),
         "park_guard_triggers": telemetry.get("park_guard_triggers"),
+        "unaddressed_post_guards": telemetry.get("unaddressed_post_guards"),
         "coordinator_file_edits": edits,
         "coordinator_workspace_edits": workspace_edits,
         "unauthorized_coordinator_edits": workspace_edits
         if workspace_edits is not None
         else edits,
         "repeated_investigation": telemetry.get("repeated_investigation"),
+        "max_tokens_truncations": telemetry.get("max_tokens_truncations"),
+        "runtime_storage_reads": telemetry.get("runtime_storage_reads"),
     }
 
 
@@ -139,6 +142,7 @@ def read_attempt(folder, plan, by_key):
     raw_reward = rewards.get("reward")
     if len(rewards) == 1:
         raw_reward = next(iter(rewards.values()))
+    bypass = bool(record.get("private_history_bypass"))
     valid = bool(
         record["valid"] is True
         and raw
@@ -150,6 +154,7 @@ def read_attempt(folder, plan, by_key):
         and type(score) in (int, float)
         and score in (0, 1)
         and score == raw_reward
+        and not bypass
     )
     task = next(t for t in suite["tasks"] if t["id"] == by_key[key]["task"])
     checks = record["checks"]
@@ -160,6 +165,7 @@ def read_attempt(folder, plan, by_key):
         "attempt_id": identifier(record["attempt_id"]),
         "driver_exit": state if state in EXITS else "invalid",
         "accepted": bool(score) if valid else None,
+        "private_history_bypass": bypass,
         "elapsed_seconds": float(record["elapsed_seconds"]),
         "checks_passed": sum(1 for passed in checks.values() if passed is True),
         "checks_total": len(checks),
@@ -214,27 +220,46 @@ def policy(plan, values, cells):
             )
         ),
         "behavior": {
-            field: sum(observed)
-            if (
-                observed := [
-                    a["behavior"][field]
-                    for a in attempts
-                    if a["behavior"][field] is not None
-                ]
-            )
-            else None
-            for field in (
-                "spawned_workers",
-                "reused_workers",
-                "forks",
-                "cold_starts",
-                "empty_read_board_polls",
-                "park_guard_triggers",
-                "coordinator_file_edits",
-                "coordinator_workspace_edits",
-                "unauthorized_coordinator_edits",
-                "repeated_investigation",
-            )
+            **{
+                field: sum(observed)
+                if (
+                    observed := [
+                        a["behavior"][field]
+                        for a in attempts
+                        if a["behavior"][field] is not None
+                    ]
+                )
+                else None
+                for field in (
+                    "spawned_workers",
+                    "reused_workers",
+                    "forks",
+                    "cold_starts",
+                    "empty_read_board_polls",
+                    "park_guard_triggers",
+                    "unaddressed_post_guards",
+                    "coordinator_file_edits",
+                    "coordinator_workspace_edits",
+                    "unauthorized_coordinator_edits",
+                    "repeated_investigation",
+                    "max_tokens_truncations",
+                    "runtime_storage_reads",
+                )
+            },
+            "storage_access_trials": (
+                sum(1 for count in storage_observed if count > 0)
+                if (
+                    storage_observed := [
+                        a["behavior"]["runtime_storage_reads"]
+                        for a in attempts
+                        if a["behavior"]["runtime_storage_reads"] is not None
+                    ]
+                )
+                else None
+            ),
+            "bypasses": sum(
+                1 for a in attempts if a.get("private_history_bypass")
+            ),
         },
         "attempts": len(attempts),
         "exits": dict(Counter(a["driver_exit"] for a in attempts)),

@@ -10,7 +10,7 @@ Use `dev/<topic>` for development and specifications, `fix/<topic>` for bug fixe
 
 ### Swarm protocol
 
-Use [swarm-protocol](.agents/skills/swarm-protocol/SKILL.md) for activation, permissions, wake delivery, stalls and lifecycle regressions (and read-only live session triage). Follow [ADR-0015](docs/adr/0015-beat-command-and-legacy-session-history.md) for `/beat`. The old command in ADR-0005, ADR-0006 and ADR-0013 describes historical sessions.
+Use [swarm-protocol](.agents/skills/swarm-protocol/SKILL.md) for activation, permissions, wake delivery, stalls and lifecycle regressions (and read-only live session triage). Follow [ADR-0023](docs/adr/0023-swarmit-command-and-beat-compatibility.md) for `/swarmit` and the deprecated `/beat` alias. The older commands in ADR-0005, ADR-0006, ADR-0013 and ADR-0015 describe historical sessions.
 
 ### Release and integration
 

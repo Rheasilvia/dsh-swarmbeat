@@ -2,7 +2,7 @@
 
 Status: implemented
 
-Design approved in [ADR-0017](../adr/0017-explicit-forks-and-transcript-boundaries.md). Implemented on `dev/fork-and-harbor-eval`.
+Design approved in [ADR-0017](../adr/0017-explicit-forks-and-transcript-boundaries.md) (amended by [ADR-0022](../adr/0022-native-protocol-calibration-and-dsh-host-boundaries.md) and [protocol-calibration-285mb.md](protocol-calibration-285mb.md) for default workspace cloning and `<fork_notice>`). Implemented on `dev/fork-and-harbor-eval` and calibrated on `dev/protocol-calibration-285mb`.
 
 The [local Harbor controls](../harbor-evaluation.md#verify-history-separately) reproduced a false first-turn inheritance notice on both supported hosts. On the same hosts a coordinator fork after an ended turn inherited the exact captured events, while a cold start excluded them.
 
@@ -35,9 +35,9 @@ An explicit fork either delivers the requested transcript through one fixed fork
 
 Use the existing `swarm` add action. Omitting `fork` retains cold-start behavior. For an explicit source, apply the same rules to coordinator, self, and peer forks on every supported host. Preserve the [roster and ownership rules](../adr/0002-subagent-backing-and-peer-fork-fallback.md). The caller remains responsible for the new worker even when another member supplied the transcript.
 
-Resolve the source and capture its fork point once at the start of the request. Copy the contiguous transcript through the latest recorded turn end, including failed and cancelled turns. Exclude all later events, including metadata between turns. Source and child advance independently. A fork transfers history only. Workspace selection, active jobs, and member identity remain separate. Use an active-source **Fork Preamble** when the source remains live, and a dedicated inactive-source **Fork Preamble** when the source is `killed` or `stopped` so the successor knows the prior member has stopped or been terminated and will not continue.
+Resolve the source and capture its fork point once at the start of the request. Copy the contiguous transcript through the latest recorded turn end, including failed and cancelled turns. Exclude all later events, including metadata between turns. Source and child advance independently. Active subagents (`ctx.subagents`), background jobs (`ctx.jobs`), and member identity remain separate. By default (workspace-fork amendment per [ADR-0022](../adr/0022-native-protocol-calibration-and-dsh-host-boundaries.md)), when `fork` omits `workspace` and the source owns `share` or `branch` workspaces, non-auxiliary children clone every source `share`/`branch` workspace with uncommitted working-tree and staged edits preserved (naming additional workspaces `<memberName>-<index + 1>`) and roll back all newly cloned workspaces atomically on failure; passing `workspace: "inherit"` explicitly bypasses workspace cloning and attaches the root workspace. When the source owns only `inherit` workspaces (or the child is an auxiliary `monitor`/`narrator` without an explicit `workspace`), workspace selection follows the configured mode as usual. Use an active-source **Fork Preamble** when the source remains live, and a dedicated inactive-source **Fork Preamble** when the source is `killed` or `stopped` so the successor knows the prior member has stopped or been terminated and will not continue.
 
-Validate the brief and append it to the **Board** before dispatching the child's initial turn so a rejected brief never leaves an orphan worker running. The worker receives the copied history followed by one combined initial message containing `<fork_notice>`, **Fork Preamble**, and its `@name` assignment in that order (avoiding back-to-back user messages). Put current requirements, ownership, and acceptance criteria in the public brief. Keep private transcript contents off the board. If the source history says five retries and the current turn changes the limit to two, the brief must say two.
+Validate the brief and append it to the **Board** before dispatching the child's initial turn so a rejected brief never leaves an orphan worker running. The worker receives the copied history followed by one combined initial message containing `<fork_notice>` (identifying the source session, non-inherited subagents and background jobs, and the child's active writable workspace path), **Fork Preamble**, and its `@name` assignment in that order (avoiding back-to-back user messages). Put current requirements, ownership, and acceptance criteria in the public brief. Keep private transcript contents off the board. If the source history says five retries and the current turn changes the limit to two, the brief must say two.
 
 ### DSH constraints on the fork point
 
@@ -53,15 +53,16 @@ For terminated (`killed`) and paused/closed (`stopped`) sources, never use `agen
 
 Unify cold-start and explicit-fork `swarm add` errors under structured `{ ok: false, code, reason, ... }` JSON responses with six stable codes: `invalid_request`, `quota_exceeded`, `source_unavailable`, `no_ended_turn`, `fork_boundary_unsupported` (atomic preflight rejections; zero workers started), and `partial_failure` (runtime creation failure with disjoint `started`, `failed`, and `unattempted` lists).
 
-| Condition                                                       | Code / Required result                                                                                                                           |
-| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Valid source and confirmed inheritance                          | `ok: true`. Report the new worker and source. Deliver its combined assignment once.                                                              |
-| Invalid names, duplicates/reserved, bad brief, channel or model | `invalid_request`. Atomic preflight rejection before creating any worker or writing to the board.                                                |
-| `liveWorkerCount + N > maxLiveWorkers`                          | `quota_exceeded`. Atomic preflight rejection before creating any worker.                                                                         |
-| Unknown, `starting`, or unreadable member history               | `source_unavailable`. Identify the source problem. Do not start any worker or publish briefs.                                                    |
-| Empty session, metadata only, or first turn still open          | `no_ended_turn`. Explain that no turn has ended and offer a fresh request with a complete brief.                                                 |
-| `killed` or `stopped` source                                    | Copy only through read-only persistence (`inactive-source` preamble). If unavailable, return `source_unavailable`. Preserve `killed` state/name. |
-| Host cannot honor the captured fork point or permissions        | `fork_boundary_unsupported`. Report failure without announcing inheritance or dispatching any assignment.                                        |
+| Condition                                                       | Code / Required result                                                                                                                                                                                                             |
+| --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Valid source and confirmed inheritance                          | `ok: true`. Report the new worker and source. Deliver its combined assignment once.                                                                                                                                                |
+| Invalid names, duplicates/reserved, bad brief, channel or model | `invalid_request`. Atomic preflight rejection before creating any worker or writing to the board.                                                                                                                                  |
+| `liveWorkerCount + N > maxLiveWorkers`                          | `quota_exceeded`. Atomic preflight rejection before creating any worker.                                                                                                                                                           |
+| Unknown, `starting`, or unreadable member history               | `source_unavailable`. Identify the source problem. Do not start any worker or publish briefs.                                                                                                                                      |
+| Empty session, metadata only, or first turn still open          | `no_ended_turn`. Explain that no turn has ended and offer a fresh request with a complete brief.                                                                                                                                   |
+| `killed` or `stopped` source                                    | Copy only through read-only persistence (`inactive-source` preamble). If unavailable, return `source_unavailable`. Preserve `killed` state/name.                                                                                   |
+| Host cannot honor the captured fork point or permissions        | `fork_boundary_unsupported`. Report failure without announcing inheritance or dispatching any assignment.                                                                                                                          |
+| Cloning source `share`/`branch` workspace fails                 | Clean up every newly cloned workspace for that child via atomic rollback and fail with `failed to fork every workspace for "<source>"; add it with workspace inherit instead` (`partial_failure` in batches with started members). |
 
 ### Batch failures
 
@@ -78,12 +79,13 @@ Exercise the public `swarm` add action through the existing swarm scenarios and 
 - Verify preflight rejections (`invalid_request` for invalid name/brief/channel/model, `quota_exceeded` when `liveWorkerCount + N > maxLiveWorkers`, `source_unavailable` for unknown/`starting`/unreadable sources, `no_ended_turn` for empty/metadata-only/open first turn, and `fork_boundary_unsupported` when permissions or cut cannot be honored): verify zero started workers, zero board writes, and clean rollback of allocated names/tracking.
 - Test `killed` and `stopped` sources (including `kill` immediately followed by fork to verify persistence flush) with readable and unreadable history, plus a persisted open tail containing a synthetic repair in the read projection. Verify inactive-source **Fork Preamble** wording, and that neither attempt reactivates the original session or treats the repair as an ended turn.
 - Fail one creation mid-batch (`partial_failure`) on the coordinator's initial turn and retry only `unattempted` work: verify disjoint `started`/`failed`/`unattempted` lists, `emitStateChanged`, coordinator `mark_unlock_pending` board-tool unlock, and zero duplicate assignments to `started` workers.
+- Fork from sources owning `share` and `branch` workspaces with uncommitted edits: verify default workspace cloning with preserved edits, atomic rollback when a clone fails mid-way, and explicit `workspace: "inherit"` attaching the root workspace without cloning.
 
 The existing scripted private-fact scenario checks isolation. Add host-level checks because a simulated creation handle or a nonzero event count alone cannot demonstrate inheritance.
 
 ## Out of scope
 
-Automatic fallback, copying an open turn, changing workspace modes, reviving killed members, and changing role permissions are outside this specification.
+Automatic fallback (to cold start or to the root workspace on clone failure), copying an open turn, mutating an existing member's workspace mode, reviving killed members, and changing role permissions are outside this specification.
 
 ## Further notes
 

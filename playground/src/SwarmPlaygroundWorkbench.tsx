@@ -66,6 +66,27 @@ function buildFixtureWakePayload(snapshot: SwarmProjectionSnapshot): string {
   ].join('\n')
 }
 
+const PREVIEW_WAITING_ELAPSED_MS = 12_000
+
+function createPreviewWaitingSince(): number {
+  return Date.now() - PREVIEW_WAITING_ELAPSED_MS
+}
+
+function createWaitingPreviewSnapshot(snapshot: SwarmProjectionSnapshot): SwarmProjectionSnapshot {
+  let assignedWorkingWorker = false
+  const members = snapshot.members.map((member) => {
+    if (member.role === 'coordinator') {
+      return { ...member, state: 'waiting' as const, status: 'waiting' as const }
+    }
+    if (!assignedWorkingWorker && !member.killed && member.state !== 'stopped') {
+      assignedWorkingWorker = true
+      return { ...member, state: 'working' as const, status: 'working' as const }
+    }
+    return member
+  })
+  return { ...snapshot, finished: false, members }
+}
+
 const PREVIEW_TURN_PROCESS_NODE = {
   data: { turn: 2 },
   location: {
@@ -111,6 +132,7 @@ export function SwarmPlaygroundWorkbench({
   const pgPrefs = usePlaygroundPreferences(activePgStore)
   const [openedChat, setOpenedChat] = useState<SwarmMemberView | null>(null)
   const [turnProcessOpen, setTurnProcessOpen] = useState(false)
+  const [previewWaitingSince] = useState(createPreviewWaitingSince)
 
   const { locale, scenario, overviewMode, syncMode, boardTab } = pgPrefs
 
@@ -311,14 +333,15 @@ export function SwarmPlaygroundWorkbench({
             t={t}
           />
           <SwarmTurnTailWaiting
-            snapshot={fixture.snapshot}
+            snapshot={createWaitingPreviewSnapshot(fixture.snapshot)}
             isLatestTurn
             sessionRunning={false}
+            waitingSince={previewWaitingSince}
             t={t}
           />
           <div className={css['commandLine']}>
             <SwarmCommandPill
-              raw="/beat"
+              raw="/swarmit"
               interactive
               t={t}
               onOpenBoard={() => selectBoardTab('board')}

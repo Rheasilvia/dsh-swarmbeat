@@ -20,6 +20,7 @@ import {
   readMemberBoard,
   visibleMessagesForMember,
 } from './queries.ts'
+import { sharedRateLimiter, type BoardRateLimiter } from './rate-limiter.ts'
 import { BoardRoster } from './roster.ts'
 import {
   buildBoardSnapshot,
@@ -29,6 +30,7 @@ import {
   readOverviewViewFromDisk,
   writeOverviewViewToDisk,
 } from './snapshots.ts'
+import { formatMonitorStatusMarkdown, formatSwarmStatusMarkdown } from './status-format.ts'
 import type {
   AddMemberInput,
   AppendPostInput,
@@ -43,8 +45,10 @@ import type {
   ReadBoardResult,
   ValidatePostInput,
 } from './types.ts'
-import { prepareBoardPost } from './validation.ts'
+import { prepareBoardPost, validatePostPreflight } from './validation.ts'
 import { ensureDir } from './fs-store.ts'
+
+const ACTIVE_MOUNTED_BOARDS = new Map<string, Board>()
 
 export class Board {
   readonly dir: string
@@ -59,6 +63,7 @@ export class Board {
   private readonly log: BoardLog
   private readonly roster: BoardRoster
   private readonly channelRegistry: ChannelRegistry
+  private readonly rateLimiter: BoardRateLimiter
 
   constructor(options: BoardOptions) {
     this.dir = resolve(options.dir)
@@ -68,8 +73,12 @@ export class Board {
     this.membersFile = join(this.dir, 'members.json')
     this.runtimeFile = join(this.dir, 'runtime.json')
     this.viewFile = join(this.dir, 'swarm_view', 'view.json')
+    this.rateLimiter = options.rateLimiter ?? sharedRateLimiter()
 
     ensureDir(this.dir)
+    const readOnly = options.readOnly === true
+    const alreadyMounted = ACTIVE_MOUNTED_BOARDS.has(this.dir)
+    const recoverOnMount = !readOnly && !alreadyMounted && options.recoverOnMount !== false
     const emitChange = (): void => {
       this.emitter.emit('change')
     }
@@ -79,6 +88,7 @@ export class Board {
       workspaceRoot: this.workspaceRoot,
       membersFile: this.membersFile,
       runtimeFile: this.runtimeFile,
+      recoverOnMount,
       onChange: emitChange,
     })
     this.channelRegistry = new ChannelRegistry({
@@ -86,6 +96,9 @@ export class Board {
       roster: this.roster,
       onChange: emitChange,
     })
+    if (!readOnly && !alreadyMounted) {
+      ACTIVE_MOUNTED_BOARDS.set(this.dir, this)
+    }
   }
 
   get messages(): readonly BoardRecord[] {
@@ -198,20 +211,12 @@ export class Board {
   }
 
   validatePost(input: ValidatePostInput): { readonly body: string; readonly channel: string } {
-    const prepared = prepareBoardPost(
+    return validatePostPreflight(
       this.roster.membersMap,
       this.channelRegistry.channelsMap,
       (member) => this.homeChannelOf(member),
-      {
-        agent: input.agent,
-        text: input.text,
-        ...(input.channel !== undefined ? { channel: input.channel } : {}),
-      },
-      input.additionalRosterNames !== undefined
-        ? { additionalRosterNames: input.additionalRosterNames }
-        : {},
+      input,
     )
-    return { body: prepared.text, channel: prepared.channel }
   }
 
   posts(): readonly BoardPostRecord[] {
@@ -230,6 +235,10 @@ export class Board {
         (member) => this.homeChannelOf(member),
         input,
       )
+      const limitDecision = this.rateLimiter.allow()
+      if (!limitDecision.allowed) {
+        throw limitDecision.error
+      }
       const record = this.log.appendPost({
         agent: prepared.agent,
         text: prepared.text,
@@ -268,6 +277,7 @@ export class Board {
   read(memberName: string, options: ReadBoardOptions = {}): ReadBoardResult {
     return readMemberBoard(this.readView(), memberName, options, (name, seq) => {
       this.markRead(name, seq)
+      this.markSeen(name, seq)
     })
   }
 
@@ -277,6 +287,28 @@ export class Board {
 
   status(): SwarmStatusSnapshot {
     return buildStatusSnapshot(this.readView())
+  }
+
+  statusMarkdown(
+    status: SwarmStatusSnapshot = this.status(),
+    options: { readonly channels?: boolean } = {},
+  ): string {
+    return formatSwarmStatusMarkdown(status, {
+      swarmId: this.swarmId,
+      channels: [...this.channelRegistry.channelsMap.keys()],
+      channelsEnabled: options.channels !== false,
+    })
+  }
+
+  formatMonitorStatus(
+    status: SwarmStatusSnapshot = this.status(),
+    options: { readonly channels?: boolean } = {},
+  ): string {
+    return formatMonitorStatusMarkdown(status, {
+      head: status.head,
+      channels: [...this.channelRegistry.channelsMap.keys()],
+      channelsEnabled: options.channels !== false,
+    })
   }
 
   getChannel(name: string): SwarmChannelInfo | null {
@@ -327,6 +359,9 @@ export class Board {
   }
 
   close(): void {
+    if (ACTIVE_MOUNTED_BOARDS.get(this.dir) === this) {
+      ACTIVE_MOUNTED_BOARDS.delete(this.dir)
+    }
     this.emitter.removeAllListeners()
   }
 

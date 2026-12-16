@@ -50,6 +50,7 @@ describe('swarm scripted scenarios', () => {
     expect(lastTextOf(result.messages, 'api')).toContain('[done]')
     expect(lastTextOf(result.messages, 'web')).toContain('[done]')
     expect(lastTextOf(result.messages, 'verifier')).toContain('[done]')
+    expect(result.snapshot.members.find((m) => m.name === 'verifier')?.role).toBe('worker')
     expect(lastTextOf(result.messages, 'coordinator')).toContain('[done]')
 
     const viewFile = join(swarmDir, 'swarm_view', 'view.json')
@@ -148,17 +149,33 @@ describe('swarm scripted scenarios', () => {
     })
 
     expect(result.finished).toBe(true)
-    const quotaAlert = result.messages.find(
-      (m) => m.agent === 'system' && m.text.includes('[quota]'),
-    )
-    expect(quotaAlert).toBeDefined()
-    const switchNotice = result.messages.find(
-      (m) => m.agent === 'system' && m.text.includes('Model switched:'),
-    )
-    expect(switchNotice).toBeDefined()
+    expect(
+      result.messages.filter((m) => m.agent === 'system' && m.text.includes('[quota]')),
+    ).toHaveLength(0)
+    expect(
+      result.messages.filter((m) => m.agent === 'system' && m.text.includes('Model switched:')),
+    ).toHaveLength(0)
     const worker = result.snapshot.members.find((m) => m.name === 'worker-a')
     expect(worker?.model).toBe('mock-backup')
     expect(lastTextOf(result.messages, 'worker-a')).toContain('[done]')
+    expect(
+      result.conversations['worker-a']?.messages.some(
+        (m) => m.meta?.['kind'] === 'quota_warning' && m.content.includes('[quota]'),
+      ),
+    ).toBe(true)
+    expect(
+      result.conversations['worker-a']?.messages.some(
+        (m) =>
+          m.meta?.['kind'] === 'model_switch' &&
+          m.content ===
+            'coordinator switched you to the model mock-backup. If your assignment is unfinished, carry on with it where you left off; otherwise call swarm_wait.',
+      ),
+    ).toBe(true)
+    expect(
+      result.conversations['coordinator']?.messages.some(
+        (m) => m.meta?.['reason'] === 'quota_pause' && m.content.includes('worker-a'),
+      ),
+    ).toBe(true)
   })
 
   it('runs the stall scenario where monitor wakes coordinator to nudge waiting worker', async () => {

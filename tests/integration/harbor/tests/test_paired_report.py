@@ -15,7 +15,7 @@ def test_pair_report_counts_absent_cells_and_preserves_failed_attempt_costs():
                  "missed_checks": ["refunds"] if not score else []},
             ],
         }
-    report = dict(host="0.3.0-rc.1", model="deepseek-flash", track="A", verifier="separate",
+    report = dict(host="0.3.0-rc.2", model="deepseek-flash", track="A", verifier="separate",
                   cells=[cell(arm, str(i), score) for i in range(3)
                          for arm, score in (("shipped", True), ("handoff", False if i else None))])
     result = paired_results(report, "shipped")
@@ -42,7 +42,7 @@ def test_pair_report_supports_build_comparisons_and_track_b():
         }
 
     report = dict(
-        host="0.3.0-rc.1",
+        host="0.3.0-rc.2",
         model="deepseek-flash",
         track="B",
         verifier="shared",
@@ -76,7 +76,7 @@ def test_main_accepts_track_b_and_detects_build_axis(tmp_path, monkeypatch, caps
         },
     }
     raw_report = {
-        "host": "0.3.0-rc.1",
+        "host": "0.3.0-rc.2",
         "model": "deepseek-flash",
         "track": "B",
         "verifier": "shared",

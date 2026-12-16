@@ -40,6 +40,7 @@ function normalizeDshSubagentName(
 export interface PendingMemberSetup {
   readonly spec: CreateMemberSpec
   readonly dshSubagentName: string
+  readonly initialTurnViaSubagent?: boolean
 }
 
 export class DshSessionRegistry {

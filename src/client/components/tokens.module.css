@@ -18,4 +18,13 @@
   --swarm-border-1: var(--dsw-alias-border-l1, rgba(128, 128, 128, 0.14));
   --swarm-border-2: var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.24));
   --swarm-border-3: var(--dsw-alias-border-l3, rgba(128, 128, 128, 0.36));
+  --swarm-font-code: var(
+    --ds-font-family-code,
+    ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    Monaco,
+    Consolas,
+    monospace
+  );
 }

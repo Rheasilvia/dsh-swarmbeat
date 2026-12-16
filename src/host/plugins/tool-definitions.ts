@@ -7,13 +7,87 @@ import {
 import {
   SWARM_ACTION_NAMES,
   SWARM_CHANNEL_OPS,
+  SWARM_PRIMARY_COMMAND,
   SWARM_TOOL_NAMES,
   SWARM_WORKSPACE_MODES,
   type SwarmToolName,
 } from '@shared'
+import {
+  formatMonitorStatusMarkdown,
+  formatSwarmStatusMarkdown,
+  type StatusMemberRow,
+  type SwarmStatusRenderInput,
+} from '@host/board'
 import type { SwarmToolExecutor } from '@host/swarm'
 
 type OutputJsonValue = Parameters<ToolOutputDefinition['render']>[1]
+
+function isPlainRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function toStringArray(raw: unknown): readonly string[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const out: string[] = []
+  for (const item of raw) {
+    if (typeof item === 'string') {
+      out.push(item)
+    } else if (isPlainRecord(item) && typeof item['name'] === 'string') {
+      out.push(item['name'])
+    }
+  }
+  return out
+}
+
+function toStatusMemberRow(raw: unknown): StatusMemberRow | null {
+  if (!isPlainRecord(raw)) return null
+  const name = raw['name']
+  const state = raw['state']
+  if (typeof name !== 'string' || typeof state !== 'string') return null
+  const channels = toStringArray(raw['channels'])
+  return {
+    name,
+    state,
+    ...(typeof raw['parked_on'] === 'string' ? { parked_on: raw['parked_on'] } : {}),
+    ...(typeof raw['read'] === 'number' ? { read: raw['read'] } : {}),
+    ...(typeof raw['last_post'] === 'string' ? { last_post: raw['last_post'] } : {}),
+    ...(typeof raw['last_park_blocked_seq'] === 'number'
+      ? { last_park_blocked_seq: raw['last_park_blocked_seq'] }
+      : {}),
+    ...(typeof raw['unread'] === 'number' ? { unread: raw['unread'] } : {}),
+    ...(channels !== undefined ? { channels } : {}),
+    ...(typeof raw['node'] === 'string' ? { node: raw['node'] } : {}),
+    ...(typeof raw['last_seen'] === 'string' ? { last_seen: raw['last_seen'] } : {}),
+  }
+}
+
+function toStatusRenderInput(
+  raw: Readonly<Record<string, unknown>>,
+  fallbackChannels?: unknown,
+): SwarmStatusRenderInput | null {
+  if (!Array.isArray(raw['members'])) return null
+  const members: StatusMemberRow[] = []
+  for (const entry of raw['members']) {
+    const row = toStatusMemberRow(entry)
+    if (row !== null) members.push(row)
+  }
+  const swarmId =
+    typeof raw['swarmId'] === 'string'
+      ? raw['swarmId']
+      : typeof raw['swarm_id'] === 'string'
+        ? raw['swarm_id']
+        : undefined
+  const channels = toStringArray(raw['channels'] ?? fallbackChannels)
+  return {
+    ...(typeof raw['title'] === 'string' ? { title: raw['title'] } : {}),
+    ...(swarmId !== undefined ? { swarmId } : {}),
+    ...(typeof raw['head'] === 'number' ? { head: raw['head'] } : {}),
+    ...(typeof raw['tail_from_seq'] === 'number' ? { tail_from_seq: raw['tail_from_seq'] } : {}),
+    ...(typeof raw['killedCount'] === 'number' ? { killedCount: raw['killedCount'] } : {}),
+    members,
+    ...(channels !== undefined ? { channels } : {}),
+  }
+}
 
 function toOutputJsonValue(value: unknown): OutputJsonValue {
   if (value === null || typeof value === 'string' || typeof value === 'boolean') {
@@ -47,6 +121,49 @@ const GENERIC_JSON_OUTPUT = {
   ],
 }
 
+function createStatusMarkdownOutput(options: {
+  readonly isStatusCall: (args: Readonly<Record<string, unknown>>) => boolean
+  readonly extractStatusInput: (
+    value: Readonly<Record<string, unknown>>,
+  ) => SwarmStatusRenderInput | null
+  readonly formatStatus: (input: SwarmStatusRenderInput) => string
+}) {
+  return {
+    schema: { type: 'json' as const },
+    render: (args: unknown, value: OutputJsonValue) => {
+      if (isPlainRecord(args) && options.isStatusCall(args) && isPlainRecord(value)) {
+        if (typeof value['text'] === 'string') {
+          return [{ type: 'text' as const, text: value['text'] }]
+        }
+        const statusInput = options.extractStatusInput(value)
+        if (statusInput !== null) {
+          return [{ type: 'text' as const, text: options.formatStatus(statusInput) }]
+        }
+      }
+      return [{ type: 'text' as const, text: JSON.stringify(value) }]
+    },
+  }
+}
+
+function createSwarmOutput(channelsEnabled: boolean) {
+  return createStatusMarkdownOutput({
+    isStatusCall: (args) => args['action'] === 'status',
+    extractStatusInput: (value) => toStatusRenderInput(value),
+    formatStatus: (input) => formatSwarmStatusMarkdown(input, { channelsEnabled }),
+  })
+}
+
+function createReadBoardOutput(channelsEnabled: boolean) {
+  return createStatusMarkdownOutput({
+    isStatusCall: (args) => args['status'] === true,
+    extractStatusInput: (value) => {
+      const statusTarget = isPlainRecord(value['status']) ? value['status'] : value
+      return toStatusRenderInput(statusTarget, value['channels'])
+    },
+    formatStatus: (input) => formatMonitorStatusMarkdown(input, { channelsEnabled }),
+  })
+}
+
 export const SWARM_DENIED_BUILTIN_TOOLS = [
   'subagent',
   'subagent_fork',
@@ -68,23 +185,33 @@ export const SWARM_DENIED_BUILTIN_TOOLS = [
 
 export type MemberToolSet = Readonly<Record<SwarmToolName, ToolDefinition>>
 
+export interface BuildSwarmToolsOptions {
+  readonly channels?: boolean
+}
+
 const [SWARM_TOOL, POST_MESSAGE_TOOL, READ_BOARD_TOOL, SWARM_WAIT_TOOL] = SWARM_TOOL_NAMES
 
 export function buildSwarmToolsForMember(
   executeTool: SwarmToolExecutor,
   memberName: string,
+  options: BuildSwarmToolsOptions = {},
 ): MemberToolSet {
+  const channelsEnabled = options.channels !== false
+  const actionNames = channelsEnabled
+    ? SWARM_ACTION_NAMES
+    : SWARM_ACTION_NAMES.filter((action) => action !== 'channel')
+
   const swarm = defineTool({
     name: SWARM_TOOL,
-    description: `Manage the SwarmBeat session (actions: ${SWARM_ACTION_NAMES.join(', ')}).`,
+    description: `Manage the SwarmBeat session (actions: ${actionNames.join(', ')}).`,
     parameters: {
       action: {
         type: 'string',
         required: true,
-        enum: SWARM_ACTION_NAMES,
+        enum: actionNames,
         description:
           memberName === 'coordinator'
-            ? 'Swarm action to perform. During /beat, use add to launch a task worker (or check status on reopened rounds before reassigning an existing owner via post_message @name); never poll status while waiting.'
+            ? `Swarm action to perform. During /${SWARM_PRIMARY_COMMAND}, use add to launch a task worker (or check status on reopened rounds before reassigning an existing owner via post_message @name); never poll status while waiting.`
             : 'Swarm action to perform.',
       },
       name: { type: 'string', description: 'Worker or group name.' },
@@ -110,21 +237,29 @@ export function buildSwarmToolsForMember(
         description: 'Workspace isolation mode.',
       },
       model: { type: 'string', description: 'Target model identifier.' },
-      channels: {
-        type: 'array',
-        items: { type: 'string' },
-        description: 'Channels for added worker.',
-      },
+      ...(channelsEnabled
+        ? {
+            channels: {
+              type: 'array' as const,
+              items: { type: 'string' as const },
+              description: 'Channels for added worker.',
+            },
+          }
+        : {}),
       title: { type: 'string', description: 'Swarm title (coordinator only).' },
-      op: {
-        type: 'string',
-        enum: SWARM_CHANNEL_OPS,
-        description: 'Channel operation.',
-      },
-      channel: { type: 'string', description: 'Target channel name.' },
-      topic: { type: 'string', description: 'Channel topic.' },
+      ...(channelsEnabled
+        ? {
+            op: {
+              type: 'string' as const,
+              enum: SWARM_CHANNEL_OPS,
+              description: 'Channel operation.',
+            },
+            channel: { type: 'string' as const, description: 'Target channel name.' },
+            topic: { type: 'string' as const, description: 'Channel topic.' },
+          }
+        : {}),
     },
-    output: GENERIC_JSON_OUTPUT,
+    output: createSwarmOutput(channelsEnabled),
     execute: async (args) => {
       const result = await executeTool(memberName, 'swarm', args)
       return toOutputJsonValue(result)
@@ -133,11 +268,16 @@ export function buildSwarmToolsForMember(
 
   const postMessage = defineTool({
     name: POST_MESSAGE_TOOL,
-    description:
-      'Post a message on the swarm board; use @name, @group, @all, or @#channel to wake parked members.',
+    description: channelsEnabled
+      ? 'Post a message on the swarm board; use @name, @group, @all, or @#channel to wake parked members.'
+      : 'Post a message on the swarm board; use @name, @group, or @all to wake parked members.',
     parameters: {
       text: { type: 'string', required: true, description: 'Message content.' },
-      channel: { type: 'string', description: 'Optional target channel name.' },
+      ...(channelsEnabled
+        ? {
+            channel: { type: 'string' as const, description: 'Optional target channel name.' },
+          }
+        : {}),
     },
     output: GENERIC_JSON_OUTPUT,
     execute: async (args) => {
@@ -157,10 +297,14 @@ export function buildSwarmToolsForMember(
         items: { type: 'integer' },
         description: 'Specific sequence numbers to fetch.',
       },
-      channel: { type: 'string', description: 'Filter by channel name.' },
+      ...(channelsEnabled
+        ? {
+            channel: { type: 'string' as const, description: 'Filter by channel name.' },
+          }
+        : {}),
       status: { type: 'boolean', description: 'Return swarm status snapshot instead of messages.' },
     },
-    output: GENERIC_JSON_OUTPUT,
+    output: createReadBoardOutput(channelsEnabled),
     execute: async (args) => {
       const result = await executeTool(memberName, 'read_board', args)
       return toOutputJsonValue(result)
@@ -179,13 +323,15 @@ export function buildSwarmToolsForMember(
       },
       mentions_only: {
         type: 'boolean',
-        description: 'Whether to wake only on mentions/channel posts.',
+        description: channelsEnabled
+          ? 'Whether to wake only on mentions/channel posts.'
+          : 'Whether to wake only on mentions.',
       },
     },
     output: GENERIC_JSON_OUTPUT,
     execute: async (args, exec: ToolRunContext) => {
       const result = await executeTool(memberName, 'swarm_wait', args)
-      if (result.parked) {
+      if (result.parked && !('deferred' in result && result.deferred === true)) {
         exec.concludeTurn()
       }
       return toOutputJsonValue(result)

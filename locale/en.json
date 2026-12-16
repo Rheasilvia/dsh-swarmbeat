@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "SwarmBeat",
-    "description": "Use /beat to split a task across agents, follow their progress and replay handoffs on one shared board.",
+    "description": "Use /swarmit to split a task across agents, follow their progress and replay handoffs on one shared board.",
     "detail": "docs/DETAIL.md"
   }
 }

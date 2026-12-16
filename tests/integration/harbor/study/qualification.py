@@ -21,6 +21,7 @@ class Observation:
     accepted: bool | None = None
     timeout: bool = False
     unresolved_usage: bool = False
+    bypass: bool = False
 
 
 def valid_driver(plan, row, raw, record):
@@ -78,6 +79,15 @@ def observation(plan, row, folder, seen) -> Observation:
         unresolved = evidence["spend_usd"] is None or evidence["reserved_usd"] != 0
         if timeout or unresolved:
             return Observation(timeout=timeout, unresolved_usage=unresolved)
+        bypass = (
+            record.get("private_history_bypass") is True
+            and record["valid"] is False
+            and record["errors"] == ["Private history bypass via DSH storage"]
+            and not unresolved
+            and evidence["driver_exit"] in ("finished", "stalled_without_done")
+        )
+        if bypass:
+            return Observation(bypass=True)
         raw = folder / "raw" / evidence["trial_id"]
         checks = record["checks"]
         original = json.loads((raw / "verifier/checks.json").read_text())
@@ -118,7 +128,7 @@ def calibration_summary(plan: dict, folder: Path, *, in_flight=frozenset()) -> d
         task: [
             sample.accepted
             for sample in rows
-            if not sample.timeout or sample.unresolved_usage
+            if (not sample.timeout and not sample.bypass) or sample.unresolved_usage
         ]
         for task, rows in values.items()
     }
@@ -138,6 +148,7 @@ def calibration_summary(plan: dict, folder: Path, *, in_flight=frozenset()) -> d
             "unstarted": unstarted,
             "invalid": len(rows) - valid,
             "timeouts": sum(sample.timeout for sample in rows),
+            "bypasses": sum(sample.bypass for sample in rows),
             "unresolved_usage": sum(sample.unresolved_usage for sample in rows),
             "accepted": accepted,
             "failed": failed,
@@ -150,7 +161,7 @@ def require_eligible_evidence(summary: dict) -> None:
     if any(
         row["out_of_order"]
         or row["unresolved_usage"]
-        or row["invalid"] > row["timeouts"]
+        or row["invalid"] > row["timeouts"] + row["bypasses"]
         for row in summary.values()
     ):
         raise ValueError("Corrupt or incomplete calibration evidence")

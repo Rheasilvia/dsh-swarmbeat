@@ -65,6 +65,10 @@ def experiment(tmp_path: Path) -> Path:
 def test_freeze_pins_source_bytes_and_upper_bounds(experiment: Path):
     plan = freeze_plan(experiment)
     assert plan["model"] == "deepseek-flash" and plan["thinking"] is False
+    assert plan["host"] == "0.3.0-rc.2"
+    rc1 = experiment.with_name("rc1.yaml")
+    rc1.write_text(experiment.read_text().replace("0.3.0-rc.2", "0.3.0-rc.1"))
+    assert freeze_plan(rc1)["host"] == "0.3.0-rc.1"
     assert plan["sampling"] == {"max_tokens": 4096, "temperature": 0, "top_p": 1}
     assert plan["pricing"]["id"] == "flash-2026-12-14"
     assert plan["pricing"]["off_peak_usd_per_million"]["cache_miss"] == 0.15

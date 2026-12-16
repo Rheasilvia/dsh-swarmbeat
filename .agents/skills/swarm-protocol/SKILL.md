@@ -12,12 +12,12 @@ Run from the repository root with the Node and pnpm versions in `package.json` a
 Run each command and check the named cases in the verbose output. A skipped or missing case leaves that check unverified.
 
 ```sh
-pnpm exec vitest run tests/host/swarm/scenarios.test.ts tests/host/host.test.ts tests/client/client.test.tsx --reporter=verbose -t 'default multi-worker|fork scenario|stall scenario|via /beat|pre-rename|across .*done.* and reopen|original board|bare /beat|mentions_only:false'
-pnpm exec vitest run tests/host/swarm/swarm.test.ts tests/host/host.test.ts --reporter=verbose -t 'rejects /beat|blocks narrator|enforces channel ACLs|auto-starts monitor|board_tools_unlock_pending|warns on unaddressed'
+pnpm exec vitest run tests/host/swarm/scenarios.test.ts tests/host/host.test.ts tests/client/client.test.tsx --reporter=verbose -t 'default multi-worker|fork scenario|stall scenario|via /swarmit|pre-rename|across .*done.* and reopen|original board|bare /(swarmit|beat)|mentions_only:false'
+pnpm exec vitest run tests/host/swarm/swarm.test.ts tests/host/host.test.ts --reporter=verbose -t 'rejects /beat and /swarmit|blocks narrator|enforces channel ACLs|auto-starts monitor|board_tools_unlock_pending|warns on unaddressed'
 pnpm exec vitest run tests/host/wake.test.ts --reporter=verbose
 ```
 
-1. **Activation and completion** — A root `/beat` with a goal sends one user message. A bare command gives guidance without a follow-up. Fresh workers start with their brief, forked workers inherit context. An unaddressed coordinator `[done]` releases restrictions, and `board_tools_unlock_pending` persists across restart. The saved projection opens the original board, and reopening adds `[reopened]` at #3 after #2.
+1. **Activation and completion** — A root `/swarmit` with a goal (while `/beat` remains a deprecated compatibility alias) sends one user message. A bare command gives guidance without a follow-up. Fresh workers start with their brief, forked workers inherit context. An unaddressed coordinator `[done]` releases restrictions, and `board_tools_unlock_pending` persists across restart. The saved projection opens the original board, and reopening adds `[reopened]` at #3 after #2.
 2. **Permissions** — A worker cannot activate a nested swarm. Narrators cannot post, channel permissions hold, and resumed workers regain only their assigned tools. If a denial fails, inspect the session origin and role capabilities before changing tool registration.
 3. **Missed wakeup & stall recovery** — Under mentions-only mode, a general note does not wake the worker. An addressed post wakes it once and delivers both messages. An unread #1 blocks parking, while an explicitly parked member preserves `mentions_only:false` across `agent/turn-stopping`/`settleAfterTurn`. Monitor timers start on add/reload/reopen without manual test wiring, pre-check for all-waiting stalls, and skip running or quota-paused monitors. For failures capture the trigger sequence, `wait_since`, `last_read_seq`, `last_park_blocked_seq`, phase and delivery count.
 

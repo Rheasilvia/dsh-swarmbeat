@@ -15,7 +15,7 @@ class Result:
     misses: tuple[str, ...] = ()
     track: str = 'A'
     verifier: str = 'separate'
-    host: str = '0.3.0-rc.1'
+    host: str = '0.3.0-rc.2'
     model: str = 'deepseek-flash'
     category: str | None = None
     checks_passed: int = 0

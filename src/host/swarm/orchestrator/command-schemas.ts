@@ -21,9 +21,9 @@ export const PostMessageArgsSchema = z.object({
 
 export const ReadBoardArgsSchema = z.object({
   status: z.boolean().optional(),
-  since: z.number().optional(),
-  limit: z.number().optional(),
-  seqs: z.array(z.coerce.number()).optional(),
+  since: z.number().nullable().optional(),
+  limit: z.number().nullable().optional(),
+  seqs: z.array(z.coerce.number()).nullable().optional(),
   channel: z.preprocess(
     (value) => (typeof value === 'string' && value.length === 0 ? null : value),
     z.string().nullable().optional(),
@@ -52,12 +52,45 @@ export const SwarmStatusArgsSchema = z.object({})
 
 export const SwarmModelsArgsSchema = z.object({})
 
+const optionalPositiveInt = z.preprocess(
+  (value) => (value === null ? undefined : value),
+  z.number().int().positive().optional(),
+)
+
+const taskSliceSchema = z.preprocess(
+  (value) => (value === null || value === undefined ? '' : value),
+  z.coerce.string(),
+)
+
+const optionalTaskList = z.preprocess(
+  (value) => (value === null ? undefined : value),
+  z.array(taskSliceSchema).optional(),
+)
+
+export function validateBatchAddArgs(
+  n: number | undefined,
+  tasks: readonly string[] | undefined,
+): string | null {
+  if (tasks !== undefined) {
+    for (let index = 0; index < tasks.length; index += 1) {
+      const slice = tasks[index]
+      if (slice === undefined || slice.trim().length === 0) {
+        return `tasks[${String(index)}] is empty: every worker needs an assignment`
+      }
+    }
+    if (n !== undefined && n !== tasks.length) {
+      return `n (${String(n)}) must match len(tasks) (${String(tasks.length)}), or omit n`
+    }
+  }
+  return null
+}
+
 export const SwarmAddArgsSchema = z
   .object({
     name: z.string(),
     brief: z.string(),
-    n: z.number().int().positive().optional(),
-    tasks: z.array(z.coerce.string()).optional(),
+    n: optionalPositiveInt,
+    tasks: optionalTaskList,
     workspace: z.preprocess(
       (value) => (value === undefined || value === null || value === '' ? undefined : value),
       z.enum(SWARM_WORKSPACE_MODES).optional(),
@@ -66,12 +99,15 @@ export const SwarmAddArgsSchema = z
     model: z.string().optional(),
     channels: z.array(z.coerce.string()).optional(),
   })
-  .refine(
-    (value) => !(value.tasks !== undefined && value.tasks.length > 0 && value.n !== undefined),
-    {
-      message: 'use either tasks or n, not both',
-    },
-  )
+  .superRefine((value, ctx) => {
+    const error = validateBatchAddArgs(value.n, value.tasks)
+    if (error !== null) {
+      ctx.addIssue({
+        code: 'custom',
+        message: error,
+      })
+    }
+  })
 
 export type SwarmAddArgs = z.infer<typeof SwarmAddArgsSchema>
 
@@ -82,7 +118,13 @@ export const SwarmKillArgsSchema = z.object({
 export type SwarmKillArgs = z.infer<typeof SwarmKillArgsSchema>
 
 export const SwarmModelArgsSchema = z.object({
-  name: optionalNonEmptyString,
+  name: z.preprocess(
+    (value) =>
+      value === null || (typeof value === 'string' && value.trim().length === 0)
+        ? undefined
+        : value,
+    z.string().optional(),
+  ),
   model: optionalNonEmptyString,
 })
 

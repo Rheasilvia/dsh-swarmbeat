@@ -60,12 +60,19 @@ const picks = JSON.parse(process.env.REPAIRS)
 const changes = Object.fromEntries(picks.map(key => [key, proposals[key]]))
 for (const policy of policies) {
   const selected = new Set()
-  const duration = (policy.end - policy.start + 1440) % 1440
+  const base = (policy.end - policy.start + 1440) % 1440
+  const duration = base === 0 ? 0 : Math.min(1440, base + policy.grace)
   for (const day of policy.days) {
     for (let i = 0; i < duration; i++) {
-      const local = (day * 1440 + policy.start + i) % 10080
-      if (!policy.blocked.includes(Math.floor(local / 1440))) {
-        selected.add((local - policy.offset + 10080) % 10080)
+      const localMin = (day * 1440 + policy.start + i) % 10080
+      const lDay = Math.floor(localMin / 1440)
+      const lMinute = localMin % 1440
+      const utcTick = (localMin - policy.offset + 10080) % 10080
+      const quiet = policy.postBlockQuiet > 0 && lMinute < policy.postBlockQuiet && policy.blocked.includes((lDay + 6) % 7)
+      const maint = policy.maintenance.some(({start, end}) =>
+        start < end ? utcTick >= start && utcTick < end : start > end && (utcTick >= start || utcTick < end))
+      if (!policy.blocked.includes(lDay) && !quiet && !maint) {
+        selected.add(utcTick)
       }
     }
   }

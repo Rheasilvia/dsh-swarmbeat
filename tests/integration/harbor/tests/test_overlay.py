@@ -107,7 +107,7 @@ def test_cached_overlay_preserves_the_original_workspace_and_verifier(tmp_path):
             "sh",
             "-ec",
             'test "$(ls -A /app)" = unchanged; test "$(cat /app/unchanged)" = original; '
-            'test "$(node -v)" = v24.24.0; test "$(dsh --version)" = 0.3.0-rc.1; '
+            'test "$(node -v)" = v24.24.0; test "$(dsh --version)" = 0.3.0-rc.2; '
             "test -e /opt/probe/driver.ts; test ! -e /tests/test.sh; "
             'test -f "$DSH_HOME/profiles/custom/node_modules/dsh-swarmbeat/lib/index.js"',
         ],
@@ -128,7 +128,7 @@ def test_cached_overlay_preserves_the_original_workspace_and_verifier(tmp_path):
 def test_overlay_cache_separates_each_runtime_input():
     from runner.overlay import overlay_tag
 
-    key = ("sha256:" + "1" * 64, "0.3.0-rc.1", "2" * 64)
+    key = ("sha256:" + "1" * 64, "0.3.0-rc.2", "2" * 64)
     image = overlay_tag(*key)
     assert overlay_tag(*key) == image
     assert (

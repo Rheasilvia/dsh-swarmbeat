@@ -1,3 +1,4 @@
+import { SWARM_MEMBER_ROLES } from './constants.ts'
 import type { SwarmMemberRole } from './types.ts'
 
 export interface RoleCapabilities {
@@ -10,6 +11,8 @@ export interface RoleCapabilities {
   readonly canSetTitle: boolean
   readonly requiresBoardToolUnlock: boolean
   readonly coalescesWakes: boolean
+  readonly canSwitchOwnModel: boolean
+  readonly canSwitchManagedModels: boolean
 }
 
 export interface RoleTargetMember {
@@ -30,6 +33,8 @@ export const ROLE_CAPABILITIES: Readonly<Record<SwarmMemberRole, RoleCapabilitie
     canSetTitle: true,
     requiresBoardToolUnlock: true,
     coalescesWakes: true,
+    canSwitchOwnModel: true,
+    canSwitchManagedModels: true,
   },
   worker: {
     seesAllChannels: false,
@@ -41,17 +46,8 @@ export const ROLE_CAPABILITIES: Readonly<Record<SwarmMemberRole, RoleCapabilitie
     canSetTitle: false,
     requiresBoardToolUnlock: false,
     coalescesWakes: false,
-  },
-  verifier: {
-    seesAllChannels: false,
-    isAuxiliary: false,
-    canPostMessage: true,
-    wakeableAfterFinish: false,
-    stoppedOnFinish: true,
-    canBeKilled: true,
-    canSetTitle: false,
-    requiresBoardToolUnlock: false,
-    coalescesWakes: false,
+    canSwitchOwnModel: true,
+    canSwitchManagedModels: true,
   },
   monitor: {
     seesAllChannels: true,
@@ -63,6 +59,8 @@ export const ROLE_CAPABILITIES: Readonly<Record<SwarmMemberRole, RoleCapabilitie
     canSetTitle: false,
     requiresBoardToolUnlock: false,
     coalescesWakes: false,
+    canSwitchOwnModel: true,
+    canSwitchManagedModels: false,
   },
   narrator: {
     seesAllChannels: true,
@@ -74,7 +72,27 @@ export const ROLE_CAPABILITIES: Readonly<Record<SwarmMemberRole, RoleCapabilitie
     canSetTitle: false,
     requiresBoardToolUnlock: false,
     coalescesWakes: false,
+    canSwitchOwnModel: true,
+    canSwitchManagedModels: false,
   },
+}
+
+const CANONICAL_ROLE_SET = new Set<string>(SWARM_MEMBER_ROLES)
+
+export function isSwarmMemberRole(raw: unknown): raw is SwarmMemberRole {
+  return typeof raw === 'string' && CANONICAL_ROLE_SET.has(raw)
+}
+
+export function parseCanonicalMemberRole(raw: unknown): SwarmMemberRole {
+  if (isSwarmMemberRole(raw)) return raw
+  throw new Error(
+    `invalid swarm member role ${JSON.stringify(raw)}: expected one of ${SWARM_MEMBER_ROLES.join(', ')}`,
+  )
+}
+
+export function normalizeLegacyMemberRole(raw: unknown): SwarmMemberRole {
+  if (raw === undefined || raw === 'verifier') return 'worker'
+  return parseCanonicalMemberRole(raw)
 }
 
 export function isNarratorName(name: string): boolean {
@@ -85,6 +103,10 @@ export function isMonitorName(name: string): boolean {
   return /^monitor(-\d+)?$/.test(name.toLowerCase())
 }
 
+export function isVerifierName(name: string): boolean {
+  return /^verifier(-\d+)?$/.test(name.toLowerCase())
+}
+
 export function resolveEffectiveRole(member: {
   readonly name: string
   readonly role?: SwarmMemberRole
@@ -92,8 +114,7 @@ export function resolveEffectiveRole(member: {
   if (member.role === 'coordinator') return 'coordinator'
   if (member.role === 'narrator' || isNarratorName(member.name)) return 'narrator'
   if (member.role === 'monitor' || isMonitorName(member.name)) return 'monitor'
-  if (member.role === 'verifier') return 'verifier'
-  return member.role ?? 'worker'
+  return 'worker'
 }
 
 export function getRoleCapabilities(member: {
@@ -101,6 +122,11 @@ export function getRoleCapabilities(member: {
   readonly role?: SwarmMemberRole
 }): RoleCapabilities {
   return ROLE_CAPABILITIES[resolveEffectiveRole(member)]
+}
+
+export function isCoordinatorMember(member: RoleTargetMember | null | undefined): boolean {
+  if (member === null || member === undefined) return false
+  return resolveEffectiveRole(member) === 'coordinator'
 }
 
 export function isAuxiliaryMember(member: RoleTargetMember | null | undefined): boolean {
@@ -121,5 +147,22 @@ export function isMonitorMember(member: RoleTargetMember | null | undefined): bo
 export function seesAllChannels(member: RoleTargetMember | null | undefined): boolean {
   if (member === null || member === undefined) return false
   if (member.sees_all_channels === true) return true
+  if (Array.isArray(member.channels) && member.channels.includes('*')) return true
   return getRoleCapabilities(member).seesAllChannels
+}
+
+export function canSwitchMemberModel(
+  actor: { readonly name: string; readonly role?: SwarmMemberRole },
+  target: { readonly name: string; readonly added_by?: string | null },
+): boolean {
+  const effectiveActor = resolveEffectiveRole(actor)
+  if (effectiveActor === 'coordinator') return true
+  const actorLower = actor.name.toLowerCase()
+  if (target.name.toLowerCase() === actorLower) {
+    return ROLE_CAPABILITIES[effectiveActor].canSwitchOwnModel
+  }
+  return (
+    ROLE_CAPABILITIES[effectiveActor].canSwitchManagedModels &&
+    target.added_by?.toLowerCase() === actorLower
+  )
 }

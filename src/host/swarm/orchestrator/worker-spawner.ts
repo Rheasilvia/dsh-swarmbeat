@@ -29,7 +29,7 @@ export interface WorkerSpawnerOptions {
   readonly adapter: SwarmAgentAdapter
   readonly defaultWorkspaceMode: SwarmWorkspaceMode
   readonly maxLiveWorkers: number
-  readonly artifactDir: string
+  readonly channelsEnabled?: boolean
   readonly isClosed: () => boolean
   readonly isClosingOrFinished: () => boolean
   readonly startMonitorTimer: (name: string) => void
@@ -42,7 +42,7 @@ export class WorkerSpawner {
   private readonly adapter: SwarmAgentAdapter
   private readonly defaultWorkspaceMode: SwarmWorkspaceMode
   private readonly maxLiveWorkers: number
-  private readonly artifactDir: string
+  private readonly channelsEnabled: boolean
   private readonly isClosed: () => boolean
   private readonly isClosingOrFinished: () => boolean
   private readonly startMonitorTimer: (name: string) => void
@@ -57,7 +57,7 @@ export class WorkerSpawner {
     this.adapter = options.adapter
     this.defaultWorkspaceMode = options.defaultWorkspaceMode
     this.maxLiveWorkers = options.maxLiveWorkers
-    this.artifactDir = options.artifactDir
+    this.channelsEnabled = options.channelsEnabled ?? true
     this.isClosed = options.isClosed
     this.isClosingOrFinished = options.isClosingOrFinished
     this.startMonitorTimer = options.startMonitorTimer
@@ -84,6 +84,7 @@ export class WorkerSpawner {
         this.reservedWorkerNames,
         adder,
         args,
+        this.channelsEnabled,
       )
       if (!prepared.ok) {
         return prepared
@@ -101,6 +102,7 @@ export class WorkerSpawner {
         adder.name,
         args,
         prepared.requests,
+        this.channelsEnabled,
       )
       if (!confirmed.ok) {
         return confirmed
@@ -166,11 +168,11 @@ export class WorkerSpawner {
           board: this.board,
           workspaces: this.workspaces,
           adapter: this.adapter,
-          artifactDir: this.artifactDir,
           isClosed: this.isClosed,
           assembleMemberPrompt: this.assembleMemberPrompt,
           adder,
           role,
+          requestedWorkspace: args.workspace,
           workspaceKind,
           plan,
           request,

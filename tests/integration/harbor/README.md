@@ -1,6 +1,6 @@
 # Local Harbor evaluation
 
-Use the [Harbor evaluation skill](../../../.agents/skills/harbor-evaluation/SKILL.md) for task design and screening decisions. This workspace tests a packed SwarmBeat build on DSH `0.2.2-rc.5` and `0.3.0-rc.1`. Use the repository Node and pnpm versions and uv with Python 3.12. Docker trials need a Linux engine and initial registry access.
+Use the [Harbor evaluation skill](../../../.agents/skills/harbor-evaluation/SKILL.md) for task design and screening decisions. This workspace tests a packed SwarmBeat build on DSH `0.2.2-rc.5` and `0.3.0-rc.2` (with legacy `0.3.0-rc.1` still accepted for archived evidence). Use the repository Node and pnpm versions and uv with Python 3.12. Docker trials need a Linux engine and initial registry access.
 
 ## Prepare a candidate
 
@@ -26,7 +26,7 @@ uv run --locked python -m runner plan experiments/calibration.yaml --output "$RU
 uv run --locked python -m runner plan experiments/pilot.yaml --output "$RUN/pilot.json"
 ```
 
-The two [Track A development](suites/development.yaml) plans use `corrected`, `standard`, DSH `0.3.0-rc.1` and `deepseek-flash` with thinking off, temperature 1.0, `top_p` 1 and 4096 output tokens. Verify all pins before sampling. Freeze `shipped` and [handoff](variants/prompts/handoff.yaml) together. Only the declared role instructions and tool descriptions may differ between arms.
+The two [Track A development](suites/development.yaml) plans use `protocol-calibration-285mb`, `standard`, DSH `0.3.0-rc.2` and `deepseek-flash` with thinking off, temperature 1.0, `top_p` 1 and 8192 output tokens. Verify all pins before sampling. Freeze `shipped` and [handoff](variants/prompts/handoff.yaml) together. Only the declared role instructions and tool descriptions may differ between arms.
 
 ## Check local inputs
 

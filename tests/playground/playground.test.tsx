@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { StrictMode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -36,6 +36,13 @@ describe('SwarmPlaygroundWorkbench and playground preferences', () => {
   it('simulates sync mode error and retry recovery', async () => {
     const user = userEvent.setup()
     render(<SwarmPlaygroundWorkbench initialLocale="en" />)
+    expect(screen.getByRole('button', { name: '/swarmit' })).toBeInTheDocument()
+    const waitingTail = screen.getByTestId('swarm-turn-tail-waiting')
+    expect(waitingTail).toBeVisible()
+    const waitingElapsed = within(waitingTail).getByTestId('swarm-turn-tail-elapsed')
+    expect(waitingElapsed).toBeVisible()
+    expect(waitingElapsed).toHaveAttribute('aria-hidden', 'true')
+    expect(waitingElapsed).toHaveTextContent(/^\d+s$/)
     const syncSelect = screen.getByRole('combobox', { name: 'Sync State' })
     await user.selectOptions(syncSelect, 'error')
     expect(screen.getByTestId('swarm-board-error')).toBeInTheDocument()
@@ -61,6 +68,12 @@ describe('SwarmPlaygroundWorkbench and playground preferences', () => {
     expect(
       screen.getByRole('heading', { name: SWARM_SCENARIO_FIXTURES.stall.snapshot.title }),
     ).toBeInTheDocument()
+    const stallWaitingTail = screen.getByTestId('swarm-turn-tail-waiting')
+    expect(stallWaitingTail).toBeVisible()
+    expect(stallWaitingTail).toHaveTextContent('Workers running: @stuck…')
+    expect(within(stallWaitingTail).getByTestId('swarm-turn-tail-elapsed')).toHaveTextContent(
+      /^\d+s$/,
+    )
 
     cleanup()
     const storage = createMemoryStorageAdapter()

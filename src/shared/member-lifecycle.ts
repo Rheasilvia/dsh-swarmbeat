@@ -7,12 +7,28 @@ import type {
   SwarmMemberRecord,
   SwarmMemberState,
   SwarmWakeMode,
+  WorkspaceDescriptor,
 } from './types.ts'
 
 const PHASE_SET = new Set<string>(SWARM_MEMBER_PHASES)
+const RUNTIME_STATUS_SET = new Set<string>(['starting', 'working', 'waiting', 'stopped'])
 
 export function normalizeMemberPhase(raw: unknown): SwarmMemberPhase {
   return typeof raw === 'string' && PHASE_SET.has(raw) ? (raw as SwarmMemberPhase) : 'starting'
+}
+
+export function normalizeMemberStatus(raw: unknown): RuntimeMemberRecord['status'] {
+  if (typeof raw === 'string' && RUNTIME_STATUS_SET.has(raw)) {
+    return raw as RuntimeMemberRecord['status']
+  }
+  if (isLegacyInactiveStatus(raw)) {
+    return 'waiting'
+  }
+  return 'starting'
+}
+
+export function isLegacyInactiveStatus(raw: unknown): boolean {
+  return raw === 'inactive' || raw === 'failed'
 }
 
 export interface MemberLifecyclePatch {
@@ -50,6 +66,7 @@ export type MemberLifecycleTransition =
   | { readonly type: 'finish'; readonly waitSince: number }
   | { readonly type: 'reopen'; readonly model?: string }
   | { readonly type: 'mark_unlock_pending' }
+  | { readonly type: 'unlock_board_tools' }
   | { readonly type: 'complete_assignment'; readonly briefSeq: number }
 
 export interface MemberTransitionResult {
@@ -78,7 +95,8 @@ export function applyMemberLifecycleTransition(
           wait_since: 0,
           paused: false,
           boardToolsUnlocked: unlockedBoardTools ? true : member.boardToolsUnlocked,
-          board_tools_unlock_pending: unlockedBoardTools ? false : pendingUnlock,
+          board_tools_unlock_pending:
+            unlockedBoardTools || member.boardToolsUnlocked ? false : pendingUnlock,
         },
         unlockedBoardTools,
       }
@@ -97,8 +115,8 @@ export function applyMemberLifecycleTransition(
     case 'block_park':
       return {
         patch: {
-          status: 'waiting',
-          phase: 'waiting',
+          status: 'working',
+          phase: 'running',
           wake_mode: 'working',
           wait_since: 0,
         },
@@ -232,6 +250,16 @@ export function applyMemberLifecycleTransition(
         },
         unlockedBoardTools: false,
       }
+    case 'unlock_board_tools': {
+      const unlockedBoardTools = capabilities.requiresBoardToolUnlock && !member.boardToolsUnlocked
+      return {
+        patch: {
+          boardToolsUnlocked: unlockedBoardTools ? true : member.boardToolsUnlocked,
+          board_tools_unlock_pending: false,
+        },
+        unlockedBoardTools,
+      }
+    }
     case 'complete_assignment':
       return {
         patch:
@@ -244,6 +272,16 @@ export function applyMemberLifecycleTransition(
         unlockedBoardTools: false,
       }
   }
+}
+
+export function memberWorkspacesOf(member: {
+  readonly workspace: WorkspaceDescriptor | null
+  readonly workspaces?: readonly WorkspaceDescriptor[] | undefined
+}): readonly WorkspaceDescriptor[] {
+  if (member.workspaces !== undefined && member.workspaces.length > 0) {
+    return member.workspaces
+  }
+  return member.workspace !== null ? [member.workspace] : []
 }
 
 export function deriveMemberState(member: SwarmMemberRecord | null | undefined): SwarmMemberState {
@@ -300,23 +338,20 @@ export function evaluateMemberPostWake(
     readonly seq: number
     readonly agent: string
     readonly text: string
+    readonly control?: unknown
   },
   checks: {
-    readonly isChannelVisible: () => boolean
     readonly concernsMember: (mentionsOnly: boolean) => boolean
   },
 ): MemberPostWakeDecision {
-  if (isMemberWakeBlocked(member, boardFinished)) {
+  if (isMemberWakeBlocked(member, boardFinished) || post.control !== undefined) {
     return { action: 'ignore' }
   }
   if (member.name === post.agent) {
     return { action: 'self_read', seq: Math.max(member.last_read_seq, post.seq) }
   }
   if (member.paused) {
-    if (post.agent === 'system' && /\[quota\]/.test(post.text)) {
-      return { action: 'ignore' }
-    }
-    if (checks.isChannelVisible() && post.seq > member.wait_since) {
+    if (checks.concernsMember(false) && post.seq > member.wait_since) {
       return { action: 'schedule_wake', reason: 'board_moved', triggerSeq: post.seq }
     }
     return { action: 'ignore' }

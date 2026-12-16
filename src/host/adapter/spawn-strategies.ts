@@ -217,14 +217,16 @@ export async function spawnDshMember(
 ): Promise<CreatedMemberBinding> {
   const childId = randomUUID() as SessionId
   const dshSubagentName = spawnCtx.registry.allocateSubagentName(spec.name)
+  const initialTurnViaSubagent = canSubagentActivate(spawnCtx.ctx, spec)
   spawnCtx.onChildRegistered?.(childId)
   spawnCtx.registry.setPendingSetup(childId, {
     spec,
     dshSubagentName,
+    ...(initialTurnViaSubagent ? { initialTurnViaSubagent: true } : {}),
   })
 
   try {
-    return canSubagentActivate(spawnCtx.ctx, spec)
+    return initialTurnViaSubagent
       ? await spawnSubagentActivation(spawnCtx, spec, childId, dshSubagentName)
       : await spawnSeededAgent(spawnCtx, spec, childId, dshSubagentName)
   } catch (error) {

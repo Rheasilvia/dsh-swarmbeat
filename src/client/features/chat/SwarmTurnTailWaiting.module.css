@@ -35,6 +35,13 @@
   white-space: nowrap;
 }
 
+.elapsed {
+  flex: none;
+  white-space: nowrap;
+  font-family: var(--swarm-font-code);
+  font-variant-numeric: tabular-nums;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .glyph {
     animation: none;

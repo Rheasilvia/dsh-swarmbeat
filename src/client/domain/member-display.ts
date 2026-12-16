@@ -1,4 +1,6 @@
-import type { SwarmMemberView } from '@shared'
+import { isVerifierName, type SwarmMemberRole, type SwarmMemberView } from '@shared'
+
+export type MemberDisplayRole = SwarmMemberRole | 'verifier'
 
 export type MemberDisplayState =
   'starting' | 'working' | 'waiting' | 'stopped' | 'killed' | 'paused' | 'done'
@@ -23,6 +25,15 @@ export function colorForBoardAgent(name: string): string {
     hash = (hash * 31 + ch.charCodeAt(0)) >>> 0
   }
   return AGENT_COLORS[hash % AGENT_COLORS.length] ?? '#6b84ff'
+}
+
+export function resolveMemberDisplayRole(
+  member: Pick<SwarmMemberView, 'name' | 'role'>,
+): MemberDisplayRole {
+  if (member.role === 'worker' && isVerifierName(member.name)) {
+    return 'verifier'
+  }
+  return member.role
 }
 
 export function resolveMemberDisplayState(

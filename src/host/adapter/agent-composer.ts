@@ -5,11 +5,12 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import {
   getRoleCapabilities,
   isNarratorMember,
+  memberWorkspacesOf,
   type SwarmMemberRole,
   type WorkspaceDescriptor,
 } from '@shared'
 import type { AssembledPromptSection } from '@shared/prompts'
-import { isQuotaError, SwarmAddCodedError } from '@host/swarm'
+import { SwarmAddCodedError } from '@host/swarm'
 import {
   buildSwarmToolsForMember,
   SWARM_DENIED_BUILTIN_TOOLS,
@@ -17,7 +18,7 @@ import {
 import { lookupOptionalService } from '../dsh-compat.ts'
 import type { DshAdapterRuntime } from './runtime.ts'
 import type { DshSessionRegistry } from './session-registry.ts'
-import { makeBoardWakeMessage } from './wake-notice.ts'
+import { wireDshAgentLifecycle, type DshAgentLifecycleOptions } from './turn-hooks.ts'
 
 function safeSectionOrder(agentCtx: Context): number {
   const promptSvc = lookupOptionalService(agentCtx, 'systemPrompt')
@@ -67,12 +68,14 @@ export interface DshAgentComposerDeps {
   readonly ctx: Context
   readonly registry: DshSessionRegistry
   readonly requireRuntime: () => DshAdapterRuntime
+  readonly channels?: boolean
 }
 
 export class DshAgentComposer {
   private readonly ctx: Context
   private readonly registry: DshSessionRegistry
   private readonly requireRuntime: () => DshAdapterRuntime
+  private readonly channelsOption: boolean | undefined
 
   private coordinatorInitialized = false
   private coordinatorBoardToolsRegistered = false
@@ -82,6 +85,11 @@ export class DshAgentComposer {
     this.ctx = deps.ctx
     this.registry = deps.registry
     this.requireRuntime = deps.requireRuntime
+    this.channelsOption = deps.channels
+  }
+
+  private isChannelsEnabled(): boolean {
+    return this.channelsOption ?? this.requireRuntime().channelsEnabled ?? true
   }
 
   composeCoordinator(
@@ -94,7 +102,9 @@ export class DshAgentComposer {
     if (this.coordinatorInitialized) return
     this.coordinatorInitialized = true
     const runtime = this.requireRuntime()
-    const tools = buildSwarmToolsForMember(runtime.executeTool, 'coordinator')
+    const tools = buildSwarmToolsForMember(runtime.executeTool, 'coordinator', {
+      channels: this.isChannelsEnabled(),
+    })
     this.registry.registerDisposer(rootAgent.ctx.tools.register(tools.swarm))
     this.applyCoordinatorRestriction(rootAgent)
     this.registerPromptSections(rootAgent, spec.baseSystemPrompt, spec.promptSections)
@@ -103,7 +113,9 @@ export class DshAgentComposer {
   unlockCoordinatorBoardTools(rootAgent: Agent): void {
     if (this.coordinatorBoardToolsRegistered) return
     const runtime = this.requireRuntime()
-    const tools = buildSwarmToolsForMember(runtime.executeTool, 'coordinator')
+    const tools = buildSwarmToolsForMember(runtime.executeTool, 'coordinator', {
+      channels: this.isChannelsEnabled(),
+    })
     this.registry.registerDisposer(
       rootAgent.ctx.tools.register(tools.post_message),
       rootAgent.ctx.tools.register(tools.read_board),
@@ -128,67 +140,8 @@ export class DshAgentComposer {
     }
   }
 
-  wireAgentLifecycle(agent: Agent, memberName: string): void {
-    const runtime = this.requireRuntime()
-    let quotaHandledTurn: number | null = null
-    const unsubStatus = agent.ctx.on('agent/status', ({ status }) => {
-      if (status === 'running') {
-        runtime.onTurnStart(memberName)
-      }
-    })
-    const unsubSessionEvent = agent.ctx.on('session/event', (subject, event) => {
-      if (subject !== agent.session) return
-      if (event.type === 'turn/start') {
-        quotaHandledTurn = null
-        runtime.onTurnStart(memberName)
-        return
-      }
-      if (event.type === 'turn/end') {
-        const turn = event.data.turn
-        const reason = event.data.reason
-        if (reason.kind === 'error') {
-          const alreadyHandled = quotaHandledTurn === turn
-          quotaHandledTurn = null
-          if (!alreadyHandled) {
-            void runtime.onTurnError(memberName, reason.error).catch(() => undefined)
-          }
-          return
-        }
-        if (reason.kind === 'aborted') {
-          quotaHandledTurn = null
-          runtime.onTurnAborted(memberName)
-        }
-      }
-    })
-    const unsubStop = agent.ctx.on('agent/turn-stopping', () =>
-      runtime.onTurnStopping(memberName, (note) => {
-        agent.steer(
-          makeBoardWakeMessage(note, {
-            summary: 'Unread board mention requires read_board before waiting',
-            reason: 'park_guard',
-          }),
-        )
-      }),
-    )
-    const unsubErr = agent.ctx.on('agent/request-error', async (payload, next) => {
-      if (isQuotaError(payload.failure)) {
-        quotaHandledTurn = typeof payload.turn === 'number' ? payload.turn : null
-        await runtime.onTurnError(memberName, payload.failure)
-        return undefined
-      }
-      return next()
-    })
-    if (memberName === 'coordinator') {
-      this.registry.registerDisposer(unsubStatus, unsubSessionEvent, unsubStop, unsubErr)
-    } else {
-      this.registry.registerMemberDisposer(
-        memberName,
-        unsubStatus,
-        unsubSessionEvent,
-        unsubStop,
-        unsubErr,
-      )
-    }
+  wireAgentLifecycle(agent: Agent, memberName: string, options?: DshAgentLifecycleOptions): void {
+    wireDshAgentLifecycle(this.registry, this.requireRuntime(), agent, memberName, options)
   }
 
   async composeMember(
@@ -196,17 +149,21 @@ export class DshAgentComposer {
     spec: {
       readonly memberName: string
       readonly forked?: boolean
+      readonly initialTurnViaSubagent?: boolean
       readonly role: SwarmMemberRole
       readonly baseSystemPrompt: string
       readonly promptSections?: readonly AssembledPromptSection[]
       readonly overviewFile?: string
       readonly workspace: WorkspaceDescriptor | null
+      readonly workspaces?: readonly WorkspaceDescriptor[]
     },
   ): Promise<void> {
     if (this.registry.hasComposed(agent)) return
     this.registry.markComposed(agent)
     const runtime = this.requireRuntime()
-    const tools = buildSwarmToolsForMember(runtime.executeTool, spec.memberName)
+    const tools = buildSwarmToolsForMember(runtime.executeTool, spec.memberName, {
+      channels: this.isChannelsEnabled(),
+    })
     const capabilities = getRoleCapabilities({ name: spec.memberName, role: spec.role })
     const narrator = isNarratorMember({ name: spec.memberName, role: spec.role })
 
@@ -250,8 +207,14 @@ export class DshAgentComposer {
     }
 
     const writableDisposers: Array<() => void> = []
-    if (spec.workspace !== null && spec.workspace.owned && spec.workspace.path.length > 0) {
-      grantSessionWritableRoot(this.ctx, agent.session, spec.workspace.path, writableDisposers)
+    const writableDirs = new Set<string>()
+    for (const ws of memberWorkspacesOf(spec)) {
+      if (ws.owned && ws.path.length > 0) {
+        writableDirs.add(ws.path)
+      }
+    }
+    for (const dir of writableDirs) {
+      grantSessionWritableRoot(this.ctx, agent.session, dir, writableDisposers)
     }
     if (narrator && spec.overviewFile !== undefined && spec.overviewFile.length > 0) {
       grantSessionWritableRoot(
@@ -262,7 +225,11 @@ export class DshAgentComposer {
       )
     }
     this.registry.registerMemberDisposer(spec.memberName, ...writableDisposers)
-    this.wireAgentLifecycle(agent, spec.memberName)
+    this.wireAgentLifecycle(
+      agent,
+      spec.memberName,
+      spec.initialTurnViaSubagent ? { initialTurnViaSubagent: true } : undefined,
+    )
   }
 
   private registerPromptSections(

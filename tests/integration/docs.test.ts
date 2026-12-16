@@ -56,7 +56,7 @@ it('presents official release copy without prerelease labels, stale 3-host claim
   ] as const) {
     const detail = read(file)
     expect(detail).toContain('dsh-swarmbeat')
-    expect(detail).toMatch(/^\/beat .+/m)
+    expect(detail).toMatch(/^\/swarmit .+/m)
     expect(detail).toContain(url)
   }
 })
@@ -150,7 +150,7 @@ it('lists the supported DSH releases and the same local setup in both languages'
     expect(rows).toEqual(verifiedHosts)
     expect(guide).toContain(pkg.engines.dsh)
     expect(guide).toContain(`${pkg.name}-${pkg.version}.tgz`)
-    expect(guide).toMatch(/^\/beat .+/m)
+    expect(guide).toMatch(/^\/swarmit .+/m)
     const shell = [...guide.matchAll(/```sh\n([\s\S]*?)\n```/g)].map((block) => block[1]).join('\n')
     for (const profile of ['web', 'desktop']) {
       expect(shell).toContain(`plugin --profile ${profile} add`)
@@ -173,9 +173,12 @@ it('keeps relative links valid in contributor and release guides', () => {
     'docs/harbor-evaluation.md',
     'docs/profile-matrix.md',
     'docs/specs/harbor-evaluation-infrastructure.md',
+    'docs/specs/protocol-calibration-285mb.md',
     'docs/specs/scheduling-policy-evaluation.md',
     'docs/adr/0020-host-deep-seams-and-single-authorities.md',
     'docs/adr/0021-client-deep-seams-feature-locality-and-zero-allowlist-testing.md',
+    'docs/adr/0022-native-protocol-calibration-and-dsh-host-boundaries.md',
+    'docs/adr/0023-swarmit-command-and-beat-compatibility.md',
     'docs/agents/domain.md',
     'docs/agents/install-sources.md',
     'docs/agents/issue-tracker.md',
@@ -194,5 +197,44 @@ it('keeps relative links valid in contributor and release guides', () => {
       if (!target || target.startsWith('https://') || target.startsWith('http://')) continue
       expect(existsSync(resolve(dirname(docPath), target)), `${docPath} -> ${target}`).toBe(true)
     }
+  }
+})
+
+it('marks ADR-0022 and protocol-calibration-285mb implemented and records the workspace-fork amendment', () => {
+  const adr0022 = read('docs/adr/0022-native-protocol-calibration-and-dsh-host-boundaries.md')
+  expect(adr0022).toMatch(/^- \*\*Implementation\*\*:\s*Implemented$/m)
+  expect(adr0022).not.toContain('- **Implementation**: Planned')
+
+  const calibrationSpec = read('docs/specs/protocol-calibration-285mb.md')
+  expect(calibrationSpec).toMatch(/^Status:\s*implemented$/m)
+  expect(calibrationSpec).not.toContain('Status: ready-for-agent')
+
+  const explicitForksSpec = read('docs/specs/explicit-forks.md')
+  expect(explicitForksSpec).toMatch(/share.*branch|branch.*share/)
+  expect(explicitForksSpec).toMatch(/atomic rollback/i)
+  expect(explicitForksSpec).toContain('workspace: "inherit"')
+})
+
+it('documents variant, channels, and calibrated protocol behavior in both guides and detail pages', () => {
+  for (const file of readmes) {
+    const guide = read(file)
+    expect(guide).toContain('variant')
+    expect(guide).toContain('`base`')
+    expect(guide).toContain('`coordination`')
+    expect(guide).toContain('`sizing`')
+    expect(guide).toContain('channels')
+    expect(guide).toContain('defaultWorkspaceMode')
+    expect(guide).toContain('maxLiveWorkers')
+    expect(guide).toContain('workspace: "inherit"')
+    expect(guide).toContain('`stopped`')
+    expect(guide).toContain('swarm_wait')
+    expect(guide).toContain('@#main')
+  }
+  for (const file of ['docs/DETAIL.md', 'docs/DETAIL.zh.md']) {
+    const detail = read(file)
+    expect(detail).toContain('variant')
+    expect(detail).toContain('`sizing`')
+    expect(detail).toContain('channels')
+    expect(detail).toContain('workspace: "inherit"')
   }
 })

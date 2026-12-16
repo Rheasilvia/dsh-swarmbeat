@@ -44,7 +44,7 @@ def test_development_trials_stage_the_ten_minute_limit(
     assert driver["graceMs"] == 15_000
     assert plan["timeouts"] == {"trial_seconds": 600, "grace_seconds": 15}
     assert plan["bounds"]["wall_seconds"] == wall_seconds
-    assert plan["budget"] == {"trial_usd": 1, "total_usd": 15}
+    assert plan["budget"] == {"trial_usd": 2, "total_usd": 15}
     assert plan["bounds"]["spend_usd"] == 15
 
 

@@ -1,6 +1,10 @@
 import {
   applyMemberLifecycleTransition,
+  isLegacyInactiveStatus,
+  normalizeLegacyMemberRole,
   normalizeMemberPhase,
+  normalizeMemberStatus,
+  parseCanonicalMemberRole,
   SWARM_TITLE_MAX_CHARS,
   type MemberLifecycleTransition,
   type MemberTransitionResult,
@@ -11,8 +15,10 @@ import {
   type SwarmMemberRecord,
 } from '@shared'
 import { nowIso, readJson, writeJsonAtomic } from './fs-store.ts'
+import { recoverRosterOnMount } from './recovery.ts'
 import {
   NATIVE_KEY_SET,
+  parseRuntimeWorkspaces,
   type AddMemberInput,
   type MemberMetadataPatch,
   type MutableMemberRecord,
@@ -23,6 +29,7 @@ export interface BoardRosterOptions {
   readonly workspaceRoot: string
   readonly membersFile: string
   readonly runtimeFile: string
+  readonly recoverOnMount?: boolean
   readonly onChange: () => void
 }
 
@@ -30,7 +37,7 @@ function pickNativeMember(member: MutableMemberRecord): NativeMemberRecord {
   return {
     conversation_id: member.conversation_id ?? null,
     model: member.model,
-    role: member.role,
+    role: parseCanonicalMemberRole(member.role),
     wake_mode: member.wake_mode,
     wait_since: Number(member.wait_since) || 0,
     last_read_seq: Number(member.last_read_seq) || 0,
@@ -53,6 +60,7 @@ function pickRuntimeMember(member: MutableMemberRecord): RuntimeMemberRecord {
     finished: Boolean(member.finished),
     fork_of: member.fork_of ?? null,
     workspace: member.workspace ?? null,
+    ...(member.workspaces !== undefined ? { workspaces: [...member.workspaces] } : {}),
     boardToolsUnlocked: Boolean(member.boardToolsUnlocked),
     step_count: Number(member.step_count) || 0,
     created_at: member.created_at,
@@ -99,6 +107,11 @@ export class BoardRoster {
     this.createdAt = diskRuntime.created_at
     this.finishedFlag = Boolean(diskRuntime.finished)
     this.hydrateMembersFromDisk(diskRoster, diskRuntime)
+    if (options.recoverOnMount === true) {
+      if (recoverRosterOnMount(this.membersMap, this.finishedFlag)) {
+        this.persistAll()
+      }
+    }
   }
 
   get title(): string {
@@ -188,7 +201,7 @@ export class BoardRoster {
     const now = nowIso()
     const created: MutableMemberRecord = {
       name: lower,
-      role: input.role ?? 'worker',
+      role: input.role !== undefined ? parseCanonicalMemberRole(input.role) : 'worker',
       conversation_id: input.conversation_id ?? null,
       model: input.model ?? '',
       desired_state: input.desired_state ?? '',
@@ -207,6 +220,7 @@ export class BoardRoster {
       paused: input.paused ?? false,
       finished: input.finished ?? false,
       workspace: input.workspace ?? { kind: 'inherit', path: this.workspaceRoot, owned: false },
+      ...(input.workspaces !== undefined ? { workspaces: [...input.workspaces] } : {}),
       fork_of: input.fork_of ?? null,
       boardToolsUnlocked: input.boardToolsUnlocked ?? false,
       step_count: input.step_count ?? 0,
@@ -335,12 +349,13 @@ export class BoardRoster {
       const nat = diskRoster.members[rawName]
       const rt = diskRuntime.members[rawName]
       const turnEnd = rt?.dsh_last_turn_end
+      const runtimeWorkspaces = parseRuntimeWorkspaces(rt?.workspaces)
       const now = nowIso()
       const hydrated: MutableMemberRecord = {
         name: lower,
         conversation_id: nat?.conversation_id ?? null,
         model: nat?.model ?? '',
-        role: nat?.role ?? 'worker',
+        role: normalizeLegacyMemberRole(nat?.role),
         wake_mode: nat?.wake_mode ?? 'mentions',
         wait_since: Number(nat?.wait_since) || 0,
         last_read_seq: Number(nat?.last_read_seq) || 0,
@@ -354,12 +369,16 @@ export class BoardRoster {
         desired_state: nat?.desired_state ?? '',
         desired_model: nat?.desired_model ?? '',
         applied_model: nat?.applied_model ?? '',
-        phase: normalizeMemberPhase(nat?.phase),
-        status: rt?.status ?? 'starting',
+        phase:
+          !nat?.killed && isLegacyInactiveStatus(rt?.status)
+            ? 'failed'
+            : normalizeMemberPhase(nat?.phase),
+        status: normalizeMemberStatus(rt?.status),
         paused: Boolean(rt?.paused),
         finished: Boolean(rt?.finished),
         fork_of: rt?.fork_of ?? null,
         workspace: rt?.workspace ?? { kind: 'inherit', path: this.workspaceRoot, owned: false },
+        ...(runtimeWorkspaces !== undefined ? { workspaces: runtimeWorkspaces } : {}),
         boardToolsUnlocked: Boolean(rt?.boardToolsUnlocked),
         step_count: Number(rt?.step_count) || 0,
         created_at: rt?.created_at ?? now,
@@ -372,15 +391,6 @@ export class BoardRoster {
         ...(rt?.board_tools_unlock_pending === true ? { board_tools_unlock_pending: true } : {}),
       }
       this.membersMap.set(lower, hydrated)
-    }
-    const coord = this.membersMap.get('coordinator')
-    if (
-      coord !== undefined &&
-      this.membersMap.size > 1 &&
-      !coord.boardToolsUnlocked &&
-      coord.board_tools_unlock_pending !== true
-    ) {
-      coord.board_tools_unlock_pending = true
     }
   }
 }

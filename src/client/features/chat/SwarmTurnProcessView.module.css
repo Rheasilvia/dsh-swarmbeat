@@ -51,15 +51,7 @@
 }
 
 .durationNumber {
-  font-family: var(
-    --ds-font-family-code,
-    ui-monospace,
-    SFMono-Regular,
-    Menlo,
-    Monaco,
-    Consolas,
-    monospace
-  );
+  font-family: var(--swarm-font-code);
   font-variant-numeric: tabular-nums;
 }
 

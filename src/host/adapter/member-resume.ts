@@ -47,6 +47,8 @@ export async function resumeDshMember(deps: {
       name: targetMember.name,
       role: targetMember.role,
       workspace: targetMember.workspace,
+      ...(targetMember.workspaces !== undefined ? { workspaces: targetMember.workspaces } : {}),
+      channels: targetMember.channels,
     })
     await deps.composer.composeMember(resumed.agent, {
       memberName: targetMember.name,
@@ -55,6 +57,7 @@ export async function resumeDshMember(deps: {
       promptSections: assembled.sections,
       ...(assembled.overviewFile !== undefined ? { overviewFile: assembled.overviewFile } : {}),
       workspace: targetMember.workspace,
+      ...(targetMember.workspaces !== undefined ? { workspaces: targetMember.workspaces } : {}),
     })
     deps.onChildRegistered?.(resumed.agent.id)
     deps.registry.bindMemberSession(targetMember.name, resumed.agent.id)

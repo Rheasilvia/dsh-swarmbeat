@@ -2,10 +2,11 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, onTestFinished, vi } from 'vitest'
+import type { SwarmPromptVariant } from '@shared'
 import { SwarmOrchestrator } from '@host/swarm'
 import { ScriptedSwarmAdapter } from './scripted/adapter.ts'
 
-function setup(maxLiveWorkers = 4) {
+function setup(maxLiveWorkers = 4, variant: SwarmPromptVariant = 'base') {
   const workspaceRoot = mkdtempSync(join(tmpdir(), 'swarm-concurrent-add-'))
   const dir = join(workspaceRoot, 'board')
   const adapter = new ScriptedSwarmAdapter({ swarmDir: dir, workspaceRoot, models: ['mock-fast'] })
@@ -15,6 +16,7 @@ function setup(maxLiveWorkers = 4) {
     maxLiveWorkers,
     swarmId: 'concurrent-add',
     workspaceRoot,
+    variant,
   })
   onTestFinished(() => {
     swarm.close()
@@ -345,14 +347,35 @@ it('points a sparse board read back to the first omitted mention without blockin
 
   const page = await swarm.executeTool('alpha', 'read_board', { seqs: [3, 6] })
   expect(page).toMatchObject({ messages: [{ seq: 3 }, { seq: 6 }], tail_from_seq: 6 })
-  expect(swarm.board.member('alpha')?.last_read_seq).toBe(4)
+  expect(swarm.board.member('alpha')?.last_read_seq).toBe(1)
+  expect(swarm.board.member('alpha')?.last_nudged_seq).toBe(0)
   if ('status' in page) throw new Error('expected board messages page')
-  expect(page.note).toContain('since=4')
-  expect(swarm.checkStop('alpha')).toMatchObject({ allow: false, unread: [{ seq: 5 }] })
+  expect(page.missed_note).toBe(
+    'Unread #5 calls on you and is not on this page; more after it may too. Read on from it with since=4 until you reach the head before you swarm_wait.',
+  )
+  expect(page.note).toBe(page.missed_note)
+  expect(swarm.checkStop('alpha')).toMatchObject({
+    allow: false,
+    unread: [{ seq: 3 }, { seq: 5 }],
+  })
 
-  const rest = await swarm.executeTool('alpha', 'read_board', { since: 4 })
-  expect(rest).toMatchObject({ messages: [{ seq: 5 }, { seq: 6 }], note: null })
+  const jumpBlocked = await swarm.executeTool('alpha', 'read_board', { since: 4 })
+  expect(jumpBlocked).toMatchObject({
+    messages: [{ seq: 5 }, { seq: 6 }],
+    missed_note:
+      'Unread #3 calls on you and is not on this page; more after it may too. Read on from it with since=2 until you reach the head before you swarm_wait.',
+  })
+  expect(swarm.board.member('alpha')?.last_read_seq).toBe(1)
+
+  const rest = await swarm.executeTool('alpha', 'read_board', { since: 2 })
+  expect(rest).toMatchObject({
+    messages: [{ seq: 3 }, { seq: 4 }, { seq: 5 }, { seq: 6 }],
+    cut_note: null,
+    missed_note: null,
+    note: null,
+  })
   expect(swarm.board.member('alpha')?.last_read_seq).toBe(6)
+  expect(swarm.board.member('alpha')?.last_nudged_seq).toBe(6)
   expect(swarm.checkStop('alpha')).toEqual({ allow: true })
 })
 
@@ -377,12 +400,12 @@ it('keeps channel mentions readable across filtered pages and subscription chang
   await swarm.executeTool('coordinator', 'post_message', { text: 'progress' })
 
   const main = await swarm.executeTool('alpha', 'read_board', { channel: 'main' })
-  expect(main).toMatchObject({ messages: [{ seq: 6 }], tail_from_seq: 6 })
-  expect(swarm.checkStop('alpha')).toMatchObject({ allow: false, unread: [{ seq: 3 }] })
+  expect(main).toMatchObject({ messages: [{ seq: 7 }], tail_from_seq: 7 })
+  expect(swarm.checkStop('alpha')).toMatchObject({ allow: false, unread: [{ seq: 4 }] })
 
   await channel('subscribe')
-  const page = await swarm.executeTool('alpha', 'read_board', { since: 2 })
-  expect(page).toMatchObject({ messages: [{ seq: 3 }, { seq: 6 }], note: null })
+  const page = await swarm.executeTool('alpha', 'read_board', { since: 3 })
+  expect(page).toMatchObject({ messages: [{ seq: 4 }, { seq: 7 }], note: null })
   expect(swarm.checkStop('alpha')).toEqual({ allow: true })
 })
 
@@ -400,6 +423,38 @@ it('does not address a kill confirmation to a numbered worker with the same base
   expect(swarm.checkStop('team-1')).toEqual({ allow: true })
 })
 
+it('expands kill targets strictly for positive-integer group suffixes [1-9]\\d* and excludes -0 and -01', async () => {
+  const { swarm, add } = setup(6)
+  expect(await add('coordinator', 'fix-0')).toMatchObject({ ok: true })
+  expect(await add('coordinator', 'fix-01')).toMatchObject({ ok: true })
+  expect(await add('coordinator', 'fix', { n: 2 })).toMatchObject({ ok: true })
+  expect(await add('coordinator', 'zero-0')).toMatchObject({ ok: true })
+
+  await expect(
+    swarm.executeTool('coordinator', 'swarm', { action: 'kill', name: 'zero' }),
+  ).rejects.toThrow('no swarm member named "zero"')
+  expect(swarm.board.member('zero-0')?.killed).toBe(false)
+
+  expect(
+    await swarm.executeTool('coordinator', 'swarm', { action: 'kill', name: 'fix' }),
+  ).toMatchObject({
+    ok: true,
+    killed: ['fix-1', 'fix-2'],
+  })
+  expect(swarm.board.member('fix-0')?.killed).toBe(false)
+  expect(swarm.board.member('fix-01')?.killed).toBe(false)
+  expect(swarm.board.member('fix-1')?.killed).toBe(true)
+  expect(swarm.board.member('fix-2')?.killed).toBe(true)
+
+  expect(
+    await swarm.executeTool('coordinator', 'swarm', { action: 'kill', name: 'fix-0' }),
+  ).toMatchObject({
+    ok: true,
+    killed: ['fix-0'],
+  })
+  expect(swarm.board.member('fix-0')?.killed).toBe(true)
+})
+
 it('flags skipped unread mentions on empty polling and filtered read_board calls', async () => {
   const { swarm, add } = setup()
   await add('coordinator', 'alpha')
@@ -407,11 +462,15 @@ it('flags skipped unread mentions on empty polling and filtered read_board calls
   swarm.onTurnStart('coordinator')
   await swarm.executeTool('coordinator', 'post_message', { text: '@alpha use two retries' })
 
+  const expectedMissed =
+    'Unread #2 calls on you and is not on this page; more after it may too. Read on from it with since=1 until you reach the head before you swarm_wait.'
+
   const skippedExactBoundary = await swarm.executeTool('alpha', 'read_board', { since: 2 })
   expect(skippedExactBoundary).toMatchObject({
     messages: [],
     tail_from_seq: 2,
-    note: 'Unread #2 calls on you. Call read_board with since=1 and no filters to catch up.',
+    missed_note: expectedMissed,
+    note: expectedMissed,
   })
   expect(swarm.board.member('alpha')?.last_read_seq).toBe(1)
 
@@ -421,14 +480,16 @@ it('flags skipped unread mentions on empty polling and filtered read_board calls
   })
   expect(emptyChannel).toMatchObject({
     messages: [],
-    note: 'Unread #2 calls on you. Call read_board with since=1 and no filters to catch up.',
+    missed_note: expectedMissed,
+    note: expectedMissed,
   })
   expect(swarm.board.member('alpha')?.last_read_seq).toBe(1)
 
   const emptySeqs = await swarm.executeTool('alpha', 'read_board', { seqs: [99] })
   expect(emptySeqs).toMatchObject({
     messages: [],
-    note: 'Unread #2 calls on you. Call read_board with since=1 and no filters to catch up.',
+    missed_note: expectedMissed,
+    note: expectedMissed,
   })
   expect(swarm.board.member('alpha')?.last_read_seq).toBe(1)
 
@@ -437,7 +498,8 @@ it('flags skipped unread mentions on empty polling and filtered read_board calls
   expect(skippedSelfHead).toMatchObject({
     messages: [],
     tail_from_seq: 3,
-    note: 'Unread #2 calls on you. Call read_board with since=1 and no filters to catch up.',
+    missed_note: expectedMissed,
+    note: expectedMissed,
   })
   expect(swarm.board.member('alpha')?.last_read_seq).toBe(1)
 
@@ -527,4 +589,38 @@ it('serializes overlapping name reservations and quota across async listModels b
     expect(await add('coordinator', 'team-3')).toMatchObject({ ok: true })
   }
   expect(swarm.board.liveWorkerCount()).toBe(3)
+})
+
+it('relaxes the task-assignment close guard only for variant sizing while keeping base and coordination guarded', async () => {
+  for (const variant of ['base', 'coordination'] as const) {
+    const { swarm } = setup(4, variant)
+    await swarm.settleAfterTurn('coordinator')
+    swarm.onTurnEnd('coordinator')
+    await expect(
+      swarm.executeTool('coordinator', 'post_message', { text: '[done] Completed solo' }),
+    ).rejects.toThrow(/task worker/)
+    expect(swarm.board.finished).toBe(false)
+  }
+
+  const { swarm, add } = setup(4, 'sizing')
+  await swarm.settleAfterTurn('coordinator')
+  swarm.onTurnEnd('coordinator')
+  await swarm.executeTool('coordinator', 'post_message', {
+    text: '[done] @all keep open when mentioning',
+  })
+  expect(swarm.board.finished).toBe(false)
+
+  await expect(
+    swarm.executeTool('coordinator', 'post_message', { text: '[done] Fixed small issue directly' }),
+  ).resolves.toMatchObject({ ok: true })
+  expect(swarm.board.finished).toBe(true)
+
+  await swarm.reopen()
+  await add('coordinator', 'monitor')
+  swarm.onTurnStart('coordinator')
+  await expect(
+    swarm.executeTool('coordinator', 'post_message', { text: '[done] Reopened solo close' }),
+  ).resolves.toMatchObject({ ok: true })
+  expect(swarm.board.finished).toBe(true)
+  expect(swarm.board.member('monitor')?.status).toBe('stopped')
 })
