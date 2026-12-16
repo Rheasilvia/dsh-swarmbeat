@@ -29,7 +29,6 @@ export interface WorkerSpawnerOptions {
   readonly adapter: SwarmAgentAdapter
   readonly defaultWorkspaceMode: SwarmWorkspaceMode
   readonly maxLiveWorkers: number
-  readonly artifactDir: string
   readonly isClosed: () => boolean
   readonly isClosingOrFinished: () => boolean
   readonly startMonitorTimer: (name: string) => void
@@ -42,7 +41,6 @@ export class WorkerSpawner {
   private readonly adapter: SwarmAgentAdapter
   private readonly defaultWorkspaceMode: SwarmWorkspaceMode
   private readonly maxLiveWorkers: number
-  private readonly artifactDir: string
   private readonly isClosed: () => boolean
   private readonly isClosingOrFinished: () => boolean
   private readonly startMonitorTimer: (name: string) => void
@@ -57,7 +55,6 @@ export class WorkerSpawner {
     this.adapter = options.adapter
     this.defaultWorkspaceMode = options.defaultWorkspaceMode
     this.maxLiveWorkers = options.maxLiveWorkers
-    this.artifactDir = options.artifactDir
     this.isClosed = options.isClosed
     this.isClosingOrFinished = options.isClosingOrFinished
     this.startMonitorTimer = options.startMonitorTimer
@@ -166,11 +163,11 @@ export class WorkerSpawner {
           board: this.board,
           workspaces: this.workspaces,
           adapter: this.adapter,
-          artifactDir: this.artifactDir,
           isClosed: this.isClosed,
           assembleMemberPrompt: this.assembleMemberPrompt,
           adder,
           role,
+          requestedWorkspace: args.workspace,
           workspaceKind,
           plan,
           request,

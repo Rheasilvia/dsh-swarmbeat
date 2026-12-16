@@ -259,6 +259,7 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
           ? { overviewFile: pending.spec.overviewFile }
           : {}),
         workspace: pending.spec.workspace,
+        ...(pending.spec.workspaces !== undefined ? { workspaces: pending.spec.workspaces } : {}),
       })
     })
     this.registry.registerDisposer(unsub)

@@ -38,6 +38,7 @@ function buildMemberView(state: BoardReadView, m: MutableMemberRecord): SwarmMem
     channels: [...m.channels],
     home_channel: homeChannelOfMember(state.membersMap, state.channelsMap, m),
     workspace: m.workspace,
+    ...(m.workspaces !== undefined ? { workspaces: [...m.workspaces] } : {}),
     fork_of: m.fork_of,
     killed: m.killed,
     conversation_id: m.conversation_id,

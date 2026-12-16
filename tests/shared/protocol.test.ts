@@ -365,12 +365,41 @@ describe('protocol package', () => {
 
     const notice = buildForkNotice({
       sourceConversationId: 'conv-1',
+      workspacePath: '/repo/workspaces/beta',
+      sourceWorkspacePath: '/repo/workspaces/alpha',
+    })
+    expect(notice.startsWith('<fork_notice>\n')).toBe(true)
+    expect(notice.endsWith('\n</fork_notice>')).toBe(true)
+    expect(notice).toContain('conv-1')
+    expect(notice).toContain('ctx.subagents')
+    expect(notice).toContain('ctx.jobs')
+    expect(notice).toContain('cannot be messaged, inspected, or killed')
+    expect(notice).toContain('will send you no output')
+    expect(notice).toContain('/repo/workspaces/beta')
+    expect(notice).toContain('/repo/workspaces/alpha')
+    expect(notice.toLowerCase()).not.toContain('artifact')
+    expect(notice).not.toContain('run_command')
+
+    const sameWorkspaceNotice = buildForkNotice({
+      sourceConversationId: 'conv-2',
+      workspacePath: '/repo',
+      sourceWorkspacePath: '/repo',
+    })
+    expect(sameWorkspaceNotice).toContain('/repo')
+    expect(sameWorkspaceNotice).not.toContain('Source workspace path')
+    expect(sameWorkspaceNotice.toLowerCase()).not.toContain('artifact')
+
+    const explicitArtifactNotice = buildForkNotice({
+      sourceConversationId: 'conv-3',
+      workspacePath: '/repo/workspaces/gamma',
       oldArtifactDir: '/old/artifacts',
       newArtifactDir: '/new/artifacts',
     })
-    expect(notice.startsWith('<fork_notice>\n')).toBe(true)
-    const importantIndex = notice.indexOf('IMPORTANT:')
-    const closeIndex = notice.indexOf('</fork_notice>')
+    expect(explicitArtifactNotice).toContain('/old/artifacts')
+    expect(explicitArtifactNotice).toContain('/new/artifacts')
+    expect(explicitArtifactNotice).toContain('/repo/workspaces/gamma')
+    const importantIndex = explicitArtifactNotice.indexOf('IMPORTANT:')
+    const closeIndex = explicitArtifactNotice.indexOf('</fork_notice>')
     expect(importantIndex).toBeGreaterThan(0)
     expect(closeIndex).toBeGreaterThan(importantIndex)
 
@@ -426,6 +455,7 @@ describe('protocol package', () => {
         owned: true,
         worktree: undefined,
         note: 'isolated',
+        forked_from: '/tmp/ws/seed',
       },
       fork_of: null,
       killed: false,
@@ -461,6 +491,7 @@ describe('protocol package', () => {
     const parsedSnapshot = SwarmProjectionSnapshotSchema.parse(validSnapshot)
     expect(parsedSnapshot.swarmId).toBe('swarm-1')
     expect(Object.hasOwn(parsedSnapshot.members[0]!.workspace!, 'worktree')).toBe(false)
+    expect(parsedSnapshot.members[0]!.workspace?.forked_from).toBe('/tmp/ws/seed')
     expect(Object.hasOwn(parsedSnapshot.channels[0]!, 'subscribers')).toBe(false)
     expect(NullableSwarmProjectionSnapshotSchema.parse(null)).toBeNull()
     expect(
