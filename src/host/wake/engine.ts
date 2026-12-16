@@ -5,7 +5,6 @@ import {
   isMemberStarting,
   getRoleCapabilities,
   isMemberWakeBlocked,
-  seesAllChannels,
   type DecoratedBoardMessage,
   type SwarmMemberRecord,
 } from '@shared'
@@ -155,14 +154,6 @@ export class WakeEngine {
         this.board.finished,
         { seq: msg.seq, agent: msg.agent, text: msg.text },
         {
-          isChannelVisible: () => {
-            const ch = msg.channel
-            return (
-              ch === 'main' ||
-              seesAllChannels(member) ||
-              member.channels.map((entry) => entry.toLowerCase()).includes(ch.toLowerCase())
-            )
-          },
           concernsMember: (mentionsOnly) => this.concerns(member, msg, { mentionsOnly }),
         },
       )
@@ -219,9 +210,26 @@ export class WakeEngine {
     })
   }
 
+  async wakeQuotaPause(pausedMember: SwarmMemberRecord): Promise<WakeDelivery | null> {
+    if (this.closed || this.board.finished) return null
+    const coordinator = this.board.coordinator()
+    if (coordinator === null || coordinator.killed || coordinator.finished || coordinator.paused) {
+      return null
+    }
+    return this.wake('coordinator', {
+      reason: 'quota_pause',
+      triggerSeq: this.board.head,
+      pausedMember,
+    })
+  }
+
   private async wake(
     name: string,
-    context: { readonly reason?: string; readonly triggerSeq?: number | null } = {},
+    context: {
+      readonly reason?: string
+      readonly triggerSeq?: number | null
+      readonly pausedMember?: SwarmMemberRecord
+    } = {},
   ): Promise<WakeDelivery | null> {
     const member = this.board.member(name)
     if (member === null || isMemberWakeBlocked(member, this.board.finished)) return null
@@ -237,6 +245,7 @@ export class WakeEngine {
     const delivery = this.buildDelivery(member, messages, {
       reason: wakeReason,
       triggerSeq: context.triggerSeq ?? null,
+      ...(context.pausedMember !== undefined ? { pausedMember: context.pausedMember } : {}),
     })
     try {
       await this.onWake?.(before, delivery)
@@ -255,7 +264,7 @@ export class WakeEngine {
         this.board.transitionMember(name, { type: 'stop', waitSince: before.wait_since })
       } else if (before.paused) {
         this.board.transitionMember(name, { type: 'pause_quota', waitSince: before.wait_since })
-      } else {
+      } else if (deriveMemberState(before) !== 'working') {
         this.board.transitionMember(name, {
           type: 'park',
           since: before.wait_since,

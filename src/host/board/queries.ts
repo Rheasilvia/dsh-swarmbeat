@@ -125,6 +125,7 @@ export function messageConcernsMember(
   if (member === null || member === undefined || msg === null || msg === undefined) {
     return false
   }
+  if ('control' in msg) return false
   if (msg.agent === member.name) return false
   const mentionsOnly = options.mentionsOnly !== false
   const message = 'mentions' in msg ? msg : decorateBoardMessage(state, msg)

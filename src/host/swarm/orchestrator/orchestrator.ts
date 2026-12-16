@@ -111,6 +111,9 @@ export class SwarmOrchestrator {
       stopAllMonitorTimers: () => this.stopAllMonitorTimers(),
       emitStateChanged: () => this.emitStateChanged(),
       assembleMemberPrompt: (target) => this.assembleMemberPrompt(target),
+      wakeCoordinatorOnQuotaPause: async (pausedMember) => {
+        await this.wake.wakeQuotaPause(pausedMember)
+      },
     })
     this.spawner = new WorkerSpawner({
       board: this.board,

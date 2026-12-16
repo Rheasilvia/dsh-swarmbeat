@@ -191,20 +191,86 @@ describe('wake package', () => {
     board.close()
   })
 
-  it('ignores [quota] notices for paused members and resumes when board moves', async () => {
-    const { board, engine, woke } = await setupWake()
-    board.transitionMember('coordinator', { type: 'resume_working' })
-    board.transitionMember('alpha', { type: 'pause_quota', waitSince: 0 })
+  it('evaluates paused-member wakes with concerns(mentionsOnly:false) across channels while ignoring controls, self posts, and foreign unaddressed traffic', async () => {
+    const { board, engine, woke } = await setupWake(['alpha', 'beta', 'narrator'])
+    board.transitionMember('narrator', { type: 'resume_working' })
+    await board.createChannel({ name: 'design', topic: 'design', by: 'coordinator' })
+    await board.createChannel({ name: 'ops', topic: 'ops', by: 'coordinator' })
+    await board.subscribe({ name: 'alpha', channel: 'design', by: 'coordinator' })
+    await board.subscribe({ name: 'beta', channel: 'ops', by: 'coordinator' })
+
+    const pauseAlpha = () => {
+      board.transitionMember('alpha', { type: 'pause_quota', waitSince: board.head })
+    }
+    pauseAlpha()
     expect(board.member('alpha')?.phase).toBe('paused')
-    await board.postSystem('@coordinator [quota] alpha exhausted quota')
+
+    await board.createChannel({ name: 'extra', topic: 'extra', by: 'coordinator' })
+    await board.append({ agent: 'alpha', text: 'self post while paused', channel: 'main' })
+    await board.append({ agent: 'beta', text: '@beta unaddressed ops chatter', channel: 'ops' })
     await tick()
     expect(woke).toHaveLength(0)
 
-    await board.postSystem('Model switched: @alpha -> backup')
+    await board.append({ agent: 'beta', text: '@alpha cross-channel ping', channel: 'ops' })
     await tick()
     expect(woke).toHaveLength(1)
     expect(woke[0]?.name).toBe('alpha')
     expect(woke[0]?.delivery.reason).toBe('board_moved')
+
+    pauseAlpha()
+    await board.append({ agent: 'beta', text: '@all broadcast from ops', channel: 'ops' })
+    await tick()
+    expect(woke.filter((entry) => entry.name === 'alpha')).toHaveLength(2)
+
+    pauseAlpha()
+    await board.append({ agent: 'beta', text: '@#design update from ops', channel: 'ops' })
+    await tick()
+    expect(woke.filter((entry) => entry.name === 'alpha')).toHaveLength(3)
+
+    pauseAlpha()
+    await board.append({ agent: 'beta', text: 'unaddressed #main update', channel: 'main' })
+    await tick()
+    expect(woke.filter((entry) => entry.name === 'alpha')).toHaveLength(4)
+
+    pauseAlpha()
+    await board.append({ agent: 'beta', text: 'unaddressed #design update', channel: 'design' })
+    await tick()
+    expect(woke.filter((entry) => entry.name === 'alpha')).toHaveLength(5)
+
+    board.transitionMember('narrator', { type: 'pause_quota', waitSince: board.head })
+    await board.append({ agent: 'beta', text: 'ops update for seesAllChannels', channel: 'ops' })
+    await tick()
+    expect(woke.filter((entry) => entry.name === 'narrator')).toHaveLength(1)
+    expect(woke.find((entry) => entry.name === 'narrator')?.delivery.reason).toBe('board_moved')
+
+    engine.close()
+    board.close()
+  })
+
+  it('delivers non-board quota_pause wake to coordinator and skips when board finished or coordinator paused', async () => {
+    const { board, engine, woke } = await setupWake(['alpha'])
+    const paused = board.transitionMember('alpha', {
+      type: 'pause_quota',
+      waitSince: board.head,
+    })
+
+    const delivery = await engine.wakeQuotaPause(paused)
+    expect(delivery).not.toBeNull()
+    expect(delivery?.reason).toBe('quota_pause')
+    expect(delivery?.seqs).toEqual([])
+    expect(delivery?.text).toContain('@alpha paused on quota')
+    expect(woke).toHaveLength(1)
+    expect(woke[0]?.name).toBe('coordinator')
+    expect(woke[0]?.delivery.reason).toBe('quota_pause')
+    expect(board.posts()).toHaveLength(0)
+
+    board.transitionMember('coordinator', { type: 'pause_quota', waitSince: board.head })
+    expect(await engine.wakeQuotaPause(paused)).toBeNull()
+
+    board.transitionMember('coordinator', { type: 'wake' })
+    board.setFinished(true)
+    expect(await engine.wakeQuotaPause(paused)).toBeNull()
+
     engine.close()
     board.close()
   })
@@ -440,7 +506,7 @@ describe('wake package', () => {
       [K in keyof WakeEngine]: WakeEngine[K] extends (...args: never[]) => unknown ? K : never
     }[keyof WakeEngine]
     expectTypeOf<WakeMethodKeys>().toEqualTypeOf<
-      'park' | 'checkStop' | 'settleAfterTurn' | 'unreadMentions' | 'close'
+      'park' | 'checkStop' | 'settleAfterTurn' | 'unreadMentions' | 'wakeQuotaPause' | 'close'
     >()
 
     engine.close()

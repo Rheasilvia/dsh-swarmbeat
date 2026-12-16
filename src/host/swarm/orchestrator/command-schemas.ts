@@ -82,7 +82,13 @@ export const SwarmKillArgsSchema = z.object({
 export type SwarmKillArgs = z.infer<typeof SwarmKillArgsSchema>
 
 export const SwarmModelArgsSchema = z.object({
-  name: optionalNonEmptyString,
+  name: z.preprocess(
+    (value) =>
+      value === null || (typeof value === 'string' && value.trim().length === 0)
+        ? undefined
+        : value,
+    z.string().optional(),
+  ),
   model: optionalNonEmptyString,
 })
 

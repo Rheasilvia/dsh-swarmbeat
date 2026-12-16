@@ -11,6 +11,8 @@ export interface RoleCapabilities {
   readonly canSetTitle: boolean
   readonly requiresBoardToolUnlock: boolean
   readonly coalescesWakes: boolean
+  readonly canSwitchOwnModel: boolean
+  readonly canSwitchManagedModels: boolean
 }
 
 export interface RoleTargetMember {
@@ -31,6 +33,8 @@ export const ROLE_CAPABILITIES: Readonly<Record<SwarmMemberRole, RoleCapabilitie
     canSetTitle: true,
     requiresBoardToolUnlock: true,
     coalescesWakes: true,
+    canSwitchOwnModel: true,
+    canSwitchManagedModels: true,
   },
   worker: {
     seesAllChannels: false,
@@ -42,6 +46,8 @@ export const ROLE_CAPABILITIES: Readonly<Record<SwarmMemberRole, RoleCapabilitie
     canSetTitle: false,
     requiresBoardToolUnlock: false,
     coalescesWakes: false,
+    canSwitchOwnModel: true,
+    canSwitchManagedModels: true,
   },
   monitor: {
     seesAllChannels: true,
@@ -53,6 +59,8 @@ export const ROLE_CAPABILITIES: Readonly<Record<SwarmMemberRole, RoleCapabilitie
     canSetTitle: false,
     requiresBoardToolUnlock: false,
     coalescesWakes: false,
+    canSwitchOwnModel: true,
+    canSwitchManagedModels: false,
   },
   narrator: {
     seesAllChannels: true,
@@ -64,6 +72,8 @@ export const ROLE_CAPABILITIES: Readonly<Record<SwarmMemberRole, RoleCapabilitie
     canSetTitle: false,
     requiresBoardToolUnlock: false,
     coalescesWakes: false,
+    canSwitchOwnModel: true,
+    canSwitchManagedModels: false,
   },
 }
 
@@ -133,4 +143,20 @@ export function seesAllChannels(member: RoleTargetMember | null | undefined): bo
   if (member === null || member === undefined) return false
   if (member.sees_all_channels === true) return true
   return getRoleCapabilities(member).seesAllChannels
+}
+
+export function canSwitchMemberModel(
+  actor: { readonly name: string; readonly role?: SwarmMemberRole },
+  target: { readonly name: string; readonly added_by?: string | null },
+): boolean {
+  const effectiveActor = resolveEffectiveRole(actor)
+  if (effectiveActor === 'coordinator') return true
+  const actorLower = actor.name.toLowerCase()
+  if (target.name.toLowerCase() === actorLower) {
+    return ROLE_CAPABILITIES[effectiveActor].canSwitchOwnModel
+  }
+  return (
+    ROLE_CAPABILITIES[effectiveActor].canSwitchManagedModels &&
+    target.added_by?.toLowerCase() === actorLower
+  )
 }

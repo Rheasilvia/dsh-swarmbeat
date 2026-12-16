@@ -2,7 +2,10 @@ import type { z } from 'zod'
 import type { Board } from '@host/board'
 import {
   buildModelSwitchNotice,
+  canSwitchMemberModel,
+  deriveMemberState,
   getRoleCapabilities,
+  matchGroupMembers,
   parseMentions,
   type SwarmMemberRecord,
 } from '@shared'
@@ -21,7 +24,7 @@ import {
   shouldWarnUnaddressedPost,
 } from './helpers.ts'
 import type { SwarmLifecycle } from './lifecycle.ts'
-import type { SwarmChannelActionResult } from './tool-outcomes.ts'
+import type { SwarmChannelActionResult, SwarmModelSwitchResultItem } from './tool-outcomes.ts'
 
 export function requireMemberControl(
   actor: SwarmMemberRecord,
@@ -74,6 +77,33 @@ export async function executeKillMembers(
   return { ok: true, killed }
 }
 
+function resolveModelTargets(
+  board: Board,
+  actor: SwarmMemberRecord,
+  rawName: string | undefined,
+): readonly string[] {
+  const trimmed = rawName?.trim() ?? ''
+  if (trimmed.length === 0) return [actor.name]
+  if (trimmed.toLowerCase() === 'all') {
+    return board
+      .allMembers()
+      .filter(
+        (member) =>
+          !member.killed &&
+          member.name !== 'coordinator' &&
+          member.name !== actor.name &&
+          canSwitchMemberModel(actor, member),
+      )
+      .map((member) => member.name)
+  }
+  const stripped = trimmed.startsWith('@') ? trimmed.slice(1) : trimmed
+  const exact = board.member(stripped)
+  if (exact !== null) return [exact.name]
+  const group = matchGroupMembers(stripped, board.memberNames())
+  if (group.length > 0) return group
+  throw new Error(`no swarm member named ${JSON.stringify(stripped)}`)
+}
+
 export async function executeSwitchModel(
   deps: {
     readonly board: Board
@@ -85,54 +115,87 @@ export async function executeSwitchModel(
   readonly ok: true
   readonly name: string
   readonly model: string
+  readonly targets: readonly string[]
+  readonly results: readonly SwarmModelSwitchResultItem[]
   readonly conversation_id: string | null
 }> {
-  let rawName = input.name ?? actor.name
-  if (rawName.startsWith('@')) rawName = rawName.slice(1)
-  const target = deps.board.member(rawName)
-  if (target === null) {
-    throw new Error(`no swarm member named ${JSON.stringify(rawName)}`)
+  const targetNames = resolveModelTargets(deps.board, actor, input.name)
+  const targets: SwarmMemberRecord[] = []
+  for (const targetName of targetNames) {
+    const target = deps.board.member(targetName)
+    if (target === null) {
+      throw new Error(`no swarm member named ${JSON.stringify(targetName)}`)
+    }
+    targets.push(target)
   }
-  if (target.killed) {
-    throw new Error(`member ${JSON.stringify(rawName)} has been killed`)
-  }
-  requireMemberControl(actor, target, {
-    allowSelf: true,
-    errorMessage: 'a worker can switch only its own model and the models of workers it added',
-  })
-  if (target.name !== actor.name && target.status === 'working') {
-    throw new Error(
-      `@${target.name} is working; wait for its turn to stop before switching its model`,
-    )
-  }
-  if (target.name === actor.name && input.model === undefined) {
+  if (targets.some((target) => target.name === actor.name) && input.model === undefined) {
     throw new Error('model is required when switching your own model')
   }
-
   const availableModels = await deps.adapter.listModels()
   const nextModel = resolveRequestedModel(input.model, actor.model, availableModels)
-  const wasPaused = target.paused
-  const isSelf = target.name === actor.name
-  const updated = deps.board.transitionMember(target.name, {
-    type: 'switch_model',
-    model: nextModel,
-    isSelf,
-    head: deps.board.head,
-  })
-  const notice = buildModelSwitchNotice({
-    actor: actor.name,
-    model: nextModel,
-    isSelf,
-  })
-  await deps.adapter.switchModel(updated, nextModel, notice)
-  await deps.board.postSystem(
-    `Model switched: @${target.name} -> ${nextModel}${wasPaused ? ' (resuming from quota pause)' : ''}.`,
-  )
+
+  for (const target of targets) {
+    if (target.killed) {
+      throw new Error(
+        `${JSON.stringify(target.name)} was killed and cannot be revived; add a new worker instead`,
+      )
+    }
+    const isSelf = target.name === actor.name
+    if (!canSwitchMemberModel(actor, target)) {
+      throw new Error(
+        `you cannot switch @${target.name}; you may switch only the workers you added`,
+      )
+    }
+    const state = deriveMemberState(target)
+    if (!isSelf && state === 'stopped') {
+      throw new Error(
+        `worker ${JSON.stringify(target.name)} is stopped and could not be revived; name it on the board to revive it, then switch its model once status shows it waiting`,
+      )
+    }
+    if (!isSelf && state === 'working') {
+      throw new Error(
+        `worker ${JSON.stringify(target.name)} is mid-turn; switch its model once status shows it waiting`,
+      )
+    }
+  }
+
+  const results: SwarmModelSwitchResultItem[] = []
+  for (const target of targets) {
+    const isSelf = target.name === actor.name
+    const updated = deps.board.transitionMember(target.name, {
+      type: 'switch_model',
+      model: nextModel,
+      isSelf,
+      head: deps.board.head,
+    })
+    const notice = buildModelSwitchNotice({
+      actor: actor.name,
+      model: nextModel,
+      isSelf,
+      targetRole: target.role,
+    })
+    await deps.adapter.switchModel(updated, nextModel, notice, { isSelf })
+    results.push({
+      name: updated.name,
+      model: nextModel,
+      conversation_id: updated.conversation_id,
+    })
+  }
+
+  const rawLabel = input.name?.trim()
+  const resolvedLabel =
+    results.length === 1
+      ? results[0]!.name
+      : rawLabel !== undefined && rawLabel.length > 0
+        ? rawLabel
+        : actor.name
   return {
     ok: true,
-    name: target.name,
+    name: resolvedLabel,
     model: nextModel,
-    conversation_id: target.conversation_id,
+    targets: results.map((entry) => entry.name),
+    results,
+    conversation_id: results[0]?.conversation_id ?? null,
   }
 }
 

@@ -1,4 +1,4 @@
-import type { ForkSourceState } from './types.ts'
+import type { ForkSourceState, SwarmMemberRole } from './types.ts'
 
 export interface ForkNoticeOptions {
   readonly sourceConversationId: string
@@ -19,6 +19,13 @@ export interface ModelSwitchNoticeOptions {
   readonly actor: string
   readonly model: string
   readonly isSelf: boolean
+  readonly targetRole?: SwarmMemberRole
+}
+
+export interface QuotaWarningNoticeOptions {
+  readonly model: string
+  readonly remaining?: string | number | null
+  readonly resets?: string | null
 }
 
 export function buildForkPreamble({
@@ -73,9 +80,43 @@ export function buildForkNotice({
   return lines.join('\n')
 }
 
-export function buildModelSwitchNotice({ actor, model, isSelf }: ModelSwitchNoticeOptions): string {
+export function buildModelSwitchNotice({
+  actor,
+  model,
+  isSelf,
+  targetRole,
+}: ModelSwitchNoticeOptions): string {
+  const actorLower = actor.toLowerCase()
+  const isCoordinatorTarget =
+    targetRole !== undefined
+      ? targetRole === 'coordinator'
+      : actorLower === 'coordinator' || actorLower === '@coordinator'
   if (isSelf) {
-    return `You switched to the model ${model}. Continue coordinating the swarm from where you left off.`
+    return isCoordinatorTarget
+      ? `You switched to the model ${model}. Continue coordinating the swarm from where you left off.`
+      : `You switched to the model ${model}. If your assignment is unfinished, carry on with it where you left off; otherwise call swarm_wait.`
   }
-  return `${actor} switched you to the model ${model}. If your assignment is unfinished, carry on with it where you left off; otherwise call swarm_wait.`
+  const actorLabel =
+    actorLower === 'coordinator' || actorLower === '@coordinator'
+      ? 'coordinator'
+      : actor.startsWith('@')
+        ? actor
+        : `@${actor}`
+  return `${actorLabel} switched you to the model ${model}. If your assignment is unfinished, carry on with it where you left off; otherwise call swarm_wait.`
+}
+
+export function buildQuotaWarningNotice({
+  model,
+  remaining = '0%',
+  resets = null,
+}: QuotaWarningNoticeOptions): string {
+  const remainingLabel =
+    typeof remaining === 'number'
+      ? `${String(remaining)}%`
+      : remaining !== null && remaining.trim().length > 0
+        ? remaining
+        : '0%'
+  const resetsSuffix =
+    resets !== null && resets.trim().length > 0 ? `, resets at ${resets.trim()}` : ''
+  return `[quota] model ${model} is low on quota (${remainingLabel} remaining${resetsSuffix}) — check swarm{action:"models"} or switch models with swarm{action:"model"}.`
 }
