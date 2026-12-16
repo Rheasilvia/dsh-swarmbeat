@@ -24,6 +24,17 @@ export const playgroundZh = {
   'playground.syncMode.reconnecting': '断线重连',
   'playground.syncMode.degraded': '流降级',
   'playground.previewHeading': '交互卡片预览',
+  'playground.settingsHeading': '设置浮层',
+  'playground.settingsComposerHint': '输入框锚点预览',
+  'playground.settingsOpen': '打开设置浮层',
+  'playground.settingsClose': '关闭设置浮层',
+  'playground.settingsPreset': '设置状态',
+  'playground.settingsPreset.writable': '可写',
+  'playground.settingsPreset.read-only': '只读',
+  'playground.settingsPreset.unavailable': '不可用',
+  'playground.settingsPreset.reset-to-base': '重置回默认',
+  'playground.settingsPreset.save-refusal': '保存被拒绝',
+  'playground.settingsOverridesNone': '无',
 } as const satisfies Record<string, string>
 
 export type PlaygroundLocaleKey = keyof typeof playgroundZh
@@ -52,6 +63,17 @@ export const playgroundEn: Record<PlaygroundLocaleKey, string> = {
   'playground.syncMode.reconnecting': 'Reconnecting',
   'playground.syncMode.degraded': 'Degraded',
   'playground.previewHeading': 'Interactive Cards Preview',
+  'playground.settingsHeading': 'Settings Popover',
+  'playground.settingsComposerHint': 'Composer anchor preview',
+  'playground.settingsOpen': 'Open Settings Popover',
+  'playground.settingsClose': 'Close Settings Popover',
+  'playground.settingsPreset': 'Settings State',
+  'playground.settingsPreset.writable': 'Writable',
+  'playground.settingsPreset.read-only': 'Read-only',
+  'playground.settingsPreset.unavailable': 'Unavailable',
+  'playground.settingsPreset.reset-to-base': 'Reset to base',
+  'playground.settingsPreset.save-refusal': 'Save refusal',
+  'playground.settingsOverridesNone': 'none',
 }
 
 export type PlaygroundLocale = 'en' | 'zh'
