@@ -88,13 +88,13 @@ describe('Settings Popover command correlation, slot, and lifecycle', () => {
     try {
       const slot = getSettingsOverlaySlot(harness)
       expect(slot).toBeDefined()
-      const { container } = render(
+      const view = render(
         createElement(slot!.component, {
           sessionId: 'sess-1',
           t: createClientTranslator('en'),
         }),
       )
-      expect(container.firstChild).toBeNull()
+      expect(view.container.firstChild).toBeNull()
 
       act(() => {
         harness.emitCommandExecuted('sess-1', 'swarmit', {
@@ -104,10 +104,33 @@ describe('Settings Popover command correlation, slot, and lifecycle', () => {
       })
       const dialog = screen.getByRole('dialog')
       expect(dialog).toBeInTheDocument()
+      expect(screen.getByText('Settings editor is unavailable on this host.')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Reset' })).toBeDisabled()
       expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
       expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled()
+      view.unmount()
     } finally {
       harness.disposeEffects()
+    }
+
+    const missingEntryHarness = applyClientPlugin({
+      configForms: { get: () => undefined },
+    })
+    try {
+      const slot = getSettingsOverlaySlot(missingEntryHarness)!
+      render(
+        createElement(slot.component, { sessionId: 'sess-2', t: createClientTranslator('en') }),
+      )
+      act(() => {
+        missingEntryHarness.emitCommandExecuted('sess-2', 'swarmit', {
+          kind: 'success',
+          text: SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE,
+        })
+      })
+      expect(screen.getByText('Settings editor is unavailable on this host.')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+    } finally {
+      missingEntryHarness.disposeEffects()
     }
   })
 
@@ -675,6 +698,895 @@ describe('Settings Popover command correlation, slot, and lifecycle', () => {
       expect(screen.queryByRole('dialog')).toBeNull()
     } finally {
       composerCard.remove()
+      harness.disposeEffects()
+    }
+  })
+
+  it('validates blank dataDir and invalid maxLiveWorkers in English and Chinese and permits inclusive bounds 1 and 32', async () => {
+    const user = userEvent.setup()
+    const fake = createFakeConfigForms()
+    const harness = applyClientPlugin({ configForms: fake.service })
+    try {
+      const slot = getSettingsOverlaySlot(harness)!
+      const { rerender } = render(
+        createElement(slot.component, { sessionId: 'sess-1', t: createClientTranslator('en') }),
+      )
+
+      act(() => {
+        harness.emitCommandExecuted('sess-1', 'swarmit', {
+          kind: 'success',
+          text: SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE,
+        })
+      })
+
+      const saveButton = screen.getByRole('button', { name: 'Save' })
+      const dataDirInput = screen.getByRole('textbox', { name: 'Board data directory' })
+      const maxWorkersInput = screen.getByRole('spinbutton', { name: 'Max live workers' })
+
+      await user.clear(dataDirInput)
+      await user.type(dataDirInput, '   ')
+      expect(dataDirInput).toHaveAttribute('aria-invalid', 'true')
+      expect(screen.getByText('Enter a non-empty directory path.')).toBeInTheDocument()
+      expect(saveButton).toBeDisabled()
+
+      await user.clear(dataDirInput)
+      await user.type(dataDirInput, '.swarm-data')
+      expect(dataDirInput).toHaveAttribute('aria-invalid', 'false')
+
+      for (const invalidValue of ['', 'abc', '3.5', '0', '33']) {
+        await user.clear(maxWorkersInput)
+        if (invalidValue.length > 0) {
+          await user.type(maxWorkersInput, invalidValue)
+        }
+        expect(maxWorkersInput).toHaveAttribute('aria-invalid', 'true')
+        expect(screen.getByText('Enter a whole number from 1 to 32.')).toBeInTheDocument()
+        expect(saveButton).toBeDisabled()
+      }
+
+      rerender(
+        createElement(slot.component, { sessionId: 'sess-1', t: createClientTranslator('zh') }),
+      )
+      expect(screen.getByText('请输入 1 到 32 之间的整数。')).toBeInTheDocument()
+      await user.clear(screen.getByRole('textbox', { name: '消息板数据目录' }))
+      expect(screen.getByText('请输入非空的目录路径。')).toBeInTheDocument()
+
+      rerender(
+        createElement(slot.component, { sessionId: 'sess-1', t: createClientTranslator('en') }),
+      )
+      await user.type(dataDirInput, '.swarm-data')
+      await user.clear(maxWorkersInput)
+      await user.type(maxWorkersInput, '1')
+      expect(maxWorkersInput).toHaveAttribute('aria-invalid', 'false')
+      expect(saveButton).toBeEnabled()
+
+      await user.clear(maxWorkersInput)
+      await user.type(maxWorkersInput, '32')
+      expect(maxWorkersInput).toHaveAttribute('aria-invalid', 'false')
+      expect(saveButton).toBeEnabled()
+      await user.click(saveButton)
+      expect(fake.mutate).toHaveBeenCalledWith(
+        [{ op: 'set', path: ['maxLiveWorkers'], value: 32 }],
+        1,
+      )
+    } finally {
+      harness.disposeEffects()
+    }
+  })
+
+  it('displays concise bilingual helper notices for dataDir, maxLiveWorkers, and auxiliary inherit behavior', () => {
+    const fake = createFakeConfigForms()
+    const harness = applyClientPlugin({ configForms: fake.service })
+    try {
+      const slot = getSettingsOverlaySlot(harness)!
+      const { rerender } = render(
+        createElement(slot.component, { sessionId: 'sess-1', t: createClientTranslator('en') }),
+      )
+
+      act(() => {
+        harness.emitCommandExecuted('sess-1', 'swarmit', {
+          kind: 'success',
+          text: SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE,
+        })
+      })
+
+      expect(
+        screen.getByText(
+          /Applies only to newly activated swarms; does not migrate existing boards on disk and sets where uncached historical boards are looked up\./,
+        ),
+      ).toBeInTheDocument()
+      expect(screen.getByText(/Lowering keeps existing workers alive\./)).toBeInTheDocument()
+      expect(screen.getByText(/Monitor and narrator stay on inherit\./)).toBeInTheDocument()
+
+      rerender(
+        createElement(slot.component, { sessionId: 'sess-1', t: createClientTranslator('zh') }),
+      )
+      expect(
+        screen.getByText(
+          /仅对新激活的协作组生效；不会迁移磁盘上的已有消息板，并决定未缓存历史消息板的检索目录。/,
+        ),
+      ).toBeInTheDocument()
+      expect(screen.getByText(/调低不会终止已启动的工作者。/)).toBeInTheDocument()
+      expect(screen.getByText(/监控与播报成员始终保持 inherit。/)).toBeInTheDocument()
+    } finally {
+      harness.disposeEffects()
+    }
+  })
+
+  it('populates base on Reset without mutating, leaves config untouched on Cancel, and emits unset only for overridden fields on Save', async () => {
+    const user = userEvent.setup()
+    const baseValues = {
+      enabled: true,
+      dataDir: '/bundle/swarm',
+      maxLiveWorkers: 4,
+      defaultWorkspaceMode: 'share',
+      channels: false,
+      variant: 'coordination',
+    }
+    const initialSnapshot = {
+      status: 'ready',
+      value: {
+        ...baseValues,
+        enabled: false,
+        maxLiveWorkers: 12,
+        dataDir: '/user/swarm',
+      },
+      base: baseValues,
+      user: {
+        enabled: false,
+        maxLiveWorkers: 12,
+        dataDir: '/user/swarm',
+      },
+      revision: 3,
+      writable: true,
+    }
+    const fake = createFakeConfigForms()
+    fake.setSnapshot(initialSnapshot)
+    const harness = applyClientPlugin({ configForms: fake.service })
+    try {
+      const slot = getSettingsOverlaySlot(harness)!
+      render(
+        createElement(slot.component, { sessionId: 'sess-1', t: createClientTranslator('en') }),
+      )
+
+      act(() => {
+        harness.emitCommandExecuted('sess-1', 'swarmit', {
+          kind: 'success',
+          text: SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE,
+        })
+      })
+
+      const resetButton = screen.getByRole('button', { name: 'Reset' })
+      const saveButton = screen.getByRole('button', { name: 'Save' })
+      expect(resetButton).toBeEnabled()
+      expect(saveButton).toBeDisabled()
+
+      await user.click(resetButton)
+      expect(fake.mutate).not.toHaveBeenCalled()
+      expect(screen.getByRole('switch', { name: 'Enable SwarmBeat' })).toHaveAttribute(
+        'aria-checked',
+        'true',
+      )
+      expect(screen.getByRole('spinbutton', { name: 'Max live workers' })).toHaveValue(4)
+      expect(screen.getByRole('textbox', { name: 'Board data directory' })).toHaveValue(
+        '/bundle/swarm',
+      )
+      expect(screen.getByRole('radio', { name: 'share' })).toBeChecked()
+      expect(screen.getByRole('switch', { name: 'Board channels' })).toHaveAttribute(
+        'aria-checked',
+        'false',
+      )
+      expect(screen.getByRole('radio', { name: 'coordination' })).toBeChecked()
+      expect(saveButton).toBeEnabled()
+
+      await user.click(screen.getByRole('button', { name: 'Cancel' }))
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(fake.mutate).not.toHaveBeenCalled()
+
+      act(() => {
+        harness.emitCommandExecuted('sess-1', 'swarmit', {
+          kind: 'success',
+          text: SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE,
+        })
+      })
+      expect(screen.getByRole('spinbutton', { name: 'Max live workers' })).toHaveValue(12)
+
+      await user.click(screen.getByRole('button', { name: 'Reset' }))
+      await user.click(screen.getByRole('button', { name: 'Save' }))
+      expect(fake.mutate).toHaveBeenCalledTimes(1)
+      expect(fake.mutate).toHaveBeenCalledWith(
+        [
+          { op: 'unset', path: ['enabled'] },
+          { op: 'unset', path: ['maxLiveWorkers'] },
+          { op: 'unset', path: ['dataDir'] },
+        ],
+        3,
+      )
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).toBeNull()
+      })
+    } finally {
+      harness.disposeEffects()
+    }
+  })
+
+  it('falls back to schema defaults for absent keys in base when Reset is clicked', async () => {
+    const user = userEvent.setup()
+    const fake = createFakeConfigForms()
+    fake.setSnapshot({
+      status: 'ready',
+      value: {
+        enabled: false,
+        dataDir: '/user/swarm',
+        maxLiveWorkers: 12,
+        defaultWorkspaceMode: 'inherit',
+        channels: true,
+        variant: 'base',
+      },
+      base: {
+        maxLiveWorkers: 4,
+      },
+      user: {
+        enabled: false,
+        dataDir: '/user/swarm',
+        maxLiveWorkers: 12,
+      },
+      revision: 2,
+      writable: true,
+    })
+    const harness = applyClientPlugin({ configForms: fake.service })
+    try {
+      const slot = getSettingsOverlaySlot(harness)!
+      render(
+        createElement(slot.component, { sessionId: 'sess-1', t: createClientTranslator('en') }),
+      )
+
+      act(() => {
+        harness.emitCommandExecuted('sess-1', 'swarmit', {
+          kind: 'success',
+          text: SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE,
+        })
+      })
+
+      await user.click(screen.getByRole('button', { name: 'Reset' }))
+      expect(screen.getByRole('switch', { name: 'Enable SwarmBeat' })).toHaveAttribute(
+        'aria-checked',
+        'true',
+      )
+      expect(screen.getByRole('spinbutton', { name: 'Max live workers' })).toHaveValue(4)
+      expect(screen.getByRole('textbox', { name: 'Board data directory' })).toHaveValue(
+        '.swarm-data',
+      )
+
+      await user.click(screen.getByRole('button', { name: 'Save' }))
+      expect(fake.mutate).toHaveBeenCalledWith(
+        [
+          { op: 'unset', path: ['enabled'] },
+          { op: 'unset', path: ['maxLiveWorkers'] },
+          { op: 'unset', path: ['dataDir'] },
+        ],
+        2,
+      )
+    } finally {
+      harness.disposeEffects()
+    }
+  })
+
+  it('computes minimal set and unset ops when returning a user override to base, clearing a user override equal to base, and combining Reset with edits', async () => {
+    const user = userEvent.setup()
+    const baseValues = {
+      enabled: true,
+      dataDir: '.swarm-data',
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+      channels: true,
+      variant: 'base',
+    }
+    const fake = createFakeConfigForms()
+    fake.setSnapshot({
+      status: 'ready',
+      value: {
+        ...baseValues,
+        maxLiveWorkers: 16,
+        dataDir: '/override-dir',
+      },
+      base: baseValues,
+      user: {
+        enabled: true,
+        maxLiveWorkers: 16,
+        dataDir: '/override-dir',
+      },
+      revision: 4,
+      writable: true,
+    })
+    const harness = applyClientPlugin({ configForms: fake.service })
+    try {
+      const slot = getSettingsOverlaySlot(harness)!
+      render(
+        createElement(slot.component, { sessionId: 'sess-1', t: createClientTranslator('en') }),
+      )
+
+      act(() => {
+        harness.emitCommandExecuted('sess-1', 'swarmit', {
+          kind: 'success',
+          text: SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE,
+        })
+      })
+
+      const maxWorkersInput = screen.getByRole('spinbutton', { name: 'Max live workers' })
+      await user.clear(maxWorkersInput)
+      await user.type(maxWorkersInput, '8')
+      const dataDirInput = screen.getByRole('textbox', { name: 'Board data directory' })
+      await user.clear(dataDirInput)
+      await user.type(dataDirInput, '  /next-dir  ')
+      await user.click(screen.getByRole('button', { name: 'Save' }))
+
+      expect(fake.mutate).toHaveBeenLastCalledWith(
+        [
+          { op: 'unset', path: ['maxLiveWorkers'] },
+          { op: 'set', path: ['dataDir'], value: '/next-dir' },
+        ],
+        4,
+      )
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).toBeNull()
+      })
+
+      fake.mutate.mockClear()
+      fake.setSnapshot({
+        status: 'ready',
+        value: baseValues,
+        base: baseValues,
+        user: { enabled: true },
+        revision: 5,
+        writable: true,
+      })
+
+      act(() => {
+        harness.emitCommandExecuted('sess-1', 'swarmit', {
+          kind: 'success',
+          text: SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE,
+        })
+      })
+
+      const saveButton = screen.getByRole('button', { name: 'Save' })
+      const resetButton = screen.getByRole('button', { name: 'Reset' })
+      expect(saveButton).toBeDisabled()
+      expect(resetButton).toBeEnabled()
+
+      await user.click(resetButton)
+      expect(saveButton).toBeEnabled()
+      await user.click(saveButton)
+      expect(fake.mutate).toHaveBeenCalledWith([{ op: 'unset', path: ['enabled'] }], 5)
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).toBeNull()
+      })
+
+      fake.mutate.mockClear()
+      act(() => {
+        harness.emitCommandExecuted('sess-1', 'swarmit', {
+          kind: 'success',
+          text: SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE,
+        })
+      })
+      await user.click(screen.getByRole('button', { name: 'Reset' }))
+      await user.click(screen.getByRole('switch', { name: 'Board channels' }))
+      await user.click(screen.getByRole('button', { name: 'Save' }))
+      expect(fake.mutate).toHaveBeenCalledWith(
+        [
+          { op: 'unset', path: ['enabled'] },
+          { op: 'set', path: ['channels'], value: false },
+        ],
+        5,
+      )
+    } finally {
+      harness.disposeEffects()
+    }
+  })
+
+  it('enforces exact Save/Reset disabled states and blocks duplicate in-flight Save submissions', async () => {
+    const user = userEvent.setup()
+    let resolveMutate!: (accepted: boolean) => void
+    const fake = createFakeConfigForms()
+    fake.mutate.mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveMutate = resolve
+        }),
+    )
+    const harness = applyClientPlugin({ configForms: fake.service })
+    try {
+      const slot = getSettingsOverlaySlot(harness)!
+      render(
+        createElement(slot.component, { sessionId: 'sess-1', t: createClientTranslator('en') }),
+      )
+
+      act(() => {
+        harness.emitCommandExecuted('sess-1', 'swarmit', {
+          kind: 'success',
+          text: SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE,
+        })
+      })
+
+      const saveButton = screen.getByRole('button', { name: 'Save' })
+      const resetButton = screen.getByRole('button', { name: 'Reset' })
+      expect(saveButton).toBeDisabled()
+      expect(resetButton).toBeDisabled()
+
+      const dataDirInput = screen.getByRole('textbox', { name: 'Board data directory' })
+      await user.clear(dataDirInput)
+      expect(saveButton).toBeDisabled()
+      expect(resetButton).toBeEnabled()
+
+      await user.click(resetButton)
+      expect(dataDirInput).toHaveValue('.swarm-data')
+      expect(saveButton).toBeDisabled()
+      expect(resetButton).toBeDisabled()
+
+      await user.click(screen.getByRole('switch', { name: 'Enable SwarmBeat' }))
+      expect(saveButton).toBeEnabled()
+      expect(resetButton).toBeEnabled()
+
+      fireEvent.click(saveButton)
+      fireEvent.click(saveButton)
+      expect(fake.mutate).toHaveBeenCalledTimes(1)
+      expect(screen.getByRole('button', { name: /Saving/ })).toBeDisabled()
+      expect(resetButton).toBeDisabled()
+      expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled()
+
+      await act(async () => {
+        resolveMutate(true)
+      })
+      expect(screen.queryByRole('dialog')).toBeNull()
+    } finally {
+      harness.disposeEffects()
+    }
+  })
+
+  it('syncs clean drafts to incoming ConfigForm updates, preserves dirty and pending-reset drafts, and sends baseline expectedRevision', async () => {
+    const user = userEvent.setup()
+    const baseValues = {
+      enabled: true,
+      dataDir: '.swarm-data',
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+      channels: true,
+      variant: 'base',
+    }
+    const fake = createFakeConfigForms(baseValues)
+    const harness = applyClientPlugin({ configForms: fake.service })
+    try {
+      const slot = getSettingsOverlaySlot(harness)!
+      render(
+        createElement(slot.component, { sessionId: 'sess-1', t: createClientTranslator('en') }),
+      )
+
+      act(() => {
+        harness.emitCommandExecuted('sess-1', 'swarmit', {
+          kind: 'success',
+          text: SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE,
+        })
+      })
+
+      act(() => {
+        fake.setSnapshot({
+          status: 'ready',
+          value: {
+            ...baseValues,
+            maxLiveWorkers: 16,
+            dataDir: '/synced-from-dsh',
+          },
+          base: baseValues,
+          user: {
+            maxLiveWorkers: 16,
+            dataDir: '/synced-from-dsh',
+          },
+          revision: 2,
+          writable: true,
+        })
+      })
+
+      expect(screen.getByRole('spinbutton', { name: 'Max live workers' })).toHaveValue(16)
+      expect(screen.getByRole('textbox', { name: 'Board data directory' })).toHaveValue(
+        '/synced-from-dsh',
+      )
+      expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+      expect(screen.getByRole('button', { name: 'Reset' })).toBeEnabled()
+
+      const dataDirInput = screen.getByRole('textbox', { name: 'Board data directory' })
+      await user.clear(dataDirInput)
+      await user.type(dataDirInput, '/my-local-draft')
+
+      act(() => {
+        fake.setSnapshot({
+          status: 'ready',
+          value: {
+            ...baseValues,
+            maxLiveWorkers: 20,
+            dataDir: '/other-tab',
+          },
+          base: baseValues,
+          user: {
+            maxLiveWorkers: 20,
+            dataDir: '/other-tab',
+          },
+          revision: 3,
+          writable: true,
+        })
+      })
+
+      expect(dataDirInput).toHaveValue('/my-local-draft')
+      expect(screen.getByRole('spinbutton', { name: 'Max live workers' })).toHaveValue(16)
+
+      await user.click(screen.getByRole('button', { name: 'Save' }))
+      expect(fake.mutate).toHaveBeenCalledWith(
+        [{ op: 'set', path: ['dataDir'], value: '/my-local-draft' }],
+        2,
+      )
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).toBeNull()
+      })
+
+      fake.mutate.mockClear()
+      fake.setSnapshot({
+        status: 'ready',
+        value: {
+          ...baseValues,
+          enabled: false,
+        },
+        base: baseValues,
+        user: { enabled: false },
+        revision: 10,
+        writable: true,
+      })
+
+      act(() => {
+        harness.emitCommandExecuted('sess-1', 'swarmit', {
+          kind: 'success',
+          text: SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE,
+        })
+      })
+
+      await user.click(screen.getByRole('button', { name: 'Reset' }))
+      act(() => {
+        fake.setSnapshot({
+          status: 'ready',
+          value: {
+            ...baseValues,
+            enabled: false,
+            maxLiveWorkers: 24,
+          },
+          base: baseValues,
+          user: { enabled: false, maxLiveWorkers: 24 },
+          revision: 11,
+          writable: true,
+        })
+      })
+
+      expect(screen.getByRole('switch', { name: 'Enable SwarmBeat' })).toHaveAttribute(
+        'aria-checked',
+        'true',
+      )
+      expect(screen.getByRole('spinbutton', { name: 'Max live workers' })).toHaveValue(8)
+
+      await user.click(screen.getByRole('button', { name: 'Save' }))
+      expect(fake.mutate).toHaveBeenCalledWith([{ op: 'unset', path: ['enabled'] }], 10)
+    } finally {
+      harness.disposeEffects()
+    }
+  })
+
+  it('handles Save refusal (false) by clearing dirty/reset flags, syncing recovered snapshot, and keeping popover open with alert', async () => {
+    const user = userEvent.setup()
+    const baseValues = {
+      enabled: true,
+      dataDir: '.swarm-data',
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+      channels: true,
+      variant: 'base',
+    }
+    const fake = createFakeConfigForms({
+      ...baseValues,
+      maxLiveWorkers: 12,
+    })
+    fake.setSnapshot({
+      status: 'ready',
+      value: { ...baseValues, maxLiveWorkers: 12 },
+      base: baseValues,
+      user: { maxLiveWorkers: 12 },
+      revision: 1,
+      writable: true,
+    })
+    fake.mutate.mockImplementationOnce(async () => {
+      fake.setSnapshot({
+        status: 'ready',
+        value: { ...baseValues, maxLiveWorkers: 20, dataDir: '/recovered-dir' },
+        base: baseValues,
+        user: { maxLiveWorkers: 20, dataDir: '/recovered-dir' },
+        revision: 4,
+        writable: true,
+      })
+      return false
+    })
+
+    const harness = applyClientPlugin({ configForms: fake.service })
+    try {
+      const slot = getSettingsOverlaySlot(harness)!
+      const { rerender } = render(
+        createElement(slot.component, { sessionId: 'sess-1', t: createClientTranslator('en') }),
+      )
+
+      act(() => {
+        harness.emitCommandExecuted('sess-1', 'swarmit', {
+          kind: 'success',
+          text: SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE,
+        })
+      })
+
+      await user.click(screen.getByRole('button', { name: 'Reset' }))
+      expect(screen.getByRole('spinbutton', { name: 'Max live workers' })).toHaveValue(8)
+
+      await user.click(screen.getByRole('button', { name: 'Save' }))
+      const alert = await screen.findByRole('alert')
+      expect(alert).toHaveTextContent(/CLI --patch|modified concurrently/)
+      expect(screen.getByRole('dialog')).toBeInTheDocument()
+      expect(screen.getByRole('spinbutton', { name: 'Max live workers' })).toHaveValue(20)
+      expect(screen.getByRole('textbox', { name: 'Board data directory' })).toHaveValue(
+        '/recovered-dir',
+      )
+      expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+
+      rerender(
+        createElement(slot.component, { sessionId: 'sess-1', t: createClientTranslator('zh') }),
+      )
+      expect(screen.getByRole('alert')).toHaveTextContent(/--patch|并发修改/)
+
+      await user.keyboard('{Escape}')
+      expect(screen.queryByRole('dialog')).toBeNull()
+    } finally {
+      harness.disposeEffects()
+    }
+  })
+
+  it('handles Save transport rejection by preserving dirty draft for retry', async () => {
+    const user = userEvent.setup()
+    const fake = createFakeConfigForms()
+    fake.mutate.mockRejectedValueOnce(new Error('network timeout')).mockResolvedValueOnce(true)
+
+    const harness = applyClientPlugin({ configForms: fake.service })
+    try {
+      const slot = getSettingsOverlaySlot(harness)!
+      const { rerender } = render(
+        createElement(slot.component, { sessionId: 'sess-1', t: createClientTranslator('en') }),
+      )
+
+      act(() => {
+        harness.emitCommandExecuted('sess-1', 'swarmit', {
+          kind: 'success',
+          text: SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE,
+        })
+      })
+
+      const dataDirInput = screen.getByRole('textbox', { name: 'Board data directory' })
+      await user.clear(dataDirInput)
+      await user.type(dataDirInput, '/retry-dir')
+      await user.click(screen.getByRole('button', { name: 'Save' }))
+
+      const alert = await screen.findByRole('alert')
+      expect(alert).toHaveTextContent(/Failed to save settings/)
+      expect(screen.getByRole('dialog')).toBeInTheDocument()
+      expect(dataDirInput).toHaveValue('/retry-dir')
+      expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
+
+      rerender(
+        createElement(slot.component, { sessionId: 'sess-1', t: createClientTranslator('zh') }),
+      )
+      expect(screen.getByRole('alert')).toHaveTextContent(/保存设置失败/)
+
+      await user.click(screen.getByRole('button', { name: '保存' }))
+      expect(fake.mutate).toHaveBeenNthCalledWith(
+        2,
+        [{ op: 'set', path: ['dataDir'], value: '/retry-dir' }],
+        1,
+      )
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).toBeNull()
+      })
+    } finally {
+      harness.disposeEffects()
+    }
+  })
+
+  it('renders localized status notices and disables controls across loading, unavailable, and read-only states', () => {
+    const fake = createFakeConfigForms()
+    fake.setSnapshot({
+      status: 'loading',
+      value: undefined,
+      base: undefined,
+      user: undefined,
+      revision: undefined,
+      writable: false,
+    })
+    const harness = applyClientPlugin({ configForms: fake.service })
+    try {
+      const slot = getSettingsOverlaySlot(harness)!
+      const { rerender } = render(
+        createElement(slot.component, { sessionId: 'sess-1', t: createClientTranslator('en') }),
+      )
+
+      act(() => {
+        harness.emitCommandExecuted('sess-1', 'swarmit', {
+          kind: 'success',
+          text: SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE,
+        })
+      })
+
+      const assertAllEditableControlsDisabled = (locale: 'en' | 'zh') => {
+        const isEn = locale === 'en'
+        expect(
+          screen.getByRole('switch', { name: isEn ? 'Enable SwarmBeat' : '启用 SwarmBeat' }),
+        ).toBeDisabled()
+        expect(
+          screen.getByRole('spinbutton', { name: isEn ? 'Max live workers' : '最大并行工作者数' }),
+        ).toBeDisabled()
+        for (const radio of screen.getAllByRole('radio')) {
+          expect(radio).toBeDisabled()
+        }
+        expect(
+          screen.getByRole('textbox', {
+            name: isEn ? 'Board data directory' : '消息板数据目录',
+          }),
+        ).toBeDisabled()
+        expect(
+          screen.getByRole('switch', { name: isEn ? 'Board channels' : '消息板频道' }),
+        ).toBeDisabled()
+        expect(screen.getByRole('button', { name: isEn ? 'Save' : '保存' })).toBeDisabled()
+        expect(screen.getByRole('button', { name: isEn ? 'Reset' : '重置' })).toBeDisabled()
+        expect(screen.getByRole('button', { name: isEn ? 'Cancel' : '取消' })).toBeEnabled()
+      }
+
+      expect(screen.getByText('Loading settings…')).toBeInTheDocument()
+      assertAllEditableControlsDisabled('en')
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Cancel' }))
+
+      rerender(
+        createElement(slot.component, { sessionId: 'sess-1', t: createClientTranslator('zh') }),
+      )
+      expect(screen.getByText('正在加载设置…')).toBeInTheDocument()
+      assertAllEditableControlsDisabled('zh')
+
+      act(() => {
+        fake.setSnapshot({
+          status: 'unavailable',
+          value: undefined,
+          base: undefined,
+          user: undefined,
+          revision: undefined,
+          writable: false,
+        })
+      })
+      expect(screen.getByText('当前宿主环境未提供设置编辑器。')).toBeInTheDocument()
+      assertAllEditableControlsDisabled('zh')
+
+      rerender(
+        createElement(slot.component, { sessionId: 'sess-1', t: createClientTranslator('en') }),
+      )
+      expect(screen.getByText('Settings editor is unavailable on this host.')).toBeInTheDocument()
+      assertAllEditableControlsDisabled('en')
+
+      act(() => {
+        fake.setSnapshot({
+          status: 'ready',
+          value: {
+            enabled: false,
+            dataDir: '/readonly-dir',
+            maxLiveWorkers: 16,
+            defaultWorkspaceMode: 'branch',
+            channels: false,
+            variant: 'sizing',
+          },
+          base: undefined,
+          user: { enabled: false },
+          revision: 7,
+          writable: false,
+        })
+      })
+      expect(screen.getByText('Settings are read-only in this session.')).toBeInTheDocument()
+      expect(screen.getByRole('textbox', { name: 'Board data directory' })).toHaveValue(
+        '/readonly-dir',
+      )
+      assertAllEditableControlsDisabled('en')
+
+      act(() => {
+        harness.emitCommandExecuted('sess-1', 'swarmit', {
+          kind: 'success',
+          text: SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE,
+        })
+      })
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Cancel' }))
+    } finally {
+      harness.disposeEffects()
+    }
+  })
+
+  it('passes axe-core checks across open, validation-error, save-refusal, loading, unavailable, and read-only states', async () => {
+    const user = userEvent.setup()
+    const fake = createFakeConfigForms()
+    fake.mutate.mockResolvedValueOnce(false)
+    const harness = applyClientPlugin({ configForms: fake.service })
+    try {
+      const slot = getSettingsOverlaySlot(harness)!
+      const { container } = render(
+        createElement(slot.component, { sessionId: 'sess-1', t: createClientTranslator('en') }),
+      )
+
+      act(() => {
+        harness.emitCommandExecuted('sess-1', 'swarmit', {
+          kind: 'success',
+          text: SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE,
+        })
+      })
+      await expectNoA11yViolations(container)
+
+      const dataDirInput = screen.getByRole('textbox', { name: 'Board data directory' })
+      const maxWorkersInput = screen.getByRole('spinbutton', { name: 'Max live workers' })
+      await user.clear(dataDirInput)
+      await user.clear(maxWorkersInput)
+      await user.type(maxWorkersInput, '0')
+      expect(screen.getByText('Enter a non-empty directory path.')).toBeInTheDocument()
+      expect(screen.getByText('Enter a whole number from 1 to 32.')).toBeInTheDocument()
+      await expectNoA11yViolations(container)
+
+      await user.type(dataDirInput, '/valid-dir')
+      await user.clear(maxWorkersInput)
+      await user.type(maxWorkersInput, '10')
+      await user.click(screen.getByRole('button', { name: 'Save' }))
+      await screen.findByRole('alert')
+      await expectNoA11yViolations(container)
+
+      act(() => {
+        fake.setSnapshot({
+          status: 'loading',
+          value: undefined,
+          base: undefined,
+          user: undefined,
+          revision: undefined,
+          writable: false,
+        })
+      })
+      await expectNoA11yViolations(container)
+
+      act(() => {
+        fake.setSnapshot({
+          status: 'unavailable',
+          value: undefined,
+          base: undefined,
+          user: undefined,
+          revision: undefined,
+          writable: false,
+        })
+      })
+      await expectNoA11yViolations(container)
+
+      act(() => {
+        fake.setSnapshot({
+          status: 'ready',
+          value: {
+            enabled: true,
+            dataDir: '.swarm-data',
+            maxLiveWorkers: 8,
+            defaultWorkspaceMode: 'inherit',
+            channels: true,
+            variant: 'base',
+          },
+          base: undefined,
+          user: undefined,
+          revision: 2,
+          writable: false,
+        })
+      })
+      await expectNoA11yViolations(container)
+    } finally {
       harness.disposeEffects()
     }
   })

@@ -199,17 +199,59 @@ export function resolveDraftSettingsValues(draft: SwarmSettingsDraft): SwarmSett
   }
 }
 
+export function resolveBaseSettingsValues(
+  snapshot: SwarmSettingsFormSnapshot,
+): SwarmSettingsValues {
+  const base = snapshot.base
+  if (base === undefined) return DEFAULT_SWARM_SETTINGS_VALUES
+  return normalizeSwarmSettingsValues({
+    enabled: base.enabled,
+    dataDir: base.dataDir,
+    maxLiveWorkers: base.maxLiveWorkers,
+    defaultWorkspaceMode: base.defaultWorkspaceMode,
+    channels: base.channels,
+    variant: base.variant,
+  })
+}
+
+export function hasUserOverride(
+  user: Partial<SwarmSettingsValues> | undefined,
+  key: SwarmSettingsFieldKey,
+): boolean {
+  return user !== undefined && Object.hasOwn(user, key) && user[key] !== undefined
+}
+
+export function hasAnyUserOverride(user: Partial<SwarmSettingsValues> | undefined): boolean {
+  if (user === undefined) return false
+  return SWARM_SETTINGS_FIELDS.some((key) => hasUserOverride(user, key))
+}
+
+export function draftMatchesBase(draft: SwarmSettingsDraft, base: SwarmSettingsValues): boolean {
+  const resolved = resolveDraftSettingsValues(draft)
+  if (resolved === null) return false
+  return SWARM_SETTINGS_FIELDS.every((key) => resolved[key] === base[key])
+}
+
 export function buildSettingsMutationOps(
   draft: SwarmSettingsDraft,
   snapshot: SwarmSettingsFormSnapshot,
+  pendingReset = false,
 ): readonly SwarmSettingsMutationOp[] {
   if (snapshot.status !== 'ready' || snapshot.value === undefined) return []
   const resolved = resolveDraftSettingsValues(draft)
   if (resolved === null) return []
   const current = snapshot.value
+  const base = resolveBaseSettingsValues(snapshot)
+  const user = snapshot.user
   const ops: SwarmSettingsMutationOp[] = []
   for (const key of SWARM_SETTINGS_FIELDS) {
     const nextValue = resolved[key]
+    if (nextValue === base[key] && hasUserOverride(user, key)) {
+      if (nextValue !== current[key] || pendingReset) {
+        ops.push({ op: 'unset', path: [key] })
+      }
+      continue
+    }
     if (nextValue !== current[key]) {
       ops.push({ op: 'set', path: [key], value: nextValue })
     }

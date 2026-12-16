@@ -192,6 +192,7 @@ export const en: Record<SwarmLocaleKey, string> = {
   'settings.state.off': 'Off',
   'settings.action.save': 'Save',
   'settings.action.saving': 'Saving…',
+  'settings.action.reset': 'Reset',
   'settings.action.cancel': 'Cancel',
   'settings.status.loading': 'Loading settings…',
   'settings.status.unavailable': 'Settings editor is unavailable on this host.',
