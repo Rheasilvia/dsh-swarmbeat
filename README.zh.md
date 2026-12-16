@@ -6,9 +6,11 @@
 
 _“兄弟，能一拥而上干嘛还只派一个？”_ **SwarmBeat** 把这股劲直接搬进了 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）——区别在于你这群智能体真会配合。输入 `/swarmit`，拉起并行工作者在同一块消息板上分工、用 `@mention` 按需唤醒、需要时隔离工作区，热热闹闹把活干完。
 
-[![DSH Web 的 /swarmit 复核任务，三名工作者正在执行，消息板上已有五条消息](docs/images/board.png)](docs/images/board.png)
+https://github.com/user-attachments/assets/d3ed75f0-35a0-447f-b0af-2b690d55c4d4
 
-这段脚本化 DSH Web `/swarmit` 演示里，`@defaults` 在 `#4` 报了个进度，转头在 `#5` 直接 `@commands` 把等待中的队友叫醒继续干。[去关系图看这次交接](docs/images/graph.png)。
+[![SwarmBeat 消息板](docs/images/board.png)](docs/images/board.png)
+
+[关系图截图](docs/images/graph.png)
 
 > **为什么叫 `/swarmit`？** 致敬 xQc 那场出圈的 vibe coding 直播——像教官一样冲着屏幕狂喊 _“SWARM IT!”_，一口气放出几十个子代理「疯狂宏操作」，结果全挤在一起互踩存档、差点把电脑风扇吹起飞。SwarmBeat 保留了这份「全军出击」的梗，但用明确的角色边界和可回放的交接记录把碰碰车变成真协同；旧命令 `/beat` 仍作为已废弃的兼容别名保留。
 

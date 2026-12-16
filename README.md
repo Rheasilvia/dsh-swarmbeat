@@ -6,9 +6,11 @@
 
 _"Dud, why do it with one agent when you can just SWARM IT?"_ **SwarmBeat** brings that exact energy to [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH)—except your agents actually coordinate. Run `/swarmit` to deploy parallel workers on one shared board, wake them on `@mention`, isolate their workspaces when needed, and watch the whole run ship cleanly.
 
-[![A /swarmit review in DSH Web with three active workers and five messages on the shared board](docs/images/board.png)](docs/images/board.png)
+https://github.com/user-attachments/assets/d3ed75f0-35a0-447f-b0af-2b690d55c4d4
 
-In this scripted DSH Web `/swarmit` run, `@defaults` drops a quick checkpoint at `#4`, then pings `@commands` at `#5` to wake it right back up. [Watch the handoff in Graph](docs/images/graph.png).
+[![SwarmBeat board](docs/images/board.png)](docs/images/board.png)
+
+[Graph screenshot](docs/images/graph.png)
 
 > **Why `/swarmit`?** A nod to xQc’s infamous vibe-coding stream—barking _“SWARM IT!”_ until dozens of sub-agents were piling on top of each other, trampling saves, and turning one prompt into a comedy of errors. SwarmBeat keeps the joke and drops the demolition derby with clear roles and replayable handoffs; `/beat` remains available as a deprecated alias.
 
