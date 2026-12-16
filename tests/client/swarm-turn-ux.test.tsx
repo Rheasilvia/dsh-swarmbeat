@@ -1,6 +1,6 @@
 import { act, cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { createElement } from 'react'
+import { createElement, type ComponentProps, type ComponentType } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SwarmMemberView, SwarmProjectionSnapshot } from '@shared'
 import {
@@ -764,6 +764,31 @@ describe('Swarm turn UX, tail waiting, and reactive input placeholder', () => {
     }
   })
 
+  type WaitingProps = ComponentProps<typeof SwarmTurnTailWaiting>
+
+  function waitingElement(overrides: Partial<WaitingProps> & Pick<WaitingProps, 'snapshot' | 't'>) {
+    return <SwarmTurnTailWaiting isLatestTurn sessionRunning={false} {...overrides} />
+  }
+
+  function createTurnTailSlotElement(opts: {
+    readonly component: ComponentType<Record<string, unknown>>
+    readonly turn: unknown
+    readonly seq: number
+    readonly currentList: SessionListSnapshot
+    readonly chatStore: ReturnType<typeof makeChatStore>
+    readonly t: ReturnType<typeof createClientTranslator>
+  }) {
+    return createElement(opts.component, {
+      sessionId: 'sess-1',
+      turn: opts.turn,
+      seq: opts.seq,
+      useSessions: (selector: (list: SessionListSnapshot) => unknown) => selector(opts.currentList),
+      useChat: (selector: (chat: ReturnType<typeof makeChatStore>) => unknown) =>
+        selector(opts.chatStore),
+      t: opts.t,
+    })
+  }
+
   it('formats live waiting elapsed timer from 1s floor across second/minute/hour transitions in en and zh', () => {
     vi.useFakeTimers()
     const baseTime = 1_700_000_000_000
@@ -773,36 +798,14 @@ describe('Swarm turn UX, tail waiting, and reactive input placeholder', () => {
     const snapshot = makeActiveSnapshot()
 
     const { rerender } = render(
-      <SwarmTurnTailWaiting
-        snapshot={snapshot}
-        isLatestTurn
-        sessionRunning={false}
-        waitingSince={baseTime + 2_000}
-        t={enT}
-      />,
+      waitingElement({ snapshot, waitingSince: baseTime + 2_000, t: enT }),
     )
     expect(screen.getByTestId('swarm-turn-tail-elapsed')).toHaveTextContent('1s')
 
-    rerender(
-      <SwarmTurnTailWaiting
-        snapshot={snapshot}
-        isLatestTurn
-        sessionRunning={false}
-        waitingSince={baseTime - 400}
-        t={enT}
-      />,
-    )
+    rerender(waitingElement({ snapshot, waitingSince: baseTime - 400, t: enT }))
     expect(screen.getByTestId('swarm-turn-tail-elapsed')).toHaveTextContent('1s')
 
-    rerender(
-      <SwarmTurnTailWaiting
-        snapshot={snapshot}
-        isLatestTurn
-        sessionRunning={false}
-        waitingSince={baseTime}
-        t={enT}
-      />,
-    )
+    rerender(waitingElement({ snapshot, waitingSince: baseTime, t: enT }))
     expect(screen.getByTestId('swarm-turn-tail-elapsed')).toHaveTextContent('1s')
 
     act(() => {
@@ -820,15 +823,7 @@ describe('Swarm turn UX, tail waiting, and reactive input placeholder', () => {
     })
     expect(screen.getByTestId('swarm-turn-tail-elapsed')).toHaveTextContent('1h 0m 0s')
 
-    rerender(
-      <SwarmTurnTailWaiting
-        snapshot={snapshot}
-        isLatestTurn
-        sessionRunning={false}
-        waitingSince={baseTime + 3_600_000}
-        t={zhT}
-      />,
-    )
+    rerender(waitingElement({ snapshot, waitingSince: baseTime + 3_600_000, t: zhT }))
     expect(screen.getByTestId('swarm-turn-tail-elapsed')).toHaveTextContent('1s')
 
     act(() => {
@@ -850,29 +845,13 @@ describe('Swarm turn UX, tail waiting, and reactive input placeholder', () => {
     const snapshot = makeActiveSnapshot()
     const waitingSince = baseTime - 5_000
 
-    const firstMount = render(
-      <SwarmTurnTailWaiting
-        snapshot={snapshot}
-        isLatestTurn
-        sessionRunning={false}
-        waitingSince={waitingSince}
-        t={enT}
-      />,
-    )
+    const firstMount = render(waitingElement({ snapshot, waitingSince, t: enT }))
     expect(screen.getByTestId('swarm-turn-tail-elapsed')).toHaveTextContent('5s')
 
     firstMount.unmount()
     vi.advanceTimersByTime(70_000)
 
-    const secondMount = render(
-      <SwarmTurnTailWaiting
-        snapshot={snapshot}
-        isLatestTurn
-        sessionRunning={false}
-        waitingSince={waitingSince}
-        t={enT}
-      />,
-    )
+    const secondMount = render(waitingElement({ snapshot, waitingSince, t: enT }))
     expect(screen.getByTestId('swarm-turn-tail-elapsed')).toHaveTextContent('1m 15s')
 
     act(() => {
@@ -881,13 +860,7 @@ describe('Swarm turn UX, tail waiting, and reactive input placeholder', () => {
     expect(screen.getByTestId('swarm-turn-tail-elapsed')).toHaveTextContent('1m 16s')
 
     secondMount.rerender(
-      <SwarmTurnTailWaiting
-        snapshot={snapshot}
-        isLatestTurn
-        sessionRunning={false}
-        waitingSince={baseTime + 71_000 - 12_000}
-        t={enT}
-      />,
+      waitingElement({ snapshot, waitingSince: baseTime + 71_000 - 12_000, t: enT }),
     )
     expect(screen.getByTestId('swarm-turn-tail-elapsed')).toHaveTextContent('12s')
   })
@@ -896,45 +869,19 @@ describe('Swarm turn UX, tail waiting, and reactive input placeholder', () => {
     const enT = createClientTranslator('en')
     const snapshot = makeActiveSnapshot()
 
-    const { rerender } = render(
-      <SwarmTurnTailWaiting snapshot={snapshot} isLatestTurn sessionRunning={false} t={enT} />,
-    )
+    const { rerender } = render(waitingElement({ snapshot, t: enT }))
     expect(screen.getByTestId('swarm-turn-tail-waiting')).toHaveTextContent(
       'Workers running: @api…',
     )
     expect(screen.queryByTestId('swarm-turn-tail-elapsed')).toBeNull()
 
-    rerender(
-      <SwarmTurnTailWaiting
-        snapshot={snapshot}
-        isLatestTurn
-        sessionRunning={false}
-        waitingSince={undefined}
-        t={enT}
-      />,
-    )
+    rerender(waitingElement({ snapshot, waitingSince: undefined, t: enT }))
     expect(screen.queryByTestId('swarm-turn-tail-elapsed')).toBeNull()
 
-    rerender(
-      <SwarmTurnTailWaiting
-        snapshot={snapshot}
-        isLatestTurn
-        sessionRunning={false}
-        waitingSince={Number.NaN}
-        t={enT}
-      />,
-    )
+    rerender(waitingElement({ snapshot, waitingSince: Number.NaN, t: enT }))
     expect(screen.queryByTestId('swarm-turn-tail-elapsed')).toBeNull()
 
-    rerender(
-      <SwarmTurnTailWaiting
-        snapshot={snapshot}
-        isLatestTurn
-        sessionRunning={false}
-        waitingSince={Number.POSITIVE_INFINITY}
-        t={enT}
-      />,
-    )
+    rerender(waitingElement({ snapshot, waitingSince: Number.POSITIVE_INFINITY, t: enT }))
     expect(screen.queryByTestId('swarm-turn-tail-elapsed')).toBeNull()
   })
 
@@ -960,17 +907,18 @@ describe('Swarm turn UX, tail waiting, and reactive input placeholder', () => {
           entry.descriptor.name === 'conversation.chat.turnTail' &&
           entry.descriptor.id === 'agy-swarm-waiting',
       )!
-
-      const closedView = render(
-        createElement(turnTailSlot.component, {
-          sessionId: 'sess-1',
-          turn: closedTurn,
+      const enT = createClientTranslator('en')
+      const slotElement = (turn: unknown) =>
+        createTurnTailSlotElement({
+          component: turnTailSlot.component,
+          turn,
           seq: 8,
-          useSessions: (selector: (list: SessionListSnapshot) => unknown) => selector(currentList),
-          useChat: (selector: (chat: typeof chatStore) => unknown) => selector(chatStore),
-          t: createClientTranslator('en'),
-        }),
-      )
+          currentList,
+          chatStore,
+          t: enT,
+        })
+
+      const closedView = render(slotElement(closedTurn))
       expect(within(closedView.container).getByTestId('swarm-turn-tail-elapsed')).toHaveTextContent(
         '4s',
       )
@@ -982,31 +930,13 @@ describe('Swarm turn UX, tail waiting, and reactive input placeholder', () => {
         '5s',
       )
 
-      closedView.rerender(
-        createElement(turnTailSlot.component, {
-          sessionId: 'sess-1',
-          turn: { ...closedTurn, end: undefined },
-          seq: 8,
-          useSessions: (selector: (list: SessionListSnapshot) => unknown) => selector(currentList),
-          useChat: (selector: (chat: typeof chatStore) => unknown) => selector(chatStore),
-          t: createClientTranslator('en'),
-        }),
-      )
+      closedView.rerender(slotElement({ ...closedTurn, end: undefined }))
       expect(
         within(closedView.container).getByTestId('swarm-turn-tail-waiting'),
       ).toBeInTheDocument()
       expect(within(closedView.container).queryByTestId('swarm-turn-tail-elapsed')).toBeNull()
 
-      closedView.rerender(
-        createElement(turnTailSlot.component, {
-          sessionId: 'sess-1',
-          turn: { ...closedTurn, status: 'unknown' as const },
-          seq: 8,
-          useSessions: (selector: (list: SessionListSnapshot) => unknown) => selector(currentList),
-          useChat: (selector: (chat: typeof chatStore) => unknown) => selector(chatStore),
-          t: createClientTranslator('en'),
-        }),
-      )
+      closedView.rerender(slotElement({ ...closedTurn, status: 'unknown' as const }))
       expect(
         within(closedView.container).getByTestId('swarm-turn-tail-waiting'),
       ).toBeInTheDocument()
@@ -1026,85 +956,36 @@ describe('Swarm turn UX, tail waiting, and reactive input placeholder', () => {
       members: activeSnapshot.members.map((member) => ({ ...member, state: 'waiting' as const })),
     })
     const waitingSince = baseTime - 2_000
+    const renderWaiting = (overrides: Partial<WaitingProps> = {}) =>
+      waitingElement({
+        snapshot: activeSnapshot,
+        waitingSince,
+        t: enT,
+        ...overrides,
+      })
 
-    const view = render(
-      <SwarmTurnTailWaiting
-        snapshot={activeSnapshot}
-        isLatestTurn
-        sessionRunning={false}
-        waitingSince={waitingSince}
-        t={enT}
-      />,
-    )
+    const view = render(renderWaiting())
     expect(vi.getTimerCount()).toBe(1)
 
-    view.rerender(
-      <SwarmTurnTailWaiting
-        snapshot={activeSnapshot}
-        isLatestTurn
-        sessionRunning
-        waitingSince={waitingSince}
-        t={enT}
-      />,
-    )
+    view.rerender(renderWaiting({ sessionRunning: true }))
     expect(vi.getTimerCount()).toBe(0)
     expect(screen.queryByTestId('swarm-turn-tail-waiting')).toBeNull()
 
-    view.rerender(
-      <SwarmTurnTailWaiting
-        snapshot={activeSnapshot}
-        isLatestTurn
-        sessionRunning={false}
-        waitingSince={waitingSince}
-        t={enT}
-      />,
-    )
+    view.rerender(renderWaiting())
     expect(vi.getTimerCount()).toBe(1)
 
-    view.rerender(
-      <SwarmTurnTailWaiting
-        snapshot={activeSnapshot}
-        isLatestTurn={false}
-        sessionRunning={false}
-        waitingSince={waitingSince}
-        t={enT}
-      />,
-    )
+    view.rerender(renderWaiting({ isLatestTurn: false }))
     expect(vi.getTimerCount()).toBe(0)
     expect(screen.queryByTestId('swarm-turn-tail-waiting')).toBeNull()
 
-    view.rerender(
-      <SwarmTurnTailWaiting
-        snapshot={activeSnapshot}
-        isLatestTurn
-        sessionRunning={false}
-        waitingSince={waitingSince}
-        t={enT}
-      />,
-    )
+    view.rerender(renderWaiting())
     expect(vi.getTimerCount()).toBe(1)
 
-    view.rerender(
-      <SwarmTurnTailWaiting
-        snapshot={noWorkingSnapshot}
-        isLatestTurn
-        sessionRunning={false}
-        waitingSince={waitingSince}
-        t={enT}
-      />,
-    )
+    view.rerender(renderWaiting({ snapshot: noWorkingSnapshot }))
     expect(vi.getTimerCount()).toBe(0)
     expect(screen.queryByTestId('swarm-turn-tail-waiting')).toBeNull()
 
-    view.rerender(
-      <SwarmTurnTailWaiting
-        snapshot={activeSnapshot}
-        isLatestTurn
-        sessionRunning={false}
-        waitingSince={waitingSince}
-        t={enT}
-      />,
-    )
+    view.rerender(renderWaiting())
     expect(vi.getTimerCount()).toBe(1)
 
     view.unmount()
@@ -1115,13 +996,11 @@ describe('Swarm turn UX, tail waiting, and reactive input placeholder', () => {
     const enT = createClientTranslator('en')
     const { container } = render(
       <main>
-        <SwarmTurnTailWaiting
-          snapshot={makeActiveSnapshot()}
-          isLatestTurn
-          sessionRunning={false}
-          waitingSince={Date.now() - 5_000}
-          t={enT}
-        />
+        {waitingElement({
+          snapshot: makeActiveSnapshot(),
+          waitingSince: Date.now() - 5_000,
+          t: enT,
+        })}
       </main>,
     )
 
