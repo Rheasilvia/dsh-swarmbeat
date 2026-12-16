@@ -21,6 +21,21 @@ export const SWARM_MEMBER_PHASES = [
 export const SWARM_WAKE_MODES = ['working', 'mentions', 'anything'] as const
 export const SWARM_WORKSPACE_MODES = ['inherit', 'share', 'branch'] as const
 export const SWARM_PROMPT_VARIANTS = ['base', 'coordination', 'sizing'] as const
+export const SWARM_PLUGIN_CONFIG_DEFAULTS = {
+  enabled: true,
+  dataDir: '.swarm-data',
+  maxLiveWorkers: SWARM_MAX_LIVE_WORKERS_DEFAULT,
+  defaultWorkspaceMode: 'inherit',
+  channels: true,
+  variant: 'base',
+} as const satisfies {
+  readonly enabled: boolean
+  readonly dataDir: string
+  readonly maxLiveWorkers: number
+  readonly defaultWorkspaceMode: (typeof SWARM_WORKSPACE_MODES)[number]
+  readonly channels: boolean
+  readonly variant: (typeof SWARM_PROMPT_VARIANTS)[number]
+}
 export const SWARM_PRIMARY_COMMAND = 'swarmit'
 export const SWARM_DEPRECATED_COMMAND = 'beat'
 export const SWARM_SETTINGS_SUBCOMMAND = 'settings'

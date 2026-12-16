@@ -119,6 +119,28 @@ function readRuntimePromptText(
   return typeof raw === 'string' ? raw : ''
 }
 
+async function runMockTurn(
+  handle: MockAgentHandle,
+  turn = 1,
+  work?: () => Promise<unknown>,
+): Promise<void> {
+  for (const listener of handle.sessionEventListeners) {
+    listener(handle.agent.session, { type: 'turn/start', data: { turn } })
+  }
+  if (work !== undefined) {
+    await work()
+  }
+  for (const listener of handle.stopListeners) {
+    await listener({ agent: handle.agent, turn, signal: new AbortController().signal })
+  }
+  for (const listener of handle.sessionEventListeners) {
+    listener(handle.agent.session, {
+      type: 'turn/end',
+      data: { turn, reason: { kind: 'completed' } },
+    })
+  }
+}
+
 function initGitWorkspace(dir: string): void {
   const env: NodeJS.ProcessEnv = { ...process.env }
   for (const key of HOST_GIT_ENV_OVERRIDES) {
@@ -8492,21 +8514,11 @@ describe('host package', () => {
       signal: new AbortController().signal,
       concludeTurn: vi.fn(),
     } as unknown as ToolRunContext
-    for (const listener of sessionA.sessionEventListeners) {
-      listener(sessionA.agent.session, { type: 'turn/start', data: { turn: 1 } })
-    }
-    await sessionA.tools
-      .get('swarm')!
-      .execute({ action: 'add', name: 'worker-a', brief: 'work in A' }, execA)
-    for (const listener of sessionA.stopListeners) {
-      await listener({ agent: sessionA.agent, turn: 1, signal: new AbortController().signal })
-    }
-    for (const listener of sessionA.sessionEventListeners) {
-      listener(sessionA.agent.session, {
-        type: 'turn/end',
-        data: { turn: 1, reason: { kind: 'completed' } },
-      })
-    }
+    await runMockTurn(sessionA, 1, () =>
+      sessionA.tools
+        .get('swarm')!
+        .execute({ action: 'add', name: 'worker-a', brief: 'work in A' }, execA),
+    )
 
     commitVolatileConfig(fork, {
       enabled: true,
@@ -8575,18 +8587,7 @@ describe('host package', () => {
       signal: new AbortController().signal,
       concludeTurn: vi.fn(),
     } as unknown as ToolRunContext
-    for (const listener of sessionB.sessionEventListeners) {
-      listener(sessionB.agent.session, { type: 'turn/start', data: { turn: 1 } })
-    }
-    for (const listener of sessionB.stopListeners) {
-      await listener({ agent: sessionB.agent, turn: 1, signal: new AbortController().signal })
-    }
-    for (const listener of sessionB.sessionEventListeners) {
-      listener(sessionB.agent.session, {
-        type: 'turn/end',
-        data: { turn: 1, reason: { kind: 'completed' } },
-      })
-    }
+    await runMockTurn(sessionB, 1)
     expect(
       await sessionB.tools
         .get('post_message')!
@@ -8695,21 +8696,11 @@ describe('host package', () => {
       signal: new AbortController().signal,
       concludeTurn: vi.fn(),
     } as unknown as ToolRunContext
-    for (const listener of goalRoot.sessionEventListeners) {
-      listener(goalRoot.agent.session, { type: 'turn/start', data: { turn: 1 } })
-    }
-    await goalRoot.tools
-      .get('swarm')!
-      .execute({ action: 'add', name: 'worker-1', brief: 'check child settings' }, exec)
-    for (const listener of goalRoot.stopListeners) {
-      await listener({ agent: goalRoot.agent, turn: 1, signal: new AbortController().signal })
-    }
-    for (const listener of goalRoot.sessionEventListeners) {
-      listener(goalRoot.agent.session, {
-        type: 'turn/end',
-        data: { turn: 1, reason: { kind: 'completed' } },
-      })
-    }
+    await runMockTurn(goalRoot, 1, () =>
+      goalRoot.tools
+        .get('swarm')!
+        .execute({ action: 'add', name: 'worker-1', brief: 'check child settings' }, exec),
+    )
 
     const spawnedWorkerId = mock.activations.find((entry) => entry.name === 'worker-1')?.childId
     expect(spawnedWorkerId).toBeDefined()

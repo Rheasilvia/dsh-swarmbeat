@@ -16,6 +16,7 @@ import {
   usePlaygroundPreferences,
   type PlaygroundPreferencesStore,
 } from '@playground/preferences'
+import { applyMockSettingsMutation, createMockSettingsFormState } from '@playground/settings-mock'
 import { expectNoA11yViolations } from '../client/helpers/a11y-helper.ts'
 
 function PlaygroundPrefsHarness({ store }: { readonly store: PlaygroundPreferencesStore }) {
@@ -253,5 +254,39 @@ describe('SwarmPlaygroundWorkbench and playground preferences', () => {
       '无法保存设置（可能被命令行 --patch 覆盖或已被并发修改）。',
     )
     await expectNoA11yViolations(rendered.container)
+  })
+
+  it('rejects non-integer, out-of-range, and invalid enum ops in Playground mock settings mutations while accepting inclusive bounds', () => {
+    const initial = createMockSettingsFormState('writable')
+
+    for (const badOp of [
+      { op: 'set', path: ['maxLiveWorkers'], value: 0 },
+      { op: 'set', path: ['maxLiveWorkers'], value: 33 },
+      { op: 'set', path: ['maxLiveWorkers'], value: 3.5 },
+      { op: 'set', path: ['defaultWorkspaceMode'], value: 'invalid' },
+      { op: 'set', path: ['variant'], value: 'unknown' },
+    ] as const) {
+      const result = applyMockSettingsMutation(initial, [badOp], initial.snapshot.revision)
+      expect(result.accepted).toBe(false)
+      expect(result.nextState).toBe(initial)
+    }
+
+    const minAccepted = applyMockSettingsMutation(
+      initial,
+      [{ op: 'set', path: ['maxLiveWorkers'], value: 1 }],
+      initial.snapshot.revision,
+    )
+    expect(minAccepted.accepted).toBe(true)
+    expect(minAccepted.nextState.snapshot.value?.maxLiveWorkers).toBe(1)
+    expect(minAccepted.nextState.snapshot.revision).toBe(2)
+
+    const maxAccepted = applyMockSettingsMutation(
+      minAccepted.nextState,
+      [{ op: 'set', path: ['maxLiveWorkers'], value: 32 }],
+      minAccepted.nextState.snapshot.revision,
+    )
+    expect(maxAccepted.accepted).toBe(true)
+    expect(maxAccepted.nextState.snapshot.value?.maxLiveWorkers).toBe(32)
+    expect(maxAccepted.nextState.snapshot.revision).toBe(3)
   })
 })

@@ -286,6 +286,10 @@ it('documents /swarmit settings, two-tier config semantics, --patch refusal, and
         '$DSH_HOME/profiles/<name>/cordis.patch.yml',
         '$DSH_HOME/cordis.patch.yml',
         '$DSH_HOME/agy-swarm/',
+        'SettingsForms',
+        'autoGenerate: true',
+        'ctx.configForms',
+        'do not yet render `autoGenerate` schema forms',
       ],
     ],
     [
@@ -305,6 +309,10 @@ it('documents /swarmit settings, two-tier config semantics, --patch refusal, and
         '$DSH_HOME/profiles/<name>/cordis.patch.yml',
         '$DSH_HOME/cordis.patch.yml',
         '$DSH_HOME/agy-swarm/',
+        'SettingsForms',
+        'autoGenerate: true',
+        'ctx.configForms',
+        '尚未渲染 `autoGenerate` 模式表单',
       ],
     ],
     [
@@ -322,6 +330,10 @@ it('documents /swarmit settings, two-tier config semantics, --patch refusal, and
         '$DSH_HOME/profiles/<name>/cordis.patch.yml',
         '$DSH_HOME/cordis.patch.yml',
         '$DSH_HOME/agy-swarm/',
+        'SettingsForms',
+        'autoGenerate: true',
+        'ctx.configForms',
+        'do not yet render `autoGenerate` schema forms',
       ],
     ],
     [
@@ -339,6 +351,10 @@ it('documents /swarmit settings, two-tier config semantics, --patch refusal, and
         '$DSH_HOME/profiles/<name>/cordis.patch.yml',
         '$DSH_HOME/cordis.patch.yml',
         '$DSH_HOME/agy-swarm/',
+        'SettingsForms',
+        'autoGenerate: true',
+        'ctx.configForms',
+        '尚未渲染 `autoGenerate` 模式表单',
       ],
     ],
   ] as const) {
@@ -346,6 +362,38 @@ it('documents /swarmit settings, two-tier config semantics, --patch refusal, and
     for (const token of required) {
       expect(content, `${file} missing ${token}`).toContain(token)
     }
+    for (const staleClaim of [
+      'built-in **Plugins** settings page',
+      'built-in plugin settings',
+      'reset SwarmBeat in DSH plugin settings',
+      'stay synced with DSH plugin settings',
+      '内置的「插件」设置页',
+      '内置插件设置同步',
+      '在 DSH 插件设置中重置',
+    ]) {
+      expect(content, `${file} should not contain stale claim: ${staleClaim}`).not.toContain(
+        staleClaim,
+      )
+    }
+  }
+
+  const adr0024 = read('docs/adr/0024-in-chat-settings-and-volatile-profile-config.md')
+  for (const token of [
+    'autoGenerate: true',
+    'ctx.configForms',
+    '0.2.2-rc.5',
+    '0.3.0-rc.2',
+    'do not yet render `autoGenerate` schema forms',
+    'test:pack-smoke',
+    'test:desktop',
+    'test-install-sources.ts',
+  ]) {
+    expect(adr0024, `ADR-0024 missing ${token}`).toContain(token)
+  }
+  for (const staleClaim of ["DSH's built-in plugin settings", 'local DSH checkout stops at']) {
+    expect(adr0024, `ADR-0024 should not contain stale claim: ${staleClaim}`).not.toContain(
+      staleClaim,
+    )
   }
 
   for (const file of ['locale/commands/en.json', 'locale/commands/zh.json']) {

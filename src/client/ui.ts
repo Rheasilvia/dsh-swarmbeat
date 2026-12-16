@@ -14,6 +14,7 @@ export {
   type SwarmSettingsPopoverProps,
 } from './features/session/SwarmSettingsPopover.tsx'
 export {
+  assignSwarmSettingsField,
   DEFAULT_SWARM_SETTINGS_VALUES,
   type SwarmSettingsFormSnapshot,
   type SwarmSettingsMutationOp,
