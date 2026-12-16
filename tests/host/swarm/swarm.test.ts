@@ -54,7 +54,7 @@ function expectAddError(
     | 'source_unavailable'
     | 'no_ended_turn'
     | 'fork_boundary_unsupported',
-  reasonPattern?: RegExp,
+  reasonPattern?: string | RegExp,
 ): void {
   expect(Object.keys(result).sort()).toEqual(['code', 'ok', 'reason'])
   expect(result.ok).toBe(false)
@@ -63,7 +63,9 @@ function expectAddError(
   }
   expect(result.code).toBe(code)
   expect(typeof result.reason).toBe('string')
-  if (reasonPattern !== undefined) {
+  if (typeof reasonPattern === 'string') {
+    expect(result.reason).toBe(reasonPattern)
+  } else if (reasonPattern !== undefined) {
     expect(result.reason).toMatch(reasonPattern)
   } else {
     expect(result.reason.length).toBeGreaterThan(0)
@@ -287,19 +289,19 @@ describe('swarm package', () => {
       await orchestrator.executeTool('coordinator', 'swarm', {
         action: 'add',
         name: 'bad',
-        n: 2,
+        n: 3,
         tasks: ['a', 'b'],
-        brief: 'conflict',
+        brief: 'mismatch',
       }),
       'invalid_request',
-      /tasks or n/i,
+      'n (3) must match len(tasks) (2), or omit n',
     )
 
     expectAddError(
       await orchestrator.executeTool('coordinator', 'swarm', {
         action: 'add',
-        name: 'bad--name',
-        brief: 'double dash',
+        name: '--bad-name',
+        brief: 'leading double dash',
       }),
       'invalid_request',
       /invalid worker name/i,
@@ -1353,12 +1355,15 @@ describe('swarm package', () => {
     const initialState = { createCalls: 0, head: 0, stateChanges: 0, liveWorkers: 0 }
     const invalidNamePayloads = [
       { action: 'add', name: '', brief: 'empty name' },
-      { action: 'add', name: 'bad--name', brief: 'double dash' },
+      { action: 'add', name: '--bad', brief: 'leading double dash' },
+      { action: 'add', name: '_bad', brief: 'leading underscore' },
       { action: 'add', name: 'all', brief: 'reserved name' },
       { action: 'add', name: 'All', brief: 'mixed-case reserved name' },
       { action: 'add', name: 'coordinator', brief: 'reserved coordinator' },
       { action: 'add', name: 'coordinator-1', brief: 'reserved prefix' },
+      { action: 'add', name: 'coordinator--1', brief: 'reserved coordinator hyphen prefix' },
       { action: 'add', name: 'coordinator', n: 2, brief: 'reserved group' },
+      { action: 'add', name: 'a'.repeat(25), brief: 'exceeds 24 chars' },
       { action: 'add', name: 'a'.repeat(22), n: 10, brief: 'batch suffix exceeds 24 chars' },
     ]
     for (const payload of invalidNamePayloads) {
@@ -1485,7 +1490,7 @@ describe('swarm package', () => {
 
     const forkBadName = await orchestrator.executeTool('coordinator', 'swarm', {
       action: 'add',
-      name: 'bad--fork',
+      name: '--bad-fork',
       fork: 'coordinator',
       brief: 'fork with bad name',
     })
@@ -4053,5 +4058,258 @@ describe('swarm package', () => {
       vi.useRealTimers()
       vi.resetModules()
     }
+  })
+
+  it('accepts consecutive hyphens in member names and matching n with tasks while rejecting mismatches atomically', async () => {
+    const root = createTempDir()
+    dirs.push(root)
+    const swarmDir = join(root, 'swarm-naming-and-n-tasks')
+    const base = new ScriptedSwarmAdapter({
+      swarmDir,
+      workspaceRoot: root,
+      models: ['mock-fast'],
+    })
+    let createCalls = 0
+    let listModelsCalls = 0
+    let stateChanges = 0
+    const adapter = wrapScriptedAdapter(base, {
+      createMember: (spec) => {
+        createCalls += 1
+        return base.createMember(spec)
+      },
+      listModels: () => {
+        listModelsCalls += 1
+        return base.listModels()
+      },
+      onStateChanged: () => {
+        stateChanges += 1
+      },
+    })
+    const orchestrator = new SwarmOrchestrator({
+      dir: swarmDir,
+      swarmId: 's-naming-batch',
+      workspaceRoot: root,
+      maxLiveWorkers: 8,
+      adapter,
+    })
+    swarms.push(orchestrator)
+
+    orchestrator.ensureCoordinator({ model: 'mock-fast' })
+    orchestrator.onTurnStart('coordinator')
+    stateChanges = 0
+
+    const mismatchRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'batch',
+      n: 3,
+      tasks: ['slice one', 'slice two'],
+      brief: 'mismatch check',
+    })
+    expectAddError(mismatchRes, 'invalid_request', 'n (3) must match len(tasks) (2), or omit n')
+    expect(createCalls).toBe(0)
+    expect(listModelsCalls).toBe(0)
+    expect(stateChanges).toBe(0)
+    expect(orchestrator.board.head).toBe(0)
+    expect(orchestrator.board.liveWorkerCount()).toBe(0)
+
+    const emptyTasksWithNRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'batch',
+      n: 2,
+      tasks: [],
+      brief: 'empty tasks mismatch',
+    })
+    expectAddError(
+      emptyTasksWithNRes,
+      'invalid_request',
+      'n (2) must match len(tasks) (0), or omit n',
+    )
+    expect(createCalls).toBe(0)
+    expect(listModelsCalls).toBe(0)
+    expect(stateChanges).toBe(0)
+    expect(orchestrator.board.head).toBe(0)
+
+    const hyphenRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'Api--V2',
+      brief: 'Handle api--v2 routes',
+    })
+    expect(hyphenRes).toMatchObject({
+      ok: true,
+      members: [{ name: 'api--v2' }],
+    })
+    expect(orchestrator.board.member('api--v2')).not.toBeNull()
+
+    const dupHyphenRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'api--v2',
+      brief: 'duplicate',
+    })
+    expectAddError(dupHyphenRes, 'invalid_request', /already has a member/)
+
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'kill',
+      name: 'api--v2',
+    })
+    const reuseKilledRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'api--v2',
+      brief: 'reuse killed',
+    })
+    expectAddError(reuseKilledRes, 'invalid_request', /killed names cannot be reused/)
+
+    const matchingRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'slice--w',
+      n: 2,
+      tasks: ['part a', 'part b'],
+      brief: 'Run assigned slices',
+    })
+    expect(matchingRes).toMatchObject({
+      ok: true,
+      members: [{ name: 'slice--w-1' }, { name: 'slice--w-2' }],
+    })
+
+    const posts = orchestrator.board.posts()
+    expect(posts.find((p) => p.text.startsWith('@slice--w-1 '))?.text).toBe(
+      '@slice--w-1 Run assigned slices\n\nAssigned slice: part a',
+    )
+    expect(posts.find((p) => p.text.startsWith('@slice--w-2 '))?.text).toBe(
+      '@slice--w-2 Run assigned slices\n\nAssigned slice: part b',
+    )
+
+    const createsBeforeEmptyTask = createCalls
+    const listModelsBeforeEmptyTask = listModelsCalls
+    const stateChangesBeforeEmptyTask = stateChanges
+    const headBeforeEmptyTask = orchestrator.board.head
+    const liveBeforeEmptyTask = orchestrator.board.liveWorkerCount()
+
+    for (const badPayload of [
+      {
+        action: 'add',
+        name: 'empty-0',
+        tasks: [''],
+        brief: 'empty first task',
+      },
+      {
+        action: 'add',
+        name: 'empty-1',
+        tasks: ['valid slice', '   \t\n  '],
+        brief: 'whitespace second task',
+      },
+      {
+        action: 'add',
+        name: 'empty-with-n',
+        n: 2,
+        tasks: ['valid slice', '   '],
+        brief: 'whitespace task with matching n',
+      },
+      {
+        action: 'add',
+        name: 'null-task',
+        n: 2,
+        tasks: ['valid slice', null],
+        brief: 'null task entry',
+      },
+    ]) {
+      const expectedIndex = badPayload.tasks.length - 1
+      const emptyTaskRes = await orchestrator.executeTool('coordinator', 'swarm', badPayload)
+      expectAddError(
+        emptyTaskRes,
+        'invalid_request',
+        `tasks[${String(expectedIndex)}] is empty: every worker needs an assignment`,
+      )
+      expect(createCalls).toBe(createsBeforeEmptyTask)
+      expect(listModelsCalls).toBe(listModelsBeforeEmptyTask)
+      expect(stateChanges).toBe(stateChangesBeforeEmptyTask)
+      expect(orchestrator.board.head).toBe(headBeforeEmptyTask)
+      expect(orchestrator.board.liveWorkerCount()).toBe(liveBeforeEmptyTask)
+    }
+  })
+
+  it('appends modulo-sharding guidance only for pure homogeneous pools (n > 1 without tasks)', async () => {
+    const root = createTempDir()
+    dirs.push(root)
+    const swarmDir = join(root, 'swarm-homogeneous-sharding')
+    const base = new ScriptedSwarmAdapter({
+      swarmDir,
+      workspaceRoot: root,
+      models: ['mock-fast'],
+    })
+    const createdBriefs = new Map<string, string>()
+    const deliveredAssignments = new Map<string, string>()
+    const adapter = wrapScriptedAdapter(base, {
+      createMember: (spec) => {
+        createdBriefs.set(spec.name, spec.brief)
+        return base.createMember(spec)
+      },
+      deliverTurn: (member, delivery) => {
+        if (delivery.kind === 'assignment') {
+          deliveredAssignments.set(member.name, delivery.text)
+        }
+        return base.deliverTurn(member, delivery)
+      },
+    })
+    const orchestrator = new SwarmOrchestrator({
+      dir: swarmDir,
+      swarmId: 's-sharding',
+      workspaceRoot: root,
+      maxLiveWorkers: 8,
+      adapter,
+    })
+    swarms.push(orchestrator)
+
+    orchestrator.ensureCoordinator({ model: 'mock-fast' })
+    orchestrator.onTurnStart('coordinator')
+
+    const poolRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'Pool--A',
+      n: 3,
+      brief: 'Process queued files',
+    })
+    expect(poolRes).toMatchObject({
+      ok: true,
+      members: [{ name: 'pool--a-1' }, { name: 'pool--a-2' }, { name: 'pool--a-3' }],
+    })
+
+    await Promise.resolve()
+    const posts = orchestrator.board.posts()
+    for (const index of [1, 2, 3]) {
+      const memberName = `pool--a-${String(index)}`
+      const expectedBrief = `Process queued files\n\ncopy ${String(index)} of 3 in the @pool--a group; when sharding a directory, list, or stream of @pool--a posts without per-worker assignments, take items where 0-based index mod 3 == ${String(index - 1)} unless directed otherwise`
+      expect(createdBriefs.get(memberName)).toBe(expectedBrief)
+      expect(deliveredAssignments.get(memberName)).toBe(expectedBrief)
+      expect(posts.find((p) => p.text.startsWith(`@${memberName} `))?.text).toBe(
+        `@${memberName} ${expectedBrief}`,
+      )
+    }
+
+    const soloRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'solo',
+      n: 1,
+      brief: 'Single copy task',
+    })
+    expect(soloRes).toMatchObject({
+      ok: true,
+      members: [{ name: 'solo-1' }],
+    })
+    expect(createdBriefs.get('solo-1')).toBe('Single copy task')
+    expect(orchestrator.board.posts().find((p) => p.text.startsWith('@solo-1 '))?.text).toBe(
+      '@solo-1 Single copy task',
+    )
+
+    const emptyTasksRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'empty-tasks-solo',
+      tasks: [],
+      brief: 'Standalone task',
+    })
+    expect(emptyTasksRes).toMatchObject({
+      ok: true,
+      members: [{ name: 'empty-tasks-solo' }],
+    })
+    expect(createdBriefs.get('empty-tasks-solo')).toBe('Standalone task')
   })
 })
