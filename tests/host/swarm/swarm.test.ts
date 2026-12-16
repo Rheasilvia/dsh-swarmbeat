@@ -116,7 +116,9 @@ function wrapScriptedAdapter(
     captureForkCursor: (source) => base.captureForkCursor(source),
     prepareForkSnapshot: (cursor) => base.prepareForkSnapshot(cursor),
     deliverTurn: (member, delivery) => base.deliverTurn(member, delivery),
-    switchModel: (member, model, notice) => base.switchModel(member, model, notice),
+    injectNotice: (member, notice, options) => base.injectNotice(member, notice, options),
+    switchModel: (member, model, notice, options) =>
+      base.switchModel(member, model, notice, options),
     stopMember: (member) => base.stopMember(member),
     cleanupFailedMember: (memberName) => base.cleanupFailedMember(memberName),
     listModels: () => base.listModels(),
@@ -328,7 +330,7 @@ describe('swarm package', () => {
         name: 'worker-2',
         model: 'mock-backup',
       }),
-    ).rejects.toThrow(/own model/)
+    ).rejects.toThrow('you cannot switch @worker-2; you may switch only the workers you added')
 
     await expect(
       orchestrator.executeTool('worker-1', 'swarm', {
@@ -431,19 +433,40 @@ describe('swarm package', () => {
         name: 'alpha',
         model: 'mock-backup',
       }),
-    ).rejects.toThrow(/working/i)
+    ).rejects.toThrow('worker "alpha" is mid-turn; switch its model once status shows it waiting')
 
     await orchestrator.executeTool('alpha', 'swarm_wait', { since: orchestrator.board.head })
-    await orchestrator.executeTool('coordinator', 'swarm', {
+    const switchResult = await orchestrator.executeTool('coordinator', 'swarm', {
       action: 'model',
       name: 'alpha',
       model: 'mock-backup',
+    })
+    expect(switchResult).toMatchObject({
+      ok: true,
+      name: 'alpha',
+      model: 'mock-backup',
+      targets: ['alpha'],
+      results: [{ name: 'alpha', model: 'mock-backup', conversation_id: initialConvId }],
+      conversation_id: initialConvId,
     })
 
     const switched = orchestrator.board.member('alpha')
     expect(switched?.model).toBe('mock-backup')
     expect(switched?.conversation_id).toBe(initialConvId)
-    expect(wakes.some((w) => w.member === 'alpha')).toBe(true)
+    expect(switched?.status).toBe('waiting')
+    expect(switched?.wake_mode).toBe('mentions')
+    expect(switched?.wait_since).toBe(orchestrator.board.head)
+    expect(orchestrator.board.posts().some((p) => p.text.includes('Model switched:'))).toBe(false)
+    expect(
+      adapter
+        .getConversationsSnapshot()
+        ['alpha']?.messages.some(
+          (m) =>
+            m.meta?.['kind'] === 'model_switch' &&
+            m.content ===
+              'coordinator switched you to the model mock-backup. If your assignment is unfinished, carry on with it where you left off; otherwise call swarm_wait.',
+        ),
+    ).toBe(true)
 
     orchestrator.board.markRead('alpha', orchestrator.board.head)
     orchestrator.board.transitionMember('alpha', {
@@ -517,9 +540,10 @@ describe('swarm package', () => {
       .getConversationsSnapshot()
       ['worker-a']?.messages.filter((m) => m.meta?.['kind'] === 'model_switch')
       .map((m) => m.content)
-    expect(notices).toHaveLength(2)
-    expect(notices?.[0]).toContain('You switched to the model mock-backup')
-    expect(notices?.[1]).toContain('coordinator switched you to the model mock-fast')
+    expect(notices).toEqual([
+      'You switched to the model mock-backup. If your assignment is unfinished, carry on with it where you left off; otherwise call swarm_wait.',
+      'coordinator switched you to the model mock-fast. If your assignment is unfinished, carry on with it where you left off; otherwise call swarm_wait.',
+    ])
   })
 
   it('rolls back pending member and share workspace on failed spawn and re-attaches coordinator on reload', async () => {
@@ -2800,7 +2824,9 @@ describe('swarm package', () => {
       createCoordinator: (spec) => base.createCoordinator(spec),
       createMember: (spec) => base.createMember(spec),
       deliverTurn: (member, delivery) => base.deliverTurn(member, delivery),
-      switchModel: (member, model, notice) => base.switchModel(member, model, notice),
+      injectNotice: (member, notice, options) => base.injectNotice(member, notice, options),
+      switchModel: (member, model, notice, options) =>
+        base.switchModel(member, model, notice, options),
       stopMember: (member) => base.stopMember(member),
       cleanupFailedMember: (memberName) => base.cleanupFailedMember(memberName),
       listModels: () => base.listModels(),
@@ -4311,6 +4337,301 @@ describe('swarm package', () => {
       members: [{ name: 'empty-tasks-solo' }],
     })
     expect(createdBriefs.get('empty-tasks-solo')).toBe('Standalone task')
+  })
+
+  it('resolves group/all/@name targets for swarm model, validates all before mutating, permits monitor/narrator self-switches, and writes zero board posts', async () => {
+    const root = createTempDir()
+    dirs.push(root)
+    const swarmDir = join(root, 'swarm-model-matrix')
+    const switchCalls: Array<{
+      readonly name: string
+      readonly model: string
+      readonly notice: string
+      readonly isSelf: boolean | undefined
+    }> = []
+    const base = new ScriptedSwarmAdapter({
+      swarmDir,
+      workspaceRoot: root,
+      models: ['mock-fast', 'mock-backup'],
+    })
+    const adapter = wrapScriptedAdapter(base, {
+      switchModel: (member, model, notice, options) => {
+        switchCalls.push({ name: member.name, model, notice, isSelf: options?.isSelf })
+        return base.switchModel(member, model, notice, options)
+      },
+    })
+    const orchestrator = new SwarmOrchestrator({
+      dir: swarmDir,
+      swarmId: 's-model-matrix',
+      workspaceRoot: root,
+      maxLiveWorkers: 12,
+      adapter,
+    })
+    swarms.push(orchestrator)
+
+    orchestrator.ensureCoordinator({ model: 'mock-fast' })
+    orchestrator.onTurnStart('coordinator')
+
+    const emptyAllCoord = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'model',
+      name: 'all',
+      model: 'mock-backup',
+    })
+    expect(emptyAllCoord).toMatchObject({
+      ok: true,
+      name: 'all',
+      model: 'mock-backup',
+      targets: [],
+      results: [],
+      conversation_id: null,
+    })
+    expect(switchCalls).toHaveLength(0)
+
+    await expect(
+      orchestrator.executeTool('coordinator', 'swarm', { action: 'model', name: '   ' }),
+    ).rejects.toThrow('model is required when switching your own model')
+
+    const coordSelf = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'model',
+      name: '',
+      model: 'mock-backup',
+    })
+    expect(coordSelf).toMatchObject({
+      ok: true,
+      name: 'coordinator',
+      model: 'mock-backup',
+      targets: ['coordinator'],
+    })
+    expect(switchCalls.at(-1)).toMatchObject({
+      name: 'coordinator',
+      model: 'mock-backup',
+      isSelf: true,
+      notice:
+        'You switched to the model mock-backup. Continue coordinating the swarm from where you left off.',
+    })
+
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'pool',
+      n: 2,
+      brief: 'pool work',
+    })
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'pool-01',
+      brief: 'zero padded sibling outside numbered group',
+    })
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'stopped-w',
+      brief: 'stopped worker',
+    })
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'dead-w',
+      brief: 'killed worker',
+    })
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'monitor',
+      brief: 'monitor stalls',
+    })
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'narrator',
+      brief: 'write overview',
+    })
+
+    orchestrator.onTurnStart('pool-1')
+    await orchestrator.executeTool('pool-1', 'swarm', {
+      action: 'add',
+      name: 'helper',
+      brief: 'owned helper',
+    })
+    await orchestrator.executeTool('pool-1', 'swarm_wait', { since: 0 })
+    orchestrator.onTurnStart('helper')
+    await orchestrator.executeTool('helper', 'swarm_wait', { since: 0 })
+
+    orchestrator.onTurnStart('pool-2')
+    orchestrator.onTurnStart('pool-01')
+    await orchestrator.executeTool('pool-01', 'swarm_wait', { since: 0 })
+    orchestrator.onTurnStart('stopped-w')
+    orchestrator.board.transitionMember('stopped-w', { type: 'stop', waitSince: 0 })
+    await orchestrator.executeTool('coordinator', 'swarm', { action: 'kill', name: 'dead-w' })
+
+    orchestrator.onTurnStart('monitor')
+    orchestrator.onTurnStart('narrator')
+    await orchestrator.handleTurnError(
+      'monitor',
+      Object.assign(new Error('RESOURCE_EXHAUSTED'), { code: 'quota' }),
+    )
+    await orchestrator.handleTurnError(
+      'narrator',
+      Object.assign(new Error('RESOURCE_EXHAUSTED'), { code: 'quota' }),
+    )
+
+    expect(orchestrator.board.member('monitor')?.paused).toBe(true)
+    expect(orchestrator.board.member('narrator')?.paused).toBe(true)
+
+    const switchCountBeforeFailure = switchCalls.length
+    await expect(
+      orchestrator.executeTool('coordinator', 'swarm', {
+        action: 'model',
+        name: 'pool',
+        model: 'mock-fast',
+      }),
+    ).rejects.toThrow('worker "pool-2" is mid-turn; switch its model once status shows it waiting')
+    expect(switchCalls).toHaveLength(switchCountBeforeFailure)
+    expect(orchestrator.board.member('pool-1')?.model).toBe('mock-backup')
+
+    await orchestrator.executeTool('pool-2', 'swarm_wait', { since: 0 })
+
+    await expect(
+      orchestrator.executeTool('coordinator', 'swarm', {
+        action: 'model',
+        name: 'stopped-w',
+        model: 'mock-fast',
+      }),
+    ).rejects.toThrow(
+      'worker "stopped-w" is stopped and could not be revived; name it on the board to revive it, then switch its model once status shows it waiting',
+    )
+    await expect(
+      orchestrator.executeTool('coordinator', 'swarm', {
+        action: 'model',
+        name: '@dead-w',
+        model: 'mock-fast',
+      }),
+    ).rejects.toThrow('"dead-w" was killed and cannot be revived; add a new worker instead')
+    await expect(
+      orchestrator.executeTool('coordinator', 'swarm', {
+        action: 'model',
+        name: '@missing',
+        model: 'mock-fast',
+      }),
+    ).rejects.toThrow('no swarm member named "missing"')
+    await expect(
+      orchestrator.executeTool('coordinator', 'swarm', {
+        action: 'model',
+        name: 'unmatched',
+        model: 'mock-fast',
+      }),
+    ).rejects.toThrow('no swarm member named "unmatched"')
+
+    await expect(
+      orchestrator.executeTool('monitor', 'swarm', {
+        action: 'model',
+        name: 'pool-1',
+        model: 'mock-fast',
+      }),
+    ).rejects.toThrow('you cannot switch @pool-1; you may switch only the workers you added')
+    await expect(
+      orchestrator.executeTool('narrator', 'swarm', {
+        action: 'model',
+        name: 'pool-1',
+        model: 'mock-fast',
+      }),
+    ).rejects.toThrow('you cannot switch @pool-1; you may switch only the workers you added')
+
+    const monitorEmptyAll = await orchestrator.executeTool('monitor', 'swarm', {
+      action: 'model',
+      name: 'all',
+      model: 'mock-fast',
+    })
+    expect(monitorEmptyAll).toMatchObject({ ok: true, targets: [], results: [] })
+
+    const monitorSelf = await orchestrator.executeTool('monitor', 'swarm', {
+      action: 'model',
+      model: 'mock-fast',
+    })
+    expect(monitorSelf).toMatchObject({ ok: true, name: 'monitor', targets: ['monitor'] })
+    expect(orchestrator.board.member('monitor')?.paused).toBe(false)
+    expect(orchestrator.board.member('monitor')?.phase).toBe('running')
+    expect(switchCalls.at(-1)).toMatchObject({
+      name: 'monitor',
+      isSelf: true,
+      notice:
+        'You switched to the model mock-fast. If your assignment is unfinished, carry on with it where you left off; otherwise call swarm_wait.',
+    })
+
+    const narratorSelf = await orchestrator.executeTool('narrator', 'swarm', {
+      action: 'model',
+      name: '@narrator',
+      model: 'mock-fast',
+    })
+    expect(narratorSelf).toMatchObject({ ok: true, name: 'narrator', targets: ['narrator'] })
+    expect(orchestrator.board.member('narrator')?.paused).toBe(false)
+    expect(orchestrator.board.member('narrator')?.phase).toBe('running')
+
+    const poolSwitch = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'model',
+      name: '@pool',
+      model: 'mock-fast',
+    })
+    expect(poolSwitch).toMatchObject({
+      ok: true,
+      name: '@pool',
+      model: 'mock-fast',
+      targets: ['pool-1', 'pool-2'],
+    })
+    if (!('targets' in poolSwitch)) {
+      throw new Error('expected model switch targets')
+    }
+    expect(poolSwitch.targets).not.toContain('pool-01')
+
+    await expect(
+      orchestrator.executeTool('coordinator', 'swarm', {
+        action: 'model',
+        name: 'all',
+        model: 'mock-fast',
+      }),
+    ).rejects.toThrow(
+      'worker "stopped-w" is stopped and could not be revived; name it on the board to revive it, then switch its model once status shows it waiting',
+    )
+
+    orchestrator.board.transitionMember('stopped-w', { type: 'park', since: 0, mentionsOnly: true })
+    orchestrator.board.transitionMember('pool-2', { type: 'pause_quota', waitSince: 0 })
+
+    const workerAll = await orchestrator.executeTool('pool-1', 'swarm', {
+      action: 'model',
+      name: 'all',
+    })
+    expect(workerAll).toMatchObject({
+      ok: true,
+      name: 'helper',
+      model: 'mock-fast',
+      targets: ['helper'],
+    })
+    expect(switchCalls.at(-1)).toMatchObject({
+      name: 'helper',
+      isSelf: false,
+      notice:
+        '@pool-1 switched you to the model mock-fast. If your assignment is unfinished, carry on with it where you left off; otherwise call swarm_wait.',
+    })
+
+    const coordAll = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'model',
+      name: 'all',
+    })
+    expect(coordAll).toMatchObject({
+      ok: true,
+      name: 'all',
+      model: 'mock-backup',
+      targets: ['pool-1', 'pool-2', 'pool-01', 'stopped-w', 'monitor', 'narrator', 'helper'],
+    })
+    expect(orchestrator.board.member('pool-2')?.paused).toBe(false)
+    expect(orchestrator.board.member('pool-2')?.phase).toBe('running')
+    expect(orchestrator.board.member('pool-2')?.status).toBe('waiting')
+    expect(orchestrator.board.member('pool-2')?.wake_mode).toBe('mentions')
+    expect(orchestrator.board.member('pool-2')?.wait_since).toBe(orchestrator.board.head)
+
+    expect(
+      orchestrator.board
+        .posts()
+        .filter(
+          (p) =>
+            p.agent === 'system' && (/\[quota\]/.test(p.text) || /Model switched:/.test(p.text)),
+        ),
+    ).toHaveLength(0)
   })
 
   it('threads variant and injects active non-main worker channel paragraphs into runtime while keeping protocol identical', async () => {
