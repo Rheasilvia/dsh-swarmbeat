@@ -44,10 +44,18 @@ export type SwarmKillToolOutcome = {
   readonly open_board: string
 }
 
+export interface SwarmModelSwitchResultItem {
+  readonly name: string
+  readonly model: string
+  readonly conversation_id: string | null
+}
+
 export type SwarmModelToolOutcome = {
   readonly ok: true
   readonly name: string
   readonly model: string
+  readonly targets: readonly string[]
+  readonly results: readonly SwarmModelSwitchResultItem[]
   readonly conversation_id: string | null
   readonly open_board: string
 }

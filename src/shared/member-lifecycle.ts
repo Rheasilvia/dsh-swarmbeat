@@ -312,23 +312,20 @@ export function evaluateMemberPostWake(
     readonly seq: number
     readonly agent: string
     readonly text: string
+    readonly control?: unknown
   },
   checks: {
-    readonly isChannelVisible: () => boolean
     readonly concernsMember: (mentionsOnly: boolean) => boolean
   },
 ): MemberPostWakeDecision {
-  if (isMemberWakeBlocked(member, boardFinished)) {
+  if (isMemberWakeBlocked(member, boardFinished) || post.control !== undefined) {
     return { action: 'ignore' }
   }
   if (member.name === post.agent) {
     return { action: 'self_read', seq: Math.max(member.last_read_seq, post.seq) }
   }
   if (member.paused) {
-    if (post.agent === 'system' && /\[quota\]/.test(post.text)) {
-      return { action: 'ignore' }
-    }
-    if (checks.isChannelVisible() && post.seq > member.wait_since) {
+    if (checks.concernsMember(false) && post.seq > member.wait_since) {
       return { action: 'schedule_wake', reason: 'board_moved', triggerSeq: post.seq }
     }
     return { action: 'ignore' }

@@ -63,4 +63,5 @@ export type SettleTurnResult =
 export interface WakeContext {
   readonly reason: string
   readonly triggerSeq: number | null
+  readonly pausedMember?: SwarmMemberRecord
 }

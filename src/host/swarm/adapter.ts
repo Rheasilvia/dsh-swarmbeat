@@ -97,6 +97,10 @@ export interface CreateMemberSpec {
   readonly forkFrom: ForkSourceSpec | null
 }
 
+export interface SwitchModelOptions {
+  readonly isSelf?: boolean
+}
+
 export interface SwarmAgentAdapter {
   createCoordinator?(spec: CreateCoordinatorSpec): CreatedMemberBinding
   createMember(spec: CreateMemberSpec): Promise<CreatedMemberBinding> | CreatedMemberBinding
@@ -105,7 +109,17 @@ export interface SwarmAgentAdapter {
     cursor: CapturedForkCursor,
   ): Promise<ForkBoundaryResult<PreparedForkSnapshot>> | ForkBoundaryResult<PreparedForkSnapshot>
   deliverTurn(member: SwarmMemberRecord, delivery: SwarmTurnDelivery): Promise<void> | void
-  switchModel(member: SwarmMemberRecord, model: string, notice: string): Promise<void> | void
+  injectNotice?(
+    member: SwarmMemberRecord,
+    notice: string,
+    options?: { readonly summary?: string; readonly reason?: string },
+  ): Promise<void> | void
+  switchModel(
+    member: SwarmMemberRecord,
+    model: string,
+    notice: string,
+    options?: SwitchModelOptions,
+  ): Promise<void> | void
   stopMember(member: SwarmMemberRecord): Promise<void> | void
   cleanupFailedMember?(memberName: string): Promise<void> | void
   listModels(): Promise<readonly SwarmModelDescriptor[]> | readonly SwarmModelDescriptor[]

@@ -11,6 +11,7 @@ import type {
   PreparedForkSnapshot,
   SwarmAgentAdapter,
   SwarmTurnDelivery,
+  SwitchModelOptions,
 } from '@host/swarm'
 import {
   flushLiveSession,
@@ -142,7 +143,27 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
     )
   }
 
-  async switchModel(member: SwarmMemberRecord, model: string, notice: string): Promise<void> {
+  async injectNotice(
+    member: SwarmMemberRecord,
+    notice: string,
+    options?: { readonly summary?: string; readonly reason?: string },
+  ): Promise<void> {
+    const agent = await this.ensureLiveAgent(member)
+    if (agent === null) return
+    agent.inject(
+      makeBoardWakeMessage(notice, {
+        ...(options?.summary !== undefined ? { summary: options.summary } : {}),
+        ...(options?.reason !== undefined ? { reason: options.reason } : {}),
+      }),
+    )
+  }
+
+  async switchModel(
+    member: SwarmMemberRecord,
+    model: string,
+    notice: string,
+    options?: SwitchModelOptions,
+  ): Promise<void> {
     const agent = await this.ensureLiveAgent(member)
     if (agent === null) return
     const nextSelection = this.resolveModelSelection(model, agent)
@@ -154,12 +175,15 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
         agent.model.select(nextSelection)
       }
     }
-    agent.inject(
-      makeBoardWakeMessage(notice, {
-        summary: `Switched model to ${model}`,
-        reason: 'model_switch',
-      }),
-    )
+    const message = makeBoardWakeMessage(notice, {
+      summary: `Switched model to ${model}`,
+      reason: 'model_switch',
+    })
+    if (options?.isSelf === true) {
+      agent.inject(message)
+    } else {
+      agent.followup(message)
+    }
   }
 
   stopMember(member: SwarmMemberRecord): Promise<void> {
@@ -281,6 +305,10 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
   }
 
   private async ensureLiveAgent(member: SwarmMemberRecord): Promise<Agent | null> {
+    if (this.disposed) return null
+    if (member.name.toLowerCase() === 'coordinator' && member.role === 'coordinator') {
+      return this.rootAgent
+    }
     const agentRegistry = requireDshAgents(this.ctx)
     const knownId =
       (member.dsh_session_id as SessionId | undefined) ?? this.registry.sessionIdOf(member.name)
