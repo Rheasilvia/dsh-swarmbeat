@@ -4,6 +4,8 @@ import {
   isAuxiliaryMember,
   matchGroupMembers,
   parseSwarmOverviewView,
+  type BoardPostRecord,
+  type DecoratedBoardMessage,
   type SwarmGraphSnapshot,
   type SwarmLatestPostSummary,
   type SwarmMemberView,
@@ -21,9 +23,37 @@ import {
 } from './types.ts'
 import { homeChannelOfMember, listChannelInfos } from './channels.ts'
 import { lastPostOfMember } from './log.ts'
-import { decorateBoardMessage } from './queries.ts'
+import { decorateBoardMessage, messageConcernsMember } from './queries.ts'
 
-function buildMemberView(state: BoardReadView, m: MutableMemberRecord): SwarmMemberView {
+function countUnreadForMember(
+  state: BoardReadView,
+  member: MutableMemberRecord,
+  posts: readonly BoardPostRecord[],
+  decoratedCache: Map<number, DecoratedBoardMessage>,
+): number {
+  if (member.killed) return 0
+  const lastReadSeq = Number(member.last_read_seq) || 0
+  let count = 0
+  for (const post of posts) {
+    if (post.seq <= lastReadSeq || post.agent === member.name) continue
+    let decorated = decoratedCache.get(post.seq)
+    if (decorated === undefined) {
+      decorated = decorateBoardMessage(state, post)
+      decoratedCache.set(post.seq, decorated)
+    }
+    if (messageConcernsMember(state, member, decorated, { mentionsOnly: false })) {
+      count += 1
+    }
+  }
+  return count
+}
+
+function buildMemberView(
+  state: BoardReadView,
+  m: MutableMemberRecord,
+  posts: readonly BoardPostRecord[],
+  decoratedCache: Map<number, DecoratedBoardMessage>,
+): SwarmMemberView {
   const last = lastPostOfMember(state.records, m.name)
   return {
     name: m.name,
@@ -35,6 +65,8 @@ function buildMemberView(state: BoardReadView, m: MutableMemberRecord): SwarmMem
     parked_on: formatMemberParkedOn(m),
     read: m.last_read_seq,
     last_post: last !== null ? `#${String(last.seq)} ${last.time}` : '—',
+    last_park_blocked_seq: Number(m.last_park_blocked_seq) || 0,
+    unread: countUnreadForMember(state, m, posts, decoratedCache),
     model: m.model,
     channels: [...m.channels],
     home_channel: homeChannelOfMember(state.membersMap, state.channelsMap, m),
@@ -49,12 +81,15 @@ function buildMemberView(state: BoardReadView, m: MutableMemberRecord): SwarmMem
 export function buildStatusSnapshot(state: BoardReadView): SwarmStatusSnapshot {
   const allMembers = [...state.membersMap.values()]
   const killedCount = allMembers.filter((m) => m.killed).length
+  const posts = postsFromMessages(state.records)
+  const decoratedCache = new Map<number, DecoratedBoardMessage>()
   const rows: SwarmMemberView[] = allMembers
     .filter((m) => !m.killed)
-    .map((m) => buildMemberView(state, m))
+    .map((m) => buildMemberView(state, m, posts, decoratedCache))
   return {
     title: state.title,
     head: state.head,
+    tail_from_seq: state.head,
     finished: state.finished,
     killedCount,
     counts: {
@@ -141,7 +176,10 @@ export function buildProjectionSummary(state: BoardReadView): SwarmProjectionSna
           preview: summarizePostText(latest.text),
         }
       : null
-  const projectionMembers = [...state.membersMap.values()].map((m) => buildMemberView(state, m))
+  const decoratedCache = new Map<number, DecoratedBoardMessage>()
+  const projectionMembers = [...state.membersMap.values()].map((m) =>
+    buildMemberView(state, m, allPosts, decoratedCache),
+  )
   return {
     swarmId: state.swarmId,
     title: state.title,

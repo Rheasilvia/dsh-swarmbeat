@@ -72,6 +72,10 @@ export const SwarmMemberViewSchema: z.ZodType<SwarmMemberView> = z
     parked_on: z.string(),
     read: z.number(),
     last_post: z.string(),
+    last_park_blocked_seq: z.number().optional(),
+    unread: z.number().optional(),
+    node: z.string().optional(),
+    last_seen: z.string().optional(),
     model: z.string(),
     channels: z.array(z.string()),
     home_channel: z.string(),
@@ -92,6 +96,12 @@ export const SwarmMemberViewSchema: z.ZodType<SwarmMemberView> = z
       parked_on: value.parked_on,
       read: value.read,
       last_post: value.last_post,
+      ...(value.last_park_blocked_seq !== undefined
+        ? { last_park_blocked_seq: value.last_park_blocked_seq }
+        : {}),
+      ...(value.unread !== undefined ? { unread: value.unread } : {}),
+      ...(value.node !== undefined ? { node: value.node } : {}),
+      ...(value.last_seen !== undefined ? { last_seen: value.last_seen } : {}),
       model: value.model,
       channels: value.channels,
       home_channel: value.home_channel,

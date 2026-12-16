@@ -929,4 +929,180 @@ describe('board package', () => {
 
     board.close()
   })
+
+  it('includes tail_from_seq and per-member unread and last_park_blocked_seq on status and projection', async () => {
+    const { board } = setupBoard()
+    expect(board.status().tail_from_seq).toBe(0)
+
+    await board.createChannel({ name: 'api', topic: 'API', by: 'coordinator' })
+    await board.createChannel({ name: 'ui', topic: 'UI', by: 'coordinator' })
+    await board.subscribe({ name: 'alpha', channel: 'api', by: 'coordinator' })
+    await board.subscribe({ name: 'beta', channel: 'ui', by: 'coordinator' })
+
+    const p1 = await board.append({ agent: 'coordinator', text: 'boot on main' })
+    board.markRead('alpha', p1.seq)
+    board.markRead('beta', p1.seq)
+
+    await board.append({ agent: 'alpha', text: 'alpha self post on api', channel: 'api' })
+    await board.append({ agent: 'coordinator', text: 'api work item', channel: 'api' })
+    const p4 = await board.append({ agent: 'coordinator', text: 'ui work item', channel: 'ui' })
+    await board.append({ agent: 'coordinator', text: '@alpha check ui too', channel: 'ui' })
+    board.markParkBlocked('alpha', p4.seq)
+
+    const status = board.status()
+    expect(status.head).toBe(board.head)
+    expect(status.tail_from_seq).toBe(board.head)
+
+    const alphaRow = status.members.find((m) => m.name === 'alpha')
+    const betaRow = status.members.find((m) => m.name === 'beta')
+    const coordRow = status.members.find((m) => m.name === 'coordinator')
+
+    expect(alphaRow?.unread).toBe(2)
+    expect(alphaRow?.last_park_blocked_seq).toBe(p4.seq)
+    expect(betaRow?.unread).toBe(2)
+    expect(betaRow?.last_park_blocked_seq).toBe(0)
+    expect(coordRow?.unread).toBe(1)
+
+    const parsedProjection = SwarmProjectionSnapshotSchema.parse(board.projectionSummary())
+    const parsedAlpha = parsedProjection.members.find((m) => m.name === 'alpha')
+    expect(parsedAlpha?.unread).toBe(2)
+    expect(parsedAlpha?.last_park_blocked_seq).toBe(p4.seq)
+
+    board.close()
+  })
+
+  it('renders compact statusMarkdown with title/swarmId fallback, stopped hint, and channels gating', async () => {
+    const { board } = setupBoard()
+    const posted = await board.append({ agent: 'alpha', text: 'initial slice' })
+    board.transitionMember('beta', { type: 'kill' })
+
+    expect(board.statusMarkdown()).toBe(
+      [
+        'swarm status (test-swarm)',
+        '2 agent(s), 2 waiting',
+        '- **@coordinator** (waiting), last seen —',
+        `- **@alpha** (waiting), last seen #${String(posted.seq)} ${posted.message.time}`,
+        'channels: #main',
+        'board: local (test-swarm)',
+      ].join('\n'),
+    )
+
+    board.setTitle('Release Prep')
+    board.addMember({ name: 'gamma', role: 'worker', status: 'stopped' })
+    await board.createChannel({ name: 'review', topic: 'Review', by: 'coordinator' })
+
+    expect(board.statusMarkdown()).toBe(
+      [
+        'swarm status (Release Prep)',
+        '3 agent(s), 2 waiting, 1 stopped (a post naming one revives it)',
+        '- **@coordinator** (waiting), last seen —',
+        `- **@alpha** (waiting), last seen #${String(posted.seq)} ${posted.message.time}`,
+        '- **@gamma** (stopped), last seen —',
+        'channels: #main, #review',
+        'board: local (test-swarm)',
+      ].join('\n'),
+    )
+
+    expect(board.statusMarkdown(undefined, { channels: false })).toBe(
+      [
+        'swarm status (Release Prep)',
+        '3 agent(s), 2 waiting, 1 stopped (a post naming one revives it)',
+        '- **@coordinator** (waiting), last seen —',
+        `- **@alpha** (waiting), last seen #${String(posted.seq)} ${posted.message.time}`,
+        '- **@gamma** (stopped), last seen —',
+        'board: local (test-swarm)',
+      ].join('\n'),
+    )
+
+    board.close()
+  })
+
+  it('renders formatMonitorStatus with conditional park blocked, channels/unread, node/last seen, and empty rows', async () => {
+    const emptyDir = makeTempDir()
+    const emptyBoard = new Board({ dir: emptyDir, swarmId: 'empty-swarm', workspaceRoot: emptyDir })
+    expect(emptyBoard.formatMonitorStatus()).toBe(
+      [
+        'swarm status (board #0)',
+        'head: #0',
+        '| member | state | parked on | read | last post |',
+        '|---|---|---|---|---|',
+        'no live members',
+      ].join('\n'),
+    )
+    emptyBoard.close()
+
+    const { board } = setupBoard()
+    board.transitionMember('beta', { type: 'kill' })
+    board.transitionMember('coordinator', { type: 'park', since: 0, mentionsOnly: true })
+    const p1 = await board.append({ agent: 'alpha', text: 'first post' })
+    board.markRead('alpha', p1.seq)
+    board.transitionMember('alpha', { type: 'park', since: p1.seq, mentionsOnly: false })
+
+    expect(board.formatMonitorStatus()).toBe(
+      [
+        'swarm status (board #1)',
+        'head: #1',
+        'tail_from_seq: #1',
+        '1 killed omitted',
+        '| member | state | parked on | read | last post |',
+        '|---|---|---|---|---|',
+        '| @coordinator | waiting | — | #0 | — |',
+        `| @alpha | waiting | anything after #1 | #1 | #${String(p1.seq)} ${p1.message.time} |`,
+      ].join('\n'),
+    )
+
+    await board.createChannel({ name: 'api', topic: 'API', by: 'coordinator' })
+    await board.createChannel({ name: 'ui', topic: 'UI', by: 'coordinator' })
+    await board.subscribe({ name: 'alpha', channel: 'api', by: 'coordinator' })
+    await board.subscribe({ name: 'alpha', channel: 'ui', by: 'coordinator' })
+    const p2 = await board.append({
+      agent: 'coordinator',
+      text: '@alpha review api',
+      channel: 'api',
+    })
+    board.markParkBlocked('alpha', p2.seq)
+
+    expect(board.formatMonitorStatus()).toBe(
+      [
+        `swarm status (board #${String(board.head)})`,
+        `head: #${String(board.head)}`,
+        `tail_from_seq: #${String(board.head)}`,
+        '1 killed omitted',
+        '| member | state | parked on | read | last post | park blocked | channels | unread |',
+        '|---|---|---|---|---|---|---|---|',
+        `| @coordinator | waiting | — | #0 | #${String(p2.seq)} ${p2.message.time} | — | — | 1 |`,
+        `| @alpha | waiting | anything after #1 | #1 | #${String(p1.seq)} ${p1.message.time} | #${String(p2.seq)} | #api #ui | 1 |`,
+      ].join('\n'),
+    )
+
+    board.markRead('alpha', p2.seq)
+    const afterCatchup = board.formatMonitorStatus()
+    expect(afterCatchup).not.toContain('park blocked')
+    expect(afterCatchup).toContain(
+      '| member | state | parked on | read | last post | channels | unread |',
+    )
+
+    const baseStatus = board.status()
+    const withNode = {
+      ...baseStatus,
+      members: baseStatus.members.map((member, index) =>
+        index === 1
+          ? {
+              ...member,
+              node: 'remote-node-1',
+              last_seen: '2026-12-10T12:00:00.000Z',
+            }
+          : member,
+      ),
+    }
+    const nodeTable = board.formatMonitorStatus(withNode)
+    expect(nodeTable).toContain(
+      '| member | state | parked on | read | last post | channels | unread | node | last seen |',
+    )
+    expect(nodeTable).toContain(`| — | #${String(p2.seq)} ${p2.message.time} |`)
+    expect(nodeTable).toContain('| remote-node-1 | 2026-12-10T12:00:00.000Z |')
+    expect(board.formatMonitorStatus(baseStatus, { channels: false })).not.toContain('channels')
+
+    board.close()
+  })
 })

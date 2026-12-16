@@ -3649,5 +3649,120 @@ describe('swarm package', () => {
         text: 'plain post',
       }),
     ).resolves.toMatchObject({ ok: true })
+
+    const noChannelsStatus = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'status',
+    })
+    expect(noChannelsStatus).toMatchObject({
+      ok: true,
+      head: orchestrator.board.head,
+      open_board: orchestrator.openBoard(),
+    })
+    if ('text' in noChannelsStatus) {
+      expect(noChannelsStatus.text).not.toContain('channels:')
+      expect(noChannelsStatus.text).toContain('board: local (channels-disabled)')
+    } else {
+      throw new Error('expected text on swarm status outcome')
+    }
+  })
+
+  it('preserves structured status fields on executeTool while adding text, unread, and last_park_blocked_seq', async () => {
+    const root = createTempDir()
+    dirs.push(root)
+    const swarmDir = join(root, 'swarm-dual-face')
+    const orchestrator = new SwarmOrchestrator({
+      dir: swarmDir,
+      swarmId: 'dual-face',
+      workspaceRoot: root,
+      adapter: new ScriptedSwarmAdapter({
+        swarmDir,
+        workspaceRoot: root,
+        models: ['mock-fast'],
+      }),
+    })
+    swarms.push(orchestrator)
+
+    orchestrator.ensureCoordinator({ model: 'mock-fast' })
+    orchestrator.onTurnStart('coordinator')
+
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'title',
+      title: 'Dual Face',
+    })
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'channel',
+      op: 'create',
+      channel: 'review',
+      topic: 'Review lane',
+    })
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      brief: 'Handle slice',
+      channels: ['review'],
+    })
+    await orchestrator.settleAfterTurn('coordinator')
+    orchestrator.onTurnStart('coordinator')
+    await orchestrator.executeTool('coordinator', 'post_message', {
+      text: '@alpha please inspect review lane',
+      channel: 'review',
+    })
+    await orchestrator.executeTool('alpha', 'swarm_wait', {
+      since: orchestrator.board.head,
+      mentions_only: true,
+    })
+
+    const swarmStatus = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'status',
+    })
+    expect(swarmStatus).toMatchObject({
+      ok: true,
+      title: 'Dual Face',
+      head: orchestrator.board.head,
+      tail_from_seq: orchestrator.board.head,
+      finished: false,
+      killedCount: 0,
+      open_board: orchestrator.openBoard(),
+      counts: {
+        members: 2,
+        live: 2,
+        waiting: 0,
+        working: 2,
+        killed: 0,
+      },
+      text: orchestrator.board.statusMarkdown(),
+    })
+    if (!('members' in swarmStatus)) {
+      throw new Error('expected members on swarm status outcome')
+    }
+    const alphaFromSwarm = swarmStatus.members.find((m) => m.name === 'alpha')
+    expect(alphaFromSwarm).toMatchObject({
+      name: 'alpha',
+      unread: 1,
+      last_park_blocked_seq: orchestrator.board.head,
+    })
+
+    const boardStatus = await orchestrator.executeTool('coordinator', 'read_board', {
+      status: true,
+    })
+    expect(boardStatus).toMatchObject({
+      ok: true,
+      open_board: orchestrator.openBoard(),
+      status: {
+        title: 'Dual Face',
+        head: orchestrator.board.head,
+        tail_from_seq: orchestrator.board.head,
+      },
+      text: orchestrator.board.formatMonitorStatus(),
+    })
+    if (!('status' in boardStatus)) {
+      throw new Error('expected status on read_board status outcome')
+    }
+    const alphaFromBoard = boardStatus.status.members.find((m) => m.name === 'alpha')
+    expect(alphaFromBoard).toMatchObject({
+      name: 'alpha',
+      unread: 1,
+      last_park_blocked_seq: orchestrator.board.head,
+    })
   })
 })

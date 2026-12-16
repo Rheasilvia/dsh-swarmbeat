@@ -1,4 +1,11 @@
 import { Board } from './board.ts'
+import {
+  formatMonitorStatusMarkdown,
+  formatSwarmStatusMarkdown,
+  type StatusMemberRow,
+  type StatusRenderOptions,
+  type SwarmStatusRenderInput,
+} from './status-format.ts'
 import type {
   AddMemberInput,
   AppendPostInput,
@@ -10,7 +17,7 @@ import type {
   ReadBoardResult,
 } from './types.ts'
 
-export { Board }
+export { Board, formatMonitorStatusMarkdown, formatSwarmStatusMarkdown }
 export type {
   AddMemberInput,
   AppendPostInput,
@@ -20,4 +27,7 @@ export type {
   MemberMetadataPatch,
   ReadBoardOptions,
   ReadBoardResult,
+  StatusMemberRow,
+  StatusRenderOptions,
+  SwarmStatusRenderInput,
 }

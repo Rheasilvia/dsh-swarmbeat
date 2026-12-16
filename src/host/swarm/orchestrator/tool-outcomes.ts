@@ -25,6 +25,7 @@ export type SwarmTitleToolOutcome = {
 
 export type SwarmStatusToolOutcome = {
   readonly ok: true
+  readonly text: string
   readonly note?: string
   readonly open_board: string
 } & SwarmStatusSnapshot
@@ -75,6 +76,7 @@ export type SwarmReadBoardToolOutcome =
   | {
       readonly ok: true
       readonly status: SwarmStatusSnapshot
+      readonly text: string
       readonly open_board: string
     }
   | ({ readonly ok: true; readonly open_board: string } & ReadBoardResult)
