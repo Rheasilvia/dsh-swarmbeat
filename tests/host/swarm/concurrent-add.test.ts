@@ -400,6 +400,38 @@ it('does not address a kill confirmation to a numbered worker with the same base
   expect(swarm.checkStop('team-1')).toEqual({ allow: true })
 })
 
+it('expands kill targets strictly for positive-integer group suffixes [1-9]\\d* and excludes -0 and -01', async () => {
+  const { swarm, add } = setup(6)
+  expect(await add('coordinator', 'fix-0')).toMatchObject({ ok: true })
+  expect(await add('coordinator', 'fix-01')).toMatchObject({ ok: true })
+  expect(await add('coordinator', 'fix', { n: 2 })).toMatchObject({ ok: true })
+  expect(await add('coordinator', 'zero-0')).toMatchObject({ ok: true })
+
+  await expect(
+    swarm.executeTool('coordinator', 'swarm', { action: 'kill', name: 'zero' }),
+  ).rejects.toThrow('no swarm member named "zero"')
+  expect(swarm.board.member('zero-0')?.killed).toBe(false)
+
+  expect(
+    await swarm.executeTool('coordinator', 'swarm', { action: 'kill', name: 'fix' }),
+  ).toMatchObject({
+    ok: true,
+    killed: ['fix-1', 'fix-2'],
+  })
+  expect(swarm.board.member('fix-0')?.killed).toBe(false)
+  expect(swarm.board.member('fix-01')?.killed).toBe(false)
+  expect(swarm.board.member('fix-1')?.killed).toBe(true)
+  expect(swarm.board.member('fix-2')?.killed).toBe(true)
+
+  expect(
+    await swarm.executeTool('coordinator', 'swarm', { action: 'kill', name: 'fix-0' }),
+  ).toMatchObject({
+    ok: true,
+    killed: ['fix-0'],
+  })
+  expect(swarm.board.member('fix-0')?.killed).toBe(true)
+})
+
 it('flags skipped unread mentions on empty polling and filtered read_board calls', async () => {
   const { swarm, add } = setup()
   await add('coordinator', 'alpha')

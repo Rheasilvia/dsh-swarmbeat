@@ -207,11 +207,15 @@ export async function executeBoardPost(
   readonly warnings: readonly string[]
   readonly head: number
 }> {
-  const closing =
-    actor.role === 'coordinator' &&
-    /^\s*\[done\]/.test(input.text) &&
-    parseMentions(input.text, { acceptUnknownChannels: true }).ordered.length === 0
-  if (closing) {
+  const isCoordinatorLeadingDone = actor.role === 'coordinator' && /^\s*\[done\]/.test(input.text)
+  const hasMention =
+    isCoordinatorLeadingDone &&
+    parseMentions(input.text, {
+      roster: deps.board.memberNames(),
+      channels: deps.board.listChannels().map((ch) => ch.name),
+      acceptUnknownChannels: true,
+    }).ordered.length > 0
+  if (isCoordinatorLeadingDone && !hasMention) {
     const posted = await deps.lifecycle.finishFromCoordinatorPost(actor, {
       hasPendingAdds: deps.hasPendingAdds(),
       postMessage: () =>
@@ -234,6 +238,11 @@ export async function executeBoardPost(
     channel: input.channel ?? null,
   })
   const warnings = [...posted.warnings]
+  if (isCoordinatorLeadingDone) {
+    warnings.push(
+      '[done] line was not treated as completion because it contains a mention or channel mention; remove @ mentions to finish the swarm',
+    )
+  }
   if (shouldWarnUnaddressedPost(deps.board, actor, input.text)) {
     warnings.push(
       'No member was @mentioned; @coordinator is parked in mentions mode and will not wake from this post. Post a follow-up mentioning @coordinator (or the next @peer) if someone should act now.',
