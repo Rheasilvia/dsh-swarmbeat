@@ -269,7 +269,7 @@ export async function spawnWorkerMember(input: SpawnWorkerInput): Promise<AddedM
       wake_mode: 'working',
       wait_since: board.head,
       last_read_seq: board.head,
-      channels: plan.effectiveChannels,
+      channels: [],
       added_by: adder.name,
       workspace,
       fork_of: plan.forkSource !== null ? plan.forkSource.name : null,
@@ -280,16 +280,22 @@ export async function spawnWorkerMember(input: SpawnWorkerInput): Promise<AddedM
     let briefPost: Promise<AppendPostResult> | undefined
     const appendBrief = (): Promise<AppendPostResult> => {
       requireDispatchTarget(board, isClosed, request.name)
-      return (briefPost ??= board
-        .append({
+      return (briefPost ??= (async () => {
+        for (const ch of plan.effectiveChannels) {
+          await board.subscribe({
+            name: request.name,
+            channel: ch,
+            by: adder.name,
+          })
+        }
+        const entry = await board.append({
           agent: adder.name,
           text: briefText,
           channel: plan.homeChannel,
         })
-        .then((entry) => {
-          attemptedBrief = entry.seq
-          return entry
-        }))
+        attemptedBrief = entry.seq
+        return entry
+      })())
     }
 
     const forkFrom = currentForkSource(board, artifactDir, plan, request.name)

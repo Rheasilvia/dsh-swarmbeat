@@ -58,6 +58,7 @@ export interface CommandContext {
   readonly adapter: SwarmAgentAdapter
   readonly lifecycle: SwarmLifecycle
   readonly spawner: WorkerSpawner
+  readonly channelsEnabled: boolean
   readonly openBoard: () => string
   readonly stopMonitorTimer: (name: string) => void
   readonly emitStateChanged: () => void
@@ -271,8 +272,11 @@ const BOARD_TOOL_COMMANDS: {
         throw new Error('narrator members are read-only on the board and cannot call post_message')
       }
     },
-    execute: (ctx, actor, input) =>
-      executeBoardPost(
+    execute: (ctx, actor, input) => {
+      if (!ctx.channelsEnabled && input.channel !== undefined && input.channel !== null) {
+        throw new Error('channels are disabled: post_message does not accept channel')
+      }
+      return executeBoardPost(
         {
           board: ctx.board,
           wake: ctx.wake,
@@ -281,13 +285,17 @@ const BOARD_TOOL_COMMANDS: {
         },
         actor,
         input,
-      ),
+      )
+    },
   }) satisfies AnyCommandSpec<SwarmPostMessageToolOutcome>,
 
   read_board: defineOpenBoardCommand({
     schema: ReadBoardArgsSchema,
     mutatesState: false,
     execute: (ctx, actor, input) => {
+      if (!ctx.channelsEnabled && input.channel !== undefined && input.channel !== null) {
+        throw new Error('channels are disabled: read_board does not accept channel')
+      }
       if (input.status === true) {
         return { ok: true as const, status: ctx.board.status() }
       }
@@ -354,9 +362,14 @@ export async function dispatchToolCommand(
   if (toolName === 'swarm') {
     const envelope = parseCommandArgs(SwarmActionEnvelopeSchema, rawArgs)
     const parsedAction = SwarmActionNameSchema.safeParse(envelope.action)
-    if (!parsedAction.success) {
+    if (!parsedAction.success || (!ctx.channelsEnabled && parsedAction.data === 'channel')) {
+      const allowedActions = ctx.channelsEnabled
+        ? SWARM_ACTION_NAMES
+        : SWARM_ACTION_NAMES.filter((action) => action !== 'channel')
       throw new Error(
-        `unknown swarm action ${JSON.stringify(envelope.action)}; use ${SWARM_ACTION_NAMES.join(', ')}`,
+        !ctx.channelsEnabled && parsedAction.success && parsedAction.data === 'channel'
+          ? `channels are disabled: unknown swarm action "channel"; use ${allowedActions.join(', ')}`
+          : `unknown swarm action ${JSON.stringify(envelope.action)}; use ${allowedActions.join(', ')}`,
       )
     }
     return SWARM_ACTION_COMMANDS[parsedAction.data].run(ctx, member, rawArgs)

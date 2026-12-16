@@ -1,9 +1,10 @@
 import {
-  SWARM_TOPIC_MAX_CHARS,
+  SWARM_TOPIC_MAX_BYTES,
   type BoardRecord,
   type SwarmChannelInfo,
   type SwarmMemberRecord,
 } from '@shared'
+import { byteLength } from './fs-store.ts'
 import type { BoardLog } from './log.ts'
 import type { BoardRoster } from './roster.ts'
 import {
@@ -26,7 +27,9 @@ export function homeChannelOfMember(
       : memberOrName
   if (member === null) return 'main'
   for (const chName of member.channels) {
-    const ch = channelsMap.get(chName.toLowerCase())
+    const lower = chName.toLowerCase()
+    if (lower === '*') continue
+    const ch = channelsMap.get(lower)
     if (ch !== undefined && !ch.archived) return ch.name
   }
   return 'main'
@@ -72,9 +75,9 @@ export function channelsForMemberAt(
     const control = record.control
     if (
       (control.op === 'subscribe' || control.op === 'unsubscribe') &&
-      control.members.includes(member.name)
+      control.members.some((entry) => entry.toLowerCase() === member.name)
     ) {
-      const previous = control.prev[member.name]
+      const previous = control.prev[member.name] ?? control.prev[member.name.toLowerCase()]
       if (previous !== undefined) {
         channels = [...previous]
       }
@@ -142,10 +145,17 @@ export class ChannelRegistry {
   async createChannel(input: ChannelCreateInput): Promise<SwarmChannelInfo> {
     return this.log.runSerialized(() => {
       const chName = validateChannelNameInput(input.name)
+      const rawTopic = input.topic ?? ''
+      if (byteLength(rawTopic) > SWARM_TOPIC_MAX_BYTES) {
+        throw new Error('topic is longer than 1024 bytes')
+      }
+      if (/[@\n\r]/.test(rawTopic)) {
+        throw new Error("a topic may not contain '@' or line breaks")
+      }
       if (this.channelsMap.has(chName)) {
         throw new Error(`channel ${JSON.stringify(chName)} already exists`)
       }
-      const cleanTopic = (input.topic ?? '').slice(0, SWARM_TOPIC_MAX_CHARS)
+      const cleanTopic = rawTopic
       const creator = (input.by ?? 'coordinator').toLowerCase()
       const created: InternalChannelState = {
         name: chName,
@@ -178,7 +188,7 @@ export class ChannelRegistry {
       const chName = input.name.toLowerCase()
       const ch = this.channelsMap.get(chName)
       if (ch === undefined) {
-        throw new Error(`channel ${JSON.stringify(chName)} does not exist`)
+        throw new Error(`no such channel: #${chName}`)
       }
       if (ch.default) {
         throw new Error('channel "main" cannot be archived')
@@ -211,17 +221,36 @@ export class ChannelRegistry {
   ): Promise<SwarmMemberRecord> {
     return this.log.runSerialized(() => {
       const actor = (input.by ?? 'coordinator').toLowerCase()
-      const target = (input.name ?? actor).toLowerCase()
-      const member = this.roster.mutableMember(target)
+      const rawTarget = input.name ?? actor
+      const member = this.roster.mutableMember(rawTarget)
       if (member === null) {
-        throw new Error(`no swarm member named ${JSON.stringify(target)}`)
+        throw new Error(
+          `invalid argument: not a member of this swarm: ${JSON.stringify(rawTarget)}`,
+        )
+      }
+      if (member.killed) {
+        throw new Error('invalid argument: member was killed')
       }
       const chName = input.channel.toLowerCase()
-      if (op === 'subscribe') {
-        if (chName === 'main') return member
-        if (!this.channelsMap.has(chName)) {
-          throw new Error(`channel ${JSON.stringify(chName)} does not exist`)
+      if (chName === 'main') {
+        if (op === 'subscribe') return member
+        throw new Error(
+          'invalid argument: every member is always in #main: it cannot be unsubscribed from',
+        )
+      }
+      if (chName !== '*') {
+        const ch = this.channelsMap.get(chName)
+        if (ch === undefined) {
+          throw new Error(`no such channel: #${chName}`)
         }
+        if (ch.archived) {
+          throw new Error(`channel #${chName} is archived`)
+        }
+      }
+      if (chName !== '*' && member.channels.includes('*')) {
+        throw new Error(
+          `invalid argument: ${JSON.stringify(member.name)} is subscribed to every channel (*); unsubscribe it from * first`,
+        )
       }
       const prevList = [...member.channels]
       const nextList =
@@ -255,6 +284,10 @@ export class ChannelRegistry {
       default: true,
     })
 
+    for (const member of this.roster.membersMap.values()) {
+      member.channels = []
+    }
+
     const replayedSubscriptions = new Map<string, string[]>()
     for (const record of this.log.records) {
       if (!isControlRecord(record)) continue
@@ -283,9 +316,24 @@ export class ChannelRegistry {
         }
       } else if (control.op === 'subscribe' || control.op === 'unsubscribe') {
         for (const memberName of control.members) {
-          const nextArr = control.next[memberName]
+          const key = memberName.toLowerCase()
+          const current = replayedSubscriptions.get(key) ?? []
+          const nextArr = control.next[memberName] ?? control.next[key]
           if (nextArr !== undefined) {
-            replayedSubscriptions.set(memberName, [...nextArr])
+            replayedSubscriptions.set(
+              key,
+              nextArr.map((entry) => entry.toLowerCase()),
+            )
+          } else if (control.op === 'subscribe') {
+            replayedSubscriptions.set(
+              key,
+              current.includes(chName) ? current : [...current, chName],
+            )
+          } else {
+            replayedSubscriptions.set(
+              key,
+              current.filter((entry) => entry !== chName),
+            )
           }
         }
       }

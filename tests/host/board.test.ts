@@ -458,4 +458,134 @@ describe('board package', () => {
     expect(persisted.members['reviewer']?.role).toBe('worker')
     reloaded.close()
   })
+
+  it('validates channel topic up to 1024 UTF-8 bytes without truncation and rejects @ or line breaks', async () => {
+    const { board, dir } = setupBoard()
+    const exactAscii = 'a'.repeat(1024)
+    const createdAscii = await board.createChannel({
+      name: 'ascii-max',
+      topic: exactAscii,
+      by: 'coordinator',
+    })
+    expect(createdAscii.topic).toBe(exactAscii)
+
+    const exactUtf8 = 'é'.repeat(512)
+    const createdUtf8 = await board.createChannel({
+      name: 'utf8-max',
+      topic: exactUtf8,
+      by: 'coordinator',
+    })
+    expect(createdUtf8.topic).toBe(exactUtf8)
+
+    await expect(
+      board.createChannel({ name: 'too-long-ascii', topic: 'a'.repeat(1025), by: 'coordinator' }),
+    ).rejects.toThrow('topic is longer than 1024 bytes')
+
+    await expect(
+      board.createChannel({
+        name: 'too-long-utf8',
+        topic: `${'é'.repeat(512)}a`,
+        by: 'coordinator',
+      }),
+    ).rejects.toThrow('topic is longer than 1024 bytes')
+
+    for (const badTopic of ['ping @alpha', 'line1\nline2', 'line1\rline2']) {
+      await expect(
+        board.createChannel({ name: 'bad-topic', topic: badTopic, by: 'coordinator' }),
+      ).rejects.toThrow("a topic may not contain '@' or line breaks")
+    }
+
+    const reloaded = new Board({ dir, swarmId: 'test-swarm', workspaceRoot: dir })
+    expect(reloaded.getChannel('ascii-max')?.topic).toBe(exactAscii)
+    expect(reloaded.getChannel('utf8-max')?.topic).toBe(exactUtf8)
+    reloaded.close()
+    board.close()
+  })
+
+  it('enforces subscription invariants, main protection, wildcard * subscriptions, and home channel fallback', async () => {
+    const { board, dir } = setupBoard()
+    await board.createChannel({ name: 'api', topic: 'API', by: 'coordinator' })
+    await board.createChannel({ name: 'old', topic: 'Old', by: 'coordinator' })
+    await board.archiveChannel({ name: 'old', by: 'coordinator' })
+    board.transitionMember('beta', { type: 'kill' })
+
+    await expect(
+      board.subscribe({ name: 'ghost', channel: 'api', by: 'coordinator' }),
+    ).rejects.toThrow('invalid argument: not a member of this swarm: "ghost"')
+    await expect(
+      board.unsubscribe({ name: 'ghost', channel: 'api', by: 'coordinator' }),
+    ).rejects.toThrow('invalid argument: not a member of this swarm: "ghost"')
+
+    await expect(
+      board.subscribe({ name: 'beta', channel: 'api', by: 'coordinator' }),
+    ).rejects.toThrow('invalid argument: member was killed')
+    await expect(
+      board.unsubscribe({ name: 'beta', channel: 'api', by: 'coordinator' }),
+    ).rejects.toThrow('invalid argument: member was killed')
+
+    await expect(
+      board.subscribe({ name: 'alpha', channel: 'missing', by: 'coordinator' }),
+    ).rejects.toThrow('no such channel: #missing')
+    await expect(
+      board.unsubscribe({ name: 'alpha', channel: 'missing', by: 'coordinator' }),
+    ).rejects.toThrow('no such channel: #missing')
+    await expect(
+      board.subscribe({ name: 'alpha', channel: 'old', by: 'coordinator' }),
+    ).rejects.toThrow('channel #old is archived')
+    await expect(
+      board.unsubscribe({ name: 'alpha', channel: 'old', by: 'coordinator' }),
+    ).rejects.toThrow('channel #old is archived')
+
+    const headBeforeMainSub = board.head
+    const noopMain = await board.subscribe({ name: 'alpha', channel: 'main', by: 'coordinator' })
+    expect(noopMain.channels).toEqual([])
+    expect(board.head).toBe(headBeforeMainSub)
+    await expect(
+      board.unsubscribe({ name: 'alpha', channel: 'main', by: 'coordinator' }),
+    ).rejects.toThrow(
+      'invalid argument: every member is always in #main: it cannot be unsubscribed from',
+    )
+
+    const wildAlpha = await board.subscribe({ name: 'alpha', channel: '*', by: 'coordinator' })
+    expect(wildAlpha.channels).toEqual(['*'])
+    expect(board.homeChannelOf('alpha')).toBe('main')
+
+    await expect(
+      board.subscribe({ name: 'alpha', channel: 'api', by: 'coordinator' }),
+    ).rejects.toThrow(
+      'invalid argument: "alpha" is subscribed to every channel (*); unsubscribe it from * first',
+    )
+    await expect(
+      board.unsubscribe({ name: 'alpha', channel: 'api', by: 'coordinator' }),
+    ).rejects.toThrow(
+      'invalid argument: "alpha" is subscribed to every channel (*); unsubscribe it from * first',
+    )
+
+    await board.append({ agent: 'coordinator', text: 'visible via wildcard', channel: 'api' })
+    await board.append({ agent: 'coordinator', text: '@#api wildcard mention', channel: 'api' })
+    expect(board.visibleTo('alpha').map((m) => m.text)).toEqual([
+      'visible via wildcard',
+      '@#api wildcard mention',
+    ])
+    const mentionMsg = board.posts()[1]!
+    expect(board.decorateMessage(mentionMsg).via_channel).toContain('alpha')
+    expect(board.concerns(board.member('alpha'), mentionMsg, { mentionsOnly: true })).toBe(true)
+
+    const reloadedWild = new Board({ dir, swarmId: 'test-swarm', workspaceRoot: dir })
+    expect(reloadedWild.member('alpha')?.channels).toEqual(['*'])
+    expect(reloadedWild.homeChannelOf('alpha')).toBe('main')
+    reloadedWild.close()
+
+    await board.unsubscribe({ name: 'alpha', channel: '*', by: 'coordinator' })
+    expect(board.member('alpha')?.channels).toEqual([])
+    expect(board.concerns(board.member('alpha'), mentionMsg, { mentionsOnly: true })).toBe(true)
+
+    await board.subscribe({ name: 'alpha', channel: 'api', by: 'coordinator' })
+    expect(board.homeChannelOf('alpha')).toBe('api')
+    await board.subscribe({ name: 'alpha', channel: '*', by: 'coordinator' })
+    expect(board.member('alpha')?.channels).toEqual(['api', '*'])
+    expect(board.homeChannelOf('alpha')).toBe('api')
+
+    board.close()
+  })
 })

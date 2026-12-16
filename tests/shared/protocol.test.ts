@@ -43,6 +43,7 @@ import {
   SWARM_MEMBER_ROLES,
   SWARM_MEMBER_STATES,
   SWARM_TOOL_NAMES,
+  SWARM_TOPIC_MAX_BYTES,
   SWARM_WORKSPACE_MODES,
   SwarmGraphSnapshotSchema,
   SwarmOverviewViewSchema,
@@ -66,6 +67,7 @@ describe('protocol package', () => {
     expect(SWARM_MAX_POST_BYTES).toBe(65536)
     expect(SWARM_DEFAULT_PAGE_BYTES).toBe(32768)
     expect(SWARM_MAX_LIVE_WORKERS_DEFAULT).toBe(16)
+    expect(SWARM_TOPIC_MAX_BYTES).toBe(1024)
     expect(SWARM_MEMBER_ROLES).toEqual(['coordinator', 'worker', 'monitor', 'narrator'])
     expect(SWARM_MEMBER_STATES).toEqual(['working', 'waiting', 'stopped', 'killed'])
     expect(SWARM_WORKSPACE_MODES).toEqual(['inherit', 'share', 'branch'])
@@ -211,6 +213,12 @@ describe('protocol package', () => {
     )
     expect(
       addressesChannel(channelParsed, { name: 'alpha', role: 'worker', channels: ['parser'] }),
+    ).toBe(true)
+    expect(seesAllChannels({ name: 'alpha', role: 'worker', channels: ['*'] })).toBe(true)
+    expect(seesAllChannels({ name: 'alpha', role: 'worker', channels: ['parser', '*'] })).toBe(true)
+    expect(seesAllChannels({ name: 'alpha', role: 'worker', channels: ['parser'] })).toBe(false)
+    expect(
+      addressesChannel(channelParsed, { name: 'alpha', role: 'worker', channels: ['*'] }),
     ).toBe(true)
   })
 

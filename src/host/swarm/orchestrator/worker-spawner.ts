@@ -29,6 +29,7 @@ export interface WorkerSpawnerOptions {
   readonly adapter: SwarmAgentAdapter
   readonly defaultWorkspaceMode: SwarmWorkspaceMode
   readonly maxLiveWorkers: number
+  readonly channelsEnabled?: boolean
   readonly artifactDir: string
   readonly isClosed: () => boolean
   readonly isClosingOrFinished: () => boolean
@@ -42,6 +43,7 @@ export class WorkerSpawner {
   private readonly adapter: SwarmAgentAdapter
   private readonly defaultWorkspaceMode: SwarmWorkspaceMode
   private readonly maxLiveWorkers: number
+  private readonly channelsEnabled: boolean
   private readonly artifactDir: string
   private readonly isClosed: () => boolean
   private readonly isClosingOrFinished: () => boolean
@@ -57,6 +59,7 @@ export class WorkerSpawner {
     this.adapter = options.adapter
     this.defaultWorkspaceMode = options.defaultWorkspaceMode
     this.maxLiveWorkers = options.maxLiveWorkers
+    this.channelsEnabled = options.channelsEnabled ?? true
     this.artifactDir = options.artifactDir
     this.isClosed = options.isClosed
     this.isClosingOrFinished = options.isClosingOrFinished
@@ -84,6 +87,7 @@ export class WorkerSpawner {
         this.reservedWorkerNames,
         adder,
         args,
+        this.channelsEnabled,
       )
       if (!prepared.ok) {
         return prepared
@@ -101,6 +105,7 @@ export class WorkerSpawner {
         adder.name,
         args,
         prepared.requests,
+        this.channelsEnabled,
       )
       if (!confirmed.ok) {
         return confirmed

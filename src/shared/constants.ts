@@ -2,7 +2,7 @@ export const SWARM_MAX_POST_BYTES = 65536
 export const SWARM_DEFAULT_PAGE_BYTES = 32768
 export const SWARM_MAX_LIVE_WORKERS_DEFAULT = 16
 export const SWARM_TITLE_MAX_CHARS = 120
-export const SWARM_TOPIC_MAX_CHARS = 200
+export const SWARM_TOPIC_MAX_BYTES = 1024
 
 export const SWARM_MEMBER_ROLES = ['coordinator', 'worker', 'monitor', 'narrator'] as const
 export const SWARM_MEMBER_STATES = ['working', 'waiting', 'stopped', 'killed'] as const
