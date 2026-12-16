@@ -13,10 +13,13 @@ import {
   type WorkspaceDescriptor,
 } from '@shared'
 
+import type { BoardRateLimiter } from './rate-limiter.ts'
+
 export interface BoardOptions {
   readonly dir: string
   readonly swarmId?: string
   readonly workspaceRoot?: string
+  readonly rateLimiter?: BoardRateLimiter
 }
 
 export interface AddMemberInput {

@@ -3271,4 +3271,85 @@ describe('swarm package', () => {
     expect(monitorPrompt.overviewFile).toBeUndefined()
     expect(monitorPrompt.fullText).not.toContain(orchestrator.board.viewFile)
   })
+
+  it('enforces built-in 600/min post rate limit across post_message while exempting channel control actions', async () => {
+    const root = createTempDir()
+    dirs.push(root)
+    const swarmDir = join(root, 'swarm-rate-limit')
+    vi.useFakeTimers({ toFake: ['Date'], now: 1_000_000 })
+    vi.resetModules()
+    try {
+      const { SwarmOrchestrator: IsolatedOrchestrator } = await import('@host/swarm')
+      const adapter = new ScriptedSwarmAdapter({
+        swarmDir,
+        workspaceRoot: root,
+        models: ['mock-fast'],
+      })
+      const orchestrator = new IsolatedOrchestrator({
+        dir: swarmDir,
+        swarmId: 'orch-rate-limit',
+        workspaceRoot: root,
+        adapter,
+      })
+      try {
+        orchestrator.ensureCoordinator({ model: 'mock-fast' })
+        orchestrator.onTurnStart('coordinator')
+        const added = await orchestrator.executeTool('coordinator', 'swarm', {
+          action: 'add',
+          name: 'alpha',
+          brief: 'slice one',
+        })
+        expect(added.ok).toBe(true)
+        await orchestrator.settleAfterTurn('coordinator')
+        orchestrator.onTurnStart('coordinator')
+
+        for (let i = 2; i <= 600; i += 1) {
+          const res = await orchestrator.executeTool('coordinator', 'post_message', {
+            text: `msg-${String(i)}`,
+          })
+          expect(res.ok).toBe(true)
+        }
+        expect(orchestrator.board.head).toBe(600)
+
+        await expect(
+          orchestrator.executeTool('coordinator', 'post_message', { text: 'overflow' }),
+        ).rejects.toThrow('posting too fast; slow down and retry (limit 600 posts a minute)')
+        expect(orchestrator.board.head).toBe(600)
+
+        const created = await orchestrator.executeTool('coordinator', 'swarm', {
+          action: 'channel',
+          op: 'create',
+          channel: 'ops',
+          topic: 'control exempt',
+        })
+        expect(created.ok).toBe(true)
+        const subscribed = await orchestrator.executeTool('coordinator', 'swarm', {
+          action: 'channel',
+          op: 'subscribe',
+          name: 'alpha',
+          channel: 'ops',
+        })
+        expect(subscribed.ok).toBe(true)
+        const archived = await orchestrator.executeTool('coordinator', 'swarm', {
+          action: 'channel',
+          op: 'archive',
+          channel: 'ops',
+        })
+        expect(archived.ok).toBe(true)
+        expect(orchestrator.board.head).toBe(603)
+
+        vi.advanceTimersByTime(100)
+        const recovered = await orchestrator.executeTool('coordinator', 'post_message', {
+          text: 'recovered',
+        })
+        expect(recovered.ok).toBe(true)
+        expect(recovered.seq).toBe(604)
+      } finally {
+        orchestrator.close()
+      }
+    } finally {
+      vi.useRealTimers()
+      vi.resetModules()
+    }
+  })
 })

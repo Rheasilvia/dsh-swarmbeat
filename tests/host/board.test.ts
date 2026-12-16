@@ -1,14 +1,14 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, expectTypeOf, it } from 'vitest'
+import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 import {
   SWARM_MAX_POST_BYTES,
   SwarmGraphSnapshotSchema,
   SwarmProjectionSnapshotSchema,
   type SwarmMemberRole,
 } from '@shared'
-import { Board } from '@host/board'
+import { Board, RateLimiter } from '@host/board'
 
 const createdDirs: string[] = []
 
@@ -600,5 +600,175 @@ describe('board package', () => {
     expect(persisted.members['verifier']?.role).toBe('worker')
     expect(persisted.members['reviewer']?.role).toBe('worker')
     reloaded.close()
+  })
+
+  it('enforces burst capacity via injectable RateLimiter and rejects excess posts without advancing head', async () => {
+    const dir = makeTempDir()
+    const time = 1000
+    const rateLimiter = new RateLimiter({
+      capacity: 2,
+      ratePerSecond: 10,
+      now: () => time,
+    })
+    const board = new Board({ dir, swarmId: 'rl-burst', workspaceRoot: dir, rateLimiter })
+    board.addMember({ name: 'coordinator', role: 'coordinator', conversation_id: 'c0' })
+
+    const first = await board.append({ agent: 'coordinator', text: 'one' })
+    const second = await board.append({ agent: 'coordinator', text: 'two' })
+    expect(first.seq).toBe(1)
+    expect(second.seq).toBe(2)
+
+    await expect(board.append({ agent: 'coordinator', text: 'three' })).rejects.toThrow(
+      'posting too fast; slow down and retry (limit 600 posts a minute)',
+    )
+    expect(board.head).toBe(2)
+    expect(readFileSync(join(dir, 'board.jsonl'), 'utf8').trim().split('\n')).toHaveLength(2)
+    board.close()
+  })
+
+  it('refills tokens at ratePerSecond, accumulates fractional intervals, caps at capacity, and clamps backward clock jumps', async () => {
+    const dir = makeTempDir()
+    let time = 1000
+    const rateLimiter = new RateLimiter({
+      capacity: 2,
+      ratePerSecond: 10,
+      now: () => time,
+    })
+    const board = new Board({ dir, swarmId: 'rl-refill', workspaceRoot: dir, rateLimiter })
+    board.addMember({ name: 'coordinator', role: 'coordinator', conversation_id: 'c0' })
+
+    await board.append({ agent: 'coordinator', text: 'p1' })
+    await board.append({ agent: 'coordinator', text: 'p2' })
+
+    time += 0.05
+    await expect(board.append({ agent: 'coordinator', text: 'too-soon' })).rejects.toThrow(
+      'posting too fast; slow down and retry (limit 600 posts a minute)',
+    )
+
+    time += 0.05
+    const recovered = await board.append({ agent: 'coordinator', text: 'p3' })
+    expect(recovered.seq).toBe(3)
+    await expect(board.append({ agent: 'coordinator', text: 'drained-again' })).rejects.toThrow(
+      'posting too fast; slow down and retry (limit 600 posts a minute)',
+    )
+
+    time += 100
+    expect((await board.append({ agent: 'coordinator', text: 'p4' })).seq).toBe(4)
+    expect((await board.append({ agent: 'coordinator', text: 'p5' })).seq).toBe(5)
+    await expect(board.append({ agent: 'coordinator', text: 'capped' })).rejects.toThrow(
+      'posting too fast; slow down and retry (limit 600 posts a minute)',
+    )
+
+    time -= 50
+    await expect(board.append({ agent: 'coordinator', text: 'backward-clock' })).rejects.toThrow(
+      'posting too fast; slow down and retry (limit 600 posts a minute)',
+    )
+    time += 0.1
+    expect((await board.append({ agent: 'coordinator', text: 'p6' })).seq).toBe(6)
+    board.close()
+  })
+
+  it('exempts Control Records from rate limiting and does not spend tokens on invalid appends', async () => {
+    const dir = makeTempDir()
+    let time = 1000
+    const rateLimiter = new RateLimiter({
+      capacity: 1,
+      ratePerSecond: 10,
+      now: () => time,
+    })
+    const board = new Board({ dir, swarmId: 'rl-control', workspaceRoot: dir, rateLimiter })
+    board.addMember({ name: 'coordinator', role: 'coordinator', conversation_id: 'c0' })
+    board.addMember({ name: 'alpha', role: 'worker', conversation_id: 'c1' })
+
+    await expect(board.append({ agent: 'coordinator', text: '   ' })).rejects.toThrow(/empty/)
+    await expect(board.append({ agent: 'coordinator', text: '@name invalid' })).rejects.toThrow(
+      /placeholder mention/,
+    )
+    await expect(board.append({ agent: 'coordinator', text: '@#main invalid' })).rejects.toThrow(
+      /`@#main` is everyone/,
+    )
+
+    let postEvents = 0
+    board.onPost(() => {
+      postEvents += 1
+    })
+
+    const posted = await board.append({ agent: 'coordinator', text: 'uses single token' })
+    expect(posted.seq).toBe(1)
+    expect(postEvents).toBe(1)
+
+    await expect(board.append({ agent: 'alpha', text: 'blocked post' })).rejects.toThrow(
+      'posting too fast; slow down and retry (limit 600 posts a minute)',
+    )
+    expect(postEvents).toBe(1)
+
+    const ch = await board.createChannel({ name: 'ops', topic: 'ops channel', by: 'coordinator' })
+    expect(ch.name).toBe('ops')
+    await board.subscribe({ name: 'alpha', channel: 'ops', by: 'coordinator' })
+    await board.unsubscribe({ name: 'alpha', channel: 'ops', by: 'coordinator' })
+    const archived = await board.archiveChannel({ name: 'ops', by: 'coordinator' })
+    expect(archived.archived).toBe(true)
+    expect(board.head).toBe(5)
+
+    await expect(
+      board.append({ agent: 'coordinator', text: 'still rate limited' }),
+    ).rejects.toThrow('posting too fast; slow down and retry (limit 600 posts a minute)')
+
+    time += 0.1
+    const afterRefill = await board.append({ agent: 'alpha', text: 'recovered' })
+    expect(afterRefill.seq).toBe(6)
+    expect(postEvents).toBe(2)
+    board.close()
+  })
+
+  it('enforces a default process-level 600-capacity 10/s rate limiter shared across Board instances', async () => {
+    const dirA = makeTempDir()
+    const dirB = makeTempDir()
+    vi.useFakeTimers({ toFake: ['Date'], now: 1_000_000 })
+    vi.resetModules()
+    try {
+      const { Board: IsolatedBoard } = await import('@host/board')
+      const boardA = new IsolatedBoard({ dir: dirA, swarmId: 'rl-default-a', workspaceRoot: dirA })
+      const boardB = new IsolatedBoard({ dir: dirB, swarmId: 'rl-default-b', workspaceRoot: dirB })
+      try {
+        boardA.addMember({ name: 'coordinator', role: 'coordinator', conversation_id: 'ca' })
+        boardB.addMember({ name: 'coordinator', role: 'coordinator', conversation_id: 'cb' })
+
+        for (let i = 1; i <= 300; i += 1) {
+          await boardA.append({ agent: 'coordinator', text: `a-${String(i)}` })
+          await boardB.append({ agent: 'coordinator', text: `b-${String(i)}` })
+        }
+        expect(boardA.head).toBe(300)
+        expect(boardB.head).toBe(300)
+
+        await expect(boardB.append({ agent: 'coordinator', text: 'b-301' })).rejects.toThrow(
+          'posting too fast; slow down and retry (limit 600 posts a minute)',
+        )
+        await expect(boardA.append({ agent: 'coordinator', text: 'a-301' })).rejects.toThrow(
+          'posting too fast; slow down and retry (limit 600 posts a minute)',
+        )
+
+        const ch = await boardA.createChannel({
+          name: 'urgent',
+          topic: 'control exempt',
+          by: 'coordinator',
+        })
+        expect(ch.name).toBe('urgent')
+
+        vi.advanceTimersByTime(100)
+        const refilled = await boardB.append({ agent: 'coordinator', text: 'b-recovered' })
+        expect(refilled.seq).toBe(301)
+
+        await expect(
+          boardA.append({ agent: 'coordinator', text: 'a-still-limited' }),
+        ).rejects.toThrow('posting too fast; slow down and retry (limit 600 posts a minute)')
+      } finally {
+        boardA.close()
+        boardB.close()
+      }
+    } finally {
+      vi.useRealTimers()
+      vi.resetModules()
+    }
   })
 })
