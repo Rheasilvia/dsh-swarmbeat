@@ -45,7 +45,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 import legacySession from '@fixtures/legacy-swarm/session.json'
 import {
   SWARM_ACTION_NAMES,
@@ -602,6 +602,20 @@ describe('host package', () => {
     expect(fork.state).toBe(FIBER_STATE_ACTIVE)
     await fork.dispose()
     expect(fork.state).toBe(FIBER_STATE_DISPOSED)
+  })
+
+  it('excludes rate-limiter flags and bypass options from SwarmPluginConfigSchema', () => {
+    const schemaKeys = Object.keys(hostPlugin.Config.dict ?? {})
+    expect(schemaKeys.some((key) => /rate|throttle|bypass/i.test(key))).toBe(false)
+
+    const resolved = hostPlugin.Config({})
+    expect(Object.keys(resolved).some((key) => /rate|throttle|bypass/i.test(key))).toBe(false)
+
+    type ForbiddenRateConfigKey = Extract<
+      keyof hostPlugin.SwarmPluginConfig,
+      'rateLimiter' | 'rateLimit' | 'ratePerSecond' | 'rateCapacity' | 'disableRateLimiter'
+    >
+    expectTypeOf<ForbiddenRateConfigKey>().toBeNever()
   })
 
   it('declares inject contracts for tools and commands plugins', () => {
