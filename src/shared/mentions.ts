@@ -347,7 +347,7 @@ function isReservedMemberName(name: string): boolean {
 }
 
 export function isValidMemberName(name: string): boolean {
-  return WORKER_NAME_PATTERN.test(name) && !name.includes('--') && !isReservedMemberName(name)
+  return WORKER_NAME_PATTERN.test(name) && !isReservedMemberName(name)
 }
 
 function isReservedChannelName(name: string): boolean {

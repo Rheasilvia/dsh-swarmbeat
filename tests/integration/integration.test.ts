@@ -110,12 +110,14 @@ function setupE2EHarness(ctx: Context, wsDir: string) {
     readonly parentSource?: CreateAgentOptions['parentSource']
   }> = []
   const wdMoves: Array<{ readonly sessionId: string; readonly path: string }> = []
+  const sessionCwds = new Map<string, string>()
 
   function spawnAgent(
     sessionId: string,
     opts: AgentOptions = { provider: 'mock', model: 'mock-fast' },
+    cwd = wsDir,
   ): E2EAgent {
-    const session = createInMemorySession(sessionId, wsDir)
+    const session = createInMemorySession(sessionId, cwd)
     const tools = new Map<string, ToolDefinition>()
     const restrictions: ToolRestriction[] = []
     const steered: UserMessage[] = []
@@ -230,8 +232,9 @@ function setupE2EHarness(ctx: Context, wsDir: string) {
       listConfigurableProviders: () => [],
     },
     workingDirectory: {
-      get: (session: Session) => session.header.cwd ?? wsDir,
+      get: (session: Session) => sessionCwds.get(session.id) ?? session.header.cwd ?? wsDir,
       set: async (agent: Agent, path: string) => {
+        sessionCwds.set(agent.id, path)
         wdMoves.push({ sessionId: agent.id, path })
         return path
       },
@@ -270,7 +273,11 @@ function setupE2EHarness(ctx: Context, wsDir: string) {
             : {}),
           ...(opts.parentSource !== undefined ? { parentSource: opts.parentSource } : {}),
         })
-        const handle = spawnAgent(opts.sessionId)
+        const handle = spawnAgent(
+          opts.sessionId,
+          opts.agentOptions ?? { provider: 'mock', model: 'mock-fast' },
+          opts.meta?.cwd ?? wsDir,
+        )
         for (const fn of createdListeners) {
           await fn({ agent: handle.agent, source: 'startup' })
         }

@@ -1,9 +1,5 @@
-import { join } from 'node:path'
 import type { AddMemberInput, AppendPostResult, Board } from '@host/board'
 import {
-  buildForkNotice,
-  buildForkPreamble,
-  deriveForkSourceState,
   getRoleCapabilities,
   type SwarmMemberRecord,
   type SwarmMemberRole,
@@ -25,7 +21,9 @@ import {
   type SwarmAddFailure,
   type ValidatedAddPlan,
 } from './add-preflight.ts'
+import { buildForkSourceSpec, refreshForkSourceSpec } from './fork-spec.ts'
 import type { PlannedMemberRequest } from './helpers.ts'
+import { allocateMemberWorkspaces, cleanupMemberWorkspaces } from './member-workspaces.ts'
 
 export type AddedMemberSummary = {
   readonly name: string
@@ -33,6 +31,7 @@ export type AddedMemberSummary = {
   readonly fork_of: string | null
   readonly brief_seq: number
   readonly workspace: WorkspaceDescriptor
+  readonly workspaces?: readonly WorkspaceDescriptor[]
 }
 
 export type SwarmAddSuccess = {
@@ -56,11 +55,11 @@ export interface SpawnWorkerInput {
   readonly board: Board
   readonly workspaces: WorkspaceManager
   readonly adapter: SwarmAgentAdapter
-  readonly artifactDir: string
   readonly isClosed: () => boolean
   readonly assembleMemberPrompt: (target: SwarmPromptTarget) => SwarmMemberPrompt
   readonly adder: SwarmMemberRecord
   readonly role: SwarmMemberRole
+  readonly requestedWorkspace: SwarmWorkspaceMode | undefined
   readonly workspaceKind: SwarmWorkspaceMode
   readonly plan: ValidatedAddPlan
   readonly request: PlannedMemberRequest
@@ -73,7 +72,7 @@ async function cleanupFailedMemberSpawn(
   workspaces: WorkspaceManager,
   adapter: SwarmAgentAdapter,
   memberName: string,
-  workspace: WorkspaceDescriptor | null,
+  allocatedWorkspaces: readonly WorkspaceDescriptor[],
   created: boolean,
   start: number,
   attemptedBrief: number | undefined,
@@ -104,7 +103,7 @@ async function cleanupFailedMemberSpawn(
     }
   }
   board.removePendingMember(memberName)
-  workspaces.remove(workspace)
+  cleanupMemberWorkspaces(workspaces, allocatedWorkspaces)
 }
 
 export function maybeMarkCoordinatorUnlockPending(board: Board, adderName: string): boolean {
@@ -141,49 +140,6 @@ export function buildRuntimeAddFailure(
     started,
     failed: [failedName],
     unattempted,
-  }
-}
-
-function currentForkSource(
-  board: Board,
-  artifactDir: string,
-  plan: ValidatedAddPlan,
-  target: string,
-): ForkSourceSpec | null {
-  const { forkSource, forkSnapshot } = plan
-  if (forkSource === null) return null
-  const source = board.member(forkSource.name) ?? forkSource
-  const sourceState = deriveForkSourceState(source)
-  return {
-    name: source.name,
-    conversationId: forkSource.conversation_id,
-    ...(forkSource.dsh_session_id !== undefined ? { dshSessionId: forkSource.dsh_session_id } : {}),
-    ...(forkSnapshot !== null ? { snapshot: forkSnapshot } : {}),
-    sourceState,
-    forkNotice: buildForkNotice({
-      sourceConversationId:
-        forkSource.conversation_id ?? forkSnapshot?.sourceSessionId ?? source.name,
-      oldArtifactDir: join(artifactDir, source.name),
-      newArtifactDir: join(artifactDir, target),
-    }),
-    forkPreamble: buildForkPreamble({ target, source: source.name, sourceState }),
-  }
-}
-
-function refreshForkSourceForAssignment(
-  board: Board,
-  fork: ForkSourceSpec | null,
-  target: string,
-): ForkSourceSpec | null {
-  if (fork === null) return null
-  const latest = board.member(fork.name)
-  if (latest === null) return fork
-  const sourceState = deriveForkSourceState(latest)
-  if (sourceState === fork.sourceState) return fork
-  return {
-    ...fork,
-    sourceState,
-    forkPreamble: buildForkPreamble({ target, source: fork.name, sourceState }),
   }
 }
 
@@ -237,10 +193,10 @@ function initialAssignment(
 }
 
 export async function spawnWorkerMember(input: SpawnWorkerInput): Promise<AddedMemberSummary> {
-  const { board, workspaces, adapter, artifactDir, isClosed, adder, role, plan, request } = input
+  const { board, workspaces, adapter, isClosed, adder, role, plan, request } = input
   const briefText = `@${request.name} ${request.brief}`
 
-  let workspace: WorkspaceDescriptor | null = null
+  let allocatedWorkspaces: readonly WorkspaceDescriptor[] = []
   let created = false
   let binding: CreatedMemberBinding
   const start = board.head
@@ -248,10 +204,18 @@ export async function spawnWorkerMember(input: SpawnWorkerInput): Promise<AddedM
   let posted: AppendPostResult
 
   try {
-    workspace = workspaces.create({
+    const forkSourceRecord =
+      plan.forkSource !== null ? (board.member(plan.forkSource.name) ?? plan.forkSource) : null
+    allocatedWorkspaces = allocateMemberWorkspaces({
+      workspaces,
       memberName: request.name,
-      kind: input.workspaceKind,
+      role,
+      requestedWorkspace: input.requestedWorkspace,
+      defaultWorkspaceKind: input.workspaceKind,
+      forkSource: forkSourceRecord,
     })
+    const workspace = allocatedWorkspaces[0]!
+    const extraWorkspaces = allocatedWorkspaces.length > 1 ? allocatedWorkspaces : undefined
     const assembled = input.assembleMemberPrompt({
       role,
       name: request.name,
@@ -269,9 +233,10 @@ export async function spawnWorkerMember(input: SpawnWorkerInput): Promise<AddedM
       wake_mode: 'working',
       wait_since: board.head,
       last_read_seq: board.head,
-      channels: plan.effectiveChannels,
+      channels: [],
       added_by: adder.name,
       workspace,
+      ...(extraWorkspaces !== undefined ? { workspaces: extraWorkspaces } : {}),
       fork_of: plan.forkSource !== null ? plan.forkSource.name : null,
       boardToolsUnlocked: true,
     }
@@ -280,20 +245,26 @@ export async function spawnWorkerMember(input: SpawnWorkerInput): Promise<AddedM
     let briefPost: Promise<AppendPostResult> | undefined
     const appendBrief = (): Promise<AppendPostResult> => {
       requireDispatchTarget(board, isClosed, request.name)
-      return (briefPost ??= board
-        .append({
+      return (briefPost ??= (async () => {
+        for (const ch of plan.effectiveChannels) {
+          await board.subscribe({
+            name: request.name,
+            channel: ch,
+            by: adder.name,
+          })
+        }
+        const entry = await board.append({
           agent: adder.name,
           text: briefText,
           channel: plan.homeChannel,
           validateMentions: false,
         })
-        .then((entry) => {
-          attemptedBrief = entry.seq
-          return entry
-        }))
+        attemptedBrief = entry.seq
+        return entry
+      })())
     }
 
-    const forkFrom = currentForkSource(board, artifactDir, plan, request.name)
+    const forkFrom = buildForkSourceSpec(board, plan, request.name, workspace, allocatedWorkspaces)
     binding = await adapter.createMember({
       name: request.name,
       role,
@@ -313,6 +284,7 @@ export async function spawnWorkerMember(input: SpawnWorkerInput): Promise<AddedM
       promptSections: assembled.sections,
       ...(assembled.overviewFile !== undefined ? { overviewFile: assembled.overviewFile } : {}),
       workspace,
+      ...(extraWorkspaces !== undefined ? { workspaces: extraWorkspaces } : {}),
       addedBy: adder.name,
       forkFrom,
     })
@@ -335,7 +307,7 @@ export async function spawnWorkerMember(input: SpawnWorkerInput): Promise<AddedM
         request.name,
         posted,
         request.brief,
-        refreshForkSourceForAssignment(board, forkFrom, request.name),
+        refreshForkSourceSpec(board, forkFrom, request.name),
       )
       await adapter.deliverTurn(member, assignment)
     }
@@ -351,6 +323,7 @@ export async function spawnWorkerMember(input: SpawnWorkerInput): Promise<AddedM
       fork_of: plan.forkSource !== null ? plan.forkSource.name : null,
       brief_seq: posted.seq,
       workspace,
+      ...(extraWorkspaces !== undefined ? { workspaces: extraWorkspaces } : {}),
     }
   } catch (error) {
     await cleanupFailedMemberSpawn(
@@ -358,7 +331,7 @@ export async function spawnWorkerMember(input: SpawnWorkerInput): Promise<AddedM
       workspaces,
       adapter,
       request.name,
-      workspace,
+      allocatedWorkspaces,
       created,
       start,
       attemptedBrief,

@@ -142,6 +142,7 @@ export function isMonitorMember(member: RoleTargetMember | null | undefined): bo
 export function seesAllChannels(member: RoleTargetMember | null | undefined): boolean {
   if (member === null || member === undefined) return false
   if (member.sees_all_channels === true) return true
+  if (Array.isArray(member.channels) && member.channels.includes('*')) return true
   return getRoleCapabilities(member).seesAllChannels
 }
 

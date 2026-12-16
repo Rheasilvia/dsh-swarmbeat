@@ -16,6 +16,7 @@ import { nowIso, readJson, writeJsonAtomic } from './fs-store.ts'
 import { recoverRosterOnMount } from './recovery.ts'
 import {
   NATIVE_KEY_SET,
+  parseRuntimeWorkspaces,
   type AddMemberInput,
   type MemberMetadataPatch,
   type MutableMemberRecord,
@@ -57,6 +58,7 @@ function pickRuntimeMember(member: MutableMemberRecord): RuntimeMemberRecord {
     finished: Boolean(member.finished),
     fork_of: member.fork_of ?? null,
     workspace: member.workspace ?? null,
+    ...(member.workspaces !== undefined ? { workspaces: [...member.workspaces] } : {}),
     boardToolsUnlocked: Boolean(member.boardToolsUnlocked),
     step_count: Number(member.step_count) || 0,
     created_at: member.created_at,
@@ -216,6 +218,7 @@ export class BoardRoster {
       paused: input.paused ?? false,
       finished: input.finished ?? false,
       workspace: input.workspace ?? { kind: 'inherit', path: this.workspaceRoot, owned: false },
+      ...(input.workspaces !== undefined ? { workspaces: [...input.workspaces] } : {}),
       fork_of: input.fork_of ?? null,
       boardToolsUnlocked: input.boardToolsUnlocked ?? false,
       step_count: input.step_count ?? 0,
@@ -344,6 +347,7 @@ export class BoardRoster {
       const nat = diskRoster.members[rawName]
       const rt = diskRuntime.members[rawName]
       const turnEnd = rt?.dsh_last_turn_end
+      const runtimeWorkspaces = parseRuntimeWorkspaces(rt?.workspaces)
       const now = nowIso()
       const hydrated: MutableMemberRecord = {
         name: lower,
@@ -369,6 +373,7 @@ export class BoardRoster {
         finished: Boolean(rt?.finished),
         fork_of: rt?.fork_of ?? null,
         workspace: rt?.workspace ?? { kind: 'inherit', path: this.workspaceRoot, owned: false },
+        ...(runtimeWorkspaces !== undefined ? { workspaces: runtimeWorkspaces } : {}),
         boardToolsUnlocked: Boolean(rt?.boardToolsUnlocked),
         step_count: Number(rt?.step_count) || 0,
         created_at: rt?.created_at ?? now,

@@ -92,6 +92,7 @@ export interface CreateMemberSpec {
   readonly promptSections?: readonly AssembledPromptSection[]
   readonly overviewFile?: string
   readonly workspace: WorkspaceDescriptor
+  readonly workspaces?: readonly WorkspaceDescriptor[]
   readonly addedBy: string
   readonly forkFrom: ForkSourceSpec | null
 }

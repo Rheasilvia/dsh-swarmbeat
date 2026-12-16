@@ -13,6 +13,10 @@ export interface CreateWorkspaceOptions {
   readonly kind?: SwarmWorkspaceMode
 }
 
+export interface ForkWorkspaceOptions {
+  readonly memberName: string
+}
+
 const GIT_ENV_OVERRIDES = [
   'GIT_DIR',
   'GIT_WORK_TREE',
@@ -23,12 +27,22 @@ const GIT_ENV_OVERRIDES = [
   'GIT_PREFIX',
 ] as const
 
+const GIT_DIFF_MAX_BUFFER_BYTES = 64 * 1024 * 1024
+
 function cleanGitEnv(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env }
   for (const key of GIT_ENV_OVERRIDES) {
     Reflect.deleteProperty(env, key)
   }
   return env
+}
+
+function runGitText(args: readonly string[], cwd: string) {
+  return spawnSync('git', [...args], {
+    cwd,
+    env: cleanGitEnv(),
+    encoding: 'utf8',
+  })
 }
 
 function sanitizeMemberDirName(name: string): string {
@@ -73,11 +87,7 @@ export class WorkspaceManager {
     }
 
     if (kind === 'branch' && this.isGitRepo()) {
-      const result = spawnSync('git', ['worktree', 'add', '--detach', dest, 'HEAD'], {
-        cwd: this.root,
-        env: cleanGitEnv(),
-        encoding: 'utf8',
-      })
+      const result = runGitText(['worktree', 'add', '--detach', dest, 'HEAD'], this.root)
       if (result.status === 0) {
         return { kind: 'branch', path: dest, owned: true, worktree: true }
       }
@@ -102,6 +112,61 @@ export class WorkspaceManager {
     }
   }
 
+  fork(
+    sourceWorkspace: WorkspaceDescriptor | null | undefined,
+    options: ForkWorkspaceOptions,
+  ): WorkspaceDescriptor | null {
+    if (
+      sourceWorkspace === null ||
+      sourceWorkspace === undefined ||
+      (sourceWorkspace.kind !== 'share' && sourceWorkspace.kind !== 'branch')
+    ) {
+      return null
+    }
+    const sourcePath = sourceWorkspace.path
+    if (sourcePath.length === 0 || !existsSync(sourcePath)) {
+      throw new Error(`source workspace does not exist: ${sourcePath}`)
+    }
+
+    mkdirSync(this.worktreeRoot, { recursive: true })
+    const dest = join(this.worktreeRoot, sanitizeMemberDirName(options.memberName))
+    if (existsSync(dest)) {
+      this.cleanupWorktreeDest(dest)
+    }
+
+    if (
+      sourceWorkspace.kind === 'branch' &&
+      this.isGitRepo() &&
+      sourceWorkspace.worktree !== false
+    ) {
+      const forkedWorktree = this.forkGitWorktree(
+        sourcePath,
+        dest,
+        sourceWorkspace.worktree === true,
+      )
+      if (forkedWorktree !== null) {
+        return forkedWorktree
+      }
+    }
+
+    try {
+      this.copyTree(sourcePath, dest, ['.git'])
+    } catch (error) {
+      rmSync(dest, { recursive: true, force: true })
+      throw error
+    }
+    return {
+      kind: sourceWorkspace.kind,
+      path: dest,
+      owned: true,
+      worktree: false,
+      forked_from: sourcePath,
+      ...(sourceWorkspace.kind === 'branch'
+        ? { note: sourceWorkspace.note ?? 'branch workspace forked as a private copy' }
+        : {}),
+    }
+  }
+
   remove(workspace: WorkspaceDescriptor | null | undefined): void {
     if (
       workspace === null ||
@@ -112,14 +177,90 @@ export class WorkspaceManager {
       return
     }
     if (workspace.kind === 'branch' && workspace.worktree === true) {
-      spawnSync('git', ['worktree', 'remove', '--force', workspace.path], {
-        cwd: this.root,
-        env: cleanGitEnv(),
-        encoding: 'utf8',
-      })
-      if (!existsSync(workspace.path)) return
+      this.cleanupWorktreeDest(workspace.path)
+      return
     }
     rmSync(workspace.path, { recursive: true, force: true })
+  }
+
+  private cleanupWorktreeDest(dest: string): void {
+    runGitText(['worktree', 'remove', '--force', dest], this.root)
+    if (existsSync(dest)) {
+      rmSync(dest, { recursive: true, force: true })
+    }
+    runGitText(['worktree', 'prune'], this.root)
+  }
+
+  private forkGitWorktree(
+    sourcePath: string,
+    dest: string,
+    requireWorktree: boolean,
+  ): WorkspaceDescriptor | null {
+    const headSource = existsSync(join(sourcePath, '.git')) ? sourcePath : this.root
+    const headResult = runGitText(['rev-parse', '--verify', 'HEAD'], headSource)
+    if (headResult.status !== 0) {
+      if (requireWorktree) {
+        throw new Error(`cannot resolve HEAD for branch workspace: ${headResult.stderr.trim()}`)
+      }
+      return null
+    }
+    const headRef = headResult.stdout.trim()
+    runGitText(['worktree', 'prune'], this.root)
+    const addResult = runGitText(['worktree', 'add', '--detach', dest, headRef], this.root)
+    if (addResult.status !== 0) {
+      this.cleanupWorktreeDest(dest)
+      if (requireWorktree) {
+        throw new Error(`git worktree add failed for ${dest}: ${addResult.stderr.trim()}`)
+      }
+      return null
+    }
+
+    try {
+      if (existsSync(join(sourcePath, '.git'))) {
+        const diffResult = spawnSync(
+          'git',
+          ['diff', '--cached', '--binary', '--full-index', '--no-renames', '--no-ext-diff', 'HEAD'],
+          {
+            cwd: sourcePath,
+            env: cleanGitEnv(),
+            maxBuffer: GIT_DIFF_MAX_BUFFER_BYTES,
+          },
+        )
+        if (diffResult.status !== 0) {
+          throw new Error(
+            `git diff --cached failed for ${sourcePath}: ${diffResult.stderr.toString('utf8').trim()}`,
+          )
+        }
+        if (diffResult.stdout.length > 0) {
+          const applyResult = spawnSync('git', ['apply', '--cached', '--binary'], {
+            cwd: dest,
+            env: cleanGitEnv(),
+            input: diffResult.stdout,
+            maxBuffer: GIT_DIFF_MAX_BUFFER_BYTES,
+          })
+          if (applyResult.status !== 0) {
+            throw new Error(
+              `git apply --cached failed for ${dest}: ${applyResult.stderr.toString('utf8').trim()}`,
+            )
+          }
+        }
+      }
+      for (const entry of readdirSync(dest)) {
+        if (entry === '.git') continue
+        rmSync(join(dest, entry), { recursive: true, force: true })
+      }
+      this.copyTree(sourcePath, dest, ['.git'])
+      return {
+        kind: 'branch',
+        path: dest,
+        owned: true,
+        worktree: true,
+        forked_from: sourcePath,
+      }
+    } catch (error) {
+      this.cleanupWorktreeDest(dest)
+      throw error
+    }
   }
 
   private copyTree(from: string, to: string, excludedNames: readonly string[]): void {

@@ -67,12 +67,14 @@ export interface DshAgentComposerDeps {
   readonly ctx: Context
   readonly registry: DshSessionRegistry
   readonly requireRuntime: () => DshAdapterRuntime
+  readonly channels?: boolean
 }
 
 export class DshAgentComposer {
   private readonly ctx: Context
   private readonly registry: DshSessionRegistry
   private readonly requireRuntime: () => DshAdapterRuntime
+  private readonly channelsOption: boolean | undefined
 
   private coordinatorInitialized = false
   private coordinatorBoardToolsRegistered = false
@@ -82,6 +84,11 @@ export class DshAgentComposer {
     this.ctx = deps.ctx
     this.registry = deps.registry
     this.requireRuntime = deps.requireRuntime
+    this.channelsOption = deps.channels
+  }
+
+  private isChannelsEnabled(): boolean {
+    return this.channelsOption ?? this.requireRuntime().channelsEnabled ?? true
   }
 
   composeCoordinator(
@@ -94,7 +101,9 @@ export class DshAgentComposer {
     if (this.coordinatorInitialized) return
     this.coordinatorInitialized = true
     const runtime = this.requireRuntime()
-    const tools = buildSwarmToolsForMember(runtime.executeTool, 'coordinator')
+    const tools = buildSwarmToolsForMember(runtime.executeTool, 'coordinator', {
+      channels: this.isChannelsEnabled(),
+    })
     this.registry.registerDisposer(rootAgent.ctx.tools.register(tools.swarm))
     this.applyCoordinatorRestriction(rootAgent)
     this.registerPromptSections(rootAgent, spec.baseSystemPrompt, spec.promptSections)
@@ -103,7 +112,9 @@ export class DshAgentComposer {
   unlockCoordinatorBoardTools(rootAgent: Agent): void {
     if (this.coordinatorBoardToolsRegistered) return
     const runtime = this.requireRuntime()
-    const tools = buildSwarmToolsForMember(runtime.executeTool, 'coordinator')
+    const tools = buildSwarmToolsForMember(runtime.executeTool, 'coordinator', {
+      channels: this.isChannelsEnabled(),
+    })
     this.registry.registerDisposer(
       rootAgent.ctx.tools.register(tools.post_message),
       rootAgent.ctx.tools.register(tools.read_board),
@@ -203,12 +214,15 @@ export class DshAgentComposer {
       readonly promptSections?: readonly AssembledPromptSection[]
       readonly overviewFile?: string
       readonly workspace: WorkspaceDescriptor | null
+      readonly workspaces?: readonly WorkspaceDescriptor[]
     },
   ): Promise<void> {
     if (this.registry.hasComposed(agent)) return
     this.registry.markComposed(agent)
     const runtime = this.requireRuntime()
-    const tools = buildSwarmToolsForMember(runtime.executeTool, spec.memberName)
+    const tools = buildSwarmToolsForMember(runtime.executeTool, spec.memberName, {
+      channels: this.isChannelsEnabled(),
+    })
     const capabilities = getRoleCapabilities({ name: spec.memberName, role: spec.role })
     const narrator = isNarratorMember({ name: spec.memberName, role: spec.role })
 
@@ -252,8 +266,20 @@ export class DshAgentComposer {
     }
 
     const writableDisposers: Array<() => void> = []
-    if (spec.workspace !== null && spec.workspace.owned && spec.workspace.path.length > 0) {
-      grantSessionWritableRoot(this.ctx, agent.session, spec.workspace.path, writableDisposers)
+    const writableDirs = new Set<string>()
+    const memberWorkspaces =
+      spec.workspaces !== undefined && spec.workspaces.length > 0
+        ? spec.workspaces
+        : spec.workspace !== null
+          ? [spec.workspace]
+          : []
+    for (const ws of memberWorkspaces) {
+      if (ws.owned && ws.path.length > 0) {
+        writableDirs.add(ws.path)
+      }
+    }
+    for (const dir of writableDirs) {
+      grantSessionWritableRoot(this.ctx, agent.session, dir, writableDisposers)
     }
     if (narrator && spec.overviewFile !== undefined && spec.overviewFile.length > 0) {
       grantSessionWritableRoot(

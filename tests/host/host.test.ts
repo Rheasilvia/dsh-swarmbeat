@@ -40,12 +40,13 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 import legacySession from '@fixtures/legacy-swarm/session.json'
 import {
   SWARM_ACTION_NAMES,
@@ -592,7 +593,9 @@ describe('host package', () => {
       dataDir: '.swarm-data',
       maxLiveWorkers: 8,
       defaultWorkspaceMode: 'inherit',
+      channels: true,
     })
+    expect(hostPlugin.Config({ channels: false }).channels).toBe(false)
 
     const ctx = new Context()
     contexts.push(ctx)
@@ -600,6 +603,20 @@ describe('host package', () => {
     expect(fork.state).toBe(FIBER_STATE_ACTIVE)
     await fork.dispose()
     expect(fork.state).toBe(FIBER_STATE_DISPOSED)
+  })
+
+  it('excludes rate-limiter flags and bypass options from SwarmPluginConfigSchema', () => {
+    const schemaKeys = Object.keys(hostPlugin.Config.dict ?? {})
+    expect(schemaKeys.some((key) => /rate|throttle|bypass/i.test(key))).toBe(false)
+
+    const resolved = hostPlugin.Config({})
+    expect(Object.keys(resolved).some((key) => /rate|throttle|bypass/i.test(key))).toBe(false)
+
+    type ForbiddenRateConfigKey = Extract<
+      keyof hostPlugin.SwarmPluginConfig,
+      'rateLimiter' | 'rateLimit' | 'ratePerSecond' | 'rateCapacity' | 'disableRateLimiter'
+    >
+    expectTypeOf<ForbiddenRateConfigKey>().toBeNever()
   })
 
   it('declares inject contracts for tools and commands plugins', () => {
@@ -2154,7 +2171,7 @@ describe('host package', () => {
       readonly code: 'invalid_request' | 'quota_exceeded' | 'source_unavailable'
     }> = [
       {
-        args: { action: 'add', name: 'bad--worker', brief: 'invalid name' },
+        args: { action: 'add', name: '-bad-worker', brief: 'invalid name' },
         code: 'invalid_request',
       },
       { args: { action: 'add', name: 'alpha', brief: '   ' }, code: 'invalid_request' },
@@ -7016,6 +7033,236 @@ describe('host package', () => {
     ).rejects.toThrow(/cannot wake unavailable member/)
     expect(mock.agents.get(killedWorker.agent.id)).toBeUndefined()
     runtimeAdapter.dispose()
+  })
+
+  it('forks source share workspaces and multi-workspace writable roots via DSH adapter with DSH fork_notice and inherit fallback', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-fork-ws-host-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    writeFileSync(join(ws, 'base.txt'), 'base\n', 'utf8')
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, ws)
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootSession = mock.createMockAgent('sess-fork-ws-host')
+    await mock.commands.get('beat')!.handler({
+      commandId: 'cmd-fork-ws-host' as never,
+      agent: rootSession.agent,
+      rawInput: 'verify forked workspaces and DSH fork notice',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const rootExec = {
+      agent: rootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    const coordSwarm = rootSession.tools.get('swarm')!
+
+    await coordSwarm.execute(
+      { action: 'add', name: 'alpha', brief: 'own share workspace', workspace: 'share' },
+      rootExec,
+    )
+    const alphaId = mock.activations[0]!.childId!
+    const alphaHandle = mock.agents.get(alphaId)!
+    for (const listener of alphaHandle.statusListeners) {
+      listener({ agent: alphaHandle.agent, status: 'running' })
+    }
+    alphaHandle.agent.session.append('turn/start', { turn: 1 })
+    alphaHandle.agent.session.append(
+      'assistant/message',
+      {
+        turn: 1,
+        step: 1,
+        message: createAssistantMessage({
+          content: [{ type: 'text', text: 'ALPHA_SHARE_FACT' }],
+          source: { provider: 'mock', model: 'mock-fast' },
+        }),
+        stream: [],
+      },
+      { surfaceOp: 'append' },
+    )
+    alphaHandle.agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+
+    const orchestrator = ctx.agySwarm.getSwarm('sess-fork-ws-host')!
+    const alphaWs = orchestrator.board.member('alpha')!.workspace!
+    const alphaExtraWs = orchestrator.workspaces.create({
+      memberName: 'alpha-extra',
+      kind: 'share',
+    })
+    orchestrator.board.updateMemberMetadata('alpha', {
+      workspaces: [alphaWs, alphaExtraWs],
+    })
+    writeFileSync(join(alphaWs.path, 'base.txt'), 'edited-by-alpha\n', 'utf8')
+    writeFileSync(join(alphaExtraWs.path, 'extra.txt'), 'extra-by-alpha\n', 'utf8')
+
+    const forkRes = (await coordSwarm.execute(
+      { action: 'add', name: 'beta', fork: 'alpha', brief: 'continue from alpha workspaces' },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(forkRes).toMatchObject({ ok: true })
+    await Promise.resolve()
+
+    const betaMember = orchestrator.board.member('beta')!
+    const betaPrimaryPath = join(root, 'data', 'sess-fork-ws-host', 'workspaces', 'beta')
+    const betaExtraPath = join(root, 'data', 'sess-fork-ws-host', 'workspaces', 'beta-2')
+    expect(betaMember.workspaces).toHaveLength(2)
+    expect(readFileSync(join(betaPrimaryPath, 'base.txt'), 'utf8')).toBe('edited-by-alpha\n')
+    expect(readFileSync(join(betaExtraPath, 'extra.txt'), 'utf8')).toBe('extra-by-alpha\n')
+
+    const betaId = betaMember.dsh_session_id!
+    const betaHandle = mock.agents.get(betaId)!
+    expect(betaHandle.agent.session.header.cwd).toBe(betaPrimaryPath)
+    expect(mock.workingDirCalls).toContainEqual({ sessionId: betaId, path: betaPrimaryPath })
+    const betaGrants = mock.writableRoots
+      .filter((entry) => entry.sessionId === betaId && !entry.disposed)
+      .map((entry) => entry.directory)
+    expect(betaGrants).toEqual(expect.arrayContaining([betaPrimaryPath, betaExtraPath]))
+
+    const betaNoticeText = (betaHandle.followups[0]!.content[0] as { readonly text: string }).text
+    expect(betaNoticeText).toContain(alphaId)
+    expect(betaNoticeText).toContain('ctx.subagents')
+    expect(betaNoticeText).toContain('ctx.jobs')
+    expect(betaNoticeText).toContain(betaPrimaryPath)
+    expect(betaNoticeText).toContain(betaExtraPath)
+    expect(betaNoticeText.toLowerCase()).not.toContain('artifact')
+
+    const inheritRes = (await coordSwarm.execute(
+      {
+        action: 'add',
+        name: 'gamma',
+        fork: 'alpha',
+        brief: 'inherit root instead',
+        workspace: 'inherit',
+      },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(inheritRes).toMatchObject({ ok: true })
+    const gammaMember = orchestrator.board.member('gamma')!
+    expect(gammaMember.workspace).toEqual({ kind: 'inherit', path: ws, owned: false })
+    expect(mock.agents.get(gammaMember.dsh_session_id!)!.agent.session.header.cwd).toBe(ws)
+  })
+
+  it('omits channel prompts, tool schemas, and channel actions when plugin config channels is false', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-no-channels-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, ws)
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 4,
+      defaultWorkspaceMode: 'inherit',
+      channels: false,
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootSession = mock.createMockAgent('root-no-channels')
+    await mock.commands.get('beat')!.handler({
+      commandId: 'cmd-no-channels' as never,
+      agent: rootSession.agent,
+      rawInput: 'verify channels gating',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const coordPrompt = rootSession.promptSections.get('agy-swarm:protocol')?.text
+    expect(typeof coordPrompt).toBe('string')
+    expect(coordPrompt).not.toContain('## Swarm Channels')
+
+    const swarmTool = rootSession.tools.get('swarm')!
+    expect(swarmTool.parameters).toHaveProperty(
+      'properties.action.enum',
+      SWARM_ACTION_NAMES.filter((action) => action !== 'channel'),
+    )
+    expect(swarmTool.description).not.toContain('channel')
+    expect(swarmTool.parameters).not.toHaveProperty('properties.channels')
+    expect(swarmTool.parameters).not.toHaveProperty('properties.op')
+    expect(swarmTool.parameters).not.toHaveProperty('properties.channel')
+    expect(swarmTool.parameters).not.toHaveProperty('properties.topic')
+
+    const rootExec = {
+      agent: rootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+
+    await expect(swarmTool.execute({ action: 'channel', op: 'list' }, rootExec)).rejects.toThrow(
+      /must be one of.*title/i,
+    )
+
+    const rejectedAdd = (await swarmTool.execute(
+      { action: 'add', name: 'bad-ch', brief: 'work', channels: ['api'] },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(rejectedAdd).toMatchObject({ ok: false, code: 'invalid_request' })
+
+    await swarmTool.execute({ action: 'add', name: 'alpha', brief: 'work slice' }, rootExec)
+    await swarmTool.execute({ action: 'add', name: 'monitor', brief: 'watch swarm' }, rootExec)
+
+    for (const listener of rootSession.statusListeners) {
+      listener({ agent: rootSession.agent, status: 'running' })
+    }
+
+    const alphaId = mock.activations.find((a) => a.name === 'alpha')!.childId!
+    const alphaHandle = mock.agents.get(alphaId)!
+    const monitorId = mock.activations.find((a) => a.name === 'monitor')!.childId!
+    const monitorHandle = mock.agents.get(monitorId)!
+
+    expect(typeof alphaHandle.promptSections.get('agy-swarm:protocol')?.text).toBe('string')
+    expect(alphaHandle.promptSections.get('agy-swarm:protocol')?.text).not.toContain(
+      '## Swarm Channels',
+    )
+    expect(typeof monitorHandle.promptSections.get('agy-swarm:protocol')?.text).toBe('string')
+    expect(monitorHandle.promptSections.get('agy-swarm:protocol')?.text).not.toContain(
+      '## Channel Visibility (Observer)',
+    )
+
+    for (const handle of [rootSession, alphaHandle]) {
+      const memberSwarm = handle.tools.get('swarm')!
+      const postTool = handle.tools.get('post_message')!
+      const readTool = handle.tools.get('read_board')!
+      expect(memberSwarm.parameters).toHaveProperty(
+        'properties.action.enum',
+        SWARM_ACTION_NAMES.filter((action) => action !== 'channel'),
+      )
+      expect(memberSwarm.parameters).not.toHaveProperty('properties.channels')
+      expect(memberSwarm.parameters).not.toHaveProperty('properties.op')
+      expect(memberSwarm.parameters).not.toHaveProperty('properties.channel')
+      expect(memberSwarm.parameters).not.toHaveProperty('properties.topic')
+      expect(postTool.parameters).not.toHaveProperty('properties.channel')
+      expect(readTool.parameters).not.toHaveProperty('properties.channel')
+    }
+
+    await expect(
+      rootSession.tools.get('post_message')!.execute({ text: 'hello', channel: 'main' }, rootExec),
+    ).rejects.toThrow(/channel/i)
+    await expect(
+      rootSession.tools.get('read_board')!.execute({ channel: 'main' }, rootExec),
+    ).rejects.toThrow(/channel/i)
+
+    const validPost = await rootSession.tools
+      .get('post_message')!
+      .execute({ text: 'hello main' }, rootExec)
+    expect(validPost).toMatchObject({ ok: true })
   })
 
   it('delivers self model switches via agent.inject, external switches via agent.followup, rejects stopped targets without resuming, and updates Session Projection', async () => {

@@ -68,7 +68,15 @@ export async function executeKillMembers(
     const updated = deps.board.transitionMember(target.name, { type: 'kill' })
     deps.stopMonitorTimer(target.name)
     await deps.adapter.stopMember(updated)
-    deps.workspaces.remove(target.workspace)
+    const ownedWorkspaces =
+      target.workspaces !== undefined && target.workspaces.length > 0
+        ? target.workspaces
+        : target.workspace !== null
+          ? [target.workspace]
+          : []
+    for (const ws of ownedWorkspaces) {
+      deps.workspaces.remove(ws)
+    }
     killed.push(target.name)
     await deps.board.postSystem(
       `${target.name} killed by ${actor.name}. The name cannot be reused.`,
@@ -226,14 +234,15 @@ export async function executeChannelAction(
     case 'unsubscribe': {
       const targetName = input.name ?? actor.name
       const targetMember = board.member(targetName)
-      if (targetMember !== null) {
-        requireMemberControl(actor, targetMember, {
-          allowSelf: true,
-          errorMessage: 'a worker can move only itself and its own helpers between channels',
-        })
-      } else if (actor.role !== 'coordinator' && targetName.toLowerCase() !== actor.name) {
-        throw new Error('a worker can move only itself and its own helpers between channels')
+      if (targetMember === null) {
+        throw new Error(
+          `invalid argument: not a member of this swarm: ${JSON.stringify(targetName)}`,
+        )
       }
+      requireMemberControl(actor, targetMember, {
+        allowSelf: true,
+        errorMessage: 'a worker can move only itself and its own helpers between channels',
+      })
       const updated =
         input.op === 'subscribe'
           ? await board.subscribe({

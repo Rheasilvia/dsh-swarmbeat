@@ -286,6 +286,32 @@ describe('wake package', () => {
     board.close()
   })
 
+  it('wakes a parked worker subscribed to * on any @#channel mention and unaddressed channel posts when mentions_only:false', async () => {
+    const { board, engine, woke } = await setupWake(['alpha', 'beta'])
+    await board.createChannel({ name: 'parser', topic: 'parser', by: 'coordinator' })
+    await board.subscribe({ name: 'alpha', channel: '*', by: 'coordinator' })
+    engine.park('alpha', { since: 0, mentionsOnly: true })
+    engine.park('beta', { since: 0, mentionsOnly: true })
+
+    await board.append({ agent: 'coordinator', text: 'unaddressed parser', channel: 'parser' })
+    await tick()
+    expect(woke).toHaveLength(0)
+
+    await board.append({ agent: 'coordinator', text: '@#parser ping', channel: 'parser' })
+    await tick()
+    expect(woke.map((entry) => entry.name)).toEqual(['alpha'])
+
+    board.read('alpha', { since: 0 })
+    const repark = engine.park('alpha', { since: board.head, mentionsOnly: false })
+    expect(repark.parked).toBe(true)
+    await board.append({ agent: 'coordinator', text: 'second parser update', channel: 'parser' })
+    await tick()
+    expect(woke.filter((entry) => entry.name === 'alpha')).toHaveLength(2)
+
+    engine.close()
+    board.close()
+  })
+
   it('coalesces rapid coordinator wakes while keeping worker wakes immediate and cancelling safely on close/finish', async () => {
     const { board, engine, woke } = await setupWake(['art', 'ai', 'core'], {
       coordinatorCoalesceMs: 45,

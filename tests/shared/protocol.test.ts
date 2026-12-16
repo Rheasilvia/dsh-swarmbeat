@@ -46,6 +46,7 @@ import {
   SWARM_MEMBER_ROLES,
   SWARM_MEMBER_STATES,
   SWARM_TOOL_NAMES,
+  SWARM_TOPIC_MAX_BYTES,
   SWARM_WORKSPACE_MODES,
   SwarmGraphSnapshotSchema,
   SwarmOverviewViewSchema,
@@ -69,6 +70,7 @@ describe('protocol package', () => {
     expect(SWARM_MAX_POST_BYTES).toBe(65536)
     expect(SWARM_DEFAULT_PAGE_BYTES).toBe(32768)
     expect(SWARM_MAX_LIVE_WORKERS_DEFAULT).toBe(16)
+    expect(SWARM_TOPIC_MAX_BYTES).toBe(1024)
     expect(SWARM_MEMBER_ROLES).toEqual(['coordinator', 'worker', 'monitor', 'narrator'])
     expect(SWARM_MEMBER_STATES).toEqual(['working', 'waiting', 'stopped', 'killed'])
     expect(SWARM_WORKSPACE_MODES).toEqual(['inherit', 'share', 'branch'])
@@ -255,15 +257,30 @@ describe('protocol package', () => {
     expect(isValidMemberName('coordinator-1')).toBe(false)
     expect(isValidMemberName('coordinator-helper')).toBe(false)
     expect(isValidMemberName('coordinator-foo')).toBe(false)
-    expect(isValidMemberName('bad--name')).toBe(false)
-    expect(isValidMemberName('a--b')).toBe(false)
-    expect(isValidMemberName('foo--')).toBe(false)
-    expect(isValidMemberName('a---b')).toBe(false)
+    expect(isValidMemberName('coordinator--1')).toBe(false)
+    expect(isValidMemberName('--bad')).toBe(false)
+    expect(isValidMemberName('-bad')).toBe(false)
+    expect(isValidMemberName('_bad')).toBe(false)
+    expect(isValidMemberName('API--V2')).toBe(false)
+    expect(isValidMemberName('a'.repeat(25))).toBe(false)
+    expect(isValidMemberName('a'.repeat(24))).toBe(true)
+    expect(isValidMemberName('api--v2')).toBe(true)
+    expect(isValidMemberName('bad--name')).toBe(true)
+    expect(isValidMemberName('a--b')).toBe(true)
+    expect(isValidMemberName('foo--')).toBe(true)
+    expect(isValidMemberName('a---b')).toBe(true)
     expect(isValidMemberName('main')).toBe(true)
     expect(isValidMemberName('here')).toBe(true)
     expect(isValidMemberName('2-api_worker')).toBe(true)
     expect(isValidMemberName('alpha-1')).toBe(true)
     expect(isValidMemberName('a-b-c')).toBe(true)
+
+    const doubleDashParsed = parseMentions('@api--v2 @pool--a please sync', {
+      roster: ['api--v2', 'pool--a-1', 'pool--a-2'],
+    })
+    expect(doubleDashParsed.names).toEqual(['api--v2', 'pool--a'])
+    expect(addressesMember(doubleDashParsed, { name: 'api--v2' })).toBe(true)
+    expect(addressesMember(doubleDashParsed, { name: 'pool--a-2' })).toBe(true)
 
     expect(isValidChannelName('main')).toBe(false)
     expect(isValidChannelName('all')).toBe(false)
@@ -293,6 +310,12 @@ describe('protocol package', () => {
     )
     expect(
       addressesChannel(channelParsed, { name: 'alpha', role: 'worker', channels: ['parser'] }),
+    ).toBe(true)
+    expect(seesAllChannels({ name: 'alpha', role: 'worker', channels: ['*'] })).toBe(true)
+    expect(seesAllChannels({ name: 'alpha', role: 'worker', channels: ['parser', '*'] })).toBe(true)
+    expect(seesAllChannels({ name: 'alpha', role: 'worker', channels: ['parser'] })).toBe(false)
+    expect(
+      addressesChannel(channelParsed, { name: 'alpha', role: 'worker', channels: ['*'] }),
     ).toBe(true)
   })
 
@@ -447,12 +470,41 @@ describe('protocol package', () => {
 
     const notice = buildForkNotice({
       sourceConversationId: 'conv-1',
+      workspacePath: '/repo/workspaces/beta',
+      sourceWorkspacePath: '/repo/workspaces/alpha',
+    })
+    expect(notice.startsWith('<fork_notice>\n')).toBe(true)
+    expect(notice.endsWith('\n</fork_notice>')).toBe(true)
+    expect(notice).toContain('conv-1')
+    expect(notice).toContain('ctx.subagents')
+    expect(notice).toContain('ctx.jobs')
+    expect(notice).toContain('cannot be messaged, inspected, or killed')
+    expect(notice).toContain('will send you no output')
+    expect(notice).toContain('/repo/workspaces/beta')
+    expect(notice).toContain('/repo/workspaces/alpha')
+    expect(notice.toLowerCase()).not.toContain('artifact')
+    expect(notice).not.toContain('run_command')
+
+    const sameWorkspaceNotice = buildForkNotice({
+      sourceConversationId: 'conv-2',
+      workspacePath: '/repo',
+      sourceWorkspacePath: '/repo',
+    })
+    expect(sameWorkspaceNotice).toContain('/repo')
+    expect(sameWorkspaceNotice).not.toContain('Source workspace path')
+    expect(sameWorkspaceNotice.toLowerCase()).not.toContain('artifact')
+
+    const explicitArtifactNotice = buildForkNotice({
+      sourceConversationId: 'conv-3',
+      workspacePath: '/repo/workspaces/gamma',
       oldArtifactDir: '/old/artifacts',
       newArtifactDir: '/new/artifacts',
     })
-    expect(notice.startsWith('<fork_notice>\n')).toBe(true)
-    const importantIndex = notice.indexOf('IMPORTANT:')
-    const closeIndex = notice.indexOf('</fork_notice>')
+    expect(explicitArtifactNotice).toContain('/old/artifacts')
+    expect(explicitArtifactNotice).toContain('/new/artifacts')
+    expect(explicitArtifactNotice).toContain('/repo/workspaces/gamma')
+    const importantIndex = explicitArtifactNotice.indexOf('IMPORTANT:')
+    const closeIndex = explicitArtifactNotice.indexOf('</fork_notice>')
     expect(importantIndex).toBeGreaterThan(0)
     expect(closeIndex).toBeGreaterThan(importantIndex)
 
@@ -550,6 +602,7 @@ describe('protocol package', () => {
         owned: true,
         worktree: undefined,
         note: 'isolated',
+        forked_from: '/tmp/ws/seed',
       },
       fork_of: null,
       killed: false,
@@ -585,6 +638,7 @@ describe('protocol package', () => {
     const parsedSnapshot = SwarmProjectionSnapshotSchema.parse(validSnapshot)
     expect(parsedSnapshot.swarmId).toBe('swarm-1')
     expect(Object.hasOwn(parsedSnapshot.members[0]!.workspace!, 'worktree')).toBe(false)
+    expect(parsedSnapshot.members[0]!.workspace?.forked_from).toBe('/tmp/ws/seed')
     expect(Object.hasOwn(parsedSnapshot.channels[0]!, 'subscribers')).toBe(false)
     expect(NullableSwarmProjectionSnapshotSchema.parse(null)).toBeNull()
     expect(

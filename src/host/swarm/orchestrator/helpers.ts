@@ -22,6 +22,7 @@ export interface SwarmOrchestratorOptions {
   readonly monitorIntervalMs?: number
   readonly coordinatorCoalesceMs?: number
   readonly openBoardCommand?: string
+  readonly channels?: boolean
   readonly promptCapabilities?: Partial<PromptCapabilities>
   readonly logger?: WakeLogger
   readonly adapter: SwarmAgentAdapter
@@ -59,6 +60,14 @@ export function isQuotaError(error: unknown): boolean {
   return typeof record.message === 'string' && /quota|RESOURCE_EXHAUSTED|429/i.test(record.message)
 }
 
+function buildPoolShardingInstruction(baseName: string, copyIndex: number, total: number): string {
+  return (
+    `copy ${String(copyIndex)} of ${String(total)} in the @${baseName} group; ` +
+    `when sharding a directory, list, or stream of @${baseName} posts without per-worker assignments, ` +
+    `take items where 0-based index mod ${String(total)} == ${String(copyIndex - 1)} unless directed otherwise`
+  )
+}
+
 export function buildPlannedRequests(
   baseName: string,
   brief: string,
@@ -75,7 +84,9 @@ export function buildPlannedRequests(
   if (n !== null) {
     const out: PlannedMemberRequest[] = []
     for (let i = 1; i <= n; i += 1) {
-      out.push({ name: `${baseName}-${String(i)}`, brief, slice: null })
+      const workerBrief =
+        n > 1 ? `${brief}\n\n${buildPoolShardingInstruction(baseName, i, n)}` : brief
+      out.push({ name: `${baseName}-${String(i)}`, brief: workerBrief, slice: null })
     }
     return out
   }

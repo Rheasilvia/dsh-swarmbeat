@@ -39,7 +39,12 @@ export function decorateBoardMessage(
       if (member.killed || member.name === msg.agent || mentions.includes(member.name)) {
         continue
       }
-      if (seesAllChannels(member) || channelsForMemberAt(records, member, seq).includes(chName)) {
+      const memberChannels = channelsForMemberAt(records, member, seq)
+      if (
+        seesAllChannels(member) ||
+        memberChannels.includes('*') ||
+        memberChannels.includes(chName)
+      ) {
         viaSet.add(member.name)
       }
     }
@@ -94,7 +99,7 @@ export function visibleMessagesForMember(
       if (ch === 'main' || msg.agent === member.name) return true
       const seq = Number(msg.seq) || 0
       const subscribed = new Set(channelsForMemberAt(records, member, seq))
-      if (subscribed.has(ch)) return true
+      if (subscribed.has('*') || subscribed.has(ch)) return true
       let parsed = parsedCache.get(seq)
       if (parsed === undefined) {
         parsed = parseMentions(msg.text, {
@@ -137,7 +142,8 @@ export function messageConcernsMember(
   if (mentionsOnly) return false
   const ch = msg.channel ?? 'main'
   if (ch === 'main') return true
-  return channelsForMemberAt(state.records, member, msg.seq).includes(ch)
+  const memberChannels = channelsForMemberAt(state.records, member, msg.seq)
+  return memberChannels.includes('*') || memberChannels.includes(ch)
 }
 
 function unreadMentionNote(unreadSeq: number, sinceSeq: number): string {
