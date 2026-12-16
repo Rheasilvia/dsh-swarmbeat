@@ -40,12 +40,13 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 import legacySession from '@fixtures/legacy-swarm/session.json'
 import {
   SWARM_ACTION_NAMES,
@@ -604,6 +605,20 @@ describe('host package', () => {
     expect(fork.state).toBe(FIBER_STATE_DISPOSED)
   })
 
+  it('excludes rate-limiter flags and bypass options from SwarmPluginConfigSchema', () => {
+    const schemaKeys = Object.keys(hostPlugin.Config.dict ?? {})
+    expect(schemaKeys.some((key) => /rate|throttle|bypass/i.test(key))).toBe(false)
+
+    const resolved = hostPlugin.Config({})
+    expect(Object.keys(resolved).some((key) => /rate|throttle|bypass/i.test(key))).toBe(false)
+
+    type ForbiddenRateConfigKey = Extract<
+      keyof hostPlugin.SwarmPluginConfig,
+      'rateLimiter' | 'rateLimit' | 'ratePerSecond' | 'rateCapacity' | 'disableRateLimiter'
+    >
+    expectTypeOf<ForbiddenRateConfigKey>().toBeNever()
+  })
+
   it('declares inject contracts for tools and commands plugins', () => {
     expect(toolsPlugin.name).toBe('swarmbeat-tools')
     expect(toolsPlugin.inject).toEqual(['tools'])
@@ -905,6 +920,18 @@ describe('host package', () => {
 
     await swarmTool.execute({ action: 'model', name: 'seed', model: 'mock-backup' }, rootExec)
     expect(seedHandle.modelSelections.some((m) => m.model === 'mock-backup')).toBe(true)
+    expect(
+      seedHandle.followups.some(
+        (m) =>
+          m.source.kind === 'agy-swarm/board-wake' &&
+          (m.source as { readonly reason?: string }).reason === 'model_switch',
+      ),
+    ).toBe(true)
+    expect(
+      seedHandle.injected.some(
+        (m) => (m.source as { readonly reason?: string }).reason === 'model_switch',
+      ),
+    ).toBe(false)
 
     const snapshotRoute = mock.routes.get('/api/agy-swarm/snapshot')!
     expect(snapshotRoute).toBeDefined()
@@ -2144,7 +2171,7 @@ describe('host package', () => {
       readonly code: 'invalid_request' | 'quota_exceeded' | 'source_unavailable'
     }> = [
       {
-        args: { action: 'add', name: 'bad--worker', brief: 'invalid name' },
+        args: { action: 'add', name: '-bad-worker', brief: 'invalid name' },
         code: 'invalid_request',
       },
       { args: { action: 'add', name: 'alpha', brief: '   ' }, code: 'invalid_request' },
@@ -5827,10 +5854,65 @@ describe('host package', () => {
     const quotaPosts = orchestrator.board
       .posts()
       .filter((p) => p.agent === 'system' && p.text.includes('[quota]'))
-    expect(quotaPosts).toHaveLength(1)
+    expect(quotaPosts).toHaveLength(0)
     expect(
       orchestrator.board.posts().filter((p) => p.agent === 'system' && p.text.includes('[error]')),
     ).toHaveLength(1)
+
+    expect(
+      quotaHandle.injected.some(
+        (msg) =>
+          msg.source.kind === 'agy-swarm/board-wake' &&
+          msg.content.some(
+            (part) =>
+              part.type === 'text' &&
+              part.text.includes('[quota] model mock-fast is low on quota (0% remaining)'),
+          ),
+      ),
+    ).toBe(true)
+    expect(
+      rootSession.followups.some(
+        (msg) =>
+          msg.source.kind === 'agy-swarm/board-wake' &&
+          (msg.source as { readonly reason?: string }).reason === 'quota_pause' &&
+          msg.content.some((part) => part.type === 'text' && part.text.includes('quota-dev')),
+      ),
+    ).toBe(true)
+
+    const rootFollowupsBeforeCoordQuota = rootSession.followups.length
+    for (const listener of rootSession.statusListeners) {
+      listener({ agent: rootSession.agent, status: 'running' })
+    }
+    for (const errListener of rootSession.requestErrorListeners) {
+      await errListener(
+        {
+          agent: rootSession.agent,
+          turn: 2,
+          step: 1,
+          provider: 'mock',
+          failure: quotaFailure,
+          retryPolicy: undefined,
+          signal: new AbortController().signal,
+        },
+        async () => undefined,
+      )
+    }
+    expect(orchestrator.board.member('coordinator')?.paused).toBe(true)
+    expect(
+      rootSession.injected.some(
+        (msg) =>
+          msg.source.kind === 'agy-swarm/board-wake' &&
+          msg.content.some(
+            (part) =>
+              part.type === 'text' &&
+              part.text.includes('[quota] model mock-fast is low on quota (0% remaining)'),
+          ),
+      ),
+    ).toBe(true)
+    expect(rootSession.followups).toHaveLength(rootFollowupsBeforeCoordQuota)
+    expect(
+      orchestrator.board.posts().filter((p) => p.agent === 'system' && p.text.includes('[quota]')),
+    ).toHaveLength(0)
   })
 
   it('converges turn/end aborted to waiting without error and preserves stopped or killed members', async () => {
@@ -6269,7 +6351,9 @@ describe('host package', () => {
       captureForkCursor: (source) => baseAdapter.captureForkCursor(source),
       prepareForkSnapshot: (cursor) => baseAdapter.prepareForkSnapshot(cursor),
       deliverTurn: (member, delivery) => baseAdapter.deliverTurn(member, delivery),
-      switchModel: (member, model, notice) => baseAdapter.switchModel(member, model, notice),
+      injectNotice: (member, notice, options) => baseAdapter.injectNotice(member, notice, options),
+      switchModel: (member, model, notice, options) =>
+        baseAdapter.switchModel(member, model, notice, options),
       stopMember: (member) => baseAdapter.stopMember(member),
       cleanupFailedMember: (memberName) => baseAdapter.cleanupFailedMember(memberName),
       listModels: () => baseAdapter.listModels(),
@@ -6951,6 +7035,126 @@ describe('host package', () => {
     runtimeAdapter.dispose()
   })
 
+  it('forks source share workspaces and multi-workspace writable roots via DSH adapter with DSH fork_notice and inherit fallback', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-fork-ws-host-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    writeFileSync(join(ws, 'base.txt'), 'base\n', 'utf8')
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, ws)
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootSession = mock.createMockAgent('sess-fork-ws-host')
+    await mock.commands.get('beat')!.handler({
+      commandId: 'cmd-fork-ws-host' as never,
+      agent: rootSession.agent,
+      rawInput: 'verify forked workspaces and DSH fork notice',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const rootExec = {
+      agent: rootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    const coordSwarm = rootSession.tools.get('swarm')!
+
+    await coordSwarm.execute(
+      { action: 'add', name: 'alpha', brief: 'own share workspace', workspace: 'share' },
+      rootExec,
+    )
+    const alphaId = mock.activations[0]!.childId!
+    const alphaHandle = mock.agents.get(alphaId)!
+    for (const listener of alphaHandle.statusListeners) {
+      listener({ agent: alphaHandle.agent, status: 'running' })
+    }
+    alphaHandle.agent.session.append('turn/start', { turn: 1 })
+    alphaHandle.agent.session.append(
+      'assistant/message',
+      {
+        turn: 1,
+        step: 1,
+        message: createAssistantMessage({
+          content: [{ type: 'text', text: 'ALPHA_SHARE_FACT' }],
+          source: { provider: 'mock', model: 'mock-fast' },
+        }),
+        stream: [],
+      },
+      { surfaceOp: 'append' },
+    )
+    alphaHandle.agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+
+    const orchestrator = ctx.agySwarm.getSwarm('sess-fork-ws-host')!
+    const alphaWs = orchestrator.board.member('alpha')!.workspace!
+    const alphaExtraWs = orchestrator.workspaces.create({
+      memberName: 'alpha-extra',
+      kind: 'share',
+    })
+    orchestrator.board.updateMemberMetadata('alpha', {
+      workspaces: [alphaWs, alphaExtraWs],
+    })
+    writeFileSync(join(alphaWs.path, 'base.txt'), 'edited-by-alpha\n', 'utf8')
+    writeFileSync(join(alphaExtraWs.path, 'extra.txt'), 'extra-by-alpha\n', 'utf8')
+
+    const forkRes = (await coordSwarm.execute(
+      { action: 'add', name: 'beta', fork: 'alpha', brief: 'continue from alpha workspaces' },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(forkRes).toMatchObject({ ok: true })
+    await Promise.resolve()
+
+    const betaMember = orchestrator.board.member('beta')!
+    const betaPrimaryPath = join(root, 'data', 'sess-fork-ws-host', 'workspaces', 'beta')
+    const betaExtraPath = join(root, 'data', 'sess-fork-ws-host', 'workspaces', 'beta-2')
+    expect(betaMember.workspaces).toHaveLength(2)
+    expect(readFileSync(join(betaPrimaryPath, 'base.txt'), 'utf8')).toBe('edited-by-alpha\n')
+    expect(readFileSync(join(betaExtraPath, 'extra.txt'), 'utf8')).toBe('extra-by-alpha\n')
+
+    const betaId = betaMember.dsh_session_id!
+    const betaHandle = mock.agents.get(betaId)!
+    expect(betaHandle.agent.session.header.cwd).toBe(betaPrimaryPath)
+    expect(mock.workingDirCalls).toContainEqual({ sessionId: betaId, path: betaPrimaryPath })
+    const betaGrants = mock.writableRoots
+      .filter((entry) => entry.sessionId === betaId && !entry.disposed)
+      .map((entry) => entry.directory)
+    expect(betaGrants).toEqual(expect.arrayContaining([betaPrimaryPath, betaExtraPath]))
+
+    const betaNoticeText = (betaHandle.followups[0]!.content[0] as { readonly text: string }).text
+    expect(betaNoticeText).toContain(alphaId)
+    expect(betaNoticeText).toContain('ctx.subagents')
+    expect(betaNoticeText).toContain('ctx.jobs')
+    expect(betaNoticeText).toContain(betaPrimaryPath)
+    expect(betaNoticeText).toContain(betaExtraPath)
+    expect(betaNoticeText.toLowerCase()).not.toContain('artifact')
+
+    const inheritRes = (await coordSwarm.execute(
+      {
+        action: 'add',
+        name: 'gamma',
+        fork: 'alpha',
+        brief: 'inherit root instead',
+        workspace: 'inherit',
+      },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(inheritRes).toMatchObject({ ok: true })
+    const gammaMember = orchestrator.board.member('gamma')!
+    expect(gammaMember.workspace).toEqual({ kind: 'inherit', path: ws, owned: false })
+    expect(mock.agents.get(gammaMember.dsh_session_id!)!.agent.session.header.cwd).toBe(ws)
+  })
+
   it('omits channel prompts, tool schemas, and channel actions when plugin config channels is false', async () => {
     const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-no-channels-'))
     const ws = join(root, 'ws')
@@ -7297,5 +7501,190 @@ describe('host package', () => {
         ].join('\n'),
       },
     ])
+  })
+
+  it('delivers self model switches via agent.inject, external switches via agent.followup, rejects stopped targets without resuming, and updates Session Projection', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-model-delivery-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, ws)
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootSession = mock.createMockAgent('root-model-delivery')
+    await mock.commands.get('beat')!.handler({
+      commandId: 'cmd-model-delivery' as never,
+      agent: rootSession.agent,
+      rawInput: 'verify inject vs followup model switch delivery',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const rootExec = {
+      agent: rootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+
+    await rootSession.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: 'idle-w', brief: 'wait for work' }, rootExec)
+    await rootSession.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: 'stopped-w', brief: 'stopped work' }, rootExec)
+    await rootSession.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: 'monitor', brief: 'monitor swarm' }, rootExec)
+
+    const orchestrator = ctx.agySwarm.getSwarm('root-model-delivery')!
+    const idleId = mock.activations.find((a) => a.name === 'idle-w')!.childId!
+    const stoppedId = mock.activations.find((a) => a.name === 'stopped-w')!.childId!
+    const monitorId = mock.activations.find((a) => a.name === 'monitor')!.childId!
+    const idleHandle = mock.agents.get(idleId)!
+    const monitorHandle = mock.agents.get(monitorId)!
+
+    for (const listener of idleHandle.statusListeners) {
+      listener({ agent: idleHandle.agent, status: 'running' })
+    }
+    await idleHandle.tools.get('swarm_wait')!.execute({ since: 0 }, {
+      agent: idleHandle.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext)
+
+    orchestrator.board.transitionMember('stopped-w', { type: 'stop', waitSince: 0 })
+    mock.agents.delete(stoppedId)
+    const resumesBefore = mock.agentResumes.length
+
+    await expect(
+      rootSession.tools
+        .get('swarm')!
+        .execute({ action: 'model', name: 'stopped-w', model: 'mock-backup' }, rootExec),
+    ).rejects.toThrow(
+      'worker "stopped-w" is stopped and could not be revived; name it on the board to revive it, then switch its model once status shows it waiting',
+    )
+    expect(mock.agentResumes).toHaveLength(resumesBefore)
+
+    for (const listener of monitorHandle.statusListeners) {
+      listener({ agent: monitorHandle.agent, status: 'running' })
+    }
+    for (const errListener of monitorHandle.requestErrorListeners) {
+      await errListener(
+        {
+          agent: monitorHandle.agent,
+          turn: 1,
+          step: 1,
+          provider: 'mock',
+          failure: {
+            code: 'RESOURCE_EXHAUSTED',
+            status: 429,
+            message: 'quota exhausted',
+          } as unknown as LlmFailure,
+          retryPolicy: undefined,
+          signal: new AbortController().signal,
+        },
+        async () => undefined,
+      )
+    }
+
+    const monitorFollowupsBefore = monitorHandle.followups.length
+    const monitorExec = {
+      agent: monitorHandle.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    await monitorHandle.tools
+      .get('swarm')!
+      .execute({ action: 'model', model: 'mock-backup' }, monitorExec)
+    expect(monitorHandle.modelSelections.at(-1)?.model).toBe('mock-backup')
+    expect(monitorHandle.followups).toHaveLength(monitorFollowupsBefore)
+    expect(
+      monitorHandle.injected.some(
+        (m) =>
+          (m.source as { readonly reason?: string }).reason === 'model_switch' &&
+          m.content.some(
+            (part) =>
+              part.type === 'text' &&
+              part.text ===
+                'You switched to the model mock-backup. If your assignment is unfinished, carry on with it where you left off; otherwise call swarm_wait.',
+          ),
+      ),
+    ).toBe(true)
+
+    for (const listener of rootSession.statusListeners) {
+      listener({ agent: rootSession.agent, status: 'running' })
+    }
+    const rootFollowupsBeforeSelf = rootSession.followups.length
+    await rootSession.tools
+      .get('swarm')!
+      .execute({ action: 'model', model: 'mock-backup' }, rootExec)
+    expect(rootSession.modelSelections.at(-1)?.model).toBe('mock-backup')
+    expect(rootSession.followups).toHaveLength(rootFollowupsBeforeSelf)
+    expect(
+      rootSession.injected.some(
+        (m) =>
+          (m.source as { readonly reason?: string }).reason === 'model_switch' &&
+          m.content.some(
+            (part) =>
+              part.type === 'text' &&
+              part.text ===
+                'You switched to the model mock-backup. Continue coordinating the swarm from where you left off.',
+          ),
+      ),
+    ).toBe(true)
+
+    const idleInjectedBefore = idleHandle.injected.length
+    await rootSession.tools
+      .get('swarm')!
+      .execute({ action: 'model', name: 'idle-w', model: 'mock-backup' }, rootExec)
+    expect(idleHandle.modelSelections.at(-1)?.model).toBe('mock-backup')
+    expect(idleHandle.injected).toHaveLength(idleInjectedBefore)
+    expect(
+      idleHandle.followups.some(
+        (m) =>
+          m.source.kind === 'agy-swarm/board-wake' &&
+          (m.source as { readonly reason?: string }).reason === 'model_switch' &&
+          m.content.some(
+            (part) =>
+              part.type === 'text' &&
+              part.text ===
+                'coordinator switched you to the model mock-backup. If your assignment is unfinished, carry on with it where you left off; otherwise call swarm_wait.',
+          ),
+      ),
+    ).toBe(true)
+
+    const latestProjection = rootSession.agent.session
+      .snapshotEvents()
+      .map(pluginRecordOf)
+      .filter((record): record is NonNullable<typeof record> => record !== undefined)
+      .at(-1)?.data as
+      { readonly members?: readonly { name: string; model: string; paused: boolean }[] } | undefined
+    expect(latestProjection?.members?.find((m) => m.name === 'idle-w')).toMatchObject({
+      model: 'mock-backup',
+      paused: false,
+    })
+    expect(latestProjection?.members?.find((m) => m.name === 'monitor')).toMatchObject({
+      model: 'mock-backup',
+      paused: false,
+    })
+    expect(
+      orchestrator.board
+        .posts()
+        .filter(
+          (p) =>
+            p.agent === 'system' && (/\[quota\]/.test(p.text) || /Model switched:/.test(p.text)),
+        ),
+    ).toHaveLength(0)
   })
 })

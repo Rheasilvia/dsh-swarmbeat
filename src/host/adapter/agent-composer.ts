@@ -214,6 +214,7 @@ export class DshAgentComposer {
       readonly promptSections?: readonly AssembledPromptSection[]
       readonly overviewFile?: string
       readonly workspace: WorkspaceDescriptor | null
+      readonly workspaces?: readonly WorkspaceDescriptor[]
     },
   ): Promise<void> {
     if (this.registry.hasComposed(agent)) return
@@ -265,8 +266,20 @@ export class DshAgentComposer {
     }
 
     const writableDisposers: Array<() => void> = []
-    if (spec.workspace !== null && spec.workspace.owned && spec.workspace.path.length > 0) {
-      grantSessionWritableRoot(this.ctx, agent.session, spec.workspace.path, writableDisposers)
+    const writableDirs = new Set<string>()
+    const memberWorkspaces =
+      spec.workspaces !== undefined && spec.workspaces.length > 0
+        ? spec.workspaces
+        : spec.workspace !== null
+          ? [spec.workspace]
+          : []
+    for (const ws of memberWorkspaces) {
+      if (ws.owned && ws.path.length > 0) {
+        writableDirs.add(ws.path)
+      }
+    }
+    for (const dir of writableDirs) {
+      grantSessionWritableRoot(this.ctx, agent.session, dir, writableDisposers)
     }
     if (narrator && spec.overviewFile !== undefined && spec.overviewFile.length > 0) {
       grantSessionWritableRoot(

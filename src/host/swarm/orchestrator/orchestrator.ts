@@ -115,6 +115,9 @@ export class SwarmOrchestrator {
       stopAllMonitorTimers: () => this.stopAllMonitorTimers(),
       emitStateChanged: () => this.emitStateChanged(),
       assembleMemberPrompt: (target) => this.assembleMemberPrompt(target),
+      wakeCoordinatorOnQuotaPause: async (pausedMember) => {
+        await this.wake.wakeQuotaPause(pausedMember)
+      },
     })
     this.spawner = new WorkerSpawner({
       board: this.board,
@@ -123,7 +126,6 @@ export class SwarmOrchestrator {
       defaultWorkspaceMode: this.defaultWorkspaceMode,
       maxLiveWorkers: this.maxLiveWorkers,
       channelsEnabled: this.channelsEnabled,
-      artifactDir: this.artifactDir,
       isClosed: () => this.isClosed(),
       isClosingOrFinished: () => this.lifecycle.isClosingOrFinished(),
       startMonitorTimer: (name: string) => this.startMonitorTimer(name),

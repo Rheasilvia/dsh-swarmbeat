@@ -1,5 +1,11 @@
 import { Board } from './board.ts'
 import {
+  RateLimiter,
+  type BoardRateLimiter,
+  type RateLimitDecision,
+  type RateLimiterOptions,
+} from './rate-limiter.ts'
+import {
   formatMonitorStatusMarkdown,
   formatSwarmStatusMarkdown,
   type StatusMemberRow,
@@ -17,14 +23,17 @@ import type {
   ReadBoardResult,
 } from './types.ts'
 
-export { Board, formatMonitorStatusMarkdown, formatSwarmStatusMarkdown }
+export { Board, formatMonitorStatusMarkdown, formatSwarmStatusMarkdown, RateLimiter }
 export type {
   AddMemberInput,
   AppendPostInput,
   AppendPostResult,
   BoardOptions,
+  BoardRateLimiter,
   BoardSnapshot,
   MemberMetadataPatch,
+  RateLimitDecision,
+  RateLimiterOptions,
   ReadBoardOptions,
   ReadBoardResult,
   StatusMemberRow,

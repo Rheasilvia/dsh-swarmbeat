@@ -9,6 +9,8 @@ import {
   buildForkNotice,
   buildForkPreamble,
   buildModelSwitchNotice,
+  buildQuotaWarningNotice,
+  canSwitchMemberModel,
   DecoratedBoardMessageSchema,
   deriveForkSourceState,
   deriveMemberState,
@@ -255,15 +257,30 @@ describe('protocol package', () => {
     expect(isValidMemberName('coordinator-1')).toBe(false)
     expect(isValidMemberName('coordinator-helper')).toBe(false)
     expect(isValidMemberName('coordinator-foo')).toBe(false)
-    expect(isValidMemberName('bad--name')).toBe(false)
-    expect(isValidMemberName('a--b')).toBe(false)
-    expect(isValidMemberName('foo--')).toBe(false)
-    expect(isValidMemberName('a---b')).toBe(false)
+    expect(isValidMemberName('coordinator--1')).toBe(false)
+    expect(isValidMemberName('--bad')).toBe(false)
+    expect(isValidMemberName('-bad')).toBe(false)
+    expect(isValidMemberName('_bad')).toBe(false)
+    expect(isValidMemberName('API--V2')).toBe(false)
+    expect(isValidMemberName('a'.repeat(25))).toBe(false)
+    expect(isValidMemberName('a'.repeat(24))).toBe(true)
+    expect(isValidMemberName('api--v2')).toBe(true)
+    expect(isValidMemberName('bad--name')).toBe(true)
+    expect(isValidMemberName('a--b')).toBe(true)
+    expect(isValidMemberName('foo--')).toBe(true)
+    expect(isValidMemberName('a---b')).toBe(true)
     expect(isValidMemberName('main')).toBe(true)
     expect(isValidMemberName('here')).toBe(true)
     expect(isValidMemberName('2-api_worker')).toBe(true)
     expect(isValidMemberName('alpha-1')).toBe(true)
     expect(isValidMemberName('a-b-c')).toBe(true)
+
+    const doubleDashParsed = parseMentions('@api--v2 @pool--a please sync', {
+      roster: ['api--v2', 'pool--a-1', 'pool--a-2'],
+    })
+    expect(doubleDashParsed.names).toEqual(['api--v2', 'pool--a'])
+    expect(addressesMember(doubleDashParsed, { name: 'api--v2' })).toBe(true)
+    expect(addressesMember(doubleDashParsed, { name: 'pool--a-2' })).toBe(true)
 
     expect(isValidChannelName('main')).toBe(false)
     expect(isValidChannelName('all')).toBe(false)
@@ -453,12 +470,41 @@ describe('protocol package', () => {
 
     const notice = buildForkNotice({
       sourceConversationId: 'conv-1',
+      workspacePath: '/repo/workspaces/beta',
+      sourceWorkspacePath: '/repo/workspaces/alpha',
+    })
+    expect(notice.startsWith('<fork_notice>\n')).toBe(true)
+    expect(notice.endsWith('\n</fork_notice>')).toBe(true)
+    expect(notice).toContain('conv-1')
+    expect(notice).toContain('ctx.subagents')
+    expect(notice).toContain('ctx.jobs')
+    expect(notice).toContain('cannot be messaged, inspected, or killed')
+    expect(notice).toContain('will send you no output')
+    expect(notice).toContain('/repo/workspaces/beta')
+    expect(notice).toContain('/repo/workspaces/alpha')
+    expect(notice.toLowerCase()).not.toContain('artifact')
+    expect(notice).not.toContain('run_command')
+
+    const sameWorkspaceNotice = buildForkNotice({
+      sourceConversationId: 'conv-2',
+      workspacePath: '/repo',
+      sourceWorkspacePath: '/repo',
+    })
+    expect(sameWorkspaceNotice).toContain('/repo')
+    expect(sameWorkspaceNotice).not.toContain('Source workspace path')
+    expect(sameWorkspaceNotice.toLowerCase()).not.toContain('artifact')
+
+    const explicitArtifactNotice = buildForkNotice({
+      sourceConversationId: 'conv-3',
+      workspacePath: '/repo/workspaces/gamma',
       oldArtifactDir: '/old/artifacts',
       newArtifactDir: '/new/artifacts',
     })
-    expect(notice.startsWith('<fork_notice>\n')).toBe(true)
-    const importantIndex = notice.indexOf('IMPORTANT:')
-    const closeIndex = notice.indexOf('</fork_notice>')
+    expect(explicitArtifactNotice).toContain('/old/artifacts')
+    expect(explicitArtifactNotice).toContain('/new/artifacts')
+    expect(explicitArtifactNotice).toContain('/repo/workspaces/gamma')
+    const importantIndex = explicitArtifactNotice.indexOf('IMPORTANT:')
+    const closeIndex = explicitArtifactNotice.indexOf('</fork_notice>')
     expect(importantIndex).toBeGreaterThan(0)
     expect(closeIndex).toBeGreaterThan(importantIndex)
 
@@ -468,14 +514,56 @@ describe('protocol package', () => {
         model: 'deepseek/deepseek-reasoner',
         isSelf: false,
       }),
-    ).toContain('coordinator switched you to the model deepseek/deepseek-reasoner.')
+    ).toBe(
+      'coordinator switched you to the model deepseek/deepseek-reasoner. If your assignment is unfinished, carry on with it where you left off; otherwise call swarm_wait.',
+    )
+    expect(
+      buildModelSwitchNotice({
+        actor: 'worker-1',
+        model: 'deepseek/deepseek-reasoner',
+        isSelf: false,
+      }),
+    ).toBe(
+      '@worker-1 switched you to the model deepseek/deepseek-reasoner. If your assignment is unfinished, carry on with it where you left off; otherwise call swarm_wait.',
+    )
     expect(
       buildModelSwitchNotice({
         actor: 'coordinator',
         model: 'deepseek/deepseek-reasoner',
         isSelf: true,
+        targetRole: 'coordinator',
       }),
-    ).toContain('You switched to the model deepseek/deepseek-reasoner.')
+    ).toBe(
+      'You switched to the model deepseek/deepseek-reasoner. Continue coordinating the swarm from where you left off.',
+    )
+    expect(
+      buildModelSwitchNotice({
+        actor: 'worker-1',
+        model: 'deepseek/deepseek-reasoner',
+        isSelf: true,
+        targetRole: 'worker',
+      }),
+    ).toBe(
+      'You switched to the model deepseek/deepseek-reasoner. If your assignment is unfinished, carry on with it where you left off; otherwise call swarm_wait.',
+    )
+    expect(
+      buildModelSwitchNotice({
+        actor: 'monitor',
+        model: 'deepseek/deepseek-reasoner',
+        isSelf: true,
+        targetRole: 'monitor',
+      }),
+    ).toBe(
+      'You switched to the model deepseek/deepseek-reasoner. If your assignment is unfinished, carry on with it where you left off; otherwise call swarm_wait.',
+    )
+    expect(buildQuotaWarningNotice({ model: 'mock-fast' })).toBe(
+      '[quota] model mock-fast is low on quota (0% remaining) — check swarm{action:"models"} or switch models with swarm{action:"model"}.',
+    )
+    expect(
+      buildQuotaWarningNotice({ model: 'mock-fast', remaining: '5%', resets: '12:00 UTC' }),
+    ).toBe(
+      '[quota] model mock-fast is low on quota (5% remaining, resets at 12:00 UTC) — check swarm{action:"models"} or switch models with swarm{action:"model"}.',
+    )
 
     expect(buildSystemPrompt({ role: 'coordinator', name: 'coordinator' })).toContain(
       '# You are the swarm coordinator',
@@ -514,6 +602,7 @@ describe('protocol package', () => {
         owned: true,
         worktree: undefined,
         note: 'isolated',
+        forked_from: '/tmp/ws/seed',
       },
       fork_of: null,
       killed: false,
@@ -549,6 +638,7 @@ describe('protocol package', () => {
     const parsedSnapshot = SwarmProjectionSnapshotSchema.parse(validSnapshot)
     expect(parsedSnapshot.swarmId).toBe('swarm-1')
     expect(Object.hasOwn(parsedSnapshot.members[0]!.workspace!, 'worktree')).toBe(false)
+    expect(parsedSnapshot.members[0]!.workspace?.forked_from).toBe('/tmp/ws/seed')
     expect(Object.hasOwn(parsedSnapshot.channels[0]!, 'subscribers')).toBe(false)
     expect(NullableSwarmProjectionSnapshotSchema.parse(null)).toBeNull()
     expect(
@@ -695,6 +785,63 @@ describe('protocol package', () => {
     expect(ROLE_CAPABILITIES.narrator.canPostMessage).toBe(false)
     expect(ROLE_CAPABILITIES.narrator.wakeableAfterFinish).toBe(true)
     expect(ROLE_CAPABILITIES.monitor.stoppedOnFinish).toBe(true)
+    expect(ROLE_CAPABILITIES.monitor.canSwitchOwnModel).toBe(true)
+    expect(ROLE_CAPABILITIES.monitor.canSwitchManagedModels).toBe(false)
+    expect(ROLE_CAPABILITIES.narrator.canSwitchOwnModel).toBe(true)
+    expect(ROLE_CAPABILITIES.narrator.canSwitchManagedModels).toBe(false)
+    expect(ROLE_CAPABILITIES.worker.canSwitchOwnModel).toBe(true)
+    expect(ROLE_CAPABILITIES.worker.canSwitchManagedModels).toBe(true)
+    expect(ROLE_CAPABILITIES.coordinator.canSwitchOwnModel).toBe(true)
+    expect(ROLE_CAPABILITIES.coordinator.canSwitchManagedModels).toBe(true)
+
+    expect(
+      canSwitchMemberModel(
+        { name: 'coordinator', role: 'coordinator' },
+        { name: 'worker-1', added_by: 'coordinator' },
+      ),
+    ).toBe(true)
+    expect(
+      canSwitchMemberModel(
+        { name: 'worker-1', role: 'worker' },
+        { name: 'worker-1', added_by: 'coordinator' },
+      ),
+    ).toBe(true)
+    expect(
+      canSwitchMemberModel(
+        { name: 'worker-1', role: 'worker' },
+        { name: 'helper-1', added_by: 'worker-1' },
+      ),
+    ).toBe(true)
+    expect(
+      canSwitchMemberModel(
+        { name: 'worker-1', role: 'worker' },
+        { name: 'worker-2', added_by: 'coordinator' },
+      ),
+    ).toBe(false)
+    expect(
+      canSwitchMemberModel(
+        { name: 'monitor', role: 'monitor' },
+        { name: 'monitor', added_by: 'coordinator' },
+      ),
+    ).toBe(true)
+    expect(
+      canSwitchMemberModel(
+        { name: 'monitor', role: 'monitor' },
+        { name: 'worker-1', added_by: 'monitor' },
+      ),
+    ).toBe(false)
+    expect(
+      canSwitchMemberModel(
+        { name: 'narrator', role: 'narrator' },
+        { name: 'narrator', added_by: 'coordinator' },
+      ),
+    ).toBe(true)
+    expect(
+      canSwitchMemberModel(
+        { name: 'narrator', role: 'narrator' },
+        { name: 'worker-1', added_by: 'narrator' },
+      ),
+    ).toBe(false)
 
     expect(resolveEffectiveRole({ name: 'narrator', role: 'worker' })).toBe('narrator')
     expect(resolveEffectiveRole({ name: 'narrator-2', role: 'worker' })).toBe('narrator')
@@ -799,12 +946,15 @@ describe('protocol package', () => {
     expect(paused.patch.paused).toBe(true)
     const pausedMember: SwarmMemberRecord = { ...parkedMember, ...paused.patch }
 
+    const pausedConcernsArgs: boolean[] = []
     expect(
       evaluateMemberPostWake(
         pausedMember,
         false,
-        { seq: 5, agent: 'system', text: '@coordinator [quota] alpha exhausted' },
-        { isChannelVisible: () => true, concernsMember: () => true },
+        { seq: 5, agent: 'coordinator', text: 'control', control: { op: 'create' } },
+        {
+          concernsMember: () => true,
+        },
       ),
     ).toEqual({ action: 'ignore' })
 
@@ -812,10 +962,41 @@ describe('protocol package', () => {
       evaluateMemberPostWake(
         pausedMember,
         false,
-        { seq: 6, agent: 'system', text: 'Model switched: @alpha -> backup' },
-        { isChannelVisible: () => true, concernsMember: () => false },
+        { seq: 6, agent: 'alpha', text: 'self post' },
+        {
+          concernsMember: () => true,
+        },
       ),
-    ).toEqual({ action: 'schedule_wake', reason: 'board_moved', triggerSeq: 6 })
+    ).toEqual({ action: 'self_read', seq: 6 })
+
+    expect(
+      evaluateMemberPostWake(
+        pausedMember,
+        false,
+        { seq: 7, agent: 'coordinator', text: 'foreign unaddressed post' },
+        {
+          concernsMember: (mentionsOnly) => {
+            pausedConcernsArgs.push(mentionsOnly)
+            return false
+          },
+        },
+      ),
+    ).toEqual({ action: 'ignore' })
+
+    expect(
+      evaluateMemberPostWake(
+        pausedMember,
+        false,
+        { seq: 8, agent: 'coordinator', text: '@alpha cross-channel ping' },
+        {
+          concernsMember: (mentionsOnly) => {
+            pausedConcernsArgs.push(mentionsOnly)
+            return true
+          },
+        },
+      ),
+    ).toEqual({ action: 'schedule_wake', reason: 'board_moved', triggerSeq: 8 })
+    expect(pausedConcernsArgs).toEqual([false, false])
 
     const coord: SwarmMemberRecord = {
       ...baseMember,

@@ -1,5 +1,10 @@
 import type { AddMemberInput, AppendPostResult, Board, MemberMetadataPatch } from '@host/board'
-import { deriveMemberState, getRoleCapabilities, type SwarmMemberRecord } from '@shared'
+import {
+  buildQuotaWarningNotice,
+  deriveMemberState,
+  getRoleCapabilities,
+  type SwarmMemberRecord,
+} from '@shared'
 import type {
   CreatedMemberBinding,
   SwarmAgentAdapter,
@@ -60,6 +65,7 @@ export interface SwarmLifecycleDeps {
   readonly stopAllMonitorTimers: () => void
   readonly emitStateChanged: () => void
   readonly assembleMemberPrompt: (target: SwarmPromptTarget) => SwarmMemberPrompt
+  readonly wakeCoordinatorOnQuotaPause?: (pausedMember: SwarmMemberRecord) => Promise<void> | void
 }
 
 export class SwarmLifecycle {
@@ -71,6 +77,8 @@ export class SwarmLifecycle {
   private readonly stopAllMonitorTimers: () => void
   private readonly emitStateChanged: () => void
   private readonly assembleMemberPrompt: (target: SwarmPromptTarget) => SwarmMemberPrompt
+  private readonly wakeCoordinatorOnQuotaPause:
+    ((pausedMember: SwarmMemberRecord) => Promise<void> | void) | undefined
   private finishPending = false
 
   constructor(deps: SwarmLifecycleDeps) {
@@ -82,6 +90,7 @@ export class SwarmLifecycle {
     this.stopAllMonitorTimers = deps.stopAllMonitorTimers
     this.emitStateChanged = deps.emitStateChanged
     this.assembleMemberPrompt = deps.assembleMemberPrompt
+    this.wakeCoordinatorOnQuotaPause = deps.wakeCoordinatorOnQuotaPause
   }
 
   ensureCoordinator(options: EnsureCoordinatorOptions = {}): SwarmMemberRecord {
@@ -278,17 +287,18 @@ export class SwarmLifecycle {
     const member = this.board.member(memberName)
     if (member === null || member.killed || member.finished) return
     if (isQuotaError(error)) {
-      this.board.transitionMember(member.name, {
+      const pausedMember = this.board.transitionMember(member.name, {
         type: 'pause_quota',
         waitSince: this.board.head,
       })
-      const notice = await this.board.postSystem(
-        `@coordinator [quota] ${member.name} exhausted its quota on ${member.model}. Switch its model or post to it; it will not restart on its own.`,
-      )
-      this.board.transitionMember(member.name, {
-        type: 'pause_quota',
-        waitSince: notice.seq,
+      const warning = buildQuotaWarningNotice({ model: member.model })
+      await this.adapter.injectNotice?.(pausedMember, warning, {
+        summary: `Low quota on ${member.model}`,
+        reason: 'quota_warning',
       })
+      if (member.name !== 'coordinator') {
+        await this.wakeCoordinatorOnQuotaPause?.(pausedMember)
+      }
       this.markFirstTurnUnlockPending(member.name)
       this.emitStateChanged()
       return

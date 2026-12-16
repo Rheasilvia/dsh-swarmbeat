@@ -11,6 +11,7 @@ import type {
   SwarmMemberPrompt,
   SwarmPromptTarget,
   SwarmTurnDelivery,
+  SwitchModelOptions,
 } from './adapter.ts'
 import {
   isQuotaError,
@@ -30,6 +31,7 @@ import type {
   SwarmChannelToolOutcome,
   SwarmKillToolOutcome,
   SwarmModelsToolOutcome,
+  SwarmModelSwitchResultItem,
   SwarmModelToolOutcome,
   SwarmPostMessageToolOutcome,
   SwarmReadBoardToolOutcome,
@@ -65,6 +67,7 @@ export type {
   SwarmKillToolOutcome,
   SwarmMemberPrompt,
   SwarmModelsToolOutcome,
+  SwarmModelSwitchResultItem,
   SwarmModelToolOutcome,
   SwarmOrchestratorOptions,
   SwarmPostMessageToolOutcome,
@@ -77,4 +80,5 @@ export type {
   SwarmToolOutcomeMap,
   SwarmTurnDelivery,
   SwarmWaitToolOutcome,
+  SwitchModelOptions,
 }

@@ -20,6 +20,7 @@ import {
   readMemberBoard,
   visibleMessagesForMember,
 } from './queries.ts'
+import { sharedRateLimiter, type BoardRateLimiter } from './rate-limiter.ts'
 import { BoardRoster } from './roster.ts'
 import {
   buildBoardSnapshot,
@@ -62,6 +63,7 @@ export class Board {
   private readonly log: BoardLog
   private readonly roster: BoardRoster
   private readonly channelRegistry: ChannelRegistry
+  private readonly rateLimiter: BoardRateLimiter
 
   constructor(options: BoardOptions) {
     this.dir = resolve(options.dir)
@@ -71,6 +73,7 @@ export class Board {
     this.membersFile = join(this.dir, 'members.json')
     this.runtimeFile = join(this.dir, 'runtime.json')
     this.viewFile = join(this.dir, 'swarm_view', 'view.json')
+    this.rateLimiter = options.rateLimiter ?? sharedRateLimiter()
 
     ensureDir(this.dir)
     const readOnly = options.readOnly === true
@@ -232,6 +235,10 @@ export class Board {
         (member) => this.homeChannelOf(member),
         input,
       )
+      const limitDecision = this.rateLimiter.allow()
+      if (!limitDecision.allowed) {
+        throw limitDecision.error
+      }
       const record = this.log.appendPost({
         agent: prepared.agent,
         text: prepared.text,

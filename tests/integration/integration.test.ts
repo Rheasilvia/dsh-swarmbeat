@@ -70,6 +70,8 @@ interface E2EAgent {
   readonly tools: Map<string, ToolDefinition>
   readonly restrictions: ToolRestriction[]
   readonly steered: UserMessage[]
+  readonly followups: UserMessage[]
+  readonly injected: UserMessage[]
   readonly modelSelections: ModelSelection[]
   readonly stopListeners: Array<
     (payload: { agent: Agent; turn: number; signal: AbortSignal }) => Promise<void> | void
@@ -108,15 +110,19 @@ function setupE2EHarness(ctx: Context, wsDir: string) {
     readonly parentSource?: CreateAgentOptions['parentSource']
   }> = []
   const wdMoves: Array<{ readonly sessionId: string; readonly path: string }> = []
+  const sessionCwds = new Map<string, string>()
 
   function spawnAgent(
     sessionId: string,
     opts: AgentOptions = { provider: 'mock', model: 'mock-fast' },
+    cwd = wsDir,
   ): E2EAgent {
-    const session = createInMemorySession(sessionId, wsDir)
+    const session = createInMemorySession(sessionId, cwd)
     const tools = new Map<string, ToolDefinition>()
     const restrictions: ToolRestriction[] = []
     const steered: UserMessage[] = []
+    const followups: UserMessage[] = []
+    const injected: UserMessage[] = []
     const modelSelections: ModelSelection[] = []
     const stopListeners: E2EAgent['stopListeners'] = []
     const statusListeners: E2EAgent['statusListeners'] = []
@@ -183,11 +189,15 @@ function setupE2EHarness(ctx: Context, wsDir: string) {
       runMaintenance: async <T>(task: (signal: AbortSignal) => Promise<T>) =>
         task(new AbortController().signal),
       send: () => {},
-      followup: () => {},
+      followup: (msg: UserMessage) => {
+        followups.push(msg)
+      },
       steer: (msg: UserMessage) => {
         steered.push(msg)
       },
-      inject: () => {},
+      inject: (msg: UserMessage) => {
+        injected.push(msg)
+      },
     } as unknown as Agent
 
     const entry: E2EAgent = {
@@ -195,6 +205,8 @@ function setupE2EHarness(ctx: Context, wsDir: string) {
       tools,
       restrictions,
       steered,
+      followups,
+      injected,
       modelSelections,
       stopListeners,
       statusListeners,
@@ -220,8 +232,9 @@ function setupE2EHarness(ctx: Context, wsDir: string) {
       listConfigurableProviders: () => [],
     },
     workingDirectory: {
-      get: (session: Session) => session.header.cwd ?? wsDir,
+      get: (session: Session) => sessionCwds.get(session.id) ?? session.header.cwd ?? wsDir,
       set: async (agent: Agent, path: string) => {
+        sessionCwds.set(agent.id, path)
         wdMoves.push({ sessionId: agent.id, path })
         return path
       },
@@ -260,7 +273,11 @@ function setupE2EHarness(ctx: Context, wsDir: string) {
             : {}),
           ...(opts.parentSource !== undefined ? { parentSource: opts.parentSource } : {}),
         })
-        const handle = spawnAgent(opts.sessionId)
+        const handle = spawnAgent(
+          opts.sessionId,
+          opts.agentOptions ?? { provider: 'mock', model: 'mock-fast' },
+          opts.meta?.cwd ?? wsDir,
+        )
         for (const fn of createdListeners) {
           await fn({ agent: handle.agent, source: 'startup' })
         }
@@ -508,6 +525,22 @@ describe('dsh-swarmbeat end-to-end integration', () => {
 
     await coordSwarm.execute({ action: 'model', name: 'alpha', model: 'mock-backup' }, rootExec)
     expect(alphaHandle.modelSelections.some((m) => m.model === 'mock-backup')).toBe(true)
+    expect(
+      alphaHandle.followups.some(
+        (m) =>
+          m.source.kind === 'agy-swarm/board-wake' &&
+          (m.source as { readonly reason?: string }).reason === 'model_switch',
+      ),
+    ).toBe(true)
+    expect(
+      ctx.agySwarm
+        .getSwarm('e2e-root')!
+        .board.posts()
+        .filter(
+          (p) =>
+            p.agent === 'system' && (/\[quota\]/.test(p.text) || /Model switched:/.test(p.text)),
+        ),
+    ).toHaveLength(0)
 
     const sseAbort = new AbortController()
     const sseResp = await harness.routes.get('/api/agy-swarm/events')!.fetch(
