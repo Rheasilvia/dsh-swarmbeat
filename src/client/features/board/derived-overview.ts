@@ -1,7 +1,7 @@
 import type { DecoratedBoardMessage, SwarmOverviewView, SwarmProjectionSnapshot } from '@shared'
 import { extractLeadingBoardStatusTag } from '@client/domain/board-wake-parser'
 import type { SwarmLocaleKey } from '@client/domain/locales'
-import { resolveMemberDisplayState } from '@client/domain/member-display'
+import { resolveMemberDisplayRole, resolveMemberDisplayState } from '@client/domain/member-display'
 
 export type SwarmWorkstreamState = SwarmOverviewView['workstreams'][number]['state']
 
@@ -69,7 +69,7 @@ export function deriveOverviewFromBoard(
       const line =
         latestPost !== undefined
           ? `#${String(latestPost.seq)} · ${firstLinePreview(latestPost.text, 96)}`
-          : `${member.role} · ${resolveMemberDisplayState(member)}`
+          : `${resolveMemberDisplayRole(member)} · ${resolveMemberDisplayState(member)}`
       return {
         id: workstreamIdForMember(member.name),
         state,

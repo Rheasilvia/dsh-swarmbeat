@@ -2,7 +2,7 @@ import { expect, it } from 'vitest'
 import { assembleSystemPrompt } from '@shared/prompts'
 import { observeHarborWording, type WordingContext } from './dsh/wording.ts'
 
-const roles = ['coordinator', 'worker', 'verifier', 'monitor', 'narrator'] as const
+const roles = ['coordinator', 'worker', 'monitor', 'narrator'] as const
 
 function trial(edits: Parameters<typeof observeHarborWording>[2]) {
   const listeners: Partial<Record<string, unknown>> = {}

@@ -1,6 +1,8 @@
 import {
   applyMemberLifecycleTransition,
+  normalizeLegacyMemberRole,
   normalizeMemberPhase,
+  parseCanonicalMemberRole,
   SWARM_TITLE_MAX_CHARS,
   type MemberLifecycleTransition,
   type MemberTransitionResult,
@@ -30,7 +32,7 @@ function pickNativeMember(member: MutableMemberRecord): NativeMemberRecord {
   return {
     conversation_id: member.conversation_id ?? null,
     model: member.model,
-    role: member.role,
+    role: parseCanonicalMemberRole(member.role),
     wake_mode: member.wake_mode,
     wait_since: Number(member.wait_since) || 0,
     last_read_seq: Number(member.last_read_seq) || 0,
@@ -188,7 +190,7 @@ export class BoardRoster {
     const now = nowIso()
     const created: MutableMemberRecord = {
       name: lower,
-      role: input.role ?? 'worker',
+      role: input.role !== undefined ? parseCanonicalMemberRole(input.role) : 'worker',
       conversation_id: input.conversation_id ?? null,
       model: input.model ?? '',
       desired_state: input.desired_state ?? '',
@@ -340,7 +342,7 @@ export class BoardRoster {
         name: lower,
         conversation_id: nat?.conversation_id ?? null,
         model: nat?.model ?? '',
-        role: nat?.role ?? 'worker',
+        role: normalizeLegacyMemberRole(nat?.role),
         wake_mode: nat?.wake_mode ?? 'mentions',
         wait_since: Number(nat?.wait_since) || 0,
         last_read_seq: Number(nat?.last_read_seq) || 0,

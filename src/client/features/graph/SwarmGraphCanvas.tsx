@@ -1,5 +1,5 @@
 import { memo, useId, useMemo, useState, type CSSProperties } from 'react'
-import { resolveMemberDisplayState } from '@client/domain/member-display'
+import { resolveMemberDisplayRole, resolveMemberDisplayState } from '@client/domain/member-display'
 import { EdgeSignal, NodeSignal } from './GraphMessageSignal.tsx'
 import signal from './GraphMessageSignal.module.css'
 import css from './SwarmGraphPanel.module.css'
@@ -212,7 +212,7 @@ export const SwarmGraphCanvas = memo(function SwarmGraphCanvas({
               key={node.id}
               role="graphics-symbol"
               aria-current={isSelected ? 'true' : undefined}
-              aria-label={`@${node.displayName} (${node.role}, ${resolveMemberDisplayState(node)})`}
+              aria-label={`@${node.displayName} (${resolveMemberDisplayRole({ name: node.displayName, role: node.role })}, ${resolveMemberDisplayState(node)})`}
               data-testid={`swarm-graph-node-${node.id}`}
               data-active={active ? 'true' : undefined}
               data-selected={isSelected ? 'true' : undefined}

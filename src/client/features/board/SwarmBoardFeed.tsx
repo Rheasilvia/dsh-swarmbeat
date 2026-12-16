@@ -137,6 +137,18 @@ export function SwarmBoardFeed({ t, initialScrollOffset }: SwarmBoardFeedProps) 
   const restoredOffsetRef = useRef(false)
   const deferredQuery = useDeferredValue(searchQuery)
 
+  const hasCheckpointPosts = useMemo(
+    () => annotatedMessages.some((item) => item.statusTag === '[checkpoint]'),
+    [annotatedMessages],
+  )
+  const visibleQuickFilterPresets = useMemo(
+    () =>
+      hasCheckpointPosts
+        ? QUICK_FILTER_PRESETS
+        : QUICK_FILTER_PRESETS.filter((preset) => preset.key !== 'checkpoint'),
+    [hasCheckpointPosts],
+  )
+
   const filteredMessages = useMemo(
     () =>
       filterBoardMessages(annotatedMessages, {
@@ -273,7 +285,7 @@ export function SwarmBoardFeed({ t, initialScrollOffset }: SwarmBoardFeedProps) 
 
         {messages.length > 0 ? (
           <div className={css['filterStrip']}>
-            {QUICK_FILTER_PRESETS.map((preset) => (
+            {visibleQuickFilterPresets.map((preset) => (
               <button
                 key={preset.key}
                 type="button"

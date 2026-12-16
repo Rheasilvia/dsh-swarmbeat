@@ -23,9 +23,12 @@ import {
   isNarratorName,
   isValidChannelName,
   isValidMemberName,
+  isVerifierName,
   NATIVE_MEMBER_KEYS,
+  normalizeLegacyMemberRole,
   normalizeMemberPhase,
   NullableSwarmProjectionSnapshotSchema,
+  parseCanonicalMemberRole,
   parseMentions,
   parseSwarmOverviewView,
   resolveEffectiveRole,
@@ -63,13 +66,13 @@ describe('protocol package', () => {
     expect(SWARM_MAX_POST_BYTES).toBe(65536)
     expect(SWARM_DEFAULT_PAGE_BYTES).toBe(32768)
     expect(SWARM_MAX_LIVE_WORKERS_DEFAULT).toBe(16)
-    expect(SWARM_MEMBER_ROLES).toEqual(['coordinator', 'worker', 'verifier', 'monitor', 'narrator'])
+    expect(SWARM_MEMBER_ROLES).toEqual(['coordinator', 'worker', 'monitor', 'narrator'])
     expect(SWARM_MEMBER_STATES).toEqual(['working', 'waiting', 'stopped', 'killed'])
     expect(SWARM_WORKSPACE_MODES).toEqual(['inherit', 'share', 'branch'])
     expect(NATIVE_MEMBER_KEYS).toHaveLength(15)
     expectTypeOf<keyof NativeMemberRecord>().toEqualTypeOf<(typeof NATIVE_MEMBER_KEYS)[number]>()
     expectTypeOf<SwarmMemberRole>().toEqualTypeOf<
-      'coordinator' | 'worker' | 'verifier' | 'monitor' | 'narrator'
+      'coordinator' | 'worker' | 'monitor' | 'narrator'
     >()
     expectTypeOf<SwarmWorkspaceMode>().toEqualTypeOf<'inherit' | 'share' | 'branch'>()
 
@@ -495,6 +498,18 @@ describe('protocol package', () => {
         edges: [],
       }).success,
     ).toBe(false)
+    expect(
+      SwarmGraphSnapshotSchema.safeParse({
+        nodes: [{ id: 'verifier', role: 'verifier', state: 'working' }],
+        edges: [],
+      }).success,
+    ).toBe(false)
+    expect(
+      SwarmProjectionSnapshotSchema.safeParse({
+        ...validSnapshot,
+        members: [{ ...validMember, name: 'verifier', role: 'verifier' }],
+      }).success,
+    ).toBe(false)
 
     const withNote = BoardMessagesResponseSchema.parse({
       messages: [parsedMessage],
@@ -597,7 +612,30 @@ describe('protocol package', () => {
     expect(resolveEffectiveRole({ name: 'narrator-2', role: 'worker' })).toBe('narrator')
     expect(resolveEffectiveRole({ name: 'monitor-1', role: 'worker' })).toBe('monitor')
     expect(resolveEffectiveRole({ name: 'coordinator', role: 'coordinator' })).toBe('coordinator')
-    expect(resolveEffectiveRole({ name: 'reviewer', role: 'verifier' })).toBe('verifier')
+    expect(resolveEffectiveRole({ name: 'verifier', role: 'worker' })).toBe('worker')
+    expect(resolveEffectiveRole({ name: 'verifier-2', role: 'worker' })).toBe('worker')
+    expect(
+      resolveEffectiveRole({ name: 'reviewer', role: 'verifier' as unknown as SwarmMemberRole }),
+    ).toBe('worker')
+
+    expect(isVerifierName('verifier')).toBe(true)
+    expect(isVerifierName('verifier-1')).toBe(true)
+    expect(isVerifierName('verifier-12')).toBe(true)
+    expect(isVerifierName('verifier-foo')).toBe(false)
+    expect(isVerifierName('alpha-verifier')).toBe(false)
+    expect(isVerifierName('verifier2')).toBe(false)
+    expect(isVerifierName('reviewer')).toBe(false)
+
+    expect(parseCanonicalMemberRole('coordinator')).toBe('coordinator')
+    expect(parseCanonicalMemberRole('worker')).toBe('worker')
+    expect(parseCanonicalMemberRole('monitor')).toBe('monitor')
+    expect(parseCanonicalMemberRole('narrator')).toBe('narrator')
+    expect(() => parseCanonicalMemberRole('verifier')).toThrow(/invalid swarm member role/i)
+    expect(() => parseCanonicalMemberRole('admin')).toThrow(/invalid swarm member role/i)
+    expect(normalizeLegacyMemberRole('verifier')).toBe('worker')
+    expect(normalizeLegacyMemberRole(undefined)).toBe('worker')
+    expect(normalizeLegacyMemberRole('monitor')).toBe('monitor')
+    expect(() => normalizeLegacyMemberRole('admin')).toThrow(/invalid swarm member role/i)
 
     expect(isNarratorMember({ name: 'narrator', role: 'worker' })).toBe(true)
     expect(isAuxiliaryMember({ name: 'monitor', role: 'worker' })).toBe(true)
