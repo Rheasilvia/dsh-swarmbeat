@@ -47,24 +47,7 @@ export const SWARM_ADD_ERROR_CODES = [
 export const SWARM_RESERVED_NAMES = ['all', 'coordinator'] as const
 export const SWARM_RESERVED_CHANNELS = ['main', 'all', 'here'] as const
 
-export const SWARM_PLACEHOLDER_NAMES = [
-  'mention',
-  'name',
-  'member',
-  'members',
-  'channel',
-  'channels',
-  'agent',
-  'agents',
-  'worker',
-  'workers',
-  'someone',
-  'somebody',
-  'user',
-  'team',
-  'group',
-  'prefix',
-] as const
+export const SWARM_PLACEHOLDER_NAMES = ['mention', 'name'] as const
 
 export const NATIVE_MEMBER_KEYS = [
   'conversation_id',

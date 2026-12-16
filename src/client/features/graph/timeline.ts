@@ -1,6 +1,7 @@
 import {
   isMonitorName,
   isNarratorName,
+  matchGroupMembers,
   parseMentions,
   type DecoratedBoardMessage,
   type SwarmGraphSnapshot,
@@ -173,6 +174,7 @@ export function deriveGraphTimeline({
   const totalPosts = messages.length
   const clampedCursor = Math.max(0, Math.min(totalPosts, Math.trunc(cursorIndex)))
   const visible = messages.slice(0, clampedCursor)
+  const rosterIds = [...rosterMap.keys()]
 
   const postCounts = new Map<string, number>()
   const postedWithoutMentionSet = new Set<string>()
@@ -195,8 +197,12 @@ export function deriveGraphTimeline({
     const directTargets = new Set<string>()
     for (const target of msg.mentions) {
       const normalized = target.toLowerCase()
-      if (normalized !== sender && rosterMap.has(normalized)) {
-        directTargets.add(normalized)
+      if (rosterMap.has(normalized)) {
+        if (normalized !== sender) directTargets.add(normalized)
+      } else {
+        for (const memberId of matchGroupMembers(normalized, rosterIds)) {
+          if (memberId !== sender) directTargets.add(memberId)
+        }
       }
     }
     if (msg.via_channel !== undefined) {

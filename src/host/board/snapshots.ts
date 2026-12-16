@@ -2,6 +2,7 @@ import {
   deriveMemberState,
   formatMemberParkedOn,
   isAuxiliaryMember,
+  matchGroupMembers,
   parseSwarmOverviewView,
   type SwarmGraphSnapshot,
   type SwarmLatestPostSummary,
@@ -82,7 +83,10 @@ export function buildGraphSnapshot(state: BoardReadView): SwarmGraphSnapshot {
     const author = state.membersMap.get(msg.agent.toLowerCase()) ?? null
     if (isAuxiliaryMember(author)) continue
     const decorated = decorateBoardMessage(state, msg)
-    const targets = new Set<string>([...decorated.mentions, ...(decorated.via_channel ?? [])])
+    const expandedMentions = decorated.mentions.flatMap((mention) =>
+      nodeIds.has(mention) ? [mention] : matchGroupMembers(mention, nodeIds),
+    )
+    const targets = new Set<string>([...expandedMentions, ...(decorated.via_channel ?? [])])
     if (decorated.all === true) {
       for (const id of nodeIds) {
         targets.add(id)

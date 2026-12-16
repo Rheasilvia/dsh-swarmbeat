@@ -1901,7 +1901,7 @@ describe('host package', () => {
         code: 'invalid_request',
       },
       { args: { action: 'add', name: 'alpha', brief: '   ' }, code: 'invalid_request' },
-      { args: { action: 'add', name: 'alpha', brief: 'Ask @member' }, code: 'invalid_request' },
+      { args: { action: 'add', name: 'alpha', brief: 'Ask @<mention>' }, code: 'invalid_request' },
       {
         args: { action: 'add', name: 'alpha', brief: 'missing ch', channels: ['nope'] },
         code: 'invalid_request',

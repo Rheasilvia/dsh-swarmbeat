@@ -93,7 +93,7 @@ describe('board package', () => {
     expect(SWARM_MAX_POST_BYTES).toBe(65536)
     const { board } = setupBoard()
     await expect(board.append({ agent: 'coordinator', text: '@name take this' })).rejects.toThrow(
-      /placeholder mention/,
+      'invalid argument: placeholder mention: `@name` addresses nobody; name a swarm member or `@all` (wrap placeholders in backticks to quote them)',
     )
     expect(board.head).toBe(0)
 
@@ -104,26 +104,146 @@ describe('board package', () => {
 
     const valid = await board.append({ agent: 'coordinator', text: '@nobody hello' })
     expect(valid.seq).toBe(1)
-    expect(valid.warnings).toHaveLength(1)
+    expect(valid.warnings).toEqual(['`@nobody` addressed nobody (unknown member)'])
 
     await board.append({ agent: 'alpha', text: 'x'.repeat(SWARM_MAX_POST_BYTES) })
     expect(board.head).toBe(2)
     board.close()
   })
 
-  it('validates post preflight with placeholder rejection and additionalRosterNames', async () => {
+  it('rejects @#main and placeholders on append while emitting deduplicated categorized warnings', async () => {
     const { board } = setupBoard()
-    expect(() => board.validatePost({ agent: 'coordinator', text: '@worker do slice' })).toThrow(
-      /placeholder mention/,
+    await board.createChannel({ name: 'old', topic: 'old', by: 'coordinator' })
+    await board.archiveChannel({ name: 'old', by: 'coordinator' })
+    await board.createChannel({ name: 'live', topic: 'live', by: 'coordinator' })
+    board.transitionMember('beta', { type: 'kill' })
+    board.addMember({
+      name: 'failed',
+      role: 'worker',
+      conversation_id: 'cf',
+      status: 'waiting',
+      phase: 'failed',
+    })
+    board.addMember({
+      name: 'sleepy',
+      role: 'worker',
+      conversation_id: 'cs',
+      status: 'stopped',
+      phase: 'stopped',
+    })
+    board.addMember({ name: 'mix-1', role: 'worker', conversation_id: 'cm1', killed: true })
+    board.addMember({ name: 'mix-2', role: 'worker', conversation_id: 'cm2', status: 'waiting' })
+    board.addMember({ name: 'deadgrp-1', role: 'worker', conversation_id: 'cd1', killed: true })
+    board.addMember({
+      name: 'deadgrp-2',
+      role: 'worker',
+      conversation_id: 'cd2',
+      status: 'waiting',
+      phase: 'failed',
+    })
+    board.addMember({
+      name: 'failgrp-0',
+      role: 'worker',
+      conversation_id: 'cf0',
+      status: 'waiting',
+    })
+    board.addMember({
+      name: 'failgrp-1',
+      role: 'worker',
+      conversation_id: 'cf1',
+      status: 'waiting',
+      phase: 'failed',
+    })
+    board.addMember({
+      name: 'zerogrp-0',
+      role: 'worker',
+      conversation_id: 'cz0',
+      status: 'waiting',
+    })
+    board.addMember({
+      name: 'zerogrp-01',
+      role: 'worker',
+      conversation_id: 'cz1',
+      status: 'waiting',
+    })
+
+    const headBefore = board.head
+    for (const mainText of ['@#main hi', '@#MAIN.x hi', '`@#main` literal', '```\n@#main\n```']) {
+      await expect(board.append({ agent: 'coordinator', text: mainText })).rejects.toThrow(
+        'invalid argument: `@#main` is everyone; write `@all`',
+      )
+      expect(board.head).toBe(headBefore)
+    }
+
+    for (const phText of ['@<mention> hi', '@name(x) hi', '@mention hi']) {
+      await expect(board.append({ agent: 'coordinator', text: phText })).rejects.toThrow(
+        /invalid argument: placeholder mention:/,
+      )
+      expect(board.head).toBe(headBefore)
+    }
+
+    const quoted = await board.append({
+      agent: 'coordinator',
+      text: '`@name` ``@<mention>`` @sleepy @#live @#main_x @#main-2',
+    })
+    expect(quoted.warnings).toEqual(['`@#main-2` addressed nobody (unknown channel)'])
+
+    const inCodeChannels = await board.append({
+      agent: 'coordinator',
+      text: '`@#ghost` and ```\n@#old\n``` and ``@ghost``',
+    })
+    expect(inCodeChannels.warnings).toEqual([
+      '`@#ghost` addressed nobody (unknown channel)',
+      '`@#old` addressed nobody (archived channel)',
+    ])
+
+    const categorized = await board.append({
+      agent: 'coordinator',
+      text: '@ghost @beta @failed @#ghost @#old @ghost @mix @deadgrp @failgrp @zerogrp',
+    })
+    expect(categorized.warnings).toEqual([
+      '`@ghost` addressed nobody (unknown member)',
+      '`@beta` addressed nobody (killed member)',
+      '`@failed` addressed nobody (inactive member)',
+      '`@#ghost` addressed nobody (unknown channel)',
+      '`@#old` addressed nobody (archived channel)',
+      '`@deadgrp` addressed nobody (killed member)',
+      '`@failgrp` addressed nobody (inactive member)',
+      '`@zerogrp` addressed nobody (unknown member)',
+    ])
+
+    const sys = await board.postSystem('@ghost @name @#main system notice')
+    expect(sys.warnings).toEqual([])
+    board.close()
+  })
+
+  it('validates post preflight with placeholder rejection, quoted bypass, and additionalRosterNames', async () => {
+    const { board } = setupBoard()
+    expect(() => board.validatePost({ agent: 'coordinator', text: '@name do slice' })).toThrow(
+      'invalid argument: placeholder mention: `@name` addresses nobody; name a swarm member or `@all` (wrap placeholders in backticks to quote them)',
+    )
+    expect(() =>
+      board.validatePost({ agent: 'coordinator', text: 'Ask @<mention> to check' }),
+    ).toThrow(
+      'invalid argument: placeholder mention: `@<mention>` addresses nobody; name a swarm member or `@all` (wrap placeholders in backticks to quote them)',
     )
     expect(
       board.validatePost({
         agent: 'coordinator',
-        text: '@worker do slice',
-        additionalRosterNames: ['worker'],
+        text: 'Ask @member and `@name` and `@<mention>` in @#main',
       }),
     ).toEqual({
-      body: '@worker do slice',
+      body: 'Ask @member and `@name` and `@<mention>` in @#main',
+      channel: 'main',
+    })
+    expect(
+      board.validatePost({
+        agent: 'coordinator',
+        text: '@name do slice',
+        additionalRosterNames: ['name'],
+      }),
+    ).toEqual({
+      body: '@name do slice',
       channel: 'main',
     })
     board.close()
@@ -336,6 +456,29 @@ describe('board package', () => {
     expect(reloaded.head).toBe(4)
     expect(reloaded.messages.map((record) => record.seq)).toEqual([1, 2, 3, 4])
     reloaded.close()
+    board.close()
+  })
+
+  it('expands @group mentions into directed graph edges strictly for [1-9]\\d* members', async () => {
+    const { board } = setupBoard()
+    board.addMember({ name: 'fix-0', role: 'worker', conversation_id: 'cf0', status: 'waiting' })
+    board.addMember({ name: 'fix-01', role: 'worker', conversation_id: 'cf01', status: 'waiting' })
+    board.addMember({ name: 'fix-1', role: 'worker', conversation_id: 'cf1', status: 'waiting' })
+    board.addMember({ name: 'fix-2', role: 'worker', conversation_id: 'cf2', status: 'waiting' })
+    board.addMember({ name: 'team', role: 'worker', conversation_id: 'ct0', status: 'waiting' })
+    board.addMember({ name: 'team-1', role: 'worker', conversation_id: 'ct1', status: 'waiting' })
+
+    await board.append({ agent: 'coordinator', text: '@fix coordinate' })
+    await board.append({ agent: 'fix-1', text: '@fix sync' })
+    await board.append({ agent: 'coordinator', text: '@team exact only' })
+
+    const graph = board.graph()
+    expect(graph.edges).toEqual([
+      { from: 'coordinator', to: 'fix-1', weight: 1 },
+      { from: 'coordinator', to: 'fix-2', weight: 1 },
+      { from: 'fix-1', to: 'fix-2', weight: 1 },
+      { from: 'coordinator', to: 'team', weight: 1 },
+    ])
     board.close()
   })
 })
