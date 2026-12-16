@@ -132,6 +132,7 @@ const SwarmTurnTailSlot = withSlotErrorBoundary(
       snapshot,
       isLatestTurn: latestTurn === turn.turn,
       sessionRunning: latestTurnStatus === 'open',
+      waitingSince: turn.status === 'closed' ? turn.end?.time : undefined,
       t,
     })
   },
