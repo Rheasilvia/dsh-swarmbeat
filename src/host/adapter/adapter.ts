@@ -82,7 +82,10 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
     }
   }
 
-  bindRuntime(runtime: DshAdapterRuntime): void {
+  bindRuntime(
+    runtime: DshAdapterRuntime,
+    options: { readonly awaitInitialCoordinatorTurnStart?: boolean } = {},
+  ): void {
     if (this.disposed) {
       throw new Error('Cannot bind runtime to a disposed DshAgentAdapter')
     }
@@ -91,7 +94,11 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
     }
     this.runtime = runtime
     this.wireCreatedHook()
-    this.composer.wireAgentLifecycle(this.rootAgent, 'coordinator')
+    this.composer.wireAgentLifecycle(
+      this.rootAgent,
+      'coordinator',
+      options.awaitInitialCoordinatorTurnStart === true ? { awaitInitialTurnStart: true } : {},
+    )
   }
 
   createCoordinator(spec: CreateCoordinatorSpec): CreatedMemberBinding {
