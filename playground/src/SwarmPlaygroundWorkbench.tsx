@@ -27,6 +27,7 @@ import {
 } from '@client/ui'
 import { SWARM_SCENARIO_FIXTURES, type PreviewScenarioId } from '@fixtures/swarm-scenarios'
 import { createPlaygroundTranslator, type PlaygroundLocale } from './locales.ts'
+import { SwarmSettingsPreview } from './SwarmSettingsPreview.tsx'
 import {
   createPlaygroundPreferencesStore,
   usePlaygroundPreferences,
@@ -408,6 +409,7 @@ export function SwarmPlaygroundWorkbench({
             }}
             t={t}
           />
+          <SwarmSettingsPreview t={t} pt={pt} />
         </div>
         <div className={css['boardBox']}>
           <SwarmBoardTab

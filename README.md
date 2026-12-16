@@ -148,16 +148,21 @@ When `channels` is enabled (the default), large swarms can split traffic across 
 
 ## Configuration
 
-Configure SwarmBeat in your DSH plugin settings or profile patch:
+Run `/swarmit settings` (trimmed, case-insensitive, with no trailing text) in a **root session** (input hint `[goal | settings]`) to open the **Settings Popover** directly above the chat composer without activating or reopening a swarm or consuming coordinator tokens:
 
-| Option                 | Values (Default)                                  | Effect                                                                                                                                                                  |
-| ---------------------- | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `enabled`              | `boolean` (`true`)                                | Enables or disables `/swarmit` (and deprecated `/beat`) activation in the profile.                                                                                      |
-| `dataDir`              | `string` (`".swarm-data"`)                        | Base storage directory (`$DSH_HOME/agy-swarm/<rootSessionId>/` when left default with `DSH_HOME` set).                                                                  |
-| `maxLiveWorkers`       | `1`–`32` (`8`)                                    | Maximum concurrent live non-coordinator members in one swarm.                                                                                                           |
-| `defaultWorkspaceMode` | `"inherit" \| "share" \| "branch"` (`"inherit"`)  | Default workspace mode when `swarm` `add` omits `workspace` for fresh task workers (`monitor` and `narrator` stay on `inherit`).                                        |
-| `channels`             | `boolean` (`true`)                                | Enables multi-channel board parameters, `swarm{action:"channel"}`, and channel prompt guidance; set `false` to strip channel controls for single-board runs.            |
-| `variant`              | `"base" \| "coordination" \| "sizing"` (`"base"`) | Selects coordination posture (`base` enforces delegation, `coordination` emphasizes verifier cadence and build isolation, `sizing` allows zero-worker `[done]` rounds). |
+- **No lockout & exact routing**: `/swarmit settings` still opens when `enabled` is `false` so you can re-enable SwarmBeat in chat. Trailing words (for example `/swarmit settings page is broken`) remain a normal goal, and the deprecated `/beat` alias keeps `[goal]` so `/beat settings` stays a `/beat` goal. Non-root child sessions reject `/swarmit settings`, opening triggers only in the submitting browser tab/session (never on reload or history replay), and non-GUI hosts advise editing the `swarmbeat` entry in your profile `cordis.patch.yml`. Cold-start home screens before selecting a workspace have no session composer, and DSH rejects slash commands when composer attachments are staged.
+- **Profile patch persistence & DSH sync**: All six volatile fields save atomically on **Save** (or **Reset** → **Save** to clear user overrides back to inherited defaults) to the active **Profile** patch (`$DSH_HOME/profiles/<name>/cordis.patch.yml`, or `$DSH_HOME/cordis.patch.yml` if already overridden there) without restarting SwarmBeat or interrupting active swarms, staying synchronized with DSH’s built-in **Plugins** settings page. Read-only sessions disable edits, and if DSH runs with a CLI `--patch` overlay overriding `swarmbeat` (or another tab writes concurrently), **Save** refuses the write with an inline notice and refreshes from the current snapshot.
+
+| Option                 | Tier              | Values (Default)                                  | Effect                                                                                                                                                                                                                     |
+| ---------------------- | ----------------- | ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `enabled`              | Live-applied      | `boolean` (`true`)                                | Enables or disables new `/swarmit` (and deprecated `/beat`) activations immediately; active swarms keep running until finished or stopped.                                                                                 |
+| `maxLiveWorkers`       | Live-applied      | `1`–`32` (`8`)                                    | Maximum concurrent live non-coordinator members checked on each `swarm add` preflight; lowering the cap never kills already-live workers (it blocks new additions until live slots free up).                               |
+| `defaultWorkspaceMode` | Live-applied      | `"inherit" \| "share" \| "branch"` (`"inherit"`)  | Default workspace mode for newly added fresh task workers omitting `workspace` without migrating existing workspaces (`monitor` and `narrator` stay on `inherit`).                                                         |
+| `dataDir`              | Activation-scoped | `string` (`".swarm-data"`)                        | Base storage directory (`$DSH_HOME/agy-swarm/<rootSessionId>/` when left default with `DSH_HOME` set). Applies only to newly activated swarms, does not migrate existing **Board** directories, and sets uncached lookups. |
+| `channels`             | Activation-scoped | `boolean` (`true`)                                | Enables multi-channel board parameters, `swarm{action:"channel"}`, and channel prompt guidance for newly activated swarms; set `false` for single-board runs.                                                              |
+| `variant`              | Activation-scoped | `"base" \| "coordination" \| "sizing"` (`"base"`) | Selects coordination posture for newly activated swarms (`base` enforces delegation, `coordination` emphasizes verifier cadence and build isolation, `sizing` allows zero-worker `[done]` rounds).                         |
+
+**Live-applied** settings take effect on the next matching operation without stopping active swarms; **Activation-scoped** settings stay fixed for already-running swarms and in-memory reopens of finished swarms, applying only to newly activated swarms.
 
 ## Permissions, cost and history
 
@@ -190,6 +195,12 @@ dsh plugin --profile web remove dsh-swarmbeat
 ```sh
 dsh plugin --profile desktop remove dsh-swarmbeat
 ```
+
+Runtime registrations (commands, HTTP routes, projections, listeners, subscriptions, and slots) unload automatically on disable or uninstall. For a clean configuration removal:
+
+1. **Before uninstalling (recommended)**: Run `/swarmit settings`, click **Reset**, and click **Save** (or reset SwarmBeat in DSH plugin settings) so DSH removes the `id: swarmbeat` override row cleanly from your **Profile** patch (`$DSH_HOME/profiles/<name>/cordis.patch.yml`, or `$DSH_HOME/cordis.patch.yml` if overridden there).
+2. **After an offline uninstall without resetting**: DSH restarts cleanly with only a skipped-patch warning for any leftover override (and reuses it on upgrade or reinstall). Delete the `id: swarmbeat` entry from `$DSH_HOME/profiles/<name>/cordis.patch.yml` (and `$DSH_HOME/cordis.patch.yml` if overridden there) manually if you want zero leftover config.
+3. **Preserved board history (separate manual cleanup)**: Neither resetting config nor uninstalling removes historical **Board** directories or DSH session logs. Remove `$DSH_HOME/agy-swarm/` (or `.swarm-data/` in your host working directory when `DSH_HOME` is unset) separately only if you want to delete saved boards.
 
 ## Credits and development
 

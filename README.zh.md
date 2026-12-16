@@ -148,16 +148,21 @@ printf '%s\n' "$ARCHIVE"
 
 ## 插件配置
 
-可在 DSH 插件设置或配置补丁中调整以下参数：
+在**根会话**中输入精确的 `/swarmit settings`（忽略前后空白与大小写，不带多余后缀词；命令提示为 `[goal | settings]`），即可直接在输入框上方打开**设置浮层**，不会激活或重开协作组，也不会消耗协调者请求：
 
-| 配置项                 | 取值与默认值                                            | 说明                                                                                                              |
-| ---------------------- | ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `enabled`              | `boolean`（默认 `true`）                                | 是否在该配置档案中启用 `/swarmit`（及已废弃的 `/beat`）协作。                                                     |
-| `dataDir`              | `string`（默认 `".swarm-data"`）                        | 消息板、成员和运行状态的存储目录（保持默认且设置了 `DSH_HOME` 时保存至 `$DSH_HOME/agy-swarm/<rootSessionId>/`）。 |
-| `maxLiveWorkers`       | `1`–`32`（默认 `8`）                                    | 单个协作中允许同时存活的非协调者成员上限。                                                                        |
-| `defaultWorkspaceMode` | `"inherit" \| "share" \| "branch"`（默认 `"inherit"`）  | 新建任务工作者省略 `workspace` 参数时的默认目录模式（`monitor` 与 `narrator` 仍固定为 `inherit`）。               |
-| `channels`             | `boolean`（默认 `true`）                                | 是否开启多频道参数、`swarm{action:"channel"}` 及频道提示词；设为 `false` 时隐藏频道能力，回归单消息板。           |
-| `variant`              | `"base" \| "coordination" \| "sizing"`（默认 `"base"`） | 切换协作策略档位（`base` 强制分派，`coordination` 强化验证者与构建隔离，`sizing` 允许小任务零工作者 `[done]`）。  |
+- **防锁定与精确匹配**：即使 `enabled` 设为 `false`，`/swarmit settings` 仍可在根会话中打开设置浮层以便重新启用；若命令后附带其他词语（例如 `/swarmit settings page is broken`），则仍按普通目标启动或重开协作。已废弃的 `/beat` 别名保留 `[goal]` 提示且未新增设置子命令，`/beat settings` 仍作为 `/beat` 目标处理。非根（子）会话会拒绝 `/swarmit settings`；仅提交该命令的浏览器会话标签页会弹出浮层（页面刷新或回放历史不会自动弹出）；无界面宿主（未提供设置界面）会返回提示，引导你在配置档案 `cordis.patch.yml` 中修改 `swarmbeat` 配置。未选择工作区的冷启动首页尚无会话输入框，且 DSH 禁止携带待发送附件提交斜杠命令。
+- **配置补丁持久化与内置设置同步**：六个易变（volatile）配置项会在点击**保存**（或先点**重置**再点**保存**将用户覆盖项清回继承基线）时原子写入当前**配置档案**补丁（`$DSH_HOME/profiles/<name>/cordis.patch.yml`，若已在全局补丁覆盖则为 `$DSH_HOME/cordis.patch.yml`），不会重启 SwarmBeat 或中断运行中的协作组，并与 DSH 内置的「插件」设置页实时双向同步。只读会话将禁用编辑；若 DSH 通过命令行 `--patch` 覆盖了 `swarmbeat`（或另一标签页并发修改了配置），点击**保存**会被拒绝并显示内联提示，同时刷新为最新快照。
+
+| 配置项                 | 生效层级   | 取值与默认值                                            | 说明                                                                                                                                                                    |
+| ---------------------- | ---------- | ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `enabled`              | 即时生效   | `boolean`（默认 `true`）                                | 立即允许或拦截新的 `/swarmit`（及已废弃的 `/beat`）激活；已运行中的协作组会继续推进直到完成或停止。                                                                     |
+| `maxLiveWorkers`       | 即时生效   | `1`–`32`（默认 `8`）                                    | 在每次 `swarm add` 前置检查时生效的并行非协调者成员上限；调低上限不会终止已启动的成员，只会阻塞新增直到槽位释放。                                                       |
+| `defaultWorkspaceMode` | 即时生效   | `"inherit" \| "share" \| "branch"`（默认 `"inherit"`）  | 用于后续未显式指定 `workspace` 的新建任务工作者（不迁移已有工作区；`monitor` 与 `narrator` 仍固定保持 `inherit`）。                                                     |
+| `dataDir`              | 激活时锁定 | `string`（默认 `".swarm-data"`）                        | 存储目录（保持默认且设置 `DSH_HOME` 时为 `$DSH_HOME/agy-swarm/<rootSessionId>/`）。仅对新激活协作组生效，不会迁移磁盘上的已有消息板，并决定未缓存历史消息板的检索目录。 |
+| `channels`             | 激活时锁定 | `boolean`（默认 `true`）                                | 为新激活协作组开启多频道参数、`swarm{action:"channel"}` 及频道提示词；设为 `false` 时回归单消息板。                                                                     |
+| `variant`              | 激活时锁定 | `"base" \| "coordination" \| "sizing"`（默认 `"base"`） | 为新激活协作组选择协作策略档位（`base` 强制分派，`coordination` 强化验证者与构建隔离，`sizing` 允许小任务零工作者 `[done]`）。                                          |
+
+**即时生效**项会在下次对应操作时立即采用且不打断活跃协作；**激活时锁定**项会在根会话首次激活时锁定，运行中的协作组及内存中重开的已完成协作组保持原值，修改仅对新激活的协作组生效。
 
 ## 权限、费用和历史记录
 
@@ -190,6 +195,12 @@ dsh plugin --profile web remove dsh-swarmbeat
 ```sh
 dsh plugin --profile desktop remove dsh-swarmbeat
 ```
+
+停用或卸载时，命令、HTTP 路由、状态投影、事件监听、配置订阅与界面插槽等运行时注册会自动卸载。若希望清理残留配置：
+
+1. **卸载前清理配置（推荐）**：在卸载前运行 `/swarmit settings`，点击**重置**再点击**保存**（或在 DSH 插件设置中重置），DSH 会自动从**配置档案**补丁（`$DSH_HOME/profiles/<name>/cordis.patch.yml`，若已在全局补丁覆盖则为 `$DSH_HOME/cordis.patch.yml`）中移除 `id: swarmbeat` 覆盖行。
+2. **离线卸载后手动清理配置**：若未先重置就直接离线或通过 CLI 卸载，DSH 重启时只会对残留覆盖行记录一条跳过警告并正常启动（重新安装或升级时会直接沿用该配置）。如需彻底清除，可手动从 `$DSH_HOME/profiles/<name>/cordis.patch.yml`（以及如有覆盖时的 `$DSH_HOME/cordis.patch.yml`）删除 `id: swarmbeat` 条目。
+3. **保留的历史消息板与会话日志（单独手动路径）**：重置配置或卸载均不会删除历史消息板目录与 DSH 会话日志。仅当你确定不再保留历史记录时，再单独删除 `$DSH_HOME/agy-swarm/`（未设置 `DSH_HOME` 时为宿主工作目录下的 `.swarm-data/`）。
 
 ## 致谢与开发
 
