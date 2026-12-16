@@ -21,9 +21,9 @@ export const PostMessageArgsSchema = z.object({
 
 export const ReadBoardArgsSchema = z.object({
   status: z.boolean().optional(),
-  since: z.number().optional(),
-  limit: z.number().optional(),
-  seqs: z.array(z.coerce.number()).optional(),
+  since: z.number().nullable().optional(),
+  limit: z.number().nullable().optional(),
+  seqs: z.array(z.coerce.number()).nullable().optional(),
   channel: z.preprocess(
     (value) => (typeof value === 'string' && value.length === 0 ? null : value),
     z.string().nullable().optional(),

@@ -220,6 +220,8 @@ export async function spawnWorkerMember(input: SpawnWorkerInput): Promise<AddedM
       role,
       name: request.name,
       workspace,
+      channels: plan.effectiveChannels,
+      homeChannel: plan.homeChannel,
     })
     const pendingInput: AddMemberInput = {
       name: request.name,

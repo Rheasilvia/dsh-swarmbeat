@@ -4004,6 +4004,121 @@ describe('swarm package', () => {
         text: 'plain post',
       }),
     ).resolves.toMatchObject({ ok: true })
+
+    const noChannelsStatus = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'status',
+    })
+    expect(noChannelsStatus).toMatchObject({
+      ok: true,
+      head: orchestrator.board.head,
+      open_board: orchestrator.openBoard(),
+    })
+    if ('text' in noChannelsStatus) {
+      expect(noChannelsStatus.text).not.toContain('channels:')
+      expect(noChannelsStatus.text).toContain('board: local (channels-disabled)')
+    } else {
+      throw new Error('expected text on swarm status outcome')
+    }
+  })
+
+  it('preserves structured status fields on executeTool while adding text, unread, and last_park_blocked_seq', async () => {
+    const root = createTempDir()
+    dirs.push(root)
+    const swarmDir = join(root, 'swarm-dual-face')
+    const orchestrator = new SwarmOrchestrator({
+      dir: swarmDir,
+      swarmId: 'dual-face',
+      workspaceRoot: root,
+      adapter: new ScriptedSwarmAdapter({
+        swarmDir,
+        workspaceRoot: root,
+        models: ['mock-fast'],
+      }),
+    })
+    swarms.push(orchestrator)
+
+    orchestrator.ensureCoordinator({ model: 'mock-fast' })
+    orchestrator.onTurnStart('coordinator')
+
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'title',
+      title: 'Dual Face',
+    })
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'channel',
+      op: 'create',
+      channel: 'review',
+      topic: 'Review lane',
+    })
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      brief: 'Handle slice',
+      channels: ['review'],
+    })
+    await orchestrator.settleAfterTurn('coordinator')
+    orchestrator.onTurnStart('coordinator')
+    await orchestrator.executeTool('coordinator', 'post_message', {
+      text: '@alpha please inspect review lane',
+      channel: 'review',
+    })
+    await orchestrator.executeTool('alpha', 'swarm_wait', {
+      since: orchestrator.board.head,
+      mentions_only: true,
+    })
+
+    const swarmStatus = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'status',
+    })
+    expect(swarmStatus).toMatchObject({
+      ok: true,
+      title: 'Dual Face',
+      head: orchestrator.board.head,
+      tail_from_seq: orchestrator.board.head,
+      finished: false,
+      killedCount: 0,
+      open_board: orchestrator.openBoard(),
+      counts: {
+        members: 2,
+        live: 2,
+        waiting: 0,
+        working: 2,
+        killed: 0,
+      },
+      text: orchestrator.board.statusMarkdown(),
+    })
+    if (!('members' in swarmStatus)) {
+      throw new Error('expected members on swarm status outcome')
+    }
+    const alphaFromSwarm = swarmStatus.members.find((m) => m.name === 'alpha')
+    expect(alphaFromSwarm).toMatchObject({
+      name: 'alpha',
+      unread: 1,
+      last_park_blocked_seq: orchestrator.board.head,
+    })
+
+    const boardStatus = await orchestrator.executeTool('coordinator', 'read_board', {
+      status: true,
+    })
+    expect(boardStatus).toMatchObject({
+      ok: true,
+      open_board: orchestrator.openBoard(),
+      status: {
+        title: 'Dual Face',
+        head: orchestrator.board.head,
+        tail_from_seq: orchestrator.board.head,
+      },
+      text: orchestrator.board.formatMonitorStatus(),
+    })
+    if (!('status' in boardStatus)) {
+      throw new Error('expected status on read_board status outcome')
+    }
+    const alphaFromBoard = boardStatus.status.members.find((m) => m.name === 'alpha')
+    expect(alphaFromBoard).toMatchObject({
+      name: 'alpha',
+      unread: 1,
+      last_park_blocked_seq: orchestrator.board.head,
+    })
   })
 
   it('enforces built-in 600/min post rate limit across post_message while exempting channel control actions', async () => {
@@ -4338,6 +4453,175 @@ describe('swarm package', () => {
       members: [{ name: 'empty-tasks-solo' }],
     })
     expect(createdBriefs.get('empty-tasks-solo')).toBe('Standalone task')
+  })
+
+  it('calibrates read_board modes, cut_note/missed_note, wildcard channel exclusion, and MarkSeen via SwarmOrchestrator', async () => {
+    const root = createTempDir()
+    dirs.push(root)
+    const swarmDir = join(root, 'swarm-read-board-calibration')
+    const base = new ScriptedSwarmAdapter({
+      swarmDir,
+      workspaceRoot: root,
+      models: ['mock-fast'],
+    })
+    const snapshots: Array<{ readonly read?: number; readonly name: string }[]> = []
+    const adapter = wrapScriptedAdapter(base, {
+      onStateChanged: (snapshot) => {
+        snapshots.push(snapshot.members.map((member) => ({ name: member.name, read: member.read })))
+      },
+    })
+    const orchestrator = new SwarmOrchestrator({
+      dir: swarmDir,
+      swarmId: 'orch-read-calibration',
+      workspaceRoot: root,
+      adapter,
+    })
+    swarms.push(orchestrator)
+
+    orchestrator.ensureCoordinator({ model: 'mock-fast' })
+    orchestrator.onTurnStart('coordinator')
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'channel',
+      op: 'create',
+      channel: 'parser',
+      topic: 'Parser updates',
+    })
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      brief: 'initial brief',
+    })
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'channel',
+      op: 'subscribe',
+      channel: 'parser',
+      name: 'alpha',
+    })
+    await orchestrator.settleAfterTurn('coordinator')
+    orchestrator.onTurnStart('coordinator')
+    orchestrator.onTurnStart('alpha')
+    const initialRead = orchestrator.board.member('alpha')!.last_read_seq
+    const initialNudged = orchestrator.board.member('alpha')!.last_nudged_seq
+
+    const mentionPost = await orchestrator.executeTool('coordinator', 'post_message', {
+      text: '@alpha inspect parser channel',
+      channel: 'main',
+    })
+    const parserPost = await orchestrator.executeTool('coordinator', 'post_message', {
+      text: 'parser work item',
+      channel: 'parser',
+    })
+
+    const wildcardPage = await orchestrator.executeTool('alpha', 'read_board', {
+      since: initialRead,
+      channel: '*',
+    })
+    expect(wildcardPage).toMatchObject({
+      ok: true,
+      cut_note: null,
+      missed_note: null,
+      note: null,
+    })
+    if ('status' in wildcardPage) throw new Error('expected messages page')
+    expect(wildcardPage.messages.map((m) => m.seq)).toEqual([mentionPost.seq, parserPost.seq])
+    expect(orchestrator.board.member('alpha')?.last_read_seq).toBe(initialRead)
+    expect(orchestrator.board.member('alpha')?.last_nudged_seq).toBe(initialNudged)
+
+    const blockedWait = await orchestrator.executeTool('alpha', 'swarm_wait', {
+      since: orchestrator.board.head,
+      mentions_only: true,
+    })
+    expect(blockedWait).toMatchObject({ ok: true, parked: false, blocked: true })
+
+    const seqsPage = await orchestrator.executeTool('alpha', 'read_board', {
+      seqs: [mentionPost.seq, parserPost.seq],
+      since: 99,
+      limit: 1,
+      channel: 'parser',
+    })
+    if ('status' in seqsPage) throw new Error('expected messages page')
+    expect(seqsPage.messages.map((m) => m.seq)).toEqual([mentionPost.seq, parserPost.seq])
+    expect(orchestrator.board.member('alpha')?.last_read_seq).toBe(initialRead)
+
+    const nullableArgsPage = await orchestrator.executeTool('alpha', 'read_board', {
+      since: null,
+      limit: null,
+      seqs: null,
+      channel: null,
+    })
+    if ('status' in nullableArgsPage) throw new Error('expected messages page')
+    expect(nullableArgsPage.messages.map((m) => m.seq)).toContain(mentionPost.seq)
+    expect(orchestrator.board.member('alpha')?.last_read_seq).toBe(initialRead)
+
+    const snapshotsBeforeCatchUp = snapshots.length
+    const catchUp = await orchestrator.executeTool('alpha', 'read_board', {
+      since: initialRead,
+      limit: 10,
+    })
+    expect(catchUp).toMatchObject({
+      ok: true,
+      trimmed: false,
+      cut_note: null,
+      missed_note: null,
+      note: null,
+    })
+    expect(orchestrator.board.member('alpha')?.last_read_seq).toBe(parserPost.seq)
+    expect(orchestrator.board.member('alpha')?.last_nudged_seq).toBe(parserPost.seq)
+    expect(snapshots.length).toBeGreaterThan(snapshotsBeforeCatchUp)
+    expect(snapshots[snapshots.length - 1]?.find((member) => member.name === 'alpha')?.read).toBe(
+      parserPost.seq,
+    )
+
+    const parkedWait = await orchestrator.executeTool('alpha', 'swarm_wait', {
+      since: orchestrator.board.head,
+      mentions_only: true,
+    })
+    expect(parkedWait).toMatchObject({ ok: true, parked: true })
+
+    orchestrator.board.transitionMember('alpha', { type: 'resume_working' })
+    const bulk1 = await orchestrator.executeTool('coordinator', 'post_message', {
+      text: `@alpha bulk-1 ${'a'.repeat(20_000)}`,
+      channel: 'parser',
+    })
+    const bulk2 = await orchestrator.executeTool('coordinator', 'post_message', {
+      text: `@alpha bulk-2 ${'b'.repeat(20_000)}`,
+      channel: 'parser',
+    })
+
+    const channelTrimmed = await orchestrator.executeTool('alpha', 'read_board', {
+      since: parserPost.seq,
+      channel: 'parser',
+      limit: 2,
+    })
+    const expectedChannelCut = `Only the oldest 1 of 2 messages fit in the output; read on with since=${String(bulk1.seq)}. Pass channel "parser" again.`
+    const expectedMissedBulk1 = `Unread #${String(bulk1.seq)} calls on you and is not on this page; more after it may too. Read on from it with since=${String(bulk1.seq - 1)} until you reach the head before you swarm_wait.`
+    const expectedMissedBulk2 = `Unread #${String(bulk2.seq)} calls on you and is not on this page; more after it may too. Read on from it with since=${String(bulk2.seq - 1)} until you reach the head before you swarm_wait.`
+    expect(channelTrimmed).toMatchObject({
+      ok: true,
+      trimmed: true,
+      tail_from_seq: bulk1.seq,
+      cut_note: expectedChannelCut,
+      missed_note: expectedMissedBulk2,
+      note: `${expectedChannelCut}\n${expectedMissedBulk2}`,
+    })
+    expect(orchestrator.board.member('alpha')?.last_read_seq).toBe(parserPost.seq)
+
+    const newestTrimmed = await orchestrator.executeTool('alpha', 'read_board', {
+      limit: 2,
+    })
+    if ('status' in newestTrimmed) throw new Error('expected messages page')
+    expect(newestTrimmed.messages.map((m) => m.seq)).toEqual([bulk2.seq])
+    const expectedNewestCut =
+      'Only the newest 1 of 2 messages fit in the output; read older ones with since.'
+    expect(newestTrimmed).toMatchObject({
+      ok: true,
+      trimmed: true,
+      tail_from_seq: bulk2.seq,
+      cut_note: expectedNewestCut,
+      missed_note: expectedMissedBulk1,
+      note: `${expectedNewestCut}\n${expectedMissedBulk1}`,
+    })
+    expect(orchestrator.board.member('alpha')?.last_read_seq).toBe(parserPost.seq)
   })
 
   it('resolves group/all/@name targets for swarm model, validates all before mutating, permits monitor/narrator self-switches, and writes zero board posts', async () => {
@@ -4882,5 +5166,115 @@ describe('swarm package', () => {
         messages: [{ source: { kind: 'user' } }],
       }),
     ).toBeNull()
+  })
+
+  it('threads variant and injects active non-main worker channel paragraphs into runtime while keeping protocol identical', async () => {
+    const root = createTempDir()
+    dirs.push(root)
+    const swarmDir = join(root, 'swarm-variant-channels')
+    const adapter = new ScriptedSwarmAdapter({
+      swarmDir,
+      workspaceRoot: root,
+      models: ['mock-fast'],
+    })
+    const orchestrator = new SwarmOrchestrator({
+      dir: swarmDir,
+      swarmId: 'variant-channels',
+      workspaceRoot: root,
+      variant: 'coordination',
+      openBoardCommand: '',
+      adapter,
+    })
+    swarms.push(orchestrator)
+
+    orchestrator.ensureCoordinator({ model: 'mock-fast' })
+    orchestrator.onTurnStart('coordinator')
+
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'channel',
+      op: 'create',
+      channel: 'api',
+      topic: 'backend endpoints',
+    })
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'channel',
+      op: 'create',
+      channel: 'web',
+      topic: 'frontend ui',
+    })
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'channel',
+      op: 'create',
+      channel: 'docs',
+      topic: 'docs only',
+    })
+
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      brief: 'build backend and ui bridge',
+      channels: ['api', 'web'],
+    })
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'beta',
+      brief: 'write docs',
+      channels: ['docs'],
+    })
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'gamma',
+      brief: 'main only',
+    })
+
+    const snapshots = adapter.getConversationsSnapshot()
+    const coordPrompt = snapshots['coordinator']!.messages[0]!.content
+    const alphaPrompt = snapshots['alpha']!.messages[0]!.content
+    const betaPrompt = snapshots['beta']!.messages[0]!.content
+    const gammaPrompt = snapshots['gamma']!.messages[0]!.content
+
+    expect(coordPrompt).toContain('breadth-first suite across the full external contract')
+    expect(alphaPrompt).toContain('You are in #api, #web and')
+    expect(alphaPrompt).toContain("in #api (post_message's default)")
+    expect(betaPrompt).toContain('You are in #docs and')
+    expect(betaPrompt).toContain("in #docs (post_message's default)")
+    expect(gammaPrompt).not.toContain('The board is split into channels')
+
+    const alphaSections = orchestrator.assembleMemberPrompt({
+      name: 'alpha',
+      role: 'worker',
+      workspace: orchestrator.board.member('alpha')!.workspace,
+    })
+    const betaSections = orchestrator.assembleMemberPrompt({
+      name: 'beta',
+      role: 'worker',
+      workspace: orchestrator.board.member('beta')!.workspace,
+    })
+    expect(alphaSections.sections[0]?.text).toBe(betaSections.sections[0]?.text)
+
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'channel',
+      op: 'subscribe',
+      channel: '*',
+      name: 'alpha',
+    })
+    const wildcardAlpha = orchestrator.assembleMemberPrompt({
+      name: 'alpha',
+      role: 'worker',
+      workspace: orchestrator.board.member('alpha')!.workspace,
+    })
+    expect(wildcardAlpha.sections[1]?.text).not.toContain('The board is split into channels')
+
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'channel',
+      op: 'archive',
+      channel: 'docs',
+    })
+    const archivedBeta = orchestrator.assembleMemberPrompt({
+      name: 'beta',
+      role: 'worker',
+      workspace: orchestrator.board.member('beta')!.workspace,
+    })
+    expect(archivedBeta.sections[1]?.text).not.toContain('The board is split into channels')
   })
 })

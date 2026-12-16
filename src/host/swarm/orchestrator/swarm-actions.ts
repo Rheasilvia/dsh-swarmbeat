@@ -1,5 +1,5 @@
 import type { z } from 'zod'
-import type { Board } from '@host/board'
+import type { Board, ReadBoardResult } from '@host/board'
 import {
   buildModelSwitchNotice,
   canSwitchMemberModel,
@@ -14,6 +14,7 @@ import type { WorkspaceManager } from '@host/workspace'
 import type { SwarmAgentAdapter } from '../adapter.ts'
 import type {
   PostMessageArgsSchema,
+  ReadBoardArgsSchema,
   SwarmChannelArgs,
   SwarmKillArgs,
   SwarmModelArgs,
@@ -24,7 +25,11 @@ import {
   shouldWarnUnaddressedPost,
 } from './helpers.ts'
 import type { SwarmLifecycle } from './lifecycle.ts'
-import type { SwarmChannelActionResult, SwarmModelSwitchResultItem } from './tool-outcomes.ts'
+import type {
+  SwarmChannelActionResult,
+  SwarmModelSwitchResultItem,
+  SwarmReadBoardResult,
+} from './tool-outcomes.ts'
 
 export function requireMemberControl(
   actor: SwarmMemberRecord,
@@ -335,4 +340,39 @@ export async function executeBoardPost(
     warnings,
     head: deps.board.head,
   }
+}
+
+export function executeReadBoard(
+  deps: {
+    readonly board: Board
+    readonly channelsEnabled: boolean
+    readonly emitStateChanged: () => void
+  },
+  actor: SwarmMemberRecord,
+  input: z.infer<typeof ReadBoardArgsSchema>,
+): SwarmReadBoardResult {
+  if (!deps.channelsEnabled && input.channel !== undefined && input.channel !== null) {
+    throw new Error('channels are disabled: read_board does not accept channel')
+  }
+  if (input.status === true) {
+    const status = deps.board.status()
+    const text = deps.board.formatMonitorStatus(status, { channels: deps.channelsEnabled })
+    return { ok: true as const, status, text }
+  }
+  const beforeRead = actor.last_read_seq
+  const beforeNudged = actor.last_nudged_seq
+  const page: ReadBoardResult = deps.board.read(actor.name, {
+    since: input.since ?? null,
+    limit: input.limit ?? 20,
+    seqs: input.seqs ?? null,
+    channel: input.channel ?? null,
+  })
+  const after = deps.board.member(actor.name)
+  if (
+    after !== null &&
+    (after.last_read_seq !== beforeRead || after.last_nudged_seq !== beforeNudged)
+  ) {
+    deps.emitStateChanged()
+  }
+  return { ok: true as const, ...page }
 }

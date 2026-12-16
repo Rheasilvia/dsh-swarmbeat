@@ -4,9 +4,11 @@ import {
   isAuxiliaryMember,
   matchGroupMembers,
   parseMentions,
+  resolveEffectiveRole,
   type SwarmMemberRecord,
   type SwarmMemberRole,
   type SwarmModelDescriptor,
+  type SwarmPromptVariant,
   type SwarmWorkspaceMode,
 } from '@shared'
 import type { WakeLogger } from '@host/wake'
@@ -23,6 +25,7 @@ export interface SwarmOrchestratorOptions {
   readonly coordinatorCoalesceMs?: number
   readonly openBoardCommand?: string
   readonly channels?: boolean
+  readonly variant?: SwarmPromptVariant
   readonly promptCapabilities?: Partial<PromptCapabilities>
   readonly logger?: WakeLogger
   readonly adapter: SwarmAgentAdapter
@@ -143,7 +146,11 @@ export function isSwarmStalledForMonitor(members: readonly SwarmMemberRecord[]):
   )
 }
 
-export function hasTaskAssignmentThisRound(board: Board): boolean {
+export function hasTaskAssignmentThisRound(
+  board: Board,
+  variant: SwarmPromptVariant = 'base',
+): boolean {
+  if (variant === 'sizing') return true
   const workers = board
     .workers({ includeKilled: true })
     .filter((member) => !isAuxiliaryMember(member) && member.conversation_id !== null)
@@ -198,4 +205,42 @@ export function shouldWarnUnaddressedPost(
     coordinator.wake_mode !== 'anything' &&
     deriveMemberState(coordinator) !== 'working'
   )
+}
+
+export function resolveWorkerPromptChannels(
+  board: Board,
+  target: {
+    readonly name: string
+    readonly role: SwarmMemberRole
+    readonly channels?: readonly string[]
+    readonly homeChannel?: string
+  },
+): { readonly channels?: readonly string[]; readonly homeChannel?: string } {
+  if (resolveEffectiveRole({ name: target.name, role: target.role }) !== 'worker') {
+    return {}
+  }
+  const existing = board.member(target.name)
+  const rawChannels = target.channels ?? existing?.channels
+  if (rawChannels === undefined) return {}
+  const normalized = rawChannels.map((ch) => ch.trim().replace(/^#/, '').toLowerCase())
+  if (normalized.includes('*')) {
+    return { channels: ['*'] }
+  }
+  const hasExplicit = target.channels !== undefined
+  const active = normalized.filter((ch) => {
+    if (ch.length === 0 || ch === 'main') return false
+    const info = board.getChannel(ch)
+    return hasExplicit ? info?.archived !== true : info !== null && !info.archived
+  })
+  const requestedHome = target.homeChannel?.trim().replace(/^#/, '').toLowerCase()
+  if (requestedHome !== undefined && requestedHome !== 'main' && active.includes(requestedHome)) {
+    return { channels: active, homeChannel: requestedHome }
+  }
+  if (existing !== null) {
+    const boardHome = board.homeChannelOf(existing)
+    if (boardHome !== 'main' && active.includes(boardHome)) {
+      return { channels: active, homeChannel: boardHome }
+    }
+  }
+  return { channels: active }
 }

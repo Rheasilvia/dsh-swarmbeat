@@ -1,5 +1,5 @@
 import type { z } from 'zod'
-import type { Board, ReadBoardResult } from '@host/board'
+import type { Board } from '@host/board'
 import {
   getRoleCapabilities,
   SWARM_ACTION_NAMES,
@@ -33,6 +33,7 @@ import {
   executeBoardPost,
   executeChannelAction,
   executeKillMembers,
+  executeReadBoard,
   executeSwitchModel,
 } from './swarm-actions.ts'
 import type {
@@ -46,6 +47,7 @@ import type {
   SwarmStatusToolOutcome,
   SwarmTitleToolOutcome,
   SwarmToolOutcome,
+  SwarmWaitResult,
   SwarmWaitToolOutcome,
 } from './tool-outcomes.ts'
 import { executeSwarmWait, type TurnStateTracker } from './turn-state.ts'
@@ -125,7 +127,7 @@ function defineDirectCommand<TArgs, TResult extends CommandResult>(
 
 function defineOpenBoardCommand<TArgs, TResult extends { readonly ok: true }>(spec: {
   readonly schema: z.ZodType<TArgs>
-  readonly mutatesState: boolean | ((input: NoInfer<TArgs>) => boolean)
+  readonly mutatesState: boolean | ((input: NoInfer<TArgs>, result: NoInfer<TResult>) => boolean)
   readonly authorize?: (actor: SwarmMemberRecord) => void
   readonly execute: (
     ctx: CommandContext,
@@ -143,7 +145,9 @@ function defineOpenBoardCommand<TArgs, TResult extends { readonly ok: true }>(sp
         {
           schema: spec.schema,
           mutatesState:
-            typeof mutatesState === 'function' ? (input) => mutatesState(input) : mutatesState,
+            typeof mutatesState === 'function'
+              ? (input, result) => mutatesState(input, result)
+              : mutatesState,
           ...(spec.authorize !== undefined ? { authorize: spec.authorize } : {}),
           execute: spec.execute,
         },
@@ -181,17 +185,22 @@ const SWARM_ACTION_COMMANDS: {
   status: defineOpenBoardCommand({
     schema: SwarmStatusArgsSchema,
     mutatesState: false,
-    execute: (ctx, actor) => ({
-      ok: true as const,
-      ...ctx.board.status(),
-      ...(getRoleCapabilities(actor).requiresBoardToolUnlock &&
-      !actor.boardToolsUnlocked &&
-      actor.board_tools_unlock_pending === true
-        ? {
-            note: 'Board tools (read_board, post_message, swarm_wait) remain locked until you end this turn. Stop calling tools and send a brief message to the user now so your next turn wakes with board tools unlocked.',
-          }
-        : {}),
-    }),
+    execute: (ctx, actor) => {
+      const status = ctx.board.status()
+      const text = ctx.board.statusMarkdown(status, { channels: ctx.channelsEnabled })
+      return {
+        ok: true as const,
+        ...status,
+        text,
+        ...(getRoleCapabilities(actor).requiresBoardToolUnlock &&
+        !actor.boardToolsUnlocked &&
+        actor.board_tools_unlock_pending === true
+          ? {
+              note: 'Board tools (read_board, post_message, swarm_wait) remain locked until you end this turn. Stop calling tools and send a brief message to the user now so your next turn wakes with board tools unlocked.',
+            }
+          : {}),
+      }
+    },
   }) satisfies AnyCommandSpec<SwarmStatusToolOutcome>,
 
   models: defineDirectCommand({
@@ -299,42 +308,24 @@ const BOARD_TOOL_COMMANDS: {
   read_board: defineOpenBoardCommand({
     schema: ReadBoardArgsSchema,
     mutatesState: false,
-    execute: (ctx, actor, input) => {
-      if (!ctx.channelsEnabled && input.channel !== undefined && input.channel !== null) {
-        throw new Error('channels are disabled: read_board does not accept channel')
-      }
-      if (input.status === true) {
-        return { ok: true as const, status: ctx.board.status() }
-      }
-      const page: ReadBoardResult = ctx.board.read(actor.name, {
-        since: input.since ?? null,
-        limit: input.limit ?? 20,
-        seqs: input.seqs ?? null,
-        channel: input.channel ?? null,
-      })
-      return { ok: true as const, ...page }
-    },
+    execute: (ctx, actor, input) =>
+      executeReadBoard(
+        {
+          board: ctx.board,
+          channelsEnabled: ctx.channelsEnabled,
+          emitStateChanged: ctx.emitStateChanged,
+        },
+        actor,
+        input,
+      ),
   }) satisfies AnyCommandSpec<SwarmReadBoardToolOutcome>,
 
-  swarm_wait: {
-    run: (ctx, actor, rawArgs) =>
-      runCommandSpec(
-        ctx,
-        actor,
-        rawArgs,
-        {
-          schema: SwarmWaitArgsSchema,
-          mutatesState: (_input, result) =>
-            result.ok && !('deferred' in result && result.deferred === true),
-          execute: (commandCtx, commandActor, input) =>
-            executeSwarmWait(commandCtx, commandActor, input),
-        },
-        (result, openBoard) => ({
-          ...result,
-          open_board: openBoard,
-        }),
-      ),
-  } satisfies AnyCommandSpec<SwarmWaitToolOutcome>,
+  swarm_wait: defineOpenBoardCommand({
+    schema: SwarmWaitArgsSchema,
+    mutatesState: (_input, result: SwarmWaitResult) =>
+      !('deferred' in result && result.deferred === true),
+    execute: (ctx, actor, input) => executeSwarmWait(ctx, actor, input),
+  }) satisfies AnyCommandSpec<SwarmWaitToolOutcome>,
 }
 
 export async function dispatchToolCommand<T extends SwarmToolName>(

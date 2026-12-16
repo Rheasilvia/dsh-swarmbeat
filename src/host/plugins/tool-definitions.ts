@@ -11,9 +11,82 @@ import {
   SWARM_WORKSPACE_MODES,
   type SwarmToolName,
 } from '@shared'
+import {
+  formatMonitorStatusMarkdown,
+  formatSwarmStatusMarkdown,
+  type StatusMemberRow,
+  type SwarmStatusRenderInput,
+} from '@host/board'
 import type { SwarmToolExecutor } from '@host/swarm'
 
 type OutputJsonValue = Parameters<ToolOutputDefinition['render']>[1]
+
+function isPlainRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function toStringArray(raw: unknown): readonly string[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const out: string[] = []
+  for (const item of raw) {
+    if (typeof item === 'string') {
+      out.push(item)
+    } else if (isPlainRecord(item) && typeof item['name'] === 'string') {
+      out.push(item['name'])
+    }
+  }
+  return out
+}
+
+function toStatusMemberRow(raw: unknown): StatusMemberRow | null {
+  if (!isPlainRecord(raw)) return null
+  const name = raw['name']
+  const state = raw['state']
+  if (typeof name !== 'string' || typeof state !== 'string') return null
+  const channels = toStringArray(raw['channels'])
+  return {
+    name,
+    state,
+    ...(typeof raw['parked_on'] === 'string' ? { parked_on: raw['parked_on'] } : {}),
+    ...(typeof raw['read'] === 'number' ? { read: raw['read'] } : {}),
+    ...(typeof raw['last_post'] === 'string' ? { last_post: raw['last_post'] } : {}),
+    ...(typeof raw['last_park_blocked_seq'] === 'number'
+      ? { last_park_blocked_seq: raw['last_park_blocked_seq'] }
+      : {}),
+    ...(typeof raw['unread'] === 'number' ? { unread: raw['unread'] } : {}),
+    ...(channels !== undefined ? { channels } : {}),
+    ...(typeof raw['node'] === 'string' ? { node: raw['node'] } : {}),
+    ...(typeof raw['last_seen'] === 'string' ? { last_seen: raw['last_seen'] } : {}),
+  }
+}
+
+function toStatusRenderInput(
+  raw: Readonly<Record<string, unknown>>,
+  fallbackChannels?: unknown,
+): SwarmStatusRenderInput | null {
+  if (!Array.isArray(raw['members'])) return null
+  const members: StatusMemberRow[] = []
+  for (const entry of raw['members']) {
+    const row = toStatusMemberRow(entry)
+    if (row !== null) members.push(row)
+  }
+  const swarmId =
+    typeof raw['swarmId'] === 'string'
+      ? raw['swarmId']
+      : typeof raw['swarm_id'] === 'string'
+        ? raw['swarm_id']
+        : undefined
+  const channels = toStringArray(raw['channels'] ?? fallbackChannels)
+  return {
+    ...(typeof raw['title'] === 'string' ? { title: raw['title'] } : {}),
+    ...(swarmId !== undefined ? { swarmId } : {}),
+    ...(typeof raw['head'] === 'number' ? { head: raw['head'] } : {}),
+    ...(typeof raw['tail_from_seq'] === 'number' ? { tail_from_seq: raw['tail_from_seq'] } : {}),
+    ...(typeof raw['killedCount'] === 'number' ? { killedCount: raw['killedCount'] } : {}),
+    members,
+    ...(channels !== undefined ? { channels } : {}),
+  }
+}
 
 function toOutputJsonValue(value: unknown): OutputJsonValue {
   if (value === null || typeof value === 'string' || typeof value === 'boolean') {
@@ -45,6 +118,53 @@ const GENERIC_JSON_OUTPUT = {
   render: (_args: unknown, value: OutputJsonValue) => [
     { type: 'text' as const, text: JSON.stringify(value) },
   ],
+}
+
+function createSwarmOutput(channelsEnabled: boolean) {
+  return {
+    schema: { type: 'json' as const },
+    render: (args: unknown, value: OutputJsonValue) => {
+      if (isPlainRecord(args) && args['action'] === 'status' && isPlainRecord(value)) {
+        if (typeof value['text'] === 'string') {
+          return [{ type: 'text' as const, text: value['text'] }]
+        }
+        const statusInput = toStatusRenderInput(value)
+        if (statusInput !== null) {
+          return [
+            {
+              type: 'text' as const,
+              text: formatSwarmStatusMarkdown(statusInput, { channelsEnabled }),
+            },
+          ]
+        }
+      }
+      return [{ type: 'text' as const, text: JSON.stringify(value) }]
+    },
+  }
+}
+
+function createReadBoardOutput(channelsEnabled: boolean) {
+  return {
+    schema: { type: 'json' as const },
+    render: (args: unknown, value: OutputJsonValue) => {
+      if (isPlainRecord(args) && args['status'] === true && isPlainRecord(value)) {
+        if (typeof value['text'] === 'string') {
+          return [{ type: 'text' as const, text: value['text'] }]
+        }
+        const statusTarget = isPlainRecord(value['status']) ? value['status'] : value
+        const statusInput = toStatusRenderInput(statusTarget, value['channels'])
+        if (statusInput !== null) {
+          return [
+            {
+              type: 'text' as const,
+              text: formatMonitorStatusMarkdown(statusInput, { channelsEnabled }),
+            },
+          ]
+        }
+      }
+      return [{ type: 'text' as const, text: JSON.stringify(value) }]
+    },
+  }
 }
 
 export const SWARM_DENIED_BUILTIN_TOOLS = [
@@ -142,7 +262,7 @@ export function buildSwarmToolsForMember(
           }
         : {}),
     },
-    output: GENERIC_JSON_OUTPUT,
+    output: createSwarmOutput(channelsEnabled),
     execute: async (args) => {
       const result = await executeTool(memberName, 'swarm', args)
       return toOutputJsonValue(result)
@@ -187,7 +307,7 @@ export function buildSwarmToolsForMember(
         : {}),
       status: { type: 'boolean', description: 'Return swarm status snapshot instead of messages.' },
     },
-    output: GENERIC_JSON_OUTPUT,
+    output: createReadBoardOutput(channelsEnabled),
     execute: async (args) => {
       const result = await executeTool(memberName, 'read_board', args)
       return toOutputJsonValue(result)

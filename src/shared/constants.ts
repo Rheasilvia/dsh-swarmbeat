@@ -18,6 +18,7 @@ export const SWARM_MEMBER_PHASES = [
 ] as const
 export const SWARM_WAKE_MODES = ['working', 'mentions', 'anything'] as const
 export const SWARM_WORKSPACE_MODES = ['inherit', 'share', 'branch'] as const
+export const SWARM_PROMPT_VARIANTS = ['base', 'coordination', 'sizing'] as const
 export const SWARM_TOOL_NAMES = ['swarm', 'post_message', 'read_board', 'swarm_wait'] as const
 export const SWARM_ACTION_NAMES = [
   'status',

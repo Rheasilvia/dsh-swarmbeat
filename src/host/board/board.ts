@@ -30,6 +30,7 @@ import {
   readOverviewViewFromDisk,
   writeOverviewViewToDisk,
 } from './snapshots.ts'
+import { formatMonitorStatusMarkdown, formatSwarmStatusMarkdown } from './status-format.ts'
 import type {
   AddMemberInput,
   AppendPostInput,
@@ -276,6 +277,7 @@ export class Board {
   read(memberName: string, options: ReadBoardOptions = {}): ReadBoardResult {
     return readMemberBoard(this.readView(), memberName, options, (name, seq) => {
       this.markRead(name, seq)
+      this.markSeen(name, seq)
     })
   }
 
@@ -285,6 +287,28 @@ export class Board {
 
   status(): SwarmStatusSnapshot {
     return buildStatusSnapshot(this.readView())
+  }
+
+  statusMarkdown(
+    status: SwarmStatusSnapshot = this.status(),
+    options: { readonly channels?: boolean } = {},
+  ): string {
+    return formatSwarmStatusMarkdown(status, {
+      swarmId: this.swarmId,
+      channels: [...this.channelRegistry.channelsMap.keys()],
+      channelsEnabled: options.channels !== false,
+    })
+  }
+
+  formatMonitorStatus(
+    status: SwarmStatusSnapshot = this.status(),
+    options: { readonly channels?: boolean } = {},
+  ): string {
+    return formatMonitorStatusMarkdown(status, {
+      head: status.head,
+      channels: [...this.channelRegistry.channelsMap.keys()],
+      channelsEnabled: options.channels !== false,
+    })
   }
 
   getChannel(name: string): SwarmChannelInfo | null {

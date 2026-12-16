@@ -5,9 +5,8 @@ import {
   SWARM_SILENT_USER_WAIT_REMINDER_MARKER,
   type SwarmMemberRecord,
 } from '@shared'
-import type { WakeEngine } from '@host/wake'
-import type { SettleTurnResult } from '@host/wake'
-import type { SwarmWaitToolOutcome } from './tool-outcomes.ts'
+import type { SettleTurnResult, StopCheckResult, WakeEngine } from '@host/wake'
+import type { SwarmWaitDeferredResult, SwarmWaitResult } from './tool-outcomes.ts'
 
 export interface TurnStartOptions {
   readonly userInitiated?: boolean
@@ -17,6 +16,7 @@ export interface TurnStartOptions {
 export interface PreStepMessage {
   readonly source: {
     readonly kind?: string
+    readonly reason?: string
   }
 }
 
@@ -58,7 +58,7 @@ export function isBoardWakeTriggerBatch(messages: readonly PreStepMessage[]): bo
   return hasBoardWake && !hasNonBoardWake
 }
 
-export function buildDeferredWaitResult() {
+export function buildDeferredWaitResult(): SwarmWaitDeferredResult {
   return {
     ok: true as const,
     parked: false as const,
@@ -74,7 +74,7 @@ export function executeSwarmWait(
   deps: { readonly wake: WakeEngine; readonly turnState: TurnStateTracker },
   actor: SwarmMemberRecord,
   input: { readonly since: number; readonly mentions_only?: boolean | undefined },
-): Omit<SwarmWaitToolOutcome, 'open_board'> {
+): SwarmWaitResult {
   if (deps.turnState.shouldDeferCoordinatorWait(actor)) {
     deps.turnState.markDeferredPark(actor.name, input.mentions_only !== false)
     return buildDeferredWaitResult()
@@ -214,4 +214,35 @@ export class TurnStateTracker {
     deps.emitStateChanged()
     return settled
   }
+
+  checkStop(
+    deps: { readonly board: Board; readonly wake: WakeEngine },
+    memberName: string,
+  ): StopCheckResult {
+    if (this.hasSelfModelSwitch(memberName)) {
+      return { allow: true }
+    }
+    const member = deps.board.member(memberName)
+    if (member !== null && member.role === 'coordinator' && !member.boardToolsUnlocked) {
+      return { allow: true }
+    }
+    return deps.wake.checkStop(memberName)
+  }
+}
+
+export function recordMemberTurnEnd(
+  board: Board,
+  closed: boolean,
+  memberName: string,
+  lastTurnEnd: number,
+): void {
+  if (closed || !Number.isSafeInteger(lastTurnEnd) || lastTurnEnd < 0) {
+    return
+  }
+  const existing = board.member(memberName)
+  if (existing === null) return
+  if (existing.dsh_last_turn_end !== undefined && lastTurnEnd <= existing.dsh_last_turn_end) {
+    return
+  }
+  board.updateMemberMetadata(memberName, { dsh_last_turn_end: lastTurnEnd })
 }

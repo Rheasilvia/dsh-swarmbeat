@@ -8,6 +8,7 @@ import {
   SWARM_MAX_LIVE_WORKERS_DEFAULT,
   type SwarmMemberRecord,
   type SwarmOverviewView,
+  type SwarmPromptVariant,
   type SwarmToolName,
   type SwarmWorkspaceMode,
 } from '@shared'
@@ -15,6 +16,7 @@ import {
   assembleSystemPrompt,
   buildMonitorTickPrompt,
   DEFAULT_PROMPT_CAPABILITIES,
+  normalizePromptVariant,
   type PromptCapabilities,
 } from '@shared/prompts'
 import {
@@ -35,12 +37,14 @@ import type {
 import { dispatchToolCommand, type CommandContext } from './commands.ts'
 import {
   isSwarmStalledForMonitor,
+  resolveWorkerPromptChannels,
   type EnsureCoordinatorOptions,
   type SwarmOrchestratorOptions,
 } from './helpers.ts'
 import { SwarmLifecycle } from './lifecycle.ts'
 import type { SwarmToolOutcome } from './tool-outcomes.ts'
 import {
+  recordMemberTurnEnd,
   TurnStateTracker,
   type PreStepContext,
   type PreStepOutcome,
@@ -60,6 +64,7 @@ export class SwarmOrchestrator {
   readonly maxLiveWorkers: number
   readonly monitorIntervalMs: number
   readonly channelsEnabled: boolean
+  readonly variant: SwarmPromptVariant
   readonly promptCapabilities: PromptCapabilities
 
   private readonly openBoardCommand: string
@@ -92,6 +97,7 @@ export class SwarmOrchestrator {
     this.openBoardCommand = options.openBoardCommand ?? `agy-swarm board --swarm ${this.swarmId}`
     const channelsEnabled = options.channels ?? options.promptCapabilities?.channels ?? true
     this.channelsEnabled = channelsEnabled
+    this.variant = normalizePromptVariant(options.variant)
     this.promptCapabilities = {
       ...DEFAULT_PROMPT_CAPABILITIES,
       ...options.promptCapabilities,
@@ -117,6 +123,7 @@ export class SwarmOrchestrator {
       board: this.board,
       workspaceRoot: this.workspaceRoot,
       adapter: this.adapter,
+      variant: this.variant,
       isClosed: () => this.isClosed(),
       resumeLiveMonitorTimers: () => this.resumeLiveMonitorTimers(),
       stopAllMonitorTimers: () => this.stopAllMonitorTimers(),
@@ -168,12 +175,18 @@ export class SwarmOrchestrator {
   assembleMemberPrompt(target: SwarmPromptTarget): SwarmMemberPrompt {
     const narrator = isNarratorMember({ name: target.name, role: target.role })
     const overviewFile = narrator ? this.board.viewFile : undefined
+    const workerChannels = resolveWorkerPromptChannels(this.board, target)
     const assembled = assembleSystemPrompt({
       role: target.role,
       name: target.name,
+      variant: this.variant,
       capabilities: this.promptCapabilities,
       workspace: target.workspace,
       ...(overviewFile !== undefined ? { overviewFile } : {}),
+      ...(workerChannels.channels !== undefined ? { channels: workerChannels.channels } : {}),
+      ...(workerChannels.homeChannel !== undefined
+        ? { homeChannel: workerChannels.homeChannel }
+        : {}),
     })
     return {
       fullText: assembled.fullText,
@@ -217,15 +230,7 @@ export class SwarmOrchestrator {
   }
 
   recordLastTurnEnd(memberName: string, lastTurnEnd: number): void {
-    if (this.closed || !Number.isSafeInteger(lastTurnEnd) || lastTurnEnd < 0) {
-      return
-    }
-    const existing = this.board.member(memberName)
-    if (existing === null) return
-    if (existing.dsh_last_turn_end !== undefined && lastTurnEnd <= existing.dsh_last_turn_end) {
-      return
-    }
-    this.board.updateMemberMetadata(memberName, { dsh_last_turn_end: lastTurnEnd })
+    recordMemberTurnEnd(this.board, this.closed, memberName, lastTurnEnd)
   }
 
   async executeTool<T extends SwarmToolName>(
@@ -247,14 +252,7 @@ export class SwarmOrchestrator {
   }
 
   checkStop(memberName: string): StopCheckResult {
-    if (this.turnState.hasSelfModelSwitch(memberName)) {
-      return { allow: true }
-    }
-    const member = this.board.member(memberName)
-    if (member !== null && member.role === 'coordinator' && !member.boardToolsUnlocked) {
-      return { allow: true }
-    }
-    return this.wake.checkStop(memberName)
+    return this.turnState.checkStop({ board: this.board, wake: this.wake }, memberName)
   }
 
   async settleAfterTurn(
