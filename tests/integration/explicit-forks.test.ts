@@ -3282,7 +3282,7 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
     }> = [
       {
         label: 'invalid name',
-        args: { action: 'add', name: 'Bad--Name', brief: 'x' },
+        args: { action: 'add', name: '--Bad-Name', brief: 'x' },
         expectedCode: 'invalid_request',
       },
       {

@@ -2158,7 +2158,7 @@ describe('host package', () => {
       readonly code: 'invalid_request' | 'quota_exceeded' | 'source_unavailable'
     }> = [
       {
-        args: { action: 'add', name: 'bad--worker', brief: 'invalid name' },
+        args: { action: 'add', name: '-bad-worker', brief: 'invalid name' },
         code: 'invalid_request',
       },
       { args: { action: 'add', name: 'alpha', brief: '   ' }, code: 'invalid_request' },

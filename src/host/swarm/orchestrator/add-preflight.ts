@@ -8,7 +8,7 @@ import {
   type SwarmMemberRecord,
 } from '@shared'
 import type { CapturedForkCursor, PreparedForkSnapshot, SwarmAgentAdapter } from '../adapter.ts'
-import type { SwarmAddArgs } from './command-schemas.ts'
+import { validateBatchAddArgs, type SwarmAddArgs } from './command-schemas.ts'
 import {
   buildPlannedRequests,
   resolveRequestedModel,
@@ -296,6 +296,10 @@ export async function preflightAddWorkers(
   args: SwarmAddArgs,
   channelsEnabled = true,
 ): Promise<AddPreflightPrepared> {
+  const batchError = validateBatchAddArgs(args.n, args.tasks)
+  if (batchError !== null) {
+    return createAddFailure('invalid_request', batchError)
+  }
   const tasks = args.tasks !== undefined && args.tasks.length > 0 ? args.tasks : null
   const n = args.n ?? null
   const baseName = args.name.toLowerCase()
