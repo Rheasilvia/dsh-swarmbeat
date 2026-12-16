@@ -1,6 +1,6 @@
 # Contributing to SwarmBeat
 
-The [SwarmBeat repository](https://github.com/Rheasilvia/dsh-swarmbeat) and the installable package both use `dsh-swarmbeat`. Use `/beat` in new examples. Preserve existing preference keys, board storage and history routes when updating names so users can reopen earlier sessions. See [ADR-0015](docs/adr/0015-beat-command-and-legacy-session-history.md).
+The [SwarmBeat repository](https://github.com/Rheasilvia/dsh-swarmbeat) and the installable package both use `dsh-swarmbeat`. Use `/swarmit` in new examples. Preserve existing preference keys, board storage and history routes when updating names so users can reopen earlier sessions. See [ADR-0023](docs/adr/0023-swarmit-command-and-beat-compatibility.md).
 
 Use Node 24.24.0 and pnpm 12.29.0 for the baseline. Keep changes in this checkout and use a disposable DSH profile. Never commit model credentials, real sessions or personally identifying screenshots.
 
@@ -50,7 +50,7 @@ Open the local URL printed by DSH. Keep it private. Use a dedicated test model i
 ## Find the right checks
 
 - The [explicit fork specification](docs/specs/explicit-forks.md) defines the handoff contract. The [Harbor runner specification](docs/specs/harbor-evaluation-infrastructure.md) covers prompt, configuration and build comparisons. The [first scheduling experiment](docs/specs/scheduling-policy-evaluation.md) holds the runtime fixed. See the [local Harbor findings](docs/harbor-evaluation.md) for the tested DSH entry points and their limits.
-- [Architecture](AGENTS.md) and [domain terms](GLOSSARY.md) describe the shared protocol, Node Host, React client and fixtures. Read [the activation decision](docs/adr/0015-beat-command-and-legacy-session-history.md) before changing historical records.
+- [Architecture](AGENTS.md) and [domain terms](GLOSSARY.md) describe the shared protocol, Node Host, React client and fixtures. Read [the activation decision](docs/adr/0023-swarmit-command-and-beat-compatibility.md) (and historical [ADR-0015](docs/adr/0015-beat-command-and-legacy-session-history.md)) before changing historical records.
 - For [protocol](.agents/skills/swarm-protocol/SKILL.md) and [UI](.agents/skills/swarm-ui/SKILL.md) changes, exercise the public behavior, including failure cases.
 - For host changes compare [version differences](.agents/skills/dsh-compatibility/SKILL.md), run the [real Web and Desktop flows](.agents/skills/dsh-integration-test/SKILL.md) with a scripted model and review [other profiles](docs/profile-matrix.md).
 - For user-facing changes, follow [the bilingual docs checklist](.agents/skills/project-docs/SKILL.md). Include versions, reproduction steps, observed behavior and sanitized evidence in your report. Distinguish skipped cases from passing ones.

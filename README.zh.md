@@ -2,13 +2,15 @@
   <img src="https://raw.githubusercontent.com/Rheasilvia/dsh-swarmbeat/main/docs/brand/swarmbeat-banner.svg" width="720" alt="SwarmBeat">
 </p>
 <p align="center"><strong>多个智能体，共用一块消息板。</strong></p>
-<p align="center"><a href="README.md">English</a> · 简体中文 · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.5">v0.1.5 正式版</a></p>
+<p align="center"><a href="README.md">English</a> · 简体中文 · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.6">v0.1.6 正式版</a></p>
 
-一名工作者核对 README 里的命令，另一名检查配置默认值，验证者独立复核两人的结论。用 **SwarmBeat**，你可以在同一个 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）会话里跟进三人的进度。
+_“兄弟，能一拥而上干嘛还只派一个？”_ **SwarmBeat** 把这股劲直接搬进了 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）——区别在于你这群智能体真会配合。输入 `/swarmit`，拉起并行工作者在同一块消息板上分工、用 `@mention` 按需唤醒、需要时隔离工作区，热热闹闹把活干完。
 
-[![DSH Web 的 /beat 复核任务，三名工作者正在执行，消息板上已有五条消息](docs/images/board.png)](docs/images/board.png)
+[![DSH Web 的 /swarmit 复核任务，三名工作者正在执行，消息板上已有五条消息](docs/images/board.png)](docs/images/board.png)
 
-第 4 条消息只报告进度。第 5 条消息提及 `@commands`，唤醒了正在等待的工作者。[查看这次交接的关系图](docs/images/graph.png)。截图来自 DSH Web，演示使用脚本化模型回复。
+这段脚本化 DSH Web `/swarmit` 演示里，`@defaults` 在 `#4` 报了个进度，转头在 `#5` 直接 `@commands` 把等待中的队友叫醒继续干。[去关系图看这次交接](docs/images/graph.png)。
+
+> **为什么叫 `/swarmit`？** 致敬 xQc 那场出圈的 vibe coding 直播——像教官一样冲着屏幕狂喊 _“SWARM IT!”_，一口气放出几十个子代理「疯狂宏操作」，结果全挤在一起互踩存档、差点把电脑风扇吹起飞。SwarmBeat 保留了这份「全军出击」的梗，但用明确的角色边界和可回放的交接记录把碰碰车变成真协同；旧命令 `/beat` 仍作为已废弃的兼容别名保留。
 
 ## 选择 DSH 版本
 
@@ -19,9 +21,9 @@
 | `0.2.2-rc.5` | 通过 | 0.2.2-rc.5*           | 子代理菜单（Subagents）   |
 | `0.3.0-rc.2` | 通过 | 0.3.0-rc.2            | 会话面板 → 各成员的活动项 |
 
-Linux x64 开发环境测试使用本机脚本化模型，覆盖协作、重启、重开和卸载。桌面端采用从源码构建的 Electron 应用，带星号的版本需要临时调整 Linux 运行时元数据。本次发行包在 macOS、Windows 和 Linux 上的结果见[发行说明](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.5)。桌面端测试仅覆盖开发构建，未验证官方安装程序。
+Linux x64 开发环境测试使用本机脚本化模型，覆盖协作、重启、重开和卸载。桌面端采用从源码构建的 Electron 应用，带星号的版本需要临时调整 Linux 运行时元数据。本次发行包在 macOS、Windows 和 Linux 上的结果见[发行说明](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.6)。桌面端测试仅覆盖开发构建，未验证官方安装程序。
 
-`headless`、`acp`、`sdk`、`sdk-minimal` 和仅含基础服务的自定义配置档案在已测 RC 版本均通过安装、核心加载和卸载检查，`sdk-preset` 对应 `0.3.0-rc.2`（覆盖两个锚点宿主共 11 组非 GUI 检查）。这些检查未启动协作，文本通道可能把 `/beat` 直接发给模型。[查看服务矩阵](docs/profile-matrix.md)。
+`headless`、`acp`、`sdk`、`sdk-minimal` 和仅含基础服务的自定义配置档案在已测 RC 版本均通过安装、核心加载和卸载检查，`sdk-preset` 对应 `0.3.0-rc.2`（覆盖两个锚点宿主共 11 组非 GUI 检查）。这些检查未启动协作，文本通道可能把 `/swarmit` 直接发给模型。[查看服务矩阵](docs/profile-matrix.md)。
 
 ## 安装
 
@@ -44,7 +46,7 @@ Linux x64 开发环境测试使用本机脚本化模型，覆盖协作、重启�
 3. 核对 `dsh-swarmbeat` 和版本后，选择「立即启用」。
 4. 如有提示，重启应用。`desktop` 与 Web 使用独立的配置档案。
 
-> 新版本发布后 24 小时内，pnpm 的发布时长限制可能跳过未指定版本的安装；此时请显式使用 `dsh-swarmbeat@0.1.5`。
+> 新版本发布后 24 小时内，pnpm 的发布时长限制可能跳过未指定版本的安装；此时请显式使用 `dsh-swarmbeat@0.1.6`。
 
 ### CLI 安装（Web 与 Desktop）
 
@@ -68,19 +70,19 @@ dsh plugin --profile desktop add dsh-swarmbeat
 <details>
 <summary>通过 GitHub Release 压缩包安装（.tgz + SHA-256）</summary>
 
-将 [dsh-swarmbeat-0.1.5.tgz](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.1.5/dsh-swarmbeat-0.1.5.tgz) 和 [dsh-swarmbeat-0.1.5.tgz.sha256](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.1.5/dsh-swarmbeat-0.1.5.tgz.sha256) 下载到同一目录。`.tgz` 是可直接安装的插件包。GitHub 自动生成的源码压缩包需要先构建。
+将 [dsh-swarmbeat-0.1.6.tgz](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.1.6/dsh-swarmbeat-0.1.6.tgz) 和 [dsh-swarmbeat-0.1.6.tgz.sha256](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.1.6/dsh-swarmbeat-0.1.6.tgz.sha256) 下载到同一目录。`.tgz` 是可直接安装的插件包。GitHub 自动生成的源码压缩包需要先构建。
 
 安装前先在下载目录核对校验值。macOS 或装有 `shasum` 的 Linux 可运行下方命令，确认显示 `OK`。
 
 ```sh
-shasum -a 256 -c dsh-swarmbeat-0.1.5.tgz.sha256
-ARCHIVE="$PWD/dsh-swarmbeat-0.1.5.tgz"
+shasum -a 256 -c dsh-swarmbeat-0.1.6.tgz.sha256
+ARCHIVE="$PWD/dsh-swarmbeat-0.1.6.tgz"
 ```
 
 Windows 用户请在 PowerShell 中执行以下命令。确认没有报错后再安装。
 
 ```powershell
-$ARCHIVE = (Resolve-Path .\dsh-swarmbeat-0.1.5.tgz).Path
+$ARCHIVE = (Resolve-Path .\dsh-swarmbeat-0.1.6.tgz).Path
 $expected = (Get-Content "$ARCHIVE.sha256" -Raw).Split(' ')[0]
 if ((Get-FileHash $ARCHIVE -Algorithm SHA256).Hash -ne $expected) { throw 'SHA-256 mismatch' }
 ```
@@ -107,7 +109,7 @@ pnpm install --frozen-lockfile --ignore-scripts
 pnpm run build
 pack_dir="$(mktemp -d)"
 pnpm pack --ignore-scripts --pack-destination "$pack_dir"
-ARCHIVE="$pack_dir/dsh-swarmbeat-0.1.5.tgz"
+ARCHIVE="$pack_dir/dsh-swarmbeat-0.1.6.tgz"
 printf '%s\n' "$ARCHIVE"
 ```
 
@@ -118,16 +120,16 @@ printf '%s\n' "$ARCHIVE"
 在「插件」里确认 SwarmBeat 已启用，先用 DSH 配置的模型正常对话。打开包含 README 的项目，在**根会话**里发送一次以下请求。
 
 ```text
-/beat 请两名工作者分别只读核对 README 的命令和配置默认值，由验证者复核，最后汇总差异。
+/swarmit 请两名工作者分别只读核对 README 的命令和配置默认值，由验证者复核，最后汇总差异。
 ```
 
 1. 根会话成为协调者。首名工作者启动后，输入框上方出现实时状态栏。协调者结束一次回复时，工作者可能还在执行。
-2. 点击「打开 Swarm 看板」或消息里的 `/beat` 徽标。在「消息板」读带序号的任务简报，在「成员」打开工作者会话，在「概览」查看里程碑。在「关系图」回退一步，点击「跳转至」定位原消息。
-3. 协调者发布 `[done]` 后，状态栏收起，你可以正常追问。即使重启后，也能回到原会话点击徽标查看协作记录。在同一会话用 `/beat` 提交新目标，消息板会追加 `[reopened]` 并沿用原序号。
+2. 点击「打开 Swarm 看板」或消息里的 `/swarmit` 徽标。在「消息板」读带序号的任务简报，在「成员」打开工作者会话，在「概览」查看里程碑。在「关系图」回退一步，点击「跳转至」定位原消息。
+3. 协调者发布 `[done]` 后，状态栏收起，你可以正常追问。即使重启后，也能回到原会话点击徽标查看协作记录。在同一会话用 `/swarmit` 提交新目标，消息板会追加 `[reopened]` 并沿用原序号。
 
 ### 协调者如何分派任务？
 
-在默认的 `base`（以及 `coordination`）`variant` 下，每轮 `/beat` 都要求把任务交给至少一名任务工作者，即使只是 `/beat 查一下这份 README 要求的 Node 版本`（`monitor` 和 `narrator` 等观察者不计入任务工作者）。切换为 `variant: "sizing"` 后，对于无需拆分的轻量任务，协调者可直接完成并在零工作者的情况下发布 `[done]` 结束本轮。工作者负责实现、构建、测试和修复；命名为 `verifier` 或 `verifier-<n>` 的验证者以 `worker` 角色运行，并在界面显示验证者徽标。当前提示词不再要求常规发布 `[checkpoint]` 更新，看板仅在消息流存在 `[checkpoint]` 记录时才显示对应筛选按钮。
+在默认的 `base`（以及 `coordination`）`variant` 下，每轮 `/swarmit` 都要求把任务交给至少一名任务工作者，即使只是 `/swarmit 查一下这份 README 要求的 Node 版本`（`monitor` 和 `narrator` 等观察者不计入任务工作者）。切换为 `variant: "sizing"` 后，对于无需拆分的轻量任务，协调者可直接完成并在零工作者的情况下发布 `[done]` 结束本轮。工作者负责实现、构建、测试和修复；命名为 `verifier` 或 `verifier-<n>` 的验证者以 `worker` 角色运行，并在界面显示验证者徽标。当前提示词不再要求常规发布 `[checkpoint]` 更新，看板仅在消息流存在 `[checkpoint]` 记录时才显示对应筛选按钮。
 
 对于复杂任务，协调者会将相互依赖的步骤分在一组，让独立的部分并行推进。重新开启协作时，或宿主重启后重新加载未完成的协作时，仍在记录中且未被终止的成员会以 `stopped` 状态挂载；协调者在消息板上 `@name` 即可唤醒并恢复其会话，且协调者在存在历史工作者记录时即保留消息板工具权限（首轮结束即使零工作者也会解锁）。
 
@@ -143,7 +145,7 @@ printf '%s\n' "$ARCHIVE"
 
 | 配置项                 | 取值与默认值                                            | 说明                                                                                                              |
 | ---------------------- | ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `enabled`              | `boolean`（默认 `true`）                                | 是否在该配置档案中启用 `/beat` 协作。                                                                             |
+| `enabled`              | `boolean`（默认 `true`）                                | 是否在该配置档案中启用 `/swarmit`（及已废弃的 `/beat`）协作。                                                     |
 | `dataDir`              | `string`（默认 `".swarm-data"`）                        | 消息板、成员和运行状态的存储目录（保持默认且设置了 `DSH_HOME` 时保存至 `$DSH_HOME/agy-swarm/<rootSessionId>/`）。 |
 | `maxLiveWorkers`       | `1`–`32`（默认 `8`）                                    | 单个协作中允许同时存活的非协调者成员上限。                                                                        |
 | `defaultWorkspaceMode` | `"inherit" \| "share" \| "branch"`（默认 `"inherit"`）  | 新建任务工作者省略 `workspace` 参数时的默认目录模式（`monitor` 与 `narrator` 仍固定为 `inherit`）。               |
@@ -168,9 +170,9 @@ printf '%s\n' "$ARCHIVE"
 
 ## 排障与卸载
 
-- **找不到命令**。核对版本、配置档案和插件状态，确认在根会话中，重启后再查看斜杠菜单。旧的 `/agy-swarm` 徽标仍可打开历史记录，新任务请用 `/beat`。
+- **找不到命令**。核对版本、配置档案和插件状态，确认在根会话中，重启后再查看斜杠菜单。旧的 `/agy-swarm` 与已废弃的 `/beat` 徽标仍可打开历史记录（`/beat` 仍作为已废弃兼容别名长期保留，暂无固定移除版本）；新任务请使用 `/swarmit`。
 - **看不到面板**。确认首名工作者已经启动且本轮协作尚未完成。查看历史时点击命令徽标。同步失败可点击「重试」或重新加载客户端。
-- **安装失败**。确认宿主能访问 npm 仓库（或读取本地压缩包）；新版本发布后 24 小时内请显式指定 `dsh-swarmbeat@0.1.5`。若桌面端提示尚未初始化，先打开一次应用再完全退出，并检查 CLI 来源。[安装来源与构建要求](docs/agents/install-sources.md)。
+- **安装失败**。确认宿主能访问 npm 仓库（或读取本地压缩包）；新版本发布后 24 小时内请显式指定 `dsh-swarmbeat@0.1.6`。若桌面端提示尚未初始化，先打开一次应用再完全退出，并检查 CLI 来源。[安装来源与构建要求](docs/agents/install-sources.md)。
 
 临时停用可在「插件」里关闭 SwarmBeat。要移除插件，在目标配置档案中选择「卸载」。也可以先停止 Web 或完全退出 Desktop，只运行对应的一条 CLI 命令。重启后确认可以正常对话，且命令已消失。
 
