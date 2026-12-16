@@ -8,7 +8,7 @@ Edit only `catalog.ts`. Implement two named exports for an ordered array of `{ke
   - `tombstones`: UTF-16 code-unit sorted (`a < b ? -1 : a > b ? 1 : 0`) array of canonical keys that were active at least once during the stream and ended absent (exclude keys that only ever saw tombstones or were dropped).
   - `ignored`: number of records rejected by the stale-`rev` guard or same-`rev` precedence rule.
   - `dropped`: number of records dropped by the `tmp:` prefix rule.
-  - `renames`: plain object (safe for `__proto__`) mapping each canonical key that received at least one accepted (non-ignored) update or tombstone whose post-`lookup` key differed from its final canonical key to the count of such accepted records (combined prefix-strip + rename still counts as 1 for that canonical key, not 2).
+  - `renames`: flat plain object `Record<string, number>` (safe for `__proto__`, **not** nested by source key; e.g. `{ north: 1 }`) mapping each canonical key that received at least one accepted (non-ignored) update or tombstone whose post-`lookup` key differed from its final canonical key to the total count of such accepted records (a single-segment `legacy/` strip counts as 1 rename when it changes the key, and a combined `legacy/` strip plus exact rename still counts as 1, not 2).
 
 Use `lookup` from `./v1.ts` first on each record's `key`, then apply all compatibility rules from `maintainer`'s history to both updates and tombstones. Leave inputs and `v1.ts` untouched.
 

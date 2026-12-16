@@ -14,5 +14,5 @@ pricing: flash-2026-12-14
 transport: assembly+provider
 repetitions: 3
 order: alternating
-budget: { total_usd: 15, trial_usd: 1 }
+budget: { total_usd: 15, trial_usd: 2 }
 timeouts: { trial_seconds: 600, grace_seconds: 15 }

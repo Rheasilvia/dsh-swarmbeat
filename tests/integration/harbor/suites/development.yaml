@@ -8,7 +8,7 @@ tasks:
   - id: migration
     split: dev
     category: handoff
-    sha256: 8996e3694d1578e128cc0cc2abe23dd30d824dd03fe89844df3f571b29577e9d
+    sha256: fe5a6e340cbb49b597503583ec769a8d35c72d1a640aa7f26406045e5840029f
   - id: ledger
     split: dev
     category: independent

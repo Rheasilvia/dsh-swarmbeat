@@ -13,5 +13,5 @@ sampling: { max_tokens: 8192, temperature: 1.0, top_p: 1 }
 pricing: flash-2026-12-14
 transport: assembly+provider
 repetitions: 8
-budget: { total_usd: 15, trial_usd: 1 }
+budget: { total_usd: 15, trial_usd: 2 }
 timeouts: { trial_seconds: 600, grace_seconds: 15 }
