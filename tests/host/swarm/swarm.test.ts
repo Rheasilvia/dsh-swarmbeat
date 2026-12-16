@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Board } from '@host/board'
+import { SWARM_SILENT_USER_WAIT_REMINDER, SWARM_SILENT_USER_WAIT_REMINDER_MARKER } from '@shared'
 import {
   SwarmAddCodedError,
   SwarmOrchestrator,
@@ -4632,5 +4633,254 @@ describe('swarm package', () => {
             p.agent === 'system' && (/\[quota\]/.test(p.text) || /Model switched:/.test(p.text)),
         ),
     ).toHaveLength(0)
+  })
+
+  it('defers coordinator silent swarm_wait on user-initiated turns and parks normally on visible reply, board-wake turns, or non-coordinators', async () => {
+    const root = createTempDir()
+    dirs.push(root)
+    const swarmDir = join(root, 'swarm-defer-park')
+    const adapter = new ScriptedSwarmAdapter({
+      swarmDir,
+      workspaceRoot: root,
+      models: ['mock-fast', 'mock-backup'],
+    })
+    const orchestrator = new SwarmOrchestrator({
+      dir: swarmDir,
+      swarmId: 's-defer',
+      workspaceRoot: root,
+      adapter,
+    })
+    swarms.push(orchestrator)
+
+    orchestrator.ensureCoordinator({ model: 'mock-fast' })
+    orchestrator.onTurnStart('coordinator', { userInitiated: true })
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      brief: 'work slice',
+    })
+    await orchestrator.settleAfterTurn('coordinator')
+    orchestrator.onTurnEnd('coordinator')
+
+    orchestrator.onTurnStart('coordinator', { userInitiated: true })
+    const deferred = await orchestrator.executeTool('coordinator', 'swarm_wait', {
+      since: orchestrator.board.head,
+      mentions_only: true,
+    })
+    expect(deferred).toEqual({
+      ok: true,
+      parked: false,
+      deferred: true,
+      reminder: SWARM_SILENT_USER_WAIT_REMINDER,
+      text: SWARM_SILENT_USER_WAIT_REMINDER,
+      marker: SWARM_SILENT_USER_WAIT_REMINDER_MARKER,
+      note: SWARM_SILENT_USER_WAIT_REMINDER,
+      open_board: orchestrator.openBoard(),
+    })
+    expect(orchestrator.board.member('coordinator')?.status).toBe('working')
+
+    orchestrator.onAssistantText('coordinator', false)
+    const stillDeferred = await orchestrator.executeTool('coordinator', 'swarm_wait', {
+      since: orchestrator.board.head,
+      mentions_only: true,
+    })
+    expect(stillDeferred).toMatchObject({ ok: true, parked: false, deferred: true })
+
+    orchestrator.onAssistantText('coordinator', true)
+    expect(orchestrator.checkStop('coordinator')).toEqual({ allow: true })
+    const settled = await orchestrator.settleAfterTurn('coordinator')
+    expect(settled).toEqual({ action: 'parked' })
+    expect(orchestrator.board.member('coordinator')?.status).toBe('waiting')
+    expect(orchestrator.board.member('coordinator')?.wake_mode).toBe('mentions')
+    orchestrator.onTurnEnd('coordinator')
+
+    orchestrator.onTurnStart('coordinator', { userInitiated: true })
+    orchestrator.onAssistantText('coordinator', true)
+    const immediateAfterReply = await orchestrator.executeTool('coordinator', 'swarm_wait', {
+      since: orchestrator.board.head,
+      mentions_only: true,
+    })
+    expect(immediateAfterReply).toMatchObject({ ok: true, parked: true })
+    expect(immediateAfterReply).not.toHaveProperty('deferred')
+    orchestrator.onTurnEnd('coordinator')
+
+    orchestrator.onTurnStart('coordinator', { boardWake: true })
+    const wakeWait = await orchestrator.executeTool('coordinator', 'swarm_wait', {
+      since: orchestrator.board.head,
+      mentions_only: true,
+    })
+    expect(wakeWait).toMatchObject({ ok: true, parked: true })
+    expect(wakeWait).not.toHaveProperty('deferred')
+    orchestrator.onTurnEnd('coordinator')
+
+    orchestrator.onTurnStart('alpha', { userInitiated: true })
+    await orchestrator.executeTool('alpha', 'read_board', { since: 0 })
+    const workerWait = await orchestrator.executeTool('alpha', 'swarm_wait', {
+      since: orchestrator.board.head,
+      mentions_only: true,
+    })
+    expect(workerWait).toMatchObject({ ok: true, parked: true })
+  })
+
+  it('bypasses wait_check and park guard for the remainder of a turn after a successful self model switch only', async () => {
+    const root = createTempDir()
+    dirs.push(root)
+    const swarmDir = join(root, 'swarm-self-switch-bypass')
+    const adapter = new ScriptedSwarmAdapter({
+      swarmDir,
+      workspaceRoot: root,
+      models: ['mock-fast', 'mock-backup'],
+    })
+    const orchestrator = new SwarmOrchestrator({
+      dir: swarmDir,
+      swarmId: 's-bypass',
+      workspaceRoot: root,
+      adapter,
+    })
+    swarms.push(orchestrator)
+
+    orchestrator.ensureCoordinator({ model: 'mock-fast' })
+    orchestrator.onTurnStart('coordinator')
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      brief: 'worker slice',
+    })
+    orchestrator.onTurnEnd('coordinator')
+    orchestrator.onTurnStart('coordinator', { userInitiated: true })
+    orchestrator.onTurnStart('alpha')
+
+    await orchestrator.executeTool('alpha', 'post_message', {
+      text: '@coordinator unread mention 1',
+    })
+    await orchestrator.executeTool('coordinator', 'post_message', {
+      text: '@alpha unread worker mention 1',
+    })
+
+    await expect(
+      orchestrator.executeTool('alpha', 'swarm', { action: 'model', model: 'no-such-model' }),
+    ).rejects.toThrow()
+    const failedSwitchStillBlocked = await orchestrator.executeTool('alpha', 'swarm_wait', {
+      since: orchestrator.board.head,
+      mentions_only: true,
+    })
+    expect(failedSwitchStillBlocked).toMatchObject({ ok: true, parked: false, blocked: true })
+
+    await orchestrator.executeTool('alpha', 'swarm', {
+      action: 'model',
+      model: 'mock-backup',
+    })
+    expect(orchestrator.checkStop('alpha')).toEqual({ allow: true })
+    const bypassedWait = await orchestrator.executeTool('alpha', 'swarm_wait', {
+      since: 0,
+      mentions_only: true,
+    })
+    expect(bypassedWait).toMatchObject({ ok: true, parked: true })
+    const settledAlpha = await orchestrator.settleAfterTurn('alpha')
+    expect(settledAlpha).toEqual({ action: 'parked', bypassed: true })
+    orchestrator.onTurnEnd('alpha')
+
+    orchestrator.onTurnStart('alpha')
+    const nextTurnBlocked = await orchestrator.executeTool('alpha', 'swarm_wait', {
+      since: orchestrator.board.head,
+      mentions_only: true,
+    })
+    expect(nextTurnBlocked).toMatchObject({ ok: true, parked: false, blocked: true })
+    expect(orchestrator.checkStop('alpha').allow).toBe(false)
+
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'model',
+      model: 'mock-backup',
+    })
+    expect(orchestrator.checkStop('coordinator')).toEqual({ allow: true })
+    const coordWaitAfterSelfSwitch = await orchestrator.executeTool('coordinator', 'swarm_wait', {
+      since: 0,
+      mentions_only: true,
+    })
+    expect(coordWaitAfterSelfSwitch).toMatchObject({ ok: true, parked: true })
+    expect(coordWaitAfterSelfSwitch).not.toHaveProperty('deferred')
+  })
+
+  it('runs head_hook and nudge on step 1 for non-board-wake turns while skipping board-wake turns and finished boards', async () => {
+    const root = createTempDir()
+    dirs.push(root)
+    const swarmDir = join(root, 'swarm-head-hook')
+    const adapter = new ScriptedSwarmAdapter({
+      swarmDir,
+      workspaceRoot: root,
+      models: ['mock-fast'],
+    })
+    const orchestrator = new SwarmOrchestrator({
+      dir: swarmDir,
+      swarmId: 's-head',
+      workspaceRoot: root,
+      adapter,
+    })
+    swarms.push(orchestrator)
+
+    orchestrator.ensureCoordinator({ model: 'mock-fast' })
+    orchestrator.onTurnStart('coordinator')
+
+    const emptyPreStep = orchestrator.onPreStep('coordinator', {
+      step: 1,
+      messages: [{ source: { kind: 'user' } }],
+    })
+    expect(emptyPreStep).toEqual({
+      headHookText: '[board] nothing has been posted yet. Wait for messages rather than looping.',
+    })
+    expect(orchestrator.board.member('coordinator')?.last_nudged_seq).toBe(0)
+
+    expect(
+      orchestrator.onPreStep('coordinator', {
+        step: 2,
+        messages: [{ source: { kind: 'user' } }],
+      }),
+    ).toBeNull()
+
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      brief: 'work slice',
+    })
+    await orchestrator.executeTool('alpha', 'post_message', {
+      text: '@coordinator progress update',
+    })
+    orchestrator.onTurnEnd('coordinator')
+
+    orchestrator.onTurnStart('coordinator')
+    const boardWakeStep = orchestrator.onPreStep('coordinator', {
+      step: 1,
+      messages: [{ source: { kind: 'agy-swarm/board-wake' } }],
+    })
+    expect(boardWakeStep).toBeNull()
+    expect(orchestrator.board.member('coordinator')?.last_nudged_seq).toBe(0)
+    orchestrator.onTurnEnd('coordinator')
+
+    orchestrator.onTurnStart('coordinator')
+    const nonEmptyStep = orchestrator.onPreStep('coordinator', {
+      step: 1,
+      messages: [
+        { source: { kind: 'user' } },
+        { source: { kind: 'agy-swarm/board-wake', reason: 'quota_warning' } },
+      ],
+    })
+    expect(nonEmptyStep).toEqual({
+      headHookText:
+        '[board] the latest message is #2 (you have read up to #1). Read anything you have missed, and wait for messages when you have nothing left to do.',
+    })
+    expect(orchestrator.board.member('coordinator')?.last_nudged_seq).toBe(2)
+    expect(orchestrator.board.member('coordinator')?.last_read_seq).toBe(1)
+
+    await orchestrator.executeTool('coordinator', 'post_message', {
+      text: '[done] complete',
+    })
+    orchestrator.onTurnEnd('coordinator')
+    orchestrator.onTurnStart('coordinator')
+    expect(
+      orchestrator.onPreStep('coordinator', {
+        step: 1,
+        messages: [{ source: { kind: 'user' } }],
+      }),
+    ).toBeNull()
   })
 })

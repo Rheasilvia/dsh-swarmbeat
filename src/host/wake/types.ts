@@ -52,13 +52,32 @@ export type StopCheckResult =
 
 export type SettleTurnResult =
   | { readonly action: 'none' }
-  | { readonly action: 'parked' }
+  | { readonly action: 'parked'; readonly bypassed?: true }
   | {
       readonly action: 'woke'
       readonly blocked?: true
       readonly messages: readonly DecoratedBoardMessage[]
       readonly note?: string
     }
+
+export interface NudgeResult {
+  readonly name: string
+  readonly seq: number
+  readonly working: boolean
+}
+
+export interface ParkOptions {
+  readonly since: number
+  readonly mentionsOnly?: boolean
+  readonly bypassWaitCheck?: boolean
+}
+
+export interface SettleTurnOptions {
+  readonly finished?: boolean
+  readonly bypassParkGuard?: boolean
+  readonly deferredPark?: boolean
+  readonly deferredMentionsOnly?: boolean
+}
 
 export interface WakeContext {
   readonly reason: string

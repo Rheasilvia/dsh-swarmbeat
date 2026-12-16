@@ -9,7 +9,7 @@ import {
   type WorkspaceDescriptor,
 } from '@shared'
 import type { AssembledPromptSection } from '@shared/prompts'
-import { isQuotaError, SwarmAddCodedError } from '@host/swarm'
+import { SwarmAddCodedError } from '@host/swarm'
 import {
   buildSwarmToolsForMember,
   SWARM_DENIED_BUILTIN_TOOLS,
@@ -17,7 +17,7 @@ import {
 import { lookupOptionalService } from '../dsh-compat.ts'
 import type { DshAdapterRuntime } from './runtime.ts'
 import type { DshSessionRegistry } from './session-registry.ts'
-import { makeBoardWakeMessage } from './wake-notice.ts'
+import { wireDshAgentLifecycle } from './turn-hooks.ts'
 
 function safeSectionOrder(agentCtx: Context): number {
   const promptSvc = lookupOptionalService(agentCtx, 'systemPrompt')
@@ -140,68 +140,7 @@ export class DshAgentComposer {
   }
 
   wireAgentLifecycle(agent: Agent, memberName: string): void {
-    const runtime = this.requireRuntime()
-    let quotaHandledTurn: number | null = null
-    const unsubStatus = agent.ctx.on('agent/status', ({ status }) => {
-      if (status === 'running') {
-        runtime.onTurnStart(memberName)
-      }
-    })
-    const unsubSessionEvent = agent.ctx.on('session/event', (subject, event) => {
-      if (subject !== agent.session) return
-      if (event.type === 'turn/start') {
-        quotaHandledTurn = null
-        runtime.onTurnStart(memberName)
-        return
-      }
-      if (event.type === 'turn/end') {
-        const turn = event.data.turn
-        const reason = event.data.reason
-        if (reason.kind === 'error') {
-          const alreadyHandled = quotaHandledTurn === turn
-          quotaHandledTurn = null
-          if (!alreadyHandled) {
-            void runtime.onTurnError(memberName, reason.error).catch(() => undefined)
-          }
-          runtime.onTurnEnd?.(memberName)
-          return
-        }
-        quotaHandledTurn = null
-        if (reason.kind === 'aborted') {
-          runtime.onTurnAborted(memberName)
-        }
-        runtime.onTurnEnd?.(memberName)
-      }
-    })
-    const unsubStop = agent.ctx.on('agent/turn-stopping', () =>
-      runtime.onTurnStopping(memberName, (note) => {
-        agent.steer(
-          makeBoardWakeMessage(note, {
-            summary: 'Unread board mention requires read_board before waiting',
-            reason: 'park_guard',
-          }),
-        )
-      }),
-    )
-    const unsubErr = agent.ctx.on('agent/request-error', async (payload, next) => {
-      if (isQuotaError(payload.failure)) {
-        quotaHandledTurn = typeof payload.turn === 'number' ? payload.turn : null
-        await runtime.onTurnError(memberName, payload.failure)
-        return undefined
-      }
-      return next()
-    })
-    if (memberName === 'coordinator') {
-      this.registry.registerDisposer(unsubStatus, unsubSessionEvent, unsubStop, unsubErr)
-    } else {
-      this.registry.registerMemberDisposer(
-        memberName,
-        unsubStatus,
-        unsubSessionEvent,
-        unsubStop,
-        unsubErr,
-      )
-    }
+    wireDshAgentLifecycle(this.registry, this.requireRuntime(), agent, memberName)
   }
 
   async composeMember(

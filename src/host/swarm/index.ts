@@ -40,8 +40,15 @@ import type {
   SwarmToolExecutor,
   SwarmToolOutcome,
   SwarmToolOutcomeMap,
+  SwarmWaitDeferredOutcome,
   SwarmWaitToolOutcome,
 } from './orchestrator/tool-outcomes.ts'
+import type {
+  PreStepContext,
+  PreStepMessage,
+  PreStepOutcome,
+  TurnStartOptions,
+} from './orchestrator/turn-state.ts'
 
 export { isQuotaError, SwarmAddCodedError, SwarmOrchestrator }
 
@@ -55,6 +62,9 @@ export type {
   ForkSourceSpec,
   ForkSourceState,
   PreparedForkSnapshot,
+  PreStepContext,
+  PreStepMessage,
+  PreStepOutcome,
   SwarmActionToolOutcome,
   SwarmAddFailure,
   SwarmAddPartialFailure,
@@ -79,6 +89,8 @@ export type {
   SwarmToolOutcome,
   SwarmToolOutcomeMap,
   SwarmTurnDelivery,
+  SwarmWaitDeferredOutcome,
   SwarmWaitToolOutcome,
   SwitchModelOptions,
+  TurnStartOptions,
 }

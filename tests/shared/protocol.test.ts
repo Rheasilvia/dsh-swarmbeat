@@ -8,6 +8,7 @@ import {
   BoardOverviewResponseSchema,
   buildForkNotice,
   buildForkPreamble,
+  buildHeadHookNotice,
   buildModelSwitchNotice,
   buildQuotaWarningNotice,
   canSwitchMemberModel,
@@ -45,6 +46,8 @@ import {
   SWARM_MAX_POST_BYTES,
   SWARM_MEMBER_ROLES,
   SWARM_MEMBER_STATES,
+  SWARM_SILENT_USER_WAIT_REMINDER,
+  SWARM_SILENT_USER_WAIT_REMINDER_MARKER,
   SWARM_TOOL_NAMES,
   SWARM_TOPIC_MAX_BYTES,
   SWARM_WORKSPACE_MODES,
@@ -1066,5 +1069,20 @@ describe('protocol package', () => {
     expect(deriveForkSourceState(killedMember)).toBe('killed')
     expectTypeOf<ForkSourceState>().toEqualTypeOf<'active' | 'stopped' | 'killed'>()
     expectTypeOf<ForkNoticeOptions>().not.toBeNever()
+  })
+
+  it('exports the 200-byte silent-user wait reminder, marker, and head-hook notice text', () => {
+    const expectedReminder =
+      '[swarm] swarm_wait ends the turn without sending a visible reply to the user. Answer the user directly and end your turn without calling swarm_wait — ending your turn already parks you on the board.'
+    expect(SWARM_SILENT_USER_WAIT_REMINDER).toBe(expectedReminder)
+    expect(Buffer.byteLength(SWARM_SILENT_USER_WAIT_REMINDER, 'utf8')).toBe(200)
+    expect(SWARM_SILENT_USER_WAIT_REMINDER_MARKER).toBe('swarm_silent_user_wait_reminder')
+
+    expect(buildHeadHookNotice(0, 0)).toBe(
+      '[board] nothing has been posted yet. Wait for messages rather than looping.',
+    )
+    expect(buildHeadHookNotice(5, 2)).toBe(
+      '[board] the latest message is #5 (you have read up to #2). Read anything you have missed, and wait for messages when you have nothing left to do.',
+    )
   })
 })

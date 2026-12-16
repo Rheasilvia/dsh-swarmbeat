@@ -1,0 +1,168 @@
+import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
+import type { StreamChunk, UserMessage } from '@deepseek-ai/dsh-llm'
+import { isQuotaError } from '@host/swarm'
+import type { DshAdapterRuntime } from './runtime.ts'
+import type { DshSessionRegistry } from './session-registry.ts'
+import { makeBoardWakeMessage, makeHeadHookMessage } from './wake-notice.ts'
+
+function isVisibleAssistantChunk(chunk: StreamChunk): boolean {
+  if (chunk.type === 'text-delta') {
+    return /\S/u.test(chunk.text)
+  }
+  if (chunk.type === 'block-end' && chunk.block.type === 'text') {
+    return /\S/u.test(chunk.block.text)
+  }
+  return false
+}
+
+function isSnapshotMessage(message: UserMessage): boolean {
+  return 'form' in message.source && message.source.form === 'snapshot'
+}
+
+function insertBeforeSnapshots(
+  admitted: readonly UserMessage[],
+  inserted: UserMessage,
+): UserMessage[] {
+  const snapshotIndex = admitted.findIndex(isSnapshotMessage)
+  const at = snapshotIndex === -1 ? admitted.length : snapshotIndex
+  return [...admitted.slice(0, at), inserted, ...admitted.slice(at)]
+}
+
+export function wireDshAgentLifecycle(
+  registry: DshSessionRegistry,
+  runtime: DshAdapterRuntime,
+  agent: Agent,
+  memberName: string,
+): void {
+  let quotaHandledTurn: number | null = null
+  let committedVisibleText = false
+  let pendingAttemptVisibleText = false
+
+  const unsubStatus = agent.ctx.on('agent/status', ({ status }) => {
+    if (status === 'running') {
+      committedVisibleText = false
+      pendingAttemptVisibleText = false
+      runtime.onTurnStart(memberName)
+    }
+  })
+
+  const unsubSessionEvent = agent.ctx.on('session/event', (subject, event) => {
+    if (subject !== agent.session) return
+    if (event.type === 'turn/start') {
+      quotaHandledTurn = null
+      committedVisibleText = false
+      pendingAttemptVisibleText = false
+      runtime.onTurnStart(memberName)
+      return
+    }
+    if (event.type === 'assistant/message') {
+      const hasVisible = event.data.message.content.some(
+        (block) => block.type === 'text' && /\S/u.test(block.text),
+      )
+      if (hasVisible) {
+        committedVisibleText = true
+        runtime.onAssistantText?.(memberName, true)
+      }
+      return
+    }
+    if (event.type === 'turn/end') {
+      const turn = event.data.turn
+      const reason = event.data.reason
+      committedVisibleText = false
+      pendingAttemptVisibleText = false
+      if (reason.kind === 'error') {
+        const alreadyHandled = quotaHandledTurn === turn
+        quotaHandledTurn = null
+        if (!alreadyHandled) {
+          void runtime.onTurnError(memberName, reason.error).catch(() => undefined)
+        }
+        runtime.onTurnEnd?.(memberName)
+        return
+      }
+      quotaHandledTurn = null
+      if (reason.kind === 'aborted') {
+        runtime.onTurnAborted(memberName)
+      }
+      runtime.onTurnEnd?.(memberName)
+    }
+  })
+
+  const unsubStream = agent.ctx.on('agent/assistant-stream', ({ frame }) => {
+    if (frame.type === 'start') {
+      pendingAttemptVisibleText = false
+      return
+    }
+    if (frame.type === 'chunk') {
+      if (isVisibleAssistantChunk(frame.chunk)) {
+        pendingAttemptVisibleText = true
+        runtime.onAssistantText?.(memberName, true)
+      }
+      return
+    }
+    if (frame.outcome.kind === 'committed') {
+      if (pendingAttemptVisibleText) {
+        committedVisibleText = true
+      }
+    } else {
+      pendingAttemptVisibleText = false
+      runtime.onAssistantText?.(memberName, committedVisibleText)
+    }
+  })
+
+  const unsubPreStep = agent.ctx.on(
+    'agent/pre-step',
+    async ({ step, signal }, next): Promise<PreStepDecision> => {
+      const decision = await next()
+      if (decision.kind === 'reject' || signal.aborted) return decision
+      if (step !== 1 || decision.messages.length === 0) return decision
+      const hookResult = runtime.onPreStep?.(memberName, {
+        step,
+        messages: decision.messages,
+      })
+      if (hookResult === null || hookResult === undefined) {
+        return decision
+      }
+      return {
+        ...decision,
+        messages: insertBeforeSnapshots(
+          decision.messages,
+          makeHeadHookMessage(hookResult.headHookText),
+        ),
+      }
+    },
+  )
+
+  const unsubStop = agent.ctx.on('agent/turn-stopping', () =>
+    runtime.onTurnStopping(memberName, (note) => {
+      agent.steer(
+        makeBoardWakeMessage(note, {
+          summary: 'Unread board mention requires read_board before waiting',
+          reason: 'park_guard',
+        }),
+      )
+    }),
+  )
+
+  const unsubErr = agent.ctx.on('agent/request-error', async (payload, next) => {
+    if (isQuotaError(payload.failure)) {
+      quotaHandledTurn = typeof payload.turn === 'number' ? payload.turn : null
+      await runtime.onTurnError(memberName, payload.failure)
+      return undefined
+    }
+    return next()
+  })
+
+  const disposers = [
+    unsubStatus,
+    unsubSessionEvent,
+    unsubStream,
+    unsubPreStep,
+    unsubStop,
+    unsubErr,
+  ] as const
+  if (memberName === 'coordinator') {
+    registry.registerDisposer(...disposers)
+  } else {
+    registry.registerMemberDisposer(memberName, ...disposers)
+  }
+}

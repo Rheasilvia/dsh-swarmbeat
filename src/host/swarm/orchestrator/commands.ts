@@ -48,6 +48,7 @@ import type {
   SwarmToolOutcome,
   SwarmWaitToolOutcome,
 } from './tool-outcomes.ts'
+import { executeSwarmWait, type TurnStateTracker } from './turn-state.ts'
 import type { SwarmAddOutcome } from './worker-spawn.ts'
 import type { WorkerSpawner } from './worker-spawner.ts'
 
@@ -58,6 +59,7 @@ export interface CommandContext {
   readonly adapter: SwarmAgentAdapter
   readonly lifecycle: SwarmLifecycle
   readonly spawner: WorkerSpawner
+  readonly turnState: TurnStateTracker
   readonly channelsEnabled: boolean
   readonly openBoard: () => string
   readonly stopMonitorTimer: (name: string) => void
@@ -243,15 +245,20 @@ const SWARM_ACTION_COMMANDS: {
   model: defineOpenBoardCommand({
     schema: SwarmModelArgsSchema,
     mutatesState: true,
-    execute: (ctx, actor, input) =>
-      executeSwitchModel(
+    execute: async (ctx, actor, input) => {
+      const result = await executeSwitchModel(
         {
           board: ctx.board,
           adapter: ctx.adapter,
         },
         actor,
         input,
-      ),
+      )
+      if (result.targets.some((name) => name === actor.name)) {
+        ctx.turnState.markSelfModelSwitch(actor.name)
+      }
+      return result
+    },
   }) satisfies AnyCommandSpec<SwarmModelToolOutcome>,
 
   channel: defineOpenBoardCommand({
@@ -309,20 +316,25 @@ const BOARD_TOOL_COMMANDS: {
     },
   }) satisfies AnyCommandSpec<SwarmReadBoardToolOutcome>,
 
-  swarm_wait: defineOpenBoardCommand({
-    schema: SwarmWaitArgsSchema,
-    mutatesState: true,
-    execute: (ctx, actor, input) => {
-      const result = ctx.wake.park(actor.name, {
-        since: input.since,
-        mentionsOnly: input.mentions_only !== false,
-      })
-      return {
-        ok: true as const,
-        ...result,
-      }
-    },
-  }) satisfies AnyCommandSpec<SwarmWaitToolOutcome>,
+  swarm_wait: {
+    run: (ctx, actor, rawArgs) =>
+      runCommandSpec(
+        ctx,
+        actor,
+        rawArgs,
+        {
+          schema: SwarmWaitArgsSchema,
+          mutatesState: (_input, result) =>
+            result.ok && !('deferred' in result && result.deferred === true),
+          execute: (commandCtx, commandActor, input) =>
+            executeSwarmWait(commandCtx, commandActor, input),
+        },
+        (result, openBoard) => ({
+          ...result,
+          open_board: openBoard,
+        }),
+      ),
+  } satisfies AnyCommandSpec<SwarmWaitToolOutcome>,
 }
 
 export async function dispatchToolCommand<T extends SwarmToolName>(

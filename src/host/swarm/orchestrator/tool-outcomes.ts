@@ -1,10 +1,11 @@
 import type { ReadBoardResult } from '@host/board'
 import type { ParkResult } from '@host/wake'
-import type {
-  SwarmChannelInfo,
-  SwarmModelDescriptor,
-  SwarmStatusSnapshot,
-  SwarmToolName,
+import {
+  SWARM_SILENT_USER_WAIT_REMINDER_MARKER,
+  type SwarmChannelInfo,
+  type SwarmModelDescriptor,
+  type SwarmStatusSnapshot,
+  type SwarmToolName,
 } from '@shared'
 import type { SwarmAddFailure, SwarmAddPreflightErrorCode } from './add-preflight.ts'
 import type { SwarmAddPartialFailure, SwarmAddSuccess } from './worker-spawn.ts'
@@ -87,10 +88,23 @@ export type SwarmReadBoardToolOutcome =
     }
   | ({ readonly ok: true; readonly open_board: string } & ReadBoardResult)
 
-export type SwarmWaitToolOutcome = {
+export type SwarmWaitDeferredOutcome = {
   readonly ok: true
+  readonly parked: false
+  readonly deferred: true
+  readonly reminder: string
+  readonly text: string
+  readonly marker: typeof SWARM_SILENT_USER_WAIT_REMINDER_MARKER
+  readonly note: string
   readonly open_board: string
-} & ParkResult
+}
+
+export type SwarmWaitToolOutcome =
+  | ({
+      readonly ok: true
+      readonly open_board: string
+    } & ParkResult)
+  | SwarmWaitDeferredOutcome
 
 export interface SwarmToolOutcomeMap {
   readonly swarm: SwarmActionToolOutcome

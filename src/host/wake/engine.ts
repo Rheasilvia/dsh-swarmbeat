@@ -9,8 +9,17 @@ import {
   type SwarmMemberRecord,
 } from '@shared'
 import { buildWakeDeliveryNotice, collectUnreadMessages, resolveWakeReason } from './delivery.ts'
+import {
+  checkMemberStop,
+  parkMember,
+  settleMemberAfterTurn,
+  type WakeSettlementDeps,
+} from './settlement.ts'
 import type {
+  NudgeResult,
+  ParkOptions,
   ParkResult,
+  SettleTurnOptions,
   SettleTurnResult,
   StopCheckResult,
   WakeContext,
@@ -18,10 +27,6 @@ import type {
   WakeEngineOptions,
   WakeLogger,
 } from './types.ts'
-
-function parkGuardNote(member: SwarmMemberRecord, firstUnread: DecoratedBoardMessage): string {
-  return `Unread #${String(firstUnread.seq)} calls on you. Call read_board with since=${String(member.last_read_seq)} and continue to the head before you swarm_wait.`
-}
 
 export class WakeEngine {
   readonly board: Board
@@ -88,62 +93,40 @@ export class WakeEngine {
     return collectUnreadMessages(this.board, member, afterSeq, options)
   }
 
+  private settlementDeps(): WakeSettlementDeps {
+    return {
+      board: this.board,
+      unreadFor: (member, afterSeq, options) => this.unreadFor(member, afterSeq, options),
+      cancelPendingTimer: (name) => this.cancelPendingTimer(name),
+      wake: (name, context) => this.wake(name, context),
+    }
+  }
+
   unreadMentions(member: SwarmMemberRecord): readonly DecoratedBoardMessage[] {
     return this.unreadFor(member, Math.max(member.last_read_seq, 0), { mentionsOnly: true })
   }
 
-  park(
-    name: string,
-    options: { readonly since: number; readonly mentionsOnly?: boolean },
-  ): ParkResult {
+  nudge(name: string, seq?: number | null, working = false): NudgeResult | null {
     const member = this.board.member(name)
-    if (member === null) {
-      throw new Error(`no swarm member named ${JSON.stringify(name)}`)
+    if (member === null || member.killed) return null
+    const rawSeq = seq === null || seq === undefined ? this.board.head : Number(seq)
+    const targetSeq = Number.isFinite(rawSeq) ? rawSeq : 0
+    if (working) {
+      this.board.transitionMember(member.name, { type: 'resume_working' })
     }
-    if (member.killed) {
-      throw new Error(`member ${JSON.stringify(name)} has been killed`)
+    this.board.markSeen(member.name, targetSeq)
+    if (!working) {
+      this.cancelPendingTimer(member.name)
     }
-    const rawSince = Number(options.since)
-    if (!Number.isFinite(rawSince) || rawSince < 0) {
-      throw new Error('swarm_wait requires since: the highest board sequence number you have read')
+    return {
+      name: member.name,
+      seq: targetSeq,
+      working,
     }
-    const lastReadSeq = Math.max(Number(member.last_read_seq) || 0, 0)
-    const sinceSeq = Math.max(rawSince, lastReadSeq)
-    const mentionsOnly = options.mentionsOnly !== false
+  }
 
-    const behind = this.unreadFor(member, lastReadSeq, {
-      mentionsOnly: true,
-      maxSeq: sinceSeq,
-    })
-    const firstBehind = behind[0]
-    if (firstBehind !== undefined) {
-      this.cancelPendingTimer(name)
-      this.board.markParkBlocked(name, sinceSeq)
-      this.board.transitionMember(name, { type: 'block_park' })
-      return {
-        parked: false,
-        blocked: true,
-        reason: 'unread_before_since',
-        messages: behind,
-        note: parkGuardNote(member, firstBehind),
-      }
-    }
-
-    const already = this.unreadFor(member, sinceSeq, { mentionsOnly })
-    if (already.length > 0) {
-      this.cancelPendingTimer(name)
-      this.board.transitionMember(name, { type: 'resume_working' })
-      return {
-        parked: false,
-        blocked: false,
-        reason: 'unread',
-        messages: already,
-      }
-    }
-
-    this.cancelPendingTimer(name)
-    this.board.transitionMember(name, { type: 'park', since: sinceSeq, mentionsOnly })
-    return { parked: true, since: sinceSeq, mentionsOnly }
+  park(name: string, options: ParkOptions): ParkResult {
+    return parkMember(this.settlementDeps(), name, options)
   }
 
   private evaluatePost(msg: DecoratedBoardMessage): void {
@@ -290,95 +273,11 @@ export class WakeEngine {
   }
 
   checkStop(name: string): StopCheckResult {
-    const member = this.board.member(name)
-    if (
-      member === null ||
-      member.killed ||
-      member.finished ||
-      member.paused ||
-      member.phase === 'failed'
-    ) {
-      return { allow: true }
-    }
-    const maxSeq =
-      deriveMemberState(member) === 'waiting' && member.wake_mode !== 'working'
-        ? member.wait_since
-        : undefined
-    const unread = this.unreadFor(member, Math.max(member.last_read_seq, 0), {
-      mentionsOnly: true,
-      ...(maxSeq !== undefined ? { maxSeq } : {}),
-    })
-    const firstUnread = unread[0]
-    if (firstUnread === undefined) {
-      return { allow: true }
-    }
-    this.board.markParkBlocked(name, firstUnread.seq)
-    return {
-      allow: false,
-      unread,
-      note: parkGuardNote(member, firstUnread),
-    }
+    return checkMemberStop(this.settlementDeps(), name)
   }
 
-  async settleAfterTurn(
-    name: string,
-    options: { readonly finished?: boolean } = {},
-  ): Promise<SettleTurnResult> {
-    const member = this.board.member(name)
-    if (member === null || member.killed || options.finished === true) {
-      return { action: 'none' }
-    }
-    if (member.paused || member.phase === 'failed') {
-      return { action: 'none' }
-    }
-    const guard = this.checkStop(name)
-    if (!guard.allow) {
-      const lastUnread = guard.unread[guard.unread.length - 1]
-      const delivered = await this.wake(name, {
-        reason: 'park_guard',
-        triggerSeq: lastUnread?.seq ?? null,
-      })
-      if (!delivered) return { action: 'none' }
-      return {
-        action: 'woke',
-        blocked: true,
-        messages: guard.unread,
-        note: guard.note,
-      }
-    }
-    if (deriveMemberState(member) === 'waiting' && member.wake_mode !== 'working') {
-      const mentionsOnly = member.wake_mode !== 'anything'
-      const pendingAfterWait = this.unreadFor(member, member.wait_since, { mentionsOnly })
-      if (pendingAfterWait.length > 0) {
-        return this.wakeTurnMessages(name, pendingAfterWait, mentionsOnly ? 'mention' : 'anything')
-      }
-      return { action: 'parked' }
-    }
-    const unread = this.unreadFor(member, Math.max(member.last_read_seq, 0), {
-      mentionsOnly: false,
-    })
-    if (unread.length > 0) {
-      return this.wakeTurnMessages(name, unread, 'turn_end')
-    }
-    this.board.transitionMember(name, {
-      type: 'park',
-      since: member.last_read_seq > 0 ? member.last_read_seq : this.board.head,
-      mentionsOnly: true,
-    })
-    return { action: 'parked' }
-  }
-
-  private async wakeTurnMessages(
-    name: string,
-    messages: readonly DecoratedBoardMessage[],
-    reason: string,
-  ): Promise<SettleTurnResult> {
-    const last = messages[messages.length - 1]
-    if (last !== undefined) {
-      const delivered = await this.wake(name, { reason, triggerSeq: last.seq })
-      if (!delivered) return { action: 'none' }
-    }
-    return { action: 'woke', messages }
+  async settleAfterTurn(name: string, options: SettleTurnOptions = {}): Promise<SettleTurnResult> {
+    return settleMemberAfterTurn(this.settlementDeps(), name, options)
   }
 
   private async flushScheduledWake(name: string, context: WakeContext): Promise<void> {
