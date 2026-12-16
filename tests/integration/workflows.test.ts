@@ -120,8 +120,8 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
       },
       {
         key: 'rc3',
-        version: '0.3.0-rc.2',
-        revision: '3c8592f5417a5cb74e52832ac656260f3a3b58ee',
+        version: '0.3.0-rc.3',
+        revision: '181d6850adc0aee018af2e4d66def7f42f23e3be',
       },
     ])
     for (const host of hosts) {

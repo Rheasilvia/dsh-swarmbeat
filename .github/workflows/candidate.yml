@@ -84,8 +84,8 @@ jobs:
             version: 0.2.2-rc.5
             revision: 9c2670d3bce5275e0d1610272958121af87787bb
           - key: rc3
-            version: 0.3.0-rc.2
-            revision: 3c8592f5417a5cb74e52832ac656260f3a3b58ee
+            version: 0.3.0-rc.3
+            revision: 181d6850adc0aee018af2e4d66def7f42f23e3be
     runs-on: ${{ matrix.os }}
     name: ${{ matrix.os }} / DSH ${{ matrix.host.version }}
     timeout-minutes: 40

@@ -30,7 +30,7 @@ Every pull request and `main` push runs [Check SwarmBeat](.github/workflows/chec
 
 ## Develop against DSH
 
-Use a clean shell without personal credentials. Choose one host and use the same environment in both terminals. The helper uses the npm CLI at `0.3.0-rc.2` unless overridden by `DSH_CLI_VERSION`. For source integration, set `DSH_REPO_DIR` to a separate, built DSH checkout in both terminals. See [host preparation and installation sources](docs/agents/install-sources.md).
+Use a clean shell without personal credentials. Choose one host and use the same environment in both terminals. The helper uses the npm CLI at `0.3.0-rc.3` unless overridden by `DSH_CLI_VERSION`. For source integration, set `DSH_REPO_DIR` to a separate, built DSH checkout in both terminals. See [host preparation and installation sources](docs/agents/install-sources.md).
 
 ```sh
 export DSH_HOME="$PWD/.dsh-dev"
