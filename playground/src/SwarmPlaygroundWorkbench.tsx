@@ -72,6 +72,21 @@ function createPreviewWaitingSince(): number {
   return Date.now() - PREVIEW_WAITING_ELAPSED_MS
 }
 
+function createWaitingPreviewSnapshot(snapshot: SwarmProjectionSnapshot): SwarmProjectionSnapshot {
+  let assignedWorkingWorker = false
+  const members = snapshot.members.map((member) => {
+    if (member.role === 'coordinator') {
+      return { ...member, state: 'waiting' as const, status: 'waiting' as const }
+    }
+    if (!assignedWorkingWorker && !member.killed && member.state !== 'stopped') {
+      assignedWorkingWorker = true
+      return { ...member, state: 'working' as const, status: 'working' as const }
+    }
+    return member
+  })
+  return { ...snapshot, finished: false, members }
+}
+
 const PREVIEW_TURN_PROCESS_NODE = {
   data: { turn: 2 },
   location: {
@@ -318,7 +333,7 @@ export function SwarmPlaygroundWorkbench({
             t={t}
           />
           <SwarmTurnTailWaiting
-            snapshot={fixture.snapshot}
+            snapshot={createWaitingPreviewSnapshot(fixture.snapshot)}
             isLatestTurn
             sessionRunning={false}
             waitingSince={previewWaitingSince}
