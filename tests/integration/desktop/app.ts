@@ -73,7 +73,7 @@ export class Desktop {
     const plugins = page
       .getByRole('navigation', { name: 'Global panels' })
       .getByRole('button', { name: 'Plugins' })
-    await plugins.waitFor()
+    await plugins.waitFor({ timeout: 45000 })
     if (
       await button('Close')
         .waitFor({ timeout: 900 })

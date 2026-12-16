@@ -1534,4 +1534,173 @@ describe('DSH turn hooks (DeferPark, self-switch bypass, head_hook, and Nudge)',
     })
     expect(rootHandle.agent.session.snapshotEvents().length).toBeGreaterThan(statesBefore)
   })
+
+  it('ignores pre-swarm turn events when /swarmit activates on a running fresh root session', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-pre-swarm-running-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = setupHookHarness(ctx, ws)
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootHandle = mock.createMockAgent('root-pre-swarm-running')
+    rootHandle.setStatus('running')
+    await mock.commands.get('swarmit')!.handler({
+      commandId: 'cmd-pre-running' as never,
+      agent: rootHandle.agent,
+      rawInput: 'review README',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const orchestrator = ctx.agySwarm.getSwarm('root-pre-swarm-running')!
+    expect(orchestrator.board.member('coordinator')).toMatchObject({
+      status: 'waiting',
+      boardToolsUnlocked: false,
+    })
+    expect(rootHandle.tools.has('post_message')).toBe(false)
+    expect(rootHandle.tools.has('read_board')).toBe(false)
+    expect(rootHandle.tools.has('swarm_wait')).toBe(false)
+
+    emitStreamText(rootHandle, 1, 1, 'Ready.')
+    for (const listener of rootHandle.sessionEventListeners) {
+      listener(rootHandle.agent.session, {
+        type: 'assistant/message',
+        data: {
+          turn: 1,
+          step: 1,
+          message: createAssistantMessage({
+            content: [{ type: 'text', text: 'Ready.' }],
+            source: { provider: 'mock', model: 'mock-fast' },
+          }),
+        },
+      })
+    }
+
+    const preSwarmMsg = createUserMessage({
+      content: [{ type: 'text', text: 'Ready for a read-only review?' }],
+      source: { kind: 'user' },
+    })
+    const preSwarmStep = await runPreStep(rootHandle, {
+      turn: 1,
+      step: 1,
+      messages: [preSwarmMsg],
+    })
+    expect(preSwarmStep).toEqual({ kind: 'enter', messages: [preSwarmMsg] })
+
+    await emitTurnStopping(rootHandle, 1)
+
+    const downstreamOutcome = { kind: 'pass' }
+    const nextMock = vi.fn(async () => downstreamOutcome)
+    for (const errListener of rootHandle.requestErrorListeners) {
+      const outcome = await errListener(
+        {
+          agent: rootHandle.agent,
+          turn: 1,
+          step: 1,
+          provider: 'mock',
+          failure: {
+            code: 'RESOURCE_EXHAUSTED',
+            status: 429,
+            message: 'quota exhausted',
+          } as unknown as LlmFailure,
+          retryPolicy: undefined,
+          signal: new AbortController().signal,
+        },
+        nextMock,
+      )
+      expect(outcome).toBe(downstreamOutcome)
+    }
+    expect(nextMock).toHaveBeenCalledTimes(rootHandle.requestErrorListeners.length)
+
+    emitTurnEnd(rootHandle, 1)
+
+    expect(orchestrator.board.member('coordinator')?.status).toBe('waiting')
+    expect(orchestrator.board.member('coordinator')?.paused).toBe(false)
+    expect(orchestrator.board.member('coordinator')?.boardToolsUnlocked).toBe(false)
+    expect(orchestrator.board.member('coordinator')?.board_tools_unlock_pending).not.toBe(true)
+    expect(rootHandle.tools.has('post_message')).toBe(false)
+    expect(rootHandle.tools.has('read_board')).toBe(false)
+    expect(rootHandle.tools.has('swarm_wait')).toBe(false)
+
+    emitTurnStart(rootHandle, 2)
+    expect(orchestrator.board.member('coordinator')?.status).toBe('working')
+    expect(rootHandle.tools.has('post_message')).toBe(false)
+    expect(rootHandle.tools.has('read_board')).toBe(false)
+    expect(rootHandle.tools.has('swarm_wait')).toBe(false)
+
+    await emitTurnStopping(rootHandle, 2)
+    emitTurnEnd(rootHandle, 2)
+
+    expect(orchestrator.board.member('coordinator')?.boardToolsUnlocked).toBe(true)
+    expect(rootHandle.tools.has('post_message')).toBe(true)
+    expect(rootHandle.tools.has('read_board')).toBe(true)
+    expect(rootHandle.tools.has('swarm_wait')).toBe(true)
+  })
+
+  it('ignores a late pre-swarm turn/end on a fresh idle root session until the first swarm turn starts and ends', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-pre-swarm-idle-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = setupHookHarness(ctx, ws)
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootHandle = mock.createMockAgent('root-pre-swarm-idle')
+    await mock.commands.get('swarmit')!.handler({
+      commandId: 'cmd-pre-idle' as never,
+      agent: rootHandle.agent,
+      rawInput: 'review README',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const orchestrator = ctx.agySwarm.getSwarm('root-pre-swarm-idle')!
+    for (const listener of rootHandle.sessionEventListeners) {
+      listener(rootHandle.agent.session, {
+        type: 'turn/end',
+        data: { turn: 1, reason: { kind: 'error', error: { code: 'LATE', message: 'pre-swarm' } } },
+      })
+    }
+    emitTurnEnd(rootHandle, 1)
+    await new Promise((resolve) => setTimeout(resolve, 15))
+
+    expect(orchestrator.board.member('coordinator')?.status).toBe('waiting')
+    expect(orchestrator.board.member('coordinator')?.boardToolsUnlocked).toBe(false)
+    expect(rootHandle.tools.has('post_message')).toBe(false)
+
+    emitTurnStart(rootHandle, 2)
+    expect(orchestrator.board.member('coordinator')?.status).toBe('working')
+    expect(rootHandle.tools.has('post_message')).toBe(false)
+
+    await emitTurnStopping(rootHandle, 2)
+    emitTurnEnd(rootHandle, 2)
+
+    expect(orchestrator.board.member('coordinator')?.boardToolsUnlocked).toBe(true)
+    expect(rootHandle.tools.has('post_message')).toBe(true)
+    expect(rootHandle.tools.has('read_board')).toBe(true)
+    expect(rootHandle.tools.has('swarm_wait')).toBe(true)
+  })
 })

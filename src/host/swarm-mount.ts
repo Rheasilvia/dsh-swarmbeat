@@ -113,8 +113,11 @@ export async function mountSwarmEntry(deps: {
     adapter,
     liveMemberStates: adapter.snapshotLiveMemberStates(),
   })
+  const hasExistingCoordinator = orchestrator.board.member('coordinator') !== null
   try {
-    adapter.bindRuntime(createSwarmRuntimeBridge(orchestrator))
+    adapter.bindRuntime(createSwarmRuntimeBridge(orchestrator), {
+      awaitInitialCoordinatorTurnStart: !hasExistingCoordinator,
+    })
 
     const currentSelection = deps.rootAgent.model.current()
     if (orchestrator.board.finished) {
@@ -131,7 +134,7 @@ export async function mountSwarmEntry(deps: {
         model: currentSelection?.model ?? 'default',
         conversationId: deps.rootAgent.id,
         dshSessionId: deps.rootAgent.id,
-        isRunning: deps.rootAgent.status === 'running',
+        isRunning: hasExistingCoordinator && deps.rootAgent.status === 'running',
       })
       const recovery = orchestrator.board.mountRecovery
       if (recovery.recovered) {

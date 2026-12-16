@@ -8,6 +8,7 @@ import { makeBoardWakeMessage, makeHeadHookMessage } from './wake-notice.ts'
 
 export interface DshAgentLifecycleOptions {
   readonly initialTurnViaSubagent?: boolean
+  readonly awaitInitialTurnStart?: boolean
 }
 
 function isSubagentActivationMessage(message: UserMessage): boolean {
@@ -51,9 +52,11 @@ export function wireDshAgentLifecycle(
   let committedVisibleText = false
   let pendingAttemptVisibleText = false
   let pendingInitialActivation = options.initialTurnViaSubagent === true
+  let awaitingInitialTurnStart = options.awaitInitialTurnStart === true
 
   const unsubStatus = agent.ctx.on('agent/status', ({ status }) => {
     if (status === 'running') {
+      awaitingInitialTurnStart = false
       committedVisibleText = false
       pendingAttemptVisibleText = false
       runtime.onTurnStart(memberName)
@@ -63,6 +66,7 @@ export function wireDshAgentLifecycle(
   const unsubSessionEvent = agent.ctx.on('session/event', (subject, event) => {
     if (subject !== agent.session) return
     if (event.type === 'turn/start') {
+      awaitingInitialTurnStart = false
       quotaHandledTurn = null
       committedVisibleText = false
       pendingAttemptVisibleText = false
@@ -70,6 +74,7 @@ export function wireDshAgentLifecycle(
       return
     }
     if (event.type === 'assistant/message') {
+      if (awaitingInitialTurnStart) return
       const hasVisible = event.data.message.content.some(
         (block) => block.type === 'text' && /\S/u.test(block.text),
       )
@@ -80,6 +85,13 @@ export function wireDshAgentLifecycle(
       return
     }
     if (event.type === 'turn/end') {
+      if (awaitingInitialTurnStart) {
+        quotaHandledTurn = null
+        pendingInitialActivation = false
+        committedVisibleText = false
+        pendingAttemptVisibleText = false
+        return
+      }
       const turn = event.data.turn
       const reason = event.data.reason
       pendingInitialActivation = false
@@ -103,6 +115,7 @@ export function wireDshAgentLifecycle(
   })
 
   const unsubStream = agent.ctx.on('agent/assistant-stream', ({ frame }) => {
+    if (awaitingInitialTurnStart) return
     if (frame.type === 'start') {
       pendingAttemptVisibleText = false
       return
@@ -127,6 +140,7 @@ export function wireDshAgentLifecycle(
   const unsubPreStep = agent.ctx.on(
     'agent/pre-step',
     async ({ step, messages, signal }, next): Promise<PreStepDecision> => {
+      if (awaitingInitialTurnStart) return next()
       const decision = await next()
       if (decision.kind === 'reject' || signal.aborted) return decision
       const allowHeadHook = step === 1 && decision.messages.length > 0
@@ -172,8 +186,9 @@ export function wireDshAgentLifecycle(
     },
   )
 
-  const unsubStop = agent.ctx.on('agent/turn-stopping', () =>
-    runtime.onTurnStopping(memberName, (note, reason) => {
+  const unsubStop = agent.ctx.on('agent/turn-stopping', () => {
+    if (awaitingInitialTurnStart) return undefined
+    return runtime.onTurnStopping(memberName, (note, reason) => {
       const wakeReason = reason ?? 'park_guard'
       agent.steer(
         makeBoardWakeMessage(note, {
@@ -184,10 +199,11 @@ export function wireDshAgentLifecycle(
           reason: wakeReason,
         }),
       )
-    }),
-  )
+    })
+  })
 
   const unsubErr = agent.ctx.on('agent/request-error', async (payload, next) => {
+    if (awaitingInitialTurnStart) return next()
     if (isQuotaError(payload.failure)) {
       quotaHandledTurn = typeof payload.turn === 'number' ? payload.turn : null
       await runtime.onTurnError(memberName, payload.failure)
