@@ -1601,4 +1601,55 @@ describe('board package', () => {
 
     board.close()
   })
+
+  it('normalizes legacy inactive and failed runtime statuses on mount without widening member status', async () => {
+    const dir = makeTempDir()
+    const seed = new Board({ dir, swarmId: 'legacy-status-swarm', workspaceRoot: dir })
+    seed.addMember({
+      name: 'coordinator',
+      role: 'coordinator',
+      conversation_id: 'c0',
+      status: 'waiting',
+    })
+    seed.addMember({
+      name: 'legacy-inactive',
+      role: 'worker',
+      conversation_id: 'c1',
+      status: 'waiting',
+    })
+    seed.addMember({
+      name: 'legacy-failed',
+      role: 'worker',
+      conversation_id: 'c2',
+      status: 'waiting',
+    })
+    seed.close()
+
+    const runtimePath = join(dir, 'runtime.json')
+    const rawRuntime = JSON.parse(readFileSync(runtimePath, 'utf8')) as {
+      members: Record<string, Record<string, unknown>>
+    }
+    rawRuntime.members['legacy-inactive']!['status'] = 'inactive'
+    rawRuntime.members['legacy-failed']!['status'] = 'failed'
+    writeFileSync(runtimePath, `${JSON.stringify(rawRuntime, null, 2)}\n`, 'utf8')
+
+    const board = new Board({
+      dir,
+      swarmId: 'legacy-status-swarm',
+      workspaceRoot: dir,
+      recoverOnMount: false,
+    })
+    expect(board.member('legacy-inactive')).toMatchObject({ status: 'waiting', phase: 'failed' })
+    expect(board.member('legacy-failed')).toMatchObject({ status: 'waiting', phase: 'failed' })
+
+    const posted = await board.append({
+      agent: 'coordinator',
+      text: '@legacy-inactive @legacy-failed check',
+    })
+    expect(posted.warnings).toEqual([
+      '`@legacy-inactive` addressed nobody (inactive member)',
+      '`@legacy-failed` addressed nobody (inactive member)',
+    ])
+    board.close()
+  })
 })

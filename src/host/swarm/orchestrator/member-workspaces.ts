@@ -1,5 +1,6 @@
 import {
   isAuxiliaryMember,
+  memberWorkspacesOf,
   type SwarmMemberRecord,
   type SwarmMemberRole,
   type SwarmWorkspaceMode,
@@ -19,13 +20,7 @@ export interface AllocateMemberWorkspacesInput {
 export function getForkableSourceWorkspaces(
   source: SwarmMemberRecord,
 ): readonly WorkspaceDescriptor[] {
-  const raw =
-    source.workspaces !== undefined && source.workspaces.length > 0
-      ? source.workspaces
-      : source.workspace !== null
-        ? [source.workspace]
-        : []
-  return raw.filter((ws) => ws.kind === 'share' || ws.kind === 'branch')
+  return memberWorkspacesOf(source).filter((ws) => ws.kind === 'share' || ws.kind === 'branch')
 }
 
 export function cleanupMemberWorkspaces(
@@ -48,12 +43,13 @@ export function allocateMemberWorkspaces(
 ): readonly WorkspaceDescriptor[] {
   const { workspaces, memberName, role, requestedWorkspace, defaultWorkspaceKind, forkSource } =
     input
-  const skipForkForAuxiliary =
-    requestedWorkspace === undefined && isAuxiliaryMember({ name: memberName, role })
-  const sourceWorkspaces =
-    forkSource !== null && requestedWorkspace !== 'inherit' && !skipForkForAuxiliary
-      ? getForkableSourceWorkspaces(forkSource)
-      : []
+  const shouldCloneSourceWorkspaces =
+    forkSource !== null &&
+    requestedWorkspace === undefined &&
+    !isAuxiliaryMember({ name: memberName, role })
+  const sourceWorkspaces = shouldCloneSourceWorkspaces
+    ? getForkableSourceWorkspaces(forkSource)
+    : []
 
   if (sourceWorkspaces.length === 0) {
     return [

@@ -111,13 +111,13 @@ export function wireDshAgentLifecycle(
 
   const unsubPreStep = agent.ctx.on(
     'agent/pre-step',
-    async ({ step, signal }, next): Promise<PreStepDecision> => {
+    async ({ step, messages, signal }, next): Promise<PreStepDecision> => {
       const decision = await next()
       if (decision.kind === 'reject' || signal.aborted) return decision
       if (step !== 1 || decision.messages.length === 0) return decision
       const hookResult = runtime.onPreStep?.(memberName, {
         step,
-        messages: decision.messages,
+        messages,
       })
       if (hookResult === null || hookResult === undefined) {
         return decision

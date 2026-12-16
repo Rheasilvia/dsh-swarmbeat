@@ -6,6 +6,7 @@ import {
   deriveMemberState,
   getRoleCapabilities,
   matchGroupMembers,
+  memberWorkspacesOf,
   parseMentions,
   type SwarmMemberRecord,
 } from '@shared'
@@ -73,13 +74,7 @@ export async function executeKillMembers(
     const updated = deps.board.transitionMember(target.name, { type: 'kill' })
     deps.stopMonitorTimer(target.name)
     await deps.adapter.stopMember(updated)
-    const ownedWorkspaces =
-      target.workspaces !== undefined && target.workspaces.length > 0
-        ? target.workspaces
-        : target.workspace !== null
-          ? [target.workspace]
-          : []
-    for (const ws of ownedWorkspaces) {
+    for (const ws of memberWorkspacesOf(target)) {
       deps.workspaces.remove(ws)
     }
     killed.push(target.name)

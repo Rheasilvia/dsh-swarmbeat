@@ -124,6 +124,11 @@ export function getRoleCapabilities(member: {
   return ROLE_CAPABILITIES[resolveEffectiveRole(member)]
 }
 
+export function isCoordinatorMember(member: RoleTargetMember | null | undefined): boolean {
+  if (member === null || member === undefined) return false
+  return resolveEffectiveRole(member) === 'coordinator'
+}
+
 export function isAuxiliaryMember(member: RoleTargetMember | null | undefined): boolean {
   if (member === null || member === undefined) return false
   return getRoleCapabilities(member).isAuxiliary

@@ -5,6 +5,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import {
   getRoleCapabilities,
   isNarratorMember,
+  memberWorkspacesOf,
   type SwarmMemberRole,
   type WorkspaceDescriptor,
 } from '@shared'
@@ -206,13 +207,7 @@ export class DshAgentComposer {
 
     const writableDisposers: Array<() => void> = []
     const writableDirs = new Set<string>()
-    const memberWorkspaces =
-      spec.workspaces !== undefined && spec.workspaces.length > 0
-        ? spec.workspaces
-        : spec.workspace !== null
-          ? [spec.workspace]
-          : []
-    for (const ws of memberWorkspaces) {
+    for (const ws of memberWorkspacesOf(spec)) {
       if (ws.owned && ws.path.length > 0) {
         writableDirs.add(ws.path)
       }

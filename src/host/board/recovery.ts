@@ -1,3 +1,4 @@
+import { isCoordinatorMember } from '@shared'
 import { nowIso } from './fs-store.ts'
 import type { MutableMemberRecord } from './types.ts'
 
@@ -11,7 +12,7 @@ export function recoverRosterOnMount(
   const now = nowIso()
 
   for (const member of membersMap.values()) {
-    if (member.role !== 'coordinator') {
+    if (!isCoordinatorMember(member)) {
       hasWorkerRecord = true
       if (!member.killed) {
         if (

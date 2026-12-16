@@ -1,6 +1,8 @@
 import type { Board } from '@host/board'
 import {
   buildHeadHookNotice,
+  getRoleCapabilities,
+  isCoordinatorMember,
   SWARM_SILENT_USER_WAIT_REMINDER,
   SWARM_SILENT_USER_WAIT_REMINDER_MARKER,
   type SwarmMemberRecord,
@@ -15,8 +17,9 @@ export interface TurnStartOptions {
 
 export interface PreStepMessage {
   readonly source: {
-    readonly kind?: string
-    readonly reason?: string
+    readonly kind?: string | undefined
+    readonly form?: string | undefined
+    readonly reason?: string | undefined
   }
 }
 
@@ -51,10 +54,15 @@ function emptyTurnState(options: TurnStartOptions = {}): MemberTurnState {
   }
 }
 
+function inputMessagesOf(messages: readonly PreStepMessage[]): readonly PreStepMessage[] {
+  return messages.filter((msg) => msg.source.form !== 'snapshot')
+}
+
 export function isBoardWakeTriggerBatch(messages: readonly PreStepMessage[]): boolean {
-  if (messages.length === 0) return false
-  const hasBoardWake = messages.some((msg) => msg.source.kind === 'agy-swarm/board-wake')
-  const hasNonBoardWake = messages.some((msg) => msg.source.kind !== 'agy-swarm/board-wake')
+  const inputMessages = inputMessagesOf(messages)
+  if (inputMessages.length === 0) return false
+  const hasBoardWake = inputMessages.some((msg) => msg.source.kind === 'agy-swarm/board-wake')
+  const hasNonBoardWake = inputMessages.some((msg) => msg.source.kind !== 'agy-swarm/board-wake')
   return hasBoardWake && !hasNonBoardWake
 }
 
@@ -126,7 +134,7 @@ export class TurnStateTracker {
   }
 
   shouldDeferCoordinatorWait(actor: SwarmMemberRecord): boolean {
-    if (actor.role !== 'coordinator') return false
+    if (!isCoordinatorMember(actor)) return false
     const state = this.states.get(actor.name.toLowerCase())
     if (state === undefined) return false
     return (
@@ -166,16 +174,18 @@ export class TurnStateTracker {
     if (deps.isClosed() || deps.board.finished) return null
     const member = deps.board.member(memberName)
     if (member === null || member.killed || member.finished) return null
-    if (context.step !== 1 || context.messages.length === 0) return null
+    if (context.step !== 1) return null
+    const inputMessages = inputMessagesOf(context.messages)
+    if (inputMessages.length === 0) return null
 
     const state = this.ensure(member.name)
-    if (isBoardWakeTriggerBatch(context.messages)) {
+    if (isBoardWakeTriggerBatch(inputMessages)) {
       state.boardWakeTurn = true
       state.userInitiated = false
       return null
     }
     state.boardWakeTurn = false
-    state.userInitiated = context.messages.some((msg) => msg.source.kind === 'user')
+    state.userInitiated = inputMessages.some((msg) => msg.source.kind === 'user')
     const head = deps.board.head
     const headHookText = buildHeadHookNotice(head, member.last_read_seq)
     deps.wake.nudge(member.name, head, false)
@@ -223,7 +233,11 @@ export class TurnStateTracker {
       return { allow: true }
     }
     const member = deps.board.member(memberName)
-    if (member !== null && member.role === 'coordinator' && !member.boardToolsUnlocked) {
+    if (
+      member !== null &&
+      getRoleCapabilities(member).requiresBoardToolUnlock &&
+      !member.boardToolsUnlocked
+    ) {
       return { allow: true }
     }
     return deps.wake.checkStop(memberName)

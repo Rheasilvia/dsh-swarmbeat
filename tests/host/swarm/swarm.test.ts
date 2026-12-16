@@ -3529,10 +3529,13 @@ describe('swarm package', () => {
     const parkedFlag: boolean = parkedWait.parked
     expect(parkedFlag).toBe(true)
 
-    orchestrator.board.transitionMember('alpha', { type: 'resume_working' })
     await orchestrator.executeTool('coordinator', 'post_message', {
       text: '@alpha second mention for block_park check',
     })
+    await vi.waitFor(() => {
+      expect(orchestrator.board.member('alpha')?.status).toBe('working')
+    })
+    orchestrator.onTurnStart('alpha')
     const parkBlocked = await orchestrator.executeTool('alpha', 'swarm_wait', {
       since: orchestrator.board.head,
       mentions_only: true,
@@ -3636,7 +3639,7 @@ describe('swarm package', () => {
       swarmId: 's-fork-ws',
       workspaceRoot: root,
       defaultWorkspaceMode: 'inherit',
-      maxLiveWorkers: 8,
+      maxLiveWorkers: 12,
       adapter: base,
     })
     swarms.push(orchestrator)
@@ -3767,6 +3770,60 @@ describe('swarm package', () => {
       path: join(swarmDir, 'workspaces', 'from-inherit'),
       owned: true,
     })
+
+    const shareToBranchRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'share-to-branch',
+      fork: 'share-src',
+      brief: 'explicit branch mode should not clone share source workspace',
+      workspace: 'branch',
+    })
+    expect(shareToBranchRes).toMatchObject({ ok: true })
+    const shareToBranchWs = orchestrator.board.member('share-to-branch')!.workspace!
+    expect(shareToBranchWs).toMatchObject({
+      kind: 'branch',
+      path: join(swarmDir, 'workspaces', 'share-to-branch'),
+      owned: true,
+      worktree: true,
+    })
+    expect(shareToBranchWs.forked_from).toBeUndefined()
+    expect(existsSync(join(shareToBranchWs.path, 'share-new.txt'))).toBe(false)
+
+    const branchToShareRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'branch-to-share',
+      fork: 'branch-src',
+      brief: 'explicit share mode should not clone branch source workspace',
+      workspace: 'share',
+    })
+    expect(branchToShareRes).toMatchObject({ ok: true })
+    const branchToShareWs = orchestrator.board.member('branch-to-share')!.workspace!
+    expect(branchToShareWs).toMatchObject({
+      kind: 'share',
+      path: join(swarmDir, 'workspaces', 'branch-to-share'),
+      owned: true,
+      worktree: false,
+    })
+    expect(branchToShareWs.forked_from).toBeUndefined()
+    expect(existsSync(join(branchToShareWs.path, 'staged.txt'))).toBe(false)
+
+    const shareFreshRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'share-fresh',
+      fork: 'share-src',
+      brief: 'explicit share mode on share source bypasses cloning',
+      workspace: 'share',
+    })
+    expect(shareFreshRes).toMatchObject({ ok: true })
+    const shareFreshWs = orchestrator.board.member('share-fresh')!.workspace!
+    expect(shareFreshWs).toMatchObject({
+      kind: 'share',
+      path: join(swarmDir, 'workspaces', 'share-fresh'),
+      owned: true,
+      worktree: false,
+    })
+    expect(shareFreshWs.forked_from).toBeUndefined()
+    expect(existsSync(join(shareFreshWs.path, 'share-new.txt'))).toBe(false)
   })
 
   it('clones every source share/branch workspace with <memberName>-<index+1> naming, rolls back atomically on partial failure, and cleans all on kill', async () => {
@@ -4578,11 +4635,14 @@ describe('swarm package', () => {
     })
     expect(parkedWait).toMatchObject({ ok: true, parked: true })
 
-    orchestrator.board.transitionMember('alpha', { type: 'resume_working' })
     const bulk1 = await orchestrator.executeTool('coordinator', 'post_message', {
       text: `@alpha bulk-1 ${'a'.repeat(20_000)}`,
       channel: 'parser',
     })
+    await vi.waitFor(() => {
+      expect(orchestrator.board.member('alpha')?.status).toBe('working')
+    })
+    orchestrator.onTurnStart('alpha')
     const bulk2 = await orchestrator.executeTool('coordinator', 'post_message', {
       text: `@alpha bulk-2 ${'b'.repeat(20_000)}`,
       channel: 'parser',
@@ -4873,8 +4933,26 @@ describe('swarm package', () => {
       'worker "stopped-w" is stopped and could not be revived; name it on the board to revive it, then switch its model once status shows it waiting',
     )
 
-    orchestrator.board.transitionMember('stopped-w', { type: 'park', since: 0, mentionsOnly: true })
-    orchestrator.board.transitionMember('pool-2', { type: 'pause_quota', waitSince: 0 })
+    await orchestrator.settleAfterTurn('coordinator')
+    orchestrator.onTurnEnd('coordinator')
+    orchestrator.onTurnStart('coordinator')
+    await orchestrator.executeTool('coordinator', 'post_message', {
+      text: '@stopped-w revive before model switch',
+    })
+    await vi.waitFor(() => {
+      expect(orchestrator.board.member('stopped-w')?.status).toBe('working')
+    })
+    orchestrator.onTurnStart('stopped-w')
+    await orchestrator.executeTool('stopped-w', 'read_board', { since: 0 })
+    await orchestrator.executeTool('stopped-w', 'swarm_wait', {
+      since: orchestrator.board.head,
+      mentions_only: true,
+    })
+    orchestrator.onTurnStart('pool-2')
+    await orchestrator.handleTurnError(
+      'pool-2',
+      Object.assign(new Error('RESOURCE_EXHAUSTED'), { code: 'quota' }),
+    )
 
     const workerAll = await orchestrator.executeTool('pool-1', 'swarm', {
       action: 'model',

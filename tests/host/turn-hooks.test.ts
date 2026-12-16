@@ -729,7 +729,17 @@ describe('DSH turn hooks (DeferPark, self-switch bypass, head_hook, and Nudge)',
     expect(bypassedRes).toMatchObject({ ok: true, parked: true })
     expect(bypassedCtx.concludeTurn).toHaveBeenCalledTimes(1)
 
-    orchestrator.board.transitionMember('alpha', { type: 'resume_working' })
+    const followupsBeforeWake = alphaHandle.followups.length
+    await rootHandle.tools
+      .get('post_message')!
+      .execute(
+        { text: '@alpha wake for turn-stopping bypass check' },
+        makeExecCtx(rootHandle.agent).execCtx,
+      )
+    await vi.waitFor(() => {
+      expect(alphaHandle.followups.length).toBeGreaterThan(followupsBeforeWake)
+      expect(orchestrator.board.member('alpha')?.status).toBe('working')
+    })
     await emitTurnStopping(alphaHandle, 1)
     expect(alphaHandle.steered).toHaveLength(1)
     expect(orchestrator.board.member('alpha')?.status).toBe('waiting')
@@ -847,6 +857,36 @@ describe('DSH turn hooks (DeferPark, self-switch bypass, head_hook, and Nudge)',
     })
     expect(wakePreStep).toEqual({ kind: 'enter', messages: [wakeNotice] })
     expect(orchestrator.board.member('coordinator')!.last_nudged_seq).toBe(nudgedBeforeWakePreStep)
+
+    const wakePreStepWithDownstreamSnapshot = await runPreStep(rootHandle, {
+      turn: 2,
+      step: 1,
+      messages: [wakeNotice],
+      downstream: {
+        kind: 'enter',
+        messages: [wakeNotice, snapshotMsg],
+      },
+    })
+    expect(wakePreStepWithDownstreamSnapshot).toEqual({
+      kind: 'enter',
+      messages: [wakeNotice, snapshotMsg],
+    })
+    expect(orchestrator.board.member('coordinator')!.last_nudged_seq).toBe(nudgedBeforeWakePreStep)
+
+    const wakePreStepWithIncomingSnapshot = await runPreStep(rootHandle, {
+      turn: 2,
+      step: 1,
+      messages: [wakeNotice, snapshotMsg],
+      downstream: {
+        kind: 'enter',
+        messages: [wakeNotice, snapshotMsg],
+      },
+    })
+    expect(wakePreStepWithIncomingSnapshot).toEqual({
+      kind: 'enter',
+      messages: [wakeNotice, snapshotMsg],
+    })
+    expect(orchestrator.board.member('coordinator')!.last_nudged_seq).toBe(nudgedBeforeWakePreStep)
     emitTurnEnd(rootHandle, 2)
 
     await alphaHandle.tools
@@ -863,20 +903,34 @@ describe('DSH turn hooks (DeferPark, self-switch bypass, head_hook, and Nudge)',
     expect(rejectedPreStep).toEqual({ kind: 'reject' })
     expect(orchestrator.board.member('coordinator')!.last_nudged_seq).toBe(nudgedBeforeWakePreStep)
 
+    const snapshotOnlyStep = await runPreStep(rootHandle, {
+      turn: 3,
+      step: 1,
+      messages: [snapshotMsg],
+    })
+    expect(snapshotOnlyStep).toEqual({ kind: 'enter', messages: [snapshotMsg] })
+    expect(orchestrator.board.member('coordinator')!.last_nudged_seq).toBe(nudgedBeforeWakePreStep)
+
     const userStep3 = await runPreStep(rootHandle, {
       turn: 3,
       step: 1,
       messages: [userMsg],
+      downstream: {
+        kind: 'enter',
+        messages: [userMsg, snapshotMsg],
+      },
     })
     expect(userStep3.kind).toBe('enter')
     if (userStep3.kind !== 'enter') throw new Error('expected enter')
-    expect(userStep3.messages).toHaveLength(2)
+    expect(userStep3.messages).toHaveLength(3)
+    expect(userStep3.messages[0]).toBe(userMsg)
     expect(userStep3.messages[1]?.content).toEqual([
       {
         type: 'text',
         text: '[board] the latest message is #3 (you have read up to #1). Read anything you have missed, and wait for messages when you have nothing left to do.',
       },
     ])
+    expect(userStep3.messages[2]).toBe(snapshotMsg)
     expect(orchestrator.board.member('coordinator')!.last_nudged_seq).toBe(3)
     expect(orchestrator.board.member('coordinator')!.last_read_seq).toBe(1)
 
