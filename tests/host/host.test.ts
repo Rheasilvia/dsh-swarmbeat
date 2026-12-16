@@ -592,7 +592,9 @@ describe('host package', () => {
       dataDir: '.swarm-data',
       maxLiveWorkers: 8,
       defaultWorkspaceMode: 'inherit',
+      channels: true,
     })
+    expect(hostPlugin.Config({ channels: false }).channels).toBe(false)
 
     const ctx = new Context()
     contexts.push(ctx)
@@ -6947,5 +6949,115 @@ describe('host package', () => {
     ).rejects.toThrow(/cannot wake unavailable member/)
     expect(mock.agents.get(killedWorker.agent.id)).toBeUndefined()
     runtimeAdapter.dispose()
+  })
+
+  it('omits channel prompts, tool schemas, and channel actions when plugin config channels is false', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-no-channels-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, ws)
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 4,
+      defaultWorkspaceMode: 'inherit',
+      channels: false,
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootSession = mock.createMockAgent('root-no-channels')
+    await mock.commands.get('beat')!.handler({
+      commandId: 'cmd-no-channels' as never,
+      agent: rootSession.agent,
+      rawInput: 'verify channels gating',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const coordPrompt = rootSession.promptSections.get('agy-swarm:protocol')?.text
+    expect(typeof coordPrompt).toBe('string')
+    expect(coordPrompt).not.toContain('## Swarm Channels')
+
+    const swarmTool = rootSession.tools.get('swarm')!
+    expect(swarmTool.parameters).toHaveProperty(
+      'properties.action.enum',
+      SWARM_ACTION_NAMES.filter((action) => action !== 'channel'),
+    )
+    expect(swarmTool.description).not.toContain('channel')
+    expect(swarmTool.parameters).not.toHaveProperty('properties.channels')
+    expect(swarmTool.parameters).not.toHaveProperty('properties.op')
+    expect(swarmTool.parameters).not.toHaveProperty('properties.channel')
+    expect(swarmTool.parameters).not.toHaveProperty('properties.topic')
+
+    const rootExec = {
+      agent: rootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+
+    await expect(swarmTool.execute({ action: 'channel', op: 'list' }, rootExec)).rejects.toThrow(
+      /must be one of.*title/i,
+    )
+
+    const rejectedAdd = (await swarmTool.execute(
+      { action: 'add', name: 'bad-ch', brief: 'work', channels: ['api'] },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(rejectedAdd).toMatchObject({ ok: false, code: 'invalid_request' })
+
+    await swarmTool.execute({ action: 'add', name: 'alpha', brief: 'work slice' }, rootExec)
+    await swarmTool.execute({ action: 'add', name: 'monitor', brief: 'watch swarm' }, rootExec)
+
+    for (const listener of rootSession.statusListeners) {
+      listener({ agent: rootSession.agent, status: 'running' })
+    }
+
+    const alphaId = mock.activations.find((a) => a.name === 'alpha')!.childId!
+    const alphaHandle = mock.agents.get(alphaId)!
+    const monitorId = mock.activations.find((a) => a.name === 'monitor')!.childId!
+    const monitorHandle = mock.agents.get(monitorId)!
+
+    expect(typeof alphaHandle.promptSections.get('agy-swarm:protocol')?.text).toBe('string')
+    expect(alphaHandle.promptSections.get('agy-swarm:protocol')?.text).not.toContain(
+      '## Swarm Channels',
+    )
+    expect(typeof monitorHandle.promptSections.get('agy-swarm:protocol')?.text).toBe('string')
+    expect(monitorHandle.promptSections.get('agy-swarm:protocol')?.text).not.toContain(
+      '## Channel Visibility (Observer)',
+    )
+
+    for (const handle of [rootSession, alphaHandle]) {
+      const memberSwarm = handle.tools.get('swarm')!
+      const postTool = handle.tools.get('post_message')!
+      const readTool = handle.tools.get('read_board')!
+      expect(memberSwarm.parameters).toHaveProperty(
+        'properties.action.enum',
+        SWARM_ACTION_NAMES.filter((action) => action !== 'channel'),
+      )
+      expect(memberSwarm.parameters).not.toHaveProperty('properties.channels')
+      expect(memberSwarm.parameters).not.toHaveProperty('properties.op')
+      expect(memberSwarm.parameters).not.toHaveProperty('properties.channel')
+      expect(memberSwarm.parameters).not.toHaveProperty('properties.topic')
+      expect(postTool.parameters).not.toHaveProperty('properties.channel')
+      expect(readTool.parameters).not.toHaveProperty('properties.channel')
+    }
+
+    await expect(
+      rootSession.tools.get('post_message')!.execute({ text: 'hello', channel: 'main' }, rootExec),
+    ).rejects.toThrow(/channel/i)
+    await expect(
+      rootSession.tools.get('read_board')!.execute({ channel: 'main' }, rootExec),
+    ).rejects.toThrow(/channel/i)
+
+    const validPost = await rootSession.tools
+      .get('post_message')!
+      .execute({ text: 'hello main' }, rootExec)
+    expect(validPost).toMatchObject({ ok: true })
   })
 })

@@ -163,14 +163,15 @@ export async function executeChannelAction(
     case 'unsubscribe': {
       const targetName = input.name ?? actor.name
       const targetMember = board.member(targetName)
-      if (targetMember !== null) {
-        requireMemberControl(actor, targetMember, {
-          allowSelf: true,
-          errorMessage: 'a worker can move only itself and its own helpers between channels',
-        })
-      } else if (actor.role !== 'coordinator' && targetName.toLowerCase() !== actor.name) {
-        throw new Error('a worker can move only itself and its own helpers between channels')
+      if (targetMember === null) {
+        throw new Error(
+          `invalid argument: not a member of this swarm: ${JSON.stringify(targetName)}`,
+        )
       }
+      requireMemberControl(actor, targetMember, {
+        allowSelf: true,
+        errorMessage: 'a worker can move only itself and its own helpers between channels',
+      })
       const updated =
         input.op === 'subscribe'
           ? await board.subscribe({

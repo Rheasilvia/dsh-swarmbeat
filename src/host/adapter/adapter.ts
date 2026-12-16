@@ -33,6 +33,7 @@ import { makeBoardWakeMessage, summarizeDelivery } from './wake-notice.ts'
 export type { DshAdapterRuntime, DshSessionCompatProbe }
 
 export interface DshAgentAdapterOptions {
+  readonly channels?: boolean
   readonly onChildRegistered?: (sessionId: string) => void
   readonly onChildUnregistered?: (sessionId: string) => void
   readonly sessionCompatProbe?: () => DshSessionCompatProbe
@@ -63,6 +64,7 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
       ctx: this.ctx,
       registry: this.registry,
       requireRuntime: () => this.requireRuntime(),
+      ...(options.channels !== undefined ? { channels: options.channels } : {}),
     })
     if (options.runtime !== undefined) {
       this.bindRuntime(options.runtime)

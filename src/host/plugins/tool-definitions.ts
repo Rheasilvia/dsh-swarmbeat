@@ -68,20 +68,30 @@ export const SWARM_DENIED_BUILTIN_TOOLS = [
 
 export type MemberToolSet = Readonly<Record<SwarmToolName, ToolDefinition>>
 
+export interface BuildSwarmToolsOptions {
+  readonly channels?: boolean
+}
+
 const [SWARM_TOOL, POST_MESSAGE_TOOL, READ_BOARD_TOOL, SWARM_WAIT_TOOL] = SWARM_TOOL_NAMES
 
 export function buildSwarmToolsForMember(
   executeTool: SwarmToolExecutor,
   memberName: string,
+  options: BuildSwarmToolsOptions = {},
 ): MemberToolSet {
+  const channelsEnabled = options.channels !== false
+  const actionNames = channelsEnabled
+    ? SWARM_ACTION_NAMES
+    : SWARM_ACTION_NAMES.filter((action) => action !== 'channel')
+
   const swarm = defineTool({
     name: SWARM_TOOL,
-    description: `Manage the SwarmBeat session (actions: ${SWARM_ACTION_NAMES.join(', ')}).`,
+    description: `Manage the SwarmBeat session (actions: ${actionNames.join(', ')}).`,
     parameters: {
       action: {
         type: 'string',
         required: true,
-        enum: SWARM_ACTION_NAMES,
+        enum: actionNames,
         description:
           memberName === 'coordinator'
             ? 'Swarm action to perform. During /beat, use add to launch a task worker (or check status on reopened rounds before reassigning an existing owner via post_message @name); never poll status while waiting.'
@@ -110,19 +120,27 @@ export function buildSwarmToolsForMember(
         description: 'Workspace isolation mode.',
       },
       model: { type: 'string', description: 'Target model identifier.' },
-      channels: {
-        type: 'array',
-        items: { type: 'string' },
-        description: 'Channels for added worker.',
-      },
+      ...(channelsEnabled
+        ? {
+            channels: {
+              type: 'array' as const,
+              items: { type: 'string' as const },
+              description: 'Channels for added worker.',
+            },
+          }
+        : {}),
       title: { type: 'string', description: 'Swarm title (coordinator only).' },
-      op: {
-        type: 'string',
-        enum: SWARM_CHANNEL_OPS,
-        description: 'Channel operation.',
-      },
-      channel: { type: 'string', description: 'Target channel name.' },
-      topic: { type: 'string', description: 'Channel topic.' },
+      ...(channelsEnabled
+        ? {
+            op: {
+              type: 'string' as const,
+              enum: SWARM_CHANNEL_OPS,
+              description: 'Channel operation.',
+            },
+            channel: { type: 'string' as const, description: 'Target channel name.' },
+            topic: { type: 'string' as const, description: 'Channel topic.' },
+          }
+        : {}),
     },
     output: GENERIC_JSON_OUTPUT,
     execute: async (args) => {
@@ -133,11 +151,16 @@ export function buildSwarmToolsForMember(
 
   const postMessage = defineTool({
     name: POST_MESSAGE_TOOL,
-    description:
-      'Post a message on the swarm board; use @name, @group, @all, or @#channel to wake parked members.',
+    description: channelsEnabled
+      ? 'Post a message on the swarm board; use @name, @group, @all, or @#channel to wake parked members.'
+      : 'Post a message on the swarm board; use @name, @group, or @all to wake parked members.',
     parameters: {
       text: { type: 'string', required: true, description: 'Message content.' },
-      channel: { type: 'string', description: 'Optional target channel name.' },
+      ...(channelsEnabled
+        ? {
+            channel: { type: 'string' as const, description: 'Optional target channel name.' },
+          }
+        : {}),
     },
     output: GENERIC_JSON_OUTPUT,
     execute: async (args) => {
@@ -157,7 +180,11 @@ export function buildSwarmToolsForMember(
         items: { type: 'integer' },
         description: 'Specific sequence numbers to fetch.',
       },
-      channel: { type: 'string', description: 'Filter by channel name.' },
+      ...(channelsEnabled
+        ? {
+            channel: { type: 'string' as const, description: 'Filter by channel name.' },
+          }
+        : {}),
       status: { type: 'boolean', description: 'Return swarm status snapshot instead of messages.' },
     },
     output: GENERIC_JSON_OUTPUT,
@@ -179,7 +206,9 @@ export function buildSwarmToolsForMember(
       },
       mentions_only: {
         type: 'boolean',
-        description: 'Whether to wake only on mentions/channel posts.',
+        description: channelsEnabled
+          ? 'Whether to wake only on mentions/channel posts.'
+          : 'Whether to wake only on mentions.',
       },
     },
     output: GENERIC_JSON_OUTPUT,

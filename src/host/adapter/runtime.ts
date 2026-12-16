@@ -2,6 +2,7 @@ import type { SwarmMemberRecord } from '@shared'
 import type { SwarmMemberPrompt, SwarmPromptTarget, SwarmToolExecutor } from '@host/swarm'
 
 export interface DshAdapterRuntime {
+  readonly channelsEnabled?: boolean
   readonly resolveMember: (memberName: string) => SwarmMemberRecord | null
   readonly assembleMemberPrompt: (target: SwarmPromptTarget) => SwarmMemberPrompt
   readonly recordLastTurnEnd: (memberName: string, lastTurnEnd: number) => void

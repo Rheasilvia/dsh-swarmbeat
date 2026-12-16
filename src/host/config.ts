@@ -7,6 +7,7 @@ export interface SwarmPluginConfig {
   readonly dataDir: string
   readonly maxLiveWorkers: number
   readonly defaultWorkspaceMode: SwarmWorkspaceMode
+  readonly channels: boolean
 }
 
 export type SwarmPluginConfigInput = Partial<SwarmPluginConfig>
@@ -16,6 +17,7 @@ export const SwarmPluginConfigSchema: z<SwarmPluginConfigInput, SwarmPluginConfi
   dataDir: z.string().default('.swarm-data'),
   maxLiveWorkers: z.natural().min(1).max(32).default(8),
   defaultWorkspaceMode: z.union([...SWARM_WORKSPACE_MODES]).default('inherit'),
+  channels: z.boolean().default(true),
 })
 
 export function resolveSwarmRootDir(config: SwarmPluginConfig, rootSessionId: string): string {

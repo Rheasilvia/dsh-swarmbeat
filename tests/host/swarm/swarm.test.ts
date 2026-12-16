@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { Board } from '@host/board'
 import {
   SwarmAddCodedError,
   SwarmOrchestrator,
@@ -790,6 +791,22 @@ describe('swarm package', () => {
       channel: 'api',
       topic: 'API work',
     })
+    await expect(
+      orchestrator.executeTool('alpha', 'swarm', {
+        action: 'channel',
+        op: 'subscribe',
+        channel: 'api',
+        name: 'ghost',
+      }),
+    ).rejects.toThrow('invalid argument: not a member of this swarm: "ghost"')
+    await expect(
+      orchestrator.executeTool('alpha', 'swarm', {
+        action: 'channel',
+        op: 'unsubscribe',
+        channel: 'api',
+        name: 'ghost',
+      }),
+    ).rejects.toThrow('invalid argument: not a member of this swarm: "ghost"')
     await expect(
       orchestrator.executeTool('alpha', 'swarm', {
         action: 'channel',
@@ -2967,6 +2984,158 @@ describe('swarm package', () => {
     expect(stateChanges).toBe(4)
   })
 
+  it('appends subscribe control records on add with initial non-main channels so reload and history replay match live subscriptions', async () => {
+    const root = createTempDir()
+    dirs.push(root)
+    const swarmDir = join(root, 'swarm-init-channels')
+    const orchestrator = new SwarmOrchestrator({
+      dir: swarmDir,
+      swarmId: 's-init-channels',
+      workspaceRoot: root,
+      maxLiveWorkers: 4,
+      adapter: new ScriptedSwarmAdapter({
+        swarmDir,
+        workspaceRoot: root,
+        models: ['mock-fast'],
+      }),
+    })
+    swarms.push(orchestrator)
+
+    orchestrator.ensureCoordinator({ model: 'mock-fast' })
+    orchestrator.onTurnStart('coordinator')
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'channel',
+      op: 'create',
+      channel: 'api',
+      topic: 'API work',
+    })
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'channel',
+      op: 'create',
+      channel: 'web',
+      topic: 'Web work',
+    })
+    await orchestrator.board.append({
+      agent: 'coordinator',
+      text: 'pre-add api post',
+      channel: 'api',
+    })
+
+    const addRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      brief: 'build api and web',
+      channels: ['main', 'api', 'web'],
+    })
+    expect(addRes).toMatchObject({ ok: true })
+    orchestrator.onTurnStart('coordinator')
+    expect(orchestrator.board.member('alpha')?.channels).toEqual(['api', 'web'])
+
+    const subscribeRecords = orchestrator.board.messages.filter(
+      (record) => 'control' in record && record.control.op === 'subscribe',
+    )
+    expect(subscribeRecords.map((record) => ('control' in record ? record.control : null))).toEqual(
+      [
+        {
+          op: 'subscribe',
+          channel: 'api',
+          members: ['alpha'],
+          prev: { alpha: [] },
+          next: { alpha: ['api'] },
+        },
+        {
+          op: 'subscribe',
+          channel: 'web',
+          members: ['alpha'],
+          prev: { alpha: ['api'] },
+          next: { alpha: ['api', 'web'] },
+        },
+      ],
+    )
+
+    await orchestrator.executeTool('coordinator', 'post_message', {
+      text: 'post-add api post',
+      channel: 'api',
+    })
+    expect(orchestrator.board.visibleTo('alpha').map((msg) => msg.text)).toEqual([
+      '@alpha build api and web',
+      'post-add api post',
+    ])
+
+    const reloaded = new Board({ dir: swarmDir, swarmId: 's-init-channels', workspaceRoot: root })
+    expect(reloaded.member('alpha')?.channels).toEqual(['api', 'web'])
+    expect(reloaded.visibleTo('alpha').map((msg) => msg.text)).toEqual([
+      '@alpha build api and web',
+      'post-add api post',
+    ])
+    reloaded.close()
+
+    orchestrator.onTurnStart('alpha')
+    const helperRes = await orchestrator.executeTool('alpha', 'swarm', {
+      action: 'add',
+      name: 'helper',
+      brief: 'inherited channels',
+    })
+    expect(helperRes).toMatchObject({ ok: true })
+    expect(orchestrator.board.member('helper')?.channels).toEqual(['api', 'web'])
+    const helperSubscribes = orchestrator.board.messages.filter(
+      (record) =>
+        'control' in record &&
+        record.control.op === 'subscribe' &&
+        record.control.members.includes('helper'),
+    )
+    expect(helperSubscribes).toHaveLength(2)
+
+    const batchRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'pool',
+      n: 2,
+      brief: 'pool work',
+      channels: ['api'],
+    })
+    expect(batchRes).toMatchObject({ ok: true })
+    const reloadedAfterBatch = new Board({
+      dir: swarmDir,
+      swarmId: 's-init-channels',
+      workspaceRoot: root,
+    })
+    expect(reloadedAfterBatch.member('helper')?.channels).toEqual(['api', 'web'])
+    expect(reloadedAfterBatch.member('pool-1')?.channels).toEqual(['api'])
+    expect(reloadedAfterBatch.member('pool-2')?.channels).toEqual(['api'])
+    reloadedAfterBatch.close()
+
+    await expect(
+      orchestrator.executeTool('coordinator', 'swarm', {
+        action: 'channel',
+        op: 'subscribe',
+        name: 'alpha',
+        channel: '*',
+      }),
+    ).resolves.toMatchObject({ ok: true, name: 'alpha', channels: ['api', 'web', '*'] })
+    expect(orchestrator.board.homeChannelOf('alpha')).toBe('api')
+
+    await expect(
+      orchestrator.executeTool('coordinator', 'swarm', {
+        action: 'channel',
+        op: 'unsubscribe',
+        name: 'alpha',
+        channel: 'api',
+      }),
+    ).rejects.toThrow(
+      'invalid argument: "alpha" is subscribed to every channel (*); unsubscribe it from * first',
+    )
+    await expect(
+      orchestrator.executeTool('coordinator', 'swarm', {
+        action: 'channel',
+        op: 'unsubscribe',
+        name: 'alpha',
+        channel: 'main',
+      }),
+    ).rejects.toThrow(
+      'invalid argument: every member is always in #main: it cannot be unsubscribed from',
+    )
+  })
+
   it('applies defaultWorkspaceMode when workspace is omitted or empty for workers and verifiers while explicit workspace overrides', async () => {
     const root = createTempDir()
     dirs.push(root)
@@ -3414,5 +3583,71 @@ describe('swarm package', () => {
     })
     expect(monitorPrompt.overviewFile).toBeUndefined()
     expect(monitorPrompt.fullText).not.toContain(orchestrator.board.viewFile)
+  })
+
+  it('rejects channel actions and channel tool arguments at execution time when channels is false', async () => {
+    const root = createTempDir()
+    dirs.push(root)
+    const swarmDir = join(root, 'swarm-channels-disabled')
+    const orchestrator = new SwarmOrchestrator({
+      dir: swarmDir,
+      swarmId: 'channels-disabled',
+      workspaceRoot: root,
+      channels: false,
+      adapter: new ScriptedSwarmAdapter({
+        swarmDir,
+        workspaceRoot: root,
+        models: ['mock-fast'],
+      }),
+    })
+    swarms.push(orchestrator)
+
+    orchestrator.ensureCoordinator({ model: 'mock-fast' })
+    orchestrator.onTurnStart('coordinator')
+
+    await expect(
+      orchestrator.executeTool('coordinator', 'swarm', {
+        action: 'channel',
+        op: 'create',
+        channel: 'api',
+      }),
+    ).rejects.toThrow(/channel/i)
+
+    const addWithChannels = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      brief: 'build',
+      channels: ['api'],
+    })
+    expect(addWithChannels).toMatchObject({ ok: false, code: 'invalid_request' })
+    expect(orchestrator.board.member('alpha')).toBeNull()
+
+    await expect(
+      orchestrator.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'alpha',
+        brief: 'build',
+      }),
+    ).resolves.toMatchObject({ ok: true })
+    orchestrator.onTurnStart('coordinator')
+
+    await expect(
+      orchestrator.executeTool('coordinator', 'post_message', {
+        text: 'hello',
+        channel: 'main',
+      }),
+    ).rejects.toThrow(/channel/i)
+
+    await expect(
+      orchestrator.executeTool('coordinator', 'read_board', {
+        channel: 'main',
+      }),
+    ).rejects.toThrow(/channel/i)
+
+    await expect(
+      orchestrator.executeTool('coordinator', 'post_message', {
+        text: 'plain post',
+      }),
+    ).resolves.toMatchObject({ ok: true })
   })
 })

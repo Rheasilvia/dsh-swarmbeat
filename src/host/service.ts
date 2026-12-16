@@ -26,6 +26,7 @@ interface SwarmEntry {
 
 function createSwarmRuntimeBridge(orchestrator: SwarmOrchestrator): DshAdapterRuntime {
   return {
+    channelsEnabled: orchestrator.channelsEnabled,
     resolveMember: (memberName) => orchestrator.board.member(memberName),
     assembleMemberPrompt: (target) => orchestrator.assembleMemberPrompt(target),
     recordLastTurnEnd: (memberName, lastTurnEnd) => {
@@ -169,6 +170,7 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
     const workspaceRoot = this.resolveWorkspaceRoot(rootAgent)
     const swarmId = rootAgent.id
     const adapter = new DshAgentAdapter(this.ctx, rootAgent, {
+      channels: this.pluginConfig.channels,
       onChildRegistered: (childId) => {
         this.knownChildSessions.add(childId)
       },
@@ -182,6 +184,7 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
       workspaceRoot,
       defaultWorkspaceMode: this.pluginConfig.defaultWorkspaceMode,
       maxLiveWorkers: this.pluginConfig.maxLiveWorkers,
+      channels: this.pluginConfig.channels,
       coordinatorCoalesceMs: 1_200,
       openBoardCommand: '',
       adapter,

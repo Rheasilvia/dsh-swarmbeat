@@ -22,6 +22,7 @@ export interface SwarmOrchestratorOptions {
   readonly monitorIntervalMs?: number
   readonly coordinatorCoalesceMs?: number
   readonly openBoardCommand?: string
+  readonly channels?: boolean
   readonly promptCapabilities?: Partial<PromptCapabilities>
   readonly logger?: WakeLogger
   readonly adapter: SwarmAgentAdapter

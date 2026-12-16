@@ -106,6 +106,7 @@ function resolveTargetChannels(
   board: Board,
   adder: SwarmMemberRecord,
   rawChannels: readonly string[] | undefined,
+  channelsEnabled = true,
 ):
   | {
       readonly ok: true
@@ -116,6 +117,9 @@ function resolveTargetChannels(
   const requestedChannels =
     rawChannels !== undefined ? rawChannels.map((ch) => ch.toLowerCase()) : null
   if (requestedChannels !== null) {
+    if (!channelsEnabled) {
+      return createAddFailure('invalid_request', 'channels are disabled in swarm configuration')
+    }
     for (const ch of requestedChannels) {
       const existing = board.getChannel(ch)
       if (existing === null) {
@@ -196,6 +200,7 @@ export function validateBoardPreflight(
   adderName: string,
   args: SwarmAddArgs,
   requests: readonly PlannedMemberRequest[],
+  channelsEnabled = true,
 ): BoardPreflightResult {
   const latestAdder = board.member(adderName)
   if (latestAdder === null || latestAdder.killed) {
@@ -211,7 +216,7 @@ export function validateBoardPreflight(
   if (nameFailure !== null) {
     return nameFailure
   }
-  const channelResult = resolveTargetChannels(board, latestAdder, args.channels)
+  const channelResult = resolveTargetChannels(board, latestAdder, args.channels, channelsEnabled)
   if (!channelResult.ok) {
     return channelResult
   }
@@ -289,6 +294,7 @@ export async function preflightAddWorkers(
   reservedWorkerNames: ReadonlySet<string>,
   adder: SwarmMemberRecord,
   args: SwarmAddArgs,
+  channelsEnabled = true,
 ): Promise<AddPreflightPrepared> {
   const tasks = args.tasks !== undefined && args.tasks.length > 0 ? args.tasks : null
   const n = args.n ?? null
@@ -302,6 +308,7 @@ export async function preflightAddWorkers(
     adder.name,
     args,
     requests,
+    channelsEnabled,
   )
   if (!initial.ok) {
     return initial
