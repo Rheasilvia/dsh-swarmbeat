@@ -100,6 +100,7 @@ export interface AppendPostInput {
   readonly text: string
   readonly channel?: string | null
   readonly system?: boolean
+  readonly validateMentions?: boolean
 }
 
 export interface AppendPostResult {

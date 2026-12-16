@@ -292,6 +292,7 @@ export async function spawnWorkerMember(input: SpawnWorkerInput): Promise<AddedM
           agent: adder.name,
           text: briefText,
           channel: plan.homeChannel,
+          validateMentions: false,
         })
         attemptedBrief = entry.seq
         return entry
