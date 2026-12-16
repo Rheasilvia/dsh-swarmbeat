@@ -7,6 +7,9 @@ import css from './SwarmSettingsPopover.module.css'
 import {
   buildSettingsMutationOps,
   createDraftFromValues,
+  draftMatchesBase,
+  hasAnyUserOverride,
+  resolveBaseSettingsValues,
   validateSettingsDraft,
   type SwarmSettingsDraft,
   type SwarmSettingsFormSnapshot,
@@ -30,7 +33,8 @@ type SaveNoticeKind = 'refused' | 'failed' | null
 
 interface DirtyDraftState {
   readonly draft: SwarmSettingsDraft
-  readonly baselineRevision: number | undefined
+  readonly baselineSnapshot: SwarmSettingsFormSnapshot
+  readonly pendingReset: boolean
 }
 
 function SwarmSettingsPopoverDialog({
@@ -50,6 +54,7 @@ function SwarmSettingsPopoverDialog({
   const dialogRef = useRef<HTMLDialogElement>(null)
   const initialControlRef = useRef<HTMLButtonElement>(null)
   const cancelButtonRef = useRef<HTMLButtonElement>(null)
+  const saveButtonRef = useRef<HTMLButtonElement>(null)
   const savingRef = useRef(false)
   const mountedRef = useRef(true)
 
@@ -69,11 +74,39 @@ function SwarmSettingsPopoverDialog({
   })
 
   const draft = dirtyState?.draft ?? createDraftFromValues(form.value)
-  const expectedRevision = dirtyState !== null ? dirtyState.baselineRevision : form.revision
+  const baselineSnapshot = dirtyState !== null ? dirtyState.baselineSnapshot : form
+  const pendingReset = dirtyState?.pendingReset ?? false
+  const expectedRevision = baselineSnapshot.revision
   const validation = validateSettingsDraft(draft)
-  const pendingOps = buildSettingsMutationOps(draft, form)
+  const pendingOps = buildSettingsMutationOps(draft, baselineSnapshot, pendingReset)
   const fieldsDisabled = saving || form.status !== 'ready' || !form.writable
+  const baseValues = resolveBaseSettingsValues(form)
+  const canReset =
+    !fieldsDisabled && (!draftMatchesBase(draft, baseValues) || hasAnyUserOverride(form.user))
   const canSave = !fieldsDisabled && validation.valid && pendingOps.length > 0
+
+  useEffect(() => {
+    const dialog = dialogRef.current
+    if (dialog === null || saveNotice === null) return
+    const active = document.activeElement
+    const focusOnSave = saveButtonRef.current !== null && active === saveButtonRef.current
+    if (dialog.contains(active) && !focusOnSave) return
+    if (
+      saveNotice === 'failed' &&
+      saveButtonRef.current !== null &&
+      !saveButtonRef.current.disabled
+    ) {
+      saveButtonRef.current.focus()
+      return
+    }
+    const target =
+      initialControlRef.current !== null && !initialControlRef.current.disabled
+        ? initialControlRef.current
+        : cancelButtonRef.current !== null && !cancelButtonRef.current.disabled
+          ? cancelButtonRef.current
+          : dialog
+    target.focus()
+  }, [saveNotice])
 
   const updateDraft = <K extends keyof SwarmSettingsDraft>(
     key: K,
@@ -82,11 +115,30 @@ function SwarmSettingsPopoverDialog({
     setSaveNotice(null)
     setDirtyState((prev) => {
       const baseDraft = prev?.draft ?? createDraftFromValues(form.value)
-      const baselineRevision = prev !== null ? prev.baselineRevision : form.revision
       return {
         draft: { ...baseDraft, [key]: value },
-        baselineRevision,
+        baselineSnapshot: prev !== null ? prev.baselineSnapshot : form,
+        pendingReset: prev?.pendingReset ?? false,
       }
+    })
+  }
+
+  const handleReset = (): void => {
+    if (!canReset) return
+    setSaveNotice(null)
+    const nextDraft = createDraftFromValues(resolveBaseSettingsValues(form))
+    if (
+      !hasAnyUserOverride(form.user) &&
+      form.value !== undefined &&
+      draftMatchesBase(nextDraft, form.value)
+    ) {
+      setDirtyState(null)
+      return
+    }
+    setDirtyState({
+      draft: nextDraft,
+      baselineSnapshot: form,
+      pendingReset: true,
     })
   }
 
@@ -172,23 +224,34 @@ function SwarmSettingsPopoverDialog({
 
       <div className={css['footer']}>
         <button
-          ref={cancelButtonRef}
           type="button"
-          className={css['cancelButton']}
-          onClick={dismissWithFocusRestore}
+          className={css['resetButton']}
+          disabled={!canReset}
+          onClick={handleReset}
         >
-          {t('settings.action.cancel')}
+          {t('settings.action.reset')}
         </button>
-        <button
-          type="button"
-          className={css['saveButton']}
-          disabled={!canSave}
-          onClick={() => {
-            void handleSave()
-          }}
-        >
-          {saving ? t('settings.action.saving') : t('settings.action.save')}
-        </button>
+        <div className={css['footerActions']}>
+          <button
+            ref={cancelButtonRef}
+            type="button"
+            className={css['cancelButton']}
+            onClick={dismissWithFocusRestore}
+          >
+            {t('settings.action.cancel')}
+          </button>
+          <button
+            ref={saveButtonRef}
+            type="button"
+            className={css['saveButton']}
+            disabled={!canSave}
+            onClick={() => {
+              void handleSave()
+            }}
+          >
+            {saving ? t('settings.action.saving') : t('settings.action.save')}
+          </button>
+        </div>
       </div>
     </dialog>
   )

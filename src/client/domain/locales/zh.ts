@@ -190,6 +190,7 @@ export const zh = {
   'settings.state.off': '关闭',
   'settings.action.save': '保存',
   'settings.action.saving': '保存中…',
+  'settings.action.reset': '重置',
   'settings.action.cancel': '取消',
   'settings.status.loading': '正在加载设置…',
   'settings.status.unavailable': '当前宿主环境未提供设置编辑器。',

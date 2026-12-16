@@ -300,12 +300,19 @@
   flex: none;
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: space-between;
   gap: 8px;
   padding: 10px 14px;
   border-top: 1px solid var(--dsw-alias-border-l1, var(--swarm-border-1));
 }
 
+.footerActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.resetButton,
 .cancelButton,
 .saveButton {
   min-height: 30px;
@@ -317,12 +324,14 @@
   cursor: pointer;
 }
 
+.resetButton,
 .cancelButton {
   border: 1px solid var(--swarm-border-2);
   background: var(--dsw-alias-bg-layer-1, transparent);
   color: var(--dsw-alias-label-primary, inherit);
 }
 
+.resetButton:focus-visible,
 .cancelButton:focus-visible,
 .saveButton:focus-visible {
   outline: 2px solid var(--swarm-accent);
@@ -335,6 +344,7 @@
   color: var(--swarm-on-color);
 }
 
+.resetButton:disabled,
 .saveButton:disabled,
 .cancelButton:disabled {
   opacity: 0.45;
