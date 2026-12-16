@@ -48,6 +48,7 @@ export async function resumeDshMember(deps: {
       role: targetMember.role,
       workspace: targetMember.workspace,
       ...(targetMember.workspaces !== undefined ? { workspaces: targetMember.workspaces } : {}),
+      channels: targetMember.channels,
     })
     await deps.composer.composeMember(resumed.agent, {
       memberName: targetMember.name,

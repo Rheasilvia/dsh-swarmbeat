@@ -13,6 +13,8 @@ export interface SwarmPromptTarget {
   readonly name: string
   readonly role: SwarmMemberRole
   readonly workspace: WorkspaceDescriptor | null
+  readonly channels?: readonly string[]
+  readonly homeChannel?: string
 }
 
 export interface SwarmMemberPrompt {

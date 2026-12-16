@@ -594,8 +594,12 @@ describe('host package', () => {
       maxLiveWorkers: 8,
       defaultWorkspaceMode: 'inherit',
       channels: true,
+      variant: 'base',
     })
     expect(hostPlugin.Config({ channels: false }).channels).toBe(false)
+    expect(hostPlugin.Config({ variant: 'coordination' }).variant).toBe('coordination')
+    expect(hostPlugin.Config({ variant: 'sizing' }).variant).toBe('sizing')
+    expect(() => hostPlugin.Config({ variant: 'invalid' as never })).toThrow()
 
     const ctx = new Context()
     contexts.push(ctx)
@@ -7194,5 +7198,201 @@ describe('host package', () => {
       .get('post_message')!
       .execute({ text: 'hello main' }, rootExec)
     expect(validPost).toMatchObject({ ok: true })
+  })
+
+  it('threads variant and worker channel runtime paragraphs across spawn and cold resume in DSH', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-variant-channels-'))
+    const ws = join(root, 'ws')
+    const dataDir = join(root, 'data')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx1 = new Context()
+    const mock1 = createMockHarness(ctx1, ws)
+
+    await ctx1.plugin(hostPlugin, {
+      enabled: true,
+      dataDir,
+      maxLiveWorkers: 6,
+      defaultWorkspaceMode: 'inherit',
+      variant: 'coordination',
+    })
+    await ctx1.plugin(toolsPlugin)
+    await ctx1.plugin(commandsPlugin)
+
+    const root1 = mock1.createMockAgent('root-variant-channels')
+    await mock1.commands.get('beat')!.handler({
+      commandId: 'cmd-vc-1' as never,
+      agent: root1.agent,
+      rawInput: 'build channels',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    expect(root1.promptSections.get('agy-swarm:protocol')?.text).toContain(
+      'breadth-first suite across the full external contract',
+    )
+
+    const exec1 = {
+      agent: root1.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    await root1.tools
+      .get('swarm')!
+      .execute({ action: 'channel', op: 'create', channel: 'api', topic: 'API area' }, exec1)
+    await root1.tools
+      .get('swarm')!
+      .execute({ action: 'channel', op: 'create', channel: 'web', topic: 'Web area' }, exec1)
+    await root1.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: 'alpha', brief: 'work api', channels: ['api', 'web'] }, exec1)
+    await root1.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: 'beta', brief: 'work main' }, exec1)
+
+    const alphaId = mock1.activations.find((a) => a.name === 'alpha')!.childId!
+    const betaId = mock1.activations.find((a) => a.name === 'beta')!.childId!
+    const alphaHandle = mock1.agents.get(alphaId)!
+    const betaHandle = mock1.agents.get(betaId)!
+
+    expect(alphaHandle.promptSections.get('agy-swarm:protocol')?.text).toBe(
+      betaHandle.promptSections.get('agy-swarm:protocol')?.text,
+    )
+    expect(alphaHandle.promptSections.get('agy-swarm:protocol')?.text).toContain(
+      'overlapping locked builds',
+    )
+    expect(alphaHandle.promptSections.get('agy-swarm:runtime')?.text).toContain(
+      'You are in #api, #web and',
+    )
+    expect(alphaHandle.promptSections.get('agy-swarm:runtime')?.text).toContain(
+      "in #api (post_message's default)",
+    )
+    expect(betaHandle.promptSections.get('agy-swarm:runtime')?.text).not.toContain(
+      'The board is split into channels',
+    )
+
+    await ctx1.fiber.dispose()
+
+    const ctx2 = new Context()
+    contexts.push(ctx2)
+    const mock2 = createMockHarness(ctx2, ws)
+    await ctx2.plugin(hostPlugin, {
+      enabled: true,
+      dataDir,
+      maxLiveWorkers: 6,
+      defaultWorkspaceMode: 'inherit',
+      variant: 'coordination',
+    })
+    await ctx2.plugin(toolsPlugin)
+    await ctx2.plugin(commandsPlugin)
+
+    const root2 = mock2.createMockAgent('root-variant-channels')
+    await mock2.commands.get('beat')!.handler({
+      commandId: 'cmd-vc-2' as never,
+      agent: root2.agent,
+      rawInput: 'resume',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const exec2 = {
+      agent: root2.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    for (const listener of root2.statusListeners) {
+      listener({ agent: root2.agent, status: 'running' })
+    }
+    await root2.tools.get('post_message')!.execute({ text: '@alpha please continue' }, exec2)
+
+    await vi.waitFor(() => {
+      expect(mock2.agents.get(alphaId)?.followups.length ?? 0).toBeGreaterThan(0)
+    })
+    const resumedAlpha = mock2.agents.get(alphaId)!
+    expect(resumedAlpha.promptSections.get('agy-swarm:runtime')?.text).toContain(
+      'You are in #api, #web and',
+    )
+    expect(resumedAlpha.promptSections.get('agy-swarm:runtime')?.text).toContain(
+      "in #api (post_message's default)",
+    )
+  })
+
+  it('allows zero-worker clean [done] and lifts root restrictions in DSH only under variant sizing', async () => {
+    const runZeroWorkerClose = async (variant: 'coordination' | 'sizing') => {
+      const root = mkdtempSync(join(tmpdir(), `dsh-swarmbeat-close-${variant}-`))
+      const ws = join(root, 'ws')
+      mkdirSync(ws, { recursive: true })
+      dirs.push(root)
+
+      const ctx = new Context()
+      contexts.push(ctx)
+      const mock = createMockHarness(ctx, ws)
+
+      await ctx.plugin(hostPlugin, {
+        enabled: true,
+        dataDir: join(root, 'data'),
+        maxLiveWorkers: 4,
+        defaultWorkspaceMode: 'inherit',
+        variant,
+      })
+      await ctx.plugin(toolsPlugin)
+      await ctx.plugin(commandsPlugin)
+
+      const rootSession = mock.createMockAgent(`root-close-${variant}`)
+      await mock.commands.get('beat')!.handler({
+        commandId: `cmd-close-${variant}` as never,
+        agent: rootSession.agent,
+        rawInput: 'fix small typo',
+        attachments: [],
+        signal: new AbortController().signal,
+      } as CommandInvocation)
+
+      expect(rootSession.restrictions).toHaveLength(1)
+      for (const listener of rootSession.sessionEventListeners) {
+        listener(rootSession.agent.session, { type: 'turn/start', data: { turn: 1 } })
+      }
+      for (const listener of rootSession.stopListeners) {
+        await listener({ agent: rootSession.agent, turn: 1, signal: new AbortController().signal })
+      }
+      for (const listener of rootSession.sessionEventListeners) {
+        listener(rootSession.agent.session, {
+          type: 'turn/end',
+          data: { turn: 1, reason: { kind: 'completed' } },
+        })
+      }
+
+      const orchestrator = ctx.agySwarm.getSwarm(`root-close-${variant}`)!
+      expect(orchestrator.board.member('coordinator')?.boardToolsUnlocked).toBe(true)
+      const rootExec = {
+        agent: rootSession.agent,
+        signal: new AbortController().signal,
+        concludeTurn: vi.fn(),
+      } as unknown as ToolRunContext
+      for (const listener of rootSession.sessionEventListeners) {
+        listener(rootSession.agent.session, { type: 'turn/start', data: { turn: 2 } })
+      }
+      return { rootSession, rootExec, orchestrator }
+    }
+
+    const coordAttempt = await runZeroWorkerClose('coordination')
+    await expect(
+      coordAttempt.rootSession.tools
+        .get('post_message')!
+        .execute({ text: '[done] Fixed without workers' }, coordAttempt.rootExec),
+    ).rejects.toThrow(/task worker/)
+    expect(coordAttempt.orchestrator.board.finished).toBe(false)
+    expect(coordAttempt.rootSession.restrictions).toHaveLength(1)
+
+    const sizingAttempt = await runZeroWorkerClose('sizing')
+    expect(sizingAttempt.rootSession.promptSections.get('agy-swarm:protocol')?.text).toContain(
+      'small, sequential or tightly coupled work yourself',
+    )
+    const closed = await sizingAttempt.rootSession.tools
+      .get('post_message')!
+      .execute({ text: '[done] Fixed small typo directly' }, sizingAttempt.rootExec)
+    expect(closed).toMatchObject({ ok: true })
+    expect(sizingAttempt.orchestrator.board.finished).toBe(true)
+    expect(sizingAttempt.rootSession.restrictions).toHaveLength(0)
   })
 })
