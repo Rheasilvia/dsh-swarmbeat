@@ -22,6 +22,8 @@ export interface WakeEngineOptions {
   readonly onWake?: (member: SwarmMemberRecord, delivery: WakeDelivery) => Promise<void> | void
 }
 
+export type StopBlockReason = 'park_guard' | 'unaddressed_post'
+
 export type ParkResult =
   | {
       readonly parked: true
@@ -31,7 +33,7 @@ export type ParkResult =
   | {
       readonly parked: false
       readonly blocked: true
-      readonly reason: 'unread_before_since'
+      readonly reason: 'unread_before_since' | 'unaddressed_post'
       readonly messages: readonly DecoratedBoardMessage[]
       readonly note: string
     }
@@ -48,6 +50,7 @@ export type StopCheckResult =
       readonly allow: false
       readonly unread: readonly DecoratedBoardMessage[]
       readonly note: string
+      readonly reason?: StopBlockReason
     }
 
 export type SettleTurnResult =
@@ -77,6 +80,7 @@ export interface SettleTurnOptions {
   readonly bypassParkGuard?: boolean
   readonly deferredPark?: boolean
   readonly deferredMentionsOnly?: boolean
+  readonly boardToolsLocked?: boolean
 }
 
 export interface WakeContext {

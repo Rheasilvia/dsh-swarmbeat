@@ -1,3 +1,4 @@
+import type { StopBlockReason } from '@host/wake'
 import type {
   CapturedForkCursor,
   CreateCoordinatorSpec,
@@ -65,6 +66,7 @@ export type {
   PreStepContext,
   PreStepMessage,
   PreStepOutcome,
+  StopBlockReason,
   SwarmActionToolOutcome,
   SwarmAddFailure,
   SwarmAddPartialFailure,

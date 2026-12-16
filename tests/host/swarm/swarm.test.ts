@@ -5355,4 +5355,180 @@ describe('swarm package', () => {
     })
     expect(archivedBeta.sections[1]?.text).not.toContain('The board is split into channels')
   })
+
+  it('guards unaddressed non-checkpoint worker posts once on checkStop and swarm_wait without false positives', async () => {
+    const root = createTempDir()
+    dirs.push(root)
+    const swarmDir = join(root, 'swarm-unaddressed-turn-guard')
+    const adapter = new ScriptedSwarmAdapter({
+      swarmDir,
+      workspaceRoot: root,
+      models: ['mock-fast', 'mock-backup'],
+    })
+    const orchestrator = new SwarmOrchestrator({
+      dir: swarmDir,
+      swarmId: 'unaddressed-guard',
+      workspaceRoot: root,
+      adapter,
+    })
+    swarms.push(orchestrator)
+
+    orchestrator.ensureCoordinator({ model: 'mock-fast' })
+    orchestrator.onTurnStart('coordinator')
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      brief: 'check policy',
+    })
+    await orchestrator.settleAfterTurn('coordinator')
+    orchestrator.onTurnEnd('coordinator')
+
+    orchestrator.onTurnStart('alpha')
+    await orchestrator.executeTool('alpha', 'read_board', { since: 0 })
+    const untagged = await orchestrator.executeTool('alpha', 'post_message', {
+      text: 'Shared decision summary with no mention',
+    })
+    expect(untagged['warnings']).toEqual([])
+
+    const firstStop = orchestrator.checkStop('alpha')
+    expect(firstStop).toMatchObject({
+      allow: false,
+      unread: [],
+      reason: 'unaddressed_post',
+    })
+    if (firstStop.allow) throw new Error('expected unaddressed_post block')
+    expect(firstStop.note).toContain(`#${String(untagged.seq)}`)
+    expect(firstStop.note).toContain('@coordinator')
+    expect(orchestrator.checkStop('alpha')).toEqual({ allow: true })
+    orchestrator.onTurnEnd('alpha')
+
+    orchestrator.onTurnStart('alpha')
+    await orchestrator.executeTool('alpha', 'post_message', {
+      text: 'Interim passive note before wrap-up',
+    })
+    await orchestrator.executeTool('alpha', 'post_message', {
+      text: '@coordinator final answer with mention',
+    })
+    expect(orchestrator.checkStop('alpha')).toEqual({ allow: true })
+    orchestrator.onTurnEnd('alpha')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    await orchestrator.executeTool('coordinator', 'read_board', { since: 0 })
+    await orchestrator.settleAfterTurn('coordinator')
+    orchestrator.onTurnEnd('coordinator')
+
+    orchestrator.onTurnStart('alpha')
+    await orchestrator.executeTool('alpha', 'read_board', { since: 0 })
+    await orchestrator.executeTool('alpha', 'post_message', {
+      text: 'Reply before parking without mention',
+    })
+    const blockedWait = await orchestrator.executeTool('alpha', 'swarm_wait', {
+      since: orchestrator.board.head,
+      mentions_only: true,
+    })
+    expect(blockedWait).toMatchObject({
+      ok: true,
+      parked: false,
+      blocked: true,
+      reason: 'unaddressed_post',
+      messages: [],
+    })
+    const secondWait = await orchestrator.executeTool('alpha', 'swarm_wait', {
+      since: orchestrator.board.head,
+      mentions_only: true,
+    })
+    expect(secondWait).toMatchObject({ ok: true, parked: true })
+    orchestrator.onTurnEnd('alpha')
+
+    orchestrator.onTurnStart('alpha')
+    await orchestrator.executeTool('alpha', 'post_message', {
+      text: '[checkpoint] halfway through refactoring',
+    })
+    expect(orchestrator.checkStop('alpha')).toEqual({ allow: true })
+
+    const warnedDone = await orchestrator.executeTool('alpha', 'post_message', {
+      text: '[done] finished without mention',
+    })
+    expect(warnedDone['warnings']).toHaveLength(1)
+    expect(orchestrator.checkStop('alpha')).toEqual({ allow: true })
+    orchestrator.onTurnEnd('alpha')
+
+    orchestrator.onTurnStart('coordinator', { userInitiated: true })
+    const deferred = await orchestrator.executeTool('coordinator', 'swarm_wait', {
+      since: orchestrator.board.head,
+      mentions_only: true,
+    })
+    expect(deferred).toMatchObject({ ok: true, deferred: true })
+    orchestrator.onTurnStart('alpha')
+    const warnedDuringDeferredPark = await orchestrator.executeTool('alpha', 'post_message', {
+      text: '[done] finished while coordinator is deferred-parking',
+    })
+    expect(warnedDuringDeferredPark['warnings']).toHaveLength(1)
+    await orchestrator.settleAfterTurn('coordinator')
+    orchestrator.onTurnEnd('coordinator')
+    orchestrator.onTurnEnd('alpha')
+
+    orchestrator.onTurnStart('alpha')
+    await orchestrator.executeTool('coordinator', 'post_message', {
+      text: '@alpha unread mention takes priority',
+    })
+    await orchestrator.executeTool('alpha', 'post_message', {
+      text: 'Note posted before reading mention',
+    })
+    const unreadPriorityStop = orchestrator.checkStop('alpha')
+    expect(unreadPriorityStop).toMatchObject({
+      allow: false,
+      unread: [{ text: '@alpha unread mention takes priority' }],
+    })
+    expect(unreadPriorityStop).not.toMatchObject({ reason: 'unaddressed_post' })
+    await orchestrator.executeTool('alpha', 'read_board', { since: 0 })
+
+    await orchestrator.executeTool('alpha', 'post_message', {
+      text: 'Note before self model switch',
+    })
+    await orchestrator.executeTool('alpha', 'swarm', {
+      action: 'model',
+      model: 'mock-backup',
+    })
+    expect(orchestrator.checkStop('alpha')).toEqual({ allow: true })
+  })
+
+  it('wakes a Turn-1 coordinator without boardToolsUnlocked using turn_end instead of park_guard', async () => {
+    const root = createTempDir()
+    dirs.push(root)
+    const swarmDir = join(root, 'swarm-turn1-settle')
+    const wakes: Array<{ readonly member: string; readonly reason: string }> = []
+    const adapter = new ScriptedSwarmAdapter({
+      swarmDir,
+      workspaceRoot: root,
+      models: ['mock-fast'],
+      onDeliverTurn: async (member, delivery) => {
+        wakes.push({ member: member.name, reason: delivery.reason })
+      },
+    })
+    const orchestrator = new SwarmOrchestrator({
+      dir: swarmDir,
+      swarmId: 'turn1-settle',
+      workspaceRoot: root,
+      adapter,
+    })
+    swarms.push(orchestrator)
+
+    orchestrator.ensureCoordinator({ model: 'mock-fast' })
+    orchestrator.onTurnStart('coordinator', { userInitiated: true })
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      brief: 'fast worker',
+    })
+    await orchestrator.executeTool('alpha', 'post_message', {
+      text: '@coordinator quick status before turn 1 ends',
+    })
+    expect(orchestrator.board.member('coordinator')?.boardToolsUnlocked).toBe(false)
+    expect(orchestrator.checkStop('coordinator')).toEqual({ allow: true })
+
+    const settled = await orchestrator.settleAfterTurn('coordinator')
+    expect(settled.action).toBe('woke')
+    expect(orchestrator.board.member('coordinator')?.last_park_blocked_seq).toBe(0)
+    expect(wakes.filter((entry) => entry.member === 'coordinator').at(-1)?.reason).toBe('turn_end')
+  })
 })

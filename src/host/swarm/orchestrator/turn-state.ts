@@ -8,6 +8,7 @@ import {
   type SwarmMemberRecord,
 } from '@shared'
 import type { SettleTurnResult, StopCheckResult, WakeEngine } from '@host/wake'
+import { isCoordinatorSilentOnUnaddressed, shouldTrackUnaddressedWorkerPost } from './helpers.ts'
 import type { SwarmWaitDeferredResult, SwarmWaitResult } from './tool-outcomes.ts'
 
 export interface TurnStartOptions {
@@ -39,6 +40,8 @@ interface MemberTurnState {
   selfModelSwitch: boolean
   deferredPark: boolean
   deferredMentionsOnly: boolean
+  unaddressedPostSeq: number | null
+  unaddressedPostWarnedSeq: number | null
 }
 
 function emptyTurnState(options: TurnStartOptions = {}): MemberTurnState {
@@ -51,6 +54,8 @@ function emptyTurnState(options: TurnStartOptions = {}): MemberTurnState {
     selfModelSwitch: false,
     deferredPark: false,
     deferredMentionsOnly: true,
+    unaddressedPostSeq: null,
+    unaddressedPostWarnedSeq: null,
   }
 }
 
@@ -79,13 +84,29 @@ export function buildDeferredWaitResult(): SwarmWaitDeferredResult {
 }
 
 export function executeSwarmWait(
-  deps: { readonly wake: WakeEngine; readonly turnState: TurnStateTracker },
+  deps: { readonly board: Board; readonly wake: WakeEngine; readonly turnState: TurnStateTracker },
   actor: SwarmMemberRecord,
   input: { readonly since: number; readonly mentions_only?: boolean | undefined },
 ): SwarmWaitResult {
   if (deps.turnState.shouldDeferCoordinatorWait(actor)) {
     deps.turnState.markDeferredPark(actor.name, input.mentions_only !== false)
     return buildDeferredWaitResult()
+  }
+  if (
+    !deps.turnState.hasSelfModelSwitch(actor.name) &&
+    deps.wake.unreadMentions(actor).length === 0
+  ) {
+    const note = deps.turnState.consumeUnaddressedPostWarning(deps.board, actor)
+    if (note !== null) {
+      return {
+        ok: true as const,
+        parked: false as const,
+        blocked: true as const,
+        reason: 'unaddressed_post' as const,
+        messages: [] as const,
+        note,
+      }
+    }
   }
   const result = deps.wake.park(actor.name, {
     since: input.since,
@@ -166,6 +187,54 @@ export class TurnStateTracker {
     }
   }
 
+  recordWorkerPost(
+    memberName: string,
+    seq: number,
+    outcome: {
+      readonly addressed: boolean
+      readonly checkpoint: boolean
+      readonly warned: boolean
+    },
+  ): void {
+    const state = this.ensure(memberName)
+    if (outcome.addressed) {
+      state.unaddressedPostSeq = null
+      state.unaddressedPostWarnedSeq = null
+      return
+    }
+    if (outcome.checkpoint) {
+      return
+    }
+    state.unaddressedPostSeq = seq
+    if (outcome.warned) {
+      state.unaddressedPostWarnedSeq = seq
+    }
+  }
+
+  consumeUnaddressedPostWarning(board: Board, actor: SwarmMemberRecord): string | null {
+    if (this.hasSelfModelSwitch(actor.name) || !shouldTrackUnaddressedWorkerPost(actor)) {
+      return null
+    }
+    const state = this.states.get(actor.name.toLowerCase())
+    if (
+      state === undefined ||
+      state.unaddressedPostSeq === null ||
+      state.unaddressedPostWarnedSeq === state.unaddressedPostSeq
+    ) {
+      return null
+    }
+    if (
+      !isCoordinatorSilentOnUnaddressed(board, {
+        coordinatorDeferredPark: this.deferredParkOf('coordinator').active,
+      })
+    ) {
+      return null
+    }
+    const seq = state.unaddressedPostSeq
+    state.unaddressedPostWarnedSeq = seq
+    return `Your post #${String(seq)} had no @mention, so nobody was woken (@coordinator is in mentions mode). Post a brief follow-up mentioning @coordinator or the next @peer if someone should act or reply; otherwise end your turn again to leave it as a passive note.`
+  }
+
   handlePreStep(
     deps: { readonly board: Board; readonly wake: WakeEngine; readonly isClosed: () => boolean },
     memberName: string,
@@ -210,9 +279,12 @@ export class TurnStateTracker {
     }
     const bypassParkGuard = options.bypassParkGuard ?? this.hasSelfModelSwitch(memberName)
     const deferred = this.deferredParkOf(memberName)
+    const boardToolsLocked =
+      getRoleCapabilities(current).requiresBoardToolUnlock && !current.boardToolsUnlocked
     const settled = await deps.wake.settleAfterTurn(memberName, {
       ...options,
       bypassParkGuard,
+      ...(boardToolsLocked ? { boardToolsLocked: true } : {}),
       ...(deferred.active
         ? { deferredPark: true, deferredMentionsOnly: deferred.mentionsOnly }
         : {}),
@@ -240,7 +312,22 @@ export class TurnStateTracker {
     ) {
       return { allow: true }
     }
-    return deps.wake.checkStop(memberName)
+    const wakeGuard = deps.wake.checkStop(memberName)
+    if (!wakeGuard.allow) {
+      return wakeGuard
+    }
+    if (member !== null) {
+      const note = this.consumeUnaddressedPostWarning(deps.board, member)
+      if (note !== null) {
+        return {
+          allow: false,
+          unread: [],
+          note,
+          reason: 'unaddressed_post',
+        }
+      }
+    }
+    return { allow: true }
   }
 }
 

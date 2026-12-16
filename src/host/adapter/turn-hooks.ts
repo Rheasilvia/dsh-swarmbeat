@@ -160,11 +160,15 @@ export function wireDshAgentLifecycle(
   )
 
   const unsubStop = agent.ctx.on('agent/turn-stopping', () =>
-    runtime.onTurnStopping(memberName, (note) => {
+    runtime.onTurnStopping(memberName, (note, reason) => {
+      const wakeReason = reason ?? 'park_guard'
       agent.steer(
         makeBoardWakeMessage(note, {
-          summary: 'Unread board mention requires read_board before waiting',
-          reason: 'park_guard',
+          summary:
+            wakeReason === 'unaddressed_post'
+              ? 'Unaddressed board post may require @mention before waiting'
+              : 'Unread board mention requires read_board before waiting',
+          reason: wakeReason,
         }),
       )
     }),

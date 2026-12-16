@@ -2,6 +2,7 @@ import type { SwarmMemberRecord } from '@shared'
 import type {
   PreStepContext,
   PreStepOutcome,
+  StopBlockReason,
   SwarmMemberPrompt,
   SwarmPromptTarget,
   SwarmToolExecutor,
@@ -16,7 +17,10 @@ export interface DshAdapterRuntime {
   readonly onTurnEnd?: (memberName: string) => void
   readonly onAssistantText?: (memberName: string, hasVisibleText: boolean) => void
   readonly onPreStep?: (memberName: string, context: PreStepContext) => PreStepOutcome | null
-  readonly onTurnStopping: (memberName: string, onBlocked: (note: string) => void) => Promise<void>
+  readonly onTurnStopping: (
+    memberName: string,
+    onBlocked: (note: string, reason?: StopBlockReason) => void,
+  ) => Promise<void>
   readonly onTurnError: (memberName: string, error: unknown) => Promise<void>
   readonly onTurnAborted: (memberName: string) => void
   readonly executeTool: SwarmToolExecutor

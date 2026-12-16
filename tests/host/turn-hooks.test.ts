@@ -1146,4 +1146,72 @@ describe('DSH turn hooks (DeferPark, self-switch bypass, head_hook, and Nudge)',
     ])
     expect(orchestrator.board.member('delta')!.last_nudged_seq).toBe(headBeforeWorkers)
   })
+
+  it('steers once with reason unaddressed_post when a worker stops after an untagged unaddressed post', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-unaddressed-hook-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = setupHookHarness(ctx, ws)
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootHandle = mock.createMockAgent('root-unaddressed-hook')
+    await mock.commands.get('beat')!.handler({
+      commandId: 'cmd-unaddressed-hook' as never,
+      agent: rootHandle.agent,
+      rawInput: 'verify unaddressed post steer reason',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const orchestrator = ctx.agySwarm.getSwarm('root-unaddressed-hook')!
+    emitTurnStart(rootHandle, 1)
+    await rootHandle.tools
+      .get('swarm')!
+      .execute(
+        { action: 'add', name: 'alpha', brief: 'answer the question' },
+        makeExecCtx(rootHandle.agent).execCtx,
+      )
+    await emitTurnStopping(rootHandle, 1)
+    emitTurnEnd(rootHandle, 1)
+
+    const alphaId = mock.activations[0]!.childId!
+    const alphaHandle = mock.agents.get(alphaId)!
+    emitTurnStart(alphaHandle, 1)
+
+    await alphaHandle.tools
+      .get('read_board')!
+      .execute({ since: 0 }, makeExecCtx(alphaHandle.agent).execCtx)
+    const postRes = await alphaHandle.tools
+      .get('post_message')!
+      .execute(
+        { text: 'Historical decision recorded without mention' },
+        makeExecCtx(alphaHandle.agent).execCtx,
+      )
+    expect(postRes).toMatchObject({ ok: true, warnings: [] })
+
+    await emitTurnStopping(alphaHandle, 1)
+    expect(alphaHandle.steered).toHaveLength(1)
+    expect(alphaHandle.steered[0]?.source).toMatchObject({
+      kind: 'agy-swarm/board-wake',
+      form: 'notice',
+      reason: 'unaddressed_post',
+    })
+    expect(orchestrator.board.member('alpha')?.status).toBe('working')
+
+    await emitTurnStopping(alphaHandle, 1)
+    expect(alphaHandle.steered).toHaveLength(1)
+    expect(orchestrator.board.member('alpha')?.status).toBe('waiting')
+  })
 })

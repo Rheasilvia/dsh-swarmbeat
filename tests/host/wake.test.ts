@@ -682,3 +682,27 @@ it('keeps an unaccepted wake unread and retries it on the next mention', async (
   expect(board.member('alpha')?.last_nudged_seq).toBe(2)
   wake.close()
 })
+
+it('wakes a Turn-1 boardToolsLocked member with turn_end rather than park_guard', async () => {
+  const { board, engine, woke } = await setupWake(['alpha'])
+  board.transitionMember('coordinator', { type: 'start_turn' })
+  board.transitionMember('alpha', { type: 'start_turn' })
+  await board.append({ agent: 'alpha', text: '@coordinator completed first slice' })
+  expect(board.member('coordinator')?.boardToolsUnlocked).toBe(false)
+
+  const settled = await engine.settleAfterTurn('coordinator', { boardToolsLocked: true })
+  expect(settled.action).toBe('woke')
+  expect(board.member('coordinator')?.last_park_blocked_seq).toBe(0)
+  expect(woke.filter((entry) => entry.name === 'coordinator')).toMatchObject([
+    {
+      name: 'coordinator',
+      delivery: {
+        reason: 'turn_end',
+        seqs: [1],
+      },
+    },
+  ])
+
+  engine.close()
+  board.close()
+})

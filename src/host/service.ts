@@ -45,7 +45,7 @@ function createSwarmRuntimeBridge(orchestrator: SwarmOrchestrator): DshAdapterRu
     onTurnStopping: (memberName, onBlocked) => {
       const guard = orchestrator.checkStop(memberName)
       if (!guard.allow) {
-        onBlocked(guard.note)
+        onBlocked(guard.note, guard.reason)
         return Promise.resolve()
       }
       return orchestrator.settleAfterTurn(memberName).then(() => undefined)

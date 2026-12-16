@@ -171,21 +171,18 @@ export function hasTaskAssignmentThisRound(
     )
 }
 
-export function shouldWarnUnaddressedPost(
-  board: Board,
-  actor: SwarmMemberRecord,
-  text: string,
-): boolean {
-  if (
-    actor.role === 'coordinator' ||
-    isAuxiliaryMember(actor) ||
-    !/^\s*\[(done|stall|quota)\]/i.test(text)
-  ) {
-    return false
-  }
+export function isCheckpointPost(text: string): boolean {
+  return /^\s*\[checkpoint\]/i.test(text)
+}
+
+export function shouldTrackUnaddressedWorkerPost(actor: SwarmMemberRecord): boolean {
+  return actor.role !== 'coordinator' && !isAuxiliaryMember(actor)
+}
+
+export function hasEffectiveBoardMention(board: Board, actorName: string, text: string): boolean {
   const liveOtherRoster = board
     .allMembers()
-    .filter((member) => !member.killed && member.name !== actor.name)
+    .filter((member) => !member.killed && member.name !== actorName)
     .map((member) => member.name)
   const activeChannels = board
     .listChannels()
@@ -195,16 +192,35 @@ export function shouldWarnUnaddressedPost(
     roster: liveOtherRoster,
     channels: activeChannels,
   })
-  if (effective.names.length > 0 || effective.all || effective.channels.length > 0) {
-    return false
-  }
+  return effective.names.length > 0 || effective.all || effective.channels.length > 0
+}
+
+export function isCoordinatorSilentOnUnaddressed(
+  board: Board,
+  options?: { readonly coordinatorDeferredPark?: boolean },
+): boolean {
   const coordinator = board.coordinator()
   return (
     coordinator !== null &&
     !coordinator.finished &&
     coordinator.wake_mode !== 'anything' &&
-    deriveMemberState(coordinator) !== 'working'
+    (deriveMemberState(coordinator) !== 'working' || options?.coordinatorDeferredPark === true)
   )
+}
+
+export function shouldWarnUnaddressedPost(
+  board: Board,
+  actor: SwarmMemberRecord,
+  text: string,
+  options?: { readonly coordinatorDeferredPark?: boolean },
+): boolean {
+  if (!shouldTrackUnaddressedWorkerPost(actor) || !/^\s*\[(done|stall|quota)\]/i.test(text)) {
+    return false
+  }
+  if (hasEffectiveBoardMention(board, actor.name, text)) {
+    return false
+  }
+  return isCoordinatorSilentOnUnaddressed(board, options)
 }
 
 export function resolveWorkerPromptChannels(

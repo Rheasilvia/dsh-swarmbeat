@@ -298,6 +298,8 @@ const BOARD_TOOL_COMMANDS: {
           wake: ctx.wake,
           lifecycle: ctx.lifecycle,
           hasPendingAdds: () => ctx.spawner.hasPendingAdds(),
+          coordinatorDeferredPark: ctx.turnState.deferredParkOf('coordinator').active,
+          onWorkerPost: (name, seq, outcome) => ctx.turnState.recordWorkerPost(name, seq, outcome),
         },
         actor,
         input,

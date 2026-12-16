@@ -155,19 +155,21 @@ export async function settleMemberAfterTurn(
     }
     return { action: 'parked', bypassed: true }
   }
-  const guard = checkMemberStop(deps, member.name)
-  if (!guard.allow) {
-    const lastUnread = guard.unread[guard.unread.length - 1]
-    const delivered = await deps.wake(member.name, {
-      reason: 'park_guard',
-      triggerSeq: lastUnread?.seq ?? null,
-    })
-    if (!delivered) return { action: 'none' }
-    return {
-      action: 'woke',
-      blocked: true,
-      messages: guard.unread,
-      note: guard.note,
+  if (options.boardToolsLocked !== true) {
+    const guard = checkMemberStop(deps, member.name)
+    if (!guard.allow) {
+      const lastUnread = guard.unread[guard.unread.length - 1]
+      const delivered = await deps.wake(member.name, {
+        reason: 'park_guard',
+        triggerSeq: lastUnread?.seq ?? null,
+      })
+      if (!delivered) return { action: 'none' }
+      return {
+        action: 'woke',
+        blocked: true,
+        messages: guard.unread,
+        note: guard.note,
+      }
     }
   }
   if (options.deferredPark === true) {

@@ -22,7 +22,10 @@ import type {
 } from './command-schemas.ts'
 import {
   expandKillMemberTargets,
+  hasEffectiveBoardMention,
+  isCheckpointPost,
   resolveRequestedModel,
+  shouldTrackUnaddressedWorkerPost,
   shouldWarnUnaddressedPost,
 } from './helpers.ts'
 import type { SwarmLifecycle } from './lifecycle.ts'
@@ -270,6 +273,16 @@ export async function executeBoardPost(
     readonly wake: WakeEngine
     readonly lifecycle: SwarmLifecycle
     readonly hasPendingAdds: () => boolean
+    readonly coordinatorDeferredPark?: boolean
+    readonly onWorkerPost?: (
+      memberName: string,
+      seq: number,
+      outcome: {
+        readonly addressed: boolean
+        readonly checkpoint: boolean
+        readonly warned: boolean
+      },
+    ) => void
   },
   actor: SwarmMemberRecord,
   input: z.infer<typeof PostMessageArgsSchema>,
@@ -315,10 +328,20 @@ export async function executeBoardPost(
       '[done] line was not treated as completion because it contains a mention or channel mention; remove @ mentions to finish the swarm',
     )
   }
-  if (shouldWarnUnaddressedPost(deps.board, actor, input.text)) {
-    warnings.push(
-      'No member was @mentioned; @coordinator is parked in mentions mode and will not wake from this post. Post a follow-up mentioning @coordinator (or the next @peer) if someone should act now.',
-    )
+  if (shouldTrackUnaddressedWorkerPost(actor)) {
+    const addressed = hasEffectiveBoardMention(deps.board, actor.name, input.text)
+    const checkpoint = isCheckpointPost(input.text)
+    const warned =
+      !addressed &&
+      shouldWarnUnaddressedPost(deps.board, actor, input.text, {
+        coordinatorDeferredPark: deps.coordinatorDeferredPark === true,
+      })
+    if (warned) {
+      warnings.push(
+        'No member was @mentioned; @coordinator is parked in mentions mode and will not wake from this post. Post a follow-up mentioning @coordinator (or the next @peer) if someone should act now.',
+      )
+    }
+    deps.onWorkerPost?.(actor.name, posted.seq, { addressed, checkpoint, warned })
   }
   const current = deps.board.member(actor.name) ?? actor
   if (current.last_read_seq < posted.seq) {
