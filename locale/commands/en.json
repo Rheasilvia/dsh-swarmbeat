@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "SwarmBeat commands",
-    "description": "Registers the /beat command for root sessions."
+    "description": "Registers the /swarmit command (and deprecated /beat alias) for root sessions."
   }
 }

@@ -26,6 +26,7 @@ import {
   isMonitorName,
   isNarratorMember,
   isNarratorName,
+  isSwarmRegisteredCommand,
   isValidChannelName,
   isValidMemberName,
   isVerifierName,
@@ -46,10 +47,14 @@ import {
   SWARM_ACTION_NAMES,
   SWARM_CHANNEL_OPS,
   SWARM_DEFAULT_PAGE_BYTES,
+  SWARM_DEPRECATED_COMMAND,
+  SWARM_DISPLAY_COMMANDS,
   SWARM_MAX_LIVE_WORKERS_DEFAULT,
   SWARM_MAX_POST_BYTES,
   SWARM_MEMBER_ROLES,
   SWARM_MEMBER_STATES,
+  SWARM_PRIMARY_COMMAND,
+  SWARM_REGISTERED_COMMANDS,
   SWARM_SILENT_USER_WAIT_REMINDER,
   SWARM_SILENT_USER_WAIT_REMINDER_MARKER,
   SWARM_TOOL_NAMES,
@@ -66,8 +71,10 @@ import {
   type NativeMemberRecord,
   type SwarmActionName,
   type SwarmChannelOp,
+  type SwarmDisplayCommand,
   type SwarmMemberRecord,
   type SwarmMemberRole,
+  type SwarmRegisteredCommand,
   type SwarmWorkspaceMode,
 } from '@shared'
 import { assembleSystemPrompt, buildMonitorTickPrompt, buildSystemPrompt } from '@shared/prompts'
@@ -81,6 +88,16 @@ describe('protocol package', () => {
     expect(SWARM_MEMBER_ROLES).toEqual(['coordinator', 'worker', 'monitor', 'narrator'])
     expect(SWARM_MEMBER_STATES).toEqual(['working', 'waiting', 'stopped', 'killed'])
     expect(SWARM_WORKSPACE_MODES).toEqual(['inherit', 'share', 'branch'])
+    expect(SWARM_PRIMARY_COMMAND).toBe('swarmit')
+    expect(SWARM_DEPRECATED_COMMAND).toBe('beat')
+    expect(SWARM_REGISTERED_COMMANDS).toEqual(['swarmit', 'beat'])
+    expect(SWARM_DISPLAY_COMMANDS).toEqual(['swarmit', 'beat', 'agy-swarm'])
+    expect(isSwarmRegisteredCommand('swarmit')).toBe(true)
+    expect(isSwarmRegisteredCommand('beat')).toBe(true)
+    expect(isSwarmRegisteredCommand('agy-swarm')).toBe(false)
+    expect(isSwarmRegisteredCommand(undefined)).toBe(false)
+    expectTypeOf<SwarmRegisteredCommand>().toEqualTypeOf<'swarmit' | 'beat'>()
+    expectTypeOf<SwarmDisplayCommand>().toEqualTypeOf<'swarmit' | 'beat' | 'agy-swarm'>()
     expect(NATIVE_MEMBER_KEYS).toHaveLength(15)
     expectTypeOf<keyof NativeMemberRecord>().toEqualTypeOf<(typeof NATIVE_MEMBER_KEYS)[number]>()
     expectTypeOf<SwarmMemberRole>().toEqualTypeOf<

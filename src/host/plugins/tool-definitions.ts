@@ -7,6 +7,7 @@ import {
 import {
   SWARM_ACTION_NAMES,
   SWARM_CHANNEL_OPS,
+  SWARM_PRIMARY_COMMAND,
   SWARM_TOOL_NAMES,
   SWARM_WORKSPACE_MODES,
   type SwarmToolName,
@@ -210,7 +211,7 @@ export function buildSwarmToolsForMember(
         enum: actionNames,
         description:
           memberName === 'coordinator'
-            ? 'Swarm action to perform. During /beat, use add to launch a task worker (or check status on reopened rounds before reassigning an existing owner via post_message @name); never poll status while waiting.'
+            ? `Swarm action to perform. During /${SWARM_PRIMARY_COMMAND}, use add to launch a task worker (or check status on reopened rounds before reassigning an existing owner via post_message @name); never poll status while waiting.`
             : 'Swarm action to perform.',
       },
       name: { type: 'string', description: 'Worker or group name.' },

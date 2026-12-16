@@ -36,7 +36,7 @@ Use these terms consistently in design decisions, specifications, code, and test
 - **Revive** — Return a stopped member to active service through a mention, for example after a process restart.
 - **Reuse** — Give follow-up work to an existing **Worker** in its current session, preserving its identity and history.
 - **Finished** — The state entered when the **Coordinator** posts `[done]` without a mention. Waiting ends, remaining ordinary workers stop, root tool restrictions lift, and the **Swarm Status Bar** closes.
-- **Reopen** — Resume a finished swarm in the same root session with `/beat`. The **Board** retains its sequence and gains a `[reopened]` separator.
+- **Reopen** — Resume a finished swarm in the same root session with `/swarmit` (or the deprecated `/beat` alias). The **Board** retains its sequence and gains a `[reopened]` separator regardless of which command started or reopened the swarm.
 
 ## Context handoff
 
@@ -59,7 +59,7 @@ Use these terms consistently in design decisions, specifications, code, and test
 
 ## DeepSeek Harness integration
 
-- **SwarmBeat** — The plugin distributed as `dsh-swarmbeat` from [Rheasilvia/dsh-swarmbeat](https://github.com/Rheasilvia/dsh-swarmbeat). See [ADR-0015](docs/adr/0015-beat-command-and-legacy-session-history.md) for historical sessions.
+- **SwarmBeat** — The plugin distributed as `dsh-swarmbeat` from [Rheasilvia/dsh-swarmbeat](https://github.com/Rheasilvia/dsh-swarmbeat). See [ADR-0023](docs/adr/0023-swarmit-command-and-beat-compatibility.md) for the current activation command and historical session compatibility.
 - **Declared Compatibility Range** — The semver range in `package.json` (`engines.dsh` and host `peerDependencies`) defining which DSH versions may load SwarmBeat without blocking startup.
 - **Verified Host Matrix** — The pinned set of concrete DSH anchor versions and commits built and exercised end-to-end by candidate and release verification.
 - **Bundle** — An installable npm package that contributes Cordis configuration to a **Profile** through `dsh.bundle.patch`.
@@ -68,14 +68,14 @@ Use these terms consistently in design decisions, specifications, code, and test
 - **Seam** — A boundary where an implementation can be replaced without changing its callers.
 - **Dynamic Client Plugin** — A browser plugin that declares `dsh.client.platform` as `web` and loads on demand through the host module loader.
 - **Slot** — A DSH extension point where a client plugin registers or injects a view.
-- **Swarm activation command** (`/beat`) — The root-session command that starts or reopens a swarm, prepares the **Board**, and enables **Coordinator** tools. Historical `/agy-swarm` entries remain viewable.
+- **Swarm activation command** (`/swarmit`) — The primary root-session command that starts or reopens a swarm, prepares the **Board**, and enables **Coordinator** tools. `/beat` remains registered as a deprecated compatibility alias, and historical `/beat` and `/agy-swarm` entries remain viewable.
 - **SwarmAgentAdapter** — The **Seam** between swarm orchestration and the runtime that creates and drives member sessions.
 - **Session Projection** (`agySwarm`) — A read-only summary of swarm and member state attached to the root session for Web and Desktop clients.
 - **Read-only connection bridge** (`connection.fetch`) — The authenticated HTTP and server-sent event channel that delivers board queries and updates to Web and Desktop clients.
 - **Board Wake Notice** — A collapsible notification that delivers board activity within the current conversation group and identifies the **Board** as its source.
 - **Swarm Status Bar** — The live display above the composer that shows active members, recent board activity, and a shortcut to the **Board**.
 - **Derived Overview** — A read-only progress summary computed from the current snapshot and **Board** when no **Narrator** maintains an overview.
-- **Command Pill** — An inline badge for a leading `/beat` or historical `/agy-swarm` command that opens the corresponding **Board**.
+- **Command Pill** — An inline badge for a leading `/swarmit`, `/beat`, or historical `/agy-swarm` command that opens the corresponding **Board**.
 - **Graph Replay** — A view of the communication graph at successive **Board** entries, including targeted mentions, broadcasts, and messages without mentions.
 - **Wake Coalescing** — Grouping closely spaced mentions into one delivery to the **Coordinator** while preserving all unread messages.
 - **Silent Checkpoint** — A historical **Worker** progress report marked `[checkpoint]` without `@coordinator`. Current prompts omit routine `[checkpoint]` status posts, while board views continue recognizing historical `[checkpoint]` entries.

@@ -2,10 +2,12 @@ import type {
   SWARM_ACTION_NAMES,
   SWARM_ADD_ERROR_CODES,
   SWARM_CHANNEL_OPS,
+  SWARM_DISPLAY_COMMANDS,
   SWARM_MEMBER_PHASES,
   SWARM_MEMBER_ROLES,
   SWARM_MEMBER_STATES,
   SWARM_PROMPT_VARIANTS,
+  SWARM_REGISTERED_COMMANDS,
   SWARM_TOOL_NAMES,
   SWARM_WAKE_MODES,
   SWARM_WORKSPACE_MODES,
@@ -22,6 +24,8 @@ export type SwarmToolName = (typeof SWARM_TOOL_NAMES)[number]
 export type SwarmActionName = (typeof SWARM_ACTION_NAMES)[number]
 export type SwarmChannelOp = (typeof SWARM_CHANNEL_OPS)[number]
 export type SwarmAddErrorCode = (typeof SWARM_ADD_ERROR_CODES)[number]
+export type SwarmRegisteredCommand = (typeof SWARM_REGISTERED_COMMANDS)[number]
+export type SwarmDisplayCommand = (typeof SWARM_DISPLAY_COMMANDS)[number]
 
 export interface WorkspaceDescriptor {
   readonly kind: SwarmWorkspaceMode

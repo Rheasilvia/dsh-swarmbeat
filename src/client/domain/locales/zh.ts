@@ -1,7 +1,7 @@
 export const zh = {
   'section.title': 'Swarm 协同',
   'section.emptyTitle': '尚未激活 Swarm',
-  'section.emptyHint': '运行 /beat [目标] 以开启多智能体协同消息板。',
+  'section.emptyHint': '运行 /swarmit [目标] 以开启多智能体协同消息板。',
   'section.openBoard': '打开 Swarm 看板',
   'section.finished': '已完成',
   'section.active': '运行中',
@@ -106,7 +106,7 @@ export const zh = {
   'chat.commandTitle': 'Swarm 协作启动',
   'chat.commandRunning': '正在启动协作组…',
   'chat.commandDone': '已激活 Swarm 协作',
-  'chat.commandHint': '输入 /beat [目标] 开始分工。',
+  'chat.commandHint': '输入 /swarmit [目标] 开始分工。',
   'chat.commandFailed': 'Swarm 启动失败',
   'chat.tool.swarm': 'Swarm 管理',
   'chat.tool.postMessage': '消息板发布',

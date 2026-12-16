@@ -1,6 +1,6 @@
 # 0015. The `/beat` command and legacy session history
 
-- **Status**: Accepted
+- **Status**: Superseded by [ADR-0023](0023-swarmit-command-and-beat-compatibility.md)
 - **Date**: 2026-12-12
 
 ## Context

@@ -36,6 +36,7 @@ describe('SwarmPlaygroundWorkbench and playground preferences', () => {
   it('simulates sync mode error and retry recovery', async () => {
     const user = userEvent.setup()
     render(<SwarmPlaygroundWorkbench initialLocale="en" />)
+    expect(screen.getByRole('button', { name: '/swarmit' })).toBeInTheDocument()
     const syncSelect = screen.getByRole('combobox', { name: 'Sync State' })
     await user.selectOptions(syncSelect, 'error')
     expect(screen.getByTestId('swarm-board-error')).toBeInTheDocument()

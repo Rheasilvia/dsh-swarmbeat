@@ -19,6 +19,19 @@ export const SWARM_MEMBER_PHASES = [
 export const SWARM_WAKE_MODES = ['working', 'mentions', 'anything'] as const
 export const SWARM_WORKSPACE_MODES = ['inherit', 'share', 'branch'] as const
 export const SWARM_PROMPT_VARIANTS = ['base', 'coordination', 'sizing'] as const
+export const SWARM_PRIMARY_COMMAND = 'swarmit'
+export const SWARM_DEPRECATED_COMMAND = 'beat'
+export const SWARM_REGISTERED_COMMANDS = [SWARM_PRIMARY_COMMAND, SWARM_DEPRECATED_COMMAND] as const
+export const SWARM_DISPLAY_COMMANDS = [...SWARM_REGISTERED_COMMANDS, 'agy-swarm'] as const
+
+const REGISTERED_COMMAND_SET = new Set<string>(SWARM_REGISTERED_COMMANDS)
+
+export function isSwarmRegisteredCommand(
+  raw: unknown,
+): raw is (typeof SWARM_REGISTERED_COMMANDS)[number] {
+  return typeof raw === 'string' && REGISTERED_COMMAND_SET.has(raw)
+}
+
 export const SWARM_TOOL_NAMES = ['swarm', 'post_message', 'read_board', 'swarm_wait'] as const
 export const SWARM_ACTION_NAMES = [
   'status',

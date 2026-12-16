@@ -3,6 +3,12 @@ import { join } from 'node:path'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import {
+  isSwarmRegisteredCommand,
+  SWARM_PRIMARY_COMMAND,
+  SWARM_REGISTERED_COMMANDS,
+  type SwarmRegisteredCommand,
+} from '@shared'
 import { DshAgentAdapter, type DshAdapterRuntime } from '@host/adapter'
 import { Board } from '@host/board'
 import { SwarmOrchestrator } from '@host/swarm'
@@ -132,12 +138,19 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
   async activateForAgent(
     rootAgent: Agent,
     rawGoal = '',
+    commandName: SwarmRegisteredCommand = SWARM_PRIMARY_COMMAND,
   ): Promise<{ readonly swarmId: string; readonly orchestrator: SwarmOrchestrator }> {
     if (!this.pluginConfig.enabled) {
       throw new Error('SwarmBeat plugin is disabled in configuration')
     }
+    if (!isSwarmRegisteredCommand(commandName)) {
+      const candidate: unknown = commandName
+      throw new Error(
+        `Unsupported SwarmBeat command "${String(candidate)}". Expected one of: ${SWARM_REGISTERED_COMMANDS.map((name) => `/${name}`).join(', ')}.`,
+      )
+    }
     if (!this.isRootSession(rootAgent)) {
-      throw new Error('/beat can only be activated from a root session.')
+      throw new Error(`/${SWARM_PRIMARY_COMMAND} can only be activated from a root session.`)
     }
 
     const sessionId = rootAgent.id
@@ -148,7 +161,7 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
     }
     try {
       const { orchestrator } = await activation
-      this.enqueueCoordinatorGoal(rootAgent, rawGoal)
+      this.enqueueCoordinatorGoal(rootAgent, rawGoal, commandName)
       return { swarmId: orchestrator.swarmId, orchestrator }
     } finally {
       if (this.activations.get(sessionId) === activation) this.activations.delete(sessionId)
@@ -237,12 +250,16 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
     return true
   }
 
-  private enqueueCoordinatorGoal(rootAgent: Agent, rawGoal: string): void {
+  private enqueueCoordinatorGoal(
+    rootAgent: Agent,
+    rawGoal: string,
+    commandName: SwarmRegisteredCommand,
+  ): void {
     const trimmed = rawGoal.trim()
     if (trimmed.length === 0) return
     rootAgent.followup(
       createUserMessage({
-        content: [{ type: 'text', text: `/beat ${trimmed}` }],
+        content: [{ type: 'text', text: `/${commandName} ${trimmed}` }],
         source: { kind: 'user' },
       }),
     )

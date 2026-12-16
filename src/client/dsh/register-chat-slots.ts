@@ -5,7 +5,7 @@ import type {
 } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { createElement, type ReactNode } from 'react'
-import { SWARM_TOOL_NAMES } from '@shared'
+import { SWARM_DISPLAY_COMMANDS, SWARM_TOOL_NAMES, type SwarmDisplayCommand } from '@shared'
 import { isStrictLegacyBoardWakeEnvelope } from '@client/domain/board-wake-parser'
 import { SWARM_LOCALE_NAMESPACE } from '@client/domain/locales'
 import { SwarmCommandCard, SwarmToolCard } from '@client/features/chat/SwarmChatCards'
@@ -24,12 +24,11 @@ import {
 
 const SWARM_COMMAND_RULE_ID = 'agy-swarm-command' as const
 const SWARM_LEGACY_WAKE_RULE_ID = 'agy-swarm-board-wake' as const
-const SWARM_DISPLAY_COMMANDS = ['beat', 'agy-swarm'] as const
 
 declare module '@deepseek-ai/dsh-client-ui-conversation/client' {
   interface UserTextDataMap {
     'agy-swarm-command': {
-      readonly name: (typeof SWARM_DISPLAY_COMMANDS)[number]
+      readonly name: SwarmDisplayCommand
     }
     'agy-swarm-board-wake': {
       readonly kind: 'board-wake'
