@@ -1,6 +1,9 @@
 import { join, resolve } from 'node:path'
 import z from '@deepseek-ai/schemastery'
 import {
+  SWARM_MAX_LIVE_WORKERS_MAX,
+  SWARM_MAX_LIVE_WORKERS_MIN,
+  SWARM_PLUGIN_CONFIG_DEFAULTS,
   SWARM_PROMPT_VARIANTS,
   SWARM_WORKSPACE_MODES,
   type SwarmPromptVariant,
@@ -16,26 +19,101 @@ export interface SwarmPluginConfig {
   readonly variant: SwarmPromptVariant
 }
 
+export interface SwarmVolatileRef<T> {
+  get(): T
+}
+
+export type SwarmVolatilePluginConfig = {
+  readonly [K in keyof SwarmPluginConfig]: SwarmVolatileRef<SwarmPluginConfig[K]>
+}
+
+export type SwarmPluginConfigSource = {
+  readonly [K in keyof SwarmPluginConfig]:
+    SwarmPluginConfig[K] | SwarmVolatileRef<SwarmPluginConfig[K]>
+}
+
 export type SwarmPluginConfigInput = Partial<SwarmPluginConfig>
 
-export const SwarmPluginConfigSchema: z<SwarmPluginConfigInput, SwarmPluginConfig> = z.object({
-  enabled: z.boolean().default(true),
-  dataDir: z.string().default('.swarm-data'),
-  maxLiveWorkers: z.natural().min(1).max(32).default(8),
-  defaultWorkspaceMode: z.union([...SWARM_WORKSPACE_MODES]).default('inherit'),
-  channels: z.boolean().default(true),
-  variant: z.union([...SWARM_PROMPT_VARIANTS]).default('base'),
-})
+export const SwarmPluginConfigSchema: z<SwarmPluginConfigInput, SwarmVolatilePluginConfig> =
+  z.object({
+    enabled: z
+      .boolean()
+      .default(SWARM_PLUGIN_CONFIG_DEFAULTS.enabled)
+      .description('Enable /swarmit and /beat activations in root sessions.')
+      .volatile(),
+    dataDir: z
+      .string()
+      .default(SWARM_PLUGIN_CONFIG_DEFAULTS.dataDir)
+      .description('Directory for newly activated swarm boards and state.')
+      .volatile(),
+    maxLiveWorkers: z
+      .natural()
+      .min(SWARM_MAX_LIVE_WORKERS_MIN)
+      .max(SWARM_MAX_LIVE_WORKERS_MAX)
+      .default(SWARM_PLUGIN_CONFIG_DEFAULTS.maxLiveWorkers)
+      .description('Maximum concurrent live workers per swarm (1-32).')
+      .volatile(),
+    defaultWorkspaceMode: z
+      .union([...SWARM_WORKSPACE_MODES])
+      .default(SWARM_PLUGIN_CONFIG_DEFAULTS.defaultWorkspaceMode)
+      .description('Default workspace mode for fresh workers omitting workspace.')
+      .volatile(),
+    channels: z
+      .boolean()
+      .default(SWARM_PLUGIN_CONFIG_DEFAULTS.channels)
+      .description('Enable board channels for newly activated swarms.')
+      .volatile(),
+    variant: z
+      .union([...SWARM_PROMPT_VARIANTS])
+      .default(SWARM_PLUGIN_CONFIG_DEFAULTS.variant)
+      .description('Coordinator prompt variant for newly activated swarms.')
+      .volatile(),
+  })
 
-export function resolveSwarmRootDir(config: SwarmPluginConfig, rootSessionId: string): string {
+function isVolatileConfigRef<T>(value: unknown): value is SwarmVolatileRef<T> {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'get' in value &&
+    typeof (value as { readonly get?: unknown }).get === 'function'
+  )
+}
+
+function unwrapConfigField<T>(value: T | SwarmVolatileRef<T> | undefined, fallback: T): T {
+  const resolved = isVolatileConfigRef<T | undefined>(value) ? value.get() : value
+  return resolved !== undefined ? resolved : fallback
+}
+
+export function readSwarmPluginConfig(source: SwarmPluginConfigSource): SwarmPluginConfig {
+  return {
+    enabled: unwrapConfigField(source.enabled, SWARM_PLUGIN_CONFIG_DEFAULTS.enabled),
+    dataDir: unwrapConfigField(source.dataDir, SWARM_PLUGIN_CONFIG_DEFAULTS.dataDir),
+    maxLiveWorkers: unwrapConfigField(
+      source.maxLiveWorkers,
+      SWARM_PLUGIN_CONFIG_DEFAULTS.maxLiveWorkers,
+    ),
+    defaultWorkspaceMode: unwrapConfigField(
+      source.defaultWorkspaceMode,
+      SWARM_PLUGIN_CONFIG_DEFAULTS.defaultWorkspaceMode,
+    ),
+    channels: unwrapConfigField(source.channels, SWARM_PLUGIN_CONFIG_DEFAULTS.channels),
+    variant: unwrapConfigField(source.variant, SWARM_PLUGIN_CONFIG_DEFAULTS.variant),
+  }
+}
+
+export function resolveSwarmRootDir(
+  config: SwarmPluginConfigSource,
+  rootSessionId: string,
+): string {
+  const { dataDir } = readSwarmPluginConfig(config)
   const safeId = rootSessionId.replace(/[^a-zA-Z0-9._-]/g, '_') || 'root'
   const envHome = process.env['DSH_HOME']
   if (
-    config.dataDir === '.swarm-data' &&
+    dataDir === SWARM_PLUGIN_CONFIG_DEFAULTS.dataDir &&
     typeof envHome === 'string' &&
     envHome.trim().length > 0
   ) {
     return join(resolve(envHome), 'agy-swarm', safeId)
   }
-  return join(resolve(config.dataDir), safeId)
+  return join(resolve(dataDir), safeId)
 }

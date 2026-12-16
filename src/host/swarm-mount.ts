@@ -3,8 +3,11 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { buildRestartRecoveryNotice } from '@shared'
 import { DshAgentAdapter, type DshAdapterRuntime } from '@host/adapter'
 import { SwarmOrchestrator } from '@host/swarm'
-import type { SwarmPluginConfig } from './config.ts'
-import { resolveSwarmRootDir } from './config.ts'
+import {
+  readSwarmPluginConfig,
+  resolveSwarmRootDir,
+  type SwarmPluginConfigSource,
+} from './config.ts'
 import { lookupOptionalService } from './dsh-compat.ts'
 
 export interface SwarmEntry {
@@ -79,18 +82,19 @@ function resolveWorkspaceRoot(ctx: Context, agent: Agent): string {
 
 export async function mountSwarmEntry(deps: {
   readonly ctx: Context
-  readonly pluginConfig: SwarmPluginConfig
+  readonly pluginConfig: SwarmPluginConfigSource
   readonly rootAgent: Agent
   readonly autoRehydrate: boolean
   readonly isInactiveRoot: () => boolean
   readonly onChildRegistered: (childId: string) => void
   readonly onChildUnregistered: (childId: string) => void
 }): Promise<SwarmEntry | null> {
-  const rootDir = resolveSwarmRootDir(deps.pluginConfig, deps.rootAgent.id)
+  const currentConfig = readSwarmPluginConfig(deps.pluginConfig)
+  const rootDir = resolveSwarmRootDir(currentConfig, deps.rootAgent.id)
   const workspaceRoot = resolveWorkspaceRoot(deps.ctx, deps.rootAgent)
   const swarmId = deps.rootAgent.id
   const adapter = new DshAgentAdapter(deps.ctx, deps.rootAgent, {
-    channels: deps.pluginConfig.channels,
+    channels: currentConfig.channels,
     onChildRegistered: deps.onChildRegistered,
     onChildUnregistered: deps.onChildUnregistered,
   })
@@ -98,10 +102,12 @@ export async function mountSwarmEntry(deps: {
     dir: rootDir,
     swarmId,
     workspaceRoot,
-    defaultWorkspaceMode: deps.pluginConfig.defaultWorkspaceMode,
-    maxLiveWorkers: deps.pluginConfig.maxLiveWorkers,
-    channels: deps.pluginConfig.channels,
-    variant: deps.pluginConfig.variant,
+    defaultWorkspaceMode: currentConfig.defaultWorkspaceMode,
+    maxLiveWorkers: currentConfig.maxLiveWorkers,
+    getDefaultWorkspaceMode: () => readSwarmPluginConfig(deps.pluginConfig).defaultWorkspaceMode,
+    getMaxLiveWorkers: () => readSwarmPluginConfig(deps.pluginConfig).maxLiveWorkers,
+    channels: currentConfig.channels,
+    variant: currentConfig.variant,
     coordinatorCoalesceMs: 1_200,
     openBoardCommand: '',
     adapter,

@@ -3,18 +3,25 @@ import type {
   UserTextNodeProps,
   UserTextRule,
 } from '@deepseek-ai/dsh-client-ui-conversation/client'
-import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { createElement, type ReactNode } from 'react'
+import type {
+  InjectFace,
+  PropsLocale,
+  PropsRuntime,
+  Translate,
+} from '@deepseek-ai/dsh-client-ui-slots/client'
+import { createElement, useSyncExternalStore, type ReactNode } from 'react'
 import { SWARM_DISPLAY_COMMANDS, SWARM_TOOL_NAMES, type SwarmDisplayCommand } from '@shared'
 import { isStrictLegacyBoardWakeEnvelope } from '@client/domain/board-wake-parser'
-import { SWARM_LOCALE_NAMESPACE } from '@client/domain/locales'
+import { SWARM_LOCALE_NAMESPACE, type SwarmLocaleKey } from '@client/domain/locales'
 import { SwarmCommandCard, SwarmToolCard } from '@client/features/chat/SwarmChatCards'
 import { SwarmCommandPill } from '@client/features/chat/SwarmCommandPill'
 import { SwarmLegacyWakeBubble } from '@client/features/chat/SwarmLegacyWakeBubble'
 import { SwarmTurnTriggerView } from '@client/features/chat/SwarmTurnTriggerView'
+import { SwarmSettingsPopover } from '@client/features/session/SwarmSettingsPopover'
 import { SwarmStatusBar } from '@client/features/session/SwarmStatusBar'
 import { SwarmCommandMenuIconSlot } from './SwarmCommandMenuIcon.tsx'
 import { isRecord, useSessionSwarmProjection } from './host-state.ts'
+import type { SwarmSettingsController } from './settings-controller.ts'
 import {
   readOptionalLocaleString,
   withSlotErrorBoundary,
@@ -93,10 +100,15 @@ type SwarmCommandSlotProps = PropsRuntime<'conversation.chat.commandview'> &
 type SwarmToolSlotProps = PropsRuntime<'tool.call.toolview'> &
   PropsLocale<typeof SWARM_LOCALE_NAMESPACE>
 
+type SwarmSettingsOverlaySlotProps = PropsRuntime<'conversation.input.overlay'> &
+  PropsLocale<typeof SWARM_LOCALE_NAMESPACE>
+
 export interface RegisterChatSlotsOptions {
   readonly ctx: ClientContext
   readonly injectOpenBoard: () => OpenSwarmBoardHandler
   readonly injectOpenSurface: () => OpenSwarmSurfaceHandlers
+  readonly settingsController: SwarmSettingsController
+  readonly fallbackT: Translate<SwarmLocaleKey>
 }
 
 function renderTurnTriggerPlainFallback(props: unknown): ReactNode {
@@ -224,11 +236,42 @@ export function registerChatSlots({
   ctx,
   injectOpenBoard,
   injectOpenSurface,
+  settingsController,
+  fallbackT,
 }: RegisterChatSlotsOptions): void {
+  const SwarmSettingsOverlaySlot = withSlotErrorBoundary(
+    function SwarmSettingsOverlaySlot({ sessionId, t }: SwarmSettingsOverlaySlotProps) {
+      const state = useSyncExternalStore(
+        settingsController.subscribe,
+        settingsController.getSnapshot,
+      )
+      return createElement(SwarmSettingsPopover, {
+        open: state.openSessionId === sessionId,
+        openSeq: state.openSeq,
+        form: state.form,
+        t: typeof t === 'function' ? t : fallbackT,
+        onSave: (ops, expectedRevision) => settingsController.mutate(ops, expectedRevision),
+        onClose: () => settingsController.close(sessionId),
+      })
+    },
+    { getResetKeys: (props) => [props.sessionId] },
+  )
+
   ctx.slots.inject('conversation.input.overlay', () =>
     ctx.slots.register(
       { name: 'conversation.input.overlay', id: 'swarmbeat-command-icon' },
       SwarmCommandMenuIconSlot,
+    ),
+  )
+
+  ctx.slots.inject('conversation.input.overlay', () =>
+    ctx.slots.register(
+      {
+        name: 'conversation.input.overlay',
+        id: 'swarmbeat-settings',
+        locale: SWARM_LOCALE_NAMESPACE,
+      },
+      SwarmSettingsOverlaySlot,
     ),
   )
 

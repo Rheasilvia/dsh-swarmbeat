@@ -179,6 +179,7 @@ it('keeps relative links valid in contributor and release guides', () => {
     'docs/adr/0021-client-deep-seams-feature-locality-and-zero-allowlist-testing.md',
     'docs/adr/0022-native-protocol-calibration-and-dsh-host-boundaries.md',
     'docs/adr/0023-swarmit-command-and-beat-compatibility.md',
+    'docs/adr/0024-in-chat-settings-and-volatile-profile-config.md',
     'docs/agents/domain.md',
     'docs/agents/install-sources.md',
     'docs/agents/issue-tracker.md',
@@ -236,5 +237,171 @@ it('documents variant, channels, and calibrated protocol behavior in both guides
     expect(detail).toContain('`sizing`')
     expect(detail).toContain('channels')
     expect(detail).toContain('workspace: "inherit"')
+  }
+})
+
+it('documents /swarmit settings, two-tier config semantics, --patch refusal, and uninstall cleanup in bilingual guides and command locales', () => {
+  const pkg = z.object({ version: z.literal('0.1.6') }).parse(JSON.parse(read('package.json')))
+  expect(pkg.version).toBe('0.1.6')
+
+  for (const file of readmes) {
+    const guide = read(file)
+    const callout = guide
+      .split('\n')
+      .find(
+        (line) =>
+          line.startsWith('> **Why `/swarmit`?') || line.startsWith('> **为什么叫 `/swarmit`？'),
+      )
+    expect(callout, file).toBeTruthy()
+    for (const configToken of [
+      'enabled',
+      'dataDir',
+      'maxLiveWorkers',
+      'defaultWorkspaceMode',
+      'channels',
+      'variant',
+      '/swarmit settings',
+    ]) {
+      expect(callout, `${file} callout should stay free of ${configToken}`).not.toContain(
+        configToken,
+      )
+    }
+  }
+
+  for (const [file, required] of [
+    [
+      'README.md',
+      [
+        '/swarmit settings',
+        '[goal | settings]',
+        'Live-applied',
+        'Activation-scoped',
+        '`1`–`32` (`8`)',
+        'cordis.patch.yml',
+        '--patch',
+        'Reset',
+        'Save',
+        'id: swarmbeat',
+        '$DSH_HOME/profiles/<name>/cordis.patch.yml',
+        '$DSH_HOME/cordis.patch.yml',
+        '$DSH_HOME/agy-swarm/',
+        'SettingsForms',
+        'autoGenerate: true',
+        'ctx.configForms',
+        'do not yet render `autoGenerate` schema forms',
+      ],
+    ],
+    [
+      'README.zh.md',
+      [
+        '/swarmit settings',
+        '[goal | settings]',
+        '即时生效',
+        '激活时锁定',
+        '`1`–`32`（默认 `8`）',
+        'cordis.patch.yml',
+        '--patch',
+        '重置',
+        '保存',
+        'id: swarmbeat',
+        '$DSH_HOME/profiles/<name>/cordis.patch.yml',
+        '$DSH_HOME/cordis.patch.yml',
+        '$DSH_HOME/agy-swarm/',
+        'SettingsForms',
+        'autoGenerate: true',
+        'ctx.configForms',
+        '尚未渲染 `autoGenerate` 模式表单',
+      ],
+    ],
+    [
+      'docs/DETAIL.md',
+      [
+        '/swarmit settings',
+        'Live-applied',
+        'Activation-scoped',
+        'cordis.patch.yml',
+        '--patch',
+        'Reset',
+        'Save',
+        'id: swarmbeat',
+        '$DSH_HOME/profiles/<name>/cordis.patch.yml',
+        '$DSH_HOME/cordis.patch.yml',
+        '$DSH_HOME/agy-swarm/',
+        'SettingsForms',
+        'autoGenerate: true',
+        'ctx.configForms',
+        'do not yet render `autoGenerate` schema forms',
+      ],
+    ],
+    [
+      'docs/DETAIL.zh.md',
+      [
+        '/swarmit settings',
+        '即时生效',
+        '激活时锁定',
+        'cordis.patch.yml',
+        '--patch',
+        '重置',
+        '保存',
+        'id: swarmbeat',
+        '$DSH_HOME/profiles/<name>/cordis.patch.yml',
+        '$DSH_HOME/cordis.patch.yml',
+        '$DSH_HOME/agy-swarm/',
+        'SettingsForms',
+        'autoGenerate: true',
+        'ctx.configForms',
+        '尚未渲染 `autoGenerate` 模式表单',
+      ],
+    ],
+  ] as const) {
+    const content = read(file)
+    for (const token of required) {
+      expect(content, `${file} missing ${token}`).toContain(token)
+    }
+    for (const staleClaim of [
+      'built-in **Plugins** settings page',
+      'built-in plugin settings',
+      'reset SwarmBeat in DSH plugin settings',
+      'stay synced with DSH plugin settings',
+      '内置的「插件」设置页',
+      '内置插件设置同步',
+      '在 DSH 插件设置中重置',
+    ]) {
+      expect(content, `${file} should not contain stale claim: ${staleClaim}`).not.toContain(
+        staleClaim,
+      )
+    }
+  }
+
+  const adr0024 = read('docs/adr/0024-in-chat-settings-and-volatile-profile-config.md')
+  for (const token of [
+    'autoGenerate: true',
+    'ctx.configForms',
+    '0.2.2-rc.5',
+    '0.3.0-rc.2',
+    'do not yet render `autoGenerate` schema forms',
+    'test:pack-smoke',
+    'test:desktop',
+    'test-install-sources.ts',
+  ]) {
+    expect(adr0024, `ADR-0024 missing ${token}`).toContain(token)
+  }
+  for (const staleClaim of ["DSH's built-in plugin settings", 'local DSH checkout stops at']) {
+    expect(adr0024, `ADR-0024 should not contain stale claim: ${staleClaim}`).not.toContain(
+      staleClaim,
+    )
+  }
+
+  for (const file of ['locale/commands/en.json', 'locale/commands/zh.json']) {
+    const parsed = z
+      .object({
+        meta: z.object({
+          title: z.string().min(1),
+          description: z.string().min(1),
+        }),
+      })
+      .parse(JSON.parse(read(file)))
+    expect(parsed.meta.description, file).toContain('/swarmit settings')
+    expect(parsed.meta.description, file).toContain('/beat')
   }
 })

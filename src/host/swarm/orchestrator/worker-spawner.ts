@@ -27,8 +27,8 @@ export interface WorkerSpawnerOptions {
   readonly board: Board
   readonly workspaces: WorkspaceManager
   readonly adapter: SwarmAgentAdapter
-  readonly defaultWorkspaceMode: SwarmWorkspaceMode
-  readonly maxLiveWorkers: number
+  readonly getDefaultWorkspaceMode: () => SwarmWorkspaceMode
+  readonly getMaxLiveWorkers: () => number
   readonly channelsEnabled?: boolean
   readonly isClosed: () => boolean
   readonly isClosingOrFinished: () => boolean
@@ -40,8 +40,8 @@ export class WorkerSpawner {
   private readonly board: Board
   private readonly workspaces: WorkspaceManager
   private readonly adapter: SwarmAgentAdapter
-  private readonly defaultWorkspaceMode: SwarmWorkspaceMode
-  private readonly maxLiveWorkers: number
+  private readonly getDefaultWorkspaceMode: () => SwarmWorkspaceMode
+  private readonly getMaxLiveWorkers: () => number
   private readonly channelsEnabled: boolean
   private readonly isClosed: () => boolean
   private readonly isClosingOrFinished: () => boolean
@@ -55,8 +55,8 @@ export class WorkerSpawner {
     this.board = options.board
     this.workspaces = options.workspaces
     this.adapter = options.adapter
-    this.defaultWorkspaceMode = options.defaultWorkspaceMode
-    this.maxLiveWorkers = options.maxLiveWorkers
+    this.getDefaultWorkspaceMode = options.getDefaultWorkspaceMode
+    this.getMaxLiveWorkers = options.getMaxLiveWorkers
     this.channelsEnabled = options.channelsEnabled ?? true
     this.isClosed = options.isClosed
     this.isClosingOrFinished = options.isClosingOrFinished
@@ -77,10 +77,11 @@ export class WorkerSpawner {
     }
     this.pendingAdds += 1
     try {
+      const maxLiveWorkers = this.getMaxLiveWorkers()
       const prepared = await preflightAddWorkers(
         this.board,
         this.adapter,
-        this.maxLiveWorkers,
+        maxLiveWorkers,
         this.reservedWorkerNames,
         adder,
         args,
@@ -97,7 +98,7 @@ export class WorkerSpawner {
       }
       const confirmed = validateBoardPreflight(
         this.board,
-        this.maxLiveWorkers,
+        this.getMaxLiveWorkers(),
         this.reservedWorkerNames,
         adder.name,
         args,
@@ -161,7 +162,7 @@ export class WorkerSpawner {
         const role = resolveEffectiveRole({ name: request.name })
         const workspaceKind = resolveMemberWorkspaceMode(
           args.workspace,
-          this.defaultWorkspaceMode,
+          this.getDefaultWorkspaceMode(),
           { name: request.name, role },
         )
         const summary = await spawnWorkerMember({

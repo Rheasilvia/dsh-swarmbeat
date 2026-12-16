@@ -16,6 +16,7 @@ import {
   usePlaygroundPreferences,
   type PlaygroundPreferencesStore,
 } from '@playground/preferences'
+import { applyMockSettingsMutation, createMockSettingsFormState } from '@playground/settings-mock'
 import { expectNoA11yViolations } from '../client/helpers/a11y-helper.ts'
 
 function PlaygroundPrefsHarness({ store }: { readonly store: PlaygroundPreferencesStore }) {
@@ -154,5 +155,138 @@ describe('SwarmPlaygroundWorkbench and playground preferences', () => {
     expect(rawSaved).toContain('"boardTab":"graph"')
     expect(storage.getItem(UI_PREFS_STORAGE_KEY)).toBeNull()
     pgStore.dispose()
+  })
+
+  it('previews interactive Settings Popover across writable, read-only, unavailable, reset-to-base, and save-refusal states in en/zh and light/dark', async () => {
+    const user = userEvent.setup()
+    let theme: 'light' | 'dark' = 'light'
+    const onToggleTheme = () => {
+      theme = theme === 'light' ? 'dark' : 'light'
+    }
+
+    const rendered = render(
+      <SwarmPlaygroundWorkbench initialLocale="en" theme={theme} onToggleTheme={onToggleTheme} />,
+    )
+
+    const toggleButton = screen.getByRole('button', { name: 'Open Settings Popover' })
+    const presetSelect = screen.getByRole('combobox', { name: 'Settings State' })
+    const snapshotReadout = screen.getByTestId('playground-settings-snapshot')
+    expect(snapshotReadout).toHaveTextContent('rev 1')
+    expect(screen.queryByRole('dialog')).toBeNull()
+
+    await user.click(toggleButton)
+    const dialog = screen.getByRole('dialog', { name: 'SwarmBeat Settings' })
+    expect(dialog).toBeInTheDocument()
+    expect(toggleButton).toHaveAttribute('aria-expanded', 'true')
+    await expectNoA11yViolations(rendered.container)
+
+    await user.click(screen.getByRole('button', { name: 'Close Settings Popover' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+
+    await user.click(screen.getByRole('button', { name: 'Open Settings Popover' }))
+    const workersInput = screen.getByRole('spinbutton', { name: 'Max live workers' })
+    await user.clear(workersInput)
+    await user.type(workersInput, '12')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(snapshotReadout).toHaveTextContent('rev 2')
+    expect(snapshotReadout).toHaveTextContent('maxLiveWorkers=12')
+    expect(document.activeElement).toBe(
+      screen.getByRole('button', { name: 'Open Settings Popover' }),
+    )
+
+    await user.selectOptions(presetSelect, 'read-only')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Open Settings Popover' }))
+    expect(screen.getByText('Settings are read-only in this session.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Reset' })).toBeDisabled()
+    expect(screen.getByRole('switch', { name: 'Enable SwarmBeat' })).toBeDisabled()
+
+    await user.selectOptions(presetSelect, 'unavailable')
+    expect(screen.getByRole('dialog', { name: 'SwarmBeat Settings' })).toBeInTheDocument()
+    expect(screen.getByText('Settings editor is unavailable on this host.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+
+    await user.selectOptions(presetSelect, 'reset-to-base')
+    await user.click(screen.getByRole('button', { name: 'Open Settings Popover' }))
+    expect(screen.getByRole('spinbutton', { name: 'Max live workers' })).toHaveValue(12)
+    await user.click(screen.getByRole('button', { name: 'Reset' }))
+    expect(screen.getByRole('spinbutton', { name: 'Max live workers' })).toHaveValue(8)
+    expect(snapshotReadout).toHaveTextContent('rev 1')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(snapshotReadout).toHaveTextContent('rev 2')
+    expect(snapshotReadout).toHaveTextContent('maxLiveWorkers=8')
+    expect(snapshotReadout).toHaveTextContent('overrides=none')
+
+    await user.selectOptions(presetSelect, 'save-refusal')
+    await user.click(screen.getByRole('button', { name: 'Open Settings Popover' }))
+    const refusalWorkersInput = screen.getByRole('spinbutton', { name: 'Max live workers' })
+    await user.clear(refusalWorkersInput)
+    await user.type(refusalWorkersInput, '16')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(screen.getByRole('dialog', { name: 'SwarmBeat Settings' })).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Unable to save settings (overridden by CLI --patch or modified concurrently).',
+    )
+    expect(screen.getByRole('spinbutton', { name: 'Max live workers' })).toHaveValue(6)
+    await expectNoA11yViolations(rendered.container)
+
+    await user.click(screen.getByRole('tab', { name: 'Members' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+
+    await user.click(screen.getByRole('button', { name: '中文' }))
+    await user.click(screen.getByRole('button', { name: '深色主题' }))
+    expect(theme).toBe('dark')
+    rendered.rerender(
+      <SwarmPlaygroundWorkbench initialLocale="en" theme={theme} onToggleTheme={onToggleTheme} />,
+    )
+    await user.click(screen.getByRole('button', { name: '打开设置浮层' }))
+    expect(screen.getByRole('dialog', { name: 'SwarmBeat 设置' })).toBeInTheDocument()
+    const zhWorkersInput = screen.getByRole('spinbutton', { name: '最大并行工作者数' })
+    await user.clear(zhWorkersInput)
+    await user.type(zhWorkersInput, '10')
+    await user.click(screen.getByRole('button', { name: '保存' }))
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      '无法保存设置（可能被命令行 --patch 覆盖或已被并发修改）。',
+    )
+    await expectNoA11yViolations(rendered.container)
+  })
+
+  it('rejects non-integer, out-of-range, and invalid enum ops in Playground mock settings mutations while accepting inclusive bounds', () => {
+    const initial = createMockSettingsFormState('writable')
+
+    for (const badOp of [
+      { op: 'set', path: ['maxLiveWorkers'], value: 0 },
+      { op: 'set', path: ['maxLiveWorkers'], value: 33 },
+      { op: 'set', path: ['maxLiveWorkers'], value: 3.5 },
+      { op: 'set', path: ['defaultWorkspaceMode'], value: 'invalid' },
+      { op: 'set', path: ['variant'], value: 'unknown' },
+    ] as const) {
+      const result = applyMockSettingsMutation(initial, [badOp], initial.snapshot.revision)
+      expect(result.accepted).toBe(false)
+      expect(result.nextState).toBe(initial)
+    }
+
+    const minAccepted = applyMockSettingsMutation(
+      initial,
+      [{ op: 'set', path: ['maxLiveWorkers'], value: 1 }],
+      initial.snapshot.revision,
+    )
+    expect(minAccepted.accepted).toBe(true)
+    expect(minAccepted.nextState.snapshot.value?.maxLiveWorkers).toBe(1)
+    expect(minAccepted.nextState.snapshot.revision).toBe(2)
+
+    const maxAccepted = applyMockSettingsMutation(
+      minAccepted.nextState,
+      [{ op: 'set', path: ['maxLiveWorkers'], value: 32 }],
+      minAccepted.nextState.snapshot.revision,
+    )
+    expect(maxAccepted.accepted).toBe(true)
+    expect(maxAccepted.nextState.snapshot.value?.maxLiveWorkers).toBe(32)
+    expect(maxAccepted.nextState.snapshot.revision).toBe(3)
   })
 })

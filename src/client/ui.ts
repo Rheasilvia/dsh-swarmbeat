@@ -9,6 +9,17 @@ export { SwarmTurnProcessView } from './features/chat/SwarmTurnProcessView.tsx'
 export { SwarmTurnTailWaiting } from './features/chat/SwarmTurnTailWaiting.tsx'
 export { SwarmInputPlaceholder } from './features/session/SwarmInputPlaceholder.tsx'
 export { SwarmSessionSection } from './features/session/SwarmSessionSection.tsx'
+export {
+  SwarmSettingsPopover,
+  type SwarmSettingsPopoverProps,
+} from './features/session/SwarmSettingsPopover.tsx'
+export {
+  assignSwarmSettingsField,
+  DEFAULT_SWARM_SETTINGS_VALUES,
+  type SwarmSettingsFormSnapshot,
+  type SwarmSettingsMutationOp,
+  type SwarmSettingsValues,
+} from './features/session/settings-draft.ts'
 export { SwarmStatusBar } from './features/session/SwarmStatusBar.tsx'
 export { SlotErrorBoundary } from './components/SlotErrorBoundary.tsx'
 export { en, zh, type SwarmLocaleKey } from './domain/locales/index.ts'

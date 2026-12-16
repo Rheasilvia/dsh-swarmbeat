@@ -5,7 +5,6 @@ import {
   isMonitorMember,
   isNarratorMember,
   parseSwarmOverviewView,
-  SWARM_MAX_LIVE_WORKERS_DEFAULT,
   type SwarmMemberRecord,
   type SwarmOverviewView,
   type SwarmPromptVariant,
@@ -15,7 +14,6 @@ import {
 import {
   assembleSystemPrompt,
   buildMonitorTickPrompt,
-  DEFAULT_PROMPT_CAPABILITIES,
   normalizePromptVariant,
   type PromptCapabilities,
 } from '@shared/prompts'
@@ -36,8 +34,11 @@ import type {
 } from '../adapter.ts'
 import { dispatchToolCommand, type CommandContext } from './commands.ts'
 import {
+  buildOrchestratorBoardOptions,
+  buildOrchestratorPromptCapabilities,
   createDefaultWakeLogger,
   isSwarmStalledForMonitor,
+  resolveOrchestratorLiveConfig,
   resolveWorkerPromptChannels,
   type EnsureCoordinatorOptions,
   type SwarmOrchestratorOptions,
@@ -61,13 +62,13 @@ export class SwarmOrchestrator {
   readonly wake: WakeEngine
   readonly workspaces: WorkspaceManager
   readonly adapter: SwarmAgentAdapter
-  readonly defaultWorkspaceMode: SwarmWorkspaceMode
-  readonly maxLiveWorkers: number
   readonly monitorIntervalMs: number
   readonly channelsEnabled: boolean
   readonly variant: SwarmPromptVariant
   readonly promptCapabilities: PromptCapabilities
 
+  private readonly resolveDefaultWorkspaceMode: () => SwarmWorkspaceMode
+  private readonly resolveMaxLiveWorkers: () => number
   private readonly openBoardCommand: string
   private readonly logger: WakeLogger
   private readonly activeMonitorTimers = new Set<string>()
@@ -81,30 +82,23 @@ export class SwarmOrchestrator {
   constructor(options: SwarmOrchestratorOptions) {
     this.dir = options.dir
     this.workspaceRoot = options.workspaceRoot ?? process.cwd()
-    this.defaultWorkspaceMode = options.defaultWorkspaceMode ?? 'inherit'
-    this.maxLiveWorkers = options.maxLiveWorkers ?? SWARM_MAX_LIVE_WORKERS_DEFAULT
+    const liveConfig = resolveOrchestratorLiveConfig(options)
+    this.resolveDefaultWorkspaceMode = liveConfig.getDefaultWorkspaceMode
+    this.resolveMaxLiveWorkers = liveConfig.getMaxLiveWorkers
     this.monitorIntervalMs = options.monitorIntervalMs ?? 30_000
     this.adapter = options.adapter
     this.logger = options.logger ?? createDefaultWakeLogger()
-    this.board = new Board({
-      dir: options.dir,
-      ...(options.swarmId !== undefined ? { swarmId: options.swarmId } : {}),
-      workspaceRoot: this.workspaceRoot,
-      ...(options.liveMemberStates !== undefined
-        ? { liveMemberStates: options.liveMemberStates }
-        : {}),
-    })
+    this.board = new Board(buildOrchestratorBoardOptions(options, this.workspaceRoot))
     this.swarmId = this.board.swarmId
     this.openBoardCommand = options.openBoardCommand ?? `agy-swarm board --swarm ${this.swarmId}`
     const channelsEnabled = options.channels ?? options.promptCapabilities?.channels ?? true
     this.channelsEnabled = channelsEnabled
     this.variant = normalizePromptVariant(options.variant)
-    this.promptCapabilities = {
-      ...DEFAULT_PROMPT_CAPABILITIES,
-      ...options.promptCapabilities,
-      channels: channelsEnabled,
-      openBoard: options.promptCapabilities?.openBoard ?? this.openBoardCommand.trim().length > 0,
-    }
+    this.promptCapabilities = buildOrchestratorPromptCapabilities(
+      options,
+      channelsEnabled,
+      this.openBoardCommand,
+    )
     this.workspaces = new WorkspaceManager({
       root: this.workspaceRoot,
       baseDir: this.board.dir,
@@ -139,8 +133,8 @@ export class SwarmOrchestrator {
       board: this.board,
       workspaces: this.workspaces,
       adapter: this.adapter,
-      defaultWorkspaceMode: this.defaultWorkspaceMode,
-      maxLiveWorkers: this.maxLiveWorkers,
+      getDefaultWorkspaceMode: () => this.defaultWorkspaceMode,
+      getMaxLiveWorkers: () => this.maxLiveWorkers,
       channelsEnabled: this.channelsEnabled,
       isClosed: () => this.isClosed(),
       isClosingOrFinished: () => this.lifecycle.isClosingOrFinished(),
@@ -160,6 +154,14 @@ export class SwarmOrchestrator {
       stopMonitorTimer: (name: string) => this.stopMonitorTimer(name),
       emitStateChanged: () => this.emitStateChanged(),
     }
+  }
+
+  get defaultWorkspaceMode(): SwarmWorkspaceMode {
+    return this.resolveDefaultWorkspaceMode()
+  }
+
+  get maxLiveWorkers(): number {
+    return this.resolveMaxLiveWorkers()
   }
 
   get artifactDir(): string {

@@ -7,12 +7,17 @@ import {
   isSwarmRegisteredCommand,
   SWARM_PRIMARY_COMMAND,
   SWARM_REGISTERED_COMMANDS,
+  SWARM_SETTINGS_SUBCOMMAND,
   type SwarmRegisteredCommand,
 } from '@shared'
 import { Board, readPersistedSwarmStatus } from '@host/board'
 import type { SwarmOrchestrator } from '@host/swarm'
-import type { SwarmPluginConfig } from './config.ts'
-import { resolveSwarmRootDir } from './config.ts'
+import {
+  readSwarmPluginConfig,
+  resolveSwarmRootDir,
+  type SwarmPluginConfig,
+  type SwarmPluginConfigSource,
+} from './config.ts'
 import { lookupOptionalService } from './dsh-compat.ts'
 import { registerSwarmHttpRoutes, type SwarmLookupProvider } from './http-api.ts'
 import { registerSwarmProjection } from './projection.ts'
@@ -25,7 +30,7 @@ declare module '@deepseek-ai/cordis' {
 }
 
 export class AgySwarmService extends Service implements SwarmLookupProvider {
-  private readonly pluginConfig: SwarmPluginConfig
+  private readonly pluginConfigSource: SwarmPluginConfigSource
   private readonly swarms = new Map<string, SwarmEntry>()
   private readonly activations = new Map<string, Promise<SwarmEntry | null>>()
   private readonly sessionToSwarm = new Map<string, string>()
@@ -35,9 +40,13 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
   private readonly teardowns: Array<() => void> = []
   private disposed = false
 
-  constructor(ctx: Context, config: SwarmPluginConfig) {
+  constructor(ctx: Context, config: SwarmPluginConfigSource) {
     super(ctx, 'agySwarm')
-    this.pluginConfig = config
+    this.pluginConfigSource = config
+  }
+
+  private readPluginConfig(): SwarmPluginConfig {
+    return readSwarmPluginConfig(this.pluginConfigSource)
   }
 
   protected [Service.init](): void {
@@ -79,7 +88,7 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
       return null
     }
     const trimmed = swarmId.trim()
-    const dir = resolveSwarmRootDir(this.pluginConfig, trimmed)
+    const dir = resolveSwarmRootDir(this.pluginConfigSource, trimmed)
     if (!existsSync(join(dir, 'members.json')) && !existsSync(join(dir, 'board.jsonl'))) {
       return null
     }
@@ -102,12 +111,20 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
     return this.swarms.get(swarmId)?.orchestrator ?? null
   }
 
+  assertRootSessionForSettings(agent: Agent): void {
+    if (!this.isRootSession(agent)) {
+      throw new Error(
+        `/${SWARM_PRIMARY_COMMAND} ${SWARM_SETTINGS_SUBCOMMAND} can only be opened from a root session.`,
+      )
+    }
+  }
+
   async activateForAgent(
     rootAgent: Agent,
     rawGoal = '',
     commandName: SwarmRegisteredCommand = SWARM_PRIMARY_COMMAND,
   ): Promise<{ readonly swarmId: string; readonly orchestrator: SwarmOrchestrator }> {
-    if (!this.pluginConfig.enabled) {
+    if (!this.readPluginConfig().enabled) {
       throw new Error('SwarmBeat plugin is disabled in configuration')
     }
     if (!isSwarmRegisteredCommand(commandName)) {
@@ -156,7 +173,7 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
   }
 
   private rehydrateLiveRoots(): void {
-    if (this.disposed || !this.pluginConfig.enabled) return
+    if (this.disposed || !this.readPluginConfig().enabled) return
     const agents = lookupOptionalService(this.ctx, 'agents')
     if (agents === undefined || typeof agents.list !== 'function') return
     for (const agent of agents.list()) {
@@ -173,7 +190,7 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
         if (
           this.disposed ||
           this.disposedAgents.has(agent) ||
-          !this.pluginConfig.enabled ||
+          !this.readPluginConfig().enabled ||
           !this.isRootSession(agent) ||
           !isSafeSwarmId(sessionId)
         ) {
@@ -187,7 +204,7 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
             this.disposeSwarmForRoot(sessionId)
           }
         }
-        const dir = resolveSwarmRootDir(this.pluginConfig, sessionId)
+        const dir = resolveSwarmRootDir(this.pluginConfigSource, sessionId)
         if (readPersistedSwarmStatus(dir) !== 'unfinished') {
           return
         }
@@ -256,7 +273,7 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
 
     const entry = await mountSwarmEntry({
       ctx: this.ctx,
-      pluginConfig: this.pluginConfig,
+      pluginConfig: this.pluginConfigSource,
       rootAgent,
       autoRehydrate: options.autoRehydrate === true,
       isInactiveRoot: () => this.disposed || this.disposedAgents.has(rootAgent),

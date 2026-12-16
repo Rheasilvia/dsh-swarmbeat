@@ -1,3 +1,9 @@
+import {
+  SWARM_MAX_LIVE_WORKERS_DEFAULT,
+  SWARM_MAX_LIVE_WORKERS_MAX,
+  SWARM_MAX_LIVE_WORKERS_MIN,
+} from '@shared'
+
 export const zh = {
   'section.title': 'Swarm 协同',
   'section.emptyTitle': '尚未激活 Swarm',
@@ -153,6 +159,46 @@ export const zh = {
   'chat.trigger.plugin': '插件状态已更新',
   'slot.errorFallback': 'Swarm 视图渲染失败',
   'slot.retry': '重试',
+  'settings.title': 'SwarmBeat 设置',
+  'settings.subtitle': '保存后会写入当前 DSH 配置补丁，不会中断运行中的协作组。',
+  'settings.tier.live': '即时生效',
+  'settings.tier.liveHint': '在下次对应操作时立即生效，不会停止运行中的协作组。',
+  'settings.tier.activation': '激活时锁定',
+  'settings.tier.activationHint':
+    '仅对新激活的协作组生效；运行中或内存中恢复的协作组保持原有配置。',
+  'settings.field.enabled.label': '启用 SwarmBeat',
+  'settings.field.enabled.hint': '允许在根会话中使用 /swarmit 和 /beat 激活协作组。',
+  'settings.field.maxLiveWorkers.label': '最大并行工作者数',
+  'settings.field.maxLiveWorkers.hint': `范围 ${SWARM_MAX_LIVE_WORKERS_MIN}–${SWARM_MAX_LIVE_WORKERS_MAX}（默认 ${SWARM_MAX_LIVE_WORKERS_DEFAULT}）。调低不会终止已启动的工作者。`,
+  'settings.field.defaultWorkspaceMode.label': '默认工作区模式',
+  'settings.field.defaultWorkspaceMode.hint':
+    '用于未显式指定工作区的新工作者；监控与播报成员始终保持 inherit。',
+  'settings.field.dataDir.label': '消息板数据目录',
+  'settings.field.dataDir.hint':
+    '仅对新激活的协作组生效；不会迁移磁盘上的已有消息板，并决定未缓存历史消息板的检索目录。',
+  'settings.field.channels.label': '消息板频道',
+  'settings.field.channels.hint': '为新激活的协作组启用多频道消息隔离。',
+  'settings.field.variant.label': '提示词变体',
+  'settings.field.variant.hint': '新激活协作组的协调策略变体。',
+  'settings.option.workspace.inherit': 'inherit（共享当前）',
+  'settings.option.workspace.share': 'share（工作区副本）',
+  'settings.option.workspace.branch': 'branch（独立分支）',
+  'settings.option.variant.base': 'base（标准）',
+  'settings.option.variant.coordination': 'coordination（强协同）',
+  'settings.option.variant.sizing': 'sizing（按规模裁剪）',
+  'settings.state.on': '开启',
+  'settings.state.off': '关闭',
+  'settings.action.save': '保存',
+  'settings.action.saving': '保存中…',
+  'settings.action.reset': '重置',
+  'settings.action.cancel': '取消',
+  'settings.status.loading': '正在加载设置…',
+  'settings.status.unavailable': '当前宿主环境未提供设置编辑器。',
+  'settings.status.readOnly': '当前会话中的设置处于只读状态。',
+  'settings.error.dataDirRequired': '请输入非空的目录路径。',
+  'settings.error.maxLiveWorkersRange': `请输入 ${SWARM_MAX_LIVE_WORKERS_MIN} 到 ${SWARM_MAX_LIVE_WORKERS_MAX} 之间的整数。`,
+  'settings.error.saveRefused': '无法保存设置（可能被命令行 --patch 覆盖或已被并发修改）。',
+  'settings.error.saveFailed': '保存设置失败，已保留你的修改以便重试。',
 } as const satisfies Record<string, string>
 
 export type SwarmLocaleKey = keyof typeof zh

@@ -4,7 +4,7 @@
 <p align="center"><strong>Parallel agents. One shared board.</strong></p>
 <p align="center">English · <a href="README.zh.md">Simplified Chinese</a> · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.6">v0.1.6 Release</a></p>
 
-**SwarmBeat** brings "SWARM IT" to [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH), with a shared board so agents stay out of each other's way. Run `/swarmit` to start parallel workers, wake them with `@mention`, and isolate their workspaces when needed.
+SwarmBeat brings "SWARM IT" to [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH), with a shared board so agents stay out of each other's way. Run `/swarmit` to start parallel workers, wake them with `@mention`, and isolate their workspaces when needed.
 
 https://github.com/user-attachments/assets/d3ed75f0-35a0-447f-b0af-2b690d55c4d4
 
@@ -17,20 +17,20 @@ https://github.com/user-attachments/assets/d3ed75f0-35a0-447f-b0af-2b690d55c4d4
 
 </details>
 
-> **Why `/swarmit`?** Named after xQc's vibe-coding stream, where he kept yelling "SWARM IT!" and spawning sub-agents until they tripped over each other's edits. SwarmBeat gives each member a clear role and records every handoff on one replayable board. `/beat` still works as a deprecated alias.
+> **Why `/swarmit`?** Named after xQc's vibe-coding stream, where he kept yelling "SWARM IT!" and spawning sub-agents until they tripped over each other's edits. SwarmBeat gives each member a clear role and records every handoff on one replayable board. `/beat` is deprecated.
 
 ## Choose your DSH version
 
-Use the DSH version bundled with Desktop or check `dsh --version` for Web. SwarmBeat declares compatibility across `0.2.2-rc.5 || ^0.3.0-rc.1`; start with `0.3.0-rc.3` (or `0.3.0-rc.1`) if you are setting up a test environment.
+Use the DSH version bundled with Desktop, or check `dsh --version` for Web. SwarmBeat declares compatibility across `0.2.2-rc.5 || ^0.3.0-rc.1`. If you are setting up a new test environment, start with `0.3.0-rc.3` (or `0.3.0-rc.2`).
 
 | DSH          | Web    | Desktop app tested | Where to see workers                  |
 | ------------ | ------ | ------------------ | ------------------------------------- |
 | `0.2.2-rc.5` | Passed | 0.2.2-rc.5*        | Subagents menu                        |
 | `0.3.0-rc.3` | Passed | 0.3.0-rc.3         | Session panel → individual activities |
 
-The Linux x64 development runs covered collaboration, restart, reopen and removal with a local scripted model. Desktop used source-built Electron apps. The starred version required temporary Linux runtime metadata. See the [release notes](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.6) for the downloadable archive’s macOS, Windows and Linux results. Desktop tests cover development builds only.
+The Linux x64 development runs covered collaboration, restart, reopen, and removal with a local scripted model. Desktop used source-built Electron apps. The starred version required temporary Linux runtime metadata. See the [release notes](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.6) for the downloadable archive's macOS, Windows, and Linux results (verified before advancing the `0.3.x` anchor to `0.3.0-rc.3`). Desktop tests cover development builds only.
 
-`headless`, `acp`, `sdk`, `sdk-minimal` and a custom base profile passed installation, core loading and removal across the tested RC versions, and `sdk-preset` covers `0.3.0-rc.3` (11 non-GUI runs across the two verified anchor hosts). These checks leave collaboration idle. A text channel may send `/swarmit` straight to the model. [View the service matrix](docs/profile-matrix.md).
+`headless`, `acp`, `sdk`, `sdk-minimal`, and a custom base profile passed installation, core loading, and removal across the tested RC versions, and `sdk-preset` covers `0.3.0-rc.3` (11 non-GUI runs across the two verified anchor hosts). These checks leave collaboration idle. A text channel may send `/swarmit` straight to the model. [View the service matrix](docs/profile-matrix.md).
 
 ## Install
 
@@ -44,20 +44,20 @@ With `dshmarket` installed in DSH Web or Desktop:
 
 If the catalog has not synced yet, install directly via npm or the GitHub Release archive below.
 
-### DSH Desktop and Web (In-App)
+### DSH Desktop and Web (in-app)
 
-Install directly in **DSH Desktop** or **DSH Web** (`dsh web`) without using a terminal:
+Install directly in DSH Desktop or DSH Web (`dsh web`) without using a terminal:
 
 1. Open **Plugins → Add plugin → Install a third-party plugin**.
 2. Enter `dsh-swarmbeat` in **Package name or address** and click **Install**.
 3. Verify `dsh-swarmbeat` and the version, then choose **Enable now**.
-4. Restart if prompted. Desktop’s `desktop` profile is separate from Web.
+4. Restart if prompted. Desktop's `desktop` profile is separate from Web.
 
-> Within 24 hours of a new release, pnpm’s release-age gate may skip unpinned tags. Use `dsh-swarmbeat@0.1.6` explicitly during that window.
+> Within 24 hours of a new release, pnpm's release-age check may skip unpinned tags. Use `dsh-swarmbeat@0.1.6` explicitly during that window.
 
 ### CLI (Web and Desktop)
 
-For **Web CLI**, stop any running server, put the matching DSH CLI (for example, `@deepseek-ai/dsh@0.3.0-rc.3`) and pnpm on your PATH, and keep the same `DSH_HOME` when restarting.
+For Web CLI, stop any running server, put the matching DSH CLI (for example, `@deepseek-ai/dsh@0.3.0-rc.3`) and pnpm on your PATH, and keep the same `DSH_HOME` when restarting.
 
 ```sh
 dsh --version
@@ -66,7 +66,7 @@ dsh plugin --profile web list
 dsh web
 ```
 
-For **Desktop CLI**, launch the app once to initialize its profile, then **quit it completely**. Use the app’s own CLI and verify its version. The standalone npm CLI cannot manage this reserved profile. Reopen Desktop after installation.
+For Desktop CLI, launch the app once to initialize its profile, then **quit it completely**. Use the app's own CLI and verify its version; the standalone npm CLI cannot manage this reserved profile. Reopen Desktop after installation.
 
 ```sh
 dsh --version
@@ -94,7 +94,7 @@ $expected = (Get-Content "$ARCHIVE.sha256" -Raw).Split(' ')[0]
 if ((Get-FileHash $ARCHIVE -Algorithm SHA256).Hash -ne $expected) { throw 'SHA-256 mismatch' }
 ```
 
-Keep the archive where the host can read it (for Web in-app install, use a path on the Web server). Paste the absolute path into **Package name or address** in **Plugins → Add plugin → Install a third-party plugin**, or pass `"$ARCHIVE"` to the matching CLI (quit Desktop completely and use the app’s own CLI for `desktop`).
+Keep the archive where the host can read it (for Web in-app install, use a path on the Web server). Paste the absolute path into **Package name or address** in **Plugins → Add plugin → Install a third-party plugin**, or pass `"$ARCHIVE"` to the matching CLI (quit Desktop completely and use the app's own CLI for `desktop`).
 
 ```sh
 dsh plugin --profile web add "$ARCHIVE"
@@ -124,46 +124,47 @@ printf '%s\n' "$ARCHIVE"
 
 ## Try a read-only review
 
-Check that SwarmBeat is enabled in **Plugins** and that ordinary chat works with your DSH model. Open a project containing a README. In a **root session**, send this request once.
+Check that SwarmBeat is enabled in **Plugins** and that ordinary chat works with your DSH model. Open a project containing a README. In a root session, send this request once.
 
 ```text
 /swarmit Ask two workers to check the README commands and configuration defaults separately, read-only. Have a verifier review both findings and summarize discrepancies.
 ```
 
 1. The root session becomes the coordinator. The status bar appears above the composer when the first worker starts. A coordinator reply can finish while workers are still running.
-2. Click **Open Swarm Board** or the `/swarmit` badge. Read numbered briefs in **Board**, inspect a worker’s session in **Members**, and check milestones in **Overview**. In **Graph**, step back and select **Jump to** to find the original message.
+2. Click **Open Swarm Board** or the `/swarmit` badge. Read numbered briefs in **Board**, inspect a worker's session in **Members**, and check milestones in **Overview**. In **Graph**, step back and select **Jump to** to find the original message.
 3. Once the coordinator posts `[done]`, the status bar closes. You can chat normally or click the badge to review past activity, even after a restart. Sending `/swarmit` with a new goal in the same session appends `[reopened]` and continues the numbering.
 
 ### How does the coordinator delegate?
 
-Under the default `base` (and `coordination`) `variant`, every `/swarmit` round requires at least one task worker, even for a simple request like `/swarmit Find the required Node version in this README` (observers do not count). Under `variant: "sizing"`, the coordinator can handle small, non-splittable tasks directly and close with `[done]` and zero workers. Workers handle implementation, builds, tests and fixes; a verifier (`verifier` or `verifier-<n>`) runs as a `worker` member with a Verifier badge in the UI. Active prompts omit routine `[checkpoint]` posts, and the Board shows the `[checkpoint]` filter chip only when `[checkpoint]` messages exist in the feed.
+![Coordinator delegation, shared board wake routing, and worker lifecycle](docs/images/coordinator-delegation.svg)
 
-For complex tasks, the coordinator groups dependent steps and assigns independent work in parallel. When you reopen a round—or resume after a host restart, where surviving non-killed members mount as `stopped`—the coordinator can give follow-up work to an existing owner or revive a `stopped` worker by mentioning `@name` on the board. Coordinator board tools stay unlocked across reloads when workers exist and unlock after turn one even if zero workers started.
-
-When the coordinator calls `swarm_wait` during a user-initiated turn without having sent a visible reply yet, parking defers until turn end so the coordinator answers you directly instead of ending silently. Quota pauses and `swarm{action:"model"}` transitions (including base-name numbered groups, `all`, and self-switching by `monitor` or `narrator`) update live session state privately without posting synthetic system notices to the shared board.
-
-New workers start fresh with a brief by default. If a handoff needs more context, `fork` copies the source session’s history through the last turn that ended, even if the source worker is `stopped` or `killed`, while source subagents (`ctx.subagents`) and background jobs (`ctx.jobs`) remain separate and uninherited. The coordinator passes changes from the current turn in the brief or on the board.
-
-When `channels` is enabled (the default), large swarms can split traffic across `#main` and custom channels via `swarm{action:"channel"}` while `*` grants all-channel visibility: `@name` and `@all` wake across channels, `@#channel` wakes subscribers of that channel, and `@#main` is rejected in favor of `@all`. A built-in rate limit of 600 posts per minute protects the board against runaway posting loops.
+- Under `variant` `base` or `coordination`, each round starts at least one task worker (observers do not count); `sizing` lets small tasks close with `[done]` and zero workers.
+- When `channels` is enabled, `@name` and `@all` wake across channels, `@#channel` wakes subscribers, and `@#main` is rejected in favor of `@all`.
+- Calling `swarm_wait` before a visible reply defers parking until turn end; after a host restart, surviving members mount as `stopped` and revive on `@name`.
 
 ## Configuration
 
-Configure SwarmBeat in your DSH plugin settings or profile patch:
+Run exact `/swarmit settings` in a root session (hint `[goal | settings]`, no trailing words) to change options without restarting SwarmBeat.
 
-| Option                 | Values (Default)                                  | Effect                                                                                                                                                                  |
-| ---------------------- | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `enabled`              | `boolean` (`true`)                                | Enables or disables `/swarmit` (and deprecated `/beat`) activation in the profile.                                                                                      |
-| `dataDir`              | `string` (`".swarm-data"`)                        | Base storage directory (`$DSH_HOME/agy-swarm/<rootSessionId>/` when left default with `DSH_HOME` set).                                                                  |
-| `maxLiveWorkers`       | `1`–`32` (`8`)                                    | Maximum concurrent live non-coordinator members in one swarm.                                                                                                           |
-| `defaultWorkspaceMode` | `"inherit" \| "share" \| "branch"` (`"inherit"`)  | Default workspace mode when `swarm` `add` omits `workspace` for fresh task workers (`monitor` and `narrator` stay on `inherit`).                                        |
-| `channels`             | `boolean` (`true`)                                | Enables multi-channel board parameters, `swarm{action:"channel"}`, and channel prompt guidance; set `false` to strip channel controls for single-board runs.            |
-| `variant`              | `"base" \| "coordination" \| "sizing"` (`"base"`) | Selects coordination posture (`base` enforces delegation, `coordination` emphasizes verifier cadence and build isolation, `sizing` allows zero-worker `[done]` rounds). |
+![In-chat settings popover routing, persistence, and two-tier effect](docs/images/settings-flow.svg)
+
+- **Save** writes atomically to `cordis.patch.yml` via `SettingsForms` (`autoGenerate: true`) and `ctx.configForms`; **Reset** then **Save** clears overrides, and CLI `--patch` overlays or concurrent edits are refused inline.
+- Shipped DSH `0.2.2-rc.5` and `0.3.0-rc.3` **Plugins** pages do not yet render `autoGenerate` schema forms, so edit or reset options via `/swarmit settings` or `cordis.patch.yml` directly.
+
+| Option                 | Tier              | Values (Default)                                  | Effect                                                                                                                                                                                                                               |
+| ---------------------- | ----------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `enabled`              | Live-applied      | `boolean` (`true`)                                | Enables or disables new `/swarmit` activations right away; active swarms keep running until finished or stopped.                                                                                                                     |
+| `maxLiveWorkers`       | Live-applied      | `1`–`32` (`8`)                                    | Maximum concurrent live non-coordinator members checked on each `swarm add` preflight. Lowering the cap does not kill live workers; it blocks new additions until slots free up.                                                     |
+| `defaultWorkspaceMode` | Live-applied      | `"inherit" \| "share" \| "branch"` (`"inherit"`)  | Default workspace mode for fresh task workers that omit `workspace`, without migrating existing workspaces (`monitor` and `narrator` stay on `inherit`).                                                                             |
+| `dataDir`              | Activation-scoped | `string` (`".swarm-data"`)                        | Base storage directory (`$DSH_HOME/agy-swarm/<rootSessionId>/` when left default with `DSH_HOME` set). Applies only to newly activated swarms, does not migrate existing board directories, and sets where uncached boards are read. |
+| `channels`             | Activation-scoped | `boolean` (`true`)                                | Enables multi-channel board parameters, `swarm{action:"channel"}`, and channel prompt guidance for newly activated swarms. Set `false` for single-board runs.                                                                        |
+| `variant`              | Activation-scoped | `"base" \| "coordination" \| "sizing"` (`"base"`) | Selects coordination posture for newly activated swarms (`base` enforces delegation, `coordination` emphasizes verifier cadence and build isolation, `sizing` allows zero-worker `[done]` rounds).                                   |
 
 ## Permissions, cost and history
 
 Workers make additional calls through your configured DSH model. Briefs and board messages are visible to other members and may enter model requests. Keep secrets out. A read-only prompt is a request, so restrict tool and file permissions in DSH before starting.
 
-When the coordinator creates a worker, the `workspace` option (falling back to `defaultWorkspaceMode` for fresh starts) determines where it works. When `fork` is passed without `workspace` and the source owns `share` or `branch` workspaces, SwarmBeat clones every source `share`/`branch` workspace for the child with uncommitted changes preserved—and rolls back newly cloned workspaces atomically if any clone fails. Pass `workspace: "inherit"` explicitly to keep the root project directory on a fork.
+When the coordinator creates a worker, the `workspace` option (falling back to `defaultWorkspaceMode` for fresh starts) determines where it works. When `fork` is passed without `workspace` and the source owns `share` or `branch` workspaces, SwarmBeat clones every source `share`/`branch` workspace for the child preserving uncommitted changes. If any clone fails, SwarmBeat rolls back the newly cloned workspaces atomically. Pass `workspace: "inherit"` explicitly to keep the root project directory on a fork.
 
 | Mode                | Effect                                                                                                                                                                                                                               |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -177,9 +178,9 @@ With the default data directory and `DSH_HOME` set, board messages, member state
 
 ## Troubleshooting and removal
 
-- **No command** — Check the version, profile, plugin status and root session. After a restart, try the slash menu. Old `/agy-swarm` and deprecated `/beat` badges still open history (`/beat` stays available as a deprecated alias with no fixed removal version); use `/swarmit` for new work.
-- **No panel** — Check the first worker started and the round is still active. Click the command badge to open history. Retry a failed sync or reload the client.
-- **Install failed** — Confirm the host can reach the npm registry (or read the local archive). Within 24 hours of a new release, use `dsh-swarmbeat@0.1.6` explicitly. For Desktop initialization errors, open the app once, quit it and check which CLI you are using. [Source and build requirements](docs/agents/install-sources.md).
+- Missing command: check the DSH version, profile, plugin status, and that you are in a root session, then restart and check the slash menu. Old `/agy-swarm` and deprecated `/beat` badges still open history; use `/swarmit` for new work.
+- Missing panel: check that the first worker has started and the round is still active. Click the command badge to open history, retry a failed sync, or reload the client.
+- Failed install: confirm the host can reach the npm registry (or read the local archive). Within 24 hours of a new release, pass `dsh-swarmbeat@0.1.6` explicitly. For Desktop initialization errors, open the app once, quit it, and check which CLI you are using. See [source and build requirements](docs/agents/install-sources.md).
 
 To pause use, disable SwarmBeat in **Plugins**. To remove it, choose **Uninstall** in that profile. Or stop Web or fully quit Desktop and run only the matching CLI command. Restart and confirm ordinary chat still works and the slash command is gone.
 
@@ -191,8 +192,14 @@ dsh plugin --profile web remove dsh-swarmbeat
 dsh plugin --profile desktop remove dsh-swarmbeat
 ```
 
+Runtime registrations (commands, HTTP routes, projections, listeners, subscriptions, and slots) unload automatically when you disable or uninstall SwarmBeat. To remove saved configuration cleanly:
+
+1. Before uninstalling (recommended), run `/swarmit settings`, click **Reset**, and click **Save**. DSH removes the `id: swarmbeat` override row from `$DSH_HOME/profiles/<name>/cordis.patch.yml` (or `$DSH_HOME/cordis.patch.yml` if overridden there).
+2. After an offline uninstall without resetting, DSH still restarts cleanly with only a skipped-patch warning for the leftover override (and reuses it on upgrade or reinstall). To leave no config behind, delete the `id: swarmbeat` entry from `$DSH_HOME/profiles/<name>/cordis.patch.yml` (and `$DSH_HOME/cordis.patch.yml` if overridden there) manually.
+3. Neither resetting config nor uninstalling removes saved board directories or DSH session logs. Remove `$DSH_HOME/agy-swarm/` (or `.swarm-data/` in your host working directory when `DSH_HOME` is unset) separately only if you want to delete saved boards.
+
 ## Credits and development
 
-SwarmBeat is an independent plugin inspired by Antigravity’s collaboration model. It runs on DeepSeek Harness and needs no Antigravity CLI or login. Thanks to the DSH contributors for the agent runtime and client extension points.
+SwarmBeat is an independent plugin inspired by Antigravity's collaboration model. It runs on DeepSeek Harness and needs no Antigravity CLI or login. Thanks to the DSH contributors for the agent runtime and client extension points.
 
 [Contributing and local development](CONTRIBUTING.md) · [Report an issue](https://github.com/Rheasilvia/dsh-swarmbeat/issues) · [MIT license](LICENSE)

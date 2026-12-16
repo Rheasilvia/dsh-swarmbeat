@@ -68,7 +68,10 @@ Use these terms consistently in design decisions, specifications, code, and test
 - **Seam** — A boundary where an implementation can be replaced without changing its callers.
 - **Dynamic Client Plugin** — A browser plugin that declares `dsh.client.platform` as `web` and loads on demand through the host module loader.
 - **Slot** — A DSH extension point where a client plugin registers or injects a view.
-- **Swarm activation command** (`/swarmit`) — The primary root-session command that starts or reopens a swarm, prepares the **Board**, and enables **Coordinator** tools. `/beat` remains registered as a deprecated compatibility alias, and historical `/beat` and `/agy-swarm` entries remain viewable.
+- **Swarm activation command** (`/swarmit`) — The primary root-session command that starts or reopens a swarm, prepares the **Board**, and enables **Coordinator** tools. An exact `/swarmit settings` invocation opens the **Settings Popover** without activating or reopening a swarm; `/beat` remains a deprecated compatibility alias without the `settings` subcommand, and historical `/beat` and `/agy-swarm` entries remain viewable.
+- **Settings Popover** — The transient panel anchored above the composer in a root session where the user views, edits, resets, and saves SwarmBeat's **Profile** configuration, opened by `/swarmit settings` even when activation is disabled.
+- **Live-applied setting** — A SwarmBeat **Profile** configuration option whose saved change takes effect on the next matching operation without restarting the plugin or disrupting active swarms (`enabled`, `maxLiveWorkers`, and `defaultWorkspaceMode`).
+- **Activation-scoped setting** — A SwarmBeat **Profile** configuration option captured when a swarm is first activated in memory and kept unchanged for already-running or in-memory **Reopen**ed swarms (`dataDir`, `channels`, and **Prompt Variant**).
 - **SwarmAgentAdapter** — The **Seam** between swarm orchestration and the runtime that creates and drives member sessions.
 - **Session Projection** (`agySwarm`) — A read-only summary of swarm and member state attached to the root session for Web and Desktop clients.
 - **Read-only connection bridge** (`connection.fetch`) — The authenticated HTTP and server-sent event channel that delivers board queries and updates to Web and Desktop clients.
