@@ -51,7 +51,7 @@ function identify(root: boolean, sections: readonly Section[]) {
     !root &&
     name &&
     name !== 'coordinator' &&
-    (role === 'worker' || role === 'verifier' || role === 'monitor' || role === 'narrator')
+    (role === 'worker' || role === 'monitor' || role === 'narrator')
   ) {
     return { name, role } as const
   }

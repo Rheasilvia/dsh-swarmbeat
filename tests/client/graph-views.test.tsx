@@ -433,7 +433,7 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
       members: [
         ...threeNodeSnap.members,
         { ...baseMember, name: 'db', role: 'worker', state: 'waiting' },
-        { ...baseMember, name: 'verifier', role: 'verifier', state: 'waiting' },
+        { ...baseMember, name: 'verifier', role: 'worker', state: 'waiting' },
       ],
     }
     rerender(
@@ -517,6 +517,53 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
     expect(screen.queryByTestId('swarm-graph-edge-coordinator-fix-01')).toBeNull()
     expect(screen.queryByTestId('swarm-graph-edge-fix-1-fix-1')).toBeNull()
     expect(screen.queryByTestId('swarm-graph-edge-coordinator-team-1')).toBeNull()
+    await expectNoA11yViolations(container)
+  })
+
+  it('derives verifier graph node aria-labels strictly from ^verifier(-\\d+)?$', async () => {
+    const baseMember = {
+      ...SWARM_SCENARIO_FIXTURES.default.snapshot.members[0]!,
+      finished: false,
+      paused: false,
+      killed: false,
+    }
+    const snapshot: SwarmProjectionSnapshot = {
+      swarmId: 's-verifier-labels',
+      title: 'Verifier Labels',
+      head: 0,
+      finished: false,
+      counts: { members: 5, live: 5, waiting: 5, working: 0, killed: 0 },
+      channels: [],
+      members: [
+        { ...baseMember, name: 'coordinator', role: 'coordinator', state: 'waiting' },
+        { ...baseMember, name: 'verifier', role: 'worker', state: 'waiting' },
+        { ...baseMember, name: 'verifier-2', role: 'worker', state: 'working' },
+        { ...baseMember, name: 'verifier-alt', role: 'worker', state: 'waiting' },
+        { ...baseMember, name: 'reviewer', role: 'worker', state: 'waiting' },
+      ],
+    }
+
+    const { container } = render(
+      <SwarmGraphPanel
+        snapshot={snapshot}
+        messages={[]}
+        graph={{ nodes: [], edges: [] }}
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    expect(
+      screen.getByRole('graphics-symbol', { name: '@verifier (verifier, waiting)' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('graphics-symbol', { name: '@verifier-2 (verifier, working)' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('graphics-symbol', { name: '@verifier-alt (worker, waiting)' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('graphics-symbol', { name: '@reviewer (worker, waiting)' }),
+    ).toBeInTheDocument()
     await expectNoA11yViolations(container)
   })
 })

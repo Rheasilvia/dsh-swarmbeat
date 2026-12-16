@@ -2,7 +2,12 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, expectTypeOf, it } from 'vitest'
-import { SWARM_MAX_POST_BYTES } from '@shared'
+import {
+  SWARM_MAX_POST_BYTES,
+  SwarmGraphSnapshotSchema,
+  SwarmProjectionSnapshotSchema,
+  type SwarmMemberRole,
+} from '@shared'
 import { Board } from '@host/board'
 
 const createdDirs: string[] = []
@@ -480,5 +485,120 @@ describe('board package', () => {
       { from: 'coordinator', to: 'team', weight: 1 },
     ])
     board.close()
+  })
+
+  it('rejects non-canonical roles on roster writes and normalizes legacy verifier entries on read', () => {
+    const { board, dir } = setupBoard()
+    expect(() =>
+      board.addMember({
+        name: 'legacy-write',
+        role: 'verifier' as unknown as SwarmMemberRole,
+      }),
+    ).toThrow(/invalid swarm member role/i)
+    expect(board.member('legacy-write')).toBeNull()
+    const writtenBefore = JSON.parse(readFileSync(join(dir, 'members.json'), 'utf8')) as {
+      members: Record<string, { role: string }>
+    }
+    expect(writtenBefore.members['legacy-write']).toBeUndefined()
+    board.close()
+
+    const legacyDir = makeTempDir()
+    writeFileSync(
+      join(legacyDir, 'members.json'),
+      `${JSON.stringify(
+        {
+          title: 'Legacy Board',
+          members: {
+            coordinator: {
+              conversation_id: 'c0',
+              model: 'mock-fast',
+              role: 'coordinator',
+              wake_mode: 'mentions',
+              wait_since: 0,
+              last_read_seq: 0,
+              last_nudged_seq: 0,
+              last_park_blocked_seq: 0,
+              killed: false,
+              added_by: null,
+              channels: [],
+              desired_state: '',
+              desired_model: 'mock-fast',
+              applied_model: 'mock-fast',
+              phase: 'waiting',
+            },
+            verifier: {
+              conversation_id: 'c1',
+              model: 'mock-fast',
+              role: 'verifier',
+              wake_mode: 'mentions',
+              wait_since: 1,
+              last_read_seq: 1,
+              last_nudged_seq: 0,
+              last_park_blocked_seq: 0,
+              killed: false,
+              added_by: 'coordinator',
+              channels: [],
+              desired_state: '',
+              desired_model: 'mock-fast',
+              applied_model: 'mock-fast',
+              phase: 'waiting',
+            },
+            reviewer: {
+              conversation_id: 'c2',
+              model: 'mock-fast',
+              role: 'verifier',
+              wake_mode: 'mentions',
+              wait_since: 1,
+              last_read_seq: 1,
+              last_nudged_seq: 0,
+              last_park_blocked_seq: 0,
+              killed: false,
+              added_by: 'coordinator',
+              channels: [],
+              desired_state: '',
+              desired_model: 'mock-fast',
+              applied_model: 'mock-fast',
+              phase: 'waiting',
+            },
+          },
+        },
+        null,
+        2,
+      )}\n`,
+      'utf8',
+    )
+
+    const reloaded = new Board({
+      dir: legacyDir,
+      swarmId: 'legacy-swarm',
+      workspaceRoot: legacyDir,
+    })
+    expect(reloaded.member('verifier')?.role).toBe('worker')
+    expect(reloaded.member('reviewer')?.role).toBe('worker')
+    expect(reloaded.status().members.map((m) => [m.name, m.role])).toEqual([
+      ['coordinator', 'coordinator'],
+      ['verifier', 'worker'],
+      ['reviewer', 'worker'],
+    ])
+    expect(SwarmProjectionSnapshotSchema.parse(reloaded.projectionSummary()).members).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: 'verifier', role: 'worker' }),
+        expect.objectContaining({ name: 'reviewer', role: 'worker' }),
+      ]),
+    )
+    expect(SwarmGraphSnapshotSchema.parse(reloaded.graph()).nodes).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: 'verifier', role: 'worker' }),
+        expect.objectContaining({ id: 'reviewer', role: 'worker' }),
+      ]),
+    )
+
+    reloaded.markRead('verifier', 2)
+    const persisted = JSON.parse(readFileSync(join(legacyDir, 'members.json'), 'utf8')) as {
+      members: Record<string, { role: string }>
+    }
+    expect(persisted.members['verifier']?.role).toBe('worker')
+    expect(persisted.members['reviewer']?.role).toBe('worker')
+    reloaded.close()
   })
 })

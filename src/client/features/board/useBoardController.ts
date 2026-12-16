@@ -48,9 +48,11 @@ type BoardViewCommand =
   | { readonly type: 'jumpSeq'; readonly seq: number }
   | { readonly type: 'filterAgent'; readonly agent: string }
 
+const ALL_QUICK_FILTER: BoardQuickFilter = { kind: 'all' }
+
 const INITIAL_BOARD_VIEW_STATE: BoardViewLocalState = {
   channelFilter: { kind: 'all' },
-  quickFilter: { kind: 'all' },
+  quickFilter: ALL_QUICK_FILTER,
   searchQuery: '',
   highlightedSeq: null,
   expandedSeqs: new Set<number>(),
@@ -207,6 +209,20 @@ export function useBoardController({
   const authors = useMemo(() => deriveBoardAuthors(messages), [messages])
   const annotatedMessages = useMemo(() => annotateBoardMessages(messages), [messages])
   const latestPostByAgent = useMemo(() => buildLatestPostByAgentMap(messages), [messages])
+  const hasCheckpointPosts = useMemo(
+    () => annotatedMessages.some((item) => item.statusTag === '[checkpoint]'),
+    [annotatedMessages],
+  )
+  const effectiveQuickFilter: BoardQuickFilter =
+    viewState.quickFilter.kind === 'checkpoint' && !hasCheckpointPosts
+      ? ALL_QUICK_FILTER
+      : viewState.quickFilter
+
+  useEffect(() => {
+    if (viewState.quickFilter.kind === 'checkpoint' && !hasCheckpointPosts) {
+      dispatch({ type: 'toggleQuickFilter', quick: ALL_QUICK_FILTER })
+    }
+  }, [hasCheckpointPosts, viewState.quickFilter.kind])
 
   const state = useMemo<BoardViewState>(
     () => ({
@@ -219,7 +235,7 @@ export function useBoardController({
       knownSeqs,
       latestPostByAgent,
       channelFilter: viewState.channelFilter,
-      quickFilter: viewState.quickFilter,
+      quickFilter: effectiveQuickFilter,
       searchQuery: viewState.searchQuery,
       follow,
       highlightedSeq: viewState.highlightedSeq,
@@ -229,13 +245,17 @@ export function useBoardController({
       annotatedMessages,
       authors,
       channels,
+      effectiveQuickFilter,
       follow,
       knownSeqs,
       latestPostByAgent,
       messages,
       overview,
       snapshot,
-      viewState,
+      viewState.channelFilter,
+      viewState.expandedSeqs,
+      viewState.highlightedSeq,
+      viewState.searchQuery,
     ],
   )
 

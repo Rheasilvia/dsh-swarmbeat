@@ -50,6 +50,7 @@ describe('swarm scripted scenarios', () => {
     expect(lastTextOf(result.messages, 'api')).toContain('[done]')
     expect(lastTextOf(result.messages, 'web')).toContain('[done]')
     expect(lastTextOf(result.messages, 'verifier')).toContain('[done]')
+    expect(result.snapshot.members.find((m) => m.name === 'verifier')?.role).toBe('worker')
     expect(lastTextOf(result.messages, 'coordinator')).toContain('[done]')
 
     const viewFile = join(swarmDir, 'swarm_view', 'view.json')
