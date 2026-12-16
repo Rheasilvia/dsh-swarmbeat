@@ -1,5 +1,6 @@
 import {
   NATIVE_MEMBER_KEYS,
+  WorkspaceDescriptorSchema,
   type BoardControlRecord,
   type BoardPostRecord,
   type BoardRecord,
@@ -45,6 +46,7 @@ export interface AddMemberInput {
   readonly paused?: boolean
   readonly finished?: boolean
   readonly workspace?: WorkspaceDescriptor | null
+  readonly workspaces?: readonly WorkspaceDescriptor[]
   readonly fork_of?: string | null
   readonly boardToolsUnlocked?: boolean
   readonly step_count?: number
@@ -73,6 +75,7 @@ export interface MutableMemberRecord {
   paused: boolean
   finished: boolean
   workspace: WorkspaceDescriptor | null
+  workspaces?: readonly WorkspaceDescriptor[]
   fork_of: string | null
   boardToolsUnlocked: boolean
   step_count: number
@@ -92,6 +95,7 @@ export interface MemberMetadataPatch {
   readonly dsh_last_turn_end?: number
   readonly fork_of?: string | null
   readonly workspace?: WorkspaceDescriptor | null
+  readonly workspaces?: readonly WorkspaceDescriptor[]
   readonly step_count?: number
   readonly sees_all_channels?: boolean
   readonly last_read_seq?: number
@@ -200,4 +204,10 @@ export function isControlRecord(record: BoardRecord): record is BoardControlReco
 
 export function postsFromMessages(messages: readonly BoardRecord[]): readonly BoardPostRecord[] {
   return messages.filter((record): record is BoardPostRecord => !isControlRecord(record))
+}
+
+export function parseRuntimeWorkspaces(raw: unknown): readonly WorkspaceDescriptor[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const parsed = WorkspaceDescriptorSchema.array().safeParse(raw)
+  return parsed.success && parsed.data.length > 0 ? parsed.data : undefined
 }

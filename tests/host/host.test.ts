@@ -40,6 +40,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
@@ -6963,6 +6964,126 @@ describe('host package', () => {
     ).rejects.toThrow(/cannot wake unavailable member/)
     expect(mock.agents.get(killedWorker.agent.id)).toBeUndefined()
     runtimeAdapter.dispose()
+  })
+
+  it('forks source share workspaces and multi-workspace writable roots via DSH adapter with DSH fork_notice and inherit fallback', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-fork-ws-host-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    writeFileSync(join(ws, 'base.txt'), 'base\n', 'utf8')
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, ws)
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootSession = mock.createMockAgent('sess-fork-ws-host')
+    await mock.commands.get('beat')!.handler({
+      commandId: 'cmd-fork-ws-host' as never,
+      agent: rootSession.agent,
+      rawInput: 'verify forked workspaces and DSH fork notice',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const rootExec = {
+      agent: rootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    const coordSwarm = rootSession.tools.get('swarm')!
+
+    await coordSwarm.execute(
+      { action: 'add', name: 'alpha', brief: 'own share workspace', workspace: 'share' },
+      rootExec,
+    )
+    const alphaId = mock.activations[0]!.childId!
+    const alphaHandle = mock.agents.get(alphaId)!
+    for (const listener of alphaHandle.statusListeners) {
+      listener({ agent: alphaHandle.agent, status: 'running' })
+    }
+    alphaHandle.agent.session.append('turn/start', { turn: 1 })
+    alphaHandle.agent.session.append(
+      'assistant/message',
+      {
+        turn: 1,
+        step: 1,
+        message: createAssistantMessage({
+          content: [{ type: 'text', text: 'ALPHA_SHARE_FACT' }],
+          source: { provider: 'mock', model: 'mock-fast' },
+        }),
+        stream: [],
+      },
+      { surfaceOp: 'append' },
+    )
+    alphaHandle.agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+
+    const orchestrator = ctx.agySwarm.getSwarm('sess-fork-ws-host')!
+    const alphaWs = orchestrator.board.member('alpha')!.workspace!
+    const alphaExtraWs = orchestrator.workspaces.create({
+      memberName: 'alpha-extra',
+      kind: 'share',
+    })
+    orchestrator.board.updateMemberMetadata('alpha', {
+      workspaces: [alphaWs, alphaExtraWs],
+    })
+    writeFileSync(join(alphaWs.path, 'base.txt'), 'edited-by-alpha\n', 'utf8')
+    writeFileSync(join(alphaExtraWs.path, 'extra.txt'), 'extra-by-alpha\n', 'utf8')
+
+    const forkRes = (await coordSwarm.execute(
+      { action: 'add', name: 'beta', fork: 'alpha', brief: 'continue from alpha workspaces' },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(forkRes).toMatchObject({ ok: true })
+    await Promise.resolve()
+
+    const betaMember = orchestrator.board.member('beta')!
+    const betaPrimaryPath = join(root, 'data', 'sess-fork-ws-host', 'workspaces', 'beta')
+    const betaExtraPath = join(root, 'data', 'sess-fork-ws-host', 'workspaces', 'beta-2')
+    expect(betaMember.workspaces).toHaveLength(2)
+    expect(readFileSync(join(betaPrimaryPath, 'base.txt'), 'utf8')).toBe('edited-by-alpha\n')
+    expect(readFileSync(join(betaExtraPath, 'extra.txt'), 'utf8')).toBe('extra-by-alpha\n')
+
+    const betaId = betaMember.dsh_session_id!
+    const betaHandle = mock.agents.get(betaId)!
+    expect(betaHandle.agent.session.header.cwd).toBe(betaPrimaryPath)
+    expect(mock.workingDirCalls).toContainEqual({ sessionId: betaId, path: betaPrimaryPath })
+    const betaGrants = mock.writableRoots
+      .filter((entry) => entry.sessionId === betaId && !entry.disposed)
+      .map((entry) => entry.directory)
+    expect(betaGrants).toEqual(expect.arrayContaining([betaPrimaryPath, betaExtraPath]))
+
+    const betaNoticeText = (betaHandle.followups[0]!.content[0] as { readonly text: string }).text
+    expect(betaNoticeText).toContain(alphaId)
+    expect(betaNoticeText).toContain('ctx.subagents')
+    expect(betaNoticeText).toContain('ctx.jobs')
+    expect(betaNoticeText).toContain(betaPrimaryPath)
+    expect(betaNoticeText).toContain(betaExtraPath)
+    expect(betaNoticeText.toLowerCase()).not.toContain('artifact')
+
+    const inheritRes = (await coordSwarm.execute(
+      {
+        action: 'add',
+        name: 'gamma',
+        fork: 'alpha',
+        brief: 'inherit root instead',
+        workspace: 'inherit',
+      },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(inheritRes).toMatchObject({ ok: true })
+    const gammaMember = orchestrator.board.member('gamma')!
+    expect(gammaMember.workspace).toEqual({ kind: 'inherit', path: ws, owned: false })
+    expect(mock.agents.get(gammaMember.dsh_session_id!)!.agent.session.header.cwd).toBe(ws)
   })
 
   it('omits channel prompts, tool schemas, and channel actions when plugin config channels is false', async () => {

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 import {
+  NATIVE_MEMBER_KEYS,
   SWARM_MAX_POST_BYTES,
   SwarmGraphSnapshotSchema,
   SwarmProjectionSnapshotSchema,
@@ -599,6 +600,46 @@ describe('board package', () => {
     }
     expect(persisted.members['verifier']?.role).toBe('worker')
     expect(persisted.members['reviewer']?.role).toBe('worker')
+    reloaded.close()
+  })
+
+  it('persists multi-workspace descriptors in runtime.json while keeping members.json strictly at 15 native keys', () => {
+    const { board, dir } = setupBoard()
+    const multiWorkspaces = [
+      {
+        kind: 'branch' as const,
+        path: join(dir, 'workspaces', 'multi'),
+        owned: true,
+        worktree: true,
+      },
+      {
+        kind: 'share' as const,
+        path: join(dir, 'workspaces', 'multi-2'),
+        owned: true,
+        worktree: false,
+      },
+    ]
+    board.addMember({
+      name: 'multi',
+      role: 'worker',
+      workspace: multiWorkspaces[0]!,
+      workspaces: multiWorkspaces,
+    })
+    expect(board.member('multi')?.workspaces).toEqual(multiWorkspaces)
+    expect(board.projectionSummary().members.find((m) => m.name === 'multi')?.workspaces).toEqual(
+      multiWorkspaces,
+    )
+    board.close()
+
+    const reloaded = new Board({ dir, swarmId: 'test-swarm', workspaceRoot: dir })
+    expect(reloaded.member('multi')?.workspaces).toEqual(multiWorkspaces)
+    const membersDisk = JSON.parse(readFileSync(join(dir, 'members.json'), 'utf8')) as {
+      members: Record<string, Record<string, unknown>>
+    }
+    expect(Object.keys(membersDisk.members['multi'] ?? {}).sort()).toEqual(
+      [...NATIVE_MEMBER_KEYS].sort(),
+    )
+    expect(membersDisk.members['multi']?.['workspaces']).toBeUndefined()
     reloaded.close()
   })
 

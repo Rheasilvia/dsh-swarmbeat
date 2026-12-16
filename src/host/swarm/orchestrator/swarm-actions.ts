@@ -65,7 +65,15 @@ export async function executeKillMembers(
     const updated = deps.board.transitionMember(target.name, { type: 'kill' })
     deps.stopMonitorTimer(target.name)
     await deps.adapter.stopMember(updated)
-    deps.workspaces.remove(target.workspace)
+    const ownedWorkspaces =
+      target.workspaces !== undefined && target.workspaces.length > 0
+        ? target.workspaces
+        : target.workspace !== null
+          ? [target.workspace]
+          : []
+    for (const ws of ownedWorkspaces) {
+      deps.workspaces.remove(ws)
+    }
     killed.push(target.name)
     await deps.board.postSystem(
       `${target.name} killed by ${actor.name}. The name cannot be reused.`,

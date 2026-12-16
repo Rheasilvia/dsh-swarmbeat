@@ -27,6 +27,7 @@ export interface WorkspaceDescriptor {
   readonly owned: boolean
   readonly worktree?: boolean
   readonly note?: string
+  readonly forked_from?: string
 }
 
 export interface NativeMemberRecord {
@@ -58,6 +59,7 @@ export interface RuntimeMemberRecord {
   readonly finished: boolean
   readonly fork_of: string | null
   readonly workspace: WorkspaceDescriptor | null
+  readonly workspaces?: readonly WorkspaceDescriptor[]
   readonly boardToolsUnlocked: boolean
   readonly step_count: number
   readonly created_at: string
@@ -150,6 +152,7 @@ export interface SwarmMemberView {
   readonly channels: readonly string[]
   readonly home_channel: string
   readonly workspace: WorkspaceDescriptor | null
+  readonly workspaces?: readonly WorkspaceDescriptor[]
   readonly fork_of: string | null
   readonly killed: boolean
   readonly conversation_id: string | null

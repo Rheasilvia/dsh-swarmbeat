@@ -123,7 +123,6 @@ export class SwarmOrchestrator {
       defaultWorkspaceMode: this.defaultWorkspaceMode,
       maxLiveWorkers: this.maxLiveWorkers,
       channelsEnabled: this.channelsEnabled,
-      artifactDir: this.artifactDir,
       isClosed: () => this.isClosed(),
       isClosingOrFinished: () => this.lifecycle.isClosingOrFinished(),
       startMonitorTimer: (name: string) => this.startMonitorTimer(name),

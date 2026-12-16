@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -3588,6 +3588,329 @@ describe('swarm package', () => {
     })
     expect(monitorPrompt.overviewFile).toBeUndefined()
     expect(monitorPrompt.fullText).not.toContain(orchestrator.board.viewFile)
+  })
+
+  it('clones source share and branch workspaces with edits by default on fork, honors workspace inherit, and emits DSH fork_notice', async () => {
+    const root = createGitRepoDir()
+    const swarmDir = join(root, '.swarm-fork-ws')
+    const deliveries = new Map<string, SwarmTurnDelivery[]>()
+    const base = new ScriptedSwarmAdapter({
+      swarmDir,
+      workspaceRoot: root,
+      models: ['mock-fast'],
+      onDeliverTurn: (member, delivery) => {
+        const list = deliveries.get(member.name) ?? []
+        list.push(delivery)
+        deliveries.set(member.name, list)
+      },
+    })
+    const orchestrator = new SwarmOrchestrator({
+      dir: swarmDir,
+      swarmId: 's-fork-ws',
+      workspaceRoot: root,
+      defaultWorkspaceMode: 'inherit',
+      maxLiveWorkers: 8,
+      adapter: base,
+    })
+    swarms.push(orchestrator)
+
+    orchestrator.ensureCoordinator({ model: 'mock-fast' })
+    orchestrator.onTurnStart('coordinator')
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'share-src',
+      brief: 'edit share workspace',
+      workspace: 'share',
+    })
+    orchestrator.onTurnStart('share-src')
+    base.recordCompletedTurn('share-src', [{ role: 'assistant', content: 'SHARE_FACT' }])
+    const shareSrcPath = orchestrator.board.member('share-src')!.workspace!.path
+    writeFileSync(join(shareSrcPath, 'tracked.txt'), 'share-edited\n', 'utf8')
+    writeFileSync(join(shareSrcPath, 'share-new.txt'), 'new-file\n', 'utf8')
+
+    const shareChildRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'share-child',
+      fork: 'share-src',
+      brief: 'continue share edits',
+    })
+    expect(shareChildRes).toMatchObject({ ok: true })
+    const shareChild = orchestrator.board.member('share-child')!
+    expect(shareChild.workspace).toMatchObject({
+      kind: 'share',
+      path: join(swarmDir, 'workspaces', 'share-child'),
+      owned: true,
+      worktree: false,
+      forked_from: shareSrcPath,
+    })
+    expect(readFileSync(join(shareChild.workspace!.path, 'tracked.txt'), 'utf8')).toBe(
+      'share-edited\n',
+    )
+    expect(readFileSync(join(shareChild.workspace!.path, 'share-new.txt'), 'utf8')).toBe(
+      'new-file\n',
+    )
+
+    const shareDeliveryText = deliveries.get('share-child')![0]!.text
+    expect(shareDeliveryText).toContain(orchestrator.board.member('share-src')!.conversation_id!)
+    expect(shareDeliveryText).toContain('ctx.subagents')
+    expect(shareDeliveryText).toContain('ctx.jobs')
+    expect(shareDeliveryText).toContain(shareChild.workspace!.path)
+    expect(shareDeliveryText.toLowerCase()).not.toContain('artifact')
+    const idxOpen = shareDeliveryText.indexOf('<fork_notice>')
+    const idxClose = shareDeliveryText.indexOf('</fork_notice>')
+    const idxPreamble = shareDeliveryText.indexOf(
+      "You are @share-child. Everything before this turn is @share-src's memory",
+    )
+    const idxBrief = shareDeliveryText.indexOf('@share-child continue share edits')
+    expect(idxOpen).toBeGreaterThanOrEqual(0)
+    expect(idxClose).toBeGreaterThan(idxOpen)
+    expect(idxPreamble).toBeGreaterThan(idxClose)
+    expect(idxBrief).toBeGreaterThan(idxPreamble)
+
+    const inheritFallbackRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'share-inherit',
+      fork: 'share-src',
+      brief: 'inspect root instead',
+      workspace: 'inherit',
+    })
+    expect(inheritFallbackRes).toMatchObject({ ok: true })
+    const inheritChild = orchestrator.board.member('share-inherit')!
+    expect(inheritChild.workspace).toEqual({ kind: 'inherit', path: root, owned: false })
+    expect(existsSync(join(swarmDir, 'workspaces', 'share-inherit'))).toBe(false)
+    const inheritDeliveryText = deliveries.get('share-inherit')![0]!.text
+    expect(inheritDeliveryText).toContain(root)
+    expect(inheritDeliveryText.toLowerCase()).not.toContain('artifact')
+    orchestrator.onTurnStart('share-inherit')
+    base.recordCompletedTurn('share-inherit', [{ role: 'assistant', content: 'INHERIT_FACT' }])
+
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'branch-src',
+      brief: 'edit branch worktree',
+      workspace: 'branch',
+    })
+    orchestrator.onTurnStart('branch-src')
+    base.recordCompletedTurn('branch-src', [{ role: 'assistant', content: 'BRANCH_FACT' }])
+    const branchSrcPath = orchestrator.board.member('branch-src')!.workspace!.path
+    writeFileSync(join(branchSrcPath, 'staged.txt'), 'staged-content\n', 'utf8')
+    expect(runCleanGit(['add', 'staged.txt'], branchSrcPath)).toBe(0)
+    writeFileSync(join(branchSrcPath, 'tracked.txt'), 'branch-unstaged\n', 'utf8')
+
+    const branchChildRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'branch-child',
+      fork: 'branch-src',
+      brief: 'continue branch edits',
+    })
+    expect(branchChildRes).toMatchObject({ ok: true })
+    const branchChild = orchestrator.board.member('branch-child')!
+    expect(branchChild.workspace).toMatchObject({
+      kind: 'branch',
+      path: join(swarmDir, 'workspaces', 'branch-child'),
+      owned: true,
+      worktree: true,
+      forked_from: branchSrcPath,
+    })
+    const cleanEnv: NodeJS.ProcessEnv = { ...process.env }
+    for (const key of GIT_ENV_OVERRIDES) {
+      Reflect.deleteProperty(cleanEnv, key)
+    }
+    const cachedDiff = spawnSync('git', ['diff', '--cached', '--name-only'], {
+      cwd: branchChild.workspace!.path,
+      env: cleanEnv,
+      encoding: 'utf8',
+    })
+    expect(cachedDiff.status).toBe(0)
+    expect(cachedDiff.stdout.trim()).toBe('staged.txt')
+    expect(readFileSync(join(branchChild.workspace!.path, 'tracked.txt'), 'utf8')).toBe(
+      'branch-unstaged\n',
+    )
+
+    const inheritSrcChildRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'from-inherit',
+      fork: 'share-inherit',
+      brief: 'allocate requested mode when source is inherit',
+      workspace: 'share',
+    })
+    expect(inheritSrcChildRes).toMatchObject({ ok: true })
+    expect(orchestrator.board.member('from-inherit')!.workspace).toMatchObject({
+      kind: 'share',
+      path: join(swarmDir, 'workspaces', 'from-inherit'),
+      owned: true,
+    })
+  })
+
+  it('clones every source share/branch workspace with <memberName>-<index+1> naming, rolls back atomically on partial failure, and cleans all on kill', async () => {
+    const root = createGitRepoDir()
+    const swarmDir = join(root, '.swarm-multi-fork')
+    let lockWs2OnChild = ''
+    let lockedWs2File = ''
+    const deliveries = new Map<string, SwarmTurnDelivery[]>()
+    const adapter = new ScriptedSwarmAdapter({
+      swarmDir,
+      workspaceRoot: root,
+      models: ['mock-fast'],
+      onDeliverTurn: (member, delivery) => {
+        const list = deliveries.get(member.name) ?? []
+        list.push(delivery)
+        deliveries.set(member.name, list)
+        if (lockWs2OnChild.length > 0 && member.name === lockWs2OnChild) {
+          lockWs2OnChild = ''
+          chmodSync(lockedWs2File, 0o000)
+        }
+      },
+    })
+    const orchestrator = new SwarmOrchestrator({
+      dir: swarmDir,
+      swarmId: 's-multi-fork',
+      workspaceRoot: root,
+      defaultWorkspaceMode: 'inherit',
+      maxLiveWorkers: 10,
+      adapter,
+    })
+    swarms.push(orchestrator)
+
+    orchestrator.ensureCoordinator({ model: 'mock-fast' })
+    orchestrator.onTurnStart('coordinator')
+
+    await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'multi-src',
+      brief: 'own multiple workspaces',
+      workspace: 'branch',
+    })
+    orchestrator.onTurnStart('multi-src')
+    adapter.recordCompletedTurn('multi-src', [{ role: 'assistant', content: 'MULTI_FACT' }])
+
+    const primaryWs = orchestrator.board.member('multi-src')!.workspace!
+    const extraWs = orchestrator.workspaces.create({ memberName: 'multi-src-extra', kind: 'share' })
+    orchestrator.board.updateMemberMetadata('multi-src', {
+      workspaces: [primaryWs, extraWs],
+    })
+    writeFileSync(join(primaryWs.path, 'staged-primary.txt'), 'primary-staged\n', 'utf8')
+    expect(runCleanGit(['add', 'staged-primary.txt'], primaryWs.path)).toBe(0)
+    writeFileSync(join(extraWs.path, 'extra-file.txt'), 'extra-content\n', 'utf8')
+    lockedWs2File = join(extraWs.path, 'guard.txt')
+    writeFileSync(lockedWs2File, 'ok\n', 'utf8')
+
+    const heirRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'heir',
+      fork: 'multi-src',
+      brief: 'inherit both workspaces',
+    })
+    expect(heirRes).toMatchObject({ ok: true })
+    const heir = orchestrator.board.member('heir')!
+    expect(heir.workspaces).toHaveLength(2)
+    expect(heir.workspaces![0]).toMatchObject({
+      kind: 'branch',
+      path: join(swarmDir, 'workspaces', 'heir'),
+      owned: true,
+      worktree: true,
+      forked_from: primaryWs.path,
+    })
+    expect(heir.workspaces![1]).toMatchObject({
+      kind: 'share',
+      path: join(swarmDir, 'workspaces', 'heir-2'),
+      owned: true,
+      worktree: false,
+      forked_from: extraWs.path,
+    })
+    expect(readFileSync(join(heir.workspaces![1]!.path, 'extra-file.txt'), 'utf8')).toBe(
+      'extra-content\n',
+    )
+    const heirDelivery = deliveries.get('heir')![0]!.text
+    expect(heirDelivery).toContain(join(swarmDir, 'workspaces', 'heir'))
+    expect(heirDelivery).toContain(join(swarmDir, 'workspaces', 'heir-2'))
+
+    await orchestrator.executeTool('coordinator', 'swarm', { action: 'kill', name: 'heir' })
+    expect(existsSync(join(swarmDir, 'workspaces', 'heir'))).toBe(false)
+    expect(existsSync(join(swarmDir, 'workspaces', 'heir-2'))).toBe(false)
+
+    const cleanEnv: NodeJS.ProcessEnv = { ...process.env }
+    for (const key of GIT_ENV_OVERRIDES) {
+      Reflect.deleteProperty(cleanEnv, key)
+    }
+    const readWorktreeList = () =>
+      spawnSync('git', ['worktree', 'list', '--porcelain'], {
+        cwd: root,
+        env: cleanEnv,
+        encoding: 'utf8',
+      }).stdout
+
+    expect(readWorktreeList()).not.toContain(join(swarmDir, 'workspaces', 'heir'))
+
+    chmodSync(lockedWs2File, 0o000)
+    try {
+      const singleFailRes = await orchestrator.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'failed-child',
+        fork: 'multi-src',
+        brief: 'fails on second workspace',
+      })
+      expect(singleFailRes).toEqual({
+        ok: false,
+        code: 'partial_failure',
+        reason:
+          'failed to fork every workspace for "multi-src"; add it with workspace inherit instead',
+        started: [],
+        failed: ['failed-child'],
+        unattempted: [],
+      })
+      expect(orchestrator.board.member('failed-child')).toBeNull()
+      expect(existsSync(join(swarmDir, 'workspaces', 'failed-child'))).toBe(false)
+      expect(existsSync(join(swarmDir, 'workspaces', 'failed-child-2'))).toBe(false)
+      expect(readWorktreeList()).not.toContain(join(swarmDir, 'workspaces', 'failed-child'))
+      expect(orchestrator.board.posts().some((p) => p.text.includes('@failed-child'))).toBe(false)
+    } finally {
+      chmodSync(lockedWs2File, 0o644)
+    }
+
+    lockWs2OnChild = 'batch-1'
+    try {
+      const batchFailRes = await orchestrator.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'batch',
+        n: 3,
+        fork: 'multi-src',
+        brief: 'batch partial workspace rollback',
+      })
+      expect(batchFailRes).toEqual({
+        ok: false,
+        code: 'partial_failure',
+        reason:
+          'failed to fork every workspace for "multi-src"; add it with workspace inherit instead',
+        started: ['batch-1'],
+        failed: ['batch-2'],
+        unattempted: ['batch-3'],
+      })
+    } finally {
+      chmodSync(lockedWs2File, 0o644)
+    }
+    expect(orchestrator.board.member('batch-1')).not.toBeNull()
+    expect(orchestrator.board.member('batch-2')).toBeNull()
+    expect(orchestrator.board.member('batch-3')).toBeNull()
+    expect(existsSync(join(swarmDir, 'workspaces', 'batch-1'))).toBe(true)
+    expect(existsSync(join(swarmDir, 'workspaces', 'batch-1-2'))).toBe(true)
+    expect(existsSync(join(swarmDir, 'workspaces', 'batch-2'))).toBe(false)
+    expect(existsSync(join(swarmDir, 'workspaces', 'batch-2-2'))).toBe(false)
+    expect(readWorktreeList()).not.toContain(join(swarmDir, 'workspaces', 'batch-2'))
+
+    const fallbackRetryRes = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'batch-2',
+      fork: 'multi-src',
+      brief: 'fallback to inherit',
+      workspace: 'inherit',
+    })
+    expect(fallbackRetryRes).toMatchObject({ ok: true })
+    expect(orchestrator.board.member('batch-2')!.workspace).toEqual({
+      kind: 'inherit',
+      path: root,
+      owned: false,
+    })
   })
 
   it('rejects channel actions and channel tool arguments at execution time when channels is false', async () => {
