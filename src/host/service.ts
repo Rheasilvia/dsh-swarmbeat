@@ -34,6 +34,9 @@ function createSwarmRuntimeBridge(orchestrator: SwarmOrchestrator): DshAdapterRu
     onTurnStart: (memberName) => {
       orchestrator.onTurnStart(memberName)
     },
+    onTurnEnd: (memberName) => {
+      orchestrator.onTurnEnd(memberName)
+    },
     onTurnStopping: (memberName, onBlocked) => {
       const guard = orchestrator.checkStop(memberName)
       if (!guard.allow) {
@@ -102,7 +105,7 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
     if (!existsSync(join(dir, 'members.json')) && !existsSync(join(dir, 'board.jsonl'))) {
       return null
     }
-    return new Board({ dir, swarmId: trimmed })
+    return new Board({ dir, swarmId: trimmed, readOnly: true })
   }
 
   onBoardActivation(swarmId: string, listener: (live: Board) => void): () => void {

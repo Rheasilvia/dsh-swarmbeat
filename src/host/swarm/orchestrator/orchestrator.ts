@@ -178,6 +178,10 @@ export class SwarmOrchestrator {
     return this.lifecycle.onTurnStart(memberName)
   }
 
+  onTurnEnd(memberName: string): SwarmMemberRecord | null {
+    return this.lifecycle.onTurnEnd(memberName)
+  }
+
   recordLastTurnEnd(memberName: string, lastTurnEnd: number): void {
     if (this.closed || !Number.isSafeInteger(lastTurnEnd) || lastTurnEnd < 0) {
       return
@@ -226,6 +230,7 @@ export class SwarmOrchestrator {
       return { action: 'none' }
     }
     const settled = await this.wake.settleAfterTurn(memberName, options)
+    this.lifecycle.markFirstTurnUnlockPending(memberName)
     this.emitStateChanged()
     return settled
   }

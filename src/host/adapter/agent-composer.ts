@@ -152,12 +152,14 @@ export class DshAgentComposer {
           if (!alreadyHandled) {
             void runtime.onTurnError(memberName, reason.error).catch(() => undefined)
           }
+          runtime.onTurnEnd?.(memberName)
           return
         }
+        quotaHandledTurn = null
         if (reason.kind === 'aborted') {
-          quotaHandledTurn = null
           runtime.onTurnAborted(memberName)
         }
+        runtime.onTurnEnd?.(memberName)
       }
     })
     const unsubStop = agent.ctx.on('agent/turn-stopping', () =>

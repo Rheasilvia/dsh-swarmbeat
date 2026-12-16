@@ -234,6 +234,45 @@ export class SwarmLifecycle {
     return updated
   }
 
+  markFirstTurnUnlockPending(memberName: string): void {
+    if (this.isClosed()) return
+    const member = this.board.member(memberName)
+    if (
+      member === null ||
+      member.killed ||
+      member.finished ||
+      !getRoleCapabilities(member).requiresBoardToolUnlock ||
+      member.boardToolsUnlocked ||
+      member.board_tools_unlock_pending === true
+    ) {
+      return
+    }
+    this.board.transitionMember(member.name, { type: 'mark_unlock_pending' })
+  }
+
+  onTurnEnd(memberName: string): SwarmMemberRecord | null {
+    if (this.isClosed()) return null
+    const member = this.board.member(memberName)
+    if (
+      member === null ||
+      member.killed ||
+      member.finished ||
+      !getRoleCapabilities(member).requiresBoardToolUnlock ||
+      member.boardToolsUnlocked
+    ) {
+      return member
+    }
+    const { member: updated, unlockedBoardTools } = this.board.transitionMemberDetailed(
+      member.name,
+      { type: 'unlock_board_tools' },
+    )
+    if (unlockedBoardTools) {
+      this.adapter.onBoardToolsUnlocked?.(updated)
+    }
+    this.emitStateChanged()
+    return updated
+  }
+
   async handleTurnError(memberName: string, error: unknown): Promise<void> {
     if (this.isClosed()) return
     const member = this.board.member(memberName)
@@ -250,6 +289,7 @@ export class SwarmLifecycle {
         type: 'pause_quota',
         waitSince: notice.seq,
       })
+      this.markFirstTurnUnlockPending(member.name)
       this.emitStateChanged()
       return
     }
@@ -262,6 +302,7 @@ export class SwarmLifecycle {
     await this.board.postSystem(
       `${prefix}[error] ${member.name} failed its turn: ${message.slice(0, 300)}`,
     )
+    this.markFirstTurnUnlockPending(member.name)
     this.emitStateChanged()
   }
 
@@ -282,6 +323,7 @@ export class SwarmLifecycle {
       since: member.last_read_seq > 0 ? member.last_read_seq : this.board.head,
       mentionsOnly: true,
     })
+    this.markFirstTurnUnlockPending(member.name)
     this.emitStateChanged()
   }
 }

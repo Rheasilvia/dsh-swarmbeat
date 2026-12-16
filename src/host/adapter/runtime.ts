@@ -6,6 +6,7 @@ export interface DshAdapterRuntime {
   readonly assembleMemberPrompt: (target: SwarmPromptTarget) => SwarmMemberPrompt
   readonly recordLastTurnEnd: (memberName: string, lastTurnEnd: number) => void
   readonly onTurnStart: (memberName: string) => void
+  readonly onTurnEnd?: (memberName: string) => void
   readonly onTurnStopping: (memberName: string, onBlocked: (note: string) => void) => Promise<void>
   readonly onTurnError: (memberName: string, error: unknown) => Promise<void>
   readonly onTurnAborted: (memberName: string) => void

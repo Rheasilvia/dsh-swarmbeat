@@ -134,6 +134,13 @@ describe('wake package', () => {
       expect(blocked.messages.map((m) => m.seq)).toEqual([1])
       expect(blocked.note).toMatch(/Unread #1/)
     }
+    expect(board.member('alpha')).toMatchObject({
+      status: 'working',
+      phase: 'running',
+      wake_mode: 'working',
+      wait_since: 0,
+      last_park_blocked_seq: 1,
+    })
     engine.close()
     board.close()
   })
@@ -436,6 +443,38 @@ describe('wake package', () => {
       'park' | 'checkStop' | 'settleAfterTurn' | 'unreadMentions' | 'close'
     >()
 
+    engine.close()
+    board.close()
+  })
+
+  it('clamps swarm_wait since up to last_read_seq before checking unread or storing wait_since', async () => {
+    const { board, engine } = await setupWake()
+    board.transitionMember('alpha', { type: 'resume_working' })
+    await board.append({ agent: 'coordinator', text: '@alpha first task' })
+    await board.append({ agent: 'coordinator', text: 'unaddressed status note' })
+    board.read('alpha', { since: 0 })
+    expect(board.member('alpha')?.last_read_seq).toBe(2)
+
+    const clampedPark = engine.park('alpha', { since: 0, mentionsOnly: false })
+    expect(clampedPark).toEqual({ parked: true, since: 2, mentionsOnly: false })
+    expect(board.member('alpha')?.wait_since).toBe(2)
+
+    board.transitionMember('alpha', { type: 'resume_working' })
+    await board.append({ agent: 'coordinator', text: 'second unaddressed note' })
+    board.read('alpha', { since: 2 })
+    expect(board.member('alpha')?.last_read_seq).toBe(3)
+    await board.append({ agent: 'coordinator', text: '@alpha post after read cursor' })
+
+    const clampedUnread = engine.park('alpha', { since: 1, mentionsOnly: true })
+    expect(clampedUnread.parked).toBe(false)
+    if (!clampedUnread.parked) {
+      expect(clampedUnread.blocked).toBe(false)
+      expect(clampedUnread.reason).toBe('unread')
+      expect(clampedUnread.messages.map((m) => m.seq)).toEqual([4])
+    }
+    expect(board.member('alpha')?.wait_since).toBe(0)
+
+    expect(() => engine.park('alpha', { since: -1 })).toThrow(/swarm_wait requires since/)
     engine.close()
     board.close()
   })
