@@ -5,7 +5,10 @@
     "start": 1310,
     "end": 95,
     "days": [0, 1, 4, 6],
-    "blocked": [2]
+    "blocked": [2],
+    "grace": 0,
+    "maintenance": [],
+    "postBlockQuiet": 0
   },
   {
     "name": "west",
@@ -13,7 +16,10 @@
     "start": 1380,
     "end": 210,
     "days": [0, 2, 4, 5],
-    "blocked": [4]
+    "blocked": [4],
+    "grace": 15,
+    "maintenance": [],
+    "postBlockQuiet": 0
   },
   {
     "name": "daily",
@@ -21,9 +27,86 @@
     "start": 1395,
     "end": 15,
     "days": [0, 1, 2, 3, 4, 5, 6],
-    "blocked": [6]
+    "blocked": [6],
+    "grace": 0,
+    "maintenance": [],
+    "postBlockQuiet": 60
   },
-  { "name": "cutoff", "offset": 120, "start": 1080, "end": 0, "days": [0, 3, 6], "blocked": [] },
-  { "name": "office", "offset": 480, "start": 30, "end": 645, "days": [1, 3, 5], "blocked": [5] },
-  { "name": "paused", "offset": -60, "start": 0, "end": 0, "days": [1, 3, 5], "blocked": [] }
+  {
+    "name": "cutoff",
+    "offset": 120,
+    "start": 1080,
+    "end": 0,
+    "days": [0, 3, 6],
+    "blocked": [],
+    "grace": 0,
+    "maintenance": [],
+    "postBlockQuiet": 0
+  },
+  {
+    "name": "office",
+    "offset": 480,
+    "start": 30,
+    "end": 645,
+    "days": [1, 3, 5],
+    "blocked": [5],
+    "grace": 0,
+    "maintenance": [{ "start": 1000, "end": 1000 }],
+    "postBlockQuiet": 45
+  },
+  {
+    "name": "paused",
+    "offset": -60,
+    "start": 0,
+    "end": 0,
+    "days": [1, 3, 5],
+    "blocked": [],
+    "grace": 90,
+    "maintenance": [],
+    "postBlockQuiet": 0
+  },
+  {
+    "name": "gracewrap",
+    "offset": 60,
+    "start": 1320,
+    "end": 1430,
+    "days": [1, 4],
+    "blocked": [],
+    "grace": 45,
+    "maintenance": [],
+    "postBlockQuiet": 0
+  },
+  {
+    "name": "fullshift",
+    "offset": -300,
+    "start": 120,
+    "end": 60,
+    "days": [2, 5],
+    "blocked": [],
+    "grace": 90,
+    "maintenance": [],
+    "postBlockQuiet": 0
+  },
+  {
+    "name": "overhaul",
+    "offset": 180,
+    "start": 600,
+    "end": 1200,
+    "days": [0, 1, 2, 3, 4, 5, 6],
+    "blocked": [],
+    "grace": 30,
+    "maintenance": [{ "start": 9600, "end": 540 }],
+    "postBlockQuiet": 0
+  },
+  {
+    "name": "quietcut",
+    "offset": -120,
+    "start": 0,
+    "end": 480,
+    "days": [0, 1, 2, 3, 4],
+    "blocked": [1],
+    "grace": 15,
+    "maintenance": [{ "start": 4400, "end": 4620 }],
+    "postBlockQuiet": 90
+  }
 ]

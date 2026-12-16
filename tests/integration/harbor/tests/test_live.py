@@ -157,7 +157,7 @@ def test_capture_streams_usage_and_tool_fragments_with_controller_only_auth(tmp_
         assert requests[0].headers["Authorization"] == "Bearer test-only-credential"
         sent = json.loads(requests[0].content)
         assert sent["stream"] and sent["stream_options"] == {"include_usage": True}
-        assert sent["thinking"] == {"type": "enabled"} and sent["max_tokens"] == 4096
+        assert sent["thinking"] == {"type": "enabled"} and sent["max_tokens"] == 8192
         message = result.json()["choices"][0]["message"]
         assert message["reasoning_content"] == "first next"
         assert message["tool_calls"][0]["function"] == {
@@ -214,7 +214,7 @@ def test_shared_ledger_blocks_a_racing_call_and_cancels_driver_before_retry(tmp_
             finally:
                 cancelled.set()
 
-        first, one = controller(tmp_path, upstream, max_usd=0.30493)
+        first, one = controller(tmp_path, upstream, max_usd=0.30984)
         second, two = controller(tmp_path, upstream, max_usd=1.0)
         async with one, two:
             pending = asyncio.create_task(one.post("/v1/chat/completions", json=CHAT))
@@ -246,7 +246,7 @@ def test_incomplete_usage_keeps_the_full_reservation_across_restarts(tmp_path):
         async with dsh:
             rejected = await dsh.post("/v1/chat/completions", json=CHAT)
             assert rejected.status_code == 402
-        assert first.reserved_usd == 0.3049152 and first.spend_usd is None
+        assert first.reserved_usd == 0.3098304 and first.spend_usd is None
         assert first.exit == "provider_error"
         second, dsh = controller(tmp_path, lambda _: stream())
         async with dsh:
@@ -303,7 +303,7 @@ def test_aborted_live_trial_retains_raw_id_and_excludes_credentials(
         entry.size = 4
         package.addfile(entry, io.BytesIO(b"test"))
     plan = freeze_plan(SMOKE)
-    plan["variants"]["build"]["corrected"]["archive_sha256"] = sha256(
+    next(iter(plan["variants"]["build"].values()))["archive_sha256"] = sha256(
         archive.read_bytes()
     ).hexdigest()
     output = tmp_path / "attempt"

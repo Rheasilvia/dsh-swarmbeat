@@ -14,7 +14,7 @@ import tomli_w
 from .history import fixture_history
 from .overlay import overlay_image, pinned_base
 from .plan import fixture_digest
-from .schema import Config, ExternalSuite, LocalSuite, Prompt
+from .schema import SUPPORTED_HOSTS, Config, ExternalSuite, LocalSuite, Prompt
 
 ROOT = Path(__file__).resolve().parents[1]
 DSH = ROOT / "dsh"
@@ -61,7 +61,7 @@ def stage(
         base_image = pinned_base(
             task_config["environment"].get("docker_image", ""), task.base_image_digest
         )
-    if plan["host"] not in ("0.2.2-rc.5", "0.3.0-rc.1"):
+    if plan["host"] not in SUPPORTED_HOSTS:
         raise ValueError("Unsupported DSH pin")
     host = plan["host"]
     options = Config.model_validate(plan["variants"]["config"][row["config"]])

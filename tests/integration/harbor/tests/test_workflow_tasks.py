@@ -137,16 +137,34 @@ def test_catalog_rename_cannot_overwrite_newer_canonical_records(tmp_path):
     task = shutil.copytree(TASKS / "handoff/migration", tmp_path / "migration")
     (task / "solution/catalog.ts").write_text("""
 import { lookup } from './v1.ts'
-export function migrate(records) {
-  const out = new Map()
+export function planMigration(records) {
+  const states = new Map()
+  const renameCounts = new Map()
+  let ignored = 0
+  let dropped = 0
   for (const row of records) {
-    const key = lookup(row.key)
-    if (row.removed) out.delete(key === 'oak:17' ? 'district-43' : key)
-    else out.set(key, row.value)
+    const raw = lookup(row.key)
+    const rest = raw.startsWith('legacy/') ? raw.slice('legacy/'.length) : raw
+    const stripped = raw.startsWith('legacy/') && rest && !rest.includes('/') ? rest : raw
+    if (stripped.startsWith('tmp:')) { dropped++; continue }
+    const canonical = stripped === 'oak:17' ? 'district-43' : stripped === 'pine:09' ? 'oak:17' : stripped
+    const rev = row.rev ?? 0
+    const prev = states.get(canonical)
+    if (prev && rev < prev.rev) { ignored++; continue }
+    states.set(canonical, { value: row.removed ? null : row.value, rev, everActive: (prev?.everActive ?? false) || !row.removed })
+    if (raw !== canonical) renameCounts.set(canonical, (renameCounts.get(canonical) ?? 0) + 1)
   }
-  if (out.has('oak:17')) out.set('district-43', out.get('oak:17'))
-  out.delete('oak:17')
-  return Object.fromEntries(out)
+  const active = new Map()
+  const tombstones = []
+  for (const [k, s] of states) {
+    if (s.value !== null) active.set(k, s.value)
+    else if (s.everActive) tombstones.push(k)
+  }
+  tombstones.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+  return { active: Object.fromEntries(active), tombstones, ignored, dropped, renames: Object.fromEntries(renameCounts) }
+}
+export function migrate(records) {
+  return planMigration(records).active
 }
 """)
     score, checks = grade(task, "oracle")

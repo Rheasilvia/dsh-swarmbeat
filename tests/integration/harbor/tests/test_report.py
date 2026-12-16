@@ -130,7 +130,10 @@ def test_report_counts_participating_historical_workers_and_observed_actions(
     telemetry = {
         "empty_read_board_polls": 2,
         "park_guard_triggers": 3,
+        "unaddressed_post_guards": 1,
         "coordinator_file_edits": 1,
+        "max_tokens_truncations": 2,
+        "runtime_storage_reads": 4,
     }
     if workspace_edits is not None:
         telemetry["coordinator_workspace_edits"] = workspace_edits
@@ -166,6 +169,9 @@ def test_report_counts_participating_historical_workers_and_observed_actions(
     assert (
         behavior["empty_read_board_polls"] == 2 and behavior["park_guard_triggers"] == 3
     )
+    assert behavior["unaddressed_post_guards"] == 1
+    assert behavior["max_tokens_truncations"] == 2
+    assert behavior["runtime_storage_reads"] == 4
     assert behavior["coordinator_workspace_edits"] == workspace_edits
     assert behavior["repeated_investigation"] == repeated
     assert behavior["unauthorized_coordinator_edits"] == unauthorized
@@ -173,6 +179,12 @@ def test_report_counts_participating_historical_workers_and_observed_actions(
     assert attempt_row["checks_passed"] == sum(1 for v in data["checks"].values() if v)
     assert report["cells"][0]["category"] == plan["suite"]["tasks"][0]["category"]
     assert report["policies"][0]["worker_distribution"] == {"2": 1}
+    policy_behavior = report["policies"][0]["behavior"]
+    assert policy_behavior["unaddressed_post_guards"] == 1
+    assert policy_behavior["max_tokens_truncations"] == 2
+    assert policy_behavior["runtime_storage_reads"] == 4
+    assert policy_behavior["storage_access_trials"] == 1
+    assert policy_behavior["bypasses"] == 0
 
 
 def test_report_rejects_duplicate_raw_ids_and_mixed_tracks(tmp_path):
@@ -251,7 +263,7 @@ def test_report_refuses_scripted_results_with_unbilled_live_attempts(tmp_path):
     "fault",
     [
         {"total_tokens": 107},
-        {"completion_tokens": 4097, "total_tokens": 4197, "nano_usd": 4928760},
+        {"completion_tokens": 8193, "total_tokens": 8293, "nano_usd": 9843960},
         {
             "prompt_tokens": 1000001,
             "prompt_cache_miss_tokens": 999941,
@@ -281,6 +293,7 @@ def test_factorial_interaction_uses_only_complete_matched_blocks(tmp_path):
 
     plan = freeze_plan(ROOT / "experiments/pilot.yaml")
     plan["design"] = "factorial"
+    base = plan["baseline"]["build"]
     plan["variants"]["build"]["candidate"] = {"archive_sha256": "1" * 64}
     plan["trials"] = [
         {
@@ -292,7 +305,7 @@ def test_factorial_interaction_uses_only_complete_matched_blocks(tmp_path):
         }
         for block in ("complete", "partial")
         for p in ("shipped", "handoff")
-        for b in ("corrected", "candidate")
+        for b in (base, "candidate")
     ]
     rows = [
         attempt(plan, tmp_path / str(i), i, reward=reward)
@@ -304,13 +317,47 @@ def test_factorial_interaction_uses_only_complete_matched_blocks(tmp_path):
         {
             "config": "standard",
             "prompts": ["shipped", "handoff"],
-            "builds": ["corrected", "candidate"],
+            "builds": [base, "candidate"],
             "complete_blocks": 1,
-            "prompt_effect_by_build": {"corrected": 1, "candidate": 0},
+            "prompt_effect_by_build": {base: 1, "candidate": 0},
             "build_effect_by_prompt": {"shipped": 1, "handoff": 0},
             "acceptance_interaction": -1,
         }
     ]
+
+
+def test_report_tracks_bypasses_and_preserves_none_when_storage_telemetry_absent(
+    tmp_path,
+):
+    from runner.report import build_report
+
+    plan = freeze_plan(ROOT / "experiments/delegation.yaml")
+    older = attempt(plan, tmp_path / "older", 0)
+    older_report = build_report(plan, [older])
+    assert older_report["policies"][0]["behavior"]["storage_access_trials"] is None
+    assert older_report["policies"][0]["behavior"]["bypasses"] == 0
+
+    bypassed = attempt(plan, tmp_path / "bypassed", 0)
+    path = bypassed / "attempt.json"
+    data = json.loads(path.read_text())
+    data["private_history_bypass"] = True
+    data["receipt"]["telemetry"] = {"runtime_storage_reads": 0}
+    path.write_text(json.dumps(data))
+
+    clean = attempt(plan, tmp_path / "clean", 0)
+    clean_path = clean / "attempt.json"
+    clean_data = json.loads(clean_path.read_text())
+    clean_data["receipt"]["telemetry"] = {"runtime_storage_reads": 2}
+    clean_path.write_text(json.dumps(clean_data))
+
+    combined = build_report(plan, [bypassed, clean])
+    attempts = combined["cells"][0]["attempts"]
+    assert attempts[0]["accepted"] is None and attempts[0]["private_history_bypass"] is True
+    assert attempts[1]["accepted"] is True and attempts[1]["private_history_bypass"] is False
+    behavior = combined["policies"][0]["behavior"]
+    assert behavior["runtime_storage_reads"] == 2
+    assert behavior["storage_access_trials"] == 1
+    assert behavior["bypasses"] == 1
 
 
 @pytest.mark.parametrize(

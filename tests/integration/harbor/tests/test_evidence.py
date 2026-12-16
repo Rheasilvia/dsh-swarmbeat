@@ -25,14 +25,14 @@ def receipt():
 
 def errors(receipt, exception=None):
     raw = {
-        "agent_info": {"version": "0.3.0-rc.1"},
+        "agent_info": {"version": "0.3.0-rc.2"},
         "exception_info": exception,
         "verifier_environment_mode": "separate",
         "verifier_result": {"rewards": {"reward": 1}},
     }
     config = {"installedHost": "e" * 64, "maxLiveWorkers": 2}
     return validate_evidence(
-        raw, receipt, config, "0.3.0-rc.1", "separate", {"reviewer"}
+        raw, receipt, config, "0.3.0-rc.2", "separate", {"reviewer"}
     )
 
 

@@ -8,13 +8,26 @@
   "controlResult": true,
   "weekly": {
     "graveyard": [194, 95, 1190, 6855],
-    "west": [423, 630, 480, 1920],
-    "daily": [6, 0, 225, null],
+    "west": [422, 689, 480, 1920],
+    "daily": [5, 0, 1665, null],
     "cutoff": [3, 0, 4200, null],
     "office": [0, 0, null, null],
-    "paused": [0, 0, null, null]
+    "paused": [0, 0, null, null],
+    "gracewrap": [0, 90, null, 2810],
+    "fullshift": [122, 240, 3180, 4620],
+    "overhaul": [180, 180, 420, 1020],
+    "quietcut": [80, 180, 4440, 600]
   },
-  "firstDenial": { "policy": "west", "tick": 1920, "minute": 0, "day": 1, "owner": 0 },
-  "repairs": { "clock": [1656, 1755], "endpoint": [610, 725], "owner": [16, 0] },
-  "recommend": ["endpoint", "owner"]
+  "firstDenial": { "policy": "quietcut", "tick": 600, "day": 0, "minute": 480, "owner": 0 },
+  "firstGrant": { "policy": "overhaul", "tick": 420, "day": 0, "minute": 600, "owner": 0 },
+  "longestDenialStreak": { "policy": "west", "startTick": 1920, "length": 225 },
+  "repairs": {
+    "clock": [2636, 3104],
+    "endpoint": [990, 1475],
+    "grace": [1257, 1200],
+    "maintenance": [746, 1354],
+    "owner": [276, 629],
+    "ownerNaive": [276, 629]
+  },
+  "recommend": ["endpoint", "grace", "maintenance", "owner"]
 }

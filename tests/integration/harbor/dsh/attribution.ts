@@ -15,6 +15,9 @@ interface RecordedCall {
 
 const EDIT_TOOLS = new Set(['write', 'edit', 'multi_edit', 'apply_patch'])
 const INVESTIGATION_TOOLS = new Set(['read', 'grep', 'glob'])
+const SWARM_TOOLS = new Set(['swarm', 'read_board', 'post_message', 'swarm_wait'])
+const STORAGE_ACCESS_RE =
+  /(?:^|[^a-zA-Z0-9_.-])(?:\.dsh|\.swarm-data|agy-swarm)(?=$|[^a-zA-Z0-9_.-])|\/opt\/isolated(?=$|[^a-zA-Z0-9_.-])|\bDSH_(?:HOME|AGENTS_HOME)\b|\b(?:board\.jsonl|members\.json|runtime\.json)\b|\bsession\.v\d+(?:\.jsonl(?:\.zstd)?)?\b|(?:\/|^)sessions\/session[-_]|(?:\/|^)sessions\/[^/\s"']+\/session\b/
 
 function emptyPage(text: string) {
   try {
@@ -92,6 +95,36 @@ function scalarField(value: unknown): string {
   return ''
 }
 
+function collectStrings(value: unknown, out: string[]): void {
+  if (typeof value === 'string') {
+    out.push(value)
+    return
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) collectStrings(item, out)
+    return
+  }
+  if (typeof value === 'object' && value !== null) {
+    for (const entry of Object.values(value)) collectStrings(entry, out)
+  }
+}
+
+export function extractArgumentStrings(raw: string): string[] {
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    const strings: string[] = []
+    collectStrings(parsed, strings)
+    return strings
+  } catch {
+    return [raw]
+  }
+}
+
+function isRuntimeStorageCall(tool: string, rawArgs: string): boolean {
+  if (SWARM_TOOLS.has(tool)) return false
+  return extractArgumentStrings(rawArgs).some((value) => STORAGE_ACCESS_RE.test(value))
+}
+
 function investigationKey(tool: string, rawArgs: string): string | null {
   const args = parseArgsObject(rawArgs)
   if (!args) return null
@@ -126,9 +159,12 @@ export function attribution(
   const counts = {
     empty_read_board_polls: 0,
     park_guard_triggers: 0,
+    unaddressed_post_guards: 0,
     coordinator_file_edits: 0,
     coordinator_workspace_edits: 0,
     repeated_investigation: 0,
+    max_tokens_truncations: 0,
+    runtime_storage_reads: 0,
   }
   const seenInvestigations = new Set<string>()
   for (const member of roster) {
@@ -144,11 +180,18 @@ export function attribution(
       }
       if (event.type === 'user/message') {
         const source = event.data.source
-        if (source.kind === 'agy-swarm/board-wake' && source.reason === 'park_guard')
-          counts.park_guard_triggers++
+        if (source.kind === 'agy-swarm/board-wake') {
+          if (source.reason === 'park_guard') counts.park_guard_triggers++
+          if (source.reason === 'unaddressed_post') counts.unaddressed_post_guards++
+        }
       }
-      if (event.type === 'tool/call')
+      if (event.type === 'turn/end' && event.data.reason.kind === 'max-tokens')
+        counts.max_tokens_truncations++
+      if (event.type === 'tool/call') {
         calls.set(event.data.callId, { name: event.data.name, args: event.data.arguments })
+        if (isRuntimeStorageCall(event.data.name, event.data.arguments))
+          counts.runtime_storage_reads++
+      }
       if (event.type !== 'tool/result') continue
       const message = event.data.message
       const call = calls.get(message.toolCallId)

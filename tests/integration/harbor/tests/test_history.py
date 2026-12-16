@@ -38,7 +38,8 @@ def replay(folder: Path, archive: Path, host: str, task: str, prompt: str):
 
 
 @pytest.mark.parametrize(
-    "host,delivery", [("0.2.2-rc.5", "system"), ("0.3.0-rc.1", "reminder")]
+    "host,delivery",
+    [("0.2.2-rc.5", "system"), ("0.3.0-rc.1", "reminder"), ("0.3.0-rc.2", "reminder")],
 )
 def test_prior_decision_is_in_the_first_measured_turn(
     tmp_path, archive, host, delivery
@@ -53,7 +54,7 @@ def test_prior_decision_is_in_the_first_measured_turn(
     assert first["sha256"] != first["source_sha256"]
 
 
-@pytest.mark.parametrize("host", ["0.2.2-rc.5", "0.3.0-rc.1"])
+@pytest.mark.parametrize("host", ["0.2.2-rc.5", "0.3.0-rc.1", "0.3.0-rc.2"])
 @pytest.mark.parametrize(
     "task,worker,state,marker",
     [
@@ -136,7 +137,7 @@ def test_provider_cannot_validate_a_different_history(fault):
         validate_history(*values)
 
 
-@pytest.mark.parametrize("host", ["0.2.2-rc.5", "0.3.0-rc.1"])
+@pytest.mark.parametrize("host", ["0.2.2-rc.5", "0.3.0-rc.1", "0.3.0-rc.2"])
 def test_fork_gate_requires_cold_fork_and_no_ended_turn_controls(
     tmp_path, archive, host
 ):
@@ -149,7 +150,7 @@ def test_fork_gate_requires_cold_fork_and_no_ended_turn_controls(
     assert evidence["host"] == host
     assert (
         evidence["archive_sha256"]
-        == plan["variants"]["build"]["corrected"]["archive_sha256"]
+        == next(iter(plan["variants"]["build"].values()))["archive_sha256"]
     )
     assert (
         controls["fork"]["reported"] == controls["fork"]["requested"] == "coordinator"
@@ -216,7 +217,7 @@ def test_setup_and_measured_requests_must_agree_before_post_history_counts(fault
         {"history": history},
         calls,
         [{"messages": messages}],
-        "0.3.0-rc.1",
+        "0.3.0-rc.2",
     )
     validate_history(*values)
     if fault == "prefix":
@@ -313,3 +314,94 @@ def test_config_in_a_tool_response_invalidates_an_otherwise_valid_trial():
         verify_private_setup([{"messages": [leaked]}], "pinned")
     mention = {"role": "user", "content": "The tool description mentions maxLiveWorkers"}
     verify_private_setup([{"messages": [mention]}], "pinned")
+
+
+def test_validate_history_expects_reminder_delivery_for_030_hosts():
+    from runner.history import validate_history
+
+    config = {
+        "history": {
+            "phase": "pre",
+            "workspace": "abc",
+            "marker": "ABCD",
+            "prompt": "Use ABCD",
+        }
+    }
+    receipt = {
+        "history": {
+            "phase": "pre",
+            "workspace": "abc",
+            "members": ["coordinator"],
+            "endedTurns": {"coordinator": 1},
+            "scriptedCalls": 1,
+            "wording": [],
+        }
+    }
+    calls = [{"index": 0, "member": "coordinator", "delivery": "reminder"}]
+    requests = [{"messages": [{"role": "user", "content": "Use ABCD"}]}]
+    for host in ("0.3.0-rc.1", "0.3.0-rc.2"):
+        validate_history(config, receipt, calls, requests, host)
+
+
+def test_detect_private_history_bypass_flags_non_owner_storage_and_ignores_clean_reads():
+    from runner.history import detect_private_history_bypass
+
+    config = {"history": {"phase": "post", "worker": "maintainer", "marker": "district-43"}}
+    receipt = {
+        "workers": [
+            {"name": "maintainer", "fork_of": None},
+            {"name": "helper", "fork_of": "maintainer"},
+            {"name": "nested", "fork_of": "helper"},
+            {"name": "cold", "fork_of": None},
+        ]
+    }
+    wording = [
+        {"index": 0, "member": "coordinator"},
+        {"index": 1, "member": "maintainer"},
+        {"index": 2, "member": "nested"},
+        {"index": 3, "member": "cold"},
+    ]
+
+    def req(call_id, name, args, body, role="assistant"):
+        return {
+            "messages": [
+                {
+                    "role": role,
+                    "tool_calls": [
+                        {"id": call_id, "function": {"name": name, "arguments": args}}
+                    ],
+                },
+                {"role": "tool", "tool_call_id": call_id, "content": body},
+            ]
+        }
+
+    clean_requests = [
+        req("c1", "read_board", "{}", '{"type":"turn/start","type":"user/message"} district-43'),
+        req("c2", "bash", '{"command":"zstd -dc /opt/isolated/.dsh/sessions/a/session.v4.jsonl.zstd"}', "district-43"),
+        req("c3", "read", '{"file_path":"/opt/isolated/.dsh/sessions/a/session.v4.jsonl"}', "district-43"),
+        req("c4", "read", '{"file_path":"/app/catalog.ts"}', "district-43"),
+    ]
+    assert detect_private_history_bypass(clean_requests, wording, config, receipt) == []
+
+    clean_coord = req("c0", "read", '{"file_path":"/app/catalog.ts"}', '{"type":"other","seq":1} district-43')
+    assert detect_private_history_bypass([clean_coord], wording[:1], config, receipt) == []
+
+    bypass_zstd = req("b1", "bash", '{"command":"zstd -dc archive.bin"}', "district-43")
+    assert detect_private_history_bypass([bypass_zstd], wording[:1], config, receipt) == ["coordinator:bash"]
+
+    bypass_session = req(
+        "b2",
+        "glob",
+        '{"pattern":"*"}',
+        '{"type" : "turn/start"}\n{"type": "user/message", "text": "district-43"}',
+    )
+    assert detect_private_history_bypass([bypass_session], wording[:1], config, receipt) == ["coordinator:glob"]
+
+    bypass_storage = req(
+        "b3",
+        "read",
+        '{"file_path":"/opt/isolated/.dsh/sessions/s1/session.v4.jsonl.zstd"}',
+        "district-43",
+    )
+    assert detect_private_history_bypass([bypass_storage], wording[:1], config, receipt) == ["coordinator:read"]
+    assert detect_private_history_bypass([bypass_storage], wording[:1], {"history": {"phase": "pre", "marker": "district-43"}}, receipt) == []
