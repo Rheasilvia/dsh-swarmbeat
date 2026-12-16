@@ -60,13 +60,13 @@ export class SwarmOrchestrator {
   readonly wake: WakeEngine
   readonly workspaces: WorkspaceManager
   readonly adapter: SwarmAgentAdapter
-  readonly defaultWorkspaceMode: SwarmWorkspaceMode
-  readonly maxLiveWorkers: number
   readonly monitorIntervalMs: number
   readonly channelsEnabled: boolean
   readonly variant: SwarmPromptVariant
   readonly promptCapabilities: PromptCapabilities
 
+  private readonly resolveDefaultWorkspaceMode: () => SwarmWorkspaceMode
+  private readonly resolveMaxLiveWorkers: () => number
   private readonly openBoardCommand: string
   private readonly logger: WakeLogger
   private readonly activeMonitorTimers = new Set<string>()
@@ -80,8 +80,11 @@ export class SwarmOrchestrator {
   constructor(options: SwarmOrchestratorOptions) {
     this.dir = options.dir
     this.workspaceRoot = options.workspaceRoot ?? process.cwd()
-    this.defaultWorkspaceMode = options.defaultWorkspaceMode ?? 'inherit'
-    this.maxLiveWorkers = options.maxLiveWorkers ?? SWARM_MAX_LIVE_WORKERS_DEFAULT
+    const staticDefaultWorkspaceMode = options.defaultWorkspaceMode ?? 'inherit'
+    const staticMaxLiveWorkers = options.maxLiveWorkers ?? SWARM_MAX_LIVE_WORKERS_DEFAULT
+    this.resolveDefaultWorkspaceMode =
+      options.getDefaultWorkspaceMode ?? (() => staticDefaultWorkspaceMode)
+    this.resolveMaxLiveWorkers = options.getMaxLiveWorkers ?? (() => staticMaxLiveWorkers)
     this.monitorIntervalMs = options.monitorIntervalMs ?? 30_000
     this.adapter = options.adapter
     this.logger = options.logger ?? {
@@ -137,8 +140,10 @@ export class SwarmOrchestrator {
       board: this.board,
       workspaces: this.workspaces,
       adapter: this.adapter,
-      defaultWorkspaceMode: this.defaultWorkspaceMode,
-      maxLiveWorkers: this.maxLiveWorkers,
+      defaultWorkspaceMode: staticDefaultWorkspaceMode,
+      maxLiveWorkers: staticMaxLiveWorkers,
+      getDefaultWorkspaceMode: () => this.defaultWorkspaceMode,
+      getMaxLiveWorkers: () => this.maxLiveWorkers,
       channelsEnabled: this.channelsEnabled,
       isClosed: () => this.isClosed(),
       isClosingOrFinished: () => this.lifecycle.isClosingOrFinished(),
@@ -158,6 +163,14 @@ export class SwarmOrchestrator {
       stopMonitorTimer: (name: string) => this.stopMonitorTimer(name),
       emitStateChanged: () => this.emitStateChanged(),
     }
+  }
+
+  get defaultWorkspaceMode(): SwarmWorkspaceMode {
+    return this.resolveDefaultWorkspaceMode()
+  }
+
+  get maxLiveWorkers(): number {
+    return this.resolveMaxLiveWorkers()
   }
 
   get artifactDir(): string {

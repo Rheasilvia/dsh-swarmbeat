@@ -27,6 +27,7 @@ import {
   isNarratorMember,
   isNarratorName,
   isSwarmRegisteredCommand,
+  isSwarmSettingsInvocation,
   isValidChannelName,
   isValidMemberName,
   isVerifierName,
@@ -50,11 +51,15 @@ import {
   SWARM_DEPRECATED_COMMAND,
   SWARM_DISPLAY_COMMANDS,
   SWARM_MAX_LIVE_WORKERS_DEFAULT,
+  SWARM_MAX_LIVE_WORKERS_MAX,
+  SWARM_MAX_LIVE_WORKERS_MIN,
   SWARM_MAX_POST_BYTES,
   SWARM_MEMBER_ROLES,
   SWARM_MEMBER_STATES,
   SWARM_PRIMARY_COMMAND,
   SWARM_REGISTERED_COMMANDS,
+  SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE,
+  SWARM_SETTINGS_SUBCOMMAND,
   SWARM_SILENT_USER_WAIT_REMINDER,
   SWARM_SILENT_USER_WAIT_REMINDER_MARKER,
   SWARM_TOOL_NAMES,
@@ -83,8 +88,22 @@ describe('protocol package', () => {
   it('exposes canonical protocol constants, strict native member keys, and prunes dead exports', () => {
     expect(SWARM_MAX_POST_BYTES).toBe(65536)
     expect(SWARM_DEFAULT_PAGE_BYTES).toBe(32768)
-    expect(SWARM_MAX_LIVE_WORKERS_DEFAULT).toBe(16)
+    expect(SWARM_MAX_LIVE_WORKERS_MIN).toBe(1)
+    expect(SWARM_MAX_LIVE_WORKERS_MAX).toBe(32)
+    expect(SWARM_MAX_LIVE_WORKERS_DEFAULT).toBe(8)
     expect(SWARM_TOPIC_MAX_BYTES).toBe(1024)
+    expect(SWARM_SETTINGS_SUBCOMMAND).toBe('settings')
+    expect(SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE.trim().length).toBeGreaterThan(0)
+    expect(SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE).toContain('cordis.patch.yml')
+    expect(SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE).not.toContain('SwarmBeat activated.')
+    expect(SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE).not.toMatch(/^Swarm session "/)
+    expect(isSwarmSettingsInvocation('swarmit', 'settings')).toBe(true)
+    expect(isSwarmSettingsInvocation('swarmit', '  SETTINGS \n')).toBe(true)
+    expect(isSwarmSettingsInvocation('swarmit', '')).toBe(false)
+    expect(isSwarmSettingsInvocation('swarmit', 'settings page is broken')).toBe(false)
+    expect(isSwarmSettingsInvocation('swarmit', 'settings extra')).toBe(false)
+    expect(isSwarmSettingsInvocation('beat', 'settings')).toBe(false)
+    expect(isSwarmSettingsInvocation('agy-swarm', 'settings')).toBe(false)
     expect(SWARM_MEMBER_ROLES).toEqual(['coordinator', 'worker', 'monitor', 'narrator'])
     expect(SWARM_MEMBER_STATES).toEqual(['working', 'waiting', 'stopped', 'killed'])
     expect(SWARM_WORKSPACE_MODES).toEqual(['inherit', 'share', 'branch'])

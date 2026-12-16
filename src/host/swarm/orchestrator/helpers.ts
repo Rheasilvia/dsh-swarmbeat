@@ -21,6 +21,8 @@ export interface SwarmOrchestratorOptions {
   readonly workspaceRoot?: string
   readonly defaultWorkspaceMode?: SwarmWorkspaceMode
   readonly maxLiveWorkers?: number
+  readonly getDefaultWorkspaceMode?: () => SwarmWorkspaceMode
+  readonly getMaxLiveWorkers?: () => number
   readonly monitorIntervalMs?: number
   readonly coordinatorCoalesceMs?: number
   readonly openBoardCommand?: string

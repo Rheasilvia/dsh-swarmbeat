@@ -7,13 +7,18 @@ import {
   isSwarmRegisteredCommand,
   SWARM_PRIMARY_COMMAND,
   SWARM_REGISTERED_COMMANDS,
+  SWARM_SETTINGS_SUBCOMMAND,
   type SwarmRegisteredCommand,
 } from '@shared'
 import { DshAgentAdapter, type DshAdapterRuntime } from '@host/adapter'
 import { Board } from '@host/board'
 import { SwarmOrchestrator } from '@host/swarm'
-import type { SwarmPluginConfig } from './config.ts'
-import { resolveSwarmRootDir } from './config.ts'
+import {
+  readSwarmPluginConfig,
+  resolveSwarmRootDir,
+  type SwarmPluginConfig,
+  type SwarmPluginConfigSource,
+} from './config.ts'
 import { lookupOptionalService } from './dsh-compat.ts'
 import { registerSwarmHttpRoutes, type SwarmLookupProvider } from './http-api.ts'
 import { registerSwarmProjection } from './projection.ts'
@@ -66,7 +71,7 @@ function createSwarmRuntimeBridge(orchestrator: SwarmOrchestrator): DshAdapterRu
 }
 
 export class AgySwarmService extends Service implements SwarmLookupProvider {
-  private readonly pluginConfig: SwarmPluginConfig
+  private readonly pluginConfigSource: SwarmPluginConfigSource
   private readonly swarms = new Map<string, SwarmEntry>()
   private readonly activations = new Map<string, Promise<SwarmEntry>>()
   private readonly sessionToSwarm = new Map<string, string>()
@@ -74,9 +79,13 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
   private readonly knownChildSessions = new Set<string>()
   private readonly teardowns: Array<() => void> = []
 
-  constructor(ctx: Context, config: SwarmPluginConfig) {
+  constructor(ctx: Context, config: SwarmPluginConfigSource) {
     super(ctx, 'agySwarm')
-    this.pluginConfig = config
+    this.pluginConfigSource = config
+  }
+
+  private readPluginConfig(): SwarmPluginConfig {
+    return readSwarmPluginConfig(this.pluginConfigSource)
   }
 
   protected [Service.init](): void {
@@ -112,7 +121,7 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
     ) {
       return null
     }
-    const dir = resolveSwarmRootDir(this.pluginConfig, trimmed)
+    const dir = resolveSwarmRootDir(this.pluginConfigSource, trimmed)
     if (!existsSync(join(dir, 'members.json')) && !existsSync(join(dir, 'board.jsonl'))) {
       return null
     }
@@ -135,12 +144,20 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
     return this.swarms.get(swarmId)?.orchestrator ?? null
   }
 
+  assertRootSessionForSettings(agent: Agent): void {
+    if (!this.isRootSession(agent)) {
+      throw new Error(
+        `/${SWARM_PRIMARY_COMMAND} ${SWARM_SETTINGS_SUBCOMMAND} can only be opened from a root session.`,
+      )
+    }
+  }
+
   async activateForAgent(
     rootAgent: Agent,
     rawGoal = '',
     commandName: SwarmRegisteredCommand = SWARM_PRIMARY_COMMAND,
   ): Promise<{ readonly swarmId: string; readonly orchestrator: SwarmOrchestrator }> {
-    if (!this.pluginConfig.enabled) {
+    if (!this.readPluginConfig().enabled) {
       throw new Error('SwarmBeat plugin is disabled in configuration')
     }
     if (!isSwarmRegisteredCommand(commandName)) {
@@ -183,11 +200,12 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
       }
     }
 
-    const rootDir = resolveSwarmRootDir(this.pluginConfig, rootAgent.id)
+    const currentConfig = this.readPluginConfig()
+    const rootDir = resolveSwarmRootDir(currentConfig, rootAgent.id)
     const workspaceRoot = this.resolveWorkspaceRoot(rootAgent)
     const swarmId = rootAgent.id
     const adapter = new DshAgentAdapter(this.ctx, rootAgent, {
-      channels: this.pluginConfig.channels,
+      channels: currentConfig.channels,
       onChildRegistered: (childId) => {
         this.knownChildSessions.add(childId)
       },
@@ -199,10 +217,12 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
       dir: rootDir,
       swarmId,
       workspaceRoot,
-      defaultWorkspaceMode: this.pluginConfig.defaultWorkspaceMode,
-      maxLiveWorkers: this.pluginConfig.maxLiveWorkers,
-      channels: this.pluginConfig.channels,
-      variant: this.pluginConfig.variant,
+      defaultWorkspaceMode: currentConfig.defaultWorkspaceMode,
+      maxLiveWorkers: currentConfig.maxLiveWorkers,
+      getDefaultWorkspaceMode: () => this.readPluginConfig().defaultWorkspaceMode,
+      getMaxLiveWorkers: () => this.readPluginConfig().maxLiveWorkers,
+      channels: currentConfig.channels,
+      variant: currentConfig.variant,
       coordinatorCoalesceMs: 1_200,
       openBoardCommand: '',
       adapter,
