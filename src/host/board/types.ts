@@ -16,13 +16,26 @@ import {
 
 import type { BoardRateLimiter } from './rate-limiter.ts'
 
+export type PersistedSwarmStatus = 'missing' | 'unfinished' | 'finished'
+
 export interface BoardOptions {
   readonly dir: string
   readonly swarmId?: string
   readonly workspaceRoot?: string
   readonly readOnly?: boolean
   readonly recoverOnMount?: boolean
+  readonly liveMemberStates?: ReadonlyMap<string, 'idle' | 'running'>
   readonly rateLimiter?: BoardRateLimiter
+}
+
+export interface BoardRosterOptions {
+  readonly swarmId: string
+  readonly workspaceRoot: string
+  readonly membersFile: string
+  readonly runtimeFile: string
+  readonly recoverOnMount?: boolean
+  readonly liveMemberStates?: ReadonlyMap<string, 'idle' | 'running'>
+  readonly onChange: () => void
 }
 
 export interface AddMemberInput {

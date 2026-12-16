@@ -5,6 +5,7 @@ import {
   matchGroupMembers,
   parseMentions,
   resolveEffectiveRole,
+  SWARM_PLUGIN_CONFIG_DEFAULTS,
   type SwarmMemberRecord,
   type SwarmMemberRole,
   type SwarmModelDescriptor,
@@ -12,7 +13,7 @@ import {
   type SwarmWorkspaceMode,
 } from '@shared'
 import type { WakeLogger } from '@host/wake'
-import type { PromptCapabilities } from '@shared/prompts'
+import { DEFAULT_PROMPT_CAPABILITIES, type PromptCapabilities } from '@shared/prompts'
 import type { SwarmAgentAdapter } from '../adapter.ts'
 
 export interface SwarmOrchestratorOptions {
@@ -31,12 +32,66 @@ export interface SwarmOrchestratorOptions {
   readonly promptCapabilities?: Partial<PromptCapabilities>
   readonly logger?: WakeLogger
   readonly adapter: SwarmAgentAdapter
+  readonly liveMemberStates?: ReadonlyMap<string, 'idle' | 'running'>
 }
 
 export interface EnsureCoordinatorOptions {
   readonly model?: string
   readonly conversationId?: string
   readonly dshSessionId?: string
+  readonly isRunning?: boolean
+}
+
+export function createDefaultWakeLogger(): WakeLogger {
+  return {
+    warn: (message: string) => process.stderr.write(`${message}\n`),
+    error: (message: string) => process.stderr.write(`${message}\n`),
+  }
+}
+
+export function resolveOrchestratorLiveConfig(options: SwarmOrchestratorOptions): {
+  readonly getDefaultWorkspaceMode: () => SwarmWorkspaceMode
+  readonly getMaxLiveWorkers: () => number
+} {
+  const defaultWorkspaceMode =
+    options.defaultWorkspaceMode ?? SWARM_PLUGIN_CONFIG_DEFAULTS.defaultWorkspaceMode
+  const maxLiveWorkers = options.maxLiveWorkers ?? SWARM_PLUGIN_CONFIG_DEFAULTS.maxLiveWorkers
+  return {
+    getDefaultWorkspaceMode: options.getDefaultWorkspaceMode ?? (() => defaultWorkspaceMode),
+    getMaxLiveWorkers: options.getMaxLiveWorkers ?? (() => maxLiveWorkers),
+  }
+}
+
+export function buildOrchestratorBoardOptions(
+  options: SwarmOrchestratorOptions,
+  workspaceRoot: string,
+): {
+  readonly dir: string
+  readonly workspaceRoot: string
+  readonly swarmId?: string
+  readonly liveMemberStates?: ReadonlyMap<string, 'idle' | 'running'>
+} {
+  return {
+    dir: options.dir,
+    workspaceRoot,
+    ...(options.swarmId !== undefined ? { swarmId: options.swarmId } : {}),
+    ...(options.liveMemberStates !== undefined
+      ? { liveMemberStates: options.liveMemberStates }
+      : {}),
+  }
+}
+
+export function buildOrchestratorPromptCapabilities(
+  options: SwarmOrchestratorOptions,
+  channelsEnabled: boolean,
+  openBoardCommand: string,
+): PromptCapabilities {
+  return {
+    ...DEFAULT_PROMPT_CAPABILITIES,
+    ...options.promptCapabilities,
+    channels: channelsEnabled,
+    openBoard: options.promptCapabilities?.openBoard ?? openBoardCommand.trim().length > 0,
+  }
 }
 
 export interface PlannedMemberRequest {

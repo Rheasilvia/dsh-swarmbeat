@@ -65,6 +65,7 @@ export interface SwarmLifecycleDeps {
   readonly isClosed: () => boolean
   readonly resumeLiveMonitorTimers: () => void
   readonly stopAllMonitorTimers: () => void
+  readonly clearRecoveryNotices?: () => void
   readonly emitStateChanged: () => void
   readonly assembleMemberPrompt: (target: SwarmPromptTarget) => SwarmMemberPrompt
   readonly wakeCoordinatorOnQuotaPause?: (pausedMember: SwarmMemberRecord) => Promise<void> | void
@@ -78,6 +79,7 @@ export class SwarmLifecycle {
   private readonly isClosed: () => boolean
   private readonly resumeLiveMonitorTimers: () => void
   private readonly stopAllMonitorTimers: () => void
+  private readonly clearRecoveryNotices: (() => void) | undefined
   private readonly emitStateChanged: () => void
   private readonly assembleMemberPrompt: (target: SwarmPromptTarget) => SwarmMemberPrompt
   private readonly wakeCoordinatorOnQuotaPause:
@@ -92,6 +94,7 @@ export class SwarmLifecycle {
     this.isClosed = deps.isClosed
     this.resumeLiveMonitorTimers = deps.resumeLiveMonitorTimers
     this.stopAllMonitorTimers = deps.stopAllMonitorTimers
+    this.clearRecoveryNotices = deps.clearRecoveryNotices
     this.emitStateChanged = deps.emitStateChanged
     this.assembleMemberPrompt = deps.assembleMemberPrompt
     this.wakeCoordinatorOnQuotaPause = deps.wakeCoordinatorOnQuotaPause
@@ -135,6 +138,9 @@ export class SwarmLifecycle {
       }
       this.resumeLiveMonitorTimers()
       this.emitStateChanged()
+      if (options.isRunning === true) {
+        return this.onTurnStart('coordinator') ?? updated
+      }
       return updated
     }
     const conversationId =
@@ -162,6 +168,9 @@ export class SwarmLifecycle {
     const added = this.board.addMember(memberInput)
     this.resumeLiveMonitorTimers()
     this.emitStateChanged()
+    if (options.isRunning === true) {
+      return this.onTurnStart('coordinator') ?? added
+    }
     return added
   }
 
@@ -199,6 +208,7 @@ export class SwarmLifecycle {
 
   private async finishSwarm(coordinator: SwarmMemberRecord, doneSeq: number): Promise<void> {
     this.board.setFinished(true)
+    this.clearRecoveryNotices?.()
     this.board.transitionMember(coordinator.name, {
       type: 'finish',
       waitSince: doneSeq,
@@ -219,6 +229,7 @@ export class SwarmLifecycle {
   }
 
   async reopenSwarm(options: { readonly model?: string } = {}): Promise<SwarmMemberRecord> {
+    this.clearRecoveryNotices?.()
     this.ensureCoordinator(options)
     await this.board.postSystem('[reopened] Starting a new swarm round on this board.')
     this.board.setFinished(false)

@@ -164,3 +164,50 @@ export function buildHeadHookNotice(head: number, lastReadSeq: number): string {
   }
   return `[board] the latest message is #${String(head)} (you have read up to #${String(lastReadSeq)}). Read anything you have missed, and wait for messages when you have nothing left to do.`
 }
+
+export interface RestartRecoveryNoticeOptions {
+  readonly head: number
+  readonly lastReadSeq: number
+  readonly interrupted: readonly string[]
+  readonly waiting: readonly string[]
+  readonly paused: readonly string[]
+  readonly live: readonly string[]
+  readonly hasStoppedWorkers?: boolean
+  readonly boardToolsUnlocked?: boolean
+}
+
+function formatMemberMentions(names: readonly string[]): string {
+  return names.map((name) => `@${name}`).join(', ')
+}
+
+export function buildRestartRecoveryNotice(options: RestartRecoveryNoticeOptions): string {
+  const toolsSummary =
+    options.boardToolsUnlocked === false
+      ? 'swarm tool (swarm) is active'
+      : 'swarm tools (swarm, read_board, post_message, swarm_wait) are active'
+  const parts: string[] = [
+    `[board] swarm restored after host restart; ${toolsSummary} and the latest message is #${String(options.head)} (read up to #${String(options.lastReadSeq)}).`,
+  ]
+  const buckets: ReadonlyArray<readonly [readonly string[], string]> = [
+    [options.interrupted, 'Interrupted mid-turn (now stopped)'],
+    [options.paused, 'Previously quota-paused (now stopped)'],
+    [options.waiting, 'Previously waiting (now stopped)'],
+    [options.live, 'Still live and re-attached'],
+  ]
+  for (const [names, label] of buckets) {
+    if (names.length > 0) {
+      parts.push(`${label}: ${formatMemberMentions(names)}.`)
+    }
+  }
+  if (
+    options.interrupted.length > 0 ||
+    options.paused.length > 0 ||
+    options.waiting.length > 0 ||
+    options.hasStoppedWorkers === true
+  ) {
+    parts.push(
+      'Stopped workers will not resume automatically; inspect read_board or swarm status as needed and @mention specific workers to revive them.',
+    )
+  }
+  return parts.join(' ')
+}

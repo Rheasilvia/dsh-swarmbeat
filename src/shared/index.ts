@@ -65,10 +65,12 @@ import {
   buildHeadHookNotice,
   buildModelSwitchNotice,
   buildQuotaWarningNotice,
+  buildRestartRecoveryNotice,
   type ForkNoticeOptions,
   type ForkPreambleOptions,
   type ModelSwitchNoticeOptions,
   type QuotaWarningNoticeOptions,
+  type RestartRecoveryNoticeOptions,
 } from './notices.ts'
 import {
   canSwitchMemberModel,
@@ -162,6 +164,7 @@ export {
   buildHeadHookNotice,
   buildModelSwitchNotice,
   buildQuotaWarningNotice,
+  buildRestartRecoveryNotice,
   canSwitchMemberModel,
   DecoratedBoardMessageSchema,
   deriveForkSourceState,
@@ -260,6 +263,7 @@ export type {
   ParsedMentions,
   ParseMentionsOptions,
   QuotaWarningNoticeOptions,
+  RestartRecoveryNoticeOptions,
   RoleCapabilities,
   RoleTargetMember,
   RuntimeMemberRecord,

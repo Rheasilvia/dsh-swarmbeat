@@ -13,7 +13,12 @@ import {
   type CommandInvocation,
 } from '@deepseek-ai/dsh-commands'
 import type { ConnectionFetchRoute } from '@deepseek-ai/dsh-client-connection'
-import { createAssistantMessage, createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
+import {
+  createAssistantMessage,
+  createUserMessage,
+  type LlmFailure,
+  type UserMessage,
+} from '@deepseek-ai/dsh-llm'
 import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
 import { Session } from '@deepseek-ai/dsh-session-store'
 import type { SessionEvent, SessionHeader, SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
@@ -44,6 +49,7 @@ type StreamListener = (payload: { agent: Agent; frame: AssistantStreamFrame }) =
 
 interface HookAgentHandle {
   readonly agent: Agent
+  readonly setStatus: (status: 'idle' | 'running') => void
   readonly tools: Map<string, ToolDefinition>
   readonly steered: UserMessage[]
   readonly followups: UserMessage[]
@@ -56,6 +62,20 @@ interface HookAgentHandle {
   readonly statusListeners: Array<(payload: { agent: Agent; status: 'idle' | 'running' }) => void>
   readonly sessionEventListeners: Array<
     (session: Agent['session'], event: { readonly type: string; readonly data?: unknown }) => void
+  >
+  readonly requestErrorListeners: Array<
+    (
+      payload: {
+        agent: Agent
+        turn: number
+        step: number
+        provider: string
+        failure: LlmFailure
+        retryPolicy: undefined
+        signal: AbortSignal
+      },
+      next: () => Promise<unknown>,
+    ) => Promise<unknown>
   >
 }
 
@@ -123,6 +143,8 @@ function setupHookHarness(ctx: Context, workspaceDir: string) {
     const stopListeners: HookAgentHandle['stopListeners'] = []
     const statusListeners: HookAgentHandle['statusListeners'] = []
     const sessionEventListeners: HookAgentHandle['sessionEventListeners'] = []
+    const requestErrorListeners: HookAgentHandle['requestErrorListeners'] = []
+    let currentStatus: 'idle' | 'running' = 'idle'
     let currentSelection: ModelSelection = {
       provider: options.provider ?? 'mock',
       model: options.model ?? 'mock-fast',
@@ -161,6 +183,11 @@ function setupHookHarness(ctx: Context, workspaceDir: string) {
           sessionEventListeners.push(fn)
           return () => removeFrom(sessionEventListeners, fn)
         }
+        if (event === 'agent/request-error') {
+          const fn = listener as HookAgentHandle['requestErrorListeners'][number]
+          requestErrorListeners.push(fn)
+          return () => removeFrom(requestErrorListeners, fn)
+        }
         return () => {}
       },
       tools: {
@@ -182,7 +209,9 @@ function setupHookHarness(ctx: Context, workspaceDir: string) {
       id: sessionId as SessionId,
       options,
       session,
-      status: 'idle' as const,
+      get status() {
+        return currentStatus
+      },
       ctx: agentCtx as unknown as Context,
       model: {
         current: () => currentSelection,
@@ -218,6 +247,9 @@ function setupHookHarness(ctx: Context, workspaceDir: string) {
 
     const handle: HookAgentHandle = {
       agent,
+      setStatus: (status) => {
+        currentStatus = status
+      },
       tools,
       steered,
       followups,
@@ -227,6 +259,7 @@ function setupHookHarness(ctx: Context, workspaceDir: string) {
       stopListeners,
       statusListeners,
       sessionEventListeners,
+      requestErrorListeners,
     }
     agents.set(sessionId, handle)
     return handle
@@ -266,6 +299,7 @@ function setupHookHarness(ctx: Context, workspaceDir: string) {
     },
     agents: {
       get: (id: string) => agents.get(id)?.agent,
+      list: () => [...agents.values()].map((handle) => handle.agent),
       create: async (opts: CreateAgentOptions) => {
         const handle = createMockAgent(opts.sessionId, opts.agentOptions)
         await opts.setup?.(handle.agent.ctx, handle.agent)
@@ -279,7 +313,10 @@ function setupHookHarness(ctx: Context, workspaceDir: string) {
           },
         }
       },
-      resume: async (opts: { readonly resumeSessionId: string }) => {
+      resume: async (opts: {
+        readonly resumeSessionId: string
+        readonly setup?: (childCtx: Context, childAgent: Agent) => Promise<void> | void
+      }) => {
         const existing = agents.get(opts.resumeSessionId)
         if (existing !== undefined) {
           return {
@@ -290,6 +327,10 @@ function setupHookHarness(ctx: Context, workspaceDir: string) {
           }
         }
         const handle = createMockAgent(opts.resumeSessionId)
+        await opts.setup?.(handle.agent.ctx, handle.agent)
+        for (const listener of createdListeners) {
+          await listener({ agent: handle.agent, source: 'resume' })
+        }
         return {
           agent: handle.agent,
           dispose: async () => {
@@ -378,11 +419,15 @@ function emitTurnStart(handle: HookAgentHandle, turn: number): void {
   }
 }
 
-function emitTurnEnd(handle: HookAgentHandle, turn: number): void {
+function emitTurnEnd(
+  handle: HookAgentHandle,
+  turn: number,
+  reason: { readonly kind: 'completed' | 'aborted' | 'interrupted' } = { kind: 'completed' },
+): void {
   for (const listener of handle.sessionEventListeners) {
     listener(handle.agent.session, {
       type: 'turn/end',
-      data: { turn, reason: { kind: 'completed' } },
+      data: { turn, reason },
     })
   }
 }
@@ -1213,5 +1258,280 @@ describe('DSH turn hooks (DeferPark, self-switch bypass, head_hook, and Nudge)',
     await emitTurnStopping(alphaHandle, 1)
     expect(alphaHandle.steered).toHaveLength(1)
     expect(orchestrator.board.member('alpha')?.status).toBe('waiting')
+  })
+
+  it('delivers a one-shot non-board recovery notice after restart across step 1, finish, and reopen', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-recovery-hook-step1-'))
+    const ws = join(root, 'ws')
+    const dataDir = join(root, 'data')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx1 = new Context()
+    const mock1 = setupHookHarness(ctx1, ws)
+    await ctx1.plugin(hostPlugin, {
+      enabled: true,
+      dataDir,
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx1.plugin(toolsPlugin)
+    await ctx1.plugin(commandsPlugin)
+
+    const root1 = mock1.createMockAgent('root-recovery-step1')
+    await mock1.commands.get('swarmit')!.handler({
+      commandId: 'cmd-rec-1' as never,
+      agent: root1.agent,
+      rawInput: 'build modules',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+    emitTurnStart(root1, 1)
+    const exec1 = makeExecCtx(root1.agent).execCtx
+    await root1.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: 'worker-int', brief: 'stay working' }, exec1)
+    await root1.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: 'worker-wait', brief: 'park waiting' }, exec1)
+    await root1.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: 'worker-pause', brief: 'pause quota' }, exec1)
+    await emitTurnStopping(root1, 1)
+    emitTurnEnd(root1, 1)
+
+    const orch1 = ctx1.agySwarm.getSwarm('root-recovery-step1')!
+    const workerInt = mock1.agents.get(orch1.board.member('worker-int')!.dsh_session_id!)!
+    emitTurnStart(workerInt, 1)
+
+    const workerWait = mock1.agents.get(orch1.board.member('worker-wait')!.dsh_session_id!)!
+    emitTurnStart(workerWait, 1)
+    await workerWait.tools
+      .get('read_board')!
+      .execute({ since: 0 }, makeExecCtx(workerWait.agent).execCtx)
+    await workerWait.tools
+      .get('swarm_wait')!
+      .execute({ since: orch1.board.head }, makeExecCtx(workerWait.agent).execCtx)
+    await emitTurnStopping(workerWait, 1)
+    emitTurnEnd(workerWait, 1)
+
+    const workerPause = mock1.agents.get(orch1.board.member('worker-pause')!.dsh_session_id!)!
+    emitTurnStart(workerPause, 1)
+    for (const errListener of workerPause.requestErrorListeners) {
+      await errListener(
+        {
+          agent: workerPause.agent,
+          turn: 1,
+          step: 1,
+          provider: 'mock',
+          failure: {
+            code: 'RESOURCE_EXHAUSTED',
+            status: 429,
+            message: 'quota exhausted',
+          } as unknown as LlmFailure,
+          retryPolicy: undefined,
+          signal: new AbortController().signal,
+        },
+        async () => ({ kind: 'abort' }),
+      )
+    }
+    expect(orch1.board.member('worker-pause')?.paused).toBe(true)
+
+    const headBeforeRestart = orch1.board.head
+    await ctx1.fiber.dispose()
+
+    const ctx2 = new Context()
+    contexts.push(ctx2)
+    const mock2 = setupHookHarness(ctx2, ws)
+    await ctx2.plugin(hostPlugin, {
+      enabled: true,
+      dataDir,
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx2.plugin(toolsPlugin)
+    await ctx2.plugin(commandsPlugin)
+
+    await ctx2.agents.resume({ resumeSessionId: 'root-recovery-step1' as SessionId })
+    const root2 = mock2.agents.get('root-recovery-step1')!
+    const orch2 = ctx2.agySwarm.getSwarm('root-recovery-step1')!
+    expect(orch2.board.head).toBe(headBeforeRestart)
+
+    emitTurnStart(root2, 2)
+    const userMsg = createUserMessage({
+      content: [{ type: 'text', text: 'check status' }],
+      source: { kind: 'user' },
+    })
+    const step1 = await runPreStep(root2, { turn: 2, step: 1, messages: [userMsg] })
+    expect(step1.kind).toBe('enter')
+    if (step1.kind !== 'enter') throw new Error('expected enter')
+    expect(step1.messages).toHaveLength(3)
+    const noticeBlock = step1.messages[2]?.content[0]
+    expect(noticeBlock).toMatchObject({ type: 'text' })
+    const noticeText = noticeBlock?.type === 'text' ? noticeBlock.text : ''
+    expect(noticeText).toContain('@worker-int')
+    expect(noticeText).toContain('@worker-pause')
+    expect(noticeText).toContain('@worker-wait')
+    expect(step1.messages[2]?.source.kind).toBe('agy-swarm/head-hook')
+    expect(orch2.board.head).toBe(headBeforeRestart)
+
+    const step2 = await runPreStep(root2, { turn: 2, step: 2, messages: [] })
+    expect(step2).toEqual({ kind: 'enter', messages: [] })
+
+    await root2.tools.get('read_board')!.execute({ since: 0 }, makeExecCtx(root2.agent).execCtx)
+    await root2.tools
+      .get('post_message')!
+      .execute({ text: '[done] round 1 closed' }, makeExecCtx(root2.agent).execCtx)
+    emitTurnEnd(root2, 2)
+
+    await mock2.commands.get('swarmit')!.handler({
+      commandId: 'cmd-rec-reopen' as never,
+      agent: root2.agent,
+      rawInput: 'round 2',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+    emitTurnStart(root2, 3)
+    const reopenedStep = await runPreStep(root2, { turn: 3, step: 1, messages: [userMsg] })
+    expect(reopenedStep.kind).toBe('enter')
+    if (reopenedStep.kind !== 'enter') throw new Error('expected enter')
+    expect(reopenedStep.messages).toHaveLength(2)
+  })
+
+  it('delivers the one-shot recovery notice on mid-turn step > 1 unless pre-step is rejected', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-recovery-hook-midturn-'))
+    const ws = join(root, 'ws')
+    const dataDir = join(root, 'data')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx1 = new Context()
+    const mock1 = setupHookHarness(ctx1, ws)
+    await ctx1.plugin(hostPlugin, {
+      enabled: true,
+      dataDir,
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx1.plugin(toolsPlugin)
+    await ctx1.plugin(commandsPlugin)
+
+    const root1 = mock1.createMockAgent('root-recovery-midturn')
+    await mock1.commands.get('swarmit')!.handler({
+      commandId: 'cmd-mid-1' as never,
+      agent: root1.agent,
+      rawInput: 'build midturn',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+    emitTurnStart(root1, 1)
+    await root1.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: 'qa', brief: 'run qa' }, makeExecCtx(root1.agent).execCtx)
+    await ctx1.fiber.dispose()
+
+    const ctx2 = new Context()
+    contexts.push(ctx2)
+    const mock2 = setupHookHarness(ctx2, ws)
+    await ctx2.plugin(hostPlugin, {
+      enabled: true,
+      dataDir,
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx2.plugin(toolsPlugin)
+    await ctx2.plugin(commandsPlugin)
+
+    const root2 = mock2.createMockAgent('root-recovery-midturn')
+    root2.setStatus('running')
+    await mock2.commands.get('beat')!.handler({
+      commandId: 'cmd-mid-2' as never,
+      agent: root2.agent,
+      rawInput: 'continue',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const rejectedMid = await runPreStep(root2, {
+      turn: 9,
+      step: 2,
+      messages: [],
+      downstream: { kind: 'reject' },
+    })
+    expect(rejectedMid).toEqual({ kind: 'reject' })
+
+    const step2Empty = await runPreStep(root2, { turn: 9, step: 2, messages: [] })
+    expect(step2Empty.kind).toBe('enter')
+    if (step2Empty.kind !== 'enter') throw new Error('expected enter')
+    expect(step2Empty.messages).toHaveLength(1)
+    expect(step2Empty.messages[0]?.source.kind).toBe('agy-swarm/head-hook')
+    const midBlock = step2Empty.messages[0]?.content[0]
+    expect(midBlock?.type === 'text' ? midBlock.text : '').toContain('@qa')
+
+    const step3Followup = await runPreStep(root2, {
+      turn: 9,
+      step: 3,
+      messages: [
+        createUserMessage({
+          content: [{ type: 'text', text: 'next step' }],
+          source: { kind: 'user' },
+        }),
+      ],
+    })
+    expect(step3Followup.kind).toBe('enter')
+    if (step3Followup.kind !== 'enter') throw new Error('expected enter')
+    expect(step3Followup.messages).toHaveLength(1)
+  })
+
+  it('parks a working worker on turn/end interrupted and updates swarm projection state', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-turn-interrupted-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = setupHookHarness(ctx, ws)
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootHandle = mock.createMockAgent('root-turn-interrupted')
+    await mock.commands.get('swarmit')!.handler({
+      commandId: 'cmd-int-1' as never,
+      agent: rootHandle.agent,
+      rawInput: 'verify interrupted turn end',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const orchestrator = ctx.agySwarm.getSwarm('root-turn-interrupted')!
+    emitTurnStart(rootHandle, 1)
+    await rootHandle.tools
+      .get('swarm')!
+      .execute(
+        { action: 'add', name: 'qa', brief: 'run suite' },
+        makeExecCtx(rootHandle.agent).execCtx,
+      )
+
+    const qaHandle = mock.agents.get(mock.activations[0]!.childId!)!
+    emitTurnStart(qaHandle, 1)
+    expect(orchestrator.board.member('qa')?.status).toBe('working')
+
+    const statesBefore = rootHandle.agent.session.snapshotEvents().length
+    emitTurnEnd(qaHandle, 1, { kind: 'interrupted' })
+
+    expect(orchestrator.board.member('qa')).toMatchObject({
+      status: 'waiting',
+      phase: 'waiting',
+      wake_mode: 'mentions',
+    })
+    expect(rootHandle.agent.session.snapshotEvents().length).toBeGreaterThan(statesBefore)
   })
 })

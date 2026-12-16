@@ -4,9 +4,9 @@ These checks cover installation, core service availability and the profile's ori
 
 ## Release verification matrix
 
-SwarmBeat declares `engines.dsh: 0.2.2-rc.5 || ^0.3.0-rc.1`, and each release archive is verified on Linux x64 (Node 24.24.0 and pnpm 12) across both pinned anchor RC DSH hosts (`0.2.2-rc.5` and `0.3.0-rc.2`). [`scripts/release.ts`](../scripts/release.ts) validates all 11 profile rows against the packed archive's SHA-256 checksum. For a public download, verify the checksum attached to the [corresponding release](https://github.com/Rheasilvia/dsh-swarmbeat/releases).
+SwarmBeat declares `engines.dsh: 0.2.2-rc.5 || ^0.3.0-rc.1`, and each release archive is verified on Linux x64 (Node 24.24.0 and pnpm 12) across both pinned anchor RC DSH hosts (`0.2.2-rc.5` and `0.3.0-rc.3`). [`scripts/release.ts`](../scripts/release.ts) validates all 11 profile rows against the packed archive's SHA-256 checksum. For a public download, verify the checksum attached to the [corresponding release](https://github.com/Rheasilvia/dsh-swarmbeat/releases).
 
-| Profile       | 0.2.2-rc.5  | 0.3.0-rc.2 | Operation repeated after removal                                           |
+| Profile       | 0.2.2-rc.5  | 0.3.0-rc.3 | Operation repeated after removal                                           |
 | ------------- | ----------- | ---------- | -------------------------------------------------------------------------- |
 | `headless`    | Passed      | Passed     | One ordinary task returned `profile-ok` from a loopback model              |
 | `acp`         | Passed      | Passed     | ACP `initialize` returned protocol version 1 and the agent name            |
@@ -15,7 +15,7 @@ SwarmBeat declares `engines.dsh: 0.2.2-rc.5 || ^0.3.0-rc.1`, and each release ar
 | `sdk-preset`  | No template | Passed     | Same SDK handshake                                                         |
 | `custom`      | Passed      | Passed     | The base service returned an empty list from `sessionQuery.listSessions()` |
 
-All 11 runs complete installation, startup, core discovery, the profile operation, exit, removal and a second launch across both anchor RC hosts. `0.2.2-rc.5` supplies session records through `@deepseek-ai/dsh-session`. `0.3.x` (`0.3.0-rc.2`) uses `@deepseek-ai/dsh-session-store` and provides `sdk-preset`, whereas `0.2.2-rc.5` omits `sdk-preset` from its shipped `@deepseek-ai/dsh-official-bundles` template list.
+All 11 runs complete installation, startup, core discovery, the profile operation, exit, removal and a second launch across both anchor RC hosts. `0.2.2-rc.5` supplies session records through `@deepseek-ai/dsh-session`. `0.3.x` (`0.3.0-rc.3`) uses `@deepseek-ai/dsh-session-store` and provides `sdk-preset`, whereas `0.2.2-rc.5` omits `sdk-preset` from its shipped `@deepseek-ai/dsh-official-bundles` template list.
 
 ## Services observed at startup
 

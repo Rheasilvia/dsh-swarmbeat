@@ -11,6 +11,7 @@ import {
   buildHeadHookNotice,
   buildModelSwitchNotice,
   buildQuotaWarningNotice,
+  buildRestartRecoveryNotice,
   canSwitchMemberModel,
   DecoratedBoardMessageSchema,
   deriveForkSourceState,
@@ -75,6 +76,7 @@ import {
   type ForkNoticeOptions,
   type ForkSourceState,
   type NativeMemberRecord,
+  type RestartRecoveryNoticeOptions,
   type SwarmActionName,
   type SwarmChannelOp,
   type SwarmDisplayCommand,
@@ -1151,5 +1153,60 @@ describe('protocol package', () => {
     expect(buildHeadHookNotice(5, 2)).toBe(
       '[board] the latest message is #5 (you have read up to #2). Read anything you have missed, and wait for messages when you have nothing left to do.',
     )
+  })
+
+  it('formats non-empty recovery buckets and empty-worker notices cleanly for restart recovery', () => {
+    const full = buildRestartRecoveryNotice({
+      head: 17,
+      lastReadSeq: 12,
+      interrupted: ['visuals', 'ui'],
+      paused: ['budget'],
+      waiting: ['engine', 'ai'],
+      live: ['qa'],
+      hasStoppedWorkers: true,
+    })
+    expect(full).toBe(
+      '[board] swarm restored after host restart; swarm tools (swarm, read_board, post_message, swarm_wait) are active and the latest message is #17 (read up to #12). Interrupted mid-turn (now stopped): @visuals, @ui. Previously quota-paused (now stopped): @budget. Previously waiting (now stopped): @engine, @ai. Still live and re-attached: @qa. Stopped workers will not resume automatically; inspect read_board or swarm status as needed and @mention specific workers to revive them.',
+    )
+
+    const empty = buildRestartRecoveryNotice({
+      head: 0,
+      lastReadSeq: 0,
+      interrupted: [],
+      paused: [],
+      waiting: [],
+      live: [],
+    })
+    expect(empty).toBe(
+      '[board] swarm restored after host restart; swarm tools (swarm, read_board, post_message, swarm_wait) are active and the latest message is #0 (read up to #0).',
+    )
+
+    const stoppedFallback = buildRestartRecoveryNotice({
+      head: 4,
+      lastReadSeq: 4,
+      interrupted: [],
+      paused: [],
+      waiting: [],
+      live: [],
+      hasStoppedWorkers: true,
+    })
+    expect(stoppedFallback).toContain('Stopped workers will not resume automatically')
+
+    const locked = buildRestartRecoveryNotice({
+      head: 0,
+      lastReadSeq: 0,
+      interrupted: [],
+      paused: [],
+      waiting: [],
+      live: [],
+      boardToolsUnlocked: false,
+    })
+    expect(locked).toBe(
+      '[board] swarm restored after host restart; swarm tool (swarm) is active and the latest message is #0 (read up to #0).',
+    )
+    expect(locked).not.toContain('read_board')
+    expect(locked).not.toContain('post_message')
+    expect(locked).not.toContain('swarm_wait')
+    expectTypeOf<RestartRecoveryNoticeOptions>().not.toBeNever()
   })
 })

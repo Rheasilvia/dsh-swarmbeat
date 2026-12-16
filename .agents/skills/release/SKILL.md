@@ -9,7 +9,7 @@ Use a clean, trusted Git checkout with full history, Linux x64, Git, tar, Node 2
 
 ## Freeze one candidate
 
-Run from the repository root. Set `DSH_REPO_DIR` to the built `0.3.0-rc.2` host. The pack smoke accepts the chosen archive directly. Without an argument it builds a separate temporary archive.
+Run from the repository root. Set `DSH_REPO_DIR` to the built `0.3.0-rc.3` host. The pack smoke accepts the chosen archive directly. Without an argument it builds a separate temporary archive.
 
 ```sh
 set -eu
@@ -28,7 +28,7 @@ Inspect the revision, version, lockfile and archive SHA-256 and exact file list.
 
 ## Collect evidence
 
-Run this block twice. Set `key` to `rc` for `0.2.2-rc.5` and `rc3` for `0.3.0-rc.2`. Set `CLI` and `DSH_SOURCE` to the corresponding absolute executable and built checkout. Use the same results directory.
+Run this block twice. Set `key` to `rc` for `0.2.2-rc.5` and `rc3` for `0.3.0-rc.3`. Set `CLI` and `DSH_SOURCE` to the corresponding absolute executable and built checkout. Use the same results directory.
 
 ```sh
 pnpm run test:web "$CLI" "$ARCHIVE" "$results/web-$key" "$REVISION"
@@ -36,7 +36,7 @@ pnpm run test:desktop "$DSH_SOURCE" "$ARCHIVE" "$results/desktop-$key" "$REVISIO
 pnpm exec tsx tests/integration/dsh-profiles.ts "$CLI" "$ARCHIVE" > "$results/profiles-$key.jsonl"
 ```
 
-Set `RC_MODULES` and `RC3_MODULES` to the isolated `0.2.2-rc.5` and `0.3.0-rc.2` CLI dependency directories containing `@deepseek-ai/dsh-app-boot`. Set `DSH_BIN` to the `0.3.0-rc.2` CLI and `PNPM11_BIN` to the directory containing pnpm 11.28.5. Keep [source tests](../../../docs/agents/install-sources.md) on the same clean commit. The local registry and HTTP tests serve the archive. Git and directory tests use source.
+Set `RC_MODULES` and `RC3_MODULES` to the isolated `0.2.2-rc.5` and `0.3.0-rc.3` CLI dependency directories containing `@deepseek-ai/dsh-app-boot`. Set `DSH_BIN` to the `0.3.0-rc.3` CLI and `PNPM11_BIN` to the directory containing pnpm 11.28.5. Keep [source tests](../../../docs/agents/install-sources.md) on the same clean commit. The local registry and HTTP tests serve the archive. Git and directory tests use source.
 
 ```sh
 export DSH_BIN DSH_REPO_DIR

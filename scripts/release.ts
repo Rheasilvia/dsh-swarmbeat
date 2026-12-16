@@ -85,7 +85,7 @@ function inventory(archive: string) {
 
 const versions = {
   rc: '0.2.2-rc.5',
-  rc3: '0.3.0-rc.2',
+  rc3: '0.3.0-rc.3',
 }
 
 function verifyEvidence(

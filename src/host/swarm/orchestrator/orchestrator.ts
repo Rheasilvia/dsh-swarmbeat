@@ -5,7 +5,6 @@ import {
   isMonitorMember,
   isNarratorMember,
   parseSwarmOverviewView,
-  SWARM_PLUGIN_CONFIG_DEFAULTS,
   type SwarmMemberRecord,
   type SwarmOverviewView,
   type SwarmPromptVariant,
@@ -15,7 +14,6 @@ import {
 import {
   assembleSystemPrompt,
   buildMonitorTickPrompt,
-  DEFAULT_PROMPT_CAPABILITIES,
   normalizePromptVariant,
   type PromptCapabilities,
 } from '@shared/prompts'
@@ -36,7 +34,11 @@ import type {
 } from '../adapter.ts'
 import { dispatchToolCommand, type CommandContext } from './commands.ts'
 import {
+  buildOrchestratorBoardOptions,
+  buildOrchestratorPromptCapabilities,
+  createDefaultWakeLogger,
   isSwarmStalledForMonitor,
+  resolveOrchestratorLiveConfig,
   resolveWorkerPromptChannels,
   type EnsureCoordinatorOptions,
   type SwarmOrchestratorOptions,
@@ -80,35 +82,23 @@ export class SwarmOrchestrator {
   constructor(options: SwarmOrchestratorOptions) {
     this.dir = options.dir
     this.workspaceRoot = options.workspaceRoot ?? process.cwd()
-    const staticDefaultWorkspaceMode =
-      options.defaultWorkspaceMode ?? SWARM_PLUGIN_CONFIG_DEFAULTS.defaultWorkspaceMode
-    const staticMaxLiveWorkers =
-      options.maxLiveWorkers ?? SWARM_PLUGIN_CONFIG_DEFAULTS.maxLiveWorkers
-    this.resolveDefaultWorkspaceMode =
-      options.getDefaultWorkspaceMode ?? (() => staticDefaultWorkspaceMode)
-    this.resolveMaxLiveWorkers = options.getMaxLiveWorkers ?? (() => staticMaxLiveWorkers)
+    const liveConfig = resolveOrchestratorLiveConfig(options)
+    this.resolveDefaultWorkspaceMode = liveConfig.getDefaultWorkspaceMode
+    this.resolveMaxLiveWorkers = liveConfig.getMaxLiveWorkers
     this.monitorIntervalMs = options.monitorIntervalMs ?? 30_000
     this.adapter = options.adapter
-    this.logger = options.logger ?? {
-      warn: (message: string) => process.stderr.write(`${message}\n`),
-      error: (message: string) => process.stderr.write(`${message}\n`),
-    }
-    this.board = new Board({
-      dir: options.dir,
-      ...(options.swarmId !== undefined ? { swarmId: options.swarmId } : {}),
-      workspaceRoot: this.workspaceRoot,
-    })
+    this.logger = options.logger ?? createDefaultWakeLogger()
+    this.board = new Board(buildOrchestratorBoardOptions(options, this.workspaceRoot))
     this.swarmId = this.board.swarmId
     this.openBoardCommand = options.openBoardCommand ?? `agy-swarm board --swarm ${this.swarmId}`
     const channelsEnabled = options.channels ?? options.promptCapabilities?.channels ?? true
     this.channelsEnabled = channelsEnabled
     this.variant = normalizePromptVariant(options.variant)
-    this.promptCapabilities = {
-      ...DEFAULT_PROMPT_CAPABILITIES,
-      ...options.promptCapabilities,
-      channels: channelsEnabled,
-      openBoard: options.promptCapabilities?.openBoard ?? this.openBoardCommand.trim().length > 0,
-    }
+    this.promptCapabilities = buildOrchestratorPromptCapabilities(
+      options,
+      channelsEnabled,
+      this.openBoardCommand,
+    )
     this.workspaces = new WorkspaceManager({
       root: this.workspaceRoot,
       baseDir: this.board.dir,
@@ -132,6 +122,7 @@ export class SwarmOrchestrator {
       isClosed: () => this.isClosed(),
       resumeLiveMonitorTimers: () => this.resumeLiveMonitorTimers(),
       stopAllMonitorTimers: () => this.stopAllMonitorTimers(),
+      clearRecoveryNotices: () => this.turnState.clearRecoveryNotices(),
       emitStateChanged: () => this.emitStateChanged(),
       assembleMemberPrompt: (target) => this.assembleMemberPrompt(target),
       wakeCoordinatorOnQuotaPause: async (pausedMember) => {
@@ -240,6 +231,10 @@ export class SwarmOrchestrator {
       memberName,
       context,
     )
+  }
+
+  queueRecoveryNotice(memberName: string, notice: string): void {
+    this.turnState.queueRecoveryNotice(memberName, notice)
   }
 
   recordLastTurnEnd(memberName: string, lastTurnEnd: number): void {
@@ -361,6 +356,7 @@ export class SwarmOrchestrator {
     this.closed = true
     this.stopAllMonitorTimers()
     this.inFlightMonitorTicks.clear()
+    this.turnState.clearRecoveryNotices()
     this.wake.close()
     this.board.close()
   }
