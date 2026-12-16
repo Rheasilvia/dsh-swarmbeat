@@ -47,6 +47,8 @@ import type {
 import { prepareBoardPost, validatePostPreflight } from './validation.ts'
 import { ensureDir } from './fs-store.ts'
 
+const ACTIVE_MOUNTED_BOARDS = new Map<string, Board>()
+
 export class Board {
   readonly dir: string
   readonly swarmId: string
@@ -73,6 +75,9 @@ export class Board {
     this.rateLimiter = options.rateLimiter ?? sharedRateLimiter()
 
     ensureDir(this.dir)
+    const readOnly = options.readOnly === true
+    const alreadyMounted = ACTIVE_MOUNTED_BOARDS.has(this.dir)
+    const recoverOnMount = !readOnly && !alreadyMounted && options.recoverOnMount !== false
     const emitChange = (): void => {
       this.emitter.emit('change')
     }
@@ -82,6 +87,7 @@ export class Board {
       workspaceRoot: this.workspaceRoot,
       membersFile: this.membersFile,
       runtimeFile: this.runtimeFile,
+      recoverOnMount,
       onChange: emitChange,
     })
     this.channelRegistry = new ChannelRegistry({
@@ -89,6 +95,9 @@ export class Board {
       roster: this.roster,
       onChange: emitChange,
     })
+    if (!readOnly && !alreadyMounted) {
+      ACTIVE_MOUNTED_BOARDS.set(this.dir, this)
+    }
   }
 
   get messages(): readonly BoardRecord[] {
@@ -326,6 +335,9 @@ export class Board {
   }
 
   close(): void {
+    if (ACTIVE_MOUNTED_BOARDS.get(this.dir) === this) {
+      ACTIVE_MOUNTED_BOARDS.delete(this.dir)
+    }
     this.emitter.removeAllListeners()
   }
 

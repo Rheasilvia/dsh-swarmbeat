@@ -50,6 +50,7 @@ export type MemberLifecycleTransition =
   | { readonly type: 'finish'; readonly waitSince: number }
   | { readonly type: 'reopen'; readonly model?: string }
   | { readonly type: 'mark_unlock_pending' }
+  | { readonly type: 'unlock_board_tools' }
   | { readonly type: 'complete_assignment'; readonly briefSeq: number }
 
 export interface MemberTransitionResult {
@@ -78,7 +79,8 @@ export function applyMemberLifecycleTransition(
           wait_since: 0,
           paused: false,
           boardToolsUnlocked: unlockedBoardTools ? true : member.boardToolsUnlocked,
-          board_tools_unlock_pending: unlockedBoardTools ? false : pendingUnlock,
+          board_tools_unlock_pending:
+            unlockedBoardTools || member.boardToolsUnlocked ? false : pendingUnlock,
         },
         unlockedBoardTools,
       }
@@ -97,8 +99,8 @@ export function applyMemberLifecycleTransition(
     case 'block_park':
       return {
         patch: {
-          status: 'waiting',
-          phase: 'waiting',
+          status: 'working',
+          phase: 'running',
           wake_mode: 'working',
           wait_since: 0,
         },
@@ -232,6 +234,16 @@ export function applyMemberLifecycleTransition(
         },
         unlockedBoardTools: false,
       }
+    case 'unlock_board_tools': {
+      const unlockedBoardTools = capabilities.requiresBoardToolUnlock && !member.boardToolsUnlocked
+      return {
+        patch: {
+          boardToolsUnlocked: unlockedBoardTools ? true : member.boardToolsUnlocked,
+          board_tools_unlock_pending: false,
+        },
+        unlockedBoardTools,
+      }
+    }
     case 'complete_assignment':
       return {
         patch:

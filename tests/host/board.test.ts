@@ -771,4 +771,202 @@ describe('board package', () => {
       vi.resetModules()
     }
   })
+
+  it('recovers unfinished boards on new host mount while preserving in-process re-reads, killed members, and finished boards', async () => {
+    const dir = makeTempDir()
+    const active = new Board({ dir, swarmId: 'recovery-swarm', workspaceRoot: dir })
+    active.addMember({
+      name: 'coordinator',
+      role: 'coordinator',
+      conversation_id: 'c-coord',
+      status: 'waiting',
+      phase: 'waiting',
+      wake_mode: 'mentions',
+      wait_since: 2,
+      last_read_seq: 2,
+      boardToolsUnlocked: false,
+    })
+    active.addMember({
+      name: 'alpha',
+      role: 'worker',
+      conversation_id: 'c-alpha',
+      dsh_session_id: 'sess-alpha',
+      status: 'working',
+      phase: 'running',
+      wake_mode: 'working',
+      wait_since: 3,
+      last_read_seq: 2,
+      paused: false,
+      channels: ['api'],
+    })
+    active.addMember({
+      name: 'monitor',
+      role: 'monitor',
+      conversation_id: 'c-mon',
+      status: 'waiting',
+      phase: 'paused',
+      wake_mode: 'anything',
+      wait_since: 4,
+      paused: true,
+    })
+    active.addMember({
+      name: 'narrator',
+      role: 'narrator',
+      conversation_id: 'c-nar',
+      status: 'waiting',
+      phase: 'waiting',
+      wake_mode: 'anything',
+      wait_since: 4,
+      paused: false,
+    })
+    active.addMember({
+      name: 'dead',
+      role: 'worker',
+      conversation_id: 'c-dead',
+      status: 'waiting',
+      phase: 'waiting',
+    })
+    active.transitionMember('dead', { type: 'kill' })
+
+    const inProcessRead = new Board({ dir, swarmId: 'recovery-swarm', workspaceRoot: dir })
+    expect(inProcessRead.member('alpha')).toMatchObject({
+      status: 'working',
+      wake_mode: 'working',
+      wait_since: 3,
+    })
+    expect(inProcessRead.member('monitor')).toMatchObject({
+      status: 'waiting',
+      wake_mode: 'anything',
+      wait_since: 4,
+      paused: true,
+    })
+    expect(inProcessRead.member('coordinator')?.boardToolsUnlocked).toBe(false)
+    inProcessRead.close()
+
+    const readOnlyProbe = new Board({
+      dir,
+      swarmId: 'recovery-swarm',
+      workspaceRoot: dir,
+      readOnly: true,
+    })
+    expect(readOnlyProbe.member('alpha')?.status).toBe('working')
+    readOnlyProbe.close()
+
+    active.close()
+
+    const remounted = new Board({ dir, swarmId: 'recovery-swarm', workspaceRoot: dir })
+    expect(remounted.member('alpha')).toMatchObject({
+      status: 'stopped',
+      phase: 'stopped',
+      wake_mode: 'mentions',
+      wait_since: 0,
+      paused: false,
+      last_read_seq: 2,
+      channels: ['api'],
+      dsh_session_id: 'sess-alpha',
+    })
+    expect(remounted.member('monitor')).toMatchObject({
+      status: 'stopped',
+      phase: 'stopped',
+      wake_mode: 'mentions',
+      wait_since: 0,
+      paused: false,
+    })
+    expect(remounted.member('narrator')).toMatchObject({
+      status: 'stopped',
+      phase: 'stopped',
+      wake_mode: 'mentions',
+      wait_since: 0,
+      paused: false,
+    })
+    expect(remounted.member('dead')).toMatchObject({
+      killed: true,
+      status: 'stopped',
+      phase: 'killed',
+      wake_mode: 'working',
+      wait_since: 0,
+    })
+    expect(remounted.member('coordinator')).toMatchObject({
+      status: 'waiting',
+      phase: 'waiting',
+      wake_mode: 'mentions',
+      wait_since: 2,
+      last_read_seq: 2,
+      boardToolsUnlocked: true,
+    })
+    const disk = JSON.parse(readFileSync(join(dir, 'members.json'), 'utf8')) as {
+      members: Record<string, Record<string, unknown>>
+    }
+    expect(Object.keys(disk.members['alpha'] ?? {})).toHaveLength(15)
+    remounted.close()
+
+    const finishedDir = makeTempDir()
+    const finishedBoard = new Board({
+      dir: finishedDir,
+      swarmId: 'finished-swarm',
+      workspaceRoot: finishedDir,
+    })
+    finishedBoard.addMember({
+      name: 'coordinator',
+      role: 'coordinator',
+      conversation_id: 'c0',
+      status: 'waiting',
+      phase: 'done',
+      finished: true,
+      boardToolsUnlocked: false,
+    })
+    finishedBoard.addMember({
+      name: 'alpha',
+      role: 'worker',
+      conversation_id: 'c1',
+      status: 'waiting',
+      phase: 'waiting',
+      wake_mode: 'anything',
+      wait_since: 5,
+    })
+    finishedBoard.setFinished(true)
+    finishedBoard.close()
+
+    const remountedFinished = new Board({
+      dir: finishedDir,
+      swarmId: 'finished-swarm',
+      workspaceRoot: finishedDir,
+    })
+    expect(remountedFinished.finished).toBe(true)
+    expect(remountedFinished.member('alpha')).toMatchObject({
+      status: 'waiting',
+      phase: 'waiting',
+      wake_mode: 'anything',
+      wait_since: 5,
+    })
+    expect(remountedFinished.member('coordinator')?.boardToolsUnlocked).toBe(false)
+    remountedFinished.close()
+
+    const coordOnlyDir = makeTempDir()
+    const coordOnly = new Board({
+      dir: coordOnlyDir,
+      swarmId: 'coord-only',
+      workspaceRoot: coordOnlyDir,
+    })
+    coordOnly.addMember({
+      name: 'coordinator',
+      role: 'coordinator',
+      conversation_id: 'c0',
+      status: 'waiting',
+      phase: 'waiting',
+      boardToolsUnlocked: false,
+    })
+    coordOnly.close()
+
+    const remountedCoordOnly = new Board({
+      dir: coordOnlyDir,
+      swarmId: 'coord-only',
+      workspaceRoot: coordOnlyDir,
+    })
+    expect(remountedCoordOnly.member('coordinator')).toMatchObject({
+      status: 'waiting',
+      boardToolsUnlocked: false,
+    })
+    remountedCoordOnly.close()
+  })
 })

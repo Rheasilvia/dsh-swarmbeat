@@ -104,13 +104,15 @@ export class WakeEngine {
     if (member.killed) {
       throw new Error(`member ${JSON.stringify(name)} has been killed`)
     }
-    const sinceSeq = Number(options.since)
-    if (!Number.isFinite(sinceSeq) || sinceSeq < 0) {
+    const rawSince = Number(options.since)
+    if (!Number.isFinite(rawSince) || rawSince < 0) {
       throw new Error('swarm_wait requires since: the highest board sequence number you have read')
     }
+    const lastReadSeq = Math.max(Number(member.last_read_seq) || 0, 0)
+    const sinceSeq = Math.max(rawSince, lastReadSeq)
     const mentionsOnly = options.mentionsOnly !== false
 
-    const behind = this.unreadFor(member, Math.max(member.last_read_seq, 0), {
+    const behind = this.unreadFor(member, lastReadSeq, {
       mentionsOnly: true,
       maxSeq: sinceSeq,
     })

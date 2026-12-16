@@ -755,6 +755,17 @@ describe('protocol package', () => {
     expect(normalizeMemberPhase('paused')).toBe('paused')
     expect(normalizeMemberPhase('unknown-legacy')).toBe('starting')
 
+    const blockedPark = applyMemberLifecycleTransition(
+      { ...baseMember, status: 'working', phase: 'running', wake_mode: 'working' },
+      { type: 'block_park' },
+    )
+    expect(blockedPark.patch).toEqual({
+      status: 'working',
+      phase: 'running',
+      wake_mode: 'working',
+      wait_since: 0,
+    })
+
     const parked = applyMemberLifecycleTransition(baseMember, {
       type: 'park',
       since: 3,
@@ -810,6 +821,23 @@ describe('protocol package', () => {
     expect(unlocked.patch.boardToolsUnlocked).toBe(true)
     expect(unlocked.patch.board_tools_unlock_pending).toBe(false)
     expect(unlocked.patch.phase).toBe('running')
+
+    const directUnlock = applyMemberLifecycleTransition(
+      { ...coord, boardToolsUnlocked: false, board_tools_unlock_pending: true },
+      { type: 'unlock_board_tools' },
+    )
+    expect(directUnlock.unlockedBoardTools).toBe(true)
+    expect(directUnlock.patch).toEqual({
+      boardToolsUnlocked: true,
+      board_tools_unlock_pending: false,
+    })
+
+    const alreadyUnlocked = applyMemberLifecycleTransition(
+      { ...coord, boardToolsUnlocked: true, board_tools_unlock_pending: true },
+      { type: 'start_turn' },
+    )
+    expect(alreadyUnlocked.unlockedBoardTools).toBe(false)
+    expect(alreadyUnlocked.patch.board_tools_unlock_pending).toBe(false)
 
     const finished = applyMemberLifecycleTransition(coord, { type: 'finish', waitSince: 9 })
     expect(finished.patch.phase).toBe('done')
