@@ -95,7 +95,7 @@ export function wireDshAgentLifecycle(
         return
       }
       quotaHandledTurn = null
-      if (reason.kind === 'aborted') {
+      if (reason.kind === 'aborted' || reason.kind === 'interrupted') {
         runtime.onTurnAborted(memberName)
       }
       runtime.onTurnEnd?.(memberName)
@@ -129,9 +129,9 @@ export function wireDshAgentLifecycle(
     async ({ step, messages, signal }, next): Promise<PreStepDecision> => {
       const decision = await next()
       if (decision.kind === 'reject' || signal.aborted) return decision
-      if (step !== 1 || decision.messages.length === 0) return decision
-      let preStepMessages: PreStepContext['messages'] = messages
-      if (pendingInitialActivation) {
+      const allowHeadHook = step === 1 && decision.messages.length > 0
+      let preStepMessages: PreStepContext['messages'] = allowHeadHook ? messages : []
+      if (allowHeadHook && pendingInitialActivation) {
         const activationIndex = messages.findIndex(isSubagentActivationMessage)
         if (activationIndex !== -1) {
           pendingInitialActivation = false
@@ -149,12 +149,25 @@ export function wireDshAgentLifecycle(
       if (hookResult === null || hookResult === undefined) {
         return decision
       }
+      let nextMessages = decision.messages
+      if (hookResult.headHookText !== undefined) {
+        nextMessages = insertBeforeSnapshots(
+          nextMessages,
+          makeHeadHookMessage(hookResult.headHookText),
+        )
+      }
+      if (hookResult.recoveryNoticeText !== undefined) {
+        nextMessages = insertBeforeSnapshots(
+          nextMessages,
+          makeHeadHookMessage(hookResult.recoveryNoticeText),
+        )
+      }
+      if (nextMessages === decision.messages) {
+        return decision
+      }
       return {
         ...decision,
-        messages: insertBeforeSnapshots(
-          decision.messages,
-          makeHeadHookMessage(hookResult.headHookText),
-        ),
+        messages: nextMessages,
       }
     },
   )

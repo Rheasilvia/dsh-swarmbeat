@@ -30,7 +30,8 @@ export interface PreStepContext {
 }
 
 export interface PreStepOutcome {
-  readonly headHookText: string
+  readonly headHookText?: string
+  readonly recoveryNoticeText?: string
 }
 
 interface MemberTurnState {
@@ -124,6 +125,7 @@ export function executeSwarmWait(
 
 export class TurnStateTracker {
   private readonly states = new Map<string, MemberTurnState>()
+  private readonly pendingRecoveryNotices = new Map<string, string>()
 
   reset(memberName: string, options: TurnStartOptions = {}): void {
     this.states.set(memberName.toLowerCase(), emptyTurnState(options))
@@ -131,6 +133,23 @@ export class TurnStateTracker {
 
   clear(memberName: string): void {
     this.states.delete(memberName.toLowerCase())
+  }
+
+  queueRecoveryNotice(memberName: string, notice: string): void {
+    this.pendingRecoveryNotices.set(memberName.toLowerCase(), notice)
+  }
+
+  clearRecoveryNotices(): void {
+    this.pendingRecoveryNotices.clear()
+  }
+
+  private consumeRecoveryNotice(memberName: string): string | undefined {
+    const lower = memberName.toLowerCase()
+    const notice = this.pendingRecoveryNotices.get(lower)
+    if (notice !== undefined) {
+      this.pendingRecoveryNotices.delete(lower)
+    }
+    return notice
   }
 
   private ensure(memberName: string): MemberTurnState {
@@ -243,22 +262,33 @@ export class TurnStateTracker {
     if (deps.isClosed() || deps.board.finished) return null
     const member = deps.board.member(memberName)
     if (member === null || member.killed || member.finished) return null
-    if (context.step !== 1) return null
-    const inputMessages = inputMessagesOf(context.messages)
-    if (inputMessages.length === 0) return null
 
-    const state = this.ensure(member.name)
-    if (isBoardWakeTriggerBatch(inputMessages)) {
-      state.boardWakeTurn = true
-      state.userInitiated = false
+    const recoveryNoticeText = this.consumeRecoveryNotice(member.name)
+    let headHookText: string | undefined
+    if (context.step === 1) {
+      const inputMessages = inputMessagesOf(context.messages)
+      if (inputMessages.length > 0) {
+        const state = this.ensure(member.name)
+        if (isBoardWakeTriggerBatch(inputMessages)) {
+          state.boardWakeTurn = true
+          state.userInitiated = false
+        } else {
+          state.boardWakeTurn = false
+          state.userInitiated = inputMessages.some((msg) => msg.source.kind === 'user')
+          const head = deps.board.head
+          headHookText = buildHeadHookNotice(head, member.last_read_seq)
+          deps.wake.nudge(member.name, head, false)
+        }
+      }
+    }
+
+    if (headHookText === undefined && recoveryNoticeText === undefined) {
       return null
     }
-    state.boardWakeTurn = false
-    state.userInitiated = inputMessages.some((msg) => msg.source.kind === 'user')
-    const head = deps.board.head
-    const headHookText = buildHeadHookNotice(head, member.last_read_seq)
-    deps.wake.nudge(member.name, head, false)
-    return { headHookText }
+    return {
+      ...(headHookText !== undefined ? { headHookText } : {}),
+      ...(recoveryNoticeText !== undefined ? { recoveryNoticeText } : {}),
+    }
   }
 
   async settleTurn(

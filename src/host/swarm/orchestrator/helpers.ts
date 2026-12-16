@@ -29,12 +29,21 @@ export interface SwarmOrchestratorOptions {
   readonly promptCapabilities?: Partial<PromptCapabilities>
   readonly logger?: WakeLogger
   readonly adapter: SwarmAgentAdapter
+  readonly liveMemberStates?: ReadonlyMap<string, 'idle' | 'running'>
 }
 
 export interface EnsureCoordinatorOptions {
   readonly model?: string
   readonly conversationId?: string
   readonly dshSessionId?: string
+  readonly isRunning?: boolean
+}
+
+export function createDefaultWakeLogger(): WakeLogger {
+  return {
+    warn: (message: string) => process.stderr.write(`${message}\n`),
+    error: (message: string) => process.stderr.write(`${message}\n`),
+  }
 }
 
 export interface PlannedMemberRequest {

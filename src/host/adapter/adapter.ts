@@ -1,7 +1,12 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { installModelSelection, type Agent, type ModelSelection } from '@deepseek-ai/dsh-agent'
 import type { SessionId } from '@deepseek-ai/dsh-session'
-import type { SwarmMemberRecord, SwarmModelDescriptor, SwarmProjectionSnapshot } from '@shared'
+import {
+  isCoordinatorMember,
+  type SwarmMemberRecord,
+  type SwarmModelDescriptor,
+  type SwarmProjectionSnapshot,
+} from '@shared'
 import type {
   CapturedForkCursor,
   CreateCoordinatorSpec,
@@ -14,8 +19,6 @@ import type {
   SwitchModelOptions,
 } from '@host/swarm'
 import {
-  flushLiveSession,
-  flushSessionPersistence,
   lookupOptionalService,
   requireDshAgents,
   type DshSessionCompatProbe,
@@ -23,8 +26,15 @@ import {
 import { publishSwarmProjection } from '../projection.ts'
 import { DshAgentComposer } from './agent-composer.ts'
 import { captureDshForkCursor, prepareDshForkSnapshot, type ForkCompat } from './fork/capture.ts'
-import { findLatestRealTurnEndIndex } from './fork/validation.ts'
-import { resumeDshMember } from './member-resume.ts'
+import {
+  attachLiveDshMember,
+  handleDshMemberCreated,
+  reattachLiveDshMembers,
+  resumeDshMember,
+  snapshotDshLiveMemberStates,
+  type MemberAttachBaseDeps,
+} from './member-resume.ts'
+import { stopDshMemberSession } from './member-stop.ts'
 import { listDshModels, resolveDshModelSelection } from './model-catalog.ts'
 import type { DshAdapterRuntime } from './runtime.ts'
 import { DshSessionRegistry } from './session-registry.ts'
@@ -47,7 +57,7 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
   private readonly onChildRegistered: ((sessionId: string) => void) | undefined
   private readonly onChildUnregistered: ((sessionId: string) => void) | undefined
   private readonly stoppingMembers = new Map<string, Promise<void>>()
-  private readonly resumingMembers = new Map<string, Promise<Agent | null>>()
+  private readonly pendingMemberAttaches = new Map<string, Promise<Agent | null>>()
   private readonly registry = new DshSessionRegistry()
   private readonly composer: DshAgentComposer
   private readonly forkCompat: ForkCompat
@@ -190,39 +200,20 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
     const pending = this.stoppingMembers.get(member.name)
     if (pending !== undefined) return pending
     const stop = Promise.resolve()
-      .then(() => this.stopSession(member))
+      .then(() =>
+        stopDshMemberSession({
+          ctx: this.ctx,
+          registry: this.registry,
+          forkCompat: this.forkCompat,
+          getRuntime: () => this.runtime,
+          member,
+        }),
+      )
       .finally(() => {
         this.stoppingMembers.delete(member.name)
       })
     this.stoppingMembers.set(member.name, stop)
     return stop
-  }
-
-  private async stopSession(member: SwarmMemberRecord): Promise<void> {
-    const sessionId =
-      this.registry.sessionIdOf(member.name) ?? member.dsh_session_id ?? member.conversation_id
-    const liveAgent =
-      this.registry.resolveAgentByName(this.ctx, member.name) ??
-      (sessionId !== null && sessionId.length > 0
-        ? this.forkCompat.findLiveAgent(sessionId)
-        : undefined)
-    let recorded = member.dsh_last_turn_end ?? -1
-    const recordBoundary = (): boolean => {
-      if (liveAgent === undefined) return false
-      const lastEnd = findLatestRealTurnEndIndex(liveAgent.session.snapshotEvents())
-      if (lastEnd <= recorded) return false
-      this.runtime?.recordLastTurnEnd(member.name, lastEnd)
-      recorded = lastEnd
-      return true
-    }
-    recordBoundary()
-    if (liveAgent !== undefined) await flushLiveSession(this.ctx, liveAgent)
-    await this.registry.unbindAndStopMember(this.ctx, member.name, async (agent) => {
-      await agent.whenIdle()
-      if (recordBoundary()) await flushLiveSession(this.ctx, agent)
-    })
-    await flushSessionPersistence(this.ctx)
-    recordBoundary()
   }
 
   async cleanupFailedMember(memberName: string): Promise<void> {
@@ -270,26 +261,29 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
 
   private wireCreatedHook(): void {
     const unsub = this.ctx.on('agent/created', async ({ agent }) => {
-      const pending = this.registry.consumePendingSetup(agent.id)
-      if (pending === undefined) return
-      this.registry.bindMemberSession(pending.spec.name, agent.id)
-      await this.composer.composeMember(agent, {
-        memberName: pending.spec.name,
-        forked: pending.spec.forkFrom !== null,
-        ...(pending.initialTurnViaSubagent ? { initialTurnViaSubagent: true } : {}),
-        role: pending.spec.role,
-        baseSystemPrompt: pending.spec.systemPrompt,
-        ...(pending.spec.promptSections !== undefined
-          ? { promptSections: pending.spec.promptSections }
-          : {}),
-        ...(pending.spec.overviewFile !== undefined
-          ? { overviewFile: pending.spec.overviewFile }
-          : {}),
-        workspace: pending.spec.workspace,
-        ...(pending.spec.workspaces !== undefined ? { workspaces: pending.spec.workspaces } : {}),
+      await handleDshMemberCreated({
+        ...this.memberAttachBaseDeps(),
+        rootAgentId: this.rootAgent.id,
+        pendingMemberAttaches: this.pendingMemberAttaches,
+        attach: (member, live) => this.attachLiveMember(member, live),
+        agent,
       })
     })
     this.registry.registerDisposer(unsub)
+  }
+
+  snapshotLiveMemberStates(): ReadonlyMap<string, 'idle' | 'running'> {
+    return snapshotDshLiveMemberStates(this.ctx)
+  }
+
+  reattachLiveMembers(members: readonly SwarmMemberRecord[]): Promise<void> {
+    return reattachLiveDshMembers({
+      ctx: this.ctx,
+      isDisposed: () => this.disposed,
+      registry: this.registry,
+      members,
+      attach: (member, live) => this.attachLiveMember(member, live),
+    })
   }
 
   private createSpawnContext(): DshSpawnContext {
@@ -305,24 +299,24 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
     }
   }
 
-  private async ensureLiveAgent(member: SwarmMemberRecord): Promise<Agent | null> {
-    if (this.disposed) return null
-    if (member.name.toLowerCase() === 'coordinator' && member.role === 'coordinator') {
-      return this.rootAgent
-    }
-    const agentRegistry = requireDshAgents(this.ctx)
-    const knownId =
-      (member.dsh_session_id as SessionId | undefined) ?? this.registry.sessionIdOf(member.name)
-    if (knownId === undefined) return null
-    const live = agentRegistry.get(knownId)
-    if (live !== undefined) return live
-    if (member.killed) return null
-    const key = member.name.toLowerCase()
-    const pending = this.resumingMembers.get(key)
+  private trackMemberAttach(
+    memberName: string,
+    task: () => Promise<Agent | null>,
+  ): Promise<Agent | null> {
+    const key = memberName.toLowerCase()
+    const pending = this.pendingMemberAttaches.get(key)
     if (pending !== undefined) return pending
-    const resuming = resumeDshMember({
-      ctx: this.ctx,
-      rootAgent: this.rootAgent,
+    const attaching = Promise.resolve()
+      .then(task)
+      .finally(() => {
+        this.pendingMemberAttaches.delete(key)
+      })
+    this.pendingMemberAttaches.set(key, attaching)
+    return attaching
+  }
+
+  private memberAttachBaseDeps(): MemberAttachBaseDeps {
+    return {
       registry: this.registry,
       composer: this.composer,
       isDisposed: () => this.disposed,
@@ -331,13 +325,42 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
       ...(this.onChildRegistered !== undefined
         ? { onChildRegistered: this.onChildRegistered }
         : {}),
-      member,
-      knownId,
-    }).finally(() => {
-      this.resumingMembers.delete(key)
-    })
-    this.resumingMembers.set(key, resuming)
-    return resuming
+    }
+  }
+
+  private attachLiveMember(member: SwarmMemberRecord, live: Agent): Promise<Agent | null> {
+    return this.trackMemberAttach(member.name, () =>
+      attachLiveDshMember({
+        ...this.memberAttachBaseDeps(),
+        member,
+        agent: live,
+      }),
+    )
+  }
+
+  private async ensureLiveAgent(member: SwarmMemberRecord): Promise<Agent | null> {
+    if (this.disposed) return null
+    if (isCoordinatorMember(member)) {
+      return this.rootAgent
+    }
+    if (member.killed) return null
+    const agentRegistry = requireDshAgents(this.ctx)
+    const knownId =
+      (member.dsh_session_id as SessionId | undefined) ?? this.registry.sessionIdOf(member.name)
+    if (knownId === undefined) return null
+    const live = agentRegistry.get(knownId)
+    if (live !== undefined) {
+      return this.attachLiveMember(member, live)
+    }
+    return this.trackMemberAttach(member.name, () =>
+      resumeDshMember({
+        ...this.memberAttachBaseDeps(),
+        ctx: this.ctx,
+        rootAgent: this.rootAgent,
+        member,
+        knownId,
+      }),
+    )
   }
 
   private resolveModelSelection(model: string, referenceAgent: Agent): ModelSelection {

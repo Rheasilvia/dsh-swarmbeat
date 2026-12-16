@@ -36,6 +36,7 @@ import type {
 } from '../adapter.ts'
 import { dispatchToolCommand, type CommandContext } from './commands.ts'
 import {
+  createDefaultWakeLogger,
   isSwarmStalledForMonitor,
   resolveWorkerPromptChannels,
   type EnsureCoordinatorOptions,
@@ -84,14 +85,14 @@ export class SwarmOrchestrator {
     this.maxLiveWorkers = options.maxLiveWorkers ?? SWARM_MAX_LIVE_WORKERS_DEFAULT
     this.monitorIntervalMs = options.monitorIntervalMs ?? 30_000
     this.adapter = options.adapter
-    this.logger = options.logger ?? {
-      warn: (message: string) => process.stderr.write(`${message}\n`),
-      error: (message: string) => process.stderr.write(`${message}\n`),
-    }
+    this.logger = options.logger ?? createDefaultWakeLogger()
     this.board = new Board({
       dir: options.dir,
       ...(options.swarmId !== undefined ? { swarmId: options.swarmId } : {}),
       workspaceRoot: this.workspaceRoot,
+      ...(options.liveMemberStates !== undefined
+        ? { liveMemberStates: options.liveMemberStates }
+        : {}),
     })
     this.swarmId = this.board.swarmId
     this.openBoardCommand = options.openBoardCommand ?? `agy-swarm board --swarm ${this.swarmId}`
@@ -127,6 +128,7 @@ export class SwarmOrchestrator {
       isClosed: () => this.isClosed(),
       resumeLiveMonitorTimers: () => this.resumeLiveMonitorTimers(),
       stopAllMonitorTimers: () => this.stopAllMonitorTimers(),
+      clearRecoveryNotices: () => this.turnState.clearRecoveryNotices(),
       emitStateChanged: () => this.emitStateChanged(),
       assembleMemberPrompt: (target) => this.assembleMemberPrompt(target),
       wakeCoordinatorOnQuotaPause: async (pausedMember) => {
@@ -227,6 +229,10 @@ export class SwarmOrchestrator {
       memberName,
       context,
     )
+  }
+
+  queueRecoveryNotice(memberName: string, notice: string): void {
+    this.turnState.queueRecoveryNotice(memberName, notice)
   }
 
   recordLastTurnEnd(memberName: string, lastTurnEnd: number): void {
@@ -348,6 +354,7 @@ export class SwarmOrchestrator {
     this.closed = true
     this.stopAllMonitorTimers()
     this.inFlightMonitorTicks.clear()
+    this.turnState.clearRecoveryNotices()
     this.wake.close()
     this.board.close()
   }

@@ -1,46 +1,49 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionId } from '@deepseek-ai/dsh-session'
-import type { SwarmMemberRecord } from '@shared'
-import { requireDshAgents } from '../dsh-compat.ts'
+import { isCoordinatorMember, type SwarmMemberRecord } from '@shared'
+import { lookupOptionalService, requireDshAgents } from '../dsh-compat.ts'
 import type { DshAgentComposer } from './agent-composer.ts'
 import { composeResumedAgentPreset } from './agent-presets.ts'
 import type { DshAdapterRuntime } from './runtime.ts'
 import type { DshSessionRegistry } from './session-registry.ts'
 
-export async function resumeDshMember(deps: {
-  readonly ctx: Context
-  readonly rootAgent: Agent
+export interface MemberAttachBaseDeps {
   readonly registry: DshSessionRegistry
   readonly composer: DshAgentComposer
   readonly isDisposed: () => boolean
   readonly getRuntime: () => DshAdapterRuntime | null
   readonly requireRuntime: () => DshAdapterRuntime
   readonly onChildRegistered?: (sessionId: string) => void
+}
+
+export interface AttachLiveMemberDeps extends MemberAttachBaseDeps {
   readonly member: SwarmMemberRecord
-  readonly knownId: SessionId
-}): Promise<Agent | null> {
-  const agentRegistry = requireDshAgents(deps.ctx)
-  const referenceParent =
-    deps.registry.resolveAgentByName(deps.ctx, deps.member.added_by) ?? deps.rootAgent
-  const resumed = await agentRegistry.resume({
-    resumeSessionId: deps.knownId,
-    setup: async (childCtx, childAgent) => {
-      await composeResumedAgentPreset({
-        childCtx,
-        childAgent,
-        referenceParent,
-        hostCtx: deps.ctx,
-      })
-    },
-  })
-  try {
-    const latestMember = deps.getRuntime()?.resolveMember(deps.member.name) ?? null
-    if (deps.isDisposed() || latestMember?.killed === true) {
-      await resumed.dispose().catch(() => undefined)
-      return null
+  readonly agent: Agent
+  readonly cleanup?: () => Promise<void> | void
+}
+
+async function runCleanupSafe(cleanup: (() => Promise<void> | void) | undefined): Promise<void> {
+  if (cleanup === undefined) return
+  await Promise.resolve(cleanup()).catch(() => undefined)
+}
+
+export async function attachLiveDshMember(deps: AttachLiveMemberDeps): Promise<Agent | null> {
+  const latestMember = deps.getRuntime()?.resolveMember(deps.member.name) ?? null
+  if (deps.isDisposed() || latestMember?.killed === true) {
+    await runCleanupSafe(deps.cleanup)
+    return null
+  }
+  const targetMember = latestMember ?? deps.member
+  if (deps.registry.hasComposed(deps.agent)) {
+    deps.onChildRegistered?.(deps.agent.id)
+    deps.registry.bindMemberSession(targetMember.name, deps.agent.id)
+    if (deps.cleanup !== undefined) {
+      deps.registry.registerChildCleanup(targetMember.name, deps.cleanup)
     }
-    const targetMember = latestMember ?? deps.member
+    return deps.agent
+  }
+  try {
     deps.registry.disposeMemberDisposers(targetMember.name)
     const runtime = deps.requireRuntime()
     const assembled = runtime.assembleMemberPrompt({
@@ -50,7 +53,7 @@ export async function resumeDshMember(deps: {
       ...(targetMember.workspaces !== undefined ? { workspaces: targetMember.workspaces } : {}),
       channels: targetMember.channels,
     })
-    await deps.composer.composeMember(resumed.agent, {
+    await deps.composer.composeMember(deps.agent, {
       memberName: targetMember.name,
       role: targetMember.role,
       baseSystemPrompt: assembled.fullText,
@@ -59,15 +62,129 @@ export async function resumeDshMember(deps: {
       workspace: targetMember.workspace,
       ...(targetMember.workspaces !== undefined ? { workspaces: targetMember.workspaces } : {}),
     })
-    deps.onChildRegistered?.(resumed.agent.id)
-    deps.registry.bindMemberSession(targetMember.name, resumed.agent.id)
-    deps.registry.registerChildCleanup(targetMember.name, async () => {
-      await resumed.dispose().catch(() => undefined)
-    })
-    return resumed.agent
+    deps.onChildRegistered?.(deps.agent.id)
+    deps.registry.bindMemberSession(targetMember.name, deps.agent.id)
+    if (deps.cleanup !== undefined) {
+      deps.registry.registerChildCleanup(targetMember.name, deps.cleanup)
+    }
+    return deps.agent
   } catch (error) {
-    deps.registry.disposeMemberDisposers(deps.member.name)
-    await resumed.dispose().catch(() => undefined)
+    deps.registry.disposeMemberDisposers(targetMember.name)
+    await runCleanupSafe(deps.cleanup)
     throw error
   }
+}
+
+export function snapshotDshLiveMemberStates(ctx: Context): ReadonlyMap<string, 'idle' | 'running'> {
+  const out = new Map<string, 'idle' | 'running'>()
+  const agents = lookupOptionalService(ctx, 'agents')
+  if (agents === undefined || typeof agents.list !== 'function') {
+    return out
+  }
+  for (const agent of agents.list()) {
+    out.set(agent.id, agent.status === 'running' ? 'running' : 'idle')
+  }
+  return out
+}
+
+export async function reattachLiveDshMembers(deps: {
+  readonly ctx: Context
+  readonly isDisposed: () => boolean
+  readonly registry: DshSessionRegistry
+  readonly members: readonly SwarmMemberRecord[]
+  readonly attach: (member: SwarmMemberRecord, live: Agent) => Promise<Agent | null>
+}): Promise<void> {
+  if (deps.isDisposed()) return
+  const agents = lookupOptionalService(deps.ctx, 'agents')
+  if (agents === undefined) return
+  for (const member of deps.members) {
+    if (member.killed || isCoordinatorMember(member)) {
+      continue
+    }
+    const knownId =
+      (member.dsh_session_id as SessionId | undefined) ??
+      (member.conversation_id as SessionId | null) ??
+      deps.registry.sessionIdOf(member.name)
+    if (knownId === undefined || knownId === null) continue
+    const live = agents.get(knownId as SessionId)
+    if (live === undefined) continue
+    await deps.attach(member, live)
+  }
+}
+
+export async function handleDshMemberCreated(
+  deps: MemberAttachBaseDeps & {
+    readonly rootAgentId: string
+    readonly pendingMemberAttaches: ReadonlyMap<string, Promise<Agent | null>>
+    readonly attach: (member: SwarmMemberRecord, live: Agent) => Promise<Agent | null>
+    readonly agent: Agent
+  },
+): Promise<void> {
+  const pending = deps.registry.consumePendingSetup(deps.agent.id)
+  if (pending !== undefined) {
+    deps.registry.bindMemberSession(pending.spec.name, deps.agent.id)
+    await deps.composer.composeMember(deps.agent, {
+      memberName: pending.spec.name,
+      forked: pending.spec.forkFrom !== null,
+      ...(pending.initialTurnViaSubagent ? { initialTurnViaSubagent: true } : {}),
+      role: pending.spec.role,
+      baseSystemPrompt: pending.spec.systemPrompt,
+      ...(pending.spec.promptSections !== undefined
+        ? { promptSections: pending.spec.promptSections }
+        : {}),
+      ...(pending.spec.overviewFile !== undefined
+        ? { overviewFile: pending.spec.overviewFile }
+        : {}),
+      workspace: pending.spec.workspace,
+      ...(pending.spec.workspaces !== undefined ? { workspaces: pending.spec.workspaces } : {}),
+    })
+    return
+  }
+  if (deps.isDisposed() || deps.agent.id === deps.rootAgentId) return
+  const member = deps.getRuntime()?.resolveMemberBySessionId?.(deps.agent.id) ?? null
+  if (
+    member === null ||
+    member.killed ||
+    deps.registry.hasComposed(deps.agent) ||
+    deps.pendingMemberAttaches.has(member.name.toLowerCase())
+  ) {
+    return
+  }
+  try {
+    await deps.attach(member, deps.agent)
+  } catch {
+    return
+  }
+}
+
+export async function resumeDshMember(
+  deps: MemberAttachBaseDeps & {
+    readonly ctx: Context
+    readonly rootAgent: Agent
+    readonly member: SwarmMemberRecord
+    readonly knownId: SessionId
+  },
+): Promise<Agent | null> {
+  const { ctx, rootAgent, knownId, ...attachDeps } = deps
+  const agentRegistry = requireDshAgents(ctx)
+  const referenceParent =
+    attachDeps.registry.resolveAgentByName(ctx, attachDeps.member.added_by) ?? rootAgent
+  const resumed = await agentRegistry.resume({
+    resumeSessionId: knownId,
+    setup: async (childCtx, childAgent) => {
+      await composeResumedAgentPreset({
+        childCtx,
+        childAgent,
+        referenceParent,
+        hostCtx: ctx,
+      })
+    },
+  })
+  return attachLiveDshMember({
+    ...attachDeps,
+    agent: resumed.agent,
+    cleanup: async () => {
+      await resumed.dispose().catch(() => undefined)
+    },
+  })
 }
