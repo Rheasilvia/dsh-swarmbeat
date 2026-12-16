@@ -24,6 +24,7 @@ import {
   isValidChannelName,
   isValidMemberName,
   isVerifierName,
+  matchGroupMembers,
   NATIVE_MEMBER_KEYS,
   normalizeLegacyMemberRole,
   normalizeMemberPhase,
@@ -43,6 +44,7 @@ import {
   SWARM_MEMBER_ROLES,
   SWARM_MEMBER_STATES,
   SWARM_TOOL_NAMES,
+  SWARM_TOPIC_MAX_BYTES,
   SWARM_WORKSPACE_MODES,
   SwarmGraphSnapshotSchema,
   SwarmOverviewViewSchema,
@@ -66,6 +68,7 @@ describe('protocol package', () => {
     expect(SWARM_MAX_POST_BYTES).toBe(65536)
     expect(SWARM_DEFAULT_PAGE_BYTES).toBe(32768)
     expect(SWARM_MAX_LIVE_WORKERS_DEFAULT).toBe(16)
+    expect(SWARM_TOPIC_MAX_BYTES).toBe(1024)
     expect(SWARM_MEMBER_ROLES).toEqual(['coordinator', 'worker', 'monitor', 'narrator'])
     expect(SWARM_MEMBER_STATES).toEqual(['working', 'waiting', 'stopped', 'killed'])
     expect(SWARM_WORKSPACE_MODES).toEqual(['inherit', 'share', 'branch'])
@@ -119,17 +122,50 @@ describe('protocol package', () => {
     expect(parsed.channels).toEqual(['parser'])
   })
 
-  it('ignores mentions inside fenced code blocks and inline code', () => {
-    const text = '```\n@alpha\n```\n~~~\n@alpha\n~~~\n`@alpha` @beta'
+  it('ignores mentions inside fenced code blocks and inline code including multi-backtick spans', () => {
+    const text = '```\n@alpha\n```\n~~~\n@alpha\n~~~\n`@alpha` ``@alpha`` ```@alpha``` @beta'
     expect(stripCode(text)).not.toContain('@alpha')
     const parsed = parseMentions(text, { roster: ['alpha', 'beta'] })
     expect(parsed.names).toEqual(['beta'])
+
+    const nestedTicks = '`` `@alpha` @name `` ````foo ``` @alpha```` ``unclosed @beta'
+    expect(stripCode(nestedTicks)).not.toContain('@alpha')
+    const parsedNested = parseMentions(nestedTicks, { roster: ['alpha', 'beta'] })
+    expect(parsedNested.names).toEqual(['beta'])
+    expect(parsedNested.placeholders).toEqual([])
   })
 
-  it('flags all 16 placeholder mentions and addresses numbered groups by base name', () => {
-    const placeholders = [
-      'mention',
-      'name',
+  it('scans @#channel on raw text without member suffix heuristics and tracks @#main tokens', () => {
+    const rawChannelText = '`@alpha` `@#parser`\n```\n@#main\n```\n@beta'
+    const parsedRaw = parseMentions(rawChannelText, {
+      roster: ['alpha', 'beta'],
+      channels: ['parser'],
+    })
+    expect(parsedRaw.names).toEqual(['beta'])
+    expect(parsedRaw.channels).toEqual(['parser'])
+    expect(parsedRaw.ordered).toContainEqual({ type: 'main-channel', value: 'main' })
+
+    const noSuffix = parseMentions(
+      '@#main.x @#main(x) @#main//x @#ops.x @#ops(x) @#ops//x @#ghost.x',
+      { channels: ['ops'] },
+    )
+    expect(noSuffix.ordered.filter((entry) => entry.type === 'main-channel')).toHaveLength(3)
+    expect(noSuffix.channels).toEqual(['ops'])
+    expect(noSuffix.unknown).toEqual(['#ghost'])
+    expect(noSuffix.ordered).toContainEqual({ type: 'unknown', value: '#ghost' })
+
+    const boundaryChannels = parseMentions(
+      '@#main_x @#main1 @#main-2 @#all @#here @#1bad @#bad_name',
+      { channels: [] },
+    )
+    expect(boundaryChannels.ordered.filter((entry) => entry.type === 'main-channel')).toHaveLength(
+      0,
+    )
+    expect(boundaryChannels.unknown).toEqual(['#main1', '#main-2'])
+  })
+
+  it('narrows placeholder mentions to mention/name (plain and angle-bracket) and addresses numbered groups', () => {
+    const nonPlaceholders = [
       'member',
       'members',
       'channel',
@@ -145,26 +181,72 @@ describe('protocol package', () => {
       'group',
       'prefix',
     ]
-    const allPlaceholders = parseMentions(
-      placeholders.map((placeholder) => `@${placeholder}`).join(' '),
+    const nonPlaceholderParsed = parseMentions(
+      nonPlaceholders.map((token) => `@${token}`).join(' '),
       { roster: ['alpha'] },
     )
-    expect(allPlaceholders.placeholders).toEqual(placeholders)
-    expect(allPlaceholders.names).toEqual([])
+    expect(nonPlaceholderParsed.placeholders).toEqual([])
+    expect(nonPlaceholderParsed.unknown).toEqual(nonPlaceholders)
 
-    const parsedPlaceholders = parseMentions('@name @mention @alpha', { roster: ['alpha'] })
-    expect(parsedPlaceholders.placeholders).toEqual(['name', 'mention'])
+    const parsedPlaceholders = parseMentions(
+      '@name @mention @<Name> @<MENTION> `@name` `@<mention>` @alpha',
+      { roster: ['alpha'] },
+    )
+    expect(parsedPlaceholders.placeholders).toEqual(['name', 'mention', '<name>', '<mention>'])
     expect(parsedPlaceholders.names).toEqual(['alpha'])
 
+    const callPlaceholder = parseMentions(
+      '@mention(x) @name(y) @mention.py @mention//x @mention/x',
+      {
+        roster: ['alpha'],
+      },
+    )
+    expect(callPlaceholder.placeholders).toEqual(['mention', 'name'])
+
     const groupParsed = parseMentions('@fix please take slice 2', {
-      roster: ['fix-1', 'fix-2'],
+      roster: ['fix-1', 'fix-2', 'fix-10', 'fix-0', 'fix-01'],
     })
     expect(groupParsed.names).toEqual(['fix'])
     expect(addressesMember(groupParsed, { name: 'fix-2' })).toBe(true)
+    expect(addressesMember(groupParsed, { name: 'fix-10' })).toBe(true)
+    expect(addressesMember(groupParsed, { name: 'fix-0' })).toBe(false)
+    expect(addressesMember(groupParsed, { name: 'fix-01' })).toBe(false)
+    expect(parseMentions('@fix please', { roster: ['fix-0', 'fix-01'] })).toMatchObject({
+      names: [],
+      unknown: ['fix'],
+    })
+    expect(
+      matchGroupMembers('Fix', ['fix-0', 'fix-01', 'fix-1', 'fix-10', 'fix-2', 'other-1', 'fix-a']),
+    ).toEqual(['fix-1', 'fix-10', 'fix-2'])
+    expect(matchGroupMembers('', ['fix-1', '-1'])).toEqual([])
     expect(addressesMember(parseMentions('@all', { roster: [] }), { name: 'alpha-2' })).toBe(true)
     expect(addressesMember(parseMentions('@beta', { roster: ['beta'] }), { name: 'alpha-2' })).toBe(
       false,
     )
+  })
+
+  it('enforces Unicode name-rune boundaries and member non-mention suffix heuristics', () => {
+    const unicode = parseMentions(
+      '@Pärser @数据 ä@alpha 1@alpha @thisisaverylongunknownname12345',
+      {
+        roster: ['pärser', '数据', 'alpha'],
+      },
+    )
+    expect(unicode.names).toEqual(['pärser', '数据'])
+    expect(unicode.unknown).toEqual(['thisisaverylongunknownname12345'])
+
+    const ignoredSuffixes = parseMentions(
+      '@alpha//x @alpha() @decorator(arg) @alpha/bar @alpha/.env @alpha.py @alpha.1 @alpha._ pkg@1.0/index user@host.com',
+      { roster: ['alpha', 'decorator'] },
+    )
+    expect(ignoredSuffixes.names).toEqual([])
+    expect(ignoredSuffixes.unknown).toEqual([])
+
+    const kept = parseMentions('@alpha/(...) @alpha. @alpha. Next @alpha.-', {
+      roster: ['alpha'],
+    })
+    expect(kept.names).toEqual(['alpha'])
+    expect(kept.ordered.filter((entry) => entry.type === 'name')).toHaveLength(4)
   })
 
   it('validates worker/channel reservations and seesAllChannels', () => {
@@ -211,6 +293,12 @@ describe('protocol package', () => {
     )
     expect(
       addressesChannel(channelParsed, { name: 'alpha', role: 'worker', channels: ['parser'] }),
+    ).toBe(true)
+    expect(seesAllChannels({ name: 'alpha', role: 'worker', channels: ['*'] })).toBe(true)
+    expect(seesAllChannels({ name: 'alpha', role: 'worker', channels: ['parser', '*'] })).toBe(true)
+    expect(seesAllChannels({ name: 'alpha', role: 'worker', channels: ['parser'] })).toBe(false)
+    expect(
+      addressesChannel(channelParsed, { name: 'alpha', role: 'worker', channels: ['*'] }),
     ).toBe(true)
   })
 
@@ -706,6 +794,17 @@ describe('protocol package', () => {
     expect(normalizeMemberPhase('paused')).toBe('paused')
     expect(normalizeMemberPhase('unknown-legacy')).toBe('starting')
 
+    const blockedPark = applyMemberLifecycleTransition(
+      { ...baseMember, status: 'working', phase: 'running', wake_mode: 'working' },
+      { type: 'block_park' },
+    )
+    expect(blockedPark.patch).toEqual({
+      status: 'working',
+      phase: 'running',
+      wake_mode: 'working',
+      wait_since: 0,
+    })
+
     const parked = applyMemberLifecycleTransition(baseMember, {
       type: 'park',
       since: 3,
@@ -761,6 +860,23 @@ describe('protocol package', () => {
     expect(unlocked.patch.boardToolsUnlocked).toBe(true)
     expect(unlocked.patch.board_tools_unlock_pending).toBe(false)
     expect(unlocked.patch.phase).toBe('running')
+
+    const directUnlock = applyMemberLifecycleTransition(
+      { ...coord, boardToolsUnlocked: false, board_tools_unlock_pending: true },
+      { type: 'unlock_board_tools' },
+    )
+    expect(directUnlock.unlockedBoardTools).toBe(true)
+    expect(directUnlock.patch).toEqual({
+      boardToolsUnlocked: true,
+      board_tools_unlock_pending: false,
+    })
+
+    const alreadyUnlocked = applyMemberLifecycleTransition(
+      { ...coord, boardToolsUnlocked: true, board_tools_unlock_pending: true },
+      { type: 'start_turn' },
+    )
+    expect(alreadyUnlocked.unlockedBoardTools).toBe(false)
+    expect(alreadyUnlocked.patch.board_tools_unlock_pending).toBe(false)
 
     const finished = applyMemberLifecycleTransition(coord, { type: 'finish', waitSince: 9 })
     expect(finished.patch.phase).toBe('done')

@@ -14,10 +14,15 @@ import {
   type WorkspaceDescriptor,
 } from '@shared'
 
+import type { BoardRateLimiter } from './rate-limiter.ts'
+
 export interface BoardOptions {
   readonly dir: string
   readonly swarmId?: string
   readonly workspaceRoot?: string
+  readonly readOnly?: boolean
+  readonly recoverOnMount?: boolean
+  readonly rateLimiter?: BoardRateLimiter
 }
 
 export interface AddMemberInput {
@@ -104,6 +109,7 @@ export interface AppendPostInput {
   readonly text: string
   readonly channel?: string | null
   readonly system?: boolean
+  readonly validateMentions?: boolean
 }
 
 export interface AppendPostResult {

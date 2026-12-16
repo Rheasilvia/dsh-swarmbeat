@@ -13,6 +13,7 @@ import {
   type SwarmMemberRecord,
 } from '@shared'
 import { nowIso, readJson, writeJsonAtomic } from './fs-store.ts'
+import { recoverRosterOnMount } from './recovery.ts'
 import {
   NATIVE_KEY_SET,
   parseRuntimeWorkspaces,
@@ -26,6 +27,7 @@ export interface BoardRosterOptions {
   readonly workspaceRoot: string
   readonly membersFile: string
   readonly runtimeFile: string
+  readonly recoverOnMount?: boolean
   readonly onChange: () => void
 }
 
@@ -103,6 +105,11 @@ export class BoardRoster {
     this.createdAt = diskRuntime.created_at
     this.finishedFlag = Boolean(diskRuntime.finished)
     this.hydrateMembersFromDisk(diskRoster, diskRuntime)
+    if (options.recoverOnMount === true) {
+      if (recoverRosterOnMount(this.membersMap, this.finishedFlag)) {
+        this.persistAll()
+      }
+    }
   }
 
   get title(): string {
@@ -379,15 +386,6 @@ export class BoardRoster {
         ...(rt?.board_tools_unlock_pending === true ? { board_tools_unlock_pending: true } : {}),
       }
       this.membersMap.set(lower, hydrated)
-    }
-    const coord = this.membersMap.get('coordinator')
-    if (
-      coord !== undefined &&
-      this.membersMap.size > 1 &&
-      !coord.boardToolsUnlocked &&
-      coord.board_tools_unlock_pending !== true
-    ) {
-      coord.board_tools_unlock_pending = true
     }
   }
 }

@@ -2,7 +2,7 @@ export const SWARM_MAX_POST_BYTES = 65536
 export const SWARM_DEFAULT_PAGE_BYTES = 32768
 export const SWARM_MAX_LIVE_WORKERS_DEFAULT = 16
 export const SWARM_TITLE_MAX_CHARS = 120
-export const SWARM_TOPIC_MAX_CHARS = 200
+export const SWARM_TOPIC_MAX_BYTES = 1024
 
 export const SWARM_MEMBER_ROLES = ['coordinator', 'worker', 'monitor', 'narrator'] as const
 export const SWARM_MEMBER_STATES = ['working', 'waiting', 'stopped', 'killed'] as const
@@ -41,24 +41,7 @@ export const SWARM_ADD_ERROR_CODES = [
 export const SWARM_RESERVED_NAMES = ['all', 'coordinator'] as const
 export const SWARM_RESERVED_CHANNELS = ['main', 'all', 'here'] as const
 
-export const SWARM_PLACEHOLDER_NAMES = [
-  'mention',
-  'name',
-  'member',
-  'members',
-  'channel',
-  'channels',
-  'agent',
-  'agents',
-  'worker',
-  'workers',
-  'someone',
-  'somebody',
-  'user',
-  'team',
-  'group',
-  'prefix',
-] as const
+export const SWARM_PLACEHOLDER_NAMES = ['mention', 'name'] as const
 
 export const NATIVE_MEMBER_KEYS = [
   'conversation_id',

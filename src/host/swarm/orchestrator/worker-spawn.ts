@@ -1,8 +1,5 @@
 import type { AddMemberInput, AppendPostResult, Board } from '@host/board'
 import {
-  buildForkNotice,
-  buildForkPreamble,
-  deriveForkSourceState,
   getRoleCapabilities,
   type SwarmMemberRecord,
   type SwarmMemberRole,
@@ -24,12 +21,9 @@ import {
   type SwarmAddFailure,
   type ValidatedAddPlan,
 } from './add-preflight.ts'
+import { buildForkSourceSpec, refreshForkSourceSpec } from './fork-spec.ts'
 import type { PlannedMemberRequest } from './helpers.ts'
-import {
-  allocateMemberWorkspaces,
-  cleanupMemberWorkspaces,
-  formatExtraWorkspaceNotes,
-} from './member-workspaces.ts'
+import { allocateMemberWorkspaces, cleanupMemberWorkspaces } from './member-workspaces.ts'
 
 export type AddedMemberSummary = {
   readonly name: string
@@ -149,57 +143,6 @@ export function buildRuntimeAddFailure(
   }
 }
 
-function currentForkSource(
-  board: Board,
-  plan: ValidatedAddPlan,
-  target: string,
-  workspace: WorkspaceDescriptor,
-  allocatedWorkspaces: readonly WorkspaceDescriptor[],
-): ForkSourceSpec | null {
-  const { forkSource, forkSnapshot } = plan
-  if (forkSource === null) return null
-  const source = board.member(forkSource.name) ?? forkSource
-  const sourceState = deriveForkSourceState(source)
-  const extraWorkspaceNotes = formatExtraWorkspaceNotes(allocatedWorkspaces)
-  return {
-    name: source.name,
-    conversationId: forkSource.conversation_id,
-    ...(forkSource.dsh_session_id !== undefined ? { dshSessionId: forkSource.dsh_session_id } : {}),
-    ...(forkSnapshot !== null ? { snapshot: forkSnapshot } : {}),
-    sourceState,
-    forkNotice: buildForkNotice({
-      sourceConversationId:
-        forkSnapshot?.sourceSessionId ??
-        forkSource.dsh_session_id ??
-        forkSource.conversation_id ??
-        source.name,
-      workspacePath: workspace.path,
-      ...(source.workspace?.path !== undefined
-        ? { sourceWorkspacePath: source.workspace.path }
-        : {}),
-      ...(extraWorkspaceNotes.length > 0 ? { notes: extraWorkspaceNotes } : {}),
-    }),
-    forkPreamble: buildForkPreamble({ target, source: source.name, sourceState }),
-  }
-}
-
-function refreshForkSourceForAssignment(
-  board: Board,
-  fork: ForkSourceSpec | null,
-  target: string,
-): ForkSourceSpec | null {
-  if (fork === null) return null
-  const latest = board.member(fork.name)
-  if (latest === null) return fork
-  const sourceState = deriveForkSourceState(latest)
-  if (sourceState === fork.sourceState) return fork
-  return {
-    ...fork,
-    sourceState,
-    forkPreamble: buildForkPreamble({ target, source: fork.name, sourceState }),
-  }
-}
-
 function requireDispatchTarget(
   board: Board,
   isClosed: () => boolean,
@@ -290,7 +233,7 @@ export async function spawnWorkerMember(input: SpawnWorkerInput): Promise<AddedM
       wake_mode: 'working',
       wait_since: board.head,
       last_read_seq: board.head,
-      channels: plan.effectiveChannels,
+      channels: [],
       added_by: adder.name,
       workspace,
       ...(extraWorkspaces !== undefined ? { workspaces: extraWorkspaces } : {}),
@@ -302,19 +245,26 @@ export async function spawnWorkerMember(input: SpawnWorkerInput): Promise<AddedM
     let briefPost: Promise<AppendPostResult> | undefined
     const appendBrief = (): Promise<AppendPostResult> => {
       requireDispatchTarget(board, isClosed, request.name)
-      return (briefPost ??= board
-        .append({
+      return (briefPost ??= (async () => {
+        for (const ch of plan.effectiveChannels) {
+          await board.subscribe({
+            name: request.name,
+            channel: ch,
+            by: adder.name,
+          })
+        }
+        const entry = await board.append({
           agent: adder.name,
           text: briefText,
           channel: plan.homeChannel,
+          validateMentions: false,
         })
-        .then((entry) => {
-          attemptedBrief = entry.seq
-          return entry
-        }))
+        attemptedBrief = entry.seq
+        return entry
+      })())
     }
 
-    const forkFrom = currentForkSource(board, plan, request.name, workspace, allocatedWorkspaces)
+    const forkFrom = buildForkSourceSpec(board, plan, request.name, workspace, allocatedWorkspaces)
     binding = await adapter.createMember({
       name: request.name,
       role,
@@ -357,7 +307,7 @@ export async function spawnWorkerMember(input: SpawnWorkerInput): Promise<AddedM
         request.name,
         posted,
         request.brief,
-        refreshForkSourceForAssignment(board, forkFrom, request.name),
+        refreshForkSourceSpec(board, forkFrom, request.name),
       )
       await adapter.deliverTurn(member, assignment)
     }

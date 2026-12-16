@@ -29,6 +29,7 @@ export interface WorkerSpawnerOptions {
   readonly adapter: SwarmAgentAdapter
   readonly defaultWorkspaceMode: SwarmWorkspaceMode
   readonly maxLiveWorkers: number
+  readonly channelsEnabled?: boolean
   readonly isClosed: () => boolean
   readonly isClosingOrFinished: () => boolean
   readonly startMonitorTimer: (name: string) => void
@@ -41,6 +42,7 @@ export class WorkerSpawner {
   private readonly adapter: SwarmAgentAdapter
   private readonly defaultWorkspaceMode: SwarmWorkspaceMode
   private readonly maxLiveWorkers: number
+  private readonly channelsEnabled: boolean
   private readonly isClosed: () => boolean
   private readonly isClosingOrFinished: () => boolean
   private readonly startMonitorTimer: (name: string) => void
@@ -55,6 +57,7 @@ export class WorkerSpawner {
     this.adapter = options.adapter
     this.defaultWorkspaceMode = options.defaultWorkspaceMode
     this.maxLiveWorkers = options.maxLiveWorkers
+    this.channelsEnabled = options.channelsEnabled ?? true
     this.isClosed = options.isClosed
     this.isClosingOrFinished = options.isClosingOrFinished
     this.startMonitorTimer = options.startMonitorTimer
@@ -81,6 +84,7 @@ export class WorkerSpawner {
         this.reservedWorkerNames,
         adder,
         args,
+        this.channelsEnabled,
       )
       if (!prepared.ok) {
         return prepared
@@ -98,6 +102,7 @@ export class WorkerSpawner {
         adder.name,
         args,
         prepared.requests,
+        this.channelsEnabled,
       )
       if (!confirmed.ok) {
         return confirmed

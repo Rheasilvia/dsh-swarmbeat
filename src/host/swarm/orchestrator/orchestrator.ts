@@ -53,6 +53,7 @@ export class SwarmOrchestrator {
   readonly defaultWorkspaceMode: SwarmWorkspaceMode
   readonly maxLiveWorkers: number
   readonly monitorIntervalMs: number
+  readonly channelsEnabled: boolean
   readonly promptCapabilities: PromptCapabilities
 
   private readonly openBoardCommand: string
@@ -82,9 +83,12 @@ export class SwarmOrchestrator {
     })
     this.swarmId = this.board.swarmId
     this.openBoardCommand = options.openBoardCommand ?? `agy-swarm board --swarm ${this.swarmId}`
+    const channelsEnabled = options.channels ?? options.promptCapabilities?.channels ?? true
+    this.channelsEnabled = channelsEnabled
     this.promptCapabilities = {
       ...DEFAULT_PROMPT_CAPABILITIES,
       ...options.promptCapabilities,
+      channels: channelsEnabled,
       openBoard: options.promptCapabilities?.openBoard ?? this.openBoardCommand.trim().length > 0,
     }
     this.workspaces = new WorkspaceManager({
@@ -118,6 +122,7 @@ export class SwarmOrchestrator {
       adapter: this.adapter,
       defaultWorkspaceMode: this.defaultWorkspaceMode,
       maxLiveWorkers: this.maxLiveWorkers,
+      channelsEnabled: this.channelsEnabled,
       isClosed: () => this.isClosed(),
       isClosingOrFinished: () => this.lifecycle.isClosingOrFinished(),
       startMonitorTimer: (name: string) => this.startMonitorTimer(name),
@@ -130,6 +135,7 @@ export class SwarmOrchestrator {
       adapter: this.adapter,
       lifecycle: this.lifecycle,
       spawner: this.spawner,
+      channelsEnabled: this.channelsEnabled,
       openBoard: () => this.openBoard(),
       stopMonitorTimer: (name: string) => this.stopMonitorTimer(name),
       emitStateChanged: () => this.emitStateChanged(),
@@ -175,6 +181,10 @@ export class SwarmOrchestrator {
 
   onTurnStart(memberName: string): SwarmMemberRecord | null {
     return this.lifecycle.onTurnStart(memberName)
+  }
+
+  onTurnEnd(memberName: string): SwarmMemberRecord | null {
+    return this.lifecycle.onTurnEnd(memberName)
   }
 
   recordLastTurnEnd(memberName: string, lastTurnEnd: number): void {
@@ -225,6 +235,7 @@ export class SwarmOrchestrator {
       return { action: 'none' }
     }
     const settled = await this.wake.settleAfterTurn(memberName, options)
+    this.lifecycle.markFirstTurnUnlockPending(memberName)
     this.emitStateChanged()
     return settled
   }

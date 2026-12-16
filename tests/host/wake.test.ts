@@ -134,6 +134,13 @@ describe('wake package', () => {
       expect(blocked.messages.map((m) => m.seq)).toEqual([1])
       expect(blocked.note).toMatch(/Unread #1/)
     }
+    expect(board.member('alpha')).toMatchObject({
+      status: 'working',
+      phase: 'running',
+      wake_mode: 'working',
+      wait_since: 0,
+      last_park_blocked_seq: 1,
+    })
     engine.close()
     board.close()
   })
@@ -209,6 +216,32 @@ describe('wake package', () => {
     await board.subscribe({ name: 'alpha', channel: 'parser', by: 'coordinator' })
     await tick()
     expect(woke).toHaveLength(0)
+    engine.close()
+    board.close()
+  })
+
+  it('wakes a parked worker subscribed to * on any @#channel mention and unaddressed channel posts when mentions_only:false', async () => {
+    const { board, engine, woke } = await setupWake(['alpha', 'beta'])
+    await board.createChannel({ name: 'parser', topic: 'parser', by: 'coordinator' })
+    await board.subscribe({ name: 'alpha', channel: '*', by: 'coordinator' })
+    engine.park('alpha', { since: 0, mentionsOnly: true })
+    engine.park('beta', { since: 0, mentionsOnly: true })
+
+    await board.append({ agent: 'coordinator', text: 'unaddressed parser', channel: 'parser' })
+    await tick()
+    expect(woke).toHaveLength(0)
+
+    await board.append({ agent: 'coordinator', text: '@#parser ping', channel: 'parser' })
+    await tick()
+    expect(woke.map((entry) => entry.name)).toEqual(['alpha'])
+
+    board.read('alpha', { since: 0 })
+    const repark = engine.park('alpha', { since: board.head, mentionsOnly: false })
+    expect(repark.parked).toBe(true)
+    await board.append({ agent: 'coordinator', text: 'second parser update', channel: 'parser' })
+    await tick()
+    expect(woke.filter((entry) => entry.name === 'alpha')).toHaveLength(2)
+
     engine.close()
     board.close()
   })
@@ -436,6 +469,38 @@ describe('wake package', () => {
       'park' | 'checkStop' | 'settleAfterTurn' | 'unreadMentions' | 'close'
     >()
 
+    engine.close()
+    board.close()
+  })
+
+  it('clamps swarm_wait since up to last_read_seq before checking unread or storing wait_since', async () => {
+    const { board, engine } = await setupWake()
+    board.transitionMember('alpha', { type: 'resume_working' })
+    await board.append({ agent: 'coordinator', text: '@alpha first task' })
+    await board.append({ agent: 'coordinator', text: 'unaddressed status note' })
+    board.read('alpha', { since: 0 })
+    expect(board.member('alpha')?.last_read_seq).toBe(2)
+
+    const clampedPark = engine.park('alpha', { since: 0, mentionsOnly: false })
+    expect(clampedPark).toEqual({ parked: true, since: 2, mentionsOnly: false })
+    expect(board.member('alpha')?.wait_since).toBe(2)
+
+    board.transitionMember('alpha', { type: 'resume_working' })
+    await board.append({ agent: 'coordinator', text: 'second unaddressed note' })
+    board.read('alpha', { since: 2 })
+    expect(board.member('alpha')?.last_read_seq).toBe(3)
+    await board.append({ agent: 'coordinator', text: '@alpha post after read cursor' })
+
+    const clampedUnread = engine.park('alpha', { since: 1, mentionsOnly: true })
+    expect(clampedUnread.parked).toBe(false)
+    if (!clampedUnread.parked) {
+      expect(clampedUnread.blocked).toBe(false)
+      expect(clampedUnread.reason).toBe('unread')
+      expect(clampedUnread.messages.map((m) => m.seq)).toEqual([4])
+    }
+    expect(board.member('alpha')?.wait_since).toBe(0)
+
+    expect(() => engine.park('alpha', { since: -1 })).toThrow(/swarm_wait requires since/)
     engine.close()
     board.close()
   })

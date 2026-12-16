@@ -2,6 +2,7 @@ import type { Board } from '@host/board'
 import {
   deriveMemberState,
   isAuxiliaryMember,
+  matchGroupMembers,
   parseMentions,
   type SwarmMemberRecord,
   type SwarmMemberRole,
@@ -21,6 +22,7 @@ export interface SwarmOrchestratorOptions {
   readonly monitorIntervalMs?: number
   readonly coordinatorCoalesceMs?: number
   readonly openBoardCommand?: string
+  readonly channels?: boolean
   readonly promptCapabilities?: Partial<PromptCapabilities>
   readonly logger?: WakeLogger
   readonly adapter: SwarmAgentAdapter
@@ -36,10 +38,6 @@ export interface PlannedMemberRequest {
   readonly name: string
   readonly brief: string
   readonly slice: string | null
-}
-
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
 export function isQuotaError(error: unknown): boolean {
@@ -121,8 +119,7 @@ export function resolveRequestedModel(
 export function expandKillMemberTargets(board: Board, rawName: string): readonly string[] {
   const lower = rawName.toLowerCase()
   if (board.member(lower) !== null) return [lower]
-  const pattern = new RegExp(`^${escapeRegExp(lower)}-\\d+$`)
-  return board.memberNames().filter((entry) => pattern.test(entry))
+  return matchGroupMembers(lower, board.memberNames())
 }
 
 export function isSwarmStalledForMonitor(members: readonly SwarmMemberRecord[]): boolean {

@@ -1,5 +1,6 @@
 import {
   isValidChannelName,
+  matchGroupMembers,
   parseMentions,
   SWARM_MAX_POST_BYTES,
   type SwarmMemberRecord,
@@ -55,6 +56,111 @@ export function validatePostInput(
   return { body, channel: chName }
 }
 
+function isInactiveMember(member: MutableMemberRecord): boolean {
+  const statusValue: string = member.status
+  return statusValue === 'inactive' || statusValue === 'failed' || member.phase === 'failed'
+}
+
+function formatPlaceholderMentionError(placeholder: string): string {
+  return `invalid argument: placeholder mention: \`@${placeholder}\` addresses nobody; name a swarm member or \`@all\` (wrap placeholders in backticks to quote them)`
+}
+
+function checkPostMentions(
+  membersMap: ReadonlyMap<string, MutableMemberRecord>,
+  channelsMap: ReadonlyMap<string, InternalChannelState>,
+  body: string,
+  additionalRosterNames: readonly string[] = [],
+): readonly string[] {
+  const additionalSet = new Set(additionalRosterNames.map((entry) => entry.toLowerCase()))
+  const parsed = parseMentions(body, {
+    roster:
+      additionalRosterNames.length > 0
+        ? [...membersMap.keys(), ...additionalRosterNames]
+        : membersMap.keys(),
+    channels: channelsMap.keys(),
+    acceptUnknownChannels: true,
+  })
+  const warnings: string[] = []
+  for (const entry of parsed.ordered) {
+    if (entry.type === 'all') continue
+    if (entry.type === 'main-channel') {
+      throw new Error('invalid argument: `@#main` is everyone; write `@all`')
+    }
+    if (entry.type === 'placeholder') {
+      throw new Error(formatPlaceholderMentionError(entry.value))
+    }
+    if (entry.type === 'channel') {
+      const ch = channelsMap.get(entry.value)
+      if (ch === undefined) {
+        warnings.push(`\`@#${entry.value}\` addressed nobody (unknown channel)`)
+      } else if (ch.archived) {
+        warnings.push(`\`@#${entry.value}\` addressed nobody (archived channel)`)
+      }
+      continue
+    }
+    if (entry.type === 'unknown' && entry.value.startsWith('#')) {
+      const chName = entry.value.slice(1)
+      const ch = channelsMap.get(chName)
+      warnings.push(
+        `\`@#${chName}\` addressed nobody (${ch?.archived === true ? 'archived channel' : 'unknown channel'})`,
+      )
+      continue
+    }
+    if (entry.type === 'unknown') {
+      warnings.push(`\`@${entry.value}\` addressed nobody (unknown member)`)
+      continue
+    }
+    const token = entry.value
+    const exact = membersMap.get(token)
+    const candidates =
+      exact !== undefined
+        ? [exact]
+        : matchGroupMembers(token, membersMap.keys())
+            .map((name) => membersMap.get(name))
+            .filter((member): member is MutableMemberRecord => member !== undefined)
+    if (candidates.length === 0) {
+      if (!additionalSet.has(token)) {
+        warnings.push(`\`@${token}\` addressed nobody (unknown member)`)
+      }
+      continue
+    }
+    if (!candidates.some((member) => !member.killed && !isInactiveMember(member))) {
+      if (candidates.some((member) => member.killed)) {
+        warnings.push(`\`@${token}\` addressed nobody (killed member)`)
+      } else {
+        warnings.push(`\`@${token}\` addressed nobody (inactive member)`)
+      }
+    }
+  }
+  return [...new Set(warnings)]
+}
+
+export function validatePostPreflight(
+  membersMap: ReadonlyMap<string, MutableMemberRecord>,
+  channelsMap: ReadonlyMap<string, InternalChannelState>,
+  homeChannelOfMember: (member: SwarmMemberRecord) => string,
+  input: {
+    readonly agent: string
+    readonly text: string
+    readonly channel?: string | null
+    readonly additionalRosterNames?: readonly string[]
+  },
+): { readonly body: string; readonly channel: string } {
+  const validated = validatePostInput(membersMap, channelsMap, homeChannelOfMember, input)
+  const parsed = parseMentions(validated.body, {
+    roster:
+      input.additionalRosterNames !== undefined && input.additionalRosterNames.length > 0
+        ? [...membersMap.keys(), ...input.additionalRosterNames]
+        : membersMap.keys(),
+    channels: channelsMap.keys(),
+  })
+  const firstPlaceholder = parsed.placeholders[0]
+  if (firstPlaceholder !== undefined) {
+    throw new Error(formatPlaceholderMentionError(firstPlaceholder))
+  }
+  return validated
+}
+
 export function prepareBoardPost(
   membersMap: ReadonlyMap<string, MutableMemberRecord>,
   channelsMap: ReadonlyMap<string, InternalChannelState>,
@@ -88,24 +194,22 @@ export function prepareBoardPost(
     chName = validated.channel
   }
 
-  const parsed = parseMentions(body, {
-    roster:
-      options.additionalRosterNames !== undefined && options.additionalRosterNames.length > 0
-        ? [...membersMap.keys(), ...options.additionalRosterNames]
-        : membersMap.keys(),
-    channels: channelsMap.keys(),
-  })
-  if (parsed.placeholders.length > 0) {
-    const firstPlaceholder = parsed.placeholders[0] ?? 'placeholder'
-    throw new Error(
-      `refusing placeholder mention @${firstPlaceholder}: address a real member by name, or use @all`,
-    )
+  const shouldValidateMentions = input.validateMentions ?? input.system !== true
+  if (!shouldValidateMentions) {
+    return {
+      agent: input.system === true ? 'system' : input.agent.toLowerCase(),
+      text: body,
+      channel: chName,
+      warnings: [],
+    }
   }
+
+  const warnings = checkPostMentions(membersMap, channelsMap, body, options.additionalRosterNames)
 
   return {
     agent: input.system === true ? 'system' : input.agent.toLowerCase(),
     text: body,
     channel: chName,
-    warnings: parsed.unknown.map((unknownName) => `unknown or inactive member @${unknownName}`),
+    warnings,
   }
 }
