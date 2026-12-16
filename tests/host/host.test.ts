@@ -1455,6 +1455,139 @@ describe('host package', () => {
     expect(postResp.status).toBe(405)
   })
 
+  it('recovers unfinished boards across host restart, unlocks coordinator when workers exist, and revives stopped workers on @mention via agents.resume', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-restart-revive-'))
+    const ws = join(root, 'ws')
+    const dataDir = join(root, 'data')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx1 = new Context()
+    const mock1 = createMockHarness(ctx1, ws)
+    await ctx1.plugin(hostPlugin, {
+      enabled: true,
+      dataDir,
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx1.plugin(toolsPlugin)
+    await ctx1.plugin(commandsPlugin)
+
+    const root1 = mock1.createMockAgent('root-restart-revive')
+    await mock1.commands.get('beat')!.handler({
+      commandId: 'cmd-rr-1' as never,
+      agent: root1.agent,
+      rawInput: 'start unfinished work',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const exec1 = {
+      agent: root1.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    await root1.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: 'worker-1', brief: 'work before restart' }, exec1)
+    await root1.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: 'worker-killed', brief: 'killed before restart' }, exec1)
+    await root1.tools.get('swarm')!.execute({ action: 'kill', name: 'worker-killed' }, exec1)
+
+    const worker1Id = mock1.activations.find((a) => a.name === 'worker-1')!.childId!
+    const worker1Handle = mock1.agents.get(worker1Id)!
+    for (const listener of worker1Handle.statusListeners) {
+      listener({ agent: worker1Handle.agent, status: 'running' })
+    }
+    const orch1 = ctx1.agySwarm.getSwarm('root-restart-revive')!
+    orch1.board.transitionMember('worker-1', {
+      type: 'pause_quota',
+      waitSince: 1,
+    })
+    orch1.board.transitionMember('worker-1', { type: 'wake' })
+    expect(orch1.board.member('worker-1')?.status).toBe('working')
+
+    await ctx1.fiber.dispose()
+
+    const ctx2 = new Context()
+    contexts.push(ctx2)
+    const mock2 = createMockHarness(ctx2, ws)
+    await ctx2.plugin(hostPlugin, {
+      enabled: true,
+      dataDir,
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx2.plugin(toolsPlugin)
+    await ctx2.plugin(commandsPlugin)
+
+    const readOnlyBoard = ctx2.agySwarm.getBoard('root-restart-revive')
+    expect(readOnlyBoard?.member('worker-1')?.status).toBe('working')
+
+    const root2 = mock2.createMockAgent('root-restart-revive')
+    await mock2.commands.get('beat')!.handler({
+      commandId: 'cmd-rr-2' as never,
+      agent: root2.agent,
+      rawInput: 'continue after restart',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const orch2 = ctx2.agySwarm.getSwarm('root-restart-revive')!
+    expect(orch2.board.member('worker-1')).toMatchObject({
+      status: 'stopped',
+      phase: 'stopped',
+      wake_mode: 'mentions',
+      wait_since: 0,
+      paused: false,
+    })
+    expect(orch2.board.member('worker-killed')).toMatchObject({
+      killed: true,
+      phase: 'killed',
+      wake_mode: 'working',
+      wait_since: 0,
+    })
+    expect(orch2.board.member('coordinator')?.boardToolsUnlocked).toBe(true)
+    expect(root2.tools.has('post_message')).toBe(true)
+    expect(root2.tools.has('read_board')).toBe(true)
+    expect(root2.tools.has('swarm_wait')).toBe(true)
+
+    const inProcessProbe = ctx2.agySwarm.getBoard('root-restart-revive')
+    expect(inProcessProbe?.member('worker-1')?.status).toBe('stopped')
+
+    const exec2 = {
+      agent: root2.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    for (const listener of root2.statusListeners) {
+      listener({ agent: root2.agent, status: 'running' })
+    }
+    await root2.tools
+      .get('post_message')!
+      .execute({ text: 'unaddressed status update after restart' }, exec2)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(mock2.agentResumes).toHaveLength(0)
+    expect(orch2.board.member('worker-1')?.status).toBe('stopped')
+
+    await root2.tools
+      .get('post_message')!
+      .execute({ text: '@worker-1 @worker-killed please resume' }, exec2)
+
+    await vi.waitFor(() => {
+      expect(mock2.agentResumes.some((entry) => entry.resumeSessionId === worker1Id)).toBe(true)
+      expect(mock2.agents.get(worker1Id)?.followups.length ?? 0).toBeGreaterThan(0)
+    })
+    const resumedWorker1 = mock2.agents.get(worker1Id)!
+    expect(resumedWorker1.tools.has('swarm')).toBe(true)
+    expect(resumedWorker1.tools.has('post_message')).toBe(true)
+    expect(resumedWorker1.tools.has('read_board')).toBe(true)
+    expect(resumedWorker1.tools.has('swarm_wait')).toBe(true)
+    expect(orch2.board.member('worker-1')?.status).toBe('working')
+    expect(mock2.agentResumes).toHaveLength(1)
+  })
+
   it('denies send_message/list_agents on coordinator & workers, uses board-wake notices, and toggles restriction across [done] and reopen', async () => {
     const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-lifecycle-'))
     const ws = join(root, 'ws')
@@ -1633,6 +1766,118 @@ describe('host package', () => {
         }
       | undefined
     expect(orchestrator?.board.member('coordinator')?.boardToolsUnlocked).toBe(true)
+  })
+
+  it('unlocks coordinator board tools in DSH after zero-slice and failed-add Turn 1 completion', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-turn1-unlock-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, ws)
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootSession = mock.createMockAgent('root-zero-unlock')
+    await mock.commands.get('beat')!.handler({
+      commandId: 'cmd-z1' as never,
+      agent: rootSession.agent,
+      rawInput: 'zero-slice turn 1',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const orchestrator = ctx.agySwarm.getSwarm('root-zero-unlock')!
+    for (const listener of rootSession.sessionEventListeners) {
+      listener(rootSession.agent.session, { type: 'turn/start', data: { turn: 1 } })
+    }
+    expect(rootSession.tools.has('post_message')).toBe(false)
+
+    for (const stopListener of rootSession.stopListeners) {
+      await stopListener({
+        agent: rootSession.agent,
+        turn: 1,
+        signal: new AbortController().signal,
+      })
+    }
+    expect(rootSession.tools.has('post_message')).toBe(false)
+    for (const listener of rootSession.sessionEventListeners) {
+      listener(rootSession.agent.session, {
+        type: 'turn/end',
+        data: { turn: 1, reason: { kind: 'completed' } },
+      })
+    }
+
+    expect(orchestrator.board.member('coordinator')?.boardToolsUnlocked).toBe(true)
+    expect(rootSession.tools.has('post_message')).toBe(true)
+    expect(rootSession.tools.has('read_board')).toBe(true)
+    expect(rootSession.tools.has('swarm_wait')).toBe(true)
+
+    const rootExec = {
+      agent: rootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    for (const listener of rootSession.sessionEventListeners) {
+      listener(rootSession.agent.session, { type: 'turn/start', data: { turn: 2 } })
+    }
+    const readRes = await rootSession.tools.get('read_board')!.execute({ since: 0 }, rootExec)
+    expect(readRes).toMatchObject({ ok: true })
+
+    const failedRoot = mock.createMockAgent('root-failed-add-unlock')
+    await mock.commands.get('beat')!.handler({
+      commandId: 'cmd-fa1' as never,
+      agent: failedRoot.agent,
+      rawInput: 'failed add turn 1',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+    const failedExec = {
+      agent: failedRoot.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    for (const listener of failedRoot.sessionEventListeners) {
+      listener(failedRoot.agent.session, { type: 'turn/start', data: { turn: 1 } })
+    }
+    const invalidAdd = await failedRoot.tools
+      .get('swarm')!
+      .execute(
+        { action: 'add', name: 'bad-missing', fork: 'nonexistent', brief: 'fail' },
+        failedExec,
+      )
+    expect(invalidAdd).toMatchObject({ ok: false, code: 'source_unavailable' })
+    expect(failedRoot.tools.has('post_message')).toBe(false)
+
+    for (const stopListener of failedRoot.stopListeners) {
+      await stopListener({
+        agent: failedRoot.agent,
+        turn: 1,
+        signal: new AbortController().signal,
+      })
+    }
+    for (const listener of failedRoot.sessionEventListeners) {
+      listener(failedRoot.agent.session, {
+        type: 'turn/end',
+        data: { turn: 1, reason: { kind: 'completed' } },
+      })
+    }
+    expect(
+      ctx.agySwarm.getSwarm('root-failed-add-unlock')?.board.member('coordinator')
+        ?.boardToolsUnlocked,
+    ).toBe(true)
+    expect(failedRoot.tools.has('post_message')).toBe(true)
+    expect(failedRoot.tools.has('read_board')).toBe(true)
+    expect(failedRoot.tools.has('swarm_wait')).toBe(true)
   })
 
   it('prevents DSH subagent name collisions for foo_bar vs foo-bar', async () => {

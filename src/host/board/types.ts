@@ -17,6 +17,8 @@ export interface BoardOptions {
   readonly dir: string
   readonly swarmId?: string
   readonly workspaceRoot?: string
+  readonly readOnly?: boolean
+  readonly recoverOnMount?: boolean
 }
 
 export interface AddMemberInput {
