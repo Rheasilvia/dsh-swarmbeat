@@ -1,7 +1,7 @@
 import {
-  SWARM_MAX_LIVE_WORKERS_DEFAULT,
   SWARM_MAX_LIVE_WORKERS_MAX,
   SWARM_MAX_LIVE_WORKERS_MIN,
+  SWARM_PLUGIN_CONFIG_DEFAULTS,
   SWARM_PROMPT_VARIANTS,
   SWARM_WORKSPACE_MODES,
   type SwarmPromptVariant,
@@ -28,14 +28,7 @@ export const SWARM_SETTINGS_FIELDS: readonly SwarmSettingsFieldKey[] = [
   'variant',
 ] as const
 
-export const DEFAULT_SWARM_SETTINGS_VALUES: SwarmSettingsValues = {
-  enabled: true,
-  dataDir: '.swarm-data',
-  maxLiveWorkers: SWARM_MAX_LIVE_WORKERS_DEFAULT,
-  defaultWorkspaceMode: 'inherit',
-  channels: true,
-  variant: 'base',
-}
+export const DEFAULT_SWARM_SETTINGS_VALUES: SwarmSettingsValues = SWARM_PLUGIN_CONFIG_DEFAULTS
 
 export type SwarmSettingsFormStatus = 'loading' | 'ready' | 'unavailable'
 
@@ -103,56 +96,65 @@ export function isValidMaxLiveWorkersNumber(value: unknown): value is number {
   )
 }
 
+type MutableSwarmSettingsValues = {
+  -readonly [K in SwarmSettingsFieldKey]: SwarmSettingsValues[K]
+}
+
+export function assignSwarmSettingsField(
+  target: Partial<MutableSwarmSettingsValues>,
+  key: SwarmSettingsFieldKey,
+  value: unknown,
+): boolean {
+  switch (key) {
+    case 'enabled':
+    case 'channels': {
+      if (typeof value !== 'boolean') return false
+      target[key] = value
+      return true
+    }
+    case 'dataDir': {
+      if (typeof value !== 'string') return false
+      target[key] = value
+      return true
+    }
+    case 'maxLiveWorkers': {
+      if (!isValidMaxLiveWorkersNumber(value)) return false
+      target[key] = value
+      return true
+    }
+    case 'defaultWorkspaceMode': {
+      if (!isSwarmWorkspaceMode(value)) return false
+      target[key] = value
+      return true
+    }
+    case 'variant': {
+      if (!isSwarmPromptVariant(value)) return false
+      target[key] = value
+      return true
+    }
+  }
+}
+
 export function normalizeSwarmSettingsValues(
   raw: Readonly<Record<string, unknown>>,
 ): SwarmSettingsValues {
-  return {
-    enabled:
-      typeof raw['enabled'] === 'boolean' ? raw['enabled'] : DEFAULT_SWARM_SETTINGS_VALUES.enabled,
-    dataDir:
-      typeof raw['dataDir'] === 'string' ? raw['dataDir'] : DEFAULT_SWARM_SETTINGS_VALUES.dataDir,
-    maxLiveWorkers: isValidMaxLiveWorkersNumber(raw['maxLiveWorkers'])
-      ? raw['maxLiveWorkers']
-      : DEFAULT_SWARM_SETTINGS_VALUES.maxLiveWorkers,
-    defaultWorkspaceMode: isSwarmWorkspaceMode(raw['defaultWorkspaceMode'])
-      ? raw['defaultWorkspaceMode']
-      : DEFAULT_SWARM_SETTINGS_VALUES.defaultWorkspaceMode,
-    channels:
-      typeof raw['channels'] === 'boolean'
-        ? raw['channels']
-        : DEFAULT_SWARM_SETTINGS_VALUES.channels,
-    variant: isSwarmPromptVariant(raw['variant'])
-      ? raw['variant']
-      : DEFAULT_SWARM_SETTINGS_VALUES.variant,
+  const result: MutableSwarmSettingsValues = { ...DEFAULT_SWARM_SETTINGS_VALUES }
+  for (const key of SWARM_SETTINGS_FIELDS) {
+    assignSwarmSettingsField(result, key, raw[key])
   }
+  return result
 }
 
 export function extractUserOverrides(
   raw: Readonly<Record<string, unknown>>,
 ): Partial<SwarmSettingsValues> {
-  const result: Partial<Record<SwarmSettingsFieldKey, boolean | number | string>> = {}
-  if (Object.hasOwn(raw, 'enabled') && typeof raw['enabled'] === 'boolean') {
-    result['enabled'] = raw['enabled']
+  const result: Partial<MutableSwarmSettingsValues> = {}
+  for (const key of SWARM_SETTINGS_FIELDS) {
+    if (Object.hasOwn(raw, key)) {
+      assignSwarmSettingsField(result, key, raw[key])
+    }
   }
-  if (Object.hasOwn(raw, 'dataDir') && typeof raw['dataDir'] === 'string') {
-    result['dataDir'] = raw['dataDir']
-  }
-  if (Object.hasOwn(raw, 'maxLiveWorkers') && isValidMaxLiveWorkersNumber(raw['maxLiveWorkers'])) {
-    result['maxLiveWorkers'] = raw['maxLiveWorkers']
-  }
-  if (
-    Object.hasOwn(raw, 'defaultWorkspaceMode') &&
-    isSwarmWorkspaceMode(raw['defaultWorkspaceMode'])
-  ) {
-    result['defaultWorkspaceMode'] = raw['defaultWorkspaceMode']
-  }
-  if (Object.hasOwn(raw, 'channels') && typeof raw['channels'] === 'boolean') {
-    result['channels'] = raw['channels']
-  }
-  if (Object.hasOwn(raw, 'variant') && isSwarmPromptVariant(raw['variant'])) {
-    result['variant'] = raw['variant']
-  }
-  return result as Partial<SwarmSettingsValues>
+  return result
 }
 
 export function createDraftFromValues(

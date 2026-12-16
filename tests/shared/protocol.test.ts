@@ -56,6 +56,7 @@ import {
   SWARM_MAX_POST_BYTES,
   SWARM_MEMBER_ROLES,
   SWARM_MEMBER_STATES,
+  SWARM_PLUGIN_CONFIG_DEFAULTS,
   SWARM_PRIMARY_COMMAND,
   SWARM_REGISTERED_COMMANDS,
   SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE,
@@ -91,6 +92,14 @@ describe('protocol package', () => {
     expect(SWARM_MAX_LIVE_WORKERS_MIN).toBe(1)
     expect(SWARM_MAX_LIVE_WORKERS_MAX).toBe(32)
     expect(SWARM_MAX_LIVE_WORKERS_DEFAULT).toBe(8)
+    expect(SWARM_PLUGIN_CONFIG_DEFAULTS).toEqual({
+      enabled: true,
+      dataDir: '.swarm-data',
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+      channels: true,
+      variant: 'base',
+    })
     expect(SWARM_TOPIC_MAX_BYTES).toBe(1024)
     expect(SWARM_SETTINGS_SUBCOMMAND).toBe('settings')
     expect(SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE.trim().length).toBeGreaterThan(0)

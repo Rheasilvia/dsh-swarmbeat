@@ -1,4 +1,5 @@
 import {
+  assignSwarmSettingsField,
   DEFAULT_SWARM_SETTINGS_VALUES,
   type SwarmSettingsFormSnapshot,
   type SwarmSettingsMutationOp,
@@ -125,36 +126,13 @@ export function createMockSettingsFormState(
 function applyMutationOp(
   draftUser: Partial<MutableSwarmSettingsValues>,
   op: SwarmSettingsMutationOp,
-): void {
+): boolean {
   const field = op.path[0]
   if (op.op === 'unset') {
     delete draftUser[field]
-    return
+    return true
   }
-  switch (field) {
-    case 'enabled':
-      if (typeof op.value === 'boolean') draftUser.enabled = op.value
-      break
-    case 'channels':
-      if (typeof op.value === 'boolean') draftUser.channels = op.value
-      break
-    case 'maxLiveWorkers':
-      if (typeof op.value === 'number') draftUser.maxLiveWorkers = op.value
-      break
-    case 'dataDir':
-      if (typeof op.value === 'string') draftUser.dataDir = op.value
-      break
-    case 'defaultWorkspaceMode':
-      if (op.value === 'inherit' || op.value === 'share' || op.value === 'branch') {
-        draftUser.defaultWorkspaceMode = op.value
-      }
-      break
-    case 'variant':
-      if (op.value === 'base' || op.value === 'coordination' || op.value === 'sizing') {
-        draftUser.variant = op.value
-      }
-      break
-  }
+  return assignSwarmSettingsField(draftUser, field, op.value)
 }
 
 export function applyMockSettingsMutation(
@@ -184,7 +162,9 @@ export function applyMockSettingsMutation(
   }
   const nextUserDraft: Partial<MutableSwarmSettingsValues> = { ...snapshot.user }
   for (const op of ops) {
-    applyMutationOp(nextUserDraft, op)
+    if (!applyMutationOp(nextUserDraft, op)) {
+      return { accepted: false, nextState: state }
+    }
   }
   const hasOverrides = Object.keys(nextUserDraft).length > 0
   const nextUser: Partial<SwarmSettingsValues> | undefined = hasOverrides

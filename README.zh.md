@@ -151,7 +151,7 @@ printf '%s\n' "$ARCHIVE"
 在**根会话**中输入精确的 `/swarmit settings`（忽略前后空白与大小写，不带多余后缀词；命令提示为 `[goal | settings]`），即可直接在输入框上方打开**设置浮层**，不会激活或重开协作组，也不会消耗协调者请求：
 
 - **防锁定与精确匹配**：即使 `enabled` 设为 `false`，`/swarmit settings` 仍可在根会话中打开设置浮层以便重新启用；若命令后附带其他词语（例如 `/swarmit settings page is broken`），则仍按普通目标启动或重开协作。已废弃的 `/beat` 别名保留 `[goal]` 提示且未新增设置子命令，`/beat settings` 仍作为 `/beat` 目标处理。非根（子）会话会拒绝 `/swarmit settings`；仅提交该命令的浏览器会话标签页会弹出浮层（页面刷新或回放历史不会自动弹出）；无界面宿主（未提供设置界面）会返回提示，引导你在配置档案 `cordis.patch.yml` 中修改 `swarmbeat` 配置。未选择工作区的冷启动首页尚无会话输入框，且 DSH 禁止携带待发送附件提交斜杠命令。
-- **配置补丁持久化与内置设置同步**：六个易变（volatile）配置项会在点击**保存**（或先点**重置**再点**保存**将用户覆盖项清回继承基线）时原子写入当前**配置档案**补丁（`$DSH_HOME/profiles/<name>/cordis.patch.yml`，若已在全局补丁覆盖则为 `$DSH_HOME/cordis.patch.yml`），不会重启 SwarmBeat 或中断运行中的协作组，并与 DSH 内置的「插件」设置页实时双向同步。只读会话将禁用编辑；若 DSH 通过命令行 `--patch` 覆盖了 `swarmbeat`（或另一标签页并发修改了配置），点击**保存**会被拒绝并显示内联提示，同时刷新为最新快照。
+- **配置补丁持久化与 DSH 同步**：六个易变（volatile）配置项会在点击**保存**（或先点**重置**再点**保存**将用户覆盖项清回继承基线）时，通过 DSH 原生 `SettingsForms`（`autoGenerate: true`）/ `ctx.configForms` 管线原子写入当前**配置档案**补丁（`$DSH_HOME/profiles/<name>/cordis.patch.yml`，若已在全局补丁覆盖则为 `$DSH_HOME/cordis.patch.yml`），不会重启 SwarmBeat 或中断运行中的协作组，并在各 `configForms` 消费者间保持同步。已发布的 DSH `0.2.2-rc.5` 与 `0.3.0-rc.2`「插件」页面尚未渲染 `autoGenerate` 模式表单（受限于上游 `@deepseek-ai/dsh-settings`），因此请使用 `/swarmit settings`（或直接编辑 `cordis.patch.yml`）修改或重置设置。只读会话将禁用编辑；若 DSH 通过命令行 `--patch` 覆盖了 `swarmbeat`（或另一标签页并发修改了配置），点击**保存**会被拒绝并显示内联提示，同时刷新为最新快照。
 
 | 配置项                 | 生效层级   | 取值与默认值                                            | 说明                                                                                                                                                                    |
 | ---------------------- | ---------- | ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -198,7 +198,7 @@ dsh plugin --profile desktop remove dsh-swarmbeat
 
 停用或卸载时，命令、HTTP 路由、状态投影、事件监听、配置订阅与界面插槽等运行时注册会自动卸载。若希望清理残留配置：
 
-1. **卸载前清理配置（推荐）**：在卸载前运行 `/swarmit settings`，点击**重置**再点击**保存**（或在 DSH 插件设置中重置），DSH 会自动从**配置档案**补丁（`$DSH_HOME/profiles/<name>/cordis.patch.yml`，若已在全局补丁覆盖则为 `$DSH_HOME/cordis.patch.yml`）中移除 `id: swarmbeat` 覆盖行。
+1. **卸载前清理配置（推荐）**：在卸载前运行 `/swarmit settings`，点击**重置**再点击**保存**，DSH 会自动从**配置档案**补丁（`$DSH_HOME/profiles/<name>/cordis.patch.yml`，若已在全局补丁覆盖则为 `$DSH_HOME/cordis.patch.yml`）中移除 `id: swarmbeat` 覆盖行。
 2. **离线卸载后手动清理配置**：若未先重置就直接离线或通过 CLI 卸载，DSH 重启时只会对残留覆盖行记录一条跳过警告并正常启动（重新安装或升级时会直接沿用该配置）。如需彻底清除，可手动从 `$DSH_HOME/profiles/<name>/cordis.patch.yml`（以及如有覆盖时的 `$DSH_HOME/cordis.patch.yml`）删除 `id: swarmbeat` 条目。
 3. **保留的历史消息板与会话日志（单独手动路径）**：重置配置或卸载均不会删除历史消息板目录与 DSH 会话日志。仅当你确定不再保留历史记录时，再单独删除 `$DSH_HOME/agy-swarm/`（未设置 `DSH_HOME` 时为宿主工作目录下的 `.swarm-data/`）。
 

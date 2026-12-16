@@ -5,7 +5,7 @@ import {
   isMonitorMember,
   isNarratorMember,
   parseSwarmOverviewView,
-  SWARM_MAX_LIVE_WORKERS_DEFAULT,
+  SWARM_PLUGIN_CONFIG_DEFAULTS,
   type SwarmMemberRecord,
   type SwarmOverviewView,
   type SwarmPromptVariant,
@@ -80,8 +80,10 @@ export class SwarmOrchestrator {
   constructor(options: SwarmOrchestratorOptions) {
     this.dir = options.dir
     this.workspaceRoot = options.workspaceRoot ?? process.cwd()
-    const staticDefaultWorkspaceMode = options.defaultWorkspaceMode ?? 'inherit'
-    const staticMaxLiveWorkers = options.maxLiveWorkers ?? SWARM_MAX_LIVE_WORKERS_DEFAULT
+    const staticDefaultWorkspaceMode =
+      options.defaultWorkspaceMode ?? SWARM_PLUGIN_CONFIG_DEFAULTS.defaultWorkspaceMode
+    const staticMaxLiveWorkers =
+      options.maxLiveWorkers ?? SWARM_PLUGIN_CONFIG_DEFAULTS.maxLiveWorkers
     this.resolveDefaultWorkspaceMode =
       options.getDefaultWorkspaceMode ?? (() => staticDefaultWorkspaceMode)
     this.resolveMaxLiveWorkers = options.getMaxLiveWorkers ?? (() => staticMaxLiveWorkers)
@@ -140,8 +142,6 @@ export class SwarmOrchestrator {
       board: this.board,
       workspaces: this.workspaces,
       adapter: this.adapter,
-      defaultWorkspaceMode: staticDefaultWorkspaceMode,
-      maxLiveWorkers: staticMaxLiveWorkers,
       getDefaultWorkspaceMode: () => this.defaultWorkspaceMode,
       getMaxLiveWorkers: () => this.maxLiveWorkers,
       channelsEnabled: this.channelsEnabled,

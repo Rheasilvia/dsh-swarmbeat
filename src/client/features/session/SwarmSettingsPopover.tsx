@@ -1,21 +1,11 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
+import { useId, useRef } from 'react'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import tokensCss from '@client/components/tokens.module.css'
 import { SwarmSettingsFields } from './SwarmSettingsFields.tsx'
 import css from './SwarmSettingsPopover.module.css'
-import {
-  buildSettingsMutationOps,
-  createDraftFromValues,
-  draftMatchesBase,
-  hasAnyUserOverride,
-  resolveBaseSettingsValues,
-  validateSettingsDraft,
-  type SwarmSettingsDraft,
-  type SwarmSettingsFormSnapshot,
-  type SwarmSettingsMutationOp,
-} from './settings-draft.ts'
-import { usePopoverFocusDismiss } from './usePopoverFocusDismiss.ts'
+import type { SwarmSettingsFormSnapshot, SwarmSettingsMutationOp } from './settings-draft.ts'
+import { useSettingsPopover } from './useSettingsPopover.ts'
 
 export interface SwarmSettingsPopoverProps {
   readonly open: boolean
@@ -29,14 +19,6 @@ export interface SwarmSettingsPopoverProps {
   readonly onClose: () => void
 }
 
-type SaveNoticeKind = 'refused' | 'failed' | null
-
-interface DirtyDraftState {
-  readonly draft: SwarmSettingsDraft
-  readonly baselineSnapshot: SwarmSettingsFormSnapshot
-  readonly pendingReset: boolean
-}
-
 function SwarmSettingsPopoverDialog({
   openSeq = 1,
   form,
@@ -47,131 +29,34 @@ function SwarmSettingsPopoverDialog({
   const instanceId = useId()
   const headingId = `${instanceId}-heading`
 
-  const [dirtyState, setDirtyState] = useState<DirtyDraftState | null>(null)
-  const [saving, setSaving] = useState(false)
-  const [saveNotice, setSaveNotice] = useState<SaveNoticeKind>(null)
-
   const dialogRef = useRef<HTMLDialogElement>(null)
   const initialControlRef = useRef<HTMLButtonElement>(null)
   const cancelButtonRef = useRef<HTMLButtonElement>(null)
   const saveButtonRef = useRef<HTMLButtonElement>(null)
-  const savingRef = useRef(false)
-  const mountedRef = useRef(true)
 
-  useEffect(() => {
-    mountedRef.current = true
-    return () => {
-      mountedRef.current = false
-    }
-  }, [])
-
-  const { dismissWithFocusRestore } = usePopoverFocusDismiss({
+  const {
+    draft,
+    validation,
+    fieldsDisabled,
+    saving,
+    saveNotice,
+    canReset,
+    canSave,
+    handleFieldChange,
+    handleReset,
+    handleSave,
+    handleKeyDown,
+    dismissWithFocusRestore,
+  } = useSettingsPopover({
     openSeq,
+    form,
     dialogRef,
     initialControlRef,
-    fallbackControlRef: cancelButtonRef,
+    cancelButtonRef,
+    saveButtonRef,
+    onSave,
     onClose,
   })
-
-  const draft = dirtyState?.draft ?? createDraftFromValues(form.value)
-  const baselineSnapshot = dirtyState !== null ? dirtyState.baselineSnapshot : form
-  const pendingReset = dirtyState?.pendingReset ?? false
-  const expectedRevision = baselineSnapshot.revision
-  const validation = validateSettingsDraft(draft)
-  const pendingOps = buildSettingsMutationOps(draft, baselineSnapshot, pendingReset)
-  const fieldsDisabled = saving || form.status !== 'ready' || !form.writable
-  const baseValues = resolveBaseSettingsValues(form)
-  const canReset =
-    !fieldsDisabled && (!draftMatchesBase(draft, baseValues) || hasAnyUserOverride(form.user))
-  const canSave = !fieldsDisabled && validation.valid && pendingOps.length > 0
-
-  useEffect(() => {
-    const dialog = dialogRef.current
-    if (dialog === null || saveNotice === null) return
-    const active = document.activeElement
-    const focusOnSave = saveButtonRef.current !== null && active === saveButtonRef.current
-    if (dialog.contains(active) && !focusOnSave) return
-    if (
-      saveNotice === 'failed' &&
-      saveButtonRef.current !== null &&
-      !saveButtonRef.current.disabled
-    ) {
-      saveButtonRef.current.focus()
-      return
-    }
-    const target =
-      initialControlRef.current !== null && !initialControlRef.current.disabled
-        ? initialControlRef.current
-        : cancelButtonRef.current !== null && !cancelButtonRef.current.disabled
-          ? cancelButtonRef.current
-          : dialog
-    target.focus()
-  }, [saveNotice])
-
-  const updateDraft = <K extends keyof SwarmSettingsDraft>(
-    key: K,
-    value: SwarmSettingsDraft[K],
-  ): void => {
-    setSaveNotice(null)
-    setDirtyState((prev) => {
-      const baseDraft = prev?.draft ?? createDraftFromValues(form.value)
-      return {
-        draft: { ...baseDraft, [key]: value },
-        baselineSnapshot: prev !== null ? prev.baselineSnapshot : form,
-        pendingReset: prev?.pendingReset ?? false,
-      }
-    })
-  }
-
-  const handleReset = (): void => {
-    if (!canReset) return
-    setSaveNotice(null)
-    const nextDraft = createDraftFromValues(resolveBaseSettingsValues(form))
-    if (
-      !hasAnyUserOverride(form.user) &&
-      form.value !== undefined &&
-      draftMatchesBase(nextDraft, form.value)
-    ) {
-      setDirtyState(null)
-      return
-    }
-    setDirtyState({
-      draft: nextDraft,
-      baselineSnapshot: form,
-      pendingReset: true,
-    })
-  }
-
-  const handleSave = async (): Promise<void> => {
-    if (savingRef.current || !canSave) return
-    savingRef.current = true
-    setSaving(true)
-    setSaveNotice(null)
-    try {
-      const accepted = await onSave(pendingOps, expectedRevision)
-      if (!mountedRef.current) return
-      savingRef.current = false
-      setSaving(false)
-      if (accepted) {
-        dismissWithFocusRestore()
-        return
-      }
-      setDirtyState(null)
-      setSaveNotice('refused')
-    } catch {
-      if (!mountedRef.current) return
-      savingRef.current = false
-      setSaving(false)
-      setSaveNotice('failed')
-    }
-  }
-
-  const handleKeyDown = (event: KeyboardEvent<HTMLDialogElement>): void => {
-    if (event.key !== 'Escape') return
-    event.preventDefault()
-    event.stopPropagation()
-    dismissWithFocusRestore()
-  }
 
   const statusText =
     form.status === 'loading'
@@ -218,7 +103,7 @@ function SwarmSettingsPopoverDialog({
           disabled={fieldsDisabled}
           t={t}
           initialControlRef={initialControlRef}
-          onChange={updateDraft}
+          onChange={handleFieldChange}
         />
       </div>
 

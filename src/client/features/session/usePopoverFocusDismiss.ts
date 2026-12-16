@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from 'react'
 
 function resolveComposerFallback(popoverEl: HTMLElement | null): HTMLElement | null {
   const card = popoverEl?.closest('[data-composer-card]')
@@ -71,6 +71,16 @@ export function usePopoverFocusDismiss({
     target?.focus()
   }, [openSeq, dialogRef, initialControlRef, fallbackControlRef])
 
+  const restorePreviousFocus = useCallback((): HTMLElement | null => {
+    if (focusRestoredRef.current) return null
+    const previous = resolveRestoreTarget(previousFocusRef.current, dialogRef.current)
+    if (previous !== null && previous.isConnected) {
+      focusRestoredRef.current = true
+      focusElementWithoutScroll(previous)
+    }
+    return previous
+  }, [dialogRef])
+
   useEffect(() => {
     let cleanupPostClick: (() => void) | null = null
     const onPointerDown = (event: PointerEvent): void => {
@@ -81,11 +91,7 @@ export function usePopoverFocusDismiss({
       cleanupPostClick?.()
       cleanupPostClick = null
       if (focusWasInside) {
-        const previous = resolveRestoreTarget(previousFocusRef.current, dialog)
-        if (previous !== null && previous.isConnected && !focusRestoredRef.current) {
-          focusRestoredRef.current = true
-          focusElementWithoutScroll(previous)
-        }
+        const previous = restorePreviousFocus()
         const restoreIfBodyFocused = (): void => {
           if (
             previous !== null &&
@@ -118,17 +124,11 @@ export function usePopoverFocusDismiss({
     return () => {
       document.removeEventListener('pointerdown', onPointerDown, true)
     }
-  }, [dialogRef])
+  }, [dialogRef, restorePreviousFocus])
 
   return {
     dismissWithFocusRestore: () => {
-      if (!focusRestoredRef.current) {
-        const previous = resolveRestoreTarget(previousFocusRef.current, dialogRef.current)
-        if (previous !== null && previous.isConnected) {
-          focusRestoredRef.current = true
-          focusElementWithoutScroll(previous)
-        }
-      }
+      restorePreviousFocus()
       onCloseRef.current()
     },
   }
