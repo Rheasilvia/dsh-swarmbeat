@@ -150,6 +150,10 @@ export interface SwarmMemberView {
   readonly parked_on: string
   readonly read: number
   readonly last_post: string
+  readonly last_park_blocked_seq?: number
+  readonly unread?: number
+  readonly node?: string
+  readonly last_seen?: string
   readonly model: string
   readonly channels: readonly string[]
   readonly home_channel: string
@@ -172,6 +176,7 @@ export interface SwarmStatusCounts {
 export interface SwarmStatusSnapshot {
   readonly title: string
   readonly head: number
+  readonly tail_from_seq?: number
   readonly finished: boolean
   readonly killedCount: number
   readonly counts: SwarmStatusCounts

@@ -179,17 +179,22 @@ const SWARM_ACTION_COMMANDS: {
   status: defineOpenBoardCommand({
     schema: SwarmStatusArgsSchema,
     mutatesState: false,
-    execute: (ctx, actor) => ({
-      ok: true as const,
-      ...ctx.board.status(),
-      ...(getRoleCapabilities(actor).requiresBoardToolUnlock &&
-      !actor.boardToolsUnlocked &&
-      actor.board_tools_unlock_pending === true
-        ? {
-            note: 'Board tools (read_board, post_message, swarm_wait) remain locked until you end this turn. Stop calling tools and send a brief message to the user now so your next turn wakes with board tools unlocked.',
-          }
-        : {}),
-    }),
+    execute: (ctx, actor) => {
+      const status = ctx.board.status()
+      const text = ctx.board.statusMarkdown(status, { channels: ctx.channelsEnabled })
+      return {
+        ok: true as const,
+        ...status,
+        text,
+        ...(getRoleCapabilities(actor).requiresBoardToolUnlock &&
+        !actor.boardToolsUnlocked &&
+        actor.board_tools_unlock_pending === true
+          ? {
+              note: 'Board tools (read_board, post_message, swarm_wait) remain locked until you end this turn. Stop calling tools and send a brief message to the user now so your next turn wakes with board tools unlocked.',
+            }
+          : {}),
+      }
+    },
   }) satisfies AnyCommandSpec<SwarmStatusToolOutcome>,
 
   models: defineDirectCommand({
@@ -297,7 +302,9 @@ const BOARD_TOOL_COMMANDS: {
         throw new Error('channels are disabled: read_board does not accept channel')
       }
       if (input.status === true) {
-        return { ok: true as const, status: ctx.board.status() }
+        const status = ctx.board.status()
+        const text = ctx.board.formatMonitorStatus(status, { channels: ctx.channelsEnabled })
+        return { ok: true as const, status, text }
       }
       const page: ReadBoardResult = ctx.board.read(actor.name, {
         since: input.since ?? null,

@@ -7267,6 +7267,244 @@ describe('host package', () => {
       .get('post_message')!
       .execute({ text: 'hello main' }, rootExec)
     expect(validPost).toMatchObject({ ok: true })
+
+    const noChannelsStatus = (await swarmTool.execute({ action: 'status' }, rootExec)) as Record<
+      string,
+      unknown
+    >
+    const noChannelsRendered = swarmTool.output.render(
+      { action: 'status' },
+      noChannelsStatus as never,
+    )
+    expect(noChannelsRendered).toHaveLength(1)
+    expect(noChannelsRendered[0]).toMatchObject({ type: 'text' })
+    const noChannelsText = (noChannelsRendered[0] as { readonly text: string }).text
+    expect(noChannelsText).toContain('swarm status (root-no-channels)')
+    expect(noChannelsText).toContain('board: local (root-no-channels)')
+    expect(noChannelsText).not.toContain('channels:')
+
+    const fallbackNoChannelsRendered = swarmTool.output.render({ action: 'status' }, {
+      ok: true,
+      title: 'No Channels',
+      swarmId: 'nc-1',
+      head: 0,
+      finished: false,
+      killedCount: 0,
+      counts: { members: 1, live: 1, waiting: 1, working: 0, killed: 0 },
+      members: [
+        {
+          name: 'coordinator',
+          role: 'coordinator',
+          state: 'waiting',
+          status: 'waiting',
+          paused: false,
+          finished: false,
+          parked_on: '',
+          read: 0,
+          last_post: '—',
+          model: 'mock-fast',
+          channels: ['review'],
+          home_channel: 'main',
+          workspace: null,
+          fork_of: null,
+          killed: false,
+          conversation_id: null,
+        },
+      ],
+    } as never)
+    expect(fallbackNoChannelsRendered).toEqual([
+      {
+        type: 'text',
+        text: [
+          'swarm status (No Channels)',
+          '1 agent(s), 1 waiting',
+          '- **@coordinator** (waiting), last seen —',
+          'board: local (nc-1)',
+        ].join('\n'),
+      },
+    ])
+  })
+
+  it('renders statusMarkdown and formatMonitorStatus via ToolOutputDefinition.render while keeping JSON for other calls', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-render-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, ws)
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 4,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootSession = mock.createMockAgent('sess-render')
+    await mock.commands.get('beat')!.handler({
+      commandId: 'cmd-render' as never,
+      agent: rootSession.agent,
+      rawInput: 'verify dual-face rendering',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const swarmTool = rootSession.tools.get('swarm')!
+    const rootExec = {
+      agent: rootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+
+    await swarmTool.execute({ action: 'title', title: 'Render Spec' }, rootExec)
+    await swarmTool.execute({ action: 'channel', op: 'create', channel: 'review' }, rootExec)
+    await swarmTool.execute(
+      { action: 'add', name: 'alpha', brief: 'work', channels: ['review'] },
+      rootExec,
+    )
+    await swarmTool.execute({ action: 'add', name: 'beta', brief: 'drop' }, rootExec)
+    await swarmTool.execute({ action: 'kill', name: 'beta' }, rootExec)
+
+    for (const listener of rootSession.stopListeners) {
+      await listener({ agent: rootSession.agent, turn: 1, signal: new AbortController().signal })
+    }
+    for (const statusListener of rootSession.statusListeners) {
+      statusListener({ agent: rootSession.agent, status: 'running' })
+    }
+
+    const postTool = rootSession.tools.get('post_message')!
+    const readTool = rootSession.tools.get('read_board')!
+    const posted = (await postTool.execute(
+      { text: '@alpha review this', channel: 'review' },
+      rootExec,
+    )) as Record<string, unknown>
+
+    const alphaId = mock.activations.find((a) => a.name === 'alpha')!.childId!
+    const alphaHandle = mock.agents.get(alphaId)!
+    await alphaHandle.tools
+      .get('swarm_wait')!
+      .execute({ since: Number(posted['head']), mentions_only: true }, {
+        agent: alphaHandle.agent,
+        signal: new AbortController().signal,
+        concludeTurn: vi.fn(),
+      } as unknown as ToolRunContext)
+
+    const statusValue = (await swarmTool.execute({ action: 'status' }, rootExec)) as Record<
+      string,
+      unknown
+    >
+    expect(statusValue).toMatchObject({
+      ok: true,
+      title: 'Render Spec',
+      killedCount: 1,
+    })
+    expect(typeof statusValue['text']).toBe('string')
+    const swarmRendered = swarmTool.output.render({ action: 'status' }, statusValue as never)
+    expect(swarmRendered).toEqual([{ type: 'text', text: statusValue['text'] }])
+    expect(String(statusValue['text'])).toContain('swarm status (Render Spec)')
+    expect(String(statusValue['text'])).toContain('2 agent(s)')
+    expect(String(statusValue['text'])).toContain('channels: #main, #review')
+    expect(String(statusValue['text'])).toContain('board: local (sess-render)')
+
+    const modelsValue = (await swarmTool.execute({ action: 'models' }, rootExec)) as Record<
+      string,
+      unknown
+    >
+    expect(swarmTool.output.render({ action: 'models' }, modelsValue as never)).toEqual([
+      { type: 'text', text: JSON.stringify(modelsValue) },
+    ])
+
+    const monitorValue = (await readTool.execute({ status: true }, rootExec)) as Record<
+      string,
+      unknown
+    >
+    expect(typeof monitorValue['text']).toBe('string')
+    const monitorRendered = readTool.output.render({ status: true }, monitorValue as never)
+    expect(monitorRendered).toEqual([{ type: 'text', text: monitorValue['text'] }])
+    expect(String(monitorValue['text'])).toContain('1 killed omitted')
+    expect(String(monitorValue['text'])).toContain(
+      '| member | state | parked on | read | last post | park blocked | channels | unread |',
+    )
+    expect(String(monitorValue['text'])).toContain('| #review | 3 |')
+
+    const pageValue = (await readTool.execute({ since: 0 }, rootExec)) as Record<string, unknown>
+    expect(readTool.output.render({ since: 0 }, pageValue as never)).toEqual([
+      { type: 'text', text: JSON.stringify(pageValue) },
+    ])
+
+    const nodeRendered = readTool.output.render({ status: true }, {
+      ok: true,
+      status: {
+        head: 5,
+        tail_from_seq: 5,
+        killedCount: 2,
+        members: [
+          {
+            name: 'remote',
+            role: 'worker',
+            state: 'working',
+            status: 'working',
+            paused: false,
+            finished: false,
+            parked_on: '',
+            read: 2,
+            last_post: '#4 12:00Z',
+            last_park_blocked_seq: 5,
+            unread: 3,
+            node: 'worker-box-2',
+            last_seen: '12:01Z',
+            model: 'mock-fast',
+            channels: ['api'],
+            home_channel: 'api',
+            workspace: null,
+            fork_of: null,
+            killed: false,
+            conversation_id: null,
+          },
+        ],
+      },
+    } as never)
+    expect(nodeRendered).toEqual([
+      {
+        type: 'text',
+        text: [
+          'swarm status (board #5)',
+          'head: #5',
+          'tail_from_seq: #5',
+          '2 killed omitted',
+          '| member | state | parked on | read | last post | park blocked | channels | unread | node | last seen |',
+          '|---|---|---|---|---|---|---|---|---|---|',
+          '| @remote | working | — | #2 | #4 12:00Z | #5 | #api | 3 | worker-box-2 | 12:01Z |',
+        ].join('\n'),
+      },
+    ])
+
+    const emptyRendered = readTool.output.render({ status: true }, {
+      ok: true,
+      status: {
+        head: 3,
+        tail_from_seq: 0,
+        killedCount: 1,
+        members: [],
+      },
+    } as never)
+    expect(emptyRendered).toEqual([
+      {
+        type: 'text',
+        text: [
+          'swarm status (board #3)',
+          'head: #3',
+          '1 killed omitted',
+          '| member | state | parked on | read | last post |',
+          '|---|---|---|---|---|',
+          'no live members',
+        ].join('\n'),
+      },
+    ])
   })
 
   it('delivers self model switches via agent.inject, external switches via agent.followup, rejects stopped targets without resuming, and updates Session Projection', async () => {
