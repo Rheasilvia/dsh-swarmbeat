@@ -334,7 +334,7 @@ export function buildSwarmToolsForMember(
     output: GENERIC_JSON_OUTPUT,
     execute: async (args, exec: ToolRunContext) => {
       const result = await executeTool(memberName, 'swarm_wait', args)
-      if (result.parked) {
+      if (result.parked && !('deferred' in result && result.deferred === true)) {
         exec.concludeTurn()
       }
       return toOutputJsonValue(result)

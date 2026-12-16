@@ -532,7 +532,13 @@ describe('wake package', () => {
       [K in keyof WakeEngine]: WakeEngine[K] extends (...args: never[]) => unknown ? K : never
     }[keyof WakeEngine]
     expectTypeOf<WakeMethodKeys>().toEqualTypeOf<
-      'park' | 'checkStop' | 'settleAfterTurn' | 'unreadMentions' | 'wakeQuotaPause' | 'close'
+      | 'park'
+      | 'checkStop'
+      | 'settleAfterTurn'
+      | 'unreadMentions'
+      | 'wakeQuotaPause'
+      | 'nudge'
+      | 'close'
     >()
 
     engine.close()
@@ -567,6 +573,84 @@ describe('wake package', () => {
     expect(board.member('alpha')?.wait_since).toBe(0)
 
     expect(() => engine.park('alpha', { since: -1 })).toThrow(/swarm_wait requires since/)
+    engine.close()
+    board.close()
+  })
+
+  it('updates last_nudged_seq and working mode via nudge while ignoring missing or killed members', async () => {
+    const { board, engine, woke } = await setupWake(['alpha', 'ghost'], {
+      coordinatorCoalesceMs: 50,
+    })
+    board.transitionMember('ghost', { type: 'kill' })
+    expect(engine.nudge('missing', 3)).toBeNull()
+    expect(engine.nudge('ghost', 3)).toBeNull()
+
+    await board.append({ agent: 'coordinator', text: 'msg 1' })
+    await board.append({ agent: 'coordinator', text: 'msg 2' })
+    const nudgedWorking = engine.nudge('alpha', 7, true)
+    expect(nudgedWorking).toEqual({ name: 'alpha', seq: 7, working: true })
+    expect(board.member('alpha')?.last_nudged_seq).toBe(7)
+    expect(board.member('alpha')?.wake_mode).toBe('working')
+
+    board.transitionMember('alpha', { type: 'park', since: 2, mentionsOnly: true })
+    board.transitionMember('coordinator', { type: 'park', since: 2, mentionsOnly: true })
+    await board.append({ agent: 'alpha', text: '@coordinator pending wake' })
+    const nudgedHead = engine.nudge('alpha')
+    expect(nudgedHead).toEqual({ name: 'alpha', seq: 3, working: false })
+    expect(board.member('alpha')?.last_nudged_seq).toBe(7)
+    expect(board.member('alpha')?.wake_mode).toBe('mentions')
+    const nudgedCoord = engine.nudge('coordinator')
+    expect(nudgedCoord).toEqual({ name: 'coordinator', seq: 3, working: false })
+    expect(board.member('coordinator')?.last_nudged_seq).toBe(3)
+    expect(board.member('coordinator')?.wake_mode).toBe('mentions')
+    await tick(70)
+    expect(woke).toHaveLength(0)
+
+    engine.close()
+    board.close()
+  })
+
+  it('bypasses wait_check and park guard when requested and settles deferred parks cleanly', async () => {
+    const { board, engine, woke } = await setupWake(['alpha', 'beta'])
+    board.transitionMember('alpha', { type: 'resume_working' })
+    board.transitionMember('beta', { type: 'resume_working' })
+    await board.append({ agent: 'coordinator', text: '@alpha @beta unread mention' })
+    await board.append({ agent: 'coordinator', text: '@alpha @beta second unread mention' })
+
+    const bypassedPark = engine.park('alpha', {
+      since: 1,
+      mentionsOnly: true,
+      bypassWaitCheck: true,
+    })
+    expect(bypassedPark).toEqual({ parked: true, since: 1, mentionsOnly: true })
+    expect(board.member('alpha')?.last_park_blocked_seq).toBe(0)
+    expect(board.member('alpha')?.status).toBe('waiting')
+
+    board.transitionMember('alpha', { type: 'resume_working' })
+    const bypassedSettle = await engine.settleAfterTurn('alpha', { bypassParkGuard: true })
+    expect(bypassedSettle).toEqual({ action: 'parked', bypassed: true })
+    expect(board.member('alpha')?.last_park_blocked_seq).toBe(0)
+    expect(board.member('alpha')?.status).toBe('waiting')
+    expect(woke).toHaveLength(0)
+
+    const deferredBlocked = await engine.settleAfterTurn('beta', {
+      deferredPark: true,
+      deferredMentionsOnly: true,
+    })
+    expect(deferredBlocked.action).toBe('woke')
+    expect(woke.filter((entry) => entry.name === 'beta')).toHaveLength(1)
+
+    board.read('beta', { since: 0 })
+    await board.append({ agent: 'coordinator', text: 'unaddressed chatter after read' })
+    const deferredParked = await engine.settleAfterTurn('beta', {
+      deferredPark: true,
+      deferredMentionsOnly: true,
+    })
+    expect(deferredParked).toEqual({ action: 'parked' })
+    expect(board.member('beta')?.status).toBe('waiting')
+    expect(board.member('beta')?.wake_mode).toBe('mentions')
+    expect(woke.filter((entry) => entry.name === 'beta')).toHaveLength(1)
+
     engine.close()
     board.close()
   })

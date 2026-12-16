@@ -1,6 +1,7 @@
 import type { ReadBoardResult } from '@host/board'
 import type { ParkResult } from '@host/wake'
 import type {
+  SWARM_SILENT_USER_WAIT_REMINDER_MARKER,
   SwarmChannelInfo,
   SwarmModelDescriptor,
   SwarmStatusSnapshot,
@@ -80,19 +81,33 @@ export type SwarmPostMessageToolOutcome = {
   readonly open_board: string
 }
 
-export type SwarmReadBoardToolOutcome =
-  | {
-      readonly ok: true
-      readonly status: SwarmStatusSnapshot
-      readonly text: string
-      readonly open_board: string
-    }
-  | ({ readonly ok: true; readonly open_board: string } & ReadBoardResult)
-
-export type SwarmWaitToolOutcome = {
+export type SwarmReadBoardStatusResult = {
   readonly ok: true
-  readonly open_board: string
-} & ParkResult
+  readonly status: SwarmStatusSnapshot
+  readonly text: string
+}
+
+export type SwarmReadBoardResult =
+  SwarmReadBoardStatusResult | ({ readonly ok: true } & ReadBoardResult)
+
+export type SwarmReadBoardToolOutcome = SwarmReadBoardResult & { readonly open_board: string }
+
+export type SwarmWaitDeferredResult = {
+  readonly ok: true
+  readonly parked: false
+  readonly blocked?: false
+  readonly deferred: true
+  readonly reminder: string
+  readonly text: string
+  readonly marker: typeof SWARM_SILENT_USER_WAIT_REMINDER_MARKER
+  readonly note: string
+}
+
+export type SwarmWaitDeferredOutcome = SwarmWaitDeferredResult & { readonly open_board: string }
+
+export type SwarmWaitResult = ({ readonly ok: true } & ParkResult) | SwarmWaitDeferredResult
+
+export type SwarmWaitToolOutcome = SwarmWaitResult & { readonly open_board: string }
 
 export interface SwarmToolOutcomeMap {
   readonly swarm: SwarmActionToolOutcome

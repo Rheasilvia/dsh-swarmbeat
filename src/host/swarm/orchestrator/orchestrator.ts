@@ -43,6 +43,13 @@ import {
 } from './helpers.ts'
 import { SwarmLifecycle } from './lifecycle.ts'
 import type { SwarmToolOutcome } from './tool-outcomes.ts'
+import {
+  recordMemberTurnEnd,
+  TurnStateTracker,
+  type PreStepContext,
+  type PreStepOutcome,
+  type TurnStartOptions,
+} from './turn-state.ts'
 import { WorkerSpawner } from './worker-spawner.ts'
 
 export class SwarmOrchestrator {
@@ -66,6 +73,7 @@ export class SwarmOrchestrator {
   private readonly inFlightMonitorTicks = new Set<string>()
   private readonly lifecycle: SwarmLifecycle
   private readonly spawner: WorkerSpawner
+  private readonly turnState = new TurnStateTracker()
   private readonly commandContext: CommandContext
   private closed = false
 
@@ -144,6 +152,7 @@ export class SwarmOrchestrator {
       adapter: this.adapter,
       lifecycle: this.lifecycle,
       spawner: this.spawner,
+      turnState: this.turnState,
       channelsEnabled: this.channelsEnabled,
       openBoard: () => this.openBoard(),
       stopMonitorTimer: (name: string) => this.stopMonitorTimer(name),
@@ -194,24 +203,34 @@ export class SwarmOrchestrator {
     return this.lifecycle.reopenSwarm(options)
   }
 
-  onTurnStart(memberName: string): SwarmMemberRecord | null {
+  onTurnStart(memberName: string, options: TurnStartOptions = {}): SwarmMemberRecord | null {
+    this.turnState.reset(memberName, options)
     return this.lifecycle.onTurnStart(memberName)
   }
 
   onTurnEnd(memberName: string): SwarmMemberRecord | null {
+    this.turnState.clear(memberName)
     return this.lifecycle.onTurnEnd(memberName)
   }
 
+  onAssistantText(memberName: string, hasVisibleText = true): void {
+    this.turnState.setVisibleAssistantText(memberName, hasVisibleText)
+  }
+
+  onPreStep(memberName: string, context: PreStepContext): PreStepOutcome | null {
+    return this.turnState.handlePreStep(
+      {
+        board: this.board,
+        wake: this.wake,
+        isClosed: () => this.isClosed(),
+      },
+      memberName,
+      context,
+    )
+  }
+
   recordLastTurnEnd(memberName: string, lastTurnEnd: number): void {
-    if (this.closed || !Number.isSafeInteger(lastTurnEnd) || lastTurnEnd < 0) {
-      return
-    }
-    const existing = this.board.member(memberName)
-    if (existing === null) return
-    if (existing.dsh_last_turn_end !== undefined && lastTurnEnd <= existing.dsh_last_turn_end) {
-      return
-    }
-    this.board.updateMemberMetadata(memberName, { dsh_last_turn_end: lastTurnEnd })
+    recordMemberTurnEnd(this.board, this.closed, memberName, lastTurnEnd)
   }
 
   async executeTool<T extends SwarmToolName>(
@@ -233,33 +252,33 @@ export class SwarmOrchestrator {
   }
 
   checkStop(memberName: string): StopCheckResult {
-    const member = this.board.member(memberName)
-    if (member !== null && member.role === 'coordinator' && !member.boardToolsUnlocked) {
-      return { allow: true }
-    }
-    return this.wake.checkStop(memberName)
+    return this.turnState.checkStop({ board: this.board, wake: this.wake }, memberName)
   }
 
   async settleAfterTurn(
     memberName: string,
-    options: { readonly finished?: boolean } = {},
+    options: { readonly finished?: boolean; readonly bypassParkGuard?: boolean } = {},
   ): Promise<SettleTurnResult> {
-    if (this.closed) return { action: 'none' }
-    const current = this.board.member(memberName)
-    if (current === null || current.killed || current.finished || this.board.finished) {
-      return { action: 'none' }
-    }
-    const settled = await this.wake.settleAfterTurn(memberName, options)
-    this.lifecycle.markFirstTurnUnlockPending(memberName)
-    this.emitStateChanged()
-    return settled
+    return this.turnState.settleTurn(
+      {
+        board: this.board,
+        wake: this.wake,
+        isClosed: () => this.isClosed(),
+        markFirstTurnUnlockPending: (name) => this.lifecycle.markFirstTurnUnlockPending(name),
+        emitStateChanged: () => this.emitStateChanged(),
+      },
+      memberName,
+      options,
+    )
   }
 
   async handleTurnError(memberName: string, error: unknown): Promise<void> {
+    this.turnState.clear(memberName)
     await this.lifecycle.handleTurnError(memberName, error)
   }
 
   handleTurnAborted(memberName: string): void {
+    this.turnState.clear(memberName)
     this.lifecycle.handleTurnAborted(memberName)
   }
 

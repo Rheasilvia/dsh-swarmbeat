@@ -157,3 +157,10 @@ export function buildQuotaWarningNotice({
     resets !== null && resets.trim().length > 0 ? `, resets at ${resets.trim()}` : ''
   return `[quota] model ${model} is low on quota (${remainingLabel} remaining${resetsSuffix}) — check swarm{action:"models"} or switch models with swarm{action:"model"}.`
 }
+
+export function buildHeadHookNotice(head: number, lastReadSeq: number): string {
+  if (head === 0) {
+    return '[board] nothing has been posted yet. Wait for messages rather than looping.'
+  }
+  return `[board] the latest message is #${String(head)} (you have read up to #${String(lastReadSeq)}). Read anything you have missed, and wait for messages when you have nothing left to do.`
+}

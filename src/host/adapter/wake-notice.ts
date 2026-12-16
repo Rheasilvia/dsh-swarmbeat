@@ -10,6 +10,11 @@ declare module '@deepseek-ai/dsh-llm' {
       readonly reason?: string
       readonly seqs?: readonly number[]
     }
+    'agy-swarm/head-hook': {
+      readonly kind: 'agy-swarm/head-hook'
+      readonly form: 'notice'
+      readonly summary: string
+    }
   }
 }
 
@@ -60,6 +65,17 @@ export function makeBoardWakeMessage(
       summary,
       ...(options?.reason !== undefined ? { reason: options.reason } : {}),
       ...(options?.seqs !== undefined && options.seqs.length > 0 ? { seqs: options.seqs } : {}),
+    },
+  })
+}
+
+export function makeHeadHookMessage(text: string): UserMessage {
+  return createUserMessage({
+    content: [{ type: 'text', text }],
+    source: {
+      kind: 'agy-swarm/head-hook',
+      form: 'notice',
+      summary: boundContextSummary(text),
     },
   })
 }

@@ -1,5 +1,11 @@
 import type { SwarmMemberRecord } from '@shared'
-import type { SwarmMemberPrompt, SwarmPromptTarget, SwarmToolExecutor } from '@host/swarm'
+import type {
+  PreStepContext,
+  PreStepOutcome,
+  SwarmMemberPrompt,
+  SwarmPromptTarget,
+  SwarmToolExecutor,
+} from '@host/swarm'
 
 export interface DshAdapterRuntime {
   readonly channelsEnabled?: boolean
@@ -8,6 +14,8 @@ export interface DshAdapterRuntime {
   readonly recordLastTurnEnd: (memberName: string, lastTurnEnd: number) => void
   readonly onTurnStart: (memberName: string) => void
   readonly onTurnEnd?: (memberName: string) => void
+  readonly onAssistantText?: (memberName: string, hasVisibleText: boolean) => void
+  readonly onPreStep?: (memberName: string, context: PreStepContext) => PreStepOutcome | null
   readonly onTurnStopping: (memberName: string, onBlocked: (note: string) => void) => Promise<void>
   readonly onTurnError: (memberName: string, error: unknown) => Promise<void>
   readonly onTurnAborted: (memberName: string) => void

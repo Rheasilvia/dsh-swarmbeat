@@ -1,0 +1,899 @@
+import { Context } from '@deepseek-ai/cordis'
+import type {
+  Agent,
+  AgentOptions,
+  AssistantStreamFrame,
+  CreateAgentOptions,
+  ModelSelection,
+  PreStepDecision,
+} from '@deepseek-ai/dsh-agent'
+import {
+  parseCommand,
+  type CommandDefinition,
+  type CommandInvocation,
+} from '@deepseek-ai/dsh-commands'
+import type { ConnectionFetchRoute } from '@deepseek-ai/dsh-client-connection'
+import { createAssistantMessage, createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
+import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
+import { Session } from '@deepseek-ai/dsh-session-store'
+import type { SessionEvent, SessionHeader, SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
+import type { SubagentActivationSpec } from '@deepseek-ai/dsh-subagent'
+import type { ToolDefinition, ToolRestriction, ToolRunContext } from '@deepseek-ai/dsh-tools'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import * as hostPlugin from '@host'
+import * as commandsPlugin from '@host/commands'
+import * as toolsPlugin from '@host/tools'
+import { SWARM_SILENT_USER_WAIT_REMINDER, SWARM_SILENT_USER_WAIT_REMINDER_MARKER } from '@shared'
+
+type PreStepListener = (
+  payload: {
+    agent: Agent
+    messages: UserMessage[]
+    turn: number
+    step: number
+    signal: AbortSignal
+    modelSelection: Readonly<ModelSelection>
+  },
+  next: () => Promise<PreStepDecision>,
+) => Promise<PreStepDecision>
+
+type StreamListener = (payload: { agent: Agent; frame: AssistantStreamFrame }) => void
+
+interface HookAgentHandle {
+  readonly agent: Agent
+  readonly tools: Map<string, ToolDefinition>
+  readonly steered: UserMessage[]
+  readonly followups: UserMessage[]
+  readonly injected: UserMessage[]
+  readonly preStepListeners: PreStepListener[]
+  readonly streamListeners: StreamListener[]
+  readonly stopListeners: Array<
+    (payload: { agent: Agent; turn: number; signal: AbortSignal }) => Promise<void> | void
+  >
+  readonly statusListeners: Array<(payload: { agent: Agent; status: 'idle' | 'running' }) => void>
+  readonly sessionEventListeners: Array<
+    (session: Agent['session'], event: { readonly type: string; readonly data?: unknown }) => void
+  >
+}
+
+function createMemorySession(id: string, cwd: string): Session {
+  const events: SessionEvent[] = []
+  const header = Object.freeze({
+    version: 4 as const,
+    id: id as SessionId,
+    createdAt: Date.now(),
+    cwd,
+  }) as SessionHeader
+  const data = {
+    header,
+    inheritedEventCount: 0 as never,
+    get seq() {
+      return events.length as never
+    },
+    get isEmpty() {
+      return events.length === 0
+    },
+    async readEvents(from = 0, to = events.length) {
+      return Object.freeze(events.slice(from as number, to as number))
+    },
+    eventAt(seq: SessionSeq) {
+      return events[seq as number]
+    },
+    snapshotEvents(from = 0, to = events.length) {
+      return Object.freeze(events.slice(from as number, to as number))
+    },
+    evaluateState() {
+      return undefined as never
+    },
+    async fork() {
+      throw new Error('not implemented')
+    },
+    append(added: readonly SessionEvent[]) {
+      for (const item of added) events.push(item)
+    },
+    readonlyView() {
+      return data as never
+    },
+  }
+  return Session.fromData(data as never, { mode: 'create' })
+}
+
+function setupHookHarness(ctx: Context, workspaceDir: string) {
+  const agents = new Map<string, HookAgentHandle>()
+  const createdListeners: Array<
+    (payload: { agent: Agent; source: 'startup' | 'resume' }) => Promise<void> | void
+  > = []
+  const commands = new Map<string, CommandDefinition>()
+  const activations: SubagentActivationSpec[] = []
+
+  function createMockAgent(
+    sessionId: string,
+    options: AgentOptions = { provider: 'mock', model: 'mock-fast' },
+  ): HookAgentHandle {
+    const session = createMemorySession(sessionId, workspaceDir)
+    const tools = new Map<string, ToolDefinition>()
+    const steered: UserMessage[] = []
+    const followups: UserMessage[] = []
+    const injected: UserMessage[] = []
+    const preStepListeners: PreStepListener[] = []
+    const streamListeners: StreamListener[] = []
+    const stopListeners: HookAgentHandle['stopListeners'] = []
+    const statusListeners: HookAgentHandle['statusListeners'] = []
+    const sessionEventListeners: HookAgentHandle['sessionEventListeners'] = []
+    let currentSelection: ModelSelection = {
+      provider: options.provider ?? 'mock',
+      model: options.model ?? 'mock-fast',
+    }
+
+    const removeFrom = <T>(arr: T[], item: T) => {
+      const idx = arr.indexOf(item)
+      if (idx >= 0) arr.splice(idx, 1)
+    }
+
+    const agentCtx = {
+      effect: (fn: () => (() => void) | void) => fn(),
+      on: (event: string, listener: (...args: never[]) => unknown) => {
+        if (event === 'agent/pre-step') {
+          const fn = listener as PreStepListener
+          preStepListeners.push(fn)
+          return () => removeFrom(preStepListeners, fn)
+        }
+        if (event === 'agent/assistant-stream') {
+          const fn = listener as StreamListener
+          streamListeners.push(fn)
+          return () => removeFrom(streamListeners, fn)
+        }
+        if (event === 'agent/turn-stopping') {
+          const fn = listener as HookAgentHandle['stopListeners'][number]
+          stopListeners.push(fn)
+          return () => removeFrom(stopListeners, fn)
+        }
+        if (event === 'agent/status') {
+          const fn = listener as HookAgentHandle['statusListeners'][number]
+          statusListeners.push(fn)
+          return () => removeFrom(statusListeners, fn)
+        }
+        if (event === 'session/event') {
+          const fn = listener as HookAgentHandle['sessionEventListeners'][number]
+          sessionEventListeners.push(fn)
+          return () => removeFrom(sessionEventListeners, fn)
+        }
+        return () => {}
+      },
+      tools: {
+        register: (tool: ToolDefinition) => {
+          tools.set(tool.name, tool)
+          return () => {
+            tools.delete(tool.name)
+          }
+        },
+        restrict: (_filter: ToolRestriction) => () => {},
+      },
+      systemPrompt: {
+        getSectionOrder: () => 600,
+        section: () => () => {},
+      },
+    }
+
+    const agent = {
+      id: sessionId as SessionId,
+      options,
+      session,
+      status: 'idle' as const,
+      ctx: agentCtx as unknown as Context,
+      model: {
+        current: () => currentSelection,
+        select: (selection: Readonly<ModelSelection>) => {
+          currentSelection = { ...selection }
+        },
+      },
+      inbox: {
+        nextTurn: [],
+        nextStep: [],
+        clear: () => {},
+        append: () => {},
+        prepend: () => {},
+        replace: () => false,
+        remove: () => false,
+        splice: () => [],
+      },
+      cancel: vi.fn(),
+      whenIdle: async () => {},
+      runMaintenance: async <T>(task: (signal: AbortSignal) => Promise<T>) =>
+        task(new AbortController().signal),
+      send: () => {},
+      followup: (msg: UserMessage) => {
+        followups.push(msg)
+      },
+      steer: (msg: UserMessage) => {
+        steered.push(msg)
+      },
+      inject: (msg: UserMessage) => {
+        injected.push(msg)
+      },
+    } as unknown as Agent
+
+    const handle: HookAgentHandle = {
+      agent,
+      tools,
+      steered,
+      followups,
+      injected,
+      preStepListeners,
+      streamListeners,
+      stopListeners,
+      statusListeners,
+      sessionEventListeners,
+    }
+    agents.set(sessionId, handle)
+    return handle
+  }
+
+  const services: Record<string, unknown> = {
+    tools: { register: () => () => {}, restrict: () => () => {} },
+    commands: {
+      register: (def: CommandDefinition) => {
+        commands.set(def.name, def)
+        return () => {
+          commands.delete(def.name)
+        }
+      },
+    },
+    systemPrompt: { getSectionOrder: () => 600, section: () => () => {} },
+    llm: {
+      listProviders: () => [{ id: 'mock', name: 'Mock', models: ['mock-fast', 'mock-backup'] }],
+      listConfigurableProviders: () => [],
+    },
+    workingDirectory: {
+      get: (session: Session) => session.header.cwd ?? workspaceDir,
+      set: async (_agent: Agent, path: string) => path,
+    },
+    sessionProjections: {
+      register: (_def: ProjectionDefinition<'agySwarm', unknown>) =>
+        Promise.resolve({
+          dispose: async () => {},
+          stateOf: () => null,
+          readerFor: () => () => null,
+        }),
+    },
+    connection: {
+      fetch: {
+        register: (_route: ConnectionFetchRoute) => async () => {},
+      },
+    },
+    agents: {
+      get: (id: string) => agents.get(id)?.agent,
+      create: async (opts: CreateAgentOptions) => {
+        const handle = createMockAgent(opts.sessionId, opts.agentOptions)
+        await opts.setup?.(handle.agent.ctx, handle.agent)
+        for (const listener of createdListeners) {
+          await listener({ agent: handle.agent, source: 'startup' })
+        }
+        return {
+          agent: handle.agent,
+          dispose: async () => {
+            agents.delete(opts.sessionId)
+          },
+        }
+      },
+      resume: async (opts: { readonly resumeSessionId: string }) => {
+        const existing = agents.get(opts.resumeSessionId)
+        if (existing !== undefined) {
+          return {
+            agent: existing.agent,
+            dispose: async () => {
+              agents.delete(opts.resumeSessionId)
+            },
+          }
+        }
+        const handle = createMockAgent(opts.resumeSessionId)
+        return {
+          agent: handle.agent,
+          dispose: async () => {
+            agents.delete(opts.resumeSessionId)
+          },
+        }
+      },
+    },
+    subagents: {
+      startActivation: async (spec: SubagentActivationSpec) => {
+        activations.push(spec)
+        const id = spec.childId ?? (`child-${String(activations.length)}` as SessionId)
+        const handle = createMockAgent(id, spec.agentOptions)
+        for (const listener of createdListeners) {
+          await listener({ agent: handle.agent, source: 'startup' })
+        }
+        return {
+          childId: id,
+          name: spec.name ?? 'agent-1',
+          messageId: 'msg-1',
+          result: new Promise(() => {}),
+          dispose: async () => {
+            agents.delete(id)
+          },
+        }
+      },
+    },
+  }
+  for (const [name, value] of Object.entries(services)) {
+    ctx.provide(name, value)
+  }
+
+  const originalOn = ctx.on.bind(ctx)
+  ctx.on = ((event: string, listener: (...args: never[]) => unknown) => {
+    if (event === 'agent/created') {
+      createdListeners.push(listener as (typeof createdListeners)[number])
+      return () => {}
+    }
+    return originalOn(event as never, listener as never)
+  }) as typeof ctx.on
+
+  return { agents, commands, activations, createMockAgent }
+}
+
+async function runPreStep(
+  handle: HookAgentHandle,
+  params: {
+    readonly step: number
+    readonly turn?: number
+    readonly messages: UserMessage[]
+    readonly signal?: AbortSignal
+    readonly downstream?: PreStepDecision
+  },
+): Promise<PreStepDecision> {
+  const signal = params.signal ?? new AbortController().signal
+  const modelSelection: ModelSelection = handle.agent.model.current() ?? {
+    provider: 'mock',
+    model: 'mock-fast',
+  }
+  const invoke = (index: number): Promise<PreStepDecision> => {
+    const listener = handle.preStepListeners[index]
+    if (listener === undefined) {
+      return Promise.resolve(params.downstream ?? { kind: 'enter', messages: params.messages })
+    }
+    return listener(
+      {
+        agent: handle.agent,
+        messages: params.messages,
+        turn: params.turn ?? 1,
+        step: params.step,
+        signal,
+        modelSelection,
+      },
+      () => invoke(index + 1),
+    )
+  }
+  return invoke(0)
+}
+
+function emitTurnStart(handle: HookAgentHandle, turn: number): void {
+  for (const listener of handle.statusListeners) {
+    listener({ agent: handle.agent, status: 'running' })
+  }
+  for (const listener of handle.sessionEventListeners) {
+    listener(handle.agent.session, { type: 'turn/start', data: { turn } })
+  }
+}
+
+function emitTurnEnd(handle: HookAgentHandle, turn: number): void {
+  for (const listener of handle.sessionEventListeners) {
+    listener(handle.agent.session, {
+      type: 'turn/end',
+      data: { turn, reason: { kind: 'completed' } },
+    })
+  }
+}
+
+async function emitTurnStopping(handle: HookAgentHandle, turn: number): Promise<void> {
+  for (const listener of handle.stopListeners) {
+    await listener({ agent: handle.agent, turn, signal: new AbortController().signal })
+  }
+}
+
+function emitStreamText(handle: HookAgentHandle, turn: number, step: number, text: string): void {
+  const attemptId = `att-${String(turn)}-${String(step)}` as never
+  for (const listener of handle.streamListeners) {
+    listener({
+      agent: handle.agent,
+      frame: { type: 'start', attemptId, revision: 1, turn, step },
+    })
+    listener({
+      agent: handle.agent,
+      frame: {
+        type: 'chunk',
+        attemptId,
+        revision: 1,
+        index: 0,
+        time: Date.now(),
+        chunk: { type: 'text-delta', index: 0, text },
+      },
+    })
+    listener({
+      agent: handle.agent,
+      frame: {
+        type: 'end',
+        attemptId,
+        revision: 1,
+        index: 1,
+        outcome: { kind: 'committed', eventType: 'assistant/message', seq: 1 as never },
+      },
+    })
+  }
+}
+
+function makeExecCtx(agent: Agent) {
+  const concludeTurn = vi.fn()
+  const execCtx = {
+    agent,
+    signal: new AbortController().signal,
+    concludeTurn,
+  } as unknown as ToolRunContext
+  return { execCtx, concludeTurn }
+}
+
+describe('DSH turn hooks (DeferPark, self-switch bypass, head_hook, and Nudge)', () => {
+  const dirs: string[] = []
+  const contexts: Context[] = []
+
+  afterEach(async () => {
+    for (const ctx of contexts.splice(0)) {
+      await ctx.fiber.dispose()
+    }
+    for (const dir of dirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('defers coordinator silent swarm_wait via DSH tool-definitions and parks on agent/turn-stopping after visible reply', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-defer-park-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = setupHookHarness(ctx, ws)
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootHandle = mock.createMockAgent('root-defer')
+    const beatInput = parseCommand('/beat coordinate slice')!
+    await mock.commands.get('beat')!.handler({
+      commandId: 'cmd-defer' as never,
+      agent: rootHandle.agent,
+      rawInput: beatInput.rawInput,
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const orchestrator = ctx.agySwarm.getSwarm('root-defer')!
+    emitTurnStart(rootHandle, 1)
+    const turn1Ctx = makeExecCtx(rootHandle.agent)
+    await rootHandle.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: 'alpha', brief: 'work' }, turn1Ctx.execCtx)
+    await emitTurnStopping(rootHandle, 1)
+    emitTurnEnd(rootHandle, 1)
+    expect(rootHandle.tools.has('swarm_wait')).toBe(true)
+
+    const alphaId = mock.activations[0]!.childId!
+    const alphaHandle = mock.agents.get(alphaId)!
+
+    emitTurnStart(rootHandle, 2)
+    await runPreStep(rootHandle, {
+      turn: 2,
+      step: 1,
+      messages: [
+        createUserMessage({
+          content: [{ type: 'text', text: 'Are workers running?' }],
+          source: { kind: 'user' },
+        }),
+      ],
+    })
+    for (const listener of rootHandle.streamListeners) {
+      listener({
+        agent: rootHandle.agent,
+        frame: { type: 'start', attemptId: 'att-r' as never, revision: 1, turn: 2, step: 1 },
+      })
+      listener({
+        agent: rootHandle.agent,
+        frame: {
+          type: 'chunk',
+          attemptId: 'att-r' as never,
+          revision: 1,
+          index: 0,
+          time: Date.now(),
+          chunk: { type: 'reasoning-delta', index: 0, text: 'I should check silently' },
+        },
+      })
+      listener({
+        agent: rootHandle.agent,
+        frame: {
+          type: 'chunk',
+          attemptId: 'att-r' as never,
+          revision: 1,
+          index: 1,
+          time: Date.now(),
+          chunk: { type: 'text-delta', index: 1, text: '   \n\t  ' },
+        },
+      })
+    }
+
+    const silentWaitCtx = makeExecCtx(rootHandle.agent)
+    const deferredResult = await rootHandle.tools
+      .get('swarm_wait')!
+      .execute({ since: orchestrator.board.head, mentions_only: true }, silentWaitCtx.execCtx)
+    expect(silentWaitCtx.concludeTurn).not.toHaveBeenCalled()
+    expect(deferredResult).toEqual({
+      ok: true,
+      parked: false,
+      deferred: true,
+      reminder: SWARM_SILENT_USER_WAIT_REMINDER,
+      text: SWARM_SILENT_USER_WAIT_REMINDER,
+      marker: SWARM_SILENT_USER_WAIT_REMINDER_MARKER,
+      note: SWARM_SILENT_USER_WAIT_REMINDER,
+      open_board: '',
+    })
+    expect(orchestrator.board.member('coordinator')?.status).toBe('working')
+
+    emitStreamText(rootHandle, 2, 2, 'Alpha is actively working on your slice.')
+    await emitTurnStopping(rootHandle, 2)
+    expect(orchestrator.board.member('coordinator')?.status).toBe('waiting')
+    expect(orchestrator.board.member('coordinator')?.wake_mode).toBe('mentions')
+    emitTurnEnd(rootHandle, 2)
+
+    emitTurnStart(rootHandle, 3)
+    await runPreStep(rootHandle, {
+      turn: 3,
+      step: 1,
+      messages: [
+        createUserMessage({
+          content: [{ type: 'text', text: 'Okay wait now' }],
+          source: { kind: 'user' },
+        }),
+      ],
+    })
+    for (const listener of rootHandle.sessionEventListeners) {
+      listener(rootHandle.agent.session, {
+        type: 'assistant/message',
+        data: {
+          turn: 3,
+          step: 1,
+          message: createAssistantMessage({
+            content: [{ type: 'text', text: 'Waiting for alpha now.' }],
+            source: { provider: 'mock', model: 'mock-fast' },
+          }),
+          stream: [],
+        },
+      })
+    }
+    const visibleWaitCtx = makeExecCtx(rootHandle.agent)
+    const immediateRes = await rootHandle.tools
+      .get('swarm_wait')!
+      .execute({ since: orchestrator.board.head, mentions_only: true }, visibleWaitCtx.execCtx)
+    expect(immediateRes).toMatchObject({ ok: true, parked: true })
+    expect(visibleWaitCtx.concludeTurn).toHaveBeenCalledTimes(1)
+    await emitTurnStopping(rootHandle, 3)
+    emitTurnEnd(rootHandle, 3)
+
+    const alphaExec = makeExecCtx(alphaHandle.agent)
+    await alphaHandle.tools
+      .get('post_message')!
+      .execute({ text: '@coordinator ready for review' }, alphaExec.execCtx)
+    await vi.waitFor(
+      () => {
+        expect(rootHandle.followups.length).toBeGreaterThan(1)
+      },
+      { timeout: 2500 },
+    )
+    const boardWakeMsg = rootHandle.followups.at(-1)!
+    expect(boardWakeMsg.source.kind).toBe('agy-swarm/board-wake')
+
+    emitTurnStart(rootHandle, 4)
+    await runPreStep(rootHandle, { turn: 4, step: 1, messages: [boardWakeMsg] })
+    const wakeWaitCtx = makeExecCtx(rootHandle.agent)
+    await rootHandle.tools
+      .get('read_board')!
+      .execute(
+        { since: orchestrator.board.member('coordinator')?.last_read_seq ?? 0 },
+        wakeWaitCtx.execCtx,
+      )
+    const wakeWaitRes = await rootHandle.tools
+      .get('swarm_wait')!
+      .execute({ since: orchestrator.board.head, mentions_only: true }, wakeWaitCtx.execCtx)
+    expect(wakeWaitRes).toMatchObject({ ok: true, parked: true })
+    expect(wakeWaitCtx.concludeTurn).toHaveBeenCalledTimes(1)
+
+    emitTurnStart(rootHandle, 5)
+    await runPreStep(rootHandle, {
+      turn: 5,
+      step: 1,
+      messages: [
+        createUserMessage({
+          content: [{ type: 'text', text: 'abandoned attempt check' }],
+          source: { kind: 'user' },
+        }),
+      ],
+    })
+    for (const listener of rootHandle.streamListeners) {
+      listener({
+        agent: rootHandle.agent,
+        frame: { type: 'start', attemptId: 'att-ab' as never, revision: 1, turn: 5, step: 1 },
+      })
+      listener({
+        agent: rootHandle.agent,
+        frame: {
+          type: 'chunk',
+          attemptId: 'att-ab' as never,
+          revision: 1,
+          index: 0,
+          time: Date.now(),
+          chunk: { type: 'text-delta', index: 0, text: 'abandoned partial text' },
+        },
+      })
+      listener({
+        agent: rootHandle.agent,
+        frame: {
+          type: 'end',
+          attemptId: 'att-ab' as never,
+          revision: 1,
+          index: 1,
+          outcome: { kind: 'abandoned' },
+        },
+      })
+    }
+    const abandonedCtx = makeExecCtx(rootHandle.agent)
+    const abandonedWait = await rootHandle.tools
+      .get('swarm_wait')!
+      .execute({ since: orchestrator.board.head, mentions_only: true }, abandonedCtx.execCtx)
+    expect(abandonedWait).toMatchObject({ ok: true, parked: false, deferred: true })
+    expect(abandonedCtx.concludeTurn).not.toHaveBeenCalled()
+  })
+
+  it('bypasses wait_check and park guard in DSH after self model switch and resets on next turn', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-dsh-bypass-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = setupHookHarness(ctx, ws)
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootHandle = mock.createMockAgent('root-dsh-bypass')
+    await mock.commands.get('beat')!.handler({
+      commandId: 'cmd-bypass' as never,
+      agent: rootHandle.agent,
+      rawInput: 'verify self switch bypass in DSH',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const orchestrator = ctx.agySwarm.getSwarm('root-dsh-bypass')!
+    emitTurnStart(rootHandle, 1)
+    await rootHandle.tools
+      .get('swarm')!
+      .execute(
+        { action: 'add', name: 'alpha', brief: 'work' },
+        makeExecCtx(rootHandle.agent).execCtx,
+      )
+    await emitTurnStopping(rootHandle, 1)
+    emitTurnEnd(rootHandle, 1)
+    emitTurnStart(rootHandle, 2)
+
+    const alphaId = mock.activations[0]!.childId!
+    const alphaHandle = mock.agents.get(alphaId)!
+    emitTurnStart(alphaHandle, 1)
+
+    await rootHandle.tools
+      .get('post_message')!
+      .execute({ text: '@alpha unread mention 1' }, makeExecCtx(rootHandle.agent).execCtx)
+
+    const blockedCtx = makeExecCtx(alphaHandle.agent)
+    const blockedRes = await alphaHandle.tools
+      .get('swarm_wait')!
+      .execute({ since: 2, mentions_only: true }, blockedCtx.execCtx)
+    expect(blockedRes).toMatchObject({ ok: true, parked: false, blocked: true })
+    expect(blockedCtx.concludeTurn).not.toHaveBeenCalled()
+
+    await emitTurnStopping(alphaHandle, 1)
+    expect(alphaHandle.steered).toHaveLength(1)
+
+    await alphaHandle.tools
+      .get('swarm')!
+      .execute({ action: 'model', model: 'mock-backup' }, makeExecCtx(alphaHandle.agent).execCtx)
+
+    const bypassedCtx = makeExecCtx(alphaHandle.agent)
+    const bypassedRes = await alphaHandle.tools
+      .get('swarm_wait')!
+      .execute({ since: 0, mentions_only: true }, bypassedCtx.execCtx)
+    expect(bypassedRes).toMatchObject({ ok: true, parked: true })
+    expect(bypassedCtx.concludeTurn).toHaveBeenCalledTimes(1)
+
+    orchestrator.board.transitionMember('alpha', { type: 'resume_working' })
+    await emitTurnStopping(alphaHandle, 1)
+    expect(alphaHandle.steered).toHaveLength(1)
+    expect(orchestrator.board.member('alpha')?.status).toBe('waiting')
+    emitTurnEnd(alphaHandle, 1)
+
+    emitTurnStart(alphaHandle, 2)
+    await emitTurnStopping(alphaHandle, 2)
+    expect(alphaHandle.steered).toHaveLength(2)
+  })
+
+  it('injects head_hook at step 1 via agent/pre-step only on non-board-wake active turns and avoids duplicate Nudge on board-wake turns', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-prestep-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = setupHookHarness(ctx, ws)
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootHandle = mock.createMockAgent('root-prestep')
+    await mock.commands.get('beat')!.handler({
+      commandId: 'cmd-prestep' as never,
+      agent: rootHandle.agent,
+      rawInput: 'verify pre-step head hook',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const orchestrator = ctx.agySwarm.getSwarm('root-prestep')!
+    emitTurnStart(rootHandle, 1)
+
+    const userMsg = createUserMessage({
+      content: [{ type: 'text', text: '/beat verify pre-step head hook' }],
+      source: { kind: 'user' },
+    })
+    const snapshotMsg = createUserMessage({
+      content: [{ type: 'text', text: 'runtime snapshot' }],
+      source: {
+        kind: 'model-selection',
+        form: 'snapshot',
+        sections: [{ name: 'runtime', text: 'runtime snapshot' }],
+      },
+    })
+
+    const step1Decision = await runPreStep(rootHandle, {
+      turn: 1,
+      step: 1,
+      messages: [userMsg, snapshotMsg],
+      downstream: {
+        kind: 'enter',
+        messages: [userMsg, snapshotMsg],
+        startsRequestSeries: true,
+      },
+    })
+    expect(step1Decision.kind).toBe('enter')
+    if (step1Decision.kind !== 'enter') throw new Error('expected enter')
+    expect(step1Decision.startsRequestSeries).toBe(true)
+    expect(step1Decision.messages).toHaveLength(3)
+    expect(step1Decision.messages[0]).toBe(userMsg)
+    expect(step1Decision.messages[1]?.content).toEqual([
+      {
+        type: 'text',
+        text: '[board] nothing has been posted yet. Wait for messages rather than looping.',
+      },
+    ])
+    expect(step1Decision.messages[2]).toBe(snapshotMsg)
+
+    const step2Decision = await runPreStep(rootHandle, {
+      turn: 1,
+      step: 2,
+      messages: [userMsg],
+    })
+    expect(step2Decision).toEqual({ kind: 'enter', messages: [userMsg] })
+
+    await rootHandle.tools
+      .get('swarm')!
+      .execute(
+        { action: 'add', name: 'alpha', brief: 'work' },
+        makeExecCtx(rootHandle.agent).execCtx,
+      )
+    await emitTurnStopping(rootHandle, 1)
+    emitTurnEnd(rootHandle, 1)
+
+    const alphaId = mock.activations[0]!.childId!
+    const alphaHandle = mock.agents.get(alphaId)!
+    await alphaHandle.tools
+      .get('post_message')!
+      .execute({ text: '@coordinator update #2' }, makeExecCtx(alphaHandle.agent).execCtx)
+
+    await vi.waitFor(
+      () => {
+        expect(rootHandle.followups.length).toBeGreaterThan(1)
+      },
+      { timeout: 2500 },
+    )
+    const wakeNotice = rootHandle.followups.at(-1)!
+    expect(wakeNotice.source.kind).toBe('agy-swarm/board-wake')
+
+    const nudgedBeforeWakePreStep = orchestrator.board.member('coordinator')!.last_nudged_seq
+    emitTurnStart(rootHandle, 2)
+    const wakePreStep = await runPreStep(rootHandle, {
+      turn: 2,
+      step: 1,
+      messages: [wakeNotice],
+    })
+    expect(wakePreStep).toEqual({ kind: 'enter', messages: [wakeNotice] })
+    expect(orchestrator.board.member('coordinator')!.last_nudged_seq).toBe(nudgedBeforeWakePreStep)
+    emitTurnEnd(rootHandle, 2)
+
+    await alphaHandle.tools
+      .get('post_message')!
+      .execute({ text: 'unaddressed update #3' }, makeExecCtx(alphaHandle.agent).execCtx)
+    emitTurnStart(rootHandle, 3)
+
+    const rejectedPreStep = await runPreStep(rootHandle, {
+      turn: 3,
+      step: 1,
+      messages: [userMsg],
+      downstream: { kind: 'reject' },
+    })
+    expect(rejectedPreStep).toEqual({ kind: 'reject' })
+    expect(orchestrator.board.member('coordinator')!.last_nudged_seq).toBe(nudgedBeforeWakePreStep)
+
+    const userStep3 = await runPreStep(rootHandle, {
+      turn: 3,
+      step: 1,
+      messages: [userMsg],
+    })
+    expect(userStep3.kind).toBe('enter')
+    if (userStep3.kind !== 'enter') throw new Error('expected enter')
+    expect(userStep3.messages).toHaveLength(2)
+    expect(userStep3.messages[1]?.content).toEqual([
+      {
+        type: 'text',
+        text: '[board] the latest message is #3 (you have read up to #1). Read anything you have missed, and wait for messages when you have nothing left to do.',
+      },
+    ])
+    expect(orchestrator.board.member('coordinator')!.last_nudged_seq).toBe(3)
+    expect(orchestrator.board.member('coordinator')!.last_read_seq).toBe(1)
+
+    await rootHandle.tools
+      .get('read_board')!
+      .execute({ since: 1 }, makeExecCtx(rootHandle.agent).execCtx)
+    await rootHandle.tools
+      .get('post_message')!
+      .execute({ text: '[done] finished' }, makeExecCtx(rootHandle.agent).execCtx)
+    emitTurnEnd(rootHandle, 3)
+
+    emitTurnStart(rootHandle, 4)
+    const postDoneStep = await runPreStep(rootHandle, {
+      turn: 4,
+      step: 1,
+      messages: [userMsg],
+    })
+    expect(postDoneStep).toEqual({ kind: 'enter', messages: [userMsg] })
+  })
+})

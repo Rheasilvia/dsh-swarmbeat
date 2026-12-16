@@ -44,6 +44,10 @@ export const SWARM_RESERVED_CHANNELS = ['main', 'all', 'here'] as const
 
 export const SWARM_PLACEHOLDER_NAMES = ['mention', 'name'] as const
 
+export const SWARM_SILENT_USER_WAIT_REMINDER =
+  '[swarm] swarm_wait ends the turn without sending a visible reply to the user. Answer the user directly and end your turn without calling swarm_wait — ending your turn already parks you on the board.'
+export const SWARM_SILENT_USER_WAIT_REMINDER_MARKER = 'swarm_silent_user_wait_reminder'
+
 export const NATIVE_MEMBER_KEYS = [
   'conversation_id',
   'model',
