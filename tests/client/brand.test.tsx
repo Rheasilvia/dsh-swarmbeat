@@ -39,6 +39,19 @@ describe('SwarmBeat artwork', () => {
     expect(canvas?.getAttribute('rx')).toBe('24')
   })
 
+  it('gives the coordinator and five workers distinct body colors in the banner', () => {
+    const icon = readArtwork('assets/icon.svg')
+    const body = icon.querySelector('path[fill-rule="evenodd"]')?.getAttribute('d')
+    const banner = readArtwork('docs/brand/swarmbeat-banner.svg')
+    const bodies = Array.from(banner.querySelectorAll('path')).filter(
+      (path) => path.getAttribute('d') === body,
+    )
+    const colors = bodies.map((path) => path.closest('[fill]')?.getAttribute('fill'))
+    expect(colors).toHaveLength(6)
+    for (const color of colors) expect(color).toMatch(/^#[0-9a-f]{6}$/i)
+    expect(new Set(colors).size).toBe(6)
+  })
+
   it('provides a self-contained icon for the bundle and both plugin rows', () => {
     const manifest = z
       .object({

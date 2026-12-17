@@ -12,6 +12,19 @@
   min-height: 250px;
 }
 
+.svg[data-dragging='true'] {
+  cursor: grabbing;
+}
+
+.sectorLabel {
+  font-size: 10.5px;
+  font-weight: 700;
+  fill: var(--swarm-label-2);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  pointer-events: none;
+}
+
 .edgeGroup {
   cursor: pointer;
   outline: none;
@@ -55,9 +68,15 @@
 }
 
 .nodeGroup {
-  cursor: pointer;
+  cursor: grab;
   outline: none;
+  user-select: none;
+  touch-action: none;
   transition: opacity 120ms ease;
+}
+
+.nodeGroup[data-dragging='true'] {
+  cursor: grabbing;
 }
 
 .nodeGroup[data-dimmed='true'] {
@@ -73,11 +92,21 @@
     fill 120ms ease;
 }
 
+.nodeGroup[data-coord='true'] .nodePill {
+  stroke: var(--swarm-warn-label);
+  stroke-width: 1.75;
+}
+
 .nodeGroup[data-selected='true'] .nodePill,
 .nodeGroup:hover .nodePill,
 .nodeGroup:focus-visible .nodePill {
   stroke: var(--swarm-accent);
   stroke-width: 1.75;
+}
+
+.nodeGroup[data-sending='true'] .nodePill {
+  stroke: var(--swarm-graph-signal);
+  stroke-width: 2;
 }
 
 .nodeGroup[data-killed='true'] .nodePill {

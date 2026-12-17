@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import type { SwarmMemberView } from '@shared'
+import type { SessionTokenUsageSnapshot } from '@client/domain/token-usage'
 import { useResolvedUiPreferences } from '@client/hooks/useUiPreferences'
 import type { BoardSyncState, BoardTabRequest, SwarmBoardViewTab } from '@client/state/board-sync'
 import type { UiPreferencesStore } from '@client/state/preferences'
@@ -20,6 +21,7 @@ export interface UseBoardControllerOptions {
   readonly syncState: ReadyBoardSyncState
   readonly initialTab: SwarmBoardViewTab
   readonly prefsStore?: UiPreferencesStore
+  readonly sessionUsage?: SessionTokenUsageSnapshot
   readonly onOpenWorkerChat?: (member: SwarmMemberView) => void
 }
 
@@ -109,6 +111,7 @@ export function useBoardController({
   syncState,
   initialTab,
   prefsStore,
+  sessionUsage,
   onOpenWorkerChat,
 }: UseBoardControllerOptions): BoardControllerResult {
   const { snapshot, messages, overview } = syncState.data
@@ -207,7 +210,14 @@ export function useBoardController({
   const knownSeqs = useMemo(() => new Set(messages.map((msg) => msg.seq)), [messages])
   const channels = useMemo(() => deriveBoardChannels(snapshot, messages), [messages, snapshot])
   const authors = useMemo(() => deriveBoardAuthors(messages), [messages])
-  const annotatedMessages = useMemo(() => annotateBoardMessages(messages), [messages])
+  const membersByLowerName = useMemo(
+    () => new Map(snapshot.members.map((member) => [member.name.toLowerCase(), member])),
+    [snapshot.members],
+  )
+  const annotatedMessages = useMemo(
+    () => annotateBoardMessages(messages, membersByLowerName),
+    [membersByLowerName, messages],
+  )
   const latestPostByAgent = useMemo(() => buildLatestPostByAgentMap(messages), [messages])
   const hasCheckpointPosts = useMemo(
     () => annotatedMessages.some((item) => item.statusTag === '[checkpoint]'),
@@ -240,6 +250,7 @@ export function useBoardController({
       follow,
       highlightedSeq: viewState.highlightedSeq,
       expandedSeqs: viewState.expandedSeqs,
+      ...(sessionUsage !== undefined ? { sessionUsage } : {}),
     }),
     [
       annotatedMessages,
@@ -251,6 +262,7 @@ export function useBoardController({
       latestPostByAgent,
       messages,
       overview,
+      sessionUsage,
       snapshot,
       viewState.channelFilter,
       viewState.expandedSeqs,

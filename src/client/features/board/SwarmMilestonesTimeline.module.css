@@ -1,0 +1,141 @@
+.section {
+  gap: 8px;
+}
+
+.sectionHeader {
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.heading {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--swarm-label-2);
+}
+
+.toggleButton {
+  padding: 2px 8px;
+  border: 0.5px solid var(--swarm-border-2);
+  background: var(--swarm-surface-1);
+  color: var(--swarm-accent);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition-property: background-color, border-color;
+  transition-duration: 120ms;
+  transition-timing-function: ease-out;
+}
+
+.toggleButton:hover {
+  background: var(--swarm-hover-accent);
+  border-color: var(--swarm-accent);
+}
+
+.timelineList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  position: relative;
+}
+
+.timelineItem {
+  position: relative;
+  gap: 3px;
+  padding: 0 0 12px 22px;
+}
+
+.timelineItem:last-child {
+  padding-bottom: 0;
+}
+
+.timelineItem:not(:last-child)::before {
+  content: '';
+  position: absolute;
+  left: 5px;
+  top: 13px;
+  bottom: 0;
+  width: 1px;
+  background: var(--swarm-border-2);
+}
+
+.timelineMarker {
+  position: absolute;
+  left: 1px;
+  top: 4px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 2px solid var(--swarm-accent);
+  background: var(--swarm-surface-2);
+  box-sizing: border-box;
+}
+
+.timelineMarker[data-status='done'] {
+  border-color: var(--swarm-success);
+  background: var(--swarm-success);
+}
+
+.timelineMarker[data-status='checkpoint'] {
+  border-color: var(--swarm-accent);
+  background: var(--swarm-accent);
+}
+
+.timelineMeta {
+  gap: 6px;
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.seqJumpBtn {
+  padding: 0 5px;
+  border: 0.5px solid var(--swarm-border-2);
+  border-radius: 4px;
+  background: var(--dsw-alias-bg-module-platform, transparent);
+  color: var(--swarm-accent);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.45;
+  cursor: pointer;
+  transition-property: background-color;
+  transition-duration: 120ms;
+  transition-timing-function: ease-out;
+}
+
+.seqJumpBtn:hover {
+  background: var(--swarm-hover-accent);
+}
+
+.seqLabel {
+  color: var(--swarm-label-2);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.timelineAuthorWrap {
+  gap: 5px;
+}
+
+.timelineAuthor {
+  font-weight: 600;
+  color: var(--swarm-label-1);
+}
+
+.timelineTime {
+  margin-left: auto;
+  color: var(--swarm-label-3);
+}
+
+.timelineBody {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--swarm-label-2);
+  overflow-wrap: anywhere;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toggleButton,
+  .seqJumpBtn {
+    transition: none;
+  }
+}

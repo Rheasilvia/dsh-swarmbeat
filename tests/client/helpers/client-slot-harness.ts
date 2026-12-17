@@ -28,8 +28,19 @@ export interface RegisteredActivitySource {
   }
 }
 
+export interface SessionProjectionEntrySnapshot {
+  readonly values: Record<string, unknown>
+  readonly state?: 'idle' | 'loading' | 'ready' | 'migration-required' | 'error'
+}
+
+export interface SessionSummaryEntrySnapshot {
+  readonly formatStatus?: 'current' | 'migration-required'
+  readonly projectionValues?: Record<string, unknown>
+}
+
 export interface SessionListSnapshot {
-  readonly projectionsBySession: Record<string, { readonly values: Record<string, unknown> }>
+  readonly projectionsBySession: Record<string, SessionProjectionEntrySnapshot>
+  readonly byId?: Record<string, SessionSummaryEntrySnapshot>
 }
 
 export interface FakeConfigForm {
@@ -44,6 +55,8 @@ export interface FakeConfigFormsService {
 
 export interface ApplyClientPluginOptions {
   readonly getSessionList?: () => SessionListSnapshot
+  readonly refreshProjections?: (sessionId: string) => Promise<void>
+  readonly omitSessions?: boolean
   readonly configForms?: FakeConfigFormsService
   readonly locale?: ClientTestLocale
 }
@@ -54,6 +67,7 @@ export interface ClientSlotHarness {
   readonly registeredEventDefinitions: readonly ConversationNodeDefinition<never>[]
   readonly openedResources: readonly string[]
   readonly getActivitySource: () => RegisteredActivitySource | undefined
+  readonly getSessionSubscriberCount: () => number
   readonly notifySessionList: () => void
   readonly emitCommandExecuted: (sessionId: string, name: string, result: unknown) => void
   readonly disposeEffects: () => void
@@ -148,17 +162,26 @@ export function applyClientPlugin(options: ApplyClientPluginOptions = {}): Clien
           },
         }
       }
-      const sessionsService = {
-        list: {
-          getSnapshot: getSessionList,
-          subscribe: (listener: () => void) => {
-            sessionListeners.add(listener)
-            return () => {
-              sessionListeners.delete(listener)
-            }
-          },
-        },
+      if (options.omitSessions === true && deps.includes('sessions')) {
+        return () => {}
       }
+      const sessionsService =
+        options.omitSessions === true
+          ? undefined
+          : {
+              list: {
+                getSnapshot: getSessionList,
+                subscribe: (listener: () => void) => {
+                  sessionListeners.add(listener)
+                  return () => {
+                    sessionListeners.delete(listener)
+                  }
+                },
+              },
+              ...(options.refreshProjections !== undefined
+                ? { refreshProjections: options.refreshProjections }
+                : {}),
+            }
       const sessionPanelActivities = {
         register: (source: RegisteredActivitySource) => {
           registeredActivitySource = source
@@ -207,6 +230,7 @@ export function applyClientPlugin(options: ApplyClientPluginOptions = {}): Clien
     registeredEventDefinitions,
     openedResources,
     getActivitySource: () => registeredActivitySource,
+    getSessionSubscriberCount: () => sessionListeners.size,
     notifySessionList: () => {
       for (const listener of [...sessionListeners]) {
         listener()

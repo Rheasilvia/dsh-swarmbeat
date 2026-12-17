@@ -35,7 +35,13 @@ describe('versioned UI preferences store', () => {
 
     expect(store1.getSnapshot()).toBe(initialSnap)
     expect(initialSnap).toEqual({
-      graph: { hideInactive: false, expandAll: false, pacing: 'even', speed: 1 },
+      graph: {
+        viewMode: 'mentions',
+        hideInactive: false,
+        expandAll: false,
+        pacing: 'even',
+        speed: 1,
+      },
       board: { follow: true },
       swarms: {},
       swarmOrder: [],
@@ -55,7 +61,13 @@ describe('versioned UI preferences store', () => {
 
     const store2 = createUiPreferencesStore({ storage })
     expect(store2.getSnapshot()).toEqual({
-      graph: { hideInactive: true, expandAll: true, pacing: 'realtime', speed: 2 },
+      graph: {
+        viewMode: 'mentions',
+        hideInactive: true,
+        expandAll: true,
+        pacing: 'realtime',
+        speed: 2,
+      },
       board: { follow: false },
       swarms: {
         s1: {
@@ -69,6 +81,83 @@ describe('versioned UI preferences store', () => {
     expect(store2.getSnapshot().board.follow).toBe(true)
     expect(storage.getItem(UI_PREFS_STORAGE_KEY)).toBeNull()
     store2.dispose()
+  })
+
+  it('persists graph viewMode, hydrates legacy v1 records missing viewMode, and rejects invalid viewMode', () => {
+    const storage = createMemoryStorageAdapter()
+    const store1 = createUiPreferencesStore({ storage })
+    expect(store1.getSnapshot().graph.viewMode).toBe('mentions')
+
+    store1.setGraphPrefs({ viewMode: 'hive' })
+    const hiveSnap = store1.getSnapshot()
+    expect(hiveSnap.graph.viewMode).toBe('hive')
+    store1.setGraphPrefs({ viewMode: 'hive' })
+    expect(store1.getSnapshot()).toBe(hiveSnap)
+    store1.dispose()
+
+    const store2 = createUiPreferencesStore({ storage })
+    expect(store2.getSnapshot().graph.viewMode).toBe('hive')
+    store2.setGraphPrefs({ viewMode: 'mentions' })
+    expect(store2.getSnapshot().graph.viewMode).toBe('mentions')
+    store2.dispose()
+
+    const legacyV1Storage = createMemoryStorageAdapter({
+      [UI_PREFS_STORAGE_KEY]: JSON.stringify({
+        version: 1,
+        data: {
+          graph: { hideInactive: true, expandAll: true, pacing: 'realtime', speed: 4 },
+          board: { follow: false },
+          swarms: { s1: { activeTab: 'overview' } },
+          swarmOrder: ['s1'],
+        },
+      }),
+    })
+    const fromLegacyV1 = createUiPreferencesStore({ storage: legacyV1Storage })
+    expect(fromLegacyV1.getSnapshot()).toEqual({
+      graph: {
+        viewMode: 'mentions',
+        hideInactive: true,
+        expandAll: true,
+        pacing: 'realtime',
+        speed: 4,
+      },
+      board: { follow: false },
+      swarms: { s1: { activeTab: 'overview' } },
+      swarmOrder: ['s1'],
+    })
+    fromLegacyV1.dispose()
+
+    const invalidModeStorage = createMemoryStorageAdapter({
+      [UI_PREFS_STORAGE_KEY]: JSON.stringify({
+        version: 1,
+        data: {
+          graph: {
+            viewMode: 'invalid-mode',
+            hideInactive: true,
+            expandAll: true,
+            pacing: 'realtime',
+            speed: 2,
+          },
+          board: { follow: false },
+          swarms: {},
+          swarmOrder: [],
+        },
+      }),
+    })
+    const fromInvalidMode = createUiPreferencesStore({ storage: invalidModeStorage })
+    expect(fromInvalidMode.getSnapshot()).toEqual({
+      graph: {
+        viewMode: 'mentions',
+        hideInactive: false,
+        expandAll: false,
+        pacing: 'even',
+        speed: 1,
+      },
+      board: { follow: true },
+      swarms: {},
+      swarmOrder: [],
+    })
+    fromInvalidMode.dispose()
   })
 
   it('falls back safely on corrupt JSON, invalid schema, unknown version, and quota write errors', () => {

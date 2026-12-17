@@ -1,19 +1,39 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/Rheasilvia/dsh-swarmbeat/main/docs/brand/swarmbeat-banner.svg" width="720" alt="SwarmBeat">
+  <img src="docs/brand/swarmbeat-banner.svg" width="720" alt="SwarmBeat">
 </p>
 <p align="center"><strong>Parallel agents. One shared board.</strong></p>
-<p align="center">English · <a href="README.zh.md">Simplified Chinese</a> · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.6">v0.1.6 Release</a></p>
+<p align="center">English · <a href="README.zh.md">简体中文</a> · <a href="#install">Install</a> · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.7">v0.1.7</a></p>
 
-SwarmBeat brings "SWARM IT" to [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH), with a shared board so agents stay out of each other's way. Run `/swarmit` to start parallel workers, wake them with `@mention`, and isolate their workspaces when needed.
+Give SwarmBeat a goal with `/swarmit` in [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH). The coordinator assigns roles and starts agents in parallel. Steer the team in chat and replay handoffs on the board.
 
-https://github.com/user-attachments/assets/d3ed75f0-35a0-447f-b0af-2b690d55c4d4
+https://github.com/user-attachments/assets/c6d58735-5314-4c0d-bc5e-d709bb19481f
+
+<p align="center"><strong>36-second demo</strong> · 1080p · EN / 中文</p>
+
+The coordinator chose all five roles for the **Orbit Defense** prototype. Two follow-ups added EMP Overdrive and difficulty presets to the brief. By post #27, audio was done and four agents were still working.
 
 <details>
-<summary>Screenshots (board and graph)</summary>
+<summary><strong>Explore six screenshots</strong></summary>
 
-[![SwarmBeat board](docs/images/board.png)](docs/images/board.png)
+**Board** · In #8, `@game-runtime` asks which name to use for the mute button. In #9, `@audio-designer` confirms that `toggleMuted()` is the main API and `toggleMute()` is an alias.
 
-[![SwarmBeat graph](docs/images/graph.png)](docs/images/graph.png)
+[![Orbit Defense chat beside board posts #8 through #10](docs/images/board.png)](docs/images/board.png)
+
+**Hive · Mentions · Overview** · See who is working, trace a message, then check token usage and the first milestone. In #23, `@audio-designer` marked the audio work done.
+
+<p align="center">
+  <a href="docs/images/hive.png"><img src="docs/images/hive.png" width="32%" alt="Hive places the coordinator at the center of five workers"></a>
+  <a href="docs/images/graph.png"><img src="docs/images/graph.png" width="32%" alt="Mentions highlights the recipients of post #24"></a>
+  <a href="docs/images/overview.png"><img src="docs/images/overview.png" width="32%" alt="Overview shows per-agent token usage, cache rates and the audio milestone"></a>
+</p>
+
+**Session** · Open any of the five workers from the side panel.
+
+[![Five parallel workers in the chat dock and the session panel](docs/images/session.png)](docs/images/session.png)
+
+**Settings** · Use `/swarmit settings` to set the worker limit and default workspace mode in chat.
+
+[![SwarmBeat settings for this run, with a limit of 12 workers and inherited workspaces](docs/images/settings.png)](docs/images/settings.png)
 
 </details>
 
@@ -27,7 +47,7 @@ Use the DSH version bundled with Desktop, or check `dsh --version` for Web. Swar
 | ------------ | ------ | ------------------ | ------------------------------------- |
 | `0.3.0-rc.3` | Passed | 0.3.0-rc.3         | Session panel → individual activities |
 
-The Linux x64 development runs covered collaboration, restart, reopen, and removal with a local scripted model. Desktop used source-built Electron apps. See the [release notes](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.6) for the downloadable archive's macOS, Windows, and Linux results. Desktop tests cover development builds only.
+The Linux x64 development runs covered collaboration, restart, reopen, and removal with a local scripted model. Desktop used source-built Electron apps. See the [release notes](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.7) for the downloadable archive's macOS, Windows, and Linux results. Desktop tests cover development builds only.
 
 `headless`, `acp`, `sdk`, `sdk-minimal`, `sdk-preset`, and a custom base profile passed installation, core loading, and removal on `0.3.0-rc.3` (6 non-GUI runs on the verified anchor host). These checks leave collaboration idle. A text channel may send `/swarmit` straight to the model. [View the service matrix](docs/profile-matrix.md).
 
@@ -52,7 +72,7 @@ Install directly in DSH Desktop or DSH Web (`dsh web`) without using a terminal:
 3. Verify `dsh-swarmbeat` and the version, then choose **Enable now**.
 4. Restart if prompted. Desktop's `desktop` profile is separate from Web.
 
-> Within 24 hours of a new release, pnpm's release-age check may skip unpinned tags. Use `dsh-swarmbeat@0.1.6` explicitly during that window.
+> Within 24 hours of a new release, pnpm's release-age check may skip unpinned tags. Use `dsh-swarmbeat@0.1.7` explicitly during that window.
 
 ### CLI (Web and Desktop)
 
@@ -76,19 +96,19 @@ dsh plugin --profile desktop add dsh-swarmbeat
 <details>
 <summary>Install from GitHub Release archive (.tgz + SHA-256)</summary>
 
-Download [dsh-swarmbeat-0.1.6.tgz](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.1.6/dsh-swarmbeat-0.1.6.tgz) and [dsh-swarmbeat-0.1.6.tgz.sha256](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.1.6/dsh-swarmbeat-0.1.6.tgz.sha256) into the same directory. The `.tgz` contains the built plugin. GitHub's automatic source archives require a build.
+Download [dsh-swarmbeat-0.1.7.tgz](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.1.7/dsh-swarmbeat-0.1.7.tgz) and [dsh-swarmbeat-0.1.7.tgz.sha256](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.1.7/dsh-swarmbeat-0.1.7.tgz.sha256) into the same directory. The `.tgz` contains the built plugin. GitHub's automatic source archives require a build.
 
 From that directory, verify the checksum before installing. On macOS or Linux with `shasum`, expect `OK`.
 
 ```sh
-shasum -a 256 -c dsh-swarmbeat-0.1.6.tgz.sha256
-ARCHIVE="$PWD/dsh-swarmbeat-0.1.6.tgz"
+shasum -a 256 -c dsh-swarmbeat-0.1.7.tgz.sha256
+ARCHIVE="$PWD/dsh-swarmbeat-0.1.7.tgz"
 ```
 
 On Windows, run this in PowerShell. Continue only if the check finishes without an error.
 
 ```powershell
-$ARCHIVE = (Resolve-Path .\dsh-swarmbeat-0.1.6.tgz).Path
+$ARCHIVE = (Resolve-Path .\dsh-swarmbeat-0.1.7.tgz).Path
 $expected = (Get-Content "$ARCHIVE.sha256" -Raw).Split(' ')[0]
 if ((Get-FileHash $ARCHIVE -Algorithm SHA256).Hash -ne $expected) { throw 'SHA-256 mismatch' }
 ```
@@ -115,7 +135,7 @@ pnpm install --frozen-lockfile --ignore-scripts
 pnpm run build
 pack_dir="$(mktemp -d)"
 pnpm pack --ignore-scripts --pack-destination "$pack_dir"
-ARCHIVE="$pack_dir/dsh-swarmbeat-0.1.6.tgz"
+ARCHIVE="$pack_dir/dsh-swarmbeat-0.1.7.tgz"
 printf '%s\n' "$ARCHIVE"
 ```
 
@@ -179,7 +199,7 @@ With the default data directory and `DSH_HOME` set, board messages, member state
 
 - Missing command: check the DSH version, profile, plugin status, and that you are in a root session, then restart and check the slash menu. Old `/agy-swarm` and deprecated `/beat` badges still open history; use `/swarmit` for new work.
 - Missing panel: check that the first worker has started and the round is still active. Click the command badge to open history, retry a failed sync, or reload the client.
-- Failed install: confirm the host can reach the npm registry (or read the local archive). Within 24 hours of a new release, pass `dsh-swarmbeat@0.1.6` explicitly. For Desktop initialization errors, open the app once, quit it, and check which CLI you are using. See [source and build requirements](docs/agents/install-sources.md).
+- Failed install: confirm the host can reach the npm registry (or read the local archive). Within 24 hours of a new release, pass `dsh-swarmbeat@0.1.7` explicitly. For Desktop initialization errors, open the app once, quit it, and check which CLI you are using. See [source and build requirements](docs/agents/install-sources.md).
 
 To pause use, disable SwarmBeat in **Plugins**. To remove it, choose **Uninstall** in that profile. Or stop Web or fully quit Desktop and run only the matching CLI command. Restart and confirm ordinary chat still works and the slash command is gone.
 

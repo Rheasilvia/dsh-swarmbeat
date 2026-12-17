@@ -1,20 +1,170 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="720" height="180" viewBox="0 0 960 240">
-<title>SwarmBeat</title>
-<rect x="1" y="1" width="958" height="238" rx="24" fill="#13161E" stroke="#2A3040" stroke-width="2"/>
-<g transform="translate(70.7 35.1) scale(0.85)">
-<g transform="translate(15 24) scale(1.52)" fill="#F4F5FA"><g transform="translate(2 3)"><g transform="rotate(-28 49 62)"><path d="M36 35C25 27 16 6 30 1Q48 -5 47 35ZM51 35C53 5 78 2 78 16Q78 27 63 35Z"/>
-<path fill-rule="evenodd" d="M5 62Q18 40 39 40H70A22 22 0 0 1 70 84H39Q18 84 5 62ZM81 60A4.4 4.4 0 1 1 72.2 60A4.4 4.4 0 1 1 81 60Z"/>
-<path fill="#FFB81F" d="M31 41Q21 62 31 83Q34 84 39 84H45Q35 62 45 40H39Q34 40 31 41ZM54 40Q44 62 54 84H67Q57 62 67 40Z"/></g></g></g>
-<g transform="translate(191 50)" fill="#F4F5FA" fill-rule="evenodd">
-<path transform="translate(0 0)" d="M76 18 62 26C57 18 49 14 39 14C28 14 22 19 22 26C22 34 30 36 45 40C66 45 78 52 78 70C78 89 62 102 39 102C19 102 6 93 0 79L15 71C20 82 29 86 41 86C53 86 60 81 60 73C60 65 53 62 37 58C18 53 4 47 4 28C4 10 19-2 40-2Q65-2 76 18Z"/>
-<path transform="translate(80 0)" d="M0 28H18L31 77 46 28H61L76 77 89 28H106L84 100H68L53 53 38 100H22Z"/>
-<path transform="translate(188 0)" d="M58 28H74V100H58V90C53 98 44 102 34 102C14 102 0 86 0 64C0 42 14 26 34 26C44 26 53 30 58 38ZM58 64C58 50.5 49 41 37.5 41C25.5 41 17 50.5 17 64C17 77.5 25.5 87 37.5 87C49 87 58 77.5 58 64Z"/>
-<path transform="translate(276 0)" d="M0 28H16V42Q22 25 44 27V44C28 43 17 50 17 67V100H0Z"/>
-<path transform="translate(329 0)" d="M0 28H16V37Q23 26 38 26Q54 26 60 39Q68 26 85 26C101 26 111 37 111 55V100H94V58C94 47 89 41 80 41C70 41 64 48 64 60V100H47V58C47 47 42 41 33 41C23 41 17 48 17 60V100H0Z"/>
-<path transform="translate(456 0)" d="M0 0H41C61 0 73 10 73 27Q73 40 61 47Q78 53 78 71C78 89 65 100 44 100H0ZM18 15V41H39C49 41 55 36 55 28C55 20 49 15 39 15ZM18 56V85H42C53 85 60 80 60 70C60 61 53 56 42 56Z"/>
-<path transform="translate(541 0)" d="M17 70C19 81 26 88 39 88Q52 88 58 78L71 85Q61 102 38 102C16 102 0 86 0 64C0 42 16 26 37 26C59 26 73 42 73 64L72.5 70ZM17 57H56C54 46.5 47 40 37 40C27 40 19 46 17 57Z"/>
-<path transform="translate(622 0)" d="M58 28H74V100H58V90C53 98 44 102 34 102C14 102 0 86 0 64C0 42 14 26 34 26C44 26 53 30 58 38ZM58 64C58 50.5 49 41 37.5 41C25.5 41 17 50.5 17 64C17 77.5 25.5 87 37.5 87C49 87 58 77.5 58 64Z"/>
-<path transform="translate(704 0)" d="M12 9 29 4V28H49V43H29V75C29 84 34 87 41 86L49 85V99C46 100 41 101 35 101C20 101 12 93 12 77V43H0V28H12Z"/>
-</g>
-</g>
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="180" viewBox="0 0 1200 300">
+  <title>SwarmBeat</title>
+  <desc>A coordinator and five bees exchange messages along a shared pulse. Each bee wears its SwarmBeat role badge.</desc>
+  <rect x="1" y="1" width="1198" height="298" rx="24" fill="#13161E" stroke="#2A3040" stroke-width="2"/>
+  <g transform="translate(70 151) scale(1.04 1.04)" fill="#242939" stroke="#3C4151" stroke-width="1.6">
+    <polygon opacity=".55" points="-54,0 -27,-46.8 27,-46.8 54,0 27,46.8 -27,46.8"/>
+    <polygon opacity=".7" points="33,-52 60,-98.8 114,-98.8 141,-52 114,-5.2 60,-5.2"/>
+    <polygon opacity=".8" points="33,52 60,5.2 114,5.2 141,52 114,98.8 60,98.8"/>
+    <polygon opacity=".35" points="120,0 147,-46.8 201,-46.8 228,0 201,46.8 147,46.8"/>
+  </g>
+  <g transform="translate(1128 150) scale(-1.04 1.04)" fill="#242939" stroke="#3C4151" stroke-width="1.6">
+    <polygon opacity=".55" points="-54,0 -27,-46.8 27,-46.8 54,0 27,46.8 -27,46.8"/>
+    <polygon opacity=".7" points="33,-52 60,-98.8 114,-98.8 141,-52 114,-5.2 60,-5.2"/>
+    <polygon opacity=".8" points="33,52 60,5.2 114,5.2 141,52 114,98.8 60,98.8"/>
+    <polygon opacity=".35" points="120,0 147,-46.8 201,-46.8 228,0 201,46.8 147,46.8"/>
+  </g>
+  <g transform="translate(150 150)" fill="#FFB32F" opacity="1">
+    <ellipse rx="146" ry="146" opacity="0.017"/>
+    <ellipse rx="134" ry="134" opacity="0.017"/>
+    <ellipse rx="122" ry="122" opacity="0.017"/>
+    <ellipse rx="110" ry="110" opacity="0.017"/>
+    <ellipse rx="98" ry="98" opacity="0.017"/>
+    <ellipse rx="85" ry="85" opacity="0.017"/>
+    <ellipse rx="73" ry="73" opacity="0.017"/>
+    <ellipse rx="61" ry="61" opacity="0.017"/>
+    <ellipse rx="49" ry="49" opacity="0.017"/>
+    <ellipse rx="37" ry="37" opacity="0.017"/>
+  </g>
+  <g transform="translate(1050 150)" fill="#7F93EA" opacity="1">
+    <ellipse rx="146" ry="146" opacity="0.019"/>
+    <ellipse rx="134" ry="134" opacity="0.019"/>
+    <ellipse rx="122" ry="122" opacity="0.019"/>
+    <ellipse rx="110" ry="110" opacity="0.019"/>
+    <ellipse rx="98" ry="98" opacity="0.019"/>
+    <ellipse rx="85" ry="85" opacity="0.019"/>
+    <ellipse rx="73" ry="73" opacity="0.019"/>
+    <ellipse rx="61" ry="61" opacity="0.019"/>
+    <ellipse rx="49" ry="49" opacity="0.019"/>
+    <ellipse rx="37" ry="37" opacity="0.019"/>
+  </g>
+  <g fill="#C6D0ED" opacity=".44">
+    <circle cx="64" cy="42" r="2"/>
+    <circle cx="342" cy="35" r="2.4"/>
+    <circle cx="324" cy="50" r="1.5"/>
+    <circle cx="801" cy="36" r="2"/>
+    <circle cx="715" cy="259" r="2.5"/>
+    <circle cx="557" cy="263" r="2"/>
+    <circle cx="1154" cy="213" r="2"/>
+    <circle cx="511" cy="82" r="2.7"/>
+  </g>
+  <g transform="translate(177 151) scale(1.43 1.43)">
+    <g transform="rotate(-28 0 10) translate(-49 -52)" fill="#F4F5FA">
+      <path fill="#F4F5FA" d="M36 35C25 27 16 6 30 1Q48 -5 47 35ZM51 35C53 5 78 2 78 16Q78 27 63 35Z"/>
+      <path fill-rule="evenodd" d="M5 62Q18 40 39 40H70A22 22 0 0 1 70 84H39Q18 84 5 62ZM81 60A4.4 4.4 0 1 1 72.2 60A4.4 4.4 0 1 1 81 60Z"/>
+      <path fill="#FFB81F" d="M31 41Q21 62 31 83Q34 84 39 84H45Q35 62 45 40H39Q34 40 31 41ZM54 40Q44 62 54 84H67Q57 62 67 40Z"/>
+    </g>
+    <g transform="translate(-50 -48) scale(1.1)" fill="none">
+      <circle cx="74" cy="74" r="18" fill="#FFB81F" stroke="#13161E" stroke-width="7.5" paint-order="stroke"/>
+      <path d="M65.8 81.2H82.2L83.8 72L78.3 75.4L74 69L69.7 75.4L64.2 72Z" fill="#13161E" stroke="#13161E" stroke-width="1.2" stroke-linejoin="round"/>
+      <circle cx="64" cy="70.8" r="2" fill="#13161E"/>
+      <circle cx="74" cy="67.6" r="2.2" fill="#13161E"/>
+      <circle cx="84" cy="70.8" r="2" fill="#13161E"/>
+    </g>
+  </g>
+  <g fill="none" stroke-linecap="round">
+    <path d="M8 161Q109 298 368 236L492 223H541L558 204L575 244L596 195L615 223H692C820 223 905 267 1023 198S1117 64 1193 88" stroke="#D3A456" stroke-width="3.4" stroke-linejoin="round"/>
+    <path d="M64 241Q211 281 366 249M771 250C938 288 1084 225 1146 145M104 69Q125 69 142 64M189 68C304 118 443-10 771 65Q876 93 971 72M1050 51L1101 36" stroke="#917646" stroke-width="3" stroke-dasharray="2 10"/>
+    <path d="M221 69C389 97 482-5 755 50Q901 85 971 60M1051 42L1104 23M694 209C811 202 903 256 1013 188S1110 52 1194 71" stroke="#343949" stroke-width="2"/>
+  </g>
+  <g transform="translate(352 238)">
+    <circle r="16" fill="#ED8C21" opacity=".09"/>
+    <circle r="10" fill="#FFB030" opacity=".16"/>
+    <circle r="5" fill="#FFCC63"/>
+    <circle r="2.6" fill="#FFF1CC"/>
+  </g>
+  <g transform="translate(829 237)">
+    <circle r="16" fill="#ED8C21" opacity=".09"/>
+    <circle r="10" fill="#FFB030" opacity=".16"/>
+    <circle r="5" fill="#FFCC63"/>
+    <circle r="2.6" fill="#FFF1CC"/>
+  </g>
+  <g transform="translate(465 48)">
+    <circle r="16" fill="#ED8C21" opacity=".09"/>
+    <circle r="10" fill="#FFB030" opacity=".16"/>
+    <circle r="5" fill="#FFCC63"/>
+    <circle r="2.6" fill="#FFF1CC"/>
+  </g>
+  <path transform="translate(278 68) scale(0.8)" fill="#FFDF96" d="M0-11Q1-1 9 0Q1 1 0 11Q-1 1-9 0Q-1-1 0-11Z"/>
+  <path transform="translate(967 49) scale(0.76)" fill="#FFDF96" d="M0-11Q1-1 9 0Q1 1 0 11Q-1 1-9 0Q-1-1 0-11Z"/>
+  <path transform="translate(283 220) scale(0.75)" fill="#FFDF96" d="M0-11Q1-1 9 0Q1 1 0 11Q-1 1-9 0Q-1-1 0-11Z"/>
+  <path transform="translate(738 258) scale(0.55)" fill="#FFDF96" d="M0-11Q1-1 9 0Q1 1 0 11Q-1 1-9 0Q-1-1 0-11Z"/>
+  <path transform="translate(47 129) scale(0.6)" fill="#FFDF96" d="M0-11Q1-1 9 0Q1 1 0 11Q-1 1-9 0Q-1-1 0-11Z"/>
+  <g transform="translate(64 64) scale(0.71 0.71)">
+    <g transform="rotate(-10 0 10) translate(-49 -52)" fill="#98BEF1">
+      <path fill="#C9E2FF" d="M36 35C25 27 16 6 30 1Q48 -5 47 35ZM51 35C53 5 78 2 78 16Q78 27 63 35Z"/>
+      <path fill-rule="evenodd" d="M5 62Q18 40 39 40H70A22 22 0 0 1 70 84H39Q18 84 5 62ZM81 60A4.4 4.4 0 1 1 72.2 60A4.4 4.4 0 1 1 81 60Z"/>
+      <path fill="#497BC0" d="M31 41Q21 62 31 83Q34 84 39 84H45Q35 62 45 40H39Q34 40 31 41ZM54 40Q44 62 54 84H67Q57 62 67 40Z"/>
+    </g>
+    <g transform="translate(-50 -48) scale(1.1)" fill="none">
+      <circle cx="74" cy="74" r="18" fill="#98BEF1" stroke="#13161E" stroke-width="7.5" paint-order="stroke"/>
+      <path d="M74 65.2V82.8M66.4 69.6L81.6 78.4M81.6 69.6L66.4 78.4" stroke="#13161E" stroke-width="4.4" stroke-linecap="round"/>
+      <circle cx="74" cy="74" r="6.8" fill="#13161E"/>
+      <circle cx="74" cy="74" r="3.1" fill="#98BEF1"/>
+    </g>
+  </g>
+  <g transform="translate(89 235) scale(0.78 0.78)">
+    <g transform="rotate(-26 0 10) translate(-49 -52)" fill="#83D7DC">
+      <path fill="#B5ECEE" d="M36 35C25 27 16 6 30 1Q48 -5 47 35ZM51 35C53 5 78 2 78 16Q78 27 63 35Z"/>
+      <path fill-rule="evenodd" d="M5 62Q18 40 39 40H70A22 22 0 0 1 70 84H39Q18 84 5 62ZM81 60A4.4 4.4 0 1 1 72.2 60A4.4 4.4 0 1 1 81 60Z"/>
+      <path fill="#3A98A7" d="M31 41Q21 62 31 83Q34 84 39 84H45Q35 62 45 40H39Q34 40 31 41ZM54 40Q44 62 54 84H67Q57 62 67 40Z"/>
+    </g>
+    <g transform="translate(-50 -48) scale(1.1)" fill="none">
+      <circle cx="74" cy="74" r="18" fill="#83D7DC" stroke="#13161E" stroke-width="7.5" paint-order="stroke"/>
+      <path d="M62.5 74H67.8L71.4 66L76.6 82L80.2 74H85.5" stroke="#13161E" stroke-width="3.1" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+  </g>
+  <g transform="translate(1019 67) scale(-0.78 0.78)">
+    <g transform="rotate(-9 0 10) translate(-49 -52)" fill="#C1AFF5">
+      <path fill="#E5DCFF" d="M36 35C25 27 16 6 30 1Q48 -5 47 35ZM51 35C53 5 78 2 78 16Q78 27 63 35Z"/>
+      <path fill-rule="evenodd" d="M5 62Q18 40 39 40H70A22 22 0 0 1 70 84H39Q18 84 5 62ZM81 60A4.4 4.4 0 1 1 72.2 60A4.4 4.4 0 1 1 81 60Z"/>
+      <path fill="#856BCE" d="M31 41Q21 62 31 83Q34 84 39 84H45Q35 62 45 40H39Q34 40 31 41ZM54 40Q44 62 54 84H67Q57 62 67 40Z"/>
+    </g>
+    <g transform="translate(-50 -48) scale(1.1) translate(148 0) scale(-1 1)" fill="none">
+      <circle cx="74" cy="74" r="18" fill="#C1AFF5" stroke="#13161E" stroke-width="7.5" paint-order="stroke"/>
+      <g transform="rotate(45 74 74)">
+        <rect x="68.5" y="62.4" width="11" height="4" rx="1.2" fill="#13161E"/>
+        <path d="M69 68.2H79L81.6 73.4L74 84.8L66.4 73.4Z" fill="#13161E" stroke="#13161E" stroke-width="0.9" stroke-linejoin="round"/>
+        <circle cx="74" cy="75.2" r="2.1" fill="#C1AFF5"/>
+        <path d="M74 76V85.2" stroke="#C1AFF5" stroke-width="2.1" stroke-linecap="round"/>
+      </g>
+    </g>
+  </g>
+  <g transform="translate(1108 150) scale(-1.22 1.22)">
+    <g transform="rotate(-23 0 10) translate(-49 -52)" fill="#92DCBB">
+      <path fill="#C1F1DE" d="M36 35C25 27 16 6 30 1Q48 -5 47 35ZM51 35C53 5 78 2 78 16Q78 27 63 35Z"/>
+      <path fill-rule="evenodd" d="M5 62Q18 40 39 40H70A22 22 0 0 1 70 84H39Q18 84 5 62ZM81 60A4.4 4.4 0 1 1 72.2 60A4.4 4.4 0 1 1 81 60Z"/>
+      <path fill="#3FA586" d="M31 41Q21 62 31 83Q34 84 39 84H45Q35 62 45 40H39Q34 40 31 41ZM54 40Q44 62 54 84H67Q57 62 67 40Z"/>
+    </g>
+    <g transform="translate(-50 -48) scale(1.1) translate(148 0) scale(-1 1)" fill="none">
+      <circle cx="74" cy="74" r="18" fill="#92DCBB" stroke="#13161E" stroke-width="7.5" paint-order="stroke"/>
+      <path d="M74 63.4L83.4 66.9V73.8C83.4 79.4 79.4 83.2 74 85.2C68.6 83.2 64.6 79.4 64.6 73.8V66.9Z" fill="#13161E"/>
+      <path d="M69.6 74.2L72.8 77.4L78.8 71" stroke="#92DCBB" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+  </g>
+  <g transform="translate(1012 238) scale(-0.75 0.75)">
+    <g transform="rotate(-23 0 10) translate(-49 -52)" fill="#FFC499">
+      <path fill="#FFE0C2" d="M36 35C25 27 16 6 30 1Q48 -5 47 35ZM51 35C53 5 78 2 78 16Q78 27 63 35Z"/>
+      <path fill-rule="evenodd" d="M5 62Q18 40 39 40H70A22 22 0 0 1 70 84H39Q18 84 5 62ZM81 60A4.4 4.4 0 1 1 72.2 60A4.4 4.4 0 1 1 81 60Z"/>
+      <path fill="#E27C48" d="M31 41Q21 62 31 83Q34 84 39 84H45Q35 62 45 40H39Q34 40 31 41ZM54 40Q44 62 54 84H67Q57 62 67 40Z"/>
+    </g>
+    <g transform="translate(-50 -48) scale(1.1) translate(148 0) scale(-1 1)" fill="none">
+      <circle cx="74" cy="74" r="18" fill="#FFC499" stroke="#13161E" stroke-width="7.5" paint-order="stroke"/>
+      <path d="M74 65.2V82.8M66.4 69.6L81.6 78.4M81.6 69.6L66.4 78.4" stroke="#13161E" stroke-width="4.4" stroke-linecap="round"/>
+      <circle cx="74" cy="74" r="6.8" fill="#13161E"/>
+      <circle cx="74" cy="74" r="3.1" fill="#FFC499"/>
+    </g>
+  </g>
+  <g fill-rule="evenodd" transform="translate(296 87) scale(0.8276729559748428 0.95) skewX(-9)">
+    <path transform="translate(0)" fill="#F4F5FA" d="M82 23C75 7 62-2 42-2C17-2 4 11 4 29C4 44 14 53 37 59C56 64 59 66 59 73C59 79 53 83 42 83C30 83 21 76 19 68L0 76C5 92 21 102 41 102C66 102 82 91 82 71C82 55 72 47 49 41C30 36 26 34 26 27C26 21 32 17 41 17C50 17 57 21 61 29Z"/>
+    <path transform="translate(84)" fill="#F4F5FA" d="M0 29H22L33 73L46 36Q49 28 57 28Q65 28 68 36L81 73L90 39Q93 29 103 29H114L93 92Q90 102 82 102H80Q72 102 69 93L57 60L45 93Q42 102 34 102H32Q24 102 21 92Z"/>
+    <path transform="translate(196)" fill="#F4F5FA" d="M57 36Q64 26 79 29V100H59V92Q51 102 36 102C15 102 1 86 1 64C1 42 16 27 36 27Q50 27 57 36ZM58 64A18 19 0 1 1 22 64A18 19 0 1 1 58 64Z"/>
+    <path transform="translate(285)" fill="#F4F5FA" d="M0 100V29H20V41Q29 26 52 28L46 49H40Q22 49 22 70V89Q22 100 11 100Z"/>
+    <path transform="translate(344)" fill="#F4F5FA" d="M0 29H20V36Q28 27 41 27Q57 27 62 40C69 31 78 27 89 27C108 27 117 39 117 58V100H106Q95 100 95 89V61Q95 46 83 46Q69 46 69 63V100H48V61Q48 46 36 46Q22 46 22 63V100H0Z"/>
+    <path transform="translate(476)" fill="#FFC454" d="M0 100V12Q0 0 13 0H46C65 0 78 10 78 26Q78 39 67 47C77 50 84 59 84 71C84 90 70 100 49 100ZM22 19V40H44C52 40 56 36 56 29S51 19 44 19ZM22 58V81H47C56 81 61 77 61 69S56 58 47 58Z"/>
+    <path transform="translate(564)" fill="#FFC454" d="M23 73Q27 85 42 85Q54 85 61 77L75 88Q64 102 41 102C17 102 1 87 1 65C1 43 17 27 40 27C65 27 79 44 76 72ZM22 58H56Q54 44 40 44Q26 44 22 58Z"/>
+    <path transform="translate(644)" fill="#FFC454" d="M57 36Q64 26 79 29V100H59V92Q51 102 36 102C15 102 1 86 1 64C1 42 16 27 36 27Q50 27 57 36ZM58 64A18 19 0 1 1 22 64A18 19 0 1 1 58 64Z"/>
+    <path transform="translate(727)" fill="#FFC454" d="M16 29V20Q16 6 38 5V29H65Q63 47 48 47H38V70Q38 86 62 79L61 96C37 107 16 100 16 78V47H4V29Z"/>
+    <path fill="#FFDE92" d="M775 17Q778-8 802-9Q798 12 775 17ZM768 15Q759-1 770-14Q783-8 768 15Z"/>
+  </g>
 </svg>

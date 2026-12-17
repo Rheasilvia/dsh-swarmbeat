@@ -1,0 +1,122 @@
+.usageWrap {
+  position: relative;
+  width: 100%;
+  max-width: 100%;
+}
+
+.overallRow {
+  margin-top: 6px;
+}
+
+.workstreamRow {
+  margin-top: 7px;
+}
+
+.usageRow {
+  gap: 6px;
+}
+
+.usageTrigger {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 0;
+  border: 0;
+  border-radius: var(--swarm-radius-sm);
+  background: transparent;
+  color: var(--swarm-label-2);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+  transition-property: color;
+  transition-duration: 120ms;
+  transition-timing-function: ease-out;
+}
+
+.usageTrigger:hover,
+.usageTrigger:focus-visible {
+  color: var(--swarm-label-1);
+}
+
+.unavailableTrigger,
+.loadingText {
+  font-size: 11px;
+  color: var(--swarm-label-3);
+}
+
+.badge {
+  padding: 1px 6px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.sharedBadge {
+  background: var(--swarm-accent-bg);
+  color: var(--swarm-accent);
+}
+
+.partialBadge {
+  background: color-mix(in srgb, var(--swarm-warn) 16%, transparent);
+  color: var(--swarm-warn-label);
+}
+
+.popover {
+  position: absolute;
+  left: 0;
+  top: calc(100% + 4px);
+  z-index: 20;
+  width: max-content;
+  min-width: 185px;
+  max-width: 100%;
+  padding: 8px 10px;
+  box-sizing: border-box;
+  border-radius: var(--swarm-radius-md);
+  border: 0.5px solid var(--swarm-border-2);
+  background: var(--swarm-surface-2);
+  color: var(--swarm-label-1);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.14);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.breakdownList {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 10px;
+  margin: 0;
+}
+
+.breakdownList dt {
+  color: var(--swarm-label-2);
+}
+
+.breakdownList dd {
+  margin: 0;
+  text-align: right;
+  font-weight: 600;
+}
+
+.roleList {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 0.5px solid var(--swarm-border-1);
+}
+
+.popoverNote {
+  margin: 6px 0 0;
+  padding-top: 6px;
+  border-top: 0.5px solid var(--swarm-border-1);
+  color: var(--swarm-label-2);
+  font-size: 10.5px;
+  line-height: 1.4;
+  text-wrap: pretty;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .usageTrigger {
+    transition: none;
+  }
+}

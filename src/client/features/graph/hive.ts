@@ -1,0 +1,295 @@
+import {
+  isCoordinatorMember,
+  type DecoratedBoardMessage,
+  type SwarmGraphSnapshot,
+  type SwarmMemberView,
+  type SwarmOverviewView,
+  type SwarmProjectionSnapshot,
+} from '@shared'
+import { extractLeadingBoardStatusTag } from '@client/domain/board-wake-parser'
+import {
+  resolveMemberDisplayRole,
+  resolveMemberDisplayState,
+  type MemberDisplayRole,
+  type MemberDisplayState,
+} from '@client/domain/member-display'
+import { isEligibleWorkstreamOwner, matchWorkstreamOwners } from '@client/domain/workstream-owners'
+
+export type HiveGroupState = 'done' | 'active' | 'blocked' | 'queued'
+
+export interface HiveMemberItem {
+  readonly id: string
+  readonly displayName: string
+  readonly displayRole: MemberDisplayRole
+  readonly displayState: MemberDisplayState
+  readonly killed: boolean
+  readonly isSending: boolean
+}
+
+export interface HiveGroup {
+  readonly id: string
+  readonly title: string
+  readonly state: HiveGroupState
+  readonly doneCount: number
+  readonly totalCount: number
+  readonly members: readonly HiveMemberItem[]
+  readonly latestSeq: number | null
+  readonly isSending: boolean
+}
+
+export interface HiveSummary {
+  readonly coordinatorId: string | null
+  readonly coordinatorName: string
+  readonly groups: readonly HiveGroup[]
+  readonly doneGroups: number
+  readonly totalGroups: number
+  readonly doneTasks: number
+  readonly totalTasks: number
+}
+
+export interface DeriveHiveSummaryInput {
+  readonly snapshot: SwarmProjectionSnapshot | null
+  readonly messages: readonly DecoratedBoardMessage[]
+  readonly fallbackGraph?: SwarmGraphSnapshot
+  readonly overview: SwarmOverviewView | null
+  readonly cursorIndex: number
+}
+
+function groupStateFromMembers(
+  members: readonly HiveMemberItem[],
+  explicitState?: SwarmOverviewView['workstreams'][number]['state'],
+): HiveGroupState {
+  if (explicitState === 'done') return 'done'
+  if (explicitState === 'blocked' || explicitState === 'failed') return 'blocked'
+  if (explicitState === 'active' || explicitState === 'review') return 'active'
+  if (explicitState === 'queued') return 'queued'
+  if (members.length > 0 && members.every((m) => m.displayState === 'done' || m.killed)) {
+    return 'done'
+  }
+  if (members.some((m) => m.displayState === 'paused')) return 'blocked'
+  if (members.some((m) => m.displayState === 'working')) return 'active'
+  return 'queued'
+}
+
+function resolveActiveNonDefaultChannel(
+  member: Pick<SwarmMemberView, 'channels' | 'home_channel'>,
+  archivedChannels: ReadonlySet<string>,
+): string {
+  for (const raw of member.channels) {
+    const trimmed = raw.trim()
+    const lower = trimmed.toLowerCase()
+    if (lower.length > 0 && lower !== 'main' && !archivedChannels.has(lower)) {
+      return trimmed
+    }
+  }
+  const home = member.home_channel.trim()
+  const homeLower = home.toLowerCase()
+  if (homeLower.length > 0 && homeLower !== 'main' && !archivedChannels.has(homeLower)) {
+    return home
+  }
+  return 'main'
+}
+
+function createIndividualGroup(
+  item: HiveMemberItem,
+  latestSeqByMember: ReadonlyMap<string, number>,
+): HiveGroup {
+  const doneCount = item.displayState === 'done' || item.killed ? 1 : 0
+  return {
+    id: `hex-${item.id}`,
+    title: item.displayName,
+    state: groupStateFromMembers([item]),
+    doneCount,
+    totalCount: 1,
+    members: [item],
+    latestSeq: latestSeqByMember.get(item.id) ?? null,
+    isSending: item.isSending,
+  }
+}
+
+function latestSeqForMembers(
+  members: readonly HiveMemberItem[],
+  latestSeqByMember: ReadonlyMap<string, number>,
+): number | null {
+  let latestSeq: number | null = null
+  for (const member of members) {
+    const seq = latestSeqByMember.get(member.id)
+    if (seq !== undefined && (latestSeq === null || seq > latestSeq)) {
+      latestSeq = seq
+    }
+  }
+  return latestSeq
+}
+
+export function deriveHiveSummary({
+  snapshot,
+  messages,
+  fallbackGraph,
+  overview,
+  cursorIndex,
+}: DeriveHiveSummaryInput): HiveSummary {
+  const clamped = Math.max(0, Math.min(messages.length, Math.trunc(cursorIndex)))
+  const visible = messages.slice(0, clamped)
+  const isAtLive = clamped === messages.length
+  const currentSender = visible[visible.length - 1]?.agent.toLowerCase() ?? null
+
+  const doneByVisible = new Set<string>()
+  const latestSeqByMember = new Map<string, number>()
+  for (const msg of visible) {
+    const author = msg.agent.toLowerCase()
+    latestSeqByMember.set(author, msg.seq)
+    if (extractLeadingBoardStatusTag(msg.text).statusTag === '[done]') {
+      doneByVisible.add(author)
+    }
+  }
+
+  const archivedChannels = new Set<string>()
+  if (snapshot !== null) {
+    for (const ch of snapshot.channels) {
+      if (ch.archived) {
+        archivedChannels.add(ch.name.trim().toLowerCase())
+      }
+    }
+  }
+
+  const sourceMembers: readonly Pick<
+    SwarmMemberView,
+    'name' | 'role' | 'state' | 'finished' | 'paused' | 'killed' | 'channels' | 'home_channel'
+  >[] =
+    snapshot !== null
+      ? snapshot.members
+      : (fallbackGraph?.nodes ?? []).map((node) => ({
+          name: node.id,
+          role: node.role,
+          state: node.state,
+          finished: false,
+          paused: false,
+          killed: node.state === 'killed',
+          channels: ['main'],
+          home_channel: 'main',
+        }))
+
+  const coordinator = sourceMembers.find((member) => isCoordinatorMember(member)) ?? null
+  const coordinatorId = coordinator !== null ? coordinator.name.toLowerCase() : null
+  const coordinatorName = coordinator !== null ? coordinator.name : 'coordinator'
+
+  const workers = sourceMembers.filter(
+    (member) => member.name.trim().toLowerCase() !== 'system' && isEligibleWorkstreamOwner(member),
+  )
+
+  const workerMap = new Map<string, HiveMemberItem>()
+  const workerChannelMap = new Map<string, string>()
+
+  for (const member of workers) {
+    const id = member.name.toLowerCase()
+    if (workerMap.has(id)) continue
+    const baseState = resolveMemberDisplayState(member)
+    const displayState: MemberDisplayState = !isAtLive
+      ? doneByVisible.has(id)
+        ? 'done'
+        : currentSender === id
+          ? 'working'
+          : member.killed && baseState === 'killed'
+            ? 'killed'
+            : 'waiting'
+      : baseState
+
+    workerMap.set(id, {
+      id,
+      displayName: member.name,
+      displayRole: resolveMemberDisplayRole(member),
+      displayState,
+      killed: member.killed,
+      isSending: currentSender === id,
+    })
+    workerChannelMap.set(id, resolveActiveNonDefaultChannel(member, archivedChannels))
+  }
+
+  const groups: HiveGroup[] = []
+
+  if (overview !== null && overview.workstreams.length > 0) {
+    const assigned = new Set<string>()
+    for (const ws of overview.workstreams) {
+      const matched = matchWorkstreamOwners(ws, workers)
+      const members: HiveMemberItem[] = []
+      for (const owner of matched) {
+        const id = owner.name.toLowerCase()
+        const item = workerMap.get(id)
+        if (item !== undefined) {
+          members.push(item)
+          assigned.add(id)
+        }
+      }
+      const doneFromMembers = members.filter((m) => m.displayState === 'done' || m.killed).length
+      const doneCount = isAtLive && ws.progress !== undefined ? ws.progress.done : doneFromMembers
+      const totalCount =
+        isAtLive && ws.progress !== undefined ? ws.progress.total : Math.max(1, members.length)
+      groups.push({
+        id: ws.id,
+        title: ws.short.title,
+        state: groupStateFromMembers(members, isAtLive ? ws.state : undefined),
+        doneCount,
+        totalCount,
+        members,
+        latestSeq: latestSeqForMembers(members, latestSeqByMember),
+        isSending: members.some((m) => m.isSending),
+      })
+    }
+
+    for (const [id, item] of workerMap) {
+      if (!assigned.has(id)) {
+        groups.push(createIndividualGroup(item, latestSeqByMember))
+      }
+    }
+  } else {
+    const hasNonMainChannel = [...workerChannelMap.values()].some((ch) => ch !== 'main')
+    if (hasNonMainChannel) {
+      const byChannel = new Map<string, { display: string; members: HiveMemberItem[] }>()
+      for (const [id, item] of workerMap) {
+        const ch = workerChannelMap.get(id) ?? 'main'
+        if (ch === 'main') {
+          groups.push(createIndividualGroup(item, latestSeqByMember))
+        } else {
+          const chKey = ch.toLowerCase()
+          const existing = byChannel.get(chKey)
+          if (existing !== undefined) {
+            existing.members.push(item)
+          } else {
+            byChannel.set(chKey, { display: ch, members: [item] })
+          }
+        }
+      }
+      for (const [chKey, entry] of byChannel) {
+        const doneCount = entry.members.filter((m) => m.displayState === 'done' || m.killed).length
+        groups.push({
+          id: `ch-${chKey}`,
+          title: `#${entry.display}`,
+          state: groupStateFromMembers(entry.members),
+          doneCount,
+          totalCount: entry.members.length,
+          members: entry.members,
+          latestSeq: latestSeqForMembers(entry.members, latestSeqByMember),
+          isSending: entry.members.some((m) => m.isSending),
+        })
+      }
+    } else {
+      for (const item of workerMap.values()) {
+        groups.push(createIndividualGroup(item, latestSeqByMember))
+      }
+    }
+  }
+
+  const doneGroups = groups.filter((g) => g.state === 'done').length
+  const doneTasks = groups.reduce((sum, g) => sum + g.doneCount, 0)
+  const totalTasks = groups.reduce((sum, g) => sum + g.totalCount, 0)
+
+  return {
+    coordinatorId,
+    coordinatorName,
+    groups,
+    doneGroups,
+    totalGroups: groups.length,
+    doneTasks,
+    totalTasks,
+  }
+}

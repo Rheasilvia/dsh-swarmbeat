@@ -42,6 +42,18 @@ describe('built DSH bundles', () => {
     expect(bundleSource).not.toContain('playground.overviewSampleError')
     expect(bundleSource).not.toContain('SwarmBeat UI Playground')
     expect(bundleSource).not.toContain('axe-core')
+    expect(bundleSource).not.toContain('dangerouslySetInnerHTML')
+    expect(bundleSource).not.toContain('/* @__PURE__ */')
+    expect(bundleSource).toContain('swarmbeat-bee-')
+    for (const title of [
+      'Worker Bee',
+      'Coordinator Bee',
+      'Verifier Bee',
+      'Monitor Bee',
+      'Narrator Bee',
+    ]) {
+      expect(bundleSource).toContain(title)
+    }
 
     const registrations: LoadedModuleRegistration[] = []
     const requestedModules: string[] = []
@@ -119,6 +131,7 @@ describe('built DSH bundles', () => {
           useDeferredValue: (val: unknown) => val,
           useEffect: () => undefined,
           useId: () => 'mock-id',
+          useLayoutEffect: () => undefined,
           useMemo: (fn: () => unknown) => fn(),
           useReducer: (_reducer: unknown, initial: unknown) => [initial, () => undefined],
           useRef: (initial: unknown) => ({ current: initial }),
@@ -196,6 +209,7 @@ describe('built DSH bundles', () => {
 
     const iconPath = 'src/client/components/SwarmIcons.module.css'
     expect(metadata?.stylesheets?.[iconPath]).toBeDefined()
+    expect(metadata?.stylesheets?.['src/client/components/MemberAvatar.module.css']).toBeDefined()
     const cssEntries = Object.values(metadata?.stylesheets ?? {})
     expect(cssEntries.length).toBeGreaterThan(0)
     const firstCss = cssEntries[0]?.text() ?? ''
@@ -259,7 +273,7 @@ describe('built DSH bundles', () => {
       readonly maxGzipBytes: number
     }> = [
       { path: 'lib/index.js', maxRawBytes: 270_000, maxGzipBytes: 76_000 },
-      { path: 'lib/client.js', maxRawBytes: 265_000, maxGzipBytes: 68_000 },
+      { path: 'lib/client.js', maxRawBytes: 272_000, maxGzipBytes: 72_500 },
       { path: 'lib/commands.js', maxRawBytes: 2_000, maxGzipBytes: 1_000 },
       { path: 'lib/tools.js', maxRawBytes: 256, maxGzipBytes: 256 },
     ]
@@ -279,6 +293,24 @@ describe('built DSH bundles', () => {
     const svgContent = readFileSync(assetsIconPath, 'utf8')
     expect(svgContent.length).toBeGreaterThan(0)
     expect(svgContent).not.toContain('<!--')
+  })
+
+  it('keeps five standalone comment-free role avatar SVGs without expanding published files', () => {
+    const manifest: { readonly files: readonly string[] } = JSON.parse(
+      readFileSync(resolve(process.cwd(), 'package.json'), 'utf8'),
+    ) as { readonly files: readonly string[] }
+    expect(manifest.files.filter((entry) => entry.endsWith('.svg'))).toEqual(['assets/icon.svg'])
+
+    for (const role of ['worker', 'coordinator', 'verifier', 'monitor', 'narrator']) {
+      const svgPath = resolve(process.cwd(), `src/client/components/icons/bee-${role}.svg`)
+      expect(existsSync(svgPath)).toBe(true)
+      const content = readFileSync(svgPath, 'utf8')
+      expect(content).not.toContain('<!--')
+      expect(content).toContain('<style>:root{color-scheme:light dark}</style>')
+      expect(content).toContain('viewBox="0 0 100 100"')
+      expect(content).toContain('cx="74" cy="74" r="18"')
+      expect(content).toContain('paint-order="stroke"')
+    }
   })
 
   it('emits bundled declaration entrypoints under lib/types without unresolved @ aliases', () => {

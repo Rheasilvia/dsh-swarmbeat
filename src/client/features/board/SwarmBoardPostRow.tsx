@@ -1,5 +1,6 @@
 import { memo } from 'react'
 import { BoardStatusTag, renderBoardMarkdown } from '@client/components/BoardMarkdown'
+import { MemberAvatar } from '@client/components/MemberAvatar'
 import { cx } from '@client/components/class-names'
 import primitives from '@client/components/primitives.module.css'
 import css from './SwarmBoardPostRow.module.css'
@@ -34,7 +35,7 @@ export const BoardPostRow = memo(function BoardPostRow({
   onJumpSeq,
   onToggleExpandedSeq,
 }: BoardPostRowProps) {
-  const { message: msg, accent, statusTag, displayBody, collapsible } = item
+  const { message: msg, accent, displayRole, killed, statusTag, displayBody, collapsible } = item
 
   return (
     <article
@@ -44,11 +45,15 @@ export const BoardPostRow = memo(function BoardPostRow({
       data-highlighted={isHighlighted ? 'true' : undefined}
     >
       <div className={cx(primitives['rowWrap'], primitives['minW0'], css['postMeta'])}>
-        <span
-          className={primitives['dot']}
-          style={{ backgroundColor: accent }}
-          aria-hidden="true"
-        />
+        {displayRole === null ? (
+          <span
+            className={primitives['dot']}
+            style={{ backgroundColor: accent }}
+            aria-hidden="true"
+          />
+        ) : (
+          <MemberAvatar memberRole={displayRole} name={msg.agent} size={18} killed={killed} />
+        )}
         <span className={cx(primitives['mono'], css['postAuthor'])}>{`@${msg.agent}`}</span>
         <span
           className={cx(primitives['mono'], primitives['tabular'], css['postSeq'])}

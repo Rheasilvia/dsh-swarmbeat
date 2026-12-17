@@ -55,7 +55,7 @@ export function NodeSignal({ position, sending }: NodeSignalProps) {
       <rect {...pill} className={css['echo']} />
       <g className={css['outline']}>
         <rect {...pill} fillOpacity={0.085} strokeWidth={1.8} />
-        <circle cx={pill.x + 15} cy={y} r={5.9} fill="none" strokeWidth={1.4} />
+        <circle cx={pill.x + width - 11} cy={y} r={5.9} fill="none" strokeWidth={1.4} />
       </g>
     </g>
   )

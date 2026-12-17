@@ -1,11 +1,14 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { DecoratedBoardMessage } from '@shared'
 import type { SwarmLocaleKey } from '@client/domain/locales'
+import type { GraphViewMode } from '@client/state/preferences'
 import { cx } from '@client/components/class-names'
 import primitives from '@client/components/primitives.module.css'
 import css from './SwarmGraphInspector.module.css'
 
 export interface SwarmGraphInspectorProps {
+  readonly viewMode: GraphViewMode
+  readonly selectedGroupTitle: string | null
   readonly previewPost: DecoratedBoardMessage | null
   readonly targetAgent: string | null
   readonly allBroadcastCount: number
@@ -23,6 +26,8 @@ function summarizeInlineText(text: string, maxLen = 96): string {
 }
 
 export function SwarmGraphInspector({
+  viewMode,
+  selectedGroupTitle,
   previewPost,
   targetAgent,
   allBroadcastCount,
@@ -41,7 +46,9 @@ export function SwarmGraphInspector({
         {previewPost !== null ? (
           <>
             <span className={cx(primitives['shrink0'], primitives['tabular'], css['previewMeta'])}>
-              {`#${String(previewPost.seq)} @${previewPost.agent}`}
+              {selectedGroupTitle !== null
+                ? `${selectedGroupTitle} · #${String(previewPost.seq)} @${previewPost.agent}`
+                : `#${String(previewPost.seq)} @${previewPost.agent}`}
             </span>
             <span className={cx(primitives['grow'], primitives['ellipsis'], css['previewText'])}>
               {summarizeInlineText(previewPost.text)}
@@ -70,45 +77,67 @@ export function SwarmGraphInspector({
               </button>
             ) : null}
           </>
+        ) : selectedGroupTitle !== null ? (
+          <>
+            <span className={cx(primitives['shrink0'], css['previewMeta'])}>
+              {selectedGroupTitle}
+            </span>
+            <span className={css['previewEmpty']}>{t('graph.noPreview')}</span>
+          </>
         ) : (
           <span className={css['previewEmpty']}>{t('graph.noPreview')}</span>
         )}
       </div>
 
       <footer className={cx(primitives['col'], css['legendBar'])}>
-        <div className={cx(primitives['rowWrap'], css['legendItems'])}>
-          <span className={cx(primitives['inlineRow'], css['legendItem'])}>
-            {`→ ${t('graph.legendMention')}`}
-          </span>
-          <span className={cx(primitives['inlineRow'], css['legendItem'])}>
-            <span className={css['legendDashedLine']} aria-hidden="true" />
-            <span>{t('graph.legendAll')}</span>
-          </span>
-          <span className={cx(primitives['inlineRow'], css['legendItem'])}>
-            <span className={css['legendDashedPill']} aria-hidden="true" />
-            <span>{t('graph.legendNoMention')}</span>
-          </span>
-        </div>
-
-        {allBroadcastCount > 0 ? (
-          <div className={cx(primitives['rowWrap'], css['allSummaryRow'])}>
-            <button
-              type="button"
-              data-testid="swarm-graph-all-badge"
-              className={cx(
-                primitives['pill'],
-                primitives['tabular'],
-                primitives['focusRing'],
-                css['allBadge'],
-              )}
-              aria-pressed={expandAll}
-              onClick={onToggleExpandAll}
-            >
-              {`@all ${String(allBroadcastCount)}`}
-            </button>
-            <span>{t('graph.allBadgeHint')}</span>
+        {viewMode === 'hive' ? (
+          <div className={cx(primitives['rowWrap'], css['legendItems'])}>
+            <span className={cx(primitives['inlineRow'], css['legendItem'])}>
+              <span className={css['legendLineDone']} aria-hidden="true" />
+              <span>{t('graph.hiveLegendDone')}</span>
+            </span>
+            <span className={cx(primitives['inlineRow'], css['legendItem'])}>
+              <span className={css['legendLineSignal']} aria-hidden="true" />
+              <span>{t('graph.hiveLegendSent')}</span>
+            </span>
           </div>
-        ) : null}
+        ) : (
+          <>
+            <div className={cx(primitives['rowWrap'], css['legendItems'])}>
+              <span className={cx(primitives['inlineRow'], css['legendItem'])}>
+                {`→ ${t('graph.legendMention')}`}
+              </span>
+              <span className={cx(primitives['inlineRow'], css['legendItem'])}>
+                <span className={css['legendDashedLine']} aria-hidden="true" />
+                <span>{t('graph.legendAll')}</span>
+              </span>
+              <span className={cx(primitives['inlineRow'], css['legendItem'])}>
+                <span className={css['legendDashedPill']} aria-hidden="true" />
+                <span>{t('graph.legendNoMention')}</span>
+              </span>
+            </div>
+
+            {allBroadcastCount > 0 ? (
+              <div className={cx(primitives['rowWrap'], css['allSummaryRow'])}>
+                <button
+                  type="button"
+                  data-testid="swarm-graph-all-badge"
+                  className={cx(
+                    primitives['pill'],
+                    primitives['tabular'],
+                    primitives['focusRing'],
+                    css['allBadge'],
+                  )}
+                  aria-pressed={expandAll}
+                  onClick={onToggleExpandAll}
+                >
+                  {`@all ${String(allBroadcastCount)}`}
+                </button>
+                <span>{t('graph.allBadgeHint')}</span>
+              </div>
+            ) : null}
+          </>
+        )}
       </footer>
     </>
   )

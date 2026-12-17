@@ -77,10 +77,8 @@ export const ROLE_CAPABILITIES: Readonly<Record<SwarmMemberRole, RoleCapabilitie
   },
 }
 
-const CANONICAL_ROLE_SET = new Set<string>(SWARM_MEMBER_ROLES)
-
 export function isSwarmMemberRole(raw: unknown): raw is SwarmMemberRole {
-  return typeof raw === 'string' && CANONICAL_ROLE_SET.has(raw)
+  return typeof raw === 'string' && (SWARM_MEMBER_ROLES as readonly string[]).includes(raw)
 }
 
 export function parseCanonicalMemberRole(raw: unknown): SwarmMemberRole {

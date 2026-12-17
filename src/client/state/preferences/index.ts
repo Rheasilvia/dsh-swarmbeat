@@ -4,6 +4,7 @@ export {
   type GraphPacingMode,
   type GraphReplaySpeed,
   type GraphUiPreferences,
+  type GraphViewMode,
   type UiPreferences,
   type UiPreferencesStore,
 } from './store.ts'

@@ -7,6 +7,8 @@ import { Rolldown, type TsdownPlugin, type UserConfig } from 'tsdown'
 
 const CSS_VIRTUAL_PREFIX = '\0dsh-css:'
 const CSS_VIRTUAL_SUFFIX = '.mjs'
+const SVG_RAW_VIRTUAL_PREFIX = '\0dsh-svg-raw:'
+const SVG_RAW_VIRTUAL_SUFFIX = '.mjs'
 const STYLE_MARKER = '"__DSH_SWARMBEAT_META__"'
 const TOKENS_CSS_PATH = 'src/client/components/tokens.module.css'
 const PRIMITIVES_CSS_PATH = 'src/client/components/primitives.module.css'
@@ -158,6 +160,36 @@ export function createMarkdownTextPlugin(): TsdownPlugin {
   }
 }
 
+export function createSvgRawPlugin(): TsdownPlugin {
+  return {
+    name: 'dsh-swarmbeat-svg-raw',
+    async resolveId(source: string, importer: string | undefined) {
+      const queryIndex = source.indexOf('?')
+      if (queryIndex < 0) return null
+      const cleanSource = source.slice(0, queryIndex)
+      const query = source.slice(queryIndex + 1)
+      if (query !== 'raw' || !cleanSource.endsWith('.svg')) return null
+      if (source.startsWith('@')) {
+        const resolved = await this.resolve(cleanSource, importer, { skipSelf: true })
+        if (resolved === null) return null
+        return `${SVG_RAW_VIRTUAL_PREFIX}${resolved.id}${SVG_RAW_VIRTUAL_SUFFIX}`
+      }
+      const base = importer === undefined ? packageDir : dirname(importer)
+      return `${SVG_RAW_VIRTUAL_PREFIX}${resolve(base, cleanSource)}${SVG_RAW_VIRTUAL_SUFFIX}`
+    },
+    async load(virtualId: string) {
+      if (!virtualId.startsWith(SVG_RAW_VIRTUAL_PREFIX)) return null
+      const fileId = virtualId.slice(SVG_RAW_VIRTUAL_PREFIX.length, -SVG_RAW_VIRTUAL_SUFFIX.length)
+      this.addWatchFile(fileId)
+      const content = await readFile(fileId, 'utf8')
+      return {
+        code: `export default ${JSON.stringify(content)};`,
+        moduleType: 'js',
+      }
+    },
+  }
+}
+
 function createCleanStaleMapsPlugin(outDir: string): TsdownPlugin {
   return {
     name: 'dsh-swarmbeat-clean-stale-maps',
@@ -231,11 +263,13 @@ const clientConfig: UserConfig = {
   plugins: [
     createCleanStaleMapsPlugin(resolve(packageDir, 'lib')),
     createMarkdownTextPlugin(),
+    createSvgRawPlugin(),
     createClientCssPlugin('dsh-swarmbeat', packageDir),
   ],
   outputOptions: {
     entryFileNames: 'client.js',
     sourcemapExcludeSources: false,
+    ...(!isDev ? { comments: false } : {}),
     banner: `(()=>{window.__ModuleLoader__.load({id:"dsh-swarmbeat",meta:()=>({stylesheets:${STYLE_MARKER}}),factory:(require)=>{`,
     intro: 'var module={exports:{}};var exports=module.exports;',
     footer: 'return module.exports;}});})();',

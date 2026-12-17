@@ -1,1 +1,8 @@
-["docs/images/board.png", "docs/images/graph.png"]
+[
+  "docs/images/board.png",
+  "docs/images/hive.png",
+  "docs/images/graph.png",
+  "docs/images/overview.png",
+  "docs/images/session.png",
+  "docs/images/settings.png"
+]

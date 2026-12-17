@@ -1,5 +1,6 @@
 import { createContext, useContext, type ReactNode } from 'react'
 import type { DecoratedBoardMessage, SwarmMemberView, SwarmProjectionSnapshot } from '@shared'
+import type { SessionTokenUsageSnapshot } from '@client/domain/token-usage'
 import type { BoardOverviewState } from '@client/state/board-sync'
 import type { AnnotatedBoardMessage, BoardChannelFilter, BoardQuickFilter } from './filter.ts'
 
@@ -18,6 +19,7 @@ export interface BoardViewState {
   readonly follow: boolean
   readonly highlightedSeq: number | null
   readonly expandedSeqs: ReadonlySet<number>
+  readonly sessionUsage?: SessionTokenUsageSnapshot
 }
 
 export interface BoardViewActions {

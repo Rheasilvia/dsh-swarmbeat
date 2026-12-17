@@ -17,19 +17,15 @@ const semver = z
 const read = (path: string) => readFileSync(path, 'utf8')
 const readmes = ['README.md', 'README.zh.md']
 
-it('renders a single universal dark hero banner via raw GitHub URL without picture tags in both guides', () => {
+it('uses the local banner as the first image in both guides', () => {
   const bannerPath = 'docs/brand/swarmbeat-banner.svg'
-  const bannerUrl =
-    'https://raw.githubusercontent.com/Rheasilvia/dsh-swarmbeat/main/docs/brand/swarmbeat-banner.svg'
   expect(existsSync(bannerPath)).toBe(true)
   const bannerSource = read(bannerPath)
   expect(bannerSource.trimStart().startsWith('<svg')).toBe(true)
   for (const file of readmes) {
     const guide = read(file)
-    expect(guide).toMatch(
-      new RegExp(
-        `<img\\s+[^>]*src="${bannerUrl.replaceAll('.', '\\.')}"[^>]*width="720"[^>]*alt="SwarmBeat"[^>]*>`,
-      ),
+    expect(guide.match(/<img\b[^>]*>/)?.[0], file).toBe(
+      `<img src="${bannerPath}" width="720" alt="SwarmBeat">`,
     )
     expect(guide).not.toContain('<picture>')
     expect(guide).not.toContain('prefers-color-scheme')
@@ -82,7 +78,28 @@ it('points the package, guides and release assets at the same SwarmBeat reposito
   }
 })
 
-it('offers the same initial collaboration screenshot and language switch in both guides', () => {
+it('keeps the original demo and animated preview in the repository', () => {
+  const preview = 'docs/media/swarmbeat-preview.webp'
+  const demo = 'docs/media/swarmbeat-demo.mp4'
+  const webp = readFileSync(preview)
+  expect(webp.toString('ascii', 8, 12)).toBe('WEBP')
+  expect(webp.includes('ANIM')).toBe(true)
+  expect(readFileSync(demo).toString('ascii', 4, 8)).toBe('ftyp')
+})
+
+it('embeds the same standalone GitHub video attachment in both guides', () => {
+  const attachment = /^https:\/\/github\.com\/user-attachments\/assets\/[\da-f-]{36}$/
+  const [english, chinese] = readmes.map((file) => {
+    const guide = read(file)
+    expect(guide, file).not.toContain('swarmbeat-demo.mp4?raw=true')
+    const videos = guide.split('\n\n').filter((paragraph) => attachment.test(paragraph))
+    expect(videos, file).toHaveLength(1)
+    return videos[0]
+  })
+  expect(english).toBe(chinese)
+})
+
+it('offers the same collaboration gallery and language switch in both guides', () => {
   const shots = z
     .array(z.string().regex(/^docs\/images\/[\w-]+\.png$/))
     .min(1)
@@ -95,7 +112,8 @@ it('offers the same initial collaboration screenshot and language switch in both
     const guide = read(file)
     expect(guide).toContain(`href="${readmes.find((other) => other !== file)}"`)
     expect(guide.match(/!\[[^\]]+\]\(([^)]+)\)/)?.[1]).toBe(shots[0])
-    for (const [, path] of guide.matchAll(/(?:\]\(|(?:src(?:set)?|href)=")([^"#)]+)/g)) {
+    for (const shot of shots) expect(guide).toContain(shot)
+    for (const [, path] of guide.matchAll(/(?:\]\(|(?:src(?:set)?|href)=")([^"?#)]+)/g)) {
       if (path && !path.startsWith('https://')) expect(existsSync(path), path).toBe(true)
     }
   }
@@ -244,8 +262,8 @@ it('documents variant, channels, and calibrated protocol behavior in both guides
 })
 
 it('documents /swarmit settings, two-tier config semantics, --patch refusal, and uninstall cleanup in bilingual guides and command locales', () => {
-  const pkg = z.object({ version: z.literal('0.1.6') }).parse(JSON.parse(read('package.json')))
-  expect(pkg.version).toBe('0.1.6')
+  const pkg = z.object({ version: z.literal('0.1.7') }).parse(JSON.parse(read('package.json')))
+  expect(pkg.version).toBe('0.1.7')
 
   for (const file of readmes) {
     const guide = read(file)

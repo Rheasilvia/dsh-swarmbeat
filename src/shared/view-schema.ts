@@ -11,6 +11,7 @@ export interface WorkstreamView {
   readonly id: string
   readonly state: 'queued' | 'active' | 'blocked' | 'review' | 'done' | 'failed'
   readonly progress?: { readonly done: number; readonly total: number }
+  readonly owners?: readonly string[]
   readonly short: ShortSummaryView
   readonly refs: readonly string[]
 }
@@ -100,6 +101,23 @@ const ShortSummarySchema = z.object({
   line: z.string(),
 })
 
+function normalizeWorkstreamOwners(
+  rawOwners: readonly string[] | undefined,
+): readonly string[] | undefined {
+  if (rawOwners === undefined || rawOwners.length === 0) return undefined
+  const seen = new Set<string>()
+  const normalized: string[] = []
+  for (const entry of rawOwners) {
+    const cleaned = entry.trim().replace(/^@/u, '').trim()
+    if (cleaned.length === 0) continue
+    const key = cleaned.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    normalized.push(cleaned)
+  }
+  return normalized.length > 0 ? normalized : undefined
+}
+
 const WorkstreamSchema = z
   .object({
     id: z.string().regex(ID_PATTERN),
@@ -112,7 +130,7 @@ const WorkstreamSchema = z
       .optional(),
     short: ShortSummarySchema.optional(),
     title: z.string().min(1).optional(),
-    owners: z.array(z.string().min(1)).optional(),
+    owners: z.array(z.string()).optional(),
     note: z.string().optional(),
     refs: z.array(ViewRefSchema).min(1),
   })
@@ -124,10 +142,12 @@ const WorkstreamSchema = z
       title: value.title ?? value.id,
       line: value.note ?? '',
     }
+    const owners = normalizeWorkstreamOwners(value.owners)
     return {
       id: value.id,
       state: value.state,
       ...(value.progress !== undefined ? { progress: value.progress } : {}),
+      ...(owners !== undefined ? { owners } : {}),
       short,
       refs: value.refs,
     }

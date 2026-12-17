@@ -1647,4 +1647,69 @@ describe('Settings Popover command correlation, slot, and lifecycle', () => {
       harness.disposeEffects()
     }
   })
+
+  it('clamps maxHeight to available space above bottom edge and clears to CSS fallback when unmeasured', () => {
+    const fake = createFakeConfigForms()
+    const harness = applyClientPlugin({ configForms: fake.service })
+    let mockBottom = 433
+    let mockHeight = 300
+    const rectSpy = vi
+      .spyOn(HTMLDialogElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(() => new DOMRect(0, mockBottom - mockHeight, 640, mockHeight))
+
+    try {
+      const slot = getSettingsOverlaySlot(harness)!
+      render(
+        createElement(slot.component, { sessionId: 'sess-1', t: createClientTranslator('en') }),
+      )
+
+      act(() => {
+        harness.emitCommandExecuted('sess-1', 'swarmit', {
+          kind: 'success',
+          text: SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE,
+        })
+      })
+      const dialog = screen.getByTestId('swarm-settings-popover')
+      expect(dialog.style.maxHeight).toBe('349px')
+
+      mockBottom = 350
+      act(() => {
+        window.dispatchEvent(new Event('resize'))
+      })
+      expect(dialog.style.maxHeight).toBe('266px')
+
+      mockBottom = 760
+      mockHeight = 400
+      act(() => {
+        window.dispatchEvent(new Event('resize'))
+      })
+      expect(dialog.style.maxHeight).toBe('400px')
+
+      mockBottom = 433
+      mockHeight = 300
+      document.documentElement.style.setProperty('--dsh-frame-top-clearance', '80px')
+      act(() => {
+        window.dispatchEvent(new Event('resize'))
+      })
+      expect(dialog.style.maxHeight).toBe('333px')
+
+      document.documentElement.setAttribute('data-fullscreen', '')
+      act(() => {
+        window.dispatchEvent(new Event('resize'))
+      })
+      expect(dialog.style.maxHeight).toBe('349px')
+
+      mockBottom = 0
+      mockHeight = 0
+      act(() => {
+        window.dispatchEvent(new Event('resize'))
+      })
+      expect(dialog.style.maxHeight).toBe('')
+    } finally {
+      rectSpy.mockRestore()
+      document.documentElement.style.removeProperty('--dsh-frame-top-clearance')
+      document.documentElement.removeAttribute('data-fullscreen')
+      harness.disposeEffects()
+    }
+  })
 })

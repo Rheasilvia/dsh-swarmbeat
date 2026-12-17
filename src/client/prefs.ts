@@ -4,6 +4,7 @@ export {
   createUiPreferencesStore,
   createVersionedStorageStore,
   UI_PREFS_STORAGE_KEY,
+  type GraphViewMode,
   type StorageAdapter,
   type UiPreferencesStore,
   type VersionedStorageStore,

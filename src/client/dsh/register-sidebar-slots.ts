@@ -1,14 +1,16 @@
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { PropsLocale, PropsRuntime, Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { createElement } from 'react'
+import { createElement, useMemo, useState } from 'react'
 import type { SwarmMemberView } from '@shared'
 import { SWARM_LOCALE_NAMESPACE, type SwarmLocaleKey } from '@client/domain/locales'
+import { resolveMemberSessionId } from '@client/domain/token-usage'
 import { SlotErrorBoundary } from '@client/components/SlotErrorBoundary'
 import { SwarmBoardTab } from '@client/features/board/SwarmBoardTab'
 import { useBoardSync } from '@client/hooks/useBoardSync'
 import type { BoardSyncStore } from '@client/state/board-sync'
 import type { UiPreferencesStore } from '@client/state/preferences'
 import { readSidebarTabView, type SidebarTabView } from './host-state.ts'
+import { createSessionsHolder, useSessionTokenUsage, type SessionsHolder } from './session-usage.ts'
 import { SWARM_RESOURCE_PREFIX, SWARM_TAB_PROVIDER_ID, withSlotErrorBoundary } from './slots.ts'
 
 type SwarmSidebarTabSlotProps = PropsRuntime<'sidebar.right.pane.tab'> &
@@ -25,6 +27,7 @@ export interface RegisterSidebarSlotsOptions {
 function createSwarmSidebarBoardContainer(
   syncStore: BoardSyncStore,
   prefsStore: UiPreferencesStore,
+  sessionsHolder: SessionsHolder,
   openWorkerInTab: (tab: SidebarTabView | null, member: SwarmMemberView) => void,
 ) {
   return withSlotErrorBoundary(
@@ -36,7 +39,22 @@ function createSwarmSidebarBoardContainer(
           ? tab.navigation.address.slice(SWARM_RESOURCE_PREFIX.length)
           : sessionId
 
+      const [overviewActive, setOverviewActive] = useState(false)
       const syncState = useBoardSync(syncStore, swarmId)
+
+      const memberSessionIds = useMemo(() => {
+        if (syncState.status !== 'ready') return [] as readonly string[]
+        const ids: string[] = []
+        for (const member of syncState.data.snapshot.members) {
+          const resolved = resolveMemberSessionId(member, syncState.data.snapshot.swarmId)
+          if (resolved !== null) {
+            ids.push(resolved)
+          }
+        }
+        return ids
+      }, [syncState])
+
+      const sessionUsage = useSessionTokenUsage(sessionsHolder, memberSessionIds, overviewActive)
 
       return createElement(
         SlotErrorBoundary,
@@ -49,6 +67,8 @@ function createSwarmSidebarBoardContainer(
           syncState,
           prefsStore,
           t,
+          ...(sessionUsage !== undefined ? { sessionUsage } : {}),
+          onOverviewActiveChange: setOverviewActive,
           onRetry: () => syncStore.retry(swarmId),
           onOpenWorkerChat: (member) => openWorkerInTab(tab, member),
         }),
@@ -65,9 +85,11 @@ export function registerSidebarSlots({
   t,
   openWorkerInTab,
 }: RegisterSidebarSlotsOptions): void {
+  const sessionsHolder = createSessionsHolder(ctx)
   const SwarmSidebarBoardContainer = createSwarmSidebarBoardContainer(
     syncStore,
     uiPrefsStore,
+    sessionsHolder,
     openWorkerInTab,
   )
 

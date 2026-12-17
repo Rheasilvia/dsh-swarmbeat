@@ -80,7 +80,12 @@ Use these terms consistently in design decisions, specifications, code, and test
 - **Derived Overview** — A read-only progress summary computed from the current snapshot and **Board** when no **Narrator** maintains an overview.
 - **Command Pill** — An inline badge for a leading `/swarmit`, `/beat`, or historical `/agy-swarm` command that opens the corresponding **Board**.
 - **Graph Replay** — A view of the communication graph at successive **Board** entries, including targeted mentions, broadcasts, and messages without mentions.
+- **Mentions View** — The default mode inside the Graph tab that renders **Graph Replay** as a radial directed topology centered on the **Coordinator**, grouping peers into workstream or channel sectors with draggable pills, outward-bowed peer edges, and hover- or activity-triggered count badges.
+- **Hive View** — An alternate mode inside the Graph tab, sharing the **Graph Replay** transport bar with **Mentions View**, that renders a flat-top hexagonal honeycomb with the **Coordinator** at the center and outer tiles grouped by `view.json` workstream, active non-default channel, or individual **Worker**.
+- **Role Avatar** — The compact identity icon pairing SwarmBeat's tilted bee mark with a unified bottom-right circular role badge (`coordinator`, `worker`, `verifier`, `monitor`, or `narrator`), accompanied inline by a deterministic member-name color bar across the **Board**, **Members**, **Graph**, and **Overview** views.
 - **Wake Coalescing** — Grouping closely spaced mentions into one delivery to the **Coordinator** while preserving all unread messages.
 - **Silent Checkpoint** — A historical **Worker** progress report marked `[checkpoint]` without `@coordinator`. Current prompts omit routine `[checkpoint]` status posts, while board views continue recognizing historical `[checkpoint]` entries.
 - **Board Sync Store** — Per-client, in-memory state for board snapshots, messages, overviews, and tab requests across swarms. The host owns the durable records.
 - **UI Preferences Store** — Per-client storage for versioned display preferences such as replay controls, selected tabs, and collapsed views. **Board** and **Roster** data stay outside this store.
+- **Billed Input** — Total prompt tokens for a model call or member session, equal to the sum of uncached input, cache-read, and cache-write tokens.
+- **Cache Hit Rate** — The share of **Billed Input** served from cache, computed as a token-weighted ratio across aggregated sessions and never rounded up to 100% for a partial hit.

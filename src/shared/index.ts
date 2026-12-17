@@ -130,7 +130,9 @@ import type {
 import {
   parseSwarmOverviewView,
   SwarmOverviewViewSchema,
+  type MilestoneView,
   type SwarmOverviewView,
+  type WorkstreamView,
 } from './view-schema.ts'
 import {
   BoardMessagesResponseSchema,
@@ -257,6 +259,7 @@ export type {
   MemberTransitionResult,
   MentionTargetMember,
   MentionToken,
+  MilestoneView,
   ModelSwitchNoticeOptions,
   NativeMemberRecord,
   NativeMembersFile,
@@ -295,4 +298,5 @@ export type {
   SwarmWakeMode,
   SwarmWorkspaceMode,
   WorkspaceDescriptor,
+  WorkstreamView,
 }

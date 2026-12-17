@@ -13,8 +13,6 @@ const GROUP_MEMBER_TAIL_PATTERN = /-[1-9]\d*$/
 const WORKER_NAME_PATTERN = /^[a-z0-9][a-z0-9_-]{0,23}$/
 const CHANNEL_NAME_PATTERN = /^[a-z][a-z0-9-]{0,23}$/
 const PLACEHOLDER_SET = new Set<string>(SWARM_PLACEHOLDER_NAMES)
-const RESERVED_CHANNEL_SET = new Set<string>(SWARM_RESERVED_CHANNELS)
-const RESERVED_WORKER_SET = new Set<string>(SWARM_RESERVED_NAMES)
 
 export type MentionToken =
   | { readonly type: 'channel'; readonly value: string }
@@ -343,7 +341,9 @@ export function addressesChannel(
 
 function isReservedMemberName(name: string): boolean {
   const lower = name.toLowerCase()
-  return RESERVED_WORKER_SET.has(lower) || lower.startsWith('coordinator-')
+  return (
+    (SWARM_RESERVED_NAMES as readonly string[]).includes(lower) || lower.startsWith('coordinator-')
+  )
 }
 
 export function isValidMemberName(name: string): boolean {
@@ -351,7 +351,7 @@ export function isValidMemberName(name: string): boolean {
 }
 
 function isReservedChannelName(name: string): boolean {
-  return RESERVED_CHANNEL_SET.has(name.toLowerCase())
+  return (SWARM_RESERVED_CHANNELS as readonly string[]).includes(name.toLowerCase())
 }
 
 export function isValidChannelName(name: string): boolean {
