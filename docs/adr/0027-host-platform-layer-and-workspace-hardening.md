@@ -1,7 +1,7 @@
 # 0027. Host platform layer and workspace hardening
 
 - **Status**: Accepted
-- **Implementation**: Planned
+- **Implementation**: Implemented
 - **Date**: 2026-12-17
 - **Amends**: [ADR-0012](0012-dsh-three-domain-layout-at-aliases-and-strict-guardrails.md)
 - **Related**: [ADR-0003](0003-hybrid-tier2-disk-and-dsh-projection-sync.md), [ADR-0017](0017-explicit-forks-and-transcript-boundaries.md), [ADR-0020](0020-host-deep-seams-and-single-authorities.md), [ADR-0026](0026-drop-dsh-0-2-compatibility.md)
