@@ -173,7 +173,7 @@
 }
 
 .subCardActionBtn:hover {
-  background: var(--swarm-hover);
+  background: var(--swarm-hover-accent);
 }
 
 .simpleList {

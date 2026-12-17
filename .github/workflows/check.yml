@@ -47,7 +47,7 @@ jobs:
               }
             };
             const isNonPackedDoc = (file) => {
-              if (file === "docs/DETAIL.md" || file === "docs/DETAIL.zh.md") return false;
+              if (/^docs\/DETAIL.*\.md$/.test(file)) return false;
               if (file.startsWith("docs/") || file.startsWith(".agents/")) return true;
               return (
                 file === "AGENTS.md" ||
@@ -104,66 +104,10 @@ jobs:
       - uses: ./.github/actions/setup-pnpm
       - name: Run docs-only checks
         if: needs.changes.outputs.code == 'false'
-        run: pnpm run verify:no-comments && pnpm run format:check
+        run: pnpm run verify:no-comments && pnpm run format:check && pnpm exec vitest run tests/integration/docs.test.ts
       - name: Run parallel quality, build, and test checks
         if: needs.changes.outputs.code != 'false'
-        run: |
-          set -euo pipefail
-          log_dir="$(mktemp -d)"
-          trap 'rm -rf "$log_dir"' EXIT
-
-          run_parallel() {
-            local batch_dir
-            batch_dir="$(mktemp -d "${log_dir}/batch.XXXXXX")"
-            local -a names=()
-            local -a pids=()
-            local -a logs=()
-            local idx=0
-            while [[ $# -gt 0 ]]; do
-              local name="$1"
-              local cmd="$2"
-              shift 2
-              local log="${batch_dir}/${idx}.log"
-              names+=("$name")
-              logs+=("$log")
-              (
-                set -euo pipefail
-                eval "$cmd"
-              ) >"$log" 2>&1 &
-              pids+=("$!")
-              idx=$((idx + 1))
-            done
-            local failed=0
-            local i
-            for i in "${!pids[@]}"; do
-              local rc=0
-              wait "${pids[$i]}" || rc=$?
-              if [[ "$rc" -eq 0 ]]; then
-                echo "::group::${names[$i]} (passed)"
-                cat "${logs[$i]}"
-                echo "::endgroup::"
-              else
-                echo "::error::${names[$i]} failed (exit ${rc})"
-                cat "${logs[$i]}"
-                failed=1
-              fi
-            done
-            return "$failed"
-          }
-
-          run_parallel \
-            "verify:no-comments" "pnpm run verify:no-comments" \
-            "verify:naming" "pnpm run verify:naming" \
-            "verify:css-lines" "pnpm run verify:css-lines" \
-            "format:check" "pnpm run format:check" \
-            "lint:boundaries" "pnpm run lint:boundaries" \
-            "lint" "pnpm run lint" \
-            "typecheck" "pnpm run typecheck" \
-            "build" "pnpm run build"
-
-          run_parallel \
-            "build:playground" "pnpm run build:playground" \
-            "test" "pnpm run test"
+        uses: ./.github/actions/run-checks
 
   host-smoke:
     needs: changes
@@ -208,48 +152,6 @@ jobs:
           REJECTED_VERSION: ${{ steps.versions.outputs.rejected }}
         run: |
           set -euo pipefail
-          log_dir="$(mktemp -d)"
-          trap 'rm -rf "$log_dir"' EXIT
-
-          run_parallel() {
-            local batch_dir
-            batch_dir="$(mktemp -d "${log_dir}/batch.XXXXXX")"
-            local -a names=()
-            local -a pids=()
-            local -a logs=()
-            local idx=0
-            while [[ $# -gt 0 ]]; do
-              local name="$1"
-              local cmd="$2"
-              shift 2
-              local log="${batch_dir}/${idx}.log"
-              names+=("$name")
-              logs+=("$log")
-              (
-                set -euo pipefail
-                eval "$cmd"
-              ) >"$log" 2>&1 &
-              pids+=("$!")
-              idx=$((idx + 1))
-            done
-            local failed=0
-            local i
-            for i in "${!pids[@]}"; do
-              local rc=0
-              wait "${pids[$i]}" || rc=$?
-              if [[ "$rc" -eq 0 ]]; then
-                echo "::group::${names[$i]} (passed)"
-                cat "${logs[$i]}"
-                echo "::endgroup::"
-              else
-                echo "::error::${names[$i]} failed (exit ${rc})"
-                cat "${logs[$i]}"
-                failed=1
-              fi
-            done
-            return "$failed"
-          }
-
           prep_args=("build" "pnpm run build")
           if [[ ! -x ../rc/node_modules/.bin/dsh ]]; then
             prep_args+=("install-rc" "npm install --ignore-scripts --prefix ../rc \"@deepseek-ai/dsh@\${RC_VERSION}\"")
@@ -257,18 +159,18 @@ jobs:
           if [[ ! -x ../rc3/node_modules/.bin/dsh ]]; then
             prep_args+=("install-rc3" "npm install --ignore-scripts --prefix ../rc3 \"@deepseek-ai/dsh@\${RC3_VERSION}\"")
           fi
-          run_parallel "${prep_args[@]}"
+          bash .github/scripts/run-parallel.sh "${prep_args[@]}"
 
           mkdir -p ../candidate ../reports
           pnpm pack --ignore-scripts --pack-destination ../candidate
           archives=(../candidate/*.tgz)
           test "${#archives[@]}" -eq 1
-          archive="${archives[0]}"
+          export ARCHIVE="${archives[0]}"
 
-          run_parallel \
-            "dsh-profiles-rc" "pnpm exec tsx tests/integration/dsh-profiles.ts ../rc/node_modules/.bin/dsh \"\${archive}\" > ../reports/profiles-rc.jsonl" \
-            "dsh-profiles-rc3" "pnpm exec tsx tests/integration/dsh-profiles.ts ../rc3/node_modules/.bin/dsh \"\${archive}\" > ../reports/profiles-rc3.jsonl" \
-            "dsh-compatibility" "pnpm exec tsx tests/integration/dsh-compatibility.ts \"\${archive}\" \"\${REJECTED_VERSION}\" ../rc/node_modules ../rc3/node_modules > ../reports/compatibility.json" \
-            "pack-smoke" "DSH_BIN=\"\$(realpath ../rc3/node_modules/.bin/dsh)\" pnpm run test:pack-smoke \"\${archive}\""
+          bash .github/scripts/run-parallel.sh \
+            "dsh-profiles-rc" 'pnpm exec tsx tests/integration/dsh-profiles.ts ../rc/node_modules/.bin/dsh "$ARCHIVE" > ../reports/profiles-rc.jsonl' \
+            "dsh-profiles-rc3" 'pnpm exec tsx tests/integration/dsh-profiles.ts ../rc3/node_modules/.bin/dsh "$ARCHIVE" > ../reports/profiles-rc3.jsonl' \
+            "dsh-compatibility" 'pnpm exec tsx tests/integration/dsh-compatibility.ts "$ARCHIVE" "$REJECTED_VERSION" ../rc/node_modules ../rc3/node_modules > ../reports/compatibility.json' \
+            "pack-smoke" 'DSH_BIN="$(realpath ../rc3/node_modules/.bin/dsh)" pnpm run test:pack-smoke "$ARCHIVE"'
 
           test -z "$(git status --porcelain)"

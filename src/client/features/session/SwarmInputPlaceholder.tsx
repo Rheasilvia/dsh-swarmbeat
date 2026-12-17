@@ -2,7 +2,6 @@ import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SwarmProjectionSnapshot } from '@shared'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import { deriveWorkerSurfaceSummary } from '@client/domain/swarm-surface-state'
-import tokensCss from '@client/components/tokens.module.css'
 
 export interface SwarmInputPlaceholderProps {
   readonly snapshot: SwarmProjectionSnapshot | null
@@ -23,11 +22,7 @@ export function SwarmInputPlaceholder({ snapshot, t }: SwarmInputPlaceholderProp
   const mode = resolveInputPlaceholderMode(snapshot)
   if (mode === 'none') return null
   return (
-    <span
-      data-testid="swarm-input-placeholder"
-      data-mode={mode}
-      className={tokensCss['swarmTokens']}
-    >
+    <span data-testid="swarm-input-placeholder" data-mode={mode}>
       {mode === 'workers-running'
         ? t('input.placeholder.workersRunning')
         : t('input.placeholder.coordinatorWorking')}

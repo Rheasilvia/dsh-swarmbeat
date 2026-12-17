@@ -161,7 +161,7 @@
 
 .syncRetryButton:hover,
 .syncBannerButton:hover {
-  background: var(--swarm-hover);
+  background: var(--swarm-hover-accent);
 }
 
 .syncBanner {

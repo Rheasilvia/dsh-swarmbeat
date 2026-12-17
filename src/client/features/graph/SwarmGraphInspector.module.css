@@ -39,7 +39,7 @@
 
 .jumpButton:hover,
 .filterAgentButton:hover {
-  background: var(--swarm-hover);
+  background: var(--swarm-hover-accent);
   color: var(--swarm-label-1);
 }
 

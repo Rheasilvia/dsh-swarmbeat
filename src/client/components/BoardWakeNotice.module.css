@@ -68,7 +68,7 @@
 }
 
 .boardShortcut:hover {
-  background: var(--swarm-hover);
+  background: var(--dsw-alias-interactive-bg-hover, rgba(77, 107, 254, 0.16));
 }
 
 .parsedPanel {

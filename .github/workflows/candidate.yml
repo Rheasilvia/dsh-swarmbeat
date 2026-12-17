@@ -56,63 +56,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-pnpm
       - name: Run parallel quality, build, and test checks
-        run: |
-          set -euo pipefail
-          log_dir="$(mktemp -d)"
-          trap 'rm -rf "$log_dir"' EXIT
-
-          run_parallel() {
-            local batch_dir
-            batch_dir="$(mktemp -d "${log_dir}/batch.XXXXXX")"
-            local -a names=()
-            local -a pids=()
-            local -a logs=()
-            local idx=0
-            while [[ $# -gt 0 ]]; do
-              local name="$1"
-              local cmd="$2"
-              shift 2
-              local log="${batch_dir}/${idx}.log"
-              names+=("$name")
-              logs+=("$log")
-              (
-                set -euo pipefail
-                eval "$cmd"
-              ) >"$log" 2>&1 &
-              pids+=("$!")
-              idx=$((idx + 1))
-            done
-            local failed=0
-            local i
-            for i in "${!pids[@]}"; do
-              local rc=0
-              wait "${pids[$i]}" || rc=$?
-              if [[ "$rc" -eq 0 ]]; then
-                echo "::group::${names[$i]} (passed)"
-                cat "${logs[$i]}"
-                echo "::endgroup::"
-              else
-                echo "::error::${names[$i]} failed (exit ${rc})"
-                cat "${logs[$i]}"
-                failed=1
-              fi
-            done
-            return "$failed"
-          }
-
-          run_parallel \
-            "verify:no-comments" "pnpm run verify:no-comments" \
-            "verify:naming" "pnpm run verify:naming" \
-            "verify:css-lines" "pnpm run verify:css-lines" \
-            "format:check" "pnpm run format:check" \
-            "lint:boundaries" "pnpm run lint:boundaries" \
-            "lint" "pnpm run lint" \
-            "typecheck" "pnpm run typecheck" \
-            "build" "pnpm run build"
-
-          run_parallel \
-            "build:playground" "pnpm run build:playground" \
-            "test" "pnpm run test"
+        uses: ./.github/actions/run-checks
       - id: freeze
         name: Freeze one archive for all platforms
         run: |
@@ -201,51 +145,9 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$RUNNER_OS" == Linux ]]; then
-            log_dir="$(mktemp -d)"
-            trap 'rm -rf "$log_dir"' EXIT
-
-            run_parallel() {
-              local batch_dir
-              batch_dir="$(mktemp -d "${log_dir}/batch.XXXXXX")"
-              local -a names=()
-              local -a pids=()
-              local -a logs=()
-              local idx=0
-              while [[ $# -gt 0 ]]; do
-                local name="$1"
-                local cmd="$2"
-                shift 2
-                local log="${batch_dir}/${idx}.log"
-                names+=("$name")
-                logs+=("$log")
-                (
-                  set -euo pipefail
-                  eval "$cmd"
-                ) >"$log" 2>&1 &
-                pids+=("$!")
-                idx=$((idx + 1))
-              done
-              local failed=0
-              local i
-              for i in "${!pids[@]}"; do
-                local rc=0
-                wait "${pids[$i]}" || rc=$?
-                if [[ "$rc" -eq 0 ]]; then
-                  echo "::group::${names[$i]} (passed)"
-                  cat "${logs[$i]}"
-                  echo "::endgroup::"
-                else
-                  echo "::error::${names[$i]} failed (exit ${rc})"
-                  cat "${logs[$i]}"
-                  failed=1
-                fi
-              done
-              return "$failed"
-            }
-
-            run_parallel \
-              "test:web" "pnpm run test:web ../cli/node_modules/@deepseek-ai/dsh/lib/bin.js ../candidate/*.tgz ../web \"\$GITHUB_SHA\"" \
-              "dsh-profiles" "pnpm exec tsx tests/integration/dsh-profiles.ts ../cli/node_modules/.bin/dsh ../candidate/*.tgz > \"../reports/profiles-\${KEY}.jsonl\""
+            bash .github/scripts/run-parallel.sh \
+              "test:web" 'pnpm run test:web ../cli/node_modules/@deepseek-ai/dsh/lib/bin.js ../candidate/*.tgz ../web "$GITHUB_SHA"' \
+              "dsh-profiles" 'pnpm exec tsx tests/integration/dsh-profiles.ts ../cli/node_modules/.bin/dsh ../candidate/*.tgz > "../reports/profiles-${KEY}.jsonl"'
           else
             pnpm run test:web ../cli/node_modules/@deepseek-ai/dsh/lib/bin.js ../candidate/*.tgz ../web "$GITHUB_SHA"
           fi
@@ -376,7 +278,7 @@ jobs:
             git ls-files --others -z -- ':(exclude)node_modules' ':(exclude)**/node_modules' ':(exclude)node_modules/**' ':(exclude)**/node_modules/**' > ../artifacts-before.bin
             pnpm run build:artifacts
             git ls-files --others -z -- ':(exclude)node_modules' ':(exclude)**/node_modules' ':(exclude)node_modules/**' ':(exclude)**/node_modules/**' > ../artifacts-after.bin
-            git diff -z --name-only > ../artifacts-diff.bin
+            git diff -z --name-only --diff-filter=d > ../artifacts-diff.bin
             node -e '
               const fs = require("node:fs");
               const readList = (file) => new Set(fs.readFileSync(file, "utf8").split("\0").filter(Boolean));
@@ -416,67 +318,25 @@ jobs:
         if: runner.os == 'Linux' && matrix.host.key == 'rc3'
         run: |
           set -euo pipefail
-          log_dir="$(mktemp -d)"
-          trap 'rm -rf "$log_dir"' EXIT
-
-          run_parallel() {
-            local batch_dir
-            batch_dir="$(mktemp -d "${log_dir}/batch.XXXXXX")"
-            local -a names=()
-            local -a pids=()
-            local -a logs=()
-            local idx=0
-            while [[ $# -gt 0 ]]; do
-              local name="$1"
-              local cmd="$2"
-              shift 2
-              local log="${batch_dir}/${idx}.log"
-              names+=("$name")
-              logs+=("$log")
-              (
-                set -euo pipefail
-                eval "$cmd"
-              ) >"$log" 2>&1 &
-              pids+=("$!")
-              idx=$((idx + 1))
-            done
-            local failed=0
-            local i
-            for i in "${!pids[@]}"; do
-              local rc=0
-              wait "${pids[$i]}" || rc=$?
-              if [[ "$rc" -eq 0 ]]; then
-                echo "::group::${names[$i]} (passed)"
-                cat "${logs[$i]}"
-                echo "::endgroup::"
-              else
-                echo "::error::${names[$i]} failed (exit ${rc})"
-                cat "${logs[$i]}"
-                failed=1
-              fi
-            done
-            return "$failed"
-          }
-
           prep_args=("build" "pnpm run build")
           if [[ ! -x ../cli/node_modules/.bin/dsh ]]; then
-            prep_args+=("install-cli" "npm install --ignore-scripts --prefix ../cli \"@deepseek-ai/dsh@\${VERSION}\"")
+            prep_args+=("install-cli" 'npm install --ignore-scripts --prefix ../cli "@deepseek-ai/dsh@${VERSION}"')
           fi
           if [[ ! -x ../rc/node_modules/.bin/dsh ]]; then
             prep_args+=("install-rc" "npm install --ignore-scripts --prefix ../rc @deepseek-ai/dsh@0.2.2-rc.5")
           fi
-          run_parallel "${prep_args[@]}"
+          bash .github/scripts/run-parallel.sh "${prep_args[@]}"
 
           export DSH_BIN="$(realpath ../cli/node_modules/.bin/dsh)"
           export DSH_REPO_DIR="$(realpath ../host)"
-          pnpm11_bin="$(realpath ../pnpm11/node_modules/.bin)"
+          export PNPM11_BIN="$(realpath ../pnpm11/node_modules/.bin)"
 
-          run_parallel \
-            "test:desktop" "xvfb-run -a pnpm run test:desktop ../host ../candidate/*.tgz ../desktop \"\$GITHUB_SHA\"" \
+          bash .github/scripts/run-parallel.sh \
+            "test:desktop" 'xvfb-run -a pnpm run test:desktop ../host ../candidate/*.tgz ../desktop "$GITHUB_SHA"' \
             "pack-smoke" "pnpm run test:pack-smoke ../candidate/*.tgz" \
             "dsh-compatibility" "pnpm exec tsx tests/integration/dsh-compatibility.ts ../candidate/*.tgz 0.4.0-rc.1 ../rc/node_modules ../cli/node_modules > ../reports/compatibility.json" \
-            "sources-12" "node scripts/test-install-sources.ts ../candidate/*.tgz > ../reports/sources-12.log" \
-            "sources-11" "PATH=\"\${pnpm11_bin}:\$PATH\" node scripts/test-install-sources.ts ../candidate/*.tgz > ../reports/sources-11.log"
+            "sources-12" "node scripts/test-install-sources.ts ../candidate/*.tgz | tee ../reports/sources-12.log" \
+            "sources-11" 'PATH="$PNPM11_BIN:$PATH" node scripts/test-install-sources.ts ../candidate/*.tgz | tee ../reports/sources-11.log'
 
           test -z "$(git status --porcelain)"
           mkdir -p "../reports/desktop-$KEY"

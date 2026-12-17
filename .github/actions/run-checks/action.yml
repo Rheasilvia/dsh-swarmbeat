@@ -1,0 +1,24 @@
+name: Run SwarmBeat checks
+description: Run SwarmBeat lint, typecheck, build, and test gates in parallel batches
+
+runs:
+  using: composite
+  steps:
+    - name: Run parallel static checks and package build
+      shell: bash
+      run: |
+        bash .github/scripts/run-parallel.sh \
+          "verify:no-comments" "pnpm run verify:no-comments" \
+          "verify:naming" "pnpm run verify:naming" \
+          "verify:css-lines" "pnpm run verify:css-lines" \
+          "format:check" "pnpm run format:check" \
+          "lint:boundaries" "pnpm run lint:boundaries" \
+          "lint" "pnpm run lint" \
+          "typecheck" "pnpm run typecheck" \
+          "build" "pnpm run build"
+    - name: Run parallel playground build and Vitest suite
+      shell: bash
+      run: |
+        bash .github/scripts/run-parallel.sh \
+          "build:playground" "pnpm run build:playground" \
+          "test" "pnpm run test"

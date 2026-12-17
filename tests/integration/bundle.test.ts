@@ -141,14 +141,61 @@ describe('built DSH bundles', () => {
     expect(metadata?.stylesheets).toBeDefined()
     const stylesheetKeys = Object.keys(metadata?.stylesheets ?? {})
     expect(stylesheetKeys[0]).toBe('src/client/components/tokens.module.css')
+    expect(stylesheetKeys[1]).toBe('src/client/components/primitives.module.css')
+
+    const seenExportedClasses = new Map<string, string>()
+    const cssFiles: string[] = []
+    const collectCssModules = (dir: string): void => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const fullPath = join(dir, entry.name)
+        if (entry.isDirectory()) {
+          collectCssModules(fullPath)
+          continue
+        }
+        if (entry.isFile() && entry.name.endsWith('.module.css')) {
+          cssFiles.push(fullPath)
+        }
+      }
+    }
+    collectCssModules(resolve(process.cwd(), 'src/client'))
+    expect(cssFiles.length).toBeGreaterThanOrEqual(20)
+
+    const rootDir = process.cwd()
+    for (const fullPath of cssFiles.sort()) {
+      const relPath = fullPath.slice(rootDir.length + 1).replaceAll('\\', '/')
+      const compiled = transform({
+        filename: relPath,
+        code: readFileSync(fullPath),
+        cssModules: { pattern: '[hash]_[local]' },
+        minify: true,
+      })
+      const compiledText = compiled.code.toString()
+      const shippedText = metadata?.stylesheets?.[relPath]?.text()
+      if (shippedText !== undefined) {
+        expect(shippedText, relPath).toBe(compiledText)
+      }
+      const exportedNames = Object.values(compiled.exports ?? {}).map((item) => item.name)
+      expect(new Set(exportedNames).size, `${relPath} duplicate local exports`).toBe(
+        exportedNames.length,
+      )
+      if (relPath === 'src/client/components/primitives.module.css') {
+        expect(exportedNames.length).toBeGreaterThan(10)
+      }
+      for (const exportedName of exportedNames) {
+        expect(exportedName.length, `${relPath} empty export`).toBeGreaterThan(0)
+        expect(
+          compiledText.includes(`.${exportedName}`) ||
+            compiledText.includes(`@keyframes ${exportedName}`),
+          `${relPath} missing ${exportedName}`,
+        ).toBe(true)
+        const prevOwner = seenExportedClasses.get(exportedName)
+        expect(prevOwner, `${exportedName} collided with ${prevOwner}`).toBeUndefined()
+        seenExportedClasses.set(exportedName, relPath)
+      }
+    }
+
     const iconPath = 'src/client/components/SwarmIcons.module.css'
-    const iconSheet = transform({
-      filename: iconPath,
-      code: readFileSync(iconPath),
-      cssModules: { pattern: '[hash]' },
-      minify: true,
-    })
-    expect(metadata?.stylesheets?.[iconPath]?.text()).toBe(iconSheet.code.toString())
+    expect(metadata?.stylesheets?.[iconPath]).toBeDefined()
     const cssEntries = Object.values(metadata?.stylesheets ?? {})
     expect(cssEntries.length).toBeGreaterThan(0)
     const firstCss = cssEntries[0]?.text() ?? ''
@@ -204,6 +251,10 @@ describe('built DSH bundles', () => {
       'tools.js',
       'types',
     ])
+    const commandsSource = readFileSync(resolve(process.cwd(), 'lib/commands.js'), 'utf8')
+    expect(commandsSource).not.toContain('SwarmOverviewViewSchema')
+    expect(commandsSource).not.toContain('as_of_seq')
+
     for (const rel of ['lib/index.js', 'lib/tools.js', 'lib/commands.js']) {
       const fullPath = resolve(process.cwd(), rel)
       expect(existsSync(fullPath)).toBe(true)
@@ -218,7 +269,7 @@ describe('built DSH bundles', () => {
       readonly maxGzipBytes: number
     }> = [
       { path: 'lib/index.js', maxRawBytes: 270_000, maxGzipBytes: 76_000 },
-      { path: 'lib/client.js', maxRawBytes: 265_000, maxGzipBytes: 65_000 },
+      { path: 'lib/client.js', maxRawBytes: 265_000, maxGzipBytes: 68_000 },
       { path: 'lib/commands.js', maxRawBytes: 2_000, maxGzipBytes: 1_000 },
       { path: 'lib/tools.js', maxRawBytes: 256, maxGzipBytes: 256 },
     ]
@@ -301,6 +352,10 @@ describe('built DSH bundles', () => {
       'deriveEventMessage',
       'foldSurface',
     ])
+    const commandsSource = readFileSync(resolve(process.cwd(), 'lib/commands.js'), 'utf8')
+    expect(commandsSource).not.toContain('SwarmOverviewViewSchema')
+    expect(commandsSource).not.toContain('as_of_seq')
+
     for (const rel of ['lib/index.js', 'lib/tools.js', 'lib/commands.js']) {
       const source = readFileSync(resolve(process.cwd(), rel), 'utf8')
       const namedImports = [

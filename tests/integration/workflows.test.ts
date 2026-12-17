@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import prettier from 'prettier'
 import { describe, expect, it } from 'vitest'
@@ -42,20 +42,36 @@ const packageManifest = z
     name: z.literal('dsh-swarmbeat'),
     version: z.string(),
     engines: z.object({ dsh: z.string() }),
+    scripts: z.object({ check: z.string() }),
   })
   .parse(JSON.parse(readFileSync('package.json', 'utf8')))
 
 describe('GitHub Actions candidate and release workflow contracts', () => {
-  it('validates the shared setup-pnpm composite action', async () => {
-    const source = await loadWorkflow('.github/actions/setup-pnpm/action.yml')
+  it('validates the shared setup-pnpm and run-checks composite actions against package.json#scripts.check', async () => {
+    const setupSource = await loadWorkflow('.github/actions/setup-pnpm/action.yml')
 
-    expect(source).toContain('using: composite')
-    expect(source).toContain('uses: actions/setup-node@v7.0.0')
-    expect(source).toContain(
+    expect(setupSource).toContain('using: composite')
+    expect(setupSource).toContain('uses: actions/setup-node@v7.0.0')
+    expect(setupSource).toContain(
       'npm install --global --ignore-scripts "pnpm@${{ inputs.pnpm-version }}"',
     )
-    expect(source).toContain('uses: actions/cache@v6.1.0')
-    expect(source).toContain('pnpm install --frozen-lockfile --ignore-scripts --prefer-offline')
+    expect(setupSource).toContain('uses: actions/cache@v6.1.0')
+    expect(setupSource).toContain(
+      'pnpm install --frozen-lockfile --ignore-scripts --prefer-offline',
+    )
+
+    expect(existsSync('.github/scripts/run-parallel.sh')).toBe(true)
+    const runChecksSource = await loadWorkflow('.github/actions/run-checks/action.yml')
+    expect(runChecksSource).toContain('using: composite')
+    expect(runChecksSource).toContain('bash .github/scripts/run-parallel.sh')
+    const checkSegments = packageManifest.scripts.check
+      .split('&&')
+      .map((part) => part.trim())
+      .filter(Boolean)
+    expect(checkSegments.length).toBeGreaterThanOrEqual(8)
+    for (const segment of checkSegments) {
+      expect(runChecksSource).toContain(segment)
+    }
   })
 
   it('routes Check SwarmBeat through changes into parallel check and read-only host-smoke', async () => {
@@ -75,30 +91,18 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
     const changes = block(source, 2, 'changes')
     expect(changes).toContain('fetch-depth: 2')
     expect(changes).toContain('code: ${{ steps.filter.outputs.code }}')
-    expect(changes).toContain('docs/DETAIL.md')
-    expect(changes).toContain('docs/DETAIL.zh.md')
+    expect(changes).toContain('docs\\/DETAIL.*\\.md')
 
     const check = block(source, 2, 'check')
     expect(check).toContain('    needs: changes')
     expect(check).toContain('    if: ${{ !cancelled() }}')
     expect(check).toContain('uses: ./.github/actions/setup-pnpm')
     expect(check).toContain("if: needs.changes.outputs.code == 'false'")
-    expect(check).toContain('pnpm run verify:no-comments && pnpm run format:check')
+    expect(check).toContain(
+      'pnpm run verify:no-comments && pnpm run format:check && pnpm exec vitest run tests/integration/docs.test.ts',
+    )
     expect(check).toContain("if: needs.changes.outputs.code != 'false'")
-    for (const script of [
-      'verify:no-comments',
-      'verify:naming',
-      'verify:css-lines',
-      'format:check',
-      'lint:boundaries',
-      'lint',
-      'typecheck',
-      'build',
-      'build:playground',
-      'test',
-    ]) {
-      expect(check).toContain(`pnpm run ${script}`)
-    }
+    expect(check).toContain('uses: ./.github/actions/run-checks')
 
     const hostSmoke = block(source, 2, 'host-smoke')
     expect(hostSmoke).toContain('    needs: changes')
@@ -141,6 +145,7 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
       "if: github.event_name != 'pull_request' || github.event.label.name == 'verify-candidate'",
     )
     expect(pack).toContain('uses: ./.github/actions/setup-pnpm')
+    expect(pack).toContain('uses: ./.github/actions/run-checks')
     expect(pack).toContain('hosts: ${{ steps.freeze.outputs.hosts }}')
 
     const callOutputs = block(triggers, 4, 'outputs')
@@ -189,6 +194,7 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
     expect(desktop).toContain('        host: ${{ fromJSON(needs.pack.outputs.hosts) }}')
     expect(desktop).toContain('CHROME_DEVEL_SANDBOX=')
     expect(desktop).toContain('if: inputs.bypass_host_cache != true')
+    expect(desktop).toContain('--diff-filter=d')
     expect(desktop).toContain('pnpm run test:desktop')
     expect(desktop).toContain(
       'npm install --ignore-scripts --prefix ../rc @deepseek-ai/dsh@0.2.2-rc.5',

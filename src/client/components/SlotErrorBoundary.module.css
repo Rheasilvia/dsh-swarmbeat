@@ -1,4 +1,5 @@
 .fallback {
+  flex-wrap: wrap;
   gap: 8px;
   padding: 6px 10px;
   border-radius: var(--swarm-radius-sm);
@@ -20,7 +21,7 @@
 }
 
 .retryButton:hover {
-  background: var(--swarm-hover);
+  background: var(--swarm-hover-accent);
 }
 
 @media (prefers-reduced-motion: reduce) {

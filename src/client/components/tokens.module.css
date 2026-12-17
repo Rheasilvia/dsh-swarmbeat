@@ -23,6 +23,7 @@
   --swarm-label-3: var(--dsw-alias-label-tertiary, inherit);
   --swarm-label-caption: var(--dsw-alias-label-caption, inherit);
   --swarm-hover: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.14));
+  --swarm-hover-accent: var(--dsw-alias-interactive-bg-hover, rgba(77, 107, 254, 0.14));
   --swarm-surface-platform: var(--dsw-alias-bg-module-platform, rgba(128, 128, 128, 0.14));
   --swarm-track-bg: var(--dsw-alias-bg-module-platform, rgba(128, 128, 128, 0.28));
   --swarm-radius-sm: var(--dsw-radius-sm, 6px);

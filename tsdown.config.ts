@@ -87,7 +87,7 @@ function createClientCssPlugin(packageId: string, packageDir: string): TsdownPlu
       const compiled = transform({
         filename: relPath,
         code: source,
-        cssModules: { pattern: isDev ? '[hash]_[local]' : '[hash]' },
+        cssModules: { pattern: '[hash]_[local]' },
         minify: true,
       })
       const classMap: Record<string, string> = {}
