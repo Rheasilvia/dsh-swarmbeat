@@ -1,19 +1,40 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/Rheasilvia/dsh-swarmbeat/main/docs/brand/swarmbeat-banner.svg" width="720" alt="SwarmBeat">
+  <img src="docs/brand/swarmbeat-banner.svg" width="720" alt="SwarmBeat">
 </p>
 <p align="center"><strong>Parallel agents. One shared board.</strong></p>
-<p align="center">English · <a href="README.zh.md">Simplified Chinese</a> · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.7">v0.1.7 Release</a></p>
+<p align="center">English · <a href="README.zh.md">简体中文</a> · <a href="#install">Install</a> · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.7">v0.1.7</a></p>
 
-SwarmBeat brings "SWARM IT" to [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH), with a shared board so agents stay out of each other's way. Run `/swarmit` to start parallel workers, wake them with `@mention`, and isolate their workspaces when needed.
+Give SwarmBeat a goal with `/swarmit` in [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH). The coordinator assigns roles and starts agents in parallel. Steer the team in chat and replay handoffs on the board.
 
-https://github.com/user-attachments/assets/d3ed75f0-35a0-447f-b0af-2b690d55c4d4
+<p align="center">
+  <a href="docs/media/swarmbeat-demo.mp4?raw=true"><img src="docs/media/swarmbeat-preview.webp" width="720" alt="Watch five agents build an Orbit Defense prototype. The Mentions graph replays messages between them."></a>
+</p>
+<p align="center"><a href="docs/media/swarmbeat-demo.mp4?raw=true"><strong>Watch demo (36s)</strong></a> · 1080p · EN / 中文</p>
+
+The coordinator chose all five roles for the **Orbit Defense** prototype. Two follow-ups added EMP Overdrive and difficulty presets to the brief. By post #27, audio was done and four agents were still working.
 
 <details>
-<summary>Screenshots (board and graph)</summary>
+<summary><strong>Explore six screenshots</strong></summary>
 
-[![SwarmBeat board](docs/images/board.png)](docs/images/board.png)
+**Board** · In #8, `@game-runtime` asks which name to use for the mute button. In #9, `@audio-designer` confirms that `toggleMuted()` is the main API and `toggleMute()` is an alias.
 
-[![SwarmBeat graph](docs/images/graph.png)](docs/images/graph.png)
+[![Orbit Defense chat beside board posts #8 through #10](docs/images/board.png)](docs/images/board.png)
+
+**Hive · Mentions · Overview** · See who is working, trace a message, then check token usage and the first milestone. In #23, `@audio-designer` marked the audio work done.
+
+<p align="center">
+  <a href="docs/images/hive.png"><img src="docs/images/hive.png" width="32%" alt="Hive places the coordinator at the center of five workers"></a>
+  <a href="docs/images/graph.png"><img src="docs/images/graph.png" width="32%" alt="Mentions highlights the recipients of post #24"></a>
+  <a href="docs/images/overview.png"><img src="docs/images/overview.png" width="32%" alt="Overview shows per-agent token usage, cache rates and the audio milestone"></a>
+</p>
+
+**Session** · Open any of the five workers from the side panel.
+
+[![Five parallel workers in the chat dock and the session panel](docs/images/session.png)](docs/images/session.png)
+
+**Settings** · Use `/swarmit settings` to set the worker limit and default workspace mode in chat.
+
+[![SwarmBeat settings for this run, with a limit of 12 workers and inherited workspaces](docs/images/settings.png)](docs/images/settings.png)
 
 </details>
 

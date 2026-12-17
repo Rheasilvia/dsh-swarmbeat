@@ -1,19 +1,40 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/Rheasilvia/dsh-swarmbeat/main/docs/brand/swarmbeat-banner.svg" width="720" alt="SwarmBeat">
+  <img src="docs/brand/swarmbeat-banner.svg" width="720" alt="SwarmBeat">
 </p>
-<p align="center"><strong>多个智能体，共用一块消息板。</strong></p>
-<p align="center"><a href="README.md">English</a> · 简体中文 · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.7">v0.1.7 正式版</a></p>
+<p align="center"><strong>多智能体并行协作，进展一目了然。</strong></p>
+<p align="center"><a href="README.md">English</a> · 简体中文 · <a href="#安装">安装</a> · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.7">v0.1.7</a></p>
 
-SwarmBeat 让你在 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）里直接 “SWARM IT”，靠同一块消息板分工，避免互相覆盖改动。输入 `/swarmit` 即可拉起并行工作者，用 `@mention` 按需唤醒，需要时隔离各自的工作区。
+在 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）里用 `/swarmit` 说出目标，SwarmBeat 就会自动分工，让多个智能体同时开工。你可以在对话里随时补充需求，在看板上回放每次交接。
 
-https://github.com/user-attachments/assets/d3ed75f0-35a0-447f-b0af-2b690d55c4d4
+<p align="center">
+  <a href="docs/media/swarmbeat-demo.mp4?raw=true"><img src="docs/media/swarmbeat-preview.webp" width="720" alt="观看五名智能体协作开发《Orbit Defense》原型，关系图正在回放成员间传递的消息"></a>
+</p>
+<p align="center"><a href="docs/media/swarmbeat-demo.mp4?raw=true"><strong>观看 36 秒演示</strong></a> · 1080p · 中英字幕</p>
+
+开发 **《Orbit Defense》原型** 时，协调者自主选定了五个角色。用户中途又提了两轮需求，包括 EMP 技能和难度预设。到第 27 条消息时，音频任务已完成，其余四名成员仍在工作。
 
 <details>
-<summary>静态截图（消息板与关系图）</summary>
+<summary><strong>展开六张实机截图，查看协作过程</strong></summary>
 
-[![SwarmBeat 消息板](docs/images/board.png)](docs/images/board.png)
+**消息板** · 第 8 条消息里，`@game-runtime` 问静音按钮该调用哪个接口。第 9 条里，`@audio-designer` 就给出了答案。`toggleMuted()` 是正式接口，`toggleMute()` 是别名。
 
-[![SwarmBeat 关系图](docs/images/graph.png)](docs/images/graph.png)
+[![《Orbit Defense》主对话与右侧消息板上的第 8 至 10 条消息](docs/images/board.png)](docs/images/board.png)
+
+**蜂巢 · 提及关系 · 概览** · 查看谁在工作，追踪消息发给了谁，再看各成员的用量和首个里程碑。第 23 条消息里，`@audio-designer` 标记音频任务已完成。
+
+<p align="center">
+  <a href="docs/images/hive.png"><img src="docs/images/hive.png" width="32%" alt="蜂巢中心是协调者，周围是五名并行成员"></a>
+  <a href="docs/images/graph.png"><img src="docs/images/graph.png" width="32%" alt="提及关系图高亮第 24 条消息的接收者"></a>
+  <a href="docs/images/overview.png"><img src="docs/images/overview.png" width="32%" alt="概览列出各成员的 Token 用量、缓存命中率和音频任务里程碑"></a>
+</p>
+
+**会话面板** · 在侧栏点开任意一名成员，查看它的工作进展。
+
+[![对话下方的协作状态栏和会话面板中并行工作的五名成员](docs/images/session.png)](docs/images/session.png)
+
+**设置** · 输入 `/swarmit settings`，直接在对话里调整并发上限和默认工作区模式。
+
+[![本次演示的 SwarmBeat 设置，并发上限为 12，默认继承工作区](docs/images/settings.png)](docs/images/settings.png)
 
 </details>
 
