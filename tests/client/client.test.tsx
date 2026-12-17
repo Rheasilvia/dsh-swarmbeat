@@ -57,29 +57,40 @@ describe('client package', () => {
     { catalog: {}, query: '' },
     { catalog: [null, { id: 'worker', mode: 'external' }], query: '' },
     { catalog: [{ id: 'worker', mode: 'continuable' }], query: '?parent=root&mode=continuable' },
-  ])('opens the worker chat safely with catalog $catalog', ({ catalog, query }) => {
+  ])('opens the worker chat safely with catalog $catalog', async ({ catalog, query }) => {
+    const user = userEvent.setup()
     const fixture = SWARM_SCENARIO_FIXTURES.default.snapshot
     const snapshot = {
       ...fixture,
+      finished: false,
       members: fixture.members.map((member) =>
         member.name === 'api' ? { ...member, dsh_session_id: 'worker' } : member,
       ),
     }
+    const sessionList: SessionListSnapshot = {
+      projectionsBySession: {
+        root: { values: { agySwarm: snapshot, subagentCatalog: catalog } },
+      },
+    }
     const harness = applyClientPlugin({
-      getSessionList: () => ({
-        projectionsBySession: {
-          root: { values: { agySwarm: snapshot, subagentCatalog: catalog } },
-        },
-      }),
+      getSessionList: () => sessionList,
     })
     try {
-      const items = harness.getActivitySource()?.observe('root').getSnapshot() as ReadonlyArray<{
-        readonly id: string
-        readonly action?: { readonly kind: string; readonly onClick: () => void }
-      }>
-      const apiItem = items.find((item) => item.id === 'api')
-      expect(apiItem?.action?.kind).toBe('goto')
-      apiItem!.action!.onClick()
+      const dockEntry = harness.registeredSlots.find(
+        (entry) =>
+          entry.descriptor.name === 'conversation.input.dock' &&
+          entry.descriptor.id === 'agy-swarm',
+      )
+      expect(dockEntry).toBeDefined()
+      render(
+        createElement(dockEntry!.component, {
+          sessionId: 'root',
+          useSessions: (selector: (s: SessionListSnapshot) => unknown) => selector(sessionList),
+          t: createClientTranslator('en'),
+          ...dockEntry!.descriptor.inject!(),
+        }),
+      )
+      await user.click(screen.getByRole('button', { name: /@api/ }))
       expect(harness.openedResources).toEqual([
         'dsh-resource://subagentchat/session/worker' + query,
       ])
@@ -427,6 +438,8 @@ describe('client package', () => {
     expect(activityIconEntry).toBeDefined()
 
     expect(registeredActivitySource?.id).toBe('agy-swarm')
+    expect(registeredActivitySource?.order).toBe(150)
+    expect(registeredActivitySource?.uncounted).toBe(true)
     const observation = registeredActivitySource!.observe('sess-1')
     const firstEmpty = observation.getSnapshot()
     const secondEmpty = observation.getSnapshot()
@@ -442,7 +455,12 @@ describe('client package', () => {
     const firstPopulated = observation.getSnapshot()
     const secondPopulated = observation.getSnapshot()
     expect(firstPopulated).toBe(secondPopulated)
-    expect(firstPopulated.length).toBeGreaterThan(0)
+    expect(firstPopulated).toHaveLength(1)
+    expect(firstPopulated[0]).toMatchObject({
+      id: 'swarm',
+      status: 'done',
+      time: `#${String(fixture.snapshot.head)}`,
+    })
 
     expect(registeredActivitySource!.observe('non-swarm-session').getSnapshot()).toEqual([])
     expect(
@@ -544,8 +562,8 @@ describe('client package', () => {
     const finishedActivities = registeredActivitySource!
       .observe('sess-finished')
       .getSnapshot() as ReadonlyArray<{ readonly id: string; readonly status: string }>
-    expect(finishedActivities.length).toBeGreaterThan(0)
-    expect(finishedActivities.every((item) => item.status === 'done')).toBe(true)
+    expect(finishedActivities).toHaveLength(1)
+    expect(finishedActivities[0]).toMatchObject({ id: 'swarm', status: 'done' })
 
     currentList = {
       projectionsBySession: {
@@ -648,7 +666,8 @@ describe('client package', () => {
         readonly id: string
         readonly action?: { readonly onClick: () => void }
       }>
-      expect(activityWithoutSession.length).toBeGreaterThan(0)
+      expect(activityWithoutSession).toHaveLength(1)
+      expect(activityWithoutSession[0]?.id).toBe('swarm')
       activityWithoutSession[0]!.action!.onClick()
       await waitFor(() => {
         expect(within(sidebarRender.container).getByRole('tab', { name: 'Board' })).toHaveAttribute(
