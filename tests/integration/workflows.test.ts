@@ -1,4 +1,5 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import prettier from 'prettier'
 import { describe, expect, it } from 'vitest'
@@ -20,11 +21,11 @@ async function loadWorkflow(path: string): Promise<string> {
   return source.replaceAll('\r\n', '\n')
 }
 
-function block(source: string, indent: number, key: string): string {
+function optionalBlock(source: string, indent: number, key: string): string | undefined {
   const lines = source.split('\n')
   const prefix = ' '.repeat(indent) + key + ':'
   const start = lines.findIndex((line) => line === prefix || line.startsWith(prefix + ' '))
-  if (start < 0) throw new Error(`Missing YAML block "${key}" at indent ${String(indent)}`)
+  if (start < 0) return undefined
   const out = [lines[start] ?? '']
   for (let i = start + 1; i < lines.length; i++) {
     const line = lines[i] ?? ''
@@ -35,6 +36,90 @@ function block(source: string, indent: number, key: string): string {
     out.push(line)
   }
   return out.join('\n').trimEnd()
+}
+
+function block(source: string, indent: number, key: string): string {
+  const found = optionalBlock(source, indent, key)
+  if (found === undefined)
+    throw new Error(`Missing YAML block "${key}" at indent ${String(indent)}`)
+  return found
+}
+
+function stripCommentLines(yaml: string): string {
+  return yaml.replace(/^\s*#.*$/gm, '')
+}
+
+function stripSingleQuoted(expr: string): string {
+  return expr.replace(/'(?:''|[^'])*'/g, '')
+}
+
+function findDisallowedContexts(text: string, contexts: readonly string[]): string[] {
+  const pattern = new RegExp(`(?<![.\\w-])(${contexts.join('|')})\\.`, 'g')
+  const found = new Set<string>()
+  for (const match of text.matchAll(pattern)) {
+    const ctx = match[1]
+    if (ctx) found.add(ctx)
+  }
+  return [...found]
+}
+
+function findDisallowedInExpressions(yamlBlock: string, contexts: readonly string[]): string[] {
+  const found = new Set<string>()
+  for (const match of stripCommentLines(yamlBlock).matchAll(/\$\{\{([\s\S]*?)\}\}/g)) {
+    for (const ctx of findDisallowedContexts(stripSingleQuoted(match[1] ?? ''), contexts)) {
+      found.add(ctx)
+    }
+  }
+  return [...found]
+}
+
+function findInvalidWorkflowExpressions(file: string, source: string): string[] {
+  const violations: string[] = []
+  const topEnv = optionalBlock(source, 0, 'env')
+  if (topEnv) {
+    for (const ctx of findDisallowedInExpressions(topEnv, [
+      'runner',
+      'steps',
+      'job',
+      'jobs',
+      'needs',
+      'strategy',
+      'matrix',
+    ])) {
+      violations.push(`${file}: top-level env references disallowed context "${ctx}"`)
+    }
+  }
+
+  const jobsBlock = optionalBlock(source, 0, 'jobs')
+  if (!jobsBlock) return violations
+  for (const match of jobsBlock.matchAll(/^  ([A-Za-z_][A-Za-z0-9_-]*):/gm)) {
+    const jobId = match[1]
+    if (!jobId) continue
+    const jobBlock = block(jobsBlock, 2, jobId)
+    const jobEnv = optionalBlock(jobBlock, 4, 'env')
+    if (jobEnv) {
+      for (const ctx of findDisallowedInExpressions(jobEnv, ['runner', 'steps', 'job', 'jobs'])) {
+        violations.push(`${file}: jobs.${jobId}.env references disallowed context "${ctx}"`)
+      }
+    }
+    const jobIf = optionalBlock(jobBlock, 4, 'if')
+    if (jobIf) {
+      const expr = stripSingleQuoted(stripCommentLines(jobIf).replace(/^\s*if:\s*/, ''))
+      for (const ctx of findDisallowedContexts(expr, [
+        'runner',
+        'steps',
+        'job',
+        'jobs',
+        'secrets',
+        'env',
+        'strategy',
+        'matrix',
+      ])) {
+        violations.push(`${file}: jobs.${jobId}.if references disallowed context "${ctx}"`)
+      }
+    }
+  }
+  return violations
 }
 
 const packageManifest = z
@@ -275,5 +360,67 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
     expect(publish).toContain(
       'curl -fsS -X PUT "https://registry.npmmirror.com/-/package/dsh-swarmbeat/syncs" || echo "::warning::',
     )
+  })
+
+  it('validates all workflow/action YAML, shell scripts, and GitHub Actions expression contexts', async () => {
+    const workflowFiles = readdirSync('.github/workflows')
+      .filter((name) => name.endsWith('.yml') || name.endsWith('.yaml'))
+      .sort()
+    expect(workflowFiles.length).toBeGreaterThanOrEqual(3)
+
+    for (const name of workflowFiles) {
+      const path = `.github/workflows/${name}`
+      const source = await loadWorkflow(path)
+      expect(findInvalidWorkflowExpressions(path, source)).toEqual([])
+    }
+
+    const actionDirs = readdirSync('.github/actions', { withFileTypes: true })
+      .filter(
+        (entry) => entry.isDirectory() && existsSync(`.github/actions/${entry.name}/action.yml`),
+      )
+      .map((entry) => entry.name)
+      .sort()
+    expect(actionDirs.length).toBeGreaterThanOrEqual(2)
+
+    for (const name of actionDirs) {
+      await loadWorkflow(`.github/actions/${name}/action.yml`)
+    }
+
+    const shellScripts = readdirSync('.github/scripts')
+      .filter((name) => name.endsWith('.sh'))
+      .sort()
+    expect(shellScripts.length).toBeGreaterThanOrEqual(1)
+
+    for (const name of shellScripts) {
+      execFileSync('bash', ['-n', `.github/scripts/${name}`])
+    }
+  })
+
+  it('rejects disallowed workflow expression contexts while permitting valid ones', () => {
+    const sample = [
+      'name: Sample',
+      'env:',
+      '  BAD_TOP: ${{ needs.a.outputs.b }}',
+      'jobs:',
+      '  guard:',
+      "    if: runner.os == 'Linux'",
+      '    runs-on: ubuntu-24.04',
+      '  desktop:',
+      '    env:',
+      '      BAD_JOB: ${{ runner.temp }}',
+      '      TOKEN: ${{ secrets.NPM_TOKEN }}',
+      "      QUOTED: ${{ 'runner.temp' }}",
+      '      NESTED: ${{ github.event.job.id }}',
+      '    steps:',
+      '      - run: echo ok',
+      '        env:',
+      '          GOOD_STEP: ${{ runner.temp }}',
+    ].join('\n')
+
+    expect(findInvalidWorkflowExpressions('sample.yml', sample)).toEqual([
+      'sample.yml: top-level env references disallowed context "needs"',
+      'sample.yml: jobs.guard.if references disallowed context "runner"',
+      'sample.yml: jobs.desktop.env references disallowed context "runner"',
+    ])
   })
 })
