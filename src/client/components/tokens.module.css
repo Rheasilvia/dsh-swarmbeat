@@ -4,7 +4,10 @@
   --swarm-honey: light-dark(#ffad00, #ffb81f);
   --bee-body: var(--dsw-alias-label-primary, light-dark(#1b1d24, #f4f5fa));
   --bee-stripe: var(--swarm-honey);
-  --bee-cutout: var(--dsw-alias-bg-layer-2, light-dark(#ffffff, #1c202b));
+  --bee-cutout: var(
+    --swarm-avatar-cutout,
+    var(--dsw-alias-bg-layer-2, light-dark(#ffffff, #1c202b))
+  );
   --swarm-graph-signal: light-dark(#b74313, #ff9260);
   --swarm-graph-halo: light-dark(#af441e, #ffc7a4);
   --swarm-accent: var(--dsw-alias-state-business-primary, #4d6bfe);
@@ -16,6 +19,7 @@
   --swarm-error: var(--dsw-alias-state-error-primary, #dc2626);
   --swarm-idle: var(--dsw-alias-state-idle-primary, #9ca3af);
   --swarm-on-color: var(--dsw-alias-label-on-color, #ffffff);
+  --swarm-surface-base: var(--dsw-alias-bg-base, light-dark(#f5f6f8, #0f1117));
   --swarm-surface-1: var(--dsw-alias-bg-layer-1, rgba(128, 128, 128, 0.06));
   --swarm-surface-2: var(--dsw-alias-bg-layer-2, #ffffff);
   --swarm-border-1: var(--dsw-alias-border-l1, rgba(128, 128, 128, 0.14));

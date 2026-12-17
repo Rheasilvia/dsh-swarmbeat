@@ -62,7 +62,7 @@ export function SwarmMembersPane({ t }: SwarmMembersPaneProps) {
                       <MemberAvatar
                         memberRole={displayRole}
                         name={member.name}
-                        size={22}
+                        size={24}
                         killed={member.killed}
                       />
                       {canOpenChat ? (
