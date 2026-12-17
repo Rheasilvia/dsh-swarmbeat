@@ -48,20 +48,7 @@ function grantSessionWritableRoot(
 }
 
 function restrictBuiltinTools(agent: Agent): () => void {
-  const { tools } = agent.ctx
-  const deny = [...SWARM_DENIED_BUILTIN_TOOLS]
-  try {
-    return tools.restrict({ deny })
-  } catch (error) {
-    if (!(error instanceof Error) || !('definitions' in tools)) throw error
-    const missing =
-      /^tools\.restrict\(\) names unknown global tools? (.+?); known global tools: /.exec(
-        error.message,
-      )?.[1]
-    if (!missing) throw error
-    const unknownNames = new Set(missing.split(', '))
-    return tools.restrict({ deny: deny.filter((name) => !unknownNames.has(JSON.stringify(name))) })
-  }
+  return agent.ctx.tools.restrict({ deny: [...SWARM_DENIED_BUILTIN_TOOLS] })
 }
 
 export interface DshAgentComposerDeps {

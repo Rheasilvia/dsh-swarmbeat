@@ -3,7 +3,7 @@ from runner.stage import FIXTURES
 from study.selfcheck import check_fixtures
 
 
-def test_two_host_smoke_qualifies_the_same_pinned_fork_task():
+def test_anchor_host_smoke_qualifies_the_same_pinned_fork_task():
     from scripts.smoke import plans
 
     hosts = plans()
