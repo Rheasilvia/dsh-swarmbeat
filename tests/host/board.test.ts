@@ -10,7 +10,7 @@ import {
 } from 'node:fs'
 import type * as nodeFs from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve, sep } from 'node:path'
 import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 import {
   NATIVE_MEMBER_KEYS,
@@ -1973,6 +1973,153 @@ describe('board package', () => {
     expect(remounted.mountRecovery.mutated).toBe(true)
     expect(remounted.member('alpha')?.status).toBe('stopped')
     remounted.close()
+  })
+
+  it('deduplicates active mounted boards and cleans up on close across case-variant paths', async () => {
+    const parent = makeTempDir()
+    const canonicalDir = resolve(join(parent, 'case-board'))
+    const variantDir = resolve(join(parent, 'CASE-BOARD'))
+    const normalizeCasePath = <T extends nodeFs.PathLike>(targetPath: T): T => {
+      if (typeof targetPath !== 'string') return targetPath
+      if (targetPath === variantDir) return canonicalDir as T
+      if (targetPath.startsWith(`${variantDir}${sep}`)) {
+        return `${canonicalDir}${targetPath.slice(variantDir.length)}` as T
+      }
+      return targetPath
+    }
+
+    vi.resetModules()
+    vi.doMock('node:fs', async (importOriginal) => {
+      const actual = await importOriginal<typeof nodeFs>()
+      const rewritePathOrFd = <T extends nodeFs.PathOrFileDescriptor>(target: T): T =>
+        typeof target === 'string' ? normalizeCasePath(target) : target
+      return {
+        ...actual,
+        existsSync: (targetPath: Parameters<typeof actual.existsSync>[0]) =>
+          actual.existsSync(normalizeCasePath(targetPath)),
+        mkdirSync: (
+          targetPath: Parameters<typeof actual.mkdirSync>[0],
+          options?: Parameters<typeof actual.mkdirSync>[1],
+        ) => actual.mkdirSync(normalizeCasePath(targetPath), options),
+        readFileSync: ((
+          targetPath: nodeFs.PathOrFileDescriptor,
+          options?:
+            | {
+                readonly encoding?: BufferEncoding | null | undefined
+                readonly flag?: string | undefined
+              }
+            | BufferEncoding
+            | null,
+        ) =>
+          options == null
+            ? actual.readFileSync(rewritePathOrFd(targetPath))
+            : typeof options === 'string'
+              ? actual.readFileSync(rewritePathOrFd(targetPath), options)
+              : actual.readFileSync(
+                  rewritePathOrFd(targetPath),
+                  options,
+                )) as typeof actual.readFileSync,
+        writeFileSync: (
+          targetPath: Parameters<typeof actual.writeFileSync>[0],
+          data: Parameters<typeof actual.writeFileSync>[1],
+          options?: Parameters<typeof actual.writeFileSync>[2],
+        ) => actual.writeFileSync(rewritePathOrFd(targetPath), data, options),
+        appendFileSync: (
+          targetPath: Parameters<typeof actual.appendFileSync>[0],
+          data: Parameters<typeof actual.appendFileSync>[1],
+          options?: Parameters<typeof actual.appendFileSync>[2],
+        ) => actual.appendFileSync(rewritePathOrFd(targetPath), data, options),
+        renameSync: (
+          fromPath: Parameters<typeof actual.renameSync>[0],
+          toPath: Parameters<typeof actual.renameSync>[1],
+        ) => actual.renameSync(normalizeCasePath(fromPath), normalizeCasePath(toPath)),
+        unlinkSync: (targetPath: Parameters<typeof actual.unlinkSync>[0]) =>
+          actual.unlinkSync(normalizeCasePath(targetPath)),
+        rmSync: (
+          targetPath: Parameters<typeof actual.rmSync>[0],
+          options?: Parameters<typeof actual.rmSync>[1],
+        ) => actual.rmSync(normalizeCasePath(targetPath), options),
+        realpathSync: Object.assign(
+          (
+            targetPath: Parameters<typeof actual.realpathSync>[0],
+            options?: Parameters<typeof actual.realpathSync>[1],
+          ) => actual.realpathSync(normalizeCasePath(targetPath), options),
+          {
+            native: (
+              targetPath: Parameters<typeof actual.realpathSync.native>[0],
+              options?: Parameters<typeof actual.realpathSync.native>[1],
+            ) => actual.realpathSync.native(normalizeCasePath(targetPath), options),
+          },
+        ),
+      }
+    })
+
+    let primary: Board | undefined
+    let alias: Board | undefined
+    let stillMounted: Board | undefined
+    let remounted: Board | undefined
+    try {
+      const { Board: IsolatedBoard } = await import('@host/board')
+      primary = new IsolatedBoard({
+        dir: canonicalDir,
+        swarmId: 'case-swarm',
+        workspaceRoot: parent,
+      })
+      expect(primary.dir).toBe(canonicalDir)
+      primary.addMember({
+        name: 'coordinator',
+        role: 'coordinator',
+        conversation_id: 'c0',
+        status: 'waiting',
+      })
+      primary.addMember({
+        name: 'alpha',
+        role: 'worker',
+        conversation_id: 'c1',
+        status: 'working',
+        phase: 'running',
+        wake_mode: 'working',
+      })
+
+      alias = new IsolatedBoard({
+        dir: variantDir,
+        swarmId: 'case-swarm',
+        workspaceRoot: parent,
+      })
+      expect(alias.dir).toBe(variantDir)
+      expect(alias.mountRecovery.recovered).toBe(false)
+      expect(alias.member('alpha')?.status).toBe('working')
+
+      alias.close()
+
+      stillMounted = new IsolatedBoard({
+        dir: variantDir,
+        swarmId: 'case-swarm',
+        workspaceRoot: parent,
+      })
+      expect(stillMounted.mountRecovery.recovered).toBe(false)
+      expect(stillMounted.member('alpha')?.status).toBe('working')
+      stillMounted.close()
+
+      primary.close()
+
+      remounted = new IsolatedBoard({
+        dir: variantDir,
+        swarmId: 'case-swarm',
+        workspaceRoot: parent,
+      })
+      expect(remounted.mountRecovery.recovered).toBe(true)
+      expect(remounted.mountRecovery.mutated).toBe(true)
+      expect(remounted.member('alpha')?.status).toBe('stopped')
+      remounted.close()
+    } finally {
+      remounted?.close()
+      stillMounted?.close()
+      alias?.close()
+      primary?.close()
+      vi.doUnmock('node:fs')
+      vi.resetModules()
+    }
   })
 
   it('persists members.json, runtime.json, and view.json via collision-free atomic writes and cleans up failed writes', async () => {
