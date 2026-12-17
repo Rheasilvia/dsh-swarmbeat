@@ -6,10 +6,9 @@
 
 在 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）里用 `/swarmit` 说出目标，SwarmBeat 就会自动分工，让多个智能体同时开工。你可以在对话里随时补充需求，在看板上回放每次交接。
 
-<p align="center">
-  <a href="docs/media/swarmbeat-demo.mp4?raw=true"><img src="docs/media/swarmbeat-preview.webp" width="720" alt="观看五名智能体协作开发《Orbit Defense》原型，关系图正在回放成员间传递的消息"></a>
-</p>
-<p align="center"><a href="docs/media/swarmbeat-demo.mp4?raw=true"><strong>观看 36 秒演示</strong></a> · 1080p · 中英字幕</p>
+https://github.com/user-attachments/assets/c6d58735-5314-4c0d-bc5e-d709bb19481f
+
+<p align="center"><strong>36 秒实机演示</strong> · 1080p · 中英字幕</p>
 
 开发 **《Orbit Defense》原型** 时，协调者自主选定了五个角色。用户中途又提了两轮需求，包括 EMP 技能和难度预设。到第 27 条消息时，音频任务已完成，其余四名成员仍在工作。
 

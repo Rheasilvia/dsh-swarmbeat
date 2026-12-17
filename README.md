@@ -6,10 +6,9 @@
 
 Give SwarmBeat a goal with `/swarmit` in [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH). The coordinator assigns roles and starts agents in parallel. Steer the team in chat and replay handoffs on the board.
 
-<p align="center">
-  <a href="docs/media/swarmbeat-demo.mp4?raw=true"><img src="docs/media/swarmbeat-preview.webp" width="720" alt="Watch five agents build an Orbit Defense prototype. The Mentions graph replays messages between them."></a>
-</p>
-<p align="center"><a href="docs/media/swarmbeat-demo.mp4?raw=true"><strong>Watch demo (36s)</strong></a> · 1080p · EN / 中文</p>
+https://github.com/user-attachments/assets/c6d58735-5314-4c0d-bc5e-d709bb19481f
+
+<p align="center"><strong>36-second demo</strong> · 1080p · EN / 中文</p>
 
 The coordinator chose all five roles for the **Orbit Defense** prototype. Two follow-ups added EMP Overdrive and difficulty presets to the brief. By post #27, audio was done and four agents were still working.
 

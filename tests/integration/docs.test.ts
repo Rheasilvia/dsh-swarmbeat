@@ -78,16 +78,25 @@ it('points the package, guides and release assets at the same SwarmBeat reposito
   }
 })
 
-it('links the animated preview to the same demo in both guides', () => {
+it('keeps the original demo and animated preview in the repository', () => {
   const preview = 'docs/media/swarmbeat-preview.webp'
   const demo = 'docs/media/swarmbeat-demo.mp4'
   const webp = readFileSync(preview)
   expect(webp.toString('ascii', 8, 12)).toBe('WEBP')
   expect(webp.includes('ANIM')).toBe(true)
   expect(readFileSync(demo).toString('ascii', 4, 8)).toBe('ftyp')
-  for (const file of readmes) {
-    expect(read(file)).toContain(`<a href="${demo}?raw=true"><img src="${preview}"`)
-  }
+})
+
+it('embeds the same standalone GitHub video attachment in both guides', () => {
+  const attachment = /^https:\/\/github\.com\/user-attachments\/assets\/[\da-f-]{36}$/
+  const [english, chinese] = readmes.map((file) => {
+    const guide = read(file)
+    expect(guide, file).not.toContain('swarmbeat-demo.mp4?raw=true')
+    const videos = guide.split('\n\n').filter((paragraph) => attachment.test(paragraph))
+    expect(videos, file).toHaveLength(1)
+    return videos[0]
+  })
+  expect(english).toBe(chinese)
 })
 
 it('offers the same collaboration gallery and language switch in both guides', () => {
