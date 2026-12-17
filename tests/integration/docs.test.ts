@@ -99,15 +99,22 @@ it('embeds the same standalone GitHub video attachment in both guides', () => {
   expect(english).toBe(chinese)
 })
 
-it('offers the same collaboration gallery and language switch in both guides', () => {
-  const shots = z
-    .array(z.string().regex(/^docs\/images\/[\w-]+\.png$/))
+it('pairs the market gallery with the full screenshots in both guides', () => {
+  const cards = z
+    .array(z.string().regex(/^docs\/images\/market\/[\w-]+\.webp$/))
     .min(1)
     .max(8)
     .parse(JSON.parse(read('screenshots.json')))
-  for (const path of shots) {
-    expect(readFileSync(path).subarray(1, 4).toString('ascii')).toBe('PNG')
-  }
+  expect(cards[0]).toBe('docs/images/market/board.webp')
+  expect(new Set(cards).size).toBe(cards.length)
+  const shots = cards.map((card) => {
+    const webp = readFileSync(card)
+    expect(webp.toString('ascii', 0, 4), card).toBe('RIFF')
+    expect(webp.toString('ascii', 8, 12), card).toBe('WEBP')
+    const original = card.replace('/market/', '/').replace(/\.webp$/, '.png')
+    expect(readFileSync(original).toString('ascii', 1, 4), original).toBe('PNG')
+    return original
+  })
   for (const file of readmes) {
     const guide = read(file)
     expect(guide).toContain(`href="${readmes.find((other) => other !== file)}"`)
