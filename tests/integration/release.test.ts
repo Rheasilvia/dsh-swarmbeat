@@ -1,10 +1,20 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { afterAll, beforeAll, expect, it } from 'vitest'
+
+const MAX_TARBALL_BYTES = 175_000
 
 const dir = mkdtempSync(join(tmpdir(), 'swarmbeat-release-'))
 let archive: string
@@ -265,6 +275,8 @@ it('records the actual packed bytes without qualifying a release from inventory 
   expect(inventory.files).toEqual(
     expect.arrayContaining(['lib/client.js', 'docs/DETAIL.zh.md', 'assets/icon.svg']),
   )
+  expect(inventory.files.some((file) => file.endsWith('.map'))).toBe(false)
+  expect(statSync(archive).size).toBeLessThanOrEqual(MAX_TARBALL_BYTES)
   expect(inventory).toMatchObject({
     mode: 'inventory',
     sha256: createHash('sha256').update(readFileSync(archive)).digest('hex'),

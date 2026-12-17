@@ -3,6 +3,9 @@
   "version": "0.1.6",
   "description": "SwarmBeat — multi-agent coordination with a shared message board for DeepSeek Harness",
   "type": "module",
+  "sideEffects": [
+    "**/*.css"
+  ],
   "license": "MIT",
   "icon": "./assets/icon.svg",
   "repository": {
@@ -80,12 +83,10 @@
     "lib/tools.js",
     "lib/commands.js",
     "lib/client.js",
-    "lib/**/*.js.map",
-    "lib/types/**/*.d.ts",
-    "lib/types/**/*.d.ts.map"
+    "lib/types/**/*.d.ts"
   ],
   "scripts": {
-    "build": "pnpm run build:types && pnpm run build:bundles",
+    "build": "node -e \"require('node:fs').rmSync('lib', { recursive: true, force: true })\" && pnpm run build:types && pnpm run build:bundles",
     "build:types": "tsdown --config tsdown.dts.config.ts --config-loader native",
     "build:bundles": "tsdown --config-loader native",
     "build:playground": "vite build",
@@ -98,13 +99,14 @@
     "lint:boundaries": "depcruise src playground tests",
     "verify:no-comments": "tsx scripts/verify-no-comments.ts",
     "verify:naming": "tsx scripts/verify-naming.ts",
+    "verify:css-lines": "tsx scripts/verify-css-lines.ts",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:pack-smoke": "tsx scripts/dsh-dev.ts pack-smoke",
-    "check": "pnpm run verify:no-comments && pnpm run verify:naming && pnpm run format:check && pnpm run lint:boundaries && pnpm run lint && pnpm run typecheck && pnpm run build && pnpm run build:playground && pnpm run test",
+    "check": "pnpm run verify:no-comments && pnpm run verify:naming && pnpm run verify:css-lines && pnpm run format:check && pnpm run lint:boundaries && pnpm run lint && pnpm run typecheck && pnpm run build && pnpm run build:playground && pnpm run test",
     "prepare": "tsx scripts/prepare.ts",
     "test:desktop": "tsx tests/integration/desktop/run.ts",
     "test:web": "tsx tests/integration/web/run.ts"

@@ -1,12 +1,20 @@
 import { transform, type CSSModuleExports } from 'lightningcss'
+import { existsSync, readdirSync, rmSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { isBuiltin } from 'node:module'
-import { dirname, relative, resolve, sep } from 'node:path'
+import { dirname, join, relative, resolve, sep } from 'node:path'
 import { Rolldown, type TsdownPlugin, type UserConfig } from 'tsdown'
 
 const CSS_VIRTUAL_PREFIX = '\0dsh-css:'
 const CSS_VIRTUAL_SUFFIX = '.mjs'
-const STYLE_MARKER = '/*__DSH_SWARMBEAT_META__*/'
+const STYLE_MARKER = '"__DSH_SWARMBEAT_META__"'
+const TOKENS_CSS_PATH = 'src/client/components/tokens.module.css'
+const PRIMITIVES_CSS_PATH = 'src/client/components/primitives.module.css'
+
+const nodeEnv = process.env['NODE_ENV'] ?? 'production'
+const isWatch = process.argv.includes('--watch') || process.argv.includes('-w')
+const isDev = nodeEnv === 'development' || isWatch
+export const emitSourcemap = isDev || process.env['SWARMBEAT_SOURCEMAP'] === '1'
 
 export const PLATFORM_MODULES = [
   'react',
@@ -79,7 +87,7 @@ function createClientCssPlugin(packageId: string, packageDir: string): TsdownPlu
       const compiled = transform({
         filename: relPath,
         code: source,
-        cssModules: { pattern: '[hash]_[local]' },
+        cssModules: { pattern: isDev ? '[hash]_[local]' : '[hash]' },
         minify: true,
       })
       const classMap: Record<string, string> = {}
@@ -113,11 +121,20 @@ function createClientCssPlugin(packageId: string, packageDir: string): TsdownPlu
           matched.set(entry.path, entry.code)
         }
       }
-      const stylesheetEntries = [...matched.entries()].map(
-        ([pathKey, cssText]) =>
-          `${JSON.stringify(pathKey)}: { text: () => ${JSON.stringify(cssText)} }`,
+      const priorityOf = (pathKey: string): number => {
+        if (pathKey === TOKENS_CSS_PATH) return 0
+        if (pathKey === PRIMITIVES_CSS_PATH) return 1
+        return 2
+      }
+      const sortedEntries = [...matched.entries()].sort(([left], [right]) => {
+        const priorityDiff = priorityOf(left) - priorityOf(right)
+        if (priorityDiff !== 0) return priorityDiff
+        return left < right ? -1 : left > right ? 1 : 0
+      })
+      const stylesheetEntries = sortedEntries.map(
+        ([pathKey, cssText]) => `${JSON.stringify(pathKey)}:{text:()=>${JSON.stringify(cssText)}}`,
       )
-      const replacement = `{ ${stylesheetEntries.join(',')} }`
+      const replacement = `{${stylesheetEntries.join(',')}}`
       const output = new Rolldown.RolldownMagicString(code)
       output.overwrite(markerIndex, markerIndex + STYLE_MARKER.length, replacement)
       return output
@@ -141,8 +158,21 @@ export function createMarkdownTextPlugin(): TsdownPlugin {
   }
 }
 
+function createCleanStaleMapsPlugin(outDir: string): TsdownPlugin {
+  return {
+    name: 'dsh-swarmbeat-clean-stale-maps',
+    buildStart() {
+      if (emitSourcemap || !existsSync(outDir)) return
+      for (const name of readdirSync(outDir)) {
+        if (name.endsWith('.js.map')) {
+          rmSync(join(outDir, name), { force: true })
+        }
+      }
+    },
+  }
+}
+
 const packageDir = import.meta.dirname
-const nodeEnv = process.env['NODE_ENV'] ?? 'production'
 
 function createHostEntryConfig(entryName: string, entryPath: string): UserConfig {
   return {
@@ -154,7 +184,8 @@ function createHostEntryConfig(entryName: string, entryPath: string): UserConfig
     format: 'esm',
     platform: 'node',
     dts: false,
-    sourcemap: true,
+    sourcemap: emitSourcemap,
+    minify: !isDev,
     clean: false,
     fixedExtension: false,
     plugins: [createMarkdownTextPlugin()],
@@ -173,8 +204,8 @@ const clientConfig: UserConfig = {
   format: 'cjs',
   platform: 'browser',
   dts: false,
-  sourcemap: true,
-  minify: { compress: false, mangle: false },
+  sourcemap: emitSourcemap,
+  minify: isDev ? { compress: false, mangle: false } : true,
   clean: false,
   fixedExtension: false,
   deps: {
@@ -197,13 +228,17 @@ const clientConfig: UserConfig = {
     'import.meta.env.MODE': JSON.stringify(nodeEnv),
     'import.meta.env': JSON.stringify({ MODE: nodeEnv }),
   },
-  plugins: [createMarkdownTextPlugin(), createClientCssPlugin('dsh-swarmbeat', packageDir)],
+  plugins: [
+    createCleanStaleMapsPlugin(resolve(packageDir, 'lib')),
+    createMarkdownTextPlugin(),
+    createClientCssPlugin('dsh-swarmbeat', packageDir),
+  ],
   outputOptions: {
     entryFileNames: 'client.js',
     sourcemapExcludeSources: false,
-    banner: `(() => { const swarmbeatMetadata = () => ({ stylesheets: ${STYLE_MARKER} }); window.__ModuleLoader__.load({ id: "dsh-swarmbeat", meta: swarmbeatMetadata, factory: (require) => {`,
-    intro: 'var module = { exports: {} }; var exports = module.exports;',
-    footer: 'return module.exports; } }); })();',
+    banner: `(()=>{const swarmbeatMetadata=()=>({stylesheets:${STYLE_MARKER}});window.__ModuleLoader__.load({id:"dsh-swarmbeat",meta:swarmbeatMetadata,factory:(require)=>{`,
+    intro: 'var module={exports:{}};var exports=module.exports;',
+    footer: 'return module.exports;}});})();',
   },
 }
 

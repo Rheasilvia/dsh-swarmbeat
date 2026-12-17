@@ -37,7 +37,7 @@ function inventory(archive: string) {
     ...entries.flatMap((entry) => {
       const js = `lib/${entry}.js`
       const types = `lib/types/${entry === 'client' ? 'client/index' : entry}.d.ts`
-      return [js, js + '.map', types, types + '.map']
+      return [js, types]
     }),
   ].sort()
   assert.deepEqual(
