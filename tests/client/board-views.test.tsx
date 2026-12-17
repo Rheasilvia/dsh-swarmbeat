@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -1245,5 +1247,161 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
     expect(within(workstreams).queryByText('@coordinator')).toBeNull()
     expect(within(workstreams).queryByText('@monitor')).toBeNull()
     expect(within(workstreams).queryByText('@narrator')).toBeNull()
+  })
+
+  it('uses 22px Board avatars, 24px Members avatars, flush 0px post bodies, surface cutouts, and >=24px standalone hit targets', async () => {
+    const user = userEvent.setup()
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const baseMember = {
+      ...base.snapshot.members[0]!,
+      finished: false,
+      paused: false,
+      killed: false,
+    }
+    const members: readonly SwarmMemberView[] = [
+      {
+        ...baseMember,
+        name: 'coordinator',
+        role: 'coordinator',
+        state: 'working',
+      },
+      {
+        ...baseMember,
+        name: 'api',
+        role: 'worker',
+        state: 'working',
+        dsh_session_id: 'sess-api',
+      },
+      {
+        ...baseMember,
+        name: 'retired',
+        role: 'worker',
+        state: 'killed',
+        killed: true,
+      },
+    ]
+    const longBody = Array.from({ length: 12 }, (_, idx) => `Line ${String(idx + 1)} detail`).join(
+      '\n',
+    )
+    const messages: readonly DecoratedBoardMessage[] = [
+      {
+        seq: 1,
+        agent: 'api',
+        text: `Referencing #2 inline.\n${longBody}`,
+        time: '2026-12-10T10:00:00.000Z',
+        channel: 'main',
+        mentions: [],
+      },
+      {
+        seq: 2,
+        agent: 'system',
+        text: 'Swarm reopened',
+        time: '2026-12-10T10:01:00.000Z',
+        channel: 'main',
+        mentions: [],
+      },
+    ]
+
+    const { container } = render(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: { ...base.snapshot, head: 2, members },
+          messages,
+          graph: base.graph,
+          overview: base.overview,
+        })}
+        t={createClientTranslator('en')}
+        onOpenWorkerChat={vi.fn()}
+      />,
+    )
+
+    const posts = screen.getAllByTestId('swarm-board-post')
+    const apiPost = posts.find((el) => el.dataset['seq'] === '1')!
+    const boardAvatar = apiPost.querySelector('[data-member-role="worker"]')!
+    expect(boardAvatar).toHaveStyle({ '--avatar-tag-h': '14px' })
+    expect(boardAvatar.querySelector('svg')).toHaveAttribute('width', '22')
+    expect(boardAvatar.querySelector('svg')).toHaveAttribute('height', '22')
+
+    const sysPost = posts.find((el) => el.dataset['seq'] === '2')!
+    expect(sysPost.querySelector('[data-member-role]')).toBeNull()
+    expect(sysPost.querySelector('span[aria-hidden="true"]')).toHaveStyle({
+      backgroundColor: 'rgb(217, 119, 6)',
+    })
+
+    const expandToggle = within(apiPost).getByRole('button', { name: 'Show more' })
+    expect(expandToggle).toHaveAttribute('aria-expanded', 'false')
+    await expectNoA11yViolations(container)
+
+    await user.click(screen.getByRole('tab', { name: 'Members' }))
+    const activeGroup = screen.getByRole('region', { name: 'Active members' })
+    const terminatedGroup = screen.getByRole('region', { name: 'Terminated members' })
+
+    const activeAvatar = within(activeGroup)
+      .getByRole('button', { name: '@api' })
+      .parentElement!.querySelector('[data-member-role="worker"]')!
+    expect(activeAvatar).toHaveStyle({ '--avatar-tag-h': '16px' })
+    expect(activeAvatar.querySelector('svg')).toHaveAttribute('width', '24')
+    expect(activeAvatar.querySelector('svg')).toHaveAttribute('height', '24')
+
+    const terminatedAvatar = within(terminatedGroup)
+      .getByText('@retired')
+      .parentElement!.querySelector('[data-member-role="worker"]')!
+    expect(terminatedAvatar).toHaveStyle({ '--avatar-tag-h': '16px' })
+    expect(terminatedAvatar.querySelector('svg')).toHaveAttribute('width', '24')
+    expect(terminatedAvatar.querySelector('svg')).toHaveAttribute('height', '24')
+
+    await expectNoA11yViolations(container)
+
+    const postRowCss = readFileSync(
+      resolve(process.cwd(), 'src/client/features/board/SwarmBoardPostRow.module.css'),
+      'utf8',
+    )
+    const membersCss = readFileSync(
+      resolve(process.cwd(), 'src/client/features/board/SwarmMembersPane.module.css'),
+      'utf8',
+    )
+    const feedCss = readFileSync(
+      resolve(process.cwd(), 'src/client/features/board/SwarmBoardFeed.module.css'),
+      'utf8',
+    )
+    const tabCss = readFileSync(
+      resolve(process.cwd(), 'src/client/features/board/SwarmBoardTab.module.css'),
+      'utf8',
+    )
+    const markdownCss = readFileSync(
+      resolve(process.cwd(), 'src/client/components/BoardMarkdown.module.css'),
+      'utf8',
+    )
+
+    expect(postRowCss).toMatch(
+      /\.postCard\s*\{[^}]*--swarm-avatar-cutout:\s*var\(\s*--swarm-surface-base,\s*var\(--dsw-alias-bg-base,\s*light-dark\(#f5f6f8,\s*#0f1117\)\)\s*\);/s,
+    )
+    expect(postRowCss).toMatch(/\.postBody\s*\{[^}]*padding-left:\s*0;/s)
+    expect(postRowCss).toMatch(/\.expandToggle\s*\{[^}]*margin-left:\s*0;/s)
+    expect(postRowCss).toMatch(/\.expandToggle\s*\{[^}]*min-height:\s*24px;/s)
+    expect(postRowCss).toMatch(/\.expandToggle\s*\{[^}]*min-width:\s*24px;/s)
+
+    expect(membersCss).toMatch(
+      /\.memberRow\s*\{[^}]*--swarm-avatar-cutout:\s*var\(--dsw-alias-bg-layer-1,\s*light-dark\(#f9fafb,\s*#161922\)\);/s,
+    )
+    expect(membersCss).toMatch(/\.memberLink\s*\{[^}]*min-height:\s*26px;/s)
+    expect(membersCss).toMatch(/\.memberLink\s*\{[^}]*min-width:\s*24px;/s)
+
+    expect(feedCss).toMatch(
+      /\.channelSelect,\s*\.searchInput,\s*\.followButton\s*\{[^}]*height:\s*30px;/s,
+    )
+    expect(feedCss).toMatch(
+      /\.channelSelect,\s*\.searchInput,\s*\.followButton\s*\{[^}]*min-width:\s*24px;/s,
+    )
+    expect(feedCss).toMatch(/\.filterChip\s*\{[^}]*height:\s*24px;/s)
+    expect(feedCss).toMatch(/\.filterChip\s*\{[^}]*min-width:\s*24px;/s)
+    expect(tabCss).toMatch(/\.syncRetryButton,\s*\.syncBannerButton\s*\{[^}]*min-height:\s*24px;/s)
+    expect(tabCss).toMatch(/\.syncRetryButton,\s*\.syncBannerButton\s*\{[^}]*min-width:\s*24px;/s)
+    expect(markdownCss).toMatch(/\.seqJumpButton\s*\{[^}]*display:\s*inline;/s)
+
+    for (const cssText of [postRowCss, membersCss, feedCss, tabCss]) {
+      expect(cssText).not.toMatch(/transition:\s*all/i)
+      expect(cssText).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)/)
+    }
   })
 })
