@@ -648,7 +648,7 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
     expect(screen.getByRole('button', { name: 'Play replay' })).toBeInTheDocument()
   })
 
-  it('groups peers into workstream sectors when overview is ready, falls back to active channels when empty/error, renders single-sector annulus, and splits >5 peers into two arcs', async () => {
+  it('groups peers into workstream sectors when overview is ready, falls back to active channels when empty/error, renders single-sector annulus, keeps 6 peers on one ring, and splits >6 peers into two arcs', async () => {
     const base = SWARM_SCENARIO_FIXTURES.default
     const { container, rerender } = render(
       <SwarmBoardTab
@@ -753,7 +753,39 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
         return Math.round(Math.hypot(cx, cy))
       }),
     )
-    expect(mainRadii.size).toBe(2)
+    expect(mainRadii.size).toBe(1)
+
+    const sevenMainSnap: SwarmProjectionSnapshot = {
+      ...channelSnap,
+      counts: { members: 10, live: 10, waiting: 10, working: 0, killed: 0 },
+      members: [
+        ...channelSnap.members,
+        { ...baseMember, name: 'w8', role: 'worker', home_channel: 'main', channels: [] },
+      ],
+    }
+
+    rerender(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: sevenMainSnap,
+          messages: [],
+          graph: { nodes: [], edges: [] },
+          overview: { status: 'empty' },
+        })}
+        initialTab="graph"
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    const splitMainRadii = new Set(
+      ['w1', 'w2', 'w3', 'w4', 'w5', 'w6', 'w8'].map((id) => {
+        const rect = screen.getByTestId(`swarm-graph-node-${id}`).querySelector('rect')!
+        const cx = Number(rect.getAttribute('x')) + Number(rect.getAttribute('width')) / 2
+        const cy = Number(rect.getAttribute('y')) + Number(rect.getAttribute('height')) / 2
+        return Math.round(Math.hypot(cx, cy))
+      }),
+    )
+    expect(splitMainRadii.size).toBe(2)
   })
 
   it('bows opposite-side peer edges outward past coordinator safety radius and fans coordinator perimeter ports', () => {
@@ -2555,5 +2587,318 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
     await expectNoA11yViolations(container)
 
     prefsStore.dispose()
+  })
+
+  it('omits root SVG title elements in Mentions and Hive views while preserving aria-label and node tooltips', async () => {
+    const user = userEvent.setup()
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const { container } = render(
+      <SwarmGraphPanel
+        snapshot={base.snapshot}
+        messages={base.messages}
+        graph={base.graph}
+        overview={base.overview}
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    const mentionsSvg = screen.getByLabelText('Swarm mention topology graph')
+    expect(mentionsSvg.querySelector(':scope > title')).toBeNull()
+    expect(screen.getByTestId('swarm-graph-node-api').querySelector('title')?.textContent).toBe(
+      '@api',
+    )
+
+    await user.click(screen.getByTestId('swarm-graph-mode-hive'))
+    const hiveSvg = screen.getByLabelText('Swarm workstream hive honeycomb')
+    expect(hiveSvg.querySelector(':scope > title')).toBeNull()
+    await expectNoA11yViolations(container)
+  })
+
+  it('keeps 6 peers on one compact ring, staggers 7+ dual-ring peers inside sector bounds, sizes by per-ring demand, and avoids clipping', () => {
+    const baseMember = SWARM_SCENARIO_FIXTURES.default.snapshot.members[0]!
+    const makePeersSnapshot = (
+      swarmId: string,
+      peerNames: readonly string[],
+      extraChannel?: { readonly count: number; readonly name: string },
+    ): SwarmProjectionSnapshot => {
+      const members = [
+        {
+          ...baseMember,
+          name: 'coordinator',
+          role: 'coordinator' as const,
+          home_channel: 'main',
+          channels: [],
+        },
+        ...peerNames.map((name, idx) => ({
+          ...baseMember,
+          name,
+          role: 'worker' as const,
+          home_channel:
+            extraChannel !== undefined && idx >= peerNames.length - extraChannel.count
+              ? extraChannel.name
+              : 'main',
+          channels:
+            extraChannel !== undefined && idx >= peerNames.length - extraChannel.count
+              ? [extraChannel.name]
+              : [],
+        })),
+      ]
+      return {
+        swarmId,
+        title: swarmId,
+        head: 1,
+        finished: false,
+        counts: {
+          members: members.length,
+          live: members.length,
+          waiting: members.length,
+          working: 0,
+          killed: 0,
+        },
+        channels:
+          extraChannel !== undefined
+            ? [
+                {
+                  name: 'main',
+                  topic: 'Main',
+                  created_by: 'system',
+                  archived: false,
+                  default: true,
+                },
+                {
+                  name: extraChannel.name,
+                  topic: 'Ops',
+                  created_by: 'coordinator',
+                  archived: false,
+                  default: false,
+                },
+              ]
+            : [],
+        members,
+      }
+    }
+
+    const nodePolar = (id: string) => {
+      const rect = screen.getByTestId(`swarm-graph-node-${id}`).querySelector('rect')!
+      const x = Number(rect.getAttribute('x'))
+      const y = Number(rect.getAttribute('y'))
+      const width = Number(rect.getAttribute('width'))
+      const height = Number(rect.getAttribute('height'))
+      const cx = x + width / 2
+      const cy = y + height / 2
+      return { x, y, width, height, cx, cy, r: Math.hypot(cx, cy), angle: Math.atan2(cy, cx) }
+    }
+
+    const angularDiff = (a: number, b: number) => {
+      const raw = Math.abs(a - b) % (Math.PI * 2)
+      return raw > Math.PI ? Math.PI * 2 - raw : raw
+    }
+
+    const sixNames = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6']
+    const sixMessages: readonly DecoratedBoardMessage[] = [
+      {
+        seq: 1,
+        agent: 'p1',
+        text: '@p4 cross',
+        time: '2026-12-10T10:00:00.000Z',
+        channel: 'main',
+        mentions: ['p4'],
+      },
+    ]
+
+    const { rerender } = render(
+      <SwarmGraphPanel
+        snapshot={makePeersSnapshot('s-6', sixNames)}
+        messages={sixMessages}
+        graph={{ nodes: [], edges: [] }}
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    const svg6 = screen.getByLabelText('Swarm mention topology graph')
+    const vb6 = parseSvgViewBox(svg6)
+    expect(vb6[2]).toBeLessThanOrEqual(560)
+    expect(vb6[3]).toBeLessThanOrEqual(560)
+    const radii6 = new Set(sixNames.map((id) => Math.round(nodePolar(id).r)))
+    expect(radii6.size).toBe(1)
+
+    for (const id of sixNames) {
+      const pos = nodePolar(id)
+      expect(pos.x).toBeGreaterThanOrEqual(vb6[0])
+      expect(pos.x + pos.width).toBeLessThanOrEqual(vb6[0] + vb6[2])
+      expect(pos.y).toBeGreaterThanOrEqual(vb6[1])
+      expect(pos.y + pos.height).toBeLessThanOrEqual(vb6[1] + vb6[3])
+    }
+
+    const bowedPath = screen
+      .getByTestId('swarm-graph-edge-p1-p4')
+      .querySelector('path')!
+      .getAttribute('d')!
+    const qMatch =
+      /^M\s+([-\d.]+)\s+([-\d.]+)\s+Q\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)$/u.exec(
+        bowedPath.trim(),
+      )!
+    const sx = Number(qMatch[1])
+    const sy = Number(qMatch[2])
+    const qx = Number(qMatch[3])
+    const qy = Number(qMatch[4])
+    const ex = Number(qMatch[5])
+    const ey = Number(qMatch[6])
+    const apexX = 0.25 * sx + 0.5 * qx + 0.25 * ex
+    const apexY = 0.25 * sy + 0.5 * qy + 0.25 * ey
+    expect(apexX).toBeGreaterThanOrEqual(vb6[0] + 10)
+    expect(apexX).toBeLessThanOrEqual(vb6[0] + vb6[2] - 10)
+    expect(apexY).toBeGreaterThanOrEqual(vb6[1] + 10)
+    expect(apexY).toBeLessThanOrEqual(vb6[1] + vb6[3] - 10)
+
+    const eightNames = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8']
+    rerender(
+      <SwarmGraphPanel
+        snapshot={makePeersSnapshot('s-8', eightNames)}
+        messages={[]}
+        graph={{ nodes: [], edges: [] }}
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    const polars8 = eightNames.map(nodePolar)
+    const inner8 = polars8.slice(0, 4)
+    const outer8 = polars8.slice(4)
+    expect(new Set(polars8.map((p) => Math.round(p.r))).size).toBe(2)
+    expect(outer8[0]!.r - inner8[0]!.r).toBeGreaterThanOrEqual(80)
+    for (const o of outer8) {
+      for (const i of inner8) {
+        expect(angularDiff(o.angle, i.angle)).toBeGreaterThan(0.5)
+      }
+    }
+
+    const sevenNames = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7']
+    rerender(
+      <SwarmGraphPanel
+        snapshot={makePeersSnapshot('s-7', sevenNames)}
+        messages={[]}
+        graph={{ nodes: [], edges: [] }}
+        t={createClientTranslator('en')}
+      />,
+    )
+    const polars7 = sevenNames.map(nodePolar)
+    const inner7 = polars7.slice(0, 4)
+    const outer7 = polars7.slice(4)
+    expect(new Set(polars7.map((p) => Math.round(p.r))).size).toBe(2)
+    for (const o of outer7) {
+      for (const i of inner7) {
+        expect(angularDiff(o.angle, i.angle)).toBeGreaterThan(0.2)
+      }
+    }
+
+    const fourteenLong = Array.from({ length: 14 }, (_, idx) => `worker-node-${String(idx + 1)}`)
+    rerender(
+      <SwarmGraphPanel
+        snapshot={makePeersSnapshot('s-14', fourteenLong)}
+        messages={[]}
+        graph={{ nodes: [], edges: [] }}
+        t={createClientTranslator('en')}
+      />,
+    )
+    const vb14 = parseSvgViewBox(screen.getByLabelText('Swarm mention topology graph'))
+    expect(vb14[2]).toBeLessThan(820)
+
+    const multiOddNames = ['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'o1', 'o2']
+    const multiEvenNames = ['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8', 'o1', 'o2']
+    for (const [swarmId, names, mainCount] of [
+      ['s-multi-odd', multiOddNames, 7],
+      ['s-multi-even', multiEvenNames, 8],
+    ] as const) {
+      rerender(
+        <SwarmGraphPanel
+          snapshot={makePeersSnapshot(swarmId, names, { count: 2, name: 'ops' })}
+          messages={[]}
+          graph={{ nodes: [], edges: [] }}
+          t={createClientTranslator('en')}
+        />,
+      )
+      const mainPath = screen
+        .getByTestId('swarm-graph-sector-ch-main')
+        .querySelector('path')!
+        .getAttribute('d')!
+      const sectorMatch =
+        /^M\s+([-\d.]+)\s+([-\d.]+)\s+A\s+[-\d.]+\s+[-\d.]+\s+0\s+[01]\s+1\s+([-\d.]+)\s+([-\d.]+)/u.exec(
+          mainPath.trim(),
+        )!
+      const startAngle = Math.atan2(Number(sectorMatch[2]), Number(sectorMatch[1]))
+      let endAngle = Math.atan2(Number(sectorMatch[4]), Number(sectorMatch[3]))
+      if (endAngle <= startAngle) endAngle += Math.PI * 2
+
+      const mainPolars = names.slice(0, mainCount).map(nodePolar)
+      const innerCount = Math.ceil(mainCount / 2)
+      const innerSlice = mainPolars.slice(0, innerCount)
+      const outerSlice = mainPolars.slice(innerCount)
+      expect(outerSlice[0]!.r - innerSlice[0]!.r).toBeGreaterThanOrEqual(80)
+
+      for (const p of mainPolars) {
+        let a = p.angle
+        while (a < startAngle - 1e-6) a += Math.PI * 2
+        while (a >= startAngle + Math.PI * 2) a -= Math.PI * 2
+        expect(a).toBeGreaterThan(startAngle)
+        expect(a).toBeLessThan(endAngle)
+      }
+      for (const o of outerSlice) {
+        for (const i of innerSlice) {
+          expect(angularDiff(o.angle, i.angle)).toBeGreaterThan(0.15)
+        }
+      }
+    }
+  })
+
+  it('renders unified 14x14 filled rounded transport icons with ToStart bar and optically centered PlayIcon', async () => {
+    const user = userEvent.setup()
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const { container } = render(
+      <SwarmGraphPanel
+        snapshot={base.snapshot}
+        messages={base.messages}
+        graph={base.graph}
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    const assertFilled14Icon = (buttonName: string) => {
+      const btn = screen.getByRole('button', { name: buttonName })
+      const svg = btn.querySelector('svg')!
+      expect(svg).toHaveAttribute('width', '14')
+      expect(svg).toHaveAttribute('height', '14')
+      expect(svg).toHaveAttribute('viewBox', '0 0 14 14')
+      expect(svg).toHaveAttribute('aria-hidden', 'true')
+      expect(svg.querySelector('[stroke]')).toBeNull()
+      return svg
+    }
+
+    const toStartSvg = assertFilled14Icon('Jump to start')
+    const barRect = toStartSvg.querySelector('rect')!
+    expect(barRect).not.toBeNull()
+    expect(Number(barRect.getAttribute('x'))).toBeLessThan(4)
+    expect(Number(barRect.getAttribute('height'))).toBeGreaterThanOrEqual(7)
+    expect(Number(barRect.getAttribute('rx'))).toBeGreaterThan(0)
+    expect(toStartSvg.querySelector('path')).not.toBeNull()
+
+    const prevSvg = assertFilled14Icon('Previous step')
+    expect(prevSvg.querySelector('path')).not.toBeNull()
+
+    const nextSvg = assertFilled14Icon('Next step')
+    expect(nextSvg.querySelector('path')).not.toBeNull()
+
+    const playSvg = assertFilled14Icon('Play replay')
+    const playPath = playSvg.querySelector('path')!.getAttribute('d')!
+    const playStartX = Number(/^M\s*([-\d.]+)/u.exec(playPath.trim())![1])
+    expect(playStartX).toBeGreaterThanOrEqual(4)
+
+    await user.click(screen.getByRole('button', { name: 'Play replay' }))
+    const pauseSvg = assertFilled14Icon('Pause replay')
+    const pauseBars = pauseSvg.querySelectorAll('rect')
+    expect(pauseBars).toHaveLength(2)
+    expect(Number(pauseBars[0]!.getAttribute('rx'))).toBeGreaterThan(0)
+    expect(Number(pauseBars[1]!.getAttribute('rx'))).toBeGreaterThan(0)
+
+    await expectNoA11yViolations(container)
   })
 })

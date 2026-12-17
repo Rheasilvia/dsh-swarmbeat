@@ -12,6 +12,7 @@
   width: 100%;
   height: auto;
   min-height: 250px;
+  max-height: 410px;
   cursor: grab;
   touch-action: none;
   user-select: none;
@@ -78,6 +79,7 @@
   outline: none;
   user-select: none;
   touch-action: none;
+  --swarm-avatar-cutout: var(--dsw-alias-bg-layer-2, light-dark(#ffffff, #1e2026));
   transition: opacity 120ms ease;
 }
 
