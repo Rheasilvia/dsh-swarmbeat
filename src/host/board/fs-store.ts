@@ -1,12 +1,6 @@
-import {
-  appendFileSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  writeFileSync,
-} from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { dirname } from 'node:path'
+import { writeJsonAtomic as platformWriteJsonAtomic } from '@host/platform'
 
 export function ensureDir(dir: string): void {
   mkdirSync(dir, { recursive: true })
@@ -31,10 +25,7 @@ export function readJson<T>(filePath: string, fallback: T): T {
 }
 
 export function writeJsonAtomic(filePath: string, value: unknown): void {
-  ensureDir(dirname(filePath))
-  const tempPath = `${filePath}.${String(process.pid)}.${String(Date.now())}.tmp`
-  writeFileSync(tempPath, `${JSON.stringify(value, null, 2)}\n`, 'utf8')
-  renameSync(tempPath, filePath)
+  platformWriteJsonAtomic(filePath, value)
 }
 
 export function appendJsonLine(filePath: string, value: unknown): void {
