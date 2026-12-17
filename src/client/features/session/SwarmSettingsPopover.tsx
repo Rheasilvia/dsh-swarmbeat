@@ -7,6 +7,7 @@ import tokensCss from '@client/components/tokens.module.css'
 import { SwarmSettingsFields } from './SwarmSettingsFields.tsx'
 import css from './SwarmSettingsPopover.module.css'
 import type { SwarmSettingsFormSnapshot, SwarmSettingsMutationOp } from './settings-draft.ts'
+import { usePopoverMaxHeight } from './usePopoverMaxHeight.ts'
 import { useSettingsPopover } from './useSettingsPopover.ts'
 
 export interface SwarmSettingsPopoverProps {
@@ -60,6 +61,8 @@ function SwarmSettingsPopoverDialog({
     onClose,
   })
 
+  const maxHeight = usePopoverMaxHeight(dialogRef, `${String(openSeq)}:${form.status}`)
+
   const statusText =
     form.status === 'loading'
       ? t('settings.status.loading')
@@ -78,6 +81,7 @@ function SwarmSettingsPopoverDialog({
       tabIndex={-1}
       data-testid="swarm-settings-popover"
       className={cx(tokensCss['swarmTokens'], primitives['col'], css['popover'])}
+      style={maxHeight !== undefined ? { maxHeight } : undefined}
       onKeyDown={handleKeyDown}
     >
       <div className={cx(primitives['col'], primitives['shrink0'], css['header'])}>

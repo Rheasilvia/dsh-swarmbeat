@@ -68,7 +68,7 @@ export function usePopoverFocusDismiss({
         : fallbackControlRef.current !== null && !fallbackControlRef.current.disabled
           ? fallbackControlRef.current
           : dialogRef.current
-    target?.focus()
+    if (target !== null) focusElementWithoutScroll(target)
   }, [openSeq, dialogRef, initialControlRef, fallbackControlRef])
 
   const restorePreviousFocus = useCallback((): HTMLElement | null => {
