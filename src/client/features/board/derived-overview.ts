@@ -36,7 +36,7 @@ function firstLinePreview(text: string, maxLen = 110): string {
   return `${line.slice(0, maxLen - 1).trimEnd()}…`
 }
 
-export function balanceInlineMarkdown(text: string): string {
+function balanceInlineMarkdown(text: string): string {
   const hasEllipsis = text.endsWith('…')
   let body = hasEllipsis ? text.slice(0, -1) : text
   let openBoldIdx: number | null = null
