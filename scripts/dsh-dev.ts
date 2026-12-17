@@ -64,6 +64,15 @@ function resolveDshInvocation(repoDir: string | null): DshInvocation {
       modeLabel: `source (${repoDir})`,
     }
   }
+  const configuredBin = process.env['DSH_BIN']?.trim()
+  if (configuredBin !== undefined && configuredBin.length > 0) {
+    const resolvedBin = resolve(configuredBin)
+    return {
+      command: resolvedBin,
+      prefixArgs: [],
+      modeLabel: `binary (${resolvedBin})`,
+    }
+  }
   const configuredVersion = process.env['DSH_CLI_VERSION']?.trim()
   const cliVersion =
     configuredVersion !== undefined && configuredVersion.length > 0

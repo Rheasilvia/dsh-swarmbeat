@@ -46,7 +46,19 @@ const packageManifest = z
   .parse(JSON.parse(readFileSync('package.json', 'utf8')))
 
 describe('GitHub Actions candidate and release workflow contracts', () => {
-  it('deduplicates Check SwarmBeat runs and runs read-only host-smoke on candidate.yml anchors', async () => {
+  it('validates the shared setup-pnpm composite action', async () => {
+    const source = await loadWorkflow('.github/actions/setup-pnpm/action.yml')
+
+    expect(source).toContain('using: composite')
+    expect(source).toContain('uses: actions/setup-node@v7.0.0')
+    expect(source).toContain(
+      'npm install --global --ignore-scripts "pnpm@${{ inputs.pnpm-version }}"',
+    )
+    expect(source).toContain('uses: actions/cache@v6.1.0')
+    expect(source).toContain('pnpm install --frozen-lockfile --ignore-scripts --prefer-offline')
+  })
+
+  it('routes Check SwarmBeat through changes into parallel check and read-only host-smoke', async () => {
     const source = await loadWorkflow('.github/workflows/check.yml')
 
     expect(block(source, 0, 'permissions')).toBe('permissions:\n  contents: read')
@@ -60,15 +72,44 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
     const concurrency = block(source, 0, 'concurrency')
     expect(concurrency).toContain('cancel-in-progress:')
 
+    const changes = block(source, 2, 'changes')
+    expect(changes).toContain('fetch-depth: 2')
+    expect(changes).toContain('code: ${{ steps.filter.outputs.code }}')
+    expect(changes).toContain('docs/DETAIL.md')
+    expect(changes).toContain('docs/DETAIL.zh.md')
+
     const check = block(source, 2, 'check')
-    expect(check).toContain('pnpm run check')
+    expect(check).toContain('    needs: changes')
+    expect(check).toContain('    if: ${{ !cancelled() }}')
+    expect(check).toContain('uses: ./.github/actions/setup-pnpm')
+    expect(check).toContain("if: needs.changes.outputs.code == 'false'")
+    expect(check).toContain('pnpm run verify:no-comments && pnpm run format:check')
+    expect(check).toContain("if: needs.changes.outputs.code != 'false'")
+    for (const script of [
+      'verify:no-comments',
+      'verify:naming',
+      'verify:css-lines',
+      'format:check',
+      'lint:boundaries',
+      'lint',
+      'typecheck',
+      'build',
+      'build:playground',
+      'test',
+    ]) {
+      expect(check).toContain(`pnpm run ${script}`)
+    }
 
     const hostSmoke = block(source, 2, 'host-smoke')
-    expect(hostSmoke).toContain('    needs: check')
+    expect(hostSmoke).toContain('    needs: changes')
+    expect(hostSmoke).toContain("    if: needs.changes.outputs.code == 'true'")
+    expect(hostSmoke).toContain('uses: ./.github/actions/setup-pnpm')
+    expect(hostSmoke).toContain('actions/cache@v6.1.0')
     expect(hostSmoke).toContain('.github/workflows/candidate.yml')
     expect(hostSmoke).toContain('dsh-profiles.ts')
     expect(hostSmoke).toContain('dsh-compatibility.ts')
     expect(hostSmoke).toContain('test:pack-smoke')
+    expect(hostSmoke).toContain('DSH_BIN=')
     expect(hostSmoke).not.toContain('0.4.0-rc.1')
 
     const candidateSource = await loadWorkflow('.github/workflows/candidate.yml')
@@ -79,7 +120,7 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
     }
   })
 
-  it('enforces read-only 2-RC 12-run verification and reusable outputs in candidate.yml', async () => {
+  it('enforces read-only 2-RC 12-run verification across split web/desktop matrices in candidate.yml', async () => {
     const source = await loadWorkflow('.github/workflows/candidate.yml')
 
     expect(block(source, 0, 'permissions')).toBe('permissions:\n  contents: read')
@@ -89,6 +130,7 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
     expect(triggers).toContain('  workflow_dispatch:')
     expect(triggers).toContain('  pull_request:')
     expect(triggers).toContain('types: [labeled]')
+    expect(triggers).toContain('bypass_host_cache:')
 
     const concurrency = block(source, 0, 'concurrency')
     expect(concurrency).toContain('cancel-in-progress:')
@@ -98,18 +140,16 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
     expect(pack).toContain(
       "if: github.event_name != 'pull_request' || github.event.label.name == 'verify-candidate'",
     )
+    expect(pack).toContain('uses: ./.github/actions/setup-pnpm')
+    expect(pack).toContain('hosts: ${{ steps.freeze.outputs.hosts }}')
+
     const callOutputs = block(triggers, 4, 'outputs')
     for (const name of ['version', 'archive', 'sha256']) {
       expect(callOutputs).toContain(`value: \${{ jobs.pack.outputs.${name} }}`)
     }
 
-    const clients = block(source, 2, 'clients')
-    expect(clients).toContain('    needs: pack')
-    expect(clients).toContain('      fail-fast: false')
-    expect(clients).toContain('        os: [ubuntu-24.04, macos-15, windows-2025]')
-
     const hosts = [
-      ...clients.matchAll(/- key: (\S+)\n\s+version: (\S+)\n\s+revision: ([0-9a-f]{40})/g),
+      ...source.matchAll(/- key: (\S+)\n\s+version: (\S+)\n\s+revision: ([0-9a-f]{40})/g),
     ].map((match) => ({ key: match[1] ?? '', version: match[2] ?? '', revision: match[3] ?? '' }))
 
     expect(hosts).toEqual([
@@ -132,16 +172,35 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
     }
     expect(3 * hosts.length * 2).toBe(12)
 
-    expect(clients).toContain(
+    const web = block(source, 2, 'web')
+    expect(web).toContain('    needs: pack')
+    expect(web).toContain('      fail-fast: false')
+    expect(web).toContain('        os: [ubuntu-24.04, macos-15, windows-2025]')
+    expect(web).toContain('        host: ${{ fromJSON(needs.pack.outputs.hosts) }}')
+    expect(web).toContain('pnpm run test:web')
+    expect(web).toContain('tests/integration/dsh-profiles.ts')
+    expect(web).toContain('name: diagnostics-web-${{ matrix.os }}-${{ matrix.host.key }}')
+    expect(web).toContain('name: reports-web-${{ matrix.os }}-${{ matrix.host.key }}')
+
+    const desktop = block(source, 2, 'desktop')
+    expect(desktop).toContain('    needs: pack')
+    expect(desktop).toContain('      fail-fast: false')
+    expect(desktop).toContain('        os: [ubuntu-24.04, macos-15, windows-2025]')
+    expect(desktop).toContain('        host: ${{ fromJSON(needs.pack.outputs.hosts) }}')
+    expect(desktop).toContain('CHROME_DEVEL_SANDBOX=')
+    expect(desktop).toContain('if: inputs.bypass_host_cache != true')
+    expect(desktop).toContain('pnpm run test:desktop')
+    expect(desktop).toContain(
       'npm install --ignore-scripts --prefix ../rc @deepseek-ai/dsh@0.2.2-rc.5',
     )
-    expect(clients).toContain(
+    expect(desktop).toContain(
       'pnpm exec tsx tests/integration/dsh-compatibility.ts ../candidate/*.tgz 0.4.0-rc.1 ../rc/node_modules ../cli/node_modules > ../reports/compatibility.json',
     )
-    expect(clients).toContain('name: diagnostics-${{ matrix.os }}-${{ matrix.host.key }}')
+    expect(desktop).toContain('name: diagnostics-desktop-${{ matrix.os }}-${{ matrix.host.key }}')
+    expect(desktop).toContain('name: reports-desktop-${{ matrix.os }}-${{ matrix.host.key }}')
 
     const verify = block(source, 2, 'verify')
-    expect(verify).toContain('    needs: clients')
+    expect(verify).toContain('    needs: [web, desktop]')
     expect(verify).toContain('node scripts/release.ts candidate/*.tgz reports --cross-platform')
   })
 
@@ -154,6 +213,7 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
     expect(triggers).toContain('      version:')
     expect(triggers).toContain('        required: true')
     expect(triggers).toContain('        type: string')
+    expect(triggers).toContain('      bypass_host_cache:')
     expect(triggers).not.toMatch(/^\s{2}(?:push|pull_request|workflow_call):/m)
 
     const preflight = block(source, 2, 'preflight')
@@ -171,6 +231,7 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
     const candidate = block(source, 2, 'candidate')
     expect(candidate).toContain('    needs: preflight')
     expect(candidate).toContain('    uses: ./.github/workflows/candidate.yml')
+    expect(candidate).toContain('      bypass_host_cache: ${{ inputs.bypass_host_cache }}')
     expect(block(candidate, 4, 'permissions')).toBe('    permissions:\n      contents: read')
     expect(candidate).not.toMatch(/:\s*write\b/)
 
@@ -194,6 +255,7 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
     expect(publish).not.toContain('npm publish "candidate/')
     expect(publish).toContain('engines.dsh')
     expect(publish).toContain('.github/workflows/candidate.yml')
+    expect(publish).toContain('new Map(')
     const candidateSource = await loadWorkflow('.github/workflows/candidate.yml')
     for (const match of candidateSource.matchAll(
       /- key: \S+\n\s+version: (\S+)\n\s+revision: [0-9a-f]{40}/g,

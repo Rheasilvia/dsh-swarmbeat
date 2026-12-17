@@ -2,9 +2,21 @@ name: Verify SwarmBeat candidate
 
 on:
   workflow_dispatch:
+    inputs:
+      bypass_host_cache:
+        description: Bypass cached DSH host build artifacts
+        required: false
+        type: boolean
+        default: false
   pull_request:
     types: [labeled]
   workflow_call:
+    inputs:
+      bypass_host_cache:
+        description: Bypass cached DSH host build artifacts
+        required: false
+        type: boolean
+        default: false
     outputs:
       version:
         description: Verified package version
@@ -36,17 +48,71 @@ jobs:
       version: ${{ steps.freeze.outputs.version }}
       archive: ${{ steps.freeze.outputs.archive }}
       sha256: ${{ steps.freeze.outputs.sha256 }}
+      hosts: ${{ steps.freeze.outputs.hosts }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          fetch-depth: 0
+          fetch-depth: 1
           persist-credentials: false
-      - uses: actions/setup-node@v7.0.0
-        with:
-          node-version: '24.24.0'
-      - run: npm install --global pnpm@12.29.0
-      - run: pnpm install --frozen-lockfile --ignore-scripts
-      - run: pnpm run check
+      - uses: ./.github/actions/setup-pnpm
+      - name: Run parallel quality, build, and test checks
+        run: |
+          set -euo pipefail
+          log_dir="$(mktemp -d)"
+          trap 'rm -rf "$log_dir"' EXIT
+
+          run_parallel() {
+            local batch_dir
+            batch_dir="$(mktemp -d "${log_dir}/batch.XXXXXX")"
+            local -a names=()
+            local -a pids=()
+            local -a logs=()
+            local idx=0
+            while [[ $# -gt 0 ]]; do
+              local name="$1"
+              local cmd="$2"
+              shift 2
+              local log="${batch_dir}/${idx}.log"
+              names+=("$name")
+              logs+=("$log")
+              (
+                set -euo pipefail
+                eval "$cmd"
+              ) >"$log" 2>&1 &
+              pids+=("$!")
+              idx=$((idx + 1))
+            done
+            local failed=0
+            local i
+            for i in "${!pids[@]}"; do
+              local rc=0
+              wait "${pids[$i]}" || rc=$?
+              if [[ "$rc" -eq 0 ]]; then
+                echo "::group::${names[$i]} (passed)"
+                cat "${logs[$i]}"
+                echo "::endgroup::"
+              else
+                echo "::error::${names[$i]} failed (exit ${rc})"
+                cat "${logs[$i]}"
+                failed=1
+              fi
+            done
+            return "$failed"
+          }
+
+          run_parallel \
+            "verify:no-comments" "pnpm run verify:no-comments" \
+            "verify:naming" "pnpm run verify:naming" \
+            "verify:css-lines" "pnpm run verify:css-lines" \
+            "format:check" "pnpm run format:check" \
+            "lint:boundaries" "pnpm run lint:boundaries" \
+            "lint" "pnpm run lint" \
+            "typecheck" "pnpm run typecheck" \
+            "build" "pnpm run build"
+
+          run_parallel \
+            "build:playground" "pnpm run build:playground" \
+            "test" "pnpm run test"
       - id: freeze
         name: Freeze one archive for all platforms
         run: |
@@ -61,10 +127,25 @@ jobs:
           version="$(node -p "JSON.parse(require('node:fs').readFileSync('candidate/inventory.json', 'utf8')).version")"
           sha256="$(node -p "JSON.parse(require('node:fs').readFileSync('candidate/inventory.json', 'utf8')).sha256")"
           test "$(awk '{print $1}' "candidate/$archive.sha256")" = "$sha256"
+          hosts="$(node -e '
+            const raw = `
+              - key: rc
+                version: 0.2.2-rc.5
+                revision: 9c2670d3bce5275e0d1610272958121af87787bb
+              - key: rc3
+                version: 0.3.0-rc.3
+                revision: 181d6850adc0aee018af2e4d66def7f42f23e3be
+            `;
+            const hosts = [...raw.matchAll(/- key: (\S+)\n\s+version: (\S+)\n\s+revision: ([0-9a-f]{40})/g)]
+              .map((m) => ({ key: m[1], version: m[2], revision: m[3] }));
+            if (hosts.length !== 2) process.exit(1);
+            console.log(JSON.stringify(hosts));
+          ')"
           {
             echo "version=$version"
             echo "archive=$archive"
             echo "sha256=$sha256"
+            echo "hosts=$hosts"
           } >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7.0.2
         with:
@@ -73,26 +154,152 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  clients:
+  web:
     needs: pack
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, macos-15, windows-2025]
-        host:
-          - key: rc
-            version: 0.2.2-rc.5
-            revision: 9c2670d3bce5275e0d1610272958121af87787bb
-          - key: rc3
-            version: 0.3.0-rc.3
-            revision: 181d6850adc0aee018af2e4d66def7f42f23e3be
+        host: ${{ fromJSON(needs.pack.outputs.hosts) }}
     runs-on: ${{ matrix.os }}
-    name: ${{ matrix.os }} / DSH ${{ matrix.host.version }}
+    name: web / ${{ matrix.os }} / DSH ${{ matrix.host.version }}
+    timeout-minutes: 25
+    env:
+      KEY: ${{ matrix.host.key }}
+      VERSION: ${{ matrix.host.version }}
+      REVISION: ${{ matrix.host.revision }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: ./.github/actions/setup-pnpm
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: candidate
+          path: candidate
+      - name: Verify candidate checksum
+        run: |
+          mv candidate ../candidate
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            (cd ../candidate && shasum -a 256 -c *.sha256)
+          else
+            (cd ../candidate && sha256sum -c *.sha256)
+          fi
+          mkdir -p ../reports
+      - id: cache-cli
+        uses: actions/cache@v6.1.0
+        with:
+          path: ../cli
+          key: dsh-cli-${{ runner.os }}-${{ runner.arch }}-${{ matrix.host.version }}
+      - name: Install isolated CLI
+        run: |
+          if [[ ! -f ../cli/node_modules/@deepseek-ai/dsh/lib/bin.js ]]; then
+            npm install --ignore-scripts --prefix ../cli "@deepseek-ai/dsh@$VERSION"
+          fi
+      - name: Exercise Web in Chrome and check non-GUI profiles
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            log_dir="$(mktemp -d)"
+            trap 'rm -rf "$log_dir"' EXIT
+
+            run_parallel() {
+              local batch_dir
+              batch_dir="$(mktemp -d "${log_dir}/batch.XXXXXX")"
+              local -a names=()
+              local -a pids=()
+              local -a logs=()
+              local idx=0
+              while [[ $# -gt 0 ]]; do
+                local name="$1"
+                local cmd="$2"
+                shift 2
+                local log="${batch_dir}/${idx}.log"
+                names+=("$name")
+                logs+=("$log")
+                (
+                  set -euo pipefail
+                  eval "$cmd"
+                ) >"$log" 2>&1 &
+                pids+=("$!")
+                idx=$((idx + 1))
+              done
+              local failed=0
+              local i
+              for i in "${!pids[@]}"; do
+                local rc=0
+                wait "${pids[$i]}" || rc=$?
+                if [[ "$rc" -eq 0 ]]; then
+                  echo "::group::${names[$i]} (passed)"
+                  cat "${logs[$i]}"
+                  echo "::endgroup::"
+                else
+                  echo "::error::${names[$i]} failed (exit ${rc})"
+                  cat "${logs[$i]}"
+                  failed=1
+                fi
+              done
+              return "$failed"
+            }
+
+            run_parallel \
+              "test:web" "pnpm run test:web ../cli/node_modules/@deepseek-ai/dsh/lib/bin.js ../candidate/*.tgz ../web \"\$GITHUB_SHA\"" \
+              "dsh-profiles" "pnpm exec tsx tests/integration/dsh-profiles.ts ../cli/node_modules/.bin/dsh ../candidate/*.tgz > \"../reports/profiles-\${KEY}.jsonl\""
+          else
+            pnpm run test:web ../cli/node_modules/@deepseek-ai/dsh/lib/bin.js ../candidate/*.tgz ../web "$GITHUB_SHA"
+          fi
+
+          case "$RUNNER_OS" in
+            macOS) destination=../reports/macos ;;
+            Windows) destination=../reports/windows ;;
+            Linux) destination=../reports ;;
+            *) exit 1 ;;
+          esac
+          mkdir -p "$destination/web-$KEY"
+          cp ../web/report.json "$destination/web-$KEY/"
+      - name: Collect failure diagnostics
+        if: failure()
+        run: |
+          mkdir -p diagnostics
+          for file in report.json failure.png; do
+            if [[ -f "../web/$file" ]]; then
+              mkdir -p diagnostics/web
+              cp "../web/$file" diagnostics/web/
+            fi
+          done
+      - uses: actions/upload-artifact@v7.0.2
+        if: failure()
+        with:
+          name: diagnostics-web-${{ matrix.os }}-${{ matrix.host.key }}
+          path: diagnostics
+          if-no-files-found: ignore
+          retention-days: 7
+      - run: mv ../reports reports
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: reports-web-${{ matrix.os }}-${{ matrix.host.key }}
+          path: reports
+          if-no-files-found: error
+          retention-days: 7
+
+  desktop:
+    needs: pack
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+        host: ${{ fromJSON(needs.pack.outputs.hosts) }}
+    runs-on: ${{ matrix.os }}
+    name: desktop / ${{ matrix.os }} / DSH ${{ matrix.host.version }}
     timeout-minutes: 40
     env:
       KEY: ${{ matrix.host.key }}
       VERSION: ${{ matrix.host.version }}
       REVISION: ${{ matrix.host.revision }}
+      ELECTRON_CACHE: ${{ runner.temp }}/electron-cache
+      HOST_STORE: ${{ runner.temp }}/dsh-host-pnpm-store
+      ARTIFACTS_TAR: ${{ runner.temp }}/dsh-host-artifacts.tar.gz
     steps:
       - name: Prepare the system Chrome sandbox for Linux Electron
         if: runner.os == 'Linux'
@@ -109,16 +316,14 @@ jobs:
           echo "CHROME_DEVEL_SANDBOX=/usr/local/sbin/chrome-devel-sandbox" >> "$GITHUB_ENV"
       - uses: actions/checkout@v7.0.1
         with:
-          fetch-depth: 0
+          fetch-depth: ${{ (runner.os == 'Linux' && matrix.host.key == 'rc3') && '0' || '1' }}
           persist-credentials: false
-      - uses: actions/setup-node@v7.0.0
-        with:
-          node-version: '24.24.0'
+      - uses: ./.github/actions/setup-pnpm
       - uses: actions/download-artifact@v8.0.2
         with:
           name: candidate
           path: candidate
-      - name: Install isolated CLI and build tools
+      - name: Verify candidate checksum
         run: |
           mv candidate ../candidate
           if [[ "$RUNNER_OS" == macOS ]]; then
@@ -126,25 +331,158 @@ jobs:
           else
             (cd ../candidate && sha256sum -c *.sha256)
           fi
-          npm install --global pnpm@12.29.0
-          pnpm install --frozen-lockfile --ignore-scripts
-          npm install --ignore-scripts --prefix ../cli "@deepseek-ai/dsh@$VERSION"
-          npm install --ignore-scripts --prefix ../pnpm11 pnpm@11.28.5
-          mkdir ../reports
-      - name: Exercise Web in Chrome
+          mkdir -p ../reports
+      - id: cache-pnpm11
+        uses: actions/cache@v6.1.0
+        with:
+          path: ../pnpm11
+          key: dsh-pnpm11-${{ runner.os }}-${{ runner.arch }}-11.28.5
+      - uses: actions/cache@v6.1.0
+        with:
+          path: ${{ runner.temp }}/electron-cache
+          key: electron-cache-${{ runner.os }}-${{ runner.arch }}-${{ matrix.host.revision }}
+          restore-keys: |
+            electron-cache-${{ runner.os }}-${{ runner.arch }}-
+      - uses: actions/cache@v6.1.0
+        with:
+          path: ${{ runner.temp }}/dsh-host-pnpm-store
+          key: dsh-host-store-${{ runner.os }}-${{ runner.arch }}-${{ matrix.host.revision }}-pnpm11.28.5
+          restore-keys: |
+            dsh-host-store-${{ runner.os }}-${{ runner.arch }}-
+      - id: cache-artifacts
+        if: inputs.bypass_host_cache != true
+        uses: actions/cache@v6.1.0
+        with:
+          path: ${{ runner.temp }}/dsh-host-artifacts.tar.gz
+          key: dsh-host-artifacts-${{ runner.os }}-${{ runner.arch }}-${{ matrix.host.revision }}-node24.24.0-pnpm11.28.5-v1
+      - name: Install isolated pnpm 11
         run: |
-          pnpm run test:web ../cli/node_modules/@deepseek-ai/dsh/lib/bin.js ../candidate/*.tgz ../web "$GITHUB_SHA"
-      - name: Build pinned Desktop host
+          if [[ ! -d ../pnpm11/node_modules/pnpm ]]; then
+            npm install --ignore-scripts --prefix ../pnpm11 pnpm@11.28.5
+          fi
+      - name: Build or restore pinned Desktop host
+        env:
+          ARTIFACTS_CACHE_HIT: ${{ steps.cache-artifacts.outputs.cache-hit }}
         run: |
+          set -euo pipefail
           git -c core.longpaths=true clone --depth=1 --branch "dsh-v$VERSION" https://github.com/deepseek-ai/deepseek-harness.git ../host
           test "$(git -C ../host rev-parse HEAD)" = "$REVISION"
           export PATH="$(cd ../pnpm11/node_modules/.bin && pwd):$PATH"
           cd ../host
-          pnpm install --frozen-lockfile --ignore-scripts
-          pnpm run build:artifacts
+          pnpm install --frozen-lockfile --ignore-scripts --prefer-offline --store-dir "$HOST_STORE"
+          if [[ "${ARTIFACTS_CACHE_HIT}" == "true" && -f "$ARTIFACTS_TAR" ]]; then
+            tar -xzf - < "$ARTIFACTS_TAR"
+          else
+            git ls-files --others -z -- ':(exclude)node_modules' ':(exclude)**/node_modules' ':(exclude)node_modules/**' ':(exclude)**/node_modules/**' > ../artifacts-before.bin
+            pnpm run build:artifacts
+            git ls-files --others -z -- ':(exclude)node_modules' ':(exclude)**/node_modules' ':(exclude)node_modules/**' ':(exclude)**/node_modules/**' > ../artifacts-after.bin
+            git diff -z --name-only > ../artifacts-diff.bin
+            node -e '
+              const fs = require("node:fs");
+              const readList = (file) => new Set(fs.readFileSync(file, "utf8").split("\0").filter(Boolean));
+              const before = readList("../artifacts-before.bin");
+              const after = readList("../artifacts-after.bin");
+              const diff = readList("../artifacts-diff.bin");
+              const packed = new Set();
+              for (const item of after) {
+                if (!before.has(item)) packed.add(item);
+              }
+              for (const item of diff) {
+                packed.add(item);
+              }
+              const list = [...packed].sort();
+              if (list.length === 0) process.exit(1);
+              fs.writeFileSync("../artifacts.list", list.join("\0") + "\0");
+            '
+            mkdir -p "$(dirname "$ARTIFACTS_TAR")"
+            tar -czf - --null -T ../artifacts.list > "$ARTIFACTS_TAR"
+            rm -f ../artifacts-before.bin ../artifacts-after.bin ../artifacts-diff.bin ../artifacts.list
+          fi
           cd apps/desktop/node_modules/electron
           node install.js
+      - id: cache-cli
+        if: runner.os == 'Linux' && matrix.host.key == 'rc3'
+        uses: actions/cache@v6.1.0
+        with:
+          path: ../cli
+          key: dsh-cli-${{ runner.os }}-${{ runner.arch }}-${{ matrix.host.version }}
+      - id: cache-rc
+        if: runner.os == 'Linux' && matrix.host.key == 'rc3'
+        uses: actions/cache@v6.1.0
+        with:
+          path: ../rc
+          key: dsh-cli-${{ runner.os }}-${{ runner.arch }}-0.2.2-rc.5
+      - name: Exercise Electron Desktop, source installs, and compatibility
+        if: runner.os == 'Linux' && matrix.host.key == 'rc3'
+        run: |
+          set -euo pipefail
+          log_dir="$(mktemp -d)"
+          trap 'rm -rf "$log_dir"' EXIT
+
+          run_parallel() {
+            local batch_dir
+            batch_dir="$(mktemp -d "${log_dir}/batch.XXXXXX")"
+            local -a names=()
+            local -a pids=()
+            local -a logs=()
+            local idx=0
+            while [[ $# -gt 0 ]]; do
+              local name="$1"
+              local cmd="$2"
+              shift 2
+              local log="${batch_dir}/${idx}.log"
+              names+=("$name")
+              logs+=("$log")
+              (
+                set -euo pipefail
+                eval "$cmd"
+              ) >"$log" 2>&1 &
+              pids+=("$!")
+              idx=$((idx + 1))
+            done
+            local failed=0
+            local i
+            for i in "${!pids[@]}"; do
+              local rc=0
+              wait "${pids[$i]}" || rc=$?
+              if [[ "$rc" -eq 0 ]]; then
+                echo "::group::${names[$i]} (passed)"
+                cat "${logs[$i]}"
+                echo "::endgroup::"
+              else
+                echo "::error::${names[$i]} failed (exit ${rc})"
+                cat "${logs[$i]}"
+                failed=1
+              fi
+            done
+            return "$failed"
+          }
+
+          prep_args=("build" "pnpm run build")
+          if [[ ! -x ../cli/node_modules/.bin/dsh ]]; then
+            prep_args+=("install-cli" "npm install --ignore-scripts --prefix ../cli \"@deepseek-ai/dsh@\${VERSION}\"")
+          fi
+          if [[ ! -x ../rc/node_modules/.bin/dsh ]]; then
+            prep_args+=("install-rc" "npm install --ignore-scripts --prefix ../rc @deepseek-ai/dsh@0.2.2-rc.5")
+          fi
+          run_parallel "${prep_args[@]}"
+
+          export DSH_BIN="$(realpath ../cli/node_modules/.bin/dsh)"
+          export DSH_REPO_DIR="$(realpath ../host)"
+          pnpm11_bin="$(realpath ../pnpm11/node_modules/.bin)"
+
+          run_parallel \
+            "test:desktop" "xvfb-run -a pnpm run test:desktop ../host ../candidate/*.tgz ../desktop \"\$GITHUB_SHA\"" \
+            "pack-smoke" "pnpm run test:pack-smoke ../candidate/*.tgz" \
+            "dsh-compatibility" "pnpm exec tsx tests/integration/dsh-compatibility.ts ../candidate/*.tgz 0.4.0-rc.1 ../rc/node_modules ../cli/node_modules > ../reports/compatibility.json" \
+            "sources-12" "node scripts/test-install-sources.ts ../candidate/*.tgz > ../reports/sources-12.log" \
+            "sources-11" "PATH=\"\${pnpm11_bin}:\$PATH\" node scripts/test-install-sources.ts ../candidate/*.tgz > ../reports/sources-11.log"
+
+          test -z "$(git status --porcelain)"
+          mkdir -p "../reports/desktop-$KEY"
+          cp ../desktop/report.json "../reports/desktop-$KEY/"
       - name: Exercise the Electron application and its CLI
+        if: "!(runner.os == 'Linux' && matrix.host.key == 'rc3')"
         run: |
           launch=()
           if [[ "$RUNNER_OS" == Linux ]]; then launch=(xvfb-run -a); fi
@@ -155,64 +493,43 @@ jobs:
             Linux) destination=../reports ;;
             *) exit 1 ;;
           esac
-          for profile in web desktop; do
-            mkdir -p "$destination/$profile-$KEY"
-            cp "../$profile/report.json" "$destination/$profile-$KEY/"
-          done
-      - name: Check non-GUI profiles
-        if: runner.os == 'Linux'
-        run: |
-          pnpm exec tsx tests/integration/dsh-profiles.ts ../cli/node_modules/.bin/dsh ../candidate/*.tgz > "../reports/profiles-$KEY.jsonl"
-      - name: Verify source installs and host requirements
-        if: runner.os == 'Linux' && matrix.host.key == 'rc3'
-        run: |
-          export DSH_BIN="$(realpath ../cli/node_modules/.bin/dsh)"
-          export DSH_REPO_DIR="$(realpath ../host)"
-          pnpm run build
-          pnpm run test:pack-smoke ../candidate/*.tgz
-          npm install --ignore-scripts --prefix ../rc @deepseek-ai/dsh@0.2.2-rc.5
-          pnpm exec tsx tests/integration/dsh-compatibility.ts ../candidate/*.tgz 0.4.0-rc.1 ../rc/node_modules ../cli/node_modules > ../reports/compatibility.json
-          node scripts/test-install-sources.ts ../candidate/*.tgz | tee ../reports/sources-12.log
-          PATH="$(realpath ../pnpm11/node_modules/.bin):$PATH" node scripts/test-install-sources.ts ../candidate/*.tgz | tee ../reports/sources-11.log
-          test -z "$(git status --porcelain)"
+          mkdir -p "$destination/desktop-$KEY"
+          cp ../desktop/report.json "$destination/desktop-$KEY/"
       - name: Collect failure diagnostics
         if: failure()
         run: |
           mkdir -p diagnostics
-          for profile in web desktop; do
-            for file in report.json failure.png; do
-              if [[ -f "../$profile/$file" ]]; then
-                mkdir -p "diagnostics/$profile"
-                cp "../$profile/$file" "diagnostics/$profile/"
-              fi
-            done
+          for file in report.json failure.png; do
+            if [[ -f "../desktop/$file" ]]; then
+              mkdir -p diagnostics/desktop
+              cp "../desktop/$file" diagnostics/desktop/
+            fi
           done
       - uses: actions/upload-artifact@v7.0.2
         if: failure()
         with:
-          name: diagnostics-${{ matrix.os }}-${{ matrix.host.key }}
+          name: diagnostics-desktop-${{ matrix.os }}-${{ matrix.host.key }}
           path: diagnostics
           if-no-files-found: ignore
           retention-days: 7
       - run: mv ../reports reports
       - uses: actions/upload-artifact@v7.0.2
         with:
-          name: reports-${{ matrix.os }}-${{ matrix.host.key }}
+          name: reports-desktop-${{ matrix.os }}-${{ matrix.host.key }}
           path: reports
           if-no-files-found: error
           retention-days: 7
 
   verify:
-    needs: clients
+    needs: [web, desktop]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7.0.1
         with:
+          fetch-depth: 1
           persist-credentials: false
-      - uses: actions/setup-node@v7.0.0
-        with:
-          node-version: '24.24.0'
+      - uses: ./.github/actions/setup-pnpm
       - uses: actions/download-artifact@v8.0.2
         with:
           name: candidate
@@ -222,7 +539,5 @@ jobs:
           pattern: reports-*
           path: reports
           merge-multiple: true
-      - run: npm install --global pnpm@12.29.0
-      - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: pnpm run build
       - run: node scripts/release.ts candidate/*.tgz reports --cross-platform

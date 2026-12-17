@@ -17,36 +17,167 @@ defaults:
     shell: bash
 
 jobs:
-  check:
+  changes:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
+          fetch-depth: 2
           persist-credentials: false
-      - uses: actions/setup-node@v7.0.0
-        with:
-          node-version: '24.24.0'
-      - run: npm install --global --ignore-scripts pnpm@12.29.0
-      - run: pnpm install --frozen-lockfile --ignore-scripts
-      - run: pnpm run check
+      - id: filter
+        name: Classify changed files
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.sha }}
+        run: |
+          code="$(node -e '
+            const { execFileSync } = require("node:child_process");
+            const git = (...args) =>
+              execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+            const hasCommit = (ref) => {
+              try {
+                git("cat-file", "-e", ref + "^{commit}");
+                return true;
+              } catch {
+                return false;
+              }
+            };
+            const isNonPackedDoc = (file) => {
+              if (file === "docs/DETAIL.md" || file === "docs/DETAIL.zh.md") return false;
+              if (file.startsWith("docs/") || file.startsWith(".agents/")) return true;
+              return (
+                file === "AGENTS.md" ||
+                file === "CODING_STANDARDS.md" ||
+                file === "CONTRIBUTING.md" ||
+                file === "GLOSSARY.md"
+              );
+            };
+            const resolveRange = () => {
+              const event = process.env.EVENT_NAME;
+              if (event === "pull_request") {
+                if (hasCommit("HEAD^1") && hasCommit("HEAD^2")) return ["HEAD^1", "HEAD"];
+                return null;
+              }
+              if (event === "push") {
+                const before = process.env.BEFORE_SHA || "";
+                const after = process.env.AFTER_SHA || "HEAD";
+                if (!before || /^0+$/.test(before)) return null;
+                if (!hasCommit(before) || !hasCommit(after)) return null;
+                try {
+                  git("merge-base", "--is-ancestor", before, after);
+                } catch {
+                  return null;
+                }
+                return [before, after];
+              }
+              return null;
+            };
+            try {
+              const range = resolveRange();
+              if (!range) {
+                console.log("true");
+                process.exit(0);
+              }
+              const raw = git("diff", "-z", "--name-only", range[0], range[1]);
+              const files = raw.split("\0").filter(Boolean);
+              const docsOnly = files.length > 0 && files.every(isNonPackedDoc);
+              console.log(docsOnly ? "false" : "true");
+            } catch {
+              console.log("true");
+            }
+          ')"
+          echo "code=${code}" >> "$GITHUB_OUTPUT"
 
-  host-smoke:
-    needs: check
+  check:
+    needs: changes
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7.0.0
-        with:
-          node-version: '24.24.0'
-      - run: npm install --global --ignore-scripts pnpm@12.29.0
-      - run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Run non-GUI host compatibility and pack smoke checks
+      - uses: ./.github/actions/setup-pnpm
+      - name: Run docs-only checks
+        if: needs.changes.outputs.code == 'false'
+        run: pnpm run verify:no-comments && pnpm run format:check
+      - name: Run parallel quality, build, and test checks
+        if: needs.changes.outputs.code != 'false'
         run: |
           set -euo pipefail
+          log_dir="$(mktemp -d)"
+          trap 'rm -rf "$log_dir"' EXIT
+
+          run_parallel() {
+            local batch_dir
+            batch_dir="$(mktemp -d "${log_dir}/batch.XXXXXX")"
+            local -a names=()
+            local -a pids=()
+            local -a logs=()
+            local idx=0
+            while [[ $# -gt 0 ]]; do
+              local name="$1"
+              local cmd="$2"
+              shift 2
+              local log="${batch_dir}/${idx}.log"
+              names+=("$name")
+              logs+=("$log")
+              (
+                set -euo pipefail
+                eval "$cmd"
+              ) >"$log" 2>&1 &
+              pids+=("$!")
+              idx=$((idx + 1))
+            done
+            local failed=0
+            local i
+            for i in "${!pids[@]}"; do
+              local rc=0
+              wait "${pids[$i]}" || rc=$?
+              if [[ "$rc" -eq 0 ]]; then
+                echo "::group::${names[$i]} (passed)"
+                cat "${logs[$i]}"
+                echo "::endgroup::"
+              else
+                echo "::error::${names[$i]} failed (exit ${rc})"
+                cat "${logs[$i]}"
+                failed=1
+              fi
+            done
+            return "$failed"
+          }
+
+          run_parallel \
+            "verify:no-comments" "pnpm run verify:no-comments" \
+            "verify:naming" "pnpm run verify:naming" \
+            "verify:css-lines" "pnpm run verify:css-lines" \
+            "format:check" "pnpm run format:check" \
+            "lint:boundaries" "pnpm run lint:boundaries" \
+            "lint" "pnpm run lint" \
+            "typecheck" "pnpm run typecheck" \
+            "build" "pnpm run build"
+
+          run_parallel \
+            "build:playground" "pnpm run build:playground" \
+            "test" "pnpm run test"
+
+  host-smoke:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-pnpm
+      - id: versions
+        name: Resolve pinned DSH host versions
+        run: |
           IFS=$'\t' read -r rc_version rc3_version rejected_version < <(node -e '
             const fs = require("node:fs");
             const src = fs.readFileSync(".github/workflows/candidate.yml", "utf8");
@@ -57,15 +188,87 @@ jobs:
             if (!rc || !rc3 || !rejected) process.exit(1);
             console.log([rc, rc3, rejected].join("\t"));
           ')
-          pnpm run build
+          {
+            echo "rc=${rc_version}"
+            echo "rc3=${rc3_version}"
+            echo "rejected=${rejected_version}"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v6.1.0
+        with:
+          path: ../rc
+          key: dsh-cli-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.rc }}
+      - uses: actions/cache@v6.1.0
+        with:
+          path: ../rc3
+          key: dsh-cli-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.rc3 }}
+      - name: Run non-GUI host compatibility and pack smoke checks
+        env:
+          RC_VERSION: ${{ steps.versions.outputs.rc }}
+          RC3_VERSION: ${{ steps.versions.outputs.rc3 }}
+          REJECTED_VERSION: ${{ steps.versions.outputs.rejected }}
+        run: |
+          set -euo pipefail
+          log_dir="$(mktemp -d)"
+          trap 'rm -rf "$log_dir"' EXIT
+
+          run_parallel() {
+            local batch_dir
+            batch_dir="$(mktemp -d "${log_dir}/batch.XXXXXX")"
+            local -a names=()
+            local -a pids=()
+            local -a logs=()
+            local idx=0
+            while [[ $# -gt 0 ]]; do
+              local name="$1"
+              local cmd="$2"
+              shift 2
+              local log="${batch_dir}/${idx}.log"
+              names+=("$name")
+              logs+=("$log")
+              (
+                set -euo pipefail
+                eval "$cmd"
+              ) >"$log" 2>&1 &
+              pids+=("$!")
+              idx=$((idx + 1))
+            done
+            local failed=0
+            local i
+            for i in "${!pids[@]}"; do
+              local rc=0
+              wait "${pids[$i]}" || rc=$?
+              if [[ "$rc" -eq 0 ]]; then
+                echo "::group::${names[$i]} (passed)"
+                cat "${logs[$i]}"
+                echo "::endgroup::"
+              else
+                echo "::error::${names[$i]} failed (exit ${rc})"
+                cat "${logs[$i]}"
+                failed=1
+              fi
+            done
+            return "$failed"
+          }
+
+          prep_args=("build" "pnpm run build")
+          if [[ ! -x ../rc/node_modules/.bin/dsh ]]; then
+            prep_args+=("install-rc" "npm install --ignore-scripts --prefix ../rc \"@deepseek-ai/dsh@\${RC_VERSION}\"")
+          fi
+          if [[ ! -x ../rc3/node_modules/.bin/dsh ]]; then
+            prep_args+=("install-rc3" "npm install --ignore-scripts --prefix ../rc3 \"@deepseek-ai/dsh@\${RC3_VERSION}\"")
+          fi
+          run_parallel "${prep_args[@]}"
+
           mkdir -p ../candidate ../reports
           pnpm pack --ignore-scripts --pack-destination ../candidate
           archives=(../candidate/*.tgz)
           test "${#archives[@]}" -eq 1
-          npm install --ignore-scripts --prefix ../rc "@deepseek-ai/dsh@${rc_version}"
-          npm install --ignore-scripts --prefix ../rc3 "@deepseek-ai/dsh@${rc3_version}"
-          pnpm exec tsx tests/integration/dsh-profiles.ts ../rc/node_modules/.bin/dsh "${archives[0]}" > ../reports/profiles-rc.jsonl
-          pnpm exec tsx tests/integration/dsh-profiles.ts ../rc3/node_modules/.bin/dsh "${archives[0]}" > ../reports/profiles-rc3.jsonl
-          pnpm exec tsx tests/integration/dsh-compatibility.ts "${archives[0]}" "${rejected_version}" ../rc/node_modules ../rc3/node_modules > ../reports/compatibility.json
-          DSH_CLI_VERSION="${rc3_version}" pnpm run test:pack-smoke "${archives[0]}"
+          archive="${archives[0]}"
+
+          run_parallel \
+            "dsh-profiles-rc" "pnpm exec tsx tests/integration/dsh-profiles.ts ../rc/node_modules/.bin/dsh \"\${archive}\" > ../reports/profiles-rc.jsonl" \
+            "dsh-profiles-rc3" "pnpm exec tsx tests/integration/dsh-profiles.ts ../rc3/node_modules/.bin/dsh \"\${archive}\" > ../reports/profiles-rc3.jsonl" \
+            "dsh-compatibility" "pnpm exec tsx tests/integration/dsh-compatibility.ts \"\${archive}\" \"\${REJECTED_VERSION}\" ../rc/node_modules ../rc3/node_modules > ../reports/compatibility.json" \
+            "pack-smoke" "DSH_BIN=\"\$(realpath ../rc3/node_modules/.bin/dsh)\" pnpm run test:pack-smoke \"\${archive}\""
+
           test -z "$(git status --porcelain)"
