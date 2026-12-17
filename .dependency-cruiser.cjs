@@ -51,6 +51,17 @@ module.exports = {
       to: { path: '^tests/' },
     },
     {
+      name: 'host-platform-entrypoint-boundary',
+      comment:
+        'Only src/host/platform/index.ts is public; internal modules are private to src/host/platform/.',
+      severity: 'error',
+      from: { pathNot: '^src/host/platform/' },
+      to: {
+        path: '^src/host/platform/',
+        pathNot: '^src/host/platform/index\\.ts$',
+      },
+    },
+    {
       name: 'host-board-entrypoint-boundary',
       comment:
         'Only src/host/board/index.ts is public; internal modules are private to src/host/board/.',
@@ -114,13 +125,24 @@ module.exports = {
       to: {
         path: '^src/host/',
         pathNot:
-          '^src/host/(index|tools|commands)\\.ts$|^src/host/(board|wake|workspace|swarm|adapter)/index\\.ts$',
+          '^src/host/(index|tools|commands)\\.ts$|^src/host/(platform|board|wake|workspace|swarm|adapter)/index\\.ts$',
+      },
+    },
+    {
+      name: 'host-engines-dag-platform',
+      comment:
+        'Host platform engine is a leaf engine and may depend only on shared and Node built-ins.',
+      severity: 'error',
+      from: { path: '^src/host/platform/' },
+      to: {
+        pathNot: '^src/host/platform/|^src/shared/',
+        dependencyTypesNot: ['core'],
       },
     },
     {
       name: 'host-engines-dag-board',
       comment:
-        'Host board engine may depend only on shared, never wake, workspace, swarm, or outer host modules.',
+        'Host board engine may depend only on shared and platform, never wake, workspace, swarm, or outer host modules.',
       severity: 'error',
       from: { path: '^src/host/board/' },
       to: { path: `^src/host/(wake|workspace|swarm)/|${HOST_OUTER}` },
@@ -128,7 +150,7 @@ module.exports = {
     {
       name: 'host-engines-dag-workspace',
       comment:
-        'Host workspace engine may depend only on shared, never board, wake, swarm, or outer host modules.',
+        'Host workspace engine may depend only on shared and platform, never board, wake, swarm, or outer host modules.',
       severity: 'error',
       from: { path: '^src/host/workspace/' },
       to: { path: `^src/host/(board|wake|swarm)/|${HOST_OUTER}` },
@@ -136,7 +158,7 @@ module.exports = {
     {
       name: 'host-engines-dag-wake',
       comment:
-        'Host wake engine may depend on shared and board, never workspace, swarm, or outer host modules.',
+        'Host wake engine may depend on shared, platform, and board, never workspace, swarm, or outer host modules.',
       severity: 'error',
       from: { path: '^src/host/wake/' },
       to: { path: `^src/host/(workspace|swarm)/|${HOST_OUTER}` },
