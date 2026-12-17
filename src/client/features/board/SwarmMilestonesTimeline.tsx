@@ -100,6 +100,7 @@ function MilestoneTimelineItem({
             <button
               type="button"
               className={cx(
+                primitives['inlineRow'],
                 primitives['mono'],
                 primitives['tabular'],
                 primitives['focusRing'],
@@ -144,7 +145,11 @@ function MilestoneTimelineItem({
             {isCollapsible ? (
               <button
                 type="button"
-                className={cx(primitives['focusRingTight'], css['itemToggleBtn'])}
+                className={cx(
+                  primitives['inlineRow'],
+                  primitives['focusRingTight'],
+                  css['itemToggleBtn'],
+                )}
                 aria-expanded={isExpanded}
                 aria-controls={bodyId}
                 aria-label={isExpanded ? collapseLabel : expandLabel}
@@ -244,7 +249,11 @@ export function SwarmMilestonesTimeline({
         <div className={cx(primitives['row'], primitives['minW0'], css['sectionHeadingGroup'])}>
           <button
             type="button"
-            className={cx(primitives['focusRingTight'], css['sectionToggle'])}
+            className={cx(
+              primitives['inlineRow'],
+              primitives['focusRingTight'],
+              css['sectionToggle'],
+            )}
             aria-expanded={!milestonesSectionCollapsed}
             aria-controls={!milestonesSectionCollapsed ? listId : undefined}
             aria-label={

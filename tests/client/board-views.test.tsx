@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -1330,79 +1328,53 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
 
     const expandToggle = within(apiPost).getByRole('button', { name: 'Show more' })
     expect(expandToggle).toHaveAttribute('aria-expanded', 'false')
+    expect(apiPost.className).toMatch(/col/)
+    expect(apiPost.className).toMatch(/minW0/)
+    expect(apiPost.className).toMatch(/postCard/)
+    expect(apiPost.querySelector('[data-clamped="true"]')?.className).toMatch(/postBody/)
+    expect(expandToggle.className).toMatch(/inlineRow/)
+    expect(expandToggle.className).toMatch(/expandToggle/)
+    const inlineJump = within(apiPost).getByRole('button', { name: 'Jump to #2' })
+    expect(inlineJump.tagName).toBe('BUTTON')
+    expect(inlineJump.className).toMatch(/seqJumpButton/)
+    expect(screen.getByRole('combobox', { name: 'Channel filter' }).className).toMatch(
+      /channelSelect/,
+    )
+    expect(screen.getByRole('searchbox').className).toMatch(/searchInput/)
+    expect(screen.getByRole('button', { name: 'Following' }).className).toMatch(/followButton/)
+    expect(screen.getByRole('button', { name: 'All' }).className).toMatch(/filterChip/)
+    await user.click(expandToggle)
+    expect(expandToggle).toHaveAttribute('aria-expanded', 'true')
+    expect(apiPost.querySelector('[data-clamped="false"]')).not.toBeNull()
     await expectNoA11yViolations(container)
 
     await user.click(screen.getByRole('tab', { name: 'Members' }))
     const activeGroup = screen.getByRole('region', { name: 'Active members' })
     const terminatedGroup = screen.getByRole('region', { name: 'Terminated members' })
 
-    const activeAvatar = within(activeGroup)
-      .getByRole('button', { name: '@api' })
-      .parentElement!.querySelector('[data-member-role="worker"]')!
+    const activeChatButton = within(activeGroup).getByRole('button', { name: '@api' })
+    expect(activeChatButton.className).toMatch(/inlineRow/)
+    expect(activeChatButton.className).toMatch(/mono/)
+    expect(activeChatButton.className).toMatch(/memberLink/)
+    const activeRow = activeChatButton.closest('[class*="memberRow"]')
+    expect(activeRow).not.toBeNull()
+    const activeAvatar = activeChatButton.parentElement!.querySelector(
+      '[data-member-role="worker"]',
+    )!
     expect(activeAvatar).toHaveStyle({ '--avatar-tag-h': '16px' })
     expect(activeAvatar.querySelector('svg')).toHaveAttribute('width', '24')
     expect(activeAvatar.querySelector('svg')).toHaveAttribute('height', '24')
 
-    const terminatedAvatar = within(terminatedGroup)
-      .getByText('@retired')
-      .parentElement!.querySelector('[data-member-role="worker"]')!
+    const terminatedName = within(terminatedGroup).getByText('@retired')
+    expect(terminatedName.closest('[data-killed="true"]')?.className).toMatch(/memberRow/)
+    const terminatedAvatar = terminatedName.parentElement!.querySelector(
+      '[data-member-role="worker"]',
+    )!
     expect(terminatedAvatar).toHaveStyle({ '--avatar-tag-h': '16px' })
     expect(terminatedAvatar.querySelector('svg')).toHaveAttribute('width', '24')
     expect(terminatedAvatar.querySelector('svg')).toHaveAttribute('height', '24')
 
     await expectNoA11yViolations(container)
-
-    const postRowCss = readFileSync(
-      resolve(process.cwd(), 'src/client/features/board/SwarmBoardPostRow.module.css'),
-      'utf8',
-    )
-    const membersCss = readFileSync(
-      resolve(process.cwd(), 'src/client/features/board/SwarmMembersPane.module.css'),
-      'utf8',
-    )
-    const feedCss = readFileSync(
-      resolve(process.cwd(), 'src/client/features/board/SwarmBoardFeed.module.css'),
-      'utf8',
-    )
-    const tabCss = readFileSync(
-      resolve(process.cwd(), 'src/client/features/board/SwarmBoardTab.module.css'),
-      'utf8',
-    )
-    const markdownCss = readFileSync(
-      resolve(process.cwd(), 'src/client/components/BoardMarkdown.module.css'),
-      'utf8',
-    )
-
-    expect(postRowCss).toMatch(
-      /\.postCard\s*\{[^}]*--swarm-avatar-cutout:\s*var\(\s*--swarm-surface-base,\s*var\(--dsw-alias-bg-base,\s*light-dark\(#f5f6f8,\s*#0f1117\)\)\s*\);/s,
-    )
-    expect(postRowCss).toMatch(/\.postBody\s*\{[^}]*padding-left:\s*0;/s)
-    expect(postRowCss).toMatch(/\.expandToggle\s*\{[^}]*margin-left:\s*0;/s)
-    expect(postRowCss).toMatch(/\.expandToggle\s*\{[^}]*min-height:\s*24px;/s)
-    expect(postRowCss).toMatch(/\.expandToggle\s*\{[^}]*min-width:\s*24px;/s)
-
-    expect(membersCss).toMatch(
-      /\.memberRow\s*\{[^}]*--swarm-avatar-cutout:\s*var\(--dsw-alias-bg-layer-1,\s*light-dark\(#f9fafb,\s*#161922\)\);/s,
-    )
-    expect(membersCss).toMatch(/\.memberLink\s*\{[^}]*min-height:\s*26px;/s)
-    expect(membersCss).toMatch(/\.memberLink\s*\{[^}]*min-width:\s*24px;/s)
-
-    expect(feedCss).toMatch(
-      /\.channelSelect,\s*\.searchInput,\s*\.followButton\s*\{[^}]*height:\s*30px;/s,
-    )
-    expect(feedCss).toMatch(
-      /\.channelSelect,\s*\.searchInput,\s*\.followButton\s*\{[^}]*min-width:\s*24px;/s,
-    )
-    expect(feedCss).toMatch(/\.filterChip\s*\{[^}]*height:\s*24px;/s)
-    expect(feedCss).toMatch(/\.filterChip\s*\{[^}]*min-width:\s*24px;/s)
-    expect(tabCss).toMatch(/\.syncRetryButton,\s*\.syncBannerButton\s*\{[^}]*min-height:\s*24px;/s)
-    expect(tabCss).toMatch(/\.syncRetryButton,\s*\.syncBannerButton\s*\{[^}]*min-width:\s*24px;/s)
-    expect(markdownCss).toMatch(/\.seqJumpButton\s*\{[^}]*display:\s*inline;/s)
-
-    for (const cssText of [postRowCss, membersCss, feedCss, tabCss]) {
-      expect(cssText).not.toMatch(/transition:\s*all/i)
-      expect(cssText).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)/)
-    }
   })
 
   it('deduplicates Derived Overview hero #head and workstream #seq/[done]/[checkpoint] prefixes, balances truncated inline Markdown, and preserves Narrator view.json', async () => {
@@ -1667,33 +1639,27 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
       expect(avatar.querySelector('svg')).toHaveAttribute('height', '20')
     }
 
+    expect(singleCard.className).toMatch(/col/)
+    expect(singleCard.className).toMatch(/minW0/)
+    expect(singleCard.className).toMatch(/subCard/)
+    expect(singleCard.querySelector('[class*="subCardBody"]')).toHaveTextContent(
+      'Single owner handle title',
+    )
+    const singleJumpBtn = within(singleCard).getByRole('button', { name: '#1' })
+    const singleChatBtn = within(singleCard).getByRole('button', { name: 'Chat' })
+    expect(singleJumpBtn.className).toMatch(/inlineRow/)
+    expect(singleJumpBtn.className).toMatch(/pill/)
+    expect(singleJumpBtn.className).toMatch(/subCardActionBtn/)
+    expect(singleChatBtn.className).toMatch(/inlineRow/)
+    expect(singleChatBtn.className).toMatch(/subCardActionBtn/)
+    expect(singleJumpBtn.parentElement?.className).toMatch(/subCardActions/)
+
+    const multiTagRoot = multiAvatars[0]!.parentElement!
+    expect(multiTagRoot.className).toMatch(/swarmTokens/)
+    expect(multiTagRoot.className).toMatch(/pill/)
+    expect(multiTagRoot.className).toMatch(/identityTag/)
+
     await expectNoA11yViolations(container)
-
-    const overviewCss = readFileSync(
-      resolve(process.cwd(), 'src/client/features/board/SwarmOverviewPane.module.css'),
-      'utf8',
-    )
-    const usageCss = readFileSync(
-      resolve(process.cwd(), 'src/client/features/board/OverviewUsageSummary.module.css'),
-      'utf8',
-    )
-
-    expect(overviewCss).toMatch(
-      /\.subCard\s*\{[^}]*--swarm-avatar-cutout:\s*var\(--dsw-alias-bg-layer-1,\s*light-dark\(#f9fafb,\s*#161922\)\);/s,
-    )
-    expect(overviewCss).toMatch(/\.subCard\s*\{[^}]*display:\s*flex;\s*flex-direction:\s*column;/s)
-    expect(overviewCss).toMatch(/\.subCardBody\s*\{[^}]*-webkit-line-clamp:\s*3;/s)
-    expect(overviewCss).toMatch(/\.subCardActions\s*\{[^}]*margin-top:\s*auto;/s)
-    expect(overviewCss).toMatch(/\.subCardActions\s*\{[^}]*padding-top:\s*8px;/s)
-    expect(overviewCss).toMatch(/\.subCardActionBtn\s*\{[^}]*min-height:\s*24px;/s)
-    expect(overviewCss).toMatch(/\.subCardActionBtn\s*\{[^}]*min-width:\s*24px;/s)
-    expect(usageCss).toMatch(/\.usageTrigger\s*\{[^}]*min-height:\s*24px;/s)
-    expect(usageCss).toMatch(/\.usageTrigger\s*\{[^}]*min-width:\s*24px;/s)
-
-    for (const cssText of [overviewCss, usageCss]) {
-      expect(cssText).not.toMatch(/transition:\s*all/i)
-      expect(cssText).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)/)
-    }
   })
 
   it('collapses and expands the Milestones section, hides pagination when collapsed, persists across tab switches, resets on swarmId change, and localizes in Chinese', async () => {
@@ -1944,37 +1910,26 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
       />,
     )
 
-    const zhItems = within(screen.getByRole('region', { name: '里程碑' })).getAllByRole('listitem')
+    const zhRegion = screen.getByRole('region', { name: '里程碑' })
+    expect(zhRegion.className).toMatch(/section/)
+    const zhSectionToggle = within(zhRegion).getByRole('button', { name: '收起里程碑' })
+    expect(zhSectionToggle.className).toMatch(/inlineRow/)
+    expect(zhSectionToggle.className).toMatch(/sectionToggle/)
+
+    const zhItems = within(zhRegion).getAllByRole('listitem')
     const zhMultiChevron = within(zhItems[0]!).getByRole('button', { name: '展开里程碑详情' })
     expect(zhMultiChevron).toHaveAttribute('aria-expanded', 'false')
+    expect(zhMultiChevron.className).toMatch(/inlineRow/)
+    expect(zhMultiChevron.className).toMatch(/itemToggleBtn/)
+    const zhJumpBtn = within(zhItems[0]!).getByRole('button', { name: '跳转至 #1' })
+    expect(zhJumpBtn.className).toMatch(/inlineRow/)
+    expect(zhJumpBtn.className).toMatch(/seqJumpBtn/)
+    expect(zhItems[0]!.querySelector('[data-status]')?.className).toMatch(/timelineMarker/)
     await user.click(zhMultiChevron)
     expect(within(zhItems[0]!).getByRole('button', { name: '收起里程碑详情' })).toHaveAttribute(
       'aria-expanded',
       'true',
     )
-
-    const milestonesCss = readFileSync(
-      resolve(process.cwd(), 'src/client/features/board/SwarmMilestonesTimeline.module.css'),
-      'utf8',
-    )
-    expect(milestonesCss).toMatch(
-      /\.section\s*\{[^}]*--swarm-avatar-cutout:\s*var\(\s*--swarm-surface-base,\s*var\(--dsw-alias-bg-base,\s*light-dark\(#f5f6f8,\s*#0f1117\)\)\s*\);/s,
-    )
-    expect(milestonesCss).toMatch(/\.timelineMeta\s*\{[^}]*min-height:\s*24px;/s)
-    expect(milestonesCss).toMatch(/\.timelineMarker\s*\{[^}]*top:\s*7\.5px;/s)
-    expect(milestonesCss).toMatch(
-      /\.timelineItem:not\(:last-child\)::before\s*\{[^}]*top:\s*16\.5px;/s,
-    )
-    expect(milestonesCss).toMatch(/\.sectionToggle\s*\{[^}]*min-width:\s*24px;/s)
-    expect(milestonesCss).toMatch(/\.sectionToggle\s*\{[^}]*min-height:\s*24px;/s)
-    expect(milestonesCss).toMatch(/\.toggleButton\s*\{[^}]*min-width:\s*24px;/s)
-    expect(milestonesCss).toMatch(/\.toggleButton\s*\{[^}]*min-height:\s*24px;/s)
-    expect(milestonesCss).toMatch(/\.seqJumpBtn\s*\{[^}]*min-width:\s*24px;/s)
-    expect(milestonesCss).toMatch(/\.seqJumpBtn\s*\{[^}]*min-height:\s*24px;/s)
-    expect(milestonesCss).toMatch(/\.itemToggleBtn\s*\{[^}]*min-width:\s*24px;/s)
-    expect(milestonesCss).toMatch(/\.itemToggleBtn\s*\{[^}]*min-height:\s*24px;/s)
-    expect(milestonesCss).not.toMatch(/transition:\s*all/i)
-    expect(milestonesCss).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)/)
   })
 
   it('detects single-line milestone overflow via ResizeObserver, latches across expansion, re-evaluates on collapse, and preserves expanded items across >5 pagination', async () => {

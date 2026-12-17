@@ -79,7 +79,7 @@ export const BoardPostRow = memo(function BoardPostRow({
       {collapsible ? (
         <button
           type="button"
-          className={cx(primitives['focusRing'], css['expandToggle'])}
+          className={cx(primitives['inlineRow'], primitives['focusRing'], css['expandToggle'])}
           aria-expanded={expanded}
           onClick={() => onToggleExpandedSeq(msg.seq)}
         >

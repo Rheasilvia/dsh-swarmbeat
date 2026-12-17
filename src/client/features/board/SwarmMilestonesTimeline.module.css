@@ -1,8 +1,5 @@
 .section {
-  --swarm-avatar-cutout: var(
-    --swarm-surface-base,
-    var(--dsw-alias-bg-base, light-dark(#f5f6f8, #0f1117))
-  );
+  --swarm-avatar-cutout: var(--swarm-surface-base);
   gap: 8px;
 }
 
@@ -16,8 +13,6 @@
 }
 
 .sectionToggle {
-  display: inline-flex;
-  align-items: center;
   justify-content: center;
   min-width: 24px;
   min-height: 24px;
@@ -122,8 +117,6 @@
 }
 
 .seqJumpBtn {
-  display: inline-flex;
-  align-items: center;
   justify-content: center;
   min-width: 24px;
   min-height: 24px;
@@ -170,8 +163,6 @@
 }
 
 .itemToggleBtn {
-  display: inline-flex;
-  align-items: center;
   justify-content: center;
   min-width: 24px;
   min-height: 24px;

@@ -35,8 +35,8 @@
 }
 
 .scrubber {
-  flex: 1 1 auto;
-  min-width: 60px;
+  flex: 1 1 40px;
+  min-width: 40px;
   min-height: 24px;
   accent-color: var(--swarm-accent);
   cursor: pointer;
@@ -92,8 +92,6 @@
 }
 
 .modeBtn {
-  display: inline-flex;
-  align-items: center;
   justify-content: center;
   min-width: 24px;
   height: 24px;
@@ -200,6 +198,13 @@
 
 .previewEmpty {
   color: var(--swarm-label-3);
+}
+
+@container (max-width: 310px) {
+  .transportBar {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
 }
 
 @container (max-width: 380px) {

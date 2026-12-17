@@ -217,6 +217,7 @@ export function SwarmOverviewPane({ t }: SwarmOverviewPaneProps) {
                         <button
                           type="button"
                           className={cx(
+                            primitives['inlineRow'],
                             primitives['pill'],
                             primitives['tabular'],
                             primitives['focusRing'],
@@ -231,6 +232,7 @@ export function SwarmOverviewPane({ t }: SwarmOverviewPaneProps) {
                         <button
                           type="button"
                           className={cx(
+                            primitives['inlineRow'],
                             primitives['pill'],
                             primitives['tabular'],
                             primitives['focusRing'],
@@ -258,17 +260,10 @@ export function SwarmOverviewPane({ t }: SwarmOverviewPaneProps) {
           <h4 className={css['sectionHeading']}>{t('overview.attention')}</h4>
           <div className={cx(primitives['minW0'], css['overviewGrid'])}>
             {effectiveOverview.attention.map((item) => (
-              <article
-                key={item.id}
-                className={cx(primitives['col'], primitives['minW0'], css['subCard'])}
-              >
+              <article key={item.id} className={cx(primitives['minW0'], css['subCard'])}>
                 <div className={cx(primitives['row'], css['subCardHead'])}>
-                  <strong
-                    className={cx(primitives['minW0'], primitives['ellipsis'], css['subCardTitle'])}
-                  >
-                    {item.short.title}
-                  </strong>
-                  <span className={cx(primitives['pill'], primitives['shrink0'], css['metaTag'])}>
+                  <strong className={css['subCardTitle']}>{item.short.title}</strong>
+                  <span className={cx(primitives['pill'], css['metaTag'])}>
                     {`${item.kind} · ${item.severity}`}
                   </span>
                 </div>

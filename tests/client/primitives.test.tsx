@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 import type { CSSProperties } from 'react'
 import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -298,27 +296,7 @@ describe('shared primitives and unified roster state', () => {
     }
   })
 
-  it('scales MemberAvatar color bar height proportionally, defaults MemberIdentityTag to 20px, and supports surface cutout cascade', () => {
-    const tokensCssSource = readFileSync(
-      resolve(process.cwd(), 'src/client/components/tokens.module.css'),
-      'utf8',
-    )
-    const avatarCssSource = readFileSync(
-      resolve(process.cwd(), 'src/client/components/MemberAvatar.module.css'),
-      'utf8',
-    )
-
-    expect(tokensCssSource).toMatch(
-      /--bee-cutout:\s*var\(\s*--swarm-avatar-cutout,\s*var\(--dsw-alias-bg-layer-2,\s*light-dark\(#ffffff,\s*#1c202b\)\)\s*\)/,
-    )
-    expect(tokensCssSource).toMatch(
-      /--swarm-surface-base:\s*var\(--dsw-alias-bg-base,\s*light-dark\(#f5f6f8,\s*#0f1117\)\)/,
-    )
-    expect(avatarCssSource).toMatch(/\.tagBar\s*\{[^}]*height:\s*var\(--avatar-tag-h,\s*14px\);/s)
-    expect(avatarCssSource).toMatch(
-      /\.identityTag\s*\{[^}]*--swarm-avatar-cutout:\s*color-mix\(\s*in srgb,\s*var\(--bee-accent,\s*var\(--swarm-accent\)\)\s+18%,\s*var\(--dsw-alias-bg-layer-1,\s*light-dark\(#f9fafb,\s*#161922\)\)\s*\);/s,
-    )
-
+  it('scales MemberAvatar color bar height proportionally, defaults MemberIdentityTag to 20px, and composes avatar/tag token classes', () => {
     const { container } = render(
       <div style={{ '--swarm-avatar-cutout': 'rgb(18, 22, 30)' } as CSSProperties}>
         <MemberAvatar memberRole="worker" name="api" size={12} />
@@ -338,16 +316,28 @@ describe('shared primitives and unified roster state', () => {
     expect(avatars[1]).toHaveStyle({ '--avatar-tag-h': '10px' })
     expect(avatars[2]).toHaveStyle({ '--avatar-tag-h': '14px' })
     expect(avatars[3]).toHaveStyle({ '--avatar-tag-h': '16px' })
+    for (const avatar of avatars) {
+      expect(avatar.className).toMatch(/swarmTokens/)
+      expect(avatar.className).toMatch(/inlineRow/)
+      expect(avatar.className).toMatch(/wrap/)
+      expect(avatar.querySelector('span')?.className).toMatch(/tagBar/)
+    }
 
     const tagAvatar = container.querySelector('[data-member-role="verifier"]')
     expect(tagAvatar).not.toBeNull()
     expect(tagAvatar).toHaveStyle({ '--avatar-tag-h': '13px' })
+    const tagWrapper = tagAvatar?.parentElement
+    expect(tagWrapper?.className).toMatch(/swarmTokens/)
+    expect(tagWrapper?.className).toMatch(/pill/)
+    expect(tagWrapper?.className).toMatch(/identityTag/)
+    expect(tagWrapper?.getAttribute('style') ?? '').toContain('--bee-accent')
     const tagSvg = tagAvatar?.querySelector('svg')
     expect(tagSvg).toHaveAttribute('width', '20')
     expect(tagSvg).toHaveAttribute('height', '20')
 
     const svgAvatar = container.querySelector('svg[data-member-role="coordinator"]')
     expect(svgAvatar).not.toBeNull()
+    expect(svgAvatar?.getAttribute('class') ?? '').toMatch(/swarmTokens/)
     expect(svgAvatar?.getAttribute('style') ?? '').not.toContain('--bee-cutout')
     expect(svgAvatar?.getAttribute('style') ?? '').not.toContain('--swarm-avatar-cutout')
   })

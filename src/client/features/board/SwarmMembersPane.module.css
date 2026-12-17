@@ -18,7 +18,7 @@
 }
 
 .memberRow {
-  --swarm-avatar-cutout: var(--dsw-alias-bg-layer-1, light-dark(#f9fafb, #161922));
+  --swarm-avatar-cutout: var(--swarm-surface-layer-1);
   gap: 6px;
   padding: 10px 12px;
   border-radius: var(--swarm-radius-md);
@@ -35,8 +35,6 @@
 }
 
 .memberLink {
-  display: inline-flex;
-  align-items: center;
   justify-content: center;
   min-height: 26px;
   min-width: 24px;

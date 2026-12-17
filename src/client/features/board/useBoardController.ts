@@ -33,15 +33,19 @@ export interface BoardControllerResult {
   readonly actions: BoardViewActions
 }
 
+interface MilestonesLocalState {
+  readonly swarmId: string | null
+  readonly sectionCollapsed: boolean
+  readonly expandedIds: ReadonlySet<string>
+}
+
 interface BoardViewLocalState {
   readonly channelFilter: BoardChannelFilter
   readonly quickFilter: BoardQuickFilter
   readonly searchQuery: string
   readonly highlightedSeq: number | null
   readonly expandedSeqs: ReadonlySet<number>
-  readonly milestonesSwarmId: string | null
-  readonly milestonesSectionCollapsed: boolean
-  readonly expandedMilestoneIds: ReadonlySet<string>
+  readonly milestones: MilestonesLocalState
 }
 
 type BoardViewCommand =
@@ -65,9 +69,25 @@ const INITIAL_BOARD_VIEW_STATE: BoardViewLocalState = {
   searchQuery: '',
   highlightedSeq: null,
   expandedSeqs: new Set<number>(),
-  milestonesSwarmId: null,
-  milestonesSectionCollapsed: false,
-  expandedMilestoneIds: EMPTY_MILESTONE_IDS,
+  milestones: {
+    swarmId: null,
+    sectionCollapsed: false,
+    expandedIds: EMPTY_MILESTONE_IDS,
+  },
+}
+
+function resolveMilestonesForSwarm(
+  state: BoardViewLocalState,
+  swarmId: string,
+): MilestonesLocalState {
+  if (state.milestones.swarmId === swarmId) {
+    return state.milestones
+  }
+  return {
+    swarmId,
+    sectionCollapsed: false,
+    expandedIds: EMPTY_MILESTONE_IDS,
+  }
 }
 
 function boardViewReducer(
@@ -99,39 +119,32 @@ function boardViewReducer(
       return { ...state, expandedSeqs: next }
     }
     case 'toggleMilestonesSection': {
-      const isSameSwarm = state.milestonesSwarmId === command.swarmId
-      const currentCollapsed = isSameSwarm ? state.milestonesSectionCollapsed : false
-      const currentExpanded = isSameSwarm ? state.expandedMilestoneIds : EMPTY_MILESTONE_IDS
+      const current = resolveMilestonesForSwarm(state, command.swarmId)
       return {
         ...state,
-        milestonesSwarmId: command.swarmId,
-        milestonesSectionCollapsed: !currentCollapsed,
-        expandedMilestoneIds: currentExpanded,
+        milestones: {
+          ...current,
+          sectionCollapsed: !current.sectionCollapsed,
+        },
       }
     }
     case 'toggleExpandedMilestone': {
-      const isSameSwarm = state.milestonesSwarmId === command.swarmId
-      const currentCollapsed = isSameSwarm ? state.milestonesSectionCollapsed : false
-      const currentExpanded = isSameSwarm ? state.expandedMilestoneIds : EMPTY_MILESTONE_IDS
-      const next = new Set(currentExpanded)
+      const current = resolveMilestonesForSwarm(state, command.swarmId)
+      const next = new Set(current.expandedIds)
       if (next.has(command.id)) next.delete(command.id)
       else next.add(command.id)
       return {
         ...state,
-        milestonesSwarmId: command.swarmId,
-        milestonesSectionCollapsed: currentCollapsed,
-        expandedMilestoneIds: next,
+        milestones: {
+          ...current,
+          expandedIds: next,
+        },
       }
     }
     case 'resetMilestonesForSwarm':
-      return state.milestonesSwarmId === command.swarmId
+      return state.milestones.swarmId === command.swarmId
         ? state
-        : {
-            ...state,
-            milestonesSwarmId: command.swarmId,
-            milestonesSectionCollapsed: false,
-            expandedMilestoneIds: EMPTY_MILESTONE_IDS,
-          }
+        : { ...state, milestones: resolveMilestonesForSwarm(state, command.swarmId) }
     case 'jumpSeq':
       return {
         ...state,
@@ -244,10 +257,10 @@ export function useBoardController({
   )
 
   useEffect(() => {
-    if (viewState.milestonesSwarmId !== syncState.swarmId) {
+    if (viewState.milestones.swarmId !== syncState.swarmId) {
       dispatch({ type: 'resetMilestonesForSwarm', swarmId: syncState.swarmId })
     }
-  }, [syncState.swarmId, viewState.milestonesSwarmId])
+  }, [syncState.swarmId, viewState.milestones.swarmId])
 
   const jumpSeq = useCallback(
     (seq: number): void => {
@@ -293,12 +306,9 @@ export function useBoardController({
     }
   }, [hasCheckpointPosts, viewState.quickFilter.kind])
 
-  const milestonesSectionCollapsed =
-    viewState.milestonesSwarmId === syncState.swarmId ? viewState.milestonesSectionCollapsed : false
-  const expandedMilestoneIds =
-    viewState.milestonesSwarmId === syncState.swarmId
-      ? viewState.expandedMilestoneIds
-      : EMPTY_MILESTONE_IDS
+  const resolvedMilestones = resolveMilestonesForSwarm(viewState, syncState.swarmId)
+  const milestonesSectionCollapsed = resolvedMilestones.sectionCollapsed
+  const expandedMilestoneIds = resolvedMilestones.expandedIds
 
   const state = useMemo<BoardViewState>(
     () => ({

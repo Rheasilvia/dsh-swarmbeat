@@ -126,9 +126,7 @@
 }
 
 .subCard {
-  --swarm-avatar-cutout: var(--dsw-alias-bg-layer-1, light-dark(#f9fafb, #161922));
-  display: flex;
-  flex-direction: column;
+  --swarm-avatar-cutout: var(--swarm-surface-layer-1);
   padding: 10px 12px;
   border-radius: var(--swarm-radius-md);
   border: 0.5px solid var(--swarm-border-1);
@@ -146,7 +144,6 @@
 }
 
 .subCardTitle {
-  min-width: 0;
   font-size: 12px;
 }
 
@@ -175,8 +172,6 @@
 }
 
 .subCardActionBtn {
-  display: inline-flex;
-  align-items: center;
   justify-content: center;
   min-height: 24px;
   min-width: 24px;

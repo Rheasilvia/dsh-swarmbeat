@@ -31,7 +31,7 @@
   --swarm-avatar-cutout: color-mix(
     in srgb,
     var(--bee-accent, var(--swarm-accent)) 18%,
-    var(--dsw-alias-bg-layer-1, light-dark(#f9fafb, #161922))
+    var(--swarm-surface-layer-1)
   );
   gap: 5px;
   padding: 2px 7px 2px 5px;

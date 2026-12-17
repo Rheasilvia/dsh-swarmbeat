@@ -69,6 +69,7 @@ export function SwarmMembersPane({ t }: SwarmMembersPaneProps) {
                         <button
                           type="button"
                           className={cx(
+                            primitives['inlineRow'],
                             primitives['mono'],
                             primitives['focusRing'],
                             css['memberLink'],

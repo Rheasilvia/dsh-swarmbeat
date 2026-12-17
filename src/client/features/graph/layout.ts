@@ -251,7 +251,7 @@ export function layoutNodes(
       startAngle,
       endAngle,
       innerR: Math.max(92, innerArcR - 46),
-      outerR: (isDualRing ? outerArcR : innerArcR) + 44,
+      outerR: (isDualRing ? outerArcR : innerArcR) + 50,
       color: colorScaleForMember(entry.label).accent,
       isFullCircle: isSingleSector,
     })
@@ -263,15 +263,15 @@ export function layoutNodes(
       const sameArcCount = outerList.length === innerList.length
       const innerFraction =
         !isSingleSector && sameArcCount
-          ? (idx: number, count: number) => (idx + 0.35) / count
-          : (idx: number, count: number) => (idx + 0.5) / count
+          ? (idx: number, count: number) => (idx + 0.25) / count
+          : undefined
       const outerFraction = isSingleSector
         ? sameArcCount
           ? (idx: number, count: number) => ((idx + 1) % count) / count
-          : (idx: number, count: number) => (idx + 0.5) / count
+          : undefined
         : sameArcCount
-          ? (idx: number, count: number) => (idx + 0.65) / count
-          : (idx: number, count: number) => (idx + 0.5) / count
+          ? (idx: number, count: number) => (idx + 0.75) / count
+          : undefined
       placeArcNodes(innerList, startAngle, span, innerArcR, 1, offsets, positions, innerFraction)
       placeArcNodes(outerList, startAngle, span, outerArcR, 2, offsets, positions, outerFraction)
     } else {
