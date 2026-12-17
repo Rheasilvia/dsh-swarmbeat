@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useMemo } from 'react'
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import {
   isCoordinatorMember,
@@ -24,10 +24,8 @@ import { SwarmGraphInspector } from './SwarmGraphInspector.tsx'
 import css from './SwarmGraphPanel.module.css'
 import { SwarmHiveCanvas } from './SwarmHiveCanvas.tsx'
 import { deriveHiveSummary, type HiveGroup } from './hive.ts'
-import type { Point2D } from './layout.ts'
+import { useCanvasLayoutState } from './useCanvasViewport.ts'
 import { useGraphReplay } from './useGraphReplay.ts'
-
-const EMPTY_DRAG_OFFSETS: Readonly<Record<string, Point2D>> = {}
 
 export interface SwarmGraphPanelProps {
   readonly snapshot: SwarmProjectionSnapshot | null
@@ -51,25 +49,6 @@ export function SwarmGraphPanel({
   onFilterBoardAgent,
 }: SwarmGraphPanelProps) {
   const swarmId = snapshot?.swarmId ?? null
-  const [prevSwarmId, setPrevSwarmId] = useState<string | null>(swarmId)
-  const [dragOffsets, setDragOffsets] =
-    useState<Readonly<Record<string, Point2D>>>(EMPTY_DRAG_OFFSETS)
-
-  if (prevSwarmId !== swarmId) {
-    setPrevSwarmId(swarmId)
-    if (Object.keys(dragOffsets).length > 0) {
-      setDragOffsets(EMPTY_DRAG_OFFSETS)
-    }
-  }
-
-  const moveNode = useCallback(
-    (nodeId: string, offset: Point2D) => setDragOffsets((prev) => ({ ...prev, [nodeId]: offset })),
-    [],
-  )
-
-  const resetDragOffsets = useCallback(() => setDragOffsets(EMPTY_DRAG_OFFSETS), [])
-
-  const hasDragOffsets = Object.keys(dragOffsets).length > 0
 
   const {
     graphPrefs,
@@ -104,6 +83,9 @@ export function SwarmGraphPanel({
     overview,
     ...(prefsStore !== undefined ? { prefsStore } : {}),
   })
+
+  const { dragOffsets, viewport, canResetLayout, moveNode, setViewport, resetLayout } =
+    useCanvasLayoutState(swarmId, graphPrefs.viewMode)
 
   const isHiveMode = graphPrefs.viewMode === 'hive'
   const hiveSummary = useMemo(
@@ -305,8 +287,8 @@ export function SwarmGraphPanel({
                 type="button"
                 data-testid="swarm-graph-reset-layout"
                 className={cx(primitives['inlineRow'], primitives['focusRing'], css['resetBtn'])}
-                disabled={!hasDragOffsets}
-                onClick={resetDragOffsets}
+                disabled={!canResetLayout}
+                onClick={resetLayout}
               >
                 {t('graph.resetLayout')}
               </button>
@@ -351,12 +333,15 @@ export function SwarmGraphPanel({
         <div className={css['previewEmpty']}>{t('graph.empty')}</div>
       ) : isHiveMode ? (
         <SwarmHiveCanvas
+          swarmId={swarmId}
           finished={snapshot?.finished ?? false}
           summary={hiveSummary}
           coordinatorSending={coordinatorSending}
           selectedNodeId={selectedNodeId}
           selectedGroupId={selectedGroupId}
+          viewport={viewport}
           t={t}
+          onViewportChange={setViewport}
           onSelectNode={selectNode}
           onSelectGroup={handleSelectHiveGroup}
         />
@@ -365,13 +350,14 @@ export function SwarmGraphPanel({
           swarmId={swarmId}
           timeline={timeline}
           dragOffsets={dragOffsets}
+          viewport={viewport}
           signalDurationMs={signalDurationMs}
           paused={isPaused}
           fast={inReplay && (graphPrefs.speed === 4 || stepDelayMs < 300)}
           selectedNodeId={selectedNodeId}
           selectedEdge={selectedEdge}
-          canvasLabel={t('graph.canvasLabel')}
-          edgeLabelPrefix={t('graph.edgeLabel')}
+          t={t}
+          onViewportChange={setViewport}
           onMoveNode={moveNode}
           onSelectNode={selectNode}
           onSelectEdge={selectEdge}

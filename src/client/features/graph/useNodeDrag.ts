@@ -6,6 +6,7 @@ import {
   type RefObject,
 } from 'react'
 import type { Point2D, ViewBoxRect } from './layout.ts'
+import { capturePointer, clientDeltaToSvgDelta } from './svg-coords.ts'
 
 const DRAG_THRESHOLD_PX = 4
 
@@ -16,6 +17,7 @@ interface DragSession {
   readonly startClientX: number
   readonly startClientY: number
   readonly startOffset: Point2D
+  readonly startZoom: number
   readonly frozenViewBox: ViewBoxRect
   moved: boolean
 }
@@ -29,6 +31,7 @@ export interface UseNodeDragOptions {
   readonly svgRef: RefObject<SVGSVGElement | null>
   readonly swarmId: string | null
   readonly computedViewBox: ViewBoxRect
+  readonly zoom?: number
   readonly dragOffsets: Readonly<Record<string, Point2D>>
   readonly onMoveNode: (nodeId: string, offset: Point2D) => void
   readonly onSelectNode: (nodeId: string) => void
@@ -44,62 +47,11 @@ export interface UseNodeDragResult {
   readonly handleNodeClick: (nodeId: string) => void
 }
 
-function tryInvertScreenCtm(svg: SVGSVGElement): DOMMatrix | null {
-  if (typeof svg.getScreenCTM !== 'function') return null
-  const ctm = svg.getScreenCTM()
-  if (ctm === null) return null
-  try {
-    const inv = ctm.inverse()
-    if (
-      Number.isFinite(inv.a) &&
-      Number.isFinite(inv.b) &&
-      Number.isFinite(inv.c) &&
-      Number.isFinite(inv.d)
-    ) {
-      return inv
-    }
-    return null
-  } catch {
-    return null
-  }
-}
-
-function clientDeltaToSvgDelta(
-  svg: SVGSVGElement | null,
-  clientDx: number,
-  clientDy: number,
-  viewBox: ViewBoxRect,
-): Point2D {
-  if (svg !== null) {
-    const inv = tryInvertScreenCtm(svg)
-    if (inv !== null) {
-      return {
-        x: inv.a * clientDx + inv.c * clientDy,
-        y: inv.b * clientDx + inv.d * clientDy,
-      }
-    }
-    const rect = svg.getBoundingClientRect()
-    if (rect.width > 0 && rect.height > 0) {
-      const scale = Math.max(viewBox.width / rect.width, viewBox.height / rect.height)
-      return { x: clientDx * scale, y: clientDy * scale }
-    }
-  }
-  return { x: clientDx, y: clientDy }
-}
-
-function capturePointer(target: SVGGElement, pointerId: number): void {
-  if (typeof target.setPointerCapture !== 'function') return
-  try {
-    target.setPointerCapture(pointerId)
-  } catch {
-    return
-  }
-}
-
 export function useNodeDrag({
   svgRef,
   swarmId,
   computedViewBox,
+  zoom = 1,
   dragOffsets,
   onMoveNode,
   onSelectNode,
@@ -120,6 +72,7 @@ export function useNodeDrag({
     (nodeId: string, event: ReactPointerEvent<SVGGElement>) => {
       suppressClickNodeRef.current = null
       if (event.button !== 0) return
+      event.stopPropagation()
       capturePointer(event.currentTarget, event.pointerId)
       const startOffset = dragOffsets[nodeId] ?? { x: 0, y: 0 }
       sessionRef.current = {
@@ -129,11 +82,12 @@ export function useNodeDrag({
         startClientX: event.clientX,
         startClientY: event.clientY,
         startOffset,
+        startZoom: zoom,
         frozenViewBox: activeDrag?.frozenViewBox ?? computedViewBox,
         moved: false,
       }
     },
-    [activeDrag?.frozenViewBox, computedViewBox, dragOffsets, swarmId],
+    [activeDrag?.frozenViewBox, computedViewBox, dragOffsets, swarmId, zoom],
   )
 
   const handleSvgPointerMove = useCallback(
@@ -152,12 +106,15 @@ export function useNodeDrag({
         session.moved = true
         setActiveDrag({ nodeId: session.nodeId, frozenViewBox: session.frozenViewBox })
       }
-      const svgDelta = clientDeltaToSvgDelta(
-        svgRef.current,
-        clientDx,
-        clientDy,
-        session.frozenViewBox,
-      )
+      const zoomedViewBox =
+        session.startZoom === 1
+          ? session.frozenViewBox
+          : {
+              ...session.frozenViewBox,
+              width: session.frozenViewBox.width / session.startZoom,
+              height: session.frozenViewBox.height / session.startZoom,
+            }
+      const svgDelta = clientDeltaToSvgDelta(svgRef.current, clientDx, clientDy, zoomedViewBox)
       onMoveNode(session.nodeId, {
         x: session.startOffset.x + svgDelta.x,
         y: session.startOffset.y + svgDelta.y,

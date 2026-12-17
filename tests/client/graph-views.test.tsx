@@ -9,6 +9,11 @@ import { SWARM_SCENARIO_FIXTURES } from '@fixtures/swarm-scenarios'
 import { expectNoA11yViolations } from './helpers/a11y-helper.ts'
 import { createClientTranslator } from './helpers/translator.ts'
 
+function parseSvgViewBox(svg: Element): [number, number, number, number] {
+  const parts = (svg.getAttribute('viewBox') ?? '').split(' ').map(Number)
+  return [parts[0]!, parts[1]!, parts[2]!, parts[3]!]
+}
+
 describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', () => {
   afterEach(() => {
     cleanup()
@@ -417,9 +422,9 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
       Number(coordRect.getAttribute('y')) + Number(coordRect.getAttribute('height')) / 2
     expect(coordCenterX).toBeCloseTo(0, 1)
     expect(coordCenterY).toBeCloseTo(0, 1)
-    expect(Number(coordRect.getAttribute('height'))).toBe(32)
-    expect(Number(shortRect.getAttribute('width'))).toBe(102)
-    expect(Number(longRect.getAttribute('width'))).toBe(188)
+    expect(Number(coordRect.getAttribute('height'))).toBe(36)
+    expect(Number(shortRect.getAttribute('width'))).toBe(110)
+    expect(Number(longRect.getAttribute('width'))).toBe(196)
     expect(coordNode.querySelector('[data-member-role="coordinator"]')).toBeInTheDocument()
     expect(shortNode.querySelector('[data-member-role="worker"]')).toBeInTheDocument()
     const shortDot = shortNode.querySelector('circle')!
@@ -2036,7 +2041,7 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
 
     const longPill = screen.getByTestId(`swarm-graph-node-${longName}`)
     const rectWidth = Number(longPill.querySelector('rect')?.getAttribute('width'))
-    expect(rectWidth).toBe(188)
+    expect(rectWidth).toBe(196)
     const labelText = longPill.querySelector('text')?.textContent ?? ''
     expect(labelText).toBe('worker-long-name-2…')
     expect(labelText.length).toBeLessThanOrEqual(19)
@@ -2044,5 +2049,511 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
     expect(longPill.querySelector('title')?.textContent).toBe(`@${longName}`)
 
     await expectNoA11yViolations(container)
+  })
+
+  it('renders enlarged Role Avatars across Mentions pills and single- vs multi-member Hive tiles', () => {
+    const baseMember = {
+      ...SWARM_SCENARIO_FIXTURES.default.snapshot.members[0]!,
+      finished: false,
+      paused: false,
+      killed: false,
+    }
+    const snapshot: SwarmProjectionSnapshot = {
+      swarmId: 's-avatar-sizes',
+      title: 'Avatar Sizes',
+      head: 1,
+      finished: false,
+      counts: { members: 8, live: 8, waiting: 8, working: 0, killed: 0 },
+      channels: [],
+      members: [
+        { ...baseMember, name: 'coordinator', role: 'coordinator', state: 'waiting' },
+        { ...baseMember, name: 'solo', role: 'worker', state: 'working' },
+        { ...baseMember, name: 'pair-a', role: 'worker', state: 'waiting' },
+        { ...baseMember, name: 'pair-b', role: 'worker', state: 'waiting' },
+        { ...baseMember, name: 'quad-a', role: 'worker', state: 'waiting' },
+        { ...baseMember, name: 'quad-b', role: 'worker', state: 'waiting' },
+        { ...baseMember, name: 'quad-c', role: 'worker', state: 'waiting' },
+        { ...baseMember, name: 'quad-d', role: 'worker', state: 'waiting' },
+      ],
+    }
+    const overview = {
+      ...SWARM_SCENARIO_FIXTURES.default.overview!,
+      as_of_seq: 1,
+      headline: 'Avatar Sizes',
+      workstreams: [
+        {
+          id: 'ws-solo',
+          short: { title: 'Solo', line: 'One' },
+          state: 'active' as const,
+          owners: ['solo'],
+          refs: [],
+        },
+        {
+          id: 'ws-pair',
+          short: { title: 'Pair', line: 'Two' },
+          state: 'active' as const,
+          owners: ['pair-a', 'pair-b'],
+          refs: [],
+        },
+        {
+          id: 'ws-quad',
+          short: { title: 'Quad', line: 'Four' },
+          state: 'active' as const,
+          owners: ['quad-a', 'quad-b', 'quad-c', 'quad-d'],
+          refs: [],
+        },
+      ],
+      milestones: [],
+      attention: [],
+      risks: [],
+    }
+    const prefsStore = createUiPreferencesStore({ storage: createMemoryStorageAdapter() })
+    prefsStore.setGraphPrefs({ viewMode: 'hive' })
+
+    const { rerender } = render(
+      <SwarmGraphPanel
+        snapshot={snapshot}
+        messages={[]}
+        graph={{ nodes: [], edges: [] }}
+        overview={overview}
+        prefsStore={prefsStore}
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    const coordAvatar = screen
+      .getByTestId('swarm-hive-coordinator')
+      .querySelector('[data-member-role="coordinator"]')!
+    expect(coordAvatar.getAttribute('width')).toBe('44')
+    expect(coordAvatar.getAttribute('height')).toBe('44')
+
+    const soloAvatar = screen
+      .getByTestId('swarm-hive-member-solo')
+      .querySelector('[data-member-role="worker"]')!
+    expect(soloAvatar.getAttribute('width')).toBe('34')
+    expect(soloAvatar.getAttribute('height')).toBe('34')
+
+    for (const id of ['pair-a', 'pair-b', 'quad-a', 'quad-d']) {
+      const avatar = screen
+        .getByTestId(`swarm-hive-member-${id}`)
+        .querySelector('[data-member-role="worker"]')!
+      expect(avatar.getAttribute('width')).toBe('24')
+      expect(avatar.getAttribute('height')).toBe('24')
+    }
+
+    prefsStore.setGraphPrefs({ viewMode: 'mentions' })
+    rerender(
+      <SwarmGraphPanel
+        snapshot={snapshot}
+        messages={[]}
+        graph={{ nodes: [], edges: [] }}
+        overview={overview}
+        prefsStore={prefsStore}
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    const mentionsCoordAvatar = screen
+      .getByTestId('swarm-graph-node-coordinator')
+      .querySelector('[data-member-role="coordinator"]')!
+    expect(mentionsCoordAvatar.getAttribute('width')).toBe('24')
+    expect(mentionsCoordAvatar.getAttribute('height')).toBe('24')
+
+    const mentionsSoloAvatar = screen
+      .getByTestId('swarm-graph-node-solo')
+      .querySelector('[data-member-role="worker"]')!
+    expect(mentionsSoloAvatar.getAttribute('width')).toBe('24')
+    expect(mentionsSoloAvatar.getAttribute('height')).toBe('24')
+
+    prefsStore.dispose()
+  })
+
+  it('zooms both Mentions and Hive canvases around the pointer on wheel, prevents page scroll, supports pinch, and clamps 0.5x-3x', () => {
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const prefsStore = createUiPreferencesStore({ storage: createMemoryStorageAdapter() })
+    render(
+      <SwarmGraphPanel
+        snapshot={base.snapshot}
+        messages={base.messages}
+        graph={base.graph}
+        overview={base.overview}
+        prefsStore={prefsStore}
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    const clientToSvg = (
+      clientX: number,
+      clientY: number,
+      rect: { left: number; top: number; width: number; height: number },
+      vb: [number, number, number, number],
+    ): [number, number] => {
+      const scale = Math.min(rect.width / vb[2], rect.height / vb[3])
+      const offsetX = (rect.width - vb[2] * scale) / 2
+      const offsetY = (rect.height - vb[3] * scale) / 2
+      return [
+        vb[0] + (clientX - rect.left - offsetX) / scale,
+        vb[1] + (clientY - rect.top - offsetY) / scale,
+      ]
+    }
+
+    const rect = {
+      x: 100,
+      y: 50,
+      left: 100,
+      top: 50,
+      right: 500,
+      bottom: 350,
+      width: 400,
+      height: 300,
+      toJSON: () => ({}),
+    }
+
+    const mentionsSvg = screen.getByLabelText('Swarm mention topology graph')
+    vi.spyOn(mentionsSvg, 'getBoundingClientRect').mockReturnValue(rect)
+    const initialMentionsVb = parseSvgViewBox(mentionsSvg)
+
+    const pointer = { clientX: 380, clientY: 120 }
+    const anchorBefore = clientToSvg(pointer.clientX, pointer.clientY, rect, initialMentionsVb)
+
+    const zoomInEvent = new WheelEvent('wheel', {
+      bubbles: true,
+      cancelable: true,
+      deltaY: -120,
+      ...pointer,
+    })
+    fireEvent(mentionsSvg, zoomInEvent)
+    expect(zoomInEvent.defaultPrevented).toBe(true)
+
+    const zoomedInVb = parseSvgViewBox(mentionsSvg)
+    expect(zoomedInVb[2]).toBeLessThan(initialMentionsVb[2])
+    expect(zoomedInVb[3] / zoomedInVb[2]).toBeCloseTo(
+      initialMentionsVb[3] / initialMentionsVb[2],
+      3,
+    )
+    const anchorAfter = clientToSvg(pointer.clientX, pointer.clientY, rect, zoomedInVb)
+    expect(anchorAfter[0]).toBeCloseTo(anchorBefore[0], 0)
+    expect(anchorAfter[1]).toBeCloseTo(anchorBefore[1], 0)
+
+    const rapidA = new WheelEvent('wheel', {
+      bubbles: true,
+      cancelable: true,
+      deltaY: -100,
+      ...pointer,
+    })
+    const rapidB = new WheelEvent('wheel', {
+      bubbles: true,
+      cancelable: true,
+      deltaY: -100,
+      ...pointer,
+    })
+    act(() => {
+      mentionsSvg.dispatchEvent(rapidA)
+      mentionsSvg.dispatchEvent(rapidB)
+    })
+    const afterRapid = parseSvgViewBox(mentionsSvg)
+    const expectedAfterTwo = zoomedInVb[2] / Math.exp(100 * 0.0018 * 2)
+    expect(afterRapid[2]).toBeCloseTo(expectedAfterTwo, 0)
+    const anchorAfterRapid = clientToSvg(pointer.clientX, pointer.clientY, rect, afterRapid)
+    expect(anchorAfterRapid[0]).toBeCloseTo(anchorBefore[0], 0)
+    expect(anchorAfterRapid[1]).toBeCloseTo(anchorBefore[1], 0)
+
+    const pinchEvent = new WheelEvent('wheel', {
+      bubbles: true,
+      cancelable: true,
+      deltaY: -40,
+      ctrlKey: true,
+      ...pointer,
+    })
+    fireEvent(mentionsSvg, pinchEvent)
+    expect(pinchEvent.defaultPrevented).toBe(true)
+    const afterPinch = parseSvgViewBox(mentionsSvg)
+    expect(afterPinch[2]).toBeLessThan(afterRapid[2])
+
+    for (let i = 0; i < 20; i += 1) {
+      const ev = new WheelEvent('wheel', {
+        bubbles: true,
+        cancelable: true,
+        deltaY: -200,
+        ...pointer,
+      })
+      fireEvent(mentionsSvg, ev)
+      expect(ev.defaultPrevented).toBe(true)
+    }
+    const maxZoomVb = parseSvgViewBox(mentionsSvg)
+    expect(maxZoomVb[2]).toBeCloseTo(initialMentionsVb[2] / 3, 0)
+
+    for (let i = 0; i < 40; i += 1) {
+      const ev = new WheelEvent('wheel', {
+        bubbles: true,
+        cancelable: true,
+        deltaY: 200,
+        ...pointer,
+      })
+      fireEvent(mentionsSvg, ev)
+      expect(ev.defaultPrevented).toBe(true)
+    }
+    const minZoomVb = parseSvgViewBox(mentionsSvg)
+    expect(minZoomVb[2]).toBeCloseTo(initialMentionsVb[2] * 2, 0)
+
+    fireEvent.click(screen.getByTestId('swarm-graph-mode-hive'))
+    const hiveSvg = screen.getByTestId('swarm-hive-canvas')
+    vi.spyOn(hiveSvg, 'getBoundingClientRect').mockReturnValue(rect)
+    const initialHiveVb = parseSvgViewBox(hiveSvg)
+
+    const hiveZoomOut = new WheelEvent('wheel', {
+      bubbles: true,
+      cancelable: true,
+      deltaY: 160,
+      clientX: 250,
+      clientY: 200,
+    })
+    fireEvent(hiveSvg, hiveZoomOut)
+    expect(hiveZoomOut.defaultPrevented).toBe(true)
+    expect(parseSvgViewBox(hiveSvg)[2]).toBeGreaterThan(initialHiveVb[2])
+
+    prefsStore.dispose()
+  })
+
+  it('pans canvases on blank-space drag > 4px, keeps <= 4px Hive clicks working, and scales zoomed Mentions node drag', () => {
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const prefsStore = createUiPreferencesStore({ storage: createMemoryStorageAdapter() })
+    render(
+      <SwarmGraphPanel
+        snapshot={base.snapshot}
+        messages={base.messages}
+        graph={base.graph}
+        overview={base.overview}
+        prefsStore={prefsStore}
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    const mentionsSvg = screen.getByLabelText('Swarm mention topology graph')
+    const initialMentionsVb = parseSvgViewBox(mentionsSvg)
+    const rectW = initialMentionsVb[2]
+    const rectH = initialMentionsVb[3]
+    vi.spyOn(mentionsSvg, 'getBoundingClientRect').mockReturnValue({
+      x: 0,
+      y: 0,
+      left: 0,
+      top: 0,
+      right: rectW,
+      bottom: rectH,
+      width: rectW,
+      height: rectH,
+      toJSON: () => ({}),
+    })
+
+    fireEvent.pointerDown(mentionsSvg, { button: 0, clientX: 50, clientY: 60, pointerId: 1 })
+    fireEvent.pointerMove(mentionsSvg, { clientX: 90, clientY: 85, pointerId: 1 })
+    expect(mentionsSvg).toHaveAttribute('data-panning', 'true')
+    const pannedVb = parseSvgViewBox(mentionsSvg)
+    expect(pannedVb[0]).toBeCloseTo(initialMentionsVb[0] - 40, 1)
+    expect(pannedVb[1]).toBeCloseTo(initialMentionsVb[1] - 25, 1)
+    fireEvent.pointerUp(mentionsSvg, { clientX: 90, clientY: 85, pointerId: 1 })
+    expect(mentionsSvg).not.toHaveAttribute('data-panning')
+
+    for (let i = 0; i < 6; i += 1) {
+      fireEvent(
+        mentionsSvg,
+        new WheelEvent('wheel', {
+          bubbles: true,
+          cancelable: true,
+          deltaY: -200,
+          clientX: rectW / 2,
+          clientY: rectH / 2,
+        }),
+      )
+    }
+    const zoomedVbBeforeDrag = parseSvgViewBox(mentionsSvg)
+    const expectedZoomScale = Math.max(zoomedVbBeforeDrag[2] / rectW, zoomedVbBeforeDrag[3] / rectH)
+    expect(expectedZoomScale).toBeLessThan(0.6)
+
+    const apiNode = screen.getByTestId('swarm-graph-node-api')
+    const apiRect = apiNode.querySelector('rect')!
+    const apiXBefore = Number(apiRect.getAttribute('x'))
+    const apiYBefore = Number(apiRect.getAttribute('y'))
+    fireEvent.pointerDown(apiNode, { button: 0, clientX: 100, clientY: 100, pointerId: 2 })
+    fireEvent.pointerMove(apiNode, { clientX: 160, clientY: 140, pointerId: 2 })
+    expect(apiNode).toHaveAttribute('data-dragging', 'true')
+    expect(mentionsSvg).not.toHaveAttribute('data-panning')
+    expect(Number(apiRect.getAttribute('x'))).toBeCloseTo(apiXBefore + 60 * expectedZoomScale, 0)
+    expect(Number(apiRect.getAttribute('y'))).toBeCloseTo(apiYBefore + 40 * expectedZoomScale, 0)
+    fireEvent.pointerUp(apiNode, { clientX: 160, clientY: 140, pointerId: 2 })
+
+    Object.defineProperty(mentionsSvg, 'getScreenCTM', {
+      configurable: true,
+      value: () => ({
+        inverse: () => ({ a: 0.4, b: 0, c: 0, d: 0.4, e: 0, f: 0 }),
+      }),
+    })
+    const apiXBeforeCtm = Number(apiRect.getAttribute('x'))
+    fireEvent.pointerDown(apiNode, { button: 0, clientX: 0, clientY: 0, pointerId: 3 })
+    fireEvent.pointerMove(apiNode, { clientX: 50, clientY: 0, pointerId: 3 })
+    expect(Number(apiRect.getAttribute('x'))).toBeCloseTo(apiXBeforeCtm + 20, 1)
+    fireEvent.pointerUp(apiNode, { clientX: 50, clientY: 0, pointerId: 3 })
+
+    fireEvent.click(screen.getByTestId('swarm-graph-mode-hive'))
+    const hiveSvg = screen.getByTestId('swarm-hive-canvas')
+    const initialHiveVb = parseSvgViewBox(hiveSvg)
+    const coordHex = screen.getByTestId('swarm-hive-coordinator')
+
+    fireEvent.pointerDown(coordHex, { button: 0, clientX: 10, clientY: 10, pointerId: 4 })
+    fireEvent.pointerMove(coordHex, { clientX: 12, clientY: 12, pointerId: 4 })
+    fireEvent.pointerUp(coordHex, { clientX: 12, clientY: 12, pointerId: 4 })
+    fireEvent.click(coordHex)
+    expect(coordHex).toHaveAttribute('aria-current', 'true')
+    expect(parseSvgViewBox(hiveSvg)).toEqual(initialHiveVb)
+
+    const workerMember = screen.getByTestId('swarm-hive-member-api')
+    fireEvent.pointerDown(workerMember, { button: 0, clientX: 20, clientY: 20, pointerId: 5 })
+    fireEvent.pointerMove(workerMember, { clientX: 60, clientY: 45, pointerId: 5 })
+    fireEvent.pointerUp(workerMember, { clientX: 60, clientY: 45, pointerId: 5 })
+    fireEvent.click(workerMember)
+    expect(workerMember).not.toHaveAttribute('aria-current')
+    expect(parseSvgViewBox(hiveSvg)[0]).toBeLessThan(initialHiveVb[0])
+
+    prefsStore.dispose()
+  })
+
+  it('supports - / 100% / + zoom controls, double-click blank reset, ephemeral reset on mode/swarmId/Reset layout, and a11y', async () => {
+    const user = userEvent.setup()
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const prefsStore = createUiPreferencesStore({ storage: createMemoryStorageAdapter() })
+    const initialPrefsJson = JSON.stringify(prefsStore.getSnapshot())
+
+    const { container, rerender } = render(
+      <SwarmGraphPanel
+        snapshot={base.snapshot}
+        messages={base.messages}
+        graph={base.graph}
+        overview={base.overview}
+        prefsStore={prefsStore}
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    const mentionsSvg = screen.getByLabelText('Swarm mention topology graph')
+    const initialMentionsVb = parseSvgViewBox(mentionsSvg)
+    const controls = screen.getByTestId('swarm-graph-zoom-controls')
+    const zoomOutBtn = screen.getByTestId('swarm-graph-zoom-out')
+    const zoomResetBtn = screen.getByTestId('swarm-graph-zoom-reset')
+    const zoomInBtn = screen.getByTestId('swarm-graph-zoom-in')
+    const resetLayoutBtn = screen.getByTestId('swarm-graph-reset-layout')
+
+    expect(screen.getByRole('group', { name: 'Canvas zoom controls' })).toBe(controls)
+    expect(zoomResetBtn).toHaveTextContent('100%')
+    expect(zoomResetBtn).toHaveAccessibleName(/100%/)
+    expect(zoomResetBtn).toBeDisabled()
+    expect(zoomInBtn).toBeEnabled()
+    expect(zoomOutBtn).toBeEnabled()
+    expect(resetLayoutBtn).toBeDisabled()
+
+    await user.click(zoomInBtn)
+    expect(zoomResetBtn).toHaveTextContent('125%')
+    expect(zoomResetBtn).toHaveAccessibleName(/125%/)
+    expect(zoomResetBtn).toBeEnabled()
+    expect(resetLayoutBtn).toBeEnabled()
+    expect(parseSvgViewBox(mentionsSvg)[2]).toBeCloseTo(initialMentionsVb[2] / 1.25, 0)
+    expect(JSON.stringify(prefsStore.getSnapshot())).toBe(initialPrefsJson)
+
+    for (let i = 0; i < 6; i += 1) {
+      await user.click(zoomInBtn)
+    }
+    expect(zoomResetBtn).toHaveTextContent('300%')
+    expect(zoomInBtn).toBeDisabled()
+
+    await user.click(zoomResetBtn)
+    expect(zoomResetBtn).toHaveTextContent('100%')
+    expect(zoomResetBtn).toBeDisabled()
+    expect(resetLayoutBtn).toBeDisabled()
+    expect(parseSvgViewBox(mentionsSvg)).toEqual(initialMentionsVb)
+
+    for (let i = 0; i < 5; i += 1) {
+      await user.click(zoomOutBtn)
+    }
+    expect(zoomResetBtn).toHaveTextContent('50%')
+    expect(zoomOutBtn).toBeDisabled()
+
+    await user.click(zoomResetBtn)
+    expect(parseSvgViewBox(mentionsSvg)).toEqual(initialMentionsVb)
+
+    fireEvent.pointerDown(mentionsSvg, { button: 0, clientX: 20, clientY: 20, pointerId: 1 })
+    fireEvent.pointerMove(mentionsSvg, { clientX: 60, clientY: 50, pointerId: 1 })
+    fireEvent.pointerUp(mentionsSvg, { clientX: 60, clientY: 50, pointerId: 1 })
+    expect(zoomResetBtn).toHaveTextContent('100%')
+    expect(zoomResetBtn).toBeEnabled()
+    expect(resetLayoutBtn).toBeEnabled()
+
+    const apiNode = screen.getByTestId('swarm-graph-node-api')
+    fireEvent.dblClick(apiNode)
+    expect(zoomResetBtn).toBeEnabled()
+    expect(parseSvgViewBox(mentionsSvg)).not.toEqual(initialMentionsVb)
+
+    fireEvent.dblClick(screen.getByTestId('swarm-graph-edge-coordinator-api'))
+    expect(zoomResetBtn).toBeEnabled()
+
+    const sectorPath = mentionsSvg.querySelector('[data-testid^="swarm-graph-sector-"] path')!
+    expect(sectorPath.closest('[data-testid^="swarm-graph-sector-"]')).toHaveAttribute(
+      'pointer-events',
+      'none',
+    )
+    fireEvent.dblClick(sectorPath)
+    expect(zoomResetBtn).toBeDisabled()
+    expect(parseSvgViewBox(mentionsSvg)).toEqual(initialMentionsVb)
+
+    await user.click(zoomInBtn)
+    fireEvent.pointerDown(apiNode, { button: 0, clientX: 10, clientY: 10, pointerId: 2 })
+    fireEvent.pointerMove(apiNode, { clientX: 50, clientY: 30, pointerId: 2 })
+    fireEvent.pointerUp(apiNode, { clientX: 50, clientY: 30, pointerId: 2 })
+    expect(resetLayoutBtn).toBeEnabled()
+    await user.click(resetLayoutBtn)
+    expect(zoomResetBtn).toBeDisabled()
+    expect(resetLayoutBtn).toBeDisabled()
+    expect(parseSvgViewBox(mentionsSvg)).toEqual(initialMentionsVb)
+
+    await user.click(zoomInBtn)
+    expect(zoomResetBtn).toHaveTextContent('125%')
+    await user.click(screen.getByTestId('swarm-graph-mode-hive'))
+    expect(screen.getByTestId('swarm-graph-zoom-reset')).toHaveTextContent('100%')
+    expect(screen.getByTestId('swarm-graph-zoom-reset')).toBeDisabled()
+
+    const hiveSvg = screen.getByTestId('swarm-hive-canvas')
+    const initialHiveVb = parseSvgViewBox(hiveSvg)
+    await user.click(screen.getByTestId('swarm-graph-zoom-in'))
+    expect(screen.getByTestId('swarm-graph-zoom-reset')).toHaveTextContent('125%')
+
+    fireEvent.dblClick(screen.getByTestId('swarm-hive-coordinator'))
+    expect(screen.getByTestId('swarm-graph-zoom-reset')).toBeEnabled()
+
+    fireEvent.dblClick(hiveSvg)
+    expect(screen.getByTestId('swarm-graph-zoom-reset')).toBeDisabled()
+    expect(parseSvgViewBox(hiveSvg)).toEqual(initialHiveVb)
+
+    await expectNoA11yViolations(container)
+
+    await user.click(screen.getByTestId('swarm-graph-zoom-in'))
+    expect(screen.getByTestId('swarm-graph-zoom-reset')).toHaveTextContent('125%')
+
+    rerender(
+      <SwarmGraphPanel
+        snapshot={{ ...base.snapshot, swarmId: 's-zoom-reset' }}
+        messages={base.messages}
+        graph={base.graph}
+        overview={base.overview}
+        prefsStore={prefsStore}
+        t={createClientTranslator('zh')}
+      />,
+    )
+    expect(screen.getByTestId('swarm-graph-zoom-reset')).toHaveTextContent('100%')
+    expect(screen.getByTestId('swarm-graph-zoom-reset')).toBeDisabled()
+    expect(screen.getByTestId('swarm-graph-zoom-in')).toHaveAccessibleName('放大')
+    expect(screen.getByTestId('swarm-graph-zoom-out')).toHaveAccessibleName('缩小')
+
+    await user.click(screen.getByTestId('swarm-graph-mode-mentions'))
+    await expectNoA11yViolations(container)
+
+    prefsStore.dispose()
   })
 })

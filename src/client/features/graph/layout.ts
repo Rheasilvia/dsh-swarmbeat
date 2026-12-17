@@ -1,7 +1,7 @@
 import { colorScaleForMember } from '@client/domain/member-display'
 import type { GraphTimelineNode } from './timeline.ts'
 
-export const GRAPH_PILL_HEIGHT = 32
+export const GRAPH_PILL_HEIGHT = 36
 
 export interface Point2D {
   readonly x: number
@@ -49,7 +49,7 @@ interface SectorGroup {
 }
 
 export function computePillWidth(label: string): number {
-  return Math.max(102, Math.min(188, 54 + label.length * 7.2))
+  return Math.max(110, Math.min(196, 62 + label.length * 7.2))
 }
 
 function applyOffset(
@@ -64,7 +64,7 @@ function applyOffset(
 }
 
 function maxPillWidth(nodes: readonly GraphTimelineNode[]): number {
-  let maxW = 102
+  let maxW = 110
   for (const node of nodes) {
     maxW = Math.max(maxW, computePillWidth(node.displayName))
   }
@@ -176,7 +176,7 @@ export function layoutNodes(
   const coordinator = nodes.find((n) => n.role === 'coordinator') ?? nodes[0]
   const others = nodes.filter((n) => n !== coordinator)
 
-  let coordHalfW = 51
+  let coordHalfW = 55
   if (coordinator !== undefined) {
     const coordW = computePillWidth(coordinator.displayName)
     coordHalfW = coordW / 2

@@ -1,18 +1,24 @@
-import { memo, useMemo } from 'react'
+import { memo, useMemo, useRef } from 'react'
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { MemberAvatarSvg } from '@client/components/MemberAvatar'
 import type { SwarmLocaleKey } from '@client/domain/locales'
+import { CanvasZoomControls } from './CanvasZoomControls.tsx'
 import css from './SwarmHiveCanvas.module.css'
 import { hexPoints, layoutHexGrid } from './hex-grid.ts'
 import type { HiveGroup, HiveSummary } from './hive.ts'
+import { formatViewBox } from './svg-coords.ts'
+import { useCanvasViewport, type CanvasViewport } from './useCanvasViewport.ts'
 
 export interface SwarmHiveCanvasProps {
+  readonly swarmId: string | null
   readonly finished: boolean
   readonly summary: HiveSummary
   readonly coordinatorSending: boolean
   readonly selectedNodeId: string | null
   readonly selectedGroupId: string | null
+  readonly viewport: CanvasViewport
   readonly t: Translate<SwarmLocaleKey>
+  readonly onViewportChange: (next: CanvasViewport) => void
   readonly onSelectNode: (nodeId: string) => void
   readonly onSelectGroup: (group: HiveGroup) => void
 }
@@ -28,27 +34,41 @@ function gridSlotOffset(
   slotIndex: number,
   slotCount: number,
 ): { readonly dx: number; readonly dy: number } {
-  const cols = slotCount <= 2 ? slotCount : 2
+  if (slotCount <= 1) {
+    return { dx: 0, dy: 12 }
+  }
+  const cols = 2
   const row = Math.floor(slotIndex / cols)
   const col = slotIndex % cols
   const rowCount = Math.min(cols, slotCount - row * cols)
   return {
-    dx: (col - (rowCount - 1) / 2) * 38,
-    dy: 2 + row * 28,
+    dx: (col - (rowCount - 1) / 2) * 50,
+    dy: slotCount <= 2 ? 12 : 2 + row * 36,
   }
 }
 
 export const SwarmHiveCanvas = memo(function SwarmHiveCanvas({
+  swarmId,
   finished,
   summary,
   coordinatorSending,
   selectedNodeId,
   selectedGroupId,
+  viewport,
   t,
+  onViewportChange,
   onSelectNode,
   onSelectGroup,
 }: SwarmHiveCanvasProps) {
+  const svgRef = useRef<SVGSVGElement | null>(null)
   const grid = useMemo(() => layoutHexGrid(summary.groups, HEX_RADIUS), [summary.groups])
+  const { viewBox, isPanning, zoomControls, svgHandlers } = useCanvasViewport({
+    svgRef,
+    baseViewBox: grid.viewBox,
+    viewport,
+    onViewportChange,
+    resetKey: swarmId,
+  })
   const coordPoints = useMemo(
     () => hexPoints(grid.coordinatorPoint.x, grid.coordinatorPoint.y, HEX_RADIUS),
     [grid.coordinatorPoint.x, grid.coordinatorPoint.y],
@@ -62,10 +82,13 @@ export const SwarmHiveCanvas = memo(function SwarmHiveCanvas({
   return (
     <div className={css['wrap']}>
       <svg
+        ref={svgRef}
         aria-label={canvasLabel}
         data-testid="swarm-hive-canvas"
-        viewBox={`${grid.viewBox.x.toFixed(1)} ${grid.viewBox.y.toFixed(1)} ${grid.viewBox.width.toFixed(1)} ${grid.viewBox.height.toFixed(1)}`}
+        viewBox={formatViewBox(viewBox)}
+        data-panning={isPanning ? 'true' : undefined}
         className={css['svg']}
+        {...svgHandlers}
       >
         <title>{canvasLabel}</title>
 
@@ -99,13 +122,13 @@ export const SwarmHiveCanvas = memo(function SwarmHiveCanvas({
           <MemberAvatarSvg
             memberRole="coordinator"
             name={summary.coordinatorName}
-            x={grid.coordinatorPoint.x - 18}
-            y={grid.coordinatorPoint.y - 38}
-            size={36}
+            x={grid.coordinatorPoint.x - 22}
+            y={grid.coordinatorPoint.y - 44}
+            size={44}
           />
           <text
             x={grid.coordinatorPoint.x}
-            y={grid.coordinatorPoint.y + 16}
+            y={grid.coordinatorPoint.y + 18}
             textAnchor="middle"
             className={css['hexTitle']}
           >
@@ -113,7 +136,7 @@ export const SwarmHiveCanvas = memo(function SwarmHiveCanvas({
           </text>
           <text
             x={grid.coordinatorPoint.x}
-            y={grid.coordinatorPoint.y + 32}
+            y={grid.coordinatorPoint.y + 34}
             textAnchor="middle"
             className={css['hexSub']}
           >
@@ -201,6 +224,9 @@ export const SwarmHiveCanvas = memo(function SwarmHiveCanvas({
                 const mx = tile.cx + dx
                 const my = tile.cy + dy
                 const memberSelected = selectedNodeId === member.id
+                const avatarSize = slotCount <= 1 ? 34 : 24
+                const avatarHalf = avatarSize / 2
+                const labelOffsetY = slotCount <= 1 ? 27 : 20
                 return (
                   <g
                     key={member.id}
@@ -226,12 +252,17 @@ export const SwarmHiveCanvas = memo(function SwarmHiveCanvas({
                     <MemberAvatarSvg
                       memberRole={member.displayRole}
                       name={member.displayName}
-                      x={mx - 10}
-                      y={my - 10}
-                      size={20}
+                      x={mx - avatarHalf}
+                      y={my - avatarHalf}
+                      size={avatarSize}
                       killed={member.killed}
                     />
-                    <text x={mx} y={my + 19} textAnchor="middle" className={css['memberName']}>
+                    <text
+                      x={mx}
+                      y={my + labelOffsetY}
+                      textAnchor="middle"
+                      className={css['memberName']}
+                    >
                       {truncateLabel(member.displayName, 9)}
                     </text>
                   </g>
@@ -241,6 +272,7 @@ export const SwarmHiveCanvas = memo(function SwarmHiveCanvas({
           )
         })}
       </svg>
+      <CanvasZoomControls controls={zoomControls} t={t} />
     </div>
   )
 })
