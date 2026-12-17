@@ -2,6 +2,8 @@ import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { parseBoardWakePayload } from '@client/domain/board-wake-parser'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import { BoardWakeNotice } from '@client/components/BoardWakeNotice'
+import { cx } from '@client/components/class-names'
+import tokensCss from '@client/components/tokens.module.css'
 import css from './SwarmLegacyWakeBubble.module.css'
 
 export interface SwarmLegacyWakeBubbleProps {
@@ -20,12 +22,15 @@ export function SwarmLegacyWakeBubble({
   const parsed = parseBoardWakePayload(raw)
 
   if (parsed === null) {
-    return <span>{raw}</span>
+    return <span className={tokensCss['swarmTokens']}>{raw}</span>
   }
 
   if (!interactive) {
     return (
-      <span data-testid="swarm-legacy-wake-inline" className={css['inlineSummary']}>
+      <span
+        data-testid="swarm-legacy-wake-inline"
+        className={cx(tokensCss['swarmTokens'], css['inlineSummary'])}
+      >
         {parsed.summary}
       </span>
     )

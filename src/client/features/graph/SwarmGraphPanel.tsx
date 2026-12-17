@@ -2,6 +2,8 @@ import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { DecoratedBoardMessage, SwarmGraphSnapshot, SwarmProjectionSnapshot } from '@shared'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import { PauseIcon, PlayIcon, PrevStepIcon, ToStartIcon } from '@client/components/SwarmIcons'
+import { cx } from '@client/components/class-names'
+import primitives from '@client/components/primitives.module.css'
 import tokensCss from '@client/components/tokens.module.css'
 import type { UiPreferencesStore } from '@client/state/preferences'
 import { SwarmGraphCanvas } from './SwarmGraphCanvas.tsx'
@@ -61,11 +63,19 @@ export function SwarmGraphPanel({
   const signalDurationMs = inReplay ? Math.min(stepDelayMs, 1800) : 900
 
   return (
-    <div className={`${tokensCss['swarmTokens']} ${css['root']}`} data-testid="swarm-graph-panel">
-      <div className={css['transportBar']}>
+    <div
+      className={cx(tokensCss['swarmTokens'], primitives['col'], primitives['minW0'], css['root'])}
+      data-testid="swarm-graph-panel"
+    >
+      <div className={cx(primitives['row'], css['transportBar'])}>
         <button
           type="button"
-          className={css['transportBtn']}
+          className={cx(
+            primitives['inlineRow'],
+            primitives['shrink0'],
+            primitives['focusRing'],
+            css['transportBtn'],
+          )}
           aria-label={t('graph.toStart')}
           title={t('graph.toStart')}
           disabled={effectiveCursor === 0}
@@ -76,7 +86,12 @@ export function SwarmGraphPanel({
 
         <button
           type="button"
-          className={css['transportBtn']}
+          className={cx(
+            primitives['inlineRow'],
+            primitives['shrink0'],
+            primitives['focusRing'],
+            css['transportBtn'],
+          )}
           aria-label={t('graph.prevStep')}
           title={t('graph.prevStep')}
           disabled={effectiveCursor === 0}
@@ -87,7 +102,12 @@ export function SwarmGraphPanel({
 
         <button
           type="button"
-          className={css['transportBtn']}
+          className={cx(
+            primitives['inlineRow'],
+            primitives['shrink0'],
+            primitives['focusRing'],
+            css['transportBtn'],
+          )}
           aria-label={isPlaying ? t('graph.pause') : t('graph.play')}
           title={isPlaying ? t('graph.pause') : t('graph.play')}
           disabled={messages.length === 0}
@@ -99,7 +119,7 @@ export function SwarmGraphPanel({
         <input
           type="range"
           data-testid="swarm-graph-scrubber"
-          className={css['scrubber']}
+          className={cx(primitives['focusRing'], css['scrubber'])}
           aria-label={t('graph.scrubberLabel')}
           min={0}
           max={Math.max(0, messages.length)}
@@ -110,27 +130,35 @@ export function SwarmGraphPanel({
         <button
           type="button"
           data-testid="swarm-graph-live"
-          className={css['liveBtn']}
+          className={cx(
+            primitives['pill'],
+            primitives['shrink0'],
+            primitives['focusRing'],
+            css['liveBtn'],
+          )}
           aria-pressed={isLive}
           onClick={goLive}
         >
-          <span className={css['liveDot']} aria-hidden="true" />
+          <span className={cx(primitives['dot'], css['liveDot'])} aria-hidden="true" />
           <span>{t('graph.live')}</span>
         </button>
       </div>
 
-      <div className={css['controlsRow']}>
-        <span className={css['statsText']} data-testid="swarm-graph-stats">
+      <div className={cx(primitives['rowWrap'], css['controlsRow'])}>
+        <span
+          className={cx(primitives['tabular'], css['statsText'])}
+          data-testid="swarm-graph-stats"
+        >
           {`${countPrefix} ${t('graph.postsOver')} ${durationText}`}
         </span>
 
-        <div className={css['controlsGroup']}>
+        <div className={cx(primitives['rowWrap'], css['controlsGroup'])}>
           <button
             type="button"
             role="switch"
             aria-checked={graphPrefs.hideInactive}
             data-testid="swarm-graph-hide-inactive"
-            className={css['switchBtn']}
+            className={cx(primitives['inlineRow'], primitives['focusRing'], css['switchBtn'])}
             onClick={() => updateGraphPrefs({ hideInactive: !graphPrefs.hideInactive })}
           >
             <span className={css['switchTrack']} aria-hidden="true">
@@ -144,7 +172,7 @@ export function SwarmGraphPanel({
             role="switch"
             aria-checked={graphPrefs.expandAll}
             data-testid="swarm-graph-expand-all"
-            className={css['switchBtn']}
+            className={cx(primitives['inlineRow'], primitives['focusRing'], css['switchBtn'])}
             onClick={() => updateGraphPrefs({ expandAll: !graphPrefs.expandAll })}
           >
             <span className={css['switchTrack']} aria-hidden="true">
@@ -155,7 +183,7 @@ export function SwarmGraphPanel({
 
           <select
             aria-label={t('graph.pacingLabel')}
-            className={css['miniSelect']}
+            className={cx(primitives['focusRing'], css['miniSelect'])}
             value={graphPrefs.pacing}
             onChange={(event) => {
               const nextPacing = event.target.value
@@ -170,7 +198,7 @@ export function SwarmGraphPanel({
 
           <select
             aria-label={t('graph.speedLabel')}
-            className={css['miniSelect']}
+            className={cx(primitives['focusRing'], css['miniSelect'])}
             value={String(graphPrefs.speed)}
             onChange={(event) => {
               const nextSpeed = Number(event.target.value)

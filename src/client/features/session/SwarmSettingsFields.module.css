@@ -1,0 +1,198 @@
+.section {
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--swarm-radius-md);
+  border: 1px solid var(--swarm-border-1);
+  background: var(--swarm-surface-1);
+}
+
+.sectionHeader {
+  gap: 6px 8px;
+}
+
+.tierBadge {
+  padding: 1px 7px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.tierBadge[data-tier='live'] {
+  background: var(--swarm-success-bg);
+  color: var(--swarm-success);
+}
+
+.tierBadge[data-tier='activation'] {
+  background: var(--swarm-accent-bg);
+  color: var(--swarm-accent);
+}
+
+.tierHint {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--swarm-label-2);
+}
+
+.switchRow {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.fieldMeta {
+  gap: 2px;
+}
+
+.fieldBlock {
+  gap: 4px;
+}
+
+.fieldLabel {
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--swarm-label-1);
+}
+
+.fieldHint {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--swarm-label-3);
+}
+
+.fieldError {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--swarm-error);
+}
+
+.input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 30px;
+  padding: 5px 9px;
+  border-radius: var(--swarm-radius-sm);
+  border: 1px solid var(--swarm-border-2);
+  background: var(--swarm-surface-2);
+  color: var(--swarm-label-1);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.input[aria-invalid='true'] {
+  border-color: var(--swarm-error);
+}
+
+.input:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.switch {
+  gap: 6px;
+  min-height: 26px;
+  padding: 3px 8px 3px 4px;
+  border-radius: 999px;
+  border: 1px solid var(--swarm-border-2);
+  background: var(--swarm-surface-2);
+  color: var(--swarm-label-2);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.switchThumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--swarm-idle);
+  transition: background-color 120ms ease-out;
+}
+
+.switch[data-checked='true'] {
+  border-color: var(--swarm-accent);
+  background: var(--swarm-accent-bg);
+  color: var(--swarm-accent);
+}
+
+.switch[data-checked='true'] .switchThumb {
+  background: var(--swarm-accent);
+}
+
+.switchState {
+  min-width: 20px;
+  text-align: center;
+}
+
+.switch:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.segmentedGroup {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 3px;
+  border-radius: var(--swarm-radius-sm);
+  border: 1px solid var(--swarm-border-1);
+  background: var(--swarm-surface-2);
+}
+
+.segment {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 26px;
+  padding: 3px 6px;
+  border-radius: var(--swarm-radius-sm);
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--swarm-label-2);
+  cursor: pointer;
+  text-align: center;
+  user-select: none;
+}
+
+.segment[data-selected='true'] {
+  background: var(--swarm-accent-bg);
+  color: var(--swarm-accent);
+  font-weight: 600;
+}
+
+.segment[data-disabled='true'] {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.segment:focus-within {
+  outline: 2px solid var(--swarm-accent);
+  outline-offset: 1px;
+}
+
+.radioInput {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  cursor: pointer;
+}
+
+.radioInput:disabled {
+  cursor: not-allowed;
+}
+
+.segmentLabel {
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .switchThumb {
+    transition: none;
+  }
+}

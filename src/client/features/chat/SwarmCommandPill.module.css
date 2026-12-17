@@ -1,11 +1,8 @@
 .pill {
-  display: inline-flex;
-  align-items: center;
   gap: 5px;
   max-width: 100%;
   margin-right: 4px;
   padding: 1px 9px;
-  border-radius: 999px;
   border: 1px solid var(--swarm-accent);
   background: var(--swarm-accent-bg);
   color: var(--swarm-accent);
@@ -14,7 +11,6 @@
   font-weight: 600;
   line-height: 1.4;
   vertical-align: baseline;
-  white-space: nowrap;
 }
 
 .pillButton {
@@ -28,21 +24,10 @@
   background: var(--dsw-alias-interactive-bg-hover, rgba(77, 107, 254, 0.22));
 }
 
-.pillButton:focus-visible {
-  outline: 2px solid var(--swarm-accent);
-  outline-offset: 2px;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .pillButton {
     transition: none;
   }
-}
-
-.glyph {
-  display: inline-flex;
-  align-items: center;
-  flex: none;
 }
 
 .label {

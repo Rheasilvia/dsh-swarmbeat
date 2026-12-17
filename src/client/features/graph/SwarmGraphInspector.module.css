@@ -1,0 +1,99 @@
+.previewBar {
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: var(--swarm-radius-sm);
+  border: 1px solid var(--swarm-border-1);
+  background: var(--dsw-alias-bg-layer-2, transparent);
+  font-size: 11.5px;
+}
+
+.previewMeta {
+  font-weight: 600;
+  color: var(--swarm-label-2);
+}
+
+.previewText {
+  color: var(--swarm-label-2);
+}
+
+.previewEmpty {
+  color: var(--swarm-label-3);
+}
+
+.jumpButton,
+.filterAgentButton {
+  padding: 3px 8px;
+  border-radius: var(--swarm-radius-sm);
+  border: 0.5px solid var(--swarm-border-1);
+  background: var(--swarm-surface-platform);
+  color: var(--swarm-accent);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.filterAgentButton {
+  color: var(--swarm-label-2);
+}
+
+.jumpButton:hover,
+.filterAgentButton:hover {
+  background: var(--swarm-hover);
+  color: var(--swarm-label-1);
+}
+
+.legendBar {
+  gap: 6px;
+  font-size: 11px;
+  color: var(--swarm-label-3);
+}
+
+.legendItems {
+  gap: 12px;
+}
+
+.legendItem {
+  gap: 5px;
+}
+
+.legendDashedLine {
+  display: inline-block;
+  width: 16px;
+  height: 0;
+  border-top: 1.5px dashed var(--swarm-accent);
+}
+
+.legendDashedPill {
+  display: inline-block;
+  width: 14px;
+  height: 9px;
+  border-radius: 999px;
+  border: 1.25px dashed var(--dsw-alias-label-secondary, rgba(148, 163, 184, 0.7));
+}
+
+.allSummaryRow {
+  gap: 8px;
+}
+
+.allBadge {
+  padding: 2px 8px;
+  border: 1px solid var(--swarm-border-1);
+  background: var(--dsw-alias-bg-layer-2, transparent);
+  color: var(--swarm-label-2);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.allBadge[aria-pressed='true'] {
+  border-color: var(--swarm-accent);
+  background: var(--swarm-accent-bg);
+  color: var(--swarm-accent);
+}
+
+@container (max-width: 380px) {
+  .previewBar {
+    flex-wrap: wrap;
+  }
+}

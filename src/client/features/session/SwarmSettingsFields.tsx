@@ -7,7 +7,10 @@ import {
   SWARM_WORKSPACE_MODES,
 } from '@shared'
 import type { SwarmLocaleKey } from '@client/domain/locales'
-import css from './SwarmSettingsPopover.module.css'
+import { cx } from '@client/components/class-names'
+import primitives from '@client/components/primitives.module.css'
+import { SettingsSegmentedField, SettingsSwitchRow } from './SwarmSettingsControls.tsx'
+import css from './SwarmSettingsFields.module.css'
 import type { SwarmSettingsDraft, SwarmSettingsValidationErrors } from './settings-draft.ts'
 
 const WORKSPACE_OPTION_KEYS = {
@@ -21,124 +24,6 @@ const VARIANT_OPTION_KEYS = {
   coordination: 'settings.option.variant.coordination',
   sizing: 'settings.option.variant.sizing',
 } as const satisfies Record<(typeof SWARM_PROMPT_VARIANTS)[number], SwarmLocaleKey>
-
-function SettingsSwitchRow({
-  labelId,
-  hintId,
-  label,
-  hint,
-  checked,
-  disabled,
-  onLabel,
-  offLabel,
-  buttonRef,
-  onToggle,
-}: {
-  readonly labelId: string
-  readonly hintId: string
-  readonly label: string
-  readonly hint: string
-  readonly checked: boolean
-  readonly disabled: boolean
-  readonly onLabel: string
-  readonly offLabel: string
-  readonly buttonRef?: Ref<HTMLButtonElement>
-  readonly onToggle: () => void
-}) {
-  return (
-    <div className={css['switchRow']}>
-      <div className={css['fieldMeta']}>
-        <span id={labelId} className={css['fieldLabel']}>
-          {label}
-        </span>
-        <span id={hintId} className={css['fieldHint']}>
-          {hint}
-        </span>
-      </div>
-      <button
-        ref={buttonRef}
-        type="button"
-        role="switch"
-        aria-checked={checked}
-        aria-labelledby={labelId}
-        aria-describedby={hintId}
-        disabled={disabled}
-        className={css['switch']}
-        data-checked={checked}
-        onClick={onToggle}
-      >
-        <span className={css['switchThumb']} aria-hidden="true" />
-        <span className={css['switchState']} aria-hidden="true">
-          {checked ? onLabel : offLabel}
-        </span>
-      </button>
-    </div>
-  )
-}
-
-function SettingsSegmentedField<Value extends string>({
-  labelId,
-  hintId,
-  groupName,
-  label,
-  hint,
-  value,
-  options,
-  optionLabel,
-  disabled,
-  onChange,
-}: {
-  readonly labelId: string
-  readonly hintId: string
-  readonly groupName: string
-  readonly label: string
-  readonly hint: string
-  readonly value: Value
-  readonly options: readonly Value[]
-  readonly optionLabel: (option: Value) => string
-  readonly disabled: boolean
-  readonly onChange: (next: Value) => void
-}) {
-  return (
-    <div className={css['fieldBlock']}>
-      <span id={labelId} className={css['fieldLabel']}>
-        {label}
-      </span>
-      <div
-        role="radiogroup"
-        aria-labelledby={labelId}
-        aria-describedby={hintId}
-        className={css['segmentedGroup']}
-      >
-        {options.map((option) => {
-          const selected = value === option
-          return (
-            <label
-              key={option}
-              className={css['segment']}
-              data-selected={selected}
-              data-disabled={disabled}
-            >
-              <input
-                type="radio"
-                name={groupName}
-                value={option}
-                checked={selected}
-                disabled={disabled}
-                className={css['radioInput']}
-                onChange={() => onChange(option)}
-              />
-              <span className={css['segmentLabel']}>{optionLabel(option)}</span>
-            </label>
-          )
-        })}
-      </div>
-      <span id={hintId} className={css['fieldHint']}>
-        {hint}
-      </span>
-    </div>
-  )
-}
 
 export interface SwarmSettingsFieldsProps {
   readonly instanceId: string
@@ -181,9 +66,13 @@ export function SwarmSettingsFields({
 
   return (
     <>
-      <section className={css['section']} aria-labelledby={liveGroupId}>
-        <div className={css['sectionHeader']}>
-          <span id={liveGroupId} className={css['tierBadge']} data-tier="live">
+      <section className={cx(primitives['col'], css['section'])} aria-labelledby={liveGroupId}>
+        <div className={cx(primitives['rowWrap'], css['sectionHeader'])}>
+          <span
+            id={liveGroupId}
+            className={cx(primitives['pill'], primitives['shrink0'], css['tierBadge'])}
+            data-tier="live"
+          >
             {t('settings.tier.live')}
           </span>
           <span className={css['tierHint']}>{t('settings.tier.liveHint')}</span>
@@ -202,7 +91,7 @@ export function SwarmSettingsFields({
           onToggle={() => onChange('enabled', !draft.enabled)}
         />
 
-        <div className={css['fieldBlock']}>
+        <div className={cx(primitives['col'], primitives['minW0'], css['fieldBlock'])}>
           <label htmlFor={maxWorkersInputId} className={css['fieldLabel']}>
             {t('settings.field.maxLiveWorkers.label')}
           </label>
@@ -221,7 +110,7 @@ export function SwarmSettingsFields({
                 ? `${maxWorkersHintId} ${maxWorkersErrorId}`
                 : maxWorkersHintId
             }
-            className={css['input']}
+            className={cx(primitives['mono'], primitives['focusRingTight'], css['input'])}
             onChange={(event) => onChange('maxLiveWorkersInput', event.currentTarget.value)}
           />
           <span id={maxWorkersHintId} className={css['fieldHint']}>
@@ -248,15 +137,22 @@ export function SwarmSettingsFields({
         />
       </section>
 
-      <section className={css['section']} aria-labelledby={activationGroupId}>
-        <div className={css['sectionHeader']}>
-          <span id={activationGroupId} className={css['tierBadge']} data-tier="activation">
+      <section
+        className={cx(primitives['col'], css['section'])}
+        aria-labelledby={activationGroupId}
+      >
+        <div className={cx(primitives['rowWrap'], css['sectionHeader'])}>
+          <span
+            id={activationGroupId}
+            className={cx(primitives['pill'], primitives['shrink0'], css['tierBadge'])}
+            data-tier="activation"
+          >
             {t('settings.tier.activation')}
           </span>
           <span className={css['tierHint']}>{t('settings.tier.activationHint')}</span>
         </div>
 
-        <div className={css['fieldBlock']}>
+        <div className={cx(primitives['col'], primitives['minW0'], css['fieldBlock'])}>
           <label htmlFor={dataDirInputId} className={css['fieldLabel']}>
             {t('settings.field.dataDir.label')}
           </label>
@@ -269,7 +165,7 @@ export function SwarmSettingsFields({
             aria-describedby={
               validation.dataDir ? `${dataDirHintId} ${dataDirErrorId}` : dataDirHintId
             }
-            className={css['input']}
+            className={cx(primitives['mono'], primitives['focusRingTight'], css['input'])}
             onChange={(event) => onChange('dataDir', event.currentTarget.value)}
           />
           <span id={dataDirHintId} className={css['fieldHint']}>

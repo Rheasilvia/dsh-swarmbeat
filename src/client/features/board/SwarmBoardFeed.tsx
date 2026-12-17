@@ -4,109 +4,24 @@ import {
   observeElementRect as defaultObserveElementRect,
   useVirtualizer,
 } from '@tanstack/react-virtual'
-import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef } from 'react'
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef } from 'react'
 import type { SwarmLocaleKey } from '@client/domain/locales'
-import { BoardStatusTag, renderBoardMarkdown } from '@client/components/BoardMarkdown'
+import { cx } from '@client/components/class-names'
+import primitives from '@client/components/primitives.module.css'
 import { useBoardActions, useBoardState } from './BoardViewContext.tsx'
+import { SwarmBoardControls } from './SwarmBoardControls.tsx'
 import css from './SwarmBoardFeed.module.css'
-import {
-  filterBoardMessages,
-  isQuickFilterEqual,
-  type AnnotatedBoardMessage,
-  type BoardQuickFilter,
-} from './filter.ts'
+import { BoardPostRow } from './SwarmBoardPostRow.tsx'
+import { filterBoardMessages } from './filter.ts'
 
 export interface SwarmBoardFeedProps {
   readonly t: Translate<SwarmLocaleKey>
   readonly initialScrollOffset?: number
 }
 
-const ALL_CHANNELS_VALUE = '__all__'
 const INITIAL_FEED_RECT = { width: 480, height: 640 } as const
 const ESTIMATED_POST_HEIGHT = 132
 const VIRTUAL_OVERSCAN = 6
-
-const QUICK_FILTER_PRESETS: ReadonlyArray<{
-  readonly key: string
-  readonly filter: BoardQuickFilter
-  readonly labelKey: SwarmLocaleKey
-}> = [
-  { key: 'all', filter: { kind: 'all' }, labelKey: 'board.filterAll' },
-  { key: 'milestones', filter: { kind: 'milestones' }, labelKey: 'board.filterMilestones' },
-  { key: 'checkpoint', filter: { kind: 'checkpoint' }, labelKey: 'board.filterCheckpoint' },
-  { key: 'done', filter: { kind: 'done' }, labelKey: 'board.filterDone' },
-]
-
-function formatClock(iso: string): string {
-  const date = new Date(iso)
-  if (Number.isNaN(date.getTime())) return iso
-  return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-}
-
-interface BoardPostRowProps {
-  readonly item: AnnotatedBoardMessage
-  readonly isHighlighted: boolean
-  readonly expanded: boolean
-  readonly knownSeqs: ReadonlySet<number>
-  readonly jumpPrefix: string
-  readonly showMoreLabel: string
-  readonly showLessLabel: string
-  readonly onJumpSeq: (seq: number) => void
-  readonly onToggleExpandedSeq: (seq: number) => void
-}
-
-const BoardPostRow = memo(function BoardPostRow({
-  item,
-  isHighlighted,
-  expanded,
-  knownSeqs,
-  jumpPrefix,
-  showMoreLabel,
-  showLessLabel,
-  onJumpSeq,
-  onToggleExpandedSeq,
-}: BoardPostRowProps) {
-  const { message: msg, accent, statusTag, displayBody, collapsible } = item
-
-  return (
-    <article
-      data-seq={msg.seq}
-      data-testid="swarm-board-post"
-      className={css['postCard']}
-      data-highlighted={isHighlighted ? 'true' : undefined}
-    >
-      <div className={css['postMeta']}>
-        <span className={css['agentDot']} style={{ backgroundColor: accent }} aria-hidden="true" />
-        <span className={css['postAuthor']}>{`@${msg.agent}`}</span>
-        <span className={css['postSeq']}>{`#${String(msg.seq)}`}</span>
-        {msg.channel !== 'main' ? (
-          <span className={css['postChannel']}>{`#${msg.channel}`}</span>
-        ) : null}
-        {statusTag !== null ? <BoardStatusTag tag={statusTag} /> : null}
-        <time className={css['postTime']} dateTime={msg.time}>
-          {formatClock(msg.time)}
-        </time>
-      </div>
-      <div className={css['postBody']} data-clamped={collapsible && !expanded ? 'true' : 'false'}>
-        {renderBoardMarkdown(displayBody, {
-          knownSeqs,
-          jumpPrefix,
-          onJumpSeq,
-        })}
-      </div>
-      {collapsible ? (
-        <button
-          type="button"
-          className={css['expandToggle']}
-          aria-expanded={expanded}
-          onClick={() => onToggleExpandedSeq(msg.seq)}
-        >
-          {expanded ? showLessLabel : showMoreLabel}
-        </button>
-      ) : null}
-    </article>
-  )
-})
 
 export function SwarmBoardFeed({ t, initialScrollOffset }: SwarmBoardFeedProps) {
   const {
@@ -140,13 +55,6 @@ export function SwarmBoardFeed({ t, initialScrollOffset }: SwarmBoardFeedProps) 
   const hasCheckpointPosts = useMemo(
     () => annotatedMessages.some((item) => item.statusTag === '[checkpoint]'),
     [annotatedMessages],
-  )
-  const visibleQuickFilterPresets = useMemo(
-    () =>
-      hasCheckpointPosts
-        ? QUICK_FILTER_PRESETS
-        : QUICK_FILTER_PRESETS.filter((preset) => preset.key !== 'checkpoint'),
-    [hasCheckpointPosts],
   )
 
   const filteredMessages = useMemo(
@@ -238,94 +146,37 @@ export function SwarmBoardFeed({ t, initialScrollOffset }: SwarmBoardFeedProps) 
 
   return (
     <>
-      <div className={css['boardControls']}>
-        <div className={css['toolbar']}>
-          {channels.length > 1 ? (
-            <select
-              aria-label={t('board.channelLabel')}
-              className={css['channelSelect']}
-              value={channelFilter.kind === 'all' ? ALL_CHANNELS_VALUE : channelFilter.channel}
-              onChange={(event) => {
-                const value = event.target.value
-                setChannelFilter(
-                  value === ALL_CHANNELS_VALUE
-                    ? { kind: 'all' }
-                    : { kind: 'channel', channel: value },
-                )
-              }}
-            >
-              <option value={ALL_CHANNELS_VALUE}>{t('board.allChannels')}</option>
-              {channels.map((ch) => (
-                <option key={ch} value={ch}>
-                  {`#${ch}`}
-                </option>
-              ))}
-            </select>
-          ) : null}
-
-          <input
-            type="search"
-            aria-label={t('board.searchLabel')}
-            placeholder={t('board.searchPlaceholder')}
-            className={css['searchInput']}
-            value={searchQuery}
-            onChange={(event) => setSearchQuery(event.target.value)}
-          />
-
-          <button
-            type="button"
-            aria-pressed={follow}
-            className={css['followButton']}
-            onClick={toggleFollow}
-          >
-            <span className={css['followDot']} aria-hidden="true" />
-            <span>{follow ? t('board.followOn') : t('board.followOff')}</span>
-          </button>
-        </div>
-
-        {messages.length > 0 ? (
-          <div className={css['filterStrip']}>
-            {visibleQuickFilterPresets.map((preset) => (
-              <button
-                key={preset.key}
-                type="button"
-                className={css['filterChip']}
-                aria-pressed={isQuickFilterEqual(quickFilter, preset.filter)}
-                onClick={() => toggleQuickFilter(preset.filter)}
-              >
-                {t(preset.labelKey)}
-              </button>
-            ))}
-            {authors.map((author) => {
-              const agentFilter: BoardQuickFilter = { kind: 'agent', agent: author }
-              return (
-                <button
-                  key={author}
-                  type="button"
-                  className={css['filterChip']}
-                  aria-pressed={isQuickFilterEqual(quickFilter, agentFilter)}
-                  onClick={() => toggleQuickFilter(agentFilter)}
-                >
-                  {`@${author}`}
-                </button>
-              )
-            })}
-          </div>
-        ) : null}
-      </div>
+      <SwarmBoardControls
+        channels={channels}
+        authors={authors}
+        hasMessages={messages.length > 0}
+        hasCheckpointPosts={hasCheckpointPosts}
+        channelFilter={channelFilter}
+        quickFilter={quickFilter}
+        searchQuery={searchQuery}
+        follow={follow}
+        t={t}
+        onChannelFilterChange={setChannelFilter}
+        onSearchQueryChange={setSearchQuery}
+        onToggleFollow={toggleFollow}
+        onToggleQuickFilter={toggleQuickFilter}
+      />
 
       {filteredMessages.length === 0 ? (
-        <div className={css['emptyScroll']}>
-          <div className={css['emptyBox']}>{t('board.empty')}</div>
+        <div className={cx(primitives['minW0'], css['emptyScroll'])}>
+          <div className={primitives['emptyBox']}>{t('board.empty')}</div>
         </div>
       ) : (
         <div
           ref={feedRef}
           data-testid="swarm-board-feed"
-          className={css['feed']}
+          className={cx(primitives['minW0'], css['feed'])}
           onScroll={(event) => setScrollOffset(event.currentTarget.scrollTop)}
         >
-          <div className={css['virtualTrack']} style={{ height: `${String(totalSize)}px` }}>
+          <div
+            className={cx(primitives['minW0'], css['virtualTrack'])}
+            style={{ height: `${String(totalSize)}px` }}
+          >
             {virtualItems.map((virtualRow) => {
               const item = filteredMessages[virtualRow.index]
               if (item === undefined) return null
@@ -336,7 +187,7 @@ export function SwarmBoardFeed({ t, initialScrollOffset }: SwarmBoardFeedProps) 
                   key={String(virtualRow.key)}
                   data-index={virtualRow.index}
                   ref={measureRow}
-                  className={css['virtualRow']}
+                  className={cx(primitives['minW0'], css['virtualRow'])}
                   style={{ transform: `translateY(${String(virtualRow.start)}px)` }}
                 >
                   <BoardPostRow

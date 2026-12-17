@@ -1,0 +1,92 @@
+.postCard {
+  position: relative;
+  gap: 6px;
+  padding: 12px 16px;
+  border-bottom: 0.5px solid var(--swarm-border-1);
+  transition-property: background-color;
+  transition-duration: 150ms;
+  transition-timing-function: ease-out;
+}
+
+.postCard:hover {
+  background: color-mix(in srgb, var(--swarm-hover) 55%, transparent);
+}
+
+.postCard[data-highlighted='true'] {
+  background: var(--swarm-accent-bg);
+  box-shadow: inset 3px 0 0 var(--swarm-accent);
+}
+
+.postMeta {
+  gap: 6px;
+  font-size: 11.5px;
+}
+
+.postAuthor {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--swarm-label-1);
+}
+
+.postSeq {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--swarm-label-3);
+}
+
+.postChannel {
+  padding: 1px 6px;
+  background: var(--swarm-surface-platform);
+  color: var(--swarm-label-2);
+  font-size: 10.5px;
+}
+
+.postTime {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--swarm-label-caption);
+}
+
+.postBody {
+  gap: 6px;
+  padding-left: 12px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--swarm-label-2);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.postBody[data-clamped='true'] {
+  max-height: 168px;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, #000 66%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 66%, transparent 100%);
+}
+
+.expandToggle {
+  align-self: flex-start;
+  margin-left: 12px;
+  padding: 2px 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--swarm-accent);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition-property: opacity, color;
+  transition-duration: 150ms;
+  transition-timing-function: ease-out;
+}
+
+.expandToggle:hover {
+  text-decoration: underline;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .postCard,
+  .expandToggle {
+    transition: none;
+  }
+}

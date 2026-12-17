@@ -1,20 +1,16 @@
 .cardRow {
-  display: flex;
-  flex-direction: column;
   gap: 6px;
   margin: 4px 0;
   padding: 8px 10px;
-  border-radius: var(--dsw-radius-md, 8px);
-  border: 1px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.2));
-  background: var(--dsw-alias-bg-layer-1, rgba(128, 128, 128, 0.05));
-  color: var(--dsw-alias-label-primary, inherit);
+  border-radius: var(--swarm-radius-md);
+  border: 1px solid var(--swarm-border-2);
+  background: var(--swarm-surface-1);
+  color: var(--swarm-label-1);
   font-size: 12px;
   box-sizing: border-box;
 }
 
 .rowButton {
-  display: flex;
-  align-items: center;
   gap: 8px;
   width: 100%;
   padding: 0;
@@ -30,43 +26,29 @@
   cursor: default;
 }
 
-.rowButton:focus-visible {
-  outline: 2px solid var(--swarm-accent);
-  outline-offset: 2px;
-}
-
 .iconBox {
   display: grid;
   place-items: center;
   width: 16px;
   height: 16px;
-  flex: none;
   color: var(--swarm-accent);
 }
 
 .cardTitle {
-  flex: none;
   font-weight: 600;
-  color: var(--dsw-alias-label-primary, inherit);
+  color: var(--swarm-label-1);
 }
 
 .cardSummary {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--dsw-alias-label-secondary, inherit);
+  color: var(--swarm-label-2);
 }
 
 .cardState {
-  flex: none;
   padding: 1px 7px;
-  border-radius: 999px;
   font-size: 10px;
   font-weight: 600;
-  background: var(--dsw-alias-bg-module-platform, rgba(128, 128, 128, 0.14));
-  color: var(--dsw-alias-label-secondary, inherit);
+  background: var(--swarm-surface-platform);
+  color: var(--swarm-label-2);
 }
 
 .cardRow[data-state='ok'] .cardState,
@@ -88,10 +70,9 @@
 .detailsPre {
   margin: 0;
   padding: 8px;
-  border-radius: var(--dsw-radius-sm, 6px);
-  background: var(--dsw-alias-markdown-code-block, rgba(128, 128, 128, 0.1));
-  color: var(--dsw-alias-label-secondary, inherit);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  border-radius: var(--swarm-radius-sm);
+  background: var(--swarm-code-bg);
+  color: var(--swarm-label-2);
   font-size: 11px;
   line-height: 1.45;
   white-space: pre-wrap;

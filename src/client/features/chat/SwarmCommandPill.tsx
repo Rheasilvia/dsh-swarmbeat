@@ -1,6 +1,8 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import { SwarmGlyph } from '@client/components/SwarmIcons'
+import { cx } from '@client/components/class-names'
+import primitives from '@client/components/primitives.module.css'
 import tokensCss from '@client/components/tokens.module.css'
 import css from './SwarmCommandPill.module.css'
 
@@ -21,7 +23,7 @@ export function SwarmCommandPill({
   const hint = t !== undefined ? t('chat.commandPillHint') : raw
   const content = (
     <>
-      <span className={css['glyph']} aria-hidden="true">
+      <span className={cx(primitives['inlineRow'], primitives['shrink0'])} aria-hidden="true">
         <SwarmGlyph size={13} />
       </span>
       <span className={css['label']}>{token}</span>
@@ -32,7 +34,13 @@ export function SwarmCommandPill({
       <button
         type="button"
         data-testid="swarm-command-pill"
-        className={`${tokensCss['swarmTokens']} ${css['pill']} ${css['pillButton']}`}
+        className={cx(
+          tokensCss['swarmTokens'],
+          primitives['pill'],
+          primitives['focusRing'],
+          css['pill'],
+          css['pillButton'],
+        )}
         title={hint}
         onClick={(event) => {
           if (
@@ -53,7 +61,7 @@ export function SwarmCommandPill({
   return (
     <span
       data-testid="swarm-command-pill"
-      className={`${tokensCss['swarmTokens']} ${css['pill']}`}
+      className={cx(tokensCss['swarmTokens'], primitives['pill'], css['pill'])}
       title={raw}
     >
       {content}

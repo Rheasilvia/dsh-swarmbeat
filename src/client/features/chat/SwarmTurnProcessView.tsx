@@ -3,6 +3,8 @@ import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import type { SwarmTurnPhaseMetadata } from '@client/domain/swarm-surface-state'
 import { ChevronIcon } from '@client/components/SwarmIcons'
+import { cx } from '@client/components/class-names'
+import primitives from '@client/components/primitives.module.css'
 import tokensCss from '@client/components/tokens.module.css'
 import css from './SwarmTurnProcessView.module.css'
 import {
@@ -83,12 +85,18 @@ export function SwarmTurnProcessView({
 
   return (
     <>
-      <output className={css['visuallyHidden']} aria-live="polite" aria-atomic="true">
+      <output className={primitives['srOnly']} aria-live="polite" aria-atomic="true">
         {announcement}
       </output>
       <button
         type="button"
-        className={`${tokensCss['swarmTokens']} ${css['root']}`}
+        className={cx(
+          tokensCss['swarmTokens'],
+          primitives['row'],
+          primitives['minW0'],
+          primitives['focusRing'],
+          css['root'],
+        )}
         data-testid="swarm-turn-process"
         data-mode={presentation.mode}
         data-open={open ? '' : undefined}
@@ -100,16 +108,23 @@ export function SwarmTurnProcessView({
           turnProcess.setOpen(!open)
         }}
       >
-        <span className={css['label']}>
+        <span className={cx(primitives['minW0'], primitives['ellipsis'], css['label'])}>
           {label}
           {durationParts?.map((part, index) => (
-            <span key={index} className={part.numeric ? css['durationNumber'] : undefined}>
+            <span
+              key={index}
+              className={part.numeric ? cx(primitives['mono'], primitives['tabular']) : undefined}
+            >
               {part.text}
             </span>
           ))}
         </span>
         {canCollapse ? (
-          <ChevronIcon open={open} direction="down" className={css['chevron']} />
+          <ChevronIcon
+            open={open}
+            direction="down"
+            className={cx(primitives['shrink0'], css['chevron'])}
+          />
         ) : null}
       </button>
     </>
