@@ -39,7 +39,6 @@ export function registerSwarmClientUi(ctx: ClientContext): void {
     ctx,
     t,
     openBoard: navigation.openBoard,
-    openWorkerChat: navigation.openWorkerChat,
   })
   registerChatSlots({
     ctx,

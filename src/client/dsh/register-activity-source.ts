@@ -1,38 +1,122 @@
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
-import type {
-  SessionPanelActivityItem,
-  SessionPanelActivityItemStatus,
-} from '@deepseek-ai/dsh-client-ui-session-panel/client'
+import type { SessionPanelActivityItem } from '@deepseek-ai/dsh-client-ui-session-panel/client'
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { createElement } from 'react'
-import type { SwarmMemberView } from '@shared'
+import type { SwarmMemberView, SwarmProjectionSnapshot } from '@shared'
 import type { SwarmLocaleKey } from '@client/domain/locales'
-import { canOpenWorkerChat, resolveMemberDisplayState } from '@client/domain/member-display'
-import { deriveWorkerSurfaceSummary } from '@client/domain/swarm-surface-state'
+import { resolveMemberDisplayState } from '@client/domain/member-display'
+import {
+  deriveWorkerSurfaceSummary,
+  resolveSwarmDisplayTitle,
+} from '@client/domain/swarm-surface-state'
 import { SwarmGlyph } from '@client/components/SwarmIcons'
-import { readSessionList, readSwarmProjection, sessionProjections } from './host-state.ts'
+import { isRecord, readSessionList, readSwarmProjection, sessionProjections } from './host-state.ts'
 import { withSlotErrorBoundary } from './slots.ts'
 
 export interface RegisterActivitySourceOptions {
   readonly ctx: ClientContext
   readonly t: Translate<SwarmLocaleKey>
   readonly openBoard: (swarmId: string) => void
-  readonly openWorkerChat: (member: SwarmMemberView) => void
 }
 
-function panelStatus(member: SwarmMemberView, done: boolean): SessionPanelActivityItemStatus {
-  if (done) return 'done'
-  switch (resolveMemberDisplayState(member)) {
-    case 'working':
-      return 'running'
-    case 'waiting':
-      return 'waiting'
-    case 'paused':
-      return 'attention'
-    default:
-      return 'inactive'
+interface LocaleObservable {
+  readonly getSnapshot?: () => { readonly revision?: number }
+  readonly subscribe?: (listener: () => void) => () => void
+}
+
+type SwarmActivityStatus = 'done' | 'attention' | 'running' | 'waiting' | 'inactive'
+
+const UNINITIALIZED = Symbol('uninitialized')
+const EMPTY_ITEMS: readonly SessionPanelActivityItem[] = []
+
+const STATUS_LABEL_KEY: Readonly<Record<SwarmActivityStatus, SwarmLocaleKey>> = {
+  done: 'board.status.finished',
+  attention: 'activity.attn',
+  running: 'board.status.running',
+  waiting: 'board.status.waiting',
+  inactive: 'activity.off',
+}
+
+const formatHandles = (members: readonly SwarmMemberView[]): string =>
+  members.map((m) => `@${m.name}`).join(', ')
+
+function buildSwarmActivityItems(
+  projection: SwarmProjectionSnapshot | null,
+  t: Translate<SwarmLocaleKey>,
+  openBoard: (swarmId: string) => void,
+): readonly SessionPanelActivityItem[] {
+  if (projection === null) return EMPTY_ITEMS
+  const summary = deriveWorkerSurfaceSummary(projection)
+  if (!summary.hasWorkersOrHistory) return EMPTY_ITEMS
+
+  const paused: SwarmMemberView[] = []
+  const working: SwarmMemberView[] = []
+  const waiting: SwarmMemberView[] = []
+  for (const member of summary.liveWorkers) {
+    const state = resolveMemberDisplayState(member)
+    if (state === 'paused') paused.push(member)
+    else if (state === 'working') working.push(member)
+    else if (state === 'waiting') waiting.push(member)
   }
+
+  const status: SwarmActivityStatus = projection.finished
+    ? 'done'
+    : paused.length > 0
+      ? 'attention'
+      : working.length > 0
+        ? 'running'
+        : waiting.length > 0
+          ? 'waiting'
+          : 'inactive'
+
+  const countParts: string[] = []
+  if (!projection.finished) {
+    for (const [count, key] of [
+      [paused.length, 'state.paused'],
+      [working.length, 'state.working'],
+      [waiting.length, 'state.waiting'],
+    ] as const) {
+      if (count > 0) countParts.push(`${String(count)} ${t(key)}`)
+    }
+  }
+  const text = projection.finished
+    ? t('section.finished')
+    : countParts.length > 0
+      ? countParts.join(' · ')
+      : summary.liveWorkers.length > 0
+        ? t('section.active')
+        : t('activity.idle')
+
+  const sep = t('activity.sep')
+  const description: string[] = [
+    `${t('activity.workers')}${sep}${String(summary.counts.live)}/${String(summary.counts.total)} ${t('activity.live')}`,
+  ]
+  if (paused.length > 0) description.push(`${t('activity.paused')}${sep}${formatHandles(paused)}`)
+  if (waiting.length > 0) {
+    description.push(`${t('board.status.waiting')}${sep}${formatHandles(waiting)}`)
+  }
+  const latest = projection.latest_post ?? null
+  if (latest !== null) {
+    const preview = latest.preview.replace(/\s+/g, ' ').trim()
+    const head = `${t('dock.latestPrefix')} #${String(latest.seq)} @${latest.agent}`
+    description.push(preview.length > 0 ? `${head}: ${preview}` : head)
+  }
+
+  return [
+    {
+      id: 'swarm',
+      status,
+      text,
+      time: `#${String(projection.head)}`,
+      action: { kind: 'goto', onClick: () => openBoard(projection.swarmId) },
+      details: {
+        title: resolveSwarmDisplayTitle(projection, t('section.title')),
+        statusText: t(STATUS_LABEL_KEY[status]),
+        description,
+      },
+    },
+  ]
 }
 
 const SwarmActivityIcon = withSlotErrorBoundary(
@@ -48,12 +132,7 @@ const SwarmActivityIcon = withSlotErrorBoundary(
   },
 )
 
-export function registerActivitySource({
-  ctx,
-  t,
-  openBoard,
-  openWorkerChat,
-}: RegisterActivitySourceOptions): void {
+export function registerActivitySource({ ctx, t, openBoard }: RegisterActivitySourceOptions): void {
   ctx.slots.inject('conversation.session.panel.activity.icon', () =>
     ctx.slots.register(
       {
@@ -65,6 +144,13 @@ export function registerActivitySource({
   )
 
   const title = () => t('section.title')
+  const locale: LocaleObservable | undefined = ctx.locale
+  const readLocaleRevision = (): number => {
+    const snap: unknown =
+      typeof locale?.getSnapshot === 'function' ? locale.getSnapshot() : undefined
+    return isRecord(snap) && typeof snap['revision'] === 'number' ? snap['revision'] : 0
+  }
+
   ctx.inject(['sessions', 'sessionPanelActivities'], (scope) => {
     const sessions = readSessionList(scope.get('sessions'))
     if (!sessions) return
@@ -72,40 +158,36 @@ export function registerActivitySource({
       scope.sessionPanelActivities.register({
         id: 'agy-swarm',
         title,
-        order: 260,
+        order: 150,
+        uncounted: true,
         observe(sessionId: SessionId) {
-          let cachedList: unknown
-          let cached: readonly SessionPanelActivityItem[] = []
+          let cachedList: unknown = UNINITIALIZED
+          let cachedLocaleRevision: number | undefined
+          let cached: readonly SessionPanelActivityItem[] = EMPTY_ITEMS
           return {
             getSnapshot() {
               const list = sessions.getSnapshot()
-              if (list !== cachedList) {
+              const localeRevision = readLocaleRevision()
+              if (list !== cachedList || localeRevision !== cachedLocaleRevision) {
                 cachedList = list
-                const projection = readSwarmProjection(sessionProjections(list), sessionId)
-                cached =
-                  projection === null
-                    ? []
-                    : deriveWorkerSurfaceSummary(projection)
-                        .allWorkers.filter((member) => !member.killed)
-                        .map((member) => {
-                          const done = projection.finished || member.finished
-                          return {
-                            id: member.name,
-                            text: '@' + member.name,
-                            status: panelStatus(member, done),
-                            action: {
-                              kind: 'goto',
-                              onClick: () =>
-                                canOpenWorkerChat(member)
-                                  ? openWorkerChat(member)
-                                  : openBoard(projection.swarmId),
-                            },
-                          }
-                        })
+                cachedLocaleRevision = localeRevision
+                cached = buildSwarmActivityItems(
+                  readSwarmProjection(sessionProjections(list), sessionId),
+                  t,
+                  openBoard,
+                )
               }
               return cached
             },
-            subscribe: (listener: () => void) => sessions.subscribe(listener),
+            subscribe: (listener: () => void) => {
+              const unsubSessions = sessions.subscribe(listener)
+              const unsubLocale =
+                typeof locale?.subscribe === 'function' ? locale.subscribe(listener) : undefined
+              return () => {
+                unsubSessions()
+                unsubLocale?.()
+              }
+            },
           }
         },
       }),
