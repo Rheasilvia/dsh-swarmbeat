@@ -1,11 +1,35 @@
-import { spawnSync } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
-import { basename, join, resolve, sep } from 'node:path'
+import { existsSync, mkdirSync, readdirSync } from 'node:fs'
+import { basename, join, resolve } from 'node:path'
+import { removeTree } from '@host/platform'
 import { SWARM_WORKSPACE_MODES, type SwarmWorkspaceMode, type WorkspaceDescriptor } from '@shared'
+import { copyWorkspaceTree } from './copy.ts'
+import {
+  classifyBranchGitFailure,
+  formatBranchFallbackNote,
+  formatGitStepError,
+  isGitFailure,
+  readStdBuffer,
+  readStdText,
+  WorkspaceGitClient,
+  type BranchFallbackReason,
+  type WorkspaceGitRunner,
+  type WorkspaceGitSpawnOptions,
+  type WorkspaceGitSpawnResult,
+} from './git.ts'
+
+export type { WorkspaceGitRunner, WorkspaceGitSpawnOptions, WorkspaceGitSpawnResult }
+
+export interface WorkspaceManagerHooks {
+  readonly platform?: NodeJS.Platform
+  readonly spawnSync?: WorkspaceGitRunner
+  readonly copyTree?: (from: string, to: string, excludedNames: readonly string[]) => void
+  readonly removeTree?: (targetPath: string) => void
+}
 
 export interface WorkspaceManagerOptions {
   readonly root?: string
   readonly baseDir: string
+  readonly hooks?: WorkspaceManagerHooks
 }
 
 export interface CreateWorkspaceOptions {
@@ -17,33 +41,9 @@ export interface ForkWorkspaceOptions {
   readonly memberName: string
 }
 
-const GIT_ENV_OVERRIDES = [
-  'GIT_DIR',
-  'GIT_WORK_TREE',
-  'GIT_INDEX_FILE',
-  'GIT_COMMON_DIR',
-  'GIT_OBJECT_DIRECTORY',
-  'GIT_ALTERNATE_OBJECT_DIRECTORIES',
-  'GIT_PREFIX',
-] as const
-
-const GIT_DIFF_MAX_BUFFER_BYTES = 64 * 1024 * 1024
-
-function cleanGitEnv(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env }
-  for (const key of GIT_ENV_OVERRIDES) {
-    Reflect.deleteProperty(env, key)
-  }
-  return env
-}
-
-function runGitText(args: readonly string[], cwd: string) {
-  return spawnSync('git', [...args], {
-    cwd,
-    env: cleanGitEnv(),
-    encoding: 'utf8',
-  })
-}
+type WorktreeAttempt =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly reason: BranchFallbackReason; readonly detail: string }
 
 function sanitizeMemberDirName(name: string): string {
   const sanitized = name.replace(/[^a-z0-9_-]/gi, '_').slice(0, 64)
@@ -54,15 +54,30 @@ function isSwarmWorkspaceMode(value: string): value is SwarmWorkspaceMode {
   return SWARM_WORKSPACE_MODES.some((mode) => mode === value)
 }
 
+function assertNeverMode(value: never): never {
+  throw new Error(
+    `unsupported workspace action ${JSON.stringify(value)}; use inherit, share or branch`,
+  )
+}
+
 export class WorkspaceManager {
   readonly root: string
   readonly baseDir: string
   readonly worktreeRoot: string
+  private readonly git: WorkspaceGitClient
+  private readonly platform: NodeJS.Platform
+  private readonly removeTreeImpl: (targetPath: string) => void
+  private readonly copyTreeImpl:
+    ((from: string, to: string, excludedNames: readonly string[]) => void) | undefined
 
   constructor(options: WorkspaceManagerOptions) {
     this.root = resolve(options.root ?? process.cwd())
     this.baseDir = resolve(options.baseDir)
     this.worktreeRoot = join(this.baseDir, 'workspaces')
+    this.git = new WorkspaceGitClient(options.hooks?.spawnSync)
+    this.platform = options.hooks?.platform ?? process.platform
+    this.removeTreeImpl = options.hooks?.removeTree ?? ((targetPath) => removeTree(targetPath))
+    this.copyTreeImpl = options.hooks?.copyTree
   }
 
   isGitRepo(): boolean {
@@ -76,39 +91,15 @@ export class WorkspaceManager {
         `unsupported workspace action ${JSON.stringify(kind)}; use inherit, share or branch`,
       )
     }
-    if (kind === 'inherit') {
-      return { kind: 'inherit', path: this.root, owned: false }
-    }
-
-    mkdirSync(this.worktreeRoot, { recursive: true })
-    const dest = join(this.worktreeRoot, sanitizeMemberDirName(options.memberName))
-    if (existsSync(dest)) {
-      rmSync(dest, { recursive: true, force: true })
-    }
-
-    if (kind === 'branch' && this.isGitRepo()) {
-      const result = runGitText(['worktree', 'add', '--detach', dest, 'HEAD'], this.root)
-      if (result.status === 0) {
-        return { kind: 'branch', path: dest, owned: true, worktree: true }
-      }
-    }
-
-    try {
-      this.copyTree(this.root, dest, ['.git', 'node_modules', '.agy-swarm', basename(this.baseDir)])
-    } catch (error) {
-      rmSync(dest, { recursive: true, force: true })
-      throw error
-    }
-    return {
-      kind,
-      path: dest,
-      owned: true,
-      worktree: false,
-      ...(kind === 'branch'
-        ? {
-            note: 'branch workspace fell back to a private copy (the root is not a git repository or has no commit)',
-          }
-        : {}),
+    switch (kind) {
+      case 'inherit':
+        return { kind: 'inherit', path: this.root, owned: false }
+      case 'share':
+        return this.createShareWorkspace(options.memberName)
+      case 'branch':
+        return this.createBranchWorkspace(options.memberName)
+      default:
+        return assertNeverMode(kind)
     }
   }
 
@@ -116,45 +107,34 @@ export class WorkspaceManager {
     sourceWorkspace: WorkspaceDescriptor | null | undefined,
     options: ForkWorkspaceOptions,
   ): WorkspaceDescriptor | null {
-    if (
-      sourceWorkspace === null ||
-      sourceWorkspace === undefined ||
-      (sourceWorkspace.kind !== 'share' && sourceWorkspace.kind !== 'branch')
-    ) {
+    if (sourceWorkspace === null || sourceWorkspace === undefined) {
       return null
+    }
+    switch (sourceWorkspace.kind) {
+      case 'inherit':
+        return null
+      case 'share':
+      case 'branch':
+        break
+      default:
+        return assertNeverMode(sourceWorkspace.kind)
     }
     const sourcePath = sourceWorkspace.path
     if (sourcePath.length === 0 || !existsSync(sourcePath)) {
       throw new Error(`source workspace does not exist: ${sourcePath}`)
     }
 
-    mkdirSync(this.worktreeRoot, { recursive: true })
-    const dest = join(this.worktreeRoot, sanitizeMemberDirName(options.memberName))
-    if (existsSync(dest)) {
-      this.cleanupWorktreeDest(dest)
-    }
+    const dest = this.prepareDestination(options.memberName)
 
-    if (
-      sourceWorkspace.kind === 'branch' &&
-      this.isGitRepo() &&
-      sourceWorkspace.worktree !== false
-    ) {
-      const forkedWorktree = this.forkGitWorktree(
-        sourcePath,
-        dest,
-        sourceWorkspace.worktree === true,
-      )
+    if (sourceWorkspace.kind === 'branch' && sourceWorkspace.worktree !== false) {
+      const requireWorktree = sourceWorkspace.worktree === true
+      const forkedWorktree = this.forkGitWorktree(sourcePath, dest, requireWorktree)
       if (forkedWorktree !== null) {
         return forkedWorktree
       }
     }
 
-    try {
-      this.copyTree(sourcePath, dest, ['.git'])
-    } catch (error) {
-      rmSync(dest, { recursive: true, force: true })
-      throw error
-    }
+    this.copyOrRollback(sourcePath, dest, ['.git'])
     return {
       kind: sourceWorkspace.kind,
       path: dest,
@@ -180,15 +160,82 @@ export class WorkspaceManager {
       this.cleanupWorktreeDest(workspace.path)
       return
     }
-    rmSync(workspace.path, { recursive: true, force: true })
+    this.removeTreeImpl(workspace.path)
+  }
+
+  private rootExcludedNames(): readonly string[] {
+    return ['.git', 'node_modules', '.agy-swarm', basename(this.baseDir)]
+  }
+
+  private prepareDestination(memberName: string): string {
+    mkdirSync(this.worktreeRoot, { recursive: true })
+    const dest = join(this.worktreeRoot, sanitizeMemberDirName(memberName))
+    if (existsSync(dest)) {
+      this.cleanupWorktreeDest(dest)
+    }
+    return dest
+  }
+
+  private createShareWorkspace(memberName: string): WorkspaceDescriptor {
+    const dest = this.prepareDestination(memberName)
+    this.copyOrRollback(this.root, dest, this.rootExcludedNames())
+    return { kind: 'share', path: dest, owned: true, worktree: false }
+  }
+
+  private createBranchWorkspace(memberName: string): WorkspaceDescriptor {
+    const dest = this.prepareDestination(memberName)
+    const attempt = this.tryCreateGitWorktree(dest)
+    if (attempt.ok) {
+      return { kind: 'branch', path: dest, owned: true, worktree: true }
+    }
+    this.copyOrRollback(this.root, dest, this.rootExcludedNames())
+    return {
+      kind: 'branch',
+      path: dest,
+      owned: true,
+      worktree: false,
+      note: formatBranchFallbackNote(attempt.reason, attempt.detail),
+    }
+  }
+
+  private tryCreateGitWorktree(dest: string): WorktreeAttempt {
+    if (!this.isGitRepo()) {
+      return { ok: false, reason: 'not-git-repo', detail: 'root is not a git repository' }
+    }
+    if (this.git.isMissing()) {
+      return { ok: false, reason: 'git-missing', detail: 'git executable is not available' }
+    }
+    const headResult = this.git.runText(['rev-parse', '--verify', 'HEAD'], this.root)
+    if (isGitFailure(headResult)) {
+      return { ok: false, ...classifyBranchGitFailure(headResult, 'head') }
+    }
+    const addResult = this.git.runText(['worktree', 'add', '--detach', dest, 'HEAD'], this.root)
+    if (isGitFailure(addResult)) {
+      this.cleanupWorktreeDest(dest)
+      return { ok: false, ...classifyBranchGitFailure(addResult, 'worktree') }
+    }
+    return { ok: true }
+  }
+
+  private copyOrRollback(from: string, dest: string, excludedNames: readonly string[]): void {
+    try {
+      this.copyTree(from, dest, excludedNames)
+    } catch (error) {
+      this.removeTreeImpl(dest)
+      throw error
+    }
   }
 
   private cleanupWorktreeDest(dest: string): void {
-    runGitText(['worktree', 'remove', '--force', dest], this.root)
-    if (existsSync(dest)) {
-      rmSync(dest, { recursive: true, force: true })
+    if (this.isGitRepo() && !this.git.isMissing()) {
+      this.git.runText(['worktree', 'remove', '--force', dest], this.root)
     }
-    runGitText(['worktree', 'prune'], this.root)
+    if (existsSync(dest)) {
+      this.removeTreeImpl(dest)
+    }
+    if (this.isGitRepo() && !this.git.isMissing()) {
+      this.git.runText(['worktree', 'prune'], this.root)
+    }
   }
 
   private forkGitWorktree(
@@ -196,58 +243,50 @@ export class WorkspaceManager {
     dest: string,
     requireWorktree: boolean,
   ): WorkspaceDescriptor | null {
-    const headSource = existsSync(join(sourcePath, '.git')) ? sourcePath : this.root
-    const headResult = runGitText(['rev-parse', '--verify', 'HEAD'], headSource)
-    if (headResult.status !== 0) {
+    if (!this.isGitRepo()) {
       if (requireWorktree) {
-        throw new Error(`cannot resolve HEAD for branch workspace: ${headResult.stderr.trim()}`)
+        throw new Error(`cannot fork git worktree: root is not a git repository (${this.root})`)
       }
       return null
     }
-    const headRef = headResult.stdout.trim()
-    runGitText(['worktree', 'prune'], this.root)
-    const addResult = runGitText(['worktree', 'add', '--detach', dest, headRef], this.root)
-    if (addResult.status !== 0) {
+    if (this.git.isMissing()) {
+      if (requireWorktree) {
+        throw new Error('cannot fork git worktree: git executable is not available')
+      }
+      return null
+    }
+    const headSource = existsSync(join(sourcePath, '.git')) ? sourcePath : this.root
+    const headResult = this.git.runText(['rev-parse', '--verify', 'HEAD'], headSource)
+    if (isGitFailure(headResult)) {
+      if (requireWorktree) {
+        throw formatGitStepError(
+          'cannot resolve HEAD for branch workspace',
+          headResult,
+          'HEAD resolution failed',
+        )
+      }
+      return null
+    }
+    const headRef = readStdText(headResult.stdout).trim()
+    this.git.runText(['worktree', 'prune'], this.root)
+    const addResult = this.git.runText(['worktree', 'add', '--detach', dest, headRef], this.root)
+    if (isGitFailure(addResult)) {
       this.cleanupWorktreeDest(dest)
       if (requireWorktree) {
-        throw new Error(`git worktree add failed for ${dest}: ${addResult.stderr.trim()}`)
+        throw formatGitStepError(
+          `git worktree add failed for ${dest}`,
+          addResult,
+          'git worktree add failed',
+        )
       }
       return null
     }
 
     try {
-      if (existsSync(join(sourcePath, '.git'))) {
-        const diffResult = spawnSync(
-          'git',
-          ['diff', '--cached', '--binary', '--full-index', '--no-renames', '--no-ext-diff', 'HEAD'],
-          {
-            cwd: sourcePath,
-            env: cleanGitEnv(),
-            maxBuffer: GIT_DIFF_MAX_BUFFER_BYTES,
-          },
-        )
-        if (diffResult.status !== 0) {
-          throw new Error(
-            `git diff --cached failed for ${sourcePath}: ${diffResult.stderr.toString('utf8').trim()}`,
-          )
-        }
-        if (diffResult.stdout.length > 0) {
-          const applyResult = spawnSync('git', ['apply', '--cached', '--binary'], {
-            cwd: dest,
-            env: cleanGitEnv(),
-            input: diffResult.stdout,
-            maxBuffer: GIT_DIFF_MAX_BUFFER_BYTES,
-          })
-          if (applyResult.status !== 0) {
-            throw new Error(
-              `git apply --cached failed for ${dest}: ${applyResult.stderr.toString('utf8').trim()}`,
-            )
-          }
-        }
-      }
+      this.syncStagedDiff(sourcePath, dest)
       for (const entry of readdirSync(dest)) {
         if (entry === '.git') continue
-        rmSync(join(dest, entry), { recursive: true, force: true })
+        this.removeTreeImpl(join(dest, entry))
       }
       this.copyTree(sourcePath, dest, ['.git'])
       return {
@@ -263,26 +302,40 @@ export class WorkspaceManager {
     }
   }
 
-  private copyTree(from: string, to: string, excludedNames: readonly string[]): void {
-    const resolvedFrom = resolve(from)
-    const resolvedTo = resolve(to)
-    const excluded = new Set(excludedNames.map((entry) => resolve(resolvedFrom, entry)))
-    mkdirSync(resolvedTo, { recursive: true })
-    for (const entry of readdirSync(resolvedFrom, { withFileTypes: true })) {
-      const srcPath = join(resolvedFrom, entry.name)
-      const destPath = join(resolvedTo, entry.name)
-      if (
-        excluded.has(srcPath) ||
-        resolvedTo === srcPath ||
-        resolvedTo.startsWith(`${srcPath}${sep}`)
-      ) {
-        continue
-      }
-      cpSync(srcPath, destPath, {
-        recursive: true,
-        dereference: false,
-        filter: (src) => !excluded.has(resolve(src)),
-      })
+  private syncStagedDiff(sourcePath: string, dest: string): void {
+    if (!existsSync(join(sourcePath, '.git'))) {
+      return
     }
+    const diffResult = this.git.runBinary(
+      ['diff', '--cached', '--binary', '--full-index', '--no-renames', '--no-ext-diff', 'HEAD'],
+      sourcePath,
+    )
+    if (isGitFailure(diffResult)) {
+      throw formatGitStepError(
+        `git diff --cached failed for ${sourcePath}`,
+        diffResult,
+        'git diff --cached failed',
+      )
+    }
+    const diffStdout = readStdBuffer(diffResult.stdout)
+    if (diffStdout.length === 0) {
+      return
+    }
+    const applyResult = this.git.runBinary(['apply', '--cached', '--binary'], dest, diffStdout)
+    if (isGitFailure(applyResult)) {
+      throw formatGitStepError(
+        `git apply --cached failed for ${dest}`,
+        applyResult,
+        'git apply --cached failed',
+      )
+    }
+  }
+
+  private copyTree(from: string, to: string, excludedNames: readonly string[]): void {
+    if (this.copyTreeImpl !== undefined) {
+      this.copyTreeImpl(from, to, excludedNames)
+      return
+    }
+    copyWorkspaceTree(from, to, excludedNames, this.platform)
   }
 }
