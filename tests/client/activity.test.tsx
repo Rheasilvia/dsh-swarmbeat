@@ -4,7 +4,7 @@ import * as client from '@client'
 import { SWARM_SCENARIO_FIXTURES } from '@fixtures/swarm-scenarios'
 import type { RegisteredActivitySource } from './helpers/client-slot-harness.ts'
 
-it('follows worker identities and state in the new session panel without a legacy service', async () => {
+it('follows worker identities and state in the 0.3.x session panel', async () => {
   const ctx = new Context()
   const fixture = SWARM_SCENARIO_FIXTURES.default.snapshot
   const snapshot = {
@@ -65,9 +65,19 @@ it('follows worker identities and state in the new session panel without a legac
   expect(active.size).toBe(0)
 })
 
-it('uses only the newest available service across panel reload and client disable', async () => {
+it('registers sessionPanelActivities across panel reload and plugin disable without calling legacy 0.2 slots', async () => {
   const ctx = new Context()
-  ctx.provide('slots', { inject: () => () => {} })
+  const slotNames: string[] = []
+  ctx.provide('slots', {
+    inject: (_name: string, fn: () => unknown) => {
+      const dispose = fn()
+      return typeof dispose === 'function' ? dispose : () => {}
+    },
+    register: (descriptor: { readonly name: string }) => {
+      slotNames.push(descriptor.name)
+      return () => {}
+    },
+  })
   ctx.provide('locale', { register: () => () => {}, bind: () => () => 'Swarm' })
   ctx.provide('sessions', {
     list: { getSnapshot: () => ({ projectionsBySession: {} }), subscribe: () => () => {} },
@@ -79,17 +89,23 @@ it('uses only the newest available service across panel reload and client disabl
       active.delete(source)
     }
   }
+  const legacyRegisterSource = vi.fn()
   const panel = { register: register('panel') }
   const expectActive = (...services: string[]) =>
     vi.waitFor(() => expect([...active.values()]).toEqual(services))
   try {
-    ctx.provide('sessionActivities', { registerSource: register('source') })
+    ctx.provide('sessionActivities', { registerSource: legacyRegisterSource })
     const plugin = await ctx.plugin(client)
-    await expectActive('source')
+    await vi.waitFor(() => expect(slotNames.length).toBeGreaterThan(0))
+    expect(legacyRegisterSource).not.toHaveBeenCalled()
+    expect(slotNames).not.toContain('conversation.session.panel.section')
+    expect(slotNames).not.toContain('conversation.session.panel.section.actions')
+    expect(slotNames).not.toContain('conversation.session.header.actions.subagent.footer')
+
     const unload = ctx.provide('sessionPanelActivities', panel)
     await expectActive('panel')
     unload()
-    await expectActive('source')
+    await expectActive()
     ctx.provide('sessionPanelActivities', panel)
     await expectActive('panel')
     await plugin.dispose()

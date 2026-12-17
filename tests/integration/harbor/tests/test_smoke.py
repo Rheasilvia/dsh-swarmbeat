@@ -3,11 +3,11 @@ from runner.stage import FIXTURES
 from study.selfcheck import check_fixtures
 
 
-def test_two_host_smoke_qualifies_the_same_pinned_fork_task():
+def test_anchor_host_smoke_qualifies_the_same_pinned_fork_task():
     from scripts.smoke import plans
 
     hosts = plans()
-    assert [p["host"] for p in hosts] == ["0.2.2-rc.5", "0.3.0-rc.2"]
+    assert [p["host"] for p in hosts] == ["0.3.0-rc.2"]
     assert sum(p["timeouts"]["trial_seconds"] for p in hosts) <= 300
     for plan in hosts:
         assert plan["model"] == "deepseek-flash" and not plan["thinking"]
@@ -20,7 +20,7 @@ def test_two_host_smoke_qualifies_the_same_pinned_fork_task():
         history = fixture_history(fixture)
         assert history["phase"] == "pre" and history["marker"] in history["prompt"]
         assert history["marker"] not in (fixture / "instruction.md").read_text()
-    assert len({p["plan_id"] for p in hosts + plans(thinking=True)}) == 4
+    assert len({p["plan_id"] for p in hosts + plans(thinking=True)}) == 2
 
 
 def test_release_scan_only_allows_shipped_plugin_files(tmp_path):

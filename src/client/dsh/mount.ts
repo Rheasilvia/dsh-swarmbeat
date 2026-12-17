@@ -10,28 +10,6 @@ import { registerTurnSlots } from './register-turn-slots.ts'
 import { createSwarmSettingsController } from './settings-controller.ts'
 import type {} from './slots.ts'
 
-declare const swarmbeatMetadata: () => {
-  readonly stylesheets: Record<string, { text: () => string }>
-}
-
-function registerLegacyStyles(ctx: ClientContext): void {
-  if (typeof swarmbeatMetadata !== 'function') return
-  ctx.inject(['modules'], (scope) => {
-    const modules: unknown = scope.reflect.get('modules')
-    if (!modules || typeof modules !== 'object' || 'activeRecords' in modules) return
-    scope.effect(() => {
-      const style = document.createElement('style')
-      style.dataset['plugin'] = 'dsh-swarmbeat'
-      style.dataset['pluginCss'] = 'dsh-swarmbeat/client'
-      style.textContent = Object.values(swarmbeatMetadata().stylesheets)
-        .map((sheet) => sheet.text())
-        .join('\n')
-      document.head.appendChild(style)
-      return () => style.remove()
-    }, 'dsh-swarmbeat: legacy client styles')
-  })
-}
-
 export const clientInject = ['slots', 'locale'] as const
 
 export function registerSwarmClientUi(ctx: ClientContext): void {
@@ -41,7 +19,6 @@ export function registerSwarmClientUi(ctx: ClientContext): void {
   )
   const t = ctx.locale.bind(SWARM_LOCALE_NAMESPACE)
 
-  registerLegacyStyles(ctx)
   const syncStore = createBoardSyncStore()
   const uiPrefsStore = createUiPreferencesStore()
   ctx.effect(() => () => syncStore.dispose(), 'dsh-swarmbeat: board sync store')
@@ -63,7 +40,6 @@ export function registerSwarmClientUi(ctx: ClientContext): void {
     t,
     openBoard: navigation.openBoard,
     openWorkerChat: navigation.openWorkerChat,
-    injectOpenSurface: navigation.injectOpenSurface,
   })
   registerChatSlots({
     ctx,

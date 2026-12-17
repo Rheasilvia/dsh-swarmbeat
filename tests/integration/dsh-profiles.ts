@@ -231,8 +231,7 @@ try {
     true,
     `Unsupported DSH runtime ${version} for engines.dsh=${enginesDsh}`,
   )
-  const profiles: Profile[] = ['sdk-minimal', 'custom', 'sdk', 'acp', 'headless']
-  if (version.startsWith('0.3.')) profiles.push('sdk-preset')
+  const profiles: Profile[] = ['sdk-minimal', 'custom', 'sdk', 'acp', 'headless', 'sdk-preset']
   for (const profile of profiles) {
     const metadata = {
       version,

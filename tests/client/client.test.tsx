@@ -58,22 +58,28 @@ describe('client package', () => {
     { catalog: [null, { id: 'worker', mode: 'external' }], query: '' },
     { catalog: [{ id: 'worker', mode: 'continuable' }], query: '?parent=root&mode=continuable' },
   ])('opens the worker chat safely with catalog $catalog', ({ catalog, query }) => {
+    const fixture = SWARM_SCENARIO_FIXTURES.default.snapshot
+    const snapshot = {
+      ...fixture,
+      members: fixture.members.map((member) =>
+        member.name === 'api' ? { ...member, dsh_session_id: 'worker' } : member,
+      ),
+    }
     const harness = applyClientPlugin({
       getSessionList: () => ({
-        projectionsBySession: { root: { values: { subagentCatalog: catalog } } },
+        projectionsBySession: {
+          root: { values: { agySwarm: snapshot, subagentCatalog: catalog } },
+        },
       }),
     })
     try {
-      const section = harness.registeredSlots.find(
-        ({ descriptor }) => descriptor.name === 'conversation.session.panel.section',
-      )
-      const open = section?.descriptor.inject?.()['openWorkerChat']
-      const isOpener = (
-        fn: unknown,
-      ): fn is (member: Pick<SwarmMemberView, 'dsh_session_id' | 'role'>) => void =>
-        typeof fn === 'function'
-      if (!isOpener(open)) throw new Error('Missing worker chat action')
-      open({ role: 'worker', dsh_session_id: 'worker' })
+      const items = harness.getActivitySource()?.observe('root').getSnapshot() as ReadonlyArray<{
+        readonly id: string
+        readonly action?: { readonly kind: string; readonly onClick: () => void }
+      }>
+      const apiItem = items.find((item) => item.id === 'api')
+      expect(apiItem?.action?.kind).toBe('goto')
+      apiItem!.action!.onClick()
       expect(harness.openedResources).toEqual([
         'dsh-resource://subagentchat/session/worker' + query,
       ])
@@ -438,18 +444,15 @@ describe('client package', () => {
     expect(firstPopulated).toBe(secondPopulated)
     expect(firstPopulated.length).toBeGreaterThan(0)
 
-    const sectionEntry = registeredSlots.find(
-      (entry) => entry.descriptor.name === 'conversation.session.panel.section',
-    )!
-    const { container } = render(
-      createElement(sectionEntry.component, {
-        sessionId: 'non-swarm-session',
-        useSessions: (selector: (s: typeof currentList) => unknown) => selector(currentList),
-        openBoard: () => {},
-        t: createClientTranslator('en'),
-      }),
-    )
-    expect(container.firstChild).toBeNull()
+    expect(registeredActivitySource!.observe('non-swarm-session').getSnapshot()).toEqual([])
+    expect(
+      registeredSlots.some(
+        (entry) =>
+          entry.descriptor.name === 'conversation.session.panel.section' ||
+          entry.descriptor.name === 'conversation.session.panel.section.actions' ||
+          entry.descriptor.name === 'conversation.session.header.actions.subagent.footer',
+      ),
+    ).toBe(false)
 
     expect(
       registeredSlots.some(
@@ -544,71 +547,6 @@ describe('client package', () => {
     expect(finishedActivities.length).toBeGreaterThan(0)
     expect(finishedActivities.every((item) => item.status === 'done')).toBe(true)
 
-    const actionsEntry = registeredSlots.find(
-      (entry) =>
-        entry.descriptor.name === 'conversation.session.panel.section.actions' &&
-        entry.descriptor.key === 'agy-swarm',
-    )!
-    const planningOnlyList = {
-      projectionsBySession: {
-        'sess-plan': {
-          values: {
-            agySwarm: {
-              ...fixture.snapshot,
-              head: 0,
-              finished: false,
-              members: fixture.snapshot.members.filter((m) => m.role === 'coordinator'),
-            },
-          },
-        },
-        'sess-active': {
-          values: {
-            agySwarm: {
-              ...fixture.snapshot,
-              finished: false,
-              members: fixture.snapshot.members.map((m) =>
-                m.name === 'api'
-                  ? { ...m, state: 'working' as const }
-                  : m.role !== 'coordinator'
-                    ? { ...m, state: 'waiting' as const }
-                    : { ...m, state: 'working' as const },
-              ),
-            },
-          },
-        },
-        'sess-done': { values: { agySwarm: finishedSnapshot } },
-      },
-    }
-    const planActions = render(
-      createElement(actionsEntry.component, {
-        sessionId: 'sess-plan',
-        useSessions: (selector: (s: typeof planningOnlyList) => unknown) =>
-          selector(planningOnlyList),
-        t: createClientTranslator('en'),
-      }),
-    )
-    expect(planActions.container.firstChild).toBeNull()
-
-    const activeActions = render(
-      createElement(actionsEntry.component, {
-        sessionId: 'sess-active',
-        useSessions: (selector: (s: typeof planningOnlyList) => unknown) =>
-          selector(planningOnlyList),
-        t: createClientTranslator('en'),
-      }),
-    )
-    expect(activeActions.container).toHaveTextContent('1/4')
-
-    const doneActions = render(
-      createElement(actionsEntry.component, {
-        sessionId: 'sess-done',
-        useSessions: (selector: (s: typeof planningOnlyList) => unknown) =>
-          selector(planningOnlyList),
-        t: createClientTranslator('en'),
-      }),
-    )
-    expect(doneActions.container).toHaveTextContent(`#${String(finishedSnapshot.head)}`)
-
     currentList = {
       projectionsBySession: {
         'sess-bad': {
@@ -682,12 +620,42 @@ describe('client package', () => {
         readonly name: string
         readonly key?: string
       }> = [
-        { name: 'conversation.session.panel.section' },
         { name: 'conversation.input.dock' },
         { name: 'conversation.user.text.node', key: 'agy-swarm-command' },
         { name: 'conversation.user.text.node', key: 'agy-swarm-board-wake' },
         { name: 'conversation.chat.node', key: 'turn-trigger' },
       ]
+
+      await user.click(within(sidebarRender.container).getByRole('tab', { name: 'Members' }))
+      currentList = {
+        projectionsBySession: {
+          'sess-1': {
+            values: {
+              agySwarm: {
+                ...fixture.snapshot,
+                members: fixture.snapshot.members.map((member) => ({
+                  ...member,
+                  dsh_session_id: undefined,
+                })),
+              },
+            },
+          },
+        },
+      }
+      const activityWithoutSession = registeredActivitySource!
+        .observe('sess-1')
+        .getSnapshot() as ReadonlyArray<{
+        readonly id: string
+        readonly action?: { readonly onClick: () => void }
+      }>
+      expect(activityWithoutSession.length).toBeGreaterThan(0)
+      activityWithoutSession[0]!.action!.onClick()
+      await waitFor(() => {
+        expect(within(sidebarRender.container).getByRole('tab', { name: 'Board' })).toHaveAttribute(
+          'aria-selected',
+          'true',
+        )
+      })
 
       for (const spec of openBoardSlotNames) {
         await user.click(within(sidebarRender.container).getByRole('tab', { name: 'Members' }))

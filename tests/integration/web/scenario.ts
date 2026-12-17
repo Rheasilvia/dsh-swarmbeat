@@ -154,12 +154,10 @@ const summary =
 
 async function checkPanel(
   page: Page,
-  version: string | undefined,
   state: 'running' | 'waiting' | 'done',
   record: Evidence,
   step = 'panel-' + state,
 ) {
-  if (!version?.startsWith('0.3.')) return
   const toggle = page.getByRole('button', { name: /^Session panel( |$)/ })
   await toggle.click()
   const section = page.locator('[data-session-panel-activities="agy-swarm"]')
@@ -179,26 +177,11 @@ async function checkPanel(
   await section.waitFor({ state: 'hidden' })
 }
 
-async function expectActivity(page: Page, version: string, count: number) {
-  if (version === '0.2.2-rc.5') {
-    const { button, bar } = view(page)
-    await bar.getByText(count + '/3 running', { exact: true }).waitFor()
-    await button('3 subagents').click()
-    const section = page.getByRole('region', { name: 'Swarm', exact: true })
-    await section.getByRole('button', { name: 'Swarm', exact: true }).click()
-    await section
-      .locator('dt', { hasText: /^Working$/ })
-      .locator('+ dd')
-      .filter({ hasText: new RegExp('^' + count + '$') })
-      .waitFor()
-    await page.keyboard.press('Escape')
-    await section.waitFor({ state: 'hidden' })
-    return
-  }
+async function expectActivity(page: Page, count: number) {
   await page.getByRole('button', { name: new RegExp('Session panel .*Swarm ' + count) }).waitFor()
 }
 
-export async function review(page: Page, model: Provider, record: Evidence, version: string) {
+export async function review(page: Page, model: Provider, record: Evidence) {
   const { button, text, bar, board, tab, send, discover, input } = view(page)
   for (const name of ['defaults', 'verifier'] as const) {
     const next = await model.next('coordinator')
@@ -226,8 +209,8 @@ export async function review(page: Page, model: Provider, record: Evidence, vers
   await button('Open Swarm Board').click()
   const post = (seq: number) => board.locator('article[data-seq="' + seq + '"]')
   await post(4).getByText(progress).waitFor()
-  await expectActivity(page, version, 2)
-  await checkPanel(page, version, 'waiting', record)
+  await expectActivity(page, 2)
+  await checkPanel(page, 'waiting', record)
   await record('waiting')
   update.call('post_message', { text: mention })
   const wake = await model.next('commands')
@@ -251,8 +234,8 @@ export async function review(page: Page, model: Provider, record: Evidence, vers
   model.idle()
   await post(5).getByText(mention).waitFor()
   await button('@commands working').waitFor()
-  await expectActivity(page, version, 3)
-  await checkPanel(page, version, 'running', record)
+  await expectActivity(page, 3)
+  await checkPanel(page, 'running', record)
   assert.equal(await board.getByRole('textbox').count(), 0)
   assert.deepEqual(
     await board
@@ -329,7 +312,7 @@ export async function review(page: Page, model: Provider, record: Evidence, vers
   assert.match(finish.result, /"seq":8/)
   finish.say(summary)
   await post(8).getByText(summary).waitFor()
-  await checkPanel(page, version, 'done', record)
+  await checkPanel(page, 'done', record)
   await bar.waitFor({ state: 'hidden' })
   await button('Collapse right sidebar').click()
   await send('Can we continue a normal conversation?')
@@ -351,7 +334,7 @@ async function noCommand(page: Page) {
   await input.fill('')
 }
 
-export async function toggle(page: Page, record: Evidence, version?: string) {
+export async function toggle(page: Page, record: Evidence) {
   const { button, enabled, discover, input } = view(page)
   const disabled = page.getByRole('switch', {
     name: 'Enable SwarmBeat',
@@ -378,7 +361,7 @@ export async function toggle(page: Page, record: Evidence, version?: string) {
   await input.press('Escape')
   await input.fill('')
   await openOriginal(page)
-  await checkPanel(page, version, 'done', record, 'panel-re-enabled')
+  await checkPanel(page, 'done', record, 'panel-re-enabled')
   await record('re-enabled')
 }
 
@@ -415,10 +398,10 @@ async function openOriginal(page: Page) {
   assert.equal(await bar.count(), 0)
 }
 
-export async function history(page: Page, model: Provider, record: Evidence, version?: string) {
+export async function history(page: Page, model: Provider, record: Evidence) {
   const { button, board, activate, bar, text } = view(page)
   await openOriginal(page)
-  await checkPanel(page, version, 'done', record, 'panel-history')
+  await checkPanel(page, 'done', record, 'panel-history')
   await record('history')
   await button('Collapse right sidebar').click()
   const again = '/swarmit Recheck the previous review.'

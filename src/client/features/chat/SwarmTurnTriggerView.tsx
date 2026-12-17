@@ -3,6 +3,8 @@ import { useId, useState } from 'react'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import { BoardWakeNotice } from '@client/components/BoardWakeNotice'
 import { ChevronIcon } from '@client/components/SwarmIcons'
+import { cx } from '@client/components/class-names'
+import primitives from '@client/components/primitives.module.css'
 import tokensCss from '@client/components/tokens.module.css'
 import css from './SwarmTurnTriggerView.module.css'
 import { resolveTurnTriggerViewModel, type TurnTriggerNodeData } from './turn-trigger-view-model.ts'
@@ -41,7 +43,7 @@ export function SwarmTurnTriggerView({ node, t, onOpenBoard }: SwarmTurnTriggerV
   if (model.kind === 'compact') {
     return (
       <div
-        className={`${tokensCss['swarmTokens']} ${css['continuation']}`}
+        className={cx(tokensCss['swarmTokens'], primitives['row'], css['continuation'])}
         data-generation-continuation=""
       >
         <span>{t(model.titleKey)}</span>
@@ -50,17 +52,23 @@ export function SwarmTurnTriggerView({ node, t, onOpenBoard }: SwarmTurnTriggerV
   }
 
   return (
-    <section className={`${tokensCss['swarmTokens']} ${css['fallbackCard']}`} data-turn-trigger="">
+    <section
+      className={cx(tokensCss['swarmTokens'], primitives['minW0'], css['fallbackCard'])}
+      data-turn-trigger=""
+    >
       <button
         type="button"
-        className={css['fallbackHeader']}
+        className={cx(primitives['row'], primitives['focusRingInset'], css['fallbackHeader'])}
         aria-expanded={open}
         aria-controls={bodyId}
         onClick={() => setOpen((prev) => !prev)}
       >
-        <span className={css['fallbackTitle']}>{t(model.titleKey)}</span>
+        <span className={cx(primitives['grow'], css['fallbackTitle'])}>{t(model.titleKey)}</span>
         {model.clock.length > 0 ? (
-          <time className={css['compactTime']} dateTime={model.iso}>
+          <time
+            className={cx(primitives['shrink0'], primitives['tabular'], css['compactTime'])}
+            dateTime={model.iso}
+          >
             {model.clock}
           </time>
         ) : null}

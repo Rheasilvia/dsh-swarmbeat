@@ -1,7 +1,9 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { DecoratedBoardMessage } from '@shared'
 import type { SwarmLocaleKey } from '@client/domain/locales'
-import css from './SwarmGraphPanel.module.css'
+import { cx } from '@client/components/class-names'
+import primitives from '@client/components/primitives.module.css'
+import css from './SwarmGraphInspector.module.css'
 
 export interface SwarmGraphInspectorProps {
   readonly previewPost: DecoratedBoardMessage | null
@@ -32,18 +34,27 @@ export function SwarmGraphInspector({
 }: SwarmGraphInspectorProps) {
   return (
     <>
-      <div className={css['previewBar']} data-testid="swarm-graph-preview">
+      <div
+        className={cx(primitives['row'], primitives['minW0'], css['previewBar'])}
+        data-testid="swarm-graph-preview"
+      >
         {previewPost !== null ? (
           <>
-            <span className={css['previewMeta']}>
+            <span className={cx(primitives['shrink0'], primitives['tabular'], css['previewMeta'])}>
               {`#${String(previewPost.seq)} @${previewPost.agent}`}
             </span>
-            <span className={css['previewText']}>{summarizeInlineText(previewPost.text)}</span>
+            <span className={cx(primitives['grow'], primitives['ellipsis'], css['previewText'])}>
+              {summarizeInlineText(previewPost.text)}
+            </span>
             {onFilterBoardAgent !== undefined && targetAgent !== null ? (
               <button
                 type="button"
                 data-testid="swarm-graph-filter-agent"
-                className={css['filterAgentButton']}
+                className={cx(
+                  primitives['shrink0'],
+                  primitives['focusRing'],
+                  css['filterAgentButton'],
+                )}
                 onClick={() => onFilterBoardAgent(targetAgent)}
               >
                 {`${t('graph.filterAgent')} @${targetAgent}`}
@@ -52,7 +63,7 @@ export function SwarmGraphInspector({
             {onJumpToBoardSeq !== undefined ? (
               <button
                 type="button"
-                className={css['jumpButton']}
+                className={cx(primitives['shrink0'], primitives['focusRing'], css['jumpButton'])}
                 onClick={() => onJumpToBoardSeq(previewPost.seq)}
               >
                 {`${t('board.jumpTo')} #${String(previewPost.seq)}`}
@@ -64,25 +75,32 @@ export function SwarmGraphInspector({
         )}
       </div>
 
-      <footer className={css['legendBar']}>
-        <div className={css['legendItems']}>
-          <span className={css['legendItem']}>{`→ ${t('graph.legendMention')}`}</span>
-          <span className={css['legendItem']}>
+      <footer className={cx(primitives['col'], css['legendBar'])}>
+        <div className={cx(primitives['rowWrap'], css['legendItems'])}>
+          <span className={cx(primitives['inlineRow'], css['legendItem'])}>
+            {`→ ${t('graph.legendMention')}`}
+          </span>
+          <span className={cx(primitives['inlineRow'], css['legendItem'])}>
             <span className={css['legendDashedLine']} aria-hidden="true" />
             <span>{t('graph.legendAll')}</span>
           </span>
-          <span className={css['legendItem']}>
+          <span className={cx(primitives['inlineRow'], css['legendItem'])}>
             <span className={css['legendDashedPill']} aria-hidden="true" />
             <span>{t('graph.legendNoMention')}</span>
           </span>
         </div>
 
         {allBroadcastCount > 0 ? (
-          <div className={css['allSummaryRow']}>
+          <div className={cx(primitives['rowWrap'], css['allSummaryRow'])}>
             <button
               type="button"
               data-testid="swarm-graph-all-badge"
-              className={css['allBadge']}
+              className={cx(
+                primitives['pill'],
+                primitives['tabular'],
+                primitives['focusRing'],
+                css['allBadge'],
+              )}
               aria-pressed={expandAll}
               onClick={onToggleExpandAll}
             >

@@ -1,6 +1,7 @@
 import { type UserConfig } from 'tsdown'
 import {
   createMarkdownTextPlugin,
+  emitSourcemap,
   isClientExternal,
   isHostExternal,
   PLATFORM_MODULES,
@@ -20,7 +21,7 @@ const dtsConfig: UserConfig = {
   fixedExtension: false,
   dts: {
     emitDtsOnly: true,
-    sourcemap: true,
+    sourcemap: emitSourcemap,
     tsconfig: 'tsconfig.build.json',
   },
   plugins: [createMarkdownTextPlugin()],

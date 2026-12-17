@@ -81,7 +81,7 @@ def validate_history(config, receipt, wording, requests, host):
     messages = requests[first["index"]]["messages"]
     users = user_messages(messages)
     if phase == "pre":
-        delivery = "reminder" if host.startswith("0.3.") else "system"
+        delivery = "reminder"
         if (
             first["delivery"] != delivery
             or fixture["marker"] not in fixture["prompt"]

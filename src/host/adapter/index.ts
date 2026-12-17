@@ -1,6 +1,1 @@
-export {
-  DshAgentAdapter,
-  type DshAdapterRuntime,
-  type DshAgentAdapterOptions,
-  type DshSessionCompatProbe,
-} from './adapter.ts'
+export { DshAgentAdapter, type DshAdapterRuntime, type DshAgentAdapterOptions } from './adapter.ts'

@@ -23,10 +23,6 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
     sessionId: string
   }
   interface SlotMap {
-    'conversation.session.header.actions.subagent.footer': {
-      kind: 'list'
-      scope: 'session'
-    }
     'tool.call.toolview': {
       kind: 'keyed'
       scope: 'session'

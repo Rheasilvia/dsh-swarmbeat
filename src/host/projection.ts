@@ -6,7 +6,7 @@ import {
   SwarmProjectionSnapshotSchema,
   type SwarmProjectionSnapshot,
 } from '@shared'
-import { appendPluginRecord, pluginRecordOf } from './dsh-compat.ts'
+import { appendPluginRecord, pluginRecordOf } from '@deepseek-ai/dsh-session-store'
 
 export const SWARM_PLUGIN_RECORD_TYPE = 'plugin:agy-swarm/state' as const
 

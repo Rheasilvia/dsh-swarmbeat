@@ -4,18 +4,18 @@ These checks cover installation, core service availability and the profile's ori
 
 ## Release verification matrix
 
-SwarmBeat declares `engines.dsh: 0.2.2-rc.5 || ^0.3.0-rc.1`, and each release archive is verified on Linux x64 (Node 24.24.0 and pnpm 12) across both pinned anchor RC DSH hosts (`0.2.2-rc.5` and `0.3.0-rc.3`). [`scripts/release.ts`](../scripts/release.ts) validates all 11 profile rows against the packed archive's SHA-256 checksum. For a public download, verify the checksum attached to the [corresponding release](https://github.com/Rheasilvia/dsh-swarmbeat/releases).
+SwarmBeat declares `engines.dsh: ^0.3.0-rc.1`, and each release archive is verified on Linux x64 (Node 24.24.0 and pnpm 12) on the pinned anchor RC DSH host (`0.3.0-rc.3`). [`scripts/release.ts`](../scripts/release.ts) validates all 6 profile rows against the packed archive's SHA-256 checksum. For a public download, verify the checksum attached to the [corresponding release](https://github.com/Rheasilvia/dsh-swarmbeat/releases).
 
-| Profile       | 0.2.2-rc.5  | 0.3.0-rc.3 | Operation repeated after removal                                           |
-| ------------- | ----------- | ---------- | -------------------------------------------------------------------------- |
-| `headless`    | Passed      | Passed     | One ordinary task returned `profile-ok` from a loopback model              |
-| `acp`         | Passed      | Passed     | ACP `initialize` returned protocol version 1 and the agent name            |
-| `sdk`         | Passed      | Passed     | JSON-RPC `initialize` returned the SDK server identity                     |
-| `sdk-minimal` | Passed      | Passed     | Same SDK handshake                                                         |
-| `sdk-preset`  | No template | Passed     | Same SDK handshake                                                         |
-| `custom`      | Passed      | Passed     | The base service returned an empty list from `sessionQuery.listSessions()` |
+| Profile       | 0.3.0-rc.3 | Operation repeated after removal                                           |
+| ------------- | ---------- | -------------------------------------------------------------------------- |
+| `headless`    | Passed     | One ordinary task returned `profile-ok` from a loopback model              |
+| `acp`         | Passed     | ACP `initialize` returned protocol version 1 and the agent name            |
+| `sdk`         | Passed     | JSON-RPC `initialize` returned the SDK server identity                     |
+| `sdk-minimal` | Passed     | Same SDK handshake                                                         |
+| `sdk-preset`  | Passed     | Same SDK handshake                                                         |
+| `custom`      | Passed     | The base service returned an empty list from `sessionQuery.listSessions()` |
 
-All 11 runs complete installation, startup, core discovery, the profile operation, exit, removal and a second launch across both anchor RC hosts. `0.2.2-rc.5` supplies session records through `@deepseek-ai/dsh-session`. `0.3.x` (`0.3.0-rc.3`) uses `@deepseek-ai/dsh-session-store` and provides `sdk-preset`, whereas `0.2.2-rc.5` omits `sdk-preset` from its shipped `@deepseek-ai/dsh-official-bundles` template list.
+All 6 runs complete installation, startup, core discovery, the profile operation, exit, removal and a second launch on `0.3.0-rc.3`, supplying session records through `@deepseek-ai/dsh-session-store`.
 
 ## Services observed at startup
 

@@ -136,7 +136,7 @@ def test_overlay_cache_separates_each_runtime_input():
             {
                 image,
                 overlay_tag("sha256:" + "3" * 64, key[1], key[2]),
-                overlay_tag(key[0], "0.2.2-rc.5", key[2]),
+                overlay_tag(key[0], "0.3.0-rc.1", key[2]),
                 overlay_tag(key[0], key[1], "4" * 64),
             }
         )

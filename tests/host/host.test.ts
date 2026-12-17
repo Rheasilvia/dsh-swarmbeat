@@ -1375,7 +1375,7 @@ describe('host package', () => {
     expect(workerGrantsAfterResume.length).toBeGreaterThanOrEqual(2)
   })
 
-  it('keeps registered RC tools denied after an earlier agent restriction is lifted', async () => {
+  it('keeps denied builtin tools blocked after an earlier agent restriction is lifted', async () => {
     const root = mkdtempSync(join(tmpdir(), 'swarmbeat-tools-'))
     dirs.push(root)
     const ctx = new Context()
@@ -1390,21 +1390,7 @@ describe('host package', () => {
     const session = mock.createMockAgent('rc-root')
     const tools = session.agent.ctx.tools
     const registered = [{ name: 'subagent' }, { name: 'send_message' }]
-    const restrict = tools.restrict.bind(tools)
     Object.assign(tools, {
-      definitions: (scope?: Agent) => (scope ? registered : []),
-      restrict: (filter: ToolRestriction) => {
-        const missing = filter.deny?.filter(
-          (name) => !registered.some((entry) => entry.name === name),
-        )
-        if (missing?.length) {
-          const names = missing.map((name) => JSON.stringify(name)).join(', ')
-          throw new Error(
-            `tools.restrict() names unknown global tools ${names}; known global tools: send_message, subagent`,
-          )
-        }
-        return restrict(filter)
-      },
       get: (name: string, scope?: Agent) => {
         if (!scope || session.restrictions.some(({ deny }) => deny?.includes(name)))
           return undefined
@@ -1416,7 +1402,10 @@ describe('host package', () => {
     release()
     expect(tools.get('send_message', session.agent)).toBeUndefined()
     expect(tools.get('subagent', session.agent)).toBeUndefined()
-    expect(session.restrictions[0]?.deny?.toSorted()).toEqual(['send_message', 'subagent'])
+    expect(session.restrictions).toHaveLength(1)
+    expect(session.restrictions[0]?.deny).toEqual(
+      expect.arrayContaining(['send_message', 'subagent', 'subagent_fork']),
+    )
   })
 
   async function finishedSession(mode: string) {
@@ -3757,7 +3746,6 @@ describe('host package', () => {
   })
 
   it.each([
-    { hostVersion: '0.2.2-rc.5', invokeSetup: true, checkParentSource: false },
     { hostVersion: '0.3.0-rc.1', invokeSetup: true, checkParentSource: true },
     { hostVersion: 'mock-without-setup', invokeSetup: false, checkParentSource: true },
   ])(

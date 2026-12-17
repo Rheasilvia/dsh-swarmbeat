@@ -19,6 +19,7 @@ Judgement-call conventions enforced during `/code-review` (mechanical rules live
 
 - Drive public tool and lifecycle seams (`executeTool`, `onTurnStart`, `settleAfterTurn`, `agent/turn-stopping`) in tests and scripted adapters instead of manually invoking internal orchestrator wiring on production's behalf.
 - Keep scripted turn loops aligned with real DSH turn-stopping settlement (`checkStop` + `settleAfterTurn`), including after `swarm_wait`.
+- Assert independent invariants in build-artifact tests (for example, unique compiled selectors, preserved entry contracts, and real runtime behavior) instead of tautologically re-running the production transform with the same configuration.
 
 ## Persistence Parity (ADR-0003)
 

@@ -9,7 +9,6 @@ import {
   readFileSync,
   statSync,
   symlinkSync,
-  writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -81,17 +80,12 @@ export async function runtime(repo: string, home: string, url: string) {
       ),
     })
     .parse(await import(pathToFileURL(join(app, 'scripts/development-project.ts')).href))
-  const linuxTarget = readFileSync(join(app, 'scripts/desktop-build-paths.mjs'), 'utf8').includes(
-    "'linux-x64'",
-  )
   const target =
     process.platform === 'win32'
       ? 'win-x64'
       : process.platform === 'darwin'
         ? 'mac-' + process.arch
-        : linuxTarget
-          ? 'linux-x64'
-          : 'mac-x64'
+        : 'linux-x64'
   prepareDevelopmentProject({
     projectDir,
     cliDir,
@@ -106,13 +100,6 @@ export async function runtime(repo: string, home: string, url: string) {
     },
     target,
   })
-  if (process.platform === 'linux' && !linuxTarget) {
-    const file = join(projectDir, 'desktop-runtime.json')
-    const metadata = z
-      .looseObject({ platform: z.literal('darwin'), arch: z.literal('x64') })
-      .parse(JSON.parse(readFileSync(file, 'utf8')))
-    writeFileSync(file, JSON.stringify({ ...metadata, platform: process.platform }))
-  }
   mkdirSync(join(primary, 'dependencies'), { recursive: true })
   const linkType = process.platform === 'win32' ? 'junction' : 'dir'
   symlinkSync(pnpm, join(primary, 'dependencies/pnpm'), linkType)
@@ -146,6 +133,6 @@ export async function runtime(repo: string, home: string, url: string) {
     app,
     env,
     cli,
-    versions: { desktop, dsh, nodeVersion, pnpmVersion, linuxTarget, target },
+    versions: { desktop, dsh, nodeVersion, pnpmVersion, target },
   }
 }

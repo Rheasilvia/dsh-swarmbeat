@@ -11,9 +11,9 @@ Identifier = Annotated[str, Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9._-]*$")]
 Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 Model = Literal["deepseek-flash", "deepseek-v4-pro"]
 Passage = Annotated[str, Field(min_length=1)]
-SUPPORTED_HOSTS = ("0.2.2-rc.5", "0.3.0-rc.1", "0.3.0-rc.2")
-ANCHOR_HOSTS = ("0.2.2-rc.5", "0.3.0-rc.2")
-Host = Literal["0.2.2-rc.5", "0.3.0-rc.1", "0.3.0-rc.2"]
+SUPPORTED_HOSTS = ("0.3.0-rc.1", "0.3.0-rc.2")
+ANCHOR_HOSTS = ("0.3.0-rc.2",)
+Host = Literal["0.3.0-rc.1", "0.3.0-rc.2"]
 
 
 class Edit(Record):

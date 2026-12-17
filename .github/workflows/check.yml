@@ -17,55 +17,149 @@ defaults:
     shell: bash
 
 jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: filter
+        name: Classify changed files
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.sha }}
+        run: |
+          code="$(node -e '
+            const { execFileSync } = require("node:child_process");
+            const git = (...args) =>
+              execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+            const hasCommit = (ref) => {
+              try {
+                git("cat-file", "-e", ref + "^{commit}");
+                return true;
+              } catch {
+                return false;
+              }
+            };
+            const isNonPackedDoc = (file) => {
+              if (/^docs\/DETAIL.*\.md$/.test(file)) return false;
+              if (file.startsWith("docs/") || file.startsWith(".agents/")) return true;
+              return (
+                file === "AGENTS.md" ||
+                file === "CODING_STANDARDS.md" ||
+                file === "CONTRIBUTING.md" ||
+                file === "GLOSSARY.md"
+              );
+            };
+            const resolveRange = () => {
+              const event = process.env.EVENT_NAME;
+              if (event === "pull_request") {
+                if (hasCommit("HEAD^1") && hasCommit("HEAD^2")) return ["HEAD^1", "HEAD"];
+                return null;
+              }
+              if (event === "push") {
+                const before = process.env.BEFORE_SHA || "";
+                const after = process.env.AFTER_SHA || "HEAD";
+                if (!before || /^0+$/.test(before)) return null;
+                if (!hasCommit(before) || !hasCommit(after)) return null;
+                try {
+                  git("merge-base", "--is-ancestor", before, after);
+                } catch {
+                  return null;
+                }
+                return [before, after];
+              }
+              return null;
+            };
+            try {
+              const range = resolveRange();
+              if (!range) {
+                console.log("true");
+                process.exit(0);
+              }
+              const raw = git("diff", "-z", "--name-only", range[0], range[1]);
+              const files = raw.split("\0").filter(Boolean);
+              const docsOnly = files.length > 0 && files.every(isNonPackedDoc);
+              console.log(docsOnly ? "false" : "true");
+            } catch {
+              console.log("true");
+            }
+          ')"
+          echo "code=${code}" >> "$GITHUB_OUTPUT"
+
   check:
+    needs: changes
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7.0.0
-        with:
-          node-version: '24.24.0'
-      - run: npm install --global --ignore-scripts pnpm@12.29.0
-      - run: pnpm install --frozen-lockfile --ignore-scripts
-      - run: pnpm run check
+      - uses: ./.github/actions/setup-pnpm
+      - name: Run docs-only checks
+        if: needs.changes.outputs.code == 'false'
+        run: pnpm run verify:no-comments && pnpm run format:check && pnpm exec vitest run tests/integration/docs.test.ts
+      - name: Run parallel quality, build, and test checks
+        if: needs.changes.outputs.code != 'false'
+        uses: ./.github/actions/run-checks
 
   host-smoke:
-    needs: check
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7.0.0
-        with:
-          node-version: '24.24.0'
-      - run: npm install --global --ignore-scripts pnpm@12.29.0
-      - run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Run non-GUI host compatibility and pack smoke checks
+      - uses: ./.github/actions/setup-pnpm
+      - id: versions
+        name: Resolve pinned DSH host versions
         run: |
-          set -euo pipefail
-          IFS=$'\t' read -r rc_version rc3_version rejected_version < <(node -e '
+          IFS=$'\t' read -r rc3_version rejected_version < <(node -e '
             const fs = require("node:fs");
             const src = fs.readFileSync(".github/workflows/candidate.yml", "utf8");
             const hosts = new Map([...src.matchAll(/- key: (\S+)\n\s+version: (\S+)\n\s+revision: [0-9a-f]{40}/g)].map((m) => [m[1], m[2]]));
-            const rc = hosts.get("rc");
             const rc3 = hosts.get("rc3");
             const rejected = src.match(/dsh-compatibility\.ts \S+ (\S+)/)?.[1];
-            if (!rc || !rc3 || !rejected) process.exit(1);
-            console.log([rc, rc3, rejected].join("\t"));
+            if (!rc3 || !rejected) process.exit(1);
+            console.log([rc3, rejected].join("\t"));
           ')
-          pnpm run build
+          {
+            echo "rc3=${rc3_version}"
+            echo "rejected=${rejected_version}"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v6.1.0
+        with:
+          path: ../rc3
+          key: dsh-cli-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.rc3 }}
+      - name: Run non-GUI host compatibility and pack smoke checks
+        env:
+          RC3_VERSION: ${{ steps.versions.outputs.rc3 }}
+          REJECTED_VERSION: ${{ steps.versions.outputs.rejected }}
+        run: |
+          set -euo pipefail
+          prep_args=("build" "pnpm run build")
+          if [[ ! -x ../rc3/node_modules/.bin/dsh ]]; then
+            prep_args+=("install-rc3" "npm install --ignore-scripts --prefix ../rc3 \"@deepseek-ai/dsh@\${RC3_VERSION}\"")
+          fi
+          bash .github/scripts/run-parallel.sh "${prep_args[@]}"
+
           mkdir -p ../candidate ../reports
           pnpm pack --ignore-scripts --pack-destination ../candidate
           archives=(../candidate/*.tgz)
           test "${#archives[@]}" -eq 1
-          npm install --ignore-scripts --prefix ../rc "@deepseek-ai/dsh@${rc_version}"
-          npm install --ignore-scripts --prefix ../rc3 "@deepseek-ai/dsh@${rc3_version}"
-          pnpm exec tsx tests/integration/dsh-profiles.ts ../rc/node_modules/.bin/dsh "${archives[0]}" > ../reports/profiles-rc.jsonl
-          pnpm exec tsx tests/integration/dsh-profiles.ts ../rc3/node_modules/.bin/dsh "${archives[0]}" > ../reports/profiles-rc3.jsonl
-          pnpm exec tsx tests/integration/dsh-compatibility.ts "${archives[0]}" "${rejected_version}" ../rc/node_modules ../rc3/node_modules > ../reports/compatibility.json
-          DSH_CLI_VERSION="${rc3_version}" pnpm run test:pack-smoke "${archives[0]}"
+          export ARCHIVE="${archives[0]}"
+
+          bash .github/scripts/run-parallel.sh \
+            "dsh-profiles-rc3" 'pnpm exec tsx tests/integration/dsh-profiles.ts ../rc3/node_modules/.bin/dsh "$ARCHIVE" > ../reports/profiles-rc3.jsonl' \
+            "dsh-compatibility" 'pnpm exec tsx tests/integration/dsh-compatibility.ts "$ARCHIVE" "$REJECTED_VERSION" ../rc3/node_modules > ../reports/compatibility.json' \
+            "pack-smoke" 'DSH_BIN="$(realpath ../rc3/node_modules/.bin/dsh)" pnpm run test:pack-smoke "$ARCHIVE"'
+
           test -z "$(git status --porcelain)"

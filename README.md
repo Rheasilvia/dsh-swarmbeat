@@ -21,16 +21,15 @@ https://github.com/user-attachments/assets/d3ed75f0-35a0-447f-b0af-2b690d55c4d4
 
 ## Choose your DSH version
 
-Use the DSH version bundled with Desktop, or check `dsh --version` for Web. SwarmBeat declares compatibility across `0.2.2-rc.5 || ^0.3.0-rc.1`. If you are setting up a new test environment, start with `0.3.0-rc.3` (or `0.3.0-rc.2`).
+Use the DSH version bundled with Desktop, or check `dsh --version` for Web. SwarmBeat declares compatibility across `^0.3.0-rc.1`. Start with `0.3.0-rc.3`.
 
 | DSH          | Web    | Desktop app tested | Where to see workers                  |
 | ------------ | ------ | ------------------ | ------------------------------------- |
-| `0.2.2-rc.5` | Passed | 0.2.2-rc.5*        | Subagents menu                        |
 | `0.3.0-rc.3` | Passed | 0.3.0-rc.3         | Session panel → individual activities |
 
-The Linux x64 development runs covered collaboration, restart, reopen, and removal with a local scripted model. Desktop used source-built Electron apps. The starred version required temporary Linux runtime metadata. See the [release notes](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.6) for the downloadable archive's macOS, Windows, and Linux results. Desktop tests cover development builds only.
+The Linux x64 development runs covered collaboration, restart, reopen, and removal with a local scripted model. Desktop used source-built Electron apps. See the [release notes](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.6) for the downloadable archive's macOS, Windows, and Linux results. Desktop tests cover development builds only.
 
-`headless`, `acp`, `sdk`, `sdk-minimal`, and a custom base profile passed installation, core loading, and removal across the tested RC versions, and `sdk-preset` covers `0.3.0-rc.3` (11 non-GUI runs across the two verified anchor hosts). These checks leave collaboration idle. A text channel may send `/swarmit` straight to the model. [View the service matrix](docs/profile-matrix.md).
+`headless`, `acp`, `sdk`, `sdk-minimal`, `sdk-preset`, and a custom base profile passed installation, core loading, and removal on `0.3.0-rc.3` (6 non-GUI runs on the verified anchor host). These checks leave collaboration idle. A text channel may send `/swarmit` straight to the model. [View the service matrix](docs/profile-matrix.md).
 
 ## Install
 
@@ -149,7 +148,7 @@ Run exact `/swarmit settings` in a root session (hint `[goal | settings]`, no tr
 ![In-chat settings popover routing, persistence, and two-tier effect](docs/images/settings-flow.svg)
 
 - **Save** writes atomically to `cordis.patch.yml` via `SettingsForms` (`autoGenerate: true`) and `ctx.configForms`; **Reset** then **Save** clears overrides, and CLI `--patch` overlays or concurrent edits are refused inline.
-- Shipped DSH `0.2.2-rc.5` and `0.3.0-rc.3` **Plugins** pages do not yet render `autoGenerate` schema forms, so edit or reset options via `/swarmit settings` or `cordis.patch.yml` directly.
+- Shipped DSH `0.3.0-rc.3` **Plugins** pages do not yet render `autoGenerate` schema forms, so edit or reset options via `/swarmit settings` or `cordis.patch.yml` directly.
 
 | Option                 | Tier              | Values (Default)                                  | Effect                                                                                                                                                                                                                               |
 | ---------------------- | ----------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |

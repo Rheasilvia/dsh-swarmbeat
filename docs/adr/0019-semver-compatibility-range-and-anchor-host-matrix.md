@@ -1,6 +1,6 @@
 # 0019. Semver compatibility range and anchor host matrix
 
-- **Status**: Accepted
+- **Status**: Superseded by [ADR-0026](0026-drop-dsh-0-2-compatibility.md) (`0.2.2-rc.5` dropped; single `0.3.0-rc.3` anchor retained)
 - **Date**: 2026-12-14
 - **Related**: [ADR-0016](0016-release-distribution-and-market-compatibility.md)
 

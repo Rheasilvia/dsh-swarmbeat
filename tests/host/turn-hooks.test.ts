@@ -996,7 +996,7 @@ describe('DSH turn hooks (DeferPark, self-switch bypass, head_hook, and Nudge)',
     expect(postDoneStep).toEqual({ kind: 'enter', messages: [userMsg] })
   })
 
-  it('skips head_hook and nudge once for cold-start subagent activation initial turns across DSH 0.2 and 0.3 message sources', async () => {
+  it('skips head_hook and nudge once for cold-start subagent activation relay turns', async () => {
     const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-subagent-prestep-'))
     const ws = join(root, 'ws')
     mkdirSync(ws, { recursive: true })
@@ -1124,18 +1124,26 @@ describe('DSH turn hooks (DeferPark, self-switch bypass, head_hook, and Nudge)',
     const betaNudgedBefore = orchestrator.board.member('beta')!.last_nudged_seq
     expect(betaNudgedBefore).toBeLessThan(headBeforeWorkers)
     const betaUserMsg = createUserMessage({
-      content: [{ type: 'text', text: '@beta beta slice' }],
+      content: [{ type: 'text', text: 'direct user prompt before relay' }],
       source: { kind: 'user' },
     })
     emitTurnStart(betaHandle, 1)
-    expect(
-      await runPreStep(betaHandle, {
-        turn: 1,
-        step: 1,
-        messages: [betaUserMsg],
-      }),
-    ).toEqual({ kind: 'enter', messages: [betaUserMsg] })
-    expect(orchestrator.board.member('beta')!.last_nudged_seq).toBe(betaNudgedBefore)
+    const betaTurn1Step = await runPreStep(betaHandle, {
+      turn: 1,
+      step: 1,
+      messages: [betaUserMsg],
+    })
+    expect(betaTurn1Step.kind).toBe('enter')
+    if (betaTurn1Step.kind !== 'enter') throw new Error('expected enter')
+    expect(betaTurn1Step.messages).toHaveLength(2)
+    expect(betaTurn1Step.messages[0]).toBe(betaUserMsg)
+    expect(betaTurn1Step.messages[1]?.content).toEqual([
+      {
+        type: 'text',
+        text: `[board] the latest message is #${String(headBeforeWorkers)} (you have read up to #${String(orchestrator.board.member('beta')!.last_read_seq)}). Read anything you have missed, and wait for messages when you have nothing left to do.`,
+      },
+    ])
+    expect(orchestrator.board.member('beta')!.last_nudged_seq).toBe(headBeforeWorkers)
 
     const gammaHandle = mock.agents.get(mock.activations[2]!.childId!)!
     const gammaRelayMsg = createUserMessage({

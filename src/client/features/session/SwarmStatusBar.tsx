@@ -6,6 +6,8 @@ import {
   deriveWorkerSurfaceSummary,
   resolveSwarmDisplayTitle,
 } from '@client/domain/swarm-surface-state'
+import { cx } from '@client/components/class-names'
+import primitives from '@client/components/primitives.module.css'
 import tokensCss from '@client/components/tokens.module.css'
 import css from './SwarmStatusBar.module.css'
 
@@ -30,29 +32,49 @@ export function SwarmStatusBar({
 
   return (
     <section
-      className={`${tokensCss['swarmTokens']} ${css['root']}`}
+      className={cx(tokensCss['swarmTokens'], primitives['shrink0'], css['root'])}
       data-testid="swarm-status-bar"
       aria-label={`${titleText} (${t('board.status.running')})`}
     >
-      <div className={css['body']}>
-        <div className={css['topRow']}>
-          <span className={css['pulseDot']} aria-hidden="true" />
-          <div className={css['titleGroup']}>
-            <span className={css['title']}>{titleText}</span>
-            <span className={css['countPill']}>
+      <div className={cx(primitives['col'], css['body'])}>
+        <div className={cx(primitives['row'], primitives['minW0'], css['topRow'])}>
+          <span className={cx(primitives['shrink0'], css['pulseDot'])} aria-hidden="true" />
+          <div className={cx(primitives['rowWrap'], primitives['grow'], css['titleGroup'])}>
+            <span className={cx(primitives['ellipsis'], css['title'])}>{titleText}</span>
+            <span
+              className={cx(
+                primitives['pill'],
+                primitives['shrink0'],
+                primitives['tabular'],
+                css['countPill'],
+              )}
+            >
               {`${String(summary.counts.working)}/${String(summary.counts.live)} ${t('dock.runningCount')}`}
             </span>
             {summary.coordinatorWaitingForWorkers ? (
-              <span className={css['waitingPill']}>{t('dock.coordinatorWaiting')}</span>
+              <span
+                className={cx(
+                  primitives['pill'],
+                  primitives['shrink0'],
+                  primitives['tabular'],
+                  css['waitingPill'],
+                )}
+              >
+                {t('dock.coordinatorWaiting')}
+              </span>
             ) : null}
           </div>
-          <button type="button" className={css['openBoardButton']} onClick={onOpenBoard}>
+          <button
+            type="button"
+            className={cx(primitives['shrink0'], primitives['focusRing'], css['openBoardButton'])}
+            onClick={onOpenBoard}
+          >
             {t('section.openBoard')}
           </button>
         </div>
 
-        <div className={css['bottomRow']}>
-          <div className={css['workers']}>
+        <div className={cx(primitives['rowWrap'], primitives['minW0'], css['bottomRow'])}>
+          <div className={cx(primitives['rowWrap'], css['workers'])}>
             {summary.liveWorkers.map((member) => {
               const canOpen = onOpenWorkerChat !== undefined && canOpenWorkerChat(member)
               const displayState = resolveMemberDisplayState(member)
@@ -62,20 +84,29 @@ export function SwarmStatusBar({
                   <button
                     key={member.name}
                     type="button"
-                    className={css['workerButton']}
+                    className={cx(
+                      primitives['pill'],
+                      primitives['mono'],
+                      primitives['focusRing'],
+                      css['workerButton'],
+                    )}
                     data-state={displayState}
                     title={`${t('dock.openWorker')}: @${member.name}`}
                     onClick={() => onOpenWorkerChat(member)}
                   >
-                    <span className={css['workerDot']} aria-hidden="true" />
+                    <span className={cx(primitives['dot'], css['workerDot'])} aria-hidden="true" />
                     <span>{`@${member.name}`}</span>
                     <span className={css['workerStateText']}>{stateLabel}</span>
                   </button>
                 )
               }
               return (
-                <span key={member.name} className={css['workerBadge']} data-state={displayState}>
-                  <span className={css['workerDot']} aria-hidden="true" />
+                <span
+                  key={member.name}
+                  className={cx(primitives['pill'], primitives['mono'], css['workerBadge'])}
+                  data-state={displayState}
+                >
+                  <span className={cx(primitives['dot'], css['workerDot'])} aria-hidden="true" />
                   <span>{`@${member.name}`}</span>
                   <span className={css['workerStateText']}>{stateLabel}</span>
                 </span>
@@ -83,7 +114,7 @@ export function SwarmStatusBar({
             })}
           </div>
 
-          <span className={css['latestLine']}>
+          <span className={cx(primitives['minW0'], primitives['ellipsis'], css['latestLine'])}>
             {latestPost !== null
               ? `${t('dock.latestPrefix')} #${String(latestPost.seq)} @${latestPost.agent}: ${latestPost.preview}`
               : t('dock.noPosts')}

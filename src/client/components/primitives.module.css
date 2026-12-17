@@ -1,0 +1,98 @@
+.row {
+  display: flex;
+  align-items: center;
+}
+
+.rowWrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.col {
+  display: flex;
+  flex-direction: column;
+}
+
+.inlineRow {
+  display: inline-flex;
+  align-items: center;
+}
+
+.minW0 {
+  min-width: 0;
+}
+
+.grow {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.shrink0 {
+  flex: none;
+}
+
+.ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.mono {
+  font-family: var(--swarm-font-code);
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+}
+
+.emptyBox {
+  padding: 18px 14px;
+  border-radius: var(--swarm-radius-md);
+  border: 0.5px dashed var(--swarm-border-2);
+  background: var(--swarm-surface-1);
+  color: var(--swarm-label-2);
+  font-size: 12px;
+  text-align: center;
+}
+
+.focusRing:focus-visible {
+  outline: 2px solid var(--swarm-accent);
+  outline-offset: 2px;
+}
+
+.focusRingTight:focus-visible {
+  outline: 2px solid var(--swarm-accent);
+  outline-offset: 1px;
+}
+
+.focusRingInset:focus-visible {
+  outline: 2px solid var(--swarm-accent);
+  outline-offset: -2px;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}

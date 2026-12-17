@@ -188,7 +188,7 @@ def main():
     mode.add_argument(
         "--live",
         action="store_true",
-        help="Run both qualified hosts with paid DeepSeek inference",
+        help="Run all qualified anchor hosts with paid DeepSeek inference",
     )
     parser.add_argument("--output", type=Path, help="New directory for live attempts")
     parser.add_argument(

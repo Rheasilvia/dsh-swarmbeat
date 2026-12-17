@@ -19,7 +19,7 @@
   margin: 2px 0 0;
   font-size: 12.5px;
   font-weight: 600;
-  color: var(--dsw-alias-label-primary, inherit);
+  color: var(--swarm-label-1);
 }
 
 .phrasing .mdHeading {
@@ -28,7 +28,7 @@
 
 .mdBold {
   font-weight: 600;
-  color: var(--dsw-alias-label-primary, inherit);
+  color: var(--swarm-label-1);
 }
 
 .mdList,
@@ -59,10 +59,10 @@
 .mdCodeBlock {
   margin: 0;
   padding: 8px 10px;
-  border-radius: var(--dsw-radius-sm, 6px);
-  border: 0.5px solid var(--dsw-alias-border-l1, rgba(128, 128, 128, 0.16));
-  background: var(--dsw-alias-markdown-code-block, rgba(128, 128, 128, 0.1));
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  border-radius: var(--swarm-radius-sm);
+  border: 0.5px solid var(--swarm-border-1);
+  background: var(--swarm-code-bg);
+  font-family: var(--swarm-font-code);
   font-size: 11.5px;
   line-height: 1.45;
   overflow-x: auto;
@@ -78,8 +78,8 @@
 .inlineCode {
   padding: 1px 4px;
   border-radius: 4px;
-  background: var(--dsw-alias-markdown-code-block, rgba(128, 128, 128, 0.14));
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  background: var(--swarm-code-bg);
+  font-family: var(--swarm-font-code);
   font-size: 11.5px;
   overflow-wrap: anywhere;
 }
@@ -117,7 +117,7 @@
   border-radius: 4px;
   background: var(--dsw-alias-bg-module-platform, transparent);
   color: var(--swarm-accent);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: var(--swarm-font-code);
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;

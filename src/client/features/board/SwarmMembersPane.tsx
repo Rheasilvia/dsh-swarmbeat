@@ -5,6 +5,8 @@ import {
   resolveMemberDisplayRole,
   resolveMemberDisplayState,
 } from '@client/domain/member-display'
+import { cx } from '@client/components/class-names'
+import primitives from '@client/components/primitives.module.css'
 import { useBoardActions, useBoardState } from './BoardViewContext.tsx'
 import css from './SwarmMembersPane.module.css'
 
@@ -17,7 +19,7 @@ export function SwarmMembersPane({ t }: SwarmMembersPaneProps) {
   const { onOpenWorkerChat } = useBoardActions()
 
   if (snapshot.members.length === 0) {
-    return <div className={css['emptyBox']}>{t('members.empty')}</div>
+    return <div className={primitives['emptyBox']}>{t('members.empty')}</div>
   }
 
   const groups = [
@@ -34,12 +36,16 @@ export function SwarmMembersPane({ t }: SwarmMembersPaneProps) {
   ] as const
 
   return (
-    <div className={css['membersStack']}>
+    <div className={cx(primitives['col'], primitives['minW0'], css['membersStack'])}>
       {groups.map((group) =>
         group.items.length === 0 ? null : (
-          <section key={group.key} className={css['membersGroup']} aria-label={group.label}>
+          <section
+            key={group.key}
+            className={cx(primitives['col'], primitives['minW0'], css['membersGroup'])}
+            aria-label={group.label}
+          >
             <h3 className={css['sectionHeading']}>{group.label}</h3>
-            <div className={css['membersList']}>
+            <div className={cx(primitives['col'], primitives['minW0'], css['membersList'])}>
               {group.items.map((member) => {
                 const canOpenChat = onOpenWorkerChat !== undefined && canOpenWorkerChat(member)
                 const badgeState = resolveMemberDisplayState(member)
@@ -47,39 +53,56 @@ export function SwarmMembersPane({ t }: SwarmMembersPaneProps) {
                 return (
                   <div
                     key={member.name}
-                    className={css['memberRow']}
+                    className={cx(primitives['col'], primitives['minW0'], css['memberRow'])}
                     data-killed={member.killed ? 'true' : undefined}
                   >
-                    <div className={css['memberPrimary']}>
+                    <div className={cx(primitives['rowWrap'], css['memberPrimary'])}>
                       {canOpenChat ? (
                         <button
                           type="button"
-                          className={css['memberLink']}
+                          className={cx(
+                            primitives['mono'],
+                            primitives['focusRing'],
+                            css['memberLink'],
+                          )}
                           onClick={() => onOpenWorkerChat(member)}
                         >
                           {`@${member.name}`}
                         </button>
                       ) : (
-                        <span className={css['memberStaticName']}>{`@${member.name}`}</span>
+                        <span className={cx(primitives['mono'], css['memberStaticName'])}>
+                          {`@${member.name}`}
+                        </span>
                       )}
-                      <span className={css['rolePill']}>{resolveMemberDisplayRole(member)}</span>
-                      <span className={css['statePill']} data-state={badgeState}>
+                      <span className={cx(primitives['pill'], css['rolePill'])}>
+                        {resolveMemberDisplayRole(member)}
+                      </span>
+                      <span
+                        className={cx(primitives['pill'], css['statePill'])}
+                        data-state={badgeState}
+                      >
                         {t(`state.${badgeState}`)}
                       </span>
                       {member.fork_of !== null ? (
-                        <span className={css['metaTag']}>
+                        <span className={cx(primitives['pill'], css['metaTag'])}>
                           {`${t('members.forkOf')} @${member.fork_of}`}
                         </span>
                       ) : null}
                     </div>
-                    <div className={css['memberFacts']}>
+                    <div
+                      className={cx(
+                        primitives['rowWrap'],
+                        primitives['tabular'],
+                        css['memberFacts'],
+                      )}
+                    >
                       <span>{`${t('members.model')}: ${member.model || '—'}`}</span>
                       <span>{`${t('members.workspace')}: ${member.workspace?.kind ?? 'inherit'}`}</span>
                       <span>{`${t('members.read')}: #${String(member.read)}`}</span>
                       <span>{`${t('members.lastPost')}: ${member.last_post || '—'}`}</span>
                     </div>
                     {latestMemberPost !== undefined ? (
-                      <p className={css['memberPreview']}>
+                      <p className={cx(primitives['ellipsis'], css['memberPreview'])}>
                         {`#${String(latestMemberPost.seq)} ${latestMemberPost.text.replace(/\s+/gu, ' ').trim()}`}
                       </p>
                     ) : null}

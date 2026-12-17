@@ -18,6 +18,18 @@
   --swarm-border-1: var(--dsw-alias-border-l1, rgba(128, 128, 128, 0.14));
   --swarm-border-2: var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.24));
   --swarm-border-3: var(--dsw-alias-border-l3, rgba(128, 128, 128, 0.36));
+  --swarm-label-1: var(--dsw-alias-label-primary, inherit);
+  --swarm-label-2: var(--dsw-alias-label-secondary, inherit);
+  --swarm-label-3: var(--dsw-alias-label-tertiary, inherit);
+  --swarm-label-caption: var(--dsw-alias-label-caption, inherit);
+  --swarm-hover: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.14));
+  --swarm-hover-accent: var(--dsw-alias-interactive-bg-hover, rgba(77, 107, 254, 0.14));
+  --swarm-surface-platform: var(--dsw-alias-bg-module-platform, rgba(128, 128, 128, 0.14));
+  --swarm-track-bg: var(--dsw-alias-bg-module-platform, rgba(128, 128, 128, 0.28));
+  --swarm-radius-sm: var(--dsw-radius-sm, 6px);
+  --swarm-radius-md: var(--dsw-radius-md, 8px);
+  --swarm-radius-xl: var(--dsw-radius-xl, 12px);
+  --swarm-code-bg: var(--dsw-alias-markdown-code-block, rgba(128, 128, 128, 0.1));
   --swarm-font-code: var(
     --ds-font-family-code,
     ui-monospace,

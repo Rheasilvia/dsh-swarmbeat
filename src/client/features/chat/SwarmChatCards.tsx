@@ -2,6 +2,8 @@ import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { useState } from 'react'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import { SwarmGlyph } from '@client/components/SwarmIcons'
+import { cx } from '@client/components/class-names'
+import primitives from '@client/components/primitives.module.css'
 import tokensCss from '@client/components/tokens.module.css'
 import css from './SwarmChatCards.module.css'
 import {
@@ -51,33 +53,39 @@ export function SwarmCommandCard({ node, t }: SwarmCommandCardProps) {
 
   return (
     <div
-      className={`${tokensCss['swarmTokens']} ${css['cardRow']}`}
+      className={cx(tokensCss['swarmTokens'], primitives['col'], css['cardRow'])}
       data-testid="swarm-command-card"
       data-state={state}
     >
       <button
         type="button"
-        className={css['rowButton']}
+        className={cx(primitives['row'], primitives['focusRing'], css['rowButton'])}
         disabled={!canExpand}
         aria-expanded={canExpand ? expanded : undefined}
         onClick={() => {
           if (canExpand) setExpanded((prev) => !prev)
         }}
       >
-        <span className={css['iconBox']}>
+        <span className={cx(primitives['shrink0'], css['iconBox'])}>
           <SwarmGlyph size={14} />
         </span>
-        <span className={css['cardTitle']}>{t('chat.commandTitle')}</span>
-        <span className={css['cardSummary']}>
+        <span className={cx(primitives['shrink0'], css['cardTitle'])}>
+          {t('chat.commandTitle')}
+        </span>
+        <span className={cx(primitives['grow'], primitives['ellipsis'], css['cardSummary'])}>
           {goalPreview.length > 0
             ? goalPreview
             : state === 'ok'
               ? t('chat.commandHint')
               : statusText}
         </span>
-        <span className={css['cardState']}>{statusText}</span>
+        <span className={cx(primitives['pill'], primitives['shrink0'], css['cardState'])}>
+          {statusText}
+        </span>
       </button>
-      {expanded && canExpand ? <pre className={css['detailsPre']}>{detailText}</pre> : null}
+      {expanded && canExpand ? (
+        <pre className={cx(primitives['mono'], css['detailsPre'])}>{detailText}</pre>
+      ) : null}
     </div>
   )
 }
@@ -112,28 +120,34 @@ export function SwarmToolCard({ phase, toolName, block, t }: SwarmToolCardProps)
 
   return (
     <div
-      className={`${tokensCss['swarmTokens']} ${css['cardRow']}`}
+      className={cx(tokensCss['swarmTokens'], primitives['col'], css['cardRow'])}
       data-testid={`swarm-tool-card-${toolName}`}
       data-state={state}
     >
       <button
         type="button"
-        className={css['rowButton']}
+        className={cx(primitives['row'], primitives['focusRing'], css['rowButton'])}
         disabled={!canExpand}
         aria-expanded={canExpand ? expanded : undefined}
         onClick={() => {
           if (canExpand) setExpanded((prev) => !prev)
         }}
       >
-        <span className={css['iconBox']}>
+        <span className={cx(primitives['shrink0'], css['iconBox'])}>
           <SwarmGlyph size={14} />
         </span>
-        <span className={css['cardTitle']}>{t(resolveToolTitleKey(toolName))}</span>
-        <span className={css['cardSummary']}>{summary}</span>
-        <span className={css['cardState']}>{t(resolveToolStateKey(state))}</span>
+        <span className={cx(primitives['shrink0'], css['cardTitle'])}>
+          {t(resolveToolTitleKey(toolName))}
+        </span>
+        <span className={cx(primitives['grow'], primitives['ellipsis'], css['cardSummary'])}>
+          {summary}
+        </span>
+        <span className={cx(primitives['pill'], primitives['shrink0'], css['cardState'])}>
+          {t(resolveToolStateKey(state))}
+        </span>
       </button>
       {expanded && canExpand ? (
-        <pre className={css['detailsPre']}>
+        <pre className={cx(primitives['mono'], css['detailsPre'])}>
           {outputText.length > 0 ? outputText : (rawArgs ?? '')}
         </pre>
       ) : null}

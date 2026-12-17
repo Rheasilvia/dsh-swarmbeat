@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { runInNewContext } from 'node:vm'
+import { gzipSync } from 'node:zlib'
 import { transform } from 'lightningcss'
 import { describe, expect, it } from 'vitest'
 import * as zod from 'zod'
@@ -32,6 +33,7 @@ describe('built DSH bundles', () => {
     expect(existsSync(clientBundlePath)).toBe(true)
 
     const bundleSource = readFileSync(clientBundlePath, 'utf8')
+    expect(bundleSource).toMatch(/__ModuleLoader__\.load\(\{id:[`'"]dsh-swarmbeat[`'"]/)
     expect(bundleSource).not.toContain('node:fs')
     expect(bundleSource).not.toContain('node:child_process')
     expect(bundleSource).not.toContain('ZodObject')
@@ -52,7 +54,33 @@ describe('built DSH bundles', () => {
       },
     }
 
-    runInNewContext(bundleSource, { window: mockWindow })
+    const appendedStyles: Array<{
+      readonly dataset: Record<string, string>
+      textContent: string
+      removed: boolean
+    }> = []
+    const mockDocument = {
+      createElement: () => ({
+        dataset: {} as Record<string, string>,
+        textContent: '',
+        removed: false,
+        remove() {
+          this.removed = true
+        },
+      }),
+      head: {
+        appendChild(node: {
+          readonly dataset: Record<string, string>
+          textContent: string
+          removed: boolean
+        }) {
+          appendedStyles.push(node)
+          return node
+        },
+      },
+    }
+
+    runInNewContext(bundleSource, { window: mockWindow, document: mockDocument })
 
     expect(registrations.map((entry) => entry.id)).toEqual(['dsh-swarmbeat'])
     const [registered] = registrations
@@ -111,14 +139,63 @@ describe('built DSH bundles', () => {
 
     const metadata = registered.meta?.()
     expect(metadata?.stylesheets).toBeDefined()
+    const stylesheetKeys = Object.keys(metadata?.stylesheets ?? {})
+    expect(stylesheetKeys[0]).toBe('src/client/components/tokens.module.css')
+    expect(stylesheetKeys[1]).toBe('src/client/components/primitives.module.css')
+
+    const seenExportedClasses = new Map<string, string>()
+    const cssFiles: string[] = []
+    const collectCssModules = (dir: string): void => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const fullPath = join(dir, entry.name)
+        if (entry.isDirectory()) {
+          collectCssModules(fullPath)
+          continue
+        }
+        if (entry.isFile() && entry.name.endsWith('.module.css')) {
+          cssFiles.push(fullPath)
+        }
+      }
+    }
+    collectCssModules(resolve(process.cwd(), 'src/client'))
+    expect(cssFiles.length).toBeGreaterThanOrEqual(20)
+
+    const rootDir = process.cwd()
+    for (const fullPath of cssFiles.sort()) {
+      const relPath = fullPath.slice(rootDir.length + 1).replaceAll('\\', '/')
+      const compiled = transform({
+        filename: relPath,
+        code: readFileSync(fullPath),
+        cssModules: { pattern: '[hash]_[local]' },
+        minify: true,
+      })
+      const compiledText = compiled.code.toString()
+      const shippedText = metadata?.stylesheets?.[relPath]?.text()
+      if (shippedText !== undefined) {
+        expect(shippedText, relPath).toBe(compiledText)
+      }
+      const exportedNames = Object.values(compiled.exports ?? {}).map((item) => item.name)
+      expect(new Set(exportedNames).size, `${relPath} duplicate local exports`).toBe(
+        exportedNames.length,
+      )
+      if (relPath === 'src/client/components/primitives.module.css') {
+        expect(exportedNames.length).toBeGreaterThan(10)
+      }
+      for (const exportedName of exportedNames) {
+        expect(exportedName.length, `${relPath} empty export`).toBeGreaterThan(0)
+        expect(
+          compiledText.includes(`.${exportedName}`) ||
+            compiledText.includes(`@keyframes ${exportedName}`),
+          `${relPath} missing ${exportedName}`,
+        ).toBe(true)
+        const prevOwner = seenExportedClasses.get(exportedName)
+        expect(prevOwner, `${exportedName} collided with ${prevOwner}`).toBeUndefined()
+        seenExportedClasses.set(exportedName, relPath)
+      }
+    }
+
     const iconPath = 'src/client/components/SwarmIcons.module.css'
-    const iconSheet = transform({
-      filename: iconPath,
-      code: readFileSync(iconPath),
-      cssModules: { pattern: '[hash]_[local]' },
-      minify: true,
-    })
-    expect(metadata?.stylesheets?.[iconPath]?.text()).toBe(iconSheet.code.toString())
+    expect(metadata?.stylesheets?.[iconPath]).toBeDefined()
     const cssEntries = Object.values(metadata?.stylesheets ?? {})
     expect(cssEntries.length).toBeGreaterThan(0)
     const firstCss = cssEntries[0]?.text() ?? ''
@@ -128,24 +205,69 @@ describe('built DSH bundles', () => {
       .map((sheet) => sheet.text())
       .join('')
     expect(styles.includes('var(--swarm-glyph)')).toBe(true)
+
+    const cleanups: Array<() => void> = []
+    const injectedDeps: string[][] = []
+    const applyFn = exportsObject['apply'] as (ctx: unknown) => void
+    const mockCtx = {
+      effect(fn: () => (() => void) | void) {
+        const dispose = fn()
+        if (typeof dispose === 'function') cleanups.push(dispose)
+      },
+      locale: {
+        register: () => () => undefined,
+        bind: () => (key: string) => key,
+      },
+      slots: {
+        inject: (_name: string, fn: () => () => void) => fn(),
+        register: () => () => undefined,
+      },
+      inject(deps: readonly string[], _fn: (scope: unknown) => void) {
+        injectedDeps.push([...deps])
+        return () => undefined
+      },
+    }
+    applyFn(mockCtx)
+    expect(injectedDeps.flat()).not.toContain('modules')
+    expect(appendedStyles).toHaveLength(0)
+    for (const cleanup of cleanups) cleanup()
   })
 
   it('builds non-empty host ESM bundles for index, tools, and commands', () => {
     expect(readdirSync(resolve(process.cwd(), 'lib')).sort()).toEqual([
       'client.js',
-      'client.js.map',
       'commands.js',
-      'commands.js.map',
       'index.js',
-      'index.js.map',
       'tools.js',
-      'tools.js.map',
       'types',
     ])
+    const commandsSource = readFileSync(resolve(process.cwd(), 'lib/commands.js'), 'utf8')
+    expect(commandsSource).not.toContain('SwarmOverviewViewSchema')
+    expect(commandsSource).not.toContain('as_of_seq')
+
     for (const rel of ['lib/index.js', 'lib/tools.js', 'lib/commands.js']) {
       const fullPath = resolve(process.cwd(), rel)
       expect(existsSync(fullPath)).toBe(true)
       expect(statSync(fullPath).size).toBeGreaterThan(100)
+    }
+  })
+
+  it('keeps built bundle raw and gzip sizes within budgets', () => {
+    const budgets: ReadonlyArray<{
+      readonly path: string
+      readonly maxRawBytes: number
+      readonly maxGzipBytes: number
+    }> = [
+      { path: 'lib/index.js', maxRawBytes: 270_000, maxGzipBytes: 76_000 },
+      { path: 'lib/client.js', maxRawBytes: 265_000, maxGzipBytes: 68_000 },
+      { path: 'lib/commands.js', maxRawBytes: 2_000, maxGzipBytes: 1_000 },
+      { path: 'lib/tools.js', maxRawBytes: 256, maxGzipBytes: 256 },
+    ]
+    for (const budget of budgets) {
+      const content = readFileSync(resolve(process.cwd(), budget.path))
+      const gzipped = gzipSync(content, { level: 9 })
+      expect(content.length, `${budget.path} raw bytes`).toBeLessThanOrEqual(budget.maxRawBytes)
+      expect(gzipped.length, `${budget.path} gzip bytes`).toBeLessThanOrEqual(budget.maxGzipBytes)
     }
   })
 
@@ -166,7 +288,7 @@ describe('built DSH bundles', () => {
       const mapPath = join(typesDir, `${entry}.d.ts.map`)
       expect(existsSync(dtsPath)).toBe(true)
       expect(statSync(dtsPath).size).toBeGreaterThan(0)
-      expect(existsSync(mapPath)).toBe(true)
+      expect(existsSync(mapPath)).toBe(false)
     }
 
     const dtsFiles: string[] = []
@@ -208,8 +330,8 @@ describe('built DSH bundles', () => {
     }
   })
 
-  it('imports only 0.2.2-rc.5-compatible named exports from @deepseek-ai/dsh-session in built bundles', () => {
-    const allowedNamedImports = new Set([
+  it('imports only 0.3.x-supported named exports from @deepseek-ai/dsh-session and @deepseek-ai/dsh-session-store in built bundles', () => {
+    const allowedSessionImports = new Set([
       'KNOWN_SESSION_EVENT_TYPES',
       'SESSION_FORMAT_VERSION',
       'SessionLogOffset',
@@ -217,29 +339,60 @@ describe('built DSH bundles', () => {
       'TOOL_NOT_STARTED',
       'TOOL_OUTCOME_UNKNOWN',
       'ToolCallRecovery',
+      'buildSessionHeader',
+      'checkSessionLog',
       'deriveEventMessage',
       'foldSurface',
     ])
+    const allowedSessionStoreImports = new Set([
+      'appendPluginRecord',
+      'foldSurface',
+      'pluginRecordOf',
+      'validateSessionLog',
+    ])
+    const commandsSource = readFileSync(resolve(process.cwd(), 'lib/commands.js'), 'utf8')
+    expect(commandsSource).not.toContain('SwarmOverviewViewSchema')
+    expect(commandsSource).not.toContain('as_of_seq')
+
+    const parseSpecifiers = (block: string) =>
+      block
+        .split(',')
+        .map(
+          (token) =>
+            token
+              .trim()
+              .split(/\s+as\s+/u)[0]
+              ?.trim() ?? '',
+        )
+        .filter((token) => token.length > 0)
+
     for (const rel of ['lib/index.js', 'lib/tools.js', 'lib/commands.js']) {
       const source = readFileSync(resolve(process.cwd(), rel), 'utf8')
-      const namedImports = [
+      const sessionMatches = [
+        ...source.matchAll(/import\s*\{([^}]+)\}\s*from\s*["']@deepseek-ai\/dsh-session["'];?/g),
+      ]
+      const storeMatches = [
         ...source.matchAll(
-          /^\s*import\s*\{([^}]+)\}\s*from\s*["']@deepseek-ai\/dsh-session["'];?/gm,
+          /import\s*\{([^}]+)\}\s*from\s*["']@deepseek-ai\/dsh-session-store["'];?/g,
         ),
       ]
-      for (const match of namedImports) {
-        const specifiers = (match[1] ?? '')
-          .split(',')
-          .map(
-            (token) =>
-              token
-                .trim()
-                .split(/\s+as\s+/u)[0]
-                ?.trim() ?? '',
+      if (rel === 'lib/index.js') {
+        expect(sessionMatches.length).toBeGreaterThan(0)
+        expect(storeMatches.length).toBeGreaterThan(0)
+      }
+      for (const match of sessionMatches) {
+        for (const specifier of parseSpecifiers(match[1] ?? '')) {
+          expect(allowedSessionImports.has(specifier), `${rel} dsh-session: ${specifier}`).toBe(
+            true,
           )
-          .filter((token) => token.length > 0)
-        for (const specifier of specifiers) {
-          expect(allowedNamedImports.has(specifier), `${rel}: ${specifier}`).toBe(true)
+        }
+      }
+      for (const match of storeMatches) {
+        for (const specifier of parseSpecifiers(match[1] ?? '')) {
+          expect(
+            allowedSessionStoreImports.has(specifier),
+            `${rel} dsh-session-store: ${specifier}`,
+          ).toBe(true)
         }
       }
     }

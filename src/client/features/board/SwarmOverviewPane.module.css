@@ -1,14 +1,11 @@
 .overviewStack {
-  display: flex;
-  flex-direction: column;
   gap: 10px;
-  min-width: 0;
 }
 
 .staleBanner {
   display: block;
   padding: 8px 12px;
-  border-radius: var(--dsw-radius-md, 8px);
+  border-radius: var(--swarm-radius-md);
   border: 0.5px solid var(--swarm-warn);
   background: color-mix(in srgb, var(--swarm-warn) 12%, transparent);
   color: inherit;
@@ -19,44 +16,30 @@
 .derivedBanner {
   display: block;
   padding: 7px 11px;
-  border-radius: var(--dsw-radius-md, 8px);
-  border: 0.5px solid var(--dsw-alias-border-l1, rgba(128, 128, 128, 0.2));
-  background: var(--dsw-alias-bg-module-platform, rgba(128, 128, 128, 0.08));
-  color: var(--dsw-alias-label-secondary, inherit);
+  border-radius: var(--swarm-radius-md);
+  border: 0.5px solid var(--swarm-border-1);
+  background: var(--swarm-surface-platform);
+  color: var(--swarm-label-2);
   font-size: 11px;
   font-weight: 500;
 }
 
 .errorBox {
   padding: 12px;
-  border-radius: var(--dsw-radius-md, 8px);
+  border-radius: var(--swarm-radius-md);
   border: 0.5px solid var(--swarm-error);
   background: color-mix(in srgb, var(--swarm-error) 10%, transparent);
   font-size: 12px;
 }
 
-.emptyBox {
-  padding: 18px 14px;
-  border-radius: var(--dsw-radius-md, 8px);
-  border: 0.5px dashed var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.24));
-  background: var(--dsw-alias-bg-layer-1, rgba(128, 128, 128, 0.03));
-  color: var(--dsw-alias-label-secondary, inherit);
-  font-size: 12px;
-  text-align: center;
-}
-
 .overviewCard {
   padding: 12px 14px;
-  border-radius: var(--dsw-radius-md, 8px);
-  border: 0.5px solid var(--dsw-alias-border-l1, rgba(128, 128, 128, 0.18));
-  background: var(--dsw-alias-bg-layer-1, rgba(128, 128, 128, 0.04));
-  min-width: 0;
+  border-radius: var(--swarm-radius-md);
+  border: 0.5px solid var(--swarm-border-1);
+  background: var(--swarm-surface-1);
 }
 
 .overviewHeader {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
   justify-content: space-between;
   gap: 8px;
 }
@@ -71,14 +54,11 @@
 .phasePill,
 .statePill,
 .metaTag {
-  display: inline-flex;
-  align-items: center;
   padding: 2px 7px;
-  border-radius: 999px;
   font-size: 10.5px;
   font-weight: 600;
-  background: var(--dsw-alias-bg-module-platform, rgba(128, 128, 128, 0.14));
-  color: var(--dsw-alias-label-secondary, inherit);
+  background: var(--swarm-surface-platform);
+  color: var(--swarm-label-2);
 }
 
 .statePill[data-state='done'] {
@@ -103,8 +83,8 @@
 }
 
 .statePill[data-state='queued'] {
-  background: var(--dsw-alias-bg-module-platform, rgba(128, 128, 128, 0.14));
-  color: var(--dsw-alias-label-secondary, inherit);
+  background: var(--swarm-surface-platform);
+  color: var(--swarm-label-2);
 }
 
 .overviewHeadline {
@@ -118,66 +98,48 @@
   margin: 0;
   font-size: 12px;
   line-height: 1.55;
-  color: var(--dsw-alias-label-secondary, inherit);
+  color: var(--swarm-label-2);
   text-wrap: pretty;
 }
 
 .overviewAsOf {
   margin-top: 8px;
   font-size: 11px;
-  color: var(--dsw-alias-label-tertiary, inherit);
-  font-variant-numeric: tabular-nums;
+  color: var(--swarm-label-3);
 }
 
 .overviewSection {
-  display: flex;
-  flex-direction: column;
   gap: 6px;
-  min-width: 0;
 }
 
 .sectionHeading {
   margin: 0;
   font-size: 12px;
   font-weight: 600;
-  color: var(--dsw-alias-label-secondary, inherit);
+  color: var(--swarm-label-2);
 }
 
 .overviewGrid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
   gap: 8px;
-  min-width: 0;
 }
 
 .subCard {
   padding: 10px 12px;
-  border-radius: var(--dsw-radius-md, 8px);
-  border: 0.5px solid var(--dsw-alias-border-l1, rgba(128, 128, 128, 0.18));
-  background: var(--dsw-alias-bg-layer-1, rgba(128, 128, 128, 0.04));
-  min-width: 0;
+  border-radius: var(--swarm-radius-md);
+  border: 0.5px solid var(--swarm-border-1);
+  background: var(--swarm-surface-1);
 }
 
 .subCardHead {
-  display: flex;
-  align-items: center;
   justify-content: space-between;
   gap: 6px;
   margin-bottom: 4px;
 }
 
 .subCardIdentity {
-  display: inline-flex;
-  align-items: center;
   gap: 6px;
-  min-width: 0;
-}
-
-.agentDot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  flex: none;
 }
 
 .subCardTitle {
@@ -188,27 +150,22 @@
   margin: 0;
   font-size: 12px;
   line-height: 1.5;
-  color: var(--dsw-alias-label-secondary, inherit);
+  color: var(--swarm-label-2);
   text-wrap: pretty;
 }
 
 .subCardActions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
   gap: 6px;
   margin-top: 8px;
 }
 
 .subCardActionBtn {
   padding: 2px 7px;
-  border-radius: 999px;
   border: 0.5px solid var(--swarm-border-2);
   background: var(--dsw-alias-bg-layer-2, transparent);
   color: var(--swarm-accent);
   font-size: 11px;
   font-weight: 600;
-  font-variant-numeric: tabular-nums;
   cursor: pointer;
   transition-property: background-color;
   transition-duration: 120ms;
@@ -216,12 +173,7 @@
 }
 
 .subCardActionBtn:hover {
-  background: var(--dsw-alias-interactive-bg-hover, rgba(77, 107, 254, 0.14));
-}
-
-.subCardActionBtn:focus-visible {
-  outline: 2px solid var(--swarm-accent);
-  outline-offset: 2px;
+  background: var(--swarm-hover-accent);
 }
 
 .simpleList {

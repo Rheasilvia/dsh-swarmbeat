@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import prettier from 'prettier'
 import { describe, expect, it } from 'vitest'
@@ -20,11 +21,11 @@ async function loadWorkflow(path: string): Promise<string> {
   return source.replaceAll('\r\n', '\n')
 }
 
-function block(source: string, indent: number, key: string): string {
+function optionalBlock(source: string, indent: number, key: string): string | undefined {
   const lines = source.split('\n')
   const prefix = ' '.repeat(indent) + key + ':'
   const start = lines.findIndex((line) => line === prefix || line.startsWith(prefix + ' '))
-  if (start < 0) throw new Error(`Missing YAML block "${key}" at indent ${String(indent)}`)
+  if (start < 0) return undefined
   const out = [lines[start] ?? '']
   for (let i = start + 1; i < lines.length; i++) {
     const line = lines[i] ?? ''
@@ -37,16 +38,127 @@ function block(source: string, indent: number, key: string): string {
   return out.join('\n').trimEnd()
 }
 
+function block(source: string, indent: number, key: string): string {
+  const found = optionalBlock(source, indent, key)
+  if (found === undefined)
+    throw new Error(`Missing YAML block "${key}" at indent ${String(indent)}`)
+  return found
+}
+
+function stripCommentLines(yaml: string): string {
+  return yaml.replace(/^\s*#.*$/gm, '')
+}
+
+function stripSingleQuoted(expr: string): string {
+  return expr.replace(/'(?:''|[^'])*'/g, '')
+}
+
+function findDisallowedContexts(text: string, contexts: readonly string[]): string[] {
+  const pattern = new RegExp(`(?<![.\\w-])(${contexts.join('|')})\\.`, 'g')
+  const found = new Set<string>()
+  for (const match of text.matchAll(pattern)) {
+    const ctx = match[1]
+    if (ctx) found.add(ctx)
+  }
+  return [...found]
+}
+
+function findDisallowedInExpressions(yamlBlock: string, contexts: readonly string[]): string[] {
+  const found = new Set<string>()
+  for (const match of stripCommentLines(yamlBlock).matchAll(/\$\{\{([\s\S]*?)\}\}/g)) {
+    for (const ctx of findDisallowedContexts(stripSingleQuoted(match[1] ?? ''), contexts)) {
+      found.add(ctx)
+    }
+  }
+  return [...found]
+}
+
+function findInvalidWorkflowExpressions(file: string, source: string): string[] {
+  const violations: string[] = []
+  const topEnv = optionalBlock(source, 0, 'env')
+  if (topEnv) {
+    for (const ctx of findDisallowedInExpressions(topEnv, [
+      'runner',
+      'steps',
+      'job',
+      'jobs',
+      'needs',
+      'strategy',
+      'matrix',
+    ])) {
+      violations.push(`${file}: top-level env references disallowed context "${ctx}"`)
+    }
+  }
+
+  const jobsBlock = optionalBlock(source, 0, 'jobs')
+  if (!jobsBlock) return violations
+  for (const match of jobsBlock.matchAll(/^  ([A-Za-z_][A-Za-z0-9_-]*):/gm)) {
+    const jobId = match[1]
+    if (!jobId) continue
+    const jobBlock = block(jobsBlock, 2, jobId)
+    const jobEnv = optionalBlock(jobBlock, 4, 'env')
+    if (jobEnv) {
+      for (const ctx of findDisallowedInExpressions(jobEnv, ['runner', 'steps', 'job', 'jobs'])) {
+        violations.push(`${file}: jobs.${jobId}.env references disallowed context "${ctx}"`)
+      }
+    }
+    const jobIf = optionalBlock(jobBlock, 4, 'if')
+    if (jobIf) {
+      const expr = stripSingleQuoted(stripCommentLines(jobIf).replace(/^\s*if:\s*/, ''))
+      for (const ctx of findDisallowedContexts(expr, [
+        'runner',
+        'steps',
+        'job',
+        'jobs',
+        'secrets',
+        'env',
+        'strategy',
+        'matrix',
+      ])) {
+        violations.push(`${file}: jobs.${jobId}.if references disallowed context "${ctx}"`)
+      }
+    }
+  }
+  return violations
+}
+
 const packageManifest = z
   .object({
     name: z.literal('dsh-swarmbeat'),
     version: z.string(),
     engines: z.object({ dsh: z.string() }),
+    scripts: z.object({ check: z.string() }),
   })
   .parse(JSON.parse(readFileSync('package.json', 'utf8')))
 
 describe('GitHub Actions candidate and release workflow contracts', () => {
-  it('deduplicates Check SwarmBeat runs and runs read-only host-smoke on candidate.yml anchors', async () => {
+  it('validates the shared setup-pnpm and run-checks composite actions against package.json#scripts.check', async () => {
+    const setupSource = await loadWorkflow('.github/actions/setup-pnpm/action.yml')
+
+    expect(setupSource).toContain('using: composite')
+    expect(setupSource).toContain('uses: actions/setup-node@v7.0.0')
+    expect(setupSource).toContain('npm install --global "pnpm@${{ inputs.pnpm-version }}"')
+    expect(setupSource).not.toMatch(/npm install[^\n]*--ignore-scripts[^\n]*pnpm@/)
+    expect(setupSource).toContain('uses: actions/cache@v6.1.0')
+    expect(setupSource).toContain(
+      'pnpm install --frozen-lockfile --ignore-scripts --prefer-offline',
+    )
+
+    expect(existsSync('.github/scripts/run-parallel.sh')).toBe(true)
+    const runChecksSource = await loadWorkflow('.github/actions/run-checks/action.yml')
+    expect(runChecksSource).toContain('using: composite')
+    expect(runChecksSource).toContain('bash .github/scripts/run-parallel.sh')
+    const checkSegments = packageManifest.scripts.check
+      .split('&&')
+      .map((part) => part.trim())
+      .filter(Boolean)
+    expect(checkSegments.length).toBeGreaterThanOrEqual(8)
+    for (const segment of checkSegments) {
+      expect(runChecksSource).toContain(segment)
+    }
+  })
+
+  it('routes Check SwarmBeat through changes into parallel check and read-only host-smoke', async () => {
     const source = await loadWorkflow('.github/workflows/check.yml')
 
     expect(block(source, 0, 'permissions')).toBe('permissions:\n  contents: read')
@@ -60,16 +172,36 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
     const concurrency = block(source, 0, 'concurrency')
     expect(concurrency).toContain('cancel-in-progress:')
 
+    const changes = block(source, 2, 'changes')
+    expect(changes).toContain('fetch-depth: 2')
+    expect(changes).toContain('code: ${{ steps.filter.outputs.code }}')
+    expect(changes).toContain('docs\\/DETAIL.*\\.md')
+
     const check = block(source, 2, 'check')
-    expect(check).toContain('pnpm run check')
+    expect(check).toContain('    needs: changes')
+    expect(check).toContain('    if: ${{ !cancelled() }}')
+    expect(check).toContain('uses: ./.github/actions/setup-pnpm')
+    expect(check).toContain("if: needs.changes.outputs.code == 'false'")
+    expect(check).toContain(
+      'pnpm run verify:no-comments && pnpm run format:check && pnpm exec vitest run tests/integration/docs.test.ts',
+    )
+    expect(check).toContain("if: needs.changes.outputs.code != 'false'")
+    expect(check).toContain('uses: ./.github/actions/run-checks')
 
     const hostSmoke = block(source, 2, 'host-smoke')
-    expect(hostSmoke).toContain('    needs: check')
+    expect(hostSmoke).toContain('    needs: changes')
+    expect(hostSmoke).toContain("    if: needs.changes.outputs.code == 'true'")
+    expect(hostSmoke).toContain('uses: ./.github/actions/setup-pnpm')
+    expect(hostSmoke).toContain('actions/cache@v6.1.0')
     expect(hostSmoke).toContain('.github/workflows/candidate.yml')
     expect(hostSmoke).toContain('dsh-profiles.ts')
     expect(hostSmoke).toContain('dsh-compatibility.ts')
     expect(hostSmoke).toContain('test:pack-smoke')
+    expect(hostSmoke).toContain('DSH_BIN=')
     expect(hostSmoke).not.toContain('0.4.0-rc.1')
+    expect(hostSmoke).not.toContain('0.2.2-rc.5')
+    expect(hostSmoke).not.toMatch(/\bdsh-profiles-rc\b/)
+    expect(hostSmoke).not.toMatch(/\binstall-rc\b/)
 
     const candidateSource = await loadWorkflow('.github/workflows/candidate.yml')
     for (const match of candidateSource.matchAll(
@@ -79,7 +211,7 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
     }
   })
 
-  it('enforces read-only 2-RC 12-run verification and reusable outputs in candidate.yml', async () => {
+  it('enforces read-only 0.3.x 6-run verification across split web/desktop matrices in candidate.yml', async () => {
     const source = await loadWorkflow('.github/workflows/candidate.yml')
 
     expect(block(source, 0, 'permissions')).toBe('permissions:\n  contents: read')
@@ -89,6 +221,7 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
     expect(triggers).toContain('  workflow_dispatch:')
     expect(triggers).toContain('  pull_request:')
     expect(triggers).toContain('types: [labeled]')
+    expect(triggers).toContain('bypass_host_cache:')
 
     const concurrency = block(source, 0, 'concurrency')
     expect(concurrency).toContain('cancel-in-progress:')
@@ -98,26 +231,20 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
     expect(pack).toContain(
       "if: github.event_name != 'pull_request' || github.event.label.name == 'verify-candidate'",
     )
+    expect(pack).toContain('uses: ./.github/actions/setup-pnpm')
+    expect(pack).toContain('uses: ./.github/actions/run-checks')
+    expect(pack).toContain('hosts: ${{ steps.freeze.outputs.hosts }}')
+
     const callOutputs = block(triggers, 4, 'outputs')
     for (const name of ['version', 'archive', 'sha256']) {
       expect(callOutputs).toContain(`value: \${{ jobs.pack.outputs.${name} }}`)
     }
 
-    const clients = block(source, 2, 'clients')
-    expect(clients).toContain('    needs: pack')
-    expect(clients).toContain('      fail-fast: false')
-    expect(clients).toContain('        os: [ubuntu-24.04, macos-15, windows-2025]')
-
     const hosts = [
-      ...clients.matchAll(/- key: (\S+)\n\s+version: (\S+)\n\s+revision: ([0-9a-f]{40})/g),
+      ...source.matchAll(/- key: (\S+)\n\s+version: (\S+)\n\s+revision: ([0-9a-f]{40})/g),
     ].map((match) => ({ key: match[1] ?? '', version: match[2] ?? '', revision: match[3] ?? '' }))
 
     expect(hosts).toEqual([
-      {
-        key: 'rc',
-        version: '0.2.2-rc.5',
-        revision: '9c2670d3bce5275e0d1610272958121af87787bb',
-      },
       {
         key: 'rc3',
         version: '0.3.0-rc.3',
@@ -130,18 +257,42 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
         host.version,
       ).toBe(true)
     }
-    expect(3 * hosts.length * 2).toBe(12)
+    expect(
+      semver.satisfies('0.2.2-rc.5', packageManifest.engines.dsh, { includePrerelease: true }),
+    ).toBe(false)
+    expect(
+      semver.satisfies('0.4.0-rc.1', packageManifest.engines.dsh, { includePrerelease: true }),
+    ).toBe(false)
+    expect(3 * hosts.length * 2).toBe(6)
 
-    expect(clients).toContain(
-      'npm install --ignore-scripts --prefix ../rc @deepseek-ai/dsh@0.2.2-rc.5',
+    const web = block(source, 2, 'web')
+    expect(web).toContain('    needs: pack')
+    expect(web).toContain('      fail-fast: false')
+    expect(web).toContain('        os: [ubuntu-24.04, macos-15, windows-2025]')
+    expect(web).toContain('        host: ${{ fromJSON(needs.pack.outputs.hosts) }}')
+    expect(web).toContain('pnpm run test:web')
+    expect(web).toContain('tests/integration/dsh-profiles.ts')
+    expect(web).toContain('name: diagnostics-web-${{ matrix.os }}-${{ matrix.host.key }}')
+    expect(web).toContain('name: reports-web-${{ matrix.os }}-${{ matrix.host.key }}')
+
+    const desktop = block(source, 2, 'desktop')
+    expect(desktop).toContain('    needs: pack')
+    expect(desktop).toContain('      fail-fast: false')
+    expect(desktop).toContain('        os: [ubuntu-24.04, macos-15, windows-2025]')
+    expect(desktop).toContain('        host: ${{ fromJSON(needs.pack.outputs.hosts) }}')
+    expect(desktop).toContain('CHROME_DEVEL_SANDBOX=')
+    expect(desktop).toContain('if: inputs.bypass_host_cache != true')
+    expect(desktop).toContain('--diff-filter=d')
+    expect(desktop).toContain('pnpm run test:desktop')
+    expect(desktop).not.toContain('@deepseek-ai/dsh@0.2.2-rc.5')
+    expect(desktop).toContain(
+      'pnpm exec tsx tests/integration/dsh-compatibility.ts ../candidate/*.tgz 0.2.2-rc.5,0.4.0-rc.1 ../cli/node_modules > ../reports/compatibility.json',
     )
-    expect(clients).toContain(
-      'pnpm exec tsx tests/integration/dsh-compatibility.ts ../candidate/*.tgz 0.4.0-rc.1 ../rc/node_modules ../cli/node_modules > ../reports/compatibility.json',
-    )
-    expect(clients).toContain('name: diagnostics-${{ matrix.os }}-${{ matrix.host.key }}')
+    expect(desktop).toContain('name: diagnostics-desktop-${{ matrix.os }}-${{ matrix.host.key }}')
+    expect(desktop).toContain('name: reports-desktop-${{ matrix.os }}-${{ matrix.host.key }}')
 
     const verify = block(source, 2, 'verify')
-    expect(verify).toContain('    needs: clients')
+    expect(verify).toContain('    needs: [web, desktop]')
     expect(verify).toContain('node scripts/release.ts candidate/*.tgz reports --cross-platform')
   })
 
@@ -154,6 +305,7 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
     expect(triggers).toContain('      version:')
     expect(triggers).toContain('        required: true')
     expect(triggers).toContain('        type: string')
+    expect(triggers).toContain('      bypass_host_cache:')
     expect(triggers).not.toMatch(/^\s{2}(?:push|pull_request|workflow_call):/m)
 
     const preflight = block(source, 2, 'preflight')
@@ -171,6 +323,7 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
     const candidate = block(source, 2, 'candidate')
     expect(candidate).toContain('    needs: preflight')
     expect(candidate).toContain('    uses: ./.github/workflows/candidate.yml')
+    expect(candidate).toContain('      bypass_host_cache: ${{ inputs.bypass_host_cache }}')
     expect(block(candidate, 4, 'permissions')).toBe('    permissions:\n      contents: read')
     expect(candidate).not.toMatch(/:\s*write\b/)
 
@@ -194,6 +347,7 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
     expect(publish).not.toContain('npm publish "candidate/')
     expect(publish).toContain('engines.dsh')
     expect(publish).toContain('.github/workflows/candidate.yml')
+    expect(publish).toContain('new Map(')
     const candidateSource = await loadWorkflow('.github/workflows/candidate.yml')
     for (const match of candidateSource.matchAll(
       /- key: \S+\n\s+version: (\S+)\n\s+revision: [0-9a-f]{40}/g,
@@ -208,5 +362,67 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
     expect(publish).toContain(
       'curl -fsS -X PUT "https://registry.npmmirror.com/-/package/dsh-swarmbeat/syncs" || echo "::warning::',
     )
+  })
+
+  it('validates all workflow/action YAML, shell scripts, and GitHub Actions expression contexts', async () => {
+    const workflowFiles = readdirSync('.github/workflows')
+      .filter((name) => name.endsWith('.yml') || name.endsWith('.yaml'))
+      .sort()
+    expect(workflowFiles.length).toBeGreaterThanOrEqual(3)
+
+    for (const name of workflowFiles) {
+      const path = `.github/workflows/${name}`
+      const source = await loadWorkflow(path)
+      expect(findInvalidWorkflowExpressions(path, source)).toEqual([])
+    }
+
+    const actionDirs = readdirSync('.github/actions', { withFileTypes: true })
+      .filter(
+        (entry) => entry.isDirectory() && existsSync(`.github/actions/${entry.name}/action.yml`),
+      )
+      .map((entry) => entry.name)
+      .sort()
+    expect(actionDirs.length).toBeGreaterThanOrEqual(2)
+
+    for (const name of actionDirs) {
+      await loadWorkflow(`.github/actions/${name}/action.yml`)
+    }
+
+    const shellScripts = readdirSync('.github/scripts')
+      .filter((name) => name.endsWith('.sh'))
+      .sort()
+    expect(shellScripts.length).toBeGreaterThanOrEqual(1)
+
+    for (const name of shellScripts) {
+      execFileSync('bash', ['-n', `.github/scripts/${name}`])
+    }
+  })
+
+  it('rejects disallowed workflow expression contexts while permitting valid ones', () => {
+    const sample = [
+      'name: Sample',
+      'env:',
+      '  BAD_TOP: ${{ needs.a.outputs.b }}',
+      'jobs:',
+      '  guard:',
+      "    if: runner.os == 'Linux'",
+      '    runs-on: ubuntu-24.04',
+      '  desktop:',
+      '    env:',
+      '      BAD_JOB: ${{ runner.temp }}',
+      '      TOKEN: ${{ secrets.NPM_TOKEN }}',
+      "      QUOTED: ${{ 'runner.temp' }}",
+      '      NESTED: ${{ github.event.job.id }}',
+      '    steps:',
+      '      - run: echo ok',
+      '        env:',
+      '          GOOD_STEP: ${{ runner.temp }}',
+    ].join('\n')
+
+    expect(findInvalidWorkflowExpressions('sample.yml', sample)).toEqual([
+      'sample.yml: top-level env references disallowed context "needs"',
+      'sample.yml: jobs.guard.if references disallowed context "runner"',
+      'sample.yml: jobs.desktop.env references disallowed context "runner"',
+    ])
   })
 })

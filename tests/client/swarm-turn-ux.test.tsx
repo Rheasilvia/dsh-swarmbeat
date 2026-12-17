@@ -726,42 +726,6 @@ describe('Swarm turn UX, tail waiting, and reactive input placeholder', () => {
     expect(container.querySelectorAll('[data-testid="swarm-input-placeholder"]')).toHaveLength(0)
     expect(within(screen.getByTestId('swarm-status-bar')).getByText('Swarm')).toBeInTheDocument()
     expect(screen.getByTestId('swarm-session-section')).toHaveTextContent('Pelican Animation')
-
-    const currentList: SessionListSnapshot = {
-      projectionsBySession: {
-        'sess-reopened': { values: { agySwarm: reopenedStopped } },
-        'sess-active': { values: { agySwarm: activeTwo } },
-      },
-    }
-    const { registeredSlots, disposeEffects } = applyClientPlugin({
-      getSessionList: () => currentList,
-    })
-    try {
-      const actionsSlot = registeredSlots.find(
-        (entry) =>
-          entry.descriptor.name === 'conversation.session.panel.section.actions' &&
-          entry.descriptor.key === 'agy-swarm',
-      )!
-      const reopenedBadge = render(
-        createElement(actionsSlot.component, {
-          sessionId: 'sess-reopened',
-          useSessions: (selector: (list: SessionListSnapshot) => unknown) => selector(currentList),
-          t: enT,
-        }),
-      )
-      expect(reopenedBadge.container).toHaveTextContent('#9')
-
-      const activeBadge = render(
-        createElement(actionsSlot.component, {
-          sessionId: 'sess-active',
-          useSessions: (selector: (list: SessionListSnapshot) => unknown) => selector(currentList),
-          t: enT,
-        }),
-      )
-      expect(activeBadge.container).toHaveTextContent('1/2')
-    } finally {
-      disposeEffects()
-    }
   })
 
   type WaitingProps = ComponentProps<typeof SwarmTurnTailWaiting>

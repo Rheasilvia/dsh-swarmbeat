@@ -1,0 +1,156 @@
+import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { memo } from 'react'
+import type { SwarmLocaleKey } from '@client/domain/locales'
+import { cx } from '@client/components/class-names'
+import primitives from '@client/components/primitives.module.css'
+import css from './SwarmBoardFeed.module.css'
+import { isQuickFilterEqual, type BoardChannelFilter, type BoardQuickFilter } from './filter.ts'
+
+const ALL_CHANNELS_VALUE = '__all__'
+
+const QUICK_FILTER_PRESETS: ReadonlyArray<{
+  readonly key: string
+  readonly filter: BoardQuickFilter
+  readonly labelKey: SwarmLocaleKey
+}> = [
+  { key: 'all', filter: { kind: 'all' }, labelKey: 'board.filterAll' },
+  { key: 'milestones', filter: { kind: 'milestones' }, labelKey: 'board.filterMilestones' },
+  { key: 'checkpoint', filter: { kind: 'checkpoint' }, labelKey: 'board.filterCheckpoint' },
+  { key: 'done', filter: { kind: 'done' }, labelKey: 'board.filterDone' },
+]
+
+export interface SwarmBoardControlsProps {
+  readonly channels: readonly string[]
+  readonly authors: readonly string[]
+  readonly hasMessages: boolean
+  readonly hasCheckpointPosts: boolean
+  readonly channelFilter: BoardChannelFilter
+  readonly quickFilter: BoardQuickFilter
+  readonly searchQuery: string
+  readonly follow: boolean
+  readonly t: Translate<SwarmLocaleKey>
+  readonly onChannelFilterChange: (next: BoardChannelFilter) => void
+  readonly onSearchQueryChange: (next: string) => void
+  readonly onToggleFollow: () => void
+  readonly onToggleQuickFilter: (next: BoardQuickFilter) => void
+}
+
+export const SwarmBoardControls = memo(function SwarmBoardControls({
+  channels,
+  authors,
+  hasMessages,
+  hasCheckpointPosts,
+  channelFilter,
+  quickFilter,
+  searchQuery,
+  follow,
+  t,
+  onChannelFilterChange,
+  onSearchQueryChange,
+  onToggleFollow,
+  onToggleQuickFilter,
+}: SwarmBoardControlsProps) {
+  const visibleQuickFilterPresets = hasCheckpointPosts
+    ? QUICK_FILTER_PRESETS
+    : QUICK_FILTER_PRESETS.filter((preset) => preset.key !== 'checkpoint')
+
+  return (
+    <div
+      className={cx(
+        primitives['col'],
+        primitives['shrink0'],
+        primitives['minW0'],
+        css['boardControls'],
+      )}
+    >
+      <div className={cx(primitives['row'], primitives['minW0'], css['toolbar'])}>
+        {channels.length > 1 ? (
+          <select
+            aria-label={t('board.channelLabel')}
+            className={cx(primitives['focusRing'], css['channelSelect'])}
+            value={channelFilter.kind === 'all' ? ALL_CHANNELS_VALUE : channelFilter.channel}
+            onChange={(event) => {
+              const value = event.target.value
+              onChannelFilterChange(
+                value === ALL_CHANNELS_VALUE
+                  ? { kind: 'all' }
+                  : { kind: 'channel', channel: value },
+              )
+            }}
+          >
+            <option value={ALL_CHANNELS_VALUE}>{t('board.allChannels')}</option>
+            {channels.map((ch) => (
+              <option key={ch} value={ch}>
+                {`#${ch}`}
+              </option>
+            ))}
+          </select>
+        ) : null}
+
+        <input
+          type="search"
+          aria-label={t('board.searchLabel')}
+          placeholder={t('board.searchPlaceholder')}
+          className={css['searchInput']}
+          value={searchQuery}
+          onChange={(event) => onSearchQueryChange(event.target.value)}
+        />
+
+        <button
+          type="button"
+          aria-pressed={follow}
+          className={cx(
+            primitives['inlineRow'],
+            primitives['shrink0'],
+            primitives['focusRing'],
+            css['followButton'],
+          )}
+          onClick={onToggleFollow}
+        >
+          <span className={cx(primitives['dot'], css['followDot'])} aria-hidden="true" />
+          <span>{follow ? t('board.followOn') : t('board.followOff')}</span>
+        </button>
+      </div>
+
+      {hasMessages ? (
+        <div className={cx(primitives['minW0'], css['filterStrip'])}>
+          {visibleQuickFilterPresets.map((preset) => (
+            <button
+              key={preset.key}
+              type="button"
+              className={cx(
+                primitives['pill'],
+                primitives['shrink0'],
+                primitives['focusRingInset'],
+                css['filterChip'],
+              )}
+              aria-pressed={isQuickFilterEqual(quickFilter, preset.filter)}
+              onClick={() => onToggleQuickFilter(preset.filter)}
+            >
+              {t(preset.labelKey)}
+            </button>
+          ))}
+          {authors.map((author) => {
+            const agentFilter: BoardQuickFilter = { kind: 'agent', agent: author }
+            return (
+              <button
+                key={author}
+                type="button"
+                className={cx(
+                  primitives['pill'],
+                  primitives['shrink0'],
+                  primitives['focusRingInset'],
+                  css['filterChip'],
+                )}
+                aria-pressed={isQuickFilterEqual(quickFilter, agentFilter)}
+                onClick={() => onToggleQuickFilter(agentFilter)}
+              >
+                {`@${author}`}
+              </button>
+            )
+          })}
+        </div>
+      ) : null}
+    </div>
+  )
+})

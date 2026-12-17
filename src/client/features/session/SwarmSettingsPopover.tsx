@@ -1,6 +1,8 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { useId, useRef } from 'react'
 import type { SwarmLocaleKey } from '@client/domain/locales'
+import { cx } from '@client/components/class-names'
+import primitives from '@client/components/primitives.module.css'
 import tokensCss from '@client/components/tokens.module.css'
 import { SwarmSettingsFields } from './SwarmSettingsFields.tsx'
 import css from './SwarmSettingsPopover.module.css'
@@ -75,17 +77,17 @@ function SwarmSettingsPopoverDialog({
       aria-labelledby={headingId}
       tabIndex={-1}
       data-testid="swarm-settings-popover"
-      className={`${tokensCss['swarmTokens']} ${css['popover']}`}
+      className={cx(tokensCss['swarmTokens'], primitives['col'], css['popover'])}
       onKeyDown={handleKeyDown}
     >
-      <div className={css['header']}>
+      <div className={cx(primitives['col'], primitives['shrink0'], css['header'])}>
         <h2 id={headingId} className={css['title']}>
           {t('settings.title')}
         </h2>
         <p className={css['subtitle']}>{t('settings.subtitle')}</p>
       </div>
 
-      <div className={css['body']}>
+      <div className={cx(primitives['col'], css['body'])}>
         {statusText !== null ? <output className={css['statusBanner']}>{statusText}</output> : null}
 
         {saveNotice !== null ? (
@@ -107,20 +109,20 @@ function SwarmSettingsPopoverDialog({
         />
       </div>
 
-      <div className={css['footer']}>
+      <div className={cx(primitives['row'], primitives['shrink0'], css['footer'])}>
         <button
           type="button"
-          className={css['resetButton']}
+          className={cx(primitives['focusRing'], css['resetButton'])}
           disabled={!canReset}
           onClick={handleReset}
         >
           {t('settings.action.reset')}
         </button>
-        <div className={css['footerActions']}>
+        <div className={cx(primitives['row'], css['footerActions'])}>
           <button
             ref={cancelButtonRef}
             type="button"
-            className={css['cancelButton']}
+            className={cx(primitives['focusRing'], css['cancelButton'])}
             onClick={dismissWithFocusRestore}
           >
             {t('settings.action.cancel')}
@@ -128,7 +130,7 @@ function SwarmSettingsPopoverDialog({
           <button
             ref={saveButtonRef}
             type="button"
-            className={css['saveButton']}
+            className={cx(primitives['focusRing'], css['saveButton'])}
             disabled={!canSave}
             onClick={() => {
               void handleSave()

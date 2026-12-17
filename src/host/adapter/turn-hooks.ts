@@ -12,10 +12,7 @@ export interface DshAgentLifecycleOptions {
 }
 
 function isSubagentActivationMessage(message: UserMessage): boolean {
-  return (
-    message.source.kind === 'user' ||
-    (message.source.kind === 'agent-message' && message.source.form === 'relay')
-  )
+  return message.source.kind === 'agent-message' && message.source.form === 'relay'
 }
 
 function isVisibleAssistantChunk(chunk: StreamChunk): boolean {

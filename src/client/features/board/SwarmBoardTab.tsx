@@ -3,6 +3,8 @@ import { useId, useRef, type KeyboardEvent } from 'react'
 import type { SwarmMemberView } from '@shared'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import { resolveSwarmDisplayTitle } from '@client/domain/swarm-surface-state'
+import { cx } from '@client/components/class-names'
+import primitives from '@client/components/primitives.module.css'
 import tokensCss from '@client/components/tokens.module.css'
 import type { BoardSyncState, SwarmBoardViewTab } from '@client/state/board-sync'
 import type { UiPreferencesStore } from '@client/state/preferences'
@@ -35,12 +37,20 @@ export function SwarmBoardTab({
   onRetry,
   onOpenWorkerChat,
 }: SwarmBoardTabProps) {
-  const rootClass = `${tokensCss['swarmTokens']} ${css['root']}`
+  const rootClass = cx(
+    tokensCss['swarmTokens'],
+    primitives['col'],
+    primitives['minW0'],
+    css['root'],
+  )
 
   if (syncState.status === 'idle') {
     return (
       <section className={rootClass} aria-label={t('board.title')}>
-        <output className={css['syncStateBox']} data-testid="swarm-board-idle">
+        <output
+          className={cx(primitives['emptyBox'], css['syncStateBox'])}
+          data-testid="swarm-board-idle"
+        >
           {t('board.empty')}
         </output>
       </section>
@@ -50,7 +60,10 @@ export function SwarmBoardTab({
   if (syncState.status === 'loading') {
     return (
       <section className={rootClass} aria-label={t('board.title')} aria-busy="true">
-        <output className={css['syncStateBox']} data-testid="swarm-board-loading">
+        <output
+          className={cx(primitives['emptyBox'], css['syncStateBox'])}
+          data-testid="swarm-board-loading"
+        >
           {t('board.sync.loading')}
         </output>
       </section>
@@ -60,11 +73,19 @@ export function SwarmBoardTab({
   if (syncState.status === 'error') {
     return (
       <section className={rootClass} aria-label={t('board.title')}>
-        <div className={css['syncErrorBox']} role="alert" data-testid="swarm-board-error">
+        <div
+          className={cx(primitives['col'], css['syncErrorBox'])}
+          role="alert"
+          data-testid="swarm-board-error"
+        >
           <strong>{t('board.sync.errorTitle')}</strong>
           <span>{syncState.error.message}</span>
           {onRetry !== undefined ? (
-            <button type="button" className={css['syncRetryButton']} onClick={onRetry}>
+            <button
+              type="button"
+              className={cx(primitives['pill'], primitives['focusRing'], css['syncRetryButton'])}
+              onClick={onRetry}
+            >
               {t('board.sync.retry')}
             </button>
           ) : null}
@@ -156,44 +177,71 @@ function SwarmBoardReadyView({
   return (
     <BoardViewProvider state={state} actions={actions}>
       <section
-        className={`${tokensCss['swarmTokens']} ${css['root']}`}
+        className={cx(
+          tokensCss['swarmTokens'],
+          primitives['col'],
+          primitives['minW0'],
+          css['root'],
+        )}
         aria-label={t('board.title')}
       >
-        <header className={css['header']}>
-          <div className={css['titleBlock']}>
-            <h2 className={css['title']} title={titleText}>
+        <header
+          className={cx(
+            primitives['row'],
+            primitives['shrink0'],
+            primitives['minW0'],
+            css['header'],
+          )}
+        >
+          <div className={primitives['grow']}>
+            <h2 className={cx(primitives['ellipsis'], css['title'])} title={titleText}>
               {titleText}
             </h2>
           </div>
-          <div className={css['headerMeta']}>
+          <div className={cx(primitives['row'], primitives['shrink0'], css['headerMeta'])}>
             <output
-              className={css['statusBadge']}
+              className={cx(primitives['pill'], primitives['tabular'], css['statusBadge'])}
               data-finished={snapshot.finished ? 'true' : 'false'}
             >
-              <span className={css['statusDot']} aria-hidden="true" />
+              <span className={cx(primitives['dot'], css['statusDot'])} aria-hidden="true" />
               <span>{statusLabel}</span>
             </output>
-            <span className={css['headPill']}>{`#${String(headSeq)}`}</span>
+            <span className={cx(primitives['pill'], primitives['tabular'], css['headPill'])}>
+              {`#${String(headSeq)}`}
+            </span>
           </div>
         </header>
 
         {showSyncBanner ? (
           <output
-            className={css['syncBanner']}
+            className={cx(primitives['row'], primitives['shrink0'], css['syncBanner'])}
             data-testid="swarm-board-sync-banner"
             data-stream={syncState.stream.status}
             data-degraded={syncState.stream.degraded ? 'true' : 'false'}
           >
             <span>{syncBannerText}</span>
             {onRetry !== undefined ? (
-              <button type="button" className={css['syncBannerButton']} onClick={onRetry}>
+              <button
+                type="button"
+                className={cx(primitives['pill'], primitives['focusRing'], css['syncBannerButton'])}
+                onClick={onRetry}
+              >
                 {t('board.sync.retry')}
               </button>
             ) : null}
           </output>
         ) : null}
 
-        <div className={css['tablist']} role="tablist" aria-label={t('board.title')}>
+        <div
+          className={cx(
+            primitives['row'],
+            primitives['shrink0'],
+            primitives['minW0'],
+            css['tablist'],
+          )}
+          role="tablist"
+          aria-label={t('board.title')}
+        >
           {TAB_ORDER.map((tabId, index) => {
             const selected = activeTab === tabId
             const label = t(`board.tabs.${tabId}`)
@@ -212,12 +260,21 @@ function SwarmBoardReadyView({
                 aria-selected={selected}
                 aria-controls={`${baseId}-panel-${tabId}`}
                 tabIndex={selected ? 0 : -1}
-                className={css['tabButton']}
+                className={cx(
+                  primitives['inlineRow'],
+                  primitives['shrink0'],
+                  primitives['focusRingInset'],
+                  css['tabButton'],
+                )}
                 onClick={() => selectTab(tabId)}
                 onKeyDown={(event) => handleTabKeyDown(event, index)}
               >
                 <span>{label}</span>
-                {count !== null ? <span className={css['tabCount']}>{String(count)}</span> : null}
+                {count !== null ? (
+                  <span className={cx(primitives['tabular'], css['tabCount'])}>
+                    {String(count)}
+                  </span>
+                ) : null}
               </button>
             )
           })}
@@ -228,7 +285,7 @@ function SwarmBoardReadyView({
           role="tabpanel"
           aria-labelledby={`${baseId}-tab-board`}
           hidden={activeTab !== 'board'}
-          className={css['panel']}
+          className={cx(primitives['col'], primitives['grow'], css['panel'])}
         >
           {activeTab === 'board' ? <SwarmBoardFeed t={t} /> : null}
         </div>
@@ -238,10 +295,10 @@ function SwarmBoardReadyView({
           role="tabpanel"
           aria-labelledby={`${baseId}-tab-members`}
           hidden={activeTab !== 'members'}
-          className={css['panel']}
+          className={cx(primitives['col'], primitives['grow'], css['panel'])}
         >
           {activeTab === 'members' ? (
-            <div className={css['panelScroll']}>
+            <div className={cx(primitives['grow'], css['panelScroll'])}>
               <SwarmMembersPane t={t} />
             </div>
           ) : null}
@@ -252,10 +309,10 @@ function SwarmBoardReadyView({
           role="tabpanel"
           aria-labelledby={`${baseId}-tab-graph`}
           hidden={activeTab !== 'graph'}
-          className={css['panel']}
+          className={cx(primitives['col'], primitives['grow'], css['panel'])}
         >
           {activeTab === 'graph' ? (
-            <div className={css['panelScroll']}>
+            <div className={cx(primitives['grow'], css['panelScroll'])}>
               <SwarmGraphPanel
                 snapshot={snapshot}
                 messages={messages}
@@ -274,10 +331,10 @@ function SwarmBoardReadyView({
           role="tabpanel"
           aria-labelledby={`${baseId}-tab-overview`}
           hidden={activeTab !== 'overview'}
-          className={css['panel']}
+          className={cx(primitives['col'], primitives['grow'], css['panel'])}
         >
           {activeTab === 'overview' ? (
-            <div className={css['panelScroll']}>
+            <div className={cx(primitives['grow'], css['panelScroll'])}>
               <SwarmOverviewPane t={t} />
             </div>
           ) : null}

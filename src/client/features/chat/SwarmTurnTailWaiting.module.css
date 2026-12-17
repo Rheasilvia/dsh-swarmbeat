@@ -1,20 +1,14 @@
 .root {
-  display: flex;
-  align-items: center;
   gap: 8px;
-  min-width: 0;
   padding-top: 8px;
   margin-top: 4px;
-  border-top: 0.5px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.16));
+  border-top: 0.5px solid var(--swarm-border-2);
   color: var(--dsw-alias-label-deep-diving, var(--swarm-accent));
   font-size: var(--dsh-content-font-size-secondary, 13px);
   line-height: calc(18px + var(--dsh-content-font-delta-secondary, 0px));
 }
 
 .glyph {
-  display: inline-flex;
-  align-items: center;
-  flex: none;
   animation: swarmWaitPulse 1.8s ease-in-out infinite;
 }
 
@@ -26,20 +20,6 @@
   50% {
     opacity: 0.45;
   }
-}
-
-.text {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.elapsed {
-  flex: none;
-  white-space: nowrap;
-  font-family: var(--swarm-font-code);
-  font-variant-numeric: tabular-nums;
 }
 
 @media (prefers-reduced-motion: reduce) {
