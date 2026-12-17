@@ -90,8 +90,6 @@ export const SwarmHiveCanvas = memo(function SwarmHiveCanvas({
         className={css['svg']}
         {...svgHandlers}
       >
-        <title>{canvasLabel}</title>
-
         <g
           role="graphics-symbol"
           tabIndex={0}
@@ -153,7 +151,7 @@ export const SwarmHiveCanvas = memo(function SwarmHiveCanvas({
           const overflowSlot = hasOverflow ? gridSlotOffset(3, slotCount) : null
 
           return (
-            <g key={tile.group.id}>
+            <g key={tile.group.id} className={css['hexTile']} data-state={tile.group.state}>
               <g
                 role="graphics-symbol"
                 tabIndex={0}
