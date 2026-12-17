@@ -133,10 +133,12 @@ export function MemberAvatar({ memberRole, name, size = 20, killed = false }: Me
   useBeeSpriteSheet()
   const scale = colorScaleForMember(name)
   const href = `#${symbolIdForRole(memberRole)}`
+  const tagBarHeight = Math.max(10, Math.round(size * 0.65))
   const rootStyle = {
     '--bee-accent': scale.accent,
     '--bee-tint-bg': scale.tintBg,
     '--bee-tint-border': scale.tintBorder,
+    '--avatar-tag-h': `${String(tagBarHeight)}px`,
   } as CSSProperties
 
   return (
@@ -198,7 +200,7 @@ export function MemberAvatarSvg({
 export function MemberIdentityTag({
   memberRole,
   name,
-  size = 18,
+  size = 20,
   killed = false,
 }: MemberIdentityTagProps) {
   const scale = colorScaleForMember(name)
@@ -210,7 +212,12 @@ export function MemberIdentityTag({
 
   return (
     <span
-      className={cx(primitives['pill'], css['identityTag'], killed ? css['killed'] : undefined)}
+      className={cx(
+        tokensCss['swarmTokens'],
+        primitives['pill'],
+        css['identityTag'],
+        killed ? css['killed'] : undefined,
+      )}
       style={tagStyle}
       data-killed={killed ? 'true' : undefined}
     >

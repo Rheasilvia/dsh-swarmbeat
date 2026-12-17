@@ -52,7 +52,7 @@ export const BoardPostRow = memo(function BoardPostRow({
             aria-hidden="true"
           />
         ) : (
-          <MemberAvatar memberRole={displayRole} name={msg.agent} size={18} killed={killed} />
+          <MemberAvatar memberRole={displayRole} name={msg.agent} size={22} killed={killed} />
         )}
         <span className={cx(primitives['mono'], css['postAuthor'])}>{`@${msg.agent}`}</span>
         <span
