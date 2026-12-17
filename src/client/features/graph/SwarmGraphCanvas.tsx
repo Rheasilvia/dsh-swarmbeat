@@ -157,7 +157,6 @@ export const SwarmGraphCanvas = memo(function SwarmGraphCanvas({
         onPointerUp={chainPointerHandler(dragSvgPointerUp, svgHandlers.onPointerUp)}
         onPointerCancel={chainPointerHandler(dragSvgPointerCancel, svgHandlers.onPointerCancel)}
       >
-        <title>{canvasLabel}</title>
         <defs>
           {Object.entries(arrowFills).map(([kind, fill]) => (
             <marker

@@ -22,6 +22,12 @@
 
 .jumpButton,
 .filterAgentButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+  box-sizing: border-box;
   padding: 3px 8px;
   border-radius: var(--swarm-radius-sm);
   border: 0.5px solid var(--swarm-border-1);
@@ -92,6 +98,10 @@
 }
 
 .allBadge {
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+  box-sizing: border-box;
   padding: 2px 8px;
   border: 1px solid var(--swarm-border-1);
   background: var(--dsw-alias-bg-layer-2, transparent);

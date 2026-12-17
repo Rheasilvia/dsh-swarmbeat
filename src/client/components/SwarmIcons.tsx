@@ -85,53 +85,42 @@ export function ChevronIcon({ open, direction = 'down', className }: ChevronIcon
 
 export function ToStartIcon() {
   return (
-    <svg width={12} height={12} viewBox="0 0 12 12" fill="none" aria-hidden="true">
-      <path d="M2.5 2.5v7M9.5 2.5 4.5 6l5 3.5V2.5Z" fill="currentColor" />
+    <svg width={14} height={14} viewBox="0 0 14 14" fill="currentColor" aria-hidden="true">
+      <rect x={2.6} y={2.9} width={1.8} height={8.2} rx={0.75} />
+      <path d="M5.48 6.6Q4.85 7 5.48 7.4L10.57 10.65Q11.2 11.05 11.2 10.3V3.7Q11.2 2.95 10.57 3.35Z" />
     </svg>
   )
 }
 
 export function PrevStepIcon() {
   return (
-    <svg width={12} height={12} viewBox="0 0 12 12" fill="none" aria-hidden="true">
-      <path
-        d="M7.5 2.5 3.5 6l4 3.5"
-        stroke="currentColor"
-        strokeWidth={1.5}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
+    <svg width={14} height={14} viewBox="0 0 14 14" fill="currentColor" aria-hidden="true">
+      <path d="M4.55 6.4L8.2 2.75A0.85 0.85 0 0 1 9.4 3.95L6.35 7L9.4 10.05A0.85 0.85 0 0 1 8.2 11.25L4.55 7.6Q3.95 7 4.55 6.4Z" />
     </svg>
   )
 }
 
 export function NextStepIcon() {
   return (
-    <svg width={12} height={12} viewBox="0 0 12 12" fill="none" aria-hidden="true">
-      <path
-        d="M4.5 2.5 8.5 6l-4 3.5"
-        stroke="currentColor"
-        strokeWidth={1.5}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
+    <svg width={14} height={14} viewBox="0 0 14 14" fill="currentColor" aria-hidden="true">
+      <path d="M9.45 6.4L5.8 2.75A0.85 0.85 0 0 0 4.6 3.95L7.65 7L4.6 10.05A0.85 0.85 0 0 0 5.8 11.25L9.45 7.6Q10.05 7 9.45 6.4Z" />
     </svg>
   )
 }
 
 export function PlayIcon() {
   return (
-    <svg width={12} height={12} viewBox="0 0 12 12" fill="none" aria-hidden="true">
-      <path d="M3 2.3 9.5 6 3 9.7V2.3Z" fill="currentColor" />
+    <svg width={14} height={14} viewBox="0 0 14 14" fill="currentColor" aria-hidden="true">
+      <path d="M4.2 3.55Q4.2 2.75 4.89 3.16L10.66 6.59Q11.35 7 10.66 7.41L4.89 10.84Q4.2 11.25 4.2 10.45Z" />
     </svg>
   )
 }
 
 export function PauseIcon() {
   return (
-    <svg width={12} height={12} viewBox="0 0 12 12" fill="none" aria-hidden="true">
-      <rect x={2.5} y={2.5} width={2.5} height={7} fill="currentColor" />
-      <rect x={7} y={2.5} width={2.5} height={7} fill="currentColor" />
+    <svg width={14} height={14} viewBox="0 0 14 14" fill="currentColor" aria-hidden="true">
+      <rect x={3.25} y={2.75} width={2.75} height={8.5} rx={0.85} />
+      <rect x={8} y={2.75} width={2.75} height={8.5} rx={0.85} />
     </svg>
   )
 }
