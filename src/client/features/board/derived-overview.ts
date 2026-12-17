@@ -33,7 +33,60 @@ function firstLinePreview(text: string, maxLen = 110): string {
       .map((entry) => entry.replace(/\s+/gu, ' ').trim())
       .find((entry) => entry.length > 0) ?? ''
   if (line.length <= maxLen) return line
-  return `${line.slice(0, maxLen - 1)}…`
+  return `${line.slice(0, maxLen - 1).trimEnd()}…`
+}
+
+export function balanceInlineMarkdown(text: string): string {
+  const hasEllipsis = text.endsWith('…')
+  let body = hasEllipsis ? text.slice(0, -1) : text
+  let openBoldIdx: number | null = null
+  let i = 0
+
+  while (i < body.length) {
+    if (body[i] === '`') {
+      const closeIdx = body.indexOf('`', i + 1)
+      if (closeIdx === -1) {
+        const trailing = body.slice(i + 1)
+        if (trailing.trim().length === 0) {
+          body = `${body.slice(0, i)}${trailing}`.trimEnd()
+        } else {
+          body = `${body}\``
+        }
+        break
+      }
+      i = closeIdx + 1
+      continue
+    }
+
+    if (body[i] === '*' && body[i + 1] === '*') {
+      openBoldIdx = openBoldIdx === null ? i : null
+      i += 2
+      continue
+    }
+
+    i += 1
+  }
+
+  if (openBoldIdx !== null) {
+    const trailing = body.slice(openBoldIdx + 2)
+    if (trailing.trim().length === 0) {
+      body = `${body.slice(0, openBoldIdx)}${trailing}`.trimEnd()
+    } else if (trailing.endsWith('*') && !trailing.slice(0, -1).includes('*')) {
+      body = `${body}*`
+    } else if (trailing.includes('*')) {
+      body = `${body.slice(0, openBoldIdx)}${trailing}`
+    } else {
+      body = `${body}**`
+    }
+  }
+
+  return hasEllipsis ? `${body}…` : body
+}
+
+function workstreamLineForPost(text: string): string {
+  const extracted = extractLeadingBoardStatusTag(text)
+  const previewSource = extracted.body.trim().length > 0 ? extracted.body : text
+  return balanceInlineMarkdown(firstLinePreview(previewSource, 140))
 }
 
 function workstreamStateForMember(
@@ -65,7 +118,7 @@ export function deriveOverviewFromBoard(
       const state = workstreamStateForMember(member, latestPost?.text)
       const line =
         latestPost !== undefined
-          ? `#${String(latestPost.seq)} · ${firstLinePreview(latestPost.text, 96)}`
+          ? workstreamLineForPost(latestPost.text)
           : `${resolveMemberDisplayRole(member)} · ${resolveMemberDisplayState(member)}`
       return {
         id: workstreamIdForMember(member.name),
@@ -123,7 +176,7 @@ export function deriveOverviewFromBoard(
           ? `#${String(snapshot.latest_post.seq)} @${snapshot.latest_post.agent}: ${snapshot.latest_post.preview}`
           : headlineText,
     },
-    running_summary: `${String(snapshot.counts.working)}/${String(snapshot.counts.live)} working · ${String(snapshot.counts.killed)} killed · #${String(snapshot.head)}`,
+    running_summary: `${String(snapshot.counts.working)}/${String(snapshot.counts.live)} working · ${String(snapshot.counts.killed)} killed`,
     threads: [],
     workstreams,
     attention: [],

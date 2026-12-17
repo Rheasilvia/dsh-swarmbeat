@@ -1404,4 +1404,295 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
       expect(cssText).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)/)
     }
   })
+
+  it('deduplicates Derived Overview hero #head and workstream #seq/[done]/[checkpoint] prefixes, balances truncated inline Markdown, and preserves Narrator view.json', async () => {
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const baseMember = {
+      ...base.snapshot.members[0]!,
+      finished: false,
+      paused: false,
+      killed: false,
+    }
+    const members: readonly SwarmMemberView[] = [
+      { ...baseMember, name: 'coordinator', role: 'coordinator', state: 'working' },
+      { ...baseMember, name: 'api', role: 'worker', state: 'working' },
+      { ...baseMember, name: 'web', role: 'worker', state: 'waiting' },
+      { ...baseMember, name: 'cli', role: 'worker', state: 'waiting' },
+      { ...baseMember, name: 'docs', role: 'worker', state: 'waiting' },
+      { ...baseMember, name: 'retired', role: 'worker', state: 'killed', killed: true },
+    ]
+    const longCodeTail =
+      'Implemented route handler for `orders` and validated `src/client/features/board/SwarmOverviewPane-very-long-module-path-that-truncates-inside-code`'
+    const longBoldTail =
+      'Refactored validation pipeline and verified **every single edge case in the distributed consensus state machine without any regressions remaining**'
+    const messages: readonly DecoratedBoardMessage[] = [
+      {
+        seq: 1,
+        agent: 'api',
+        text: '[done] Landed `schema.ts` and **contracts** (#1)',
+        time: '2026-12-10T10:00:00.000Z',
+        channel: 'main',
+        mentions: [],
+      },
+      {
+        seq: 2,
+        agent: 'web',
+        text: `@coordinator [checkpoint] ${longCodeTail}`,
+        time: '2026-12-10T10:01:00.000Z',
+        channel: 'main',
+        mentions: ['coordinator'],
+      },
+      {
+        seq: 3,
+        agent: 'cli',
+        text: longBoldTail,
+        time: '2026-12-10T10:02:00.000Z',
+        channel: 'main',
+        mentions: [],
+      },
+      {
+        seq: 4,
+        agent: 'docs',
+        text: '[done]',
+        time: '2026-12-10T10:03:00.000Z',
+        channel: 'main',
+        mentions: [],
+      },
+    ]
+    const snapshot = {
+      ...base.snapshot,
+      head: 4,
+      finished: false,
+      counts: { members: members.length, live: 5, waiting: 3, working: 2, killed: 1 },
+      members,
+    }
+
+    const { container, rerender } = render(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot,
+          messages,
+          graph: base.graph,
+          overview: { status: 'empty' },
+        })}
+        initialTab="overview"
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    expect(screen.getByText('2/5 working · 1 killed')).toBeInTheDocument()
+    expect(screen.queryByText('2/5 working · 1 killed · #4')).toBeNull()
+    expect(screen.getByText('As of #4')).toBeInTheDocument()
+
+    const workstreams = screen.getByRole('region', { name: 'Workstreams' })
+
+    const apiCard = within(workstreams).getByText('@api').closest('article')!
+    expect(apiCard.textContent).not.toContain('#1 ·')
+    expect(within(apiCard).queryByText('[done]')).toBeNull()
+    expect(apiCard.querySelector('code')).toHaveTextContent('schema.ts')
+    expect(apiCard.querySelectorAll('strong')).toHaveLength(2)
+    expect(apiCard.querySelectorAll('strong')[1]).toHaveTextContent('contracts')
+    expect(within(apiCard).getAllByRole('button', { name: '#1' })).toHaveLength(1)
+
+    const webCard = within(workstreams).getByText('@web').closest('article')!
+    expect(webCard.textContent).not.toContain('#2 ·')
+    expect(within(webCard).queryByText('[checkpoint]')).toBeNull()
+    const webCodes = webCard.querySelectorAll('code')
+    expect(webCodes).toHaveLength(2)
+    expect(webCodes[1]!.textContent).toContain('SwarmOverviewPane')
+    expect(webCard.textContent).toContain('…')
+    expect(webCard.textContent).not.toMatch(/`[^`]*…/u)
+
+    const cliCard = within(workstreams).getByText('@cli').closest('article')!
+    const cliStrongs = cliCard.querySelectorAll('strong')
+    expect(cliStrongs).toHaveLength(2)
+    expect(cliStrongs[1]!.textContent).toContain('every single edge case')
+    expect(cliCard.textContent).toContain('…')
+    expect(cliCard.textContent).not.toContain('**')
+
+    const docsCard = within(workstreams).getByText('@docs').closest('article')!
+    expect(within(docsCard).getByText('[done]')).toBeInTheDocument()
+
+    await expectNoA11yViolations(container)
+
+    rerender(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot,
+          messages,
+          graph: base.graph,
+          overview: {
+            status: 'ready',
+            view: {
+              ...base.overview!,
+              as_of_seq: 3,
+              running_summary: 'Narrator summary with #3 preserved.',
+              workstreams: [
+                {
+                  id: 'ws-narrator',
+                  state: 'done',
+                  owners: ['api'],
+                  short: {
+                    title: 'Narrator Stream',
+                    line: '[done] Preserved `view.json` copy referencing #1',
+                  },
+                  refs: ['#1'],
+                },
+              ],
+              milestones: [],
+            },
+          },
+        })}
+        initialTab="overview"
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    expect(screen.getByTestId('swarm-overview-stale')).toHaveTextContent('(#3 < #4)')
+    expect(screen.getByText('As of #3')).toBeInTheDocument()
+    expect(screen.getByText('Narrator summary with #3 preserved.')).toBeInTheDocument()
+    const narratorCard = within(screen.getByRole('region', { name: 'Workstreams' }))
+      .getByText('Narrator Stream')
+      .closest('article')!
+    expect(within(narratorCard).getByText('[done]')).toBeInTheDocument()
+    expect(narratorCard.querySelector('code')).toHaveTextContent('view.json')
+    expect(within(narratorCard).getAllByRole('button', { name: '#1' })).toHaveLength(1)
+  })
+
+  it('scales Overview workstream avatars to 24px/20px, applies mono+ellipsis to @agent titles vs sans+ellipsis to Narrator titles, pins footer actions, and enforces >=24px hit targets', async () => {
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const baseMember = {
+      ...base.snapshot.members[0]!,
+      finished: false,
+      paused: false,
+      killed: false,
+    }
+    const members: readonly SwarmMemberView[] = [
+      { ...baseMember, name: 'coordinator', role: 'coordinator', state: 'working' },
+      {
+        ...baseMember,
+        name: 'api-very-long-worker-name',
+        role: 'worker',
+        state: 'working',
+        dsh_session_id: 'sess-api',
+      },
+      { ...baseMember, name: 'web', role: 'worker', state: 'waiting', dsh_session_id: 'sess-web' },
+    ]
+    const messages: readonly DecoratedBoardMessage[] = [
+      {
+        seq: 1,
+        agent: 'api-very-long-worker-name',
+        text: 'Completed API wiring',
+        time: '2026-12-10T10:00:00.000Z',
+        channel: 'main',
+        mentions: [],
+      },
+      {
+        seq: 2,
+        agent: 'web',
+        text: 'Completed Web wiring',
+        time: '2026-12-10T10:01:00.000Z',
+        channel: 'main',
+        mentions: [],
+      },
+    ]
+
+    const { container } = render(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: { ...base.snapshot, head: 2, members },
+          messages,
+          graph: base.graph,
+          overview: {
+            status: 'ready',
+            view: {
+              ...base.overview!,
+              as_of_seq: 2,
+              workstreams: [
+                {
+                  id: 'ws-single',
+                  state: 'active',
+                  owners: ['api-very-long-worker-name'],
+                  short: {
+                    title: '@api-very-long-worker-name',
+                    line: 'Single owner handle title',
+                  },
+                  refs: ['#1'],
+                },
+                {
+                  id: 'ws-multi',
+                  state: 'done',
+                  owners: ['api-very-long-worker-name', 'web'],
+                  short: {
+                    title: 'Descriptive Narrator Workstream Title',
+                    line: 'Multi-owner descriptive title',
+                  },
+                  refs: ['#2'],
+                },
+              ],
+              milestones: [],
+            },
+          },
+        })}
+        initialTab="overview"
+        t={createClientTranslator('en')}
+        onOpenWorkerChat={vi.fn()}
+      />,
+    )
+
+    const workstreams = screen.getByRole('region', { name: 'Workstreams' })
+
+    const singleTitle = within(workstreams).getByText('@api-very-long-worker-name', {
+      selector: 'strong',
+    })
+    const singleCard = singleTitle.closest('article')!
+    const singleAvatar = singleCard.querySelector('[data-member-role="worker"]')!
+    expect(singleAvatar).toHaveStyle({ '--avatar-tag-h': '16px' })
+    expect(singleAvatar.querySelector('svg')).toHaveAttribute('width', '24')
+    expect(singleAvatar.querySelector('svg')).toHaveAttribute('height', '24')
+    expect(singleTitle.className).toMatch(/mono/)
+    expect(singleTitle.className).toMatch(/ellipsis/)
+
+    const multiCard = within(workstreams)
+      .getByText('Descriptive Narrator Workstream Title')
+      .closest('article')!
+    const multiTitle = within(multiCard).getByText('Descriptive Narrator Workstream Title')
+    expect(multiTitle.className).not.toMatch(/mono/)
+    expect(multiTitle.className).toMatch(/ellipsis/)
+    const multiAvatars = multiCard.querySelectorAll('[data-member-role="worker"]')
+    expect(multiAvatars).toHaveLength(2)
+    for (const avatar of Array.from(multiAvatars)) {
+      expect(avatar).toHaveStyle({ '--avatar-tag-h': '13px' })
+      expect(avatar.querySelector('svg')).toHaveAttribute('width', '20')
+      expect(avatar.querySelector('svg')).toHaveAttribute('height', '20')
+    }
+
+    await expectNoA11yViolations(container)
+
+    const overviewCss = readFileSync(
+      resolve(process.cwd(), 'src/client/features/board/SwarmOverviewPane.module.css'),
+      'utf8',
+    )
+    const usageCss = readFileSync(
+      resolve(process.cwd(), 'src/client/features/board/OverviewUsageSummary.module.css'),
+      'utf8',
+    )
+
+    expect(overviewCss).toMatch(
+      /\.subCard\s*\{[^}]*--swarm-avatar-cutout:\s*var\(--dsw-alias-bg-layer-1,\s*light-dark\(#f9fafb,\s*#161922\)\);/s,
+    )
+    expect(overviewCss).toMatch(/\.subCard\s*\{[^}]*display:\s*flex;\s*flex-direction:\s*column;/s)
+    expect(overviewCss).toMatch(/\.subCardBody\s*\{[^}]*-webkit-line-clamp:\s*3;/s)
+    expect(overviewCss).toMatch(/\.subCardActions\s*\{[^}]*margin-top:\s*auto;/s)
+    expect(overviewCss).toMatch(/\.subCardActions\s*\{[^}]*padding-top:\s*8px;/s)
+    expect(overviewCss).toMatch(/\.subCardActionBtn\s*\{[^}]*min-height:\s*24px;/s)
+    expect(overviewCss).toMatch(/\.subCardActionBtn\s*\{[^}]*min-width:\s*24px;/s)
+    expect(usageCss).toMatch(/\.usageTrigger\s*\{[^}]*min-height:\s*24px;/s)
+    expect(usageCss).toMatch(/\.usageTrigger\s*\{[^}]*min-width:\s*24px;/s)
+
+    for (const cssText of [overviewCss, usageCss]) {
+      expect(cssText).not.toMatch(/transition:\s*all/i)
+      expect(cssText).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)/)
+    }
+  })
 })
