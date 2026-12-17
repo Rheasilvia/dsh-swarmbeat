@@ -1,8 +1,5 @@
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
-import type {
-  SessionPanelActivityItem,
-  SessionPanelActivityItemStatus,
-} from '@deepseek-ai/dsh-client-ui-session-panel/client'
+import type { SessionPanelActivityItem } from '@deepseek-ai/dsh-client-ui-session-panel/client'
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { createElement } from 'react'
@@ -12,7 +9,6 @@ import { resolveMemberDisplayState } from '@client/domain/member-display'
 import {
   deriveWorkerSurfaceSummary,
   resolveSwarmDisplayTitle,
-  type WorkerSurfaceSummary,
 } from '@client/domain/swarm-surface-state'
 import { SwarmGlyph } from '@client/components/SwarmIcons'
 import { isRecord, readSessionList, readSwarmProjection, sessionProjections } from './host-state.ts'
@@ -29,110 +25,21 @@ interface LocaleObservable {
   readonly subscribe?: (listener: () => void) => () => void
 }
 
-interface PartitionedLiveWorkers {
-  readonly paused: readonly SwarmMemberView[]
-  readonly working: readonly SwarmMemberView[]
-  readonly waiting: readonly SwarmMemberView[]
-}
+type SwarmActivityStatus = 'done' | 'attention' | 'running' | 'waiting' | 'inactive'
 
 const UNINITIALIZED = Symbol('uninitialized')
 const EMPTY_ITEMS: readonly SessionPanelActivityItem[] = []
 
-const STATUS_LABEL_KEY: Readonly<Record<SessionPanelActivityItemStatus, SwarmLocaleKey>> = {
+const STATUS_LABEL_KEY: Readonly<Record<SwarmActivityStatus, SwarmLocaleKey>> = {
   done: 'board.status.finished',
-  attention: 'activity.status.attention',
+  attention: 'activity.attn',
   running: 'board.status.running',
   waiting: 'board.status.waiting',
-  failed: 'activity.status.inactive',
-  canceled: 'activity.status.inactive',
-  inactive: 'activity.status.inactive',
+  inactive: 'activity.off',
 }
 
-function readLocaleRevision(locale: LocaleObservable | undefined): number {
-  if (typeof locale?.getSnapshot !== 'function') return 0
-  const snapshot: unknown = locale.getSnapshot()
-  if (!isRecord(snapshot)) return 0
-  const revision = snapshot['revision']
-  return typeof revision === 'number' ? revision : 0
-}
-
-function subscribeLocale(locale: LocaleObservable | undefined, listener: () => void): () => void {
-  return typeof locale?.subscribe === 'function' ? locale.subscribe(listener) : () => {}
-}
-
-function partitionLiveWorkers(liveWorkers: readonly SwarmMemberView[]): PartitionedLiveWorkers {
-  const paused: SwarmMemberView[] = []
-  const working: SwarmMemberView[] = []
-  const waiting: SwarmMemberView[] = []
-  for (const member of liveWorkers) {
-    const state = resolveMemberDisplayState(member)
-    if (state === 'paused') paused.push(member)
-    else if (state === 'working') working.push(member)
-    else if (state === 'waiting') waiting.push(member)
-  }
-  return { paused, working, waiting }
-}
-
-function aggregateActivityStatus(
-  finished: boolean,
-  partitioned: PartitionedLiveWorkers,
-): SessionPanelActivityItemStatus {
-  if (finished) return 'done'
-  if (partitioned.paused.length > 0) return 'attention'
-  if (partitioned.working.length > 0) return 'running'
-  if (partitioned.waiting.length > 0) return 'waiting'
-  return 'inactive'
-}
-
-function formatActivityText(
-  projection: SwarmProjectionSnapshot,
-  summary: WorkerSurfaceSummary,
-  partitioned: PartitionedLiveWorkers,
-  t: Translate<SwarmLocaleKey>,
-): string {
-  if (projection.finished) return t('section.finished')
-  const parts: string[] = []
-  if (partitioned.paused.length > 0) {
-    parts.push(`${String(partitioned.paused.length)} ${t('state.paused')}`)
-  }
-  if (partitioned.working.length > 0) {
-    parts.push(`${String(partitioned.working.length)} ${t('state.working')}`)
-  }
-  if (partitioned.waiting.length > 0) {
-    parts.push(`${String(partitioned.waiting.length)} ${t('state.waiting')}`)
-  }
-  if (parts.length > 0) return parts.join(' · ')
-  return summary.liveWorkers.length > 0 ? t('section.active') : t('activity.idle')
-}
-
-function buildDescriptionLines(
-  projection: SwarmProjectionSnapshot,
-  summary: WorkerSurfaceSummary,
-  partitioned: PartitionedLiveWorkers,
-  t: Translate<SwarmLocaleKey>,
-): readonly string[] {
-  const colon = t('activity.colon')
-  const lines: string[] = [
-    `${t('activity.workers')}${colon}${String(summary.counts.live)}/${String(summary.counts.total)} ${t('activity.liveSuffix')}`,
-  ]
-  if (partitioned.paused.length > 0) {
-    lines.push(
-      `${t('activity.pausedLabel')}${colon}${partitioned.paused.map((m) => `@${m.name}`).join(', ')}`,
-    )
-  }
-  if (partitioned.waiting.length > 0) {
-    lines.push(
-      `${t('board.status.waiting')}${colon}${partitioned.waiting.map((m) => `@${m.name}`).join(', ')}`,
-    )
-  }
-  const latest = projection.latest_post ?? null
-  if (latest !== null) {
-    const preview = latest.preview.replace(/\s+/g, ' ').trim()
-    const head = `${t('dock.latestPrefix')} #${String(latest.seq)} @${latest.agent}`
-    lines.push(preview.length > 0 ? `${head}: ${preview}` : head)
-  }
-  return lines
-}
+const formatHandles = (members: readonly SwarmMemberView[]): string =>
+  members.map((m) => `@${m.name}`).join(', ')
 
 function buildSwarmActivityItems(
   projection: SwarmProjectionSnapshot | null,
@@ -143,22 +50,70 @@ function buildSwarmActivityItems(
   const summary = deriveWorkerSurfaceSummary(projection)
   if (!summary.hasWorkersOrHistory) return EMPTY_ITEMS
 
-  const partitioned = partitionLiveWorkers(summary.liveWorkers)
-  const status = aggregateActivityStatus(projection.finished, partitioned)
+  const paused: SwarmMemberView[] = []
+  const working: SwarmMemberView[] = []
+  const waiting: SwarmMemberView[] = []
+  for (const member of summary.liveWorkers) {
+    const state = resolveMemberDisplayState(member)
+    if (state === 'paused') paused.push(member)
+    else if (state === 'working') working.push(member)
+    else if (state === 'waiting') waiting.push(member)
+  }
+
+  const status: SwarmActivityStatus = projection.finished
+    ? 'done'
+    : paused.length > 0
+      ? 'attention'
+      : working.length > 0
+        ? 'running'
+        : waiting.length > 0
+          ? 'waiting'
+          : 'inactive'
+
+  const countParts: string[] = []
+  if (!projection.finished) {
+    for (const [count, key] of [
+      [paused.length, 'state.paused'],
+      [working.length, 'state.working'],
+      [waiting.length, 'state.waiting'],
+    ] as const) {
+      if (count > 0) countParts.push(`${String(count)} ${t(key)}`)
+    }
+  }
+  const text = projection.finished
+    ? t('section.finished')
+    : countParts.length > 0
+      ? countParts.join(' · ')
+      : summary.liveWorkers.length > 0
+        ? t('section.active')
+        : t('activity.idle')
+
+  const sep = t('activity.sep')
+  const description: string[] = [
+    `${t('activity.workers')}${sep}${String(summary.counts.live)}/${String(summary.counts.total)} ${t('activity.live')}`,
+  ]
+  if (paused.length > 0) description.push(`${t('activity.paused')}${sep}${formatHandles(paused)}`)
+  if (waiting.length > 0) {
+    description.push(`${t('board.status.waiting')}${sep}${formatHandles(waiting)}`)
+  }
+  const latest = projection.latest_post ?? null
+  if (latest !== null) {
+    const preview = latest.preview.replace(/\s+/g, ' ').trim()
+    const head = `${t('dock.latestPrefix')} #${String(latest.seq)} @${latest.agent}`
+    description.push(preview.length > 0 ? `${head}: ${preview}` : head)
+  }
+
   return [
     {
       id: 'swarm',
       status,
-      text: formatActivityText(projection, summary, partitioned, t),
+      text,
       time: `#${String(projection.head)}`,
-      action: {
-        kind: 'goto',
-        onClick: () => openBoard(projection.swarmId),
-      },
+      action: { kind: 'goto', onClick: () => openBoard(projection.swarmId) },
       details: {
         title: resolveSwarmDisplayTitle(projection, t('section.title')),
         statusText: t(STATUS_LABEL_KEY[status]),
-        description: buildDescriptionLines(projection, summary, partitioned, t),
+        description,
       },
     },
   ]
@@ -190,6 +145,12 @@ export function registerActivitySource({ ctx, t, openBoard }: RegisterActivitySo
 
   const title = () => t('section.title')
   const locale: LocaleObservable | undefined = ctx.locale
+  const readLocaleRevision = (): number => {
+    const snap: unknown =
+      typeof locale?.getSnapshot === 'function' ? locale.getSnapshot() : undefined
+    return isRecord(snap) && typeof snap['revision'] === 'number' ? snap['revision'] : 0
+  }
+
   ctx.inject(['sessions', 'sessionPanelActivities'], (scope) => {
     const sessions = readSessionList(scope.get('sessions'))
     if (!sessions) return
@@ -206,21 +167,25 @@ export function registerActivitySource({ ctx, t, openBoard }: RegisterActivitySo
           return {
             getSnapshot() {
               const list = sessions.getSnapshot()
-              const localeRevision = readLocaleRevision(locale)
+              const localeRevision = readLocaleRevision()
               if (list !== cachedList || localeRevision !== cachedLocaleRevision) {
                 cachedList = list
                 cachedLocaleRevision = localeRevision
-                const projection = readSwarmProjection(sessionProjections(list), sessionId)
-                cached = buildSwarmActivityItems(projection, t, openBoard)
+                cached = buildSwarmActivityItems(
+                  readSwarmProjection(sessionProjections(list), sessionId),
+                  t,
+                  openBoard,
+                )
               }
               return cached
             },
             subscribe: (listener: () => void) => {
               const unsubSessions = sessions.subscribe(listener)
-              const unsubLocale = subscribeLocale(locale, listener)
+              const unsubLocale =
+                typeof locale?.subscribe === 'function' ? locale.subscribe(listener) : undefined
               return () => {
                 unsubSessions()
-                unsubLocale()
+                unsubLocale?.()
               }
             },
           }
