@@ -17,11 +17,10 @@ import {
   TOOL_NOT_STARTED,
   TOOL_OUTCOME_UNKNOWN,
   type SessionEvent,
-  type SessionHeader,
   type SessionId,
 } from '@deepseek-ai/dsh-session'
 import { Session, validateSessionLog } from '@deepseek-ai/dsh-session-store'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import type { SwarmMemberRecord } from '@shared'
 import { DshAgentAdapter, type DshAgentAdapterOptions } from '@host/adapter'
 import type { ForkBoundaryResult, PreparedForkSnapshot } from '@host/swarm'
@@ -1017,14 +1016,11 @@ describe('DshAgentAdapter.prepareForkSnapshot', () => {
     }
   })
 
-  it('exercises DSH 0.2.2-rc.5 header, unseeded cut, serialization, and surface fallback through prepareForkSnapshot', async () => {
-    const legacyProbeOptions: DshAgentAdapterOptions = {
-      sessionCompatProbe: () => ({}),
-    }
+  it('validates live, persisted, open, non-serializable, and surface-invalid forks via 0.3.x dsh-session and dsh-session-store', async () => {
     const closedTurn: SessionEvent[] = [
       { type: 'turn/start', seq: SessionSeq(0), time: 1_700_000_000_000, data: { turn: 1 } },
       makeUserEvent(1, 'hello'),
-      makeAssistantTextEvent(2, 1, 1, 'FALLBACK_COMPLETED_FACT'),
+      makeAssistantTextEvent(2, 1, 1, 'COMPLETED_FACT'),
       {
         type: 'turn/end',
         seq: SessionSeq(3),
@@ -1035,24 +1031,22 @@ describe('DshAgentAdapter.prepareForkSnapshot', () => {
 
     const liveClosedRes = await prepareForkViaAdapter({
       sourceName: 'alpha',
-      sourceSessionId: 'sess-fallback-live',
+      sourceSessionId: 'sess-03x-live',
       events: closedTurn,
-      adapterOptions: legacyProbeOptions,
     })
     expect(liveClosedRes.ok).toBe(true)
     if (liveClosedRes.ok) {
       const payload = snapshotEventsOf(liveClosedRes.value)
       expect(liveClosedRes.value.endSeq).toBe(4)
       expect(payload).toHaveLength(4)
-      expect(JSON.stringify(payload)).toContain('FALLBACK_COMPLETED_FACT')
+      expect(JSON.stringify(payload)).toContain('COMPLETED_FACT')
     }
 
     const persistedClosedRes = await prepareForkViaAdapter({
       sourceName: 'alpha',
-      sourceSessionId: 'sess-fallback-persisted',
+      sourceSessionId: 'sess-03x-persisted',
       events: closedTurn,
       persisted: true,
-      adapterOptions: legacyProbeOptions,
     })
     expect(persistedClosedRes.ok).toBe(true)
     if (persistedClosedRes.ok) {
@@ -1063,9 +1057,8 @@ describe('DshAgentAdapter.prepareForkSnapshot', () => {
 
     const openUnseededRes = await prepareForkViaAdapter({
       sourceName: 'alpha',
-      sourceSessionId: 'sess-fallback-unseeded',
+      sourceSessionId: 'sess-03x-unseeded',
       events: [makeUserEvent(0, 'open turn without turn/end')],
-      adapterOptions: legacyProbeOptions,
     })
     expect(openUnseededRes.ok).toBe(false)
     if (!openUnseededRes.ok) {
@@ -1074,7 +1067,7 @@ describe('DshAgentAdapter.prepareForkSnapshot', () => {
 
     const nonSerializableOpenRes = await prepareForkViaAdapter({
       sourceName: 'alpha',
-      sourceSessionId: 'sess-fallback-bigint-open',
+      sourceSessionId: 'sess-03x-bigint-open',
       events: [
         {
           type: 'user/message',
@@ -1084,7 +1077,6 @@ describe('DshAgentAdapter.prepareForkSnapshot', () => {
           surfaceOp: 'append',
         },
       ],
-      adapterOptions: legacyProbeOptions,
     })
     expect(nonSerializableOpenRes.ok).toBe(false)
     if (!nonSerializableOpenRes.ok) {
@@ -1093,7 +1085,7 @@ describe('DshAgentAdapter.prepareForkSnapshot', () => {
 
     const nonJsonClosedRes = await prepareForkViaAdapter({
       sourceName: 'alpha',
-      sourceSessionId: 'sess-fallback-func-closed',
+      sourceSessionId: 'sess-03x-func-closed',
       events: [
         { type: 'turn/start', seq: SessionSeq(0), time: 1_700_000_000_000, data: { turn: 1 } },
         {
@@ -1110,17 +1102,15 @@ describe('DshAgentAdapter.prepareForkSnapshot', () => {
           data: { turn: 1, reason: { kind: 'completed' } },
         },
       ],
-      adapterOptions: legacyProbeOptions,
     })
     expect(nonJsonClosedRes.ok).toBe(false)
     if (!nonJsonClosedRes.ok) {
       expect(nonJsonClosedRes.code).toBe('fork_boundary_unsupported')
-      expect(nonJsonClosedRes.reason).toMatch(/not JSON-serializable/i)
     }
 
-    const invalidFallbackSurfaceRes = await prepareForkViaAdapter({
+    const invalidSurfaceRes = await prepareForkViaAdapter({
       sourceName: 'alpha',
-      sourceSessionId: 'sess-fallback-surface',
+      sourceSessionId: 'sess-03x-surface',
       events: [
         { type: 'turn/start', seq: SessionSeq(0), time: 1_700_000_000_000, data: { turn: 1 } },
         {
@@ -1140,81 +1130,10 @@ describe('DshAgentAdapter.prepareForkSnapshot', () => {
           data: { turn: 1, reason: { kind: 'completed' } },
         },
       ],
-      adapterOptions: legacyProbeOptions,
     })
-    expect(invalidFallbackSurfaceRes.ok).toBe(false)
-    if (!invalidFallbackSurfaceRes.ok) {
-      expect(invalidFallbackSurfaceRes.code).toBe('fork_boundary_unsupported')
-      expect(invalidFallbackSurfaceRes.reason).toMatch(/invalid surface replace range/i)
-    }
-
-    const observedValidations: Array<{
-      readonly id: string
-      readonly isSeeded: boolean | undefined
-      readonly eventCount: number
-      readonly inheritedCount: number
-    }> = []
-    const validateSpy = vi.fn(
-      (header: SessionHeader, evs?: readonly SessionEvent[], inherited?: SessionLogOffset) => {
-        observedValidations.push({
-          id: header.id,
-          isSeeded: header.isSeeded,
-          eventCount: evs?.length ?? 0,
-          inheritedCount: Number(inherited ?? 0),
-        })
-      },
-    )
-
-    const spiedClosed = await prepareForkViaAdapter({
-      sourceName: 'alpha',
-      sourceSessionId: 'sess-compat-hook',
-      events: closedTurn,
-      adapterOptions: { sessionCompatProbe: () => ({ validateSessionLog: validateSpy }) },
-    })
-    expect(spiedClosed.ok).toBe(true)
-
-    const spiedOpen = await prepareForkViaAdapter({
-      sourceName: 'alpha',
-      sourceSessionId: 'sess-compat-hook-open',
-      events: [makeUserEvent(0, 'open')],
-      adapterOptions: { sessionCompatProbe: () => ({ validateSessionLog: validateSpy }) },
-    })
-    expect(spiedOpen.ok).toBe(false)
-    if (!spiedOpen.ok) {
-      expect(spiedOpen.code).toBe('no_ended_turn')
-    }
-
-    expect(observedValidations).toEqual([
-      {
-        id: 'sess-compat-hook',
-        isSeeded: true,
-        eventCount: 4,
-        inheritedCount: 4,
-      },
-      {
-        id: 'sess-compat-hook-open',
-        isSeeded: false,
-        eventCount: 1,
-        inheritedCount: 0,
-      },
-    ])
-
-    const rejectedRes = await prepareForkViaAdapter({
-      sourceName: 'alpha',
-      sourceSessionId: 'sess-compat-hook-reject',
-      events: closedTurn,
-      adapterOptions: {
-        sessionCompatProbe: () => ({
-          validateSessionLog: () => {
-            throw new Error('rejected by host store')
-          },
-        }),
-      },
-    })
-    expect(rejectedRes.ok).toBe(false)
-    if (!rejectedRes.ok) {
-      expect(rejectedRes.code).toBe('fork_boundary_unsupported')
-      expect(rejectedRes.reason).toContain('rejected by host store')
+    expect(invalidSurfaceRes.ok).toBe(false)
+    if (!invalidSurfaceRes.ok) {
+      expect(invalidSurfaceRes.code).toBe('fork_boundary_unsupported')
     }
   })
 

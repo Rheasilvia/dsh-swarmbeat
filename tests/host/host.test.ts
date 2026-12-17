@@ -3757,7 +3757,6 @@ describe('host package', () => {
   })
 
   it.each([
-    { hostVersion: '0.2.2-rc.5', invokeSetup: true, checkParentSource: false },
     { hostVersion: '0.3.0-rc.1', invokeSetup: true, checkParentSource: true },
     { hostVersion: 'mock-without-setup', invokeSetup: false, checkParentSource: true },
   ])(

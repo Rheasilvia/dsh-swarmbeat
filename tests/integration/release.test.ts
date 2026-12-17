@@ -30,7 +30,6 @@ const run = (mode: string, input = archive, ...flags: string[]) =>
   spawnSync(process.execPath, ['scripts/release.ts', input, mode, ...flags], { encoding: 'utf8' })
 
 const hostVersions = {
-  rc: '0.2.2-rc.5',
   rc3: '0.3.0-rc.3',
 } as const
 type HostKey = keyof typeof hostVersions
@@ -50,27 +49,25 @@ function currentCandidate() {
   return cachedCandidate
 }
 
-function stepsFor(profile: 'web' | 'desktop', key: HostKey) {
-  const dsh = hostVersions[key]
-  const panel = (step: string) => (dsh.startsWith('0.3.') ? ['panel-' + step] : [])
+function stepsFor(profile: 'web' | 'desktop', _key: HostKey) {
   const core = [
     'enabled',
     'goal',
     'parked',
-    ...panel('waiting'),
+    'panel-waiting',
     'waiting',
-    ...panel('running'),
+    'panel-running',
     'board',
     'graph',
     'overview',
     'members',
     'member-chat',
-    ...panel('done'),
+    'panel-done',
     'finished',
     'disabled',
-    ...panel('re-enabled'),
+    'panel-re-enabled',
     're-enabled',
-    ...panel('history'),
+    'panel-history',
     'history',
     'reopened',
     'second-round',
@@ -159,8 +156,7 @@ function writeDesktopReport(input: string, key: HostKey, dsh: string, os = 'linu
 
 function writeProfiles(input: string, key: HostKey, dsh: string) {
   const candidate = currentCandidate()
-  const profiles = ['acp', 'custom', 'headless', 'sdk', 'sdk-minimal']
-  if (dsh.startsWith('0.3.')) profiles.push('sdk-preset')
+  const profiles = ['acp', 'custom', 'headless', 'sdk', 'sdk-minimal', 'sdk-preset']
   const rows = profiles.map((profile) => {
     const services = {
       commands: profile !== 'sdk-minimal',
@@ -199,27 +195,23 @@ function writeProfiles(input: string, key: HostKey, dsh: string) {
 
 function writeCompatibility(input: string) {
   const candidate = currentCandidate()
-  const hosts = [
-    { dsh: hostVersions.rc, cordis: '4.1.2', schemastery: '3.19.1' },
-    { dsh: hostVersions.rc3, cordis: '4.2.0', schemastery: '3.20.0' },
-  ]
+  const hosts = [{ dsh: hostVersions.rc3, cordis: '4.2.1', schemastery: '3.20.1' }]
   const results = hosts.map(({ dsh, cordis, schemastery }) => {
     const peers: Record<string, string> = {}
     for (const name of Object.keys(manifestInfo.peerDependencies)) {
       if (name === '@deepseek-ai/cordis') peers[name] = cordis
       else if (name === '@deepseek-ai/schemastery') peers[name] = schemastery
-      else if (name === '@deepseek-ai/dsh-session-store' && dsh === hostVersions.rc) continue
       else peers[name] = dsh
     }
     return {
       dsh,
-      negative: {
+      rejected: ['0.2.2-rc.5', '0.4.0-rc.1'].map((runtimeVersion) => ({
         name: 'dsh-swarmbeat',
         version: candidate.version,
         exempted: false,
-        runtimeVersion: '0.4.0-rc.1',
+        runtimeVersion,
         requirements: { 'engines.dsh': manifestInfo.engines.dsh },
-      },
+      })),
       peers,
     }
   })
@@ -321,11 +313,8 @@ it('blocks the local rehearsal when a required environment has no evidence', () 
   mkdirSync(input)
   const result = run(input)
   expect(result.status).toBe(1)
-  expect(result.stderr).toContain('web-rc/report.json')
-  expect(result.stderr).toContain('desktop-rc/report.json')
   expect(result.stderr).toContain('web-rc3/report.json')
   expect(result.stderr).toContain('desktop-rc3/report.json')
-  expect(result.stderr).toContain('profiles-rc.jsonl')
   expect(result.stderr).toContain('profiles-rc3.jsonl')
   expect(result.stderr).toContain('sources-11.log')
   expect(result.stderr).toContain('sources-12.log')
@@ -336,24 +325,19 @@ it('rejects reports for another candidate even when every evidence file exists',
   const input = join(dir, 'stale-candidate')
   mkdirSync(input)
   const stale = JSON.stringify({ sha256: '0'.repeat(64), result: 'pass' })
-  for (const key of ['rc', 'rc3']) {
-    for (const profile of ['web', 'desktop']) {
-      const path = join(input, `${profile}-${key}`)
-      mkdirSync(path)
-      writeFileSync(join(path, 'report.json'), stale)
-    }
-    writeFileSync(join(input, `profiles-${key}.jsonl`), stale)
+  for (const profile of ['web', 'desktop']) {
+    const path = join(input, `${profile}-rc3`)
+    mkdirSync(path)
+    writeFileSync(join(path, 'report.json'), stale)
   }
+  writeFileSync(join(input, 'profiles-rc3.jsonl'), stale)
   writeFileSync(join(input, 'compatibility.json'), stale)
   for (const major of [11, 12]) writeFileSync(join(input, `sources-${major}.log`), 'PASS')
   const result = run(input)
   expect(result.status).toBe(1)
   expect(result.stderr).toContain('compatibility.json failed')
-  expect(result.stderr).toContain('web-rc/report.json')
   expect(result.stderr).toContain('web-rc3/report.json')
-  expect(result.stderr).toContain('desktop-rc/report.json')
   expect(result.stderr).toContain('desktop-rc3/report.json')
-  expect(result.stderr).toContain('profiles-rc.jsonl')
   expect(result.stderr).toContain('profiles-rc3.jsonl')
   expect(result.stderr).toContain('sources-11.log')
   expect(result.stderr).toContain('sources-12.log')
@@ -370,20 +354,19 @@ it('accepts a Web report that omits the Desktop app version', () => {
 
 it('blocks missing activation, member conversation and 0.3.x panel checks despite passing labels', () => {
   const input = join(dir, 'incomplete')
-  const rcSteps = stepsFor('web', 'rc')
+  const rc3Steps = stepsFor('web', 'rc3')
   writeWebReport(
     input,
-    'rc',
-    hostVersions.rc,
-    rcSteps.filter((step) => step !== 'member-chat'),
+    'rc3',
+    hostVersions.rc3,
+    rc3Steps.filter((step) => step !== 'member-chat'),
   )
-  writeWebReport(input, 'rc3', hostVersions.rc3, rcSteps)
   const result = run(input)
   expect(result.status).toBe(1)
-  for (const key of ['rc', 'rc3']) expect(result.stderr).toContain(`web-${key}/report.json failed`)
+  expect(result.stderr).toContain('web-rc3/report.json failed')
 })
 
-it('requires ordered steps, matching runtimes, service transitions, read-only transport and 2-RC compatibility', () => {
+it('requires ordered steps, matching runtimes, service transitions, read-only transport and 0.3.x compatibility', () => {
   const input = join(dir, 'contradictions')
   writeCompleteEvidence(input)
   const profileRowCount = (Object.keys(hostVersions) as HostKey[]).reduce((total, key) => {
@@ -392,15 +375,12 @@ it('requires ordered steps, matching runtimes, service transitions, read-only tr
       .split('\n')
     return total + lines.length
   }, 0)
-  expect(profileRowCount).toBe(11)
+  expect(profileRowCount).toBe(6)
   const valid = run(input)
   expect(valid.status, valid.stderr).toBe(0)
   const damaged = {
-    'profiles-rc.jsonl': ['"services"', '"absent"'],
     'profiles-rc3.jsonl': ['"sdk-preset"', '"sdk-missing"'],
-    'web-rc/report.json': ['"enabled",\n    "goal"', '"goal", "enabled"'],
     'web-rc3/report.json': ['"panel-waiting"', '"panel-absent"'],
-    'desktop-rc/report.json': ['GET /api/agy-swarm/messages', 'POST /api/agy-swarm/messages'],
     'desktop-rc3/report.json': ['"panel-history"', '"panel-skipped"'],
     'compatibility.json': ['"exempted": false', '"exempted": true'],
     'sources-11.log': ['11.28.5', '11.28.4'],
@@ -417,21 +397,31 @@ it('requires ordered steps, matching runtimes, service transitions, read-only tr
   for (const file of Object.keys(damaged)) expect(invalid.stderr).toContain(file + ' failed')
 })
 
-it('rejects compatibility reports with a stale negative version, missing 0.3.0-rc.3 host or out-of-range peer', () => {
+it('rejects compatibility reports with a stale rejected version, missing 0.3.0-rc.3 host or out-of-range peer', () => {
   const cases: {
     name: string
     mutate: (report: {
       results: {
         dsh: string
-        negative: { runtimeVersion: string }
+        rejected: { runtimeVersion: string }[]
         peers: Record<string, string>
       }[]
     }) => void
   }[] = [
     {
-      name: 'wrong-negative-version',
+      name: 'wrong-rejected-version',
       mutate: (report) => {
-        for (const host of report.results) host.negative.runtimeVersion = '0.3.0-rc.3'
+        const rc3 = report.results[0]
+        if (!rc3?.rejected[0]) throw new Error('Missing rejected fixture')
+        rc3.rejected[0].runtimeVersion = '0.3.0-rc.3'
+      },
+    },
+    {
+      name: 'missing-lower-bound-rejected-version',
+      mutate: (report) => {
+        const rc3 = report.results[0]
+        if (!rc3) throw new Error('Missing rc3 host fixture')
+        rc3.rejected = rc3.rejected.filter((entry) => entry.runtimeVersion !== '0.2.2-rc.5')
       },
     },
     {
@@ -453,7 +443,7 @@ it('rejects compatibility reports with a stale negative version, missing 0.3.0-r
       mutate: (report) => {
         const rc3 = report.results.find((host) => host.dsh === hostVersions.rc3)
         if (!rc3) throw new Error('Missing rc3 host fixture')
-        rc3.peers['@deepseek-ai/schemastery'] = '3.18.0'
+        rc3.peers['@deepseek-ai/schemastery'] = '3.19.0'
       },
     },
     {
@@ -461,7 +451,7 @@ it('rejects compatibility reports with a stale negative version, missing 0.3.0-r
       mutate: (report) => {
         const rc3 = report.results.find((host) => host.dsh === hostVersions.rc3)
         if (!rc3) throw new Error('Missing rc3 host fixture')
-        rc3.peers['@deepseek-ai/dsh-agent'] = hostVersions.rc
+        rc3.peers['@deepseek-ai/dsh-agent'] = '0.2.2-rc.5'
       },
     },
   ]
@@ -469,7 +459,7 @@ it('rejects compatibility reports with a stale negative version, missing 0.3.0-r
     results: z.array(
       z.looseObject({
         dsh: z.string(),
-        negative: z.looseObject({ runtimeVersion: z.string() }),
+        rejected: z.array(z.looseObject({ runtimeVersion: z.string() })),
         peers: z.record(z.string(), z.string()),
       }),
     ),
@@ -487,15 +477,15 @@ it('rejects compatibility reports with a stale negative version, missing 0.3.0-r
   }
 })
 
-it('qualifies all 12 cross-platform client reports and rejects missing or mismatched OS reports', () => {
+it('qualifies all 6 cross-platform client reports and rejects missing or mismatched OS reports', () => {
   const full = join(dir, 'cross-platform-full')
   writeCompleteEvidence(full, true)
   const ok = run(full, archive, '--cross-platform')
   expect(ok.status, ok.stderr).toBe(0)
   const dryRun = z
-    .looseObject({ mode: z.literal('local dry run'), clients: z.literal(12) })
+    .looseObject({ mode: z.literal('local dry run'), clients: z.literal(6) })
     .parse(JSON.parse(ok.stdout))
-  expect(dryRun).toMatchObject({ mode: 'local dry run', clients: 12 })
+  expect(dryRun).toMatchObject({ mode: 'local dry run', clients: 6 })
 
   const macosRc3 = join(full, 'macos', 'web-rc3', 'report.json')
   writeFileSync(macosRc3, readFileSync(macosRc3, 'utf8').replace('"panel-done"', '"panel-missing"'))
@@ -521,22 +511,13 @@ it('qualifies all 12 cross-platform client reports and rejects missing or mismat
     'rc3',
     hostVersions.rc3,
     stepsFor('web', 'rc3'),
-    'win32-x64',
-  )
-  writeWebReport(
-    join(partial, 'windows'),
-    'rc',
-    hostVersions.rc,
-    stepsFor('web', 'rc'),
     'linux-x64',
   )
   const result = run(partial, archive, '--cross-platform')
   expect(result.status).toBe(1)
-  expect(result.stderr).toContain('windows/web-rc/report.json failed')
-  expect(result.stderr).toContain('macos/desktop-rc/report.json missing')
+  expect(result.stderr).toContain('windows/web-rc3/report.json failed')
   expect(result.stderr).toContain('macos/desktop-rc3/report.json missing')
   expect(result.stderr).toContain('windows/desktop-rc3/report.json missing')
   expect(result.stderr).toContain('web-rc3/report.json missing')
   expect(result.stderr).not.toContain('macos/web-rc3/report.json')
-  expect(result.stderr).not.toContain('windows/web-rc3/report.json')
 })

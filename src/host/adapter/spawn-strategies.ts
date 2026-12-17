@@ -10,7 +10,6 @@ import {
   lookupOptionalService,
   requireDshAgents,
   requireDshSubagents,
-  type DshSessionCompatProbe,
 } from '../dsh-compat.ts'
 import { captureDelegatedBoundary } from './delegated-permissions.ts'
 import {
@@ -21,11 +20,7 @@ import {
 import { isForkBoundaryRejection } from './fork/validation.ts'
 import type { DshSessionRegistry } from './session-registry.ts'
 
-export function createDshForkCompat(
-  ctx: Context,
-  rootAgent: Agent,
-  sessionCompatProbe?: () => DshSessionCompatProbe,
-): ForkCompat {
+export function createDshForkCompat(ctx: Context, rootAgent: Agent): ForkCompat {
   return {
     findLiveAgent: (sessionId) => {
       const fromRegistry = lookupOptionalService(ctx, 'agents')?.get(sessionId as SessionId)
@@ -35,7 +30,7 @@ export function createDshForkCompat(
     flushLiveSession: (agent) => flushLiveSession(ctx, agent),
     getSessionPersistence: () => lookupOptionalService(ctx, 'sessionPersistence'),
     getMessageProjections: () => lookupOptionalService(ctx, 'sessions')?.messageProjections,
-    validation: createForkValidationCompat(sessionCompatProbe),
+    validation: createForkValidationCompat(),
   }
 }
 

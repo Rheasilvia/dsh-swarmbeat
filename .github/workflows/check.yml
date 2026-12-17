@@ -122,40 +122,30 @@ jobs:
       - id: versions
         name: Resolve pinned DSH host versions
         run: |
-          IFS=$'\t' read -r rc_version rc3_version rejected_version < <(node -e '
+          IFS=$'\t' read -r rc3_version rejected_version < <(node -e '
             const fs = require("node:fs");
             const src = fs.readFileSync(".github/workflows/candidate.yml", "utf8");
             const hosts = new Map([...src.matchAll(/- key: (\S+)\n\s+version: (\S+)\n\s+revision: [0-9a-f]{40}/g)].map((m) => [m[1], m[2]]));
-            const rc = hosts.get("rc");
             const rc3 = hosts.get("rc3");
             const rejected = src.match(/dsh-compatibility\.ts \S+ (\S+)/)?.[1];
-            if (!rc || !rc3 || !rejected) process.exit(1);
-            console.log([rc, rc3, rejected].join("\t"));
+            if (!rc3 || !rejected) process.exit(1);
+            console.log([rc3, rejected].join("\t"));
           ')
           {
-            echo "rc=${rc_version}"
             echo "rc3=${rc3_version}"
             echo "rejected=${rejected_version}"
           } >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@v6.1.0
-        with:
-          path: ../rc
-          key: dsh-cli-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.rc }}
       - uses: actions/cache@v6.1.0
         with:
           path: ../rc3
           key: dsh-cli-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.rc3 }}
       - name: Run non-GUI host compatibility and pack smoke checks
         env:
-          RC_VERSION: ${{ steps.versions.outputs.rc }}
           RC3_VERSION: ${{ steps.versions.outputs.rc3 }}
           REJECTED_VERSION: ${{ steps.versions.outputs.rejected }}
         run: |
           set -euo pipefail
           prep_args=("build" "pnpm run build")
-          if [[ ! -x ../rc/node_modules/.bin/dsh ]]; then
-            prep_args+=("install-rc" "npm install --ignore-scripts --prefix ../rc \"@deepseek-ai/dsh@\${RC_VERSION}\"")
-          fi
           if [[ ! -x ../rc3/node_modules/.bin/dsh ]]; then
             prep_args+=("install-rc3" "npm install --ignore-scripts --prefix ../rc3 \"@deepseek-ai/dsh@\${RC3_VERSION}\"")
           fi
@@ -168,9 +158,8 @@ jobs:
           export ARCHIVE="${archives[0]}"
 
           bash .github/scripts/run-parallel.sh \
-            "dsh-profiles-rc" 'pnpm exec tsx tests/integration/dsh-profiles.ts ../rc/node_modules/.bin/dsh "$ARCHIVE" > ../reports/profiles-rc.jsonl' \
             "dsh-profiles-rc3" 'pnpm exec tsx tests/integration/dsh-profiles.ts ../rc3/node_modules/.bin/dsh "$ARCHIVE" > ../reports/profiles-rc3.jsonl' \
-            "dsh-compatibility" 'pnpm exec tsx tests/integration/dsh-compatibility.ts "$ARCHIVE" "$REJECTED_VERSION" ../rc/node_modules ../rc3/node_modules > ../reports/compatibility.json' \
+            "dsh-compatibility" 'pnpm exec tsx tests/integration/dsh-compatibility.ts "$ARCHIVE" "$REJECTED_VERSION" ../rc3/node_modules > ../reports/compatibility.json' \
             "pack-smoke" 'DSH_BIN="$(realpath ../rc3/node_modules/.bin/dsh)" pnpm run test:pack-smoke "$ARCHIVE"'
 
           test -z "$(git status --porcelain)"

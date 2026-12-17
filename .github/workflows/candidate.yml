@@ -73,16 +73,13 @@ jobs:
           test "$(awk '{print $1}' "candidate/$archive.sha256")" = "$sha256"
           hosts="$(node -e '
             const raw = `
-              - key: rc
-                version: 0.2.2-rc.5
-                revision: 9c2670d3bce5275e0d1610272958121af87787bb
               - key: rc3
                 version: 0.3.0-rc.3
                 revision: 181d6850adc0aee018af2e4d66def7f42f23e3be
             `;
             const hosts = [...raw.matchAll(/- key: (\S+)\n\s+version: (\S+)\n\s+revision: ([0-9a-f]{40})/g)]
               .map((m) => ({ key: m[1], version: m[2], revision: m[3] }));
-            if (hosts.length !== 2) process.exit(1);
+            if (hosts.length !== 1) process.exit(1);
             console.log(JSON.stringify(hosts));
           ')"
           {
@@ -308,12 +305,6 @@ jobs:
         with:
           path: ../cli
           key: dsh-cli-${{ runner.os }}-${{ runner.arch }}-${{ matrix.host.version }}
-      - id: cache-rc
-        if: runner.os == 'Linux' && matrix.host.key == 'rc3'
-        uses: actions/cache@v6.1.0
-        with:
-          path: ../rc
-          key: dsh-cli-${{ runner.os }}-${{ runner.arch }}-0.2.2-rc.5
       - name: Exercise Electron Desktop, source installs, and compatibility
         if: runner.os == 'Linux' && matrix.host.key == 'rc3'
         run: |
@@ -321,9 +312,6 @@ jobs:
           prep_args=("build" "pnpm run build")
           if [[ ! -x ../cli/node_modules/.bin/dsh ]]; then
             prep_args+=("install-cli" 'npm install --ignore-scripts --prefix ../cli "@deepseek-ai/dsh@${VERSION}"')
-          fi
-          if [[ ! -x ../rc/node_modules/.bin/dsh ]]; then
-            prep_args+=("install-rc" "npm install --ignore-scripts --prefix ../rc @deepseek-ai/dsh@0.2.2-rc.5")
           fi
           bash .github/scripts/run-parallel.sh "${prep_args[@]}"
 
@@ -334,7 +322,7 @@ jobs:
           bash .github/scripts/run-parallel.sh \
             "test:desktop" 'xvfb-run -a pnpm run test:desktop ../host ../candidate/*.tgz ../desktop "$GITHUB_SHA"' \
             "pack-smoke" "pnpm run test:pack-smoke ../candidate/*.tgz" \
-            "dsh-compatibility" "pnpm exec tsx tests/integration/dsh-compatibility.ts ../candidate/*.tgz 0.4.0-rc.1 ../rc/node_modules ../cli/node_modules > ../reports/compatibility.json" \
+            "dsh-compatibility" "pnpm exec tsx tests/integration/dsh-compatibility.ts ../candidate/*.tgz 0.2.2-rc.5,0.4.0-rc.1 ../cli/node_modules > ../reports/compatibility.json" \
             "sources-12" "node scripts/test-install-sources.ts ../candidate/*.tgz | tee ../reports/sources-12.log" \
             "sources-11" 'PATH="$PNPM11_BIN:$PATH" node scripts/test-install-sources.ts ../candidate/*.tgz | tee ../reports/sources-11.log'
 

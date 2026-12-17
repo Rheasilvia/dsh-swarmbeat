@@ -84,9 +84,9 @@ function inventory(archive: string) {
 }
 
 const versions = {
-  rc: '0.2.2-rc.5',
   rc3: '0.3.0-rc.3',
 }
+const expectedRejected = ['0.2.2-rc.5', '0.4.0-rc.1']
 
 function verifyEvidence(
   dir: string,
@@ -113,9 +113,6 @@ function verifyEvidence(
     .object({
       engines: z.object({ node: z.string(), dsh: z.string() }),
       peerDependencies: z.record(z.string(), z.string()),
-      peerDependenciesMeta: z
-        .record(z.string(), z.object({ optional: z.boolean().optional() }))
-        .optional(),
     })
     .parse(JSON.parse(readFileSync('package.json', 'utf8')))
   const { satisfies } = z
@@ -135,30 +132,25 @@ function verifyEvidence(
           z.object({
             dsh: z.string(),
             peers: z.record(z.string(), z.string()),
-            negative: z.object({
-              name: z.literal(candidate.name),
-              version: pluginVersion,
-              exempted: z.literal(false),
-              runtimeVersion: z.literal('0.4.0-rc.1'),
-              requirements: z.object({ 'engines.dsh': range }),
-            }),
+            rejected: z.array(
+              z.object({
+                name: z.literal(candidate.name),
+                version: pluginVersion,
+                exempted: z.literal(false),
+                runtimeVersion: z.string(),
+                requirements: z.object({ 'engines.dsh': range }),
+              }),
+            ),
           }),
         ),
       })
       .parse(JSON.parse(content))
     assert.deepEqual(report.results.map((host) => host.dsh).sort(), Object.values(versions).sort())
-    for (const { peers, dsh } of report.results) {
+    for (const { peers, dsh, rejected } of report.results) {
+      assert.deepEqual(rejected.map((entry) => entry.runtimeVersion).sort(), expectedRejected)
       for (const [name, requirement] of Object.entries(manifest.peerDependencies)) {
         const version = peers[name]
-        if (version === undefined) {
-          assert.equal(
-            manifest.peerDependenciesMeta?.[name]?.optional === true &&
-              !satisfies(dsh, requirement),
-            true,
-          )
-          continue
-        }
-        assert(satisfies(version, requirement))
+        assert(version !== undefined && satisfies(version, requirement))
         if (name.startsWith('@deepseek-ai/dsh-')) assert.equal(version, dsh)
       }
     }
@@ -203,25 +195,24 @@ function verifyEvidence(
             steps: z.array(z.string()),
           })
           .parse(raw)
-        const panel = (step: string) => (dsh.startsWith('0.3.') ? ['panel-' + step] : [])
         const required = [
           'enabled',
           'goal',
           'parked',
-          ...panel('waiting'),
+          'panel-waiting',
           'waiting',
-          ...panel('running'),
+          'panel-running',
           'board',
           'graph',
           'overview',
           'members',
           'member-chat',
-          ...panel('done'),
+          'panel-done',
           'finished',
           'disabled',
-          ...panel('re-enabled'),
+          'panel-re-enabled',
           're-enabled',
-          ...panel('history'),
+          'panel-history',
           'history',
           'reopened',
           'second-round',
@@ -292,8 +283,7 @@ function verifyEvidence(
         assert.deepEqual(restored.services, { ...services, core: false, idle: false })
         return profile
       })
-      const expected = ['acp', 'custom', 'headless', 'sdk', 'sdk-minimal']
-      if (dsh.startsWith('0.3.')) expected.push('sdk-preset')
+      const expected = ['acp', 'custom', 'headless', 'sdk', 'sdk-minimal', 'sdk-preset']
       assert.deepEqual(profiles.sort(), expected)
     })
   }

@@ -1,0 +1,32 @@
+# 0026. Drop DSH 0.2 compatibility and target 0.3.0+ only
+
+- **Status**: Accepted
+- **Date**: 2026-12-17
+- **Related**: [ADR-0016](0016-release-distribution-and-market-compatibility.md), [ADR-0019](0019-semver-compatibility-range-and-anchor-host-matrix.md), [ADR-0025](0025-css-modules-bundle-and-ci-optimization.md)
+
+## Context
+
+SwarmBeat previously maintained compatibility with DeepSeek Harness `0.2.2-rc.5` alongside `^0.3.0-rc.1` ([ADR-0019](0019-semver-compatibility-range-and-anchor-host-matrix.md)). Carrying both generations imposed ongoing maintenance cost:
+
+1. Host adapters in [src/host/dsh-compat.ts](../../src/host/dsh-compat.ts) had to dynamically probe `@deepseek-ai/dsh-session-store`, fall back to `@deepseek-ai/dsh-session` or local `0.2.2-rc.5` fork validation re-implementations, and keep `@deepseek-ai/dsh-session-store` optional.
+2. Client slot registration in [src/client/dsh/register-activity-source.ts](../../src/client/dsh/register-activity-source.ts) and [src/client/dsh/mount.ts](../../src/client/dsh/mount.ts) kept deprecated `sessionActivities`, `conversation.session.panel.section` / `section.actions` / `subagent.footer` slots, and manual `<style>` injection for `0.2.2-rc.5` alongside `0.3.x` `sessionPanelActivities` and `__ModuleLoader__` CSS tracking.
+3. Development dependencies remained pinned at `0.2.3-alpha.4`, and CI ([candidate.yml](../../.github/workflows/candidate.yml)) plus the Harbor suite duplicated cross-platform builds and runs across both `0.2.2-rc.5` and `0.3.0-rc.3`.
+
+## Decisions
+
+1. **Narrow Declared Compatibility Range to `^0.3.0-rc.1`**:
+   - Set `engines.dsh` and all `@deepseek-ai/dsh-*` `peerDependencies` to `^0.3.0-rc.1`, `@deepseek-ai/cordis` to `^4.2.0`, and `@deepseek-ai/schemastery` to `^3.20.0`.
+   - Remove `peerDependenciesMeta`, making `@deepseek-ai/dsh-session-store` required on all supported hosts.
+   - Upgrade all DSH `devDependencies` to `0.3.0-rc.3` (with `@deepseek-ai/cordis` `4.2.1` and `@deepseek-ai/schemastery` `3.20.1`). Because `0.3.0-rc.3` is the latest published DSH release on npm and `node-semver` excludes prereleases from `^0.3.0`, `^0.3.0-rc.1` admits `0.3.0-rc.1`+ and `0.3.x` releases while still blocking `<0.3.0-rc.1` and `>=0.4.0-0`.
+2. **Delete `0.2.x` runtime shims**:
+   - Remove fallback session-log/surface validation, dynamic `createRequire('@deepseek-ai/dsh-session-store')`, `DshSessionCompatProbe`, `registerLegacyStyles`, `sessionActivities`, and the `0.2`-only session panel/footer slots in [src/host/dsh-compat.ts](../../src/host/dsh-compat.ts), [src/client/dsh/mount.ts](../../src/client/dsh/mount.ts), and [src/client/dsh/register-activity-source.ts](../../src/client/dsh/register-activity-source.ts). Keep `SwarmSessionSection` in `@client/ui` for Playground while dropping it from the built `lib/client.js` bundle.
+3. **Single `0.3.x` Anchor Host Matrix with Lower and Upper Negative Guards**:
+   - Pin [candidate.yml](../../.github/workflows/candidate.yml) and [scripts/release.ts](../../scripts/release.ts) to the single `rc3` anchor (`0.3.0-rc.3`), halving candidate verification to 6 cross-platform GUI runs (Web + Electron Desktop across Linux, macOS, Windows) and 6 Linux non-GUI profile checks (including `sdk-preset`), removing the Linux `0.2.2-rc.5` `mac-x64` desktop workaround.
+   - Validate both boundary rejections (`0.2.2-rc.5` below and `0.4.0-rc.1` above) in `tests/integration/dsh-compatibility.ts`.
+   - Remove `0.2.2-rc.5` from the Harbor evaluation schema and fixtures (`tests/integration/harbor/`), keeping `0.3.0-rc.1` and `0.3.0-rc.2` until Harbor experiments are re-baselined.
+
+## Consequences
+
+- Supersedes [ADR-0019](0019-semver-compatibility-range-and-anchor-host-matrix.md)'s dual-anchor `0.2.2-rc.5 || ^0.3.0-rc.1` policy and narrows [ADR-0025](0025-css-modules-bundle-and-ci-optimization.md)'s split `candidate.yml` matrix from 12 GUI / 11 profile checks to 6 GUI / 6 profile checks.
+- DSH `0.2.x` hosts are explicitly rejected at install/boot (`engines.dsh: ^0.3.0-rc.1`).
+- Production bundles shrink further (no legacy style injector, legacy activity slots, or fallback session validator), and CI skips cloning, building, and caching `deepseek-harness` `0.2.2-rc.5`.

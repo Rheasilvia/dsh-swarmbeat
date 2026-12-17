@@ -140,12 +140,13 @@ it('lists the supported DSH releases and the same local setup in both languages'
       /- key: \S+\n\s+version: (\S+)\n\s+revision: [0-9a-f]{40}/g,
     ),
   ].map((match) => match[1] ?? '')
-  expect(verifiedHosts.length).toBeGreaterThanOrEqual(2)
+  expect(verifiedHosts.length).toBeGreaterThanOrEqual(1)
   for (const host of verifiedHosts) {
     expect(semver.satisfies(host, pkg.engines.dsh, { includePrerelease: true }), host).toBe(true)
   }
   const commands = readmes.map((file) => {
     const guide = read(file)
+    expect(guide).not.toContain('0.2.2-rc.5')
     const rows = [...guide.matchAll(/^\|\s*`([0-9][^`]+)`\s*\|/gm)].map((row) => row[1])
     expect(rows).toEqual(verifiedHosts)
     expect(guide).toContain(pkg.engines.dsh)
@@ -180,6 +181,8 @@ it('keeps relative links valid in contributor and release guides', () => {
     'docs/adr/0022-native-protocol-calibration-and-dsh-host-boundaries.md',
     'docs/adr/0023-swarmit-command-and-beat-compatibility.md',
     'docs/adr/0024-in-chat-settings-and-volatile-profile-config.md',
+    'docs/adr/0025-css-modules-bundle-and-ci-optimization.md',
+    'docs/adr/0026-drop-dsh-0-2-compatibility.md',
     'docs/agents/domain.md',
     'docs/agents/install-sources.md',
     'docs/agents/issue-tracker.md',

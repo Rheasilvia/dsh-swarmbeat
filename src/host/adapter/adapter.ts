@@ -18,11 +18,7 @@ import type {
   SwarmTurnDelivery,
   SwitchModelOptions,
 } from '@host/swarm'
-import {
-  lookupOptionalService,
-  requireDshAgents,
-  type DshSessionCompatProbe,
-} from '../dsh-compat.ts'
+import { lookupOptionalService, requireDshAgents } from '../dsh-compat.ts'
 import { publishSwarmProjection } from '../projection.ts'
 import { DshAgentComposer } from './agent-composer.ts'
 import { captureDshForkCursor, prepareDshForkSnapshot, type ForkCompat } from './fork/capture.ts'
@@ -41,13 +37,12 @@ import { DshSessionRegistry } from './session-registry.ts'
 import { createDshForkCompat, spawnDshMember, type DshSpawnContext } from './spawn-strategies.ts'
 import { makeBoardWakeMessage, summarizeDelivery } from './wake-notice.ts'
 
-export type { DshAdapterRuntime, DshSessionCompatProbe }
+export type { DshAdapterRuntime }
 
 export interface DshAgentAdapterOptions {
   readonly channels?: boolean
   readonly onChildRegistered?: (sessionId: string) => void
   readonly onChildUnregistered?: (sessionId: string) => void
-  readonly sessionCompatProbe?: () => DshSessionCompatProbe
   readonly runtime?: DshAdapterRuntime
 }
 
@@ -70,7 +65,7 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
     this.rootAgent = rootAgent
     this.onChildRegistered = options.onChildRegistered
     this.onChildUnregistered = options.onChildUnregistered
-    this.forkCompat = createDshForkCompat(this.ctx, this.rootAgent, options.sessionCompatProbe)
+    this.forkCompat = createDshForkCompat(this.ctx, this.rootAgent)
     this.composer = new DshAgentComposer({
       ctx: this.ctx,
       registry: this.registry,

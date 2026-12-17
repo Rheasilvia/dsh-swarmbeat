@@ -207,6 +207,7 @@ describe('built DSH bundles', () => {
     expect(styles.includes('var(--swarm-glyph)')).toBe(true)
 
     const cleanups: Array<() => void> = []
+    const injectedDeps: string[][] = []
     const applyFn = exportsObject['apply'] as (ctx: unknown) => void
     const mockCtx = {
       effect(fn: () => (() => void) | void) {
@@ -221,26 +222,15 @@ describe('built DSH bundles', () => {
         inject: (_name: string, fn: () => () => void) => fn(),
         register: () => () => undefined,
       },
-      inject(deps: readonly string[], fn: (scope: unknown) => void) {
-        if (deps.includes('modules')) {
-          fn({
-            reflect: { get: (key: string) => (key === 'modules' ? {} : undefined) },
-            effect: (cb: () => (() => void) | void) => {
-              const dispose = cb()
-              if (typeof dispose === 'function') cleanups.push(dispose)
-            },
-          })
-        }
+      inject(deps: readonly string[], _fn: (scope: unknown) => void) {
+        injectedDeps.push([...deps])
         return () => undefined
       },
     }
     applyFn(mockCtx)
-    expect(appendedStyles).toHaveLength(1)
-    expect(appendedStyles[0]?.dataset['plugin']).toBe('dsh-swarmbeat')
-    expect(appendedStyles[0]?.dataset['pluginCss']).toBe('dsh-swarmbeat/client')
-    expect(appendedStyles[0]?.textContent).toBe(cssEntries.map((sheet) => sheet.text()).join('\n'))
+    expect(injectedDeps.flat()).not.toContain('modules')
+    expect(appendedStyles).toHaveLength(0)
     for (const cleanup of cleanups) cleanup()
-    expect(appendedStyles[0]?.removed).toBe(true)
   })
 
   it('builds non-empty host ESM bundles for index, tools, and commands', () => {
@@ -340,8 +330,8 @@ describe('built DSH bundles', () => {
     }
   })
 
-  it('imports only 0.2.2-rc.5-compatible named exports from @deepseek-ai/dsh-session in built bundles', () => {
-    const allowedNamedImports = new Set([
+  it('imports only 0.3.x-supported named exports from @deepseek-ai/dsh-session and @deepseek-ai/dsh-session-store in built bundles', () => {
+    const allowedSessionImports = new Set([
       'KNOWN_SESSION_EVENT_TYPES',
       'SESSION_FORMAT_VERSION',
       'SessionLogOffset',
@@ -349,34 +339,60 @@ describe('built DSH bundles', () => {
       'TOOL_NOT_STARTED',
       'TOOL_OUTCOME_UNKNOWN',
       'ToolCallRecovery',
+      'buildSessionHeader',
+      'checkSessionLog',
       'deriveEventMessage',
       'foldSurface',
+    ])
+    const allowedSessionStoreImports = new Set([
+      'appendPluginRecord',
+      'foldSurface',
+      'pluginRecordOf',
+      'validateSessionLog',
     ])
     const commandsSource = readFileSync(resolve(process.cwd(), 'lib/commands.js'), 'utf8')
     expect(commandsSource).not.toContain('SwarmOverviewViewSchema')
     expect(commandsSource).not.toContain('as_of_seq')
 
+    const parseSpecifiers = (block: string) =>
+      block
+        .split(',')
+        .map(
+          (token) =>
+            token
+              .trim()
+              .split(/\s+as\s+/u)[0]
+              ?.trim() ?? '',
+        )
+        .filter((token) => token.length > 0)
+
     for (const rel of ['lib/index.js', 'lib/tools.js', 'lib/commands.js']) {
       const source = readFileSync(resolve(process.cwd(), rel), 'utf8')
-      const namedImports = [
+      const sessionMatches = [
         ...source.matchAll(/import\s*\{([^}]+)\}\s*from\s*["']@deepseek-ai\/dsh-session["'];?/g),
       ]
+      const storeMatches = [
+        ...source.matchAll(
+          /import\s*\{([^}]+)\}\s*from\s*["']@deepseek-ai\/dsh-session-store["'];?/g,
+        ),
+      ]
       if (rel === 'lib/index.js') {
-        expect(namedImports.length).toBeGreaterThan(0)
+        expect(sessionMatches.length).toBeGreaterThan(0)
+        expect(storeMatches.length).toBeGreaterThan(0)
       }
-      for (const match of namedImports) {
-        const specifiers = (match[1] ?? '')
-          .split(',')
-          .map(
-            (token) =>
-              token
-                .trim()
-                .split(/\s+as\s+/u)[0]
-                ?.trim() ?? '',
+      for (const match of sessionMatches) {
+        for (const specifier of parseSpecifiers(match[1] ?? '')) {
+          expect(allowedSessionImports.has(specifier), `${rel} dsh-session: ${specifier}`).toBe(
+            true,
           )
-          .filter((token) => token.length > 0)
-        for (const specifier of specifiers) {
-          expect(allowedNamedImports.has(specifier), `${rel}: ${specifier}`).toBe(true)
+        }
+      }
+      for (const match of storeMatches) {
+        for (const specifier of parseSpecifiers(match[1] ?? '')) {
+          expect(
+            allowedSessionStoreImports.has(specifier),
+            `${rel} dsh-session-store: ${specifier}`,
+          ).toBe(true)
         }
       }
     }

@@ -199,6 +199,9 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
     expect(hostSmoke).toContain('test:pack-smoke')
     expect(hostSmoke).toContain('DSH_BIN=')
     expect(hostSmoke).not.toContain('0.4.0-rc.1')
+    expect(hostSmoke).not.toContain('0.2.2-rc.5')
+    expect(hostSmoke).not.toMatch(/\bdsh-profiles-rc\b/)
+    expect(hostSmoke).not.toMatch(/\binstall-rc\b/)
 
     const candidateSource = await loadWorkflow('.github/workflows/candidate.yml')
     for (const match of candidateSource.matchAll(
@@ -208,7 +211,7 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
     }
   })
 
-  it('enforces read-only 2-RC 12-run verification across split web/desktop matrices in candidate.yml', async () => {
+  it('enforces read-only 0.3.x 6-run verification across split web/desktop matrices in candidate.yml', async () => {
     const source = await loadWorkflow('.github/workflows/candidate.yml')
 
     expect(block(source, 0, 'permissions')).toBe('permissions:\n  contents: read')
@@ -243,11 +246,6 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
 
     expect(hosts).toEqual([
       {
-        key: 'rc',
-        version: '0.2.2-rc.5',
-        revision: '9c2670d3bce5275e0d1610272958121af87787bb',
-      },
-      {
         key: 'rc3',
         version: '0.3.0-rc.3',
         revision: '181d6850adc0aee018af2e4d66def7f42f23e3be',
@@ -259,7 +257,13 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
         host.version,
       ).toBe(true)
     }
-    expect(3 * hosts.length * 2).toBe(12)
+    expect(
+      semver.satisfies('0.2.2-rc.5', packageManifest.engines.dsh, { includePrerelease: true }),
+    ).toBe(false)
+    expect(
+      semver.satisfies('0.4.0-rc.1', packageManifest.engines.dsh, { includePrerelease: true }),
+    ).toBe(false)
+    expect(3 * hosts.length * 2).toBe(6)
 
     const web = block(source, 2, 'web')
     expect(web).toContain('    needs: pack')
@@ -280,11 +284,9 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
     expect(desktop).toContain('if: inputs.bypass_host_cache != true')
     expect(desktop).toContain('--diff-filter=d')
     expect(desktop).toContain('pnpm run test:desktop')
+    expect(desktop).not.toContain('@deepseek-ai/dsh@0.2.2-rc.5')
     expect(desktop).toContain(
-      'npm install --ignore-scripts --prefix ../rc @deepseek-ai/dsh@0.2.2-rc.5',
-    )
-    expect(desktop).toContain(
-      'pnpm exec tsx tests/integration/dsh-compatibility.ts ../candidate/*.tgz 0.4.0-rc.1 ../rc/node_modules ../cli/node_modules > ../reports/compatibility.json',
+      'pnpm exec tsx tests/integration/dsh-compatibility.ts ../candidate/*.tgz 0.2.2-rc.5,0.4.0-rc.1 ../cli/node_modules > ../reports/compatibility.json',
     )
     expect(desktop).toContain('name: diagnostics-desktop-${{ matrix.os }}-${{ matrix.host.key }}')
     expect(desktop).toContain('name: reports-desktop-${{ matrix.os }}-${{ matrix.host.key }}')

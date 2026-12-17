@@ -124,7 +124,6 @@ export function applyClientPlugin(options: ApplyClientPluginOptions = {}): Clien
     },
     slots: slotRegistry,
     inject: (deps: readonly string[], fn: (scope: Record<string, unknown>) => void) => {
-      if (deps.includes('sessionPanelActivities')) return () => {}
       if (deps.includes('configForms')) {
         if (options.configForms === undefined) return () => {}
         const scopeDisposers: Array<() => void> = []
@@ -149,6 +148,23 @@ export function applyClientPlugin(options: ApplyClientPluginOptions = {}): Clien
           },
         }
       }
+      const sessionsService = {
+        list: {
+          getSnapshot: getSessionList,
+          subscribe: (listener: () => void) => {
+            sessionListeners.add(listener)
+            return () => {
+              sessionListeners.delete(listener)
+            }
+          },
+        },
+      }
+      const sessionPanelActivities = {
+        register: (source: RegisteredActivitySource) => {
+          registeredActivitySource = source
+          return () => {}
+        },
+      }
       fn({
         sidebarRight: {
           openResource: (address: string) => {
@@ -172,26 +188,12 @@ export function applyClientPlugin(options: ApplyClientPluginOptions = {}): Clien
             },
           },
         },
-        get: (name: string) =>
-          name !== 'sessions'
-            ? undefined
-            : {
-                list: {
-                  getSnapshot: getSessionList,
-                  subscribe: (listener: () => void) => {
-                    sessionListeners.add(listener)
-                    return () => {
-                      sessionListeners.delete(listener)
-                    }
-                  },
-                },
-              },
-        sessionActivities: {
-          registerSource: (source: RegisteredActivitySource) => {
-            registeredActivitySource = source
-            return () => {}
-          },
+        get: (name: string) => {
+          if (name === 'sessions') return sessionsService
+          if (name === 'sessionPanelActivities') return sessionPanelActivities
+          return undefined
         },
+        sessionPanelActivities,
       })
       return () => {}
     },

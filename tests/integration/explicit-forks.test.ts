@@ -39,7 +39,7 @@ import * as commandsEntry from '@host/commands'
 import * as hostEntry from '@host'
 import * as toolsEntry from '@host/tools'
 
-type DshHostVersion = '0.2.2-rc.5' | '0.3.0-rc.1'
+type DshHostVersion = '0.3.0-rc.1'
 
 interface DshHostProfile {
   readonly hostVersion: DshHostVersion
@@ -47,7 +47,6 @@ interface DshHostProfile {
 }
 
 const DSH_HOST_PROFILES: readonly DshHostProfile[] = [
-  { hostVersion: '0.2.2-rc.5', validateParentSource: false },
   { hostVersion: '0.3.0-rc.1', validateParentSource: true },
 ]
 
@@ -509,8 +508,7 @@ async function createDualHostHarness(
     },
     listConfigurableProviders: () => [],
   })
-  const changeEvent =
-    profile.hostVersion === '0.2.2-rc.5' ? 'working-directory/change' : 'workspace-root/change'
+  const changeEvent = 'workspace-root/change'
   const workingDirectory = {
     get: (session: SessionInterface) => {
       const cwd = readLastSessionEventData(session, changeEvent)?.['cwd']
@@ -2403,41 +2401,15 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
         hooks.failPermissionVerify = false
       },
     )
-    if (profile.validateParentSource) {
-      await assertFailClosed(
-        () => {
-          harness.durableLogs.delete(rootHandle.agent.id)
-          hooks.failNextSessionFlush = true
-        },
-        () => {
-          hooks.failNextSessionFlush = false
-        },
-      )
-    } else {
-      harness.durableLogs.delete(rootHandle.agent.id)
-      hooks.failNextSessionFlush = true
-      const uncoupledRes = (await coordSwarm.execute(
-        {
-          action: 'add',
-          name: 'uncoupled-v022',
-          fork: 'coordinator',
-          brief: '0.2.2-rc.5 ignores parentSource persistence lag',
-          workspace: 'share',
-        },
-        rootExec,
-      )) as Record<string, unknown>
-      hooks.failNextSessionFlush = false
-      expect(uncoupledRes).toMatchObject({ ok: true })
-      const agentsSvc = ctx.reflect.get('agents') as {
-        create: (opts: CreateAgentOptions) => Promise<unknown>
-      }
-      await expect(
-        agentsSvc.create({
-          sessionId: 'missing-seed-check' as SessionId,
-          meta: { cwd: ws, isSeeded: true },
-        }),
-      ).rejects.toThrow(/seed/)
-    }
+    await assertFailClosed(
+      () => {
+        harness.durableLogs.delete(rootHandle.agent.id)
+        hooks.failNextSessionFlush = true
+      },
+      () => {
+        hooks.failNextSessionFlush = false
+      },
+    )
 
     const retryOk = (await coordSwarm.execute(
       {
