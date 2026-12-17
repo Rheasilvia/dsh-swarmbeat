@@ -1,14 +1,19 @@
 import { memo, useId, useMemo, useRef, useState, type CSSProperties } from 'react'
+import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { isCoordinatorMember } from '@shared'
+import type { SwarmLocaleKey } from '@client/domain/locales'
 import { MemberAvatarSvg } from '@client/components/MemberAvatar'
 import { cx } from '@client/components/class-names'
 import { resolveMemberDisplayRole, resolveMemberDisplayState } from '@client/domain/member-display'
+import { CanvasZoomControls } from './CanvasZoomControls.tsx'
 import { EdgeSignal, NodeSignal } from './GraphMessageSignal.tsx'
 import signal from './GraphMessageSignal.module.css'
 import css from './SwarmGraphCanvas.module.css'
 import { describeFullAnnulusPath, describeSectorPath, layoutNodes, type Point2D } from './layout.ts'
 import { routeEdges } from './routing.ts'
+import { chainPointerHandler, formatViewBox } from './svg-coords.ts'
 import type { GraphTimelineEdge, GraphTimelineNode, GraphTimelineSnapshot } from './timeline.ts'
+import { useCanvasViewport, type CanvasViewport } from './useCanvasViewport.ts'
 import type { SelectedGraphEdgeKey } from './useGraphReplay.ts'
 import { useNodeDrag } from './useNodeDrag.ts'
 
@@ -16,13 +21,14 @@ export interface SwarmGraphCanvasProps {
   readonly swarmId: string | null
   readonly timeline: GraphTimelineSnapshot
   readonly dragOffsets: Readonly<Record<string, Point2D>>
+  readonly viewport: CanvasViewport
   readonly signalDurationMs: number
   readonly paused: boolean
   readonly fast: boolean
   readonly selectedNodeId: string | null
   readonly selectedEdge: SelectedGraphEdgeKey | null
-  readonly canvasLabel: string
-  readonly edgeLabelPrefix: string
+  readonly t: Translate<SwarmLocaleKey>
+  readonly onViewportChange: (next: CanvasViewport) => void
   readonly onMoveNode: (nodeId: string, offset: Point2D) => void
   readonly onSelectNode: (nodeId: string) => void
   readonly onSelectEdge: (edge: GraphTimelineEdge) => void
@@ -47,17 +53,20 @@ export const SwarmGraphCanvas = memo(function SwarmGraphCanvas({
   swarmId,
   timeline: { nodes, edges, currentPost },
   dragOffsets,
+  viewport,
   signalDurationMs,
   paused,
   fast,
   selectedNodeId,
   selectedEdge,
-  canvasLabel,
-  edgeLabelPrefix,
+  t,
+  onViewportChange,
   onMoveNode,
   onSelectNode,
   onSelectEdge,
 }: SwarmGraphCanvasProps) {
+  const canvasLabel = t('graph.canvasLabel')
+  const edgeLabelPrefix = t('graph.edgeLabel')
   const markerId = useId()
   const svgRef = useRef<SVGSVGElement | null>(null)
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null)
@@ -79,20 +88,29 @@ export const SwarmGraphCanvas = memo(function SwarmGraphCanvas({
   const layout = useMemo(() => layoutNodes(nodes, dragOffsets), [dragOffsets, nodes])
   const { positions, viewBox: computedViewBox, sectors, outerRingR } = layout
   const {
-    activeViewBox: viewBox,
+    activeViewBox,
     draggingNodeId,
     handleNodePointerDown,
-    handleSvgPointerMove,
-    handleSvgPointerUp,
-    handleSvgPointerCancel,
+    handleSvgPointerMove: dragSvgPointerMove,
+    handleSvgPointerUp: dragSvgPointerUp,
+    handleSvgPointerCancel: dragSvgPointerCancel,
     handleNodeClick,
   } = useNodeDrag({
     svgRef,
     swarmId,
     computedViewBox,
+    zoom: viewport.zoom,
     dragOffsets,
     onMoveNode,
     onSelectNode,
+  })
+  const { viewBox, isPanning, zoomControls, svgHandlers } = useCanvasViewport({
+    svgRef,
+    baseViewBox: activeViewBox,
+    viewport,
+    onViewportChange,
+    resetKey: swarmId,
+    disabled: draggingNodeId !== null,
   })
   const coordinatorId = useMemo(
     () =>
@@ -127,15 +145,17 @@ export const SwarmGraphCanvas = memo(function SwarmGraphCanvas({
       <svg
         ref={svgRef}
         aria-label={canvasLabel}
-        viewBox={`${viewBox.x.toFixed(1)} ${viewBox.y.toFixed(1)} ${viewBox.width.toFixed(1)} ${viewBox.height.toFixed(1)}`}
+        viewBox={formatViewBox(viewBox)}
         className={cx(css['svg'], signal['canvas'])}
         data-dragging={draggingNodeId !== null ? 'true' : undefined}
+        data-panning={isPanning ? 'true' : undefined}
         data-paused={paused || undefined}
         data-fast={fast || undefined}
         style={{ '--signal-duration': `${String(signalDurationMs)}ms` } as CSSProperties}
-        onPointerMove={handleSvgPointerMove}
-        onPointerUp={handleSvgPointerUp}
-        onPointerCancel={handleSvgPointerCancel}
+        {...svgHandlers}
+        onPointerMove={chainPointerHandler(dragSvgPointerMove, svgHandlers.onPointerMove)}
+        onPointerUp={chainPointerHandler(dragSvgPointerUp, svgHandlers.onPointerUp)}
+        onPointerCancel={chainPointerHandler(dragSvgPointerCancel, svgHandlers.onPointerCancel)}
       >
         <title>{canvasLabel}</title>
         <defs>
@@ -160,7 +180,7 @@ export const SwarmGraphCanvas = memo(function SwarmGraphCanvas({
             : (sector.startAngle + sector.endAngle) / 2
           const labelR = sector.outerR - 14
           return (
-            <g key={sector.id} data-testid={`swarm-graph-sector-${sector.id}`}>
+            <g key={sector.id} data-testid={`swarm-graph-sector-${sector.id}`} pointerEvents="none">
               <path
                 d={
                   sector.isFullCircle
@@ -289,7 +309,7 @@ export const SwarmGraphCanvas = memo(function SwarmGraphCanvas({
           const rx = pos.x - pos.width / 2
           const ry = pos.y - pos.height / 2
           const isCoordinator = isCoordinatorMember({ name: node.displayName, role: node.role })
-          const maxChars = Math.max(8, Math.floor((pos.width - 46) / 7.2))
+          const maxChars = Math.max(8, Math.floor((pos.width - 54) / 7.2))
           const pillLabel =
             node.displayName.length > maxChars
               ? `${node.displayName.slice(0, maxChars - 1)}…`
@@ -339,22 +359,23 @@ export const SwarmGraphCanvas = memo(function SwarmGraphCanvas({
               <MemberAvatarSvg
                 memberRole={displayRole}
                 name={node.displayName}
-                x={rx + 7}
-                y={pos.y - 9}
-                size={18}
+                x={rx + 6}
+                y={pos.y - 12}
+                size={24}
                 killed={node.killed}
               />
               {(node.id === sender || recipients.has(node.id)) && (
                 <NodeSignal key={currentPost?.seq} position={pos} sending={node.id === sender} />
               )}
-              <text x={rx + 29} y={pos.y + 4} textAnchor="start" className={css['nodeLabel']}>
+              <text x={rx + 35} y={pos.y + 4} textAnchor="start" className={css['nodeLabel']}>
                 {pillLabel}
               </text>
-              <circle cx={rx + pos.width - 11} cy={pos.y} r={3.5} className={dotClass} />
+              <circle cx={rx + pos.width - 12} cy={pos.y} r={3.5} className={dotClass} />
             </g>
           )
         })}
       </svg>
+      <CanvasZoomControls controls={zoomControls} t={t} />
     </div>
   )
 })

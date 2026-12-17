@@ -1,8 +1,10 @@
 .canvasWrap {
+  position: relative;
   border: 1px solid var(--swarm-border-1);
   border-radius: var(--swarm-radius-md);
   background: var(--dsw-alias-bg-layer-1, transparent);
   overflow: hidden;
+  overscroll-behavior: contain;
 }
 
 .svg {
@@ -10,8 +12,12 @@
   width: 100%;
   height: auto;
   min-height: 250px;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
 }
 
+.svg[data-panning='true'],
 .svg[data-dragging='true'] {
   cursor: grabbing;
 }

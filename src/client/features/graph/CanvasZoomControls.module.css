@@ -1,0 +1,52 @@
+.controls {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  z-index: 1;
+  margin: 0;
+  padding: 0;
+  min-inline-size: 0;
+  border: 1px solid var(--swarm-border-2);
+  border-radius: var(--swarm-radius-sm);
+  background: var(--dsw-specific-menu, var(--swarm-surface-2));
+  backdrop-filter: var(--dsw-menu-backdrop-filter, none);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+  overflow: hidden;
+}
+
+.btn,
+.resetBtn {
+  justify-content: center;
+  height: 24px;
+  border: 0;
+  background: transparent;
+  color: var(--swarm-label-2);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn {
+  width: 24px;
+  padding: 0;
+  font-size: 13px;
+}
+
+.resetBtn {
+  min-width: 42px;
+  padding: 0 6px;
+  border-left: 1px solid var(--swarm-border-1);
+  border-right: 1px solid var(--swarm-border-1);
+}
+
+.btn:hover:not(:disabled),
+.resetBtn:hover:not(:disabled) {
+  background: var(--swarm-hover);
+  color: var(--swarm-label-1);
+}
+
+.btn:disabled,
+.resetBtn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
