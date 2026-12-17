@@ -199,9 +199,6 @@ jobs:
       KEY: ${{ matrix.host.key }}
       VERSION: ${{ matrix.host.version }}
       REVISION: ${{ matrix.host.revision }}
-      ELECTRON_CACHE: ${{ runner.temp }}/electron-cache
-      HOST_STORE: ${{ runner.temp }}/dsh-host-pnpm-store
-      ARTIFACTS_TAR: ${{ runner.temp }}/dsh-host-artifacts.tar.gz
     steps:
       - name: Prepare the system Chrome sandbox for Linux Electron
         if: runner.os == 'Linux'
@@ -265,6 +262,9 @@ jobs:
       - name: Build or restore pinned Desktop host
         env:
           ARTIFACTS_CACHE_HIT: ${{ steps.cache-artifacts.outputs.cache-hit }}
+          ELECTRON_CACHE: ${{ runner.temp }}/electron-cache
+          HOST_STORE: ${{ runner.temp }}/dsh-host-pnpm-store
+          ARTIFACTS_TAR: ${{ runner.temp }}/dsh-host-artifacts.tar.gz
         run: |
           set -euo pipefail
           git -c core.longpaths=true clone --depth=1 --branch "dsh-v$VERSION" https://github.com/deepseek-ai/deepseek-harness.git ../host
