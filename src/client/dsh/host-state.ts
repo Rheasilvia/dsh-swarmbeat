@@ -1,5 +1,10 @@
 import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
 import { SwarmProjectionSnapshotSchema, type SwarmProjectionSnapshot } from '@shared'
+import {
+  parseTokenUsageBuckets,
+  type SessionTokenUsageEntry,
+  type TokenUsageBuckets,
+} from '@client/domain/token-usage'
 
 export interface SessionList {
   readonly getSnapshot: () => unknown
@@ -32,6 +37,99 @@ function isSessionList(value: unknown): value is SessionList {
 export function readSessionList(service: unknown): SessionList | undefined {
   if (!isRecord(service)) return undefined
   return isSessionList(service['list']) ? service['list'] : undefined
+}
+
+export function readSessionRefreshProjections(
+  service: unknown,
+): ((sessionId: string) => Promise<void>) | undefined {
+  if (!isRecord(service)) return undefined
+  const refresh = service['refreshProjections']
+  if (typeof refresh !== 'function') return undefined
+  return async (sessionId: string) => {
+    await Promise.resolve(refresh.call(service, sessionId))
+  }
+}
+
+interface RawSessionProjectionFields {
+  readonly projState: string | undefined
+  readonly projUsage: TokenUsageBuckets | undefined
+  readonly formatStatus: string | undefined
+  readonly cachedUsage: TokenUsageBuckets | undefined
+}
+
+function readOwnRecordEntry(container: unknown, key: string): Record<string, unknown> | undefined {
+  if (!isRecord(container) || !Object.hasOwn(container, key)) return undefined
+  const entry = container[key]
+  return isRecord(entry) ? entry : undefined
+}
+
+function readSessionProjectionFields(
+  listSnapshot: unknown,
+  sessionId: string,
+): RawSessionProjectionFields {
+  const projEntry = isRecord(listSnapshot)
+    ? readOwnRecordEntry(listSnapshot['projectionsBySession'], sessionId)
+    : undefined
+  const projState =
+    projEntry !== undefined && typeof projEntry['state'] === 'string'
+      ? projEntry['state']
+      : undefined
+  const projValues =
+    projEntry !== undefined && isRecord(projEntry['values']) ? projEntry['values'] : undefined
+  const projUsage =
+    projValues !== undefined ? parseTokenUsageBuckets(projValues['tokenUsage']) : undefined
+
+  const summaryEntry = isRecord(listSnapshot)
+    ? readOwnRecordEntry(listSnapshot['byId'], sessionId)
+    : undefined
+  const formatStatus =
+    summaryEntry !== undefined && typeof summaryEntry['formatStatus'] === 'string'
+      ? summaryEntry['formatStatus']
+      : undefined
+  const summaryProjValues =
+    summaryEntry !== undefined && isRecord(summaryEntry['projectionValues'])
+      ? summaryEntry['projectionValues']
+      : undefined
+  const cachedUsage =
+    summaryProjValues !== undefined
+      ? parseTokenUsageBuckets(summaryProjValues['tokenUsage'])
+      : undefined
+
+  return { projState, projUsage, formatStatus, cachedUsage }
+}
+
+export function readSessionTokenUsageEntry(
+  listSnapshot: unknown,
+  sessionId: string,
+): SessionTokenUsageEntry {
+  const { projState, projUsage, formatStatus, cachedUsage } = readSessionProjectionFields(
+    listSnapshot,
+    sessionId,
+  )
+  if (projState === 'migration-required' || formatStatus === 'migration-required') {
+    return { status: 'migration-required' }
+  }
+  if (projState === 'loading') {
+    const bestUsage = projUsage ?? cachedUsage
+    return bestUsage !== undefined ? { status: 'loading', usage: bestUsage } : { status: 'loading' }
+  }
+  if (projState === 'error') {
+    return cachedUsage !== undefined
+      ? { status: 'cached', usage: cachedUsage }
+      : { status: 'unavailable' }
+  }
+  if (projUsage !== undefined) {
+    return { status: 'ready', usage: projUsage }
+  }
+  if (cachedUsage !== undefined) {
+    return { status: 'cached', usage: cachedUsage }
+  }
+  return { status: 'unavailable' }
+}
+
+export function shouldRefreshSessionProjection(listSnapshot: unknown, sessionId: string): boolean {
+  const { projState, formatStatus } = readSessionProjectionFields(listSnapshot, sessionId)
+  return (projState === undefined || projState === 'idle') && formatStatus !== 'migration-required'
 }
 
 export function sessionProjections(snapshot: unknown): unknown {

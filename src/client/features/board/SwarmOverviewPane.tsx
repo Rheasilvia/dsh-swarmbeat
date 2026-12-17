@@ -6,11 +6,17 @@ import {
   colorForBoardAgent,
   resolveMemberDisplayRole,
 } from '@client/domain/member-display'
+import {
+  aggregateOverallTokenUsage,
+  aggregateWorkstreamTokenUsage,
+  findSharedWorkstreamOwners,
+} from './usage-metrics.ts'
 import { matchWorkstreamOwners } from '@client/domain/workstream-owners'
 import { MemberAvatar, MemberIdentityTag } from '@client/components/MemberAvatar'
 import { cx } from '@client/components/class-names'
 import primitives from '@client/components/primitives.module.css'
 import { useBoardActions, useBoardState } from './BoardViewContext.tsx'
+import { OverviewUsageSummary } from './OverviewUsageSummary.tsx'
 import { SwarmMilestonesTimeline } from './SwarmMilestonesTimeline.tsx'
 import css from './SwarmOverviewPane.module.css'
 import { deriveOverviewFromBoard, workstreamStateLocaleKey } from './derived-overview.ts'
@@ -20,8 +26,15 @@ export interface SwarmOverviewPaneProps {
 }
 
 export function SwarmOverviewPane({ t }: SwarmOverviewPaneProps) {
-  const { snapshot, messages, annotatedMessages, overview, knownSeqs, latestPostByAgent } =
-    useBoardState()
+  const {
+    snapshot,
+    messages,
+    annotatedMessages,
+    overview,
+    knownSeqs,
+    latestPostByAgent,
+    sessionUsage,
+  } = useBoardState()
   const { jumpSeq, onOpenWorkerChat } = useBoardActions()
   const headSeq = snapshot.head
   const isDerived = overview.status === 'empty'
@@ -35,6 +48,22 @@ export function SwarmOverviewPane({ t }: SwarmOverviewPaneProps) {
         ? overview.view
         : deriveOverviewFromBoard(snapshot, messages, headlineText, latestPostByAgent),
     [headlineText, latestPostByAgent, messages, overview, snapshot],
+  )
+
+  const overallUsage = useMemo(
+    () =>
+      sessionUsage !== undefined
+        ? aggregateOverallTokenUsage(snapshot.members, snapshot.swarmId, sessionUsage)
+        : null,
+    [sessionUsage, snapshot.members, snapshot.swarmId],
+  )
+
+  const sharedOwners = useMemo(
+    () =>
+      sessionUsage !== undefined
+        ? findSharedWorkstreamOwners(effectiveOverview.workstreams, snapshot.members)
+        : new Set<string>(),
+    [effectiveOverview.workstreams, sessionUsage, snapshot.members],
   )
 
   if (overview.status === 'error') {
@@ -75,6 +104,9 @@ export function SwarmOverviewPane({ t }: SwarmOverviewPaneProps) {
         </div>
         <p className={css['overviewHeadline']}>{effectiveOverview.headline}</p>
         <p className={css['overviewSummary']}>{effectiveOverview.running_summary}</p>
+        {overallUsage !== null ? (
+          <OverviewUsageSummary variant="overall" summary={overallUsage} t={t} />
+        ) : null}
         <div className={cx(primitives['tabular'], css['overviewAsOf'])}>
           {`${t('overview.asOf')} #${String(effectiveOverview.as_of_seq)}`}
         </div>
@@ -104,6 +136,15 @@ export function SwarmOverviewPane({ t }: SwarmOverviewPaneProps) {
                 onOpenWorkerChat !== undefined &&
                 singleOwner !== null &&
                 canOpenWorkerChat(singleOwner)
+              const workstreamUsage =
+                sessionUsage !== undefined && matchedOwners.length > 0
+                  ? aggregateWorkstreamTokenUsage(
+                      matchedOwners,
+                      snapshot.swarmId,
+                      sessionUsage,
+                      sharedOwners,
+                    )
+                  : null
               return (
                 <article key={ws.id} className={cx(primitives['minW0'], css['subCard'])}>
                   <div className={cx(primitives['row'], css['subCardHead'])}>
@@ -150,6 +191,9 @@ export function SwarmOverviewPane({ t }: SwarmOverviewPaneProps) {
                         />
                       ))}
                     </div>
+                  ) : null}
+                  {workstreamUsage !== null ? (
+                    <OverviewUsageSummary variant="workstream" summary={workstreamUsage} t={t} />
                   ) : null}
                   {validSeq !== null || canOpenChat ? (
                     <div className={cx(primitives['rowWrap'], css['subCardActions'])}>

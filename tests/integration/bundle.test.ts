@@ -43,6 +43,7 @@ describe('built DSH bundles', () => {
     expect(bundleSource).not.toContain('SwarmBeat UI Playground')
     expect(bundleSource).not.toContain('axe-core')
     expect(bundleSource).not.toContain('dangerouslySetInnerHTML')
+    expect(bundleSource).not.toContain('/* @__PURE__ */')
     expect(bundleSource).toContain('swarmbeat-bee-')
     for (const title of [
       'Worker Bee',
@@ -272,7 +273,7 @@ describe('built DSH bundles', () => {
       readonly maxGzipBytes: number
     }> = [
       { path: 'lib/index.js', maxRawBytes: 270_000, maxGzipBytes: 76_000 },
-      { path: 'lib/client.js', maxRawBytes: 265_000, maxGzipBytes: 68_000 },
+      { path: 'lib/client.js', maxRawBytes: 272_000, maxGzipBytes: 72_500 },
       { path: 'lib/commands.js', maxRawBytes: 2_000, maxGzipBytes: 1_000 },
       { path: 'lib/tools.js', maxRawBytes: 256, maxGzipBytes: 256 },
     ]

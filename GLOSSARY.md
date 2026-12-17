@@ -87,3 +87,5 @@ Use these terms consistently in design decisions, specifications, code, and test
 - **Silent Checkpoint** — A historical **Worker** progress report marked `[checkpoint]` without `@coordinator`. Current prompts omit routine `[checkpoint]` status posts, while board views continue recognizing historical `[checkpoint]` entries.
 - **Board Sync Store** — Per-client, in-memory state for board snapshots, messages, overviews, and tab requests across swarms. The host owns the durable records.
 - **UI Preferences Store** — Per-client storage for versioned display preferences such as replay controls, selected tabs, and collapsed views. **Board** and **Roster** data stay outside this store.
+- **Billed Input** — Total prompt tokens for a model call or member session, equal to the sum of uncached input, cache-read, and cache-write tokens.
+- **Cache Hit Rate** — The share of **Billed Input** served from cache, computed as a token-weighted ratio across aggregated sessions and never rounded up to 100% for a partial hit.

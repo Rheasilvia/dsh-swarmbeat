@@ -23,6 +23,7 @@ import {
 import {
   buildFixtureWakePayload,
   buildPreviewOverviewState,
+  buildPreviewSessionUsage,
   buildPreviewSyncState,
   createPreviewWaitingSince,
   createWaitingPreviewSnapshot,
@@ -90,6 +91,11 @@ export function SwarmPlaygroundWorkbench({
     const overviewState = buildPreviewOverviewState(fixture, overviewMode, sampleOverviewError)
     return buildPreviewSyncState(fixture, overviewState, syncMode)
   }, [fixture, overviewMode, sampleOverviewError, syncMode])
+
+  const sessionUsage = useMemo(
+    () => buildPreviewSessionUsage(fixture, syncMode),
+    [fixture, syncMode],
+  )
 
   const waitingSnapshot = useMemo(
     () => createWaitingPreviewSnapshot(fixture.snapshot),
@@ -187,6 +193,7 @@ export function SwarmPlaygroundWorkbench({
             initialTab={boardTab}
             prefsStore={activeUiStore}
             t={t}
+            sessionUsage={sessionUsage}
             onRetry={handleRetry}
             onOpenWorkerChat={setOpenedChat}
           />

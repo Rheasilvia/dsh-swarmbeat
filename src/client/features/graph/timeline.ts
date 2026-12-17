@@ -1,6 +1,5 @@
 import {
-  isMonitorName,
-  isNarratorName,
+  isAuxiliaryMember,
   matchGroupMembers,
   parseMentions,
   type DecoratedBoardMessage,
@@ -68,11 +67,6 @@ interface RosterEntry {
   readonly finished: boolean
   readonly killed: boolean
   readonly channel: string
-}
-
-function isAuxiliaryMember(name: string, role?: SwarmMemberRole): boolean {
-  if (role === 'narrator' || role === 'monitor') return true
-  return isNarratorName(name) || isMonitorName(name)
 }
 
 function edgeKey(from: string, to: string, kind: 'mention' | 'all'): string {
@@ -162,7 +156,7 @@ export function deriveGraphTimeline({
     }
     for (const member of snapshot.members) {
       const id = member.name.toLowerCase()
-      if (id === 'system' || isAuxiliaryMember(id, member.role)) continue
+      if (id === 'system' || isAuxiliaryMember({ name: id, role: member.role })) continue
       rosterMap.set(id, {
         id,
         displayName: member.name,
@@ -178,7 +172,9 @@ export function deriveGraphTimeline({
 
   for (const node of fallbackGraph.nodes) {
     const id = node.id.toLowerCase()
-    if (id === 'system' || isAuxiliaryMember(id, node.role) || rosterMap.has(id)) continue
+    if (id === 'system' || isAuxiliaryMember({ name: id, role: node.role }) || rosterMap.has(id)) {
+      continue
+    }
     rosterMap.set(id, {
       id,
       displayName: node.id,
@@ -193,7 +189,8 @@ export function deriveGraphTimeline({
 
   for (const msg of messages) {
     const author = msg.agent.toLowerCase()
-    if (author === 'system' || isAuxiliaryMember(author) || rosterMap.has(author)) continue
+    if (author === 'system' || isAuxiliaryMember({ name: author }) || rosterMap.has(author))
+      continue
     rosterMap.set(author, {
       id: author,
       displayName: msg.agent,

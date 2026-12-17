@@ -4,7 +4,13 @@ import {
   type BoardOverviewState,
   type BoardSyncState,
 } from '@client/sync'
-import type { SwarmScenarioFixture } from '@fixtures/swarm-scenarios'
+import {
+  resolveMemberSessionId,
+  type SessionTokenUsageEntry,
+  type SessionTokenUsageSnapshot,
+  type TokenUsageBuckets,
+} from '@client/ui'
+import type { PreviewScenarioId, SwarmScenarioFixture } from '@fixtures/swarm-scenarios'
 import type { PlaygroundOverviewPresetMode, PlaygroundSyncPresetMode } from './preferences.ts'
 
 const PREVIEW_WAITING_ELAPSED_MS = 12_000
@@ -134,4 +140,74 @@ export function buildPreviewSyncState(
             }
           : { status: 'live', degraded: false, malformedFrameCount: 0 },
   })
+}
+
+function makeBuckets(
+  uncachedInputTokens: number,
+  cacheReadTokens: number,
+  cacheWriteTokens: number,
+  outputTokens: number,
+): TokenUsageBuckets {
+  return {
+    uncachedInputTokens,
+    cacheReadTokens,
+    cacheWriteTokens,
+    outputTokens,
+  }
+}
+
+const PREVIEW_USAGE_BY_SCENARIO: Readonly<
+  Record<PreviewScenarioId, Readonly<Record<string, SessionTokenUsageEntry>>>
+> = {
+  default: {
+    'conv-coord-1': { status: 'ready', usage: makeBuckets(3_600, 18_400, 2_000, 1_800) },
+    'sess-api-1': { status: 'ready', usage: makeBuckets(4_200, 24_800, 1_000, 3_200) },
+    'sess-web-1': { status: 'ready', usage: makeBuckets(40, 99_960, 0, 12_000) },
+    'sess-verifier-1': { status: 'cached', usage: makeBuckets(2_400, 11_600, 1_000, 1_400) },
+    'sess-narrator-1': { status: 'cached', usage: makeBuckets(1_800, 6_200, 400, 900) },
+  },
+  fork: {
+    'conv-coord-fork': { status: 'ready', usage: makeBuckets(1_200, 4_800, 0, 600) },
+    'sess-seed-1': { status: 'ready', usage: makeBuckets(1_800, 7_200, 600, 1_100) },
+    'sess-forkling-1': { status: 'cached', usage: makeBuckets(900, 14_100, 0, 1_200) },
+    'sess-cold-1': { status: 'ready', usage: makeBuckets(0, 0, 0, 0) },
+  },
+  quota: {
+    'conv-coord-quota': { status: 'ready', usage: makeBuckets(1_400, 6_600, 0, 800) },
+    'sess-worker-a': { status: 'migration-required' },
+  },
+  stall: {
+    'conv-coord-stall': { status: 'ready', usage: makeBuckets(1_500, 8_500, 0, 900) },
+    'sess-stuck-1': { status: 'cached', usage: makeBuckets(2_800, 14_200, 1_000, 1_600) },
+    'sess-monitor-1': { status: 'ready', usage: makeBuckets(600, 2_400, 0, 300) },
+  },
+}
+
+export function buildPreviewSessionUsage(
+  fixture: SwarmScenarioFixture,
+  syncMode: PlaygroundSyncPresetMode,
+): SessionTokenUsageSnapshot {
+  if (syncMode === 'loading' || syncMode === 'error') {
+    const entries: Record<string, SessionTokenUsageEntry> = {}
+    const status = syncMode === 'loading' ? 'loading' : 'unavailable'
+    for (const member of fixture.snapshot.members) {
+      const sessionId = resolveMemberSessionId(member, fixture.snapshot.swarmId)
+      if (sessionId !== null) {
+        entries[sessionId] = { status }
+      }
+    }
+    return { available: true, entries }
+  }
+
+  const baseEntries = PREVIEW_USAGE_BY_SCENARIO[fixture.id]
+  if (fixture.id === 'stall' && syncMode === 'degraded') {
+    return {
+      available: true,
+      entries: {
+        ...baseEntries,
+        'sess-stuck-1': { status: 'migration-required' },
+      },
+    }
+  }
+  return { available: true, entries: baseEntries }
 }

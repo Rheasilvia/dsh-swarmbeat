@@ -269,6 +269,7 @@ const clientConfig: UserConfig = {
   outputOptions: {
     entryFileNames: 'client.js',
     sourcemapExcludeSources: false,
+    ...(!isDev ? { comments: false } : {}),
     banner: `(()=>{window.__ModuleLoader__.load({id:"dsh-swarmbeat",meta:()=>({stylesheets:${STYLE_MARKER}}),factory:(require)=>{`,
     intro: 'var module={exports:{}};var exports=module.exports;',
     footer: 'return module.exports;}});})();',

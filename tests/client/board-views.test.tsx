@@ -1204,4 +1204,46 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
 
     await expectNoA11yViolations(container)
   })
+
+  it('excludes monitor and narrator from Derived Overview workstreams while retaining killed workers', () => {
+    const baseMember = {
+      ...SWARM_SCENARIO_FIXTURES.default.snapshot.members[0]!,
+      finished: false,
+      paused: false,
+      killed: false,
+    }
+    const members: readonly SwarmMemberView[] = [
+      { ...baseMember, name: 'coordinator', role: 'coordinator', state: 'working' },
+      { ...baseMember, name: 'api', role: 'worker', state: 'working' },
+      { ...baseMember, name: 'retired', role: 'worker', state: 'killed', killed: true },
+      { ...baseMember, name: 'monitor', role: 'monitor', state: 'waiting' },
+      { ...baseMember, name: 'narrator', role: 'narrator', state: 'waiting' },
+    ]
+    const snapshot = {
+      ...SWARM_SCENARIO_FIXTURES.default.snapshot,
+      head: 0,
+      finished: false,
+      members,
+    }
+
+    render(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot,
+          messages: [],
+          graph: { nodes: [], edges: [] },
+          overview: { status: 'empty' },
+        })}
+        initialTab="overview"
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    const workstreams = screen.getByRole('region', { name: 'Workstreams' })
+    expect(within(workstreams).getByText('@api')).toBeInTheDocument()
+    expect(within(workstreams).getByText('@retired')).toBeInTheDocument()
+    expect(within(workstreams).queryByText('@coordinator')).toBeNull()
+    expect(within(workstreams).queryByText('@monitor')).toBeNull()
+    expect(within(workstreams).queryByText('@narrator')).toBeNull()
+  })
 })

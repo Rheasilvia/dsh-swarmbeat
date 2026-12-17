@@ -2,7 +2,7 @@ import type { DecoratedBoardMessage, SwarmOverviewView, SwarmProjectionSnapshot 
 import { extractLeadingBoardStatusTag } from '@client/domain/board-wake-parser'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import { resolveMemberDisplayRole, resolveMemberDisplayState } from '@client/domain/member-display'
-import { workstreamIdForMember } from '@client/domain/workstream-owners'
+import { isEligibleWorkstreamOwner, workstreamIdForMember } from '@client/domain/workstream-owners'
 
 export type SwarmWorkstreamState = SwarmOverviewView['workstreams'][number]['state']
 
@@ -59,7 +59,7 @@ export function deriveOverviewFromBoard(
   postsByAgent: ReadonlyMap<string, DecoratedBoardMessage>,
 ): SwarmOverviewView {
   const workstreams: DerivedWorkstream[] = snapshot.members
-    .filter((member) => member.role !== 'coordinator' && member.role !== 'narrator')
+    .filter(isEligibleWorkstreamOwner)
     .map((member) => {
       const latestPost = postsByAgent.get(member.name.toLowerCase())
       const state = workstreamStateForMember(member, latestPost?.text)

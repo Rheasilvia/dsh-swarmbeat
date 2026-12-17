@@ -17,6 +17,7 @@ import {
   type PlaygroundPreferencesStore,
 } from '@playground/preferences'
 import { applyMockSettingsMutation, createMockSettingsFormState } from '@playground/settings-mock'
+import { buildPreviewSessionUsage } from '@playground/preview-state'
 import { expectNoA11yViolations } from '../client/helpers/a11y-helper.ts'
 
 function PlaygroundPrefsHarness({ store }: { readonly store: PlaygroundPreferencesStore }) {
@@ -288,5 +289,92 @@ describe('SwarmPlaygroundWorkbench and playground preferences', () => {
     expect(maxAccepted.accepted).toBe(true)
     expect(maxAccepted.nextState.snapshot.value?.maxLiveWorkers).toBe(32)
     expect(maxAccepted.nextState.snapshot.revision).toBe(3)
+  })
+
+  it('renders Overview token usage across Playground scenarios, sync modes, and EN/ZH locales', async () => {
+    const user = userEvent.setup()
+    const rendered = render(<SwarmPlaygroundWorkbench initialLocale="en" />)
+
+    await user.click(screen.getByRole('tab', { name: 'Overview' }))
+    const overallDefault = screen.getByTestId('swarm-overview-overall-usage')
+    expect(overallDefault).toHaveTextContent('197K tokens · 91% cache')
+    const defaultWsRows = screen.getAllByTestId('swarm-overview-workstream-usage')
+    expect(defaultWsRows).toHaveLength(2)
+    expect(defaultWsRows[0]).toHaveTextContent('33.2K tokens · 83% cache')
+    expect(defaultWsRows[1]).toHaveTextContent('112K tokens · 99.96% cache')
+
+    await user.hover(within(overallDefault).getByRole('button'))
+    const overallTooltip = screen.getByRole('tooltip', { name: 'Token usage breakdown' })
+    expect(overallTooltip).toHaveTextContent('Coordinator')
+    expect(overallTooltip).toHaveTextContent('25,800')
+    expect(overallTooltip).toHaveTextContent('Workers')
+    expect(overallTooltip).toHaveTextContent('161,600')
+    expect(overallTooltip).toHaveTextContent('Auxiliary')
+    expect(overallTooltip).toHaveTextContent('9,300')
+    await expectNoA11yViolations(rendered.container)
+
+    await user.click(screen.getByRole('button', { name: /Fork/i }))
+    await user.click(screen.getByRole('tab', { name: 'Overview' }))
+    const forkWsRows = screen.getAllByTestId('swarm-overview-workstream-usage')
+    expect(forkWsRows).toHaveLength(2)
+    expect(forkWsRows[0]).toHaveTextContent('16.2K tokens · 94% cache')
+    expect(forkWsRows[1]).toHaveTextContent('0 tokens · —')
+
+    await user.click(screen.getByRole('button', { name: /Quota/i }))
+    await user.click(screen.getByRole('tab', { name: 'Overview' }))
+    const overallQuota = screen.getByTestId('swarm-overview-overall-usage')
+    expect(overallQuota).toHaveTextContent('8.8K tokens · 83% cache')
+    expect(overallQuota).toHaveTextContent('Partial')
+    const quotaWsRows = screen.getAllByTestId('swarm-overview-workstream-usage')
+    expect(quotaWsRows).toHaveLength(1)
+    expect(within(quotaWsRows[0]!).getByRole('button')).toHaveTextContent('—')
+    expect(within(quotaWsRows[0]!).getByRole('button')).toHaveAttribute(
+      'aria-label',
+      'Token usage unavailable: Token usage requires session migration.',
+    )
+
+    await user.click(screen.getByRole('button', { name: /Stall/i }))
+    const overviewSelect = screen.getByRole('combobox', { name: 'Overview State' })
+    await user.selectOptions(overviewSelect, 'empty')
+    expect(screen.getByTestId('swarm-overview-derived')).toBeInTheDocument()
+    const overallStall = screen.getByTestId('swarm-overview-overall-usage')
+    expect(overallStall).toHaveTextContent('33.8K tokens · 81% cache')
+    expect(screen.getAllByTestId('swarm-overview-workstream-usage')).toHaveLength(1)
+    const workstreamsRegion = screen.getByRole('region', { name: 'Workstreams' })
+    expect(within(workstreamsRegion).getByText('@stuck')).toBeInTheDocument()
+    expect(within(workstreamsRegion).queryByText('@monitor')).toBeNull()
+
+    const syncSelect = screen.getByRole('combobox', { name: 'Sync State' })
+    await user.selectOptions(syncSelect, 'degraded')
+    expect(screen.getByTestId('swarm-overview-overall-usage')).toHaveTextContent(
+      '14.2K tokens · 84% cache',
+    )
+    expect(screen.getByTestId('swarm-overview-overall-usage')).toHaveTextContent('Partial')
+    const degradedWs = screen.getByTestId('swarm-overview-workstream-usage')
+    expect(within(degradedWs).getByRole('button')).toHaveTextContent('—')
+
+    await user.click(screen.getByRole('button', { name: '中文' }))
+    expect(screen.getByTestId('swarm-overview-overall-usage')).toHaveTextContent(
+      '14.2K tokens · 84% 缓存',
+    )
+    expect(screen.getByTestId('swarm-overview-overall-usage')).toHaveTextContent('部分统计')
+    await expectNoA11yViolations(rendered.container)
+
+    const quotaLoading = buildPreviewSessionUsage(SWARM_SCENARIO_FIXTURES.quota, 'loading')
+    expect(quotaLoading).toEqual({
+      available: true,
+      entries: {
+        'conv-coord-quota': { status: 'loading' },
+        'sess-worker-a': { status: 'loading' },
+      },
+    })
+    const quotaError = buildPreviewSessionUsage(SWARM_SCENARIO_FIXTURES.quota, 'error')
+    expect(quotaError).toEqual({
+      available: true,
+      entries: {
+        'conv-coord-quota': { status: 'unavailable' },
+        'sess-worker-a': { status: 'unavailable' },
+      },
+    })
   })
 })

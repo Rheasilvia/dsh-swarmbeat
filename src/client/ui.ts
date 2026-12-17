@@ -8,6 +8,12 @@ export {
 } from './components/MemberAvatar.tsx'
 export { SwarmGlyph } from './components/SwarmIcons.tsx'
 export { SwarmBoardTab } from './features/board/SwarmBoardTab.tsx'
+export {
+  resolveMemberSessionId,
+  type SessionTokenUsageEntry,
+  type SessionTokenUsageSnapshot,
+  type TokenUsageBuckets,
+} from './domain/token-usage.ts'
 export { SwarmGraphPanel } from './features/graph/SwarmGraphPanel.tsx'
 export { SwarmCommandCard, SwarmToolCard } from './features/chat/SwarmChatCards.tsx'
 export { SwarmCommandPill } from './features/chat/SwarmCommandPill.tsx'

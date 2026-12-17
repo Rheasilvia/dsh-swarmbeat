@@ -1,8 +1,9 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { useId, useRef, type KeyboardEvent } from 'react'
+import { useEffect, useId, useRef, type KeyboardEvent } from 'react'
 import type { SwarmMemberView } from '@shared'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import { resolveSwarmDisplayTitle } from '@client/domain/swarm-surface-state'
+import type { SessionTokenUsageSnapshot } from '@client/domain/token-usage'
 import { cx } from '@client/components/class-names'
 import primitives from '@client/components/primitives.module.css'
 import tokensCss from '@client/components/tokens.module.css'
@@ -23,6 +24,8 @@ export interface SwarmBoardTabProps {
   readonly initialTab?: SwarmBoardViewTab
   readonly prefsStore?: UiPreferencesStore
   readonly t: Translate<SwarmLocaleKey>
+  readonly sessionUsage?: SessionTokenUsageSnapshot
+  readonly onOverviewActiveChange?: (active: boolean) => void
   readonly onRetry?: () => void
   readonly onOpenWorkerChat?: (member: SwarmMemberView) => void
 }
@@ -34,6 +37,8 @@ export function SwarmBoardTab({
   initialTab = 'board',
   prefsStore,
   t,
+  sessionUsage,
+  onOverviewActiveChange,
   onRetry,
   onOpenWorkerChat,
 }: SwarmBoardTabProps) {
@@ -100,6 +105,8 @@ export function SwarmBoardTab({
       initialTab={initialTab}
       {...(prefsStore !== undefined ? { prefsStore } : {})}
       t={t}
+      {...(sessionUsage !== undefined ? { sessionUsage } : {})}
+      {...(onOverviewActiveChange !== undefined ? { onOverviewActiveChange } : {})}
       {...(onRetry !== undefined ? { onRetry } : {})}
       {...(onOpenWorkerChat !== undefined ? { onOpenWorkerChat } : {})}
     />
@@ -111,6 +118,8 @@ interface SwarmBoardReadyViewProps {
   readonly initialTab: SwarmBoardViewTab
   readonly prefsStore?: UiPreferencesStore
   readonly t: Translate<SwarmLocaleKey>
+  readonly sessionUsage?: SessionTokenUsageSnapshot
+  readonly onOverviewActiveChange?: (active: boolean) => void
   readonly onRetry?: () => void
   readonly onOpenWorkerChat?: (member: SwarmMemberView) => void
 }
@@ -120,6 +129,8 @@ function SwarmBoardReadyView({
   initialTab,
   prefsStore,
   t,
+  sessionUsage,
+  onOverviewActiveChange,
   onRetry,
   onOpenWorkerChat,
 }: SwarmBoardReadyViewProps) {
@@ -131,8 +142,16 @@ function SwarmBoardReadyView({
     syncState,
     initialTab,
     ...(prefsStore !== undefined ? { prefsStore } : {}),
+    ...(sessionUsage !== undefined ? { sessionUsage } : {}),
     ...(onOpenWorkerChat !== undefined ? { onOpenWorkerChat } : {}),
   })
+
+  useEffect(() => {
+    onOverviewActiveChange?.(activeTab === 'overview')
+    return () => {
+      onOverviewActiveChange?.(false)
+    }
+  }, [activeTab, onOverviewActiveChange])
 
   function handleTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, currentIndex: number): void {
     let nextIndex: number | null = null
