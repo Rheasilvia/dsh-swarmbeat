@@ -52,7 +52,7 @@ export const BoardPostRow = memo(function BoardPostRow({
             aria-hidden="true"
           />
         ) : (
-          <MemberAvatar memberRole={displayRole} name={msg.agent} size={18} killed={killed} />
+          <MemberAvatar memberRole={displayRole} name={msg.agent} size={22} killed={killed} />
         )}
         <span className={cx(primitives['mono'], css['postAuthor'])}>{`@${msg.agent}`}</span>
         <span
@@ -79,7 +79,7 @@ export const BoardPostRow = memo(function BoardPostRow({
       {collapsible ? (
         <button
           type="button"
-          className={cx(primitives['focusRing'], css['expandToggle'])}
+          className={cx(primitives['inlineRow'], primitives['focusRing'], css['expandToggle'])}
           aria-expanded={expanded}
           onClick={() => onToggleExpandedSeq(msg.seq)}
         >

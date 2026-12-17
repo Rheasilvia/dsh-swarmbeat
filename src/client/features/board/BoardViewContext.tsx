@@ -19,6 +19,8 @@ export interface BoardViewState {
   readonly follow: boolean
   readonly highlightedSeq: number | null
   readonly expandedSeqs: ReadonlySet<number>
+  readonly milestonesSectionCollapsed: boolean
+  readonly expandedMilestoneIds: ReadonlySet<string>
   readonly sessionUsage?: SessionTokenUsageSnapshot
 }
 
@@ -28,6 +30,8 @@ export interface BoardViewActions {
   readonly setSearchQuery: (next: string) => void
   readonly toggleFollow: () => void
   readonly toggleExpandedSeq: (seq: number) => void
+  readonly toggleMilestonesSection: () => void
+  readonly toggleExpandedMilestone: (id: string) => void
   readonly jumpSeq: (seq: number) => void
   readonly getInitialScrollOffset: () => number
   readonly setScrollOffset: (offset: number) => void

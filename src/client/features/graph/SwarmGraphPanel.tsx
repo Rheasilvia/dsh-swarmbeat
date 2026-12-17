@@ -237,7 +237,7 @@ export function SwarmGraphPanel({
               type="button"
               data-testid="swarm-graph-mode-hive"
               aria-pressed={isHiveMode}
-              className={cx(primitives['focusRing'], css['modeBtn'])}
+              className={cx(primitives['inlineRow'], primitives['focusRing'], css['modeBtn'])}
               onClick={() => updateGraphPrefs({ viewMode: 'hive' })}
             >
               {t('graph.modeHive')}
@@ -246,7 +246,7 @@ export function SwarmGraphPanel({
               type="button"
               data-testid="swarm-graph-mode-mentions"
               aria-pressed={!isHiveMode}
-              className={cx(primitives['focusRing'], css['modeBtn'])}
+              className={cx(primitives['inlineRow'], primitives['focusRing'], css['modeBtn'])}
               onClick={() => updateGraphPrefs({ viewMode: 'mentions' })}
             >
               {t('graph.modeMentions')}

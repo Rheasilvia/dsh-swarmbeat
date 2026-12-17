@@ -1,7 +1,11 @@
+import type { CSSProperties } from 'react'
 import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  MemberAvatar,
+  MemberAvatarSvg,
+  MemberIdentityTag,
   SlotErrorBoundary,
   SwarmCommandPill,
   SwarmLegacyWakeBubble,
@@ -290,5 +294,51 @@ describe('shared primitives and unified roster state', () => {
     } finally {
       harness.disposeEffects()
     }
+  })
+
+  it('scales MemberAvatar color bar height proportionally, defaults MemberIdentityTag to 20px, and composes avatar/tag token classes', () => {
+    const { container } = render(
+      <div style={{ '--swarm-avatar-cutout': 'rgb(18, 22, 30)' } as CSSProperties}>
+        <MemberAvatar memberRole="worker" name="api" size={12} />
+        <MemberAvatar memberRole="worker" name="api" size={16} />
+        <MemberAvatar memberRole="worker" name="api" size={22} />
+        <MemberAvatar memberRole="worker" name="api" size={24} />
+        <MemberIdentityTag memberRole="verifier" name="verifier" />
+        <svg>
+          <MemberAvatarSvg memberRole="coordinator" name="coordinator" x={0} y={0} size={24} />
+        </svg>
+      </div>,
+    )
+
+    const avatars = Array.from(container.querySelectorAll('[data-member-role="worker"]'))
+    expect(avatars).toHaveLength(4)
+    expect(avatars[0]).toHaveStyle({ '--avatar-tag-h': '10px' })
+    expect(avatars[1]).toHaveStyle({ '--avatar-tag-h': '10px' })
+    expect(avatars[2]).toHaveStyle({ '--avatar-tag-h': '14px' })
+    expect(avatars[3]).toHaveStyle({ '--avatar-tag-h': '16px' })
+    for (const avatar of avatars) {
+      expect(avatar.className).toMatch(/swarmTokens/)
+      expect(avatar.className).toMatch(/inlineRow/)
+      expect(avatar.className).toMatch(/wrap/)
+      expect(avatar.querySelector('span')?.className).toMatch(/tagBar/)
+    }
+
+    const tagAvatar = container.querySelector('[data-member-role="verifier"]')
+    expect(tagAvatar).not.toBeNull()
+    expect(tagAvatar).toHaveStyle({ '--avatar-tag-h': '13px' })
+    const tagWrapper = tagAvatar?.parentElement
+    expect(tagWrapper?.className).toMatch(/swarmTokens/)
+    expect(tagWrapper?.className).toMatch(/pill/)
+    expect(tagWrapper?.className).toMatch(/identityTag/)
+    expect(tagWrapper?.getAttribute('style') ?? '').toContain('--bee-accent')
+    const tagSvg = tagAvatar?.querySelector('svg')
+    expect(tagSvg).toHaveAttribute('width', '20')
+    expect(tagSvg).toHaveAttribute('height', '20')
+
+    const svgAvatar = container.querySelector('svg[data-member-role="coordinator"]')
+    expect(svgAvatar).not.toBeNull()
+    expect(svgAvatar?.getAttribute('class') ?? '').toMatch(/swarmTokens/)
+    expect(svgAvatar?.getAttribute('style') ?? '').not.toContain('--bee-cutout')
+    expect(svgAvatar?.getAttribute('style') ?? '').not.toContain('--swarm-avatar-cutout')
   })
 })

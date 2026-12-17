@@ -157,7 +157,6 @@ export const SwarmGraphCanvas = memo(function SwarmGraphCanvas({
         onPointerUp={chainPointerHandler(dragSvgPointerUp, svgHandlers.onPointerUp)}
         onPointerCancel={chainPointerHandler(dragSvgPointerCancel, svgHandlers.onPointerCancel)}
       >
-        <title>{canvasLabel}</title>
         <defs>
           {Object.entries(arrowFills).map(([kind, fill]) => (
             <marker
@@ -178,7 +177,7 @@ export const SwarmGraphCanvas = memo(function SwarmGraphCanvas({
           const labelAngle = sector.isFullCircle
             ? -Math.PI / 2
             : (sector.startAngle + sector.endAngle) / 2
-          const labelR = sector.outerR - 14
+          const labelR = sector.outerR - 11
           return (
             <g key={sector.id} data-testid={`swarm-graph-sector-${sector.id}`} pointerEvents="none">
               <path

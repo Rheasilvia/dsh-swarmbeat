@@ -58,6 +58,7 @@ export function SwarmGraphInspector({
                 type="button"
                 data-testid="swarm-graph-filter-agent"
                 className={cx(
+                  primitives['inlineRow'],
                   primitives['shrink0'],
                   primitives['focusRing'],
                   css['filterAgentButton'],
@@ -70,7 +71,12 @@ export function SwarmGraphInspector({
             {onJumpToBoardSeq !== undefined ? (
               <button
                 type="button"
-                className={cx(primitives['shrink0'], primitives['focusRing'], css['jumpButton'])}
+                className={cx(
+                  primitives['inlineRow'],
+                  primitives['shrink0'],
+                  primitives['focusRing'],
+                  css['jumpButton'],
+                )}
                 onClick={() => onJumpToBoardSeq(previewPost.seq)}
               >
                 {`${t('board.jumpTo')} #${String(previewPost.seq)}`}

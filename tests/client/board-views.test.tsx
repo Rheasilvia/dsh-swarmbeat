@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DecoratedBoardMessage, SwarmMemberView } from '@shared'
@@ -1245,5 +1245,833 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
     expect(within(workstreams).queryByText('@coordinator')).toBeNull()
     expect(within(workstreams).queryByText('@monitor')).toBeNull()
     expect(within(workstreams).queryByText('@narrator')).toBeNull()
+  })
+
+  it('uses 22px Board avatars, 24px Members avatars, flush 0px post bodies, surface cutouts, and >=24px standalone hit targets', async () => {
+    const user = userEvent.setup()
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const baseMember = {
+      ...base.snapshot.members[0]!,
+      finished: false,
+      paused: false,
+      killed: false,
+    }
+    const members: readonly SwarmMemberView[] = [
+      {
+        ...baseMember,
+        name: 'coordinator',
+        role: 'coordinator',
+        state: 'working',
+      },
+      {
+        ...baseMember,
+        name: 'api',
+        role: 'worker',
+        state: 'working',
+        dsh_session_id: 'sess-api',
+      },
+      {
+        ...baseMember,
+        name: 'retired',
+        role: 'worker',
+        state: 'killed',
+        killed: true,
+      },
+    ]
+    const longBody = Array.from({ length: 12 }, (_, idx) => `Line ${String(idx + 1)} detail`).join(
+      '\n',
+    )
+    const messages: readonly DecoratedBoardMessage[] = [
+      {
+        seq: 1,
+        agent: 'api',
+        text: `Referencing #2 inline.\n${longBody}`,
+        time: '2026-12-10T10:00:00.000Z',
+        channel: 'main',
+        mentions: [],
+      },
+      {
+        seq: 2,
+        agent: 'system',
+        text: 'Swarm reopened',
+        time: '2026-12-10T10:01:00.000Z',
+        channel: 'main',
+        mentions: [],
+      },
+    ]
+
+    const { container } = render(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: { ...base.snapshot, head: 2, members },
+          messages,
+          graph: base.graph,
+          overview: base.overview,
+        })}
+        t={createClientTranslator('en')}
+        onOpenWorkerChat={vi.fn()}
+      />,
+    )
+
+    const posts = screen.getAllByTestId('swarm-board-post')
+    const apiPost = posts.find((el) => el.dataset['seq'] === '1')!
+    const boardAvatar = apiPost.querySelector('[data-member-role="worker"]')!
+    expect(boardAvatar).toHaveStyle({ '--avatar-tag-h': '14px' })
+    expect(boardAvatar.querySelector('svg')).toHaveAttribute('width', '22')
+    expect(boardAvatar.querySelector('svg')).toHaveAttribute('height', '22')
+
+    const sysPost = posts.find((el) => el.dataset['seq'] === '2')!
+    expect(sysPost.querySelector('[data-member-role]')).toBeNull()
+    expect(sysPost.querySelector('span[aria-hidden="true"]')).toHaveStyle({
+      backgroundColor: 'rgb(217, 119, 6)',
+    })
+
+    const expandToggle = within(apiPost).getByRole('button', { name: 'Show more' })
+    expect(expandToggle).toHaveAttribute('aria-expanded', 'false')
+    expect(apiPost.className).toMatch(/col/)
+    expect(apiPost.className).toMatch(/minW0/)
+    expect(apiPost.className).toMatch(/postCard/)
+    expect(apiPost.querySelector('[data-clamped="true"]')?.className).toMatch(/postBody/)
+    expect(expandToggle.className).toMatch(/inlineRow/)
+    expect(expandToggle.className).toMatch(/expandToggle/)
+    const inlineJump = within(apiPost).getByRole('button', { name: 'Jump to #2' })
+    expect(inlineJump.tagName).toBe('BUTTON')
+    expect(inlineJump.className).toMatch(/seqJumpButton/)
+    expect(screen.getByRole('combobox', { name: 'Channel filter' }).className).toMatch(
+      /channelSelect/,
+    )
+    expect(screen.getByRole('searchbox').className).toMatch(/searchInput/)
+    expect(screen.getByRole('button', { name: 'Following' }).className).toMatch(/followButton/)
+    expect(screen.getByRole('button', { name: 'All' }).className).toMatch(/filterChip/)
+    await user.click(expandToggle)
+    expect(expandToggle).toHaveAttribute('aria-expanded', 'true')
+    expect(apiPost.querySelector('[data-clamped="false"]')).not.toBeNull()
+    await expectNoA11yViolations(container)
+
+    await user.click(screen.getByRole('tab', { name: 'Members' }))
+    const activeGroup = screen.getByRole('region', { name: 'Active members' })
+    const terminatedGroup = screen.getByRole('region', { name: 'Terminated members' })
+
+    const activeChatButton = within(activeGroup).getByRole('button', { name: '@api' })
+    expect(activeChatButton.className).toMatch(/inlineRow/)
+    expect(activeChatButton.className).toMatch(/mono/)
+    expect(activeChatButton.className).toMatch(/memberLink/)
+    const activeRow = activeChatButton.closest('[class*="memberRow"]')
+    expect(activeRow).not.toBeNull()
+    const activeAvatar = activeChatButton.parentElement!.querySelector(
+      '[data-member-role="worker"]',
+    )!
+    expect(activeAvatar).toHaveStyle({ '--avatar-tag-h': '16px' })
+    expect(activeAvatar.querySelector('svg')).toHaveAttribute('width', '24')
+    expect(activeAvatar.querySelector('svg')).toHaveAttribute('height', '24')
+
+    const terminatedName = within(terminatedGroup).getByText('@retired')
+    expect(terminatedName.closest('[data-killed="true"]')?.className).toMatch(/memberRow/)
+    const terminatedAvatar = terminatedName.parentElement!.querySelector(
+      '[data-member-role="worker"]',
+    )!
+    expect(terminatedAvatar).toHaveStyle({ '--avatar-tag-h': '16px' })
+    expect(terminatedAvatar.querySelector('svg')).toHaveAttribute('width', '24')
+    expect(terminatedAvatar.querySelector('svg')).toHaveAttribute('height', '24')
+
+    await expectNoA11yViolations(container)
+  })
+
+  it('deduplicates Derived Overview hero #head and workstream #seq/[done]/[checkpoint] prefixes, balances truncated inline Markdown, and preserves Narrator view.json', async () => {
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const baseMember = {
+      ...base.snapshot.members[0]!,
+      finished: false,
+      paused: false,
+      killed: false,
+    }
+    const members: readonly SwarmMemberView[] = [
+      { ...baseMember, name: 'coordinator', role: 'coordinator', state: 'working' },
+      { ...baseMember, name: 'api', role: 'worker', state: 'working' },
+      { ...baseMember, name: 'web', role: 'worker', state: 'waiting' },
+      { ...baseMember, name: 'cli', role: 'worker', state: 'waiting' },
+      { ...baseMember, name: 'docs', role: 'worker', state: 'waiting' },
+      { ...baseMember, name: 'retired', role: 'worker', state: 'killed', killed: true },
+    ]
+    const longCodeTail =
+      'Implemented route handler for `orders` and validated `src/client/features/board/SwarmOverviewPane-very-long-module-path-that-truncates-inside-code`'
+    const longBoldTail =
+      'Refactored validation pipeline and verified **every single edge case in the distributed consensus state machine without any regressions remaining**'
+    const messages: readonly DecoratedBoardMessage[] = [
+      {
+        seq: 1,
+        agent: 'api',
+        text: '[done] Landed `schema.ts` and **contracts** (#1)',
+        time: '2026-12-10T10:00:00.000Z',
+        channel: 'main',
+        mentions: [],
+      },
+      {
+        seq: 2,
+        agent: 'web',
+        text: `@coordinator [checkpoint] ${longCodeTail}`,
+        time: '2026-12-10T10:01:00.000Z',
+        channel: 'main',
+        mentions: ['coordinator'],
+      },
+      {
+        seq: 3,
+        agent: 'cli',
+        text: longBoldTail,
+        time: '2026-12-10T10:02:00.000Z',
+        channel: 'main',
+        mentions: [],
+      },
+      {
+        seq: 4,
+        agent: 'docs',
+        text: '[done]',
+        time: '2026-12-10T10:03:00.000Z',
+        channel: 'main',
+        mentions: [],
+      },
+    ]
+    const snapshot = {
+      ...base.snapshot,
+      head: 4,
+      finished: false,
+      counts: { members: members.length, live: 5, waiting: 3, working: 2, killed: 1 },
+      members,
+    }
+
+    const { container, rerender } = render(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot,
+          messages,
+          graph: base.graph,
+          overview: { status: 'empty' },
+        })}
+        initialTab="overview"
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    expect(screen.getByText('2/5 working · 1 killed')).toBeInTheDocument()
+    expect(screen.queryByText('2/5 working · 1 killed · #4')).toBeNull()
+    expect(screen.getByText('As of #4')).toBeInTheDocument()
+
+    const workstreams = screen.getByRole('region', { name: 'Workstreams' })
+
+    const apiCard = within(workstreams).getByText('@api').closest('article')!
+    expect(apiCard.textContent).not.toContain('#1 ·')
+    expect(within(apiCard).queryByText('[done]')).toBeNull()
+    expect(apiCard.querySelector('code')).toHaveTextContent('schema.ts')
+    expect(apiCard.querySelectorAll('strong')).toHaveLength(2)
+    expect(apiCard.querySelectorAll('strong')[1]).toHaveTextContent('contracts')
+    expect(within(apiCard).getAllByRole('button', { name: '#1' })).toHaveLength(1)
+
+    const webCard = within(workstreams).getByText('@web').closest('article')!
+    expect(webCard.textContent).not.toContain('#2 ·')
+    expect(within(webCard).queryByText('[checkpoint]')).toBeNull()
+    const webCodes = webCard.querySelectorAll('code')
+    expect(webCodes).toHaveLength(2)
+    expect(webCodes[1]!.textContent).toContain('SwarmOverviewPane')
+    expect(webCard.textContent).toContain('…')
+    expect(webCard.textContent).not.toMatch(/`[^`]*…/u)
+
+    const cliCard = within(workstreams).getByText('@cli').closest('article')!
+    const cliStrongs = cliCard.querySelectorAll('strong')
+    expect(cliStrongs).toHaveLength(2)
+    expect(cliStrongs[1]!.textContent).toContain('every single edge case')
+    expect(cliCard.textContent).toContain('…')
+    expect(cliCard.textContent).not.toContain('**')
+
+    const docsCard = within(workstreams).getByText('@docs').closest('article')!
+    expect(within(docsCard).getByText('[done]')).toBeInTheDocument()
+
+    await expectNoA11yViolations(container)
+
+    rerender(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot,
+          messages,
+          graph: base.graph,
+          overview: {
+            status: 'ready',
+            view: {
+              ...base.overview!,
+              as_of_seq: 3,
+              running_summary: 'Narrator summary with #3 preserved.',
+              workstreams: [
+                {
+                  id: 'ws-narrator',
+                  state: 'done',
+                  owners: ['api'],
+                  short: {
+                    title: 'Narrator Stream',
+                    line: '[done] Preserved `view.json` copy referencing #1',
+                  },
+                  refs: ['#1'],
+                },
+              ],
+              milestones: [],
+            },
+          },
+        })}
+        initialTab="overview"
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    expect(screen.getByTestId('swarm-overview-stale')).toHaveTextContent('(#3 < #4)')
+    expect(screen.getByText('As of #3')).toBeInTheDocument()
+    expect(screen.getByText('Narrator summary with #3 preserved.')).toBeInTheDocument()
+    const narratorCard = within(screen.getByRole('region', { name: 'Workstreams' }))
+      .getByText('Narrator Stream')
+      .closest('article')!
+    expect(within(narratorCard).getByText('[done]')).toBeInTheDocument()
+    expect(narratorCard.querySelector('code')).toHaveTextContent('view.json')
+    expect(within(narratorCard).getAllByRole('button', { name: '#1' })).toHaveLength(1)
+  })
+
+  it('scales Overview workstream avatars to 24px/20px, applies mono+ellipsis to @agent titles vs sans+ellipsis to Narrator titles, pins footer actions, and enforces >=24px hit targets', async () => {
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const baseMember = {
+      ...base.snapshot.members[0]!,
+      finished: false,
+      paused: false,
+      killed: false,
+    }
+    const members: readonly SwarmMemberView[] = [
+      { ...baseMember, name: 'coordinator', role: 'coordinator', state: 'working' },
+      {
+        ...baseMember,
+        name: 'api-very-long-worker-name',
+        role: 'worker',
+        state: 'working',
+        dsh_session_id: 'sess-api',
+      },
+      { ...baseMember, name: 'web', role: 'worker', state: 'waiting', dsh_session_id: 'sess-web' },
+    ]
+    const messages: readonly DecoratedBoardMessage[] = [
+      {
+        seq: 1,
+        agent: 'api-very-long-worker-name',
+        text: 'Completed API wiring',
+        time: '2026-12-10T10:00:00.000Z',
+        channel: 'main',
+        mentions: [],
+      },
+      {
+        seq: 2,
+        agent: 'web',
+        text: 'Completed Web wiring',
+        time: '2026-12-10T10:01:00.000Z',
+        channel: 'main',
+        mentions: [],
+      },
+    ]
+
+    const { container } = render(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: { ...base.snapshot, head: 2, members },
+          messages,
+          graph: base.graph,
+          overview: {
+            status: 'ready',
+            view: {
+              ...base.overview!,
+              as_of_seq: 2,
+              workstreams: [
+                {
+                  id: 'ws-single',
+                  state: 'active',
+                  owners: ['api-very-long-worker-name'],
+                  short: {
+                    title: '@api-very-long-worker-name',
+                    line: 'Single owner handle title',
+                  },
+                  refs: ['#1'],
+                },
+                {
+                  id: 'ws-multi',
+                  state: 'done',
+                  owners: ['api-very-long-worker-name', 'web'],
+                  short: {
+                    title: 'Descriptive Narrator Workstream Title',
+                    line: 'Multi-owner descriptive title',
+                  },
+                  refs: ['#2'],
+                },
+              ],
+              milestones: [],
+            },
+          },
+        })}
+        initialTab="overview"
+        t={createClientTranslator('en')}
+        onOpenWorkerChat={vi.fn()}
+      />,
+    )
+
+    const workstreams = screen.getByRole('region', { name: 'Workstreams' })
+
+    const singleTitle = within(workstreams).getByText('@api-very-long-worker-name', {
+      selector: 'strong',
+    })
+    const singleCard = singleTitle.closest('article')!
+    const singleAvatar = singleCard.querySelector('[data-member-role="worker"]')!
+    expect(singleAvatar).toHaveStyle({ '--avatar-tag-h': '16px' })
+    expect(singleAvatar.querySelector('svg')).toHaveAttribute('width', '24')
+    expect(singleAvatar.querySelector('svg')).toHaveAttribute('height', '24')
+    expect(singleTitle.className).toMatch(/mono/)
+    expect(singleTitle.className).toMatch(/ellipsis/)
+
+    const multiCard = within(workstreams)
+      .getByText('Descriptive Narrator Workstream Title')
+      .closest('article')!
+    const multiTitle = within(multiCard).getByText('Descriptive Narrator Workstream Title')
+    expect(multiTitle.className).not.toMatch(/mono/)
+    expect(multiTitle.className).toMatch(/ellipsis/)
+    const multiAvatars = multiCard.querySelectorAll('[data-member-role="worker"]')
+    expect(multiAvatars).toHaveLength(2)
+    for (const avatar of Array.from(multiAvatars)) {
+      expect(avatar).toHaveStyle({ '--avatar-tag-h': '13px' })
+      expect(avatar.querySelector('svg')).toHaveAttribute('width', '20')
+      expect(avatar.querySelector('svg')).toHaveAttribute('height', '20')
+    }
+
+    expect(singleCard.className).toMatch(/col/)
+    expect(singleCard.className).toMatch(/minW0/)
+    expect(singleCard.className).toMatch(/subCard/)
+    expect(singleCard.querySelector('[class*="subCardBody"]')).toHaveTextContent(
+      'Single owner handle title',
+    )
+    const singleJumpBtn = within(singleCard).getByRole('button', { name: '#1' })
+    const singleChatBtn = within(singleCard).getByRole('button', { name: 'Chat' })
+    expect(singleJumpBtn.className).toMatch(/inlineRow/)
+    expect(singleJumpBtn.className).toMatch(/pill/)
+    expect(singleJumpBtn.className).toMatch(/subCardActionBtn/)
+    expect(singleChatBtn.className).toMatch(/inlineRow/)
+    expect(singleChatBtn.className).toMatch(/subCardActionBtn/)
+    expect(singleJumpBtn.parentElement?.className).toMatch(/subCardActions/)
+
+    const multiTagRoot = multiAvatars[0]!.parentElement!
+    expect(multiTagRoot.className).toMatch(/swarmTokens/)
+    expect(multiTagRoot.className).toMatch(/pill/)
+    expect(multiTagRoot.className).toMatch(/identityTag/)
+
+    await expectNoA11yViolations(container)
+  })
+
+  it('collapses and expands the Milestones section, hides pagination when collapsed, persists across tab switches, resets on swarmId change, and localizes in Chinese', async () => {
+    const user = userEvent.setup()
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const milestones = Array.from({ length: 6 }, (_, index) => ({
+      id: `ms-sec-${String(index + 1)}`,
+      title: `Milestone ${String(index + 1)}`,
+    }))
+
+    const buildSyncState = (swarmId: string) =>
+      createStaticBoardSyncState({
+        snapshot: { ...base.snapshot, swarmId, head: 0 },
+        messages: [],
+        graph: { nodes: [], edges: [] },
+        overview: {
+          status: 'ready',
+          view: {
+            ...base.overview!,
+            as_of_seq: 0,
+            milestones,
+          },
+        },
+      })
+
+    const { container, rerender } = render(
+      <SwarmBoardTab
+        syncState={buildSyncState('swarm-sec-a')}
+        initialTab="overview"
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    const region = screen.getByRole('region', { name: 'Milestones' })
+    expect(within(region).getByRole('heading', { name: 'Milestones (6)' })).toBeInTheDocument()
+    const collapseBtn = within(region).getByRole('button', { name: 'Collapse milestones' })
+    expect(collapseBtn).toHaveAttribute('aria-expanded', 'true')
+    expect(within(region).getAllByRole('listitem')).toHaveLength(5)
+    expect(within(region).getByRole('button', { name: 'Show all (6)' })).toBeInTheDocument()
+
+    await user.click(collapseBtn)
+
+    const expandBtn = within(region).getByRole('button', { name: 'Expand milestones' })
+    expect(expandBtn).toHaveAttribute('aria-expanded', 'false')
+    expect(within(region).queryByRole('list')).toBeNull()
+    expect(within(region).queryByRole('button', { name: 'Show all (6)' })).toBeNull()
+    await expectNoA11yViolations(container)
+
+    await user.click(screen.getByRole('tab', { name: 'Board' }))
+    await user.click(screen.getByRole('tab', { name: 'Overview' }))
+
+    const regionAfterTabSwitch = screen.getByRole('region', { name: 'Milestones' })
+    expect(
+      within(regionAfterTabSwitch).getByRole('button', { name: 'Expand milestones' }),
+    ).toHaveAttribute('aria-expanded', 'false')
+    expect(within(regionAfterTabSwitch).queryByRole('list')).toBeNull()
+
+    rerender(
+      <SwarmBoardTab
+        syncState={buildSyncState('swarm-sec-b')}
+        initialTab="overview"
+        t={createClientTranslator('zh')}
+      />,
+    )
+
+    const zhRegion = screen.getByRole('region', { name: '里程碑' })
+    expect(within(zhRegion).getByRole('heading', { name: '里程碑 (6)' })).toBeInTheDocument()
+    const zhCollapseBtn = within(zhRegion).getByRole('button', { name: '收起里程碑' })
+    expect(zhCollapseBtn).toHaveAttribute('aria-expanded', 'true')
+    expect(within(zhRegion).getAllByRole('listitem')).toHaveLength(5)
+
+    await user.click(zhCollapseBtn)
+    expect(within(zhRegion).getByRole('button', { name: '展开里程碑' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    )
+    expect(within(zhRegion).queryByRole('list')).toBeNull()
+  })
+
+  it('defaults collapsible milestones to 1-line previews without nested buttons, expands/collapses via preview or chevron, preserves state across tabs, resets on swarmId, and enforces 22px avatars + >=24px CSS', async () => {
+    const user = userEvent.setup()
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const baseMember = {
+      ...base.snapshot.members[0]!,
+      finished: false,
+      paused: false,
+      killed: false,
+    }
+    const members: readonly SwarmMemberView[] = [
+      { ...baseMember, name: 'coordinator', role: 'coordinator', state: 'working' },
+      { ...baseMember, name: 'api', role: 'worker', state: 'working' },
+    ]
+    const longSingleLine = `${'Long single-line milestone detail '.repeat(3)}end`
+    expect(longSingleLine.length).toBeGreaterThan(96)
+
+    const messages: readonly DecoratedBoardMessage[] = [
+      {
+        seq: 1,
+        agent: 'api',
+        text: '@coordinator [checkpoint] First summary mentioning #2\nSecond detail line referencing #3',
+        time: '2026-12-10T10:01:00.000Z',
+        channel: 'main',
+        mentions: ['coordinator'],
+      },
+      {
+        seq: 2,
+        agent: 'api',
+        text: `@coordinator [checkpoint] ${longSingleLine}`,
+        time: '2026-12-10T10:02:00.000Z',
+        channel: 'main',
+        mentions: ['coordinator'],
+      },
+      {
+        seq: 3,
+        agent: 'api',
+        text: '@coordinator [done] Short check via #2',
+        time: '2026-12-10T10:03:00.000Z',
+        channel: 'main',
+        mentions: ['coordinator'],
+      },
+    ]
+
+    const scrollIntoViewSpy = vi.fn()
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+      value: scrollIntoViewSpy,
+      configurable: true,
+    })
+
+    const buildSyncState = (swarmId: string) =>
+      createStaticBoardSyncState({
+        snapshot: { ...base.snapshot, swarmId, head: 3, members },
+        messages,
+        graph: base.graph,
+        overview: { status: 'empty' },
+      })
+
+    const { container, rerender } = render(
+      <SwarmBoardTab
+        syncState={buildSyncState('swarm-ms-items-a')}
+        initialTab="overview"
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    const region = screen.getByRole('region', { name: 'Milestones' })
+    const items = within(region).getAllByRole('listitem')
+    expect(items).toHaveLength(3)
+
+    const multiItem = items[0]!
+    const longItem = items[1]!
+    const shortItem = items[2]!
+
+    const avatar = multiItem.querySelector('[data-member-role="worker"]')!
+    expect(avatar).toHaveStyle({ '--avatar-tag-h': '14px' })
+    expect(avatar.querySelector('svg')).toHaveAttribute('width', '22')
+    expect(avatar.querySelector('svg')).toHaveAttribute('height', '22')
+
+    expect(within(shortItem).queryByRole('button', { name: 'Expand milestone' })).toBeNull()
+    expect(within(shortItem).queryByRole('button', { name: 'Collapse milestone' })).toBeNull()
+    expect(within(shortItem).getByRole('button', { name: 'Jump to #2' })).toBeInTheDocument()
+
+    const multiChevron = within(multiItem).getByRole('button', { name: 'Expand milestone' })
+    expect(multiChevron).toHaveAttribute('aria-expanded', 'false')
+    const multiControlsId = multiChevron.getAttribute('aria-controls')
+    expect(multiControlsId).toBeTruthy()
+    const multiPreviewBtn = within(multiItem).getByRole('button', {
+      name: /First summary mentioning #2/,
+    })
+    expect(multiPreviewBtn.id).toBe(multiControlsId)
+    expect(multiPreviewBtn.querySelector('button')).toBeNull()
+    expect(within(multiItem).queryByRole('button', { name: 'Jump to #2' })).toBeNull()
+    expect(within(multiItem).queryByText(/Second detail line/)).toBeNull()
+
+    expect(within(longItem).getByRole('button', { name: 'Expand milestone' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    )
+
+    await expectNoA11yViolations(container)
+
+    await user.click(within(multiItem).getByRole('button', { name: 'Jump to #1' }))
+    expect(screen.getByRole('tab', { name: 'Board' })).toHaveAttribute('aria-selected', 'true')
+    expect(scrollIntoViewSpy).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('tab', { name: 'Overview' }))
+    const multiItemAfterJump = within(
+      screen.getByRole('region', { name: 'Milestones' }),
+    ).getAllByRole('listitem')[0]!
+    expect(
+      within(multiItemAfterJump).getByRole('button', { name: 'Expand milestone' }),
+    ).toHaveAttribute('aria-expanded', 'false')
+
+    await user.click(
+      within(multiItemAfterJump).getByRole('button', { name: /First summary mentioning #2/ }),
+    )
+
+    const collapseMultiBtn = within(multiItemAfterJump).getByRole('button', {
+      name: 'Collapse milestone',
+    })
+    expect(collapseMultiBtn).toHaveAttribute('aria-expanded', 'true')
+    const expandedBody = document.getElementById(collapseMultiBtn.getAttribute('aria-controls')!)
+    expect(expandedBody).not.toBeNull()
+    expect(expandedBody!.tagName).toBe('DIV')
+    expect(within(multiItemAfterJump).getByText(/Second detail line/)).toBeInTheDocument()
+    const inlineJumpBtn = within(multiItemAfterJump).getByRole('button', { name: 'Jump to #3' })
+    expect(inlineJumpBtn).toBeInTheDocument()
+
+    await user.click(within(multiItemAfterJump).getByText(/Second detail line/))
+    expect(
+      within(multiItemAfterJump).getByRole('button', { name: 'Collapse milestone' }),
+    ).toHaveAttribute('aria-expanded', 'true')
+
+    await user.click(screen.getByRole('tab', { name: 'Members' }))
+    await user.click(screen.getByRole('tab', { name: 'Overview' }))
+
+    const multiAfterTab = within(screen.getByRole('region', { name: 'Milestones' })).getAllByRole(
+      'listitem',
+    )[0]!
+    expect(
+      within(multiAfterTab).getByRole('button', { name: 'Collapse milestone' }),
+    ).toHaveAttribute('aria-expanded', 'true')
+
+    await user.click(within(multiAfterTab).getByRole('button', { name: 'Jump to #3' }))
+    expect(screen.getByRole('tab', { name: 'Board' })).toHaveAttribute('aria-selected', 'true')
+    expect(scrollIntoViewSpy).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('tab', { name: 'Overview' }))
+    const multiBeforeCollapse = within(
+      screen.getByRole('region', { name: 'Milestones' }),
+    ).getAllByRole('listitem')[0]!
+    await user.click(
+      within(multiBeforeCollapse).getByRole('button', { name: 'Collapse milestone' }),
+    )
+    expect(
+      within(multiBeforeCollapse).getByRole('button', { name: 'Expand milestone' }),
+    ).toHaveAttribute('aria-expanded', 'false')
+
+    await user.click(within(multiBeforeCollapse).getByRole('button', { name: 'Expand milestone' }))
+    expect(
+      within(multiBeforeCollapse).getByRole('button', { name: 'Collapse milestone' }),
+    ).toHaveAttribute('aria-expanded', 'true')
+
+    rerender(
+      <SwarmBoardTab
+        syncState={buildSyncState('swarm-ms-items-b')}
+        initialTab="overview"
+        t={createClientTranslator('zh')}
+      />,
+    )
+
+    const zhRegion = screen.getByRole('region', { name: '里程碑' })
+    expect(zhRegion.className).toMatch(/section/)
+    const zhSectionToggle = within(zhRegion).getByRole('button', { name: '收起里程碑' })
+    expect(zhSectionToggle.className).toMatch(/inlineRow/)
+    expect(zhSectionToggle.className).toMatch(/sectionToggle/)
+
+    const zhItems = within(zhRegion).getAllByRole('listitem')
+    const zhMultiChevron = within(zhItems[0]!).getByRole('button', { name: '展开里程碑详情' })
+    expect(zhMultiChevron).toHaveAttribute('aria-expanded', 'false')
+    expect(zhMultiChevron.className).toMatch(/inlineRow/)
+    expect(zhMultiChevron.className).toMatch(/itemToggleBtn/)
+    const zhJumpBtn = within(zhItems[0]!).getByRole('button', { name: '跳转至 #1' })
+    expect(zhJumpBtn.className).toMatch(/inlineRow/)
+    expect(zhJumpBtn.className).toMatch(/seqJumpBtn/)
+    expect(zhItems[0]!.querySelector('[data-status]')?.className).toMatch(/timelineMarker/)
+    await user.click(zhMultiChevron)
+    expect(within(zhItems[0]!).getByRole('button', { name: '收起里程碑详情' })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    )
+  })
+
+  it('detects single-line milestone overflow via ResizeObserver, latches across expansion, re-evaluates on collapse, and preserves expanded items across >5 pagination', async () => {
+    const user = userEvent.setup()
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const originalResizeObserver = globalThis.ResizeObserver
+
+    const observerCallbacks = new Map<Element, () => void>()
+    let isOverflowing = false
+
+    class MockResizeObserver {
+      private readonly callback: ResizeObserverCallback
+      private readonly targets = new Set<Element>()
+
+      constructor(callback: ResizeObserverCallback) {
+        this.callback = callback
+      }
+
+      observe(target: Element): void {
+        this.targets.add(target)
+        observerCallbacks.set(target, () => {
+          this.callback([], this as unknown as ResizeObserver)
+        })
+      }
+
+      unobserve(target: Element): void {
+        this.targets.delete(target)
+        observerCallbacks.delete(target)
+      }
+
+      disconnect(): void {
+        for (const target of this.targets) {
+          observerCallbacks.delete(target)
+        }
+        this.targets.clear()
+      }
+    }
+
+    Object.defineProperty(globalThis, 'ResizeObserver', {
+      value: MockResizeObserver,
+      configurable: true,
+    })
+
+    const origClientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight')
+    const origScrollHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollHeight')
+    Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
+      configurable: true,
+      get() {
+        return 18
+      },
+    })
+    Object.defineProperty(HTMLElement.prototype, 'scrollHeight', {
+      configurable: true,
+      get(this: HTMLElement) {
+        if (this.textContent?.includes('Short wrapping line') && isOverflowing) {
+          return 36
+        }
+        return 18
+      },
+    })
+
+    try {
+      const milestones = [
+        { id: 'ms-old-1', title: 'Oldest summary\nOldest second line' },
+        { id: 'ms-old-2', title: 'Older item two' },
+        { id: 'ms-old-3', title: 'Older item three' },
+        { id: 'ms-old-4', title: 'Older item four' },
+        { id: 'ms-old-5', title: 'Older item five' },
+        { id: 'ms-old-6', title: 'Older item six' },
+        { id: 'ms-wrap', title: 'Short wrapping line for narrow viewport' },
+      ]
+
+      render(
+        <SwarmBoardTab
+          syncState={createStaticBoardSyncState({
+            snapshot: { ...base.snapshot, swarmId: 'swarm-ro', head: 0 },
+            messages: [],
+            graph: { nodes: [], edges: [] },
+            overview: {
+              status: 'ready',
+              view: {
+                ...base.overview!,
+                as_of_seq: 0,
+                milestones,
+              },
+            },
+          })}
+          initialTab="overview"
+          t={createClientTranslator('en')}
+        />,
+      )
+
+      const region = screen.getByRole('region', { name: 'Milestones' })
+      const wrapItem = within(region).getAllByRole('listitem')[4]!
+      expect(within(wrapItem).queryByRole('button', { name: 'Expand milestone' })).toBeNull()
+
+      isOverflowing = true
+      const previewEl = Array.from(observerCallbacks.keys()).find((el) =>
+        el.textContent?.includes('Short wrapping line'),
+      )
+      expect(previewEl).toBeDefined()
+      act(() => {
+        observerCallbacks.get(previewEl!)?.()
+      })
+
+      const expandWrapBtn = within(wrapItem).getByRole('button', { name: 'Expand milestone' })
+      expect(expandWrapBtn).toHaveAttribute('aria-expanded', 'false')
+
+      await user.click(expandWrapBtn)
+      const collapseWrapBtn = within(wrapItem).getByRole('button', { name: 'Collapse milestone' })
+      expect(collapseWrapBtn).toHaveAttribute('aria-expanded', 'true')
+
+      await user.click(within(region).getByRole('button', { name: 'Show all (7)' }))
+      const allItems = within(region).getAllByRole('listitem')
+      expect(allItems).toHaveLength(7)
+      expect(
+        within(allItems[6]!).getByRole('button', { name: 'Collapse milestone' }),
+      ).toHaveAttribute('aria-expanded', 'true')
+      await user.click(within(allItems[0]!).getByRole('button', { name: 'Expand milestone' }))
+      expect(within(allItems[0]!).getByText(/Oldest second line/)).toBeInTheDocument()
+
+      await user.click(within(region).getByRole('button', { name: 'Show fewer' }))
+      const latestItems = within(region).getAllByRole('listitem')
+      expect(latestItems).toHaveLength(5)
+      expect(
+        within(latestItems[4]!).getByRole('button', { name: 'Collapse milestone' }),
+      ).toHaveAttribute('aria-expanded', 'true')
+
+      isOverflowing = false
+      await user.click(within(latestItems[4]!).getByRole('button', { name: 'Collapse milestone' }))
+      expect(within(latestItems[4]!).queryByRole('button', { name: 'Expand milestone' })).toBeNull()
+    } finally {
+      Object.defineProperty(globalThis, 'ResizeObserver', {
+        value: originalResizeObserver,
+        configurable: true,
+      })
+      if (origClientHeight !== undefined) {
+        Object.defineProperty(HTMLElement.prototype, 'clientHeight', origClientHeight)
+      }
+      if (origScrollHeight !== undefined) {
+        Object.defineProperty(HTMLElement.prototype, 'scrollHeight', origScrollHeight)
+      }
+    }
   })
 })

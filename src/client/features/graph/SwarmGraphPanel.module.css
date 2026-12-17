@@ -11,8 +11,11 @@
 
 .transportBtn {
   justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
   width: 28px;
   height: 28px;
+  box-sizing: border-box;
   border-radius: var(--swarm-radius-sm);
   border: 1px solid var(--swarm-border-1);
   background: var(--dsw-alias-bg-layer-2, transparent);
@@ -32,15 +35,19 @@
 }
 
 .scrubber {
-  flex: 1 1 auto;
-  min-width: 60px;
+  flex: 1 1 40px;
+  min-width: 40px;
+  min-height: 24px;
   accent-color: var(--swarm-accent);
   cursor: pointer;
 }
 
 .liveBtn {
   gap: 5px;
+  min-width: 24px;
+  min-height: 24px;
   height: 28px;
+  box-sizing: border-box;
   padding: 0 9px;
   border: 1px solid var(--swarm-border-1);
   background: var(--dsw-alias-bg-layer-2, transparent);
@@ -76,6 +83,8 @@
 .modeSwitch {
   margin: 0;
   padding: 2px;
+  min-height: 30px;
+  box-sizing: border-box;
   border-radius: var(--swarm-radius-sm);
   border: 1px solid var(--swarm-border-1);
   background: var(--swarm-surface-1);
@@ -83,7 +92,10 @@
 }
 
 .modeBtn {
-  height: 20px;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  box-sizing: border-box;
   padding: 0 8px;
   border: 0;
   border-radius: calc(var(--swarm-radius-sm) - 2px);
@@ -102,6 +114,9 @@
 
 .switchBtn {
   gap: 6px;
+  min-width: 24px;
+  min-height: 24px;
+  box-sizing: border-box;
   padding: 2px 6px 2px 3px;
   border-radius: 999px;
   border: 1px solid transparent;
@@ -144,7 +159,10 @@
 }
 
 .miniSelect {
+  min-width: 24px;
+  min-height: 24px;
   height: 24px;
+  box-sizing: border-box;
   padding: 0 6px;
   border-radius: var(--swarm-radius-sm);
   border: 1px solid var(--swarm-border-1);
@@ -155,7 +173,10 @@
 }
 
 .resetBtn {
+  min-width: 24px;
+  min-height: 24px;
   height: 24px;
+  box-sizing: border-box;
   padding: 0 8px;
   border-radius: var(--swarm-radius-sm);
   border: 1px solid var(--swarm-border-1);
@@ -177,6 +198,13 @@
 
 .previewEmpty {
   color: var(--swarm-label-3);
+}
+
+@container (max-width: 310px) {
+  .transportBar {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
 }
 
 @container (max-width: 380px) {
