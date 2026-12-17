@@ -208,6 +208,7 @@ it('keeps relative links valid in contributor and release guides', () => {
     'docs/adr/0024-in-chat-settings-and-volatile-profile-config.md',
     'docs/adr/0025-css-modules-bundle-and-ci-optimization.md',
     'docs/adr/0026-drop-dsh-0-2-compatibility.md',
+    'docs/adr/0027-host-platform-layer-and-workspace-hardening.md',
     'docs/agents/domain.md',
     'docs/agents/install-sources.md',
     'docs/agents/issue-tracker.md',
