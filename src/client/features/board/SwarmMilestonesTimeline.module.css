@@ -1,10 +1,40 @@
 .section {
+  --swarm-avatar-cutout: var(
+    --swarm-surface-base,
+    var(--dsw-alias-bg-base, light-dark(#f5f6f8, #0f1117))
+  );
   gap: 8px;
 }
 
 .sectionHeader {
   justify-content: space-between;
   gap: 8px;
+}
+
+.sectionHeadingGroup {
+  gap: 4px;
+}
+
+.sectionToggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--swarm-label-2);
+  cursor: pointer;
+  transition-property: background-color, color;
+  transition-duration: 120ms;
+  transition-timing-function: ease-out;
+}
+
+.sectionToggle:hover {
+  background: var(--swarm-hover);
+  color: var(--swarm-label-1);
 }
 
 .heading {
@@ -15,6 +45,9 @@
 }
 
 .toggleButton {
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
   padding: 2px 8px;
   border: 0.5px solid var(--swarm-border-2);
   background: var(--swarm-surface-1);
@@ -53,7 +86,7 @@
   content: '';
   position: absolute;
   left: 5px;
-  top: 13px;
+  top: 16.5px;
   bottom: 0;
   width: 1px;
   background: var(--swarm-border-2);
@@ -62,7 +95,7 @@
 .timelineMarker {
   position: absolute;
   left: 1px;
-  top: 4px;
+  top: 7.5px;
   width: 9px;
   height: 9px;
   border-radius: 50%;
@@ -82,13 +115,19 @@
 }
 
 .timelineMeta {
+  min-height: 24px;
   gap: 6px;
   font-size: 11px;
   line-height: 1.35;
 }
 
 .seqJumpBtn {
-  padding: 0 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0 6px;
   border: 0.5px solid var(--swarm-border-2);
   border-radius: 4px;
   background: var(--dsw-alias-bg-module-platform, transparent);
@@ -121,9 +160,67 @@
   color: var(--swarm-label-1);
 }
 
-.timelineTime {
+.timelineMetaEnd {
   margin-left: auto;
+  gap: 4px;
+}
+
+.timelineTime {
   color: var(--swarm-label-3);
+}
+
+.itemToggleBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--swarm-label-3);
+  cursor: pointer;
+  transition-property: background-color, color;
+  transition-duration: 120ms;
+  transition-timing-function: ease-out;
+}
+
+.itemToggleBtn:hover {
+  background: var(--swarm-hover);
+  color: var(--swarm-label-1);
+}
+
+.previewButton {
+  display: block;
+  width: 100%;
+  min-height: 24px;
+  padding: 2px 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--swarm-label-2);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: left;
+  cursor: pointer;
+  transition-property: color;
+  transition-duration: 120ms;
+  transition-timing-function: ease-out;
+}
+
+.previewButton:hover {
+  color: var(--swarm-label-1);
+}
+
+.collapsedPreviewText,
+.timelineBody[data-clamped='true'] {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .timelineBody {
@@ -134,8 +231,11 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .sectionToggle,
   .toggleButton,
-  .seqJumpBtn {
+  .seqJumpBtn,
+  .itemToggleBtn,
+  .previewButton {
     transition: none;
   }
 }

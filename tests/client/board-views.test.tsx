@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DecoratedBoardMessage, SwarmMemberView } from '@shared'
@@ -1693,6 +1693,430 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
     for (const cssText of [overviewCss, usageCss]) {
       expect(cssText).not.toMatch(/transition:\s*all/i)
       expect(cssText).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)/)
+    }
+  })
+
+  it('collapses and expands the Milestones section, hides pagination when collapsed, persists across tab switches, resets on swarmId change, and localizes in Chinese', async () => {
+    const user = userEvent.setup()
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const milestones = Array.from({ length: 6 }, (_, index) => ({
+      id: `ms-sec-${String(index + 1)}`,
+      title: `Milestone ${String(index + 1)}`,
+    }))
+
+    const buildSyncState = (swarmId: string) =>
+      createStaticBoardSyncState({
+        snapshot: { ...base.snapshot, swarmId, head: 0 },
+        messages: [],
+        graph: { nodes: [], edges: [] },
+        overview: {
+          status: 'ready',
+          view: {
+            ...base.overview!,
+            as_of_seq: 0,
+            milestones,
+          },
+        },
+      })
+
+    const { container, rerender } = render(
+      <SwarmBoardTab
+        syncState={buildSyncState('swarm-sec-a')}
+        initialTab="overview"
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    const region = screen.getByRole('region', { name: 'Milestones' })
+    expect(within(region).getByRole('heading', { name: 'Milestones (6)' })).toBeInTheDocument()
+    const collapseBtn = within(region).getByRole('button', { name: 'Collapse milestones' })
+    expect(collapseBtn).toHaveAttribute('aria-expanded', 'true')
+    expect(within(region).getAllByRole('listitem')).toHaveLength(5)
+    expect(within(region).getByRole('button', { name: 'Show all (6)' })).toBeInTheDocument()
+
+    await user.click(collapseBtn)
+
+    const expandBtn = within(region).getByRole('button', { name: 'Expand milestones' })
+    expect(expandBtn).toHaveAttribute('aria-expanded', 'false')
+    expect(within(region).queryByRole('list')).toBeNull()
+    expect(within(region).queryByRole('button', { name: 'Show all (6)' })).toBeNull()
+    await expectNoA11yViolations(container)
+
+    await user.click(screen.getByRole('tab', { name: 'Board' }))
+    await user.click(screen.getByRole('tab', { name: 'Overview' }))
+
+    const regionAfterTabSwitch = screen.getByRole('region', { name: 'Milestones' })
+    expect(
+      within(regionAfterTabSwitch).getByRole('button', { name: 'Expand milestones' }),
+    ).toHaveAttribute('aria-expanded', 'false')
+    expect(within(regionAfterTabSwitch).queryByRole('list')).toBeNull()
+
+    rerender(
+      <SwarmBoardTab
+        syncState={buildSyncState('swarm-sec-b')}
+        initialTab="overview"
+        t={createClientTranslator('zh')}
+      />,
+    )
+
+    const zhRegion = screen.getByRole('region', { name: '里程碑' })
+    expect(within(zhRegion).getByRole('heading', { name: '里程碑 (6)' })).toBeInTheDocument()
+    const zhCollapseBtn = within(zhRegion).getByRole('button', { name: '收起里程碑' })
+    expect(zhCollapseBtn).toHaveAttribute('aria-expanded', 'true')
+    expect(within(zhRegion).getAllByRole('listitem')).toHaveLength(5)
+
+    await user.click(zhCollapseBtn)
+    expect(within(zhRegion).getByRole('button', { name: '展开里程碑' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    )
+    expect(within(zhRegion).queryByRole('list')).toBeNull()
+  })
+
+  it('defaults collapsible milestones to 1-line previews without nested buttons, expands/collapses via preview or chevron, preserves state across tabs, resets on swarmId, and enforces 22px avatars + >=24px CSS', async () => {
+    const user = userEvent.setup()
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const baseMember = {
+      ...base.snapshot.members[0]!,
+      finished: false,
+      paused: false,
+      killed: false,
+    }
+    const members: readonly SwarmMemberView[] = [
+      { ...baseMember, name: 'coordinator', role: 'coordinator', state: 'working' },
+      { ...baseMember, name: 'api', role: 'worker', state: 'working' },
+    ]
+    const longSingleLine = `${'Long single-line milestone detail '.repeat(3)}end`
+    expect(longSingleLine.length).toBeGreaterThan(96)
+
+    const messages: readonly DecoratedBoardMessage[] = [
+      {
+        seq: 1,
+        agent: 'api',
+        text: '@coordinator [checkpoint] First summary mentioning #2\nSecond detail line referencing #3',
+        time: '2026-12-10T10:01:00.000Z',
+        channel: 'main',
+        mentions: ['coordinator'],
+      },
+      {
+        seq: 2,
+        agent: 'api',
+        text: `@coordinator [checkpoint] ${longSingleLine}`,
+        time: '2026-12-10T10:02:00.000Z',
+        channel: 'main',
+        mentions: ['coordinator'],
+      },
+      {
+        seq: 3,
+        agent: 'api',
+        text: '@coordinator [done] Short check via #2',
+        time: '2026-12-10T10:03:00.000Z',
+        channel: 'main',
+        mentions: ['coordinator'],
+      },
+    ]
+
+    const scrollIntoViewSpy = vi.fn()
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+      value: scrollIntoViewSpy,
+      configurable: true,
+    })
+
+    const buildSyncState = (swarmId: string) =>
+      createStaticBoardSyncState({
+        snapshot: { ...base.snapshot, swarmId, head: 3, members },
+        messages,
+        graph: base.graph,
+        overview: { status: 'empty' },
+      })
+
+    const { container, rerender } = render(
+      <SwarmBoardTab
+        syncState={buildSyncState('swarm-ms-items-a')}
+        initialTab="overview"
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    const region = screen.getByRole('region', { name: 'Milestones' })
+    const items = within(region).getAllByRole('listitem')
+    expect(items).toHaveLength(3)
+
+    const multiItem = items[0]!
+    const longItem = items[1]!
+    const shortItem = items[2]!
+
+    const avatar = multiItem.querySelector('[data-member-role="worker"]')!
+    expect(avatar).toHaveStyle({ '--avatar-tag-h': '14px' })
+    expect(avatar.querySelector('svg')).toHaveAttribute('width', '22')
+    expect(avatar.querySelector('svg')).toHaveAttribute('height', '22')
+
+    expect(within(shortItem).queryByRole('button', { name: 'Expand milestone' })).toBeNull()
+    expect(within(shortItem).queryByRole('button', { name: 'Collapse milestone' })).toBeNull()
+    expect(within(shortItem).getByRole('button', { name: 'Jump to #2' })).toBeInTheDocument()
+
+    const multiChevron = within(multiItem).getByRole('button', { name: 'Expand milestone' })
+    expect(multiChevron).toHaveAttribute('aria-expanded', 'false')
+    const multiControlsId = multiChevron.getAttribute('aria-controls')
+    expect(multiControlsId).toBeTruthy()
+    const multiPreviewBtn = within(multiItem).getByRole('button', {
+      name: /First summary mentioning #2/,
+    })
+    expect(multiPreviewBtn.id).toBe(multiControlsId)
+    expect(multiPreviewBtn.querySelector('button')).toBeNull()
+    expect(within(multiItem).queryByRole('button', { name: 'Jump to #2' })).toBeNull()
+    expect(within(multiItem).queryByText(/Second detail line/)).toBeNull()
+
+    expect(within(longItem).getByRole('button', { name: 'Expand milestone' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    )
+
+    await expectNoA11yViolations(container)
+
+    await user.click(within(multiItem).getByRole('button', { name: 'Jump to #1' }))
+    expect(screen.getByRole('tab', { name: 'Board' })).toHaveAttribute('aria-selected', 'true')
+    expect(scrollIntoViewSpy).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('tab', { name: 'Overview' }))
+    const multiItemAfterJump = within(
+      screen.getByRole('region', { name: 'Milestones' }),
+    ).getAllByRole('listitem')[0]!
+    expect(
+      within(multiItemAfterJump).getByRole('button', { name: 'Expand milestone' }),
+    ).toHaveAttribute('aria-expanded', 'false')
+
+    await user.click(
+      within(multiItemAfterJump).getByRole('button', { name: /First summary mentioning #2/ }),
+    )
+
+    const collapseMultiBtn = within(multiItemAfterJump).getByRole('button', {
+      name: 'Collapse milestone',
+    })
+    expect(collapseMultiBtn).toHaveAttribute('aria-expanded', 'true')
+    const expandedBody = document.getElementById(collapseMultiBtn.getAttribute('aria-controls')!)
+    expect(expandedBody).not.toBeNull()
+    expect(expandedBody!.tagName).toBe('DIV')
+    expect(within(multiItemAfterJump).getByText(/Second detail line/)).toBeInTheDocument()
+    const inlineJumpBtn = within(multiItemAfterJump).getByRole('button', { name: 'Jump to #3' })
+    expect(inlineJumpBtn).toBeInTheDocument()
+
+    await user.click(within(multiItemAfterJump).getByText(/Second detail line/))
+    expect(
+      within(multiItemAfterJump).getByRole('button', { name: 'Collapse milestone' }),
+    ).toHaveAttribute('aria-expanded', 'true')
+
+    await user.click(screen.getByRole('tab', { name: 'Members' }))
+    await user.click(screen.getByRole('tab', { name: 'Overview' }))
+
+    const multiAfterTab = within(screen.getByRole('region', { name: 'Milestones' })).getAllByRole(
+      'listitem',
+    )[0]!
+    expect(
+      within(multiAfterTab).getByRole('button', { name: 'Collapse milestone' }),
+    ).toHaveAttribute('aria-expanded', 'true')
+
+    await user.click(within(multiAfterTab).getByRole('button', { name: 'Jump to #3' }))
+    expect(screen.getByRole('tab', { name: 'Board' })).toHaveAttribute('aria-selected', 'true')
+    expect(scrollIntoViewSpy).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('tab', { name: 'Overview' }))
+    const multiBeforeCollapse = within(
+      screen.getByRole('region', { name: 'Milestones' }),
+    ).getAllByRole('listitem')[0]!
+    await user.click(
+      within(multiBeforeCollapse).getByRole('button', { name: 'Collapse milestone' }),
+    )
+    expect(
+      within(multiBeforeCollapse).getByRole('button', { name: 'Expand milestone' }),
+    ).toHaveAttribute('aria-expanded', 'false')
+
+    await user.click(within(multiBeforeCollapse).getByRole('button', { name: 'Expand milestone' }))
+    expect(
+      within(multiBeforeCollapse).getByRole('button', { name: 'Collapse milestone' }),
+    ).toHaveAttribute('aria-expanded', 'true')
+
+    rerender(
+      <SwarmBoardTab
+        syncState={buildSyncState('swarm-ms-items-b')}
+        initialTab="overview"
+        t={createClientTranslator('zh')}
+      />,
+    )
+
+    const zhItems = within(screen.getByRole('region', { name: '里程碑' })).getAllByRole('listitem')
+    const zhMultiChevron = within(zhItems[0]!).getByRole('button', { name: '展开里程碑详情' })
+    expect(zhMultiChevron).toHaveAttribute('aria-expanded', 'false')
+    await user.click(zhMultiChevron)
+    expect(within(zhItems[0]!).getByRole('button', { name: '收起里程碑详情' })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    )
+
+    const milestonesCss = readFileSync(
+      resolve(process.cwd(), 'src/client/features/board/SwarmMilestonesTimeline.module.css'),
+      'utf8',
+    )
+    expect(milestonesCss).toMatch(
+      /\.section\s*\{[^}]*--swarm-avatar-cutout:\s*var\(\s*--swarm-surface-base,\s*var\(--dsw-alias-bg-base,\s*light-dark\(#f5f6f8,\s*#0f1117\)\)\s*\);/s,
+    )
+    expect(milestonesCss).toMatch(/\.timelineMeta\s*\{[^}]*min-height:\s*24px;/s)
+    expect(milestonesCss).toMatch(/\.timelineMarker\s*\{[^}]*top:\s*7\.5px;/s)
+    expect(milestonesCss).toMatch(
+      /\.timelineItem:not\(:last-child\)::before\s*\{[^}]*top:\s*16\.5px;/s,
+    )
+    expect(milestonesCss).toMatch(/\.sectionToggle\s*\{[^}]*min-width:\s*24px;/s)
+    expect(milestonesCss).toMatch(/\.sectionToggle\s*\{[^}]*min-height:\s*24px;/s)
+    expect(milestonesCss).toMatch(/\.toggleButton\s*\{[^}]*min-width:\s*24px;/s)
+    expect(milestonesCss).toMatch(/\.toggleButton\s*\{[^}]*min-height:\s*24px;/s)
+    expect(milestonesCss).toMatch(/\.seqJumpBtn\s*\{[^}]*min-width:\s*24px;/s)
+    expect(milestonesCss).toMatch(/\.seqJumpBtn\s*\{[^}]*min-height:\s*24px;/s)
+    expect(milestonesCss).toMatch(/\.itemToggleBtn\s*\{[^}]*min-width:\s*24px;/s)
+    expect(milestonesCss).toMatch(/\.itemToggleBtn\s*\{[^}]*min-height:\s*24px;/s)
+    expect(milestonesCss).not.toMatch(/transition:\s*all/i)
+    expect(milestonesCss).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)/)
+  })
+
+  it('detects single-line milestone overflow via ResizeObserver, latches across expansion, re-evaluates on collapse, and preserves expanded items across >5 pagination', async () => {
+    const user = userEvent.setup()
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const originalResizeObserver = globalThis.ResizeObserver
+
+    const observerCallbacks = new Map<Element, () => void>()
+    let isOverflowing = false
+
+    class MockResizeObserver {
+      private readonly callback: ResizeObserverCallback
+      private readonly targets = new Set<Element>()
+
+      constructor(callback: ResizeObserverCallback) {
+        this.callback = callback
+      }
+
+      observe(target: Element): void {
+        this.targets.add(target)
+        observerCallbacks.set(target, () => {
+          this.callback([], this as unknown as ResizeObserver)
+        })
+      }
+
+      unobserve(target: Element): void {
+        this.targets.delete(target)
+        observerCallbacks.delete(target)
+      }
+
+      disconnect(): void {
+        for (const target of this.targets) {
+          observerCallbacks.delete(target)
+        }
+        this.targets.clear()
+      }
+    }
+
+    Object.defineProperty(globalThis, 'ResizeObserver', {
+      value: MockResizeObserver,
+      configurable: true,
+    })
+
+    const origClientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight')
+    const origScrollHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollHeight')
+    Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
+      configurable: true,
+      get() {
+        return 18
+      },
+    })
+    Object.defineProperty(HTMLElement.prototype, 'scrollHeight', {
+      configurable: true,
+      get(this: HTMLElement) {
+        if (this.textContent?.includes('Short wrapping line') && isOverflowing) {
+          return 36
+        }
+        return 18
+      },
+    })
+
+    try {
+      const milestones = [
+        { id: 'ms-old-1', title: 'Oldest summary\nOldest second line' },
+        { id: 'ms-old-2', title: 'Older item two' },
+        { id: 'ms-old-3', title: 'Older item three' },
+        { id: 'ms-old-4', title: 'Older item four' },
+        { id: 'ms-old-5', title: 'Older item five' },
+        { id: 'ms-old-6', title: 'Older item six' },
+        { id: 'ms-wrap', title: 'Short wrapping line for narrow viewport' },
+      ]
+
+      render(
+        <SwarmBoardTab
+          syncState={createStaticBoardSyncState({
+            snapshot: { ...base.snapshot, swarmId: 'swarm-ro', head: 0 },
+            messages: [],
+            graph: { nodes: [], edges: [] },
+            overview: {
+              status: 'ready',
+              view: {
+                ...base.overview!,
+                as_of_seq: 0,
+                milestones,
+              },
+            },
+          })}
+          initialTab="overview"
+          t={createClientTranslator('en')}
+        />,
+      )
+
+      const region = screen.getByRole('region', { name: 'Milestones' })
+      const wrapItem = within(region).getAllByRole('listitem')[4]!
+      expect(within(wrapItem).queryByRole('button', { name: 'Expand milestone' })).toBeNull()
+
+      isOverflowing = true
+      const previewEl = Array.from(observerCallbacks.keys()).find((el) =>
+        el.textContent?.includes('Short wrapping line'),
+      )
+      expect(previewEl).toBeDefined()
+      act(() => {
+        observerCallbacks.get(previewEl!)?.()
+      })
+
+      const expandWrapBtn = within(wrapItem).getByRole('button', { name: 'Expand milestone' })
+      expect(expandWrapBtn).toHaveAttribute('aria-expanded', 'false')
+
+      await user.click(expandWrapBtn)
+      const collapseWrapBtn = within(wrapItem).getByRole('button', { name: 'Collapse milestone' })
+      expect(collapseWrapBtn).toHaveAttribute('aria-expanded', 'true')
+
+      await user.click(within(region).getByRole('button', { name: 'Show all (7)' }))
+      const allItems = within(region).getAllByRole('listitem')
+      expect(allItems).toHaveLength(7)
+      expect(
+        within(allItems[6]!).getByRole('button', { name: 'Collapse milestone' }),
+      ).toHaveAttribute('aria-expanded', 'true')
+      await user.click(within(allItems[0]!).getByRole('button', { name: 'Expand milestone' }))
+      expect(within(allItems[0]!).getByText(/Oldest second line/)).toBeInTheDocument()
+
+      await user.click(within(region).getByRole('button', { name: 'Show fewer' }))
+      const latestItems = within(region).getAllByRole('listitem')
+      expect(latestItems).toHaveLength(5)
+      expect(
+        within(latestItems[4]!).getByRole('button', { name: 'Collapse milestone' }),
+      ).toHaveAttribute('aria-expanded', 'true')
+
+      isOverflowing = false
+      await user.click(within(latestItems[4]!).getByRole('button', { name: 'Collapse milestone' }))
+      expect(within(latestItems[4]!).queryByRole('button', { name: 'Expand milestone' })).toBeNull()
+    } finally {
+      Object.defineProperty(globalThis, 'ResizeObserver', {
+        value: originalResizeObserver,
+        configurable: true,
+      })
+      if (origClientHeight !== undefined) {
+        Object.defineProperty(HTMLElement.prototype, 'clientHeight', origClientHeight)
+      }
+      if (origScrollHeight !== undefined) {
+        Object.defineProperty(HTMLElement.prototype, 'scrollHeight', origScrollHeight)
+      }
     }
   })
 })

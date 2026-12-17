@@ -39,6 +39,9 @@ interface BoardViewLocalState {
   readonly searchQuery: string
   readonly highlightedSeq: number | null
   readonly expandedSeqs: ReadonlySet<number>
+  readonly milestonesSwarmId: string | null
+  readonly milestonesSectionCollapsed: boolean
+  readonly expandedMilestoneIds: ReadonlySet<string>
 }
 
 type BoardViewCommand =
@@ -47,10 +50,14 @@ type BoardViewCommand =
   | { readonly type: 'setSearchQuery'; readonly query: string }
   | { readonly type: 'clearHighlight' }
   | { readonly type: 'toggleExpandedSeq'; readonly seq: number }
+  | { readonly type: 'toggleMilestonesSection'; readonly swarmId: string }
+  | { readonly type: 'toggleExpandedMilestone'; readonly id: string; readonly swarmId: string }
+  | { readonly type: 'resetMilestonesForSwarm'; readonly swarmId: string }
   | { readonly type: 'jumpSeq'; readonly seq: number }
   | { readonly type: 'filterAgent'; readonly agent: string }
 
 const ALL_QUICK_FILTER: BoardQuickFilter = { kind: 'all' }
+const EMPTY_MILESTONE_IDS: ReadonlySet<string> = new Set<string>()
 
 const INITIAL_BOARD_VIEW_STATE: BoardViewLocalState = {
   channelFilter: { kind: 'all' },
@@ -58,6 +65,9 @@ const INITIAL_BOARD_VIEW_STATE: BoardViewLocalState = {
   searchQuery: '',
   highlightedSeq: null,
   expandedSeqs: new Set<number>(),
+  milestonesSwarmId: null,
+  milestonesSectionCollapsed: false,
+  expandedMilestoneIds: EMPTY_MILESTONE_IDS,
 }
 
 function boardViewReducer(
@@ -88,6 +98,40 @@ function boardViewReducer(
       else next.add(command.seq)
       return { ...state, expandedSeqs: next }
     }
+    case 'toggleMilestonesSection': {
+      const isSameSwarm = state.milestonesSwarmId === command.swarmId
+      const currentCollapsed = isSameSwarm ? state.milestonesSectionCollapsed : false
+      const currentExpanded = isSameSwarm ? state.expandedMilestoneIds : EMPTY_MILESTONE_IDS
+      return {
+        ...state,
+        milestonesSwarmId: command.swarmId,
+        milestonesSectionCollapsed: !currentCollapsed,
+        expandedMilestoneIds: currentExpanded,
+      }
+    }
+    case 'toggleExpandedMilestone': {
+      const isSameSwarm = state.milestonesSwarmId === command.swarmId
+      const currentCollapsed = isSameSwarm ? state.milestonesSectionCollapsed : false
+      const currentExpanded = isSameSwarm ? state.expandedMilestoneIds : EMPTY_MILESTONE_IDS
+      const next = new Set(currentExpanded)
+      if (next.has(command.id)) next.delete(command.id)
+      else next.add(command.id)
+      return {
+        ...state,
+        milestonesSwarmId: command.swarmId,
+        milestonesSectionCollapsed: currentCollapsed,
+        expandedMilestoneIds: next,
+      }
+    }
+    case 'resetMilestonesForSwarm':
+      return state.milestonesSwarmId === command.swarmId
+        ? state
+        : {
+            ...state,
+            milestonesSwarmId: command.swarmId,
+            milestonesSectionCollapsed: false,
+            expandedMilestoneIds: EMPTY_MILESTONE_IDS,
+          }
     case 'jumpSeq':
       return {
         ...state,
@@ -189,6 +233,21 @@ export function useBoardController({
     (seq: number): void => dispatch({ type: 'toggleExpandedSeq', seq }),
     [],
   )
+  const toggleMilestonesSection = useCallback(
+    (): void => dispatch({ type: 'toggleMilestonesSection', swarmId: syncState.swarmId }),
+    [syncState.swarmId],
+  )
+  const toggleExpandedMilestone = useCallback(
+    (id: string): void =>
+      dispatch({ type: 'toggleExpandedMilestone', id, swarmId: syncState.swarmId }),
+    [syncState.swarmId],
+  )
+
+  useEffect(() => {
+    if (viewState.milestonesSwarmId !== syncState.swarmId) {
+      dispatch({ type: 'resetMilestonesForSwarm', swarmId: syncState.swarmId })
+    }
+  }, [syncState.swarmId, viewState.milestonesSwarmId])
 
   const jumpSeq = useCallback(
     (seq: number): void => {
@@ -234,6 +293,13 @@ export function useBoardController({
     }
   }, [hasCheckpointPosts, viewState.quickFilter.kind])
 
+  const milestonesSectionCollapsed =
+    viewState.milestonesSwarmId === syncState.swarmId ? viewState.milestonesSectionCollapsed : false
+  const expandedMilestoneIds =
+    viewState.milestonesSwarmId === syncState.swarmId
+      ? viewState.expandedMilestoneIds
+      : EMPTY_MILESTONE_IDS
+
   const state = useMemo<BoardViewState>(
     () => ({
       snapshot,
@@ -250,6 +316,8 @@ export function useBoardController({
       follow,
       highlightedSeq: viewState.highlightedSeq,
       expandedSeqs: viewState.expandedSeqs,
+      milestonesSectionCollapsed,
+      expandedMilestoneIds,
       ...(sessionUsage !== undefined ? { sessionUsage } : {}),
     }),
     [
@@ -257,10 +325,12 @@ export function useBoardController({
       authors,
       channels,
       effectiveQuickFilter,
+      expandedMilestoneIds,
       follow,
       knownSeqs,
       latestPostByAgent,
       messages,
+      milestonesSectionCollapsed,
       overview,
       sessionUsage,
       snapshot,
@@ -278,6 +348,8 @@ export function useBoardController({
       setSearchQuery,
       toggleFollow,
       toggleExpandedSeq,
+      toggleMilestonesSection,
+      toggleExpandedMilestone,
       jumpSeq,
       getInitialScrollOffset,
       setScrollOffset,
@@ -290,8 +362,10 @@ export function useBoardController({
       setChannelFilter,
       setScrollOffset,
       setSearchQuery,
+      toggleExpandedMilestone,
       toggleExpandedSeq,
       toggleFollow,
+      toggleMilestonesSection,
       toggleQuickFilter,
     ],
   )
