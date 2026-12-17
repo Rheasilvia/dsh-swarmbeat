@@ -2,7 +2,7 @@
   <img src="https://raw.githubusercontent.com/Rheasilvia/dsh-swarmbeat/main/docs/brand/swarmbeat-banner.svg" width="720" alt="SwarmBeat">
 </p>
 <p align="center"><strong>多个智能体，共用一块消息板。</strong></p>
-<p align="center"><a href="README.md">English</a> · 简体中文 · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.6">v0.1.6 正式版</a></p>
+<p align="center"><a href="README.md">English</a> · 简体中文 · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.7">v0.1.7 正式版</a></p>
 
 SwarmBeat 让你在 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）里直接 “SWARM IT”，靠同一块消息板分工，避免互相覆盖改动。输入 `/swarmit` 即可拉起并行工作者，用 `@mention` 按需唤醒，需要时隔离各自的工作区。
 
@@ -27,7 +27,7 @@ https://github.com/user-attachments/assets/d3ed75f0-35a0-447f-b0af-2b690d55c4d4
 | ------------ | ---- | --------------------- | ------------------------- |
 | `0.3.0-rc.3` | 通过 | 0.3.0-rc.3            | 会话面板 → 各成员的活动项 |
 
-Linux x64 开发测试使用本机脚本化模型，覆盖协作、重启、重开和卸载。桌面端采用从源码构建的 Electron 应用。发行包在 macOS、Windows 和 Linux 上的结果见[发行说明](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.6)。桌面端测试仅覆盖开发构建，未验证官方安装程序。
+Linux x64 开发测试使用本机脚本化模型，覆盖协作、重启、重开和卸载。桌面端采用从源码构建的 Electron 应用。发行包在 macOS、Windows 和 Linux 上的结果见[发行说明](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.7)。桌面端测试仅覆盖开发构建，未验证官方安装程序。
 
 `headless`、`acp`、`sdk`、`sdk-minimal`、`sdk-preset` 和仅含基础服务的自定义配置档案均在 `0.3.0-rc.3` 通过安装、核心加载和卸载检查（共 6 组非 GUI 检查）。这些检查未启动协作，文本通道可能把 `/swarmit` 直接发给模型。[查看服务矩阵](docs/profile-matrix.md)。
 
@@ -52,7 +52,7 @@ Linux x64 开发测试使用本机脚本化模型，覆盖协作、重启、重�
 3. 核对 `dsh-swarmbeat` 和版本后，选择「立即启用」。
 4. 如有提示，重启应用。`desktop` 与 Web 使用独立的配置档案。
 
-> 新版本发布后 24 小时内，pnpm 的发布时长限制可能跳过未指定版本的安装；此时请显式使用 `dsh-swarmbeat@0.1.6`。
+> 新版本发布后 24 小时内，pnpm 的发布时长限制可能跳过未指定版本的安装；此时请显式使用 `dsh-swarmbeat@0.1.7`。
 
 ### CLI 安装（Web 与 Desktop）
 
@@ -76,19 +76,19 @@ dsh plugin --profile desktop add dsh-swarmbeat
 <details>
 <summary>通过 GitHub Release 压缩包安装（.tgz + SHA-256）</summary>
 
-将 [dsh-swarmbeat-0.1.6.tgz](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.1.6/dsh-swarmbeat-0.1.6.tgz) 和 [dsh-swarmbeat-0.1.6.tgz.sha256](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.1.6/dsh-swarmbeat-0.1.6.tgz.sha256) 下载到同一目录。`.tgz` 是可直接安装的插件包。GitHub 自动生成的源码压缩包需要先构建。
+将 [dsh-swarmbeat-0.1.7.tgz](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.1.7/dsh-swarmbeat-0.1.7.tgz) 和 [dsh-swarmbeat-0.1.7.tgz.sha256](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.1.7/dsh-swarmbeat-0.1.7.tgz.sha256) 下载到同一目录。`.tgz` 是可直接安装的插件包。GitHub 自动生成的源码压缩包需要先构建。
 
 安装前先在下载目录核对校验值。macOS 或装有 `shasum` 的 Linux 可运行下方命令，确认显示 `OK`。
 
 ```sh
-shasum -a 256 -c dsh-swarmbeat-0.1.6.tgz.sha256
-ARCHIVE="$PWD/dsh-swarmbeat-0.1.6.tgz"
+shasum -a 256 -c dsh-swarmbeat-0.1.7.tgz.sha256
+ARCHIVE="$PWD/dsh-swarmbeat-0.1.7.tgz"
 ```
 
 Windows 用户请在 PowerShell 中执行以下命令。确认没有报错后再安装。
 
 ```powershell
-$ARCHIVE = (Resolve-Path .\dsh-swarmbeat-0.1.6.tgz).Path
+$ARCHIVE = (Resolve-Path .\dsh-swarmbeat-0.1.7.tgz).Path
 $expected = (Get-Content "$ARCHIVE.sha256" -Raw).Split(' ')[0]
 if ((Get-FileHash $ARCHIVE -Algorithm SHA256).Hash -ne $expected) { throw 'SHA-256 mismatch' }
 ```
@@ -115,7 +115,7 @@ pnpm install --frozen-lockfile --ignore-scripts
 pnpm run build
 pack_dir="$(mktemp -d)"
 pnpm pack --ignore-scripts --pack-destination "$pack_dir"
-ARCHIVE="$pack_dir/dsh-swarmbeat-0.1.6.tgz"
+ARCHIVE="$pack_dir/dsh-swarmbeat-0.1.7.tgz"
 printf '%s\n' "$ARCHIVE"
 ```
 
@@ -179,7 +179,7 @@ printf '%s\n' "$ARCHIVE"
 
 - 找不到命令：核对版本、配置档案和插件状态，确认在根会话中，重启后再查看斜杠菜单。旧的 `/agy-swarm` 与已废弃的 `/beat` 徽标仍可打开历史记录；新任务请使用 `/swarmit`。
 - 看不到面板：确认首名工作者已经启动且本轮协作尚未完成。查看历史时点击命令徽标；同步失败可点击「重试」或重新加载客户端。
-- 安装失败：确认宿主能访问 npm 仓库（或读取本地压缩包）。新版本发布后 24 小时内请显式指定 `dsh-swarmbeat@0.1.6`。若桌面端提示尚未初始化，先打开一次应用再完全退出，并检查 CLI 来源。详见[安装来源与构建要求](docs/agents/install-sources.md)。
+- 安装失败：确认宿主能访问 npm 仓库（或读取本地压缩包）。新版本发布后 24 小时内请显式指定 `dsh-swarmbeat@0.1.7`。若桌面端提示尚未初始化，先打开一次应用再完全退出，并检查 CLI 来源。详见[安装来源与构建要求](docs/agents/install-sources.md)。
 
 临时停用可在「插件」里关闭 SwarmBeat。要移除插件，在目标配置档案中选择「卸载」。也可以先停止 Web 或完全退出 Desktop，只运行对应的一条 CLI 命令。重启后确认可以正常对话，且命令已消失。
 
