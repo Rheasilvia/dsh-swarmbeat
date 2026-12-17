@@ -7,8 +7,11 @@ import {
   type SwarmGraphSnapshot,
   type SwarmMemberRole,
   type SwarmMemberState,
+  type SwarmOverviewView,
   type SwarmProjectionSnapshot,
+  type WorkstreamView,
 } from '@shared'
+import { matchWorkstreamOwners } from '@client/domain/workstream-owners'
 import type { GraphPacingMode, GraphReplaySpeed } from '@client/state/preferences'
 
 export interface GraphTimelineNode {
@@ -22,6 +25,9 @@ export interface GraphTimelineNode {
   readonly postCount: number
   readonly active: boolean
   readonly postedWithoutMention: boolean
+  readonly channel: string
+  readonly workstreamId: string | null
+  readonly workstreamLabel: string | null
 }
 
 export interface GraphTimelineEdge {
@@ -50,6 +56,7 @@ export interface DeriveGraphTimelineInput {
   readonly cursorIndex: number
   readonly hideInactive: boolean
   readonly expandAll: boolean
+  readonly overview?: SwarmOverviewView | null
 }
 
 interface RosterEntry {
@@ -60,6 +67,7 @@ interface RosterEntry {
   readonly paused: boolean
   readonly finished: boolean
   readonly killed: boolean
+  readonly channel: string
 }
 
 function isAuxiliaryMember(name: string, role?: SwarmMemberRole): boolean {
@@ -111,6 +119,32 @@ export function computeReplayStepDelayMs(
   return Math.max(120, Math.round(rawDelta / safeSpeed))
 }
 
+function resolveActiveHomeChannel(
+  homeChannel: string,
+  channels: readonly string[],
+  archivedChannels: ReadonlySet<string>,
+): string {
+  const trimmedHome = homeChannel.trim()
+  if (trimmedHome.length > 0 && !archivedChannels.has(trimmedHome.toLowerCase())) {
+    return trimmedHome
+  }
+  for (const ch of channels) {
+    const trimmed = ch.trim()
+    if (trimmed.length > 0 && !archivedChannels.has(trimmed.toLowerCase())) {
+      return trimmed
+    }
+  }
+  return 'main'
+}
+
+function formatWorkstreamSectorLabel(ws: Pick<WorkstreamView, 'id' | 'short'>): string {
+  const title = ws.short.title.trim()
+  if (title.length > 0) {
+    return title.length > 24 ? `${title.slice(0, 23)}…` : title
+  }
+  return ws.id.startsWith('ws-') ? ws.id.slice(3) : ws.id
+}
+
 export function deriveGraphTimeline({
   snapshot,
   messages,
@@ -118,10 +152,14 @@ export function deriveGraphTimeline({
   cursorIndex,
   hideInactive,
   expandAll,
+  overview = null,
 }: DeriveGraphTimelineInput): GraphTimelineSnapshot {
   const rosterMap = new Map<string, RosterEntry>()
-
+  const archivedChannels = new Set<string>()
   if (snapshot !== null) {
+    for (const ch of snapshot.channels) {
+      if (ch.archived) archivedChannels.add(ch.name.toLowerCase())
+    }
     for (const member of snapshot.members) {
       const id = member.name.toLowerCase()
       if (id === 'system' || isAuxiliaryMember(id, member.role)) continue
@@ -133,6 +171,7 @@ export function deriveGraphTimeline({
         paused: member.paused,
         finished: member.finished,
         killed: member.killed,
+        channel: resolveActiveHomeChannel(member.home_channel, member.channels, archivedChannels),
       })
     }
   }
@@ -148,6 +187,7 @@ export function deriveGraphTimeline({
       paused: false,
       finished: false,
       killed: node.state === 'killed',
+      channel: 'main',
     })
   }
 
@@ -162,6 +202,7 @@ export function deriveGraphTimeline({
       paused: false,
       finished: false,
       killed: false,
+      channel: 'main',
     })
   }
 
@@ -282,18 +323,42 @@ export function deriveGraphTimeline({
     activeNodeSet.add(edge.to)
   }
 
-  const allNodes: GraphTimelineNode[] = orderedEntries.map((entry) => ({
-    id: entry.id,
-    displayName: entry.displayName,
-    role: entry.role,
-    state: entry.state,
-    paused: entry.paused,
-    finished: entry.finished,
-    killed: entry.killed,
-    postCount: postCounts.get(entry.id) ?? 0,
-    active: activeNodeSet.has(entry.id),
-    postedWithoutMention: postedWithoutMentionSet.has(entry.id),
-  }))
+  const memberToWorkstream = new Map<string, { readonly id: string; readonly label: string }>()
+  if (overview !== null && overview.workstreams.length > 0) {
+    const eligibleEntries = orderedEntries.map((entry) => ({
+      name: entry.displayName,
+      role: entry.role,
+    }))
+    for (const ws of overview.workstreams) {
+      const matched = matchWorkstreamOwners(ws, eligibleEntries)
+      const label = formatWorkstreamSectorLabel(ws)
+      for (const owner of matched) {
+        const lower = owner.name.toLowerCase()
+        if (!memberToWorkstream.has(lower)) {
+          memberToWorkstream.set(lower, { id: ws.id, label })
+        }
+      }
+    }
+  }
+
+  const allNodes: GraphTimelineNode[] = orderedEntries.map((entry) => {
+    const matchedWs = memberToWorkstream.get(entry.id)
+    return {
+      id: entry.id,
+      displayName: entry.displayName,
+      role: entry.role,
+      state: entry.state,
+      paused: entry.paused,
+      finished: entry.finished,
+      killed: entry.killed,
+      postCount: postCounts.get(entry.id) ?? 0,
+      active: activeNodeSet.has(entry.id),
+      postedWithoutMention: postedWithoutMentionSet.has(entry.id),
+      channel: entry.channel,
+      workstreamId: matchedWs?.id ?? null,
+      workstreamLabel: matchedWs?.label ?? null,
+    }
+  })
 
   const shouldFilterInactive = hideInactive && visible.length > 0
   const nodes = shouldFilterInactive ? allNodes.filter((node) => node.active) : allNodes

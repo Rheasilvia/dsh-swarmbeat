@@ -8,6 +8,7 @@ import {
 
 export type GraphPacingMode = 'even' | 'realtime'
 export type GraphReplaySpeed = 0.5 | 1 | 2 | 4
+export type GraphViewMode = 'mentions' | 'hive'
 
 export const UI_PREFS_STORAGE_KEY = 'dsh-agy-swarm:ui-prefs:v1'
 export const UI_PREFS_VERSION = 1
@@ -18,6 +19,7 @@ export interface SwarmUiPreference {
 }
 
 export interface GraphUiPreferences {
+  readonly viewMode: GraphViewMode
   readonly hideInactive: boolean
   readonly expandAll: boolean
   readonly pacing: GraphPacingMode
@@ -68,7 +70,13 @@ const GraphReplaySpeedSchema: z.ZodType<GraphReplaySpeed> = z.union([
   z.literal(4),
 ])
 
-const GraphUiPreferencesSchema: z.ZodType<GraphUiPreferences> = z.object({
+const GraphViewModeSchema: z.ZodType<GraphViewMode, unknown> = z
+  .enum(['mentions', 'hive'])
+  .optional()
+  .transform((value) => value ?? 'mentions')
+
+const GraphUiPreferencesSchema: z.ZodType<GraphUiPreferences, unknown> = z.object({
+  viewMode: GraphViewModeSchema,
   hideInactive: z.boolean(),
   expandAll: z.boolean(),
   pacing: z.enum(['even', 'realtime']),
@@ -110,7 +118,7 @@ function normalizeSwarmOrderAndTrim(value: UiPreferences, maxSwarms: number): Ui
 
 export function createUiPreferencesStoreSchema(
   maxSwarms = UI_PREFS_MAX_SWARMS,
-): z.ZodType<UiPreferences> {
+): z.ZodType<UiPreferences, unknown> {
   return z
     .object({
       graph: GraphUiPreferencesSchema,
@@ -121,11 +129,13 @@ export function createUiPreferencesStoreSchema(
     .transform((value) => normalizeSwarmOrderAndTrim(value, maxSwarms))
 }
 
-export const UiPreferencesSchema: z.ZodType<UiPreferences> = createUiPreferencesStoreSchema()
+export const UiPreferencesSchema: z.ZodType<UiPreferences, unknown> =
+  createUiPreferencesStoreSchema()
 
 export function createDefaultUiPreferences(): UiPreferences {
   return {
     graph: {
+      viewMode: 'mentions',
       hideInactive: false,
       expandAll: false,
       pacing: 'even',
@@ -195,12 +205,14 @@ export function createUiPreferencesStore(
     setGraphPrefs(patch) {
       backing.update((prev) => {
         const nextGraph: GraphUiPreferences = {
+          viewMode: patch.viewMode ?? prev.graph.viewMode,
           hideInactive: patch.hideInactive ?? prev.graph.hideInactive,
           expandAll: patch.expandAll ?? prev.graph.expandAll,
           pacing: patch.pacing ?? prev.graph.pacing,
           speed: patch.speed ?? prev.graph.speed,
         }
         if (
+          nextGraph.viewMode === prev.graph.viewMode &&
           nextGraph.hideInactive === prev.graph.hideInactive &&
           nextGraph.expandAll === prev.graph.expandAll &&
           nextGraph.pacing === prev.graph.pacing &&

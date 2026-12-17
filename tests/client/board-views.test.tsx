@@ -562,4 +562,646 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
     expect(screen.getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getAllByTestId('swarm-board-post')).toHaveLength(base.messages.length)
   })
+
+  it('renders Role Avatars for all five roles on Board posts, preserves system dot, marks killed, and ref-counts the sprite host across concurrent mounts', async () => {
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const baseMember = {
+      ...base.snapshot.members[0]!,
+      finished: false,
+      paused: false,
+      killed: false,
+    }
+    const members: readonly SwarmMemberView[] = [
+      { ...baseMember, name: 'coordinator', role: 'coordinator', state: 'working' },
+      { ...baseMember, name: 'engine', role: 'worker', state: 'working' },
+      { ...baseMember, name: 'verifier', role: 'worker', state: 'waiting' },
+      { ...baseMember, name: 'monitor', role: 'monitor', state: 'waiting' },
+      { ...baseMember, name: 'narrator', role: 'narrator', state: 'waiting' },
+      { ...baseMember, name: 'retired', role: 'worker', state: 'killed', killed: true },
+    ]
+    const messages: readonly DecoratedBoardMessage[] = [
+      {
+        seq: 1,
+        agent: 'coordinator',
+        text: 'Kickoff',
+        time: '2026-12-10T10:00:00.000Z',
+        channel: 'main',
+        mentions: [],
+      },
+      {
+        seq: 2,
+        agent: 'engine',
+        text: 'Working on engine',
+        time: '2026-12-10T10:01:00.000Z',
+        channel: 'main',
+        mentions: [],
+      },
+      {
+        seq: 3,
+        agent: 'verifier',
+        text: 'Checking invariants',
+        time: '2026-12-10T10:02:00.000Z',
+        channel: 'main',
+        mentions: [],
+      },
+      {
+        seq: 4,
+        agent: 'verifier-2',
+        text: 'Fallback verifier check',
+        time: '2026-12-10T10:03:00.000Z',
+        channel: 'main',
+        mentions: [],
+      },
+      {
+        seq: 5,
+        agent: 'monitor',
+        text: 'Watchdog healthy',
+        time: '2026-12-10T10:04:00.000Z',
+        channel: 'main',
+        mentions: [],
+      },
+      {
+        seq: 6,
+        agent: 'narrator',
+        text: 'Overview updated',
+        time: '2026-12-10T10:05:00.000Z',
+        channel: 'main',
+        mentions: [],
+      },
+      {
+        seq: 7,
+        agent: 'retired',
+        text: 'Final handoff',
+        time: '2026-12-10T10:06:00.000Z',
+        channel: 'main',
+        mentions: [],
+      },
+      {
+        seq: 8,
+        agent: 'system',
+        text: 'Swarm reopened',
+        time: '2026-12-10T10:07:00.000Z',
+        channel: 'main',
+        mentions: [],
+      },
+    ]
+    const syncState = createStaticBoardSyncState({
+      snapshot: { ...base.snapshot, head: 8, members },
+      messages,
+      graph: base.graph,
+      overview: base.overview,
+    })
+
+    const first = render(<SwarmBoardTab syncState={syncState} t={createClientTranslator('en')} />)
+    const second = render(<SwarmBoardTab syncState={syncState} t={createClientTranslator('en')} />)
+
+    const symbols = Array.from(document.body.querySelectorAll('symbol[id^="swarmbeat-bee-"]'))
+    expect(symbols.map((el) => el.id).sort()).toEqual([
+      'swarmbeat-bee-coordinator',
+      'swarmbeat-bee-monitor',
+      'swarmbeat-bee-narrator',
+      'swarmbeat-bee-verifier',
+      'swarmbeat-bee-worker',
+    ])
+    for (const symbol of symbols) {
+      expect(symbol.getAttribute('viewBox')).toBe('0 0 100 100')
+      expect(symbol.querySelector('title')).toBeNull()
+      expect(symbol.querySelector('style')).toBeNull()
+    }
+
+    const posts = within(first.container).getAllByTestId('swarm-board-post')
+    expect(posts).toHaveLength(8)
+
+    const expectedRolesBySeq: ReadonlyArray<readonly [string, string]> = [
+      ['1', 'coordinator'],
+      ['2', 'worker'],
+      ['3', 'verifier'],
+      ['4', 'verifier'],
+      ['5', 'monitor'],
+      ['6', 'narrator'],
+      ['7', 'worker'],
+    ]
+    for (const [seq, expectedRole] of expectedRolesBySeq) {
+      const post = posts.find((el) => el.dataset['seq'] === seq)!
+      const avatar = post.querySelector('[data-member-role]')
+      expect(avatar).not.toBeNull()
+      expect(avatar).toHaveAttribute('data-member-role', expectedRole)
+      expect(avatar?.querySelector('use')).toHaveAttribute('href', `#swarmbeat-bee-${expectedRole}`)
+      if (seq === '7') {
+        expect(avatar).toHaveAttribute('data-killed', 'true')
+      } else {
+        expect(avatar).not.toHaveAttribute('data-killed', 'true')
+      }
+    }
+
+    const systemPost = posts.find((el) => el.dataset['seq'] === '8')!
+    expect(systemPost.querySelector('[data-member-role]')).toBeNull()
+    const systemDot = systemPost.querySelector('span[aria-hidden="true"]')
+    expect(systemDot).toHaveStyle({ backgroundColor: 'rgb(217, 119, 6)' })
+
+    await expectNoA11yViolations(first.container)
+
+    first.unmount()
+    expect(document.body.querySelectorAll('symbol[id^="swarmbeat-bee-"]')).toHaveLength(5)
+
+    second.unmount()
+    expect(document.body.querySelectorAll('symbol[id^="swarmbeat-bee-"]')).toHaveLength(0)
+  })
+
+  it('renders Role Avatars next to active and terminated members on the Members tab while preserving monitor, narrator, facts, preview, and Chat triggers', async () => {
+    const user = userEvent.setup()
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const baseMember = {
+      ...base.snapshot.members[0]!,
+      finished: false,
+      paused: false,
+      killed: false,
+    }
+    const members: readonly SwarmMemberView[] = [
+      { ...baseMember, name: 'coordinator', role: 'coordinator', state: 'working' },
+      {
+        ...baseMember,
+        name: 'engine',
+        role: 'worker',
+        state: 'working',
+        dsh_session_id: 'sess-engine',
+      },
+      { ...baseMember, name: 'verifier', role: 'worker', state: 'waiting' },
+      { ...baseMember, name: 'monitor', role: 'monitor', state: 'waiting' },
+      { ...baseMember, name: 'narrator', role: 'narrator', state: 'waiting' },
+      {
+        ...baseMember,
+        name: 'retired',
+        role: 'worker',
+        state: 'killed',
+        killed: true,
+        dsh_session_id: 'sess-retired',
+      },
+    ]
+    const messages: readonly DecoratedBoardMessage[] = [
+      {
+        seq: 1,
+        agent: 'engine',
+        text: 'Engine preview note',
+        time: '2026-12-10T10:00:00.000Z',
+        channel: 'main',
+        mentions: [],
+      },
+      {
+        seq: 2,
+        agent: 'retired',
+        text: 'Retired preview note',
+        time: '2026-12-10T10:01:00.000Z',
+        channel: 'main',
+        mentions: [],
+      },
+    ]
+    const onOpenWorkerChat = vi.fn<(member: SwarmMemberView) => void>()
+
+    const { container } = render(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: { ...base.snapshot, head: 2, members },
+          messages,
+          graph: base.graph,
+          overview: base.overview,
+        })}
+        initialTab="members"
+        t={createClientTranslator('en')}
+        onOpenWorkerChat={onOpenWorkerChat}
+      />,
+    )
+
+    const activeGroup = screen.getByRole('region', { name: 'Active members' })
+    const terminatedGroup = screen.getByRole('region', { name: 'Terminated members' })
+
+    const activeCases: ReadonlyArray<readonly [string, string]> = [
+      ['coordinator', 'coordinator'],
+      ['engine', 'worker'],
+      ['verifier', 'verifier'],
+      ['monitor', 'monitor'],
+      ['narrator', 'narrator'],
+    ]
+    for (const [name, expectedRole] of activeCases) {
+      const primary = within(activeGroup).getByText(`@${name}`).parentElement!
+      const avatar = primary.querySelector('[data-member-role]')
+      expect(avatar).toHaveAttribute('data-member-role', expectedRole)
+      expect(avatar).not.toHaveAttribute('data-killed', 'true')
+    }
+
+    const retiredPrimary = within(terminatedGroup).getByText('@retired').parentElement!
+    const retiredAvatar = retiredPrimary.querySelector('[data-member-role]')
+    expect(retiredAvatar).toHaveAttribute('data-member-role', 'worker')
+    expect(retiredAvatar).toHaveAttribute('data-killed', 'true')
+
+    expect(within(activeGroup).getByText('#1 Engine preview note')).toBeInTheDocument()
+    expect(within(terminatedGroup).getByText('#2 Retired preview note')).toBeInTheDocument()
+
+    await user.click(within(activeGroup).getByRole('button', { name: '@engine' }))
+    expect(onOpenWorkerChat).toHaveBeenCalledWith(expect.objectContaining({ name: 'engine' }))
+
+    await expectNoA11yViolations(container)
+  })
+
+  it('matches Overview workstream owners in priority order (owners -> refs -> title/id), excludes coordinator/monitor/narrator, renders Role Avatars, and preserves Chat/jump', async () => {
+    const user = userEvent.setup()
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const baseMember = {
+      ...base.snapshot.members[0]!,
+      finished: false,
+      paused: false,
+      killed: false,
+    }
+    const members: readonly SwarmMemberView[] = [
+      {
+        ...baseMember,
+        name: 'coordinator',
+        role: 'coordinator',
+        state: 'working',
+        dsh_session_id: 'sess-coord',
+      },
+      { ...baseMember, name: 'api', role: 'worker', state: 'working', dsh_session_id: 'sess-api' },
+      { ...baseMember, name: 'web', role: 'worker', state: 'waiting', dsh_session_id: 'sess-web' },
+      {
+        ...baseMember,
+        name: 'verifier',
+        role: 'worker',
+        state: 'waiting',
+        dsh_session_id: 'sess-verifier',
+      },
+      {
+        ...baseMember,
+        name: 'Alice',
+        role: 'worker',
+        state: 'working',
+        dsh_session_id: 'sess-alice',
+      },
+      {
+        ...baseMember,
+        name: 'monitor',
+        role: 'monitor',
+        state: 'waiting',
+        dsh_session_id: 'sess-monitor',
+      },
+      {
+        ...baseMember,
+        name: 'narrator',
+        role: 'narrator',
+        state: 'waiting',
+        dsh_session_id: 'sess-narrator',
+      },
+    ]
+    const messages: readonly DecoratedBoardMessage[] = [
+      {
+        seq: 1,
+        agent: 'api',
+        text: 'API step',
+        time: '2026-12-10T10:00:00.000Z',
+        channel: 'main',
+        mentions: [],
+      },
+      {
+        seq: 2,
+        agent: 'verifier',
+        text: 'Verifier step',
+        time: '2026-12-10T10:01:00.000Z',
+        channel: 'main',
+        mentions: [],
+      },
+      {
+        seq: 3,
+        agent: 'Alice',
+        text: 'Alice step',
+        time: '2026-12-10T10:02:00.000Z',
+        channel: 'main',
+        mentions: [],
+      },
+      {
+        seq: 4,
+        agent: 'web',
+        text: 'Web step',
+        time: '2026-12-10T10:03:00.000Z',
+        channel: 'main',
+        mentions: [],
+      },
+      {
+        seq: 5,
+        agent: 'coordinator',
+        text: 'Coord step',
+        time: '2026-12-10T10:04:00.000Z',
+        channel: 'main',
+        mentions: [],
+      },
+      {
+        seq: 6,
+        agent: 'api',
+        text: 'Final step',
+        time: '2026-12-10T10:05:00.000Z',
+        channel: 'main',
+        mentions: [],
+      },
+    ]
+    const onOpenWorkerChat = vi.fn<(member: SwarmMemberView) => void>()
+
+    const { container } = render(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: { ...base.snapshot, head: 6, members },
+          messages,
+          graph: base.graph,
+          overview: {
+            status: 'ready',
+            view: {
+              ...base.overview!,
+              as_of_seq: 6,
+              workstreams: [
+                {
+                  id: 'ws-explicit',
+                  state: 'active',
+                  owners: ['api', 'web'],
+                  short: { title: 'Multi-owner core', line: 'API and Web together' },
+                  refs: ['#1', '@verifier'],
+                },
+                {
+                  id: 'ws-api',
+                  state: 'review',
+                  short: { title: '@web', line: 'Refs priority over title and id' },
+                  refs: ['#2', '@verifier'],
+                },
+                {
+                  id: 'ws-unmatched',
+                  state: 'active',
+                  short: { title: '@Alice', line: 'Title fallback match' },
+                  refs: ['#3'],
+                },
+                {
+                  id: 'ws-web',
+                  state: 'done',
+                  short: { title: 'Web UI', line: 'Workstream ID fallback match' },
+                  refs: ['#4'],
+                },
+                {
+                  id: 'ws-excluded',
+                  state: 'active',
+                  owners: ['coordinator', 'monitor', 'narrator'],
+                  short: { title: 'Observer sync', line: 'Auxiliary roles excluded' },
+                  refs: ['#5', '@coordinator', '@monitor', '@narrator'],
+                },
+                {
+                  id: 'ws-ghost',
+                  state: 'queued',
+                  owners: ['ghost'],
+                  short: { title: 'Ghost slice', line: 'No matching member' },
+                  refs: ['#6'],
+                },
+              ],
+              milestones: [],
+            },
+          },
+        })}
+        initialTab="overview"
+        t={createClientTranslator('en')}
+        onOpenWorkerChat={onOpenWorkerChat}
+      />,
+    )
+
+    const workstreams = screen.getByRole('region', { name: 'Workstreams' })
+
+    const explicitCard = within(workstreams).getByText('Multi-owner core').closest('article')!
+    expect(within(explicitCard).getByText('@api')).toBeInTheDocument()
+    expect(within(explicitCard).getByText('@web')).toBeInTheDocument()
+    expect(within(explicitCard).queryByText('@verifier')).toBeNull()
+    expect(explicitCard.querySelectorAll('[data-member-role="worker"]')).toHaveLength(2)
+    expect(within(explicitCard).queryByRole('button', { name: 'Chat' })).toBeNull()
+    expect(within(explicitCard).getByRole('button', { name: '#1' })).toBeInTheDocument()
+
+    const refsCard = within(workstreams)
+      .getByText('@web', { selector: 'strong' })
+      .closest('article')!
+    expect(within(refsCard).getByText('@verifier')).toBeInTheDocument()
+    expect(refsCard.querySelectorAll('[data-member-role]')).toHaveLength(1)
+    expect(refsCard.querySelector('[data-member-role="verifier"]')).not.toBeNull()
+    await user.click(within(refsCard).getByRole('button', { name: 'Chat' }))
+    expect(onOpenWorkerChat).toHaveBeenCalledWith(expect.objectContaining({ name: 'verifier' }))
+
+    const titleCard = within(workstreams).getByText('@Alice').closest('article')!
+    expect(titleCard.querySelectorAll('[data-member-role]')).toHaveLength(1)
+    expect(titleCard.querySelector('[data-member-role="worker"]')).not.toBeNull()
+    await user.click(within(titleCard).getByRole('button', { name: 'Chat' }))
+    expect(onOpenWorkerChat).toHaveBeenCalledWith(expect.objectContaining({ name: 'Alice' }))
+
+    const idCard = within(workstreams).getByText('Web UI').closest('article')!
+    expect(within(idCard).getByText('@web')).toBeInTheDocument()
+    expect(idCard.querySelectorAll('[data-member-role]')).toHaveLength(1)
+    expect(idCard.querySelector('[data-member-role="worker"]')).not.toBeNull()
+    await user.click(within(idCard).getByRole('button', { name: 'Chat' }))
+    expect(onOpenWorkerChat).toHaveBeenCalledWith(expect.objectContaining({ name: 'web' }))
+
+    const excludedCard = within(workstreams).getByText('Observer sync').closest('article')!
+    expect(excludedCard.querySelector('[data-member-role]')).toBeNull()
+    expect(within(excludedCard).queryByRole('button', { name: 'Chat' })).toBeNull()
+    expect(within(excludedCard).getByRole('button', { name: '#5' })).toBeInTheDocument()
+
+    const ghostCard = within(workstreams).getByText('Ghost slice').closest('article')!
+    expect(ghostCard.querySelector('[data-member-role]')).toBeNull()
+    expect(within(ghostCard).queryByRole('button', { name: 'Chat' })).toBeNull()
+    expect(within(ghostCard).getByRole('button', { name: '#6' })).toBeInTheDocument()
+
+    await expectNoA11yViolations(container)
+  })
+
+  it('retains all 14 derived milestones without an 8-item cap, defaults to latest 5 with Show all/Show fewer, renders timeline metadata + phrasing Markdown, and jumps without scrollIntoView', async () => {
+    const user = userEvent.setup()
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const baseMember = {
+      ...base.snapshot.members[0]!,
+      finished: false,
+      paused: false,
+      killed: false,
+    }
+    const members: readonly SwarmMemberView[] = [
+      { ...baseMember, name: 'coordinator', role: 'coordinator', state: 'working' },
+      { ...baseMember, name: 'api', role: 'worker', state: 'working' },
+      { ...baseMember, name: 'verifier', role: 'worker', state: 'waiting' },
+    ]
+    const milestoneMessages: DecoratedBoardMessage[] = []
+    for (let i = 1; i <= 14; i += 1) {
+      const tag = i % 2 === 0 ? '[done]' : '[checkpoint]'
+      const agent = i % 3 === 0 ? 'verifier' : 'api'
+      milestoneMessages.push({
+        seq: i,
+        agent,
+        text: `@coordinator ${tag} Milestone **item ${String(i)}** in \`mod-${String(i)}.ts\` via @api`,
+        time: `2026-12-10T10:${String(i).padStart(2, '0')}:00.000Z`,
+        channel: 'main',
+        mentions: ['coordinator', 'api'],
+      })
+    }
+    const messages: readonly DecoratedBoardMessage[] = [
+      ...milestoneMessages,
+      {
+        seq: 15,
+        agent: 'coordinator',
+        text: 'Non-milestone chatter note',
+        time: '2026-12-10T10:30:00.000Z',
+        channel: 'main',
+        mentions: [],
+      },
+    ]
+
+    const scrollIntoViewSpy = vi.fn()
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+      value: scrollIntoViewSpy,
+      configurable: true,
+    })
+
+    const { container } = render(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: { ...base.snapshot, head: 15, members },
+          messages,
+          graph: base.graph,
+          overview: { status: 'empty' },
+        })}
+        initialTab="overview"
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    const milestonesRegion = screen.getByRole('region', { name: 'Milestones' })
+    expect(
+      within(milestonesRegion).getByRole('heading', { name: 'Milestones (14)' }),
+    ).toBeInTheDocument()
+
+    const initialItems = within(milestonesRegion).getAllByRole('listitem')
+    expect(initialItems).toHaveLength(5)
+    expect(within(milestonesRegion).queryByRole('button', { name: 'Jump to #1' })).toBeNull()
+    expect(within(milestonesRegion).queryByRole('button', { name: 'Jump to #9' })).toBeNull()
+    expect(
+      within(milestonesRegion).getByRole('button', { name: 'Jump to #10' }),
+    ).toBeInTheDocument()
+    expect(
+      within(milestonesRegion).getByRole('button', { name: 'Jump to #14' }),
+    ).toBeInTheDocument()
+
+    const latestItem = initialItems[4]!
+    expect(latestItem.querySelector('[data-member-role="worker"]')).not.toBeNull()
+    expect(within(latestItem).getByText('[done]')).toBeInTheDocument()
+    expect(latestItem.querySelector('strong')).toHaveTextContent('item 14')
+    expect(latestItem.querySelector('code')).toHaveTextContent('mod-14.ts')
+    expect(latestItem.querySelector('time')).not.toBeNull()
+    expect(latestItem.textContent).not.toContain('#14 @api: [done]')
+
+    const showAllBtn = within(milestonesRegion).getByRole('button', { name: 'Show all (14)' })
+    expect(showAllBtn).toHaveAttribute('aria-expanded', 'false')
+    await expectNoA11yViolations(container)
+
+    await user.click(showAllBtn)
+    const expandedItems = within(milestonesRegion).getAllByRole('listitem')
+    expect(expandedItems).toHaveLength(14)
+    expect(within(milestonesRegion).getByRole('button', { name: 'Jump to #1' })).toBeInTheDocument()
+    const showFewerBtn = within(milestonesRegion).getByRole('button', { name: 'Show fewer' })
+    expect(showFewerBtn).toHaveAttribute('aria-expanded', 'true')
+    await expectNoA11yViolations(container)
+
+    await user.click(showFewerBtn)
+    expect(within(milestonesRegion).getAllByRole('listitem')).toHaveLength(5)
+
+    await user.click(within(milestonesRegion).getByRole('button', { name: 'Jump to #10' }))
+    expect(screen.getByRole('tab', { name: 'Board' })).toHaveAttribute('aria-selected', 'true')
+    fireEvent.scroll(screen.getByTestId('swarm-board-feed'))
+    const jumpedPost = screen
+      .getAllByTestId('swarm-board-post')
+      .find((el) => el.dataset['seq'] === '10')
+    expect(jumpedPost?.dataset['highlighted']).toBe('true')
+    expect(scrollIntoViewSpy).not.toHaveBeenCalled()
+  })
+
+  it('renders view.json milestones with clickable known #seq, non-interactive unknown #seq, phrasing Markdown, and Chinese localization', async () => {
+    const user = userEvent.setup()
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const messages: readonly DecoratedBoardMessage[] = [
+      {
+        seq: 1,
+        agent: 'api',
+        text: '@coordinator [checkpoint] Schema validated',
+        time: '2026-12-10T10:01:00.000Z',
+        channel: 'main',
+        mentions: ['coordinator'],
+      },
+      {
+        seq: 2,
+        agent: 'verifier',
+        text: '@coordinator [done] All checks passed',
+        time: '2026-12-10T10:02:00.000Z',
+        channel: 'main',
+        mentions: ['coordinator'],
+      },
+    ]
+
+    const { container } = render(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: { ...base.snapshot, head: 2 },
+          messages,
+          graph: base.graph,
+          overview: {
+            status: 'ready',
+            view: {
+              ...base.overview!,
+              as_of_seq: 2,
+              milestones: [
+                { id: 'ms-1', title: 'Landed **schema** with `zod`', seq: 1, refs: ['#1'] },
+                { id: 'ms-2', title: 'Verified via @verifier (#1)', refs: ['#2'] },
+                { id: 'ms-3', title: 'Queued **legacy** check', seq: 999, refs: ['#999', '@api'] },
+                { id: 'ms-4', title: 'Milestone four', seq: 1, refs: ['#1'] },
+                { id: 'ms-5', title: 'Milestone five', seq: 2, refs: ['#2'] },
+                { id: 'ms-6', title: 'Milestone six', seq: 1, refs: ['#1'] },
+              ],
+            },
+          },
+        })}
+        initialTab="overview"
+        t={createClientTranslator('zh')}
+      />,
+    )
+
+    const milestonesRegion = screen.getByRole('region', { name: '里程碑' })
+    expect(
+      within(milestonesRegion).getByRole('heading', { name: '里程碑 (6)' }),
+    ).toBeInTheDocument()
+
+    const showAllZh = within(milestonesRegion).getByRole('button', { name: '显示全部 (6)' })
+    expect(showAllZh).toHaveAttribute('aria-expanded', 'false')
+    await user.click(showAllZh)
+
+    expect(within(milestonesRegion).getByRole('button', { name: '收起' })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    )
+
+    const items = within(milestonesRegion).getAllByRole('listitem')
+    expect(items).toHaveLength(6)
+
+    const first = items[0]!
+    expect(within(first).getByRole('button', { name: '跳转至 #1' })).toBeInTheDocument()
+    expect(first.querySelector('[data-member-role="worker"]')).not.toBeNull()
+    expect(within(first).getByText('[checkpoint]')).toBeInTheDocument()
+    expect(first.querySelector('strong')).toHaveTextContent('schema')
+    expect(first.querySelector('code')).toHaveTextContent('zod')
+
+    const second = items[1]!
+    expect(within(second).getByRole('button', { name: '跳转至 #2' })).toBeInTheDocument()
+    expect(second.querySelector('[data-member-role="verifier"]')).not.toBeNull()
+    expect(within(second).getByText('[done]')).toBeInTheDocument()
+    expect(within(second).getByRole('button', { name: '跳转至 #1' })).toBeInTheDocument()
+
+    const third = items[2]!
+    expect(within(third).queryByRole('button', { name: /#999/ })).toBeNull()
+    expect(within(third).getByText('#999')).toBeInTheDocument()
+    expect(third.querySelector('[data-member-role="worker"]')).not.toBeNull()
+    expect(third.querySelector('strong')).toHaveTextContent('legacy')
+
+    await expectNoA11yViolations(container)
+  })
 })

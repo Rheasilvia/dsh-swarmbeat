@@ -405,14 +405,31 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
         t={createClientTranslator('en')}
       />,
     )
-    const coordRect = screen.getByTestId('swarm-graph-node-coordinator').querySelector('rect')!
-    const shortRect = screen.getByTestId('swarm-graph-node-a').querySelector('rect')!
-    const longRect = screen
-      .getByTestId('swarm-graph-node-very-long-worker-identifier-name')
-      .querySelector('rect')!
-    expect(Number(coordRect.getAttribute('y'))).toBeLessThan(Number(shortRect.getAttribute('y')))
-    expect(Number(shortRect.getAttribute('width'))).toBe(88)
-    expect(Number(longRect.getAttribute('width'))).toBe(176)
+    const coordNode = screen.getByTestId('swarm-graph-node-coordinator')
+    const shortNode = screen.getByTestId('swarm-graph-node-a')
+    const longNode = screen.getByTestId('swarm-graph-node-very-long-worker-identifier-name')
+    const coordRect = coordNode.querySelector('rect')!
+    const shortRect = shortNode.querySelector('rect')!
+    const longRect = longNode.querySelector('rect')!
+    const coordCenterX =
+      Number(coordRect.getAttribute('x')) + Number(coordRect.getAttribute('width')) / 2
+    const coordCenterY =
+      Number(coordRect.getAttribute('y')) + Number(coordRect.getAttribute('height')) / 2
+    expect(coordCenterX).toBeCloseTo(0, 1)
+    expect(coordCenterY).toBeCloseTo(0, 1)
+    expect(Number(coordRect.getAttribute('height'))).toBe(32)
+    expect(Number(shortRect.getAttribute('width'))).toBe(102)
+    expect(Number(longRect.getAttribute('width'))).toBe(188)
+    expect(coordNode.querySelector('[data-member-role="coordinator"]')).toBeInTheDocument()
+    expect(shortNode.querySelector('[data-member-role="worker"]')).toBeInTheDocument()
+    const shortDot = shortNode.querySelector('circle')!
+    expect(Number(shortDot.getAttribute('cx'))).toBeGreaterThan(
+      Number(shortRect.getAttribute('x')) + Number(shortRect.getAttribute('width')) / 2,
+    )
+    const svg = screen.getByLabelText('Swarm mention topology graph')
+    const viewBoxParts = (svg.getAttribute('viewBox') ?? '').split(' ').map(Number)
+    expect(viewBoxParts[0]).toBeLessThan(0)
+    expect(viewBoxParts[1]).toBeLessThan(0)
 
     const singlePath = screen
       .getByTestId('swarm-graph-edge-coordinator-a')
@@ -564,6 +581,1468 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
     expect(
       screen.getByRole('graphics-symbol', { name: '@reviewer (worker, waiting)' }),
     ).toBeInTheDocument()
+    await expectNoA11yViolations(container)
+  })
+
+  it('steps forward with Next step, pauses playback, transitions to Live at head, and disables at head or empty', async () => {
+    vi.useFakeTimers()
+    const { snapshot, graph, messages } = SWARM_SCENARIO_FIXTURES.default
+    const { rerender } = render(
+      <SwarmGraphPanel
+        snapshot={snapshot}
+        messages={[]}
+        graph={{ nodes: [], edges: [] }}
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    const emptyNext = screen.getByRole('button', { name: 'Next step' })
+    expect(emptyNext).toBeDisabled()
+
+    rerender(
+      <SwarmGraphPanel
+        snapshot={snapshot}
+        messages={messages}
+        graph={graph}
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    const nextBtn = screen.getByRole('button', { name: 'Next step' })
+    const liveBtn = screen.getByTestId('swarm-graph-live')
+    expect(liveBtn).toHaveAttribute('aria-pressed', 'true')
+    expect(nextBtn).toBeDisabled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Previous step' }))
+    expect(screen.getByTestId('swarm-graph-stats')).toHaveTextContent(
+      `${String(messages.length - 1)}/${String(messages.length)} posts`,
+    )
+    expect(liveBtn).toHaveAttribute('aria-pressed', 'false')
+    expect(nextBtn).toBeEnabled()
+
+    fireEvent.click(nextBtn)
+    expect(liveBtn).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByTestId('swarm-graph-stats')).toHaveTextContent(
+      `${String(messages.length)} posts`,
+    )
+    expect(nextBtn).toBeDisabled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Play replay' }))
+    act(() => {
+      vi.advanceTimersByTime(900)
+    })
+    expect(screen.getByTestId('swarm-graph-stats')).toHaveTextContent(
+      `1/${String(messages.length)} posts`,
+    )
+    expect(screen.getByRole('button', { name: 'Pause replay' })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next step' }))
+    expect(screen.getByTestId('swarm-graph-stats')).toHaveTextContent(
+      `2/${String(messages.length)} posts`,
+    )
+    expect(screen.getByRole('button', { name: 'Play replay' })).toBeInTheDocument()
+  })
+
+  it('groups peers into workstream sectors when overview is ready, falls back to active channels when empty/error, renders single-sector annulus, and splits >5 peers into two arcs', async () => {
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const { container, rerender } = render(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: base.snapshot,
+          messages: base.messages,
+          graph: base.graph,
+          overview: base.overview,
+        })}
+        initialTab="graph"
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    expect(screen.getByTestId('swarm-graph-sector-ws-api')).toHaveTextContent('Backend API')
+    expect(screen.getByTestId('swarm-graph-sector-ws-web')).toHaveTextContent('Web Board UI')
+    expect(screen.getByTestId('swarm-graph-sector-ch-main')).toHaveTextContent('#main')
+
+    const svg = screen.getByLabelText('Swarm mention topology graph')
+    const children = Array.from(svg.children)
+    const lastSectorIdx = children.findLastIndex((el) =>
+      (el.getAttribute('data-testid') ?? '').startsWith('swarm-graph-sector-'),
+    )
+    const firstEdgeIdx = children.findIndex((el) =>
+      (el.getAttribute('data-testid') ?? '').startsWith('swarm-graph-edge-'),
+    )
+    expect(lastSectorIdx).toBeGreaterThan(-1)
+    expect(firstEdgeIdx).toBeGreaterThan(lastSectorIdx)
+
+    rerender(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: base.snapshot,
+          messages: base.messages,
+          graph: base.graph,
+          overview: { status: 'error', error: 'broken view.json' },
+        })}
+        initialTab="graph"
+        t={createClientTranslator('en')}
+      />,
+    )
+    expect(screen.queryByTestId('swarm-graph-sector-ws-api')).toBeNull()
+    const singleSector = screen.getByTestId('swarm-graph-sector-ch-main')
+    expect(singleSector).toHaveTextContent('#main')
+    const annulusPath = singleSector.querySelector('path')?.getAttribute('d') ?? ''
+    const arcMatches = annulusPath.match(/A\s/gu) ?? []
+    expect(arcMatches.length).toBeGreaterThanOrEqual(4)
+    await expectNoA11yViolations(container)
+
+    const baseMember = base.snapshot.members[0]!
+    const channelSnap: SwarmProjectionSnapshot = {
+      swarmId: 's-channels',
+      title: 'Channels',
+      head: 0,
+      finished: false,
+      counts: { members: 9, live: 9, waiting: 9, working: 0, killed: 0 },
+      channels: [
+        { name: 'main', topic: 'Main', created_by: 'system', archived: false, default: true },
+        { name: 'legacy', topic: 'Old', created_by: 'coordinator', archived: true, default: false },
+        { name: 'ops', topic: 'Ops', created_by: 'coordinator', archived: false, default: false },
+      ],
+      members: [
+        {
+          ...baseMember,
+          name: 'coordinator',
+          role: 'coordinator',
+          home_channel: 'main',
+          channels: [],
+        },
+        { ...baseMember, name: 'w1', role: 'worker', home_channel: 'main', channels: [] },
+        { ...baseMember, name: 'w2', role: 'worker', home_channel: 'main', channels: [] },
+        { ...baseMember, name: 'w3', role: 'worker', home_channel: 'main', channels: [] },
+        { ...baseMember, name: 'w4', role: 'worker', home_channel: 'main', channels: [] },
+        { ...baseMember, name: 'w5', role: 'worker', home_channel: 'main', channels: [] },
+        { ...baseMember, name: 'w6', role: 'worker', home_channel: 'legacy', channels: [] },
+        { ...baseMember, name: 'w7', role: 'worker', home_channel: 'ops', channels: ['ops'] },
+      ],
+    }
+
+    rerender(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: channelSnap,
+          messages: [],
+          graph: { nodes: [], edges: [] },
+          overview: { status: 'empty' },
+        })}
+        initialTab="graph"
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    expect(screen.getByTestId('swarm-graph-sector-ch-main')).toHaveTextContent('#main')
+    expect(screen.getByTestId('swarm-graph-sector-ch-ops')).toHaveTextContent('#ops')
+    expect(screen.queryByTestId('swarm-graph-sector-ch-legacy')).toBeNull()
+
+    const mainRadii = new Set(
+      ['w1', 'w2', 'w3', 'w4', 'w5', 'w6'].map((id) => {
+        const rect = screen.getByTestId(`swarm-graph-node-${id}`).querySelector('rect')!
+        const cx = Number(rect.getAttribute('x')) + Number(rect.getAttribute('width')) / 2
+        const cy = Number(rect.getAttribute('y')) + Number(rect.getAttribute('height')) / 2
+        return Math.round(Math.hypot(cx, cy))
+      }),
+    )
+    expect(mainRadii.size).toBe(2)
+  })
+
+  it('bows opposite-side peer edges outward past coordinator safety radius and fans coordinator perimeter ports', () => {
+    const baseMember = SWARM_SCENARIO_FIXTURES.default.snapshot.members[0]!
+    const snapshot: SwarmProjectionSnapshot = {
+      swarmId: 's-routing',
+      title: 'Routing',
+      head: 5,
+      finished: false,
+      counts: { members: 3, live: 3, waiting: 3, working: 0, killed: 0 },
+      channels: [],
+      members: [
+        { ...baseMember, name: 'coordinator', role: 'coordinator', state: 'waiting' },
+        { ...baseMember, name: 'alpha', role: 'worker', state: 'waiting' },
+        { ...baseMember, name: 'beta', role: 'worker', state: 'waiting' },
+      ],
+    }
+    const messages: readonly DecoratedBoardMessage[] = [
+      {
+        seq: 1,
+        agent: 'alpha',
+        text: '@beta sync',
+        time: '2026-12-10T10:00:00.000Z',
+        channel: 'main',
+        mentions: ['beta'],
+      },
+      {
+        seq: 2,
+        agent: 'beta',
+        text: '@alpha ack',
+        time: '2026-12-10T10:01:00.000Z',
+        channel: 'main',
+        mentions: ['alpha'],
+      },
+      {
+        seq: 3,
+        agent: 'coordinator',
+        text: '@alpha status',
+        time: '2026-12-10T10:02:00.000Z',
+        channel: 'main',
+        mentions: ['alpha'],
+      },
+      {
+        seq: 4,
+        agent: 'alpha',
+        text: '@coordinator ok',
+        time: '2026-12-10T10:03:00.000Z',
+        channel: 'main',
+        mentions: ['coordinator'],
+      },
+      {
+        seq: 5,
+        agent: 'coordinator',
+        text: '@beta status',
+        time: '2026-12-10T10:04:00.000Z',
+        channel: 'main',
+        mentions: ['beta'],
+      },
+    ]
+
+    render(
+      <SwarmGraphPanel
+        snapshot={snapshot}
+        messages={messages}
+        graph={{ nodes: [], edges: [] }}
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    const parseQuad = (d: string) => {
+      const m =
+        /^M\s+([-\d.]+)\s+([-\d.]+)\s+Q\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)$/u.exec(
+          d.trim(),
+        )
+      expect(m).not.toBeNull()
+      return {
+        sx: Number(m![1]),
+        sy: Number(m![2]),
+        qx: Number(m![3]),
+        qy: Number(m![4]),
+        ex: Number(m![5]),
+        ey: Number(m![6]),
+      }
+    }
+
+    const coordRect = screen.getByTestId('swarm-graph-node-coordinator').querySelector('rect')!
+    const coordW = Number(coordRect.getAttribute('width'))
+    const coordH = Number(coordRect.getAttribute('height'))
+    const safetyRadius = Math.hypot(coordW / 2, coordH / 2) + 36
+
+    const alphaBetaPath = screen
+      .getByTestId('swarm-graph-edge-alpha-beta')
+      .querySelector('path')!
+      .getAttribute('d')!
+    const betaAlphaPath = screen
+      .getByTestId('swarm-graph-edge-beta-alpha')
+      .querySelector('path')!
+      .getAttribute('d')!
+    const alphaBeta = parseQuad(alphaBetaPath)
+    const betaAlpha = parseQuad(betaAlphaPath)
+
+    expect(Math.hypot(alphaBeta.qx, alphaBeta.qy)).toBeGreaterThan(safetyRadius)
+    expect(Math.hypot(betaAlpha.qx, betaAlpha.qy)).toBeGreaterThan(safetyRadius)
+    expect(alphaBetaPath).not.toBe(betaAlphaPath)
+
+    const coordAlpha = parseQuad(
+      screen
+        .getByTestId('swarm-graph-edge-coordinator-alpha')
+        .querySelector('path')!
+        .getAttribute('d')!,
+    )
+    const alphaCoord = parseQuad(
+      screen
+        .getByTestId('swarm-graph-edge-alpha-coordinator')
+        .querySelector('path')!
+        .getAttribute('d')!,
+    )
+    const portDist = Math.hypot(coordAlpha.sx - alphaCoord.ex, coordAlpha.sy - alphaCoord.ey)
+    expect(portDist).toBeGreaterThan(1)
+  })
+
+  it('hides edge count badges by default even when count > 1, revealing them on hover, focus, selection, or active signal', async () => {
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const { container, rerender } = render(
+      <SwarmGraphPanel
+        snapshot={base.snapshot}
+        messages={base.messages}
+        graph={base.graph}
+        overview={base.overview}
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    const coordToApi = screen.getByTestId('swarm-graph-edge-coordinator-api')
+    const coordToWeb = screen.getByTestId('swarm-graph-edge-coordinator-web')
+    const apiToCoord = screen.getByTestId('swarm-graph-edge-api-coordinator')
+    const apiNode = screen.getByTestId('swarm-graph-node-api')
+
+    expect(coordToApi.querySelector('text')).toBeNull()
+    expect(coordToWeb.querySelector('text')).toBeNull()
+    expect(Number(coordToApi.querySelector('path')?.getAttribute('stroke-width'))).toBeGreaterThan(
+      1.25,
+    )
+
+    fireEvent.mouseEnter(coordToApi)
+    expect(coordToApi).toHaveTextContent('2')
+    expect(coordToWeb.querySelector('text')).toBeNull()
+    fireEvent.mouseLeave(coordToApi)
+    expect(coordToApi.querySelector('text')).toBeNull()
+
+    act(() => {
+      coordToApi.focus()
+    })
+    expect(coordToApi).toHaveTextContent('2')
+    act(() => {
+      coordToApi.blur()
+    })
+    expect(coordToApi.querySelector('text')).toBeNull()
+
+    fireEvent.click(coordToApi)
+    expect(coordToApi).toHaveTextContent('2')
+    fireEvent.click(coordToApi)
+    expect(coordToApi.querySelector('text')).toBeNull()
+
+    fireEvent.mouseEnter(apiNode)
+    expect(coordToApi).toHaveTextContent('2')
+    expect(apiToCoord).toHaveTextContent('1')
+    expect(coordToWeb.querySelector('text')).toBeNull()
+    fireEvent.mouseLeave(apiNode)
+    expect(coordToApi.querySelector('text')).toBeNull()
+
+    fireEvent.click(apiNode)
+    expect(coordToApi).toHaveTextContent('2')
+    expect(apiToCoord).toHaveTextContent('1')
+    fireEvent.click(apiNode)
+    expect(coordToApi.querySelector('text')).toBeNull()
+
+    fireEvent.change(screen.getByRole('slider'), { target: { value: '3' } })
+    expect(apiToCoord).toHaveTextContent('1')
+    expect(coordToApi.querySelector('text')).toBeNull()
+    expect(coordToWeb.querySelector('text')).toBeNull()
+
+    fireEvent.change(screen.getByRole('slider'), { target: { value: '2' } })
+    expect(coordToApi).toHaveTextContent('2')
+
+    rerender(
+      <SwarmGraphPanel
+        snapshot={base.snapshot}
+        messages={base.messages}
+        graph={base.graph}
+        overview={base.overview}
+        t={createClientTranslator('zh')}
+      />,
+    )
+    expect(screen.getByRole('button', { name: '下一步' })).toBeInTheDocument()
+    await expectNoA11yViolations(container)
+  })
+
+  it('drags worker and coordinator pills past 4px without toggling selection and restores layout via Reset layout', async () => {
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const { rerender } = render(
+      <SwarmGraphPanel
+        snapshot={base.snapshot}
+        messages={base.messages}
+        graph={base.graph}
+        overview={base.overview}
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    const resetBtn = screen.getByRole('button', { name: 'Reset layout' })
+    expect(resetBtn).toBeDisabled()
+
+    const svg = screen.getByLabelText('Swarm mention topology graph')
+    const initialViewBox = svg.getAttribute('viewBox')
+
+    const apiNode = screen.getByTestId('swarm-graph-node-api')
+    const coordNode = screen.getByTestId('swarm-graph-node-coordinator')
+    const apiRect = apiNode.querySelector('rect')!
+    const coordRect = coordNode.querySelector('rect')!
+    const initialApiX = Number(apiRect.getAttribute('x'))
+    const initialApiY = Number(apiRect.getAttribute('y'))
+    const initialCoordX = Number(coordRect.getAttribute('x'))
+    const initialCoordY = Number(coordRect.getAttribute('y'))
+    const edgePathEl = screen.getByTestId('swarm-graph-edge-coordinator-api').querySelector('path')!
+    const initialEdgeD = edgePathEl.getAttribute('d')
+
+    fireEvent.pointerDown(apiNode, { button: 0, clientX: 100, clientY: 100, pointerId: 1 })
+    fireEvent.pointerMove(apiNode, { clientX: 140, clientY: 125, pointerId: 1 })
+    expect(apiNode).toHaveAttribute('data-dragging', 'true')
+    expect(Number(apiRect.getAttribute('x'))).toBeCloseTo(initialApiX + 40, 1)
+    expect(Number(apiRect.getAttribute('y'))).toBeCloseTo(initialApiY + 25, 1)
+    expect(edgePathEl.getAttribute('d')).not.toBe(initialEdgeD)
+
+    fireEvent.pointerUp(apiNode, { clientX: 140, clientY: 125, pointerId: 1 })
+    fireEvent.click(apiNode)
+    expect(apiNode).not.toHaveAttribute('aria-current')
+    expect(apiNode).not.toHaveAttribute('data-dragging')
+    expect(resetBtn).toBeEnabled()
+
+    fireEvent.pointerDown(coordNode, { button: 0, clientX: 50, clientY: 50, pointerId: 2 })
+    fireEvent.pointerMove(coordNode, { clientX: 20, clientY: 70, pointerId: 2 })
+    fireEvent.pointerUp(coordNode, { clientX: 20, clientY: 70, pointerId: 2 })
+    fireEvent.click(coordNode)
+    expect(coordNode).not.toHaveAttribute('aria-current')
+    expect(Number(coordRect.getAttribute('x'))).toBeCloseTo(initialCoordX - 30, 1)
+    expect(Number(coordRect.getAttribute('y'))).toBeCloseTo(initialCoordY + 20, 1)
+
+    fireEvent.click(resetBtn)
+    expect(resetBtn).toBeDisabled()
+    expect(Number(apiRect.getAttribute('x'))).toBeCloseTo(initialApiX, 1)
+    expect(Number(apiRect.getAttribute('y'))).toBeCloseTo(initialApiY, 1)
+    expect(Number(coordRect.getAttribute('x'))).toBeCloseTo(initialCoordX, 1)
+    expect(Number(coordRect.getAttribute('y'))).toBeCloseTo(initialCoordY, 1)
+    expect(edgePathEl.getAttribute('d')).toBe(initialEdgeD)
+    expect(svg.getAttribute('viewBox')).toBe(initialViewBox)
+
+    rerender(
+      <SwarmGraphPanel
+        snapshot={base.snapshot}
+        messages={base.messages}
+        graph={base.graph}
+        overview={base.overview}
+        t={createClientTranslator('zh')}
+      />,
+    )
+    expect(screen.getByRole('button', { name: '重置布局' })).toBeDisabled()
+  })
+
+  it('selects on <= 4px movement without creating offsets and ignores non-primary pointer buttons', () => {
+    const base = SWARM_SCENARIO_FIXTURES.default
+    render(
+      <SwarmGraphPanel
+        snapshot={base.snapshot}
+        messages={base.messages}
+        graph={base.graph}
+        overview={base.overview}
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    const resetBtn = screen.getByRole('button', { name: 'Reset layout' })
+    const apiNode = screen.getByTestId('swarm-graph-node-api')
+    const apiRect = apiNode.querySelector('rect')!
+    const initialApiX = Number(apiRect.getAttribute('x'))
+    const initialApiY = Number(apiRect.getAttribute('y'))
+
+    const captureSpy = vi.fn()
+    Object.defineProperty(apiNode, 'setPointerCapture', {
+      configurable: true,
+      value: captureSpy,
+    })
+
+    fireEvent.pointerDown(apiNode, { button: 2, clientX: 100, clientY: 100, pointerId: 1 })
+    fireEvent.pointerMove(apiNode, { clientX: 160, clientY: 140, pointerId: 1 })
+    fireEvent.pointerUp(apiNode, { clientX: 160, clientY: 140, pointerId: 1 })
+    expect(captureSpy).not.toHaveBeenCalled()
+    expect(Number(apiRect.getAttribute('x'))).toBeCloseTo(initialApiX, 1)
+    expect(Number(apiRect.getAttribute('y'))).toBeCloseTo(initialApiY, 1)
+    expect(resetBtn).toBeDisabled()
+
+    fireEvent.pointerDown(apiNode, { button: 0, clientX: 100, clientY: 100, pointerId: 2 })
+    fireEvent.pointerMove(apiNode, { clientX: 104, clientY: 100, pointerId: 2 })
+    fireEvent.pointerUp(apiNode, { clientX: 104, clientY: 100, pointerId: 2 })
+    fireEvent.click(apiNode)
+
+    expect(captureSpy).toHaveBeenCalledWith(2)
+    expect(apiNode).toHaveAttribute('aria-current', 'true')
+    expect(Number(apiRect.getAttribute('x'))).toBeCloseTo(initialApiX, 1)
+    expect(Number(apiRect.getAttribute('y'))).toBeCloseTo(initialApiY, 1)
+    expect(resetBtn).toBeDisabled()
+  })
+
+  it('uses getScreenCTM().inverse() or uniform rect scale fallback and freezes viewBox until pointer release', () => {
+    const base = SWARM_SCENARIO_FIXTURES.default
+    render(
+      <SwarmGraphPanel
+        snapshot={base.snapshot}
+        messages={base.messages}
+        graph={base.graph}
+        overview={base.overview}
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    const svg = screen.getByLabelText('Swarm mention topology graph')
+    const initialViewBoxStr = svg.getAttribute('viewBox')!
+    const [, , vbW, vbH] = initialViewBoxStr.split(' ').map(Number)
+    const rectW = 120
+    const rectH = 600
+    const expectedUniformScale = Math.max(vbW! / rectW, vbH! / rectH)
+    expect(vbW! / rectW).not.toBeCloseTo(vbH! / rectH, 1)
+
+    vi.spyOn(svg, 'getBoundingClientRect').mockReturnValue({
+      x: 0,
+      y: 0,
+      left: 0,
+      top: 0,
+      right: rectW,
+      bottom: rectH,
+      width: rectW,
+      height: rectH,
+      toJSON: () => ({}),
+    })
+
+    const apiNode = screen.getByTestId('swarm-graph-node-api')
+    const apiRect = apiNode.querySelector('rect')!
+    const startApiX = Number(apiRect.getAttribute('x'))
+    const startApiY = Number(apiRect.getAttribute('y'))
+
+    fireEvent.pointerDown(apiNode, { button: 0, clientX: 10, clientY: 10, pointerId: 1 })
+    fireEvent.pointerMove(apiNode, { clientX: 210, clientY: 110, pointerId: 1 })
+
+    expect(svg.getAttribute('viewBox')).toBe(initialViewBoxStr)
+    expect(Number(apiRect.getAttribute('x'))).toBeCloseTo(startApiX + 200 * expectedUniformScale, 0)
+    expect(Number(apiRect.getAttribute('y'))).toBeCloseTo(startApiY + 100 * expectedUniformScale, 0)
+
+    fireEvent.pointerUp(apiNode, { clientX: 210, clientY: 110, pointerId: 1 })
+    const expandedViewBoxStr = svg.getAttribute('viewBox')!
+    expect(expandedViewBoxStr).not.toBe(initialViewBoxStr)
+    const [ex, ey, ew, eh] = expandedViewBoxStr.split(' ').map(Number)
+    const finalApiX = Number(apiRect.getAttribute('x'))
+    const finalApiW = Number(apiRect.getAttribute('width'))
+    const finalApiY = Number(apiRect.getAttribute('y'))
+    const finalApiH = Number(apiRect.getAttribute('height'))
+    expect(ex!).toBeLessThanOrEqual(finalApiX)
+    expect(ex! + ew!).toBeGreaterThanOrEqual(finalApiX + finalApiW)
+    expect(ey!).toBeLessThanOrEqual(finalApiY)
+    expect(ey! + eh!).toBeGreaterThanOrEqual(finalApiY + finalApiH)
+
+    Object.defineProperty(svg, 'getScreenCTM', {
+      configurable: true,
+      value: () => ({
+        inverse: () => ({ a: 2.5, b: 0, c: 0, d: 2.5, e: 0, f: 0 }),
+      }),
+    })
+
+    const beforeCtmX = Number(apiRect.getAttribute('x'))
+    const beforeCtmY = Number(apiRect.getAttribute('y'))
+    fireEvent.pointerDown(apiNode, { button: 0, clientX: 0, clientY: 0, pointerId: 2 })
+    fireEvent.pointerMove(apiNode, { clientX: 20, clientY: -12, pointerId: 2 })
+    expect(svg.getAttribute('viewBox')).toBe(expandedViewBoxStr)
+    expect(Number(apiRect.getAttribute('x'))).toBeCloseTo(beforeCtmX + 50, 1)
+    expect(Number(apiRect.getAttribute('y'))).toBeCloseTo(beforeCtmY - 30, 1)
+    fireEvent.pointerUp(apiNode, { clientX: 20, clientY: -12, pointerId: 2 })
+  })
+
+  it('preserves drag offsets across replay stepping, keeps UI prefs clean, resets on swarmId change, and passes a11y', async () => {
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const storage = createMemoryStorageAdapter()
+    const prefsStore = createUiPreferencesStore({ storage })
+    const initialPrefsJson = JSON.stringify(prefsStore.getSnapshot())
+
+    const { container, rerender } = render(
+      <SwarmGraphPanel
+        snapshot={base.snapshot}
+        messages={base.messages}
+        graph={base.graph}
+        overview={base.overview}
+        prefsStore={prefsStore}
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    const apiNode = screen.getByTestId('swarm-graph-node-api')
+    const apiRect = apiNode.querySelector('rect')!
+    const initialApiX = Number(apiRect.getAttribute('x'))
+    const initialApiY = Number(apiRect.getAttribute('y'))
+
+    fireEvent.pointerDown(apiNode, { button: 0, clientX: 100, clientY: 100, pointerId: 1 })
+    fireEvent.pointerMove(apiNode, { clientX: 155, clientY: 135, pointerId: 1 })
+    fireEvent.pointerUp(apiNode, { clientX: 155, clientY: 135, pointerId: 1 })
+
+    const draggedApiX = Number(apiRect.getAttribute('x'))
+    const draggedApiY = Number(apiRect.getAttribute('y'))
+    expect(draggedApiX).toBeCloseTo(initialApiX + 55, 1)
+    expect(draggedApiY).toBeCloseTo(initialApiY + 35, 1)
+
+    expect(JSON.stringify(prefsStore.getSnapshot())).toBe(initialPrefsJson)
+    expect(storage.getItem('swarmbeat.ui-prefs.v1')).toBeNull()
+
+    fireEvent.change(screen.getByTestId('swarm-graph-scrubber'), { target: { value: '2' } })
+    expect(Number(apiRect.getAttribute('x'))).toBeCloseTo(draggedApiX, 1)
+    expect(Number(apiRect.getAttribute('y'))).toBeCloseTo(draggedApiY, 1)
+
+    const nodeSignalRect = apiNode.querySelector('[data-signal="receive"] rect')!
+    expect(Number(nodeSignalRect.getAttribute('x'))).toBeCloseTo(draggedApiX, 1)
+    expect(Number(nodeSignalRect.getAttribute('y'))).toBeCloseTo(draggedApiY, 1)
+
+    const coordToApiEdge = screen.getByTestId('swarm-graph-edge-coordinator-api')
+    const edgeSignalRoute = coordToApiEdge.querySelector('[data-signal="edge"] path')!
+    const baseEdgePath = coordToApiEdge.querySelector('path')!.getAttribute('d')
+    expect(edgeSignalRoute.getAttribute('d')).toBe(baseEdgePath)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Previous step' }))
+    expect(Number(apiRect.getAttribute('x'))).toBeCloseTo(draggedApiX, 1)
+    fireEvent.click(screen.getByRole('button', { name: 'Next step' }))
+    expect(Number(apiRect.getAttribute('x'))).toBeCloseTo(draggedApiX, 1)
+
+    await expectNoA11yViolations(container)
+
+    const nextSwarmSnap: SwarmProjectionSnapshot = {
+      ...base.snapshot,
+      swarmId: `${base.snapshot.swarmId}-other`,
+    }
+    rerender(
+      <SwarmGraphPanel
+        snapshot={nextSwarmSnap}
+        messages={base.messages}
+        graph={base.graph}
+        overview={base.overview}
+        prefsStore={prefsStore}
+        t={createClientTranslator('zh')}
+      />,
+    )
+
+    expect(screen.getByRole('button', { name: '重置布局' })).toBeDisabled()
+    expect(
+      Number(screen.getByTestId('swarm-graph-node-api').querySelector('rect')!.getAttribute('x')),
+    ).toBeCloseTo(initialApiX, 1)
+    expect(
+      Number(screen.getByTestId('swarm-graph-node-api').querySelector('rect')!.getAttribute('y')),
+    ).toBeCloseTo(initialApiY, 1)
+
+    rerender(
+      <SwarmGraphPanel
+        snapshot={base.snapshot}
+        messages={base.messages}
+        graph={base.graph}
+        overview={base.overview}
+        prefsStore={prefsStore}
+        t={createClientTranslator('en')}
+      />,
+    )
+    expect(screen.getByRole('button', { name: 'Reset layout' })).toBeDisabled()
+    expect(
+      Number(screen.getByTestId('swarm-graph-node-api').querySelector('rect')!.getAttribute('x')),
+    ).toBeCloseTo(initialApiX, 1)
+
+    await expectNoA11yViolations(container)
+    prefsStore.dispose()
+  })
+
+  it('toggles between Mentions and Hive views, persists mode only on manual click, hides Mentions-only controls, and shares replay controls', async () => {
+    const user = userEvent.setup()
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const storage = createMemoryStorageAdapter()
+    const prefsStore = createUiPreferencesStore({ storage })
+    const setGraphPrefsSpy = vi.spyOn(prefsStore, 'setGraphPrefs')
+
+    const { container, unmount } = render(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: base.snapshot,
+          messages: base.messages,
+          graph: base.graph,
+          overview: base.overview,
+        })}
+        initialTab="graph"
+        prefsStore={prefsStore}
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    expect(setGraphPrefsSpy).not.toHaveBeenCalled()
+    expect(screen.getByTestId('swarm-graph-mode-mentions')).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByTestId('swarm-graph-mode-hive')).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByLabelText('Swarm mention topology graph')).toBeInTheDocument()
+    expect(screen.getByTestId('swarm-graph-hide-inactive')).toBeInTheDocument()
+    expect(screen.getByTestId('swarm-graph-expand-all')).toBeInTheDocument()
+    expect(screen.getByTestId('swarm-graph-reset-layout')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Previous step' }))
+    const statsBeforeToggle = screen.getByTestId('swarm-graph-stats').textContent
+
+    await user.click(screen.getByTestId('swarm-graph-mode-hive'))
+    expect(setGraphPrefsSpy).toHaveBeenCalledTimes(1)
+    expect(setGraphPrefsSpy).toHaveBeenLastCalledWith({ viewMode: 'hive' })
+    expect(prefsStore.getSnapshot().graph.viewMode).toBe('hive')
+    expect(screen.getByTestId('swarm-graph-mode-hive')).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByTestId('swarm-graph-mode-mentions')).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByLabelText('Swarm workstream hive honeycomb')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Swarm mention topology graph')).toBeNull()
+    expect(screen.queryByTestId('swarm-graph-hide-inactive')).toBeNull()
+    expect(screen.queryByTestId('swarm-graph-expand-all')).toBeNull()
+    expect(screen.queryByTestId('swarm-graph-reset-layout')).toBeNull()
+    expect(screen.getByRole('combobox', { name: 'Playback pacing' })).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Playback speed' })).toBeInTheDocument()
+    expect(screen.getByTestId('swarm-graph-stats')).toHaveTextContent(statsBeforeToggle ?? '')
+    expect(screen.getByRole('button', { name: 'Next step' })).toBeEnabled()
+    expect(screen.getByText('Tasks done')).toBeInTheDocument()
+    expect(screen.getByText('Message just sent')).toBeInTheDocument()
+    expect(screen.queryByText('@mention, width = count')).toBeNull()
+
+    await user.click(screen.getByRole('button', { name: 'Next step' }))
+    expect(screen.getByTestId('swarm-graph-live')).toHaveAttribute('aria-pressed', 'true')
+
+    await user.click(screen.getByRole('tab', { name: 'Board' }))
+    await user.click(screen.getByRole('tab', { name: 'Graph' }))
+    expect(screen.getByLabelText('Swarm workstream hive honeycomb')).toBeInTheDocument()
+
+    await expectNoA11yViolations(container)
+    unmount()
+    prefsStore.dispose()
+
+    const reloadedStore = createUiPreferencesStore({ storage })
+    expect(reloadedStore.getSnapshot().graph.viewMode).toBe('hive')
+    render(
+      <SwarmGraphPanel
+        snapshot={base.snapshot}
+        messages={base.messages}
+        graph={base.graph}
+        overview={base.overview}
+        prefsStore={reloadedStore}
+        t={createClientTranslator('zh')}
+      />,
+    )
+    expect(screen.getByLabelText('Swarm 工作流蜂巢图')).toBeInTheDocument()
+    expect(screen.getByText('任务完成')).toBeInTheDocument()
+    expect(screen.getByText('刚发送消息')).toBeInTheDocument()
+    await user.click(screen.getByTestId('swarm-graph-mode-mentions'))
+    expect(reloadedStore.getSnapshot().graph.viewMode).toBe('mentions')
+    expect(screen.getByLabelText('Swarm 协同提及拓扑图')).toBeInTheDocument()
+    reloadedStore.dispose()
+  })
+
+  it('derives Hive View three-tier grouping (owners/refs/title, archived-excluded channels, individual fallback) and replay progress', async () => {
+    const user = userEvent.setup()
+    const baseMember = {
+      ...SWARM_SCENARIO_FIXTURES.default.snapshot.members[0]!,
+      finished: false,
+      paused: false,
+      killed: false,
+    }
+    const prefsStore = createUiPreferencesStore({ storage: createMemoryStorageAdapter() })
+    prefsStore.setGraphPrefs({ viewMode: 'hive' })
+
+    const tier1Snapshot: SwarmProjectionSnapshot = {
+      swarmId: 's-hive-tiers',
+      title: 'Hive Tiers',
+      head: 3,
+      finished: false,
+      counts: { members: 8, live: 8, waiting: 6, working: 2, killed: 0 },
+      channels: [
+        { name: 'main', topic: '', created_by: 'coordinator', default: true, archived: false },
+        { name: 'old-ch', topic: '', created_by: 'coordinator', default: false, archived: true },
+        { name: 'backend', topic: '', created_by: 'coordinator', default: false, archived: false },
+      ],
+      members: [
+        { ...baseMember, name: 'coordinator', role: 'coordinator', state: 'waiting' },
+        {
+          ...baseMember,
+          name: 'api',
+          role: 'worker',
+          state: 'waiting',
+          finished: true,
+          channels: ['main', 'old-ch', 'backend'],
+          home_channel: 'backend',
+        },
+        {
+          ...baseMember,
+          name: 'web',
+          role: 'worker',
+          state: 'working',
+          channels: ['main', 'backend'],
+          home_channel: 'backend',
+        },
+        {
+          ...baseMember,
+          name: 'qa',
+          role: 'worker',
+          state: 'waiting',
+          paused: true,
+          channels: ['main', 'old-ch'],
+          home_channel: 'old-ch',
+        },
+        {
+          ...baseMember,
+          name: 'ops',
+          role: 'worker',
+          state: 'waiting',
+          channels: ['main'],
+          home_channel: 'main',
+        },
+        { ...baseMember, name: 'monitor', role: 'monitor', state: 'waiting' },
+        { ...baseMember, name: 'narrator', role: 'narrator', state: 'waiting' },
+      ],
+    }
+
+    const tier1Messages: readonly DecoratedBoardMessage[] = [
+      {
+        seq: 1,
+        agent: 'coordinator',
+        text: '@api @web start work',
+        time: '2026-12-10T10:00:00.000Z',
+        channel: 'main',
+        mentions: ['api', 'web'],
+      },
+      {
+        seq: 2,
+        agent: 'api',
+        text: '[done] API endpoints finished',
+        time: '2026-12-10T10:01:00.000Z',
+        channel: 'backend',
+        mentions: [],
+      },
+      {
+        seq: 3,
+        agent: 'web',
+        text: 'Integrating frontend views',
+        time: '2026-12-10T10:02:00.000Z',
+        channel: 'backend',
+        mentions: [],
+      },
+    ]
+
+    const tier1Overview = {
+      ...SWARM_SCENARIO_FIXTURES.default.overview!,
+      as_of_seq: 3,
+      headline: 'Active',
+      workstreams: [
+        {
+          id: 'ws-api',
+          short: { title: 'Backend API', line: 'API' },
+          state: 'done' as const,
+          owners: ['api'],
+          refs: [],
+          progress: { done: 3, total: 3 },
+        },
+        {
+          id: 'ws-web',
+          short: { title: 'Web UI', line: 'Web' },
+          state: 'review' as const,
+          refs: ['@web'],
+          progress: { done: 1, total: 2 },
+        },
+        {
+          id: 'ws-qa',
+          short: { title: 'qa', line: 'QA' },
+          state: 'failed' as const,
+          refs: [],
+        },
+        {
+          id: 'ws-queued',
+          short: { title: 'Release', line: 'Queued' },
+          state: 'queued' as const,
+          refs: [],
+        },
+      ],
+      milestones: [],
+      attention: [],
+      risks: [],
+    }
+
+    const { rerender } = render(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: tier1Snapshot,
+          messages: tier1Messages,
+          graph: { nodes: [], edges: [] },
+          overview: { status: 'ready', view: tier1Overview },
+        })}
+        initialTab="graph"
+        prefsStore={prefsStore}
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    expect(screen.queryByTestId('swarm-hive-member-monitor')).toBeNull()
+    expect(screen.queryByTestId('swarm-hive-member-narrator')).toBeNull()
+    expect(screen.getByTestId('swarm-hive-coordinator')).toHaveTextContent('1 of 5 done')
+    expect(screen.getByTestId('swarm-hive-hex-ws-api')).toHaveAttribute('data-state', 'done')
+    expect(screen.getByTestId('swarm-hive-hex-ws-api')).toHaveTextContent('3/3')
+    expect(screen.getByTestId('swarm-hive-hex-ws-web')).toHaveAttribute('data-state', 'active')
+    expect(screen.getByTestId('swarm-hive-hex-ws-web')).toHaveAttribute('data-sending', 'true')
+    expect(screen.getByTestId('swarm-hive-hex-ws-web')).toHaveTextContent('1/2')
+    expect(screen.getByTestId('swarm-hive-hex-ws-qa')).toHaveAttribute('data-state', 'blocked')
+    expect(screen.getByTestId('swarm-hive-hex-ws-queued')).toHaveAttribute('data-state', 'queued')
+    expect(screen.getByTestId('swarm-hive-hex-hex-ops')).toHaveTextContent('ops')
+
+    await user.click(screen.getByRole('button', { name: 'Previous step' }))
+    expect(screen.getByTestId('swarm-hive-hex-ws-api')).toHaveAttribute('data-sending', 'true')
+    expect(screen.getByTestId('swarm-hive-hex-ws-api')).toHaveAttribute('data-state', 'done')
+    expect(screen.getByTestId('swarm-hive-hex-ws-api')).toHaveTextContent('1/1')
+    expect(screen.getByTestId('swarm-hive-hex-ws-web')).toHaveAttribute('data-state', 'queued')
+    expect(screen.getByTestId('swarm-hive-hex-ws-web')).toHaveTextContent('0/1')
+
+    await user.click(screen.getByRole('button', { name: 'Jump to start' }))
+    await user.click(screen.getByRole('button', { name: 'Next step' }))
+    expect(screen.getByTestId('swarm-hive-coordinator')).toHaveAttribute('data-sending', 'true')
+    await user.click(screen.getByTestId('swarm-graph-live'))
+
+    rerender(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: tier1Snapshot,
+          messages: tier1Messages,
+          graph: { nodes: [], edges: [] },
+          overview: { status: 'empty' },
+        })}
+        initialTab="graph"
+        prefsStore={prefsStore}
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    expect(screen.getByTestId('swarm-hive-hex-ch-backend')).toHaveTextContent('#backend')
+    expect(screen.getByTestId('swarm-hive-hex-ch-backend')).toHaveTextContent('1/2')
+    expect(screen.getByTestId('swarm-hive-hex-hex-qa')).toHaveTextContent('qa')
+    expect(screen.getByTestId('swarm-hive-hex-hex-ops')).toHaveTextContent('ops')
+    expect(screen.queryByTestId('swarm-hive-hex-ch-old-ch')).toBeNull()
+
+    rerender(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: tier1Snapshot,
+          messages: tier1Messages,
+          graph: { nodes: [], edges: [] },
+          overview: { status: 'error', error: 'Failed' },
+        })}
+        initialTab="graph"
+        prefsStore={prefsStore}
+        t={createClientTranslator('en')}
+      />,
+    )
+    expect(screen.getByTestId('swarm-hive-hex-ch-backend')).toBeInTheDocument()
+
+    const tier3Snapshot: SwarmProjectionSnapshot = {
+      ...tier1Snapshot,
+      channels: [
+        { name: 'main', topic: '', created_by: 'coordinator', default: true, archived: false },
+        { name: 'old-ch', topic: '', created_by: 'coordinator', default: false, archived: true },
+      ],
+      members: [
+        { ...baseMember, name: 'coordinator', role: 'coordinator', state: 'waiting' },
+        {
+          ...baseMember,
+          name: 'alpha',
+          role: 'worker',
+          state: 'working',
+          channels: ['main', 'old-ch'],
+          home_channel: 'old-ch',
+        },
+        {
+          ...baseMember,
+          name: 'beta',
+          role: 'worker',
+          state: 'waiting',
+          channels: ['main'],
+          home_channel: 'main',
+        },
+      ],
+    }
+
+    rerender(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: tier3Snapshot,
+          messages: [],
+          graph: { nodes: [], edges: [] },
+          overview: { status: 'empty' },
+        })}
+        initialTab="graph"
+        prefsStore={prefsStore}
+        t={createClientTranslator('en')}
+      />,
+    )
+    expect(screen.getByTestId('swarm-hive-hex-hex-alpha')).toBeInTheDocument()
+    expect(screen.getByTestId('swarm-hive-hex-hex-beta')).toBeInTheDocument()
+    expect(screen.queryByTestId('swarm-hive-hex-ch-old-ch')).toBeNull()
+    prefsStore.dispose()
+  })
+
+  it('lays out unique non-overlapping flat-top hexes for 1, 2, 3, 12, and 32 workers, renders 3 + +N overflow, and omits dashed arrows', async () => {
+    const baseMember = SWARM_SCENARIO_FIXTURES.default.snapshot.members[0]!
+    const prefsStore = createUiPreferencesStore({ storage: createMemoryStorageAdapter() })
+    prefsStore.setGraphPrefs({ viewMode: 'hive' })
+
+    const makeWorkerSnapshot = (count: number): SwarmProjectionSnapshot => ({
+      swarmId: `s-hive-${String(count)}`,
+      title: `Hive ${String(count)}`,
+      head: 0,
+      finished: false,
+      counts: { members: count + 1, live: count + 1, waiting: count + 1, working: 0, killed: 0 },
+      channels: [],
+      members: [
+        { ...baseMember, name: 'coordinator', role: 'coordinator', state: 'waiting' },
+        ...Array.from({ length: count }, (_, idx) => ({
+          ...baseMember,
+          name: `w-${String(idx + 1)}`,
+          role: 'worker' as const,
+          state: 'waiting' as const,
+        })),
+      ],
+    })
+
+    const { container, rerender } = render(
+      <SwarmGraphPanel
+        snapshot={makeWorkerSnapshot(1)}
+        messages={[]}
+        graph={{ nodes: [], edges: [] }}
+        prefsStore={prefsStore}
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    for (const count of [1, 2, 3, 12, 32]) {
+      rerender(
+        <SwarmGraphPanel
+          snapshot={makeWorkerSnapshot(count)}
+          messages={[]}
+          graph={{ nodes: [], edges: [] }}
+          prefsStore={prefsStore}
+          t={createClientTranslator('en')}
+        />,
+      )
+      const tiles = Array.from(container.querySelectorAll('[data-testid^="swarm-hive-hex-"]'))
+      expect(tiles).toHaveLength(count)
+
+      const centers: Array<{ readonly x: number; readonly y: number }> = [{ x: 0, y: 0 }]
+      for (const tile of tiles) {
+        const cx = Number(tile.getAttribute('data-cx'))
+        const cy = Number(tile.getAttribute('data-cy'))
+        const pts = (tile.querySelector('polygon')?.getAttribute('points') ?? '')
+          .trim()
+          .split(/\s+/)
+        expect(pts).toHaveLength(6)
+        const [v0x, v0y] = (pts[0] ?? '').split(',').map(Number)
+        expect(v0x).toBeCloseTo(cx + 78, 0)
+        expect(v0y).toBeCloseTo(cy, 0)
+        centers.push({ x: cx, y: cy })
+      }
+
+      for (let i = 0; i < centers.length; i += 1) {
+        for (let j = i + 1; j < centers.length; j += 1) {
+          const a = centers[i]!
+          const b = centers[j]!
+          expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThanOrEqual(140)
+        }
+      }
+    }
+
+    const sixWorkerSnap = makeWorkerSnapshot(6)
+    const overflowOverview = {
+      ...SWARM_SCENARIO_FIXTURES.default.overview!,
+      as_of_seq: 0,
+      headline: 'Big group',
+      workstreams: [
+        {
+          id: 'ws-big',
+          short: { title: 'Platform Core', line: 'All six' },
+          state: 'active' as const,
+          owners: ['w-1', 'w-2', 'w-3', 'w-4', 'w-5', 'w-6'],
+          refs: [],
+        },
+      ],
+      milestones: [],
+      attention: [],
+      risks: [],
+    }
+
+    rerender(
+      <SwarmGraphPanel
+        snapshot={sixWorkerSnap}
+        messages={[]}
+        graph={{ nodes: [], edges: [] }}
+        overview={overflowOverview}
+        prefsStore={prefsStore}
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    const hiveSvg = screen.getByTestId('swarm-hive-canvas')
+    expect(hiveSvg.querySelectorAll('[stroke-dasharray]')).toHaveLength(0)
+    expect(hiveSvg.querySelectorAll('[data-testid^="swarm-hive-member-"]')).toHaveLength(3)
+    expect(screen.getByTestId('swarm-hive-overflow-ws-big')).toHaveTextContent('+3')
+    expect(screen.getByTestId('swarm-hive-hex-ws-big')).toHaveAttribute(
+      'aria-label',
+      expect.stringContaining('6 members'),
+    )
+    await expectNoA11yViolations(container)
+    prefsStore.dispose()
+  })
+
+  it('supports member vs group selection, keyboard activation, and inspector preview actions in Hive View', async () => {
+    const user = userEvent.setup()
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const prefsStore = createUiPreferencesStore({ storage: createMemoryStorageAdapter() })
+    prefsStore.setGraphPrefs({ viewMode: 'hive' })
+    const onJump = vi.fn()
+    const onFilter = vi.fn()
+
+    const { container } = render(
+      <SwarmGraphPanel
+        snapshot={base.snapshot}
+        messages={base.messages}
+        graph={base.graph}
+        overview={base.overview}
+        prefsStore={prefsStore}
+        t={createClientTranslator('en')}
+        onJumpToBoardSeq={onJump}
+        onFilterBoardAgent={onFilter}
+      />,
+    )
+
+    const memberApi = screen.getByTestId('swarm-hive-member-api')
+    await user.click(memberApi)
+    expect(memberApi).toHaveAttribute('aria-current', 'true')
+    const apiHex = screen.getByTestId('swarm-hive-hex-ws-api')
+    expect(apiHex).not.toHaveAttribute('aria-current')
+    expect(screen.getByTestId('swarm-graph-preview')).toHaveTextContent('#3 @api')
+    await user.click(screen.getByTestId('swarm-graph-filter-agent'))
+    expect(onFilter).toHaveBeenCalledWith('api')
+
+    await user.click(apiHex)
+    expect(apiHex).toHaveAttribute('aria-current', 'true')
+    expect(memberApi).not.toHaveAttribute('aria-current')
+    expect(screen.getByTestId('swarm-graph-preview')).toHaveTextContent('Backend API')
+    expect(screen.getByTestId('swarm-graph-preview')).toHaveTextContent('#3 @api')
+
+    await user.click(screen.getByRole('button', { name: 'Jump to #3' }))
+    expect(onJump).toHaveBeenCalledWith(3)
+
+    apiHex.focus()
+    await user.keyboard('{Enter}')
+    expect(apiHex).not.toHaveAttribute('aria-current')
+    await user.keyboard(' ')
+    expect(apiHex).toHaveAttribute('aria-current', 'true')
+
+    await user.click(screen.getByTestId('swarm-hive-coordinator'))
+    expect(screen.getByTestId('swarm-hive-coordinator')).toHaveAttribute('aria-current', 'true')
+    expect(screen.getByTestId('swarm-graph-preview')).toHaveTextContent('@coordinator')
+
+    await expectNoA11yViolations(container)
+    prefsStore.dispose()
+  })
+
+  it('hides Filter @agent for multi-member Hive groups and handles groups without posts cleanly', async () => {
+    const user = userEvent.setup()
+    const baseMember = {
+      ...SWARM_SCENARIO_FIXTURES.default.snapshot.members[0]!,
+      finished: false,
+      paused: false,
+      killed: false,
+    }
+    const prefsStore = createUiPreferencesStore({ storage: createMemoryStorageAdapter() })
+    prefsStore.setGraphPrefs({ viewMode: 'hive' })
+
+    const snapshot: SwarmProjectionSnapshot = {
+      swarmId: 's-multi-group',
+      title: 'Multi Group',
+      head: 1,
+      finished: false,
+      counts: { members: 4, live: 4, waiting: 4, working: 0, killed: 0 },
+      channels: [],
+      members: [
+        { ...baseMember, name: 'coordinator', role: 'coordinator', state: 'waiting' },
+        { ...baseMember, name: 'alpha', role: 'worker', state: 'working' },
+        { ...baseMember, name: 'beta', role: 'worker', state: 'waiting' },
+        { ...baseMember, name: 'gamma', role: 'worker', state: 'waiting' },
+      ],
+    }
+
+    const overview = {
+      ...SWARM_SCENARIO_FIXTURES.default.overview!,
+      as_of_seq: 1,
+      headline: 'Multi',
+      workstreams: [
+        {
+          id: 'ws-pair',
+          short: { title: 'Core Pair', line: 'Alpha & Beta' },
+          state: 'active' as const,
+          owners: ['alpha', 'beta'],
+          refs: [],
+        },
+        {
+          id: 'ws-idle',
+          short: { title: 'Idle Track', line: 'Gamma' },
+          state: 'queued' as const,
+          owners: ['gamma'],
+          refs: [],
+        },
+      ],
+      milestones: [],
+      attention: [],
+      risks: [],
+    }
+
+    const messages: readonly DecoratedBoardMessage[] = [
+      {
+        seq: 1,
+        agent: 'alpha',
+        text: 'Initial schema ready',
+        time: '2026-12-10T10:00:00.000Z',
+        channel: 'main',
+        mentions: [],
+      },
+    ]
+
+    render(
+      <SwarmGraphPanel
+        snapshot={snapshot}
+        messages={messages}
+        graph={{ nodes: [], edges: [] }}
+        overview={overview}
+        prefsStore={prefsStore}
+        t={createClientTranslator('en')}
+        onJumpToBoardSeq={vi.fn()}
+        onFilterBoardAgent={vi.fn()}
+      />,
+    )
+
+    await user.click(screen.getByTestId('swarm-hive-hex-ws-pair'))
+    expect(screen.getByTestId('swarm-graph-preview')).toHaveTextContent('Core Pair')
+    expect(screen.getByTestId('swarm-graph-preview')).toHaveTextContent('#1 @alpha')
+    expect(screen.queryByTestId('swarm-graph-filter-agent')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Jump to #1' })).toBeInTheDocument()
+
+    await user.click(screen.getByTestId('swarm-hive-hex-ws-idle'))
+    expect(screen.getByTestId('swarm-graph-preview')).toHaveTextContent('Idle Track')
+    expect(screen.getByTestId('swarm-graph-preview')).toHaveTextContent(
+      'Scrub the timeline or click a node/edge to inspect a post.',
+    )
+    expect(screen.queryByRole('button', { name: /Jump to #/ })).toBeNull()
+    prefsStore.dispose()
+  })
+
+  it('keeps Hive View populated when Hide inactive is enabled with only system/auxiliary posts and resolves custom coordinator name', async () => {
+    const user = userEvent.setup()
+    const baseMember = {
+      ...SWARM_SCENARIO_FIXTURES.default.snapshot.members[0]!,
+      finished: false,
+      paused: false,
+      killed: false,
+    }
+    const prefsStore = createUiPreferencesStore({ storage: createMemoryStorageAdapter() })
+    prefsStore.setGraphPrefs({ viewMode: 'mentions', hideInactive: true })
+
+    const snapshot: SwarmProjectionSnapshot = {
+      swarmId: 's-hide-inactive-hive',
+      title: 'Hide Inactive Hive',
+      head: 2,
+      finished: false,
+      counts: { members: 4, live: 4, waiting: 4, working: 0, killed: 0 },
+      channels: [],
+      members: [
+        { ...baseMember, name: 'lead', role: 'coordinator', state: 'waiting' },
+        { ...baseMember, name: 'api', role: 'worker', state: 'waiting' },
+        { ...baseMember, name: 'monitor', role: 'monitor', state: 'waiting' },
+      ],
+    }
+
+    const messages: readonly DecoratedBoardMessage[] = [
+      {
+        seq: 1,
+        agent: 'system',
+        text: 'Swarm initialized',
+        time: '2026-12-10T10:00:00.000Z',
+        channel: 'main',
+        mentions: [],
+      },
+      {
+        seq: 2,
+        agent: 'monitor',
+        text: 'All quiet',
+        time: '2026-12-10T10:01:00.000Z',
+        channel: 'main',
+        mentions: [],
+      },
+    ]
+
+    const { rerender } = render(
+      <SwarmGraphPanel
+        snapshot={snapshot}
+        messages={messages}
+        graph={{ nodes: [], edges: [] }}
+        prefsStore={prefsStore}
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    expect(screen.getByText('No graph nodes available.')).toBeInTheDocument()
+
+    await user.click(screen.getByTestId('swarm-graph-mode-hive'))
+    expect(screen.queryByText('No graph nodes available.')).toBeNull()
+    const coordHex = screen.getByTestId('swarm-hive-coordinator')
+    expect(coordHex).toHaveAttribute('aria-label', expect.stringContaining('@lead'))
+    expect(screen.getByTestId('swarm-hive-hex-hex-api')).toBeInTheDocument()
+
+    await user.click(coordHex)
+    expect(coordHex).toHaveAttribute('aria-current', 'true')
+
+    rerender(
+      <SwarmGraphPanel
+        snapshot={snapshot}
+        messages={[
+          ...messages,
+          {
+            seq: 3,
+            agent: 'lead',
+            text: '@api start',
+            time: '2026-12-10T10:02:00.000Z',
+            channel: 'main',
+            mentions: ['api'],
+          },
+        ]}
+        graph={{ nodes: [], edges: [] }}
+        prefsStore={prefsStore}
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    expect(screen.getByTestId('swarm-hive-coordinator')).toHaveAttribute('data-sending', 'true')
+    prefsStore.dispose()
+  })
+
+  it('scopes Hive group selection to Hive View so switching back to Mentions does not stay locked to the hidden group', async () => {
+    const user = userEvent.setup()
+    const baseMember = {
+      ...SWARM_SCENARIO_FIXTURES.default.snapshot.members[0]!,
+      finished: false,
+      paused: false,
+      killed: false,
+    }
+    const prefsStore = createUiPreferencesStore({ storage: createMemoryStorageAdapter() })
+    prefsStore.setGraphPrefs({ viewMode: 'hive' })
+
+    const snapshot: SwarmProjectionSnapshot = {
+      swarmId: 's-group-leak',
+      title: 'Group Leak Check',
+      head: 2,
+      finished: false,
+      counts: { members: 4, live: 4, waiting: 4, working: 0, killed: 0 },
+      channels: [],
+      members: [
+        { ...baseMember, name: 'coordinator', role: 'coordinator', state: 'waiting' },
+        { ...baseMember, name: 'alpha', role: 'worker', state: 'waiting' },
+        { ...baseMember, name: 'beta', role: 'worker', state: 'waiting' },
+        { ...baseMember, name: 'gamma', role: 'worker', state: 'working' },
+      ],
+    }
+
+    const overview = {
+      ...SWARM_SCENARIO_FIXTURES.default.overview!,
+      as_of_seq: 2,
+      headline: 'Group Leak',
+      workstreams: [
+        {
+          id: 'ws-pair',
+          short: { title: 'Core Pair', line: 'Alpha & Beta' },
+          state: 'active' as const,
+          owners: ['alpha', 'beta'],
+          refs: [],
+        },
+        {
+          id: 'ws-idle',
+          short: { title: 'Idle Track', line: 'Unused' },
+          state: 'queued' as const,
+          owners: [],
+          refs: [],
+        },
+      ],
+      milestones: [],
+      attention: [],
+      risks: [],
+    }
+
+    const messages: readonly DecoratedBoardMessage[] = [
+      {
+        seq: 1,
+        agent: 'alpha',
+        text: 'Alpha landed',
+        time: '2026-12-10T10:00:00.000Z',
+        channel: 'main',
+        mentions: [],
+      },
+      {
+        seq: 2,
+        agent: 'gamma',
+        text: '@coordinator Gamma latest update',
+        time: '2026-12-10T10:01:00.000Z',
+        channel: 'main',
+        mentions: ['coordinator'],
+      },
+    ]
+
+    render(
+      <SwarmGraphPanel
+        snapshot={snapshot}
+        messages={messages}
+        graph={{ nodes: [], edges: [] }}
+        overview={overview}
+        prefsStore={prefsStore}
+        t={createClientTranslator('en')}
+        onFilterBoardAgent={vi.fn()}
+      />,
+    )
+
+    await user.click(screen.getByTestId('swarm-hive-hex-ws-pair'))
+    expect(screen.getByTestId('swarm-graph-preview')).toHaveTextContent('Core Pair')
+    expect(screen.getByTestId('swarm-graph-preview')).toHaveTextContent('#1 @alpha')
+    expect(screen.queryByTestId('swarm-graph-filter-agent')).toBeNull()
+
+    await user.click(screen.getByTestId('swarm-graph-mode-mentions'))
+    expect(screen.getByTestId('swarm-graph-preview')).not.toHaveTextContent('Core Pair')
+    expect(screen.getByTestId('swarm-graph-preview')).toHaveTextContent('#2 @gamma')
+    expect(screen.getByTestId('swarm-graph-filter-agent')).toHaveTextContent('Filter @gamma')
+
+    prefsStore.dispose()
+  })
+
+  it('truncates long 28-character worker names in Mentions pills while preserving full name in aria-label and title', async () => {
+    const longName = 'worker-long-name-28-chars-xx'
+    expect(longName).toHaveLength(28)
+    const baseMember = {
+      ...SWARM_SCENARIO_FIXTURES.default.snapshot.members[0]!,
+      finished: false,
+      paused: false,
+      killed: false,
+    }
+    const snapshot: SwarmProjectionSnapshot = {
+      swarmId: 's-long-pill',
+      title: 'Long Pill',
+      head: 1,
+      finished: false,
+      counts: { members: 2, live: 2, waiting: 2, working: 0, killed: 0 },
+      channels: [],
+      members: [
+        { ...baseMember, name: 'lead', role: 'coordinator', state: 'waiting' },
+        { ...baseMember, name: longName, role: 'worker', state: 'working' },
+      ],
+    }
+
+    const { container } = render(
+      <SwarmGraphPanel
+        snapshot={snapshot}
+        messages={[]}
+        graph={{ nodes: [], edges: [] }}
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    const coordPill = screen.getByTestId('swarm-graph-node-lead')
+    expect(coordPill).toHaveAttribute('data-coord', 'true')
+
+    const longPill = screen.getByTestId(`swarm-graph-node-${longName}`)
+    const rectWidth = Number(longPill.querySelector('rect')?.getAttribute('width'))
+    expect(rectWidth).toBe(188)
+    const labelText = longPill.querySelector('text')?.textContent ?? ''
+    expect(labelText).toBe('worker-long-name-2…')
+    expect(labelText.length).toBeLessThanOrEqual(19)
+    expect(longPill).toHaveAttribute('aria-label', `@${longName} (worker, working)`)
+    expect(longPill.querySelector('title')?.textContent).toBe(`@${longName}`)
+
     await expectNoA11yViolations(container)
   })
 })

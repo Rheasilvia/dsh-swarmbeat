@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 100 100" fill="none">
+  <style>:root{color-scheme:light dark}</style>
+  <title>Narrator Bee</title>
+  <g transform="translate(7 8) scale(.78) rotate(-28 49 62)">
+    <path fill="var(--bee-wing, var(--bee-body, light-dark(#1B1D24, #F4F5FA)))" d="M36 35C25 27 16 6 30 1Q48 -5 47 35ZM51 35C53 5 78 2 78 16Q78 27 63 35Z"/>
+    <path fill="var(--bee-body, light-dark(#1B1D24, #F4F5FA))" fill-rule="evenodd" d="M5 62Q18 40 39 40H70A22 22 0 0 1 70 84H39Q18 84 5 62ZM81 60A4.4 4.4 0 1 1 72.2 60A4.4 4.4 0 1 1 81 60Z"/>
+    <path fill="var(--bee-stripe, light-dark(#FFAD00, #FFB81F))" d="M31 41Q21 62 31 83Q34 84 39 84H45Q35 62 45 40H39Q34 40 31 41ZM54 40Q44 62 54 84H67Q57 62 67 40Z"/>
+  </g>
+  <circle cx="74" cy="74" r="18" fill="light-dark(#7C3AED, #8B5CF6)" stroke="var(--bee-cutout, light-dark(#FFFFFF, #1C202B))" stroke-width="7.5" paint-order="stroke"/>
+  <g transform="rotate(45 74 74)">
+    <rect x="68.5" y="62.4" width="11" height="4" rx="1.2" fill="#FFFFFF"/>
+    <path d="M69 68.2H79L81.6 73.4L74 84.8L66.4 73.4Z" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="0.9" stroke-linejoin="round"/>
+    <circle cx="74" cy="75.2" r="2.1" fill="light-dark(#7C3AED, #8B5CF6)"/>
+    <path d="M74 76V85.2" stroke="light-dark(#7C3AED, #8B5CF6)" stroke-width="2.1" stroke-linecap="round"/>
+  </g>
+</svg>

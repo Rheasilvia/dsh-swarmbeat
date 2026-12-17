@@ -1209,4 +1209,47 @@ describe('protocol package', () => {
     expect(locked).not.toContain('swarm_wait')
     expectTypeOf<RestartRecoveryNoticeOptions>().not.toBeNever()
   })
+
+  it('normalizes and preserves workstreams[].owners while omitting absent or empty owners', () => {
+    const parsed = parseSwarmOverviewView({
+      version: 1,
+      as_of_seq: 4,
+      updated_at: '2026-12-10T07:42:12Z',
+      headline: 'Workstreams with owners',
+      phase: { label: 'Build', index: 1, total: 2 },
+      workstreams: [
+        {
+          id: 'ws-normalized',
+          state: 'active',
+          owners: ['  @Alice ', 'alice', ' @Bob', '', '   ', '@', 'bob ', '@@KeepSecondAt'],
+          short: { title: 'Normalized owners', line: 'Deduplicated and trimmed' },
+          refs: ['#1'],
+        },
+        {
+          id: 'ws-empty-owners',
+          state: 'queued',
+          owners: ['', '   ', '@'],
+          short: { title: 'Empty owners', line: 'Omitted after normalization' },
+          refs: ['#2'],
+        },
+        {
+          id: 'ws-legacy',
+          state: 'done',
+          short: { title: 'Legacy workstream', line: 'No owners property' },
+          refs: ['#3'],
+        },
+      ],
+    })
+
+    const normalizedWs = parsed.workstreams[0]!
+    expect(normalizedWs.owners).toEqual(['Alice', 'Bob', '@KeepSecondAt'])
+
+    const emptyOwnersWs = parsed.workstreams[1]!
+    expect('owners' in emptyOwnersWs).toBe(false)
+    expect(emptyOwnersWs.owners).toBeUndefined()
+
+    const legacyWs = parsed.workstreams[2]!
+    expect('owners' in legacyWs).toBe(false)
+    expect(legacyWs.owners).toBeUndefined()
+  })
 })

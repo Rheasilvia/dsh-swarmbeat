@@ -159,6 +159,11 @@
   margin-top: 8px;
 }
 
+.subCardOwners {
+  gap: 5px;
+  margin-top: 7px;
+}
+
 .subCardActionBtn {
   padding: 2px 7px;
   border: 0.5px solid var(--swarm-border-2);

@@ -5,6 +5,7 @@ import {
   resolveMemberDisplayRole,
   resolveMemberDisplayState,
 } from '@client/domain/member-display'
+import { MemberAvatar } from '@client/components/MemberAvatar'
 import { cx } from '@client/components/class-names'
 import primitives from '@client/components/primitives.module.css'
 import { useBoardActions, useBoardState } from './BoardViewContext.tsx'
@@ -48,6 +49,7 @@ export function SwarmMembersPane({ t }: SwarmMembersPaneProps) {
             <div className={cx(primitives['col'], primitives['minW0'], css['membersList'])}>
               {group.items.map((member) => {
                 const canOpenChat = onOpenWorkerChat !== undefined && canOpenWorkerChat(member)
+                const displayRole = resolveMemberDisplayRole(member)
                 const badgeState = resolveMemberDisplayState(member)
                 const latestMemberPost = latestPostByAgent.get(member.name.toLowerCase())
                 return (
@@ -57,6 +59,12 @@ export function SwarmMembersPane({ t }: SwarmMembersPaneProps) {
                     data-killed={member.killed ? 'true' : undefined}
                   >
                     <div className={cx(primitives['rowWrap'], css['memberPrimary'])}>
+                      <MemberAvatar
+                        memberRole={displayRole}
+                        name={member.name}
+                        size={22}
+                        killed={member.killed}
+                      />
                       {canOpenChat ? (
                         <button
                           type="button"
@@ -74,9 +82,7 @@ export function SwarmMembersPane({ t }: SwarmMembersPaneProps) {
                           {`@${member.name}`}
                         </span>
                       )}
-                      <span className={cx(primitives['pill'], css['rolePill'])}>
-                        {resolveMemberDisplayRole(member)}
-                      </span>
+                      <span className={cx(primitives['pill'], css['rolePill'])}>{displayRole}</span>
                       <span
                         className={cx(primitives['pill'], css['statePill'])}
                         data-state={badgeState}

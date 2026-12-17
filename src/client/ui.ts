@@ -1,3 +1,11 @@
+export {
+  MemberAvatar,
+  MemberAvatarSvg,
+  MemberIdentityTag,
+  type MemberAvatarProps,
+  type MemberAvatarSvgProps,
+  type MemberIdentityTagProps,
+} from './components/MemberAvatar.tsx'
 export { SwarmGlyph } from './components/SwarmIcons.tsx'
 export { SwarmBoardTab } from './features/board/SwarmBoardTab.tsx'
 export { SwarmGraphPanel } from './features/graph/SwarmGraphPanel.tsx'

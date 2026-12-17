@@ -275,9 +275,11 @@ describe('assembleSystemPrompt', () => {
 
     const jsonMatch = protocolText.match(/```json\n([\s\S]*?)\n```/)
     expect(jsonMatch).not.toBeNull()
+    expect(protocolText).toContain('owners')
     const parsedExample = SwarmOverviewViewSchema.parse(JSON.parse(jsonMatch![1]!))
     expect(parsedExample.version).toBe(1)
     expect(parsedExample.threads.length).toBeGreaterThan(0)
+    expect(parsedExample.workstreams[0]?.owners).toEqual(['parser'])
 
     const workerWithOverview = assembleSystemPrompt({
       role: 'worker',

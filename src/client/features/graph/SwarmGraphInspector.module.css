@@ -72,6 +72,21 @@
   border: 1.25px dashed var(--dsw-alias-label-secondary, rgba(148, 163, 184, 0.7));
 }
 
+.legendLineDone,
+.legendLineSignal {
+  display: inline-block;
+  width: 16px;
+  height: 2px;
+}
+
+.legendLineDone {
+  background: var(--swarm-success);
+}
+
+.legendLineSignal {
+  background: var(--swarm-graph-signal);
+}
+
 .allSummaryRow {
   gap: 8px;
 }

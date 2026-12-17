@@ -207,7 +207,14 @@ export function useBoardController({
   const knownSeqs = useMemo(() => new Set(messages.map((msg) => msg.seq)), [messages])
   const channels = useMemo(() => deriveBoardChannels(snapshot, messages), [messages, snapshot])
   const authors = useMemo(() => deriveBoardAuthors(messages), [messages])
-  const annotatedMessages = useMemo(() => annotateBoardMessages(messages), [messages])
+  const membersByLowerName = useMemo(
+    () => new Map(snapshot.members.map((member) => [member.name.toLowerCase(), member])),
+    [snapshot.members],
+  )
+  const annotatedMessages = useMemo(
+    () => annotateBoardMessages(messages, membersByLowerName),
+    [membersByLowerName, messages],
+  )
   const latestPostByAgent = useMemo(() => buildLatestPostByAgentMap(messages), [messages])
   const hasCheckpointPosts = useMemo(
     () => annotatedMessages.some((item) => item.statusTag === '[checkpoint]'),

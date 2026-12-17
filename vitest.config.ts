@@ -27,7 +27,7 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
       include: ['src/**/*.ts', 'src/**/*.tsx'],
-      exclude: ['src/css-modules.d.ts', 'src/markdown.d.ts'],
+      exclude: ['src/css-modules.d.ts', 'src/markdown.d.ts', 'src/svg-raw.d.ts'],
     },
     projects: [
       {

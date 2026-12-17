@@ -2,6 +2,7 @@ import type { DecoratedBoardMessage, SwarmOverviewView, SwarmProjectionSnapshot 
 import { extractLeadingBoardStatusTag } from '@client/domain/board-wake-parser'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import { resolveMemberDisplayRole, resolveMemberDisplayState } from '@client/domain/member-display'
+import { workstreamIdForMember } from '@client/domain/workstream-owners'
 
 export type SwarmWorkstreamState = SwarmOverviewView['workstreams'][number]['state']
 
@@ -23,10 +24,6 @@ export function workstreamStateLocaleKey(state: SwarmWorkstreamState): SwarmLoca
     case 'failed':
       return 'workstream.failed'
   }
-}
-
-export function workstreamIdForMember(name: string): string {
-  return `ws-${name.replace(/[^a-z0-9-]/gu, '-') || 'member'}`
 }
 
 function firstLinePreview(text: string, maxLen = 110): string {
@@ -73,6 +70,7 @@ export function deriveOverviewFromBoard(
       return {
         id: workstreamIdForMember(member.name),
         state,
+        owners: [member.name],
         short: {
           title: `@${member.name}`,
           line,
@@ -83,7 +81,6 @@ export function deriveOverviewFromBoard(
 
   const milestones: DerivedMilestone[] = messages
     .filter((msg) => extractLeadingBoardStatusTag(msg.text).statusTag !== null)
-    .slice(-8)
     .map((msg) => ({
       id: `ms-${String(msg.seq)}`,
       title: `#${String(msg.seq)} @${msg.agent}: ${firstLinePreview(msg.text, 96)}`,

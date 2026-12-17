@@ -1,23 +1,27 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { useMemo } from 'react'
 import type { SwarmLocaleKey } from '@client/domain/locales'
-import { canOpenWorkerChat, colorForBoardAgent } from '@client/domain/member-display'
+import {
+  canOpenWorkerChat,
+  colorForBoardAgent,
+  resolveMemberDisplayRole,
+} from '@client/domain/member-display'
+import { matchWorkstreamOwners } from '@client/domain/workstream-owners'
+import { MemberAvatar, MemberIdentityTag } from '@client/components/MemberAvatar'
 import { cx } from '@client/components/class-names'
 import primitives from '@client/components/primitives.module.css'
 import { useBoardActions, useBoardState } from './BoardViewContext.tsx'
+import { SwarmMilestonesTimeline } from './SwarmMilestonesTimeline.tsx'
 import css from './SwarmOverviewPane.module.css'
-import {
-  deriveOverviewFromBoard,
-  workstreamIdForMember,
-  workstreamStateLocaleKey,
-} from './derived-overview.ts'
+import { deriveOverviewFromBoard, workstreamStateLocaleKey } from './derived-overview.ts'
 
 export interface SwarmOverviewPaneProps {
   readonly t: Translate<SwarmLocaleKey>
 }
 
 export function SwarmOverviewPane({ t }: SwarmOverviewPaneProps) {
-  const { snapshot, messages, overview, knownSeqs, latestPostByAgent } = useBoardState()
+  const { snapshot, messages, annotatedMessages, overview, knownSeqs, latestPostByAgent } =
+    useBoardState()
   const { jumpSeq, onOpenWorkerChat } = useBoardActions()
   const headSeq = snapshot.head
   const isDerived = overview.status === 'empty'
@@ -84,14 +88,13 @@ export function SwarmOverviewPane({ t }: SwarmOverviewPaneProps) {
           <h4 className={css['sectionHeading']}>{t('overview.workstreams')}</h4>
           <div className={cx(primitives['minW0'], css['overviewGrid'])}>
             {effectiveOverview.workstreams.map((ws) => {
-              const normalizedTitle = ws.short.title.replace(/^@/u, '').toLowerCase()
-              const matchedMember =
-                snapshot.members.find(
-                  (m) =>
-                    m.name.toLowerCase() === normalizedTitle ||
-                    workstreamIdForMember(m.name) === ws.id,
-                ) ?? null
-              const dotName = matchedMember?.name ?? (normalizedTitle || ws.id)
+              const matchedOwners = matchWorkstreamOwners(ws, snapshot.members)
+              const singleOwner = matchedOwners.length === 1 ? (matchedOwners[0] ?? null) : null
+              const normalizedTitle = ws.short.title.trim().replace(/^@/u, '').toLowerCase()
+              const showOwnerTags =
+                matchedOwners.length > 1 ||
+                (singleOwner !== null && normalizedTitle !== singleOwner.name.toLowerCase())
+              const dotName = ws.owners?.[0] ?? (normalizedTitle || ws.id)
               const firstRefSeq = ws.refs
                 .map((ref) => /^#(\d+)$/u.exec(ref)?.[1])
                 .find((val): val is string => val !== undefined)
@@ -99,8 +102,8 @@ export function SwarmOverviewPane({ t }: SwarmOverviewPaneProps) {
               const validSeq = seqNum !== null && knownSeqs.has(seqNum) ? seqNum : null
               const canOpenChat =
                 onOpenWorkerChat !== undefined &&
-                matchedMember !== null &&
-                canOpenWorkerChat(matchedMember)
+                singleOwner !== null &&
+                canOpenWorkerChat(singleOwner)
               return (
                 <article key={ws.id} className={cx(primitives['minW0'], css['subCard'])}>
                   <div className={cx(primitives['row'], css['subCardHead'])}>
@@ -111,11 +114,20 @@ export function SwarmOverviewPane({ t }: SwarmOverviewPaneProps) {
                         css['subCardIdentity'],
                       )}
                     >
-                      <span
-                        className={primitives['dot']}
-                        style={{ backgroundColor: colorForBoardAgent(dotName) }}
-                        aria-hidden="true"
-                      />
+                      {singleOwner !== null && !showOwnerTags ? (
+                        <MemberAvatar
+                          memberRole={resolveMemberDisplayRole(singleOwner)}
+                          name={singleOwner.name}
+                          size={18}
+                          killed={singleOwner.killed}
+                        />
+                      ) : matchedOwners.length === 0 ? (
+                        <span
+                          className={primitives['dot']}
+                          style={{ backgroundColor: colorForBoardAgent(dotName) }}
+                          aria-hidden="true"
+                        />
+                      ) : null}
                       <strong className={css['subCardTitle']}>{ws.short.title}</strong>
                     </span>
                     <span
@@ -126,6 +138,19 @@ export function SwarmOverviewPane({ t }: SwarmOverviewPaneProps) {
                     </span>
                   </div>
                   <p className={css['subCardBody']}>{ws.short.line}</p>
+                  {showOwnerTags ? (
+                    <div className={cx(primitives['rowWrap'], css['subCardOwners'])}>
+                      {matchedOwners.map((owner) => (
+                        <MemberIdentityTag
+                          key={owner.name}
+                          memberRole={resolveMemberDisplayRole(owner)}
+                          name={owner.name}
+                          size={16}
+                          killed={owner.killed}
+                        />
+                      ))}
+                    </div>
+                  ) : null}
                   {validSeq !== null || canOpenChat ? (
                     <div className={cx(primitives['rowWrap'], css['subCardActions'])}>
                       {validSeq !== null ? (
@@ -151,7 +176,7 @@ export function SwarmOverviewPane({ t }: SwarmOverviewPaneProps) {
                             primitives['focusRing'],
                             css['subCardActionBtn'],
                           )}
-                          onClick={() => onOpenWorkerChat(matchedMember)}
+                          onClick={() => onOpenWorkerChat(singleOwner)}
                         >
                           {t('overview.openChat')}
                         </button>
@@ -188,17 +213,14 @@ export function SwarmOverviewPane({ t }: SwarmOverviewPaneProps) {
       ) : null}
 
       {effectiveOverview.milestones.length > 0 ? (
-        <section
-          className={cx(primitives['col'], primitives['minW0'], css['overviewSection'])}
-          aria-label={t('overview.milestones')}
-        >
-          <h4 className={css['sectionHeading']}>{t('overview.milestones')}</h4>
-          <ul className={css['simpleList']}>
-            {effectiveOverview.milestones.map((ms) => (
-              <li key={ms.id}>{ms.title}</li>
-            ))}
-          </ul>
-        </section>
+        <SwarmMilestonesTimeline
+          milestones={effectiveOverview.milestones}
+          annotatedMessages={annotatedMessages}
+          members={snapshot.members}
+          knownSeqs={knownSeqs}
+          onJumpSeq={jumpSeq}
+          t={t}
+        />
       ) : null}
 
       {effectiveOverview.risks.length > 0 ? (

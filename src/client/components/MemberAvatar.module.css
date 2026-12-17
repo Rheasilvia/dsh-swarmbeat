@@ -1,0 +1,44 @@
+.wrap {
+  justify-content: center;
+  gap: 5px;
+  border-radius: 999px;
+  box-sizing: border-box;
+  transition-property: transform, opacity;
+  transition-duration: 140ms;
+  transition-timing-function: ease-out;
+}
+
+.tagBar {
+  width: 3px;
+  height: 14px;
+  border-radius: 2px;
+  background: var(--bee-accent, var(--swarm-accent));
+  flex: none;
+}
+
+.killed {
+  opacity: 0.45;
+  filter: grayscale(0.75);
+}
+
+.svg {
+  display: block;
+  flex: none;
+  overflow: visible;
+}
+
+.identityTag {
+  gap: 5px;
+  padding: 2px 7px 2px 5px;
+  border: 1px solid var(--bee-tint-border, var(--swarm-border-2));
+  background: var(--bee-tint-bg, var(--swarm-surface-platform));
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wrap {
+    transition: none;
+  }
+}

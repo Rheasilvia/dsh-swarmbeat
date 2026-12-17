@@ -1,7 +1,19 @@
 import { useCallback, useEffect, useMemo, useReducer } from 'react'
-import type { DecoratedBoardMessage, SwarmGraphSnapshot, SwarmProjectionSnapshot } from '@shared'
+import type {
+  DecoratedBoardMessage,
+  SwarmGraphSnapshot,
+  SwarmOverviewView,
+  SwarmProjectionSnapshot,
+} from '@shared'
 import { useResolvedUiPreferences } from '@client/hooks/useUiPreferences'
 import type { GraphUiPreferences, UiPreferencesStore } from '@client/state/preferences'
+import {
+  clampCursor,
+  graphReplayReducer,
+  INITIAL_REPLAY_STATE,
+  type SelectedGraphEdgeKey,
+  type SelectedHiveGroup,
+} from './replay-state.ts'
 import {
   computeReplayStepDelayMs,
   deriveGraphTimeline,
@@ -10,147 +22,13 @@ import {
   type GraphTimelineSnapshot,
 } from './timeline.ts'
 
-export interface SelectedGraphEdgeKey {
-  readonly from: string
-  readonly to: string
-  readonly kind: 'mention' | 'all'
-}
-
-type PlaybackState =
-  | { readonly kind: 'live' }
-  | {
-      readonly kind: 'scrub'
-      readonly cursor: number
-      readonly playing: boolean
-      readonly paused: boolean
-    }
-
-type SelectionState =
-  | { readonly kind: 'none' }
-  | { readonly kind: 'node'; readonly nodeId: string }
-  | { readonly kind: 'edge'; readonly edge: SelectedGraphEdgeKey }
-
-interface GraphReplayState {
-  readonly playback: PlaybackState
-  readonly selection: SelectionState
-}
-
-type GraphReplayAction =
-  | { readonly type: 'toStart' }
-  | { readonly type: 'prevStep'; readonly totalPosts: number }
-  | { readonly type: 'togglePlay'; readonly totalPosts: number }
-  | { readonly type: 'tickAdvance'; readonly totalPosts: number }
-  | { readonly type: 'scrub'; readonly cursor: number }
-  | { readonly type: 'goLive' }
-  | { readonly type: 'toggleNode'; readonly nodeId: string }
-  | { readonly type: 'toggleEdge'; readonly edge: SelectedGraphEdgeKey }
-
-const INITIAL_REPLAY_STATE: GraphReplayState = {
-  playback: { kind: 'live' },
-  selection: { kind: 'none' },
-}
-
-function clampCursor(value: number, totalPosts: number): number {
-  return Math.max(0, Math.min(totalPosts, value))
-}
-
-function graphReplayReducer(state: GraphReplayState, action: GraphReplayAction): GraphReplayState {
-  switch (action.type) {
-    case 'toStart':
-      return {
-        ...state,
-        playback: { kind: 'scrub', cursor: 0, playing: false, paused: false },
-      }
-    case 'prevStep': {
-      const current =
-        state.playback.kind === 'live'
-          ? action.totalPosts
-          : clampCursor(state.playback.cursor, action.totalPosts)
-      return {
-        ...state,
-        playback: {
-          kind: 'scrub',
-          cursor: Math.max(0, current - 1),
-          playing: false,
-          paused: false,
-        },
-      }
-    }
-    case 'togglePlay': {
-      if (action.totalPosts === 0) return state
-      if (state.playback.kind === 'live') {
-        return {
-          ...state,
-          playback: { kind: 'scrub', cursor: 0, playing: true, paused: false },
-        }
-      }
-      const current = clampCursor(state.playback.cursor, action.totalPosts)
-      if (state.playback.playing && current < action.totalPosts) {
-        return {
-          ...state,
-          playback: { kind: 'scrub', cursor: current, playing: false, paused: true },
-        }
-      }
-      return {
-        ...state,
-        playback: {
-          kind: 'scrub',
-          cursor: current >= action.totalPosts ? 0 : current,
-          playing: true,
-          paused: false,
-        },
-      }
-    }
-    case 'tickAdvance': {
-      if (state.playback.kind !== 'scrub' || !state.playback.playing) return state
-      const nextCursor = clampCursor(state.playback.cursor, action.totalPosts) + 1
-      if (nextCursor >= action.totalPosts) {
-        return {
-          ...state,
-          playback: { kind: 'live' },
-        }
-      }
-      return {
-        ...state,
-        playback: { kind: 'scrub', cursor: nextCursor, playing: true, paused: false },
-      }
-    }
-    case 'scrub':
-      return {
-        ...state,
-        playback: { kind: 'scrub', cursor: action.cursor, playing: false, paused: false },
-      }
-    case 'goLive':
-      return {
-        ...state,
-        playback: { kind: 'live' },
-      }
-    case 'toggleNode':
-      return {
-        ...state,
-        selection:
-          state.selection.kind === 'node' && state.selection.nodeId === action.nodeId
-            ? { kind: 'none' }
-            : { kind: 'node', nodeId: action.nodeId },
-      }
-    case 'toggleEdge':
-      return {
-        ...state,
-        selection:
-          state.selection.kind === 'edge' &&
-          state.selection.edge.from === action.edge.from &&
-          state.selection.edge.to === action.edge.to &&
-          state.selection.edge.kind === action.edge.kind
-            ? { kind: 'none' }
-            : { kind: 'edge', edge: action.edge },
-      }
-  }
-}
+export type { SelectedGraphEdgeKey, SelectedHiveGroup }
 
 export interface UseGraphReplayOptions {
   readonly snapshot: SwarmProjectionSnapshot | null
   readonly messages: readonly DecoratedBoardMessage[]
   readonly graph: SwarmGraphSnapshot
+  readonly overview?: SwarmOverviewView | null
   readonly prefsStore?: UiPreferencesStore
 }
 
@@ -165,23 +43,28 @@ export interface UseGraphReplayResult {
   readonly timeline: GraphTimelineSnapshot
   readonly selectedNodeId: string | null
   readonly selectedEdge: SelectedGraphEdgeKey | null
+  readonly selectedGroupId: string | null
+  readonly selectedGroupTitle: string | null
   readonly previewPost: DecoratedBoardMessage | null
   readonly targetAgent: string | null
   readonly durationText: string
   readonly countPrefix: string
   readonly toStart: () => void
   readonly prevStep: () => void
+  readonly nextStep: () => void
   readonly togglePlay: () => void
   readonly scrub: (cursor: number) => void
   readonly goLive: () => void
   readonly selectNode: (nodeId: string) => void
   readonly selectEdge: (edge: GraphTimelineEdge) => void
+  readonly selectGroup: (group: SelectedHiveGroup) => void
 }
 
 export function useGraphReplay({
   snapshot,
   messages,
   graph,
+  overview = null,
   prefsStore,
 }: UseGraphReplayOptions): UseGraphReplayResult {
   const [replayState, dispatch] = useReducer(graphReplayReducer, INITIAL_REPLAY_STATE)
@@ -232,12 +115,25 @@ export function useGraphReplay({
         cursorIndex: effectiveCursor,
         hideInactive: graphPrefs.hideInactive,
         expandAll: graphPrefs.expandAll,
+        overview,
       }),
-    [effectiveCursor, graph, graphPrefs.expandAll, graphPrefs.hideInactive, messages, snapshot],
+    [
+      effectiveCursor,
+      graph,
+      graphPrefs.expandAll,
+      graphPrefs.hideInactive,
+      messages,
+      overview,
+      snapshot,
+    ],
   )
 
   const selectedNodeId = replayState.selection.kind === 'node' ? replayState.selection.nodeId : null
   const selectedEdge = replayState.selection.kind === 'edge' ? replayState.selection.edge : null
+  const selectedGroup = replayState.selection.kind === 'group' ? replayState.selection.group : null
+  const activeGroup = graphPrefs.viewMode === 'hive' ? selectedGroup : null
+  const selectedGroupId = activeGroup?.groupId ?? null
+  const selectedGroupTitle = activeGroup?.title ?? null
 
   const previewPost = useMemo(() => {
     const visibleSlice = messages.slice(0, effectiveCursor)
@@ -260,8 +156,19 @@ export function useGraphReplay({
         }
       }
     }
+    if (activeGroup !== null) {
+      const memberSet = new Set(activeGroup.memberIds.map((id) => id.toLowerCase()))
+      for (let idx = visibleSlice.length - 1; idx >= 0; idx -= 1) {
+        const candidate = visibleSlice[idx]
+        if (candidate !== undefined && memberSet.has(candidate.agent.toLowerCase())) {
+          return candidate
+        }
+      }
+      return null
+    }
     return timeline.currentPost
   }, [
+    activeGroup,
     effectiveCursor,
     messages,
     selectedEdge,
@@ -273,6 +180,10 @@ export function useGraphReplay({
   const toStart = useCallback(() => dispatch({ type: 'toStart' }), [])
   const prevStep = useCallback(
     () => dispatch({ type: 'prevStep', totalPosts: messages.length }),
+    [messages.length],
+  )
+  const nextStep = useCallback(
+    () => dispatch({ type: 'nextStep', totalPosts: messages.length }),
     [messages.length],
   )
   const togglePlay = useCallback(
@@ -288,6 +199,10 @@ export function useGraphReplay({
       edge: { from: edge.from, to: edge.to, kind: edge.kind },
     })
   }, [])
+  const selectGroup = useCallback(
+    (group: SelectedHiveGroup) => dispatch({ type: 'toggleGroup', group }),
+    [],
+  )
 
   const durationText = formatDurationSpan(timeline.spanMs)
   const countPrefix =
@@ -299,7 +214,19 @@ export function useGraphReplay({
     selectedNodeId !== null
       ? (timeline.nodes.find((node) => node.id === selectedNodeId)?.displayName ?? selectedNodeId)
       : null
-  const targetAgent = selectedNodeDisplayName ?? previewPost?.agent ?? null
+  const singleGroupMember =
+    activeGroup !== null && activeGroup.memberIds.length === 1
+      ? (activeGroup.memberIds[0] ?? null)
+      : null
+  const singleGroupDisplayName =
+    singleGroupMember !== null
+      ? (timeline.nodes.find((node) => node.id === singleGroupMember)?.displayName ??
+        singleGroupMember)
+      : null
+  const targetAgent =
+    activeGroup !== null
+      ? singleGroupDisplayName
+      : (selectedNodeDisplayName ?? previewPost?.agent ?? null)
 
   return {
     graphPrefs,
@@ -312,16 +239,20 @@ export function useGraphReplay({
     timeline,
     selectedNodeId,
     selectedEdge,
+    selectedGroupId,
+    selectedGroupTitle,
     previewPost,
     targetAgent,
     durationText,
     countPrefix,
     toStart,
     prevStep,
+    nextStep,
     togglePlay,
     scrub,
     goLive,
     selectNode,
     selectEdge,
+    selectGroup,
   }
 }

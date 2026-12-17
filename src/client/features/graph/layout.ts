@@ -1,8 +1,30 @@
+import { colorScaleForMember } from '@client/domain/member-display'
 import type { GraphTimelineNode } from './timeline.ts'
 
-export const GRAPH_SVG_WIDTH = 640
-export const GRAPH_SVG_HEIGHT = 340
-export const GRAPH_PILL_HEIGHT = 30
+export const GRAPH_PILL_HEIGHT = 32
+
+export interface Point2D {
+  readonly x: number
+  readonly y: number
+}
+
+export interface ViewBoxRect {
+  readonly x: number
+  readonly y: number
+  readonly width: number
+  readonly height: number
+}
+
+export interface SectorArc {
+  readonly id: string
+  readonly label: string
+  readonly startAngle: number
+  readonly endAngle: number
+  readonly innerR: number
+  readonly outerR: number
+  readonly color: string
+  readonly isFullCircle: boolean
+}
 
 export interface PositionedGraphNode {
   readonly node: GraphTimelineNode
@@ -10,129 +32,234 @@ export interface PositionedGraphNode {
   readonly y: number
   readonly width: number
   readonly height: number
+  readonly ring: number
 }
 
-export interface GraphEdgeGeometry {
-  readonly path: string
-  readonly labelX: number
-  readonly labelY: number
+export interface LayoutResult {
+  readonly positions: ReadonlyMap<string, PositionedGraphNode>
+  readonly viewBox: ViewBoxRect
+  readonly sectors: readonly SectorArc[]
+  readonly outerRingR: number
 }
 
-function computePillWidth(label: string): number {
-  return Math.max(88, Math.min(176, 40 + label.length * 7.2))
+interface SectorGroup {
+  readonly id: string
+  readonly label: string
+  readonly nodes: GraphTimelineNode[]
+}
+
+export function computePillWidth(label: string): number {
+  return Math.max(102, Math.min(188, 54 + label.length * 7.2))
+}
+
+function applyOffset(
+  id: string,
+  baseX: number,
+  baseY: number,
+  offsets: Readonly<Record<string, Point2D>>,
+): Point2D {
+  const delta = offsets[id]
+  if (delta === undefined) return { x: baseX, y: baseY }
+  return { x: baseX + delta.x, y: baseY + delta.y }
+}
+
+function maxPillWidth(nodes: readonly GraphTimelineNode[]): number {
+  let maxW = 102
+  for (const node of nodes) {
+    maxW = Math.max(maxW, computePillWidth(node.displayName))
+  }
+  return maxW
+}
+
+function computeDynamicViewBox(
+  positions: ReadonlyMap<string, PositionedGraphNode>,
+  sectors: readonly SectorArc[],
+  minHalfW: number,
+  minHalfH: number,
+): ViewBoxRect {
+  let minX = -minHalfW
+  let maxX = minHalfW
+  let minY = -minHalfH
+  let maxY = minHalfH
+  const nodeMargin = 56
+  for (const pos of positions.values()) {
+    minX = Math.min(minX, pos.x - pos.width / 2 - nodeMargin)
+    maxX = Math.max(maxX, pos.x + pos.width / 2 + nodeMargin)
+    minY = Math.min(minY, pos.y - pos.height / 2 - nodeMargin)
+    maxY = Math.max(maxY, pos.y + pos.height / 2 + nodeMargin)
+  }
+  const sectorMargin = 28
+  for (const sector of sectors) {
+    minX = Math.min(minX, -sector.outerR - sectorMargin)
+    maxX = Math.max(maxX, sector.outerR + sectorMargin)
+    minY = Math.min(minY, -sector.outerR - sectorMargin)
+    maxY = Math.max(maxY, sector.outerR + sectorMargin)
+  }
+  return {
+    x: minX,
+    y: minY,
+    width: maxX - minX,
+    height: maxY - minY,
+  }
+}
+
+function placeArcNodes(
+  list: readonly GraphTimelineNode[],
+  startAngle: number,
+  span: number,
+  radius: number,
+  ring: number,
+  offsets: Readonly<Record<string, Point2D>>,
+  positions: Map<string, PositionedGraphNode>,
+): void {
+  list.forEach((node, idx) => {
+    const angle = startAngle + ((idx + 0.5) / list.length) * span
+    const pt = applyOffset(node.id, Math.cos(angle) * radius, Math.sin(angle) * radius, offsets)
+    positions.set(node.id, {
+      node,
+      x: pt.x,
+      y: pt.y,
+      width: computePillWidth(node.displayName),
+      height: GRAPH_PILL_HEIGHT,
+      ring,
+    })
+  })
+}
+
+export function describeSectorPath(sector: SectorArc): string {
+  const x0 = Math.cos(sector.startAngle) * sector.outerR
+  const y0 = Math.sin(sector.startAngle) * sector.outerR
+  const x1 = Math.cos(sector.endAngle) * sector.outerR
+  const y1 = Math.sin(sector.endAngle) * sector.outerR
+  const x2 = Math.cos(sector.endAngle) * sector.innerR
+  const y2 = Math.sin(sector.endAngle) * sector.innerR
+  const x3 = Math.cos(sector.startAngle) * sector.innerR
+  const y3 = Math.sin(sector.startAngle) * sector.innerR
+  const large = sector.endAngle - sector.startAngle > Math.PI ? 1 : 0
+  return [
+    `M ${x0.toFixed(1)} ${y0.toFixed(1)}`,
+    `A ${sector.outerR.toFixed(1)} ${sector.outerR.toFixed(1)} 0 ${String(large)} 1 ${x1.toFixed(1)} ${y1.toFixed(1)}`,
+    `L ${x2.toFixed(1)} ${y2.toFixed(1)}`,
+    `A ${sector.innerR.toFixed(1)} ${sector.innerR.toFixed(1)} 0 ${String(large)} 0 ${x3.toFixed(1)} ${y3.toFixed(1)}`,
+    'Z',
+  ].join(' ')
+}
+
+export function describeFullAnnulusPath(innerR: number, outerR: number): string {
+  const rOut = outerR.toFixed(1)
+  const rIn = innerR.toFixed(1)
+  return [
+    `M ${rOut} 0`,
+    `A ${rOut} ${rOut} 0 1 0 -${rOut} 0`,
+    `A ${rOut} ${rOut} 0 1 0 ${rOut} 0`,
+    `M ${rIn} 0`,
+    `A ${rIn} ${rIn} 0 1 1 -${rIn} 0`,
+    `A ${rIn} ${rIn} 0 1 1 ${rIn} 0`,
+    'Z',
+  ].join(' ')
 }
 
 export function layoutNodes(
   nodes: readonly GraphTimelineNode[],
-): ReadonlyMap<string, PositionedGraphNode> {
-  const map = new Map<string, PositionedGraphNode>()
-  if (nodes.length === 0) return map
+  offsets: Readonly<Record<string, Point2D>> = {},
+): LayoutResult {
+  const positions = new Map<string, PositionedGraphNode>()
+  if (nodes.length === 0) {
+    return {
+      positions,
+      viewBox: { x: -320, y: -180, width: 640, height: 360 },
+      sectors: [],
+      outerRingR: 160,
+    }
+  }
+
   const coordinator = nodes.find((n) => n.role === 'coordinator') ?? nodes[0]
   const others = nodes.filter((n) => n !== coordinator)
 
+  let coordHalfW = 51
   if (coordinator !== undefined) {
-    map.set(coordinator.id, {
+    const coordW = computePillWidth(coordinator.displayName)
+    coordHalfW = coordW / 2
+    const pt = applyOffset(coordinator.id, 0, 0, offsets)
+    positions.set(coordinator.id, {
       node: coordinator,
-      x: GRAPH_SVG_WIDTH / 2,
-      y: others.length === 0 ? GRAPH_SVG_HEIGHT / 2 : 62,
-      width: computePillWidth(coordinator.displayName),
+      x: pt.x,
+      y: pt.y,
+      width: coordW,
       height: GRAPH_PILL_HEIGHT,
+      ring: 0,
     })
   }
 
-  if (others.length === 1 && others[0] !== undefined) {
-    map.set(others[0].id, {
-      node: others[0],
-      x: GRAPH_SVG_WIDTH / 2,
-      y: 238,
-      width: computePillWidth(others[0].displayName),
-      height: GRAPH_PILL_HEIGHT,
-    })
-    return map
+  if (others.length === 0) {
+    return {
+      positions,
+      viewBox: computeDynamicViewBox(positions, [], 240, 140),
+      sectors: [],
+      outerRingR: 140,
+    }
   }
 
-  if (others.length === 2 && others[0] !== undefined && others[1] !== undefined) {
-    map.set(others[0].id, {
-      node: others[0],
-      x: 150,
-      y: 224,
-      width: computePillWidth(others[0].displayName),
-      height: GRAPH_PILL_HEIGHT,
-    })
-    map.set(others[1].id, {
-      node: others[1],
-      x: 490,
-      y: 224,
-      width: computePillWidth(others[1].displayName),
-      height: GRAPH_PILL_HEIGHT,
-    })
-    return map
+  const groupsMap = new Map<string, SectorGroup>()
+  for (const node of others) {
+    const id = node.workstreamId ?? `ch-${node.channel}`
+    const label = node.workstreamLabel ?? `#${node.channel}`
+    const existing = groupsMap.get(id)
+    if (existing !== undefined) {
+      existing.nodes.push(node)
+    } else {
+      groupsMap.set(id, { id, label, nodes: [node] })
+    }
   }
 
-  const cx = GRAPH_SVG_WIDTH / 2
-  const cy = 188
-  const rx = 220
-  const ry = 104
-  others.forEach((node, idx) => {
-    const ratio = others.length === 1 ? 0.5 : idx / (others.length - 1)
-    const angle = Math.PI * 0.92 - ratio * (Math.PI * 0.84)
-    const x = cx + Math.cos(angle) * rx
-    const y = cy + Math.sin(angle) * ry
-    map.set(node.id, {
-      node,
-      x,
-      y,
-      width: computePillWidth(node.displayName),
-      height: GRAPH_PILL_HEIGHT,
-    })
-  })
-  return map
-}
+  const entries = [...groupsMap.values()]
+  const isSingleSector = entries.length === 1
+  const wedgeGap = entries.length > 1 ? Math.min(0.16, Math.PI / entries.length) : 0
+  const availableAngle = Math.PI * 2 - wedgeGap * entries.length
+  const maxW = maxPillWidth(others)
+  const hasBigSector = entries.some((entry) => entry.nodes.length > 5)
+  const baseR = Math.max(
+    175,
+    coordHalfW + maxW / 2 + 40,
+    (others.length * (maxW + 26)) / (2 * Math.PI),
+  )
+  const innerArcR = baseR
+  const outerArcR = hasBigSector ? baseR + 82 : baseR
 
-function boundaryIntersection(
-  center: {
-    readonly x: number
-    readonly y: number
-    readonly width: number
-    readonly height: number
-  },
-  target: { readonly x: number; readonly y: number },
-  padding = 4,
-): { readonly x: number; readonly y: number } {
-  const dx = target.x - center.x
-  const dy = target.y - center.y
-  const halfW = center.width / 2 + padding
-  const halfH = center.height / 2 + padding
-  if (dx === 0 && dy === 0) return { x: center.x, y: center.y }
-  const tx = dx !== 0 ? halfW / Math.abs(dx) : Number.POSITIVE_INFINITY
-  const ty = dy !== 0 ? halfH / Math.abs(dy) : Number.POSITIVE_INFINITY
-  const t = Math.min(tx, ty, 1)
+  const sectors: SectorArc[] = []
+  let cursorAngle = -Math.PI / 2
+
+  for (const entry of entries) {
+    const list = entry.nodes
+    const span = availableAngle * (list.length / others.length)
+    const startAngle = cursorAngle
+    const endAngle = cursorAngle + span
+    sectors.push({
+      id: entry.id,
+      label: entry.label,
+      startAngle,
+      endAngle,
+      innerR: Math.max(92, innerArcR - 46),
+      outerR: (list.length > 5 ? outerArcR : innerArcR) + 52,
+      color: colorScaleForMember(entry.label).accent,
+      isFullCircle: isSingleSector,
+    })
+
+    if (list.length > 5) {
+      const innerCount = Math.ceil(list.length / 2)
+      placeArcNodes(list.slice(0, innerCount), startAngle, span, innerArcR, 1, offsets, positions)
+      placeArcNodes(list.slice(innerCount), startAngle, span, outerArcR, 2, offsets, positions)
+    } else {
+      placeArcNodes(list, startAngle, span, innerArcR, 1, offsets, positions)
+    }
+
+    cursorAngle = endAngle + wedgeGap
+  }
+
   return {
-    x: center.x + dx * t,
-    y: center.y + dy * t,
-  }
-}
-
-export function formatEdgeGeometry(
-  from: PositionedGraphNode,
-  to: PositionedGraphNode,
-  hasReciprocal: boolean,
-): GraphEdgeGeometry {
-  const dx = to.x - from.x
-  const dy = to.y - from.y
-  const dist = Math.hypot(dx, dy) || 1
-  const nx = -dy / dist
-  const ny = dx / dist
-  const offset = hasReciprocal ? 30 : 12
-  const qx = (from.x + to.x) / 2 + nx * offset
-  const qy = (from.y + to.y) / 2 + ny * offset
-  const start = boundaryIntersection(from, { x: qx, y: qy }, 3)
-  const end = boundaryIntersection(to, { x: qx, y: qy }, 5)
-  const labelX = 0.25 * start.x + 0.5 * qx + 0.25 * end.x
-  const labelY = 0.25 * start.y + 0.5 * qy + 0.25 * end.y
-  return {
-    path: `M ${start.x.toFixed(1)} ${start.y.toFixed(1)} Q ${qx.toFixed(1)} ${qy.toFixed(1)} ${end.x.toFixed(1)} ${end.y.toFixed(1)}`,
-    labelX,
-    labelY,
+    positions,
+    viewBox: computeDynamicViewBox(positions, sectors, outerArcR + 90, outerArcR + 90),
+    sectors,
+    outerRingR: outerArcR,
   }
 }

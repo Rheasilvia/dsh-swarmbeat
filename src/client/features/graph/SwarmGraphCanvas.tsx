@@ -1,14 +1,21 @@
-import { memo, useId, useMemo, useState, type CSSProperties } from 'react'
+import { memo, useId, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { isCoordinatorMember } from '@shared'
+import { MemberAvatarSvg } from '@client/components/MemberAvatar'
+import { cx } from '@client/components/class-names'
 import { resolveMemberDisplayRole, resolveMemberDisplayState } from '@client/domain/member-display'
 import { EdgeSignal, NodeSignal } from './GraphMessageSignal.tsx'
 import signal from './GraphMessageSignal.module.css'
 import css from './SwarmGraphCanvas.module.css'
-import { formatEdgeGeometry, GRAPH_SVG_HEIGHT, GRAPH_SVG_WIDTH, layoutNodes } from './layout.ts'
+import { describeFullAnnulusPath, describeSectorPath, layoutNodes, type Point2D } from './layout.ts'
+import { routeEdges } from './routing.ts'
 import type { GraphTimelineEdge, GraphTimelineNode, GraphTimelineSnapshot } from './timeline.ts'
 import type { SelectedGraphEdgeKey } from './useGraphReplay.ts'
+import { useNodeDrag } from './useNodeDrag.ts'
 
 export interface SwarmGraphCanvasProps {
+  readonly swarmId: string | null
   readonly timeline: GraphTimelineSnapshot
+  readonly dragOffsets: Readonly<Record<string, Point2D>>
   readonly signalDurationMs: number
   readonly paused: boolean
   readonly fast: boolean
@@ -16,6 +23,7 @@ export interface SwarmGraphCanvasProps {
   readonly selectedEdge: SelectedGraphEdgeKey | null
   readonly canvasLabel: string
   readonly edgeLabelPrefix: string
+  readonly onMoveNode: (nodeId: string, offset: Point2D) => void
   readonly onSelectNode: (nodeId: string) => void
   readonly onSelectEdge: (edge: GraphTimelineEdge) => void
 }
@@ -36,7 +44,9 @@ function dotClassForNode(node: GraphTimelineNode): string | undefined {
 }
 
 export const SwarmGraphCanvas = memo(function SwarmGraphCanvas({
+  swarmId,
   timeline: { nodes, edges, currentPost },
+  dragOffsets,
   signalDurationMs,
   paused,
   fast,
@@ -44,11 +54,16 @@ export const SwarmGraphCanvas = memo(function SwarmGraphCanvas({
   selectedEdge,
   canvasLabel,
   edgeLabelPrefix,
+  onMoveNode,
   onSelectNode,
   onSelectEdge,
 }: SwarmGraphCanvasProps) {
   const markerId = useId()
+  const svgRef = useRef<SVGSVGElement | null>(null)
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null)
+  const [focusedNodeId, setFocusedNodeId] = useState<string | null>(null)
+  const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null)
+  const [focusedEdgeId, setFocusedEdgeId] = useState<string | null>(null)
 
   const sender = currentPost?.agent.toLowerCase()
   const { currentEdges, recipients } = useMemo(() => {
@@ -61,17 +76,42 @@ export const SwarmGraphCanvas = memo(function SwarmGraphCanvas({
     }
     return { currentEdges, recipients }
   }, [edges, currentPost?.seq, sender])
-  const layout = useMemo(() => layoutNodes(nodes), [nodes])
-  const pairKeys = useMemo(
-    () => new Set(edges.map((edge) => `${edge.from}\u0000${edge.to}`)),
-    [edges],
+  const layout = useMemo(() => layoutNodes(nodes, dragOffsets), [dragOffsets, nodes])
+  const { positions, viewBox: computedViewBox, sectors, outerRingR } = layout
+  const {
+    activeViewBox: viewBox,
+    draggingNodeId,
+    handleNodePointerDown,
+    handleSvgPointerMove,
+    handleSvgPointerUp,
+    handleSvgPointerCancel,
+    handleNodeClick,
+  } = useNodeDrag({
+    svgRef,
+    swarmId,
+    computedViewBox,
+    dragOffsets,
+    onMoveNode,
+    onSelectNode,
+  })
+  const coordinatorId = useMemo(
+    () =>
+      (
+        nodes.find((node) => isCoordinatorMember({ name: node.displayName, role: node.role })) ??
+        nodes[0]
+      )?.id,
+    [nodes],
+  )
+  const routedEdges = useMemo(
+    () => routeEdges(positions, edges, coordinatorId, outerRingR),
+    [coordinatorId, edges, outerRingR, positions],
   )
   const displayNames = useMemo(
     () => new Map(nodes.map((node) => [node.id, node.displayName])),
     [nodes],
   )
 
-  const focusNodeId = hoveredNodeId ?? selectedNodeId
+  const focusNodeId = hoveredNodeId ?? focusedNodeId ?? selectedNodeId
   const connectedToFocus = useMemo(() => {
     if (focusNodeId === null) return new Set<string>()
     const set = new Set<string>([focusNodeId])
@@ -85,12 +125,17 @@ export const SwarmGraphCanvas = memo(function SwarmGraphCanvas({
   return (
     <div className={css['canvasWrap']}>
       <svg
+        ref={svgRef}
         aria-label={canvasLabel}
-        viewBox={`0 0 ${String(GRAPH_SVG_WIDTH)} ${String(GRAPH_SVG_HEIGHT)}`}
-        className={`${css['svg']} ${signal['canvas']}`}
+        viewBox={`${viewBox.x.toFixed(1)} ${viewBox.y.toFixed(1)} ${viewBox.width.toFixed(1)} ${viewBox.height.toFixed(1)}`}
+        className={cx(css['svg'], signal['canvas'])}
+        data-dragging={draggingNodeId !== null ? 'true' : undefined}
         data-paused={paused || undefined}
         data-fast={fast || undefined}
         style={{ '--signal-duration': `${String(signalDurationMs)}ms` } as CSSProperties}
+        onPointerMove={handleSvgPointerMove}
+        onPointerUp={handleSvgPointerUp}
+        onPointerCancel={handleSvgPointerCancel}
       >
         <title>{canvasLabel}</title>
         <defs>
@@ -109,12 +154,41 @@ export const SwarmGraphCanvas = memo(function SwarmGraphCanvas({
           ))}
         </defs>
 
-        {edges.map((edge) => {
-          const fromPos = layout.get(edge.from)
-          const toPos = layout.get(edge.to)
-          if (fromPos === undefined || toPos === undefined) return null
-          const hasReciprocal = pairKeys.has(`${edge.to}\u0000${edge.from}`)
-          const geom = formatEdgeGeometry(fromPos, toPos, hasReciprocal)
+        {sectors.map((sector) => {
+          const labelAngle = sector.isFullCircle
+            ? -Math.PI / 2
+            : (sector.startAngle + sector.endAngle) / 2
+          const labelR = sector.outerR - 14
+          return (
+            <g key={sector.id} data-testid={`swarm-graph-sector-${sector.id}`}>
+              <path
+                d={
+                  sector.isFullCircle
+                    ? describeFullAnnulusPath(sector.innerR, sector.outerR)
+                    : describeSectorPath(sector)
+                }
+                fill={sector.color}
+                fillOpacity={0.07}
+                fillRule={sector.isFullCircle ? 'evenodd' : undefined}
+                stroke={sector.color}
+                strokeOpacity={0.28}
+                strokeDasharray="4 4"
+              />
+              <text
+                x={Math.cos(labelAngle) * labelR}
+                y={Math.sin(labelAngle) * labelR}
+                textAnchor="middle"
+                className={css['sectorLabel']}
+              >
+                {sector.label}
+              </text>
+            </g>
+          )
+        })}
+
+        {routedEdges.map((geom) => {
+          const { edge } = geom
+          const edgeId = `${edge.from}->${edge.to}:${edge.kind}`
           const carrying = currentEdges.has(edge)
           const strokeWidth = 1.25 + Math.min(2.6, (edge.count - 1) * 0.55)
           const isSelectedEdge =
@@ -122,18 +196,20 @@ export const SwarmGraphCanvas = memo(function SwarmGraphCanvas({
             selectedEdge.from === edge.from &&
             selectedEdge.to === edge.to &&
             selectedEdge.kind === edge.kind
+          const isHoveredEdge = hoveredEdgeId === edgeId || focusedEdgeId === edgeId
           const isFocusActive =
             isSelectedEdge ||
+            isHoveredEdge ||
             (focusNodeId !== null && (edge.from === focusNodeId || edge.to === focusNodeId))
           const dimmed =
             (focusNodeId !== null && !isFocusActive) || (selectedEdge !== null && !isSelectedEdge)
-          const showCount = edge.count > 1 || isFocusActive
+          const showCount = carrying || isFocusActive || isSelectedEdge || isHoveredEdge
           const fromLabel = displayNames.get(edge.from) ?? edge.from
           const toLabel = displayNames.get(edge.to) ?? edge.to
 
           return (
             <g
-              key={`${edge.from}->${edge.to}:${edge.kind}`}
+              key={edgeId}
               role="graphics-symbol"
               tabIndex={0}
               aria-current={isSelectedEdge ? 'true' : undefined}
@@ -144,6 +220,10 @@ export const SwarmGraphCanvas = memo(function SwarmGraphCanvas({
               data-selected={isSelectedEdge ? 'true' : undefined}
               data-dimmed={dimmed ? 'true' : undefined}
               data-testid={`swarm-graph-edge-${edge.from}-${edge.to}`}
+              onMouseEnter={() => setHoveredEdgeId(edgeId)}
+              onMouseLeave={() => setHoveredEdgeId((prev) => (prev === edgeId ? null : prev))}
+              onFocus={() => setFocusedEdgeId(edgeId)}
+              onBlur={() => setFocusedEdgeId((prev) => (prev === edgeId ? null : prev))}
               onClick={() => onSelectEdge(edge)}
               onKeyDown={(event) => {
                 if (event.key === 'Enter' || event.key === ' ') {
@@ -193,7 +273,7 @@ export const SwarmGraphCanvas = memo(function SwarmGraphCanvas({
         })}
 
         {nodes.map((node) => {
-          const pos = layout.get(node.id)
+          const pos = positions.get(node.id)
           if (pos === undefined) return null
           const active =
             focusNodeId !== null
@@ -203,29 +283,41 @@ export const SwarmGraphCanvas = memo(function SwarmGraphCanvas({
                 : false
           const dimmed = (focusNodeId !== null && !active) || (selectedEdge !== null && !active)
           const isSelected = selectedNodeId === node.id
+          const displayRole = resolveMemberDisplayRole({ name: node.displayName, role: node.role })
+          const displayState = resolveMemberDisplayState(node)
           const dotClass = dotClassForNode(node)
           const rx = pos.x - pos.width / 2
           const ry = pos.y - pos.height / 2
+          const isCoordinator = isCoordinatorMember({ name: node.displayName, role: node.role })
+          const maxChars = Math.max(8, Math.floor((pos.width - 46) / 7.2))
+          const pillLabel =
+            node.displayName.length > maxChars
+              ? `${node.displayName.slice(0, maxChars - 1)}…`
+              : node.displayName
 
           return (
             <g
               key={node.id}
               role="graphics-symbol"
               aria-current={isSelected ? 'true' : undefined}
-              aria-label={`@${node.displayName} (${resolveMemberDisplayRole({ name: node.displayName, role: node.role })}, ${resolveMemberDisplayState(node)})`}
+              aria-label={`@${node.displayName} (${displayRole}, ${displayState})`}
               data-testid={`swarm-graph-node-${node.id}`}
+              data-coord={isCoordinator ? 'true' : undefined}
+              data-sending={node.id === sender ? 'true' : undefined}
               data-active={active ? 'true' : undefined}
               data-selected={isSelected ? 'true' : undefined}
               data-dimmed={dimmed ? 'true' : undefined}
               data-killed={node.killed ? 'true' : undefined}
               data-no-mention={node.postedWithoutMention ? 'true' : undefined}
+              data-dragging={draggingNodeId === node.id ? 'true' : undefined}
               className={css['nodeGroup']}
               tabIndex={0}
               onMouseEnter={() => setHoveredNodeId(node.id)}
-              onMouseLeave={() => setHoveredNodeId(null)}
-              onFocus={() => setHoveredNodeId(node.id)}
-              onBlur={() => setHoveredNodeId(null)}
-              onClick={() => onSelectNode(node.id)}
+              onMouseLeave={() => setHoveredNodeId((prev) => (prev === node.id ? null : prev))}
+              onFocus={() => setFocusedNodeId(node.id)}
+              onBlur={() => setFocusedNodeId((prev) => (prev === node.id ? null : prev))}
+              onPointerDown={(event) => handleNodePointerDown(node.id, event)}
+              onClick={() => handleNodeClick(node.id)}
               onKeyDown={(event) => {
                 if (event.key === 'Enter' || event.key === ' ') {
                   event.preventDefault()
@@ -233,6 +325,7 @@ export const SwarmGraphCanvas = memo(function SwarmGraphCanvas({
                 }
               }}
             >
+              <title>{`@${node.displayName}`}</title>
               <rect
                 x={rx}
                 y={ry}
@@ -243,13 +336,21 @@ export const SwarmGraphCanvas = memo(function SwarmGraphCanvas({
                 className={css['nodePill']}
                 strokeDasharray={node.postedWithoutMention ? '4 3' : undefined}
               />
-              <circle cx={rx + 15} cy={pos.y} r={3.5} className={dotClass} />
+              <MemberAvatarSvg
+                memberRole={displayRole}
+                name={node.displayName}
+                x={rx + 7}
+                y={pos.y - 9}
+                size={18}
+                killed={node.killed}
+              />
               {(node.id === sender || recipients.has(node.id)) && (
                 <NodeSignal key={currentPost?.seq} position={pos} sending={node.id === sender} />
               )}
-              <text x={rx + 25} y={pos.y + 4} textAnchor="start" className={css['nodeLabel']}>
-                {node.displayName}
+              <text x={rx + 29} y={pos.y + 4} textAnchor="start" className={css['nodeLabel']}>
+                {pillLabel}
               </text>
+              <circle cx={rx + pos.width - 11} cy={pos.y} r={3.5} className={dotClass} />
             </g>
           )
         })}

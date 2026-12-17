@@ -1,6 +1,7 @@
 import { type UserConfig } from 'tsdown'
 import {
   createMarkdownTextPlugin,
+  createSvgRawPlugin,
   emitSourcemap,
   isClientExternal,
   isHostExternal,
@@ -24,7 +25,7 @@ const dtsConfig: UserConfig = {
     sourcemap: emitSourcemap,
     tsconfig: 'tsconfig.build.json',
   },
-  plugins: [createMarkdownTextPlugin()],
+  plugins: [createMarkdownTextPlugin(), createSvgRawPlugin()],
   deps: {
     neverBundle: (specifier: string) =>
       isHostExternal(specifier) ||

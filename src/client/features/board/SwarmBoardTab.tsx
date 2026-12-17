@@ -317,6 +317,9 @@ function SwarmBoardReadyView({
                 snapshot={snapshot}
                 messages={messages}
                 graph={graph}
+                overview={
+                  syncState.data.overview.status === 'ready' ? syncState.data.overview.view : null
+                }
                 {...(prefsStore !== undefined ? { prefsStore } : {})}
                 t={t}
                 onJumpToBoardSeq={actions.jumpSeq}

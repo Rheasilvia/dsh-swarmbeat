@@ -1,6 +1,10 @@
-import type { DecoratedBoardMessage, SwarmProjectionSnapshot } from '@shared'
+import type { DecoratedBoardMessage, SwarmMemberView, SwarmProjectionSnapshot } from '@shared'
 import { extractLeadingBoardStatusTag } from '@client/domain/board-wake-parser'
-import { colorForBoardAgent } from '@client/domain/member-display'
+import {
+  colorForBoardAgent,
+  resolveBoardAuthorAppearance,
+  type MemberDisplayRole,
+} from '@client/domain/member-display'
 
 const LONG_CHAR_THRESHOLD = 320
 const LONG_LINE_THRESHOLD = 6
@@ -21,6 +25,8 @@ export interface AnnotatedBoardMessage {
   readonly displayBody: string
   readonly collapsible: boolean
   readonly accent: string
+  readonly displayRole: MemberDisplayRole | null
+  readonly killed: boolean
   readonly lowerAgent: string
   readonly lowerText: string
   readonly seqToken: string
@@ -79,18 +85,33 @@ export function deriveBoardAuthors(messages: readonly DecoratedBoardMessage[]): 
   return [...namesByLower.values()]
 }
 
+const EMPTY_ROSTER_MAP: ReadonlyMap<
+  string,
+  Pick<SwarmMemberView, 'name' | 'role' | 'killed'>
+> = new Map()
+
 export function annotateBoardMessages(
   messages: readonly DecoratedBoardMessage[],
+  membersByLowerName: ReadonlyMap<
+    string,
+    Pick<SwarmMemberView, 'name' | 'role' | 'killed'>
+  > = EMPTY_ROSTER_MAP,
 ): readonly AnnotatedBoardMessage[] {
   return messages.map((message) => {
     const extracted = extractLeadingBoardStatusTag(message.text)
     const displayBody = extracted.body.length > 0 ? extracted.body : message.text
+    const isSystem = message.agent.trim().toLowerCase() === 'system'
+    const appearance = isSystem
+      ? { displayRole: null, killed: false }
+      : resolveBoardAuthorAppearance(message.agent, membersByLowerName)
     return {
       message,
       statusTag: extracted.statusTag,
       displayBody,
       collapsible: isLongBoardMessage(message.text),
       accent: colorForBoardAgent(message.agent),
+      displayRole: appearance.displayRole,
+      killed: appearance.killed,
       lowerAgent: message.agent.toLowerCase(),
       lowerText: message.text.toLowerCase(),
       seqToken: `#${String(message.seq)}`,
