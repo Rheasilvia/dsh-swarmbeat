@@ -26,7 +26,7 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        npm install --global --ignore-scripts "pnpm@${{ inputs.pnpm-version }}"
+        npm install --global "pnpm@${{ inputs.pnpm-version }}"
         store_path="$(pnpm store path --silent | tr -d '\r' | tail -n 1)"
         echo "store-path=${store_path}" >> "$GITHUB_OUTPUT"
     - uses: actions/cache@v6.1.0

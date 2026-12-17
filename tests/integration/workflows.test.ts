@@ -52,9 +52,8 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
 
     expect(setupSource).toContain('using: composite')
     expect(setupSource).toContain('uses: actions/setup-node@v7.0.0')
-    expect(setupSource).toContain(
-      'npm install --global --ignore-scripts "pnpm@${{ inputs.pnpm-version }}"',
-    )
+    expect(setupSource).toContain('npm install --global "pnpm@${{ inputs.pnpm-version }}"')
+    expect(setupSource).not.toMatch(/npm install[^\n]*--ignore-scripts[^\n]*pnpm@/)
     expect(setupSource).toContain('uses: actions/cache@v6.1.0')
     expect(setupSource).toContain(
       'pnpm install --frozen-lockfile --ignore-scripts --prefer-offline',
