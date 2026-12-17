@@ -49,7 +49,7 @@ def test_disallow_pooling_and_ambiguous_retries():
     rows = list(outcomes())
     with pytest.raises(ValueError):
         compare([*rows, rows[0]], 'shipped', 'handoff')
-    for change in [{'track': 'B'}, {'verifier': 'shared'}, {'host': '0.2.2-rc.5'}, {'model': 'other'}]:
+    for change in [{'track': 'B'}, {'verifier': 'shared'}, {'host': '0.3.0-rc.1'}, {'model': 'other'}]:
         with pytest.raises(ValueError):
             compare([replace(rows[0], **change), *rows[1:]], 'shipped', 'handoff')
 

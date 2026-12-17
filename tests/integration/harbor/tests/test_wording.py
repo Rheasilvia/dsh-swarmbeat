@@ -29,7 +29,7 @@ def test_scripted_wording_replay(tmp_path: Path):
     settings["transport"] = "assembly+provider"
     settings["timeouts"] = {"trial_seconds": 40, "grace_seconds": 2}
     observed = {}
-    for host in ("0.2.2-rc.5", "0.3.0-rc.2"):
+    for host in ("0.3.0-rc.1", "0.3.0-rc.2"):
         manifest.write_text(yaml.safe_dump({**settings, "host": host}))
         plan = freeze_plan(manifest)
         signatures = {}
@@ -59,7 +59,7 @@ def test_scripted_wording_replay(tmp_path: Path):
                 )
             observed[host][arm] = declarations
         assert signatures["shipped"] == signatures["handoff"]
-    assert observed["0.2.2-rc.5"] == observed["0.3.0-rc.2"]
+    assert observed["0.3.0-rc.1"] == observed["0.3.0-rc.2"]
 
 
 def test_tool_adapter_only_changes_the_declared_top_level_description():

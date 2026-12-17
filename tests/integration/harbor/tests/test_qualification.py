@@ -448,7 +448,7 @@ def test_paid_mix_needs_matching_raw_driver_and_full_access_evidence(tmp_path, f
     if fault == "version":
         result = raw / "result.json"
         harvest = json.loads(result.read_text())
-        harvest["agent_info"]["version"] = "0.2.2-rc.5"
+        harvest["agent_info"]["version"] = "0.3.0-rc.1"
         result.write_text(json.dumps(harvest))
     elif fault == "child":
         record["wording"].append({"role": "worker", "member": "missing"})

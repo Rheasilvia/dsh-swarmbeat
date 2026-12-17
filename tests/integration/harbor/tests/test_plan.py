@@ -182,7 +182,7 @@ def test_each_candidate_gets_an_independent_alternating_pair(experiment: Path):
 
 def test_factorial_randomizes_each_full_block_reproducibly(experiment: Path):
     manifest = compare(experiment, "factorial")
-    manifest["host"] = "0.2.2-rc.5"
+    manifest["host"] = "0.3.0-rc.1"
     manifest["matrix"]["config"].append("solo")
     (experiment.parent.parent / "variants/configs/solo.yaml").write_text(
         "maxLiveWorkers: 1\n"

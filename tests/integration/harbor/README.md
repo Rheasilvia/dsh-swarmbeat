@@ -1,6 +1,6 @@
 # Local Harbor evaluation
 
-Use the [Harbor evaluation skill](../../../.agents/skills/harbor-evaluation/SKILL.md) for task design and screening decisions. This workspace tests a packed SwarmBeat build on DSH `0.2.2-rc.5` and `0.3.0-rc.2` (with legacy `0.3.0-rc.1` still accepted for archived evidence). Use the repository Node and pnpm versions and uv with Python 3.12. Docker trials need a Linux engine and initial registry access.
+Use the [Harbor evaluation skill](../../../.agents/skills/harbor-evaluation/SKILL.md) for task design and screening decisions. This workspace tests a packed SwarmBeat build on DSH `0.3.0-rc.2` (with legacy `0.3.0-rc.1` still accepted for archived evidence). Use the repository Node and pnpm versions and uv with Python 3.12. Docker trials need a Linux engine and initial registry access.
 
 ## Prepare a candidate
 

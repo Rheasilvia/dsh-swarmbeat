@@ -39,7 +39,7 @@ def replay(folder: Path, archive: Path, host: str, task: str, prompt: str):
 
 @pytest.mark.parametrize(
     "host,delivery",
-    [("0.2.2-rc.5", "system"), ("0.3.0-rc.1", "reminder"), ("0.3.0-rc.2", "reminder")],
+    [("0.3.0-rc.1", "reminder"), ("0.3.0-rc.2", "reminder")],
 )
 def test_prior_decision_is_in_the_first_measured_turn(
     tmp_path, archive, host, delivery
@@ -54,7 +54,7 @@ def test_prior_decision_is_in_the_first_measured_turn(
     assert first["sha256"] != first["source_sha256"]
 
 
-@pytest.mark.parametrize("host", ["0.2.2-rc.5", "0.3.0-rc.1", "0.3.0-rc.2"])
+@pytest.mark.parametrize("host", ["0.3.0-rc.1", "0.3.0-rc.2"])
 @pytest.mark.parametrize(
     "task,worker,state,marker",
     [
@@ -137,7 +137,7 @@ def test_provider_cannot_validate_a_different_history(fault):
         validate_history(*values)
 
 
-@pytest.mark.parametrize("host", ["0.2.2-rc.5", "0.3.0-rc.1", "0.3.0-rc.2"])
+@pytest.mark.parametrize("host", ["0.3.0-rc.1", "0.3.0-rc.2"])
 def test_fork_gate_requires_cold_fork_and_no_ended_turn_controls(
     tmp_path, archive, host
 ):
