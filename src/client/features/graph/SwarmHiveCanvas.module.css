@@ -27,6 +27,11 @@
 .memberHit {
   cursor: pointer;
   outline: none;
+  --swarm-avatar-cutout: color-mix(
+    in srgb,
+    var(--hive-tint, transparent) 9%,
+    var(--swarm-surface-2)
+  );
 }
 
 .hexShape {
@@ -38,18 +43,27 @@
   transition-timing-function: ease;
 }
 
+.hexTile[data-state='done'],
+.hexGroup[data-state='done'],
 .hexShape[data-state='done'] {
   --hive-tint: var(--swarm-success);
-  stroke: var(--hive-tint);
 }
 
+.hexTile[data-state='active'],
+.hexGroup[data-state='active'],
 .hexShape[data-state='active'] {
   --hive-tint: var(--swarm-accent);
-  stroke: var(--hive-tint);
 }
 
+.hexTile[data-state='blocked'],
+.hexGroup[data-state='blocked'],
 .hexShape[data-state='blocked'] {
   --hive-tint: var(--swarm-warn);
+}
+
+.hexShape[data-state='done'],
+.hexShape[data-state='active'],
+.hexShape[data-state='blocked'] {
   stroke: var(--hive-tint);
 }
 

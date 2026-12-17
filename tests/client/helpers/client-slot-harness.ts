@@ -23,8 +23,12 @@ export interface RegisteredSlotEntry {
 
 export interface RegisteredActivitySource {
   readonly id: string
+  readonly title: () => string
+  readonly order?: number
+  readonly uncounted?: boolean
   readonly observe: (sessionId: string) => {
     readonly getSnapshot: () => readonly unknown[]
+    readonly subscribe?: (listener: () => void) => () => void
   }
 }
 
@@ -68,7 +72,9 @@ export interface ClientSlotHarness {
   readonly openedResources: readonly string[]
   readonly getActivitySource: () => RegisteredActivitySource | undefined
   readonly getSessionSubscriberCount: () => number
+  readonly getLocaleSubscriberCount: () => number
   readonly notifySessionList: () => void
+  readonly setLocale: (next: ClientTestLocale) => void
   readonly emitCommandExecuted: (sessionId: string, name: string, result: unknown) => void
   readonly disposeEffects: () => void
 }
@@ -80,10 +86,12 @@ export function applyClientPlugin(options: ApplyClientPluginOptions = {}): Clien
   const openedResources: string[] = []
   const effectDisposers: Array<() => void> = []
   const sessionListeners = new Set<() => void>()
+  const localeListeners = new Set<() => void>()
   const eventListeners = new Map<string, Set<(...args: unknown[]) => void>>()
   let registeredActivitySource: RegisteredActivitySource | undefined
   const getSessionList = options.getSessionList ?? (() => ({ projectionsBySession: {} }))
-  const locale = options.locale ?? 'en'
+  let activeLocale = options.locale ?? 'en'
+  let localeRevision = 1
 
   const collectEffect = (fn: () => (() => void) | void) => {
     const result = fn()
@@ -134,7 +142,14 @@ export function applyClientPlugin(options: ApplyClientPluginOptions = {}): Clien
     },
     locale: {
       register: () => () => {},
-      bind: () => (key: string) => createClientTranslator(locale)(key as never),
+      bind: () => (key: string) => createClientTranslator(activeLocale)(key as never),
+      getSnapshot: () => ({ active: activeLocale, locales: [], revision: localeRevision }),
+      subscribe: (listener: () => void) => {
+        localeListeners.add(listener)
+        return () => {
+          localeListeners.delete(listener)
+        }
+      },
     },
     slots: slotRegistry,
     inject: (deps: readonly string[], fn: (scope: Record<string, unknown>) => void) => {
@@ -231,8 +246,17 @@ export function applyClientPlugin(options: ApplyClientPluginOptions = {}): Clien
     openedResources,
     getActivitySource: () => registeredActivitySource,
     getSessionSubscriberCount: () => sessionListeners.size,
+    getLocaleSubscriberCount: () => localeListeners.size,
     notifySessionList: () => {
       for (const listener of [...sessionListeners]) {
+        listener()
+      }
+    },
+    setLocale: (next: ClientTestLocale) => {
+      if (next === activeLocale) return
+      activeLocale = next
+      localeRevision += 1
+      for (const listener of [...localeListeners]) {
         listener()
       }
     },
