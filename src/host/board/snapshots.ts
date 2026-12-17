@@ -13,7 +13,8 @@ import {
   type SwarmProjectionSnapshot,
   type SwarmStatusSnapshot,
 } from '@shared'
-import { readJson, writeJsonAtomic } from './fs-store.ts'
+import { writeJsonAtomic } from '@host/platform'
+import { readJson } from './fs-store.ts'
 import {
   postsFromMessages,
   summarizePostText,

@@ -17,6 +17,7 @@ import {
   isPathWithin,
   isSamePath,
   pathBasename,
+  readErrorCode,
   removeTree,
   writeJsonAtomic,
 } from '@host/platform'
@@ -401,5 +402,12 @@ describe('@host/platform fs', () => {
         retryDelay: 15,
       },
     })
+  })
+
+  it('extracts string error codes safely via readErrorCode', () => {
+    expect(readErrorCode(Object.assign(new Error('missing'), { code: 'ENOENT' }))).toBe('ENOENT')
+    expect(readErrorCode({ code: 42 })).toBeUndefined()
+    expect(readErrorCode(null)).toBeUndefined()
+    expect(readErrorCode('ENOENT')).toBeUndefined()
   })
 })

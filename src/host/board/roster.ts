@@ -14,7 +14,8 @@ import {
   type RuntimeStateFile,
   type SwarmMemberRecord,
 } from '@shared'
-import { nowIso, readJson, writeJsonAtomic } from './fs-store.ts'
+import { writeJsonAtomic } from '@host/platform'
+import { nowIso, readJson } from './fs-store.ts'
 import { recoverRosterOnMount, type MountRecoveryReport } from './recovery.ts'
 import {
   NATIVE_KEY_SET,

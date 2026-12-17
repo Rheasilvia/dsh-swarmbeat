@@ -54,10 +54,14 @@ function isSwarmWorkspaceMode(value: string): value is SwarmWorkspaceMode {
   return SWARM_WORKSPACE_MODES.some((mode) => mode === value)
 }
 
-function assertNeverMode(value: never): never {
-  throw new Error(
+function unsupportedWorkspaceModeError(value: unknown): Error {
+  return new Error(
     `unsupported workspace action ${JSON.stringify(value)}; use inherit, share or branch`,
   )
+}
+
+function assertNeverMode(value: never): never {
+  throw unsupportedWorkspaceModeError(value)
 }
 
 export class WorkspaceManager {
@@ -87,9 +91,7 @@ export class WorkspaceManager {
   create(options: CreateWorkspaceOptions): WorkspaceDescriptor {
     const kind = options.kind ?? 'inherit'
     if (!isSwarmWorkspaceMode(kind)) {
-      throw new Error(
-        `unsupported workspace action ${JSON.stringify(kind)}; use inherit, share or branch`,
-      )
+      throw unsupportedWorkspaceModeError(kind)
     }
     switch (kind) {
       case 'inherit':
@@ -198,12 +200,32 @@ export class WorkspaceManager {
     }
   }
 
-  private tryCreateGitWorktree(dest: string): WorktreeAttempt {
+  private checkWorktreePrecondition(): {
+    readonly reason: Extract<BranchFallbackReason, 'not-git-repo' | 'git-missing'>
+    readonly detail: string
+    readonly forkMessage: string
+  } | null {
     if (!this.isGitRepo()) {
-      return { ok: false, reason: 'not-git-repo', detail: 'root is not a git repository' }
+      return {
+        reason: 'not-git-repo',
+        detail: 'root is not a git repository',
+        forkMessage: `cannot fork git worktree: root is not a git repository (${this.root})`,
+      }
     }
     if (this.git.isMissing()) {
-      return { ok: false, reason: 'git-missing', detail: 'git executable is not available' }
+      return {
+        reason: 'git-missing',
+        detail: 'git executable is not available',
+        forkMessage: 'cannot fork git worktree: git executable is not available',
+      }
+    }
+    return null
+  }
+
+  private tryCreateGitWorktree(dest: string): WorktreeAttempt {
+    const precondition = this.checkWorktreePrecondition()
+    if (precondition !== null) {
+      return { ok: false, reason: precondition.reason, detail: precondition.detail }
     }
     const headResult = this.git.runText(['rev-parse', '--verify', 'HEAD'], this.root)
     if (isGitFailure(headResult)) {
@@ -243,15 +265,10 @@ export class WorkspaceManager {
     dest: string,
     requireWorktree: boolean,
   ): WorkspaceDescriptor | null {
-    if (!this.isGitRepo()) {
+    const precondition = this.checkWorktreePrecondition()
+    if (precondition !== null) {
       if (requireWorktree) {
-        throw new Error(`cannot fork git worktree: root is not a git repository (${this.root})`)
-      }
-      return null
-    }
-    if (this.git.isMissing()) {
-      if (requireWorktree) {
-        throw new Error('cannot fork git worktree: git executable is not available')
+        throw new Error(precondition.forkMessage)
       }
       return null
     }

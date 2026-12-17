@@ -46,32 +46,33 @@ function readActiveWorkingDirectory(ctx: Context, session: Agent['session']): st
   }
 }
 
-function grantSessionWritableRoot(
-  ctx: Context,
-  session: Agent['session'],
-  directory: string,
-  activeWorkingDirectory: string | undefined,
-  registeredDirs: string[],
-  disposers: Array<() => void>,
-): void {
+interface WritableRootGrantContext {
+  readonly ctx: Context
+  readonly session: Agent['session']
+  readonly activeWorkingDirectory: string | undefined
+  readonly registeredDirs: string[]
+  readonly disposers: Array<() => void>
+}
+
+function grantSessionWritableRoot(grantCtx: WritableRootGrantContext, directory: string): void {
   mkdirSync(directory, { recursive: true })
   const physicalDirectory = canonicalizePath(directory)
   if (
-    activeWorkingDirectory !== undefined &&
-    isSamePath(activeWorkingDirectory, physicalDirectory)
+    grantCtx.activeWorkingDirectory !== undefined &&
+    isSamePath(grantCtx.activeWorkingDirectory, physicalDirectory)
   ) {
     return
   }
-  if (registeredDirs.some((existing) => isSamePath(existing, physicalDirectory))) {
+  if (grantCtx.registeredDirs.some((existing) => isSamePath(existing, physicalDirectory))) {
     return
   }
-  const sandboxPolicy = lookupOptionalService(ctx, 'sandboxPolicy')
+  const sandboxPolicy = lookupOptionalService(grantCtx.ctx, 'sandboxPolicy')
   if (sandboxPolicy === undefined || typeof sandboxPolicy.registerWritableRoot !== 'function') {
     return
   }
-  registeredDirs.push(physicalDirectory)
-  const dispose = sandboxPolicy.registerWritableRoot(session, physicalDirectory)
-  disposers.push(dispose)
+  grantCtx.registeredDirs.push(physicalDirectory)
+  const dispose = sandboxPolicy.registerWritableRoot(grantCtx.session, physicalDirectory)
+  grantCtx.disposers.push(dispose)
 }
 
 function restrictBuiltinTools(agent: Agent): () => void {
@@ -229,29 +230,21 @@ export class DshAgentComposer {
 
     const activeWorkingDirectory = readActiveWorkingDirectory(this.ctx, agent.session)
     const writableDisposers: Array<() => void> = []
-    const registeredDirs: string[] = []
+    const grantCtx: WritableRootGrantContext = {
+      ctx: this.ctx,
+      session: agent.session,
+      activeWorkingDirectory,
+      registeredDirs: [],
+      disposers: writableDisposers,
+    }
     try {
       for (const ws of memberWorkspacesOf(spec)) {
         if (ws.owned && ws.path.length > 0) {
-          grantSessionWritableRoot(
-            this.ctx,
-            agent.session,
-            ws.path,
-            activeWorkingDirectory,
-            registeredDirs,
-            writableDisposers,
-          )
+          grantSessionWritableRoot(grantCtx, ws.path)
         }
       }
       if (narrator && spec.overviewFile !== undefined && spec.overviewFile.length > 0) {
-        grantSessionWritableRoot(
-          this.ctx,
-          agent.session,
-          dirname(spec.overviewFile),
-          activeWorkingDirectory,
-          registeredDirs,
-          writableDisposers,
-        )
+        grantSessionWritableRoot(grantCtx, dirname(spec.overviewFile))
       }
     } finally {
       this.registry.registerMemberDisposer(spec.memberName, ...writableDisposers)

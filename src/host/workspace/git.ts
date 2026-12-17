@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process'
+import { readErrorCode } from '@host/platform'
 
 export interface WorkspaceGitSpawnOptions {
   readonly cwd: string
@@ -98,12 +99,6 @@ export function readStdBuffer(value: string | Buffer | null | undefined): Buffer
   if (Buffer.isBuffer(value)) return value
   if (typeof value === 'string') return Buffer.from(value, 'utf8')
   return Buffer.alloc(0)
-}
-
-function readErrorCode(error: unknown): string | undefined {
-  if (typeof error !== 'object' || error === null) return undefined
-  const record = error as { readonly code?: unknown }
-  return typeof record.code === 'string' ? record.code : undefined
 }
 
 export function isGitMissingError(result: WorkspaceGitSpawnResult): boolean {

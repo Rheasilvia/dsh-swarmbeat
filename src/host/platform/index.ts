@@ -1,4 +1,5 @@
 export {
+  readErrorCode,
   removeTree,
   writeJsonAtomic,
   type RemoveTreeDeps,
