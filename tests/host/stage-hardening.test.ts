@@ -1,0 +1,886 @@
+import { Context } from '@deepseek-ai/cordis'
+import type { Agent, CreateAgentOptions, ModelSelection } from '@deepseek-ai/dsh-agent'
+import type { CommandDefinition, CommandInvocation } from '@deepseek-ai/dsh-commands'
+import type { ConnectionFetchRoute } from '@deepseek-ai/dsh-client-connection'
+import type { UserMessage } from '@deepseek-ai/dsh-llm'
+import { buildSessionHeader, type Session, type SessionId } from '@deepseek-ai/dsh-session'
+import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
+import type { ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import * as hostPlugin from '@host'
+import * as toolsPlugin from '@host/tools'
+import * as commandsPlugin from '@host/commands'
+import { Board } from '@host/board'
+import { SwarmOrchestrator, type SwarmAgentAdapter, type SwarmTurnDelivery } from '@host/swarm'
+import type { WakeLogger } from '@host/wake'
+
+interface MockAgentHandle {
+  readonly agent: Agent
+  readonly tools: Map<string, ToolDefinition>
+  readonly followups: UserMessage[]
+}
+
+function createHarness(ctx: Context, workspaceDir: string) {
+  const routes = new Map<string, ConnectionFetchRoute>()
+  const commands = new Map<string, CommandDefinition>()
+  const agents = new Map<string, MockAgentHandle>()
+  const createdListeners = new Set<
+    (payload: { readonly agent: Agent; readonly source: string }) => Promise<void> | void
+  >()
+  let childCounter = 0
+
+  const createMockAgent = (
+    sessionId: string,
+    meta?: {
+      readonly parentSession?: SessionId
+      readonly origin?: NonNullable<Parameters<typeof buildSessionHeader>[1]>['origin']
+    },
+  ): MockAgentHandle => {
+    const tools = new Map<string, ToolDefinition>()
+    const followups: UserMessage[] = []
+    const session = {
+      id: sessionId as SessionId,
+      header: buildSessionHeader(sessionId as SessionId, {
+        cwd: workspaceDir,
+        isSeeded: false,
+        ...(meta?.parentSession !== undefined
+          ? { parentSession: meta.parentSession as SessionId }
+          : {}),
+        ...(meta?.origin !== undefined ? { origin: meta.origin } : {}),
+      }),
+      entries: () => [],
+    } as unknown as Session
+
+    const agentCtx = {
+      effect: (fn: () => (() => void) | void) => fn(),
+      on: () => () => undefined,
+      tools: {
+        register: (def: ToolDefinition) => {
+          tools.set(def.name, def)
+          return () => {
+            tools.delete(def.name)
+          }
+        },
+        restrict: () => () => undefined,
+      },
+      systemPrompt: {
+        getSectionOrder: () => 600,
+        section: () => () => undefined,
+      },
+    }
+
+    const agent = {
+      id: sessionId as SessionId,
+      ctx: agentCtx,
+      session,
+      status: 'idle',
+      model: {
+        current: (): ModelSelection => ({ provider: 'mock', model: 'mock-fast' }),
+        select: () => undefined,
+      },
+      on: () => () => undefined,
+      followup: (msg: UserMessage) => {
+        followups.push(msg)
+      },
+      inject: () => undefined,
+    } as unknown as Agent
+
+    const handle: MockAgentHandle = { agent, tools, followups }
+    agents.set(sessionId, handle)
+    return handle
+  }
+
+  const services: Record<string, unknown> = {
+    tools: { register: () => () => undefined, restrict: () => () => undefined },
+    commands: {
+      register: (def: CommandDefinition) => {
+        commands.set(def.name, def)
+        return () => {
+          commands.delete(def.name)
+        }
+      },
+    },
+    systemPrompt: { getSectionOrder: () => 600, section: () => () => undefined },
+    llm: {
+      listProviders: () => [{ id: 'mock', name: 'Mock', models: ['mock-fast'] }],
+      listConfigurableProviders: () => [],
+    },
+    workingDirectory: {
+      get: (session: Session) => session.header.cwd ?? workspaceDir,
+      set: async () => workspaceDir,
+    },
+    sandboxPolicy: { registerWritableRoot: () => () => undefined },
+    sessionProjections: {
+      register: (_def: ProjectionDefinition<'agySwarm', unknown>) =>
+        Promise.resolve({
+          dispose: async () => undefined,
+          stateOf: () => null,
+          readerFor: () => () => null,
+        }),
+    },
+    connection: {
+      fetch: {
+        register: (route: ConnectionFetchRoute) => {
+          routes.set(route.path, route)
+          return async () => {
+            routes.delete(route.path)
+          }
+        },
+      },
+    },
+    agents: {
+      get: (id: string) => agents.get(id)?.agent,
+      list: () => [...agents.values()].map((entry) => entry.agent),
+      create: async (opts: CreateAgentOptions) => {
+        const handle = createMockAgent(opts.sessionId)
+        await opts.setup?.(handle.agent.ctx, handle.agent)
+        return {
+          agent: handle.agent,
+          dispose: async () => {
+            agents.delete(opts.sessionId)
+          },
+        }
+      },
+      resume: async (opts: { readonly resumeSessionId: string }) => ({
+        agent: (agents.get(opts.resumeSessionId) ?? createMockAgent(opts.resumeSessionId)).agent,
+        dispose: async () => undefined,
+      }),
+    },
+    subagents: {
+      startActivation: async (spec: {
+        readonly childId?: string
+        readonly name?: string
+        readonly parent: Agent
+      }) => {
+        childCounter += 1
+        const id = spec.childId ?? `child-${String(childCounter)}`
+        const handle = createMockAgent(id, {
+          parentSession: spec.parent.id,
+          origin: 'subagent',
+        })
+        for (const listener of createdListeners) {
+          await listener({ agent: handle.agent, source: 'startup' })
+        }
+        return {
+          childId: id,
+          name: spec.name ?? 'builder',
+          messageId: 'msg-1',
+          result: new Promise(() => undefined),
+          dispose: async () => {
+            agents.delete(id)
+          },
+        }
+      },
+    },
+  }
+  for (const [key, value] of Object.entries(services)) {
+    ctx.provide(key, value)
+  }
+  const origOn = ctx.on.bind(ctx)
+  ctx.on = ((event: string, listener: (...args: never[]) => unknown) => {
+    if (event === 'agent/created') {
+      const fn = listener as (payload: {
+        readonly agent: Agent
+        readonly source: string
+      }) => Promise<void> | void
+      createdListeners.add(fn)
+      return () => {
+        createdListeners.delete(fn)
+      }
+    }
+    return origOn(event as never, listener as never)
+  }) as typeof ctx.on
+
+  return { routes, commands, agents, createMockAgent }
+}
+
+function createOrchAdapter(overrides: Partial<SwarmAgentAdapter> = {}): {
+  readonly adapter: SwarmAgentAdapter
+  readonly deliveries: Array<{ readonly member: string; readonly delivery: SwarmTurnDelivery }>
+  readonly timers: Map<string, () => void>
+} {
+  const deliveries: Array<{ readonly member: string; readonly delivery: SwarmTurnDelivery }> = []
+  const timers = new Map<string, () => void>()
+  const adapter: SwarmAgentAdapter = {
+    createCoordinator: ({ workspace }) => ({
+      conversationId: `conv-coordinator-${workspace.kind}`,
+    }),
+    createMember: ({ name }) => ({ conversationId: `conv-${name}` }),
+    deliverTurn: (member, delivery) => {
+      deliveries.push({ member: member.name, delivery })
+    },
+    switchModel: () => undefined,
+    stopMember: () => undefined,
+    listModels: () => [
+      { id: 'mock-fast', display_name: 'Mock Fast', quota_remaining: null, quota_resets: null },
+    ],
+    startMonitorTimer: (name, _intervalMs, onTick) => {
+      timers.set(name, onTick)
+    },
+    stopMonitorTimer: (name) => {
+      timers.delete(name)
+    },
+    ...overrides,
+  }
+  return { adapter, deliveries, timers }
+}
+
+describe('host stage & runtime hardening', () => {
+  const tempDirs: string[] = []
+  const contexts: Context[] = []
+  const orchestrators: SwarmOrchestrator[] = []
+
+  afterEach(async () => {
+    for (const orch of orchestrators.splice(0)) {
+      orch.close()
+    }
+    for (const ctx of contexts.splice(0)) {
+      await ctx.fiber.dispose()
+    }
+    for (const dir of tempDirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('isolates exceptions in flushFile, board.onPost reconciliation, and reconcileOverview with logger warnings', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-hardening-exc-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    tempDirs.push(root)
+
+    const warnings: string[] = []
+    const errors: string[] = []
+    const logger: WakeLogger = {
+      warn: (msg) => warnings.push(msg),
+      error: (msg) => errors.push(msg),
+    }
+
+    const { adapter } = createOrchAdapter()
+    const orch = new SwarmOrchestrator({
+      dir: join(root, 'swarm-data'),
+      swarmId: 'exc-isolation',
+      workspaceRoot: ws,
+      stageWatchDebounceMs: 25,
+      logger,
+      adapter,
+    })
+    orchestrators.push(orch)
+
+    orch.ensureCoordinator({ model: 'mock-fast' })
+    orch.onTurnStart('coordinator')
+    await orch.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'worker',
+      brief: 'Produce boom output',
+    })
+    await orch.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'narrator',
+      brief: 'Maintain view',
+    })
+    await orch.settleAfterTurn('coordinator')
+
+    const upsertSpy = vi.spyOn(orch.board, 'upsertStageArtifact').mockImplementation(() => {
+      throw new Error('simulated stage disk write failure')
+    })
+
+    writeFileSync(join(ws, 'boom.png'), 'png-bytes', 'utf8')
+    await vi.waitFor(() => {
+      expect(warnings.some((entry) => entry.includes('simulated stage disk write failure'))).toBe(
+        true,
+      )
+    })
+
+    orch.onTurnStart('worker')
+    await expect(
+      orch.executeTool('worker', 'post_message', {
+        text: '@coordinator [done] Check boom.png',
+      }),
+    ).resolves.toMatchObject({ ok: true })
+    expect(
+      warnings.filter((entry) => entry.includes('simulated stage disk write failure')).length,
+    ).toBeGreaterThanOrEqual(2)
+
+    await orch.reopen()
+    const warningsBeforeOverview = warnings.length
+    expect(() =>
+      orch.writeView('narrator', {
+        version: 1,
+        as_of_seq: orch.board.head,
+        updated_at: '2026-12-18T12:00:00.000Z',
+        headline: 'Overview',
+        phase: { label: 'Run', index: 1, total: 1 },
+        goal: { title: 'Goal', line: 'Line' },
+        running_summary: 'Running',
+        threads: [],
+        workstreams: [],
+        attention: [],
+        milestones: [],
+        risks: [],
+        reel: {
+          frames: [{ path: 'boom.png', seq: 1, caption: 'Boom' }],
+        },
+        now: {},
+      }),
+    ).not.toThrow()
+    expect(warnings.length).toBeGreaterThan(warningsBeforeOverview)
+
+    upsertSpy.mockRestore()
+    expect(errors).toEqual([])
+  })
+
+  it('enforces asset allowlists, dot-segment and board.dir exclusion, If-Range, abort handling, and HTTP nosniff headers', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-hardening-http-'))
+    const ws = join(root, 'ws')
+    const dataDir = join(ws, '.swarm-data')
+    mkdirSync(join(ws, 'app', 'sub'), { recursive: true })
+    mkdirSync(join(ws, '.hidden'), { recursive: true })
+    mkdirSync(join(ws, '.git'), { recursive: true })
+    tempDirs.push(root)
+
+    writeFileSync(join(ws, 'app', 'index.html'), '<h1>App</h1>', 'utf8')
+    writeFileSync(join(ws, 'app', 'scene.gltf'), '{"asset":{"version":"2.0"}}', 'utf8')
+    writeFileSync(
+      join(ws, 'app', 'icon.svg'),
+      '<svg xmlns="http://www.w3.org/2000/svg"></svg>',
+      'utf8',
+    )
+    writeFileSync(join(ws, 'app', 'sub', 'style.css'), 'body { color: #111; }', 'utf8')
+    writeFileSync(join(ws, 'app', 'sub', 'data.bin'), Uint8Array.from([1, 2, 3, 4]))
+    writeFileSync(join(ws, 'app', 'sub', 'notes.md'), '# Secret doc', 'utf8')
+    writeFileSync(join(ws, 'app', 'sub', 'table.csv'), 'a,b\n1,2\n', 'utf8')
+    writeFileSync(join(ws, 'app', 'sub', 'nested.html'), '<p>Nested</p>', 'utf8')
+    writeFileSync(join(ws, 'app', 'empty.html'), '', 'utf8')
+    writeFileSync(join(ws, '.hidden', 'secret.png'), 'hidden-png', 'utf8')
+    writeFileSync(join(ws, '.git', 'logo.png'), 'git-png', 'utf8')
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createHarness(ctx, ws)
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir,
+      maxLiveWorkers: 4,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootSession = mock.createMockAgent('root-hardening-http')
+    await mock.commands.get('swarmit')!.handler({
+      commandId: 'cmd-h1' as never,
+      agent: rootSession.agent,
+      rawInput: 'verify stage content security',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const rootExec = {
+      agent: rootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    await rootSession.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: 'builder', brief: 'stage app assets' }, rootExec)
+    const builderId = ctx.agySwarm
+      .getSwarm('root-hardening-http')!
+      .board.member('builder')!.dsh_session_id!
+    const builderHandle = mock.agents.get(builderId)!
+    const execCtx = {
+      agent: builderHandle.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+
+    const htmlStage = (await builderHandle.tools
+      .get('stage_artifact')!
+      .execute({ path: 'app/index.html', title: 'App' }, execCtx)) as {
+      readonly artifactId: string
+    }
+    const gltfStage = (await builderHandle.tools
+      .get('stage_artifact')!
+      .execute({ path: 'app/scene.gltf', title: 'Scene' }, execCtx)) as {
+      readonly artifactId: string
+    }
+    const svgStage = (await builderHandle.tools
+      .get('stage_artifact')!
+      .execute({ path: 'app/icon.svg', title: 'Icon' }, execCtx)) as {
+      readonly artifactId: string
+    }
+    const emptyStage = (await builderHandle.tools
+      .get('stage_artifact')!
+      .execute({ path: 'app/empty.html', title: 'Empty' }, execCtx)) as {
+      readonly artifactId: string
+    }
+
+    const contentRoute = mock.routes.get('/api/agy-swarm/stage/content')!
+    const snapshotRoute = mock.routes.get('/api/agy-swarm/snapshot')!
+
+    const snapResp = await snapshotRoute.fetch(
+      new Request('http://localhost/api/agy-swarm/snapshot?swarmId=root-hardening-http'),
+    )
+    expect(snapResp.status).toBe(200)
+    expect(snapResp.headers.get('X-Content-Type-Options')).toBe('nosniff')
+
+    const notFoundResp = await snapshotRoute.fetch(
+      new Request('http://localhost/api/agy-swarm/snapshot?swarmId=missing-swarm'),
+    )
+    expect(notFoundResp.status).toBe(404)
+    expect(notFoundResp.headers.get('X-Content-Type-Options')).toBe('nosniff')
+
+    const methodNotAllowed = await snapshotRoute.fetch(
+      new Request('http://localhost/api/agy-swarm/snapshot?swarmId=root-hardening-http', {
+        method: 'POST',
+        body: '{}',
+      }),
+    )
+    expect(methodNotAllowed.status).toBe(405)
+    expect(methodNotAllowed.headers.get('X-Content-Type-Options')).toBe('nosniff')
+
+    const svgAssetReject = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-hardening-http&artifactId=${svgStage.artifactId}&asset=sub/style.css`,
+      ),
+    )
+    expect(svgAssetReject.status).toBe(403)
+
+    const gltfBinOk = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-hardening-http&artifactId=${gltfStage.artifactId}&asset=sub/data.bin`,
+      ),
+    )
+    expect(gltfBinOk.status).toBe(200)
+    expect(new Uint8Array(await gltfBinOk.arrayBuffer())).toEqual(Uint8Array.from([1, 2, 3, 4]))
+
+    const cssOk = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-hardening-http&artifactId=${htmlStage.artifactId}&asset=sub/style.css`,
+      ),
+    )
+    expect(cssOk.status).toBe(200)
+    const cssEtag = cssOk.headers.get('ETag')!
+    expect(await cssOk.text()).toBe('body { color: #111; }')
+
+    const ifRangeMatch = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-hardening-http&artifactId=${htmlStage.artifactId}&asset=sub/style.css`,
+        { headers: { Range: 'bytes=0-3', 'If-Range': cssEtag } },
+      ),
+    )
+    expect(ifRangeMatch.status).toBe(206)
+    expect(await ifRangeMatch.text()).toBe('body')
+
+    for (const nonMatchingIfRange of ['"stale-etag"', `W/${cssEtag}`]) {
+      const ifRangeMiss = await contentRoute.fetch(
+        new Request(
+          `http://localhost/api/agy-swarm/stage/content?swarmId=root-hardening-http&artifactId=${htmlStage.artifactId}&asset=sub/style.css`,
+          { headers: { Range: 'bytes=0-3', 'If-Range': nonMatchingIfRange } },
+        ),
+      )
+      expect(ifRangeMiss.status).toBe(200)
+      expect(await ifRangeMiss.text()).toBe('body { color: #111; }')
+    }
+
+    for (const forbiddenAsset of [
+      'sub/notes.md',
+      'sub/table.csv',
+      'sub/nested.html',
+      '../.hidden/secret.png',
+      '../.git/logo.png',
+      '../.swarm-data/root-hardening-http/stage.json',
+      '../.swarm-data/root-hardening-http/runtime.json',
+    ]) {
+      const resp = await contentRoute.fetch(
+        new Request(
+          `http://localhost/api/agy-swarm/stage/content?swarmId=root-hardening-http&artifactId=${htmlStage.artifactId}&asset=${encodeURIComponent(forbiddenAsset)}`,
+        ),
+      )
+      expect(resp.status, forbiddenAsset).toBe(403)
+    }
+
+    const emptyResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-hardening-http&artifactId=${emptyStage.artifactId}`,
+      ),
+    )
+    expect(emptyResp.status).toBe(200)
+    expect(emptyResp.headers.get('Content-Length')).toBe('0')
+    expect(new Uint8Array(await emptyResp.arrayBuffer())).toEqual(new Uint8Array(0))
+
+    const abortedController = new AbortController()
+    abortedController.abort()
+    const abortedResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-hardening-http&artifactId=${htmlStage.artifactId}`,
+        { signal: abortedController.signal },
+      ),
+    )
+    expect(abortedResp.status).toBe(499)
+
+    symlinkSync(
+      join(ws, '.swarm-data', 'root-hardening-http', 'members.json'),
+      join(ws, 'app', 'sub', 'leak.json'),
+    )
+    const symlinkBoardDirResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-hardening-http&artifactId=${htmlStage.artifactId}&asset=sub/leak.json`,
+      ),
+    )
+    expect(symlinkBoardDirResp.status).toBe(403)
+  })
+
+  it('validates strict swarmIds, caches cold boards by mtime/size up to 4 LRU entries, fails closed without root, and emits initial cold SSE stage', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-hardening-cold-'))
+    const ws = join(root, 'ws')
+    const dataDir = join(root, 'data')
+    mkdirSync(ws, { recursive: true })
+    mkdirSync(dataDir, { recursive: true })
+    tempDirs.push(root)
+
+    for (const badId of [
+      '',
+      '.',
+      '..',
+      'trailing.',
+      'bad/id',
+      'bad\\id',
+      'colon:id',
+      'CON',
+      'con.json',
+      'PRN',
+      'AUX',
+      'NUL',
+      'COM1',
+      'LPT9',
+    ]) {
+      expect(() =>
+        hostPlugin.resolveSwarmRootDir(
+          {
+            enabled: true,
+            dataDir,
+            maxLiveWorkers: 4,
+            defaultWorkspaceMode: 'inherit',
+            channels: true,
+            variant: 'base',
+          },
+          badId,
+        ),
+      ).toThrow(/unsafe swarm id/i)
+    }
+
+    const seedColdBoard = (id: string, targetFile: string): string => {
+      const bDir = join(dataDir, id)
+      const board = new Board({ dir: bDir, swarmId: id, workspaceRoot: ws })
+      board.addMember({
+        name: 'coordinator',
+        role: 'coordinator',
+        conversation_id: `c-${id}`,
+        status: 'waiting',
+      })
+      mkdirSync(join(ws, 'renders'), { recursive: true })
+      writeFileSync(join(ws, targetFile), `<svg>${id}</svg>`, 'utf8')
+      board.upsertStageArtifact({
+        member: 'coordinator',
+        workspaceMode: 'inherit',
+        dedupeKey: `inherit:${targetFile}`,
+        target: targetFile,
+        title: `Title ${id}`,
+        kind: 'svg',
+      })
+      board.setFinished(true)
+      board.close()
+      return bDir
+    }
+
+    const boardDirs = ['cold-1', 'cold-2', 'cold-3', 'cold-4', 'cold-5'].map((id) =>
+      seedColdBoard(id, `renders/${id}.svg`),
+    )
+
+    const noRootId = 'cold-no-root'
+    const noRootDir = join(dataDir, noRootId)
+    const noRootSeed = new Board({ dir: noRootDir, swarmId: noRootId, workspaceRoot: ws })
+    noRootSeed.addMember({
+      name: 'coordinator',
+      role: 'coordinator',
+      conversation_id: 'c-no-root',
+      status: 'waiting',
+    })
+    writeFileSync(join(ws, 'renders', 'secret-cwd.svg'), '<svg>ws</svg>', 'utf8')
+    noRootSeed.upsertStageArtifact({
+      member: 'coordinator',
+      workspaceMode: 'inherit',
+      dedupeKey: 'inherit:renders/secret-cwd.svg',
+      target: 'renders/secret-cwd.svg',
+      kind: 'svg',
+    })
+    noRootSeed.close()
+    writeFileSync(
+      join(noRootDir, 'runtime.json'),
+      JSON.stringify({
+        swarm_id: noRootId,
+        created_at: '2026-12-18T00:00:00.000Z',
+        finished: true,
+        members: {},
+      }),
+      'utf8',
+    )
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createHarness(ctx, root)
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir,
+      maxLiveWorkers: 4,
+      defaultWorkspaceMode: 'inherit',
+    })
+
+    const noRootBoard = ctx.agySwarm.getBoard(noRootId)!
+    expect(noRootBoard.workspaceRoot).toBe('')
+    const noRootArtifactId = noRootBoard.stageSnapshot().artifacts[0]!.id
+    const contentRoute = mock.routes.get('/api/agy-swarm/stage/content')!
+    const failClosedResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=${noRootId}&artifactId=${noRootArtifactId}`,
+      ),
+    )
+    expect(failClosedResp.status).toBe(404)
+
+    expect(ctx.agySwarm.getBoard('..')).toBeNull()
+    expect(ctx.agySwarm.getBoard('CON')).toBeNull()
+
+    const first1 = ctx.agySwarm.getBoard('cold-1')
+    const second1 = ctx.agySwarm.getBoard('cold-1')
+    expect(first1).not.toBeNull()
+    expect(second1).toBe(first1)
+
+    const stageJson1 = join(boardDirs[0]!, 'stage.json')
+    const prevStat = statSync(stageJson1)
+    writeFileSync(stageJson1, `${readFileSync(stageJson1, 'utf8')}`, 'utf8')
+    const bumpedTime = new Date(prevStat.mtimeMs + 2000)
+    utimesSync(stageJson1, bumpedTime, bumpedTime)
+    const refreshed1 = ctx.agySwarm.getBoard('cold-1')
+    expect(refreshed1).not.toBe(first1)
+
+    ctx.agySwarm.getBoard('cold-2')
+    ctx.agySwarm.getBoard('cold-3')
+    ctx.agySwarm.getBoard('cold-4')
+    ctx.agySwarm.getBoard('cold-5')
+    const evicted1 = ctx.agySwarm.getBoard('cold-1')
+    expect(evicted1).not.toBe(refreshed1)
+
+    const eventsRoute = mock.routes.get('/api/agy-swarm/events')!
+    const abortedSse = new AbortController()
+    abortedSse.abort()
+    const abortedSseResp = await eventsRoute.fetch(
+      new Request('http://localhost/api/agy-swarm/events?swarmId=cold-2', {
+        signal: abortedSse.signal,
+      }),
+    )
+    const abortedReader = abortedSseResp.body!.getReader()
+    expect((await abortedReader.read()).done).toBe(true)
+
+    const liveSse = new AbortController()
+    const sseResp = await eventsRoute.fetch(
+      new Request('http://localhost/api/agy-swarm/events?swarmId=cold-2', {
+        signal: liveSse.signal,
+      }),
+    )
+    const reader = sseResp.body!.getReader()
+    const decoder = new TextDecoder()
+    let combined = ''
+    while (!combined.includes('event: stage')) {
+      const next = await reader.read()
+      if (next.done) break
+      combined += decoder.decode(next.value)
+    }
+    expect(combined).toContain('event: snapshot')
+    expect(combined).toContain('event: stage')
+    expect(combined).toContain('Title cold-2')
+    liveSse.abort()
+    await reader.cancel()
+  })
+
+  it('caps watcher directory depth at 16 and prunes deleted keys from knownStats', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-hardening-watch-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    tempDirs.push(root)
+
+    const { adapter } = createOrchAdapter()
+    const orch = new SwarmOrchestrator({
+      dir: join(root, 'swarm-data'),
+      swarmId: 'watch-depth-prune',
+      workspaceRoot: ws,
+      stageWatchDebounceMs: 30,
+      adapter,
+    })
+    orchestrators.push(orch)
+
+    let deep16 = ws
+    for (let i = 1; i <= 16; i += 1) {
+      deep16 = join(deep16, `d${String(i)}`)
+    }
+    const deep17 = join(deep16, 'd17')
+    mkdirSync(deep17, { recursive: true })
+
+    orch.ensureCoordinator({ model: 'mock-fast' })
+    orch.onTurnStart('coordinator')
+
+    mkdirSync(join(ws, 'ephemeral'), { recursive: true })
+    writeFileSync(join(ws, 'ephemeral', 'item.png'), 'same-content', 'utf8')
+    writeFileSync(join(deep16, 'within16.png'), 'ok-16', 'utf8')
+    writeFileSync(join(deep17, 'too-deep.png'), 'skip-17', 'utf8')
+
+    await vi.waitFor(() => {
+      const targets = orch.board.stageSnapshot().artifacts.map((a) => a.target)
+      expect(targets.some((t) => t === 'ephemeral/item.png')).toBe(true)
+      expect(targets.some((t) => t.endsWith('within16.png'))).toBe(true)
+    })
+    await sleep(60)
+    expect(
+      orch.board.stageSnapshot().artifacts.some((a) => a.target.endsWith('too-deep.png')),
+    ).toBe(false)
+
+    rmSync(join(ws, 'ephemeral'), { recursive: true, force: true })
+    await sleep(80)
+    mkdirSync(join(ws, 'ephemeral'), { recursive: true })
+    writeFileSync(join(ws, 'ephemeral', 'item.png'), 'same-content', 'utf8')
+    await vi.waitFor(() => {
+      const item = orch.board
+        .stageSnapshot()
+        .artifacts.find((a) => a.target === 'ephemeral/item.png')
+      expect(item?.revision).toBe(2)
+    })
+  })
+
+  it('guards monitor ticks against failed phase, double-queuing before onTurnStart, token races, and deliverTurn failure', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-hardening-monitor-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    tempDirs.push(root)
+
+    const errors: string[] = []
+    const logger: WakeLogger = {
+      warn: () => undefined,
+      error: (msg) => errors.push(msg),
+    }
+
+    let resolveSlowTick: (() => void) | null = null
+    let shouldRejectNext = false
+    const { adapter, deliveries, timers } = createOrchAdapter({
+      deliverTurn: async (member, delivery) => {
+        if (delivery.kind === 'monitor_tick') {
+          if (shouldRejectNext) {
+            shouldRejectNext = false
+            throw new Error('monitor offline')
+          }
+          deliveries.push({ member: member.name, delivery })
+          if (resolveSlowTick === null) {
+            await new Promise<void>((resolve) => {
+              resolveSlowTick = resolve
+            })
+          }
+        } else {
+          deliveries.push({ member: member.name, delivery })
+        }
+      },
+    })
+
+    const orch = new SwarmOrchestrator({
+      dir: join(root, 'swarm-data'),
+      swarmId: 'monitor-hardening',
+      workspaceRoot: ws,
+      monitorIntervalMs: 50,
+      logger,
+      adapter,
+    })
+    orchestrators.push(orch)
+
+    orch.ensureCoordinator({ model: 'mock-fast' })
+    orch.onTurnStart('coordinator')
+    await orch.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'worker',
+      brief: 'do work',
+    })
+    await orch.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'monitor',
+      brief: 'watch stalls',
+    })
+    await orch.settleAfterTurn('coordinator')
+    orch.onTurnStart('monitor')
+    await orch.executeTool('monitor', 'swarm_wait', { since: orch.board.head })
+    await orch.settleAfterTurn('monitor')
+    orch.onTurnStart('worker')
+    await orch.executeTool('worker', 'post_message', { text: '[done] stalled work' })
+    await orch.settleAfterTurn('worker')
+
+    const deliveriesBefore = deliveries.length
+    timers.get('monitor')?.()
+    expect(deliveries.length).toBe(deliveriesBefore + 1)
+
+    timers.get('monitor')?.()
+    expect(deliveries.length).toBe(deliveriesBefore + 1)
+
+    orch.onTurnStart('coordinator')
+    await orch.executeTool('coordinator', 'post_message', { text: '[done] finish round' })
+    await orch.reopen({ model: 'mock-fast' })
+    orch.onTurnStart('coordinator')
+    await orch.executeTool('coordinator', 'read_board', { since: 0 })
+    await orch.executeTool('coordinator', 'swarm_wait', { since: orch.board.head })
+    await orch.settleAfterTurn('coordinator')
+
+    const slowRelease: (() => void) | null = resolveSlowTick
+    if (slowRelease !== null) {
+      ;(slowRelease as () => void)()
+    }
+    await sleep(10)
+
+    orch.onTurnStart('monitor')
+    await orch.executeTool('monitor', 'read_board', { since: 0 })
+    await orch.executeTool('monitor', 'swarm_wait', { since: orch.board.head })
+    await orch.settleAfterTurn('monitor')
+
+    const monitorCount = (): number =>
+      deliveries.filter((item) => item.delivery.kind === 'monitor_tick').length
+    expect(monitorCount()).toBe(1)
+
+    timers.get('monitor')?.()
+    expect(monitorCount()).toBe(2)
+    timers.get('monitor')?.()
+    expect(monitorCount()).toBe(2)
+    await sleep(10)
+
+    orch.board.transitionMember('monitor', { type: 'fail_turn', waitSince: orch.board.head })
+    timers.get('monitor')?.()
+    expect(monitorCount()).toBe(2)
+
+    orch.board.transitionMember('monitor', {
+      type: 'park',
+      since: orch.board.head,
+      mentionsOnly: true,
+    })
+    shouldRejectNext = true
+    timers.get('monitor')?.()
+    await sleep(10)
+    expect(errors.some((entry) => entry.includes('monitor offline'))).toBe(true)
+    expect(orch.board.member('monitor')?.status).toBe('waiting')
+  })
+})

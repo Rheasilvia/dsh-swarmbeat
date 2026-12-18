@@ -2333,4 +2333,60 @@ describe('board package', () => {
     expect(readFileSync(cold.stageFile, 'utf8')).toBe(diskBefore)
     cold.close()
   })
+
+  it('supports single-artifact lookup, readOnly upsert guard, title normalization, vanished isolated release, and fail-closed cold workspaceRoot', () => {
+    const missingReadOnlyDir = join(makeTempDir(), 'never-created-board-dir')
+    const emptyCold = new Board({
+      dir: missingReadOnlyDir,
+      swarmId: 'cold-missing',
+      readOnly: true,
+    })
+    expect(existsSync(missingReadOnlyDir)).toBe(false)
+    expect(emptyCold.workspaceRoot).toBe('')
+    expect(emptyCold.stageArtifact('art-missing')).toBeNull()
+    expect(() =>
+      emptyCold.upsertStageArtifact({
+        member: 'coordinator',
+        workspaceMode: 'inherit',
+        dedupeKey: 'inherit:a.png',
+        target: 'a.png',
+        kind: 'image',
+      }),
+    ).toThrow(/read-only/i)
+    emptyCold.close()
+
+    const { board, dir } = setupBoard()
+    const shareWs = join(dir, 'ws-alpha-share')
+    mkdirSync(shareWs, { recursive: true })
+    board.addMember({
+      name: 'sharer',
+      role: 'worker',
+      conversation_id: 'cs1',
+      status: 'waiting',
+      workspace: { kind: 'share', path: shareWs, owned: true },
+    })
+
+    const longTitle = `Line1\nLine2\t\x00${'x'.repeat(150)}`
+    const upserted = board.upsertStageArtifact({
+      member: 'sharer',
+      workspaceMode: 'share',
+      dedupeKey: 'share:@sharer:renders/scene.html',
+      target: 'renders/scene.html',
+      title: longTitle,
+      kind: 'html',
+    })
+    expect(upserted.artifact.title.length).toBe(120)
+    expect(upserted.artifact.title.startsWith('Line1 Line2 ')).toBe(true)
+    expect(Array.from(upserted.artifact.title).some((ch) => ch.charCodeAt(0) < 32)).toBe(false)
+
+    const lookupLive = board.stageArtifact(upserted.artifact.id)
+    expect(lookupLive?.id).toBe(upserted.artifact.id)
+    expect(lookupLive?.workspaceReleased).toBe(false)
+
+    rmSync(shareWs, { recursive: true, force: true })
+    const lookupVanished = board.stageArtifact(upserted.artifact.id)
+    expect(lookupVanished?.workspaceReleased).toBe(true)
+    expect(board.stageArtifact('art-does-not-exist')).toBeNull()
+    board.close()
+  })
 })

@@ -134,6 +134,25 @@ export function lookupOptionalService<T>(
   return undefined
 }
 
+export function readAgentWorkingDirectory(
+  ctx: Context,
+  agent: Agent,
+  options?: { readonly fallbackToHeaderCwd?: boolean },
+): string | undefined {
+  const wd = lookupOptionalService(ctx, 'workingDirectory')
+  if (wd !== undefined && typeof wd.get === 'function') {
+    try {
+      const current = wd.get(agent.session)
+      if (typeof current === 'string' && current.trim().length > 0) {
+        return current
+      }
+    } catch {
+      return options?.fallbackToHeaderCwd === true ? agent.session.header.cwd : undefined
+    }
+  }
+  return options?.fallbackToHeaderCwd === true ? agent.session.header.cwd : undefined
+}
+
 export function requireDshSubagents(ctx: Context): NonNullable<Context['subagents']> {
   const subagents = lookupOptionalService(ctx, 'subagents')
   if (subagents === undefined) {

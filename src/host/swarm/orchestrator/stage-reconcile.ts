@@ -1,15 +1,12 @@
 import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 import type { Board } from '@host/board'
+import { inspectWorkspaceFile, isPathWithin, isSamePath } from '@host/platform'
 import {
   createStageArtifactDedupeKey,
   getRoleCapabilities,
-  inferStageArtifactKind,
-  isAllowedStageLoopbackUrl,
   isCoordinatorMember,
+  isPassiveWatchStageKind,
   memberWorkspacesOf,
-  normalizeStageLoopbackUrl,
-  normalizeStageRelativePath,
   type DecoratedBoardMessage,
   type ReelFrameView,
   type StageArtifactKind,
@@ -18,12 +15,16 @@ import {
   type SwarmOverviewView,
   type WorkspaceDescriptor,
 } from '@shared'
-import { checkWorkspaceFileContainment, memberWorkspaceIdOf, tryStat } from './stage-action.ts'
+import { checkWorkspaceFileContainment, memberWorkspaceIdOf } from './stage-action.ts'
+import {
+  extractStageCandidatesFromPost,
+  isLeadingDoneBoardPost,
+  tryNormalizeLoopback,
+  tryNormalizeRelativeMediaPath,
+} from './stage-post-candidates.ts'
+import { hasIgnoredStageWatchSegment } from './stage-watch-scan.ts'
 
-interface ExtractedStageCandidate {
-  readonly rawTarget: string
-  readonly title?: string
-}
+export { extractStageCandidatesFromPost, isLeadingDoneBoardPost }
 
 interface ResolvedWorkspaceTarget {
   readonly member: string
@@ -32,23 +33,6 @@ interface ResolvedWorkspaceTarget {
   readonly target: string
   readonly kind: StageArtifactKind
 }
-
-const OUTER_WRAPPERS = new Map<string, string>([
-  ['(', ')'],
-  ['[', ']'],
-  ['{', '}'],
-  ['<', '>'],
-  ['"', '"'],
-  ["'", "'"],
-  ['`', '`'],
-])
-
-const UNMATCHED_CLOSERS = new Map<string, string>([
-  [')', '('],
-  [']', '['],
-  ['}', '{'],
-  ['>', '<'],
-])
 
 function resolvePrimaryMemberWorkspace(
   board: Board,
@@ -63,9 +47,15 @@ function resolvePrimaryMemberWorkspace(
   )
 }
 
+function excludeDirsFor(wsPath: string, boardDir: string): readonly string[] {
+  if (wsPath.trim().length === 0) return []
+  if (isSamePath(wsPath, boardDir) || isPathWithin(boardDir, wsPath)) return []
+  return [boardDir]
+}
+
 function commitStageArtifactIfNew(
   board: Board,
-  artifacts: readonly StageArtifactView[],
+  knownArtifacts: StageArtifactView[],
   seenKeys: Set<string>,
   entry: ResolvedWorkspaceTarget & { readonly title?: string; readonly seq: number },
   allowTargetDedupe: boolean,
@@ -73,12 +63,12 @@ function commitStageArtifactIfNew(
   if (seenKeys.has(entry.dedupeKey)) return
   if (
     allowTargetDedupe &&
-    artifacts.some((item) => item.target === entry.target && !item.workspaceReleased)
+    knownArtifacts.some((item) => item.target === entry.target && !item.workspaceReleased)
   ) {
     return
   }
   seenKeys.add(entry.dedupeKey)
-  board.upsertStageArtifact({
+  const { artifact } = board.upsertStageArtifact({
     member: entry.member,
     workspaceMode: entry.workspaceMode,
     dedupeKey: entry.dedupeKey,
@@ -87,111 +77,65 @@ function commitStageArtifactIfNew(
     kind: entry.kind,
     seq: entry.seq,
   })
-}
-
-export function isLeadingDoneBoardPost(text: string): boolean {
-  const firstLine = (text.replace(/\r\n/gu, '\n').split('\n')[0] ?? '').trimStart()
-  return /^(?:@[#a-zA-Z0-9][a-zA-Z0-9_-]*\s+)*\[done\](?=\s|$|[:.,;!?])/iu.test(firstLine)
-}
-
-function cleanBareCandidateToken(rawToken: string): string {
-  let token = rawToken.trim()
-  while (token.length >= 2 && OUTER_WRAPPERS.get(token[0]!) === token[token.length - 1]) {
-    token = token.slice(1, -1).trim()
-  }
-  token = token.replace(/^[("'<[]+/u, '').replace(/[.,;:!?'"`]+$/u, '')
-  while (token.length > 0) {
-    const opener = UNMATCHED_CLOSERS.get(token[token.length - 1]!)
-    if (opener === undefined || token.includes(opener)) break
-    token = token.slice(0, -1).replace(/[.,;:!?'"`]+$/u, '')
-  }
-  return token
-}
-
-export function extractStageCandidatesFromPost(text: string): readonly ExtractedStageCandidate[] {
-  const candidates: ExtractedStageCandidate[] = []
-  let remaining = text.replace(
-    /\[([^\]\n]+)\]\(([^)\s]+)\)/gu,
-    (_full, label: string, href: string) => {
-      const rawTarget = cleanBareCandidateToken(href)
-      const cleanedLabel = label.trim()
-      if (rawTarget.length > 0) {
-        candidates.push({
-          rawTarget,
-          ...(cleanedLabel.length > 0 && cleanedLabel !== rawTarget ? { title: cleanedLabel } : {}),
-        })
-      }
-      return ' '
-    },
-  )
-  remaining = remaining.replace(/`([^`\n]+)`/gu, (_full, inner: string) => {
-    const trimmed = inner.trim()
-    if (trimmed.length > 0 && !/\s/u.test(trimmed)) {
-      candidates.push({ rawTarget: cleanBareCandidateToken(trimmed) })
-    }
-    return ' '
-  })
-  for (const part of remaining.split(/\s+/u)) {
-    const cleaned = cleanBareCandidateToken(part)
-    if (cleaned.length > 0) candidates.push({ rawTarget: cleaned })
-  }
-  return candidates
-}
-
-function tryNormalizeLoopback(rawTarget: string): string | null {
-  return isAllowedStageLoopbackUrl(rawTarget) ? normalizeStageLoopbackUrl(rawTarget) : null
-}
-
-function tryNormalizeRelativeMediaPath(
-  rawTarget: string,
-): { readonly relPath: string; readonly kind: StageArtifactKind } | null {
-  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/u.test(rawTarget)) return null
-  try {
-    const relPath = normalizeStageRelativePath(rawTarget)
-    const kind = inferStageArtifactKind(relPath, false)
-    return kind !== null && kind !== 'localhost' ? { relPath, kind } : null
-  } catch {
-    return null
-  }
+  knownArtifacts.push(artifact)
 }
 
 function resolveFileTargetInWorkspaces(
+  boardDir: string,
   candidates: readonly { readonly memberName: string; readonly ws: WorkspaceDescriptor }[],
   relPath: string,
   kind: StageArtifactKind,
   requireExists: boolean,
 ): ResolvedWorkspaceTarget | 'escape' | null {
   for (const { memberName, ws } of candidates) {
-    const check = checkWorkspaceFileContainment(ws.path, relPath, requireExists)
-    if (check === 'escape') return 'escape'
-    if (check === 'ok') {
-      return {
-        member: memberName,
-        workspaceMode: ws.kind,
-        dedupeKey: createStageArtifactDedupeKey(memberWorkspaceIdOf(memberName, ws.kind), relPath),
-        target: relPath,
-        kind,
-      }
+    if (requireExists) {
+      const inspected = inspectWorkspaceFile(ws.path, relPath, {
+        excludeDirs: excludeDirsFor(ws.path, boardDir),
+        requireFile: true,
+      })
+      if (inspected.kind === 'escape' || inspected.kind === 'excluded') return 'escape'
+      if (inspected.kind !== 'file' || inspected.size <= 0) continue
+    } else {
+      const check = checkWorkspaceFileContainment(ws.path, relPath, false)
+      if (check === 'escape') return 'escape'
+      if (check !== 'ok') continue
+    }
+    return {
+      member: memberName,
+      workspaceMode: ws.kind,
+      dedupeKey: createStageArtifactDedupeKey(memberWorkspaceIdOf(memberName, ws.kind), relPath),
+      target: relPath,
+      kind,
     }
   }
   return null
 }
 
-function filesDifferFromRoot(rootDir: string, candidateWsPath: string, relPath: string): boolean {
-  const rootStat = tryStat(resolve(rootDir, relPath))
-  if (rootStat === null || !rootStat.isFile()) return true
-  const wsFile = resolve(candidateWsPath, relPath)
-  const wsStat = tryStat(wsFile)
-  if (wsStat === null || !wsStat.isFile()) return false
-  if (wsStat.size !== rootStat.size) return true
-  if (wsStat.size <= 1024 * 1024) {
+function filesDifferFromRoot(
+  boardDir: string,
+  rootDir: string,
+  candidateWsPath: string,
+  relPath: string,
+): boolean {
+  const wsCheck = inspectWorkspaceFile(candidateWsPath, relPath, {
+    excludeDirs: excludeDirsFor(candidateWsPath, boardDir),
+    requireFile: true,
+  })
+  if (wsCheck.kind !== 'file' || wsCheck.size <= 0) return false
+  const rootCheck = inspectWorkspaceFile(rootDir, relPath, {
+    excludeDirs: excludeDirsFor(rootDir, boardDir),
+    requireFile: true,
+  })
+  if (rootCheck.kind !== 'file') return true
+  if (wsCheck.size !== rootCheck.size) return true
+  if (wsCheck.size <= 1024 * 1024) {
     try {
-      return Buffer.compare(readFileSync(wsFile), readFileSync(resolve(rootDir, relPath))) !== 0
+      return Buffer.compare(readFileSync(wsCheck.path), readFileSync(rootCheck.path)) !== 0
     } catch {
       return true
     }
   }
-  return wsStat.mtimeMs !== rootStat.mtimeMs
+  return wsCheck.mtimeMs !== rootCheck.mtimeMs
 }
 
 function collectNonInheritWorkspaces(
@@ -216,7 +160,7 @@ function collectNonInheritWorkspaces(
 function resolveReelFrameTarget(
   board: Board,
   frame: ReelFrameView,
-  artifacts: readonly StageArtifactView[],
+  knownArtifacts: readonly StageArtifactView[],
 ): { readonly resolved: ResolvedWorkspaceTarget; readonly allowTargetDedupe: boolean } | null {
   const citedPost = board.posts().find((post) => post.seq === frame.seq)
   const citedMember = citedPost !== undefined ? board.member(citedPost.agent) : null
@@ -249,11 +193,12 @@ function resolveReelFrameTarget(
   }
   const nonInherit = collectNonInheritWorkspaces(board, cited)
   const distinctIsolated = nonInherit.filter((entry) =>
-    filesDifferFromRoot(board.workspaceRoot, entry.ws.path, normalized.relPath),
+    filesDifferFromRoot(board.dir, board.workspaceRoot, entry.ws.path, normalized.relPath),
   )
 
   for (const candidates of [distinctIsolated, [inheritCandidate, ...nonInherit]]) {
     const match = resolveFileTargetInWorkspaces(
+      board.dir,
       candidates,
       normalized.relPath,
       normalized.kind,
@@ -265,12 +210,13 @@ function resolveReelFrameTarget(
 
   if (
     allowTargetDedupe &&
-    artifacts.some((item) => item.target === normalized.relPath && !item.workspaceReleased)
+    knownArtifacts.some((item) => item.target === normalized.relPath && !item.workspaceReleased)
   ) {
     return null
   }
 
   const fallbackMatch = resolveFileTargetInWorkspaces(
+    board.dir,
     [{ memberName: ownerName, ws: resolvePrimaryMemberWorkspace(board, cited) }],
     normalized.relPath,
     normalized.kind,
@@ -284,14 +230,14 @@ function resolveReelFrameTarget(
 export function reconcileOverviewReel(board: Board, view: SwarmOverviewView): void {
   const frames = view.reel?.frames
   if (frames === undefined || frames.length === 0) return
-  const snapshot = board.stageSnapshot()
-  const seenKeys = new Set(snapshot.artifacts.map((item) => item.dedupeKey))
+  const knownArtifacts = [...board.stageSnapshot().artifacts]
+  const seenKeys = new Set(knownArtifacts.map((item) => item.dedupeKey))
   for (const frame of frames) {
-    const entry = resolveReelFrameTarget(board, frame, snapshot.artifacts)
+    const entry = resolveReelFrameTarget(board, frame, knownArtifacts)
     if (entry === null) continue
     commitStageArtifactIfNew(
       board,
-      snapshot.artifacts,
+      knownArtifacts,
       seenKeys,
       { ...entry.resolved, title: frame.caption, seq: frame.seq },
       entry.allowTargetDedupe,
@@ -306,8 +252,8 @@ export function reconcileDonePost(board: Board, message: DecoratedBoardMessage):
   const candidates = extractStageCandidatesFromPost(message.text)
   if (candidates.length === 0) return
 
-  const snapshot = board.stageSnapshot()
-  const seenKeys = new Set(snapshot.artifacts.map((item) => item.dedupeKey))
+  const knownArtifacts = [...board.stageSnapshot().artifacts]
+  const seenKeys = new Set(knownArtifacts.map((item) => item.dedupeKey))
   const actorWorkspaces = memberWorkspacesOf(actor)
   const fallbackWs = resolvePrimaryMemberWorkspace(board, actor)
   const actorIsCoordinator = isCoordinatorMember(actor)
@@ -317,7 +263,7 @@ export function reconcileDonePost(board: Board, message: DecoratedBoardMessage):
     if (loopback !== null) {
       commitStageArtifactIfNew(
         board,
-        snapshot.artifacts,
+        knownArtifacts,
         seenKeys,
         {
           member: actor.name,
@@ -337,11 +283,18 @@ export function reconcileDonePost(board: Board, message: DecoratedBoardMessage):
     }
 
     const normalized = tryNormalizeRelativeMediaPath(candidate.rawTarget)
-    if (normalized === null) continue
+    if (
+      normalized === null ||
+      !isPassiveWatchStageKind(normalized.kind) ||
+      hasIgnoredStageWatchSegment(normalized.relPath)
+    ) {
+      continue
+    }
     const workspaceList = (actorWorkspaces.length > 0 ? actorWorkspaces : [fallbackWs]).map(
       (ws) => ({ memberName: actor.name, ws }),
     )
     const matched = resolveFileTargetInWorkspaces(
+      board.dir,
       workspaceList,
       normalized.relPath,
       normalized.kind,
@@ -350,7 +303,7 @@ export function reconcileDonePost(board: Board, message: DecoratedBoardMessage):
     if (matched === 'escape' || matched === null) continue
     const allowTargetDedupe =
       actorIsCoordinator &&
-      snapshot.artifacts.some(
+      knownArtifacts.some(
         (item) =>
           item.target === matched.target &&
           !item.workspaceReleased &&
@@ -358,7 +311,7 @@ export function reconcileDonePost(board: Board, message: DecoratedBoardMessage):
       )
     commitStageArtifactIfNew(
       board,
-      snapshot.artifacts,
+      knownArtifacts,
       seenKeys,
       {
         ...matched,

@@ -20,6 +20,7 @@ function methodNotAllowedResponse(): Response {
       headers: {
         Allow: 'GET, HEAD',
         'Content-Type': 'application/json; charset=utf-8',
+        'X-Content-Type-Options': 'nosniff',
       },
     },
   )
@@ -31,6 +32,7 @@ function jsonResponse(payload: unknown, method: string, status = 200): Response 
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
     },
   })
 }
@@ -162,8 +164,26 @@ export function registerSwarmHttpRoutes(ctx: Context, provider: SwarmLookupProvi
                 closeStream()
               }
             }
-            let unsubscribe: () => void
+            if (request.signal.aborted) {
+              closed = true
+              try {
+                controller.close()
+              } catch {
+                return
+              }
+              return
+            }
+            let unsubscribe: () => void = () => undefined
+            cleanup = () => {
+              const dispose = unsubscribe
+              unsubscribe = () => undefined
+              dispose()
+              request.signal.removeEventListener('abort', closeStream)
+            }
+            request.signal.addEventListener('abort', closeStream, { once: true })
+
             const follow = (live: Board): void => {
+              if (closed) return
               const unsubPost = live.onPost((msg) => sendEvent('message', msg))
               const unsubChange = live.onChange(() =>
                 sendEvent('snapshot', live.projectionSummary()),
@@ -175,6 +195,7 @@ export function registerSwarmHttpRoutes(ctx: Context, provider: SwarmLookupProvi
                 unsubStage()
               }
               sendEvent('snapshot', live.projectionSummary())
+              if (closed) return
               const stageSnapshot = live.stageSnapshot()
               if (stageSnapshot.artifacts.length > 0) {
                 sendEvent('stage', stageSnapshot)
@@ -183,18 +204,18 @@ export function registerSwarmHttpRoutes(ctx: Context, provider: SwarmLookupProvi
             if (provider.getSwarm(board.swarmId) === null) {
               unsubscribe = provider.onBoardActivation(board.swarmId, follow)
               sendEvent('snapshot', board.projectionSummary())
+              if (!closed) {
+                const stageSnapshot = board.stageSnapshot()
+                if (stageSnapshot.artifacts.length > 0) {
+                  sendEvent('stage', stageSnapshot)
+                }
+              }
             } else {
               follow(board)
             }
-            cleanup = () => {
-              unsubscribe()
-              request.signal.removeEventListener('abort', closeStream)
-            }
             if (request.signal.aborted) {
               closeStream()
-              return
             }
-            request.signal.addEventListener('abort', closeStream, { once: true })
           },
           cancel() {
             closed = true

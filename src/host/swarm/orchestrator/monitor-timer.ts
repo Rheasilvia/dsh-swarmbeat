@@ -1,5 +1,5 @@
 import type { Board } from '@host/board'
-import { deriveMemberState, isMonitorMember } from '@shared'
+import { deriveMemberState, isMonitorMember, type SwarmMemberRecord } from '@shared'
 import { buildMonitorTickPrompt } from '@shared/prompts'
 import type { WakeLogger } from '@host/wake'
 import type { SwarmAgentAdapter, SwarmTurnDelivery } from '../adapter.ts'
@@ -20,7 +20,7 @@ export class MonitorTimerRegistry {
   private readonly intervalMs: number
   private readonly isClosed: () => boolean
   private readonly activeTimers = new Set<string>()
-  private readonly inFlightTicks = new Set<string>()
+  private readonly inFlightTicks = new Map<string, symbol>()
 
   constructor(deps: MonitorTimerRegistryDeps) {
     this.board = deps.board
@@ -44,27 +44,13 @@ export class MonitorTimerRegistry {
       if (
         this.inFlightTicks.has(lower) ||
         current.paused ||
+        current.phase === 'failed' ||
         deriveMemberState(current) === 'working'
       ) {
         return
       }
       if (!isSwarmStalledForMonitor(this.board.allMembers())) return
-      const delivery: SwarmTurnDelivery = {
-        kind: 'monitor_tick',
-        reason: 'monitor_tick',
-        text: buildMonitorTickPrompt(),
-        messages: [],
-        triggerSeq: null,
-        seqs: [],
-      }
-      this.inFlightTicks.add(lower)
-      Promise.resolve(this.adapter.deliverTurn(current, delivery))
-        .catch((error: unknown) => {
-          this.logger.error(`monitor ${lower} tick failed: ${String(error)}`)
-        })
-        .finally(() => {
-          this.inFlightTicks.delete(lower)
-        })
+      void this.dispatchTick(lower, { ...current })
     })
   }
 
@@ -88,6 +74,78 @@ export class MonitorTimerRegistry {
       if (!member.killed && isMonitorMember(member)) {
         this.start(member.name)
       }
+    }
+  }
+
+  private async dispatchTick(lower: string, before: SwarmMemberRecord): Promise<void> {
+    const token = Symbol('monitor-tick')
+    this.inFlightTicks.set(lower, token)
+    let transitioned = false
+    try {
+      if (this.isClosed() || this.board.finished) return
+      const latest = this.board.member(lower)
+      if (
+        latest === null ||
+        latest.killed ||
+        latest.paused ||
+        latest.phase === 'failed' ||
+        deriveMemberState(latest) === 'working'
+      ) {
+        return
+      }
+      const woken = this.board.transitionMember(lower, { type: 'wake' })
+      transitioned = true
+      if (this.isClosed() || this.board.finished) {
+        this.rollbackWake(lower, before)
+        return
+      }
+      const delivery: SwarmTurnDelivery = {
+        kind: 'monitor_tick',
+        reason: 'monitor_tick',
+        text: buildMonitorTickPrompt(),
+        messages: [],
+        triggerSeq: null,
+        seqs: [],
+      }
+      await this.adapter.deliverTurn(woken, delivery)
+    } catch (error: unknown) {
+      const detail = error instanceof Error ? error.message : String(error)
+      this.logger.error(`monitor ${lower} tick failed: ${detail}`)
+      if (transitioned && !this.isClosed() && !this.board.finished) {
+        this.rollbackWake(lower, before)
+      }
+    } finally {
+      if (this.inFlightTicks.get(lower) === token) {
+        this.inFlightTicks.delete(lower)
+      }
+    }
+  }
+
+  private rollbackWake(lower: string, before: SwarmMemberRecord): void {
+    try {
+      const latest = this.board.member(lower)
+      if (
+        latest === null ||
+        latest.killed ||
+        latest.finished ||
+        latest.paused ||
+        latest.phase === 'failed' ||
+        deriveMemberState(latest) !== 'working'
+      ) {
+        return
+      }
+      if (deriveMemberState(before) === 'stopped') {
+        this.board.transitionMember(lower, { type: 'stop', waitSince: before.wait_since })
+      } else {
+        this.board.transitionMember(lower, {
+          type: 'park',
+          since: before.wait_since,
+          mentionsOnly: before.wake_mode !== 'anything',
+        })
+      }
+    } catch (rollbackError: unknown) {
+      const detail = rollbackError instanceof Error ? rollbackError.message : String(rollbackError)
+      this.logger.warn(`monitor ${lower} wake rollback failed: ${detail}`)
     }
   }
 }

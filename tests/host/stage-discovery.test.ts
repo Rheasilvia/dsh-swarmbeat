@@ -580,10 +580,16 @@ describe('stage discovery (watcher and reconciliation)', () => {
 
     const outsideFile = join(root, 'secret.html')
     writeFileSync(outsideFile, '<html>secret</html>', 'utf8')
-    mkdirSync(join(ws, 'out'), { recursive: true })
-    writeFileSync(join(ws, 'out/brief-only.png'), 'brief-only', 'utf8')
-    writeFileSync(join(ws, 'out/coord-final.svg'), '<svg>final</svg>', 'utf8')
-    symlinkSync(outsideFile, join(ws, 'out/escape.html'))
+    mkdirSync(join(ws, 'renders'), { recursive: true })
+    mkdirSync(join(ws, 'dist'), { recursive: true })
+    mkdirSync(join(ws, 'reports'), { recursive: true })
+    writeFileSync(join(ws, 'renders/brief-only.png'), 'brief-only', 'utf8')
+    writeFileSync(join(ws, 'renders/coord-final.svg'), '<svg>final</svg>', 'utf8')
+    writeFileSync(join(ws, 'dist/ignored-done.png'), 'ignored-dist', 'utf8')
+    writeFileSync(join(ws, 'reports/summary.md'), '# Ignored MD', 'utf8')
+    writeFileSync(join(ws, 'reports/metrics.csv'), 'a,b\n1,2\n', 'utf8')
+    writeFileSync(join(ws, 'reports/spec.pdf'), '%PDF-1.4\n', 'utf8')
+    symlinkSync(outsideFile, join(ws, 'renders/escape-root.html'))
 
     orch.ensureCoordinator({ model: 'mock-fast' })
     orch.onTurnStart('coordinator')
@@ -591,7 +597,7 @@ describe('stage discovery (watcher and reconciliation)', () => {
     await orch.executeTool('coordinator', 'swarm', {
       action: 'add',
       name: 'artist',
-      brief: 'Create out/brief-only.png and post @coordinator [done] when ready.',
+      brief: 'Create renders/brief-only.png and post @coordinator [done] when ready.',
       workspace: 'share',
     })
     await orch.settleAfterTurn('coordinator')
@@ -601,11 +607,15 @@ describe('stage discovery (watcher and reconciliation)', () => {
     expect(orch.board.stageSnapshot().artifacts).toHaveLength(0)
 
     const artistWs = orch.board.member('artist')!.workspace!.path
-    writeFileSync(join(ws, 'out/other-root-only.png'), 'root-only', 'utf8')
+    writeFileSync(join(ws, 'renders/other-root-only.png'), 'root-only', 'utf8')
     mkdirSync(join(artistWs, 'dist'), { recursive: true })
+    mkdirSync(join(artistWs, 'renders'), { recursive: true })
+    mkdirSync(join(artistWs, 'node_modules/pkg'), { recursive: true })
     writeFileSync(join(artistWs, 'dist/already.html'), '<canvas>v1</canvas>', 'utf8')
-    writeFileSync(join(artistWs, 'dist/cited.png'), 'cited-png-bytes', 'utf8')
-    symlinkSync(outsideFile, join(artistWs, 'dist/escape.html'))
+    writeFileSync(join(artistWs, 'renders/cited.png'), 'cited-png-bytes', 'utf8')
+    writeFileSync(join(artistWs, 'dist/ignored-done.png'), 'ignored-dist', 'utf8')
+    writeFileSync(join(artistWs, 'node_modules/pkg/ignored.png'), 'ignored-nm', 'utf8')
+    symlinkSync(outsideFile, join(artistWs, 'renders/escape.html'))
 
     const stagedBefore = await orch.executeTool('artist', 'stage_artifact', {
       path: 'dist/already.html',
@@ -620,8 +630,8 @@ describe('stage discovery (watcher and reconciliation)', () => {
 
     await orch.executeTool('artist', 'post_message', {
       text: [
-        '[done] Built dist/already.html, `dist/cited.png`, and [Live App](http://127.0.0.1:4173/demo).',
-        'Repeated dist/cited.png and rejected ../secret.html, /etc/passwd.png, dist/escape.html, dist/missing.png, https://evil.com/x.png, javascript:alert(1), data:text/html,hi, out/other-root-only.png.',
+        '[done] Built dist/already.html, `renders/cited.png`, and [Live App](http://127.0.0.1:4173/demo).',
+        'Repeated renders/cited.png and ignored dist/ignored-done.png node_modules/pkg/ignored.png, rejected ../secret.html, /etc/passwd.png, renders/escape.html, renders/missing.png, https://evil.com/x.png, javascript:alert(1), data:text/html,hi, renders/other-root-only.png.',
       ].join(' '),
     })
 
@@ -634,7 +644,7 @@ describe('stage discovery (watcher and reconciliation)', () => {
       title: 'Already Staged',
     })
     expect(
-      afterArtistDone.find((a) => a.dedupeKey === 'share:@artist:dist/cited.png'),
+      afterArtistDone.find((a) => a.dedupeKey === 'share:@artist:renders/cited.png'),
     ).toMatchObject({
       member: 'artist',
       workspaceMode: 'share',
@@ -656,19 +666,19 @@ describe('stage discovery (watcher and reconciliation)', () => {
     const headBeforeCoordDone = orch.board.head
     orch.onTurnStart('coordinator')
     await orch.executeTool('coordinator', 'post_message', {
-      text: '[done] Final delivery at out/coord-final.svg and http://127.0.0.1:4173/demo.',
+      text: '[done] Final delivery at renders/coord-final.svg, reports/summary.md, reports/metrics.csv, reports/spec.pdf, dist/ignored-done.png and http://127.0.0.1:4173/demo.',
     })
 
     const afterCoordDone = orch.board.stageSnapshot().artifacts
     expect(afterCoordDone).toHaveLength(4)
-    expect(afterCoordDone.find((a) => a.dedupeKey === 'inherit:out/coord-final.svg')).toMatchObject(
-      {
-        member: 'coordinator',
-        workspaceMode: 'inherit',
-        kind: 'svg',
-        revision: 1,
-      },
-    )
+    expect(
+      afterCoordDone.find((a) => a.dedupeKey === 'inherit:renders/coord-final.svg'),
+    ).toMatchObject({
+      member: 'coordinator',
+      workspaceMode: 'inherit',
+      kind: 'svg',
+      revision: 1,
+    })
     expect(orch.board.head).toBe(headBeforeCoordDone + 1)
     expect(deliveries).toHaveLength(deliveriesBeforePost)
     expect(stageEvents.length).toBe(3)
@@ -804,5 +814,118 @@ describe('stage discovery (watcher and reconciliation)', () => {
       ['reports/model.obj', 'model3d'],
       ['reports/part.stl', 'model3d'],
     ])
+
+    writeFileSync(join(ws, 'reports/unstaged.md'), '# Unstaged\n', 'utf8')
+    writeFileSync(join(ws, 'reports/design.md'), '# Report v2\n\nUpdated body', 'utf8')
+    writeFileSync(join(ws, 'reports/metrics.csv'), 'k,v\na,2\n', 'utf8')
+    writeFileSync(join(ws, 'reports/summary.json'), '{"ok":true,"v":2}', 'utf8')
+    writeFileSync(join(ws, 'reports/brief.pdf'), '%PDF-1.4\n%v2\n', 'utf8')
+    writeFileSync(join(ws, 'reports/flow.mmd'), 'graph TD\nA-->B\nB-->C\n', 'utf8')
+
+    await vi.waitFor(() => {
+      const current = orch.board.stageSnapshot().artifacts
+      expect(current.find((a) => a.target === 'reports/design.md')?.revision).toBe(2)
+      expect(current.find((a) => a.target === 'reports/metrics.csv')?.revision).toBe(2)
+      expect(current.find((a) => a.target === 'reports/summary.json')?.revision).toBe(2)
+      expect(current.find((a) => a.target === 'reports/brief.pdf')?.revision).toBe(2)
+      expect(current.find((a) => a.target === 'reports/flow.mmd')?.revision).toBe(2)
+    })
+    expect(
+      orch.board.stageSnapshot().artifacts.find((a) => a.target === 'reports/unstaged.md'),
+    ).toBeUndefined()
+  })
+
+  it('handles CJK punctuation, markdown wrappers, fenced code blocks, and same-batch deduplication in [done] posts and view.json', async () => {
+    const { root, ws, orch } = setupOrch({ stageWatchDebounceMs: 40 })
+    const outsideSecret = join(root, 'outside-secret.png')
+    writeFileSync(outsideSecret, 'secret-outside-bytes', 'utf8')
+
+    mkdirSync(join(ws, 'renders'), { recursive: true })
+    writeFileSync(join(ws, 'renders/a.png'), 'a-bytes', 'utf8')
+    writeFileSync(join(ws, 'renders/b.svg'), '<svg>b</svg>', 'utf8')
+    writeFileSync(join(ws, 'renders/c.html'), '<p>c</p>', 'utf8')
+    writeFileSync(join(ws, 'renders/fenced-only.png'), 'fenced-bytes', 'utf8')
+    writeFileSync(join(ws, 'renders/tilde-only.svg'), '<svg>tilde</svg>', 'utf8')
+
+    orch.ensureCoordinator({ model: 'mock-fast' })
+    orch.onTurnStart('coordinator')
+    await orch.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'artist',
+      brief: 'Render outputs',
+      workspace: 'share',
+    })
+    await orch.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'narrator',
+      brief: 'Maintain view',
+    })
+    await orch.settleAfterTurn('coordinator')
+    orch.onTurnStart('coordinator')
+    await orch.executeTool('coordinator', 'swarm_wait', { since: orch.board.head })
+
+    const artistWs = orch.board.member('artist')!.workspace!.path
+    mkdirSync(join(artistWs, 'renders'), { recursive: true })
+    writeFileSync(join(artistWs, 'renders/a.png'), 'artist-a-bytes', 'utf8')
+    writeFileSync(join(artistWs, 'renders/b.svg'), '<svg>artist-b</svg>', 'utf8')
+    writeFileSync(join(artistWs, 'renders/c.html'), '<p>artist-c</p>', 'utf8')
+    writeFileSync(join(artistWs, 'renders/fenced-only.png'), 'fenced-bytes', 'utf8')
+    writeFileSync(join(artistWs, 'renders/tilde-only.svg'), '<svg>tilde</svg>', 'utf8')
+    symlinkSync(outsideSecret, join(artistWs, 'renders/escape-diff.png'))
+
+    await orch.executeTool('artist', 'post_message', {
+      text: [
+        '[done]：已生成**renders/a.png**、_renders/b.svg_，（renders/c.html）。',
+        '```ts',
+        'const preview = "renders/fenced-only.png"',
+        '[Fake](renders/fenced-only.png)',
+        '```',
+        '~~~',
+        'renders/tilde-only.svg',
+        '~~~',
+      ].join('\n'),
+    })
+
+    const afterDone = orch.board.stageSnapshot().artifacts
+    expect(afterDone.some((a) => a.target === 'renders/a.png')).toBe(true)
+    expect(afterDone.some((a) => a.target === 'renders/b.svg')).toBe(true)
+    expect(afterDone.some((a) => a.target === 'renders/c.html')).toBe(true)
+    expect(afterDone.some((a) => a.target === 'renders/fenced-only.png')).toBe(false)
+    expect(afterDone.some((a) => a.target === 'renders/tilde-only.svg')).toBe(false)
+
+    orch.onTurnStart('coordinator')
+    await orch.executeTool('coordinator', 'post_message', {
+      text: '[done]：重复检查 http://127.0.0.1:4199/app 以及 http://127.0.0.1:4199/app。',
+    })
+    const localhostMatches = orch.board
+      .stageSnapshot()
+      .artifacts.filter((a) => a.target === 'http://127.0.0.1:4199/app')
+    expect(localhostMatches).toHaveLength(1)
+
+    orch.writeView('narrator', {
+      version: 1,
+      as_of_seq: orch.board.head,
+      updated_at: '2026-12-18T11:00:00.000Z',
+      headline: 'Batch + containment',
+      phase: { label: 'Verify', index: 1, total: 1 },
+      goal: { title: 'Reel checks', line: 'Ensure no duplicates and no escape read' },
+      running_summary: 'Checking batch dedupe',
+      threads: [],
+      workstreams: [],
+      attention: [],
+      milestones: [],
+      risks: [],
+      reel: {
+        frames: [
+          { path: 'renders/escape-diff.png', seq: 1, caption: 'Symlink Escape' },
+          { path: 'renders/a.png', seq: 1, caption: 'Duplicate Batch Frame 1' },
+          { path: 'renders/a.png', seq: 1, caption: 'Duplicate Batch Frame 2' },
+        ],
+      },
+      now: {},
+    })
+    const afterReel = orch.board.stageSnapshot().artifacts
+    expect(afterReel.some((a) => a.target === 'renders/escape-diff.png')).toBe(false)
+    expect(afterReel.filter((a) => a.target === 'renders/a.png')).toHaveLength(1)
   })
 })

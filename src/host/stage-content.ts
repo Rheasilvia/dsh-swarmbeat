@@ -1,81 +1,74 @@
-import {
-  createReadStream,
-  existsSync,
-  lstatSync,
-  readlinkSync,
-  realpathSync,
-  statSync,
-} from 'node:fs'
-import { dirname, extname, join, posix, resolve } from 'node:path'
+import { closeSync, createReadStream, existsSync, statSync } from 'node:fs'
+import { extname, posix, resolve } from 'node:path'
 import { Readable } from 'node:stream'
 import type { Board } from '@host/board'
-import { canonicalizePath, isPathWithin, isSamePath, readErrorCode } from '@host/platform'
+import {
+  inspectWorkspaceFile,
+  isPathWithin,
+  isSamePath,
+  openContainedFile,
+  type WorkspaceFileOpenResult,
+} from '@host/platform'
 import { memberWorkspacesOf, normalizeStageRelativePath, type StageArtifactView } from '@shared'
 
-const STAGE_MIME_TYPES: Readonly<Record<string, string>> = {
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.webp': 'image/webp',
-  '.gif': 'image/gif',
-  '.bmp': 'image/bmp',
-  '.avif': 'image/avif',
-  '.ico': 'image/x-icon',
-  '.svg': 'image/svg+xml; charset=utf-8',
-  '.mp3': 'audio/mpeg',
-  '.wav': 'audio/wav',
-  '.ogg': 'audio/ogg',
-  '.flac': 'audio/flac',
-  '.m4a': 'audio/mp4',
-  '.aac': 'audio/aac',
-  '.mp4': 'video/mp4',
-  '.webm': 'video/webm',
-  '.mov': 'video/quicktime',
-  '.m4v': 'video/x-m4v',
-  '.glb': 'model/gltf-binary',
-  '.gltf': 'model/gltf+json; charset=utf-8',
-  '.obj': 'text/plain; charset=utf-8',
-  '.stl': 'model/stl',
-  '.bin': 'application/octet-stream',
-  '.ktx2': 'image/ktx2',
-  '.html': 'text/html; charset=utf-8',
-  '.htm': 'text/html; charset=utf-8',
-  '.pdf': 'application/pdf',
-  '.css': 'text/css; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.mjs': 'text/javascript; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.wasm': 'application/wasm',
-  '.woff': 'font/woff',
-  '.woff2': 'font/woff2',
-  '.ttf': 'font/ttf',
-  '.otf': 'font/otf',
-  '.eot': 'application/vnd.ms-fontobject',
-  '.glsl': 'text/plain; charset=utf-8',
-  '.vert': 'text/plain; charset=utf-8',
-  '.frag': 'text/plain; charset=utf-8',
-  '.wgsl': 'text/plain; charset=utf-8',
-  '.txt': 'text/plain; charset=utf-8',
-  '.md': 'text/markdown; charset=utf-8',
-  '.markdown': 'text/markdown; charset=utf-8',
-  '.csv': 'text/csv; charset=utf-8',
-  '.tsv': 'text/tab-separated-values; charset=utf-8',
-  '.mmd': 'text/plain; charset=utf-8',
-  '.mermaid': 'text/plain; charset=utf-8',
-  '.vtt': 'text/vtt; charset=utf-8',
-}
+const ASSET_MIME_ENTRIES: ReadonlyArray<readonly [string, string]> = [
+  ['.css', 'text/css; charset=utf-8'],
+  ['.js', 'text/javascript; charset=utf-8'],
+  ['.mjs', 'text/javascript; charset=utf-8'],
+  ['.wasm', 'application/wasm'],
+  ['.png', 'image/png'],
+  ['.jpg', 'image/jpeg'],
+  ['.jpeg', 'image/jpeg'],
+  ['.webp', 'image/webp'],
+  ['.gif', 'image/gif'],
+  ['.bmp', 'image/bmp'],
+  ['.avif', 'image/avif'],
+  ['.ico', 'image/x-icon'],
+  ['.svg', 'image/svg+xml; charset=utf-8'],
+  ['.woff', 'font/woff'],
+  ['.woff2', 'font/woff2'],
+  ['.ttf', 'font/ttf'],
+  ['.otf', 'font/otf'],
+  ['.eot', 'application/vnd.ms-fontobject'],
+  ['.mp3', 'audio/mpeg'],
+  ['.wav', 'audio/wav'],
+  ['.ogg', 'audio/ogg'],
+  ['.flac', 'audio/flac'],
+  ['.m4a', 'audio/mp4'],
+  ['.aac', 'audio/aac'],
+  ['.mp4', 'video/mp4'],
+  ['.webm', 'video/webm'],
+  ['.mov', 'video/quicktime'],
+  ['.m4v', 'video/x-m4v'],
+  ['.glb', 'model/gltf-binary'],
+  ['.gltf', 'model/gltf+json; charset=utf-8'],
+  ['.obj', 'text/plain; charset=utf-8'],
+  ['.stl', 'model/stl'],
+  ['.bin', 'application/octet-stream'],
+  ['.ktx2', 'image/ktx2'],
+  ['.glsl', 'text/plain; charset=utf-8'],
+  ['.vert', 'text/plain; charset=utf-8'],
+  ['.frag', 'text/plain; charset=utf-8'],
+  ['.wgsl', 'text/plain; charset=utf-8'],
+  ['.json', 'application/json; charset=utf-8'],
+  ['.vtt', 'text/vtt; charset=utf-8'],
+]
 
-const SANDBOXED_MIME_EXTENSIONS = new Set(['.html', '.htm', '.svg'])
+const STAGE_ASSET_MIME_TYPES = new Map<string, string>(ASSET_MIME_ENTRIES)
+const STAGE_PRIMARY_MIME_TYPES = new Map<string, string>([
+  ...ASSET_MIME_ENTRIES,
+  ['.html', 'text/html; charset=utf-8'],
+  ['.htm', 'text/html; charset=utf-8'],
+  ['.pdf', 'application/pdf'],
+  ['.md', 'text/markdown; charset=utf-8'],
+  ['.markdown', 'text/markdown; charset=utf-8'],
+  ['.csv', 'text/csv; charset=utf-8'],
+  ['.tsv', 'text/tab-separated-values; charset=utf-8'],
+  ['.mmd', 'text/plain; charset=utf-8'],
+  ['.mermaid', 'text/plain; charset=utf-8'],
+])
 
-type CandidateInspection =
-  | { readonly kind: 'escape' }
-  | { readonly kind: 'missing' }
-  | {
-      readonly kind: 'file'
-      readonly path: string
-      readonly size: number
-      readonly mtimeMs: number
-    }
+const PDF_CSP_POLICY = "default-src 'none'; object-src 'self'; frame-ancestors 'self'"
 
 type ParsedByteRange =
   | { readonly kind: 'none' }
@@ -91,6 +84,20 @@ function jsonError(status: number, error: string, method: string): Response {
       'X-Content-Type-Options': 'nosniff',
     },
   })
+}
+
+function closeFdQuietly(fd: number): void {
+  try {
+    closeSync(fd)
+  } catch {
+    return
+  }
+}
+
+function excludeDirsForRoot(root: string, boardDir: string): readonly string[] {
+  if (root.trim().length === 0) return []
+  if (isSamePath(root, boardDir) || isPathWithin(boardDir, root)) return []
+  return [boardDir]
 }
 
 function resolveRequestedRelativePath(
@@ -109,27 +116,13 @@ function resolveRequestedRelativePath(
   }
 }
 
-function collectInheritWorkspaceRoots(
-  board: Board,
-  artifact: StageArtifactView,
-): readonly string[] {
-  const seen = new Set<string>()
-  const roots: string[] = []
-  const addRoot = (rawPath: string | undefined): void => {
-    if (rawPath === undefined || rawPath.trim().length === 0) return
-    const resolved = resolve(rawPath)
-    if (seen.has(resolved)) return
-    seen.add(resolved)
-    roots.push(resolved)
+function isExistingDirectory(dirPath: string): boolean {
+  if (dirPath.trim().length === 0 || !existsSync(dirPath)) return false
+  try {
+    return statSync(dirPath).isDirectory()
+  } catch {
+    return false
   }
-  addRoot(board.workspaceRoot)
-  for (const candidateMember of [board.member(artifact.member), board.coordinator()]) {
-    if (candidateMember === null) continue
-    for (const ws of memberWorkspacesOf(candidateMember)) {
-      if (ws.kind === 'inherit') addRoot(ws.path)
-    }
-  }
-  return roots
 }
 
 function resolveWorkspaceCandidates(
@@ -137,7 +130,23 @@ function resolveWorkspaceCandidates(
   artifact: StageArtifactView,
 ): { readonly roots: readonly string[]; readonly isReleasedOrGone: boolean } {
   if (artifact.workspaceMode === 'inherit') {
-    return { roots: collectInheritWorkspaceRoots(board, artifact), isReleasedOrGone: false }
+    const seen = new Set<string>()
+    const roots: string[] = []
+    const addRoot = (rawPath: string | undefined): void => {
+      if (rawPath === undefined || rawPath.trim().length === 0) return
+      const resolved = resolve(rawPath)
+      if (seen.has(resolved)) return
+      seen.add(resolved)
+      roots.push(resolved)
+    }
+    addRoot(board.workspaceRoot)
+    for (const candidateMember of [board.member(artifact.member), board.coordinator()]) {
+      if (candidateMember === null) continue
+      for (const ws of memberWorkspacesOf(candidateMember)) {
+        if (ws.kind === 'inherit') addRoot(ws.path)
+      }
+    }
+    return { roots, isReleasedOrGone: false }
   }
   const owner = board.member(artifact.member)
   if (owner !== null && !owner.killed) {
@@ -149,71 +158,13 @@ function resolveWorkspaceCandidates(
     for (const ws of [...matching, ...others]) {
       if (ws.path.length === 0 || seen.has(ws.path)) continue
       seen.add(ws.path)
-      if (existsSync(ws.path)) existing.push(ws.path)
+      if (isExistingDirectory(ws.path)) existing.push(ws.path)
     }
-    if (existing.length > 0) {
-      return { roots: existing, isReleasedOrGone: false }
-    }
+    if (existing.length > 0) return { roots: existing, isReleasedOrGone: false }
   }
-  return { roots: [board.workspaceRoot], isReleasedOrGone: true }
-}
-
-function isSymlinkWithinWorkspace(
-  realRoot: string,
-  linkPath: string,
-): 'ok' | 'dangling' | 'escape' {
-  try {
-    const realTarget = realpathSync.native(linkPath)
-    if (isPathWithin(realRoot, realTarget) || isSamePath(realRoot, realTarget)) {
-      return 'ok'
-    }
-    return 'escape'
-  } catch {
-    try {
-      const linkTarget = readlinkSync(linkPath)
-      const resolvedTarget = resolve(canonicalizePath(dirname(linkPath)), linkTarget)
-      if (isPathWithin(realRoot, resolvedTarget) || isSamePath(realRoot, resolvedTarget)) {
-        return 'dangling'
-      }
-      return 'escape'
-    } catch {
-      return 'escape'
-    }
-  }
-}
-
-function inspectCandidateInWorkspace(wsRoot: string, relPath: string): CandidateInspection {
-  const resolvedRoot = resolve(wsRoot)
-  if (!existsSync(resolvedRoot)) return { kind: 'missing' }
-  const realRoot = canonicalizePath(resolvedRoot)
-
-  let current = resolvedRoot
-  for (const segment of relPath.split('/')) {
-    current = join(current, segment)
-    let lstat
-    try {
-      lstat = lstatSync(current)
-    } catch (error) {
-      const code = readErrorCode(error)
-      return code === 'ENOENT' || code === 'ENOTDIR' ? { kind: 'missing' } : { kind: 'escape' }
-    }
-    if (lstat.isSymbolicLink()) {
-      const linkCheck = isSymlinkWithinWorkspace(realRoot, current)
-      if (linkCheck === 'escape') return { kind: 'escape' }
-      if (linkCheck === 'dangling') return { kind: 'missing' }
-    }
-  }
-
-  const canonicalLeaf = canonicalizePath(current)
-  if (!isPathWithin(realRoot, canonicalLeaf)) {
-    return { kind: 'escape' }
-  }
-  try {
-    const st = statSync(canonicalLeaf)
-    if (!st.isFile()) return { kind: 'missing' }
-    return { kind: 'file', path: canonicalLeaf, size: st.size, mtimeMs: st.mtimeMs }
-  } catch {
-    return { kind: 'missing' }
+  return {
+    roots: board.workspaceRoot.length > 0 ? [board.workspaceRoot] : [],
+    isReleasedOrGone: true,
   }
 }
 
@@ -223,162 +174,213 @@ function matchesIfNoneMatch(headerValue: string | null, etag: string): boolean {
   if (trimmed.length === 0) return false
   for (const candidate of trimmed.split(',')) {
     const tag = candidate.trim()
-    if (tag === '*' || tag === etag || tag === `W/${etag}`) {
-      return true
-    }
+    if (tag === '*' || tag === etag || tag === `W/${etag}`) return true
   }
   return false
+}
+
+function matchesIfRange(headerValue: string | null, etag: string): boolean {
+  if (headerValue === null) return true
+  const trimmed = headerValue.trim()
+  return trimmed.length > 0 && !trimmed.startsWith('W/') && trimmed === etag
 }
 
 function parseByteRange(rangeHeader: string | null, size: number): ParsedByteRange {
   if (rangeHeader === null) return { kind: 'none' }
   const trimmed = rangeHeader.trim()
-  const match = /^bytes=(.+)$/i.exec(trimmed)
-  if (match === null) return { kind: 'invalid' }
-  const spec = (match[1] ?? '').trim()
-  if (spec.includes(',')) return { kind: 'invalid' }
+  if (!/^bytes=/i.test(trimmed)) return { kind: 'none' }
+  const spec = trimmed.slice('bytes='.length).trim()
+  if (spec.includes(',')) return { kind: 'none' }
   const parts = /^(\d*)-(\d*)$/.exec(spec)
   if (parts === null) return { kind: 'invalid' }
   const startRaw = parts[1] ?? ''
   const endRaw = parts[2] ?? ''
-  if (startRaw.length === 0 && endRaw.length === 0) return { kind: 'invalid' }
-  if (size <= 0) return { kind: 'invalid' }
-
+  if ((startRaw.length === 0 && endRaw.length === 0) || size <= 0) return { kind: 'invalid' }
   if (startRaw.length === 0) {
     const suffixLength = Number(endRaw)
     if (!Number.isSafeInteger(suffixLength) || suffixLength <= 0) return { kind: 'invalid' }
-    const start = Math.max(0, size - suffixLength)
-    return { kind: 'range', start, end: size - 1 }
+    return { kind: 'range', start: Math.max(0, size - suffixLength), end: size - 1 }
   }
-
   const start = Number(startRaw)
   if (!Number.isSafeInteger(start) || start < 0 || start >= size) return { kind: 'invalid' }
-  if (endRaw.length === 0) {
-    return { kind: 'range', start, end: size - 1 }
-  }
+  if (endRaw.length === 0) return { kind: 'range', start, end: size - 1 }
   const parsedEnd = Number(endRaw)
   if (!Number.isSafeInteger(parsedEnd) || parsedEnd < start) return { kind: 'invalid' }
   return { kind: 'range', start, end: Math.min(parsedEnd, size - 1) }
 }
 
 function toWebBodyStream(
-  filePath: string,
-  range?: { readonly start: number; readonly end: number },
+  fd: number,
+  range: { readonly start: number; readonly end: number },
+  signal: AbortSignal,
 ): ReadableStream<Uint8Array> {
-  const nodeStream =
-    range !== undefined
-      ? createReadStream(filePath, { start: range.start, end: range.end })
-      : createReadStream(filePath)
+  const nodeStream = createReadStream('', {
+    fd,
+    autoClose: true,
+    start: range.start,
+    end: range.end,
+  })
+  const onAbort = (): void => {
+    nodeStream.destroy()
+  }
+  if (signal.aborted) {
+    nodeStream.destroy()
+  } else {
+    signal.addEventListener('abort', onAbort, { once: true })
+    const detach = (): void => {
+      signal.removeEventListener('abort', onAbort)
+    }
+    nodeStream.once('close', detach)
+    nodeStream.once('error', detach)
+  }
   return Readable.toWeb(nodeStream) as unknown as ReadableStream<Uint8Array>
 }
 
-export function serveStageContent(board: Board, request: Request, url: URL): Response {
-  const artifactId = url.searchParams.get('artifactId')?.trim() ?? ''
-  if (artifactId.length === 0) {
-    return jsonError(404, 'stage artifactId is required', request.method)
-  }
-
-  const snapshot = board.stageSnapshot()
-  const artifact = snapshot.artifacts.find((item) => item.id === artifactId)
-  if (artifact === undefined || artifact.kind === 'localhost') {
-    return jsonError(404, 'stage artifact not found', request.method)
-  }
-
-  const hasAssetParam = url.searchParams.has('asset')
-  const rawAsset = hasAssetParam ? (url.searchParams.get('asset') ?? '') : null
-  const relPath = resolveRequestedRelativePath(artifact, rawAsset)
-  if (relPath === null) {
-    return jsonError(403, 'stage asset path is not allowed', request.method)
-  }
-
-  const ext = extname(relPath).toLowerCase()
-  const contentType = STAGE_MIME_TYPES[ext]
-  if (contentType === undefined) {
-    return jsonError(403, 'stage asset MIME type is not allowed', request.method)
-  }
-
-  const { roots, isReleasedOrGone } = resolveWorkspaceCandidates(board, artifact)
-  let foundFile: Extract<CandidateInspection, { readonly kind: 'file' }> | null = null
-  for (const root of roots) {
-    const inspected = inspectCandidateInWorkspace(root, relPath)
-    if (inspected.kind === 'escape') {
-      return jsonError(403, 'stage asset path escapes workspace', request.method)
-    }
-    if (inspected.kind === 'file') {
-      foundFile = inspected
-      break
-    }
-  }
-
-  if (foundFile === null) {
-    if (isReleasedOrGone) {
-      const baseTarget = resolveRequestedRelativePath(artifact, null)
-      const mainExistsInRoot =
-        rawAsset !== null &&
-        baseTarget !== null &&
-        inspectCandidateInWorkspace(board.workspaceRoot, baseTarget).kind === 'file'
-      if (mainExistsInRoot) {
-        return jsonError(404, 'stage asset file not found', request.method)
-      }
-      board.refreshStageReleaseState()
-      return jsonError(410, 'workspace released', request.method)
-    }
-    return jsonError(404, 'stage asset file not found', request.method)
-  }
-
-  const etag = `"${String(artifact.revision)}-${String(foundFile.size)}-${String(Math.trunc(foundFile.mtimeMs))}"`
-  const baseHeaders: Record<string, string> = {
+function buildContentHeaders(
+  contentType: string,
+  etag: string,
+  ext: string,
+): Record<string, string> {
+  const headers: Record<string, string> = {
     'Content-Type': contentType,
     'X-Content-Type-Options': 'nosniff',
     'Cache-Control': 'no-cache',
     'Accept-Ranges': 'bytes',
     ETag: etag,
   }
-  if (SANDBOXED_MIME_EXTENSIONS.has(ext)) {
-    baseHeaders['Content-Security-Policy'] = 'sandbox allow-scripts'
+  if (ext === '.svg') {
+    headers['Content-Security-Policy'] = 'sandbox'
+  } else if (ext === '.html' || ext === '.htm') {
+    headers['Content-Security-Policy'] = 'sandbox allow-scripts'
+  } else if (ext === '.pdf') {
+    headers['Content-Security-Policy'] = PDF_CSP_POLICY
+    headers['Content-Disposition'] = 'inline'
   }
-  if (ext === '.pdf') {
-    baseHeaders['Content-Disposition'] = 'inline'
+  return headers
+}
+
+function missingArtifactResponse(
+  board: Board,
+  artifact: StageArtifactView,
+  rawAsset: string | null,
+  isReleasedOrGone: boolean,
+  method: string,
+): Response {
+  if (!isReleasedOrGone) return jsonError(404, 'stage asset file not found', method)
+  if (rawAsset !== null && board.workspaceRoot.length > 0) {
+    const baseTarget = resolveRequestedRelativePath(artifact, null)
+    if (baseTarget !== null) {
+      const baseInspect = inspectWorkspaceFile(board.workspaceRoot, baseTarget, {
+        excludeDirs: excludeDirsForRoot(board.workspaceRoot, board.dir),
+        rejectDotSegments: false,
+        requireFile: true,
+      })
+      if (baseInspect.kind === 'escape' || baseInspect.kind === 'excluded') {
+        return jsonError(403, 'stage asset path is not allowed', method)
+      }
+      if (baseInspect.kind === 'file') return jsonError(404, 'stage asset file not found', method)
+    }
+  }
+  return jsonError(410, 'workspace released', method)
+}
+
+export function serveStageContent(board: Board, request: Request, url: URL): Response {
+  if (request.signal.aborted) return jsonError(499, 'request aborted', request.method)
+  const artifactId = url.searchParams.get('artifactId')?.trim() ?? ''
+  if (artifactId.length === 0) return jsonError(404, 'stage artifactId is required', request.method)
+  const artifact = board.stageArtifact(artifactId)
+  if (artifact === null || artifact.kind === 'localhost') {
+    return jsonError(404, 'stage artifact not found', request.method)
   }
 
-  if (matchesIfNoneMatch(request.headers.get('if-none-match'), etag)) {
-    return new Response(null, { status: 304, headers: baseHeaders })
+  const hasAssetParam = url.searchParams.has('asset')
+  if (hasAssetParam && artifact.kind !== 'html' && artifact.kind !== 'model3d') {
+    return jsonError(
+      403,
+      'stage subresource assets are only allowed for html and model3d',
+      request.method,
+    )
+  }
+  const rawAsset = hasAssetParam ? (url.searchParams.get('asset') ?? '') : null
+  const relPath = resolveRequestedRelativePath(artifact, rawAsset)
+  if (relPath === null) return jsonError(403, 'stage asset path is not allowed', request.method)
+
+  const ext = extname(relPath).toLowerCase()
+  const contentType = (hasAssetParam ? STAGE_ASSET_MIME_TYPES : STAGE_PRIMARY_MIME_TYPES).get(ext)
+  if (contentType === undefined) {
+    return jsonError(403, 'stage asset MIME type is not allowed', request.method)
   }
 
-  const parsedRange = parseByteRange(request.headers.get('range'), foundFile.size)
-  if (parsedRange.kind === 'invalid') {
-    return new Response(null, {
-      status: 416,
-      headers: {
-        ...baseHeaders,
-        'Content-Range': `bytes */${String(foundFile.size)}`,
-      },
+  const { roots, isReleasedOrGone } = resolveWorkspaceCandidates(board, artifact)
+  let opened: Extract<WorkspaceFileOpenResult, { readonly kind: 'open' }> | null = null
+  for (const root of roots) {
+    const result = openContainedFile(root, relPath, {
+      excludeDirs: excludeDirsForRoot(root, board.dir),
+      rejectDotSegments: hasAssetParam,
     })
+    if (result.kind === 'escape' || result.kind === 'excluded') {
+      return jsonError(403, 'stage asset path is not allowed', request.method)
+    }
+    if (result.kind === 'open') {
+      opened = result
+      break
+    }
+  }
+  if (opened === null) {
+    return missingArtifactResponse(board, artifact, rawAsset, isReleasedOrGone, request.method)
   }
 
-  const isHead = request.method === 'HEAD'
-  if (parsedRange.kind === 'range') {
-    const length = parsedRange.end - parsedRange.start + 1
-    return new Response(
-      isHead
+  let fdTransferredToStream = false
+  try {
+    if (request.signal.aborted) return jsonError(499, 'request aborted', request.method)
+    const etag = `"${String(artifact.revision)}-${String(opened.size)}-${String(Math.trunc(opened.mtimeMs))}"`
+    const baseHeaders = buildContentHeaders(contentType, etag, ext)
+    if (matchesIfNoneMatch(request.headers.get('if-none-match'), etag)) {
+      return new Response(null, { status: 304, headers: baseHeaders })
+    }
+    const parsedRange = matchesIfRange(request.headers.get('if-range'), etag)
+      ? parseByteRange(request.headers.get('range'), opened.size)
+      : ({ kind: 'none' } as const)
+    if (parsedRange.kind === 'invalid') {
+      return new Response(null, {
+        status: 416,
+        headers: { ...baseHeaders, 'Content-Range': `bytes */${String(opened.size)}` },
+      })
+    }
+
+    const isHead = request.method === 'HEAD'
+    if (parsedRange.kind === 'range') {
+      const length = parsedRange.end - parsedRange.start + 1
+      const body = isHead
         ? null
-        : toWebBodyStream(foundFile.path, { start: parsedRange.start, end: parsedRange.end }),
-      {
+        : toWebBodyStream(
+            opened.fd,
+            { start: parsedRange.start, end: parsedRange.end },
+            request.signal,
+          )
+      if (!isHead) fdTransferredToStream = true
+      return new Response(body, {
         status: 206,
         headers: {
           ...baseHeaders,
-          'Content-Range': `bytes ${String(parsedRange.start)}-${String(parsedRange.end)}/${String(foundFile.size)}`,
+          'Content-Range': `bytes ${String(parsedRange.start)}-${String(parsedRange.end)}/${String(opened.size)}`,
           'Content-Length': String(length),
         },
-      },
-    )
+      })
+    }
+    if (isHead || opened.size === 0) {
+      return new Response(isHead ? null : new Uint8Array(0), {
+        status: 200,
+        headers: { ...baseHeaders, 'Content-Length': String(opened.size) },
+      })
+    }
+    const body = toWebBodyStream(opened.fd, { start: 0, end: opened.size - 1 }, request.signal)
+    fdTransferredToStream = true
+    return new Response(body, {
+      status: 200,
+      headers: { ...baseHeaders, 'Content-Length': String(opened.size) },
+    })
+  } finally {
+    if (!fdTransferredToStream) closeFdQuietly(opened.fd)
   }
-
-  return new Response(isHead ? null : toWebBodyStream(foundFile.path), {
-    status: 200,
-    headers: {
-      ...baseHeaders,
-      'Content-Length': String(foundFile.size),
-    },
-  })
 }
