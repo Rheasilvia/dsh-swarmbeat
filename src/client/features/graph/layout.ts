@@ -1,20 +1,11 @@
+import type { Point2D, ViewBoxRect } from '@client/domain/canvas-viewport'
 import { colorScaleForMember } from '@client/domain/member-display'
 import type { GraphTimelineNode } from './timeline.ts'
 
+export type { Point2D, ViewBoxRect } from '@client/domain/canvas-viewport'
+
 export const GRAPH_PILL_HEIGHT = 36
 const DUAL_RING_MAX_SINGLE = 6
-
-export interface Point2D {
-  readonly x: number
-  readonly y: number
-}
-
-export interface ViewBoxRect {
-  readonly x: number
-  readonly y: number
-  readonly width: number
-  readonly height: number
-}
 
 export interface SectorArc {
   readonly id: string
