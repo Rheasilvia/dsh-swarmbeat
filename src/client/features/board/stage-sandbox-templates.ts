@@ -75,14 +75,17 @@ function viewerBootstrapScript(kind: '3d' | 'mermaid'): string {
 }
 
 export const SANDBOX_FETCH_BRIDGE_SCRIPT =
-  '<script>(()=>{let f=fetch.bind(window),q=new Map(),n=0;' +
+  '<script>(()=>{let f=fetch.bind(window),R=window.Request,w=new WeakMap(),q=new Map(),n=0,' +
+  "r=u=>!!u&&u[0]!=='/'&&u[0]!=='\\\\'&&u[0]!=='#'&&!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(u);" +
+  "if(R){window.Request=new Proxy(R,{construct(T,a,N){let x=a[0],k=typeof x==='string'?r(x)?x:'':x&&typeof x==='object'&&w.get(x)||'',v;" +
+  "try{v=Reflect.construct(T,a,N);}catch(e){if(!k)throw e;v=Reflect.construct(T,['https://stage.invalid/'+k,...a.slice(1)],N);}" +
+  'if(k)w.set(v,k);return v;}});}' +
   "addEventListener('message',e=>{if(e.source!==parent)return;let d=e.data,p=d&&d.type==='swarm-stage-fetch-result'&&q.get(d.id);" +
   'if(!p)return;q.delete(d.id);clearTimeout(p.t);if(d.error){p.j(TypeError(d.error));return;}' +
   'let b=d.status===204||d.status===205||d.status===304;' +
   "p.r(new Response(b?null:d.buffer,{status:d.status,statusText:d.statusText||'',headers:d.contentType?{'Content-Type':d.contentType}:{}}));});" +
-  "let r=u=>!!u&&u[0]!=='/'&&u[0]!=='\\\\'&&u[0]!=='#'&&!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(u);" +
   'window.fetch=(i,o)=>{' +
-  "let u=typeof i==='string'?i:i instanceof URL?i.href:i&&typeof i.url==='string'?i.url:'';" +
+  "let u=(i&&typeof i==='object'&&w.get(i))||(typeof i==='string'?i:i instanceof URL?i.href:i&&typeof i.url==='string'?i.url:'');" +
   "if(!r(u))return f(i,o);let m=((o&&o.method)||(i&&i.method)||'GET').toUpperCase();" +
   "if(m!=='GET'&&m!=='HEAD')return Promise.resolve(new Response(null,{status:405}));" +
   'let id=++n;return new Promise((res,rej)=>{' +

@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { runInNewContext } from 'node:vm'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -1210,5 +1211,124 @@ describe('stage viewers, sandbox CSP/caps, PiP layout/perf, and WCAG 2.2 AA hard
 
     unmount()
     expect(prefsStore.getStageRuntime(swarmId).playingArtifactId).toBeNull()
+  })
+
+  it('bridges relative Request and cloned Request objects inside sandboxed srcdoc despite base-resolved URLs', async () => {
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const gltfArt = makeArtifact('art-gltf-req', 'models/cube.gltf', 'Cube GLTF', 'model3d', 1)
+    const fetchMock = vi.fn<typeof fetch>(
+      async () => new Response('{"asset":{"version":"2.0"}}', { status: 200 }),
+    )
+
+    render(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: base.snapshot,
+          messages: base.messages,
+          stage: { swarmId: base.snapshot.swarmId, head: 1, artifacts: [gltfArt] },
+        })}
+        initialTab="stage"
+        t={createClientTranslator('en')}
+        fetchImpl={fetchMock}
+      />,
+    )
+
+    const frame = (await screen.findByTestId('swarm-stage-iframe')) as HTMLIFrameElement
+    const srcDoc = frame.getAttribute('srcdoc') ?? ''
+    const match = /<script>(\(\(\)=>\{[\s\S]*?swarm-stage-fetch[\s\S]*?)<\/script>/.exec(srcDoc)
+    expect(match?.[1]).toBeDefined()
+
+    const listeners = new Map<string, (ev: unknown) => void>()
+    const nativeFetch = vi.fn(async (input: unknown) => ({ ok: true, bypassed: input }))
+    const parentTarget = { postMessage: vi.fn() }
+
+    class BaseResolvedRequest {
+      readonly url: string
+      readonly method: string
+      constructor(input: string | BaseResolvedRequest, init?: { readonly method?: string }) {
+        const raw = typeof input === 'string' ? input : input.url
+        this.url = new URL(raw, 'dsh-app://app/').href
+        this.method = init?.method ?? (typeof input === 'string' ? 'GET' : input.method)
+      }
+    }
+
+    const sandbox: Record<string, unknown> = {
+      Request: BaseResolvedRequest,
+      Response,
+      URL,
+      WeakMap,
+      Map,
+      Promise,
+      Proxy,
+      Reflect,
+      TypeError,
+      setTimeout,
+      clearTimeout,
+      parent: parentTarget,
+      addEventListener: (eventName: string, fn: (ev: unknown) => void) => {
+        listeners.set(eventName, fn)
+      },
+      fetch: nativeFetch,
+    }
+    sandbox['window'] = sandbox
+    runInNewContext(match![1]!, sandbox)
+
+    const patchedFetch = sandbox['fetch'] as (input: unknown) => Promise<unknown>
+    const PatchedRequest = sandbox['Request'] as new (
+      input: string | BaseResolvedRequest,
+      init?: { readonly method?: string },
+    ) => BaseResolvedRequest
+
+    const firstReq = new PatchedRequest('cube.bin')
+    expect(firstReq instanceof BaseResolvedRequest).toBe(true)
+    expect(firstReq.url).toBe('dsh-app://app/cube.bin')
+
+    const pendingFirst = patchedFetch(firstReq)
+    expect(parentTarget.postMessage).toHaveBeenCalledWith(
+      { type: 'swarm-stage-fetch', id: 1, asset: 'cube.bin', method: 'GET' },
+      '*',
+    )
+    const msgHandler = listeners.get('message')!
+    msgHandler({
+      source: parentTarget,
+      data: {
+        type: 'swarm-stage-fetch-result',
+        id: 1,
+        status: 200,
+        statusText: 'OK',
+        contentType: 'application/octet-stream',
+        buffer: new Uint8Array([1, 2, 3]).buffer,
+      },
+    })
+    const res1 = (await pendingFirst) as Response
+    expect(res1.status).toBe(200)
+    expect(nativeFetch).not.toHaveBeenCalled()
+
+    const clonedReq = new PatchedRequest(new PatchedRequest('textures/albedo.png'), {
+      method: 'HEAD',
+    })
+    const pendingSecond = patchedFetch(clonedReq)
+    expect(parentTarget.postMessage).toHaveBeenCalledWith(
+      { type: 'swarm-stage-fetch', id: 2, asset: 'textures/albedo.png', method: 'HEAD' },
+      '*',
+    )
+    msgHandler({
+      source: parentTarget,
+      data: {
+        type: 'swarm-stage-fetch-result',
+        id: 2,
+        status: 204,
+        statusText: 'No Content',
+        contentType: '',
+        buffer: new ArrayBuffer(0),
+      },
+    })
+    await pendingSecond
+    expect(nativeFetch).not.toHaveBeenCalled()
+
+    await patchedFetch(new PatchedRequest('/api/secret'))
+    await patchedFetch(new PatchedRequest('https://cdn.example.com/lib.js'))
+    expect(nativeFetch).toHaveBeenCalledTimes(2)
+    expect(parentTarget.postMessage).toHaveBeenCalledTimes(2)
   })
 })
