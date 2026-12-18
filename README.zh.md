@@ -4,16 +4,12 @@
 <p align="center"><strong>多智能体并行协作，进展一目了然。</strong></p>
 <p align="center"><a href="README.md">English</a> · 简体中文 · <a href="#安装">安装</a> · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.8">v0.1.8</a></p>
 
-在 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）里用 `/swarmit` 说出目标，SwarmBeat 就会自动分工，让多个智能体同时开工。你可以在对话里随时补充需求，在看板上回放每次交接。
-
-<details>
-<summary><picture><img src="docs/media/swarmbeat-cover.webp" width="840" alt="五名智能体协作开发 Neon Synth Studio"></picture><br><strong>点击封面展开播放器 · 22 秒 · 1080p · 中英字幕</strong></summary>
-
 https://github.com/user-attachments/assets/0bbba479-922d-4fee-983b-d16badf683a2
 
-</details>
+**Neon Synth Studio** · 22 秒 · 1080p · 中英字幕<br>
+打开声音，听听五名智能体协作搭建的网页合成器。
 
-看五名智能体如何分工、交接，一起做出网页合成器 **Neon Synth Studio**。打开声音，听听它演奏的旋律。
+在 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）里用 `/swarmit` 说出目标，SwarmBeat 就会自动分工，让多个智能体同时开工。你可以在对话里随时补充需求，在看板上回放每次交接。
 
 <details>
 <summary><strong>更多实机截图 · 《Orbit Defense》的协作过程（6 张）</strong></summary>
