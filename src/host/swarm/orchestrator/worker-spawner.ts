@@ -221,7 +221,7 @@ export class WorkerSpawner {
       ok: true,
       members: added,
       note: unlockPendingNote
-        ? `${baseNote} Board tools (read_board, post_message, swarm_wait) are not available until your next turn: stop calling tools and end this turn with a brief reply to the user—workers must @coordinator to wake you.`
+        ? `${baseNote} Board tools (read_board, post_message, swarm_wait, stage_artifact) are not available until your next turn: stop calling tools and end this turn with a brief reply to the user—workers must @coordinator to wake you.`
         : baseNote,
     }
   }

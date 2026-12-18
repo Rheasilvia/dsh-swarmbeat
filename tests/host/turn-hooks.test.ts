@@ -1798,4 +1798,157 @@ describe('DSH turn hooks (DeferPark, self-switch bypass, head_hook, and Nudge)',
       seq: orchestrator.board.head,
     })
   })
+
+  it('stamps wait_since, clears stale suggestions across turns, clears deferredSuggestPrompt on later explicit prompt, and guards settleTurn post-await', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-turn-suggest-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = setupHookHarness(ctx, ws)
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootHandle = mock.createMockAgent('root-turn-suggest')
+    await mock.commands.get('swarmit')!.handler({
+      commandId: 'cmd-turn-suggest' as never,
+      agent: rootHandle.agent,
+      rawInput: 'harden turn suggestions',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const orchestrator = ctx.agySwarm.getSwarm('root-turn-suggest')!
+    emitTurnStart(rootHandle, 1)
+    await rootHandle.tools
+      .get('swarm')!
+      .execute(
+        { action: 'add', name: 'alpha', brief: 'work' },
+        makeExecCtx(rootHandle.agent).execCtx,
+      )
+    await emitTurnStopping(rootHandle, 1)
+    emitTurnEnd(rootHandle, 1)
+
+    const alphaId = mock.activations[0]!.childId!
+    const alphaHandle = mock.agents.get(alphaId)!
+
+    emitTurnStart(rootHandle, 2)
+    await rootHandle.tools
+      .get('read_board')!
+      .execute({ since: 0 }, makeExecCtx(rootHandle.agent).execCtx)
+    const readThroughSeq = orchestrator.board.member('coordinator')!.last_read_seq
+
+    await alphaHandle.tools
+      .get('post_message')!
+      .execute({ text: 'FYI passive note without mention' }, makeExecCtx(alphaHandle.agent).execCtx)
+    expect(orchestrator.board.head).toBeGreaterThan(readThroughSeq)
+
+    const waitStampCtx = makeExecCtx(rootHandle.agent)
+    const parkWithExplicit = await rootHandle.tools.get('swarm_wait')!.execute(
+      {
+        since: readThroughSeq,
+        mentions_only: true,
+        suggest_prompt: 'Inspect @alpha passive note',
+      },
+      waitStampCtx.execCtx,
+    )
+    expect(parkWithExplicit).toMatchObject({ ok: true, parked: true, since: readThroughSeq })
+    expect(orchestrator.board.projectionSummary().prompt_suggestion).toMatchObject({
+      text: 'Inspect @alpha passive note',
+      seq: readThroughSeq,
+    })
+
+    await emitTurnStopping(rootHandle, 2)
+    expect(orchestrator.board.projectionSummary().prompt_suggestion).toMatchObject({
+      text: 'Inspect @alpha passive note',
+      seq: readThroughSeq,
+    })
+    emitTurnEnd(rootHandle, 2)
+
+    emitTurnStart(rootHandle, 3)
+    await runPreStep(rootHandle, {
+      turn: 3,
+      step: 1,
+      messages: [
+        createUserMessage({
+          content: [{ type: 'text', text: 'Any updates?' }],
+          source: { kind: 'user' },
+        }),
+      ],
+    })
+    await rootHandle.tools
+      .get('read_board')!
+      .execute({ since: readThroughSeq }, makeExecCtx(rootHandle.agent).execCtx)
+    emitStreamText(rootHandle, 3, 1, 'Alpha is still running.')
+    await emitTurnStopping(rootHandle, 3)
+    emitTurnEnd(rootHandle, 3)
+    expect(orchestrator.board.projectionSummary().prompt_suggestion).toBeUndefined()
+
+    emitTurnStart(rootHandle, 4)
+    await runPreStep(rootHandle, {
+      turn: 4,
+      step: 1,
+      messages: [
+        createUserMessage({
+          content: [{ type: 'text', text: 'Check again' }],
+          source: { kind: 'user' },
+        }),
+      ],
+    })
+    await rootHandle.tools.get('swarm_wait')!.execute(
+      {
+        since: orchestrator.board.head,
+        mentions_only: true,
+        suggest_prompt: 'Old deferred prompt',
+      },
+      makeExecCtx(rootHandle.agent).execCtx,
+    )
+    emitStreamText(rootHandle, 4, 2, 'Sending update now.')
+    await rootHandle.tools.get('swarm_wait')!.execute(
+      {
+        since: orchestrator.board.head,
+        mentions_only: true,
+        suggest_prompt: 'Fresh explicit prompt',
+      },
+      makeExecCtx(rootHandle.agent).execCtx,
+    )
+    await emitTurnStopping(rootHandle, 4)
+    emitTurnEnd(rootHandle, 4)
+    expect(orchestrator.board.projectionSummary().prompt_suggestion?.text).toBe(
+      'Fresh explicit prompt',
+    )
+
+    emitTurnStart(rootHandle, 5)
+    await rootHandle.tools
+      .get('swarm_wait')!
+      .execute(
+        { since: orchestrator.board.head, mentions_only: true },
+        makeExecCtx(rootHandle.agent).execCtx,
+      )
+    await emitTurnStopping(rootHandle, 5)
+    emitTurnEnd(rootHandle, 5)
+    expect(orchestrator.board.projectionSummary().prompt_suggestion).toBeUndefined()
+
+    emitTurnStart(rootHandle, 6)
+    await rootHandle.tools
+      .get('post_message')!
+      .execute(
+        { text: '[done] Complete', suggest_prompt: 'Follow up after done' },
+        makeExecCtx(rootHandle.agent).execCtx,
+      )
+    const settleAfterDone = await orchestrator.settleAfterTurn('coordinator')
+    expect(settleAfterDone).toEqual({ action: 'none' })
+    expect(orchestrator.board.projectionSummary().prompt_suggestion?.text).toBe(
+      'Follow up after done',
+    )
+  })
 })

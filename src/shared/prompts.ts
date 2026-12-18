@@ -117,7 +117,7 @@ function selectProtocolFragments(
         core,
         lifecycle,
         shared.boardTools,
-        roles.stageArtifact,
+        roles.coordinatorStage,
         shared.addressing,
         workspacesAndQuota,
       ]
@@ -134,7 +134,7 @@ function selectProtocolFragments(
       const fragments: string[] = [
         core,
         shared.boardTools,
-        roles.stageArtifact,
+        roles.workerStage,
         shared.addressing,
         workspacesAndQuota,
       ]

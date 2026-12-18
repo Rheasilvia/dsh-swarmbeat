@@ -6,10 +6,11 @@ import {
   type SwarmChannelOp,
 } from '@shared'
 
-const optionalNonEmptyString = z.preprocess(
-  (value) => (typeof value === 'string' && value.length === 0 ? undefined : value),
-  z.string().optional(),
-)
+const optionalNonEmptyString = z.preprocess((value) => {
+  if (typeof value !== 'string') return value
+  const trimmed = value.trim()
+  return trimmed.length === 0 ? undefined : trimmed
+}, z.string().optional())
 
 export const PostMessageArgsSchema = z.object({
   text: z.string(),

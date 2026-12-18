@@ -984,4 +984,229 @@ describe('A-02 zero-token parked priority overrides and overview suggestions', (
       text: 'Older coordinator wait prompt',
     })
   })
+
+  it('detects [stall], [quota], attention quota, and quota-paused members (including coordinator) even at unchanged head', () => {
+    const enT = createClientTranslator('en')
+    const base = makeSnapshot({
+      head: 4,
+      prompt_suggestion: { text: 'Wait for @api', seq: 4 },
+    })
+
+    const stallPost = resolvePromptSuggestion(
+      makeSnapshot({ head: 5, prompt_suggestion: { text: 'Wait for @api', seq: 4 } }),
+      null,
+      {
+        messages: [makeMessage(5, 'api', '@coordinator [stall] Missing fixture data')],
+        t: enT,
+      },
+    )
+    expect(stallPost).toMatchObject({ origin: 'blocker', seq: 5 })
+    expect(stallPost?.text).toContain('@api')
+    expect(stallPost?.text).toContain('Missing fixture data')
+
+    const quotaPost = resolvePromptSuggestion(
+      makeSnapshot({ head: 5, prompt_suggestion: { text: 'Wait for @api', seq: 4 } }),
+      null,
+      {
+        messages: [makeMessage(5, 'api', '@coordinator [quota] Model limit hit')],
+        t: enT,
+      },
+    )
+    expect(quotaPost).toMatchObject({ origin: 'blocker', seq: 5 })
+    expect(quotaPost?.text).toContain('@api')
+    expect(quotaPost?.text).toContain('Model limit hit')
+
+    const quotaAttention = resolvePromptSuggestion(base, null, {
+      overview: makeOverview({
+        as_of_seq: 5,
+        attention: [
+          {
+            id: 'att-quota',
+            kind: 'quota',
+            severity: 'high',
+            short: { title: 'Switch @api model', line: 'Quota exhausted' },
+            refs: ['#5', '@api'],
+          },
+        ],
+      }),
+      t: enT,
+    })
+    expect(quotaAttention).toMatchObject({ origin: 'blocker', seq: 5 })
+    expect(quotaAttention?.text).toContain('@api')
+
+    const pausedWorkerSameHead = resolvePromptSuggestion(
+      makeSnapshot({
+        head: 4,
+        prompt_suggestion: { text: 'Wait for @api', seq: 4 },
+        members: base.members.map((m) =>
+          m.name === 'api' ? { ...m, state: 'waiting' as const, paused: true } : m,
+        ),
+      }),
+      null,
+      { t: enT },
+    )
+    expect(pausedWorkerSameHead).toMatchObject({ origin: 'blocker', seq: 4 })
+    expect(pausedWorkerSameHead?.text).toContain('@api')
+
+    const pausedCoordinatorSameHead = resolvePromptSuggestion(
+      makeSnapshot({
+        head: 4,
+        prompt_suggestion: { text: 'Wait for @api', seq: 4 },
+        members: base.members.map((m) =>
+          m.role === 'coordinator' ? { ...m, state: 'waiting' as const, paused: true } : m,
+        ),
+      }),
+      null,
+      { t: enT },
+    )
+    expect(pausedCoordinatorSameHead).toMatchObject({ origin: 'blocker', seq: 4 })
+    expect(pausedCoordinatorSameHead?.text).toBe('Resolve blocker')
+  })
+
+  it('prevents Round-1 artifacts, blockers, and Narrator prompts from leaking into reopened Round 2 via round_start_seq or [reopened] fallback', () => {
+    const enT = createClientTranslator('en')
+    const round1Artifact = makeArtifact({
+      id: 'art-round1',
+      seq: 5,
+      title: 'Round 1 Chart',
+      updatedAt: '2026-12-18T10:05:00.000Z',
+    })
+    const round1Overview = makeOverview({
+      as_of_seq: 7,
+      updated_at: '2026-12-18T10:07:00.000Z',
+      suggested_prompt: 'Round 1 narrator prompt',
+      attention: [
+        {
+          id: 'att-r1',
+          kind: 'decision',
+          severity: 'high',
+          short: { title: 'Round 1 unresolved', line: 'Old choice' },
+          refs: ['#6', '@api'],
+        },
+      ],
+    })
+    const round1Messages: readonly DecoratedBoardMessage[] = [
+      makeMessage(6, 'api', '@coordinator [blocked] Round 1 blocker'),
+      makeMessage(7, 'coordinator', '[done] Round 1 finished'),
+      makeMessage(8, 'system', '[reopened] Starting a new swarm round on this board.'),
+    ]
+
+    const reopenedWithField = makeSnapshot({
+      head: 8,
+      round_start_seq: 8,
+      finished: false,
+      prompt_suggestion: null,
+    })
+    const afterReopen = resolvePromptSuggestion(reopenedWithField, null, {
+      messages: round1Messages,
+      overview: round1Overview,
+      stage: makeStage([round1Artifact], 8),
+      t: enT,
+    })
+    expect(afterReopen?.origin).toBe('fallback')
+
+    const reopenedFallbackScan = makeSnapshot({
+      head: 8,
+      finished: false,
+      prompt_suggestion: null,
+    })
+    const afterReopenFallback = resolvePromptSuggestion(reopenedFallbackScan, null, {
+      messages: round1Messages,
+      overview: round1Overview,
+      stage: makeStage([round1Artifact], 8),
+      t: enT,
+    })
+    expect(afterReopenFallback?.origin).toBe('fallback')
+
+    const round2Stage = makeArtifact({
+      id: 'art-round2',
+      seq: 9,
+      title: 'Round 2 Mockup',
+      updatedAt: '2026-12-18T10:09:00.000Z',
+    })
+    const round2ArtifactSuggestion = resolvePromptSuggestion(
+      makeSnapshot({ head: 9, round_start_seq: 8, prompt_suggestion: null }),
+      null,
+      {
+        messages: round1Messages,
+        overview: round1Overview,
+        stage: makeStage([round1Artifact, round2Stage], 9),
+        t: enT,
+      },
+    )
+    expect(round2ArtifactSuggestion).toMatchObject({ origin: 'artifact', seq: 9 })
+    expect(round2ArtifactSuggestion?.text).toContain('Round 2 Mockup')
+
+    const round2Blocker = resolvePromptSuggestion(
+      makeSnapshot({ head: 10, round_start_seq: 8, prompt_suggestion: null }),
+      null,
+      {
+        messages: [...round1Messages, makeMessage(10, 'api', '@coordinator [stall] Round 2 stall')],
+        overview: round1Overview,
+        stage: makeStage([round1Artifact, round2Stage], 10),
+        t: enT,
+      },
+    )
+    expect(round2Blocker).toMatchObject({ origin: 'blocker', seq: 10 })
+    expect(round2Blocker?.text).toContain('Round 2 stall')
+  })
+
+  it('keeps dismissed or submitted suggestions suppressed across head bumps and compares derived origins locale-independently', () => {
+    const enT = createClientTranslator('en')
+    const zhT = createClientTranslator('zh')
+    const store = createPromptSuggestionDismissalStore()
+
+    const coordSnap = makeSnapshot({
+      head: 4,
+      prompt_suggestion: { text: 'Review @api results', seq: 4 },
+    })
+    const coordResolved = resolvePromptSuggestion(coordSnap, store.getSession('s-head'), {
+      t: enT,
+    })!
+    store.dismiss('s-head', coordSnap, coordResolved)
+    expect(
+      resolvePromptSuggestion(
+        makeSnapshot({
+          head: 7,
+          prompt_suggestion: { text: 'Review @api results', seq: 4 },
+        }),
+        store.getSession('s-head'),
+        { t: enT },
+      ),
+    ).toBeNull()
+
+    const blockerSnap = makeSnapshot({ head: 5, prompt_suggestion: null })
+    const blockerMsgs = [makeMessage(5, 'api', '@coordinator [blocked] Need key')]
+    const enBlocker = resolvePromptSuggestion(blockerSnap, store.getSession('s-loc'), {
+      messages: blockerMsgs,
+      t: enT,
+    })!
+    expect(enBlocker.origin).toBe('blocker')
+    store.dismiss('s-loc', blockerSnap, enBlocker)
+    expect(
+      resolvePromptSuggestion(
+        makeSnapshot({ head: 6, prompt_suggestion: null }),
+        store.getSession('s-loc'),
+        {
+          messages: [...blockerMsgs, makeMessage(6, 'web', '[progress] Working')],
+          t: zhT,
+        },
+      ),
+    ).toBeNull()
+
+    const artifactSnap = makeSnapshot({ head: 7, prompt_suggestion: null })
+    const art = makeArtifact({ id: 'art-loc', seq: 7, title: 'Chart' })
+    const enArtifact = resolvePromptSuggestion(artifactSnap, store.getSession('s-art'), {
+      stage: makeStage([art], 7),
+      t: enT,
+    })!
+    store.dismiss('s-art', artifactSnap, enArtifact)
+    expect(
+      resolvePromptSuggestion(
+        makeSnapshot({ head: 8, prompt_suggestion: null }),
+        store.getSession('s-art'),
+        { stage: makeStage([art], 8), t: zhT },
+      ),
+    ).toBeNull()
+  })
 })

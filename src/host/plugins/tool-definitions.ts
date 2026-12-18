@@ -198,10 +198,9 @@ export function buildSwarmToolsForMember(
   memberName: string,
   options: BuildSwarmToolsOptions = {},
 ): MemberToolSet {
-  const member = {
-    name: memberName,
-    ...(options.role !== undefined ? { role: options.role } : {}),
-  }
+  const role =
+    options.role ?? (memberName.toLowerCase() === 'coordinator' ? 'coordinator' : undefined)
+  const member = { name: memberName, ...(role !== undefined ? { role } : {}) }
   const capabilities = getRoleCapabilities(member)
   const isCoordinator = isCoordinatorMember(member)
   const channelsEnabled = options.channels !== false

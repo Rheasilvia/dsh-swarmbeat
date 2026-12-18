@@ -5697,32 +5697,35 @@ describe('swarm package', () => {
       title: 'Particle Nebula',
     })
     expect(typeof first.artifactId).toBe('string')
-    expect(first).toEqual({
+    expect(first).toMatchObject({
       ok: true,
       artifactId: first.artifactId,
       revision: 1,
       hotReload: true,
     })
+    expect(typeof first.note).toBe('string')
 
     const second = await orch.executeTool('webgl', 'stage_artifact', {
       path: 'dist/nebula.html',
     })
-    expect(second).toEqual({
+    expect(second).toMatchObject({
       ok: true,
       artifactId: first.artifactId,
       revision: 2,
       hotReload: true,
     })
+    expect(typeof second.note).toBe('string')
 
     const thirdAbsolute = await orch.executeTool('webgl', 'stage_artifact', {
       path: join(webglWs, 'dist/nebula.html'),
     })
-    expect(thirdAbsolute).toEqual({
+    expect(thirdAbsolute).toMatchObject({
       ok: true,
       artifactId: first.artifactId,
       revision: 3,
       hotReload: true,
     })
+    expect(typeof thirdAbsolute.note).toBe('string')
 
     const mergedStage = await orch.executeTool('webgl', 'stage_artifact', {
       path: 'dist/merged.svg',
@@ -5730,6 +5733,10 @@ describe('swarm package', () => {
     })
     mkdirSync(join(ws, 'dist'), { recursive: true })
     writeFileSync(join(ws, 'dist/merged.svg'), '<svg></svg>', 'utf8')
+
+    const shaderWs = orch.board.member('shader')!.workspace!.path
+    mkdirSync(join(shaderWs, 'dist'), { recursive: true })
+    writeFileSync(join(shaderWs, 'dist/nebula.html'), '<canvas></canvas>', 'utf8')
 
     const shaderSameRelPath = await orch.executeTool('shader', 'stage_artifact', {
       path: 'dist/nebula.html',
@@ -5743,12 +5750,13 @@ describe('swarm package', () => {
       title: 'Vite Preview',
     })
     expect(typeof loopbackStage.artifactId).toBe('string')
-    expect(loopbackStage).toEqual({
+    expect(loopbackStage).toMatchObject({
       ok: true,
       artifactId: loopbackStage.artifactId,
       revision: 1,
-      hotReload: true,
+      hotReload: false,
     })
+    expect(typeof loopbackStage.note).toBe('string')
 
     expect(orch.board.head).toBe(headBeforeStage)
     expect(deliveries).toHaveLength(deliveriesBeforeStage)

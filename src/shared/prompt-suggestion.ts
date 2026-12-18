@@ -13,5 +13,5 @@ export function normalizePromptSuggestionText(raw: unknown): string | undefined 
   if (typeof raw !== 'string') return undefined
   const singleLine = replaceControlCharsWithSpace(raw).replace(/\s+/gu, ' ').trim()
   if (singleLine.length === 0) return undefined
-  return singleLine.slice(0, SWARM_PROMPT_SUGGESTION_MAX_CHARS).trimEnd()
+  return Array.from(singleLine).slice(0, SWARM_PROMPT_SUGGESTION_MAX_CHARS).join('').trimEnd()
 }
