@@ -24,7 +24,7 @@ export function registerSwarmClientUi(ctx: ClientContext): void {
   ctx.effect(() => () => syncStore.dispose(), 'dsh-swarmbeat: board sync store')
   ctx.effect(() => () => uiPrefsStore.dispose(), 'dsh-swarmbeat: ui preferences store')
 
-  const navigation = createSwarmNavigation(ctx, syncStore)
+  const navigation = createSwarmNavigation(ctx, syncStore, uiPrefsStore)
   const settingsController = createSwarmSettingsController(ctx)
   ctx.effect(() => () => settingsController.dispose(), 'dsh-swarmbeat: settings controller')
 
@@ -45,7 +45,10 @@ export function registerSwarmClientUi(ctx: ClientContext): void {
     injectOpenBoard: navigation.injectOpenBoard,
     injectOpenSurface: navigation.injectOpenSurface,
     settingsController,
+    syncStore,
+    uiPrefsStore,
     fallbackT: t,
+    onOpenBoardStage: navigation.openBoardStage,
   })
   registerTurnSlots(ctx, syncStore)
 }

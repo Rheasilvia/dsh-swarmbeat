@@ -377,4 +377,56 @@ describe('SwarmPlaygroundWorkbench and playground preferences', () => {
       },
     })
   })
+
+  it('teleports Stage cleanly between Playground PiP and Board Stage tab with <= 1 SwarmStagePane and Status Bar toggles', async () => {
+    const user = userEvent.setup()
+    const storage = createMemoryStorageAdapter()
+    const pgStore = createPlaygroundPreferencesStore({
+      storage,
+      defaults: { locale: 'en', scenario: 'stall' },
+    })
+    const uiStore = createUiPreferencesStore({ storage })
+
+    const rendered = render(
+      <SwarmPlaygroundWorkbench
+        initialLocale="en"
+        initialScenario="stall"
+        playgroundPrefsStore={pgStore}
+        uiPrefsStore={uiStore}
+      />,
+    )
+
+    const pipWindow = await screen.findByTestId('swarm-stage-pip-window')
+    expect(pipWindow).toBeInTheDocument()
+    expect(screen.getAllByTestId('swarm-stage-pane')).toHaveLength(1)
+
+    const statusStage = screen.getByTestId('swarm-status-stage-indicator')
+    expect(statusStage).toHaveTextContent('Live Canvas · v2')
+    expect(screen.getByTestId('swarm-status-stage-pip')).toHaveAttribute('aria-pressed', 'true')
+
+    await user.click(screen.getByTestId('swarm-status-stage-board'))
+    expect(screen.queryByTestId('swarm-stage-pip-window')).toBeNull()
+    expect(screen.getByRole('tab', { name: /Stage/ })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getAllByTestId('swarm-stage-pane')).toHaveLength(1)
+    expect(screen.getByTestId('swarm-status-stage-board')).toHaveAttribute('aria-pressed', 'true')
+
+    await user.click(screen.getByTestId('swarm-status-stage-pip'))
+    expect(screen.getByTestId('swarm-stage-pip-window')).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Board' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getAllByTestId('swarm-stage-pane')).toHaveLength(1)
+
+    await expectNoA11yViolations(rendered.container)
+
+    await user.click(screen.getByTestId('swarm-stage-pip-dock'))
+    expect(screen.queryByTestId('swarm-stage-pip-window')).toBeNull()
+    expect(screen.getByRole('tab', { name: /Stage/ })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getAllByTestId('swarm-stage-pane')).toHaveLength(1)
+
+    await user.click(screen.getByTestId('swarm-stage-pop-out'))
+    expect(screen.getByTestId('swarm-stage-pip-window')).toBeInTheDocument()
+    expect(screen.getAllByTestId('swarm-stage-pane')).toHaveLength(1)
+
+    pgStore.dispose()
+    uiStore.dispose()
+  })
 })

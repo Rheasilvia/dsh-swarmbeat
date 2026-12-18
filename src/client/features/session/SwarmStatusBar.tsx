@@ -1,5 +1,5 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
-import type { SwarmMemberView, SwarmProjectionSnapshot } from '@shared'
+import type { StageSnapshot, SwarmMemberView, SwarmProjectionSnapshot } from '@shared'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import { canOpenWorkerChat, resolveMemberDisplayState } from '@client/domain/member-display'
 import {
@@ -9,6 +9,7 @@ import {
 import { cx } from '@client/components/class-names'
 import primitives from '@client/components/primitives.module.css'
 import tokensCss from '@client/components/tokens.module.css'
+import type { StageHostMode } from '@client/state/preferences'
 import css from './SwarmStatusBar.module.css'
 
 export interface SwarmStatusBarProps {
@@ -16,6 +17,13 @@ export interface SwarmStatusBarProps {
   readonly t: Translate<SwarmLocaleKey>
   readonly onOpenBoard: () => void
   readonly onOpenWorkerChat?: (member: SwarmMemberView) => void
+  readonly stage?: StageSnapshot | null | undefined
+  readonly stageHost?: StageHostMode | undefined
+  readonly stageOpen?: boolean | undefined
+  readonly stageMinimized?: boolean | undefined
+  readonly selectedStageArtifactId?: string | null | undefined
+  readonly onOpenStagePip?: (() => void) | undefined
+  readonly onOpenStageBoard?: (() => void) | undefined
 }
 
 export function SwarmStatusBar({
@@ -23,12 +31,26 @@ export function SwarmStatusBar({
   t,
   onOpenBoard,
   onOpenWorkerChat,
+  stage,
+  stageHost = 'pip',
+  stageOpen = false,
+  stageMinimized = false,
+  selectedStageArtifactId,
+  onOpenStagePip,
+  onOpenStageBoard,
 }: SwarmStatusBarProps) {
   const summary = deriveWorkerSurfaceSummary(snapshot)
   if (snapshot === null || !summary.hasActiveLiveWorkers) return null
 
   const titleText = resolveSwarmDisplayTitle(snapshot, t('section.title'))
   const latestPost = snapshot.latest_post ?? null
+  const artifacts = stage?.artifacts ?? []
+  const activeArtifact =
+    !snapshot.finished && artifacts.length > 0
+      ? ((selectedStageArtifactId != null
+          ? artifacts.find((item) => item.id === selectedStageArtifactId)
+          : undefined) ?? artifacts.reduce((a, b) => (b.updatedAt >= a.updatedAt ? b : a)))
+      : null
 
   return (
     <section
@@ -120,6 +142,65 @@ export function SwarmStatusBar({
               : t('dock.noPosts')}
           </span>
         </div>
+
+        {activeArtifact !== null ? (
+          <div
+            className={cx(primitives['row'], primitives['minW0'], css['stageRow'])}
+            data-testid="swarm-status-stage-indicator"
+          >
+            <span className={cx(primitives['pill'], primitives['shrink0'], css['countPill'])}>
+              {t('board.tabs.stage')}
+            </span>
+            <span className={cx(primitives['grow'], primitives['ellipsis'], css['stageTitle'])}>
+              {`${activeArtifact.title} · v${String(activeArtifact.revision)}`}
+            </span>
+            {artifacts.length > 1 ? (
+              <span
+                className={cx(
+                  primitives['pill'],
+                  primitives['shrink0'],
+                  primitives['tabular'],
+                  css['countPill'],
+                )}
+              >
+                {String(artifacts.length)}
+              </span>
+            ) : null}
+            <div
+              className={cx(primitives['inlineRow'], primitives['shrink0'], css['stageActions'])}
+            >
+              {(
+                [
+                  [
+                    onOpenStagePip,
+                    'swarm-status-stage-pip',
+                    stageOpen && !stageMinimized && stageHost === 'pip',
+                    t('stage.pipTitle'),
+                  ],
+                  [
+                    onOpenStageBoard,
+                    'swarm-status-stage-board',
+                    stageOpen && stageHost === 'board-tab',
+                    t('status.stageBoard'),
+                  ],
+                ] as const
+              ).map(([handler, testId, pressed, label]) =>
+                handler !== undefined ? (
+                  <button
+                    key={testId}
+                    type="button"
+                    data-testid={testId}
+                    aria-pressed={pressed}
+                    className={cx(primitives['focusRing'], css['stageSwitchBtn'])}
+                    onClick={handler}
+                  >
+                    {label}
+                  </button>
+                ) : null,
+              )}
+            </div>
+          </div>
+        ) : null}
       </div>
     </section>
   )

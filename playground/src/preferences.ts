@@ -5,7 +5,7 @@ import {
   type StorageAdapter,
   type VersionedStorageStore,
 } from '@client/prefs'
-import type { SwarmBoardViewTab } from '@client/sync'
+import { SWARM_BOARD_VIEW_TABS, type SwarmBoardViewTab } from '@client/sync'
 import type { PreviewScenarioId } from '@fixtures/swarm-scenarios'
 import type { PlaygroundLocale } from './locales.ts'
 
@@ -38,7 +38,7 @@ const PlaygroundPreferencesSchema: z.ZodType<PlaygroundPreferences> = z.object({
   scenario: z.enum(['default', 'fork', 'quota', 'stall']),
   overviewMode: z.enum(['live', 'stale', 'empty', 'error']),
   syncMode: z.enum(['ready', 'loading', 'error', 'reconnecting', 'degraded']),
-  boardTab: z.enum(['board', 'members', 'graph', 'overview']),
+  boardTab: z.enum(SWARM_BOARD_VIEW_TABS),
 })
 
 export function detectSystemTheme(targetWindow?: Window): 'light' | 'dark' {

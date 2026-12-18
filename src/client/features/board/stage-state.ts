@@ -1,8 +1,38 @@
 import type { StageArtifactView } from '@shared'
 import type { BoardTabRequest } from '@client/state/board-sync'
+import type {
+  StageHostMode,
+  StageSwarmRuntime,
+  UiPreferencesStore,
+} from '@client/state/preferences'
+
+export function activateStageHost(
+  prefsStore: UiPreferencesStore,
+  swarmId: string,
+  host: StageHostMode,
+  patch?: Partial<StageSwarmRuntime>,
+): void {
+  prefsStore.setStagePrefs({ host })
+  prefsStore.updateStageRuntime(swarmId, (cur) => ({
+    ...cur,
+    open: true,
+    minimized: false,
+    userClosed: false,
+    ...patch,
+  }))
+}
 
 export interface StageSelectionState {
   readonly swarmId: string
+  readonly followLive: boolean
+  readonly selectedArtifactId: string | null
+  readonly playingArtifactId: string | null
+  readonly unreadArtifactIds: ReadonlySet<string>
+  readonly knownSignatures: ReadonlyMap<string, string>
+  readonly lastTabRequestNonce: number | null
+}
+
+interface SelectionCore {
   readonly followLive: boolean
   readonly selectedArtifactId: string | null
   readonly playingArtifactId: string | null
@@ -37,17 +67,15 @@ export function pickLatestStageArtifactId(artifacts: readonly StageArtifactView[
   return best?.id ?? null
 }
 
-function buildState(
-  swarmId: string,
+function buildCore(
   followLive: boolean,
   selectedArtifactId: string | null,
   playingArtifactId: string | null,
   unreadArtifactIds: ReadonlySet<string>,
   artifacts: readonly StageArtifactView[],
   lastTabRequestNonce: number | null,
-): StageSelectionState {
+): SelectionCore {
   return {
-    swarmId,
     followLive,
     selectedArtifactId,
     playingArtifactId,
@@ -57,47 +85,28 @@ function buildState(
   }
 }
 
-export function createInitialStageSelectionState(
-  swarmId: string,
+function resolveFocusArtifactId(
   artifacts: readonly StageArtifactView[],
-  tabRequest?: BoardTabRequest,
-): StageSelectionState {
-  const focusId =
-    tabRequest?.tab === 'stage' &&
-    tabRequest.artifactId !== undefined &&
-    artifacts.some((a) => a.id === tabRequest.artifactId)
-      ? tabRequest.artifactId
-      : null
-  return buildState(
-    swarmId,
-    focusId === null,
-    focusId ?? pickLatestStageArtifactId(artifacts),
-    null,
-    new Set(),
-    artifacts,
-    tabRequest?.nonce ?? null,
-  )
+  tabRequest: BoardTabRequest | undefined,
+  prevNonce: number | null,
+): string | null {
+  if (
+    tabRequest?.tab !== 'stage' ||
+    tabRequest.artifactId === undefined ||
+    tabRequest.nonce === prevNonce
+  ) {
+    return null
+  }
+  return artifacts.some((a) => a.id === tabRequest.artifactId) ? tabRequest.artifactId : null
 }
 
-export function reconcileStageSelection(
-  state: StageSelectionState,
-  swarmId: string,
+function reconcileSelectionCore(
+  state: SelectionCore,
   artifacts: readonly StageArtifactView[],
   tabRequest?: BoardTabRequest,
-): StageSelectionState {
-  if (state.swarmId !== swarmId) {
-    return createInitialStageSelectionState(swarmId, artifacts, tabRequest)
-  }
-
+): SelectionCore {
   const nextNonce = tabRequest?.nonce ?? null
-  const focusId =
-    tabRequest?.tab === 'stage' &&
-    tabRequest.artifactId !== undefined &&
-    nextNonce !== state.lastTabRequestNonce &&
-    artifacts.some((a) => a.id === tabRequest.artifactId)
-      ? tabRequest.artifactId
-      : null
-
+  const focusId = resolveFocusArtifactId(artifacts, tabRequest, state.lastTabRequestNonce)
   const changed = artifacts.filter((a) => state.knownSignatures.get(a.id) !== signatureOf(a))
   const selectedExists =
     state.selectedArtifactId !== null && artifacts.some((a) => a.id === state.selectedArtifactId)
@@ -113,66 +122,105 @@ export function reconcileStageSelection(
     return state
   }
 
+  let nextFollow = state.followLive
+  let nextSelected: string | null
+  let unread: Set<string>
   if (focusId !== null) {
-    const unread = new Set(state.unreadArtifactIds)
+    nextFollow = false
+    nextSelected = focusId
+    unread = new Set(state.unreadArtifactIds)
     unread.delete(focusId)
-    return buildState(swarmId, false, focusId, nextPlayingId, unread, artifacts, nextNonce)
-  }
-
-  if (state.followLive) {
-    const nextSelected =
+  } else if (state.followLive) {
+    nextSelected =
       (changed.length > 0 ? pickLatestStageArtifactId(changed) : null) ??
       (selectedExists ? state.selectedArtifactId : pickLatestStageArtifactId(artifacts))
-    return buildState(swarmId, true, nextSelected, nextPlayingId, new Set(), artifacts, nextNonce)
-  }
-
-  const nextSelected = selectedExists
-    ? state.selectedArtifactId
-    : pickLatestStageArtifactId(artifacts)
-  const unread = new Set<string>()
-  for (const existing of state.unreadArtifactIds) {
-    if (existing !== nextSelected && artifacts.some((a) => a.id === existing)) {
-      unread.add(existing)
+    unread = new Set()
+  } else {
+    nextSelected = selectedExists ? state.selectedArtifactId : pickLatestStageArtifactId(artifacts)
+    unread = new Set(
+      [...state.unreadArtifactIds].filter(
+        (id) => id !== nextSelected && artifacts.some((a) => a.id === id),
+      ),
+    )
+    for (const item of changed) {
+      if (item.id !== nextSelected) unread.add(item.id)
     }
   }
-  for (const item of changed) {
-    if (item.id !== nextSelected) unread.add(item.id)
-  }
-  return buildState(swarmId, false, nextSelected, nextPlayingId, unread, artifacts, nextNonce)
+  return buildCore(nextFollow, nextSelected, nextPlayingId, unread, artifacts, nextNonce)
 }
 
-export function applySelectStageArtifact(
-  state: StageSelectionState,
+export function applySelectArtifactToRuntime(
+  runtime: StageSwarmRuntime,
   artifactId: string,
-): StageSelectionState {
-  const unread = new Set(state.unreadArtifactIds)
+): StageSwarmRuntime {
+  const unread = new Set(runtime.unreadArtifactIds)
   unread.delete(artifactId)
-  return { ...state, followLive: false, selectedArtifactId: artifactId, unreadArtifactIds: unread }
+  return {
+    ...runtime,
+    initialized: true,
+    followLive: false,
+    selectedArtifactId: artifactId,
+    unreadArtifactIds: unread,
+  }
 }
 
-export function applyToggleStageLive(
-  state: StageSelectionState,
+export function applyToggleLiveToRuntime(
+  runtime: StageSwarmRuntime,
   artifacts: readonly StageArtifactView[],
-): StageSelectionState {
-  return state.followLive
-    ? { ...state, followLive: false }
+): StageSwarmRuntime {
+  return runtime.followLive
+    ? { ...runtime, initialized: true, followLive: false }
     : {
-        ...state,
+        ...runtime,
+        initialized: true,
         followLive: true,
         selectedArtifactId: pickLatestStageArtifactId(artifacts),
         unreadArtifactIds: new Set(),
       }
 }
 
-export function applySetStageMediaPlaying(
-  state: StageSelectionState,
+export function applyMediaPlayingToRuntime(
+  runtime: StageSwarmRuntime,
   artifactId: string,
   playing: boolean,
-): StageSelectionState {
+): StageSwarmRuntime {
   if (playing) {
-    if (!state.followLive && state.playingArtifactId === artifactId) return state
-    return { ...state, followLive: false, playingArtifactId: artifactId }
+    if (!runtime.followLive && runtime.playingArtifactId === artifactId && runtime.initialized) {
+      return runtime
+    }
+    return { ...runtime, initialized: true, followLive: false, playingArtifactId: artifactId }
   }
-  if (state.playingArtifactId !== artifactId) return state
-  return { ...state, playingArtifactId: null }
+  if (runtime.playingArtifactId !== artifactId && runtime.initialized) return runtime
+  return { ...runtime, initialized: true, playingArtifactId: null }
+}
+
+export function reconcileStageRuntime(
+  runtime: StageSwarmRuntime,
+  artifacts: readonly StageArtifactView[],
+  prefsLiveFollow: boolean,
+  tabRequest?: BoardTabRequest,
+): StageSwarmRuntime {
+  if (
+    !runtime.initialized &&
+    artifacts.length === 0 &&
+    tabRequest === undefined &&
+    runtime.followLive === prefsLiveFollow
+  ) {
+    return runtime
+  }
+  const seed = runtime.initialized
+    ? runtime
+    : { ...runtime, initialized: true, followLive: prefsLiveFollow }
+  const nextCore = reconcileSelectionCore(seed, artifacts, tabRequest)
+  if (!runtime.initialized) {
+    return { ...seed, ...nextCore, unreadArtifactIds: new Set() }
+  }
+  return nextCore === runtime ? runtime : { ...runtime, ...nextCore }
+}
+
+export function runtimeToStageSelection(
+  swarmId: string,
+  runtime: StageSwarmRuntime,
+): StageSelectionState {
+  return { swarmId, ...runtime }
 }

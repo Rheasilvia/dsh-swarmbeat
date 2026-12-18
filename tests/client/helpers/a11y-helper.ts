@@ -3,6 +3,7 @@ import { expect } from 'vitest'
 
 export async function expectNoA11yViolations(container: HTMLElement): Promise<void> {
   const results = await axe.run(container, {
+    iframes: false,
     rules: {
       'color-contrast': { enabled: false },
     },

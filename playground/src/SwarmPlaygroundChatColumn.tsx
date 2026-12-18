@@ -1,11 +1,15 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { memo, useMemo } from 'react'
-import type { SwarmMemberView, SwarmProjectionSnapshot } from '@shared'
+import type { StageSnapshot, SwarmMemberView, SwarmProjectionSnapshot } from '@shared'
+import type { UiPreferencesStore } from '@client/prefs'
+import type { BoardSyncState } from '@client/sync'
+import type { StageHostMode } from '@client/prefs'
 import {
   SwarmCommandCard,
   SwarmCommandPill,
   SwarmLegacyWakeBubble,
   SwarmSessionSection,
+  SwarmStagePipWindow,
   SwarmStatusBar,
   SwarmToolCard,
   SwarmTurnProcessView,
@@ -21,6 +25,14 @@ import { SwarmSettingsPreview } from './SwarmSettingsPreview.tsx'
 export interface SwarmPlaygroundChatColumnProps {
   readonly snapshot: SwarmProjectionSnapshot
   readonly waitingSnapshot: SwarmProjectionSnapshot
+  readonly syncState: BoardSyncState
+  readonly uiPrefsStore: UiPreferencesStore
+  readonly stage: StageSnapshot
+  readonly stageHost: StageHostMode
+  readonly stageOpen: boolean
+  readonly stageMinimized: boolean
+  readonly selectedStageArtifactId: string | null
+  readonly stageFetch: typeof fetch
   readonly wakePayload: string
   readonly previewWaitingSince: number
   readonly turnProcessOpen: boolean
@@ -28,12 +40,22 @@ export interface SwarmPlaygroundChatColumnProps {
   readonly pt: Translate<CombinedPlaygroundLocaleKey>
   readonly onSetTurnProcessOpen: (open: boolean) => void
   readonly onOpenBoard: () => void
+  readonly onOpenStagePip: () => void
+  readonly onDockStageToBoard: () => void
   readonly onOpenWorkerChat: (member: SwarmMemberView) => void
 }
 
 export const SwarmPlaygroundChatColumn = memo(function SwarmPlaygroundChatColumn({
   snapshot,
   waitingSnapshot,
+  syncState,
+  uiPrefsStore,
+  stage,
+  stageHost,
+  stageOpen,
+  stageMinimized,
+  selectedStageArtifactId,
+  stageFetch,
   wakePayload,
   previewWaitingSince,
   turnProcessOpen,
@@ -41,6 +63,8 @@ export const SwarmPlaygroundChatColumn = memo(function SwarmPlaygroundChatColumn
   pt,
   onSetTurnProcessOpen,
   onOpenBoard,
+  onOpenStagePip,
+  onDockStageToBoard,
   onOpenWorkerChat,
 }: SwarmPlaygroundChatColumnProps) {
   const turnProcess = useMemo(
@@ -107,6 +131,24 @@ export const SwarmPlaygroundChatColumn = memo(function SwarmPlaygroundChatColumn
   return (
     <div className={css['leftCol']}>
       <h2 className={css['srOnly']}>{pt('playground.previewHeading')}</h2>
+      {syncState.status === 'ready' &&
+      stageHost === 'pip' &&
+      stageOpen &&
+      stage.artifacts.length > 0 ? (
+        <div
+          className={css['pipStagePreview']}
+          data-testid="playground-pip-stage-host"
+          aria-label={pt('playground.stagePreviewLabel')}
+        >
+          <SwarmStagePipWindow
+            syncState={syncState}
+            prefsStore={uiPrefsStore}
+            t={t}
+            fetchImpl={stageFetch}
+            onDockToBoardTab={onDockStageToBoard}
+          />
+        </div>
+      ) : null}
       <SwarmSessionSection
         snapshot={snapshot}
         t={t}
@@ -139,6 +181,13 @@ export const SwarmPlaygroundChatColumn = memo(function SwarmPlaygroundChatColumn
         t={t}
         onOpenBoard={onOpenBoard}
         onOpenWorkerChat={onOpenWorkerChat}
+        stage={stage}
+        stageHost={stageHost}
+        stageOpen={stageOpen}
+        stageMinimized={stageMinimized}
+        selectedStageArtifactId={selectedStageArtifactId}
+        onOpenStagePip={onOpenStagePip}
+        onOpenStageBoard={onDockStageToBoard}
       />
       <SwarmCommandCard node={commandCardNode} t={t} />
       <SwarmToolCard phase="result" toolName="swarm" block={toolCardBlock} t={t} />

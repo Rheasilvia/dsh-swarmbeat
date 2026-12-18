@@ -1,4 +1,4 @@
-import type { SwarmProjectionSnapshot } from '@shared'
+import type { StageArtifactView, StageSnapshot, SwarmProjectionSnapshot } from '@shared'
 import {
   createStaticBoardSyncState,
   type BoardOverviewState,
@@ -98,10 +98,85 @@ export function buildPreviewOverviewState(
   return overviewView !== null ? { status: 'ready', view: overviewView } : { status: 'empty' }
 }
 
+export function buildPreviewStageSnapshot(fixture: SwarmScenarioFixture): StageSnapshot {
+  const swarmId = fixture.snapshot.swarmId
+  const head = fixture.snapshot.head
+  const firstSeq = fixture.messages[0]?.seq ?? 1
+  const lastSeq = fixture.messages[fixture.messages.length - 1]?.seq ?? firstSeq
+  const firstWorker =
+    fixture.snapshot.members.find((member) => member.role === 'worker')?.name ?? 'api'
+  const secondWorker =
+    fixture.snapshot.members.filter((member) => member.role === 'worker')[1]?.name ?? firstWorker
+
+  const artifacts: readonly StageArtifactView[] = [
+    {
+      id: `art-${fixture.id}-report`,
+      dedupeKey: `share:@${firstWorker}::dist/${fixture.id}-report.html`,
+      member: firstWorker,
+      workspaceMode: 'share',
+      target: `dist/${fixture.id}-report.html`,
+      title: 'Telemetry Report',
+      kind: 'html',
+      revision: 1,
+      seq: firstSeq,
+      updatedAt: '2026-12-10T12:01:00.000Z',
+      workspaceReleased: false,
+    },
+    {
+      id: `art-${fixture.id}-canvas`,
+      dedupeKey: `share:@${secondWorker}::dist/${fixture.id}-canvas.html`,
+      member: secondWorker,
+      workspaceMode: 'share',
+      target: `dist/${fixture.id}-canvas.html`,
+      title: 'Live Canvas',
+      kind: 'html',
+      revision: 2,
+      seq: lastSeq,
+      updatedAt: '2026-12-10T12:04:00.000Z',
+      workspaceReleased: false,
+    },
+  ]
+
+  return { swarmId, head, artifacts }
+}
+
+function buildPlaygroundHtmlPreview(title: string, accent: string, subtitle: string): string {
+  return [
+    '<!doctype html>',
+    '<html><head><meta charset="utf-8">',
+    `<style>body{margin:0;padding:16px;font-family:system-ui,sans-serif;background:#111520;color:#eef2ff}h3{margin:0 0 8px;font-size:14px;color:${accent}}p{margin:0;font-size:12px;opacity:.85}</style>`,
+    `</head><body><h3>${title}</h3><p>${subtitle}</p></body></html>`,
+  ].join('')
+}
+
+export function createPlaygroundStageFetch(): typeof fetch {
+  return (input) => {
+    const rawUrl = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+    const parsed = new URL(rawUrl, 'http://localhost')
+    const artifactId = parsed.searchParams.get('artifactId') ?? ''
+    const isCanvas = artifactId.endsWith('-canvas')
+    const html = isCanvas
+      ? buildPlaygroundHtmlPreview('Live Canvas v2', '#6ea8fe', 'Interactive stage canvas preview')
+      : buildPlaygroundHtmlPreview('Telemetry Report v1', '#4ade80', 'Swarm stage summary artifact')
+    return Promise.resolve(
+      new Response(html, {
+        status: 200,
+        headers: { 'Content-Type': 'text/html; charset=utf-8' },
+      }),
+    )
+  }
+}
+
 export function buildPreviewSyncState(
   fixture: SwarmScenarioFixture,
   overviewState: BoardOverviewState,
   syncMode: PlaygroundSyncPresetMode,
+  stageSnapshot: StageSnapshot = buildPreviewStageSnapshot(fixture),
+  tabRequest?: {
+    readonly tab: 'board' | 'members' | 'graph' | 'overview' | 'stage'
+    readonly nonce: number
+    readonly artifactId?: string
+  },
 ): BoardSyncState {
   if (syncMode === 'loading') {
     return {
@@ -128,6 +203,8 @@ export function buildPreviewSyncState(
     messages: fixture.messages,
     graph: fixture.graph,
     overview: overviewState,
+    stage: stageSnapshot,
+    ...(tabRequest !== undefined ? { tabRequest } : {}),
     stream:
       syncMode === 'reconnecting'
         ? { status: 'reconnecting', degraded: false, malformedFrameCount: 0 }

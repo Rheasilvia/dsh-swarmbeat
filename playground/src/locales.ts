@@ -35,6 +35,7 @@ export const playgroundZh = {
   'playground.settingsPreset.reset-to-base': '重置回默认',
   'playground.settingsPreset.save-refusal': '保存被拒绝',
   'playground.settingsOverridesNone': '无',
+  'playground.stagePreviewLabel': '主对话 PiP 舞台锚点区域',
 } as const satisfies Record<string, string>
 
 export type PlaygroundLocaleKey = keyof typeof playgroundZh
@@ -74,6 +75,7 @@ export const playgroundEn: Record<PlaygroundLocaleKey, string> = {
   'playground.settingsPreset.reset-to-base': 'Reset to base',
   'playground.settingsPreset.save-refusal': 'Save refusal',
   'playground.settingsOverridesNone': 'none',
+  'playground.stagePreviewLabel': 'Main conversation PiP stage anchor',
 }
 
 export type PlaygroundLocale = 'en' | 'zh'

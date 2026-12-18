@@ -375,7 +375,11 @@ function SwarmBoardReadyView({
                 retryLabel={t('slot.retry')}
                 resetKeys={[snapshot.swarmId, state.stageSelection.selectedArtifactId ?? 'none']}
               >
-                <SwarmStagePane t={t} {...(fetchImpl !== undefined ? { fetchImpl } : {})} />
+                <SwarmStagePane
+                  t={t}
+                  onPopOutToPip={actions.popOutStageToPip}
+                  {...(fetchImpl !== undefined ? { fetchImpl } : {})}
+                />
               </SlotErrorBoundary>
             </div>
           ) : null}
