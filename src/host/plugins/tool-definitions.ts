@@ -5,11 +5,13 @@ import {
   type ToolRunContext,
 } from '@deepseek-ai/dsh-tools'
 import {
+  getRoleCapabilities,
   SWARM_ACTION_NAMES,
   SWARM_CHANNEL_OPS,
   SWARM_PRIMARY_COMMAND,
   SWARM_TOOL_NAMES,
   SWARM_WORKSPACE_MODES,
+  type SwarmMemberRole,
   type SwarmToolName,
 } from '@shared'
 import {
@@ -183,13 +185,19 @@ export const SWARM_DENIED_BUILTIN_TOOLS = [
   'team_task_delete',
 ] as const
 
-export type MemberToolSet = Readonly<Record<SwarmToolName, ToolDefinition>>
+export type CoreMemberToolName = Exclude<SwarmToolName, 'stage_artifact'>
+
+export type MemberToolSet = Readonly<Record<CoreMemberToolName, ToolDefinition>> & {
+  readonly stage_artifact?: ToolDefinition
+}
 
 export interface BuildSwarmToolsOptions {
   readonly channels?: boolean
+  readonly role?: SwarmMemberRole
 }
 
-const [SWARM_TOOL, POST_MESSAGE_TOOL, READ_BOARD_TOOL, SWARM_WAIT_TOOL] = SWARM_TOOL_NAMES
+const [SWARM_TOOL, POST_MESSAGE_TOOL, READ_BOARD_TOOL, SWARM_WAIT_TOOL, STAGE_ARTIFACT_TOOL] =
+  SWARM_TOOL_NAMES
 
 export function buildSwarmToolsForMember(
   executeTool: SwarmToolExecutor,
@@ -197,6 +205,10 @@ export function buildSwarmToolsForMember(
   options: BuildSwarmToolsOptions = {},
 ): MemberToolSet {
   const channelsEnabled = options.channels !== false
+  const canStage = getRoleCapabilities({
+    name: memberName,
+    ...(options.role !== undefined ? { role: options.role } : {}),
+  }).canStageArtifact
   const actionNames = channelsEnabled
     ? SWARM_ACTION_NAMES
     : SWARM_ACTION_NAMES.filter((action) => action !== 'channel')
@@ -338,10 +350,39 @@ export function buildSwarmToolsForMember(
     },
   })
 
+  const stageArtifact = canStage
+    ? defineTool({
+        name: STAGE_ARTIFACT_TOOL,
+        description:
+          'Publish or update a workspace visual/media/HTML deliverable or local loopback preview URL on Swarm Stage without waking the coordinator or posting to the board.',
+        parameters: {
+          path: {
+            type: 'string',
+            description: 'Workspace-relative path to a visual, media, 3D, or HTML file.',
+          },
+          url: {
+            type: 'string',
+            description:
+              'Local loopback preview URL (http://localhost:<port>, http://127.0.0.1:<port>, or http://[::1]:<port>).',
+          },
+          title: {
+            type: 'string',
+            description: 'Optional display title shown on the Swarm Stage tab.',
+          },
+        },
+        output: GENERIC_JSON_OUTPUT,
+        execute: async (args) => {
+          const result = await executeTool(memberName, 'stage_artifact', args)
+          return toOutputJsonValue(result)
+        },
+      })
+    : undefined
+
   return {
     swarm,
     post_message: postMessage,
     read_board: readBoard,
     swarm_wait: swarmWait,
+    ...(stageArtifact !== undefined ? { stage_artifact: stageArtifact } : {}),
   }
 }

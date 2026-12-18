@@ -6,6 +6,7 @@ import type {
   BoardRecord,
   DecoratedBoardMessage,
   MemberLifecycleTransition,
+  StageSnapshot,
   SwarmChannelInfo,
   SwarmGraphSnapshot,
   SwarmMemberRecord,
@@ -13,26 +14,19 @@ import type {
   SwarmProjectionSnapshot,
   SwarmStatusSnapshot,
 } from '@shared'
+import * as fsStore from './fs-store.ts'
 import { ChannelRegistry } from './channels.ts'
 import { BoardLog } from './log.ts'
-import {
-  decorateBoardMessage,
-  messageConcernsMember,
-  readMemberBoard,
-  visibleMessagesForMember,
-} from './queries.ts'
+import * as queries from './queries.ts'
 import { sharedRateLimiter, type BoardRateLimiter } from './rate-limiter.ts'
 import type { MountRecoveryReport } from './recovery.ts'
 import { BoardRoster } from './roster.ts'
+import * as snapshots from './snapshots.ts'
 import {
-  buildBoardSnapshot,
-  buildGraphSnapshot,
-  buildProjectionSummary,
-  buildStatusSnapshot,
-  readOverviewViewFromDisk,
-  writeOverviewViewToDisk,
-} from './snapshots.ts'
-import { formatMonitorStatusMarkdown, formatSwarmStatusMarkdown } from './status-format.ts'
+  BoardStageStore,
+  type UpsertStageArtifactInput,
+  type UpsertStageArtifactResult,
+} from './stage.ts'
 import type {
   AddMemberInput,
   AppendPostInput,
@@ -48,9 +42,6 @@ import type {
   ValidatePostInput,
 } from './types.ts'
 import { prepareBoardPost, validatePostPreflight } from './validation.ts'
-import { ensureDir } from './fs-store.ts'
-
-const ACTIVE_MOUNTED_BOARDS = new Map<string, Board>()
 
 export class Board {
   readonly dir: string
@@ -60,12 +51,14 @@ export class Board {
   readonly membersFile: string
   readonly runtimeFile: string
   readonly viewFile: string
+  readonly stageFile: string
 
   private readonly emitter = new EventEmitter()
   private readonly mountKey: string
   private readonly log: BoardLog
   private readonly roster: BoardRoster
   private readonly channelRegistry: ChannelRegistry
+  private readonly stageStore: BoardStageStore
   private readonly rateLimiter: BoardRateLimiter
 
   constructor(options: BoardOptions) {
@@ -76,12 +69,13 @@ export class Board {
     this.membersFile = join(this.dir, 'members.json')
     this.runtimeFile = join(this.dir, 'runtime.json')
     this.viewFile = join(this.dir, 'swarm_view', 'view.json')
+    this.stageFile = join(this.dir, 'stage.json')
     this.rateLimiter = options.rateLimiter ?? sharedRateLimiter()
 
-    ensureDir(this.dir)
+    fsStore.ensureDir(this.dir)
     this.mountKey = canonicalizePath(this.dir)
     const readOnly = options.readOnly === true
-    const alreadyMounted = ACTIVE_MOUNTED_BOARDS.has(this.mountKey)
+    const alreadyMounted = fsStore.isBoardKeyMounted(this.mountKey)
     const recoverOnMount = !readOnly && !alreadyMounted && options.recoverOnMount !== false
     const emitChange = (): void => {
       this.emitter.emit('change')
@@ -103,9 +97,15 @@ export class Board {
       roster: this.roster,
       onChange: emitChange,
     })
-    if (!readOnly && !alreadyMounted) {
-      ACTIVE_MOUNTED_BOARDS.set(this.mountKey, this)
-    }
+    this.stageStore = new BoardStageStore({
+      swarmId: this.swarmId,
+      stageFile: this.stageFile,
+      workspaceRoot: this.workspaceRoot,
+      getHead: () => this.log.head,
+      getMembersMap: () => this.roster.membersMap,
+      onStage: (snapshot) => this.emitter.emit('stage', snapshot),
+    })
+    if (!readOnly && !alreadyMounted) fsStore.registerMountedBoard(this.mountKey, this)
   }
 
   get messages(): readonly BoardRecord[] {
@@ -129,17 +129,23 @@ export class Board {
   }
 
   onPost(listener: (message: DecoratedBoardMessage) => void): () => void {
-    this.emitter.on('post', listener)
-    return () => {
-      this.emitter.off('post', listener)
-    }
+    return this.bindEvent('post', listener)
   }
 
   onChange(listener: () => void): () => void {
-    this.emitter.on('change', listener)
-    return () => {
-      this.emitter.off('change', listener)
-    }
+    return this.bindEvent('change', listener)
+  }
+
+  onStageChange(listener: (snapshot: StageSnapshot) => void): () => void {
+    return this.bindEvent('stage', listener)
+  }
+
+  private bindEvent<T extends unknown[]>(
+    event: string,
+    listener: (...args: T) => void,
+  ): () => void {
+    this.emitter.on(event, listener as (...args: unknown[]) => void)
+    return () => this.emitter.off(event, listener as (...args: unknown[]) => void)
   }
 
   setTitle(title: string): void {
@@ -221,13 +227,20 @@ export class Board {
     this.roster.markParkBlocked(name, seq)
   }
 
-  validatePost(input: ValidatePostInput): { readonly body: string; readonly channel: string } {
-    return validatePostPreflight(
+  private postArgs(): [
+    BoardReadView['membersMap'],
+    BoardReadView['channelsMap'],
+    (member: SwarmMemberRecord) => string,
+  ] {
+    return [
       this.roster.membersMap,
       this.channelRegistry.channelsMap,
       (member) => this.homeChannelOf(member),
-      input,
-    )
+    ]
+  }
+
+  validatePost(input: ValidatePostInput): { readonly body: string; readonly channel: string } {
+    return validatePostPreflight(...this.postArgs(), input)
   }
 
   posts(): readonly BoardPostRecord[] {
@@ -235,34 +248,23 @@ export class Board {
   }
 
   decorateMessage(msg: BoardPostRecord): DecoratedBoardMessage {
-    return decorateBoardMessage(this.readView(), msg)
+    return queries.decorateBoardMessage(this.readView(), msg)
   }
 
   async append(input: AppendPostInput): Promise<AppendPostResult> {
     return this.log.runSerialized(() => {
-      const prepared = prepareBoardPost(
-        this.roster.membersMap,
-        this.channelRegistry.channelsMap,
-        (member) => this.homeChannelOf(member),
-        input,
-      )
+      const prepared = prepareBoardPost(...this.postArgs(), input)
       const limitDecision = this.rateLimiter.allow()
-      if (!limitDecision.allowed) {
-        throw limitDecision.error
-      }
+      if (!limitDecision.allowed) throw limitDecision.error
       const record = this.log.appendPost({
         agent: prepared.agent,
         text: prepared.text,
         channel: prepared.channel,
       })
-      const decorated = decorateBoardMessage(this.readView(), record)
+      const decorated = queries.decorateBoardMessage(this.readView(), record)
       this.emitter.emit('post', decorated)
       this.emitter.emit('change')
-      return {
-        seq: record.seq,
-        message: decorated,
-        warnings: prepared.warnings,
-      }
+      return { seq: record.seq, message: decorated, warnings: prepared.warnings }
     })
   }
 
@@ -274,7 +276,7 @@ export class Board {
     memberOrName: SwarmMemberRecord | string,
     options: { readonly channel?: string | null } = {},
   ): readonly DecoratedBoardMessage[] {
-    return visibleMessagesForMember(this.readView(), memberOrName, options)
+    return queries.visibleMessagesForMember(this.readView(), memberOrName, options)
   }
 
   concerns(
@@ -282,11 +284,11 @@ export class Board {
     msg: BoardPostRecord | DecoratedBoardMessage | null | undefined,
     options: { readonly mentionsOnly?: boolean } = {},
   ): boolean {
-    return messageConcernsMember(this.readView(), member, msg, options)
+    return queries.messageConcernsMember(this.readView(), member, msg, options)
   }
 
   read(memberName: string, options: ReadBoardOptions = {}): ReadBoardResult {
-    return readMemberBoard(this.readView(), memberName, options, (name, seq) => {
+    return queries.readMemberBoard(this.readView(), memberName, options, (name, seq) => {
       this.markRead(name, seq)
       this.markSeen(name, seq)
     })
@@ -297,29 +299,21 @@ export class Board {
   }
 
   status(): SwarmStatusSnapshot {
-    return buildStatusSnapshot(this.readView())
+    return snapshots.buildStatusSnapshot(this.readView())
   }
 
   statusMarkdown(
     status: SwarmStatusSnapshot = this.status(),
     options: { readonly channels?: boolean } = {},
   ): string {
-    return formatSwarmStatusMarkdown(status, {
-      swarmId: this.swarmId,
-      channels: [...this.channelRegistry.channelsMap.keys()],
-      channelsEnabled: options.channels !== false,
-    })
+    return snapshots.formatBoardStatus(this.readView(), status, options.channels !== false)
   }
 
   formatMonitorStatus(
     status: SwarmStatusSnapshot = this.status(),
     options: { readonly channels?: boolean } = {},
   ): string {
-    return formatMonitorStatusMarkdown(status, {
-      head: status.head,
-      channels: [...this.channelRegistry.channelsMap.keys()],
-      channelsEnabled: options.channels !== false,
-    })
+    return snapshots.formatBoardMonitorStatus(this.readView(), status, options.channels !== false)
   }
 
   getChannel(name: string): SwarmChannelInfo | null {
@@ -350,29 +344,39 @@ export class Board {
   }
 
   graph(): SwarmGraphSnapshot {
-    return buildGraphSnapshot(this.readView())
+    return snapshots.buildGraphSnapshot(this.readView())
   }
 
   snapshot(): BoardSnapshot {
-    return buildBoardSnapshot(this.readView())
+    return snapshots.buildBoardSnapshot(this.readView())
   }
 
   projectionSummary(): SwarmProjectionSnapshot {
-    return buildProjectionSummary(this.readView())
+    return snapshots.buildProjectionSummary(this.readView())
   }
 
   readOverviewView(): SwarmOverviewView | null {
-    return readOverviewViewFromDisk(this.viewFile)
+    return snapshots.readOverviewViewFromDisk(this.viewFile)
   }
 
   writeOverviewViewAtomic(view: SwarmOverviewView): void {
-    writeOverviewViewToDisk(this.viewFile, view)
+    snapshots.writeOverviewViewToDisk(this.viewFile, view)
+  }
+
+  stageSnapshot(): StageSnapshot {
+    return this.stageStore.snapshot()
+  }
+
+  upsertStageArtifact(input: UpsertStageArtifactInput): UpsertStageArtifactResult {
+    return this.stageStore.upsert(input)
+  }
+
+  refreshStageReleaseState(): boolean {
+    return this.stageStore.refreshReleaseState()
   }
 
   close(): void {
-    if (ACTIVE_MOUNTED_BOARDS.get(this.mountKey) === this) {
-      ACTIVE_MOUNTED_BOARDS.delete(this.mountKey)
-    }
+    fsStore.releaseMountedBoard(this.mountKey, this)
     this.emitter.removeAllListeners()
   }
 

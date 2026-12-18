@@ -19,6 +19,7 @@ import primitives from '@client/components/primitives.module.css'
 import { useBoardActions, useBoardState } from './BoardViewContext.tsx'
 import { OverviewUsageSummary } from './OverviewUsageSummary.tsx'
 import { SwarmMilestonesTimeline } from './SwarmMilestonesTimeline.tsx'
+import { SwarmReelGallery } from './SwarmReelGallery.tsx'
 import css from './SwarmOverviewPane.module.css'
 import { deriveOverviewFromBoard, workstreamStateLocaleKey } from './derived-overview.ts'
 
@@ -32,6 +33,7 @@ export function SwarmOverviewPane({ t }: SwarmOverviewPaneProps) {
     messages,
     annotatedMessages,
     overview,
+    stage,
     knownSeqs,
     latestPostByAgent,
     sessionUsage,
@@ -76,7 +78,12 @@ export function SwarmOverviewPane({ t }: SwarmOverviewPaneProps) {
     )
   }
 
-  if (overview.status === 'empty' && snapshot.members.length === 0 && messages.length === 0) {
+  if (
+    overview.status === 'empty' &&
+    snapshot.members.length === 0 &&
+    messages.length === 0 &&
+    stage.artifacts.length === 0
+  ) {
     return (
       <div className={primitives['emptyBox']} data-testid="swarm-overview-empty">
         {t('overview.empty')}
@@ -112,6 +119,11 @@ export function SwarmOverviewPane({ t }: SwarmOverviewPaneProps) {
           {`${t('overview.asOf')} #${String(effectiveOverview.as_of_seq)}`}
         </div>
       </article>
+
+      <SwarmReelGallery
+        t={t}
+        {...(effectiveOverview.reel !== undefined ? { reel: effectiveOverview.reel } : {})}
+      />
 
       {effectiveOverview.workstreams.length > 0 ? (
         <section

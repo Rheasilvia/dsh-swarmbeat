@@ -89,3 +89,19 @@ export function fitMessagesNewest<T>(
 ): FitMessagesResult<T> {
   return fitMessagesInOrder(messages, maxBytes, true)
 }
+
+const ACTIVE_MOUNT_KEYS = new Map<string, object>()
+
+export function isBoardKeyMounted(mountKey: string): boolean {
+  return ACTIVE_MOUNT_KEYS.has(mountKey)
+}
+
+export function registerMountedBoard(mountKey: string, board: object): void {
+  ACTIVE_MOUNT_KEYS.set(mountKey, board)
+}
+
+export function releaseMountedBoard(mountKey: string, board: object): void {
+  if (ACTIVE_MOUNT_KEYS.get(mountKey) === board) {
+    ACTIVE_MOUNT_KEYS.delete(mountKey)
+  }
+}

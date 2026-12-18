@@ -12,13 +12,17 @@ import {
   buildModelSwitchNotice,
   buildQuotaWarningNotice,
   buildRestartRecoveryNotice,
+  canStageArtifact,
   canSwitchMemberModel,
+  createStageArtifactDedupeKey,
   DecoratedBoardMessageSchema,
   deriveForkSourceState,
   deriveMemberState,
   evaluateMemberPostWake,
   formatMemberParkedOn,
   getRoleCapabilities,
+  inferStageArtifactKind,
+  isAllowedStageLoopbackUrl,
   isAuxiliaryMember,
   isCoordinatorMember,
   isLegacyInactiveStatus,
@@ -38,6 +42,8 @@ import {
   normalizeLegacyMemberRole,
   normalizeMemberPhase,
   normalizeMemberStatus,
+  normalizeStageLoopbackUrl,
+  normalizeStageRelativePath,
   NullableSwarmProjectionSnapshotSchema,
   parseCanonicalMemberRole,
   parseMentions,
@@ -45,6 +51,10 @@ import {
   resolveEffectiveRole,
   ROLE_CAPABILITIES,
   seesAllChannels,
+  STAGE_ARTIFACT_KINDS,
+  StageArtifactKindSchema,
+  StageArtifactViewSchema,
+  StageSnapshotSchema,
   stripCode,
   SWARM_ACTION_NAMES,
   SWARM_CHANNEL_OPS,
@@ -77,6 +87,9 @@ import {
   type ForkSourceState,
   type NativeMemberRecord,
   type RestartRecoveryNoticeOptions,
+  type StageArtifactKind,
+  type StageArtifactView,
+  type StageSnapshot,
   type SwarmActionName,
   type SwarmChannelOp,
   type SwarmDisplayCommand,
@@ -817,7 +830,13 @@ describe('protocol package', () => {
   })
 
   it('derives role capabilities and effective role consistently across name and role', () => {
-    expect(SWARM_TOOL_NAMES).toEqual(['swarm', 'post_message', 'read_board', 'swarm_wait'])
+    expect(SWARM_TOOL_NAMES).toEqual([
+      'swarm',
+      'post_message',
+      'read_board',
+      'swarm_wait',
+      'stage_artifact',
+    ])
     expect(SWARM_ACTION_NAMES).toEqual([
       'status',
       'models',
@@ -1251,5 +1270,112 @@ describe('protocol package', () => {
     const legacyWs = parsed.workstreams[2]!
     expect('owners' in legacyWs).toBe(false)
     expect(legacyWs.owners).toBeUndefined()
+  })
+
+  it('validates stage artifact schemas, loopback URLs, relative paths, canonical dedupe keys, and role permissions', () => {
+    expect(STAGE_ARTIFACT_KINDS).toEqual([
+      'image',
+      'svg',
+      'audio',
+      'video',
+      'model3d',
+      'html',
+      'localhost',
+    ])
+    expectTypeOf<StageArtifactKind>().toEqualTypeOf<
+      'image' | 'svg' | 'audio' | 'video' | 'model3d' | 'html' | 'localhost'
+    >()
+
+    expect(ROLE_CAPABILITIES.coordinator.canStageArtifact).toBe(true)
+    expect(ROLE_CAPABILITIES.worker.canStageArtifact).toBe(true)
+    expect(ROLE_CAPABILITIES.monitor.canStageArtifact).toBe(false)
+    expect(ROLE_CAPABILITIES.narrator.canStageArtifact).toBe(false)
+    expect(canStageArtifact({ name: 'coordinator', role: 'coordinator' })).toBe(true)
+    expect(canStageArtifact({ name: 'alpha', role: 'worker' })).toBe(true)
+    expect(canStageArtifact({ name: 'monitor', role: 'worker' })).toBe(false)
+    expect(canStageArtifact({ name: 'narrator-1', role: 'worker' })).toBe(false)
+    expect(canStageArtifact(null)).toBe(false)
+
+    expect(isAllowedStageLoopbackUrl('http://localhost:5173')).toBe(true)
+    expect(isAllowedStageLoopbackUrl('http://127.0.0.1:8080/preview?x=1')).toBe(true)
+    expect(isAllowedStageLoopbackUrl('http://[::1]:3000/app')).toBe(true)
+    expect(normalizeStageLoopbackUrl('  HTTP://LOCALHOST:5173/  ')).toBe('http://localhost:5173')
+    expect(normalizeStageLoopbackUrl('http://127.0.0.1:4000/demo/')).toBe(
+      'http://127.0.0.1:4000/demo/',
+    )
+    expect(normalizeStageLoopbackUrl('http://[::1]:3000')).toBe('http://[::1]:3000')
+
+    for (const badUrl of [
+      '',
+      'http://localhost',
+      'https://localhost:5173',
+      'https://example.com',
+      'http://192.168.1.5:5173',
+      'http://user@localhost:5173',
+      'javascript:alert(1)',
+      'data:text/html,<script>alert(1)</script>',
+      'file:///etc/passwd',
+      'http://localhost:0',
+      'http://localhost:99999',
+    ]) {
+      expect(isAllowedStageLoopbackUrl(badUrl), badUrl).toBe(false)
+      expect(() => normalizeStageLoopbackUrl(badUrl)).toThrow()
+    }
+
+    expect(normalizeStageRelativePath('./dist\\particle-nebula.html')).toBe(
+      'dist/particle-nebula.html',
+    )
+    for (const badPath of [
+      '',
+      '../secret.html',
+      'dist/../../secret.html',
+      '/etc/passwd',
+      'C:\\temp\\demo.html',
+      '//server/share/demo.html',
+      'http://localhost:5173',
+    ]) {
+      expect(() => normalizeStageRelativePath(badPath), badPath).toThrow()
+    }
+
+    expect(inferStageArtifactKind('dist/scene.png')).toBe('image')
+    expect(inferStageArtifactKind('icons/orbit.svg')).toBe('svg')
+    expect(inferStageArtifactKind('media/synth.wav')).toBe('audio')
+    expect(inferStageArtifactKind('media/clip.mp4')).toBe('video')
+    expect(inferStageArtifactKind('models/prism.glb')).toBe('model3d')
+    expect(inferStageArtifactKind('dist/canvas.html')).toBe('html')
+    expect(inferStageArtifactKind('http://localhost:5173', true)).toBe('localhost')
+    expect(inferStageArtifactKind('notes/readme.txt')).toBeNull()
+
+    const keyA = createStageArtifactDedupeKey('share:@webgl', './dist/Nebula.html')
+    const keyB = createStageArtifactDedupeKey('SHARE:@webgl', 'dist/Nebula.html')
+    const keyC = createStageArtifactDedupeKey('share:@other', 'dist/Nebula.html')
+    expect(keyA).toBe(keyB)
+    expect(keyA).not.toBe(keyC)
+
+    const validArtifact: StageArtifactView = {
+      id: 'art-1',
+      dedupeKey: keyA,
+      member: 'webgl',
+      workspaceMode: 'share',
+      target: 'dist/Nebula.html',
+      title: 'Particle Nebula',
+      kind: 'html',
+      revision: 2,
+      seq: 7,
+      updatedAt: '2026-12-18T08:00:00.000Z',
+      workspaceReleased: false,
+    }
+    expect(StageArtifactKindSchema.parse('model3d')).toBe('model3d')
+    expect(StageArtifactViewSchema.parse(validArtifact)).toEqual(validArtifact)
+    const snapshot: StageSnapshot = {
+      swarmId: 'swarm-1',
+      head: 7,
+      artifacts: [validArtifact],
+    }
+    expect(StageSnapshotSchema.parse(snapshot)).toEqual(snapshot)
+    expect(SwarmSseFrameSchema.safeParse({ event: 'stage', data: snapshot }).success).toBe(true)
+    expect(StageArtifactViewSchema.safeParse({ ...validArtifact, kind: 'unknown' }).success).toBe(
+      false,
+    )
   })
 })

@@ -1,5 +1,14 @@
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -5603,5 +5612,175 @@ describe('swarm package', () => {
       }),
     ).toMatchObject({ ok: true })
     expect(liveOrch.board.member('beta')?.workspace?.kind).toBe('share')
+  })
+
+  it('routes stage_artifact with role policy, canonical dedupe, path containment, zero wakeups, and workspace release on kill', async () => {
+    const root = createTempDir()
+    dirs.push(root)
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    const outsideFile = join(root, 'secret.html')
+    writeFileSync(outsideFile, '<html>secret</html>', 'utf8')
+
+    const swarmDir = join(root, 'swarm-stage')
+    const baseAdapter = new ScriptedSwarmAdapter({
+      swarmDir,
+      workspaceRoot: ws,
+      models: ['mock-fast'],
+    })
+    const deliveries: Array<{ readonly member: string; readonly kind: string }> = []
+    const stateEvents: number[] = []
+    const orch = new SwarmOrchestrator({
+      dir: swarmDir,
+      swarmId: 'stage-orch',
+      workspaceRoot: ws,
+      adapter: wrapScriptedAdapter(baseAdapter, {
+        deliverTurn: async (member, delivery) => {
+          deliveries.push({ member: member.name, kind: delivery.kind })
+          await baseAdapter.deliverTurn(member, delivery)
+        },
+        onStateChanged: (snap) => {
+          stateEvents.push(snap.head)
+        },
+      }),
+    })
+    swarms.push(orch)
+
+    orch.ensureCoordinator({ model: 'mock-fast' })
+    orch.onTurnStart('coordinator')
+    await orch.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'webgl',
+      brief: 'Build WebGL canvas',
+      workspace: 'share',
+    })
+    await orch.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'shader',
+      brief: 'Build shader preview',
+      workspace: 'share',
+    })
+    await orch.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'monitor',
+      brief: 'Watch swarm',
+    })
+    await orch.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'narrator',
+      brief: 'Maintain overview',
+    })
+    await orch.settleAfterTurn('coordinator')
+    orch.onTurnStart('coordinator')
+    await orch.executeTool('coordinator', 'swarm_wait', { since: orch.board.head })
+
+    const headBeforeStage = orch.board.head
+    const deliveriesBeforeStage = deliveries.length
+    const stateEventsBeforeStage = stateEvents.length
+
+    const stageEvents: Array<{ readonly revision: number; readonly id: string }> = []
+    const unsubStage = orch.board.onStageChange((snap) => {
+      const latest = snap.artifacts[snap.artifacts.length - 1]
+      if (latest !== undefined) {
+        stageEvents.push({ revision: latest.revision, id: latest.id })
+      }
+    })
+
+    const webglWs = orch.board.member('webgl')!.workspace!.path
+    mkdirSync(join(webglWs, 'dist'), { recursive: true })
+    writeFileSync(join(webglWs, 'dist/nebula.html'), '<canvas></canvas>', 'utf8')
+    writeFileSync(join(webglWs, 'dist/merged.svg'), '<svg></svg>', 'utf8')
+    symlinkSync(outsideFile, join(webglWs, 'dist/escape.html'))
+
+    const first = await orch.executeTool('webgl', 'stage_artifact', {
+      path: './dist/nebula.html',
+      title: 'Particle Nebula',
+    })
+    expect(typeof first.artifactId).toBe('string')
+    expect(first).toEqual({
+      ok: true,
+      artifactId: first.artifactId,
+      revision: 1,
+      hotReload: true,
+    })
+
+    const second = await orch.executeTool('webgl', 'stage_artifact', {
+      path: 'dist/nebula.html',
+    })
+    expect(second).toEqual({
+      ok: true,
+      artifactId: first.artifactId,
+      revision: 2,
+      hotReload: true,
+    })
+
+    const mergedStage = await orch.executeTool('webgl', 'stage_artifact', {
+      path: 'dist/merged.svg',
+      title: 'Merged Badge',
+    })
+    mkdirSync(join(ws, 'dist'), { recursive: true })
+    writeFileSync(join(ws, 'dist/merged.svg'), '<svg></svg>', 'utf8')
+
+    const shaderSameRelPath = await orch.executeTool('shader', 'stage_artifact', {
+      path: 'dist/nebula.html',
+      title: 'Shader Nebula',
+    })
+    expect(shaderSameRelPath.artifactId).not.toBe(first.artifactId)
+    expect(shaderSameRelPath.revision).toBe(1)
+
+    const loopbackStage = await orch.executeTool('shader', 'stage_artifact', {
+      url: 'http://127.0.0.1:5173',
+      title: 'Vite Preview',
+    })
+    expect(typeof loopbackStage.artifactId).toBe('string')
+    expect(loopbackStage).toEqual({
+      ok: true,
+      artifactId: loopbackStage.artifactId,
+      revision: 1,
+      hotReload: true,
+    })
+
+    expect(orch.board.head).toBe(headBeforeStage)
+    expect(deliveries).toHaveLength(deliveriesBeforeStage)
+    expect(stateEvents).toHaveLength(stateEventsBeforeStage)
+    expect(orch.board.coordinator()?.status).toBe('waiting')
+    expect(stageEvents).toHaveLength(5)
+
+    await expect(
+      orch.executeTool('monitor', 'stage_artifact', { url: 'http://localhost:5173' }),
+    ).rejects.toThrow(/cannot call stage_artifact/i)
+    await expect(
+      orch.executeTool('narrator', 'stage_artifact', { url: 'http://localhost:5173' }),
+    ).rejects.toThrow(/cannot call stage_artifact/i)
+
+    for (const invalidArgs of [
+      {},
+      { path: 'dist/nebula.html', url: 'http://localhost:5173' },
+      { url: 'https://example.com' },
+      { url: 'javascript:alert(1)' },
+      { url: 'data:text/html,<script>1</script>' },
+      { path: '../secret.html' },
+      { path: '/etc/passwd' },
+      { path: 'dist/escape.html' },
+      { path: 'notes/readme.txt' },
+    ]) {
+      await expect(orch.executeTool('webgl', 'stage_artifact', invalidArgs)).rejects.toThrow()
+    }
+
+    orch.onTurnStart('coordinator')
+    const coordStage = await orch.executeTool('coordinator', 'stage_artifact', {
+      url: 'http://[::1]:4173',
+      title: 'Coordinator Preview',
+    })
+    expect(coordStage.ok).toBe(true)
+
+    await orch.executeTool('coordinator', 'swarm', { action: 'kill', name: 'webgl' })
+    const afterKill = orch.board.stageSnapshot().artifacts
+    const unmergedArt = afterKill.find((a) => a.id === first.artifactId)
+    const mergedArt = afterKill.find((a) => a.id === mergedStage.artifactId)
+    expect(unmergedArt?.workspaceReleased).toBe(true)
+    expect(mergedArt?.workspaceReleased).toBe(false)
+
+    unsubStage()
   })
 })

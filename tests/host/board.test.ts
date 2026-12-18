@@ -2214,4 +2214,73 @@ describe('board package', () => {
       vi.resetModules()
     }
   })
+
+  it('persists stage.json atomically, deduplicates by canonical key, and emits onStageChange without writing board.jsonl', () => {
+    const { board, dir } = setupBoard()
+    const stageEvents: Array<ReturnType<Board['stageSnapshot']>> = []
+    const postSpy = vi.fn()
+    const changeSpy = vi.fn()
+    const unsubStage = board.onStageChange((snap) => stageEvents.push(snap))
+    board.onPost(postSpy)
+    board.onChange(changeSpy)
+
+    expect(board.stageFile).toBe(join(dir, 'stage.json'))
+    expect(board.stageSnapshot()).toEqual({
+      swarmId: 'test-swarm',
+      head: 0,
+      artifacts: [],
+    })
+
+    const first = board.upsertStageArtifact({
+      member: 'alpha',
+      workspaceMode: 'share',
+      dedupeKey: 'share:@alpha:dist/nebula.html',
+      target: 'dist/nebula.html',
+      title: 'Nebula v1',
+      kind: 'html',
+    })
+    expect(first.artifact.revision).toBe(1)
+    expect(first.artifact.seq).toBe(0)
+    expect(first.artifact.workspaceReleased).toBe(false)
+    expect(existsSync(board.stageFile)).toBe(true)
+    expect(existsSync(board.boardFile)).toBe(false)
+    expect(postSpy).not.toHaveBeenCalled()
+    expect(changeSpy).not.toHaveBeenCalled()
+    expect(stageEvents).toHaveLength(1)
+
+    const second = board.upsertStageArtifact({
+      member: 'alpha',
+      workspaceMode: 'share',
+      dedupeKey: 'share:@alpha:dist/nebula.html',
+      target: 'dist/nebula.html',
+      kind: 'html',
+    })
+    expect(second.artifact.id).toBe(first.artifact.id)
+    expect(second.artifact.revision).toBe(2)
+    expect(second.artifact.title).toBe('Nebula v1')
+    expect(board.stageSnapshot().artifacts).toHaveLength(1)
+    expect(stageEvents).toHaveLength(2)
+
+    const third = board.upsertStageArtifact({
+      member: 'beta',
+      workspaceMode: 'inherit',
+      dedupeKey: 'inherit:http://localhost:5173',
+      target: 'http://localhost:5173',
+      title: 'Preview Server',
+      kind: 'localhost',
+    })
+    expect(third.artifact.id).not.toBe(first.artifact.id)
+    expect(board.stageSnapshot().artifacts.map((item) => item.id)).toEqual([
+      first.artifact.id,
+      third.artifact.id,
+    ])
+
+    unsubStage()
+    board.close()
+
+    const reloaded = new Board({ dir, swarmId: 'test-swarm', workspaceRoot: dir, readOnly: true })
+    expect(reloaded.stageSnapshot().artifacts).toHaveLength(2)
+    expect(reloaded.stageSnapshot().artifacts[0]?.revision).toBe(2)
+    reloaded.close()
+  })
 })

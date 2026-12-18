@@ -1,6 +1,7 @@
 import type {
   BoardMessagesResponse,
   DecoratedBoardMessage,
+  StageSnapshot,
   SwarmGraphSnapshot,
   SwarmProjectionSnapshot,
 } from '@shared'
@@ -43,6 +44,7 @@ export interface SyncSessionState {
   readonly pendingViewHead: number | null
   readonly graphFallbackRequested: boolean
   readonly pendingLiveSnapshot: SwarmProjectionSnapshot | null
+  readonly pendingLiveStage: StageSnapshot | null
   readonly disposed: boolean
 }
 
@@ -50,19 +52,26 @@ export type SyncSessionEvent =
   | { readonly type: 'start_sync'; readonly forceFull: boolean }
   | { readonly type: 'stop_sync' }
   | { readonly type: 'dispose' }
-  | { readonly type: 'request_tab'; readonly tab: SwarmBoardViewTab; readonly nonce: number }
+  | {
+      readonly type: 'request_tab'
+      readonly tab: SwarmBoardViewTab
+      readonly nonce: number
+      readonly artifactId?: string
+    }
   | { readonly type: 'retry'; readonly hasListeners: boolean }
   | { readonly type: 'stream_open' }
   | { readonly type: 'stream_error' }
   | { readonly type: 'stream_degraded'; readonly reason: string }
   | { readonly type: 'stream_snapshot'; readonly snapshot: SwarmProjectionSnapshot }
   | { readonly type: 'stream_message'; readonly message: DecoratedBoardMessage }
+  | { readonly type: 'stream_stage'; readonly stage: StageSnapshot }
   | {
       readonly type: 'full_load_ok'
       readonly snapshot: SwarmProjectionSnapshot
       readonly page: BoardMessagesResponse
       readonly overview: BoardOverviewState
       readonly viewOk: boolean
+      readonly stage: StageSnapshot | null
     }
   | { readonly type: 'full_load_error'; readonly error: BoardSyncError }
   | {
@@ -75,6 +84,7 @@ export type SyncSessionEvent =
       readonly type: 'catch_up_ok'
       readonly snapshot: SwarmProjectionSnapshot
       readonly page: BoardMessagesResponse
+      readonly stage: StageSnapshot | null
       readonly sinceCursor: number
       readonly beforeSyncedHead: number
     }
@@ -127,6 +137,7 @@ export function createInitialSyncSessionState(swarmId: string): SyncSessionState
     pendingViewHead: null,
     graphFallbackRequested: false,
     pendingLiveSnapshot: null,
+    pendingLiveStage: null,
     disposed: false,
   }
 }
@@ -341,6 +352,7 @@ export function resetForFreshFullLoad(
     pendingViewHead: null,
     graphFallbackRequested: false,
     pendingLiveSnapshot: null,
+    pendingLiveStage: null,
   }
   const effects: SyncSessionEffect[] = [{ type: 'abort_http' }, { type: 'notify' }]
   if (options.bumpStreamGeneration) {

@@ -80,6 +80,7 @@ export async function executeKillMembers(
     for (const ws of memberWorkspacesOf(target)) {
       deps.workspaces.remove(ws)
     }
+    deps.board.refreshStageReleaseState()
     killed.push(target.name)
     await deps.board.postSystem(
       `${target.name} killed by ${actor.name}. The name cannot be reused.`,

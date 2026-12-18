@@ -1,11 +1,13 @@
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { StageArtifactView, StageSnapshot } from '@shared'
 import {
   createBoardSyncStore,
   createFetchBoardTransport,
   createStaticBoardSyncState,
   DEFAULT_BOARD_SYNC_MAX_SWARMS,
   IDLE_BOARD_SYNC_STATE,
+  SWARM_BOARD_VIEW_TABS,
   useBoardSync,
   type BoardSyncStore,
   type EventSourceLike,
@@ -647,6 +649,152 @@ describe('Board Sync Store & BoardTransport seam', () => {
       expect(recovered.data.messages.some((msg) => msg.seq === staleFirstMessage.seq)).toBe(false)
       expect(recovered.data.messages.map((msg) => msg.seq)).toEqual(freshMessages.map((m) => m.seq))
     }
+
+    unsub()
+    store.dispose()
+  })
+
+  it('syncs stage snapshots via HTTP load, live event: stage SSE, catch-up, and requestTab artifactId', async () => {
+    expect(SWARM_BOARD_VIEW_TABS).toContain('stage')
+
+    const fixture = SWARM_SCENARIO_FIXTURES.default
+    const initialArtifact: StageArtifactView = {
+      id: 'art-preview',
+      dedupeKey: 'ws-alice::http://localhost:4173',
+      kind: 'localhost',
+      title: 'Live App',
+      target: 'http://localhost:4173',
+      member: 'Alice',
+      workspaceMode: 'share',
+      revision: 1,
+      seq: 3,
+      updatedAt: '2026-04-12T10:00:00.000Z',
+      workspaceReleased: false,
+    }
+    const updatedArtifact: StageArtifactView = {
+      ...initialArtifact,
+      revision: 2,
+      seq: 4,
+      updatedAt: '2026-04-12T10:05:00.000Z',
+    }
+    const catchUpStage: StageSnapshot = {
+      swarmId: 's-stage',
+      head: fixture.snapshot.head,
+      artifacts: [updatedArtifact],
+    }
+
+    const transport = createMemoryBoardTransport({
+      swarms: {
+        's-stage': {
+          snapshot: { ...fixture.snapshot, swarmId: 's-stage' },
+          messages: fixture.messages,
+          graph: fixture.graph,
+          overview: fixture.overview,
+          stage: {
+            swarmId: 's-stage',
+            head: fixture.snapshot.head,
+            artifacts: [initialArtifact],
+          },
+        },
+      },
+    })
+
+    const store = createBoardSyncStore({ transport })
+    const unsub = store.subscribe('s-stage', () => {})
+    await flushMicrotasks()
+
+    const initialState = store.getSnapshot('s-stage')
+    expect(initialState.status).toBe('ready')
+    if (initialState.status === 'ready') {
+      expect(initialState.data.stage.artifacts).toEqual([initialArtifact])
+    }
+    expect(transport.countRequests('stage', 's-stage')).toBe(1)
+
+    transport.emitStage('s-stage', {
+      swarmId: 's-stage',
+      head: fixture.snapshot.head,
+      artifacts: [{ ...initialArtifact, revision: 2 }],
+    })
+    const liveState = store.getSnapshot('s-stage')
+    expect(liveState.status).toBe('ready')
+    if (liveState.status === 'ready') {
+      expect(liveState.data.stage.artifacts[0]?.revision).toBe(2)
+    }
+
+    transport.emitRawFrame('s-stage', 'stage', '{"bad":true}')
+    const degradedState = store.getSnapshot('s-stage')
+    expect(degradedState.status).toBe('ready')
+    if (degradedState.status === 'ready') {
+      expect(degradedState.stream.malformedFrameCount).toBe(1)
+    }
+
+    transport.setStage('s-stage', catchUpStage)
+    transport.emitError('s-stage')
+    transport.emitOpen('s-stage')
+    await flushMicrotasks()
+
+    const caughtUpState = store.getSnapshot('s-stage')
+    expect(caughtUpState.status).toBe('ready')
+    if (caughtUpState.status === 'ready') {
+      expect(caughtUpState.data.stage.artifacts[0]?.updatedAt).toBe(updatedArtifact.updatedAt)
+    }
+    expect(transport.countRequests('stage', 's-stage')).toBe(2)
+
+    store.requestTab('s-stage', 'stage', 'art-preview')
+    const tabbedState = store.getSnapshot('s-stage')
+    expect(tabbedState.status).toBe('ready')
+    if (tabbedState.status === 'ready') {
+      expect(tabbedState.tabRequest).toEqual({
+        tab: 'stage',
+        nonce: 1,
+        artifactId: 'art-preview',
+      })
+    }
+
+    const sseListeners = new Map<string, Set<EventListener>>()
+    const fetchCalls: string[] = []
+    const fetchTransport = createFetchBoardTransport({
+      fetchImpl: async (input) => {
+        const url =
+          typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+        fetchCalls.push(url)
+        return new Response(JSON.stringify({ swarmId: 's-http', head: 0, artifacts: [] }), {
+          status: 200,
+        })
+      },
+      createEventSource: () => ({
+        addEventListener(type, listener) {
+          let set = sseListeners.get(type)
+          if (set === undefined) {
+            set = new Set()
+            sseListeners.set(type, set)
+          }
+          set.add(listener)
+        },
+        removeEventListener(type, listener) {
+          sseListeners.get(type)?.delete(listener)
+        },
+        close() {},
+      }),
+    })
+    const stageFetchRes = await fetchTransport.fetch(
+      { endpoint: 'stage', swarmId: 's-http' },
+      new AbortController().signal,
+    )
+    expect(stageFetchRes.ok).toBe(true)
+    expect(fetchCalls[0]).toBe('/api/agy-swarm/stage?swarmId=s-http')
+
+    const observedFrames: string[] = []
+    const sseUnsub = fetchTransport.subscribeEvents('s-http', {
+      onOpen: () => {},
+      onFrame: (event, data) => observedFrames.push(`${event}:${data}`),
+      onError: () => {},
+    })
+    for (const listener of sseListeners.get('stage') ?? []) {
+      listener(new MessageEvent('stage', { data: '{"artifacts":[]}' }))
+    }
+    expect(observedFrames).toEqual(['stage:{"artifacts":[]}'])
+    sseUnsub()
 
     unsub()
     store.dispose()

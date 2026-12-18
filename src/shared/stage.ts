@@ -1,0 +1,115 @@
+import { STAGE_ARTIFACT_KINDS } from './constants.ts'
+import { isAllowedStageLoopbackUrl, normalizeStageLoopbackUrl } from './stage-url.ts'
+import type { StageArtifactKind } from './types.ts'
+
+const WINDOWS_DRIVE_PATTERN = /^[a-zA-Z]:/u
+const URL_SCHEME_PATTERN = /^[a-zA-Z][a-zA-Z0-9+.-]*:/u
+
+const EXTENSION_GROUPS: ReadonlyArray<
+  readonly [Exclude<StageArtifactKind, 'localhost'>, readonly string[]]
+> = [
+  ['image', ['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.avif', '.ico']],
+  ['svg', ['.svg']],
+  ['audio', ['.mp3', '.wav', '.ogg', '.flac', '.m4a', '.aac']],
+  ['video', ['.mp4', '.webm', '.mov', '.m4v']],
+  ['model3d', ['.glb', '.gltf']],
+  ['html', ['.html', '.htm']],
+]
+
+export const SUPPORTED_STAGE_EXTENSIONS: readonly string[] = [
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.webp',
+  '.gif',
+  '.bmp',
+  '.avif',
+  '.ico',
+  '.svg',
+  '.mp3',
+  '.wav',
+  '.ogg',
+  '.flac',
+  '.m4a',
+  '.aac',
+  '.mp4',
+  '.webm',
+  '.mov',
+  '.m4v',
+  '.glb',
+  '.gltf',
+  '.html',
+  '.htm',
+]
+
+export function normalizeStageRelativePath(rawPath: string): string {
+  if (rawPath.includes('\0')) {
+    throw new Error('stage_artifact path must not contain NUL bytes')
+  }
+  const unified = rawPath.trim().replaceAll('\\', '/')
+  if (
+    unified.length === 0 ||
+    unified.startsWith('/') ||
+    WINDOWS_DRIVE_PATTERN.test(unified) ||
+    URL_SCHEME_PATTERN.test(unified)
+  ) {
+    throw new Error('stage_artifact path must be workspace-relative')
+  }
+  const segments: string[] = []
+  for (const part of unified.split('/')) {
+    if (part.length === 0 || part === '.') continue
+    if (part === '..') {
+      throw new Error('stage_artifact path must not use ..')
+    }
+    segments.push(part)
+  }
+  if (segments.length === 0) {
+    throw new Error('stage_artifact path must not be empty')
+  }
+  return segments.join('/')
+}
+
+export function inferStageArtifactKind(target: string, isUrl = false): StageArtifactKind | null {
+  if (isUrl || isAllowedStageLoopbackUrl(target)) {
+    return 'localhost'
+  }
+  const clean = target.trim().replaceAll('\\', '/')
+  const lastSlash = clean.lastIndexOf('/')
+  const fileName = lastSlash >= 0 ? clean.slice(lastSlash + 1) : clean
+  const dot = fileName.lastIndexOf('.')
+  if (dot < 0) return null
+  const ext = fileName.slice(dot).toLowerCase()
+  for (const [kind, exts] of EXTENSION_GROUPS) {
+    if (exts.includes(ext)) return kind
+  }
+  return null
+}
+
+export function createStageArtifactDedupeKey(
+  memberWorkspace: string,
+  normalizedTarget: string,
+): string {
+  const ws = memberWorkspace.trim().toLowerCase()
+  if (ws.length === 0) {
+    throw new Error('stage_artifact memberWorkspace must not be empty')
+  }
+  const canonicalTarget = isAllowedStageLoopbackUrl(normalizedTarget)
+    ? normalizeStageLoopbackUrl(normalizedTarget)
+    : normalizeStageRelativePath(normalizedTarget)
+  return `${ws}:${canonicalTarget}`
+}
+
+export function defaultStageArtifactTitle(target: string, isUrl = false): string {
+  if (isUrl || isAllowedStageLoopbackUrl(target)) {
+    return normalizeStageLoopbackUrl(target).replace(/^http:\/\//, '')
+  }
+  const normalized = normalizeStageRelativePath(target)
+  const slash = normalized.lastIndexOf('/')
+  return slash >= 0 ? normalized.slice(slash + 1) : normalized
+}
+
+export function isStageArtifactKind(value: unknown): value is StageArtifactKind {
+  return typeof value === 'string' && (STAGE_ARTIFACT_KINDS as readonly string[]).includes(value)
+}
+
+export { isAllowedStageLoopbackUrl, normalizeStageLoopbackUrl }

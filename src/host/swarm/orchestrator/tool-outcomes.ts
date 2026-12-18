@@ -109,11 +109,19 @@ export type SwarmWaitResult = ({ readonly ok: true } & ParkResult) | SwarmWaitDe
 
 export type SwarmWaitToolOutcome = SwarmWaitResult & { readonly open_board: string }
 
+export type SwarmStageArtifactToolOutcome = {
+  readonly ok: true
+  readonly artifactId: string
+  readonly revision: number
+  readonly hotReload: true
+}
+
 export interface SwarmToolOutcomeMap {
   readonly swarm: SwarmActionToolOutcome
   readonly post_message: SwarmPostMessageToolOutcome
   readonly read_board: SwarmReadBoardToolOutcome
   readonly swarm_wait: SwarmWaitToolOutcome
+  readonly stage_artifact: SwarmStageArtifactToolOutcome
 }
 
 export type SwarmToolOutcome<T extends SwarmToolName = SwarmToolName> = SwarmToolOutcomeMap[T]

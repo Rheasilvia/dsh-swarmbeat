@@ -201,7 +201,7 @@ describe('client package', () => {
     )
 
     const tabs = screen.getAllByRole('tab')
-    expect(tabs).toHaveLength(4)
+    expect(tabs).toHaveLength(5)
     expect(tabs[0]).toHaveAttribute('aria-selected', 'true')
 
     expect(screen.queryByRole('textbox', { name: /post|send|compose|reply/i })).toBeNull()
@@ -253,6 +253,18 @@ describe('client package', () => {
     await user.keyboard('{ArrowRight}')
     expect(tabs[3]).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByText(fixture.overview!.headline)).toBeInTheDocument()
+
+    tabs[3]!.focus()
+    await user.keyboard('{ArrowRight}')
+    expect(tabs[4]).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByTestId('swarm-stage-empty')).toBeInTheDocument()
+
+    tabs[4]!.focus()
+    await user.keyboard('{Home}')
+    expect(tabs[0]).toHaveAttribute('aria-selected', 'true')
+    tabs[0]!.focus()
+    await user.keyboard('{End}')
+    expect(tabs[4]).toHaveAttribute('aria-selected', 'true')
   })
 
   it('renders explicit stale, empty, and error Overview states', () => {
@@ -512,7 +524,13 @@ describe('client package', () => {
           entry.descriptor.priority === -10,
       ),
     ).toBe(true)
-    for (const toolName of ['swarm', 'post_message', 'read_board', 'swarm_wait']) {
+    for (const toolName of [
+      'swarm',
+      'post_message',
+      'read_board',
+      'swarm_wait',
+      'stage_artifact',
+    ]) {
       expect(
         registeredSlots.some(
           (entry) =>
@@ -886,6 +904,21 @@ describe('client package', () => {
           }}
           t={t}
         />
+        <SwarmToolCard
+          phase="result"
+          toolName="stage_artifact"
+          block={{
+            kind: 'result',
+            call: { argsRaw: JSON.stringify({ url: 'http://localhost:4173', title: 'App' }) },
+            content: [
+              {
+                type: 'text',
+                text: JSON.stringify({ ok: true, artifactId: 'a1', revision: 1, hotReload: true }),
+              },
+            ],
+          }}
+          t={t}
+        />
       </div>,
     )
 
@@ -903,6 +936,10 @@ describe('client package', () => {
     expect(readCard).toHaveAttribute('data-state', 'ok')
     await user.click(within(readCard).getByRole('button'))
     expect(within(readCard).getByText('#4 @api checkpoint ready')).toBeInTheDocument()
+    const stageCard = screen.getByTestId('swarm-tool-card-stage_artifact')
+    expect(stageCard).toHaveAttribute('data-state', 'ok')
+    expect(stageCard).toHaveTextContent('Stage artifact')
+    expect(stageCard).toHaveTextContent('App · http://localhost:4173')
     await expectNoA11yViolations(renderedCards.container)
   })
 

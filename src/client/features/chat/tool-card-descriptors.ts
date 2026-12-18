@@ -50,6 +50,25 @@ const TOOL_CARD_DESCRIPTORS: Readonly<Record<SwarmToolName, ToolCardDescriptor>>
     titleKey: 'chat.tool.swarmWait',
     summarizeArgs: summarizeSince,
   },
+  stage_artifact: {
+    titleKey: 'chat.tool.stageArtifact',
+    summarizeArgs: (args) => {
+      const title = typeof args['title'] === 'string' ? args['title'].trim() : ''
+      const target =
+        typeof args['path'] === 'string'
+          ? args['path'].trim()
+          : typeof args['url'] === 'string'
+            ? args['url'].trim()
+            : ''
+      const text =
+        title.length > 0 && target.length > 0
+          ? `${title} · ${target}`
+          : title.length > 0
+            ? title
+            : target
+      return text.length > 72 ? `${text.slice(0, 71)}…` : text
+    },
+  },
 }
 
 function safeParseArgs(raw: string | undefined): Readonly<Record<string, unknown>> | null {

@@ -1,6 +1,7 @@
 export { createBoardSyncStore } from './store.ts'
 export { createFetchBoardTransport } from './transport.ts'
 export {
+  createEmptyStageSnapshot,
   createStaticBoardSyncState,
   DEFAULT_BOARD_SYNC_MAX_SWARMS,
   IDLE_BOARD_SYNC_STATE,

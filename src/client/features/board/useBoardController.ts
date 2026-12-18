@@ -6,14 +6,26 @@ import type { BoardSyncState, BoardTabRequest, SwarmBoardViewTab } from '@client
 import type { UiPreferencesStore } from '@client/state/preferences'
 import type { BoardViewActions, BoardViewState } from './BoardViewContext.tsx'
 import {
+  ALL_QUICK_FILTER,
+  boardViewReducer,
+  INITIAL_BOARD_VIEW_STATE,
+  resolveMilestonesForSwarm,
+} from './controller-reducer.ts'
+import {
   annotateBoardMessages,
   buildLatestPostByAgentMap,
   deriveBoardAuthors,
   deriveBoardChannels,
-  isQuickFilterEqual,
   type BoardChannelFilter,
   type BoardQuickFilter,
 } from './filter.ts'
+import {
+  applySelectStageArtifact,
+  applyToggleStageLive,
+  createInitialStageSelectionState,
+  reconcileStageSelection,
+  type StageSelectionState,
+} from './stage-state.ts'
 
 export type ReadyBoardSyncState = Extract<BoardSyncState, { readonly status: 'ready' }>
 
@@ -33,137 +45,6 @@ export interface BoardControllerResult {
   readonly actions: BoardViewActions
 }
 
-interface MilestonesLocalState {
-  readonly swarmId: string | null
-  readonly sectionCollapsed: boolean
-  readonly expandedIds: ReadonlySet<string>
-}
-
-interface BoardViewLocalState {
-  readonly channelFilter: BoardChannelFilter
-  readonly quickFilter: BoardQuickFilter
-  readonly searchQuery: string
-  readonly highlightedSeq: number | null
-  readonly expandedSeqs: ReadonlySet<number>
-  readonly milestones: MilestonesLocalState
-}
-
-type BoardViewCommand =
-  | { readonly type: 'setChannelFilter'; readonly channel: BoardChannelFilter }
-  | { readonly type: 'toggleQuickFilter'; readonly quick: BoardQuickFilter }
-  | { readonly type: 'setSearchQuery'; readonly query: string }
-  | { readonly type: 'clearHighlight' }
-  | { readonly type: 'toggleExpandedSeq'; readonly seq: number }
-  | { readonly type: 'toggleMilestonesSection'; readonly swarmId: string }
-  | { readonly type: 'toggleExpandedMilestone'; readonly id: string; readonly swarmId: string }
-  | { readonly type: 'resetMilestonesForSwarm'; readonly swarmId: string }
-  | { readonly type: 'jumpSeq'; readonly seq: number }
-  | { readonly type: 'filterAgent'; readonly agent: string }
-
-const ALL_QUICK_FILTER: BoardQuickFilter = { kind: 'all' }
-const EMPTY_MILESTONE_IDS: ReadonlySet<string> = new Set<string>()
-
-const INITIAL_BOARD_VIEW_STATE: BoardViewLocalState = {
-  channelFilter: { kind: 'all' },
-  quickFilter: ALL_QUICK_FILTER,
-  searchQuery: '',
-  highlightedSeq: null,
-  expandedSeqs: new Set<number>(),
-  milestones: {
-    swarmId: null,
-    sectionCollapsed: false,
-    expandedIds: EMPTY_MILESTONE_IDS,
-  },
-}
-
-function resolveMilestonesForSwarm(
-  state: BoardViewLocalState,
-  swarmId: string,
-): MilestonesLocalState {
-  if (state.milestones.swarmId === swarmId) {
-    return state.milestones
-  }
-  return {
-    swarmId,
-    sectionCollapsed: false,
-    expandedIds: EMPTY_MILESTONE_IDS,
-  }
-}
-
-function boardViewReducer(
-  state: BoardViewLocalState,
-  command: BoardViewCommand,
-): BoardViewLocalState {
-  switch (command.type) {
-    case 'setChannelFilter':
-      return { ...state, channelFilter: command.channel }
-    case 'toggleQuickFilter': {
-      if (command.quick.kind === 'all') {
-        return { ...state, quickFilter: { kind: 'all' } }
-      }
-      return {
-        ...state,
-        quickFilter: isQuickFilterEqual(state.quickFilter, command.quick)
-          ? { kind: 'all' }
-          : command.quick,
-      }
-    }
-    case 'setSearchQuery':
-      return { ...state, searchQuery: command.query, highlightedSeq: null }
-    case 'clearHighlight':
-      return state.highlightedSeq === null ? state : { ...state, highlightedSeq: null }
-    case 'toggleExpandedSeq': {
-      const next = new Set(state.expandedSeqs)
-      if (next.has(command.seq)) next.delete(command.seq)
-      else next.add(command.seq)
-      return { ...state, expandedSeqs: next }
-    }
-    case 'toggleMilestonesSection': {
-      const current = resolveMilestonesForSwarm(state, command.swarmId)
-      return {
-        ...state,
-        milestones: {
-          ...current,
-          sectionCollapsed: !current.sectionCollapsed,
-        },
-      }
-    }
-    case 'toggleExpandedMilestone': {
-      const current = resolveMilestonesForSwarm(state, command.swarmId)
-      const next = new Set(current.expandedIds)
-      if (next.has(command.id)) next.delete(command.id)
-      else next.add(command.id)
-      return {
-        ...state,
-        milestones: {
-          ...current,
-          expandedIds: next,
-        },
-      }
-    }
-    case 'resetMilestonesForSwarm':
-      return state.milestones.swarmId === command.swarmId
-        ? state
-        : { ...state, milestones: resolveMilestonesForSwarm(state, command.swarmId) }
-    case 'jumpSeq':
-      return {
-        ...state,
-        channelFilter: { kind: 'all' },
-        quickFilter: { kind: 'all' },
-        searchQuery: '',
-        highlightedSeq: command.seq,
-      }
-    case 'filterAgent':
-      return {
-        ...state,
-        channelFilter: { kind: 'all' },
-        quickFilter: { kind: 'agent', agent: command.agent },
-        searchQuery: '',
-        highlightedSeq: null,
-      }
-  }
-}
-
 export function useBoardController({
   syncState,
   initialTab,
@@ -171,10 +52,23 @@ export function useBoardController({
   sessionUsage,
   onOpenWorkerChat,
 }: UseBoardControllerOptions): BoardControllerResult {
-  const { snapshot, messages, overview } = syncState.data
+  const { snapshot, messages, overview, stage } = syncState.data
   const tabRequest: BoardTabRequest | undefined = syncState.tabRequest
   const [prefs, resolvedPrefsStore] = useResolvedUiPreferences(prefsStore)
   const [viewState, dispatch] = useReducer(boardViewReducer, INITIAL_BOARD_VIEW_STATE)
+  const [stageSelection, setStageSelection] = useState<StageSelectionState>(() =>
+    createInitialStageSelectionState(syncState.swarmId, stage.artifacts, tabRequest),
+  )
+
+  const nextStageSelection = reconcileStageSelection(
+    stageSelection,
+    syncState.swarmId,
+    stage.artifacts,
+    tabRequest,
+  )
+  if (nextStageSelection !== stageSelection) {
+    setStageSelection(nextStageSelection)
+  }
 
   const requestKey =
     tabRequest !== undefined
@@ -279,6 +173,22 @@ export function useBoardController({
     [selectTab],
   )
 
+  const selectStageArtifact = useCallback((artifactId: string): void => {
+    setStageSelection((prev) => applySelectStageArtifact(prev, artifactId))
+  }, [])
+
+  const toggleStageLive = useCallback((): void => {
+    setStageSelection((prev) => applyToggleStageLive(prev, stage.artifacts))
+  }, [stage.artifacts])
+
+  const openStageArtifact = useCallback(
+    (artifactId: string): void => {
+      setStageSelection((prev) => applySelectStageArtifact(prev, artifactId))
+      selectTab('stage')
+    },
+    [selectTab],
+  )
+
   const knownSeqs = useMemo(() => new Set(messages.map((msg) => msg.seq)), [messages])
   const channels = useMemo(() => deriveBoardChannels(snapshot, messages), [messages, snapshot])
   const authors = useMemo(() => deriveBoardAuthors(messages), [messages])
@@ -315,6 +225,8 @@ export function useBoardController({
       snapshot,
       messages,
       overview,
+      stage,
+      stageSelection: nextStageSelection,
       annotatedMessages,
       channels,
       authors,
@@ -341,9 +253,11 @@ export function useBoardController({
       latestPostByAgent,
       messages,
       milestonesSectionCollapsed,
+      nextStageSelection,
       overview,
       sessionUsage,
       snapshot,
+      stage,
       viewState.channelFilter,
       viewState.expandedSeqs,
       viewState.highlightedSeq,
@@ -363,12 +277,17 @@ export function useBoardController({
       jumpSeq,
       getInitialScrollOffset,
       setScrollOffset,
+      selectStageArtifact,
+      toggleStageLive,
+      openStageArtifact,
       ...(onOpenWorkerChat !== undefined ? { onOpenWorkerChat } : {}),
     }),
     [
       getInitialScrollOffset,
       jumpSeq,
       onOpenWorkerChat,
+      openStageArtifact,
+      selectStageArtifact,
       setChannelFilter,
       setScrollOffset,
       setSearchQuery,
@@ -377,6 +296,7 @@ export function useBoardController({
       toggleFollow,
       toggleMilestonesSection,
       toggleQuickFilter,
+      toggleStageLive,
     ],
   )
 

@@ -56,6 +56,7 @@ import {
   SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE,
   SWARM_TOOL_NAMES,
   SWARM_WORKSPACE_MODES,
+  type StageSnapshot,
   type SwarmPromptVariant,
   type SwarmWorkspaceMode,
 } from '@shared'
@@ -1186,6 +1187,16 @@ describe('host package', () => {
       .fetch(new Request('http://localhost/api/agy-swarm/view'))
     expect(viewResp.status).toBe(200)
 
+    const stageRoute = mock.routes.get('/api/agy-swarm/stage')!
+    expect(stageRoute).toBeDefined()
+    const stageResp = await stageRoute.fetch(new Request('http://localhost/api/agy-swarm/stage'))
+    expect(stageResp.status).toBe(200)
+    const stagePostResp = await stageRoute.fetch(
+      new Request('http://localhost/api/agy-swarm/stage', { method: 'POST', body: '{}' }),
+    )
+    expect(stagePostResp.status).toBe(405)
+    expect(stagePostResp.headers.get('Allow')).toBe('GET, HEAD')
+
     const sseAbort = new AbortController()
     const sseResp = await mock.routes
       .get('/api/agy-swarm/events')!
@@ -1196,6 +1207,92 @@ describe('host package', () => {
     const firstChunk = await reader.read()
     const chunkText = new TextDecoder().decode(firstChunk.value)
     expect(chunkText).toContain('event: snapshot')
+    sseAbort.abort()
+    await reader.cancel()
+  })
+
+  it('serves read-only /api/agy-swarm/stage and streams event: stage without coordinator wakeups', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-http-stage-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, ws)
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootSession = mock.createMockAgent('root-http-stage')
+    const swarmitCommand = mock.commands.get('swarmit')!
+    const rootResult = await swarmitCommand.handler({
+      commandId: 'cmd-http-stage' as never,
+      agent: rootSession.agent,
+      rawInput: 'verify stage HTTP and SSE',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+    expect(rootResult.kind).toBe('success')
+
+    const rootExec = {
+      agent: rootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    await rootSession.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: 'builder', brief: 'stage app preview' }, rootExec)
+
+    const sseAbort = new AbortController()
+    const sseResp = await mock.routes.get('/api/agy-swarm/events')!.fetch(
+      new Request('http://localhost/api/agy-swarm/events?swarmId=root-http-stage', {
+        signal: sseAbort.signal,
+      }),
+    )
+    expect(sseResp.status).toBe(200)
+    const reader = sseResp.body!.getReader()
+    const decoder = new TextDecoder()
+    const initialChunk = decoder.decode((await reader.read()).value)
+    expect(initialChunk).toContain('event: snapshot')
+
+    const builderHandle = mock.agents.get(mock.activations[0]!.childId!)!
+    const followupsBefore = rootSession.followups.length
+    const stageResult = await builderHandle.tools
+      .get('stage_artifact')!
+      .execute({ url: 'http://localhost:4173', title: 'Live Preview' }, {
+        agent: builderHandle.agent,
+        signal: new AbortController().signal,
+        concludeTurn: vi.fn(),
+      } as unknown as ToolRunContext)
+    expect(stageResult).toMatchObject({ ok: true, revision: 1, hotReload: true })
+
+    const stageChunk = decoder.decode((await reader.read()).value)
+    expect(stageChunk).toContain('event: stage')
+    expect(stageChunk).toContain('Live Preview')
+    expect(stageChunk).not.toContain('event: message')
+    expect(rootSession.followups).toHaveLength(followupsBefore)
+
+    const stageHttp = await mock.routes
+      .get('/api/agy-swarm/stage')!
+      .fetch(new Request('http://localhost/api/agy-swarm/stage?swarmId=root-http-stage'))
+    expect(stageHttp.status).toBe(200)
+    const stageJson = (await stageHttp.json()) as StageSnapshot
+    expect(stageJson.artifacts).toHaveLength(1)
+    expect(stageJson.artifacts[0]?.title).toBe('Live Preview')
+    expect(stageJson.artifacts[0]?.revision).toBe(1)
+
+    const missingResp = await mock.routes
+      .get('/api/agy-swarm/stage')!
+      .fetch(new Request('http://localhost/api/agy-swarm/stage?swarmId=does-not-exist'))
+    expect(missingResp.status).toBe(404)
+
     sseAbort.abort()
     await reader.cancel()
   })
@@ -7762,6 +7859,7 @@ describe('host package', () => {
     const alphaId = mock.activations[0]!.childId!
     const alphaHandle = mock.agents.get(alphaId)!
     expect([...SWARM_TOOL_NAMES].every((tool) => alphaHandle.tools.has(tool))).toBe(true)
+
     await rootSession.tools
       .get('post_message')!
       .execute({ text: '@alpha unread mention' }, rootExec)
@@ -7792,6 +7890,16 @@ describe('host package', () => {
       } as unknown as ToolRunContext)
     expect(parkedRes).toMatchObject({ ok: true, parked: true })
     expect(parkedConclude).toHaveBeenCalledTimes(1)
+
+    await swarmTool.execute({ action: 'add', name: 'monitor', brief: 'watch swarm' }, rootExec)
+    const monitorId = mock.activations[1]!.childId!
+    const monitorHandle = mock.agents.get(monitorId)!
+    expect(monitorHandle.tools.has('stage_artifact')).toBe(false)
+
+    await swarmTool.execute({ action: 'add', name: 'narrator', brief: 'write overview' }, rootExec)
+    const narratorId = mock.activations[2]!.childId!
+    const narratorHandle = mock.agents.get(narratorId)!
+    expect(narratorHandle.tools.has('stage_artifact')).toBe(false)
   })
 
   it('operates via narrow DshAdapterRuntime callbacks without attachOrchestrator across standalone stop, cold resume, and narrator overview', async () => {
@@ -9434,6 +9542,7 @@ describe('host package', () => {
       '/api/agy-swarm/graph',
       '/api/agy-swarm/messages',
       '/api/agy-swarm/snapshot',
+      '/api/agy-swarm/stage',
       '/api/agy-swarm/view',
     ])
     for (const [path, route] of mock.routes) {

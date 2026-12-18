@@ -101,6 +101,11 @@ export function createFetchBoardTransport(
           observer.onFrame('message', event.data)
         }
       }
+      const handleStage: EventListener = (event) => {
+        if (isStringMessageEvent(event)) {
+          observer.onFrame('stage', event.data)
+        }
+      }
       const handleError: EventListener = () => {
         observer.onError()
       }
@@ -108,12 +113,14 @@ export function createFetchBoardTransport(
       source.addEventListener('open', handleOpen)
       source.addEventListener('snapshot', handleSnapshot)
       source.addEventListener('message', handleMessage)
+      source.addEventListener('stage', handleStage)
       source.addEventListener('error', handleError)
 
       return () => {
         source.removeEventListener('open', handleOpen)
         source.removeEventListener('snapshot', handleSnapshot)
         source.removeEventListener('message', handleMessage)
+        source.removeEventListener('stage', handleStage)
         source.removeEventListener('error', handleError)
         source.close()
       }

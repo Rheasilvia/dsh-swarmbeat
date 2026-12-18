@@ -99,11 +99,16 @@ export function createBoardSyncStore(options: BoardSyncStoreOptions = {}): Board
       }
     },
 
-    requestTab(swarmId, tab = 'board') {
+    requestTab(swarmId, tab = 'board', artifactId) {
       if (disposed) return
       const session = getOrCreateSession(swarmId)
       tabNonce += 1
-      session.dispatch({ type: 'request_tab', tab, nonce: tabNonce })
+      session.dispatch({
+        type: 'request_tab',
+        tab,
+        nonce: tabNonce,
+        ...(artifactId !== undefined ? { artifactId } : {}),
+      })
     },
 
     retry(swarmId) {
