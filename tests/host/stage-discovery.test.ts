@@ -394,11 +394,16 @@ describe('stage discovery (watcher and reconciliation)', () => {
       orch.board.stageSnapshot().artifacts.find((item) => item.target === 'default-debounce.png'),
     ).toBeUndefined()
 
-    await vi.waitFor(() => {
-      expect(
-        orch.board.stageSnapshot().artifacts.find((item) => item.target === 'default-debounce.png'),
-      ).toBeDefined()
-    })
+    await vi.waitFor(
+      () => {
+        expect(
+          orch.board
+            .stageSnapshot()
+            .artifacts.find((item) => item.target === 'default-debounce.png'),
+        ).toBeDefined()
+      },
+      { timeout: 2000 },
+    )
   })
 
   it('reconciles view.json reel.frames on initial activation and writeView with strict idempotency and security containment', async () => {

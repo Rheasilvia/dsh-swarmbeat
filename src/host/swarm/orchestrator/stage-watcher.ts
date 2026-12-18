@@ -47,6 +47,7 @@ interface WatchedWorkspaceEntry {
   readonly ignoreBoardDir: boolean
   readonly knownStats: Map<string, FileFingerprint>
   readonly timers: Map<string, ReturnType<typeof setTimeout>>
+  startupTimer: ReturnType<typeof setTimeout> | null
   watcher: FSWatcher
   closed: boolean
 }
@@ -206,6 +207,7 @@ export class StageWorkspaceWatcher {
       ignoreBoardDir: isPathWithin(ws.path, this.boardDir),
       knownStats: new Map<string, FileFingerprint>(),
       timers: new Map<string, ReturnType<typeof setTimeout>>(),
+      startupTimer: null,
       watcher,
       closed: false,
     }
@@ -213,6 +215,13 @@ export class StageWorkspaceWatcher {
       entry.knownStats.set(relPath, toFingerprint(stat))
     })
     this.entries.set(entryKey, entry)
+    const startupDelayMs = Math.min(50, Math.max(10, Math.floor(this.debounceMs / 2)))
+    entry.startupTimer = setTimeout(() => {
+      entry.startupTimer = null
+      if (this.closed || entry.closed || this.isClosed() || this.board.finished) return
+      this.scanDirectoryForChanges(entry, entry.path)
+    }, startupDelayMs)
+    entry.startupTimer.unref?.()
   }
 
   private openFsWatcher(
@@ -240,6 +249,10 @@ export class StageWorkspaceWatcher {
 
   private disposeEntry(entry: WatchedWorkspaceEntry): void {
     entry.closed = true
+    if (entry.startupTimer !== null) {
+      clearTimeout(entry.startupTimer)
+      entry.startupTimer = null
+    }
     for (const timer of entry.timers.values()) clearTimeout(timer)
     entry.timers.clear()
     try {
