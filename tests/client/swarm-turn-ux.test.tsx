@@ -435,9 +435,10 @@ describe('Swarm turn UX, tail waiting, and reactive input placeholder', () => {
           t: createClientTranslator('en'),
         }),
       )
-      expect(
-        within(renderedWait.container).getByTestId('swarm-input-placeholder'),
-      ).toHaveTextContent('Workers running — message coordinator to steer or ask…')
+      const placeholderEl = within(renderedWait.container).getByTestId('swarm-input-placeholder')
+      expect(placeholderEl).toHaveAttribute('data-mode', 'suggestion')
+      expect(placeholderEl).toHaveAttribute('data-origin', 'fallback')
+      expect(placeholderEl).toHaveTextContent('Ask @api for progress')
 
       currentList = {
         projectionsBySession: {
@@ -491,7 +492,8 @@ describe('Swarm turn UX, tail waiting, and reactive input placeholder', () => {
       ],
     }
 
-    render(
+    const fallbackStore = createPromptSuggestionDismissalStore()
+    const { rerender } = render(
       <div>
         <SwarmTurnTailWaiting snapshot={fourWorking} isLatestTurn sessionRunning={false} t={zhT} />
         <SwarmInputPlaceholder snapshot={fourWorking} t={zhT} />
@@ -500,6 +502,23 @@ describe('Swarm turn UX, tail waiting, and reactive input placeholder', () => {
 
     expect(screen.getByTestId('swarm-turn-tail-waiting')).toHaveTextContent(
       '工作者执行中：@api, @w2, @w3 +1 等…',
+    )
+    expect(screen.getByTestId('swarm-input-placeholder')).toHaveAttribute('data-origin', 'fallback')
+    expect(screen.getByTestId('swarm-input-placeholder')).toHaveTextContent(
+      '询问 @api, @w2, @w3 +1 等 进度',
+    )
+
+    const zhFallback = resolvePromptSuggestion(fourWorking, null, { t: zhT })!
+    fallbackStore.dismiss('s-zh', fourWorking, zhFallback)
+    rerender(
+      <div>
+        <SwarmTurnTailWaiting snapshot={fourWorking} isLatestTurn sessionRunning={false} t={zhT} />
+        <SwarmInputPlaceholder
+          snapshot={fourWorking}
+          dismissal={fallbackStore.getSession('s-zh')}
+          t={zhT}
+        />
+      </div>,
     )
     expect(screen.getByTestId('swarm-input-placeholder')).toHaveTextContent(
       '工作者运行中，输入消息将发送给协调者…',

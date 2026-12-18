@@ -1304,9 +1304,54 @@ describe('protocol package', () => {
       seq: 7,
     })
     expect(normalizedView).toEqual({ text: 'Review @api patch', seq: 7 })
+    expect(Object.hasOwn(normalizedView, 'updatedAt')).toBe(false)
+
+    const datedView: SwarmPromptSuggestionView = SwarmPromptSuggestionViewSchema.parse({
+      text: 'Check stage preview',
+      seq: 7,
+      updatedAt: '2026-12-18T09:34:14.000Z',
+    })
+    expect(datedView).toEqual({
+      text: 'Check stage preview',
+      seq: 7,
+      updatedAt: '2026-12-18T09:34:14.000Z',
+    })
+    expect(
+      SwarmPromptSuggestionViewSchema.safeParse({ text: 'ok', seq: 1, updatedAt: '' }).success,
+    ).toBe(false)
     expect(SwarmPromptSuggestionViewSchema.safeParse({ text: '  \n ', seq: 1 }).success).toBe(false)
     expect(SwarmPromptSuggestionViewSchema.safeParse({ text: 'ok', seq: -1 }).success).toBe(false)
     expect(SwarmPromptSuggestionViewSchema.safeParse({ text: 'ok', seq: 1.5 }).success).toBe(false)
+
+    const overviewWithPrompt = parseSwarmOverviewView({
+      version: 1,
+      as_of_seq: 9,
+      updated_at: '2026-12-18T09:34:14.000Z',
+      headline: 'Overview with suggestion',
+      phase: { label: 'Build', index: 1, total: 2 },
+      suggested_prompt: `  Ask   @api\nabout   ${'b'.repeat(260)}  `,
+    })
+    expect(overviewWithPrompt.suggested_prompt).toBe(`Ask @api about ${'b'.repeat(225)}`)
+
+    const overviewWithBlankPrompt = parseSwarmOverviewView({
+      version: 1,
+      as_of_seq: 9,
+      updated_at: '2026-12-18T09:34:14.000Z',
+      headline: 'Overview with blank suggestion',
+      phase: { label: 'Build', index: 1, total: 2 },
+      suggested_prompt: '  \n\t  ',
+    })
+    expect(Object.hasOwn(overviewWithBlankPrompt, 'suggested_prompt')).toBe(false)
+    expect(overviewWithBlankPrompt.suggested_prompt).toBeUndefined()
+
+    const overviewWithoutPrompt = parseSwarmOverviewView({
+      version: 1,
+      as_of_seq: 9,
+      updated_at: '2026-12-18T09:34:14.000Z',
+      headline: 'Historical overview',
+      phase: { label: 'Build', index: 1, total: 2 },
+    })
+    expect(Object.hasOwn(overviewWithoutPrompt, 'suggested_prompt')).toBe(false)
 
     const baseSnapshot = {
       swarmId: 'swarm-ps',

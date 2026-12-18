@@ -47,5 +47,5 @@ export function registerSwarmClientUi(ctx: ClientContext): void {
     settingsController,
     fallbackT: t,
   })
-  registerTurnSlots(ctx)
+  registerTurnSlots(ctx, syncStore)
 }

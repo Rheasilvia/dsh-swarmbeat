@@ -152,11 +152,11 @@ import {
   type SwarmOverviewView,
   type WorkstreamView,
 } from './view-schema.ts'
+import { normalizePromptSuggestionText } from './prompt-suggestion.ts'
 import {
   BoardMessagesResponseSchema,
   BoardOverviewResponseSchema,
   DecoratedBoardMessageSchema,
-  normalizePromptSuggestionText,
   NullableSwarmProjectionSnapshotSchema,
   StageArtifactKindSchema,
   StageArtifactViewSchema,

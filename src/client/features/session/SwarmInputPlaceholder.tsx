@@ -1,5 +1,10 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
-import type { SwarmProjectionSnapshot } from '@shared'
+import type {
+  DecoratedBoardMessage,
+  StageSnapshot,
+  SwarmOverviewView,
+  SwarmProjectionSnapshot,
+} from '@shared'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import {
   resolvePromptSuggestion,
@@ -14,7 +19,10 @@ import css from './SwarmInputPlaceholder.module.css'
 export interface SwarmInputPlaceholderProps {
   readonly snapshot: SwarmProjectionSnapshot | null
   readonly t: Translate<SwarmLocaleKey>
-  readonly dismissal?: PromptSuggestionSessionDismissal | null
+  readonly dismissal?: PromptSuggestionSessionDismissal | null | undefined
+  readonly messages?: readonly DecoratedBoardMessage[] | undefined
+  readonly overview?: SwarmOverviewView | null | undefined
+  readonly stage?: StageSnapshot | null | undefined
 }
 
 type InputPlaceholderMode = 'none' | 'workers-running' | 'coordinator-working'
@@ -27,8 +35,15 @@ function resolveInputPlaceholderMode(
   return summary.coordinatorWaitingForWorkers ? 'workers-running' : 'coordinator-working'
 }
 
-export function SwarmInputPlaceholder({ snapshot, t, dismissal }: SwarmInputPlaceholderProps) {
-  const suggestion = resolvePromptSuggestion(snapshot, dismissal)
+export function SwarmInputPlaceholder({
+  snapshot,
+  t,
+  dismissal,
+  messages,
+  overview,
+  stage,
+}: SwarmInputPlaceholderProps) {
+  const suggestion = resolvePromptSuggestion(snapshot, dismissal, { messages, overview, stage, t })
   if (suggestion !== null) {
     return (
       <span

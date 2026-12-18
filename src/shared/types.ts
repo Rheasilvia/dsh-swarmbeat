@@ -218,6 +218,7 @@ export interface SwarmLatestPostSummary {
 export interface SwarmPromptSuggestionView {
   readonly text: string
   readonly seq: number
+  readonly updatedAt?: string
 }
 
 export interface SwarmProjectionSnapshot {

@@ -1780,17 +1780,20 @@ describe('DSH turn hooks (DeferPark, self-switch bypass, head_hook, and Nudge)',
     emitTurnEnd(rootHandle, 2)
 
     expect(orchestrator.board.member('coordinator')?.status).toBe('waiting')
-    expect(orchestrator.board.projectionSummary().prompt_suggestion).toEqual({
+    expect(orchestrator.board.projectionSummary().prompt_suggestion).toMatchObject({
       text: 'Ask @alpha to share benchmark numbers',
       seq: orchestrator.board.head,
     })
+    expect(typeof orchestrator.board.projectionSummary().prompt_suggestion?.updatedAt).toBe(
+      'string',
+    )
 
     const events = rootHandle.agent.session.snapshotEvents() as ReadonlyArray<{
       readonly type: string
       readonly data?: { readonly prompt_suggestion?: unknown }
     }>
     const latestState = events.filter((e) => e.type === 'plugin:agy-swarm/state').at(-1)
-    expect(latestState?.data?.prompt_suggestion).toEqual({
+    expect(latestState?.data?.prompt_suggestion).toMatchObject({
       text: 'Ask @alpha to share benchmark numbers',
       seq: orchestrator.board.head,
     })
