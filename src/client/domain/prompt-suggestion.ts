@@ -1,4 +1,5 @@
 import {
+  isCoordinatorMember,
   normalizePromptSuggestionText,
   type DecoratedBoardMessage,
   type StageArtifactView,
@@ -26,13 +27,9 @@ export interface ResolvedPromptSuggestion {
   readonly artifactSignature?: string
 }
 
-export interface PromptSuggestionSessionDismissal {
-  readonly origin: PromptSuggestionOrigin
-  readonly seq: number
-  readonly text: string
+export interface PromptSuggestionSessionDismissal extends ResolvedPromptSuggestion {
   readonly head: number
   readonly finished: boolean
-  readonly artifactSignature?: string
 }
 
 export interface PromptSuggestionDismissalStore {
@@ -40,16 +37,23 @@ export interface PromptSuggestionDismissalStore {
   subscribe(this: void, listener: () => void): () => void
   dismiss(
     this: void,
-    sessionId: string,
-    snapshot: SwarmProjectionSnapshot,
-    resolved: ResolvedPromptSuggestion,
+    id: string,
+    snap: SwarmProjectionSnapshot,
+    res: ResolvedPromptSuggestion,
   ): void
   consumeOnSubmit(
     this: void,
-    sessionId: string,
-    snapshot: SwarmProjectionSnapshot | null | undefined,
-    context?: ResolvePromptSuggestionContext,
+    id: string,
+    snap: SwarmProjectionSnapshot | null | undefined,
+    ctx?: ResolvePromptSuggestionContext,
   ): void
+}
+
+interface RoundBounds {
+  readonly coordSeq: number
+  readonly floor: number
+  readonly roundStart: number
+  readonly coordAt: string | undefined
 }
 
 type TranslateFn = (key: SwarmLocaleKey) => string
@@ -61,9 +65,18 @@ type BlockerHit = { readonly seq: number; readonly member: string | null; readon
 const COORD = 'coordinator'
 const LEADING_MENTIONS = /^(?:@[#a-z0-9][a-z0-9_-]*\s+)*/iu
 const LEADING_TAG =
-  /^\[(blocked|error|failed|decision|stuck|done|progress|checkpoint)\](?:\s+(.*)|$)$/iu
-const BLOCKER_ATTN_KIND = /^(?:decision|failure|stuck|error)$/u
+  /^\[(blocked|error|failed|decision|stuck|stall|quota|done|progress|checkpoint)\](?:\s+(.*)|$)$/iu
+const BLOCKER_ATTN_KIND = /^(?:decision|failure|stuck|error|quota)$/u
 const SYSTEM_FAIL_MEMBER = /^([a-z0-9_-]+)\s+failed its turn\b/iu
+
+function inferRoundStart(messages: readonly DecoratedBoardMessage[] | undefined): number {
+  if (messages === undefined) return 0
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const msg = messages[i]!
+    if (msg.agent.toLowerCase() === 'system' && /^\s*\[reopened\]/i.test(msg.text)) return msg.seq
+  }
+  return 0
+}
 
 function compareTimestamps(a: string, b: string): number {
   const da = Date.parse(a)
@@ -94,10 +107,10 @@ function hasReplyAfter(
   doneOnly = false,
 ): boolean {
   return messages.some(
-    (msg) =>
-      msg.seq > minSeq &&
-      msg.agent.toLowerCase() === member &&
-      isSettled(parseLeadingTag(msg.text)?.tag, doneOnly),
+    (m) =>
+      m.seq > minSeq &&
+      m.agent.toLowerCase() === member &&
+      isSettled(parseLeadingTag(m.text)?.tag, doneOnly),
   )
 }
 
@@ -126,20 +139,22 @@ function extractAttentionMeta(item: AttentionItemView, fallbackSeq: number) {
 
 function pickAttentionBlocker(
   overview: SwarmOverviewView | null | undefined,
-  coordSeq: number,
+  bounds: RoundBounds,
   scanMessages: readonly ScanMessage[],
 ): BlockerHit | null {
-  if (overview == null) return null
+  if (overview == null || (bounds.roundStart > 0 && overview.as_of_seq <= bounds.roundStart)) {
+    return null
+  }
   let winner: BlockerHit | null = null
   let bestRank = 0
   for (const item of overview.attention) {
     if (item.severity === 'low' || !BLOCKER_ATTN_KIND.test(item.kind)) continue
     const meta = extractAttentionMeta(item, overview.as_of_seq)
-    if (meta.seq <= coordSeq) continue
-    const minDoneSeq = Math.max(meta.seq, overview.as_of_seq)
+    if (meta.seq <= bounds.floor) continue
+    const minDone = Math.max(meta.seq, overview.as_of_seq)
     if (
       meta.members.length > 0 &&
-      meta.members.every((m) => hasReplyAfter(scanMessages, m, minDoneSeq, true))
+      meta.members.every((m) => hasReplyAfter(scanMessages, m, minDone, true))
     ) {
       continue
     }
@@ -158,11 +173,11 @@ function pickAttentionBlocker(
 
 function pickMessageBlocker(
   scanMessages: readonly ScanMessage[],
-  coordSeq: number,
+  floor: number,
 ): BlockerHit | null {
   let winner: BlockerHit | null = null
   for (const msg of scanMessages) {
-    if (msg.seq <= coordSeq) continue
+    if (msg.seq <= floor) continue
     const parsed = parseLeadingTag(msg.text)
     const isBlockerTag = parsed !== null && !isSettled(parsed.tag)
     const isSystem = msg.agent.toLowerCase() === 'system'
@@ -172,9 +187,7 @@ function pickMessageBlocker(
     }
     const detail = isBlockerTag ? parsed.rest : firstCleanLine(msg.text).trim()
     const subject = isSystem ? (SYSTEM_FAIL_MEMBER.exec(detail)?.[1] ?? null) : msg.agent
-    if (subject !== null && hasReplyAfter(scanMessages, subject.toLowerCase(), msg.seq)) {
-      continue
-    }
+    if (subject !== null && hasReplyAfter(scanMessages, subject.toLowerCase(), msg.seq)) continue
     if (winner === null || msg.seq >= winner.seq) winner = { seq: msg.seq, member: subject, detail }
   }
   return winner
@@ -182,22 +195,23 @@ function pickMessageBlocker(
 
 function resolveBlockerCandidate(
   snapshot: SwarmProjectionSnapshot,
-  messages: readonly DecoratedBoardMessage[] | undefined,
-  overview: SwarmOverviewView | null | undefined,
-  coordSeq: number,
+  ctx: ResolvePromptSuggestionContext | undefined,
+  bounds: RoundBounds,
   t: TranslateFn,
 ): ResolvedPromptSuggestion | null {
-  const base = messages ?? []
+  const base = ctx?.messages ?? []
   const latest = snapshot.latest_post
-  const scanMessages: readonly ScanMessage[] =
+  const scanMessages =
     latest != null && !base.some((m) => m.seq >= latest.seq)
       ? [...base, { seq: latest.seq, agent: latest.agent, text: latest.preview }]
       : base
-  let winner = pickAttentionBlocker(overview, coordSeq, scanMessages)
-  const postWinner = pickMessageBlocker(scanMessages, coordSeq)
+  let winner = pickAttentionBlocker(ctx?.overview, bounds, scanMessages)
+  const postWinner = pickMessageBlocker(scanMessages, bounds.floor)
   if (postWinner !== null && (winner === null || postWinner.seq > winner.seq)) winner = postWinner
-  if (winner === null && snapshot.head > coordSeq) {
-    const paused = snapshot.members.find((m) => m.role !== COORD && !m.killed && m.paused)
+  if (winner === null) {
+    const paused =
+      snapshot.members.find((m) => !isCoordinatorMember(m) && !m.killed && m.paused) ??
+      snapshot.members.find((m) => isCoordinatorMember(m) && !m.killed && m.paused)
     if (paused !== undefined) winner = { seq: snapshot.head, member: paused.name, detail: '' }
   }
   if (winner === null) return null
@@ -214,26 +228,30 @@ function resolveBlockerCandidate(
   return text !== undefined ? { text, origin: 'blocker', seq: winner.seq } : null
 }
 
+function isArtifactNewer(a: StageArtifactView, bounds: RoundBounds): boolean {
+  if (a.workspaceReleased || (bounds.roundStart > 0 && a.seq <= bounds.roundStart)) return false
+  return (
+    bounds.floor < 0 ||
+    a.seq > bounds.floor ||
+    (a.seq === bounds.floor &&
+      bounds.coordSeq >= 0 &&
+      bounds.coordAt !== undefined &&
+      compareTimestamps(a.updatedAt, bounds.coordAt) > 0)
+  )
+}
+
 function resolveArtifactCandidate(
   stage: StageSnapshot | null | undefined,
-  coordSeq: number,
-  coordUpdatedAt: string | undefined,
+  bounds: RoundBounds,
   t: TranslateFn,
 ): ResolvedPromptSuggestion | null {
   let latest: StageArtifactView | null = null
   for (const a of stage?.artifacts ?? []) {
-    if (a.workspaceReleased) continue
-    const newer =
-      coordSeq < 0 ||
-      a.seq > coordSeq ||
-      (a.seq === coordSeq &&
-        coordUpdatedAt !== undefined &&
-        compareTimestamps(a.updatedAt, coordUpdatedAt) > 0)
+    if (!isArtifactNewer(a, bounds)) continue
     if (
-      newer &&
-      (latest === null ||
-        a.seq > latest.seq ||
-        (a.seq === latest.seq && compareTimestamps(a.updatedAt, latest.updatedAt) >= 0))
+      latest === null ||
+      a.seq > latest.seq ||
+      (a.seq === latest.seq && compareTimestamps(a.updatedAt, latest.updatedAt) >= 0)
     ) {
       latest = a
     }
@@ -245,14 +263,13 @@ function resolveArtifactCandidate(
       .replace('{target}', member ? ` @${member} ` : '')
       .replace('{title}', latest.title.trim()),
   )
-  return text !== undefined
-    ? {
-        text,
-        origin: 'artifact',
-        seq: latest.seq,
-        artifactSignature: `${latest.id}:${String(latest.revision)}:${latest.updatedAt}`,
-      }
-    : null
+  if (text === undefined) return null
+  return {
+    text,
+    origin: 'artifact',
+    seq: latest.seq,
+    artifactSignature: `${latest.id}:${String(latest.revision)}:${latest.updatedAt}`,
+  }
 }
 
 function resolveFallbackCandidate(
@@ -287,45 +304,49 @@ function selectWinningCandidate(
   }
   const t: TranslateFn = context?.t ?? ((key: SwarmLocaleKey) => en[key])
   const overview = context?.overview
-  const blocker = resolveBlockerCandidate(snapshot, context?.messages, overview, coordSeq, t)
-  if (blocker !== null) return blocker
-  const artifact = resolveArtifactCandidate(
-    context?.stage,
+  const roundStart = snapshot.round_start_seq ?? inferRoundStart(context?.messages)
+  const floor = roundStart > 0 ? Math.max(coordSeq, roundStart) : coordSeq
+  const bounds: RoundBounds = {
     coordSeq,
-    coordSeq >= 0 ? coordRaw?.updatedAt : undefined,
-    t,
-  )
+    floor,
+    roundStart,
+    coordAt: coordSeq >= 0 ? coordRaw?.updatedAt : undefined,
+  }
+  const blocker = resolveBlockerCandidate(snapshot, context, bounds, t)
+  if (blocker !== null) return blocker
+  const artifact = resolveArtifactCandidate(context?.stage, bounds, t)
   if (artifact !== null) return artifact
   const overviewPrompt =
     overview != null ? normalizePromptSuggestionText(overview.suggested_prompt) : undefined
-  const overviewBeatsCoord =
+  const overviewNewer =
     overview != null &&
     overviewPrompt !== undefined &&
-    (overview.as_of_seq > coordSeq ||
-      (overview.as_of_seq === coordSeq &&
+    (roundStart === 0 || overview.as_of_seq > roundStart) &&
+    (overview.as_of_seq > floor ||
+      (overview.as_of_seq === floor &&
         (coordRaw?.updatedAt === undefined ||
           compareTimestamps(overview.updated_at, coordRaw.updatedAt) > 0)))
-  if (overviewBeatsCoord) {
-    return { text: overviewPrompt, origin: COORD, seq: overview.as_of_seq }
-  }
-  if (coordText !== undefined && coordSeq >= 0) {
+  if (overviewNewer) return { text: overviewPrompt, origin: COORD, seq: overview.as_of_seq }
+  if (coordText !== undefined && coordSeq >= 0 && (roundStart === 0 || coordSeq >= roundStart)) {
     return { text: coordText, origin: COORD, seq: coordSeq }
   }
   return resolveFallbackCandidate(snapshot, t)
 }
 
 function matchesDismissal(
-  dismissal: PromptSuggestionSessionDismissal,
-  candidate: ResolvedPromptSuggestion,
+  d: PromptSuggestionSessionDismissal,
+  c: ResolvedPromptSuggestion,
   finished: boolean,
 ): boolean {
-  return (
-    dismissal.finished === finished &&
-    dismissal.origin === candidate.origin &&
-    dismissal.seq === candidate.seq &&
-    dismissal.text === candidate.text &&
-    dismissal.artifactSignature === candidate.artifactSignature
-  )
+  if (
+    d.finished !== finished ||
+    d.origin !== c.origin ||
+    d.seq !== c.seq ||
+    d.artifactSignature !== c.artifactSignature
+  ) {
+    return false
+  }
+  return c.origin === COORD || c.origin === 'post-done' ? d.text === c.text : true
 }
 
 export function resolvePromptSuggestion(
@@ -336,56 +357,39 @@ export function resolvePromptSuggestion(
   if (snapshot == null) return null
   const candidate = selectWinningCandidate(snapshot, context)
   if (candidate === null) return null
-  const suppressed =
-    dismissal != null &&
-    matchesDismissal(dismissal, candidate, snapshot.finished) &&
-    (snapshot.finished || snapshot.head <= dismissal.head)
-  return suppressed ? null : candidate
+  return dismissal != null && matchesDismissal(dismissal, candidate, snapshot.finished)
+    ? null
+    : candidate
 }
 
 export function createPromptSuggestionDismissalStore(): PromptSuggestionDismissalStore {
   const sessions = new Map<string, PromptSuggestionSessionDismissal>()
   const listeners = new Set<() => void>()
-
-  const record = (
-    sessionId: string,
-    snapshot: SwarmProjectionSnapshot,
-    resolved: ResolvedPromptSuggestion,
-  ) => {
-    const prev = sessions.get(sessionId)
-    if (
-      prev !== undefined &&
-      prev.head === snapshot.head &&
-      matchesDismissal(prev, resolved, snapshot.finished)
-    ) {
+  const record = (id: string, snap: SwarmProjectionSnapshot, res: ResolvedPromptSuggestion) => {
+    const prev = sessions.get(id)
+    if (prev !== undefined && prev.head === snap.head && matchesDismissal(prev, res, snap.finished))
       return
-    }
-    sessions.set(sessionId, {
-      origin: resolved.origin,
-      seq: resolved.seq,
-      text: resolved.text,
-      head: snapshot.head,
-      finished: snapshot.finished,
-      ...(resolved.artifactSignature !== undefined
-        ? { artifactSignature: resolved.artifactSignature }
-        : {}),
+    sessions.set(id, {
+      origin: res.origin,
+      seq: res.seq,
+      text: res.text,
+      head: snap.head,
+      finished: snap.finished,
+      ...(res.artifactSignature !== undefined ? { artifactSignature: res.artifactSignature } : {}),
     })
     for (const listener of listeners) listener()
   }
-
   return {
-    getSession: (sessionId) => sessions.get(sessionId) ?? null,
+    getSession: (id) => sessions.get(id) ?? null,
     subscribe: (listener) => {
       listeners.add(listener)
-      return () => {
-        listeners.delete(listener)
-      }
+      return () => listeners.delete(listener)
     },
     dismiss: record,
-    consumeOnSubmit(sessionId, snapshot, context) {
-      if (snapshot == null) return
-      const resolved = selectWinningCandidate(snapshot, context)
-      if (resolved !== null) record(sessionId, snapshot, resolved)
+    consumeOnSubmit(id, snap, ctx) {
+      if (snap == null) return
+      const resolved = selectWinningCandidate(snap, ctx)
+      if (resolved !== null) record(id, snap, resolved)
     },
   }
 }

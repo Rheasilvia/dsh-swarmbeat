@@ -179,6 +179,14 @@ export function buildProjectionSummary(state: BoardReadView): SwarmProjectionSna
           preview: summarizePostText(latest.text),
         }
       : null
+  let roundStartSeq = 0
+  for (let index = allPosts.length - 1; index >= 0; index -= 1) {
+    const post = allPosts[index]!
+    if (post.agent.toLowerCase() === 'system' && /^\s*\[reopened\]/i.test(post.text)) {
+      roundStartSeq = post.seq
+      break
+    }
+  }
   const decoratedCache = new Map<number, DecoratedBoardMessage>()
   const projectionMembers = [...state.membersMap.values()].map((m) =>
     buildMemberView(state, m, allPosts, decoratedCache),
@@ -187,6 +195,7 @@ export function buildProjectionSummary(state: BoardReadView): SwarmProjectionSna
     swarmId: state.swarmId,
     title: state.title,
     head: state.head,
+    ...(roundStartSeq > 0 ? { round_start_seq: roundStartSeq } : {}),
     finished: state.finished,
     counts: st.counts,
     members: projectionMembers,

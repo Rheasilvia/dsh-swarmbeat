@@ -1271,7 +1271,12 @@ describe('host package', () => {
         signal: new AbortController().signal,
         concludeTurn: vi.fn(),
       } as unknown as ToolRunContext)
-    expect(stageResult).toMatchObject({ ok: true, revision: 1, hotReload: true })
+    expect(stageResult).toMatchObject({
+      ok: true,
+      revision: 1,
+      hotReload: false,
+    })
+    expect(typeof (stageResult as { readonly note?: unknown }).note).toBe('string')
 
     const stageChunk = decoder.decode((await reader.read()).value)
     expect(stageChunk).toContain('event: stage')

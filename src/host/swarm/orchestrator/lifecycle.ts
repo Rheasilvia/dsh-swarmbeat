@@ -66,6 +66,7 @@ export interface SwarmLifecycleDeps {
   readonly resumeLiveMonitorTimers: () => void
   readonly stopAllMonitorTimers: () => void
   readonly onActivated?: () => void
+  readonly onMemberActivated?: (memberName: string) => void
   readonly onSwarmFinished?: () => void
   readonly onMemberTurnEnd?: (memberName: string) => void
   readonly clearRecoveryNotices?: () => void
@@ -83,6 +84,7 @@ export class SwarmLifecycle {
   private readonly resumeLiveMonitorTimers: () => void
   private readonly stopAllMonitorTimers: () => void
   private readonly onActivated: (() => void) | undefined
+  private readonly onMemberActivated: ((memberName: string) => void) | undefined
   private readonly onSwarmFinished: (() => void) | undefined
   private readonly onMemberTurnEnd: ((memberName: string) => void) | undefined
   private readonly clearRecoveryNotices: (() => void) | undefined
@@ -101,6 +103,7 @@ export class SwarmLifecycle {
     this.resumeLiveMonitorTimers = deps.resumeLiveMonitorTimers
     this.stopAllMonitorTimers = deps.stopAllMonitorTimers
     this.onActivated = deps.onActivated
+    this.onMemberActivated = deps.onMemberActivated
     this.onSwarmFinished = deps.onSwarmFinished
     this.onMemberTurnEnd = deps.onMemberTurnEnd
     this.clearRecoveryNotices = deps.clearRecoveryNotices
@@ -248,8 +251,8 @@ export class SwarmLifecycle {
     this.clearRecoveryNotices?.()
     this.ensureCoordinator(options)
     await this.board.postSystem('[reopened] Starting a new swarm round on this board.')
-    this.board.setFinished(false)
     this.board.setPromptSuggestion(null)
+    this.board.setFinished(false)
     const updated = this.board.transitionMember('coordinator', {
       type: 'reopen',
       ...(options.model !== undefined ? { model: options.model } : {}),
@@ -269,6 +272,7 @@ export class SwarmLifecycle {
       member.name,
       { type: 'start_turn' },
     )
+    this.onMemberActivated?.(updated.name)
     if (unlockedBoardTools) {
       this.adapter.onBoardToolsUnlocked?.(updated)
     }

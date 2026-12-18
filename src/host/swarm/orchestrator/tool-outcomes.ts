@@ -113,7 +113,8 @@ export type SwarmStageArtifactToolOutcome = {
   readonly ok: true
   readonly artifactId: string
   readonly revision: number
-  readonly hotReload: true
+  readonly hotReload: boolean
+  readonly note: string
 }
 
 export interface SwarmToolOutcomeMap {

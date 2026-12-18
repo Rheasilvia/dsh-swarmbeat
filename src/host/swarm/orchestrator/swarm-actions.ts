@@ -252,23 +252,10 @@ export async function executeChannelAction(
         allowSelf: true,
         errorMessage: 'a worker can move only itself and its own helpers between channels',
       })
+      const subArgs = { name: targetName, channel: input.channel, by: actor.name }
       const updated =
-        input.op === 'subscribe'
-          ? await board.subscribe({
-              name: targetName,
-              channel: input.channel,
-              by: actor.name,
-            })
-          : await board.unsubscribe({
-              name: targetName,
-              channel: input.channel,
-              by: actor.name,
-            })
-      return {
-        ok: true,
-        name: updated.name,
-        channels: updated.channels,
-      }
+        input.op === 'subscribe' ? await board.subscribe(subArgs) : await board.unsubscribe(subArgs)
+      return { ok: true, name: updated.name, channels: updated.channels }
     }
   }
 }
@@ -329,11 +316,17 @@ export async function executeBoardPost(
     text: input.text,
     channel: input.channel ?? null,
   })
-  applyCoordinatorSuggestPrompt(deps.board, actor, suggestedPrompt, posted.seq)
   const warnings = [...posted.warnings]
   if (isCoordinatorLeadingDone) {
     warnings.push(
       '[done] line was not treated as completion because it contains a mention or channel mention; remove @ mentions to finish the swarm',
+    )
+  }
+  if (suggestedPrompt !== undefined) {
+    warnings.push(
+      isCoordinatorLeadingDone
+        ? 'suggest_prompt on post_message was ignored because this [done] post has @ mentions; remove @ mentions to close, or pass suggest_prompt on swarm_wait while active.'
+        : 'suggest_prompt on post_message applies only to an unaddressed [done] closing post and was ignored; pass suggest_prompt on swarm_wait while active.',
     )
   }
   if (shouldTrackUnaddressedWorkerPost(actor)) {
@@ -352,9 +345,7 @@ export async function executeBoardPost(
     deps.onWorkerPost?.(actor.name, posted.seq, { addressed, checkpoint, warned })
   }
   const unreadWarning = collectUnreadMentionWarning(deps.board, deps.wake, actor, posted.seq)
-  if (unreadWarning !== null) {
-    warnings.push(unreadWarning)
-  }
+  if (unreadWarning !== null) warnings.push(unreadWarning)
   return { ok: true, seq: posted.seq, warnings, head: deps.board.head }
 }
 
