@@ -1297,6 +1297,450 @@ describe('host package', () => {
     await reader.cancel()
   })
 
+  it('streams /api/agy-swarm/stage/content with 200, 206 Range, 416, 304 ETag, HEAD, 405, sibling assets, and strict MIME/CSP headers', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-stage-content-'))
+    const ws = join(root, 'ws')
+    mkdirSync(join(ws, 'dist', 'assets'), { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, ws)
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootSession = mock.createMockAgent('root-stage-stream')
+    await mock.commands.get('swarmit')!.handler({
+      commandId: 'cmd-stage-stream' as never,
+      agent: rootSession.agent,
+      rawInput: 'verify stage content streaming',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const rootExec = {
+      agent: rootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    await rootSession.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: 'media', brief: 'stage media outputs' }, rootExec)
+
+    const mediaHandle = mock.agents.get(mock.activations[0]!.childId!)!
+    const mediaExec = {
+      agent: mediaHandle.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+
+    const audioBytes = Uint8Array.from({ length: 64 }, (_, i) => i)
+    writeFileSync(join(ws, 'dist', 'clip.mp3'), audioBytes)
+    writeFileSync(join(ws, 'dist', 'index.html'), '<html><body><h1>Hi</h1></body></html>')
+    writeFileSync(join(ws, 'dist', 'assets', 'app.mjs'), 'export const ok = true;\n')
+    writeFileSync(join(ws, 'dist', 'assets', 'empty.txt'), '')
+    writeFileSync(join(ws, 'dist', 'assets', 'shader.wgsl'), '@fragment fn main() {}')
+    writeFileSync(join(ws, 'dist', 'icon.svg'), '<svg xmlns="http://www.w3.org/2000/svg"></svg>')
+    writeFileSync(join(ws, 'dist', 'scene.glb'), Uint8Array.from([0x67, 0x6c, 0x54, 0x46]))
+
+    const audioStage = (await mediaHandle.tools
+      .get('stage_artifact')!
+      .execute({ path: 'dist/clip.mp3', title: 'Clip' }, mediaExec)) as {
+      readonly artifactId: string
+    }
+    const htmlStage = (await mediaHandle.tools
+      .get('stage_artifact')!
+      .execute({ path: 'dist/index.html', title: 'Page' }, mediaExec)) as {
+      readonly artifactId: string
+    }
+    const svgStage = (await mediaHandle.tools
+      .get('stage_artifact')!
+      .execute({ path: 'dist/icon.svg', title: 'Icon' }, mediaExec)) as {
+      readonly artifactId: string
+    }
+    const glbStage = (await mediaHandle.tools
+      .get('stage_artifact')!
+      .execute({ path: 'dist/scene.glb', title: 'Model' }, mediaExec)) as {
+      readonly artifactId: string
+    }
+    const loopbackStage = (await mediaHandle.tools
+      .get('stage_artifact')!
+      .execute({ url: 'http://localhost:4175', title: 'Localhost' }, mediaExec)) as {
+      readonly artifactId: string
+    }
+
+    const contentRoute = mock.routes.get('/api/agy-swarm/stage/content')!
+    expect(contentRoute).toBeDefined()
+
+    const postResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-stream&artifactId=${audioStage.artifactId}`,
+        { method: 'POST', body: '{}' },
+      ),
+    )
+    expect(postResp.status).toBe(405)
+    expect(postResp.headers.get('Allow')).toBe('GET, HEAD')
+
+    const missingIdResp = await contentRoute.fetch(
+      new Request('http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-stream'),
+    )
+    expect(missingIdResp.status).toBe(404)
+
+    const localhostResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-stream&artifactId=${loopbackStage.artifactId}`,
+      ),
+    )
+    expect(localhostResp.status).toBe(404)
+
+    const fullAudioResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-stream&artifactId=${audioStage.artifactId}`,
+      ),
+    )
+    expect(fullAudioResp.status).toBe(200)
+    expect(fullAudioResp.headers.get('Content-Type')).toBe('audio/mpeg')
+    expect(fullAudioResp.headers.get('Content-Length')).toBe('64')
+    expect(fullAudioResp.headers.get('Accept-Ranges')).toBe('bytes')
+    expect(fullAudioResp.headers.get('Cache-Control')).toBe('no-cache')
+    expect(fullAudioResp.headers.get('X-Content-Type-Options')).toBe('nosniff')
+    expect(fullAudioResp.headers.get('Content-Security-Policy')).toBeNull()
+    const etag = fullAudioResp.headers.get('ETag')
+    expect(etag).toMatch(/^"1-64-\d+"$/)
+    expect(new Uint8Array(await fullAudioResp.arrayBuffer())).toEqual(audioBytes)
+
+    const headAudioResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-stream&artifactId=${audioStage.artifactId}`,
+        { method: 'HEAD' },
+      ),
+    )
+    expect(headAudioResp.status).toBe(200)
+    expect(headAudioResp.headers.get('Content-Length')).toBe('64')
+    expect(headAudioResp.headers.get('ETag')).toBe(etag)
+    expect(headAudioResp.body).toBeNull()
+
+    const notModifiedResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-stream&artifactId=${audioStage.artifactId}`,
+        { headers: { 'If-None-Match': etag! } },
+      ),
+    )
+    expect(notModifiedResp.status).toBe(304)
+    expect(notModifiedResp.headers.get('ETag')).toBe(etag)
+    expect(notModifiedResp.body).toBeNull()
+
+    const rangeResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-stream&artifactId=${audioStage.artifactId}`,
+        { headers: { Range: 'bytes=10-19' } },
+      ),
+    )
+    expect(rangeResp.status).toBe(206)
+    expect(rangeResp.headers.get('Content-Range')).toBe('bytes 10-19/64')
+    expect(rangeResp.headers.get('Content-Length')).toBe('10')
+    expect(rangeResp.headers.get('Accept-Ranges')).toBe('bytes')
+    expect(new Uint8Array(await rangeResp.arrayBuffer())).toEqual(audioBytes.slice(10, 20))
+
+    const openRangeResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-stream&artifactId=${audioStage.artifactId}`,
+        { headers: { Range: 'bytes=60-' } },
+      ),
+    )
+    expect(openRangeResp.status).toBe(206)
+    expect(openRangeResp.headers.get('Content-Range')).toBe('bytes 60-63/64')
+    expect(new Uint8Array(await openRangeResp.arrayBuffer())).toEqual(audioBytes.slice(60))
+
+    const suffixRangeResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-stream&artifactId=${audioStage.artifactId}`,
+        { headers: { Range: 'bytes=-4' } },
+      ),
+    )
+    expect(suffixRangeResp.status).toBe(206)
+    expect(suffixRangeResp.headers.get('Content-Range')).toBe('bytes 60-63/64')
+    expect(new Uint8Array(await suffixRangeResp.arrayBuffer())).toEqual(audioBytes.slice(60))
+
+    const headRangeResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-stream&artifactId=${audioStage.artifactId}`,
+        { method: 'HEAD', headers: { Range: 'bytes=0-3' } },
+      ),
+    )
+    expect(headRangeResp.status).toBe(206)
+    expect(headRangeResp.headers.get('Content-Range')).toBe('bytes 0-3/64')
+    expect(headRangeResp.headers.get('Content-Length')).toBe('4')
+    expect(headRangeResp.body).toBeNull()
+
+    for (const badRange of [
+      'bytes=64-70',
+      'bytes=20-10',
+      'bytes=0-1,2-3',
+      'items=0-5',
+      'bytes=-',
+    ]) {
+      const badResp = await contentRoute.fetch(
+        new Request(
+          `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-stream&artifactId=${audioStage.artifactId}`,
+          { headers: { Range: badRange } },
+        ),
+      )
+      expect(badResp.status, badRange).toBe(416)
+      expect(badResp.headers.get('Content-Range')).toBe('bytes */64')
+    }
+
+    const emptyAssetRangeResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-stream&artifactId=${htmlStage.artifactId}&asset=assets/empty.txt`,
+        { headers: { Range: 'bytes=0-0' } },
+      ),
+    )
+    expect(emptyAssetRangeResp.status).toBe(416)
+    expect(emptyAssetRangeResp.headers.get('Content-Range')).toBe('bytes */0')
+
+    const htmlResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-stream&artifactId=${htmlStage.artifactId}`,
+      ),
+    )
+    expect(htmlResp.status).toBe(200)
+    expect(htmlResp.headers.get('Content-Type')).toContain('text/html')
+    expect(htmlResp.headers.get('Content-Security-Policy')).toBe('sandbox allow-scripts')
+    expect(await htmlResp.text()).toContain('<h1>Hi</h1>')
+
+    const svgResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-stream&artifactId=${svgStage.artifactId}`,
+      ),
+    )
+    expect(svgResp.status).toBe(200)
+    expect(svgResp.headers.get('Content-Type')).toContain('image/svg+xml')
+    expect(svgResp.headers.get('Content-Security-Policy')).toBe('sandbox allow-scripts')
+    await svgResp.text()
+
+    const siblingJsResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-stream&artifactId=${htmlStage.artifactId}&asset=./assets/app.mjs`,
+      ),
+    )
+    expect(siblingJsResp.status).toBe(200)
+    expect(siblingJsResp.headers.get('Content-Type')).toContain('javascript')
+    expect(siblingJsResp.headers.get('Content-Security-Policy')).toBeNull()
+    expect(await siblingJsResp.text()).toContain('export const ok = true')
+
+    const siblingShaderResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-stream&artifactId=${htmlStage.artifactId}&asset=assets/shader.wgsl`,
+      ),
+    )
+    expect(siblingShaderResp.status).toBe(200)
+    expect(siblingShaderResp.headers.get('Content-Type')).toContain('text/plain')
+    await siblingShaderResp.text()
+
+    const glbResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-stream&artifactId=${glbStage.artifactId}`,
+      ),
+    )
+    expect(glbResp.status).toBe(200)
+    expect(glbResp.headers.get('Content-Type')).toBe('model/gltf-binary')
+    await glbResp.arrayBuffer()
+  })
+
+  it('blocks traversal, symlinks, and disallowed MIME types with 403, and falls back to workspaceRoot on kill or returns 410', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-stage-sec-'))
+    const ws = join(root, 'ws')
+    const outside = join(root, 'outside')
+    mkdirSync(ws, { recursive: true })
+    mkdirSync(outside, { recursive: true })
+    dirs.push(root)
+    writeFileSync(join(outside, 'secret.txt'), 'top-secret')
+    writeFileSync(join(outside, 'secret.png'), 'png-secret')
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, ws)
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'share',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootSession = mock.createMockAgent('root-stage-sec')
+    await mock.commands.get('swarmit')!.handler({
+      commandId: 'cmd-stage-sec' as never,
+      agent: rootSession.agent,
+      rawInput: 'verify stage content containment and kill fallback',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const rootExec = {
+      agent: rootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    await rootSession.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: 'isolated', brief: 'build in share workspace' }, rootExec)
+
+    const workerHandle = mock.agents.get(mock.activations[0]!.childId!)!
+    const workerExec = {
+      agent: workerHandle.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    const workerWs = ctx.agySwarm.getSwarm('root-stage-sec')!.board.member('isolated')!.workspace!
+      .path
+    mkdirSync(join(workerWs, 'dist'), { recursive: true })
+    writeFileSync(join(workerWs, 'dist', 'page.html'), '<p>from share</p>')
+    writeFileSync(join(workerWs, 'dist', 'merged.png'), 'share-png')
+    writeFileSync(join(workerWs, 'dist', 'unmerged.png'), 'only-in-share')
+    writeFileSync(join(workerWs, 'dist', 'secret.env'), 'TOKEN=123')
+    symlinkSync(join(outside, 'secret.png'), join(workerWs, 'dist', 'escape.png'))
+    symlinkSync(join(outside, 'missing-target.png'), join(workerWs, 'dist', 'dangling.png'))
+    symlinkSync(outside, join(workerWs, 'dist', 'linkdir'))
+
+    const htmlStage = (await workerHandle.tools
+      .get('stage_artifact')!
+      .execute({ path: 'dist/page.html', title: 'Page' }, workerExec)) as {
+      readonly artifactId: string
+    }
+    const mergedStage = (await workerHandle.tools
+      .get('stage_artifact')!
+      .execute({ path: 'dist/merged.png', title: 'Merged' }, workerExec)) as {
+      readonly artifactId: string
+    }
+    const unmergedStage = (await workerHandle.tools
+      .get('stage_artifact')!
+      .execute({ path: 'dist/unmerged.png', title: 'Unmerged' }, workerExec)) as {
+      readonly artifactId: string
+    }
+
+    const contentRoute = mock.routes.get('/api/agy-swarm/stage/content')!
+
+    const liveHtmlResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-sec&artifactId=${htmlStage.artifactId}`,
+      ),
+    )
+    expect(liveHtmlResp.status).toBe(200)
+    expect(await liveHtmlResp.text()).toBe('<p>from share</p>')
+
+    for (const badAsset of [
+      '../outside/secret.txt',
+      'sub/../../secret.txt',
+      '/etc/passwd',
+      'C:\\secret.txt',
+      'https://evil.example.com/a.js',
+      'file:///etc/passwd',
+      'escape.png',
+      'dangling.png',
+      'linkdir/secret.png',
+      'linkdir/absent.png',
+      'a\0b.png',
+      'secret.env',
+      'missing.ts',
+      'missing.sh',
+    ]) {
+      const resp = await contentRoute.fetch(
+        new Request(
+          `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-sec&artifactId=${htmlStage.artifactId}&asset=${encodeURIComponent(badAsset)}`,
+        ),
+      )
+      expect(resp.status, badAsset).toBe(403)
+    }
+
+    const missingAllowedResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-sec&artifactId=${htmlStage.artifactId}&asset=does-not-exist.png`,
+      ),
+    )
+    expect(missingAllowedResp.status).toBe(404)
+
+    mkdirSync(join(ws, 'dist'), { recursive: true })
+    writeFileSync(join(ws, 'dist', 'merged.png'), 'root-merged-png')
+    writeFileSync(join(ws, 'dist', 'page.html'), '<p>merged page</p>')
+
+    await rootSession.tools.get('swarm')!.execute({ action: 'kill', name: 'isolated' }, rootExec)
+
+    const mergedFallbackResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-sec&artifactId=${mergedStage.artifactId}`,
+      ),
+    )
+    expect(mergedFallbackResp.status).toBe(200)
+    expect(await mergedFallbackResp.text()).toBe('root-merged-png')
+
+    const mergedMissingAssetResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-sec&artifactId=${htmlStage.artifactId}&asset=absent.png`,
+      ),
+    )
+    expect(mergedMissingAssetResp.status).toBe(404)
+
+    const unmergedGoneResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-sec&artifactId=${unmergedStage.artifactId}`,
+      ),
+    )
+    expect(unmergedGoneResp.status).toBe(410)
+
+    const stageSnapResp = await mock.routes
+      .get('/api/agy-swarm/stage')!
+      .fetch(new Request('http://localhost/api/agy-swarm/stage?swarmId=root-stage-sec'))
+    const stageSnap = (await stageSnapResp.json()) as StageSnapshot
+    expect(
+      stageSnap.artifacts.find((a) => a.id === mergedStage.artifactId)?.workspaceReleased,
+    ).toBe(false)
+    expect(
+      stageSnap.artifacts.find((a) => a.id === unmergedStage.artifactId)?.workspaceReleased,
+    ).toBe(true)
+
+    await rootSession.tools
+      .get('swarm')!
+      .execute(
+        { action: 'add', name: 'vanished', brief: 'share dir vanishes before kill' },
+        rootExec,
+      )
+    const vanishedHandle = mock.agents.get(mock.activations[1]!.childId!)!
+    const vanishedExec = {
+      agent: vanishedHandle.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    const vanishedWs = ctx.agySwarm.getSwarm('root-stage-sec')!.board.member('vanished')!.workspace!
+      .path
+    mkdirSync(join(vanishedWs, 'dist'), { recursive: true })
+    writeFileSync(join(vanishedWs, 'dist', 'vanished.png'), 'gone-soon')
+    const vanishedStage = (await vanishedHandle.tools
+      .get('stage_artifact')!
+      .execute({ path: 'dist/vanished.png', title: 'Vanished' }, vanishedExec)) as {
+      readonly artifactId: string
+    }
+    rmSync(vanishedWs, { recursive: true, force: true })
+    writeFileSync(join(ws, 'dist', 'vanished.png'), 'root-vanished-fallback')
+    const vanishedFallbackResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-sec&artifactId=${vanishedStage.artifactId}`,
+      ),
+    )
+    expect(vanishedFallbackResp.status).toBe(200)
+    expect(await vanishedFallbackResp.text()).toBe('root-vanished-fallback')
+  })
+
   it('rejects /beat and /swarmit from spawned worker sessions and re-attaches tools on cold resume', async () => {
     const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-resume-'))
     const ws = join(root, 'ws')
@@ -9543,6 +9987,7 @@ describe('host package', () => {
       '/api/agy-swarm/messages',
       '/api/agy-swarm/snapshot',
       '/api/agy-swarm/stage',
+      '/api/agy-swarm/stage/content',
       '/api/agy-swarm/view',
     ])
     for (const [path, route] of mock.routes) {

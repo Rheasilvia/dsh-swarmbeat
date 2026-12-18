@@ -1402,4 +1402,47 @@ describe('client package', () => {
     )
     expect(screen.getByTestId('swarm-legacy-wake-inline')).toHaveTextContent('#3 @greet:')
   })
+
+  it('renders Stage tab 410 released fallback, zh media labels, and passes axe accessibility checks', async () => {
+    const fixture = SWARM_SCENARIO_FIXTURES.default
+    const fetchGone: typeof fetch = vi.fn(
+      async () => new Response(JSON.stringify({ error: 'released' }), { status: 410 }),
+    )
+    const { container } = render(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: fixture.snapshot,
+          messages: fixture.messages,
+          graph: fixture.graph,
+          overview: fixture.overview,
+          stage: {
+            swarmId: fixture.snapshot.swarmId,
+            head: fixture.snapshot.head,
+            artifacts: [
+              {
+                id: 'art-zh-html',
+                dedupeKey: 'share:@api::dist/demo.html',
+                member: 'api',
+                workspaceMode: 'share',
+                target: 'dist/demo.html',
+                title: '演示页面',
+                kind: 'html',
+                revision: 1,
+                seq: 1,
+                updatedAt: '2026-12-10T10:01:00.000Z',
+                workspaceReleased: false,
+              },
+            ],
+          },
+        })}
+        initialTab="stage"
+        t={createClientTranslator('zh')}
+        fetchImpl={fetchGone}
+      />,
+    )
+
+    expect(screen.getByTestId('swarm-stage-loading')).toHaveTextContent('正在加载产物…')
+    expect(await screen.findByTestId('swarm-stage-released')).toHaveTextContent('工作区已释放')
+    await expectNoA11yViolations(container)
+  })
 })

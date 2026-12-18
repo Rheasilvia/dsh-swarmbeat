@@ -1,0 +1,35 @@
+.wrap {
+  position: relative;
+  border: 0.5px solid var(--swarm-border-1);
+  border-radius: var(--swarm-radius-md);
+  background: var(--swarm-surface-2);
+  overflow: hidden;
+  min-height: 220px;
+}
+
+.surface {
+  position: relative;
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 220px;
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  overscroll-behavior: contain;
+}
+
+.surface[data-panning='true'] {
+  cursor: grabbing;
+}
+
+.image {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  transform-origin: center center;
+  pointer-events: none;
+}

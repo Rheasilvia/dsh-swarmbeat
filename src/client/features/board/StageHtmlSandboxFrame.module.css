@@ -1,0 +1,13 @@
+.frame {
+  width: 100%;
+  flex: 1 1 auto;
+  min-height: 260px;
+  border: 0.5px solid var(--swarm-border-1);
+  border-radius: var(--swarm-radius-md);
+  background: var(--swarm-surface-2);
+}
+
+.downloadLink {
+  align-self: flex-start;
+  text-decoration: none;
+}
