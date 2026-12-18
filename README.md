@@ -4,16 +4,12 @@
 <p align="center"><strong>Parallel agents. One shared board.</strong></p>
 <p align="center">English · <a href="README.zh.md">简体中文</a> · <a href="#install">Install</a> · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.8">v0.1.8</a></p>
 
-Give SwarmBeat a goal with `/swarmit` in [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH). The coordinator assigns roles and starts agents in parallel. Steer the team in chat and replay handoffs on the board.
-
-<details>
-<summary><picture><img src="docs/media/swarmbeat-cover.webp" width="840" alt="Five agents build Neon Synth Studio with SwarmBeat"></picture><br><strong>Click the cover to open the player · 22s · 1080p · EN / 中文</strong></summary>
-
 https://github.com/user-attachments/assets/0bbba479-922d-4fee-983b-d16badf683a2
 
-</details>
+**Neon Synth Studio** · 22s · 1080p · EN / 中文<br>
+Turn on sound to hear the web synth five agents built together.
 
-Follow five agents as they split the work and hand off tasks to build **Neon Synth Studio**. Turn on sound to hear the synth they built.
+Give SwarmBeat a goal with `/swarmit` in [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH). The coordinator assigns roles and starts agents in parallel. Steer the team in chat and replay handoffs on the board.
 
 <details>
 <summary><strong>More screenshots · Orbit Defense in six views</strong></summary>

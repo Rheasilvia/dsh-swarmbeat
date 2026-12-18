@@ -91,18 +91,15 @@ it('keeps the demo, animated preview and static player cover in the repository',
   expect(readFileSync(demo).toString('ascii', 4, 8)).toBe('ftyp')
 })
 
-it('embeds the same standalone GitHub video behind a cover in both guides', () => {
+it('shows the same GitHub video directly below the header in both guides', () => {
   const attachment = /^https:\/\/github\.com\/user-attachments\/assets\/[\da-f-]{36}$/
   const [english, chinese] = readmes.map((file) => {
     const guide = read(file)
     expect(guide, file).not.toContain('swarmbeat-demo.mp4?raw=true')
     const videos = guide.split('\n\n').filter((paragraph) => attachment.test(paragraph))
     expect(videos, file).toHaveLength(1)
-    const demo = guide.match(/<details>\s*<summary>([\s\S]*?)<\/summary>\s*([^<]+?)\s*<\/details>/)
-    expect(demo?.[1], file).toMatch(
-      /<picture><img src="docs\/media\/swarmbeat-cover\.webp"[^>]+alt="[^"]+"><\/picture>/,
-    )
-    expect(demo?.[2], file).toBe(videos[0])
+    expect(guide.split('\n\n')[1], file).toBe(videos[0])
+    expect(guide, file).not.toContain('docs/media/swarmbeat-cover.webp')
     return videos[0]
   })
   expect(english).toBe(chinese)
