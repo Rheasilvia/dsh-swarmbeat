@@ -1,8 +1,6 @@
 import { join } from 'node:path'
 import { Board } from '@host/board'
 import {
-  deriveMemberState,
-  isMonitorMember,
   isNarratorMember,
   parseSwarmOverviewView,
   type SwarmMemberRecord,
@@ -13,7 +11,6 @@ import {
 } from '@shared'
 import {
   assembleSystemPrompt,
-  buildMonitorTickPrompt,
   normalizePromptVariant,
   type PromptCapabilities,
 } from '@shared/prompts'
@@ -37,13 +34,14 @@ import {
   buildOrchestratorBoardOptions,
   buildOrchestratorPromptCapabilities,
   createDefaultWakeLogger,
-  isSwarmStalledForMonitor,
   resolveOrchestratorLiveConfig,
   resolveWorkerPromptChannels,
   type EnsureCoordinatorOptions,
   type SwarmOrchestratorOptions,
 } from './helpers.ts'
 import { SwarmLifecycle } from './lifecycle.ts'
+import { MonitorTimerRegistry } from './monitor-timer.ts'
+import { StageDiscoveryCoordinator } from './stage-discovery.ts'
 import type { SwarmToolOutcome } from './tool-outcomes.ts'
 import {
   recordMemberTurnEnd,
@@ -71,8 +69,8 @@ export class SwarmOrchestrator {
   private readonly resolveMaxLiveWorkers: () => number
   private readonly openBoardCommand: string
   private readonly logger: WakeLogger
-  private readonly activeMonitorTimers = new Set<string>()
-  private readonly inFlightMonitorTicks = new Set<string>()
+  private readonly monitorTimers: MonitorTimerRegistry
+  private readonly stageDiscovery: StageDiscoveryCoordinator
   private readonly lifecycle: SwarmLifecycle
   private readonly spawner: WorkerSpawner
   private readonly turnState = new TurnStateTracker()
@@ -114,14 +112,32 @@ export class SwarmOrchestrator {
         await this.forwardWake(memberSnapshot, delivery)
       },
     })
+    this.monitorTimers = new MonitorTimerRegistry({
+      board: this.board,
+      adapter: this.adapter,
+      logger: this.logger,
+      intervalMs: this.monitorIntervalMs,
+      isClosed: () => this.isClosed(),
+    })
+    this.stageDiscovery = new StageDiscoveryCoordinator({
+      board: this.board,
+      workspaceRoot: this.workspaceRoot,
+      ...(options.stageWatchDebounceMs !== undefined
+        ? { debounceMs: options.stageWatchDebounceMs }
+        : {}),
+      isClosed: () => this.isClosed(),
+    })
     this.lifecycle = new SwarmLifecycle({
       board: this.board,
       workspaceRoot: this.workspaceRoot,
       adapter: this.adapter,
       variant: this.variant,
       isClosed: () => this.isClosed(),
-      resumeLiveMonitorTimers: () => this.resumeLiveMonitorTimers(),
-      stopAllMonitorTimers: () => this.stopAllMonitorTimers(),
+      resumeLiveMonitorTimers: () => this.monitorTimers.resumeLive(),
+      stopAllMonitorTimers: () => this.monitorTimers.stopAll(),
+      onActivated: () => this.stageDiscovery.start(),
+      onSwarmFinished: () => this.stageDiscovery.onSwarmFinished(),
+      onMemberTurnEnd: (name) => this.stageDiscovery.onMemberTurnEnd(name),
       clearRecoveryNotices: () => this.turnState.clearRecoveryNotices(),
       emitStateChanged: () => this.emitStateChanged(),
       assembleMemberPrompt: (target) => this.assembleMemberPrompt(target),
@@ -138,7 +154,9 @@ export class SwarmOrchestrator {
       channelsEnabled: this.channelsEnabled,
       isClosed: () => this.isClosed(),
       isClosingOrFinished: () => this.lifecycle.isClosingOrFinished(),
-      startMonitorTimer: (name: string) => this.startMonitorTimer(name),
+      startMonitorTimer: (name: string) => this.monitorTimers.start(name),
+      onMemberWorkspaceReady: (name: string) => this.stageDiscovery.onMemberSpawned(name),
+      onMemberSpawnFailed: (name: string) => this.stageDiscovery.onMemberKilled(name),
       assembleMemberPrompt: (target) => this.assembleMemberPrompt(target),
     })
     this.commandContext = {
@@ -151,7 +169,10 @@ export class SwarmOrchestrator {
       turnState: this.turnState,
       channelsEnabled: this.channelsEnabled,
       openBoard: () => this.openBoard(),
-      stopMonitorTimer: (name: string) => this.stopMonitorTimer(name),
+      stopMonitorTimer: (name: string) => {
+        this.monitorTimers.stop(name)
+        this.stageDiscovery.onMemberKilled(name)
+      },
       emitStateChanged: () => this.emitStateChanged(),
     }
   }
@@ -297,77 +318,18 @@ export class SwarmOrchestrator {
     }
     const view = parseSwarmOverviewView(rawView)
     this.board.writeOverviewViewAtomic(view)
+    this.stageDiscovery.reconcileOverview(view)
     this.emitStateChanged()
     return view
   }
 
-  private startMonitorTimer(name: string): void {
-    const lower = name.toLowerCase()
-    if (this.closed || this.activeMonitorTimers.has(lower)) return
-    this.activeMonitorTimers.add(lower)
-    this.adapter.startMonitorTimer(lower, this.monitorIntervalMs, () => {
-      if (this.closed || this.board.finished) return
-      const current = this.board.member(lower)
-      if (current === null || current.killed) {
-        this.stopMonitorTimer(lower)
-        return
-      }
-      if (
-        this.inFlightMonitorTicks.has(lower) ||
-        current.paused ||
-        deriveMemberState(current) === 'working'
-      ) {
-        return
-      }
-      if (!isSwarmStalledForMonitor(this.board.allMembers())) return
-      const delivery: SwarmTurnDelivery = {
-        kind: 'monitor_tick',
-        reason: 'monitor_tick',
-        text: buildMonitorTickPrompt(),
-        messages: [],
-        triggerSeq: null,
-        seqs: [],
-      }
-      this.inFlightMonitorTicks.add(lower)
-      Promise.resolve(this.adapter.deliverTurn(current, delivery))
-        .catch((error: unknown) => {
-          this.logger.error(`monitor ${lower} tick failed: ${String(error)}`)
-        })
-        .finally(() => {
-          this.inFlightMonitorTicks.delete(lower)
-        })
-    })
-  }
-
-  private stopMonitorTimer(name: string): void {
-    const lower = name.toLowerCase()
-    this.activeMonitorTimers.delete(lower)
-    this.inFlightMonitorTicks.delete(lower)
-    this.adapter.stopMonitorTimer(lower)
-  }
-
-  private stopAllMonitorTimers(): void {
-    for (const timerName of [...this.activeMonitorTimers]) {
-      this.stopMonitorTimer(timerName)
-    }
-  }
-
   close(): void {
     this.closed = true
-    this.stopAllMonitorTimers()
-    this.inFlightMonitorTicks.clear()
+    this.stageDiscovery.close()
+    this.monitorTimers.stopAll()
     this.turnState.clearRecoveryNotices()
     this.wake.close()
     this.board.close()
-  }
-
-  private resumeLiveMonitorTimers(): void {
-    if (this.closed || this.board.finished) return
-    for (const member of this.board.allMembers()) {
-      if (!member.killed && isMonitorMember(member)) {
-        this.startMonitorTimer(member.name)
-      }
-    }
   }
 
   private async forwardWake(

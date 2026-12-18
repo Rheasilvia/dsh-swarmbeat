@@ -65,6 +65,8 @@ export interface SpawnWorkerInput {
   readonly request: PlannedMemberRequest
   readonly pendingMissedSeqs: ReadonlySet<number> | undefined
   readonly onMissedMentions: (seqs: readonly number[]) => void
+  readonly onMemberWorkspaceReady?: (memberName: string) => void
+  readonly onMemberSpawnFailed?: (memberName: string) => void
 }
 
 async function cleanupFailedMemberSpawn(
@@ -243,6 +245,7 @@ export async function spawnWorkerMember(input: SpawnWorkerInput): Promise<AddedM
       boardToolsUnlocked: true,
     }
     board.addMember(pendingInput)
+    input.onMemberWorkspaceReady?.(request.name)
 
     let briefPost: Promise<AppendPostResult> | undefined
     const appendBrief = (): Promise<AppendPostResult> => {
@@ -328,6 +331,7 @@ export async function spawnWorkerMember(input: SpawnWorkerInput): Promise<AddedM
       ...(extraWorkspaces !== undefined ? { workspaces: extraWorkspaces } : {}),
     }
   } catch (error) {
+    input.onMemberSpawnFailed?.(request.name)
     await cleanupFailedMemberSpawn(
       board,
       workspaces,

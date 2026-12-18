@@ -33,6 +33,8 @@ export interface WorkerSpawnerOptions {
   readonly isClosed: () => boolean
   readonly isClosingOrFinished: () => boolean
   readonly startMonitorTimer: (name: string) => void
+  readonly onMemberWorkspaceReady?: (name: string) => void
+  readonly onMemberSpawnFailed?: (name: string) => void
   readonly assembleMemberPrompt: (target: SwarmPromptTarget) => SwarmMemberPrompt
 }
 
@@ -46,6 +48,8 @@ export class WorkerSpawner {
   private readonly isClosed: () => boolean
   private readonly isClosingOrFinished: () => boolean
   private readonly startMonitorTimer: (name: string) => void
+  private readonly onMemberWorkspaceReady: ((name: string) => void) | undefined
+  private readonly onMemberSpawnFailed: ((name: string) => void) | undefined
   private readonly assembleMemberPrompt: (target: SwarmPromptTarget) => SwarmMemberPrompt
   private readonly reservedWorkerNames = new Set<string>()
   private readonly missedMentions = new Map<string, Set<number>>()
@@ -61,6 +65,8 @@ export class WorkerSpawner {
     this.isClosed = options.isClosed
     this.isClosingOrFinished = options.isClosingOrFinished
     this.startMonitorTimer = options.startMonitorTimer
+    this.onMemberWorkspaceReady = options.onMemberWorkspaceReady
+    this.onMemberSpawnFailed = options.onMemberSpawnFailed
     this.assembleMemberPrompt = options.assembleMemberPrompt
   }
 
@@ -181,6 +187,12 @@ export class WorkerSpawner {
           onMissedMentions: (seqs) => {
             this.recordMissedMentions(request.name, seqs)
           },
+          ...(this.onMemberWorkspaceReady !== undefined
+            ? { onMemberWorkspaceReady: this.onMemberWorkspaceReady }
+            : {}),
+          ...(this.onMemberSpawnFailed !== undefined
+            ? { onMemberSpawnFailed: this.onMemberSpawnFailed }
+            : {}),
         })
         this.missedMentions.delete(request.name)
         if (isMonitorMember({ name: request.name, role })) {
