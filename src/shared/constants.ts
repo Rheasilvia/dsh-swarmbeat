@@ -61,7 +61,22 @@ export function isSwarmSettingsInvocation(commandName: unknown, rawInput: unknow
   )
 }
 
-export const SWARM_TOOL_NAMES = ['swarm', 'post_message', 'read_board', 'swarm_wait'] as const
+export const SWARM_TOOL_NAMES = [
+  'swarm',
+  'post_message',
+  'read_board',
+  'swarm_wait',
+  'stage_artifact',
+] as const
+export const STAGE_ARTIFACT_KINDS = [
+  'image',
+  'svg',
+  'audio',
+  'video',
+  'model3d',
+  'html',
+  'localhost',
+] as const
 export const SWARM_ACTION_NAMES = [
   'status',
   'models',

@@ -1,4 +1,5 @@
 import type {
+  STAGE_ARTIFACT_KINDS,
   SWARM_ACTION_NAMES,
   SWARM_ADD_ERROR_CODES,
   SWARM_CHANNEL_OPS,
@@ -21,6 +22,7 @@ export type SwarmWorkspaceMode = (typeof SWARM_WORKSPACE_MODES)[number]
 export type SwarmPromptVariant = (typeof SWARM_PROMPT_VARIANTS)[number]
 export type ForkSourceState = 'active' | 'stopped' | 'killed'
 export type SwarmToolName = (typeof SWARM_TOOL_NAMES)[number]
+export type StageArtifactKind = (typeof STAGE_ARTIFACT_KINDS)[number]
 export type SwarmActionName = (typeof SWARM_ACTION_NAMES)[number]
 export type SwarmChannelOp = (typeof SWARM_CHANNEL_OPS)[number]
 export type SwarmAddErrorCode = (typeof SWARM_ADD_ERROR_CODES)[number]
@@ -235,4 +237,24 @@ export interface SwarmModelDescriptor {
   readonly display_name: string
   readonly quota_remaining: number | null
   readonly quota_resets: string | null
+}
+
+export interface StageArtifactView {
+  readonly id: string
+  readonly dedupeKey: string
+  readonly member: string
+  readonly workspaceMode: SwarmWorkspaceMode
+  readonly target: string
+  readonly title: string
+  readonly kind: StageArtifactKind
+  readonly revision: number
+  readonly seq: number
+  readonly updatedAt: string
+  readonly workspaceReleased: boolean
+}
+
+export interface StageSnapshot {
+  readonly swarmId: string
+  readonly head: number
+  readonly artifacts: readonly StageArtifactView[]
 }

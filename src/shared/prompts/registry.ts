@@ -10,6 +10,7 @@ import coordinatorLifecycleSizingRole from './roles/coordinator-lifecycle-sizing
 import coordinatorLifecycleRole from './roles/coordinator-lifecycle.md'
 import monitorCoreRole from './roles/monitor-core.md'
 import narratorCoreRole from './roles/narrator-core.md'
+import stageArtifactRole from './roles/stage-artifact.md'
 import workerCoreSizingRole from './roles/worker-core-sizing.md'
 import workerCoreRole from './roles/worker-core.md'
 import workerHelpersCoordinationRole from './roles/worker-helpers-coordination.md'
@@ -42,6 +43,7 @@ export const PROMPT_FRAGMENTS = {
     workerHelpersCoordination: workerHelpersCoordinationRole,
     monitorCore: monitorCoreRole,
     narratorCore: narratorCoreRole,
+    stageArtifact: stageArtifactRole,
   },
   capabilities: {
     channels: channelsCapability,

@@ -1,5 +1,4 @@
 import type { SwarmStatusSnapshot } from '@shared'
-import type { BoardReadView } from './types.ts'
 
 export interface StatusMemberRow {
   readonly name: string
@@ -143,28 +142,4 @@ export function formatMonitorStatusMarkdown(
     lines.push(`| ${cells.join(' | ')} |`)
   }
   return lines.join('\n')
-}
-
-export function formatBoardViewStatusMarkdown(
-  view: Pick<BoardReadView, 'swarmId' | 'channelsMap'>,
-  status: SwarmStatusSnapshot,
-  options: { readonly channels?: boolean } = {},
-): string {
-  return formatSwarmStatusMarkdown(status, {
-    swarmId: view.swarmId,
-    channels: [...view.channelsMap.keys()],
-    channelsEnabled: options.channels !== false,
-  })
-}
-
-export function formatBoardViewMonitorMarkdown(
-  view: Pick<BoardReadView, 'channelsMap'>,
-  status: SwarmStatusSnapshot,
-  options: { readonly channels?: boolean } = {},
-): string {
-  return formatMonitorStatusMarkdown(status, {
-    head: status.head,
-    channels: [...view.channelsMap.keys()],
-    channelsEnabled: options.channels !== false,
-  })
 }

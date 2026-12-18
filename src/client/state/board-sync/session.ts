@@ -2,9 +2,11 @@ import type { z } from 'zod'
 import {
   BoardMessagesResponseSchema,
   BoardOverviewResponseSchema,
+  StageSnapshotSchema,
   SwarmGraphSnapshotSchema,
   SwarmProjectionSnapshotSchema,
   SwarmSseFrameSchema,
+  type StageSnapshot,
 } from '@shared'
 import { reduceSyncSession } from './machine.ts'
 import {
@@ -74,6 +76,11 @@ function parseOverviewResult(result: BoardHttpResult): BoardOverviewState | null
   return parsed.data.view === null
     ? { status: 'empty' }
     : { status: 'ready', view: parsed.data.view }
+}
+
+function parseStageResult(result: BoardHttpResult): StageSnapshot | null {
+  const parsed = parseWithSchema('stage', StageSnapshotSchema, result)
+  return parsed.kind === 'ok' ? parsed.data : null
 }
 
 export class SwarmSyncSession {
@@ -218,6 +225,10 @@ export class SwarmSyncSession {
           this.dispatch({ type: 'stream_snapshot', snapshot: frame.data.data })
           return
         }
+        if (frame.data.event === 'stage') {
+          this.dispatch({ type: 'stream_stage', stage: frame.data.data })
+          return
+        }
         this.dispatch({ type: 'stream_message', message: frame.data.data })
       },
       onError: () => {
@@ -228,13 +239,14 @@ export class SwarmSyncSession {
   }
 
   private async fetchFullLoad(requestGeneration: number, signal: AbortSignal): Promise<void> {
-    const [snapshotRes, messagesRes, viewRes] = await Promise.all([
+    const [snapshotRes, messagesRes, viewRes, stageRes] = await Promise.all([
       this.transport.fetch({ endpoint: 'snapshot', swarmId: this.swarmId }, signal),
       this.transport.fetch(
         { endpoint: 'messages', swarmId: this.swarmId, since: 0, limit: this.pageLimit },
         signal,
       ),
       this.transport.fetch({ endpoint: 'view', swarmId: this.swarmId }, signal),
+      this.transport.fetch({ endpoint: 'stage', swarmId: this.swarmId }, signal),
     ])
     if (!this.isActiveRequest(requestGeneration)) return
 
@@ -255,6 +267,7 @@ export class SwarmSyncSession {
       page: parsedMessages.data,
       overview: parseOverviewResult(viewRes) ?? { status: 'empty' },
       viewOk: viewRes.ok,
+      stage: parseStageResult(stageRes),
     })
   }
 
@@ -283,12 +296,13 @@ export class SwarmSyncSession {
     beforeSyncedHead: number,
     signal: AbortSignal,
   ): Promise<void> {
-    const [snapshotRes, messagesRes] = await Promise.all([
+    const [snapshotRes, messagesRes, stageRes] = await Promise.all([
       this.transport.fetch({ endpoint: 'snapshot', swarmId: this.swarmId }, signal),
       this.transport.fetch(
         { endpoint: 'messages', swarmId: this.swarmId, since: sinceCursor, limit: this.pageLimit },
         signal,
       ),
+      this.transport.fetch({ endpoint: 'stage', swarmId: this.swarmId }, signal),
     ])
     if (!this.isActiveRequest(requestGeneration)) return
     const parsedSnapshot = parseWithSchema('snapshot', SwarmProjectionSnapshotSchema, snapshotRes)
@@ -306,6 +320,7 @@ export class SwarmSyncSession {
       type: 'catch_up_ok',
       snapshot: parsedSnapshot.data,
       page: parsedMessages.data,
+      stage: parseStageResult(stageRes),
       sinceCursor,
       beforeSyncedHead,
     })

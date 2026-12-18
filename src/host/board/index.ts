@@ -1,4 +1,5 @@
 import { Board } from './board.ts'
+import type { UpsertStageArtifactInput, UpsertStageArtifactResult } from './stage.ts'
 import {
   RateLimiter,
   type BoardRateLimiter,
@@ -49,4 +50,6 @@ export type {
   StatusMemberRow,
   StatusRenderOptions,
   SwarmStatusRenderInput,
+  UpsertStageArtifactInput,
+  UpsertStageArtifactResult,
 }

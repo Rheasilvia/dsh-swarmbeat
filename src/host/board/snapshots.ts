@@ -15,6 +15,7 @@ import {
 } from '@shared'
 import { writeJsonAtomic } from '@host/platform'
 import { readJson } from './fs-store.ts'
+import { formatMonitorStatusMarkdown, formatSwarmStatusMarkdown } from './status-format.ts'
 import {
   postsFromMessages,
   summarizePostText,
@@ -204,4 +205,28 @@ export function readOverviewViewFromDisk(viewFile: string): SwarmOverviewView | 
 export function writeOverviewViewToDisk(viewFile: string, view: SwarmOverviewView): void {
   const validated = parseSwarmOverviewView(view)
   writeJsonAtomic(viewFile, validated)
+}
+
+export function formatBoardStatus(
+  view: BoardReadView,
+  status: SwarmStatusSnapshot,
+  channelsEnabled: boolean,
+): string {
+  return formatSwarmStatusMarkdown(status, {
+    swarmId: view.swarmId,
+    channels: [...view.channelsMap.keys()],
+    channelsEnabled,
+  })
+}
+
+export function formatBoardMonitorStatus(
+  view: BoardReadView,
+  status: SwarmStatusSnapshot,
+  channelsEnabled: boolean,
+): string {
+  return formatMonitorStatusMarkdown(status, {
+    head: status.head,
+    channels: [...view.channelsMap.keys()],
+    channelsEnabled,
+  })
 }

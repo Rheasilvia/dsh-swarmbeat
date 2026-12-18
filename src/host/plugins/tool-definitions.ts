@@ -5,11 +5,13 @@ import {
   type ToolRunContext,
 } from '@deepseek-ai/dsh-tools'
 import {
+  getRoleCapabilities,
   SWARM_ACTION_NAMES,
   SWARM_CHANNEL_OPS,
   SWARM_PRIMARY_COMMAND,
   SWARM_TOOL_NAMES,
   SWARM_WORKSPACE_MODES,
+  type SwarmMemberRole,
   type SwarmToolName,
 } from '@shared'
 import {
@@ -90,28 +92,17 @@ function toStatusRenderInput(
 }
 
 function toOutputJsonValue(value: unknown): OutputJsonValue {
-  if (value === null || typeof value === 'string' || typeof value === 'boolean') {
-    return value
-  }
-  if (typeof value === 'number') {
-    return Number.isFinite(value) ? value : null
-  }
-  if (Array.isArray(value)) {
-    return value.map((item) => toOutputJsonValue(item))
-  }
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return value
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null
+  if (Array.isArray(value)) return value.map((item) => toOutputJsonValue(item))
   if (typeof value === 'object') {
     const out: Record<string, OutputJsonValue> = {}
     for (const [key, entry] of Object.entries(value)) {
-      if (entry !== undefined) {
-        out[key] = toOutputJsonValue(entry)
-      }
+      if (entry !== undefined) out[key] = toOutputJsonValue(entry)
     }
     return out
   }
-  if (typeof value === 'bigint') {
-    return value.toString()
-  }
-  return null
+  return typeof value === 'bigint' ? value.toString() : null
 }
 
 const GENERIC_JSON_OUTPUT = {
@@ -183,13 +174,23 @@ export const SWARM_DENIED_BUILTIN_TOOLS = [
   'team_task_delete',
 ] as const
 
-export type MemberToolSet = Readonly<Record<SwarmToolName, ToolDefinition>>
+export type CoreMemberToolName = Exclude<SwarmToolName, 'stage_artifact'>
+
+export type MemberToolSet = Readonly<Record<CoreMemberToolName, ToolDefinition>> & {
+  readonly stage_artifact?: ToolDefinition
+}
 
 export interface BuildSwarmToolsOptions {
   readonly channels?: boolean
+  readonly role?: SwarmMemberRole
 }
 
-const [SWARM_TOOL, POST_MESSAGE_TOOL, READ_BOARD_TOOL, SWARM_WAIT_TOOL] = SWARM_TOOL_NAMES
+const [SWARM_TOOL, POST_MESSAGE_TOOL, READ_BOARD_TOOL, SWARM_WAIT_TOOL, STAGE_ARTIFACT_TOOL] =
+  SWARM_TOOL_NAMES
+
+function coordinatorSuggestPromptParam(isCoordinator: boolean, description: string) {
+  return isCoordinator ? { suggest_prompt: { type: 'string' as const, description } } : {}
+}
 
 export function buildSwarmToolsForMember(
   executeTool: SwarmToolExecutor,
@@ -198,6 +199,10 @@ export function buildSwarmToolsForMember(
 ): MemberToolSet {
   const isCoordinator = memberName === 'coordinator'
   const channelsEnabled = options.channels !== false
+  const canStage = getRoleCapabilities({
+    name: memberName,
+    ...(options.role !== undefined ? { role: options.role } : {}),
+  }).canStageArtifact
   const actionNames = channelsEnabled
     ? SWARM_ACTION_NAMES
     : SWARM_ACTION_NAMES.filter((action) => action !== 'channel')
@@ -278,15 +283,10 @@ export function buildSwarmToolsForMember(
             channel: { type: 'string' as const, description: 'Optional target channel name.' },
           }
         : {}),
-      ...(isCoordinator
-        ? {
-            suggest_prompt: {
-              type: 'string' as const,
-              description:
-                'Optional concise single-line follow-up prompt from the user perspective when closing with an unaddressed [done].',
-            },
-          }
-        : {}),
+      ...coordinatorSuggestPromptParam(
+        isCoordinator,
+        'Optional concise single-line follow-up prompt from the user perspective when closing with an unaddressed [done].',
+      ),
     },
     output: GENERIC_JSON_OUTPUT,
     execute: async (args) => {
@@ -336,15 +336,10 @@ export function buildSwarmToolsForMember(
           ? 'Whether to wake only on mentions/channel posts.'
           : 'Whether to wake only on mentions.',
       },
-      ...(isCoordinator
-        ? {
-            suggest_prompt: {
-              type: 'string' as const,
-              description:
-                'Optional concise single-line follow-up prompt from the user perspective while parked.',
-            },
-          }
-        : {}),
+      ...coordinatorSuggestPromptParam(
+        isCoordinator,
+        'Optional concise single-line follow-up prompt from the user perspective while parked.',
+      ),
     },
     output: GENERIC_JSON_OUTPUT,
     execute: async (args, exec: ToolRunContext) => {
@@ -356,10 +351,39 @@ export function buildSwarmToolsForMember(
     },
   })
 
+  const stageArtifact = canStage
+    ? defineTool({
+        name: STAGE_ARTIFACT_TOOL,
+        description:
+          'Publish or update a workspace visual/media/HTML deliverable or local loopback preview URL on Swarm Stage without waking the coordinator or posting to the board.',
+        parameters: {
+          path: {
+            type: 'string',
+            description: 'Workspace-relative path to a visual, media, 3D, or HTML file.',
+          },
+          url: {
+            type: 'string',
+            description:
+              'Local loopback preview URL (http://localhost:<port>, http://127.0.0.1:<port>, or http://[::1]:<port>).',
+          },
+          title: {
+            type: 'string',
+            description: 'Optional display title shown on the Swarm Stage tab.',
+          },
+        },
+        output: GENERIC_JSON_OUTPUT,
+        execute: async (args) => {
+          const result = await executeTool(memberName, 'stage_artifact', args)
+          return toOutputJsonValue(result)
+        },
+      })
+    : undefined
+
   return {
     swarm,
     post_message: postMessage,
     read_board: readBoard,
     swarm_wait: swarmWait,
+    ...(stageArtifact !== undefined ? { stage_artifact: stageArtifact } : {}),
   }
 }

@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { DecoratedBoardMessage, SwarmMemberView } from '@shared'
+import type { DecoratedBoardMessage, StageArtifactView, SwarmMemberView } from '@shared'
 import { createMemoryStorageAdapter, createUiPreferencesStore } from '@client/prefs'
 import { createStaticBoardSyncState } from '@client/sync'
 import { SwarmBoardTab } from '@client/ui'
@@ -2073,5 +2073,240 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
         Object.defineProperty(HTMLElement.prototype, 'scrollHeight', origScrollHeight)
       }
     }
+  })
+
+  it('renders SwarmStagePane multi-artifact tabs, Live auto-follow vs Pinned unread dot, opaque iframe sandbox, and released state cleanly', async () => {
+    const user = userEvent.setup()
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const previewArtifact: StageArtifactView = {
+      id: 'art-app',
+      dedupeKey: 'ws-api::http://localhost:4173/',
+      member: 'api',
+      workspaceMode: 'share',
+      target: 'http://localhost:4173/',
+      title: 'Web App',
+      kind: 'localhost',
+      revision: 1,
+      seq: 2,
+      updatedAt: '2026-12-10T10:01:00.000Z',
+      workspaceReleased: false,
+    }
+    const buildArtifact: StageArtifactView = {
+      id: 'art-report',
+      dedupeKey: 'ws-web::dist/report.html',
+      member: 'web',
+      workspaceMode: 'share',
+      target: 'dist/report.html',
+      title: 'Bundle Report',
+      kind: 'html',
+      revision: 1,
+      seq: 3,
+      updatedAt: '2026-12-10T10:02:00.000Z',
+      workspaceReleased: false,
+    }
+    const updatedPreview: StageArtifactView = {
+      ...previewArtifact,
+      revision: 2,
+      updatedAt: '2026-12-10T10:03:00.000Z',
+    }
+    const releasedBuild: StageArtifactView = {
+      ...buildArtifact,
+      revision: 2,
+      workspaceReleased: true,
+      updatedAt: '2026-12-10T10:04:00.000Z',
+    }
+
+    const { container, rerender } = render(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: base.snapshot,
+          messages: base.messages,
+          graph: base.graph,
+          overview: base.overview,
+          stage: {
+            swarmId: base.snapshot.swarmId,
+            head: base.snapshot.head,
+            artifacts: [previewArtifact, buildArtifact],
+          },
+        })}
+        initialTab="stage"
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    const stageTab = screen.getByRole('tab', { name: 'Stage' })
+    expect(stageTab).toHaveAttribute('aria-selected', 'true')
+    expect(stageTab).toHaveTextContent('2')
+
+    const liveToggle = screen.getByTestId('swarm-stage-live-toggle')
+    expect(liveToggle).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByTestId('swarm-stage-file-card')).toHaveTextContent('dist/report.html')
+
+    const appTab = screen
+      .getAllByTestId('swarm-stage-artifact-tab')
+      .find((el) => el.dataset['artifactId'] === 'art-app')!
+    await user.click(appTab)
+    expect(liveToggle).toHaveAttribute('aria-pressed', 'false')
+    expect(appTab).toHaveAttribute('aria-selected', 'true')
+
+    const iframe = screen.getByTestId('swarm-stage-iframe')
+    expect(iframe).toHaveAttribute('src', 'http://localhost:4173')
+    expect(iframe).toHaveAttribute('sandbox', 'allow-scripts')
+
+    rerender(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: base.snapshot,
+          messages: base.messages,
+          graph: base.graph,
+          overview: base.overview,
+          stage: {
+            swarmId: base.snapshot.swarmId,
+            head: base.snapshot.head,
+            artifacts: [previewArtifact, releasedBuild],
+          },
+        })}
+        initialTab="stage"
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    expect(screen.getByTestId('swarm-stage-iframe')).toBeInTheDocument()
+    const reportTab = screen
+      .getAllByTestId('swarm-stage-artifact-tab')
+      .find((el) => el.dataset['artifactId'] === 'art-report')!
+    expect(reportTab.dataset['unread']).toBe('true')
+    expect(reportTab).toHaveTextContent('v2')
+
+    await user.click(reportTab)
+    expect(reportTab.dataset['unread']).toBe('false')
+    expect(screen.getByTestId('swarm-stage-released')).toHaveTextContent('Workspace released')
+
+    rerender(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: base.snapshot,
+          messages: base.messages,
+          graph: base.graph,
+          overview: base.overview,
+          stage: {
+            swarmId: base.snapshot.swarmId,
+            head: base.snapshot.head,
+            artifacts: [updatedPreview, releasedBuild],
+          },
+        })}
+        initialTab="stage"
+        t={createClientTranslator('zh')}
+      />,
+    )
+
+    await user.click(screen.getByTestId('swarm-stage-live-toggle'))
+    expect(screen.getByTestId('swarm-stage-live-toggle')).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByTestId('swarm-stage-released')).toBeInTheDocument()
+    await expectNoA11yViolations(container)
+
+    rerender(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: base.snapshot,
+          messages: base.messages,
+          graph: base.graph,
+          overview: base.overview,
+          stage: {
+            swarmId: base.snapshot.swarmId,
+            head: base.snapshot.head,
+            artifacts: [
+              {
+                ...previewArtifact,
+                id: 'art-unsafe',
+                target: 'https://evil.example.com/',
+              },
+            ],
+          },
+        })}
+        initialTab="stage"
+        t={createClientTranslator('en')}
+      />,
+    )
+    expect(screen.queryByTestId('swarm-stage-iframe')).toBeNull()
+    expect(screen.getByTestId('swarm-stage-blocked')).toHaveTextContent('Loopback URLs only')
+  })
+
+  it('renders SwarmReelGallery in Overview, navigates to focused Stage artifact on click, and jumps to Board on #seq', async () => {
+    const user = userEvent.setup()
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const stagedItem: StageArtifactView = {
+      id: 'art-reel-1',
+      dedupeKey: 'ws-api::http://localhost:5174/',
+      member: 'api',
+      workspaceMode: 'share',
+      target: 'http://localhost:5174/',
+      title: 'Dashboard UI',
+      kind: 'localhost',
+      revision: 2,
+      seq: base.messages[0]!.seq,
+      updatedAt: '2026-12-10T10:05:00.000Z',
+      workspaceReleased: false,
+    }
+
+    const { container } = render(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: base.snapshot,
+          messages: base.messages,
+          graph: base.graph,
+          overview: {
+            ...base.overview!,
+            reel: {
+              frames: [
+                {
+                  path: 'screens/home.png',
+                  seq: base.messages[0]!.seq,
+                  caption: 'Landing screen capture',
+                },
+              ],
+            },
+          },
+          stage: {
+            swarmId: base.snapshot.swarmId,
+            head: base.snapshot.head,
+            artifacts: [
+              stagedItem,
+              {
+                id: 'art-reel-2',
+                dedupeKey: 'ws-web::dist/summary.html',
+                member: 'web',
+                workspaceMode: 'inherit',
+                target: 'dist/summary.html',
+                title: 'Static Summary',
+                kind: 'html',
+                revision: 1,
+                seq: 0,
+                updatedAt: '2026-12-10T10:06:00.000Z',
+                workspaceReleased: false,
+              },
+            ],
+          },
+        })}
+        initialTab="overview"
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    const reelSection = screen.getByRole('region', { name: 'Reel' })
+    expect(reelSection).toHaveTextContent('Dashboard UI')
+    expect(reelSection).toHaveTextContent('Landing screen capture')
+    await expectNoA11yViolations(container)
+
+    await user.click(within(reelSection).getByRole('button', { name: /Dashboard UI/ }))
+    expect(screen.getByRole('tab', { name: 'Stage' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByTestId('swarm-stage-iframe')).toHaveAttribute('src', 'http://localhost:5174')
+
+    await user.click(screen.getByRole('tab', { name: 'Overview' }))
+    const seqBtn = within(screen.getByRole('region', { name: 'Reel' })).getAllByRole('button', {
+      name: `#${String(base.messages[0]!.seq)}`,
+    })[0]!
+    await user.click(seqBtn)
+    expect(screen.getByRole('tab', { name: 'Board' })).toHaveAttribute('aria-selected', 'true')
   })
 })

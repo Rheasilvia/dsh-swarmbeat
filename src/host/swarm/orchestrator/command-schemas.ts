@@ -41,6 +41,25 @@ export const SwarmWaitArgsSchema = z.object({
   suggest_prompt: z.string().nullable().optional(),
 })
 
+export const StageArtifactArgsSchema = z
+  .object({
+    path: optionalNonEmptyString,
+    url: optionalNonEmptyString,
+    title: optionalNonEmptyString,
+  })
+  .superRefine((value, ctx) => {
+    const hasPath = value.path !== undefined
+    const hasUrl = value.url !== undefined
+    if (hasPath === hasUrl) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'stage_artifact requires exactly one of path or url',
+      })
+    }
+  })
+
+export type StageArtifactArgs = z.infer<typeof StageArtifactArgsSchema>
+
 export const SwarmActionNameSchema = z.enum(SWARM_ACTION_NAMES)
 
 export const SwarmActionEnvelopeSchema = z.object({

@@ -1,5 +1,6 @@
 import type {
   DecoratedBoardMessage,
+  StageSnapshot,
   SwarmGraphSnapshot,
   SwarmOverviewView,
   SwarmProjectionSnapshot,
@@ -18,6 +19,7 @@ export interface MemorySwarmSeed {
   readonly graph: SwarmGraphSnapshot
   readonly overview: SwarmOverviewView | null
   readonly overviewError?: string
+  readonly stage?: StageSnapshot
 }
 
 export interface DeferredHandle {
@@ -50,6 +52,7 @@ export interface MemoryBoardTransport extends BoardTransport {
   setSnapshot(swarmId: string, snapshot: SwarmProjectionSnapshot): void
   setMessages(swarmId: string, messages: readonly DecoratedBoardMessage[]): void
   setOverview(swarmId: string, overview: SwarmOverviewView | null, error?: string): void
+  setStage(swarmId: string, stage: StageSnapshot): void
   deferNext(endpoint: BoardEndpoint, predicate?: (request: BoardRequest) => boolean): DeferredHandle
   setRawOverride(
     endpoint: BoardEndpoint,
@@ -58,6 +61,7 @@ export interface MemoryBoardTransport extends BoardTransport {
   emitOpen(swarmId: string): void
   emitSnapshot(swarmId: string, snapshot: SwarmProjectionSnapshot): void
   emitMessage(swarmId: string, message: DecoratedBoardMessage): void
+  emitStage(swarmId: string, stage: StageSnapshot): void
   emitRawFrame(swarmId: string, event: string, rawData: string): void
   emitError(swarmId: string): void
   getRequestLog(): readonly MemoryRequestLogEntry[]
@@ -132,6 +136,16 @@ export function createMemoryBoardTransport(
     }
     if (request.endpoint === 'graph') {
       return { ok: true, payload: seed.graph }
+    }
+    if (request.endpoint === 'stage') {
+      return {
+        ok: true,
+        payload: seed.stage ?? {
+          swarmId: request.swarmId,
+          head: seed.snapshot.head,
+          artifacts: [],
+        },
+      }
     }
     if (request.endpoint === 'view') {
       if (seed.overviewError !== undefined) {
@@ -249,6 +263,12 @@ export function createMemoryBoardTransport(
       })
     },
 
+    setStage(swarmId, stage) {
+      const current = swarms.get(swarmId)
+      if (current === undefined) return
+      swarms.set(swarmId, { ...current, stage })
+    },
+
     deferNext(endpoint, predicate) {
       const entry = makeDeferred(endpoint, predicate)
       deferredQueue.push(entry)
@@ -286,6 +306,15 @@ export function createMemoryBoardTransport(
       const payload = JSON.stringify(message)
       for (const observer of [...set]) {
         observer.onFrame('message', payload)
+      }
+    },
+
+    emitStage(swarmId, stage) {
+      const set = observers.get(swarmId)
+      if (set === undefined) return
+      const payload = JSON.stringify(stage)
+      for (const observer of [...set]) {
+        observer.onFrame('stage', payload)
       }
     },
 

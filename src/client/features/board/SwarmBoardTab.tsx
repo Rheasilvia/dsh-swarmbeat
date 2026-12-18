@@ -5,6 +5,7 @@ import type { SwarmLocaleKey } from '@client/domain/locales'
 import { resolveSwarmDisplayTitle } from '@client/domain/swarm-surface-state'
 import type { SessionTokenUsageSnapshot } from '@client/domain/token-usage'
 import { cx } from '@client/components/class-names'
+import { SlotErrorBoundary } from '@client/components/SlotErrorBoundary'
 import primitives from '@client/components/primitives.module.css'
 import tokensCss from '@client/components/tokens.module.css'
 import type { BoardSyncState, SwarmBoardViewTab } from '@client/state/board-sync'
@@ -15,6 +16,7 @@ import { SwarmBoardFeed } from './SwarmBoardFeed.tsx'
 import css from './SwarmBoardTab.module.css'
 import { SwarmMembersPane } from './SwarmMembersPane.tsx'
 import { SwarmOverviewPane } from './SwarmOverviewPane.tsx'
+import { SwarmStagePane } from './SwarmStagePane.tsx'
 import { useBoardController, type ReadyBoardSyncState } from './useBoardController.ts'
 
 export type { SwarmBoardViewTab }
@@ -30,7 +32,7 @@ export interface SwarmBoardTabProps {
   readonly onOpenWorkerChat?: (member: SwarmMemberView) => void
 }
 
-const TAB_ORDER: readonly SwarmBoardViewTab[] = ['board', 'members', 'graph', 'overview']
+const TAB_ORDER: readonly SwarmBoardViewTab[] = ['board', 'members', 'graph', 'overview', 'stage']
 
 export function SwarmBoardTab({
   syncState,
@@ -180,6 +182,7 @@ function SwarmBoardReadyView({
       : t('board.status.waiting')
 
   const memberTabCount = snapshot.members.length
+  const stageTabCount = syncState.data.stage.artifacts.length
   const titleText = resolveSwarmDisplayTitle(snapshot, t('board.title'))
 
   const showSyncBanner =
@@ -265,7 +268,13 @@ function SwarmBoardReadyView({
             const selected = activeTab === tabId
             const label = t(`board.tabs.${tabId}`)
             const count =
-              tabId === 'board' ? messages.length : tabId === 'members' ? memberTabCount : null
+              tabId === 'board'
+                ? messages.length
+                : tabId === 'members'
+                  ? memberTabCount
+                  : tabId === 'stage' && stageTabCount > 0
+                    ? stageTabCount
+                    : null
             return (
               <button
                 key={tabId}
@@ -358,6 +367,26 @@ function SwarmBoardReadyView({
           {activeTab === 'overview' ? (
             <div className={cx(primitives['grow'], css['panelScroll'])}>
               <SwarmOverviewPane t={t} />
+            </div>
+          ) : null}
+        </div>
+
+        <div
+          id={`${baseId}-panel-stage`}
+          role="tabpanel"
+          aria-labelledby={`${baseId}-tab-stage`}
+          hidden={activeTab !== 'stage'}
+          className={cx(primitives['col'], primitives['grow'], css['panel'])}
+        >
+          {activeTab === 'stage' ? (
+            <div className={cx(primitives['col'], primitives['grow'], css['panelScroll'])}>
+              <SlotErrorBoundary
+                fallbackText={t('slot.errorFallback')}
+                retryLabel={t('slot.retry')}
+                resetKeys={[snapshot.swarmId, state.stageSelection.selectedArtifactId ?? 'none']}
+              >
+                <SwarmStagePane t={t} />
+              </SlotErrorBoundary>
             </div>
           ) : null}
         </div>

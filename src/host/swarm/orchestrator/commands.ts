@@ -17,6 +17,7 @@ import {
   parseCommandArgs,
   PostMessageArgsSchema,
   ReadBoardArgsSchema,
+  StageArtifactArgsSchema,
   SwarmActionEnvelopeSchema,
   SwarmActionNameSchema,
   SwarmAddArgsSchema,
@@ -29,6 +30,7 @@ import {
   SwarmWaitArgsSchema,
 } from './command-schemas.ts'
 import type { SwarmLifecycle } from './lifecycle.ts'
+import { executeStageArtifact } from './stage-action.ts'
 import {
   executeBoardPost,
   executeChannelAction,
@@ -44,6 +46,7 @@ import type {
   SwarmModelToolOutcome,
   SwarmPostMessageToolOutcome,
   SwarmReadBoardToolOutcome,
+  SwarmStageArtifactToolOutcome,
   SwarmStatusToolOutcome,
   SwarmTitleToolOutcome,
   SwarmToolOutcome,
@@ -328,6 +331,18 @@ const BOARD_TOOL_COMMANDS: {
       !('deferred' in result && result.deferred === true),
     execute: (ctx, actor, input) => executeSwarmWait(ctx, actor, input),
   }) satisfies AnyCommandSpec<SwarmWaitToolOutcome>,
+
+  stage_artifact: defineDirectCommand({
+    schema: StageArtifactArgsSchema,
+    mutatesState: false,
+    authorize: (actor) => {
+      if (!getRoleCapabilities(actor).canStageArtifact) {
+        throw new Error(`${actor.role} members cannot call stage_artifact`)
+      }
+    },
+    execute: (ctx, actor, input) =>
+      executeStageArtifact({ board: ctx.board, workspaces: ctx.workspaces }, actor, input),
+  }) satisfies AnyCommandSpec<SwarmStageArtifactToolOutcome>,
 }
 
 export async function dispatchToolCommand<T extends SwarmToolName>(

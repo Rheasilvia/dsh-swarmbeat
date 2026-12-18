@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import {
+  STAGE_ARTIFACT_KINDS,
   SWARM_MEMBER_ROLES,
   SWARM_MEMBER_STATES,
   SWARM_PROMPT_SUGGESTION_MAX_CHARS,
@@ -7,6 +8,8 @@ import {
 } from './constants.ts'
 import type {
   DecoratedBoardMessage,
+  StageArtifactView,
+  StageSnapshot,
   SwarmChannelInfo,
   SwarmGraphEdge,
   SwarmGraphNode,
@@ -43,6 +46,7 @@ export type BoardOverviewResponse =
 export type SwarmSseFrame =
   | { readonly event: 'snapshot'; readonly data: SwarmProjectionSnapshot }
   | { readonly event: 'message'; readonly data: DecoratedBoardMessage }
+  | { readonly event: 'stage'; readonly data: StageSnapshot }
 
 export interface SwarmStateEventRecord {
   readonly type: 'plugin:agy-swarm/state'
@@ -284,6 +288,28 @@ export const BoardOverviewResponseSchema: z.ZodType<BoardOverviewResponse> = z.d
   ],
 )
 
+export const StageArtifactKindSchema = z.enum(STAGE_ARTIFACT_KINDS)
+
+export const StageArtifactViewSchema: z.ZodType<StageArtifactView> = z.object({
+  id: z.string().min(1),
+  dedupeKey: z.string().min(1),
+  member: z.string().min(1),
+  workspaceMode: z.enum(SWARM_WORKSPACE_MODES),
+  target: z.string().min(1),
+  title: z.string().min(1),
+  kind: StageArtifactKindSchema,
+  revision: z.number().int().min(1),
+  seq: z.number().int().min(0),
+  updatedAt: z.string().min(1),
+  workspaceReleased: z.boolean(),
+})
+
+export const StageSnapshotSchema: z.ZodType<StageSnapshot> = z.object({
+  swarmId: z.string(),
+  head: z.number().int().min(0),
+  artifacts: z.array(StageArtifactViewSchema),
+})
+
 export const SwarmSseFrameSchema: z.ZodType<SwarmSseFrame> = z.discriminatedUnion('event', [
   z.object({
     event: z.literal('snapshot'),
@@ -292,6 +318,10 @@ export const SwarmSseFrameSchema: z.ZodType<SwarmSseFrame> = z.discriminatedUnio
   z.object({
     event: z.literal('message'),
     data: DecoratedBoardMessageSchema,
+  }),
+  z.object({
+    event: z.literal('stage'),
+    data: StageSnapshotSchema,
   }),
 ])
 

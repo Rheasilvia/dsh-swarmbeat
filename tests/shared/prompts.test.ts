@@ -356,6 +356,12 @@ describe('assembleSystemPrompt', () => {
           expect(prompt).not.toMatch(/through\s+`post_message`/i)
           expect(prompt).not.toMatch(/(?<!Never )call\s+`post_message`/i)
         }
+        expect(caps.canStageArtifact).toBe(role === 'coordinator' || role === 'worker')
+        if (caps.canStageArtifact) {
+          expect(prompt).toContain('stage_artifact')
+        } else {
+          expect(prompt).not.toContain('stage_artifact')
+        }
         if (!caps.canSetTitle) {
           expect(prompt).not.toContain('swarm{action:"title"')
         }

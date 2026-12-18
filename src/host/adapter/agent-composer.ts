@@ -119,6 +119,7 @@ export class DshAgentComposer {
     const runtime = this.requireRuntime()
     const tools = buildSwarmToolsForMember(runtime.executeTool, 'coordinator', {
       channels: this.isChannelsEnabled(),
+      role: 'coordinator',
     })
     this.registry.registerDisposer(rootAgent.ctx.tools.register(tools.swarm))
     this.applyCoordinatorRestriction(rootAgent)
@@ -130,11 +131,15 @@ export class DshAgentComposer {
     const runtime = this.requireRuntime()
     const tools = buildSwarmToolsForMember(runtime.executeTool, 'coordinator', {
       channels: this.isChannelsEnabled(),
+      role: 'coordinator',
     })
     this.registry.registerDisposer(
       rootAgent.ctx.tools.register(tools.post_message),
       rootAgent.ctx.tools.register(tools.read_board),
       rootAgent.ctx.tools.register(tools.swarm_wait),
+      ...(tools.stage_artifact !== undefined
+        ? [rootAgent.ctx.tools.register(tools.stage_artifact)]
+        : []),
     )
     this.coordinatorBoardToolsRegistered = true
   }
@@ -178,6 +183,7 @@ export class DshAgentComposer {
     const runtime = this.requireRuntime()
     const tools = buildSwarmToolsForMember(runtime.executeTool, spec.memberName, {
       channels: this.isChannelsEnabled(),
+      role: spec.role,
     })
     const capabilities = getRoleCapabilities({ name: spec.memberName, role: spec.role })
     const narrator = isNarratorMember({ name: spec.memberName, role: spec.role })
@@ -193,6 +199,9 @@ export class DshAgentComposer {
       spec.memberName,
       agent.ctx.tools.register(tools.read_board),
       agent.ctx.tools.register(tools.swarm_wait),
+      ...(capabilities.canStageArtifact && tools.stage_artifact !== undefined
+        ? [agent.ctx.tools.register(tools.stage_artifact)]
+        : []),
       restrictBuiltinTools(agent),
     )
 

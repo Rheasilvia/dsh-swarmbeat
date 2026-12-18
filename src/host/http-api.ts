@@ -107,6 +107,9 @@ export function registerSwarmHttpRoutes(ctx: Context, provider: SwarmLookupProvi
       createReadOnlyRoute('/api/agy-swarm/graph', provider, (board, request) =>
         jsonResponse(board.graph(), request.method),
       ),
+      createReadOnlyRoute('/api/agy-swarm/stage', provider, (board, request) =>
+        jsonResponse(board.stageSnapshot(), request.method),
+      ),
       createReadOnlyRoute('/api/agy-swarm/view', provider, (board, request) => {
         try {
           const view = board.readOverviewView()
@@ -161,9 +164,11 @@ export function registerSwarmHttpRoutes(ctx: Context, provider: SwarmLookupProvi
               const unsubChange = live.onChange(() =>
                 sendEvent('snapshot', live.projectionSummary()),
               )
+              const unsubStage = live.onStageChange((stage) => sendEvent('stage', stage))
               unsubscribe = () => {
                 unsubPost()
                 unsubChange()
+                unsubStage()
               }
               sendEvent('snapshot', live.projectionSummary())
             }

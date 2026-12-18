@@ -17,7 +17,12 @@ export type StreamSessionEvent = Extract<
   SyncSessionEvent,
   {
     readonly type:
-      'stream_open' | 'stream_error' | 'stream_degraded' | 'stream_snapshot' | 'stream_message'
+      | 'stream_open'
+      | 'stream_error'
+      | 'stream_degraded'
+      | 'stream_snapshot'
+      | 'stream_message'
+      | 'stream_stage'
   }
 >
 
@@ -138,6 +143,23 @@ export function reduceStreamEvent(
         return { state: next, effects }
       }
       return { state: withSyncedMeta(base), effects: [{ type: 'notify' }] }
+    }
+
+    case 'stream_stage': {
+      const withLive: SyncSessionState = {
+        ...state,
+        stream: { ...state.stream, status: 'live' },
+      }
+      if (withLive.publicState.status !== 'ready') {
+        return {
+          state: withSyncedMeta({ ...withLive, pendingLiveStage: event.stage }),
+          effects: [{ type: 'notify' }],
+        }
+      }
+      return {
+        state: withUpdatedReadyData(withLive, { stage: event.stage }),
+        effects: [{ type: 'notify' }],
+      }
     }
   }
 }
