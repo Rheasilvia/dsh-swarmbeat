@@ -1,5 +1,10 @@
 import type { Board } from '@host/board'
-import { deriveMemberState, type DecoratedBoardMessage, type SwarmMemberRecord } from '@shared'
+import {
+  deriveMemberState,
+  isNarratorMember,
+  type DecoratedBoardMessage,
+  type SwarmMemberRecord,
+} from '@shared'
 import type {
   ParkOptions,
   ParkResult,
@@ -150,7 +155,7 @@ export async function settleMemberAfterTurn(
       deps.board.transitionMember(member.name, {
         type: 'park',
         since: member.last_read_seq > 0 ? member.last_read_seq : deps.board.head,
-        mentionsOnly: true,
+        mentionsOnly: !isNarratorMember(member),
       })
     }
     return { action: 'parked', bypassed: true }
@@ -202,7 +207,7 @@ export async function settleMemberAfterTurn(
   deps.board.transitionMember(member.name, {
     type: 'park',
     since: member.last_read_seq > 0 ? member.last_read_seq : deps.board.head,
-    mentionsOnly: true,
+    mentionsOnly: !isNarratorMember(member),
   })
   return { action: 'parked' }
 }

@@ -29,6 +29,7 @@ import {
   shouldTrackUnaddressedWorkerPost,
   shouldWarnUnaddressedPost,
 } from './helpers.ts'
+import { collectReadOnlyMentionWarning } from './narrator-guards.ts'
 import {
   applyCoordinatorSuggestPrompt,
   resolveCoordinatorSuggestPrompt,
@@ -346,6 +347,8 @@ export async function executeBoardPost(
   }
   const unreadWarning = collectUnreadMentionWarning(deps.board, deps.wake, actor, posted.seq)
   if (unreadWarning !== null) warnings.push(unreadWarning)
+  const readOnlyWarning = collectReadOnlyMentionWarning(deps.board, actor, input.text)
+  if (readOnlyWarning !== null) warnings.push(readOnlyWarning)
   return { ok: true, seq: posted.seq, warnings, head: deps.board.head }
 }
 

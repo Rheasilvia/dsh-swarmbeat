@@ -1,6 +1,7 @@
 import type { Board } from '@host/board'
 import {
   isMonitorMember,
+  isNarratorMember,
   resolveEffectiveRole,
   type SwarmMemberRecord,
   type SwarmWorkspaceMode,
@@ -217,12 +218,20 @@ export class WorkerSpawner {
     const firstName = added[0]?.name ?? ''
     const baseNote =
       added.length > 1 ? `Added ${String(added.length)} workers.` : `Added ${firstName}.`
+    const narratorNames = added
+      .filter((entry) => isNarratorMember({ name: entry.name }))
+      .map((entry) => entry.name)
+    const narratorNote =
+      narratorNames.length > 0
+        ? ` Read-only observer (${narratorNames.join(', ')}): updates view.json only and cannot call post_message or post [done]; never wait for board posts from it.`
+        : ''
+    const unlockNote = unlockPendingNote
+      ? ' Board tools (read_board, post_message, swarm_wait, stage_artifact) are not available until your next turn: stop calling tools and end this turn with a brief reply to the user—workers must @coordinator to wake you.'
+      : ''
     return {
       ok: true,
       members: added,
-      note: unlockPendingNote
-        ? `${baseNote} Board tools (read_board, post_message, swarm_wait, stage_artifact) are not available until your next turn: stop calling tools and end this turn with a brief reply to the user—workers must @coordinator to wake you.`
-        : baseNote,
+      note: `${baseNote}${narratorNote}${unlockNote}`,
     }
   }
 }

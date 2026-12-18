@@ -270,7 +270,9 @@ const BOARD_TOOL_COMMANDS: {
     mutatesState: true,
     authorize: (actor) => {
       if (!getRoleCapabilities(actor).canPostMessage) {
-        throw new Error('narrator members are read-only on the board and cannot call post_message')
+        throw new Error(
+          'narrator members are read-only on the board and cannot call post_message; write updates to view.json and call swarm_wait instead',
+        )
       }
     },
     execute: (ctx, actor, input) => {

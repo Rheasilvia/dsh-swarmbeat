@@ -3,6 +3,8 @@ import {
   buildHeadHookNotice,
   getRoleCapabilities,
   isCoordinatorMember,
+  isMemberWakeBlocked,
+  isNarratorMember,
   type SwarmMemberRecord,
 } from '@shared'
 import type { SettleTurnResult, StopCheckResult, WakeEngine } from '@host/wake'
@@ -12,6 +14,7 @@ import {
   recordMemberTurnEnd,
   shouldTrackUnaddressedWorkerPost,
 } from './helpers.ts'
+import { buildCoordinatorIdleParkNote } from './narrator-guards.ts'
 import {
   applyCoordinatorSuggestPrompt,
   resolveCoordinatorSuggestPrompt,
@@ -95,8 +98,10 @@ export function executeSwarmWait(
   },
 ): SwarmWaitResult {
   const suggestedPrompt = resolveCoordinatorSuggestPrompt(actor, input.suggest_prompt)
+  const mentionsOnly =
+    input.mentions_only === undefined ? !isNarratorMember(actor) : input.mentions_only !== false
   if (deps.turnState.shouldDeferCoordinatorWait(actor)) {
-    deps.turnState.markDeferredPark(actor.name, input.mentions_only !== false, suggestedPrompt)
+    deps.turnState.markDeferredPark(actor.name, mentionsOnly, suggestedPrompt)
     return buildDeferredWaitResult()
   }
   if (suggestedPrompt !== undefined) deps.turnState.clearDeferredSuggestPrompt(actor.name)
@@ -118,7 +123,7 @@ export function executeSwarmWait(
   }
   const result = deps.wake.park(actor.name, {
     since: input.since,
-    mentionsOnly: input.mentions_only !== false,
+    mentionsOnly,
     bypassWaitCheck: deps.turnState.hasSelfModelSwitch(actor.name),
   })
   if (result.parked) {
@@ -129,6 +134,14 @@ export function executeSwarmWait(
       clearWhenMissing: true,
     })
     deps.turnState.markTurnSuggestPrompt(actor.name, activePrompt != null)
+    const idleNote = isCoordinatorMember(actor)
+      ? buildCoordinatorIdleParkNote(deps.board)
+      : undefined
+    return {
+      ok: true as const,
+      ...result,
+      ...(idleNote !== undefined ? { note: idleNote } : {}),
+    }
   }
   return { ok: true as const, ...result }
 }
@@ -271,9 +284,9 @@ export class TurnStateTracker {
     memberName: string,
     context: PreStepContext,
   ): PreStepOutcome | null {
-    if (deps.isClosed() || deps.board.finished) return null
+    if (deps.isClosed()) return null
     const member = deps.board.member(memberName)
-    if (member === null || member.killed || member.finished) return null
+    if (member === null || isMemberWakeBlocked(member, deps.board.finished)) return null
     const recoveryNoticeText = this.consumeRecoveryNotice(member.name)
     let headHookText: string | undefined
     if (context.step === 1) {
@@ -312,7 +325,7 @@ export class TurnStateTracker {
   ): Promise<SettleTurnResult> {
     if (deps.isClosed()) return { action: 'none' }
     const current = deps.board.member(memberName)
-    if (current === null || current.killed || current.finished || deps.board.finished) {
+    if (current === null || isMemberWakeBlocked(current, deps.board.finished)) {
       return { action: 'none' }
     }
     const bypassParkGuard = options.bypassParkGuard ?? this.hasSelfModelSwitch(memberName)
@@ -327,7 +340,10 @@ export class TurnStateTracker {
         ? { deferredPark: true, deferredMentionsOnly: deferred.mentionsOnly }
         : {}),
     })
-    if (deps.isClosed() || deps.board.finished) return { action: 'none' }
+    const latest = deps.board.member(memberName)
+    if (deps.isClosed() || latest === null || isMemberWakeBlocked(latest, deps.board.finished)) {
+      return { action: 'none' }
+    }
     if (settled.action === 'parked') {
       const waitSince = deps.board.member(memberName)?.wait_since ?? deps.board.head
       if (deferred.suggestPrompt !== null) {

@@ -314,4 +314,116 @@ describe('agent harness and protocol hardening', () => {
     expect(spy).toHaveBeenCalled()
     orch.close()
   })
+
+  it('settles narrator across board.finished, defaults narrator waits to anything, and returns recovery hints on narrator/idle traps', async () => {
+    const { orch } = setupSwarm()
+    const deliverSpy = vi.spyOn(orch.adapter, 'deliverTurn')
+    try {
+      orch.ensureCoordinator({ isRunning: true })
+
+      const addAlpha = await orch.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'alpha',
+        brief: 'Worker task',
+      })
+      expect('note' in addAlpha && addAlpha.note).not.toContain('Read-only observer')
+
+      const addNarrator = await orch.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'narrator',
+        brief: 'Maintain view.json',
+      })
+      expect(addNarrator.ok).toBe(true)
+      expect('note' in addNarrator && addNarrator.note).toMatch(
+        /Read-only observer \(narrator\):.*cannot call post_message.*never wait/i,
+      )
+
+      await orch.settleAfterTurn('coordinator')
+      orch.onTurnEnd('coordinator')
+
+      await expect(orch.executeTool('narrator', 'post_message', { text: 'hi' })).rejects.toThrow(
+        /view\.json.*swarm_wait/i,
+      )
+
+      orch.onTurnStart('narrator')
+      const narratorReadInitial = await orch.executeTool('narrator', 'read_board', { since: 0 })
+      expect(narratorReadInitial.ok).toBe(true)
+      const explicitMentionsWait = await orch.executeTool('narrator', 'swarm_wait', {
+        since: orch.board.head,
+        mentions_only: true,
+      })
+      expect(explicitMentionsWait).toMatchObject({ ok: true, parked: true, mentionsOnly: true })
+      expect(orch.board.member('narrator')?.wake_mode).toBe('mentions')
+
+      orch.onTurnStart('narrator')
+      const defaultNarratorWait = await orch.executeTool('narrator', 'swarm_wait', {
+        since: orch.board.head,
+      })
+      expect(defaultNarratorWait).toMatchObject({ ok: true, parked: true, mentionsOnly: false })
+      expect(orch.board.member('narrator')?.wake_mode).toBe('anything')
+
+      orch.onTurnStart('coordinator')
+      const mentionNarratorPost = await orch.executeTool('coordinator', 'post_message', {
+        text: '@narrator please confirm status',
+      })
+      expect(
+        mentionNarratorPost.warnings.some((w) => /read-only.*cannot call post_message/i.test(w)),
+      ).toBe(true)
+
+      const feedbackPost = await orch.executeTool('coordinator', 'post_message', {
+        text: '@narrator user feedback: keep workstream copy concise',
+      })
+      expect(
+        feedbackPost.warnings.some((w) => /read-only.*cannot call post_message/i.test(w)),
+      ).toBe(false)
+
+      const waitWhileAlphaWorking = await orch.executeTool('coordinator', 'swarm_wait', {
+        since: orch.board.head,
+        mentions_only: true,
+      })
+      expect(waitWhileAlphaWorking).toMatchObject({ ok: true, parked: true })
+      expect(
+        'note' in waitWhileAlphaWorking ? waitWhileAlphaWorking.note : undefined,
+      ).toBeUndefined()
+
+      orch.onTurnStart('alpha')
+      await orch.executeTool('alpha', 'read_board', { since: 0 })
+      await orch.executeTool('alpha', 'post_message', { text: '@coordinator [done] finished' })
+      await orch.executeTool('alpha', 'swarm_wait', { since: orch.board.head, mentions_only: true })
+      orch.onTurnEnd('alpha')
+
+      orch.onTurnStart('coordinator')
+      await orch.executeTool('coordinator', 'read_board', { since: 0 })
+      const waitWhileAllWorkersIdle = await orch.executeTool('coordinator', 'swarm_wait', {
+        since: orch.board.head,
+        mentions_only: true,
+      })
+      expect(waitWhileAllWorkersIdle).toMatchObject({ ok: true, parked: true })
+      expect('note' in waitWhileAllWorkersIdle ? waitWhileAllWorkersIdle.note : '').toMatch(
+        /0 running task workers.*@narrator.*\[done\]/i,
+      )
+
+      orch.onTurnStart('narrator')
+      deliverSpy.mockClear()
+      await orch.executeTool('coordinator', 'post_message', { text: '[done] Swarm completed' })
+      expect(orch.board.finished).toBe(true)
+
+      const firstSettle = await orch.settleAfterTurn('narrator')
+      expect(firstSettle.action).toBe('woke')
+      expect(deliverSpy.mock.calls.some(([member]) => member.name === 'narrator')).toBe(true)
+
+      orch.onTurnStart('narrator')
+      await orch.executeTool('narrator', 'read_board', { since: 2 })
+      const secondSettle = await orch.settleAfterTurn('narrator')
+      expect(secondSettle.action).toBe('parked')
+      orch.onTurnEnd('narrator')
+
+      const narratorAfter = orch.board.member('narrator')!
+      expect(narratorAfter.phase).toBe('waiting')
+      expect(narratorAfter.wake_mode).toBe('anything')
+      expect(narratorAfter.last_read_seq).toBe(orch.board.head)
+    } finally {
+      orch.close()
+    }
+  })
 })

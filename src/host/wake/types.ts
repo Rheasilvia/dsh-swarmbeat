@@ -29,6 +29,7 @@ export type ParkResult =
       readonly parked: true
       readonly since: number
       readonly mentionsOnly: boolean
+      readonly note?: string
     }
   | {
       readonly parked: false
