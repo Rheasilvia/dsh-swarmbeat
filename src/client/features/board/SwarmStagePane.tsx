@@ -10,6 +10,7 @@ import { resolveMemberDisplayRole } from '@client/domain/member-display'
 import { MemberIdentityTag } from '@client/components/MemberAvatar'
 import { cx } from '@client/components/class-names'
 import primitives from '@client/components/primitives.module.css'
+import tokensCss from '@client/components/tokens.module.css'
 import { useBoardActions, useBoardState } from './BoardViewContext.tsx'
 import overviewCss from './SwarmOverviewPane.module.css'
 import css from './SwarmStagePane.module.css'
@@ -84,7 +85,10 @@ export function SwarmStagePane({ t }: SwarmStagePaneProps) {
 
   if (stage.artifacts.length === 0) {
     return (
-      <output className={primitives['emptyBox']} data-testid="swarm-stage-empty">
+      <output
+        className={cx(tokensCss['swarmTokens'], primitives['emptyBox'])}
+        data-testid="swarm-stage-empty"
+      >
         <div>{t('stage.emptyTitle')}</div>
         <div>{t('stage.emptyHint')}</div>
       </output>
@@ -128,7 +132,9 @@ export function SwarmStagePane({ t }: SwarmStagePaneProps) {
   }
 
   return (
-    <div className={cx(primitives['col'], primitives['minW0'], css['root'])}>
+    <div
+      className={cx(tokensCss['swarmTokens'], primitives['col'], primitives['minW0'], css['root'])}
+    >
       <div className={cx(primitives['rowWrap'], primitives['shrink0'], css['bar'])}>
         <div
           className={cx(primitives['row'], primitives['grow'], css['tabs'])}

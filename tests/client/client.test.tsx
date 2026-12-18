@@ -257,7 +257,9 @@ describe('client package', () => {
     tabs[3]!.focus()
     await user.keyboard('{ArrowRight}')
     expect(tabs[4]).toHaveAttribute('aria-selected', 'true')
-    expect(screen.getByTestId('swarm-stage-empty')).toBeInTheDocument()
+    const emptyStage = screen.getByTestId('swarm-stage-empty')
+    expect(emptyStage).toBeInTheDocument()
+    expect(emptyStage.className).toMatch(/swarmTokens/)
 
     tabs[4]!.focus()
     await user.keyboard('{Home}')

@@ -2138,6 +2138,9 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
     expect(stageTab).toHaveAttribute('aria-selected', 'true')
     expect(stageTab).toHaveTextContent('2')
 
+    const stageArtifactTabs = screen.getByRole('tablist', { name: 'Staged artifacts' })
+    expect(stageArtifactTabs.parentElement?.parentElement?.className ?? '').toMatch(/swarmTokens/)
+
     const liveToggle = screen.getByTestId('swarm-stage-live-toggle')
     expect(liveToggle).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByTestId('swarm-stage-file-card')).toHaveTextContent('dist/report.html')

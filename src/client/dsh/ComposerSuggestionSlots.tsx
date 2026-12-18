@@ -13,16 +13,12 @@ import { useSessionSwarmProjection } from './host-state.ts'
 import { withSlotErrorBoundary } from './slots.ts'
 
 type SessionsHook = PropsRuntime<'conversation.input.overlay'>['useSessions']
-type InputHook = <R>(selector: (state: InputState) => R) => R
+type InputHook = PropsRuntime<'conversation.input.overlay'>['useInput']
 
-type OverlaySlotProps = Partial<PropsRuntime<'conversation.input.overlay'>> & {
-  readonly sessionId: string
-}
+type OverlaySlotProps = PropsRuntime<'conversation.input.overlay'>
 
-type LeftSlotProps = Partial<PropsRuntime<'conversation.input.left'>> &
-  PropsLocale<typeof SWARM_LOCALE_NAMESPACE> & {
-    readonly sessionId: string
-  }
+type LeftSlotProps = PropsRuntime<'conversation.input.left'> &
+  PropsLocale<typeof SWARM_LOCALE_NAMESPACE>
 
 interface LatestSuggestionState {
   readonly sessionId: string
@@ -124,15 +120,19 @@ function useComposerSuggestionState(
 }
 
 function hasBoundComposerProps(props: {
+  readonly sessionId?: unknown
   readonly useSessions?: SessionsHook
-  readonly useInput?: PropsRuntime<'conversation.input.overlay'>['useInput']
+  readonly useInput?: InputHook
   readonly inputActions?: InputActions
 }): props is {
+  readonly sessionId: string
   readonly useSessions: SessionsHook
-  readonly useInput: PropsRuntime<'conversation.input.overlay'>['useInput']
+  readonly useInput: InputHook
   readonly inputActions: InputActions
 } {
   return (
+    typeof props.sessionId === 'string' &&
+    props.sessionId.length > 0 &&
     typeof props.useSessions === 'function' &&
     typeof props.useInput === 'function' &&
     props.inputActions !== undefined
@@ -276,7 +276,7 @@ export function createComposerSuggestionOverlaySlot(
         <BoundComposerSuggestion
           sessionId={props.sessionId}
           useSessions={props.useSessions}
-          useInput={props.useInput as InputHook}
+          useInput={props.useInput}
           inputActions={props.inputActions}
           dismissalStore={dismissalStore}
         />
@@ -296,7 +296,7 @@ export function createPromptFillSlot(dismissalStore: PromptSuggestionDismissalSt
         <BoundPromptFill
           sessionId={props.sessionId}
           useSessions={props.useSessions}
-          useInput={props.useInput as InputHook}
+          useInput={props.useInput}
           inputActions={props.inputActions}
           t={props.t}
           dismissalStore={dismissalStore}
