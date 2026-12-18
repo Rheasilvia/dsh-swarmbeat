@@ -137,6 +137,7 @@ export class SwarmOrchestrator {
       resumeLiveMonitorTimers: () => this.monitorTimers.resumeLive(),
       stopAllMonitorTimers: () => this.monitorTimers.stopAll(),
       onActivated: () => this.stageDiscovery.start(),
+      onMemberActivated: (name) => this.stageDiscovery.onMemberActivated(name),
       onSwarmFinished: () => this.stageDiscovery.onSwarmFinished(),
       onMemberTurnEnd: (name) => this.stageDiscovery.onMemberTurnEnd(name),
       clearRecoveryNotices: () => this.turnState.clearRecoveryNotices(),

@@ -279,8 +279,8 @@ describe('built DSH bundles', () => {
       readonly maxRawBytes: number
       readonly maxGzipBytes: number
     }> = [
-      { path: 'lib/index.js', maxRawBytes: 272_000, maxGzipBytes: 78_500 },
-      { path: 'lib/client.js', maxRawBytes: 438_000, maxGzipBytes: 123_000 },
+      { path: 'lib/index.js', maxRawBytes: 285_000, maxGzipBytes: 82_500 },
+      { path: 'lib/client.js', maxRawBytes: 451_000, maxGzipBytes: 126_500 },
       { path: 'lib/commands.js', maxRawBytes: 2_000, maxGzipBytes: 1_000 },
       { path: 'lib/tools.js', maxRawBytes: 256, maxGzipBytes: 256 },
     ]

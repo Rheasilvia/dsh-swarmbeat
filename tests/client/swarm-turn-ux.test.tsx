@@ -1045,10 +1045,17 @@ describe('Swarm turn UX, tail waiting, and reactive input placeholder', () => {
       finished: false,
       prompt_suggestion: { text: 'Review @api test results', seq: 4 },
     })
-    expect(resolvePromptSuggestion(advancedHead, store.getSession('s-1'))).toEqual({
-      text: 'Review @api test results',
+    expect(resolvePromptSuggestion(advancedHead, store.getSession('s-1'))).toBeNull()
+
+    const refreshedSnap = makeActiveSnapshot({
+      head: 6,
+      finished: false,
+      prompt_suggestion: { text: 'Inspect @web report', seq: 6 },
+    })
+    expect(resolvePromptSuggestion(refreshedSnap, store.getSession('s-1'))).toEqual({
+      text: 'Inspect @web report',
       origin: 'coordinator',
-      seq: 4,
+      seq: 6,
     })
 
     const doneSnap = makeActiveSnapshot({
@@ -1121,7 +1128,7 @@ describe('Swarm turn UX, tail waiting, and reactive input placeholder', () => {
     )
 
     const fillButton = screen.getByTestId('swarm-prompt-fill')
-    expect(fillButton).toHaveAccessibleName('Fill suggested prompt: Verify edge cases before merge')
+    expect(fillButton).toHaveAccessibleName('Fill suggestion: Verify edge cases before merge')
     await user.click(fillButton)
     expect(onFill).toHaveBeenCalledWith('Verify edge cases before merge')
 
@@ -1343,8 +1350,28 @@ describe('Swarm turn UX, tail waiting, and reactive input placeholder', () => {
         notifySessionList()
       })
       view.rerender(renderComposer())
+      expect(screen.queryByTestId('swarm-input-suggestion-text')).toBeNull()
+      expect(screen.queryByTestId('swarm-prompt-fill')).toBeNull()
+
+      currentList = {
+        projectionsBySession: {
+          'sess-comp': {
+            values: {
+              agySwarm: makeActiveSnapshot({
+                head: 7,
+                finished: false,
+                prompt_suggestion: { text: 'Verify @api integration diff', seq: 7 },
+              }),
+            },
+          },
+        },
+      }
+      act(() => {
+        notifySessionList()
+      })
+      view.rerender(renderComposer())
       expect(screen.getByTestId('swarm-input-suggestion-text')).toHaveTextContent(
-        'Verify @api diff',
+        'Verify @api integration diff',
       )
 
       act(() => {
@@ -1352,7 +1379,7 @@ describe('Swarm turn UX, tail waiting, and reactive input placeholder', () => {
       })
       const user = userEvent.setup()
       await user.click(screen.getByTestId('swarm-prompt-fill'))
-      expect(setDraft).toHaveBeenLastCalledWith('Verify @api diff')
+      expect(setDraft).toHaveBeenLastCalledWith('Verify @api integration diff')
       expect(document.activeElement).toBe(textbox)
 
       currentList = {

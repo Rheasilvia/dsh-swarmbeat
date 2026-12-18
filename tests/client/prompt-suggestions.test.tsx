@@ -885,6 +885,51 @@ describe('A-02 zero-token parked priority overrides and overview suggestions', (
       getSessionList: () => currentList,
     })
 
+    const overlaySlot = registeredSlots.find(
+      (entry) =>
+        entry.descriptor.name === 'conversation.input.overlay' &&
+        entry.descriptor.id === 'swarmbeat-prompt-suggestion-keybind',
+    )
+    expect(overlaySlot).toBeDefined()
+    expect(
+      registeredSlots.find((entry) => entry.descriptor.name === 'conversation.input.placeholder'),
+    ).toBeUndefined()
+
+    const useSessions = (selector: (list: SessionListSnapshot) => unknown) => selector(currentList)
+    const inputState = {
+      draft: '',
+      attachmentIds: [] as readonly string[],
+      phase: 'plain' as const,
+    }
+    const useInput = (selector: (input: typeof inputState) => unknown) => selector(inputState)
+    const inputActions = { setDraft: vi.fn(), submit: vi.fn() }
+    const overlayView = render(
+      createElement(
+        'main',
+        null,
+        createElement(
+          'div',
+          { 'data-composer-card': '' },
+          createElement(
+            'div',
+            { 'data-composer-overlay': '' },
+            createElement(overlaySlot!.component, {
+              sessionId: 'sess-stopped-a2',
+              useSessions,
+              useInput,
+              inputActions,
+              t: enT,
+            }),
+          ),
+          createElement(
+            'div',
+            { 'data-input-scroll': '' },
+            createElement('textarea', { 'data-composer-input': '' }),
+          ),
+        ),
+      ),
+    )
+
     try {
       await waitFor(() => {
         expect(
@@ -896,20 +941,25 @@ describe('A-02 zero-token parked priority overrides and overview suggestions', (
       const placeholderSlot = registeredSlots.find(
         (entry) => entry.descriptor.name === 'conversation.input.placeholder',
       )!
-      const { container } = render(
+      const { container, unmount } = render(
         createElement(placeholderSlot.component, {
           sessionId: 'sess-stopped-a2',
           matched: { active: true },
-          useSessions: (selector: (list: SessionListSnapshot) => unknown) => selector(currentList),
+          useSessions,
           t: enT,
         }),
       )
-      await waitFor(() => {
-        expect(within(container).getByTestId('swarm-input-suggestion-text')).toHaveTextContent(
-          'Ask @api to resume stopped slice',
-        )
-      })
+      try {
+        await waitFor(() => {
+          expect(within(container).getByTestId('swarm-input-suggestion-text')).toHaveTextContent(
+            'Ask @api to resume stopped slice',
+          )
+        })
+      } finally {
+        unmount()
+      }
     } finally {
+      overlayView.unmount()
       disposeEffects()
     }
   })
