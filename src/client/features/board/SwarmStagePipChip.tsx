@@ -1,5 +1,5 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
-import type { ReactNode, Ref } from 'react'
+import type { CSSProperties, ReactNode, Ref } from 'react'
 import type { StageArtifactView } from '@shared'
 import { cx } from '@client/components/class-names'
 import primitives from '@client/components/primitives.module.css'
@@ -49,6 +49,7 @@ export interface SwarmStagePipChipProps {
   readonly activeArtifact: StageArtifactView
   readonly artifactCount: number
   readonly compact: boolean
+  readonly style?: CSSProperties | undefined
   readonly t: Translate<SwarmLocaleKey>
   readonly onRestore: () => void
   readonly onDock: () => void
@@ -60,6 +61,7 @@ export function SwarmStagePipChip({
   activeArtifact,
   artifactCount,
   compact,
+  style,
   t,
   onRestore,
   onDock,
@@ -77,6 +79,7 @@ export function SwarmStagePipChip({
       aria-label={title}
       data-testid="swarm-stage-pip-chip"
       data-compact={compact ? 'true' : 'false'}
+      style={style}
       className={cx(tokensCss['swarmTokens'], primitives['inlineRow'], css['pipChip'])}
     >
       <span className={cx(primitives['ellipsis'], css['chipTitle'])}>

@@ -12,7 +12,14 @@ export {
   SwarmStagePipWindow,
   type SwarmStagePipWindowProps,
 } from './features/board/SwarmStagePipWindow.tsx'
-export { clampPipGeometry, NARROW_PANE_BREAKPOINT } from './features/board/pip-geometry.ts'
+export {
+  clampPipGeometry,
+  computePipAnchorInset,
+  DEFAULT_PIP_ANCHOR,
+  NARROW_PANE_BREAKPOINT,
+  type PipAnchorInset,
+  type PipHostLayout,
+} from './features/board/pip-geometry.ts'
 export {
   resolveMemberSessionId,
   type SessionTokenUsageEntry,

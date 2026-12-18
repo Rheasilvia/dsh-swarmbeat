@@ -13,7 +13,13 @@ import {
   UI_PREFS_STORAGE_KEY,
 } from '@client/prefs'
 import { createStaticBoardSyncState } from '@client/sync'
-import { SwarmBoardTab, SwarmStagePipWindow } from '@client/ui'
+import {
+  clampPipGeometry,
+  computePipAnchorInset,
+  DEFAULT_PIP_ANCHOR,
+  SwarmBoardTab,
+  SwarmStagePipWindow,
+} from '@client/ui'
 import { SWARM_SCENARIO_FIXTURES } from '@fixtures/swarm-scenarios'
 import { expectNoA11yViolations } from './helpers/a11y-helper.ts'
 import { applyClientPlugin, type SessionListSnapshot } from './helpers/client-slot-harness.ts'
@@ -726,6 +732,13 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
       'utf8',
     )
     expect(pipCss).toMatch(/\.pipAnchored\[data-compact='true'\]\s*\{[^}]*transform:\s*none/u)
+    expect(pipCss).toMatch(
+      /\.pipAnchored,\s*\.pipChip\s*\{[^}]*top:\s*var\(--pip-top,\s*12px\)[^}]*right:\s*var\(--pip-right,\s*12px\)[^}]*z-index:\s*8\b/u,
+    )
+    expect(pipCss).toMatch(/\.pipAnchored\[data-maximized='true'\]\s*\{[^}]*z-index:\s*19\b/u)
+    expect(pipCss).toMatch(
+      /\.pipAnchored\[data-maximized='true'\]\[data-behind-session-panel='true'\]\s*\{[^}]*z-index:\s*8\b/u,
+    )
 
     const storage = createMemoryStorageAdapter()
     const prefsStore = createUiPreferencesStore({ storage })
@@ -1512,6 +1525,158 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
       await expectNoA11yViolations(container)
     } finally {
       harness.disposeEffects()
+    }
+  })
+
+  it('computes safe PiP anchors around DSH docked session panels and clamps drag offsets', () => {
+    expect(computePipAnchorInset(undefined, { width: 380, height: 286 })).toEqual(
+      DEFAULT_PIP_ANCHOR,
+    )
+    expect(
+      computePipAnchorInset(
+        {
+          bounds: { width: 1300, height: 900 },
+          dockedPanel: null,
+          overlayPanelOpen: false,
+          composerHeight: 160,
+        },
+        { width: 380, height: 286 },
+      ),
+    ).toEqual(DEFAULT_PIP_ANCHOR)
+
+    expect(
+      computePipAnchorInset(
+        {
+          bounds: { width: 1300, height: 900 },
+          dockedPanel: { bottom: 180, rightSpan: 340 },
+          overlayPanelOpen: false,
+          composerHeight: 160,
+        },
+        { width: 380, height: 286 },
+      ),
+    ).toEqual({ top: 192, right: 12 })
+
+    expect(
+      computePipAnchorInset(
+        {
+          bounds: { width: 1300, height: 700 },
+          dockedPanel: { bottom: 320, rightSpan: 340 },
+          overlayPanelOpen: false,
+          composerHeight: 160,
+        },
+        { width: 380, height: 286 },
+      ),
+    ).toEqual({ top: 12, right: 352 })
+
+    const clampedUp = clampPipGeometry(
+      { offsetX: 50, offsetY: -300 },
+      { width: 1300, height: 900 },
+      { top: 192, right: 12 },
+    )
+    expect(clampedUp.offsetX).toBe(0)
+    expect(clampedUp.offsetY).toBe(-180)
+  })
+
+  it('avoids docked session panel on window/chip and yields maximized z-index and Escape behind overlay session panel', async () => {
+    const user = userEvent.setup()
+    const storage = createMemoryStorageAdapter()
+    const prefsStore = createUiPreferencesStore({ storage })
+    const activeSnapshot = buildActiveSnapshot()
+    const stageData = makeStageArtifacts(activeSnapshot.swarmId)
+    const syncState = createStaticBoardSyncState({
+      snapshot: activeSnapshot,
+      messages: SWARM_SCENARIO_FIXTURES.stall.messages,
+      graph: SWARM_SCENARIO_FIXTURES.stall.graph,
+      overview: SWARM_SCENARIO_FIXTURES.stall.overview,
+      stage: stageData.stage,
+    })
+    prefsStore.updateStageRuntime(activeSnapshot.swarmId, (cur) => ({ ...cur, open: true }))
+
+    const rectFor = (left: number, top: number, right: number, bottom: number): DOMRect =>
+      ({
+        left,
+        top,
+        right,
+        bottom,
+        width: right - left,
+        height: bottom - top,
+        x: left,
+        y: top,
+        toJSON: () => ({}),
+      }) as DOMRect
+
+    let overlayMounted = false
+    const getBoundingRectSpy = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(function (this: HTMLElement) {
+        if (this.dataset['conversationContent'] === 'true') {
+          return rectFor(0, 0, 1280, 880)
+        }
+        if (this.dataset['sessionPanel'] === 'docked') {
+          return rectFor(930, 12, 1270, 196)
+        }
+        if (this.dataset['composerSeat'] === 'true') {
+          return rectFor(200, 720, 1080, 880)
+        }
+        if (this.dataset['sessionPanel'] === 'overlay') {
+          return overlayMounted ? rectFor(980, 12, 1270, 320) : rectFor(0, 0, 0, 0)
+        }
+        return rectFor(0, 0, 0, 0)
+      })
+
+    try {
+      const HostHarness = ({ overlay }: { readonly overlay: boolean }) => (
+        <div data-conversation-content="true">
+          <aside
+            data-session-panel={overlay ? 'overlay' : 'docked'}
+            aria-label="Session overview"
+          />
+          <div data-composer-seat="true" />
+          <SwarmStagePipWindow
+            syncState={syncState}
+            prefsStore={prefsStore}
+            t={createClientTranslator('en')}
+            fetchImpl={createHtmlFetchMock()}
+          />
+        </div>
+      )
+
+      const view = render(<HostHarness overlay={false} />)
+      const pipWindow = await screen.findByTestId('swarm-stage-pip-window')
+      await waitFor(() => {
+        expect(pipWindow.style.getPropertyValue('--pip-top')).toBe('208px')
+      })
+      expect(pipWindow.style.getPropertyValue('--pip-right')).toBe('12px')
+      expect(pipWindow).not.toHaveAttribute('data-behind-session-panel')
+
+      await user.click(screen.getByTestId('swarm-stage-pip-minimize'))
+      const pipChip = await screen.findByTestId('swarm-stage-pip-chip')
+      expect(pipChip.style.getPropertyValue('--pip-top')).toBe('208px')
+      expect(pipChip.style.getPropertyValue('--pip-right')).toBe('12px')
+
+      await user.click(screen.getByTestId('swarm-stage-pip-expand-chip'))
+      const restoredWindow = await screen.findByTestId('swarm-stage-pip-window')
+      await user.click(screen.getByTestId('swarm-stage-pip-expand'))
+      expect(restoredWindow).toHaveAttribute('data-maximized', 'true')
+
+      overlayMounted = true
+      view.rerender(<HostHarness overlay />)
+      await waitFor(() => {
+        expect(restoredWindow).toHaveAttribute('data-behind-session-panel', 'true')
+      })
+      fireEvent.keyDown(document.body, { key: 'Escape' })
+      expect(restoredWindow).toHaveAttribute('data-maximized', 'true')
+
+      overlayMounted = false
+      view.rerender(<HostHarness overlay={false} />)
+      await waitFor(() => {
+        expect(restoredWindow).not.toHaveAttribute('data-behind-session-panel')
+      })
+      fireEvent.keyDown(document.body, { key: 'Escape' })
+      expect(restoredWindow).not.toHaveAttribute('data-maximized')
+    } finally {
+      getBoundingRectSpy.mockRestore()
+      prefsStore.dispose()
     }
   })
 })

@@ -1,9 +1,9 @@
 .pipAnchored,
 .pipChip {
   position: absolute;
-  top: 12px;
-  right: 12px;
-  z-index: 40;
+  top: var(--pip-top, 12px);
+  right: var(--pip-right, 12px);
+  z-index: 8;
   max-width: calc(100% - 24px);
   border: 1px solid var(--swarm-border-3);
   background: var(--swarm-surface-2);
@@ -27,11 +27,16 @@
 
 .pipAnchored[data-maximized='true'] {
   inset: 12px;
+  z-index: 19;
   width: auto;
   height: auto;
   max-width: none;
   max-height: none;
   transform: none;
+}
+
+.pipAnchored[data-maximized='true'][data-behind-session-panel='true'] {
+  z-index: 8;
 }
 
 .pipAnchored[data-maximized='true'] .dragHandleBar,

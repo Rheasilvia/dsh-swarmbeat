@@ -15,7 +15,12 @@ import {
   type SwarmStagePaneModel,
 } from './SwarmStagePane.tsx'
 import { renderPipButton, SwarmStagePipChip, type PipButtonSpec } from './SwarmStagePipChip.tsx'
-import { formatPipZoomPercent, PIP_ZOOM_STEP_SCALE, toPipCssVars } from './pip-geometry.ts'
+import {
+  formatPipZoomPercent,
+  PIP_ZOOM_STEP_SCALE,
+  toPipAnchorVars,
+  toPipCssVars,
+} from './pip-geometry.ts'
 import { hasStageMessageType } from './stage-content-url.ts'
 import {
   activateStageHost,
@@ -104,6 +109,9 @@ export function SwarmStagePipWindow({
     zoomLabelRef,
     windowElement,
     effectiveGeometry,
+    anchorInset,
+    chipAnchorInset,
+    behindSessionPanel,
     isNarrow,
     narrowExpanded,
     setNarrowExpanded,
@@ -133,7 +141,10 @@ export function SwarmStagePipWindow({
         event.isComposing ||
         event.ctrlKey ||
         event.metaKey ||
-        event.altKey
+        event.altKey ||
+        document.querySelector(
+          '[role="dialog"][aria-modal="true"], [data-session-panel="overlay"]:not([data-session-panel-motion="exit"])',
+        ) !== null
       ) {
         return
       }
@@ -222,6 +233,7 @@ export function SwarmStagePipWindow({
         activeArtifact={activeArtifact}
         artifactCount={artifacts.length}
         compact={isNarrow}
+        style={toPipAnchorVars(chipAnchorInset) as CSSProperties}
         t={t}
         onRestore={handleRestoreFromChip}
         onDock={handleDock}
@@ -230,7 +242,7 @@ export function SwarmStagePipWindow({
     )
   }
 
-  const pipStyle = toPipCssVars(effectiveGeometry) as CSSProperties
+  const pipStyle = toPipCssVars(effectiveGeometry, anchorInset) as CSSProperties
   const narrowPip = !maximized && effectiveGeometry.width <= NARROW_PIP_HEADER_MAX_WIDTH
   const hasOffset = effectiveGeometry.offsetX !== 0 || effectiveGeometry.offsetY !== 0
   const buttons: readonly PipButtonSpec[] = [
@@ -296,6 +308,7 @@ export function SwarmStagePipWindow({
       data-compact={isNarrow ? 'true' : 'false'}
       data-narrow-pip={narrowPip ? 'true' : undefined}
       data-maximized={maximized ? 'true' : undefined}
+      data-behind-session-panel={behindSessionPanel ? 'true' : undefined}
       style={pipStyle}
       className={cx(tokensCss['swarmTokens'], primitives['col'], css['pipAnchored'])}
     >
