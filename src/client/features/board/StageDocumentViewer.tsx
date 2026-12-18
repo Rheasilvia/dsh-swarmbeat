@@ -270,7 +270,7 @@ export function StageDocumentViewer({
       },
       isPdf
         ? { method: 'HEAD' }
-        : { headers: { Range: `bytes=0-${String(MAX_STAGE_TEXT_PREVIEW_BYTES)}` } },
+        : { headers: { Range: `bytes=0-${String(MAX_STAGE_TEXT_PREVIEW_BYTES - 1)}` } },
     )
     return () => controller.abort()
   }, [contentUrl, fetchFn, hasFetchFn, isPdf, key])

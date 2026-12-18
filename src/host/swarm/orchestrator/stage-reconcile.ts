@@ -15,7 +15,7 @@ import {
   type SwarmOverviewView,
   type WorkspaceDescriptor,
 } from '@shared'
-import { checkWorkspaceFileContainment, memberWorkspaceIdOf } from './stage-action.ts'
+import { memberWorkspaceIdOf } from './stage-action.ts'
 import {
   extractStageCandidatesFromPost,
   isLeadingDoneBoardPost,
@@ -88,17 +88,14 @@ function resolveFileTargetInWorkspaces(
   requireExists: boolean,
 ): ResolvedWorkspaceTarget | 'escape' | null {
   for (const { memberName, ws } of candidates) {
+    const inspected = inspectWorkspaceFile(ws.path, relPath, {
+      excludeDirs: excludeDirsFor(ws.path, boardDir),
+    })
+    if (inspected.kind === 'escape' || inspected.kind === 'excluded') return 'escape'
     if (requireExists) {
-      const inspected = inspectWorkspaceFile(ws.path, relPath, {
-        excludeDirs: excludeDirsFor(ws.path, boardDir),
-        requireFile: true,
-      })
-      if (inspected.kind === 'escape' || inspected.kind === 'excluded') return 'escape'
       if (inspected.kind !== 'file' || inspected.size <= 0) continue
-    } else {
-      const check = checkWorkspaceFileContainment(ws.path, relPath, false)
-      if (check === 'escape') return 'escape'
-      if (check !== 'ok') continue
+    } else if (inspected.kind !== 'file' && inspected.kind !== 'missing') {
+      continue
     }
     return {
       member: memberName,
@@ -119,12 +116,10 @@ function filesDifferFromRoot(
 ): boolean {
   const wsCheck = inspectWorkspaceFile(candidateWsPath, relPath, {
     excludeDirs: excludeDirsFor(candidateWsPath, boardDir),
-    requireFile: true,
   })
   if (wsCheck.kind !== 'file' || wsCheck.size <= 0) return false
   const rootCheck = inspectWorkspaceFile(rootDir, relPath, {
     excludeDirs: excludeDirsFor(rootDir, boardDir),
-    requireFile: true,
   })
   if (rootCheck.kind !== 'file') return true
   if (wsCheck.size !== rootCheck.size) return true

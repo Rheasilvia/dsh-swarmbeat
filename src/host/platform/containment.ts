@@ -15,8 +15,6 @@ import { isPathWithin, isSamePath } from './paths.ts'
 export interface WorkspaceInspectOptions {
   readonly excludeDirs?: readonly string[]
   readonly rejectDotSegments?: boolean
-  readonly requireFile?: boolean
-  readonly allowMissing?: boolean
 }
 
 export type WorkspaceFileInspection =
@@ -52,8 +50,18 @@ function tryRealpathNative(targetPath: string): string | null {
   }
 }
 
+const WINDOWS_RESERVED_SEGMENT_PATTERN = /^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)/iu
+
+function hasPathControlChar(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index)
+    if (code <= 0x1f || code === 0x7f) return true
+  }
+  return false
+}
+
 function splitRelativeSegments(relPath: string): readonly string[] | null {
-  if (relPath.includes('\0')) return null
+  if (hasPathControlChar(relPath)) return null
   const unified = relPath.trim().replaceAll('\\', '/')
   if (unified.length === 0 || unified.startsWith('/') || /^[a-zA-Z]:/u.test(unified)) {
     return null
@@ -62,6 +70,14 @@ function splitRelativeSegments(relPath: string): readonly string[] | null {
   for (const part of unified.split('/')) {
     if (part.length === 0 || part === '.') continue
     if (part === '..') return null
+    if (
+      part.includes(':') ||
+      part.endsWith('.') ||
+      part.endsWith(' ') ||
+      WINDOWS_RESERVED_SEGMENT_PATTERN.test(part)
+    ) {
+      return null
+    }
     segments.push(part)
   }
   return segments.length > 0 ? segments : null
@@ -76,7 +92,7 @@ function isWithinExcludedDir(candidatePath: string, excludedRoots: readonly stri
   return false
 }
 
-function canonicalizeExistingAncestor(targetPath: string): string {
+export function canonicalizeExistingAncestor(targetPath: string): string {
   let current = resolve(targetPath)
   const tail: string[] = []
   while (true) {

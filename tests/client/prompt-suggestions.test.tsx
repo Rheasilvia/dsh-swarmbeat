@@ -1258,5 +1258,72 @@ describe('A-02 zero-token parked priority overrides and overview suggestions', (
         { stage: makeStage([art], 8), t: zhT },
       ),
     ).toBeNull()
+
+    const fallbackSnap = makeSnapshot({ head: 4, prompt_suggestion: null })
+    const enFallback = resolvePromptSuggestion(fallbackSnap, store.getSession('s-fb'), { t: enT })!
+    expect(enFallback.origin).toBe('fallback')
+    store.dismiss('s-fb', fallbackSnap, enFallback)
+    expect(
+      resolvePromptSuggestion(
+        makeSnapshot({ head: 6, prompt_suggestion: null }),
+        store.getSession('s-fb'),
+        { t: zhT },
+      ),
+    ).toBeNull()
+    const expandedFallback = resolvePromptSuggestion(
+      makeSnapshot({
+        head: 6,
+        prompt_suggestion: null,
+        members: makeSnapshot().members.map((m) =>
+          m.name === 'web' ? { ...m, state: 'working' as const, paused: false } : m,
+        ),
+      }),
+      store.getSession('s-fb'),
+      { t: enT },
+    )
+    expect(expandedFallback?.origin).toBe('fallback')
+    expect(expandedFallback?.text).toContain('@web')
+    const reopenedFallback = resolvePromptSuggestion(
+      makeSnapshot({ head: 7, round_start_seq: 7, prompt_suggestion: null }),
+      store.getSession('s-fb'),
+      { t: enT },
+    )
+    expect(reopenedFallback?.origin).toBe('fallback')
+
+    const pausedSnap = makeSnapshot({
+      head: 4,
+      prompt_suggestion: null,
+      members: makeSnapshot().members.map((m) =>
+        m.name === 'api' ? { ...m, state: 'waiting' as const, paused: true } : m,
+      ),
+    })
+    const enPaused = resolvePromptSuggestion(pausedSnap, store.getSession('s-paused'), { t: enT })!
+    expect(enPaused.origin).toBe('blocker')
+    store.dismiss('s-paused', pausedSnap, enPaused)
+    expect(
+      resolvePromptSuggestion(
+        makeSnapshot({
+          head: 6,
+          prompt_suggestion: null,
+          members: pausedSnap.members,
+        }),
+        store.getSession('s-paused'),
+        { t: zhT },
+      ),
+    ).toBeNull()
+    expect(
+      resolvePromptSuggestion(
+        makeSnapshot({
+          head: 7,
+          prompt_suggestion: null,
+          members: pausedSnap.members,
+        }),
+        store.getSession('s-paused'),
+        {
+          messages: [makeMessage(7, 'api', '@coordinator [blocked] Need production key')],
+          t: enT,
+        },
+      ),
+    ).toMatchObject({ origin: 'blocker', seq: 7 })
   })
 })

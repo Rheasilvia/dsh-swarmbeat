@@ -1,5 +1,5 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { StageArtifactView } from '@shared'
 import { SlotErrorBoundary } from '@client/components/SlotErrorBoundary'
 import { cx } from '@client/components/class-names'
@@ -213,6 +213,21 @@ export function StageMediaSlot({
   const activeMediaKey = `${active.id}:${String(active.revision)}:${String(activeRetry)}`
   const activeMediaErrored =
     (active.kind === 'audio' || active.kind === 'video') && mediaErrorKey === activeMediaKey
+  const playingRef = useRef(playingArtifactId)
+  const setMediaPlayingRef = useRef(setStageMediaPlaying)
+  useLayoutEffect(() => {
+    playingRef.current = playingArtifactId
+    setMediaPlayingRef.current = setStageMediaPlaying
+  }, [playingArtifactId, setStageMediaPlaying])
+  useEffect(
+    () => () => {
+      const currentPlayingId = playingRef.current
+      if (currentPlayingId !== null) {
+        setMediaPlayingRef.current(currentPlayingId, false)
+      }
+    },
+    [],
+  )
   const mountedMedia = collectMountedMediaArtifacts(artifacts, active, playingArtifactId)
 
   return (

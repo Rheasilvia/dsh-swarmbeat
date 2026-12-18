@@ -135,7 +135,6 @@ export class StageWorkspaceWatcher {
         const excludeDirs = entry.ignoreBoardDir ? [this.boardDir] : []
         const inspected = inspectWorkspaceFile(entry.path, artifact.target, {
           excludeDirs,
-          requireFile: true,
         })
         if (inspected.kind !== 'file' || inspected.size <= 0) continue
         const fileStat = tryStat(inspected.path)
@@ -347,7 +346,6 @@ export class StageWorkspaceWatcher {
       const excludeDirs = entry.ignoreBoardDir ? [this.boardDir] : []
       const inspected = inspectWorkspaceFile(entry.path, relPath, {
         excludeDirs,
-        requireFile: true,
       })
       if (inspected.kind === 'missing') {
         entry.knownStats.delete(relPath)

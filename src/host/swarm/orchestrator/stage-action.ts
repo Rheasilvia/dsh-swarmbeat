@@ -1,7 +1,13 @@
 import { existsSync, lstatSync, statSync, type Stats } from 'node:fs'
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { isAbsolute, relative, resolve } from 'node:path'
 import type { Board } from '@host/board'
-import { canonicalizePath, inspectWorkspaceFile, isPathWithin, isSamePath } from '@host/platform'
+import {
+  canonicalizeExistingAncestor,
+  canonicalizePath,
+  inspectWorkspaceFile,
+  isPathWithin,
+  isSamePath,
+} from '@host/platform'
 import type { WorkspaceManager } from '@host/workspace'
 import {
   createStageArtifactDedupeKey,
@@ -38,31 +44,6 @@ export function memberWorkspaceIdOf(memberName: string, mode: SwarmWorkspaceMode
   return mode === 'inherit' ? 'inherit' : `${mode}:@${memberName.toLowerCase()}`
 }
 
-export function checkWorkspaceFileContainment(
-  workspacePath: string,
-  relativeTarget: string,
-  requireExists = false,
-): 'ok' | 'missing' | 'escape' {
-  const resolvedTarget = resolve(workspacePath, relativeTarget)
-  if (tryLstat(resolvedTarget) !== null) {
-    if (!existsSync(resolvedTarget)) return 'escape'
-    const stat = tryStat(resolvedTarget)
-    if (stat === null || !isPathWithin(workspacePath, resolvedTarget)) return 'escape'
-    if (requireExists && (!stat.isFile() || stat.size <= 0)) return 'missing'
-    return stat.isFile() ? 'ok' : 'escape'
-  }
-  if (requireExists) return 'missing'
-  let ancestor = dirname(resolvedTarget)
-  while (!existsSync(ancestor)) {
-    const parent = dirname(ancestor)
-    if (parent === ancestor) break
-    ancestor = parent
-  }
-  return isSamePath(workspacePath, ancestor) || isPathWithin(workspacePath, ancestor)
-    ? 'ok'
-    : 'escape'
-}
-
 function resolveMemberWorkspace(
   workspaces: WorkspaceManager,
   actor: SwarmMemberRecord,
@@ -84,19 +65,6 @@ function resolveMemberWorkspace(
       owned: false,
     }
   )
-}
-
-function canonicalizeThroughAncestor(targetPath: string): string {
-  let current = resolve(targetPath)
-  const tail: string[] = []
-  while (!existsSync(current)) {
-    const parent = dirname(current)
-    if (parent === current) break
-    tail.push(basename(current))
-    current = parent
-  }
-  const canonicalBase = canonicalizePath(current)
-  return tail.length > 0 ? join(canonicalBase, ...tail.reverse()) : canonicalBase
 }
 
 function stageExcludeDirs(workspacePath: string, boardDir: string): readonly string[] {
@@ -166,7 +134,7 @@ function resolveStageFileInput(
     assertInspectedStageFile(workspace, relPath, boardDir)
     return { workspace, relPath }
   }
-  const canonicalTarget = canonicalizeThroughAncestor(trimmed)
+  const canonicalTarget = canonicalizeExistingAncestor(trimmed)
   const memberCandidates = memberWorkspacesOf(actor)
   const candidates: readonly WorkspaceDescriptor[] =
     memberCandidates.length > 0

@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  canonicalizeExistingAncestor,
   canonicalizePath,
   inspectWorkspaceFile,
   isPathWithin,
@@ -462,6 +463,14 @@ describe('@host/platform fs', () => {
     )
     expect(inspectWorkspaceFile(ws, '.hidden/secret.txt', { rejectDotSegments: false }).kind).toBe(
       'file',
+    )
+    expect(inspectWorkspaceFile(ws, 'CON.png').kind).toBe('escape')
+    expect(inspectWorkspaceFile(ws, 'sub/NUL.txt').kind).toBe('escape')
+    expect(inspectWorkspaceFile(ws, 'sub/file.txt:stream').kind).toBe('escape')
+    expect(inspectWorkspaceFile(ws, 'sub/file. ').kind).toBe('escape')
+    expect(inspectWorkspaceFile(ws, 'sub/file..').kind).toBe('escape')
+    expect(canonicalizeExistingAncestor(join(ws, 'dist', 'dangling-in.txt'))).toBe(
+      join(realpathSync.native(ws), 'dist', 'dangling-in.txt'),
     )
   })
 })

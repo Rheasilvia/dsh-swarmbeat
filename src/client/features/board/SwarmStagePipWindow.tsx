@@ -76,9 +76,13 @@ export function SwarmStagePipWindow({
   useEffect(() => {
     if (swarmId === null || tabRequest?.tab !== 'stage') return
     if (tabRequest.nonce === runtime.lastTabRequestNonce) return
-    activateStageHost(resolvedPrefsStore, swarmId, 'board-tab', {
-      lastTabRequestNonce: tabRequest.nonce,
-    })
+    activateStageHost(
+      resolvedPrefsStore,
+      swarmId,
+      'board-tab',
+      { lastTabRequestNonce: tabRequest.nonce },
+      'stage',
+    )
   }, [resolvedPrefsStore, runtime.lastTabRequestNonce, swarmId, tabRequest])
 
   const pendingBoardStageTabRequest =

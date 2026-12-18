@@ -273,7 +273,6 @@ function missingArtifactResponse(
       const baseInspect = inspectWorkspaceFile(board.workspaceRoot, baseTarget, {
         excludeDirs: excludeDirsForRoot(board.workspaceRoot, board.dir),
         rejectDotSegments: false,
-        requireFile: true,
       })
       if (baseInspect.kind === 'escape' || baseInspect.kind === 'excluded') {
         return jsonError(403, 'stage asset path is not allowed', method)

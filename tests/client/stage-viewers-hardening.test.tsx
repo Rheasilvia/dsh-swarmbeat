@@ -608,7 +608,7 @@ describe('stage viewers, sandbox CSP/caps, PiP layout/perf, and WCAG 2.2 AA hard
       if (urlStr.includes('artifactId=art-big-csv')) {
         return new Response('Col\nVal1\nVal2\npartial', {
           status: 206,
-          headers: { 'Content-Range': 'bytes 0-524288/1048576' },
+          headers: { 'Content-Range': 'bytes 0-524287/1048576' },
         })
       }
       return new Response(null, { status: 404 })
@@ -640,7 +640,7 @@ describe('stage viewers, sandbox CSP/caps, PiP layout/perf, and WCAG 2.2 AA hard
 
     expect(await screen.findByText(/Showing 2 of 2 rows/)).toBeInTheDocument()
     expect(screen.getByText(/File is large/)).toBeInTheDocument()
-    expect(seenRanges.some((r) => r === 'bytes=0-524288')).toBe(true)
+    expect(seenRanges.some((r) => r === 'bytes=0-524287')).toBe(true)
 
     await user.click(
       screen
@@ -1180,5 +1180,35 @@ describe('stage viewers, sandbox CSP/caps, PiP layout/perf, and WCAG 2.2 AA hard
       />,
     )
     await expectNoA11yViolations(statusBar.container)
+  })
+
+  it('clears playingArtifactId when StageMediaSlot unmounts during active playback', async () => {
+    const user = userEvent.setup()
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const swarmId = base.snapshot.swarmId
+    const audioArt = makeArtifact('art-unmount-audio', 'demo.mp3', 'Demo Audio', 'audio', 4, 1)
+    const prefsStore = createUiPreferencesStore({ storage: createMemoryStorageAdapter() })
+    const syncState = createStaticBoardSyncState({
+      snapshot: base.snapshot,
+      messages: base.messages,
+      stage: { swarmId, head: 4, artifacts: [audioArt] },
+    })
+    const { unmount } = render(
+      <SwarmBoardTab
+        syncState={syncState}
+        t={createClientTranslator('en')}
+        prefsStore={prefsStore}
+      />,
+    )
+
+    await user.click(screen.getByRole('tab', { name: /Stage/ }))
+    const audioEl = await screen.findByTestId('swarm-stage-audio')
+    fireEvent.play(audioEl)
+    await waitFor(() => {
+      expect(prefsStore.getStageRuntime(swarmId).playingArtifactId).toBe(audioArt.id)
+    })
+
+    unmount()
+    expect(prefsStore.getStageRuntime(swarmId).playingArtifactId).toBeNull()
   })
 })

@@ -9,7 +9,12 @@ import {
   resolveStageHost,
   UI_PREFS_STORAGE_KEY,
 } from '@client/prefs'
-import { createBoardSyncStore, useBoardSync, type EventSourceLike } from '@client/sync'
+import {
+  createBoardSyncStore,
+  createStaticBoardSyncState,
+  useBoardSync,
+  type EventSourceLike,
+} from '@client/sync'
 import { SwarmBoardTab, SwarmStagePipWindow } from '@client/ui'
 import { SWARM_SCENARIO_FIXTURES } from '@fixtures/swarm-scenarios'
 import { applyClientPlugin, type SessionListSnapshot } from './helpers/client-slot-harness.ts'
@@ -924,6 +929,49 @@ describe('v0.2.0 Client Hardening: SSE pool, single-mount Stage, keystroke perf,
       view.unmount()
     } finally {
       harness.disposeEffects()
+    }
+  })
+
+  it('commits activeTab stage when SwarmStagePipWindow consumes a stage tabRequest over another active tab', async () => {
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const swarmId = base.snapshot.swarmId
+    const artifact = makeArtifact('art-tab-req', 'graph.png', {
+      title: 'Live Graph',
+      kind: 'image',
+    })
+    const prefsStore = createUiPreferencesStore({ storage: createMemoryStorageAdapter() })
+    prefsStore.setSwarmActiveTab(swarmId, 'board')
+    expect(prefsStore.getSnapshot().swarms[swarmId]?.activeTab).toBe('board')
+
+    const t = createClientTranslator('en')
+    const baseSync = createStaticBoardSyncState({
+      snapshot: base.snapshot,
+      messages: base.messages,
+      stage: { swarmId, head: 4, artifacts: [artifact] },
+    })
+    if (baseSync.status !== 'ready') throw new Error('Expected ready sync state')
+
+    const view = render(
+      <SwarmStagePipWindow
+        syncState={{
+          ...baseSync,
+          tabRequest: { tab: 'stage', nonce: 42 },
+        }}
+        containerWidth={1024}
+        t={t}
+        prefsStore={prefsStore}
+      />,
+    )
+
+    try {
+      await waitFor(() => {
+        const state = prefsStore.getSnapshot()
+        expect(state.swarms[swarmId]?.stageHost).toBe('board-tab')
+        expect(state.swarms[swarmId]?.activeTab).toBe('stage')
+        expect(prefsStore.getStageRuntime(swarmId).lastTabRequestNonce).toBe(42)
+      })
+    } finally {
+      view.unmount()
     }
   })
 })

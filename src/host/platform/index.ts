@@ -1,4 +1,5 @@
 export {
+  canonicalizeExistingAncestor,
   inspectWorkspaceFile,
   openContainedFile,
   type WorkspaceFileInspection,

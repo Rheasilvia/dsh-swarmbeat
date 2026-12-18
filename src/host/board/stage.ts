@@ -114,7 +114,6 @@ function isArtifactReleased(
   return (
     inspectWorkspaceFile(workspaceRoot, artifact.target, {
       excludeDirs,
-      requireFile: true,
     }).kind !== 'file'
   )
 }

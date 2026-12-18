@@ -130,7 +130,7 @@ function handleComposerSuggestionKeyDown(
   if (event.key === 'Escape') {
     if (event.ctrlKey || event.metaKey || event.altKey) return
     event.preventDefault()
-    dismissalStore.dismiss(latest.sessionId, latest.snapshot, suggestion)
+    dismissalStore.dismiss(latest.sessionId, latest.snapshot, suggestion, latest.context)
   }
 }
 
