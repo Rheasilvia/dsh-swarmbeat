@@ -8,7 +8,11 @@ import { cx } from '@client/components/class-names'
 import { SlotErrorBoundary } from '@client/components/SlotErrorBoundary'
 import primitives from '@client/components/primitives.module.css'
 import tokensCss from '@client/components/tokens.module.css'
-import type { BoardSyncState, SwarmBoardViewTab } from '@client/state/board-sync'
+import {
+  SWARM_BOARD_VIEW_TABS,
+  type BoardSyncState,
+  type SwarmBoardViewTab,
+} from '@client/state/board-sync'
 import type { UiPreferencesStore } from '@client/state/preferences'
 import { SwarmGraphPanel } from '@client/features/graph/SwarmGraphPanel'
 import { BoardViewProvider } from './BoardViewContext.tsx'
@@ -32,8 +36,6 @@ export interface SwarmBoardTabProps {
   readonly onRetry?: () => void
   readonly onOpenWorkerChat?: (member: SwarmMemberView) => void
 }
-
-const TAB_ORDER: readonly SwarmBoardViewTab[] = ['board', 'members', 'graph', 'overview', 'stage']
 
 function renderSyncFallback(
   syncState: Exclude<BoardSyncState, ReadyBoardSyncState>,
@@ -148,17 +150,17 @@ function SwarmBoardReadyView({
   function handleTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, currentIndex: number): void {
     let nextIndex: number | null = null
     if (event.key === 'ArrowRight') {
-      nextIndex = (currentIndex + 1) % TAB_ORDER.length
+      nextIndex = (currentIndex + 1) % SWARM_BOARD_VIEW_TABS.length
     } else if (event.key === 'ArrowLeft') {
-      nextIndex = (currentIndex - 1 + TAB_ORDER.length) % TAB_ORDER.length
+      nextIndex = (currentIndex - 1 + SWARM_BOARD_VIEW_TABS.length) % SWARM_BOARD_VIEW_TABS.length
     } else if (event.key === 'Home') {
       nextIndex = 0
     } else if (event.key === 'End') {
-      nextIndex = TAB_ORDER.length - 1
+      nextIndex = SWARM_BOARD_VIEW_TABS.length - 1
     }
     if (nextIndex === null) return
     event.preventDefault()
-    const targetTab = TAB_ORDER[nextIndex]
+    const targetTab = SWARM_BOARD_VIEW_TABS[nextIndex]
     if (targetTab === undefined) return
     selectTab(targetTab)
     tabRefs.current[targetTab]?.focus()
@@ -254,7 +256,7 @@ function SwarmBoardReadyView({
           role="tablist"
           aria-label={t('board.title')}
         >
-          {TAB_ORDER.map((tabId, index) => {
+          {SWARM_BOARD_VIEW_TABS.map((tabId, index) => {
             const selected = activeTab === tabId
             const label = t(`board.tabs.${tabId}`)
             const count =
@@ -309,45 +311,6 @@ function SwarmBoardReadyView({
         </div>
 
         <div
-          id={`${baseId}-panel-members`}
-          role="tabpanel"
-          aria-labelledby={`${baseId}-tab-members`}
-          hidden={activeTab !== 'members'}
-          className={cx(primitives['col'], primitives['grow'], css['panel'])}
-        >
-          {activeTab === 'members' ? (
-            <div className={cx(primitives['grow'], css['panelScroll'])}>
-              <SwarmMembersPane t={t} />
-            </div>
-          ) : null}
-        </div>
-
-        <div
-          id={`${baseId}-panel-graph`}
-          role="tabpanel"
-          aria-labelledby={`${baseId}-tab-graph`}
-          hidden={activeTab !== 'graph'}
-          className={cx(primitives['col'], primitives['grow'], css['panel'])}
-        >
-          {activeTab === 'graph' ? (
-            <div className={cx(primitives['grow'], css['panelScroll'])}>
-              <SwarmGraphPanel
-                snapshot={snapshot}
-                messages={messages}
-                graph={graph}
-                overview={
-                  syncState.data.overview.status === 'ready' ? syncState.data.overview.view : null
-                }
-                {...(prefsStore !== undefined ? { prefsStore } : {})}
-                t={t}
-                onJumpToBoardSeq={actions.jumpSeq}
-                onFilterBoardAgent={filterAgent}
-              />
-            </div>
-          ) : null}
-        </div>
-
-        <div
           id={`${baseId}-panel-overview`}
           role="tabpanel"
           aria-labelledby={`${baseId}-tab-overview`}
@@ -381,6 +344,45 @@ function SwarmBoardReadyView({
                   {...(fetchImpl !== undefined ? { fetchImpl } : {})}
                 />
               </SlotErrorBoundary>
+            </div>
+          ) : null}
+        </div>
+
+        <div
+          id={`${baseId}-panel-graph`}
+          role="tabpanel"
+          aria-labelledby={`${baseId}-tab-graph`}
+          hidden={activeTab !== 'graph'}
+          className={cx(primitives['col'], primitives['grow'], css['panel'])}
+        >
+          {activeTab === 'graph' ? (
+            <div className={cx(primitives['grow'], css['panelScroll'])}>
+              <SwarmGraphPanel
+                snapshot={snapshot}
+                messages={messages}
+                graph={graph}
+                overview={
+                  syncState.data.overview.status === 'ready' ? syncState.data.overview.view : null
+                }
+                {...(prefsStore !== undefined ? { prefsStore } : {})}
+                t={t}
+                onJumpToBoardSeq={actions.jumpSeq}
+                onFilterBoardAgent={filterAgent}
+              />
+            </div>
+          ) : null}
+        </div>
+
+        <div
+          id={`${baseId}-panel-members`}
+          role="tabpanel"
+          aria-labelledby={`${baseId}-tab-members`}
+          hidden={activeTab !== 'members'}
+          className={cx(primitives['col'], primitives['grow'], css['panel'])}
+        >
+          {activeTab === 'members' ? (
+            <div className={cx(primitives['grow'], css['panelScroll'])}>
+              <SwarmMembersPane t={t} />
             </div>
           ) : null}
         </div>

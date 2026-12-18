@@ -182,7 +182,7 @@ describe('client package', () => {
     expect(within(zhRegion).getByText('已完成')).toBeInTheDocument()
   })
 
-  it('supports keyboard tab navigation across Board, Members, Graph, and Overview with read-only controls', async () => {
+  it('supports keyboard tab navigation across Board, Overview, Stage, Graph, and Members with read-only controls', async () => {
     const user = userEvent.setup()
     const onOpenWorkerChat = vi.fn<(member: SwarmMemberView) => void>()
     const fixture = SWARM_SCENARIO_FIXTURES.default
@@ -202,6 +202,13 @@ describe('client package', () => {
 
     const tabs = screen.getAllByRole('tab')
     expect(tabs).toHaveLength(5)
+    expect(tabs.map((el) => el.getAttribute('aria-label'))).toEqual([
+      'Board',
+      'Overview',
+      'Stage',
+      'Graph',
+      'Members',
+    ])
     expect(tabs[0]).toHaveAttribute('aria-selected', 'true')
 
     expect(screen.queryByRole('textbox', { name: /post|send|compose|reply/i })).toBeNull()
@@ -236,30 +243,30 @@ describe('client package', () => {
     tabs[0]!.focus()
     await user.keyboard('{ArrowRight}')
     expect(tabs[1]).toHaveAttribute('aria-selected', 'true')
-    const workerButton = screen.getByRole('button', { name: /@api/ })
-    await user.click(workerButton)
-    expect(onOpenWorkerChat).toHaveBeenCalledTimes(1)
-    expect(onOpenWorkerChat.mock.calls[0]?.[0]?.name).toBe('api')
+    expect(screen.getByText(fixture.overview!.headline)).toBeInTheDocument()
 
     tabs[1]!.focus()
     await user.keyboard('{ArrowRight}')
     expect(tabs[2]).toHaveAttribute('aria-selected', 'true')
+    const emptyStage = screen.getByTestId('swarm-stage-empty')
+    expect(emptyStage).toBeInTheDocument()
+    expect(emptyStage.className).toMatch(/swarmTokens/)
+
+    tabs[2]!.focus()
+    await user.keyboard('{ArrowRight}')
+    expect(tabs[3]).toHaveAttribute('aria-selected', 'true')
     const graphNode = screen.getByTestId('swarm-graph-node-coordinator')
     await user.hover(graphNode)
     expect(graphNode.dataset['active']).toBe('true')
     await user.unhover(graphNode)
 
-    tabs[2]!.focus()
-    await user.keyboard('{ArrowRight}')
-    expect(tabs[3]).toHaveAttribute('aria-selected', 'true')
-    expect(screen.getByText(fixture.overview!.headline)).toBeInTheDocument()
-
     tabs[3]!.focus()
     await user.keyboard('{ArrowRight}')
     expect(tabs[4]).toHaveAttribute('aria-selected', 'true')
-    const emptyStage = screen.getByTestId('swarm-stage-empty')
-    expect(emptyStage).toBeInTheDocument()
-    expect(emptyStage.className).toMatch(/swarmTokens/)
+    const workerButton = screen.getByRole('button', { name: /@api/ })
+    await user.click(workerButton)
+    expect(onOpenWorkerChat).toHaveBeenCalledTimes(1)
+    expect(onOpenWorkerChat.mock.calls[0]?.[0]?.name).toBe('api')
 
     tabs[4]!.focus()
     await user.keyboard('{Home}')
