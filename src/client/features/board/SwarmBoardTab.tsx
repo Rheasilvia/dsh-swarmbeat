@@ -91,7 +91,7 @@ function renderSyncFallback(
 }
 
 export function SwarmBoardTab(props: SwarmBoardTabProps) {
-  const { syncState, initialTab = 'board', t, onRetry, ...rest } = props
+  const { syncState, initialTab = 'overview', t, onRetry, ...rest } = props
   const rootClass = cx(
     tokensCss['swarmTokens'],
     primitives['col'],
@@ -187,6 +187,9 @@ function SwarmBoardReadyView({
       : syncState.refreshError !== undefined
         ? syncState.refreshError.message
         : t('board.sync.degraded')
+
+  const panelClass = cx(primitives['col'], primitives['grow'], css['panel'])
+  const scrollClass = cx(primitives['grow'], css['panelScroll'])
 
   return (
     <BoardViewProvider state={state} actions={actions}>
@@ -301,27 +304,27 @@ function SwarmBoardReadyView({
         </div>
 
         <div
-          id={`${baseId}-panel-board`}
-          role="tabpanel"
-          aria-labelledby={`${baseId}-tab-board`}
-          hidden={activeTab !== 'board'}
-          className={cx(primitives['col'], primitives['grow'], css['panel'])}
-        >
-          {activeTab === 'board' ? <SwarmBoardFeed t={t} /> : null}
-        </div>
-
-        <div
           id={`${baseId}-panel-overview`}
           role="tabpanel"
           aria-labelledby={`${baseId}-tab-overview`}
           hidden={activeTab !== 'overview'}
-          className={cx(primitives['col'], primitives['grow'], css['panel'])}
+          className={panelClass}
         >
           {activeTab === 'overview' ? (
-            <div className={cx(primitives['grow'], css['panelScroll'])}>
+            <div className={scrollClass}>
               <SwarmOverviewPane t={t} />
             </div>
           ) : null}
+        </div>
+
+        <div
+          id={`${baseId}-panel-board`}
+          role="tabpanel"
+          aria-labelledby={`${baseId}-tab-board`}
+          hidden={activeTab !== 'board'}
+          className={panelClass}
+        >
+          {activeTab === 'board' ? <SwarmBoardFeed t={t} /> : null}
         </div>
 
         <div
@@ -329,10 +332,10 @@ function SwarmBoardReadyView({
           role="tabpanel"
           aria-labelledby={`${baseId}-tab-stage`}
           hidden={activeTab !== 'stage'}
-          className={cx(primitives['col'], primitives['grow'], css['panel'])}
+          className={panelClass}
         >
           {activeTab === 'stage' ? (
-            <div className={cx(primitives['col'], primitives['grow'], css['panelScroll'])}>
+            <div className={cx(primitives['col'], scrollClass)}>
               <SlotErrorBoundary
                 fallbackText={t('slot.errorFallback')}
                 retryLabel={t('slot.retry')}
@@ -353,10 +356,10 @@ function SwarmBoardReadyView({
           role="tabpanel"
           aria-labelledby={`${baseId}-tab-graph`}
           hidden={activeTab !== 'graph'}
-          className={cx(primitives['col'], primitives['grow'], css['panel'])}
+          className={panelClass}
         >
           {activeTab === 'graph' ? (
-            <div className={cx(primitives['grow'], css['panelScroll'])}>
+            <div className={scrollClass}>
               <SwarmGraphPanel
                 snapshot={snapshot}
                 messages={messages}
@@ -378,10 +381,10 @@ function SwarmBoardReadyView({
           role="tabpanel"
           aria-labelledby={`${baseId}-tab-members`}
           hidden={activeTab !== 'members'}
-          className={cx(primitives['col'], primitives['grow'], css['panel'])}
+          className={panelClass}
         >
           {activeTab === 'members' ? (
-            <div className={cx(primitives['grow'], css['panelScroll'])}>
+            <div className={scrollClass}>
               <SwarmMembersPane t={t} />
             </div>
           ) : null}

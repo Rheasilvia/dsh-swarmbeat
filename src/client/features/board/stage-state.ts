@@ -12,9 +12,15 @@ export function activateStageHost(
   host: StageHostMode,
   patch?: Partial<StageSwarmRuntime>,
 ): void {
+  const tab = prefsStore.getSnapshot().swarms[swarmId]?.activeTab
+  const prior =
+    host === 'board-tab' && tab !== undefined && tab !== 'stage'
+      ? { priorBoardTab: tab }
+      : undefined
   prefsStore.setStagePrefs({ host })
   prefsStore.updateStageRuntime(swarmId, (cur) => ({
     ...cur,
+    ...prior,
     open: true,
     minimized: false,
     userClosed: false,

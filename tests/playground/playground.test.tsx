@@ -58,17 +58,17 @@ describe('SwarmPlaygroundWorkbench and playground preferences', () => {
 
     await user.click(screen.getByRole('button', { name: /Fork/i }))
     expect(
-      screen.getByRole('heading', { name: SWARM_SCENARIO_FIXTURES.fork.snapshot.title }),
+      screen.getByRole('heading', { name: SWARM_SCENARIO_FIXTURES.fork.snapshot.title, level: 2 }),
     ).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: /Quota/i }))
     expect(
-      screen.getByRole('heading', { name: SWARM_SCENARIO_FIXTURES.quota.snapshot.title }),
+      screen.getByRole('heading', { name: SWARM_SCENARIO_FIXTURES.quota.snapshot.title, level: 2 }),
     ).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: /Stall/i }))
     expect(
-      screen.getByRole('heading', { name: SWARM_SCENARIO_FIXTURES.stall.snapshot.title }),
+      screen.getByRole('heading', { name: SWARM_SCENARIO_FIXTURES.stall.snapshot.title, level: 2 }),
     ).toBeInTheDocument()
     const stallWaitingTail = screen.getByTestId('swarm-turn-tail-waiting')
     expect(stallWaitingTail).toBeVisible()
@@ -120,7 +120,7 @@ describe('SwarmPlaygroundWorkbench and playground preferences', () => {
     expect(document.documentElement.lang).toBe('zh')
     await user.click(screen.getByRole('button', { name: /Fork/i }))
     expect(
-      screen.getByRole('heading', { name: SWARM_SCENARIO_FIXTURES.fork.snapshot.title }),
+      screen.getByRole('heading', { name: SWARM_SCENARIO_FIXTURES.fork.snapshot.title, level: 2 }),
     ).toBeInTheDocument()
   })
 
@@ -412,7 +412,7 @@ describe('SwarmPlaygroundWorkbench and playground preferences', () => {
 
     await user.click(screen.getByTestId('swarm-status-stage-pip'))
     expect(screen.getByTestId('swarm-stage-pip-window')).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: 'Board' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getAllByTestId('swarm-stage-pane')).toHaveLength(1)
 
     await expectNoA11yViolations(rendered.container)

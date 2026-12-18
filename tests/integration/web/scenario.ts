@@ -208,6 +208,8 @@ export async function review(page: Page, model: Provider, record: Evidence) {
   assert(await button('@commands waiting').isVisible())
   model.idle()
   await button('Open Swarm Board').click()
+  await tab('Overview').and(page.locator('[aria-selected="true"]')).waitFor()
+  await tab('Board').click()
   const post = (seq: number) => board.locator('article[data-seq="' + seq + '"]')
   await post(4).getByText(progress).waitFor()
   await expectActivity(page)
@@ -427,6 +429,7 @@ export async function history(page: Page, model: Provider, record: Evidence) {
   assert.equal(reopened.tools.filter((t) => t === 'swarm').length, 1)
   await button('/swarmit').nth(1).click()
   await board.waitFor()
+  await view(page).tab('Board').click()
   const followToggle = board.getByRole('button', { name: /^(Following|Follow paused)$/ })
   await followToggle.waitFor()
   if ((await followToggle.getAttribute('aria-pressed')) === 'false') {

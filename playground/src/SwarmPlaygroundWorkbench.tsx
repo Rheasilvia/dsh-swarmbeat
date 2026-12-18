@@ -147,7 +147,7 @@ export function SwarmPlaygroundWorkbench({
     [activePgStore, activeUiStore, scenario],
   )
 
-  const handleOpenBoard = useCallback(() => selectBoardTab('board'), [selectBoardTab])
+  const handleOpenBoard = useCallback(() => selectBoardTab('overview'), [selectBoardTab])
   const handleOpenStagePip = useCallback(() => {
     const swarmId = SWARM_SCENARIO_FIXTURES[scenario].snapshot.swarmId
     activeUiStore.setStagePrefs({ host: 'pip' })

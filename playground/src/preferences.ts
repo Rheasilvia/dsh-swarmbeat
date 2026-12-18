@@ -70,7 +70,7 @@ export function createPlaygroundPreferencesStore(
       scenario: options.defaults?.scenario ?? 'default',
       overviewMode: options.defaults?.overviewMode ?? 'live',
       syncMode: options.defaults?.syncMode ?? 'ready',
-      boardTab: options.defaults?.boardTab ?? 'board',
+      boardTab: options.defaults?.boardTab ?? 'overview',
     }),
     ...(options.storage !== undefined ? { storage: options.storage } : {}),
   })

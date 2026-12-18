@@ -82,7 +82,7 @@ export function useBoardController({
       : `init:${syncState.swarmId}:${initialTab}`
   const rawPersistedTab = prefs.swarms[syncState.swarmId]?.activeTab
   const persistedTab =
-    rawPersistedTab === 'stage' && prefs.stage.host === 'pip' ? 'board' : rawPersistedTab
+    rawPersistedTab === 'stage' && prefs.stage.host === 'pip' ? 'overview' : rawPersistedTab
   const fallbackTab = tabRequest?.tab ?? persistedTab ?? initialTab
 
   const [prevPropTab, setPrevPropTab] = useState(initialTab)
@@ -102,7 +102,7 @@ export function useBoardController({
     setPrevStageHost(prefs.stage.host)
     if (prefs.stage.host === 'pip' && activeTab === 'stage') {
       const targetTab =
-        effectiveRuntime.priorBoardTab !== 'stage' ? effectiveRuntime.priorBoardTab : 'board'
+        effectiveRuntime.priorBoardTab !== 'stage' ? effectiveRuntime.priorBoardTab : 'overview'
       setTabSelection({ base: requestKey, tab: targetTab })
       activeTab = targetTab
     } else if (prefs.stage.host === 'board-tab' && effectiveRuntime.open && activeTab !== 'stage') {
@@ -112,14 +112,16 @@ export function useBoardController({
   }
 
   const activeTabRef = useRef<SwarmBoardViewTab>(activeTab)
-  const lastNonStageTabRef = useRef<SwarmBoardViewTab>(activeTab !== 'stage' ? activeTab : 'board')
+  const lastNonStageTabRef = useRef<SwarmBoardViewTab>(
+    activeTab !== 'stage' ? activeTab : 'overview',
+  )
   const lastHandledRequestKeyRef = useRef<string | null>(null)
   const prevSwarmForTabRef = useRef<string>(syncState.swarmId)
 
   useLayoutEffect(() => {
     if (prevSwarmForTabRef.current !== syncState.swarmId) {
       prevSwarmForTabRef.current = syncState.swarmId
-      lastNonStageTabRef.current = activeTab !== 'stage' ? activeTab : 'board'
+      lastNonStageTabRef.current = activeTab !== 'stage' ? activeTab : 'overview'
     } else if (activeTab !== 'stage') {
       lastNonStageTabRef.current = activeTab
     }

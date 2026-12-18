@@ -51,6 +51,7 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
           graph: base.graph,
           overview: base.overview,
         })}
+        initialTab="board"
         t={createClientTranslator('en')}
       />,
     )
@@ -108,6 +109,7 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
           graph: base.graph,
           overview: base.overview,
         })}
+        initialTab="board"
         t={createClientTranslator('en')}
       />,
     )
@@ -176,6 +178,7 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
           graph: fixture.graph,
           overview: fixture.overview,
         })}
+        initialTab="board"
         prefsStore={prefsStore}
         t={createClientTranslator('en')}
       />,
@@ -194,6 +197,7 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
           graph: fixture.graph,
           overview: fixture.overview,
         })}
+        initialTab="board"
         prefsStore={prefsStore}
         t={createClientTranslator('en')}
       />,
@@ -225,9 +229,9 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
     )
 
     await expectNoA11yViolations(container)
-    await user.click(screen.getByRole('tab', { name: 'Members' }))
+    await user.click(screen.getByRole('tab', { name: 'Board' }))
     await expectNoA11yViolations(container)
-    await user.click(screen.getByRole('tab', { name: 'Overview' }))
+    await user.click(screen.getByRole('tab', { name: 'Members' }))
     await expectNoA11yViolations(container)
   })
 
@@ -253,6 +257,7 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
           graph: base.graph,
           overview: base.overview,
         })}
+        initialTab="board"
         t={createClientTranslator('en')}
       />,
     )
@@ -503,6 +508,7 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
           graph: base.graph,
           overview: base.overview,
         })}
+        initialTab="board"
         t={createClientTranslator('en')}
       />,
     )
@@ -533,6 +539,7 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
           graph: base.graph,
           overview: base.overview,
         })}
+        initialTab="board"
         t={createClientTranslator('en')}
       />,
     )
@@ -554,6 +561,7 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
           graph: base.graph,
           overview: base.overview,
         })}
+        initialTab="board"
         t={createClientTranslator('en')}
       />,
     )
@@ -652,8 +660,12 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
       overview: base.overview,
     })
 
-    const first = render(<SwarmBoardTab syncState={syncState} t={createClientTranslator('en')} />)
-    const second = render(<SwarmBoardTab syncState={syncState} t={createClientTranslator('en')} />)
+    const first = render(
+      <SwarmBoardTab syncState={syncState} initialTab="board" t={createClientTranslator('en')} />,
+    )
+    const second = render(
+      <SwarmBoardTab syncState={syncState} initialTab="board" t={createClientTranslator('en')} />,
+    )
 
     const symbols = Array.from(document.body.querySelectorAll('symbol[id^="swarmbeat-bee-"]'))
     expect(symbols.map((el) => el.id).sort()).toEqual([
@@ -1308,6 +1320,7 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
           graph: base.graph,
           overview: base.overview,
         })}
+        initialTab="board"
         t={createClientTranslator('en')}
         onOpenWorkerChat={vi.fn()}
       />,

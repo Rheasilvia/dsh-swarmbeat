@@ -13,5 +13,5 @@ it('shows an empty board, active collaboration and a finished session for visual
   expect(screen.getByTestId('swarm-session-section')).toHaveTextContent('API & Web Delivery')
   await expectNoA11yViolations(container)
   await userEvent.setup().click(screen.getByRole('button', { name: 'Open Swarm Board' }))
-  expect(screen.getByRole('heading', { name: 'Stall Recovery Drill' })).toBeVisible()
+  expect(screen.getByRole('heading', { name: 'Stall Recovery Drill', level: 2 })).toBeVisible()
 })

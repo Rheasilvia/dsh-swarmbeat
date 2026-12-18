@@ -615,7 +615,7 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
 
     expect(screen.getAllByTestId('swarm-stage-pane')).toHaveLength(1)
     expect(screen.getByTestId('swarm-stage-pip-window')).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: 'Board' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true')
     expect(storage.getItem(UI_PREFS_STORAGE_KEY)).toBeTruthy()
 
     const audioTab = screen
@@ -637,10 +637,16 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
 
     await user.click(screen.getByTestId('swarm-stage-pop-out'))
     expect(screen.getByTestId('swarm-stage-pip-window')).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: 'Board' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getAllByTestId('swarm-stage-pane')).toHaveLength(1)
     expect(screen.getByTestId('swarm-stage-audio')).toBeInTheDocument()
     expect(screen.getByTestId('swarm-stage-playing-locked')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('tab', { name: 'Board' }))
+    await user.click(screen.getByTestId('swarm-stage-pip-dock'))
+    expect(screen.getByRole('tab', { name: /Stage/ })).toHaveAttribute('aria-selected', 'true')
+    await user.click(screen.getByTestId('swarm-stage-pop-out'))
+    expect(screen.getByRole('tab', { name: 'Board' })).toHaveAttribute('aria-selected', 'true')
 
     await user.click(screen.getByRole('tab', { name: 'Overview' }))
     const reelRegion = screen.getByRole('region', { name: 'Reel' })

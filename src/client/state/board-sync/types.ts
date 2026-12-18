@@ -6,7 +6,7 @@ import type {
   SwarmProjectionSnapshot,
 } from '@shared'
 
-export const SWARM_BOARD_VIEW_TABS = ['board', 'overview', 'stage', 'graph', 'members'] as const
+export const SWARM_BOARD_VIEW_TABS = ['overview', 'board', 'stage', 'graph', 'members'] as const
 
 export type SwarmBoardViewTab = (typeof SWARM_BOARD_VIEW_TABS)[number]
 

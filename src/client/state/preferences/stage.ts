@@ -125,7 +125,7 @@ export function createDefaultStageRuntime(followLive = true): StageSwarmRuntime 
     open: false,
     minimized: false,
     userClosed: false,
-    priorBoardTab: 'board',
+    priorBoardTab: 'overview',
     followLive,
     selectedArtifactId: null,
     playingArtifactId: null,

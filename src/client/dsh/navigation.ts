@@ -59,7 +59,7 @@ export function createSwarmNavigation(
     readWorkerParent(sessionProjections(list?.getSnapshot()), sessionId)
 
   const openBoard = (swarmId: string): void => {
-    syncStore.requestTab(swarmId, 'board')
+    syncStore.requestTab(swarmId, 'overview')
     sidebarOpener?.(`${SWARM_RESOURCE_PREFIX}${swarmId}`)
   }
 

@@ -232,21 +232,8 @@ describe('sidebar slot tokenUsage adapter', () => {
     try {
       const baselineSubscribers = harness.getSessionSubscriberCount()
       const { rendered } = renderSidebarBoardSlot(harness, fixture.snapshot.swarmId)
-      const boardTab = await within(rendered.container).findByRole('tab', { name: 'Board' })
-      expect(boardTab).toHaveAttribute('aria-selected', 'true')
-
-      expect(harness.getSessionSubscriberCount()).toBe(baselineSubscribers)
-      expect(refreshProjections).not.toHaveBeenCalled()
-
-      await user.click(within(rendered.container).getByRole('tab', { name: 'Members' }))
-      expect(harness.getSessionSubscriberCount()).toBe(baselineSubscribers)
-      expect(refreshProjections).not.toHaveBeenCalled()
-
-      await user.click(within(rendered.container).getByRole('tab', { name: 'Graph' }))
-      expect(harness.getSessionSubscriberCount()).toBe(baselineSubscribers)
-      expect(refreshProjections).not.toHaveBeenCalled()
-
-      await user.click(within(rendered.container).getByRole('tab', { name: 'Overview' }))
+      const overviewTab = await within(rendered.container).findByRole('tab', { name: 'Overview' })
+      expect(overviewTab).toHaveAttribute('aria-selected', 'true')
 
       await waitFor(() => {
         expect(refreshProjections).toHaveBeenCalledTimes(1)
@@ -262,6 +249,14 @@ describe('sidebar slot tokenUsage adapter', () => {
       await waitFor(() => {
         expect(harness.getSessionSubscriberCount()).toBe(baselineSubscribers)
       })
+
+      await user.click(within(rendered.container).getByRole('tab', { name: 'Members' }))
+      expect(harness.getSessionSubscriberCount()).toBe(baselineSubscribers)
+      expect(refreshProjections).toHaveBeenCalledTimes(1)
+
+      await user.click(within(rendered.container).getByRole('tab', { name: 'Graph' }))
+      expect(harness.getSessionSubscriberCount()).toBe(baselineSubscribers)
+      expect(refreshProjections).toHaveBeenCalledTimes(1)
 
       await user.click(within(rendered.container).getByRole('tab', { name: 'Overview' }))
       await waitFor(() => {
@@ -297,10 +292,8 @@ describe('sidebar slot tokenUsage adapter', () => {
 
     try {
       const { rendered } = renderSidebarBoardSlot(harness, fixture.snapshot.swarmId)
-      await within(rendered.container).findByRole('tab', { name: 'Board' })
-      expect(refreshProjections).not.toHaveBeenCalled()
-
-      await user.click(within(rendered.container).getByRole('tab', { name: 'Overview' }))
+      const overviewTab = await within(rendered.container).findByRole('tab', { name: 'Overview' })
+      expect(overviewTab).toHaveAttribute('aria-selected', 'true')
       await waitFor(() => {
         expect(refreshProjections).toHaveBeenCalledTimes(5)
       })
@@ -311,6 +304,8 @@ describe('sidebar slot tokenUsage adapter', () => {
         'sess-verifier-1',
         'sess-narrator-1',
       ])
+      await user.click(within(rendered.container).getByRole('tab', { name: 'Board' }))
+      expect(refreshProjections).toHaveBeenCalledTimes(5)
     } finally {
       fetchSpy.mockRestore()
       harness.disposeEffects()

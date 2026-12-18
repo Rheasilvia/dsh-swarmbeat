@@ -16,7 +16,7 @@ export function resolveNonStagePriorTab(
   storedPrior: SwarmBoardViewTab,
 ): SwarmBoardViewTab {
   if (currentTab !== 'stage') return currentTab
-  return storedPrior !== 'stage' ? storedPrior : 'board'
+  return storedPrior !== 'stage' ? storedPrior : 'overview'
 }
 
 export interface UseStageRuntimeOptions {
@@ -114,7 +114,7 @@ export function syncBoardStageTabState(
       lastHandledRequestKeyRef.current = nextKey
       resolvedPrefsStore.setSwarmActiveTab(swarmId, tabRequest.tab)
       if (tabRequest.tab === 'stage') {
-        const prior = resolveNonStagePriorTab(lastNonStageTabRef.current, 'board')
+        const prior = resolveNonStagePriorTab(lastNonStageTabRef.current, 'overview')
         activateStageHost(resolvedPrefsStore, swarmId, 'board-tab', {
           priorBoardTab: prior,
           lastTabRequestNonce: tabRequest.nonce,
