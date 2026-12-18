@@ -1,6 +1,6 @@
 # Root Composer Prompt Suggestions
 
-Status: ready-for-agent
+Status: implemented
 
 Design approved in [ADR-0028](../adr/0028-role-scoped-prompt-suggestions-and-live-swarm-stage.md). Interactive UI and state-machine prototype captured on branch `test/prototype-stage-and-suggestions` (`322beaa`).
 
