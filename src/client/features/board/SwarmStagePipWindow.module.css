@@ -21,7 +21,6 @@
 }
 
 .pipAnchored[data-compact='true'] {
-  transform: none;
   max-height: min(320px, calc(100% - 24px));
 }
 
@@ -39,8 +38,7 @@
   z-index: 8;
 }
 
-.pipAnchored[data-maximized='true'] .dragHandleBar,
-.pipAnchored[data-compact='true'] .dragHandleBar {
+.pipAnchored[data-maximized='true'] .dragHandleBar {
   cursor: default;
 }
 

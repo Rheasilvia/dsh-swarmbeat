@@ -522,9 +522,12 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
     fireEvent.pointerDown(compactHeader, { pointerId: 9, button: 0, clientX: 200, clientY: 120 })
     fireEvent.pointerMove(compactHeader, { pointerId: 9, clientX: 120, clientY: 170 })
     fireEvent.pointerUp(compactHeader, { pointerId: 9, clientX: 120, clientY: 170 })
+    expect(prefsStore.getSnapshot().stage.pipGeometry.offsetX).toBe(-80)
+    expect(prefsStore.getSnapshot().stage.pipGeometry.offsetY).toBe(50)
+    const compactResetBtn = screen.getByTestId('swarm-stage-pip-reset')
+    await user.click(compactResetBtn)
     expect(prefsStore.getSnapshot().stage.pipGeometry.offsetX).toBe(0)
     expect(prefsStore.getSnapshot().stage.pipGeometry.offsetY).toBe(0)
-    expect(screen.queryByTestId('swarm-stage-pip-reset')).toBeNull()
 
     rerender(
       <SwarmStagePipWindow
@@ -731,7 +734,8 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
       resolve(process.cwd(), 'src/client/features/board/SwarmStagePipWindow.module.css'),
       'utf8',
     )
-    expect(pipCss).toMatch(/\.pipAnchored\[data-compact='true'\]\s*\{[^}]*transform:\s*none/u)
+    expect(pipCss).toMatch(/\.pipAnchored\[data-compact='true'\]\s*\{[^}]*max-height:/u)
+    expect(pipCss).not.toMatch(/\.pipAnchored\[data-compact='true'\]\s*\{[^}]*transform:\s*none/u)
     expect(pipCss).toMatch(
       /\.pipAnchored,\s*\.pipChip\s*\{[^}]*top:\s*var\(--pip-top,\s*12px\)[^}]*right:\s*var\(--pip-right,\s*12px\)[^}]*z-index:\s*8\b/u,
     )

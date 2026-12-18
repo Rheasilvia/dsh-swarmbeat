@@ -1951,4 +1951,100 @@ describe('DSH turn hooks (DeferPark, self-switch bypass, head_hook, and Nudge)',
       'Follow up after done',
     )
   })
+
+  it('clears stale deferredSuggestPrompt when park_guard steers into a newer post without a new suggest_prompt', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-stale-defer-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = setupHookHarness(ctx, ws)
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootHandle = mock.createMockAgent('root-stale-defer')
+    await mock.commands.get('swarmit')!.handler({
+      commandId: 'cmd-stale-defer' as never,
+      agent: rootHandle.agent,
+      rawInput: 'check deploy target',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const orchestrator = ctx.agySwarm.getSwarm('root-stale-defer')!
+    emitTurnStart(rootHandle, 1)
+    await rootHandle.tools
+      .get('swarm')!
+      .execute(
+        { action: 'add', name: 'alpha', brief: 'post blocker' },
+        makeExecCtx(rootHandle.agent).execCtx,
+      )
+    await emitTurnStopping(rootHandle, 1)
+    emitTurnEnd(rootHandle, 1)
+
+    emitTurnStart(rootHandle, 2)
+    await runPreStep(rootHandle, {
+      turn: 2,
+      step: 1,
+      messages: [
+        createUserMessage({
+          content: [{ type: 'text', text: 'check deploy target' }],
+          source: { kind: 'user' },
+        }),
+      ],
+    })
+    const deferSeq = orchestrator.board.head
+    const deferredWait = await rootHandle.tools.get('swarm_wait')!.execute(
+      {
+        since: deferSeq,
+        mentions_only: true,
+        suggest_prompt: 'Check @alpha status',
+      },
+      makeExecCtx(rootHandle.agent).execCtx,
+    )
+    expect(deferredWait).toMatchObject({ ok: true, parked: false, deferred: true })
+
+    const alphaId = mock.activations[0]!.childId!
+    const alphaHandle = mock.agents.get(alphaId)!
+    await alphaHandle.tools
+      .get('post_message')!
+      .execute(
+        { text: '@coordinator [blocked] Need deploy target approval' },
+        makeExecCtx(alphaHandle.agent).execCtx,
+      )
+
+    emitStreamText(rootHandle, 2, 2, 'Waiting for alpha.')
+    await emitTurnStopping(rootHandle, 2)
+    expect(rootHandle.steered.length).toBeGreaterThan(0)
+
+    await rootHandle.tools
+      .get('read_board')!
+      .execute({ since: deferSeq }, makeExecCtx(rootHandle.agent).execCtx)
+    await rootHandle.tools
+      .get('post_message')!
+      .execute(
+        { text: '[blocked] Waiting for user deploy target choice' },
+        makeExecCtx(rootHandle.agent).execCtx,
+      )
+    const parkAfterBlocker = await rootHandle.tools
+      .get('swarm_wait')!
+      .execute(
+        { since: orchestrator.board.head, mentions_only: true },
+        makeExecCtx(rootHandle.agent).execCtx,
+      )
+    expect(parkAfterBlocker).toMatchObject({ ok: true, parked: true })
+    await emitTurnStopping(rootHandle, 2)
+    emitTurnEnd(rootHandle, 2)
+
+    expect(orchestrator.board.projectionSummary().prompt_suggestion).toBeUndefined()
+  })
 })

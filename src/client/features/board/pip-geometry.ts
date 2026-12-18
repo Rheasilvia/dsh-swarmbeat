@@ -13,6 +13,7 @@ export const PIP_ZOOM_STEP_SCALE = 0.16
 export const PIP_EDGE_INSET_PX = 24
 export const PIP_EDGE_GAP_PX = 12
 export const PIP_CHIP_ESTIMATED_HEIGHT_PX = 40
+const COMPACT_PIP_MAX_HEIGHT_PX = 320
 
 export interface PipContainerBounds {
   readonly width: number
@@ -271,11 +272,23 @@ export function clampPipGeometry(
     MIN_PIP_HEIGHT,
     maxAxisForBounds(MAX_PIP_HEIGHT, MIN_PIP_HEIGHT, containerBounds?.height),
   )
+  const renderedHeight =
+    containerBounds !== undefined &&
+    containerBounds.width > 0 &&
+    containerBounds.width < NARROW_PANE_BREAKPOINT
+      ? Math.min(height, COMPACT_PIP_MAX_HEIGHT_PX)
+      : height
   return {
     width,
     height,
     offsetX: clampOffsetAxis(base.offsetX, containerBounds?.width, width, anchor.right, true),
-    offsetY: clampOffsetAxis(base.offsetY, containerBounds?.height, height, anchor.top, false),
+    offsetY: clampOffsetAxis(
+      base.offsetY,
+      containerBounds?.height,
+      renderedHeight,
+      anchor.top,
+      false,
+    ),
   }
 }
 

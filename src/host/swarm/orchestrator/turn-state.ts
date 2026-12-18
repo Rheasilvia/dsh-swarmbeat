@@ -17,7 +17,10 @@ import {
 import { buildCoordinatorIdleParkNote } from './narrator-guards.ts'
 import {
   applyCoordinatorSuggestPrompt,
+  applyDeferredTurnSuggestPrompt,
   resolveCoordinatorSuggestPrompt,
+  resolveDeferredSuggestPrompt,
+  type DeferredParkSnapshot,
 } from './prompt-suggestion.ts'
 import type { SwarmWaitResult } from './tool-outcomes.ts'
 
@@ -52,6 +55,7 @@ interface MemberTurnState {
   deferredPark: boolean
   deferredMentionsOnly: boolean
   deferredSuggestPrompt: string | null
+  deferredParkSeq: number | null
   turnSetSuggestPrompt: boolean
   unaddressedPostSeq: number | null
   unaddressedPostWarnedSeq: number | null
@@ -68,6 +72,7 @@ function emptyTurnState(options: TurnStartOptions = {}): MemberTurnState {
     deferredPark: false,
     deferredMentionsOnly: true,
     deferredSuggestPrompt: null,
+    deferredParkSeq: null,
     turnSetSuggestPrompt: false,
     unaddressedPostSeq: null,
     unaddressedPostWarnedSeq: null,
@@ -101,10 +106,10 @@ export function executeSwarmWait(
   const mentionsOnly =
     input.mentions_only === undefined ? !isNarratorMember(actor) : input.mentions_only !== false
   if (deps.turnState.shouldDeferCoordinatorWait(actor)) {
-    deps.turnState.markDeferredPark(actor.name, mentionsOnly, suggestedPrompt)
+    deps.turnState.markDeferredPark(actor.name, mentionsOnly, suggestedPrompt, deps.board.head)
     return buildDeferredWaitResult()
   }
-  if (suggestedPrompt !== undefined) deps.turnState.clearDeferredSuggestPrompt(actor.name)
+  if (suggestedPrompt !== undefined) deps.turnState.clearDeferredPark(actor.name, true)
   if (
     !deps.turnState.hasSelfModelSwitch(actor.name) &&
     deps.wake.unreadMentions(actor).length === 0
@@ -127,9 +132,9 @@ export function executeSwarmWait(
     bypassWaitCheck: deps.turnState.hasSelfModelSwitch(actor.name),
   })
   if (result.parked) {
-    const deferredPrompt = deps.turnState.deferredParkOf(actor.name).suggestPrompt
+    const deferred = deps.turnState.deferredParkOf(actor.name)
     deps.turnState.clearDeferredPark(actor.name)
-    const activePrompt = suggestedPrompt ?? deferredPrompt
+    const activePrompt = suggestedPrompt ?? resolveDeferredSuggestPrompt(deferred, result.since)
     applyCoordinatorSuggestPrompt(deps.board, actor, activePrompt, result.since, {
       clearWhenMissing: true,
     })
@@ -204,39 +209,38 @@ export class TurnStateTracker {
     )
   }
 
-  markDeferredPark(memberName: string, mentionsOnly: boolean, suggestPrompt?: string): void {
-    const state = this.ensure(memberName)
+  markDeferredPark(
+    name: string,
+    mentionsOnly: boolean,
+    suggestPrompt?: string,
+    seq?: number,
+  ): void {
+    const state = this.ensure(name)
     state.deferredPark = true
     state.deferredMentionsOnly = mentionsOnly
+    state.deferredParkSeq = seq ?? null
     if (suggestPrompt !== undefined) state.deferredSuggestPrompt = suggestPrompt
   }
 
-  clearDeferredPark(memberName: string): void {
+  clearDeferredPark(memberName: string, keepActive = false): void {
     const state = this.states.get(memberName.toLowerCase())
     if (state === undefined) return
-    state.deferredPark = false
+    if (!keepActive) state.deferredPark = false
     state.deferredSuggestPrompt = null
-  }
-
-  clearDeferredSuggestPrompt(memberName: string): void {
-    const state = this.states.get(memberName.toLowerCase())
-    if (state !== undefined) state.deferredSuggestPrompt = null
+    state.deferredParkSeq = null
   }
 
   markTurnSuggestPrompt(memberName: string, set: boolean): void {
     this.ensure(memberName).turnSetSuggestPrompt = set
   }
 
-  deferredParkOf(memberName: string): {
-    readonly active: boolean
-    readonly mentionsOnly: boolean
-    readonly suggestPrompt: string | null
-  } {
+  deferredParkOf(memberName: string): DeferredParkSnapshot {
     const state = this.states.get(memberName.toLowerCase())
     return {
       active: state?.deferredPark === true,
       mentionsOnly: state?.deferredMentionsOnly !== false,
       suggestPrompt: state?.deferredSuggestPrompt ?? null,
+      boardSeq: state?.deferredParkSeq ?? null,
     }
   }
 
@@ -346,15 +350,11 @@ export class TurnStateTracker {
     }
     if (settled.action === 'parked') {
       const waitSince = deps.board.member(memberName)?.wait_since ?? deps.board.head
-      if (deferred.suggestPrompt !== null) {
-        applyCoordinatorSuggestPrompt(deps.board, current, deferred.suggestPrompt, waitSince)
-      } else if (!this.states.get(memberName.toLowerCase())?.turnSetSuggestPrompt) {
-        applyCoordinatorSuggestPrompt(deps.board, current, null, waitSince, {
-          clearWhenMissing: true,
-        })
-      }
+      const explicitInTurn =
+        this.states.get(memberName.toLowerCase())?.turnSetSuggestPrompt === true
+      applyDeferredTurnSuggestPrompt(deps.board, current, deferred, waitSince, explicitInTurn)
     }
-    if (settled.action !== 'woke') this.clearDeferredPark(memberName)
+    this.clearDeferredPark(memberName)
     deps.markFirstTurnUnlockPending(memberName)
     deps.emitStateChanged()
     return settled
@@ -374,10 +374,16 @@ export class TurnStateTracker {
       return { allow: true }
     }
     const wakeGuard = deps.wake.checkStop(memberName)
-    if (!wakeGuard.allow) return wakeGuard
+    if (!wakeGuard.allow) {
+      this.clearDeferredPark(memberName)
+      return wakeGuard
+    }
     if (member !== null) {
       const note = this.consumeUnaddressedPostWarning(deps.board, member)
-      if (note !== null) return { allow: false, unread: [], note, reason: 'unaddressed_post' }
+      if (note !== null) {
+        this.clearDeferredPark(memberName)
+        return { allow: false, unread: [], note, reason: 'unaddressed_post' }
+      }
     }
     return { allow: true }
   }

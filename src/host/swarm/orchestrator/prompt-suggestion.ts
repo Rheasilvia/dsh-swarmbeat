@@ -18,6 +18,38 @@ export function resolveCoordinatorSuggestPrompt(
   return normalizePromptSuggestionText(suggestPrompt)
 }
 
+export interface DeferredParkSnapshot {
+  readonly active: boolean
+  readonly mentionsOnly: boolean
+  readonly suggestPrompt: string | null
+  readonly boardSeq: number | null
+}
+
+export function resolveDeferredSuggestPrompt(
+  deferred: Pick<DeferredParkSnapshot, 'suggestPrompt' | 'boardSeq'>,
+  targetSeq: number,
+): string | null {
+  if (deferred.suggestPrompt === null) return null
+  return deferred.boardSeq === null || deferred.boardSeq === targetSeq
+    ? deferred.suggestPrompt
+    : null
+}
+
+export function applyDeferredTurnSuggestPrompt(
+  board: Board,
+  actor: SwarmMemberRecord,
+  deferred: Pick<DeferredParkSnapshot, 'suggestPrompt' | 'boardSeq'>,
+  waitSince: number,
+  turnSetSuggestPrompt: boolean,
+): void {
+  const valid = resolveDeferredSuggestPrompt(deferred, waitSince)
+  if (valid !== null) {
+    applyCoordinatorSuggestPrompt(board, actor, valid, waitSince)
+  } else if (!turnSetSuggestPrompt) {
+    applyCoordinatorSuggestPrompt(board, actor, null, waitSince, { clearWhenMissing: true })
+  }
+}
+
 export function applyCoordinatorSuggestPrompt(
   board: Board,
   actor: SwarmMemberRecord,
