@@ -17,7 +17,7 @@ export function activateStageHost(
     host === 'board-tab' && tab !== undefined && tab !== 'stage'
       ? { priorBoardTab: tab }
       : undefined
-  prefsStore.setStagePrefs({ host })
+  prefsStore.setSwarmStageHost(swarmId, host)
   prefsStore.updateStageRuntime(swarmId, (cur) => ({
     ...cur,
     ...prior,
@@ -219,9 +219,29 @@ export function reconcileStageRuntime(
     : { ...runtime, initialized: true, followLive: prefsLiveFollow }
   const nextCore = reconcileSelectionCore(seed, artifacts, tabRequest)
   if (!runtime.initialized) {
-    return { ...seed, ...nextCore, unreadArtifactIds: new Set() }
+    const focusId = resolveFocusArtifactId(artifacts, tabRequest, seed.lastTabRequestNonce)
+    const canPreserve =
+      focusId === null &&
+      seed.selectedArtifactId !== null &&
+      artifacts.some((a) => a.id === seed.selectedArtifactId)
+    const preservedId = canPreserve ? seed.selectedArtifactId : nextCore.selectedArtifactId
+    const latestId = pickLatestStageArtifactId(artifacts)
+    const preservedNonLatest = canPreserve && latestId !== null && preservedId !== latestId
+    return {
+      ...seed,
+      ...nextCore,
+      selectedArtifactId: preservedId,
+      followLive: preservedNonLatest ? false : nextCore.followLive,
+      unreadArtifactIds: new Set(),
+    }
   }
   return nextCore === runtime ? runtime : { ...runtime, ...nextCore }
+}
+
+export function clearStagePlayingArtifact(prefsStore: UiPreferencesStore, swarmId: string): void {
+  prefsStore.updateStageRuntime(swarmId, (cur) =>
+    cur.playingArtifactId === null ? cur : { ...cur, playingArtifactId: null },
+  )
 }
 
 export function runtimeToStageSelection(

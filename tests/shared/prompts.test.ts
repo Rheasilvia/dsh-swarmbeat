@@ -631,6 +631,11 @@ describe('assembleSystemPrompt', () => {
       expect(coord.fullText, variant).toMatch(
         /swarm_wait[\s\S]{0,160}post_message[\s\S]{0,160}suggest_prompt/i,
       )
+      expect(coord.fullText, variant).toMatch(/never suggest post-completion/i)
+      expect(coord.fullText, variant).toContain('.pdf')
+      expect(coord.fullText, variant).toContain('.md')
+      expect(coord.fullText, variant).toContain('.csv')
+      expect(coord.fullText, variant).toContain('.mmd')
 
       for (const nonCoord of [
         assembleSystemPrompt({ role: 'worker', name: 'alpha', variant }),
@@ -645,6 +650,9 @@ describe('assembleSystemPrompt', () => {
         expect(nonCoord.fullText, `${nonCoord.effectiveRole}:${variant}`).not.toContain(
           'suggest_prompt',
         )
+        if (nonCoord.effectiveRole === 'narrator') {
+          expect(nonCoord.fullText, `narrator:${variant}`).toMatch(/never suggest post-completion/i)
+        }
       }
     }
   })

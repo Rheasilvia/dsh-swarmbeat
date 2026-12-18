@@ -76,6 +76,10 @@ export const STAGE_ARTIFACT_KINDS = [
   'model3d',
   'html',
   'localhost',
+  'pdf',
+  'markdown',
+  'data',
+  'mermaid',
 ] as const
 export const SWARM_ACTION_NAMES = [
   'status',

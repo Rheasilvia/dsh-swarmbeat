@@ -13,6 +13,7 @@ import { SwarmPromptFillButton } from '@client/features/session/SwarmPromptFillB
 import { useBoardSync } from '@client/hooks/useBoardSync'
 import type { BoardSyncState, BoardSyncStore } from '@client/state/board-sync'
 import { useSessionSwarmProjection } from './host-state.ts'
+import { findComposerCardFromAnchor, focusComposerInputFromAnchor } from './composer-bridge.ts'
 import { withSlotErrorBoundary } from './slots.ts'
 
 type SessionsHook = PropsRuntime<'conversation.input.overlay'>['useSessions']
@@ -63,22 +64,6 @@ export function usePromptSuggestionSlotData(
     snapshot !== null && !snapshot.finished ? snapshot.swarmId : null,
   )
   return { snapshot, dismissal, context: promptSuggestionContextFromSync(syncState, t) }
-}
-
-function findComposerCard(element: Element | null): Element | null {
-  if (element === null) return null
-  return (
-    element.closest('[data-composer-card]') ??
-    element.closest('[data-composer-overlay]')?.parentElement ??
-    null
-  )
-}
-
-function focusComposerInput(element: Element | null): void {
-  const inputEl = findComposerCard(element)?.querySelector('[data-composer-input]')
-  if (inputEl instanceof HTMLElement) {
-    inputEl.focus()
-  }
 }
 
 function hasFocusInsideComposer(scrollEl: HTMLElement): boolean {
@@ -218,7 +203,7 @@ function BoundComposerSuggestion({
   }, [dismissalStore, phase, sessionId, snapshot])
 
   useLayoutEffect(() => {
-    const card = findComposerCard(anchor.current)
+    const card = findComposerCardFromAnchor(anchor.current)
     if (card === null) return
     let attachedScroll: HTMLElement | null = null
     const onKeyDown = (event: KeyboardEvent) => {
@@ -274,7 +259,7 @@ function BoundPromptFill({
 
   const handleFill = (text: string) => {
     inputActions.setDraft(text)
-    focusComposerInput(anchor.current)
+    focusComposerInputFromAnchor(anchor.current)
   }
 
   return (

@@ -21,7 +21,11 @@ import { OverviewUsageSummary } from './OverviewUsageSummary.tsx'
 import { SwarmMilestonesTimeline } from './SwarmMilestonesTimeline.tsx'
 import { SwarmReelGallery } from './SwarmReelGallery.tsx'
 import css from './SwarmOverviewPane.module.css'
-import { deriveOverviewFromBoard, workstreamStateLocaleKey } from './derived-overview.ts'
+import {
+  deriveOverviewFromBoard,
+  reconcileOverviewWithSnapshot,
+  workstreamStateLocaleKey,
+} from './derived-overview.ts'
 
 export interface SwarmOverviewPaneProps {
   readonly t: Translate<SwarmLocaleKey>
@@ -48,7 +52,7 @@ export function SwarmOverviewPane({ t }: SwarmOverviewPaneProps) {
   const effectiveOverview = useMemo(
     () =>
       overview.status === 'ready'
-        ? overview.view
+        ? reconcileOverviewWithSnapshot(overview.view, snapshot)
         : deriveOverviewFromBoard(snapshot, messages, headlineText, latestPostByAgent),
     [headlineText, latestPostByAgent, messages, overview, snapshot],
   )

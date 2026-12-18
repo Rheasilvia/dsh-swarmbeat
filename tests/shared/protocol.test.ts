@@ -32,6 +32,7 @@ import {
   isMonitorName,
   isNarratorMember,
   isNarratorName,
+  isPassiveWatchStageKind,
   isSwarmRegisteredCommand,
   isSwarmSettingsInvocation,
   isValidChannelName,
@@ -1390,9 +1391,23 @@ describe('protocol package', () => {
       'model3d',
       'html',
       'localhost',
+      'pdf',
+      'markdown',
+      'data',
+      'mermaid',
     ])
     expectTypeOf<StageArtifactKind>().toEqualTypeOf<
-      'image' | 'svg' | 'audio' | 'video' | 'model3d' | 'html' | 'localhost'
+      | 'image'
+      | 'svg'
+      | 'audio'
+      | 'video'
+      | 'model3d'
+      | 'html'
+      | 'localhost'
+      | 'pdf'
+      | 'markdown'
+      | 'data'
+      | 'mermaid'
     >()
 
     expect(ROLE_CAPABILITIES.coordinator.canStageArtifact).toBe(true)
@@ -1451,9 +1466,29 @@ describe('protocol package', () => {
     expect(inferStageArtifactKind('media/synth.wav')).toBe('audio')
     expect(inferStageArtifactKind('media/clip.mp4')).toBe('video')
     expect(inferStageArtifactKind('models/prism.glb')).toBe('model3d')
+    expect(inferStageArtifactKind('models/mesh.obj')).toBe('model3d')
+    expect(inferStageArtifactKind('models/part.stl')).toBe('model3d')
     expect(inferStageArtifactKind('dist/canvas.html')).toBe('html')
+    expect(inferStageArtifactKind('docs/spec.pdf')).toBe('pdf')
+    expect(inferStageArtifactKind('docs/report.md')).toBe('markdown')
+    expect(inferStageArtifactKind('docs/notes.markdown')).toBe('markdown')
+    expect(inferStageArtifactKind('data/metrics.csv')).toBe('data')
+    expect(inferStageArtifactKind('data/metrics.tsv')).toBe('data')
+    expect(inferStageArtifactKind('data/summary.json')).toBe('data')
+    expect(inferStageArtifactKind('diagrams/arch.mmd')).toBe('mermaid')
+    expect(inferStageArtifactKind('diagrams/flow.mermaid')).toBe('mermaid')
     expect(inferStageArtifactKind('http://localhost:5173', true)).toBe('localhost')
     expect(inferStageArtifactKind('notes/readme.txt')).toBeNull()
+
+    expect(isPassiveWatchStageKind('image')).toBe(true)
+    expect(isPassiveWatchStageKind('model3d')).toBe(true)
+    expect(isPassiveWatchStageKind('html')).toBe(true)
+    expect(isPassiveWatchStageKind('pdf')).toBe(false)
+    expect(isPassiveWatchStageKind('markdown')).toBe(false)
+    expect(isPassiveWatchStageKind('data')).toBe(false)
+    expect(isPassiveWatchStageKind('mermaid')).toBe(false)
+    expect(isPassiveWatchStageKind('localhost')).toBe(false)
+    expect(isPassiveWatchStageKind(null)).toBe(false)
 
     const keyA = createStageArtifactDedupeKey('share:@webgl', './dist/Nebula.html')
     const keyB = createStageArtifactDedupeKey('SHARE:@webgl', 'dist/Nebula.html')

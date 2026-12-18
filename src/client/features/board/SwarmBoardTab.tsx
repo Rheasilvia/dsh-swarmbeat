@@ -1,6 +1,6 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { useEffect, useId, useRef, type KeyboardEvent } from 'react'
-import type { SwarmMemberView } from '@shared'
+import type { StageArtifactView, SwarmMemberView } from '@shared'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import { resolveSwarmDisplayTitle } from '@client/domain/swarm-surface-state'
 import type { SessionTokenUsageSnapshot } from '@client/domain/token-usage'
@@ -20,7 +20,7 @@ import { SwarmBoardFeed } from './SwarmBoardFeed.tsx'
 import css from './SwarmBoardTab.module.css'
 import { SwarmMembersPane } from './SwarmMembersPane.tsx'
 import { SwarmOverviewPane } from './SwarmOverviewPane.tsx'
-import { SwarmStagePane } from './SwarmStagePane.tsx'
+import { SwarmStagePane, type StageDocumentRenderers } from './SwarmStagePane.tsx'
 import { useBoardController, type ReadyBoardSyncState } from './useBoardController.ts'
 
 export type { SwarmBoardViewTab }
@@ -32,9 +32,11 @@ export interface SwarmBoardTabProps {
   readonly t: Translate<SwarmLocaleKey>
   readonly sessionUsage?: SessionTokenUsageSnapshot
   readonly fetchImpl?: typeof fetch
+  readonly documentRenderers?: StageDocumentRenderers | undefined
   readonly onOverviewActiveChange?: (active: boolean) => void
   readonly onRetry?: () => void
   readonly onOpenWorkerChat?: (member: SwarmMemberView) => void
+  readonly onReferenceArtifact?: ((artifact: StageArtifactView) => void) | undefined
 }
 
 function renderSyncFallback(
@@ -43,26 +45,19 @@ function renderSyncFallback(
   rootClass: string,
   onRetry?: () => void,
 ) {
-  if (syncState.status === 'idle') {
+  if (syncState.status === 'idle' || syncState.status === 'loading') {
+    const isLoading = syncState.status === 'loading'
     return (
-      <section className={rootClass} aria-label={t('board.title')}>
+      <section
+        className={rootClass}
+        aria-label={t('board.title')}
+        aria-busy={isLoading || undefined}
+      >
         <output
           className={cx(primitives['emptyBox'], css['syncStateBox'])}
-          data-testid="swarm-board-idle"
+          data-testid={isLoading ? 'swarm-board-loading' : 'swarm-board-idle'}
         >
-          {t('board.empty')}
-        </output>
-      </section>
-    )
-  }
-  if (syncState.status === 'loading') {
-    return (
-      <section className={rootClass} aria-label={t('board.title')} aria-busy="true">
-        <output
-          className={cx(primitives['emptyBox'], css['syncStateBox'])}
-          data-testid="swarm-board-loading"
-        >
-          {t('board.sync.loading')}
+          {t(isLoading ? 'board.sync.loading' : 'board.empty')}
         </output>
       </section>
     )
@@ -124,9 +119,11 @@ function SwarmBoardReadyView({
   t,
   sessionUsage,
   fetchImpl,
+  documentRenderers,
   onOverviewActiveChange,
   onRetry,
   onOpenWorkerChat,
+  onReferenceArtifact,
 }: SwarmBoardReadyViewProps) {
   const { snapshot, messages, graph } = syncState.data
   const baseId = useId()
@@ -344,7 +341,9 @@ function SwarmBoardReadyView({
                 <SwarmStagePane
                   t={t}
                   onPopOutToPip={actions.popOutStageToPip}
+                  onReferenceArtifact={onReferenceArtifact}
                   {...(fetchImpl !== undefined ? { fetchImpl } : {})}
+                  {...(documentRenderers !== undefined ? { documentRenderers } : {})}
                 />
               </SlotErrorBoundary>
             </div>

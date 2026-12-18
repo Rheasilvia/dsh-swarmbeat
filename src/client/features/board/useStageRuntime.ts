@@ -2,7 +2,11 @@ import { useCallback, useEffect } from 'react'
 import type { StageArtifactView } from '@shared'
 import { useResolvedUiPreferences, useStageSwarmRuntime } from '@client/hooks/useUiPreferences'
 import type { BoardTabRequest, SwarmBoardViewTab } from '@client/state/board-sync'
-import type { StageSwarmRuntime, UiPreferencesStore } from '@client/state/preferences'
+import {
+  resolveStageHost,
+  type StageSwarmRuntime,
+  type UiPreferencesStore,
+} from '@client/state/preferences'
 import {
   activateStageHost,
   applyMediaPlayingToRuntime,
@@ -121,7 +125,7 @@ export function syncBoardStageTabState(
         })
         return
       }
-      if (resolvedPrefsStore.getSnapshot().stage.host === 'board-tab') {
+      if (resolveStageHost(resolvedPrefsStore.getSnapshot(), swarmId) === 'board-tab') {
         mutateRuntime((cur) =>
           cur.playingArtifactId === null && cur.lastTabRequestNonce === tabRequest.nonce
             ? cur
@@ -133,7 +137,7 @@ export function syncBoardStageTabState(
   }
   if (
     activeTab === 'stage' &&
-    (resolvedPrefsStore.getSnapshot().stage.host !== 'board-tab' ||
+    (resolveStageHost(resolvedPrefsStore.getSnapshot(), swarmId) !== 'board-tab' ||
       !resolvedPrefsStore.getStageRuntime(swarmId).open)
   ) {
     activateStageHost(resolvedPrefsStore, swarmId, 'board-tab')

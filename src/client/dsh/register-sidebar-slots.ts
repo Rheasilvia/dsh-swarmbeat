@@ -1,7 +1,7 @@
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { PropsLocale, PropsRuntime, Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { createElement, useMemo, useState } from 'react'
-import type { SwarmMemberView } from '@shared'
+import type { StageArtifactView, SwarmMemberView } from '@shared'
 import { SWARM_LOCALE_NAMESPACE, type SwarmLocaleKey } from '@client/domain/locales'
 import { resolveMemberSessionId } from '@client/domain/token-usage'
 import { SlotErrorBoundary } from '@client/components/SlotErrorBoundary'
@@ -9,9 +9,11 @@ import { SwarmBoardTab } from '@client/features/board/SwarmBoardTab'
 import { useBoardSync } from '@client/hooks/useBoardSync'
 import type { BoardSyncStore } from '@client/state/board-sync'
 import type { UiPreferencesStore } from '@client/state/preferences'
+import { buildStageArtifactCitation, type ComposerBridge } from './composer-bridge.ts'
 import { readSidebarTabView, type SidebarTabView } from './host-state.ts'
 import { createSessionsHolder, useSessionTokenUsage, type SessionsHolder } from './session-usage.ts'
 import { SWARM_RESOURCE_PREFIX, SWARM_TAB_PROVIDER_ID, withSlotErrorBoundary } from './slots.ts'
+import { createDshStageDocumentRenderers } from './stage-renderers.ts'
 
 type SwarmSidebarTabSlotProps = PropsRuntime<'sidebar.right.pane.tab'> &
   PropsLocale<typeof SWARM_LOCALE_NAMESPACE>
@@ -20,6 +22,7 @@ export interface RegisterSidebarSlotsOptions {
   readonly ctx: ClientContext
   readonly syncStore: BoardSyncStore
   readonly uiPrefsStore: UiPreferencesStore
+  readonly composerBridge: ComposerBridge
   readonly t: Translate<SwarmLocaleKey>
   readonly openWorkerInTab: (tab: SidebarTabView | null, member: SwarmMemberView) => void
 }
@@ -28,6 +31,7 @@ function createSwarmSidebarBoardContainer(
   syncStore: BoardSyncStore,
   prefsStore: UiPreferencesStore,
   sessionsHolder: SessionsHolder,
+  composerBridge: ComposerBridge,
   openWorkerInTab: (tab: SidebarTabView | null, member: SwarmMemberView) => void,
 ) {
   return withSlotErrorBoundary(
@@ -41,6 +45,7 @@ function createSwarmSidebarBoardContainer(
 
       const [overviewActive, setOverviewActive] = useState(false)
       const syncState = useBoardSync(syncStore, swarmId)
+      const documentRenderers = useMemo(() => createDshStageDocumentRenderers(t), [t])
 
       const memberSessionIds = useMemo(() => {
         if (syncState.status !== 'ready') return [] as readonly string[]
@@ -56,6 +61,13 @@ function createSwarmSidebarBoardContainer(
 
       const sessionUsage = useSessionTokenUsage(sessionsHolder, memberSessionIds, overviewActive)
 
+      const handleReferenceArtifact = (artifact: StageArtifactView): void => {
+        composerBridge.insertReference(
+          [swarmId, sessionId],
+          buildStageArtifactCitation(artifact, t),
+        )
+      }
+
       return createElement(
         SlotErrorBoundary,
         {
@@ -67,10 +79,12 @@ function createSwarmSidebarBoardContainer(
           syncState,
           prefsStore,
           t,
+          documentRenderers,
           ...(sessionUsage !== undefined ? { sessionUsage } : {}),
           onOverviewActiveChange: setOverviewActive,
           onRetry: () => syncStore.retry(swarmId),
           onOpenWorkerChat: (member) => openWorkerInTab(tab, member),
+          onReferenceArtifact: handleReferenceArtifact,
         }),
       )
     },
@@ -82,6 +96,7 @@ export function registerSidebarSlots({
   ctx,
   syncStore,
   uiPrefsStore,
+  composerBridge,
   t,
   openWorkerInTab,
 }: RegisterSidebarSlotsOptions): void {
@@ -90,6 +105,7 @@ export function registerSidebarSlots({
     syncStore,
     uiPrefsStore,
     sessionsHolder,
+    composerBridge,
     openWorkerInTab,
   )
 

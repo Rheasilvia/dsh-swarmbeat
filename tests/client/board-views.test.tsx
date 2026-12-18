@@ -1,7 +1,12 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { DecoratedBoardMessage, StageArtifactView, SwarmMemberView } from '@shared'
+import type {
+  DecoratedBoardMessage,
+  StageArtifactView,
+  SwarmMemberView,
+  SwarmProjectionSnapshot,
+} from '@shared'
 import { createMemoryStorageAdapter, createUiPreferencesStore } from '@client/prefs'
 import { createStaticBoardSyncState } from '@client/sync'
 import { SwarmBoardTab } from '@client/ui'
@@ -3004,6 +3009,282 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
 
     const iframe = await screen.findByTestId('swarm-stage-iframe')
     const srcdoc = iframe.getAttribute('srcdoc') ?? ''
-    expect(srcdoc).toContain('var r=g.scene||(g.scenes&&g.scenes[0]);if(!r)return;S.add(r)')
+    expect(srcdoc).toContain('var show=function(r,clips){if(!r)return;')
+    expect(srcdoc).toContain('S.add(r)')
+    expect(srcdoc).toContain('show(g.scene||(g.scenes&&g.scenes[0]),g.animations||[])')
+    expect(srcdoc).toContain('https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js')
+    expect(srcdoc).toContain('AnimationMixer')
+    expect(srcdoc).toContain('OBJLoader')
+    expect(srcdoc).toContain('STLLoader')
+    expect(srcdoc).toContain('data-action="reset"')
+    expect(srcdoc).toContain('data-action="wireframe"')
+    expect(srcdoc).toContain('data-action="anim"')
+  })
+
+  it('supports Markdown preview/source toggle, interactive CSV sort/filter/copy, Mermaid pan/zoom/export, image dims, and Stage meta actions', async () => {
+    const user = userEvent.setup()
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const writeTextSpy = vi.fn(async () => undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: writeTextSpy },
+    })
+    const createObjectUrlSpy = vi.fn(() => 'blob:stage-export')
+    const revokeObjectUrlSpy = vi.fn()
+    Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: createObjectUrlSpy })
+    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: revokeObjectUrlSpy })
+
+    const mdArt: StageArtifactView = {
+      id: 'art-md',
+      dedupeKey: 'inherit::docs/arch.md',
+      member: 'architect',
+      workspaceMode: 'inherit',
+      target: 'docs/arch.md',
+      title: 'Arch Doc',
+      kind: 'markdown',
+      revision: 1,
+      seq: 2,
+      updatedAt: '2026-12-10T10:01:00.000Z',
+      workspaceReleased: false,
+    }
+    const csvArt: StageArtifactView = {
+      id: 'art-csv',
+      dedupeKey: 'inherit::data/stats.csv',
+      member: 'analyst',
+      workspaceMode: 'inherit',
+      target: 'data/stats.csv',
+      title: 'Stats CSV',
+      kind: 'data',
+      revision: 2,
+      seq: 3,
+      updatedAt: '2026-12-10T10:02:00.000Z',
+      workspaceReleased: false,
+    }
+    const mmdArt: StageArtifactView = {
+      id: 'art-mmd',
+      dedupeKey: 'inherit::diagrams/flow.mmd',
+      member: 'architect',
+      workspaceMode: 'inherit',
+      target: 'diagrams/flow.mmd',
+      title: 'Flow Chart',
+      kind: 'mermaid',
+      revision: 1,
+      seq: 4,
+      updatedAt: '2026-12-10T10:03:00.000Z',
+      workspaceReleased: false,
+    }
+    const imgArt: StageArtifactView = {
+      id: 'art-img',
+      dedupeKey: 'inherit::assets/hero.png',
+      member: 'designer',
+      workspaceMode: 'inherit',
+      target: 'assets/hero.png',
+      title: 'Hero Image',
+      kind: 'image',
+      revision: 1,
+      seq: 5,
+      updatedAt: '2026-12-10T10:04:00.000Z',
+      workspaceReleased: false,
+    }
+
+    let mdFetchCount = 0
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url.includes('artifactId=art-md')) {
+        mdFetchCount += 1
+        return new Response(`# Architecture\n\nReload count: ${String(mdFetchCount)}`, {
+          status: 200,
+          headers: { 'Content-Type': 'text/markdown; charset=utf-8' },
+        })
+      }
+      if (url.includes('artifactId=art-csv')) {
+        return new Response('Name,Score\nBeta,20\nAlpha,100\nGamma,5', {
+          status: 200,
+          headers: { 'Content-Type': 'text/csv; charset=utf-8' },
+        })
+      }
+      if (url.includes('artifactId=art-mmd')) {
+        return new Response('graph LR\nA-->B', {
+          status: 200,
+          headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+        })
+      }
+      return new Response('', { status: 200 })
+    })
+
+    const onReferenceArtifact = vi.fn()
+    const { container } = render(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: base.snapshot,
+          messages: base.messages,
+          graph: base.graph,
+          overview: base.overview,
+          stage: {
+            swarmId: base.snapshot.swarmId,
+            head: base.snapshot.head,
+            artifacts: [mdArt, csvArt, mmdArt, imgArt],
+          },
+        })}
+        initialTab="stage"
+        t={createClientTranslator('en')}
+        fetchImpl={fetchMock}
+        onReferenceArtifact={onReferenceArtifact}
+      />,
+    )
+
+    const tabs = screen.getAllByTestId('swarm-stage-artifact-tab')
+    expect(tabs[0]).not.toHaveTextContent('v1')
+    expect(tabs[1]).toHaveTextContent('v2')
+
+    const selectTab = async (id: string) => {
+      const target = screen
+        .getAllByTestId('swarm-stage-artifact-tab')
+        .find((el) => el.dataset['artifactId'] === id)!
+      await user.click(target)
+    }
+
+    await selectTab(mdArt.id)
+    expect(await screen.findByTestId('swarm-stage-markdown')).toHaveTextContent('Reload count: 1')
+    expect(screen.getByTestId('swarm-stage-path')).toHaveTextContent('docs/arch.md')
+
+    await user.click(screen.getByTestId('swarm-stage-copy-path'))
+    expect(writeTextSpy).toHaveBeenCalledWith('docs/arch.md')
+    await user.click(screen.getByTestId('swarm-stage-cite'))
+    expect(onReferenceArtifact).toHaveBeenCalledWith(mdArt)
+
+    await user.click(screen.getByTestId('swarm-stage-refresh'))
+    expect(await screen.findByTestId('swarm-stage-markdown')).toHaveTextContent('Reload count: 2')
+
+    await user.click(screen.getByTestId('swarm-stage-md-mode-raw'))
+    expect(screen.getByTestId('swarm-stage-md-raw')).toHaveTextContent('# Architecture')
+    await user.click(screen.getByTestId('swarm-stage-md-copy'))
+    expect(writeTextSpy).toHaveBeenCalledWith('# Architecture\n\nReload count: 2')
+    await user.click(screen.getByTestId('swarm-stage-md-mode-preview'))
+
+    await selectTab(csvArt.id)
+    const table = await screen.findByTestId('swarm-stage-data-table')
+    const sortButtons = within(table).getAllByTestId('swarm-stage-csv-sort')
+    await user.click(sortButtons[1]!)
+    const ascRows = within(table)
+      .getAllByRole('row')
+      .slice(1)
+      .map((row) => within(row).getAllByRole('cell')[0]!.textContent)
+    expect(ascRows).toEqual(['Gamma', 'Beta', 'Alpha'])
+    await user.click(sortButtons[1]!)
+    const descRows = within(table)
+      .getAllByRole('row')
+      .slice(1)
+      .map((row) => within(row).getAllByRole('cell')[0]!.textContent)
+    expect(descRows).toEqual(['Alpha', 'Beta', 'Gamma'])
+
+    await user.type(screen.getByTestId('swarm-stage-csv-filter'), 'alpha')
+    expect(screen.getByText('1 / 3 rows')).toBeInTheDocument()
+    await user.click(screen.getByTestId('swarm-stage-csv-copy'))
+    expect(writeTextSpy).toHaveBeenCalledWith('Name\tScore\nAlpha\t100')
+
+    await selectTab(mmdArt.id)
+    const mmdIframe = (await screen.findByTestId('swarm-stage-iframe')) as HTMLIFrameElement
+    expect(mmdIframe).toHaveAttribute('sandbox', 'allow-scripts')
+    expect(mmdIframe.getAttribute('srcdoc') ?? '').toContain(
+      'https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.esm.min.mjs',
+    )
+    const mmdPostSpy = vi.fn()
+    Object.defineProperty(mmdIframe, 'contentWindow', {
+      configurable: true,
+      value: { postMessage: mmdPostSpy },
+    })
+    fireEvent(
+      window,
+      new MessageEvent('message', {
+        source: mmdIframe.contentWindow,
+        data: { type: 'swarm-stage-mermaid-ready' },
+      }),
+    )
+    fireEvent(
+      window,
+      new MessageEvent('message', {
+        source: mmdIframe.contentWindow,
+        data: { type: 'swarm-stage-mermaid-rendered', svg: '<svg></svg>', zoom: 1 },
+      }),
+    )
+    expect(screen.getByTestId('swarm-stage-mermaid-export-svg')).toBeEnabled()
+    await user.click(screen.getByTestId('swarm-stage-mermaid-zoom-in'))
+    expect(mmdPostSpy).toHaveBeenCalledWith(
+      { type: 'swarm-stage-mermaid-viewport', action: 'in' },
+      '*',
+    )
+    await user.click(screen.getByTestId('swarm-stage-mermaid-export-svg'))
+    expect(createObjectUrlSpy).toHaveBeenCalled()
+    await user.click(screen.getByTestId('swarm-stage-mermaid-mode-source'))
+    expect(screen.getByTestId('swarm-stage-mermaid-source')).toHaveTextContent('graph LR')
+    await user.click(screen.getByTestId('swarm-stage-mermaid-mode-diagram'))
+
+    await selectTab(imgArt.id)
+    const imgEl = (await screen.findByTestId('swarm-stage-image')) as HTMLImageElement
+    Object.defineProperty(imgEl, 'naturalWidth', { configurable: true, value: 640 })
+    Object.defineProperty(imgEl, 'naturalHeight', { configurable: true, value: 480 })
+    fireEvent.load(imgEl)
+    expect(await screen.findByTestId('swarm-stage-image-dims')).toHaveTextContent('640 × 480')
+    await user.click(screen.getByTestId('swarm-stage-refresh'))
+    expect(screen.getByTestId('swarm-stage-image').getAttribute('src')).toContain('&r=1')
+    await expectNoA11yViolations(container)
+  })
+
+  it('reconciles lagging Overview workstreams and phase to Done when snapshot.finished is true while preserving stale notice', () => {
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const finishedSnapshot: SwarmProjectionSnapshot = {
+      ...base.snapshot,
+      head: 7,
+      finished: true,
+    }
+    const laggingOverview = {
+      ...base.overview!,
+      as_of_seq: 3,
+      phase: { label: 'Build', index: 1, total: 3 },
+      workstreams: [
+        {
+          id: 'ws-active',
+          state: 'active' as const,
+          owners: ['api'],
+          short: { title: 'API Slice', line: 'Building endpoints' },
+          refs: ['#2'],
+        },
+        {
+          id: 'ws-review',
+          state: 'review' as const,
+          owners: ['web'],
+          short: { title: 'Web UI', line: 'In review' },
+          refs: ['#3'],
+        },
+        {
+          id: 'ws-failed',
+          state: 'failed' as const,
+          owners: ['qa'],
+          short: { title: 'Failing smoke', line: 'Failed check' },
+          refs: ['#3'],
+        },
+      ],
+    }
+
+    render(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: finishedSnapshot,
+          messages: base.messages,
+          graph: base.graph,
+          overview: { status: 'ready', view: laggingOverview },
+        })}
+        initialTab="overview"
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    expect(screen.getByTestId('swarm-overview-stale')).toHaveTextContent('(#3 < #7)')
+    expect(screen.getByText('Phase: Done (3/3)')).toBeInTheDocument()
+    const wsRegion = screen.getByRole('region', { name: 'Workstreams' })
+    expect(within(wsRegion).getAllByText('done')).toHaveLength(2)
+    expect(within(wsRegion).getByText('failed')).toBeInTheDocument()
+    expect(within(wsRegion).queryByText('active')).toBeNull()
   })
 })

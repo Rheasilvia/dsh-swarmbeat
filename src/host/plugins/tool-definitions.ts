@@ -289,7 +289,7 @@ export function buildSwarmToolsForMember(
         : {}),
       ...coordinatorSuggestPromptParam(
         canSuggest,
-        'Recommended on an unaddressed [done] closing post: one concise single-line next-step prompt in the user language (<= 120 chars).',
+        'Recommended ONLY on an unaddressed [done] closing post after all workers complete: one concise single-line post-completion next-step prompt in the user language (<= 120 chars).',
       ),
     },
     output: GENERIC_JSON_OUTPUT,
@@ -342,7 +342,7 @@ export function buildSwarmToolsForMember(
       },
       ...coordinatorSuggestPromptParam(
         canSuggest,
-        'Recommended when parking while workers progress: one concise single-line follow-up prompt in the user language (<= 120 chars).',
+        'Recommended when parking while workers progress: one concise single-line current-phase prompt (review staged output, decide an open question, or steer an active worker; never deploy/release/merge mid-flight) in the user language (<= 120 chars).',
       ),
     },
     output: GENERIC_JSON_OUTPUT,
@@ -359,12 +359,12 @@ export function buildSwarmToolsForMember(
     ? defineTool({
         name: STAGE_ARTIFACT_TOOL,
         description:
-          'Publish or hot-reload a workspace visual/SVG/media/3D/HTML deliverable or loopback URL live on Swarm Stage & PiP without posting to the board or waking @coordinator.',
+          'Publish or hot-reload a workspace deliverable (visual/SVG/media/3D/HTML/PDF/Markdown/data/Mermaid) or loopback URL live on Swarm Stage & PiP without posting to the board or waking @coordinator.',
         parameters: {
           path: {
             type: 'string',
             description:
-              'Workspace-relative (or workspace-contained absolute) path to a visual, media, 3D, or HTML deliverable.',
+              'Workspace-relative (or workspace-contained absolute) path to a visual, media, 3D, HTML, PDF, Markdown, data (.csv/.tsv/.json), or Mermaid deliverable.',
           },
           url: {
             type: 'string',

@@ -1,0 +1,113 @@
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.filterInput {
+  flex: 1 1 140px;
+  min-width: 120px;
+  max-width: 240px;
+  height: 26px;
+  padding: 2px 8px;
+  border-radius: var(--swarm-radius-sm);
+  border: 0.5px solid var(--swarm-border-2);
+  background: var(--swarm-surface-1);
+  color: var(--swarm-label-1);
+  font-size: 11.5px;
+}
+
+.filterInput::placeholder {
+  color: var(--swarm-label-3);
+}
+
+.summary {
+  flex: 1 1 auto;
+  color: var(--swarm-label-2);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.copyBtn {
+  min-height: 24px;
+  padding: 2px 8px;
+  border-radius: var(--swarm-radius-sm);
+  border: 0.5px solid var(--swarm-border-2);
+  background: var(--swarm-surface-1);
+  color: var(--swarm-label-2);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.copyBtn:hover {
+  background: var(--swarm-hover);
+  color: var(--swarm-label-1);
+}
+
+.tableWrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  border: 0.5px solid var(--swarm-border-1);
+  border-radius: var(--swarm-radius-sm);
+  background: var(--swarm-surface-1);
+}
+
+.dataTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.dataTable th,
+.dataTable td {
+  padding: 6px 8px;
+  border-bottom: 0.5px solid var(--swarm-border-1);
+  border-right: 0.5px solid var(--swarm-border-1);
+  text-align: left;
+  vertical-align: top;
+  max-width: 280px;
+  overflow-wrap: anywhere;
+}
+
+.dataTable thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 0;
+  background: var(--swarm-surface-platform);
+  color: var(--swarm-label-1);
+  font-weight: 600;
+}
+
+.sortBtn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sortBtn:hover {
+  background: var(--swarm-hover);
+}
+
+.sortGlyph {
+  flex-shrink: 0;
+  color: var(--swarm-label-3);
+  font-size: 10.5px;
+}
+
+.sortBtn[data-sorted='true'] .sortGlyph {
+  color: var(--swarm-accent);
+}

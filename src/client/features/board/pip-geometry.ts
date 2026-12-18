@@ -9,7 +9,6 @@ import {
 } from '@client/state/preferences'
 
 export const NARROW_PANE_BREAKPOINT = 640
-export const EXPANDED_PIP_SIZE = Object.freeze({ width: 580, height: 430 })
 export const PIP_ZOOM_STEP_SCALE = 0.16
 export const PIP_EDGE_INSET_PX = 24
 
@@ -38,6 +37,13 @@ function clampAxis(value: number, min: number, max: number): number {
   return clamped === 0 ? 0 : clamped
 }
 
+function maxAxisForBounds(max: number, min: number, containerSize: number | undefined): number {
+  if (containerSize === undefined || !Number.isFinite(containerSize) || containerSize <= 0) {
+    return max
+  }
+  return Math.min(max, Math.max(min, Math.round(containerSize - PIP_EDGE_INSET_PX)))
+}
+
 function clampAxisOffset(
   offset: number,
   containerSize: number | undefined,
@@ -57,11 +63,21 @@ export function clampPipGeometry(
   containerBounds?: PipContainerBounds,
 ): StagePipGeometry {
   const base = clampStagePipGeometry(geometry)
+  const width = clampAxis(
+    base.width,
+    MIN_PIP_WIDTH,
+    maxAxisForBounds(MAX_PIP_WIDTH, MIN_PIP_WIDTH, containerBounds?.width),
+  )
+  const height = clampAxis(
+    base.height,
+    MIN_PIP_HEIGHT,
+    maxAxisForBounds(MAX_PIP_HEIGHT, MIN_PIP_HEIGHT, containerBounds?.height),
+  )
   return {
-    width: base.width,
-    height: base.height,
-    offsetX: clampAxisOffset(base.offsetX, containerBounds?.width, base.width, true),
-    offsetY: clampAxisOffset(base.offsetY, containerBounds?.height, base.height, false),
+    width,
+    height,
+    offsetX: clampAxisOffset(base.offsetX, containerBounds?.width, width, true),
+    offsetY: clampAxisOffset(base.offsetY, containerBounds?.height, height, false),
   }
 }
 
@@ -120,12 +136,14 @@ export function computePipResizeGeometry(
   dy: number,
   containerBounds?: PipContainerBounds,
 ): StagePipGeometry {
+  const maxWidth = maxAxisForBounds(MAX_PIP_WIDTH, MIN_PIP_WIDTH, containerBounds?.width)
+  const maxHeight = maxAxisForBounds(MAX_PIP_HEIGHT, MIN_PIP_HEIGHT, containerBounds?.height)
   const rawWidth = start.dir === 'bl' ? start.startWidth - dx : Math.round(start.startWidth + dx)
-  const width = clampAxis(rawWidth, MIN_PIP_WIDTH, MAX_PIP_WIDTH)
+  const width = clampAxis(rawWidth, MIN_PIP_WIDTH, maxWidth)
   const height = clampAxis(
     start.dir === 'bl' ? start.startHeight + dy : Math.round(start.startHeight + dy),
     MIN_PIP_HEIGHT,
-    MAX_PIP_HEIGHT,
+    maxHeight,
   )
   return clampPipGeometry(
     {

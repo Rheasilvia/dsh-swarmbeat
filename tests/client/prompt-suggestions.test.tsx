@@ -938,4 +938,50 @@ describe('A-02 zero-token parked priority overrides and overview suggestions', (
     )
     await expectNoA11yViolations(container)
   })
+
+  it('prefers fresher narrator suggested_prompt over older coordinator suggest_prompt at equal seq', () => {
+    const enT = createClientTranslator('en')
+    const snapshot = makeSnapshot({
+      head: 4,
+      finished: false,
+      prompt_suggestion: {
+        text: 'Older coordinator wait prompt',
+        seq: 4,
+        updatedAt: '2026-12-18T10:00:05.000Z',
+      },
+    })
+    const fresherOverview = makeOverview({
+      as_of_seq: 4,
+      updated_at: '2026-12-18T10:00:12.000Z',
+      suggested_prompt: 'Review @designer architecture diagram in Stage',
+    })
+    expect(
+      resolvePromptSuggestion(snapshot, null, {
+        overview: fresherOverview,
+        stage: makeStage([]),
+        t: enT,
+      }),
+    ).toEqual({
+      origin: 'coordinator',
+      seq: 4,
+      text: 'Review @designer architecture diagram in Stage',
+    })
+
+    const olderOverview = makeOverview({
+      as_of_seq: 4,
+      updated_at: '2026-12-18T10:00:01.000Z',
+      suggested_prompt: 'Stale narrator prompt',
+    })
+    expect(
+      resolvePromptSuggestion(snapshot, null, {
+        overview: olderOverview,
+        stage: makeStage([]),
+        t: enT,
+      }),
+    ).toEqual({
+      origin: 'coordinator',
+      seq: 4,
+      text: 'Older coordinator wait prompt',
+    })
+  })
 })

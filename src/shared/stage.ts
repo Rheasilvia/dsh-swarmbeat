@@ -12,35 +12,30 @@ const EXTENSION_GROUPS: ReadonlyArray<
   ['svg', ['.svg']],
   ['audio', ['.mp3', '.wav', '.ogg', '.flac', '.m4a', '.aac']],
   ['video', ['.mp4', '.webm', '.mov', '.m4v']],
-  ['model3d', ['.glb', '.gltf']],
+  ['model3d', ['.glb', '.gltf', '.obj', '.stl']],
   ['html', ['.html', '.htm']],
+  ['pdf', ['.pdf']],
+  ['markdown', ['.md', '.markdown']],
+  ['data', ['.csv', '.tsv', '.json']],
+  ['mermaid', ['.mmd', '.mermaid']],
 ]
 
-export const SUPPORTED_STAGE_EXTENSIONS: readonly string[] = [
-  '.png',
-  '.jpg',
-  '.jpeg',
-  '.webp',
-  '.gif',
-  '.bmp',
-  '.avif',
-  '.ico',
-  '.svg',
-  '.mp3',
-  '.wav',
-  '.ogg',
-  '.flac',
-  '.m4a',
-  '.aac',
-  '.mp4',
-  '.webm',
-  '.mov',
-  '.m4v',
-  '.glb',
-  '.gltf',
-  '.html',
-  '.htm',
-]
+export const SUPPORTED_STAGE_EXTENSIONS: readonly string[] = EXTENSION_GROUPS.flatMap(
+  ([, exts]) => exts,
+)
+
+const PASSIVE_WATCH_STAGE_KINDS = new Set<StageArtifactKind>([
+  'image',
+  'svg',
+  'audio',
+  'video',
+  'model3d',
+  'html',
+])
+
+export function isPassiveWatchStageKind(kind: StageArtifactKind | null): boolean {
+  return kind !== null && PASSIVE_WATCH_STAGE_KINDS.has(kind)
+}
 
 export function normalizeStageRelativePath(rawPath: string): string {
   if (rawPath.includes('\0')) {

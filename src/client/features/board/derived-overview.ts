@@ -105,6 +105,35 @@ function workstreamStateForMember(
   return 'queued'
 }
 
+const RECONCILE_DONE_WORKSTREAM_STATES = new Set<SwarmWorkstreamState>([
+  'active',
+  'queued',
+  'review',
+])
+
+export function reconcileOverviewWithSnapshot(
+  view: SwarmOverviewView,
+  snapshot: SwarmProjectionSnapshot,
+): SwarmOverviewView {
+  if (!snapshot.finished) return view
+  let changed = false
+  const workstreams = view.workstreams.map((ws) => {
+    if (!RECONCILE_DONE_WORKSTREAM_STATES.has(ws.state)) return ws
+    changed = true
+    return { ...ws, state: 'done' as const }
+  })
+  const needsPhaseUpdate =
+    view.as_of_seq < snapshot.head && view.phase.label.toLowerCase() !== 'done'
+  if (!changed && !needsPhaseUpdate) return view
+  return {
+    ...view,
+    workstreams: changed ? workstreams : view.workstreams,
+    phase: needsPhaseUpdate
+      ? { label: 'Done', index: view.phase.total, total: view.phase.total }
+      : view.phase,
+  }
+}
+
 export function deriveOverviewFromBoard(
   snapshot: SwarmProjectionSnapshot,
   messages: readonly DecoratedBoardMessage[],

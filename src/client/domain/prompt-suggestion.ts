@@ -298,7 +298,14 @@ function selectWinningCandidate(
   if (artifact !== null) return artifact
   const overviewPrompt =
     overview != null ? normalizePromptSuggestionText(overview.suggested_prompt) : undefined
-  if (overview != null && overviewPrompt !== undefined && overview.as_of_seq > coordSeq) {
+  const overviewBeatsCoord =
+    overview != null &&
+    overviewPrompt !== undefined &&
+    (overview.as_of_seq > coordSeq ||
+      (overview.as_of_seq === coordSeq &&
+        (coordRaw?.updatedAt === undefined ||
+          compareTimestamps(overview.updated_at, coordRaw.updatedAt) > 0)))
+  if (overviewBeatsCoord) {
     return { text: overviewPrompt, origin: COORD, seq: overview.as_of_seq }
   }
   if (coordText !== undefined && coordSeq >= 0) {

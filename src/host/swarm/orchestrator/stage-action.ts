@@ -153,7 +153,7 @@ export function executeStageArtifact(
     const inferred = inferStageArtifactKind(resolved.relPath, false)
     if (inferred === null) {
       throw new Error(
-        'stage_artifact path must have a renderable extension (.png, .jpg, .webp, .gif, .svg, .mp3, .wav, .ogg, .mp4, .webm, .glb, .gltf, .html)',
+        'stage_artifact path must have a supported extension (.png, .jpg, .webp, .gif, .svg, .mp3, .wav, .ogg, .mp4, .webm, .glb, .gltf, .obj, .stl, .html, .pdf, .md, .csv, .tsv, .json, .mmd, .mermaid)',
       )
     }
     workspace = resolved.workspace

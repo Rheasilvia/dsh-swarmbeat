@@ -16,6 +16,7 @@ export interface StageImageViewportProps {
   readonly compact?: boolean | undefined
   readonly t: Translate<SwarmLocaleKey>
   readonly fetchImpl?: typeof fetch | undefined
+  readonly refreshNonce?: number | undefined
 }
 
 type ImageErrorKind = 'missing' | 'released' | 'error'
@@ -25,6 +26,7 @@ interface ImageLoadMeta {
   readonly revKey: string
   readonly width: number
   readonly height: number
+  readonly loaded: boolean
   readonly error: ImageErrorKind | null
 }
 
@@ -34,10 +36,12 @@ export function StageImageViewport({
   compact = false,
   t,
   fetchImpl,
+  refreshNonce = 0,
 }: StageImageViewportProps) {
   const [retryNonce, setRetryNonce] = useState(0)
-  const revKey = `${artifact.id}:${String(artifact.revision)}:${String(retryNonce)}`
-  const imgSrc = retryNonce > 0 ? `${contentUrl}&r=${String(retryNonce)}` : contentUrl
+  const effectiveNonce = retryNonce + refreshNonce
+  const revKey = `${artifact.id}:${String(artifact.revision)}:${String(effectiveNonce)}`
+  const imgSrc = effectiveNonce > 0 ? `${contentUrl}&r=${String(effectiveNonce)}` : contentUrl
   const surfaceRef = useRef<HTMLElement | null>(null)
   const [viewport, setViewport] = useState<CanvasViewport>(IDENTITY_VIEWPORT)
   const [containerDims, setContainerDims] = useState<{
@@ -52,14 +56,15 @@ export function StageImageViewport({
     revKey,
     width: 800,
     height: 600,
+    loaded: false,
     error: null,
   })
 
   if (meta.id !== artifact.id) {
     setViewport(IDENTITY_VIEWPORT)
-    setMeta({ id: artifact.id, revKey, width: 800, height: 600, error: null })
+    setMeta({ id: artifact.id, revKey, width: 800, height: 600, loaded: false, error: null })
   } else if (meta.revKey !== revKey) {
-    setMeta({ ...meta, revKey, error: null })
+    setMeta({ ...meta, revKey, loaded: false, error: null })
   }
 
   useEffect(() => {
@@ -162,13 +167,30 @@ export function StageImageViewport({
                 revKey,
                 width: img.naturalWidth,
                 height: img.naturalHeight,
+                loaded: true,
                 error: null,
               })
             }
           }}
-          onError={() => setMeta((prev) => ({ ...prev, id: artifact.id, revKey, error: 'error' }))}
+          onError={() =>
+            setMeta((prev) => ({
+              ...prev,
+              id: artifact.id,
+              revKey,
+              loaded: false,
+              error: 'error',
+            }))
+          }
         />
       </section>
+      {meta.loaded && meta.width > 0 && meta.height > 0 ? (
+        <span
+          data-testid="swarm-stage-image-dims"
+          className={cx(primitives['tabular'], css['dimsBadge'])}
+        >
+          {`${String(meta.width)} × ${String(meta.height)}`}
+        </span>
+      ) : null}
       <CanvasZoomControls controls={zoomControls} t={t} />
     </div>
   )

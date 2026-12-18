@@ -1739,6 +1739,80 @@ describe('host package', () => {
     )
     expect(vanishedFallbackResp.status).toBe(200)
     expect(await vanishedFallbackResp.text()).toBe('root-vanished-fallback')
+
+    await rootSession.tools
+      .get('swarm')!
+      .execute(
+        { action: 'add', name: 'docmaker', workspace: 'inherit', brief: 'stage docs and models' },
+        rootExec,
+      )
+    const docHandle = mock.agents.get(mock.activations[2]!.childId!)!
+    const docExec = {
+      agent: docHandle.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+
+    writeFileSync(join(ws, 'dist', 'report.pdf'), '%PDF-1.4\n%%EOF\n')
+    writeFileSync(join(ws, 'dist', 'guide.md'), '# Guide\n')
+    writeFileSync(join(ws, 'dist', 'data.tsv'), 'col1\tcol2\n1\t2\n')
+    writeFileSync(join(ws, 'dist', 'arch.mmd'), 'graph LR\nA-->B\n')
+    writeFileSync(join(ws, 'dist', 'part.stl'), 'solid p\nendsolid p\n')
+
+    const pdfStage = (await docHandle.tools
+      .get('stage_artifact')!
+      .execute({ path: 'dist/report.pdf', title: 'PDF Report' }, docExec)) as {
+      readonly artifactId: string
+    }
+    const mdStage = (await docHandle.tools
+      .get('stage_artifact')!
+      .execute({ path: 'dist/guide.md', title: 'Guide' }, docExec)) as {
+      readonly artifactId: string
+    }
+    const tsvStage = (await docHandle.tools
+      .get('stage_artifact')!
+      .execute({ path: 'dist/data.tsv', title: 'TSV' }, docExec)) as {
+      readonly artifactId: string
+    }
+    const stlStage = (await docHandle.tools
+      .get('stage_artifact')!
+      .execute({ path: 'dist/part.stl', title: 'STL' }, docExec)) as {
+      readonly artifactId: string
+    }
+
+    const pdfResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-sec&artifactId=${pdfStage.artifactId}`,
+      ),
+    )
+    expect(pdfResp.status).toBe(200)
+    expect(pdfResp.headers.get('content-type')).toBe('application/pdf')
+    expect(pdfResp.headers.get('content-disposition')).toBe('inline')
+    expect(pdfResp.headers.get('content-security-policy')).toBeNull()
+
+    const mdResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-sec&artifactId=${mdStage.artifactId}`,
+      ),
+    )
+    expect(mdResp.status).toBe(200)
+    expect(mdResp.headers.get('content-type')).toBe('text/markdown; charset=utf-8')
+
+    const tsvResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-sec&artifactId=${tsvStage.artifactId}`,
+      ),
+    )
+    expect(tsvResp.status).toBe(200)
+    expect(tsvResp.headers.get('content-type')).toBe('text/tab-separated-values; charset=utf-8')
+
+    const stlResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-sec&artifactId=${stlStage.artifactId}`,
+      ),
+    )
+    expect(stlResp.status).toBe(200)
+    expect(stlResp.headers.get('content-type')).toBe('model/stl')
   })
 
   it('serves cold-start stage content after host restart when process.cwd differs from workspaceRoot (including legacy runtime.json)', async () => {

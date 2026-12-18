@@ -7,10 +7,12 @@ export {
   MAX_PIP_WIDTH,
   MIN_PIP_HEIGHT,
   MIN_PIP_WIDTH,
+  resolveStageHost,
   type StageHostMode,
   type StagePipGeometry,
   type StageSwarmRuntime,
   type StageUiPreferences,
+  type SwarmUiPreference,
 } from './stage.ts'
 export {
   createUiPreferencesStore,

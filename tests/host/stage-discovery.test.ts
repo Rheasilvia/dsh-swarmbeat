@@ -750,4 +750,59 @@ describe('stage discovery (watcher and reconciliation)', () => {
     })
     expect(deliveries).toHaveLength(deliveriesBeforeNarratorTurn)
   })
+
+  it('ignores docs, data, PDFs, Mermaid, and build caches during passive watch while accepting them via explicit stage_artifact', async () => {
+    const { ws, orch } = setupOrch({ stageWatchDebounceMs: 40 })
+
+    orch.ensureCoordinator({ model: 'mock-fast' })
+    orch.onTurnStart('coordinator')
+    await orch.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'docs',
+      brief: 'Write explicit docs and data reports',
+      workspace: 'inherit',
+    })
+    await orch.settleAfterTurn('coordinator')
+    orch.onTurnStart('docs')
+
+    mkdirSync(join(ws, '.next/static'), { recursive: true })
+    mkdirSync(join(ws, 'build'), { recursive: true })
+    mkdirSync(join(ws, 'target/debug'), { recursive: true })
+    mkdirSync(join(ws, 'reports'), { recursive: true })
+    writeFileSync(join(ws, '.next/static/chunk.html'), '<html></html>', 'utf8')
+    writeFileSync(join(ws, 'build/app.html'), '<html></html>', 'utf8')
+    writeFileSync(join(ws, 'target/debug/chart.svg'), '<svg></svg>', 'utf8')
+    writeFileSync(join(ws, 'reports/design.md'), '# Report\n\nBody', 'utf8')
+    writeFileSync(join(ws, 'reports/metrics.csv'), 'k,v\na,1\n', 'utf8')
+    writeFileSync(join(ws, 'reports/summary.json'), '{"ok":true}', 'utf8')
+    writeFileSync(join(ws, 'reports/brief.pdf'), '%PDF-1.4\n', 'utf8')
+    writeFileSync(join(ws, 'reports/flow.mmd'), 'graph TD\nA-->B\n', 'utf8')
+
+    await sleep(90)
+    expect(orch.board.stageSnapshot().artifacts).toHaveLength(0)
+
+    await orch.executeTool('docs', 'stage_artifact', { path: 'reports/design.md', title: 'Design' })
+    await orch.executeTool('docs', 'stage_artifact', { path: 'reports/metrics.csv', title: 'CSV' })
+    await orch.executeTool('docs', 'stage_artifact', {
+      path: 'reports/summary.json',
+      title: 'JSON',
+    })
+    await orch.executeTool('docs', 'stage_artifact', { path: 'reports/brief.pdf', title: 'PDF' })
+    await orch.executeTool('docs', 'stage_artifact', { path: 'reports/flow.mmd', title: 'Mermaid' })
+
+    writeFileSync(join(ws, 'reports/model.obj'), 'v 0 0 0\n', 'utf8')
+    writeFileSync(join(ws, 'reports/part.stl'), 'solid part\nendsolid part\n', 'utf8')
+    await orch.executeTool('docs', 'stage_artifact', { path: 'reports/model.obj', title: 'OBJ' })
+    await orch.executeTool('docs', 'stage_artifact', { path: 'reports/part.stl', title: 'STL' })
+
+    expect(orch.board.stageSnapshot().artifacts.map((item) => [item.target, item.kind])).toEqual([
+      ['reports/design.md', 'markdown'],
+      ['reports/metrics.csv', 'data'],
+      ['reports/summary.json', 'data'],
+      ['reports/brief.pdf', 'pdf'],
+      ['reports/flow.mmd', 'mermaid'],
+      ['reports/model.obj', 'model3d'],
+      ['reports/part.stl', 'model3d'],
+    ])
+  })
 })

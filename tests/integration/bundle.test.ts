@@ -102,6 +102,12 @@ describe('built DSH bundles', () => {
 
     const exportsObject = registered.factory((specifier) => {
       requestedModules.push(specifier)
+      if (specifier === '@deepseek-ai/dsh-client-ui-primitives/client') {
+        return {
+          JsonTree: () => null,
+          MarkdownText: { $$typeof: Symbol.for('react.memo'), type: () => null },
+        }
+      }
       if (specifier === 'zod') {
         return zod
       }
@@ -146,6 +152,7 @@ describe('built DSH bundles', () => {
     expect(requestedModules).toContain('react/jsx-runtime')
     expect(requestedModules).toContain('zod')
     expect(requestedModules).toContain('@tanstack/react-virtual')
+    expect(requestedModules).toContain('@deepseek-ai/dsh-client-ui-primitives/client')
     expect(Object.keys(exportsObject).sort()).toEqual(['apply', 'inject'])
     expect(exportsObject['inject']).toEqual(['slots', 'locale'])
     expect(typeof exportsObject['apply']).toBe('function')
@@ -272,8 +279,8 @@ describe('built DSH bundles', () => {
       readonly maxRawBytes: number
       readonly maxGzipBytes: number
     }> = [
-      { path: 'lib/index.js', maxRawBytes: 270_000, maxGzipBytes: 76_000 },
-      { path: 'lib/client.js', maxRawBytes: 362_000, maxGzipBytes: 98_000 },
+      { path: 'lib/index.js', maxRawBytes: 272_000, maxGzipBytes: 78_500 },
+      { path: 'lib/client.js', maxRawBytes: 438_000, maxGzipBytes: 123_000 },
       { path: 'lib/commands.js', maxRawBytes: 2_000, maxGzipBytes: 1_000 },
       { path: 'lib/tools.js', maxRawBytes: 256, maxGzipBytes: 256 },
     ]

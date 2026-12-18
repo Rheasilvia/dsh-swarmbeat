@@ -13,15 +13,22 @@ import {
   extractRelativeHtmlAssetRefs,
   normalizeRelativeStageAssetRef,
   prepareSandboxedHtmlDocument,
+  resolveModel3dFormat,
   toBase64DataUrl,
+  type Model3dFormat,
   type ResolvedStageAsset,
 } from './stage-content-url.ts'
+
+export const MAX_INLINE_ASSET_COUNT = 24
+export const MAX_INLINE_SINGLE_ASSET_BYTES = 512 * 1024
+export const MAX_INLINE_TOTAL_BYTES = 2 * 1024 * 1024
 
 export interface StageHtmlSandboxFrameProps {
   readonly swarmId: string
   readonly artifact: StageArtifactView
   readonly t: Translate<SwarmLocaleKey>
   readonly fetchImpl?: typeof fetch | undefined
+  readonly refreshNonce?: number | undefined
 }
 
 type FrameLoadState =
@@ -34,7 +41,7 @@ type FrameLoadState =
       readonly key: string
       readonly srcDoc: string
       readonly modelBuffer?: ArrayBuffer
-      readonly isGltf?: boolean
+      readonly modelFormat?: Model3dFormat
     }
 
 interface BridgeFetchMessage {
@@ -83,9 +90,9 @@ async function resolveSiblingAssets(
   fetchFn: typeof fetch,
   signal: AbortSignal,
 ): Promise<Map<string, ResolvedStageAsset>> {
-  const resolved = new Map<string, ResolvedStageAsset>()
-  await Promise.all(
-    refs.map(async (assetPath) => {
+  const limitedRefs = refs.slice(0, MAX_INLINE_ASSET_COUNT)
+  const fetched = await Promise.all(
+    limitedRefs.map(async (assetPath) => {
       try {
         const assetUrl = buildStageContentUrl({
           swarmId,
@@ -94,20 +101,31 @@ async function resolveSiblingAssets(
           revision: artifact.revision,
         })
         const resp = await fetchFn(assetUrl, { method: 'GET', cache: 'no-store', signal })
-        if (!resp.ok) return
-        const contentType = resp.headers.get('content-type') ?? 'application/octet-stream'
+        if (!resp.ok) return null
+        const headerLen = Number(resp.headers.get('content-length') ?? '0')
+        if (Number.isFinite(headerLen) && headerLen > MAX_INLINE_SINGLE_ASSET_BYTES) return null
         const buffer = await resp.arrayBuffer()
-        const isText = /text\/|javascript|json|svg/.test(contentType)
-        resolved.set(assetPath, {
-          dataUrl: toBase64DataUrl(buffer, contentType),
-          contentType,
-          ...(isText ? { text: new TextDecoder().decode(buffer) } : {}),
-        })
+        if (buffer.byteLength > MAX_INLINE_SINGLE_ASSET_BYTES) return null
+        const contentType = resp.headers.get('content-type') ?? 'application/octet-stream'
+        return { assetPath, buffer, contentType }
       } catch {
-        return
+        return null
       }
     }),
   )
+  const resolved = new Map<string, ResolvedStageAsset>()
+  let totalBytes = 0
+  for (const item of fetched) {
+    if (item === null) continue
+    if (totalBytes + item.buffer.byteLength > MAX_INLINE_TOTAL_BYTES) continue
+    totalBytes += item.buffer.byteLength
+    const isText = /text\/|javascript|json|svg/.test(item.contentType)
+    resolved.set(item.assetPath, {
+      dataUrl: toBase64DataUrl(item.buffer, item.contentType),
+      contentType: item.contentType,
+      ...(isText ? { text: new TextDecoder().decode(item.buffer) } : {}),
+    })
+  }
   return resolved
 }
 
@@ -116,17 +134,21 @@ export function StageHtmlSandboxFrame({
   artifact,
   t,
   fetchImpl = globalThis.fetch,
+  refreshNonce = 0,
 }: StageHtmlSandboxFrameProps) {
   const [retryNonce, setRetryNonce] = useState(0)
-  const artifactKey = `${swarmId}:${artifact.id}:${String(artifact.revision)}:${String(retryNonce)}`
+  const effectiveNonce = retryNonce + refreshNonce
+  const artifactKey = `${swarmId}:${artifact.id}:${String(artifact.revision)}:${String(effectiveNonce)}`
   const iframeRef = useRef<HTMLIFrameElement | null>(null)
   const [state, setState] = useState<FrameLoadState>({ status: 'loading', key: artifactKey })
-  const [offline3dKey, setOffline3dKey] = useState<string | null>(null)
-  const contentUrl = buildStageContentUrl({
+  const [offlineKey, setOfflineKey] = useState<string | null>(null)
+  const baseContentUrl = buildStageContentUrl({
     swarmId,
     artifactId: artifact.id,
     revision: artifact.revision,
   })
+  const contentUrl =
+    effectiveNonce > 0 ? `${baseContentUrl}&r=${String(effectiveNonce)}` : baseContentUrl
 
   useEffect(() => {
     const controller = new AbortController()
@@ -158,7 +180,7 @@ export function StageHtmlSandboxFrame({
             key: artifactKey,
             srcDoc: buildModel3dViewerSrcDoc(),
             modelBuffer,
-            isGltf: artifact.target.toLowerCase().endsWith('.gltf'),
+            modelFormat: resolveModel3dFormat(artifact.target),
           })
           return
         }
@@ -194,13 +216,19 @@ export function StageHtmlSandboxFrame({
       if (frameWindow == null || event.source !== frameWindow) return
       if (artifact.kind === 'model3d') {
         if (hasMessageType(event.data, 'swarm-stage-3d-offline')) {
-          setOffline3dKey(artifactKey)
+          setOfflineKey(artifactKey)
           return
         }
         if (hasMessageType(event.data, 'swarm-stage-3d-ready') && state.modelBuffer !== undefined) {
           const copy = state.modelBuffer.slice(0)
+          const modelFormat = state.modelFormat ?? resolveModel3dFormat(artifact.target)
           frameWindow.postMessage(
-            { type: 'swarm-stage-3d-data', buffer: copy, isGltf: state.isGltf === true },
+            {
+              type: 'swarm-stage-3d-data',
+              buffer: copy,
+              isGltf: modelFormat === 'gltf',
+              format: modelFormat,
+            },
             '*',
             [copy],
           )
@@ -253,7 +281,16 @@ export function StageHtmlSandboxFrame({
       controller.abort()
       window.removeEventListener('message', handleMessage)
     }
-  }, [artifact.id, artifact.kind, artifact.revision, artifactKey, fetchImpl, state, swarmId])
+  }, [
+    artifact.id,
+    artifact.kind,
+    artifact.revision,
+    artifact.target,
+    artifactKey,
+    fetchImpl,
+    state,
+    swarmId,
+  ])
 
   if (state.key !== artifactKey || state.status === 'loading') {
     return (
@@ -272,7 +309,7 @@ export function StageHtmlSandboxFrame({
       />
     )
   }
-  if (artifact.kind === 'model3d' && offline3dKey === artifactKey) {
+  if (artifact.kind === 'model3d' && offlineKey === artifactKey) {
     const clean = artifact.target.trim().replaceAll('\\', '/')
     const name = clean.slice(clean.lastIndexOf('/') + 1)
     return (

@@ -45,7 +45,7 @@ export interface UsePipManipulationOptions {
   readonly effectiveGeometry: StagePipGeometry
   readonly containerWidth?: number | undefined
   readonly pipTitleLabel: string
-  readonly onExitExpanded: () => void
+  readonly onExitMaximized: () => void
 }
 
 export function usePipManipulation({
@@ -56,7 +56,7 @@ export function usePipManipulation({
   effectiveGeometry,
   containerWidth,
   pipTitleLabel,
-  onExitExpanded,
+  onExitMaximized,
 }: UsePipManipulationOptions) {
   const windowRef = useRef<HTMLElement | null>(null)
   const zoomLabelRef = useRef<HTMLSpanElement | null>(null)
@@ -81,7 +81,7 @@ export function usePipManipulation({
   if (swarmId !== prevSwarmId) {
     setPrevSwarmId(swarmId)
     setNarrowExpanded(false)
-    onExitExpanded()
+    onExitMaximized()
   }
   if (isNarrow !== prevNarrow) {
     setPrevNarrow(isNarrow)
@@ -114,10 +114,10 @@ export function usePipManipulation({
 
   const stepZoom = useCallback(
     (deltaScale: number): void => {
-      onExitExpanded()
+      onExitMaximized()
       prefsStore.setStagePipGeometry(stepPipZoom(effectiveGeometry, deltaScale, readBounds()))
     },
-    [effectiveGeometry, onExitExpanded, prefsStore, readBounds],
+    [effectiveGeometry, onExitMaximized, prefsStore, readBounds],
   )
 
   const syncZoomText = useCallback(
@@ -222,12 +222,12 @@ export function usePipManipulation({
             offsetY: session.latest.offsetY,
           })
         } else {
-          onExitExpanded()
+          onExitMaximized()
           prefsStore.setStagePipGeometry(session.latest)
         }
       }
     },
-    [effectiveGeometry, onExitExpanded, prefsStore, syncZoomText],
+    [effectiveGeometry, onExitMaximized, prefsStore, syncZoomText],
   )
 
   return {

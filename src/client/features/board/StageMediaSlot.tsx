@@ -5,8 +5,10 @@ import { SlotErrorBoundary } from '@client/components/SlotErrorBoundary'
 import { cx } from '@client/components/class-names'
 import primitives from '@client/components/primitives.module.css'
 import type { SwarmLocaleKey } from '@client/domain/locales'
+import { StageDocumentViewer, type StageDocumentRenderers } from './StageDocumentViewer.tsx'
 import { StageHtmlSandboxFrame } from './StageHtmlSandboxFrame.tsx'
 import { StageImageViewport } from './StageImageViewport.tsx'
+import { StageMermaidViewer } from './StageMermaidViewer.tsx'
 import { resolveStageProbeFetch, StageStatusNotice } from './StageNotice.tsx'
 import css from './SwarmStagePane.module.css'
 import { buildStageContentUrl } from './stage-content-url.ts'
@@ -20,6 +22,8 @@ export interface StageMediaSlotProps {
   readonly compact?: boolean | undefined
   readonly t: Translate<SwarmLocaleKey>
   readonly fetchImpl?: typeof fetch
+  readonly documentRenderers?: StageDocumentRenderers | undefined
+  readonly refreshNonce?: number | undefined
   readonly setStageMediaPlaying: (artifactId: string, playing: boolean) => void
 }
 
@@ -28,14 +32,16 @@ function StageLoopbackFrame({
   safeLoopbackUrl,
   t,
   fetchImpl,
+  refreshNonce = 0,
 }: {
   readonly artifact: StageArtifactView
   readonly safeLoopbackUrl: string
   readonly t: Translate<SwarmLocaleKey>
   readonly fetchImpl: typeof fetch | undefined
+  readonly refreshNonce?: number | undefined
 }) {
   const [retryNonce, setRetryNonce] = useState(0)
-  const key = `${artifact.id}:${String(artifact.revision)}:${safeLoopbackUrl}:${String(retryNonce)}`
+  const key = `${artifact.id}:${String(artifact.revision)}:${safeLoopbackUrl}:${String(retryNonce + refreshNonce)}`
   const [offlineKey, setOfflineKey] = useState<string | null>(null)
 
   useEffect(() => {
@@ -85,6 +91,8 @@ function renderNonMediaPreview(
   t: Translate<SwarmLocaleKey>,
   fetchImpl: typeof fetch | undefined,
   compact: boolean,
+  refreshNonce: number,
+  documentRenderers?: StageDocumentRenderers,
 ) {
   if (artifact.workspaceReleased) {
     return <StageStatusNotice kind="released" target={artifact.target} t={t} />
@@ -99,6 +107,7 @@ function renderNonMediaPreview(
         safeLoopbackUrl={safeLoopbackUrl}
         t={t}
         fetchImpl={fetchImpl}
+        refreshNonce={refreshNonce}
       />
     )
   }
@@ -115,12 +124,42 @@ function renderNonMediaPreview(
         compact={compact}
         t={t}
         fetchImpl={fetchImpl}
+        refreshNonce={refreshNonce}
+      />
+    )
+  }
+  if (artifact.kind === 'pdf' || artifact.kind === 'markdown' || artifact.kind === 'data') {
+    return (
+      <StageDocumentViewer
+        swarmId={swarmId}
+        artifact={artifact}
+        t={t}
+        fetchImpl={fetchImpl}
+        documentRenderers={documentRenderers}
+        refreshNonce={refreshNonce}
+      />
+    )
+  }
+  if (artifact.kind === 'mermaid') {
+    return (
+      <StageMermaidViewer
+        swarmId={swarmId}
+        artifact={artifact}
+        t={t}
+        fetchImpl={fetchImpl}
+        refreshNonce={refreshNonce}
       />
     )
   }
   if (artifact.kind === 'html' || artifact.kind === 'model3d') {
     return (
-      <StageHtmlSandboxFrame swarmId={swarmId} artifact={artifact} t={t} fetchImpl={fetchImpl} />
+      <StageHtmlSandboxFrame
+        swarmId={swarmId}
+        artifact={artifact}
+        t={t}
+        fetchImpl={fetchImpl}
+        refreshNonce={refreshNonce}
+      />
     )
   }
   return null
@@ -163,6 +202,8 @@ export function StageMediaSlot({
   compact = false,
   t,
   fetchImpl,
+  documentRenderers,
+  refreshNonce = 0,
   setStageMediaPlaying,
 }: StageMediaSlotProps) {
   const [mediaRetry, setMediaRetry] = useState(0)
@@ -176,7 +217,7 @@ export function StageMediaSlot({
     <SlotErrorBoundary
       fallbackText={t('slot.errorFallback')}
       retryLabel={t('slot.retry')}
-      resetKeys={[swarmId, active.id, active.revision]}
+      resetKeys={[swarmId, active.id, active.revision, refreshNonce]}
     >
       {activeMediaErrored ? (
         <StageStatusNotice
@@ -189,7 +230,16 @@ export function StageMediaSlot({
           }}
         />
       ) : (
-        renderNonMediaPreview(swarmId, active, safeLoopbackUrl, t, fetchImpl, compact)
+        renderNonMediaPreview(
+          swarmId,
+          active,
+          safeLoopbackUrl,
+          t,
+          fetchImpl,
+          compact,
+          refreshNonce,
+          documentRenderers,
+        )
       )}
       {mountedMedia.map((media) => {
         const isActive = media.id === active.id

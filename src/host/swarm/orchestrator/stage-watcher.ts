@@ -8,6 +8,7 @@ import {
   getRoleCapabilities,
   inferStageArtifactKind,
   isCoordinatorMember,
+  isPassiveWatchStageKind,
   memberWorkspacesOf,
   normalizeStageRelativePath,
   type StageSnapshot,
@@ -18,17 +19,13 @@ import {
 import { memberWorkspaceIdOf, tryLstat, tryStat } from './stage-action.ts'
 
 export const DEFAULT_STAGE_WATCH_DEBOUNCE_MS = 175
+const MAX_WATCH_WALK_ENTRIES = 10_000
 
-const IGNORED_STAGE_WATCH_SEGMENTS = new Set([
-  '.git',
-  'node_modules',
-  'dist',
-  'lib',
-  'coverage',
-  '.scratch',
-  'tests',
-  '.swarm-data',
-])
+const IGNORED_STAGE_WATCH_SEGMENTS = new Set(
+  '.git node_modules dist lib coverage .scratch tests .swarm-data .next .nuxt .turbo .cache .parcel-cache .vite build out target .venv venv __pycache__ .pytest_cache .dsh-dev'.split(
+    ' ',
+  ),
+)
 
 interface FileFingerprint {
   readonly size: number
@@ -274,7 +271,9 @@ export class StageWorkspaceWatcher {
     entry: WatchedWorkspaceEntry,
     dirPath: string,
     onFile: (relPath: string, stat: Stats) => void,
+    budget = { remaining: MAX_WATCH_WALK_ENTRIES },
   ): void {
+    if (budget.remaining <= 0) return
     let dirEntries
     try {
       dirEntries = readdirSync(dirPath, { withFileTypes: true })
@@ -282,15 +281,21 @@ export class StageWorkspaceWatcher {
       return
     }
     for (const dirent of dirEntries) {
+      if (budget.remaining <= 0) return
+      budget.remaining -= 1
       if (dirent.isSymbolicLink()) continue
       const fullPath = join(dirPath, dirent.name)
       const relPosix = relative(entry.path, fullPath).replaceAll('\\', '/')
       if (this.isIgnoredPath(entry, relPosix, fullPath)) continue
       if (dirent.isDirectory()) {
-        if (isPathWithin(entry.path, fullPath)) this.walkWorkspaceFiles(entry, fullPath, onFile)
+        if (isPathWithin(entry.path, fullPath)) {
+          this.walkWorkspaceFiles(entry, fullPath, onFile, budget)
+        }
         continue
       }
-      if (!dirent.isFile() || inferStageArtifactKind(relPosix, false) === null) continue
+      if (!dirent.isFile() || !isPassiveWatchStageKind(inferStageArtifactKind(relPosix, false))) {
+        continue
+      }
       const stat = tryStat(fullPath)
       if (stat === null || !stat.isFile() || !isPathWithin(entry.path, fullPath)) continue
       try {
@@ -317,7 +322,7 @@ export class StageWorkspaceWatcher {
       if (isPathWithin(entry.path, fullPath)) this.scanDirectoryForChanges(entry, fullPath)
       return
     }
-    if (inferStageArtifactKind(relPosix, false) === null) return
+    if (!isPassiveWatchStageKind(inferStageArtifactKind(relPosix, false))) return
     try {
       this.scheduleFileSettle(entry, normalizeStageRelativePath(relPosix))
     } catch {
@@ -351,7 +356,7 @@ export class StageWorkspaceWatcher {
     const fullPath = resolve(entry.path, relPath)
     if (this.isIgnoredPath(entry, relPath, fullPath)) return
     const kind = inferStageArtifactKind(relPath, false)
-    if (kind === null || kind === 'localhost') return
+    if (kind === null || !isPassiveWatchStageKind(kind)) return
 
     const stat = tryStat(fullPath)
     if (stat === null) {

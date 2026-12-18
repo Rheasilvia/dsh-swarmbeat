@@ -34,10 +34,13 @@ const STAGE_MIME_TYPES: Readonly<Record<string, string>> = {
   '.m4v': 'video/x-m4v',
   '.glb': 'model/gltf-binary',
   '.gltf': 'model/gltf+json; charset=utf-8',
+  '.obj': 'text/plain; charset=utf-8',
+  '.stl': 'model/stl',
   '.bin': 'application/octet-stream',
   '.ktx2': 'image/ktx2',
   '.html': 'text/html; charset=utf-8',
   '.htm': 'text/html; charset=utf-8',
+  '.pdf': 'application/pdf',
   '.css': 'text/css; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
   '.mjs': 'text/javascript; charset=utf-8',
@@ -53,8 +56,12 @@ const STAGE_MIME_TYPES: Readonly<Record<string, string>> = {
   '.frag': 'text/plain; charset=utf-8',
   '.wgsl': 'text/plain; charset=utf-8',
   '.txt': 'text/plain; charset=utf-8',
-  '.md': 'text/plain; charset=utf-8',
+  '.md': 'text/markdown; charset=utf-8',
+  '.markdown': 'text/markdown; charset=utf-8',
   '.csv': 'text/csv; charset=utf-8',
+  '.tsv': 'text/tab-separated-values; charset=utf-8',
+  '.mmd': 'text/plain; charset=utf-8',
+  '.mermaid': 'text/plain; charset=utf-8',
   '.vtt': 'text/vtt; charset=utf-8',
 }
 
@@ -329,6 +336,9 @@ export function serveStageContent(board: Board, request: Request, url: URL): Res
   }
   if (SANDBOXED_MIME_EXTENSIONS.has(ext)) {
     baseHeaders['Content-Security-Policy'] = 'sandbox allow-scripts'
+  }
+  if (ext === '.pdf') {
+    baseHeaders['Content-Disposition'] = 'inline'
   }
 
   if (matchesIfNoneMatch(request.headers.get('if-none-match'), etag)) {

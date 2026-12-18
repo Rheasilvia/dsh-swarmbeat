@@ -13,6 +13,7 @@ const STAGE_STATUS_META = {
   blocked: ['blocked', 'stage.blockedUrl', 1],
   localhostOffline: ['localhost-offline', 'stage.localhostOffline', 1],
   offline3d: ['3d-offline', 'stage.offline3d', 0],
+  offlineMermaid: ['mermaid-offline', 'stage.offlineMermaid', 0],
 } as const satisfies Record<string, readonly [string, SwarmLocaleKey, 0 | 1]>
 
 export type StageNoticeKind = keyof typeof STAGE_STATUS_META

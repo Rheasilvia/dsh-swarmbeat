@@ -1,0 +1,92 @@
+.docScroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px;
+  border: 0.5px solid var(--swarm-border-1);
+  border-radius: var(--swarm-radius-md);
+  background: var(--swarm-surface-2);
+  gap: 10px;
+}
+
+.pdfFrame {
+  width: 100%;
+  flex: 1 1 auto;
+  min-height: 300px;
+  border: 0.5px solid var(--swarm-border-1);
+  border-radius: var(--swarm-radius-md);
+  background: var(--swarm-surface-2);
+}
+
+.markdownDoc {
+  display: block;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--swarm-label-1);
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+.mdToolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mdToolbarGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.mdToolBtn {
+  min-height: 24px;
+  padding: 2px 8px;
+  border-radius: var(--swarm-radius-sm);
+  border: 0.5px solid var(--swarm-border-2);
+  background: var(--swarm-surface-1);
+  color: var(--swarm-label-2);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.mdToolBtn:hover {
+  background: var(--swarm-hover);
+  color: var(--swarm-label-1);
+}
+
+.mdToolBtn[aria-pressed='true'] {
+  border-color: var(--swarm-accent);
+  background: var(--swarm-accent-bg);
+  color: var(--swarm-label-1);
+  font-weight: 600;
+}
+
+.metaBanner {
+  padding: 6px 10px;
+  border-radius: var(--swarm-radius-sm);
+  border: 0.5px solid var(--swarm-border-2);
+  background: var(--swarm-surface-platform);
+  color: var(--swarm-label-2);
+  font-size: 11.5px;
+}
+
+.jsonTreeHost {
+  min-width: 0;
+}
+
+.rawPre {
+  margin: 0;
+  padding: 10px;
+  border-radius: var(--swarm-radius-sm);
+  border: 0.5px solid var(--swarm-border-1);
+  background: var(--swarm-code-bg);
+  font-size: 11.5px;
+  line-height: 1.45;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}

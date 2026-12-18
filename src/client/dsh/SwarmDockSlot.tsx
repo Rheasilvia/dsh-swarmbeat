@@ -6,7 +6,7 @@ import { SwarmStatusBar } from '@client/features/session/SwarmStatusBar'
 import { useBoardSync } from '@client/hooks/useBoardSync'
 import { useStageSwarmRuntime, useUiPreferences } from '@client/hooks/useUiPreferences'
 import type { BoardSyncStore } from '@client/state/board-sync'
-import type { UiPreferencesStore } from '@client/state/preferences'
+import { resolveStageHost, type UiPreferencesStore } from '@client/state/preferences'
 import { useSessionSwarmProjection } from './host-state.ts'
 import { withSlotErrorBoundary, type OpenSwarmSurfaceHandlers } from './slots.ts'
 import type { InjectFace } from '@deepseek-ai/dsh-client-ui-slots/client'
@@ -39,7 +39,7 @@ export function createDockSlot(syncStore: BoardSyncStore, uiPrefsStore: UiPrefer
         },
         onOpenWorkerChat: openWorkerChat,
         stage,
-        stageHost: prefs.stage.host,
+        stageHost: resolveStageHost(prefs, activeSwarmId),
         stageOpen: runtime.open,
         stageMinimized: runtime.minimized,
         selectedStageArtifactId: runtime.selectedArtifactId,

@@ -11,3 +11,18 @@
   align-self: flex-start;
   text-decoration: none;
 }
+
+.mermaidFallback {
+  margin: 0;
+  padding: 10px;
+  max-height: 220px;
+  overflow: auto;
+  border-radius: var(--swarm-radius-sm);
+  border: 0.5px solid var(--swarm-border-1);
+  background: var(--swarm-code-bg);
+  font-family: var(--swarm-font-code);
+  font-size: 11.5px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}

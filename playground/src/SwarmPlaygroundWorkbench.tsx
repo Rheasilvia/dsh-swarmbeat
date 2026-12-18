@@ -5,6 +5,7 @@ import type { BoardSyncState, BoardTabRequest, SwarmBoardViewTab } from '@client
 import {
   createMemoryStorageAdapter,
   createUiPreferencesStore,
+  resolveStageHost,
   useStageSwarmRuntime,
   useUiPreferences,
   type UiPreferencesStore,
@@ -150,7 +151,7 @@ export function SwarmPlaygroundWorkbench({
   const handleOpenBoard = useCallback(() => selectBoardTab('overview'), [selectBoardTab])
   const handleOpenStagePip = useCallback(() => {
     const swarmId = SWARM_SCENARIO_FIXTURES[scenario].snapshot.swarmId
-    activeUiStore.setStagePrefs({ host: 'pip' })
+    activeUiStore.setSwarmStageHost(swarmId, 'pip')
     activeUiStore.updateStageRuntime(swarmId, (cur) => ({
       ...cur,
       open: true,
@@ -162,7 +163,7 @@ export function SwarmPlaygroundWorkbench({
   const handleDockStageToBoard = useCallback(() => {
     const swarmId = SWARM_SCENARIO_FIXTURES[scenario].snapshot.swarmId
     tabNonceRef.current += 1
-    activeUiStore.setStagePrefs({ host: 'board-tab' })
+    activeUiStore.setSwarmStageHost(swarmId, 'board-tab')
     activeUiStore.updateStageRuntime(swarmId, (cur) => ({
       ...cur,
       open: true,
@@ -242,7 +243,7 @@ export function SwarmPlaygroundWorkbench({
           syncState={syncState}
           uiPrefsStore={activeUiStore}
           stage={stageSnapshot}
-          stageHost={uiPrefs.stage.host}
+          stageHost={resolveStageHost(uiPrefs, fixture.snapshot.swarmId)}
           stageOpen={stageRuntime.open}
           stageMinimized={stageRuntime.minimized}
           selectedStageArtifactId={stageRuntime.selectedArtifactId}

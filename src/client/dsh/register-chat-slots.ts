@@ -20,6 +20,7 @@ import { SwarmTurnTriggerView } from '@client/features/chat/SwarmTurnTriggerView
 import { SwarmSettingsPopover } from '@client/features/session/SwarmSettingsPopover'
 import type { BoardSyncStore } from '@client/state/board-sync'
 import type { UiPreferencesStore } from '@client/state/preferences'
+import type { ComposerBridge } from './composer-bridge.ts'
 import { SwarmCommandMenuIconSlot } from './SwarmCommandMenuIcon.tsx'
 import { createStagePipSlot } from './StagePipSlot.tsx'
 import { createDockSlot } from './SwarmDockSlot.tsx'
@@ -109,6 +110,7 @@ export interface RegisterChatSlotsOptions {
   readonly settingsController: SwarmSettingsController
   readonly syncStore: BoardSyncStore
   readonly uiPrefsStore: UiPreferencesStore
+  readonly composerBridge: ComposerBridge
   readonly fallbackT: Translate<SwarmLocaleKey>
   readonly onOpenBoardStage: (swarmId: string, artifactId?: string) => void
 }
@@ -220,11 +222,18 @@ export function registerChatSlots({
   settingsController,
   syncStore,
   uiPrefsStore,
+  composerBridge,
   fallbackT,
   onOpenBoardStage,
 }: RegisterChatSlotsOptions): void {
   const SwarmDockSlot = createDockSlot(syncStore, uiPrefsStore)
-  const StagePipSlot = createStagePipSlot(syncStore, uiPrefsStore, fallbackT, onOpenBoardStage)
+  const StagePipSlot = createStagePipSlot(
+    syncStore,
+    uiPrefsStore,
+    composerBridge,
+    fallbackT,
+    onOpenBoardStage,
+  )
   const SwarmSettingsOverlaySlot = withSlotErrorBoundary(
     function SwarmSettingsOverlaySlot({ sessionId, t }: SwarmSettingsOverlaySlotProps) {
       const state = useSyncExternalStore(
