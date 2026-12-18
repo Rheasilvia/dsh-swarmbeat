@@ -11,12 +11,21 @@ import { createElement, useSyncExternalStore } from 'react'
 import { SwarmStateEventRecordSchema, type SwarmProjectionSnapshot } from '@shared'
 import { SWARM_LOCALE_NAMESPACE } from '@client/domain/locales'
 import {
+  createPromptSuggestionDismissalStore,
+  resolvePromptSuggestion,
+  type PromptSuggestionDismissalStore,
+} from '@client/domain/prompt-suggestion'
+import {
   deriveWorkerSurfaceSummary,
   type SwarmTurnPhaseMetadata,
 } from '@client/domain/swarm-surface-state'
 import { SwarmTurnProcessView } from '@client/features/chat/SwarmTurnProcessView'
 import { SwarmTurnTailWaiting } from '@client/features/chat/SwarmTurnTailWaiting'
 import { SwarmInputPlaceholder } from '@client/features/session/SwarmInputPlaceholder'
+import {
+  createComposerSuggestionOverlaySlot,
+  createPromptFillSlot,
+} from './ComposerSuggestionSlots.tsx'
 import {
   readSessionList,
   readSwarmProjection,
@@ -139,25 +148,36 @@ const SwarmTurnTailSlot = withSlotErrorBoundary(
   { getResetKeys: (props) => [props.sessionId, props.turn.turn, props.seq] },
 )
 
-const SwarmInputPlaceholderSlot = withSlotErrorBoundary(
-  function SwarmInputPlaceholderSlot({
-    sessionId,
-    useSessions,
-    t,
-  }: SwarmInputPlaceholderSlotProps) {
-    const snapshot = useSessionSwarmProjection(useSessions, sessionId)
-    return createElement(SwarmInputPlaceholder, { snapshot, t })
-  },
-  { getResetKeys: (props) => [props.sessionId] },
-)
+function createInputPlaceholderSlot(dismissalStore: PromptSuggestionDismissalStore) {
+  return withSlotErrorBoundary(
+    function SwarmInputPlaceholderSlot({
+      sessionId,
+      useSessions,
+      t,
+    }: SwarmInputPlaceholderSlotProps) {
+      const snapshot = useSessionSwarmProjection(useSessions, sessionId)
+      const dismissal = useSyncExternalStore(dismissalStore.subscribe, () =>
+        dismissalStore.getSession(sessionId),
+      )
+      return createElement(SwarmInputPlaceholder, { snapshot, dismissal, t })
+    },
+    { getResetKeys: (props) => [props.sessionId] },
+  )
+}
 
-function collectActivePlaceholderSessions(list: unknown): Set<string> {
+function collectActivePlaceholderSessions(
+  list: unknown,
+  dismissalStore: PromptSuggestionDismissalStore,
+): Set<string> {
   const active = new Set<string>()
   const projections = sessionProjections(list)
   if (!projections || typeof projections !== 'object') return active
   for (const sessionId of Object.keys(projections)) {
     const snapshot = readSwarmProjection(projections, sessionId)
-    if (deriveWorkerSurfaceSummary(snapshot).hasActiveLiveWorkers) {
+    if (
+      deriveWorkerSurfaceSummary(snapshot).hasActiveLiveWorkers ||
+      resolvePromptSuggestion(snapshot, dismissalStore.getSession(sessionId)) !== null
+    ) {
       active.add(sessionId)
     }
   }
@@ -173,6 +193,11 @@ function sameStringSet(left: ReadonlySet<string>, right: ReadonlySet<string>): b
 }
 
 export function registerTurnSlots(ctx: ClientContext): void {
+  const dismissalStore = createPromptSuggestionDismissalStore()
+  const SwarmInputPlaceholderSlot = createInputPlaceholderSlot(dismissalStore)
+  const SwarmComposerSuggestionOverlaySlot = createComposerSuggestionOverlaySlot(dismissalStore)
+  const SwarmPromptFillSlot = createPromptFillSlot(dismissalStore)
+
   ctx.inject(['uiConversation'], (scope) => {
     scope.effect(
       () => scope.uiConversation.events.register(swarmTurnStateConversationDefinition),
@@ -204,6 +229,28 @@ export function registerTurnSlots(ctx: ClientContext): void {
     ),
   )
 
+  ctx.slots.inject('conversation.input.overlay', () =>
+    ctx.slots.register(
+      {
+        name: 'conversation.input.overlay',
+        id: 'swarmbeat-prompt-suggestion-keybind',
+      },
+      SwarmComposerSuggestionOverlaySlot as never,
+    ),
+  )
+
+  ctx.slots.inject('conversation.input.left', () =>
+    ctx.slots.register(
+      {
+        name: 'conversation.input.left',
+        id: 'swarmbeat-prompt-fill',
+        order: 10,
+        locale: SWARM_LOCALE_NAMESPACE,
+      },
+      SwarmPromptFillSlot as never,
+    ),
+  )
+
   ctx.inject(['sessions'], (scope) => {
     const clientSessions = readSessionList(scope.get('sessions'))
     if (!clientSessions) return
@@ -211,7 +258,7 @@ export function registerTurnSlots(ctx: ClientContext): void {
     let unregisterPlaceholder: (() => void) | null = null
 
     const syncPlaceholderRegistration = (): void => {
-      const nextIds = collectActivePlaceholderSessions(clientSessions.getSnapshot())
+      const nextIds = collectActivePlaceholderSessions(clientSessions.getSnapshot(), dismissalStore)
       if (sameStringSet(activeIds, nextIds)) return
       activeIds = nextIds
       unregisterPlaceholder?.()
@@ -233,10 +280,12 @@ export function registerTurnSlots(ctx: ClientContext): void {
     }
 
     syncPlaceholderRegistration()
-    const unsubscribe = clientSessions.subscribe(syncPlaceholderRegistration)
+    const unsubscribeSessions = clientSessions.subscribe(syncPlaceholderRegistration)
+    const unsubscribeDismissal = dismissalStore.subscribe(syncPlaceholderRegistration)
     scope.effect(
       () => () => {
-        unsubscribe()
+        unsubscribeSessions()
+        unsubscribeDismissal()
         unregisterPlaceholder?.()
         unregisterPlaceholder = null
         activeIds = new Set()

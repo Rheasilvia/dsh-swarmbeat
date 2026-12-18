@@ -1711,4 +1711,88 @@ describe('DSH turn hooks (DeferPark, self-switch bypass, head_hook, and Nudge)',
     expect(rootHandle.tools.has('read_board')).toBe(true)
     expect(rootHandle.tools.has('swarm_wait')).toBe(true)
   })
+
+  it('stages coordinator suggest_prompt across Deferred Park and projects it when turn-stopping settles to parked', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-defer-suggest-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = setupHookHarness(ctx, ws)
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootHandle = mock.createMockAgent('root-defer-suggest')
+    await mock.commands.get('swarmit')!.handler({
+      commandId: 'cmd-defer-suggest' as never,
+      agent: rootHandle.agent,
+      rawInput: 'work on slice',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const orchestrator = ctx.agySwarm.getSwarm('root-defer-suggest')!
+    emitTurnStart(rootHandle, 1)
+    await rootHandle.tools
+      .get('swarm')!
+      .execute(
+        { action: 'add', name: 'alpha', brief: 'work' },
+        makeExecCtx(rootHandle.agent).execCtx,
+      )
+    await emitTurnStopping(rootHandle, 1)
+    emitTurnEnd(rootHandle, 1)
+
+    emitTurnStart(rootHandle, 2)
+    await runPreStep(rootHandle, {
+      turn: 2,
+      step: 1,
+      messages: [
+        createUserMessage({
+          content: [{ type: 'text', text: 'Status?' }],
+          source: { kind: 'user' },
+        }),
+      ],
+    })
+
+    const deferredCtx = makeExecCtx(rootHandle.agent)
+    const deferredRes = await rootHandle.tools.get('swarm_wait')!.execute(
+      {
+        since: orchestrator.board.head,
+        mentions_only: true,
+        suggest_prompt: 'Ask @alpha to share benchmark numbers',
+      },
+      deferredCtx.execCtx,
+    )
+    expect(deferredRes).toMatchObject({ ok: true, parked: false, deferred: true })
+    expect(orchestrator.board.projectionSummary().prompt_suggestion).toBeUndefined()
+
+    emitStreamText(rootHandle, 2, 2, 'Alpha is running benchmarks now.')
+    await emitTurnStopping(rootHandle, 2)
+    emitTurnEnd(rootHandle, 2)
+
+    expect(orchestrator.board.member('coordinator')?.status).toBe('waiting')
+    expect(orchestrator.board.projectionSummary().prompt_suggestion).toEqual({
+      text: 'Ask @alpha to share benchmark numbers',
+      seq: orchestrator.board.head,
+    })
+
+    const events = rootHandle.agent.session.snapshotEvents() as ReadonlyArray<{
+      readonly type: string
+      readonly data?: { readonly prompt_suggestion?: unknown }
+    }>
+    const latestState = events.filter((e) => e.type === 'plugin:agy-swarm/state').at(-1)
+    expect(latestState?.data?.prompt_suggestion).toEqual({
+      text: 'Ask @alpha to share benchmark numbers',
+      seq: orchestrator.board.head,
+    })
+  })
 })

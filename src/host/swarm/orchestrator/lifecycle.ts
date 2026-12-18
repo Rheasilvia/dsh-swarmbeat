@@ -233,6 +233,7 @@ export class SwarmLifecycle {
     this.ensureCoordinator(options)
     await this.board.postSystem('[reopened] Starting a new swarm round on this board.')
     this.board.setFinished(false)
+    this.board.setPromptSuggestion(null)
     const updated = this.board.transitionMember('coordinator', {
       type: 'reopen',
       ...(options.model !== undefined ? { model: options.model } : {}),

@@ -191,6 +191,7 @@ export function buildProjectionSummary(state: BoardReadView): SwarmProjectionSna
     members: projectionMembers,
     channels: listChannelInfos(state.channelsMap, state.membersMap),
     latest_post: latestPost,
+    ...(state.promptSuggestion !== null ? { prompt_suggestion: state.promptSuggestion } : {}),
   }
 }
 

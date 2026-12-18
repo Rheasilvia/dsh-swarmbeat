@@ -21,6 +21,7 @@ import type {
   SwarmModelArgs,
 } from './command-schemas.ts'
 import {
+  collectUnreadMentionWarning,
   expandKillMemberTargets,
   hasEffectiveBoardMention,
   isCheckpointPost,
@@ -28,6 +29,10 @@ import {
   shouldTrackUnaddressedWorkerPost,
   shouldWarnUnaddressedPost,
 } from './helpers.ts'
+import {
+  applyCoordinatorSuggestPrompt,
+  resolveCoordinatorSuggestPrompt,
+} from './prompt-suggestion.ts'
 import type { SwarmLifecycle } from './lifecycle.ts'
 import type {
   SwarmChannelActionResult,
@@ -292,6 +297,7 @@ export async function executeBoardPost(
   readonly warnings: readonly string[]
   readonly head: number
 }> {
+  const suggestedPrompt = resolveCoordinatorSuggestPrompt(actor, input.suggest_prompt)
   const isCoordinatorLeadingDone = actor.role === 'coordinator' && /^\s*\[done\]/.test(input.text)
   const hasMention =
     isCoordinatorLeadingDone &&
@@ -303,25 +309,26 @@ export async function executeBoardPost(
   if (isCoordinatorLeadingDone && !hasMention) {
     const posted = await deps.lifecycle.finishFromCoordinatorPost(actor, {
       hasPendingAdds: deps.hasPendingAdds(),
-      postMessage: () =>
-        deps.board.append({
+      postMessage: async () => {
+        const entry = await deps.board.append({
           agent: actor.name,
           text: input.text,
           channel: input.channel ?? null,
-        }),
+        })
+        applyCoordinatorSuggestPrompt(deps.board, actor, suggestedPrompt, entry.seq, {
+          clearWhenMissing: true,
+        })
+        return entry
+      },
     })
-    return {
-      ok: true,
-      seq: posted.seq,
-      warnings: [...posted.warnings],
-      head: deps.board.head,
-    }
+    return { ok: true, seq: posted.seq, warnings: [...posted.warnings], head: deps.board.head }
   }
   const posted = await deps.board.append({
     agent: actor.name,
     text: input.text,
     channel: input.channel ?? null,
   })
+  applyCoordinatorSuggestPrompt(deps.board, actor, suggestedPrompt, posted.seq)
   const warnings = [...posted.warnings]
   if (isCoordinatorLeadingDone) {
     warnings.push(
@@ -343,21 +350,11 @@ export async function executeBoardPost(
     }
     deps.onWorkerPost?.(actor.name, posted.seq, { addressed, checkpoint, warned })
   }
-  const current = deps.board.member(actor.name) ?? actor
-  if (current.last_read_seq < posted.seq) {
-    const firstUnread = deps.wake.unreadMentions(current).find((msg) => msg.seq < posted.seq)
-    if (firstUnread !== undefined) {
-      warnings.push(
-        `Unread #${String(firstUnread.seq)} calls on you. Call read_board with since=${String(current.last_read_seq)} and no filters to catch up.`,
-      )
-    }
+  const unreadWarning = collectUnreadMentionWarning(deps.board, deps.wake, actor, posted.seq)
+  if (unreadWarning !== null) {
+    warnings.push(unreadWarning)
   }
-  return {
-    ok: true,
-    seq: posted.seq,
-    warnings,
-    head: deps.board.head,
-  }
+  return { ok: true, seq: posted.seq, warnings, head: deps.board.head }
 }
 
 export function executeReadBoard(

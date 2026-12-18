@@ -1,0 +1,14 @@
+.suggestion {
+  gap: 8px;
+  max-width: 100%;
+}
+
+.keycap {
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--swarm-border-2);
+  background: var(--swarm-surface-1);
+  color: var(--swarm-label-3);
+  font-size: 11px;
+  line-height: 1.4;
+}

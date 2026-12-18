@@ -11,6 +11,7 @@ import type {
   SwarmMemberRecord,
   SwarmOverviewView,
   SwarmProjectionSnapshot,
+  SwarmPromptSuggestionView,
   SwarmStatusSnapshot,
 } from '@shared'
 import { ChannelRegistry } from './channels.ts'
@@ -32,7 +33,7 @@ import {
   readOverviewViewFromDisk,
   writeOverviewViewToDisk,
 } from './snapshots.ts'
-import { formatMonitorStatusMarkdown, formatSwarmStatusMarkdown } from './status-format.ts'
+import { formatBoardViewMonitorMarkdown, formatBoardViewStatusMarkdown } from './status-format.ts'
 import type {
   AddMemberInput,
   AppendPostInput,
@@ -40,12 +41,15 @@ import type {
   BoardOptions,
   BoardReadView,
   BoardSnapshot,
+  ChannelArchiveInput,
   ChannelCreateInput,
   ChannelSubscriptionInput,
+  DetailedMemberTransition,
   MemberMetadataPatch,
   ReadBoardOptions,
   ReadBoardResult,
   ValidatePostInput,
+  ValidatedPostOutput,
 } from './types.ts'
 import { prepareBoardPost, validatePostPreflight } from './validation.ts'
 import { ensureDir } from './fs-store.ts'
@@ -124,6 +128,10 @@ export class Board {
     return this.roster.finished
   }
 
+  get promptSuggestion(): SwarmPromptSuggestionView | null {
+    return this.roster.promptSuggestion
+  }
+
   get mountRecovery(): MountRecoveryReport {
     return this.roster.mountRecovery
   }
@@ -148,6 +156,10 @@ export class Board {
 
   setFinished(finished = true): void {
     this.roster.setFinished(finished)
+  }
+
+  setPromptSuggestion(suggestion: SwarmPromptSuggestionView | null): void {
+    this.roster.setPromptSuggestion(suggestion)
   }
 
   coordinator(): SwarmMemberRecord | null {
@@ -197,7 +209,7 @@ export class Board {
   transitionMemberDetailed(
     name: string,
     transition: MemberLifecycleTransition,
-  ): { readonly member: SwarmMemberRecord; readonly unlockedBoardTools: boolean } {
+  ): DetailedMemberTransition {
     return this.roster.transitionMember(name, transition)
   }
 
@@ -221,7 +233,7 @@ export class Board {
     this.roster.markParkBlocked(name, seq)
   }
 
-  validatePost(input: ValidatePostInput): { readonly body: string; readonly channel: string } {
+  validatePost(input: ValidatePostInput): ValidatedPostOutput {
     return validatePostPreflight(
       this.roster.membersMap,
       this.channelRegistry.channelsMap,
@@ -304,22 +316,14 @@ export class Board {
     status: SwarmStatusSnapshot = this.status(),
     options: { readonly channels?: boolean } = {},
   ): string {
-    return formatSwarmStatusMarkdown(status, {
-      swarmId: this.swarmId,
-      channels: [...this.channelRegistry.channelsMap.keys()],
-      channelsEnabled: options.channels !== false,
-    })
+    return formatBoardViewStatusMarkdown(this.readView(), status, options)
   }
 
   formatMonitorStatus(
     status: SwarmStatusSnapshot = this.status(),
     options: { readonly channels?: boolean } = {},
   ): string {
-    return formatMonitorStatusMarkdown(status, {
-      head: status.head,
-      channels: [...this.channelRegistry.channelsMap.keys()],
-      channelsEnabled: options.channels !== false,
-    })
+    return formatBoardViewMonitorMarkdown(this.readView(), status, options)
   }
 
   getChannel(name: string): SwarmChannelInfo | null {
@@ -330,10 +334,7 @@ export class Board {
     return this.channelRegistry.createChannel(input)
   }
 
-  async archiveChannel(input: {
-    readonly name: string
-    readonly by?: string
-  }): Promise<SwarmChannelInfo> {
+  async archiveChannel(input: ChannelArchiveInput): Promise<SwarmChannelInfo> {
     return this.channelRegistry.archiveChannel(input)
   }
 
@@ -381,6 +382,7 @@ export class Board {
       swarmId: this.swarmId,
       title: this.roster.title,
       finished: this.roster.finished,
+      promptSuggestion: this.roster.promptSuggestion,
       createdAt: this.roster.createdAt,
       head: this.log.head,
       records: this.log.records,

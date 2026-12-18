@@ -9878,4 +9878,294 @@ describe('host package', () => {
         .map((entry) => entry.directory),
     ).toEqual([realpathSync.native(noWdWsPath)])
   })
+
+  it('exposes optional role-scoped suggest_prompt parameter on swarm_wait and post_message exclusively for coordinator', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-tool-schema-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, ws)
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootSession = mock.createMockAgent('sess-tool-schema')
+    const parsed = parseCommand('/swarmit inspect tool schemas')!
+    await mock.commands.get('swarmit')!.handler({
+      commandId: 'cmd-tool-schema' as never,
+      agent: rootSession.agent,
+      rawInput: parsed.rawInput,
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const execCtx = {
+      agent: rootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    for (const statusListener of rootSession.statusListeners) {
+      statusListener({ agent: rootSession.agent, status: 'running' })
+    }
+    const swarmTool = rootSession.tools.get('swarm')!
+    await swarmTool.execute({ action: 'add', name: 'worker-a', brief: 'slice' }, execCtx)
+    await swarmTool.execute({ action: 'add', name: 'monitor', brief: 'watch stalls' }, execCtx)
+    await swarmTool.execute({ action: 'add', name: 'narrator', brief: 'summarize' }, execCtx)
+
+    for (const listener of rootSession.stopListeners) {
+      await listener({ agent: rootSession.agent, turn: 1, signal: new AbortController().signal })
+    }
+    for (const statusListener of rootSession.statusListeners) {
+      statusListener({ agent: rootSession.agent, status: 'running' })
+    }
+
+    const coordWait = rootSession.tools.get('swarm_wait')!
+    const coordPost = rootSession.tools.get('post_message')!
+    const coordRead = rootSession.tools.get('read_board')!
+    expect(coordWait.parameters).toHaveProperty('properties.suggest_prompt.type', 'string')
+    expect(coordPost.parameters).toHaveProperty('properties.suggest_prompt.type', 'string')
+    expect(coordWait.parameters?.['required']).not.toContain('suggest_prompt')
+    expect(coordPost.parameters?.['required']).not.toContain('suggest_prompt')
+    expect(swarmTool.parameters).not.toHaveProperty('properties.suggest_prompt')
+    expect(coordRead.parameters).not.toHaveProperty('properties.suggest_prompt')
+
+    for (const activation of mock.activations) {
+      const handle = mock.agents.get(activation.childId!)!
+      for (const toolName of ['swarm', 'post_message', 'read_board', 'swarm_wait'] as const) {
+        const tool = handle.tools.get(toolName)
+        if (tool !== undefined) {
+          expect(tool.parameters, `${activation.name}:${toolName}`).not.toHaveProperty(
+            'properties.suggest_prompt',
+          )
+        }
+      }
+    }
+  })
+
+  it('persists and projects coordinator suggest_prompt across Park, [done], restart, and /swarmit Reopen while rejecting non-coordinator mutations', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-suggest-proj-'))
+    const ws = join(root, 'ws')
+    const dataDir = join(root, 'data')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx1 = new Context()
+    contexts.push(ctx1)
+    const mock1 = createMockHarness(ctx1, ws)
+
+    await ctx1.plugin(hostPlugin, {
+      enabled: true,
+      dataDir,
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx1.plugin(toolsPlugin)
+    await ctx1.plugin(commandsPlugin)
+
+    const root1 = mock1.createMockAgent('sess-suggest-proj')
+    const parsed1 = parseCommand('/swarmit ship feature')!
+    await mock1.commands.get('swarmit')!.handler({
+      commandId: 'cmd-suggest-1' as never,
+      agent: root1.agent,
+      rawInput: parsed1.rawInput,
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const execRoot1 = {
+      agent: root1.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    for (const listener of root1.statusListeners) {
+      listener({ agent: root1.agent, status: 'running' })
+    }
+    await root1.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: 'worker-1', brief: 'implement core' }, execRoot1)
+    await root1.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: 'monitor', brief: 'watch stalls' }, execRoot1)
+
+    for (const listener of root1.stopListeners) {
+      await listener({ agent: root1.agent, turn: 1, signal: new AbortController().signal })
+    }
+    for (const listener of root1.statusListeners) {
+      listener({ agent: root1.agent, status: 'running' })
+    }
+
+    const readFoldedProjection = (session: MockAgentHandle, harness: typeof mock1) => {
+      const def = harness.projections.get('agySwarm')!
+      let state = def.init(session.agent.session.header, 0 as never)
+      for (const event of session.agent.session.snapshotEvents()) {
+        state = def.apply(state, event)
+      }
+      return state as {
+        readonly finished?: boolean
+        readonly head?: number
+        readonly prompt_suggestion?: { readonly text: string; readonly seq: number } | null
+      } | null
+    }
+
+    expect(readFoldedProjection(root1, mock1)?.prompt_suggestion).toBeUndefined()
+
+    const workerId = mock1.activations[0]!.childId!
+    const workerHandle = mock1.agents.get(workerId)!
+    const monitorId = mock1.activations[1]!.childId!
+    const monitorHandle = mock1.agents.get(monitorId)!
+    const execWorker = {
+      agent: workerHandle.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    const execMonitor = {
+      agent: monitorHandle.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+
+    await expect(
+      workerHandle.tools
+        .get('post_message')!
+        .execute({ text: 'worker attempt', suggest_prompt: 'Hijack composer' }, execWorker),
+    ).rejects.toThrow(/coordinator/i)
+    await expect(
+      monitorHandle.tools
+        .get('swarm_wait')!
+        .execute({ since: 2, mentions_only: true, suggest_prompt: 'Monitor hijack' }, execMonitor),
+    ).rejects.toThrow(/coordinator/i)
+    expect(readFoldedProjection(root1, mock1)?.prompt_suggestion).toBeUndefined()
+
+    await root1.tools.get('read_board')!.execute({ since: 0 }, execRoot1)
+
+    await root1.tools.get('swarm_wait')!.execute(
+      {
+        since: ctx1.agySwarm.getSwarm('sess-suggest-proj')!.board.head,
+        mentions_only: true,
+        suggest_prompt: '   Check   @worker-1\nprogress   and   coverage   ',
+      },
+      execRoot1,
+    )
+    const afterPark = readFoldedProjection(root1, mock1)
+    expect(afterPark?.prompt_suggestion).toEqual({
+      text: 'Check @worker-1 progress and coverage',
+      seq: 2,
+    })
+
+    const membersDisk = JSON.parse(
+      readFileSync(join(dataDir, 'sess-suggest-proj', 'members.json'), 'utf8'),
+    ) as { readonly members: Record<string, Record<string, unknown>> }
+    expect(Object.keys(membersDisk.members['coordinator'] ?? {})).toHaveLength(15)
+    expect(
+      ctx1.agySwarm.getBoard('sess-suggest-proj')?.projectionSummary().prompt_suggestion,
+    ).toEqual({
+      text: 'Check @worker-1 progress and coverage',
+      seq: 2,
+    })
+
+    await ctx1.fiber.dispose()
+
+    const ctx2 = new Context()
+    contexts.push(ctx2)
+    const mock2 = createMockHarness(ctx2, ws)
+    await ctx2.plugin(hostPlugin, {
+      enabled: true,
+      dataDir,
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx2.plugin(toolsPlugin)
+    await ctx2.plugin(commandsPlugin)
+
+    const readOnlyAfterRestart = ctx2.agySwarm.getBoard('sess-suggest-proj')!
+    expect(readOnlyAfterRestart.projectionSummary().prompt_suggestion).toEqual({
+      text: 'Check @worker-1 progress and coverage',
+      seq: 2,
+    })
+
+    await ctx2.agents.resume({ resumeSessionId: 'sess-suggest-proj' as SessionId })
+    const root2 = mock2.agents.get('sess-suggest-proj')!
+    const orch2 = ctx2.agySwarm.getSwarm('sess-suggest-proj')!
+    expect(orch2.board.projectionSummary().prompt_suggestion).toEqual({
+      text: 'Check @worker-1 progress and coverage',
+      seq: 2,
+    })
+
+    const execRoot2 = {
+      agent: root2.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    for (const listener of root2.statusListeners) {
+      listener({ agent: root2.agent, status: 'running' })
+    }
+    await root2.tools.get('post_message')!.execute(
+      {
+        text: '[done] Feature ready.',
+        suggest_prompt: `Verify ${'x'.repeat(260)}`,
+      },
+      execRoot2,
+    )
+    const afterDone = readFoldedProjection(root2, mock2)
+    expect(afterDone?.finished).toBe(true)
+    expect(afterDone?.prompt_suggestion).toEqual({
+      text: `Verify ${'x'.repeat(233)}`,
+      seq: 3,
+    })
+
+    const reopenCmd = parseCommand('/swarmit add follow-up tests')!
+    await mock2.commands.get('swarmit')!.handler({
+      commandId: 'cmd-suggest-reopen' as never,
+      agent: root2.agent,
+      rawInput: reopenCmd.rawInput,
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const afterReopen = readFoldedProjection(root2, mock2)
+    expect(afterReopen?.finished).toBe(false)
+    expect(afterReopen?.prompt_suggestion).toBeUndefined()
+
+    await root2.tools
+      .get('post_message')!
+      .execute({ text: '@worker-1 add regression test', suggest_prompt: '   \n  ' }, execRoot2)
+    expect(readFoldedProjection(root2, mock2)?.prompt_suggestion).toBeUndefined()
+
+    await vi.waitFor(() => {
+      expect(mock2.agents.get(workerId)).toBeDefined()
+    })
+    const worker2 = mock2.agents.get(workerId)!
+    await worker2.tools.get('read_board')!.execute({ since: 0 }, {
+      agent: worker2.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext)
+
+    await root2.tools.get('swarm_wait')!.execute(
+      {
+        since: orch2.board.head,
+        mentions_only: true,
+        suggest_prompt: 'Run final check suite',
+      },
+      execRoot2,
+    )
+    expect(readFoldedProjection(root2, mock2)?.prompt_suggestion).toEqual({
+      text: 'Run final check suite',
+      seq: orch2.board.head,
+    })
+
+    await root2.tools.get('post_message')!.execute({ text: '[done] All tests green.' }, execRoot2)
+    const doneWithoutSuggestion = readFoldedProjection(root2, mock2)
+    expect(doneWithoutSuggestion?.finished).toBe(true)
+    expect(doneWithoutSuggestion?.prompt_suggestion).toBeUndefined()
+  })
 })

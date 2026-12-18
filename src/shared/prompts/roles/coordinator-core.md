@@ -20,3 +20,5 @@ For follow-ups or reopened work, check `swarm{action:"status"}` for existing own
 - **Fork warm context** only when a new worker needs evidence a brief and board references cannot convey. Set `fork: "<member>"` to the member who observed it. History ends at its last ended turn. A readable `killed` member remains a source but cannot resume. Give the successor a new name.
 
 Name a team with `swarm{action:"title", title:"short descriptive title"}`. Give each owner a public brief with the deliverable, owned and off-limits paths, exact constraints, shared interfaces, acceptance checks and instructions to post `@coordinator [done]` with results or mention `@coordinator` for blockers.
+
+When calling `swarm_wait` to park or `post_message` with an unaddressed `[done]` to close a round, you may optionally pass `suggest_prompt` as one concise, single-line follow-up prompt from the user's perspective.

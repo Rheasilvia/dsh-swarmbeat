@@ -1,0 +1,115 @@
+import {
+  isLegacyInactiveStatus,
+  normalizeLegacyMemberRole,
+  normalizeMemberPhase,
+  normalizeMemberStatus,
+  parseCanonicalMemberRole,
+  type NativeMemberRecord,
+  type NativeMembersFile,
+  type RuntimeMemberRecord,
+  type RuntimeStateFile,
+} from '@shared'
+import { nowIso } from './fs-store.ts'
+import { parseRuntimeWorkspaces, type MutableMemberRecord } from './types.ts'
+
+export function pickNativeMember(member: MutableMemberRecord): NativeMemberRecord {
+  return {
+    conversation_id: member.conversation_id ?? null,
+    model: member.model,
+    role: parseCanonicalMemberRole(member.role),
+    wake_mode: member.wake_mode,
+    wait_since: Number(member.wait_since) || 0,
+    last_read_seq: Number(member.last_read_seq) || 0,
+    last_nudged_seq: Number(member.last_nudged_seq) || 0,
+    last_park_blocked_seq: Number(member.last_park_blocked_seq) || 0,
+    killed: Boolean(member.killed),
+    added_by: member.added_by ?? null,
+    channels: [...member.channels],
+    desired_state: member.desired_state,
+    desired_model: member.desired_model,
+    applied_model: member.applied_model,
+    phase: member.phase,
+  }
+}
+
+export function pickRuntimeMember(member: MutableMemberRecord): RuntimeMemberRecord {
+  return {
+    status: member.status,
+    paused: Boolean(member.paused),
+    finished: Boolean(member.finished),
+    fork_of: member.fork_of ?? null,
+    workspace: member.workspace ?? null,
+    ...(member.workspaces !== undefined ? { workspaces: [...member.workspaces] } : {}),
+    boardToolsUnlocked: Boolean(member.boardToolsUnlocked),
+    step_count: Number(member.step_count) || 0,
+    created_at: member.created_at,
+    updated_at: member.updated_at,
+    ...(member.dsh_subagent_name !== undefined
+      ? { dsh_subagent_name: member.dsh_subagent_name }
+      : {}),
+    ...(member.dsh_session_id !== undefined ? { dsh_session_id: member.dsh_session_id } : {}),
+    ...(member.dsh_last_turn_end !== undefined
+      ? { dsh_last_turn_end: member.dsh_last_turn_end }
+      : {}),
+    ...(member.board_tools_unlock_pending === true ? { board_tools_unlock_pending: true } : {}),
+  }
+}
+
+export function hydrateMembersMap(
+  target: Map<string, MutableMemberRecord>,
+  diskRoster: NativeMembersFile,
+  diskRuntime: RuntimeStateFile,
+  workspaceRoot: string,
+): void {
+  const allNames = new Set<string>([
+    ...Object.keys(diskRoster.members),
+    ...Object.keys(diskRuntime.members),
+  ])
+  for (const rawName of allNames) {
+    const lower = rawName.toLowerCase()
+    const nat = diskRoster.members[rawName]
+    const rt = diskRuntime.members[rawName]
+    const turnEnd = rt?.dsh_last_turn_end
+    const runtimeWorkspaces = parseRuntimeWorkspaces(rt?.workspaces)
+    const now = nowIso()
+    target.set(lower, {
+      name: lower,
+      conversation_id: nat?.conversation_id ?? null,
+      model: nat?.model ?? '',
+      role: normalizeLegacyMemberRole(nat?.role),
+      wake_mode: nat?.wake_mode ?? 'mentions',
+      wait_since: Number(nat?.wait_since) || 0,
+      last_read_seq: Number(nat?.last_read_seq) || 0,
+      last_nudged_seq: Number(nat?.last_nudged_seq) || 0,
+      last_park_blocked_seq: Number(nat?.last_park_blocked_seq) || 0,
+      killed: Boolean(nat?.killed),
+      added_by: nat?.added_by ?? null,
+      channels: Array.isArray(nat?.channels)
+        ? nat.channels.filter((item): item is string => typeof item === 'string')
+        : [],
+      desired_state: nat?.desired_state ?? '',
+      desired_model: nat?.desired_model ?? '',
+      applied_model: nat?.applied_model ?? '',
+      phase:
+        !nat?.killed && isLegacyInactiveStatus(rt?.status)
+          ? 'failed'
+          : normalizeMemberPhase(nat?.phase),
+      status: normalizeMemberStatus(rt?.status),
+      paused: Boolean(rt?.paused),
+      finished: Boolean(rt?.finished),
+      fork_of: rt?.fork_of ?? null,
+      workspace: rt?.workspace ?? { kind: 'inherit', path: workspaceRoot, owned: false },
+      ...(runtimeWorkspaces !== undefined ? { workspaces: runtimeWorkspaces } : {}),
+      boardToolsUnlocked: Boolean(rt?.boardToolsUnlocked),
+      step_count: Number(rt?.step_count) || 0,
+      created_at: rt?.created_at ?? now,
+      updated_at: rt?.updated_at ?? now,
+      ...(rt?.dsh_subagent_name !== undefined ? { dsh_subagent_name: rt.dsh_subagent_name } : {}),
+      ...(rt?.dsh_session_id !== undefined ? { dsh_session_id: rt.dsh_session_id } : {}),
+      ...(turnEnd !== undefined
+        ? { dsh_last_turn_end: Number.isSafeInteger(turnEnd) && turnEnd >= 0 ? turnEnd : -1 }
+        : {}),
+      ...(rt?.board_tools_unlock_pending === true ? { board_tools_unlock_pending: true } : {}),
+    })
+  }
+}
