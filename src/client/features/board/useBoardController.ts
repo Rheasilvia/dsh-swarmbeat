@@ -36,6 +36,7 @@ import {
   runtimeToStageSelection,
 } from './stage-state.ts'
 import {
+  resolveBoardTabContext,
   resolveNonStagePriorTab,
   syncBoardStageTabState,
   useStageRuntime,
@@ -53,6 +54,7 @@ export interface UseBoardControllerOptions {
 
 export interface BoardControllerResult {
   readonly activeTab: SwarmBoardViewTab
+  readonly stageHost: StageHostMode
   readonly selectTab: (tab: SwarmBoardViewTab) => void
   readonly filterAgent: (agent: string) => void
   readonly state: BoardViewState
@@ -75,18 +77,16 @@ export function useBoardController({
     prefsStore,
     tabRequest,
   })
-  const { prefs, resolvedPrefsStore, effectiveRuntime, mutateRuntime } = stageRuntime
+  const { prefs, resolvedPrefsStore, effectiveRuntime } = stageRuntime
   const { selectStageArtifact, toggleStageLive, setStageMediaPlaying } = stageRuntime
-
-  const requestKey =
-    tabRequest !== undefined
-      ? `req:${syncState.swarmId}:${tabRequest.tab}:${String(tabRequest.nonce)}`
-      : `init:${syncState.swarmId}:${initialTab}`
-  const stageHost = resolveStageHost(prefs, syncState.swarmId)
-  const rawPersistedTab = prefs.swarms[syncState.swarmId]?.activeTab
-  const persistedTab =
-    rawPersistedTab === 'stage' && stageHost === 'pip' ? 'overview' : rawPersistedTab
-  const fallbackTab = tabRequest?.tab ?? persistedTab ?? initialTab
+  const { requestKey, stageHost, rawPersistedTab, fallbackTab } = resolveBoardTabContext(
+    syncState.swarmId,
+    initialTab,
+    prefs,
+    effectiveRuntime.lastTabRequestNonce,
+    prefsStore !== undefined,
+    tabRequest,
+  )
 
   const [prevPropTab, setPrevPropTab] = useState(initialTab)
   const [prevHostState, setPrevHostState] = useState<{
@@ -100,7 +100,9 @@ export function useBoardController({
 
   if (initialTab !== prevPropTab) {
     setPrevPropTab(initialTab)
-    setTabSelection({ base: requestKey, tab: initialTab })
+    if (!(stageHost === 'pip' && initialTab === 'stage' && prefsStore !== undefined)) {
+      setTabSelection({ base: requestKey, tab: initialTab })
+    }
   }
 
   let activeTab = tabSelection.base === requestKey ? tabSelection.tab : fallbackTab
@@ -129,7 +131,7 @@ export function useBoardController({
 
   const activeTabRef = useRef<SwarmBoardViewTab>(activeTab)
   const lastNonStageTabRef = useRef<SwarmBoardViewTab>(
-    activeTab !== 'stage' ? activeTab : 'overview',
+    activeTab !== 'stage' ? activeTab : effectiveRuntime.priorBoardTab,
   )
   const lastHandledRequestKeyRef = useRef<string | null>(null)
   const prevSwarmForTabRef = useRef<string>(syncState.swarmId)
@@ -154,11 +156,11 @@ export function useBoardController({
       lastHandledRequestKeyRef,
       lastNonStageTabRef,
       resolvedPrefsStore,
-      mutateRuntime,
+      effectiveRuntime.lastTabRequestNonce,
     )
   }, [
     activeTab,
-    mutateRuntime,
+    effectiveRuntime.lastTabRequestNonce,
     rawPersistedTab,
     resolvedPrefsStore,
     stageHost,
@@ -166,35 +168,37 @@ export function useBoardController({
     tabRequest,
   ])
 
-  const commitTab = useCallback(
-    (tab: SwarmBoardViewTab): void => {
-      setTabSelection({ base: requestKey, tab })
-      resolvedPrefsStore.setSwarmActiveTab(syncState.swarmId, tab)
-    },
-    [requestKey, resolvedPrefsStore, syncState.swarmId],
-  )
-
   const selectTab = useCallback(
     (tab: SwarmBoardViewTab): void => {
+      setTabSelection({ base: requestKey, tab })
       if (tab === 'stage') {
         const prior = resolveNonStagePriorTab(
           activeTabRef.current,
           resolvedPrefsStore.getStageRuntime(syncState.swarmId).priorBoardTab,
         )
-        activateStageHost(resolvedPrefsStore, syncState.swarmId, 'board-tab', {
-          priorBoardTab: prior,
-        })
-      } else if (
-        activeTabRef.current === 'stage' &&
-        resolveStageHost(resolvedPrefsStore.getSnapshot(), syncState.swarmId) === 'board-tab'
-      ) {
-        mutateRuntime((cur) =>
-          cur.playingArtifactId === null ? cur : { ...cur, playingArtifactId: null },
+        activateStageHost(
+          resolvedPrefsStore,
+          syncState.swarmId,
+          'board-tab',
+          { priorBoardTab: prior },
+          'stage',
         )
+        return
       }
-      commitTab(tab)
+      resolvedPrefsStore.commitStageTransition({
+        swarmId: syncState.swarmId,
+        activeTab: tab,
+        runtimeUpdater: (cur) => {
+          const isBoardStage =
+            activeTabRef.current === 'stage' &&
+            resolveStageHost(resolvedPrefsStore.getSnapshot(), syncState.swarmId) === 'board-tab'
+          return !isBoardStage || cur.playingArtifactId === null
+            ? cur
+            : { ...cur, playingArtifactId: null }
+        },
+      })
     },
-    [commitTab, mutateRuntime, resolvedPrefsStore, syncState.swarmId],
+    [requestKey, resolvedPrefsStore, syncState.swarmId],
   )
 
   const scrollOffsetRef = useRef(0)
@@ -268,9 +272,9 @@ export function useBoardController({
       'stage',
       resolvedPrefsStore.getStageRuntime(syncState.swarmId).priorBoardTab,
     )
-    activateStageHost(resolvedPrefsStore, syncState.swarmId, 'pip')
-    commitTab(targetTab)
-  }, [commitTab, resolvedPrefsStore, syncState.swarmId])
+    setTabSelection({ base: requestKey, tab: targetTab })
+    activateStageHost(resolvedPrefsStore, syncState.swarmId, 'pip', undefined, targetTab)
+  }, [requestKey, resolvedPrefsStore, syncState.swarmId])
 
   const stageSelection = useMemo(
     () => runtimeToStageSelection(syncState.swarmId, effectiveRuntime),
@@ -390,5 +394,5 @@ export function useBoardController({
     ],
   )
 
-  return { activeTab, selectTab, filterAgent, state, actions }
+  return { activeTab, stageHost, selectTab, filterAgent, state, actions }
 }

@@ -911,4 +911,204 @@ describe('Board Sync Store & BoardTransport seam', () => {
     unsub()
     store.dispose()
   })
+
+  it('merges stage snapshots monotonically across full_load_ok and catch_up_ok, preserves same-head snapshots, and reports GET /stage errors except 404', async () => {
+    const fixture = SWARM_SCENARIO_FIXTURES.default
+    const baseArt1: StageArtifactView = {
+      id: 'art-1',
+      dedupeKey: 'share:@api::dist/a.html',
+      member: 'api',
+      workspaceMode: 'share',
+      target: 'dist/a.html',
+      title: 'App A',
+      kind: 'html',
+      revision: 1,
+      seq: 3,
+      updatedAt: '2026-12-18T10:00:00.000Z',
+      workspaceReleased: false,
+    }
+    const newerArt1: StageArtifactView = {
+      ...baseArt1,
+      revision: 3,
+      seq: 4,
+      updatedAt: '2026-12-18T10:03:00.000Z',
+    }
+    const sseArt2: StageArtifactView = {
+      id: 'art-2',
+      dedupeKey: 'inherit::charts/plot.svg',
+      member: 'web',
+      workspaceMode: 'inherit',
+      target: 'charts/plot.svg',
+      title: 'Plot',
+      kind: 'svg',
+      revision: 1,
+      seq: 4,
+      updatedAt: '2026-12-18T10:04:00.000Z',
+      workspaceReleased: false,
+    }
+    const httpOnlyArt3: StageArtifactView = {
+      id: 'art-3',
+      dedupeKey: 'inherit::docs/spec.md',
+      member: 'web',
+      workspaceMode: 'inherit',
+      target: 'docs/spec.md',
+      title: 'Spec',
+      kind: 'markdown',
+      revision: 1,
+      seq: 3,
+      updatedAt: '2026-12-18T10:01:00.000Z',
+      workspaceReleased: false,
+    }
+
+    const transport = createMemoryBoardTransport({
+      swarms: {
+        's-mono': {
+          snapshot: {
+            ...fixture.snapshot,
+            swarmId: 's-mono',
+            head: 5,
+            finished: false,
+            prompt_suggestion: { text: 'Initial HTTP prompt', seq: 5 },
+          },
+          messages: fixture.messages.slice(0, 3),
+          graph: fixture.graph,
+          overview: fixture.overview,
+          stage: {
+            swarmId: 's-mono',
+            head: 5,
+            artifacts: [baseArt1, httpOnlyArt3],
+          },
+        },
+        's-404': {
+          snapshot: { ...fixture.snapshot, swarmId: 's-404', head: 2 },
+          messages: fixture.messages.slice(0, 2),
+          graph: fixture.graph,
+          overview: fixture.overview,
+        },
+        's-err-stage': {
+          snapshot: { ...fixture.snapshot, swarmId: 's-err-stage', head: 2 },
+          messages: fixture.messages.slice(0, 2),
+          graph: fixture.graph,
+          overview: fixture.overview,
+        },
+      },
+    })
+
+    const store = createBoardSyncStore({ transport })
+    const deferredFullStage = transport.deferNext('stage', (req) => req.swarmId === 's-mono')
+    const unsubMono = store.subscribe('s-mono', () => {})
+    await flushMicrotasks()
+
+    transport.emitSnapshot('s-mono', {
+      ...fixture.snapshot,
+      swarmId: 's-mono',
+      head: 5,
+      finished: false,
+      prompt_suggestion: { text: 'First SSE same-head', seq: 5 },
+    })
+    transport.emitSnapshot('s-mono', {
+      ...fixture.snapshot,
+      swarmId: 's-mono',
+      head: 5,
+      finished: true,
+      round_start_seq: 4,
+      prompt_suggestion: { text: 'Finished SSE same-head', seq: 5 },
+    })
+    transport.emitStage('s-mono', {
+      swarmId: 's-mono',
+      head: 5,
+      artifacts: [newerArt1, sseArt2],
+    })
+
+    deferredFullStage.resolve()
+    await flushMicrotasks()
+
+    const afterFull = store.getSnapshot('s-mono')
+    expect(afterFull.status).toBe('ready')
+    if (afterFull.status === 'ready') {
+      expect(afterFull.data.snapshot.finished).toBe(true)
+      expect(afterFull.data.snapshot.round_start_seq).toBe(4)
+      expect(afterFull.data.snapshot.prompt_suggestion?.text).toBe('Finished SSE same-head')
+      expect(afterFull.data.stage.artifacts.map((a) => `${a.id}:v${String(a.revision)}`)).toEqual([
+        'art-1:v3',
+        'art-3:v1',
+        'art-2:v1',
+      ])
+    }
+
+    const deferredCatchUpStage = transport.deferNext('stage', (req) => req.swarmId === 's-mono')
+    transport.setStage('s-mono', {
+      swarmId: 's-mono',
+      head: 5,
+      artifacts: [baseArt1],
+    })
+    transport.setSnapshot('s-mono', {
+      ...fixture.snapshot,
+      swarmId: 's-mono',
+      head: 5,
+      finished: false,
+      prompt_suggestion: { text: 'Stale catch-up snapshot', seq: 5 },
+    })
+    transport.emitError('s-mono')
+    transport.emitOpen('s-mono')
+    await flushMicrotasks()
+
+    transport.emitSnapshot('s-mono', {
+      ...fixture.snapshot,
+      swarmId: 's-mono',
+      head: 5,
+      finished: true,
+      round_start_seq: 5,
+      prompt_suggestion: { text: 'Fresh SSE during catch-up', seq: 5 },
+    })
+    transport.emitStage('s-mono', {
+      swarmId: 's-mono',
+      head: 5,
+      artifacts: [{ ...newerArt1, revision: 4, updatedAt: '2026-12-18T10:05:00.000Z' }, sseArt2],
+    })
+    deferredCatchUpStage.resolve()
+    await flushMicrotasks()
+
+    const afterCatchUp = store.getSnapshot('s-mono')
+    expect(afterCatchUp.status).toBe('ready')
+    if (afterCatchUp.status === 'ready') {
+      expect(afterCatchUp.data.snapshot.finished).toBe(true)
+      expect(afterCatchUp.data.snapshot.round_start_seq).toBe(5)
+      expect(afterCatchUp.data.snapshot.prompt_suggestion?.text).toBe('Fresh SSE during catch-up')
+      expect(
+        afterCatchUp.data.stage.artifacts.map((a) => `${a.id}:v${String(a.revision)}`),
+      ).toEqual(['art-1:v4', 'art-3:v1', 'art-2:v1'])
+    }
+    unsubMono()
+
+    transport.setRawOverride('stage', (req) =>
+      req.swarmId === 's-404'
+        ? { ok: false, kind: 'http', status: 404, message: 'Not Found' }
+        : { ok: false, kind: 'http', status: 500, message: 'Stage DB error' },
+    )
+
+    const unsub404 = store.subscribe('s-404', () => {})
+    await flushMicrotasks()
+    const state404 = store.getSnapshot('s-404')
+    expect(state404.status).toBe('ready')
+    if (state404.status === 'ready') {
+      expect(state404.refreshError).toBeUndefined()
+      expect(state404.data.stage.artifacts).toEqual([])
+    }
+    unsub404()
+
+    const unsubErr = store.subscribe('s-err-stage', () => {})
+    await flushMicrotasks()
+    const stateErr = store.getSnapshot('s-err-stage')
+    expect(stateErr.status).toBe('ready')
+    if (stateErr.status === 'ready') {
+      expect(stateErr.refreshError).toMatchObject({
+        kind: 'http',
+        endpoint: 'stage',
+        status: 500,
+      })
+    }
+    unsubErr()
+    store.dispose()
+  })
 })

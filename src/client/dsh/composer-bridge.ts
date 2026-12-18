@@ -48,6 +48,95 @@ export function focusComposerInputFromAnchor(element: Element | null): void {
   }
 }
 
+function isDisabledOrComposingElement(el: Element): boolean {
+  return el.closest('[aria-disabled="true"], [data-composer-composing]') !== null
+}
+
+export function hasFocusInsideComposer(scrollEl: HTMLElement): boolean {
+  const active = scrollEl.ownerDocument.activeElement
+  if (active === null || isDisabledOrComposingElement(scrollEl)) return false
+  if (active instanceof Element && isDisabledOrComposingElement(active)) return false
+  const inputEl = scrollEl.querySelector('[data-composer-input]')
+  if (inputEl instanceof HTMLElement) {
+    if (
+      isDisabledOrComposingElement(inputEl) ||
+      inputEl.hasAttribute('disabled') ||
+      inputEl.getAttribute('contenteditable') === 'false'
+    ) {
+      return false
+    }
+    return inputEl.contains(active)
+  }
+  return scrollEl.contains(active)
+}
+
+export interface MountedComposerRegistry {
+  readonly register: (sessionId: string) => () => void
+  readonly has: (sessionId: string) => boolean
+  readonly subscribe: (listener: () => void) => () => void
+}
+
+export function createMountedComposerRegistry(): MountedComposerRegistry {
+  const counts = new Map<string, number>()
+  const listeners = new Set<() => void>()
+
+  const emit = (): void => {
+    for (const listener of [...listeners]) {
+      listener()
+    }
+  }
+
+  return {
+    register(sessionId) {
+      if (sessionId.length === 0) return () => {}
+      const prev = counts.get(sessionId) ?? 0
+      counts.set(sessionId, prev + 1)
+      if (prev === 0) emit()
+      let released = false
+      return () => {
+        if (released) return
+        released = true
+        const current = counts.get(sessionId)
+        if (current === undefined) return
+        if (current <= 1) {
+          counts.delete(sessionId)
+          emit()
+        } else {
+          counts.set(sessionId, current - 1)
+        }
+      }
+    },
+    has(sessionId) {
+      return (counts.get(sessionId) ?? 0) > 0
+    },
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+  }
+}
+
+const TARGET_TOKEN_CHAR = /[A-Za-z0-9_./\\:-]/u
+
+export function hasStageArtifactCitation(draft: string, citation: StageArtifactCitation): boolean {
+  if (draft.includes(citation.appendToken)) return true
+  const target = citation.target
+  if (target.length === 0) return false
+  let index = draft.indexOf(target)
+  while (index >= 0) {
+    const before = index > 0 ? draft.charAt(index - 1) : ''
+    const afterIndex = index + target.length
+    const after = afterIndex < draft.length ? draft.charAt(afterIndex) : ''
+    if (!TARGET_TOKEN_CHAR.test(before) && !TARGET_TOKEN_CHAR.test(after)) {
+      return true
+    }
+    index = draft.indexOf(target, index + 1)
+  }
+  return false
+}
+
 export function createComposerBridge(): ComposerBridge {
   const targets = new Map<string, ComposerReferenceTarget>()
 

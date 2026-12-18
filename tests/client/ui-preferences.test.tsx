@@ -582,4 +582,89 @@ describe('versioned UI preferences store', () => {
     expect(closedReloadStore.getStageRuntime('swarm-runtime').open).toBe(false)
     closedReloadStore.dispose()
   })
+
+  it('commits stage host, activeTab, and runtime in a single storage write and notifies stageRuntimeListeners on external storage changes', () => {
+    const baseStorage = createMemoryStorageAdapter()
+    const setItemSpy = vi.fn((key: string, value: string) => baseStorage.setItem(key, value))
+    const trackedStorage: StorageAdapter = {
+      getItem: (key) => baseStorage.getItem(key),
+      setItem: setItemSpy,
+      removeItem: (key) => baseStorage.removeItem(key),
+      ...(baseStorage.subscribeExternalChange !== undefined
+        ? {
+            subscribeExternalChange: (key, listener) =>
+              baseStorage.subscribeExternalChange!(key, listener),
+          }
+        : {}),
+    }
+    const store = createUiPreferencesStore({ storage: trackedStorage })
+
+    function ExternalRuntimeHarness({ swarmId }: { readonly swarmId: string }) {
+      const runtime = useStageSwarmRuntime(store, swarmId)
+      return (
+        <div data-testid="external-stage-runtime">
+          {`${String(runtime.open)}:${String(runtime.minimized)}:${runtime.selectedArtifactId ?? 'none'}`}
+        </div>
+      )
+    }
+
+    render(<ExternalRuntimeHarness swarmId="swarm-atomic" />)
+    expect(screen.getByTestId('external-stage-runtime')).toHaveTextContent('false:false:none')
+
+    setItemSpy.mockClear()
+    act(() => {
+      store.commitStageTransition({
+        swarmId: 'swarm-atomic',
+        host: 'board-tab',
+        activeTab: 'stage',
+        runtimeUpdater: (cur) => ({
+          ...cur,
+          open: true,
+          minimized: false,
+          userClosed: false,
+          priorBoardTab: 'board',
+          selectedArtifactId: 'art-1',
+        }),
+      })
+    })
+    expect(setItemSpy).toHaveBeenCalledTimes(1)
+    expect(store.getSnapshot().swarms['swarm-atomic']).toEqual({
+      stageHost: 'board-tab',
+      activeTab: 'stage',
+      stageOpen: true,
+      selectedArtifactId: 'art-1',
+    })
+    expect(screen.getByTestId('external-stage-runtime')).toHaveTextContent('true:false:art-1')
+
+    act(() => {
+      baseStorage.simulateExternalSet(
+        UI_PREFS_STORAGE_KEY,
+        JSON.stringify({
+          version: 1,
+          data: {
+            graph: { hideInactive: false, expandAll: false, pacing: 'even', speed: 1 },
+            board: { follow: true },
+            swarms: {
+              'swarm-atomic': {
+                stageHost: 'pip',
+                activeTab: 'overview',
+                stageOpen: true,
+                stageMinimized: true,
+                selectedArtifactId: 'art-ext',
+              },
+            },
+            swarmOrder: ['swarm-atomic'],
+          },
+        }),
+      )
+    })
+    expect(screen.getByTestId('external-stage-runtime')).toHaveTextContent('true:true:art-ext')
+    expect(store.getStageRuntime('swarm-atomic').priorBoardTab).toBe('board')
+
+    act(() => {
+      baseStorage.simulateExternalSet(UI_PREFS_STORAGE_KEY, null)
+    })
+    expect(screen.getByTestId('external-stage-runtime')).toHaveTextContent('false:false:none')
+    store.dispose()
+  })
 })

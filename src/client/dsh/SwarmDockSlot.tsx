@@ -47,13 +47,7 @@ export function createDockSlot(syncStore: BoardSyncStore, uiPrefsStore: UiPrefer
           snapshot !== null
             ? () => activateStageHost(uiPrefsStore, snapshot.swarmId, 'pip')
             : undefined,
-        onOpenStageBoard:
-          snapshot !== null
-            ? () => {
-                activateStageHost(uiPrefsStore, snapshot.swarmId, 'board-tab')
-                openBoardStage(snapshot.swarmId)
-              }
-            : undefined,
+        onOpenStageBoard: snapshot !== null ? () => openBoardStage(snapshot.swarmId) : undefined,
       })
     },
     { getResetKeys: (props) => [props.sessionId] },

@@ -626,6 +626,16 @@ describe('client package', () => {
           { status: 200 },
         )
       }
+      if (url.includes('/stage')) {
+        return new Response(
+          JSON.stringify({
+            swarmId: fixture.snapshot.swarmId,
+            head: fixture.snapshot.head,
+            artifacts: [],
+          }),
+          { status: 200 },
+        )
+      }
       return new Response(
         JSON.stringify({ ok: true, view: fixture.overview, head: fixture.snapshot.head }),
         { status: 200 },

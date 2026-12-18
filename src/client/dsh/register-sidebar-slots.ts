@@ -1,6 +1,6 @@
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { PropsLocale, PropsRuntime, Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { createElement, useMemo, useState } from 'react'
+import { createElement, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { StageArtifactView, SwarmMemberView } from '@shared'
 import { SWARM_LOCALE_NAMESPACE, type SwarmLocaleKey } from '@client/domain/locales'
 import { resolveMemberSessionId } from '@client/domain/token-usage'
@@ -59,14 +59,30 @@ function createSwarmSidebarBoardContainer(
         return ids
       }, [syncState])
 
+      const tabRef = useRef<SidebarTabView | null>(tab)
+      useLayoutEffect(() => {
+        tabRef.current = tab
+      })
+
       const sessionUsage = useSessionTokenUsage(sessionsHolder, memberSessionIds, overviewActive)
 
-      const handleReferenceArtifact = (artifact: StageArtifactView): void => {
-        composerBridge.insertReference(
-          [swarmId, sessionId],
-          buildStageArtifactCitation(artifact, t),
-        )
-      }
+      const handleReferenceArtifact = useCallback(
+        (artifact: StageArtifactView): void => {
+          composerBridge.insertReference(
+            [swarmId, sessionId],
+            buildStageArtifactCitation(artifact, t),
+          )
+        },
+        [sessionId, swarmId, t],
+      )
+
+      const handleRetry = useCallback(() => {
+        syncStore.retry(swarmId)
+      }, [swarmId])
+
+      const handleOpenWorkerChat = useCallback((member: SwarmMemberView): void => {
+        openWorkerInTab(tabRef.current, member)
+      }, [])
 
       return createElement(
         SlotErrorBoundary,
@@ -82,8 +98,8 @@ function createSwarmSidebarBoardContainer(
           documentRenderers,
           ...(sessionUsage !== undefined ? { sessionUsage } : {}),
           onOverviewActiveChange: setOverviewActive,
-          onRetry: () => syncStore.retry(swarmId),
-          onOpenWorkerChat: (member) => openWorkerInTab(tab, member),
+          onRetry: handleRetry,
+          onOpenWorkerChat: handleOpenWorkerChat,
           onReferenceArtifact: handleReferenceArtifact,
         }),
       )
