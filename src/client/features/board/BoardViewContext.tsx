@@ -45,6 +45,7 @@ export interface BoardViewActions {
   readonly setScrollOffset: (offset: number) => void
   readonly selectStageArtifact: (artifactId: string) => void
   readonly toggleStageLive: () => void
+  readonly setStageMediaPlaying: (artifactId: string, playing: boolean) => void
   readonly openStageArtifact: (artifactId: string) => void
   readonly onOpenWorkerChat?: (member: SwarmMemberView) => void
 }

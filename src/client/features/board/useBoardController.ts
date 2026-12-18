@@ -21,6 +21,7 @@ import {
 } from './filter.ts'
 import {
   applySelectStageArtifact,
+  applySetStageMediaPlaying,
   applyToggleStageLive,
   createInitialStageSelectionState,
   reconcileStageSelection,
@@ -181,6 +182,10 @@ export function useBoardController({
     setStageSelection((prev) => applyToggleStageLive(prev, stage.artifacts))
   }, [stage.artifacts])
 
+  const setStageMediaPlaying = useCallback((artifactId: string, playing: boolean): void => {
+    setStageSelection((prev) => applySetStageMediaPlaying(prev, artifactId, playing))
+  }, [])
+
   const openStageArtifact = useCallback(
     (artifactId: string): void => {
       setStageSelection((prev) => applySelectStageArtifact(prev, artifactId))
@@ -279,6 +284,7 @@ export function useBoardController({
       setScrollOffset,
       selectStageArtifact,
       toggleStageLive,
+      setStageMediaPlaying,
       openStageArtifact,
       ...(onOpenWorkerChat !== undefined ? { onOpenWorkerChat } : {}),
     }),
@@ -291,6 +297,7 @@ export function useBoardController({
       setChannelFilter,
       setScrollOffset,
       setSearchQuery,
+      setStageMediaPlaying,
       toggleExpandedMilestone,
       toggleExpandedSeq,
       toggleFollow,

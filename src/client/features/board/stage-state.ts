@@ -5,6 +5,7 @@ export interface StageSelectionState {
   readonly swarmId: string
   readonly followLive: boolean
   readonly selectedArtifactId: string | null
+  readonly playingArtifactId: string | null
   readonly unreadArtifactIds: ReadonlySet<string>
   readonly knownSignatures: ReadonlyMap<string, string>
   readonly lastTabRequestNonce: number | null
@@ -12,6 +13,20 @@ export interface StageSelectionState {
 
 function signatureOf(a: StageArtifactView): string {
   return `${String(a.revision)}:${a.updatedAt}:${a.workspaceReleased ? '1' : '0'}:${a.title}:${a.target}`
+}
+
+function resolvePlayingArtifactId(
+  playingArtifactId: string | null,
+  artifacts: readonly StageArtifactView[],
+): string | null {
+  if (playingArtifactId === null) return null
+  const found = artifacts.find(
+    (item) =>
+      item.id === playingArtifactId &&
+      !item.workspaceReleased &&
+      (item.kind === 'audio' || item.kind === 'video'),
+  )
+  return found !== undefined ? found.id : null
 }
 
 export function pickLatestStageArtifactId(artifacts: readonly StageArtifactView[]): string | null {
@@ -26,6 +41,7 @@ function buildState(
   swarmId: string,
   followLive: boolean,
   selectedArtifactId: string | null,
+  playingArtifactId: string | null,
   unreadArtifactIds: ReadonlySet<string>,
   artifacts: readonly StageArtifactView[],
   lastTabRequestNonce: number | null,
@@ -34,6 +50,7 @@ function buildState(
     swarmId,
     followLive,
     selectedArtifactId,
+    playingArtifactId,
     unreadArtifactIds,
     knownSignatures: new Map(artifacts.map((a) => [a.id, signatureOf(a)])),
     lastTabRequestNonce,
@@ -55,6 +72,7 @@ export function createInitialStageSelectionState(
     swarmId,
     focusId === null,
     focusId ?? pickLatestStageArtifactId(artifacts),
+    null,
     new Set(),
     artifacts,
     tabRequest?.nonce ?? null,
@@ -83,11 +101,13 @@ export function reconcileStageSelection(
   const changed = artifacts.filter((a) => state.knownSignatures.get(a.id) !== signatureOf(a))
   const selectedExists =
     state.selectedArtifactId !== null && artifacts.some((a) => a.id === state.selectedArtifactId)
+  const nextPlayingId = resolvePlayingArtifactId(state.playingArtifactId, artifacts)
 
   if (
     focusId === null &&
     changed.length === 0 &&
     artifacts.length === state.knownSignatures.size &&
+    nextPlayingId === state.playingArtifactId &&
     (selectedExists || artifacts.length === 0)
   ) {
     return state
@@ -96,14 +116,14 @@ export function reconcileStageSelection(
   if (focusId !== null) {
     const unread = new Set(state.unreadArtifactIds)
     unread.delete(focusId)
-    return buildState(swarmId, false, focusId, unread, artifacts, nextNonce)
+    return buildState(swarmId, false, focusId, nextPlayingId, unread, artifacts, nextNonce)
   }
 
   if (state.followLive) {
     const nextSelected =
       (changed.length > 0 ? pickLatestStageArtifactId(changed) : null) ??
       (selectedExists ? state.selectedArtifactId : pickLatestStageArtifactId(artifacts))
-    return buildState(swarmId, true, nextSelected, new Set(), artifacts, nextNonce)
+    return buildState(swarmId, true, nextSelected, nextPlayingId, new Set(), artifacts, nextNonce)
   }
 
   const nextSelected = selectedExists
@@ -118,7 +138,7 @@ export function reconcileStageSelection(
   for (const item of changed) {
     if (item.id !== nextSelected) unread.add(item.id)
   }
-  return buildState(swarmId, false, nextSelected, unread, artifacts, nextNonce)
+  return buildState(swarmId, false, nextSelected, nextPlayingId, unread, artifacts, nextNonce)
 }
 
 export function applySelectStageArtifact(
@@ -142,4 +162,17 @@ export function applyToggleStageLive(
         selectedArtifactId: pickLatestStageArtifactId(artifacts),
         unreadArtifactIds: new Set(),
       }
+}
+
+export function applySetStageMediaPlaying(
+  state: StageSelectionState,
+  artifactId: string,
+  playing: boolean,
+): StageSelectionState {
+  if (playing) {
+    if (!state.followLive && state.playingArtifactId === artifactId) return state
+    return { ...state, followLive: false, playingArtifactId: artifactId }
+  }
+  if (state.playingArtifactId !== artifactId) return state
+  return { ...state, playingArtifactId: null }
 }

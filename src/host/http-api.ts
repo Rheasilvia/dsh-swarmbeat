@@ -2,6 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { ConnectionFetchRoute } from '@deepseek-ai/dsh-client-connection'
 import type { Board } from '@host/board'
 import type { SwarmOrchestrator } from '@host/swarm'
+import { serveStageContent } from './stage-content.ts'
 
 export interface SwarmLookupProvider {
   getSwarm(swarmId?: string | null): SwarmOrchestrator | null
@@ -109,6 +110,9 @@ export function registerSwarmHttpRoutes(ctx: Context, provider: SwarmLookupProvi
       ),
       createReadOnlyRoute('/api/agy-swarm/stage', provider, (board, request) =>
         jsonResponse(board.stageSnapshot(), request.method),
+      ),
+      createReadOnlyRoute('/api/agy-swarm/stage/content', provider, (board, request, url) =>
+        serveStageContent(board, request, url),
       ),
       createReadOnlyRoute('/api/agy-swarm/view', provider, (board, request) => {
         try {

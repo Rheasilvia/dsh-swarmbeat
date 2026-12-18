@@ -27,6 +27,7 @@ export interface SwarmBoardTabProps {
   readonly prefsStore?: UiPreferencesStore
   readonly t: Translate<SwarmLocaleKey>
   readonly sessionUsage?: SessionTokenUsageSnapshot
+  readonly fetchImpl?: typeof fetch
   readonly onOverviewActiveChange?: (active: boolean) => void
   readonly onRetry?: () => void
   readonly onOpenWorkerChat?: (member: SwarmMemberView) => void
@@ -34,23 +35,12 @@ export interface SwarmBoardTabProps {
 
 const TAB_ORDER: readonly SwarmBoardViewTab[] = ['board', 'members', 'graph', 'overview', 'stage']
 
-export function SwarmBoardTab({
-  syncState,
-  initialTab = 'board',
-  prefsStore,
-  t,
-  sessionUsage,
-  onOverviewActiveChange,
-  onRetry,
-  onOpenWorkerChat,
-}: SwarmBoardTabProps) {
-  const rootClass = cx(
-    tokensCss['swarmTokens'],
-    primitives['col'],
-    primitives['minW0'],
-    css['root'],
-  )
-
+function renderSyncFallback(
+  syncState: Exclude<BoardSyncState, ReadyBoardSyncState>,
+  t: Translate<SwarmLocaleKey>,
+  rootClass: string,
+  onRetry?: () => void,
+) {
   if (syncState.status === 'idle') {
     return (
       <section className={rootClass} aria-label={t('board.title')}>
@@ -63,7 +53,6 @@ export function SwarmBoardTab({
       </section>
     )
   }
-
   if (syncState.status === 'loading') {
     return (
       <section className={rootClass} aria-label={t('board.title')} aria-busy="true">
@@ -76,54 +65,54 @@ export function SwarmBoardTab({
       </section>
     )
   }
+  return (
+    <section className={rootClass} aria-label={t('board.title')}>
+      <div
+        className={cx(primitives['col'], css['syncErrorBox'])}
+        role="alert"
+        data-testid="swarm-board-error"
+      >
+        <strong>{t('board.sync.errorTitle')}</strong>
+        <span>{syncState.error.message}</span>
+        {onRetry !== undefined ? (
+          <button
+            type="button"
+            className={cx(primitives['pill'], primitives['focusRing'], css['syncRetryButton'])}
+            onClick={onRetry}
+          >
+            {t('board.sync.retry')}
+          </button>
+        ) : null}
+      </div>
+    </section>
+  )
+}
 
-  if (syncState.status === 'error') {
-    return (
-      <section className={rootClass} aria-label={t('board.title')}>
-        <div
-          className={cx(primitives['col'], css['syncErrorBox'])}
-          role="alert"
-          data-testid="swarm-board-error"
-        >
-          <strong>{t('board.sync.errorTitle')}</strong>
-          <span>{syncState.error.message}</span>
-          {onRetry !== undefined ? (
-            <button
-              type="button"
-              className={cx(primitives['pill'], primitives['focusRing'], css['syncRetryButton'])}
-              onClick={onRetry}
-            >
-              {t('board.sync.retry')}
-            </button>
-          ) : null}
-        </div>
-      </section>
-    )
+export function SwarmBoardTab(props: SwarmBoardTabProps) {
+  const { syncState, initialTab = 'board', t, onRetry, ...rest } = props
+  const rootClass = cx(
+    tokensCss['swarmTokens'],
+    primitives['col'],
+    primitives['minW0'],
+    css['root'],
+  )
+  if (syncState.status !== 'ready') {
+    return renderSyncFallback(syncState, t, rootClass, onRetry)
   }
-
   return (
     <SwarmBoardReadyView
       syncState={syncState}
       initialTab={initialTab}
-      {...(prefsStore !== undefined ? { prefsStore } : {})}
       t={t}
-      {...(sessionUsage !== undefined ? { sessionUsage } : {})}
-      {...(onOverviewActiveChange !== undefined ? { onOverviewActiveChange } : {})}
       {...(onRetry !== undefined ? { onRetry } : {})}
-      {...(onOpenWorkerChat !== undefined ? { onOpenWorkerChat } : {})}
+      {...rest}
     />
   )
 }
 
-interface SwarmBoardReadyViewProps {
+type SwarmBoardReadyViewProps = Omit<SwarmBoardTabProps, 'syncState' | 'initialTab'> & {
   readonly syncState: ReadyBoardSyncState
   readonly initialTab: SwarmBoardViewTab
-  readonly prefsStore?: UiPreferencesStore
-  readonly t: Translate<SwarmLocaleKey>
-  readonly sessionUsage?: SessionTokenUsageSnapshot
-  readonly onOverviewActiveChange?: (active: boolean) => void
-  readonly onRetry?: () => void
-  readonly onOpenWorkerChat?: (member: SwarmMemberView) => void
 }
 
 function SwarmBoardReadyView({
@@ -132,6 +121,7 @@ function SwarmBoardReadyView({
   prefsStore,
   t,
   sessionUsage,
+  fetchImpl,
   onOverviewActiveChange,
   onRetry,
   onOpenWorkerChat,
@@ -385,7 +375,7 @@ function SwarmBoardReadyView({
                 retryLabel={t('slot.retry')}
                 resetKeys={[snapshot.swarmId, state.stageSelection.selectedArtifactId ?? 'none']}
               >
-                <SwarmStagePane t={t} />
+                <SwarmStagePane t={t} {...(fetchImpl !== undefined ? { fetchImpl } : {})} />
               </SlotErrorBoundary>
             </div>
           ) : null}

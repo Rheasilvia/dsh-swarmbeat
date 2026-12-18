@@ -1,10 +1,6 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { useId, useRef, type KeyboardEvent } from 'react'
-import {
-  isAllowedStageLoopbackUrl,
-  normalizeStageLoopbackUrl,
-  type StageArtifactView,
-} from '@shared'
+import { useEffect, useId, useRef, type KeyboardEvent } from 'react'
+import { isAllowedStageLoopbackUrl, normalizeStageLoopbackUrl } from '@shared'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import { resolveMemberDisplayRole } from '@client/domain/member-display'
 import { MemberIdentityTag } from '@client/components/MemberAvatar'
@@ -12,76 +8,43 @@ import { cx } from '@client/components/class-names'
 import primitives from '@client/components/primitives.module.css'
 import tokensCss from '@client/components/tokens.module.css'
 import { useBoardActions, useBoardState } from './BoardViewContext.tsx'
+import { StageMediaSlot } from './StageMediaSlot.tsx'
 import overviewCss from './SwarmOverviewPane.module.css'
 import css from './SwarmStagePane.module.css'
+import { buildStageContentUrl } from './stage-content-url.ts'
 
 export interface SwarmStagePaneProps {
   readonly t: Translate<SwarmLocaleKey>
+  readonly fetchImpl?: typeof fetch
 }
 
-function renderStageNotice(
-  testId: string,
-  title: string,
-  target: string,
-  subtitle?: string,
-  isAlert = false,
-) {
-  return (
-    <div
-      role={isAlert ? 'alert' : undefined}
-      data-testid={testId}
-      className={cx(primitives['col'], overviewCss['subCard'], css['notice'])}
-    >
-      <strong>{title}</strong>
-      {subtitle !== undefined ? <span>{subtitle}</span> : null}
-      <code className={cx(primitives['mono'], css['pathCode'])}>{target}</code>
-    </div>
-  )
+function fileBasename(target: string): string {
+  const clean = target.trim().replaceAll('\\', '/')
+  const idx = clean.lastIndexOf('/')
+  return idx >= 0 ? clean.slice(idx + 1) : clean
 }
 
-function renderStagePreview(
-  artifact: StageArtifactView,
-  safeLoopbackUrl: string | null,
-  t: Translate<SwarmLocaleKey>,
-) {
-  if (artifact.workspaceReleased) {
-    return renderStageNotice('swarm-stage-released', t('stage.released'), artifact.target)
-  }
-  if (artifact.kind === 'localhost') {
-    if (safeLoopbackUrl === null) {
-      return renderStageNotice(
-        'swarm-stage-blocked',
-        t('stage.blockedUrl'),
-        artifact.target,
-        undefined,
-        true,
-      )
-    }
-    return (
-      <iframe
-        key={`${artifact.id}:${String(artifact.revision)}`}
-        title={artifact.title}
-        src={safeLoopbackUrl}
-        sandbox="allow-scripts"
-        referrerPolicy="no-referrer"
-        data-testid="swarm-stage-iframe"
-        className={css['frame']}
-      />
-    )
-  }
-  return renderStageNotice(
-    'swarm-stage-file-card',
-    artifact.title,
-    artifact.target,
-    `${t('stage.pathLabel')}:`,
-  )
-}
-
-export function SwarmStagePane({ t }: SwarmStagePaneProps) {
+export function SwarmStagePane({ t, fetchImpl }: SwarmStagePaneProps) {
   const { snapshot, knownSeqs, stage, stageSelection } = useBoardState()
-  const { jumpSeq, selectStageArtifact, toggleStageLive } = useBoardActions()
+  const { jumpSeq, selectStageArtifact, setStageMediaPlaying, toggleStageLive } = useBoardActions()
   const baseId = useId()
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({})
+  const playingIdRef = useRef<string | null>(stageSelection.playingArtifactId)
+  const setMediaPlayingRef = useRef(setStageMediaPlaying)
+
+  useEffect(() => {
+    playingIdRef.current = stageSelection.playingArtifactId
+    setMediaPlayingRef.current = setStageMediaPlaying
+  })
+
+  useEffect(
+    () => () => {
+      if (playingIdRef.current !== null) {
+        setMediaPlayingRef.current(playingIdRef.current, false)
+      }
+    },
+    [],
+  )
 
   if (stage.artifacts.length === 0) {
     return (
@@ -173,15 +136,25 @@ export function SwarmStagePane({ t }: SwarmStagePaneProps) {
           })}
         </div>
 
-        <button
-          type="button"
-          aria-pressed={stageSelection.followLive}
-          data-testid="swarm-stage-live-toggle"
-          className={cx(pillBtn, css['liveBtn'])}
-          onClick={toggleStageLive}
-        >
-          {stageSelection.followLive ? t('stage.live') : t('stage.pinned')}
-        </button>
+        <div className={cx(primitives['rowWrap'], css['tabs'])}>
+          {stageSelection.playingArtifactId !== null ? (
+            <span
+              data-testid="swarm-stage-playing-locked"
+              className={cx(primitives['pill'], overviewCss['metaTag'], css['playingBadge'])}
+            >
+              {t('stage.playingLocked')}
+            </span>
+          ) : null}
+          <button
+            type="button"
+            aria-pressed={stageSelection.followLive}
+            data-testid="swarm-stage-live-toggle"
+            className={cx(pillBtn, css['liveBtn'])}
+            onClick={toggleStageLive}
+          >
+            {stageSelection.followLive ? t('stage.live') : t('stage.pinned')}
+          </button>
+        </div>
       </div>
 
       <div
@@ -220,6 +193,19 @@ export function SwarmStagePane({ t }: SwarmStagePaneProps) {
               {t('stage.openExternal')}
             </a>
           ) : null}
+          {active.kind !== 'localhost' && !active.workspaceReleased ? (
+            <a
+              href={buildStageContentUrl({
+                swarmId: snapshot.swarmId,
+                artifactId: active.id,
+                revision: active.revision,
+              })}
+              download={fileBasename(active.target)}
+              className={cx(pillBtn, css['actionLink'])}
+            >
+              {t('stage.download')}
+            </a>
+          ) : null}
         </div>
       </div>
 
@@ -229,7 +215,16 @@ export function SwarmStagePane({ t }: SwarmStagePaneProps) {
         aria-labelledby={`${baseId}-tab-${active.id}`}
         className={cx(primitives['col'], primitives['grow'], primitives['minW0'])}
       >
-        {renderStagePreview(active, safeUrl, t)}
+        <StageMediaSlot
+          swarmId={snapshot.swarmId}
+          active={active}
+          artifacts={stage.artifacts}
+          playingArtifactId={stageSelection.playingArtifactId}
+          safeLoopbackUrl={safeUrl}
+          t={t}
+          {...(fetchImpl !== undefined ? { fetchImpl } : {})}
+          setStageMediaPlaying={setStageMediaPlaying}
+        />
       </div>
     </div>
   )
