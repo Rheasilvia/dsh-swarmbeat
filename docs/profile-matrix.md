@@ -4,9 +4,9 @@ These checks cover installation, core service availability and the profile's ori
 
 ## Release verification matrix
 
-SwarmBeat declares `engines.dsh: ^0.3.0-rc.1`, and each release archive is verified on Linux x64 (Node 24.24.0 and pnpm 12) on the pinned anchor RC DSH host (`0.3.0-rc.3`). [`scripts/release.ts`](../scripts/release.ts) validates all 6 profile rows against the packed archive's SHA-256 checksum. For a public download, verify the checksum attached to the [corresponding release](https://github.com/Rheasilvia/dsh-swarmbeat/releases).
+SwarmBeat declares `engines.dsh: ^0.3.0-rc.1`, and each release archive is verified on Linux x64 (Node 24.24.0 and pnpm 12) on the pinned anchor RC DSH host (`0.3.0-rc.4`). [`scripts/release.ts`](../scripts/release.ts) validates all 6 profile rows against the packed archive's SHA-256 checksum. For a public download, verify the checksum attached to the [corresponding release](https://github.com/Rheasilvia/dsh-swarmbeat/releases).
 
-| Profile       | 0.3.0-rc.3 | Operation repeated after removal                                           |
+| Profile       | 0.3.0-rc.4 | Operation repeated after removal                                           |
 | ------------- | ---------- | -------------------------------------------------------------------------- |
 | `headless`    | Passed     | One ordinary task returned `profile-ok` from a loopback model              |
 | `acp`         | Passed     | ACP `initialize` returned protocol version 1 and the agent name            |
@@ -15,7 +15,7 @@ SwarmBeat declares `engines.dsh: ^0.3.0-rc.1`, and each release archive is verif
 | `sdk-preset`  | Passed     | Same SDK handshake                                                         |
 | `custom`      | Passed     | The base service returned an empty list from `sessionQuery.listSessions()` |
 
-All 6 runs complete installation, startup, core discovery, the profile operation, exit, removal and a second launch on `0.3.0-rc.3`, supplying session records through `@deepseek-ai/dsh-session-store`.
+All 6 runs complete installation, startup, core discovery, the profile operation, exit, removal and a second launch on `0.3.0-rc.4`, supplying session records through `@deepseek-ai/dsh-session-store`.
 
 ## Services observed at startup
 

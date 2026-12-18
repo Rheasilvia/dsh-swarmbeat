@@ -1,6 +1,16 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import type * as nodeFs from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve, sep } from 'node:path'
 import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 import {
   NATIVE_MEMBER_KEYS,
@@ -1877,5 +1887,331 @@ describe('board package', () => {
       wait_since: 4,
     })
     mountedSteady.close()
+  })
+
+  it('derives fallback swarmId cross-platform via pathBasename and falls back to swarm on root paths', () => {
+    const parent = makeTempDir()
+    const trailingBoard = new Board({
+      dir: `${join(parent, 'trailing-swarm')}///`,
+      workspaceRoot: parent,
+    })
+    expect(trailingBoard.swarmId).toBe('trailing-swarm')
+    trailingBoard.close()
+
+    const rootBoard = new Board({
+      dir: '/',
+      workspaceRoot: parent,
+      readOnly: true,
+      recoverOnMount: false,
+    })
+    expect(rootBoard.swarmId).toBe('swarm')
+    rootBoard.close()
+
+    const platformSpy = vi.spyOn(process, 'platform', 'get').mockReturnValue('win32')
+    try {
+      const winBoard = new Board({
+        dir: join(parent, 'win\\nested\\alpha-swarm\\\\'),
+        workspaceRoot: parent,
+      })
+      expect(winBoard.swarmId).toBe('alpha-swarm')
+      winBoard.close()
+    } finally {
+      platformSpy.mockRestore()
+    }
+  })
+
+  it('deduplicates active mounted boards and cleans up on close across symlinked paths', () => {
+    const parent = makeTempDir()
+    const realParent = join(parent, 'real-parent')
+    const linkParent = join(parent, 'link-parent')
+    mkdirSync(realParent)
+    symlinkSync(realParent, linkParent)
+
+    const linkBoardDir = join(linkParent, 'fresh-board')
+    const realBoardDir = join(realParent, 'fresh-board')
+
+    const primary = new Board({ dir: linkBoardDir, swarmId: 'alias-swarm', workspaceRoot: parent })
+    expect(primary.dir).toBe(linkBoardDir)
+    primary.addMember({
+      name: 'coordinator',
+      role: 'coordinator',
+      conversation_id: 'c0',
+      status: 'waiting',
+    })
+    primary.addMember({
+      name: 'alpha',
+      role: 'worker',
+      conversation_id: 'c1',
+      status: 'working',
+      phase: 'running',
+      wake_mode: 'working',
+    })
+
+    const alias = new Board({ dir: realBoardDir, swarmId: 'alias-swarm', workspaceRoot: parent })
+    expect(alias.mountRecovery.recovered).toBe(false)
+    expect(alias.member('alpha')?.status).toBe('working')
+
+    alias.close()
+
+    const stillMounted = new Board({
+      dir: realBoardDir,
+      swarmId: 'alias-swarm',
+      workspaceRoot: parent,
+    })
+    expect(stillMounted.mountRecovery.recovered).toBe(false)
+    expect(stillMounted.member('alpha')?.status).toBe('working')
+    stillMounted.close()
+
+    primary.close()
+
+    const remounted = new Board({
+      dir: realBoardDir,
+      swarmId: 'alias-swarm',
+      workspaceRoot: parent,
+    })
+    expect(remounted.mountRecovery.recovered).toBe(true)
+    expect(remounted.mountRecovery.mutated).toBe(true)
+    expect(remounted.member('alpha')?.status).toBe('stopped')
+    remounted.close()
+  })
+
+  it('deduplicates active mounted boards and cleans up on close across case-variant paths', async () => {
+    const parent = makeTempDir()
+    const canonicalDir = resolve(join(parent, 'case-board'))
+    const variantDir = resolve(join(parent, 'CASE-BOARD'))
+    const normalizeCasePath = <T extends nodeFs.PathLike>(targetPath: T): T => {
+      if (typeof targetPath !== 'string') return targetPath
+      if (targetPath === variantDir) return canonicalDir as T
+      if (targetPath.startsWith(`${variantDir}${sep}`)) {
+        return `${canonicalDir}${targetPath.slice(variantDir.length)}` as T
+      }
+      return targetPath
+    }
+
+    vi.resetModules()
+    vi.doMock('node:fs', async (importOriginal) => {
+      const actual = await importOriginal<typeof nodeFs>()
+      const rewritePathOrFd = <T extends nodeFs.PathOrFileDescriptor>(target: T): T =>
+        typeof target === 'string' ? normalizeCasePath(target) : target
+      return {
+        ...actual,
+        existsSync: (targetPath: Parameters<typeof actual.existsSync>[0]) =>
+          actual.existsSync(normalizeCasePath(targetPath)),
+        mkdirSync: (
+          targetPath: Parameters<typeof actual.mkdirSync>[0],
+          options?: Parameters<typeof actual.mkdirSync>[1],
+        ) => actual.mkdirSync(normalizeCasePath(targetPath), options),
+        readFileSync: ((
+          targetPath: nodeFs.PathOrFileDescriptor,
+          options?:
+            | {
+                readonly encoding?: BufferEncoding | null | undefined
+                readonly flag?: string | undefined
+              }
+            | BufferEncoding
+            | null,
+        ) =>
+          options == null
+            ? actual.readFileSync(rewritePathOrFd(targetPath))
+            : typeof options === 'string'
+              ? actual.readFileSync(rewritePathOrFd(targetPath), options)
+              : actual.readFileSync(
+                  rewritePathOrFd(targetPath),
+                  options,
+                )) as typeof actual.readFileSync,
+        writeFileSync: (
+          targetPath: Parameters<typeof actual.writeFileSync>[0],
+          data: Parameters<typeof actual.writeFileSync>[1],
+          options?: Parameters<typeof actual.writeFileSync>[2],
+        ) => actual.writeFileSync(rewritePathOrFd(targetPath), data, options),
+        appendFileSync: (
+          targetPath: Parameters<typeof actual.appendFileSync>[0],
+          data: Parameters<typeof actual.appendFileSync>[1],
+          options?: Parameters<typeof actual.appendFileSync>[2],
+        ) => actual.appendFileSync(rewritePathOrFd(targetPath), data, options),
+        renameSync: (
+          fromPath: Parameters<typeof actual.renameSync>[0],
+          toPath: Parameters<typeof actual.renameSync>[1],
+        ) => actual.renameSync(normalizeCasePath(fromPath), normalizeCasePath(toPath)),
+        unlinkSync: (targetPath: Parameters<typeof actual.unlinkSync>[0]) =>
+          actual.unlinkSync(normalizeCasePath(targetPath)),
+        rmSync: (
+          targetPath: Parameters<typeof actual.rmSync>[0],
+          options?: Parameters<typeof actual.rmSync>[1],
+        ) => actual.rmSync(normalizeCasePath(targetPath), options),
+        realpathSync: Object.assign(
+          (
+            targetPath: Parameters<typeof actual.realpathSync>[0],
+            options?: Parameters<typeof actual.realpathSync>[1],
+          ) => actual.realpathSync(normalizeCasePath(targetPath), options),
+          {
+            native: (
+              targetPath: Parameters<typeof actual.realpathSync.native>[0],
+              options?: Parameters<typeof actual.realpathSync.native>[1],
+            ) => actual.realpathSync.native(normalizeCasePath(targetPath), options),
+          },
+        ),
+      }
+    })
+
+    let primary: Board | undefined
+    let alias: Board | undefined
+    let stillMounted: Board | undefined
+    let remounted: Board | undefined
+    try {
+      const { Board: IsolatedBoard } = await import('@host/board')
+      primary = new IsolatedBoard({
+        dir: canonicalDir,
+        swarmId: 'case-swarm',
+        workspaceRoot: parent,
+      })
+      expect(primary.dir).toBe(canonicalDir)
+      primary.addMember({
+        name: 'coordinator',
+        role: 'coordinator',
+        conversation_id: 'c0',
+        status: 'waiting',
+      })
+      primary.addMember({
+        name: 'alpha',
+        role: 'worker',
+        conversation_id: 'c1',
+        status: 'working',
+        phase: 'running',
+        wake_mode: 'working',
+      })
+
+      alias = new IsolatedBoard({
+        dir: variantDir,
+        swarmId: 'case-swarm',
+        workspaceRoot: parent,
+      })
+      expect(alias.dir).toBe(variantDir)
+      expect(alias.mountRecovery.recovered).toBe(false)
+      expect(alias.member('alpha')?.status).toBe('working')
+
+      alias.close()
+
+      stillMounted = new IsolatedBoard({
+        dir: variantDir,
+        swarmId: 'case-swarm',
+        workspaceRoot: parent,
+      })
+      expect(stillMounted.mountRecovery.recovered).toBe(false)
+      expect(stillMounted.member('alpha')?.status).toBe('working')
+      stillMounted.close()
+
+      primary.close()
+
+      remounted = new IsolatedBoard({
+        dir: variantDir,
+        swarmId: 'case-swarm',
+        workspaceRoot: parent,
+      })
+      expect(remounted.mountRecovery.recovered).toBe(true)
+      expect(remounted.mountRecovery.mutated).toBe(true)
+      expect(remounted.member('alpha')?.status).toBe('stopped')
+      remounted.close()
+    } finally {
+      remounted?.close()
+      stillMounted?.close()
+      alias?.close()
+      primary?.close()
+      vi.doUnmock('node:fs')
+      vi.resetModules()
+    }
+  })
+
+  it('persists members.json, runtime.json, and view.json via collision-free atomic writes and cleans up failed writes', async () => {
+    const dir = makeTempDir()
+    const renameCalls: Array<{ readonly fromPath: string; readonly toPath: string }> = []
+    let failViewOnce = false
+    let failRuntimeAlways = false
+
+    vi.useFakeTimers({ toFake: ['Date'], now: 1_700_000_000_000 })
+    vi.resetModules()
+    vi.doMock('node:fs', async (importOriginal) => {
+      const actual = await importOriginal<typeof nodeFs>()
+      return {
+        ...actual,
+        renameSync: (
+          fromPath: Parameters<typeof actual.renameSync>[0],
+          toPath: Parameters<typeof actual.renameSync>[1],
+        ) => {
+          const from = String(fromPath)
+          const to = String(toPath)
+          renameCalls.push({ fromPath: from, toPath: to })
+          if (failViewOnce && to.endsWith('view.json')) {
+            failViewOnce = false
+            throw Object.assign(new Error('EBUSY: view locked'), { code: 'EBUSY' })
+          }
+          if (failRuntimeAlways && to.endsWith('runtime.json')) {
+            throw Object.assign(new Error('EIO: runtime write failed'), { code: 'EIO' })
+          }
+          return actual.renameSync(fromPath, toPath)
+        },
+      }
+    })
+
+    const platformSpy = vi.spyOn(process, 'platform', 'get').mockReturnValue('win32')
+    try {
+      const { Board: IsolatedBoard } = await import('@host/board')
+      const board = new IsolatedBoard({ dir, swarmId: 'atomic-board', workspaceRoot: dir })
+      try {
+        board.setTitle('Phase One')
+        board.setTitle('Phase Two')
+        board.setFinished(true)
+
+        failViewOnce = true
+        board.writeOverviewViewAtomic({
+          version: 1,
+          as_of_seq: 1,
+          updated_at: '2026-12-10T04:00:00.000Z',
+          headline: 'Atomic View',
+          phase: { label: 'Build', index: 1, total: 2 },
+          goal: { title: 'Goal', line: 'Line' },
+          running_summary: 'Summary',
+          threads: [],
+          workstreams: [],
+          attention: [],
+          milestones: [],
+          risks: [],
+          now: { coordinator: 'Active' },
+        })
+
+        const membersRenameTemps = renameCalls
+          .filter((call) => call.toPath === board.membersFile)
+          .map((call) => call.fromPath)
+        expect(membersRenameTemps).toHaveLength(2)
+        expect(new Set(membersRenameTemps).size).toBe(2)
+        expect(renameCalls.some((call) => call.toPath === board.runtimeFile)).toBe(true)
+        expect(renameCalls.filter((call) => call.toPath === board.viewFile)).toHaveLength(2)
+
+        expect(JSON.parse(readFileSync(board.membersFile, 'utf8'))).toMatchObject({
+          title: 'Phase Two',
+        })
+        expect(JSON.parse(readFileSync(board.runtimeFile, 'utf8'))).toMatchObject({
+          finished: true,
+        })
+        expect(board.readOverviewView()?.headline).toBe('Atomic View')
+
+        failRuntimeAlways = true
+        expect(() => board.setFinished(false)).toThrow('EIO: runtime write failed')
+        expect(JSON.parse(readFileSync(board.runtimeFile, 'utf8'))).toMatchObject({
+          finished: true,
+        })
+        expect(readdirSync(dir).filter((entry) => entry.endsWith('.tmp'))).toEqual([])
+        expect(
+          readdirSync(join(dir, 'swarm_view')).filter((entry) => entry.endsWith('.tmp')),
+        ).toEqual([])
+      } finally {
+        board.close()
+      }
+    } finally {
+      platformSpy.mockRestore()
+      vi.doUnmock('node:fs')
+      vi.useRealTimers()
+      vi.resetModules()
+    }
   })
 })

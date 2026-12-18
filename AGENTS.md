@@ -4,7 +4,7 @@
 
 ## Git branches
 
-Use `dev/<topic>` for development and specifications, `fix/<topic>` for bug fixes, and `test/<topic>` for dedicated testing and experiment branches. See [branch naming](CONTRIBUTING.md#branch-naming).
+Use `dev/<topic>` for development and specifications, `fix/<topic>` for bug fixes, `test/<topic>` for dedicated testing and experiments, and `release/<version>` (without `v`, e.g. `release/0.1.9`) for release preparation and integration before merging into `main`. See [branch naming](CONTRIBUTING.md#branch-naming).
 
 ## Agent skills
 
@@ -35,7 +35,7 @@ Single-context (`GLOSSARY.md` + `docs/adr/` at the repo root). See `docs/agents/
 - Three-domain DSH layout under `src/`:
   - `src/{index,tools,commands}.ts`: thin top-level DSH host entry points delegating into `@host`, `@host/tools`, and `@host/commands`.
   - `src/shared/`: pure isomorphic leaf modules (protocol types, constants, role policy, member lifecycle, mentions, modular prompt fragments, wire schemas) exposed via `@shared` and `@shared/prompts`. Must never import `node:*`, `react`, `src/host/`, `src/client/`, `playground/`, or `tests/`.
-  - `src/host/`: Node runtime backend organized into engine domains (`board/`, `workspace/`, `wake/`, `swarm/` including `orchestrator/`) and outer host modules (`adapter/` with private `fork/`, `plugins/`, `dsh-compat.ts`, `service.ts`, `http-api.ts`, `projection.ts`, `config.ts`, `index.ts`, `tools.ts`, `commands.ts`). Enforces a unidirectional engine DAG (`board`/`workspace` → `wake` → `swarm` → outer host).
+  - `src/host/`: Node runtime backend organized into engine domains (`platform/`, `board/`, `workspace/`, `wake/`, `swarm/` including `orchestrator/`) and outer host modules (`adapter/` with private `fork/`, `plugins/`, `dsh-compat.ts`, `service.ts`, `http-api.ts`, `projection.ts`, `config.ts`, `index.ts`, `tools.ts`, `commands.ts`). Enforces a unidirectional engine DAG (`platform` → `board`/`workspace` → `wake` → `swarm` → outer host).
   - `src/client/`: browser-only dynamic client plugin organized in six unidirectional layers: `domain/` (cross-feature pure modules only) → `state/` (`board-sync/` and `preferences/` with explicit `index.ts` seams) → `hooks/` → `components/` → `features/` (`board/`, `graph/`, `chat/`, `session/`, owning single-feature pure `.ts` modules) → `dsh/` (owning host-runtime projection reading and sidebar navigation). `domain/` and `state/` must remain React-free; `src/client/` must never import `node:*` or `src/host/`.
 - Client plugin export discipline & assets: `src/client/index.ts` builds directly into `lib/client.js` and exports only what Cordis dynamic loading requires (`inject`, `apply`); internal seams `@client/{sync,prefs,ui}` serve `playground/` and tests only. Browser components never import `ctx` directly and receive data via props. Plugin icon lives at `assets/icon.svg`.
 - Tests & playground isolation: all tests live under `tests/{shared,host,client,playground,integration}/`, with shared scenario fixtures at `tests/fixtures/swarm-scenarios/` (`@fixtures/swarm-scenarios`). Standalone UI preview lives in `playground/` (`@playground/*`) and may import only `@shared`, `@client/{sync,prefs,ui}`, and `@fixtures/*` (never `src/client/index.ts`, `src/client/dsh/`, or `src/host/`).

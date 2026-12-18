@@ -2,6 +2,7 @@ import { colorScaleForMember } from '@client/domain/member-display'
 import type { GraphTimelineNode } from './timeline.ts'
 
 export const GRAPH_PILL_HEIGHT = 36
+const DUAL_RING_MAX_SINGLE = 6
 
 export interface Point2D {
   readonly x: number
@@ -81,14 +82,14 @@ function computeDynamicViewBox(
   let maxX = minHalfW
   let minY = -minHalfH
   let maxY = minHalfH
-  const nodeMargin = 56
+  const nodeMargin = 32
   for (const pos of positions.values()) {
     minX = Math.min(minX, pos.x - pos.width / 2 - nodeMargin)
     maxX = Math.max(maxX, pos.x + pos.width / 2 + nodeMargin)
     minY = Math.min(minY, pos.y - pos.height / 2 - nodeMargin)
     maxY = Math.max(maxY, pos.y + pos.height / 2 + nodeMargin)
   }
-  const sectorMargin = 28
+  const sectorMargin = 18
   for (const sector of sectors) {
     minX = Math.min(minX, -sector.outerR - sectorMargin)
     maxX = Math.max(maxX, sector.outerR + sectorMargin)
@@ -111,9 +112,10 @@ function placeArcNodes(
   ring: number,
   offsets: Readonly<Record<string, Point2D>>,
   positions: Map<string, PositionedGraphNode>,
+  fractionAt: (idx: number, count: number) => number = (idx, count) => (idx + 0.5) / count,
 ): void {
   list.forEach((node, idx) => {
-    const angle = startAngle + ((idx + 0.5) / list.length) * span
+    const angle = startAngle + fractionAt(idx, list.length) * span
     const pt = applyOffset(node.id, Math.cos(angle) * radius, Math.sin(angle) * radius, offsets)
     positions.set(node.id, {
       node,
@@ -217,14 +219,22 @@ export function layoutNodes(
   const wedgeGap = entries.length > 1 ? Math.min(0.16, Math.PI / entries.length) : 0
   const availableAngle = Math.PI * 2 - wedgeGap * entries.length
   const maxW = maxPillWidth(others)
-  const hasBigSector = entries.some((entry) => entry.nodes.length > 5)
+  const hasBigSector = entries.some((entry) => entry.nodes.length > DUAL_RING_MAX_SINGLE)
+  const effectiveRingCount = entries.reduce(
+    (sum, entry) =>
+      sum +
+      (entry.nodes.length > DUAL_RING_MAX_SINGLE
+        ? Math.ceil(entry.nodes.length / 2)
+        : entry.nodes.length),
+    0,
+  )
   const baseR = Math.max(
     175,
     coordHalfW + maxW / 2 + 40,
-    (others.length * (maxW + 26)) / (2 * Math.PI),
+    (effectiveRingCount * (maxW + 26)) / (2 * Math.PI),
   )
   const innerArcR = baseR
-  const outerArcR = hasBigSector ? baseR + 82 : baseR
+  const outerArcR = hasBigSector ? baseR + 84 : baseR
 
   const sectors: SectorArc[] = []
   let cursorAngle = -Math.PI / 2
@@ -234,21 +244,36 @@ export function layoutNodes(
     const span = availableAngle * (list.length / others.length)
     const startAngle = cursorAngle
     const endAngle = cursorAngle + span
+    const isDualRing = list.length > DUAL_RING_MAX_SINGLE
     sectors.push({
       id: entry.id,
       label: entry.label,
       startAngle,
       endAngle,
       innerR: Math.max(92, innerArcR - 46),
-      outerR: (list.length > 5 ? outerArcR : innerArcR) + 52,
+      outerR: (isDualRing ? outerArcR : innerArcR) + 50,
       color: colorScaleForMember(entry.label).accent,
       isFullCircle: isSingleSector,
     })
 
-    if (list.length > 5) {
+    if (isDualRing) {
       const innerCount = Math.ceil(list.length / 2)
-      placeArcNodes(list.slice(0, innerCount), startAngle, span, innerArcR, 1, offsets, positions)
-      placeArcNodes(list.slice(innerCount), startAngle, span, outerArcR, 2, offsets, positions)
+      const innerList = list.slice(0, innerCount)
+      const outerList = list.slice(innerCount)
+      const sameArcCount = outerList.length === innerList.length
+      const innerFraction =
+        !isSingleSector && sameArcCount
+          ? (idx: number, count: number) => (idx + 0.25) / count
+          : undefined
+      const outerFraction = isSingleSector
+        ? sameArcCount
+          ? (idx: number, count: number) => ((idx + 1) % count) / count
+          : undefined
+        : sameArcCount
+          ? (idx: number, count: number) => (idx + 0.75) / count
+          : undefined
+      placeArcNodes(innerList, startAngle, span, innerArcR, 1, offsets, positions, innerFraction)
+      placeArcNodes(outerList, startAngle, span, outerArcR, 2, offsets, positions, outerFraction)
     } else {
       placeArcNodes(list, startAngle, span, innerArcR, 1, offsets, positions)
     }
@@ -258,7 +283,7 @@ export function layoutNodes(
 
   return {
     positions,
-    viewBox: computeDynamicViewBox(positions, sectors, outerArcR + 90, outerArcR + 90),
+    viewBox: computeDynamicViewBox(positions, sectors, outerArcR + 54, outerArcR + 54),
     sectors,
     outerRingR: outerArcR,
   }

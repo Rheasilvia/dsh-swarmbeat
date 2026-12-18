@@ -12,6 +12,7 @@ import {
   findSharedWorkstreamOwners,
 } from './usage-metrics.ts'
 import { matchWorkstreamOwners } from '@client/domain/workstream-owners'
+import { renderBoardMarkdown } from '@client/components/BoardMarkdown'
 import { MemberAvatar, MemberIdentityTag } from '@client/components/MemberAvatar'
 import { cx } from '@client/components/class-names'
 import primitives from '@client/components/primitives.module.css'
@@ -136,6 +137,7 @@ export function SwarmOverviewPane({ t }: SwarmOverviewPaneProps) {
                 onOpenWorkerChat !== undefined &&
                 singleOwner !== null &&
                 canOpenWorkerChat(singleOwner)
+              const isSingleOwnerHandle = singleOwner !== null && !showOwnerTags
               const workstreamUsage =
                 sessionUsage !== undefined && matchedOwners.length > 0
                   ? aggregateWorkstreamTokenUsage(
@@ -146,7 +148,10 @@ export function SwarmOverviewPane({ t }: SwarmOverviewPaneProps) {
                     )
                   : null
               return (
-                <article key={ws.id} className={cx(primitives['minW0'], css['subCard'])}>
+                <article
+                  key={ws.id}
+                  className={cx(primitives['col'], primitives['minW0'], css['subCard'])}
+                >
                   <div className={cx(primitives['row'], css['subCardHead'])}>
                     <span
                       className={cx(
@@ -155,11 +160,11 @@ export function SwarmOverviewPane({ t }: SwarmOverviewPaneProps) {
                         css['subCardIdentity'],
                       )}
                     >
-                      {singleOwner !== null && !showOwnerTags ? (
+                      {isSingleOwnerHandle ? (
                         <MemberAvatar
                           memberRole={resolveMemberDisplayRole(singleOwner)}
                           name={singleOwner.name}
-                          size={18}
+                          size={24}
                           killed={singleOwner.killed}
                         />
                       ) : matchedOwners.length === 0 ? (
@@ -169,16 +174,27 @@ export function SwarmOverviewPane({ t }: SwarmOverviewPaneProps) {
                           aria-hidden="true"
                         />
                       ) : null}
-                      <strong className={css['subCardTitle']}>{ws.short.title}</strong>
+                      <strong
+                        className={cx(
+                          primitives['minW0'],
+                          primitives['ellipsis'],
+                          isSingleOwnerHandle ? primitives['mono'] : undefined,
+                          css['subCardTitle'],
+                        )}
+                      >
+                        {ws.short.title}
+                      </strong>
                     </span>
                     <span
-                      className={cx(primitives['pill'], css['statePill'])}
+                      className={cx(primitives['pill'], primitives['shrink0'], css['statePill'])}
                       data-state={ws.state}
                     >
                       {t(workstreamStateLocaleKey(ws.state))}
                     </span>
                   </div>
-                  <p className={css['subCardBody']}>{ws.short.line}</p>
+                  <div className={css['subCardBody']}>
+                    {renderBoardMarkdown(ws.short.line, { asPhrasing: true })}
+                  </div>
                   {showOwnerTags ? (
                     <div className={cx(primitives['rowWrap'], css['subCardOwners'])}>
                       {matchedOwners.map((owner) => (
@@ -186,7 +202,7 @@ export function SwarmOverviewPane({ t }: SwarmOverviewPaneProps) {
                           key={owner.name}
                           memberRole={resolveMemberDisplayRole(owner)}
                           name={owner.name}
-                          size={16}
+                          size={20}
                           killed={owner.killed}
                         />
                       ))}
@@ -201,6 +217,7 @@ export function SwarmOverviewPane({ t }: SwarmOverviewPaneProps) {
                         <button
                           type="button"
                           className={cx(
+                            primitives['inlineRow'],
                             primitives['pill'],
                             primitives['tabular'],
                             primitives['focusRing'],
@@ -215,6 +232,7 @@ export function SwarmOverviewPane({ t }: SwarmOverviewPaneProps) {
                         <button
                           type="button"
                           className={cx(
+                            primitives['inlineRow'],
                             primitives['pill'],
                             primitives['tabular'],
                             primitives['focusRing'],

@@ -41,7 +41,9 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -7527,7 +7529,8 @@ describe('host package', () => {
       expect(
         shareMock.writableRoots.some(
           (rootEntry) =>
-            rootEntry.sessionId === activation?.childId && rootEntry.directory === ws?.path,
+            rootEntry.sessionId === activation?.childId &&
+            rootEntry.directory === realpathSync.native(ws!.path),
         ),
       ).toBe(true)
       const runtimeText = readRuntimePromptText(shareMock.agents, activation?.childId)
@@ -8058,7 +8061,7 @@ describe('host package', () => {
     const betaGrants = mock.writableRoots
       .filter((entry) => entry.sessionId === betaId && !entry.disposed)
       .map((entry) => entry.directory)
-    expect(betaGrants).toEqual(expect.arrayContaining([betaPrimaryPath, betaExtraPath]))
+    expect(betaGrants).toEqual([realpathSync.native(betaExtraPath)])
 
     const betaNoticeText = (betaHandle.followups[0]!.content[0] as { readonly text: string }).text
     expect(betaNoticeText).toContain(alphaId)
@@ -9458,5 +9461,421 @@ describe('host package', () => {
     expect(inactiveRes.kind).toBe('error')
     expect(inactiveRes.text).toMatch(/not active/i)
     expect(inactiveSession.followups).toHaveLength(0)
+  })
+
+  it('verifies explicit forks under symlinked workspace roots using canonical equivalence while preserving WorkspaceDescriptor spelling', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-symlink-fork-'))
+    const realRoot = join(base, 'real-root')
+    const linkRoot = join(base, 'link-root')
+    const ws = join(linkRoot, 'ws')
+    const dataDir = join(linkRoot, 'data')
+    mkdirSync(join(realRoot, 'ws'), { recursive: true })
+    mkdirSync(join(realRoot, 'data'), { recursive: true })
+    symlinkSync(realRoot, linkRoot)
+    writeFileSync(join(ws, 'base.txt'), 'base\n', 'utf8')
+    dirs.push(base)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, ws)
+    const canonicalCwds = new Map<string, string>()
+    const wd = ctx.reflect.get('workingDirectory') as {
+      get: (session: Session) => string
+      set: (agent: Agent, path: string) => Promise<string>
+    }
+    wd.get = (session: Session) =>
+      canonicalCwds.get(session.id) ?? realpathSync.native(session.header.cwd ?? ws)
+    wd.set = async (agent: Agent, targetPath: string) => {
+      mock.workingDirCalls.push({ sessionId: agent.id, path: targetPath })
+      const physical = realpathSync.native(targetPath)
+      canonicalCwds.set(agent.id, physical)
+      return physical
+    }
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir,
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootSession = mock.createMockAgent('sess-symlink-fork')
+    await mock.commands.get('swarmit')!.handler({
+      commandId: 'cmd-symlink-fork' as never,
+      agent: rootSession.agent,
+      rawInput: 'verify explicit fork under symlinked root',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const rootExec = {
+      agent: rootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    const coordSwarm = rootSession.tools.get('swarm')!
+
+    await coordSwarm.execute(
+      { action: 'add', name: 'alpha', brief: 'own share workspace', workspace: 'share' },
+      rootExec,
+    )
+    const alphaId = mock.activations[0]!.childId!
+    const alphaHandle = mock.agents.get(alphaId)!
+    for (const listener of alphaHandle.statusListeners) {
+      listener({ agent: alphaHandle.agent, status: 'running' })
+    }
+    alphaHandle.agent.session.append('turn/start', { turn: 1 })
+    alphaHandle.agent.session.append(
+      'assistant/message',
+      {
+        turn: 1,
+        step: 1,
+        message: createAssistantMessage({
+          content: [{ type: 'text', text: 'SYMLINK_ALPHA_FACT' }],
+          source: { provider: 'mock', model: 'mock-fast' },
+        }),
+        stream: [],
+      },
+      { surfaceOp: 'append' },
+    )
+    alphaHandle.agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+
+    const forkRes = (await coordSwarm.execute(
+      { action: 'add', name: 'beta', fork: 'alpha', brief: 'continue under symlink root' },
+      rootExec,
+    )) as Record<string, unknown>
+    expect(forkRes).toMatchObject({ ok: true })
+
+    const orchestrator = ctx.agySwarm.getSwarm('sess-symlink-fork')!
+    const betaMember = orchestrator.board.member('beta')!
+    const expectedSymlinkWorkspace = join(dataDir, 'sess-symlink-fork', 'workspaces', 'beta')
+    expect(betaMember.workspace?.path).toBe(expectedSymlinkWorkspace)
+    expect(mock.workingDirCalls).toContainEqual({
+      sessionId: betaMember.dsh_session_id!,
+      path: expectedSymlinkWorkspace,
+    })
+  })
+
+  it('skips registerWritableRoot when workingDirectory matches primary workspace via symlink while recreating deleted dirs on cold revive', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-skip-primary-'))
+    const realRoot = join(base, 'real-root')
+    const linkRoot = join(base, 'link-root')
+    const ws = join(linkRoot, 'ws')
+    const dataDir = join(linkRoot, 'data')
+    mkdirSync(join(realRoot, 'ws'), { recursive: true })
+    mkdirSync(join(realRoot, 'data'), { recursive: true })
+    symlinkSync(realRoot, linkRoot)
+    dirs.push(base)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, ws)
+    const canonicalCwds = new Map<string, string>()
+    const wd = ctx.reflect.get('workingDirectory') as {
+      get: (session: Session) => string
+      set: (agent: Agent, path: string) => Promise<string>
+    }
+    wd.get = (session: Session) =>
+      canonicalCwds.get(session.id) ?? realpathSync.native(session.header.cwd ?? ws)
+    wd.set = async (agent: Agent, targetPath: string) => {
+      mock.workingDirCalls.push({ sessionId: agent.id, path: targetPath })
+      const physical = realpathSync.native(targetPath)
+      canonicalCwds.set(agent.id, physical)
+      return physical
+    }
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir,
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootSession = mock.createMockAgent('sess-skip-primary')
+    await mock.commands.get('swarmit')!.handler({
+      commandId: 'cmd-skip-primary' as never,
+      agent: rootSession.agent,
+      rawInput: 'verify primary writable root skip and cold revive mkdir',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const rootExec = {
+      agent: rootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+
+    await rootSession.tools.get('swarm')!.execute(
+      {
+        action: 'add',
+        name: 'worker-skip',
+        brief: 'work in primary share workspace',
+        workspace: 'share',
+      },
+      rootExec,
+    )
+
+    const workerId = mock.activations[0]!.childId!
+    expect(mock.writableRoots.filter((entry) => entry.sessionId === workerId)).toEqual([])
+
+    const orchestrator = ctx.agySwarm.getSwarm('sess-skip-primary')!
+    const workerWsPath = orchestrator.board.member('worker-skip')!.workspace!.path
+    expect(existsSync(workerWsPath)).toBe(true)
+
+    const workerHandle = mock.agents.get(workerId)!
+    await workerHandle.tools.get('read_board')!.execute({ since: 0 }, {
+      agent: workerHandle.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext)
+    await workerHandle.tools.get('swarm_wait')!.execute({ since: 1, mentions_only: true }, {
+      agent: workerHandle.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext)
+
+    mock.agents.delete(workerId)
+    rmSync(workerWsPath, { recursive: true, force: true })
+    expect(existsSync(workerWsPath)).toBe(false)
+
+    for (const statusListener of rootSession.statusListeners) {
+      statusListener({ agent: rootSession.agent, status: 'running' })
+    }
+    await rootSession.tools
+      .get('post_message')!
+      .execute({ text: '@worker-skip revive after dir removal' }, rootExec)
+    await vi.waitFor(() => {
+      expect(mock.agents.get(workerId)?.followups.length).toBeGreaterThan(0)
+    })
+
+    expect(existsSync(workerWsPath)).toBe(true)
+    expect(mock.writableRoots.filter((entry) => entry.sessionId === workerId)).toEqual([])
+  })
+
+  it('registers canonical physical paths and deduplicates symlinked roots when workingDirectory is absent or throws, across multi-workspace workers, narrators, cold revive, and rollback', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-dedup-roots-'))
+    const realRoot = join(base, 'real-root')
+    const linkRoot = join(base, 'link-root')
+    const ws = join(linkRoot, 'ws')
+    const dataDir = join(linkRoot, 'data')
+    mkdirSync(join(realRoot, 'ws'), { recursive: true })
+    mkdirSync(join(realRoot, 'data'), { recursive: true })
+    symlinkSync(realRoot, linkRoot)
+    dirs.push(base)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, ws)
+    const wd = ctx.reflect.get('workingDirectory') as {
+      get: (session: Session) => string
+      set: (agent: Agent, path: string) => Promise<string>
+    }
+    wd.get = () => {
+      throw new Error('simulated workingDirectory.get failure')
+    }
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir,
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootSession = mock.createMockAgent('sess-dedup-roots')
+    await mock.commands.get('swarmit')!.handler({
+      commandId: 'cmd-dedup-roots' as never,
+      agent: rootSession.agent,
+      rawInput: 'verify writable root canonicalization and deduplication',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const orchestrator = ctx.agySwarm.getSwarm('sess-dedup-roots')!
+    const rootExec = {
+      agent: rootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+
+    const extraReal = join(realRoot, 'extra-ws')
+    const extraLink = join(linkRoot, 'extra-ws')
+    const secondReal = join(realRoot, 'second-ws')
+    const secondLink = join(linkRoot, 'second-ws')
+    mkdirSync(extraReal, { recursive: true })
+    mkdirSync(secondReal, { recursive: true })
+
+    const dupBinding = await orchestrator.adapter.createMember({
+      name: 'dup-worker',
+      role: 'worker',
+      model: 'mock-fast',
+      brief: 'dedup symlinked workspaces',
+      systemPrompt: 'dup worker prompt',
+      workspace: { kind: 'share', path: extraLink, owned: true },
+      workspaces: [
+        { kind: 'share', path: extraLink, owned: true },
+        { kind: 'share', path: extraReal, owned: true },
+        { kind: 'share', path: secondLink, owned: true },
+      ],
+      addedBy: 'coordinator',
+      forkFrom: null,
+    })
+
+    const dupWorkerGrants = mock.writableRoots.filter(
+      (entry) => entry.sessionId === dupBinding.dshSessionId,
+    )
+    expect(dupWorkerGrants.map((entry) => entry.directory)).toEqual([
+      realpathSync.native(extraReal),
+      realpathSync.native(secondReal),
+    ])
+    expect(dupWorkerGrants.every((entry) => !entry.disposed)).toBe(true)
+
+    await rootSession.tools.get('swarm')!.execute(
+      {
+        action: 'add',
+        name: 'narrator',
+        brief: 'maintain view.json under symlinked dataDir',
+      },
+      rootExec,
+    )
+    const narratorId = mock.activations.find((entry) => entry.name === 'narrator')!.childId!
+    const narratorGrants = mock.writableRoots.filter((entry) => entry.sessionId === narratorId)
+    const expectedOverviewDir = realpathSync.native(join(dataDir, 'sess-dedup-roots', 'swarm_view'))
+    expect(narratorGrants.map((entry) => entry.directory)).toEqual([expectedOverviewDir])
+
+    const narratorHandle = mock.agents.get(narratorId)!
+    await narratorHandle.tools.get('read_board')!.execute({ since: 0 }, {
+      agent: narratorHandle.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext)
+    await narratorHandle.tools
+      .get('swarm_wait')!
+      .execute({ since: orchestrator.board.head, mentions_only: false }, {
+        agent: narratorHandle.agent,
+        signal: new AbortController().signal,
+        concludeTurn: vi.fn(),
+      } as unknown as ToolRunContext)
+
+    mock.agents.delete(narratorId)
+    rmSync(expectedOverviewDir, { recursive: true, force: true })
+    expect(existsSync(expectedOverviewDir)).toBe(false)
+
+    for (const listener of rootSession.statusListeners) {
+      listener({ agent: rootSession.agent, status: 'running' })
+    }
+    await rootSession.tools
+      .get('post_message')!
+      .execute({ text: 'status update for narrator cold revive' }, rootExec)
+    await vi.waitFor(() => {
+      expect(mock.agents.get(narratorId)?.followups.length).toBeGreaterThan(0)
+    })
+
+    expect(existsSync(expectedOverviewDir)).toBe(true)
+    const narratorGrantsAfterRevive = mock.writableRoots.filter(
+      (entry) => entry.sessionId === narratorId && !entry.disposed,
+    )
+    expect(narratorGrantsAfterRevive.map((entry) => entry.directory)).toEqual([expectedOverviewDir])
+
+    await orchestrator.adapter.stopMember({
+      ...orchestrator.board.member('coordinator')!,
+      name: 'dup-worker',
+      role: 'worker',
+      dsh_session_id: dupBinding.dshSessionId!,
+      conversation_id: dupBinding.conversationId,
+    })
+    expect(dupWorkerGrants.every((entry) => entry.disposed)).toBe(true)
+
+    const origRegister = (
+      ctx.reflect.get('sandboxPolicy') as {
+        registerWritableRoot: (session: Session, directory: string) => () => void
+      }
+    ).registerWritableRoot
+    let regCount = 0
+    ;(
+      ctx.reflect.get('sandboxPolicy') as {
+        registerWritableRoot: (session: Session, directory: string) => () => void
+      }
+    ).registerWritableRoot = (session, directory) => {
+      regCount += 1
+      if (regCount === 2) {
+        throw new Error('simulated second writable root failure')
+      }
+      return origRegister(session, directory)
+    }
+
+    const writableCountBeforeRollback = mock.writableRoots.length
+    await expect(
+      orchestrator.adapter.createMember({
+        name: 'rollback-worker',
+        role: 'worker',
+        model: 'mock-fast',
+        brief: 'rollback on writable root error',
+        systemPrompt: 'rollback worker prompt',
+        workspace: { kind: 'share', path: extraLink, owned: true },
+        workspaces: [
+          { kind: 'share', path: extraLink, owned: true },
+          { kind: 'share', path: secondLink, owned: true },
+        ],
+        addedBy: 'coordinator',
+        forkFrom: null,
+      }),
+    ).rejects.toThrow(/simulated second writable root failure/)
+    const rollbackGrants = mock.writableRoots.slice(writableCountBeforeRollback)
+    expect(rollbackGrants).toHaveLength(1)
+    expect(rollbackGrants[0]?.disposed).toBe(true)
+
+    const noWdCtx = new Context()
+    contexts.push(noWdCtx)
+    const noWdMock = createMockHarness(noWdCtx, ws)
+    const noWdReflectGet = noWdCtx.reflect.get.bind(noWdCtx.reflect) as (key: string) => unknown
+    Object.defineProperty(noWdCtx.reflect, 'get', {
+      value: (key: string): unknown =>
+        key === 'workingDirectory' ? undefined : noWdReflectGet(key),
+    })
+    await noWdCtx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(linkRoot, 'data-nowd'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await noWdCtx.plugin(toolsPlugin)
+    await noWdCtx.plugin(commandsPlugin)
+    const noWdRoot = noWdMock.createMockAgent('sess-nowd-roots')
+    await noWdMock.commands.get('swarmit')!.handler({
+      commandId: 'cmd-nowd-roots' as never,
+      agent: noWdRoot.agent,
+      rawInput: 'verify absent workingDirectory registers canonical path',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+    const noWdExec = {
+      agent: noWdRoot.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    await noWdRoot.tools.get('swarm')!.execute(
+      {
+        action: 'add',
+        name: 'worker-nowd',
+        brief: 'own share workspace without workingDirectory service',
+        workspace: 'share',
+      },
+      noWdExec,
+    )
+    const noWdWorkerId = noWdMock.activations[0]!.childId!
+    const noWdOrch = noWdCtx.agySwarm.getSwarm('sess-nowd-roots')!
+    const noWdWsPath = noWdOrch.board.member('worker-nowd')!.workspace!.path
+    expect(
+      noWdMock.writableRoots
+        .filter((entry) => entry.sessionId === noWdWorkerId)
+        .map((entry) => entry.directory),
+    ).toEqual([realpathSync.native(noWdWsPath)])
   })
 })

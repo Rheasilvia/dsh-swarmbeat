@@ -11,6 +11,7 @@ import {
 } from '@shared'
 import type { AssembledPromptSection } from '@shared/prompts'
 import { SwarmAddCodedError } from '@host/swarm'
+import { canonicalizePath, isSamePath } from '@host/platform'
 import {
   buildSwarmToolsForMember,
   SWARM_DENIED_BUILTIN_TOOLS,
@@ -32,19 +33,46 @@ function safeSectionOrder(agentCtx: Context): number {
   return 610
 }
 
-function grantSessionWritableRoot(
-  ctx: Context,
-  session: Agent['session'],
-  directory: string,
-  disposers: Array<() => void>,
-): void {
-  const sandboxPolicy = lookupOptionalService(ctx, 'sandboxPolicy')
+function readActiveWorkingDirectory(ctx: Context, session: Agent['session']): string | undefined {
+  const wd = lookupOptionalService(ctx, 'workingDirectory')
+  if (wd === undefined || typeof wd.get !== 'function') {
+    return undefined
+  }
+  try {
+    const current = wd.get(session)
+    return typeof current === 'string' && current.length > 0 ? current : undefined
+  } catch {
+    return undefined
+  }
+}
+
+interface WritableRootGrantContext {
+  readonly ctx: Context
+  readonly session: Agent['session']
+  readonly activeWorkingDirectory: string | undefined
+  readonly registeredDirs: string[]
+  readonly disposers: Array<() => void>
+}
+
+function grantSessionWritableRoot(grantCtx: WritableRootGrantContext, directory: string): void {
+  mkdirSync(directory, { recursive: true })
+  const physicalDirectory = canonicalizePath(directory)
+  if (
+    grantCtx.activeWorkingDirectory !== undefined &&
+    isSamePath(grantCtx.activeWorkingDirectory, physicalDirectory)
+  ) {
+    return
+  }
+  if (grantCtx.registeredDirs.some((existing) => isSamePath(existing, physicalDirectory))) {
+    return
+  }
+  const sandboxPolicy = lookupOptionalService(grantCtx.ctx, 'sandboxPolicy')
   if (sandboxPolicy === undefined || typeof sandboxPolicy.registerWritableRoot !== 'function') {
     return
   }
-  mkdirSync(directory, { recursive: true })
-  const dispose = sandboxPolicy.registerWritableRoot(session, directory)
-  disposers.push(dispose)
+  grantCtx.registeredDirs.push(physicalDirectory)
+  const dispose = sandboxPolicy.registerWritableRoot(grantCtx.session, physicalDirectory)
+  grantCtx.disposers.push(dispose)
 }
 
 function restrictBuiltinTools(agent: Agent): () => void {
@@ -171,13 +199,20 @@ export class DshAgentComposer {
     this.registerPromptSections(agent, spec.baseSystemPrompt, spec.promptSections, spec.memberName)
 
     if (spec.workspace !== null && (spec.forked || spec.workspace.kind !== 'inherit')) {
+      const workspace = spec.workspace
       const wd = lookupOptionalService(this.ctx, 'workingDirectory')
       try {
-        const matches = () =>
-          typeof wd?.get === 'function' && wd.get(agent.session) === spec.workspace?.path
-        if (spec.workspace.kind !== 'inherit' || !matches()) {
+        const matches = () => {
+          if (typeof wd?.get !== 'function') return false
+          const current = wd.get(agent.session)
+          return typeof current === 'string' && isSamePath(current, workspace.path)
+        }
+        if (workspace.kind !== 'inherit' || !matches()) {
+          if (workspace.owned && workspace.path.length > 0) {
+            mkdirSync(workspace.path, { recursive: true })
+          }
           if (typeof wd?.set === 'function') {
-            await wd.set(agent, spec.workspace.path)
+            await wd.set(agent, workspace.path)
           } else if (spec.forked) {
             throw new Error('working directory setter unavailable')
           }
@@ -193,25 +228,27 @@ export class DshAgentComposer {
       }
     }
 
+    const activeWorkingDirectory = readActiveWorkingDirectory(this.ctx, agent.session)
     const writableDisposers: Array<() => void> = []
-    const writableDirs = new Set<string>()
-    for (const ws of memberWorkspacesOf(spec)) {
-      if (ws.owned && ws.path.length > 0) {
-        writableDirs.add(ws.path)
+    const grantCtx: WritableRootGrantContext = {
+      ctx: this.ctx,
+      session: agent.session,
+      activeWorkingDirectory,
+      registeredDirs: [],
+      disposers: writableDisposers,
+    }
+    try {
+      for (const ws of memberWorkspacesOf(spec)) {
+        if (ws.owned && ws.path.length > 0) {
+          grantSessionWritableRoot(grantCtx, ws.path)
+        }
       }
+      if (narrator && spec.overviewFile !== undefined && spec.overviewFile.length > 0) {
+        grantSessionWritableRoot(grantCtx, dirname(spec.overviewFile))
+      }
+    } finally {
+      this.registry.registerMemberDisposer(spec.memberName, ...writableDisposers)
     }
-    for (const dir of writableDirs) {
-      grantSessionWritableRoot(this.ctx, agent.session, dir, writableDisposers)
-    }
-    if (narrator && spec.overviewFile !== undefined && spec.overviewFile.length > 0) {
-      grantSessionWritableRoot(
-        this.ctx,
-        agent.session,
-        dirname(spec.overviewFile),
-        writableDisposers,
-      )
-    }
-    this.registry.registerMemberDisposer(spec.memberName, ...writableDisposers)
     this.wireAgentLifecycle(
       agent,
       spec.memberName,

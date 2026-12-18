@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events'
 import { join, resolve } from 'node:path'
+import { canonicalizePath, pathBasename } from '@host/platform'
 import type {
   BoardPostRecord,
   BoardRecord,
@@ -61,6 +62,7 @@ export class Board {
   readonly viewFile: string
 
   private readonly emitter = new EventEmitter()
+  private readonly mountKey: string
   private readonly log: BoardLog
   private readonly roster: BoardRoster
   private readonly channelRegistry: ChannelRegistry
@@ -68,7 +70,7 @@ export class Board {
 
   constructor(options: BoardOptions) {
     this.dir = resolve(options.dir)
-    this.swarmId = options.swarmId ?? (this.dir.split('/').pop() || 'swarm')
+    this.swarmId = options.swarmId ?? (pathBasename(this.dir) || 'swarm')
     this.workspaceRoot = resolve(options.workspaceRoot ?? process.cwd())
     this.boardFile = join(this.dir, 'board.jsonl')
     this.membersFile = join(this.dir, 'members.json')
@@ -77,8 +79,9 @@ export class Board {
     this.rateLimiter = options.rateLimiter ?? sharedRateLimiter()
 
     ensureDir(this.dir)
+    this.mountKey = canonicalizePath(this.dir)
     const readOnly = options.readOnly === true
-    const alreadyMounted = ACTIVE_MOUNTED_BOARDS.has(this.dir)
+    const alreadyMounted = ACTIVE_MOUNTED_BOARDS.has(this.mountKey)
     const recoverOnMount = !readOnly && !alreadyMounted && options.recoverOnMount !== false
     const emitChange = (): void => {
       this.emitter.emit('change')
@@ -101,7 +104,7 @@ export class Board {
       onChange: emitChange,
     })
     if (!readOnly && !alreadyMounted) {
-      ACTIVE_MOUNTED_BOARDS.set(this.dir, this)
+      ACTIVE_MOUNTED_BOARDS.set(this.mountKey, this)
     }
   }
 
@@ -367,8 +370,8 @@ export class Board {
   }
 
   close(): void {
-    if (ACTIVE_MOUNTED_BOARDS.get(this.dir) === this) {
-      ACTIVE_MOUNTED_BOARDS.delete(this.dir)
+    if (ACTIVE_MOUNTED_BOARDS.get(this.mountKey) === this) {
+      ACTIVE_MOUNTED_BOARDS.delete(this.mountKey)
     }
     this.emitter.removeAllListeners()
   }

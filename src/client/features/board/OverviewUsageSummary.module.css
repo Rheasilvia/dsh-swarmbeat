@@ -5,11 +5,11 @@
 }
 
 .overallRow {
-  margin-top: 6px;
+  margin-top: 4px;
 }
 
 .workstreamRow {
-  margin-top: 7px;
+  margin-top: 6px;
 }
 
 .usageRow {
@@ -17,9 +17,10 @@
 }
 
 .usageTrigger {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 0;
+  justify-content: center;
+  min-height: 24px;
+  min-width: 24px;
+  padding: 2px 0;
   border: 0;
   border-radius: var(--swarm-radius-sm);
   background: transparent;

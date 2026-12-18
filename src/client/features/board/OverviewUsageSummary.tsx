@@ -116,6 +116,7 @@ export function OverviewUsageSummary(props: OverviewUsageSummaryProps) {
       <button
         type="button"
         className={cx(
+          primitives['inlineRow'],
           primitives['tabular'],
           primitives['focusRing'],
           css['usageTrigger'],

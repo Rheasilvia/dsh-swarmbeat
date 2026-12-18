@@ -7,9 +7,11 @@ description: Rehearse a SwarmBeat release locally, inspect a packed candidate an
 
 Use a clean, trusted Git checkout with full history, Linux x64, Git, tar, Node 24.24.0 and pnpm 12.29.0. Prepare the isolated [Web and Electron installations](../dsh-integration-test/SKILL.md) for each tag. Use only temporary homes and scripted models. Stop on failed commands. Never sign in, read personal credentials, edit daily profiles, rewrite history, change remotes, tag, push, publish or submit listings.
 
+Prepare and integrate same-version changes (including the version bump) on a `release/<version>` branch (without a leading `v`; see [branch naming](../../../CONTRIBUTING.md#branch-naming)) before merging into `main`.
+
 ## Freeze one candidate
 
-Run from the repository root. Set `DSH_REPO_DIR` to the built `0.3.0-rc.3` host. The pack smoke accepts the chosen archive directly. Without an argument it builds a separate temporary archive.
+Run from the repository root. Set `DSH_REPO_DIR` to the built `0.3.0-rc.4` host. The pack smoke accepts the chosen archive directly. Without an argument it builds a separate temporary archive.
 
 ```sh
 set -eu
@@ -28,7 +30,7 @@ Inspect the revision, version, lockfile and archive SHA-256 and exact file list.
 
 ## Collect evidence
 
-Set `key` to `rc3`, `CLI` to the `0.3.0-rc.3` executable, and `DSH_SOURCE` to its built checkout. Use the same results directory.
+Set `key` to `rc3`, `CLI` to the `0.3.0-rc.4` executable, and `DSH_SOURCE` to its built checkout. Use the same results directory.
 
 ```sh
 pnpm run test:web "$CLI" "$ARCHIVE" "$results/web-$key" "$REVISION"
@@ -36,7 +38,7 @@ pnpm run test:desktop "$DSH_SOURCE" "$ARCHIVE" "$results/desktop-$key" "$REVISIO
 pnpm exec tsx tests/integration/dsh-profiles.ts "$CLI" "$ARCHIVE" > "$results/profiles-$key.jsonl"
 ```
 
-Set `RC3_MODULES` to the isolated `0.3.0-rc.3` CLI dependency directory containing `@deepseek-ai/dsh-app-boot`. Set `DSH_BIN` to the `0.3.0-rc.3` CLI and `PNPM11_BIN` to the directory containing pnpm 11.28.5. Keep [source tests](../../../docs/agents/install-sources.md) on the same clean commit. The local registry and HTTP tests serve the archive. Git and directory tests use source.
+Set `RC3_MODULES` to the isolated `0.3.0-rc.4` CLI dependency directory containing `@deepseek-ai/dsh-app-boot`. Set `DSH_BIN` to the `0.3.0-rc.4` CLI and `PNPM11_BIN` to the directory containing pnpm 11.28.5. Keep [source tests](../../../docs/agents/install-sources.md) on the same clean commit. The local registry and HTTP tests serve the archive. Git and directory tests use source.
 
 ```sh
 export DSH_BIN DSH_REPO_DIR

@@ -27,7 +27,8 @@ it('uses the local banner as the first image in both guides', () => {
     expect(guide.match(/<img\b[^>]*>/)?.[0], file).toBe(
       `<img src="${bannerPath}" width="720" alt="SwarmBeat">`,
     )
-    expect(guide).not.toContain('<picture>')
+    const [header] = guide.split('\n\n')
+    expect(header).not.toContain('<picture')
     expect(guide).not.toContain('prefers-color-scheme')
   }
 })
@@ -44,7 +45,7 @@ it('presents official release copy without prerelease labels, stale 3-host claim
     expect(guide).not.toContain('all three versions')
     expect(guide).not.toContain('仅 `0.3.0-alpha.1`')
     expect(guide).not.toContain('only on `0.3.0-alpha.1`')
-    expect(guide).toMatch(/sdk-preset[\s\S]{0,80}0\.3\.0-rc\.3/)
+    expect(guide).toMatch(/sdk-preset[\s\S]{0,80}0\.3\.0-rc\.4/)
   }
   for (const [file, url] of [
     ['docs/DETAIL.md', 'https://github.com/Rheasilvia/dsh-swarmbeat#readme'],
@@ -71,29 +72,37 @@ it('points the package, guides and release assets at the same SwarmBeat reposito
   const archive = `${pkg.name}-${pkg.version}.tgz`
   for (const file of readmes) {
     const guide = read(file)
-    expect(guide).toContain(`${repo}/releases/tag/v${pkg.version}`)
+    const [header] = guide.split('\n\n')
+    expect(header, file).toContain(
+      `<a href="${repo}/releases/tag/v${pkg.version}">v${pkg.version}</a>`,
+    )
     const download = `${repo}/releases/download/v${pkg.version}/${archive}`
     expect(guide).toContain(`](${download})`)
     expect(guide).toContain(`](${download}.sha256)`)
   }
 })
 
-it('keeps the original demo and animated preview in the repository', () => {
+it('keeps the demo, animated preview and static player cover in the repository', () => {
   const preview = 'docs/media/swarmbeat-preview.webp'
   const demo = 'docs/media/swarmbeat-demo.mp4'
   const webp = readFileSync(preview)
   expect(webp.toString('ascii', 8, 12)).toBe('WEBP')
   expect(webp.includes('ANIM')).toBe(true)
+  const cover = readFileSync('docs/media/swarmbeat-cover.webp')
+  expect(cover.toString('ascii', 8, 12)).toBe('WEBP')
+  expect(cover.includes('ANIM')).toBe(false)
   expect(readFileSync(demo).toString('ascii', 4, 8)).toBe('ftyp')
 })
 
-it('embeds the same standalone GitHub video attachment in both guides', () => {
+it('shows the same GitHub video directly below the header in both guides', () => {
   const attachment = /^https:\/\/github\.com\/user-attachments\/assets\/[\da-f-]{36}$/
   const [english, chinese] = readmes.map((file) => {
     const guide = read(file)
     expect(guide, file).not.toContain('swarmbeat-demo.mp4?raw=true')
     const videos = guide.split('\n\n').filter((paragraph) => attachment.test(paragraph))
     expect(videos, file).toHaveLength(1)
+    expect(guide.split('\n\n')[1], file).toBe(videos[0])
+    expect(guide, file).not.toContain('docs/media/swarmbeat-cover.webp')
     return videos[0]
   })
   expect(english).toBe(chinese)
@@ -208,6 +217,7 @@ it('keeps relative links valid in contributor and release guides', () => {
     'docs/adr/0024-in-chat-settings-and-volatile-profile-config.md',
     'docs/adr/0025-css-modules-bundle-and-ci-optimization.md',
     'docs/adr/0026-drop-dsh-0-2-compatibility.md',
+    'docs/adr/0027-host-platform-layer-and-workspace-hardening.md',
     'docs/agents/domain.md',
     'docs/agents/install-sources.md',
     'docs/agents/issue-tracker.md',
@@ -269,8 +279,8 @@ it('documents variant, channels, and calibrated protocol behavior in both guides
 })
 
 it('documents /swarmit settings, two-tier config semantics, --patch refusal, and uninstall cleanup in bilingual guides and command locales', () => {
-  const pkg = z.object({ version: z.literal('0.1.8') }).parse(JSON.parse(read('package.json')))
-  expect(pkg.version).toBe('0.1.8')
+  const pkg = z.object({ version: z.literal('0.1.9') }).parse(JSON.parse(read('package.json')))
+  expect(pkg.version).toBe('0.1.9')
 
   for (const file of readmes) {
     const guide = read(file)

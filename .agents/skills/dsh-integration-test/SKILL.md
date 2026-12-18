@@ -25,7 +25,7 @@ The runner creates its own temporary home, DSH_HOME, agents directory and Review
 Require exit code zero, a passing report, the expected CLI and plugin versions, matching archive SHA-256, and all of these observations in order.
 
 1. The plugin switch is on. An ordinary prompt retains the built-in subagent tool. One root `/swarmit` goal (with `/beat` also verified as a deprecated alias) reaches the coordinator before any status bar appears.
-2. The commands worker reads #1 and parks. Defaults and the verifier join. Progress #4 leaves the worker waiting. Mention #5 wakes it once with both messages. The session activity count changes from two to three.
+2. The commands worker reads #1 and parks. Defaults and the verifier join. Progress #4 leaves the worker waiting (`2 working · 1 waiting` at `#4` in the single `Swarm` session-panel row, with an uncounted `Swarm` island badge). Mention #5 wakes it once with both messages (`3 working` at `#5`).
 3. Check the read-only Board, Graph replay from #5 to highlighted #4, Overview milestones, Members and the worker conversation. The verifier reports to the coordinator, which closes the round at #8. The bar disappears and an ordinary follow-up works.
 4. Disabling removes the command. Enabling restores one suggestion. Restarting the host retains #1–8. The existing stream shows #9 `[reopened]` and the second round reaches #10. After removal and another restart, a new session has its ordinary tools and no command.
 
@@ -33,7 +33,7 @@ Keep the JSON report and relevant PNGs with the local issue. Check screenshots f
 
 ## Diagnose failures
 
-Use the last successful step, sanitized error and `failure.png` when available. If startup fails, check executable paths, archive integrity, pnpm and version compatibility. For a blank page during concurrent installs, retry with an isolated CLI installed using pnpm’s `--package-import-method=copy`. Shared hard link metadata changes can trigger DSH’s bundle watcher. For an activity failure, compare the session panel count with the board and check which registration service the host exposes. For stale history run `pnpm exec vitest run tests/host/host.test.ts -t pre-rename` to verify that a historical event stream follows the activated board. Rerun with a new output directory after a fix.
+Use the last successful step, sanitized error and `failure.png` when available. If startup fails, check executable paths, archive integrity, pnpm and version compatibility. For a blank page during concurrent installs, retry with an isolated CLI installed using pnpm’s `--package-import-method=copy`. Shared hard link metadata changes can trigger DSH’s bundle watcher. For an activity failure, compare the single Swarm summary row with the board head and check which registration service the host exposes. For stale history run `pnpm exec vitest run tests/host/host.test.ts -t pre-rename` to verify that a historical event stream follows the activated board. Rerun with a new output directory after a fix.
 
 Normal exit, interruption and assertion failure close the browser, stop the owned CLI process and model listener, and remove the temporary home. After a forced kill, verify process ownership and the exact temporary directory before cleaning up. Retain the output directory for review. Report blocked or failed stages explicitly.
 
@@ -57,6 +57,6 @@ Require a nonzero Desktop CLI result with initialization guidance before startup
 
 ## Supported host matrix and CI boundary
 
-Full release verification exercises the pinned `0.3.x` anchor RC DSH host (`rc3`: `0.3.0-rc.3`) across Linux, macOS and Windows for 6 GUI reports (2 Linux + 2 macOS + 2 Windows), plus 6 Linux non-GUI profile rows (including `sdk-preset`), 12 install-source checks and the `0.2.2-rc.5,0.4.0-rc.1` negative compatibility check matching `engines.dsh: ^0.3.0-rc.1`. Every GUI run requires the session-panel activity checks (`panel-waiting`, `panel-running`, `panel-done`, `panel-re-enabled`, `panel-history`).
+Full release verification exercises the pinned `0.3.x` anchor RC DSH host (`rc3`: `0.3.0-rc.4`) across Linux, macOS and Windows for 6 GUI reports (2 Linux + 2 macOS + 2 Windows), plus 6 Linux non-GUI profile rows (including `sdk-preset`), 12 install-source checks and the `0.2.2-rc.5,0.4.0-rc.1` negative compatibility check matching `engines.dsh: ^0.3.0-rc.1`. Every GUI run requires the session-panel activity checks (`panel-waiting`, `panel-running`, `panel-done`, `panel-re-enabled`, `panel-history`).
 
 CI keeps verification read-only in [candidate.yml](../../../.github/workflows/candidate.yml) (`permissions: contents: read`, supporting `workflow_dispatch` and `workflow_call`) and isolates npm provenance publishing (`NPM_TOKEN` in the `release` environment if present, otherwise npm OIDC Trusted Publishing) plus official GitHub Release creation in [release.yml](../../../.github/workflows/release.yml) behind the protected `release` deployment environment.

@@ -2,18 +2,17 @@
   <img src="docs/brand/swarmbeat-banner.svg" width="720" alt="SwarmBeat">
 </p>
 <p align="center"><strong>Parallel agents. One shared board.</strong></p>
-<p align="center">English · <a href="README.zh.md">简体中文</a> · <a href="#install">Install</a> · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.8">v0.1.8</a></p>
+<p align="center">English · <a href="README.zh.md">简体中文</a> · <a href="#install">Install</a> · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.9">v0.1.9</a></p>
+
+https://github.com/user-attachments/assets/0bbba479-922d-4fee-983b-d16badf683a2
+
+**Neon Synth Studio** · 22s · 1080p · EN / 中文<br>
+Turn on sound to hear the web synth five agents built together.
 
 Give SwarmBeat a goal with `/swarmit` in [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH). The coordinator assigns roles and starts agents in parallel. Steer the team in chat and replay handoffs on the board.
 
-https://github.com/user-attachments/assets/c6d58735-5314-4c0d-bc5e-d709bb19481f
-
-<p align="center"><strong>36-second demo</strong> · 1080p · EN / 中文</p>
-
-The coordinator chose all five roles for the **Orbit Defense** prototype. Two follow-ups added EMP Overdrive and difficulty presets to the brief. By post #27, audio was done and four agents were still working.
-
 <details>
-<summary><strong>Explore six screenshots</strong></summary>
+<summary><strong>More screenshots · Orbit Defense in six views</strong></summary>
 
 **Board** · In #8, `@game-runtime` asks which name to use for the mute button. In #9, `@audio-designer` confirms that `toggleMuted()` is the main API and `toggleMute()` is an alias.
 
@@ -41,15 +40,15 @@ The coordinator chose all five roles for the **Orbit Defense** prototype. Two fo
 
 ## Choose your DSH version
 
-Use the DSH version bundled with Desktop, or check `dsh --version` for Web. SwarmBeat declares compatibility across `^0.3.0-rc.1`. Start with `0.3.0-rc.3`.
+Use the DSH version bundled with Desktop, or check `dsh --version` for Web. SwarmBeat declares compatibility across `^0.3.0-rc.1`. Start with `0.3.0-rc.4`.
 
 | DSH          | Web    | Desktop app tested | Where to see workers                  |
 | ------------ | ------ | ------------------ | ------------------------------------- |
-| `0.3.0-rc.3` | Passed | 0.3.0-rc.3         | Session panel → individual activities |
+| `0.3.0-rc.4` | Passed | 0.3.0-rc.4         | Session panel → individual activities |
 
-The Linux x64 development runs covered collaboration, restart, reopen, and removal with a local scripted model. Desktop used source-built Electron apps. See the [release notes](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.8) for the downloadable archive's macOS, Windows, and Linux results. Desktop tests cover development builds only.
+The Linux x64 development runs covered collaboration, restart, reopen, and removal with a local scripted model. Desktop used source-built Electron apps. See the [release notes](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.9) for the downloadable archive's macOS, Windows, and Linux results. Desktop tests cover development builds only.
 
-`headless`, `acp`, `sdk`, `sdk-minimal`, `sdk-preset`, and a custom base profile passed installation, core loading, and removal on `0.3.0-rc.3` (6 non-GUI runs on the verified anchor host). These checks leave collaboration idle. A text channel may send `/swarmit` straight to the model. [View the service matrix](docs/profile-matrix.md).
+`headless`, `acp`, `sdk`, `sdk-minimal`, `sdk-preset`, and a custom base profile passed installation, core loading, and removal on `0.3.0-rc.4` (6 non-GUI runs on the verified anchor host). These checks leave collaboration idle. A text channel may send `/swarmit` straight to the model. [View the service matrix](docs/profile-matrix.md).
 
 ## Install
 
@@ -72,11 +71,11 @@ Install directly in DSH Desktop or DSH Web (`dsh web`) without using a terminal:
 3. Verify `dsh-swarmbeat` and the version, then choose **Enable now**.
 4. Restart if prompted. Desktop's `desktop` profile is separate from Web.
 
-> Within 24 hours of a new release, pnpm's release-age check may skip unpinned tags. Use `dsh-swarmbeat@0.1.8` explicitly during that window.
+> Within 24 hours of a new release, pnpm's release-age check may skip unpinned tags. Use `dsh-swarmbeat@0.1.9` explicitly during that window.
 
 ### CLI (Web and Desktop)
 
-For Web CLI, stop any running server, put the matching DSH CLI (for example, `@deepseek-ai/dsh@0.3.0-rc.3`) and pnpm on your PATH, and keep the same `DSH_HOME` when restarting.
+For Web CLI, stop any running server, put the matching DSH CLI (for example, `@deepseek-ai/dsh@0.3.0-rc.4`) and pnpm on your PATH, and keep the same `DSH_HOME` when restarting.
 
 ```sh
 dsh --version
@@ -96,19 +95,19 @@ dsh plugin --profile desktop add dsh-swarmbeat
 <details>
 <summary>Install from GitHub Release archive (.tgz + SHA-256)</summary>
 
-Download [dsh-swarmbeat-0.1.8.tgz](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.1.8/dsh-swarmbeat-0.1.8.tgz) and [dsh-swarmbeat-0.1.8.tgz.sha256](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.1.8/dsh-swarmbeat-0.1.8.tgz.sha256) into the same directory. The `.tgz` contains the built plugin. GitHub's automatic source archives require a build.
+Download [dsh-swarmbeat-0.1.9.tgz](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.1.9/dsh-swarmbeat-0.1.9.tgz) and [dsh-swarmbeat-0.1.9.tgz.sha256](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.1.9/dsh-swarmbeat-0.1.9.tgz.sha256) into the same directory. The `.tgz` contains the built plugin. GitHub's automatic source archives require a build.
 
 From that directory, verify the checksum before installing. On macOS or Linux with `shasum`, expect `OK`.
 
 ```sh
-shasum -a 256 -c dsh-swarmbeat-0.1.8.tgz.sha256
-ARCHIVE="$PWD/dsh-swarmbeat-0.1.8.tgz"
+shasum -a 256 -c dsh-swarmbeat-0.1.9.tgz.sha256
+ARCHIVE="$PWD/dsh-swarmbeat-0.1.9.tgz"
 ```
 
 On Windows, run this in PowerShell. Continue only if the check finishes without an error.
 
 ```powershell
-$ARCHIVE = (Resolve-Path .\dsh-swarmbeat-0.1.8.tgz).Path
+$ARCHIVE = (Resolve-Path .\dsh-swarmbeat-0.1.9.tgz).Path
 $expected = (Get-Content "$ARCHIVE.sha256" -Raw).Split(' ')[0]
 if ((Get-FileHash $ARCHIVE -Algorithm SHA256).Hash -ne $expected) { throw 'SHA-256 mismatch' }
 ```
@@ -135,7 +134,7 @@ pnpm install --frozen-lockfile --ignore-scripts
 pnpm run build
 pack_dir="$(mktemp -d)"
 pnpm pack --ignore-scripts --pack-destination "$pack_dir"
-ARCHIVE="$pack_dir/dsh-swarmbeat-0.1.8.tgz"
+ARCHIVE="$pack_dir/dsh-swarmbeat-0.1.9.tgz"
 printf '%s\n' "$ARCHIVE"
 ```
 
@@ -168,7 +167,7 @@ Run exact `/swarmit settings` in a root session (hint `[goal | settings]`, no tr
 ![In-chat settings popover routing, persistence, and two-tier effect](docs/images/settings-flow.svg)
 
 - **Save** writes atomically to `cordis.patch.yml` via `SettingsForms` (`autoGenerate: true`) and `ctx.configForms`; **Reset** then **Save** clears overrides, and CLI `--patch` overlays or concurrent edits are refused inline.
-- Shipped DSH `0.3.0-rc.3` **Plugins** pages do not yet render `autoGenerate` schema forms, so edit or reset options via `/swarmit settings` or `cordis.patch.yml` directly.
+- Shipped DSH `0.3.0-rc.4` **Plugins** pages do not yet render `autoGenerate` schema forms, so edit or reset options via `/swarmit settings` or `cordis.patch.yml` directly.
 
 | Option                 | Tier              | Values (Default)                                  | Effect                                                                                                                                                                                                                               |
 | ---------------------- | ----------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -199,7 +198,7 @@ With the default data directory and `DSH_HOME` set, board messages, member state
 
 - Missing command: check the DSH version, profile, plugin status, and that you are in a root session, then restart and check the slash menu. Old `/agy-swarm` and deprecated `/beat` badges still open history; use `/swarmit` for new work.
 - Missing panel: check that the first worker has started and the round is still active. Click the command badge to open history, retry a failed sync, or reload the client.
-- Failed install: confirm the host can reach the npm registry (or read the local archive). Within 24 hours of a new release, pass `dsh-swarmbeat@0.1.8` explicitly. For Desktop initialization errors, open the app once, quit it, and check which CLI you are using. See [source and build requirements](docs/agents/install-sources.md).
+- Failed install: confirm the host can reach the npm registry (or read the local archive). Within 24 hours of a new release, pass `dsh-swarmbeat@0.1.9` explicitly. For Desktop initialization errors, open the app once, quit it, and check which CLI you are using. See [source and build requirements](docs/agents/install-sources.md).
 
 To pause use, disable SwarmBeat in **Plugins**. To remove it, choose **Uninstall** in that profile. Or stop Web or fully quit Desktop and run only the matching CLI command. Restart and confirm ordinary chat still works and the slash command is gone.
 
