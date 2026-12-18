@@ -234,7 +234,7 @@ export function SwarmStagePipWindow({
   const narrowPip = !maximized && effectiveGeometry.width <= NARROW_PIP_HEADER_MAX_WIDTH
   const hasOffset = effectiveGeometry.offsetX !== 0 || effectiveGeometry.offsetY !== 0
   const buttons: readonly PipButtonSpec[] = [
-    ...(hasOffset && !maximized && !narrowPip
+    ...(hasOffset && !maximized && !narrowPip && !isNarrow
       ? ([
           [
             'swarm-stage-pip-reset',
@@ -302,7 +302,7 @@ export function SwarmStagePipWindow({
       <div
         data-testid="swarm-stage-pip-header"
         className={cx(primitives['row'], css['dragHandleBar'])}
-        onPointerDown={maximized ? undefined : beginDrag}
+        onPointerDown={maximized || isNarrow ? undefined : beginDrag}
         {...manipulationHandlers}
         onDoubleClick={(event) => {
           if (event.target instanceof Element && event.target.closest('button') !== null) return

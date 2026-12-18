@@ -512,6 +512,14 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
     expect(screen.getByTestId('swarm-stage-pip-window')).toHaveAttribute('data-compact', 'true')
     expect(screen.getByTestId('swarm-stage-pane')).toBeInTheDocument()
 
+    const compactHeader = screen.getByTestId('swarm-stage-pip-header')
+    fireEvent.pointerDown(compactHeader, { pointerId: 9, button: 0, clientX: 200, clientY: 120 })
+    fireEvent.pointerMove(compactHeader, { pointerId: 9, clientX: 120, clientY: 170 })
+    fireEvent.pointerUp(compactHeader, { pointerId: 9, clientX: 120, clientY: 170 })
+    expect(prefsStore.getSnapshot().stage.pipGeometry.offsetX).toBe(0)
+    expect(prefsStore.getSnapshot().stage.pipGeometry.offsetY).toBe(0)
+    expect(screen.queryByTestId('swarm-stage-pip-reset')).toBeNull()
+
     rerender(
       <SwarmStagePipWindow
         syncState={syncState}

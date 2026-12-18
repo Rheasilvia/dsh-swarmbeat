@@ -34,7 +34,8 @@
   transform: none;
 }
 
-.pipAnchored[data-maximized='true'] .dragHandleBar {
+.pipAnchored[data-maximized='true'] .dragHandleBar,
+.pipAnchored[data-compact='true'] .dragHandleBar {
   cursor: default;
 }
 
