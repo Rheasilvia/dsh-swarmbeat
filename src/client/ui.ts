@@ -35,5 +35,26 @@ export {
   type SwarmSettingsValues,
 } from './features/session/settings-draft.ts'
 export { SwarmStatusBar } from './features/session/SwarmStatusBar.tsx'
+export {
+  CanvasZoomControls,
+  type CanvasZoomControlsProps,
+} from './components/CanvasZoomControls.tsx'
+export {
+  CANVAS_ZOOM_MAX,
+  CANVAS_ZOOM_MIN,
+  IDENTITY_VIEWPORT,
+  formatViewBox,
+  type CanvasViewport,
+  type CanvasZoomControlsState,
+  type ViewBoxRect,
+} from './domain/canvas-viewport.ts'
+export {
+  useCanvasLayoutState,
+  useCanvasViewport,
+  type CanvasLayoutState,
+  type CanvasSvgHandlers,
+  type UseCanvasViewportOptions,
+  type UseCanvasViewportResult,
+} from './hooks/useCanvasViewport.ts'
 export { SlotErrorBoundary } from './components/SlotErrorBoundary.tsx'
 export { en, zh, type SwarmLocaleKey } from './domain/locales/index.ts'
