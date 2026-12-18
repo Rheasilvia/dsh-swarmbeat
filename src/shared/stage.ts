@@ -4,6 +4,17 @@ import type { StageArtifactKind } from './types.ts'
 
 const WINDOWS_DRIVE_PATTERN = /^[a-zA-Z]:/u
 const URL_SCHEME_PATTERN = /^[a-zA-Z][a-zA-Z0-9+.-]*:/u
+const WINDOWS_RESERVED_NAME_PATTERN = /^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)/iu
+
+function hasControlChar(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index)
+    if (code <= 0x1f || code === 0x7f) {
+      return true
+    }
+  }
+  return false
+}
 
 const EXTENSION_GROUPS: ReadonlyArray<
   readonly [Exclude<StageArtifactKind, 'localhost'>, readonly string[]]
@@ -38,8 +49,8 @@ export function isPassiveWatchStageKind(kind: StageArtifactKind | null): boolean
 }
 
 export function normalizeStageRelativePath(rawPath: string): string {
-  if (rawPath.includes('\0')) {
-    throw new Error('stage_artifact path must not contain NUL bytes')
+  if (hasControlChar(rawPath)) {
+    throw new Error('stage_artifact path must not contain control characters')
   }
   const unified = rawPath.trim().replaceAll('\\', '/')
   if (
@@ -55,6 +66,12 @@ export function normalizeStageRelativePath(rawPath: string): string {
     if (part.length === 0 || part === '.') continue
     if (part === '..') {
       throw new Error('stage_artifact path must not use ..')
+    }
+    if (part.includes(':') || part.endsWith('.') || part.endsWith(' ')) {
+      throw new Error('stage_artifact path segment is invalid')
+    }
+    if (WINDOWS_RESERVED_NAME_PATTERN.test(part)) {
+      throw new Error('stage_artifact path must not contain reserved device names')
     }
     segments.push(part)
   }

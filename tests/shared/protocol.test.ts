@@ -1457,9 +1457,31 @@ describe('protocol package', () => {
       'C:\\temp\\demo.html',
       '//server/share/demo.html',
       'http://localhost:5173',
+      './C:/Windows/win.ini',
+      './http://localhost:5173',
+      'sub/secret.txt:.png',
+      'CON.png',
+      'sub/NUL.html',
+      'sub/com1.txt',
+      'sub/file. ',
+      'sub/file.',
+      'a\nb.png',
     ]) {
       expect(() => normalizeStageRelativePath(badPath), badPath).toThrow()
     }
+    expect(normalizeStageRelativePath('.hidden/app.html')).toBe('.hidden/app.html')
+
+    const reopenedSnapshot = SwarmProjectionSnapshotSchema.parse({
+      swarmId: 'swarm-1',
+      title: 'Test Swarm',
+      head: 9,
+      round_start_seq: 6,
+      finished: false,
+      counts: { members: 1, live: 1, waiting: 0, working: 1, killed: 0 },
+      members: [],
+      channels: [],
+    })
+    expect(reopenedSnapshot.round_start_seq).toBe(6)
 
     expect(inferStageArtifactKind('dist/scene.png')).toBe('image')
     expect(inferStageArtifactKind('icons/orbit.svg')).toBe('svg')

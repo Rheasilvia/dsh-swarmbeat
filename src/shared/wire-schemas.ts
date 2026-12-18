@@ -178,6 +178,7 @@ export const SwarmProjectionSnapshotSchema: z.ZodType<SwarmProjectionSnapshot> =
     swarmId: z.string(),
     title: z.string(),
     head: z.number(),
+    round_start_seq: z.number().int().min(0).optional(),
     finished: z.boolean(),
     counts: z.object({
       members: z.number(),
@@ -195,6 +196,7 @@ export const SwarmProjectionSnapshotSchema: z.ZodType<SwarmProjectionSnapshot> =
     swarmId: value.swarmId,
     title: value.title,
     head: value.head,
+    ...(value.round_start_seq !== undefined ? { round_start_seq: value.round_start_seq } : {}),
     finished: value.finished,
     counts: value.counts,
     members: value.members,

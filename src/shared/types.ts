@@ -226,6 +226,7 @@ export interface SwarmProjectionSnapshot {
   readonly swarmId: string
   readonly title: string
   readonly head: number
+  readonly round_start_seq?: number
   readonly finished: boolean
   readonly counts: SwarmStatusCounts
   readonly members: readonly SwarmMemberView[]

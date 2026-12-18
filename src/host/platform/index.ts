@@ -1,4 +1,11 @@
 export {
+  inspectWorkspaceFile,
+  openContainedFile,
+  type WorkspaceFileInspection,
+  type WorkspaceFileOpenResult,
+  type WorkspaceInspectOptions,
+} from './containment.ts'
+export {
   readErrorCode,
   removeTree,
   writeJsonAtomic,
