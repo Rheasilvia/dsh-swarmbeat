@@ -2,7 +2,7 @@
   <img src="docs/brand/swarmbeat-banner.svg" width="720" alt="SwarmBeat">
 </p>
 <p align="center"><strong>多智能体并行协作，进展一目了然。</strong></p>
-<p align="center"><a href="README.md">English</a> · 简体中文 · <a href="#安装">安装</a> · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.2.0">v0.2.0</a></p>
+<p align="center"><a href="README.md">English</a> · 简体中文 · <a href="#版本新特性">版本新特性</a> · <a href="#安装">安装</a> · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.2.0">v0.2.0</a></p>
 
 https://github.com/user-attachments/assets/0bbba479-922d-4fee-983b-d16badf683a2
 
@@ -45,6 +45,52 @@ https://github.com/user-attachments/assets/0bbba479-922d-4fee-983b-d16badf683a2
 
 > **为什么叫 `/swarmit`？** 名字来自 xQc 的 vibe coding 直播：他一边喊着 “SWARM IT!” 一边放出一堆子代理，结果大家互相踩掉了改动。SwarmBeat 给每个成员划清角色，把交接记录留在可回放的消息板上。`/beat` 已废弃。
 
+## 版本新特性
+
+上方的 **Neon Synth Studio** 演示视频展示多智能体协同主流程；这里采用滑动窗口保留最新版本的交互演示与精裁特写，历史里程碑默认折叠在下，完整图文演进则收录于独立档案中。
+
+<details open>
+<summary><strong>v0.2.0 — 实时舞台（Stage）与阶段感知输入建议</strong></summary>
+
+- **实时舞台（画中画与「舞台」标签页）**：智能体产出的文件（HTML/Canvas、可交互 3D `.glb`/`.gltf`/`.obj`/`.stl`、SVG、图片、Markdown、Mermaid、CSV/TSV、JSON、PDF、音视频）支持在可缩放/最大化的悬浮画中画窗口，或看板内的「舞台」标签页中实时预览，文件更新自动热重载。
+- **交互式只读检视**：3D 视图提供轨道旋转、线框、网格、背景、自动旋转与动画混合器 HUD；Mermaid 支持平移/缩放/源码切换与导出 SVG；Markdown 接入 DSH 原生 `MarkdownText` 预览及源码/复制切换；CSV 表格支持排序与实时筛选；JSON 支持树形折叠展开；舞台标签栏提供快速切换器（方向键导航 + `Esc` 收起）。
+- **不覆盖草稿的结构化引用（引用到输入框）**：点击「引用到输入框」即可向根会话输入框安全插入 `针对 <target>（<context>）：` 前缀，不覆盖已有草稿，也不在协作进行中直接篡改工作者产物。
+- **阶段感知输入建议**：协调者/叙述者会根据当前协作阶段在根会话输入框内给出下一轮建议提示词——按 `Tab`（或点击「填入建议」）直接采纳，继续输入即可忽略。
+
+<p align="center">
+  <a href="docs/images/releases/v0.2.0/stage-showcase.webp"><img src="docs/images/releases/v0.2.0/stage-showcase.webp" width="100%" alt="SwarmBeat v0.2.0 交互演示：画中画实时频谱、Tab 填入建议、最大化 3D 控制台 HUD 与不覆盖草稿的引用"></a>
+</p>
+<p align="center"><em>实时频谱画中画 → Tab 采纳输入建议 → 最大化 3D 交互与 HUD → 不覆盖草稿的引用到输入框</em></p>
+
+<details>
+<summary>更多 v0.2.0 精裁特写 · Markdown、3D HUD、Mermaid 与 CSV（4 张）</summary>
+
+<p align="center">
+  <a href="docs/images/releases/v0.2.0/stage-markdown-preview.png"><img src="docs/images/releases/v0.2.0/stage-markdown-preview.png" width="48%" alt="最大化实时舞台中的 Markdown 渲染预览：表格、KaTeX 公式与高亮代码块"></a>
+  <a href="docs/images/releases/v0.2.0/stage-3d-hud.png"><img src="docs/images/releases/v0.2.0/stage-3d-hud.png" width="48%" alt="最大化后的实时舞台交互式 3D 合成器预览与网格/动画 HUD"></a>
+</p>
+<p align="center">
+  <a href="docs/images/releases/v0.2.0/stage-mermaid-interactive.png"><img src="docs/images/releases/v0.2.0/stage-mermaid-interactive.png" width="48%" alt="可缩放、拖拽并支持源码查看与 SVG 导出的深色 Mermaid 流程图检视器"></a>
+  <a href="docs/images/releases/v0.2.0/stage-csv-table.png"><img src="docs/images/releases/v0.2.0/stage-csv-table.png" width="48%" alt="实时舞台内支持列排序与实时搜索筛选的 DSP 指标 CSV 表格"></a>
+</p>
+
+</details>
+
+</details>
+
+<details>
+<summary><strong>历史里程碑 · v0.1.x（看板打磨、关系图缩放、/swarmit settings 与核心协同）</strong></summary>
+
+- **[v0.1.9](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.9)** — 概览页可折叠里程碑时间线、会话侧栏单行汇总卡片、双环错落关系图布局、宿主平台层与工作区隔离加固，以及 DSH `0.3.0-rc.4` 支持。
+- **[v0.1.8](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.8)** — 关系图画布滚轮缩放与平移、放大蜜蜂角色头像与 `dsh-market` 六视图画廊。
+- **[v0.1.7](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.7)** — 概览页分成员 Token 用量与缓存命中率明细、自适应视口高度的配置浮层以及 Neon Synth Studio 协作演示。
+- **[v0.1.6](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.6)** — 主命令切换为 `/swarmit`（废弃 `/beat`）、对话内 `/swarmit settings` 两级配置（`cordis.patch.yml`）、多频道消息板（`@#channel`）、原生唤醒协议校准与重启恢复。
+- **[v0.1.0](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.0)–[v0.1.5](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.5)** — 共享只读追加消息板、蜂巢图与提及关系回放、成员会话下钻、`share`/`branch` 隔离工作区、显式 `fork` 与冷恢复收敛。
+
+</details>
+
+完整图文演进档案见 [版本特性档案](docs/releases.zh.md) · [GitHub Releases](https://github.com/Rheasilvia/dsh-swarmbeat/releases)。
+
 ## 选择 DSH 版本
 
 桌面端请查看应用内置的 DSH 版本，Web 端运行 `dsh --version`。SwarmBeat 声明兼容范围为 `^0.3.0-rc.1`，推荐从 `0.3.0-rc.4` 开始。
@@ -53,9 +99,14 @@ https://github.com/user-attachments/assets/0bbba479-922d-4fee-983b-d16badf683a2
 | ------------ | ---- | --------------------- | ------------------------- |
 | `0.3.0-rc.4` | 通过 | 0.3.0-rc.4            | 会话面板 → 各成员的活动项 |
 
+<details>
+<summary>测试覆盖范围与非 GUI 配置档案说明（6 组）</summary>
+
 Linux x64 开发测试使用本机脚本化模型，覆盖协作、重启、重开和卸载。桌面端采用从源码构建的 Electron 应用。发行包在 macOS、Windows 和 Linux 上的结果见[发行说明](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.2.0)。桌面端测试仅覆盖开发构建，未验证官方安装程序。
 
 `headless`、`acp`、`sdk`、`sdk-minimal`、`sdk-preset` 和仅含基础服务的自定义配置档案均在 `0.3.0-rc.4` 通过安装、核心加载和卸载检查（共 6 组非 GUI 检查）。这些检查未启动协作，文本通道可能把 `/swarmit` 直接发给模型。[查看服务矩阵](docs/profile-matrix.md)。
+
+</details>
 
 ## 安装
 
@@ -156,10 +207,11 @@ printf '%s\n' "$ARCHIVE"
 ```
 
 1. 根会话成为协调者。首名工作者启动后，输入框上方出现实时状态栏。协调者结束一次回复时，工作者可能还在执行。
-2. 点击「打开 Swarm 看板」或消息里的 `/swarmit` 徽标。在「消息板」读带序号的任务简报，在「成员」打开工作者会话，在「概览」查看里程碑。在「关系图」回退一步，点击「跳转至」定位原消息。
+2. 点击「打开 Swarm 看板」或消息里的 `/swarmit` 徽标。在「概览」查看里程碑，在「消息板」读带序号的任务简报，在「舞台」实时预览产物，在「关系图」回退一步并点击「跳转至」定位原消息，在「成员」打开各工作者会话。
 3. 协调者发布 `[done]` 后，状态栏收起，你可以正常追问。即使重启后，也能回到原会话点击徽标查看协作记录。在同一会话用 `/swarmit` 提交新目标，消息板会追加 `[reopened]` 并沿用原序号。
 
-### 协调者如何分派任务？
+<details>
+<summary><strong>协调者如何分派任务与路由唤醒？（架构图与机制）</strong></summary>
 
 ![协调者分派、共享消息板唤醒与工作者生命周期](docs/images/coordinator-delegation.zh.svg)
 
@@ -167,14 +219,11 @@ printf '%s\n' "$ARCHIVE"
 - 启用 `channels` 后，`@name` 与 `@all` 跨频道唤醒，`@#channel` 仅唤醒订阅者，`@#main` 会被拒绝（请改用 `@all`）。
 - 尚未回复用户就调用 `swarm_wait` 会延迟至本轮结束停泊；宿主重启后存活成员挂载为 `stopped`，在消息板 `@name` 即可唤醒。
 
+</details>
+
 ## 插件配置
 
 在根会话输入精确的 `/swarmit settings`（命令提示 `[goal | settings]`，不带后缀词），即可在不重启插件的情况下修改配置。
-
-![对话内配置命令路由、持久化与两级生效流程](docs/images/settings-flow.zh.svg)
-
-- 点击**保存**会通过 `SettingsForms`（`autoGenerate: true`）与 `ctx.configForms` 原子写入 `cordis.patch.yml`；先点**重置**再点**保存**可清空覆盖项；若存在命令行 `--patch` 覆盖或并发修改，保存会被拒绝并内联提示。
-- 已发布的 DSH `0.3.0-rc.4`「插件」页面尚未渲染 `autoGenerate` 模式表单，请通过 `/swarmit settings` 或直接编辑 `cordis.patch.yml` 修改或重置。
 
 | 配置项                 | 生效层级   | 取值与默认值                                            | 说明                                                                                                                                                                  |
 | ---------------------- | ---------- | ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -184,6 +233,16 @@ printf '%s\n' "$ARCHIVE"
 | `dataDir`              | 激活时锁定 | `string`（默认 `".swarm-data"`）                        | 存储目录（保持默认且设置 `DSH_HOME` 时为 `$DSH_HOME/agy-swarm/<rootSessionId>/`）。仅对新激活协作生效，不会迁移磁盘上的已有消息板，并决定未缓存历史消息板的检索目录。 |
 | `channels`             | 激活时锁定 | `boolean`（默认 `true`）                                | 为新激活协作开启多频道参数、`swarm{action:"channel"}` 及频道提示词；设为 `false` 时回归单消息板。                                                                     |
 | `variant`              | 激活时锁定 | `"base" \| "coordination" \| "sizing"`（默认 `"base"`） | 为新激活协作选择协作策略档位（`base` 强制分派，`coordination` 强化验证者与构建隔离，`sizing` 允许小任务零工作者 `[done]`）。                                          |
+
+<details>
+<summary><strong><code>/swarmit settings</code> 持久化与生效机制</strong></summary>
+
+![对话内配置命令路由、持久化与两级生效流程](docs/images/settings-flow.zh.svg)
+
+- 点击**保存**会通过 `SettingsForms`（`autoGenerate: true`）与 `ctx.configForms` 原子写入 `cordis.patch.yml`；先点**重置**再点**保存**可清空覆盖项；若存在命令行 `--patch` 覆盖或并发修改，保存会被拒绝并内联提示。
+- 已发布的 DSH `0.3.0-rc.4`「插件」页面尚未渲染 `autoGenerate` 模式表单，请通过 `/swarmit settings` 或直接编辑 `cordis.patch.yml` 修改或重置。
+
+</details>
 
 ## 权限、费用和历史记录
 
@@ -217,11 +276,16 @@ dsh plugin --profile web remove dsh-swarmbeat
 dsh plugin --profile desktop remove dsh-swarmbeat
 ```
 
+<details>
+<summary><strong>彻底清理已保存的配置与历史消息板数据</strong></summary>
+
 停用或卸载时，命令、HTTP 路由、状态投影、事件监听、配置订阅与界面插槽等运行时注册会自动卸载。如需一并清理已保存的配置：
 
 1. 卸载前清理（推荐）：运行 `/swarmit settings`，先点**重置**再点**保存**，DSH 会从配置档案补丁（`$DSH_HOME/profiles/<name>/cordis.patch.yml`；若全局补丁已覆盖，则为 `$DSH_HOME/cordis.patch.yml`）移除 `id: swarmbeat` 覆盖行。
 2. 离线卸载后手动清理：若未先重置就直接离线或通过 CLI 卸载，DSH 重启时只会对残留覆盖行记录一条跳过警告并正常启动（重新安装或升级时会沿用该配置）。若不想保留残留项，可手动从 `$DSH_HOME/profiles/<name>/cordis.patch.yml`（如有覆盖，同时清理 `$DSH_HOME/cordis.patch.yml`）删除 `id: swarmbeat`。
 3. 历史数据需单独删除：重置配置和卸载都不会删除历史消息板目录或 DSH 会话日志。确定不再保留时，再单独删除 `$DSH_HOME/agy-swarm/`（未设置 `DSH_HOME` 时为宿主工作目录下的 `.swarm-data/`）。
+
+</details>
 
 ## 致谢与开发
 

@@ -2,7 +2,7 @@
   <img src="docs/brand/swarmbeat-banner.svg" width="720" alt="SwarmBeat">
 </p>
 <p align="center"><strong>Parallel agents. One shared board.</strong></p>
-<p align="center">English · <a href="README.zh.md">简体中文</a> · <a href="#install">Install</a> · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.2.0">v0.2.0</a></p>
+<p align="center">English · <a href="README.zh.md">简体中文</a> · <a href="#whats-new">What's new</a> · <a href="#install">Install</a> · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.2.0">v0.2.0</a></p>
 
 https://github.com/user-attachments/assets/0bbba479-922d-4fee-983b-d16badf683a2
 
@@ -45,6 +45,52 @@ Give SwarmBeat a goal with `/swarmit` in [DeepSeek Harness](https://github.com/d
 
 > **Why `/swarmit`?** Named after xQc's vibe-coding stream, where he kept yelling "SWARM IT!" and spawning sub-agents until they tripped over each other's edits. SwarmBeat gives each member a clear role and records every handoff on one replayable board. `/beat` is deprecated.
 
+## What's new
+
+The **Neon Synth Studio** video above covers core multi-agent orchestration. The latest release stays expanded below with its live interaction preview; earlier milestones fold cleanly underneath and keep full visuals in the release archive.
+
+<details open>
+<summary><strong>v0.2.0 — Live Swarm Stage & Phase-Aware Prompt Suggestions</strong></summary>
+
+- **Live Swarm Stage (PiP & Stage tab)**: Preview live agent artifacts (`html`/Canvas, interactive 3D `.glb`/`.gltf`/`.obj`/`.stl`, `svg`, images, Markdown, Mermaid, CSV/TSV, JSON, PDF, audio/video) in a resizable, maximizable floating PiP window or docked in the Board's **Stage** tab, with automatic hot reload as files update.
+- **Interactive Read-Only Inspection**: 3D orbit/wireframe/grid/background/auto-rotate/animation HUD, pan/zoom/SVG-export Mermaid diagrams, DSH-native `MarkdownText` preview with Source/Copy toggle, sortable/filterable CSV tables, collapsible JSON tree, and the Stage tab bar's Quick Switcher popover (arrow keys + `Esc`).
+- **Draft-Safe Citation (`Cite`)**: One-click **Cite** inserts a structured `Regarding <target> (<context>): ` prefix into the root composer without overwriting drafts or mutating worker files mid-run.
+- **Phase-Aware Prompt Suggestions**: Coordinator/narrator surfaces a contextual follow-up prompt in the root input bar matching the current swarm phase — press `Tab` (or click **Fill suggestion**) to accept, or keep typing to dismiss.
+
+<p align="center">
+  <a href="docs/images/releases/v0.2.0/stage-showcase.webp"><img src="docs/images/releases/v0.2.0/stage-showcase.webp" width="100%" alt="SwarmBeat v0.2.0 live showcase: PiP spectrum, Tab suggestion fill, interactive 3D synth HUD, and draft-safe Cite"></a>
+</p>
+<p align="center"><em>Live Spectrum PiP → Tab suggestion fill → Maximized 3D Synth HUD → Draft-safe Cite</em></p>
+
+<details>
+<summary>More v0.2.0 views · Markdown, 3D HUD, Mermaid & CSV (4 images)</summary>
+
+<p align="center">
+  <a href="docs/images/releases/v0.2.0/stage-markdown-preview.png"><img src="docs/images/releases/v0.2.0/stage-markdown-preview.png" width="48%" alt="Maximized Live Stage Markdown preview with table, KaTeX math, and highlighted TypeScript code"></a>
+  <a href="docs/images/releases/v0.2.0/stage-3d-hud.png"><img src="docs/images/releases/v0.2.0/stage-3d-hud.png" width="48%" alt="Maximized Live Stage interactive 3D synth console with HUD controls and orbit grid"></a>
+</p>
+<p align="center">
+  <a href="docs/images/releases/v0.2.0/stage-mermaid-interactive.png"><img src="docs/images/releases/v0.2.0/stage-mermaid-interactive.png" width="48%" alt="Interactive Mermaid pipeline viewer with zoom, pan, source toggle, and SVG export"></a>
+  <a href="docs/images/releases/v0.2.0/stage-csv-table.png"><img src="docs/images/releases/v0.2.0/stage-csv-table.png" width="48%" alt="Sortable and searchable CSV telemetry table inside Live Stage"></a>
+</p>
+
+</details>
+
+</details>
+
+<details>
+<summary><strong>Earlier milestones · v0.1.x (Board polish, Graph zoom, /swarmit settings & core orchestration)</strong></summary>
+
+- **[v0.1.9](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.9)** — Collapsible Overview milestones, single-row Session Panel summary, staggered dual-ring Graph layout, workspace/platform hardening, and DSH `0.3.0-rc.4` support.
+- **[v0.1.8](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.8)** — Interactive wheel zoom and pan on the Graph canvas, scaled bee role avatars, and the six-view `dsh-market` gallery.
+- **[v0.1.7](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.7)** — Per-agent token usage and cache hit rate breakdown in Overview, viewport-clamped settings popover, and the Neon Synth Studio showcase.
+- **[v0.1.6](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.6)** — Primary `/swarmit` command (`/beat` deprecated), in-chat `/swarmit settings` two-tier configuration (`cordis.patch.yml`), multi-channel board (`@#channel`), protocol calibration, and restart recovery.
+- **[v0.1.0](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.0)–[v0.1.5](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.5)** — Shared append-only swarm board, Hive & Mentions timeline replay, Members drilldown, isolated `share`/`branch` workspaces, explicit `fork`, and cold-resume preset convergence.
+
+</details>
+
+Full visual release archive: [Release Showcase](docs/releases.md) · [GitHub Releases](https://github.com/Rheasilvia/dsh-swarmbeat/releases).
+
 ## Choose your DSH version
 
 Use the DSH version bundled with Desktop, or check `dsh --version` for Web. SwarmBeat declares compatibility across `^0.3.0-rc.1`. Start with `0.3.0-rc.4`.
@@ -53,9 +99,14 @@ Use the DSH version bundled with Desktop, or check `dsh --version` for Web. Swar
 | ------------ | ------ | ------------------ | ------------------------------------- |
 | `0.3.0-rc.4` | Passed | 0.3.0-rc.4         | Session panel → individual activities |
 
+<details>
+<summary>Test coverage & non-GUI profile matrix (6 profiles)</summary>
+
 The Linux x64 development runs covered collaboration, restart, reopen, and removal with a local scripted model. Desktop used source-built Electron apps. See the [release notes](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.2.0) for the downloadable archive's macOS, Windows, and Linux results. Desktop tests cover development builds only.
 
 `headless`, `acp`, `sdk`, `sdk-minimal`, `sdk-preset`, and a custom base profile passed installation, core loading, and removal on `0.3.0-rc.4` (6 non-GUI runs on the verified anchor host). These checks leave collaboration idle. A text channel may send `/swarmit` straight to the model. [View the service matrix](docs/profile-matrix.md).
+
+</details>
 
 ## Install
 
@@ -156,10 +207,11 @@ Check that SwarmBeat is enabled in **Plugins** and that ordinary chat works with
 ```
 
 1. The root session becomes the coordinator. The status bar appears above the composer when the first worker starts. A coordinator reply can finish while workers are still running.
-2. Click **Open Swarm Board** or the `/swarmit` badge. Read numbered briefs in **Board**, inspect a worker's session in **Members**, and check milestones in **Overview**. In **Graph**, step back and select **Jump to** to find the original message.
+2. Click **Open Swarm Board** or the `/swarmit` badge. Track milestones in **Overview**, read numbered briefs in **Board**, preview live outputs in **Stage**, step through handoffs and select **Jump to** in **Graph**, and inspect individual sessions in **Members**.
 3. Once the coordinator posts `[done]`, the status bar closes. You can chat normally or click the badge to review past activity, even after a restart. Sending `/swarmit` with a new goal in the same session appends `[reopened]` and continues the numbering.
 
-### How does the coordinator delegate?
+<details>
+<summary><strong>How does the coordinator delegate? (architecture & wake routing)</strong></summary>
 
 ![Coordinator delegation, shared board wake routing, and worker lifecycle](docs/images/coordinator-delegation.svg)
 
@@ -167,14 +219,11 @@ Check that SwarmBeat is enabled in **Plugins** and that ordinary chat works with
 - When `channels` is enabled, `@name` and `@all` wake across channels, `@#channel` wakes subscribers, and `@#main` is rejected in favor of `@all`.
 - Calling `swarm_wait` before a visible reply defers parking until turn end; after a host restart, surviving members mount as `stopped` and revive on `@name`.
 
+</details>
+
 ## Configuration
 
 Run exact `/swarmit settings` in a root session (hint `[goal | settings]`, no trailing words) to change options without restarting SwarmBeat.
-
-![In-chat settings popover routing, persistence, and two-tier effect](docs/images/settings-flow.svg)
-
-- **Save** writes atomically to `cordis.patch.yml` via `SettingsForms` (`autoGenerate: true`) and `ctx.configForms`; **Reset** then **Save** clears overrides, and CLI `--patch` overlays or concurrent edits are refused inline.
-- Shipped DSH `0.3.0-rc.4` **Plugins** pages do not yet render `autoGenerate` schema forms, so edit or reset options via `/swarmit settings` or `cordis.patch.yml` directly.
 
 | Option                 | Tier              | Values (Default)                                  | Effect                                                                                                                                                                                                                               |
 | ---------------------- | ----------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -184,6 +233,16 @@ Run exact `/swarmit settings` in a root session (hint `[goal | settings]`, no tr
 | `dataDir`              | Activation-scoped | `string` (`".swarm-data"`)                        | Base storage directory (`$DSH_HOME/agy-swarm/<rootSessionId>/` when left default with `DSH_HOME` set). Applies only to newly activated swarms, does not migrate existing board directories, and sets where uncached boards are read. |
 | `channels`             | Activation-scoped | `boolean` (`true`)                                | Enables multi-channel board parameters, `swarm{action:"channel"}`, and channel prompt guidance for newly activated swarms. Set `false` for single-board runs.                                                                        |
 | `variant`              | Activation-scoped | `"base" \| "coordination" \| "sizing"` (`"base"`) | Selects coordination posture for newly activated swarms (`base` enforces delegation, `coordination` emphasizes verifier cadence and build isolation, `sizing` allows zero-worker `[done]` rounds).                                   |
+
+<details>
+<summary><strong>How <code>/swarmit settings</code> persists and applies changes</strong></summary>
+
+![In-chat settings popover routing, persistence, and two-tier effect](docs/images/settings-flow.svg)
+
+- **Save** writes atomically to `cordis.patch.yml` via `SettingsForms` (`autoGenerate: true`) and `ctx.configForms`; **Reset** then **Save** clears overrides, and CLI `--patch` overlays or concurrent edits are refused inline.
+- Shipped DSH `0.3.0-rc.4` **Plugins** pages do not yet render `autoGenerate` schema forms, so edit or reset options via `/swarmit settings` or `cordis.patch.yml` directly.
+
+</details>
 
 ## Permissions, cost and history
 
@@ -217,11 +276,16 @@ dsh plugin --profile web remove dsh-swarmbeat
 dsh plugin --profile desktop remove dsh-swarmbeat
 ```
 
+<details>
+<summary><strong>Clean up saved configuration and board history</strong></summary>
+
 Runtime registrations (commands, HTTP routes, projections, listeners, subscriptions, and slots) unload automatically when you disable or uninstall SwarmBeat. To remove saved configuration cleanly:
 
 1. Before uninstalling (recommended), run `/swarmit settings`, click **Reset**, and click **Save**. DSH removes the `id: swarmbeat` override row from `$DSH_HOME/profiles/<name>/cordis.patch.yml` (or `$DSH_HOME/cordis.patch.yml` if overridden there).
 2. After an offline uninstall without resetting, DSH still restarts cleanly with only a skipped-patch warning for the leftover override (and reuses it on upgrade or reinstall). To leave no config behind, delete the `id: swarmbeat` entry from `$DSH_HOME/profiles/<name>/cordis.patch.yml` (and `$DSH_HOME/cordis.patch.yml` if overridden there) manually.
 3. Neither resetting config nor uninstalling removes saved board directories or DSH session logs. Remove `$DSH_HOME/agy-swarm/` (or `.swarm-data/` in your host working directory when `DSH_HOME` is unset) separately only if you want to delete saved boards.
+
+</details>
 
 ## Credits and development
 
