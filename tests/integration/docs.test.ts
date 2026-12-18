@@ -27,7 +27,8 @@ it('uses the local banner as the first image in both guides', () => {
     expect(guide.match(/<img\b[^>]*>/)?.[0], file).toBe(
       `<img src="${bannerPath}" width="720" alt="SwarmBeat">`,
     )
-    expect(guide).not.toContain('<picture>')
+    const [header] = guide.split('\n\n')
+    expect(header).not.toContain('<picture')
     expect(guide).not.toContain('prefers-color-scheme')
   }
 })
@@ -78,22 +79,30 @@ it('points the package, guides and release assets at the same SwarmBeat reposito
   }
 })
 
-it('keeps the original demo and animated preview in the repository', () => {
+it('keeps the demo, animated preview and static player cover in the repository', () => {
   const preview = 'docs/media/swarmbeat-preview.webp'
   const demo = 'docs/media/swarmbeat-demo.mp4'
   const webp = readFileSync(preview)
   expect(webp.toString('ascii', 8, 12)).toBe('WEBP')
   expect(webp.includes('ANIM')).toBe(true)
+  const cover = readFileSync('docs/media/swarmbeat-cover.webp')
+  expect(cover.toString('ascii', 8, 12)).toBe('WEBP')
+  expect(cover.includes('ANIM')).toBe(false)
   expect(readFileSync(demo).toString('ascii', 4, 8)).toBe('ftyp')
 })
 
-it('embeds the same standalone GitHub video attachment in both guides', () => {
+it('embeds the same standalone GitHub video behind a cover in both guides', () => {
   const attachment = /^https:\/\/github\.com\/user-attachments\/assets\/[\da-f-]{36}$/
   const [english, chinese] = readmes.map((file) => {
     const guide = read(file)
     expect(guide, file).not.toContain('swarmbeat-demo.mp4?raw=true')
     const videos = guide.split('\n\n').filter((paragraph) => attachment.test(paragraph))
     expect(videos, file).toHaveLength(1)
+    const demo = guide.match(/<details>\s*<summary>([\s\S]*?)<\/summary>\s*([^<]+?)\s*<\/details>/)
+    expect(demo?.[1], file).toMatch(
+      /<picture><img src="docs\/media\/swarmbeat-cover\.webp"[^>]+alt="[^"]+"><\/picture>/,
+    )
+    expect(demo?.[2], file).toBe(videos[0])
     return videos[0]
   })
   expect(english).toBe(chinese)
