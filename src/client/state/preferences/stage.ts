@@ -37,6 +37,7 @@ export interface StageSwarmRuntime {
   readonly unreadArtifactIds: ReadonlySet<string>
   readonly knownSignatures: ReadonlyMap<string, string>
   readonly lastTabRequestNonce: number | null
+  readonly lastArtifactFocusNonce: number | null
   readonly initialized: boolean
 }
 
@@ -141,6 +142,7 @@ export function createDefaultStageRuntime(followLive = true): StageSwarmRuntime 
     unreadArtifactIds: EMPTY_STRING_SET,
     knownSignatures: EMPTY_SIGNATURE_MAP,
     lastTabRequestNonce: null,
+    lastArtifactFocusNonce: null,
     initialized: false,
   }
 }
@@ -267,6 +269,33 @@ export function normalizeSwarmOrderAndTrim<
   }
 }
 
+function isSameSwarmUiPreference(left: SwarmUiPreference, right: SwarmUiPreference): boolean {
+  return (
+    left.activeTab === right.activeTab &&
+    left.stageHost === right.stageHost &&
+    left.stageOpen === right.stageOpen &&
+    left.stageMinimized === right.stageMinimized &&
+    left.stageUserClosed === right.stageUserClosed &&
+    left.selectedArtifactId === right.selectedArtifactId
+  )
+}
+
+export function applyExternalStageRuntime(
+  runtime: StageSwarmRuntime,
+  saved: SwarmUiPreference | undefined,
+  liveFollow: boolean,
+): StageSwarmRuntime {
+  const hydrated = hydrateStageRuntime(saved ?? {}, liveFollow)
+  return {
+    ...runtime,
+    open: hydrated.open,
+    minimized: hydrated.minimized,
+    userClosed: hydrated.userClosed,
+    selectedArtifactId: hydrated.selectedArtifactId,
+    ...(!runtime.initialized ? { followLive: liveFollow } : {}),
+  }
+}
+
 export function upsertSwarmPreference<
   T extends {
     readonly swarms: Readonly<Record<string, SwarmUiPreference>>
@@ -279,11 +308,15 @@ export function upsertSwarmPreference<
   maxSwarms: number,
 ): T {
   if (swarmId.length === 0) return prev
-  const existing = Object.hasOwn(prev.swarms, swarmId) ? (prev.swarms[swarmId] ?? {}) : {}
+  const hasExisting = Object.hasOwn(prev.swarms, swarmId)
+  const existing = hasExisting ? (prev.swarms[swarmId] ?? {}) : {}
   const updated = updater(existing)
+  if (hasExisting && isSameSwarmUiPreference(existing, updated)) {
+    return prev
+  }
   const nextSwarms: Record<string, SwarmUiPreference> = { ...prev.swarms }
   const hasAnyField = hasPersistedSwarmFields(updated)
-  if (!hasAnyField && !Object.hasOwn(prev.swarms, swarmId)) {
+  if (!hasAnyField && !hasExisting) {
     return prev
   }
   if (hasAnyField) {

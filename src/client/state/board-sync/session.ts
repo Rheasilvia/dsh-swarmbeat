@@ -78,9 +78,23 @@ function parseOverviewResult(result: BoardHttpResult): BoardOverviewState | null
     : { status: 'ready', view: parsed.data.view }
 }
 
-function parseStageResult(result: BoardHttpResult): StageSnapshot | null {
+type StageParseResult =
+  | { readonly kind: 'ok'; readonly stage: StageSnapshot }
+  | { readonly kind: 'missing' }
+  | { readonly kind: 'error'; readonly error: BoardSyncError }
+
+function parseStageResult(result: BoardHttpResult): StageParseResult {
   const parsed = parseWithSchema('stage', StageSnapshotSchema, result)
-  return parsed.kind === 'ok' ? parsed.data : null
+  if (parsed.kind === 'ok') {
+    return { kind: 'ok', stage: parsed.data }
+  }
+  if (parsed.kind === 'aborted') {
+    return { kind: 'missing' }
+  }
+  if (parsed.error.kind === 'http' && parsed.error.status === 404) {
+    return { kind: 'missing' }
+  }
+  return { kind: 'error', error: parsed.error }
 }
 
 export class SwarmSyncSession {
@@ -261,14 +275,18 @@ export class SwarmSyncSession {
       this.dispatch({ type: 'full_load_error', error: parsedMessages.error })
       return
     }
+    const parsedStage = parseStageResult(stageRes)
     this.dispatch({
       type: 'full_load_ok',
       snapshot: parsedSnapshot.data,
       page: parsedMessages.data,
       overview: parseOverviewResult(viewRes) ?? { status: 'empty' },
       viewOk: viewRes.ok,
-      stage: parseStageResult(stageRes),
+      stage: parsedStage.kind === 'ok' ? parsedStage.stage : null,
     })
+    if (parsedStage.kind === 'error') {
+      this.dispatch({ type: 'graph_error', error: parsedStage.error })
+    }
   }
 
   private async fetchPage(
@@ -316,14 +334,18 @@ export class SwarmSyncSession {
       this.dispatch({ type: 'catch_up_error', error: parsedMessages.error })
       return
     }
+    const parsedStage = parseStageResult(stageRes)
     this.dispatch({
       type: 'catch_up_ok',
       snapshot: parsedSnapshot.data,
       page: parsedMessages.data,
-      stage: parseStageResult(stageRes),
+      stage: parsedStage.kind === 'ok' ? parsedStage.stage : null,
       sinceCursor,
       beforeSyncedHead,
     })
+    if (parsedStage.kind === 'error') {
+      this.dispatch({ type: 'graph_error', error: parsedStage.error })
+    }
   }
 
   private async fetchView(

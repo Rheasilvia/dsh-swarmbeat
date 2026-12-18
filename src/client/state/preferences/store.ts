@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import type { SwarmBoardViewTab } from '@client/state/board-sync'
 import {
+  applyExternalStageRuntime,
   clampStagePipGeometry,
   createDefaultStageRuntime,
   DEFAULT_STAGE_UI_PREFERENCES,
@@ -60,6 +61,13 @@ export interface UiPreferencesStoreOptions {
   readonly migrate?: (rawVersion: number, rawData: unknown) => UiPreferences | null
 }
 
+export interface StageTransitionInput {
+  readonly swarmId: string
+  readonly host?: StageHostMode
+  readonly activeTab?: SwarmBoardViewTab
+  readonly runtimeUpdater?: (current: StageSwarmRuntime) => StageSwarmRuntime
+}
+
 export interface UiPreferencesStore {
   getSnapshot(): UiPreferences
   subscribe(listener: () => void): () => void
@@ -74,6 +82,7 @@ export interface UiPreferencesStore {
     swarmId: string,
     updater: (current: StageSwarmRuntime) => StageSwarmRuntime,
   ): void
+  commitStageTransition(transition: StageTransitionInput): void
   subscribeStageRuntime(listener: () => void): () => void
   reset(): void
   dispose(): void
@@ -148,15 +157,6 @@ export function createUiPreferencesStore(
   options: UiPreferencesStoreOptions = {},
 ): UiPreferencesStore {
   const maxSwarms = Math.max(1, Math.trunc(options.maxSwarms ?? UI_PREFS_MAX_SWARMS))
-  const backing: VersionedStorageStore<UiPreferences> = createVersionedStorageStore({
-    key: UI_PREFS_STORAGE_KEY,
-    version: UI_PREFS_VERSION,
-    schema: createUiPreferencesStoreSchema(maxSwarms),
-    defaults: createDefaultUiPreferences,
-    ...(options.storage !== undefined ? { storage: options.storage } : {}),
-    ...(options.migrate !== undefined ? { migrate: options.migrate } : {}),
-  })
-
   const stageRuntimes = new Map<string, StageSwarmRuntime>()
   const hydratedRuntimes = new Map<
     string,
@@ -174,6 +174,31 @@ export function createUiPreferencesStore(
       listener()
     }
   }
+
+  function reconcileExternalStageRuntimes(next: UiPreferences, prev: UiPreferences): void {
+    if (disposed) return
+    hydratedRuntimes.clear()
+    for (const [swarmId, runtime] of stageRuntimes) {
+      const prevSaved = Object.hasOwn(prev.swarms, swarmId) ? prev.swarms[swarmId] : undefined
+      const nextSaved = Object.hasOwn(next.swarms, swarmId) ? next.swarms[swarmId] : undefined
+      if (prevSaved === nextSaved && prev.stage.liveFollow === next.stage.liveFollow) continue
+      stageRuntimes.set(
+        swarmId,
+        applyExternalStageRuntime(runtime, nextSaved, next.stage.liveFollow),
+      )
+    }
+    emitStageRuntime()
+  }
+
+  const backing: VersionedStorageStore<UiPreferences> = createVersionedStorageStore({
+    key: UI_PREFS_STORAGE_KEY,
+    version: UI_PREFS_VERSION,
+    schema: createUiPreferencesStoreSchema(maxSwarms),
+    defaults: createDefaultUiPreferences,
+    onExternalChange: reconcileExternalStageRuntimes,
+    ...(options.storage !== undefined ? { storage: options.storage } : {}),
+    ...(options.migrate !== undefined ? { migrate: options.migrate } : {}),
+  })
 
   function defaultRuntime(): StageSwarmRuntime {
     return backing.getSnapshot().stage.liveFollow
@@ -241,11 +266,62 @@ export function createUiPreferencesStore(
     if (liveFollowChanged) emitStageRuntime()
   }
 
+  function commitStageTransition({
+    swarmId,
+    host,
+    activeTab,
+    runtimeUpdater,
+  }: StageTransitionInput): void {
+    if (disposed || swarmId.length === 0) return
+    const current = readStageRuntime(swarmId)
+    const next = runtimeUpdater !== undefined ? runtimeUpdater(current) : current
+    const runtimeChanged = !Object.is(next, current)
+    if (runtimeChanged) {
+      hydratedRuntimes.delete(swarmId)
+      stageRuntimes.delete(swarmId)
+      stageRuntimes.set(swarmId, next)
+      evictStageRuntimeIfNeeded(swarmId)
+    }
+    const persistentChanged =
+      runtimeChanged &&
+      (next.open !== current.open ||
+        next.minimized !== current.minimized ||
+        next.userClosed !== current.userClosed ||
+        next.selectedArtifactId !== current.selectedArtifactId)
+    if (host !== undefined || activeTab !== undefined || persistentChanged) {
+      backing.update((prev) =>
+        upsertSwarmPreference(
+          prev,
+          swarmId,
+          (entry) => {
+            const withRuntime = persistentChanged
+              ? mergeStageRuntimeToSwarmPref(entry, next)
+              : entry
+            const nextHost = host ?? withRuntime.stageHost
+            const nextTab = activeTab ?? withRuntime.activeTab
+            return {
+              ...withRuntime,
+              ...(nextHost !== undefined ? { stageHost: nextHost } : {}),
+              ...(nextTab !== undefined ? { activeTab: nextTab } : {}),
+            }
+          },
+          maxSwarms,
+        ),
+      )
+    }
+    if (runtimeChanged) {
+      emitStageRuntime()
+    }
+  }
+
   return {
     getSnapshot() {
       return backing.getSnapshot()
     },
     subscribe(listener) {
+      if (disposed) {
+        disposed = false
+      }
       return backing.subscribe(listener)
     },
     setGraphPrefs(patch) {
@@ -281,63 +357,22 @@ export function createUiPreferencesStore(
       applyStageUpdate(undefined, geometry, undefined, undefined)
     },
     setSwarmActiveTab(swarmId, tab) {
-      backing.update((prev) =>
-        upsertSwarmPreference(
-          prev,
-          swarmId,
-          (entry) => ({
-            ...entry,
-            activeTab: tab,
-          }),
-          maxSwarms,
-        ),
-      )
+      commitStageTransition({ swarmId, activeTab: tab })
     },
     setSwarmStageHost(swarmId, host) {
-      backing.update((prev) =>
-        upsertSwarmPreference(
-          prev,
-          swarmId,
-          (entry) => ({
-            ...entry,
-            stageHost: host,
-          }),
-          maxSwarms,
-        ),
-      )
+      commitStageTransition({ swarmId, host })
     },
     getStageRuntime(swarmId) {
       return readStageRuntime(swarmId)
     },
     updateStageRuntime(swarmId, updater) {
-      if (disposed || swarmId.length === 0) return
-      const current = readStageRuntime(swarmId)
-      const next = updater(current)
-      if (Object.is(next, current)) return
-      hydratedRuntimes.delete(swarmId)
-      stageRuntimes.delete(swarmId)
-      stageRuntimes.set(swarmId, next)
-      evictStageRuntimeIfNeeded(swarmId)
-      const persistentChanged =
-        next.open !== current.open ||
-        next.minimized !== current.minimized ||
-        next.userClosed !== current.userClosed ||
-        next.selectedArtifactId !== current.selectedArtifactId
-      if (persistentChanged) {
-        backing.update((prev) =>
-          upsertSwarmPreference(
-            prev,
-            swarmId,
-            (entry) => mergeStageRuntimeToSwarmPref(entry, next),
-            maxSwarms,
-          ),
-        )
-      }
-      emitStageRuntime()
+      commitStageTransition({ swarmId, runtimeUpdater: updater })
     },
+    commitStageTransition,
     subscribeStageRuntime(listener) {
       if (disposed) {
         disposed = false
+        backing.subscribe(() => {})()
       }
       stageRuntimeListeners.add(listener)
       return () => {

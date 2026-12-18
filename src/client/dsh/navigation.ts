@@ -65,7 +65,7 @@ export function createSwarmNavigation(
 
   const openBoardStage = (swarmId: string, artifactId?: string): void => {
     if (uiPrefsStore !== undefined) {
-      activateStageHost(uiPrefsStore, swarmId, 'board-tab')
+      activateStageHost(uiPrefsStore, swarmId, 'board-tab', undefined, 'stage')
     }
     syncStore.requestTab(swarmId, 'stage', artifactId)
     sidebarOpener?.(`${SWARM_RESOURCE_PREFIX}${swarmId}`)

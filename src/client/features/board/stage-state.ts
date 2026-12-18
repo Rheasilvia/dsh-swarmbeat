@@ -1,31 +1,56 @@
 import type { StageArtifactView } from '@shared'
-import type { BoardTabRequest } from '@client/state/board-sync'
-import type {
-  StageHostMode,
-  StageSwarmRuntime,
-  UiPreferencesStore,
+import type { BoardTabRequest, SwarmBoardViewTab } from '@client/state/board-sync'
+import {
+  resolveStageHost,
+  type StageHostMode,
+  type StageSwarmRuntime,
+  type UiPreferencesStore,
 } from '@client/state/preferences'
+
+function isSameActivatedRuntime(cur: StageSwarmRuntime, next: StageSwarmRuntime): boolean {
+  return (
+    cur.open === next.open &&
+    cur.minimized === next.minimized &&
+    cur.userClosed === next.userClosed &&
+    cur.priorBoardTab === next.priorBoardTab &&
+    cur.playingArtifactId === next.playingArtifactId &&
+    cur.lastTabRequestNonce === next.lastTabRequestNonce &&
+    cur.lastArtifactFocusNonce === next.lastArtifactFocusNonce &&
+    cur.selectedArtifactId === next.selectedArtifactId
+  )
+}
 
 export function activateStageHost(
   prefsStore: UiPreferencesStore,
   swarmId: string,
   host: StageHostMode,
   patch?: Partial<StageSwarmRuntime>,
+  activeTab?: SwarmBoardViewTab,
 ): void {
-  const tab = prefsStore.getSnapshot().swarms[swarmId]?.activeTab
+  const snapshot = prefsStore.getSnapshot()
+  const hostChanged = resolveStageHost(snapshot, swarmId) !== host
+  const tab = snapshot.swarms[swarmId]?.activeTab
   const prior =
     host === 'board-tab' && tab !== undefined && tab !== 'stage'
       ? { priorBoardTab: tab }
       : undefined
-  prefsStore.setSwarmStageHost(swarmId, host)
-  prefsStore.updateStageRuntime(swarmId, (cur) => ({
-    ...cur,
-    ...prior,
-    open: true,
-    minimized: false,
-    userClosed: false,
-    ...patch,
-  }))
+  prefsStore.commitStageTransition({
+    swarmId,
+    host,
+    ...(activeTab !== undefined ? { activeTab } : {}),
+    runtimeUpdater: (cur) => {
+      const candidate: StageSwarmRuntime = {
+        ...cur,
+        ...prior,
+        ...(hostChanged ? { playingArtifactId: null } : {}),
+        open: true,
+        minimized: false,
+        userClosed: false,
+        ...patch,
+      }
+      return isSameActivatedRuntime(cur, candidate) ? cur : candidate
+    },
+  })
 }
 
 export interface StageSelectionState {
@@ -36,6 +61,7 @@ export interface StageSelectionState {
   readonly unreadArtifactIds: ReadonlySet<string>
   readonly knownSignatures: ReadonlyMap<string, string>
   readonly lastTabRequestNonce: number | null
+  readonly lastArtifactFocusNonce: number | null
 }
 
 interface SelectionCore {
@@ -44,7 +70,7 @@ interface SelectionCore {
   readonly playingArtifactId: string | null
   readonly unreadArtifactIds: ReadonlySet<string>
   readonly knownSignatures: ReadonlyMap<string, string>
-  readonly lastTabRequestNonce: number | null
+  readonly lastArtifactFocusNonce: number | null
 }
 
 function signatureOf(a: StageArtifactView): string {
@@ -79,7 +105,7 @@ function buildCore(
   playingArtifactId: string | null,
   unreadArtifactIds: ReadonlySet<string>,
   artifacts: readonly StageArtifactView[],
-  lastTabRequestNonce: number | null,
+  lastArtifactFocusNonce: number | null,
 ): SelectionCore {
   return {
     followLive,
@@ -87,19 +113,19 @@ function buildCore(
     playingArtifactId,
     unreadArtifactIds,
     knownSignatures: new Map(artifacts.map((a) => [a.id, signatureOf(a)])),
-    lastTabRequestNonce,
+    lastArtifactFocusNonce,
   }
 }
 
 function resolveFocusArtifactId(
   artifacts: readonly StageArtifactView[],
   tabRequest: BoardTabRequest | undefined,
-  prevNonce: number | null,
+  prevFocusNonce: number | null,
 ): string | null {
   if (
     tabRequest?.tab !== 'stage' ||
     tabRequest.artifactId === undefined ||
-    tabRequest.nonce === prevNonce
+    tabRequest.nonce === prevFocusNonce
   ) {
     return null
   }
@@ -111,8 +137,9 @@ function reconcileSelectionCore(
   artifacts: readonly StageArtifactView[],
   tabRequest?: BoardTabRequest,
 ): SelectionCore {
-  const nextNonce = tabRequest?.nonce ?? null
-  const focusId = resolveFocusArtifactId(artifacts, tabRequest, state.lastTabRequestNonce)
+  const focusId = resolveFocusArtifactId(artifacts, tabRequest, state.lastArtifactFocusNonce)
+  const nextFocusNonce =
+    focusId !== null && tabRequest !== undefined ? tabRequest.nonce : state.lastArtifactFocusNonce
   const changed = artifacts.filter((a) => state.knownSignatures.get(a.id) !== signatureOf(a))
   const selectedExists =
     state.selectedArtifactId !== null && artifacts.some((a) => a.id === state.selectedArtifactId)
@@ -152,7 +179,7 @@ function reconcileSelectionCore(
       if (item.id !== nextSelected) unread.add(item.id)
     }
   }
-  return buildCore(nextFollow, nextSelected, nextPlayingId, unread, artifacts, nextNonce)
+  return buildCore(nextFollow, nextSelected, nextPlayingId, unread, artifacts, nextFocusNonce)
 }
 
 export function applySelectArtifactToRuntime(
@@ -219,7 +246,7 @@ export function reconcileStageRuntime(
     : { ...runtime, initialized: true, followLive: prefsLiveFollow }
   const nextCore = reconcileSelectionCore(seed, artifacts, tabRequest)
   if (!runtime.initialized) {
-    const focusId = resolveFocusArtifactId(artifacts, tabRequest, seed.lastTabRequestNonce)
+    const focusId = resolveFocusArtifactId(artifacts, tabRequest, seed.lastArtifactFocusNonce)
     const canPreserve =
       focusId === null &&
       seed.selectedArtifactId !== null &&

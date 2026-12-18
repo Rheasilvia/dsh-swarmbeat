@@ -1388,4 +1388,66 @@ describe('Swarm turn UX, tail waiting, and reactive input placeholder', () => {
       disposeEffects()
     }
   })
+
+  it('memoizes SwarmTurnProcessSlot external store callbacks across rerenders', () => {
+    const { registeredSlots, disposeEffects } = applyClientPlugin()
+    try {
+      const turnProcessSlot = registeredSlots.find(
+        (entry) =>
+          entry.descriptor.name === 'conversation.chat.node' &&
+          entry.descriptor.key === 'turn-process',
+      )!
+      const subscribeSpy = vi.fn(() => () => {})
+      const cachedTurnEntries = [{ finished: false, hasWorkers: true }]
+      const getSnapshotSpy = vi.fn(() => cachedTurnEntries)
+      const stableSource = {
+        subscribe: subscribeSpy,
+        getSnapshot: getSnapshotSpy,
+      }
+      const chatStore = {
+        nodes: {
+          turnDataSource: () => stableSource,
+        },
+      }
+      const baseProps = {
+        sessionId: 'sess-memo',
+        node: {
+          data: {
+            turn: 2,
+            controlAnchorSeq: 1,
+            processStartSeq: 1,
+            answerAnchorSeq: 5,
+            answerStep: 1,
+            inlineReasoning: false,
+            messageCount: 0,
+            toolCallCount: 1,
+            subagentCount: 0,
+          },
+          location: makeTurnLocation({ turn: 2, status: 'closed', durationMs: 12_000 }),
+        },
+        turnProcess: {
+          hasContent: true,
+          spec: {},
+          foldable: true,
+          open: false,
+          setOpen: vi.fn(),
+        },
+        useChat: (selector: (chat: typeof chatStore) => unknown) => selector(chatStore),
+        t: createClientTranslator('en'),
+      }
+
+      const rendered = render(createElement(turnProcessSlot.component, baseProps))
+      expect(subscribeSpy).toHaveBeenCalledTimes(1)
+
+      rendered.rerender(
+        createElement(turnProcessSlot.component, {
+          ...baseProps,
+          turnProcess: { ...baseProps.turnProcess, open: true },
+        }),
+      )
+      expect(subscribeSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      disposeEffects()
+    }
+  })
 })

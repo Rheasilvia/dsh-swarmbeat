@@ -133,6 +133,7 @@ function createReactiveSessionList(initial: SessionListSnapshot) {
 describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status Bar', () => {
   afterEach(() => {
     cleanup()
+    localStorage.clear()
     vi.restoreAllMocks()
   })
 
@@ -661,15 +662,20 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
     expect(screen.getByRole('tab', { name: /Stage/ })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getAllByTestId('swarm-stage-pane')).toHaveLength(1)
     expect(screen.getByTestId('swarm-stage-audio')).toBeInTheDocument()
-    expect(screen.getByTestId('swarm-stage-playing-locked')).toBeInTheDocument()
+    expect(screen.queryByTestId('swarm-stage-playing-locked')).toBeNull()
+    expect(prefsStore.getStageRuntime(activeSnapshot.swarmId).playingArtifactId).toBeNull()
     expect(screen.getByTestId('swarm-stage-live-toggle')).toHaveAttribute('aria-pressed', 'false')
+
+    fireEvent.play(screen.getByTestId('swarm-stage-audio'))
+    expect(screen.getByTestId('swarm-stage-playing-locked')).toBeInTheDocument()
 
     await user.click(screen.getByTestId('swarm-stage-pop-out'))
     expect(screen.getByTestId('swarm-stage-pip-window')).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getAllByTestId('swarm-stage-pane')).toHaveLength(1)
     expect(screen.getByTestId('swarm-stage-audio')).toBeInTheDocument()
-    expect(screen.getByTestId('swarm-stage-playing-locked')).toBeInTheDocument()
+    expect(screen.queryByTestId('swarm-stage-playing-locked')).toBeNull()
+    expect(prefsStore.getStageRuntime(activeSnapshot.swarmId).playingArtifactId).toBeNull()
 
     await user.click(screen.getByRole('tab', { name: 'Board' }))
     await user.click(screen.getByTestId('swarm-stage-pip-dock'))
@@ -963,7 +969,7 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
     expect(onDockA).toHaveBeenCalledTimes(1)
     expect(resolveStageHost(prefsStore.getSnapshot(), 'swarm-iso-a')).toBe('board-tab')
     expect(resolveStageHost(prefsStore.getSnapshot(), 'swarm-iso-b')).toBe('pip')
-    expect(prefsStore.getStageRuntime('swarm-iso-a').playingArtifactId).toBe(audioA.id)
+    expect(prefsStore.getStageRuntime('swarm-iso-a').playingArtifactId).toBeNull()
 
     pipView.rerender(
       <div>

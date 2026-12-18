@@ -18,10 +18,11 @@ import { clearStagePlayingArtifact } from '@client/features/board/stage-state'
 import { useBoardSync } from '@client/hooks/useBoardSync'
 import { useStageSwarmRuntime, useUiPreferences } from '@client/hooks/useUiPreferences'
 import type { BoardSyncStore } from '@client/state/board-sync'
-import type { UiPreferencesStore } from '@client/state/preferences'
+import { resolveStageHost, type UiPreferencesStore } from '@client/state/preferences'
 import {
   buildStageArtifactCitation,
   focusComposerInputFromAnchor,
+  hasStageArtifactCitation,
   type ComposerBridge,
   type StageArtifactCitation,
 } from './composer-bridge.ts'
@@ -54,26 +55,30 @@ function ComposerBridgeRegistrar({
   composerBridge,
 }: {
   readonly sessionId: string
-  readonly swarmId: string | null
+  readonly swarmId: string
   readonly useInput: InputHook
   readonly inputActions: InputActions
   readonly anchorRef: RefObject<HTMLSpanElement | null>
   readonly composerBridge: ComposerBridge
 }) {
   const draft = useInput((state) => state.draft)
+  const isPlain = useInput((state) => state.phase === 'plain')
   const draftRef = useRef(draft)
+  const isPlainRef = useRef(isPlain)
 
   useLayoutEffect(() => {
     draftRef.current = draft
-  }, [draft])
+    isPlainRef.current = isPlain
+  }, [draft, isPlain])
 
   useEffect(() => {
     const target = {
       insertReference(citation: StageArtifactCitation) {
+        if (!isPlainRef.current) return
         const current = draftRef.current
         if (current.trim().length === 0) {
           inputActions.setDraft(citation.initialDraft)
-        } else if (!current.includes(citation.target)) {
+        } else if (!hasStageArtifactCitation(current, citation)) {
           const sep = /\s$/u.test(current) ? '' : ' '
           inputActions.setDraft(`${current}${sep}${citation.appendToken} `)
         }
@@ -81,7 +86,7 @@ function ComposerBridgeRegistrar({
       },
     }
     const cleanups = [composerBridge.register(sessionId, target)]
-    if (swarmId !== null && swarmId !== sessionId) {
+    if (swarmId !== sessionId) {
       cleanups.push(composerBridge.register(swarmId, target))
     }
     return () => {
@@ -138,9 +143,12 @@ function BoundStagePip({
   }, [sessionId, swarmId])
 
   const activePortal = portalTarget !== 'pending' && portalTarget !== 'embedded'
+  const stageHost = snapshot !== null ? resolveStageHost(prefs, snapshot.swarmId) : prefs.stage.host
   const syncState = useBoardSync(
     syncStore,
-    activePortal && snapshot !== null && (!snapshot.finished || runtime.open)
+    activePortal &&
+      snapshot !== null &&
+      (!snapshot.finished || (runtime.open && stageHost === 'pip'))
       ? snapshot.swarmId
       : null,
   )
@@ -150,6 +158,7 @@ function BoundStagePip({
       return
     }
     if (
+      stageHost === 'pip' &&
       syncState.data.stage.artifacts.length > 0 &&
       prefs.stage.autoOpenStage &&
       !runtime.open &&
@@ -165,6 +174,7 @@ function BoundStagePip({
     runtime.open,
     runtime.userClosed,
     snapshot,
+    stageHost,
     syncState,
     uiPrefsStore,
   ])
@@ -194,7 +204,10 @@ function BoundStagePip({
   return (
     <>
       <span ref={anchorRef} hidden />
-      {typeof useInput === 'function' && inputActions !== undefined ? (
+      {activePortal &&
+      swarmId !== null &&
+      typeof useInput === 'function' &&
+      inputActions !== undefined ? (
         <ComposerBridgeRegistrar
           sessionId={sessionId}
           swarmId={swarmId}

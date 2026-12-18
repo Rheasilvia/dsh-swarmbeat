@@ -4,7 +4,9 @@ import { useResolvedUiPreferences, useStageSwarmRuntime } from '@client/hooks/us
 import type { BoardTabRequest, SwarmBoardViewTab } from '@client/state/board-sync'
 import {
   resolveStageHost,
+  type StageHostMode,
   type StageSwarmRuntime,
+  type UiPreferences,
   type UiPreferencesStore,
 } from '@client/state/preferences'
 import {
@@ -101,6 +103,39 @@ export function useStageRuntime({
   }
 }
 
+export function resolveBoardTabContext(
+  swarmId: string,
+  initialTab: SwarmBoardViewTab,
+  prefs: UiPreferences,
+  lastTabRequestNonce: number | null,
+  hasExplicitPrefsStore: boolean,
+  tabRequest?: BoardTabRequest,
+): {
+  readonly requestKey: string
+  readonly stageHost: StageHostMode
+  readonly rawPersistedTab: SwarmBoardViewTab | undefined
+  readonly fallbackTab: SwarmBoardViewTab
+} {
+  const activeTabRequest =
+    tabRequest !== undefined && tabRequest.nonce !== lastTabRequestNonce ? tabRequest : undefined
+  const requestKey =
+    tabRequest !== undefined
+      ? `req:${swarmId}:${tabRequest.tab}:${String(tabRequest.nonce)}`
+      : `init:${swarmId}:${initialTab}`
+  const stageHost = resolveStageHost(prefs, swarmId)
+  const rawPersistedTab = prefs.swarms[swarmId]?.activeTab
+  const persistedTab =
+    rawPersistedTab === 'stage' && stageHost === 'pip' ? 'overview' : rawPersistedTab
+  const rawFallback = activeTabRequest?.tab ?? persistedTab ?? initialTab
+  const fallbackTab =
+    stageHost === 'pip' &&
+    rawFallback === 'stage' &&
+    (hasExplicitPrefsStore || activeTabRequest !== undefined)
+      ? 'overview'
+      : rawFallback
+  return { requestKey, stageHost, rawPersistedTab, fallbackTab }
+}
+
 export function syncBoardStageTabState(
   swarmId: string,
   tabRequest: BoardTabRequest | undefined,
@@ -110,28 +145,48 @@ export function syncBoardStageTabState(
   lastHandledRequestKeyRef: { current: string | null },
   lastNonStageTabRef: { readonly current: SwarmBoardViewTab },
   resolvedPrefsStore: UiPreferencesStore,
-  mutateRuntime: (updater: (reconciled: StageSwarmRuntime) => StageSwarmRuntime) => void,
+  lastTabRequestNonce: number | null,
 ): void {
-  if (tabRequest !== undefined) {
+  if (
+    tabRequest !== undefined &&
+    tabRequest.nonce !== lastTabRequestNonce &&
+    tabRequest.nonce !== resolvedPrefsStore.getStageRuntime(swarmId).lastTabRequestNonce
+  ) {
     const nextKey = `${swarmId}:${String(tabRequest.nonce)}`
     if (lastHandledRequestKeyRef.current !== nextKey) {
       lastHandledRequestKeyRef.current = nextKey
-      resolvedPrefsStore.setSwarmActiveTab(swarmId, tabRequest.tab)
       if (tabRequest.tab === 'stage') {
-        const prior = resolveNonStagePriorTab(lastNonStageTabRef.current, 'overview')
-        activateStageHost(resolvedPrefsStore, swarmId, 'board-tab', {
-          priorBoardTab: prior,
-          lastTabRequestNonce: tabRequest.nonce,
-        })
+        const prior = resolveNonStagePriorTab(
+          lastNonStageTabRef.current,
+          resolvedPrefsStore.getStageRuntime(swarmId).priorBoardTab,
+        )
+        activateStageHost(
+          resolvedPrefsStore,
+          swarmId,
+          'board-tab',
+          {
+            priorBoardTab: prior,
+            lastTabRequestNonce: tabRequest.nonce,
+          },
+          'stage',
+        )
         return
       }
-      if (resolveStageHost(resolvedPrefsStore.getSnapshot(), swarmId) === 'board-tab') {
-        mutateRuntime((cur) =>
-          cur.playingArtifactId === null && cur.lastTabRequestNonce === tabRequest.nonce
+      resolvedPrefsStore.commitStageTransition({
+        swarmId,
+        activeTab: tabRequest.tab,
+        runtimeUpdater: (cur) => {
+          const nextPlaying = host === 'board-tab' ? null : cur.playingArtifactId
+          return cur.playingArtifactId === nextPlaying &&
+            cur.lastTabRequestNonce === tabRequest.nonce
             ? cur
-            : { ...cur, playingArtifactId: null, lastTabRequestNonce: tabRequest.nonce },
-        )
-      }
+            : {
+                ...cur,
+                playingArtifactId: nextPlaying,
+                lastTabRequestNonce: tabRequest.nonce,
+              }
+        },
+      })
       return
     }
   }
@@ -140,7 +195,7 @@ export function syncBoardStageTabState(
     (resolveStageHost(resolvedPrefsStore.getSnapshot(), swarmId) !== 'board-tab' ||
       !resolvedPrefsStore.getStageRuntime(swarmId).open)
   ) {
-    activateStageHost(resolvedPrefsStore, swarmId, 'board-tab')
+    activateStageHost(resolvedPrefsStore, swarmId, 'board-tab', undefined, 'stage')
   } else if (activeTab === 'stage' && rawPersistedTab !== 'stage') {
     resolvedPrefsStore.setSwarmActiveTab(swarmId, 'stage')
   } else if (host === 'pip' && rawPersistedTab === 'stage' && activeTab !== 'stage') {

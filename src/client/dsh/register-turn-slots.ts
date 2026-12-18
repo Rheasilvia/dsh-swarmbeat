@@ -6,10 +6,10 @@ import type {
   ConversationNodeContext,
   ConversationNodeDefinition,
 } from '@deepseek-ai/dsh-client-ui-conversation/client'
-import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { createElement, useSyncExternalStore } from 'react'
+import type { PropsLocale, PropsRuntime, Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { createElement, useCallback, useSyncExternalStore } from 'react'
 import { SwarmStateEventRecordSchema, type SwarmProjectionSnapshot } from '@shared'
-import { SWARM_LOCALE_NAMESPACE } from '@client/domain/locales'
+import { SWARM_LOCALE_NAMESPACE, type SwarmLocaleKey } from '@client/domain/locales'
 import {
   createPromptSuggestionDismissalStore,
   resolvePromptSuggestion,
@@ -23,6 +23,7 @@ import { SwarmTurnProcessView } from '@client/features/chat/SwarmTurnProcessView
 import { SwarmTurnTailWaiting } from '@client/features/chat/SwarmTurnTailWaiting'
 import { SwarmInputPlaceholder } from '@client/features/session/SwarmInputPlaceholder'
 import { createBoardSyncStore, type BoardSyncStore } from '@client/state/board-sync'
+import { createMountedComposerRegistry, type MountedComposerRegistry } from './composer-bridge.ts'
 import {
   createComposerSuggestionOverlaySlot,
   createPromptFillSlot,
@@ -114,10 +115,9 @@ const SwarmTurnProcessSlot = withSlotErrorBoundary(
         chat?.nodes?.turnDataSource?.(node.data.turn, SWARM_TURN_STATE_NODE_KIND) ??
         EMPTY_TURN_SWARM_SOURCE,
     )
-    const entries = useSyncExternalStore(
-      (listener) => source.subscribe(listener),
-      () => source.getSnapshot(),
-    )
+    const subscribe = useCallback((listener: () => void) => source.subscribe(listener), [source])
+    const getSnapshot = useCallback(() => source.getSnapshot(), [source])
+    const entries = useSyncExternalStore(subscribe, getSnapshot)
     const turnSwarm = entries[entries.length - 1]
     return createElement(SwarmTurnProcessView, {
       node,
@@ -183,6 +183,8 @@ function collectPlaceholderSyncState(
   list: unknown,
   dismissalStore: PromptSuggestionDismissalStore,
   syncStore: BoardSyncStore,
+  mountedComposers: MountedComposerRegistry,
+  t: Translate<SwarmLocaleKey>,
 ): { readonly activeIds: Set<string>; readonly activeSwarmIds: Set<string> } {
   const activeIds = new Set<string>()
   const activeSwarmIds = new Set<string>()
@@ -190,10 +192,10 @@ function collectPlaceholderSyncState(
   if (!projections || typeof projections !== 'object') return { activeIds, activeSwarmIds }
   for (const sessionId of Object.keys(projections)) {
     const snapshot = readSwarmProjection(projections, sessionId)
-    const active = snapshot !== null && !snapshot.finished
+    const active = snapshot !== null && !snapshot.finished && mountedComposers.has(sessionId)
     if (active) activeSwarmIds.add(snapshot.swarmId)
     const syncState = active ? syncStore.getSnapshot(snapshot.swarmId) : null
-    const context = syncState !== null ? promptSuggestionContextFromSync(syncState) : undefined
+    const context = syncState !== null ? promptSuggestionContextFromSync(syncState, t) : { t }
     if (
       deriveWorkerSurfaceSummary(snapshot).hasActiveLiveWorkers ||
       resolvePromptSuggestion(snapshot, dismissalStore.getSession(sessionId), context) !== null
@@ -218,11 +220,14 @@ export function registerTurnSlots(ctx: ClientContext, syncStore?: BoardSyncStore
     ctx.effect(() => () => activeSyncStore.dispose(), 'dsh-swarmbeat: turn slots sync store')
   }
 
+  const t = ctx.locale.bind(SWARM_LOCALE_NAMESPACE)
+  const mountedComposers = createMountedComposerRegistry()
   const dismissalStore = createPromptSuggestionDismissalStore()
   const SwarmInputPlaceholderSlot = createInputPlaceholderSlot(dismissalStore, activeSyncStore)
   const SwarmComposerSuggestionOverlaySlot = createComposerSuggestionOverlaySlot(
     dismissalStore,
     activeSyncStore,
+    mountedComposers,
   )
   const SwarmPromptFillSlot = createPromptFillSlot(dismissalStore, activeSyncStore)
 
@@ -303,6 +308,8 @@ export function registerTurnSlots(ctx: ClientContext, syncStore?: BoardSyncStore
             snapshotList,
             dismissalStore,
             activeSyncStore,
+            mountedComposers,
+            t,
           )
           for (const [swarmId, unsub] of syncUnsubs) {
             if (!activeSwarmIds.has(swarmId)) {
@@ -344,10 +351,17 @@ export function registerTurnSlots(ctx: ClientContext, syncStore?: BoardSyncStore
     syncPlaceholderRegistration()
     const unsubscribeSessions = clientSessions.subscribe(syncPlaceholderRegistration)
     const unsubscribeDismissal = dismissalStore.subscribe(syncPlaceholderRegistration)
+    const unsubscribeMounted = mountedComposers.subscribe(syncPlaceholderRegistration)
+    const unsubscribeLocale =
+      typeof ctx.locale?.subscribe === 'function'
+        ? ctx.locale.subscribe(syncPlaceholderRegistration)
+        : () => {}
     scope.effect(
       () => () => {
         unsubscribeSessions()
         unsubscribeDismissal()
+        unsubscribeMounted()
+        unsubscribeLocale()
         for (const unsub of syncUnsubs.values()) {
           unsub()
         }

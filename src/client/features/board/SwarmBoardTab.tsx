@@ -129,7 +129,7 @@ function SwarmBoardReadyView({
   const baseId = useId()
   const tabRefs = useRef<Partial<Record<SwarmBoardViewTab, HTMLButtonElement | null>>>({})
 
-  const { activeTab, selectTab, filterAgent, state, actions } = useBoardController({
+  const { activeTab, stageHost, selectTab, filterAgent, state, actions } = useBoardController({
     syncState,
     initialTab,
     ...(prefsStore !== undefined ? { prefsStore } : {}),
@@ -331,7 +331,7 @@ function SwarmBoardReadyView({
           hidden={activeTab !== 'stage'}
           className={panelClass}
         >
-          {activeTab === 'stage' ? (
+          {activeTab === 'stage' && stageHost === 'board-tab' ? (
             <div className={cx(primitives['col'], scrollClass)}>
               <SlotErrorBoundary
                 fallbackText={t('slot.errorFallback')}
