@@ -75,7 +75,7 @@
   <rect x="640" y="210" width="292" height="80" rx="12" fill="#181C26" stroke="#2D3548" stroke-width="1"/>
   <text x="656" y="232" font-size="11" fill="#F4F5FA">先重置再保存 → 移除 id: swarmbeat</text>
   <line x1="656" y1="244" x2="916" y2="244" stroke="#262D3D" stroke-width="1"/>
-  <text x="656" y="262" font-size="10.5" fill="#8590A8">DSH 0.3.0-rc.3 插件页：</text>
+  <text x="656" y="262" font-size="10.5" fill="#8590A8">DSH 0.3.0-rc.4 插件页：</text>
   <text x="656" y="278" font-size="10.5" fill="#8590A8">尚未渲染 autoGenerate 模式表单</text>
 
   <line x1="786" y1="290" x2="786" y2="309" stroke="#343D52" stroke-width="1.4"/>

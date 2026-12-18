@@ -41,15 +41,15 @@ https://github.com/user-attachments/assets/c6d58735-5314-4c0d-bc5e-d709bb19481f
 
 ## 选择 DSH 版本
 
-桌面端请查看应用内置的 DSH 版本，Web 端运行 `dsh --version`。SwarmBeat 声明兼容范围为 `^0.3.0-rc.1`，推荐从 `0.3.0-rc.3` 开始。
+桌面端请查看应用内置的 DSH 版本，Web 端运行 `dsh --version`。SwarmBeat 声明兼容范围为 `^0.3.0-rc.1`，推荐从 `0.3.0-rc.4` 开始。
 
 | DSH          | Web  | 已测 Desktop 应用版本 | 查看工作者的位置          |
 | ------------ | ---- | --------------------- | ------------------------- |
-| `0.3.0-rc.3` | 通过 | 0.3.0-rc.3            | 会话面板 → 各成员的活动项 |
+| `0.3.0-rc.4` | 通过 | 0.3.0-rc.4            | 会话面板 → 各成员的活动项 |
 
 Linux x64 开发测试使用本机脚本化模型，覆盖协作、重启、重开和卸载。桌面端采用从源码构建的 Electron 应用。发行包在 macOS、Windows 和 Linux 上的结果见[发行说明](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.8)。桌面端测试仅覆盖开发构建，未验证官方安装程序。
 
-`headless`、`acp`、`sdk`、`sdk-minimal`、`sdk-preset` 和仅含基础服务的自定义配置档案均在 `0.3.0-rc.3` 通过安装、核心加载和卸载检查（共 6 组非 GUI 检查）。这些检查未启动协作，文本通道可能把 `/swarmit` 直接发给模型。[查看服务矩阵](docs/profile-matrix.md)。
+`headless`、`acp`、`sdk`、`sdk-minimal`、`sdk-preset` 和仅含基础服务的自定义配置档案均在 `0.3.0-rc.4` 通过安装、核心加载和卸载检查（共 6 组非 GUI 检查）。这些检查未启动协作，文本通道可能把 `/swarmit` 直接发给模型。[查看服务矩阵](docs/profile-matrix.md)。
 
 ## 安装
 
@@ -76,7 +76,7 @@ Linux x64 开发测试使用本机脚本化模型，覆盖协作、重启、重�
 
 ### CLI 安装（Web 与 Desktop）
 
-通过 Web CLI 安装时，先停止运行中的服务，确认 PATH 中有对应版本的 DSH CLI（例如 `@deepseek-ai/dsh@0.3.0-rc.3`）和 pnpm，重启时保持 `DSH_HOME` 一致。
+通过 Web CLI 安装时，先停止运行中的服务，确认 PATH 中有对应版本的 DSH CLI（例如 `@deepseek-ai/dsh@0.3.0-rc.4`）和 pnpm，重启时保持 `DSH_HOME` 一致。
 
 ```sh
 dsh --version
@@ -168,7 +168,7 @@ printf '%s\n' "$ARCHIVE"
 ![对话内配置命令路由、持久化与两级生效流程](docs/images/settings-flow.zh.svg)
 
 - 点击**保存**会通过 `SettingsForms`（`autoGenerate: true`）与 `ctx.configForms` 原子写入 `cordis.patch.yml`；先点**重置**再点**保存**可清空覆盖项；若存在命令行 `--patch` 覆盖或并发修改，保存会被拒绝并内联提示。
-- 已发布的 DSH `0.3.0-rc.3`「插件」页面尚未渲染 `autoGenerate` 模式表单，请通过 `/swarmit settings` 或直接编辑 `cordis.patch.yml` 修改或重置。
+- 已发布的 DSH `0.3.0-rc.4`「插件」页面尚未渲染 `autoGenerate` 模式表单，请通过 `/swarmit settings` 或直接编辑 `cordis.patch.yml` 修改或重置。
 
 | 配置项                 | 生效层级   | 取值与默认值                                            | 说明                                                                                                                                                                  |
 | ---------------------- | ---------- | ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
