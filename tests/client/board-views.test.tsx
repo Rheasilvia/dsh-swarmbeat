@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DecoratedBoardMessage, StageArtifactView, SwarmMemberView } from '@shared'
@@ -2669,6 +2669,7 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
       value: { postMessage: replySpy },
       configurable: true,
     })
+    await act(async () => {})
 
     await act(async () => {
       window.dispatchEvent(
@@ -2677,19 +2678,19 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
           data: { type: 'swarm-stage-fetch', id: 7, asset: './data.json', method: 'GET' },
         }),
       )
-      await Promise.resolve()
-      await Promise.resolve()
     })
 
-    expect(replySpy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        type: 'swarm-stage-fetch-result',
-        id: 7,
-        status: 200,
-      }),
-      '*',
-      expect.any(Array),
-    )
+    await waitFor(() => {
+      expect(replySpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'swarm-stage-fetch-result',
+          id: 7,
+          status: 200,
+        }),
+        '*',
+        expect.any(Array),
+      )
+    })
 
     const fetchCallCountBeforeEscape = fetchMock.mock.calls.length
     await act(async () => {
@@ -2706,16 +2707,18 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
         }),
       )
     })
+    await waitFor(() => {
+      expect(replySpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'swarm-stage-fetch-result',
+          id: 8,
+          status: 403,
+        }),
+        '*',
+        expect.any(Array),
+      )
+    })
     expect(fetchMock.mock.calls.length).toBe(fetchCallCountBeforeEscape)
-    expect(replySpy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        type: 'swarm-stage-fetch-result',
-        id: 8,
-        status: 403,
-      }),
-      '*',
-      expect.any(Array),
-    )
 
     await user.click(
       screen
@@ -2735,6 +2738,7 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
       value: { postMessage: modelPostSpy },
       configurable: true,
     })
+    await act(async () => {})
 
     await act(async () => {
       window.dispatchEvent(
@@ -2744,11 +2748,13 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
         }),
       )
     })
-    expect(modelPostSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ type: 'swarm-stage-3d-data', isGltf: false }),
-      '*',
-      expect.any(Array),
-    )
+    await waitFor(() => {
+      expect(modelPostSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'swarm-stage-3d-data', isGltf: false }),
+        '*',
+        expect.any(Array),
+      )
+    })
 
     await act(async () => {
       window.dispatchEvent(
