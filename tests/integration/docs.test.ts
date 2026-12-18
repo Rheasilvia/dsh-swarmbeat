@@ -279,8 +279,8 @@ it('documents variant, channels, and calibrated protocol behavior in both guides
 })
 
 it('documents /swarmit settings, two-tier config semantics, --patch refusal, and uninstall cleanup in bilingual guides and command locales', () => {
-  const pkg = z.object({ version: z.literal('0.1.9') }).parse(JSON.parse(read('package.json')))
-  expect(pkg.version).toBe('0.1.9')
+  const pkg = z.object({ version: z.literal('0.2.0') }).parse(JSON.parse(read('package.json')))
+  expect(pkg.version).toBe('0.2.0')
 
   for (const file of readmes) {
     const guide = read(file)
