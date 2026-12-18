@@ -613,4 +613,20 @@ describe('assembleSystemPrompt', () => {
       }
     }
   })
+
+  it('includes optional suggest_prompt guidance only for coordinator while keeping worker, monitor, and narrator free of it', () => {
+    const coord = assembleSystemPrompt({ role: 'coordinator', name: 'coordinator' })
+    expect(coord.fullText).toContain('suggest_prompt')
+    expect(coord.fullText).toMatch(
+      /swarm_wait[\s\S]{0,160}post_message[\s\S]{0,160}suggest_prompt/i,
+    )
+
+    for (const nonCoord of [
+      assembleSystemPrompt({ role: 'worker', name: 'alpha' }),
+      assembleSystemPrompt({ role: 'monitor', name: 'monitor' }),
+      assembleSystemPrompt({ role: 'narrator', name: 'narrator', overviewFile: '/tmp/view.json' }),
+    ]) {
+      expect(nonCoord.fullText).not.toContain('suggest_prompt')
+    }
+  })
 })

@@ -13,6 +13,7 @@ export interface RoleCapabilities {
   readonly coalescesWakes: boolean
   readonly canSwitchOwnModel: boolean
   readonly canSwitchManagedModels: boolean
+  readonly canSuggestPrompt: boolean
 }
 
 export interface RoleTargetMember {
@@ -35,6 +36,7 @@ export const ROLE_CAPABILITIES: Readonly<Record<SwarmMemberRole, RoleCapabilitie
     coalescesWakes: true,
     canSwitchOwnModel: true,
     canSwitchManagedModels: true,
+    canSuggestPrompt: true,
   },
   worker: {
     seesAllChannels: false,
@@ -48,6 +50,7 @@ export const ROLE_CAPABILITIES: Readonly<Record<SwarmMemberRole, RoleCapabilitie
     coalescesWakes: false,
     canSwitchOwnModel: true,
     canSwitchManagedModels: true,
+    canSuggestPrompt: false,
   },
   monitor: {
     seesAllChannels: true,
@@ -61,6 +64,7 @@ export const ROLE_CAPABILITIES: Readonly<Record<SwarmMemberRole, RoleCapabilitie
     coalescesWakes: false,
     canSwitchOwnModel: true,
     canSwitchManagedModels: false,
+    canSuggestPrompt: false,
   },
   narrator: {
     seesAllChannels: true,
@@ -74,6 +78,7 @@ export const ROLE_CAPABILITIES: Readonly<Record<SwarmMemberRole, RoleCapabilitie
     coalescesWakes: false,
     canSwitchOwnModel: true,
     canSwitchManagedModels: false,
+    canSuggestPrompt: false,
   },
 }
 
@@ -147,6 +152,11 @@ export function seesAllChannels(member: RoleTargetMember | null | undefined): bo
   if (member.sees_all_channels === true) return true
   if (Array.isArray(member.channels) && member.channels.includes('*')) return true
   return getRoleCapabilities(member).seesAllChannels
+}
+
+export function canSuggestPrompt(member: RoleTargetMember | null | undefined): boolean {
+  if (member === null || member === undefined) return false
+  return getRoleCapabilities(member).canSuggestPrompt
 }
 
 export function canSwitchMemberModel(

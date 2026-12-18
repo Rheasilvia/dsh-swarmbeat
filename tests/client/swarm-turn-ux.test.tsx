@@ -4,14 +4,19 @@ import { createElement, type ComponentProps, type ComponentType } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SwarmMemberView, SwarmProjectionSnapshot } from '@shared'
 import {
+  createPromptSuggestionDismissalStore,
+  en,
+  resolvePromptSuggestion,
   SwarmCommandCard,
   SwarmInputPlaceholder,
+  SwarmPromptFillButton,
   SwarmSessionSection,
   SwarmStatusBar,
   SwarmToolCard,
   SwarmTurnProcessView,
   SwarmTurnTailWaiting,
   SwarmTurnTriggerView,
+  zh,
 } from '@client/ui'
 import { SWARM_SCENARIO_FIXTURES } from '@fixtures/swarm-scenarios'
 import { expectNoA11yViolations } from './helpers/a11y-helper.ts'
@@ -978,5 +983,390 @@ describe('Swarm turn UX, tail waiting, and reactive input placeholder', () => {
     expect(statusText.nextElementSibling).toBe(elapsed)
 
     await expectNoA11yViolations(container)
+  })
+
+  it('resolves coordinator and post-[done] prompt suggestions with Escape dismissal and submit consumption state', () => {
+    expect(en['input.placeholder.suggestionHint']).toBeTruthy()
+    expect(en['input.placeholder.fillAction']).toBeTruthy()
+    expect(en['input.placeholder.fillActionLabel']).toBeTruthy()
+    expect(zh['input.placeholder.suggestionHint']).toBeTruthy()
+    expect(zh['input.placeholder.fillAction']).toBeTruthy()
+    expect(zh['input.placeholder.fillActionLabel']).toBeTruthy()
+
+    const store = createPromptSuggestionDismissalStore()
+    const base = makeActiveSnapshot({
+      head: 4,
+      finished: false,
+      prompt_suggestion: { text: 'Review @api test results', seq: 4 },
+    })
+
+    expect(resolvePromptSuggestion(base, store.getSession('s-1'))).toEqual({
+      text: 'Review @api test results',
+      origin: 'coordinator',
+      seq: 4,
+    })
+
+    const resolved = resolvePromptSuggestion(base, store.getSession('s-1'))!
+    store.dismiss('s-1', base, resolved)
+    expect(resolvePromptSuggestion(base, store.getSession('s-1'))).toBeNull()
+
+    const updatedTextSameSeq = makeActiveSnapshot({
+      head: 4,
+      finished: false,
+      prompt_suggestion: { text: 'Check @api diff instead', seq: 4 },
+    })
+    expect(resolvePromptSuggestion(updatedTextSameSeq, store.getSession('s-1'))).toEqual({
+      text: 'Check @api diff instead',
+      origin: 'coordinator',
+      seq: 4,
+    })
+
+    const advancedHead = makeActiveSnapshot({
+      head: 5,
+      finished: false,
+      prompt_suggestion: { text: 'Review @api test results', seq: 4 },
+    })
+    expect(resolvePromptSuggestion(advancedHead, store.getSession('s-1'))).toEqual({
+      text: 'Review @api test results',
+      origin: 'coordinator',
+      seq: 4,
+    })
+
+    const doneSnap = makeActiveSnapshot({
+      head: 8,
+      finished: true,
+      prompt_suggestion: { text: 'Run smoke tests before merging', seq: 8 },
+    })
+    expect(resolvePromptSuggestion(doneSnap, store.getSession('s-1'))).toEqual({
+      text: 'Run smoke tests before merging',
+      origin: 'post-done',
+      seq: 8,
+    })
+
+    store.consumeOnSubmit('s-1', doneSnap)
+    expect(resolvePromptSuggestion(doneSnap, store.getSession('s-1'))).toBeNull()
+    expect(
+      resolvePromptSuggestion(
+        makeActiveSnapshot({
+          head: 9,
+          finished: true,
+          prompt_suggestion: { text: 'Run smoke tests before merging', seq: 8 },
+        }),
+        store.getSession('s-1'),
+      ),
+    ).toBeNull()
+
+    const nextDoneSnap = makeActiveSnapshot({
+      head: 11,
+      finished: true,
+      prompt_suggestion: { text: 'Deploy staging preview', seq: 11 },
+    })
+    expect(resolvePromptSuggestion(nextDoneSnap, store.getSession('s-1'))).toEqual({
+      text: 'Deploy staging preview',
+      origin: 'post-done',
+      seq: 11,
+    })
+  })
+
+  it('renders single-line ghost prompt, Tab keycap, clean aria-labelledby accessible name, and clickable SwarmPromptFillButton passing axe', async () => {
+    const enT = createClientTranslator('en')
+    const zhT = createClientTranslator('zh')
+    const user = userEvent.setup()
+    const onFill = vi.fn()
+    const snapshot = makeActiveSnapshot({
+      head: 6,
+      finished: false,
+      prompt_suggestion: { text: 'Verify edge cases before merge', seq: 6 },
+    })
+
+    const { container, rerender } = render(
+      <main>
+        <div id="composer-ph-test" aria-hidden="true">
+          <SwarmInputPlaceholder snapshot={snapshot} t={enT} />
+        </div>
+        <textarea aria-labelledby="composer-ph-test" />
+        <SwarmPromptFillButton snapshot={snapshot} canAccept onFill={onFill} t={enT} />
+      </main>,
+    )
+
+    const placeholder = screen.getByTestId('swarm-input-placeholder')
+    expect(placeholder).toHaveAttribute('data-mode', 'suggestion')
+    expect(placeholder).toHaveAttribute('data-origin', 'coordinator')
+    expect(placeholder).toHaveAttribute('data-seq', '6')
+    expect(screen.getByTestId('swarm-input-suggestion-text')).toHaveTextContent(
+      'Verify edge cases before merge',
+    )
+    const textbox = screen.getByRole('textbox')
+    expect(textbox).toHaveAccessibleName(
+      'Verify edge cases before merge, Press Tab to fill suggestion',
+    )
+
+    const fillButton = screen.getByTestId('swarm-prompt-fill')
+    expect(fillButton).toHaveAccessibleName('Fill suggested prompt: Verify edge cases before merge')
+    await user.click(fillButton)
+    expect(onFill).toHaveBeenCalledWith('Verify edge cases before merge')
+
+    await expectNoA11yViolations(container)
+
+    const zhDoneSnap = makeActiveSnapshot({
+      head: 9,
+      finished: true,
+      prompt_suggestion: { text: '运行完整回归测试', seq: 9 },
+    })
+    rerender(
+      <main>
+        <div id="composer-ph-test" aria-hidden="true">
+          <SwarmInputPlaceholder snapshot={zhDoneSnap} t={zhT} />
+        </div>
+        <textarea aria-labelledby="composer-ph-test" />
+        <SwarmPromptFillButton snapshot={zhDoneSnap} canAccept={false} onFill={onFill} t={zhT} />
+      </main>,
+    )
+
+    expect(screen.getByTestId('swarm-input-placeholder')).toHaveAttribute(
+      'data-origin',
+      'post-done',
+    )
+    expect(screen.getByRole('textbox')).toHaveAccessibleName('运行完整回归测试, 按 Tab 填入建议')
+    expect(screen.queryByTestId('swarm-prompt-fill')).toBeNull()
+  })
+
+  it('wires composer Tab acceptance, IME/menu/Escape guards, post-[done] submit consumption, and toolbar click-fill slots', async () => {
+    let currentList: SessionListSnapshot = {
+      projectionsBySession: {
+        'sess-comp': {
+          values: {
+            agySwarm: makeActiveSnapshot({
+              head: 5,
+              finished: false,
+              prompt_suggestion: { text: 'Verify @api diff', seq: 5 },
+            }),
+          },
+        },
+      },
+    }
+    let currentInput: {
+      readonly draft: string
+      readonly attachmentIds: readonly string[]
+      readonly phase: 'plain' | 'adjudicating' | 'claimed' | 'submitting' | 'sending'
+    } = {
+      draft: '',
+      attachmentIds: [],
+      phase: 'plain',
+    }
+
+    const { registeredSlots, notifySessionList, disposeEffects } = applyClientPlugin({
+      getSessionList: () => currentList,
+    })
+
+    try {
+      const overlaySlot = registeredSlots.find(
+        (entry) =>
+          entry.descriptor.name === 'conversation.input.overlay' &&
+          entry.descriptor.id === 'swarmbeat-prompt-suggestion-keybind',
+      )
+      const leftSlot = registeredSlots.find(
+        (entry) =>
+          entry.descriptor.name === 'conversation.input.left' &&
+          entry.descriptor.id === 'swarmbeat-prompt-fill',
+      )
+      const findPlaceholderSlot = () =>
+        registeredSlots.find((entry) => entry.descriptor.name === 'conversation.input.placeholder')
+
+      expect(overlaySlot).toBeDefined()
+      expect(leftSlot).toBeDefined()
+      expect(findPlaceholderSlot()).toBeDefined()
+
+      const enT = createClientTranslator('en')
+      const setDraft = vi.fn()
+      const submit = vi.fn()
+      const inputActions = { setDraft, submit }
+      const useSessions = (selector: (list: SessionListSnapshot) => unknown) =>
+        selector(currentList)
+      const useInput = (selector: (input: typeof currentInput) => unknown) => selector(currentInput)
+
+      const renderComposer = () => {
+        const placeholderSlot = findPlaceholderSlot()
+        return (
+          <main>
+            <div data-composer-card="">
+              <div data-composer-overlay="">
+                {createElement(overlaySlot!.component, {
+                  sessionId: 'sess-comp',
+                  useSessions,
+                  useInput,
+                  inputActions,
+                  t: enT,
+                })}
+              </div>
+              <div data-input-scroll="">
+                {placeholderSlot !== undefined && (
+                  <div id="composer-ph-live" aria-hidden="true">
+                    {createElement(placeholderSlot.component, {
+                      sessionId: 'sess-comp',
+                      matched: { active: true },
+                      useSessions,
+                      t: enT,
+                    })}
+                  </div>
+                )}
+                <textarea
+                  data-composer-input=""
+                  aria-labelledby={placeholderSlot !== undefined ? 'composer-ph-live' : undefined}
+                  aria-label={placeholderSlot === undefined ? 'Message coordinator' : undefined}
+                />
+              </div>
+              <div>
+                {createElement(leftSlot!.component, {
+                  sessionId: 'sess-comp',
+                  useSessions,
+                  useInput,
+                  inputActions,
+                  t: enT,
+                })}
+              </div>
+            </div>
+            <button type="button" data-testid="after-composer">
+              Next control
+            </button>
+          </main>
+        )
+      }
+
+      const view = render(renderComposer())
+      const textbox = screen.getByRole('textbox')
+      const outsideBtn = screen.getByTestId('after-composer')
+
+      const dispatchComposerKey = (
+        target: Element,
+        key: string,
+        init: KeyboardEventInit & { readonly keyCode?: number; readonly prePrevent?: boolean } = {},
+      ) => {
+        const { keyCode, prePrevent, ...keyboardInit } = init
+        const event = new KeyboardEvent('keydown', {
+          key,
+          bubbles: true,
+          cancelable: true,
+          ...keyboardInit,
+        })
+        if (keyCode !== undefined) {
+          Object.defineProperty(event, 'keyCode', { value: keyCode })
+        }
+        if (prePrevent === true) {
+          event.preventDefault()
+        }
+        target.dispatchEvent(event)
+        return event
+      }
+
+      act(() => {
+        outsideBtn.focus()
+      })
+      expect(dispatchComposerKey(textbox, 'Tab').defaultPrevented).toBe(false)
+      expect(setDraft).not.toHaveBeenCalled()
+
+      act(() => {
+        textbox.focus()
+      })
+      expect(dispatchComposerKey(textbox, 'Tab', { shiftKey: true }).defaultPrevented).toBe(false)
+      expect(dispatchComposerKey(textbox, 'Tab', { ctrlKey: true }).defaultPrevented).toBe(false)
+      expect(dispatchComposerKey(textbox, 'Tab', { metaKey: true }).defaultPrevented).toBe(false)
+      expect(dispatchComposerKey(textbox, 'Tab', { altKey: true }).defaultPrevented).toBe(false)
+      expect(dispatchComposerKey(textbox, 'Tab', { isComposing: true }).defaultPrevented).toBe(
+        false,
+      )
+      expect(dispatchComposerKey(textbox, 'Tab', { keyCode: 229 }).defaultPrevented).toBe(false)
+      dispatchComposerKey(textbox, 'Tab', { prePrevent: true })
+      expect(setDraft).not.toHaveBeenCalled()
+
+      currentInput = { draft: '/swarmit', attachmentIds: [], phase: 'claimed' }
+      view.rerender(renderComposer())
+      expect(dispatchComposerKey(textbox, 'Tab').defaultPrevented).toBe(false)
+
+      currentInput = { draft: '', attachmentIds: ['att-1'], phase: 'plain' }
+      view.rerender(renderComposer())
+      expect(dispatchComposerKey(textbox, 'Tab').defaultPrevented).toBe(false)
+
+      currentInput = { draft: '', attachmentIds: [], phase: 'plain' }
+      view.rerender(renderComposer())
+
+      const tabEvent = dispatchComposerKey(textbox, 'Tab')
+      expect(tabEvent.defaultPrevented).toBe(true)
+      expect(setDraft).toHaveBeenCalledTimes(1)
+      expect(setDraft).toHaveBeenCalledWith('Verify @api diff')
+      expect(submit).not.toHaveBeenCalled()
+
+      await expectNoA11yViolations(view.container)
+
+      act(() => {
+        const escEvent = dispatchComposerKey(textbox, 'Escape')
+        expect(escEvent.defaultPrevented).toBe(true)
+      })
+      view.rerender(renderComposer())
+      expect(screen.queryByTestId('swarm-input-suggestion-text')).toBeNull()
+      expect(screen.queryByTestId('swarm-prompt-fill')).toBeNull()
+      expect(dispatchComposerKey(textbox, 'Tab').defaultPrevented).toBe(false)
+
+      currentList = {
+        projectionsBySession: {
+          'sess-comp': {
+            values: {
+              agySwarm: makeActiveSnapshot({
+                head: 6,
+                finished: false,
+                prompt_suggestion: { text: 'Verify @api diff', seq: 5 },
+              }),
+            },
+          },
+        },
+      }
+      act(() => {
+        notifySessionList()
+      })
+      view.rerender(renderComposer())
+      expect(screen.getByTestId('swarm-input-suggestion-text')).toHaveTextContent(
+        'Verify @api diff',
+      )
+
+      act(() => {
+        outsideBtn.focus()
+      })
+      const user = userEvent.setup()
+      await user.click(screen.getByTestId('swarm-prompt-fill'))
+      expect(setDraft).toHaveBeenLastCalledWith('Verify @api diff')
+      expect(document.activeElement).toBe(textbox)
+
+      currentList = {
+        projectionsBySession: {
+          'sess-comp': {
+            values: {
+              agySwarm: makeActiveSnapshot({
+                head: 9,
+                finished: true,
+                prompt_suggestion: { text: 'Run post-done check', seq: 9 },
+              }),
+            },
+          },
+        },
+      }
+      act(() => {
+        notifySessionList()
+      })
+      view.rerender(renderComposer())
+      expect(findPlaceholderSlot()).toBeDefined()
+      expect(screen.getByTestId('swarm-input-placeholder')).toHaveAttribute(
+        'data-origin',
+        'post-done',
+      )
+
+      currentInput = { draft: 'Run post-done check', attachmentIds: [], phase: 'sending' }
+      view.rerender(renderComposer())
+      currentInput = { draft: '', attachmentIds: [], phase: 'plain' }
+      view.rerender(renderComposer())
+      expect(findPlaceholderSlot()).toBeUndefined()
+      expect(screen.queryByTestId('swarm-prompt-fill')).toBeNull()
+    } finally {
+      disposeEffects()
+    }
   })
 })

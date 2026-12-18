@@ -8,7 +8,9 @@ import {
   type RuntimeMemberRecord,
   type SwarmChannelInfo,
   type SwarmMemberPhase,
+  type SwarmMemberRecord,
   type SwarmMemberRole,
+  type SwarmPromptSuggestionView,
   type SwarmStatusSnapshot,
   type SwarmWakeMode,
   type WorkspaceDescriptor,
@@ -183,6 +185,21 @@ export interface ChannelSubscriptionInput {
   readonly by?: string
 }
 
+export interface ChannelArchiveInput {
+  readonly name: string
+  readonly by?: string
+}
+
+export interface ValidatedPostOutput {
+  readonly body: string
+  readonly channel: string
+}
+
+export interface DetailedMemberTransition {
+  readonly member: SwarmMemberRecord
+  readonly unlockedBoardTools: boolean
+}
+
 export interface ValidatePostInput {
   readonly agent: string
   readonly text: string
@@ -194,6 +211,7 @@ export interface BoardReadView {
   readonly swarmId: string
   readonly title: string
   readonly finished: boolean
+  readonly promptSuggestion: SwarmPromptSuggestionView | null
   readonly createdAt: string
   readonly head: number
   readonly records: readonly BoardRecord[]

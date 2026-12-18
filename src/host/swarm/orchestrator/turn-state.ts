@@ -3,13 +3,20 @@ import {
   buildHeadHookNotice,
   getRoleCapabilities,
   isCoordinatorMember,
-  SWARM_SILENT_USER_WAIT_REMINDER,
-  SWARM_SILENT_USER_WAIT_REMINDER_MARKER,
   type SwarmMemberRecord,
 } from '@shared'
 import type { SettleTurnResult, StopCheckResult, WakeEngine } from '@host/wake'
-import { isCoordinatorSilentOnUnaddressed, shouldTrackUnaddressedWorkerPost } from './helpers.ts'
-import type { SwarmWaitDeferredResult, SwarmWaitResult } from './tool-outcomes.ts'
+import {
+  buildDeferredWaitResult,
+  isCoordinatorSilentOnUnaddressed,
+  recordMemberTurnEnd,
+  shouldTrackUnaddressedWorkerPost,
+} from './helpers.ts'
+import {
+  applyCoordinatorSuggestPrompt,
+  resolveCoordinatorSuggestPrompt,
+} from './prompt-suggestion.ts'
+import type { SwarmWaitResult } from './tool-outcomes.ts'
 
 export interface TurnStartOptions {
   readonly userInitiated?: boolean
@@ -41,6 +48,7 @@ interface MemberTurnState {
   selfModelSwitch: boolean
   deferredPark: boolean
   deferredMentionsOnly: boolean
+  deferredSuggestPrompt: string | null
   unaddressedPostSeq: number | null
   unaddressedPostWarnedSeq: number | null
 }
@@ -55,6 +63,7 @@ function emptyTurnState(options: TurnStartOptions = {}): MemberTurnState {
     selfModelSwitch: false,
     deferredPark: false,
     deferredMentionsOnly: true,
+    deferredSuggestPrompt: null,
     unaddressedPostSeq: null,
     unaddressedPostWarnedSeq: null,
   }
@@ -72,25 +81,20 @@ export function isBoardWakeTriggerBatch(messages: readonly PreStepMessage[]): bo
   return hasBoardWake && !hasNonBoardWake
 }
 
-export function buildDeferredWaitResult(): SwarmWaitDeferredResult {
-  return {
-    ok: true as const,
-    parked: false as const,
-    deferred: true as const,
-    reminder: SWARM_SILENT_USER_WAIT_REMINDER,
-    text: SWARM_SILENT_USER_WAIT_REMINDER,
-    marker: SWARM_SILENT_USER_WAIT_REMINDER_MARKER,
-    note: SWARM_SILENT_USER_WAIT_REMINDER,
-  }
-}
+export { buildDeferredWaitResult, recordMemberTurnEnd }
 
 export function executeSwarmWait(
   deps: { readonly board: Board; readonly wake: WakeEngine; readonly turnState: TurnStateTracker },
   actor: SwarmMemberRecord,
-  input: { readonly since: number; readonly mentions_only?: boolean | undefined },
+  input: {
+    readonly since: number
+    readonly mentions_only?: boolean | undefined
+    readonly suggest_prompt?: string | null | undefined
+  },
 ): SwarmWaitResult {
+  const suggestedPrompt = resolveCoordinatorSuggestPrompt(actor, input.suggest_prompt)
   if (deps.turnState.shouldDeferCoordinatorWait(actor)) {
-    deps.turnState.markDeferredPark(actor.name, input.mentions_only !== false)
+    deps.turnState.markDeferredPark(actor.name, input.mentions_only !== false, suggestedPrompt)
     return buildDeferredWaitResult()
   }
   if (
@@ -115,7 +119,14 @@ export function executeSwarmWait(
     bypassWaitCheck: deps.turnState.hasSelfModelSwitch(actor.name),
   })
   if (result.parked) {
+    const deferredPrompt = deps.turnState.deferredParkOf(actor.name).suggestPrompt
     deps.turnState.clearDeferredPark(actor.name)
+    applyCoordinatorSuggestPrompt(
+      deps.board,
+      actor,
+      suggestedPrompt ?? deferredPrompt,
+      deps.board.head,
+    )
   }
   return {
     ok: true as const,
@@ -185,24 +196,33 @@ export class TurnStateTracker {
     )
   }
 
-  markDeferredPark(memberName: string, mentionsOnly: boolean): void {
+  markDeferredPark(memberName: string, mentionsOnly: boolean, suggestPrompt?: string): void {
     const state = this.ensure(memberName)
     state.deferredPark = true
     state.deferredMentionsOnly = mentionsOnly
+    if (suggestPrompt !== undefined) {
+      state.deferredSuggestPrompt = suggestPrompt
+    }
   }
 
   clearDeferredPark(memberName: string): void {
     const state = this.states.get(memberName.toLowerCase())
     if (state !== undefined) {
       state.deferredPark = false
+      state.deferredSuggestPrompt = null
     }
   }
 
-  deferredParkOf(memberName: string): { readonly active: boolean; readonly mentionsOnly: boolean } {
+  deferredParkOf(memberName: string): {
+    readonly active: boolean
+    readonly mentionsOnly: boolean
+    readonly suggestPrompt: string | null
+  } {
     const state = this.states.get(memberName.toLowerCase())
     return {
       active: state?.deferredPark === true,
       mentionsOnly: state?.deferredMentionsOnly !== false,
+      suggestPrompt: state?.deferredSuggestPrompt ?? null,
     }
   }
 
@@ -319,6 +339,9 @@ export class TurnStateTracker {
         ? { deferredPark: true, deferredMentionsOnly: deferred.mentionsOnly }
         : {}),
     })
+    if (settled.action === 'parked') {
+      applyCoordinatorSuggestPrompt(deps.board, current, deferred.suggestPrompt, deps.board.head)
+    }
     if (settled.action !== 'woke') {
       this.clearDeferredPark(memberName)
     }
@@ -359,21 +382,4 @@ export class TurnStateTracker {
     }
     return { allow: true }
   }
-}
-
-export function recordMemberTurnEnd(
-  board: Board,
-  closed: boolean,
-  memberName: string,
-  lastTurnEnd: number,
-): void {
-  if (closed || !Number.isSafeInteger(lastTurnEnd) || lastTurnEnd < 0) {
-    return
-  }
-  const existing = board.member(memberName)
-  if (existing === null) return
-  if (existing.dsh_last_turn_end !== undefined && lastTurnEnd <= existing.dsh_last_turn_end) {
-    return
-  }
-  board.updateMemberMetadata(memberName, { dsh_last_turn_end: lastTurnEnd })
 }

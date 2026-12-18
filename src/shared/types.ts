@@ -81,6 +81,7 @@ export interface RuntimeStateFile {
   readonly created_at: string
   readonly finished: boolean
   readonly members: Readonly<Record<string, RuntimeMemberRecord>>
+  readonly prompt_suggestion?: SwarmPromptSuggestionView | null
 }
 
 export interface SwarmMemberRecord extends NativeMemberRecord, RuntimeMemberRecord {
@@ -212,6 +213,11 @@ export interface SwarmLatestPostSummary {
   readonly preview: string
 }
 
+export interface SwarmPromptSuggestionView {
+  readonly text: string
+  readonly seq: number
+}
+
 export interface SwarmProjectionSnapshot {
   readonly swarmId: string
   readonly title: string
@@ -221,6 +227,7 @@ export interface SwarmProjectionSnapshot {
   readonly members: readonly SwarmMemberView[]
   readonly channels: readonly SwarmChannelInfo[]
   readonly latest_post?: SwarmLatestPostSummary | null
+  readonly prompt_suggestion?: SwarmPromptSuggestionView | null
 }
 
 export interface SwarmModelDescriptor {

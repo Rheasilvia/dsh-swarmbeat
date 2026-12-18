@@ -21,7 +21,22 @@ export { SwarmLegacyWakeBubble } from './features/chat/SwarmLegacyWakeBubble.tsx
 export { SwarmTurnTriggerView } from './features/chat/SwarmTurnTriggerView.tsx'
 export { SwarmTurnProcessView } from './features/chat/SwarmTurnProcessView.tsx'
 export { SwarmTurnTailWaiting } from './features/chat/SwarmTurnTailWaiting.tsx'
-export { SwarmInputPlaceholder } from './features/session/SwarmInputPlaceholder.tsx'
+export {
+  SwarmInputPlaceholder,
+  type SwarmInputPlaceholderProps,
+} from './features/session/SwarmInputPlaceholder.tsx'
+export {
+  SwarmPromptFillButton,
+  type SwarmPromptFillButtonProps,
+} from './features/session/SwarmPromptFillButton.tsx'
+export {
+  createPromptSuggestionDismissalStore,
+  resolvePromptSuggestion,
+  type PromptSuggestionDismissalStore,
+  type PromptSuggestionOrigin,
+  type PromptSuggestionSessionDismissal,
+  type ResolvedPromptSuggestion,
+} from './domain/prompt-suggestion.ts'
 export { SwarmSessionSection } from './features/session/SwarmSessionSection.tsx'
 export {
   SwarmSettingsPopover,

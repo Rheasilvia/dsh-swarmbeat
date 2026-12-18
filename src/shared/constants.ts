@@ -4,6 +4,7 @@ export const SWARM_MAX_LIVE_WORKERS_MIN = 1
 export const SWARM_MAX_LIVE_WORKERS_MAX = 32
 export const SWARM_MAX_LIVE_WORKERS_DEFAULT = 8
 export const SWARM_TITLE_MAX_CHARS = 120
+export const SWARM_PROMPT_SUGGESTION_MAX_CHARS = 240
 export const SWARM_TOPIC_MAX_BYTES = 1024
 
 export const SWARM_MEMBER_ROLES = ['coordinator', 'worker', 'monitor', 'narrator'] as const

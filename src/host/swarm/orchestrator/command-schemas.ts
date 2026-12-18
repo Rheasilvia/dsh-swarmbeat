@@ -17,6 +17,7 @@ export const PostMessageArgsSchema = z.object({
     (value) => (typeof value === 'string' && value.length === 0 ? null : value),
     z.string().nullable().optional(),
   ),
+  suggest_prompt: z.string().nullable().optional(),
 })
 
 export const ReadBoardArgsSchema = z.object({
@@ -28,6 +29,7 @@ export const ReadBoardArgsSchema = z.object({
     (value) => (typeof value === 'string' && value.length === 0 ? null : value),
     z.string().nullable().optional(),
   ),
+  suggest_prompt: z.string().nullable().optional(),
 })
 
 export const SwarmWaitArgsSchema = z.object({
@@ -36,6 +38,7 @@ export const SwarmWaitArgsSchema = z.object({
     .finite()
     .nonnegative('swarm_wait requires since: the highest board sequence number you have read'),
   mentions_only: z.boolean().optional(),
+  suggest_prompt: z.string().nullable().optional(),
 })
 
 export const SwarmActionNameSchema = z.enum(SWARM_ACTION_NAMES)

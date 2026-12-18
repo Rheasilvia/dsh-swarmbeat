@@ -12,6 +12,7 @@ import {
   buildModelSwitchNotice,
   buildQuotaWarningNotice,
   buildRestartRecoveryNotice,
+  canSuggestPrompt,
   canSwitchMemberModel,
   DecoratedBoardMessageSchema,
   deriveForkSourceState,
@@ -38,6 +39,7 @@ import {
   normalizeLegacyMemberRole,
   normalizeMemberPhase,
   normalizeMemberStatus,
+  normalizePromptSuggestionText,
   NullableSwarmProjectionSnapshotSchema,
   parseCanonicalMemberRole,
   parseMentions,
@@ -59,6 +61,7 @@ import {
   SWARM_MEMBER_STATES,
   SWARM_PLUGIN_CONFIG_DEFAULTS,
   SWARM_PRIMARY_COMMAND,
+  SWARM_PROMPT_SUGGESTION_MAX_CHARS,
   SWARM_REGISTERED_COMMANDS,
   SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE,
   SWARM_SETTINGS_SUBCOMMAND,
@@ -70,6 +73,7 @@ import {
   SwarmGraphSnapshotSchema,
   SwarmOverviewViewSchema,
   SwarmProjectionSnapshotSchema,
+  SwarmPromptSuggestionViewSchema,
   SwarmSseFrameSchema,
   SwarmStateEventRecordSchema,
   WorkspaceDescriptorSchema,
@@ -82,6 +86,7 @@ import {
   type SwarmDisplayCommand,
   type SwarmMemberRecord,
   type SwarmMemberRole,
+  type SwarmPromptSuggestionView,
   type SwarmRegisteredCommand,
   type SwarmWorkspaceMode,
 } from '@shared'
@@ -1251,5 +1256,64 @@ describe('protocol package', () => {
     const legacyWs = parsed.workstreams[2]!
     expect('owners' in legacyWs).toBe(false)
     expect(legacyWs.owners).toBeUndefined()
+  })
+
+  it('scopes canSuggestPrompt to coordinator and validates/sanitizes prompt_suggestion wire snapshots', () => {
+    expect(SWARM_PROMPT_SUGGESTION_MAX_CHARS).toBe(240)
+    expect(ROLE_CAPABILITIES.coordinator.canSuggestPrompt).toBe(true)
+    expect(ROLE_CAPABILITIES.worker.canSuggestPrompt).toBe(false)
+    expect(ROLE_CAPABILITIES.monitor.canSuggestPrompt).toBe(false)
+    expect(ROLE_CAPABILITIES.narrator.canSuggestPrompt).toBe(false)
+
+    expect(canSuggestPrompt({ name: 'coordinator', role: 'coordinator' })).toBe(true)
+    expect(canSuggestPrompt({ name: 'alpha', role: 'worker' })).toBe(false)
+    expect(canSuggestPrompt({ name: 'monitor', role: 'monitor' })).toBe(false)
+    expect(canSuggestPrompt({ name: 'narrator', role: 'narrator' })).toBe(false)
+    expect(canSuggestPrompt({ name: 'narrator', role: 'worker' })).toBe(false)
+    expect(canSuggestPrompt(null)).toBe(false)
+    expect(canSuggestPrompt(undefined)).toBe(false)
+
+    expect(normalizePromptSuggestionText('  Ask   @api\nabout\tstatus  ')).toBe(
+      'Ask @api about status',
+    )
+    expect(normalizePromptSuggestionText('   \n\t  ')).toBeUndefined()
+    expect(normalizePromptSuggestionText(null)).toBeUndefined()
+    expect(normalizePromptSuggestionText('x'.repeat(280))).toBe('x'.repeat(240))
+
+    const normalizedView: SwarmPromptSuggestionView = SwarmPromptSuggestionViewSchema.parse({
+      text: '  Review\n\t@api   patch  ',
+      seq: 7,
+    })
+    expect(normalizedView).toEqual({ text: 'Review @api patch', seq: 7 })
+    expect(SwarmPromptSuggestionViewSchema.safeParse({ text: '  \n ', seq: 1 }).success).toBe(false)
+    expect(SwarmPromptSuggestionViewSchema.safeParse({ text: 'ok', seq: -1 }).success).toBe(false)
+    expect(SwarmPromptSuggestionViewSchema.safeParse({ text: 'ok', seq: 1.5 }).success).toBe(false)
+
+    const baseSnapshot = {
+      swarmId: 'swarm-ps',
+      title: 'Suggestions',
+      head: 5,
+      finished: false,
+      counts: { members: 1, live: 1, waiting: 1, working: 0, killed: 0 },
+      members: [],
+      channels: [],
+    }
+    const historical = SwarmProjectionSnapshotSchema.parse(baseSnapshot)
+    expect(Object.hasOwn(historical, 'prompt_suggestion')).toBe(false)
+
+    const nullable = SwarmProjectionSnapshotSchema.parse({
+      ...baseSnapshot,
+      prompt_suggestion: null,
+    })
+    expect(nullable.prompt_suggestion).toBeNull()
+
+    const withSuggestion = SwarmProjectionSnapshotSchema.parse({
+      ...baseSnapshot,
+      prompt_suggestion: { text: `  Check\n${'a'.repeat(260)}`, seq: 5 },
+    })
+    expect(withSuggestion.prompt_suggestion).toEqual({
+      text: `Check ${'a'.repeat(234)}`,
+      seq: 5,
+    })
   })
 })

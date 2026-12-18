@@ -1,5 +1,10 @@
 import { z } from 'zod'
-import { SWARM_MEMBER_ROLES, SWARM_MEMBER_STATES, SWARM_WORKSPACE_MODES } from './constants.ts'
+import {
+  SWARM_MEMBER_ROLES,
+  SWARM_MEMBER_STATES,
+  SWARM_PROMPT_SUGGESTION_MAX_CHARS,
+  SWARM_WORKSPACE_MODES,
+} from './constants.ts'
 import type {
   DecoratedBoardMessage,
   SwarmChannelInfo,
@@ -9,6 +14,7 @@ import type {
   SwarmLatestPostSummary,
   SwarmMemberView,
   SwarmProjectionSnapshot,
+  SwarmPromptSuggestionView,
   WorkspaceDescriptor,
 } from './types.ts'
 import { SwarmOverviewViewSchema, type SwarmOverviewView } from './view-schema.ts'
@@ -145,6 +151,30 @@ export const SwarmLatestPostSummarySchema: z.ZodType<SwarmLatestPostSummary> = z
   preview: z.string(),
 })
 
+function replaceControlCharsWithSpace(raw: string): string {
+  let out = ''
+  for (const ch of raw) {
+    const code = ch.codePointAt(0) ?? 0
+    out += code <= 0x1f || code === 0x7f ? ' ' : ch
+  }
+  return out
+}
+
+export function normalizePromptSuggestionText(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const singleLine = replaceControlCharsWithSpace(raw).replace(/\s+/gu, ' ').trim()
+  if (singleLine.length === 0) return undefined
+  return singleLine.slice(0, SWARM_PROMPT_SUGGESTION_MAX_CHARS).trimEnd()
+}
+
+export const SwarmPromptSuggestionViewSchema: z.ZodType<SwarmPromptSuggestionView> = z.object({
+  text: z.preprocess(
+    (value) => normalizePromptSuggestionText(value) ?? '',
+    z.string().min(1).max(SWARM_PROMPT_SUGGESTION_MAX_CHARS),
+  ),
+  seq: z.number().int().min(0),
+})
+
 export const SwarmProjectionSnapshotSchema: z.ZodType<SwarmProjectionSnapshot> = z
   .object({
     swarmId: z.string(),
@@ -161,6 +191,7 @@ export const SwarmProjectionSnapshotSchema: z.ZodType<SwarmProjectionSnapshot> =
     members: z.array(SwarmMemberViewSchema),
     channels: z.array(SwarmChannelInfoSchema),
     latest_post: SwarmLatestPostSummarySchema.nullable().optional(),
+    prompt_suggestion: SwarmPromptSuggestionViewSchema.nullable().optional(),
   })
   .transform((value): SwarmProjectionSnapshot => ({
     swarmId: value.swarmId,
@@ -171,6 +202,9 @@ export const SwarmProjectionSnapshotSchema: z.ZodType<SwarmProjectionSnapshot> =
     members: value.members,
     channels: value.channels,
     ...(value.latest_post !== undefined ? { latest_post: value.latest_post } : {}),
+    ...(value.prompt_suggestion !== undefined
+      ? { prompt_suggestion: value.prompt_suggestion }
+      : {}),
   }))
 
 export const NullableSwarmProjectionSnapshotSchema: z.ZodType<SwarmProjectionSnapshot | null> =

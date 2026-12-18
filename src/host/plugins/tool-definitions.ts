@@ -196,6 +196,7 @@ export function buildSwarmToolsForMember(
   memberName: string,
   options: BuildSwarmToolsOptions = {},
 ): MemberToolSet {
+  const isCoordinator = memberName === 'coordinator'
   const channelsEnabled = options.channels !== false
   const actionNames = channelsEnabled
     ? SWARM_ACTION_NAMES
@@ -209,10 +210,9 @@ export function buildSwarmToolsForMember(
         type: 'string',
         required: true,
         enum: actionNames,
-        description:
-          memberName === 'coordinator'
-            ? `Swarm action to perform. During /${SWARM_PRIMARY_COMMAND}, use add to launch a task worker (or check status on reopened rounds before reassigning an existing owner via post_message @name); never poll status while waiting.`
-            : 'Swarm action to perform.',
+        description: isCoordinator
+          ? `Swarm action to perform. During /${SWARM_PRIMARY_COMMAND}, use add to launch a task worker (or check status on reopened rounds before reassigning an existing owner via post_message @name); never poll status while waiting.`
+          : 'Swarm action to perform.',
       },
       name: { type: 'string', description: 'Worker or group name.' },
       brief: {
@@ -278,6 +278,15 @@ export function buildSwarmToolsForMember(
             channel: { type: 'string' as const, description: 'Optional target channel name.' },
           }
         : {}),
+      ...(isCoordinator
+        ? {
+            suggest_prompt: {
+              type: 'string' as const,
+              description:
+                'Optional concise single-line follow-up prompt from the user perspective when closing with an unaddressed [done].',
+            },
+          }
+        : {}),
     },
     output: GENERIC_JSON_OUTPUT,
     execute: async (args) => {
@@ -327,6 +336,15 @@ export function buildSwarmToolsForMember(
           ? 'Whether to wake only on mentions/channel posts.'
           : 'Whether to wake only on mentions.',
       },
+      ...(isCoordinator
+        ? {
+            suggest_prompt: {
+              type: 'string' as const,
+              description:
+                'Optional concise single-line follow-up prompt from the user perspective while parked.',
+            },
+          }
+        : {}),
     },
     output: GENERIC_JSON_OUTPUT,
     execute: async (args, exec: ToolRunContext) => {
