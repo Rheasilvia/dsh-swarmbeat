@@ -1,0 +1,149 @@
+.pipAnchored,
+.pipChip {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 40;
+  max-width: calc(100% - 24px);
+  border: 1px solid var(--swarm-border-3);
+  background: var(--swarm-surface-2);
+  color: var(--swarm-label-1);
+  box-shadow: var(--dsw-elevation-panel, 0 12px 32px #0004);
+  box-sizing: border-box;
+}
+
+.pipAnchored {
+  width: var(--pip-w, 380px);
+  height: var(--pip-h, 286px);
+  transform: translate3d(var(--pip-x, 0px), var(--pip-y, 0px), 0);
+  border-radius: var(--swarm-radius-xl);
+  overflow: hidden;
+}
+
+.pipAnchored[data-compact='true'] {
+  max-height: min(320px, calc(100% - 24px));
+}
+
+.dragHandleBar {
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 8px;
+  background: var(--swarm-surface-platform);
+  border-bottom: 1px solid var(--swarm-border-1);
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+
+.dragHandleBar:active {
+  cursor: grabbing;
+}
+
+.dragGrip {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--swarm-label-2);
+  white-space: nowrap;
+}
+
+.pipActions {
+  gap: 3px;
+}
+
+.pipBtn,
+.pipDockBtn {
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 2px 6px;
+  border-radius: var(--swarm-radius-sm);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.pipBtn {
+  border: 1px solid var(--swarm-border-2);
+  background: var(--swarm-surface-2);
+  color: var(--swarm-label-1);
+}
+
+.pipBtn:hover {
+  background: var(--swarm-hover);
+}
+
+.pipDockBtn {
+  border: 1px solid var(--swarm-accent);
+  background: var(--swarm-accent-bg);
+  color: var(--swarm-accent);
+}
+
+.pipDockBtn:hover {
+  background: var(--swarm-hover-accent);
+}
+
+.pipBody {
+  position: relative;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.pipBody iframe {
+  min-height: 0;
+}
+
+.iframeShield {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  background: transparent;
+  pointer-events: none;
+}
+
+.pipAnchored[data-manipulating='true'] .iframeShield {
+  pointer-events: auto;
+}
+
+.resizeGripBL,
+.resizeGripBR {
+  position: absolute;
+  bottom: 0;
+  width: 16px;
+  height: 16px;
+  z-index: 5;
+  touch-action: none;
+  opacity: 0.7;
+  background: linear-gradient(315deg, var(--swarm-accent) 0 32%, transparent 33%);
+}
+
+.resizeGripBL {
+  left: 0;
+  cursor: nesw-resize;
+  transform: scaleX(-1);
+}
+
+.resizeGripBR {
+  right: 0;
+  cursor: nwse-resize;
+}
+
+.pipChip {
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 999px;
+}
+
+.chipTitle {
+  max-width: 160px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.chipCount {
+  padding: 1px 6px;
+  font-size: 10.5px;
+  font-weight: 600;
+  background: var(--swarm-surface-platform);
+  color: var(--swarm-label-2);
+}

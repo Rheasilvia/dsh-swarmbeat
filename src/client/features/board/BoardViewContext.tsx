@@ -47,6 +47,7 @@ export interface BoardViewActions {
   readonly toggleStageLive: () => void
   readonly setStageMediaPlaying: (artifactId: string, playing: boolean) => void
   readonly openStageArtifact: (artifactId: string) => void
+  readonly popOutStageToPip: () => void
   readonly onOpenWorkerChat?: (member: SwarmMemberView) => void
 }
 
@@ -65,6 +66,14 @@ export function BoardViewProvider({ state, actions, children }: BoardViewProvide
       <BoardStateContext.Provider value={state}>{children}</BoardStateContext.Provider>
     </BoardActionsContext.Provider>
   )
+}
+
+export function useOptionalBoardState(): BoardViewState | null {
+  return useContext(BoardStateContext)
+}
+
+export function useOptionalBoardActions(): BoardViewActions | null {
+  return useContext(BoardActionsContext)
 }
 
 export function useBoardState(): BoardViewState {

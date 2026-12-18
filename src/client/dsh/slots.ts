@@ -51,6 +51,7 @@ export interface OpenSwarmBoardHandler {
 
 export interface OpenSwarmSurfaceHandlers {
   openBoard: (swarmId: string) => void
+  openBoardStage: (swarmId: string, artifactId?: string) => void
   openWorkerChat: (member: SwarmMemberView) => void
 }
 

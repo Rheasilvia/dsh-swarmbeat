@@ -98,3 +98,21 @@
 .actionLink {
   text-decoration: none;
 }
+
+.emptyActions {
+  justify-content: flex-end;
+}
+
+.root[data-compact='true'] {
+  padding: 6px 8px;
+  gap: 6px;
+}
+
+.root[data-compact='true'] .frame,
+.root[data-compact='true'] .mediaWrap {
+  min-height: 0;
+}
+
+.root[data-compact='true'] .mediaWrap {
+  padding: 8px;
+}

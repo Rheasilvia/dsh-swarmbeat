@@ -14,6 +14,7 @@ export {
   type BoardStreamObserver,
   type BoardSyncState,
   type BoardSyncStore,
+  type BoardTabRequest,
   type BoardTransport,
   type EventSourceLike,
   type SwarmBoardViewTab,

@@ -1,11 +1,28 @@
-export { useResolvedUiPreferences, useUiPreferences } from './hooks/useUiPreferences.ts'
 export {
+  useResolvedUiPreferences,
+  useStageSwarmRuntime,
+  useUiPreferences,
+} from './hooks/useUiPreferences.ts'
+export {
+  clampStagePipGeometry,
+  createDefaultStageRuntime,
   createMemoryStorageAdapter,
   createUiPreferencesStore,
   createVersionedStorageStore,
+  DEFAULT_PIP_GEOMETRY,
+  DEFAULT_STAGE_UI_PREFERENCES,
+  MAX_PIP_HEIGHT,
+  MAX_PIP_WIDTH,
+  MIN_PIP_HEIGHT,
+  MIN_PIP_WIDTH,
   UI_PREFS_STORAGE_KEY,
   type GraphViewMode,
+  type StageHostMode,
+  type StagePipGeometry,
+  type StageSwarmRuntime,
+  type StageUiPreferences,
   type StorageAdapter,
+  type UiPreferences,
   type UiPreferencesStore,
   type VersionedStorageStore,
 } from './state/preferences/index.ts'

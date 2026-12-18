@@ -1,21 +1,41 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { useEffect, useId, useRef, type KeyboardEvent } from 'react'
-import { isAllowedStageLoopbackUrl, normalizeStageLoopbackUrl } from '@shared'
+import { useId, useRef, type KeyboardEvent } from 'react'
+import {
+  isAllowedStageLoopbackUrl,
+  normalizeStageLoopbackUrl,
+  type StageSnapshot,
+  type SwarmProjectionSnapshot,
+} from '@shared'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import { resolveMemberDisplayRole } from '@client/domain/member-display'
 import { MemberIdentityTag } from '@client/components/MemberAvatar'
 import { cx } from '@client/components/class-names'
 import primitives from '@client/components/primitives.module.css'
 import tokensCss from '@client/components/tokens.module.css'
-import { useBoardActions, useBoardState } from './BoardViewContext.tsx'
+import { useOptionalBoardActions, useOptionalBoardState } from './BoardViewContext.tsx'
 import { StageMediaSlot } from './StageMediaSlot.tsx'
 import overviewCss from './SwarmOverviewPane.module.css'
 import css from './SwarmStagePane.module.css'
 import { buildStageContentUrl } from './stage-content-url.ts'
+import type { StageSelectionState } from './stage-state.ts'
+
+export interface SwarmStagePaneModel {
+  readonly snapshot: SwarmProjectionSnapshot
+  readonly stage: StageSnapshot
+  readonly stageSelection: StageSelectionState
+  readonly knownSeqs: ReadonlySet<number>
+  readonly selectStageArtifact: (artifactId: string) => void
+  readonly toggleStageLive: () => void
+  readonly setStageMediaPlaying: (artifactId: string, playing: boolean) => void
+  readonly jumpSeq?: (seq: number) => void
+}
 
 export interface SwarmStagePaneProps {
   readonly t: Translate<SwarmLocaleKey>
-  readonly fetchImpl?: typeof fetch
+  readonly fetchImpl?: typeof fetch | undefined
+  readonly stageModel?: SwarmStagePaneModel | undefined
+  readonly compact?: boolean | undefined
+  readonly onPopOutToPip?: (() => void) | undefined
 }
 
 function fileBasename(target: string): string {
@@ -24,37 +44,72 @@ function fileBasename(target: string): string {
   return idx >= 0 ? clean.slice(idx + 1) : clean
 }
 
-export function SwarmStagePane({ t, fetchImpl }: SwarmStagePaneProps) {
-  const { snapshot, knownSeqs, stage, stageSelection } = useBoardState()
-  const { jumpSeq, selectStageArtifact, setStageMediaPlaying, toggleStageLive } = useBoardActions()
+export function SwarmStagePane({
+  t,
+  fetchImpl,
+  stageModel,
+  compact = false,
+  onPopOutToPip,
+}: SwarmStagePaneProps) {
+  const boardState = useOptionalBoardState()
+  const boardActions = useOptionalBoardActions()
   const baseId = useId()
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({})
-  const playingIdRef = useRef<string | null>(stageSelection.playingArtifactId)
-  const setMediaPlayingRef = useRef(setStageMediaPlaying)
 
-  useEffect(() => {
-    playingIdRef.current = stageSelection.playingArtifactId
-    setMediaPlayingRef.current = setStageMediaPlaying
-  })
+  const resolvedState = stageModel ?? boardState
+  const resolvedActions = stageModel ?? boardActions
+  if (resolvedState === null || resolvedActions === null) {
+    throw new Error('Missing SwarmStagePane context')
+  }
 
-  useEffect(
-    () => () => {
-      if (playingIdRef.current !== null) {
-        setMediaPlayingRef.current(playingIdRef.current, false)
-      }
-    },
-    [],
+  const { snapshot, knownSeqs, stage, stageSelection } = resolvedState
+  const { selectStageArtifact, setStageMediaPlaying, toggleStageLive } = resolvedActions
+  const jumpSeq = resolvedActions.jumpSeq
+
+  const pillBtn = cx(
+    primitives['pill'],
+    primitives['tabular'],
+    primitives['focusRing'],
+    overviewCss['subCardActionBtn'],
   )
+
+  const popOutButton =
+    onPopOutToPip !== undefined ? (
+      <button
+        type="button"
+        data-testid="swarm-stage-pop-out"
+        className={pillBtn}
+        onClick={onPopOutToPip}
+      >
+        {t('stage.popOutToPip')}
+      </button>
+    ) : null
 
   if (stage.artifacts.length === 0) {
     return (
-      <output
-        className={cx(tokensCss['swarmTokens'], primitives['emptyBox'])}
-        data-testid="swarm-stage-empty"
+      <div
+        data-testid="swarm-stage-pane"
+        data-compact={compact ? 'true' : undefined}
+        className={cx(
+          tokensCss['swarmTokens'],
+          primitives['col'],
+          primitives['minW0'],
+          css['root'],
+        )}
       >
-        <div>{t('stage.emptyTitle')}</div>
-        <div>{t('stage.emptyHint')}</div>
-      </output>
+        {popOutButton !== null ? (
+          <div className={cx(primitives['rowWrap'], primitives['shrink0'], css['emptyActions'])}>
+            {popOutButton}
+          </div>
+        ) : null}
+        <output
+          className={cx(tokensCss['swarmTokens'], primitives['emptyBox'])}
+          data-testid="swarm-stage-empty"
+        >
+          <div>{t('stage.emptyTitle')}</div>
+          <div>{t('stage.emptyHint')}</div>
+        </output>
+      </div>
     )
   }
 
@@ -67,12 +122,6 @@ export function SwarmStagePane({ t, fetchImpl }: SwarmStagePaneProps) {
     active.kind === 'localhost' && isAllowedStageLoopbackUrl(active.target)
       ? normalizeStageLoopbackUrl(active.target)
       : null
-  const pillBtn = cx(
-    primitives['pill'],
-    primitives['tabular'],
-    primitives['focusRing'],
-    overviewCss['subCardActionBtn'],
-  )
 
   function onTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number): void {
     const count = stage.artifacts.length
@@ -96,6 +145,8 @@ export function SwarmStagePane({ t, fetchImpl }: SwarmStagePaneProps) {
 
   return (
     <div
+      data-testid="swarm-stage-pane"
+      data-compact={compact ? 'true' : undefined}
       className={cx(tokensCss['swarmTokens'], primitives['col'], primitives['minW0'], css['root'])}
     >
       <div className={cx(primitives['rowWrap'], primitives['shrink0'], css['bar'])}>
@@ -154,6 +205,7 @@ export function SwarmStagePane({ t, fetchImpl }: SwarmStagePaneProps) {
           >
             {stageSelection.followLive ? t('stage.live') : t('stage.pinned')}
           </button>
+          {popOutButton}
         </div>
       </div>
 
@@ -183,7 +235,7 @@ export function SwarmStagePane({ t, fetchImpl }: SwarmStagePaneProps) {
         </div>
 
         <div className={cx(primitives['rowWrap'], css['tabs'])}>
-          {active.seq > 0 && knownSeqs.has(active.seq) ? (
+          {active.seq > 0 && knownSeqs.has(active.seq) && jumpSeq !== undefined ? (
             <button type="button" className={pillBtn} onClick={() => jumpSeq(active.seq)}>
               {`#${String(active.seq)}`}
             </button>

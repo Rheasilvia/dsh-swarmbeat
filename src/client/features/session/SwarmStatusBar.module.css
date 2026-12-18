@@ -76,19 +76,24 @@
   color: var(--swarm-label-2);
 }
 
-.openBoardButton {
-  min-height: 28px;
-  padding: 4px 10px;
+.openBoardButton,
+.stageSwitchBtn {
   border-radius: var(--swarm-radius-sm);
   border: 1px solid var(--swarm-border-2);
   background: var(--dsw-alias-bg-layer-1, transparent);
-  color: var(--swarm-accent);
   font-size: 11px;
   font-weight: 600;
   cursor: pointer;
 }
 
-.openBoardButton:hover {
+.openBoardButton {
+  min-height: 28px;
+  padding: 4px 10px;
+  color: var(--swarm-accent);
+}
+
+.openBoardButton:hover,
+.stageSwitchBtn:hover {
   background: var(--swarm-hover);
 }
 
@@ -150,6 +155,34 @@
   flex: 1 1 200px;
   font-size: 11px;
   color: var(--swarm-label-2);
+}
+
+.stageRow {
+  gap: 6px;
+  padding-top: 4px;
+  border-top: 0.5px solid var(--swarm-border-1);
+}
+
+.stageTitle {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--swarm-label-1);
+}
+
+.stageActions {
+  gap: 4px;
+}
+
+.stageSwitchBtn {
+  min-height: 24px;
+  padding: 2px 8px;
+  color: var(--swarm-label-1);
+}
+
+.stageSwitchBtn[aria-pressed='true'] {
+  border-color: var(--swarm-accent);
+  background: var(--swarm-accent-bg);
+  color: var(--swarm-accent);
 }
 
 @media (prefers-reduced-motion: reduce) {

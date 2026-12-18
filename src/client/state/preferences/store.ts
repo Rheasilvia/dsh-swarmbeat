@@ -1,6 +1,17 @@
 import { z } from 'zod'
 import { SWARM_BOARD_VIEW_TABS, type SwarmBoardViewTab } from '@client/state/board-sync'
 import {
+  clampStagePipGeometry,
+  createDefaultStageRuntime,
+  DEFAULT_STAGE_UI_PREFERENCES,
+  isSameStageUiPreferences,
+  StageUiPreferencesSchema,
+  type StageHostMode,
+  type StagePipGeometry,
+  type StageSwarmRuntime,
+  type StageUiPreferences,
+} from './stage.ts'
+import {
   createVersionedStorageStore,
   type StorageAdapter,
   type VersionedStorageStore,
@@ -33,6 +44,7 @@ export interface BoardUiPreferences {
 export interface UiPreferences {
   readonly graph: GraphUiPreferences
   readonly board: BoardUiPreferences
+  readonly stage: StageUiPreferences
   readonly swarms: Readonly<Record<string, SwarmUiPreference>>
   readonly swarmOrder: readonly string[]
 }
@@ -48,7 +60,15 @@ export interface UiPreferencesStore {
   subscribe(listener: () => void): () => void
   setGraphPrefs(patch: Partial<GraphUiPreferences>): void
   setBoardFollow(follow: boolean): void
+  setStagePrefs(patch: Partial<StageUiPreferences>): void
+  setStagePipGeometry(geometry: Partial<StagePipGeometry>): void
   setSwarmActiveTab(swarmId: string, tab: SwarmBoardViewTab): void
+  getStageRuntime(swarmId: string): StageSwarmRuntime
+  updateStageRuntime(
+    swarmId: string,
+    updater: (current: StageSwarmRuntime) => StageSwarmRuntime,
+  ): void
+  subscribeStageRuntime(listener: () => void): () => void
   reset(): void
   dispose(): void
 }
@@ -123,6 +143,7 @@ export function createUiPreferencesStoreSchema(
     .object({
       graph: GraphUiPreferencesSchema,
       board: BoardUiPreferencesSchema,
+      stage: StageUiPreferencesSchema,
       swarms: z.record(z.string(), SwarmUiPreferenceSchema),
       swarmOrder: z.array(z.string()),
     })
@@ -144,6 +165,7 @@ export function createDefaultUiPreferences(): UiPreferences {
     board: {
       follow: true,
     },
+    stage: DEFAULT_STAGE_UI_PREFERENCES,
     swarms: {},
     swarmOrder: [],
   }
@@ -182,6 +204,12 @@ function upsertSwarmPreference(
   }
 }
 
+const DEFAULT_STAGE_RUNTIME_LIVE: StageSwarmRuntime = Object.freeze(createDefaultStageRuntime(true))
+const DEFAULT_STAGE_RUNTIME_PAUSED: StageSwarmRuntime = Object.freeze(
+  createDefaultStageRuntime(false),
+)
+const MAX_STAGE_RUNTIMES = 64
+
 export function createUiPreferencesStore(
   options: UiPreferencesStoreOptions = {},
 ): UiPreferencesStore {
@@ -194,6 +222,65 @@ export function createUiPreferencesStore(
     ...(options.storage !== undefined ? { storage: options.storage } : {}),
     ...(options.migrate !== undefined ? { migrate: options.migrate } : {}),
   })
+
+  const stageRuntimes = new Map<string, StageSwarmRuntime>()
+  const stageRuntimeListeners = new Set<() => void>()
+  let disposed = false
+
+  function emitStageRuntime(): void {
+    for (const listener of [...stageRuntimeListeners]) {
+      listener()
+    }
+  }
+
+  function defaultRuntime(): StageSwarmRuntime {
+    return backing.getSnapshot().stage.liveFollow
+      ? DEFAULT_STAGE_RUNTIME_LIVE
+      : DEFAULT_STAGE_RUNTIME_PAUSED
+  }
+
+  function readStageRuntime(swarmId: string): StageSwarmRuntime {
+    if (swarmId.length === 0) return defaultRuntime()
+    return stageRuntimes.get(swarmId) ?? defaultRuntime()
+  }
+
+  function evictStageRuntimeIfNeeded(protectedSwarmId: string): void {
+    if (stageRuntimes.size <= MAX_STAGE_RUNTIMES) return
+    let candidate: string | null = null
+    for (const [id, entry] of stageRuntimes) {
+      if (id === protectedSwarmId) continue
+      if (!entry.open) {
+        stageRuntimes.delete(id)
+        return
+      }
+      candidate ??= id
+    }
+    if (candidate !== null) stageRuntimes.delete(candidate)
+  }
+
+  function applyStageUpdate(
+    host: StageHostMode | undefined,
+    pipPatch: Partial<StagePipGeometry> | undefined,
+    autoOpenStage: boolean | undefined,
+    liveFollow: boolean | undefined,
+  ): void {
+    let liveFollowChanged = false
+    backing.update((prev) => {
+      const nextStage: StageUiPreferences = {
+        host: host ?? prev.stage.host,
+        pipGeometry:
+          pipPatch !== undefined
+            ? clampStagePipGeometry(pipPatch, prev.stage.pipGeometry)
+            : prev.stage.pipGeometry,
+        autoOpenStage: autoOpenStage ?? prev.stage.autoOpenStage,
+        liveFollow: liveFollow ?? prev.stage.liveFollow,
+      }
+      if (isSameStageUiPreferences(nextStage, prev.stage)) return prev
+      liveFollowChanged = nextStage.liveFollow !== prev.stage.liveFollow
+      return { ...prev, stage: nextStage }
+    })
+    if (liveFollowChanged) emitStageRuntime()
+  }
 
   return {
     getSnapshot() {
@@ -228,6 +315,12 @@ export function createUiPreferencesStore(
         prev.board.follow === follow ? prev : { ...prev, board: { follow } },
       )
     },
+    setStagePrefs(patch) {
+      applyStageUpdate(patch.host, patch.pipGeometry, patch.autoOpenStage, patch.liveFollow)
+    },
+    setStagePipGeometry(geometry) {
+      applyStageUpdate(undefined, geometry, undefined, undefined)
+    },
     setSwarmActiveTab(swarmId, tab) {
       backing.update((prev) =>
         upsertSwarmPreference(
@@ -241,11 +334,40 @@ export function createUiPreferencesStore(
         ),
       )
     },
+    getStageRuntime(swarmId) {
+      return readStageRuntime(swarmId)
+    },
+    updateStageRuntime(swarmId, updater) {
+      if (disposed || swarmId.length === 0) return
+      const current = readStageRuntime(swarmId)
+      const next = updater(current)
+      if (Object.is(next, current)) return
+      stageRuntimes.delete(swarmId)
+      stageRuntimes.set(swarmId, next)
+      evictStageRuntimeIfNeeded(swarmId)
+      emitStageRuntime()
+    },
+    subscribeStageRuntime(listener) {
+      if (disposed) {
+        disposed = false
+      }
+      stageRuntimeListeners.add(listener)
+      return () => {
+        stageRuntimeListeners.delete(listener)
+      }
+    },
     reset() {
       backing.reset()
+      if (stageRuntimes.size > 0) {
+        stageRuntimes.clear()
+        emitStageRuntime()
+      }
     },
     dispose() {
+      disposed = true
       backing.dispose()
+      stageRuntimes.clear()
+      stageRuntimeListeners.clear()
     },
   }
 }
