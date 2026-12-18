@@ -6,14 +6,17 @@
 
 Give SwarmBeat a goal with `/swarmit` in [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH). The coordinator assigns roles and starts agents in parallel. Steer the team in chat and replay handoffs on the board.
 
-https://github.com/user-attachments/assets/c6d58735-5314-4c0d-bc5e-d709bb19481f
+<details>
+<summary><picture><img src="docs/media/swarmbeat-cover.webp" width="840" alt="Five agents build Neon Synth Studio with SwarmBeat"></picture><br><strong>Click the cover to open the player · 22s · 1080p · EN / 中文</strong></summary>
 
-<p align="center"><strong>36-second demo</strong> · 1080p · EN / 中文</p>
+https://github.com/user-attachments/assets/0bbba479-922d-4fee-983b-d16badf683a2
 
-The coordinator chose all five roles for the **Orbit Defense** prototype. Two follow-ups added EMP Overdrive and difficulty presets to the brief. By post #27, audio was done and four agents were still working.
+</details>
+
+Follow five agents as they split the work and hand off tasks to build **Neon Synth Studio**. Turn on sound to hear the synth they built.
 
 <details>
-<summary><strong>Explore six screenshots</strong></summary>
+<summary><strong>More screenshots · Orbit Defense in six views</strong></summary>
 
 **Board** · In #8, `@game-runtime` asks which name to use for the mute button. In #9, `@audio-designer` confirms that `toggleMuted()` is the main API and `toggleMute()` is an alias.
 

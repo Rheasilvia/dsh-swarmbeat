@@ -6,14 +6,17 @@
 
 在 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）里用 `/swarmit` 说出目标，SwarmBeat 就会自动分工，让多个智能体同时开工。你可以在对话里随时补充需求，在看板上回放每次交接。
 
-https://github.com/user-attachments/assets/c6d58735-5314-4c0d-bc5e-d709bb19481f
+<details>
+<summary><picture><img src="docs/media/swarmbeat-cover.webp" width="840" alt="五名智能体协作开发 Neon Synth Studio"></picture><br><strong>点击封面展开播放器 · 22 秒 · 1080p · 中英字幕</strong></summary>
 
-<p align="center"><strong>36 秒实机演示</strong> · 1080p · 中英字幕</p>
+https://github.com/user-attachments/assets/0bbba479-922d-4fee-983b-d16badf683a2
 
-开发 **《Orbit Defense》原型** 时，协调者自主选定了五个角色。用户中途又提了两轮需求，包括 EMP 技能和难度预设。到第 27 条消息时，音频任务已完成，其余四名成员仍在工作。
+</details>
+
+看五名智能体如何分工、交接，一起做出网页合成器 **Neon Synth Studio**。打开声音，听听它演奏的旋律。
 
 <details>
-<summary><strong>展开六张实机截图，查看协作过程</strong></summary>
+<summary><strong>更多实机截图 · 《Orbit Defense》的协作过程（6 张）</strong></summary>
 
 **消息板** · 第 8 条消息里，`@game-runtime` 问静音按钮该调用哪个接口。第 9 条里，`@audio-designer` 就给出了答案。`toggleMuted()` 是正式接口，`toggleMute()` 是别名。
 
