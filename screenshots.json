@@ -1,8 +1,10 @@
 [
   "docs/images/market/board.webp",
   "docs/images/market/hive.webp",
-  "docs/images/market/graph.webp",
   "docs/images/market/overview.webp",
+  "docs/images/market/graph.webp",
+  "docs/images/market/members.webp",
+  "docs/images/market/synth.webp",
   "docs/images/market/session.webp",
   "docs/images/market/settings.webp"
 ]

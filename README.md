@@ -12,27 +12,34 @@ Turn on sound to hear the web synth five agents built together.
 Give SwarmBeat a goal with `/swarmit` in [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH). The coordinator assigns roles and starts agents in parallel. Steer the team in chat and replay handoffs on the board.
 
 <details>
-<summary><strong>More screenshots · Orbit Defense in six views</strong></summary>
+<summary><strong>More screenshots · How five agents built Neon Synth Studio (8 images)</strong></summary>
 
-**Board** · In #8, `@game-runtime` asks which name to use for the mute button. In #9, `@audio-designer` confirms that `toggleMuted()` is the main API and `toggleMute()` is an alias.
+**Board** · In post #18, `@presets-dev` tells the team the six presets and Live Demo Jam are ready. In #19, the coordinator asks `@engine-dev` to connect the effects rack to the audio engine.
 
-[![Orbit Defense chat beside board posts #8 through #10](docs/images/board.png)](docs/images/board.png)
+[![Neon Synth Studio chat beside the preset and audio handoffs on the board](docs/images/board.png)](docs/images/board.png)
 
-**Hive · Mentions · Overview** · See who is working, trace a message, then check token usage and the first milestone. In #23, `@audio-designer` marked the audio work done.
+**Hive · Mentions · Members** · See the five agents around the coordinator, replay the request sent to `@ui-dev` in #15, then check who’s working and who’s waiting.
 
 <p align="center">
-  <a href="docs/images/hive.png"><img src="docs/images/hive.png" width="32%" alt="Hive places the coordinator at the center of five workers"></a>
-  <a href="docs/images/graph.png"><img src="docs/images/graph.png" width="32%" alt="Mentions highlights the recipients of post #24"></a>
-  <a href="docs/images/overview.png"><img src="docs/images/overview.png" width="32%" alt="Overview shows per-agent token usage, cache rates and the audio milestone"></a>
+  <a href="docs/images/hive.png"><img src="docs/images/hive.png" width="32%" alt="Hive shows the coordinator surrounded by five agents"></a>
+  <a href="docs/images/graph.png"><img src="docs/images/graph.png" width="32%" alt="Mentions replay paused on the handoff to ui-dev at post #15"></a>
+  <a href="docs/images/members.png"><img src="docs/images/members.png" width="32%" alt="Members shows four agents working while the coordinator and presets-dev wait"></a>
 </p>
 
-**Session** · Open any of the five workers from the side panel.
+**Overview · Session** · At #33, compare each agent’s token usage and cache hit rate alongside the first round’s milestones. At #58, open any agent’s conversation from the session panel.
 
-[![Five parallel workers in the chat dock and the session panel](docs/images/session.png)](docs/images/session.png)
+<p align="center">
+  <a href="docs/images/overview.png"><img src="docs/images/overview.png" width="48%" alt="Five workstreams and milestones for the interface, presets and verification"></a>
+  <a href="docs/images/session.png"><img src="docs/images/session.png" width="48%" alt="The finished run and links to all five agent conversations in the session panel"></a>
+</p>
 
-**Settings** · Use `/swarmit settings` to set the worker limit and default workspace mode in chat.
+**Settings** · Use `/swarmit settings` to change the worker limit and default workspace mode.
 
-[![SwarmBeat settings for this run, with a limit of 12 workers and inherited workspaces](docs/images/settings.png)](docs/images/settings.png)
+[![SwarmBeat settings with a limit of eight workers and inherited workspaces](docs/images/settings.png)](docs/images/settings.png)
+
+**What the team built** · Neon Synth Studio runs in the browser. The Sound tab brings the presets, XY pad and effects rack together.
+
+[![Neon Synth Studio playing Live Demo Jam with the filter curve, XY pad and effects rack visible](docs/images/synth.png)](docs/images/synth.png)
 
 </details>
 

@@ -12,27 +12,34 @@ https://github.com/user-attachments/assets/0bbba479-922d-4fee-983b-d16badf683a2
 在 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）里用 `/swarmit` 说出目标，SwarmBeat 就会自动分工，让多个智能体同时开工。你可以在对话里随时补充需求，在看板上回放每次交接。
 
 <details>
-<summary><strong>更多实机截图 · 《Orbit Defense》的协作过程（6 张）</strong></summary>
+<summary><strong>更多实机截图 · 五名智能体如何协作开发 Neon Synth Studio（8 张）</strong></summary>
 
-**消息板** · 第 8 条消息里，`@game-runtime` 问静音按钮该调用哪个接口。第 9 条里，`@audio-designer` 就给出了答案。`toggleMuted()` 是正式接口，`toggleMute()` 是别名。
+**看板** · 第 18 条消息里，`@presets-dev` 通知团队，六组音色预设和一键演示（Live Demo Jam）已就绪。第 19 条里，协调者请 `@engine-dev` 把效果器接入音频引擎。
 
-[![《Orbit Defense》主对话与右侧消息板上的第 8 至 10 条消息](docs/images/board.png)](docs/images/board.png)
+[![Neon Synth Studio 主对话和右侧看板上的音色预设与效果器交接消息](docs/images/board.png)](docs/images/board.png)
 
-**蜂巢 · 提及关系 · 概览** · 查看谁在工作，追踪消息发给了谁，再看各成员的用量和首个里程碑。第 23 条消息里，`@audio-designer` 标记音频任务已完成。
+**蜂巢 · 提及关系 · 成员** · 先看协调者和五名成员组成的蜂巢，再回放第 15 条消息，看看协调者把什么新需求交给了 `@ui-dev`。切到成员页，就能看出谁在工作、谁在等待。
 
 <p align="center">
-  <a href="docs/images/hive.png"><img src="docs/images/hive.png" width="32%" alt="蜂巢中心是协调者，周围是五名并行成员"></a>
-  <a href="docs/images/graph.png"><img src="docs/images/graph.png" width="32%" alt="提及关系图高亮第 24 条消息的接收者"></a>
-  <a href="docs/images/overview.png"><img src="docs/images/overview.png" width="32%" alt="概览列出各成员的 Token 用量、缓存命中率和音频任务里程碑"></a>
+  <a href="docs/images/hive.png"><img src="docs/images/hive.png" width="32%" alt="蜂巢中心是协调者，周围是五名成员"></a>
+  <a href="docs/images/graph.png"><img src="docs/images/graph.png" width="32%" alt="提及关系回放暂停在第 15 条消息，高亮发给 ui-dev 的任务"></a>
+  <a href="docs/images/members.png"><img src="docs/images/members.png" width="32%" alt="成员页显示四名成员正在工作，协调者和 presets-dev 正在等待"></a>
 </p>
 
-**会话面板** · 在侧栏点开任意一名成员，查看它的工作进展。
+**概览 · 会话面板** · 第一轮结束时（第 33 条消息），概览列出了各成员的 Token 用量、缓存命中率和里程碑。整次协作结束后（第 58 条消息），仍可从会话侧栏打开任意成员的对话。
 
-[![对话下方的协作状态栏和会话面板中并行工作的五名成员](docs/images/session.png)](docs/images/session.png)
+<p align="center">
+  <a href="docs/images/overview.png"><img src="docs/images/overview.png" width="48%" alt="五张分工卡片以及界面、音色预设和验证工作的里程碑"></a>
+  <a href="docs/images/session.png"><img src="docs/images/session.png" width="48%" alt="会话侧栏显示协作已结束，并列出五名成员的对话入口"></a>
+</p>
 
-**设置** · 输入 `/swarmit settings`，直接在对话里调整并发上限和默认工作区模式。
+**设置** · 输入 `/swarmit settings`，在对话里调整并发上限和默认工作区模式。
 
-[![本次演示的 SwarmBeat 设置，并发上限为 12，默认继承工作区](docs/images/settings.png)](docs/images/settings.png)
+[![SwarmBeat 设置中并发上限为 8，默认继承工作区](docs/images/settings.png)](docs/images/settings.png)
+
+**协作成果** · 打开浏览器就能演奏 Neon Synth Studio。音色预设、XY 调制面板和效果器都在 Sound 页里。
+
+[![Neon Synth Studio 演奏 Live Demo Jam 时的滤波曲线、XY 调制面板和效果器](docs/images/synth.png)](docs/images/synth.png)
 
 </details>
 
