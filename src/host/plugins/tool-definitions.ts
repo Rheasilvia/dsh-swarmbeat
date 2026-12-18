@@ -6,6 +6,7 @@ import {
 } from '@deepseek-ai/dsh-tools'
 import {
   getRoleCapabilities,
+  isCoordinatorMember,
   SWARM_ACTION_NAMES,
   SWARM_CHANNEL_OPS,
   SWARM_PRIMARY_COMMAND,
@@ -188,8 +189,8 @@ export interface BuildSwarmToolsOptions {
 const [SWARM_TOOL, POST_MESSAGE_TOOL, READ_BOARD_TOOL, SWARM_WAIT_TOOL, STAGE_ARTIFACT_TOOL] =
   SWARM_TOOL_NAMES
 
-function coordinatorSuggestPromptParam(isCoordinator: boolean, description: string) {
-  return isCoordinator ? { suggest_prompt: { type: 'string' as const, description } } : {}
+function coordinatorSuggestPromptParam(canSuggest: boolean, description: string) {
+  return canSuggest ? { suggest_prompt: { type: 'string' as const, description } } : {}
 }
 
 export function buildSwarmToolsForMember(
@@ -197,12 +198,15 @@ export function buildSwarmToolsForMember(
   memberName: string,
   options: BuildSwarmToolsOptions = {},
 ): MemberToolSet {
-  const isCoordinator = memberName === 'coordinator'
-  const channelsEnabled = options.channels !== false
-  const canStage = getRoleCapabilities({
+  const member = {
     name: memberName,
     ...(options.role !== undefined ? { role: options.role } : {}),
-  }).canStageArtifact
+  }
+  const capabilities = getRoleCapabilities(member)
+  const isCoordinator = isCoordinatorMember(member)
+  const channelsEnabled = options.channels !== false
+  const canStage = capabilities.canStageArtifact
+  const canSuggest = capabilities.canSuggestPrompt
   const actionNames = channelsEnabled
     ? SWARM_ACTION_NAMES
     : SWARM_ACTION_NAMES.filter((action) => action !== 'channel')
@@ -284,7 +288,7 @@ export function buildSwarmToolsForMember(
           }
         : {}),
       ...coordinatorSuggestPromptParam(
-        isCoordinator,
+        canSuggest,
         'Optional concise single-line follow-up prompt from the user perspective when closing with an unaddressed [done].',
       ),
     },
@@ -337,7 +341,7 @@ export function buildSwarmToolsForMember(
           : 'Whether to wake only on mentions.',
       },
       ...coordinatorSuggestPromptParam(
-        isCoordinator,
+        canSuggest,
         'Optional concise single-line follow-up prompt from the user perspective while parked.',
       ),
     },

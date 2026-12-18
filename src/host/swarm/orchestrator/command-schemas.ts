@@ -29,7 +29,6 @@ export const ReadBoardArgsSchema = z.object({
     (value) => (typeof value === 'string' && value.length === 0 ? null : value),
     z.string().nullable().optional(),
   ),
-  suggest_prompt: z.string().nullable().optional(),
 })
 
 export const SwarmWaitArgsSchema = z.object({

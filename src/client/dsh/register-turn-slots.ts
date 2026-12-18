@@ -235,7 +235,7 @@ export function registerTurnSlots(ctx: ClientContext): void {
         name: 'conversation.input.overlay',
         id: 'swarmbeat-prompt-suggestion-keybind',
       },
-      SwarmComposerSuggestionOverlaySlot as never,
+      SwarmComposerSuggestionOverlaySlot,
     ),
   )
 
@@ -247,7 +247,7 @@ export function registerTurnSlots(ctx: ClientContext): void {
         order: 10,
         locale: SWARM_LOCALE_NAMESPACE,
       },
-      SwarmPromptFillSlot as never,
+      SwarmPromptFillSlot,
     ),
   )
 
