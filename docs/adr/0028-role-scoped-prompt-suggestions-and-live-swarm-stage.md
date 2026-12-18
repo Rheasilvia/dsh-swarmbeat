@@ -1,0 +1,51 @@
+# 0028. Role-scoped prompt suggestions and live Swarm Stage action space
+
+- **Status**: Accepted
+- **Implementation**: Planned
+- **Date**: 2026-12-18
+- **Related**: [ADR-0014](0014-modular-markdown-prompt-fragments-and-cache-friendly-assembly.md), [ADR-0020](0020-host-deep-seams-and-single-authorities.md), [ADR-0021](0021-client-deep-seams-feature-locality-and-zero-allowlist-testing.md), [ADR-0022](0022-native-protocol-calibration-and-dsh-host-boundaries.md), [ADR-0024](0024-in-chat-settings-and-volatile-profile-config.md), [ADR-0025](0025-css-modules-bundle-and-ci-optimization.md)
+
+## Context
+
+While **Workers** execute long-running slices, the **Coordinator** in the root session remains **Parked** (`swarm_wait`) at zero token cost, leaving the root conversation visually quiet:
+
+1. **Silent root composer**: [SwarmInputPlaceholder.tsx](../../src/client/features/session/SwarmInputPlaceholder.tsx) currently renders only static status copy in `conversation.input.placeholder`, offering no contextual guidance on what the user can ask or steer next.
+2. **Hidden live visual and media outputs**: Rich visual, interactive, and audiovisual deliverables (**Stage Artifacts** — images, animations, 3D scenes, audio/video clips, HTML `<canvas>` / WebGL pages, and local preview servers) are created inside **Worker** subagent sessions or isolated `share` / `branch` workspaces where the root user cannot see them in real time. Meanwhile, [view-schema.ts](../../src/shared/view-schema.ts) defines `reel.frames`, but the Overview view does not yet render a **Reel** or serve workspace media streams.
+
+Designing the agent-to-UI protocol and interactive layout for **Prompt Suggestions** and **Swarm Stage** (validated across four interactive Playground variants) surfaced three architectural boundary decisions: how the **Coordinator** emits predicted follow-up prompts without **Worker** mis-triggers or background LLM calls, how **Workers** publish mid-slice live previews without waking a **Parked** **Coordinator**, and how **Swarm Stage** transitions between floating Picture-in-Picture and the **Board** without duplicating WebGL/iframe contexts or breaching the `175 KB` tarball budget ([ADR-0025](0025-css-modules-bundle-and-ci-optimization.md)).
+
+## Decisions
+
+### 1. Coordinator-only `suggest_prompt` parameters with zero-token client fallback
+
+- Expose an optional `suggest_prompt` string parameter exclusively on the **Coordinator**'s per-member `swarm_wait` (before entering **Park**) and `post_message` (for `[done]` closure, after which `swarm_wait` is not called) tool schemas in [tool-definitions.ts](../../src/host/plugins/tool-definitions.ts), hiding the parameter completely from **Worker**, **Monitor**, and **Narrator** schemas and enforcing role authorization in [role-policy.ts](../../src/shared/role-policy.ts).
+- Accept an optional `suggested_prompt` field in `view.json` ([view-schema.ts](../../src/shared/view-schema.ts)) when a **Narrator** is active, without spawning any background LLM calls while the **Coordinator** is **Parked**.
+- Render a clean single-line inline ghost **Prompt Suggestion** with a `Tab` keycap inside `conversation.input.placeholder` throughout active swarm execution and for one follow-up idle turn immediately after `[done]` (clearing on submission or `Escape` dismissal). Override a parked **Coordinator**'s explicit `suggest_prompt` on the client with zero-token deterministic derivation only when a higher-priority event occurs after that suggestion's sequence: unresolved blocker/error decisions first, newly surfaced **Stage Artifacts** second, explicit **Coordinator** suggestion third, and active slice fallback fourth.
+- Bind `Tab` acceptance strictly to draft insertion (`inputActions.setDraft`, never auto-submitting, and yielding whenever `/` or `@` trigger menus consume `Tab`), paired with `Escape` dismissal so keyboard navigation never traps focus. Centralize composer DOM listeners (`[data-input-scroll]` and `[data-composer-overlay]`) inside `src/client/dsh/`.
+
+### 2. Dedicated `stage_artifact` tool plus debounced workspace media watching and Range streaming
+
+- Add a narrow fifth tool `stage_artifact` (`{ path?, url?, title? }`) exposed only to **Worker** and **Coordinator** toolsets (omitted for **Monitor** and **Narrator**). Invoking `stage_artifact` records or updates a **Stage Artifact** in the swarm's persisted stage manifest and streams `event: stage` frames over the existing `/api/agy-swarm/events` SSE channel without appending a **Board** message or triggering a **Wakeup Signal** to the **Coordinator**.
+- Complement explicit `stage_artifact` registrations (required for `localhost` / `127.0.0.1` preview servers and featured entrypoints) with debounced (`150–200 ms` write-settle coalescing) host-side watching of newly created or modified rich media and HTML files inside active swarm workspaces (excluding `.git`, `node_modules`, `dist`, and `tests`) plus fallback extraction from `view.json` `reel` and `[done]` posts.
+- Serve workspace media files through workspace-scoped read-only routes on `connection.fetch` using Node stream slicing with `HTTP Range (206 Partial Content)` and `ETag` support so large audio/video files support seeking without buffering whole files in host memory.
+- Deduplicate **Stage Artifacts** on **Swarm Stage** by canonical `(workspace, path | url)` identity so iterative edits hot-reload the existing tab in place rather than multiplying tabs.
+
+### 3. Main-pane top-right PiP <-> Board `Stage` Tab single-mount architecture and `ADR-0022` workspace release
+
+- **Dual-host single-instance mount**: Present **Swarm Stage** by default as a draggable, zoomable/resizable Picture-in-Picture (`PiP`) floating panel anchored to the top-right interior of `main.conversation` (below the session header and inset to the left of `sidebarRight`, avoiding any overlap with **Swarm Board** or the bottom composer, and degrading to compact/minimized mode on narrow viewports), paired with a native fifth `'stage'` tab in [SwarmBoardTab.tsx](../../src/client/features/board/SwarmBoardTab.tsx) (`Board | Members | Graph | Overview | Stage`) and a compact status/switch row in **Swarm Status Bar**. Strictly mount at most one `<SwarmStagePane />` instance at any time (`pip`, `board-tab`, or `minimized`) so docking PiP into the **Board** `Stage` tab or popping it back out never duplicates `iframe` or WebGL contexts, and mount only the selected artifact tab's renderer (keeping a background `<audio>`/`<video>` element alive only while actively playing, which also auto-locks `Live` follow).
+- **60fps zero-rerender manipulation & zero bundle dependencies**: Drive PiP pointer drag and corner resize via ref-updated CSS custom properties (`--pip-x`, `--pip-y`, `--pip-w`, `--pip-h`) with a temporary `iframe` pointer-capture shield, committing geometry to **UI Preferences Store** only on `pointerup`. Add zero runtime npm dependencies to `package.json` (loading 3D `.glb`/`.gltf` preview modules on demand inside the opaque-origin `sandbox="allow-scripts"` `iframe`) so `lib/client.js` stays well within [ADR-0025](0025-css-modules-bundle-and-ci-optimization.md)'s `175 KB` tarball budget.
+- **Component and store reuse**: Reuse `<SwarmStagePane />` across PiP, `SwarmBoardTab`, and Playground; extend **Board Sync Store** with `stageArtifacts` and `requestTab(swarmId, 'stage')` so Overview **Reel** cards, **Swarm Status Bar**, **Swarm Stage**, and **Prompt Suggestion** derivation share one in-memory snapshot; reuse `MemberIdentityTag`, `useCanvasViewport` / `CanvasZoomControls` (for high-res image/SVG pan-zoom), `SlotErrorBoundary`, and `.swarmTokens` / `primitives.module.css`. Keep an open **Swarm Stage** mounted across `[done]`.
+- **Workspace release**: Follow [ADR-0022](0022-native-protocol-calibration-and-dsh-host-boundaries.md) §1 on **Kill** of an isolated `share` / `branch` **Worker**: do not copy scratch media snapshots into swarm data directories; fall back to the same relative path in the root workspace (seamlessly serving merged deliverables) and render a released-workspace state when an unmerged isolated workspace has been removed.
+
+## Considered Options
+
+- **Piggybacking `artifacts` onto `post_message` or `swarm` instead of adding `stage_artifact`**: Rejected because `post_message` is an inter-agent coordination and wakeup primitive ([ADR-0022](0022-native-protocol-calibration-and-dsh-host-boundaries.md) removed routine mid-slice `[checkpoint]` posts); forcing mid-slice `post_message` calls either wakes a **Parked** **Coordinator** prematurely or emits unaddressed-post warnings, while `swarm` already multiplexes seven lifecycle actions.
+- **Screen-fixed bottom-right PiP or dual-pane right-sidebar split as default**: Rejected after interactive prototype comparison (`Variant A`, `B`, `C`, and combined `AB`) because screen bottom-right overlaps either the composer submit controls on laptop screens or the newest bottom-appended **Board** messages when `sidebarRight` is open, and permanent dual-pane sidebar splitting squeezes **Board** and **Graph** width; anchoring PiP to the top-right interior of `main.conversation` with one-click docking into a fifth **Board** `Stage` tab avoids all three collisions.
+- **Bundling Three.js in `lib/client.js`**: Rejected because bundling a 3D engine directly into the single-file client bundle would breach [ADR-0025](0025-css-modules-bundle-and-ci-optimization.md)'s `175,000`-byte tarball budget.
+- **Exposing `suggest_prompt` to **Workers** or running background LLM calls while parked**: Rejected so non-coordinator roles cannot overwrite root composer guidance and **Park** retains its zero-token guarantee.
+
+## Consequences
+
+- Root sessions gain context-aware, zero-extra-LLM-call **Prompt Suggestions** with accessible `Tab` / `Escape` keyboard ergonomics and zero **Worker** schema leakage.
+- **Workers** publish live `localhost` ports and visual/media files mid-slice without waking the **Coordinator** or polluting `board.jsonl`, while iterative disk writes hot-reload in place on **Swarm Stage**.
+- Single-instance mounting, CSS-variable pointer manipulation, `HTTP Range` streaming, and zero new npm dependencies preserve GPU/memory headroom and keep package bundle budgets intact.
