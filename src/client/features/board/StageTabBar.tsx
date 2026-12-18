@@ -1,5 +1,12 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FocusEvent,
+  type KeyboardEvent,
+} from 'react'
 import type { StageArtifactView } from '@shared'
 import { cx } from '@client/components/class-names'
 import primitives from '@client/components/primitives.module.css'
@@ -7,7 +14,11 @@ import type { SwarmLocaleKey } from '@client/domain/locales'
 import { StageKindIcon } from './StageKindIcon.tsx'
 import css from './StageTabBar.module.css'
 import overviewCss from './SwarmOverviewPane.module.css'
-import { useStageTabStrip } from './useStageTabStrip.ts'
+import {
+  clampSwitcherMenuPosition,
+  resolveRovingIndex,
+  useStageTabStrip,
+} from './useStageTabStrip.ts'
 
 export interface StageTabBarProps {
   readonly artifacts: readonly StageArtifactView[]
@@ -40,13 +51,30 @@ export function StageTabBar({
   const optionRefs = useRef<Record<string, HTMLButtonElement | null>>({})
   const switcherWrapRef = useRef<HTMLDivElement | null>(null)
   const switcherTriggerRef = useRef<HTMLButtonElement | null>(null)
+  const menuRef = useRef<HTMLDivElement | null>(null)
+  const prevScrollBtnRef = useRef<HTMLButtonElement | null>(null)
+  const nextScrollBtnRef = useRef<HTMLButtonElement | null>(null)
+  const prevOpenRef = useRef(false)
   const [switcherOpen, setSwitcherOpen] = useState(false)
+  const [focusedScrollBtn, setFocusedScrollBtn] = useState<'prev' | 'next' | null>(null)
+  const menuId = `${baseId}-switcher-menu`
 
   const { listRef, canScrollLeft, canScrollRight, scrollStep } = useStageTabStrip({
     activeId: active.id,
     tabCount: artifacts.length,
     tabRefs,
   })
+
+  useLayoutEffect(() => {
+    const wasOpen = prevOpenRef.current
+    prevOpenRef.current = switcherOpen
+    if (!switcherOpen) return
+    clampSwitcherMenuPosition(menuRef.current, switcherTriggerRef.current)
+    if (!wasOpen) {
+      const target = optionRefs.current[active.id] ?? optionRefs.current[artifacts[0]?.id ?? '']
+      target?.focus()
+    }
+  }, [active.id, artifacts, switcherOpen])
 
   useEffect(() => {
     if (!switcherOpen) return undefined
@@ -74,18 +102,25 @@ export function StageTabBar({
     }
   }, [switcherOpen])
 
+  useEffect(() => {
+    if (focusedScrollBtn === null) return undefined
+    const onFocusIn = (event: globalThis.FocusEvent): void => {
+      if (event.target !== prevScrollBtnRef.current && event.target !== nextScrollBtnRef.current) {
+        setFocusedScrollBtn(null)
+      }
+    }
+    document.addEventListener('focusin', onFocusIn)
+    return () => document.removeEventListener('focusin', onFocusIn)
+  }, [focusedScrollBtn])
+
   function onOptionKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number): void {
-    const count = artifacts.length
-    const next =
-      event.key === 'ArrowDown'
-        ? (index + 1) % count
-        : event.key === 'ArrowUp'
-          ? (index - 1 + count) % count
-          : event.key === 'Home'
-            ? 0
-            : event.key === 'End'
-              ? count - 1
-              : null
+    if (event.key === 'Tab') {
+      event.preventDefault()
+      setSwitcherOpen(false)
+      switcherTriggerRef.current?.focus()
+      return
+    }
+    const next = resolveRovingIndex(event.key, index, artifacts.length, 'vertical')
     if (next === null) return
     event.preventDefault()
     const target = artifacts[next]
@@ -93,17 +128,7 @@ export function StageTabBar({
   }
 
   function onTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number): void {
-    const count = artifacts.length
-    const next =
-      event.key === 'ArrowRight'
-        ? (index + 1) % count
-        : event.key === 'ArrowLeft'
-          ? (index - 1 + count) % count
-          : event.key === 'Home'
-            ? 0
-            : event.key === 'End'
-              ? count - 1
-              : null
+    const next = resolveRovingIndex(event.key, index, artifacts.length, 'horizontal')
     if (next === null) return
     event.preventDefault()
     const target = artifacts[next]
@@ -112,12 +137,54 @@ export function StageTabBar({
     tabRefs.current[target.id]?.focus()
   }
 
+  function handleScrollBtnBlur(kind: 'prev' | 'next', event: FocusEvent<HTMLButtonElement>): void {
+    if (!event.currentTarget.disabled || event.relatedTarget !== null) {
+      setFocusedScrollBtn((cur) => (cur === kind ? null : cur))
+    }
+  }
+
   const pillBtn = cx(
     primitives['pill'],
     primitives['tabular'],
     primitives['focusRing'],
     overviewCss['subCardActionBtn'],
   )
+  const showPrevBtn = canScrollLeft || focusedScrollBtn === 'prev'
+  const showNextBtn = canScrollRight || focusedScrollBtn === 'next'
+  const renderUnread = (unread: boolean) =>
+    unread ? (
+      <>
+        <span className={cx(primitives['dot'], css['unreadDot'])} aria-hidden="true" />
+        <span className={primitives['srOnly']}>{` (${t('stage.unread')})`}</span>
+      </>
+    ) : null
+
+  const renderScrollBtn = (kind: 'prev' | 'next') => {
+    const isPrev = kind === 'prev'
+    if (!(isPrev ? showPrevBtn : showNextBtn)) return null
+    const label = t(isPrev ? 'stage.scrollTabsLeft' : 'stage.scrollTabsRight')
+    return (
+      <button
+        ref={isPrev ? prevScrollBtnRef : nextScrollBtnRef}
+        type="button"
+        data-testid={`swarm-stage-tabs-${kind}`}
+        aria-label={label}
+        title={label}
+        disabled={!(isPrev ? canScrollLeft : canScrollRight)}
+        className={cx(
+          primitives['inlineRow'],
+          primitives['shrink0'],
+          primitives['focusRing'],
+          css['tabScrollBtn'],
+        )}
+        onFocus={() => setFocusedScrollBtn(kind)}
+        onBlur={(event) => handleScrollBtnBlur(kind, event)}
+        onClick={() => scrollStep(isPrev ? -1 : 1)}
+      >
+        {isPrev ? '‹' : '›'}
+      </button>
+    )
+  }
 
   return (
     <div
@@ -131,23 +198,7 @@ export function StageTabBar({
       <div
         className={cx(primitives['row'], primitives['grow'], primitives['minW0'], css['tabStrip'])}
       >
-        {canScrollLeft ? (
-          <button
-            type="button"
-            data-testid="swarm-stage-tabs-prev"
-            aria-label={t('stage.scrollTabsLeft')}
-            title={t('stage.scrollTabsLeft')}
-            className={cx(
-              primitives['inlineRow'],
-              primitives['shrink0'],
-              primitives['focusRing'],
-              css['tabScrollBtn'],
-            )}
-            onClick={() => scrollStep(-1)}
-          >
-            ‹
-          </button>
-        ) : null}
+        {renderScrollBtn('prev')}
         <div
           ref={listRef}
           className={cx(primitives['row'], primitives['grow'], primitives['minW0'], css['tabs'])}
@@ -184,46 +235,32 @@ export function StageTabBar({
                 onClick={() => selectStageArtifact(artifact.id)}
                 onKeyDown={(event) => onTabKeyDown(event, index)}
               >
-                {unread ? (
-                  <span className={cx(primitives['dot'], css['unreadDot'])} aria-hidden="true" />
-                ) : null}
+                {renderUnread(unread)}
                 <StageKindIcon
                   kind={artifact.kind}
                   target={artifact.target}
                   className={css['kindIcon']}
                 />
-                <span>{artifact.title}</span>
+                <span className={primitives['ellipsis']}>{artifact.title}</span>
                 {artifact.revision > 1 ? (
-                  <span className={primitives['tabular']}>{`v${String(artifact.revision)}`}</span>
+                  <span className={cx(primitives['shrink0'], primitives['tabular'])}>
+                    {`v${String(artifact.revision)}`}
+                  </span>
                 ) : null}
               </button>
             )
           })}
         </div>
-        {canScrollRight ? (
-          <button
-            type="button"
-            data-testid="swarm-stage-tabs-next"
-            aria-label={t('stage.scrollTabsRight')}
-            title={t('stage.scrollTabsRight')}
-            className={cx(
-              primitives['inlineRow'],
-              primitives['shrink0'],
-              primitives['focusRing'],
-              css['tabScrollBtn'],
-            )}
-            onClick={() => scrollStep(1)}
-          >
-            ›
-          </button>
-        ) : null}
+        {renderScrollBtn('next')}
         {artifacts.length > 1 ? (
           <div ref={switcherWrapRef} className={css['switcherWrap']}>
             <button
               ref={switcherTriggerRef}
               type="button"
               data-testid="swarm-stage-switcher-trigger"
+              aria-haspopup="menu"
               aria-expanded={switcherOpen}
+              aria-controls={menuId}
               aria-label={t('stage.switcherLabel')}
               title={t('stage.switcherLabel')}
               className={cx(
@@ -233,12 +270,21 @@ export function StageTabBar({
                 css['switcherTrigger'],
               )}
               onClick={() => setSwitcherOpen((open) => !open)}
+              onKeyDown={(event) => {
+                if (!switcherOpen && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+                  event.preventDefault()
+                  setSwitcherOpen(true)
+                }
+              }}
             >
               <span>{String(artifacts.length)}</span>
               <span aria-hidden="true">▾</span>
             </button>
             {switcherOpen ? (
               <div
+                ref={menuRef}
+                id={menuId}
+                role="menu"
                 aria-label={t('stage.switcherLabel')}
                 data-testid="swarm-stage-switcher-menu"
                 className={css['switcherMenu']}
@@ -253,22 +299,20 @@ export function StageTabBar({
                         optionRefs.current[artifact.id] = el
                       }}
                       type="button"
-                      aria-current={selected ? 'true' : undefined}
+                      role="menuitemradio"
+                      aria-checked={selected}
+                      tabIndex={-1}
                       data-testid="swarm-stage-switcher-item"
                       data-selected={selected ? 'true' : 'false'}
                       className={cx(primitives['focusRingInset'], css['switcherItem'])}
                       onClick={() => {
                         selectStageArtifact(artifact.id)
                         setSwitcherOpen(false)
+                        switcherTriggerRef.current?.focus()
                       }}
                       onKeyDown={(event) => onOptionKeyDown(event, optionIndex)}
                     >
-                      {unread ? (
-                        <span
-                          className={cx(primitives['dot'], css['unreadDot'])}
-                          aria-hidden="true"
-                        />
-                      ) : null}
+                      {renderUnread(unread)}
                       <StageKindIcon
                         kind={artifact.kind}
                         target={artifact.target}

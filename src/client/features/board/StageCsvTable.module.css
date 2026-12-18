@@ -23,10 +23,11 @@
 }
 
 .summary {
-  flex: 1 1 auto;
+  flex: 1 1 140px;
+  min-width: 0;
   color: var(--swarm-label-2);
   font-size: 11.5px;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .copyBtn {
@@ -73,6 +74,15 @@
   overflow-wrap: anywhere;
 }
 
+.dataTable td {
+  font-variant-numeric: tabular-nums;
+}
+
+.dataTable tbody tr {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 30px;
+}
+
 .dataTable thead th {
   position: sticky;
   top: 0;
@@ -89,6 +99,7 @@
   justify-content: space-between;
   gap: 6px;
   width: 100%;
+  min-height: 24px;
   padding: 6px 8px;
   border: none;
   background: transparent;

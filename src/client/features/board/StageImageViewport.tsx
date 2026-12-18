@@ -1,5 +1,5 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { StageArtifactView } from '@shared'
 import { CanvasZoomControls } from '@client/components/CanvasZoomControls'
 import { cx } from '@client/components/class-names'
@@ -8,7 +8,11 @@ import { IDENTITY_VIEWPORT, type CanvasViewport } from '@client/domain/canvas-vi
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import { useCanvasViewport } from '@client/hooks/useCanvasViewport'
 import css from './StageImageViewport.module.css'
-import { resolveStageProbeFetch, StageStatusNotice } from './StageNotice.tsx'
+import {
+  resolveStageHttpErrorStatus,
+  resolveStageProbeFetch,
+  StageStatusNotice,
+} from './StageNotice.tsx'
 
 export interface StageImageViewportProps {
   readonly artifact: StageArtifactView
@@ -43,6 +47,7 @@ export function StageImageViewport({
   const revKey = `${artifact.id}:${String(artifact.revision)}:${String(effectiveNonce)}`
   const imgSrc = effectiveNonce > 0 ? `${contentUrl}&r=${String(effectiveNonce)}` : contentUrl
   const surfaceRef = useRef<HTMLElement | null>(null)
+  const [surfaceEl, setSurfaceEl] = useState<HTMLElement | null>(null)
   const [viewport, setViewport] = useState<CanvasViewport>(IDENTITY_VIEWPORT)
   const [containerDims, setContainerDims] = useState<{
     readonly width: number
@@ -68,12 +73,16 @@ export function StageImageViewport({
   }
 
   useEffect(() => {
-    const el = surfaceRef.current
+    const el = surfaceEl
     if (el === null) return undefined
     const syncDims = (): void => {
       const rect = el.getBoundingClientRect()
       if (rect.width > 0 && rect.height > 0) {
-        setContainerDims({ width: rect.width, height: rect.height })
+        setContainerDims((prev) =>
+          prev.width === rect.width && prev.height === rect.height
+            ? prev
+            : { width: rect.width, height: rect.height },
+        )
       }
     }
     syncDims()
@@ -81,7 +90,7 @@ export function StageImageViewport({
     const observer = new ResizeObserver(syncDims)
     observer.observe(el)
     return () => observer.disconnect()
-  }, [artifact.id, meta.error])
+  }, [surfaceEl])
 
   useEffect(() => {
     if (meta.error !== 'error') return
@@ -91,8 +100,7 @@ export function StageImageViewport({
     void probe(imgSrc, { method: 'HEAD', cache: 'no-store', signal: controller.signal })
       .then((resp) => {
         if (controller.signal.aborted) return
-        const nextError: ImageErrorKind =
-          resp.status === 410 ? 'released' : resp.status === 404 ? 'missing' : 'error'
+        const nextError: ImageErrorKind = resolveStageHttpErrorStatus(resp.status)
         if (nextError !== 'error') {
           setMeta((prev) =>
             prev.revKey === revKey && prev.error === 'error' ? { ...prev, error: nextError } : prev,
@@ -103,8 +111,11 @@ export function StageImageViewport({
     return () => controller.abort()
   }, [fetchImpl, imgSrc, meta.error, revKey])
 
-  const baseViewBox = { x: 0, y: 0, width: meta.width, height: meta.height }
-  const { isPanning, zoomControls, svgHandlers } = useCanvasViewport<HTMLElement>({
+  const baseViewBox = useMemo(
+    () => ({ x: 0, y: 0, width: meta.width, height: meta.height }),
+    [meta.height, meta.width],
+  )
+  const { isPanning, zoomControls, svgHandlers, canvasRef } = useCanvasViewport<HTMLElement>({
     svgRef: surfaceRef,
     baseViewBox,
     viewport,
@@ -112,6 +123,14 @@ export function StageImageViewport({
     resetKey: artifact.id,
     disabled: meta.error !== null,
   })
+  const attachSurfaceRef = useCallback(
+    (node: HTMLElement | null): void => {
+      surfaceRef.current = node
+      setSurfaceEl((prev) => (prev === node ? prev : node))
+      canvasRef(node)
+    },
+    [canvasRef],
+  )
 
   if (meta.error !== null) {
     return (
@@ -139,7 +158,7 @@ export function StageImageViewport({
       className={cx(primitives['col'], primitives['grow'], primitives['minW0'], css['wrap'])}
     >
       <section
-        ref={surfaceRef}
+        ref={attachSurfaceRef}
         aria-label={t('stage.imageCanvasLabel')}
         data-testid="swarm-stage-image-surface"
         data-panning={isPanning ? 'true' : undefined}

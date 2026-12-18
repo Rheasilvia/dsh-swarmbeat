@@ -21,6 +21,54 @@ export interface UseStageTabStripResult {
 const INITIAL_OVERFLOW: TabStripOverflow = { left: false, right: false }
 const SCROLL_TOLERANCE_PX = 2
 
+function preferredScrollBehavior(): ScrollBehavior {
+  return typeof globalThis.matchMedia === 'function' &&
+    globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches
+    ? 'auto'
+    : 'smooth'
+}
+
+export function resolveRovingIndex(
+  key: string,
+  index: number,
+  count: number,
+  axis: 'horizontal' | 'vertical',
+): number | null {
+  const nextKey = axis === 'horizontal' ? 'ArrowRight' : 'ArrowDown'
+  const prevKey = axis === 'horizontal' ? 'ArrowLeft' : 'ArrowUp'
+  if (key === nextKey) return (index + 1) % count
+  if (key === prevKey) return (index - 1 + count) % count
+  if (key === 'Home') return 0
+  if (key === 'End') return count - 1
+  return null
+}
+
+export function clampSwitcherMenuPosition(
+  menuEl: HTMLElement | null,
+  triggerEl: HTMLElement | null,
+): void {
+  if (menuEl === null || triggerEl === null) return
+  const host = menuEl.closest(
+    '[data-testid="swarm-stage-pip-window"], [data-testid="swarm-stage-pane"]',
+  )
+  if (host === null) return
+  const hostRect = host.getBoundingClientRect()
+  const triggerRect = triggerEl.getBoundingClientRect()
+  if (hostRect.width <= 0 || hostRect.height <= 0 || triggerRect.width <= 0) return
+  const availW = Math.max(160, Math.round(hostRect.width - 16))
+  const availH = Math.max(100, Math.round(hostRect.bottom - triggerRect.bottom - 12))
+  menuEl.style.maxWidth = `${String(Math.min(340, availW))}px`
+  menuEl.style.maxHeight = `${String(Math.min(260, availH))}px`
+  menuEl.style.right = '0px'
+  const menuRect = menuEl.getBoundingClientRect()
+  if (menuRect.left < hostRect.left + 8) {
+    const shift = Math.min(hostRect.right - 8 - menuRect.right, hostRect.left + 8 - menuRect.left)
+    if (shift > 0) {
+      menuEl.style.right = `${String(-Math.round(shift))}px`
+    }
+  }
+}
+
 export function useStageTabStrip({
   activeId,
   tabCount,
@@ -73,7 +121,11 @@ export function useStageTabStrip({
   useEffect(() => {
     if (activeId === null) return
     const target = tabRefs.current[activeId]
-    target?.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior: 'smooth' })
+    target?.scrollIntoView?.({
+      block: 'nearest',
+      inline: 'nearest',
+      behavior: preferredScrollBehavior(),
+    })
     syncOverflow()
   }, [activeId, syncOverflow, tabCount, tabRefs])
 
@@ -83,7 +135,7 @@ export function useStageTabStrip({
       if (el === null) return
       const step = direction * Math.max(120, Math.round(el.clientWidth * 0.65))
       if (typeof el.scrollBy === 'function') {
-        el.scrollBy({ left: step, behavior: 'smooth' })
+        el.scrollBy({ left: step, behavior: preferredScrollBehavior() })
       } else {
         el.scrollLeft += step
       }

@@ -53,7 +53,23 @@
   cursor: grabbing;
 }
 
+.dragGripWrap {
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 4px;
+}
+
+.gripGlyph {
+  flex: none;
+  font-size: 11px;
+  color: var(--swarm-label-2);
+}
+
 .dragGrip {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 11px;
   font-weight: 700;
   color: var(--swarm-label-2);
@@ -61,7 +77,17 @@
 }
 
 .pipActions {
+  flex-shrink: 0;
   gap: 3px;
+}
+
+.pipAnchored[data-narrow-pip='true'] :is([data-testid$='reset'], [data-testid*='zoom']) {
+  display: none;
+}
+
+.pipAnchored[data-narrow-pip='true'] .pipDockBtn {
+  padding: 2px 5px;
+  font-size: 10.5px;
 }
 
 .pipBtn,
@@ -101,6 +127,10 @@
   position: relative;
   min-height: 0;
   overflow: hidden;
+}
+
+.pipAnchored:not([data-maximized='true']) .pipBody {
+  padding-bottom: 4px;
 }
 
 .pipBody iframe {

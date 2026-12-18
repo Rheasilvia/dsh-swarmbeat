@@ -3209,7 +3209,7 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
       }),
     )
     expect(screen.getByTestId('swarm-stage-mermaid-export-svg')).toBeEnabled()
-    await user.click(screen.getByTestId('swarm-stage-mermaid-zoom-in'))
+    await user.click(screen.getByTestId('swarm-graph-zoom-in'))
     expect(mmdPostSpy).toHaveBeenCalledWith(
       { type: 'swarm-stage-mermaid-viewport', action: 'in' },
       '*',

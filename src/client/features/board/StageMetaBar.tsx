@@ -5,8 +5,8 @@ import { cx } from '@client/components/class-names'
 import primitives from '@client/components/primitives.module.css'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import { resolveMemberDisplayRole } from '@client/domain/member-display'
-import { useClipboardCopy } from '@client/hooks/useClipboardCopy'
 import css from './StageMetaBar.module.css'
+import { StageCopyButton } from './StageNotice.tsx'
 import overviewCss from './SwarmOverviewPane.module.css'
 import { buildStageContentUrl } from './stage-content-url.ts'
 
@@ -41,13 +41,6 @@ export function StageMetaBar({
   onRefresh,
   onReferenceArtifact,
 }: StageMetaBarProps) {
-  const { status: copyStatus, copy } = useClipboardCopy()
-  const copyPathLabel =
-    copyStatus === 'copied'
-      ? t('stage.copied')
-      : copyStatus === 'failed'
-        ? t('stage.copyFailed')
-        : t('stage.copyPath')
   const canRefresh = !active.workspaceReleased && active.kind !== 'audio' && active.kind !== 'video'
   const canCite = onReferenceArtifact !== undefined && !active.workspaceReleased
   const downloadHref = buildStageContentUrl({
@@ -79,16 +72,14 @@ export function StageMetaBar({
               {t('stage.citeToComposer')}
             </button>
           ) : null}
-          <button
-            type="button"
-            data-testid="swarm-stage-copy-path"
-            aria-label={copyPathLabel}
-            title={copyPathLabel}
+          <StageCopyButton
+            dataTestId="swarm-stage-copy-path"
+            idleKey="stage.copyPath"
+            getText={() => active.target}
+            t={t}
+            withTitle
             className={cx(primitives['focusRing'], css['compactBtn'])}
-            onClick={() => copy(active.target)}
-          >
-            {copyPathLabel}
-          </button>
+          />
           {canRefresh ? (
             <button
               type="button"
@@ -185,14 +176,13 @@ export function StageMetaBar({
           </button>
         ) : null}
         {active.target.length > 0 ? (
-          <button
-            type="button"
-            data-testid="swarm-stage-copy-path"
+          <StageCopyButton
+            dataTestId="swarm-stage-copy-path"
+            idleKey="stage.copyPath"
+            getText={() => active.target}
+            t={t}
             className={pillBtn}
-            onClick={() => copy(active.target)}
-          >
-            {copyPathLabel}
-          </button>
+          />
         ) : null}
         {canRefresh ? (
           <button
@@ -205,7 +195,12 @@ export function StageMetaBar({
           </button>
         ) : null}
         {safeUrl !== null && !active.workspaceReleased ? (
-          <a href={safeUrl} target="_blank" rel="noopener noreferrer" className={pillBtn}>
+          <a
+            href={safeUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={cx(pillBtn, css['actionLink'])}
+          >
             {t('stage.openExternal')}
           </a>
         ) : null}

@@ -32,6 +32,8 @@
   object-fit: contain;
   transform-origin: center center;
   pointer-events: none;
+  outline: 1px solid light-dark(rgba(0, 0, 0, 0.1), rgba(255, 255, 255, 0.1));
+  outline-offset: -1px;
   background-image: conic-gradient(
     rgba(128, 128, 128, 0.14) 90deg,
     transparent 90deg 180deg,
@@ -47,7 +49,7 @@
   bottom: 8px;
   z-index: 2;
   padding: 2px 7px;
-  border-radius: var(--swarm-radius-full);
+  border-radius: 999px;
   border: 0.5px solid var(--swarm-border-2);
   background: var(--swarm-surface-1);
   color: var(--swarm-label-2);

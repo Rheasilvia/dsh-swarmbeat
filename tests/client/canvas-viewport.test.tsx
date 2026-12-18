@@ -387,4 +387,63 @@ describe('shared CanvasZoomControls and canvas viewport primitives', () => {
     expect(surface).not.toHaveAttribute('data-panning')
     expect(surface).toHaveAttribute('data-viewbox', '0.0 0.0 200.0 100.0')
   })
+
+  it('re-attaches wheel zoom listener when target canvas element unmounts and remounts', () => {
+    function RemountableHarness({ hidden }: { readonly hidden: boolean }) {
+      const ref = useRef<HTMLDivElement | null>(null)
+      const [viewport, setViewport] = useState<CanvasViewport>(IDENTITY_VIEWPORT)
+      const { zoomControls, svgHandlers, canvasRef } = useCanvasViewport<HTMLDivElement>({
+        svgRef: ref,
+        baseViewBox: { x: 0, y: 0, width: 200, height: 100 },
+        viewport,
+        onViewportChange: setViewport,
+        resetKey: 'remount',
+      })
+
+      if (hidden) {
+        return <div data-testid="placeholder-error" />
+      }
+      return (
+        <div>
+          <div
+            ref={(node) => {
+              ref.current = node
+              canvasRef(node)
+            }}
+            data-testid="remount-canvas"
+            {...svgHandlers}
+          />
+          <CanvasZoomControls controls={zoomControls} t={createClientTranslator('en')} />
+        </div>
+      )
+    }
+
+    const { rerender } = render(<RemountableHarness hidden />)
+    expect(screen.getByTestId('placeholder-error')).toBeInTheDocument()
+
+    rerender(<RemountableHarness hidden={false} />)
+    const canvas = screen.getByTestId('remount-canvas')
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({
+      x: 0,
+      y: 0,
+      left: 0,
+      top: 0,
+      right: 200,
+      bottom: 100,
+      width: 200,
+      height: 100,
+      toJSON: () => ({}),
+    })
+
+    const wheelIn = new WheelEvent('wheel', {
+      bubbles: true,
+      cancelable: true,
+      deltaY: -120,
+      clientX: 100,
+      clientY: 50,
+    })
+    fireEvent(canvas, wheelIn)
+    expect(wheelIn.defaultPrevented).toBe(true)
+    expect(screen.getByTestId('swarm-graph-zoom-reset')).not.toHaveTextContent('100%')
+  })
 })

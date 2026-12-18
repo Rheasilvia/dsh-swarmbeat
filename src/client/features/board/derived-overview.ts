@@ -94,14 +94,14 @@ function workstreamStateForMember(
   latestPostText: string | undefined,
 ): DerivedWorkstream['state'] {
   if (member.killed || member.finished) return 'done'
+  if (member.paused) return 'blocked'
+  if (member.state === 'working') return 'active'
   if (
     latestPostText !== undefined &&
     extractLeadingBoardStatusTag(latestPostText).statusTag === '[done]'
   ) {
     return 'done'
   }
-  if (member.paused) return 'blocked'
-  if (member.state === 'working') return 'active'
   return 'queued'
 }
 
