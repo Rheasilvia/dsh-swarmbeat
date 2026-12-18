@@ -72,7 +72,10 @@ it('points the package, guides and release assets at the same SwarmBeat reposito
   const archive = `${pkg.name}-${pkg.version}.tgz`
   for (const file of readmes) {
     const guide = read(file)
-    expect(guide).toContain(`${repo}/releases/tag/v${pkg.version}`)
+    const [header] = guide.split('\n\n')
+    expect(header, file).toContain(
+      `<a href="${repo}/releases/tag/v${pkg.version}">v${pkg.version}</a>`,
+    )
     const download = `${repo}/releases/download/v${pkg.version}/${archive}`
     expect(guide).toContain(`](${download})`)
     expect(guide).toContain(`](${download}.sha256)`)
@@ -276,8 +279,8 @@ it('documents variant, channels, and calibrated protocol behavior in both guides
 })
 
 it('documents /swarmit settings, two-tier config semantics, --patch refusal, and uninstall cleanup in bilingual guides and command locales', () => {
-  const pkg = z.object({ version: z.literal('0.1.8') }).parse(JSON.parse(read('package.json')))
-  expect(pkg.version).toBe('0.1.8')
+  const pkg = z.object({ version: z.literal('0.1.9') }).parse(JSON.parse(read('package.json')))
+  expect(pkg.version).toBe('0.1.9')
 
   for (const file of readmes) {
     const guide = read(file)
