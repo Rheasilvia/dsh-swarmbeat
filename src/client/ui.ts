@@ -36,6 +36,7 @@ export {
   type PromptSuggestionOrigin,
   type PromptSuggestionSessionDismissal,
   type ResolvedPromptSuggestion,
+  type ResolvePromptSuggestionContext,
 } from './domain/prompt-suggestion.ts'
 export { SwarmSessionSection } from './features/session/SwarmSessionSection.tsx'
 export {

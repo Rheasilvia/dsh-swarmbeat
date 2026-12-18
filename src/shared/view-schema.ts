@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { normalizePromptSuggestionText } from './prompt-suggestion.ts'
 
 const ID_PATTERN = /^[a-z0-9-]{1,40}$/
 
@@ -88,6 +89,7 @@ export interface SwarmOverviewView {
     readonly through_seq: number
     readonly text: string
   }
+  readonly suggested_prompt?: string
 }
 
 const ViewRefSchema = z.union([
@@ -311,24 +313,29 @@ export const SwarmOverviewViewSchema = z
         text: z.string(),
       })
       .optional(),
+    suggested_prompt: z.string().nullable().optional(),
   })
-  .transform((value): SwarmOverviewView => ({
-    version: value.version,
-    as_of_seq: value.as_of_seq,
-    updated_at: value.updated_at,
-    headline: value.headline,
-    phase: value.phase,
-    goal: value.goal ?? { title: value.headline, line: '' },
-    running_summary: value.running_summary,
-    threads: value.threads,
-    workstreams: value.workstreams,
-    attention: value.attention,
-    milestones: value.milestones,
-    risks: value.risks,
-    ...(value.reel !== undefined ? { reel: value.reel } : {}),
-    now: value.now,
-    ...(value.feedback_ack !== undefined ? { feedback_ack: value.feedback_ack } : {}),
-  }))
+  .transform((value): SwarmOverviewView => {
+    const suggestedPrompt = normalizePromptSuggestionText(value.suggested_prompt)
+    return {
+      version: value.version,
+      as_of_seq: value.as_of_seq,
+      updated_at: value.updated_at,
+      headline: value.headline,
+      phase: value.phase,
+      goal: value.goal ?? { title: value.headline, line: '' },
+      running_summary: value.running_summary,
+      threads: value.threads,
+      workstreams: value.workstreams,
+      attention: value.attention,
+      milestones: value.milestones,
+      risks: value.risks,
+      ...(value.reel !== undefined ? { reel: value.reel } : {}),
+      now: value.now,
+      ...(value.feedback_ack !== undefined ? { feedback_ack: value.feedback_ack } : {}),
+      ...(suggestedPrompt !== undefined ? { suggested_prompt: suggestedPrompt } : {}),
+    }
+  })
 
 export function parseSwarmOverviewView(input: unknown): SwarmOverviewView {
   return SwarmOverviewViewSchema.parse(input)

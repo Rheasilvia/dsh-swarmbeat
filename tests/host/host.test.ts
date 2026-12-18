@@ -10566,7 +10566,11 @@ describe('host package', () => {
       return state as {
         readonly finished?: boolean
         readonly head?: number
-        readonly prompt_suggestion?: { readonly text: string; readonly seq: number } | null
+        readonly prompt_suggestion?: {
+          readonly text: string
+          readonly seq: number
+          readonly updatedAt?: string
+        } | null
       } | null
     }
 
@@ -10610,10 +10614,11 @@ describe('host package', () => {
       execRoot1,
     )
     const afterPark = readFoldedProjection(root1, mock1)
-    expect(afterPark?.prompt_suggestion).toEqual({
+    expect(afterPark?.prompt_suggestion).toMatchObject({
       text: 'Check @worker-1 progress and coverage',
       seq: 2,
     })
+    expect(typeof afterPark?.prompt_suggestion?.updatedAt).toBe('string')
 
     const membersDisk = JSON.parse(
       readFileSync(join(dataDir, 'sess-suggest-proj', 'members.json'), 'utf8'),
@@ -10621,7 +10626,7 @@ describe('host package', () => {
     expect(Object.keys(membersDisk.members['coordinator'] ?? {})).toHaveLength(15)
     expect(
       ctx1.agySwarm.getBoard('sess-suggest-proj')?.projectionSummary().prompt_suggestion,
-    ).toEqual({
+    ).toMatchObject({
       text: 'Check @worker-1 progress and coverage',
       seq: 2,
     })
@@ -10641,7 +10646,7 @@ describe('host package', () => {
     await ctx2.plugin(commandsPlugin)
 
     const readOnlyAfterRestart = ctx2.agySwarm.getBoard('sess-suggest-proj')!
-    expect(readOnlyAfterRestart.projectionSummary().prompt_suggestion).toEqual({
+    expect(readOnlyAfterRestart.projectionSummary().prompt_suggestion).toMatchObject({
       text: 'Check @worker-1 progress and coverage',
       seq: 2,
     })
@@ -10649,7 +10654,7 @@ describe('host package', () => {
     await ctx2.agents.resume({ resumeSessionId: 'sess-suggest-proj' as SessionId })
     const root2 = mock2.agents.get('sess-suggest-proj')!
     const orch2 = ctx2.agySwarm.getSwarm('sess-suggest-proj')!
-    expect(orch2.board.projectionSummary().prompt_suggestion).toEqual({
+    expect(orch2.board.projectionSummary().prompt_suggestion).toMatchObject({
       text: 'Check @worker-1 progress and coverage',
       seq: 2,
     })
@@ -10671,10 +10676,11 @@ describe('host package', () => {
     )
     const afterDone = readFoldedProjection(root2, mock2)
     expect(afterDone?.finished).toBe(true)
-    expect(afterDone?.prompt_suggestion).toEqual({
+    expect(afterDone?.prompt_suggestion).toMatchObject({
       text: `Verify ${'x'.repeat(233)}`,
       seq: 3,
     })
+    expect(typeof afterDone?.prompt_suggestion?.updatedAt).toBe('string')
 
     const reopenCmd = parseCommand('/swarmit add follow-up tests')!
     await mock2.commands.get('swarmit')!.handler({
@@ -10712,7 +10718,7 @@ describe('host package', () => {
       },
       execRoot2,
     )
-    expect(readFoldedProjection(root2, mock2)?.prompt_suggestion).toEqual({
+    expect(readFoldedProjection(root2, mock2)?.prompt_suggestion).toMatchObject({
       text: 'Run final check suite',
       seq: orch2.board.head,
     })

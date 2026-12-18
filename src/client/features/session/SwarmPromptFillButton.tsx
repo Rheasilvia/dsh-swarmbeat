@@ -1,5 +1,10 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
-import type { SwarmProjectionSnapshot } from '@shared'
+import type {
+  DecoratedBoardMessage,
+  StageSnapshot,
+  SwarmOverviewView,
+  SwarmProjectionSnapshot,
+} from '@shared'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import {
   resolvePromptSuggestion,
@@ -12,7 +17,10 @@ import css from './SwarmPromptFillButton.module.css'
 
 export interface SwarmPromptFillButtonProps {
   readonly snapshot: SwarmProjectionSnapshot | null
-  readonly dismissal?: PromptSuggestionSessionDismissal | null
+  readonly dismissal?: PromptSuggestionSessionDismissal | null | undefined
+  readonly messages?: readonly DecoratedBoardMessage[] | undefined
+  readonly overview?: SwarmOverviewView | null | undefined
+  readonly stage?: StageSnapshot | null | undefined
   readonly canAccept: boolean
   readonly t: Translate<SwarmLocaleKey>
   readonly onFill: (text: string) => void
@@ -21,11 +29,16 @@ export interface SwarmPromptFillButtonProps {
 export function SwarmPromptFillButton({
   snapshot,
   dismissal,
+  messages,
+  overview,
+  stage,
   canAccept,
   t,
   onFill,
 }: SwarmPromptFillButtonProps) {
-  const suggestion = canAccept ? resolvePromptSuggestion(snapshot, dismissal) : null
+  const suggestion = canAccept
+    ? resolvePromptSuggestion(snapshot, dismissal, { messages, overview, stage, t })
+    : null
   if (suggestion === null) {
     return null
   }
