@@ -6,6 +6,7 @@ import type {
   BoardRecord,
   DecoratedBoardMessage,
   MemberLifecycleTransition,
+  StageArtifactView,
   StageSnapshot,
   SwarmChannelInfo,
   SwarmGraphSnapshot,
@@ -74,18 +75,16 @@ export class Board {
     this.runtimeFile = join(this.dir, 'runtime.json')
     this.viewFile = join(this.dir, 'swarm_view', 'view.json')
     this.stageFile = join(this.dir, 'stage.json')
-    this.workspaceRoot = resolve(
-      resolveBoardWorkspaceRoot(
-        this.runtimeFile,
-        options.workspaceRoot,
-        options.fallbackWorkspaceRoot,
-      ),
+    const readOnly = options.readOnly === true
+    this.workspaceRoot = resolveBoardWorkspaceRoot(
+      this.runtimeFile,
+      options.workspaceRoot,
+      options.fallbackWorkspaceRoot,
+      readOnly,
     )
     this.rateLimiter = options.rateLimiter ?? sharedRateLimiter()
-
-    fsStore.ensureDir(this.dir)
+    if (!readOnly) fsStore.ensureDir(this.dir)
     this.mountKey = canonicalizePath(this.dir)
-    const readOnly = options.readOnly === true
     const alreadyMounted = fsStore.isBoardKeyMounted(this.mountKey)
     const recoverOnMount = !readOnly && !alreadyMounted && options.recoverOnMount !== false
     const emitChange = (): void => {
@@ -112,6 +111,7 @@ export class Board {
       swarmId: this.swarmId,
       stageFile: this.stageFile,
       workspaceRoot: this.workspaceRoot,
+      boardDir: this.dir,
       readOnly,
       getHead: () => this.log.head,
       getMembersMap: () => this.roster.membersMap,
@@ -167,54 +167,42 @@ export class Board {
   coordinator(): SwarmMemberRecord | null {
     return this.member('coordinator')
   }
-
   member(name: string): SwarmMemberRecord | null {
     return this.roster.member(name)
   }
-
   allMembers(): readonly SwarmMemberRecord[] {
     return this.roster.allMembers()
   }
-
   memberNames(): readonly string[] {
     return this.roster.memberNames()
   }
-
   workers(options: { readonly includeKilled?: boolean } = {}): readonly SwarmMemberRecord[] {
     return this.roster.workers(options)
   }
-
   liveWorkers(): readonly SwarmMemberRecord[] {
     return this.roster.liveWorkers()
   }
-
   liveWorkerCount(): number {
     return this.roster.liveWorkerCount()
   }
-
   homeChannelOf(memberOrName: SwarmMemberRecord | string): string {
     return this.channelRegistry.homeChannelOf(memberOrName)
   }
-
   addMember(input: AddMemberInput): SwarmMemberRecord {
     return this.roster.addMember(input)
   }
-
   removePendingMember(name: string): void {
     this.roster.removePendingMember(name)
   }
-
   transitionMember(name: string, transition: MemberLifecycleTransition): SwarmMemberRecord {
     return this.roster.transitionMember(name, transition).member
   }
-
   transitionMemberDetailed(
     name: string,
     transition: MemberLifecycleTransition,
   ): DetailedMemberTransition {
     return this.roster.transitionMember(name, transition)
   }
-
   updateMemberMetadata(
     name: string,
     patch: MemberMetadataPatch,
@@ -222,15 +210,12 @@ export class Board {
   ): SwarmMemberRecord {
     return this.roster.updateMemberMetadata(name, patch, options)
   }
-
   markRead(name: string, seq: number): void {
     this.roster.markRead(name, seq)
   }
-
   markSeen(name: string, seq: number): void {
     this.roster.markSeen(name, seq)
   }
-
   markParkBlocked(name: string, seq: number): void {
     this.roster.markParkBlocked(name, seq)
   }
@@ -362,6 +347,10 @@ export class Board {
 
   writeOverviewViewAtomic(view: SwarmOverviewView): void {
     snapshots.writeOverviewViewToDisk(this.viewFile, view)
+  }
+
+  stageArtifact(id: string): StageArtifactView | null {
+    return this.stageStore.artifact(id)
   }
 
   stageSnapshot(): StageSnapshot {

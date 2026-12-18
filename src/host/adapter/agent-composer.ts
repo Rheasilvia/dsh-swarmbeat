@@ -16,7 +16,7 @@ import {
   buildSwarmToolsForMember,
   SWARM_DENIED_BUILTIN_TOOLS,
 } from '../plugins/tool-definitions.ts'
-import { lookupOptionalService } from '../dsh-compat.ts'
+import { lookupOptionalService, readAgentWorkingDirectory } from '../dsh-compat.ts'
 import type { DshAdapterRuntime } from './runtime.ts'
 import type { DshSessionRegistry } from './session-registry.ts'
 import { wireDshAgentLifecycle, type DshAgentLifecycleOptions } from './turn-hooks.ts'
@@ -31,19 +31,6 @@ function safeSectionOrder(agentCtx: Context): number {
     }
   }
   return 610
-}
-
-function readActiveWorkingDirectory(ctx: Context, session: Agent['session']): string | undefined {
-  const wd = lookupOptionalService(ctx, 'workingDirectory')
-  if (wd === undefined || typeof wd.get !== 'function') {
-    return undefined
-  }
-  try {
-    const current = wd.get(session)
-    return typeof current === 'string' && current.length > 0 ? current : undefined
-  } catch {
-    return undefined
-  }
 }
 
 interface WritableRootGrantContext {
@@ -237,7 +224,7 @@ export class DshAgentComposer {
       }
     }
 
-    const activeWorkingDirectory = readActiveWorkingDirectory(this.ctx, agent.session)
+    const activeWorkingDirectory = readAgentWorkingDirectory(this.ctx, agent)
     const writableDisposers: Array<() => void> = []
     const grantCtx: WritableRootGrantContext = {
       ctx: this.ctx,

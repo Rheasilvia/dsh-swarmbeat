@@ -101,19 +101,34 @@ export function readSwarmPluginConfig(source: SwarmPluginConfigSource): SwarmPlu
   }
 }
 
+const SAFE_SWARM_ID_PATTERN = /^[a-zA-Z0-9._-]+$/
+const WINDOWS_RESERVED_SWARM_ID_PATTERN = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i
+
+export function isSafeSwarmId(swarmId: string | null | undefined): swarmId is string {
+  if (typeof swarmId !== 'string') return false
+  const trimmed = swarmId.trim()
+  if (trimmed.length === 0) return false
+  if (trimmed === '.' || trimmed === '..' || trimmed.endsWith('.')) return false
+  if (!SAFE_SWARM_ID_PATTERN.test(trimmed)) return false
+  return !WINDOWS_RESERVED_SWARM_ID_PATTERN.test(trimmed)
+}
+
 export function resolveSwarmRootDir(
   config: SwarmPluginConfigSource,
   rootSessionId: string,
 ): string {
+  const trimmed = rootSessionId.trim()
+  if (!isSafeSwarmId(trimmed)) {
+    throw new Error(`unsafe swarm id: ${JSON.stringify(rootSessionId)}`)
+  }
   const { dataDir } = readSwarmPluginConfig(config)
-  const safeId = rootSessionId.replace(/[^a-zA-Z0-9._-]/g, '_') || 'root'
   const envHome = process.env['DSH_HOME']
   if (
     dataDir === SWARM_PLUGIN_CONFIG_DEFAULTS.dataDir &&
     typeof envHome === 'string' &&
     envHome.trim().length > 0
   ) {
-    return join(resolve(envHome), 'agy-swarm', safeId)
+    return join(resolve(envHome), 'agy-swarm', trimmed)
   }
-  return join(resolve(dataDir), safeId)
+  return join(resolve(dataDir), trimmed)
 }

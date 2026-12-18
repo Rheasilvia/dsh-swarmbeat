@@ -125,6 +125,7 @@ export class SwarmOrchestrator {
       ...(options.stageWatchDebounceMs !== undefined
         ? { debounceMs: options.stageWatchDebounceMs }
         : {}),
+      logger: this.logger,
       isClosed: () => this.isClosed(),
     })
     this.lifecycle = new SwarmLifecycle({
@@ -156,7 +157,7 @@ export class SwarmOrchestrator {
       isClosingOrFinished: () => this.lifecycle.isClosingOrFinished(),
       startMonitorTimer: (name: string) => this.monitorTimers.start(name),
       onMemberWorkspaceReady: (name: string) => this.stageDiscovery.onMemberSpawned(name),
-      onMemberSpawnFailed: (name: string) => this.stageDiscovery.onMemberKilled(name),
+      onMemberSpawnFailed: (name: string) => this.stopStageDiscoveryMember(name),
       assembleMemberPrompt: (target) => this.assembleMemberPrompt(target),
     })
     this.commandContext = {
@@ -171,7 +172,7 @@ export class SwarmOrchestrator {
       openBoard: () => this.openBoard(),
       stopMonitorTimer: (name: string) => {
         this.monitorTimers.stop(name)
-        this.stageDiscovery.onMemberKilled(name)
+        this.stopStageDiscoveryMember(name)
       },
       emitStateChanged: () => this.emitStateChanged(),
     }
@@ -318,7 +319,12 @@ export class SwarmOrchestrator {
     }
     const view = parseSwarmOverviewView(rawView)
     this.board.writeOverviewViewAtomic(view)
-    this.stageDiscovery.reconcileOverview(view)
+    try {
+      this.stageDiscovery.reconcileOverview(view)
+    } catch (error: unknown) {
+      const detail = error instanceof Error ? error.message : String(error)
+      this.logger.warn(`stage overview reconciliation failed: ${detail}`)
+    }
     this.emitStateChanged()
     return view
   }
@@ -330,6 +336,15 @@ export class SwarmOrchestrator {
     this.turnState.clearRecoveryNotices()
     this.wake.close()
     this.board.close()
+  }
+
+  private stopStageDiscoveryMember(name: string): void {
+    try {
+      this.stageDiscovery.onMemberKilled(name)
+    } catch (error: unknown) {
+      const detail = error instanceof Error ? error.message : String(error)
+      this.logger.warn(`stage watcher stop failed for ${name}: ${detail}`)
+    }
   }
 
   private async forwardWake(

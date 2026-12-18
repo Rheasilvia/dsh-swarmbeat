@@ -4,29 +4,20 @@ import { buildRestartRecoveryNotice } from '@shared'
 import { DshAgentAdapter, type DshAdapterRuntime } from '@host/adapter'
 import { SwarmOrchestrator } from '@host/swarm'
 import {
+  isSafeSwarmId,
   readSwarmPluginConfig,
   resolveSwarmRootDir,
   type SwarmPluginConfigSource,
 } from './config.ts'
-import { lookupOptionalService } from './dsh-compat.ts'
+import { readAgentWorkingDirectory } from './dsh-compat.ts'
+
+export { isSafeSwarmId }
 
 export interface SwarmEntry {
   readonly rootSessionId: string
   readonly rootAgent: Agent
   readonly orchestrator: SwarmOrchestrator
   readonly adapter: DshAgentAdapter
-}
-
-export function isSafeSwarmId(swarmId: string | null | undefined): swarmId is string {
-  if (swarmId === undefined || swarmId === null) return false
-  const trimmed = swarmId.trim()
-  return (
-    trimmed.length > 0 &&
-    trimmed !== '.' &&
-    trimmed !== '..' &&
-    !trimmed.includes('/') &&
-    !trimmed.includes('\\')
-  )
 }
 
 function createSwarmRuntimeBridge(orchestrator: SwarmOrchestrator): DshAdapterRuntime {
@@ -69,15 +60,7 @@ function createSwarmRuntimeBridge(orchestrator: SwarmOrchestrator): DshAdapterRu
 }
 
 function resolveWorkspaceRoot(ctx: Context, agent: Agent): string {
-  const wd = lookupOptionalService(ctx, 'workingDirectory')
-  if (wd !== undefined && typeof wd.get === 'function') {
-    try {
-      return wd.get(agent.session)
-    } catch {
-      return agent.session.header.cwd ?? process.cwd()
-    }
-  }
-  return agent.session.header.cwd ?? process.cwd()
+  return readAgentWorkingDirectory(ctx, agent, { fallbackToHeaderCwd: true }) ?? process.cwd()
 }
 
 export async function mountSwarmEntry(deps: {

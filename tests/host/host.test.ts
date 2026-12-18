@@ -1345,6 +1345,7 @@ describe('host package', () => {
     writeFileSync(join(ws, 'dist', 'clip.mp3'), audioBytes)
     writeFileSync(join(ws, 'dist', 'index.html'), '<html><body><h1>Hi</h1></body></html>')
     writeFileSync(join(ws, 'dist', 'assets', 'app.mjs'), 'export const ok = true;\n')
+    writeFileSync(join(ws, 'dist', 'assets', 'empty.css'), '')
     writeFileSync(join(ws, 'dist', 'assets', 'empty.txt'), '')
     writeFileSync(join(ws, 'dist', 'assets', 'shader.wgsl'), '@fragment fn main() {}')
     writeFileSync(join(ws, 'dist', 'icon.svg'), '<svg xmlns="http://www.w3.org/2000/svg"></svg>')
@@ -1480,13 +1481,7 @@ describe('host package', () => {
     expect(headRangeResp.headers.get('Content-Length')).toBe('4')
     expect(headRangeResp.body).toBeNull()
 
-    for (const badRange of [
-      'bytes=64-70',
-      'bytes=20-10',
-      'bytes=0-1,2-3',
-      'items=0-5',
-      'bytes=-',
-    ]) {
+    for (const badRange of ['bytes=64-70', 'bytes=20-10', 'bytes=-']) {
       const badResp = await contentRoute.fetch(
         new Request(
           `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-stream&artifactId=${audioStage.artifactId}`,
@@ -1497,14 +1492,32 @@ describe('host package', () => {
       expect(badResp.headers.get('Content-Range')).toBe('bytes */64')
     }
 
+    for (const fallbackRange of ['bytes=0-1,2-3', 'items=0-5']) {
+      const fallbackResp = await contentRoute.fetch(
+        new Request(
+          `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-stream&artifactId=${audioStage.artifactId}`,
+          { headers: { Range: fallbackRange } },
+        ),
+      )
+      expect(fallbackResp.status, fallbackRange).toBe(200)
+      expect(new Uint8Array(await fallbackResp.arrayBuffer())).toEqual(audioBytes)
+    }
+
     const emptyAssetRangeResp = await contentRoute.fetch(
       new Request(
-        `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-stream&artifactId=${htmlStage.artifactId}&asset=assets/empty.txt`,
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-stream&artifactId=${htmlStage.artifactId}&asset=assets/empty.css`,
         { headers: { Range: 'bytes=0-0' } },
       ),
     )
     expect(emptyAssetRangeResp.status).toBe(416)
     expect(emptyAssetRangeResp.headers.get('Content-Range')).toBe('bytes */0')
+
+    const disallowedAssetExtResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-stream&artifactId=${htmlStage.artifactId}&asset=assets/empty.txt`,
+      ),
+    )
+    expect(disallowedAssetExtResp.status).toBe(403)
 
     const htmlResp = await contentRoute.fetch(
       new Request(
@@ -1523,7 +1536,7 @@ describe('host package', () => {
     )
     expect(svgResp.status).toBe(200)
     expect(svgResp.headers.get('Content-Type')).toContain('image/svg+xml')
-    expect(svgResp.headers.get('Content-Security-Policy')).toBe('sandbox allow-scripts')
+    expect(svgResp.headers.get('Content-Security-Policy')).toBe('sandbox')
     await svgResp.text()
 
     const siblingJsResp = await contentRoute.fetch(
@@ -1788,7 +1801,9 @@ describe('host package', () => {
     expect(pdfResp.status).toBe(200)
     expect(pdfResp.headers.get('content-type')).toBe('application/pdf')
     expect(pdfResp.headers.get('content-disposition')).toBe('inline')
-    expect(pdfResp.headers.get('content-security-policy')).toBeNull()
+    expect(pdfResp.headers.get('content-security-policy')).toBe(
+      "default-src 'none'; object-src 'self'; frame-ancestors 'self'",
+    )
 
     const mdResp = await contentRoute.fetch(
       new Request(

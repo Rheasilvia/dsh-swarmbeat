@@ -1,3 +1,4 @@
+import { resolve } from 'node:path'
 import {
   isLegacyInactiveStatus,
   normalizeLegacyMemberRole,
@@ -52,13 +53,16 @@ export function resolveBoardWorkspaceRoot(
   runtimeFile: string,
   workspaceRoot?: string,
   fallbackWorkspaceRoot?: string,
+  readOnly = false,
 ): string {
-  return (
-    workspaceRoot ??
-    resolvePersistedWorkspaceRoot(runtimeFile) ??
-    fallbackWorkspaceRoot ??
-    process.cwd()
-  )
+  const explicit = workspaceRoot !== undefined ? readNonEmptyPath(workspaceRoot) : undefined
+  if (explicit !== undefined) return resolve(explicit)
+  const persisted = resolvePersistedWorkspaceRoot(runtimeFile)
+  if (persisted !== undefined) return resolve(persisted)
+  const fallback =
+    fallbackWorkspaceRoot !== undefined ? readNonEmptyPath(fallbackWorkspaceRoot) : undefined
+  if (fallback !== undefined) return resolve(fallback)
+  return readOnly ? '' : resolve(process.cwd())
 }
 
 export function pickNativeMember(member: MutableMemberRecord): NativeMemberRecord {
