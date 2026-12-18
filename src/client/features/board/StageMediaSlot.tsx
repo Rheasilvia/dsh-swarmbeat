@@ -119,6 +119,7 @@ function renderNonMediaPreview(
     })
     return (
       <StageImageViewport
+        key={artifact.id}
         artifact={artifact}
         contentUrl={contentUrl}
         compact={compact}
@@ -206,9 +207,10 @@ export function StageMediaSlot({
   refreshNonce = 0,
   setStageMediaPlaying,
 }: StageMediaSlotProps) {
-  const [mediaRetry, setMediaRetry] = useState(0)
+  const [mediaRetryById, setMediaRetryById] = useState<Readonly<Record<string, number>>>({})
   const [mediaErrorKey, setMediaErrorKey] = useState<string | null>(null)
-  const activeMediaKey = `${active.id}:${String(active.revision)}:${String(mediaRetry)}`
+  const activeRetry = mediaRetryById[active.id] ?? 0
+  const activeMediaKey = `${active.id}:${String(active.revision)}:${String(activeRetry)}`
   const activeMediaErrored =
     (active.kind === 'audio' || active.kind === 'video') && mediaErrorKey === activeMediaKey
   const mountedMedia = collectMountedMediaArtifacts(artifacts, active, playingArtifactId)
@@ -226,7 +228,10 @@ export function StageMediaSlot({
           t={t}
           onRetry={() => {
             setMediaErrorKey(null)
-            setMediaRetry((n) => n + 1)
+            setMediaRetryById((prev) => ({
+              ...prev,
+              [active.id]: (prev[active.id] ?? 0) + 1,
+            }))
           }}
         />
       ) : (
@@ -243,14 +248,15 @@ export function StageMediaSlot({
       )}
       {mountedMedia.map((media) => {
         const isActive = media.id === active.id
-        const itemKey = `${media.id}:${String(media.revision)}:${String(mediaRetry)}`
+        const itemRetry = mediaRetryById[media.id] ?? 0
+        const itemKey = `${media.id}:${String(media.revision)}:${String(itemRetry)}`
         if (isActive && activeMediaErrored) return null
         const baseMediaUrl = buildStageContentUrl({
           swarmId,
           artifactId: media.id,
           revision: media.revision,
         })
-        const mediaUrl = mediaRetry > 0 ? `${baseMediaUrl}&r=${String(mediaRetry)}` : baseMediaUrl
+        const mediaUrl = itemRetry > 0 ? `${baseMediaUrl}&r=${String(itemRetry)}` : baseMediaUrl
         const sharedProps = {
           controls: true,
           preload: 'metadata' as const,

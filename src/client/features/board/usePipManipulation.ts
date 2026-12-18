@@ -1,6 +1,8 @@
 import {
   useCallback,
+  useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
@@ -9,6 +11,7 @@ import { capturePointer } from '@client/domain/canvas-viewport'
 import type { StagePipGeometry, UiPreferencesStore } from '@client/state/preferences'
 import {
   applyPipCssVars,
+  clampPipGeometry,
   computePipDragGeometry,
   computePipResizeGeometry,
   formatPipZoomPercent,
@@ -19,6 +22,8 @@ import {
   type PipResizeStart,
 } from './pip-geometry.ts'
 
+const NARROW_PIP_HEADER_MAX_WIDTH = 320
+
 type PointerSession =
   | {
       readonly mode: 'drag'
@@ -26,6 +31,7 @@ type PointerSession =
       readonly startClientX: number
       readonly startClientY: number
       readonly start: PipDragStart
+      readonly bounds: PipContainerBounds | undefined
       latest: StagePipGeometry
     }
   | {
@@ -34,6 +40,7 @@ type PointerSession =
       readonly startClientX: number
       readonly startClientY: number
       readonly start: PipResizeStart
+      readonly bounds: PipContainerBounds | undefined
       latest: StagePipGeometry
     }
 
@@ -42,10 +49,43 @@ export interface UsePipManipulationOptions {
   readonly swarmId: string | null
   readonly visible: boolean
   readonly minimized: boolean
-  readonly effectiveGeometry: StagePipGeometry
+  readonly savedGeometry: StagePipGeometry
   readonly containerWidth?: number | undefined
   readonly pipTitleLabel: string
   readonly onExitMaximized: () => void
+}
+
+function measureParentBounds(
+  node: HTMLElement | null,
+  containerWidth?: number,
+): PipContainerBounds | undefined {
+  const parent = node?.parentElement
+  const rect = parent?.getBoundingClientRect()
+  const w = Math.round(
+    containerWidth ?? (rect && rect.width > 0 ? rect.width : (parent?.clientWidth ?? 0)),
+  )
+  const h = Math.round(rect && rect.height > 0 ? rect.height : (parent?.clientHeight ?? 0))
+  return w <= 0 && h <= 0 ? undefined : { width: w, height: h }
+}
+
+function syncNarrowPipAttr(el: HTMLElement, width: number): void {
+  if (width <= NARROW_PIP_HEADER_MAX_WIDTH) {
+    el.dataset['narrowPip'] = 'true'
+  } else {
+    delete el.dataset['narrowPip']
+  }
+}
+
+export function focusPipRestoreFallback(opener: HTMLElement | null): void {
+  if (opener !== null && opener.isConnected) {
+    opener.focus()
+    return
+  }
+  const fallback =
+    document.querySelector<HTMLElement>('[data-testid="swarm-status-stage-pip"]') ??
+    document.querySelector<HTMLElement>('[data-testid="swarm-stage-pop-out"]') ??
+    document.querySelector<HTMLElement>('[data-composer-input]')
+  fallback?.focus()
 }
 
 export function usePipManipulation({
@@ -53,99 +93,172 @@ export function usePipManipulation({
   swarmId,
   visible,
   minimized,
-  effectiveGeometry,
+  savedGeometry,
   containerWidth,
   pipTitleLabel,
   onExitMaximized,
 }: UsePipManipulationOptions) {
   const windowRef = useRef<HTMLElement | null>(null)
+  const [windowElement, setWindowElement] = useState<HTMLElement | null>(null)
   const zoomLabelRef = useRef<HTMLSpanElement | null>(null)
   const sessionRef = useRef<PointerSession | null>(null)
 
   const attachWindowRef = useCallback((node: HTMLElement | null): void => {
     windowRef.current = node
-  }, [])
-
-  const attachZoomLabelRef = useCallback((node: HTMLSpanElement | null): void => {
-    zoomLabelRef.current = node
+    setWindowElement((prev) => (prev === node ? prev : node))
   }, [])
 
   const [narrowExpanded, setNarrowExpanded] = useState(false)
-  const [observedWidth, setObservedWidth] = useState(0)
+  const [observedBounds, setObservedBounds] = useState<PipContainerBounds | undefined>(undefined)
   const [prevSwarmId, setPrevSwarmId] = useState<string | null>(swarmId)
 
-  const effectiveWidth = containerWidth ?? observedWidth
+  const effectiveWidth = containerWidth ?? observedBounds?.width ?? 0
   const isNarrow = effectiveWidth > 0 && effectiveWidth < NARROW_PANE_BREAKPOINT
   const [prevNarrow, setPrevNarrow] = useState(isNarrow)
 
   if (swarmId !== prevSwarmId) {
     setPrevSwarmId(swarmId)
     setNarrowExpanded(false)
-    onExitMaximized()
   }
   if (isNarrow !== prevNarrow) {
     setPrevNarrow(isNarrow)
     if (isNarrow) setNarrowExpanded(false)
   }
 
-  const readBounds = useCallback((): PipContainerBounds | undefined => {
-    const parent = windowRef.current?.parentElement
-    const rect = parent?.getBoundingClientRect()
-    const w = containerWidth ?? (rect && rect.width > 0 ? rect.width : (parent?.clientWidth ?? 0))
-    const h = rect && rect.height > 0 ? rect.height : (parent?.clientHeight ?? 0)
-    return w <= 0 && h <= 0 ? undefined : { width: w, height: h }
-  }, [containerWidth])
+  const lastSwarmIdRef = useRef(swarmId)
+  useEffect(() => {
+    if (lastSwarmIdRef.current !== swarmId) {
+      lastSwarmIdRef.current = swarmId
+      onExitMaximized()
+    }
+  }, [onExitMaximized, swarmId])
+
+  const pendingFocusRef = useRef<'chip' | 'window' | 'close' | null>(null)
+  const openerFocusRef = useRef<HTMLElement | null>(null)
 
   useLayoutEffect(() => {
-    if (!visible || containerWidth !== undefined) return undefined
-    const parent = windowRef.current?.parentElement
-    if (parent === null || parent === undefined) return undefined
-    const syncWidth = (): void => {
-      const w = readBounds()?.width ?? 0
-      const measured = Math.round(w)
-      setObservedWidth((prev) => (prev === measured ? prev : measured))
+    if (visible && typeof document !== 'undefined') {
+      const active = document.activeElement
+      if (
+        active instanceof HTMLElement &&
+        active !== document.body &&
+        (windowElement === null || !windowElement.contains(active))
+      ) {
+        openerFocusRef.current = active
+      }
     }
-    syncWidth()
+  }, [visible, windowElement])
+
+  useLayoutEffect(() => {
+    const target = pendingFocusRef.current
+    if (target === null) return
+    if (target === 'close' && !visible) {
+      pendingFocusRef.current = null
+      focusPipRestoreFallback(openerFocusRef.current)
+      return
+    }
+    const hostEl = windowRef.current ?? windowElement
+    if (!visible || hostEl === null) return
+    if (target === 'chip' && minimized) {
+      pendingFocusRef.current = null
+      hostEl.querySelector<HTMLElement>('[data-testid="swarm-stage-pip-expand-chip"]')?.focus()
+      return
+    }
+    if (target === 'window' && !minimized) {
+      pendingFocusRef.current = null
+      const focusTarget =
+        hostEl.querySelector<HTMLElement>('[data-testid="swarm-stage-pip-minimize"]') ??
+        hostEl.querySelector<HTMLElement>('[data-testid="swarm-stage-pip-expand"]')
+      focusTarget?.focus()
+    }
+  }, [minimized, visible, windowElement])
+
+  const scheduleFocusRestore = useCallback((target: 'chip' | 'window' | 'close'): void => {
+    pendingFocusRef.current = target
+  }, [])
+
+  useLayoutEffect(() => {
+    const parent = windowElement?.parentElement
+    if (!visible || parent === null || parent === undefined) return undefined
+    const syncBounds = (): void => {
+      const next = measureParentBounds(windowElement)
+      setObservedBounds((prev) => {
+        if (next === undefined) return prev === undefined ? prev : undefined
+        if (prev !== undefined && prev.width === next.width && prev.height === next.height) {
+          return prev
+        }
+        return next
+      })
+    }
+    syncBounds()
     if (typeof ResizeObserver === 'undefined') return undefined
-    const observer = new ResizeObserver(syncWidth)
+    const observer = new ResizeObserver(syncBounds)
     observer.observe(parent)
     return () => observer.disconnect()
-  }, [containerWidth, minimized, narrowExpanded, readBounds, visible])
+  }, [minimized, narrowExpanded, visible, windowElement])
+
+  useEffect(() => {
+    const clearManipulating = (): void => {
+      sessionRef.current = null
+      if (windowRef.current !== null) {
+        delete windowRef.current.dataset['manipulating']
+      }
+    }
+    if (!visible || minimized) {
+      clearManipulating()
+    }
+    return clearManipulating
+  }, [minimized, visible, windowElement])
+
+  const effectiveBounds = useMemo<PipContainerBounds | undefined>(() => {
+    const w = containerWidth ?? observedBounds?.width ?? 0
+    const h = observedBounds?.height ?? 0
+    return w <= 0 && h <= 0 ? undefined : { width: w, height: h }
+  }, [containerWidth, observedBounds])
+
+  const effectiveGeometry = useMemo(
+    () => clampPipGeometry(savedGeometry, effectiveBounds),
+    [effectiveBounds, savedGeometry],
+  )
 
   const stepZoom = useCallback(
     (deltaScale: number): void => {
       onExitMaximized()
-      prefsStore.setStagePipGeometry(stepPipZoom(effectiveGeometry, deltaScale, readBounds()))
+      const bounds = effectiveBounds ?? measureParentBounds(windowRef.current, containerWidth)
+      prefsStore.setStagePipGeometry(stepPipZoom(effectiveGeometry, deltaScale, bounds))
     },
-    [effectiveGeometry, onExitMaximized, prefsStore, readBounds],
+    [containerWidth, effectiveBounds, effectiveGeometry, onExitMaximized, prefsStore],
   )
 
-  const syncZoomText = useCallback(
-    (width: number): void => {
+  const syncResizeDom = useCallback(
+    (el: HTMLElement, width: number): void => {
       if (zoomLabelRef.current !== null) {
-        zoomLabelRef.current.textContent = `⠿ ${pipTitleLabel} · ${String(formatPipZoomPercent(width))}%`
+        zoomLabelRef.current.textContent = `${pipTitleLabel} · ${String(formatPipZoomPercent(width))}%`
       }
+      syncNarrowPipAttr(el, width)
     },
     [pipTitleLabel],
   )
 
-  const startSession = useCallback(
-    (event: ReactPointerEvent<HTMLDivElement>, session: PointerSession): boolean => {
-      if (event.button > 0) return false
+  const beginSession = useCallback(
+    (
+      event: ReactPointerEvent<HTMLDivElement>,
+      build: (bounds: PipContainerBounds | undefined) => PointerSession,
+    ): void => {
+      if (event.button > 0) return
       const el = windowRef.current
-      if (el === null) return false
+      if (el === null) return
       capturePointer(event.currentTarget, event.pointerId)
       el.dataset['manipulating'] = 'true'
-      sessionRef.current = session
-      return true
+      sessionRef.current = build(measureParentBounds(el, containerWidth) ?? effectiveBounds)
     },
-    [],
+    [containerWidth, effectiveBounds],
   )
 
   const beginDrag = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>): void => {
       if (event.target instanceof Element && event.target.closest('button') !== null) return
-      startSession(event, {
+      beginSession(event, (bounds) => ({
         mode: 'drag',
         pointerId: event.pointerId,
         startClientX: event.clientX,
@@ -156,16 +269,17 @@ export function usePipManipulation({
           originX: effectiveGeometry.offsetX,
           originY: effectiveGeometry.offsetY,
         },
+        bounds,
         latest: effectiveGeometry,
-      })
+      }))
     },
-    [effectiveGeometry, startSession],
+    [beginSession, effectiveGeometry],
   )
 
   const beginResize = useCallback(
     (dir: 'bl' | 'br', event: ReactPointerEvent<HTMLDivElement>): void => {
       event.stopPropagation()
-      startSession(event, {
+      beginSession(event, (bounds) => ({
         mode: 'resize',
         pointerId: event.pointerId,
         startClientX: event.clientX,
@@ -177,10 +291,11 @@ export function usePipManipulation({
           startOffsetX: effectiveGeometry.offsetX,
           startOffsetY: effectiveGeometry.offsetY,
         },
+        bounds,
         latest: effectiveGeometry,
-      })
+      }))
     },
-    [effectiveGeometry, startSession],
+    [beginSession, effectiveGeometry],
   )
 
   const moveManipulation = useCallback(
@@ -192,13 +307,13 @@ export function usePipManipulation({
       const dy = event.clientY - session.startClientY
       const next =
         session.mode === 'drag'
-          ? computePipDragGeometry(session.start, dx, dy, readBounds())
-          : computePipResizeGeometry(session.start, dx, dy, readBounds())
+          ? computePipDragGeometry(session.start, dx, dy, session.bounds)
+          : computePipResizeGeometry(session.start, dx, dy, session.bounds)
       session.latest = next
       applyPipCssVars(el, next)
-      if (session.mode === 'resize') syncZoomText(next.width)
+      if (session.mode === 'resize') syncResizeDom(el, next.width)
     },
-    [readBounds, syncZoomText],
+    [syncResizeDom],
   )
 
   const endManipulation = useCallback(
@@ -209,9 +324,9 @@ export function usePipManipulation({
       const el = windowRef.current
       if (el !== null) {
         delete el.dataset['manipulating']
-        if (event.type === 'pointercancel') {
+        if (event.type === 'pointercancel' || event.type === 'lostpointercapture') {
           applyPipCssVars(el, effectiveGeometry)
-          if (session.mode === 'resize') syncZoomText(effectiveGeometry.width)
+          if (session.mode === 'resize') syncResizeDom(el, effectiveGeometry.width)
           return
         }
       }
@@ -227,15 +342,18 @@ export function usePipManipulation({
         }
       }
     },
-    [effectiveGeometry, onExitMaximized, prefsStore, syncZoomText],
+    [effectiveGeometry, onExitMaximized, prefsStore, syncResizeDom],
   )
 
   return {
     attachWindowRef,
-    attachZoomLabelRef,
+    zoomLabelRef,
+    windowElement,
+    effectiveGeometry,
     isNarrow,
     narrowExpanded,
     setNarrowExpanded,
+    scheduleFocusRestore,
     stepZoom,
     beginDrag,
     beginResize,

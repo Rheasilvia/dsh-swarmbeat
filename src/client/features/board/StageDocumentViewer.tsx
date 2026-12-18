@@ -1,18 +1,25 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { StageArtifactView } from '@shared'
 import { renderBoardMarkdown } from '@client/components/BoardMarkdown'
 import { cx } from '@client/components/class-names'
 import primitives from '@client/components/primitives.module.css'
 import type { SwarmLocaleKey } from '@client/domain/locales'
-import { useClipboardCopy } from '@client/hooks/useClipboardCopy'
 import { StageCsvTable } from './StageCsvTable.tsx'
 import css from './StageDocumentViewer.module.css'
-import { resolveStageProbeFetch, StageStatusNotice } from './StageNotice.tsx'
-import { buildStageContentUrl } from './stage-content-url.ts'
+import {
+  buildVersionedStageUrl,
+  resolveStageHttpErrorStatus,
+  resolveStageProbeFetch,
+  runStageFetch,
+  StageCopyButton,
+  StageLoadingNotice,
+  StageStatusNotice,
+} from './StageNotice.tsx'
 import {
   MAX_STAGE_TEXT_PREVIEW_BYTES,
   parseDelimitedTable,
+  readBoundedTextPreview,
   truncateStageTextPreview,
   tryParseJsonObject,
 } from './stage-data-parser.ts'
@@ -32,29 +39,25 @@ export interface StageDocumentViewerProps {
 }
 
 function MarkdownPreviewBody({
-  artifact,
+  artifactId,
   previewText,
   truncated,
   t,
   documentRenderers,
 }: {
-  readonly artifact: StageArtifactView
+  readonly artifactId: string
   readonly previewText: string
   readonly truncated: boolean
   readonly t: Translate<SwarmLocaleKey>
   readonly documentRenderers?: StageDocumentRenderers | undefined
 }) {
   const [rawArtifactId, setRawArtifactId] = useState<string | null>(null)
-  const { status: copyStatus, copy } = useClipboardCopy()
-  const isRaw = rawArtifactId === artifact.id
+  const isRaw = rawArtifactId === artifactId
 
-  const hostedMd = isRaw ? null : documentRenderers?.renderMarkdown?.(previewText)
-  const copyLabel =
-    copyStatus === 'copied'
-      ? t('stage.copied')
-      : copyStatus === 'failed'
-        ? t('stage.copyFailed')
-        : t('stage.copy')
+  const renderedMarkdown = useMemo(() => {
+    const hostedMd = documentRenderers?.renderMarkdown?.(previewText)
+    return hostedMd !== undefined && hostedMd !== null ? hostedMd : renderBoardMarkdown(previewText)
+  }, [documentRenderers, previewText])
 
   return (
     <div className={cx(primitives['col'], css['docScroll'])}>
@@ -74,19 +77,18 @@ function MarkdownPreviewBody({
             data-testid="swarm-stage-md-mode-raw"
             aria-pressed={isRaw}
             className={cx(primitives['focusRing'], css['mdToolBtn'])}
-            onClick={() => setRawArtifactId(artifact.id)}
+            onClick={() => setRawArtifactId(artifactId)}
           >
             {t('stage.source')}
           </button>
         </div>
-        <button
-          type="button"
-          data-testid="swarm-stage-md-copy"
+        <StageCopyButton
+          dataTestId="swarm-stage-md-copy"
+          idleKey="stage.copy"
+          getText={() => previewText}
+          t={t}
           className={cx(primitives['focusRing'], css['mdToolBtn'])}
-          onClick={() => copy(previewText)}
-        >
-          {copyLabel}
-        </button>
+        />
       </div>
       {truncated ? (
         <output className={css['metaBanner']}>{t('stage.truncatedNotice')}</output>
@@ -97,9 +99,7 @@ function MarkdownPreviewBody({
         </pre>
       ) : (
         <article data-testid="swarm-stage-markdown" className={css['markdownDoc']}>
-          {hostedMd !== undefined && hostedMd !== null
-            ? hostedMd
-            : renderBoardMarkdown(previewText)}
+          {renderedMarkdown}
         </article>
       )}
     </div>
@@ -111,76 +111,101 @@ type DocumentLoadState =
   | { readonly status: 'released'; readonly key: string }
   | { readonly status: 'missing'; readonly key: string }
   | { readonly status: 'error'; readonly key: string }
-  | { readonly status: 'ready'; readonly key: string; readonly text?: string }
-
-function renderDataDocument(
-  artifact: StageArtifactView,
-  rawText: string,
-  t: Translate<SwarmLocaleKey>,
-  documentRenderers?: StageDocumentRenderers,
-): ReactNode {
-  const lower = artifact.target.toLowerCase()
-  const preview = truncateStageTextPreview(rawText)
-
-  if (lower.endsWith('.json')) {
-    const parsed = preview.truncated ? ({ ok: false } as const) : tryParseJsonObject(rawText)
-    if (parsed.ok && parsed.isTreeData) {
-      const treeNode = documentRenderers?.renderJson?.(
-        parsed.value as object | unknown[],
-        artifact.title,
-      )
-      if (treeNode !== undefined && treeNode !== null) {
-        return (
-          <div className={cx(primitives['col'], css['docScroll'])}>
-            <div data-testid="swarm-stage-json-tree" className={css['jsonTreeHost']}>
-              {treeNode}
-            </div>
-          </div>
-        )
-      }
-      const pretty = truncateStageTextPreview(JSON.stringify(parsed.value, null, 2))
-      return (
-        <div className={cx(primitives['col'], css['docScroll'])}>
-          {pretty.truncated ? (
-            <output className={css['metaBanner']}>{t('stage.truncatedNotice')}</output>
-          ) : null}
-          <pre data-testid="swarm-stage-json-raw" className={cx(primitives['mono'], css['rawPre'])}>
-            {pretty.text}
-          </pre>
-        </div>
-      )
+  | {
+      readonly status: 'ready'
+      readonly key: string
+      readonly text?: string
+      readonly textTruncated?: boolean
     }
-    const rawDisplay = parsed.ok
-      ? truncateStageTextPreview(JSON.stringify(parsed.value, null, 2)).text
-      : preview.text
-    const banner = preview.truncated
-      ? t('stage.truncatedNotice')
-      : parsed.ok
-        ? null
-        : t('stage.invalidData')
+
+function DataDocumentPreview({
+  artifact,
+  rawText,
+  textTruncated,
+  t,
+  documentRenderers,
+}: {
+  readonly artifact: StageArtifactView
+  readonly rawText: string
+  readonly textTruncated: boolean
+  readonly t: Translate<SwarmLocaleKey>
+  readonly documentRenderers?: StageDocumentRenderers | undefined
+}) {
+  const artifactTarget = artifact.target
+  const artifactTitle = artifact.title
+
+  const prepared = useMemo(() => {
+    const lower = artifactTarget.toLowerCase()
+    const preview = truncateStageTextPreview(rawText)
+    const truncated = textTruncated || preview.truncated
+
+    if (lower.endsWith('.json')) {
+      const parsed = truncated ? ({ ok: false } as const) : tryParseJsonObject(rawText)
+      if (parsed.ok && parsed.isTreeData) {
+        const treeNode = documentRenderers?.renderJson?.(
+          parsed.value as object | unknown[],
+          artifactTitle,
+        )
+        if (treeNode !== undefined && treeNode !== null) {
+          return { mode: 'json-tree' as const, treeNode }
+        }
+        const pretty = truncateStageTextPreview(JSON.stringify(parsed.value, null, 2))
+        return { mode: 'raw' as const, text: pretty.text, truncated: pretty.truncated }
+      }
+      const rawDisplay = parsed.ok
+        ? truncateStageTextPreview(JSON.stringify(parsed.value, null, 2)).text
+        : preview.text
+      return {
+        mode: 'json-raw' as const,
+        text: rawDisplay,
+        truncated,
+        invalid: !truncated && !parsed.ok,
+      }
+    }
+
+    const delimiter = lower.endsWith('.tsv') ? '\t' : ','
+    const table = parseDelimitedTable(preview.text, delimiter)
+    return { mode: 'table' as const, table, previewText: preview.text, truncated }
+  }, [artifactTarget, artifactTitle, documentRenderers, rawText, textTruncated])
+
+  if (prepared.mode === 'json-tree') {
+    return (
+      <div className={cx(primitives['col'], css['docScroll'])}>
+        <div data-testid="swarm-stage-json-tree" className={css['jsonTreeHost']}>
+          {prepared.treeNode}
+        </div>
+      </div>
+    )
+  }
+  if (
+    prepared.mode === 'raw' ||
+    prepared.mode === 'json-raw' ||
+    (prepared.mode === 'table' && prepared.table.headers.length === 0)
+  ) {
+    const text = prepared.mode === 'table' ? prepared.previewText : prepared.text
+    const banner =
+      prepared.mode !== 'table' && prepared.truncated
+        ? t('stage.truncatedNotice')
+        : prepared.mode === 'json-raw' && prepared.invalid
+          ? t('stage.invalidData')
+          : null
     return (
       <div className={cx(primitives['col'], css['docScroll'])}>
         {banner !== null ? <output className={css['metaBanner']}>{banner}</output> : null}
         <pre data-testid="swarm-stage-json-raw" className={cx(primitives['mono'], css['rawPre'])}>
-          {rawDisplay}
+          {text}
         </pre>
       </div>
     )
   }
-
-  const delimiter = lower.endsWith('.tsv') ? '\t' : ','
-  const table = parseDelimitedTable(preview.text, delimiter)
-  if (table.headers.length === 0) {
-    return (
-      <div className={cx(primitives['col'], css['docScroll'])}>
-        <pre data-testid="swarm-stage-json-raw" className={cx(primitives['mono'], css['rawPre'])}>
-          {preview.text}
-        </pre>
-      </div>
-    )
-  }
-
-  return <StageCsvTable artifact={artifact} table={table} textTruncated={preview.truncated} t={t} />
+  return (
+    <StageCsvTable
+      artifact={artifact}
+      table={prepared.table}
+      textTruncated={prepared.truncated}
+      t={t}
+    />
+  )
 }
 
 export function StageDocumentViewer({
@@ -193,61 +218,60 @@ export function StageDocumentViewer({
 }: StageDocumentViewerProps) {
   const [retryNonce, setRetryNonce] = useState(0)
   const effectiveNonce = retryNonce + refreshNonce
-  const key = `${swarmId}:${artifact.id}:${String(artifact.revision)}:${String(effectiveNonce)}`
+  const artifactId = artifact.id
+  const artifactRevision = artifact.revision
+  const artifactKind = artifact.kind
+  const artifactTarget = artifact.target
+  const key = `${swarmId}:${artifactId}:${String(artifactRevision)}:${String(effectiveNonce)}`
   const probeFetch = resolveStageProbeFetch(fetchImpl)
-  const isPdf = artifact.kind === 'pdf'
+  const isPdf = artifactKind === 'pdf'
   const fetchFn = isPdf ? probeFetch : (fetchImpl ?? globalThis.fetch)
   const hasFetchFn = typeof fetchFn === 'function'
   const [state, setState] = useState<DocumentLoadState>(() =>
     isPdf && !hasFetchFn ? { status: 'ready', key } : { status: 'loading', key },
   )
-  const baseContentUrl = buildStageContentUrl({
-    swarmId,
-    artifactId: artifact.id,
-    revision: artifact.revision,
-  })
-  const contentUrl =
-    effectiveNonce > 0 ? `${baseContentUrl}&r=${String(effectiveNonce)}` : baseContentUrl
+  const contentUrl = buildVersionedStageUrl(swarmId, artifactId, artifactRevision, effectiveNonce)
 
   useEffect(() => {
     if (!hasFetchFn) {
       return undefined
     }
     const controller = new AbortController()
-    const run = async (): Promise<void> => {
-      try {
-        const resp = await fetchFn(contentUrl, {
-          method: isPdf ? 'HEAD' : 'GET',
-          cache: 'no-store',
-          signal: controller.signal,
-        })
-        if (controller.signal.aborted) return
-        if (resp.status === 410) {
-          setState({ status: 'released', key })
-          return
+    void runStageFetch(
+      fetchFn,
+      contentUrl,
+      controller.signal,
+      (status) => setState({ status, key }),
+      async (resp) => {
+        if (!isPdf && resp.status === 416) {
+          const contentRange = resp.headers.get('content-range') ?? ''
+          if (/\/0\s*$/u.test(contentRange)) {
+            setState({ status: 'ready', key, text: '', textTruncated: false })
+            return
+          }
         }
-        if (resp.status === 404) {
-          setState({ status: 'missing', key })
-          return
-        }
-        if (!resp.ok) {
-          setState({ status: 'error', key })
+        if (!resp.ok && resp.status !== 206) {
+          setState({ status: resolveStageHttpErrorStatus(resp.status), key })
           return
         }
         if (isPdf) {
           setState({ status: 'ready', key })
           return
         }
-        const text = await resp.text()
-        if (controller.signal.aborted) return
-        setState({ status: 'ready', key, text })
-      } catch {
+        const preview = await readBoundedTextPreview(resp, MAX_STAGE_TEXT_PREVIEW_BYTES)
         if (!controller.signal.aborted) {
-          setState({ status: 'error', key })
+          setState({
+            status: 'ready',
+            key,
+            text: preview.text,
+            textTruncated: preview.truncated,
+          })
         }
-      }
-    }
-    void run()
+      },
+      isPdf
+        ? { method: 'HEAD' }
+        : { headers: { Range: `bytes=0-${String(MAX_STAGE_TEXT_PREVIEW_BYTES)}` } },
+    )
     return () => controller.abort()
   }, [contentUrl, fetchFn, hasFetchFn, isPdf, key])
 
@@ -267,44 +291,50 @@ export function StageDocumentViewer({
     return (
       <StageStatusNotice
         kind="error"
-        target={artifact.target}
+        target={artifactTarget}
         t={t}
         onRetry={() => setRetryNonce((n) => n + 1)}
       />
     )
   }
   if (state.key !== key || state.status === 'loading') {
-    return (
-      <output data-testid="swarm-stage-loading" aria-busy="true" className={primitives['emptyBox']}>
-        {t('stage.loading')}
-      </output>
-    )
+    return <StageLoadingNotice t={t} />
   }
   if (state.status === 'released' || state.status === 'missing' || state.status === 'error') {
     return (
       <StageStatusNotice
         kind={state.status}
-        target={artifact.target}
+        target={artifactTarget}
         t={t}
         onRetry={state.status === 'released' ? undefined : () => setRetryNonce((n) => n + 1)}
       />
     )
   }
   const rawText = state.text ?? ''
-  if (artifact.kind === 'markdown') {
+  const fetchTruncated = state.textTruncated ?? false
+  if (artifactKind === 'markdown') {
     const preview =
       rawText.length > MAX_STAGE_TEXT_PREVIEW_BYTES
         ? truncateStageTextPreview(rawText)
         : { text: rawText, truncated: false }
     return (
       <MarkdownPreviewBody
-        artifact={artifact}
+        artifactId={artifactId}
         previewText={preview.text}
-        truncated={preview.truncated}
+        truncated={fetchTruncated || preview.truncated}
         t={t}
         documentRenderers={documentRenderers}
       />
     )
   }
-  return renderDataDocument(artifact, rawText, t, documentRenderers)
+  return (
+    <DataDocumentPreview
+      key={artifactId}
+      artifact={artifact}
+      rawText={rawText}
+      textTruncated={fetchTruncated}
+      t={t}
+      documentRenderers={documentRenderers}
+    />
+  )
 }

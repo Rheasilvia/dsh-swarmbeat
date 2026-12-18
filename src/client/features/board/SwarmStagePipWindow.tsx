@@ -7,11 +7,7 @@ import primitives from '@client/components/primitives.module.css'
 import tokensCss from '@client/components/tokens.module.css'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import type { BoardSyncState } from '@client/state/board-sync'
-import {
-  resolveStageHost,
-  type StagePipGeometry,
-  type UiPreferencesStore,
-} from '@client/state/preferences'
+import { resolveStageHost, type UiPreferencesStore } from '@client/state/preferences'
 import css from './SwarmStagePipWindow.module.css'
 import {
   SwarmStagePane,
@@ -19,12 +15,8 @@ import {
   type SwarmStagePaneModel,
 } from './SwarmStagePane.tsx'
 import { renderPipButton, SwarmStagePipChip, type PipButtonSpec } from './SwarmStagePipChip.tsx'
-import {
-  clampPipGeometry,
-  formatPipZoomPercent,
-  PIP_ZOOM_STEP_SCALE,
-  toPipCssVars,
-} from './pip-geometry.ts'
+import { formatPipZoomPercent, PIP_ZOOM_STEP_SCALE, toPipCssVars } from './pip-geometry.ts'
+import { hasStageMessageType } from './stage-content-url.ts'
 import {
   activateStageHost,
   pickLatestStageArtifactId,
@@ -46,6 +38,7 @@ export interface SwarmStagePipWindowProps {
 
 const EMPTY_ARTIFACTS: readonly StageArtifactView[] = []
 const EMPTY_SEQS: ReadonlySet<number> = new Set()
+const NARROW_PIP_HEADER_MAX_WIDTH = 320
 
 export function SwarmStagePipWindow({
   syncState,
@@ -98,6 +91,35 @@ export function SwarmStagePipWindow({
     effectiveRuntime.open &&
     !pendingBoardStageTabRequest
 
+  const savedGeometry = prefs.stage.pipGeometry
+  const pipTitleLabel = t('stage.pipTitle')
+  const exitMaximized = useCallback(() => setMaximized(false), [])
+
+  const {
+    attachWindowRef,
+    zoomLabelRef,
+    windowElement,
+    effectiveGeometry,
+    isNarrow,
+    narrowExpanded,
+    setNarrowExpanded,
+    scheduleFocusRestore,
+    stepZoom,
+    beginDrag,
+    beginResize,
+    moveManipulation,
+    endManipulation,
+  } = usePipManipulation({
+    prefsStore: resolvedPrefsStore,
+    swarmId,
+    visible,
+    minimized: effectiveRuntime.minimized,
+    savedGeometry,
+    containerWidth,
+    pipTitleLabel,
+    onExitMaximized: exitMaximized,
+  })
+
   useEffect(() => {
     if (!visible || !maximized || effectiveRuntime.minimized) return undefined
     const onKeyDown = (event: globalThis.KeyboardEvent): void => {
@@ -115,36 +137,20 @@ export function SwarmStagePipWindow({
       event.stopPropagation()
       setMaximized(false)
     }
+    const onMessage = (event: MessageEvent<unknown>): void => {
+      if (!hasStageMessageType(event.data, 'swarm-stage-escape') || windowElement === null) return
+      const iframes = windowElement.querySelectorAll('iframe')
+      if (Array.from(iframes).some((frame) => frame.contentWindow === event.source)) {
+        setMaximized(false)
+      }
+    }
     document.addEventListener('keydown', onKeyDown, true)
-    return () => document.removeEventListener('keydown', onKeyDown, true)
-  }, [effectiveRuntime.minimized, maximized, visible])
-
-  const savedGeometry = prefs.stage.pipGeometry
-  const effectiveGeometry: StagePipGeometry = clampPipGeometry(savedGeometry)
-
-  const pipTitleLabel = t('stage.pipTitle')
-  const exitMaximized = useCallback(() => setMaximized(false), [])
-  const {
-    attachWindowRef,
-    attachZoomLabelRef,
-    isNarrow,
-    narrowExpanded,
-    setNarrowExpanded,
-    stepZoom,
-    beginDrag,
-    beginResize,
-    moveManipulation,
-    endManipulation,
-  } = usePipManipulation({
-    prefsStore: resolvedPrefsStore,
-    swarmId,
-    visible,
-    minimized: effectiveRuntime.minimized,
-    effectiveGeometry,
-    containerWidth,
-    pipTitleLabel,
-    onExitMaximized: exitMaximized,
-  })
+    window.addEventListener('message', onMessage)
+    return () => {
+      document.removeEventListener('keydown', onKeyDown, true)
+      window.removeEventListener('message', onMessage)
+    }
+  }, [effectiveRuntime.minimized, maximized, visible, windowElement])
 
   const stageModel = useMemo<SwarmStagePaneModel | null>(() => {
     if (syncState.status !== 'ready' || swarmId === null) return null
@@ -176,12 +182,14 @@ export function SwarmStagePipWindow({
   }
 
   const handleMinimize = (): void => {
+    scheduleFocusRestore('chip')
     setNarrowExpanded(false)
     setMaximized(false)
     mutateRuntime((cur) => ({ ...cur, minimized: true, playingArtifactId: null }))
   }
 
   const handleClose = (): void => {
+    scheduleFocusRestore('close')
     setNarrowExpanded(false)
     setMaximized(false)
     mutateRuntime((cur) => ({
@@ -194,6 +202,7 @@ export function SwarmStagePipWindow({
   }
 
   const handleRestoreFromChip = (): void => {
+    scheduleFocusRestore('window')
     if (isNarrow) setNarrowExpanded(true)
     mutateRuntime((cur) => ({ ...cur, open: true, minimized: false, userClosed: false }))
   }
@@ -218,10 +227,10 @@ export function SwarmStagePipWindow({
   }
 
   const pipStyle = toPipCssVars(effectiveGeometry) as CSSProperties
-
+  const narrowPip = !maximized && effectiveGeometry.width <= NARROW_PIP_HEADER_MAX_WIDTH
   const hasOffset = effectiveGeometry.offsetX !== 0 || effectiveGeometry.offsetY !== 0
   const buttons: readonly PipButtonSpec[] = [
-    ...(hasOffset && !maximized
+    ...(hasOffset && !maximized && !narrowPip
       ? ([
           [
             'swarm-stage-pip-reset',
@@ -231,7 +240,7 @@ export function SwarmStagePipWindow({
           ],
         ] satisfies readonly PipButtonSpec[])
       : []),
-    ...(!maximized
+    ...(!maximized && !narrowPip
       ? ([
           [
             'swarm-stage-pip-zoom-out',
@@ -268,12 +277,20 @@ export function SwarmStagePipWindow({
         }
       : undefined
 
+  const manipulationHandlers = {
+    onPointerMove: moveManipulation,
+    onPointerUp: endManipulation,
+    onPointerCancel: endManipulation,
+    onLostPointerCapture: endManipulation,
+  }
+
   return (
     <section
       ref={attachWindowRef}
       aria-label={pipTitleLabel}
       data-testid="swarm-stage-pip-window"
       data-compact={isNarrow ? 'true' : 'false'}
+      data-narrow-pip={narrowPip ? 'true' : undefined}
       data-maximized={maximized ? 'true' : undefined}
       style={pipStyle}
       className={cx(tokensCss['swarmTokens'], primitives['col'], css['pipAnchored'])}
@@ -282,18 +299,21 @@ export function SwarmStagePipWindow({
         data-testid="swarm-stage-pip-header"
         className={cx(primitives['row'], css['dragHandleBar'])}
         onPointerDown={maximized ? undefined : beginDrag}
-        onPointerMove={moveManipulation}
-        onPointerUp={endManipulation}
-        onPointerCancel={endManipulation}
+        {...manipulationHandlers}
         onDoubleClick={(event) => {
           if (event.target instanceof Element && event.target.closest('button') !== null) return
           setMaximized((prev) => !prev)
         }}
       >
-        <span ref={attachZoomLabelRef} className={cx(primitives['tabular'], css['dragGrip'])}>
-          {maximized
-            ? `⠿ ${pipTitleLabel} · ${t('stage.pipMaxBadge')}`
-            : `⠿ ${pipTitleLabel} · ${String(formatPipZoomPercent(effectiveGeometry.width))}%`}
+        <span className={cx(primitives['inlineRow'], primitives['minW0'], css['dragGripWrap'])}>
+          <span aria-hidden="true" className={css['gripGlyph']}>
+            ⠿
+          </span>
+          <span ref={zoomLabelRef} className={cx(primitives['tabular'], css['dragGrip'])}>
+            {maximized
+              ? `${pipTitleLabel} · ${t('stage.pipMaxBadge')}`
+              : `${pipTitleLabel} · ${String(formatPipZoomPercent(effectiveGeometry.width))}%`}
+          </span>
         </span>
         <div className={cx(primitives['inlineRow'], css['pipActions'])}>
           {buttons.map(renderPipButton)}
@@ -322,13 +342,12 @@ export function SwarmStagePipWindow({
         ? (['bl', 'br'] as const).map((dir) => (
             <div
               key={dir}
+              aria-hidden="true"
               data-testid={`swarm-stage-pip-resize-${dir}`}
               title={t('stage.pipResize')}
               className={css[dir === 'bl' ? 'resizeGripBL' : 'resizeGripBR']}
               onPointerDown={(event) => beginResize(dir, event)}
-              onPointerMove={moveManipulation}
-              onPointerUp={endManipulation}
-              onPointerCancel={endManipulation}
+              {...manipulationHandlers}
             />
           ))
         : null}

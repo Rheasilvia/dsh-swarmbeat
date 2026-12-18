@@ -1,14 +1,14 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { useMemo, useState } from 'react'
+import { useDeferredValue, useMemo, useState } from 'react'
 import type { StageArtifactView } from '@shared'
 import { cx } from '@client/components/class-names'
 import primitives from '@client/components/primitives.module.css'
 import type { SwarmLocaleKey } from '@client/domain/locales'
-import { useClipboardCopy } from '@client/hooks/useClipboardCopy'
 import css from './StageCsvTable.module.css'
 import docCss from './StageDocumentViewer.module.css'
+import { StageCopyButton } from './StageNotice.tsx'
 import {
-  filterAndSortTableRows,
+  filterAndSortIndexedTableRows,
   formatTableAsTsv,
   type DelimitedTablePreview,
   type TableSortDirection,
@@ -36,32 +36,33 @@ export function StageCsvTable({ artifact, table, textTruncated, t }: StageCsvTab
   const [viewState, setViewState] = useState<CsvViewState>(() => emptyCsvViewState(artifact.id))
   const activeState =
     viewState.artifactId === artifact.id ? viewState : emptyCsvViewState(artifact.id)
-  const { status: copyStatus, copy } = useClipboardCopy()
+  const deferredQuery = useDeferredValue(activeState.query)
 
   const visibleRows = useMemo(
     () =>
-      filterAndSortTableRows(
+      filterAndSortIndexedTableRows(
         table.rows,
-        activeState.query,
+        deferredQuery,
         activeState.sortCol,
         activeState.sortDir,
       ),
-    [activeState.query, activeState.sortCol, activeState.sortDir, table.rows],
+    [activeState.sortCol, activeState.sortDir, deferredQuery, table.rows],
   )
 
   const handleSortClick = (colIndex: number): void => {
-    setViewState(() => {
-      if (activeState.sortCol !== colIndex) {
-        return { ...activeState, sortCol: colIndex, sortDir: 'asc' }
+    setViewState((prev) => {
+      const current = prev.artifactId === artifact.id ? prev : emptyCsvViewState(artifact.id)
+      if (current.sortCol !== colIndex) {
+        return { ...current, sortCol: colIndex, sortDir: 'asc' }
       }
-      if (activeState.sortDir === 'asc') {
-        return { ...activeState, sortDir: 'desc' }
+      if (current.sortDir === 'asc') {
+        return { ...current, sortDir: 'desc' }
       }
-      return { ...activeState, sortCol: null, sortDir: 'asc' }
+      return { ...current, sortCol: null, sortDir: 'asc' }
     })
   }
 
-  const isFiltered = activeState.query.trim().length > 0
+  const isFiltered = deferredQuery.trim().length > 0
   const baseSummary = isFiltered
     ? t('stage.filteredRowsSummary')
         .replace('{shown}', String(visibleRows.length))
@@ -69,13 +70,6 @@ export function StageCsvTable({ artifact, table, textTruncated, t }: StageCsvTab
     : t('stage.rowsSummary')
         .replace('{shown}', String(table.rows.length))
         .replace('{total}', String(table.totalRows))
-
-  const copyLabel =
-    copyStatus === 'copied'
-      ? t('stage.copied')
-      : copyStatus === 'failed'
-        ? t('stage.copyFailed')
-        : t('stage.copyTable')
 
   return (
     <div className={cx(primitives['col'], docCss['docScroll'])}>
@@ -87,21 +81,32 @@ export function StageCsvTable({ artifact, table, textTruncated, t }: StageCsvTab
           placeholder={t('stage.filterRows')}
           value={activeState.query}
           className={cx(primitives['focusRing'], css['filterInput'])}
-          onChange={(event) => setViewState({ ...activeState, query: event.currentTarget.value })}
+          onChange={(event) => {
+            const query = event.currentTarget.value
+            setViewState((prev) => {
+              const current =
+                prev.artifactId === artifact.id ? prev : emptyCsvViewState(artifact.id)
+              return { ...current, query }
+            })
+          }}
         />
         <output className={cx(primitives['tabular'], css['summary'])}>
           {textTruncated || table.truncated
             ? `${baseSummary} · ${t('stage.truncatedNotice')}`
             : baseSummary}
         </output>
-        <button
-          type="button"
-          data-testid="swarm-stage-csv-copy"
+        <StageCopyButton
+          dataTestId="swarm-stage-csv-copy"
+          idleKey="stage.copyTable"
+          getText={() =>
+            formatTableAsTsv(
+              table.headers,
+              visibleRows.map((item) => item.row),
+            )
+          }
+          t={t}
           className={cx(primitives['focusRing'], css['copyBtn'])}
-          onClick={() => copy(formatTableAsTsv(table.headers, visibleRows))}
-        >
-          {copyLabel}
-        </button>
+        />
       </div>
       <div className={css['tableWrap']}>
         <table
@@ -140,9 +145,9 @@ export function StageCsvTable({ artifact, table, textTruncated, t }: StageCsvTab
             </tr>
           </thead>
           <tbody>
-            {visibleRows.map((row, rIdx) => (
-              <tr key={rIdx}>
-                {row.map((cell, cIdx) => (
+            {visibleRows.map((item) => (
+              <tr key={item.originalIndex}>
+                {item.row.map((cell, cIdx) => (
                   <td key={cIdx}>{cell}</td>
                 ))}
               </tr>

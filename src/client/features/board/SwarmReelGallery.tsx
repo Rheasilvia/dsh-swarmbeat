@@ -1,5 +1,10 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
-import type { ReelFrameView } from '@shared'
+import {
+  isAllowedStageLoopbackUrl,
+  normalizeStageLoopbackUrl,
+  normalizeStageRelativePath,
+  type ReelFrameView,
+} from '@shared'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import { resolveMemberDisplayRole } from '@client/domain/member-display'
 import { MemberIdentityTag } from '@client/components/MemberAvatar'
@@ -23,11 +28,22 @@ interface ReelEntry {
   readonly seq: number
 }
 
+function normalizeReelTarget(raw: string): string {
+  if (isAllowedStageLoopbackUrl(raw)) {
+    return normalizeStageLoopbackUrl(raw)
+  }
+  try {
+    return normalizeStageRelativePath(raw)
+  } catch {
+    return raw.trim().replaceAll('\\', '/')
+  }
+}
+
 export function SwarmReelGallery({ t, reel }: SwarmReelGalleryProps) {
   const { snapshot, knownSeqs, stage } = useBoardState()
   const { jumpSeq, openStageArtifact } = useBoardActions()
 
-  const stageTargets = new Set(stage.artifacts.map((item) => item.target))
+  const stageTargets = new Set(stage.artifacts.map((item) => normalizeReelTarget(item.target)))
   const entries: ReelEntry[] = [
     ...stage.artifacts.map((item) => ({
       key: item.id,
@@ -39,7 +55,7 @@ export function SwarmReelGallery({ t, reel }: SwarmReelGalleryProps) {
       seq: item.seq,
     })),
     ...(reel?.frames ?? [])
-      .filter((frame) => !stageTargets.has(frame.path))
+      .filter((frame) => !stageTargets.has(normalizeReelTarget(frame.path)))
       .map((frame) => ({
         key: `${frame.path}:${String(frame.seq)}`,
         title: frame.caption,
@@ -89,7 +105,14 @@ export function SwarmReelGallery({ t, reel }: SwarmReelGalleryProps) {
                   </strong>
                 )}
                 {entry.badge !== undefined ? (
-                  <span className={cx(primitives['pill'], primitives['shrink0'], css['metaTag'])}>
+                  <span
+                    className={cx(
+                      primitives['pill'],
+                      primitives['shrink0'],
+                      primitives['tabular'],
+                      css['metaTag'],
+                    )}
+                  >
                     {entry.badge}
                   </span>
                 ) : null}

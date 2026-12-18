@@ -60,6 +60,7 @@ export interface UseCanvasViewportResult<T extends Element = SVGSVGElement> {
   readonly isPanning: boolean
   readonly zoomControls: CanvasZoomControlsState
   readonly svgHandlers: CanvasSvgHandlers<T>
+  readonly canvasRef: (node: T | null) => void
 }
 
 interface PanSession {
@@ -147,6 +148,13 @@ export function useCanvasViewport<T extends Element = SVGSVGElement>({
   const resetKeyRef = useRef(resetKey)
   const panSessionRef = useRef<PanSession | null>(null)
   const suppressClickRef = useRef(false)
+  const elementRef = useRef<T | null>(null)
+  const [targetElement, setTargetElement] = useState<T | null>(null)
+
+  const canvasRef = useCallback((node: T | null): void => {
+    elementRef.current = node
+    setTargetElement((prev) => (prev === node ? prev : node))
+  }, [])
 
   useLayoutEffect(() => {
     viewportRef.current = viewport
@@ -156,6 +164,13 @@ export function useCanvasViewport<T extends Element = SVGSVGElement>({
     onViewportChangeRef.current = onViewportChange
     resetKeyRef.current = resetKey
   })
+
+  useLayoutEffect(() => {
+    const resolved = elementRef.current ?? svgRef.current
+    if (resolved !== null) {
+      setTargetElement((prev) => (prev === resolved ? prev : resolved))
+    }
+  }, [disabled, resetKey, svgRef])
 
   useLayoutEffect(() => {
     panSessionRef.current = null
@@ -192,7 +207,7 @@ export function useCanvasViewport<T extends Element = SVGSVGElement>({
   const zoomOut = useCallback(() => scaleAroundCenter(1 / ZOOM_STEP_FACTOR), [scaleAroundCenter])
 
   useEffect(() => {
-    const svg = svgRef.current
+    const svg = targetElement
     if (svg === null) return undefined
 
     const handleWheel = (event: Event): void => {
@@ -225,7 +240,7 @@ export function useCanvasViewport<T extends Element = SVGSVGElement>({
     return () => {
       svg.removeEventListener('wheel', handleWheel)
     }
-  }, [commitViewport, svgRef])
+  }, [commitViewport, targetElement])
 
   const onPointerDown = useCallback((event: ReactPointerEvent<T>) => {
     suppressClickRef.current = false
@@ -261,7 +276,7 @@ export function useCanvasViewport<T extends Element = SVGSVGElement>({
         setIsPanning(true)
       }
       const svgDelta = clientDeltaToSvgDelta(
-        svgRef.current,
+        elementRef.current ?? svgRef.current,
         clientDx,
         clientDy,
         session.startViewBox,
@@ -343,5 +358,6 @@ export function useCanvasViewport<T extends Element = SVGSVGElement>({
     isPanning,
     zoomControls,
     svgHandlers,
+    canvasRef,
   }
 }
