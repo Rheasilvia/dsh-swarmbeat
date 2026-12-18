@@ -29,6 +29,7 @@ export interface SwarmOrchestratorOptions {
   readonly getMaxLiveWorkers?: () => number
   readonly monitorIntervalMs?: number
   readonly coordinatorCoalesceMs?: number
+  readonly stageWatchDebounceMs?: number
   readonly openBoardCommand?: string
   readonly channels?: boolean
   readonly variant?: SwarmPromptVariant

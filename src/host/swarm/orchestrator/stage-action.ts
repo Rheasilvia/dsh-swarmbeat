@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs'
+import { existsSync, lstatSync, statSync, type Stats } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import type { Board } from '@host/board'
 import { isPathWithin, isSamePath } from '@host/platform'
@@ -11,10 +11,56 @@ import {
   normalizeStageRelativePath,
   type StageArtifactKind,
   type SwarmMemberRecord,
+  type SwarmWorkspaceMode,
   type WorkspaceDescriptor,
 } from '@shared'
 import type { StageArtifactArgs } from './command-schemas.ts'
 import type { SwarmStageArtifactToolOutcome } from './tool-outcomes.ts'
+
+export function tryLstat(targetPath: string): Stats | null {
+  try {
+    return lstatSync(targetPath)
+  } catch {
+    return null
+  }
+}
+
+export function tryStat(targetPath: string): Stats | null {
+  try {
+    return statSync(targetPath)
+  } catch {
+    return null
+  }
+}
+
+export function memberWorkspaceIdOf(memberName: string, mode: SwarmWorkspaceMode): string {
+  return mode === 'inherit' ? 'inherit' : `${mode}:@${memberName.toLowerCase()}`
+}
+
+export function checkWorkspaceFileContainment(
+  workspacePath: string,
+  relativeTarget: string,
+  requireExists = false,
+): 'ok' | 'missing' | 'escape' {
+  const resolvedTarget = resolve(workspacePath, relativeTarget)
+  if (tryLstat(resolvedTarget) !== null) {
+    if (!existsSync(resolvedTarget)) return 'escape'
+    const stat = tryStat(resolvedTarget)
+    if (stat === null || !isPathWithin(workspacePath, resolvedTarget)) return 'escape'
+    if (requireExists && (!stat.isFile() || stat.size <= 0)) return 'missing'
+    return stat.isFile() ? 'ok' : 'escape'
+  }
+  if (requireExists) return 'missing'
+  let ancestor = dirname(resolvedTarget)
+  while (!existsSync(ancestor)) {
+    const parent = dirname(ancestor)
+    if (parent === ancestor) break
+    ancestor = parent
+  }
+  return isSamePath(workspacePath, ancestor) || isPathWithin(workspacePath, ancestor)
+    ? 'ok'
+    : 'escape'
+}
 
 function resolveMemberWorkspace(
   workspaces: WorkspaceManager,
@@ -39,25 +85,6 @@ function resolveMemberWorkspace(
   )
 }
 
-function assertWorkspaceContainment(workspacePath: string, relativeTarget: string): void {
-  const resolvedTarget = resolve(workspacePath, relativeTarget)
-  if (existsSync(resolvedTarget)) {
-    if (!isPathWithin(workspacePath, resolvedTarget)) {
-      throw new Error('stage_artifact path escapes member workspace')
-    }
-    return
-  }
-  let ancestor = dirname(resolvedTarget)
-  while (!existsSync(ancestor)) {
-    const parent = dirname(ancestor)
-    if (parent === ancestor) break
-    ancestor = parent
-  }
-  if (!isSamePath(workspacePath, ancestor) && !isPathWithin(workspacePath, ancestor)) {
-    throw new Error('stage_artifact path escapes member workspace')
-  }
-}
-
 export function executeStageArtifact(
   deps: { readonly board: Board; readonly workspaces: WorkspaceManager },
   actor: SwarmMemberRecord,
@@ -80,14 +107,17 @@ export function executeStageArtifact(
       )
     }
     workspace = resolveMemberWorkspace(deps.workspaces, actor, relPath)
-    assertWorkspaceContainment(workspace.path, relPath)
+    if (checkWorkspaceFileContainment(workspace.path, relPath, false) === 'escape') {
+      throw new Error('stage_artifact path escapes member workspace')
+    }
     target = relPath
     kind = inferred
   }
 
-  const memberWorkspaceId =
-    workspace.kind === 'inherit' ? 'inherit' : `${workspace.kind}:@${actor.name.toLowerCase()}`
-  const dedupeKey = createStageArtifactDedupeKey(memberWorkspaceId, target)
+  const dedupeKey = createStageArtifactDedupeKey(
+    memberWorkspaceIdOf(actor.name, workspace.kind),
+    target,
+  )
   const { artifact } = deps.board.upsertStageArtifact({
     member: actor.name,
     workspaceMode: workspace.kind,
