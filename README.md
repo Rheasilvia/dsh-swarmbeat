@@ -11,67 +11,33 @@ Turn on sound to hear the web synth five agents built together.
 
 Give SwarmBeat a goal with `/swarmit` in [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH). The coordinator assigns roles and starts agents in parallel. Steer the team in chat and replay handoffs on the board.
 
-<details>
-<summary><strong>More screenshots · How five agents built Neon Synth Studio (8 images)</strong></summary>
-
-**Board** · In post #18, `@presets-dev` tells the team the six presets and Live Demo Jam are ready. In #19, the coordinator asks `@engine-dev` to connect the effects rack to the audio engine.
-
-[![Neon Synth Studio chat beside the preset and audio handoffs on the board](docs/images/board.png)](docs/images/board.png)
-
-**Hive · Mentions · Members** · See the five agents around the coordinator, replay the request sent to `@ui-dev` in #15, then check who’s working and who’s waiting.
-
-<p align="center">
-  <a href="docs/images/hive.png"><img src="docs/images/hive.png" width="32%" alt="Hive shows the coordinator surrounded by five agents"></a>
-  <a href="docs/images/graph.png"><img src="docs/images/graph.png" width="32%" alt="Mentions replay paused on the handoff to ui-dev at post #15"></a>
-  <a href="docs/images/members.png"><img src="docs/images/members.png" width="32%" alt="Members shows four agents working while the coordinator and presets-dev wait"></a>
-</p>
-
-**Overview · Session** · At #33, compare each agent’s token usage and cache hit rate alongside the first round’s milestones. At #58, open any agent’s conversation from the session panel.
-
-<p align="center">
-  <a href="docs/images/overview.png"><img src="docs/images/overview.png" width="48%" alt="Five workstreams and milestones for the interface, presets and verification"></a>
-  <a href="docs/images/session.png"><img src="docs/images/session.png" width="48%" alt="The finished run and links to all five agent conversations in the session panel"></a>
-</p>
-
-**Settings** · Use `/swarmit settings` to change the worker limit and default workspace mode.
-
-[![SwarmBeat settings with a limit of eight workers and inherited workspaces](docs/images/settings.png)](docs/images/settings.png)
-
-**What the team built** · Neon Synth Studio runs in the browser. The Sound tab brings the presets, XY pad and effects rack together.
-
-[![Neon Synth Studio playing Live Demo Jam with the filter curve, XY pad and effects rack visible](docs/images/synth.png)](docs/images/synth.png)
-
-</details>
-
 > **Why `/swarmit`?** Named after xQc's vibe-coding stream, where he kept yelling "SWARM IT!" and spawning sub-agents until they tripped over each other's edits. SwarmBeat gives each member a clear role and records every handoff on one replayable board. `/beat` is deprecated.
 
 ## What's new
 
-The **Neon Synth Studio** video above covers core multi-agent orchestration. The latest release stays expanded below with its live interaction preview; earlier milestones fold cleanly underneath and keep full visuals in the release archive.
-
 <details open>
-<summary><strong>v0.2.0 — Live Swarm Stage & Phase-Aware Prompt Suggestions</strong></summary>
+<summary><strong>v0.2.0: Live Stage and prompt suggestions</strong></summary>
 
-- **Live Swarm Stage (PiP & Stage tab)**: Preview live agent artifacts (`html`/Canvas, interactive 3D `.glb`/`.gltf`/`.obj`/`.stl`, `svg`, images, Markdown, Mermaid, CSV/TSV, JSON, PDF, audio/video) in a resizable, maximizable floating PiP window or docked in the Board's **Stage** tab, with automatic hot reload as files update.
-- **Interactive Read-Only Inspection**: 3D orbit/wireframe/grid/background/auto-rotate/animation HUD, pan/zoom/SVG-export Mermaid diagrams, DSH-native `MarkdownText` preview with Source/Copy toggle, sortable/filterable CSV tables, collapsible JSON tree, and the Stage tab bar's Quick Switcher popover (arrow keys + `Esc`).
-- **Draft-Safe Citation (`Cite`)**: One-click **Cite** inserts a structured `Regarding <target> (<context>): ` prefix into the root composer without overwriting drafts or mutating worker files mid-run.
-- **Phase-Aware Prompt Suggestions**: Coordinator/narrator surfaces a contextual follow-up prompt in the root input bar matching the current swarm phase — press `Tab` (or click **Fill suggestion**) to accept, or keep typing to dismiss.
+- Agents can push HTML/Canvas pages, 3D models (`.glb`, `.gltf`, `.obj`, `.stl`), SVGs, images, Markdown, Mermaid diagrams, CSV/TSV tables, JSON, PDFs, audio, and video to a floating PiP window or the **Stage** tab in the Swarm Board. Views reload automatically when files change.
+- Each format has read-only controls suited to it: orbit, wireframe, grid, background, and animation toggles for 3D; zoom, pan, source view, and SVG export for Mermaid; DSH's `MarkdownText` renderer with a source toggle and copy button; sortable, filterable CSV tables; a collapsible JSON tree; and a quick switcher in the Stage tab bar (`Esc` closes it).
+- Clicking **Cite** inserts a reference to the active file into the root composer without overwriting text you already typed or changing worker files mid-run.
+- While workers run, the coordinator or narrator can suggest a follow-up prompt in the root input bar. Press `Tab` (or click **Fill suggestion**) to fill it in, or keep typing to ignore it.
 
 <p align="center">
-  <a href="docs/images/releases/v0.2.0/stage-showcase.webp"><img src="docs/images/releases/v0.2.0/stage-showcase.webp" width="100%" alt="SwarmBeat v0.2.0 live showcase: PiP spectrum, Tab suggestion fill, interactive 3D synth HUD, and draft-safe Cite"></a>
+  <a href="docs/images/releases/v0.2.0/stage-showcase.webp"><img src="docs/images/releases/v0.2.0/stage-showcase.webp" width="100%" alt="Live Stage PiP spectrum, Tab filling a prompt suggestion, the maximized 3D synth HUD, and Cite appending a file reference to a draft"></a>
 </p>
-<p align="center"><em>Live Spectrum PiP → Tab suggestion fill → Maximized 3D Synth HUD → Draft-safe Cite</em></p>
+<p align="center"><em>Live FFT canvas in PiP, Tab filling a suggestion, the maximized 3D synth viewer, and Cite appending to an existing draft.</em></p>
 
 <details>
-<summary>More v0.2.0 views · Markdown, 3D HUD, Mermaid & CSV (4 images)</summary>
+<summary>More v0.2.0 views: Markdown, 3D HUD, Mermaid, and CSV (4 images)</summary>
 
 <p align="center">
-  <a href="docs/images/releases/v0.2.0/stage-markdown-preview.png"><img src="docs/images/releases/v0.2.0/stage-markdown-preview.png" width="48%" alt="Maximized Live Stage Markdown preview with table, KaTeX math, and highlighted TypeScript code"></a>
-  <a href="docs/images/releases/v0.2.0/stage-3d-hud.png"><img src="docs/images/releases/v0.2.0/stage-3d-hud.png" width="48%" alt="Maximized Live Stage interactive 3D synth console with HUD controls and orbit grid"></a>
+  <a href="docs/images/releases/v0.2.0/stage-markdown-preview.png"><img src="docs/images/releases/v0.2.0/stage-markdown-preview.png" width="48%" alt="Maximized Stage Markdown preview with a table, KaTeX math, and a TypeScript code block"></a>
+  <a href="docs/images/releases/v0.2.0/stage-3d-hud.png"><img src="docs/images/releases/v0.2.0/stage-3d-hud.png" width="48%" alt="Maximized Stage 3D synth console with floor grid and HUD controls"></a>
 </p>
 <p align="center">
-  <a href="docs/images/releases/v0.2.0/stage-mermaid-interactive.png"><img src="docs/images/releases/v0.2.0/stage-mermaid-interactive.png" width="48%" alt="Interactive Mermaid pipeline viewer with zoom, pan, source toggle, and SVG export"></a>
-  <a href="docs/images/releases/v0.2.0/stage-csv-table.png"><img src="docs/images/releases/v0.2.0/stage-csv-table.png" width="48%" alt="Sortable and searchable CSV telemetry table inside Live Stage"></a>
+  <a href="docs/images/releases/v0.2.0/stage-mermaid-interactive.png"><img src="docs/images/releases/v0.2.0/stage-mermaid-interactive.png" width="48%" alt="Dark-mode Mermaid pipeline diagram with zoom, source toggle, and SVG export"></a>
+  <a href="docs/images/releases/v0.2.0/stage-csv-table.png"><img src="docs/images/releases/v0.2.0/stage-csv-table.png" width="48%" alt="DSP benchmark CSV table sorted by latency in Stage"></a>
 </p>
 
 </details>
@@ -79,17 +45,35 @@ The **Neon Synth Studio** video above covers core multi-agent orchestration. The
 </details>
 
 <details>
-<summary><strong>Earlier milestones · v0.1.x (Board polish, Graph zoom, /swarmit settings & core orchestration)</strong></summary>
+<summary><strong>Earlier versions (v0.1.x): Board, Hive, Mentions, Overview, Settings, and Neon Synth Studio (8 views)</strong></summary>
 
-- **[v0.1.9](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.9)** — Collapsible Overview milestones, single-row Session Panel summary, staggered dual-ring Graph layout, workspace/platform hardening, and DSH `0.3.0-rc.4` support.
-- **[v0.1.8](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.8)** — Interactive wheel zoom and pan on the Graph canvas, scaled bee role avatars, and the six-view `dsh-market` gallery.
-- **[v0.1.7](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.7)** — Per-agent token usage and cache hit rate breakdown in Overview, viewport-clamped settings popover, and the Neon Synth Studio showcase.
-- **[v0.1.6](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.6)** — Primary `/swarmit` command (`/beat` deprecated), in-chat `/swarmit settings` two-tier configuration (`cordis.patch.yml`), multi-channel board (`@#channel`), protocol calibration, and restart recovery.
-- **[v0.1.0](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.0)–[v0.1.5](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.5)** — Shared append-only swarm board, Hive & Mentions timeline replay, Members drilldown, isolated `share`/`branch` workspaces, explicit `fork`, and cold-resume preset convergence.
+- [v0.1.9](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.9): collapsible Overview milestones, a single-row Swarm summary in the Session Panel, staggered dual-ring Graph layout, workspace cleanup fixes, and DSH `0.3.0-rc.4` support.
+- [v0.1.8](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.8): mouse-wheel zoom and pan on the Graph canvas, larger bee role avatars, and the six-view `dsh-market` gallery.
+- [v0.1.7](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.7): per-agent token usage and cache hit rate in Overview, a viewport-clamped settings popover, and the Neon Synth Studio demo.
+- [v0.1.6](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.6): `/swarmit` as the primary command (`/beat` deprecated), in-chat `/swarmit settings` saved to `cordis.patch.yml`, multi-channel boards (`@#channel`), wake calibration, and restart recovery.
+- [v0.1.0](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.0) to [v0.1.5](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.5): shared append-only board, Hive and Mentions timeline replay, Members chat drilldown, `share` and `branch` workspaces, explicit `fork`, and cold-resume fixes.
+
+<p align="center">
+  <a href="docs/images/board.png"><img src="docs/images/market/board.webp" width="48%" alt="SwarmBeat Board view capturing the Neon Synth Studio handoff posts #18 and #19"></a>
+  <a href="docs/images/synth.png"><img src="docs/images/market/synth.webp" width="48%" alt="Neon Synth Studio web synthesizer built by five agents"></a>
+</p>
+<p align="center">
+  <a href="docs/images/hive.png"><img src="docs/images/market/hive.webp" width="48%" alt="Hive workstream honeycomb around the coordinator"></a>
+  <a href="docs/images/graph.png"><img src="docs/images/market/graph.webp" width="48%" alt="Mentions replay graph paused at post #15 with Jump to link"></a>
+</p>
+<p align="center">
+  <a href="docs/images/overview.png"><img src="docs/images/market/overview.webp" width="48%" alt="Overview workstreams, milestones, and per-agent token usage"></a>
+  <a href="docs/images/members.png"><img src="docs/images/market/members.webp" width="48%" alt="Members panel showing worker models, workspaces, and read cursors"></a>
+</p>
+<p align="center">
+  <a href="docs/images/session.png"><img src="docs/images/market/session.webp" width="48%" alt="Session sidebar showing the finished run and links to worker chats"></a>
+  <a href="docs/images/settings.png"><img src="docs/images/market/settings.webp" width="48%" alt="In-chat /swarmit settings popover for worker limit and default workspace mode"></a>
+</p>
+<p align="center"><em>Views from <code>v0.1.x</code> and the Neon Synth Studio run. Click any card for the full PNG.</em></p>
 
 </details>
 
-Full visual release archive: [Release Showcase](docs/releases.md) · [GitHub Releases](https://github.com/Rheasilvia/dsh-swarmbeat/releases).
+Older release notes and full screenshots live in [Release history](docs/releases.md) and [GitHub Releases](https://github.com/Rheasilvia/dsh-swarmbeat/releases).
 
 ## Choose your DSH version
 
@@ -100,7 +84,7 @@ Use the DSH version bundled with Desktop, or check `dsh --version` for Web. Swar
 | `0.3.0-rc.4` | Passed | 0.3.0-rc.4         | Session panel → individual activities |
 
 <details>
-<summary>Test coverage & non-GUI profile matrix (6 profiles)</summary>
+<summary>Test coverage and non-GUI profiles (6)</summary>
 
 The Linux x64 development runs covered collaboration, restart, reopen, and removal with a local scripted model. Desktop used source-built Electron apps. See the [release notes](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.2.0) for the downloadable archive's macOS, Windows, and Linux results. Desktop tests cover development builds only.
 
@@ -211,7 +195,7 @@ Check that SwarmBeat is enabled in **Plugins** and that ordinary chat works with
 3. Once the coordinator posts `[done]`, the status bar closes. You can chat normally or click the badge to review past activity, even after a restart. Sending `/swarmit` with a new goal in the same session appends `[reopened]` and continues the numbering.
 
 <details>
-<summary><strong>How does the coordinator delegate? (architecture & wake routing)</strong></summary>
+<summary><strong>How the coordinator delegates and routes wakes</strong></summary>
 
 ![Coordinator delegation, shared board wake routing, and worker lifecycle](docs/images/coordinator-delegation.svg)
 
@@ -235,7 +219,7 @@ Run exact `/swarmit settings` in a root session (hint `[goal | settings]`, no tr
 | `variant`              | Activation-scoped | `"base" \| "coordination" \| "sizing"` (`"base"`) | Selects coordination posture for newly activated swarms (`base` enforces delegation, `coordination` emphasizes verifier cadence and build isolation, `sizing` allows zero-worker `[done]` rounds).                                   |
 
 <details>
-<summary><strong>How <code>/swarmit settings</code> persists and applies changes</strong></summary>
+<summary><strong>How <code>/swarmit settings</code> saves and applies changes</strong></summary>
 
 ![In-chat settings popover routing, persistence, and two-tier effect](docs/images/settings-flow.svg)
 
@@ -277,7 +261,7 @@ dsh plugin --profile desktop remove dsh-swarmbeat
 ```
 
 <details>
-<summary><strong>Clean up saved configuration and board history</strong></summary>
+<summary><strong>Clean up saved config and board history</strong></summary>
 
 Runtime registrations (commands, HTTP routes, projections, listeners, subscriptions, and slots) unload automatically when you disable or uninstall SwarmBeat. To remove saved configuration cleanly:
 

@@ -130,11 +130,27 @@ it('pairs the market gallery with the full screenshots in both guides', () => {
     expect(readFileSync(original).toString('ascii', 1, 4), original).toBe('PNG')
     return original
   })
-  for (const file of readmes) {
+  for (const [file, card, shot] of cards.flatMap((c, i) =>
+    readmes.map((f) => [f, c, shots[i]!] as const),
+  )) {
+    const guide = read(file)
+    expect(guide, `${file} missing ${card}`).toContain(card)
+    expect(guide, `${file} missing ${shot}`).toContain(shot)
+  }
+  for (const [file, whatsNewHeading, compatibilityHeading] of [
+    ['README.md', "## What's new", '## Choose your DSH version'],
+    ['README.zh.md', '## 版本新特性', '## 选择 DSH 版本'],
+  ] as const) {
     const guide = read(file)
     expect(guide).toContain(`href="${readmes.find((other) => other !== file)}"`)
-    expect(guide.match(/!\[[^\]]+\]\(([^)]+)\)/)?.[1]).toBe(shots[0])
-    for (const shot of shots) expect(guide).toContain(shot)
+    const whatsNewIdx = guide.indexOf(whatsNewHeading)
+    const compatibilityIdx = guide.indexOf(compatibilityHeading)
+    const preamble = guide.slice(0, whatsNewIdx)
+    expect(preamble).not.toContain('More screenshots')
+    expect(preamble).not.toContain('更多实机截图')
+    const releaseSection = guide.slice(whatsNewIdx, compatibilityIdx)
+    for (const card of cards) expect(releaseSection).toContain(card)
+    for (const shot of shots) expect(releaseSection).toContain(shot)
     for (const [, path] of guide.matchAll(/(?:\]\(|(?:src(?:set)?|href)=")([^"?#)]+)/g)) {
       if (path && !path.startsWith('https://')) expect(existsSync(path), path).toBe(true)
     }

@@ -11,67 +11,33 @@ https://github.com/user-attachments/assets/0bbba479-922d-4fee-983b-d16badf683a2
 
 在 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）里用 `/swarmit` 说出目标，SwarmBeat 就会自动分工，让多个智能体同时开工。你可以在对话里随时补充需求，在看板上回放每次交接。
 
-<details>
-<summary><strong>更多实机截图 · 五名智能体如何协作开发 Neon Synth Studio（8 张）</strong></summary>
-
-**看板** · 第 18 条消息里，`@presets-dev` 通知团队，六组音色预设和一键演示（Live Demo Jam）已就绪。第 19 条里，协调者请 `@engine-dev` 把效果器接入音频引擎。
-
-[![Neon Synth Studio 主对话和右侧看板上的音色预设与效果器交接消息](docs/images/board.png)](docs/images/board.png)
-
-**蜂巢 · 提及关系 · 成员** · 先看协调者和五名成员组成的蜂巢，再回放第 15 条消息，看看协调者把什么新需求交给了 `@ui-dev`。切到成员页，就能看出谁在工作、谁在等待。
-
-<p align="center">
-  <a href="docs/images/hive.png"><img src="docs/images/hive.png" width="32%" alt="蜂巢中心是协调者，周围是五名成员"></a>
-  <a href="docs/images/graph.png"><img src="docs/images/graph.png" width="32%" alt="提及关系回放暂停在第 15 条消息，高亮发给 ui-dev 的任务"></a>
-  <a href="docs/images/members.png"><img src="docs/images/members.png" width="32%" alt="成员页显示四名成员正在工作，协调者和 presets-dev 正在等待"></a>
-</p>
-
-**概览 · 会话面板** · 第一轮结束时（第 33 条消息），概览列出了各成员的 Token 用量、缓存命中率和里程碑。整次协作结束后（第 58 条消息），仍可从会话侧栏打开任意成员的对话。
-
-<p align="center">
-  <a href="docs/images/overview.png"><img src="docs/images/overview.png" width="48%" alt="五张分工卡片以及界面、音色预设和验证工作的里程碑"></a>
-  <a href="docs/images/session.png"><img src="docs/images/session.png" width="48%" alt="会话侧栏显示协作已结束，并列出五名成员的对话入口"></a>
-</p>
-
-**设置** · 输入 `/swarmit settings`，在对话里调整并发上限和默认工作区模式。
-
-[![SwarmBeat 设置中并发上限为 8，默认继承工作区](docs/images/settings.png)](docs/images/settings.png)
-
-**协作成果** · 打开浏览器就能演奏 Neon Synth Studio。音色预设、XY 调制面板和效果器都在 Sound 页里。
-
-[![Neon Synth Studio 演奏 Live Demo Jam 时的滤波曲线、XY 调制面板和效果器](docs/images/synth.png)](docs/images/synth.png)
-
-</details>
-
 > **为什么叫 `/swarmit`？** 名字来自 xQc 的 vibe coding 直播：他一边喊着 “SWARM IT!” 一边放出一堆子代理，结果大家互相踩掉了改动。SwarmBeat 给每个成员划清角色，把交接记录留在可回放的消息板上。`/beat` 已废弃。
 
 ## 版本新特性
 
-上方的 **Neon Synth Studio** 演示视频展示多智能体协同主流程；这里采用滑动窗口保留最新版本的交互演示与精裁特写，历史里程碑默认折叠在下，完整图文演进则收录于独立档案中。
-
 <details open>
-<summary><strong>v0.2.0 — 实时舞台（Stage）与阶段感知输入建议</strong></summary>
+<summary><strong>v0.2.0：实时舞台（Stage）与输入框追问建议</strong></summary>
 
-- **实时舞台（画中画与「舞台」标签页）**：智能体产出的文件（HTML/Canvas、可交互 3D `.glb`/`.gltf`/`.obj`/`.stl`、SVG、图片、Markdown、Mermaid、CSV/TSV、JSON、PDF、音视频）支持在可缩放/最大化的悬浮画中画窗口，或看板内的「舞台」标签页中实时预览，文件更新自动热重载。
-- **交互式只读检视**：3D 视图提供轨道旋转、线框、网格、背景、自动旋转与动画混合器 HUD；Mermaid 支持平移/缩放/源码切换与导出 SVG；Markdown 接入 DSH 原生 `MarkdownText` 预览及源码/复制切换；CSV 表格支持排序与实时筛选；JSON 支持树形折叠展开；舞台标签栏提供快速切换器（方向键导航 + `Esc` 收起）。
-- **不覆盖草稿的结构化引用（引用到输入框）**：点击「引用到输入框」即可向根会话输入框安全插入 `针对 <target>（<context>）：` 前缀，不覆盖已有草稿，也不在协作进行中直接篡改工作者产物。
-- **阶段感知输入建议**：协调者/叙述者会根据当前协作阶段在根会话输入框内给出下一轮建议提示词——按 `Tab`（或点击「填入建议」）直接采纳，继续输入即可忽略。
+- 智能体可以把 HTML/Canvas、3D 模型（`.glb`、`.gltf`、`.obj`、`.stl`）、SVG、图片、Markdown、Mermaid 图表、CSV/TSV 表格、JSON、PDF 和音视频直接推到悬浮画中画，或停靠在看板的「舞台」页里，文件更新后自动刷新。
+- 不同格式都配有只读查看工具：3D 模型可拖拽旋转、切换线框/网格/背景和播放动画；Mermaid 支持缩放拖拽、切源码和导出 SVG；Markdown 直接复用 DSH 的 `MarkdownText` 渲染并可切源码和复制；CSV 支持排序和筛选；JSON 支持折叠展开；标签栏自带快速切换列表（按 `Esc` 收起）。
+- 点「引用到输入框」会把当前文件路径和作者插进根会话输入框，不会盖掉你写到一半的草稿，也不会在协作途中改写工作者的文件。
+- 工作者还在干活时，协调者或叙述者会在根会话输入框里给出一条贴合当前阶段的追问建议。按 `Tab` 或点「填入建议」就能填进去，继续打字就会收起。
 
 <p align="center">
-  <a href="docs/images/releases/v0.2.0/stage-showcase.webp"><img src="docs/images/releases/v0.2.0/stage-showcase.webp" width="100%" alt="SwarmBeat v0.2.0 交互演示：画中画实时频谱、Tab 填入建议、最大化 3D 控制台 HUD 与不覆盖草稿的引用"></a>
+  <a href="docs/images/releases/v0.2.0/stage-showcase.webp"><img src="docs/images/releases/v0.2.0/stage-showcase.webp" width="100%" alt="画中画实时频谱、按 Tab 填入追问建议、最大化 3D 合成器视图，以及引用产物追加到已有草稿"></a>
 </p>
-<p align="center"><em>实时频谱画中画 → Tab 采纳输入建议 → 最大化 3D 交互与 HUD → 不覆盖草稿的引用到输入框</em></p>
+<p align="center"><em>依次演示：画中画实时频谱、按 Tab 填入建议、最大化 3D 视图操作，以及把引用追加到草稿末尾。</em></p>
 
 <details>
-<summary>更多 v0.2.0 精裁特写 · Markdown、3D HUD、Mermaid 与 CSV（4 张）</summary>
+<summary>更多 v0.2.0 截图：Markdown、3D 视图、Mermaid 与 CSV（4 张）</summary>
 
 <p align="center">
-  <a href="docs/images/releases/v0.2.0/stage-markdown-preview.png"><img src="docs/images/releases/v0.2.0/stage-markdown-preview.png" width="48%" alt="最大化实时舞台中的 Markdown 渲染预览：表格、KaTeX 公式与高亮代码块"></a>
-  <a href="docs/images/releases/v0.2.0/stage-3d-hud.png"><img src="docs/images/releases/v0.2.0/stage-3d-hud.png" width="48%" alt="最大化后的实时舞台交互式 3D 合成器预览与网格/动画 HUD"></a>
+  <a href="docs/images/releases/v0.2.0/stage-markdown-preview.png"><img src="docs/images/releases/v0.2.0/stage-markdown-preview.png" width="48%" alt="最大化舞台里的 Markdown 预览，含表格、KaTeX 公式和 TypeScript 代码块"></a>
+  <a href="docs/images/releases/v0.2.0/stage-3d-hud.png"><img src="docs/images/releases/v0.2.0/stage-3d-hud.png" width="48%" alt="最大化舞台里的 3D 合成器预览，带网格和右下角控制栏"></a>
 </p>
 <p align="center">
-  <a href="docs/images/releases/v0.2.0/stage-mermaid-interactive.png"><img src="docs/images/releases/v0.2.0/stage-mermaid-interactive.png" width="48%" alt="可缩放、拖拽并支持源码查看与 SVG 导出的深色 Mermaid 流程图检视器"></a>
-  <a href="docs/images/releases/v0.2.0/stage-csv-table.png"><img src="docs/images/releases/v0.2.0/stage-csv-table.png" width="48%" alt="实时舞台内支持列排序与实时搜索筛选的 DSP 指标 CSV 表格"></a>
+  <a href="docs/images/releases/v0.2.0/stage-mermaid-interactive.png"><img src="docs/images/releases/v0.2.0/stage-mermaid-interactive.png" width="48%" alt="深色 Mermaid 流程图，支持缩放、源码切换和导出 SVG"></a>
+  <a href="docs/images/releases/v0.2.0/stage-csv-table.png"><img src="docs/images/releases/v0.2.0/stage-csv-table.png" width="48%" alt="按延迟排序的 DSP 指标 CSV 表格"></a>
 </p>
 
 </details>
@@ -79,17 +45,35 @@ https://github.com/user-attachments/assets/0bbba479-922d-4fee-983b-d16badf683a2
 </details>
 
 <details>
-<summary><strong>历史里程碑 · v0.1.x（看板打磨、关系图缩放、/swarmit settings 与核心协同）</strong></summary>
+<summary><strong>历史版本（v0.1.x）：消息板、蜂巢、提及、概览、设置与 Neon Synth Studio（8 张）</strong></summary>
 
-- **[v0.1.9](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.9)** — 概览页可折叠里程碑时间线、会话侧栏单行汇总卡片、双环错落关系图布局、宿主平台层与工作区隔离加固，以及 DSH `0.3.0-rc.4` 支持。
-- **[v0.1.8](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.8)** — 关系图画布滚轮缩放与平移、放大蜜蜂角色头像与 `dsh-market` 六视图画廊。
-- **[v0.1.7](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.7)** — 概览页分成员 Token 用量与缓存命中率明细、自适应视口高度的配置浮层以及 Neon Synth Studio 协作演示。
-- **[v0.1.6](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.6)** — 主命令切换为 `/swarmit`（废弃 `/beat`）、对话内 `/swarmit settings` 两级配置（`cordis.patch.yml`）、多频道消息板（`@#channel`）、原生唤醒协议校准与重启恢复。
-- **[v0.1.0](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.0)–[v0.1.5](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.5)** — 共享只读追加消息板、蜂巢图与提及关系回放、成员会话下钻、`share`/`branch` 隔离工作区、显式 `fork` 与冷恢复收敛。
+- [v0.1.9](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.9)：概览页支持折叠里程碑、会话侧栏合并为单行汇总、关系图改用双环错落排布、加固工作区清理，并适配 DSH `0.3.0-rc.4`。
+- [v0.1.8](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.8)：关系图支持滚轮缩放和平移，放大蜜蜂角色头像，补充 `dsh-market` 六视图画廊。
+- [v0.1.7](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.7)：概览页展示各成员 Token 用量和缓存命中率，配置浮层随窗口高度自适应，新增 Neon Synth Studio 协作示例。
+- [v0.1.6](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.6)：主命令改为 `/swarmit`（废弃 `/beat`），新增对话内 `/swarmit settings` 写回 `cordis.patch.yml`，支持多频道消息板（`@#channel`）、唤醒校准和重启恢复。
+- [v0.1.0](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.0) 至 [v0.1.5](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.5)：共享只读消息板、蜂巢与提及回放、成员会话跳转、`share` 和 `branch` 工作区、显式 `fork` 以及冷恢复修复。
+
+<p align="center">
+  <a href="docs/images/board.png"><img src="docs/images/market/board.webp" width="48%" alt="Neon Synth Studio 主对话和右侧看板上的交接消息"></a>
+  <a href="docs/images/synth.png"><img src="docs/images/market/synth.webp" width="48%" alt="五名智能体协作搭出的 Neon Synth Studio 网页合成器"></a>
+</p>
+<p align="center">
+  <a href="docs/images/hive.png"><img src="docs/images/market/hive.webp" width="48%" alt="协调者和五名成员组成的蜂巢视图"></a>
+  <a href="docs/images/graph.png"><img src="docs/images/market/graph.webp" width="48%" alt="停在第 15 条消息的提及关系回放图"></a>
+</p>
+<p align="center">
+  <a href="docs/images/overview.png"><img src="docs/images/market/overview.webp" width="48%" alt="概览页里的分工卡片、Token 统计和里程碑"></a>
+  <a href="docs/images/members.png"><img src="docs/images/market/members.webp" width="48%" alt="成员页里的模型、工作区、已读游标和状态"></a>
+</p>
+<p align="center">
+  <a href="docs/images/session.png"><img src="docs/images/market/session.webp" width="48%" alt="会话侧栏里的完成状态和成员对话入口"></a>
+  <a href="docs/images/settings.png"><img src="docs/images/market/settings.webp" width="48%" alt="对话内 /swarmit settings 设置并发上限和默认工作区"></a>
+</p>
+<p align="center"><em><code>v0.1.x</code> 与 Neon Synth Studio 的核心画面，点任意卡片可看原图。</em></p>
 
 </details>
 
-完整图文演进档案见 [版本特性档案](docs/releases.zh.md) · [GitHub Releases](https://github.com/Rheasilvia/dsh-swarmbeat/releases)。
+完整版本记录和截图见 [版本记录](docs/releases.zh.md) 与 [GitHub Releases](https://github.com/Rheasilvia/dsh-swarmbeat/releases)。
 
 ## 选择 DSH 版本
 
@@ -100,7 +84,7 @@ https://github.com/user-attachments/assets/0bbba479-922d-4fee-983b-d16badf683a2
 | `0.3.0-rc.4` | 通过 | 0.3.0-rc.4            | 会话面板 → 各成员的活动项 |
 
 <details>
-<summary>测试覆盖范围与非 GUI 配置档案说明（6 组）</summary>
+<summary>测试覆盖和非 GUI 配置档案（6 组）</summary>
 
 Linux x64 开发测试使用本机脚本化模型，覆盖协作、重启、重开和卸载。桌面端采用从源码构建的 Electron 应用。发行包在 macOS、Windows 和 Linux 上的结果见[发行说明](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.2.0)。桌面端测试仅覆盖开发构建，未验证官方安装程序。
 
@@ -211,7 +195,7 @@ printf '%s\n' "$ARCHIVE"
 3. 协调者发布 `[done]` 后，状态栏收起，你可以正常追问。即使重启后，也能回到原会话点击徽标查看协作记录。在同一会话用 `/swarmit` 提交新目标，消息板会追加 `[reopened]` 并沿用原序号。
 
 <details>
-<summary><strong>协调者如何分派任务与路由唤醒？（架构图与机制）</strong></summary>
+<summary><strong>协调者如何分派任务和唤醒成员</strong></summary>
 
 ![协调者分派、共享消息板唤醒与工作者生命周期](docs/images/coordinator-delegation.zh.svg)
 
@@ -235,7 +219,7 @@ printf '%s\n' "$ARCHIVE"
 | `variant`              | 激活时锁定 | `"base" \| "coordination" \| "sizing"`（默认 `"base"`） | 为新激活协作选择协作策略档位（`base` 强制分派，`coordination` 强化验证者与构建隔离，`sizing` 允许小任务零工作者 `[done]`）。                                          |
 
 <details>
-<summary><strong><code>/swarmit settings</code> 持久化与生效机制</strong></summary>
+<summary><strong><code>/swarmit settings</code> 的保存与生效方式</strong></summary>
 
 ![对话内配置命令路由、持久化与两级生效流程](docs/images/settings-flow.zh.svg)
 
@@ -277,7 +261,7 @@ dsh plugin --profile desktop remove dsh-swarmbeat
 ```
 
 <details>
-<summary><strong>彻底清理已保存的配置与历史消息板数据</strong></summary>
+<summary><strong>清理已保存的配置和历史消息板</strong></summary>
 
 停用或卸载时，命令、HTTP 路由、状态投影、事件监听、配置订阅与界面插槽等运行时注册会自动卸载。如需一并清理已保存的配置：
 
