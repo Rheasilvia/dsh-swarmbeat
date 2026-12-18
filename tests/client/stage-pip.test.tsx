@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createElement, Profiler, useSyncExternalStore } from 'react'
@@ -675,5 +677,212 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
 
     await expectNoA11yViolations(container)
     prefsStore.dispose()
+  })
+
+  it('syncs open: true when mounting on persisted host=board-tab activeTab=stage and resets compact PiP transform', async () => {
+    const pipCss = readFileSync(
+      resolve(process.cwd(), 'src/client/features/board/SwarmStagePipWindow.module.css'),
+      'utf8',
+    )
+    expect(pipCss).toMatch(/\.pipAnchored\[data-compact='true'\]\s*\{[^}]*transform:\s*none/u)
+
+    const storage = createMemoryStorageAdapter()
+    const prefsStore = createUiPreferencesStore({ storage })
+    const activeSnapshot = buildActiveSnapshot()
+    const { previewArtifact, stage } = makeStageArtifacts(activeSnapshot.swarmId)
+    prefsStore.setStagePrefs({ host: 'board-tab' })
+    prefsStore.setSwarmActiveTab(activeSnapshot.swarmId, 'stage')
+    expect(prefsStore.getStageRuntime(activeSnapshot.swarmId).open).toBe(false)
+
+    const sessions = createReactiveSessionList({
+      projectionsBySession: {
+        [activeSnapshot.swarmId]: { values: { agySwarm: activeSnapshot } },
+      },
+    })
+    const syncState = createStaticBoardSyncState({
+      snapshot: activeSnapshot,
+      messages: SWARM_SCENARIO_FIXTURES.stall.messages,
+      graph: SWARM_SCENARIO_FIXTURES.stall.graph,
+      overview: SWARM_SCENARIO_FIXTURES.stall.overview,
+      stage: { ...stage, artifacts: [previewArtifact] },
+    })
+
+    const t = createClientTranslator('en')
+    const harness = applyClientPlugin({ getSessionList: sessions.getSnapshot })
+    try {
+      const dockSlot = harness.registeredSlots.find(
+        (entry) =>
+          entry.descriptor.name === 'conversation.input.dock' &&
+          entry.descriptor.id === 'agy-swarm',
+      )!
+      const boardOnly = render(
+        <div>
+          <SwarmBoardTab syncState={syncState} prefsStore={prefsStore} t={t} />
+          {createElement(dockSlot.component, {
+            sessionId: activeSnapshot.swarmId,
+            useSessions: sessions.useSessions,
+            t,
+            ...dockSlot.descriptor.inject!(),
+          })}
+        </div>,
+      )
+      await waitFor(() => {
+        expect(prefsStore.getStageRuntime(activeSnapshot.swarmId).open).toBe(true)
+      })
+      expect(boardOnly.getByRole('tab', { name: /Stage/ })).toHaveAttribute('aria-selected', 'true')
+    } finally {
+      harness.disposeEffects()
+      prefsStore.dispose()
+    }
+  })
+
+  it('marks compact PiP image viewport and keeps full-size Stage viewport uncompacted without min-height clipping', () => {
+    const storage = createMemoryStorageAdapter()
+    const prefsStore = createUiPreferencesStore({ storage })
+    const activeSnapshot = buildActiveSnapshot()
+    const imageArtifact: StageArtifactView = {
+      id: 'art-hero-svg',
+      dedupeKey: 'inherit::design/hero.svg',
+      member: 'designer',
+      workspaceMode: 'inherit',
+      target: 'design/hero.svg',
+      title: 'hero.svg',
+      kind: 'svg',
+      revision: 1,
+      seq: 2,
+      updatedAt: '2026-12-10T10:01:00.000Z',
+      workspaceReleased: false,
+    }
+    prefsStore.updateStageRuntime(activeSnapshot.swarmId, (cur) => ({ ...cur, open: true }))
+    prefsStore.setSwarmActiveTab(activeSnapshot.swarmId, 'stage')
+
+    const syncState = createStaticBoardSyncState({
+      snapshot: activeSnapshot,
+      messages: SWARM_SCENARIO_FIXTURES.stall.messages,
+      stage: { swarmId: activeSnapshot.swarmId, head: 2, artifacts: [imageArtifact] },
+    })
+    const t = createClientTranslator('en')
+
+    const pipRender = render(
+      <SwarmStagePipWindow syncState={syncState} prefsStore={prefsStore} t={t} />,
+    )
+    const pipViewport = pipRender.getByTestId('swarm-stage-image-viewport')
+    expect(pipViewport).toHaveAttribute('data-compact', 'true')
+    expect(pipRender.getByLabelText('Canvas zoom controls')).toBeInTheDocument()
+    pipRender.unmount()
+
+    prefsStore.setStagePrefs({ host: 'board-tab' })
+    const boardRender = render(
+      <SwarmBoardTab syncState={syncState} prefsStore={prefsStore} t={t} />,
+    )
+    const boardViewport = boardRender.getByTestId('swarm-stage-image-viewport')
+    expect(boardViewport).not.toHaveAttribute('data-compact')
+    expect(boardRender.getByLabelText('Canvas zoom controls')).toBeInTheDocument()
+
+    const imageCss = readFileSync(
+      resolve(process.cwd(), 'src/client/features/board/StageImageViewport.module.css'),
+      'utf8',
+    )
+    expect(imageCss).toMatch(/\.wrap\[data-compact='true'\]/u)
+    const stagePaneCss = readFileSync(
+      resolve(process.cwd(), 'src/client/features/board/SwarmStagePane.module.css'),
+      'utf8',
+    )
+    expect(stagePaneCss).toMatch(/\.panel\s*\{[^}]*min-height:\s*0/u)
+    expect(stagePaneCss).toMatch(
+      /\.root\[data-compact='true'\]\s+\.bar\s*\{[^}]*flex-wrap:\s*nowrap/u,
+    )
+    expect(boardRender.getByRole('tablist', { name: 'Staged artifacts' }).className).toContain(
+      'minW0',
+    )
+
+    boardRender.unmount()
+    prefsStore.dispose()
+  })
+
+  it('supports horizontal wheel scrolling, dynamic overflow chevrons, and scrollIntoView on active tab changes', () => {
+    const storage = createMemoryStorageAdapter()
+    const prefsStore = createUiPreferencesStore({ storage })
+    const activeSnapshot = buildActiveSnapshot()
+    const artifacts: StageArtifactView[] = Array.from({ length: 7 }, (_, i) => ({
+      id: `art-tab-${String(i + 1)}`,
+      dedupeKey: `inherit::file-${String(i + 1)}.svg`,
+      member: 'api',
+      workspaceMode: 'inherit',
+      target: `file-${String(i + 1)}.svg`,
+      title: `Artifact Tab ${String(i + 1)}`,
+      kind: 'svg',
+      revision: 1,
+      seq: i + 1,
+      updatedAt: '2026-12-10T10:01:00.000Z',
+      workspaceReleased: false,
+    }))
+    prefsStore.updateStageRuntime(activeSnapshot.swarmId, (cur) => ({ ...cur, open: true }))
+    const syncState = createStaticBoardSyncState({
+      snapshot: activeSnapshot,
+      messages: SWARM_SCENARIO_FIXTURES.stall.messages,
+      stage: { swarmId: activeSnapshot.swarmId, head: 7, artifacts },
+    })
+
+    const scrollIntoViewDescriptor = Object.getOwnPropertyDescriptor(
+      Element.prototype,
+      'scrollIntoView',
+    )
+    const scrollIntoViewMock = vi.fn()
+    Object.defineProperty(Element.prototype, 'scrollIntoView', {
+      configurable: true,
+      writable: true,
+      value: scrollIntoViewMock,
+    })
+
+    try {
+      const pipRender = render(
+        <SwarmStagePipWindow
+          syncState={syncState}
+          prefsStore={prefsStore}
+          t={createClientTranslator('en')}
+        />,
+      )
+      const tablist = pipRender.getByRole('tablist', { name: 'Staged artifacts' })
+      let scrollLeft = 0
+      Object.defineProperties(tablist, {
+        clientWidth: { configurable: true, value: 240 },
+        scrollWidth: { configurable: true, value: 640 },
+        scrollLeft: {
+          configurable: true,
+          get: () => scrollLeft,
+          set: (val: number) => {
+            scrollLeft = Math.max(0, Math.min(400, val))
+          },
+        },
+      })
+      fireEvent(tablist, new Event('scroll'))
+
+      expect(tablist).not.toHaveAttribute('data-fade-left')
+      expect(tablist).toHaveAttribute('data-fade-right', 'true')
+      expect(pipRender.queryByTestId('swarm-stage-tabs-prev')).toBeNull()
+      const nextBtn = pipRender.getByTestId('swarm-stage-tabs-next')
+
+      fireEvent.wheel(tablist, { deltaY: 120, deltaX: 0 })
+      expect(scrollLeft).toBe(120)
+      expect(tablist).toHaveAttribute('data-fade-left', 'true')
+      expect(tablist).toHaveAttribute('data-fade-right', 'true')
+      expect(pipRender.getByTestId('swarm-stage-tabs-prev')).toBeInTheDocument()
+
+      fireEvent.click(nextBtn)
+      expect(scrollLeft).toBeGreaterThan(120)
+
+      const tabs = pipRender.getAllByTestId('swarm-stage-artifact-tab')
+      fireEvent.click(tabs[0]!)
+      expect(scrollIntoViewMock).toHaveBeenCalled()
+      pipRender.unmount()
+    } finally {
+      if (scrollIntoViewDescriptor !== undefined) {
+        Object.defineProperty(Element.prototype, 'scrollIntoView', scrollIntoViewDescriptor)
+      } else {
+        Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
+      }
+      prefsStore.dispose()
+    }
   })
 })

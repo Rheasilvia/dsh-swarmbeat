@@ -5714,6 +5714,16 @@ describe('swarm package', () => {
       hotReload: true,
     })
 
+    const thirdAbsolute = await orch.executeTool('webgl', 'stage_artifact', {
+      path: join(webglWs, 'dist/nebula.html'),
+    })
+    expect(thirdAbsolute).toEqual({
+      ok: true,
+      artifactId: first.artifactId,
+      revision: 3,
+      hotReload: true,
+    })
+
     const mergedStage = await orch.executeTool('webgl', 'stage_artifact', {
       path: 'dist/merged.svg',
       title: 'Merged Badge',
@@ -5744,7 +5754,7 @@ describe('swarm package', () => {
     expect(deliveries).toHaveLength(deliveriesBeforeStage)
     expect(stateEvents).toHaveLength(stateEventsBeforeStage)
     expect(orch.board.coordinator()?.status).toBe('waiting')
-    expect(stageEvents).toHaveLength(5)
+    expect(stageEvents).toHaveLength(6)
 
     await expect(
       orch.executeTool('monitor', 'stage_artifact', { url: 'http://localhost:5173' }),
@@ -5761,6 +5771,8 @@ describe('swarm package', () => {
       { url: 'data:text/html,<script>1</script>' },
       { path: '../secret.html' },
       { path: '/etc/passwd' },
+      { path: join(ws, 'dist/merged.svg') },
+      { path: join(webglWs, 'dist/escape.html') },
       { path: 'dist/escape.html' },
       { path: 'notes/readme.txt' },
     ]) {
@@ -5773,6 +5785,10 @@ describe('swarm package', () => {
       title: 'Coordinator Preview',
     })
     expect(coordStage.ok).toBe(true)
+    const coordAbs = await orch.executeTool('coordinator', 'stage_artifact', {
+      path: join(ws, 'dist/merged.svg'),
+    })
+    expect(coordAbs.ok).toBe(true)
 
     await orch.executeTool('coordinator', 'swarm', { action: 'kill', name: 'webgl' })
     const afterKill = orch.board.stageSnapshot().artifacts

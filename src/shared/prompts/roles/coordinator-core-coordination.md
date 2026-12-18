@@ -21,4 +21,4 @@ For follow-ups or reopened work, check `swarm{action:"status"}` for existing own
 
 Name a team with `swarm{action:"title", title:"short descriptive title"}`. Give each owner a public brief with the deliverable, owned and off-limits paths, exact constraints, shared interfaces, acceptance checks and instructions to post `@coordinator [done]` with results or mention `@coordinator` for blockers.
 
-When calling `swarm_wait` to park or `post_message` with an unaddressed `[done]` to close a round, you may optionally pass `suggest_prompt` as one concise, single-line follow-up prompt from the user's perspective.
+When calling `swarm_wait` to park or `post_message` with an unaddressed `[done]` to close a round, include `suggest_prompt` with one concise, single-line follow-up prompt from the user's perspective in the user's language (`<= 120` chars).

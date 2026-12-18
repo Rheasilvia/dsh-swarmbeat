@@ -2283,4 +2283,54 @@ describe('board package', () => {
     expect(reloaded.stageSnapshot().artifacts[0]?.revision).toBe(2)
     reloaded.close()
   })
+
+  it('hydrates persisted workspaceRoot on cold readOnly mount and avoids writing stage.json', () => {
+    const dir = makeTempDir()
+    const ws = makeTempDir()
+    const board = new Board({ dir, swarmId: 'cold-stage-board', workspaceRoot: ws })
+    board.addMember({
+      name: 'coordinator',
+      role: 'coordinator',
+      conversation_id: 'c0',
+      status: 'waiting',
+      workspace: { kind: 'inherit', path: ws, owned: false },
+    })
+    board.addMember({
+      name: 'webgl',
+      role: 'worker',
+      conversation_id: 'c1',
+      status: 'waiting',
+      workspace: { kind: 'share', path: join(dir, 'ws-webgl'), owned: true },
+    })
+    mkdirSync(join(ws, 'preview'), { recursive: true })
+    writeFileSync(join(ws, 'preview', 'merged.html'), '<h1>Merged</h1>', 'utf8')
+    const merged = board.upsertStageArtifact({
+      member: 'webgl',
+      workspaceMode: 'share',
+      dedupeKey: 'share:@webgl:preview/merged.html',
+      target: 'preview/merged.html',
+      kind: 'html',
+    })
+    const unmerged = board.upsertStageArtifact({
+      member: 'webgl',
+      workspaceMode: 'share',
+      dedupeKey: 'share:@webgl:preview/unmerged.html',
+      target: 'preview/unmerged.html',
+      kind: 'html',
+    })
+    board.transitionMember('webgl', { type: 'kill' })
+    board.close()
+
+    const cold = new Board({ dir, swarmId: 'cold-stage-board', readOnly: true })
+    expect(cold.workspaceRoot).toBe(resolve(ws))
+    const artifacts = cold.stageSnapshot().artifacts
+    expect(artifacts.find((item) => item.id === merged.artifact.id)?.workspaceReleased).toBe(false)
+    expect(artifacts.find((item) => item.id === unmerged.artifact.id)?.workspaceReleased).toBe(true)
+
+    const diskBefore = readFileSync(cold.stageFile, 'utf8')
+    const refreshed = cold.refreshStageReleaseState()
+    expect(refreshed).toBe(true)
+    expect(readFileSync(cold.stageFile, 'utf8')).toBe(diskBefore)
+    cold.close()
+  })
 })

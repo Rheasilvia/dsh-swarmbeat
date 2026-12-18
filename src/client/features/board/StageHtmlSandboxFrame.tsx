@@ -5,7 +5,7 @@ import { cx } from '@client/components/class-names'
 import primitives from '@client/components/primitives.module.css'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import css from './StageHtmlSandboxFrame.module.css'
-import { StageNotice } from './StageNotice.tsx'
+import { StageStatusNotice } from './StageNotice.tsx'
 import overviewCss from './SwarmOverviewPane.module.css'
 import {
   buildModel3dViewerSrcDoc,
@@ -21,12 +21,13 @@ export interface StageHtmlSandboxFrameProps {
   readonly swarmId: string
   readonly artifact: StageArtifactView
   readonly t: Translate<SwarmLocaleKey>
-  readonly fetchImpl?: typeof fetch
+  readonly fetchImpl?: typeof fetch | undefined
 }
 
 type FrameLoadState =
   | { readonly status: 'loading'; readonly key: string }
   | { readonly status: 'released'; readonly key: string }
+  | { readonly status: 'missing'; readonly key: string }
   | { readonly status: 'error'; readonly key: string }
   | {
       readonly status: 'ready'
@@ -116,7 +117,8 @@ export function StageHtmlSandboxFrame({
   t,
   fetchImpl = globalThis.fetch,
 }: StageHtmlSandboxFrameProps) {
-  const artifactKey = `${swarmId}:${artifact.id}:${String(artifact.revision)}`
+  const [retryNonce, setRetryNonce] = useState(0)
+  const artifactKey = `${swarmId}:${artifact.id}:${String(artifact.revision)}:${String(retryNonce)}`
   const iframeRef = useRef<HTMLIFrameElement | null>(null)
   const [state, setState] = useState<FrameLoadState>({ status: 'loading', key: artifactKey })
   const [offline3dKey, setOffline3dKey] = useState<string | null>(null)
@@ -138,6 +140,10 @@ export function StageHtmlSandboxFrame({
         if (controller.signal.aborted) return
         if (resp.status === 410) {
           setState({ status: 'released', key: artifactKey })
+          return
+        }
+        if (resp.status === 404) {
+          setState({ status: 'missing', key: artifactKey })
           return
         }
         if (!resp.ok) {
@@ -256,22 +262,13 @@ export function StageHtmlSandboxFrame({
       </output>
     )
   }
-  if (state.status === 'released') {
+  if (state.status === 'released' || state.status === 'missing' || state.status === 'error') {
     return (
-      <StageNotice
-        testId="swarm-stage-released"
-        title={t('stage.released')}
+      <StageStatusNotice
+        kind={state.status}
         target={artifact.target}
-      />
-    )
-  }
-  if (state.status === 'error') {
-    return (
-      <StageNotice
-        testId="swarm-stage-error"
-        title={t('stage.loadError')}
-        target={artifact.target}
-        isAlert
+        t={t}
+        onRetry={state.status === 'released' ? undefined : () => setRetryNonce((n) => n + 1)}
       />
     )
   }
@@ -279,11 +276,7 @@ export function StageHtmlSandboxFrame({
     const clean = artifact.target.trim().replaceAll('\\', '/')
     const name = clean.slice(clean.lastIndexOf('/') + 1)
     return (
-      <StageNotice
-        testId="swarm-stage-3d-offline"
-        title={t('stage.offline3d')}
-        target={artifact.target}
-      >
+      <StageStatusNotice kind="offline3d" target={artifact.target} t={t}>
         <a
           href={contentUrl}
           download={name}
@@ -297,7 +290,7 @@ export function StageHtmlSandboxFrame({
         >
           {t('stage.download')}
         </a>
-      </StageNotice>
+      </StageStatusNotice>
     )
   }
   return (

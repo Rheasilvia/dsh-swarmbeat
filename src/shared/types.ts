@@ -80,6 +80,7 @@ export interface RuntimeMemberRecord {
 
 export interface RuntimeStateFile {
   readonly swarm_id: string
+  readonly workspace_root?: string
   readonly created_at: string
   readonly finished: boolean
   readonly members: Readonly<Record<string, RuntimeMemberRecord>>

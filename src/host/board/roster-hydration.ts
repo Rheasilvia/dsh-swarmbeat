@@ -9,8 +9,57 @@ import {
   type RuntimeMemberRecord,
   type RuntimeStateFile,
 } from '@shared'
-import { nowIso } from './fs-store.ts'
+import { nowIso, readJson } from './fs-store.ts'
 import { parseRuntimeWorkspaces, type MutableMemberRecord } from './types.ts'
+
+function readNonEmptyPath(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  return trimmed.length > 0 ? trimmed : undefined
+}
+
+function readMemberWorkspacePath(member: unknown, requireInheritKind: boolean): string | undefined {
+  if (typeof member !== 'object' || member === null) return undefined
+  const ws = 'workspace' in member ? member.workspace : undefined
+  if (typeof ws !== 'object' || ws === null) return undefined
+  const kind = 'kind' in ws ? ws.kind : undefined
+  if (requireInheritKind && kind !== 'inherit') return undefined
+  if (!requireInheritKind && kind !== undefined && kind !== 'inherit') return undefined
+  return 'path' in ws ? readNonEmptyPath(ws.path) : undefined
+}
+
+function resolvePersistedWorkspaceRoot(runtimeFile: string): string | undefined {
+  const raw = readJson<unknown>(runtimeFile, null)
+  if (typeof raw !== 'object' || raw === null) return undefined
+  const topLevel = 'workspace_root' in raw ? readNonEmptyPath(raw.workspace_root) : undefined
+  if (topLevel !== undefined) return topLevel
+  const members = 'members' in raw ? raw.members : undefined
+  if (typeof members !== 'object' || members === null) return undefined
+  for (const [name, entry] of Object.entries(members)) {
+    if (name.toLowerCase() === 'coordinator') {
+      const coordPath = readMemberWorkspacePath(entry, false)
+      if (coordPath !== undefined) return coordPath
+    }
+  }
+  for (const entry of Object.values(members)) {
+    const inheritPath = readMemberWorkspacePath(entry, true)
+    if (inheritPath !== undefined) return inheritPath
+  }
+  return undefined
+}
+
+export function resolveBoardWorkspaceRoot(
+  runtimeFile: string,
+  workspaceRoot?: string,
+  fallbackWorkspaceRoot?: string,
+): string {
+  return (
+    workspaceRoot ??
+    resolvePersistedWorkspaceRoot(runtimeFile) ??
+    fallbackWorkspaceRoot ??
+    process.cwd()
+  )
+}
 
 export function pickNativeMember(member: MutableMemberRecord): NativeMemberRecord {
   return {

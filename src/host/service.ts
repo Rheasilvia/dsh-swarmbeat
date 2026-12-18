@@ -23,6 +23,25 @@ import { registerSwarmHttpRoutes, type SwarmLookupProvider } from './http-api.ts
 import { registerSwarmProjection } from './projection.ts'
 import { isSafeSwarmId, mountSwarmEntry, type SwarmEntry } from './swarm-mount.ts'
 
+function findLiveAgentWorkspaceRoot(ctx: Context, swarmId: string): string | undefined {
+  const agents = lookupOptionalService(ctx, 'agents')
+  const agent =
+    agents !== undefined && typeof agents.list === 'function'
+      ? agents.list().find((candidate) => candidate.id === swarmId)
+      : undefined
+  if (agent === undefined) return undefined
+  const wd = lookupOptionalService(ctx, 'workingDirectory')
+  if (wd !== undefined && typeof wd.get === 'function') {
+    try {
+      const current = wd.get(agent.session)
+      if (typeof current === 'string' && current.trim().length > 0) return current
+    } catch {
+      return agent.session.header.cwd
+    }
+  }
+  return agent.session.header.cwd
+}
+
 declare module '@deepseek-ai/cordis' {
   interface Context {
     agySwarm: AgySwarmService
@@ -92,7 +111,13 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
     if (!existsSync(join(dir, 'members.json')) && !existsSync(join(dir, 'board.jsonl'))) {
       return null
     }
-    return new Board({ dir, swarmId: trimmed, readOnly: true })
+    const fallbackWorkspaceRoot = findLiveAgentWorkspaceRoot(this.ctx, trimmed)
+    return new Board({
+      dir,
+      swarmId: trimmed,
+      readOnly: true,
+      ...(fallbackWorkspaceRoot !== undefined ? { fallbackWorkspaceRoot } : {}),
+    })
   }
 
   onBoardActivation(swarmId: string, listener: (live: Board) => void): () => void {

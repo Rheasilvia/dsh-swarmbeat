@@ -22,6 +22,7 @@ import * as queries from './queries.ts'
 import { sharedRateLimiter, type BoardRateLimiter } from './rate-limiter.ts'
 import type { MountRecoveryReport } from './recovery.ts'
 import { BoardRoster } from './roster.ts'
+import { resolveBoardWorkspaceRoot } from './roster-hydration.ts'
 import * as snapshots from './snapshots.ts'
 import {
   BoardStageStore,
@@ -68,12 +69,18 @@ export class Board {
   constructor(options: BoardOptions) {
     this.dir = resolve(options.dir)
     this.swarmId = options.swarmId ?? (pathBasename(this.dir) || 'swarm')
-    this.workspaceRoot = resolve(options.workspaceRoot ?? process.cwd())
     this.boardFile = join(this.dir, 'board.jsonl')
     this.membersFile = join(this.dir, 'members.json')
     this.runtimeFile = join(this.dir, 'runtime.json')
     this.viewFile = join(this.dir, 'swarm_view', 'view.json')
     this.stageFile = join(this.dir, 'stage.json')
+    this.workspaceRoot = resolve(
+      resolveBoardWorkspaceRoot(
+        this.runtimeFile,
+        options.workspaceRoot,
+        options.fallbackWorkspaceRoot,
+      ),
+    )
     this.rateLimiter = options.rateLimiter ?? sharedRateLimiter()
 
     fsStore.ensureDir(this.dir)
@@ -105,6 +112,7 @@ export class Board {
       swarmId: this.swarmId,
       stageFile: this.stageFile,
       workspaceRoot: this.workspaceRoot,
+      readOnly,
       getHead: () => this.log.head,
       getMembersMap: () => this.roster.membersMap,
       onStage: (snapshot) => this.emitter.emit('stage', snapshot),
@@ -115,23 +123,18 @@ export class Board {
   get messages(): readonly BoardRecord[] {
     return this.log.records
   }
-
   get head(): number {
     return this.log.head
   }
-
   get title(): string {
     return this.roster.title
   }
-
   get finished(): boolean {
     return this.roster.finished
   }
-
   get promptSuggestion(): SwarmPromptSuggestionView | null {
     return this.roster.promptSuggestion
   }
-
   get mountRecovery(): MountRecoveryReport {
     return this.roster.mountRecovery
   }
@@ -154,13 +157,11 @@ export class Board {
   setTitle(title: string): void {
     this.roster.setTitle(title)
   }
-
   setFinished(finished = true): void {
     this.roster.setFinished(finished)
   }
-
-  setPromptSuggestion(suggestion: SwarmPromptSuggestionView | null): void {
-    this.roster.setPromptSuggestion(suggestion)
+  setPromptSuggestion(s: SwarmPromptSuggestionView | null): void {
+    this.roster.setPromptSuggestion(s)
   }
 
   coordinator(): SwarmMemberRecord | null {

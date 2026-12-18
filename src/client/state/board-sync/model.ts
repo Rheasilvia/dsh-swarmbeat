@@ -282,8 +282,9 @@ export function scheduleView(
   state: SyncSessionState,
   head: number,
   effects: SyncSessionEffect[],
+  force = false,
 ): SyncSessionState {
-  if (state.inFlightViewHead === head || state.fetchedViewHead === head) {
+  if (!force && (state.inFlightViewHead === head || state.fetchedViewHead === head)) {
     return state
   }
   if (state.inFlightViewHead !== null) {

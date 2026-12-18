@@ -1741,6 +1741,173 @@ describe('host package', () => {
     expect(await vanishedFallbackResp.text()).toBe('root-vanished-fallback')
   })
 
+  it('serves cold-start stage content after host restart when process.cwd differs from workspaceRoot (including legacy runtime.json)', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-cold-stage-'))
+    const ws = join(root, 'project-ws')
+    const otherCwd = join(root, 'other-ws')
+    const dataDir = join(root, 'data')
+    mkdirSync(join(ws, 'preview'), { recursive: true })
+    mkdirSync(otherCwd, { recursive: true })
+    dirs.push(root)
+
+    const ctx1 = new Context()
+    contexts.push(ctx1)
+    const mock1 = createMockHarness(ctx1, ws)
+    await ctx1.plugin(hostPlugin, {
+      enabled: true,
+      dataDir,
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx1.plugin(toolsPlugin)
+    await ctx1.plugin(commandsPlugin)
+
+    const rootSession = mock1.createMockAgent('root-cold-stage')
+    await mock1.commands.get('swarmit')!.handler({
+      commandId: 'cmd-cold-stage' as never,
+      agent: rootSession.agent,
+      rawInput: 'build cold stage visuals',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const rootExec = {
+      agent: rootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    await rootSession.tools
+      .get('swarm')!
+      .execute(
+        { action: 'add', name: 'designer', brief: 'stage inherit asset', workspace: 'inherit' },
+        rootExec,
+      )
+    await rootSession.tools
+      .get('swarm')!
+      .execute(
+        { action: 'add', name: 'webgl', brief: 'stage share asset', workspace: 'share' },
+        rootExec,
+      )
+
+    const designerHandle = mock1.agents.get(mock1.activations[0]!.childId!)!
+    const designerExec = {
+      agent: designerHandle.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    writeFileSync(
+      join(ws, 'preview', 'hero.svg'),
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"></svg>',
+      'utf8',
+    )
+    const heroStage = (await designerHandle.tools
+      .get('stage_artifact')!
+      .execute({ path: 'preview/hero.svg', title: 'Hero' }, designerExec)) as {
+      readonly artifactId: string
+    }
+
+    const webglHandle = mock1.agents.get(mock1.activations[1]!.childId!)!
+    const webglExec = {
+      agent: webglHandle.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    const webglWs = ctx1.agySwarm.getSwarm('root-cold-stage')!.board.member('webgl')!.workspace!
+      .path
+    mkdirSync(join(webglWs, 'preview'), { recursive: true })
+    writeFileSync(join(webglWs, 'preview', 'merged.html'), '<h1>Merged Live</h1>', 'utf8')
+    writeFileSync(join(webglWs, 'preview', 'unmerged.html'), '<h1>Unmerged</h1>', 'utf8')
+    const mergedStage = (await webglHandle.tools
+      .get('stage_artifact')!
+      .execute({ path: 'preview/merged.html', title: 'Merged' }, webglExec)) as {
+      readonly artifactId: string
+    }
+    const unmergedStage = (await webglHandle.tools
+      .get('stage_artifact')!
+      .execute({ path: 'preview/unmerged.html', title: 'Unmerged' }, webglExec)) as {
+      readonly artifactId: string
+    }
+
+    writeFileSync(join(ws, 'preview', 'merged.html'), '<h1>Merged Root</h1>', 'utf8')
+    await rootSession.tools.get('swarm')!.execute({ action: 'kill', name: 'webgl' }, rootExec)
+
+    await ctx1.fiber.dispose()
+
+    const stageJsonPath = join(dataDir, 'root-cold-stage', 'stage.json')
+    const rawStageJson = JSON.parse(readFileSync(stageJsonPath, 'utf8')) as {
+      readonly version: number
+      readonly artifacts: Array<Record<string, unknown>>
+    }
+    const forcedStaleStage = JSON.stringify(
+      {
+        version: rawStageJson.version,
+        artifacts: rawStageJson.artifacts.map((item) => ({ ...item, workspaceReleased: false })),
+      },
+      null,
+      2,
+    )
+    writeFileSync(stageJsonPath, forcedStaleStage, 'utf8')
+
+    const runtimeJsonPath = join(dataDir, 'root-cold-stage', 'runtime.json')
+    const rawRuntime = JSON.parse(readFileSync(runtimeJsonPath, 'utf8')) as Record<string, unknown>
+    const { workspace_root: _omitted, ...legacyRuntime } = rawRuntime
+    void _omitted
+    writeFileSync(runtimeJsonPath, JSON.stringify(legacyRuntime, null, 2), 'utf8')
+
+    const ctx2 = new Context()
+    contexts.push(ctx2)
+    const mock2 = createMockHarness(ctx2, otherCwd)
+    await ctx2.plugin(hostPlugin, {
+      enabled: true,
+      dataDir,
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx2.plugin(commandsPlugin)
+
+    const stageRoute = mock2.routes.get('/api/agy-swarm/stage')!
+    const contentRoute = mock2.routes.get('/api/agy-swarm/stage/content')!
+
+    const coldStageResp = await stageRoute.fetch(
+      new Request('http://localhost/api/agy-swarm/stage?swarmId=root-cold-stage'),
+    )
+    expect(coldStageResp.status).toBe(200)
+    const coldStageJson = (await coldStageResp.json()) as StageSnapshot
+    expect(
+      coldStageJson.artifacts.find((a) => a.id === heroStage.artifactId)?.workspaceReleased,
+    ).toBe(false)
+    expect(
+      coldStageJson.artifacts.find((a) => a.id === mergedStage.artifactId)?.workspaceReleased,
+    ).toBe(false)
+    expect(
+      coldStageJson.artifacts.find((a) => a.id === unmergedStage.artifactId)?.workspaceReleased,
+    ).toBe(true)
+
+    const coldHeroResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-cold-stage&artifactId=${heroStage.artifactId}`,
+      ),
+    )
+    expect(coldHeroResp.status).toBe(200)
+    expect(await coldHeroResp.text()).toContain('<svg')
+
+    const coldMergedResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-cold-stage&artifactId=${mergedStage.artifactId}`,
+      ),
+    )
+    expect(coldMergedResp.status).toBe(200)
+    expect(await coldMergedResp.text()).toBe('<h1>Merged Root</h1>')
+
+    const coldUnmergedResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-cold-stage&artifactId=${unmergedStage.artifactId}`,
+      ),
+    )
+    expect(coldUnmergedResp.status).toBe(410)
+    expect(readFileSync(stageJsonPath, 'utf8')).toBe(forcedStaleStage)
+  })
+
   it('rejects /beat and /swarmit from spawned worker sessions and re-attaches tools on cold resume', async () => {
     const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-resume-'))
     const ws = join(root, 'ws')

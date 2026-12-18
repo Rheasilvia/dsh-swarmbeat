@@ -276,11 +276,15 @@ describe('assembleSystemPrompt', () => {
     const jsonMatch = protocolText.match(/```json\n([\s\S]*?)\n```/)
     expect(jsonMatch).not.toBeNull()
     expect(protocolText).toContain('owners')
+    expect(protocolText).toContain('suggested_prompt')
     expect(protocolText).toMatch(/populate\s+`owners`.*responsible worker names.*whenever known/i)
     const parsedExample = SwarmOverviewViewSchema.parse(JSON.parse(jsonMatch![1]!))
     expect(parsedExample.version).toBe(1)
     expect(parsedExample.threads.length).toBeGreaterThan(0)
     expect(parsedExample.workstreams[0]?.owners).toEqual(['parser'])
+    expect(parsedExample.suggested_prompt).toBe(
+      'Review parser edge-case decision or check AST test output',
+    )
 
     const workerWithOverview = assembleSystemPrompt({
       role: 'worker',

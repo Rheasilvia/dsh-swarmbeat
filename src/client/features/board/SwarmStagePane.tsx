@@ -18,6 +18,7 @@ import overviewCss from './SwarmOverviewPane.module.css'
 import css from './SwarmStagePane.module.css'
 import { buildStageContentUrl } from './stage-content-url.ts'
 import type { StageSelectionState } from './stage-state.ts'
+import { useStageTabStrip } from './useStageTabStrip.ts'
 
 export interface SwarmStagePaneModel {
   readonly snapshot: SwarmProjectionSnapshot
@@ -65,6 +66,15 @@ export function SwarmStagePane({
   const { snapshot, knownSeqs, stage, stageSelection } = resolvedState
   const { selectStageArtifact, setStageMediaPlaying, toggleStageLive } = resolvedActions
   const jumpSeq = resolvedActions.jumpSeq
+  const active =
+    stage.artifacts.find((item) => item.id === stageSelection.selectedArtifactId) ??
+    stage.artifacts[0] ??
+    null
+  const { listRef, canScrollLeft, canScrollRight, scrollStep } = useStageTabStrip({
+    activeId: active?.id ?? null,
+    tabCount: stage.artifacts.length,
+    tabRefs,
+  })
 
   const pillBtn = cx(
     primitives['pill'],
@@ -85,7 +95,7 @@ export function SwarmStagePane({
       </button>
     ) : null
 
-  if (stage.artifacts.length === 0) {
+  if (active === null) {
     return (
       <div
         data-testid="swarm-stage-pane"
@@ -113,9 +123,6 @@ export function SwarmStagePane({
     )
   }
 
-  const active =
-    stage.artifacts.find((item) => item.id === stageSelection.selectedArtifactId) ??
-    stage.artifacts[0]!
   const owner =
     snapshot.members.find((m) => m.name.toLowerCase() === active.member.toLowerCase()) ?? null
   const safeUrl =
@@ -151,43 +158,90 @@ export function SwarmStagePane({
     >
       <div className={cx(primitives['rowWrap'], primitives['shrink0'], css['bar'])}>
         <div
-          className={cx(primitives['row'], primitives['grow'], css['tabs'])}
-          role="tablist"
-          aria-label={t('stage.tabsLabel')}
+          className={cx(
+            primitives['row'],
+            primitives['grow'],
+            primitives['minW0'],
+            css['tabStrip'],
+          )}
         >
-          {stage.artifacts.map((artifact, index) => {
-            const selected = artifact.id === active.id
-            const unread = !selected && stageSelection.unreadArtifactIds.has(artifact.id)
-            return (
-              <button
-                key={artifact.id}
-                ref={(el) => {
-                  tabRefs.current[artifact.id] = el
-                }}
-                id={`${baseId}-tab-${artifact.id}`}
-                type="button"
-                role="tab"
-                aria-selected={selected}
-                aria-controls={`${baseId}-panel`}
-                tabIndex={selected ? 0 : -1}
-                data-testid="swarm-stage-artifact-tab"
-                data-artifact-id={artifact.id}
-                data-unread={unread ? 'true' : 'false'}
-                className={cx(primitives['inlineRow'], primitives['focusRingInset'], css['tab'])}
-                onClick={() => selectStageArtifact(artifact.id)}
-                onKeyDown={(event) => onTabKeyDown(event, index)}
-              >
-                {unread ? (
-                  <span className={cx(primitives['dot'], css['unreadDot'])} aria-hidden="true" />
-                ) : null}
-                <span>{artifact.title}</span>
-                <span className={primitives['tabular']}>{`v${String(artifact.revision)}`}</span>
-              </button>
-            )
-          })}
+          {canScrollLeft ? (
+            <button
+              type="button"
+              data-testid="swarm-stage-tabs-prev"
+              aria-label={t('stage.scrollTabsLeft')}
+              title={t('stage.scrollTabsLeft')}
+              className={cx(
+                primitives['inlineRow'],
+                primitives['shrink0'],
+                primitives['focusRing'],
+                css['tabScrollBtn'],
+              )}
+              onClick={() => scrollStep(-1)}
+            >
+              ‹
+            </button>
+          ) : null}
+          <div
+            ref={listRef}
+            className={cx(primitives['row'], primitives['grow'], primitives['minW0'], css['tabs'])}
+            role="tablist"
+            aria-label={t('stage.tabsLabel')}
+            data-fade-left={canScrollLeft ? 'true' : undefined}
+            data-fade-right={canScrollRight ? 'true' : undefined}
+          >
+            {stage.artifacts.map((artifact, index) => {
+              const selected = artifact.id === active.id
+              const unread = !selected && stageSelection.unreadArtifactIds.has(artifact.id)
+              return (
+                <button
+                  key={artifact.id}
+                  ref={(el) => {
+                    tabRefs.current[artifact.id] = el
+                  }}
+                  id={`${baseId}-tab-${artifact.id}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  aria-controls={`${baseId}-panel`}
+                  tabIndex={selected ? 0 : -1}
+                  title={`${artifact.title} · v${String(artifact.revision)}`}
+                  data-testid="swarm-stage-artifact-tab"
+                  data-artifact-id={artifact.id}
+                  data-unread={unread ? 'true' : 'false'}
+                  className={cx(primitives['inlineRow'], primitives['focusRingInset'], css['tab'])}
+                  onClick={() => selectStageArtifact(artifact.id)}
+                  onKeyDown={(event) => onTabKeyDown(event, index)}
+                >
+                  {unread ? (
+                    <span className={cx(primitives['dot'], css['unreadDot'])} aria-hidden="true" />
+                  ) : null}
+                  <span>{artifact.title}</span>
+                  <span className={primitives['tabular']}>{`v${String(artifact.revision)}`}</span>
+                </button>
+              )
+            })}
+          </div>
+          {canScrollRight ? (
+            <button
+              type="button"
+              data-testid="swarm-stage-tabs-next"
+              aria-label={t('stage.scrollTabsRight')}
+              title={t('stage.scrollTabsRight')}
+              className={cx(
+                primitives['inlineRow'],
+                primitives['shrink0'],
+                primitives['focusRing'],
+                css['tabScrollBtn'],
+              )}
+              onClick={() => scrollStep(1)}
+            >
+              ›
+            </button>
+          ) : null}
         </div>
 
-        <div className={cx(primitives['rowWrap'], css['tabs'])}>
+        <div className={cx(primitives['row'], primitives['shrink0'], css['tabs'])}>
           {stageSelection.playingArtifactId !== null ? (
             <span
               data-testid="swarm-stage-playing-locked"
@@ -217,7 +271,7 @@ export function SwarmStagePane({
           css['bar'],
         )}
       >
-        <div className={cx(primitives['rowWrap'], css['tabs'])}>
+        <div className={cx(primitives['rowWrap'], primitives['minW0'], css['tabs'])}>
           <MemberIdentityTag
             memberRole={owner !== null ? resolveMemberDisplayRole(owner) : 'worker'}
             name={active.member}
@@ -234,7 +288,7 @@ export function SwarmStagePane({
           </span>
         </div>
 
-        <div className={cx(primitives['rowWrap'], css['tabs'])}>
+        <div className={cx(primitives['rowWrap'], primitives['shrink0'], css['tabs'])}>
           {active.seq > 0 && knownSeqs.has(active.seq) && jumpSeq !== undefined ? (
             <button type="button" className={pillBtn} onClick={() => jumpSeq(active.seq)}>
               {`#${String(active.seq)}`}
@@ -265,7 +319,7 @@ export function SwarmStagePane({
         id={`${baseId}-panel`}
         role="tabpanel"
         aria-labelledby={`${baseId}-tab-${active.id}`}
-        className={cx(primitives['col'], primitives['grow'], primitives['minW0'])}
+        className={cx(primitives['col'], primitives['grow'], primitives['minW0'], css['panel'])}
       >
         <StageMediaSlot
           swarmId={snapshot.swarmId}
@@ -273,6 +327,7 @@ export function SwarmStagePane({
           artifacts={stage.artifacts}
           playingArtifactId={stageSelection.playingArtifactId}
           safeLoopbackUrl={safeUrl}
+          compact={compact}
           t={t}
           {...(fetchImpl !== undefined ? { fetchImpl } : {})}
           setStageMediaPlaying={setStageMediaPlaying}

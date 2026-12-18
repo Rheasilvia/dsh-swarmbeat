@@ -131,7 +131,11 @@ export function syncBoardStageTabState(
       return
     }
   }
-  if (activeTab === 'stage' && resolvedPrefsStore.getSnapshot().stage.host !== 'board-tab') {
+  if (
+    activeTab === 'stage' &&
+    (resolvedPrefsStore.getSnapshot().stage.host !== 'board-tab' ||
+      !resolvedPrefsStore.getStageRuntime(swarmId).open)
+  ) {
     activateStageHost(resolvedPrefsStore, swarmId, 'board-tab')
   } else if (activeTab === 'stage' && rawPersistedTab !== 'stage') {
     resolvedPrefsStore.setSwarmActiveTab(swarmId, 'stage')

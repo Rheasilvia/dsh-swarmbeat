@@ -1,5 +1,5 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { StageArtifactView } from '@shared'
 import { SlotErrorBoundary } from '@client/components/SlotErrorBoundary'
 import { cx } from '@client/components/class-names'
@@ -7,7 +7,7 @@ import primitives from '@client/components/primitives.module.css'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import { StageHtmlSandboxFrame } from './StageHtmlSandboxFrame.tsx'
 import { StageImageViewport } from './StageImageViewport.tsx'
-import { StageNotice } from './StageNotice.tsx'
+import { resolveStageProbeFetch, StageStatusNotice } from './StageNotice.tsx'
 import css from './SwarmStagePane.module.css'
 import { buildStageContentUrl } from './stage-content-url.ts'
 
@@ -17,9 +17,65 @@ export interface StageMediaSlotProps {
   readonly artifacts: readonly StageArtifactView[]
   readonly playingArtifactId: string | null
   readonly safeLoopbackUrl: string | null
+  readonly compact?: boolean | undefined
   readonly t: Translate<SwarmLocaleKey>
   readonly fetchImpl?: typeof fetch
   readonly setStageMediaPlaying: (artifactId: string, playing: boolean) => void
+}
+
+function StageLoopbackFrame({
+  artifact,
+  safeLoopbackUrl,
+  t,
+  fetchImpl,
+}: {
+  readonly artifact: StageArtifactView
+  readonly safeLoopbackUrl: string
+  readonly t: Translate<SwarmLocaleKey>
+  readonly fetchImpl: typeof fetch | undefined
+}) {
+  const [retryNonce, setRetryNonce] = useState(0)
+  const key = `${artifact.id}:${String(artifact.revision)}:${safeLoopbackUrl}:${String(retryNonce)}`
+  const [offlineKey, setOfflineKey] = useState<string | null>(null)
+
+  useEffect(() => {
+    const probe = resolveStageProbeFetch(fetchImpl)
+    if (probe === undefined) return
+    const controller = new AbortController()
+    void probe(safeLoopbackUrl, {
+      mode: 'no-cors',
+      cache: 'no-store',
+      signal: controller.signal,
+    }).catch(() => {
+      if (!controller.signal.aborted) {
+        setOfflineKey(key)
+      }
+    })
+    return () => controller.abort()
+  }, [fetchImpl, key, safeLoopbackUrl])
+
+  if (offlineKey === key) {
+    return (
+      <StageStatusNotice
+        kind="localhostOffline"
+        target={safeLoopbackUrl}
+        t={t}
+        onRetry={() => setRetryNonce((n) => n + 1)}
+      />
+    )
+  }
+
+  return (
+    <iframe
+      key={key}
+      title={artifact.title}
+      src={safeLoopbackUrl}
+      sandbox="allow-scripts"
+      referrerPolicy="no-referrer"
+      data-testid="swarm-stage-iframe"
+      className={css['frame']}
+    />
+  )
 }
 
 function renderNonMediaPreview(
@@ -28,36 +84,21 @@ function renderNonMediaPreview(
   safeLoopbackUrl: string | null,
   t: Translate<SwarmLocaleKey>,
   fetchImpl: typeof fetch | undefined,
+  compact: boolean,
 ) {
   if (artifact.workspaceReleased) {
-    return (
-      <StageNotice
-        testId="swarm-stage-released"
-        title={t('stage.released')}
-        target={artifact.target}
-      />
-    )
+    return <StageStatusNotice kind="released" target={artifact.target} t={t} />
   }
   if (artifact.kind === 'localhost') {
     if (safeLoopbackUrl === null) {
-      return (
-        <StageNotice
-          testId="swarm-stage-blocked"
-          title={t('stage.blockedUrl')}
-          target={artifact.target}
-          isAlert
-        />
-      )
+      return <StageStatusNotice kind="blocked" target={artifact.target} t={t} />
     }
     return (
-      <iframe
-        key={`${artifact.id}:${String(artifact.revision)}`}
-        title={artifact.title}
-        src={safeLoopbackUrl}
-        sandbox="allow-scripts"
-        referrerPolicy="no-referrer"
-        data-testid="swarm-stage-iframe"
-        className={css['frame']}
+      <StageLoopbackFrame
+        artifact={artifact}
+        safeLoopbackUrl={safeLoopbackUrl}
+        t={t}
+        fetchImpl={fetchImpl}
       />
     )
   }
@@ -67,16 +108,19 @@ function renderNonMediaPreview(
       artifactId: artifact.id,
       revision: artifact.revision,
     })
-    return <StageImageViewport artifact={artifact} contentUrl={contentUrl} t={t} />
+    return (
+      <StageImageViewport
+        artifact={artifact}
+        contentUrl={contentUrl}
+        compact={compact}
+        t={t}
+        fetchImpl={fetchImpl}
+      />
+    )
   }
   if (artifact.kind === 'html' || artifact.kind === 'model3d') {
     return (
-      <StageHtmlSandboxFrame
-        swarmId={swarmId}
-        artifact={artifact}
-        t={t}
-        {...(fetchImpl !== undefined ? { fetchImpl } : {})}
-      />
+      <StageHtmlSandboxFrame swarmId={swarmId} artifact={artifact} t={t} fetchImpl={fetchImpl} />
     )
   }
   return null
@@ -116,12 +160,14 @@ export function StageMediaSlot({
   artifacts,
   playingArtifactId,
   safeLoopbackUrl,
+  compact = false,
   t,
   fetchImpl,
   setStageMediaPlaying,
 }: StageMediaSlotProps) {
+  const [mediaRetry, setMediaRetry] = useState(0)
   const [mediaErrorKey, setMediaErrorKey] = useState<string | null>(null)
-  const activeMediaKey = `${active.id}:${String(active.revision)}`
+  const activeMediaKey = `${active.id}:${String(active.revision)}:${String(mediaRetry)}`
   const activeMediaErrored =
     (active.kind === 'audio' || active.kind === 'video') && mediaErrorKey === activeMediaKey
   const mountedMedia = collectMountedMediaArtifacts(artifacts, active, playingArtifactId)
@@ -133,24 +179,28 @@ export function StageMediaSlot({
       resetKeys={[swarmId, active.id, active.revision]}
     >
       {activeMediaErrored ? (
-        <StageNotice
-          testId="swarm-stage-error"
-          title={t('stage.loadError')}
+        <StageStatusNotice
+          kind="error"
           target={active.target}
-          isAlert
+          t={t}
+          onRetry={() => {
+            setMediaErrorKey(null)
+            setMediaRetry((n) => n + 1)
+          }}
         />
       ) : (
-        renderNonMediaPreview(swarmId, active, safeLoopbackUrl, t, fetchImpl)
+        renderNonMediaPreview(swarmId, active, safeLoopbackUrl, t, fetchImpl, compact)
       )}
       {mountedMedia.map((media) => {
         const isActive = media.id === active.id
-        const itemKey = `${media.id}:${String(media.revision)}`
+        const itemKey = `${media.id}:${String(media.revision)}:${String(mediaRetry)}`
         if (isActive && activeMediaErrored) return null
-        const mediaUrl = buildStageContentUrl({
+        const baseMediaUrl = buildStageContentUrl({
           swarmId,
           artifactId: media.id,
           revision: media.revision,
         })
+        const mediaUrl = mediaRetry > 0 ? `${baseMediaUrl}&r=${String(mediaRetry)}` : baseMediaUrl
         const sharedProps = {
           controls: true,
           preload: 'metadata' as const,

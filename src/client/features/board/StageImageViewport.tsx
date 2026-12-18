@@ -8,24 +8,36 @@ import { IDENTITY_VIEWPORT, type CanvasViewport } from '@client/domain/canvas-vi
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import { useCanvasViewport } from '@client/hooks/useCanvasViewport'
 import css from './StageImageViewport.module.css'
-import { StageNotice } from './StageNotice.tsx'
+import { resolveStageProbeFetch, StageStatusNotice } from './StageNotice.tsx'
 
 export interface StageImageViewportProps {
   readonly artifact: StageArtifactView
   readonly contentUrl: string
+  readonly compact?: boolean | undefined
   readonly t: Translate<SwarmLocaleKey>
+  readonly fetchImpl?: typeof fetch | undefined
 }
+
+type ImageErrorKind = 'missing' | 'released' | 'error'
 
 interface ImageLoadMeta {
   readonly id: string
   readonly revKey: string
   readonly width: number
   readonly height: number
-  readonly error: boolean
+  readonly error: ImageErrorKind | null
 }
 
-export function StageImageViewport({ artifact, contentUrl, t }: StageImageViewportProps) {
-  const revKey = `${artifact.id}:${String(artifact.revision)}`
+export function StageImageViewport({
+  artifact,
+  contentUrl,
+  compact = false,
+  t,
+  fetchImpl,
+}: StageImageViewportProps) {
+  const [retryNonce, setRetryNonce] = useState(0)
+  const revKey = `${artifact.id}:${String(artifact.revision)}:${String(retryNonce)}`
+  const imgSrc = retryNonce > 0 ? `${contentUrl}&r=${String(retryNonce)}` : contentUrl
   const surfaceRef = useRef<HTMLElement | null>(null)
   const [viewport, setViewport] = useState<CanvasViewport>(IDENTITY_VIEWPORT)
   const [containerDims, setContainerDims] = useState<{
@@ -40,14 +52,14 @@ export function StageImageViewport({ artifact, contentUrl, t }: StageImageViewpo
     revKey,
     width: 800,
     height: 600,
-    error: false,
+    error: null,
   })
 
   if (meta.id !== artifact.id) {
     setViewport(IDENTITY_VIEWPORT)
-    setMeta({ id: artifact.id, revKey, width: 800, height: 600, error: false })
+    setMeta({ id: artifact.id, revKey, width: 800, height: 600, error: null })
   } else if (meta.revKey !== revKey) {
-    setMeta({ ...meta, revKey, error: false })
+    setMeta({ ...meta, revKey, error: null })
   }
 
   useEffect(() => {
@@ -66,6 +78,26 @@ export function StageImageViewport({ artifact, contentUrl, t }: StageImageViewpo
     return () => observer.disconnect()
   }, [artifact.id, meta.error])
 
+  useEffect(() => {
+    if (meta.error !== 'error') return
+    const probe = resolveStageProbeFetch(fetchImpl)
+    if (probe === undefined) return
+    const controller = new AbortController()
+    void probe(imgSrc, { method: 'HEAD', cache: 'no-store', signal: controller.signal })
+      .then((resp) => {
+        if (controller.signal.aborted) return
+        const nextError: ImageErrorKind =
+          resp.status === 410 ? 'released' : resp.status === 404 ? 'missing' : 'error'
+        if (nextError !== 'error') {
+          setMeta((prev) =>
+            prev.revKey === revKey && prev.error === 'error' ? { ...prev, error: nextError } : prev,
+          )
+        }
+      })
+      .catch(() => undefined)
+    return () => controller.abort()
+  }, [fetchImpl, imgSrc, meta.error, revKey])
+
   const baseViewBox = { x: 0, y: 0, width: meta.width, height: meta.height }
   const { isPanning, zoomControls, svgHandlers } = useCanvasViewport<HTMLElement>({
     svgRef: surfaceRef,
@@ -73,16 +105,16 @@ export function StageImageViewport({ artifact, contentUrl, t }: StageImageViewpo
     viewport,
     onViewportChange: setViewport,
     resetKey: artifact.id,
-    disabled: meta.error,
+    disabled: meta.error !== null,
   })
 
-  if (meta.error) {
+  if (meta.error !== null) {
     return (
-      <StageNotice
-        testId="swarm-stage-error"
-        title={t('stage.loadError')}
+      <StageStatusNotice
+        kind={meta.error}
         target={artifact.target}
-        isAlert
+        t={t}
+        onRetry={meta.error === 'released' ? undefined : () => setRetryNonce((n) => n + 1)}
       />
     )
   }
@@ -98,6 +130,7 @@ export function StageImageViewport({ artifact, contentUrl, t }: StageImageViewpo
   return (
     <div
       data-testid="swarm-stage-image-viewport"
+      data-compact={compact ? 'true' : undefined}
       className={cx(primitives['col'], primitives['grow'], primitives['minW0'], css['wrap'])}
     >
       <section
@@ -109,7 +142,7 @@ export function StageImageViewport({ artifact, contentUrl, t }: StageImageViewpo
         {...svgHandlers}
       >
         <img
-          src={contentUrl}
+          src={imgSrc}
           alt={artifact.title}
           draggable={false}
           data-testid="swarm-stage-image"
@@ -129,11 +162,11 @@ export function StageImageViewport({ artifact, contentUrl, t }: StageImageViewpo
                 revKey,
                 width: img.naturalWidth,
                 height: img.naturalHeight,
-                error: false,
+                error: null,
               })
             }
           }}
-          onError={() => setMeta((prev) => ({ ...prev, id: artifact.id, revKey, error: true }))}
+          onError={() => setMeta((prev) => ({ ...prev, id: artifact.id, revKey, error: 'error' }))}
         />
       </section>
       <CanvasZoomControls controls={zoomControls} t={t} />

@@ -199,7 +199,7 @@ export function buildModel3dViewerSrcDoc(): string {
     'var d=new T.DirectionalLight(0xffffff,1.8);d.position.set(4,6,4);S.add(d);K.enableDamping=true;' +
     'var rz=function(){var w=innerWidth||300,h=innerHeight||200;R.setSize(w,h,false);C.aspect=w/Math.max(1,h);C.updateProjectionMatrix();};' +
     "rz();addEventListener('resize',rz);addEventListener('message',function(e){var m=e.data;if(!m||m.type!=='swarm-stage-3d-data')return;" +
-    'new G().parse(m.isGltf?new TextDecoder().decode(m.buffer):m.buffer,"",function(g){S.add(g.scene);var b=new T.Box3().setFromObject(g.scene),z=b.getSize(new T.Vector3()).length()||2,ct=b.getCenter(new T.Vector3());' +
+    'new G().parse(m.isGltf?new TextDecoder().decode(m.buffer):m.buffer,"",function(g){var r=g.scene||(g.scenes&&g.scenes[0]);if(!r)return;S.add(r);var b=new T.Box3().setFromObject(r),z=b.getSize(new T.Vector3()).length()||2,ct=b.getCenter(new T.Vector3());' +
     'K.target.copy(ct);C.position.copy(ct).add(new T.Vector3(z,z*0.7,z));K.update();},off);});' +
     '(function loop(){requestAnimationFrame(loop);K.update();R.render(S,C);})();' +
     "parent.postMessage({type:'swarm-stage-3d-ready'},'*');" +

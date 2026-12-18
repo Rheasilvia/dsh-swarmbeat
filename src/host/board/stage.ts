@@ -39,6 +39,7 @@ export interface BoardStageStoreOptions {
   readonly swarmId: string
   readonly stageFile: string
   readonly workspaceRoot: string
+  readonly readOnly?: boolean
   readonly getHead: () => number
   readonly getMembersMap: () => ReadonlyMap<string, MutableMemberRecord>
   readonly onStage: (snapshot: StageSnapshot) => void
@@ -86,6 +87,7 @@ export class BoardStageStore {
   private readonly swarmId: string
   private readonly stageFile: string
   private readonly workspaceRoot: string
+  private readonly readOnly: boolean
   private readonly getHead: () => number
   private readonly getMembersMap: () => ReadonlyMap<string, MutableMemberRecord>
   private readonly onStage: (snapshot: StageSnapshot) => void
@@ -95,6 +97,7 @@ export class BoardStageStore {
     this.swarmId = options.swarmId
     this.stageFile = options.stageFile
     this.workspaceRoot = options.workspaceRoot
+    this.readOnly = options.readOnly === true
     this.getHead = options.getHead
     this.getMembersMap = options.getMembersMap
     this.onStage = options.onStage
@@ -167,8 +170,10 @@ export class BoardStageStore {
     )
     if (!changed) return false
     this.artifacts = artifacts
-    this.persist()
-    this.onStage(this.snapshot())
+    if (!this.readOnly) {
+      this.persist()
+      this.onStage(this.snapshot())
+    }
     return true
   }
 

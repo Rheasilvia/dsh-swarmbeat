@@ -33,3 +33,8 @@
   transform-origin: center center;
   pointer-events: none;
 }
+
+.wrap[data-compact='true'],
+.wrap[data-compact='true'] .surface {
+  min-height: 0;
+}

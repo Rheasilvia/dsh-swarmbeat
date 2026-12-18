@@ -314,8 +314,8 @@ export function reduceSyncSession(
         next = withUpdatedReadyData(next, { overview: event.overview })
         effects.push({ type: 'notify' })
       }
-      if (pendingHead !== null && pendingHead !== next.fetchedViewHead) {
-        next = scheduleView(next, pendingHead, effects)
+      if (pendingHead !== null) {
+        next = scheduleView(next, pendingHead, effects, true)
       }
       return { state: next, effects }
     }

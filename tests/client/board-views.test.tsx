@@ -2160,7 +2160,9 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
     expect(stageTab).toHaveTextContent('2')
 
     const stageArtifactTabs = screen.getByRole('tablist', { name: 'Staged artifacts' })
-    expect(stageArtifactTabs.parentElement?.parentElement?.className ?? '').toMatch(/swarmTokens/)
+    expect(stageArtifactTabs.closest('[data-testid="swarm-stage-pane"]')?.className ?? '').toMatch(
+      /swarmTokens/,
+    )
 
     const liveToggle = screen.getByTestId('swarm-stage-live-toggle')
     expect(liveToggle).toHaveAttribute('aria-pressed', 'true')
@@ -2805,5 +2807,203 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
       />,
     )
     expect(screen.getByTestId('swarm-stage-released')).toHaveTextContent('Workspace released')
+  })
+
+  it('distinguishes 404 missing, 410 released, and localhost offline states with functional Retry recovery across HTML, image, and localhost viewers', async () => {
+    const user = userEvent.setup()
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const htmlArtifact: StageArtifactView = {
+      id: 'art-miss-html',
+      dedupeKey: 'inherit::preview/app.html',
+      member: 'designer',
+      workspaceMode: 'inherit',
+      target: 'preview/app.html',
+      title: 'App Preview',
+      kind: 'html',
+      revision: 1,
+      seq: 1,
+      updatedAt: '2026-12-10T10:01:00.000Z',
+      workspaceReleased: false,
+    }
+    const imgArtifact: StageArtifactView = {
+      id: 'art-miss-img',
+      dedupeKey: 'inherit::preview/shot.png',
+      member: 'designer',
+      workspaceMode: 'inherit',
+      target: 'preview/shot.png',
+      title: 'Shot PNG',
+      kind: 'image',
+      revision: 1,
+      seq: 2,
+      updatedAt: '2026-12-10T10:02:00.000Z',
+      workspaceReleased: false,
+    }
+    const goneImgArtifact: StageArtifactView = {
+      id: 'art-gone-img',
+      dedupeKey: 'share:@api::preview/gone.png',
+      member: 'api',
+      workspaceMode: 'share',
+      target: 'preview/gone.png',
+      title: 'Gone PNG',
+      kind: 'image',
+      revision: 1,
+      seq: 3,
+      updatedAt: '2026-12-10T10:03:00.000Z',
+      workspaceReleased: false,
+    }
+    const localArtifact: StageArtifactView = {
+      id: 'art-offline-local',
+      dedupeKey: 'inherit::http://localhost:4199/',
+      member: 'designer',
+      workspaceMode: 'inherit',
+      target: 'http://localhost:4199/',
+      title: 'Local App',
+      kind: 'localhost',
+      revision: 1,
+      seq: 4,
+      updatedAt: '2026-12-10T10:04:00.000Z',
+      workspaceReleased: false,
+    }
+
+    let htmlMissing = true
+    let imgMissing = true
+    let localOffline = true
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url.startsWith('http://localhost:4199')) {
+        if (localOffline) throw new TypeError('Failed to fetch')
+        return new Response(null, { status: 200 })
+      }
+      if (url.includes('artifactId=art-miss-html')) {
+        return htmlMissing
+          ? new Response(JSON.stringify({ error: 'stage asset file not found' }), { status: 404 })
+          : new Response('<html><body><h1>Recovered HTML</h1></body></html>', {
+              status: 200,
+              headers: { 'Content-Type': 'text/html; charset=utf-8' },
+            })
+      }
+      if (url.includes('artifactId=art-miss-img')) {
+        expect(init?.method).toBe('HEAD')
+        return imgMissing
+          ? new Response(null, { status: 404 })
+          : new Response(null, { status: 200 })
+      }
+      if (url.includes('artifactId=art-gone-img')) {
+        expect(init?.method).toBe('HEAD')
+        return new Response(null, { status: 410 })
+      }
+      return new Response(null, { status: 500 })
+    })
+
+    const { container } = render(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: base.snapshot,
+          messages: base.messages,
+          graph: base.graph,
+          overview: base.overview,
+          stage: {
+            swarmId: base.snapshot.swarmId,
+            head: base.snapshot.head,
+            artifacts: [htmlArtifact, imgArtifact, goneImgArtifact, localArtifact],
+          },
+        })}
+        initialTab="stage"
+        t={createClientTranslator('en')}
+        fetchImpl={fetchMock}
+      />,
+    )
+
+    const htmlTab = screen
+      .getAllByTestId('swarm-stage-artifact-tab')
+      .find((el) => el.dataset['artifactId'] === 'art-miss-html')!
+    await user.click(htmlTab)
+    expect(await screen.findByTestId('swarm-stage-missing')).toHaveTextContent(
+      'Artifact file not found',
+    )
+    htmlMissing = false
+    await user.click(screen.getByTestId('swarm-stage-retry'))
+    const recoveredHtml = await screen.findByTestId('swarm-stage-iframe')
+    expect(recoveredHtml.getAttribute('srcdoc')).toContain('Recovered HTML')
+
+    const imgTab = screen
+      .getAllByTestId('swarm-stage-artifact-tab')
+      .find((el) => el.dataset['artifactId'] === 'art-miss-img')!
+    await user.click(imgTab)
+    fireEvent.error(screen.getByTestId('swarm-stage-image'))
+    expect(await screen.findByTestId('swarm-stage-missing')).toHaveTextContent(
+      'Artifact file not found',
+    )
+    imgMissing = false
+    await user.click(screen.getByTestId('swarm-stage-retry'))
+    const retriedImg = screen.getByTestId('swarm-stage-image')
+    expect(retriedImg.getAttribute('src')).toContain('&r=1')
+
+    const goneTab = screen
+      .getAllByTestId('swarm-stage-artifact-tab')
+      .find((el) => el.dataset['artifactId'] === 'art-gone-img')!
+    await user.click(goneTab)
+    fireEvent.error(screen.getByTestId('swarm-stage-image'))
+    expect(await screen.findByTestId('swarm-stage-released')).toHaveTextContent(
+      'Workspace released',
+    )
+
+    const localTab = screen
+      .getAllByTestId('swarm-stage-artifact-tab')
+      .find((el) => el.dataset['artifactId'] === 'art-offline-local')!
+    await user.click(localTab)
+    expect(await screen.findByTestId('swarm-stage-localhost-offline')).toHaveTextContent(
+      'Local preview server offline',
+    )
+    localOffline = false
+    await user.click(screen.getByTestId('swarm-stage-retry'))
+    const localIframe = await screen.findByTestId('swarm-stage-iframe')
+    expect(localIframe).toHaveAttribute('src', 'http://localhost:4199')
+    await expectNoA11yViolations(container)
+  })
+
+  it('guards 3D GLTF scene resolution before Scene.add inside sandboxed model3d viewer srcdoc', async () => {
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const modelArtifact: StageArtifactView = {
+      id: 'art-model-3d',
+      dedupeKey: 'inherit::models/cube.glb',
+      member: 'designer',
+      workspaceMode: 'inherit',
+      target: 'models/cube.glb',
+      title: 'Cube 3D',
+      kind: 'model3d',
+      revision: 1,
+      seq: 2,
+      updatedAt: '2026-12-10T10:01:00.000Z',
+      workspaceReleased: false,
+    }
+    const fetchMock = vi.fn<typeof fetch>(async () => {
+      return new Response(new Uint8Array([0x67, 0x6c, 0x54, 0x46]), {
+        status: 200,
+        headers: { 'Content-Type': 'model/gltf-binary' },
+      })
+    })
+    render(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: base.snapshot,
+          messages: base.messages,
+          graph: base.graph,
+          overview: base.overview,
+          stage: {
+            swarmId: base.snapshot.swarmId,
+            head: base.snapshot.head,
+            artifacts: [modelArtifact],
+          },
+        })}
+        initialTab="stage"
+        t={createClientTranslator('en')}
+        fetchImpl={fetchMock}
+      />,
+    )
+
+    const iframe = await screen.findByTestId('swarm-stage-iframe')
+    const srcdoc = iframe.getAttribute('srcdoc') ?? ''
+    expect(srcdoc).toContain('var r=g.scene||(g.scenes&&g.scenes[0]);if(!r)return;S.add(r)')
   })
 })

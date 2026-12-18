@@ -123,6 +123,7 @@ export class BoardRoster {
     }
     const payload: RuntimeStateFile = {
       swarm_id: this.swarmId,
+      workspace_root: this.workspaceRoot,
       created_at: this.createdAt,
       finished: this.finishedFlag,
       members,

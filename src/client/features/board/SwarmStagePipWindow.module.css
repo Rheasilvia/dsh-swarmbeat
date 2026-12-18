@@ -21,6 +21,7 @@
 }
 
 .pipAnchored[data-compact='true'] {
+  transform: none;
   max-height: min(320px, calc(100% - 24px));
 }
 

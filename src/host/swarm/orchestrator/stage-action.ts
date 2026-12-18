@@ -1,7 +1,7 @@
 import { existsSync, lstatSync, statSync, type Stats } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { Board } from '@host/board'
-import { isPathWithin, isSamePath } from '@host/platform'
+import { canonicalizePath, isPathWithin, isSamePath } from '@host/platform'
 import type { WorkspaceManager } from '@host/workspace'
 import {
   createStageArtifactDedupeKey,
@@ -85,6 +85,56 @@ function resolveMemberWorkspace(
   )
 }
 
+function canonicalizeThroughAncestor(targetPath: string): string {
+  let current = resolve(targetPath)
+  const tail: string[] = []
+  while (!existsSync(current)) {
+    const parent = dirname(current)
+    if (parent === current) break
+    tail.push(basename(current))
+    current = parent
+  }
+  const canonicalBase = canonicalizePath(current)
+  return tail.length > 0 ? join(canonicalBase, ...tail.reverse()) : canonicalBase
+}
+
+function resolveStageFileInput(
+  workspaces: WorkspaceManager,
+  actor: SwarmMemberRecord,
+  rawPath: string,
+): { readonly workspace: WorkspaceDescriptor; readonly relPath: string } {
+  if (rawPath.includes('\0')) {
+    throw new Error('stage_artifact path must not contain NUL bytes')
+  }
+  const trimmed = rawPath.trim()
+  const isAbs = isAbsolute(trimmed) || /^[a-zA-Z]:[\\/]/u.test(trimmed)
+  if (!isAbs) {
+    const relPath = normalizeStageRelativePath(trimmed)
+    const workspace = resolveMemberWorkspace(workspaces, actor, relPath)
+    if (checkWorkspaceFileContainment(workspace.path, relPath, false) === 'escape') {
+      throw new Error('stage_artifact path escapes member workspace')
+    }
+    return { workspace, relPath }
+  }
+  const canonicalTarget = canonicalizeThroughAncestor(trimmed)
+  const memberCandidates = memberWorkspacesOf(actor)
+  const candidates: readonly WorkspaceDescriptor[] =
+    memberCandidates.length > 0
+      ? memberCandidates
+      : [{ kind: 'inherit', path: workspaces.root, owned: false }]
+  for (const ws of candidates) {
+    const canonicalWs = canonicalizePath(resolve(ws.path))
+    if (!isPathWithin(canonicalWs, canonicalTarget)) continue
+    const relPosix = relative(canonicalWs, canonicalTarget).replaceAll('\\', '/')
+    const relPath = normalizeStageRelativePath(relPosix)
+    if (checkWorkspaceFileContainment(ws.path, relPath, false) === 'escape') {
+      throw new Error('stage_artifact path escapes member workspace')
+    }
+    return { workspace: ws, relPath }
+  }
+  throw new Error('stage_artifact path escapes member workspace')
+}
+
 export function executeStageArtifact(
   deps: { readonly board: Board; readonly workspaces: WorkspaceManager },
   actor: SwarmMemberRecord,
@@ -99,18 +149,15 @@ export function executeStageArtifact(
     kind = 'localhost'
     workspace = resolveMemberWorkspace(deps.workspaces, actor)
   } else {
-    const relPath = normalizeStageRelativePath(input.path ?? '')
-    const inferred = inferStageArtifactKind(relPath, false)
+    const resolved = resolveStageFileInput(deps.workspaces, actor, input.path ?? '')
+    const inferred = inferStageArtifactKind(resolved.relPath, false)
     if (inferred === null) {
       throw new Error(
         'stage_artifact path must have a renderable extension (.png, .jpg, .webp, .gif, .svg, .mp3, .wav, .ogg, .mp4, .webm, .glb, .gltf, .html)',
       )
     }
-    workspace = resolveMemberWorkspace(deps.workspaces, actor, relPath)
-    if (checkWorkspaceFileContainment(workspace.path, relPath, false) === 'escape') {
-      throw new Error('stage_artifact path escapes member workspace')
-    }
-    target = relPath
+    workspace = resolved.workspace
+    target = resolved.relPath
     kind = inferred
   }
 

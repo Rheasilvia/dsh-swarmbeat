@@ -175,6 +175,10 @@ export function registerSwarmHttpRoutes(ctx: Context, provider: SwarmLookupProvi
                 unsubStage()
               }
               sendEvent('snapshot', live.projectionSummary())
+              const stageSnapshot = live.stageSnapshot()
+              if (stageSnapshot.artifacts.length > 0) {
+                sendEvent('stage', stageSnapshot)
+              }
             }
             if (provider.getSwarm(board.swarmId) === null) {
               unsubscribe = provider.onBoardActivation(board.swarmId, follow)

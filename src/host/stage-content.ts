@@ -102,12 +102,35 @@ function resolveRequestedRelativePath(
   }
 }
 
+function collectInheritWorkspaceRoots(
+  board: Board,
+  artifact: StageArtifactView,
+): readonly string[] {
+  const seen = new Set<string>()
+  const roots: string[] = []
+  const addRoot = (rawPath: string | undefined): void => {
+    if (rawPath === undefined || rawPath.trim().length === 0) return
+    const resolved = resolve(rawPath)
+    if (seen.has(resolved)) return
+    seen.add(resolved)
+    roots.push(resolved)
+  }
+  addRoot(board.workspaceRoot)
+  for (const candidateMember of [board.member(artifact.member), board.coordinator()]) {
+    if (candidateMember === null) continue
+    for (const ws of memberWorkspacesOf(candidateMember)) {
+      if (ws.kind === 'inherit') addRoot(ws.path)
+    }
+  }
+  return roots
+}
+
 function resolveWorkspaceCandidates(
   board: Board,
   artifact: StageArtifactView,
 ): { readonly roots: readonly string[]; readonly isReleasedOrGone: boolean } {
   if (artifact.workspaceMode === 'inherit') {
-    return { roots: [board.workspaceRoot], isReleasedOrGone: false }
+    return { roots: collectInheritWorkspaceRoots(board, artifact), isReleasedOrGone: false }
   }
   const owner = board.member(artifact.member)
   if (owner !== null && !owner.killed) {

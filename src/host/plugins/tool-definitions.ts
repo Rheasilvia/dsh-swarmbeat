@@ -289,7 +289,7 @@ export function buildSwarmToolsForMember(
         : {}),
       ...coordinatorSuggestPromptParam(
         canSuggest,
-        'Optional concise single-line follow-up prompt from the user perspective when closing with an unaddressed [done].',
+        'Recommended on an unaddressed [done] closing post: one concise single-line next-step prompt in the user language (<= 120 chars).',
       ),
     },
     output: GENERIC_JSON_OUTPUT,
@@ -342,7 +342,7 @@ export function buildSwarmToolsForMember(
       },
       ...coordinatorSuggestPromptParam(
         canSuggest,
-        'Optional concise single-line follow-up prompt from the user perspective while parked.',
+        'Recommended when parking while workers progress: one concise single-line follow-up prompt in the user language (<= 120 chars).',
       ),
     },
     output: GENERIC_JSON_OUTPUT,
@@ -359,11 +359,12 @@ export function buildSwarmToolsForMember(
     ? defineTool({
         name: STAGE_ARTIFACT_TOOL,
         description:
-          'Publish or update a workspace visual/media/HTML deliverable or local loopback preview URL on Swarm Stage without waking the coordinator or posting to the board.',
+          'Publish or hot-reload a workspace visual/SVG/media/3D/HTML deliverable or loopback URL live on Swarm Stage & PiP without posting to the board or waking @coordinator.',
         parameters: {
           path: {
             type: 'string',
-            description: 'Workspace-relative path to a visual, media, 3D, or HTML file.',
+            description:
+              'Workspace-relative (or workspace-contained absolute) path to a visual, media, 3D, or HTML deliverable.',
           },
           url: {
             type: 'string',

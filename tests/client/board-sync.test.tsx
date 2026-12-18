@@ -799,4 +799,116 @@ describe('Board Sync Store & BoardTransport seam', () => {
     unsub()
     store.dispose()
   })
+
+  it('refreshes view at unchanged head when narrator state transitions on snapshot SSE', async () => {
+    const fixture = SWARM_SCENARIO_FIXTURES.default
+    const workingNarratorSnapshot = {
+      ...fixture.snapshot,
+      swarmId: 'swarm-narrator-same-head',
+      head: 3,
+      members: fixture.snapshot.members.map((member) =>
+        member.role === 'narrator'
+          ? {
+              ...member,
+              state: 'working' as const,
+              status: 'working' as const,
+              parked_on: '',
+              read: 0,
+            }
+          : member,
+      ),
+    }
+    const parkedNarratorSnapshot = {
+      ...fixture.snapshot,
+      swarmId: 'swarm-narrator-same-head',
+      head: 3,
+      members: fixture.snapshot.members.map((member) =>
+        member.role === 'narrator'
+          ? {
+              ...member,
+              state: 'waiting' as const,
+              status: 'waiting' as const,
+              parked_on: 'anything',
+              read: 3,
+            }
+          : member,
+      ),
+    }
+    if (fixture.overview === null) {
+      throw new Error('Expected default fixture overview')
+    }
+    const updatedOverview = {
+      ...fixture.overview,
+      as_of_seq: 3,
+      suggested_prompt: 'Inspect narrator overview update at head 3',
+    }
+
+    const transport = createMemoryBoardTransport({
+      swarms: {
+        'swarm-narrator-same-head': {
+          snapshot: workingNarratorSnapshot,
+          messages: fixture.messages.slice(0, 3),
+          graph: fixture.graph,
+          overview: null,
+        },
+      },
+    })
+
+    const store = createBoardSyncStore({ transport, pageLimit: 50 })
+    const unsub = store.subscribe('swarm-narrator-same-head', () => {})
+    await flushMicrotasks()
+
+    expect(transport.countRequests('view', 'swarm-narrator-same-head')).toBe(1)
+    const initialState = store.getSnapshot('swarm-narrator-same-head')
+    expect(initialState.status).toBe('ready')
+    if (initialState.status === 'ready') {
+      expect(initialState.data.overview).toEqual({ status: 'empty' })
+    }
+
+    transport.setOverview('swarm-narrator-same-head', updatedOverview)
+    transport.emitSnapshot('swarm-narrator-same-head', parkedNarratorSnapshot)
+    await flushMicrotasks()
+
+    expect(transport.countRequests('view', 'swarm-narrator-same-head')).toBe(2)
+    const refreshedState = store.getSnapshot('swarm-narrator-same-head')
+    expect(refreshedState.status).toBe('ready')
+    if (refreshedState.status === 'ready') {
+      expect(refreshedState.data.overview).toEqual({ status: 'ready', view: updatedOverview })
+    }
+
+    const inFlightView = transport.deferNext(
+      'view',
+      (req) => req.swarmId === 'swarm-narrator-same-head',
+    )
+    const nextOverview = {
+      ...updatedOverview,
+      suggested_prompt: 'Follow-up narrator suggestion after in-flight view',
+    }
+    transport.emitSnapshot('swarm-narrator-same-head', {
+      ...parkedNarratorSnapshot,
+      head: 4,
+    })
+    await flushMicrotasks()
+    transport.setOverview('swarm-narrator-same-head', nextOverview)
+    transport.emitSnapshot('swarm-narrator-same-head', {
+      ...parkedNarratorSnapshot,
+      head: 4,
+      members: parkedNarratorSnapshot.members.map((member) =>
+        member.role === 'narrator' ? { ...member, read: 4 } : member,
+      ),
+    })
+    await flushMicrotasks()
+    inFlightView.resolve()
+    await flushMicrotasks()
+
+    expect(transport.countRequests('view', 'swarm-narrator-same-head')).toBe(4)
+    const followUpState = store.getSnapshot('swarm-narrator-same-head')
+    expect(followUpState.status).toBe('ready')
+    if (followUpState.status === 'ready') {
+      expect(followUpState.data.overview).toEqual({ status: 'ready', view: nextOverview })
+    }
+
+    unsub()
+    store.dispose()
+  })
 })

@@ -1,3 +1,4 @@
+import type { SwarmProjectionSnapshot } from '@shared'
 import {
   materializeMessages,
   mergeMessagesMap,
@@ -25,6 +26,26 @@ export type StreamSessionEvent = Extract<
       | 'stream_stage'
   }
 >
+
+function shouldRefreshViewOnSnapshot(
+  prev: SwarmProjectionSnapshot,
+  next: SwarmProjectionSnapshot,
+): boolean {
+  if (prev.finished !== next.finished) return true
+  for (const member of next.members) {
+    if (member.role !== 'narrator') continue
+    const before = prev.members.find((item) => item.name === member.name)
+    if (
+      before === undefined ||
+      before.state !== member.state ||
+      before.parked_on !== member.parked_on ||
+      before.read !== member.read
+    ) {
+      return true
+    }
+  }
+  return false
+}
 
 export function reduceStreamEvent(
   state: SyncSessionState,
@@ -97,7 +118,12 @@ export function reduceStreamEvent(
         lastSeq: Math.max(withLive.publicState.data.lastSeq, nextSnapshot.head),
       })
       const effects: SyncSessionEffect[] = [{ type: 'notify' }]
-      next = scheduleView(next, nextSnapshot.head, effects)
+      next = scheduleView(
+        next,
+        nextSnapshot.head,
+        effects,
+        shouldRefreshViewOnSnapshot(current, nextSnapshot),
+      )
       if (next.publicState.status === 'ready' && next.publicState.data.messages.length === 0) {
         next = scheduleGraphFallback(next, effects)
       }
