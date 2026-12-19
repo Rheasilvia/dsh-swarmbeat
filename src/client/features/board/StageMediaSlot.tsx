@@ -97,6 +97,9 @@ function renderNonMediaPreview(
   if (artifact.workspaceReleased) {
     return <StageStatusNotice kind="released" target={artifact.target} t={t} />
   }
+  if (artifact.fileMissing === true) {
+    return <StageStatusNotice kind="missing" target={artifact.target} t={t} />
+  }
   if (artifact.kind === 'localhost') {
     if (safeLoopbackUrl === null) {
       return <StageStatusNotice kind="blocked" target={artifact.target} t={t} />
@@ -177,6 +180,7 @@ function collectMountedMediaArtifacts(
           (item) =>
             item.id === playingArtifactId &&
             !item.workspaceReleased &&
+            item.fileMissing !== true &&
             (item.kind === 'audio' || item.kind === 'video'),
         )
       : undefined
@@ -186,6 +190,7 @@ function collectMountedMediaArtifacts(
   }
   if (
     !active.workspaceReleased &&
+    active.fileMissing !== true &&
     (active.kind === 'audio' || active.kind === 'video') &&
     active.id !== playing?.id
   ) {

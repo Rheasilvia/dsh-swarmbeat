@@ -301,6 +301,8 @@ export const StageArtifactKindSchema = z.enum(STAGE_ARTIFACT_KINDS)
 
 export const StageArtifactViewSchema: z.ZodType<StageArtifactView> = z.object({
   source: z.enum(STAGE_ARTIFACT_SOURCES).optional(),
+  explicit: z.boolean().optional(),
+  fileMissing: z.boolean().optional(),
   id: z.string().min(1),
   dedupeKey: z.string().min(1),
   member: z.string().min(1),

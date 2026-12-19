@@ -5,7 +5,7 @@ import type {
   SwarmProjectionSnapshot,
 } from '@shared'
 
-export type PreviewScenarioId = 'default' | 'fork' | 'quota' | 'stall'
+export type PreviewScenarioId = 'default' | 'fork' | 'quota' | 'stall' | 'atelier'
 
 export interface SwarmScenarioFixture {
   readonly id: PreviewScenarioId

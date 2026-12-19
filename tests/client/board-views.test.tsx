@@ -12,6 +12,7 @@ import { createStaticBoardSyncState } from '@client/sync'
 import { SwarmBoardTab } from '@client/ui'
 import { SWARM_SCENARIO_FIXTURES } from '@fixtures/swarm-scenarios'
 import { expectNoA11yViolations } from './helpers/a11y-helper.ts'
+import { findBoardStageItem, selectBoardStageItem } from './helpers/stage-nav.ts'
 import { createClientTranslator } from './helpers/translator.ts'
 
 describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () => {
@@ -2164,8 +2165,9 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
     expect(stageTab).toHaveAttribute('aria-selected', 'true')
     expect(stageTab).toHaveTextContent('2')
 
-    const stageArtifactTabs = screen.getByRole('tablist', { name: 'Staged artifacts' })
-    expect(stageArtifactTabs.closest('[data-testid="swarm-stage-pane"]')?.className ?? '').toMatch(
+    const browserToggle = screen.getByTestId('swarm-stage-browser-toggle')
+    expect(screen.queryByRole('tablist', { name: 'Staged artifacts' })).toBeNull()
+    expect(browserToggle.closest('[data-testid="swarm-stage-pane"]')?.className ?? '').toMatch(
       /swarmTokens/,
     )
 
@@ -2176,12 +2178,9 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
     expect(htmlFrame.getAttribute('sandbox')).not.toContain('allow-same-origin')
     expect(htmlFrame.getAttribute('srcdoc')).toContain('Bundle Report')
 
-    const appTab = screen
-      .getAllByTestId('swarm-stage-artifact-tab')
-      .find((el) => el.dataset['artifactId'] === 'art-app')!
-    await user.click(appTab)
+    const appTab = await selectBoardStageItem(user, 'art-app')
     expect(liveToggle).toHaveAttribute('aria-pressed', 'false')
-    expect(appTab).toHaveAttribute('aria-selected', 'true')
+    expect(appTab).toHaveAttribute('aria-current', 'true')
 
     const iframe = screen.getByTestId('swarm-stage-iframe')
     expect(iframe).toHaveAttribute('src', 'http://localhost:4173')
@@ -2206,9 +2205,7 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
     )
 
     expect(screen.getByTestId('swarm-stage-iframe')).toBeInTheDocument()
-    const reportTab = screen
-      .getAllByTestId('swarm-stage-artifact-tab')
-      .find((el) => el.dataset['artifactId'] === 'art-report')!
+    const reportTab = await findBoardStageItem(user, 'art-report')
     expect(reportTab.dataset['unread']).toBe('true')
     expect(reportTab).toHaveTextContent('r2')
 
@@ -2277,6 +2274,7 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
       target: 'http://localhost:5174/',
       title: 'Dashboard UI',
       kind: 'localhost',
+      explicit: true,
       revision: 2,
       seq: base.messages[0]!.seq,
       updatedAt: '2026-12-10T10:05:00.000Z',
@@ -2314,6 +2312,7 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
                 target: 'dist/summary.html',
                 title: 'Static Summary',
                 kind: 'html',
+                source: 'publish',
                 revision: 1,
                 seq: 0,
                 updatedAt: '2026-12-10T10:06:00.000Z',
@@ -2420,10 +2419,7 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
 
     await expectNoA11yViolations(container)
 
-    const pngTab = screen
-      .getAllByTestId('swarm-stage-artifact-tab')
-      .find((el) => el.dataset['artifactId'] === 'art-img')!
-    await user.click(pngTab)
+    await selectBoardStageItem(user, 'art-img')
     const pngImg = screen.getByTestId('swarm-stage-image')
     expect(pngImg.getAttribute('src')).toContain('artifactId=art-img')
     fireEvent.error(pngImg)
@@ -2530,21 +2526,13 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
       'Playing · Live locked',
     )
 
-    await user.click(
-      screen
-        .getAllByTestId('swarm-stage-artifact-tab')
-        .find((el) => el.dataset['artifactId'] === 'art-pic')!,
-    )
+    await selectBoardStageItem(user, 'art-pic')
     expect(screen.getByTestId('swarm-stage-image')).toBeInTheDocument()
     const bgAudio = screen.getByTestId('swarm-stage-audio')
     expect(bgAudio).toHaveAttribute('hidden')
     expect(bgAudio.dataset['background']).toBe('true')
 
-    await user.click(
-      screen
-        .getAllByTestId('swarm-stage-artifact-tab')
-        .find((el) => el.dataset['artifactId'] === 'art-video')!,
-    )
+    await selectBoardStageItem(user, 'art-video')
     const videoEl = screen.getByTestId('swarm-stage-video')
     expect(videoEl).toBeVisible()
     expect(screen.getByTestId('swarm-stage-audio')).toHaveAttribute('hidden')
@@ -2553,22 +2541,14 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
     expect(screen.queryByTestId('swarm-stage-audio')).toBeNull()
     expect(videoEl).toBeVisible()
 
-    await user.click(
-      screen
-        .getAllByTestId('swarm-stage-artifact-tab')
-        .find((el) => el.dataset['artifactId'] === 'art-pic')!,
-    )
+    await selectBoardStageItem(user, 'art-pic')
     expect(screen.getByTestId('swarm-stage-video')).toHaveAttribute('hidden')
 
     fireEvent.pause(screen.getByTestId('swarm-stage-video'))
     expect(screen.queryByTestId('swarm-stage-video')).toBeNull()
     expect(screen.queryByTestId('swarm-stage-playing-locked')).toBeNull()
 
-    await user.click(
-      screen
-        .getAllByTestId('swarm-stage-artifact-tab')
-        .find((el) => el.dataset['artifactId'] === 'art-audio')!,
-    )
+    await selectBoardStageItem(user, 'art-audio')
     fireEvent.play(screen.getByTestId('swarm-stage-audio'))
     expect(screen.getByTestId('swarm-stage-playing-locked')).toBeInTheDocument()
     fireEvent.ended(screen.getByTestId('swarm-stage-audio'))
@@ -2740,11 +2720,7 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
     })
     expect(fetchMock.mock.calls.length).toBe(fetchCallCountBeforeEscape)
 
-    await user.click(
-      screen
-        .getAllByTestId('swarm-stage-artifact-tab')
-        .find((el) => el.dataset['artifactId'] === 'art-3d')!,
-    )
+    await selectBoardStageItem(user, 'art-3d')
 
     const modelIframe = (await screen.findByTestId('swarm-stage-iframe')) as HTMLIFrameElement
     expect(modelIframe).toHaveAttribute('sandbox', 'allow-scripts')
@@ -2919,10 +2895,7 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
       />,
     )
 
-    const htmlTab = screen
-      .getAllByTestId('swarm-stage-artifact-tab')
-      .find((el) => el.dataset['artifactId'] === 'art-miss-html')!
-    await user.click(htmlTab)
+    await selectBoardStageItem(user, 'art-miss-html')
     expect(await screen.findByTestId('swarm-stage-missing')).toHaveTextContent(
       'Artifact file not found',
     )
@@ -2931,10 +2904,7 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
     const recoveredHtml = await screen.findByTestId('swarm-stage-iframe')
     expect(recoveredHtml.getAttribute('srcdoc')).toContain('Recovered HTML')
 
-    const imgTab = screen
-      .getAllByTestId('swarm-stage-artifact-tab')
-      .find((el) => el.dataset['artifactId'] === 'art-miss-img')!
-    await user.click(imgTab)
+    await selectBoardStageItem(user, 'art-miss-img')
     fireEvent.error(screen.getByTestId('swarm-stage-image'))
     expect(await screen.findByTestId('swarm-stage-missing')).toHaveTextContent(
       'Artifact file not found',
@@ -2944,19 +2914,13 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
     const retriedImg = screen.getByTestId('swarm-stage-image')
     expect(retriedImg.getAttribute('src')).toContain('&r=1')
 
-    const goneTab = screen
-      .getAllByTestId('swarm-stage-artifact-tab')
-      .find((el) => el.dataset['artifactId'] === 'art-gone-img')!
-    await user.click(goneTab)
+    await selectBoardStageItem(user, 'art-gone-img')
     fireEvent.error(screen.getByTestId('swarm-stage-image'))
     expect(await screen.findByTestId('swarm-stage-released')).toHaveTextContent(
       'Workspace released',
     )
 
-    const localTab = screen
-      .getAllByTestId('swarm-stage-artifact-tab')
-      .find((el) => el.dataset['artifactId'] === 'art-offline-local')!
-    await user.click(localTab)
+    await selectBoardStageItem(user, 'art-offline-local')
     expect(await screen.findByTestId('swarm-stage-localhost-offline')).toHaveTextContent(
       'Local preview server offline',
     )
@@ -3133,15 +3097,13 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
       />,
     )
 
-    const tabs = screen.getAllByTestId('swarm-stage-artifact-tab')
-    expect(tabs[0]).not.toHaveTextContent('r1')
-    expect(tabs[1]).toHaveTextContent('r2')
+    const mdItem = await findBoardStageItem(user, mdArt.id)
+    const csvItem = await findBoardStageItem(user, csvArt.id)
+    expect(mdItem).not.toHaveTextContent('r1')
+    expect(csvItem).toHaveTextContent('r2')
 
     const selectTab = async (id: string) => {
-      const target = screen
-        .getAllByTestId('swarm-stage-artifact-tab')
-        .find((el) => el.dataset['artifactId'] === id)!
-      await user.click(target)
+      await selectBoardStageItem(user, id)
     }
 
     await selectTab(mdArt.id)
@@ -3636,5 +3598,641 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
 
     const priorRegion = screen.getByRole('region', { name: 'Workstreams' })
     expect(stateForTitle(priorRegion, 'Finisher Slice')).toHaveAttribute('data-state', 'stopped')
+  })
+
+  it('bounds Overview Reel to 5 desktop slots and 2 narrow slots, prioritizes explicit deliverables, omits tail tile when total fits, and shows accurate tail counts', async () => {
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const resizeCallbacks: ResizeObserverCallback[] = []
+    class MockResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        resizeCallbacks.push(cb)
+      }
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    }
+    vi.stubGlobal('ResizeObserver', MockResizeObserver)
+
+    try {
+      const makeStageItem = (
+        id: string,
+        target: string,
+        title: string,
+        overrides: Partial<StageArtifactView> = {},
+      ): StageArtifactView => ({
+        id,
+        dedupeKey: `inherit:${target}`,
+        member: 'api',
+        workspaceMode: 'inherit',
+        target,
+        title,
+        kind: 'image',
+        revision: 1,
+        seq: base.messages[0]!.seq,
+        updatedAt: '2026-12-10T10:00:00.000Z',
+        workspaceReleased: false,
+        ...overrides,
+      })
+
+      const fittingItems: StageArtifactView[] = [
+        makeStageItem('fit-1', 'renders/a/one.png', 'Fit One', {
+          explicit: true,
+          updatedAt: '2026-12-10T10:01:00.000Z',
+        }),
+        makeStageItem('fit-2', 'renders/b/two.png', 'Fit Two', {
+          source: 'publish',
+          revision: 3,
+          updatedAt: '2026-12-10T10:02:00.000Z',
+        }),
+        makeStageItem('fit-3', 'http://localhost:5174/', 'Local App', {
+          kind: 'localhost',
+          explicit: true,
+          updatedAt: '2026-12-10T10:03:00.000Z',
+        }),
+      ]
+
+      const { container, rerender } = render(
+        <SwarmBoardTab
+          syncState={createStaticBoardSyncState({
+            snapshot: base.snapshot,
+            messages: base.messages,
+            graph: base.graph,
+            overview: base.overview,
+            stage: { swarmId: base.snapshot.swarmId, head: 3, artifacts: fittingItems },
+          })}
+          initialTab="overview"
+          t={createClientTranslator('en')}
+        />,
+      )
+
+      const fitRegion = screen.getByRole('region', { name: 'Reel' })
+      expect(within(fitRegion).getAllByTestId('swarm-reel-card')).toHaveLength(3)
+      expect(within(fitRegion).queryByTestId('swarm-reel-tail-tile')).toBeNull()
+      expect(within(fitRegion).getByText('localhost:5174')).toBeInTheDocument()
+      expect(within(fitRegion).getByText('r3')).toBeInTheDocument()
+      expect(within(fitRegion).queryByText('r1')).toBeNull()
+      expect(within(fitRegion).getAllByTestId('swarm-reel-delivered-dot')).toHaveLength(3)
+      expect(fitRegion.querySelectorAll('button button')).toHaveLength(0)
+      await expectNoA11yViolations(container)
+
+      const overflowItems: StageArtifactView[] = [
+        makeStageItem('exp-1', 'final/hero/shot-1.png', 'Explicit Oldest', {
+          explicit: true,
+          updatedAt: '2026-12-10T10:01:00.000Z',
+        }),
+        makeStageItem('exp-2', 'final/hero/shot-2.png', 'Explicit Mid', {
+          explicit: true,
+          updatedAt: '2026-12-10T10:02:00.000Z',
+        }),
+        makeStageItem('exp-3', 'final/detail/shot-3.png', 'Explicit Legacy', {
+          source: 'publish',
+          updatedAt: '2026-12-10T10:03:00.000Z',
+        }),
+        makeStageItem('exp-4', 'final/detail/shot-4.png', 'Explicit Refreshed', {
+          explicit: true,
+          source: 'refresh',
+          revision: 2,
+          updatedAt: '2026-12-10T10:04:00.000Z',
+        }),
+        makeStageItem('exp-5', 'final/ui/shot-5.png', 'Explicit Newest', {
+          explicit: true,
+          updatedAt: '2026-12-10T10:05:00.000Z',
+        }),
+        makeStageItem('disc-1', 'work/turntable/f1.png', 'Discovery One', {
+          source: 'discovery',
+          updatedAt: '2026-12-10T11:00:00.000Z',
+        }),
+        makeStageItem('disc-2', 'work/turntable/f2.png', 'Discovery Two', {
+          source: 'discovery',
+          updatedAt: '2026-12-10T11:01:00.000Z',
+        }),
+        makeStageItem('disc-3', 'work/wire/w1.png', 'Discovery Three', {
+          source: 'discovery',
+          updatedAt: '2026-12-10T11:02:00.000Z',
+        }),
+      ]
+
+      rerender(
+        <SwarmBoardTab
+          syncState={createStaticBoardSyncState({
+            snapshot: base.snapshot,
+            messages: base.messages,
+            graph: base.graph,
+            overview: {
+              ...base.overview!,
+              reel: {
+                frames: [
+                  {
+                    path: 'notes/curated.png',
+                    seq: base.messages[0]!.seq,
+                    caption: 'Narrator Pick',
+                  },
+                ],
+              },
+            },
+            stage: { swarmId: base.snapshot.swarmId, head: 8, artifacts: overflowItems },
+          })}
+          initialTab="overview"
+          t={createClientTranslator('en')}
+        />,
+      )
+
+      const region = screen.getByRole('region', { name: 'Reel' })
+      expect(within(region).getByTestId('swarm-reel-grid')).toHaveAttribute('data-slots', '5')
+      const desktopCards = within(region).getAllByTestId('swarm-reel-card')
+      expect(desktopCards).toHaveLength(4)
+      expect(desktopCards[0]).toHaveTextContent('Explicit Newest')
+      expect(desktopCards[1]).toHaveTextContent('Explicit Refreshed')
+      expect(desktopCards[1]).toHaveTextContent('r2')
+      expect(desktopCards[2]).toHaveTextContent('Explicit Legacy')
+      expect(desktopCards[3]).toHaveTextContent('Explicit Mid')
+      expect(within(region).queryByText('Discovery Three')).toBeNull()
+
+      const tailTile = within(region).getByTestId('swarm-reel-tail-tile')
+      expect(tailTile).toHaveTextContent('+5')
+      expect(tailTile).toHaveTextContent('6 folders')
+      expect(tailTile).toHaveTextContent('2 more delivered')
+
+      act(() => {
+        const entry = {
+          contentRect: { width: 480 },
+          target: region,
+        } as unknown as ResizeObserverEntry
+        for (const cb of resizeCallbacks) {
+          cb([entry], {} as ResizeObserver)
+        }
+      })
+
+      expect(within(region).getByTestId('swarm-reel-grid')).toHaveAttribute('data-slots', '2')
+      expect(within(region).getAllByTestId('swarm-reel-card')).toHaveLength(1)
+      expect(within(region).getByTestId('swarm-reel-tail-tile')).toHaveTextContent('+8')
+      expect(within(region).getByTestId('swarm-reel-tail-tile')).toHaveTextContent(
+        '5 more delivered',
+      )
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('falls back to per-directory round-robin newest representatives when zero explicit deliverables exist', async () => {
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const makeDiscovery = (
+      id: string,
+      target: string,
+      title: string,
+      updatedAt: string,
+    ): StageArtifactView => ({
+      id,
+      dedupeKey: `inherit:${target}`,
+      member: 'web',
+      workspaceMode: 'inherit',
+      target,
+      title,
+      kind: 'image',
+      source: 'discovery',
+      revision: 1,
+      seq: base.messages[0]!.seq,
+      updatedAt,
+      workspaceReleased: false,
+    })
+
+    const artifacts: StageArtifactView[] = [
+      makeDiscovery(
+        't1',
+        'renders/turntable/frame-01.png',
+        'Turntable 01',
+        '2026-12-10T12:01:00.000Z',
+      ),
+      makeDiscovery(
+        't2',
+        'renders/turntable/frame-02.png',
+        'Turntable 02',
+        '2026-12-10T12:02:00.000Z',
+      ),
+      makeDiscovery(
+        't3',
+        'renders/turntable/frame-03.png',
+        'Turntable 03',
+        '2026-12-10T12:03:00.000Z',
+      ),
+      makeDiscovery(
+        't4',
+        'renders/turntable/frame-04.png',
+        'Turntable 04',
+        '2026-12-10T12:04:00.000Z',
+      ),
+      makeDiscovery(
+        't5',
+        'renders/turntable/frame-05.png',
+        'Turntable 05',
+        '2026-12-10T12:05:00.000Z',
+      ),
+      makeDiscovery('d1', 'renders/detail/zoom.png', 'Detail Zoom', '2026-12-10T11:50:00.000Z'),
+      makeDiscovery('w1', 'renders/wire/topo.png', 'Wireframe Topo', '2026-12-10T11:40:00.000Z'),
+      makeDiscovery('u1', 'renders/ui/hud.png', 'HUD Check', '2026-12-10T11:30:00.000Z'),
+    ]
+
+    const { container } = render(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: base.snapshot,
+          messages: base.messages,
+          graph: base.graph,
+          overview: { ...base.overview!, reel: { frames: [] } },
+          stage: { swarmId: base.snapshot.swarmId, head: 8, artifacts },
+        })}
+        initialTab="overview"
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    const region = screen.getByRole('region', { name: 'Reel' })
+    expect(within(region).getByText('Representative')).toBeInTheDocument()
+    const cards = within(region).getAllByTestId('swarm-reel-card')
+    expect(cards).toHaveLength(4)
+    expect(cards[0]).toHaveTextContent('Turntable 05')
+    expect(cards[1]).toHaveTextContent('Detail Zoom')
+    expect(cards[2]).toHaveTextContent('Wireframe Topo')
+    expect(cards[3]).toHaveTextContent('HUD Check')
+    expect(within(region).queryAllByTestId('swarm-reel-delivered-dot')).toHaveLength(0)
+
+    const tail = within(region).getByTestId('swarm-reel-tail-tile')
+    expect(tail).toHaveTextContent('+4')
+    expect(tail).toHaveTextContent('4 folders')
+    expect(tail).not.toHaveTextContent('more delivered')
+    await expectNoA11yViolations(container)
+  })
+
+  it('backfills open Reel slots with diverse discovery entries behind explicit deliverables without extra delivered dots', async () => {
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const makeItem = (
+      id: string,
+      target: string,
+      title: string,
+      updatedAt: string,
+      explicit: boolean,
+    ): StageArtifactView => ({
+      id,
+      dedupeKey: `inherit:${target}`,
+      member: 'web',
+      workspaceMode: 'inherit',
+      target,
+      title,
+      kind: 'image',
+      source: explicit ? 'publish' : 'discovery',
+      ...(explicit ? { explicit: true } : {}),
+      revision: 1,
+      seq: base.messages[0]!.seq,
+      updatedAt,
+      workspaceReleased: false,
+    })
+
+    const fitBackfill: StageArtifactView[] = [
+      makeItem('exp-1', 'final/hero.png', 'Hero Deliverable', '2026-12-10T10:00:00.000Z', true),
+      makeItem('disc-1', 'work/a/shot-1.png', 'Work A1', '2026-12-10T12:01:00.000Z', false),
+      makeItem('disc-2', 'work/b/shot-1.png', 'Work B1', '2026-12-10T12:02:00.000Z', false),
+      makeItem('disc-3', 'work/c/shot-1.png', 'Work C1', '2026-12-10T12:03:00.000Z', false),
+    ]
+
+    const { rerender } = render(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: base.snapshot,
+          messages: base.messages,
+          graph: base.graph,
+          overview: { ...base.overview!, reel: { frames: [] } },
+          stage: { swarmId: base.snapshot.swarmId, head: 4, artifacts: fitBackfill },
+        })}
+        initialTab="overview"
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    const fitRegion = screen.getByRole('region', { name: 'Reel' })
+    const fitCards = within(fitRegion).getAllByTestId('swarm-reel-card')
+    expect(fitCards).toHaveLength(4)
+    expect(within(fitRegion).queryByTestId('swarm-reel-tail-tile')).toBeNull()
+    expect(fitCards[0]).toHaveTextContent('Hero Deliverable')
+    expect(within(fitCards[0]!).getByTestId('swarm-reel-delivered-dot')).toBeInTheDocument()
+    for (const card of fitCards.slice(1)) {
+      expect(within(card).queryByTestId('swarm-reel-delivered-dot')).toBeNull()
+    }
+
+    const overflowBackfill: StageArtifactView[] = [
+      makeItem('e1', 'final/hero.png', 'Final Hero', '2026-12-10T10:01:00.000Z', true),
+      makeItem('e2', 'final/detail.png', 'Final Detail', '2026-12-10T10:02:00.000Z', true),
+      ...Array.from({ length: 8 }, (_, idx) =>
+        makeItem(
+          `turn-${String(idx + 1)}`,
+          `work/turntable/f-${String(idx + 1).padStart(2, '0')}.png`,
+          `Turn ${String(idx + 1)}`,
+          `2026-12-10T12:${String(10 + idx).padStart(2, '0')}:00.000Z`,
+          false,
+        ),
+      ),
+      makeItem('wire-1', 'work/wire/w1.png', 'Wireframe', '2026-12-10T11:50:00.000Z', false),
+      makeItem('uv-1', 'work/uv/u1.png', 'UV Layout', '2026-12-10T11:40:00.000Z', false),
+    ]
+
+    rerender(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: base.snapshot,
+          messages: base.messages,
+          graph: base.graph,
+          overview: { ...base.overview!, reel: { frames: [] } },
+          stage: { swarmId: base.snapshot.swarmId, head: 12, artifacts: overflowBackfill },
+        })}
+        initialTab="overview"
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    const region = screen.getByRole('region', { name: 'Reel' })
+    const cards = within(region).getAllByTestId('swarm-reel-card')
+    expect(cards).toHaveLength(4)
+    expect(cards[0]).toHaveTextContent('Final Detail')
+    expect(cards[1]).toHaveTextContent('Final Hero')
+    expect(cards[2]).toHaveTextContent('Turn 8')
+    expect(cards[3]).toHaveTextContent('Wireframe')
+    expect(within(region).getAllByTestId('swarm-reel-delivered-dot')).toHaveLength(2)
+    expect(within(cards[0]!).getByTestId('swarm-reel-delivered-dot')).toBeInTheDocument()
+    expect(within(cards[1]!).getByTestId('swarm-reel-delivered-dot')).toBeInTheDocument()
+    expect(within(cards[2]!).queryByTestId('swarm-reel-delivered-dot')).toBeNull()
+    expect(within(cards[3]!).queryByTestId('swarm-reel-delivered-dot')).toBeNull()
+
+    const tailTile = within(region).getByTestId('swarm-reel-tail-tile')
+    expect(tailTile).toHaveTextContent('+8')
+    expect(tailTile).toHaveTextContent('4 folders')
+    expect(tailTile).not.toHaveTextContent('more delivered')
+  })
+
+  it('collapses Reel to show View all N only when collapsed and signals Stage Browser open only for tail tile and View all', async () => {
+    const user = userEvent.setup()
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const artifacts: StageArtifactView[] = Array.from({ length: 6 }, (_, index) => ({
+      id: `art-nav-${String(index + 1)}`,
+      dedupeKey: `inherit:dir-${String(index + 1)}/shot.png`,
+      member: 'api',
+      workspaceMode: 'inherit',
+      target: `dir-${String(index + 1)}/shot.png`,
+      title: `Shot ${String(index + 1)}`,
+      kind: 'image',
+      explicit: true,
+      revision: 1,
+      seq: base.messages[0]!.seq,
+      updatedAt: `2026-12-10T10:0${String(index + 1)}:00.000Z`,
+      workspaceReleased: false,
+    }))
+
+    const { container } = render(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: base.snapshot,
+          messages: base.messages,
+          graph: base.graph,
+          overview: { ...base.overview!, reel: { frames: [] } },
+          stage: { swarmId: base.snapshot.swarmId, head: 6, artifacts },
+        })}
+        initialTab="overview"
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    const region = screen.getByRole('region', { name: 'Reel' })
+    const toggleBtn = within(region).getByRole('button', { name: 'Reel' })
+    expect(toggleBtn).toHaveAttribute('aria-expanded', 'true')
+    expect(within(region).queryByRole('button', { name: /View all/ })).toBeNull()
+
+    await user.click(within(region).getByRole('button', { name: 'Shot 6' }))
+    expect(screen.getByRole('tab', { name: 'Stage' })).toHaveAttribute('aria-selected', 'true')
+    expect(
+      screen.getByRole('tabpanel', { name: 'Stage' }).getAttribute('data-browser-open-nonce'),
+    ).toBeNull()
+
+    await user.click(screen.getByRole('tab', { name: 'Overview' }))
+    await user.click(
+      within(screen.getByRole('region', { name: 'Reel' })).getByTestId('swarm-reel-tail-tile'),
+    )
+    expect(screen.getByRole('tab', { name: 'Stage' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tabpanel', { name: 'Stage' })).toHaveAttribute(
+      'data-browser-open-nonce',
+      '1',
+    )
+
+    await user.click(screen.getByRole('tab', { name: 'Overview' }))
+    const reelRegion = screen.getByRole('region', { name: 'Reel' })
+    await user.click(within(reelRegion).getByRole('button', { name: 'Reel' }))
+    expect(within(reelRegion).getByRole('button', { name: 'Reel' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    )
+    expect(within(reelRegion).queryByTestId('swarm-reel-grid')).toBeNull()
+    const viewAllBtn = within(reelRegion).getByRole('button', { name: 'View all 6' })
+    await expectNoA11yViolations(container)
+
+    await user.click(viewAllBtn)
+    expect(screen.getByRole('tab', { name: 'Stage' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tabpanel', { name: 'Stage' })).toHaveAttribute(
+      'data-browser-open-nonce',
+      '2',
+    )
+  })
+
+  it('loads image/svg thumbnails lazily via fetchImpl with object URL cleanup and falls back cleanly on non-image, released, missing, and error states', async () => {
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const createdUrls: string[] = []
+    const revokedUrls: string[] = []
+    const observerCallbacks: IntersectionObserverCallback[] = []
+
+    class MockIntersectionObserver {
+      constructor(cb: IntersectionObserverCallback) {
+        observerCallbacks.push(cb)
+      }
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    }
+
+    vi.stubGlobal('IntersectionObserver', MockIntersectionObserver)
+    const createSpy = vi.spyOn(URL, 'createObjectURL').mockImplementation(() => {
+      const next = `blob:mock-${String(createdUrls.length + 1)}`
+      createdUrls.push(next)
+      return next
+    })
+    const revokeSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation((url) => {
+      revokedUrls.push(url)
+    })
+
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (raw.includes('artifactId=thumb-ok')) {
+        return new Response('<svg xmlns="http://www.w3.org/2000/svg"></svg>', {
+          status: 200,
+          headers: { 'Content-Type': 'image/svg+xml' },
+        })
+      }
+      if (raw.includes('artifactId=thumb-err')) {
+        return new Response(null, { status: 500 })
+      }
+      return new Response(null, { status: 404 })
+    })
+
+    try {
+      const artifacts: StageArtifactView[] = [
+        {
+          id: 'thumb-ok',
+          dedupeKey: 'inherit:img/ok.svg',
+          member: 'web',
+          workspaceMode: 'inherit',
+          target: 'img/ok.svg',
+          title: 'Thumb Ok',
+          kind: 'svg',
+          explicit: true,
+          revision: 1,
+          seq: base.messages[0]!.seq,
+          updatedAt: '2026-12-10T10:05:00.000Z',
+          workspaceReleased: false,
+        },
+        {
+          id: 'thumb-err',
+          dedupeKey: 'inherit:img/err.png',
+          member: 'web',
+          workspaceMode: 'inherit',
+          target: 'img/err.png',
+          title: 'Thumb Error',
+          kind: 'image',
+          explicit: true,
+          revision: 1,
+          seq: base.messages[0]!.seq,
+          updatedAt: '2026-12-10T10:04:00.000Z',
+          workspaceReleased: false,
+        },
+        {
+          id: 'thumb-missing',
+          dedupeKey: 'inherit:img/missing.png',
+          member: 'web',
+          workspaceMode: 'inherit',
+          target: 'img/missing.png',
+          title: 'Thumb Missing',
+          kind: 'image',
+          explicit: true,
+          fileMissing: true,
+          revision: 1,
+          seq: base.messages[0]!.seq,
+          updatedAt: '2026-12-10T10:03:00.000Z',
+          workspaceReleased: false,
+        },
+        {
+          id: 'thumb-released',
+          dedupeKey: 'share:img/rel.png',
+          member: 'web',
+          workspaceMode: 'share',
+          target: 'img/rel.png',
+          title: 'Thumb Released',
+          kind: 'image',
+          explicit: true,
+          revision: 1,
+          seq: base.messages[0]!.seq,
+          updatedAt: '2026-12-10T10:02:00.000Z',
+          workspaceReleased: true,
+        },
+        {
+          id: 'thumb-3d',
+          dedupeKey: 'inherit:models/body.glb',
+          member: 'web',
+          workspaceMode: 'inherit',
+          target: 'models/body.glb',
+          title: 'Thumb 3D',
+          kind: 'model3d',
+          explicit: true,
+          revision: 1,
+          seq: base.messages[0]!.seq,
+          updatedAt: '2026-12-10T10:01:00.000Z',
+          workspaceReleased: false,
+        },
+      ]
+
+      const { unmount } = render(
+        <SwarmBoardTab
+          syncState={createStaticBoardSyncState({
+            snapshot: base.snapshot,
+            messages: base.messages,
+            graph: base.graph,
+            overview: { ...base.overview!, reel: { frames: [] } },
+            stage: { swarmId: base.snapshot.swarmId, head: 5, artifacts },
+          })}
+          initialTab="overview"
+          t={createClientTranslator('en')}
+          fetchImpl={fetchMock}
+        />,
+      )
+
+      expect(fetchMock).not.toHaveBeenCalled()
+      act(() => {
+        for (const cb of observerCallbacks) {
+          cb([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver)
+        }
+      })
+
+      await waitFor(() => {
+        expect(fetchMock).toHaveBeenCalledTimes(2)
+        expect(createdUrls).toEqual(['blob:mock-1'])
+      })
+
+      const cards = within(screen.getByRole('region', { name: 'Reel' })).getAllByTestId(
+        'swarm-reel-card',
+      )
+      expect(cards[0]!.querySelector('img')).toHaveAttribute('src', 'blob:mock-1')
+      expect(cards[0]!.querySelector('img')).toHaveAttribute('loading', 'lazy')
+      expect(cards[0]!.querySelector('img')).toHaveAttribute('decoding', 'async')
+      expect(cards[1]!.querySelector('img')).toBeNull()
+      expect(within(cards[1]!).getByTestId('swarm-stage-thumb')).toHaveAttribute(
+        'data-state',
+        'fallback',
+      )
+      expect(within(cards[2]!).getByTestId('swarm-stage-thumb')).toHaveAttribute(
+        'data-state',
+        'missing',
+      )
+      expect(within(cards[2]!).getByText('Missing')).toBeInTheDocument()
+      expect(within(cards[3]!).getByTestId('swarm-stage-thumb')).toHaveAttribute(
+        'data-state',
+        'released',
+      )
+      expect(within(cards[3]!).getByText('Released')).toBeInTheDocument()
+      expect(within(cards[4]!).getByTestId('swarm-stage-thumb')).toHaveAttribute(
+        'data-state',
+        'fallback',
+      )
+      expect(within(cards[4]!).getByText('model3d')).toBeInTheDocument()
+
+      unmount()
+      expect(revokedUrls).toEqual(['blob:mock-1'])
+
+      const nativeView = render(
+        <SwarmBoardTab
+          syncState={createStaticBoardSyncState({
+            snapshot: base.snapshot,
+            messages: base.messages,
+            graph: base.graph,
+            overview: { ...base.overview!, reel: { frames: [] } },
+            stage: { swarmId: base.snapshot.swarmId, head: 1, artifacts: [artifacts[0]!] },
+          })}
+          initialTab="overview"
+          t={createClientTranslator('en')}
+        />,
+      )
+      const nativeImg = nativeView.container.querySelector('[data-testid="swarm-stage-thumb"] img')!
+      expect(nativeImg.getAttribute('src')).toContain('/api/agy-swarm/stage/content?')
+      expect(nativeImg).toHaveAttribute('loading', 'lazy')
+      fireEvent.error(nativeImg)
+      expect(nativeView.container.querySelector('[data-testid="swarm-stage-thumb"] img')).toBeNull()
+      expect(nativeView.getByTestId('swarm-stage-thumb')).toHaveAttribute('data-state', 'fallback')
+    } finally {
+      createSpy.mockRestore()
+      revokeSpy.mockRestore()
+      vi.unstubAllGlobals()
+    }
   })
 })

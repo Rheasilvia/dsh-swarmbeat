@@ -1,0 +1,121 @@
+.wrap {
+  gap: 6px;
+}
+
+.search {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 26px;
+  padding: 4px 8px;
+  border-radius: var(--swarm-radius-sm);
+  border: 0.5px solid var(--swarm-border-2);
+  background: var(--swarm-surface-layer-2);
+  color: var(--swarm-label-1);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.3;
+}
+
+.seg {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.chips {
+  gap: 4px;
+}
+
+.segBtn,
+.chip,
+.folderBtn,
+.moreBtn {
+  font-family: inherit;
+  cursor: pointer;
+  transition-property: background-color, border-color, color;
+  transition-duration: 120ms;
+  transition-timing-function: ease-out;
+}
+
+.segBtn,
+.chip {
+  min-height: 24px;
+  padding: 2px 7px;
+  border-radius: var(--swarm-radius-sm);
+  border: 0.5px solid var(--swarm-border-2);
+  background: var(--swarm-surface-layer-2);
+  color: var(--swarm-label-2);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.chip {
+  border-radius: 999px;
+}
+
+.segBtn[aria-pressed='true'],
+.chip[aria-pressed='true'] {
+  border-color: var(--swarm-accent);
+  background: var(--swarm-accent-bg);
+  color: var(--swarm-accent);
+}
+
+.folderBtn {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 24px;
+  padding: 3px 4px;
+  border: 0;
+  border-radius: var(--swarm-radius-sm);
+  background: transparent;
+  color: var(--swarm-label-2);
+  font-size: 11px;
+  font-weight: 600;
+  text-align: left;
+}
+
+.folderBtn:hover,
+.moreBtn:hover {
+  background: var(--swarm-hover);
+  color: var(--swarm-label-1);
+}
+
+.folderCount {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--swarm-label-3);
+}
+
+.moreBtn {
+  width: 100%;
+  min-height: 24px;
+  margin-top: 2px;
+  padding: 2px 8px;
+  border: 0.5px dashed var(--swarm-border-2);
+  border-radius: var(--swarm-radius-sm);
+  background: transparent;
+  color: var(--swarm-label-2);
+  font-size: 11px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.empty {
+  padding: 12px 6px;
+  font-size: 11px;
+  color: var(--swarm-label-3);
+  text-align: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .segBtn,
+  .chip,
+  .folderBtn,
+  .moreBtn {
+    transition: none;
+  }
+}

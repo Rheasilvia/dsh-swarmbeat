@@ -74,7 +74,7 @@ interface SelectionCore {
 }
 
 function signatureOf(a: StageArtifactView): string {
-  return `${String(a.revision)}:${a.updatedAt}:${a.workspaceReleased ? '1' : '0'}:${a.title}:${a.target}`
+  return `${String(a.revision)}:${a.updatedAt}:${a.workspaceReleased ? '1' : '0'}:${a.fileMissing ? '1' : '0'}:${a.explicit === undefined ? 'u' : a.explicit ? '1' : '0'}:${a.title}:${a.target}`
 }
 
 function resolvePlayingArtifactId(
@@ -86,6 +86,7 @@ function resolvePlayingArtifactId(
     (item) =>
       item.id === playingArtifactId &&
       !item.workspaceReleased &&
+      item.fileMissing !== true &&
       (item.kind === 'audio' || item.kind === 'video'),
   )
   return found !== undefined ? found.id : null

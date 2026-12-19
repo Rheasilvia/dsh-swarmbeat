@@ -233,6 +233,7 @@ it('keeps relative links valid in contributor and release guides', () => {
     'docs/profile-matrix.md',
     'docs/specs/harbor-evaluation-infrastructure.md',
     'docs/specs/protocol-calibration-285mb.md',
+    'docs/specs/reel-stage-ux.md',
     'docs/specs/scheduling-policy-evaluation.md',
     'docs/adr/0020-host-deep-seams-and-single-authorities.md',
     'docs/adr/0021-client-deep-seams-feature-locality-and-zero-allowlist-testing.md',
@@ -304,8 +305,8 @@ it('documents variant, channels, and calibrated protocol behavior in both guides
 })
 
 it('documents /swarmit settings, two-tier config semantics, --patch refusal, and uninstall cleanup in bilingual guides and command locales', () => {
-  const pkg = z.object({ version: z.literal('0.2.0') }).parse(JSON.parse(read('package.json')))
-  expect(pkg.version).toBe('0.2.0')
+  const pkg = z.object({ version: z.literal('0.2.1') }).parse(JSON.parse(read('package.json')))
+  expect(pkg.version).toBe('0.2.1')
 
   for (const file of readmes) {
     const guide = read(file)

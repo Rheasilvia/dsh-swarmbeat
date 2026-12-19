@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { act, cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { StrictMode } from 'react'
@@ -17,7 +19,8 @@ import {
   type PlaygroundPreferencesStore,
 } from '@playground/preferences'
 import { applyMockSettingsMutation, createMockSettingsFormState } from '@playground/settings-mock'
-import { buildPreviewSessionUsage } from '@playground/preview-state'
+import { buildPreviewSessionUsage, createPlaygroundStageFetch } from '@playground/preview-state'
+import { resolveAtelierMockAsset } from '@playground/atelier-assets'
 import { expectNoA11yViolations } from '../client/helpers/a11y-helper.ts'
 
 function PlaygroundPrefsHarness({ store }: { readonly store: PlaygroundPreferencesStore }) {
@@ -428,5 +431,124 @@ describe('SwarmPlaygroundWorkbench and playground preferences', () => {
 
     pgStore.dispose()
     uiStore.dispose()
+  })
+
+  it('renders the 88-artifact atelier showcase cleanly across EN/ZH and light/dark with a11y compliance', async () => {
+    const user = userEvent.setup()
+    const consoleErrors: string[] = []
+    vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+      consoleErrors.push(args.map((arg) => String(arg)).join(' '))
+    })
+
+    const storage = createMemoryStorageAdapter()
+    const pgStore = createPlaygroundPreferencesStore({
+      storage,
+      defaults: { locale: 'en', scenario: 'atelier', theme: 'light', boardTab: 'overview' },
+    })
+    const uiStore = createUiPreferencesStore({ storage })
+    uiStore.setSwarmStageHost(SWARM_SCENARIO_FIXTURES.atelier.snapshot.swarmId, 'board-tab')
+
+    const rendered = render(
+      <SwarmPlaygroundWorkbench
+        initialLocale="en"
+        initialScenario="atelier"
+        theme="light"
+        playgroundPrefsStore={pgStore}
+        uiPrefsStore={uiStore}
+      />,
+    )
+
+    expect(
+      screen.getByRole('heading', {
+        name: SWARM_SCENARIO_FIXTURES.atelier.snapshot.title,
+        level: 2,
+      }),
+    ).toBeInTheDocument()
+    const tailTile = screen.getByTestId('swarm-reel-tail-tile')
+    expect(tailTile).toBeInTheDocument()
+    await expectNoA11yViolations(rendered.container)
+
+    await user.click(tailTile)
+    const rail = screen.getByTestId('swarm-stage-browser-rail')
+    expect(rail).toBeInTheDocument()
+    await user.click(within(rail).getByRole('button', { name: /Delivered \(6\)/ }))
+    expect(within(rail).getAllByTestId('swarm-stage-browser-item')).toHaveLength(6)
+    await user.click(within(rail).getByRole('button', { name: /Draft Showcase \(removed\)/ }))
+    expect(screen.getByTestId('swarm-stage-missing')).toBeInTheDocument()
+    await expectNoA11yViolations(rendered.container)
+
+    await user.click(screen.getByTestId('swarm-stage-pop-out'))
+    const pip = screen.getByTestId('swarm-stage-pip-window')
+    await user.click(within(pip).getByTestId('swarm-stage-switcher-trigger'))
+    const menu = within(pip).getByTestId('swarm-stage-switcher-menu')
+    await user.type(within(menu).getByRole('searchbox'), 'Draft')
+    expect(within(menu).getAllByTestId('swarm-stage-switcher-item')).toHaveLength(1)
+    await user.keyboard('{Escape}')
+    expect(within(pip).queryByTestId('swarm-stage-switcher-menu')).toBeNull()
+    expect(screen.getByTestId('swarm-stage-pip-window')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '中文' }))
+    rendered.rerender(
+      <SwarmPlaygroundWorkbench
+        initialLocale="en"
+        initialScenario="atelier"
+        theme="dark"
+        playgroundPrefsStore={pgStore}
+        uiPrefsStore={uiStore}
+      />,
+    )
+    await user.click(screen.getByRole('tab', { name: '概览' }))
+    expect(screen.getByTestId('swarm-reel-tail-tile')).toBeInTheDocument()
+    await expectNoA11yViolations(rendered.container)
+    expect(consoleErrors).toEqual([])
+
+    pgStore.dispose()
+    uiStore.dispose()
+  })
+
+  it('serves standalone SVG, HTML, and document assets with zero inline markup strings in playground/src/*.ts', async () => {
+    const beforeAfter = resolveAtelierMockAsset('atelier-before-after')
+    expect(beforeAfter?.status).toBe(200)
+    expect(beforeAfter?.contentType).toBe('image/svg+xml; charset=utf-8')
+    expect(beforeAfter?.body).toContain('<svg ')
+
+    const compareStage = resolveAtelierMockAsset('atelier-stage-html')
+    expect(compareStage?.status).toBe(200)
+    expect(compareStage?.contentType).toBe('text/html; charset=utf-8')
+    expect(compareStage?.body).toContain('data:image/svg+xml;charset=utf-8,')
+    expect(compareStage?.body).not.toContain('{{COMPARE_SVG_DATA_URI}}')
+
+    const col0 = resolveAtelierMockAsset('atelier-tr-col-0')
+    const col1 = resolveAtelierMockAsset('atelier-tr-col-1')
+    const col2 = resolveAtelierMockAsset('atelier-tr-col-2')
+    const col3 = resolveAtelierMockAsset('atelier-tr-col-3')
+    expect(new Set([col0?.body, col1?.body, col2?.body, col3?.body]).size).toBe(4)
+
+    expect(resolveAtelierMockAsset('atelier-scr-0')?.body).toContain('desktop-compare.png')
+    expect(resolveAtelierMockAsset('atelier-scr-6')?.body).toContain('mobile-compare.png')
+    expect(resolveAtelierMockAsset('atelier-doc-0')?.contentType).toBe(
+      'text/markdown; charset=utf-8',
+    )
+    expect(resolveAtelierMockAsset('atelier-doc-3')?.contentType).toBe('text/csv; charset=utf-8')
+    expect(resolveAtelierMockAsset('atelier-doc-4')?.contentType).toBe(
+      'application/json; charset=utf-8',
+    )
+    expect(resolveAtelierMockAsset('atelier-doc-5')?.body).toContain('flowchart LR')
+    expect(resolveAtelierMockAsset('atelier-draft-missing')?.status).toBe(404)
+    expect(resolveAtelierMockAsset('atelier-col-released')?.status).toBe(410)
+    expect(resolveAtelierMockAsset('atelier-tr-col-abc')?.status).toBe(200)
+
+    const stageFetch = createPlaygroundStageFetch()
+    const canvasRes = await stageFetch('/api/agy-swarm/stage/content?artifactId=art-demo-canvas')
+    expect(await canvasRes.text()).toContain('Live Canvas v2')
+    const reportRes = await stageFetch('/api/agy-swarm/stage/content?artifactId=art-demo-report')
+    expect(await reportRes.text()).toContain('Telemetry Report v1')
+
+    const playgroundSrcDir = resolve(process.cwd(), 'playground/src')
+    for (const file of readdirSync(playgroundSrcDir).filter((name) => name.endsWith('.ts'))) {
+      const text = readFileSync(resolve(playgroundSrcDir, file), 'utf8')
+      expect(text, file).not.toContain('<svg')
+      expect(text.toLowerCase(), file).not.toContain('<!doctype html')
+    }
   })
 })

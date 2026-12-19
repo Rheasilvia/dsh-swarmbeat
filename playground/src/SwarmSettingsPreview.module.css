@@ -67,9 +67,12 @@
   border: 1px solid var(--dsw-alias-state-business-primary, #4d6bfe);
   background: var(--dsw-alias-state-business-primary, #4d6bfe);
   color: var(--dsw-alias-label-on-color, #ffffff);
+  font-family: inherit;
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
+  transition-property: background-color, border-color, color;
+  transition-duration: 150ms;
 }
 
 .toggleButton[aria-expanded='true'] {
@@ -92,6 +95,7 @@
   border: 1px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.2));
   background: var(--dsw-alias-bg-layer-2, #ffffff);
   color: var(--dsw-alias-label-primary, inherit);
+  font-family: inherit;
   font-size: 12px;
 }
 
@@ -112,4 +116,10 @@
   font-size: 11px;
   line-height: 1.45;
   overflow-wrap: anywhere;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toggleButton {
+    transition: none;
+  }
 }

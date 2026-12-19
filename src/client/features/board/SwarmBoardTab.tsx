@@ -309,7 +309,7 @@ function SwarmBoardReadyView({
         >
           {activeTab === 'overview' ? (
             <div className={scrollClass}>
-              <SwarmOverviewPane t={t} />
+              <SwarmOverviewPane t={t} {...(fetchImpl !== undefined ? { fetchImpl } : {})} />
             </div>
           ) : null}
         </div>
@@ -329,6 +329,11 @@ function SwarmBoardReadyView({
           role="tabpanel"
           aria-labelledby={`${baseId}-tab-stage`}
           hidden={activeTab !== 'stage'}
+          data-browser-open-nonce={
+            state.stageBrowserOpenRequestNonce > 0
+              ? String(state.stageBrowserOpenRequestNonce)
+              : undefined
+          }
           className={panelClass}
         >
           {activeTab === 'stage' && stageHost === 'board-tab' ? (

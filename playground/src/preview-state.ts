@@ -11,6 +11,10 @@ import {
   type TokenUsageBuckets,
 } from '@client/ui'
 import type { PreviewScenarioId, SwarmScenarioFixture } from '@fixtures/swarm-scenarios'
+import previewCanvasHtml from './assets/preview-canvas.html?raw'
+import previewReportHtml from './assets/preview-report.html?raw'
+import { resolveAtelierMockAsset } from './atelier-assets.ts'
+import { buildAtelierStageSnapshot } from './atelier-stage.ts'
 import type { PlaygroundOverviewPresetMode, PlaygroundSyncPresetMode } from './preferences.ts'
 
 const PREVIEW_WAITING_ELAPSED_MS = 12_000
@@ -99,6 +103,9 @@ export function buildPreviewOverviewState(
 }
 
 export function buildPreviewStageSnapshot(fixture: SwarmScenarioFixture): StageSnapshot {
+  if (fixture.id === 'atelier') {
+    return buildAtelierStageSnapshot(fixture)
+  }
   const swarmId = fixture.snapshot.swarmId
   const head = fixture.snapshot.head
   const firstSeq = fixture.messages[0]?.seq ?? 1
@@ -140,24 +147,21 @@ export function buildPreviewStageSnapshot(fixture: SwarmScenarioFixture): StageS
   return { swarmId, head, artifacts }
 }
 
-function buildPlaygroundHtmlPreview(title: string, accent: string, subtitle: string): string {
-  return [
-    '<!doctype html>',
-    '<html><head><meta charset="utf-8">',
-    `<style>body{margin:0;padding:16px;font-family:system-ui,sans-serif;background:#111520;color:#eef2ff}h3{margin:0 0 8px;font-size:14px;color:${accent}}p{margin:0;font-size:12px;opacity:.85}</style>`,
-    `</head><body><h3>${title}</h3><p>${subtitle}</p></body></html>`,
-  ].join('')
-}
-
 export function createPlaygroundStageFetch(): typeof fetch {
   return (input) => {
     const rawUrl = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
     const parsed = new URL(rawUrl, 'http://localhost')
     const artifactId = parsed.searchParams.get('artifactId') ?? ''
-    const isCanvas = artifactId.endsWith('-canvas')
-    const html = isCanvas
-      ? buildPlaygroundHtmlPreview('Live Canvas v2', '#6ea8fe', 'Interactive stage canvas preview')
-      : buildPlaygroundHtmlPreview('Telemetry Report v1', '#4ade80', 'Swarm stage summary artifact')
+    const atelierAsset = resolveAtelierMockAsset(artifactId)
+    if (atelierAsset !== null) {
+      return Promise.resolve(
+        new Response(atelierAsset.body, {
+          status: atelierAsset.status,
+          headers: { 'Content-Type': atelierAsset.contentType },
+        }),
+      )
+    }
+    const html = artifactId.endsWith('-canvas') ? previewCanvasHtml : previewReportHtml
     return Promise.resolve(
       new Response(html, {
         status: 200,
@@ -257,6 +261,15 @@ const PREVIEW_USAGE_BY_SCENARIO: Readonly<
     'conv-coord-stall': { status: 'ready', usage: makeBuckets(1_500, 8_500, 0, 900) },
     'sess-stuck-1': { status: 'cached', usage: makeBuckets(2_800, 14_200, 1_000, 1_600) },
     'sess-monitor-1': { status: 'ready', usage: makeBuckets(600, 2_400, 0, 300) },
+  },
+  atelier: {
+    'conv-coord-atelier': { status: 'ready', usage: makeBuckets(2_400, 16_200, 1_200, 1_400) },
+    'sess-finisher-atelier': { status: 'ready', usage: makeBuckets(4_100, 42_900, 2_000, 6_800) },
+    'sess-stage-maker-atelier': {
+      status: 'ready',
+      usage: makeBuckets(2_800, 29_400, 1_000, 5_100),
+    },
+    'sess-verifier-atelier': { status: 'cached', usage: makeBuckets(1_600, 12_400, 400, 1_800) },
   },
 }
 

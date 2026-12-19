@@ -36,9 +36,12 @@
   border: 1px solid var(--dsw-alias-border-l1, rgba(128, 128, 128, 0.18));
   background: var(--dsw-alias-bg-module-platform, rgba(128, 128, 128, 0.12));
   color: inherit;
+  font-family: inherit;
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
+  transition-property: background-color, border-color, color;
+  transition-duration: 150ms;
 }
 
 .scenarioBar {
@@ -55,9 +58,12 @@
   border: 1px solid var(--dsw-alias-border-l1, rgba(128, 128, 128, 0.14));
   background: var(--dsw-alias-bg-layer-2, #ffffff);
   color: inherit;
+  font-family: inherit;
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
+  transition-property: background-color, border-color, color;
+  transition-duration: 150ms;
 }
 
 .scenarioButton[aria-pressed='true'] {
@@ -74,6 +80,7 @@
   border: 1px solid var(--dsw-alias-border-l1, rgba(128, 128, 128, 0.14));
   background: var(--dsw-alias-bg-layer-2, #ffffff);
   color: inherit;
+  font-family: inherit;
   font-size: 12px;
 }
 

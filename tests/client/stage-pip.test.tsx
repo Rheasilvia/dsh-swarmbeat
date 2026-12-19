@@ -23,6 +23,7 @@ import {
 import { SWARM_SCENARIO_FIXTURES } from '@fixtures/swarm-scenarios'
 import { expectNoA11yViolations } from './helpers/a11y-helper.ts'
 import { applyClientPlugin, type SessionListSnapshot } from './helpers/client-slot-harness.ts'
+import { findBoardStageItem, selectBoardStageItem } from './helpers/stage-nav.ts'
 import { createClientTranslator } from './helpers/translator.ts'
 
 function makeStageArtifacts(swarmId: string): {
@@ -706,10 +707,8 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
     expect(screen.queryByTestId('swarm-stage-pip-window')).toBeNull()
     expect(screen.getByRole('tab', { name: /Stage/ })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getAllByTestId('swarm-stage-pane')).toHaveLength(1)
-    const htmlTab = screen
-      .getAllByTestId('swarm-stage-artifact-tab')
-      .find((el) => el.dataset['artifactId'] === htmlArtifact.id)!
-    expect(htmlTab).toHaveAttribute('aria-selected', 'true')
+    const htmlTab = screen.getByTestId('swarm-stage-artifact-tab')
+    expect(htmlTab).toHaveAttribute('data-artifact-id', htmlArtifact.id)
 
     await user.click(screen.getByTestId('swarm-stage-pop-out'))
     expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true')
@@ -718,9 +717,7 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
 
     await user.click(screen.getByRole('tab', { name: /Stage/ }))
     expect(screen.getAllByTestId('swarm-stage-pane')).toHaveLength(1)
-    const serverTab = screen
-      .getAllByTestId('swarm-stage-artifact-tab')
-      .find((el) => el.dataset['artifactId'] === previewArtifact.id)!
+    const serverTab = await findBoardStageItem(user, previewArtifact.id)
     expect(serverTab).toBeInTheDocument()
     await user.click(screen.getByRole('tab', { name: 'Board' }))
     expect(prefsStore.getStageRuntime(activeSnapshot.swarmId).playingArtifactId).toBeNull()
@@ -853,9 +850,8 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
     expect(stagePaneCss).toMatch(/\.panel\s*\{[^}]*min-height:\s*0/u)
     expect(stageTabCss).toMatch(/\.compactBar\s*\{[^}]*flex-wrap:\s*nowrap/u)
     expect(stageTabCss).toMatch(/\.compactTab\s*\{[^}]*min-height:\s*24px/u)
-    expect(boardRender.getByRole('tablist', { name: 'Staged artifacts' }).className).toContain(
-      'minW0',
-    )
+    expect(boardRender.getByTestId('swarm-stage-browser-toggle')).toBeInTheDocument()
+    expect(boardRender.queryByRole('tablist', { name: 'Staged artifacts' })).toBeNull()
 
     boardRender.unmount()
     prefsStore.dispose()
@@ -1248,6 +1244,10 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
       )
 
       const selectArtifactTab = async (artifactId: string): Promise<void> => {
+        if (screen.queryByTestId('swarm-stage-browser-toggle') !== null) {
+          await selectBoardStageItem(user, artifactId)
+          return
+        }
         const tab = hostRender
           .getAllByTestId('swarm-stage-artifact-tab')
           .find((el) => el.dataset['artifactId'] === artifactId)!
@@ -1483,21 +1483,20 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
       expect(screen.getByTestId('swarm-stage-path')).toHaveTextContent('http://localhost:4173/')
       expect(screen.getByTestId('swarm-stage-cite')).toBeInTheDocument()
 
-      await user.click(screen.getByTestId('swarm-stage-pip-expand'))
-      expect(pipWindow).toHaveAttribute('data-maximized', 'true')
-      expect(screen.getByTestId('swarm-stage-meta-bar')).toBeInTheDocument()
-
       await user.click(screen.getByTestId('swarm-stage-switcher-trigger'))
       expect(screen.getByTestId('swarm-stage-switcher-menu')).toBeInTheDocument()
       fireEvent.keyDown(document.body, { key: 'Escape' })
       expect(screen.queryByTestId('swarm-stage-switcher-menu')).toBeNull()
-      expect(pipWindow).toHaveAttribute('data-maximized', 'true')
 
       await user.click(screen.getByTestId('swarm-stage-switcher-trigger'))
       const items = screen.getAllByTestId('swarm-stage-switcher-item')
       expect(items).toHaveLength(4)
-      await user.click(items[0]!)
+      await user.click(items.find((el) => el.dataset['artifactId'] === stageData.htmlArtifact.id)!)
       expect(await screen.findByTestId('swarm-stage-path')).toHaveTextContent('dist/canvas.html')
+
+      await user.click(screen.getByTestId('swarm-stage-pip-expand'))
+      expect(pipWindow).toHaveAttribute('data-maximized', 'true')
+      expect(screen.getByTestId('swarm-stage-meta-bar')).toBeInTheDocument()
 
       const cite = screen.getByRole('button', { name: 'Cite' })
       cite.focus()

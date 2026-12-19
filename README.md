@@ -2,7 +2,7 @@
   <img src="docs/brand/swarmbeat-banner.svg" width="720" alt="SwarmBeat">
 </p>
 <p align="center"><strong>Parallel agents. One shared board.</strong></p>
-<p align="center">English · <a href="README.zh.md">简体中文</a> · <a href="#whats-new">What's new</a> · <a href="#install">Install</a> · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.2.0">v0.2.0</a></p>
+<p align="center">English · <a href="README.zh.md">简体中文</a> · <a href="#whats-new">What's new</a> · <a href="#install">Install</a> · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.2.1">v0.2.1</a></p>
 
 https://github.com/user-attachments/assets/0bbba479-922d-4fee-983b-d16badf683a2
 
@@ -16,28 +16,29 @@ Give SwarmBeat a goal with `/swarmit` in [DeepSeek Harness](https://github.com/d
 ## What's new
 
 <details open>
-<summary><strong>v0.2.0: Live Stage and prompt suggestions</strong></summary>
+<summary><strong>v0.2.1: Bounded Overview Reel, 3-layer Stage Browser, and discovery hardening</strong></summary>
 
-- Agents can push HTML/Canvas pages, 3D models (`.glb`, `.gltf`, `.obj`, `.stl`), SVGs, images, Markdown, Mermaid diagrams, CSV/TSV tables, JSON, PDFs, audio, and video to a floating PiP window or the **Stage** tab in the Swarm Board. Views reload automatically when files change.
-- Each format has read-only controls suited to it: orbit, wireframe, grid, background, and animation toggles for 3D; zoom, pan, source view, and SVG export for Mermaid; DSH's `MarkdownText` renderer with a source toggle and copy button; sortable, filterable CSV tables; a collapsible JSON tree; and a quick switcher in the Stage tab bar (`Esc` closes it).
-- Clicking **Cite** inserts a reference to the active file into the root composer without overwriting text you already typed or changing worker files mid-run.
-- While workers run, the coordinator or narrator can suggest a follow-up prompt in the root input bar. Press `Tab` (or click **Fill suggestion**) to fill it in, or keep typing to ignore it.
+- **Overview** replaces the flat text grid with a collapsible, single-row **Reel** shelf (`5` slots desktop, `2` narrow) that prioritizes explicit deliverables newest-first, falls back to per-directory round-robin representatives when none exist, renders lazy `16:10` visual thumbnails with calm fallback tiles, and shows an adaptive `+N` tail tile only when tracked items exceed available slots.
+- **Stage** adopts a 3-layer browser: a collapsible left rail (`All / Delivered`, search, kind chips, collapsed folder accordions, per-folder pagination, and a closeable overlay drawer on narrow panes), a calm breadcrumb bar with `index / total` and `‹ ›` stepping, and a docked bottom sibling filmstrip sharing identical sort order.
+- Compact PiP keeps a single-column layout and upgrades its switcher popover to searchable, filterable, directory-grouped rows with layered `Esc` dismissal. Missing explicit deliverables display a clear file-not-found canvas notice.
+- Passive file discovery now preserves explicit deliverable provenance across hot-reload refreshes, skips hidden dot-prefixed, reference, download, temporary, and placeholder/corrupt paths, gates passive additions on active swarm members, and automatically prunes deleted discovery entries and legacy passive-ignored noise on reload while keeping removed explicit deliverables flagged as missing.
+- **Overview** workstreams and **Hive** view now align on a `stopped` state and isolate prior-round `[done]` tags across `[reopened]` boundaries, so cancelled workers never display stale completion or fall back to `queued`.
 
 <p align="center">
-  <a href="docs/images/releases/v0.2.0/stage-showcase.webp"><img src="docs/images/releases/v0.2.0/stage-showcase.webp" width="100%" alt="Live Stage PiP spectrum, Tab filling a prompt suggestion, the maximized 3D synth HUD, and Cite appending a file reference to a draft"></a>
+  <a href="docs/images/releases/v0.2.1/stage-showcase.webp"><img src="docs/images/releases/v0.2.1/stage-showcase.webp" width="100%" alt="Bounded Overview Reel, wide 3-layer Stage Browser with sibling filmstrip, Delivered filter with missing-file notice, narrow drawer overlay, and compact PiP searchable switcher"></a>
 </p>
-<p align="center"><em>Live FFT canvas in PiP, Tab filling a suggestion, the maximized 3D synth viewer, and Cite appending to an existing draft.</em></p>
+<p align="center"><em>Bounded Overview Reel, wide Stage Browser with sibling filmstrip, Delivered filter, narrow overlay drawer, and compact PiP searchable switcher.</em></p>
 
 <details>
-<summary>More v0.2.0 views: Markdown, 3D HUD, Mermaid, and CSV (4 images)</summary>
+<summary>More v0.2.1 views: Reel, Stage Browser, Delivered filter, and PiP switcher (4 images)</summary>
 
 <p align="center">
-  <a href="docs/images/releases/v0.2.0/stage-markdown-preview.png"><img src="docs/images/releases/v0.2.0/stage-markdown-preview.png" width="48%" alt="Maximized Stage Markdown preview with a table, KaTeX math, and a TypeScript code block"></a>
-  <a href="docs/images/releases/v0.2.0/stage-3d-hud.png"><img src="docs/images/releases/v0.2.0/stage-3d-hud.png" width="48%" alt="Maximized Stage 3D synth console with floor grid and HUD controls"></a>
+  <a href="docs/images/releases/v0.2.1/reel-overview-shelf.png"><img src="docs/images/releases/v0.2.1/reel-overview-shelf.png" width="48%" alt="Overview tab with the bounded single-row Reel shelf and adaptive +84 tail tile"></a>
+  <a href="docs/images/releases/v0.2.1/stage-browser-wide.png"><img src="docs/images/releases/v0.2.1/stage-browser-wide.png" width="48%" alt="Wide 3-layer Stage Browser with left directory rail, breadcrumb top bar, preview canvas, and docked sibling filmstrip"></a>
 </p>
 <p align="center">
-  <a href="docs/images/releases/v0.2.0/stage-mermaid-interactive.png"><img src="docs/images/releases/v0.2.0/stage-mermaid-interactive.png" width="48%" alt="Dark-mode Mermaid pipeline diagram with zoom, source toggle, and SVG export"></a>
-  <a href="docs/images/releases/v0.2.0/stage-csv-table.png"><img src="docs/images/releases/v0.2.0/stage-csv-table.png" width="48%" alt="DSP benchmark CSV table sorted by latency in Stage"></a>
+  <a href="docs/images/releases/v0.2.1/stage-delivered-filter.png"><img src="docs/images/releases/v0.2.1/stage-delivered-filter.png" width="48%" alt="Stage Browser filtered to Delivered items showing all 6 explicit deliverables and an explicit missing-file notice"></a>
+  <a href="docs/images/releases/v0.2.1/stage-pip-switcher.png"><img src="docs/images/releases/v0.2.1/stage-pip-switcher.png" width="48%" alt="Compact PiP Stage window with the open searchable, filterable, directory-grouped switcher popover"></a>
 </p>
 
 </details>
@@ -45,8 +46,9 @@ Give SwarmBeat a goal with `/swarmit` in [DeepSeek Harness](https://github.com/d
 </details>
 
 <details>
-<summary><strong>Earlier versions (v0.1.x): Board, Hive, Mentions, Overview, Settings, and Neon Synth Studio (8 views)</strong></summary>
+<summary><strong>Earlier versions (v0.2.0 and v0.1.x): Live Stage, Board, Hive, Mentions, Overview, Settings, and Neon Synth Studio (8 views)</strong></summary>
 
+- [v0.2.0](docs/releases.md#v020): Live Stage floating PiP and **Stage** tab with read-only viewers for HTML/Canvas, 3D (`three`), Mermaid, Markdown (`MarkdownText`), CSV/TSV, JSON, PDF, and media; **Cite** draft appending; and `Tab`-fillable coordinator/narrator prompt suggestions.
 - [v0.1.9](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.9): collapsible Overview milestones, a single-row Swarm summary in the Session Panel, staggered dual-ring Graph layout, workspace cleanup fixes, and DSH `0.3.0-rc.4` support.
 - [v0.1.8](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.8): mouse-wheel zoom and pan on the Graph canvas, larger bee role avatars, and the six-view `dsh-market` gallery.
 - [v0.1.7](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.7): per-agent token usage and cache hit rate in Overview, a viewport-clamped settings popover, and the Neon Synth Studio demo.
@@ -86,7 +88,7 @@ Use the DSH version bundled with Desktop, or check `dsh --version` for Web. Swar
 <details>
 <summary>Test coverage and non-GUI profiles (6)</summary>
 
-The Linux x64 development runs covered collaboration, restart, reopen, and removal with a local scripted model. Desktop used source-built Electron apps. See the [release notes](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.2.0) for the downloadable archive's macOS, Windows, and Linux results. Desktop tests cover development builds only.
+The Linux x64 development runs covered collaboration, restart, reopen, and removal with a local scripted model. Desktop used source-built Electron apps. See the [release notes](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.2.1) for the downloadable archive's macOS, Windows, and Linux results. Desktop tests cover development builds only.
 
 `headless`, `acp`, `sdk`, `sdk-minimal`, `sdk-preset`, and a custom base profile passed installation, core loading, and removal on `0.3.0-rc.4` (6 non-GUI runs on the verified anchor host). These checks leave collaboration idle. A text channel may send `/swarmit` straight to the model. [View the service matrix](docs/profile-matrix.md).
 
@@ -113,7 +115,7 @@ Install directly in DSH Desktop or DSH Web (`dsh web`) without using a terminal:
 3. Verify `dsh-swarmbeat` and the version, then choose **Enable now**.
 4. Restart if prompted. Desktop's `desktop` profile is separate from Web.
 
-> Within 24 hours of a new release, pnpm's release-age check may skip unpinned tags. Use `dsh-swarmbeat@0.2.0` explicitly during that window.
+> Within 24 hours of a new release, pnpm's release-age check may skip unpinned tags. Use `dsh-swarmbeat@0.2.1` explicitly during that window.
 
 ### CLI (Web and Desktop)
 
@@ -137,19 +139,19 @@ dsh plugin --profile desktop add dsh-swarmbeat
 <details>
 <summary>Install from GitHub Release archive (.tgz + SHA-256)</summary>
 
-Download [dsh-swarmbeat-0.2.0.tgz](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.2.0/dsh-swarmbeat-0.2.0.tgz) and [dsh-swarmbeat-0.2.0.tgz.sha256](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.2.0/dsh-swarmbeat-0.2.0.tgz.sha256) into the same directory. The `.tgz` contains the built plugin. GitHub's automatic source archives require a build.
+Download [dsh-swarmbeat-0.2.1.tgz](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.2.1/dsh-swarmbeat-0.2.1.tgz) and [dsh-swarmbeat-0.2.1.tgz.sha256](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.2.1/dsh-swarmbeat-0.2.1.tgz.sha256) into the same directory. The `.tgz` contains the built plugin. GitHub's automatic source archives require a build.
 
 From that directory, verify the checksum before installing. On macOS or Linux with `shasum`, expect `OK`.
 
 ```sh
-shasum -a 256 -c dsh-swarmbeat-0.2.0.tgz.sha256
-ARCHIVE="$PWD/dsh-swarmbeat-0.2.0.tgz"
+shasum -a 256 -c dsh-swarmbeat-0.2.1.tgz.sha256
+ARCHIVE="$PWD/dsh-swarmbeat-0.2.1.tgz"
 ```
 
 On Windows, run this in PowerShell. Continue only if the check finishes without an error.
 
 ```powershell
-$ARCHIVE = (Resolve-Path .\dsh-swarmbeat-0.2.0.tgz).Path
+$ARCHIVE = (Resolve-Path .\dsh-swarmbeat-0.2.1.tgz).Path
 $expected = (Get-Content "$ARCHIVE.sha256" -Raw).Split(' ')[0]
 if ((Get-FileHash $ARCHIVE -Algorithm SHA256).Hash -ne $expected) { throw 'SHA-256 mismatch' }
 ```
@@ -176,7 +178,7 @@ pnpm install --frozen-lockfile --ignore-scripts
 pnpm run build
 pack_dir="$(mktemp -d)"
 pnpm pack --ignore-scripts --pack-destination "$pack_dir"
-ARCHIVE="$pack_dir/dsh-swarmbeat-0.2.0.tgz"
+ARCHIVE="$pack_dir/dsh-swarmbeat-0.2.1.tgz"
 printf '%s\n' "$ARCHIVE"
 ```
 
@@ -248,7 +250,7 @@ With the default data directory and `DSH_HOME` set, board messages, member state
 
 - Missing command: check the DSH version, profile, plugin status, and that you are in a root session, then restart and check the slash menu. Old `/agy-swarm` and deprecated `/beat` badges still open history; use `/swarmit` for new work.
 - Missing panel: check that the first worker has started and the round is still active. Click the command badge to open history, retry a failed sync, or reload the client.
-- Failed install: confirm the host can reach the npm registry (or read the local archive). Within 24 hours of a new release, pass `dsh-swarmbeat@0.2.0` explicitly. For Desktop initialization errors, open the app once, quit it, and check which CLI you are using. See [source and build requirements](docs/agents/install-sources.md).
+- Failed install: confirm the host can reach the npm registry (or read the local archive). Within 24 hours of a new release, pass `dsh-swarmbeat@0.2.1` explicitly. For Desktop initialization errors, open the app once, quit it, and check which CLI you are using. See [source and build requirements](docs/agents/install-sources.md).
 
 To pause use, disable SwarmBeat in **Plugins**. To remove it, choose **Uninstall** in that profile. Or stop Web or fully quit Desktop and run only the matching CLI command. Restart and confirm ordinary chat still works and the slash command is gone.
 

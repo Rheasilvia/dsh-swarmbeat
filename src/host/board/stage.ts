@@ -4,6 +4,8 @@ import { z } from 'zod'
 import { inspectWorkspaceFile, isSamePath, writeJsonAtomic } from '@host/platform'
 import {
   defaultStageArtifactTitle,
+  isExplicitStageArtifact,
+  isPassiveIgnoredStageTarget,
   memberWorkspacesOf,
   StageArtifactViewSchema,
   SWARM_TITLE_MAX_CHARS,
@@ -23,6 +25,7 @@ const StageManifestSchema = z.object({
 
 export interface UpsertStageArtifactInput {
   readonly source?: StageArtifactSource
+  readonly explicit?: boolean
   readonly member: string
   readonly workspaceMode: SwarmWorkspaceMode
   readonly dedupeKey: string
@@ -111,13 +114,31 @@ function isArtifactReleased(
   if (workspaceRoot.trim().length === 0) {
     return true
   }
-  const excludeDirs =
-    boardDir !== undefined && !isSamePath(workspaceRoot, boardDir) ? [boardDir] : []
   return (
     inspectWorkspaceFile(workspaceRoot, artifact.target, {
-      excludeDirs,
+      excludeDirs: excludeDirsForRoot(workspaceRoot, boardDir),
     }).kind !== 'file'
   )
+}
+
+function withoutFileMissing(item: StageArtifactView): StageArtifactView {
+  const copy = { ...item }
+  Reflect.deleteProperty(copy, 'fileMissing')
+  return copy
+}
+
+function withoutExplicitAndMissing(item: StageArtifactView): StageArtifactView {
+  const copy = { ...item }
+  Reflect.deleteProperty(copy, 'fileMissing')
+  Reflect.deleteProperty(copy, 'explicit')
+  return copy
+}
+
+function excludeDirsForRoot(
+  workspaceRoot: string,
+  boardDir: string | undefined,
+): readonly string[] {
+  return boardDir !== undefined && !isSamePath(workspaceRoot, boardDir) ? [boardDir] : []
 }
 
 function applyArtifactReleaseFlags(
@@ -133,6 +154,62 @@ function applyArtifactReleaseFlags(
     changed = true
     return { ...item, workspaceReleased: released }
   })
+  return { artifacts, changed }
+}
+
+function reconcileInheritArtifact(
+  item: StageArtifactView,
+  workspaceRoot: string,
+  excludeDirs: readonly string[],
+): { readonly artifact: StageArtifactView | null; readonly changed: boolean } {
+  const inspected = inspectWorkspaceFile(workspaceRoot, item.target, { excludeDirs })
+  if (inspected.kind === 'missing') {
+    if (!isExplicitStageArtifact(item)) return { artifact: null, changed: true }
+    if (item.fileMissing === true) return { artifact: item, changed: false }
+    return { artifact: { ...item, fileMissing: true }, changed: true }
+  }
+  if (inspected.kind === 'file' && item.fileMissing === true) {
+    return { artifact: withoutFileMissing(item), changed: true }
+  }
+  return { artifact: item, changed: false }
+}
+
+function reconcileArtifactDiskState(
+  items: readonly StageArtifactView[],
+  workspaceRoot: string,
+  membersMap: ReadonlyMap<string, MutableMemberRecord>,
+  boardDir: string | undefined,
+  options: { readonly includeIsolatedRelease?: boolean } = {},
+): { readonly artifacts: StageArtifactView[]; readonly changed: boolean } {
+  const includeIsolatedRelease = options.includeIsolatedRelease !== false
+  const canInspectInheritRoot = isExistingDirectory(workspaceRoot)
+  const excludeDirs = canInspectInheritRoot ? excludeDirsForRoot(workspaceRoot, boardDir) : []
+  let changed = false
+  const artifacts: StageArtifactView[] = []
+  for (const item of items) {
+    if (item.kind === 'localhost') {
+      const next =
+        includeIsolatedRelease && item.workspaceReleased
+          ? { ...item, workspaceReleased: false }
+          : item
+      if (next !== item) changed = true
+      artifacts.push(next)
+    } else if (!isExplicitStageArtifact(item) && isPassiveIgnoredStageTarget(item.target)) {
+      changed = true
+    } else if (item.workspaceMode === 'inherit' && canInspectInheritRoot) {
+      const res = reconcileInheritArtifact(item, workspaceRoot, excludeDirs)
+      if (res.changed) changed = true
+      if (res.artifact !== null) artifacts.push(res.artifact)
+    } else if (item.workspaceMode === 'inherit' || !includeIsolatedRelease) {
+      artifacts.push(item)
+    } else {
+      const released = isArtifactReleased(item, workspaceRoot, membersMap, boardDir)
+      if (released !== item.workspaceReleased) changed = true
+      artifacts.push(
+        released === item.workspaceReleased ? item : { ...item, workspaceReleased: released },
+      )
+    }
+  }
   return { artifacts, changed }
 }
 
@@ -156,7 +233,18 @@ export class BoardStageStore {
     this.getHead = options.getHead
     this.getMembersMap = options.getMembersMap
     this.onStage = options.onStage
-    this.artifacts = loadArtifactsFromDisk(this.stageFile)
+    const loaded = loadArtifactsFromDisk(this.stageFile)
+    const reconciled = reconcileArtifactDiskState(
+      loaded,
+      this.workspaceRoot,
+      this.getMembersMap(),
+      this.boardDir,
+      { includeIsolatedRelease: false },
+    )
+    this.artifacts = reconciled.artifacts
+    if (!this.readOnly && reconciled.changed) {
+      this.persist()
+    }
   }
 
   artifact(id: string): StageArtifactView | null {
@@ -194,8 +282,10 @@ export class BoardStageStore {
 
     if (existingIndex >= 0) {
       const prev = this.artifacts[existingIndex]!
+      const nextExplicit =
+        input.explicit === true || source === 'publish' || isExplicitStageArtifact(prev)
       saved = {
-        ...prev,
+        ...withoutExplicitAndMissing(prev),
         source,
         member: source === 'publish' ? input.member : prev.member,
         workspaceMode: input.workspaceMode,
@@ -206,16 +296,20 @@ export class BoardStageStore {
         seq,
         updatedAt,
         workspaceReleased: false,
+        ...(nextExplicit ? { explicit: true } : {}),
       }
       this.artifacts = this.artifacts.map((item, idx) => (idx === existingIndex ? saved : item))
     } else {
       const id = `art-${randomUUID().slice(0, 8)}`
+      const resolvedSource = source === 'refresh' ? 'discovery' : source
+      const nextExplicit = input.explicit === true || resolvedSource === 'publish'
       const fallbackTitle = normalizeStageTitle(
         defaultStageArtifactTitle(input.target, input.kind === 'localhost'),
       )
       saved = {
         id,
-        source: source === 'refresh' ? 'discovery' : source,
+        source: resolvedSource,
+        ...(nextExplicit ? { explicit: true } : {}),
         dedupeKey: input.dedupeKey,
         member: input.member,
         workspaceMode: input.workspaceMode,
@@ -236,8 +330,41 @@ export class BoardStageStore {
     return { artifact: saved, snapshot }
   }
 
+  promoteExplicit(dedupeKey: string): boolean {
+    if (this.readOnly) return false
+    const index = this.artifacts.findIndex((item) => item.dedupeKey === dedupeKey)
+    if (index < 0 || isExplicitStageArtifact(this.artifacts[index]!)) return false
+    const updated: StageArtifactView = { ...this.artifacts[index]!, explicit: true }
+    this.artifacts = this.artifacts.map((entry, idx) => (idx === index ? updated : entry))
+    this.persist()
+    this.onStage(this.snapshot())
+    return true
+  }
+
+  handleTargetMissing(dedupeKey: string): boolean {
+    if (this.readOnly) return false
+    const index = this.artifacts.findIndex((item) => item.dedupeKey === dedupeKey)
+    if (index < 0) return false
+    const item = this.artifacts[index]!
+    if (item.kind === 'localhost' || item.workspaceMode !== 'inherit' || item.workspaceReleased) {
+      return false
+    }
+    if (!isExplicitStageArtifact(item)) {
+      this.artifacts = this.artifacts.filter((_, idx) => idx !== index)
+      this.persist()
+      this.onStage(this.snapshot())
+      return true
+    }
+    if (item.fileMissing === true) return false
+    const updated: StageArtifactView = { ...item, fileMissing: true }
+    this.artifacts = this.artifacts.map((entry, idx) => (idx === index ? updated : entry))
+    this.persist()
+    this.onStage(this.snapshot())
+    return true
+  }
+
   refreshReleaseState(): boolean {
-    const { artifacts, changed } = applyArtifactReleaseFlags(
+    const { artifacts, changed } = reconcileArtifactDiskState(
       this.artifacts,
       this.workspaceRoot,
       this.getMembersMap(),

@@ -5,6 +5,22 @@
   gap: 8px;
 }
 
+.root {
+  position: relative;
+}
+
+.browserLayout {
+  flex: 1 1 auto;
+  min-height: 0;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.mainCol {
+  gap: 8px;
+  min-height: 0;
+}
+
 .bar {
   justify-content: space-between;
   gap: 8px;

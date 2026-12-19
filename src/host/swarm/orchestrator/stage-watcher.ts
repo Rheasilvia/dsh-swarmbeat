@@ -8,6 +8,7 @@ import {
   deriveMemberState,
   getRoleCapabilities,
   inferStageArtifactKind,
+  isExplicitStageArtifact,
   isPassiveWatchStageKind,
   memberWorkspacesOf,
   normalizeStageRelativePath,
@@ -20,6 +21,7 @@ import { memberWorkspaceIdOf, tryLstat, tryStat } from './stage-action.ts'
 import {
   directoryDepthOf,
   fingerprintsEqual,
+  hasActiveStageMember,
   isAllowedWatchTarget,
   isIgnoredWatchPath,
   MAX_WATCH_WALK_DEPTH,
@@ -52,7 +54,7 @@ export class StageWorkspaceWatcher {
   private readonly logger: WakeLogger | undefined
   private readonly isClosed: () => boolean
   private readonly entries = new Map<string, WatchedWorkspaceEntry>()
-  private readonly lastSeenArtifactRevisions = new Map<string, number>()
+  private readonly lastSeenArtifactRevisions = new Map<string, string>()
   private internalUpsert = false
   private closed = false
 
@@ -119,9 +121,9 @@ export class StageWorkspaceWatcher {
     if (this.closed || this.isClosed()) return
     const changedArtifacts: StageArtifactView[] = []
     for (const artifact of snapshot.artifacts) {
-      const prevRev = this.lastSeenArtifactRevisions.get(artifact.id)
-      if (prevRev === artifact.revision) continue
-      this.lastSeenArtifactRevisions.set(artifact.id, artifact.revision)
+      const marker = `${String(artifact.revision)}:${isExplicitStageArtifact(artifact) ? '1' : '0'}`
+      if (this.lastSeenArtifactRevisions.get(artifact.id) === marker) continue
+      this.lastSeenArtifactRevisions.set(artifact.id, marker)
       changedArtifacts.push(artifact)
     }
     if (this.internalUpsert) return
@@ -131,11 +133,9 @@ export class StageWorkspaceWatcher {
       const targetWorkspaceId = memberWorkspaceIdOf(artifact.member, artifact.workspaceMode)
       for (const entry of this.entries.values()) {
         if (entry.workspaceId !== targetWorkspaceId) continue
-        entry.explicitTargets.add(artifact.target)
+        if (isExplicitStageArtifact(artifact)) entry.explicitTargets.add(artifact.target)
         const excludeDirs = entry.ignoreBoardDir ? [this.boardDir] : []
-        const inspected = inspectWorkspaceFile(entry.path, artifact.target, {
-          excludeDirs,
-        })
+        const inspected = inspectWorkspaceFile(entry.path, artifact.target, { excludeDirs })
         if (inspected.kind !== 'file' || inspected.size <= 0) continue
         const fileStat = tryStat(inspected.path)
         if (fileStat === null || !fileStat.isFile()) continue
@@ -233,11 +233,11 @@ export class StageWorkspaceWatcher {
       return
     }
     const fullPath = resolve(entry.path, relPosix)
-    if (isIgnoredWatchPath(entry, relPosix, fullPath)) return
-
     const lstat = tryLstat(fullPath)
     if (lstat !== null && lstat.isSymbolicLink()) return
-    if (lstat !== null && lstat.isDirectory()) {
+    const isDir = lstat !== null && lstat.isDirectory()
+    if (isIgnoredWatchPath(entry, relPosix, fullPath, isDir)) return
+    if (isDir) {
       if (
         directoryDepthOf(relPosix, true) <= MAX_WATCH_WALK_DEPTH &&
         isPathWithin(entry.path, fullPath)
@@ -287,6 +287,13 @@ export class StageWorkspaceWatcher {
     entry.scanTimers.set(targetDir, timer)
   }
 
+  private reportTargetMissing(entry: WatchedWorkspaceEntry, relPath: string): void {
+    if (entry.workspaceMode !== 'inherit') return
+    const excludeDirs = entry.ignoreBoardDir ? [this.boardDir] : []
+    if (inspectWorkspaceFile(entry.path, relPath, { excludeDirs }).kind !== 'missing') return
+    this.board.handleStageTargetMissing(createStageArtifactDedupeKey(entry.workspaceId, relPath))
+  }
+
   private async runDirectoryScan(entry: WatchedWorkspaceEntry, dirPath: string): Promise<void> {
     if (this.closed || entry.closed || this.isClosed() || this.board.finished) return
     entry.inFlightScans.add(dirPath)
@@ -296,6 +303,7 @@ export class StageWorkspaceWatcher {
         dirPath,
         () => this.closed || entry.closed || this.isClosed() || this.board.finished,
         (relPath) => this.scheduleFileSettle(entry, relPath),
+        (relPath) => this.reportTargetMissing(entry, relPath),
       )
     } catch (error: unknown) {
       this.logWarn(`stage watcher directory scan failed for ${entry.workspaceId}`, error)
@@ -330,29 +338,21 @@ export class StageWorkspaceWatcher {
       const fullPath = resolve(entry.path, relPath)
       if (isIgnoredWatchPath(entry, relPath, fullPath)) return
       const kind = inferStageArtifactKind(relPath, false)
-      if (
-        kind === null ||
-        (!isPassiveWatchStageKind(kind) && !entry.explicitTargets.has(relPath))
-      ) {
-        return
-      }
-      if (
-        !entry.explicitTargets.has(relPath) &&
-        directoryDepthOf(relPath, false) > MAX_WATCH_WALK_DEPTH
-      ) {
-        return
-      }
-
+      const isExplicit = entry.explicitTargets.has(relPath)
+      if (kind === null || (!isPassiveWatchStageKind(kind) && !isExplicit)) return
+      if (!isExplicit && directoryDepthOf(relPath, false) > MAX_WATCH_WALK_DEPTH) return
       const excludeDirs = entry.ignoreBoardDir ? [this.boardDir] : []
-      const inspected = inspectWorkspaceFile(entry.path, relPath, {
-        excludeDirs,
-      })
+      const inspected = inspectWorkspaceFile(entry.path, relPath, { excludeDirs })
       if (inspected.kind === 'missing') {
         entry.knownStats.delete(relPath)
+        if (entry.workspaceMode === 'inherit') {
+          this.board.handleStageTargetMissing(
+            createStageArtifactDedupeKey(entry.workspaceId, relPath),
+          )
+        }
         return
       }
       if (inspected.kind !== 'file' || inspected.size <= 0) return
-
       const fileStat = tryStat(inspected.path)
       if (fileStat === null || !fileStat.isFile()) return
       const nextFingerprint = toFingerprint(fileStat)
@@ -361,6 +361,7 @@ export class StageWorkspaceWatcher {
         return
       }
       entry.knownStats.set(relPath, nextFingerprint)
+      if (!isExplicit && !hasActiveStageMember(this.board)) return
 
       const member = entry.memberName ?? resolveInheritMemberName(this.board)
       this.internalUpsert = true

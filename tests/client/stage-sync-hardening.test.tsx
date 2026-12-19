@@ -314,10 +314,8 @@ describe('v0.2.0 Client Hardening: SSE pool, single-mount Stage, keystroke perf,
     })
 
     await waitFor(() => {
-      const slowTab = screen
-        .getAllByTestId('swarm-stage-artifact-tab')
-        .find((el) => el.dataset['artifactId'] === 'art-slow')
-      expect(slowTab).toHaveAttribute('aria-selected', 'true')
+      const activeTab = screen.getByTestId('swarm-stage-artifact-tab')
+      expect(activeTab).toHaveAttribute('data-artifact-id', 'art-slow')
     })
     expect(prefsStore.getStageRuntime('swarm-remount').lastArtifactFocusNonce).toBe(1)
     const refresh = { ...artSlow, source: 'refresh' as const, revision: 12, title: 'HEAD v6' }

@@ -1,6 +1,6 @@
 import { STAGE_ARTIFACT_KINDS } from './constants.ts'
 import { isAllowedStageLoopbackUrl, normalizeStageLoopbackUrl } from './stage-url.ts'
-import type { StageArtifactKind } from './types.ts'
+import type { StageArtifactKind, StageArtifactView } from './types.ts'
 
 const WINDOWS_DRIVE_PATTERN = /^[a-zA-Z]:/u
 const URL_SCHEME_PATTERN = /^[a-zA-Z][a-zA-Z0-9+.-]*:/u
@@ -44,8 +44,41 @@ const PASSIVE_WATCH_STAGE_KINDS = new Set<StageArtifactKind>([
   'html',
 ])
 
+const PASSIVE_IGNORED_DIR_SEGMENTS = new Set([
+  'tmp',
+  'temp',
+  'reference',
+  'references',
+  'download',
+  'downloads',
+])
+
+const PASSIVE_IGNORED_TERMS = ['placeholder', 'corrupt'] as const
+
 export function isPassiveWatchStageKind(kind: StageArtifactKind | null): boolean {
   return kind !== null && PASSIVE_WATCH_STAGE_KINDS.has(kind)
+}
+
+export function isPassiveIgnoredStageTarget(relPosix: string, isDirectory = false): boolean {
+  if (relPosix.length === 0) return false
+  const segments = relPosix
+    .replaceAll('\\', '/')
+    .split('/')
+    .filter((segment) => segment.length > 0 && segment !== '.')
+  if (segments.length === 0) return false
+  const dirSegments = isDirectory ? segments : segments.slice(0, -1)
+  for (const segment of dirSegments) {
+    if (segment.startsWith('.')) return true
+    const lowerDir = segment.toLowerCase()
+    if (PASSIVE_IGNORED_DIR_SEGMENTS.has(lowerDir)) return true
+    if (lowerDir.endsWith('_tmp') || lowerDir.endsWith('-tmp')) return true
+    if (PASSIVE_IGNORED_TERMS.some((term) => lowerDir.includes(term))) return true
+  }
+  if (isDirectory) return false
+  const fileName = segments[segments.length - 1] ?? ''
+  if (fileName.startsWith('.')) return true
+  const lowerName = fileName.toLowerCase()
+  return PASSIVE_IGNORED_TERMS.some((term) => lowerName.includes(term))
 }
 
 export function normalizeStageRelativePath(rawPath: string): string {
@@ -126,6 +159,14 @@ export function formatStageRevision(revision: number): string {
 
 export function isStageArtifactKind(value: unknown): value is StageArtifactKind {
   return typeof value === 'string' && (STAGE_ARTIFACT_KINDS as readonly string[]).includes(value)
+}
+
+export function isExplicitStageArtifact(
+  artifact: Pick<StageArtifactView, 'explicit' | 'source'>,
+): boolean {
+  return (
+    artifact.explicit === true || (artifact.explicit === undefined && artifact.source === 'publish')
+  )
 }
 
 export { isAllowedStageLoopbackUrl, normalizeStageLoopbackUrl }

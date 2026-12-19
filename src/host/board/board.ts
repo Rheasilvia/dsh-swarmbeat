@@ -365,6 +365,14 @@ export class Board {
     return this.stageStore.refreshReleaseState()
   }
 
+  handleStageTargetMissing(dedupeKey: string): boolean {
+    return this.stageStore.handleTargetMissing(dedupeKey)
+  }
+
+  promoteStageArtifactExplicit(dedupeKey: string): boolean {
+    return this.stageStore.promoteExplicit(dedupeKey)
+  }
+
   close(): void {
     fsStore.releaseMountedBoard(this.mountKey, this)
     this.emitter.removeAllListeners()
