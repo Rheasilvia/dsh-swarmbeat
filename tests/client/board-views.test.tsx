@@ -3287,4 +3287,354 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
     expect(within(wsRegion).getByText('failed')).toBeInTheDocument()
     expect(within(wsRegion).queryByText('active')).toBeNull()
   })
+
+  it('derives stopped for cancelled Round-2 workers without bleeding prior-round [done] across [reopened]', async () => {
+    const baseMember = {
+      ...SWARM_SCENARIO_FIXTURES.default.snapshot.members[0]!,
+      paused: false,
+      killed: false,
+      finished: false,
+      channels: [],
+      home_channel: 'main',
+    }
+    const members: readonly SwarmMemberView[] = [
+      { ...baseMember, name: 'coordinator', role: 'coordinator', state: 'waiting', finished: true },
+      { ...baseMember, name: 'finisher', role: 'worker', state: 'stopped', status: 'stopped' },
+      { ...baseMember, name: 'stage-maker', role: 'worker', state: 'stopped', status: 'stopped' },
+      { ...baseMember, name: 'verifier', role: 'worker', state: 'stopped', status: 'stopped' },
+    ]
+    const round2Messages: readonly DecoratedBoardMessage[] = [
+      {
+        seq: 18,
+        agent: 'finisher',
+        text: '@coordinator [done] Round 1 complete.',
+        time: '2026-12-19T11:21:15.000Z',
+        channel: 'main',
+        mentions: ['coordinator'],
+      },
+      {
+        seq: 19,
+        agent: 'stage-maker',
+        text: '@coordinator [done] Round 1 stage ready.',
+        time: '2026-12-19T11:28:42.000Z',
+        channel: 'main',
+        mentions: ['coordinator'],
+      },
+      {
+        seq: 20,
+        agent: 'verifier',
+        text: '@coordinator [done] Round 1 verified.',
+        time: '2026-12-19T11:30:54.000Z',
+        channel: 'main',
+        mentions: ['coordinator'],
+      },
+      {
+        seq: 22,
+        agent: 'system',
+        text: '[reopened] Starting a new swarm round on this board.',
+        time: '2026-12-19T12:07:03.000Z',
+        channel: 'main',
+        mentions: [],
+      },
+      {
+        seq: 40,
+        agent: 'verifier',
+        text: '@finisher Candidate passed intermediate checks.',
+        time: '2026-12-19T12:30:35.000Z',
+        channel: 'main',
+        mentions: ['finisher'],
+      },
+      {
+        seq: 45,
+        agent: 'coordinator',
+        text: '[done] Cancelled by user.',
+        time: '2026-12-19T12:38:06.000Z',
+        channel: 'main',
+        mentions: [],
+      },
+    ]
+    const cancelledSnapshot: SwarmProjectionSnapshot = {
+      ...SWARM_SCENARIO_FIXTURES.default.snapshot,
+      swarmId: 's-round2-cancelled',
+      title: 'Atelier Cancel Repro',
+      head: 45,
+      round_start_seq: 22,
+      finished: true,
+      counts: { members: 4, live: 4, waiting: 1, working: 0, killed: 0 },
+      members,
+    }
+
+    const { container, rerender } = render(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: cancelledSnapshot,
+          messages: round2Messages,
+          graph: { nodes: [], edges: [] },
+          overview: { status: 'empty' },
+        })}
+        initialTab="overview"
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    const wsEn = screen.getByRole('region', { name: 'Workstreams' })
+    const pillFor = (region: HTMLElement, worker: string) =>
+      within(region)
+        .getByText(`@${worker}`, { selector: 'strong' })
+        .closest('article')!
+        .querySelector('[data-state]')
+    for (const worker of ['finisher', 'stage-maker', 'verifier']) {
+      const pill = pillFor(wsEn, worker)
+      expect(pill).toHaveAttribute('data-state', 'stopped')
+      expect(pill).toHaveTextContent('stopped')
+    }
+    expect(within(wsEn).queryByText('queued')).toBeNull()
+    expect(within(wsEn).queryByText('done')).toBeNull()
+    await expectNoA11yViolations(container)
+
+    rerender(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: cancelledSnapshot,
+          messages: round2Messages,
+          graph: { nodes: [], edges: [] },
+          overview: { status: 'empty' },
+        })}
+        initialTab="overview"
+        t={createClientTranslator('zh')}
+      />,
+    )
+    const wsZh = screen.getByRole('region', { name: '工作流进度' })
+    expect(within(wsZh).getAllByText('已停止')).toHaveLength(3)
+
+    const { round_start_seq: _omitted, ...snapshotWithoutRoundStart } = cancelledSnapshot
+    const round1Messages = round2Messages.slice(0, 3)
+    rerender(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: {
+            ...snapshotWithoutRoundStart,
+            swarmId: 's-round1-done',
+            head: 21,
+            finished: true,
+          },
+          messages: round1Messages,
+          graph: { nodes: [], edges: [] },
+          overview: { status: 'empty' },
+        })}
+        initialTab="overview"
+        t={createClientTranslator('en')}
+      />,
+    )
+    const wsRound1 = screen.getByRole('region', { name: 'Workstreams' })
+    for (const worker of ['finisher', 'stage-maker', 'verifier']) {
+      expect(pillFor(wsRound1, worker)).toHaveAttribute('data-state', 'done')
+    }
+
+    const midRound2Members: readonly SwarmMemberView[] = [
+      {
+        ...baseMember,
+        name: 'coordinator',
+        role: 'coordinator',
+        state: 'working',
+        finished: false,
+      },
+      { ...baseMember, name: 'finisher', role: 'worker', state: 'waiting', status: 'waiting' },
+      { ...baseMember, name: 'stage-maker', role: 'worker', state: 'stopped', status: 'stopped' },
+    ]
+    const midRound2Messages = round2Messages.slice(0, 4)
+    rerender(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: {
+            ...cancelledSnapshot,
+            swarmId: 's-round2-mid',
+            head: 22,
+            round_start_seq: 22,
+            finished: false,
+            members: midRound2Members,
+          },
+          messages: midRound2Messages,
+          graph: { nodes: [], edges: [] },
+          overview: { status: 'empty' },
+        })}
+        initialTab="overview"
+        t={createClientTranslator('en')}
+      />,
+    )
+    const wsMid = screen.getByRole('region', { name: 'Workstreams' })
+    expect(pillFor(wsMid, 'finisher')).toHaveAttribute('data-state', 'queued')
+    expect(pillFor(wsMid, 'stage-maker')).toHaveAttribute('data-state', 'stopped')
+
+    rerender(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: {
+            ...snapshotWithoutRoundStart,
+            swarmId: 's-round2-inferred',
+            head: 22,
+            finished: false,
+            members: midRound2Members,
+          },
+          messages: midRound2Messages,
+          graph: { nodes: [], edges: [] },
+          overview: { status: 'empty' },
+        })}
+        initialTab="overview"
+        t={createClientTranslator('en')}
+      />,
+    )
+    const wsInferred = screen.getByRole('region', { name: 'Workstreams' })
+    expect(pillFor(wsInferred, 'finisher')).toHaveAttribute('data-state', 'queued')
+    expect(pillFor(wsInferred, 'stage-maker')).toHaveAttribute('data-state', 'stopped')
+  })
+
+  it('reconciles lagging and prior-round Narrator workstreams to stopped for unfinished stopped owners', () => {
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const baseMember = {
+      ...base.snapshot.members[0]!,
+      paused: false,
+      killed: false,
+      finished: false,
+      channels: [],
+      home_channel: 'main',
+    }
+    const members: readonly SwarmMemberView[] = [
+      { ...baseMember, name: 'coordinator', role: 'coordinator', state: 'waiting', finished: true },
+      { ...baseMember, name: 'api', role: 'worker', state: 'stopped', status: 'stopped' },
+      { ...baseMember, name: 'verifier', role: 'worker', state: 'stopped', status: 'stopped' },
+      { ...baseMember, name: 'qa', role: 'worker', state: 'stopped', status: 'stopped' },
+      { ...baseMember, name: 'finisher', role: 'worker', state: 'stopped', status: 'stopped' },
+    ]
+    const messages: readonly DecoratedBoardMessage[] = [
+      {
+        seq: 18,
+        agent: 'finisher',
+        text: '@coordinator [done] Round 1 complete.',
+        time: '2026-12-19T11:21:15.000Z',
+        channel: 'main',
+        mentions: ['coordinator'],
+      },
+      {
+        seq: 22,
+        agent: 'system',
+        text: '[reopened] Starting a new swarm round on this board.',
+        time: '2026-12-19T12:07:03.000Z',
+        channel: 'main',
+        mentions: [],
+      },
+      {
+        seq: 30,
+        agent: 'api',
+        text: '@coordinator [done] Round 2 API finished.',
+        time: '2026-12-19T12:15:00.000Z',
+        channel: 'main',
+        mentions: ['coordinator'],
+      },
+      {
+        seq: 40,
+        agent: 'verifier',
+        text: '@api Intermediate verification note.',
+        time: '2026-12-19T12:30:35.000Z',
+        channel: 'main',
+        mentions: ['api'],
+      },
+      {
+        seq: 45,
+        agent: 'coordinator',
+        text: '[done] Cancelled.',
+        time: '2026-12-19T12:38:06.000Z',
+        channel: 'main',
+        mentions: [],
+      },
+    ]
+    const finishedSnapshot: SwarmProjectionSnapshot = {
+      ...base.snapshot,
+      swarmId: 's-reconcile-stopped',
+      head: 45,
+      round_start_seq: 22,
+      finished: true,
+      counts: { members: members.length, live: members.length, waiting: 1, working: 0, killed: 0 },
+      members,
+    }
+    const laggingView = {
+      ...base.overview!,
+      as_of_seq: 35,
+      phase: { label: 'Build', index: 1, total: 2 },
+      workstreams: [
+        {
+          id: 'ws-done',
+          state: 'active' as const,
+          owners: ['api'],
+          short: { title: 'API Slice', line: 'Building Round 2 API' },
+          refs: ['#30'],
+        },
+        {
+          id: 'ws-stopped',
+          state: 'queued' as const,
+          owners: ['verifier'],
+          short: { title: 'Verifier Slice', line: 'Checking candidate' },
+          refs: ['#40'],
+        },
+        {
+          id: 'ws-failed',
+          state: 'failed' as const,
+          owners: ['qa'],
+          short: { title: 'QA Slice', line: 'Failed check' },
+          refs: ['#35'],
+        },
+      ],
+    }
+
+    const { rerender } = render(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: finishedSnapshot,
+          messages,
+          graph: { nodes: [], edges: [] },
+          overview: { status: 'ready', view: laggingView },
+        })}
+        initialTab="overview"
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    const wsRegion = screen.getByRole('region', { name: 'Workstreams' })
+    const stateForTitle = (region: HTMLElement, title: string) =>
+      within(region).getByText(title).closest('article')!.querySelector('[data-state]')
+    expect(stateForTitle(wsRegion, 'API Slice')).toHaveAttribute('data-state', 'done')
+    expect(stateForTitle(wsRegion, 'Verifier Slice')).toHaveAttribute('data-state', 'stopped')
+    expect(stateForTitle(wsRegion, 'QA Slice')).toHaveAttribute('data-state', 'failed')
+
+    const priorRoundView = {
+      ...base.overview!,
+      as_of_seq: 21,
+      phase: { label: 'Done', index: 2, total: 2 },
+      workstreams: [
+        {
+          id: 'ws-finisher',
+          state: 'done' as const,
+          owners: ['finisher'],
+          progress: { done: 3, total: 3 },
+          short: { title: 'Finisher Slice', line: 'Round 1 complete' },
+          refs: ['#18'],
+        },
+      ],
+    }
+    rerender(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: finishedSnapshot,
+          messages,
+          graph: { nodes: [], edges: [] },
+          overview: { status: 'ready', view: priorRoundView },
+        })}
+        initialTab="overview"
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    const priorRegion = screen.getByRole('region', { name: 'Workstreams' })
+    expect(stateForTitle(priorRegion, 'Finisher Slice')).toHaveAttribute('data-state', 'stopped')
+  })
 })

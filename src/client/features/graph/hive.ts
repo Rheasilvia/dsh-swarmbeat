@@ -15,8 +15,13 @@ import {
   type MemberDisplayState,
 } from '@client/domain/member-display'
 import { isEligibleWorkstreamOwner, matchWorkstreamOwners } from '@client/domain/workstream-owners'
+import {
+  buildCurrentRoundDoneAgents,
+  isReopenedSystemPost,
+  resolveBoardRoundStartSeq,
+} from '@client/domain/workstream-state'
 
-export type HiveGroupState = 'done' | 'active' | 'blocked' | 'queued'
+export type HiveGroupState = 'done' | 'active' | 'blocked' | 'stopped' | 'queued'
 
 export interface HiveMemberItem {
   readonly id: string
@@ -56,19 +61,32 @@ export interface DeriveHiveSummaryInput {
   readonly cursorIndex: number
 }
 
+const EXPLICIT_HIVE_STATE: Readonly<
+  Record<SwarmOverviewView['workstreams'][number]['state'], HiveGroupState>
+> = {
+  done: 'done',
+  blocked: 'blocked',
+  failed: 'blocked',
+  active: 'active',
+  review: 'active',
+  stopped: 'stopped',
+  queued: 'queued',
+}
+
 function groupStateFromMembers(
   members: readonly HiveMemberItem[],
   explicitState?: SwarmOverviewView['workstreams'][number]['state'],
+  boardFinished = false,
 ): HiveGroupState {
-  if (explicitState === 'done') return 'done'
-  if (explicitState === 'blocked' || explicitState === 'failed') return 'blocked'
-  if (explicitState === 'active' || explicitState === 'review') return 'active'
-  if (explicitState === 'queued') return 'queued'
+  if (explicitState !== undefined) return EXPLICIT_HIVE_STATE[explicitState]
   if (members.length > 0 && members.every((m) => m.displayState === 'done' || m.killed)) {
     return 'done'
   }
   if (members.some((m) => isHeldOrPausedDisplayState(m.displayState))) return 'blocked'
   if (members.some((m) => m.displayState === 'working')) return 'active'
+  if (members.length > 0 && (members.some((m) => m.displayState === 'stopped') || boardFinished)) {
+    return 'stopped'
+  }
   return 'queued'
 }
 
@@ -94,12 +112,13 @@ function resolveActiveNonDefaultChannel(
 function createIndividualGroup(
   item: HiveMemberItem,
   latestSeqByMember: ReadonlyMap<string, number>,
+  boardFinished: boolean,
 ): HiveGroup {
   const doneCount = item.displayState === 'done' || item.killed ? 1 : 0
   return {
     id: `hex-${item.id}`,
     title: item.displayName,
-    state: groupStateFromMembers([item]),
+    state: groupStateFromMembers([item], undefined, boardFinished),
     doneCount,
     totalCount: 1,
     members: [item],
@@ -137,12 +156,21 @@ export function deriveHiveSummary({
   const doneByVisible = new Set<string>()
   const latestSeqByMember = new Map<string, number>()
   for (const msg of visible) {
+    if (isReopenedSystemPost(msg)) {
+      doneByVisible.clear()
+      continue
+    }
     const author = msg.agent.toLowerCase()
     latestSeqByMember.set(author, msg.seq)
     if (extractLeadingBoardStatusTag(msg.text).statusTag === '[done]') {
       doneByVisible.add(author)
+    } else {
+      doneByVisible.delete(author)
     }
   }
+  const roundStartSeq = resolveBoardRoundStartSeq(snapshot, messages)
+  const doneInCurrentRound = buildCurrentRoundDoneAgents(messages, roundStartSeq)
+  const liveBoardFinished = isAtLive && snapshot?.finished === true
 
   const archivedChannels = new Set<string>()
   if (snapshot !== null) {
@@ -193,6 +221,9 @@ export function deriveHiveSummary({
     const id = member.name.toLowerCase()
     if (workerMap.has(id)) continue
     const baseState = resolveMemberDisplayState(member)
+    const isLiveDone =
+      baseState === 'done' ||
+      ((baseState === 'waiting' || baseState === 'stopped') && doneInCurrentRound.has(id))
     const displayState: MemberDisplayState = !isAtLive
       ? doneByVisible.has(id)
         ? 'done'
@@ -201,7 +232,9 @@ export function deriveHiveSummary({
           : member.killed && baseState === 'killed'
             ? 'killed'
             : 'waiting'
-      : baseState
+      : isLiveDone
+        ? 'done'
+        : baseState
 
     workerMap.set(id, {
       id,
@@ -236,7 +269,7 @@ export function deriveHiveSummary({
       groups.push({
         id: ws.id,
         title: ws.short.title,
-        state: groupStateFromMembers(members, isAtLive ? ws.state : undefined),
+        state: groupStateFromMembers(members, isAtLive ? ws.state : undefined, liveBoardFinished),
         doneCount,
         totalCount,
         members,
@@ -247,7 +280,7 @@ export function deriveHiveSummary({
 
     for (const [id, item] of workerMap) {
       if (!assigned.has(id)) {
-        groups.push(createIndividualGroup(item, latestSeqByMember))
+        groups.push(createIndividualGroup(item, latestSeqByMember, liveBoardFinished))
       }
     }
   } else {
@@ -257,7 +290,7 @@ export function deriveHiveSummary({
       for (const [id, item] of workerMap) {
         const ch = workerChannelMap.get(id) ?? 'main'
         if (ch === 'main') {
-          groups.push(createIndividualGroup(item, latestSeqByMember))
+          groups.push(createIndividualGroup(item, latestSeqByMember, liveBoardFinished))
         } else {
           const chKey = ch.toLowerCase()
           const existing = byChannel.get(chKey)
@@ -273,7 +306,7 @@ export function deriveHiveSummary({
         groups.push({
           id: `ch-${chKey}`,
           title: `#${entry.display}`,
-          state: groupStateFromMembers(entry.members),
+          state: groupStateFromMembers(entry.members, undefined, liveBoardFinished),
           doneCount,
           totalCount: entry.members.length,
           members: entry.members,
@@ -283,7 +316,7 @@ export function deriveHiveSummary({
       }
     } else {
       for (const item of workerMap.values()) {
-        groups.push(createIndividualGroup(item, latestSeqByMember))
+        groups.push(createIndividualGroup(item, latestSeqByMember, liveBoardFinished))
       }
     }
   }

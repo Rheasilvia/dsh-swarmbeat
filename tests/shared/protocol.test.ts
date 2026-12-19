@@ -1280,6 +1280,43 @@ describe('protocol package', () => {
     expect(legacyWs.owners).toBeUndefined()
   })
 
+  it('accepts stopped as a valid workstream state and rejects unknown states', () => {
+    const parsed = parseSwarmOverviewView({
+      version: 1,
+      as_of_seq: 45,
+      updated_at: '2026-12-19T12:38:06.698Z',
+      headline: 'Swarm cancelled after reopen',
+      phase: { label: 'Done', index: 2, total: 2 },
+      workstreams: [
+        {
+          id: 'ws-stopped',
+          state: 'stopped',
+          owners: ['verifier'],
+          short: { title: 'Verifier', line: 'Stopped on cancel' },
+          refs: ['#40'],
+        },
+      ],
+    })
+    expect(parsed.workstreams[0]?.state).toBe('stopped')
+    expect(() =>
+      parseSwarmOverviewView({
+        version: 1,
+        as_of_seq: 1,
+        updated_at: '2026-12-19T12:38:06.698Z',
+        headline: 'Invalid workstream state',
+        phase: { label: 'Build', index: 1, total: 2 },
+        workstreams: [
+          {
+            id: 'ws-invalid',
+            state: 'cancelled',
+            short: { title: 'Bad', line: 'Unknown state' },
+            refs: ['#1'],
+          },
+        ],
+      }),
+    ).toThrow()
+  })
+
   it('scopes canSuggestPrompt to coordinator and validates/sanitizes prompt_suggestion wire snapshots', () => {
     expect(SWARM_PROMPT_SUGGESTION_MAX_CHARS).toBe(240)
     expect(ROLE_CAPABILITIES.coordinator.canSuggestPrompt).toBe(true)

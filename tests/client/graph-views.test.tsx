@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { DecoratedBoardMessage, SwarmProjectionSnapshot } from '@shared'
+import type { DecoratedBoardMessage, SwarmMemberView, SwarmProjectionSnapshot } from '@shared'
 import { createMemoryStorageAdapter, createUiPreferencesStore } from '@client/prefs'
 import { createStaticBoardSyncState } from '@client/sync'
 import { SwarmBoardTab, SwarmGraphPanel } from '@client/ui'
@@ -2969,5 +2969,223 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
     expect(webNode).toHaveAttribute('aria-label', expect.stringMatching(/unconfirmed/i))
     expect(apiNode.querySelector('circle')?.getAttribute('class')).toMatch(/nodeDotPaused/)
     expect(webNode.querySelector('circle')?.getAttribute('class')).toMatch(/nodeDotPaused/)
+  })
+
+  it('aligns Hive tiles, round-isolated replay, Mentions stopped dots, and lagging Narrator reconciliation', async () => {
+    const user = userEvent.setup()
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const baseMember = {
+      ...base.snapshot.members[0]!,
+      paused: false,
+      killed: false,
+      finished: false,
+      channels: [],
+      home_channel: 'main',
+    }
+    const members: readonly SwarmMemberView[] = [
+      { ...baseMember, name: 'coordinator', role: 'coordinator', state: 'waiting', finished: true },
+      { ...baseMember, name: 'finisher', role: 'worker', state: 'stopped', status: 'stopped' },
+      { ...baseMember, name: 'stage-maker', role: 'worker', state: 'stopped', status: 'stopped' },
+      { ...baseMember, name: 'verifier', role: 'worker', state: 'stopped', status: 'stopped' },
+    ]
+    const round2Messages: readonly DecoratedBoardMessage[] = [
+      {
+        seq: 18,
+        agent: 'finisher',
+        text: '@coordinator [done] Round 1 complete.',
+        time: '2026-12-19T11:21:15.000Z',
+        channel: 'main',
+        mentions: ['coordinator'],
+      },
+      {
+        seq: 19,
+        agent: 'stage-maker',
+        text: '@coordinator [done] Round 1 stage ready.',
+        time: '2026-12-19T11:28:42.000Z',
+        channel: 'main',
+        mentions: ['coordinator'],
+      },
+      {
+        seq: 20,
+        agent: 'verifier',
+        text: '@coordinator [done] Round 1 verified.',
+        time: '2026-12-19T11:30:54.000Z',
+        channel: 'main',
+        mentions: ['coordinator'],
+      },
+      {
+        seq: 22,
+        agent: 'system',
+        text: '[reopened] Starting a new swarm round on this board.',
+        time: '2026-12-19T12:07:03.000Z',
+        channel: 'main',
+        mentions: [],
+      },
+      {
+        seq: 40,
+        agent: 'verifier',
+        text: '@finisher Candidate passed intermediate checks.',
+        time: '2026-12-19T12:30:35.000Z',
+        channel: 'main',
+        mentions: ['finisher'],
+      },
+      {
+        seq: 45,
+        agent: 'coordinator',
+        text: '[done] Cancelled.',
+        time: '2026-12-19T12:38:06.000Z',
+        channel: 'main',
+        mentions: [],
+      },
+    ]
+    const cancelledSnapshot: SwarmProjectionSnapshot = {
+      ...base.snapshot,
+      swarmId: 's-hive-round2-cancelled',
+      head: 45,
+      round_start_seq: 22,
+      finished: true,
+      counts: { members: 4, live: 4, waiting: 1, working: 0, killed: 0 },
+      members,
+    }
+    const prefsStore = createUiPreferencesStore({ storage: createMemoryStorageAdapter() })
+    prefsStore.setGraphPrefs({ viewMode: 'hive' })
+
+    const { rerender } = render(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: cancelledSnapshot,
+          messages: round2Messages,
+          graph: { nodes: [], edges: [] },
+          overview: { status: 'empty' },
+        })}
+        initialTab="graph"
+        prefsStore={prefsStore}
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    expect(screen.getByTestId('swarm-hive-coordinator')).toHaveTextContent('0 of 3 done')
+    for (const id of ['finisher', 'stage-maker', 'verifier']) {
+      const tile = screen.getByTestId(`swarm-hive-hex-hex-${id}`)
+      expect(tile).toHaveAttribute('data-state', 'stopped')
+      expect(tile).toHaveTextContent('0/1')
+    }
+
+    await user.click(screen.getByRole('button', { name: 'Previous step' }))
+    await user.click(screen.getByRole('button', { name: 'Previous step' }))
+    expect(screen.getByTestId('swarm-hive-hex-hex-finisher')).toHaveAttribute(
+      'data-state',
+      'queued',
+    )
+    expect(screen.getByTestId('swarm-hive-hex-hex-verifier')).toHaveAttribute(
+      'data-state',
+      'queued',
+    )
+    await user.click(screen.getByRole('button', { name: 'Previous step' }))
+    expect(screen.getByTestId('swarm-hive-hex-hex-finisher')).toHaveAttribute('data-state', 'done')
+    expect(screen.getByTestId('swarm-hive-hex-hex-stage-maker')).toHaveAttribute(
+      'data-state',
+      'done',
+    )
+    expect(screen.getByTestId('swarm-hive-hex-hex-verifier')).toHaveAttribute('data-state', 'done')
+
+    await user.click(screen.getByTestId('swarm-graph-live'))
+    await user.click(screen.getByRole('button', { name: 'Mentions' }))
+    const verifierNode = await screen.findByTestId('swarm-graph-node-verifier')
+    expect(verifierNode).toHaveAttribute('aria-label', expect.stringMatching(/stopped/i))
+    expect(verifierNode.querySelector('circle')?.getAttribute('class')).toMatch(/nodeDotKilled/)
+
+    await user.click(screen.getByRole('button', { name: 'Hive' }))
+    const { round_start_seq: _omitted, ...snapshotWithoutRoundStart } = cancelledSnapshot
+    rerender(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: {
+            ...snapshotWithoutRoundStart,
+            swarmId: 's-hive-round1-done',
+            head: 21,
+            finished: true,
+          },
+          messages: round2Messages.slice(0, 3),
+          graph: { nodes: [], edges: [] },
+          overview: { status: 'empty' },
+        })}
+        initialTab="graph"
+        prefsStore={prefsStore}
+        t={createClientTranslator('en')}
+      />,
+    )
+    expect(screen.getByTestId('swarm-hive-coordinator')).toHaveTextContent('3 of 3 done')
+    for (const id of ['finisher', 'stage-maker', 'verifier']) {
+      const tile = screen.getByTestId(`swarm-hive-hex-hex-${id}`)
+      expect(tile).toHaveAttribute('data-state', 'done')
+      expect(tile).toHaveTextContent('1/1')
+    }
+
+    const laggingMessages: readonly DecoratedBoardMessage[] = [
+      ...round2Messages.slice(0, 4),
+      {
+        seq: 30,
+        agent: 'stage-maker',
+        text: '@coordinator [done] Round 2 stage finished.',
+        time: '2026-12-19T12:15:00.000Z',
+        channel: 'main',
+        mentions: ['coordinator'],
+      },
+      ...round2Messages.slice(4),
+    ]
+    const priorRoundOverview = {
+      ...base.overview!,
+      as_of_seq: 21,
+      phase: { label: 'Done', index: 2, total: 2 },
+      workstreams: [
+        {
+          id: 'ws-finisher',
+          state: 'done' as const,
+          owners: ['finisher'],
+          progress: { done: 3, total: 3 },
+          short: { title: 'Finisher', line: 'Round 1 done' },
+          refs: ['#18'],
+        },
+        {
+          id: 'ws-stage',
+          state: 'active' as const,
+          owners: ['stage-maker'],
+          short: { title: 'Stage', line: 'Building Round 2' },
+          refs: ['#30'],
+        },
+        {
+          id: 'ws-verifier',
+          state: 'queued' as const,
+          owners: ['verifier'],
+          short: { title: 'Verifier', line: 'Checking' },
+          refs: ['#40'],
+        },
+      ],
+    }
+    rerender(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: cancelledSnapshot,
+          messages: laggingMessages,
+          graph: { nodes: [], edges: [] },
+          overview: { status: 'ready', view: priorRoundOverview },
+        })}
+        initialTab="graph"
+        prefsStore={prefsStore}
+        t={createClientTranslator('en')}
+      />,
+    )
+    expect(screen.getByTestId('swarm-hive-hex-ws-finisher')).toHaveAttribute(
+      'data-state',
+      'stopped',
+    )
+    expect(screen.getByTestId('swarm-hive-hex-ws-finisher')).toHaveTextContent('0/1')
+    expect(screen.getByTestId('swarm-hive-hex-ws-stage')).toHaveAttribute('data-state', 'done')
+    expect(screen.getByTestId('swarm-hive-hex-ws-verifier')).toHaveAttribute(
+      'data-state',
+      'stopped',
+    )
+    prefsStore.dispose()
   })
 })

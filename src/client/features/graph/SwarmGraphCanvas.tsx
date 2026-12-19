@@ -47,7 +47,7 @@ const arrowFills = {
 
 function dotClassForNode(node: GraphTimelineNode): string | undefined {
   const displayState = resolveMemberDisplayState(node)
-  if (displayState === 'killed') return css['nodeDotKilled']
+  if (displayState === 'killed' || displayState === 'stopped') return css['nodeDotKilled']
   if (displayState === 'done') return css['nodeDotDone']
   if (isHeldOrPausedDisplayState(displayState)) return css['nodeDotPaused']
   if (displayState === 'working') return css['nodeDotWorking']

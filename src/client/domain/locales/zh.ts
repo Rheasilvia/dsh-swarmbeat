@@ -128,6 +128,7 @@ export const zh = {
   'workstream.blocked': '阻塞中',
   'workstream.review': '审校中',
   'workstream.done': '已完成',
+  'workstream.stopped': '已停止',
   'workstream.failed': '失败',
   'overview.phase': '阶段',
   'overview.workstreams': '工作流进度',
