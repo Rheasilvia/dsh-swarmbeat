@@ -11,7 +11,9 @@ import {
   type TokenUsageBuckets,
 } from '@client/ui'
 import type { PreviewScenarioId, SwarmScenarioFixture } from '@fixtures/swarm-scenarios'
-import { resolveAtelierMockAsset } from './atelier-artwork.ts'
+import previewCanvasHtml from './assets/preview-canvas.html?raw'
+import previewReportHtml from './assets/preview-report.html?raw'
+import { resolveAtelierMockAsset } from './atelier-assets.ts'
 import { buildAtelierStageSnapshot } from './atelier-stage.ts'
 import type { PlaygroundOverviewPresetMode, PlaygroundSyncPresetMode } from './preferences.ts'
 
@@ -145,15 +147,6 @@ export function buildPreviewStageSnapshot(fixture: SwarmScenarioFixture): StageS
   return { swarmId, head, artifacts }
 }
 
-function buildPlaygroundHtmlPreview(title: string, accent: string, subtitle: string): string {
-  return [
-    '<!doctype html>',
-    '<html><head><meta charset="utf-8">',
-    `<style>body{margin:0;padding:16px;font-family:system-ui,sans-serif;background:#111520;color:#eef2ff}h3{margin:0 0 8px;font-size:14px;color:${accent}}p{margin:0;font-size:12px;opacity:.85}</style>`,
-    `</head><body><h3>${title}</h3><p>${subtitle}</p></body></html>`,
-  ].join('')
-}
-
 export function createPlaygroundStageFetch(): typeof fetch {
   return (input) => {
     const rawUrl = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
@@ -168,10 +161,7 @@ export function createPlaygroundStageFetch(): typeof fetch {
         }),
       )
     }
-    const isCanvas = artifactId.endsWith('-canvas')
-    const html = isCanvas
-      ? buildPlaygroundHtmlPreview('Live Canvas v2', '#6ea8fe', 'Interactive stage canvas preview')
-      : buildPlaygroundHtmlPreview('Telemetry Report v1', '#4ade80', 'Swarm stage summary artifact')
+    const html = artifactId.endsWith('-canvas') ? previewCanvasHtml : previewReportHtml
     return Promise.resolve(
       new Response(html, {
         status: 200,

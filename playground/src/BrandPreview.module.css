@@ -1,0 +1,13 @@
+.root {
+  max-width: 720px;
+}
+
+.iconRow {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+.expandedBoard {
+  height: 340px;
+}

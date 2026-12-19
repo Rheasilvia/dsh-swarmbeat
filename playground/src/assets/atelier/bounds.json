@@ -1,0 +1,10 @@
+{
+  "edition": "atelier-r14",
+  "units": "meters",
+  "bounds": {
+    "min": [-0.24, 0, -0.22],
+    "max": [0.24, 0.36, 0.25]
+  },
+  "verifiedTurntableAngles": 48,
+  "explicitDeliverables": 6
+}

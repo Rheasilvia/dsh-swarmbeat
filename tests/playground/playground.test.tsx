@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { act, cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { StrictMode } from 'react'
@@ -17,7 +19,8 @@ import {
   type PlaygroundPreferencesStore,
 } from '@playground/preferences'
 import { applyMockSettingsMutation, createMockSettingsFormState } from '@playground/settings-mock'
-import { buildPreviewSessionUsage } from '@playground/preview-state'
+import { buildPreviewSessionUsage, createPlaygroundStageFetch } from '@playground/preview-state'
+import { resolveAtelierMockAsset } from '@playground/atelier-assets'
 import { expectNoA11yViolations } from '../client/helpers/a11y-helper.ts'
 
 function PlaygroundPrefsHarness({ store }: { readonly store: PlaygroundPreferencesStore }) {
@@ -501,5 +504,51 @@ describe('SwarmPlaygroundWorkbench and playground preferences', () => {
 
     pgStore.dispose()
     uiStore.dispose()
+  })
+
+  it('serves standalone SVG, HTML, and document assets with zero inline markup strings in playground/src/*.ts', async () => {
+    const beforeAfter = resolveAtelierMockAsset('atelier-before-after')
+    expect(beforeAfter?.status).toBe(200)
+    expect(beforeAfter?.contentType).toBe('image/svg+xml; charset=utf-8')
+    expect(beforeAfter?.body).toContain('<svg ')
+
+    const compareStage = resolveAtelierMockAsset('atelier-stage-html')
+    expect(compareStage?.status).toBe(200)
+    expect(compareStage?.contentType).toBe('text/html; charset=utf-8')
+    expect(compareStage?.body).toContain('data:image/svg+xml;charset=utf-8,')
+    expect(compareStage?.body).not.toContain('{{COMPARE_SVG_DATA_URI}}')
+
+    const col0 = resolveAtelierMockAsset('atelier-tr-col-0')
+    const col1 = resolveAtelierMockAsset('atelier-tr-col-1')
+    const col2 = resolveAtelierMockAsset('atelier-tr-col-2')
+    const col3 = resolveAtelierMockAsset('atelier-tr-col-3')
+    expect(new Set([col0?.body, col1?.body, col2?.body, col3?.body]).size).toBe(4)
+
+    expect(resolveAtelierMockAsset('atelier-scr-0')?.body).toContain('desktop-compare.png')
+    expect(resolveAtelierMockAsset('atelier-scr-6')?.body).toContain('mobile-compare.png')
+    expect(resolveAtelierMockAsset('atelier-doc-0')?.contentType).toBe(
+      'text/markdown; charset=utf-8',
+    )
+    expect(resolveAtelierMockAsset('atelier-doc-3')?.contentType).toBe('text/csv; charset=utf-8')
+    expect(resolveAtelierMockAsset('atelier-doc-4')?.contentType).toBe(
+      'application/json; charset=utf-8',
+    )
+    expect(resolveAtelierMockAsset('atelier-doc-5')?.body).toContain('flowchart LR')
+    expect(resolveAtelierMockAsset('atelier-draft-missing')?.status).toBe(404)
+    expect(resolveAtelierMockAsset('atelier-col-released')?.status).toBe(410)
+    expect(resolveAtelierMockAsset('atelier-tr-col-abc')?.status).toBe(200)
+
+    const stageFetch = createPlaygroundStageFetch()
+    const canvasRes = await stageFetch('/api/agy-swarm/stage/content?artifactId=art-demo-canvas')
+    expect(await canvasRes.text()).toContain('Live Canvas v2')
+    const reportRes = await stageFetch('/api/agy-swarm/stage/content?artifactId=art-demo-report')
+    expect(await reportRes.text()).toContain('Telemetry Report v1')
+
+    const playgroundSrcDir = resolve(process.cwd(), 'playground/src')
+    for (const file of readdirSync(playgroundSrcDir).filter((name) => name.endsWith('.ts'))) {
+      const text = readFileSync(resolve(playgroundSrcDir, file), 'utf8')
+      expect(text, file).not.toContain('<svg')
+      expect(text.toLowerCase(), file).not.toContain('<!doctype html')
+    }
   })
 })
