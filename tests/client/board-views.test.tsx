@@ -12,6 +12,7 @@ import { createStaticBoardSyncState } from '@client/sync'
 import { SwarmBoardTab } from '@client/ui'
 import { SWARM_SCENARIO_FIXTURES } from '@fixtures/swarm-scenarios'
 import { expectNoA11yViolations } from './helpers/a11y-helper.ts'
+import { findBoardStageItem, selectBoardStageItem } from './helpers/stage-nav.ts'
 import { createClientTranslator } from './helpers/translator.ts'
 
 describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () => {
@@ -2164,8 +2165,9 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
     expect(stageTab).toHaveAttribute('aria-selected', 'true')
     expect(stageTab).toHaveTextContent('2')
 
-    const stageArtifactTabs = screen.getByRole('tablist', { name: 'Staged artifacts' })
-    expect(stageArtifactTabs.closest('[data-testid="swarm-stage-pane"]')?.className ?? '').toMatch(
+    const browserToggle = screen.getByTestId('swarm-stage-browser-toggle')
+    expect(screen.queryByRole('tablist', { name: 'Staged artifacts' })).toBeNull()
+    expect(browserToggle.closest('[data-testid="swarm-stage-pane"]')?.className ?? '').toMatch(
       /swarmTokens/,
     )
 
@@ -2176,12 +2178,9 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
     expect(htmlFrame.getAttribute('sandbox')).not.toContain('allow-same-origin')
     expect(htmlFrame.getAttribute('srcdoc')).toContain('Bundle Report')
 
-    const appTab = screen
-      .getAllByTestId('swarm-stage-artifact-tab')
-      .find((el) => el.dataset['artifactId'] === 'art-app')!
-    await user.click(appTab)
+    const appTab = await selectBoardStageItem(user, 'art-app')
     expect(liveToggle).toHaveAttribute('aria-pressed', 'false')
-    expect(appTab).toHaveAttribute('aria-selected', 'true')
+    expect(appTab).toHaveAttribute('aria-current', 'true')
 
     const iframe = screen.getByTestId('swarm-stage-iframe')
     expect(iframe).toHaveAttribute('src', 'http://localhost:4173')
@@ -2206,9 +2205,7 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
     )
 
     expect(screen.getByTestId('swarm-stage-iframe')).toBeInTheDocument()
-    const reportTab = screen
-      .getAllByTestId('swarm-stage-artifact-tab')
-      .find((el) => el.dataset['artifactId'] === 'art-report')!
+    const reportTab = await findBoardStageItem(user, 'art-report')
     expect(reportTab.dataset['unread']).toBe('true')
     expect(reportTab).toHaveTextContent('r2')
 
@@ -2422,10 +2419,7 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
 
     await expectNoA11yViolations(container)
 
-    const pngTab = screen
-      .getAllByTestId('swarm-stage-artifact-tab')
-      .find((el) => el.dataset['artifactId'] === 'art-img')!
-    await user.click(pngTab)
+    await selectBoardStageItem(user, 'art-img')
     const pngImg = screen.getByTestId('swarm-stage-image')
     expect(pngImg.getAttribute('src')).toContain('artifactId=art-img')
     fireEvent.error(pngImg)
@@ -2532,21 +2526,13 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
       'Playing · Live locked',
     )
 
-    await user.click(
-      screen
-        .getAllByTestId('swarm-stage-artifact-tab')
-        .find((el) => el.dataset['artifactId'] === 'art-pic')!,
-    )
+    await selectBoardStageItem(user, 'art-pic')
     expect(screen.getByTestId('swarm-stage-image')).toBeInTheDocument()
     const bgAudio = screen.getByTestId('swarm-stage-audio')
     expect(bgAudio).toHaveAttribute('hidden')
     expect(bgAudio.dataset['background']).toBe('true')
 
-    await user.click(
-      screen
-        .getAllByTestId('swarm-stage-artifact-tab')
-        .find((el) => el.dataset['artifactId'] === 'art-video')!,
-    )
+    await selectBoardStageItem(user, 'art-video')
     const videoEl = screen.getByTestId('swarm-stage-video')
     expect(videoEl).toBeVisible()
     expect(screen.getByTestId('swarm-stage-audio')).toHaveAttribute('hidden')
@@ -2555,22 +2541,14 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
     expect(screen.queryByTestId('swarm-stage-audio')).toBeNull()
     expect(videoEl).toBeVisible()
 
-    await user.click(
-      screen
-        .getAllByTestId('swarm-stage-artifact-tab')
-        .find((el) => el.dataset['artifactId'] === 'art-pic')!,
-    )
+    await selectBoardStageItem(user, 'art-pic')
     expect(screen.getByTestId('swarm-stage-video')).toHaveAttribute('hidden')
 
     fireEvent.pause(screen.getByTestId('swarm-stage-video'))
     expect(screen.queryByTestId('swarm-stage-video')).toBeNull()
     expect(screen.queryByTestId('swarm-stage-playing-locked')).toBeNull()
 
-    await user.click(
-      screen
-        .getAllByTestId('swarm-stage-artifact-tab')
-        .find((el) => el.dataset['artifactId'] === 'art-audio')!,
-    )
+    await selectBoardStageItem(user, 'art-audio')
     fireEvent.play(screen.getByTestId('swarm-stage-audio'))
     expect(screen.getByTestId('swarm-stage-playing-locked')).toBeInTheDocument()
     fireEvent.ended(screen.getByTestId('swarm-stage-audio'))
@@ -2742,11 +2720,7 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
     })
     expect(fetchMock.mock.calls.length).toBe(fetchCallCountBeforeEscape)
 
-    await user.click(
-      screen
-        .getAllByTestId('swarm-stage-artifact-tab')
-        .find((el) => el.dataset['artifactId'] === 'art-3d')!,
-    )
+    await selectBoardStageItem(user, 'art-3d')
 
     const modelIframe = (await screen.findByTestId('swarm-stage-iframe')) as HTMLIFrameElement
     expect(modelIframe).toHaveAttribute('sandbox', 'allow-scripts')
@@ -2921,10 +2895,7 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
       />,
     )
 
-    const htmlTab = screen
-      .getAllByTestId('swarm-stage-artifact-tab')
-      .find((el) => el.dataset['artifactId'] === 'art-miss-html')!
-    await user.click(htmlTab)
+    await selectBoardStageItem(user, 'art-miss-html')
     expect(await screen.findByTestId('swarm-stage-missing')).toHaveTextContent(
       'Artifact file not found',
     )
@@ -2933,10 +2904,7 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
     const recoveredHtml = await screen.findByTestId('swarm-stage-iframe')
     expect(recoveredHtml.getAttribute('srcdoc')).toContain('Recovered HTML')
 
-    const imgTab = screen
-      .getAllByTestId('swarm-stage-artifact-tab')
-      .find((el) => el.dataset['artifactId'] === 'art-miss-img')!
-    await user.click(imgTab)
+    await selectBoardStageItem(user, 'art-miss-img')
     fireEvent.error(screen.getByTestId('swarm-stage-image'))
     expect(await screen.findByTestId('swarm-stage-missing')).toHaveTextContent(
       'Artifact file not found',
@@ -2946,19 +2914,13 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
     const retriedImg = screen.getByTestId('swarm-stage-image')
     expect(retriedImg.getAttribute('src')).toContain('&r=1')
 
-    const goneTab = screen
-      .getAllByTestId('swarm-stage-artifact-tab')
-      .find((el) => el.dataset['artifactId'] === 'art-gone-img')!
-    await user.click(goneTab)
+    await selectBoardStageItem(user, 'art-gone-img')
     fireEvent.error(screen.getByTestId('swarm-stage-image'))
     expect(await screen.findByTestId('swarm-stage-released')).toHaveTextContent(
       'Workspace released',
     )
 
-    const localTab = screen
-      .getAllByTestId('swarm-stage-artifact-tab')
-      .find((el) => el.dataset['artifactId'] === 'art-offline-local')!
-    await user.click(localTab)
+    await selectBoardStageItem(user, 'art-offline-local')
     expect(await screen.findByTestId('swarm-stage-localhost-offline')).toHaveTextContent(
       'Local preview server offline',
     )
@@ -3135,15 +3097,13 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
       />,
     )
 
-    const tabs = screen.getAllByTestId('swarm-stage-artifact-tab')
-    expect(tabs[0]).not.toHaveTextContent('r1')
-    expect(tabs[1]).toHaveTextContent('r2')
+    const mdItem = await findBoardStageItem(user, mdArt.id)
+    const csvItem = await findBoardStageItem(user, csvArt.id)
+    expect(mdItem).not.toHaveTextContent('r1')
+    expect(csvItem).toHaveTextContent('r2')
 
     const selectTab = async (id: string) => {
-      const target = screen
-        .getAllByTestId('swarm-stage-artifact-tab')
-        .find((el) => el.dataset['artifactId'] === id)!
-      await user.click(target)
+      await selectBoardStageItem(user, id)
     }
 
     await selectTab(mdArt.id)

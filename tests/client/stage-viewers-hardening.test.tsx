@@ -17,6 +17,7 @@ import {
 } from '@client/ui'
 import { SWARM_SCENARIO_FIXTURES } from '@fixtures/swarm-scenarios'
 import { expectNoA11yViolations } from './helpers/a11y-helper.ts'
+import { findBoardStageItem, selectBoardStageItem } from './helpers/stage-nav.ts'
 import { createClientTranslator } from './helpers/translator.ts'
 
 function makeArtifact(
@@ -519,11 +520,7 @@ describe('stage viewers, sandbox CSP/caps, PiP layout/perf, and WCAG 2.2 AA hard
     expect(mmdErrorNotice).toHaveAttribute('role', 'alert')
     expect(screen.getByTestId('swarm-stage-mermaid-fallback')).toBeInTheDocument()
 
-    await user.click(
-      screen
-        .getAllByTestId('swarm-stage-artifact-tab')
-        .find((el) => el.dataset['artifactId'] === 'art-3d-err')!,
-    )
+    await selectBoardStageItem(user, 'art-3d-err')
     const threeFrame = (await screen.findByTestId('swarm-stage-iframe')) as HTMLIFrameElement
     const threeWin = { postMessage: vi.fn() }
     Object.defineProperty(threeFrame, 'contentWindow', {
@@ -643,11 +640,7 @@ describe('stage viewers, sandbox CSP/caps, PiP layout/perf, and WCAG 2.2 AA hard
     expect(screen.getByText(/File is large/)).toBeInTheDocument()
     expect(seenRanges.some((r) => r === 'bytes=0-524287')).toBe(true)
 
-    await user.click(
-      screen
-        .getAllByTestId('swarm-stage-artifact-tab')
-        .find((el) => el.dataset['artifactId'] === 'art-md')!,
-    )
+    await selectBoardStageItem(user, 'art-md')
     expect(await screen.findByTestId('custom-md')).toHaveTextContent('# Hello')
     expect(renderMarkdownSpy).toHaveBeenCalledTimes(1)
     await user.click(screen.getByTestId('swarm-stage-md-copy'))
@@ -656,19 +649,11 @@ describe('stage viewers, sandbox CSP/caps, PiP layout/perf, and WCAG 2.2 AA hard
     await user.click(screen.getByTestId('swarm-stage-md-mode-preview'))
     expect(renderMarkdownSpy).toHaveBeenCalledTimes(1)
 
-    await user.click(
-      screen
-        .getAllByTestId('swarm-stage-artifact-tab')
-        .find((el) => el.dataset['artifactId'] === 'art-empty')!,
-    )
+    await selectBoardStageItem(user, 'art-empty')
     expect(await screen.findByTestId('custom-md')).toBeInTheDocument()
     expect(screen.queryByTestId('swarm-stage-error')).toBeNull()
 
-    await user.click(
-      screen
-        .getAllByTestId('swarm-stage-artifact-tab')
-        .find((el) => el.dataset['artifactId'] === 'art-csv')!,
-    )
+    await selectBoardStageItem(user, 'art-csv')
     const table = await screen.findByTestId('swarm-stage-data-table')
     const sortBtns = within(table).getAllByTestId('swarm-stage-csv-sort')
     await user.click(sortBtns[1]!)
@@ -779,11 +764,7 @@ describe('stage viewers, sandbox CSP/caps, PiP layout/perf, and WCAG 2.2 AA hard
     expect(within(wsRegion).getByText('@web').closest('article')).toHaveTextContent('blocked')
 
     await user.click(screen.getByRole('tab', { name: /Stage/ }))
-    await user.click(
-      screen
-        .getAllByTestId('swarm-stage-artifact-tab')
-        .find((el) => el.dataset['artifactId'] === 'art-img-retry')!,
-    )
+    await selectBoardStageItem(user, 'art-img-retry')
     fireEvent.error(screen.getByTestId('swarm-stage-image'))
     await screen.findByTestId('swarm-stage-missing')
     failImgHead = false
@@ -804,20 +785,12 @@ describe('stage viewers, sandbox CSP/caps, PiP layout/perf, and WCAG 2.2 AA hard
     fireEvent.wheel(surface, { deltaY: -120, clientX: 200, clientY: 150 })
     expect(screen.getByTestId('swarm-graph-zoom-reset')).not.toHaveTextContent('100%')
 
-    await user.click(
-      screen
-        .getAllByTestId('swarm-stage-artifact-tab')
-        .find((el) => el.dataset['artifactId'] === 'art-audio-a')!,
-    )
+    await selectBoardStageItem(user, 'art-audio-a')
     const elAudioA = screen.getByTestId('swarm-stage-audio') as HTMLAudioElement
     const initialSrcA = elAudioA.getAttribute('src')
     fireEvent.play(elAudioA)
 
-    await user.click(
-      screen
-        .getAllByTestId('swarm-stage-artifact-tab')
-        .find((el) => el.dataset['artifactId'] === 'art-audio-b')!,
-    )
+    await selectBoardStageItem(user, 'art-audio-b')
     const audios = screen.getAllByTestId('swarm-stage-audio') as HTMLAudioElement[]
     const activeAudioB = audios.find((el) => el.dataset['artifactId'] === 'art-audio-b')!
     const bgAudioA = audios.find((el) => el.dataset['artifactId'] === 'art-audio-a')!
@@ -1036,6 +1009,8 @@ describe('stage viewers, sandbox CSP/caps, PiP layout/perf, and WCAG 2.2 AA hard
       value: { writeText: writeTextSpy },
     })
 
+    const prefsStore = createUiPreferencesStore({ storage: createMemoryStorageAdapter() })
+    prefsStore.updateStageRuntime(base.snapshot.swarmId, (cur) => ({ ...cur, open: true }))
     const { container, rerender, unmount } = render(
       <SwarmBoardTab
         syncState={createStaticBoardSyncState({
@@ -1049,10 +1024,7 @@ describe('stage viewers, sandbox CSP/caps, PiP layout/perf, and WCAG 2.2 AA hard
       />,
     )
 
-    const art2Tab = screen
-      .getAllByTestId('swarm-stage-artifact-tab')
-      .find((el) => el.dataset['artifactId'] === 'art-tab-2')!
-    await user.click(art2Tab)
+    await selectBoardStageItem(user, 'art-tab-2')
 
     const updatedArtifacts = artifacts.map((art, index) =>
       index === 0 ? { ...art, revision: art.revision + 1 } : art,
@@ -1070,40 +1042,54 @@ describe('stage viewers, sandbox CSP/caps, PiP layout/perf, and WCAG 2.2 AA hard
       />,
     )
 
-    const unreadTab = screen
-      .getAllByTestId('swarm-stage-artifact-tab')
-      .find((el) => el.dataset['artifactId'] === 'art-tab-1')!
-    expect(unreadTab).toHaveTextContent('(unread)')
-
-    const trigger = screen.getByTestId('swarm-stage-switcher-trigger')
-    expect(trigger).toHaveAttribute('aria-haspopup', 'menu')
-    const menuId = trigger.getAttribute('aria-controls')
-    expect(menuId).toBeTruthy()
+    const unreadRow = await findBoardStageItem(user, 'art-tab-1')
+    expect(unreadRow).toHaveTextContent('unread')
     await expectNoA11yViolations(container)
 
+    const copyBtn = screen.getByTestId('swarm-stage-copy-path')
+    await user.click(copyBtn)
+    unmount()
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await act(async () => {
+      resolveWrite()
+    })
+    expect(errorSpy).not.toHaveBeenCalled()
+
+    const pipRender = render(
+      <SwarmStagePipWindow
+        syncState={createStaticBoardSyncState({
+          snapshot: base.snapshot,
+          messages: base.messages,
+          stage: { swarmId: base.snapshot.swarmId, head: 7, artifacts: updatedArtifacts },
+        })}
+        prefsStore={prefsStore}
+        t={createClientTranslator('en')}
+        fetchImpl={fetchMock}
+      />,
+    )
+    const trigger = pipRender.getByTestId('swarm-stage-switcher-trigger')
+    expect(trigger).toHaveAttribute('aria-haspopup', 'dialog')
     await user.click(trigger)
-    const menu = screen.getByTestId('swarm-stage-switcher-menu')
-    expect(menu.id).toBe(menuId)
-    expect(menu).toHaveAttribute('role', 'menu')
-    const items = within(menu).getAllByRole('menuitemradio')
-    expect(items).toHaveLength(6)
-    const checkedItem = items.find((item) => item.getAttribute('aria-checked') === 'true')
-    expect(checkedItem).toHaveTextContent('Long Artifact Tab Title 2')
-    expect(document.activeElement).toBe(checkedItem)
-    await expectNoA11yViolations(container)
+    const menu = pipRender.getByRole('dialog', { name: 'Quick switch staged artifact' })
+    expect(menu.id).toBe(trigger.getAttribute('aria-controls'))
+    expect(menu).toHaveAttribute('data-testid', 'swarm-stage-switcher-menu')
+    expect(within(menu).getAllByTestId('swarm-stage-switcher-item')).toHaveLength(6)
+    await expectNoA11yViolations(pipRender.container)
 
-    await user.keyboard('{Tab}')
-    expect(screen.queryByTestId('swarm-stage-switcher-menu')).toBeNull()
+    await user.keyboard('{Escape}')
+    expect(pipRender.queryByTestId('swarm-stage-switcher-menu')).toBeNull()
     expect(document.activeElement).toBe(trigger)
 
     await user.click(trigger)
     await user.click(
-      within(screen.getByTestId('swarm-stage-switcher-menu')).getAllByRole('menuitemradio')[0]!,
+      within(pipRender.getByTestId('swarm-stage-switcher-menu')).getAllByTestId(
+        'swarm-stage-switcher-item',
+      )[0]!,
     )
-    expect(screen.queryByTestId('swarm-stage-switcher-menu')).toBeNull()
+    expect(pipRender.queryByTestId('swarm-stage-switcher-menu')).toBeNull()
     expect(document.activeElement).toBe(trigger)
 
-    const tablist = screen.getByRole('tablist', { name: 'Staged artifacts' })
+    const tablist = pipRender.getByRole('tablist', { name: 'Staged artifacts' })
     let scrollLeft = 0
     Object.defineProperties(tablist, {
       clientWidth: { configurable: true, value: 200 },
@@ -1117,26 +1103,19 @@ describe('stage viewers, sandbox CSP/caps, PiP layout/perf, and WCAG 2.2 AA hard
       },
     })
     fireEvent(tablist, new Event('scroll'))
-    const nextBtn = screen.getByTestId('swarm-stage-tabs-next')
+    const nextBtn = pipRender.getByTestId('swarm-stage-tabs-next')
     act(() => {
       nextBtn.focus()
     })
     scrollLeft = 300
     fireEvent(tablist, new Event('scroll'))
-    expect(screen.getByTestId('swarm-stage-tabs-next')).toBeDisabled()
+    expect(pipRender.getByTestId('swarm-stage-tabs-next')).toBeDisabled()
     act(() => {
       trigger.focus()
     })
-    expect(screen.queryByTestId('swarm-stage-tabs-next')).toBeNull()
-
-    const copyBtn = screen.getByTestId('swarm-stage-copy-path')
-    await user.click(copyBtn)
-    unmount()
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
-    await act(async () => {
-      resolveWrite()
-    })
-    expect(errorSpy).not.toHaveBeenCalled()
+    expect(pipRender.queryByTestId('swarm-stage-tabs-next')).toBeNull()
+    pipRender.unmount()
+    prefsStore.dispose()
 
     const fillSnap = {
       ...base.snapshot,
