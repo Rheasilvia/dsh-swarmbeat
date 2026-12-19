@@ -2961,5 +2961,13 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
       'blocked',
     )
     expect(screen.getByTestId('swarm-hive-hex-hex-web')).toHaveAttribute('data-state', 'blocked')
+
+    await user.click(screen.getByRole('button', { name: 'Mentions' }))
+    const apiNode = await screen.findByTestId('swarm-graph-node-api')
+    const webNode = screen.getByTestId('swarm-graph-node-web')
+    expect(apiNode).toHaveAttribute('aria-label', expect.stringMatching(/stopping/i))
+    expect(webNode).toHaveAttribute('aria-label', expect.stringMatching(/unconfirmed/i))
+    expect(apiNode.querySelector('circle')?.getAttribute('class')).toMatch(/nodeDotPaused/)
+    expect(webNode.querySelector('circle')?.getAttribute('class')).toMatch(/nodeDotPaused/)
   })
 })
