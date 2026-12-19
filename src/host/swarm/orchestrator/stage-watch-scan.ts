@@ -9,6 +9,7 @@ import {
   inferStageArtifactKind,
   isCoordinatorMember,
   isExplicitStageArtifact,
+  isPassiveIgnoredStageTarget,
   isPassiveWatchStageKind,
   memberWorkspacesOf,
   normalizeStageRelativePath,
@@ -24,17 +25,6 @@ const IGNORED_STAGE_WATCH_SEGMENTS = new Set(
     ' ',
   ),
 )
-
-const PASSIVE_IGNORED_DIR_SEGMENTS = new Set([
-  'tmp',
-  'temp',
-  'reference',
-  'references',
-  'download',
-  'downloads',
-])
-
-const PASSIVE_IGNORED_FILENAME_TERMS = ['placeholder', 'corrupt'] as const
 
 export interface FileFingerprint {
   readonly size: number
@@ -94,18 +84,7 @@ export function hasIgnoredStageWatchSegment(relPosix: string): boolean {
 }
 
 export function hasPassiveIgnoredStageWatchPath(relPosix: string, isDirectory = false): boolean {
-  if (relPosix.length === 0) return false
-  const segments = relPosix.split('/')
-  const dirSegments = isDirectory ? segments : segments.slice(0, -1)
-  for (const segment of dirSegments) {
-    if (segment.startsWith('.')) return true
-    if (PASSIVE_IGNORED_DIR_SEGMENTS.has(segment.toLowerCase())) return true
-  }
-  if (isDirectory) return false
-  const fileName = segments[segments.length - 1] ?? ''
-  if (fileName.startsWith('.')) return true
-  const lowerName = fileName.toLowerCase()
-  return PASSIVE_IGNORED_FILENAME_TERMS.some((term) => lowerName.includes(term))
+  return isPassiveIgnoredStageTarget(relPosix, isDirectory)
 }
 
 function hasExplicitTargetAtOrUnder(

@@ -5,6 +5,7 @@ import { inspectWorkspaceFile, isSamePath, writeJsonAtomic } from '@host/platfor
 import {
   defaultStageArtifactTitle,
   isExplicitStageArtifact,
+  isPassiveIgnoredStageTarget,
   memberWorkspacesOf,
   StageArtifactViewSchema,
   SWARM_TITLE_MAX_CHARS,
@@ -193,6 +194,8 @@ function reconcileArtifactDiskState(
           : item
       if (next !== item) changed = true
       artifacts.push(next)
+    } else if (!isExplicitStageArtifact(item) && isPassiveIgnoredStageTarget(item.target)) {
+      changed = true
     } else if (item.workspaceMode === 'inherit' && canInspectInheritRoot) {
       const res = reconcileInheritArtifact(item, workspaceRoot, excludeDirs)
       if (res.changed) changed = true

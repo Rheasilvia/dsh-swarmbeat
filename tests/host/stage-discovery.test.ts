@@ -966,6 +966,8 @@ describe('stage discovery (watcher and reconciliation)', () => {
     mkdirSync(join(ws, 'References'), { recursive: true })
     mkdirSync(join(ws, 'download'), { recursive: true })
     mkdirSync(join(ws, 'Downloads'), { recursive: true })
+    mkdirSync(join(ws, 'stage_placeholder_shots'), { recursive: true })
+    mkdirSync(join(ws, 'stage_v1_tmp'), { recursive: true })
     mkdirSync(join(ws, 'renders'), { recursive: true })
 
     writeFileSync(join(ws, '.capture/explicit.png'), 'explicit-v1', 'utf8')
@@ -978,6 +980,8 @@ describe('stage discovery (watcher and reconciliation)', () => {
     writeFileSync(join(ws, 'References/ref.png'), 'ref', 'utf8')
     writeFileSync(join(ws, 'download/input.png'), 'input', 'utf8')
     writeFileSync(join(ws, 'Downloads/input2.png'), 'input2', 'utf8')
+    writeFileSync(join(ws, 'stage_placeholder_shots/01.png'), 'placeholder-dir', 'utf8')
+    writeFileSync(join(ws, 'stage_v1_tmp/01.png'), 'tmp-suffix-dir', 'utf8')
     writeFileSync(join(ws, 'renders/mock-PLACEHOLDER.png'), 'placeholder', 'utf8')
     writeFileSync(join(ws, 'renders/bad-Corrupt.png'), 'corrupt', 'utf8')
     writeFileSync(join(ws, 'renders/valid.png'), 'valid', 'utf8')
@@ -1011,6 +1015,8 @@ describe('stage discovery (watcher and reconciliation)', () => {
       'References/ref.png',
       'download/input.png',
       'Downloads/input2.png',
+      'stage_placeholder_shots/01.png',
+      'stage_v1_tmp/01.png',
       'renders/mock-PLACEHOLDER.png',
       'renders/bad-Corrupt.png',
     ]) {
@@ -1041,8 +1047,10 @@ describe('stage discovery (watcher and reconciliation)', () => {
     const ws = join(root, 'ws')
     const dir = join(root, 'swarm-data')
     mkdirSync(join(ws, 'tmp'), { recursive: true })
+    mkdirSync(join(ws, 'renders'), { recursive: true })
     mkdirSync(dir, { recursive: true })
     writeFileSync(join(ws, 'tmp/seeded-discovery.png'), 'v1-disc', 'utf8')
+    writeFileSync(join(ws, 'renders/seeded-discovery.png'), 'v1-disc', 'utf8')
     writeFileSync(
       join(dir, 'stage.json'),
       JSON.stringify({
@@ -1062,12 +1070,29 @@ describe('stage discovery (watcher and reconciliation)', () => {
             updatedAt: '2026-12-19T00:00:00.000Z',
             workspaceReleased: false,
           },
+          {
+            id: 'art-disc-valid',
+            source: 'discovery',
+            dedupeKey: 'inherit:renders/seeded-discovery.png',
+            member: 'worker',
+            workspaceMode: 'inherit',
+            target: 'renders/seeded-discovery.png',
+            title: 'Seeded Valid',
+            kind: 'image',
+            revision: 1,
+            seq: 0,
+            updatedAt: '2026-12-19T00:00:00.000Z',
+            workspaceReleased: false,
+          },
         ],
       }),
       'utf8',
     )
 
     const { orch } = setupOrch({ workspaceRoot: ws, dir, stageWatchDebounceMs: 40 })
+    expect(
+      orch.board.stageSnapshot().artifacts.find((a) => a.target === 'tmp/seeded-discovery.png'),
+    ).toBeUndefined()
     orch.ensureCoordinator({ model: 'mock-fast' })
     orch.onTurnStart('coordinator')
     await orch.executeTool('coordinator', 'swarm', {
@@ -1089,13 +1114,17 @@ describe('stage discovery (watcher and reconciliation)', () => {
 
     writeFileSync(join(ws, 'sibling-noise.png'), 'noise-v1', 'utf8')
     writeFileSync(join(ws, 'tmp/seeded-discovery.png'), 'v2-should-not-bypass', 'utf8')
+    writeFileSync(join(ws, 'renders/seeded-discovery.png'), 'v2-should-not-bypass', 'utf8')
     await sleep(100)
 
     expect(
       orch.board.stageSnapshot().artifacts.find((a) => a.target === 'sibling-noise.png'),
     ).toBeUndefined()
     expect(
-      orch.board.stageSnapshot().artifacts.find((a) => a.target === 'tmp/seeded-discovery.png')
+      orch.board.stageSnapshot().artifacts.find((a) => a.target === 'tmp/seeded-discovery.png'),
+    ).toBeUndefined()
+    expect(
+      orch.board.stageSnapshot().artifacts.find((a) => a.target === 'renders/seeded-discovery.png')
         ?.revision,
     ).toBe(1)
 
@@ -1116,7 +1145,10 @@ describe('stage discovery (watcher and reconciliation)', () => {
       orch.board.stageSnapshot().artifacts.find((a) => a.target === 'sibling-noise.png'),
     ).toBeUndefined()
     expect(
-      orch.board.stageSnapshot().artifacts.find((a) => a.target === 'tmp/seeded-discovery.png')
+      orch.board.stageSnapshot().artifacts.find((a) => a.target === 'tmp/seeded-discovery.png'),
+    ).toBeUndefined()
+    expect(
+      orch.board.stageSnapshot().artifacts.find((a) => a.target === 'renders/seeded-discovery.png')
         ?.revision,
     ).toBe(1)
 

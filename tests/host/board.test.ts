@@ -2496,6 +2496,15 @@ describe('board package', () => {
     const legacyDir = makeTempDir()
     const legacyWs = makeTempDir()
     writeFileSync(join(legacyWs, 'reappeared.png'), 'back', 'utf8')
+    mkdirSync(join(legacyWs, 'SwarmBeat-Case/Bow/.capture'), { recursive: true })
+    mkdirSync(join(legacyWs, 'work/stage_placeholder_shots'), { recursive: true })
+    mkdirSync(join(legacyWs, 'work/stage_v1_tmp'), { recursive: true })
+    mkdirSync(join(legacyWs, 'SwarmBeat-Case/Bow/reference'), { recursive: true })
+    writeFileSync(join(legacyWs, 'SwarmBeat-Case/Bow/.capture/review.png'), 'noise', 'utf8')
+    writeFileSync(join(legacyWs, 'work/stage_placeholder_shots/01.png'), 'noise', 'utf8')
+    writeFileSync(join(legacyWs, 'work/stage_v1_tmp/01.png'), 'noise', 'utf8')
+    writeFileSync(join(legacyWs, 'SwarmBeat-Case/Bow/reference/ref.png'), 'noise', 'utf8')
+    writeFileSync(join(legacyWs, 'corrupt_after.html'), 'noise', 'utf8')
     writeFileSync(
       join(legacyDir, 'stage.json'),
       JSON.stringify({
@@ -2559,6 +2568,91 @@ describe('board package', () => {
             updatedAt: '2026-12-19T00:00:00.000Z',
             workspaceReleased: false,
           },
+          {
+            id: 'leg-noise-cap',
+            source: 'discovery',
+            dedupeKey: 'inherit:SwarmBeat-Case/Bow/.capture/review.png',
+            member: 'alpha',
+            workspaceMode: 'inherit',
+            target: 'SwarmBeat-Case/Bow/.capture/review.png',
+            title: 'review.png',
+            kind: 'image',
+            revision: 1,
+            seq: 1,
+            updatedAt: '2026-12-19T00:00:00.000Z',
+            workspaceReleased: false,
+          },
+          {
+            id: 'leg-noise-ph',
+            source: 'discovery',
+            dedupeKey: 'inherit:work/stage_placeholder_shots/01.png',
+            member: 'alpha',
+            workspaceMode: 'inherit',
+            target: 'work/stage_placeholder_shots/01.png',
+            title: '01.png',
+            kind: 'image',
+            revision: 1,
+            seq: 1,
+            updatedAt: '2026-12-19T00:00:00.000Z',
+            workspaceReleased: false,
+          },
+          {
+            id: 'leg-noise-tmp',
+            source: 'refresh',
+            dedupeKey: 'inherit:work/stage_v1_tmp/01.png',
+            member: 'alpha',
+            workspaceMode: 'inherit',
+            target: 'work/stage_v1_tmp/01.png',
+            title: '01.png',
+            kind: 'image',
+            revision: 2,
+            seq: 1,
+            updatedAt: '2026-12-19T00:00:00.000Z',
+            workspaceReleased: false,
+          },
+          {
+            id: 'leg-noise-ref',
+            source: 'discovery',
+            dedupeKey: 'inherit:SwarmBeat-Case/Bow/reference/ref.png',
+            member: 'alpha',
+            workspaceMode: 'inherit',
+            target: 'SwarmBeat-Case/Bow/reference/ref.png',
+            title: 'ref.png',
+            kind: 'image',
+            revision: 1,
+            seq: 1,
+            updatedAt: '2026-12-19T00:00:00.000Z',
+            workspaceReleased: false,
+          },
+          {
+            id: 'leg-noise-corrupt',
+            source: 'discovery',
+            dedupeKey: 'inherit:corrupt_after.html',
+            member: 'alpha',
+            workspaceMode: 'inherit',
+            target: 'corrupt_after.html',
+            title: 'corrupt_after.html',
+            kind: 'html',
+            revision: 1,
+            seq: 1,
+            updatedAt: '2026-12-19T00:00:00.000Z',
+            workspaceReleased: false,
+          },
+          {
+            id: 'leg-explicit-cap',
+            explicit: true,
+            source: 'refresh',
+            dedupeKey: 'inherit:SwarmBeat-Case/Bow/.capture/review.png',
+            member: 'alpha',
+            workspaceMode: 'inherit',
+            target: 'SwarmBeat-Case/Bow/.capture/review.png',
+            title: 'Explicit Capture',
+            kind: 'image',
+            revision: 2,
+            seq: 1,
+            updatedAt: '2026-12-19T00:00:00.000Z',
+            workspaceReleased: false,
+          },
         ],
       }),
       'utf8',
@@ -2571,7 +2665,11 @@ describe('board package', () => {
       workspaceRoot: legacyWs,
       readOnly: true,
     })
-    expect(roLegacy.stageSnapshot().artifacts.map((a) => a.id)).toEqual(['leg-pub', 'leg-back'])
+    expect(roLegacy.stageSnapshot().artifacts.map((a) => a.id)).toEqual([
+      'leg-pub',
+      'leg-back',
+      'leg-explicit-cap',
+    ])
     expect(roLegacy.stageArtifact('leg-pub')?.fileMissing).toBe(true)
     expect(roLegacy.stageArtifact('leg-back')?.fileMissing).toBeUndefined()
     expect(readFileSync(join(legacyDir, 'stage.json'), 'utf8')).toBe(diskBeforeReadOnly)
@@ -2585,7 +2683,11 @@ describe('board package', () => {
     const persistedAfterLoad = JSON.parse(readFileSync(join(legacyDir, 'stage.json'), 'utf8')) as {
       readonly artifacts: Array<{ readonly id: string; readonly fileMissing?: boolean }>
     }
-    expect(persistedAfterLoad.artifacts.map((a) => a.id)).toEqual(['leg-pub', 'leg-back'])
+    expect(persistedAfterLoad.artifacts.map((a) => a.id)).toEqual([
+      'leg-pub',
+      'leg-back',
+      'leg-explicit-cap',
+    ])
     expect(persistedAfterLoad.artifacts.find((a) => a.id === 'leg-pub')?.fileMissing).toBe(true)
     expect(
       persistedAfterLoad.artifacts.find((a) => a.id === 'leg-back')?.fileMissing,

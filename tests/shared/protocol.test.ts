@@ -33,6 +33,7 @@ import {
   isMonitorName,
   isNarratorMember,
   isNarratorName,
+  isPassiveIgnoredStageTarget,
   isPassiveWatchStageKind,
   isSwarmRegisteredCommand,
   isSwarmSettingsInvocation,
@@ -1566,5 +1567,18 @@ describe('protocol package', () => {
     expect(isExplicitStageArtifact({ source: 'refresh' })).toBe(false)
     expect(isExplicitStageArtifact({ source: 'discovery' })).toBe(false)
     expect(isExplicitStageArtifact({})).toBe(false)
+
+    expect(isPassiveIgnoredStageTarget('SwarmBeat-Case/Bow/.capture/review.png')).toBe(true)
+    expect(isPassiveIgnoredStageTarget('.hidden.png')).toBe(true)
+    expect(isPassiveIgnoredStageTarget('work/reference/mood.png')).toBe(true)
+    expect(isPassiveIgnoredStageTarget('work/Downloads/input.png')).toBe(true)
+    expect(isPassiveIgnoredStageTarget('work/tmp/scratch.png')).toBe(true)
+    expect(isPassiveIgnoredStageTarget('work/stage_v1_tmp/frame.png')).toBe(true)
+    expect(isPassiveIgnoredStageTarget('work/stage-tmp/frame.png')).toBe(true)
+    expect(isPassiveIgnoredStageTarget('work/stage_placeholder_shots/001.png')).toBe(true)
+    expect(isPassiveIgnoredStageTarget('work/renders/stage_corrupt_after.html')).toBe(true)
+    expect(isPassiveIgnoredStageTarget('work/stage_placeholder_shots', true)).toBe(true)
+    expect(isPassiveIgnoredStageTarget('studio/previews/collector/before_after.png')).toBe(false)
+    expect(isPassiveIgnoredStageTarget('studio/exports/CollectorStage.html')).toBe(false)
   })
 })

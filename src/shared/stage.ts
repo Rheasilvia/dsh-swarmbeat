@@ -44,8 +44,41 @@ const PASSIVE_WATCH_STAGE_KINDS = new Set<StageArtifactKind>([
   'html',
 ])
 
+const PASSIVE_IGNORED_DIR_SEGMENTS = new Set([
+  'tmp',
+  'temp',
+  'reference',
+  'references',
+  'download',
+  'downloads',
+])
+
+const PASSIVE_IGNORED_TERMS = ['placeholder', 'corrupt'] as const
+
 export function isPassiveWatchStageKind(kind: StageArtifactKind | null): boolean {
   return kind !== null && PASSIVE_WATCH_STAGE_KINDS.has(kind)
+}
+
+export function isPassiveIgnoredStageTarget(relPosix: string, isDirectory = false): boolean {
+  if (relPosix.length === 0) return false
+  const segments = relPosix
+    .replaceAll('\\', '/')
+    .split('/')
+    .filter((segment) => segment.length > 0 && segment !== '.')
+  if (segments.length === 0) return false
+  const dirSegments = isDirectory ? segments : segments.slice(0, -1)
+  for (const segment of dirSegments) {
+    if (segment.startsWith('.')) return true
+    const lowerDir = segment.toLowerCase()
+    if (PASSIVE_IGNORED_DIR_SEGMENTS.has(lowerDir)) return true
+    if (lowerDir.endsWith('_tmp') || lowerDir.endsWith('-tmp')) return true
+    if (PASSIVE_IGNORED_TERMS.some((term) => lowerDir.includes(term))) return true
+  }
+  if (isDirectory) return false
+  const fileName = segments[segments.length - 1] ?? ''
+  if (fileName.startsWith('.')) return true
+  const lowerName = fileName.toLowerCase()
+  return PASSIVE_IGNORED_TERMS.some((term) => lowerName.includes(term))
 }
 
 export function normalizeStageRelativePath(rawPath: string): string {
