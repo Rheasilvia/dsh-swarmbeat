@@ -49,6 +49,16 @@
   color: var(--swarm-accent);
 }
 
+.compactBadge {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  background: var(--swarm-surface-platform);
+  color: var(--swarm-label-2);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
 .compactPath {
   min-width: 0;
   overflow: hidden;

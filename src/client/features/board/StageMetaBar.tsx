@@ -55,8 +55,14 @@ export function StageMetaBar({
       <div data-testid="swarm-stage-compact-bar" className={css['compactBar']}>
         <div className={css['compactInfo']}>
           <span className={css['compactMember']}>{`@${active.member}`}</span>
-          <span>{formatStageRevision(active.revision)}</span>
-          {active.source === 'refresh' ? <span>{t('stage.updated')}</span> : null}
+          <span className={cx(primitives['pill'], primitives['tabular'], css['compactBadge'])}>
+            {formatStageRevision(active.revision)}
+          </span>
+          {active.source === 'refresh' ? (
+            <span className={cx(primitives['pill'], css['compactBadge'])}>
+              {t('stage.updated')}
+            </span>
+          ) : null}
           <span data-testid="swarm-stage-path" title={active.target} className={css['compactPath']}>
             {active.target}
           </span>

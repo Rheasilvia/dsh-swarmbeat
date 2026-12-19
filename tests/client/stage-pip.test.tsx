@@ -1685,4 +1685,52 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
       prefsStore.dispose()
     }
   })
+
+  it('styles compact PiP revision and Updated badges as pills', async () => {
+    const storage = createMemoryStorageAdapter()
+    const prefsStore = createUiPreferencesStore({ storage })
+    const activeSnapshot = buildActiveSnapshot()
+    const stageData = makeStageArtifacts(activeSnapshot.swarmId)
+    const refreshedArtifact: StageArtifactView = {
+      ...stageData.htmlArtifact,
+      revision: 7,
+      source: 'refresh',
+    }
+    const syncState = createStaticBoardSyncState({
+      snapshot: activeSnapshot,
+      messages: SWARM_SCENARIO_FIXTURES.stall.messages,
+      graph: SWARM_SCENARIO_FIXTURES.stall.graph,
+      overview: SWARM_SCENARIO_FIXTURES.stall.overview,
+      stage: {
+        ...stageData.stage,
+        artifacts: [refreshedArtifact],
+      },
+    })
+    prefsStore.updateStageRuntime(activeSnapshot.swarmId, (cur) => ({
+      ...cur,
+      open: true,
+      selectedArtifactId: refreshedArtifact.id,
+    }))
+    try {
+      const { container } = render(
+        <SwarmStagePipWindow
+          syncState={syncState}
+          prefsStore={prefsStore}
+          t={createClientTranslator('en')}
+          fetchImpl={createHtmlFetchMock()}
+        />,
+      )
+      const compactBar = await screen.findByTestId('swarm-stage-compact-bar')
+      const revisionBadge = within(compactBar).getByText('r7')
+      const updatedBadge = within(compactBar).getByText('Updated')
+      expect(revisionBadge.className).toMatch(/pill/)
+      expect(revisionBadge.className).toMatch(/tabular/)
+      expect(revisionBadge.className).toMatch(/compactBadge/)
+      expect(updatedBadge.className).toMatch(/pill/)
+      expect(updatedBadge.className).toMatch(/compactBadge/)
+      await expectNoA11yViolations(container)
+    } finally {
+      prefsStore.dispose()
+    }
+  })
 })
