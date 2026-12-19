@@ -1,5 +1,5 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
-import type { StageArtifactView } from '@shared'
+import { formatStageRevision, type StageArtifactView } from '@shared'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 
 export interface StageArtifactCitation {
@@ -21,10 +21,7 @@ export function buildStageArtifactCitation(
   artifact: Pick<StageArtifactView, 'target' | 'member' | 'revision'>,
   t: Translate<SwarmLocaleKey>,
 ): StageArtifactCitation {
-  const context =
-    artifact.revision > 1
-      ? `v${String(artifact.revision)}, @${artifact.member}`
-      : `@${artifact.member}`
+  const context = `${formatStageRevision(artifact.revision)}, @${artifact.member}`
   const initialDraft = t('stage.citeTemplate')
     .replace('{target}', artifact.target)
     .replace('{context}', context)
@@ -118,23 +115,8 @@ export function createMountedComposerRegistry(): MountedComposerRegistry {
   }
 }
 
-const TARGET_TOKEN_CHAR = /[A-Za-z0-9_./\\:-]/u
-
 export function hasStageArtifactCitation(draft: string, citation: StageArtifactCitation): boolean {
-  if (draft.includes(citation.appendToken)) return true
-  const target = citation.target
-  if (target.length === 0) return false
-  let index = draft.indexOf(target)
-  while (index >= 0) {
-    const before = index > 0 ? draft.charAt(index - 1) : ''
-    const afterIndex = index + target.length
-    const after = afterIndex < draft.length ? draft.charAt(afterIndex) : ''
-    if (!TARGET_TOKEN_CHAR.test(before) && !TARGET_TOKEN_CHAR.test(after)) {
-      return true
-    }
-    index = draft.indexOf(target, index + 1)
-  }
-  return false
+  return draft.includes(citation.appendToken) || draft.includes(citation.initialDraft.trimEnd())
 }
 
 export function createComposerBridge(): ComposerBridge {

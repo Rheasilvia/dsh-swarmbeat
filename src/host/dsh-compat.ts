@@ -78,6 +78,10 @@ export interface DshSystemPromptService {
   readonly getSectionOrder?: (name: string) => number
 }
 
+export interface DshJobsService {
+  readonly list?: (id: SessionId) => readonly { readonly status: string; readonly owner?: string }[]
+}
+
 export interface DshOptionalServiceMap {
   readonly agents: NonNullable<Context['agents']>
   readonly subagents: NonNullable<Context['subagents']>
@@ -90,6 +94,7 @@ export interface DshOptionalServiceMap {
   readonly approval: DshApprovalService
   readonly agentPresets: DshAgentPresetsService
   readonly systemPrompt: DshSystemPromptService
+  readonly jobs: DshJobsService
   readonly tools: unknown
 }
 

@@ -1,5 +1,10 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
-import type { StageSnapshot, SwarmMemberView, SwarmProjectionSnapshot } from '@shared'
+import {
+  formatStageRevision,
+  type StageSnapshot,
+  type SwarmMemberView,
+  type SwarmProjectionSnapshot,
+} from '@shared'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import { canOpenWorkerChat, resolveMemberDisplayState } from '@client/domain/member-display'
 import {
@@ -152,7 +157,8 @@ export function SwarmStatusBar({
               {t('board.tabs.stage')}
             </span>
             <span className={cx(primitives['grow'], primitives['ellipsis'], css['stageTitle'])}>
-              {`${activeArtifact.title} · v${String(activeArtifact.revision)}`}
+              {`${activeArtifact.title} · ${formatStageRevision(activeArtifact.revision)}` +
+                (activeArtifact.source === 'refresh' ? ' · ' + t('stage.updated') : '')}
             </span>
             {artifacts.length > 1 ? (
               <span

@@ -16,3 +16,5 @@ Use the board tools available to your role.
   - `[quota]`: Model capacity/rate-limit notice requiring a model switch.
   - Include `Screenshot: <path> | <caption>` on its own line when UI verification asks for screenshots.
 - **Ignore your own messages**: You will see your own posts on `read_board`; do not act on or reply to yourself.
+
+Working members receive new mentions together at the next model step. Read omitted text by message number with read_board and seqs. Before waiting, page forward with since from the actual read cursor. A notification alone leaves that cursor unchanged.

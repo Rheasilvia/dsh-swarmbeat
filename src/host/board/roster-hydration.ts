@@ -1,6 +1,7 @@
 import { resolve } from 'node:path'
 import {
   isLegacyInactiveStatus,
+  MemberManualPauseSchema,
   normalizeLegacyMemberRole,
   normalizeMemberPhase,
   normalizeMemberStatus,
@@ -94,6 +95,8 @@ export function pickRuntimeMember(member: MutableMemberRecord): RuntimeMemberRec
     workspace: member.workspace ?? null,
     ...(member.workspaces !== undefined ? { workspaces: [...member.workspaces] } : {}),
     boardToolsUnlocked: Boolean(member.boardToolsUnlocked),
+    ...(member.manual_pause ? { manual_pause: member.manual_pause } : {}),
+    ...(member.notified_seqs?.length ? { notified_seqs: member.notified_seqs } : {}),
     step_count: Number(member.step_count) || 0,
     created_at: member.created_at,
     updated_at: member.updated_at,
@@ -123,6 +126,7 @@ export function hydrateMembersMap(
     const nat = diskRoster.members[rawName]
     const rt = diskRuntime.members[rawName]
     const turnEnd = rt?.dsh_last_turn_end
+    const pause = MemberManualPauseSchema.safeParse(rt?.manual_pause)
     const runtimeWorkspaces = parseRuntimeWorkspaces(rt?.workspaces)
     const now = nowIso()
     target.set(lower, {
@@ -148,12 +152,21 @@ export function hydrateMembersMap(
           ? 'failed'
           : normalizeMemberPhase(nat?.phase),
       status: normalizeMemberStatus(rt?.status),
-      paused: Boolean(rt?.paused),
+      paused: pause.success || Boolean(rt?.paused),
+      ...(pause.success ? { manual_pause: pause.data } : {}),
       finished: Boolean(rt?.finished),
       fork_of: rt?.fork_of ?? null,
       workspace: rt?.workspace ?? { kind: 'inherit', path: workspaceRoot, owned: false },
       ...(runtimeWorkspaces !== undefined ? { workspaces: runtimeWorkspaces } : {}),
       boardToolsUnlocked: Boolean(rt?.boardToolsUnlocked),
+      ...(Array.isArray(rt?.notified_seqs)
+        ? {
+            notified_seqs: rt.notified_seqs.filter(
+              (seq: unknown): seq is number =>
+                typeof seq === 'number' && Number.isSafeInteger(seq) && seq > 0,
+            ),
+          }
+        : {}),
       step_count: Number(rt?.step_count) || 0,
       created_at: rt?.created_at ?? now,
       updated_at: rt?.updated_at ?? now,

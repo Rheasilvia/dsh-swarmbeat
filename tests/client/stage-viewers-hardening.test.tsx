@@ -861,7 +861,7 @@ describe('stage viewers, sandbox CSP/caps, PiP layout/perf, and WCAG 2.2 AA hard
     expect(within(reelRegion).queryByText('Dup slash')).toBeNull()
     expect(within(reelRegion).queryByText('Dup backslash')).toBeNull()
     expect(within(reelRegion).getByText('Unique frame')).toBeInTheDocument()
-    const revBadge = within(reelRegion).getByText('image · v1')
+    const revBadge = within(reelRegion).getByText('image · r1')
     expect(revBadge.className).toContain('tabular')
   })
 

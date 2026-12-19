@@ -17,6 +17,8 @@ export interface DshAdapterRuntime {
   readonly onTurnStart: (memberName: string) => void
   readonly onTurnEnd?: (memberName: string) => void
   readonly onAssistantText?: (memberName: string, hasVisibleText: boolean) => void
+  readonly onUserInput?: (id: string, text: string) => void
+  readonly onMentionsAdmitted?: (memberName: string, seqs: readonly number[]) => void
   readonly onPreStep?: (memberName: string, context: PreStepContext) => PreStepOutcome | null
   readonly onTurnStopping: (
     memberName: string,

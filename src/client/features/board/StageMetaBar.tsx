@@ -1,5 +1,5 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
-import type { StageArtifactView, SwarmMemberView } from '@shared'
+import { formatStageRevision, type StageArtifactView, type SwarmMemberView } from '@shared'
 import { MemberIdentityTag } from '@client/components/MemberAvatar'
 import { cx } from '@client/components/class-names'
 import primitives from '@client/components/primitives.module.css'
@@ -55,6 +55,8 @@ export function StageMetaBar({
       <div data-testid="swarm-stage-compact-bar" className={css['compactBar']}>
         <div className={css['compactInfo']}>
           <span className={css['compactMember']}>{`@${active.member}`}</span>
+          <span>{formatStageRevision(active.revision)}</span>
+          {active.source === 'refresh' ? <span>{t('stage.updated')}</span> : null}
           <span data-testid="swarm-stage-path" title={active.target} className={css['compactPath']}>
             {active.target}
           </span>
@@ -150,8 +152,13 @@ export function StageMetaBar({
             : `${t('stage.kindArtifact')} · ${active.kind}`}
         </span>
         <span className={cx(primitives['pill'], primitives['tabular'], overviewCss['metaTag'])}>
-          {`v${String(active.revision)}`}
+          {formatStageRevision(active.revision)}
         </span>
+        {active.source === 'refresh' ? (
+          <span className={cx(primitives['pill'], overviewCss['metaTag'])}>
+            {t('stage.updated')}
+          </span>
+        ) : null}
         {active.target.length > 0 ? (
           <code data-testid="swarm-stage-path" title={active.target} className={css['pathCode']}>
             {active.target}

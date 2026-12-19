@@ -241,6 +241,7 @@ export class SwarmLifecycle {
       const stopped = this.board.transitionMember(entry.name, {
         type: 'stop',
         waitSince: doneSeq,
+        clearManualPause: true,
       })
       await this.adapter.stopMember(stopped)
     }
@@ -267,7 +268,7 @@ export class SwarmLifecycle {
   onTurnStart(memberName: string): SwarmMemberRecord | null {
     if (this.isClosed()) return null
     const member = this.board.member(memberName)
-    if (member === null || member.killed || member.finished) return null
+    if (member === null || member.killed || member.finished || member.manual_pause) return null
     const { member: updated, unlockedBoardTools } = this.board.transitionMemberDetailed(
       member.name,
       { type: 'start_turn' },
@@ -325,7 +326,7 @@ export class SwarmLifecycle {
   async handleTurnError(memberName: string, error: unknown): Promise<void> {
     if (this.isClosed()) return
     const member = this.board.member(memberName)
-    if (member === null || member.killed || member.finished) return
+    if (member === null || member.killed || member.finished || member.manual_pause) return
     if (isQuotaError(error)) {
       const pausedMember = this.board.transitionMember(member.name, {
         type: 'pause_quota',

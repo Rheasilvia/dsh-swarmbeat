@@ -94,7 +94,7 @@ function workstreamStateForMember(
   latestPostText: string | undefined,
 ): DerivedWorkstream['state'] {
   if (member.killed || member.finished) return 'done'
-  if (member.paused) return 'blocked'
+  if (member.paused || member.pauseState !== undefined) return 'blocked'
   if (member.state === 'working') return 'active'
   if (
     latestPostText !== undefined &&
@@ -178,11 +178,15 @@ export function deriveOverviewFromBoard(
         ? 'Retired'
         : displayState === 'done'
           ? 'Done'
-          : displayState === 'paused'
-            ? 'Paused'
-            : displayState === 'working'
-              ? 'Working'
-              : 'Waiting'
+          : displayState === 'unconfirmed'
+            ? 'Stop unconfirmed'
+            : displayState === 'stopping'
+              ? 'Stopping'
+              : displayState === 'paused'
+                ? 'Paused'
+                : displayState === 'working'
+                  ? 'Working'
+                  : 'Waiting'
   }
 
   const latestMessage = messages[messages.length - 1] ?? snapshot.latest_post ?? null

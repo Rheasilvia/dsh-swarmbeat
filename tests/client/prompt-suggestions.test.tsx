@@ -1111,6 +1111,24 @@ describe('A-02 zero-token parked priority overrides and overview suggestions', (
     )
     expect(pausedCoordinatorSameHead).toMatchObject({ origin: 'blocker', seq: 4 })
     expect(pausedCoordinatorSameHead?.text).toBe('Resolve blocker')
+
+    const manualPausedMember = resolvePromptSuggestion(
+      makeSnapshot({
+        head: 4,
+        prompt_suggestion: { text: 'Wait for explicit resume', seq: 4 },
+        members: base.members.map((m) =>
+          m.name === 'api'
+            ? { ...m, state: 'waiting' as const, paused: true, pauseState: 'paused' as const }
+            : m,
+        ),
+      }),
+      null,
+      { t: enT },
+    )
+    expect(manualPausedMember).toMatchObject({
+      origin: 'coordinator',
+      text: 'Wait for explicit resume',
+    })
   })
 
   it('prevents Round-1 artifacts, blockers, and Narrator prompts from leaking into reopened Round 2 via round_start_seq or [reopened] fallback', () => {

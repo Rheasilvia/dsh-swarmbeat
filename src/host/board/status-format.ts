@@ -1,8 +1,10 @@
-import type { SwarmStatusSnapshot } from '@shared'
+import type { MemberManualPauseState, SwarmStatusSnapshot } from '@shared'
 
 export interface StatusMemberRow {
   readonly name: string
   readonly state: string
+  readonly paused?: boolean
+  readonly pauseState?: MemberManualPauseState
   readonly parked_on?: string
   readonly read?: number
   readonly last_post?: string
@@ -64,7 +66,13 @@ export function formatSwarmStatusMarkdown(
   const lines = [header, counts]
   for (const row of rows) {
     const lastPost = row.last_post || '—'
-    lines.push(`- **@${row.name}** (${row.state}), last seen ${lastPost}`)
+    const stateText =
+      row.pauseState !== undefined
+        ? `${row.state}, manual ${row.pauseState}`
+        : row.paused === true
+          ? `${row.state}, paused`
+          : row.state
+    lines.push(`- **@${row.name}** (${stateText}), last seen ${lastPost}`)
   }
   if (options.channelsEnabled !== false) {
     const statusChannels = 'channels' in status ? status.channels : undefined

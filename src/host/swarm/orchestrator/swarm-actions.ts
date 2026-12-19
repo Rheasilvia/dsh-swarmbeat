@@ -12,6 +12,7 @@ import {
 } from '@shared'
 import type { WakeEngine } from '@host/wake'
 import type { WorkspaceManager } from '@host/workspace'
+import { recordAdmittedMentions } from './working-mentions.ts'
 import type { SwarmAgentAdapter } from '../adapter.ts'
 import type {
   PostMessageArgsSchema,
@@ -164,6 +165,8 @@ export async function executeSwitchModel(
         `you cannot switch @${target.name}; you may switch only the workers you added`,
       )
     }
+    if (target.manual_pause)
+      throw new Error('Resume @' + target.name + ' explicitly before switching its model.')
     const state = deriveMemberState(target)
     if (!isSelf && state === 'stopped') {
       throw new Error(
@@ -377,6 +380,11 @@ export function executeReadBoard(
     seqs: input.seqs ?? null,
     channel: input.channel ?? null,
   })
+  recordAdmittedMentions(
+    deps.board,
+    actor.name,
+    page.messages.map((m) => m.seq),
+  )
   const after = deps.board.member(actor.name)
   if (
     after !== null &&

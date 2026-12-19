@@ -22,6 +22,7 @@ import {
   resolveDeferredSuggestPrompt,
   type DeferredParkSnapshot,
 } from './prompt-suggestion.ts'
+import { stepMentions, type WorkingMentions } from './working-mentions.ts'
 import type { SwarmWaitResult } from './tool-outcomes.ts'
 
 export interface TurnStartOptions {
@@ -33,6 +34,7 @@ export interface PreStepMessage {
   readonly source: {
     readonly kind?: string | undefined
     readonly form?: string | undefined
+    readonly seqs?: readonly number[]
     readonly reason?: string | undefined
   }
 }
@@ -43,6 +45,7 @@ export interface PreStepContext {
 }
 
 export interface PreStepOutcome {
+  readonly mentions?: WorkingMentions
   readonly headHookText?: string
   readonly recoveryNoticeText?: string
 }
@@ -309,8 +312,13 @@ export class TurnStateTracker {
         }
       }
     }
-    if (headHookText === undefined && recoveryNoticeText === undefined) return null
+    const mentions =
+      !getRoleCapabilities(member).requiresBoardToolUnlock || member.boardToolsUnlocked
+        ? stepMentions(deps.wake, member, context)
+        : undefined
+    if (!mentions && headHookText === undefined && recoveryNoticeText === undefined) return null
     return {
+      ...(mentions ? { mentions } : {}),
       ...(headHookText !== undefined ? { headHookText } : {}),
       ...(recoveryNoticeText !== undefined ? { recoveryNoticeText } : {}),
     }

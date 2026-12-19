@@ -120,6 +120,10 @@ export function defaultStageArtifactTitle(target: string, isUrl = false): string
   return slash >= 0 ? normalized.slice(slash + 1) : normalized
 }
 
+export function formatStageRevision(revision: number): string {
+  return `r${String(revision)}`
+}
+
 export function isStageArtifactKind(value: unknown): value is StageArtifactKind {
   return typeof value === 'string' && (STAGE_ARTIFACT_KINDS as readonly string[]).includes(value)
 }

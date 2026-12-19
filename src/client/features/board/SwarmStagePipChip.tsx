@@ -1,6 +1,6 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { CSSProperties, ReactNode, Ref } from 'react'
-import type { StageArtifactView } from '@shared'
+import { formatStageRevision, type StageArtifactView } from '@shared'
 import { cx } from '@client/components/class-names'
 import primitives from '@client/components/primitives.module.css'
 import tokensCss from '@client/components/tokens.module.css'
@@ -83,7 +83,7 @@ export function SwarmStagePipChip({
       className={cx(tokensCss['swarmTokens'], primitives['inlineRow'], css['pipChip'])}
     >
       <span className={cx(primitives['ellipsis'], css['chipTitle'])}>
-        {`${title} · ${activeArtifact.title}`}
+        {`${title} · ${activeArtifact.title} · ${formatStageRevision(activeArtifact.revision)}`}
       </span>
       {artifactCount > 1 ? (
         <span className={cx(primitives['pill'], primitives['tabular'], css['chipCount'])}>

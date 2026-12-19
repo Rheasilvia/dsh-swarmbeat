@@ -62,6 +62,7 @@ export type StageArtifactKind =
   | 'mermaid'
 
 export interface StageArtifactView {
+  readonly source?: 'publish' | 'refresh' | 'discovery' | undefined
   readonly id: string
   readonly dedupeKey: string
   readonly member: string
@@ -84,7 +85,7 @@ export interface StageArtifactView {
 
 ### Sandboxed HTML/3D rendering and zero-dependency bundle discipline
 
-- **Zero new runtime npm dependencies**: Preserve `package.json#dependencies` (keeping runtime dependencies to `zod`, with `papaparse` bundled from `devDependencies`) so `lib/client.js` (`451,000` raw / `126,500` gzip) and the packed tarball remain inside the calibrated `242,000`-byte (`242 KB`) `MAX_TARBALL_BYTES` ceiling (above `ADR-0025`'s `175,000`-byte baseline).
+- **Zero new runtime npm dependencies**: Preserve `package.json#dependencies` (keeping runtime dependencies to `zod`, with `papaparse` bundled from `devDependencies`) so `lib/client.js` (`451,000` raw / `126,500` gzip) and the packed tarball remain inside the calibrated `248,000`-byte (`248 KB`) `MAX_TARBALL_BYTES` ceiling (calibrated for `pnpm 12`, above `ADR-0025`'s `175,000`-byte baseline).
 - Render raster images and SVGs with native image/SVG views enhanced by the shared pan-and-zoom viewport hook (`0.5x–3x` pointer-centered wheel zoom, pinch, and drag pan lifted from the graph feature into shared client primitives/hooks).
 - Render audio and video with native `<audio controls>` / `<video controls>` backed by authorized blob/stream URLs fetched or proxied through `connection.fetch`, wiring `play` / `pause` / `ended` events into the `Live`-follow playback lock.
 - Render HTML5 `<canvas>` / WebGL documents inside `<iframe sandbox="allow-scripts">` (strictly omitting `allow-same-origin` so the frame runs in an opaque `null` origin isolated from DSH host storage, cookies, and globals) with an injected strict anti-exfiltration CSP (`connect-src 'none'; form-action 'none'`), rewriting or bridging authorized workspace-relative asset references through `connection.fetch` blob/data URLs while allowing declared `localhost` / `127.0.0.1` preview frames in separate loopback frames.
@@ -108,7 +109,7 @@ export interface StageArtifactView {
   - **Shared schema & pure deduplication tests** (via `@shared` and `@client/sync`, following `tests/shared/protocol.test.ts`): verify `StageArtifactView` wire schemas, canonical `(workspace, target)` deduplication with `revision` increments, `localhost` URL validation (rejecting external origins and `javascript:`/`data:` URLs), and `Live` vs `Pinned` / media-playing lock transitions.
   - **Host tool, watcher, Range streaming & workspace release seam tests** (via `@host` / `@host/tools` and `connection.fetch`, following `tests/host/host.test.ts` and `tests/host/workspace.test.ts`): verify `stage_artifact` is exposed only to `worker` and `coordinator`, validates file existence, regular-file status, and symlink containment via `inspectWorkspaceFile`, returns `{ ok, artifactId, revision, hotReload, note }` (`hotReload: kind !== 'localhost'`), emits `event: stage` without writing `board.jsonl` or waking a **Parked** `coordinator`, coalesces rapid disk writes via debounce (including explicit-target hot-reload), serves `200` and `206 Partial Content` (`Range`) / `416` / `304` (`ETag`) responses, blocks path/symlink traversal outside member workspaces with `403`, and falls back to the root workspace path (or `workspaceReleased: true` / `410`) after `kill` releases an isolated `share` or `branch` workspace.
   - **Client UI, single-mount teleport, preferences & a11y seam tests** (via `@client` `apply(ctx)`, `@client/ui`, `@client/sync`, `@client/prefs`, following `tests/client/board-views.test.tsx` and `tests/client/client.test.tsx`): verify single `<SwarmStagePane />` mount invariance across PiP <-> **Board** `Stage` tab transitions, five-tab keyboard navigation (`ArrowRight`/`ArrowLeft`/`Home`/`End`) in `SwarmBoardTab`, in-place hot-reload tab updates, audio playback auto-locking `Live` follow, Overview **Reel** click-through to **Swarm Stage**, strict `sandbox="allow-scripts"` (no `allow-same-origin`) and `connect-src 'none'` CSP on rendered `srcDoc` `iframe`s, `UiPreferencesStore` geometry persistence on `pointerup`, and `expectNoA11yViolations` (`axe-core`).
-  - **Bundle & tarball budget regression** (`tests/integration/bundle.test.ts` and `tests/integration/release.test.ts`): verify `lib/client.js` (`451,000` raw / `126,500` gzip), `lib/index.js` (`285,000` raw / `82,500` gzip), CSS Module ordering, and `MAX_TARBALL_BYTES` (`242,000` B) remain green.
+  - **Bundle & tarball budget regression** (`tests/integration/bundle.test.ts` and `tests/integration/release.test.ts`): verify `lib/client.js` (`451,000` raw / `126,500` gzip), `lib/index.js` (`285,000` raw / `82,500` gzip), CSS Module ordering, and `MAX_TARBALL_BYTES` (`248,000` B) remain green.
 
 ## Out of Scope
 

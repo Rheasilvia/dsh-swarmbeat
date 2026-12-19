@@ -170,6 +170,7 @@ export interface RestartRecoveryNoticeOptions {
   readonly lastReadSeq: number
   readonly interrupted: readonly string[]
   readonly waiting: readonly string[]
+  readonly manual?: readonly string[] | undefined
   readonly paused: readonly string[]
   readonly live: readonly string[]
   readonly hasStoppedWorkers?: boolean
@@ -191,6 +192,7 @@ export function buildRestartRecoveryNotice(options: RestartRecoveryNoticeOptions
   const buckets: ReadonlyArray<readonly [readonly string[], string]> = [
     [options.interrupted, 'Interrupted mid-turn (now stopped)'],
     [options.paused, 'Previously quota-paused (now stopped)'],
+    [options.manual ?? [], 'Manual stop requested (check status, explicit resume required)'],
     [options.waiting, 'Previously waiting (now stopped)'],
     [options.live, 'Still live and re-attached'],
   ]

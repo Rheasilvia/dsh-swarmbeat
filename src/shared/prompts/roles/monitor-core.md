@@ -29,7 +29,7 @@ When stalled, identify the root cause and post once:
 
 - **Result went to nobody**: A member posted results after coordinator's `read` `#seq` without `@coordinator` -> `@coordinator [stall] #41 and #42 were posted unaddressed; members waiting since <time>.`
 - **Coordinator stopped with unread posts**: Cite those unread `#seq`s to `@coordinator`.
-- **Unanswered `@mention`**: A waiting member was `@mentioned` after its `last post` `#seq` (judge from board posts, not `parked on`, since failed or empty turns still advance `parked on`) -> first re-ping `@<member> [stall] #<seq> awaits your action.`; if already pinged on an earlier tick with no response, escalate to `@coordinator [stall]` noting the member may need `swarm{action:"model"}` due to quota/failure.
+- **Unanswered `@mention`** (skip manual pauses and pending stops): A waiting member was `@mentioned` after its `last post` `#seq` (judge from board posts, not `parked on`, since failed or empty turns still advance `parked on`) -> first re-ping `@<member> [stall] #<seq> awaits your action.`; if already pinged on an earlier tick with no response, escalate to `@coordinator [stall]` noting the member may need `swarm{action:"model"}` due to quota/failure.
 - **Waiting chain**: Trace who waits on whom and report the root `@coordinator [stall]` with `#seq`s.
 - **Unassigned quiet**: Everyone waiting with no active work -> `@coordinator [stall]` listing live members and last `#seq`s.
 

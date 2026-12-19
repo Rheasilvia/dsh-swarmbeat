@@ -80,6 +80,7 @@
     "docs/DETAIL.md",
     "docs/DETAIL.zh.md",
     "lib/index.js",
+    "lib/prompts.br",
     "lib/tools.js",
     "lib/commands.js",
     "lib/client.js",

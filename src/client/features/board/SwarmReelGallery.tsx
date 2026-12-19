@@ -1,5 +1,6 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import {
+  formatStageRevision,
   isAllowedStageLoopbackUrl,
   normalizeStageLoopbackUrl,
   normalizeStageRelativePath,
@@ -49,7 +50,7 @@ export function SwarmReelGallery({ t, reel }: SwarmReelGalleryProps) {
       key: item.id,
       title: item.title,
       target: item.target,
-      badge: `${item.kind} · v${String(item.revision)}`,
+      badge: `${item.kind} · ${formatStageRevision(item.revision)}`,
       member: item.member,
       artifactId: item.id,
       seq: item.seq,

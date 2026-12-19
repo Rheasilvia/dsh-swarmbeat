@@ -6,7 +6,11 @@ import { formatViewBox, type Point2D } from '@client/domain/canvas-viewport'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import { MemberAvatarSvg } from '@client/components/MemberAvatar'
 import { cx } from '@client/components/class-names'
-import { resolveMemberDisplayRole, resolveMemberDisplayState } from '@client/domain/member-display'
+import {
+  isHeldOrPausedDisplayState,
+  resolveMemberDisplayRole,
+  resolveMemberDisplayState,
+} from '@client/domain/member-display'
 import { useCanvasViewport, type CanvasViewport } from '@client/hooks/useCanvasViewport'
 import { EdgeSignal, NodeSignal } from './GraphMessageSignal.tsx'
 import signal from './GraphMessageSignal.module.css'
@@ -45,7 +49,7 @@ function dotClassForNode(node: GraphTimelineNode): string | undefined {
   const displayState = resolveMemberDisplayState(node)
   if (displayState === 'killed') return css['nodeDotKilled']
   if (displayState === 'done') return css['nodeDotDone']
-  if (displayState === 'paused') return css['nodeDotPaused']
+  if (isHeldOrPausedDisplayState(displayState)) return css['nodeDotPaused']
   if (displayState === 'working') return css['nodeDotWorking']
   return css['nodeDotWaiting']
 }

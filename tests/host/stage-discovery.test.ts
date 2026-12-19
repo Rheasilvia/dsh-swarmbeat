@@ -301,7 +301,12 @@ describe('stage discovery (watcher and reconciliation)', () => {
       .stageSnapshot()
       .artifacts.find((item) => item.target === 'explicit.html')
     expect(afterSettle?.revision).toBe(1)
-    expect(afterSettle?.title).toBe('Explicit Title')
+    expect(afterSettle).toMatchObject({
+      title: 'Explicit Title',
+      source: 'publish',
+      member: 'alpha',
+    })
+    orch.onTurnStart('beta')
 
     writeFileSync(join(ws, 'explicit.html'), '<h1>v2-edited-on-disk</h1>', 'utf8')
     await vi.waitFor(() => {
@@ -310,9 +315,20 @@ describe('stage discovery (watcher and reconciliation)', () => {
         .artifacts.find((item) => item.target === 'explicit.html')
       expect(updated?.revision).toBe(2)
     })
-    expect(
-      orch.board.stageSnapshot().artifacts.find((item) => item.target === 'explicit.html')?.title,
-    ).toBe('Explicit Title')
+    const preview = () =>
+      orch.board.stageSnapshot().artifacts.find((item) => item.target === 'explicit.html')
+    expect(preview()).toMatchObject({ title: 'Explicit Title', source: 'refresh', member: 'alpha' })
+    await orch.executeTool('beta', 'stage_artifact', {
+      path: 'explicit.html',
+      title: 'Second Title',
+    })
+    await sleep(90)
+    expect(preview()).toMatchObject({
+      title: 'Second Title',
+      source: 'publish',
+      member: 'beta',
+      revision: 3,
+    })
   })
 
   it('disposes watchers and pending debounce timers on kill, [done], and close, and resumes on reopen', async () => {

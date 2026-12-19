@@ -15,6 +15,7 @@ export interface MountRecoveryReport {
   readonly mutated: boolean
   readonly interrupted: readonly string[]
   readonly waiting: readonly string[]
+  readonly manual?: readonly string[]
   readonly paused: readonly string[]
   readonly live: readonly string[]
   readonly hasStoppedWorkers: boolean
@@ -89,6 +90,7 @@ export function recoverRosterOnMount(
   let hasStoppedWorkers = false
   const interrupted: string[] = []
   const waiting: string[] = []
+  const manual: string[] = []
   const paused: string[] = []
   const live: string[] = []
   const now = nowIso()
@@ -97,6 +99,15 @@ export function recoverRosterOnMount(
     if (!isCoordinatorMember(member)) {
       hasWorkerRecord = true
       if (!member.killed) {
+        if (member.manual_pause) {
+          manual.push(member.name)
+          const pause =
+            member.manual_pause.state === 'stopping'
+              ? { ...member.manual_pause, state: 'unconfirmed' as const }
+              : member.manual_pause
+          if (applyTransitionIfChanged(member, { type: 'hold', pause }, now)) mutated = true
+          continue
+        }
         const sessionId = member.dsh_session_id ?? member.conversation_id ?? undefined
         const liveState =
           sessionId !== undefined ? options.liveMemberStates?.get(sessionId) : undefined
@@ -153,6 +164,7 @@ export function recoverRosterOnMount(
     interrupted,
     waiting,
     paused,
+    ...(manual.length ? { manual } : {}),
     live,
     hasStoppedWorkers,
   }

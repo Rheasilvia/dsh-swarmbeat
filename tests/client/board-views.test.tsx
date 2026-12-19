@@ -2210,7 +2210,7 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
       .getAllByTestId('swarm-stage-artifact-tab')
       .find((el) => el.dataset['artifactId'] === 'art-report')!
     expect(reportTab.dataset['unread']).toBe('true')
-    expect(reportTab).toHaveTextContent('v2')
+    expect(reportTab).toHaveTextContent('r2')
 
     await user.click(reportTab)
     expect(reportTab.dataset['unread']).toBe('false')
@@ -3134,8 +3134,8 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
     )
 
     const tabs = screen.getAllByTestId('swarm-stage-artifact-tab')
-    expect(tabs[0]).not.toHaveTextContent('v1')
-    expect(tabs[1]).toHaveTextContent('v2')
+    expect(tabs[0]).not.toHaveTextContent('r1')
+    expect(tabs[1]).toHaveTextContent('r2')
 
     const selectTab = async (id: string) => {
       const target = screen

@@ -50,19 +50,23 @@ function buildSwarmActivityItems(
   const summary = deriveWorkerSurfaceSummary(projection)
   if (!summary.hasWorkersOrHistory) return EMPTY_ITEMS
 
+  const stopping: SwarmMemberView[] = []
+  const unconfirmed: SwarmMemberView[] = []
   const paused: SwarmMemberView[] = []
   const working: SwarmMemberView[] = []
   const waiting: SwarmMemberView[] = []
   for (const member of summary.liveWorkers) {
     const state = resolveMemberDisplayState(member)
     if (state === 'paused') paused.push(member)
+    else if (state === 'stopping') stopping.push(member)
+    else if (state === 'unconfirmed') unconfirmed.push(member)
     else if (state === 'working') working.push(member)
     else if (state === 'waiting') waiting.push(member)
   }
 
   const status: SwarmActivityStatus = projection.finished
     ? 'done'
-    : paused.length > 0
+    : paused.length + stopping.length + unconfirmed.length > 0
       ? 'attention'
       : working.length > 0
         ? 'running'
@@ -73,6 +77,8 @@ function buildSwarmActivityItems(
   const countParts: string[] = []
   if (!projection.finished) {
     for (const [count, key] of [
+      [unconfirmed.length, 'state.unconfirmed'],
+      [stopping.length, 'state.stopping'],
       [paused.length, 'state.paused'],
       [working.length, 'state.working'],
       [waiting.length, 'state.waiting'],
@@ -92,6 +98,10 @@ function buildSwarmActivityItems(
   const description: string[] = [
     `${t('activity.workers')}${sep}${String(summary.counts.live)}/${String(summary.counts.total)} ${t('activity.live')}`,
   ]
+  for (const group of [stopping, unconfirmed]) {
+    if (group[0]?.pauseState)
+      description.push(t(`state.${group[0].pauseState}`) + sep + formatHandles(group))
+  }
   if (paused.length > 0) description.push(`${t('activity.paused')}${sep}${formatHandles(paused)}`)
   if (waiting.length > 0) {
     description.push(`${t('board.status.waiting')}${sep}${formatHandles(waiting)}`)

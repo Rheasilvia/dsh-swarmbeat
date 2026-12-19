@@ -41,6 +41,8 @@ function createSwarmRuntimeBridge(orchestrator: SwarmOrchestrator): DshAdapterRu
     onAssistantText: (memberName, hasVisibleText) => {
       orchestrator.onAssistantText(memberName, hasVisibleText)
     },
+    onUserInput: (id, text) => orchestrator.acceptUserInput(id, text),
+    onMentionsAdmitted: (name, seqs) => orchestrator.recordAdmittedMentions(name, seqs),
     onPreStep: (memberName, context) => orchestrator.onPreStep(memberName, context),
     onTurnStopping: (memberName, onBlocked) => {
       const guard = orchestrator.checkStop(memberName)
@@ -129,6 +131,7 @@ export async function mountSwarmEntry(deps: {
             interrupted: recovery.interrupted,
             waiting: recovery.waiting,
             paused: recovery.paused,
+            manual: recovery.manual,
             live: recovery.live,
             hasStoppedWorkers: recovery.hasStoppedWorkers,
             boardToolsUnlocked: coordinator.boardToolsUnlocked,

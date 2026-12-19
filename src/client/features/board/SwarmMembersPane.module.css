@@ -82,7 +82,9 @@
   color: var(--swarm-accent);
 }
 
-.statePill[data-state='paused'] {
+.statePill[data-state='paused'],
+.statePill[data-state='stopping'],
+.statePill[data-state='unconfirmed'] {
   background: color-mix(in srgb, var(--swarm-warn) 16%, transparent);
   color: var(--swarm-warn-label);
 }

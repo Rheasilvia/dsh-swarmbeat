@@ -320,6 +320,19 @@ describe('v0.2.0 Client Hardening: SSE pool, single-mount Stage, keystroke perf,
       expect(slowTab).toHaveAttribute('aria-selected', 'true')
     })
     expect(prefsStore.getStageRuntime('swarm-remount').lastArtifactFocusNonce).toBe(1)
+    const refresh = { ...artSlow, source: 'refresh' as const, revision: 12, title: 'HEAD v6' }
+    act(() => {
+      for (const artifact of [refresh, { ...artSlow, revision: 11, member: 'coordinator' }]) {
+        transport.emitStage('swarm-remount', {
+          swarmId: 'swarm-remount',
+          head: 6,
+          artifacts: [artifact],
+        })
+      }
+    })
+    expect(await screen.findByText('Updated')).toBeInTheDocument()
+    expect(screen.getByTestId('swarm-stage-meta-bar')).toHaveTextContent('r12')
+    expect(screen.getByTestId('swarm-stage-meta-bar')).toHaveTextContent('@' + artSlow.member)
 
     const user = userEvent.setup()
     await user.click(screen.getByTestId('swarm-stage-pop-out'))
@@ -328,6 +341,8 @@ describe('v0.2.0 Client Hardening: SSE pool, single-mount Stage, keystroke perf,
     })
     expect(resolveStageHost(prefsStore.getSnapshot(), 'swarm-remount')).toBe('pip')
     expect(screen.getAllByTestId('swarm-stage-pane')).toHaveLength(1)
+    expect(screen.getByTestId('swarm-stage-pip-window')).toHaveTextContent('r12')
+    expect(screen.getAllByText('Updated')).toHaveLength(1)
 
     view.unmount()
 
@@ -717,14 +732,23 @@ describe('v0.2.0 Client Hardening: SSE pool, single-mount Stage, keystroke perf,
         .find((el) => el.dataset['artifactId'] === 'art-src')!
       await user.click(srcTab)
       await user.click(screen.getByTestId('swarm-stage-cite'))
-      expect(setDraft).toHaveBeenLastCalledWith('Regarding src/app.js (@api): ')
+      expect(setDraft).toHaveBeenLastCalledWith('Regarding src/app.js (r1, @api): ')
 
       const rootTab = screen
         .getAllByTestId('swarm-stage-artifact-tab')
         .find((el) => el.dataset['artifactId'] === 'art-root')!
       await user.click(rootTab)
+      act(() => {
+        currentInput = {
+          ...currentInput,
+          draft: currentInput.draft + 'My notes. `app.js` (r0, @api) ',
+        }
+        for (const l of [...inputListeners]) l()
+      })
       await user.click(screen.getByTestId('swarm-stage-cite'))
-      expect(setDraft).toHaveBeenLastCalledWith('Regarding src/app.js (@api): `app.js` (@api) ')
+      expect(setDraft).toHaveBeenLastCalledWith(
+        'Regarding src/app.js (r1, @api): My notes. `app.js` (r0, @api) `app.js` (r1, @api) ',
+      )
 
       const callsBeforeDuplicate = setDraft.mock.calls.length
       await user.click(screen.getByTestId('swarm-stage-cite'))

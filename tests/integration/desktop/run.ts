@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path'
 import { checkArchiveSource, createProfileHome } from '../environment.ts'
 import { reportError } from '../reports.ts'
 import { z } from 'zod'
+import { verifyFeedback } from '../web/feedback.ts'
 import { listen } from '../web/provider.ts'
 import { history, review, startReview, toggle, uninstalled, view } from '../web/scenario.ts'
 import { Desktop } from './app.ts'
@@ -154,6 +155,7 @@ async function run() {
   page = await app.start(host)
   await history(page, model, record)
   await record('second-round')
+  report['feedback'] = await verifyFeedback(page, model, workspace, output)
   assert(app.routes.has('GET /api/agy-swarm/snapshot 200'))
   assert(app.routes.has('GET /api/agy-swarm/events 200'))
   assert([...app.routes].every((route) => route.startsWith('GET ')))

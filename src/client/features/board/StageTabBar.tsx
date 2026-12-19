@@ -7,7 +7,7 @@ import {
   type FocusEvent,
   type KeyboardEvent,
 } from 'react'
-import type { StageArtifactView } from '@shared'
+import { formatStageRevision, type StageArtifactView } from '@shared'
 import { cx } from '@client/components/class-names'
 import primitives from '@client/components/primitives.module.css'
 import type { SwarmLocaleKey } from '@client/domain/locales'
@@ -222,7 +222,7 @@ export function StageTabBar({
                 aria-selected={selected}
                 aria-controls={`${baseId}-panel`}
                 tabIndex={selected ? 0 : -1}
-                title={`${artifact.title} · v${String(artifact.revision)}`}
+                title={`${artifact.title} · ${formatStageRevision(artifact.revision)}`}
                 data-testid="swarm-stage-artifact-tab"
                 data-artifact-id={artifact.id}
                 data-unread={unread ? 'true' : 'false'}
@@ -244,7 +244,7 @@ export function StageTabBar({
                 <span className={primitives['ellipsis']}>{artifact.title}</span>
                 {artifact.revision > 1 ? (
                   <span className={cx(primitives['shrink0'], primitives['tabular'])}>
-                    {`v${String(artifact.revision)}`}
+                    {formatStageRevision(artifact.revision)}
                   </span>
                 ) : null}
               </button>
@@ -322,7 +322,9 @@ export function StageTabBar({
                         <span className={css['switcherTitle']}>{artifact.title}</span>
                         <span className={css['switcherMeta']}>
                           {`@${artifact.member} · ${artifact.target}${
-                            artifact.revision > 1 ? ` · v${String(artifact.revision)}` : ''
+                            artifact.revision > 1
+                              ? ` · ${formatStageRevision(artifact.revision)}`
+                              : ''
                           }`}
                         </span>
                       </span>

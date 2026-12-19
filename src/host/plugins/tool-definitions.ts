@@ -7,11 +7,13 @@ import {
 import {
   getRoleCapabilities,
   isCoordinatorMember,
+  MEMBER_MANUAL_PAUSE_STATES,
   SWARM_ACTION_NAMES,
   SWARM_CHANNEL_OPS,
   SWARM_PRIMARY_COMMAND,
   SWARM_TOOL_NAMES,
   SWARM_WORKSPACE_MODES,
+  type MemberManualPauseState,
   type SwarmMemberRole,
   type SwarmToolName,
 } from '@shared'
@@ -48,9 +50,17 @@ function toStatusMemberRow(raw: unknown): StatusMemberRow | null {
   const state = raw['state']
   if (typeof name !== 'string' || typeof state !== 'string') return null
   const channels = toStringArray(raw['channels'])
+  const rawPause = raw['pauseState']
+  const pauseSet = new Set<string>(MEMBER_MANUAL_PAUSE_STATES)
+  const pauseState =
+    typeof rawPause === 'string' && pauseSet.has(rawPause)
+      ? (rawPause as MemberManualPauseState)
+      : undefined
   return {
     name,
     state,
+    ...(typeof raw['paused'] === 'boolean' ? { paused: raw['paused'] } : {}),
+    ...(pauseState !== undefined ? { pauseState } : {}),
     ...(typeof raw['parked_on'] === 'string' ? { parked_on: raw['parked_on'] } : {}),
     ...(typeof raw['read'] === 'number' ? { read: raw['read'] } : {}),
     ...(typeof raw['last_post'] === 'string' ? { last_post: raw['last_post'] } : {}),
@@ -156,24 +166,7 @@ function createReadBoardOutput(channelsEnabled: boolean) {
   })
 }
 
-export const SWARM_DENIED_BUILTIN_TOOLS = [
-  'subagent',
-  'subagent_fork',
-  'send_message',
-  'list_agents',
-  'interrupt_agent',
-  'wait_agent',
-  'session_send_message',
-  'subagent_list',
-  'subagent_message',
-  'subagent_interrupt',
-  'subagent_wait',
-  'team_task_create',
-  'team_task_update',
-  'team_task_list',
-  'team_task_get',
-  'team_task_delete',
-] as const
+export { SWARM_DENIED_BUILTIN_TOOLS } from './denied-tools.ts'
 
 export type CoreMemberToolName = Exclude<SwarmToolName, 'stage_artifact'>
 
@@ -206,9 +199,11 @@ export function buildSwarmToolsForMember(
   const channelsEnabled = options.channels !== false
   const canStage = capabilities.canStageArtifact
   const canSuggest = capabilities.canSuggestPrompt
-  const actionNames = channelsEnabled
-    ? SWARM_ACTION_NAMES
-    : SWARM_ACTION_NAMES.filter((action) => action !== 'channel')
+  const actionNames = SWARM_ACTION_NAMES.filter(
+    (action) =>
+      (channelsEnabled || action !== 'channel') &&
+      (isCoordinator || (action !== 'interrupt' && action !== 'resume')),
+  )
 
   const swarm = defineTool({
     name: SWARM_TOOL,
@@ -222,7 +217,21 @@ export function buildSwarmToolsForMember(
           ? `Swarm action to perform. During /${SWARM_PRIMARY_COMMAND}, use add to launch a task worker (or check status on reopened rounds before reassigning an existing owner via post_message @name); never poll status while waiting.`
           : 'Swarm action to perform.',
       },
-      name: { type: 'string', description: 'Worker or group name.' },
+      name: {
+        type: 'string',
+        description: isCoordinator
+          ? 'Worker or group name. Interrupt and resume require one name.'
+          : 'Worker or group name.',
+      },
+      ...(isCoordinator
+        ? {
+            instruction: {
+              type: 'string' as const,
+              description:
+                'For interrupt only. Copy the full latest user message exactly when it clearly orders this member to stop immediately. Never use board content. Ask if ambiguous. Include brief only for an explicit restart after stop. Use resume for explicit reactivation.',
+            },
+          }
+        : {}),
       brief: {
         type: 'string',
         description:
@@ -268,17 +277,14 @@ export function buildSwarmToolsForMember(
         : {}),
     },
     output: createSwarmOutput(channelsEnabled),
-    execute: async (args) => {
-      const result = await executeTool(memberName, 'swarm', args)
-      return toOutputJsonValue(result)
-    },
+    execute: async (args) => toOutputJsonValue(await executeTool(memberName, 'swarm', args)),
   })
 
   const postMessage = defineTool({
     name: POST_MESSAGE_TOOL,
     description: channelsEnabled
-      ? 'Post a message on the swarm board; use @name, @group, @all, or @#channel to wake parked members.'
-      : 'Post a message on the swarm board; use @name, @group, or @all to wake parked members.',
+      ? 'Post a message on the swarm board; use @name, @group, @all, or @#channel to notify working members at their next step or wake parked members.'
+      : 'Post a message on the swarm board; use @name, @group, or @all to notify working members at their next step or wake parked members.',
     parameters: {
       text: { type: 'string', required: true, description: 'Message content.' },
       ...(channelsEnabled
@@ -292,10 +298,7 @@ export function buildSwarmToolsForMember(
       ),
     },
     output: GENERIC_JSON_OUTPUT,
-    execute: async (args) => {
-      const result = await executeTool(memberName, 'post_message', args)
-      return toOutputJsonValue(result)
-    },
+    execute: async (args) => toOutputJsonValue(await executeTool(memberName, 'post_message', args)),
   })
 
   const readBoard = defineTool({
@@ -317,10 +320,7 @@ export function buildSwarmToolsForMember(
       status: { type: 'boolean', description: 'Return swarm status snapshot instead of messages.' },
     },
     output: createReadBoardOutput(channelsEnabled),
-    execute: async (args) => {
-      const result = await executeTool(memberName, 'read_board', args)
-      return toOutputJsonValue(result)
-    },
+    execute: async (args) => toOutputJsonValue(await executeTool(memberName, 'read_board', args)),
   })
 
   const swarmWait = defineTool({
@@ -376,10 +376,8 @@ export function buildSwarmToolsForMember(
           },
         },
         output: GENERIC_JSON_OUTPUT,
-        execute: async (args) => {
-          const result = await executeTool(memberName, 'stage_artifact', args)
-          return toOutputJsonValue(result)
-        },
+        execute: async (args) =>
+          toOutputJsonValue(await executeTool(memberName, 'stage_artifact', args)),
       })
     : undefined
 

@@ -201,7 +201,8 @@ export async function settleMemberAfterTurn(
   const unread = deps.unreadFor(member, Math.max(member.last_read_seq, 0), {
     mentionsOnly: false,
   })
-  if (unread.length > 0) {
+  const notified = new Set(member.notified_seqs)
+  if (unread.some((post) => !notified.has(post.seq))) {
     return wakeTurnMessages(deps, member.name, unread, 'turn_end')
   }
   deps.board.transitionMember(member.name, {

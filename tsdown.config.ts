@@ -1,12 +1,14 @@
 import { transform, type CSSModuleExports } from 'lightningcss'
-import { existsSync, readdirSync, rmSync } from 'node:fs'
+import { existsSync, globSync, readdirSync, rmSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { isBuiltin } from 'node:module'
 import { dirname, join, relative, resolve, sep } from 'node:path'
+import { brotliCompressSync } from 'node:zlib'
 import { Rolldown, type TsdownPlugin, type UserConfig } from 'tsdown'
 
 const CSS_VIRTUAL_PREFIX = '\0dsh-css:'
 const CSS_VIRTUAL_SUFFIX = '.mjs'
+const CSS_NAMES_SUFFIX = CSS_VIRTUAL_SUFFIX + '?names'
 const SVG_RAW_VIRTUAL_PREFIX = '\0dsh-svg-raw:'
 const SVG_RAW_VIRTUAL_SUFFIX = '.mjs'
 const STYLE_MARKER = '"__DSH_SWARMBEAT_META__"'
@@ -71,6 +73,7 @@ function createClientCssPlugin(packageId: string, packageDir: string): TsdownPlu
   return {
     name: 'dsh-swarmbeat-client-css',
     async resolveId(source: string, importer: string | undefined) {
+      if (source.startsWith(CSS_VIRTUAL_PREFIX)) return source
       if (!source.endsWith('.module.css')) return null
       if (source.startsWith('@')) {
         const resolved = await this.resolve(source, importer, { skipSelf: true })
@@ -82,7 +85,13 @@ function createClientCssPlugin(packageId: string, packageDir: string): TsdownPlu
     },
     async load(virtualId: string) {
       if (!virtualId.startsWith(CSS_VIRTUAL_PREFIX)) return null
-      const fileId = virtualId.slice(CSS_VIRTUAL_PREFIX.length, -CSS_VIRTUAL_SUFFIX.length)
+      if (!virtualId.endsWith(CSS_NAMES_SUFFIX)) {
+        return {
+          code: `export * as default from ${JSON.stringify(virtualId + '?names')}`,
+          moduleSideEffects: 'no-treeshake',
+        }
+      }
+      const fileId = virtualId.slice(CSS_VIRTUAL_PREFIX.length, -CSS_NAMES_SUFFIX.length)
       this.addWatchFile(fileId)
       const source = await readFile(fileId)
       const relPath = relative(packageDir, fileId).split(sep).join('/')
@@ -92,21 +101,21 @@ function createClientCssPlugin(packageId: string, packageDir: string): TsdownPlu
         cssModules: { pattern: '[hash]_[local]' },
         minify: true,
       })
-      const classMap: Record<string, string> = {}
       const exportsMap: CSSModuleExports = compiled.exports ?? {}
       const entries = Object.entries(exportsMap).sort(([left], [right]) =>
         left < right ? -1 : left > right ? 1 : 0,
       )
-      for (const [local, exported] of entries) {
-        classMap[local] = exported.name
-      }
+      const classes = entries.map(
+        ([local, exported], i) =>
+          `const c${String(i)}=${JSON.stringify(exported.name)}; export { c${String(i)} as ${JSON.stringify(local)} };`,
+      )
       styles.set(virtualId, {
         path: relPath,
         code: compiled.code.toString(),
       })
       return {
-        code: `export default ${JSON.stringify(classMap)};`,
-        moduleSideEffects: 'no-treeshake',
+        code: classes.join('\n'),
+        moduleSideEffects: true,
       }
     },
     renderChunk(code: string, chunk: Rolldown.RenderedChunk) {
@@ -140,6 +149,50 @@ function createClientCssPlugin(packageId: string, packageDir: string): TsdownPlu
       const output = new Rolldown.RolldownMagicString(code)
       output.overwrite(markerIndex, markerIndex + STYLE_MARKER.length, replacement)
       return output
+    },
+  }
+}
+
+function createHostPromptsPlugin(): TsdownPlugin {
+  const root = resolve(packageDir, 'src/shared/prompts')
+  const paths = globSync('**/*.md', { cwd: root })
+    .map((file) => file.replaceAll('\\', '/'))
+    .sort()
+    .map((file) => resolve(root, file))
+  const registry = '\0swarmbeat-prompts'
+  return {
+    name: 'dsh-swarmbeat-host-prompts',
+    resolveId(id: string) {
+      return id === registry ? id : null
+    },
+    async load(id: string) {
+      if (id === registry) {
+        const fragments = await Promise.all(
+          paths.map(async (file) => {
+            this.addWatchFile(file)
+            return readFile(file, 'utf8')
+          }),
+        )
+        this.emitFile({
+          type: 'asset',
+          fileName: 'prompts.br',
+          source: brotliCompressSync(JSON.stringify(fragments)),
+        })
+        return {
+          moduleType: 'js',
+          code: `import {readFileSync} from 'node:fs'
+import {brotliDecompressSync} from 'node:zlib'
+export default JSON.parse(brotliDecompressSync(readFileSync(new URL('./prompts.br',import.meta.url))).toString('utf8'))`,
+        }
+      }
+      if (!id.endsWith('.md')) return null
+      const index = paths.indexOf(resolve(id))
+      if (index < 0) throw new Error('Unexpected host prompt ' + id)
+      return {
+        moduleType: 'js',
+        code: `import fragments from ${JSON.stringify(registry)}
+export default fragments[${String(index)}]`,
+      }
     },
   }
 }
@@ -220,7 +273,9 @@ function createHostEntryConfig(entryName: string, entryPath: string): UserConfig
     minify: !isDev,
     clean: false,
     fixedExtension: false,
-    plugins: [createMarkdownTextPlugin()],
+    plugins: [
+      entryName === 'index' && !isDev ? createHostPromptsPlugin() : createMarkdownTextPlugin(),
+    ],
     deps: {
       neverBundle: isHostExternal,
     },

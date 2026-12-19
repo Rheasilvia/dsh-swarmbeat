@@ -272,6 +272,8 @@ export class BoardRoster {
     const next = Math.max(member.last_read_seq, Number(seq) || 0)
     if (next !== member.last_read_seq) {
       member.last_read_seq = next
+      if (member.notified_seqs)
+        member.notified_seqs = member.notified_seqs.filter((seq) => seq > next)
       member.updated_at = nowIso()
       this.persistAll()
       this.onChange()

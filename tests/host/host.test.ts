@@ -968,7 +968,9 @@ describe('host package', () => {
     const workerHandle = mock.agents.get(workerId)!
     expect(workerHandle.tools.has('swarm')).toBe(true)
     const workerSwarm = workerHandle.tools.get('swarm')!
-    expect(workerSwarm.description).toBe(swarmTool.description)
+    expect(workerSwarm.description).toBe(swarmTool.description.replace('interrupt, resume, ', ''))
+    expect(workerSwarm.parameters).not.toHaveProperty('properties.instruction')
+    expect(swarmTool.parameters).toHaveProperty('properties.instruction')
     expect(swarmTool.parameters).toHaveProperty(
       'properties.action.description',
       expect.stringMatching(/add.*status.*post_message @name.*never poll status/i),
@@ -8987,7 +8989,11 @@ describe('host package', () => {
       const readTool = handle.tools.get('read_board')!
       expect(memberSwarm.parameters).toHaveProperty(
         'properties.action.enum',
-        SWARM_ACTION_NAMES.filter((action) => action !== 'channel'),
+        SWARM_ACTION_NAMES.filter(
+          (action) =>
+            action !== 'channel' &&
+            (handle === rootSession || !['interrupt', 'resume'].includes(action)),
+        ),
       )
       expect(memberSwarm.parameters).not.toHaveProperty('properties.channels')
       expect(memberSwarm.parameters).not.toHaveProperty('properties.op')

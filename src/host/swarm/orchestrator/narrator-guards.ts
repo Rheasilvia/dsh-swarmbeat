@@ -18,6 +18,8 @@ export function buildCoordinatorIdleParkNote(board: Board): string | undefined {
   if (liveWorkers.some((member) => deriveMemberState(member) === 'working')) {
     return undefined
   }
+  if (liveWorkers.length && liveWorkers.every((m) => m.manual_pause))
+    return 'All task workers are manually held. Wait for explicit instructions. A mention will not resume a held member.'
   const hasNarrator = members.some((member) => !member.killed && isNarratorMember(member))
   return hasNarrator
     ? 'Parked with 0 running task workers; read-only @narrator cannot call post_message and will never wake you. Post unaddressed [done] if finished, @mention/add a worker for more work, or end your turn if waiting for the user.'

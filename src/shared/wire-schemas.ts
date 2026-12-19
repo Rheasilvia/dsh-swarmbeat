@@ -1,6 +1,8 @@
 import { z } from 'zod'
 import {
+  MEMBER_MANUAL_PAUSE_STATES,
   STAGE_ARTIFACT_KINDS,
+  STAGE_ARTIFACT_SOURCES,
   SWARM_MEMBER_ROLES,
   SWARM_MEMBER_STATES,
   SWARM_PROMPT_SUGGESTION_MAX_CHARS,
@@ -8,6 +10,7 @@ import {
 } from './constants.ts'
 import type {
   DecoratedBoardMessage,
+  MemberManualPause,
   StageArtifactView,
   StageSnapshot,
   SwarmChannelInfo,
@@ -76,6 +79,14 @@ export const WorkspaceDescriptorSchema: z.ZodType<WorkspaceDescriptor> = z
     }
   })
 
+export const MemberManualPauseSchema: z.ZodType<MemberManualPause> = z.object({
+  id: z.string().min(1),
+  session: z.string().min(1),
+  turn: z.number().int().nonnegative(),
+  state: z.enum(MEMBER_MANUAL_PAUSE_STATES),
+  brief: z.string(),
+})
+
 export const SwarmMemberViewSchema: z.ZodType<SwarmMemberView> = z
   .object({
     name: z.string(),
@@ -83,6 +94,7 @@ export const SwarmMemberViewSchema: z.ZodType<SwarmMemberView> = z
     state: z.enum(SWARM_MEMBER_STATES),
     status: z.enum(['starting', 'working', 'waiting', 'stopped']),
     paused: z.boolean(),
+    pauseState: z.enum(MEMBER_MANUAL_PAUSE_STATES).optional(),
     finished: z.boolean(),
     parked_on: z.string(),
     read: z.number(),
@@ -108,6 +120,7 @@ export const SwarmMemberViewSchema: z.ZodType<SwarmMemberView> = z
       state: value.state,
       status: value.status,
       paused: value.paused,
+      ...(value.pauseState ? { pauseState: value.pauseState } : {}),
       finished: value.finished,
       parked_on: value.parked_on,
       read: value.read,
@@ -287,6 +300,7 @@ export const BoardOverviewResponseSchema: z.ZodType<BoardOverviewResponse> = z.d
 export const StageArtifactKindSchema = z.enum(STAGE_ARTIFACT_KINDS)
 
 export const StageArtifactViewSchema: z.ZodType<StageArtifactView> = z.object({
+  source: z.enum(STAGE_ARTIFACT_SOURCES).optional(),
   id: z.string().min(1),
   dedupeKey: z.string().min(1),
   member: z.string().min(1),
