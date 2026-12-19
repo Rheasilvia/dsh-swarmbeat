@@ -2,7 +2,7 @@
   <img src="docs/brand/swarmbeat-banner.svg" width="720" alt="SwarmBeat">
 </p>
 <p align="center"><strong>多智能体并行协作，进展一目了然。</strong></p>
-<p align="center"><a href="README.md">English</a> · 简体中文 · <a href="#版本新特性">版本新特性</a> · <a href="#安装">安装</a> · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.2.0">v0.2.0</a></p>
+<p align="center"><a href="README.md">English</a> · 简体中文 · <a href="#版本新特性">版本新特性</a> · <a href="#安装">安装</a> · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.2.1">v0.2.1</a></p>
 
 https://github.com/user-attachments/assets/0bbba479-922d-4fee-983b-d16badf683a2
 
@@ -16,28 +16,28 @@ https://github.com/user-attachments/assets/0bbba479-922d-4fee-983b-d16badf683a2
 ## 版本新特性
 
 <details open>
-<summary><strong>v0.2.0：实时舞台（Stage）与输入框追问建议</strong></summary>
+<summary><strong>v0.2.1：紧凑概览画廊、三层舞台浏览器与自动发现加固</strong></summary>
 
-- 智能体可以把 HTML/Canvas、3D 模型（`.glb`、`.gltf`、`.obj`、`.stl`）、SVG、图片、Markdown、Mermaid 图表、CSV/TSV 表格、JSON、PDF 和音视频直接推到悬浮画中画，或停靠在看板的「舞台」页里，文件更新后自动刷新。
-- 不同格式都配有只读查看工具：3D 模型可拖拽旋转、切换线框/网格/背景和播放动画；Mermaid 支持缩放拖拽、切源码和导出 SVG；Markdown 直接复用 DSH 的 `MarkdownText` 渲染并可切源码和复制；CSV 支持排序和筛选；JSON 支持折叠展开；标签栏自带快速切换列表（按 `Esc` 收起）。
-- 点「引用到输入框」会把当前文件路径和作者插进根会话输入框，不会盖掉你写到一半的草稿，也不会在协作途中改写工作者的文件。
-- 工作者还在干活时，协调者或叙述者会在根会话输入框里给出一条贴合当前阶段的追问建议。按 `Tab` 或点「填入建议」就能填进去，继续打字就会收起。
+- **概览**将平铺文本列表改为可折叠的单行 **Reel** 画廊（宽屏 `5` 槽、窄屏 `2` 槽）：按最新优先展示显式交付物，无显式交付物时按父目录轮询补齐代表帧，使用懒加载 `16:10` 缩略图与简洁兜底卡片，仅在总数超出槽位时显示自适应 `+N` 尾卡。
+- **舞台**升级为三层浏览结构：可折叠左侧目录栏（支持「全部 / 已交付」、关键词搜索、类型筛选、默认折叠目录、分页加载及窄屏带 `×` 关闭按钮的浮层抽屉），顶栏展示面包屑、`index / total` 与 `‹ ›` 步进切换，底部仅在同目录有多个产物时停靠同排序的兄弟缩略图条。
+- 悬浮画中画保持单列，并将切换器升级为可搜索、可筛选、按目录分组且支持分层 `Esc` 收起的列表；被移除的显式交付物会在画布中显示清晰的缺失提示。
+- 宿主侧自动发现现在会在热更新 `refresh` 后永久保留显式交付标记，过滤隐藏点目录、参考/下载/临时目录与占位/损坏文件，仅在有活跃成员时被动追加新文件，并自动清理已删除的自动发现条目（已删除的显式交付物继续保留并标记为缺失）。
 
 <p align="center">
-  <a href="docs/images/releases/v0.2.0/stage-showcase.webp"><img src="docs/images/releases/v0.2.0/stage-showcase.webp" width="100%" alt="画中画实时频谱、按 Tab 填入追问建议、最大化 3D 合成器视图，以及引用产物追加到已有草稿"></a>
+  <a href="docs/images/releases/v0.2.1/stage-showcase.webp"><img src="docs/images/releases/v0.2.1/stage-showcase.webp" width="100%" alt="紧凑概览画廊、宽屏三层舞台浏览器与兄弟缩略图条、已交付筛选与缺失提示、窄屏抽屉以及画中画搜索切换器"></a>
 </p>
-<p align="center"><em>依次演示：画中画实时频谱、按 Tab 填入建议、最大化 3D 视图操作，以及把引用追加到草稿末尾。</em></p>
+<p align="center"><em>依次演示：紧凑概览画廊、宽屏舞台浏览器与兄弟条、已交付筛选、窄屏抽屉以及画中画分组搜索切换器。</em></p>
 
 <details>
-<summary>更多 v0.2.0 截图：Markdown、3D 视图、Mermaid 与 CSV（4 张）</summary>
+<summary>更多 v0.2.1 截图：概览画廊、舞台浏览器、已交付筛选与画中画切换器（4 张）</summary>
 
 <p align="center">
-  <a href="docs/images/releases/v0.2.0/stage-markdown-preview.png"><img src="docs/images/releases/v0.2.0/stage-markdown-preview.png" width="48%" alt="最大化舞台里的 Markdown 预览，含表格、KaTeX 公式和 TypeScript 代码块"></a>
-  <a href="docs/images/releases/v0.2.0/stage-3d-hud.png"><img src="docs/images/releases/v0.2.0/stage-3d-hud.png" width="48%" alt="最大化舞台里的 3D 合成器预览，带网格和右下角控制栏"></a>
+  <a href="docs/images/releases/v0.2.1/reel-overview-shelf.png"><img src="docs/images/releases/v0.2.1/reel-overview-shelf.png" width="48%" alt="概览页中的单行紧凑 Reel 画廊与自适应 +84 尾卡"></a>
+  <a href="docs/images/releases/v0.2.1/stage-browser-wide.png"><img src="docs/images/releases/v0.2.1/stage-browser-wide.png" width="48%" alt="宽屏三层舞台浏览器：左侧目录栏、面包屑顶栏、预览画布与底部兄弟缩略图条"></a>
 </p>
 <p align="center">
-  <a href="docs/images/releases/v0.2.0/stage-mermaid-interactive.png"><img src="docs/images/releases/v0.2.0/stage-mermaid-interactive.png" width="48%" alt="深色 Mermaid 流程图，支持缩放、源码切换和导出 SVG"></a>
-  <a href="docs/images/releases/v0.2.0/stage-csv-table.png"><img src="docs/images/releases/v0.2.0/stage-csv-table.png" width="48%" alt="按延迟排序的 DSP 指标 CSV 表格"></a>
+  <a href="docs/images/releases/v0.2.1/stage-delivered-filter.png"><img src="docs/images/releases/v0.2.1/stage-delivered-filter.png" width="48%" alt="筛选至已交付视图，展示全部 6 项显式交付物以及缺失文件提示"></a>
+  <a href="docs/images/releases/v0.2.1/stage-pip-switcher.png"><img src="docs/images/releases/v0.2.1/stage-pip-switcher.png" width="48%" alt="紧凑画中画窗口及展开的可搜索、可筛选、按目录分组的切换器弹窗"></a>
 </p>
 
 </details>
@@ -45,8 +45,9 @@ https://github.com/user-attachments/assets/0bbba479-922d-4fee-983b-d16badf683a2
 </details>
 
 <details>
-<summary><strong>历史版本（v0.1.x）：消息板、蜂巢、提及、概览、设置与 Neon Synth Studio（8 张）</strong></summary>
+<summary><strong>历史版本（v0.2.0 与 v0.1.x）：实时舞台、消息板、蜂巢、提及、概览、设置与 Neon Synth Studio（8 张）</strong></summary>
 
+- [v0.2.0](docs/releases.zh.md#v020)：实时舞台画中画与看板「舞台」页（HTML/Canvas、3D `three`、Mermaid、Markdown `MarkdownText`、CSV/TSV、JSON、PDF 与音视频只读查看器）、「引用到输入框」草稿追加，以及按 `Tab` 填入的协调者/叙述者追问建议。
 - [v0.1.9](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.9)：概览页支持折叠里程碑、会话侧栏合并为单行汇总、关系图改用双环错落排布、加固工作区清理，并适配 DSH `0.3.0-rc.4`。
 - [v0.1.8](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.8)：关系图支持滚轮缩放和平移，放大蜜蜂角色头像，补充 `dsh-market` 六视图画廊。
 - [v0.1.7](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.7)：概览页展示各成员 Token 用量和缓存命中率，配置浮层随窗口高度自适应，新增 Neon Synth Studio 协作示例。
@@ -86,7 +87,7 @@ https://github.com/user-attachments/assets/0bbba479-922d-4fee-983b-d16badf683a2
 <details>
 <summary>测试覆盖和非 GUI 配置档案（6 组）</summary>
 
-Linux x64 开发测试使用本机脚本化模型，覆盖协作、重启、重开和卸载。桌面端采用从源码构建的 Electron 应用。发行包在 macOS、Windows 和 Linux 上的结果见[发行说明](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.2.0)。桌面端测试仅覆盖开发构建，未验证官方安装程序。
+Linux x64 开发测试使用本机脚本化模型，覆盖协作、重启、重开和卸载。桌面端采用从源码构建的 Electron 应用。发行包在 macOS、Windows 和 Linux 上的结果见[发行说明](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.2.1)。桌面端测试仅覆盖开发构建，未验证官方安装程序。
 
 `headless`、`acp`、`sdk`、`sdk-minimal`、`sdk-preset` 和仅含基础服务的自定义配置档案均在 `0.3.0-rc.4` 通过安装、核心加载和卸载检查（共 6 组非 GUI 检查）。这些检查未启动协作，文本通道可能把 `/swarmit` 直接发给模型。[查看服务矩阵](docs/profile-matrix.md)。
 
@@ -113,7 +114,7 @@ Linux x64 开发测试使用本机脚本化模型，覆盖协作、重启、重�
 3. 核对 `dsh-swarmbeat` 和版本后，选择「立即启用」。
 4. 如有提示，重启应用。`desktop` 与 Web 使用独立的配置档案。
 
-> 新版本发布后 24 小时内，pnpm 的发布时长限制可能跳过未指定版本的安装；此时请显式使用 `dsh-swarmbeat@0.2.0`。
+> 新版本发布后 24 小时内，pnpm 的发布时长限制可能跳过未指定版本的安装；此时请显式使用 `dsh-swarmbeat@0.2.1`。
 
 ### CLI 安装（Web 与 Desktop）
 
@@ -137,19 +138,19 @@ dsh plugin --profile desktop add dsh-swarmbeat
 <details>
 <summary>通过 GitHub Release 压缩包安装（.tgz + SHA-256）</summary>
 
-将 [dsh-swarmbeat-0.2.0.tgz](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.2.0/dsh-swarmbeat-0.2.0.tgz) 和 [dsh-swarmbeat-0.2.0.tgz.sha256](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.2.0/dsh-swarmbeat-0.2.0.tgz.sha256) 下载到同一目录。`.tgz` 是可直接安装的插件包。GitHub 自动生成的源码压缩包需要先构建。
+将 [dsh-swarmbeat-0.2.1.tgz](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.2.1/dsh-swarmbeat-0.2.1.tgz) 和 [dsh-swarmbeat-0.2.1.tgz.sha256](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.2.1/dsh-swarmbeat-0.2.1.tgz.sha256) 下载到同一目录。`.tgz` 是可直接安装的插件包。GitHub 自动生成的源码压缩包需要先构建。
 
 安装前先在下载目录核对校验值。macOS 或装有 `shasum` 的 Linux 可运行下方命令，确认显示 `OK`。
 
 ```sh
-shasum -a 256 -c dsh-swarmbeat-0.2.0.tgz.sha256
-ARCHIVE="$PWD/dsh-swarmbeat-0.2.0.tgz"
+shasum -a 256 -c dsh-swarmbeat-0.2.1.tgz.sha256
+ARCHIVE="$PWD/dsh-swarmbeat-0.2.1.tgz"
 ```
 
 Windows 用户请在 PowerShell 中执行以下命令。确认没有报错后再安装。
 
 ```powershell
-$ARCHIVE = (Resolve-Path .\dsh-swarmbeat-0.2.0.tgz).Path
+$ARCHIVE = (Resolve-Path .\dsh-swarmbeat-0.2.1.tgz).Path
 $expected = (Get-Content "$ARCHIVE.sha256" -Raw).Split(' ')[0]
 if ((Get-FileHash $ARCHIVE -Algorithm SHA256).Hash -ne $expected) { throw 'SHA-256 mismatch' }
 ```
@@ -176,7 +177,7 @@ pnpm install --frozen-lockfile --ignore-scripts
 pnpm run build
 pack_dir="$(mktemp -d)"
 pnpm pack --ignore-scripts --pack-destination "$pack_dir"
-ARCHIVE="$pack_dir/dsh-swarmbeat-0.2.0.tgz"
+ARCHIVE="$pack_dir/dsh-swarmbeat-0.2.1.tgz"
 printf '%s\n' "$ARCHIVE"
 ```
 
@@ -248,7 +249,7 @@ printf '%s\n' "$ARCHIVE"
 
 - 找不到命令：核对版本、配置档案和插件状态，确认在根会话中，重启后再查看斜杠菜单。旧的 `/agy-swarm` 与已废弃的 `/beat` 徽标仍可打开历史记录；新任务请使用 `/swarmit`。
 - 看不到面板：确认首名工作者已经启动且本轮协作尚未完成。查看历史时点击命令徽标；同步失败可点击「重试」或重新加载客户端。
-- 安装失败：确认宿主能访问 npm 仓库（或读取本地压缩包）。新版本发布后 24 小时内请显式指定 `dsh-swarmbeat@0.2.0`。若桌面端提示尚未初始化，先打开一次应用再完全退出，并检查 CLI 来源。详见[安装来源与构建要求](docs/agents/install-sources.md)。
+- 安装失败：确认宿主能访问 npm 仓库（或读取本地压缩包）。新版本发布后 24 小时内请显式指定 `dsh-swarmbeat@0.2.1`。若桌面端提示尚未初始化，先打开一次应用再完全退出，并检查 CLI 来源。详见[安装来源与构建要求](docs/agents/install-sources.md)。
 
 临时停用可在「插件」里关闭 SwarmBeat。要移除插件，在目标配置档案中选择「卸载」。也可以先停止 Web 或完全退出 Desktop，只运行对应的一条 CLI 命令。重启后确认可以正常对话，且命令已消失。
 

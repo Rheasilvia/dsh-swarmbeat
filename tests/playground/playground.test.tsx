@@ -429,4 +429,77 @@ describe('SwarmPlaygroundWorkbench and playground preferences', () => {
     pgStore.dispose()
     uiStore.dispose()
   })
+
+  it('renders the 88-artifact atelier showcase cleanly across EN/ZH and light/dark with a11y compliance', async () => {
+    const user = userEvent.setup()
+    const consoleErrors: string[] = []
+    vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+      consoleErrors.push(args.map((arg) => String(arg)).join(' '))
+    })
+
+    const storage = createMemoryStorageAdapter()
+    const pgStore = createPlaygroundPreferencesStore({
+      storage,
+      defaults: { locale: 'en', scenario: 'atelier', theme: 'light', boardTab: 'overview' },
+    })
+    const uiStore = createUiPreferencesStore({ storage })
+    uiStore.setSwarmStageHost(SWARM_SCENARIO_FIXTURES.atelier.snapshot.swarmId, 'board-tab')
+
+    const rendered = render(
+      <SwarmPlaygroundWorkbench
+        initialLocale="en"
+        initialScenario="atelier"
+        theme="light"
+        playgroundPrefsStore={pgStore}
+        uiPrefsStore={uiStore}
+      />,
+    )
+
+    expect(
+      screen.getByRole('heading', {
+        name: SWARM_SCENARIO_FIXTURES.atelier.snapshot.title,
+        level: 2,
+      }),
+    ).toBeInTheDocument()
+    const tailTile = screen.getByTestId('swarm-reel-tail-tile')
+    expect(tailTile).toBeInTheDocument()
+    await expectNoA11yViolations(rendered.container)
+
+    await user.click(tailTile)
+    const rail = screen.getByTestId('swarm-stage-browser-rail')
+    expect(rail).toBeInTheDocument()
+    await user.click(within(rail).getByRole('button', { name: /Delivered \(6\)/ }))
+    expect(within(rail).getAllByTestId('swarm-stage-browser-item')).toHaveLength(6)
+    await user.click(within(rail).getByRole('button', { name: /Draft Showcase \(removed\)/ }))
+    expect(screen.getByTestId('swarm-stage-missing')).toBeInTheDocument()
+    await expectNoA11yViolations(rendered.container)
+
+    await user.click(screen.getByTestId('swarm-stage-pop-out'))
+    const pip = screen.getByTestId('swarm-stage-pip-window')
+    await user.click(within(pip).getByTestId('swarm-stage-switcher-trigger'))
+    const menu = within(pip).getByTestId('swarm-stage-switcher-menu')
+    await user.type(within(menu).getByRole('searchbox'), 'Draft')
+    expect(within(menu).getAllByTestId('swarm-stage-switcher-item')).toHaveLength(1)
+    await user.keyboard('{Escape}')
+    expect(within(pip).queryByTestId('swarm-stage-switcher-menu')).toBeNull()
+    expect(screen.getByTestId('swarm-stage-pip-window')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '中文' }))
+    rendered.rerender(
+      <SwarmPlaygroundWorkbench
+        initialLocale="en"
+        initialScenario="atelier"
+        theme="dark"
+        playgroundPrefsStore={pgStore}
+        uiPrefsStore={uiStore}
+      />,
+    )
+    await user.click(screen.getByRole('tab', { name: '概览' }))
+    expect(screen.getByTestId('swarm-reel-tail-tile')).toBeInTheDocument()
+    await expectNoA11yViolations(rendered.container)
+    expect(consoleErrors).toEqual([])
+
+    pgStore.dispose()
+    uiStore.dispose()
+  })
 })
