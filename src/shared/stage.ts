@@ -1,6 +1,6 @@
 import { STAGE_ARTIFACT_KINDS } from './constants.ts'
 import { isAllowedStageLoopbackUrl, normalizeStageLoopbackUrl } from './stage-url.ts'
-import type { StageArtifactKind } from './types.ts'
+import type { StageArtifactKind, StageArtifactView } from './types.ts'
 
 const WINDOWS_DRIVE_PATTERN = /^[a-zA-Z]:/u
 const URL_SCHEME_PATTERN = /^[a-zA-Z][a-zA-Z0-9+.-]*:/u
@@ -126,6 +126,14 @@ export function formatStageRevision(revision: number): string {
 
 export function isStageArtifactKind(value: unknown): value is StageArtifactKind {
   return typeof value === 'string' && (STAGE_ARTIFACT_KINDS as readonly string[]).includes(value)
+}
+
+export function isExplicitStageArtifact(
+  artifact: Pick<StageArtifactView, 'explicit' | 'source'>,
+): boolean {
+  return (
+    artifact.explicit === true || (artifact.explicit === undefined && artifact.source === 'publish')
+  )
 }
 
 export { isAllowedStageLoopbackUrl, normalizeStageLoopbackUrl }

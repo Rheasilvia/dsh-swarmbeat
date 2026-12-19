@@ -26,6 +26,7 @@ import {
   isAllowedStageLoopbackUrl,
   isAuxiliaryMember,
   isCoordinatorMember,
+  isExplicitStageArtifact,
   isLegacyInactiveStatus,
   isMemberStarting,
   isMemberWakeBlocked,
@@ -1545,5 +1546,25 @@ describe('protocol package', () => {
     expect(StageArtifactViewSchema.safeParse({ ...validArtifact, kind: 'unknown' }).success).toBe(
       false,
     )
+    const explicitMissingArtifact: StageArtifactView = {
+      ...validArtifact,
+      source: 'refresh',
+      explicit: true,
+      fileMissing: true,
+    }
+    expect(StageArtifactViewSchema.parse(explicitMissingArtifact)).toEqual(explicitMissingArtifact)
+    expect(StageArtifactViewSchema.safeParse({ ...validArtifact, explicit: 'yes' }).success).toBe(
+      false,
+    )
+    expect(StageArtifactViewSchema.safeParse({ ...validArtifact, fileMissing: 1 }).success).toBe(
+      false,
+    )
+    expect(isExplicitStageArtifact({ explicit: true, source: 'refresh' })).toBe(true)
+    expect(isExplicitStageArtifact({ explicit: true, source: 'discovery' })).toBe(true)
+    expect(isExplicitStageArtifact({ explicit: false, source: 'publish' })).toBe(false)
+    expect(isExplicitStageArtifact({ source: 'publish' })).toBe(true)
+    expect(isExplicitStageArtifact({ source: 'refresh' })).toBe(false)
+    expect(isExplicitStageArtifact({ source: 'discovery' })).toBe(false)
+    expect(isExplicitStageArtifact({})).toBe(false)
   })
 })

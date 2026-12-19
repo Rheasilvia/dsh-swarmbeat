@@ -5,6 +5,7 @@ import {
   createStageArtifactDedupeKey,
   getRoleCapabilities,
   isCoordinatorMember,
+  isExplicitStageArtifact,
   isPassiveWatchStageKind,
   memberWorkspacesOf,
   type DecoratedBoardMessage,
@@ -57,9 +58,23 @@ function commitStageArtifactIfNew(
   board: Board,
   knownArtifacts: StageArtifactView[],
   seenKeys: Set<string>,
-  entry: ResolvedWorkspaceTarget & { readonly title?: string; readonly seq: number },
+  entry: ResolvedWorkspaceTarget & {
+    readonly title?: string
+    readonly seq: number
+    readonly explicit?: boolean
+  },
   allowTargetDedupe: boolean,
 ): void {
+  const existingIndex = knownArtifacts.findIndex((item) => item.dedupeKey === entry.dedupeKey)
+  if (existingIndex >= 0) {
+    const existing = knownArtifacts[existingIndex]!
+    if (entry.explicit === true && !isExplicitStageArtifact(existing)) {
+      if (board.promoteStageArtifactExplicit(existing.dedupeKey)) {
+        knownArtifacts[existingIndex] = { ...existing, explicit: true }
+      }
+    }
+    return
+  }
   if (seenKeys.has(entry.dedupeKey)) return
   if (
     allowTargetDedupe &&
@@ -70,6 +85,7 @@ function commitStageArtifactIfNew(
   seenKeys.add(entry.dedupeKey)
   const { artifact } = board.upsertStageArtifact({
     source: 'discovery',
+    ...(entry.explicit === true ? { explicit: true } : {}),
     member: entry.member,
     workspaceMode: entry.workspaceMode,
     dedupeKey: entry.dedupeKey,
@@ -235,7 +251,7 @@ export function reconcileOverviewReel(board: Board, view: SwarmOverviewView): vo
       board,
       knownArtifacts,
       seenKeys,
-      { ...entry.resolved, title: frame.caption, seq: frame.seq },
+      { ...entry.resolved, title: frame.caption, seq: frame.seq, explicit: true },
       entry.allowTargetDedupe,
     )
   }

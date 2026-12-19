@@ -2389,4 +2389,207 @@ describe('board package', () => {
     expect(board.stageArtifact('art-does-not-exist')).toBeNull()
     board.close()
   })
+
+  it('preserves explicit provenance across refresh, reconciles inherit disk state on load and refresh, and handles live target missing', () => {
+    const dir = makeTempDir()
+    const ws = makeTempDir()
+    const stageEvents: Array<ReturnType<Board['stageSnapshot']>> = []
+    const board = new Board({ dir, swarmId: 'stage-provenance', workspaceRoot: ws })
+    const unsub = board.onStageChange((snap) => stageEvents.push(snap))
+
+    const pub = board.upsertStageArtifact({
+      member: 'alpha',
+      workspaceMode: 'inherit',
+      dedupeKey: 'inherit:deliverable.png',
+      target: 'deliverable.png',
+      title: 'Deliverable',
+      kind: 'image',
+    })
+    expect(pub.artifact.source).toBe('publish')
+    expect(pub.artifact.explicit).toBe(true)
+
+    const refreshedPub = board.upsertStageArtifact({
+      source: 'refresh',
+      member: 'coordinator',
+      workspaceMode: 'inherit',
+      dedupeKey: 'inherit:deliverable.png',
+      target: 'deliverable.png',
+      kind: 'image',
+    })
+    expect(refreshedPub.artifact.source).toBe('refresh')
+    expect(refreshedPub.artifact.explicit).toBe(true)
+    expect(refreshedPub.artifact.revision).toBe(2)
+
+    const disc = board.upsertStageArtifact({
+      source: 'refresh',
+      member: 'alpha',
+      workspaceMode: 'inherit',
+      dedupeKey: 'inherit:scratch.png',
+      target: 'scratch.png',
+      kind: 'image',
+    })
+    expect(disc.artifact.source).toBe('discovery')
+    expect(disc.artifact.explicit).toBeUndefined()
+
+    const promoted = board.upsertStageArtifact({
+      source: 'discovery',
+      explicit: true,
+      member: 'alpha',
+      workspaceMode: 'inherit',
+      dedupeKey: 'inherit:curated.png',
+      target: 'curated.png',
+      kind: 'image',
+    })
+    expect(promoted.artifact.source).toBe('discovery')
+    expect(promoted.artifact.explicit).toBe(true)
+
+    expect(board.stageSnapshot().artifacts).toHaveLength(3)
+
+    const local = board.upsertStageArtifact({
+      member: 'alpha',
+      workspaceMode: 'inherit',
+      dedupeKey: 'inherit:http://localhost:4173',
+      target: 'http://localhost:4173',
+      kind: 'localhost',
+    })
+    expect(board.handleStageTargetMissing('inherit:missing-key')).toBe(false)
+    expect(board.handleStageTargetMissing(local.artifact.dedupeKey)).toBe(false)
+
+    const share = board.upsertStageArtifact({
+      member: 'alpha',
+      workspaceMode: 'share',
+      dedupeKey: 'share:@alpha:isolated.png',
+      target: 'isolated.png',
+      kind: 'image',
+    })
+    expect(board.handleStageTargetMissing(share.artifact.dedupeKey)).toBe(false)
+
+    const eventsBeforeMissing = stageEvents.length
+    expect(board.handleStageTargetMissing(disc.artifact.dedupeKey)).toBe(true)
+    expect(stageEvents).toHaveLength(eventsBeforeMissing + 1)
+    expect(board.stageArtifact(disc.artifact.id)).toBeNull()
+
+    expect(board.handleStageTargetMissing(pub.artifact.dedupeKey)).toBe(true)
+    expect(board.handleStageTargetMissing(pub.artifact.dedupeKey)).toBe(false)
+    expect(board.stageArtifact(pub.artifact.id)?.fileMissing).toBe(true)
+
+    const reupserted = board.upsertStageArtifact({
+      source: 'refresh',
+      member: 'coordinator',
+      workspaceMode: 'inherit',
+      dedupeKey: 'inherit:deliverable.png',
+      target: 'deliverable.png',
+      kind: 'image',
+    })
+    expect(reupserted.artifact.explicit).toBe(true)
+    expect(reupserted.artifact.fileMissing).toBeUndefined()
+    expect(reupserted.artifact.source).toBe('refresh')
+
+    writeFileSync(join(ws, 'deliverable.png'), 'png-bytes', 'utf8')
+    writeFileSync(join(ws, 'curated.png'), 'curated-bytes', 'utf8')
+    expect(board.handleStageTargetMissing(pub.artifact.dedupeKey)).toBe(true)
+    expect(board.refreshStageReleaseState()).toBe(true)
+    expect(board.stageArtifact(pub.artifact.id)?.fileMissing).toBeUndefined()
+    unsub()
+    board.close()
+
+    const legacyDir = makeTempDir()
+    const legacyWs = makeTempDir()
+    writeFileSync(join(legacyWs, 'reappeared.png'), 'back', 'utf8')
+    writeFileSync(
+      join(legacyDir, 'stage.json'),
+      JSON.stringify({
+        version: 1,
+        artifacts: [
+          {
+            id: 'leg-pub',
+            source: 'publish',
+            dedupeKey: 'inherit:gone-pub.png',
+            member: 'alpha',
+            workspaceMode: 'inherit',
+            target: 'gone-pub.png',
+            title: 'Gone Pub',
+            kind: 'image',
+            revision: 1,
+            seq: 1,
+            updatedAt: '2026-12-19T00:00:00.000Z',
+            workspaceReleased: false,
+          },
+          {
+            id: 'leg-disc',
+            source: 'discovery',
+            dedupeKey: 'inherit:gone-disc.png',
+            member: 'alpha',
+            workspaceMode: 'inherit',
+            target: 'gone-disc.png',
+            title: 'Gone Disc',
+            kind: 'image',
+            revision: 1,
+            seq: 1,
+            updatedAt: '2026-12-19T00:00:00.000Z',
+            workspaceReleased: false,
+          },
+          {
+            id: 'leg-ref',
+            source: 'refresh',
+            dedupeKey: 'inherit:gone-ref.png',
+            member: 'alpha',
+            workspaceMode: 'inherit',
+            target: 'gone-ref.png',
+            title: 'Gone Ref',
+            kind: 'image',
+            revision: 2,
+            seq: 1,
+            updatedAt: '2026-12-19T00:00:00.000Z',
+            workspaceReleased: false,
+          },
+          {
+            id: 'leg-back',
+            explicit: true,
+            fileMissing: true,
+            source: 'refresh',
+            dedupeKey: 'inherit:reappeared.png',
+            member: 'alpha',
+            workspaceMode: 'inherit',
+            target: 'reappeared.png',
+            title: 'Reappeared',
+            kind: 'image',
+            revision: 2,
+            seq: 1,
+            updatedAt: '2026-12-19T00:00:00.000Z',
+            workspaceReleased: false,
+          },
+        ],
+      }),
+      'utf8',
+    )
+
+    const diskBeforeReadOnly = readFileSync(join(legacyDir, 'stage.json'), 'utf8')
+    const roLegacy = new Board({
+      dir: legacyDir,
+      swarmId: 'legacy-ro',
+      workspaceRoot: legacyWs,
+      readOnly: true,
+    })
+    expect(roLegacy.stageSnapshot().artifacts.map((a) => a.id)).toEqual(['leg-pub', 'leg-back'])
+    expect(roLegacy.stageArtifact('leg-pub')?.fileMissing).toBe(true)
+    expect(roLegacy.stageArtifact('leg-back')?.fileMissing).toBeUndefined()
+    expect(readFileSync(join(legacyDir, 'stage.json'), 'utf8')).toBe(diskBeforeReadOnly)
+    roLegacy.close()
+
+    const rwLegacy = new Board({
+      dir: legacyDir,
+      swarmId: 'legacy-rw',
+      workspaceRoot: legacyWs,
+    })
+    const persistedAfterLoad = JSON.parse(readFileSync(join(legacyDir, 'stage.json'), 'utf8')) as {
+      readonly artifacts: Array<{ readonly id: string; readonly fileMissing?: boolean }>
+    }
+    expect(persistedAfterLoad.artifacts.map((a) => a.id)).toEqual(['leg-pub', 'leg-back'])
+    expect(persistedAfterLoad.artifacts.find((a) => a.id === 'leg-pub')?.fileMissing).toBe(true)
+    expect(
+      persistedAfterLoad.artifacts.find((a) => a.id === 'leg-back')?.fileMissing,
+    ).toBeUndefined()
+    rwLegacy.close()
+  })
 })

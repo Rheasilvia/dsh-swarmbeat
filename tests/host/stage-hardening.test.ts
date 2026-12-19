@@ -757,15 +757,25 @@ describe('host stage & runtime hardening', () => {
       orch.board.stageSnapshot().artifacts.some((a) => a.target.endsWith('too-deep.png')),
     ).toBe(false)
 
+    const initialItem = orch.board
+      .stageSnapshot()
+      .artifacts.find((a) => a.target === 'ephemeral/item.png')!
+    expect(initialItem.revision).toBe(1)
+
     rmSync(join(ws, 'ephemeral'), { recursive: true, force: true })
-    await sleep(80)
+    await vi.waitFor(() => {
+      expect(
+        orch.board.stageSnapshot().artifacts.find((a) => a.target === 'ephemeral/item.png'),
+      ).toBeUndefined()
+    })
     mkdirSync(join(ws, 'ephemeral'), { recursive: true })
     writeFileSync(join(ws, 'ephemeral', 'item.png'), 'same-content', 'utf8')
     await vi.waitFor(() => {
       const item = orch.board
         .stageSnapshot()
         .artifacts.find((a) => a.target === 'ephemeral/item.png')
-      expect(item?.revision).toBe(2)
+      expect(item?.revision).toBe(1)
+      expect(item?.id).not.toBe(initialItem.id)
     })
   })
 

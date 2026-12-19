@@ -259,6 +259,8 @@ export interface SwarmModelDescriptor {
 
 export interface StageArtifactView {
   readonly source?: StageArtifactSource | undefined
+  readonly explicit?: boolean | undefined
+  readonly fileMissing?: boolean | undefined
   readonly id: string
   readonly dedupeKey: string
   readonly member: string
