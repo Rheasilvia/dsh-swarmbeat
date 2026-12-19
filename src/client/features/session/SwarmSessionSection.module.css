@@ -148,7 +148,9 @@
   color: var(--swarm-accent);
 }
 
-.workerRow[data-state='paused'] .workerState {
+.workerRow[data-state='paused'] .workerState,
+.workerRow[data-state='stopping'] .workerState,
+.workerRow[data-state='unconfirmed'] .workerState {
   color: var(--swarm-warn-label);
 }
 

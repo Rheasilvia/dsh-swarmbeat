@@ -185,6 +185,7 @@ export function executeStageArtifact(
     target,
   )
   const { artifact } = deps.board.upsertStageArtifact({
+    source: 'publish',
     member: actor.name,
     workspaceMode: workspace.kind,
     dedupeKey,

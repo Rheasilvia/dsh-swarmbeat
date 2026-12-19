@@ -176,8 +176,10 @@ export function resolveBlockerSuggestion(
   if (postWinner !== null && (winner === null || postWinner.seq > winner.seq)) winner = postWinner
   if (winner === null) {
     const paused =
-      snapshot.members.find((m) => !isCoordinatorMember(m) && !m.killed && m.paused) ??
-      snapshot.members.find((m) => isCoordinatorMember(m) && !m.killed && m.paused)
+      snapshot.members.find(
+        (m) => !isCoordinatorMember(m) && !m.killed && m.paused && !m.pauseState,
+      ) ??
+      snapshot.members.find((m) => isCoordinatorMember(m) && !m.killed && m.paused && !m.pauseState)
     if (paused !== undefined) {
       winner = {
         seq: snapshot.head,

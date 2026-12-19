@@ -69,6 +69,7 @@ function commitStageArtifactIfNew(
   }
   seenKeys.add(entry.dedupeKey)
   const { artifact } = board.upsertStageArtifact({
+    source: 'discovery',
     member: entry.member,
     workspaceMode: entry.workspaceMode,
     dedupeKey: entry.dedupeKey,

@@ -5,6 +5,7 @@ import {
   type BoardPostRecord,
   type BoardRecord,
   type DecoratedBoardMessage,
+  type MemberManualPause,
   type RuntimeMemberRecord,
   type SwarmChannelInfo,
   type SwarmMemberPhase,
@@ -94,6 +95,8 @@ export interface MutableMemberRecord {
   workspaces?: readonly WorkspaceDescriptor[]
   fork_of: string | null
   boardToolsUnlocked: boolean
+  manual_pause?: MemberManualPause | null
+  notified_seqs?: readonly number[]
   step_count: number
   created_at: string
   updated_at: string
@@ -105,6 +108,7 @@ export interface MutableMemberRecord {
 }
 
 export interface MemberMetadataPatch {
+  readonly notified_seqs?: readonly number[]
   readonly conversation_id?: string | null
   readonly dsh_subagent_name?: string
   readonly dsh_session_id?: string

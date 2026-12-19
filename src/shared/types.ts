@@ -1,5 +1,7 @@
 import type {
+  MEMBER_MANUAL_PAUSE_STATES,
   STAGE_ARTIFACT_KINDS,
+  STAGE_ARTIFACT_SOURCES,
   SWARM_ACTION_NAMES,
   SWARM_ADD_ERROR_CODES,
   SWARM_CHANNEL_OPS,
@@ -23,6 +25,16 @@ export type SwarmPromptVariant = (typeof SWARM_PROMPT_VARIANTS)[number]
 export type ForkSourceState = 'active' | 'stopped' | 'killed'
 export type SwarmToolName = (typeof SWARM_TOOL_NAMES)[number]
 export type StageArtifactKind = (typeof STAGE_ARTIFACT_KINDS)[number]
+export type StageArtifactSource = (typeof STAGE_ARTIFACT_SOURCES)[number]
+export type MemberManualPauseState = (typeof MEMBER_MANUAL_PAUSE_STATES)[number]
+
+export interface MemberManualPause {
+  readonly id: string
+  readonly session: string
+  readonly turn: number
+  readonly state: MemberManualPauseState
+  readonly brief: string
+}
 export type SwarmActionName = (typeof SWARM_ACTION_NAMES)[number]
 export type SwarmChannelOp = (typeof SWARM_CHANNEL_OPS)[number]
 export type SwarmAddErrorCode = (typeof SWARM_ADD_ERROR_CODES)[number]
@@ -69,6 +81,8 @@ export interface RuntimeMemberRecord {
   readonly workspace: WorkspaceDescriptor | null
   readonly workspaces?: readonly WorkspaceDescriptor[]
   readonly boardToolsUnlocked: boolean
+  readonly manual_pause?: MemberManualPause | null
+  readonly notified_seqs?: readonly number[]
   readonly step_count: number
   readonly created_at: string
   readonly updated_at: string
@@ -152,6 +166,7 @@ export interface SwarmMemberView {
   readonly name: string
   readonly role: SwarmMemberRole
   readonly state: SwarmMemberState
+  readonly pauseState?: MemberManualPauseState
   readonly status: RuntimeMemberRecord['status']
   readonly paused: boolean
   readonly finished: boolean
@@ -243,6 +258,7 @@ export interface SwarmModelDescriptor {
 }
 
 export interface StageArtifactView {
+  readonly source?: StageArtifactSource | undefined
   readonly id: string
   readonly dedupeKey: string
   readonly member: string

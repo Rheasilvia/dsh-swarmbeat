@@ -1,3 +1,4 @@
+import type { MemberControlResult } from './member-control.ts'
 import type { ReadBoardResult } from '@host/board'
 import type { ParkResult } from '@host/wake'
 import type {
@@ -65,6 +66,7 @@ export type SwarmModelToolOutcome = {
 export type SwarmChannelToolOutcome = SwarmChannelActionResult & { readonly open_board: string }
 
 export type SwarmActionToolOutcome =
+  | MemberControlResult
   | SwarmTitleToolOutcome
   | SwarmStatusToolOutcome
   | SwarmModelsToolOutcome

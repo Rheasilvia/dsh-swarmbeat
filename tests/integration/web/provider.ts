@@ -74,6 +74,7 @@ function turn(response: ServerResponse, data: unknown) {
     'coordinator'
   return {
     actor,
+    fresh: last.flatMap((block) => (block.text ? [block.text] : [])),
     text,
     tools,
     result,

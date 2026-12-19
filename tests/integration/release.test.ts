@@ -14,7 +14,7 @@ import { join } from 'node:path'
 import { z } from 'zod'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 
-const MAX_TARBALL_BYTES = 242_000
+const MAX_TARBALL_BYTES = 248_000
 
 const dir = mkdtempSync(join(tmpdir(), 'swarmbeat-release-'))
 let archive: string
@@ -139,6 +139,9 @@ function writeDesktopReport(input: string, key: HostKey, dsh: string, os = 'linu
         agent: 'Mozilla/5.0 Electron/39.0.0',
         routes: [
           'GET /api/agy-swarm/events 200',
+          'GET /api/agy-swarm/graph 200',
+          'GET /api/agy-swarm/stage 200',
+          'GET /api/agy-swarm/stage/content 206',
           'GET /api/agy-swarm/messages 200',
           'GET /api/agy-swarm/snapshot 200',
           'GET /api/agy-swarm/view 200',
@@ -378,6 +381,21 @@ it('requires ordered steps, matching runtimes, service transitions, read-only tr
   expect(profileRowCount).toBe(6)
   const valid = run(input)
   expect(valid.status, valid.stderr).toBe(0)
+  const desktopPath = join(input, 'desktop-rc3/report.json')
+  const original = readFileSync(desktopPath, 'utf8')
+  for (const invalid of [
+    'POST /api/agy-swarm/stage 200',
+    'GET /api/agy-swarm/unexpected 200',
+    'GET /api/agy-swarm/graph 200',
+  ]) {
+    writeFileSync(desktopPath, original.replace('GET /api/agy-swarm/stage 200', invalid))
+    const rejected = run(input)
+    expect(rejected.status).toBe(1)
+    expect(rejected.stderr).toContain('desktop-rc3/report.json failed')
+  }
+  writeFileSync(desktopPath, original.replace('"GET /api/agy-swarm/stage/content 206",', ''))
+  expect(run(input).stderr).toContain('desktop-rc3/report.json failed')
+  writeFileSync(desktopPath, original)
   const damaged = {
     'profiles-rc3.jsonl': ['"sdk-preset"', '"sdk-missing"'],
     'web-rc3/report.json': ['"panel-waiting"', '"panel-absent"'],

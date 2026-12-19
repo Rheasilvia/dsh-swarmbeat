@@ -2,6 +2,7 @@ import type { Board } from '@host/board'
 import {
   deriveMemberState,
   isAuxiliaryMember,
+  isCoordinatorMember,
   matchGroupMembers,
   parseMentions,
   resolveEffectiveRole,
@@ -198,6 +199,8 @@ export function expandKillMemberTargets(board: Board, rawName: string): readonly
 
 export function isSwarmStalledForMonitor(members: readonly SwarmMemberRecord[]): boolean {
   const nonAuxiliary = members.filter((member) => !member.killed && !isAuxiliaryMember(member))
+  const owners = nonAuxiliary.filter((member) => !isCoordinatorMember(member))
+  if (owners.length && owners.every((member) => member.manual_pause)) return false
   return (
     nonAuxiliary.length > 0 &&
     nonAuxiliary.every((member) => {

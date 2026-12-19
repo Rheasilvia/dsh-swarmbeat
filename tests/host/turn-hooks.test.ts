@@ -24,7 +24,7 @@ import { Session } from '@deepseek-ai/dsh-session-store'
 import type { SessionEvent, SessionHeader, SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
 import type { SubagentActivationSpec } from '@deepseek-ai/dsh-subagent'
 import type { ToolDefinition, ToolRestriction, ToolRunContext } from '@deepseek-ai/dsh-tools'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -703,6 +703,262 @@ describe('DSH turn hooks (DeferPark, self-switch bypass, head_hook, and Nudge)',
       .execute({ since: orchestrator.board.head, mentions_only: true }, abandonedCtx.execCtx)
     expect(abandonedWait).toMatchObject({ ok: true, parked: false, deferred: true })
     expect(abandonedCtx.concludeTurn).not.toHaveBeenCalled()
+  })
+
+  async function workingAgent() {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-feedback-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = setupHookHarness(ctx, ws)
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootHandle = mock.createMockAgent('root-feedback')
+    await mock.commands.get('swarmit')!.handler({
+      commandId: 'cmd-bypass' as never,
+      agent: rootHandle.agent,
+      rawInput: 'verify in-turn feedback',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const orchestrator = ctx.agySwarm.getSwarm('root-feedback')!
+    emitTurnStart(rootHandle, 1)
+    await rootHandle.tools
+      .get('swarm')!
+      .execute(
+        { action: 'add', name: 'alpha', brief: 'work' },
+        makeExecCtx(rootHandle.agent).execCtx,
+      )
+    await emitTurnStopping(rootHandle, 1)
+    emitTurnEnd(rootHandle, 1)
+    emitTurnStart(rootHandle, 2)
+
+    const alphaId = mock.activations[0]!.childId!
+    const alphaHandle = mock.agents.get(alphaId)!
+    emitTurnStart(alphaHandle, 1)
+
+    alphaHandle.setStatus('running')
+    const admit = (handle: HookAgentHandle, data: UserMessage) => {
+      for (const listen of handle.sessionEventListeners)
+        listen(handle.agent.session, { type: 'user/message', data })
+    }
+    const instruction = 'Stop alpha now.'
+    const authorize = () =>
+      admit(
+        rootHandle,
+        createUserMessage({
+          content: [{ type: 'text', text: instruction }],
+          source: { kind: 'user' },
+        }),
+      )
+    const interrupt = () =>
+      orchestrator.executeTool('coordinator', 'swarm', {
+        action: 'interrupt',
+        name: 'alpha',
+        instruction,
+      })
+    const resume = () =>
+      orchestrator.executeTool('coordinator', 'swarm', { action: 'resume', name: 'alpha' })
+    return { ctx, mock, alphaHandle, orchestrator, admit, authorize, interrupt, resume }
+  }
+
+  it('retries a rejected, aborted or discarded step until the actual board notice is admitted', async () => {
+    const { alphaHandle: worker, orchestrator, admit } = await workingAgent()
+    const post = await orchestrator.board.append({
+      agent: 'coordinator',
+      text: '@alpha revise mask',
+    })
+    const step = { step: 2, messages: [] }
+    expect(await runPreStep(worker, { ...step, downstream: { kind: 'reject' } })).toEqual({
+      kind: 'reject',
+    })
+    expect(await runPreStep(worker, { ...step, signal: AbortSignal.abort() })).toMatchObject({
+      messages: [],
+    })
+    for (const index of [2, 3]) {
+      const entered = await runPreStep(worker, { ...step, step: index })
+      if (entered.kind !== 'enter') throw new Error('step rejected')
+      const notice = entered.messages.find((m) => m.source.kind === 'agy-swarm/board-wake')
+      expect(notice?.source).toMatchObject({ reason: 'working_mentions', seqs: [post.seq] })
+      if (index === 3 && notice) admit(worker, notice)
+    }
+    expect(await runPreStep(worker, { ...step, step: 4 })).toMatchObject({ messages: [] })
+  })
+
+  it('confirms both the cancelled turn and its background jobs before a single resume', async () => {
+    const { alphaHandle: worker, authorize, interrupt, resume } = await workingAgent()
+    const idle = Promise.withResolvers<void>()
+    const { agent } = worker
+    const cancel = vi.spyOn(agent, 'cancel')
+    const tasks = [{ status: 'running', owner: agent.id }]
+    const finishWriting = Promise.withResolvers<void>()
+    const path = join(agent.session.header.cwd!, 'draft.txt')
+    const write = finishWriting.promise.then(() => {
+      writeFileSync(path, 'late write')
+      tasks[0]!.status = 'completed'
+    })
+    const list = vi.fn(() => tasks)
+    Object.assign(agent.ctx, { jobs: { list } })
+    vi.spyOn(agent, 'whenIdle').mockReturnValueOnce(idle.promise)
+    authorize()
+    const stopping = interrupt()
+    expect(cancel).toHaveBeenCalledWith({ kind: 'user' })
+    await expect(resume()).rejects.toThrow(/pending/u)
+    worker.setStatus('idle')
+    idle.resolve()
+    await expect(stopping).resolves.toMatchObject({ state: 'unconfirmed' })
+    expect(list).not.toHaveBeenCalled()
+    emitTurnEnd(worker, 1, { kind: 'aborted' })
+    await expect(resume()).resolves.toMatchObject({ state: 'unconfirmed' })
+    expect(list).toHaveBeenCalledWith(agent.id)
+    expect(worker.followups).toHaveLength(0)
+    finishWriting.resolve()
+    await write
+    expect(readFileSync(path, 'utf8')).toBe('late write')
+    await expect(resume()).resolves.toMatchObject({ state: 'resumed' })
+    expect(worker.followups).toHaveLength(1)
+    expect(cancel).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps a timed out cancellation held and never resumes on a newer task', async () => {
+    const { alphaHandle: worker, authorize, interrupt, resume } = await workingAgent()
+    const idle = Promise.withResolvers<void>()
+    vi.spyOn(worker.agent, 'whenIdle').mockReturnValueOnce(idle.promise)
+    Object.assign(worker.agent.ctx, { jobs: { list: () => [] } })
+    authorize()
+    vi.useFakeTimers()
+    try {
+      const pending = interrupt()
+      await vi.advanceTimersByTimeAsync(5100)
+      await expect(pending).resolves.toMatchObject({ state: 'unconfirmed' })
+    } finally {
+      vi.useRealTimers()
+    }
+    idle.resolve()
+    emitTurnEnd(worker, 1, { kind: 'aborted' })
+    emitTurnStart(worker, 2)
+    emitTurnEnd(worker, 2)
+    worker.setStatus('idle')
+    await expect(resume()).resolves.toMatchObject({ state: 'unconfirmed' })
+    expect(worker.followups).toHaveLength(0)
+  })
+
+  it('rechecks detached unconfirmed holds against host jobs', async () => {
+    const {
+      ctx,
+      mock,
+      alphaHandle: worker,
+      orchestrator,
+      authorize,
+      interrupt,
+      resume,
+    } = await workingAgent()
+    const { agent } = worker
+    let tasks = [{ status: 'running', owner: agent.id }]
+    const list = vi.fn(() => tasks)
+    Object.assign(agent.ctx, { jobs: { list } })
+    ctx.provide('jobs', { list })
+    const idle = Promise.withResolvers<void>()
+    vi.spyOn(agent, 'whenIdle').mockReturnValueOnce(idle.promise)
+    authorize()
+    vi.useFakeTimers()
+    try {
+      const pending = interrupt()
+      await vi.advanceTimersByTimeAsync(5100)
+      await expect(pending).resolves.toMatchObject({ state: 'unconfirmed' })
+    } finally {
+      vi.useRealTimers()
+    }
+    idle.resolve()
+    emitTurnEnd(worker, 1, { kind: 'aborted' })
+
+    mock.agents.delete(agent.id)
+    try {
+      await expect(resume()).resolves.toMatchObject({ state: 'unconfirmed' })
+      expect(list).toHaveBeenCalledWith(agent.id)
+      tasks = [{ status: 'completed', owner: agent.id }]
+      await expect(resume()).resolves.toMatchObject({ state: 'resumed' })
+      expect(orchestrator.board.member('alpha')?.manual_pause ?? null).toBeNull()
+      expect(mock.agents.get(agent.id)?.followups).toHaveLength(1)
+    } finally {
+      mock.agents.set(agent.id, worker)
+    }
+  })
+
+  it('awaits delayed restoreTurnBoundary before confirming stop on resume', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-boundary-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = setupHookHarness(ctx, ws)
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootHandle = mock.createMockAgent('root-boundary')
+    await mock.commands.get('swarmit')!.handler({
+      commandId: 'cmd-boundary' as never,
+      agent: rootHandle.agent,
+      rawInput: 'verify boundary hydration',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const orchestrator = ctx.agySwarm.getSwarm('root-boundary')!
+    emitTurnStart(rootHandle, 1)
+    await rootHandle.tools
+      .get('swarm')!
+      .execute(
+        { action: 'add', name: 'alpha', brief: 'work' },
+        makeExecCtx(rootHandle.agent).execCtx,
+      )
+    await emitTurnStopping(rootHandle, 1)
+    emitTurnEnd(rootHandle, 1)
+    emitTurnStart(rootHandle, 2)
+
+    const alphaId = mock.activations[0]!.childId!
+    const alphaHandle = mock.agents.get(alphaId)!
+    alphaHandle.setStatus('idle')
+    Object.assign(alphaHandle.agent.ctx, { jobs: { list: () => [] } })
+    const readEvents = Promise.withResolvers<readonly SessionEvent[]>()
+    vi.spyOn(alphaHandle.agent.session, 'readEvents').mockReturnValueOnce(readEvents.promise)
+    orchestrator.board.transitionMember('alpha', {
+      type: 'hold',
+      pause: { id: 'm-b', session: alphaId, turn: 1, state: 'unconfirmed', brief: '' },
+    })
+
+    let settled = false
+    const resuming = orchestrator
+      .executeTool('coordinator', 'swarm', { action: 'resume', name: 'alpha' })
+      .then((res) => {
+        settled = true
+        return res
+      })
+    await Promise.resolve()
+    expect(settled).toBe(false)
+    readEvents.resolve([{ type: 'turn/end', data: { turn: 1 } } as unknown as SessionEvent])
+    await expect(resuming).resolves.toMatchObject({ state: 'resumed' })
   })
 
   it('bypasses wait_check and park guard in DSH after self model switch and resets on next turn', async () => {

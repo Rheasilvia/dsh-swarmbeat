@@ -401,7 +401,7 @@ describe('SwarmPlaygroundWorkbench and playground preferences', () => {
     expect(screen.getAllByTestId('swarm-stage-pane')).toHaveLength(1)
 
     const statusStage = screen.getByTestId('swarm-status-stage-indicator')
-    expect(statusStage).toHaveTextContent('Live Canvas · v2')
+    expect(statusStage).toHaveTextContent('Live Canvas · r2')
     expect(screen.getByTestId('swarm-status-stage-pip')).toHaveAttribute('aria-pressed', 'true')
 
     await user.click(screen.getByTestId('swarm-status-stage-board'))

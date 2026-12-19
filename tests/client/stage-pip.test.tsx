@@ -276,7 +276,7 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
       expect(screen.getAllByTestId('swarm-stage-pane')).toHaveLength(1)
 
       const statusStage = await screen.findByTestId('swarm-status-stage-indicator')
-      expect(statusStage).toHaveTextContent('Dev Server · v2')
+      expect(statusStage).toHaveTextContent('Dev Server · r2')
       expect(screen.getByTestId('swarm-status-stage-pip')).toHaveAttribute('aria-pressed', 'true')
       expect(screen.getByTestId('swarm-status-stage-board')).toHaveAttribute(
         'aria-pressed',
@@ -1499,9 +1499,11 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
       await user.click(items[0]!)
       expect(await screen.findByTestId('swarm-stage-path')).toHaveTextContent('dist/canvas.html')
 
-      await user.click(screen.getByTestId('swarm-stage-cite'))
+      const cite = screen.getByRole('button', { name: 'Cite' })
+      cite.focus()
+      await user.keyboard('{Enter}')
       expect(pipWindow).not.toHaveAttribute('data-maximized')
-      expect(setDraftSpy).toHaveBeenCalledWith('Regarding dist/canvas.html (@api): ')
+      expect(setDraftSpy).toHaveBeenCalledWith('Regarding dist/canvas.html (r1, @api): ')
       expect(document.activeElement).toBe(container.querySelector('[data-composer-input]'))
 
       rerender(buildSlotTree())
@@ -1511,7 +1513,7 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
       await user.click(previewTab)
       await user.click(screen.getByTestId('swarm-stage-cite'))
       expect(setDraftSpy).toHaveBeenLastCalledWith(
-        'Regarding dist/canvas.html (@api): `http://localhost:4173/` (v2, @api) ',
+        'Regarding dist/canvas.html (r1, @api): `http://localhost:4173/` (r2, @api) ',
       )
 
       rerender(buildSlotTree())

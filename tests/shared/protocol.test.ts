@@ -850,12 +850,14 @@ describe('protocol package', () => {
       'model',
       'kill',
       'title',
+      'interrupt',
+      'resume',
       'channel',
     ])
     expect(SWARM_CHANNEL_OPS).toEqual(['create', 'archive', 'subscribe', 'unsubscribe', 'list'])
     expect(SWARM_WORKSPACE_MODES).toEqual(['inherit', 'share', 'branch'])
     expectTypeOf<SwarmActionName>().toEqualTypeOf<
-      'status' | 'models' | 'add' | 'model' | 'kill' | 'title' | 'channel'
+      'status' | 'models' | 'add' | 'model' | 'kill' | 'title' | 'interrupt' | 'resume' | 'channel'
     >()
     expectTypeOf<SwarmChannelOp>().toEqualTypeOf<
       'create' | 'archive' | 'subscribe' | 'unsubscribe' | 'list'

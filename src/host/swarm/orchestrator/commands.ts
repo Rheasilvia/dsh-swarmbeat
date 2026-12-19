@@ -30,6 +30,7 @@ import {
   SwarmTitleArgsSchema,
   SwarmWaitArgsSchema,
 } from './command-schemas.ts'
+import { MemberControlSchema, type MemberControl } from './member-control.ts'
 import type { SwarmLifecycle } from './lifecycle.ts'
 import { executeStageArtifact } from './stage-action.ts'
 import {
@@ -59,6 +60,7 @@ import type { SwarmAddOutcome } from './worker-spawn.ts'
 import type { WorkerSpawner } from './worker-spawner.ts'
 
 export interface CommandContext {
+  readonly memberControl: MemberControl
   readonly board: Board
   readonly wake: WakeEngine
   readonly workspaces: WorkspaceManager
@@ -160,9 +162,17 @@ function isToolName(value: string): value is SwarmToolName {
   return SWARM_TOOL_NAME_SET.has(value)
 }
 
+const controlCommand = defineDirectCommand({
+  schema: MemberControlSchema,
+  mutatesState: true,
+  execute: (ctx, actor, input) => ctx.memberControl.execute(actor, input),
+})
+
 const SWARM_ACTION_COMMANDS: {
   readonly [K in SwarmActionName]: AnyCommandSpec<SwarmActionToolOutcome>
 } = {
+  interrupt: controlCommand,
+  resume: controlCommand,
   title: defineOpenBoardCommand({
     schema: SwarmTitleArgsSchema,
     mutatesState: true,
@@ -351,6 +361,7 @@ export async function dispatchToolCommand(
     throw new Error(`unknown tool: ${JSON.stringify(toolName)}`)
   }
   const member = ctx.board.member(memberName)
+  if (member?.manual_pause) throw new Error('Manually paused member cannot execute swarm tools.')
   if (member === null || member.killed) {
     throw new Error(`no active swarm member named ${JSON.stringify(memberName)}`)
   }

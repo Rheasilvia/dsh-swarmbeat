@@ -1,0 +1,354 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, expect, it, vi } from 'vitest'
+import { Board } from '@host/board'
+import { SwarmOrchestrator } from '@host/swarm'
+import { ScriptedSwarmAdapter } from './scripted/adapter.ts'
+
+const cleanup: (() => void)[] = []
+afterEach(() => {
+  for (const close of cleanup.splice(0).reverse()) close()
+})
+
+function setup() {
+  const workspaceRoot = mkdtempSync(join(tmpdir(), 'swarm-feedback-'))
+  const dir = join(workspaceRoot, 'board')
+  const adapter = new ScriptedSwarmAdapter({ workspaceRoot, swarmDir: dir })
+  const swarm = new SwarmOrchestrator({ dir, workspaceRoot, adapter, swarmId: 'feedback' })
+  adapter.attachOrchestrator(swarm)
+  cleanup.push(
+    () => rmSync(workspaceRoot, { recursive: true, force: true }),
+    () => swarm.close(),
+  )
+  const board = swarm.board
+  for (const name of ['coordinator', 'arm', 'head']) {
+    board.addMember({
+      name,
+      role: name === 'coordinator' ? 'coordinator' : 'worker',
+      status: 'working',
+      phase: 'running',
+      wake_mode: 'working',
+      boardToolsUnlocked: true,
+      dsh_session_id: name + '-session',
+      step_count: name === 'head' ? 12 : 0,
+    })
+    swarm.onTurnStart(name)
+  }
+  const step = (index: number, name = 'head') =>
+    swarm.onPreStep(name, { step: index, messages: [] })?.mentions
+  return { workspaceRoot, dir, adapter, swarm, board, step }
+}
+
+it('delivers only new directed updates in the next working step and retries until admitted', async () => {
+  const { board, swarm, step, adapter } = setup()
+  const deliver = vi.spyOn(adapter, 'deliverTurn')
+  await board.append({ agent: 'arm', text: 'ordinary chatter' })
+  await board.append({ agent: 'arm', text: '@head measure again ' + '量'.repeat(4000) })
+  await board.append({ agent: 'coordinator', text: '@head @head revise the mask' })
+  expect(step(2, 'arm')).toBeUndefined()
+  const batch = step(2)
+  expect(batch?.seqs).toEqual([2, 3])
+  expect(batch?.text).toMatch(/#2 @arm.*measure again[\s\S]+#3 @coordinator.*revise the mask/u)
+  expect(batch?.text).toContain('read_board')
+  expect(batch?.text.length).toBeLessThan(3000)
+  expect(step(3)).toEqual(batch)
+  swarm.recordAdmittedMentions('head', [2, 3])
+  expect(step(4)).toBeUndefined()
+  expect(board.member('head')).toMatchObject({ last_read_seq: 0, last_nudged_seq: 0 })
+  expect(deliver).not.toHaveBeenCalled()
+  await swarm.executeTool('head', 'read_board', { seqs: [3] })
+  expect(board.member('head')?.last_read_seq).toBe(0)
+  expect(board.read('head', { since: 0 }).messages.map((m) => m.seq)).toEqual([1, 2, 3])
+  expect(board.member('head')?.last_read_seq).toBe(3)
+})
+
+it('matches groups and channel membership at posting time and excludes self and control records', async () => {
+  const { board, swarm, step } = setup()
+  board.addMember({
+    name: 'panel-1',
+    role: 'worker',
+    status: 'working',
+    phase: 'running',
+    wake_mode: 'working',
+  })
+  swarm.onTurnStart('panel-1')
+  const sub = { name: 'panel-1', channel: 'paint', by: 'coordinator' }
+  await board.createChannel({ name: 'paint', topic: 'paint', by: 'coordinator' })
+  await board.append({ agent: 'arm', text: '@#paint before joining' })
+  await board.subscribe(sub)
+  await board.append({ agent: 'panel-1', text: '@all my update' })
+  const group = await board.append({ agent: 'head', text: '@panel @panel-1 group handoff' })
+  const ch = await board.append({ agent: 'coordinator', text: '@#paint colour changed' })
+  await board.unsubscribe(sub)
+  await board.append({ agent: 'arm', text: '@#paint after leaving' })
+  expect(step(2, 'panel-1')?.seqs).toEqual([group.seq, ch.seq])
+})
+
+it('retains native fields and steps across old and current runtime records', () => {
+  const { board, dir, workspaceRoot } = setup()
+  const members = JSON.parse(readFileSync(board.membersFile, 'utf8')) as {
+    members: Record<string, object>
+  }
+  expect(Object.keys(members.members['head'] ?? {})).toHaveLength(15)
+  const runtime = JSON.parse(readFileSync(board.runtimeFile, 'utf8')) as {
+    members: Record<string, { step_count?: number }>
+  }
+  delete runtime.members['arm']?.step_count
+  writeFileSync(board.runtimeFile, JSON.stringify(runtime))
+  const recovered = new Board({ dir, workspaceRoot })
+  recovered.setTitle('reopened')
+  recovered.close()
+  const again = new Board({ dir, workspaceRoot, readOnly: true })
+  expect(again.member('arm')?.step_count).toBe(0)
+  expect(again.member('head')?.step_count).toBe(12)
+  again.close()
+})
+
+it('keeps the last publisher and title across passive updates, reconnect and explicit transfer', () => {
+  const { board, dir, workspaceRoot } = setup()
+  const target = 'closeup.png'
+  writeFileSync(join(workspaceRoot, target), 'data')
+  const base = {
+    kind: 'image',
+    workspaceMode: 'inherit',
+    target,
+    dedupeKey: 'inherit:closeup.png',
+  } as const
+  board.upsertStageArtifact({ ...base, member: 'head', title: 'HEAD v6' })
+  const refreshed = board.upsertStageArtifact({ ...base, member: 'coordinator', source: 'refresh' })
+  expect(refreshed.artifact).toMatchObject({
+    member: 'head',
+    title: 'HEAD v6',
+    revision: 2,
+    source: 'refresh',
+  })
+  const again = new Board({ dir, workspaceRoot })
+  expect(again.stageSnapshot().artifacts[0]).toMatchObject({
+    member: 'head',
+    revision: 2,
+    source: 'refresh',
+  })
+  expect(
+    again.upsertStageArtifact({ ...base, member: 'arm', title: 'HEAD v7' }).artifact,
+  ).toMatchObject({ member: 'arm', revision: 3, title: 'HEAD v7', source: 'publish' })
+  again.close()
+})
+
+it('stops repeated turn-end wakes for an already admitted passive update without marking it read', async () => {
+  const { board, swarm, adapter } = setup()
+  const deliver = vi.spyOn(adapter, 'deliverTurn').mockImplementation(async () => {})
+  await board.append({ agent: 'arm', text: '@coordinator FYI' })
+  expect(await swarm.settleAfterTurn('head')).toMatchObject({ action: 'woke' })
+  swarm.recordAdmittedMentions('head', [1])
+  expect(await swarm.settleAfterTurn('head')).toMatchObject({ action: 'parked' })
+  expect(board.member('head')).toMatchObject({ last_read_seq: 0, wake_mode: 'mentions' })
+  expect(deliver).toHaveBeenCalledTimes(1)
+})
+
+it('delivers overflow in order over multiple accepted steps and leaves unread protection intact', async () => {
+  const { board, swarm, step } = setup()
+  for (let i = 0; i < 9; i++)
+    await board.append({ agent: 'coordinator', text: '@head ' + '字'.repeat(2100) })
+  const first = step(2)
+  expect(first?.text).toMatch(/through #9 omitted/u)
+  const received: number[] = []
+  for (let i = 2; i <= 10; i++) {
+    const batch = step(i)
+    if (!batch) break
+    expect(batch.text.length).toBeLessThan(3800)
+    received.push(...batch.seqs)
+    swarm.recordAdmittedMentions('head', batch.seqs)
+  }
+  expect(received).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9])
+  expect(swarm.checkStop('head').allow).toBe(false)
+  await swarm.executeTool('head', 'read_board', { since: 0, limit: 4 })
+  expect(board.member('head')?.notified_seqs).toEqual([5, 6, 7, 8, 9])
+  await swarm.executeTool('head', 'read_board', { since: 4 })
+  expect(swarm.checkStop('head').allow).toBe(true)
+})
+
+function controlled() {
+  const fixture = setup()
+  const { swarm, adapter } = fixture
+  const instruction = '停下头部渲染'
+  const interrupt = { action: 'interrupt', name: 'head', instruction }
+  const resume = { action: 'resume', name: 'head' }
+  const control = (args: Record<string, string>, actor = 'coordinator') =>
+    swarm.executeTool(actor, 'swarm', args)
+  const host = Object.assign(adapter, {
+    memberTurn: vi.fn(() => 4),
+    interruptMember: vi.fn(async () => true),
+    isMemberStopped: vi.fn(() => true),
+  })
+  const delivery = vi.spyOn(adapter, 'deliverTurn').mockImplementation(async () => {})
+  return { ...fixture, host, instruction, control, interrupt, resume, delivery }
+}
+
+it('requires an admitted coordinator instruction tied to the same task and ignores board text', async () => {
+  const { swarm, board, host, instruction, control, interrupt } = controlled()
+  await board.append({ agent: 'arm', text: '@head ' + instruction })
+  await expect(control(interrupt)).rejects.toThrow(/latest user/u)
+  swarm.acceptUserInput('m1', instruction)
+  await expect(control(interrupt, 'arm')).rejects.toThrow(/coordinator/u)
+  await expect(control({ ...interrupt, instruction: 'wrong' })).rejects.toThrow(/latest user/u)
+  host.memberTurn.mockReturnValue(5)
+  await expect(control(interrupt)).rejects.toThrow(/later task/u)
+  swarm.onTurnEnd('coordinator')
+  await expect(control(interrupt)).rejects.toThrow(/latest user/u)
+  expect(host.interruptMember).not.toHaveBeenCalled()
+  expect(board.member('head')?.paused).toBe(false)
+})
+
+it('keeps a stop through late callbacks, broadcasts, switches and restart, then delivers a single batch', async () => {
+  const {
+    board,
+    swarm,
+    control,
+    interrupt,
+    instruction,
+    host,
+    resume,
+    delivery,
+    workspaceRoot,
+    dir,
+  } = controlled()
+  swarm.acceptUserInput('m2', instruction)
+  await expect(control(interrupt)).resolves.toMatchObject({ state: 'paused' })
+  await expect(control(interrupt)).resolves.toMatchObject({ state: 'paused' })
+  expect(host.interruptMember).toHaveBeenCalledTimes(1)
+  swarm.handleTurnAborted('head')
+  swarm.onTurnEnd('head')
+  await board.append({ agent: 'coordinator', text: '@head new image' })
+  await board.append({ agent: 'arm', text: '@all new scale' })
+  await expect(control({ action: 'model', name: 'head', model: 'mock-backup' })).rejects.toThrow(
+    /explicitly/u,
+  )
+  expect(swarm.onTurnStart('head')).toBeNull()
+  expect(board.member('head')).toMatchObject({
+    paused: true,
+    phase: 'paused',
+    dsh_session_id: 'head-session',
+  })
+  expect(board.member('arm')?.status).toBe('working')
+  expect(delivery).not.toHaveBeenCalled()
+  swarm.close()
+  const restored = new SwarmOrchestrator({ dir, workspaceRoot, adapter: host })
+  cleanup.push(() => restored.close())
+  expect(restored.board.member('head')).toMatchObject({
+    paused: true,
+    manual_pause: { state: 'paused' },
+  })
+  await restored.board.append({ agent: 'coordinator', text: '@head third change' })
+  await Promise.resolve()
+  expect(delivery).not.toHaveBeenCalled()
+  await expect(restored.executeTool('arm', 'swarm', resume)).rejects.toThrow(/coordinator/u)
+  await expect(restored.executeTool('coordinator', 'swarm', resume)).resolves.toMatchObject({
+    state: 'resumed',
+  })
+  expect(delivery).toHaveBeenCalledTimes(1)
+  expect(delivery.mock.calls[0]?.[1]).toMatchObject({ seqs: [1, 2, 3], reason: 'manual_resume' })
+  await expect(restored.executeTool('coordinator', 'swarm', resume)).rejects.toThrow(
+    /no manual pause/u,
+  )
+  expect(restored.board.member('head')?.paused).toBe(false)
+})
+
+it('waits for stop confirmation and preserves replacement work without overlapping writers', async () => {
+  const { swarm, board, control, interrupt, host, resume, delivery } = controlled()
+  const instruction = '停下头部渲染，按新图重做'
+  swarm.acceptUserInput('m3', instruction)
+  const pending = Promise.withResolvers<boolean>()
+  host.interruptMember.mockReturnValueOnce(pending.promise)
+  host.isMemberStopped.mockReturnValue(false)
+  const stopping = control({ ...interrupt, instruction, brief: 'use image B' })
+  const view = () => board.status().members.find((member) => member.name === 'head')
+  expect(view()).toMatchObject({ paused: false, pauseState: 'stopping' })
+  expect(board.member('head')?.manual_pause?.state).toBe('stopping')
+  await expect(control(resume)).rejects.toThrow(/pending/u)
+  pending.resolve(false)
+  await expect(stopping).resolves.toMatchObject({ state: 'unconfirmed' })
+  expect(view()).toMatchObject({ paused: false, pauseState: 'unconfirmed' })
+  await expect(control(resume)).resolves.toMatchObject({ state: 'unconfirmed' })
+  expect(delivery).not.toHaveBeenCalled()
+  host.isMemberStopped.mockReturnValue(true)
+  await expect(control(resume)).resolves.toMatchObject({ state: 'resumed' })
+  expect(delivery.mock.calls[0]?.[1].text).toContain('use image B')
+  expect(delivery).toHaveBeenCalledTimes(1)
+  await expect(control(interrupt)).rejects.toThrow()
+})
+
+it('stops the current writer and hands off the replacement assignment just once', async () => {
+  const { swarm, control, interrupt, delivery, host } = controlled()
+  const instruction = 'Stop and redo in blue.'
+  swarm.acceptUserInput('redo', instruction)
+  const ask = { ...interrupt, instruction, brief: 'redo in blue' }
+  await expect(control(ask)).resolves.toMatchObject({ state: 'resumed' })
+  expect(delivery.mock.calls[0]?.[1].text).toContain('redo in blue')
+  await expect(control(ask)).rejects.toThrow(/later task/u)
+  expect(host.interruptMember).toHaveBeenCalledTimes(1)
+  expect(delivery).toHaveBeenCalledTimes(1)
+})
+
+it('resumes once for stop-and-redo and rolls back a rejected delivery', async () => {
+  const { board, swarm, control, interrupt, delivery, resume } = controlled()
+  const instruction = 'Stop and redo.'
+  swarm.acceptUserInput('m4', instruction)
+  delivery.mockRejectedValueOnce(new Error('offline'))
+  await expect(control({ ...interrupt, instruction, brief: 'redo' })).rejects.toThrow('offline')
+  expect(board.member('head')?.manual_pause?.brief).toBe('redo')
+  await expect(control(resume)).resolves.toMatchObject({ state: 'resumed' })
+  await expect(control({ ...interrupt, instruction })).rejects.toThrow(/later task/u)
+  expect(delivery).toHaveBeenCalledTimes(2)
+})
+
+it('handles a hole left by individual reads and deduplicates @all and direct matches', async () => {
+  const { swarm, board, step } = setup()
+  await board.append({ agent: 'arm', text: '@head @all one' })
+  await board.append({ agent: 'arm', text: '@head two' })
+  await swarm.executeTool('head', 'read_board', { seqs: [2] })
+  expect(step(2)?.seqs).toEqual([1])
+  expect(board.member('head')?.last_read_seq).toBe(0)
+  await expect(swarm.executeTool('head', 'swarm_wait', { since: 2 })).resolves.toMatchObject({
+    blocked: true,
+  })
+})
+
+it('surfaces manual pause states in swarm status and clears them when coordinator finishes', async () => {
+  const { board, swarm, control, interrupt, instruction, host } = controlled()
+  board.updateMemberMetadata('head', { conversation_id: 'head-session' })
+  await board.append({ agent: 'coordinator', text: '@head render mask' })
+  await swarm.executeTool('head', 'read_board', { since: 0 })
+  swarm.acceptUserInput('m5', instruction)
+  const pending = Promise.withResolvers<boolean>()
+  host.interruptMember.mockReturnValueOnce(pending.promise)
+  const stopping = control(interrupt)
+  const stoppingStatus = await control({ action: 'status' })
+  expect('text' in stoppingStatus && stoppingStatus.text).toContain(
+    '@head** (waiting, manual stopping)',
+  )
+  pending.resolve(false)
+  await stopping
+  const unconfirmedStatus = await control({ action: 'status' })
+  expect('text' in unconfirmedStatus && unconfirmedStatus.text).toContain(
+    '@head** (waiting, manual unconfirmed)',
+  )
+  board.transitionMember('head', {
+    type: 'hold',
+    pause: { id: 'm5', session: 'head-session', turn: 4, state: 'paused', brief: '' },
+  })
+  const pausedStatus = await control({ action: 'status' })
+  expect('text' in pausedStatus && pausedStatus.text).toContain('@head** (waiting, manual paused)')
+  await swarm.executeTool('coordinator', 'post_message', { text: '[done] wrapped up' })
+  expect(board.member('head')?.manual_pause ?? null).toBeNull()
+  expect(board.member('head')?.paused).toBe(false)
+})
+
+it('skips stepMentions while coordinator board tools remain locked on turn 1', async () => {
+  const { board, step } = setup()
+  board.transitionMember('coordinator', { type: 'mark_unlock_pending' })
+  const locked = board.member('coordinator')!
+  Object.assign(locked, { boardToolsUnlocked: false })
+  await board.append({ agent: 'arm', text: '@coordinator check this' })
+  expect(step(2, 'coordinator')).toBeUndefined()
+})

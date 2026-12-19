@@ -8,6 +8,7 @@ import {
   StageArtifactViewSchema,
   SWARM_TITLE_MAX_CHARS,
   type StageArtifactKind,
+  type StageArtifactSource,
   type StageArtifactView,
   type StageSnapshot,
   type SwarmWorkspaceMode,
@@ -21,6 +22,7 @@ const StageManifestSchema = z.object({
 })
 
 export interface UpsertStageArtifactInput {
+  readonly source?: StageArtifactSource
   readonly member: string
   readonly workspaceMode: SwarmWorkspaceMode
   readonly dedupeKey: string
@@ -185,6 +187,7 @@ export class BoardStageStore {
     }
     const seq = input.seq ?? this.getHead()
     const updatedAt = input.updatedAt ?? nowIso()
+    const source = input.source ?? 'publish'
     const normalizedTitle = normalizeStageTitle(input.title)
     const existingIndex = this.artifacts.findIndex((item) => item.dedupeKey === input.dedupeKey)
     let saved: StageArtifactView
@@ -193,10 +196,11 @@ export class BoardStageStore {
       const prev = this.artifacts[existingIndex]!
       saved = {
         ...prev,
-        member: input.member,
+        source,
+        member: source === 'publish' ? input.member : prev.member,
         workspaceMode: input.workspaceMode,
         target: input.target,
-        title: normalizedTitle.length > 0 ? normalizedTitle : prev.title,
+        title: source === 'publish' && normalizedTitle.length > 0 ? normalizedTitle : prev.title,
         kind: input.kind,
         revision: prev.revision + 1,
         seq,
@@ -211,6 +215,7 @@ export class BoardStageStore {
       )
       saved = {
         id,
+        source: source === 'refresh' ? 'discovery' : source,
         dedupeKey: input.dedupeKey,
         member: input.member,
         workspaceMode: input.workspaceMode,

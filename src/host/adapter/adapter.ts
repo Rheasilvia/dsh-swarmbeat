@@ -30,6 +30,7 @@ import {
   snapshotDshLiveMemberStates,
   type MemberAttachBaseDeps,
 } from './member-resume.ts'
+import { currentMemberTurn, confirmMemberStopped, interruptMemberTurn } from './member-interrupt.ts'
 import { stopDshMemberSession } from './member-stop.ts'
 import { listDshModels, resolveDshModelSelection } from './model-catalog.ts'
 import type { DshAdapterRuntime } from './runtime.ts'
@@ -135,6 +136,14 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
     return prepareDshForkSnapshot({ compat: this.forkCompat }, cursor)
   }
 
+  private readonly liveMember = (member: SwarmMemberRecord) =>
+    this.registry.resolveAgentByName(this.ctx, member.name)
+  readonly memberTurn = (member: SwarmMemberRecord) => currentMemberTurn(this.liveMember(member))
+  readonly interruptMember: NonNullable<SwarmAgentAdapter['interruptMember']> = (member, pause) =>
+    interruptMemberTurn(this.ctx, this.liveMember, member, pause)
+  readonly isMemberStopped: NonNullable<SwarmAgentAdapter['isMemberStopped']> = (member, pause) =>
+    confirmMemberStopped(this.ctx, this.liveMember(member), pause)
+
   async deliverTurn(member: SwarmMemberRecord, delivery: SwarmTurnDelivery): Promise<void> {
     let agent: Agent | null
     if (delivery.kind === 'assignment') {
@@ -146,6 +155,8 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
       agent = await this.ensureLiveAgent(member)
       if (agent === null) throw new Error(`cannot wake unavailable member @${member.name}`)
     }
+    if (this.disposed || member.manual_pause || member.killed || member.finished)
+      throw new Error('Member unavailable for delivery')
     agent.followup(
       makeBoardWakeMessage(delivery.text, {
         summary: summarizeDelivery(delivery),
@@ -178,6 +189,7 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
   ): Promise<void> {
     const agent = await this.ensureLiveAgent(member)
     if (agent === null) return
+    if (member.manual_pause) throw new Error('Resume the paused member before switching its model.')
     const nextSelection = this.resolveModelSelection(model, agent)
     try {
       agent.model.select(nextSelection)

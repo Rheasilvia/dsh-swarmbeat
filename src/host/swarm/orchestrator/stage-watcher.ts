@@ -366,6 +366,7 @@ export class StageWorkspaceWatcher {
       this.internalUpsert = true
       try {
         this.board.upsertStageArtifact({
+          source: 'refresh',
           member,
           workspaceMode: entry.workspaceMode,
           dedupeKey: createStageArtifactDedupeKey(entry.workspaceId, relPath),

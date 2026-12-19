@@ -10,6 +10,7 @@ import { chromium, type Browser, type Page } from 'playwright-core'
 import { z } from 'zod'
 import { checkArchiveSource, createProfileHome, isolatedEnvironment } from '../environment.ts'
 import { reportError } from '../reports.ts'
+import { verifyFeedback } from './feedback.ts'
 import { listen } from './provider.ts'
 import { history, toggle, uninstalled, review, startReview, view } from './scenario.ts'
 
@@ -170,6 +171,7 @@ async function run() {
   await start(tab)
   await history(tab, provider, record)
   await record('second-round')
+  report['feedback'] = await verifyFeedback(tab, provider, workspace, output)
   await tab.goto('about:blank')
   await stopHost()
   plugin('remove', 'dsh-swarmbeat')

@@ -28,6 +28,7 @@ function inventory(archive: string) {
     'README.md',
     'README.zh.md',
     'assets/icon.svg',
+    'lib/prompts.br',
     'cordis.patch.yml',
     'docs/DETAIL.md',
     'docs/DETAIL.zh.md',
@@ -234,8 +235,9 @@ function verifyEvidence(
             .parse(raw)
           assert.deepEqual(
             routes.sort(),
-            ['events', 'messages', 'snapshot', 'view'].map(
-              (route) => 'GET /api/agy-swarm/' + route + ' 200',
+            ['events', 'graph', 'messages', 'snapshot', 'stage', 'stage/content', 'view'].map(
+              (route) =>
+                'GET /api/agy-swarm/' + route + (route === 'stage/content' ? ' 206' : ' 200'),
             ),
           )
           const events = ['message #5', 'snapshot #9', 'message #10', 'message #12']

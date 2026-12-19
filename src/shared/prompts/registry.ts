@@ -8,6 +8,7 @@ import coordinatorCoreSizingRole from './roles/coordinator-core-sizing.md'
 import coordinatorCoreRole from './roles/coordinator-core.md'
 import coordinatorLifecycleSizingRole from './roles/coordinator-lifecycle-sizing.md'
 import coordinatorLifecycleRole from './roles/coordinator-lifecycle.md'
+import coordinatorControlRole from './roles/coordinator-control.md'
 import coordinatorStageRole from './roles/coordinator-stage.md'
 import monitorCoreRole from './roles/monitor-core.md'
 import narratorCoreRole from './roles/narrator-core.md'
@@ -36,6 +37,7 @@ export const PROMPT_FRAGMENTS = {
     coordinatorCore: coordinatorCoreRole,
     coordinatorCoreCoordination: coordinatorCoreCoordinationRole,
     coordinatorCoreSizing: coordinatorCoreSizingRole,
+    coordinatorControl: coordinatorControlRole,
     coordinatorLifecycle: coordinatorLifecycleRole,
     coordinatorLifecycleSizing: coordinatorLifecycleSizingRole,
     workerCore: workerCoreRole,

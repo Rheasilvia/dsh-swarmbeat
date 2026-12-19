@@ -94,6 +94,57 @@ describe('shared primitives and unified roster state', () => {
     )
   })
 
+  it('surfaces stopping and unconfirmed manual holds as attention states in SwarmSessionSection and SwarmStatusBar', () => {
+    const base = SWARM_SCENARIO_FIXTURES.default.snapshot
+    const t = createClientTranslator('en')
+    const stoppingSnap = {
+      ...base,
+      finished: false,
+      members: base.members.map((member) =>
+        member.name === 'web'
+          ? {
+              ...member,
+              finished: false,
+              paused: false,
+              pauseState: 'stopping' as const,
+              state: 'waiting' as const,
+            }
+          : member,
+      ),
+    }
+    const { rerender } = render(
+      <div>
+        <SwarmStatusBar snapshot={stoppingSnap} t={t} onOpenBoard={vi.fn()} />
+        <SwarmSessionSection snapshot={stoppingSnap} t={t} />
+      </div>,
+    )
+    expect(
+      within(screen.getByTestId('swarm-status-bar')).getByText('@web').closest('[data-state]'),
+    ).toHaveAttribute('data-state', 'stopping')
+    expect(
+      within(screen.getByTestId('swarm-session-section')).getByText('stopping'),
+    ).toBeInTheDocument()
+
+    const unconfirmedSnap = {
+      ...stoppingSnap,
+      members: stoppingSnap.members.map((member) =>
+        member.name === 'web' ? { ...member, pauseState: 'unconfirmed' as const } : member,
+      ),
+    }
+    rerender(
+      <div>
+        <SwarmStatusBar snapshot={unconfirmedSnap} t={t} onOpenBoard={vi.fn()} />
+        <SwarmSessionSection snapshot={unconfirmedSnap} t={t} />
+      </div>,
+    )
+    expect(
+      within(screen.getByTestId('swarm-status-bar')).getByText('@web').closest('[data-state]'),
+    ).toHaveAttribute('data-state', 'unconfirmed')
+    expect(
+      within(screen.getByTestId('swarm-session-section')).getByText('stop unconfirmed'),
+    ).toBeInTheDocument()
+  })
+
   it('keeps expanded SwarmLegacyWakeBubble strictly phrasing-only with zero block elements', async () => {
     const user = userEvent.setup()
     const raw = [

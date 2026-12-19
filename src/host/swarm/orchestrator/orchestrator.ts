@@ -51,12 +51,15 @@ import {
   type TurnStartOptions,
 } from './turn-state.ts'
 import { WorkerSpawner } from './worker-spawner.ts'
+import { MemberControl } from './member-control.ts'
+import { recordAdmittedMentions } from './working-mentions.ts'
 
 export class SwarmOrchestrator {
   readonly dir: string
   readonly swarmId: string
   readonly workspaceRoot: string
   readonly board: Board
+  private readonly memberControl: MemberControl
   readonly wake: WakeEngine
   readonly workspaces: WorkspaceManager
   readonly adapter: SwarmAgentAdapter
@@ -161,7 +164,15 @@ export class SwarmOrchestrator {
       onMemberSpawnFailed: (name: string) => this.stopStageDiscoveryMember(name),
       assembleMemberPrompt: (target) => this.assembleMemberPrompt(target),
     })
+    this.memberControl = new MemberControl(
+      this.board,
+      this.wake,
+      this.adapter,
+      () => this.lifecycle.isClosingOrFinished(),
+      () => this.emitStateChanged(),
+    )
     this.commandContext = {
+      memberControl: this.memberControl,
       board: this.board,
       wake: this.wake,
       workspaces: this.workspaces,
@@ -231,11 +242,13 @@ export class SwarmOrchestrator {
   }
 
   onTurnStart(memberName: string, options: TurnStartOptions = {}): SwarmMemberRecord | null {
+    if (memberName === 'coordinator') this.memberControl.clear()
     this.turnState.reset(memberName, options)
     return this.lifecycle.onTurnStart(memberName)
   }
 
   onTurnEnd(memberName: string): SwarmMemberRecord | null {
+    if (memberName === 'coordinator') this.memberControl.clear()
     this.turnState.clear(memberName)
     return this.lifecycle.onTurnEnd(memberName)
   }
@@ -254,6 +267,14 @@ export class SwarmOrchestrator {
       memberName,
       context,
     )
+  }
+
+  acceptUserInput(id: string, text: string): void {
+    this.memberControl.acceptUserMessage(id, text)
+  }
+
+  recordAdmittedMentions(name: string, seqs: readonly number[]): void {
+    if (!this.closed) recordAdmittedMentions(this.board, name, seqs)
   }
 
   queueRecoveryNotice(memberName: string, notice: string): void {

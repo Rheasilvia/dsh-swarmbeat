@@ -81,6 +81,8 @@ export const STAGE_ARTIFACT_KINDS = [
   'data',
   'mermaid',
 ] as const
+export const STAGE_ARTIFACT_SOURCES = ['publish', 'refresh', 'discovery'] as const
+export const MEMBER_MANUAL_PAUSE_STATES = ['stopping', 'unconfirmed', 'paused'] as const
 export const SWARM_ACTION_NAMES = [
   'status',
   'models',
@@ -88,6 +90,8 @@ export const SWARM_ACTION_NAMES = [
   'model',
   'kill',
   'title',
+  'interrupt',
+  'resume',
   'channel',
 ] as const
 export const SWARM_CHANNEL_OPS = ['create', 'archive', 'subscribe', 'unsubscribe', 'list'] as const

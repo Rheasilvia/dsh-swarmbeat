@@ -100,7 +100,11 @@ export function SwarmSessionSection({
               className={cx(primitives['pill'], primitives['shrink0'], css['statusBadge'])}
               data-state="attention"
             >
-              {t('state.paused')}
+              {summary.pausedWorkers.some((m) => m.pauseState === 'unconfirmed')
+                ? t('state.unconfirmed')
+                : summary.pausedWorkers.some((m) => m.pauseState === 'stopping')
+                  ? t('state.stopping')
+                  : t('state.paused')}
             </span>
           ) : null}
         </button>

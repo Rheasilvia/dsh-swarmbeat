@@ -48,7 +48,9 @@ export function deriveWorkerSurfaceSummary(
   const liveWorkers = allWorkers.filter((member) => !member.killed && member.state !== 'stopped')
   const workingWorkers = liveWorkers.filter((member) => member.state === 'working')
   const workingNames = workingWorkers.map((member) => member.name)
-  const pausedWorkers = liveWorkers.filter((member) => member.paused)
+  const pausedWorkers = liveWorkers.filter(
+    (member) => member.paused || member.pauseState !== undefined,
+  )
   const waitingWorkers = liveWorkers.filter((member) => member.state !== 'working')
   const hasWorkersOrHistory = allWorkers.length > 0 || snapshot.head > 0
   const hasActiveLiveWorkers = !snapshot.finished && liveWorkers.length > 0

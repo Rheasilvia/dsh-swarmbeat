@@ -144,7 +144,11 @@
 }
 
 .workerButton[data-state='paused'] .workerDot,
-.workerBadge[data-state='paused'] .workerDot {
+.workerBadge[data-state='paused'] .workerDot,
+.workerButton[data-state='stopping'] .workerDot,
+.workerBadge[data-state='stopping'] .workerDot,
+.workerButton[data-state='unconfirmed'] .workerDot,
+.workerBadge[data-state='unconfirmed'] .workerDot {
   background: var(--swarm-warn);
 }
 

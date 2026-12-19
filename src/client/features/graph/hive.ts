@@ -8,6 +8,7 @@ import {
 } from '@shared'
 import { extractLeadingBoardStatusTag } from '@client/domain/board-wake-parser'
 import {
+  isHeldOrPausedDisplayState,
   resolveMemberDisplayRole,
   resolveMemberDisplayState,
   type MemberDisplayRole,
@@ -66,7 +67,7 @@ function groupStateFromMembers(
   if (members.length > 0 && members.every((m) => m.displayState === 'done' || m.killed)) {
     return 'done'
   }
-  if (members.some((m) => m.displayState === 'paused')) return 'blocked'
+  if (members.some((m) => isHeldOrPausedDisplayState(m.displayState))) return 'blocked'
   if (members.some((m) => m.displayState === 'working')) return 'active'
   return 'queued'
 }
@@ -154,7 +155,15 @@ export function deriveHiveSummary({
 
   const sourceMembers: readonly Pick<
     SwarmMemberView,
-    'name' | 'role' | 'state' | 'finished' | 'paused' | 'killed' | 'channels' | 'home_channel'
+    | 'name'
+    | 'role'
+    | 'state'
+    | 'finished'
+    | 'paused'
+    | 'pauseState'
+    | 'killed'
+    | 'channels'
+    | 'home_channel'
   >[] =
     snapshot !== null
       ? snapshot.members
