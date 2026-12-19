@@ -13,6 +13,7 @@ export interface BoardViewLocalState {
   readonly highlightedSeq: number | null
   readonly expandedSeqs: ReadonlySet<number>
   readonly milestones: MilestonesLocalState
+  readonly stageBrowserOpenRequestNonce: number
 }
 
 export type BoardViewCommand =
@@ -26,6 +27,7 @@ export type BoardViewCommand =
   | { readonly type: 'resetMilestonesForSwarm'; readonly swarmId: string }
   | { readonly type: 'jumpSeq'; readonly seq: number }
   | { readonly type: 'filterAgent'; readonly agent: string }
+  | { readonly type: 'requestStageBrowserOpen' }
 
 export const ALL_QUICK_FILTER: BoardQuickFilter = { kind: 'all' }
 const EMPTY_MILESTONE_IDS: ReadonlySet<string> = new Set<string>()
@@ -41,6 +43,7 @@ export const INITIAL_BOARD_VIEW_STATE: BoardViewLocalState = {
     sectionCollapsed: false,
     expandedIds: EMPTY_MILESTONE_IDS,
   },
+  stageBrowserOpenRequestNonce: 0,
 }
 
 export function resolveMilestonesForSwarm(
@@ -127,6 +130,11 @@ export function boardViewReducer(
         quickFilter: { kind: 'agent', agent: command.agent },
         searchQuery: '',
         highlightedSeq: null,
+      }
+    case 'requestStageBrowserOpen':
+      return {
+        ...state,
+        stageBrowserOpenRequestNonce: state.stageBrowserOpenRequestNonce + 1,
       }
   }
 }

@@ -850,7 +850,7 @@ describe('stage viewers, sandbox CSP/caps, PiP layout/perf, and WCAG 2.2 AA hard
           stage: {
             swarmId: base.snapshot.swarmId,
             head: 2,
-            artifacts: [reelDup],
+            artifacts: [{ ...reelDup, explicit: true, revision: 2 }],
           },
         })}
         initialTab="overview"
@@ -861,7 +861,7 @@ describe('stage viewers, sandbox CSP/caps, PiP layout/perf, and WCAG 2.2 AA hard
     expect(within(reelRegion).queryByText('Dup slash')).toBeNull()
     expect(within(reelRegion).queryByText('Dup backslash')).toBeNull()
     expect(within(reelRegion).getByText('Unique frame')).toBeInTheDocument()
-    const revBadge = within(reelRegion).getByText('image · r1')
+    const revBadge = within(reelRegion).getByText('r2')
     expect(revBadge.className).toContain('tabular')
   })
 

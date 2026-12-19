@@ -29,9 +29,10 @@ import {
 
 export interface SwarmOverviewPaneProps {
   readonly t: Translate<SwarmLocaleKey>
+  readonly fetchImpl?: typeof fetch | undefined
 }
 
-export function SwarmOverviewPane({ t }: SwarmOverviewPaneProps) {
+export function SwarmOverviewPane({ t, fetchImpl }: SwarmOverviewPaneProps) {
   const {
     snapshot,
     messages,
@@ -127,6 +128,7 @@ export function SwarmOverviewPane({ t }: SwarmOverviewPaneProps) {
       <SwarmReelGallery
         t={t}
         {...(effectiveOverview.reel !== undefined ? { reel: effectiveOverview.reel } : {})}
+        {...(fetchImpl !== undefined ? { fetchImpl } : {})}
       />
 
       {effectiveOverview.workstreams.length > 0 ? (
