@@ -10,7 +10,7 @@ export interface ShortSummaryView {
 
 export interface WorkstreamView {
   readonly id: string
-  readonly state: 'queued' | 'active' | 'blocked' | 'review' | 'done' | 'failed'
+  readonly state: 'queued' | 'active' | 'blocked' | 'review' | 'done' | 'stopped' | 'failed'
   readonly progress?: { readonly done: number; readonly total: number }
   readonly owners?: readonly string[]
   readonly short: ShortSummaryView
@@ -123,7 +123,7 @@ function normalizeWorkstreamOwners(
 const WorkstreamSchema = z
   .object({
     id: z.string().regex(ID_PATTERN),
-    state: z.enum(['queued', 'active', 'blocked', 'review', 'done', 'failed']),
+    state: z.enum(['queued', 'active', 'blocked', 'review', 'done', 'stopped', 'failed']),
     progress: z
       .object({
         done: z.number().int().min(0),

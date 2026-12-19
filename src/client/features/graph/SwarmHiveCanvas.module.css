@@ -61,10 +61,21 @@
   --hive-tint: var(--swarm-warn);
 }
 
+.hexTile[data-state='stopped'],
+.hexGroup[data-state='stopped'],
+.hexShape[data-state='stopped'] {
+  --hive-tint: var(--swarm-label-3);
+}
+
 .hexShape[data-state='done'],
 .hexShape[data-state='active'],
 .hexShape[data-state='blocked'] {
   stroke: var(--hive-tint);
+}
+
+.hexShape[data-state='stopped'] {
+  stroke: var(--swarm-border-2);
+  stroke-dasharray: 4 3;
 }
 
 .hexShape[data-sending='true'] {

@@ -129,6 +129,7 @@ export const en: Record<SwarmLocaleKey, string> = {
   'workstream.blocked': 'blocked',
   'workstream.review': 'review',
   'workstream.done': 'done',
+  'workstream.stopped': 'stopped',
   'workstream.failed': 'failed',
   'overview.phase': 'Phase',
   'overview.workstreams': 'Workstreams',

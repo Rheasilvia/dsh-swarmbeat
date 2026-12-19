@@ -87,6 +87,11 @@
   color: var(--swarm-label-2);
 }
 
+.statePill[data-state='stopped'] {
+  background: var(--swarm-surface-platform);
+  color: var(--swarm-label-3);
+}
+
 .overviewHeadline {
   margin: 4px 0 2px;
   font-size: 13px;
