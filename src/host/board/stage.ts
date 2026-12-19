@@ -113,11 +113,9 @@ function isArtifactReleased(
   if (workspaceRoot.trim().length === 0) {
     return true
   }
-  const excludeDirs =
-    boardDir !== undefined && !isSamePath(workspaceRoot, boardDir) ? [boardDir] : []
   return (
     inspectWorkspaceFile(workspaceRoot, artifact.target, {
-      excludeDirs,
+      excludeDirs: excludeDirsForRoot(workspaceRoot, boardDir),
     }).kind !== 'file'
   )
 }

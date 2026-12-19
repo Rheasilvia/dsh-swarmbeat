@@ -3513,6 +3513,110 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
     await expectNoA11yViolations(container)
   })
 
+  it('backfills open Reel slots with diverse discovery entries behind explicit deliverables without extra delivered dots', async () => {
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const makeItem = (
+      id: string,
+      target: string,
+      title: string,
+      updatedAt: string,
+      explicit: boolean,
+    ): StageArtifactView => ({
+      id,
+      dedupeKey: `inherit:${target}`,
+      member: 'web',
+      workspaceMode: 'inherit',
+      target,
+      title,
+      kind: 'image',
+      source: explicit ? 'publish' : 'discovery',
+      ...(explicit ? { explicit: true } : {}),
+      revision: 1,
+      seq: base.messages[0]!.seq,
+      updatedAt,
+      workspaceReleased: false,
+    })
+
+    const fitBackfill: StageArtifactView[] = [
+      makeItem('exp-1', 'final/hero.png', 'Hero Deliverable', '2026-12-10T10:00:00.000Z', true),
+      makeItem('disc-1', 'work/a/shot-1.png', 'Work A1', '2026-12-10T12:01:00.000Z', false),
+      makeItem('disc-2', 'work/b/shot-1.png', 'Work B1', '2026-12-10T12:02:00.000Z', false),
+      makeItem('disc-3', 'work/c/shot-1.png', 'Work C1', '2026-12-10T12:03:00.000Z', false),
+    ]
+
+    const { rerender } = render(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: base.snapshot,
+          messages: base.messages,
+          graph: base.graph,
+          overview: { ...base.overview!, reel: { frames: [] } },
+          stage: { swarmId: base.snapshot.swarmId, head: 4, artifacts: fitBackfill },
+        })}
+        initialTab="overview"
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    const fitRegion = screen.getByRole('region', { name: 'Reel' })
+    const fitCards = within(fitRegion).getAllByTestId('swarm-reel-card')
+    expect(fitCards).toHaveLength(4)
+    expect(within(fitRegion).queryByTestId('swarm-reel-tail-tile')).toBeNull()
+    expect(fitCards[0]).toHaveTextContent('Hero Deliverable')
+    expect(within(fitCards[0]!).getByTestId('swarm-reel-delivered-dot')).toBeInTheDocument()
+    for (const card of fitCards.slice(1)) {
+      expect(within(card).queryByTestId('swarm-reel-delivered-dot')).toBeNull()
+    }
+
+    const overflowBackfill: StageArtifactView[] = [
+      makeItem('e1', 'final/hero.png', 'Final Hero', '2026-12-10T10:01:00.000Z', true),
+      makeItem('e2', 'final/detail.png', 'Final Detail', '2026-12-10T10:02:00.000Z', true),
+      ...Array.from({ length: 8 }, (_, idx) =>
+        makeItem(
+          `turn-${String(idx + 1)}`,
+          `work/turntable/f-${String(idx + 1).padStart(2, '0')}.png`,
+          `Turn ${String(idx + 1)}`,
+          `2026-12-10T12:${String(10 + idx).padStart(2, '0')}:00.000Z`,
+          false,
+        ),
+      ),
+      makeItem('wire-1', 'work/wire/w1.png', 'Wireframe', '2026-12-10T11:50:00.000Z', false),
+      makeItem('uv-1', 'work/uv/u1.png', 'UV Layout', '2026-12-10T11:40:00.000Z', false),
+    ]
+
+    rerender(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: base.snapshot,
+          messages: base.messages,
+          graph: base.graph,
+          overview: { ...base.overview!, reel: { frames: [] } },
+          stage: { swarmId: base.snapshot.swarmId, head: 12, artifacts: overflowBackfill },
+        })}
+        initialTab="overview"
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    const region = screen.getByRole('region', { name: 'Reel' })
+    const cards = within(region).getAllByTestId('swarm-reel-card')
+    expect(cards).toHaveLength(4)
+    expect(cards[0]).toHaveTextContent('Final Detail')
+    expect(cards[1]).toHaveTextContent('Final Hero')
+    expect(cards[2]).toHaveTextContent('Turn 8')
+    expect(cards[3]).toHaveTextContent('Wireframe')
+    expect(within(region).getAllByTestId('swarm-reel-delivered-dot')).toHaveLength(2)
+    expect(within(cards[0]!).getByTestId('swarm-reel-delivered-dot')).toBeInTheDocument()
+    expect(within(cards[1]!).getByTestId('swarm-reel-delivered-dot')).toBeInTheDocument()
+    expect(within(cards[2]!).queryByTestId('swarm-reel-delivered-dot')).toBeNull()
+    expect(within(cards[3]!).queryByTestId('swarm-reel-delivered-dot')).toBeNull()
+
+    const tailTile = within(region).getByTestId('swarm-reel-tail-tile')
+    expect(tailTile).toHaveTextContent('+8')
+    expect(tailTile).toHaveTextContent('4 folders')
+    expect(tailTile).not.toHaveTextContent('more delivered')
+  })
+
   it('collapses Reel to show View all N only when collapsed and signals Stage Browser open only for tail tile and View all', async () => {
     const user = userEvent.setup()
     const base = SWARM_SCENARIO_FIXTURES.default

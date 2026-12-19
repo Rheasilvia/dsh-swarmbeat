@@ -1,6 +1,6 @@
 # Bounded Overview Reel, 3-Layer Stage Browser, and Stage Discovery Hardening (v0.2.1)
 
-Status: ready-for-agent
+Status: implemented
 
 Extends [Live Swarm Stage and Stage Artifacts](swarm-stage.md) and [ADR-0028](../adr/0028-role-scoped-prompt-suggestions-and-live-swarm-stage.md) (building on [ADR-0021](../adr/0021-client-deep-seams-feature-locality-and-zero-allowlist-testing.md), [ADR-0022](../adr/0022-native-protocol-calibration-and-dsh-host-boundaries.md), and [ADR-0025](../adr/0025-css-modules-bundle-and-ci-optimization.md)). Interactive UI prototype captured on branch `prototype/reel-stage-ux` (`012afad`), winning variant **Variant D (`C+ Hybrid`)**.
 
@@ -72,7 +72,7 @@ Deliver a cohesive `v0.2.1` upgrade spanning three pillars:
 - Reuse **Board Sync Store** and **UI Preferences Store** directly without adding new global stores.
 - Curate **Reel** entries in strict priority order:
   1. Explicit deliverables (`explicit === true`) and **Narrator**-curated `reel.frames` not yet duplicated by target, sorted newest-first.
-  2. Only when zero explicit/curated deliverables exist, fall back to directory-diverse newest representatives via round-robin across distinct parent directories so single-folder render bursts never crowd out other directories.
+  2. Remaining non-explicit `discovery` artifacts ordered via per-directory round-robin newest representatives backfill open slots behind explicit deliverables (and serve as the full `fallback` shelf when zero explicit/curated deliverables exist) so single-folder render bursts never crowd out other directories or leave open slots empty.
 - Render a compact, collapsible single-row grid directly below the Goal summary card (5 columns on wide containers, 2 columns on narrow containers, zero horizontal scrollbar):
   - When total tracked artifacts fit within the available slots, display all items directly without a tail tile.
   - Otherwise display `slots - 1` cards plus a stacked-deck tail tile showing `+N`, folder count, and how many additional explicit deliverables are tucked behind Stage.

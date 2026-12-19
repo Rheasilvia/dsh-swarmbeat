@@ -89,7 +89,8 @@ export function StageSiblingStrip({
               <button
                 key={sibling.id}
                 ref={(el) => {
-                  tileRefs.current.set(sibling.id, el)
+                  if (el === null) tileRefs.current.delete(sibling.id)
+                  else tileRefs.current.set(sibling.id, el)
                 }}
                 type="button"
                 data-testid="swarm-stage-sibling-item"

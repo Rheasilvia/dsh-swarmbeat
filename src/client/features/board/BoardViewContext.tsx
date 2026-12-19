@@ -30,6 +30,7 @@ export interface BoardViewState {
   readonly milestonesSectionCollapsed: boolean
   readonly expandedMilestoneIds: ReadonlySet<string>
   readonly stageBrowserOpenRequestNonce: number
+  readonly stageBrowserOverride: { readonly swarmId: string; readonly open: boolean } | null
   readonly sessionUsage?: SessionTokenUsageSnapshot
 }
 
@@ -49,6 +50,7 @@ export interface BoardViewActions {
   readonly setStageMediaPlaying: (artifactId: string, playing: boolean) => void
   readonly openStageArtifact: (artifactId: string) => void
   readonly openStageBrowser: () => void
+  readonly setStageBrowserOpen: (open: boolean) => void
   readonly popOutStageToPip: () => void
   readonly onOpenWorkerChat?: (member: SwarmMemberView) => void
 }

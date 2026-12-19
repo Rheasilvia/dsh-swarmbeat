@@ -5,7 +5,7 @@ import { cx } from '@client/components/class-names'
 import primitives from '@client/components/primitives.module.css'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import css from './StageTopBar.module.css'
-import { leafDirectoryLabel } from './reel-curation.ts'
+import { leafDirectoryLabel, ROOT_DIRECTORY_LABEL } from './reel-curation.ts'
 import type { StageStepState } from './stage-browser.ts'
 
 export interface StageTopBarProps {
@@ -65,7 +65,7 @@ export function StageTopBar({
       </button>
 
       <div className={cx(primitives['row'], primitives['minW0'], css['crumb'])}>
-        {leafDir !== '(root)' ? (
+        {leafDir !== ROOT_DIRECTORY_LABEL ? (
           <span className={cx(primitives['ellipsis'], primitives['shrink0'], css['dir'])}>
             {`${leafDir} /`}
           </span>

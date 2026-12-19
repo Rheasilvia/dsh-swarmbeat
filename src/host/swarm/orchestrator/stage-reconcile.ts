@@ -54,6 +54,20 @@ function excludeDirsFor(wsPath: string, boardDir: string): readonly string[] {
   return [boardDir]
 }
 
+function promoteIfNeeded(
+  board: Board,
+  knownArtifacts: StageArtifactView[],
+  index: number,
+  explicit: boolean | undefined,
+): void {
+  const existing = knownArtifacts[index]!
+  if (explicit === true && !isExplicitStageArtifact(existing)) {
+    if (board.promoteStageArtifactExplicit(existing.dedupeKey)) {
+      knownArtifacts[index] = { ...existing, explicit: true }
+    }
+  }
+}
+
 function commitStageArtifactIfNew(
   board: Board,
   knownArtifacts: StageArtifactView[],
@@ -67,20 +81,18 @@ function commitStageArtifactIfNew(
 ): void {
   const existingIndex = knownArtifacts.findIndex((item) => item.dedupeKey === entry.dedupeKey)
   if (existingIndex >= 0) {
-    const existing = knownArtifacts[existingIndex]!
-    if (entry.explicit === true && !isExplicitStageArtifact(existing)) {
-      if (board.promoteStageArtifactExplicit(existing.dedupeKey)) {
-        knownArtifacts[existingIndex] = { ...existing, explicit: true }
-      }
-    }
+    promoteIfNeeded(board, knownArtifacts, existingIndex, entry.explicit)
     return
   }
   if (seenKeys.has(entry.dedupeKey)) return
-  if (
-    allowTargetDedupe &&
-    knownArtifacts.some((item) => item.target === entry.target && !item.workspaceReleased)
-  ) {
-    return
+  if (allowTargetDedupe) {
+    const matchIndex = knownArtifacts.findIndex(
+      (item) => item.target === entry.target && !item.workspaceReleased,
+    )
+    if (matchIndex >= 0) {
+      promoteIfNeeded(board, knownArtifacts, matchIndex, entry.explicit)
+      return
+    }
   }
   seenKeys.add(entry.dedupeKey)
   const { artifact } = board.upsertStageArtifact({
@@ -220,11 +232,22 @@ function resolveReelFrameTarget(
     if (match !== null) return { resolved: match, allowTargetDedupe }
   }
 
-  if (
-    allowTargetDedupe &&
-    knownArtifacts.some((item) => item.target === normalized.relPath && !item.workspaceReleased)
-  ) {
-    return null
+  if (allowTargetDedupe) {
+    const existing = knownArtifacts.find(
+      (item) => item.target === normalized.relPath && !item.workspaceReleased,
+    )
+    if (existing !== undefined) {
+      return {
+        resolved: {
+          member: existing.member,
+          workspaceMode: existing.workspaceMode,
+          dedupeKey: existing.dedupeKey,
+          target: existing.target,
+          kind: existing.kind,
+        },
+        allowTargetDedupe: true,
+      }
+    }
   }
 
   const fallbackMatch = resolveFileTargetInWorkspaces(

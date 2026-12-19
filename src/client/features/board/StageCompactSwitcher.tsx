@@ -1,5 +1,13 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from 'react'
 import { formatStageRevision, type StageArtifactView } from '@shared'
 import { cx } from '@client/components/class-names'
 import primitives from '@client/components/primitives.module.css'
@@ -42,11 +50,11 @@ export function StageCompactSwitcher({
   const [filter, setFilter] = useState<StageBrowserFilter>(INITIAL_STAGE_BROWSER_FILTER)
 
   const grouped = useMemo(() => groupStageArtifacts(artifacts, filter), [artifacts, filter])
-  const closeAndReset = (restoreFocus: boolean): void => {
+  const closeAndReset = useCallback((restoreFocus: boolean): void => {
     setOpen(false)
     setFilter(INITIAL_STAGE_BROWSER_FILTER)
     if (restoreFocus) triggerRef.current?.focus()
-  }
+  }, [])
 
   useLayoutEffect(() => {
     const wasOpen = prevOpenRef.current
@@ -66,17 +74,14 @@ export function StageCompactSwitcher({
         event.target instanceof Node &&
         !wrapRef.current.contains(event.target)
       ) {
-        setOpen(false)
-        setFilter(INITIAL_STAGE_BROWSER_FILTER)
+        closeAndReset(false)
       }
     }
     const onKeyDown = (event: globalThis.KeyboardEvent): void => {
       if (event.key !== 'Escape' || event.isComposing) return
       event.preventDefault()
       event.stopPropagation()
-      setOpen(false)
-      setFilter(INITIAL_STAGE_BROWSER_FILTER)
-      triggerRef.current?.focus()
+      closeAndReset(true)
     }
     window.addEventListener('pointerdown', onPointerDown, true)
     window.addEventListener('keydown', onKeyDown, true)
@@ -84,7 +89,7 @@ export function StageCompactSwitcher({
       window.removeEventListener('pointerdown', onPointerDown, true)
       window.removeEventListener('keydown', onKeyDown, true)
     }
-  }, [open])
+  }, [closeAndReset, open])
 
   const onSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>): void => {
     if (event.key !== 'ArrowDown') return

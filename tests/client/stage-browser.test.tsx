@@ -629,4 +629,148 @@ describe('SwarmStagePane missing-file handling, Stage Browser, and compact PiP s
     ).toHaveAttribute('aria-selected', 'true')
     prefsStore.dispose()
   })
+
+  it('resets Stage Browser filter, expanded folders, and pagination when switching snapshot.swarmId and preserves Rail toggle across tab switches', async () => {
+    const user = userEvent.setup()
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const makeSwarmArtifacts = (prefix: string): StageArtifactView[] => [
+      ...Array.from({ length: 10 }, (_, idx) =>
+        makeArtifact({
+          id: `${prefix}-r-${String(idx + 1)}`,
+          target: `renders/turn/frame-${String(idx + 1).padStart(2, '0')}.png`,
+          title: `${prefix} Frame ${String(idx + 1)}`,
+          kind: 'image',
+          explicit: idx === 9,
+          seq: idx + 1,
+          updatedAt: `2026-12-18T10:${String(10 + idx).padStart(2, '0')}:00.000Z`,
+        }),
+      ),
+      makeArtifact({
+        id: `${prefix}-doc`,
+        target: 'docs/report.md',
+        title: `${prefix} Report`,
+        kind: 'markdown',
+        explicit: true,
+        seq: 11,
+        updatedAt: '2026-12-18T10:30:00.000Z',
+      }),
+      makeArtifact({
+        id: `${prefix}-model-1`,
+        target: 'models/a.glb',
+        title: `${prefix} Model A`,
+        kind: 'model3d',
+        explicit: false,
+        seq: 12,
+        updatedAt: '2026-12-18T10:31:00.000Z',
+      }),
+      makeArtifact({
+        id: `${prefix}-model-2`,
+        target: 'models/b.glb',
+        title: `${prefix} Model B`,
+        kind: 'model3d',
+        explicit: false,
+        seq: 13,
+        updatedAt: '2026-12-18T10:32:00.000Z',
+      }),
+    ]
+
+    const swarmASnapshot = { ...base.snapshot, swarmId: 'swarm-a' }
+    const swarmBSnapshot = { ...base.snapshot, swarmId: 'swarm-b' }
+    const swarmAArtifacts = makeSwarmArtifacts('Alpha')
+    const swarmBArtifacts = makeSwarmArtifacts('Beta')
+
+    const { rerender } = render(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: swarmASnapshot,
+          messages: base.messages,
+          stage: { swarmId: 'swarm-a', head: 13, artifacts: swarmAArtifacts },
+        })}
+        initialTab="stage"
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    const railA = screen.getByTestId('swarm-stage-browser-rail')
+    const turnFolderA = within(railA)
+      .getAllByTestId('swarm-stage-folder-toggle')
+      .find((btn) => btn.textContent?.includes('renders/turn'))!
+    expect(turnFolderA).toHaveAttribute('aria-expanded', 'false')
+    await user.click(turnFolderA)
+    await user.click(within(railA).getByTestId('swarm-stage-folder-more'))
+    expect(
+      within(railA)
+        .getAllByTestId('swarm-stage-browser-item')
+        .filter((el) => el.dataset['artifactId']?.startsWith('Alpha-r-')),
+    ).toHaveLength(10)
+
+    await user.click(within(railA).getByRole('button', { name: /Delivered \(2\)/ }))
+    await user.click(within(railA).getByRole('button', { name: 'Docs' }))
+    const searchA = within(railA).getByRole('searchbox', { name: 'Search artifacts' })
+    await user.type(searchA, 'Alpha')
+    expect(within(railA).getAllByTestId('swarm-stage-browser-item')).toHaveLength(1)
+
+    await user.click(screen.getByTestId('swarm-stage-browser-toggle'))
+    expect(screen.queryByTestId('swarm-stage-browser-rail')).toBeNull()
+    await user.click(screen.getByRole('tab', { name: 'Overview' }))
+    await user.click(screen.getByRole('tab', { name: 'Stage' }))
+    expect(screen.queryByTestId('swarm-stage-browser-rail')).toBeNull()
+    expect(screen.getByTestId('swarm-stage-browser-toggle')).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    )
+
+    rerender(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: swarmBSnapshot,
+          messages: base.messages,
+          stage: { swarmId: 'swarm-b', head: 13, artifacts: swarmBArtifacts },
+        })}
+        initialTab="stage"
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    const railB = screen.getByTestId('swarm-stage-browser-rail')
+    expect(within(railB).getByRole('searchbox', { name: 'Search artifacts' })).toHaveValue('')
+    expect(within(railB).getByRole('button', { name: /All \(13\)/ })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    expect(within(railB).getByRole('button', { name: 'All' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    const turnFolderB = within(railB)
+      .getAllByTestId('swarm-stage-folder-toggle')
+      .find((btn) => btn.textContent?.includes('renders/turn'))!
+    expect(turnFolderB).toHaveAttribute('aria-expanded', 'false')
+    await user.click(turnFolderB)
+    expect(
+      within(railB)
+        .getAllByTestId('swarm-stage-browser-item')
+        .filter((el) => el.dataset['artifactId']?.startsWith('Beta-r-')),
+    ).toHaveLength(8)
+    expect(within(railB).getByTestId('swarm-stage-folder-more')).toHaveTextContent('Show 2 more')
+
+    rerender(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: swarmASnapshot,
+          messages: base.messages,
+          stage: { swarmId: 'swarm-a', head: 13, artifacts: swarmAArtifacts },
+        })}
+        initialTab="stage"
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    expect(screen.queryByTestId('swarm-stage-browser-rail')).toBeNull()
+    await user.click(screen.getByTestId('swarm-stage-browser-toggle'))
+    const railARevisited = screen.getByTestId('swarm-stage-browser-rail')
+    expect(within(railARevisited).getByRole('searchbox', { name: 'Search artifacts' })).toHaveValue(
+      '',
+    )
+  })
 })

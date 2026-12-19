@@ -223,6 +223,8 @@ export function useBoardController({
         dispatch({ type: 'toggleMilestonesSection', swarmId: syncState.swarmId }),
       toggleExpandedMilestone: (id: string) =>
         dispatch({ type: 'toggleExpandedMilestone', id, swarmId: syncState.swarmId }),
+      setStageBrowserOpen: (open: boolean) =>
+        dispatch({ type: 'setStageBrowserOpen', swarmId: syncState.swarmId, open }),
     }),
     [syncState.swarmId],
   )
@@ -259,9 +261,9 @@ export function useBoardController({
   )
 
   const openStageBrowser = useCallback((): void => {
-    dispatch({ type: 'requestStageBrowserOpen' })
+    dispatch({ type: 'requestStageBrowserOpen', swarmId: syncState.swarmId })
     selectTab('stage')
-  }, [selectTab])
+  }, [selectTab, syncState.swarmId])
 
   const popOutStageToPip = useCallback((): void => {
     const targetTab = resolveNonStagePriorTab(
@@ -327,6 +329,7 @@ export function useBoardController({
       milestonesSectionCollapsed: resolvedMilestones.sectionCollapsed,
       expandedMilestoneIds: resolvedMilestones.expandedIds,
       stageBrowserOpenRequestNonce: viewState.stageBrowserOpenRequestNonce,
+      stageBrowserOverride: viewState.stageBrowserOverride,
       ...(sessionUsage !== undefined ? { sessionUsage } : {}),
     }),
     [
@@ -350,6 +353,7 @@ export function useBoardController({
       viewState.highlightedSeq,
       viewState.searchQuery,
       viewState.stageBrowserOpenRequestNonce,
+      viewState.stageBrowserOverride,
     ],
   )
 

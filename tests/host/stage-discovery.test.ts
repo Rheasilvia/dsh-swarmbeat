@@ -1267,4 +1267,93 @@ describe('stage discovery (watcher and reconciliation)', () => {
       ).toBe(true)
     })
   })
+
+  it('promotes a share-workspace passive discovery artifact when Narrator reel.frames cites a coordinator post across dedupeKeys', async () => {
+    const { ws, orch } = setupOrch({ stageWatchDebounceMs: 40 })
+    mkdirSync(join(ws, 'renders'), { recursive: true })
+    writeFileSync(join(ws, 'renders/hero.png'), 'same-hero-bytes', 'utf8')
+    orch.ensureCoordinator({ model: 'mock-fast' })
+    orch.onTurnStart('coordinator')
+    await orch.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'artist',
+      brief: 'Render in share workspace',
+      workspace: 'share',
+    })
+    await orch.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'narrator',
+      brief: 'Curate overview',
+    })
+    await orch.settleAfterTurn('coordinator')
+    orch.onTurnStart('coordinator')
+    const coordPost = await orch.executeTool('coordinator', 'post_message', {
+      text: '@artist Start rendering renders/hero.png and renders/moved.png.',
+    })
+    await orch.settleAfterTurn('coordinator')
+
+    const artistWs = orch.board.member('artist')!.workspace!.path
+    mkdirSync(join(artistWs, 'renders'), { recursive: true })
+    writeFileSync(join(artistWs, 'renders/hero.png'), 'same-hero-bytes', 'utf8')
+    writeFileSync(join(artistWs, 'renders/moved.png'), 'moved-bytes', 'utf8')
+
+    await vi.waitFor(() => {
+      const items = orch.board.stageSnapshot().artifacts
+      expect(items.some((a) => a.dedupeKey === 'share:@artist:renders/hero.png')).toBe(true)
+      expect(items.some((a) => a.dedupeKey === 'share:@artist:renders/moved.png')).toBe(true)
+    })
+
+    const heroBefore = orch.board
+      .stageSnapshot()
+      .artifacts.find((a) => a.dedupeKey === 'share:@artist:renders/hero.png')!
+    const movedBefore = orch.board
+      .stageSnapshot()
+      .artifacts.find((a) => a.dedupeKey === 'share:@artist:renders/moved.png')!
+    expect(heroBefore.explicit).toBeUndefined()
+    expect(movedBefore.explicit).toBeUndefined()
+
+    rmSync(join(artistWs, 'renders/moved.png'), { force: true })
+
+    orch.writeView('narrator', {
+      version: 1,
+      as_of_seq: orch.board.head,
+      updated_at: '2026-12-19T14:00:00.000Z',
+      headline: 'Cross-key promotion',
+      phase: { label: 'Review', index: 1, total: 1 },
+      goal: { title: 'Reel', line: 'Promote share discovery' },
+      running_summary: 'Promoting across dedupeKey',
+      threads: [],
+      workstreams: [],
+      attention: [],
+      milestones: [],
+      risks: [],
+      reel: {
+        frames: [
+          { path: 'renders/hero.png', seq: coordPost.seq, caption: 'Hero Pick' },
+          { path: 'renders/moved.png', seq: coordPost.seq, caption: 'Moved Pick' },
+        ],
+      },
+      now: {},
+    })
+
+    const after = orch.board.stageSnapshot().artifacts
+    expect(after.filter((a) => a.target === 'renders/hero.png')).toHaveLength(1)
+    expect(after.find((a) => a.target === 'renders/hero.png')).toMatchObject({
+      id: heroBefore.id,
+      dedupeKey: 'share:@artist:renders/hero.png',
+      member: 'artist',
+      workspaceMode: 'share',
+      revision: heroBefore.revision,
+      explicit: true,
+    })
+    expect(after.filter((a) => a.target === 'renders/moved.png')).toHaveLength(1)
+    expect(after.find((a) => a.target === 'renders/moved.png')).toMatchObject({
+      id: movedBefore.id,
+      dedupeKey: 'share:@artist:renders/moved.png',
+      member: 'artist',
+      workspaceMode: 'share',
+      revision: movedBefore.revision,
+      explicit: true,
+    })
+  })
 })

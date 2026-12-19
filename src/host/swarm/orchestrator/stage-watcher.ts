@@ -345,9 +345,11 @@ export class StageWorkspaceWatcher {
       const inspected = inspectWorkspaceFile(entry.path, relPath, { excludeDirs })
       if (inspected.kind === 'missing') {
         entry.knownStats.delete(relPath)
-        this.board.handleStageTargetMissing(
-          createStageArtifactDedupeKey(entry.workspaceId, relPath),
-        )
+        if (entry.workspaceMode === 'inherit') {
+          this.board.handleStageTargetMissing(
+            createStageArtifactDedupeKey(entry.workspaceId, relPath),
+          )
+        }
         return
       }
       if (inspected.kind !== 'file' || inspected.size <= 0) return

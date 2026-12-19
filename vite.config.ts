@@ -7,12 +7,15 @@ function atelierMockAssetsPlugin(): Plugin {
     name: 'atelier-mock-assets',
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
-        const rawUrl = req.url ?? ''
-        if (!rawUrl.startsWith('/api/agy-swarm/stage/content')) {
+        if (req.method !== 'GET' && req.method !== 'HEAD') {
           next()
           return
         }
-        const parsed = new URL(rawUrl, 'http://localhost')
+        const parsed = new URL(req.url ?? '', 'http://localhost')
+        if (parsed.pathname !== '/api/agy-swarm/stage/content') {
+          next()
+          return
+        }
         const artifactId = parsed.searchParams.get('artifactId') ?? ''
         const asset = resolveAtelierMockAsset(artifactId)
         if (asset === null) {

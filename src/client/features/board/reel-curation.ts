@@ -26,7 +26,7 @@ export interface CuratedReelResult {
   readonly mode: ReelCurationMode
 }
 
-const ROOT_DIRECTORY_LABEL = '(root)'
+export const ROOT_DIRECTORY_LABEL = '(root)'
 
 export function normalizeReelTarget(raw: string): string {
   if (isAllowedStageLoopbackUrl(raw)) {
@@ -104,6 +104,40 @@ function frameToEntry(frame: ReelFrameView): CuratedReelEntry {
   }
 }
 
+function roundRobinEntriesByDirectory(
+  sortedArtifacts: readonly StageArtifactView[],
+): CuratedReelEntry[] {
+  const buckets = new Map<string, StageArtifactView[]>()
+  for (const artifact of sortedArtifacts) {
+    const dir = parentDirectoryOf(artifact.target)
+    const bucket = buckets.get(dir)
+    if (bucket !== undefined) {
+      bucket.push(artifact)
+    } else {
+      buckets.set(dir, [artifact])
+    }
+  }
+
+  const queues = [...buckets.values()]
+  const roundRobin: CuratedReelEntry[] = []
+  let round = 0
+  while (roundRobin.length < sortedArtifacts.length) {
+    let added = false
+    for (const queue of queues) {
+      const candidate = queue[round]
+      if (candidate !== undefined) {
+        roundRobin.push(artifactToEntry(candidate, false))
+        added = true
+      }
+    }
+    if (!added) {
+      break
+    }
+    round += 1
+  }
+  return roundRobin
+}
+
 export function curateOverviewReelEntries(
   artifacts: readonly StageArtifactView[],
   reelFrames: readonly ReelFrameView[] = [],
@@ -144,10 +178,12 @@ export function curateOverviewReelEntries(
   const explicitCount = explicitArtifacts.length + sortedFrames.length
 
   if (explicitCount > 0) {
+    const discoveryArtifacts = sortedArtifacts.filter((item) => !isExplicitStageArtifact(item))
     return {
       entries: [
         ...explicitArtifacts.map((item) => artifactToEntry(item, true)),
         ...sortedFrames.map(frameToEntry),
+        ...roundRobinEntriesByDirectory(discoveryArtifacts),
       ],
       totalCount,
       explicitCount,
@@ -156,37 +192,8 @@ export function curateOverviewReelEntries(
     }
   }
 
-  const buckets = new Map<string, StageArtifactView[]>()
-  for (const artifact of sortedArtifacts) {
-    const dir = parentDirectoryOf(artifact.target)
-    const bucket = buckets.get(dir)
-    if (bucket !== undefined) {
-      bucket.push(artifact)
-    } else {
-      buckets.set(dir, [artifact])
-    }
-  }
-
-  const queues = [...buckets.values()]
-  const roundRobin: CuratedReelEntry[] = []
-  let round = 0
-  while (roundRobin.length < sortedArtifacts.length) {
-    let added = false
-    for (const queue of queues) {
-      const candidate = queue[round]
-      if (candidate !== undefined) {
-        roundRobin.push(artifactToEntry(candidate, false))
-        added = true
-      }
-    }
-    if (!added) {
-      break
-    }
-    round += 1
-  }
-
   return {
-    entries: roundRobin,
+    entries: roundRobinEntriesByDirectory(sortedArtifacts),
     totalCount,
     explicitCount: 0,
     folderCount: folders.size,

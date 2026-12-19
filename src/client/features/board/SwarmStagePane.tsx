@@ -70,9 +70,14 @@ export function SwarmStagePane({
   const toggleBtnRef = useRef<HTMLButtonElement | null>(null)
   const [rootEl, setRootEl] = useState<HTMLDivElement | null>(null)
   const [narrow, setNarrow] = useState(false)
-  const [filter, setFilter] = useState<StageBrowserFilter>(INITIAL_STAGE_BROWSER_FILTER)
-  const [handledNonce, setHandledNonce] = useState(0)
-  const [browserOverride, setBrowserOverride] = useState<{
+  const resolvedState = stageModel ?? boardState
+  const resolvedActions = stageModel ?? boardActions
+  const currentSwarmId = resolvedState?.snapshot.swarmId ?? ''
+  const [filterState, setFilterState] = useState<{
+    readonly swarmId: string
+    readonly value: StageBrowserFilter
+  }>(() => ({ swarmId: currentSwarmId, value: INITIAL_STAGE_BROWSER_FILTER }))
+  const [localBrowserOverride, setLocalBrowserOverride] = useState<{
     readonly swarmId: string
     readonly open: boolean
   } | null>(null)
@@ -83,8 +88,6 @@ export function SwarmStagePane({
     },
   )
 
-  const resolvedState = stageModel ?? boardState
-  const resolvedActions = stageModel ?? boardActions
   if (resolvedState === null || resolvedActions === null) {
     throw new Error('Missing SwarmStagePane context')
   }
@@ -92,11 +95,27 @@ export function SwarmStagePane({
   const { snapshot, knownSeqs, stage, stageSelection } = resolvedState
   const { selectStageArtifact, setStageMediaPlaying, toggleStageLive } = resolvedActions
   const jumpSeq = resolvedActions.jumpSeq
-  const browserOpenNonce = boardState?.stageBrowserOpenRequestNonce ?? 0
-  if (browserOpenNonce > handledNonce) {
-    setHandledNonce(browserOpenNonce)
-    setBrowserOverride({ swarmId: snapshot.swarmId, open: true })
+  if (filterState.swarmId !== snapshot.swarmId) {
+    setFilterState({ swarmId: snapshot.swarmId, value: INITIAL_STAGE_BROWSER_FILTER })
   }
+  const filter =
+    filterState.swarmId === snapshot.swarmId ? filterState.value : INITIAL_STAGE_BROWSER_FILTER
+  const setFilter = useCallback(
+    (value: StageBrowserFilter) => setFilterState({ swarmId: snapshot.swarmId, value }),
+    [snapshot.swarmId],
+  )
+  const useBoardBrowser = stageModel === undefined && boardState !== null && boardActions !== null
+  const browserOverride = useBoardBrowser ? boardState.stageBrowserOverride : localBrowserOverride
+  const setBrowserOpen = useCallback(
+    (open: boolean) => {
+      if (useBoardBrowser) {
+        boardActions.setStageBrowserOpen(open)
+      } else {
+        setLocalBrowserOverride({ swarmId: snapshot.swarmId, open })
+      }
+    },
+    [boardActions, snapshot.swarmId, useBoardBrowser],
+  )
 
   useEffect(() => {
     if (compact || rootEl === null || typeof ResizeObserver === 'undefined') return undefined
@@ -125,9 +144,9 @@ export function SwarmStagePane({
     [active, compact, stage.artifacts],
   )
   const closeBrowser = useCallback(() => {
-    setBrowserOverride({ swarmId: snapshot.swarmId, open: false })
+    setBrowserOpen(false)
     toggleBtnRef.current?.focus()
-  }, [snapshot.swarmId])
+  }, [setBrowserOpen])
 
   const pillBtn = cx(
     primitives['pill'],
@@ -263,8 +282,10 @@ export function SwarmStagePane({
     browserOverride !== null && browserOverride.swarmId === snapshot.swarmId
       ? browserOverride.open
       : !narrow && stage.artifacts.length > STAGE_BROWSER_AUTO_OPEN_COUNT
-  const resolvedGrouped = grouped ?? groupStageArtifacts(stage.artifacts, filter)
-  const stepState = resolveStageStepState(stage.artifacts, resolvedGrouped.matchedItems, active.id)
+  if (grouped === null) {
+    return null
+  }
+  const stepState = resolveStageStepState(stage.artifacts, grouped.matchedItems, active.id)
 
   return (
     <div
@@ -275,10 +296,11 @@ export function SwarmStagePane({
       <div className={cx(primitives['row'], primitives['minW0'], css['browserLayout'])}>
         {browserOpen ? (
           <StageBrowserRail
+            key={snapshot.swarmId}
             id={railId}
             swarmId={snapshot.swarmId}
             totalCount={stage.artifacts.length}
-            grouped={resolvedGrouped}
+            grouped={grouped}
             active={active}
             unreadArtifactIds={stageSelection.unreadArtifactIds}
             filter={filter}
@@ -305,9 +327,7 @@ export function SwarmStagePane({
             stepState={stepState}
             toggleBtnRef={toggleBtnRef}
             t={t}
-            onToggleBrowser={() =>
-              setBrowserOverride({ swarmId: snapshot.swarmId, open: !browserOpen })
-            }
+            onToggleBrowser={() => setBrowserOpen(!browserOpen)}
             onSelectArtifact={selectStageArtifact}
             onToggleLive={toggleStageLive}
             onPopOutToPip={onPopOutToPip}
