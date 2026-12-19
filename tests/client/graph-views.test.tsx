@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DecoratedBoardMessage, SwarmProjectionSnapshot } from '@shared'
@@ -2900,5 +2900,74 @@ describe('SwarmGraphPanel decomposed canvas, accessibility, and persistence', ()
     expect(Number(pauseBars[1]!.getAttribute('rx'))).toBeGreaterThan(0)
 
     await expectNoA11yViolations(container)
+  })
+
+  it('marks stopping and unconfirmed manual holds as blocked in derived Overview and Hive views', async () => {
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const t = createClientTranslator('en')
+    const snapshot: SwarmProjectionSnapshot = {
+      ...base.snapshot,
+      finished: false,
+      members: base.snapshot.members.map((member) => {
+        if (member.name === 'api') {
+          return {
+            ...member,
+            finished: false,
+            paused: false,
+            pauseState: 'stopping' as const,
+            state: 'waiting' as const,
+            channels: [],
+            home_channel: 'main',
+          }
+        }
+        if (member.name === 'web') {
+          return {
+            ...member,
+            finished: false,
+            paused: false,
+            pauseState: 'unconfirmed' as const,
+            state: 'waiting' as const,
+            channels: [],
+            home_channel: 'main',
+          }
+        }
+        return member
+      }),
+    }
+    const prefsStore = createUiPreferencesStore({ storage: createMemoryStorageAdapter() })
+    prefsStore.setGraphPrefs({ viewMode: 'hive' })
+    const syncState = createStaticBoardSyncState({
+      snapshot,
+      messages: [],
+      graph: base.graph,
+      overview: null,
+    })
+
+    const user = userEvent.setup()
+    render(
+      <SwarmBoardTab syncState={syncState} t={t} prefsStore={prefsStore} initialTab="overview" />,
+    )
+    const workstreams = screen.getByRole('region', { name: 'Workstreams' })
+    const apiCard = within(workstreams).getByText('@api').closest('article')!
+    const webCard = within(workstreams).getByText('@web').closest('article')!
+    expect(apiCard.querySelector('[data-state]')).toHaveAttribute('data-state', 'blocked')
+    expect(webCard.querySelector('[data-state]')).toHaveAttribute('data-state', 'blocked')
+    expect(apiCard).toHaveTextContent(/stopping/i)
+    expect(webCard).toHaveTextContent(/unconfirmed/i)
+
+    await user.click(screen.getByRole('tab', { name: 'Graph' }))
+    expect(await screen.findByTestId('swarm-hive-hex-hex-api')).toHaveAttribute(
+      'data-state',
+      'blocked',
+    )
+    expect(screen.getByTestId('swarm-hive-hex-hex-web')).toHaveAttribute('data-state', 'blocked')
+
+    await user.click(screen.getByRole('button', { name: 'Mentions' }))
+    const apiNode = await screen.findByTestId('swarm-graph-node-api')
+    const webNode = screen.getByTestId('swarm-graph-node-web')
+    expect(apiNode).toHaveAttribute('aria-label', expect.stringMatching(/stopping/i))
+    expect(webNode).toHaveAttribute('aria-label', expect.stringMatching(/unconfirmed/i))
+    expect(apiNode.querySelector('circle')?.getAttribute('class')).toMatch(/nodeDotPaused/)
+    expect(webNode.querySelector('circle')?.getAttribute('class')).toMatch(/nodeDotPaused/)
   })
 })

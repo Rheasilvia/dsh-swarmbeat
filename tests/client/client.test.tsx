@@ -182,7 +182,7 @@ describe('client package', () => {
     expect(within(zhRegion).getByText('已完成')).toBeInTheDocument()
   })
 
-  it('supports keyboard tab navigation across Board, Members, Graph, and Overview with read-only controls', async () => {
+  it('supports keyboard tab navigation across Overview, Board, Stage, Graph, and Members with read-only controls', async () => {
     const user = userEvent.setup()
     const onOpenWorkerChat = vi.fn<(member: SwarmMemberView) => void>()
     const fixture = SWARM_SCENARIO_FIXTURES.default
@@ -201,11 +201,23 @@ describe('client package', () => {
     )
 
     const tabs = screen.getAllByRole('tab')
-    expect(tabs).toHaveLength(4)
+    expect(tabs).toHaveLength(5)
+    expect(tabs.map((el) => el.getAttribute('aria-label'))).toEqual([
+      'Overview',
+      'Board',
+      'Stage',
+      'Graph',
+      'Members',
+    ])
     expect(tabs[0]).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByText(fixture.overview!.headline)).toBeInTheDocument()
 
     expect(screen.queryByRole('textbox', { name: /post|send|compose|reply/i })).toBeNull()
     expect(screen.queryByRole('button', { name: /post|send/i })).toBeNull()
+
+    tabs[0]!.focus()
+    await user.keyboard('{ArrowRight}')
+    expect(tabs[1]).toHaveAttribute('aria-selected', 'true')
 
     const searchInput = screen.getByRole('searchbox')
     await user.type(searchInput, 'verifier')
@@ -233,26 +245,35 @@ describe('client package', () => {
       ).toBe(true)
     }
 
-    tabs[0]!.focus()
-    await user.keyboard('{ArrowRight}')
-    expect(tabs[1]).toHaveAttribute('aria-selected', 'true')
-    const workerButton = screen.getByRole('button', { name: /@api/ })
-    await user.click(workerButton)
-    expect(onOpenWorkerChat).toHaveBeenCalledTimes(1)
-    expect(onOpenWorkerChat.mock.calls[0]?.[0]?.name).toBe('api')
-
     tabs[1]!.focus()
     await user.keyboard('{ArrowRight}')
     expect(tabs[2]).toHaveAttribute('aria-selected', 'true')
+    const emptyStage = screen.getByTestId('swarm-stage-empty')
+    expect(emptyStage).toBeInTheDocument()
+    expect(emptyStage.className).toMatch(/swarmTokens/)
+
+    tabs[2]!.focus()
+    await user.keyboard('{ArrowRight}')
+    expect(tabs[3]).toHaveAttribute('aria-selected', 'true')
     const graphNode = screen.getByTestId('swarm-graph-node-coordinator')
     await user.hover(graphNode)
     expect(graphNode.dataset['active']).toBe('true')
     await user.unhover(graphNode)
 
-    tabs[2]!.focus()
+    tabs[3]!.focus()
     await user.keyboard('{ArrowRight}')
-    expect(tabs[3]).toHaveAttribute('aria-selected', 'true')
-    expect(screen.getByText(fixture.overview!.headline)).toBeInTheDocument()
+    expect(tabs[4]).toHaveAttribute('aria-selected', 'true')
+    const workerButton = screen.getByRole('button', { name: /@api/ })
+    await user.click(workerButton)
+    expect(onOpenWorkerChat).toHaveBeenCalledTimes(1)
+    expect(onOpenWorkerChat.mock.calls[0]?.[0]?.name).toBe('api')
+
+    tabs[4]!.focus()
+    await user.keyboard('{Home}')
+    expect(tabs[0]).toHaveAttribute('aria-selected', 'true')
+    tabs[0]!.focus()
+    await user.keyboard('{End}')
+    expect(tabs[4]).toHaveAttribute('aria-selected', 'true')
   })
 
   it('renders explicit stale, empty, and error Overview states', () => {
@@ -512,7 +533,13 @@ describe('client package', () => {
           entry.descriptor.priority === -10,
       ),
     ).toBe(true)
-    for (const toolName of ['swarm', 'post_message', 'read_board', 'swarm_wait']) {
+    for (const toolName of [
+      'swarm',
+      'post_message',
+      'read_board',
+      'swarm_wait',
+      'stage_artifact',
+    ]) {
       expect(
         registeredSlots.some(
           (entry) =>
@@ -599,6 +626,16 @@ describe('client package', () => {
           { status: 200 },
         )
       }
+      if (url.includes('/stage')) {
+        return new Response(
+          JSON.stringify({
+            swarmId: fixture.snapshot.swarmId,
+            head: fixture.snapshot.head,
+            artifacts: [],
+          }),
+          { status: 200 },
+        )
+      }
       return new Response(
         JSON.stringify({ ok: true, view: fixture.overview, head: fixture.snapshot.head }),
         { status: 200 },
@@ -622,8 +659,10 @@ describe('client package', () => {
         }),
       )
 
-      const boardTabBtn = await within(sidebarRender.container).findByRole('tab', { name: 'Board' })
-      expect(boardTabBtn).toHaveAttribute('aria-selected', 'true')
+      const overviewTabBtn = await within(sidebarRender.container).findByRole('tab', {
+        name: 'Overview',
+      })
+      expect(overviewTabBtn).toHaveAttribute('aria-selected', 'true')
 
       const dockEntry = registeredSlots.find(
         (entry) =>
@@ -670,10 +709,9 @@ describe('client package', () => {
       expect(activityWithoutSession[0]?.id).toBe('swarm')
       activityWithoutSession[0]!.action!.onClick()
       await waitFor(() => {
-        expect(within(sidebarRender.container).getByRole('tab', { name: 'Board' })).toHaveAttribute(
-          'aria-selected',
-          'true',
-        )
+        expect(
+          within(sidebarRender.container).getByRole('tab', { name: 'Overview' }),
+        ).toHaveAttribute('aria-selected', 'true')
       })
 
       for (const spec of openBoardSlotNames) {
@@ -691,7 +729,7 @@ describe('client package', () => {
         handlers.openBoard(fixture.snapshot.swarmId)
         await waitFor(() => {
           expect(
-            within(sidebarRender.container).getByRole('tab', { name: 'Board' }),
+            within(sidebarRender.container).getByRole('tab', { name: 'Overview' }),
           ).toHaveAttribute('aria-selected', 'true')
         })
       }
@@ -886,6 +924,21 @@ describe('client package', () => {
           }}
           t={t}
         />
+        <SwarmToolCard
+          phase="result"
+          toolName="stage_artifact"
+          block={{
+            kind: 'result',
+            call: { argsRaw: JSON.stringify({ url: 'http://localhost:4173', title: 'App' }) },
+            content: [
+              {
+                type: 'text',
+                text: JSON.stringify({ ok: true, artifactId: 'a1', revision: 1, hotReload: true }),
+              },
+            ],
+          }}
+          t={t}
+        />
       </div>,
     )
 
@@ -903,6 +956,10 @@ describe('client package', () => {
     expect(readCard).toHaveAttribute('data-state', 'ok')
     await user.click(within(readCard).getByRole('button'))
     expect(within(readCard).getByText('#4 @api checkpoint ready')).toBeInTheDocument()
+    const stageCard = screen.getByTestId('swarm-tool-card-stage_artifact')
+    expect(stageCard).toHaveAttribute('data-state', 'ok')
+    expect(stageCard).toHaveTextContent('Stage artifact')
+    expect(stageCard).toHaveTextContent('App · http://localhost:4173')
     await expectNoA11yViolations(renderedCards.container)
   })
 
@@ -954,6 +1011,7 @@ describe('client package', () => {
           graph: base.graph,
           overview: base.overview,
         })}
+        initialTab="board"
         t={createClientTranslator('en')}
       />,
     )
@@ -1005,6 +1063,7 @@ describe('client package', () => {
           graph: base.graph,
           overview: base.overview,
         })}
+        initialTab="board"
         t={createClientTranslator('en')}
       />,
     )
@@ -1362,5 +1421,48 @@ describe('client package', () => {
       </span>,
     )
     expect(screen.getByTestId('swarm-legacy-wake-inline')).toHaveTextContent('#3 @greet:')
+  })
+
+  it('renders Stage tab 410 released fallback, zh media labels, and passes axe accessibility checks', async () => {
+    const fixture = SWARM_SCENARIO_FIXTURES.default
+    const fetchGone: typeof fetch = vi.fn(
+      async () => new Response(JSON.stringify({ error: 'released' }), { status: 410 }),
+    )
+    const { container } = render(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: fixture.snapshot,
+          messages: fixture.messages,
+          graph: fixture.graph,
+          overview: fixture.overview,
+          stage: {
+            swarmId: fixture.snapshot.swarmId,
+            head: fixture.snapshot.head,
+            artifacts: [
+              {
+                id: 'art-zh-html',
+                dedupeKey: 'share:@api::dist/demo.html',
+                member: 'api',
+                workspaceMode: 'share',
+                target: 'dist/demo.html',
+                title: '演示页面',
+                kind: 'html',
+                revision: 1,
+                seq: 1,
+                updatedAt: '2026-12-10T10:01:00.000Z',
+                workspaceReleased: false,
+              },
+            ],
+          },
+        })}
+        initialTab="stage"
+        t={createClientTranslator('zh')}
+        fetchImpl={fetchGone}
+      />,
+    )
+
+    expect(screen.getByTestId('swarm-stage-loading')).toHaveTextContent('正在加载产物…')
+    expect(await screen.findByTestId('swarm-stage-released')).toHaveTextContent('工作区已释放')
+    await expectNoA11yViolations(container)
   })
 })

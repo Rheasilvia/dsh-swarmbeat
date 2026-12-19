@@ -5,10 +5,13 @@ import {
   type BoardPostRecord,
   type BoardRecord,
   type DecoratedBoardMessage,
+  type MemberManualPause,
   type RuntimeMemberRecord,
   type SwarmChannelInfo,
   type SwarmMemberPhase,
+  type SwarmMemberRecord,
   type SwarmMemberRole,
+  type SwarmPromptSuggestionView,
   type SwarmStatusSnapshot,
   type SwarmWakeMode,
   type WorkspaceDescriptor,
@@ -22,6 +25,7 @@ export interface BoardOptions {
   readonly dir: string
   readonly swarmId?: string
   readonly workspaceRoot?: string
+  readonly fallbackWorkspaceRoot?: string
   readonly readOnly?: boolean
   readonly recoverOnMount?: boolean
   readonly liveMemberStates?: ReadonlyMap<string, 'idle' | 'running'>
@@ -91,6 +95,8 @@ export interface MutableMemberRecord {
   workspaces?: readonly WorkspaceDescriptor[]
   fork_of: string | null
   boardToolsUnlocked: boolean
+  manual_pause?: MemberManualPause | null
+  notified_seqs?: readonly number[]
   step_count: number
   created_at: string
   updated_at: string
@@ -102,6 +108,7 @@ export interface MutableMemberRecord {
 }
 
 export interface MemberMetadataPatch {
+  readonly notified_seqs?: readonly number[]
   readonly conversation_id?: string | null
   readonly dsh_subagent_name?: string
   readonly dsh_session_id?: string
@@ -183,6 +190,21 @@ export interface ChannelSubscriptionInput {
   readonly by?: string
 }
 
+export interface ChannelArchiveInput {
+  readonly name: string
+  readonly by?: string
+}
+
+export interface ValidatedPostOutput {
+  readonly body: string
+  readonly channel: string
+}
+
+export interface DetailedMemberTransition {
+  readonly member: SwarmMemberRecord
+  readonly unlockedBoardTools: boolean
+}
+
 export interface ValidatePostInput {
   readonly agent: string
   readonly text: string
@@ -194,6 +216,7 @@ export interface BoardReadView {
   readonly swarmId: string
   readonly title: string
   readonly finished: boolean
+  readonly promptSuggestion: SwarmPromptSuggestionView | null
   readonly createdAt: string
   readonly head: number
   readonly records: readonly BoardRecord[]

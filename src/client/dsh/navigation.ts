@@ -2,7 +2,9 @@ import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type { SwarmMemberView } from '@shared'
 import { canOpenWorkerChat } from '@client/domain/member-display'
+import { activateStageHost } from '@client/features/board/stage-state'
 import type { BoardSyncStore } from '@client/state/board-sync'
+import type { UiPreferencesStore } from '@client/state/preferences'
 import {
   readSessionList,
   readWorkerParent,
@@ -18,6 +20,7 @@ import {
 
 export interface SwarmNavigation {
   readonly openBoard: (swarmId: string) => void
+  readonly openBoardStage: (swarmId: string, artifactId?: string) => void
   readonly openWorkerChat: (member: SwarmMemberView) => void
   readonly openWorkerInTab: (tab: SidebarTabView | null, member: SwarmMemberView) => void
   readonly injectOpenBoard: () => OpenSwarmBoardHandler
@@ -31,6 +34,7 @@ function workerChatResourceUri(sessionId: string): string {
 export function createSwarmNavigation(
   ctx: ClientContext,
   syncStore: BoardSyncStore,
+  uiPrefsStore?: UiPreferencesStore,
 ): SwarmNavigation {
   let list: SessionList | undefined
   ctx.inject(['sessions'], (scope) => {
@@ -55,7 +59,15 @@ export function createSwarmNavigation(
     readWorkerParent(sessionProjections(list?.getSnapshot()), sessionId)
 
   const openBoard = (swarmId: string): void => {
-    syncStore.requestTab(swarmId, 'board')
+    syncStore.requestTab(swarmId, 'overview')
+    sidebarOpener?.(`${SWARM_RESOURCE_PREFIX}${swarmId}`)
+  }
+
+  const openBoardStage = (swarmId: string, artifactId?: string): void => {
+    if (uiPrefsStore !== undefined) {
+      activateStageHost(uiPrefsStore, swarmId, 'board-tab', undefined, 'stage')
+    }
+    syncStore.requestTab(swarmId, 'stage', artifactId)
     sidebarOpener?.(`${SWARM_RESOURCE_PREFIX}${swarmId}`)
   }
 
@@ -75,11 +87,13 @@ export function createSwarmNavigation(
 
   const injectOpenSurface = (): OpenSwarmSurfaceHandlers => ({
     openBoard,
+    openBoardStage,
     openWorkerChat,
   })
 
   return {
     openBoard,
+    openBoardStage,
     openWorkerChat,
     openWorkerInTab,
     injectOpenBoard,

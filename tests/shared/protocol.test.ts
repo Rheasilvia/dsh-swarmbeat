@@ -12,13 +12,18 @@ import {
   buildModelSwitchNotice,
   buildQuotaWarningNotice,
   buildRestartRecoveryNotice,
+  canStageArtifact,
+  canSuggestPrompt,
   canSwitchMemberModel,
+  createStageArtifactDedupeKey,
   DecoratedBoardMessageSchema,
   deriveForkSourceState,
   deriveMemberState,
   evaluateMemberPostWake,
   formatMemberParkedOn,
   getRoleCapabilities,
+  inferStageArtifactKind,
+  isAllowedStageLoopbackUrl,
   isAuxiliaryMember,
   isCoordinatorMember,
   isLegacyInactiveStatus,
@@ -27,6 +32,7 @@ import {
   isMonitorName,
   isNarratorMember,
   isNarratorName,
+  isPassiveWatchStageKind,
   isSwarmRegisteredCommand,
   isSwarmSettingsInvocation,
   isValidChannelName,
@@ -38,6 +44,9 @@ import {
   normalizeLegacyMemberRole,
   normalizeMemberPhase,
   normalizeMemberStatus,
+  normalizePromptSuggestionText,
+  normalizeStageLoopbackUrl,
+  normalizeStageRelativePath,
   NullableSwarmProjectionSnapshotSchema,
   parseCanonicalMemberRole,
   parseMentions,
@@ -45,6 +54,10 @@ import {
   resolveEffectiveRole,
   ROLE_CAPABILITIES,
   seesAllChannels,
+  STAGE_ARTIFACT_KINDS,
+  StageArtifactKindSchema,
+  StageArtifactViewSchema,
+  StageSnapshotSchema,
   stripCode,
   SWARM_ACTION_NAMES,
   SWARM_CHANNEL_OPS,
@@ -59,6 +72,7 @@ import {
   SWARM_MEMBER_STATES,
   SWARM_PLUGIN_CONFIG_DEFAULTS,
   SWARM_PRIMARY_COMMAND,
+  SWARM_PROMPT_SUGGESTION_MAX_CHARS,
   SWARM_REGISTERED_COMMANDS,
   SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE,
   SWARM_SETTINGS_SUBCOMMAND,
@@ -70,6 +84,7 @@ import {
   SwarmGraphSnapshotSchema,
   SwarmOverviewViewSchema,
   SwarmProjectionSnapshotSchema,
+  SwarmPromptSuggestionViewSchema,
   SwarmSseFrameSchema,
   SwarmStateEventRecordSchema,
   WorkspaceDescriptorSchema,
@@ -77,11 +92,15 @@ import {
   type ForkSourceState,
   type NativeMemberRecord,
   type RestartRecoveryNoticeOptions,
+  type StageArtifactKind,
+  type StageArtifactView,
+  type StageSnapshot,
   type SwarmActionName,
   type SwarmChannelOp,
   type SwarmDisplayCommand,
   type SwarmMemberRecord,
   type SwarmMemberRole,
+  type SwarmPromptSuggestionView,
   type SwarmRegisteredCommand,
   type SwarmWorkspaceMode,
 } from '@shared'
@@ -817,7 +836,13 @@ describe('protocol package', () => {
   })
 
   it('derives role capabilities and effective role consistently across name and role', () => {
-    expect(SWARM_TOOL_NAMES).toEqual(['swarm', 'post_message', 'read_board', 'swarm_wait'])
+    expect(SWARM_TOOL_NAMES).toEqual([
+      'swarm',
+      'post_message',
+      'read_board',
+      'swarm_wait',
+      'stage_artifact',
+    ])
     expect(SWARM_ACTION_NAMES).toEqual([
       'status',
       'models',
@@ -825,12 +850,14 @@ describe('protocol package', () => {
       'model',
       'kill',
       'title',
+      'interrupt',
+      'resume',
       'channel',
     ])
     expect(SWARM_CHANNEL_OPS).toEqual(['create', 'archive', 'subscribe', 'unsubscribe', 'list'])
     expect(SWARM_WORKSPACE_MODES).toEqual(['inherit', 'share', 'branch'])
     expectTypeOf<SwarmActionName>().toEqualTypeOf<
-      'status' | 'models' | 'add' | 'model' | 'kill' | 'title' | 'channel'
+      'status' | 'models' | 'add' | 'model' | 'kill' | 'title' | 'interrupt' | 'resume' | 'channel'
     >()
     expectTypeOf<SwarmChannelOp>().toEqualTypeOf<
       'create' | 'archive' | 'subscribe' | 'unsubscribe' | 'list'
@@ -1251,5 +1278,272 @@ describe('protocol package', () => {
     const legacyWs = parsed.workstreams[2]!
     expect('owners' in legacyWs).toBe(false)
     expect(legacyWs.owners).toBeUndefined()
+  })
+
+  it('scopes canSuggestPrompt to coordinator and validates/sanitizes prompt_suggestion wire snapshots', () => {
+    expect(SWARM_PROMPT_SUGGESTION_MAX_CHARS).toBe(240)
+    expect(ROLE_CAPABILITIES.coordinator.canSuggestPrompt).toBe(true)
+    expect(ROLE_CAPABILITIES.worker.canSuggestPrompt).toBe(false)
+    expect(ROLE_CAPABILITIES.monitor.canSuggestPrompt).toBe(false)
+    expect(ROLE_CAPABILITIES.narrator.canSuggestPrompt).toBe(false)
+
+    expect(canSuggestPrompt({ name: 'coordinator', role: 'coordinator' })).toBe(true)
+    expect(canSuggestPrompt({ name: 'alpha', role: 'worker' })).toBe(false)
+    expect(canSuggestPrompt({ name: 'monitor', role: 'monitor' })).toBe(false)
+    expect(canSuggestPrompt({ name: 'narrator', role: 'narrator' })).toBe(false)
+    expect(canSuggestPrompt({ name: 'narrator', role: 'worker' })).toBe(false)
+    expect(canSuggestPrompt(null)).toBe(false)
+    expect(canSuggestPrompt(undefined)).toBe(false)
+
+    expect(normalizePromptSuggestionText('  Ask   @api\nabout\tstatus  ')).toBe(
+      'Ask @api about status',
+    )
+    expect(normalizePromptSuggestionText('   \n\t  ')).toBeUndefined()
+    expect(normalizePromptSuggestionText(null)).toBeUndefined()
+    expect(normalizePromptSuggestionText('x'.repeat(280))).toBe('x'.repeat(240))
+
+    const normalizedView: SwarmPromptSuggestionView = SwarmPromptSuggestionViewSchema.parse({
+      text: '  Review\n\t@api   patch  ',
+      seq: 7,
+    })
+    expect(normalizedView).toEqual({ text: 'Review @api patch', seq: 7 })
+    expect(Object.hasOwn(normalizedView, 'updatedAt')).toBe(false)
+
+    const datedView: SwarmPromptSuggestionView = SwarmPromptSuggestionViewSchema.parse({
+      text: 'Check stage preview',
+      seq: 7,
+      updatedAt: '2026-12-18T09:34:14.000Z',
+    })
+    expect(datedView).toEqual({
+      text: 'Check stage preview',
+      seq: 7,
+      updatedAt: '2026-12-18T09:34:14.000Z',
+    })
+    expect(
+      SwarmPromptSuggestionViewSchema.safeParse({ text: 'ok', seq: 1, updatedAt: '' }).success,
+    ).toBe(false)
+    expect(SwarmPromptSuggestionViewSchema.safeParse({ text: '  \n ', seq: 1 }).success).toBe(false)
+    expect(SwarmPromptSuggestionViewSchema.safeParse({ text: 'ok', seq: -1 }).success).toBe(false)
+    expect(SwarmPromptSuggestionViewSchema.safeParse({ text: 'ok', seq: 1.5 }).success).toBe(false)
+
+    const overviewWithPrompt = parseSwarmOverviewView({
+      version: 1,
+      as_of_seq: 9,
+      updated_at: '2026-12-18T09:34:14.000Z',
+      headline: 'Overview with suggestion',
+      phase: { label: 'Build', index: 1, total: 2 },
+      suggested_prompt: `  Ask   @api\nabout   ${'b'.repeat(260)}  `,
+    })
+    expect(overviewWithPrompt.suggested_prompt).toBe(`Ask @api about ${'b'.repeat(225)}`)
+
+    const overviewWithBlankPrompt = parseSwarmOverviewView({
+      version: 1,
+      as_of_seq: 9,
+      updated_at: '2026-12-18T09:34:14.000Z',
+      headline: 'Overview with blank suggestion',
+      phase: { label: 'Build', index: 1, total: 2 },
+      suggested_prompt: '  \n\t  ',
+    })
+    expect(Object.hasOwn(overviewWithBlankPrompt, 'suggested_prompt')).toBe(false)
+    expect(overviewWithBlankPrompt.suggested_prompt).toBeUndefined()
+
+    const overviewWithoutPrompt = parseSwarmOverviewView({
+      version: 1,
+      as_of_seq: 9,
+      updated_at: '2026-12-18T09:34:14.000Z',
+      headline: 'Historical overview',
+      phase: { label: 'Build', index: 1, total: 2 },
+    })
+    expect(Object.hasOwn(overviewWithoutPrompt, 'suggested_prompt')).toBe(false)
+
+    const baseSnapshot = {
+      swarmId: 'swarm-ps',
+      title: 'Suggestions',
+      head: 5,
+      finished: false,
+      counts: { members: 1, live: 1, waiting: 1, working: 0, killed: 0 },
+      members: [],
+      channels: [],
+    }
+    const historical = SwarmProjectionSnapshotSchema.parse(baseSnapshot)
+    expect(Object.hasOwn(historical, 'prompt_suggestion')).toBe(false)
+
+    const nullable = SwarmProjectionSnapshotSchema.parse({
+      ...baseSnapshot,
+      prompt_suggestion: null,
+    })
+    expect(nullable.prompt_suggestion).toBeNull()
+
+    const withSuggestion = SwarmProjectionSnapshotSchema.parse({
+      ...baseSnapshot,
+      prompt_suggestion: { text: `  Check\n${'a'.repeat(260)}`, seq: 5 },
+    })
+    expect(withSuggestion.prompt_suggestion).toEqual({
+      text: `Check ${'a'.repeat(234)}`,
+      seq: 5,
+    })
+  })
+
+  it('validates stage artifact schemas, loopback URLs, relative paths, canonical dedupe keys, and role permissions', () => {
+    expect(STAGE_ARTIFACT_KINDS).toEqual([
+      'image',
+      'svg',
+      'audio',
+      'video',
+      'model3d',
+      'html',
+      'localhost',
+      'pdf',
+      'markdown',
+      'data',
+      'mermaid',
+    ])
+    expectTypeOf<StageArtifactKind>().toEqualTypeOf<
+      | 'image'
+      | 'svg'
+      | 'audio'
+      | 'video'
+      | 'model3d'
+      | 'html'
+      | 'localhost'
+      | 'pdf'
+      | 'markdown'
+      | 'data'
+      | 'mermaid'
+    >()
+
+    expect(ROLE_CAPABILITIES.coordinator.canStageArtifact).toBe(true)
+    expect(ROLE_CAPABILITIES.worker.canStageArtifact).toBe(true)
+    expect(ROLE_CAPABILITIES.monitor.canStageArtifact).toBe(false)
+    expect(ROLE_CAPABILITIES.narrator.canStageArtifact).toBe(false)
+    expect(canStageArtifact({ name: 'coordinator', role: 'coordinator' })).toBe(true)
+    expect(canStageArtifact({ name: 'alpha', role: 'worker' })).toBe(true)
+    expect(canStageArtifact({ name: 'monitor', role: 'worker' })).toBe(false)
+    expect(canStageArtifact({ name: 'narrator-1', role: 'worker' })).toBe(false)
+    expect(canStageArtifact(null)).toBe(false)
+
+    expect(isAllowedStageLoopbackUrl('http://localhost:5173')).toBe(true)
+    expect(isAllowedStageLoopbackUrl('http://127.0.0.1:8080/preview?x=1')).toBe(true)
+    expect(isAllowedStageLoopbackUrl('http://[::1]:3000/app')).toBe(true)
+    expect(normalizeStageLoopbackUrl('  HTTP://LOCALHOST:5173/  ')).toBe('http://localhost:5173')
+    expect(normalizeStageLoopbackUrl('http://127.0.0.1:4000/demo/')).toBe(
+      'http://127.0.0.1:4000/demo/',
+    )
+    expect(normalizeStageLoopbackUrl('http://[::1]:3000')).toBe('http://[::1]:3000')
+
+    for (const badUrl of [
+      '',
+      'http://localhost',
+      'https://localhost:5173',
+      'https://example.com',
+      'http://192.168.1.5:5173',
+      'http://user@localhost:5173',
+      'javascript:alert(1)',
+      'data:text/html,<script>alert(1)</script>',
+      'file:///etc/passwd',
+      'http://localhost:0',
+      'http://localhost:99999',
+    ]) {
+      expect(isAllowedStageLoopbackUrl(badUrl), badUrl).toBe(false)
+      expect(() => normalizeStageLoopbackUrl(badUrl)).toThrow()
+    }
+
+    expect(normalizeStageRelativePath('./dist\\particle-nebula.html')).toBe(
+      'dist/particle-nebula.html',
+    )
+    for (const badPath of [
+      '',
+      '../secret.html',
+      'dist/../../secret.html',
+      '/etc/passwd',
+      'C:\\temp\\demo.html',
+      '//server/share/demo.html',
+      'http://localhost:5173',
+      './C:/Windows/win.ini',
+      './http://localhost:5173',
+      'sub/secret.txt:.png',
+      'CON.png',
+      'sub/NUL.html',
+      'sub/com1.txt',
+      'sub/file. ',
+      'sub/file.',
+      'a\nb.png',
+    ]) {
+      expect(() => normalizeStageRelativePath(badPath), badPath).toThrow()
+    }
+    expect(normalizeStageRelativePath('.hidden/app.html')).toBe('.hidden/app.html')
+
+    const reopenedSnapshot = SwarmProjectionSnapshotSchema.parse({
+      swarmId: 'swarm-1',
+      title: 'Test Swarm',
+      head: 9,
+      round_start_seq: 6,
+      finished: false,
+      counts: { members: 1, live: 1, waiting: 0, working: 1, killed: 0 },
+      members: [],
+      channels: [],
+    })
+    expect(reopenedSnapshot.round_start_seq).toBe(6)
+
+    expect(inferStageArtifactKind('dist/scene.png')).toBe('image')
+    expect(inferStageArtifactKind('icons/orbit.svg')).toBe('svg')
+    expect(inferStageArtifactKind('media/synth.wav')).toBe('audio')
+    expect(inferStageArtifactKind('media/clip.mp4')).toBe('video')
+    expect(inferStageArtifactKind('models/prism.glb')).toBe('model3d')
+    expect(inferStageArtifactKind('models/mesh.obj')).toBe('model3d')
+    expect(inferStageArtifactKind('models/part.stl')).toBe('model3d')
+    expect(inferStageArtifactKind('dist/canvas.html')).toBe('html')
+    expect(inferStageArtifactKind('docs/spec.pdf')).toBe('pdf')
+    expect(inferStageArtifactKind('docs/report.md')).toBe('markdown')
+    expect(inferStageArtifactKind('docs/notes.markdown')).toBe('markdown')
+    expect(inferStageArtifactKind('data/metrics.csv')).toBe('data')
+    expect(inferStageArtifactKind('data/metrics.tsv')).toBe('data')
+    expect(inferStageArtifactKind('data/summary.json')).toBe('data')
+    expect(inferStageArtifactKind('diagrams/arch.mmd')).toBe('mermaid')
+    expect(inferStageArtifactKind('diagrams/flow.mermaid')).toBe('mermaid')
+    expect(inferStageArtifactKind('http://localhost:5173', true)).toBe('localhost')
+    expect(inferStageArtifactKind('notes/readme.txt')).toBeNull()
+
+    expect(isPassiveWatchStageKind('image')).toBe(true)
+    expect(isPassiveWatchStageKind('model3d')).toBe(true)
+    expect(isPassiveWatchStageKind('html')).toBe(true)
+    expect(isPassiveWatchStageKind('pdf')).toBe(false)
+    expect(isPassiveWatchStageKind('markdown')).toBe(false)
+    expect(isPassiveWatchStageKind('data')).toBe(false)
+    expect(isPassiveWatchStageKind('mermaid')).toBe(false)
+    expect(isPassiveWatchStageKind('localhost')).toBe(false)
+    expect(isPassiveWatchStageKind(null)).toBe(false)
+
+    const keyA = createStageArtifactDedupeKey('share:@webgl', './dist/Nebula.html')
+    const keyB = createStageArtifactDedupeKey('SHARE:@webgl', 'dist/Nebula.html')
+    const keyC = createStageArtifactDedupeKey('share:@other', 'dist/Nebula.html')
+    expect(keyA).toBe(keyB)
+    expect(keyA).not.toBe(keyC)
+
+    const validArtifact: StageArtifactView = {
+      id: 'art-1',
+      dedupeKey: keyA,
+      member: 'webgl',
+      workspaceMode: 'share',
+      target: 'dist/Nebula.html',
+      title: 'Particle Nebula',
+      kind: 'html',
+      revision: 2,
+      seq: 7,
+      updatedAt: '2026-12-18T08:00:00.000Z',
+      workspaceReleased: false,
+    }
+    expect(StageArtifactKindSchema.parse('model3d')).toBe('model3d')
+    expect(StageArtifactViewSchema.parse(validArtifact)).toEqual(validArtifact)
+    const snapshot: StageSnapshot = {
+      swarmId: 'swarm-1',
+      head: 7,
+      artifacts: [validArtifact],
+    }
+    expect(StageSnapshotSchema.parse(snapshot)).toEqual(snapshot)
+    expect(SwarmSseFrameSchema.safeParse({ event: 'stage', data: snapshot }).success).toBe(true)
+    expect(StageArtifactViewSchema.safeParse({ ...validArtifact, kind: 'unknown' }).success).toBe(
+      false,
+    )
   })
 })

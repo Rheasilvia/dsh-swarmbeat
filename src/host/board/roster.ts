@@ -1,11 +1,8 @@
 import {
   applyMemberLifecycleTransition,
-  isLegacyInactiveStatus,
-  normalizeLegacyMemberRole,
-  normalizeMemberPhase,
-  normalizeMemberStatus,
   parseCanonicalMemberRole,
   SWARM_TITLE_MAX_CHARS,
+  SwarmPromptSuggestionViewSchema,
   type MemberLifecycleTransition,
   type MemberTransitionResult,
   type NativeMemberRecord,
@@ -13,61 +10,19 @@ import {
   type RuntimeMemberRecord,
   type RuntimeStateFile,
   type SwarmMemberRecord,
+  type SwarmPromptSuggestionView,
 } from '@shared'
 import { writeJsonAtomic } from '@host/platform'
 import { nowIso, readJson } from './fs-store.ts'
 import { recoverRosterOnMount, type MountRecoveryReport } from './recovery.ts'
+import { hydrateMembersMap, pickNativeMember, pickRuntimeMember } from './roster-hydration.ts'
 import {
   NATIVE_KEY_SET,
-  parseRuntimeWorkspaces,
   type AddMemberInput,
   type BoardRosterOptions,
   type MemberMetadataPatch,
   type MutableMemberRecord,
 } from './types.ts'
-
-function pickNativeMember(member: MutableMemberRecord): NativeMemberRecord {
-  return {
-    conversation_id: member.conversation_id ?? null,
-    model: member.model,
-    role: parseCanonicalMemberRole(member.role),
-    wake_mode: member.wake_mode,
-    wait_since: Number(member.wait_since) || 0,
-    last_read_seq: Number(member.last_read_seq) || 0,
-    last_nudged_seq: Number(member.last_nudged_seq) || 0,
-    last_park_blocked_seq: Number(member.last_park_blocked_seq) || 0,
-    killed: Boolean(member.killed),
-    added_by: member.added_by ?? null,
-    channels: [...member.channels],
-    desired_state: member.desired_state,
-    desired_model: member.desired_model,
-    applied_model: member.applied_model,
-    phase: member.phase,
-  }
-}
-
-function pickRuntimeMember(member: MutableMemberRecord): RuntimeMemberRecord {
-  return {
-    status: member.status,
-    paused: Boolean(member.paused),
-    finished: Boolean(member.finished),
-    fork_of: member.fork_of ?? null,
-    workspace: member.workspace ?? null,
-    ...(member.workspaces !== undefined ? { workspaces: [...member.workspaces] } : {}),
-    boardToolsUnlocked: Boolean(member.boardToolsUnlocked),
-    step_count: Number(member.step_count) || 0,
-    created_at: member.created_at,
-    updated_at: member.updated_at,
-    ...(member.dsh_subagent_name !== undefined
-      ? { dsh_subagent_name: member.dsh_subagent_name }
-      : {}),
-    ...(member.dsh_session_id !== undefined ? { dsh_session_id: member.dsh_session_id } : {}),
-    ...(member.dsh_last_turn_end !== undefined
-      ? { dsh_last_turn_end: member.dsh_last_turn_end }
-      : {}),
-    ...(member.board_tools_unlock_pending === true ? { board_tools_unlock_pending: true } : {}),
-  }
-}
 
 export class BoardRoster {
   readonly swarmId: string
@@ -80,6 +35,7 @@ export class BoardRoster {
 
   private titleValue: string
   private finishedFlag: boolean
+  private promptSuggestionValue: SwarmPromptSuggestionView | null
   private readonly onChange: () => void
 
   constructor(options: BoardRosterOptions) {
@@ -100,7 +56,12 @@ export class BoardRoster {
     this.titleValue = diskRoster.title
     this.createdAt = diskRuntime.created_at
     this.finishedFlag = Boolean(diskRuntime.finished)
-    this.hydrateMembersFromDisk(diskRoster, diskRuntime)
+    const parsedSuggestion =
+      diskRuntime.prompt_suggestion != null
+        ? SwarmPromptSuggestionViewSchema.safeParse(diskRuntime.prompt_suggestion)
+        : null
+    this.promptSuggestionValue = parsedSuggestion?.success ? parsedSuggestion.data : null
+    hydrateMembersMap(this.membersMap, diskRoster, diskRuntime, this.workspaceRoot)
     this.mountRecovery = recoverRosterOnMount(this.membersMap, this.finishedFlag, {
       enabled: options.recoverOnMount === true,
       ...(options.liveMemberStates !== undefined
@@ -120,6 +81,10 @@ export class BoardRoster {
     return this.finishedFlag
   }
 
+  get promptSuggestion(): SwarmPromptSuggestionView | null {
+    return this.promptSuggestionValue
+  }
+
   setTitle(title: string): void {
     this.titleValue = title.slice(0, SWARM_TITLE_MAX_CHARS)
     this.persistMembers()
@@ -128,6 +93,13 @@ export class BoardRoster {
 
   setFinished(finished = true): void {
     this.finishedFlag = finished
+    this.persistRuntime()
+    this.onChange()
+  }
+
+  setPromptSuggestion(suggestion: SwarmPromptSuggestionView | null): void {
+    this.promptSuggestionValue =
+      suggestion === null ? null : SwarmPromptSuggestionViewSchema.parse(suggestion)
     this.persistRuntime()
     this.onChange()
   }
@@ -151,9 +123,13 @@ export class BoardRoster {
     }
     const payload: RuntimeStateFile = {
       swarm_id: this.swarmId,
+      workspace_root: this.workspaceRoot,
       created_at: this.createdAt,
       finished: this.finishedFlag,
       members,
+      ...(this.promptSuggestionValue !== null
+        ? { prompt_suggestion: this.promptSuggestionValue }
+        : {}),
     }
     writeJsonAtomic(this.runtimeFile, payload)
   }
@@ -296,6 +272,8 @@ export class BoardRoster {
     const next = Math.max(member.last_read_seq, Number(seq) || 0)
     if (next !== member.last_read_seq) {
       member.last_read_seq = next
+      if (member.notified_seqs)
+        member.notified_seqs = member.notified_seqs.filter((seq) => seq > next)
       member.updated_at = nowIso()
       this.persistAll()
       this.onChange()
@@ -332,63 +310,5 @@ export class BoardRoster {
       throw new Error(`no swarm member named ${JSON.stringify(name)}`)
     }
     return member
-  }
-
-  private hydrateMembersFromDisk(
-    diskRoster: NativeMembersFile,
-    diskRuntime: RuntimeStateFile,
-  ): void {
-    const allNames = new Set<string>([
-      ...Object.keys(diskRoster.members),
-      ...Object.keys(diskRuntime.members),
-    ])
-    for (const rawName of allNames) {
-      const lower = rawName.toLowerCase()
-      const nat = diskRoster.members[rawName]
-      const rt = diskRuntime.members[rawName]
-      const turnEnd = rt?.dsh_last_turn_end
-      const runtimeWorkspaces = parseRuntimeWorkspaces(rt?.workspaces)
-      const now = nowIso()
-      const hydrated: MutableMemberRecord = {
-        name: lower,
-        conversation_id: nat?.conversation_id ?? null,
-        model: nat?.model ?? '',
-        role: normalizeLegacyMemberRole(nat?.role),
-        wake_mode: nat?.wake_mode ?? 'mentions',
-        wait_since: Number(nat?.wait_since) || 0,
-        last_read_seq: Number(nat?.last_read_seq) || 0,
-        last_nudged_seq: Number(nat?.last_nudged_seq) || 0,
-        last_park_blocked_seq: Number(nat?.last_park_blocked_seq) || 0,
-        killed: Boolean(nat?.killed),
-        added_by: nat?.added_by ?? null,
-        channels: Array.isArray(nat?.channels)
-          ? nat.channels.filter((item): item is string => typeof item === 'string')
-          : [],
-        desired_state: nat?.desired_state ?? '',
-        desired_model: nat?.desired_model ?? '',
-        applied_model: nat?.applied_model ?? '',
-        phase:
-          !nat?.killed && isLegacyInactiveStatus(rt?.status)
-            ? 'failed'
-            : normalizeMemberPhase(nat?.phase),
-        status: normalizeMemberStatus(rt?.status),
-        paused: Boolean(rt?.paused),
-        finished: Boolean(rt?.finished),
-        fork_of: rt?.fork_of ?? null,
-        workspace: rt?.workspace ?? { kind: 'inherit', path: this.workspaceRoot, owned: false },
-        ...(runtimeWorkspaces !== undefined ? { workspaces: runtimeWorkspaces } : {}),
-        boardToolsUnlocked: Boolean(rt?.boardToolsUnlocked),
-        step_count: Number(rt?.step_count) || 0,
-        created_at: rt?.created_at ?? now,
-        updated_at: rt?.updated_at ?? now,
-        ...(rt?.dsh_subagent_name !== undefined ? { dsh_subagent_name: rt.dsh_subagent_name } : {}),
-        ...(rt?.dsh_session_id !== undefined ? { dsh_session_id: rt.dsh_session_id } : {}),
-        ...(turnEnd !== undefined
-          ? { dsh_last_turn_end: Number.isSafeInteger(turnEnd) && turnEnd >= 0 ? turnEnd : -1 }
-          : {}),
-        ...(rt?.board_tools_unlock_pending === true ? { board_tools_unlock_pending: true } : {}),
-      }
-      this.membersMap.set(lower, hydrated)
-    }
   }
 }

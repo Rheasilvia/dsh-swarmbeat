@@ -1,10 +1,12 @@
 export { useBoardSync } from './hooks/useBoardSync.ts'
 export {
   createBoardSyncStore,
+  createEmptyStageSnapshot,
   createFetchBoardTransport,
   createStaticBoardSyncState,
   DEFAULT_BOARD_SYNC_MAX_SWARMS,
   IDLE_BOARD_SYNC_STATE,
+  SWARM_BOARD_VIEW_TABS,
   type BoardEndpoint,
   type BoardHttpResult,
   type BoardOverviewState,
@@ -12,6 +14,7 @@ export {
   type BoardStreamObserver,
   type BoardSyncState,
   type BoardSyncStore,
+  type BoardTabRequest,
   type BoardTransport,
   type EventSourceLike,
   type SwarmBoardViewTab,

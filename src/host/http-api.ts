@@ -2,6 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { ConnectionFetchRoute } from '@deepseek-ai/dsh-client-connection'
 import type { Board } from '@host/board'
 import type { SwarmOrchestrator } from '@host/swarm'
+import { serveStageContent } from './stage-content.ts'
 
 export interface SwarmLookupProvider {
   getSwarm(swarmId?: string | null): SwarmOrchestrator | null
@@ -19,6 +20,7 @@ function methodNotAllowedResponse(): Response {
       headers: {
         Allow: 'GET, HEAD',
         'Content-Type': 'application/json; charset=utf-8',
+        'X-Content-Type-Options': 'nosniff',
       },
     },
   )
@@ -30,6 +32,7 @@ function jsonResponse(payload: unknown, method: string, status = 200): Response 
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
     },
   })
 }
@@ -107,6 +110,12 @@ export function registerSwarmHttpRoutes(ctx: Context, provider: SwarmLookupProvi
       createReadOnlyRoute('/api/agy-swarm/graph', provider, (board, request) =>
         jsonResponse(board.graph(), request.method),
       ),
+      createReadOnlyRoute('/api/agy-swarm/stage', provider, (board, request) =>
+        jsonResponse(board.stageSnapshot(), request.method),
+      ),
+      createReadOnlyRoute('/api/agy-swarm/stage/content', provider, (board, request, url) =>
+        serveStageContent(board, request, url),
+      ),
       createReadOnlyRoute('/api/agy-swarm/view', provider, (board, request) => {
         try {
           const view = board.readOverviewView()
@@ -155,33 +164,58 @@ export function registerSwarmHttpRoutes(ctx: Context, provider: SwarmLookupProvi
                 closeStream()
               }
             }
-            let unsubscribe: () => void
+            if (request.signal.aborted) {
+              closed = true
+              try {
+                controller.close()
+              } catch {
+                return
+              }
+              return
+            }
+            let unsubscribe: () => void = () => undefined
+            cleanup = () => {
+              const dispose = unsubscribe
+              unsubscribe = () => undefined
+              dispose()
+              request.signal.removeEventListener('abort', closeStream)
+            }
+            request.signal.addEventListener('abort', closeStream, { once: true })
+
             const follow = (live: Board): void => {
+              if (closed) return
               const unsubPost = live.onPost((msg) => sendEvent('message', msg))
               const unsubChange = live.onChange(() =>
                 sendEvent('snapshot', live.projectionSummary()),
               )
+              const unsubStage = live.onStageChange((stage) => sendEvent('stage', stage))
               unsubscribe = () => {
                 unsubPost()
                 unsubChange()
+                unsubStage()
               }
               sendEvent('snapshot', live.projectionSummary())
+              if (closed) return
+              const stageSnapshot = live.stageSnapshot()
+              if (stageSnapshot.artifacts.length > 0) {
+                sendEvent('stage', stageSnapshot)
+              }
             }
             if (provider.getSwarm(board.swarmId) === null) {
               unsubscribe = provider.onBoardActivation(board.swarmId, follow)
               sendEvent('snapshot', board.projectionSummary())
+              if (!closed) {
+                const stageSnapshot = board.stageSnapshot()
+                if (stageSnapshot.artifacts.length > 0) {
+                  sendEvent('stage', stageSnapshot)
+                }
+              }
             } else {
               follow(board)
             }
-            cleanup = () => {
-              unsubscribe()
-              request.signal.removeEventListener('abort', closeStream)
-            }
             if (request.signal.aborted) {
               closeStream()
-              return
             }
-            request.signal.addEventListener('abort', closeStream, { once: true })
           },
           cancel() {
             closed = true

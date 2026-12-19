@@ -18,13 +18,13 @@ import {
 import { cx } from '@client/components/class-names'
 import primitives from '@client/components/primitives.module.css'
 import tokensCss from '@client/components/tokens.module.css'
+import { useCanvasLayoutState } from '@client/hooks/useCanvasViewport'
 import type { UiPreferencesStore } from '@client/state/preferences'
 import { SwarmGraphCanvas } from './SwarmGraphCanvas.tsx'
 import { SwarmGraphInspector } from './SwarmGraphInspector.tsx'
 import css from './SwarmGraphPanel.module.css'
 import { SwarmHiveCanvas } from './SwarmHiveCanvas.tsx'
 import { deriveHiveSummary, type HiveGroup } from './hive.ts'
-import { useCanvasLayoutState } from './useCanvasViewport.ts'
 import { useGraphReplay } from './useGraphReplay.ts'
 
 export interface SwarmGraphPanelProps {

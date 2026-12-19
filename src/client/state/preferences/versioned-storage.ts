@@ -18,6 +18,7 @@ export interface VersionedStorageStoreOptions<T> {
   readonly defaults: () => T
   readonly migrate?: (rawVersion: number, rawData: unknown) => T | null
   readonly storage?: StorageAdapter
+  readonly onExternalChange?: (next: T, prev: T) => void
 }
 
 export interface VersionedStorageStore<T> {
@@ -187,11 +188,13 @@ export function createVersionedStorageStore<T>(
     externalUnsub =
       storage.subscribeExternalChange?.(options.key, () => {
         if (disposed) return
+        const prev = cached
         const next = safeRead()
         const serialized = JSON.stringify({ version: options.version, data: next })
         if (serialized === lastSerialized) return
         cached = next
         lastSerialized = serialized
+        options.onExternalChange?.(next, prev)
         emit()
       }) ?? null
   }

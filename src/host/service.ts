@@ -10,18 +10,29 @@ import {
   SWARM_SETTINGS_SUBCOMMAND,
   type SwarmRegisteredCommand,
 } from '@shared'
-import { Board, readPersistedSwarmStatus } from '@host/board'
+import { readPersistedSwarmStatus, type Board } from '@host/board'
 import type { SwarmOrchestrator } from '@host/swarm'
+import { ColdBoardCache } from './cold-board-cache.ts'
 import {
   readSwarmPluginConfig,
   resolveSwarmRootDir,
   type SwarmPluginConfig,
   type SwarmPluginConfigSource,
 } from './config.ts'
-import { lookupOptionalService } from './dsh-compat.ts'
+import { lookupOptionalService, readAgentWorkingDirectory } from './dsh-compat.ts'
 import { registerSwarmHttpRoutes, type SwarmLookupProvider } from './http-api.ts'
 import { registerSwarmProjection } from './projection.ts'
 import { isSafeSwarmId, mountSwarmEntry, type SwarmEntry } from './swarm-mount.ts'
+
+function findLiveAgentWorkspaceRoot(ctx: Context, swarmId: string): string | undefined {
+  const agents = lookupOptionalService(ctx, 'agents')
+  const agent =
+    agents !== undefined && typeof agents.list === 'function'
+      ? agents.list().find((candidate) => candidate.id === swarmId)
+      : undefined
+  if (agent === undefined) return undefined
+  return readAgentWorkingDirectory(ctx, agent, { fallbackToHeaderCwd: true })
+}
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -37,6 +48,7 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
   private readonly waitingReaders = new Map<string, Set<(live: Board) => void>>()
   private readonly knownChildSessions = new Set<string>()
   private readonly disposedAgents = new WeakSet<Agent>()
+  private readonly coldBoardCache = new ColdBoardCache()
   private readonly teardowns: Array<() => void> = []
   private disposed = false
 
@@ -90,9 +102,15 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
     const trimmed = swarmId.trim()
     const dir = resolveSwarmRootDir(this.pluginConfigSource, trimmed)
     if (!existsSync(join(dir, 'members.json')) && !existsSync(join(dir, 'board.jsonl'))) {
+      this.coldBoardCache.delete(dir)
       return null
     }
-    return new Board({ dir, swarmId: trimmed, readOnly: true })
+    const fallbackWorkspaceRoot = findLiveAgentWorkspaceRoot(this.ctx, trimmed)
+    return this.coldBoardCache.getOrLoad({
+      dir,
+      swarmId: trimmed,
+      ...(fallbackWorkspaceRoot !== undefined ? { fallbackWorkspaceRoot } : {}),
+    })
   }
 
   onBoardActivation(swarmId: string, listener: (live: Board) => void): () => void {
@@ -288,6 +306,7 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
 
     this.swarms.set(entry.rootSessionId, entry)
     this.sessionToSwarm.set(rootAgent.id, entry.rootSessionId)
+    this.coldBoardCache.deleteBySwarmId(entry.rootSessionId)
     const readers = this.waitingReaders.get(entry.rootSessionId)
     this.waitingReaders.delete(entry.rootSessionId)
     for (const listener of readers ?? []) listener(entry.orchestrator.board)
@@ -355,6 +374,7 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
       entry.orchestrator.close()
     }
     this.waitingReaders.clear()
+    this.coldBoardCache.clear()
     this.swarms.clear()
     this.sessionToSwarm.clear()
     this.knownChildSessions.clear()

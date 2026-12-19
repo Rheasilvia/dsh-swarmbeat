@@ -4,6 +4,7 @@ export const SWARM_MAX_LIVE_WORKERS_MIN = 1
 export const SWARM_MAX_LIVE_WORKERS_MAX = 32
 export const SWARM_MAX_LIVE_WORKERS_DEFAULT = 8
 export const SWARM_TITLE_MAX_CHARS = 120
+export const SWARM_PROMPT_SUGGESTION_MAX_CHARS = 240
 export const SWARM_TOPIC_MAX_BYTES = 1024
 
 export const SWARM_MEMBER_ROLES = ['coordinator', 'worker', 'monitor', 'narrator'] as const
@@ -60,7 +61,28 @@ export function isSwarmSettingsInvocation(commandName: unknown, rawInput: unknow
   )
 }
 
-export const SWARM_TOOL_NAMES = ['swarm', 'post_message', 'read_board', 'swarm_wait'] as const
+export const SWARM_TOOL_NAMES = [
+  'swarm',
+  'post_message',
+  'read_board',
+  'swarm_wait',
+  'stage_artifact',
+] as const
+export const STAGE_ARTIFACT_KINDS = [
+  'image',
+  'svg',
+  'audio',
+  'video',
+  'model3d',
+  'html',
+  'localhost',
+  'pdf',
+  'markdown',
+  'data',
+  'mermaid',
+] as const
+export const STAGE_ARTIFACT_SOURCES = ['publish', 'refresh', 'discovery'] as const
+export const MEMBER_MANUAL_PAUSE_STATES = ['stopping', 'unconfirmed', 'paused'] as const
 export const SWARM_ACTION_NAMES = [
   'status',
   'models',
@@ -68,6 +90,8 @@ export const SWARM_ACTION_NAMES = [
   'model',
   'kill',
   'title',
+  'interrupt',
+  'resume',
   'channel',
 ] as const
 export const SWARM_CHANNEL_OPS = ['create', 'archive', 'subscribe', 'unsubscribe', 'list'] as const

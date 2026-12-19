@@ -7,21 +7,23 @@ import {
   useState,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
-  type RefObject,
 } from 'react'
-import type { Point2D, ViewBoxRect } from './layout.ts'
-import { capturePointer, clientDeltaToSvgDelta, clientPointToSvgPoint } from './svg-coords.ts'
 import {
   applyViewport,
+  capturePointer,
+  clientDeltaToSvgDelta,
+  clientPointToSvgPoint,
   IDENTITY_VIEWPORT,
   isViewportTransformed,
   ZOOM_STEP_FACTOR,
   zoomViewportAtPoint,
   type CanvasViewport,
   type CanvasZoomControlsState,
-} from './viewport.ts'
+  type Point2D,
+  type ViewBoxRect,
+} from '@client/domain/canvas-viewport'
 
-export type { CanvasViewport, CanvasZoomControlsState } from './viewport.ts'
+export type { CanvasViewport, CanvasZoomControlsState } from '@client/domain/canvas-viewport'
 
 const PAN_THRESHOLD_PX = 4
 const EMPTY_DRAG_OFFSETS: Readonly<Record<string, Point2D>> = {}
@@ -35,29 +37,30 @@ export interface CanvasLayoutState {
   readonly resetLayout: () => void
 }
 
-export interface UseCanvasViewportOptions {
-  readonly svgRef: RefObject<SVGSVGElement | null>
+export interface UseCanvasViewportOptions<T extends Element = SVGSVGElement> {
+  readonly svgRef: { readonly current: T | null }
   readonly baseViewBox: ViewBoxRect
   readonly viewport: CanvasViewport
   readonly onViewportChange: (next: CanvasViewport) => void
   readonly resetKey: string | null
-  readonly disabled?: boolean
+  readonly disabled?: boolean | undefined
 }
 
-export interface CanvasSvgHandlers {
-  readonly onPointerDown: (event: ReactPointerEvent<SVGSVGElement>) => void
-  readonly onPointerMove: (event: ReactPointerEvent<SVGSVGElement>) => void
-  readonly onPointerUp: (event: ReactPointerEvent<SVGSVGElement>) => void
-  readonly onPointerCancel: (event: ReactPointerEvent<SVGSVGElement>) => void
-  readonly onClickCapture: (event: ReactMouseEvent<SVGSVGElement>) => void
-  readonly onDoubleClick: (event: ReactMouseEvent<SVGSVGElement>) => void
+export interface CanvasSvgHandlers<T extends Element = SVGSVGElement> {
+  readonly onPointerDown: (event: ReactPointerEvent<T>) => void
+  readonly onPointerMove: (event: ReactPointerEvent<T>) => void
+  readonly onPointerUp: (event: ReactPointerEvent<T>) => void
+  readonly onPointerCancel: (event: ReactPointerEvent<T>) => void
+  readonly onClickCapture: (event: ReactMouseEvent<T>) => void
+  readonly onDoubleClick: (event: ReactMouseEvent<T>) => void
 }
 
-export interface UseCanvasViewportResult {
+export interface UseCanvasViewportResult<T extends Element = SVGSVGElement> {
   readonly viewBox: ViewBoxRect
   readonly isPanning: boolean
   readonly zoomControls: CanvasZoomControlsState
-  readonly svgHandlers: CanvasSvgHandlers
+  readonly svgHandlers: CanvasSvgHandlers<T>
+  readonly canvasRef: (node: T | null) => void
 }
 
 interface PanSession {
@@ -73,10 +76,10 @@ interface PanSession {
 
 export function useCanvasLayoutState(
   swarmId: string | null,
-  viewMode: 'hive' | 'mentions',
+  viewMode: string = 'default',
 ): CanvasLayoutState {
   const [prevSwarmId, setPrevSwarmId] = useState<string | null>(swarmId)
-  const [prevViewMode, setPrevViewMode] = useState<'hive' | 'mentions'>(viewMode)
+  const [prevViewMode, setPrevViewMode] = useState<string>(viewMode)
   const [dragOffsets, setDragOffsets] =
     useState<Readonly<Record<string, Point2D>>>(EMPTY_DRAG_OFFSETS)
   const [viewport, setViewport] = useState<CanvasViewport>(IDENTITY_VIEWPORT)
@@ -119,14 +122,14 @@ export function useCanvasLayoutState(
   }
 }
 
-export function useCanvasViewport({
+export function useCanvasViewport<T extends Element = SVGSVGElement>({
   svgRef,
   baseViewBox,
   viewport,
   onViewportChange,
   resetKey,
   disabled = false,
-}: UseCanvasViewportOptions): UseCanvasViewportResult {
+}: UseCanvasViewportOptions<T>): UseCanvasViewportResult<T> {
   const [prevResetKey, setPrevResetKey] = useState<string | null>(resetKey)
   const [isPanning, setIsPanning] = useState(false)
 
@@ -145,6 +148,13 @@ export function useCanvasViewport({
   const resetKeyRef = useRef(resetKey)
   const panSessionRef = useRef<PanSession | null>(null)
   const suppressClickRef = useRef(false)
+  const elementRef = useRef<T | null>(null)
+  const [targetElement, setTargetElement] = useState<T | null>(null)
+
+  const canvasRef = useCallback((node: T | null): void => {
+    elementRef.current = node
+    setTargetElement((prev) => (prev === node ? prev : node))
+  }, [])
 
   useLayoutEffect(() => {
     viewportRef.current = viewport
@@ -154,6 +164,13 @@ export function useCanvasViewport({
     onViewportChangeRef.current = onViewportChange
     resetKeyRef.current = resetKey
   })
+
+  useLayoutEffect(() => {
+    const resolved = elementRef.current ?? svgRef.current
+    if (resolved !== null) {
+      setTargetElement((prev) => (prev === resolved ? prev : resolved))
+    }
+  }, [disabled, resetKey, svgRef])
 
   useLayoutEffect(() => {
     panSessionRef.current = null
@@ -190,11 +207,11 @@ export function useCanvasViewport({
   const zoomOut = useCallback(() => scaleAroundCenter(1 / ZOOM_STEP_FACTOR), [scaleAroundCenter])
 
   useEffect(() => {
-    const svg = svgRef.current
+    const svg = targetElement
     if (svg === null) return undefined
 
-    const handleWheel = (event: WheelEvent): void => {
-      if (event.deltaY === 0) return
+    const handleWheel = (event: Event): void => {
+      if (!(event instanceof WheelEvent) || event.deltaY === 0) return
       event.preventDefault()
       if (disabledRef.current) return
       if (panSessionRef.current !== null) {
@@ -223,9 +240,9 @@ export function useCanvasViewport({
     return () => {
       svg.removeEventListener('wheel', handleWheel)
     }
-  }, [commitViewport, svgRef])
+  }, [commitViewport, targetElement])
 
-  const onPointerDown = useCallback((event: ReactPointerEvent<SVGSVGElement>) => {
+  const onPointerDown = useCallback((event: ReactPointerEvent<T>) => {
     suppressClickRef.current = false
     if (event.button !== 0 || disabledRef.current) return
     const current = viewportRef.current
@@ -242,7 +259,7 @@ export function useCanvasViewport({
   }, [])
 
   const onPointerMove = useCallback(
-    (event: ReactPointerEvent<SVGSVGElement>) => {
+    (event: ReactPointerEvent<T>) => {
       const session = panSessionRef.current
       if (session === null || event.pointerId !== session.pointerId) return
       if (disabledRef.current || session.resetKey !== resetKeyRef.current) {
@@ -259,7 +276,7 @@ export function useCanvasViewport({
         setIsPanning(true)
       }
       const svgDelta = clientDeltaToSvgDelta(
-        svgRef.current,
+        elementRef.current ?? svgRef.current,
         clientDx,
         clientDy,
         session.startViewBox,
@@ -273,7 +290,7 @@ export function useCanvasViewport({
     [commitViewport, svgRef],
   )
 
-  const onPointerUp = useCallback((event: ReactPointerEvent<SVGSVGElement>) => {
+  const onPointerUp = useCallback((event: ReactPointerEvent<T>) => {
     const session = panSessionRef.current
     if (session === null || event.pointerId !== session.pointerId) return
     if (session.moved) {
@@ -283,7 +300,7 @@ export function useCanvasViewport({
     setIsPanning(false)
   }, [])
 
-  const onPointerCancel = useCallback((event: ReactPointerEvent<SVGSVGElement>) => {
+  const onPointerCancel = useCallback((event: ReactPointerEvent<T>) => {
     const session = panSessionRef.current
     if (session === null || event.pointerId !== session.pointerId) return
     panSessionRef.current = null
@@ -291,7 +308,7 @@ export function useCanvasViewport({
     setIsPanning(false)
   }, [])
 
-  const onClickCapture = useCallback((event: ReactMouseEvent<SVGSVGElement>) => {
+  const onClickCapture = useCallback((event: ReactMouseEvent<T>) => {
     if (!suppressClickRef.current) return
     suppressClickRef.current = false
     event.preventDefault()
@@ -299,7 +316,7 @@ export function useCanvasViewport({
   }, [])
 
   const onDoubleClick = useCallback(
-    (event: ReactMouseEvent<SVGSVGElement>) => {
+    (event: ReactMouseEvent<T>) => {
       const target = event.target
       const onSymbol =
         target instanceof Element && target.closest('[role="graphics-symbol"]') !== null
@@ -324,7 +341,7 @@ export function useCanvasViewport({
     [reset, transformed, viewport.zoom, zoomIn, zoomOut],
   )
 
-  const svgHandlers = useMemo<CanvasSvgHandlers>(
+  const svgHandlers = useMemo<CanvasSvgHandlers<T>>(
     () => ({
       onPointerDown,
       onPointerMove,
@@ -341,5 +358,6 @@ export function useCanvasViewport({
     isPanning,
     zoomControls,
     svgHandlers,
+    canvasRef,
   }
 }

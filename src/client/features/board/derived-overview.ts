@@ -94,15 +94,44 @@ function workstreamStateForMember(
   latestPostText: string | undefined,
 ): DerivedWorkstream['state'] {
   if (member.killed || member.finished) return 'done'
+  if (member.paused || member.pauseState !== undefined) return 'blocked'
+  if (member.state === 'working') return 'active'
   if (
     latestPostText !== undefined &&
     extractLeadingBoardStatusTag(latestPostText).statusTag === '[done]'
   ) {
     return 'done'
   }
-  if (member.paused) return 'blocked'
-  if (member.state === 'working') return 'active'
   return 'queued'
+}
+
+const RECONCILE_DONE_WORKSTREAM_STATES = new Set<SwarmWorkstreamState>([
+  'active',
+  'queued',
+  'review',
+])
+
+export function reconcileOverviewWithSnapshot(
+  view: SwarmOverviewView,
+  snapshot: SwarmProjectionSnapshot,
+): SwarmOverviewView {
+  if (!snapshot.finished) return view
+  let changed = false
+  const workstreams = view.workstreams.map((ws) => {
+    if (!RECONCILE_DONE_WORKSTREAM_STATES.has(ws.state)) return ws
+    changed = true
+    return { ...ws, state: 'done' as const }
+  })
+  const needsPhaseUpdate =
+    view.as_of_seq < snapshot.head && view.phase.label.toLowerCase() !== 'done'
+  if (!changed && !needsPhaseUpdate) return view
+  return {
+    ...view,
+    workstreams: changed ? workstreams : view.workstreams,
+    phase: needsPhaseUpdate
+      ? { label: 'Done', index: view.phase.total, total: view.phase.total }
+      : view.phase,
+  }
 }
 
 export function deriveOverviewFromBoard(
@@ -149,11 +178,15 @@ export function deriveOverviewFromBoard(
         ? 'Retired'
         : displayState === 'done'
           ? 'Done'
-          : displayState === 'paused'
-            ? 'Paused'
-            : displayState === 'working'
-              ? 'Working'
-              : 'Waiting'
+          : displayState === 'unconfirmed'
+            ? 'Stop unconfirmed'
+            : displayState === 'stopping'
+              ? 'Stopping'
+              : displayState === 'paused'
+                ? 'Paused'
+                : displayState === 'working'
+                  ? 'Working'
+                  : 'Waiting'
   }
 
   const latestMessage = messages[messages.length - 1] ?? snapshot.latest_post ?? null

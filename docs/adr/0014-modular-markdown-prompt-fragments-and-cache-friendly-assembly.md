@@ -38,6 +38,10 @@ Previously, `dsh-agy-swarm` stored all agent prompts as four single-line escaped
 5. **Deep module public API in `@shared/prompts`**:
    - Replace `COORDINATOR_MANUAL`, `WORKER_SECTION`, `MONITOR_SKILL`, `NARRATOR_SKILL`, and `buildWorkerSection` with `assembleSystemPrompt`, `buildSystemPrompt`, `buildMonitorTickPrompt`, `DEFAULT_PROMPT_CAPABILITIES`, and explicit option/result types (`PromptCapabilities`, `BuildSystemPromptOptions`, `AssembledPromptSection`, `AssembledSystemPrompt`, `PromptSectionRole`).
 
+### Amendments
+
+- Production builds of `lib/index.js` emit Brotli-compressed `lib/prompts.br` via `createHostPromptsPlugin` in `tsdown.config.ts` (normalizing globbed relative paths across POSIX and Windows before sorting, decompressing synchronously at host module load via `node:fs` and `node:zlib`), while keeping `createMarkdownTextPlugin` static inlining for development and test builds. `src/shared/` retains zero `node:*` imports, and `tests/integration/bundle.test.ts` verifies byte-for-byte parity plus runtime loading of `lib/index.js`.
+
 ## Consequences
 
 - Prompt edits become standard Markdown PRs with readable diffs and zero JSON escaping.

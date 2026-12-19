@@ -16,7 +16,7 @@ import {
   buildSwarmToolsForMember,
   SWARM_DENIED_BUILTIN_TOOLS,
 } from '../plugins/tool-definitions.ts'
-import { lookupOptionalService } from '../dsh-compat.ts'
+import { lookupOptionalService, readAgentWorkingDirectory } from '../dsh-compat.ts'
 import type { DshAdapterRuntime } from './runtime.ts'
 import type { DshSessionRegistry } from './session-registry.ts'
 import { wireDshAgentLifecycle, type DshAgentLifecycleOptions } from './turn-hooks.ts'
@@ -31,19 +31,6 @@ function safeSectionOrder(agentCtx: Context): number {
     }
   }
   return 610
-}
-
-function readActiveWorkingDirectory(ctx: Context, session: Agent['session']): string | undefined {
-  const wd = lookupOptionalService(ctx, 'workingDirectory')
-  if (wd === undefined || typeof wd.get !== 'function') {
-    return undefined
-  }
-  try {
-    const current = wd.get(session)
-    return typeof current === 'string' && current.length > 0 ? current : undefined
-  } catch {
-    return undefined
-  }
 }
 
 interface WritableRootGrantContext {
@@ -119,6 +106,7 @@ export class DshAgentComposer {
     const runtime = this.requireRuntime()
     const tools = buildSwarmToolsForMember(runtime.executeTool, 'coordinator', {
       channels: this.isChannelsEnabled(),
+      role: 'coordinator',
     })
     this.registry.registerDisposer(rootAgent.ctx.tools.register(tools.swarm))
     this.applyCoordinatorRestriction(rootAgent)
@@ -130,11 +118,15 @@ export class DshAgentComposer {
     const runtime = this.requireRuntime()
     const tools = buildSwarmToolsForMember(runtime.executeTool, 'coordinator', {
       channels: this.isChannelsEnabled(),
+      role: 'coordinator',
     })
     this.registry.registerDisposer(
       rootAgent.ctx.tools.register(tools.post_message),
       rootAgent.ctx.tools.register(tools.read_board),
       rootAgent.ctx.tools.register(tools.swarm_wait),
+      ...(tools.stage_artifact !== undefined
+        ? [rootAgent.ctx.tools.register(tools.stage_artifact)]
+        : []),
     )
     this.coordinatorBoardToolsRegistered = true
   }
@@ -178,6 +170,7 @@ export class DshAgentComposer {
     const runtime = this.requireRuntime()
     const tools = buildSwarmToolsForMember(runtime.executeTool, spec.memberName, {
       channels: this.isChannelsEnabled(),
+      role: spec.role,
     })
     const capabilities = getRoleCapabilities({ name: spec.memberName, role: spec.role })
     const narrator = isNarratorMember({ name: spec.memberName, role: spec.role })
@@ -193,6 +186,9 @@ export class DshAgentComposer {
       spec.memberName,
       agent.ctx.tools.register(tools.read_board),
       agent.ctx.tools.register(tools.swarm_wait),
+      ...(capabilities.canStageArtifact && tools.stage_artifact !== undefined
+        ? [agent.ctx.tools.register(tools.stage_artifact)]
+        : []),
       restrictBuiltinTools(agent),
     )
 
@@ -228,7 +224,7 @@ export class DshAgentComposer {
       }
     }
 
-    const activeWorkingDirectory = readActiveWorkingDirectory(this.ctx, agent.session)
+    const activeWorkingDirectory = readAgentWorkingDirectory(this.ctx, agent)
     const writableDisposers: Array<() => void> = []
     const grantCtx: WritableRootGrantContext = {
       ctx: this.ctx,

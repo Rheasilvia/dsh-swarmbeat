@@ -1,3 +1,4 @@
+import type { MemberControlResult } from './member-control.ts'
 import type { ReadBoardResult } from '@host/board'
 import type { ParkResult } from '@host/wake'
 import type {
@@ -65,6 +66,7 @@ export type SwarmModelToolOutcome = {
 export type SwarmChannelToolOutcome = SwarmChannelActionResult & { readonly open_board: string }
 
 export type SwarmActionToolOutcome =
+  | MemberControlResult
   | SwarmTitleToolOutcome
   | SwarmStatusToolOutcome
   | SwarmModelsToolOutcome
@@ -109,11 +111,20 @@ export type SwarmWaitResult = ({ readonly ok: true } & ParkResult) | SwarmWaitDe
 
 export type SwarmWaitToolOutcome = SwarmWaitResult & { readonly open_board: string }
 
+export type SwarmStageArtifactToolOutcome = {
+  readonly ok: true
+  readonly artifactId: string
+  readonly revision: number
+  readonly hotReload: boolean
+  readonly note: string
+}
+
 export interface SwarmToolOutcomeMap {
   readonly swarm: SwarmActionToolOutcome
   readonly post_message: SwarmPostMessageToolOutcome
   readonly read_board: SwarmReadBoardToolOutcome
   readonly swarm_wait: SwarmWaitToolOutcome
+  readonly stage_artifact: SwarmStageArtifactToolOutcome
 }
 
 export type SwarmToolOutcome<T extends SwarmToolName = SwarmToolName> = SwarmToolOutcomeMap[T]

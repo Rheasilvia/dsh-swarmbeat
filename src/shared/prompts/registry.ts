@@ -8,8 +8,11 @@ import coordinatorCoreSizingRole from './roles/coordinator-core-sizing.md'
 import coordinatorCoreRole from './roles/coordinator-core.md'
 import coordinatorLifecycleSizingRole from './roles/coordinator-lifecycle-sizing.md'
 import coordinatorLifecycleRole from './roles/coordinator-lifecycle.md'
+import coordinatorControlRole from './roles/coordinator-control.md'
+import coordinatorStageRole from './roles/coordinator-stage.md'
 import monitorCoreRole from './roles/monitor-core.md'
 import narratorCoreRole from './roles/narrator-core.md'
+import workerStageRole from './roles/worker-stage.md'
 import workerCoreSizingRole from './roles/worker-core-sizing.md'
 import workerCoreRole from './roles/worker-core.md'
 import workerHelpersCoordinationRole from './roles/worker-helpers-coordination.md'
@@ -34,6 +37,7 @@ export const PROMPT_FRAGMENTS = {
     coordinatorCore: coordinatorCoreRole,
     coordinatorCoreCoordination: coordinatorCoreCoordinationRole,
     coordinatorCoreSizing: coordinatorCoreSizingRole,
+    coordinatorControl: coordinatorControlRole,
     coordinatorLifecycle: coordinatorLifecycleRole,
     coordinatorLifecycleSizing: coordinatorLifecycleSizingRole,
     workerCore: workerCoreRole,
@@ -42,6 +46,8 @@ export const PROMPT_FRAGMENTS = {
     workerHelpersCoordination: workerHelpersCoordinationRole,
     monitorCore: monitorCoreRole,
     narratorCore: narratorCoreRole,
+    coordinatorStage: coordinatorStageRole,
+    workerStage: workerStageRole,
   },
   capabilities: {
     channels: channelsCapability,

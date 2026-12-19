@@ -15,6 +15,7 @@ import {
 } from '@shared'
 import { writeJsonAtomic } from '@host/platform'
 import { readJson } from './fs-store.ts'
+import { formatMonitorStatusMarkdown, formatSwarmStatusMarkdown } from './status-format.ts'
 import {
   postsFromMessages,
   summarizePostText,
@@ -61,7 +62,8 @@ function buildMemberView(
     role: m.role,
     state: deriveMemberState(m),
     status: m.status,
-    paused: m.paused,
+    paused: m.manual_pause ? m.manual_pause.state === 'paused' : m.paused,
+    ...(m.manual_pause ? { pauseState: m.manual_pause.state } : {}),
     finished: m.finished,
     parked_on: formatMemberParkedOn(m),
     read: m.last_read_seq,
@@ -178,6 +180,14 @@ export function buildProjectionSummary(state: BoardReadView): SwarmProjectionSna
           preview: summarizePostText(latest.text),
         }
       : null
+  let roundStartSeq = 0
+  for (let index = allPosts.length - 1; index >= 0; index -= 1) {
+    const post = allPosts[index]!
+    if (post.agent.toLowerCase() === 'system' && /^\s*\[reopened\]/i.test(post.text)) {
+      roundStartSeq = post.seq
+      break
+    }
+  }
   const decoratedCache = new Map<number, DecoratedBoardMessage>()
   const projectionMembers = [...state.membersMap.values()].map((m) =>
     buildMemberView(state, m, allPosts, decoratedCache),
@@ -186,11 +196,13 @@ export function buildProjectionSummary(state: BoardReadView): SwarmProjectionSna
     swarmId: state.swarmId,
     title: state.title,
     head: state.head,
+    ...(roundStartSeq > 0 ? { round_start_seq: roundStartSeq } : {}),
     finished: state.finished,
     counts: st.counts,
     members: projectionMembers,
     channels: listChannelInfos(state.channelsMap, state.membersMap),
     latest_post: latestPost,
+    ...(state.promptSuggestion !== null ? { prompt_suggestion: state.promptSuggestion } : {}),
   }
 }
 
@@ -203,4 +215,28 @@ export function readOverviewViewFromDisk(viewFile: string): SwarmOverviewView | 
 export function writeOverviewViewToDisk(viewFile: string, view: SwarmOverviewView): void {
   const validated = parseSwarmOverviewView(view)
   writeJsonAtomic(viewFile, validated)
+}
+
+export function formatBoardStatus(
+  view: BoardReadView,
+  status: SwarmStatusSnapshot,
+  channelsEnabled: boolean,
+): string {
+  return formatSwarmStatusMarkdown(status, {
+    swarmId: view.swarmId,
+    channels: [...view.channelsMap.keys()],
+    channelsEnabled,
+  })
+}
+
+export function formatBoardMonitorStatus(
+  view: BoardReadView,
+  status: SwarmStatusSnapshot,
+  channelsEnabled: boolean,
+): string {
+  return formatMonitorStatusMarkdown(status, {
+    head: status.head,
+    channels: [...view.channelsMap.keys()],
+    channelsEnabled,
+  })
 }

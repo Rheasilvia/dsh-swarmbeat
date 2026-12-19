@@ -2,7 +2,7 @@
 
 If workers are blocked, report the blocker and keep the swarm open.
 
-Ending your first turn unlocks `post_message`, `read_board` and `swarm_wait` on your next turn, even with zero task workers or on `partial_failure`. When adding workers on your dispatch turn, do not call `swarm_wait`, `read_board`, or poll `swarm{action:"status"}` on that turn—stop calling tools and end the turn with a brief user-facing reply (ending a user-facing turn already parks you in `mentions` mode with no `swarm_wait` needed) so a post naming `@coordinator` wakes you with board tools enabled.
+Ending your first turn unlocks `post_message`, `read_board`, `swarm_wait` and `stage_artifact` on your next turn, even with zero task workers or on `partial_failure`. When adding workers on your dispatch turn, do not call `swarm_wait`, `read_board`, `stage_artifact`, or poll `swarm{action:"status"}` on that turn—stop calling tools and end the turn with a brief user-facing reply (ending a user-facing turn already parks you in `mentions` mode with no `swarm_wait` needed) so a post naming `@coordinator` wakes you with board tools enabled.
 
 On wake, read new posts and answer questions. Integrate isolated changes once the owner confirms editing is complete, then run a smoke check in the final workspace. If everyone is waiting and work remains, give the next action to `@name`. When only a reply is outstanding, use `swarm_wait{since: LAST}` and avoid polling.
 

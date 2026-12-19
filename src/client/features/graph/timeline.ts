@@ -3,6 +3,7 @@ import {
   matchGroupMembers,
   parseMentions,
   type DecoratedBoardMessage,
+  type MemberManualPauseState,
   type SwarmGraphSnapshot,
   type SwarmMemberRole,
   type SwarmMemberState,
@@ -19,6 +20,7 @@ export interface GraphTimelineNode {
   readonly role: SwarmMemberRole
   readonly state: SwarmMemberState
   readonly paused: boolean
+  readonly pauseState?: MemberManualPauseState
   readonly finished: boolean
   readonly killed: boolean
   readonly postCount: number
@@ -64,6 +66,7 @@ interface RosterEntry {
   readonly role: SwarmMemberRole
   readonly state: SwarmMemberState
   readonly paused: boolean
+  readonly pauseState?: MemberManualPauseState
   readonly finished: boolean
   readonly killed: boolean
   readonly channel: string
@@ -163,6 +166,7 @@ export function deriveGraphTimeline({
         role: member.role,
         state: member.killed ? 'killed' : member.state,
         paused: member.paused,
+        ...(member.pauseState !== undefined ? { pauseState: member.pauseState } : {}),
         finished: member.finished,
         killed: member.killed,
         channel: resolveActiveHomeChannel(member.home_channel, member.channels, archivedChannels),
@@ -346,6 +350,7 @@ export function deriveGraphTimeline({
       role: entry.role,
       state: entry.state,
       paused: entry.paused,
+      ...(entry.pauseState !== undefined ? { pauseState: entry.pauseState } : {}),
       finished: entry.finished,
       killed: entry.killed,
       postCount: postCounts.get(entry.id) ?? 0,

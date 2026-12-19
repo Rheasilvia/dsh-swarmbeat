@@ -1,15 +1,16 @@
 import type {
   DecoratedBoardMessage,
+  StageSnapshot,
   SwarmGraphSnapshot,
   SwarmOverviewView,
   SwarmProjectionSnapshot,
 } from '@shared'
 
-export const SWARM_BOARD_VIEW_TABS = ['board', 'members', 'graph', 'overview'] as const
+export const SWARM_BOARD_VIEW_TABS = ['overview', 'board', 'stage', 'graph', 'members'] as const
 
 export type SwarmBoardViewTab = (typeof SWARM_BOARD_VIEW_TABS)[number]
 
-export type BoardEndpoint = 'snapshot' | 'messages' | 'graph' | 'view'
+export type BoardEndpoint = 'snapshot' | 'messages' | 'graph' | 'view' | 'stage'
 
 export type BoardRequest =
   | { readonly endpoint: 'snapshot'; readonly swarmId: string }
@@ -21,6 +22,7 @@ export type BoardRequest =
     }
   | { readonly endpoint: 'graph'; readonly swarmId: string }
   | { readonly endpoint: 'view'; readonly swarmId: string }
+  | { readonly endpoint: 'stage'; readonly swarmId: string }
 
 export type BoardHttpResult =
   | { readonly ok: true; readonly payload: unknown }
@@ -59,6 +61,7 @@ export interface FetchBoardTransportOptions {
 export interface BoardTabRequest {
   readonly tab: SwarmBoardViewTab
   readonly nonce: number
+  readonly artifactId?: string
 }
 
 export type BoardStreamStatus = 'idle' | 'connecting' | 'live' | 'reconnecting'
@@ -91,6 +94,7 @@ export interface BoardReadyData {
   readonly messages: readonly DecoratedBoardMessage[]
   readonly graph: SwarmGraphSnapshot
   readonly overview: BoardOverviewState
+  readonly stage: StageSnapshot
   readonly lastSeq: number
   readonly hasMoreHistory: boolean
 }
@@ -129,7 +133,7 @@ export interface BoardSyncStoreOptions {
 export interface BoardSyncStore {
   getSnapshot(swarmId: string | null): BoardSyncState
   subscribe(swarmId: string | null, listener: () => void): () => void
-  requestTab(swarmId: string, tab?: SwarmBoardViewTab): void
+  requestTab(swarmId: string, tab?: SwarmBoardViewTab, artifactId?: string): void
   retry(swarmId: string | null): void
   dispose(): void
 }
@@ -139,6 +143,7 @@ export interface StaticBoardSyncInput {
   readonly messages: readonly DecoratedBoardMessage[]
   readonly graph?: SwarmGraphSnapshot
   readonly overview?: BoardOverviewState | SwarmOverviewView | null
+  readonly stage?: StageSnapshot | null
   readonly stream?: Partial<BoardStreamHealth>
   readonly refresh?: BoardRefreshStatus
   readonly refreshError?: BoardSyncError
@@ -228,6 +233,10 @@ export function computeMaxSeq(
   return max
 }
 
+export function createEmptyStageSnapshot(swarmId: string, head = 0): StageSnapshot {
+  return { swarmId, head, artifacts: [] }
+}
+
 export function createStaticBoardSyncState(input: StaticBoardSyncInput): BoardSyncState {
   const overview: BoardOverviewState =
     input.overview === undefined || input.overview === null
@@ -252,6 +261,7 @@ export function createStaticBoardSyncState(input: StaticBoardSyncInput): BoardSy
       messages: input.messages,
       graph: input.graph ?? EMPTY_GRAPH,
       overview,
+      stage: input.stage ?? createEmptyStageSnapshot(input.snapshot.swarmId, input.snapshot.head),
       lastSeq: computeMaxSeq(input.messages, input.snapshot.head),
       hasMoreHistory: false,
     },

@@ -5,6 +5,7 @@ import { isCoordinatorMember, type SwarmMemberRecord } from '@shared'
 import { lookupOptionalService, requireDshAgents } from '../dsh-compat.ts'
 import type { DshAgentComposer } from './agent-composer.ts'
 import { composeResumedAgentPreset } from './agent-presets.ts'
+import { restoreTurnBoundary } from './member-interrupt.ts'
 import type { DshAdapterRuntime } from './runtime.ts'
 import type { DshSessionRegistry } from './session-registry.ts'
 
@@ -41,6 +42,9 @@ export async function attachLiveDshMember(deps: AttachLiveMemberDeps): Promise<A
     if (deps.cleanup !== undefined) {
       deps.registry.registerChildCleanup(targetMember.name, deps.cleanup)
     }
+    if (!isCoordinatorMember(targetMember)) {
+      await restoreTurnBoundary(deps.agent)
+    }
     return deps.agent
   }
   try {
@@ -66,6 +70,9 @@ export async function attachLiveDshMember(deps: AttachLiveMemberDeps): Promise<A
     deps.registry.bindMemberSession(targetMember.name, deps.agent.id)
     if (deps.cleanup !== undefined) {
       deps.registry.registerChildCleanup(targetMember.name, deps.cleanup)
+    }
+    if (!isCoordinatorMember(targetMember)) {
+      await restoreTurnBoundary(deps.agent)
     }
     return deps.agent
   } catch (error) {

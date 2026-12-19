@@ -56,6 +56,7 @@ import {
   SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE,
   SWARM_TOOL_NAMES,
   SWARM_WORKSPACE_MODES,
+  type StageSnapshot,
   type SwarmPromptVariant,
   type SwarmWorkspaceMode,
 } from '@shared'
@@ -967,7 +968,9 @@ describe('host package', () => {
     const workerHandle = mock.agents.get(workerId)!
     expect(workerHandle.tools.has('swarm')).toBe(true)
     const workerSwarm = workerHandle.tools.get('swarm')!
-    expect(workerSwarm.description).toBe(swarmTool.description)
+    expect(workerSwarm.description).toBe(swarmTool.description.replace('interrupt, resume, ', ''))
+    expect(workerSwarm.parameters).not.toHaveProperty('properties.instruction')
+    expect(swarmTool.parameters).toHaveProperty('properties.instruction')
     expect(swarmTool.parameters).toHaveProperty(
       'properties.action.description',
       expect.stringMatching(/add.*status.*post_message @name.*never poll status/i),
@@ -1186,6 +1189,16 @@ describe('host package', () => {
       .fetch(new Request('http://localhost/api/agy-swarm/view'))
     expect(viewResp.status).toBe(200)
 
+    const stageRoute = mock.routes.get('/api/agy-swarm/stage')!
+    expect(stageRoute).toBeDefined()
+    const stageResp = await stageRoute.fetch(new Request('http://localhost/api/agy-swarm/stage'))
+    expect(stageResp.status).toBe(200)
+    const stagePostResp = await stageRoute.fetch(
+      new Request('http://localhost/api/agy-swarm/stage', { method: 'POST', body: '{}' }),
+    )
+    expect(stagePostResp.status).toBe(405)
+    expect(stagePostResp.headers.get('Allow')).toBe('GET, HEAD')
+
     const sseAbort = new AbortController()
     const sseResp = await mock.routes
       .get('/api/agy-swarm/events')!
@@ -1198,6 +1211,797 @@ describe('host package', () => {
     expect(chunkText).toContain('event: snapshot')
     sseAbort.abort()
     await reader.cancel()
+  })
+
+  it('serves read-only /api/agy-swarm/stage and streams event: stage without coordinator wakeups', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-http-stage-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, ws)
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootSession = mock.createMockAgent('root-http-stage')
+    const swarmitCommand = mock.commands.get('swarmit')!
+    const rootResult = await swarmitCommand.handler({
+      commandId: 'cmd-http-stage' as never,
+      agent: rootSession.agent,
+      rawInput: 'verify stage HTTP and SSE',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+    expect(rootResult.kind).toBe('success')
+
+    const rootExec = {
+      agent: rootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    await rootSession.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: 'builder', brief: 'stage app preview' }, rootExec)
+
+    const sseAbort = new AbortController()
+    const sseResp = await mock.routes.get('/api/agy-swarm/events')!.fetch(
+      new Request('http://localhost/api/agy-swarm/events?swarmId=root-http-stage', {
+        signal: sseAbort.signal,
+      }),
+    )
+    expect(sseResp.status).toBe(200)
+    const reader = sseResp.body!.getReader()
+    const decoder = new TextDecoder()
+    const initialChunk = decoder.decode((await reader.read()).value)
+    expect(initialChunk).toContain('event: snapshot')
+
+    const builderHandle = mock.agents.get(mock.activations[0]!.childId!)!
+    const followupsBefore = rootSession.followups.length
+    const stageResult = await builderHandle.tools
+      .get('stage_artifact')!
+      .execute({ url: 'http://localhost:4173', title: 'Live Preview' }, {
+        agent: builderHandle.agent,
+        signal: new AbortController().signal,
+        concludeTurn: vi.fn(),
+      } as unknown as ToolRunContext)
+    expect(stageResult).toMatchObject({
+      ok: true,
+      revision: 1,
+      hotReload: false,
+    })
+    expect(typeof (stageResult as { readonly note?: unknown }).note).toBe('string')
+
+    const stageChunk = decoder.decode((await reader.read()).value)
+    expect(stageChunk).toContain('event: stage')
+    expect(stageChunk).toContain('Live Preview')
+    expect(stageChunk).not.toContain('event: message')
+    expect(rootSession.followups).toHaveLength(followupsBefore)
+
+    const stageHttp = await mock.routes
+      .get('/api/agy-swarm/stage')!
+      .fetch(new Request('http://localhost/api/agy-swarm/stage?swarmId=root-http-stage'))
+    expect(stageHttp.status).toBe(200)
+    const stageJson = (await stageHttp.json()) as StageSnapshot
+    expect(stageJson.artifacts).toHaveLength(1)
+    expect(stageJson.artifacts[0]?.title).toBe('Live Preview')
+    expect(stageJson.artifacts[0]?.revision).toBe(1)
+
+    const missingResp = await mock.routes
+      .get('/api/agy-swarm/stage')!
+      .fetch(new Request('http://localhost/api/agy-swarm/stage?swarmId=does-not-exist'))
+    expect(missingResp.status).toBe(404)
+
+    sseAbort.abort()
+    await reader.cancel()
+  })
+
+  it('streams /api/agy-swarm/stage/content with 200, 206 Range, 416, 304 ETag, HEAD, 405, sibling assets, and strict MIME/CSP headers', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-stage-content-'))
+    const ws = join(root, 'ws')
+    mkdirSync(join(ws, 'dist', 'assets'), { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, ws)
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootSession = mock.createMockAgent('root-stage-stream')
+    await mock.commands.get('swarmit')!.handler({
+      commandId: 'cmd-stage-stream' as never,
+      agent: rootSession.agent,
+      rawInput: 'verify stage content streaming',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const rootExec = {
+      agent: rootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    await rootSession.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: 'media', brief: 'stage media outputs' }, rootExec)
+
+    const mediaHandle = mock.agents.get(mock.activations[0]!.childId!)!
+    const mediaExec = {
+      agent: mediaHandle.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+
+    const audioBytes = Uint8Array.from({ length: 64 }, (_, i) => i)
+    writeFileSync(join(ws, 'dist', 'clip.mp3'), audioBytes)
+    writeFileSync(join(ws, 'dist', 'index.html'), '<html><body><h1>Hi</h1></body></html>')
+    writeFileSync(join(ws, 'dist', 'assets', 'app.mjs'), 'export const ok = true;\n')
+    writeFileSync(join(ws, 'dist', 'assets', 'empty.css'), '')
+    writeFileSync(join(ws, 'dist', 'assets', 'empty.txt'), '')
+    writeFileSync(join(ws, 'dist', 'assets', 'shader.wgsl'), '@fragment fn main() {}')
+    writeFileSync(join(ws, 'dist', 'icon.svg'), '<svg xmlns="http://www.w3.org/2000/svg"></svg>')
+    writeFileSync(join(ws, 'dist', 'scene.glb'), Uint8Array.from([0x67, 0x6c, 0x54, 0x46]))
+
+    const audioStage = (await mediaHandle.tools
+      .get('stage_artifact')!
+      .execute({ path: 'dist/clip.mp3', title: 'Clip' }, mediaExec)) as {
+      readonly artifactId: string
+    }
+    const htmlStage = (await mediaHandle.tools
+      .get('stage_artifact')!
+      .execute({ path: 'dist/index.html', title: 'Page' }, mediaExec)) as {
+      readonly artifactId: string
+    }
+    const svgStage = (await mediaHandle.tools
+      .get('stage_artifact')!
+      .execute({ path: 'dist/icon.svg', title: 'Icon' }, mediaExec)) as {
+      readonly artifactId: string
+    }
+    const glbStage = (await mediaHandle.tools
+      .get('stage_artifact')!
+      .execute({ path: 'dist/scene.glb', title: 'Model' }, mediaExec)) as {
+      readonly artifactId: string
+    }
+    const loopbackStage = (await mediaHandle.tools
+      .get('stage_artifact')!
+      .execute({ url: 'http://localhost:4175', title: 'Localhost' }, mediaExec)) as {
+      readonly artifactId: string
+    }
+
+    const contentRoute = mock.routes.get('/api/agy-swarm/stage/content')!
+    expect(contentRoute).toBeDefined()
+
+    const postResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-stream&artifactId=${audioStage.artifactId}`,
+        { method: 'POST', body: '{}' },
+      ),
+    )
+    expect(postResp.status).toBe(405)
+    expect(postResp.headers.get('Allow')).toBe('GET, HEAD')
+
+    const missingIdResp = await contentRoute.fetch(
+      new Request('http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-stream'),
+    )
+    expect(missingIdResp.status).toBe(404)
+
+    const localhostResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-stream&artifactId=${loopbackStage.artifactId}`,
+      ),
+    )
+    expect(localhostResp.status).toBe(404)
+
+    const fullAudioResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-stream&artifactId=${audioStage.artifactId}`,
+      ),
+    )
+    expect(fullAudioResp.status).toBe(200)
+    expect(fullAudioResp.headers.get('Content-Type')).toBe('audio/mpeg')
+    expect(fullAudioResp.headers.get('Content-Length')).toBe('64')
+    expect(fullAudioResp.headers.get('Accept-Ranges')).toBe('bytes')
+    expect(fullAudioResp.headers.get('Cache-Control')).toBe('no-cache')
+    expect(fullAudioResp.headers.get('X-Content-Type-Options')).toBe('nosniff')
+    expect(fullAudioResp.headers.get('Content-Security-Policy')).toBeNull()
+    const etag = fullAudioResp.headers.get('ETag')
+    expect(etag).toMatch(/^"1-64-\d+"$/)
+    expect(new Uint8Array(await fullAudioResp.arrayBuffer())).toEqual(audioBytes)
+
+    const headAudioResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-stream&artifactId=${audioStage.artifactId}`,
+        { method: 'HEAD' },
+      ),
+    )
+    expect(headAudioResp.status).toBe(200)
+    expect(headAudioResp.headers.get('Content-Length')).toBe('64')
+    expect(headAudioResp.headers.get('ETag')).toBe(etag)
+    expect(headAudioResp.body).toBeNull()
+
+    const notModifiedResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-stream&artifactId=${audioStage.artifactId}`,
+        { headers: { 'If-None-Match': etag! } },
+      ),
+    )
+    expect(notModifiedResp.status).toBe(304)
+    expect(notModifiedResp.headers.get('ETag')).toBe(etag)
+    expect(notModifiedResp.body).toBeNull()
+
+    const rangeResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-stream&artifactId=${audioStage.artifactId}`,
+        { headers: { Range: 'bytes=10-19' } },
+      ),
+    )
+    expect(rangeResp.status).toBe(206)
+    expect(rangeResp.headers.get('Content-Range')).toBe('bytes 10-19/64')
+    expect(rangeResp.headers.get('Content-Length')).toBe('10')
+    expect(rangeResp.headers.get('Accept-Ranges')).toBe('bytes')
+    expect(new Uint8Array(await rangeResp.arrayBuffer())).toEqual(audioBytes.slice(10, 20))
+
+    const openRangeResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-stream&artifactId=${audioStage.artifactId}`,
+        { headers: { Range: 'bytes=60-' } },
+      ),
+    )
+    expect(openRangeResp.status).toBe(206)
+    expect(openRangeResp.headers.get('Content-Range')).toBe('bytes 60-63/64')
+    expect(new Uint8Array(await openRangeResp.arrayBuffer())).toEqual(audioBytes.slice(60))
+
+    const suffixRangeResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-stream&artifactId=${audioStage.artifactId}`,
+        { headers: { Range: 'bytes=-4' } },
+      ),
+    )
+    expect(suffixRangeResp.status).toBe(206)
+    expect(suffixRangeResp.headers.get('Content-Range')).toBe('bytes 60-63/64')
+    expect(new Uint8Array(await suffixRangeResp.arrayBuffer())).toEqual(audioBytes.slice(60))
+
+    const headRangeResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-stream&artifactId=${audioStage.artifactId}`,
+        { method: 'HEAD', headers: { Range: 'bytes=0-3' } },
+      ),
+    )
+    expect(headRangeResp.status).toBe(206)
+    expect(headRangeResp.headers.get('Content-Range')).toBe('bytes 0-3/64')
+    expect(headRangeResp.headers.get('Content-Length')).toBe('4')
+    expect(headRangeResp.body).toBeNull()
+
+    for (const badRange of ['bytes=64-70', 'bytes=20-10', 'bytes=-']) {
+      const badResp = await contentRoute.fetch(
+        new Request(
+          `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-stream&artifactId=${audioStage.artifactId}`,
+          { headers: { Range: badRange } },
+        ),
+      )
+      expect(badResp.status, badRange).toBe(416)
+      expect(badResp.headers.get('Content-Range')).toBe('bytes */64')
+    }
+
+    for (const fallbackRange of ['bytes=0-1,2-3', 'items=0-5']) {
+      const fallbackResp = await contentRoute.fetch(
+        new Request(
+          `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-stream&artifactId=${audioStage.artifactId}`,
+          { headers: { Range: fallbackRange } },
+        ),
+      )
+      expect(fallbackResp.status, fallbackRange).toBe(200)
+      expect(new Uint8Array(await fallbackResp.arrayBuffer())).toEqual(audioBytes)
+    }
+
+    const emptyAssetRangeResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-stream&artifactId=${htmlStage.artifactId}&asset=assets/empty.css`,
+        { headers: { Range: 'bytes=0-0' } },
+      ),
+    )
+    expect(emptyAssetRangeResp.status).toBe(416)
+    expect(emptyAssetRangeResp.headers.get('Content-Range')).toBe('bytes */0')
+
+    const disallowedAssetExtResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-stream&artifactId=${htmlStage.artifactId}&asset=assets/empty.txt`,
+      ),
+    )
+    expect(disallowedAssetExtResp.status).toBe(403)
+
+    const htmlResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-stream&artifactId=${htmlStage.artifactId}`,
+      ),
+    )
+    expect(htmlResp.status).toBe(200)
+    expect(htmlResp.headers.get('Content-Type')).toContain('text/html')
+    expect(htmlResp.headers.get('Content-Security-Policy')).toBe('sandbox allow-scripts')
+    expect(await htmlResp.text()).toContain('<h1>Hi</h1>')
+
+    const svgResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-stream&artifactId=${svgStage.artifactId}`,
+      ),
+    )
+    expect(svgResp.status).toBe(200)
+    expect(svgResp.headers.get('Content-Type')).toContain('image/svg+xml')
+    expect(svgResp.headers.get('Content-Security-Policy')).toBe('sandbox')
+    await svgResp.text()
+
+    const siblingJsResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-stream&artifactId=${htmlStage.artifactId}&asset=./assets/app.mjs`,
+      ),
+    )
+    expect(siblingJsResp.status).toBe(200)
+    expect(siblingJsResp.headers.get('Content-Type')).toContain('javascript')
+    expect(siblingJsResp.headers.get('Content-Security-Policy')).toBeNull()
+    expect(await siblingJsResp.text()).toContain('export const ok = true')
+
+    const siblingShaderResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-stream&artifactId=${htmlStage.artifactId}&asset=assets/shader.wgsl`,
+      ),
+    )
+    expect(siblingShaderResp.status).toBe(200)
+    expect(siblingShaderResp.headers.get('Content-Type')).toContain('text/plain')
+    await siblingShaderResp.text()
+
+    const glbResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-stream&artifactId=${glbStage.artifactId}`,
+      ),
+    )
+    expect(glbResp.status).toBe(200)
+    expect(glbResp.headers.get('Content-Type')).toBe('model/gltf-binary')
+    await glbResp.arrayBuffer()
+  })
+
+  it('blocks traversal, symlinks, and disallowed MIME types with 403, and falls back to workspaceRoot on kill or returns 410', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-stage-sec-'))
+    const ws = join(root, 'ws')
+    const outside = join(root, 'outside')
+    mkdirSync(ws, { recursive: true })
+    mkdirSync(outside, { recursive: true })
+    dirs.push(root)
+    writeFileSync(join(outside, 'secret.txt'), 'top-secret')
+    writeFileSync(join(outside, 'secret.png'), 'png-secret')
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, ws)
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'share',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootSession = mock.createMockAgent('root-stage-sec')
+    await mock.commands.get('swarmit')!.handler({
+      commandId: 'cmd-stage-sec' as never,
+      agent: rootSession.agent,
+      rawInput: 'verify stage content containment and kill fallback',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const rootExec = {
+      agent: rootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    await rootSession.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: 'isolated', brief: 'build in share workspace' }, rootExec)
+
+    const workerHandle = mock.agents.get(mock.activations[0]!.childId!)!
+    const workerExec = {
+      agent: workerHandle.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    const workerWs = ctx.agySwarm.getSwarm('root-stage-sec')!.board.member('isolated')!.workspace!
+      .path
+    mkdirSync(join(workerWs, 'dist'), { recursive: true })
+    writeFileSync(join(workerWs, 'dist', 'page.html'), '<p>from share</p>')
+    writeFileSync(join(workerWs, 'dist', 'merged.png'), 'share-png')
+    writeFileSync(join(workerWs, 'dist', 'unmerged.png'), 'only-in-share')
+    writeFileSync(join(workerWs, 'dist', 'secret.env'), 'TOKEN=123')
+    symlinkSync(join(outside, 'secret.png'), join(workerWs, 'dist', 'escape.png'))
+    symlinkSync(join(outside, 'missing-target.png'), join(workerWs, 'dist', 'dangling.png'))
+    symlinkSync(outside, join(workerWs, 'dist', 'linkdir'))
+
+    const htmlStage = (await workerHandle.tools
+      .get('stage_artifact')!
+      .execute({ path: 'dist/page.html', title: 'Page' }, workerExec)) as {
+      readonly artifactId: string
+    }
+    const mergedStage = (await workerHandle.tools
+      .get('stage_artifact')!
+      .execute({ path: 'dist/merged.png', title: 'Merged' }, workerExec)) as {
+      readonly artifactId: string
+    }
+    const unmergedStage = (await workerHandle.tools
+      .get('stage_artifact')!
+      .execute({ path: 'dist/unmerged.png', title: 'Unmerged' }, workerExec)) as {
+      readonly artifactId: string
+    }
+
+    const contentRoute = mock.routes.get('/api/agy-swarm/stage/content')!
+
+    const liveHtmlResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-sec&artifactId=${htmlStage.artifactId}`,
+      ),
+    )
+    expect(liveHtmlResp.status).toBe(200)
+    expect(await liveHtmlResp.text()).toBe('<p>from share</p>')
+
+    for (const badAsset of [
+      '../outside/secret.txt',
+      'sub/../../secret.txt',
+      '/etc/passwd',
+      'C:\\secret.txt',
+      'https://evil.example.com/a.js',
+      'file:///etc/passwd',
+      'escape.png',
+      'dangling.png',
+      'linkdir/secret.png',
+      'linkdir/absent.png',
+      'a\0b.png',
+      'secret.env',
+      'missing.ts',
+      'missing.sh',
+    ]) {
+      const resp = await contentRoute.fetch(
+        new Request(
+          `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-sec&artifactId=${htmlStage.artifactId}&asset=${encodeURIComponent(badAsset)}`,
+        ),
+      )
+      expect(resp.status, badAsset).toBe(403)
+    }
+
+    const missingAllowedResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-sec&artifactId=${htmlStage.artifactId}&asset=does-not-exist.png`,
+      ),
+    )
+    expect(missingAllowedResp.status).toBe(404)
+
+    mkdirSync(join(ws, 'dist'), { recursive: true })
+    writeFileSync(join(ws, 'dist', 'merged.png'), 'root-merged-png')
+    writeFileSync(join(ws, 'dist', 'page.html'), '<p>merged page</p>')
+
+    await rootSession.tools.get('swarm')!.execute({ action: 'kill', name: 'isolated' }, rootExec)
+
+    const mergedFallbackResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-sec&artifactId=${mergedStage.artifactId}`,
+      ),
+    )
+    expect(mergedFallbackResp.status).toBe(200)
+    expect(await mergedFallbackResp.text()).toBe('root-merged-png')
+
+    const mergedMissingAssetResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-sec&artifactId=${htmlStage.artifactId}&asset=absent.png`,
+      ),
+    )
+    expect(mergedMissingAssetResp.status).toBe(404)
+
+    const unmergedGoneResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-sec&artifactId=${unmergedStage.artifactId}`,
+      ),
+    )
+    expect(unmergedGoneResp.status).toBe(410)
+
+    const stageSnapResp = await mock.routes
+      .get('/api/agy-swarm/stage')!
+      .fetch(new Request('http://localhost/api/agy-swarm/stage?swarmId=root-stage-sec'))
+    const stageSnap = (await stageSnapResp.json()) as StageSnapshot
+    expect(
+      stageSnap.artifacts.find((a) => a.id === mergedStage.artifactId)?.workspaceReleased,
+    ).toBe(false)
+    expect(
+      stageSnap.artifacts.find((a) => a.id === unmergedStage.artifactId)?.workspaceReleased,
+    ).toBe(true)
+
+    await rootSession.tools
+      .get('swarm')!
+      .execute(
+        { action: 'add', name: 'vanished', brief: 'share dir vanishes before kill' },
+        rootExec,
+      )
+    const vanishedHandle = mock.agents.get(mock.activations[1]!.childId!)!
+    const vanishedExec = {
+      agent: vanishedHandle.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    const vanishedWs = ctx.agySwarm.getSwarm('root-stage-sec')!.board.member('vanished')!.workspace!
+      .path
+    mkdirSync(join(vanishedWs, 'dist'), { recursive: true })
+    writeFileSync(join(vanishedWs, 'dist', 'vanished.png'), 'gone-soon')
+    const vanishedStage = (await vanishedHandle.tools
+      .get('stage_artifact')!
+      .execute({ path: 'dist/vanished.png', title: 'Vanished' }, vanishedExec)) as {
+      readonly artifactId: string
+    }
+    rmSync(vanishedWs, { recursive: true, force: true })
+    writeFileSync(join(ws, 'dist', 'vanished.png'), 'root-vanished-fallback')
+    const vanishedFallbackResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-sec&artifactId=${vanishedStage.artifactId}`,
+      ),
+    )
+    expect(vanishedFallbackResp.status).toBe(200)
+    expect(await vanishedFallbackResp.text()).toBe('root-vanished-fallback')
+
+    await rootSession.tools
+      .get('swarm')!
+      .execute(
+        { action: 'add', name: 'docmaker', workspace: 'inherit', brief: 'stage docs and models' },
+        rootExec,
+      )
+    const docHandle = mock.agents.get(mock.activations[2]!.childId!)!
+    const docExec = {
+      agent: docHandle.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+
+    writeFileSync(join(ws, 'dist', 'report.pdf'), '%PDF-1.4\n%%EOF\n')
+    writeFileSync(join(ws, 'dist', 'guide.md'), '# Guide\n')
+    writeFileSync(join(ws, 'dist', 'data.tsv'), 'col1\tcol2\n1\t2\n')
+    writeFileSync(join(ws, 'dist', 'arch.mmd'), 'graph LR\nA-->B\n')
+    writeFileSync(join(ws, 'dist', 'part.stl'), 'solid p\nendsolid p\n')
+
+    const pdfStage = (await docHandle.tools
+      .get('stage_artifact')!
+      .execute({ path: 'dist/report.pdf', title: 'PDF Report' }, docExec)) as {
+      readonly artifactId: string
+    }
+    const mdStage = (await docHandle.tools
+      .get('stage_artifact')!
+      .execute({ path: 'dist/guide.md', title: 'Guide' }, docExec)) as {
+      readonly artifactId: string
+    }
+    const tsvStage = (await docHandle.tools
+      .get('stage_artifact')!
+      .execute({ path: 'dist/data.tsv', title: 'TSV' }, docExec)) as {
+      readonly artifactId: string
+    }
+    const stlStage = (await docHandle.tools
+      .get('stage_artifact')!
+      .execute({ path: 'dist/part.stl', title: 'STL' }, docExec)) as {
+      readonly artifactId: string
+    }
+
+    const pdfResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-sec&artifactId=${pdfStage.artifactId}`,
+      ),
+    )
+    expect(pdfResp.status).toBe(200)
+    expect(pdfResp.headers.get('content-type')).toBe('application/pdf')
+    expect(pdfResp.headers.get('content-disposition')).toBe('inline')
+    expect(pdfResp.headers.get('content-security-policy')).toBe(
+      "default-src 'none'; object-src 'self'; frame-ancestors 'self'",
+    )
+
+    const mdResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-sec&artifactId=${mdStage.artifactId}`,
+      ),
+    )
+    expect(mdResp.status).toBe(200)
+    expect(mdResp.headers.get('content-type')).toBe('text/markdown; charset=utf-8')
+
+    const tsvResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-sec&artifactId=${tsvStage.artifactId}`,
+      ),
+    )
+    expect(tsvResp.status).toBe(200)
+    expect(tsvResp.headers.get('content-type')).toBe('text/tab-separated-values; charset=utf-8')
+
+    const stlResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-sec&artifactId=${stlStage.artifactId}`,
+      ),
+    )
+    expect(stlResp.status).toBe(200)
+    expect(stlResp.headers.get('content-type')).toBe('model/stl')
+  })
+
+  it('serves cold-start stage content after host restart when process.cwd differs from workspaceRoot (including legacy runtime.json)', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-cold-stage-'))
+    const ws = join(root, 'project-ws')
+    const otherCwd = join(root, 'other-ws')
+    const dataDir = join(root, 'data')
+    mkdirSync(join(ws, 'preview'), { recursive: true })
+    mkdirSync(otherCwd, { recursive: true })
+    dirs.push(root)
+
+    const ctx1 = new Context()
+    contexts.push(ctx1)
+    const mock1 = createMockHarness(ctx1, ws)
+    await ctx1.plugin(hostPlugin, {
+      enabled: true,
+      dataDir,
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx1.plugin(toolsPlugin)
+    await ctx1.plugin(commandsPlugin)
+
+    const rootSession = mock1.createMockAgent('root-cold-stage')
+    await mock1.commands.get('swarmit')!.handler({
+      commandId: 'cmd-cold-stage' as never,
+      agent: rootSession.agent,
+      rawInput: 'build cold stage visuals',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const rootExec = {
+      agent: rootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    await rootSession.tools
+      .get('swarm')!
+      .execute(
+        { action: 'add', name: 'designer', brief: 'stage inherit asset', workspace: 'inherit' },
+        rootExec,
+      )
+    await rootSession.tools
+      .get('swarm')!
+      .execute(
+        { action: 'add', name: 'webgl', brief: 'stage share asset', workspace: 'share' },
+        rootExec,
+      )
+
+    const designerHandle = mock1.agents.get(mock1.activations[0]!.childId!)!
+    const designerExec = {
+      agent: designerHandle.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    writeFileSync(
+      join(ws, 'preview', 'hero.svg'),
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"></svg>',
+      'utf8',
+    )
+    const heroStage = (await designerHandle.tools
+      .get('stage_artifact')!
+      .execute({ path: 'preview/hero.svg', title: 'Hero' }, designerExec)) as {
+      readonly artifactId: string
+    }
+
+    const webglHandle = mock1.agents.get(mock1.activations[1]!.childId!)!
+    const webglExec = {
+      agent: webglHandle.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    const webglWs = ctx1.agySwarm.getSwarm('root-cold-stage')!.board.member('webgl')!.workspace!
+      .path
+    mkdirSync(join(webglWs, 'preview'), { recursive: true })
+    writeFileSync(join(webglWs, 'preview', 'merged.html'), '<h1>Merged Live</h1>', 'utf8')
+    writeFileSync(join(webglWs, 'preview', 'unmerged.html'), '<h1>Unmerged</h1>', 'utf8')
+    const mergedStage = (await webglHandle.tools
+      .get('stage_artifact')!
+      .execute({ path: 'preview/merged.html', title: 'Merged' }, webglExec)) as {
+      readonly artifactId: string
+    }
+    const unmergedStage = (await webglHandle.tools
+      .get('stage_artifact')!
+      .execute({ path: 'preview/unmerged.html', title: 'Unmerged' }, webglExec)) as {
+      readonly artifactId: string
+    }
+
+    writeFileSync(join(ws, 'preview', 'merged.html'), '<h1>Merged Root</h1>', 'utf8')
+    await rootSession.tools.get('swarm')!.execute({ action: 'kill', name: 'webgl' }, rootExec)
+
+    await ctx1.fiber.dispose()
+
+    const stageJsonPath = join(dataDir, 'root-cold-stage', 'stage.json')
+    const rawStageJson = JSON.parse(readFileSync(stageJsonPath, 'utf8')) as {
+      readonly version: number
+      readonly artifacts: Array<Record<string, unknown>>
+    }
+    const forcedStaleStage = JSON.stringify(
+      {
+        version: rawStageJson.version,
+        artifacts: rawStageJson.artifacts.map((item) => ({ ...item, workspaceReleased: false })),
+      },
+      null,
+      2,
+    )
+    writeFileSync(stageJsonPath, forcedStaleStage, 'utf8')
+
+    const runtimeJsonPath = join(dataDir, 'root-cold-stage', 'runtime.json')
+    const rawRuntime = JSON.parse(readFileSync(runtimeJsonPath, 'utf8')) as Record<string, unknown>
+    const { workspace_root: _omitted, ...legacyRuntime } = rawRuntime
+    void _omitted
+    writeFileSync(runtimeJsonPath, JSON.stringify(legacyRuntime, null, 2), 'utf8')
+
+    const ctx2 = new Context()
+    contexts.push(ctx2)
+    const mock2 = createMockHarness(ctx2, otherCwd)
+    await ctx2.plugin(hostPlugin, {
+      enabled: true,
+      dataDir,
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx2.plugin(commandsPlugin)
+
+    const stageRoute = mock2.routes.get('/api/agy-swarm/stage')!
+    const contentRoute = mock2.routes.get('/api/agy-swarm/stage/content')!
+
+    const coldStageResp = await stageRoute.fetch(
+      new Request('http://localhost/api/agy-swarm/stage?swarmId=root-cold-stage'),
+    )
+    expect(coldStageResp.status).toBe(200)
+    const coldStageJson = (await coldStageResp.json()) as StageSnapshot
+    expect(
+      coldStageJson.artifacts.find((a) => a.id === heroStage.artifactId)?.workspaceReleased,
+    ).toBe(false)
+    expect(
+      coldStageJson.artifacts.find((a) => a.id === mergedStage.artifactId)?.workspaceReleased,
+    ).toBe(false)
+    expect(
+      coldStageJson.artifacts.find((a) => a.id === unmergedStage.artifactId)?.workspaceReleased,
+    ).toBe(true)
+
+    const coldHeroResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-cold-stage&artifactId=${heroStage.artifactId}`,
+      ),
+    )
+    expect(coldHeroResp.status).toBe(200)
+    expect(await coldHeroResp.text()).toContain('<svg')
+
+    const coldMergedResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-cold-stage&artifactId=${mergedStage.artifactId}`,
+      ),
+    )
+    expect(coldMergedResp.status).toBe(200)
+    expect(await coldMergedResp.text()).toBe('<h1>Merged Root</h1>')
+
+    const coldUnmergedResp = await contentRoute.fetch(
+      new Request(
+        `http://localhost/api/agy-swarm/stage/content?swarmId=root-cold-stage&artifactId=${unmergedStage.artifactId}`,
+      ),
+    )
+    expect(coldUnmergedResp.status).toBe(410)
+    expect(readFileSync(stageJsonPath, 'utf8')).toBe(forcedStaleStage)
   })
 
   it('rejects /beat and /swarmit from spawned worker sessions and re-attaches tools on cold resume', async () => {
@@ -7762,6 +8566,7 @@ describe('host package', () => {
     const alphaId = mock.activations[0]!.childId!
     const alphaHandle = mock.agents.get(alphaId)!
     expect([...SWARM_TOOL_NAMES].every((tool) => alphaHandle.tools.has(tool))).toBe(true)
+
     await rootSession.tools
       .get('post_message')!
       .execute({ text: '@alpha unread mention' }, rootExec)
@@ -7792,6 +8597,16 @@ describe('host package', () => {
       } as unknown as ToolRunContext)
     expect(parkedRes).toMatchObject({ ok: true, parked: true })
     expect(parkedConclude).toHaveBeenCalledTimes(1)
+
+    await swarmTool.execute({ action: 'add', name: 'monitor', brief: 'watch swarm' }, rootExec)
+    const monitorId = mock.activations[1]!.childId!
+    const monitorHandle = mock.agents.get(monitorId)!
+    expect(monitorHandle.tools.has('stage_artifact')).toBe(false)
+
+    await swarmTool.execute({ action: 'add', name: 'narrator', brief: 'write overview' }, rootExec)
+    const narratorId = mock.activations[2]!.childId!
+    const narratorHandle = mock.agents.get(narratorId)!
+    expect(narratorHandle.tools.has('stage_artifact')).toBe(false)
   })
 
   it('operates via narrow DshAdapterRuntime callbacks without attachOrchestrator across standalone stop, cold resume, and narrator overview', async () => {
@@ -8174,7 +8989,11 @@ describe('host package', () => {
       const readTool = handle.tools.get('read_board')!
       expect(memberSwarm.parameters).toHaveProperty(
         'properties.action.enum',
-        SWARM_ACTION_NAMES.filter((action) => action !== 'channel'),
+        SWARM_ACTION_NAMES.filter(
+          (action) =>
+            action !== 'channel' &&
+            (handle === rootSession || !['interrupt', 'resume'].includes(action)),
+        ),
       )
       expect(memberSwarm.parameters).not.toHaveProperty('properties.channels')
       expect(memberSwarm.parameters).not.toHaveProperty('properties.op')
@@ -9434,6 +10253,8 @@ describe('host package', () => {
       '/api/agy-swarm/graph',
       '/api/agy-swarm/messages',
       '/api/agy-swarm/snapshot',
+      '/api/agy-swarm/stage',
+      '/api/agy-swarm/stage/content',
       '/api/agy-swarm/view',
     ])
     for (const [path, route] of mock.routes) {
@@ -9877,5 +10698,301 @@ describe('host package', () => {
         .filter((entry) => entry.sessionId === noWdWorkerId)
         .map((entry) => entry.directory),
     ).toEqual([realpathSync.native(noWdWsPath)])
+  })
+
+  it('exposes optional role-scoped suggest_prompt parameter on swarm_wait and post_message exclusively for coordinator', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-tool-schema-'))
+    const ws = join(root, 'ws')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, ws)
+
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(root, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootSession = mock.createMockAgent('sess-tool-schema')
+    const parsed = parseCommand('/swarmit inspect tool schemas')!
+    await mock.commands.get('swarmit')!.handler({
+      commandId: 'cmd-tool-schema' as never,
+      agent: rootSession.agent,
+      rawInput: parsed.rawInput,
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const execCtx = {
+      agent: rootSession.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    for (const statusListener of rootSession.statusListeners) {
+      statusListener({ agent: rootSession.agent, status: 'running' })
+    }
+    const swarmTool = rootSession.tools.get('swarm')!
+    await swarmTool.execute({ action: 'add', name: 'worker-a', brief: 'slice' }, execCtx)
+    await swarmTool.execute({ action: 'add', name: 'monitor', brief: 'watch stalls' }, execCtx)
+    await swarmTool.execute({ action: 'add', name: 'narrator', brief: 'summarize' }, execCtx)
+
+    for (const listener of rootSession.stopListeners) {
+      await listener({ agent: rootSession.agent, turn: 1, signal: new AbortController().signal })
+    }
+    for (const statusListener of rootSession.statusListeners) {
+      statusListener({ agent: rootSession.agent, status: 'running' })
+    }
+
+    const coordWait = rootSession.tools.get('swarm_wait')!
+    const coordPost = rootSession.tools.get('post_message')!
+    const coordRead = rootSession.tools.get('read_board')!
+    expect(coordWait.parameters).toHaveProperty('properties.suggest_prompt.type', 'string')
+    expect(coordPost.parameters).toHaveProperty('properties.suggest_prompt.type', 'string')
+    expect(coordWait.parameters?.['required']).not.toContain('suggest_prompt')
+    expect(coordPost.parameters?.['required']).not.toContain('suggest_prompt')
+    expect(swarmTool.parameters).not.toHaveProperty('properties.suggest_prompt')
+    expect(coordRead.parameters).not.toHaveProperty('properties.suggest_prompt')
+
+    for (const activation of mock.activations) {
+      const handle = mock.agents.get(activation.childId!)!
+      for (const toolName of ['swarm', 'post_message', 'read_board', 'swarm_wait'] as const) {
+        const tool = handle.tools.get(toolName)
+        if (tool !== undefined) {
+          expect(tool.parameters, `${activation.name}:${toolName}`).not.toHaveProperty(
+            'properties.suggest_prompt',
+          )
+        }
+      }
+    }
+  })
+
+  it('persists and projects coordinator suggest_prompt across Park, [done], restart, and /swarmit Reopen while rejecting non-coordinator mutations', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-suggest-proj-'))
+    const ws = join(root, 'ws')
+    const dataDir = join(root, 'data')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx1 = new Context()
+    contexts.push(ctx1)
+    const mock1 = createMockHarness(ctx1, ws)
+
+    await ctx1.plugin(hostPlugin, {
+      enabled: true,
+      dataDir,
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx1.plugin(toolsPlugin)
+    await ctx1.plugin(commandsPlugin)
+
+    const root1 = mock1.createMockAgent('sess-suggest-proj')
+    const parsed1 = parseCommand('/swarmit ship feature')!
+    await mock1.commands.get('swarmit')!.handler({
+      commandId: 'cmd-suggest-1' as never,
+      agent: root1.agent,
+      rawInput: parsed1.rawInput,
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const execRoot1 = {
+      agent: root1.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    for (const listener of root1.statusListeners) {
+      listener({ agent: root1.agent, status: 'running' })
+    }
+    await root1.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: 'worker-1', brief: 'implement core' }, execRoot1)
+    await root1.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: 'monitor', brief: 'watch stalls' }, execRoot1)
+
+    for (const listener of root1.stopListeners) {
+      await listener({ agent: root1.agent, turn: 1, signal: new AbortController().signal })
+    }
+    for (const listener of root1.statusListeners) {
+      listener({ agent: root1.agent, status: 'running' })
+    }
+
+    const readFoldedProjection = (session: MockAgentHandle, harness: typeof mock1) => {
+      const def = harness.projections.get('agySwarm')!
+      let state = def.init(session.agent.session.header, 0 as never)
+      for (const event of session.agent.session.snapshotEvents()) {
+        state = def.apply(state, event)
+      }
+      return state as {
+        readonly finished?: boolean
+        readonly head?: number
+        readonly prompt_suggestion?: {
+          readonly text: string
+          readonly seq: number
+          readonly updatedAt?: string
+        } | null
+      } | null
+    }
+
+    expect(readFoldedProjection(root1, mock1)?.prompt_suggestion).toBeUndefined()
+
+    const workerId = mock1.activations[0]!.childId!
+    const workerHandle = mock1.agents.get(workerId)!
+    const monitorId = mock1.activations[1]!.childId!
+    const monitorHandle = mock1.agents.get(monitorId)!
+    const execWorker = {
+      agent: workerHandle.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    const execMonitor = {
+      agent: monitorHandle.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+
+    await expect(
+      workerHandle.tools
+        .get('post_message')!
+        .execute({ text: 'worker attempt', suggest_prompt: 'Hijack composer' }, execWorker),
+    ).rejects.toThrow(/coordinator/i)
+    await expect(
+      monitorHandle.tools
+        .get('swarm_wait')!
+        .execute({ since: 2, mentions_only: true, suggest_prompt: 'Monitor hijack' }, execMonitor),
+    ).rejects.toThrow(/coordinator/i)
+    expect(readFoldedProjection(root1, mock1)?.prompt_suggestion).toBeUndefined()
+
+    await root1.tools.get('read_board')!.execute({ since: 0 }, execRoot1)
+
+    await root1.tools.get('swarm_wait')!.execute(
+      {
+        since: ctx1.agySwarm.getSwarm('sess-suggest-proj')!.board.head,
+        mentions_only: true,
+        suggest_prompt: '   Check   @worker-1\nprogress   and   coverage   ',
+      },
+      execRoot1,
+    )
+    const afterPark = readFoldedProjection(root1, mock1)
+    expect(afterPark?.prompt_suggestion).toMatchObject({
+      text: 'Check @worker-1 progress and coverage',
+      seq: 2,
+    })
+    expect(typeof afterPark?.prompt_suggestion?.updatedAt).toBe('string')
+
+    const membersDisk = JSON.parse(
+      readFileSync(join(dataDir, 'sess-suggest-proj', 'members.json'), 'utf8'),
+    ) as { readonly members: Record<string, Record<string, unknown>> }
+    expect(Object.keys(membersDisk.members['coordinator'] ?? {})).toHaveLength(15)
+    expect(
+      ctx1.agySwarm.getBoard('sess-suggest-proj')?.projectionSummary().prompt_suggestion,
+    ).toMatchObject({
+      text: 'Check @worker-1 progress and coverage',
+      seq: 2,
+    })
+
+    await ctx1.fiber.dispose()
+
+    const ctx2 = new Context()
+    contexts.push(ctx2)
+    const mock2 = createMockHarness(ctx2, ws)
+    await ctx2.plugin(hostPlugin, {
+      enabled: true,
+      dataDir,
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx2.plugin(toolsPlugin)
+    await ctx2.plugin(commandsPlugin)
+
+    const readOnlyAfterRestart = ctx2.agySwarm.getBoard('sess-suggest-proj')!
+    expect(readOnlyAfterRestart.projectionSummary().prompt_suggestion).toMatchObject({
+      text: 'Check @worker-1 progress and coverage',
+      seq: 2,
+    })
+
+    await ctx2.agents.resume({ resumeSessionId: 'sess-suggest-proj' as SessionId })
+    const root2 = mock2.agents.get('sess-suggest-proj')!
+    const orch2 = ctx2.agySwarm.getSwarm('sess-suggest-proj')!
+    expect(orch2.board.projectionSummary().prompt_suggestion).toMatchObject({
+      text: 'Check @worker-1 progress and coverage',
+      seq: 2,
+    })
+
+    const execRoot2 = {
+      agent: root2.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    for (const listener of root2.statusListeners) {
+      listener({ agent: root2.agent, status: 'running' })
+    }
+    await root2.tools.get('post_message')!.execute(
+      {
+        text: '[done] Feature ready.',
+        suggest_prompt: `Verify ${'x'.repeat(260)}`,
+      },
+      execRoot2,
+    )
+    const afterDone = readFoldedProjection(root2, mock2)
+    expect(afterDone?.finished).toBe(true)
+    expect(afterDone?.prompt_suggestion).toMatchObject({
+      text: `Verify ${'x'.repeat(233)}`,
+      seq: 3,
+    })
+    expect(typeof afterDone?.prompt_suggestion?.updatedAt).toBe('string')
+
+    const reopenCmd = parseCommand('/swarmit add follow-up tests')!
+    await mock2.commands.get('swarmit')!.handler({
+      commandId: 'cmd-suggest-reopen' as never,
+      agent: root2.agent,
+      rawInput: reopenCmd.rawInput,
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+
+    const afterReopen = readFoldedProjection(root2, mock2)
+    expect(afterReopen?.finished).toBe(false)
+    expect(afterReopen?.prompt_suggestion).toBeUndefined()
+
+    await root2.tools
+      .get('post_message')!
+      .execute({ text: '@worker-1 add regression test', suggest_prompt: '   \n  ' }, execRoot2)
+    expect(readFoldedProjection(root2, mock2)?.prompt_suggestion).toBeUndefined()
+
+    await vi.waitFor(() => {
+      expect(mock2.agents.get(workerId)).toBeDefined()
+    })
+    const worker2 = mock2.agents.get(workerId)!
+    await worker2.tools.get('read_board')!.execute({ since: 0 }, {
+      agent: worker2.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext)
+
+    await root2.tools.get('swarm_wait')!.execute(
+      {
+        since: orch2.board.head,
+        mentions_only: true,
+        suggest_prompt: 'Run final check suite',
+      },
+      execRoot2,
+    )
+    expect(readFoldedProjection(root2, mock2)?.prompt_suggestion).toMatchObject({
+      text: 'Run final check suite',
+      seq: orch2.board.head,
+    })
+
+    await root2.tools.get('post_message')!.execute({ text: '[done] All tests green.' }, execRoot2)
+    const doneWithoutSuggestion = readFoldedProjection(root2, mock2)
+    expect(doneWithoutSuggestion?.finished).toBe(true)
+    expect(doneWithoutSuggestion?.prompt_suggestion).toBeUndefined()
   })
 })

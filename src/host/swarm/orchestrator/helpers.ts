@@ -2,19 +2,23 @@ import type { Board } from '@host/board'
 import {
   deriveMemberState,
   isAuxiliaryMember,
+  isCoordinatorMember,
   matchGroupMembers,
   parseMentions,
   resolveEffectiveRole,
   SWARM_PLUGIN_CONFIG_DEFAULTS,
+  SWARM_SILENT_USER_WAIT_REMINDER,
+  SWARM_SILENT_USER_WAIT_REMINDER_MARKER,
   type SwarmMemberRecord,
   type SwarmMemberRole,
   type SwarmModelDescriptor,
   type SwarmPromptVariant,
   type SwarmWorkspaceMode,
 } from '@shared'
-import type { WakeLogger } from '@host/wake'
+import type { WakeEngine, WakeLogger } from '@host/wake'
 import { DEFAULT_PROMPT_CAPABILITIES, type PromptCapabilities } from '@shared/prompts'
 import type { SwarmAgentAdapter } from '../adapter.ts'
+import type { SwarmWaitDeferredResult } from './tool-outcomes.ts'
 
 export interface SwarmOrchestratorOptions {
   readonly dir: string
@@ -26,6 +30,7 @@ export interface SwarmOrchestratorOptions {
   readonly getMaxLiveWorkers?: () => number
   readonly monitorIntervalMs?: number
   readonly coordinatorCoalesceMs?: number
+  readonly stageWatchDebounceMs?: number
   readonly openBoardCommand?: string
   readonly channels?: boolean
   readonly variant?: SwarmPromptVariant
@@ -194,6 +199,8 @@ export function expandKillMemberTargets(board: Board, rawName: string): readonly
 
 export function isSwarmStalledForMonitor(members: readonly SwarmMemberRecord[]): boolean {
   const nonAuxiliary = members.filter((member) => !member.killed && !isAuxiliaryMember(member))
+  const owners = nonAuxiliary.filter((member) => !isCoordinatorMember(member))
+  if (owners.length && owners.every((member) => member.manual_pause)) return false
   return (
     nonAuxiliary.length > 0 &&
     nonAuxiliary.every((member) => {
@@ -316,4 +323,50 @@ export function resolveWorkerPromptChannels(
     }
   }
   return { channels: active }
+}
+
+export function collectUnreadMentionWarning(
+  board: Board,
+  wake: WakeEngine,
+  actor: SwarmMemberRecord,
+  postedSeq: number,
+): string | null {
+  const current = board.member(actor.name) ?? actor
+  if (current.last_read_seq >= postedSeq) {
+    return null
+  }
+  const firstUnread = wake.unreadMentions(current).find((msg) => msg.seq < postedSeq)
+  if (firstUnread === undefined) {
+    return null
+  }
+  return `Unread #${String(firstUnread.seq)} calls on you. Call read_board with since=${String(current.last_read_seq)} and no filters to catch up.`
+}
+
+export function buildDeferredWaitResult(): SwarmWaitDeferredResult {
+  return {
+    ok: true as const,
+    parked: false as const,
+    deferred: true as const,
+    reminder: SWARM_SILENT_USER_WAIT_REMINDER,
+    text: SWARM_SILENT_USER_WAIT_REMINDER,
+    marker: SWARM_SILENT_USER_WAIT_REMINDER_MARKER,
+    note: SWARM_SILENT_USER_WAIT_REMINDER,
+  }
+}
+
+export function recordMemberTurnEnd(
+  board: Board,
+  closed: boolean,
+  memberName: string,
+  lastTurnEnd: number,
+): void {
+  if (closed || !Number.isSafeInteger(lastTurnEnd) || lastTurnEnd < 0) {
+    return
+  }
+  const existing = board.member(memberName)
+  if (existing === null) return
+  if (existing.dsh_last_turn_end !== undefined && lastTurnEnd <= existing.dsh_last_turn_end) {
+    return
+  }
+  board.updateMemberMetadata(memberName, { dsh_last_turn_end: lastTurnEnd })
 }

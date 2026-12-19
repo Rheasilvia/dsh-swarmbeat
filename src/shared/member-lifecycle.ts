@@ -2,6 +2,7 @@ import { SWARM_MEMBER_PHASES } from './constants.ts'
 import { getRoleCapabilities } from './role-policy.ts'
 import type {
   ForkSourceState,
+  MemberManualPause,
   RuntimeMemberRecord,
   SwarmMemberPhase,
   SwarmMemberRecord,
@@ -32,6 +33,7 @@ export function isLegacyInactiveStatus(raw: unknown): boolean {
 }
 
 export interface MemberLifecyclePatch {
+  readonly manual_pause?: MemberManualPause | null
   readonly status?: RuntimeMemberRecord['status']
   readonly phase?: SwarmMemberPhase
   readonly wake_mode?: SwarmWakeMode
@@ -47,6 +49,8 @@ export interface MemberLifecyclePatch {
 }
 
 export type MemberLifecycleTransition =
+  | { readonly type: 'hold'; readonly pause: MemberManualPause }
+  | { readonly type: 'release_hold' }
   | { readonly type: 'start_turn' }
   | { readonly type: 'park'; readonly since: number; readonly mentionsOnly: boolean }
   | { readonly type: 'block_park' }
@@ -61,7 +65,11 @@ export type MemberLifecycleTransition =
       readonly isSelf: boolean
       readonly head: number
     }
-  | { readonly type: 'stop'; readonly waitSince: number }
+  | {
+      readonly type: 'stop'
+      readonly waitSince: number
+      readonly clearManualPause?: boolean
+    }
   | { readonly type: 'kill' }
   | { readonly type: 'finish'; readonly waitSince: number }
   | { readonly type: 'reopen'; readonly model?: string }
@@ -81,6 +89,11 @@ export function applyMemberLifecycleTransition(
   if (member.killed && transition.type !== 'kill') {
     throw new Error(`member ${JSON.stringify(member.name)} has been killed`)
   }
+  if (
+    member.manual_pause &&
+    !['hold', 'release_hold', 'kill', 'stop', 'finish'].includes(transition.type)
+  )
+    return { patch: {}, unlockedBoardTools: false }
   const capabilities = getRoleCapabilities(member)
   switch (transition.type) {
     case 'start_turn': {
@@ -122,10 +135,12 @@ export function applyMemberLifecycleTransition(
         },
         unlockedBoardTools: false,
       }
+    case 'release_hold':
     case 'resume_working':
     case 'wake':
       return {
         patch: {
+          ...(transition.type === 'release_hold' ? { manual_pause: null } : {}),
           status: 'working',
           phase: 'running',
           wake_mode: 'working',
@@ -134,14 +149,16 @@ export function applyMemberLifecycleTransition(
         },
         unlockedBoardTools: false,
       }
+    case 'hold':
     case 'pause_quota':
       return {
         patch: {
+          ...(transition.type === 'hold' ? { manual_pause: transition.pause } : {}),
           status: 'waiting',
           phase: 'paused',
           paused: true,
           wake_mode: 'mentions',
-          wait_since: transition.waitSince,
+          wait_since: transition.type === 'hold' ? member.last_read_seq : transition.waitSince,
         },
         unlockedBoardTools: false,
       }
@@ -192,17 +209,19 @@ export function applyMemberLifecycleTransition(
     case 'stop':
       return {
         patch: {
+          ...(transition.clearManualPause && member.manual_pause ? { manual_pause: null } : {}),
           status: 'stopped',
           phase: 'stopped',
           wake_mode: 'mentions',
           wait_since: transition.waitSince,
-          paused: false,
+          paused: transition.clearManualPause ? false : Boolean(member.manual_pause),
         },
         unlockedBoardTools: false,
       }
     case 'kill':
       return {
         patch: {
+          ...(member.manual_pause ? { manual_pause: null } : {}),
           killed: true,
           status: 'stopped',
           phase: 'killed',
@@ -304,6 +323,8 @@ export function deriveForkSourceState(member: SwarmMemberRecord): ForkSourceStat
 }
 
 export function formatMemberParkedOn(member: SwarmMemberRecord | null | undefined): string {
+  if (member?.manual_pause)
+    return 'manual ' + member.manual_pause.state + ' (explicit resume required)'
   if (
     member === null ||
     member === undefined ||
@@ -317,7 +338,7 @@ export function formatMemberParkedOn(member: SwarmMemberRecord | null | undefine
 }
 
 export function isMemberWakeBlocked(member: SwarmMemberRecord, boardFinished: boolean): boolean {
-  if (member.killed || member.finished) return true
+  if (member.killed || member.finished || member.manual_pause) return true
   return boardFinished && !getRoleCapabilities(member).wakeableAfterFinish
 }
 

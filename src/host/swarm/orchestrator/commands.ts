@@ -2,6 +2,7 @@ import type { z } from 'zod'
 import type { Board } from '@host/board'
 import {
   getRoleCapabilities,
+  resolveEffectiveRole,
   SWARM_ACTION_NAMES,
   SWARM_TOOL_NAMES,
   type SwarmActionName,
@@ -17,6 +18,7 @@ import {
   parseCommandArgs,
   PostMessageArgsSchema,
   ReadBoardArgsSchema,
+  StageArtifactArgsSchema,
   SwarmActionEnvelopeSchema,
   SwarmActionNameSchema,
   SwarmAddArgsSchema,
@@ -28,7 +30,9 @@ import {
   SwarmTitleArgsSchema,
   SwarmWaitArgsSchema,
 } from './command-schemas.ts'
+import { MemberControlSchema, type MemberControl } from './member-control.ts'
 import type { SwarmLifecycle } from './lifecycle.ts'
+import { executeStageArtifact } from './stage-action.ts'
 import {
   executeBoardPost,
   executeChannelAction,
@@ -44,6 +48,7 @@ import type {
   SwarmModelToolOutcome,
   SwarmPostMessageToolOutcome,
   SwarmReadBoardToolOutcome,
+  SwarmStageArtifactToolOutcome,
   SwarmStatusToolOutcome,
   SwarmTitleToolOutcome,
   SwarmToolOutcome,
@@ -55,6 +60,7 @@ import type { SwarmAddOutcome } from './worker-spawn.ts'
 import type { WorkerSpawner } from './worker-spawner.ts'
 
 export interface CommandContext {
+  readonly memberControl: MemberControl
   readonly board: Board
   readonly wake: WakeEngine
   readonly workspaces: WorkspaceManager
@@ -97,6 +103,7 @@ async function runCommandSpec<TArgs, TResult extends CommandResult, TOutcome>(
   spec: BaseCommandSpec<TArgs, TResult, TOutcome>,
   finalize: (result: TResult, openBoard: string) => TOutcome,
 ): Promise<TOutcome> {
+  spec.authorize?.(actor)
   const parsed = spec.schema.safeParse(rawArgs)
   if (!parsed.success) {
     const reason = formatCommandValidationError(parsed.error)
@@ -105,7 +112,6 @@ async function runCommandSpec<TArgs, TResult extends CommandResult, TOutcome>(
     }
     throw new Error(reason)
   }
-  spec.authorize?.(actor)
   const result = await spec.execute(ctx, actor, parsed.data)
   const shouldEmit =
     typeof spec.mutatesState === 'function'
@@ -135,27 +141,18 @@ function defineOpenBoardCommand<TArgs, TResult extends { readonly ok: true }>(sp
     input: TArgs,
   ) => Promise<TResult> | TResult
 }): AnyCommandSpec<TResult & { readonly open_board: string }> {
-  const { mutatesState } = spec
+  const openSpec: BaseCommandSpec<TArgs, TResult, TResult & { readonly open_board: string }> = {
+    schema: spec.schema,
+    mutatesState: spec.mutatesState,
+    ...(spec.authorize !== undefined ? { authorize: spec.authorize } : {}),
+    execute: spec.execute,
+  }
   return {
     run: (ctx, actor, rawArgs) =>
-      runCommandSpec(
-        ctx,
-        actor,
-        rawArgs,
-        {
-          schema: spec.schema,
-          mutatesState:
-            typeof mutatesState === 'function'
-              ? (input, result) => mutatesState(input, result)
-              : mutatesState,
-          ...(spec.authorize !== undefined ? { authorize: spec.authorize } : {}),
-          execute: spec.execute,
-        },
-        (result, openBoard) => ({
-          ...result,
-          open_board: openBoard,
-        }),
-      ),
+      runCommandSpec(ctx, actor, rawArgs, openSpec, (result, openBoard) => ({
+        ...result,
+        open_board: openBoard,
+      })),
   }
 }
 
@@ -165,9 +162,17 @@ function isToolName(value: string): value is SwarmToolName {
   return SWARM_TOOL_NAME_SET.has(value)
 }
 
+const controlCommand = defineDirectCommand({
+  schema: MemberControlSchema,
+  mutatesState: true,
+  execute: (ctx, actor, input) => ctx.memberControl.execute(actor, input),
+})
+
 const SWARM_ACTION_COMMANDS: {
   readonly [K in SwarmActionName]: AnyCommandSpec<SwarmActionToolOutcome>
 } = {
+  interrupt: controlCommand,
+  resume: controlCommand,
   title: defineOpenBoardCommand({
     schema: SwarmTitleArgsSchema,
     mutatesState: true,
@@ -196,7 +201,7 @@ const SWARM_ACTION_COMMANDS: {
         !actor.boardToolsUnlocked &&
         actor.board_tools_unlock_pending === true
           ? {
-              note: 'Board tools (read_board, post_message, swarm_wait) remain locked until you end this turn. Stop calling tools and send a brief message to the user now so your next turn wakes with board tools unlocked.',
+              note: 'Board tools (read_board, post_message, swarm_wait, stage_artifact) remain locked until you end this turn. Stop calling tools and send a brief message to the user now so your next turn wakes with board tools unlocked.',
             }
           : {}),
       }
@@ -238,17 +243,10 @@ const SWARM_ACTION_COMMANDS: {
   kill: defineOpenBoardCommand({
     schema: SwarmKillArgsSchema,
     mutatesState: true,
-    execute: (ctx, actor, input) =>
-      executeKillMembers(
-        {
-          board: ctx.board,
-          workspaces: ctx.workspaces,
-          adapter: ctx.adapter,
-          stopMonitorTimer: ctx.stopMonitorTimer,
-        },
-        actor,
-        input,
-      ),
+    execute: (ctx, actor, input) => {
+      const { board, workspaces, adapter, stopMonitorTimer } = ctx
+      return executeKillMembers({ board, workspaces, adapter, stopMonitorTimer }, actor, input)
+    },
   }) satisfies AnyCommandSpec<SwarmKillToolOutcome>,
 
   model: defineOpenBoardCommand({
@@ -256,10 +254,7 @@ const SWARM_ACTION_COMMANDS: {
     mutatesState: true,
     execute: async (ctx, actor, input) => {
       const result = await executeSwitchModel(
-        {
-          board: ctx.board,
-          adapter: ctx.adapter,
-        },
+        { board: ctx.board, adapter: ctx.adapter },
         actor,
         input,
       )
@@ -285,7 +280,9 @@ const BOARD_TOOL_COMMANDS: {
     mutatesState: true,
     authorize: (actor) => {
       if (!getRoleCapabilities(actor).canPostMessage) {
-        throw new Error('narrator members are read-only on the board and cannot call post_message')
+        throw new Error(
+          'narrator members are read-only on the board and cannot call post_message; write updates to view.json and call swarm_wait instead',
+        )
       }
     },
     execute: (ctx, actor, input) => {
@@ -328,6 +325,18 @@ const BOARD_TOOL_COMMANDS: {
       !('deferred' in result && result.deferred === true),
     execute: (ctx, actor, input) => executeSwarmWait(ctx, actor, input),
   }) satisfies AnyCommandSpec<SwarmWaitToolOutcome>,
+
+  stage_artifact: defineDirectCommand({
+    schema: StageArtifactArgsSchema,
+    mutatesState: false,
+    authorize: (actor) => {
+      if (!getRoleCapabilities(actor).canStageArtifact) {
+        throw new Error(`${resolveEffectiveRole(actor)} members cannot call stage_artifact`)
+      }
+    },
+    execute: (ctx, actor, input) =>
+      executeStageArtifact({ board: ctx.board, workspaces: ctx.workspaces }, actor, input),
+  }) satisfies AnyCommandSpec<SwarmStageArtifactToolOutcome>,
 }
 
 export async function dispatchToolCommand<T extends SwarmToolName>(
@@ -352,6 +361,7 @@ export async function dispatchToolCommand(
     throw new Error(`unknown tool: ${JSON.stringify(toolName)}`)
   }
   const member = ctx.board.member(memberName)
+  if (member?.manual_pause) throw new Error('Manually paused member cannot execute swarm tools.')
   if (member === null || member.killed) {
     throw new Error(`no active swarm member named ${JSON.stringify(memberName)}`)
   }
@@ -361,7 +371,7 @@ export async function dispatchToolCommand(
     !member.boardToolsUnlocked
   ) {
     throw new Error(
-      'post_message, read_board and swarm_wait are not available until your next turn; end your turn, and a post that names @coordinator wakes you.',
+      'post_message, read_board, swarm_wait and stage_artifact are not available until your next turn; end your turn, and a post that names @coordinator wakes you.',
     )
   }
   if (toolName === 'swarm') {

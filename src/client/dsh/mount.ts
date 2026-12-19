@@ -2,6 +2,7 @@ import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import { en, SWARM_LOCALE_NAMESPACE, zh } from '@client/domain/locales'
 import { createBoardSyncStore } from '@client/state/board-sync'
 import { createUiPreferencesStore } from '@client/state/preferences'
+import { createComposerBridge } from './composer-bridge.ts'
 import { createSwarmNavigation } from './navigation.ts'
 import { registerActivitySource } from './register-activity-source.ts'
 import { registerChatSlots } from './register-chat-slots.ts'
@@ -24,7 +25,8 @@ export function registerSwarmClientUi(ctx: ClientContext): void {
   ctx.effect(() => () => syncStore.dispose(), 'dsh-swarmbeat: board sync store')
   ctx.effect(() => () => uiPrefsStore.dispose(), 'dsh-swarmbeat: ui preferences store')
 
-  const navigation = createSwarmNavigation(ctx, syncStore)
+  const navigation = createSwarmNavigation(ctx, syncStore, uiPrefsStore)
+  const composerBridge = createComposerBridge()
   const settingsController = createSwarmSettingsController(ctx)
   ctx.effect(() => () => settingsController.dispose(), 'dsh-swarmbeat: settings controller')
 
@@ -32,6 +34,7 @@ export function registerSwarmClientUi(ctx: ClientContext): void {
     ctx,
     syncStore,
     uiPrefsStore,
+    composerBridge,
     t,
     openWorkerInTab: navigation.openWorkerInTab,
   })
@@ -45,7 +48,11 @@ export function registerSwarmClientUi(ctx: ClientContext): void {
     injectOpenBoard: navigation.injectOpenBoard,
     injectOpenSurface: navigation.injectOpenSurface,
     settingsController,
+    syncStore,
+    uiPrefsStore,
+    composerBridge,
     fallbackT: t,
+    onOpenBoardStage: navigation.openBoardStage,
   })
-  registerTurnSlots(ctx)
+  registerTurnSlots(ctx, syncStore)
 }

@@ -1,6 +1,6 @@
 {
   "name": "dsh-swarmbeat",
-  "version": "0.1.9",
+  "version": "0.2.0",
   "description": "SwarmBeat — multi-agent coordination with a shared message board for DeepSeek Harness",
   "type": "module",
   "sideEffects": [
@@ -80,6 +80,7 @@
     "docs/DETAIL.md",
     "docs/DETAIL.zh.md",
     "lib/index.js",
+    "lib/prompts.br",
     "lib/tools.js",
     "lib/commands.js",
     "lib/client.js",
@@ -162,6 +163,7 @@
     "@testing-library/react": "^16.3.3",
     "@testing-library/user-event": "^14.6.14",
     "@types/node": "^24.0.0",
+    "@types/papaparse": "^5.5.3",
     "@types/react": "~19.3.2",
     "@types/react-dom": "~19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
@@ -174,6 +176,7 @@
     "lint-staged": "^16.1.2",
     "oxlint": "1.81.0",
     "oxlint-tsgolint": "7.0.2001",
+    "papaparse": "^5.7.2",
     "playwright-core": "1.66.0",
     "prettier": "^3.6.2",
     "react": "~19.3.1",

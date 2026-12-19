@@ -1,7 +1,18 @@
 import { z } from 'zod'
-import { SWARM_MEMBER_ROLES, SWARM_MEMBER_STATES, SWARM_WORKSPACE_MODES } from './constants.ts'
+import {
+  MEMBER_MANUAL_PAUSE_STATES,
+  STAGE_ARTIFACT_KINDS,
+  STAGE_ARTIFACT_SOURCES,
+  SWARM_MEMBER_ROLES,
+  SWARM_MEMBER_STATES,
+  SWARM_PROMPT_SUGGESTION_MAX_CHARS,
+  SWARM_WORKSPACE_MODES,
+} from './constants.ts'
 import type {
   DecoratedBoardMessage,
+  MemberManualPause,
+  StageArtifactView,
+  StageSnapshot,
   SwarmChannelInfo,
   SwarmGraphEdge,
   SwarmGraphNode,
@@ -9,9 +20,13 @@ import type {
   SwarmLatestPostSummary,
   SwarmMemberView,
   SwarmProjectionSnapshot,
+  SwarmPromptSuggestionView,
   WorkspaceDescriptor,
 } from './types.ts'
 import { SwarmOverviewViewSchema, type SwarmOverviewView } from './view-schema.ts'
+import { normalizePromptSuggestionText } from './prompt-suggestion.ts'
+
+export { normalizePromptSuggestionText }
 
 export interface BoardMessagesResponse {
   readonly messages: readonly DecoratedBoardMessage[]
@@ -37,6 +52,7 @@ export type BoardOverviewResponse =
 export type SwarmSseFrame =
   | { readonly event: 'snapshot'; readonly data: SwarmProjectionSnapshot }
   | { readonly event: 'message'; readonly data: DecoratedBoardMessage }
+  | { readonly event: 'stage'; readonly data: StageSnapshot }
 
 export interface SwarmStateEventRecord {
   readonly type: 'plugin:agy-swarm/state'
@@ -63,6 +79,14 @@ export const WorkspaceDescriptorSchema: z.ZodType<WorkspaceDescriptor> = z
     }
   })
 
+export const MemberManualPauseSchema: z.ZodType<MemberManualPause> = z.object({
+  id: z.string().min(1),
+  session: z.string().min(1),
+  turn: z.number().int().nonnegative(),
+  state: z.enum(MEMBER_MANUAL_PAUSE_STATES),
+  brief: z.string(),
+})
+
 export const SwarmMemberViewSchema: z.ZodType<SwarmMemberView> = z
   .object({
     name: z.string(),
@@ -70,6 +94,7 @@ export const SwarmMemberViewSchema: z.ZodType<SwarmMemberView> = z
     state: z.enum(SWARM_MEMBER_STATES),
     status: z.enum(['starting', 'working', 'waiting', 'stopped']),
     paused: z.boolean(),
+    pauseState: z.enum(MEMBER_MANUAL_PAUSE_STATES).optional(),
     finished: z.boolean(),
     parked_on: z.string(),
     read: z.number(),
@@ -95,6 +120,7 @@ export const SwarmMemberViewSchema: z.ZodType<SwarmMemberView> = z
       state: value.state,
       status: value.status,
       paused: value.paused,
+      ...(value.pauseState ? { pauseState: value.pauseState } : {}),
       finished: value.finished,
       parked_on: value.parked_on,
       read: value.read,
@@ -145,11 +171,27 @@ export const SwarmLatestPostSummarySchema: z.ZodType<SwarmLatestPostSummary> = z
   preview: z.string(),
 })
 
+export const SwarmPromptSuggestionViewSchema: z.ZodType<SwarmPromptSuggestionView> = z
+  .object({
+    text: z.preprocess(
+      (value) => normalizePromptSuggestionText(value) ?? '',
+      z.string().min(1).max(SWARM_PROMPT_SUGGESTION_MAX_CHARS),
+    ),
+    seq: z.number().int().min(0),
+    updatedAt: z.string().min(1).optional(),
+  })
+  .transform((value): SwarmPromptSuggestionView => ({
+    text: value.text,
+    seq: value.seq,
+    ...(value.updatedAt !== undefined ? { updatedAt: value.updatedAt } : {}),
+  }))
+
 export const SwarmProjectionSnapshotSchema: z.ZodType<SwarmProjectionSnapshot> = z
   .object({
     swarmId: z.string(),
     title: z.string(),
     head: z.number(),
+    round_start_seq: z.number().int().min(0).optional(),
     finished: z.boolean(),
     counts: z.object({
       members: z.number(),
@@ -161,16 +203,21 @@ export const SwarmProjectionSnapshotSchema: z.ZodType<SwarmProjectionSnapshot> =
     members: z.array(SwarmMemberViewSchema),
     channels: z.array(SwarmChannelInfoSchema),
     latest_post: SwarmLatestPostSummarySchema.nullable().optional(),
+    prompt_suggestion: SwarmPromptSuggestionViewSchema.nullable().optional(),
   })
   .transform((value): SwarmProjectionSnapshot => ({
     swarmId: value.swarmId,
     title: value.title,
     head: value.head,
+    ...(value.round_start_seq !== undefined ? { round_start_seq: value.round_start_seq } : {}),
     finished: value.finished,
     counts: value.counts,
     members: value.members,
     channels: value.channels,
     ...(value.latest_post !== undefined ? { latest_post: value.latest_post } : {}),
+    ...(value.prompt_suggestion !== undefined
+      ? { prompt_suggestion: value.prompt_suggestion }
+      : {}),
   }))
 
 export const NullableSwarmProjectionSnapshotSchema: z.ZodType<SwarmProjectionSnapshot | null> =
@@ -250,6 +297,29 @@ export const BoardOverviewResponseSchema: z.ZodType<BoardOverviewResponse> = z.d
   ],
 )
 
+export const StageArtifactKindSchema = z.enum(STAGE_ARTIFACT_KINDS)
+
+export const StageArtifactViewSchema: z.ZodType<StageArtifactView> = z.object({
+  source: z.enum(STAGE_ARTIFACT_SOURCES).optional(),
+  id: z.string().min(1),
+  dedupeKey: z.string().min(1),
+  member: z.string().min(1),
+  workspaceMode: z.enum(SWARM_WORKSPACE_MODES),
+  target: z.string().min(1),
+  title: z.string().min(1),
+  kind: StageArtifactKindSchema,
+  revision: z.number().int().min(1),
+  seq: z.number().int().min(0),
+  updatedAt: z.string().min(1),
+  workspaceReleased: z.boolean(),
+})
+
+export const StageSnapshotSchema: z.ZodType<StageSnapshot> = z.object({
+  swarmId: z.string(),
+  head: z.number().int().min(0),
+  artifacts: z.array(StageArtifactViewSchema),
+})
+
 export const SwarmSseFrameSchema: z.ZodType<SwarmSseFrame> = z.discriminatedUnion('event', [
   z.object({
     event: z.literal('snapshot'),
@@ -258,6 +328,10 @@ export const SwarmSseFrameSchema: z.ZodType<SwarmSseFrame> = z.discriminatedUnio
   z.object({
     event: z.literal('message'),
     data: DecoratedBoardMessageSchema,
+  }),
+  z.object({
+    event: z.literal('stage'),
+    data: StageSnapshotSchema,
   }),
 ])
 

@@ -1,0 +1,26 @@
+.fillButton {
+  min-height: 26px;
+  padding: 2px 9px;
+  gap: 5px;
+  border: 1px solid var(--swarm-border-1);
+  background: var(--swarm-surface-1);
+  color: var(--swarm-label-2);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.fillButton:hover {
+  background: var(--swarm-hover);
+  border-color: var(--swarm-border-2);
+  color: var(--swarm-label-1);
+}
+
+.keycap {
+  padding: 0 4px;
+  border-radius: 3px;
+  border: 1px solid var(--swarm-border-2);
+  color: var(--swarm-label-3);
+  font-size: 10px;
+  line-height: 1.4;
+}

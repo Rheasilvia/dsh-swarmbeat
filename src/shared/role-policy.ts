@@ -5,6 +5,7 @@ export interface RoleCapabilities {
   readonly seesAllChannels: boolean
   readonly isAuxiliary: boolean
   readonly canPostMessage: boolean
+  readonly canStageArtifact: boolean
   readonly wakeableAfterFinish: boolean
   readonly stoppedOnFinish: boolean
   readonly canBeKilled: boolean
@@ -13,6 +14,7 @@ export interface RoleCapabilities {
   readonly coalescesWakes: boolean
   readonly canSwitchOwnModel: boolean
   readonly canSwitchManagedModels: boolean
+  readonly canSuggestPrompt: boolean
 }
 
 export interface RoleTargetMember {
@@ -27,6 +29,7 @@ export const ROLE_CAPABILITIES: Readonly<Record<SwarmMemberRole, RoleCapabilitie
     seesAllChannels: true,
     isAuxiliary: false,
     canPostMessage: true,
+    canStageArtifact: true,
     wakeableAfterFinish: false,
     stoppedOnFinish: false,
     canBeKilled: false,
@@ -35,11 +38,13 @@ export const ROLE_CAPABILITIES: Readonly<Record<SwarmMemberRole, RoleCapabilitie
     coalescesWakes: true,
     canSwitchOwnModel: true,
     canSwitchManagedModels: true,
+    canSuggestPrompt: true,
   },
   worker: {
     seesAllChannels: false,
     isAuxiliary: false,
     canPostMessage: true,
+    canStageArtifact: true,
     wakeableAfterFinish: false,
     stoppedOnFinish: true,
     canBeKilled: true,
@@ -48,11 +53,13 @@ export const ROLE_CAPABILITIES: Readonly<Record<SwarmMemberRole, RoleCapabilitie
     coalescesWakes: false,
     canSwitchOwnModel: true,
     canSwitchManagedModels: true,
+    canSuggestPrompt: false,
   },
   monitor: {
     seesAllChannels: true,
     isAuxiliary: true,
     canPostMessage: true,
+    canStageArtifact: false,
     wakeableAfterFinish: false,
     stoppedOnFinish: true,
     canBeKilled: true,
@@ -61,11 +68,13 @@ export const ROLE_CAPABILITIES: Readonly<Record<SwarmMemberRole, RoleCapabilitie
     coalescesWakes: false,
     canSwitchOwnModel: true,
     canSwitchManagedModels: false,
+    canSuggestPrompt: false,
   },
   narrator: {
     seesAllChannels: true,
     isAuxiliary: true,
     canPostMessage: false,
+    canStageArtifact: false,
     wakeableAfterFinish: true,
     stoppedOnFinish: false,
     canBeKilled: true,
@@ -74,6 +83,7 @@ export const ROLE_CAPABILITIES: Readonly<Record<SwarmMemberRole, RoleCapabilitie
     coalescesWakes: false,
     canSwitchOwnModel: true,
     canSwitchManagedModels: false,
+    canSuggestPrompt: false,
   },
 }
 
@@ -147,6 +157,16 @@ export function seesAllChannels(member: RoleTargetMember | null | undefined): bo
   if (member.sees_all_channels === true) return true
   if (Array.isArray(member.channels) && member.channels.includes('*')) return true
   return getRoleCapabilities(member).seesAllChannels
+}
+
+export function canSuggestPrompt(member: RoleTargetMember | null | undefined): boolean {
+  if (member === null || member === undefined) return false
+  return getRoleCapabilities(member).canSuggestPrompt
+}
+
+export function canStageArtifact(member: RoleTargetMember | null | undefined): boolean {
+  if (member === null || member === undefined) return false
+  return getRoleCapabilities(member).canStageArtifact
 }
 
 export function canSwitchMemberModel(

@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises'
+import { resolve } from 'node:path'
 import type { Plugin } from 'vite'
 import { defineConfig } from 'vitest/config'
 
@@ -45,6 +46,14 @@ export default defineConfig({
       },
       {
         extends: true,
+        resolve: {
+          alias: {
+            '@deepseek-ai/dsh-client-ui-primitives/client': resolve(
+              import.meta.dirname,
+              'tests/client/helpers/DshPrimitivesStub.tsx',
+            ),
+          },
+        },
         test: {
           name: 'client',
           environment: 'jsdom',

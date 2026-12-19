@@ -1,4 +1,5 @@
 import {
+  closeSync,
   existsSync,
   mkdtempSync,
   mkdirSync,
@@ -13,9 +14,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  canonicalizeExistingAncestor,
   canonicalizePath,
+  inspectWorkspaceFile,
   isPathWithin,
   isSamePath,
+  openContainedFile,
   pathBasename,
   readErrorCode,
   removeTree,
@@ -409,5 +413,64 @@ describe('@host/platform fs', () => {
     expect(readErrorCode({ code: 42 })).toBeUndefined()
     expect(readErrorCode(null)).toBeUndefined()
     expect(readErrorCode('ENOENT')).toBeUndefined()
+  })
+
+  it('inspects and opens workspace-contained files while rejecting escapes, directories, and excluded paths', () => {
+    const dir = makeTempDir()
+    const ws = join(dir, 'ws')
+    const outside = join(dir, 'outside')
+    const boardDir = join(ws, '.swarm-data')
+    mkdirSync(join(ws, 'dist'), { recursive: true })
+    mkdirSync(join(ws, '.git'), { recursive: true })
+    mkdirSync(join(ws, '.hidden'), { recursive: true })
+    mkdirSync(boardDir, { recursive: true })
+    mkdirSync(outside, { recursive: true })
+
+    writeFileSync(join(ws, 'dist', 'app.html'), '<h1>ok</h1>', 'utf8')
+    writeFileSync(join(ws, '.git', 'config'), 'git-cfg', 'utf8')
+    writeFileSync(join(ws, '.hidden', 'secret.txt'), 'hidden', 'utf8')
+    writeFileSync(join(boardDir, 'runtime.json'), '{}', 'utf8')
+    writeFileSync(join(outside, 'secret.txt'), 'secret', 'utf8')
+    symlinkSync(join(outside, 'secret.txt'), join(ws, 'dist', 'escape.txt'))
+    symlinkSync(join(outside, 'missing-dir'), join(ws, 'dist', 'dangling-out'))
+    symlinkSync(join(ws, 'dist', 'missing.txt'), join(ws, 'dist', 'dangling-in.txt'))
+
+    const okInspect = inspectWorkspaceFile(ws, 'dist/app.html', { excludeDirs: [boardDir] })
+    expect(okInspect).toMatchObject({ kind: 'file', size: 11 })
+
+    const opened = openContainedFile(ws, 'dist/app.html', { excludeDirs: [boardDir] })
+    expect(opened.kind).toBe('open')
+    if (opened.kind === 'open') {
+      expect(readFileSync(opened.fd, 'utf8')).toBe('<h1>ok</h1>')
+      closeSync(opened.fd)
+    }
+
+    expect(inspectWorkspaceFile(ws, 'dist', { excludeDirs: [boardDir] }).kind).toBe('not-file')
+    expect(openContainedFile(ws, 'dist').kind).toBe('not-file')
+    expect(inspectWorkspaceFile(ws, 'dist/missing.html').kind).toBe('missing')
+    expect(inspectWorkspaceFile('', 'dist/app.html').kind).toBe('missing')
+    expect(inspectWorkspaceFile(join(dir, 'nonexistent-ws'), 'dist/app.html').kind).toBe('missing')
+    expect(inspectWorkspaceFile(ws, '../outside/secret.txt').kind).toBe('escape')
+    expect(inspectWorkspaceFile(ws, 'dist/escape.txt').kind).toBe('escape')
+    expect(inspectWorkspaceFile(ws, 'dist/dangling-out/evil.html').kind).toBe('escape')
+    expect(inspectWorkspaceFile(ws, 'dist/dangling-in.txt').kind).toBe('missing')
+    expect(inspectWorkspaceFile(ws, '.git/config').kind).toBe('excluded')
+    expect(
+      inspectWorkspaceFile(ws, '.swarm-data/runtime.json', { excludeDirs: [boardDir] }).kind,
+    ).toBe('excluded')
+    expect(inspectWorkspaceFile(ws, '.hidden/secret.txt', { rejectDotSegments: true }).kind).toBe(
+      'excluded',
+    )
+    expect(inspectWorkspaceFile(ws, '.hidden/secret.txt', { rejectDotSegments: false }).kind).toBe(
+      'file',
+    )
+    expect(inspectWorkspaceFile(ws, 'CON.png').kind).toBe('escape')
+    expect(inspectWorkspaceFile(ws, 'sub/NUL.txt').kind).toBe('escape')
+    expect(inspectWorkspaceFile(ws, 'sub/file.txt:stream').kind).toBe('escape')
+    expect(inspectWorkspaceFile(ws, 'sub/file. ').kind).toBe('escape')
+    expect(inspectWorkspaceFile(ws, 'sub/file..').kind).toBe('escape')
+    expect(canonicalizeExistingAncestor(join(ws, 'dist', 'dangling-in.txt'))).toBe(
+      join(realpathSync.native(ws), 'dist', 'dangling-in.txt'),
+    )
   })
 })

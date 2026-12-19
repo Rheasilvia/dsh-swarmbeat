@@ -1,19 +1,24 @@
 import { memo, useId, useMemo, useRef, useState, type CSSProperties } from 'react'
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { isCoordinatorMember } from '@shared'
+import { CanvasZoomControls } from '@client/components/CanvasZoomControls'
+import { formatViewBox, type Point2D } from '@client/domain/canvas-viewport'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import { MemberAvatarSvg } from '@client/components/MemberAvatar'
 import { cx } from '@client/components/class-names'
-import { resolveMemberDisplayRole, resolveMemberDisplayState } from '@client/domain/member-display'
-import { CanvasZoomControls } from './CanvasZoomControls.tsx'
+import {
+  isHeldOrPausedDisplayState,
+  resolveMemberDisplayRole,
+  resolveMemberDisplayState,
+} from '@client/domain/member-display'
+import { useCanvasViewport, type CanvasViewport } from '@client/hooks/useCanvasViewport'
 import { EdgeSignal, NodeSignal } from './GraphMessageSignal.tsx'
 import signal from './GraphMessageSignal.module.css'
 import css from './SwarmGraphCanvas.module.css'
-import { describeFullAnnulusPath, describeSectorPath, layoutNodes, type Point2D } from './layout.ts'
+import { describeFullAnnulusPath, describeSectorPath, layoutNodes } from './layout.ts'
 import { routeEdges } from './routing.ts'
-import { chainPointerHandler, formatViewBox } from './svg-coords.ts'
+import { chainPointerHandler } from './svg-coords.ts'
 import type { GraphTimelineEdge, GraphTimelineNode, GraphTimelineSnapshot } from './timeline.ts'
-import { useCanvasViewport, type CanvasViewport } from './useCanvasViewport.ts'
 import type { SelectedGraphEdgeKey } from './useGraphReplay.ts'
 import { useNodeDrag } from './useNodeDrag.ts'
 
@@ -44,7 +49,7 @@ function dotClassForNode(node: GraphTimelineNode): string | undefined {
   const displayState = resolveMemberDisplayState(node)
   if (displayState === 'killed') return css['nodeDotKilled']
   if (displayState === 'done') return css['nodeDotDone']
-  if (displayState === 'paused') return css['nodeDotPaused']
+  if (isHeldOrPausedDisplayState(displayState)) return css['nodeDotPaused']
   if (displayState === 'working') return css['nodeDotWorking']
   return css['nodeDotWaiting']
 }

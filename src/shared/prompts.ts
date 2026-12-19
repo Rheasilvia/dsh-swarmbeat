@@ -116,7 +116,9 @@ function selectProtocolFragments(
       const fragments: string[] = [
         core,
         lifecycle,
+        roles.coordinatorControl,
         shared.boardTools,
+        roles.coordinatorStage,
         shared.addressing,
         workspacesAndQuota,
       ]
@@ -130,7 +132,13 @@ function selectProtocolFragments(
       const core = variant === 'sizing' ? roles.workerCoreSizing : roles.workerCore
       const helpers =
         variant === 'coordination' ? roles.workerHelpersCoordination : roles.workerHelpers
-      const fragments: string[] = [core, shared.boardTools, shared.addressing, workspacesAndQuota]
+      const fragments: string[] = [
+        core,
+        shared.boardTools,
+        roles.workerStage,
+        shared.addressing,
+        workspacesAndQuota,
+      ]
       if (capabilities.channels) fragments.push(capFragments.channels)
       fragments.push(helpers)
       return fragments

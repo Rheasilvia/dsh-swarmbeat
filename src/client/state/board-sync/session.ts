@@ -2,9 +2,11 @@ import type { z } from 'zod'
 import {
   BoardMessagesResponseSchema,
   BoardOverviewResponseSchema,
+  StageSnapshotSchema,
   SwarmGraphSnapshotSchema,
   SwarmProjectionSnapshotSchema,
   SwarmSseFrameSchema,
+  type StageSnapshot,
 } from '@shared'
 import { reduceSyncSession } from './machine.ts'
 import {
@@ -74,6 +76,25 @@ function parseOverviewResult(result: BoardHttpResult): BoardOverviewState | null
   return parsed.data.view === null
     ? { status: 'empty' }
     : { status: 'ready', view: parsed.data.view }
+}
+
+type StageParseResult =
+  | { readonly kind: 'ok'; readonly stage: StageSnapshot }
+  | { readonly kind: 'missing' }
+  | { readonly kind: 'error'; readonly error: BoardSyncError }
+
+function parseStageResult(result: BoardHttpResult): StageParseResult {
+  const parsed = parseWithSchema('stage', StageSnapshotSchema, result)
+  if (parsed.kind === 'ok') {
+    return { kind: 'ok', stage: parsed.data }
+  }
+  if (parsed.kind === 'aborted') {
+    return { kind: 'missing' }
+  }
+  if (parsed.error.kind === 'http' && parsed.error.status === 404) {
+    return { kind: 'missing' }
+  }
+  return { kind: 'error', error: parsed.error }
 }
 
 export class SwarmSyncSession {
@@ -218,6 +239,10 @@ export class SwarmSyncSession {
           this.dispatch({ type: 'stream_snapshot', snapshot: frame.data.data })
           return
         }
+        if (frame.data.event === 'stage') {
+          this.dispatch({ type: 'stream_stage', stage: frame.data.data })
+          return
+        }
         this.dispatch({ type: 'stream_message', message: frame.data.data })
       },
       onError: () => {
@@ -228,13 +253,14 @@ export class SwarmSyncSession {
   }
 
   private async fetchFullLoad(requestGeneration: number, signal: AbortSignal): Promise<void> {
-    const [snapshotRes, messagesRes, viewRes] = await Promise.all([
+    const [snapshotRes, messagesRes, viewRes, stageRes] = await Promise.all([
       this.transport.fetch({ endpoint: 'snapshot', swarmId: this.swarmId }, signal),
       this.transport.fetch(
         { endpoint: 'messages', swarmId: this.swarmId, since: 0, limit: this.pageLimit },
         signal,
       ),
       this.transport.fetch({ endpoint: 'view', swarmId: this.swarmId }, signal),
+      this.transport.fetch({ endpoint: 'stage', swarmId: this.swarmId }, signal),
     ])
     if (!this.isActiveRequest(requestGeneration)) return
 
@@ -249,13 +275,18 @@ export class SwarmSyncSession {
       this.dispatch({ type: 'full_load_error', error: parsedMessages.error })
       return
     }
+    const parsedStage = parseStageResult(stageRes)
     this.dispatch({
       type: 'full_load_ok',
       snapshot: parsedSnapshot.data,
       page: parsedMessages.data,
       overview: parseOverviewResult(viewRes) ?? { status: 'empty' },
       viewOk: viewRes.ok,
+      stage: parsedStage.kind === 'ok' ? parsedStage.stage : null,
     })
+    if (parsedStage.kind === 'error') {
+      this.dispatch({ type: 'graph_error', error: parsedStage.error })
+    }
   }
 
   private async fetchPage(
@@ -283,12 +314,13 @@ export class SwarmSyncSession {
     beforeSyncedHead: number,
     signal: AbortSignal,
   ): Promise<void> {
-    const [snapshotRes, messagesRes] = await Promise.all([
+    const [snapshotRes, messagesRes, stageRes] = await Promise.all([
       this.transport.fetch({ endpoint: 'snapshot', swarmId: this.swarmId }, signal),
       this.transport.fetch(
         { endpoint: 'messages', swarmId: this.swarmId, since: sinceCursor, limit: this.pageLimit },
         signal,
       ),
+      this.transport.fetch({ endpoint: 'stage', swarmId: this.swarmId }, signal),
     ])
     if (!this.isActiveRequest(requestGeneration)) return
     const parsedSnapshot = parseWithSchema('snapshot', SwarmProjectionSnapshotSchema, snapshotRes)
@@ -302,13 +334,18 @@ export class SwarmSyncSession {
       this.dispatch({ type: 'catch_up_error', error: parsedMessages.error })
       return
     }
+    const parsedStage = parseStageResult(stageRes)
     this.dispatch({
       type: 'catch_up_ok',
       snapshot: parsedSnapshot.data,
       page: parsedMessages.data,
+      stage: parsedStage.kind === 'ok' ? parsedStage.stage : null,
       sinceCursor,
       beforeSyncedHead,
     })
+    if (parsedStage.kind === 'error') {
+      this.dispatch({ type: 'graph_error', error: parsedStage.error })
+    }
   }
 
   private async fetchView(

@@ -12,12 +12,13 @@ import {
   type SyncSessionState,
   type SyncTransitionResult,
 } from './model.ts'
-import { reduceStreamEvent } from './stream.ts'
+import { mergeStageSnapshots, reduceStreamEvent } from './stream.ts'
 import {
   buildErrorState,
   buildReadyState,
   computeMaxSeq,
   createCleanStreamHealth,
+  createEmptyStageSnapshot,
   EMPTY_GRAPH,
 } from './types.ts'
 
@@ -54,6 +55,7 @@ export function reduceSyncSession(
         catchUpQueued: false,
         graphFallbackRequested: false,
         pendingLiveSnapshot: null,
+        pendingLiveStage: null,
       }
       const effects: SyncSessionEffect[] = [
         { type: 'abort_http' },
@@ -75,6 +77,7 @@ export function reduceSyncSession(
           inFlightViewHead: null,
           pendingViewHead: null,
           pendingLiveSnapshot: null,
+          pendingLiveStage: null,
           disposed: event.type === 'dispose' ? true : state.disposed,
           stream: { ...state.stream, status: 'idle' },
         },
@@ -89,7 +92,11 @@ export function reduceSyncSession(
     case 'request_tab': {
       const next = withSyncedMeta({
         ...state,
-        tabRequest: { tab: event.tab, nonce: event.nonce },
+        tabRequest: {
+          tab: event.tab,
+          nonce: event.nonce,
+          ...(event.artifactId !== undefined ? { artifactId: event.artifactId } : {}),
+        },
       })
       return { state: next, effects: [{ type: 'notify' }] }
     }
@@ -120,13 +127,17 @@ export function reduceSyncSession(
     case 'stream_degraded':
     case 'stream_snapshot':
     case 'stream_message':
+    case 'stream_stage':
       return reduceStreamEvent(state, event)
 
     case 'full_load_ok': {
       const merged = mergePageAndComputeCursor(state, event.page, 0, pageLimit, false)
       const liveSnap = state.pendingLiveSnapshot
       const nextSnapshot =
-        liveSnap !== null && liveSnap.head > event.snapshot.head ? liveSnap : event.snapshot
+        liveSnap !== null && liveSnap.head >= event.snapshot.head ? liveSnap : event.snapshot
+      const nextStage =
+        mergeStageSnapshots(event.stage, state.pendingLiveStage) ??
+        createEmptyStageSnapshot(state.swarmId, nextSnapshot.head)
       const fetchedViewHead = event.viewOk ? event.snapshot.head : null
       let next: SyncSessionState = {
         ...state,
@@ -135,6 +146,7 @@ export function reduceSyncSession(
         contiguousSeq: merged.contiguousSeq,
         fetchedViewHead,
         pendingLiveSnapshot: null,
+        pendingLiveStage: null,
         isPaginating: merged.hasMore,
         publicState: buildReadyState(
           state.swarmId,
@@ -143,6 +155,7 @@ export function reduceSyncSession(
             messages: merged.materialized,
             graph: EMPTY_GRAPH,
             overview: event.overview,
+            stage: nextStage,
             lastSeq: computeMaxSeq(merged.materialized, nextSnapshot.head, merged.contiguousSeq),
             hasMoreHistory: merged.hasMore,
           },
@@ -231,12 +244,18 @@ export function reduceSyncSession(
         pageLimit,
         false,
       )
+      const liveSnap = state.pendingLiveSnapshot
       const existingSnapshot =
         state.publicState.status === 'ready' ? state.publicState.data.snapshot : null
       const nextSnapshot =
-        existingSnapshot !== null && existingSnapshot.head > event.snapshot.head
-          ? existingSnapshot
-          : event.snapshot
+        liveSnap !== null && liveSnap.head >= event.snapshot.head
+          ? liveSnap
+          : existingSnapshot !== null && existingSnapshot.head > event.snapshot.head
+            ? existingSnapshot
+            : event.snapshot
+      const existingStage =
+        state.publicState.status === 'ready' ? state.publicState.data.stage : null
+      const nextStage = mergeStageSnapshots(existingStage, event.stage)
       let next = withUpdatedReadyData(
         {
           ...state,
@@ -245,11 +264,14 @@ export function reduceSyncSession(
           contiguousSeq: merged.contiguousSeq,
           isCatchingUp: false,
           isPaginating: merged.hasMore,
+          pendingLiveSnapshot: null,
+          pendingLiveStage: null,
           stream: createCleanStreamHealth(state.stream.status),
         },
         {
           snapshot: nextSnapshot,
           messages: merged.materialized,
+          ...(nextStage !== null ? { stage: nextStage } : {}),
           lastSeq: computeMaxSeq(merged.materialized, nextSnapshot.head, merged.contiguousSeq),
           hasMoreHistory: merged.hasMore,
         },
@@ -280,7 +302,7 @@ export function reduceSyncSession(
     case 'catch_up_error':
       return {
         state: withSyncedMeta(
-          { ...state, isCatchingUp: false },
+          { ...state, isCatchingUp: false, pendingLiveSnapshot: null, pendingLiveStage: null },
           { refresh: 'idle', refreshError: event.error },
         ),
         effects: [{ type: 'notify' }],
@@ -299,8 +321,8 @@ export function reduceSyncSession(
         next = withUpdatedReadyData(next, { overview: event.overview })
         effects.push({ type: 'notify' })
       }
-      if (pendingHead !== null && pendingHead !== next.fetchedViewHead) {
-        next = scheduleView(next, pendingHead, effects)
+      if (pendingHead !== null) {
+        next = scheduleView(next, pendingHead, effects, true)
       }
       return { state: next, effects }
     }

@@ -3,7 +3,15 @@ import { isVerifierName, type SwarmMemberRole, type SwarmMemberView } from '@sha
 export type MemberDisplayRole = SwarmMemberRole | 'verifier'
 
 export type MemberDisplayState =
-  'starting' | 'working' | 'waiting' | 'stopped' | 'killed' | 'paused' | 'done'
+  | 'starting'
+  | 'working'
+  | 'waiting'
+  | 'stopped'
+  | 'killed'
+  | 'paused'
+  | 'stopping'
+  | 'unconfirmed'
+  | 'done'
 
 const AGENT_COLORS = [
   '#6b84ff',
@@ -75,12 +83,17 @@ export function resolveBoardAuthorAppearance(
   return { displayRole: 'worker', killed: false }
 }
 
+export function isHeldOrPausedDisplayState(state: MemberDisplayState): boolean {
+  return state === 'paused' || state === 'stopping' || state === 'unconfirmed'
+}
+
 export function resolveMemberDisplayState(
-  member: Pick<SwarmMemberView, 'finished' | 'paused' | 'killed' | 'state'>,
+  member: Pick<SwarmMemberView, 'finished' | 'paused' | 'killed' | 'state' | 'pauseState'>,
 ): MemberDisplayState {
   if (member.finished) return 'done'
-  if (member.paused) return 'paused'
   if (member.killed) return 'killed'
+  if (member.pauseState) return member.pauseState
+  if (member.paused) return 'paused'
   return member.state
 }
 

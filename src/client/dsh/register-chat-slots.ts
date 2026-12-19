@@ -18,8 +18,12 @@ import { SwarmCommandPill } from '@client/features/chat/SwarmCommandPill'
 import { SwarmLegacyWakeBubble } from '@client/features/chat/SwarmLegacyWakeBubble'
 import { SwarmTurnTriggerView } from '@client/features/chat/SwarmTurnTriggerView'
 import { SwarmSettingsPopover } from '@client/features/session/SwarmSettingsPopover'
-import { SwarmStatusBar } from '@client/features/session/SwarmStatusBar'
+import type { BoardSyncStore } from '@client/state/board-sync'
+import type { UiPreferencesStore } from '@client/state/preferences'
+import type { ComposerBridge } from './composer-bridge.ts'
 import { SwarmCommandMenuIconSlot } from './SwarmCommandMenuIcon.tsx'
+import { createStagePipSlot } from './StagePipSlot.tsx'
+import { createDockSlot } from './SwarmDockSlot.tsx'
 import { isRecord, useSessionSwarmProjection } from './host-state.ts'
 import type { SwarmSettingsController } from './settings-controller.ts'
 import {
@@ -78,10 +82,6 @@ const swarmLegacyWakeUserTextRule: UserTextRule<typeof SWARM_LEGACY_WAKE_RULE_ID
   },
 }
 
-type SwarmDockSlotProps = PropsRuntime<'conversation.input.dock'> &
-  PropsLocale<typeof SWARM_LOCALE_NAMESPACE> &
-  InjectFace<OpenSwarmSurfaceHandlers>
-
 type SwarmCommandPillSlotProps = UserTextNodeProps<typeof SWARM_COMMAND_RULE_ID> &
   PropsLocale<typeof SWARM_LOCALE_NAMESPACE> &
   InjectFace<OpenSwarmBoardHandler>
@@ -108,7 +108,11 @@ export interface RegisterChatSlotsOptions {
   readonly injectOpenBoard: () => OpenSwarmBoardHandler
   readonly injectOpenSurface: () => OpenSwarmSurfaceHandlers
   readonly settingsController: SwarmSettingsController
+  readonly syncStore: BoardSyncStore
+  readonly uiPrefsStore: UiPreferencesStore
+  readonly composerBridge: ComposerBridge
   readonly fallbackT: Translate<SwarmLocaleKey>
+  readonly onOpenBoardStage: (swarmId: string, artifactId?: string) => void
 }
 
 function renderTurnTriggerPlainFallback(props: unknown): ReactNode {
@@ -141,27 +145,6 @@ function renderTurnTriggerPlainFallback(props: unknown): ReactNode {
     plainText.length > 0 ? createElement('pre', null, plainText) : null,
   )
 }
-
-const SwarmDockSlot = withSlotErrorBoundary(
-  function SwarmDockSlot({
-    sessionId,
-    useSessions,
-    openBoard,
-    openWorkerChat,
-    t,
-  }: SwarmDockSlotProps) {
-    const snapshot = useSessionSwarmProjection(useSessions, sessionId)
-    return createElement(SwarmStatusBar, {
-      snapshot,
-      t,
-      onOpenBoard: () => {
-        if (snapshot !== null) openBoard(snapshot.swarmId)
-      },
-      onOpenWorkerChat: openWorkerChat,
-    })
-  },
-  { getResetKeys: (props) => [props.sessionId] },
-)
 
 const SwarmCommandPillSlot = withSlotErrorBoundary(
   function SwarmCommandPillSlot({
@@ -237,8 +220,20 @@ export function registerChatSlots({
   injectOpenBoard,
   injectOpenSurface,
   settingsController,
+  syncStore,
+  uiPrefsStore,
+  composerBridge,
   fallbackT,
+  onOpenBoardStage,
 }: RegisterChatSlotsOptions): void {
+  const SwarmDockSlot = createDockSlot(syncStore, uiPrefsStore)
+  const StagePipSlot = createStagePipSlot(
+    syncStore,
+    uiPrefsStore,
+    composerBridge,
+    fallbackT,
+    onOpenBoardStage,
+  )
   const SwarmSettingsOverlaySlot = withSlotErrorBoundary(
     function SwarmSettingsOverlaySlot({ sessionId, t }: SwarmSettingsOverlaySlotProps) {
       const state = useSyncExternalStore(
@@ -272,6 +267,17 @@ export function registerChatSlots({
         locale: SWARM_LOCALE_NAMESPACE,
       },
       SwarmSettingsOverlaySlot,
+    ),
+  )
+
+  ctx.slots.inject('conversation.input.overlay', () =>
+    ctx.slots.register(
+      {
+        name: 'conversation.input.overlay',
+        id: 'swarmbeat-stage-pip',
+        locale: SWARM_LOCALE_NAMESPACE,
+      },
+      StagePipSlot,
     ),
   )
 

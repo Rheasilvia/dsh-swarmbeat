@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "SwarmBeat 工具集",
-    "description": "注册 swarm、post_message、read_board 与 swarm_wait 模型工具。"
+    "description": "注册 swarm、post_message、read_board、swarm_wait 与 stage_artifact 模型工具。"
   }
 }

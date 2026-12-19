@@ -1,13 +1,21 @@
 import { createContext, useContext, type ReactNode } from 'react'
-import type { DecoratedBoardMessage, SwarmMemberView, SwarmProjectionSnapshot } from '@shared'
+import type {
+  DecoratedBoardMessage,
+  StageSnapshot,
+  SwarmMemberView,
+  SwarmProjectionSnapshot,
+} from '@shared'
 import type { SessionTokenUsageSnapshot } from '@client/domain/token-usage'
 import type { BoardOverviewState } from '@client/state/board-sync'
 import type { AnnotatedBoardMessage, BoardChannelFilter, BoardQuickFilter } from './filter.ts'
+import type { StageSelectionState } from './stage-state.ts'
 
 export interface BoardViewState {
   readonly snapshot: SwarmProjectionSnapshot
   readonly messages: readonly DecoratedBoardMessage[]
   readonly overview: BoardOverviewState
+  readonly stage: StageSnapshot
+  readonly stageSelection: StageSelectionState
   readonly annotatedMessages: readonly AnnotatedBoardMessage[]
   readonly channels: readonly string[]
   readonly authors: readonly string[]
@@ -35,6 +43,11 @@ export interface BoardViewActions {
   readonly jumpSeq: (seq: number) => void
   readonly getInitialScrollOffset: () => number
   readonly setScrollOffset: (offset: number) => void
+  readonly selectStageArtifact: (artifactId: string) => void
+  readonly toggleStageLive: () => void
+  readonly setStageMediaPlaying: (artifactId: string, playing: boolean) => void
+  readonly openStageArtifact: (artifactId: string) => void
+  readonly popOutStageToPip: () => void
   readonly onOpenWorkerChat?: (member: SwarmMemberView) => void
 }
 
@@ -53,6 +66,14 @@ export function BoardViewProvider({ state, actions, children }: BoardViewProvide
       <BoardStateContext.Provider value={state}>{children}</BoardStateContext.Provider>
     </BoardActionsContext.Provider>
   )
+}
+
+export function useOptionalBoardState(): BoardViewState | null {
+  return useContext(BoardStateContext)
+}
+
+export function useOptionalBoardActions(): BoardViewActions | null {
+  return useContext(BoardActionsContext)
 }
 
 export function useBoardState(): BoardViewState {

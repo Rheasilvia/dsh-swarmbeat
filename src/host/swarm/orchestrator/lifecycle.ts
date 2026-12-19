@@ -65,6 +65,10 @@ export interface SwarmLifecycleDeps {
   readonly isClosed: () => boolean
   readonly resumeLiveMonitorTimers: () => void
   readonly stopAllMonitorTimers: () => void
+  readonly onActivated?: () => void
+  readonly onMemberActivated?: (memberName: string) => void
+  readonly onSwarmFinished?: () => void
+  readonly onMemberTurnEnd?: (memberName: string) => void
   readonly clearRecoveryNotices?: () => void
   readonly emitStateChanged: () => void
   readonly assembleMemberPrompt: (target: SwarmPromptTarget) => SwarmMemberPrompt
@@ -79,6 +83,10 @@ export class SwarmLifecycle {
   private readonly isClosed: () => boolean
   private readonly resumeLiveMonitorTimers: () => void
   private readonly stopAllMonitorTimers: () => void
+  private readonly onActivated: (() => void) | undefined
+  private readonly onMemberActivated: ((memberName: string) => void) | undefined
+  private readonly onSwarmFinished: (() => void) | undefined
+  private readonly onMemberTurnEnd: ((memberName: string) => void) | undefined
   private readonly clearRecoveryNotices: (() => void) | undefined
   private readonly emitStateChanged: () => void
   private readonly assembleMemberPrompt: (target: SwarmPromptTarget) => SwarmMemberPrompt
@@ -94,6 +102,10 @@ export class SwarmLifecycle {
     this.isClosed = deps.isClosed
     this.resumeLiveMonitorTimers = deps.resumeLiveMonitorTimers
     this.stopAllMonitorTimers = deps.stopAllMonitorTimers
+    this.onActivated = deps.onActivated
+    this.onMemberActivated = deps.onMemberActivated
+    this.onSwarmFinished = deps.onSwarmFinished
+    this.onMemberTurnEnd = deps.onMemberTurnEnd
     this.clearRecoveryNotices = deps.clearRecoveryNotices
     this.emitStateChanged = deps.emitStateChanged
     this.assembleMemberPrompt = deps.assembleMemberPrompt
@@ -137,6 +149,9 @@ export class SwarmLifecycle {
         this.adapter.onBoardToolsUnlocked?.(updated)
       }
       this.resumeLiveMonitorTimers()
+      if (!this.board.finished) {
+        this.onActivated?.()
+      }
       this.emitStateChanged()
       if (options.isRunning === true) {
         return this.onTurnStart('coordinator') ?? updated
@@ -167,6 +182,9 @@ export class SwarmLifecycle {
     }
     const added = this.board.addMember(memberInput)
     this.resumeLiveMonitorTimers()
+    if (!this.board.finished) {
+      this.onActivated?.()
+    }
     this.emitStateChanged()
     if (options.isRunning === true) {
       return this.onTurnStart('coordinator') ?? added
@@ -214,6 +232,7 @@ export class SwarmLifecycle {
       waitSince: doneSeq,
     })
     this.stopAllMonitorTimers()
+    this.onSwarmFinished?.()
     for (const name of this.board.memberNames()) {
       const entry = this.board.member(name)
       if (entry === null || entry.killed || !getRoleCapabilities(entry).stoppedOnFinish) {
@@ -222,6 +241,7 @@ export class SwarmLifecycle {
       const stopped = this.board.transitionMember(entry.name, {
         type: 'stop',
         waitSince: doneSeq,
+        clearManualPause: true,
       })
       await this.adapter.stopMember(stopped)
     }
@@ -232,6 +252,7 @@ export class SwarmLifecycle {
     this.clearRecoveryNotices?.()
     this.ensureCoordinator(options)
     await this.board.postSystem('[reopened] Starting a new swarm round on this board.')
+    this.board.setPromptSuggestion(null)
     this.board.setFinished(false)
     const updated = this.board.transitionMember('coordinator', {
       type: 'reopen',
@@ -239,6 +260,7 @@ export class SwarmLifecycle {
     })
     this.adapter.onSwarmReopened?.()
     this.resumeLiveMonitorTimers()
+    this.onActivated?.()
     this.emitStateChanged()
     return updated
   }
@@ -246,11 +268,12 @@ export class SwarmLifecycle {
   onTurnStart(memberName: string): SwarmMemberRecord | null {
     if (this.isClosed()) return null
     const member = this.board.member(memberName)
-    if (member === null || member.killed || member.finished) return null
+    if (member === null || member.killed || member.finished || member.manual_pause) return null
     const { member: updated, unlockedBoardTools } = this.board.transitionMemberDetailed(
       member.name,
       { type: 'start_turn' },
     )
+    this.onMemberActivated?.(updated.name)
     if (unlockedBoardTools) {
       this.adapter.onBoardToolsUnlocked?.(updated)
     }
@@ -277,6 +300,9 @@ export class SwarmLifecycle {
   onTurnEnd(memberName: string): SwarmMemberRecord | null {
     if (this.isClosed()) return null
     const member = this.board.member(memberName)
+    if (member !== null && !member.killed) {
+      this.onMemberTurnEnd?.(member.name)
+    }
     if (
       member === null ||
       member.killed ||
@@ -300,7 +326,7 @@ export class SwarmLifecycle {
   async handleTurnError(memberName: string, error: unknown): Promise<void> {
     if (this.isClosed()) return
     const member = this.board.member(memberName)
-    if (member === null || member.killed || member.finished) return
+    if (member === null || member.killed || member.finished || member.manual_pause) return
     if (isQuotaError(error)) {
       const pausedMember = this.board.transitionMember(member.name, {
         type: 'pause_quota',

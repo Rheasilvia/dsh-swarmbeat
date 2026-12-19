@@ -1,3 +1,4 @@
+import type { StageArtifactView, StageSnapshot, SwarmProjectionSnapshot } from '@shared'
 import {
   materializeMessages,
   mergeMessagesMap,
@@ -17,9 +18,97 @@ export type StreamSessionEvent = Extract<
   SyncSessionEvent,
   {
     readonly type:
-      'stream_open' | 'stream_error' | 'stream_degraded' | 'stream_snapshot' | 'stream_message'
+      | 'stream_open'
+      | 'stream_error'
+      | 'stream_degraded'
+      | 'stream_snapshot'
+      | 'stream_message'
+      | 'stream_stage'
   }
 >
+
+function compareIsoTimestamps(left: string, right: string): number {
+  const leftMs = Date.parse(left)
+  const rightMs = Date.parse(right)
+  if (Number.isFinite(leftMs) && Number.isFinite(rightMs) && leftMs !== rightMs) {
+    return leftMs - rightMs
+  }
+  return left > right ? 1 : left < right ? -1 : 0
+}
+
+function isNewerStageArtifact(candidate: StageArtifactView, existing: StageArtifactView): boolean {
+  if (candidate.revision !== existing.revision) {
+    return candidate.revision > existing.revision
+  }
+  const timeCmp = compareIsoTimestamps(candidate.updatedAt, existing.updatedAt)
+  if (timeCmp !== 0) return timeCmp > 0
+  if (candidate.seq !== existing.seq) return candidate.seq > existing.seq
+  return candidate.workspaceReleased && !existing.workspaceReleased
+}
+
+export function mergeStageSnapshots(current: StageSnapshot, incoming: StageSnapshot): StageSnapshot
+export function mergeStageSnapshots(
+  current: StageSnapshot | null,
+  incoming: StageSnapshot | null,
+): StageSnapshot | null
+export function mergeStageSnapshots(
+  current: StageSnapshot | null,
+  incoming: StageSnapshot | null,
+): StageSnapshot | null {
+  if (current === null) return incoming
+  if (incoming === null) return current
+  const merged: StageArtifactView[] = [...current.artifacts]
+  const indexById = new Map<string, number>()
+  const indexByDedupeKey = new Map<string, number>()
+  for (let idx = 0; idx < merged.length; idx += 1) {
+    const item = merged[idx]!
+    indexById.set(item.id, idx)
+    indexByDedupeKey.set(item.dedupeKey, idx)
+  }
+  for (const candidate of incoming.artifacts) {
+    const existingIndex = indexById.get(candidate.id) ?? indexByDedupeKey.get(candidate.dedupeKey)
+    if (existingIndex === undefined) {
+      const nextIndex = merged.length
+      merged.push(candidate)
+      indexById.set(candidate.id, nextIndex)
+      indexByDedupeKey.set(candidate.dedupeKey, nextIndex)
+      continue
+    }
+    const existing = merged[existingIndex]!
+    if (isNewerStageArtifact(candidate, existing)) {
+      merged[existingIndex] = candidate
+      indexById.set(candidate.id, existingIndex)
+      indexByDedupeKey.set(candidate.dedupeKey, existingIndex)
+    }
+  }
+  return {
+    swarmId: incoming.swarmId || current.swarmId,
+    head: Math.max(current.head, incoming.head),
+    artifacts: merged,
+  }
+}
+
+function shouldRefreshViewOnSnapshot(
+  prev: SwarmProjectionSnapshot,
+  next: SwarmProjectionSnapshot,
+): boolean {
+  if (prev.finished !== next.finished || prev.round_start_seq !== next.round_start_seq) {
+    return true
+  }
+  for (const member of next.members) {
+    if (member.role !== 'narrator') continue
+    const before = prev.members.find((item) => item.name === member.name)
+    if (
+      before === undefined ||
+      before.state !== member.state ||
+      before.parked_on !== member.parked_on ||
+      before.read !== member.read
+    ) {
+      return true
+    }
+  }
+  return false
+}
 
 export function reduceStreamEvent(
   state: SyncSessionState,
@@ -77,7 +166,8 @@ export function reduceStreamEvent(
       }
       if (withLive.publicState.status !== 'ready') {
         const pendingLiveSnapshot =
-          withLive.pendingLiveSnapshot === null || incoming.head > withLive.pendingLiveSnapshot.head
+          withLive.pendingLiveSnapshot === null ||
+          incoming.head >= withLive.pendingLiveSnapshot.head
             ? incoming
             : withLive.pendingLiveSnapshot
         return {
@@ -87,12 +177,26 @@ export function reduceStreamEvent(
       }
       const current = withLive.publicState.data.snapshot
       const nextSnapshot = incoming.head >= current.head ? incoming : current
-      let next = withUpdatedReadyData(withLive, {
-        snapshot: nextSnapshot,
-        lastSeq: Math.max(withLive.publicState.data.lastSeq, nextSnapshot.head),
-      })
+      const pendingLiveSnapshot = !withLive.isCatchingUp
+        ? withLive.pendingLiveSnapshot
+        : withLive.pendingLiveSnapshot === null ||
+            incoming.head >= withLive.pendingLiveSnapshot.head
+          ? incoming
+          : withLive.pendingLiveSnapshot
+      let next = withUpdatedReadyData(
+        { ...withLive, pendingLiveSnapshot },
+        {
+          snapshot: nextSnapshot,
+          lastSeq: Math.max(withLive.publicState.data.lastSeq, nextSnapshot.head),
+        },
+      )
       const effects: SyncSessionEffect[] = [{ type: 'notify' }]
-      next = scheduleView(next, nextSnapshot.head, effects)
+      next = scheduleView(
+        next,
+        nextSnapshot.head,
+        effects,
+        shouldRefreshViewOnSnapshot(current, nextSnapshot),
+      )
       if (next.publicState.status === 'ready' && next.publicState.data.messages.length === 0) {
         next = scheduleGraphFallback(next, effects)
       }
@@ -138,6 +242,28 @@ export function reduceStreamEvent(
         return { state: next, effects }
       }
       return { state: withSyncedMeta(base), effects: [{ type: 'notify' }] }
+    }
+
+    case 'stream_stage': {
+      const withLive: SyncSessionState = {
+        ...state,
+        stream: { ...state.stream, status: 'live' },
+      }
+      if (withLive.publicState.status !== 'ready') {
+        return {
+          state: withSyncedMeta({
+            ...withLive,
+            pendingLiveStage: mergeStageSnapshots(withLive.pendingLiveStage, event.stage),
+          }),
+          effects: [{ type: 'notify' }],
+        }
+      }
+      return {
+        state: withUpdatedReadyData(withLive, {
+          stage: mergeStageSnapshots(withLive.publicState.data.stage, event.stage),
+        }),
+        effects: [{ type: 'notify' }],
+      }
     }
   }
 }

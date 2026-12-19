@@ -4,6 +4,7 @@ import type {} from '@deepseek-ai/dsh-subagent'
 import { isQuotaError, type PreStepContext } from '@host/swarm'
 import type { DshAdapterRuntime } from './runtime.ts'
 import type { DshSessionRegistry } from './session-registry.ts'
+import { recordTurnBoundary, restoreTurnBoundary } from './member-interrupt.ts'
 import { makeBoardWakeMessage, makeHeadHookMessage } from './wake-notice.ts'
 
 export interface DshAgentLifecycleOptions {
@@ -51,6 +52,8 @@ export function wireDshAgentLifecycle(
   let pendingInitialActivation = options.initialTurnViaSubagent === true
   let awaitingInitialTurnStart = options.awaitInitialTurnStart === true
 
+  if (memberName !== 'coordinator' && !pendingInitialActivation) void restoreTurnBoundary(agent)
+
   const unsubStatus = agent.ctx.on('agent/status', ({ status }) => {
     if (status === 'running') {
       awaitingInitialTurnStart = false
@@ -62,12 +65,26 @@ export function wireDshAgentLifecycle(
 
   const unsubSessionEvent = agent.ctx.on('session/event', (subject, event) => {
     if (subject !== agent.session) return
+    if (event.type === 'turn/start' || event.type === 'turn/end') recordTurnBoundary(agent, event)
     if (event.type === 'turn/start') {
       awaitingInitialTurnStart = false
       quotaHandledTurn = null
       committedVisibleText = false
       pendingAttemptVisibleText = false
       runtime.onTurnStart(memberName)
+      return
+    }
+    if (event.type === 'user/message' && !awaitingInitialTurnStart) {
+      const source = event.data.source
+      if (memberName === 'coordinator' && source.kind === 'user')
+        runtime.onUserInput?.(
+          event.data.id,
+          event.data.content
+            .flatMap((block) => (block.type === 'text' ? [block.text] : []))
+            .join('\n'),
+        )
+      if (source.kind === 'agy-swarm/board-wake' && source.seqs?.length)
+        runtime.onMentionsAdmitted?.(memberName, source.seqs)
       return
     }
     if (event.type === 'assistant/message') {
@@ -140,6 +157,7 @@ export function wireDshAgentLifecycle(
       if (awaitingInitialTurnStart) return next()
       const decision = await next()
       if (decision.kind === 'reject' || signal.aborted) return decision
+      if (runtime.resolveMember(memberName)?.manual_pause) return { kind: 'reject' }
       const allowHeadHook = step === 1 && decision.messages.length > 0
       let preStepMessages: PreStepContext['messages'] = allowHeadHook ? messages : []
       if (allowHeadHook && pendingInitialActivation) {
@@ -171,6 +189,13 @@ export function wireDshAgentLifecycle(
         nextMessages = insertBeforeSnapshots(
           nextMessages,
           makeHeadHookMessage(hookResult.recoveryNoticeText),
+        )
+      }
+      if (hookResult.mentions) {
+        const { text, seqs } = hookResult.mentions
+        nextMessages = insertBeforeSnapshots(
+          nextMessages,
+          makeBoardWakeMessage(text, { seqs, reason: 'working_mentions' }),
         )
       }
       if (nextMessages === decision.messages) {

@@ -10,6 +10,7 @@ export interface WorkerSurfaceSummary {
   readonly allWorkers: readonly SwarmMemberView[]
   readonly liveWorkers: readonly SwarmMemberView[]
   readonly workingWorkers: readonly SwarmMemberView[]
+  readonly workingNames: readonly string[]
   readonly waitingWorkers: readonly SwarmMemberView[]
   readonly pausedWorkers: readonly SwarmMemberView[]
   readonly counts: {
@@ -29,6 +30,7 @@ const EMPTY_SUMMARY: WorkerSurfaceSummary = {
   allWorkers: [],
   liveWorkers: [],
   workingWorkers: [],
+  workingNames: [],
   waitingWorkers: [],
   pausedWorkers: [],
   counts: { total: 0, live: 0, working: 0, waiting: 0, paused: 0 },
@@ -45,7 +47,10 @@ export function deriveWorkerSurfaceSummary(
   const allWorkers = snapshot.members.filter((member) => member.role !== 'coordinator')
   const liveWorkers = allWorkers.filter((member) => !member.killed && member.state !== 'stopped')
   const workingWorkers = liveWorkers.filter((member) => member.state === 'working')
-  const pausedWorkers = liveWorkers.filter((member) => member.paused)
+  const workingNames = workingWorkers.map((member) => member.name)
+  const pausedWorkers = liveWorkers.filter(
+    (member) => member.paused || member.pauseState !== undefined,
+  )
   const waitingWorkers = liveWorkers.filter((member) => member.state !== 'working')
   const hasWorkersOrHistory = allWorkers.length > 0 || snapshot.head > 0
   const hasActiveLiveWorkers = !snapshot.finished && liveWorkers.length > 0
@@ -57,6 +62,7 @@ export function deriveWorkerSurfaceSummary(
     allWorkers,
     liveWorkers,
     workingWorkers,
+    workingNames,
     waitingWorkers,
     pausedWorkers,
     counts: {

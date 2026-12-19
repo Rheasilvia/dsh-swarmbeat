@@ -1,6 +1,7 @@
 import type {
   DecoratedBoardMessage,
   ForkSourceState,
+  MemberManualPause,
   SwarmMemberRecord,
   SwarmMemberRole,
   SwarmModelDescriptor,
@@ -104,6 +105,9 @@ export interface SwitchModelOptions {
 }
 
 export interface SwarmAgentAdapter {
+  memberTurn?(member: SwarmMemberRecord): number | null
+  interruptMember?(member: SwarmMemberRecord, pause: MemberManualPause): Promise<boolean>
+  isMemberStopped?(member: SwarmMemberRecord, pause: MemberManualPause): Promise<boolean> | boolean
   createCoordinator?(spec: CreateCoordinatorSpec): CreatedMemberBinding
   createMember(spec: CreateMemberSpec): Promise<CreatedMemberBinding> | CreatedMemberBinding
   captureForkCursor?(source: SwarmMemberRecord): ForkBoundaryResult<CapturedForkCursor>

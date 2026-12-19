@@ -3,13 +3,27 @@ import {
   buildHeadHookNotice,
   getRoleCapabilities,
   isCoordinatorMember,
-  SWARM_SILENT_USER_WAIT_REMINDER,
-  SWARM_SILENT_USER_WAIT_REMINDER_MARKER,
+  isMemberWakeBlocked,
+  isNarratorMember,
   type SwarmMemberRecord,
 } from '@shared'
 import type { SettleTurnResult, StopCheckResult, WakeEngine } from '@host/wake'
-import { isCoordinatorSilentOnUnaddressed, shouldTrackUnaddressedWorkerPost } from './helpers.ts'
-import type { SwarmWaitDeferredResult, SwarmWaitResult } from './tool-outcomes.ts'
+import {
+  buildDeferredWaitResult,
+  isCoordinatorSilentOnUnaddressed,
+  recordMemberTurnEnd,
+  shouldTrackUnaddressedWorkerPost,
+} from './helpers.ts'
+import { buildCoordinatorIdleParkNote } from './narrator-guards.ts'
+import {
+  applyCoordinatorSuggestPrompt,
+  applyDeferredTurnSuggestPrompt,
+  resolveCoordinatorSuggestPrompt,
+  resolveDeferredSuggestPrompt,
+  type DeferredParkSnapshot,
+} from './prompt-suggestion.ts'
+import { stepMentions, type WorkingMentions } from './working-mentions.ts'
+import type { SwarmWaitResult } from './tool-outcomes.ts'
 
 export interface TurnStartOptions {
   readonly userInitiated?: boolean
@@ -20,6 +34,7 @@ export interface PreStepMessage {
   readonly source: {
     readonly kind?: string | undefined
     readonly form?: string | undefined
+    readonly seqs?: readonly number[]
     readonly reason?: string | undefined
   }
 }
@@ -30,6 +45,7 @@ export interface PreStepContext {
 }
 
 export interface PreStepOutcome {
+  readonly mentions?: WorkingMentions
   readonly headHookText?: string
   readonly recoveryNoticeText?: string
 }
@@ -41,6 +57,9 @@ interface MemberTurnState {
   selfModelSwitch: boolean
   deferredPark: boolean
   deferredMentionsOnly: boolean
+  deferredSuggestPrompt: string | null
+  deferredParkSeq: number | null
+  turnSetSuggestPrompt: boolean
   unaddressedPostSeq: number | null
   unaddressedPostWarnedSeq: number | null
 }
@@ -55,6 +74,9 @@ function emptyTurnState(options: TurnStartOptions = {}): MemberTurnState {
     selfModelSwitch: false,
     deferredPark: false,
     deferredMentionsOnly: true,
+    deferredSuggestPrompt: null,
+    deferredParkSeq: null,
+    turnSetSuggestPrompt: false,
     unaddressedPostSeq: null,
     unaddressedPostWarnedSeq: null,
   }
@@ -72,27 +94,25 @@ export function isBoardWakeTriggerBatch(messages: readonly PreStepMessage[]): bo
   return hasBoardWake && !hasNonBoardWake
 }
 
-export function buildDeferredWaitResult(): SwarmWaitDeferredResult {
-  return {
-    ok: true as const,
-    parked: false as const,
-    deferred: true as const,
-    reminder: SWARM_SILENT_USER_WAIT_REMINDER,
-    text: SWARM_SILENT_USER_WAIT_REMINDER,
-    marker: SWARM_SILENT_USER_WAIT_REMINDER_MARKER,
-    note: SWARM_SILENT_USER_WAIT_REMINDER,
-  }
-}
+export { buildDeferredWaitResult, recordMemberTurnEnd }
 
 export function executeSwarmWait(
   deps: { readonly board: Board; readonly wake: WakeEngine; readonly turnState: TurnStateTracker },
   actor: SwarmMemberRecord,
-  input: { readonly since: number; readonly mentions_only?: boolean | undefined },
+  input: {
+    readonly since: number
+    readonly mentions_only?: boolean | undefined
+    readonly suggest_prompt?: string | null | undefined
+  },
 ): SwarmWaitResult {
+  const suggestedPrompt = resolveCoordinatorSuggestPrompt(actor, input.suggest_prompt)
+  const mentionsOnly =
+    input.mentions_only === undefined ? !isNarratorMember(actor) : input.mentions_only !== false
   if (deps.turnState.shouldDeferCoordinatorWait(actor)) {
-    deps.turnState.markDeferredPark(actor.name, input.mentions_only !== false)
+    deps.turnState.markDeferredPark(actor.name, mentionsOnly, suggestedPrompt, deps.board.head)
     return buildDeferredWaitResult()
   }
+  if (suggestedPrompt !== undefined) deps.turnState.clearDeferredPark(actor.name, true)
   if (
     !deps.turnState.hasSelfModelSwitch(actor.name) &&
     deps.wake.unreadMentions(actor).length === 0
@@ -111,16 +131,27 @@ export function executeSwarmWait(
   }
   const result = deps.wake.park(actor.name, {
     since: input.since,
-    mentionsOnly: input.mentions_only !== false,
+    mentionsOnly,
     bypassWaitCheck: deps.turnState.hasSelfModelSwitch(actor.name),
   })
   if (result.parked) {
+    const deferred = deps.turnState.deferredParkOf(actor.name)
     deps.turnState.clearDeferredPark(actor.name)
+    const activePrompt = suggestedPrompt ?? resolveDeferredSuggestPrompt(deferred, result.since)
+    applyCoordinatorSuggestPrompt(deps.board, actor, activePrompt, result.since, {
+      clearWhenMissing: true,
+    })
+    deps.turnState.markTurnSuggestPrompt(actor.name, activePrompt != null)
+    const idleNote = isCoordinatorMember(actor)
+      ? buildCoordinatorIdleParkNote(deps.board)
+      : undefined
+    return {
+      ok: true as const,
+      ...result,
+      ...(idleNote !== undefined ? { note: idleNote } : {}),
+    }
   }
-  return {
-    ok: true as const,
-    ...result,
-  }
+  return { ok: true as const, ...result }
 }
 
 export class TurnStateTracker {
@@ -146,9 +177,7 @@ export class TurnStateTracker {
   private consumeRecoveryNotice(memberName: string): string | undefined {
     const lower = memberName.toLowerCase()
     const notice = this.pendingRecoveryNotices.get(lower)
-    if (notice !== undefined) {
-      this.pendingRecoveryNotices.delete(lower)
-    }
+    if (notice !== undefined) this.pendingRecoveryNotices.delete(lower)
     return notice
   }
 
@@ -164,45 +193,57 @@ export class TurnStateTracker {
   setVisibleAssistantText(memberName: string, visible: boolean): void {
     this.ensure(memberName).visibleAssistantText = visible
   }
-
   markSelfModelSwitch(memberName: string): void {
     this.ensure(memberName).selfModelSwitch = true
   }
-
   hasSelfModelSwitch(memberName: string): boolean {
     return this.states.get(memberName.toLowerCase())?.selfModelSwitch === true
   }
 
   shouldDeferCoordinatorWait(actor: SwarmMemberRecord): boolean {
     if (!isCoordinatorMember(actor)) return false
-    const state = this.states.get(actor.name.toLowerCase())
-    if (state === undefined) return false
+    const s = this.states.get(actor.name.toLowerCase())
     return (
-      state.userInitiated &&
-      !state.boardWakeTurn &&
-      !state.visibleAssistantText &&
-      !state.selfModelSwitch
+      s !== undefined &&
+      s.userInitiated &&
+      !s.boardWakeTurn &&
+      !s.visibleAssistantText &&
+      !s.selfModelSwitch
     )
   }
 
-  markDeferredPark(memberName: string, mentionsOnly: boolean): void {
-    const state = this.ensure(memberName)
+  markDeferredPark(
+    name: string,
+    mentionsOnly: boolean,
+    suggestPrompt?: string,
+    seq?: number,
+  ): void {
+    const state = this.ensure(name)
     state.deferredPark = true
     state.deferredMentionsOnly = mentionsOnly
+    state.deferredParkSeq = seq ?? null
+    if (suggestPrompt !== undefined) state.deferredSuggestPrompt = suggestPrompt
   }
 
-  clearDeferredPark(memberName: string): void {
+  clearDeferredPark(memberName: string, keepActive = false): void {
     const state = this.states.get(memberName.toLowerCase())
-    if (state !== undefined) {
-      state.deferredPark = false
-    }
+    if (state === undefined) return
+    if (!keepActive) state.deferredPark = false
+    state.deferredSuggestPrompt = null
+    state.deferredParkSeq = null
   }
 
-  deferredParkOf(memberName: string): { readonly active: boolean; readonly mentionsOnly: boolean } {
+  markTurnSuggestPrompt(memberName: string, set: boolean): void {
+    this.ensure(memberName).turnSetSuggestPrompt = set
+  }
+
+  deferredParkOf(memberName: string): DeferredParkSnapshot {
     const state = this.states.get(memberName.toLowerCase())
     return {
       active: state?.deferredPark === true,
       mentionsOnly: state?.deferredMentionsOnly !== false,
+      suggestPrompt: state?.deferredSuggestPrompt ?? null,
+      boardSeq: state?.deferredParkSeq ?? null,
     }
   }
 
@@ -221,19 +262,13 @@ export class TurnStateTracker {
       state.unaddressedPostWarnedSeq = null
       return
     }
-    if (outcome.checkpoint) {
-      return
-    }
+    if (outcome.checkpoint) return
     state.unaddressedPostSeq = seq
-    if (outcome.warned) {
-      state.unaddressedPostWarnedSeq = seq
-    }
+    if (outcome.warned) state.unaddressedPostWarnedSeq = seq
   }
 
   consumeUnaddressedPostWarning(board: Board, actor: SwarmMemberRecord): string | null {
-    if (this.hasSelfModelSwitch(actor.name) || !shouldTrackUnaddressedWorkerPost(actor)) {
-      return null
-    }
+    if (this.hasSelfModelSwitch(actor.name) || !shouldTrackUnaddressedWorkerPost(actor)) return null
     const state = this.states.get(actor.name.toLowerCase())
     if (
       state === undefined ||
@@ -242,11 +277,8 @@ export class TurnStateTracker {
     ) {
       return null
     }
-    if (
-      !isCoordinatorSilentOnUnaddressed(board, {
-        coordinatorDeferredPark: this.deferredParkOf('coordinator').active,
-      })
-    ) {
+    const deferredCoord = this.deferredParkOf('coordinator').active
+    if (!isCoordinatorSilentOnUnaddressed(board, { coordinatorDeferredPark: deferredCoord })) {
       return null
     }
     const seq = state.unaddressedPostSeq
@@ -259,10 +291,9 @@ export class TurnStateTracker {
     memberName: string,
     context: PreStepContext,
   ): PreStepOutcome | null {
-    if (deps.isClosed() || deps.board.finished) return null
+    if (deps.isClosed()) return null
     const member = deps.board.member(memberName)
-    if (member === null || member.killed || member.finished) return null
-
+    if (member === null || isMemberWakeBlocked(member, deps.board.finished)) return null
     const recoveryNoticeText = this.consumeRecoveryNotice(member.name)
     let headHookText: string | undefined
     if (context.step === 1) {
@@ -281,11 +312,13 @@ export class TurnStateTracker {
         }
       }
     }
-
-    if (headHookText === undefined && recoveryNoticeText === undefined) {
-      return null
-    }
+    const mentions =
+      !getRoleCapabilities(member).requiresBoardToolUnlock || member.boardToolsUnlocked
+        ? stepMentions(deps.wake, member, context)
+        : undefined
+    if (!mentions && headHookText === undefined && recoveryNoticeText === undefined) return null
     return {
+      ...(mentions ? { mentions } : {}),
       ...(headHookText !== undefined ? { headHookText } : {}),
       ...(recoveryNoticeText !== undefined ? { recoveryNoticeText } : {}),
     }
@@ -304,7 +337,7 @@ export class TurnStateTracker {
   ): Promise<SettleTurnResult> {
     if (deps.isClosed()) return { action: 'none' }
     const current = deps.board.member(memberName)
-    if (current === null || current.killed || current.finished || deps.board.finished) {
+    if (current === null || isMemberWakeBlocked(current, deps.board.finished)) {
       return { action: 'none' }
     }
     const bypassParkGuard = options.bypassParkGuard ?? this.hasSelfModelSwitch(memberName)
@@ -319,9 +352,17 @@ export class TurnStateTracker {
         ? { deferredPark: true, deferredMentionsOnly: deferred.mentionsOnly }
         : {}),
     })
-    if (settled.action !== 'woke') {
-      this.clearDeferredPark(memberName)
+    const latest = deps.board.member(memberName)
+    if (deps.isClosed() || latest === null || isMemberWakeBlocked(latest, deps.board.finished)) {
+      return { action: 'none' }
     }
+    if (settled.action === 'parked') {
+      const waitSince = deps.board.member(memberName)?.wait_since ?? deps.board.head
+      const explicitInTurn =
+        this.states.get(memberName.toLowerCase())?.turnSetSuggestPrompt === true
+      applyDeferredTurnSuggestPrompt(deps.board, current, deferred, waitSince, explicitInTurn)
+    }
+    this.clearDeferredPark(memberName)
     deps.markFirstTurnUnlockPending(memberName)
     deps.emitStateChanged()
     return settled
@@ -331,9 +372,7 @@ export class TurnStateTracker {
     deps: { readonly board: Board; readonly wake: WakeEngine },
     memberName: string,
   ): StopCheckResult {
-    if (this.hasSelfModelSwitch(memberName)) {
-      return { allow: true }
-    }
+    if (this.hasSelfModelSwitch(memberName)) return { allow: true }
     const member = deps.board.member(memberName)
     if (
       member !== null &&
@@ -344,36 +383,16 @@ export class TurnStateTracker {
     }
     const wakeGuard = deps.wake.checkStop(memberName)
     if (!wakeGuard.allow) {
+      this.clearDeferredPark(memberName)
       return wakeGuard
     }
     if (member !== null) {
       const note = this.consumeUnaddressedPostWarning(deps.board, member)
       if (note !== null) {
-        return {
-          allow: false,
-          unread: [],
-          note,
-          reason: 'unaddressed_post',
-        }
+        this.clearDeferredPark(memberName)
+        return { allow: false, unread: [], note, reason: 'unaddressed_post' }
       }
     }
     return { allow: true }
   }
-}
-
-export function recordMemberTurnEnd(
-  board: Board,
-  closed: boolean,
-  memberName: string,
-  lastTurnEnd: number,
-): void {
-  if (closed || !Number.isSafeInteger(lastTurnEnd) || lastTurnEnd < 0) {
-    return
-  }
-  const existing = board.member(memberName)
-  if (existing === null) return
-  if (existing.dsh_last_turn_end !== undefined && lastTurnEnd <= existing.dsh_last_turn_end) {
-    return
-  }
-  board.updateMemberMetadata(memberName, { dsh_last_turn_end: lastTurnEnd })
 }

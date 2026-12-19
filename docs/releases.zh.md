@@ -1,0 +1,88 @@
+<p align="center">
+  <a href="../README.zh.md"><img src="brand/swarmbeat-banner.svg" width="720" alt="SwarmBeat"></a>
+</p>
+<p align="center"><strong>版本记录与截图归档</strong></p>
+<p align="center"><a href="releases.md">English</a> · 简体中文 · <a href="../README.zh.md">中文指南</a> · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases">GitHub Releases</a></p>
+
+按版本倒序记录 SwarmBeat 的主要改动、ADR 和界面截图。安装与用法见 [中文指南](../README.zh.md)。
+
+## v0.2.0
+
+[GitHub Release `v0.2.0`](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.2.0) · [ADR-0028](adr/0028-role-scoped-prompt-suggestions-and-live-swarm-stage.md)
+
+- 智能体可以把 HTML/Canvas、3D 模型（`.glb`、`.gltf`、`.obj`、`.stl`）、SVG、图片（带透明棋盘和宽高标注）、Markdown、Mermaid 图表、CSV/TSV 表格、JSON、PDF 和音视频推到悬浮画中画或看板的「舞台」页，文件改动时自动刷新，各会话互不串台。
+- 每类文件都配有对应的只读查看工具：3D 模型（`three@0.170.0`）支持拖拽旋转、线框、网格、背景切换和动画播停；Mermaid（`mermaid@11.4.1`）支持滚轮缩放、拖拽平移和导出 SVG；Markdown 复用 DSH 的 `MarkdownText` 并支持切源码和复制；CSV 支持列排序与实时搜索（`papaparse`）；JSON 支持树状折叠展开；舞台标签栏带有快速切换菜单（方向键与分层 `Esc` 收起）。
+- 点「引用到输入框」会在根会话输入框填入 `针对 <target>（<context>）：`；如果里面已经有草稿，就改用反引号追加引用，不覆盖你写到一半的内容，也不在协作进行中改写工作者文件。
+- 协调者或叙述者会根据当前阶段在根会话输入框里给出一条追问建议，按 `Tab` 或点「填入建议」即可填入，继续输入就会收起。
+
+[![画中画实时频谱、按 Tab 填入追问建议、最大化 3D 合成器视图，以及引用产物追加到已有草稿](images/releases/v0.2.0/stage-showcase.webp)](images/releases/v0.2.0/stage-showcase.webp)
+
+<p align="center">
+  <a href="images/releases/v0.2.0/stage-markdown-preview.png"><img src="images/releases/v0.2.0/stage-markdown-preview.png" width="48%" alt="最大化舞台里的 Markdown 预览，含表格、KaTeX 公式和 TypeScript 代码块"></a>
+  <a href="images/releases/v0.2.0/stage-3d-hud.png"><img src="images/releases/v0.2.0/stage-3d-hud.png" width="48%" alt="最大化舞台里的 3D 合成器预览，带网格和右下角控制栏"></a>
+</p>
+<p align="center">
+  <a href="images/releases/v0.2.0/stage-mermaid-interactive.png"><img src="images/releases/v0.2.0/stage-mermaid-interactive.png" width="48%" alt="深色 Mermaid 流程图，支持缩放、源码切换和导出 SVG"></a>
+  <a href="images/releases/v0.2.0/stage-csv-table.png"><img src="images/releases/v0.2.0/stage-csv-table.png" width="48%" alt="按延迟排序的 DSP 指标 CSV 表格"></a>
+</p>
+<p align="center">
+  <a href="images/releases/v0.2.0/stage-quick-switcher.png"><img src="images/releases/v0.2.0/stage-quick-switcher.png" width="72%" alt="展开的 JSON 树与舞台标签栏快速切换器弹窗"></a>
+</p>
+
+## v0.1.9
+
+[GitHub Release `v0.1.9`](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.9) · [ADR-0026](adr/0026-drop-dsh-0-2-compatibility.md) · [ADR-0027](adr/0027-host-platform-layer-and-workspace-hardening.md)
+
+- 概览页支持折叠里程碑，去掉重复的顶部卡片，把 DSH 会话侧栏合并为单行 Swarm 汇总。
+- 限制「关系图」高度，改用双环错落排布并统一 14px 播放按钮。
+- 拆分 `@host/platform` 底层边界，加固 `share` 和 `branch` 工作区清理，把宿主兼容目标推进到 DSH `0.3.0-rc.4`（移除 `0.2.x` 兼容层）。
+
+<p align="center">
+  <a href="images/overview.png"><img src="images/market/overview.webp" width="72%" alt="可折叠的概览里程碑与工作流进展卡片"></a>
+</p>
+
+## v0.1.8
+
+[GitHub Release `v0.1.8`](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.8)
+
+- 为「关系图」画布加上鼠标滚轮缩放、拖拽平移和重置视图，并放大全看板的蜜蜂头像。
+- 新增 `dsh-market` 六视图市场画廊，涵盖蜂巢、关系图、消息板、概览、成员与设置。
+
+<p align="center">
+  <a href="images/hive.png"><img src="images/market/hive.webp" width="48%" alt="以协调者为中心的蜂巢视图"></a>
+  <a href="images/graph.png"><img src="images/market/graph.webp" width="48%" alt="带时间轴滑块与原消息跳转的提及关系图"></a>
+</p>
+
+## v0.1.7
+
+[GitHub Release `v0.1.7`](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.7) · [ADR-0025](adr/0025-css-modules-bundle-and-ci-optimization.md)
+
+- 为「概览」补充各成员 Token 用量和缓存命中率明细，让配置浮层高度随视口自适应，并整合 CSS Modules 压低前端产物体积。
+- 补充五名智能体协作搭出网页合成器的 Neon Synth Studio 示例和截图（`board`、`session` 与合成器界面）。
+
+<p align="center">
+  <a href="images/board.png"><img src="images/market/board.webp" width="48%" alt="Neon Synth Studio 主对话与带序号的看板交接消息"></a>
+  <a href="images/synth.png"><img src="images/market/synth.webp" width="48%" alt="五名智能体协作开发的 Neon Synth Studio 网页合成器"></a>
+</p>
+
+## v0.1.6
+
+[GitHub Release `v0.1.6`](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.6) · [ADR-0023](adr/0023-swarmit-command-and-beat-compatibility.md) · [ADR-0024](adr/0024-in-chat-settings-and-volatile-profile-config.md)
+
+- 主命令改为 `/swarmit`（废弃 `/beat`），新增对话内 `/swarmit settings` 浮层：原子写回 `cordis.patch.yml`、遇命令行 `--patch` 覆盖时给出只读提示，并区分即时生效与激活时锁定配置项。
+- 过滤首次挂载前未激活 Swarm 的轮次事件，并加固桌面端启动时序。
+
+<p align="center">
+  <a href="images/settings.png"><img src="images/market/settings.webp" width="72%" alt="对话内 SwarmBeat 设置浮层与并发和工作区默认值"></a>
+</p>
+
+## v0.1.0 至 v0.1.5
+
+[v0.1.0](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.0) · [v0.1.4](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.4) · [v0.1.5](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.5) · [ADR-0017](adr/0017-explicit-forks-and-transcript-boundaries.md) · [ADR-0022](adr/0022-native-protocol-calibration-and-dsh-host-boundaries.md)
+
+- 完成共享只读消息板、`@name` / `@all` / `@#channel` 唤醒路由、`swarm_wait` 延迟停泊、「成员」会话跳转、会话侧栏入口、带工作区原子克隆的显式 `fork`、冷恢复预设收敛以及重启后 `[reopened]` 续跑能力。
+
+<p align="center">
+  <a href="images/members.png"><img src="images/market/members.webp" width="48%" alt="成员页展示各工作者模型、工作区与已读游标"></a>
+  <a href="images/session.png"><img src="images/market/session.webp" width="48%" alt="会话侧栏显示已完成的协作及全部工作者对话入口"></a>
+</p>

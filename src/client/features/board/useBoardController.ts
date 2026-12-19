@@ -1,19 +1,46 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from 'react'
 import type { SwarmMemberView } from '@shared'
 import type { SessionTokenUsageSnapshot } from '@client/domain/token-usage'
-import { useResolvedUiPreferences } from '@client/hooks/useUiPreferences'
 import type { BoardSyncState, BoardTabRequest, SwarmBoardViewTab } from '@client/state/board-sync'
-import type { UiPreferencesStore } from '@client/state/preferences'
+import {
+  resolveStageHost,
+  type StageHostMode,
+  type UiPreferencesStore,
+} from '@client/state/preferences'
 import type { BoardViewActions, BoardViewState } from './BoardViewContext.tsx'
+import {
+  ALL_QUICK_FILTER,
+  boardViewReducer,
+  INITIAL_BOARD_VIEW_STATE,
+  resolveMilestonesForSwarm,
+} from './controller-reducer.ts'
 import {
   annotateBoardMessages,
   buildLatestPostByAgentMap,
   deriveBoardAuthors,
   deriveBoardChannels,
-  isQuickFilterEqual,
   type BoardChannelFilter,
   type BoardQuickFilter,
 } from './filter.ts'
+import {
+  activateStageHost,
+  clearStagePlayingArtifact,
+  runtimeToStageSelection,
+} from './stage-state.ts'
+import {
+  resolveBoardTabContext,
+  resolveNonStagePriorTab,
+  syncBoardStageTabState,
+  useStageRuntime,
+} from './useStageRuntime.ts'
 
 export type ReadyBoardSyncState = Extract<BoardSyncState, { readonly status: 'ready' }>
 
@@ -27,141 +54,11 @@ export interface UseBoardControllerOptions {
 
 export interface BoardControllerResult {
   readonly activeTab: SwarmBoardViewTab
+  readonly stageHost: StageHostMode
   readonly selectTab: (tab: SwarmBoardViewTab) => void
   readonly filterAgent: (agent: string) => void
   readonly state: BoardViewState
   readonly actions: BoardViewActions
-}
-
-interface MilestonesLocalState {
-  readonly swarmId: string | null
-  readonly sectionCollapsed: boolean
-  readonly expandedIds: ReadonlySet<string>
-}
-
-interface BoardViewLocalState {
-  readonly channelFilter: BoardChannelFilter
-  readonly quickFilter: BoardQuickFilter
-  readonly searchQuery: string
-  readonly highlightedSeq: number | null
-  readonly expandedSeqs: ReadonlySet<number>
-  readonly milestones: MilestonesLocalState
-}
-
-type BoardViewCommand =
-  | { readonly type: 'setChannelFilter'; readonly channel: BoardChannelFilter }
-  | { readonly type: 'toggleQuickFilter'; readonly quick: BoardQuickFilter }
-  | { readonly type: 'setSearchQuery'; readonly query: string }
-  | { readonly type: 'clearHighlight' }
-  | { readonly type: 'toggleExpandedSeq'; readonly seq: number }
-  | { readonly type: 'toggleMilestonesSection'; readonly swarmId: string }
-  | { readonly type: 'toggleExpandedMilestone'; readonly id: string; readonly swarmId: string }
-  | { readonly type: 'resetMilestonesForSwarm'; readonly swarmId: string }
-  | { readonly type: 'jumpSeq'; readonly seq: number }
-  | { readonly type: 'filterAgent'; readonly agent: string }
-
-const ALL_QUICK_FILTER: BoardQuickFilter = { kind: 'all' }
-const EMPTY_MILESTONE_IDS: ReadonlySet<string> = new Set<string>()
-
-const INITIAL_BOARD_VIEW_STATE: BoardViewLocalState = {
-  channelFilter: { kind: 'all' },
-  quickFilter: ALL_QUICK_FILTER,
-  searchQuery: '',
-  highlightedSeq: null,
-  expandedSeqs: new Set<number>(),
-  milestones: {
-    swarmId: null,
-    sectionCollapsed: false,
-    expandedIds: EMPTY_MILESTONE_IDS,
-  },
-}
-
-function resolveMilestonesForSwarm(
-  state: BoardViewLocalState,
-  swarmId: string,
-): MilestonesLocalState {
-  if (state.milestones.swarmId === swarmId) {
-    return state.milestones
-  }
-  return {
-    swarmId,
-    sectionCollapsed: false,
-    expandedIds: EMPTY_MILESTONE_IDS,
-  }
-}
-
-function boardViewReducer(
-  state: BoardViewLocalState,
-  command: BoardViewCommand,
-): BoardViewLocalState {
-  switch (command.type) {
-    case 'setChannelFilter':
-      return { ...state, channelFilter: command.channel }
-    case 'toggleQuickFilter': {
-      if (command.quick.kind === 'all') {
-        return { ...state, quickFilter: { kind: 'all' } }
-      }
-      return {
-        ...state,
-        quickFilter: isQuickFilterEqual(state.quickFilter, command.quick)
-          ? { kind: 'all' }
-          : command.quick,
-      }
-    }
-    case 'setSearchQuery':
-      return { ...state, searchQuery: command.query, highlightedSeq: null }
-    case 'clearHighlight':
-      return state.highlightedSeq === null ? state : { ...state, highlightedSeq: null }
-    case 'toggleExpandedSeq': {
-      const next = new Set(state.expandedSeqs)
-      if (next.has(command.seq)) next.delete(command.seq)
-      else next.add(command.seq)
-      return { ...state, expandedSeqs: next }
-    }
-    case 'toggleMilestonesSection': {
-      const current = resolveMilestonesForSwarm(state, command.swarmId)
-      return {
-        ...state,
-        milestones: {
-          ...current,
-          sectionCollapsed: !current.sectionCollapsed,
-        },
-      }
-    }
-    case 'toggleExpandedMilestone': {
-      const current = resolveMilestonesForSwarm(state, command.swarmId)
-      const next = new Set(current.expandedIds)
-      if (next.has(command.id)) next.delete(command.id)
-      else next.add(command.id)
-      return {
-        ...state,
-        milestones: {
-          ...current,
-          expandedIds: next,
-        },
-      }
-    }
-    case 'resetMilestonesForSwarm':
-      return state.milestones.swarmId === command.swarmId
-        ? state
-        : { ...state, milestones: resolveMilestonesForSwarm(state, command.swarmId) }
-    case 'jumpSeq':
-      return {
-        ...state,
-        channelFilter: { kind: 'all' },
-        quickFilter: { kind: 'all' },
-        searchQuery: '',
-        highlightedSeq: command.seq,
-      }
-    case 'filterAgent':
-      return {
-        ...state,
-        channelFilter: { kind: 'all' },
-        quickFilter: { kind: 'agent', agent: command.agent },
-        searchQuery: '',
-        highlightedSeq: null,
-      }
-  }
 }
 
 export function useBoardController({
@@ -171,19 +68,31 @@ export function useBoardController({
   sessionUsage,
   onOpenWorkerChat,
 }: UseBoardControllerOptions): BoardControllerResult {
-  const { snapshot, messages, overview } = syncState.data
+  const { snapshot, messages, overview, stage } = syncState.data
   const tabRequest: BoardTabRequest | undefined = syncState.tabRequest
-  const [prefs, resolvedPrefsStore] = useResolvedUiPreferences(prefsStore)
   const [viewState, dispatch] = useReducer(boardViewReducer, INITIAL_BOARD_VIEW_STATE)
-
-  const requestKey =
-    tabRequest !== undefined
-      ? `req:${syncState.swarmId}:${tabRequest.tab}:${String(tabRequest.nonce)}`
-      : `init:${syncState.swarmId}:${initialTab}`
-  const persistedTab = prefs.swarms[syncState.swarmId]?.activeTab
-  const fallbackTab = tabRequest?.tab ?? persistedTab ?? initialTab
+  const stageRuntime = useStageRuntime({
+    swarmId: syncState.swarmId,
+    artifacts: stage.artifacts,
+    prefsStore,
+    tabRequest,
+  })
+  const { prefs, resolvedPrefsStore, effectiveRuntime } = stageRuntime
+  const { selectStageArtifact, toggleStageLive, setStageMediaPlaying } = stageRuntime
+  const { requestKey, stageHost, rawPersistedTab, fallbackTab } = resolveBoardTabContext(
+    syncState.swarmId,
+    initialTab,
+    prefs,
+    effectiveRuntime.lastTabRequestNonce,
+    prefsStore !== undefined,
+    tabRequest,
+  )
 
   const [prevPropTab, setPrevPropTab] = useState(initialTab)
+  const [prevHostState, setPrevHostState] = useState<{
+    readonly swarmId: string
+    readonly host: StageHostMode
+  }>(() => ({ swarmId: syncState.swarmId, host: stageHost }))
   const [tabSelection, setTabSelection] = useState<{
     readonly base: string
     readonly tab: SwarmBoardViewTab
@@ -191,68 +100,139 @@ export function useBoardController({
 
   if (initialTab !== prevPropTab) {
     setPrevPropTab(initialTab)
-    setTabSelection({ base: requestKey, tab: initialTab })
+    if (!(stageHost === 'pip' && initialTab === 'stage' && prefsStore !== undefined)) {
+      setTabSelection({ base: requestKey, tab: initialTab })
+    }
   }
 
-  const activeTab = tabSelection.base === requestKey ? tabSelection.tab : fallbackTab
+  let activeTab = tabSelection.base === requestKey ? tabSelection.tab : fallbackTab
+  if (prevHostState.swarmId !== syncState.swarmId) {
+    setPrevHostState({ swarmId: syncState.swarmId, host: stageHost })
+  } else if (stageHost !== prevHostState.host) {
+    setPrevHostState({ swarmId: syncState.swarmId, host: stageHost })
+    if (stageHost === 'pip' && activeTab === 'stage') {
+      const targetTab =
+        effectiveRuntime.priorBoardTab !== 'stage' ? effectiveRuntime.priorBoardTab : 'overview'
+      setTabSelection({ base: requestKey, tab: targetTab })
+      activeTab = targetTab
+    } else if (stageHost === 'board-tab' && effectiveRuntime.open && activeTab !== 'stage') {
+      setTabSelection({ base: requestKey, tab: 'stage' })
+      activeTab = 'stage'
+    }
+  }
+
+  const prevMediaSwarmRef = useRef<string>(syncState.swarmId)
+  useEffect(() => {
+    const prevSwarmId = prevMediaSwarmRef.current
+    prevMediaSwarmRef.current = syncState.swarmId
+    if (prevSwarmId !== syncState.swarmId)
+      clearStagePlayingArtifact(resolvedPrefsStore, prevSwarmId)
+  }, [resolvedPrefsStore, syncState.swarmId])
+
+  const activeTabRef = useRef<SwarmBoardViewTab>(activeTab)
+  const lastNonStageTabRef = useRef<SwarmBoardViewTab>(
+    activeTab !== 'stage' ? activeTab : effectiveRuntime.priorBoardTab,
+  )
   const lastHandledRequestKeyRef = useRef<string | null>(null)
+  const prevSwarmForTabRef = useRef<string>(syncState.swarmId)
+
+  useLayoutEffect(() => {
+    if (prevSwarmForTabRef.current !== syncState.swarmId) {
+      prevSwarmForTabRef.current = syncState.swarmId
+      lastNonStageTabRef.current = activeTab !== 'stage' ? activeTab : 'overview'
+    } else if (activeTab !== 'stage') {
+      lastNonStageTabRef.current = activeTab
+    }
+    activeTabRef.current = activeTab
+  }, [activeTab, syncState.swarmId])
 
   useEffect(() => {
-    if (tabRequest === undefined) return
-    const nextKey = `${syncState.swarmId}:${String(tabRequest.nonce)}`
-    if (lastHandledRequestKeyRef.current !== nextKey) {
-      lastHandledRequestKeyRef.current = nextKey
-      resolvedPrefsStore.setSwarmActiveTab(syncState.swarmId, tabRequest.tab)
-    }
-  }, [resolvedPrefsStore, syncState.swarmId, tabRequest])
+    syncBoardStageTabState(
+      syncState.swarmId,
+      tabRequest,
+      activeTab,
+      stageHost,
+      rawPersistedTab,
+      lastHandledRequestKeyRef,
+      lastNonStageTabRef,
+      resolvedPrefsStore,
+      effectiveRuntime.lastTabRequestNonce,
+    )
+  }, [
+    activeTab,
+    effectiveRuntime.lastTabRequestNonce,
+    rawPersistedTab,
+    resolvedPrefsStore,
+    stageHost,
+    syncState.swarmId,
+    tabRequest,
+  ])
 
   const selectTab = useCallback(
     (tab: SwarmBoardViewTab): void => {
       setTabSelection({ base: requestKey, tab })
-      resolvedPrefsStore.setSwarmActiveTab(syncState.swarmId, tab)
+      if (tab === 'stage') {
+        const prior = resolveNonStagePriorTab(
+          activeTabRef.current,
+          resolvedPrefsStore.getStageRuntime(syncState.swarmId).priorBoardTab,
+        )
+        activateStageHost(
+          resolvedPrefsStore,
+          syncState.swarmId,
+          'board-tab',
+          { priorBoardTab: prior },
+          'stage',
+        )
+        return
+      }
+      resolvedPrefsStore.commitStageTransition({
+        swarmId: syncState.swarmId,
+        activeTab: tab,
+        runtimeUpdater: (cur) => {
+          const isBoardStage =
+            activeTabRef.current === 'stage' &&
+            resolveStageHost(resolvedPrefsStore.getSnapshot(), syncState.swarmId) === 'board-tab'
+          return !isBoardStage || cur.playingArtifactId === null
+            ? cur
+            : { ...cur, playingArtifactId: null }
+        },
+      })
     },
     [requestKey, resolvedPrefsStore, syncState.swarmId],
   )
 
   const scrollOffsetRef = useRef(0)
-  const follow = prefs.board.follow
-
   const getInitialScrollOffset = useCallback(() => scrollOffsetRef.current, [])
   const setScrollOffset = useCallback((offset: number) => {
     scrollOffsetRef.current = offset
   }, [])
-
   const toggleFollow = useCallback((): void => {
     const nextFollow = !resolvedPrefsStore.getSnapshot().board.follow
-    if (nextFollow) {
-      dispatch({ type: 'clearHighlight' })
-    }
+    if (nextFollow) dispatch({ type: 'clearHighlight' })
     resolvedPrefsStore.setBoardFollow(nextFollow)
   }, [resolvedPrefsStore])
-
   const setChannelFilter = useCallback(
-    (channel: BoardChannelFilter): void => dispatch({ type: 'setChannelFilter', channel }),
+    (channel: BoardChannelFilter) => dispatch({ type: 'setChannelFilter', channel }),
     [],
   )
   const toggleQuickFilter = useCallback(
-    (quick: BoardQuickFilter): void => dispatch({ type: 'toggleQuickFilter', quick }),
+    (quick: BoardQuickFilter) => dispatch({ type: 'toggleQuickFilter', quick }),
     [],
   )
   const setSearchQuery = useCallback(
-    (query: string): void => dispatch({ type: 'setSearchQuery', query }),
+    (query: string) => dispatch({ type: 'setSearchQuery', query }),
     [],
   )
   const toggleExpandedSeq = useCallback(
-    (seq: number): void => dispatch({ type: 'toggleExpandedSeq', seq }),
+    (seq: number) => dispatch({ type: 'toggleExpandedSeq', seq }),
     [],
   )
   const toggleMilestonesSection = useCallback(
-    (): void => dispatch({ type: 'toggleMilestonesSection', swarmId: syncState.swarmId }),
+    () => dispatch({ type: 'toggleMilestonesSection', swarmId: syncState.swarmId }),
     [syncState.swarmId],
   )
   const toggleExpandedMilestone = useCallback(
-    (id: string): void =>
-      dispatch({ type: 'toggleExpandedMilestone', id, swarmId: syncState.swarmId }),
+    (id: string) => dispatch({ type: 'toggleExpandedMilestone', id, swarmId: syncState.swarmId }),
     [syncState.swarmId],
   )
 
@@ -279,6 +259,27 @@ export function useBoardController({
     [selectTab],
   )
 
+  const openStageArtifact = useCallback(
+    (artifactId: string): void => {
+      selectStageArtifact(artifactId)
+      selectTab('stage')
+    },
+    [selectStageArtifact, selectTab],
+  )
+
+  const popOutStageToPip = useCallback((): void => {
+    const targetTab = resolveNonStagePriorTab(
+      'stage',
+      resolvedPrefsStore.getStageRuntime(syncState.swarmId).priorBoardTab,
+    )
+    setTabSelection({ base: requestKey, tab: targetTab })
+    activateStageHost(resolvedPrefsStore, syncState.swarmId, 'pip', undefined, targetTab)
+  }, [requestKey, resolvedPrefsStore, syncState.swarmId])
+
+  const stageSelection = useMemo(
+    () => runtimeToStageSelection(syncState.swarmId, effectiveRuntime),
+    [effectiveRuntime, syncState.swarmId],
+  )
   const knownSeqs = useMemo(() => new Set(messages.map((msg) => msg.seq)), [messages])
   const channels = useMemo(() => deriveBoardChannels(snapshot, messages), [messages, snapshot])
   const authors = useMemo(() => deriveBoardAuthors(messages), [messages])
@@ -307,14 +308,15 @@ export function useBoardController({
   }, [hasCheckpointPosts, viewState.quickFilter.kind])
 
   const resolvedMilestones = resolveMilestonesForSwarm(viewState, syncState.swarmId)
-  const milestonesSectionCollapsed = resolvedMilestones.sectionCollapsed
-  const expandedMilestoneIds = resolvedMilestones.expandedIds
+  const follow = prefs.board.follow
 
   const state = useMemo<BoardViewState>(
     () => ({
       snapshot,
       messages,
       overview,
+      stage,
+      stageSelection,
       annotatedMessages,
       channels,
       authors,
@@ -326,8 +328,8 @@ export function useBoardController({
       follow,
       highlightedSeq: viewState.highlightedSeq,
       expandedSeqs: viewState.expandedSeqs,
-      milestonesSectionCollapsed,
-      expandedMilestoneIds,
+      milestonesSectionCollapsed: resolvedMilestones.sectionCollapsed,
+      expandedMilestoneIds: resolvedMilestones.expandedIds,
       ...(sessionUsage !== undefined ? { sessionUsage } : {}),
     }),
     [
@@ -335,15 +337,17 @@ export function useBoardController({
       authors,
       channels,
       effectiveQuickFilter,
-      expandedMilestoneIds,
       follow,
       knownSeqs,
       latestPostByAgent,
       messages,
-      milestonesSectionCollapsed,
       overview,
+      resolvedMilestones.expandedIds,
+      resolvedMilestones.sectionCollapsed,
       sessionUsage,
       snapshot,
+      stage,
+      stageSelection,
       viewState.channelFilter,
       viewState.expandedSeqs,
       viewState.highlightedSeq,
@@ -363,28 +367,32 @@ export function useBoardController({
       jumpSeq,
       getInitialScrollOffset,
       setScrollOffset,
+      selectStageArtifact,
+      toggleStageLive,
+      setStageMediaPlaying,
+      openStageArtifact,
+      popOutStageToPip,
       ...(onOpenWorkerChat !== undefined ? { onOpenWorkerChat } : {}),
     }),
     [
       getInitialScrollOffset,
       jumpSeq,
       onOpenWorkerChat,
+      openStageArtifact,
+      popOutStageToPip,
+      selectStageArtifact,
       setChannelFilter,
       setScrollOffset,
       setSearchQuery,
+      setStageMediaPlaying,
       toggleExpandedMilestone,
       toggleExpandedSeq,
       toggleFollow,
       toggleMilestonesSection,
       toggleQuickFilter,
+      toggleStageLive,
     ],
   )
 
-  return {
-    activeTab,
-    selectTab,
-    filterAgent,
-    state,
-    actions,
-  }
+  return { activeTab, stageHost, selectTab, filterAgent, state, actions }
 }

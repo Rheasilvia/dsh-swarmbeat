@@ -6,10 +6,11 @@ import {
   type SwarmChannelOp,
 } from '@shared'
 
-const optionalNonEmptyString = z.preprocess(
-  (value) => (typeof value === 'string' && value.length === 0 ? undefined : value),
-  z.string().optional(),
-)
+const optionalNonEmptyString = z.preprocess((value) => {
+  if (typeof value !== 'string') return value
+  const trimmed = value.trim()
+  return trimmed.length === 0 ? undefined : trimmed
+}, z.string().optional())
 
 export const PostMessageArgsSchema = z.object({
   text: z.string(),
@@ -17,6 +18,7 @@ export const PostMessageArgsSchema = z.object({
     (value) => (typeof value === 'string' && value.length === 0 ? null : value),
     z.string().nullable().optional(),
   ),
+  suggest_prompt: z.string().nullable().optional(),
 })
 
 export const ReadBoardArgsSchema = z.object({
@@ -36,7 +38,27 @@ export const SwarmWaitArgsSchema = z.object({
     .finite()
     .nonnegative('swarm_wait requires since: the highest board sequence number you have read'),
   mentions_only: z.boolean().optional(),
+  suggest_prompt: z.string().nullable().optional(),
 })
+
+export const StageArtifactArgsSchema = z
+  .object({
+    path: optionalNonEmptyString,
+    url: optionalNonEmptyString,
+    title: optionalNonEmptyString,
+  })
+  .superRefine((value, ctx) => {
+    const hasPath = value.path !== undefined
+    const hasUrl = value.url !== undefined
+    if (hasPath === hasUrl) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'stage_artifact requires exactly one of path or url',
+      })
+    }
+  })
+
+export type StageArtifactArgs = z.infer<typeof StageArtifactArgsSchema>
 
 export const SwarmActionNameSchema = z.enum(SWARM_ACTION_NAMES)
 

@@ -6,8 +6,11 @@ import {
   createMemoryStorageAdapter,
   createUiPreferencesStore,
   createVersionedStorageStore,
+  DEFAULT_PIP_GEOMETRY,
+  DEFAULT_STAGE_UI_PREFERENCES,
   UI_PREFS_STORAGE_KEY,
   useResolvedUiPreferences,
+  useStageSwarmRuntime,
   useUiPreferences,
   type StorageAdapter,
   type UiPreferencesStore,
@@ -43,6 +46,7 @@ describe('versioned UI preferences store', () => {
         speed: 1,
       },
       board: { follow: true },
+      stage: DEFAULT_STAGE_UI_PREFERENCES,
       swarms: {},
       swarmOrder: [],
     })
@@ -69,6 +73,7 @@ describe('versioned UI preferences store', () => {
         speed: 2,
       },
       board: { follow: false },
+      stage: DEFAULT_STAGE_UI_PREFERENCES,
       swarms: {
         s1: {
           activeTab: 'graph',
@@ -122,6 +127,7 @@ describe('versioned UI preferences store', () => {
         speed: 4,
       },
       board: { follow: false },
+      stage: DEFAULT_STAGE_UI_PREFERENCES,
       swarms: { s1: { activeTab: 'overview' } },
       swarmOrder: ['s1'],
     })
@@ -154,6 +160,7 @@ describe('versioned UI preferences store', () => {
         speed: 1,
       },
       board: { follow: true },
+      stage: DEFAULT_STAGE_UI_PREFERENCES,
       swarms: {},
       swarmOrder: [],
     })
@@ -429,5 +436,235 @@ describe('versioned UI preferences store', () => {
     expect(screen.getByTestId('standalone-tab')).toHaveTextContent('swarm-b:default')
     unmount()
     explicitStore.dispose()
+  })
+
+  it('persists stage preferences and clamped pipGeometry, hydrates legacy v1 without stage, and isolates ephemeral runtime from storage', () => {
+    const storage = createMemoryStorageAdapter()
+    const store1 = createUiPreferencesStore({ storage })
+    expect(store1.getSnapshot().stage).toEqual({
+      host: 'pip',
+      pipGeometry: DEFAULT_PIP_GEOMETRY,
+      autoOpenStage: true,
+      liveFollow: true,
+    })
+
+    store1.setStagePrefs({ host: 'board-tab', autoOpenStage: false, liveFollow: false })
+    const afterPrefs = store1.getSnapshot()
+    store1.setStagePrefs({ host: 'board-tab', autoOpenStage: false, liveFollow: false })
+    expect(store1.getSnapshot()).toBe(afterPrefs)
+
+    store1.setStagePipGeometry({ width: 120, height: 900, offsetX: -45.6, offsetY: 18.2 })
+    expect(store1.getSnapshot().stage.pipGeometry).toEqual({
+      width: 260,
+      height: 760,
+      offsetX: -46,
+      offsetY: 18,
+    })
+    store1.setStagePipGeometry({ width: 1200, height: 100, offsetX: -0.1, offsetY: 0 })
+    expect(store1.getSnapshot().stage.pipGeometry).toEqual({
+      width: 960,
+      height: 204,
+      offsetX: 0,
+      offsetY: 0,
+    })
+    store1.dispose()
+
+    const store2 = createUiPreferencesStore({ storage })
+    expect(store2.getSnapshot().stage).toEqual({
+      host: 'board-tab',
+      pipGeometry: { width: 960, height: 204, offsetX: 0, offsetY: 0 },
+      autoOpenStage: false,
+      liveFollow: false,
+    })
+    store2.dispose()
+
+    const legacyV1NoStage = createMemoryStorageAdapter({
+      [UI_PREFS_STORAGE_KEY]: JSON.stringify({
+        version: 1,
+        data: {
+          graph: {
+            viewMode: 'hive',
+            hideInactive: false,
+            expandAll: false,
+            pacing: 'even',
+            speed: 2,
+          },
+          board: { follow: true },
+          swarms: {},
+          swarmOrder: [],
+        },
+      }),
+    })
+    const fromLegacy = createUiPreferencesStore({ storage: legacyV1NoStage })
+    expect(fromLegacy.getSnapshot().stage).toEqual(DEFAULT_STAGE_UI_PREFERENCES)
+    fromLegacy.dispose()
+
+    const isolatedStorage = createMemoryStorageAdapter()
+    const runtimeStore = createUiPreferencesStore({ storage: isolatedStorage })
+    function RuntimeHarness({ swarmId }: { readonly swarmId: string }) {
+      const runtime = useStageSwarmRuntime(runtimeStore, swarmId)
+      return (
+        <div data-testid="runtime-harness">
+          {`${String(runtime.open)}:${String(runtime.minimized)}:${runtime.selectedArtifactId ?? 'none'}`}
+        </div>
+      )
+    }
+
+    render(<RuntimeHarness swarmId="swarm-runtime" />)
+    expect(screen.getByTestId('runtime-harness')).toHaveTextContent('false:false:none')
+    const stableBefore = runtimeStore.getStageRuntime('swarm-runtime')
+    expect(runtimeStore.getStageRuntime('swarm-runtime')).toBe(stableBefore)
+
+    act(() => {
+      runtimeStore.updateStageRuntime('swarm-runtime', (cur) => ({
+        ...cur,
+        playingArtifactId: 'art-1',
+        lastTabRequestNonce: 9,
+      }))
+    })
+    expect(isolatedStorage.getItem(UI_PREFS_STORAGE_KEY)).toBeNull()
+
+    act(() => {
+      runtimeStore.setSwarmStageHost('swarm-runtime', 'board-tab')
+      runtimeStore.updateStageRuntime('swarm-runtime', (cur) => ({
+        ...cur,
+        open: true,
+        minimized: true,
+        selectedArtifactId: 'art-1',
+      }))
+    })
+    expect(screen.getByTestId('runtime-harness')).toHaveTextContent('true:true:art-1')
+    expect(isolatedStorage.getItem(UI_PREFS_STORAGE_KEY)).toBeTruthy()
+    expect(runtimeStore.getSnapshot().stage.host).toBe('pip')
+    expect(runtimeStore.getSnapshot().swarms['swarm-runtime']?.stageHost).toBe('board-tab')
+    expect(runtimeStore.getStageRuntime('other-swarm').open).toBe(false)
+
+    runtimeStore.dispose()
+
+    const reloadedStore = createUiPreferencesStore({ storage: isolatedStorage })
+    expect(reloadedStore.getSnapshot().swarms['swarm-runtime']).toEqual({
+      stageHost: 'board-tab',
+      stageOpen: true,
+      stageMinimized: true,
+      selectedArtifactId: 'art-1',
+    })
+    const reloadedStable = reloadedStore.getStageRuntime('swarm-runtime')
+    expect(reloadedStore.getStageRuntime('swarm-runtime')).toBe(reloadedStable)
+    expect(reloadedStable).toMatchObject({
+      open: true,
+      minimized: true,
+      userClosed: false,
+      selectedArtifactId: 'art-1',
+      playingArtifactId: null,
+      initialized: false,
+    })
+
+    act(() => {
+      reloadedStore.updateStageRuntime('swarm-runtime', (cur) => ({
+        ...cur,
+        open: false,
+        minimized: false,
+        userClosed: true,
+      }))
+    })
+    reloadedStore.dispose()
+
+    const closedReloadStore = createUiPreferencesStore({ storage: isolatedStorage })
+    expect(closedReloadStore.getStageRuntime('swarm-runtime')).toMatchObject({
+      open: false,
+      minimized: false,
+      userClosed: true,
+      selectedArtifactId: 'art-1',
+    })
+    act(() => {
+      closedReloadStore.reset()
+    })
+    expect(closedReloadStore.getStageRuntime('swarm-runtime').open).toBe(false)
+    closedReloadStore.dispose()
+  })
+
+  it('commits stage host, activeTab, and runtime in a single storage write and notifies stageRuntimeListeners on external storage changes', () => {
+    const baseStorage = createMemoryStorageAdapter()
+    const setItemSpy = vi.fn((key: string, value: string) => baseStorage.setItem(key, value))
+    const trackedStorage: StorageAdapter = {
+      getItem: (key) => baseStorage.getItem(key),
+      setItem: setItemSpy,
+      removeItem: (key) => baseStorage.removeItem(key),
+      ...(baseStorage.subscribeExternalChange !== undefined
+        ? {
+            subscribeExternalChange: (key, listener) =>
+              baseStorage.subscribeExternalChange!(key, listener),
+          }
+        : {}),
+    }
+    const store = createUiPreferencesStore({ storage: trackedStorage })
+
+    function ExternalRuntimeHarness({ swarmId }: { readonly swarmId: string }) {
+      const runtime = useStageSwarmRuntime(store, swarmId)
+      return (
+        <div data-testid="external-stage-runtime">
+          {`${String(runtime.open)}:${String(runtime.minimized)}:${runtime.selectedArtifactId ?? 'none'}`}
+        </div>
+      )
+    }
+
+    render(<ExternalRuntimeHarness swarmId="swarm-atomic" />)
+    expect(screen.getByTestId('external-stage-runtime')).toHaveTextContent('false:false:none')
+
+    setItemSpy.mockClear()
+    act(() => {
+      store.commitStageTransition({
+        swarmId: 'swarm-atomic',
+        host: 'board-tab',
+        activeTab: 'stage',
+        runtimeUpdater: (cur) => ({
+          ...cur,
+          open: true,
+          minimized: false,
+          userClosed: false,
+          priorBoardTab: 'board',
+          selectedArtifactId: 'art-1',
+        }),
+      })
+    })
+    expect(setItemSpy).toHaveBeenCalledTimes(1)
+    expect(store.getSnapshot().swarms['swarm-atomic']).toEqual({
+      stageHost: 'board-tab',
+      activeTab: 'stage',
+      stageOpen: true,
+      selectedArtifactId: 'art-1',
+    })
+    expect(screen.getByTestId('external-stage-runtime')).toHaveTextContent('true:false:art-1')
+
+    act(() => {
+      baseStorage.simulateExternalSet(
+        UI_PREFS_STORAGE_KEY,
+        JSON.stringify({
+          version: 1,
+          data: {
+            graph: { hideInactive: false, expandAll: false, pacing: 'even', speed: 1 },
+            board: { follow: true },
+            swarms: {
+              'swarm-atomic': {
+                stageHost: 'pip',
+                activeTab: 'overview',
+                stageOpen: true,
+                stageMinimized: true,
+                selectedArtifactId: 'art-ext',
+              },
+            },
+            swarmOrder: ['swarm-atomic'],
+          },
+        }),
+      )
+    })
+    expect(screen.getByTestId('external-stage-runtime')).toHaveTextContent('true:true:art-ext')
+    expect(store.getStageRuntime('swarm-atomic').priorBoardTab).toBe('board')
+
+    act(() => {
+      baseStorage.simulateExternalSet(UI_PREFS_STORAGE_KEY, null)
+    })
+    expect(screen.getByTestId('external-stage-runtime')).toHaveTextContent('false:false:none')
+    store.dispose()
   })
 })

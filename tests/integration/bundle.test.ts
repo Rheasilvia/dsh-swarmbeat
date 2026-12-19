@@ -1,7 +1,8 @@
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, globSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { runInNewContext } from 'node:vm'
-import { gzipSync } from 'node:zlib'
+import { brotliDecompressSync, gzipSync } from 'node:zlib'
 import { transform } from 'lightningcss'
 import { describe, expect, it } from 'vitest'
 import * as zod from 'zod'
@@ -102,6 +103,12 @@ describe('built DSH bundles', () => {
 
     const exportsObject = registered.factory((specifier) => {
       requestedModules.push(specifier)
+      if (specifier === '@deepseek-ai/dsh-client-ui-primitives/client') {
+        return {
+          JsonTree: () => null,
+          MarkdownText: { $$typeof: Symbol.for('react.memo'), type: () => null },
+        }
+      }
       if (specifier === 'zod') {
         return zod
       }
@@ -146,6 +153,7 @@ describe('built DSH bundles', () => {
     expect(requestedModules).toContain('react/jsx-runtime')
     expect(requestedModules).toContain('zod')
     expect(requestedModules).toContain('@tanstack/react-virtual')
+    expect(requestedModules).toContain('@deepseek-ai/dsh-client-ui-primitives/client')
     expect(Object.keys(exportsObject).sort()).toEqual(['apply', 'inject'])
     expect(exportsObject['inject']).toEqual(['slots', 'locale'])
     expect(typeof exportsObject['apply']).toBe('function')
@@ -252,6 +260,7 @@ describe('built DSH bundles', () => {
       'client.js',
       'commands.js',
       'index.js',
+      'prompts.br',
       'tools.js',
       'types',
     ])
@@ -266,14 +275,34 @@ describe('built DSH bundles', () => {
     }
   })
 
+  it('preserves every Markdown prompt byte for byte in the production host', async () => {
+    const files = globSync('src/shared/prompts/**/*.md')
+      .map((file) => file.replaceAll('\\', '/'))
+      .sort()
+    const expected = files.map((file) => readFileSync(file, 'utf8'))
+    const compressed = readFileSync('lib/prompts.br')
+    expect(compressed.length).toBeLessThanOrEqual(11500)
+    expect(brotliDecompressSync(compressed).toString('utf8')).toBe(JSON.stringify(expected))
+    const hostBundle = readFileSync('lib/index.js', 'utf8')
+    expect(hostBundle).toContain('./prompts.br')
+    const loaded = (await import(pathToFileURL(resolve(process.cwd(), 'lib/index.js')).href)) as {
+      readonly name?: unknown
+      readonly apply?: unknown
+      readonly Config?: unknown
+    }
+    expect(loaded.name).toBe('swarmbeat')
+    expect(typeof loaded.apply).toBe('function')
+    expect(typeof loaded.Config).toBe('function')
+  })
+
   it('keeps built bundle raw and gzip sizes within budgets', () => {
     const budgets: ReadonlyArray<{
       readonly path: string
       readonly maxRawBytes: number
       readonly maxGzipBytes: number
     }> = [
-      { path: 'lib/index.js', maxRawBytes: 270_000, maxGzipBytes: 76_000 },
-      { path: 'lib/client.js', maxRawBytes: 292_000, maxGzipBytes: 78_000 },
+      { path: 'lib/index.js', maxRawBytes: 285_000, maxGzipBytes: 82_500 },
+      { path: 'lib/client.js', maxRawBytes: 455_500, maxGzipBytes: 128_000 },
       { path: 'lib/commands.js', maxRawBytes: 2_000, maxGzipBytes: 1_000 },
       { path: 'lib/tools.js', maxRawBytes: 256, maxGzipBytes: 256 },
     ]

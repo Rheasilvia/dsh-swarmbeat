@@ -2214,4 +2214,179 @@ describe('board package', () => {
       vi.resetModules()
     }
   })
+
+  it('persists stage.json atomically, deduplicates by canonical key, and emits onStageChange without writing board.jsonl', () => {
+    const { board, dir } = setupBoard()
+    const stageEvents: Array<ReturnType<Board['stageSnapshot']>> = []
+    const postSpy = vi.fn()
+    const changeSpy = vi.fn()
+    const unsubStage = board.onStageChange((snap) => stageEvents.push(snap))
+    board.onPost(postSpy)
+    board.onChange(changeSpy)
+
+    expect(board.stageFile).toBe(join(dir, 'stage.json'))
+    expect(board.stageSnapshot()).toEqual({
+      swarmId: 'test-swarm',
+      head: 0,
+      artifacts: [],
+    })
+
+    const first = board.upsertStageArtifact({
+      member: 'alpha',
+      workspaceMode: 'share',
+      dedupeKey: 'share:@alpha:dist/nebula.html',
+      target: 'dist/nebula.html',
+      title: 'Nebula v1',
+      kind: 'html',
+    })
+    expect(first.artifact.revision).toBe(1)
+    expect(first.artifact.seq).toBe(0)
+    expect(first.artifact.workspaceReleased).toBe(false)
+    expect(existsSync(board.stageFile)).toBe(true)
+    expect(existsSync(board.boardFile)).toBe(false)
+    expect(postSpy).not.toHaveBeenCalled()
+    expect(changeSpy).not.toHaveBeenCalled()
+    expect(stageEvents).toHaveLength(1)
+
+    const second = board.upsertStageArtifact({
+      member: 'alpha',
+      workspaceMode: 'share',
+      dedupeKey: 'share:@alpha:dist/nebula.html',
+      target: 'dist/nebula.html',
+      kind: 'html',
+    })
+    expect(second.artifact.id).toBe(first.artifact.id)
+    expect(second.artifact.revision).toBe(2)
+    expect(second.artifact.title).toBe('Nebula v1')
+    expect(board.stageSnapshot().artifacts).toHaveLength(1)
+    expect(stageEvents).toHaveLength(2)
+
+    const third = board.upsertStageArtifact({
+      member: 'beta',
+      workspaceMode: 'inherit',
+      dedupeKey: 'inherit:http://localhost:5173',
+      target: 'http://localhost:5173',
+      title: 'Preview Server',
+      kind: 'localhost',
+    })
+    expect(third.artifact.id).not.toBe(first.artifact.id)
+    expect(board.stageSnapshot().artifacts.map((item) => item.id)).toEqual([
+      first.artifact.id,
+      third.artifact.id,
+    ])
+
+    unsubStage()
+    board.close()
+
+    const reloaded = new Board({ dir, swarmId: 'test-swarm', workspaceRoot: dir, readOnly: true })
+    expect(reloaded.stageSnapshot().artifacts).toHaveLength(2)
+    expect(reloaded.stageSnapshot().artifacts[0]?.revision).toBe(2)
+    reloaded.close()
+  })
+
+  it('hydrates persisted workspaceRoot on cold readOnly mount and avoids writing stage.json', () => {
+    const dir = makeTempDir()
+    const ws = makeTempDir()
+    const board = new Board({ dir, swarmId: 'cold-stage-board', workspaceRoot: ws })
+    board.addMember({
+      name: 'coordinator',
+      role: 'coordinator',
+      conversation_id: 'c0',
+      status: 'waiting',
+      workspace: { kind: 'inherit', path: ws, owned: false },
+    })
+    board.addMember({
+      name: 'webgl',
+      role: 'worker',
+      conversation_id: 'c1',
+      status: 'waiting',
+      workspace: { kind: 'share', path: join(dir, 'ws-webgl'), owned: true },
+    })
+    mkdirSync(join(ws, 'preview'), { recursive: true })
+    writeFileSync(join(ws, 'preview', 'merged.html'), '<h1>Merged</h1>', 'utf8')
+    const merged = board.upsertStageArtifact({
+      member: 'webgl',
+      workspaceMode: 'share',
+      dedupeKey: 'share:@webgl:preview/merged.html',
+      target: 'preview/merged.html',
+      kind: 'html',
+    })
+    const unmerged = board.upsertStageArtifact({
+      member: 'webgl',
+      workspaceMode: 'share',
+      dedupeKey: 'share:@webgl:preview/unmerged.html',
+      target: 'preview/unmerged.html',
+      kind: 'html',
+    })
+    board.transitionMember('webgl', { type: 'kill' })
+    board.close()
+
+    const cold = new Board({ dir, swarmId: 'cold-stage-board', readOnly: true })
+    expect(cold.workspaceRoot).toBe(resolve(ws))
+    const artifacts = cold.stageSnapshot().artifacts
+    expect(artifacts.find((item) => item.id === merged.artifact.id)?.workspaceReleased).toBe(false)
+    expect(artifacts.find((item) => item.id === unmerged.artifact.id)?.workspaceReleased).toBe(true)
+
+    const diskBefore = readFileSync(cold.stageFile, 'utf8')
+    const refreshed = cold.refreshStageReleaseState()
+    expect(refreshed).toBe(true)
+    expect(readFileSync(cold.stageFile, 'utf8')).toBe(diskBefore)
+    cold.close()
+  })
+
+  it('supports single-artifact lookup, readOnly upsert guard, title normalization, vanished isolated release, and fail-closed cold workspaceRoot', () => {
+    const missingReadOnlyDir = join(makeTempDir(), 'never-created-board-dir')
+    const emptyCold = new Board({
+      dir: missingReadOnlyDir,
+      swarmId: 'cold-missing',
+      readOnly: true,
+    })
+    expect(existsSync(missingReadOnlyDir)).toBe(false)
+    expect(emptyCold.workspaceRoot).toBe('')
+    expect(emptyCold.stageArtifact('art-missing')).toBeNull()
+    expect(() =>
+      emptyCold.upsertStageArtifact({
+        member: 'coordinator',
+        workspaceMode: 'inherit',
+        dedupeKey: 'inherit:a.png',
+        target: 'a.png',
+        kind: 'image',
+      }),
+    ).toThrow(/read-only/i)
+    emptyCold.close()
+
+    const { board, dir } = setupBoard()
+    const shareWs = join(dir, 'ws-alpha-share')
+    mkdirSync(shareWs, { recursive: true })
+    board.addMember({
+      name: 'sharer',
+      role: 'worker',
+      conversation_id: 'cs1',
+      status: 'waiting',
+      workspace: { kind: 'share', path: shareWs, owned: true },
+    })
+
+    const longTitle = `Line1\nLine2\t\x00${'x'.repeat(150)}`
+    const upserted = board.upsertStageArtifact({
+      member: 'sharer',
+      workspaceMode: 'share',
+      dedupeKey: 'share:@sharer:renders/scene.html',
+      target: 'renders/scene.html',
+      title: longTitle,
+      kind: 'html',
+    })
+    expect(upserted.artifact.title.length).toBe(120)
+    expect(upserted.artifact.title.startsWith('Line1 Line2 ')).toBe(true)
+    expect(Array.from(upserted.artifact.title).some((ch) => ch.charCodeAt(0) < 32)).toBe(false)
+
+    const lookupLive = board.stageArtifact(upserted.artifact.id)
+    expect(lookupLive?.id).toBe(upserted.artifact.id)
+    expect(lookupLive?.workspaceReleased).toBe(false)
+
+    rmSync(shareWs, { recursive: true, force: true })
+    const lookupVanished = board.stageArtifact(upserted.artifact.id)
+    expect(lookupVanished?.workspaceReleased).toBe(true)
+    expect(board.stageArtifact('art-does-not-exist')).toBeNull()
+    board.close()
+  })
 })

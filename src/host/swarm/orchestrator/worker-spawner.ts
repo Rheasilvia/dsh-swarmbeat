@@ -1,6 +1,7 @@
 import type { Board } from '@host/board'
 import {
   isMonitorMember,
+  isNarratorMember,
   resolveEffectiveRole,
   type SwarmMemberRecord,
   type SwarmWorkspaceMode,
@@ -33,6 +34,8 @@ export interface WorkerSpawnerOptions {
   readonly isClosed: () => boolean
   readonly isClosingOrFinished: () => boolean
   readonly startMonitorTimer: (name: string) => void
+  readonly onMemberWorkspaceReady?: (name: string) => void
+  readonly onMemberSpawnFailed?: (name: string) => void
   readonly assembleMemberPrompt: (target: SwarmPromptTarget) => SwarmMemberPrompt
 }
 
@@ -46,6 +49,8 @@ export class WorkerSpawner {
   private readonly isClosed: () => boolean
   private readonly isClosingOrFinished: () => boolean
   private readonly startMonitorTimer: (name: string) => void
+  private readonly onMemberWorkspaceReady: ((name: string) => void) | undefined
+  private readonly onMemberSpawnFailed: ((name: string) => void) | undefined
   private readonly assembleMemberPrompt: (target: SwarmPromptTarget) => SwarmMemberPrompt
   private readonly reservedWorkerNames = new Set<string>()
   private readonly missedMentions = new Map<string, Set<number>>()
@@ -61,6 +66,8 @@ export class WorkerSpawner {
     this.isClosed = options.isClosed
     this.isClosingOrFinished = options.isClosingOrFinished
     this.startMonitorTimer = options.startMonitorTimer
+    this.onMemberWorkspaceReady = options.onMemberWorkspaceReady
+    this.onMemberSpawnFailed = options.onMemberSpawnFailed
     this.assembleMemberPrompt = options.assembleMemberPrompt
   }
 
@@ -181,6 +188,12 @@ export class WorkerSpawner {
           onMissedMentions: (seqs) => {
             this.recordMissedMentions(request.name, seqs)
           },
+          ...(this.onMemberWorkspaceReady !== undefined
+            ? { onMemberWorkspaceReady: this.onMemberWorkspaceReady }
+            : {}),
+          ...(this.onMemberSpawnFailed !== undefined
+            ? { onMemberSpawnFailed: this.onMemberSpawnFailed }
+            : {}),
         })
         this.missedMentions.delete(request.name)
         if (isMonitorMember({ name: request.name, role })) {
@@ -205,12 +218,20 @@ export class WorkerSpawner {
     const firstName = added[0]?.name ?? ''
     const baseNote =
       added.length > 1 ? `Added ${String(added.length)} workers.` : `Added ${firstName}.`
+    const narratorNames = added
+      .filter((entry) => isNarratorMember({ name: entry.name }))
+      .map((entry) => entry.name)
+    const narratorNote =
+      narratorNames.length > 0
+        ? ` Read-only observer (${narratorNames.join(', ')}): updates view.json only and cannot call post_message or post [done]; never wait for board posts from it.`
+        : ''
+    const unlockNote = unlockPendingNote
+      ? ' Board tools (read_board, post_message, swarm_wait, stage_artifact) are not available until your next turn: stop calling tools and end this turn with a brief reply to the user—workers must @coordinator to wake you.'
+      : ''
     return {
       ok: true,
       members: added,
-      note: unlockPendingNote
-        ? `${baseNote} Board tools (read_board, post_message, swarm_wait) are not available until your next turn: stop calling tools and end this turn with a brief reply to the user—workers must @coordinator to wake you.`
-        : baseNote,
+      note: `${baseNote}${narratorNote}${unlockNote}`,
     }
   }
 }

@@ -12,6 +12,7 @@ import {
 } from '@shared'
 import type { WakeEngine } from '@host/wake'
 import type { WorkspaceManager } from '@host/workspace'
+import { recordAdmittedMentions } from './working-mentions.ts'
 import type { SwarmAgentAdapter } from '../adapter.ts'
 import type {
   PostMessageArgsSchema,
@@ -21,6 +22,7 @@ import type {
   SwarmModelArgs,
 } from './command-schemas.ts'
 import {
+  collectUnreadMentionWarning,
   expandKillMemberTargets,
   hasEffectiveBoardMention,
   isCheckpointPost,
@@ -28,6 +30,11 @@ import {
   shouldTrackUnaddressedWorkerPost,
   shouldWarnUnaddressedPost,
 } from './helpers.ts'
+import { collectReadOnlyMentionWarning } from './narrator-guards.ts'
+import {
+  applyCoordinatorSuggestPrompt,
+  resolveCoordinatorSuggestPrompt,
+} from './prompt-suggestion.ts'
 import type { SwarmLifecycle } from './lifecycle.ts'
 import type {
   SwarmChannelActionResult,
@@ -80,6 +87,7 @@ export async function executeKillMembers(
     for (const ws of memberWorkspacesOf(target)) {
       deps.workspaces.remove(ws)
     }
+    deps.board.refreshStageReleaseState()
     killed.push(target.name)
     await deps.board.postSystem(
       `${target.name} killed by ${actor.name}. The name cannot be reused.`,
@@ -157,6 +165,8 @@ export async function executeSwitchModel(
         `you cannot switch @${target.name}; you may switch only the workers you added`,
       )
     }
+    if (target.manual_pause)
+      throw new Error('Resume @' + target.name + ' explicitly before switching its model.')
     const state = deriveMemberState(target)
     if (!isSelf && state === 'stopped') {
       throw new Error(
@@ -246,23 +256,10 @@ export async function executeChannelAction(
         allowSelf: true,
         errorMessage: 'a worker can move only itself and its own helpers between channels',
       })
+      const subArgs = { name: targetName, channel: input.channel, by: actor.name }
       const updated =
-        input.op === 'subscribe'
-          ? await board.subscribe({
-              name: targetName,
-              channel: input.channel,
-              by: actor.name,
-            })
-          : await board.unsubscribe({
-              name: targetName,
-              channel: input.channel,
-              by: actor.name,
-            })
-      return {
-        ok: true,
-        name: updated.name,
-        channels: updated.channels,
-      }
+        input.op === 'subscribe' ? await board.subscribe(subArgs) : await board.unsubscribe(subArgs)
+      return { ok: true, name: updated.name, channels: updated.channels }
     }
   }
 }
@@ -292,6 +289,7 @@ export async function executeBoardPost(
   readonly warnings: readonly string[]
   readonly head: number
 }> {
+  const suggestedPrompt = resolveCoordinatorSuggestPrompt(actor, input.suggest_prompt)
   const isCoordinatorLeadingDone = actor.role === 'coordinator' && /^\s*\[done\]/.test(input.text)
   const hasMention =
     isCoordinatorLeadingDone &&
@@ -303,19 +301,19 @@ export async function executeBoardPost(
   if (isCoordinatorLeadingDone && !hasMention) {
     const posted = await deps.lifecycle.finishFromCoordinatorPost(actor, {
       hasPendingAdds: deps.hasPendingAdds(),
-      postMessage: () =>
-        deps.board.append({
+      postMessage: async () => {
+        const entry = await deps.board.append({
           agent: actor.name,
           text: input.text,
           channel: input.channel ?? null,
-        }),
+        })
+        applyCoordinatorSuggestPrompt(deps.board, actor, suggestedPrompt, entry.seq, {
+          clearWhenMissing: true,
+        })
+        return entry
+      },
     })
-    return {
-      ok: true,
-      seq: posted.seq,
-      warnings: [...posted.warnings],
-      head: deps.board.head,
-    }
+    return { ok: true, seq: posted.seq, warnings: [...posted.warnings], head: deps.board.head }
   }
   const posted = await deps.board.append({
     agent: actor.name,
@@ -326,6 +324,13 @@ export async function executeBoardPost(
   if (isCoordinatorLeadingDone) {
     warnings.push(
       '[done] line was not treated as completion because it contains a mention or channel mention; remove @ mentions to finish the swarm',
+    )
+  }
+  if (suggestedPrompt !== undefined) {
+    warnings.push(
+      isCoordinatorLeadingDone
+        ? 'suggest_prompt on post_message was ignored because this [done] post has @ mentions; remove @ mentions to close, or pass suggest_prompt on swarm_wait while active.'
+        : 'suggest_prompt on post_message applies only to an unaddressed [done] closing post and was ignored; pass suggest_prompt on swarm_wait while active.',
     )
   }
   if (shouldTrackUnaddressedWorkerPost(actor)) {
@@ -343,21 +348,11 @@ export async function executeBoardPost(
     }
     deps.onWorkerPost?.(actor.name, posted.seq, { addressed, checkpoint, warned })
   }
-  const current = deps.board.member(actor.name) ?? actor
-  if (current.last_read_seq < posted.seq) {
-    const firstUnread = deps.wake.unreadMentions(current).find((msg) => msg.seq < posted.seq)
-    if (firstUnread !== undefined) {
-      warnings.push(
-        `Unread #${String(firstUnread.seq)} calls on you. Call read_board with since=${String(current.last_read_seq)} and no filters to catch up.`,
-      )
-    }
-  }
-  return {
-    ok: true,
-    seq: posted.seq,
-    warnings,
-    head: deps.board.head,
-  }
+  const unreadWarning = collectUnreadMentionWarning(deps.board, deps.wake, actor, posted.seq)
+  if (unreadWarning !== null) warnings.push(unreadWarning)
+  const readOnlyWarning = collectReadOnlyMentionWarning(deps.board, actor, input.text)
+  if (readOnlyWarning !== null) warnings.push(readOnlyWarning)
+  return { ok: true, seq: posted.seq, warnings, head: deps.board.head }
 }
 
 export function executeReadBoard(
@@ -385,6 +380,11 @@ export function executeReadBoard(
     seqs: input.seqs ?? null,
     channel: input.channel ?? null,
   })
+  recordAdmittedMentions(
+    deps.board,
+    actor.name,
+    page.messages.map((m) => m.seq),
+  )
   const after = deps.board.member(actor.name)
   if (
     after !== null &&

@@ -9,6 +9,18 @@ export {
 export { SwarmGlyph } from './components/SwarmIcons.tsx'
 export { SwarmBoardTab } from './features/board/SwarmBoardTab.tsx'
 export {
+  SwarmStagePipWindow,
+  type SwarmStagePipWindowProps,
+} from './features/board/SwarmStagePipWindow.tsx'
+export {
+  clampPipGeometry,
+  computePipAnchorInset,
+  DEFAULT_PIP_ANCHOR,
+  NARROW_PANE_BREAKPOINT,
+  type PipAnchorInset,
+  type PipHostLayout,
+} from './features/board/pip-geometry.ts'
+export {
   resolveMemberSessionId,
   type SessionTokenUsageEntry,
   type SessionTokenUsageSnapshot,
@@ -21,7 +33,23 @@ export { SwarmLegacyWakeBubble } from './features/chat/SwarmLegacyWakeBubble.tsx
 export { SwarmTurnTriggerView } from './features/chat/SwarmTurnTriggerView.tsx'
 export { SwarmTurnProcessView } from './features/chat/SwarmTurnProcessView.tsx'
 export { SwarmTurnTailWaiting } from './features/chat/SwarmTurnTailWaiting.tsx'
-export { SwarmInputPlaceholder } from './features/session/SwarmInputPlaceholder.tsx'
+export {
+  SwarmInputPlaceholder,
+  type SwarmInputPlaceholderProps,
+} from './features/session/SwarmInputPlaceholder.tsx'
+export {
+  SwarmPromptFillButton,
+  type SwarmPromptFillButtonProps,
+} from './features/session/SwarmPromptFillButton.tsx'
+export {
+  createPromptSuggestionDismissalStore,
+  resolvePromptSuggestion,
+  type PromptSuggestionDismissalStore,
+  type PromptSuggestionOrigin,
+  type PromptSuggestionSessionDismissal,
+  type ResolvedPromptSuggestion,
+  type ResolvePromptSuggestionContext,
+} from './domain/prompt-suggestion.ts'
 export { SwarmSessionSection } from './features/session/SwarmSessionSection.tsx'
 export {
   SwarmSettingsPopover,
@@ -35,5 +63,26 @@ export {
   type SwarmSettingsValues,
 } from './features/session/settings-draft.ts'
 export { SwarmStatusBar } from './features/session/SwarmStatusBar.tsx'
+export {
+  CanvasZoomControls,
+  type CanvasZoomControlsProps,
+} from './components/CanvasZoomControls.tsx'
+export {
+  CANVAS_ZOOM_MAX,
+  CANVAS_ZOOM_MIN,
+  IDENTITY_VIEWPORT,
+  formatViewBox,
+  type CanvasViewport,
+  type CanvasZoomControlsState,
+  type ViewBoxRect,
+} from './domain/canvas-viewport.ts'
+export {
+  useCanvasLayoutState,
+  useCanvasViewport,
+  type CanvasLayoutState,
+  type CanvasSvgHandlers,
+  type UseCanvasViewportOptions,
+  type UseCanvasViewportResult,
+} from './hooks/useCanvasViewport.ts'
 export { SlotErrorBoundary } from './components/SlotErrorBoundary.tsx'
 export { en, zh, type SwarmLocaleKey } from './domain/locales/index.ts'

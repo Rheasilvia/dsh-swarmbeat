@@ -34,7 +34,13 @@ it('uses the local banner as the first image in both guides', () => {
 })
 
 it('presents official release copy without prerelease labels, stale 3-host claims or scratch links', () => {
-  for (const file of [...readmes, 'docs/DETAIL.md', 'docs/DETAIL.zh.md']) {
+  for (const file of [
+    ...readmes,
+    'docs/DETAIL.md',
+    'docs/DETAIL.zh.md',
+    'docs/releases.md',
+    'docs/releases.zh.md',
+  ]) {
     const doc = read(file)
     expect(doc).not.toMatch(/prerelease/i)
     expect(doc).not.toContain('预发行版')
@@ -124,11 +130,27 @@ it('pairs the market gallery with the full screenshots in both guides', () => {
     expect(readFileSync(original).toString('ascii', 1, 4), original).toBe('PNG')
     return original
   })
-  for (const file of readmes) {
+  for (const [file, card, shot] of cards.flatMap((c, i) =>
+    readmes.map((f) => [f, c, shots[i]!] as const),
+  )) {
+    const guide = read(file)
+    expect(guide, `${file} missing ${card}`).toContain(card)
+    expect(guide, `${file} missing ${shot}`).toContain(shot)
+  }
+  for (const [file, whatsNewHeading, compatibilityHeading] of [
+    ['README.md', "## What's new", '## Choose your DSH version'],
+    ['README.zh.md', '## 版本新特性', '## 选择 DSH 版本'],
+  ] as const) {
     const guide = read(file)
     expect(guide).toContain(`href="${readmes.find((other) => other !== file)}"`)
-    expect(guide.match(/!\[[^\]]+\]\(([^)]+)\)/)?.[1]).toBe(shots[0])
-    for (const shot of shots) expect(guide).toContain(shot)
+    const whatsNewIdx = guide.indexOf(whatsNewHeading)
+    const compatibilityIdx = guide.indexOf(compatibilityHeading)
+    const preamble = guide.slice(0, whatsNewIdx)
+    expect(preamble).not.toContain('More screenshots')
+    expect(preamble).not.toContain('更多实机截图')
+    const releaseSection = guide.slice(whatsNewIdx, compatibilityIdx)
+    for (const card of cards) expect(releaseSection).toContain(card)
+    for (const shot of shots) expect(releaseSection).toContain(shot)
     for (const [, path] of guide.matchAll(/(?:\]\(|(?:src(?:set)?|href)=")([^"?#)]+)/g)) {
       if (path && !path.startsWith('https://')) expect(existsSync(path), path).toBe(true)
     }
@@ -204,6 +226,8 @@ it('keeps relative links valid in contributor and release guides', () => {
     'CODING_STANDARDS.md',
     'docs/DETAIL.md',
     'docs/DETAIL.zh.md',
+    'docs/releases.md',
+    'docs/releases.zh.md',
     'docs/fork-evaluation.md',
     'docs/harbor-evaluation.md',
     'docs/profile-matrix.md',
@@ -218,6 +242,7 @@ it('keeps relative links valid in contributor and release guides', () => {
     'docs/adr/0025-css-modules-bundle-and-ci-optimization.md',
     'docs/adr/0026-drop-dsh-0-2-compatibility.md',
     'docs/adr/0027-host-platform-layer-and-workspace-hardening.md',
+    'docs/adr/0028-role-scoped-prompt-suggestions-and-live-swarm-stage.md',
     'docs/agents/domain.md',
     'docs/agents/install-sources.md',
     'docs/agents/issue-tracker.md',
@@ -279,8 +304,8 @@ it('documents variant, channels, and calibrated protocol behavior in both guides
 })
 
 it('documents /swarmit settings, two-tier config semantics, --patch refusal, and uninstall cleanup in bilingual guides and command locales', () => {
-  const pkg = z.object({ version: z.literal('0.1.9') }).parse(JSON.parse(read('package.json')))
-  expect(pkg.version).toBe('0.1.9')
+  const pkg = z.object({ version: z.literal('0.2.0') }).parse(JSON.parse(read('package.json')))
+  expect(pkg.version).toBe('0.2.0')
 
   for (const file of readmes) {
     const guide = read(file)
@@ -441,5 +466,74 @@ it('documents /swarmit settings, two-tier config semantics, --patch refusal, and
       .parse(JSON.parse(read(file)))
     expect(parsed.meta.description, file).toContain('/swarmit settings')
     expect(parsed.meta.description, file).toContain('/beat')
+  }
+})
+
+it('shows an expanded release showcase for the current version with verified screenshots in both guides', () => {
+  const pkg = z.object({ version: z.string().min(1) }).parse(JSON.parse(read('package.json')))
+  const releasePrefix = `docs/images/releases/v${pkg.version}/`
+  const archiveImgPrefix = `images/releases/v${pkg.version}/`
+  const guides = [
+    ['README.md', "## What's new", '## Choose your DSH version', '## Install', 'docs/releases.md'],
+    ['README.zh.md', '## 版本新特性', '## 选择 DSH 版本', '## 安装', 'docs/releases.zh.md'],
+  ] as const
+
+  for (const [file, whatsNewHeading, compatibilityHeading, installHeading, archivePath] of guides) {
+    const guide = read(file)
+    const whatsNewIdx = guide.indexOf(whatsNewHeading)
+    const compatibilityIdx = guide.indexOf(compatibilityHeading)
+    const installIdx = guide.indexOf(installHeading)
+    expect(whatsNewIdx, `${file} missing ${whatsNewHeading}`).toBeGreaterThan(-1)
+    expect(compatibilityIdx, `${file} ordering vs compatibility`).toBeGreaterThan(whatsNewIdx)
+    expect(installIdx, `${file} ordering vs install`).toBeGreaterThan(compatibilityIdx)
+
+    const releaseSection = guide.slice(whatsNewIdx, compatibilityIdx)
+    expect(releaseSection, `${file} missing expanded current release`).toContain('<details open>')
+    expect(releaseSection, `${file} missing v${pkg.version}`).toContain(`v${pkg.version}`)
+    expect(releaseSection, `${file} missing v0.1.x milestones summary`).toContain('v0.1.x')
+    expect(releaseSection, `${file} missing archive link`).toContain(`](${archivePath})`)
+
+    const webpMatches = [
+      ...releaseSection.matchAll(/src="(docs\/images\/releases\/[^"]+\.webp)"/g),
+    ].map((match) => match[1] ?? '')
+    const uniqueWebps = [...new Set(webpMatches)]
+    expect(uniqueWebps.length, `${file} hero animated WebP`).toBeGreaterThanOrEqual(1)
+    for (const webpPath of uniqueWebps) {
+      expect(webpPath.startsWith(releasePrefix), `${file} -> ${webpPath}`).toBe(true)
+      expect(existsSync(webpPath), webpPath).toBe(true)
+      const bytes = readFileSync(webpPath)
+      expect(bytes.length, `${webpPath} < 1 MiB`).toBeLessThan(1_048_576)
+      expect(bytes.toString('ascii', 0, 4), webpPath).toBe('RIFF')
+      expect(bytes.toString('ascii', 8, 12), webpPath).toBe('WEBP')
+      expect(bytes.includes('ANIM'), webpPath).toBe(true)
+    }
+
+    const pngMatches = [
+      ...releaseSection.matchAll(/src="(docs\/images\/releases\/[^"]+\.png)"/g),
+    ].map((match) => match[1] ?? '')
+    const uniqueReleasePngs = [...new Set(pngMatches)]
+    expect(uniqueReleasePngs.length, `${file} release screenshots`).toBeGreaterThanOrEqual(4)
+    for (const imgPath of uniqueReleasePngs) {
+      expect(imgPath.startsWith(releasePrefix), `${file} -> ${imgPath}`).toBe(true)
+      expect(existsSync(imgPath), imgPath).toBe(true)
+      expect(readFileSync(imgPath).toString('ascii', 1, 4), imgPath).toBe('PNG')
+    }
+
+    const archiveContent = read(archivePath)
+    expect(archiveContent, `${archivePath} heading`).toContain(`## v${pkg.version}`)
+    expect(archiveContent, `${archivePath} v0.1.9`).toContain('## v0.1.9')
+    expect(archiveContent, `${archivePath} WebP`).toContain(
+      `${archiveImgPrefix}stage-showcase.webp`,
+    )
+    const archivePngs = [...archiveContent.matchAll(/src="(images\/releases\/[^"]+\.png)"/g)].map(
+      (match) => match[1] ?? '',
+    )
+    expect([...new Set(archivePngs)].length, `${archivePath} stills`).toBeGreaterThanOrEqual(5)
+    for (const [, target] of archiveContent.matchAll(/(?:\]\(|(?:src|href)=")([^"?#)]+)/g)) {
+      if (!target || target.startsWith('https://')) continue
+      expect(existsSync(resolve(dirname(archivePath), target)), `${archivePath} -> ${target}`).toBe(
+        true,
+      )
+    }
   }
 })

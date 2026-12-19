@@ -1,0 +1,18 @@
+export const SWARM_DENIED_BUILTIN_TOOLS = [
+  'subagent',
+  'subagent_fork',
+  'send_message',
+  'list_agents',
+  'interrupt_agent',
+  'wait_agent',
+  'session_send_message',
+  'subagent_list',
+  'subagent_message',
+  'subagent_interrupt',
+  'subagent_wait',
+  'team_task_create',
+  'team_task_update',
+  'team_task_list',
+  'team_task_get',
+  'team_task_delete',
+] as const

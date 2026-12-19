@@ -2,7 +2,7 @@
   <img src="docs/brand/swarmbeat-banner.svg" width="720" alt="SwarmBeat">
 </p>
 <p align="center"><strong>多智能体并行协作，进展一目了然。</strong></p>
-<p align="center"><a href="README.md">English</a> · 简体中文 · <a href="#安装">安装</a> · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.9">v0.1.9</a></p>
+<p align="center"><a href="README.md">English</a> · 简体中文 · <a href="#版本新特性">版本新特性</a> · <a href="#安装">安装</a> · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.2.0">v0.2.0</a></p>
 
 https://github.com/user-attachments/assets/0bbba479-922d-4fee-983b-d16badf683a2
 
@@ -11,39 +11,69 @@ https://github.com/user-attachments/assets/0bbba479-922d-4fee-983b-d16badf683a2
 
 在 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）里用 `/swarmit` 说出目标，SwarmBeat 就会自动分工，让多个智能体同时开工。你可以在对话里随时补充需求，在看板上回放每次交接。
 
+> **为什么叫 `/swarmit`？** 名字来自 xQc 的 vibe coding 直播：他一边喊着 “SWARM IT!” 一边放出一堆子代理，结果大家互相踩掉了改动。SwarmBeat 给每个成员划清角色，把交接记录留在可回放的消息板上。`/beat` 已废弃。
+
+## 版本新特性
+
+<details open>
+<summary><strong>v0.2.0：实时舞台（Stage）与输入框追问建议</strong></summary>
+
+- 智能体可以把 HTML/Canvas、3D 模型（`.glb`、`.gltf`、`.obj`、`.stl`）、SVG、图片、Markdown、Mermaid 图表、CSV/TSV 表格、JSON、PDF 和音视频直接推到悬浮画中画，或停靠在看板的「舞台」页里，文件更新后自动刷新。
+- 不同格式都配有只读查看工具：3D 模型可拖拽旋转、切换线框/网格/背景和播放动画；Mermaid 支持缩放拖拽、切源码和导出 SVG；Markdown 直接复用 DSH 的 `MarkdownText` 渲染并可切源码和复制；CSV 支持排序和筛选；JSON 支持折叠展开；标签栏自带快速切换列表（按 `Esc` 收起）。
+- 点「引用到输入框」会把当前文件路径和作者插进根会话输入框，不会盖掉你写到一半的草稿，也不会在协作途中改写工作者的文件。
+- 工作者还在干活时，协调者或叙述者会在根会话输入框里给出一条贴合当前阶段的追问建议。按 `Tab` 或点「填入建议」就能填进去，继续打字就会收起。
+
+<p align="center">
+  <a href="docs/images/releases/v0.2.0/stage-showcase.webp"><img src="docs/images/releases/v0.2.0/stage-showcase.webp" width="100%" alt="画中画实时频谱、按 Tab 填入追问建议、最大化 3D 合成器视图，以及引用产物追加到已有草稿"></a>
+</p>
+<p align="center"><em>依次演示：画中画实时频谱、按 Tab 填入建议、最大化 3D 视图操作，以及把引用追加到草稿末尾。</em></p>
+
 <details>
-<summary><strong>更多实机截图 · 五名智能体如何协作开发 Neon Synth Studio（8 张）</strong></summary>
-
-**看板** · 第 18 条消息里，`@presets-dev` 通知团队，六组音色预设和一键演示（Live Demo Jam）已就绪。第 19 条里，协调者请 `@engine-dev` 把效果器接入音频引擎。
-
-[![Neon Synth Studio 主对话和右侧看板上的音色预设与效果器交接消息](docs/images/board.png)](docs/images/board.png)
-
-**蜂巢 · 提及关系 · 成员** · 先看协调者和五名成员组成的蜂巢，再回放第 15 条消息，看看协调者把什么新需求交给了 `@ui-dev`。切到成员页，就能看出谁在工作、谁在等待。
+<summary>更多 v0.2.0 截图：Markdown、3D 视图、Mermaid 与 CSV（4 张）</summary>
 
 <p align="center">
-  <a href="docs/images/hive.png"><img src="docs/images/hive.png" width="32%" alt="蜂巢中心是协调者，周围是五名成员"></a>
-  <a href="docs/images/graph.png"><img src="docs/images/graph.png" width="32%" alt="提及关系回放暂停在第 15 条消息，高亮发给 ui-dev 的任务"></a>
-  <a href="docs/images/members.png"><img src="docs/images/members.png" width="32%" alt="成员页显示四名成员正在工作，协调者和 presets-dev 正在等待"></a>
+  <a href="docs/images/releases/v0.2.0/stage-markdown-preview.png"><img src="docs/images/releases/v0.2.0/stage-markdown-preview.png" width="48%" alt="最大化舞台里的 Markdown 预览，含表格、KaTeX 公式和 TypeScript 代码块"></a>
+  <a href="docs/images/releases/v0.2.0/stage-3d-hud.png"><img src="docs/images/releases/v0.2.0/stage-3d-hud.png" width="48%" alt="最大化舞台里的 3D 合成器预览，带网格和右下角控制栏"></a>
 </p>
-
-**概览 · 会话面板** · 第一轮结束时（第 33 条消息），概览列出了各成员的 Token 用量、缓存命中率和里程碑。整次协作结束后（第 58 条消息），仍可从会话侧栏打开任意成员的对话。
-
 <p align="center">
-  <a href="docs/images/overview.png"><img src="docs/images/overview.png" width="48%" alt="五张分工卡片以及界面、音色预设和验证工作的里程碑"></a>
-  <a href="docs/images/session.png"><img src="docs/images/session.png" width="48%" alt="会话侧栏显示协作已结束，并列出五名成员的对话入口"></a>
+  <a href="docs/images/releases/v0.2.0/stage-mermaid-interactive.png"><img src="docs/images/releases/v0.2.0/stage-mermaid-interactive.png" width="48%" alt="深色 Mermaid 流程图，支持缩放、源码切换和导出 SVG"></a>
+  <a href="docs/images/releases/v0.2.0/stage-csv-table.png"><img src="docs/images/releases/v0.2.0/stage-csv-table.png" width="48%" alt="按延迟排序的 DSP 指标 CSV 表格"></a>
 </p>
-
-**设置** · 输入 `/swarmit settings`，在对话里调整并发上限和默认工作区模式。
-
-[![SwarmBeat 设置中并发上限为 8，默认继承工作区](docs/images/settings.png)](docs/images/settings.png)
-
-**协作成果** · 打开浏览器就能演奏 Neon Synth Studio。音色预设、XY 调制面板和效果器都在 Sound 页里。
-
-[![Neon Synth Studio 演奏 Live Demo Jam 时的滤波曲线、XY 调制面板和效果器](docs/images/synth.png)](docs/images/synth.png)
 
 </details>
 
-> **为什么叫 `/swarmit`？** 名字来自 xQc 的 vibe coding 直播：他一边喊着 “SWARM IT!” 一边放出一堆子代理，结果大家互相踩掉了改动。SwarmBeat 给每个成员划清角色，把交接记录留在可回放的消息板上。`/beat` 已废弃。
+</details>
+
+<details>
+<summary><strong>历史版本（v0.1.x）：消息板、蜂巢、提及、概览、设置与 Neon Synth Studio（8 张）</strong></summary>
+
+- [v0.1.9](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.9)：概览页支持折叠里程碑、会话侧栏合并为单行汇总、关系图改用双环错落排布、加固工作区清理，并适配 DSH `0.3.0-rc.4`。
+- [v0.1.8](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.8)：关系图支持滚轮缩放和平移，放大蜜蜂角色头像，补充 `dsh-market` 六视图画廊。
+- [v0.1.7](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.7)：概览页展示各成员 Token 用量和缓存命中率，配置浮层随窗口高度自适应，新增 Neon Synth Studio 协作示例。
+- [v0.1.6](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.6)：主命令改为 `/swarmit`（废弃 `/beat`），新增对话内 `/swarmit settings` 写回 `cordis.patch.yml`，支持多频道消息板（`@#channel`）、唤醒校准和重启恢复。
+- [v0.1.0](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.0) 至 [v0.1.5](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.5)：共享只读消息板、蜂巢与提及回放、成员会话跳转、`share` 和 `branch` 工作区、显式 `fork` 以及冷恢复修复。
+
+<p align="center">
+  <a href="docs/images/board.png"><img src="docs/images/market/board.webp" width="48%" alt="Neon Synth Studio 主对话和右侧看板上的交接消息"></a>
+  <a href="docs/images/synth.png"><img src="docs/images/market/synth.webp" width="48%" alt="五名智能体协作搭出的 Neon Synth Studio 网页合成器"></a>
+</p>
+<p align="center">
+  <a href="docs/images/hive.png"><img src="docs/images/market/hive.webp" width="48%" alt="协调者和五名成员组成的蜂巢视图"></a>
+  <a href="docs/images/graph.png"><img src="docs/images/market/graph.webp" width="48%" alt="停在第 15 条消息的提及关系回放图"></a>
+</p>
+<p align="center">
+  <a href="docs/images/overview.png"><img src="docs/images/market/overview.webp" width="48%" alt="概览页里的分工卡片、Token 统计和里程碑"></a>
+  <a href="docs/images/members.png"><img src="docs/images/market/members.webp" width="48%" alt="成员页里的模型、工作区、已读游标和状态"></a>
+</p>
+<p align="center">
+  <a href="docs/images/session.png"><img src="docs/images/market/session.webp" width="48%" alt="会话侧栏里的完成状态和成员对话入口"></a>
+  <a href="docs/images/settings.png"><img src="docs/images/market/settings.webp" width="48%" alt="对话内 /swarmit settings 设置并发上限和默认工作区"></a>
+</p>
+<p align="center"><em><code>v0.1.x</code> 与 Neon Synth Studio 的核心画面，点任意卡片可看原图。</em></p>
+
+</details>
+
+完整版本记录和截图见 [版本记录](docs/releases.zh.md) 与 [GitHub Releases](https://github.com/Rheasilvia/dsh-swarmbeat/releases)。
 
 ## 选择 DSH 版本
 
@@ -53,9 +83,14 @@ https://github.com/user-attachments/assets/0bbba479-922d-4fee-983b-d16badf683a2
 | ------------ | ---- | --------------------- | ------------------------- |
 | `0.3.0-rc.4` | 通过 | 0.3.0-rc.4            | 会话面板 → 各成员的活动项 |
 
-Linux x64 开发测试使用本机脚本化模型，覆盖协作、重启、重开和卸载。桌面端采用从源码构建的 Electron 应用。发行包在 macOS、Windows 和 Linux 上的结果见[发行说明](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.1.9)。桌面端测试仅覆盖开发构建，未验证官方安装程序。
+<details>
+<summary>测试覆盖和非 GUI 配置档案（6 组）</summary>
+
+Linux x64 开发测试使用本机脚本化模型，覆盖协作、重启、重开和卸载。桌面端采用从源码构建的 Electron 应用。发行包在 macOS、Windows 和 Linux 上的结果见[发行说明](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.2.0)。桌面端测试仅覆盖开发构建，未验证官方安装程序。
 
 `headless`、`acp`、`sdk`、`sdk-minimal`、`sdk-preset` 和仅含基础服务的自定义配置档案均在 `0.3.0-rc.4` 通过安装、核心加载和卸载检查（共 6 组非 GUI 检查）。这些检查未启动协作，文本通道可能把 `/swarmit` 直接发给模型。[查看服务矩阵](docs/profile-matrix.md)。
+
+</details>
 
 ## 安装
 
@@ -78,7 +113,7 @@ Linux x64 开发测试使用本机脚本化模型，覆盖协作、重启、重�
 3. 核对 `dsh-swarmbeat` 和版本后，选择「立即启用」。
 4. 如有提示，重启应用。`desktop` 与 Web 使用独立的配置档案。
 
-> 新版本发布后 24 小时内，pnpm 的发布时长限制可能跳过未指定版本的安装；此时请显式使用 `dsh-swarmbeat@0.1.9`。
+> 新版本发布后 24 小时内，pnpm 的发布时长限制可能跳过未指定版本的安装；此时请显式使用 `dsh-swarmbeat@0.2.0`。
 
 ### CLI 安装（Web 与 Desktop）
 
@@ -102,19 +137,19 @@ dsh plugin --profile desktop add dsh-swarmbeat
 <details>
 <summary>通过 GitHub Release 压缩包安装（.tgz + SHA-256）</summary>
 
-将 [dsh-swarmbeat-0.1.9.tgz](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.1.9/dsh-swarmbeat-0.1.9.tgz) 和 [dsh-swarmbeat-0.1.9.tgz.sha256](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.1.9/dsh-swarmbeat-0.1.9.tgz.sha256) 下载到同一目录。`.tgz` 是可直接安装的插件包。GitHub 自动生成的源码压缩包需要先构建。
+将 [dsh-swarmbeat-0.2.0.tgz](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.2.0/dsh-swarmbeat-0.2.0.tgz) 和 [dsh-swarmbeat-0.2.0.tgz.sha256](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.2.0/dsh-swarmbeat-0.2.0.tgz.sha256) 下载到同一目录。`.tgz` 是可直接安装的插件包。GitHub 自动生成的源码压缩包需要先构建。
 
 安装前先在下载目录核对校验值。macOS 或装有 `shasum` 的 Linux 可运行下方命令，确认显示 `OK`。
 
 ```sh
-shasum -a 256 -c dsh-swarmbeat-0.1.9.tgz.sha256
-ARCHIVE="$PWD/dsh-swarmbeat-0.1.9.tgz"
+shasum -a 256 -c dsh-swarmbeat-0.2.0.tgz.sha256
+ARCHIVE="$PWD/dsh-swarmbeat-0.2.0.tgz"
 ```
 
 Windows 用户请在 PowerShell 中执行以下命令。确认没有报错后再安装。
 
 ```powershell
-$ARCHIVE = (Resolve-Path .\dsh-swarmbeat-0.1.9.tgz).Path
+$ARCHIVE = (Resolve-Path .\dsh-swarmbeat-0.2.0.tgz).Path
 $expected = (Get-Content "$ARCHIVE.sha256" -Raw).Split(' ')[0]
 if ((Get-FileHash $ARCHIVE -Algorithm SHA256).Hash -ne $expected) { throw 'SHA-256 mismatch' }
 ```
@@ -141,7 +176,7 @@ pnpm install --frozen-lockfile --ignore-scripts
 pnpm run build
 pack_dir="$(mktemp -d)"
 pnpm pack --ignore-scripts --pack-destination "$pack_dir"
-ARCHIVE="$pack_dir/dsh-swarmbeat-0.1.9.tgz"
+ARCHIVE="$pack_dir/dsh-swarmbeat-0.2.0.tgz"
 printf '%s\n' "$ARCHIVE"
 ```
 
@@ -156,10 +191,11 @@ printf '%s\n' "$ARCHIVE"
 ```
 
 1. 根会话成为协调者。首名工作者启动后，输入框上方出现实时状态栏。协调者结束一次回复时，工作者可能还在执行。
-2. 点击「打开 Swarm 看板」或消息里的 `/swarmit` 徽标。在「消息板」读带序号的任务简报，在「成员」打开工作者会话，在「概览」查看里程碑。在「关系图」回退一步，点击「跳转至」定位原消息。
+2. 点击「打开 Swarm 看板」或消息里的 `/swarmit` 徽标。在「概览」查看里程碑，在「消息板」读带序号的任务简报，在「舞台」实时预览产物，在「关系图」回退一步并点击「跳转至」定位原消息，在「成员」打开各工作者会话。
 3. 协调者发布 `[done]` 后，状态栏收起，你可以正常追问。即使重启后，也能回到原会话点击徽标查看协作记录。在同一会话用 `/swarmit` 提交新目标，消息板会追加 `[reopened]` 并沿用原序号。
 
-### 协调者如何分派任务？
+<details>
+<summary><strong>协调者如何分派任务和唤醒成员</strong></summary>
 
 ![协调者分派、共享消息板唤醒与工作者生命周期](docs/images/coordinator-delegation.zh.svg)
 
@@ -167,14 +203,11 @@ printf '%s\n' "$ARCHIVE"
 - 启用 `channels` 后，`@name` 与 `@all` 跨频道唤醒，`@#channel` 仅唤醒订阅者，`@#main` 会被拒绝（请改用 `@all`）。
 - 尚未回复用户就调用 `swarm_wait` 会延迟至本轮结束停泊；宿主重启后存活成员挂载为 `stopped`，在消息板 `@name` 即可唤醒。
 
+</details>
+
 ## 插件配置
 
 在根会话输入精确的 `/swarmit settings`（命令提示 `[goal | settings]`，不带后缀词），即可在不重启插件的情况下修改配置。
-
-![对话内配置命令路由、持久化与两级生效流程](docs/images/settings-flow.zh.svg)
-
-- 点击**保存**会通过 `SettingsForms`（`autoGenerate: true`）与 `ctx.configForms` 原子写入 `cordis.patch.yml`；先点**重置**再点**保存**可清空覆盖项；若存在命令行 `--patch` 覆盖或并发修改，保存会被拒绝并内联提示。
-- 已发布的 DSH `0.3.0-rc.4`「插件」页面尚未渲染 `autoGenerate` 模式表单，请通过 `/swarmit settings` 或直接编辑 `cordis.patch.yml` 修改或重置。
 
 | 配置项                 | 生效层级   | 取值与默认值                                            | 说明                                                                                                                                                                  |
 | ---------------------- | ---------- | ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -184,6 +217,16 @@ printf '%s\n' "$ARCHIVE"
 | `dataDir`              | 激活时锁定 | `string`（默认 `".swarm-data"`）                        | 存储目录（保持默认且设置 `DSH_HOME` 时为 `$DSH_HOME/agy-swarm/<rootSessionId>/`）。仅对新激活协作生效，不会迁移磁盘上的已有消息板，并决定未缓存历史消息板的检索目录。 |
 | `channels`             | 激活时锁定 | `boolean`（默认 `true`）                                | 为新激活协作开启多频道参数、`swarm{action:"channel"}` 及频道提示词；设为 `false` 时回归单消息板。                                                                     |
 | `variant`              | 激活时锁定 | `"base" \| "coordination" \| "sizing"`（默认 `"base"`） | 为新激活协作选择协作策略档位（`base` 强制分派，`coordination` 强化验证者与构建隔离，`sizing` 允许小任务零工作者 `[done]`）。                                          |
+
+<details>
+<summary><strong><code>/swarmit settings</code> 的保存与生效方式</strong></summary>
+
+![对话内配置命令路由、持久化与两级生效流程](docs/images/settings-flow.zh.svg)
+
+- 点击**保存**会通过 `SettingsForms`（`autoGenerate: true`）与 `ctx.configForms` 原子写入 `cordis.patch.yml`；先点**重置**再点**保存**可清空覆盖项；若存在命令行 `--patch` 覆盖或并发修改，保存会被拒绝并内联提示。
+- 已发布的 DSH `0.3.0-rc.4`「插件」页面尚未渲染 `autoGenerate` 模式表单，请通过 `/swarmit settings` 或直接编辑 `cordis.patch.yml` 修改或重置。
+
+</details>
 
 ## 权限、费用和历史记录
 
@@ -205,7 +248,7 @@ printf '%s\n' "$ARCHIVE"
 
 - 找不到命令：核对版本、配置档案和插件状态，确认在根会话中，重启后再查看斜杠菜单。旧的 `/agy-swarm` 与已废弃的 `/beat` 徽标仍可打开历史记录；新任务请使用 `/swarmit`。
 - 看不到面板：确认首名工作者已经启动且本轮协作尚未完成。查看历史时点击命令徽标；同步失败可点击「重试」或重新加载客户端。
-- 安装失败：确认宿主能访问 npm 仓库（或读取本地压缩包）。新版本发布后 24 小时内请显式指定 `dsh-swarmbeat@0.1.9`。若桌面端提示尚未初始化，先打开一次应用再完全退出，并检查 CLI 来源。详见[安装来源与构建要求](docs/agents/install-sources.md)。
+- 安装失败：确认宿主能访问 npm 仓库（或读取本地压缩包）。新版本发布后 24 小时内请显式指定 `dsh-swarmbeat@0.2.0`。若桌面端提示尚未初始化，先打开一次应用再完全退出，并检查 CLI 来源。详见[安装来源与构建要求](docs/agents/install-sources.md)。
 
 临时停用可在「插件」里关闭 SwarmBeat。要移除插件，在目标配置档案中选择「卸载」。也可以先停止 Web 或完全退出 Desktop，只运行对应的一条 CLI 命令。重启后确认可以正常对话，且命令已消失。
 
@@ -217,11 +260,16 @@ dsh plugin --profile web remove dsh-swarmbeat
 dsh plugin --profile desktop remove dsh-swarmbeat
 ```
 
+<details>
+<summary><strong>清理已保存的配置和历史消息板</strong></summary>
+
 停用或卸载时，命令、HTTP 路由、状态投影、事件监听、配置订阅与界面插槽等运行时注册会自动卸载。如需一并清理已保存的配置：
 
 1. 卸载前清理（推荐）：运行 `/swarmit settings`，先点**重置**再点**保存**，DSH 会从配置档案补丁（`$DSH_HOME/profiles/<name>/cordis.patch.yml`；若全局补丁已覆盖，则为 `$DSH_HOME/cordis.patch.yml`）移除 `id: swarmbeat` 覆盖行。
 2. 离线卸载后手动清理：若未先重置就直接离线或通过 CLI 卸载，DSH 重启时只会对残留覆盖行记录一条跳过警告并正常启动（重新安装或升级时会沿用该配置）。若不想保留残留项，可手动从 `$DSH_HOME/profiles/<name>/cordis.patch.yml`（如有覆盖，同时清理 `$DSH_HOME/cordis.patch.yml`）删除 `id: swarmbeat`。
 3. 历史数据需单独删除：重置配置和卸载都不会删除历史消息板目录或 DSH 会话日志。确定不再保留时，再单独删除 `$DSH_HOME/agy-swarm/`（未设置 `DSH_HOME` 时为宿主工作目录下的 `.swarm-data/`）。
+
+</details>
 
 ## 致谢与开发
 

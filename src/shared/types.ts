@@ -1,4 +1,7 @@
 import type {
+  MEMBER_MANUAL_PAUSE_STATES,
+  STAGE_ARTIFACT_KINDS,
+  STAGE_ARTIFACT_SOURCES,
   SWARM_ACTION_NAMES,
   SWARM_ADD_ERROR_CODES,
   SWARM_CHANNEL_OPS,
@@ -21,6 +24,17 @@ export type SwarmWorkspaceMode = (typeof SWARM_WORKSPACE_MODES)[number]
 export type SwarmPromptVariant = (typeof SWARM_PROMPT_VARIANTS)[number]
 export type ForkSourceState = 'active' | 'stopped' | 'killed'
 export type SwarmToolName = (typeof SWARM_TOOL_NAMES)[number]
+export type StageArtifactKind = (typeof STAGE_ARTIFACT_KINDS)[number]
+export type StageArtifactSource = (typeof STAGE_ARTIFACT_SOURCES)[number]
+export type MemberManualPauseState = (typeof MEMBER_MANUAL_PAUSE_STATES)[number]
+
+export interface MemberManualPause {
+  readonly id: string
+  readonly session: string
+  readonly turn: number
+  readonly state: MemberManualPauseState
+  readonly brief: string
+}
 export type SwarmActionName = (typeof SWARM_ACTION_NAMES)[number]
 export type SwarmChannelOp = (typeof SWARM_CHANNEL_OPS)[number]
 export type SwarmAddErrorCode = (typeof SWARM_ADD_ERROR_CODES)[number]
@@ -67,6 +81,8 @@ export interface RuntimeMemberRecord {
   readonly workspace: WorkspaceDescriptor | null
   readonly workspaces?: readonly WorkspaceDescriptor[]
   readonly boardToolsUnlocked: boolean
+  readonly manual_pause?: MemberManualPause | null
+  readonly notified_seqs?: readonly number[]
   readonly step_count: number
   readonly created_at: string
   readonly updated_at: string
@@ -78,9 +94,11 @@ export interface RuntimeMemberRecord {
 
 export interface RuntimeStateFile {
   readonly swarm_id: string
+  readonly workspace_root?: string
   readonly created_at: string
   readonly finished: boolean
   readonly members: Readonly<Record<string, RuntimeMemberRecord>>
+  readonly prompt_suggestion?: SwarmPromptSuggestionView | null
 }
 
 export interface SwarmMemberRecord extends NativeMemberRecord, RuntimeMemberRecord {
@@ -148,6 +166,7 @@ export interface SwarmMemberView {
   readonly name: string
   readonly role: SwarmMemberRole
   readonly state: SwarmMemberState
+  readonly pauseState?: MemberManualPauseState
   readonly status: RuntimeMemberRecord['status']
   readonly paused: boolean
   readonly finished: boolean
@@ -212,15 +231,23 @@ export interface SwarmLatestPostSummary {
   readonly preview: string
 }
 
+export interface SwarmPromptSuggestionView {
+  readonly text: string
+  readonly seq: number
+  readonly updatedAt?: string
+}
+
 export interface SwarmProjectionSnapshot {
   readonly swarmId: string
   readonly title: string
   readonly head: number
+  readonly round_start_seq?: number
   readonly finished: boolean
   readonly counts: SwarmStatusCounts
   readonly members: readonly SwarmMemberView[]
   readonly channels: readonly SwarmChannelInfo[]
   readonly latest_post?: SwarmLatestPostSummary | null
+  readonly prompt_suggestion?: SwarmPromptSuggestionView | null
 }
 
 export interface SwarmModelDescriptor {
@@ -228,4 +255,25 @@ export interface SwarmModelDescriptor {
   readonly display_name: string
   readonly quota_remaining: number | null
   readonly quota_resets: string | null
+}
+
+export interface StageArtifactView {
+  readonly source?: StageArtifactSource | undefined
+  readonly id: string
+  readonly dedupeKey: string
+  readonly member: string
+  readonly workspaceMode: SwarmWorkspaceMode
+  readonly target: string
+  readonly title: string
+  readonly kind: StageArtifactKind
+  readonly revision: number
+  readonly seq: number
+  readonly updatedAt: string
+  readonly workspaceReleased: boolean
+}
+
+export interface StageSnapshot {
+  readonly swarmId: string
+  readonly head: number
+  readonly artifacts: readonly StageArtifactView[]
 }

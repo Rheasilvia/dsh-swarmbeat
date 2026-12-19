@@ -276,11 +276,15 @@ describe('assembleSystemPrompt', () => {
     const jsonMatch = protocolText.match(/```json\n([\s\S]*?)\n```/)
     expect(jsonMatch).not.toBeNull()
     expect(protocolText).toContain('owners')
+    expect(protocolText).toContain('suggested_prompt')
     expect(protocolText).toMatch(/populate\s+`owners`.*responsible worker names.*whenever known/i)
     const parsedExample = SwarmOverviewViewSchema.parse(JSON.parse(jsonMatch![1]!))
     expect(parsedExample.version).toBe(1)
     expect(parsedExample.threads.length).toBeGreaterThan(0)
     expect(parsedExample.workstreams[0]?.owners).toEqual(['parser'])
+    expect(parsedExample.suggested_prompt).toBe(
+      'Review parser edge-case decision or check AST test output',
+    )
 
     const workerWithOverview = assembleSystemPrompt({
       role: 'worker',
@@ -355,6 +359,12 @@ describe('assembleSystemPrompt', () => {
           expect(prompt).toContain('Never call `post_message`')
           expect(prompt).not.toMatch(/through\s+`post_message`/i)
           expect(prompt).not.toMatch(/(?<!Never )call\s+`post_message`/i)
+        }
+        expect(caps.canStageArtifact).toBe(role === 'coordinator' || role === 'worker')
+        if (caps.canStageArtifact) {
+          expect(prompt).toContain('stage_artifact')
+        } else {
+          expect(prompt).not.toContain('stage_artifact')
         }
         if (!caps.canSetTitle) {
           expect(prompt).not.toContain('swarm{action:"title"')
@@ -609,6 +619,39 @@ describe('assembleSystemPrompt', () => {
           })
           expect(first.sections[0]?.name).toBe('agy-swarm:protocol')
           expect(first.sections[0]?.text).toBe(second.sections[0]?.text)
+        }
+      }
+    }
+  })
+
+  it('includes optional suggest_prompt guidance only for coordinator across all variants while keeping worker, monitor, and narrator free of it', () => {
+    for (const variant of SWARM_PROMPT_VARIANTS) {
+      const coord = assembleSystemPrompt({ role: 'coordinator', name: 'coordinator', variant })
+      expect(coord.fullText, variant).toContain('suggest_prompt')
+      expect(coord.fullText, variant).toMatch(
+        /swarm_wait[\s\S]{0,160}post_message[\s\S]{0,160}suggest_prompt/i,
+      )
+      expect(coord.fullText, variant).toMatch(/never suggest post-completion/i)
+      expect(coord.fullText, variant).toContain('.pdf')
+      expect(coord.fullText, variant).toContain('.md')
+      expect(coord.fullText, variant).toContain('.csv')
+      expect(coord.fullText, variant).toContain('.mmd')
+
+      for (const nonCoord of [
+        assembleSystemPrompt({ role: 'worker', name: 'alpha', variant }),
+        assembleSystemPrompt({ role: 'monitor', name: 'monitor', variant }),
+        assembleSystemPrompt({
+          role: 'narrator',
+          name: 'narrator',
+          variant,
+          overviewFile: '/tmp/view.json',
+        }),
+      ]) {
+        expect(nonCoord.fullText, `${nonCoord.effectiveRole}:${variant}`).not.toContain(
+          'suggest_prompt',
+        )
+        if (nonCoord.effectiveRole === 'narrator') {
+          expect(nonCoord.fullText, `narrator:${variant}`).toMatch(/never suggest post-completion/i)
         }
       }
     }

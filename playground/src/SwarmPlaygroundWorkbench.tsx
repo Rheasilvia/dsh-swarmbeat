@@ -1,10 +1,13 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { SwarmMemberView } from '@shared'
-import type { BoardSyncState, SwarmBoardViewTab } from '@client/sync'
+import type { BoardSyncState, BoardTabRequest, SwarmBoardViewTab } from '@client/sync'
 import {
   createMemoryStorageAdapter,
   createUiPreferencesStore,
+  resolveStageHost,
+  useStageSwarmRuntime,
+  useUiPreferences,
   type UiPreferencesStore,
 } from '@client/prefs'
 import { SwarmBoardTab, type SwarmLocaleKey } from '@client/ui'
@@ -24,7 +27,9 @@ import {
   buildFixtureWakePayload,
   buildPreviewOverviewState,
   buildPreviewSessionUsage,
+  buildPreviewStageSnapshot,
   buildPreviewSyncState,
+  createPlaygroundStageFetch,
   createPreviewWaitingSince,
   createWaitingPreviewSnapshot,
 } from './preview-state.ts'
@@ -70,9 +75,12 @@ export function SwarmPlaygroundWorkbench({
   )
 
   const pgPrefs = usePlaygroundPreferences(activePgStore)
+  const uiPrefs = useUiPreferences(activeUiStore)
   const [openedChat, setOpenedChat] = useState<SwarmMemberView | null>(null)
   const [turnProcessOpen, setTurnProcessOpen] = useState(false)
   const [previewWaitingSince] = useState(createPreviewWaitingSince)
+  const [tabRequest, setTabRequest] = useState<BoardTabRequest | undefined>(undefined)
+  const tabNonceRef = useRef(0)
 
   const { locale, scenario, overviewMode, syncMode, boardTab } = pgPrefs
 
@@ -85,12 +93,36 @@ export function SwarmPlaygroundWorkbench({
   const pt = useMemo(() => createPlaygroundTranslator(locale), [locale])
   const t = pt as Translate<SwarmLocaleKey>
   const fixture = SWARM_SCENARIO_FIXTURES[scenario]
+  const stageRuntime = useStageSwarmRuntime(activeUiStore, fixture.snapshot.swarmId)
   const sampleOverviewError = pt('playground.overviewSampleError')
+  const stageSnapshot = useMemo(() => buildPreviewStageSnapshot(fixture), [fixture])
+  const stageFetch = useMemo(() => createPlaygroundStageFetch(), [])
 
   const syncState: BoardSyncState = useMemo(() => {
     const overviewState = buildPreviewOverviewState(fixture, overviewMode, sampleOverviewError)
-    return buildPreviewSyncState(fixture, overviewState, syncMode)
-  }, [fixture, overviewMode, sampleOverviewError, syncMode])
+    return buildPreviewSyncState(fixture, overviewState, syncMode, stageSnapshot, tabRequest)
+  }, [fixture, overviewMode, sampleOverviewError, stageSnapshot, syncMode, tabRequest])
+
+  useEffect(() => {
+    if (
+      syncState.status === 'ready' &&
+      syncState.data.stage.artifacts.length > 0 &&
+      uiPrefs.stage.autoOpenStage &&
+      !stageRuntime.open &&
+      !stageRuntime.userClosed
+    ) {
+      activeUiStore.updateStageRuntime(fixture.snapshot.swarmId, (cur) =>
+        cur.open || cur.userClosed ? cur : { ...cur, open: true },
+      )
+    }
+  }, [
+    activeUiStore,
+    fixture.snapshot.swarmId,
+    stageRuntime.open,
+    stageRuntime.userClosed,
+    syncState,
+    uiPrefs.stage.autoOpenStage,
+  ])
 
   const sessionUsage = useMemo(
     () => buildPreviewSessionUsage(fixture, syncMode),
@@ -106,6 +138,8 @@ export function SwarmPlaygroundWorkbench({
   const selectBoardTab = useCallback(
     (nextTab: SwarmBoardViewTab): void => {
       const swarmId = SWARM_SCENARIO_FIXTURES[scenario].snapshot.swarmId
+      tabNonceRef.current += 1
+      setTabRequest({ tab: nextTab, nonce: tabNonceRef.current })
       activeUiStore.setSwarmActiveTab(swarmId, nextTab)
       activePgStore.update((prev) =>
         prev.boardTab === nextTab ? prev : { ...prev, boardTab: nextTab },
@@ -114,7 +148,32 @@ export function SwarmPlaygroundWorkbench({
     [activePgStore, activeUiStore, scenario],
   )
 
-  const handleOpenBoard = useCallback(() => selectBoardTab('board'), [selectBoardTab])
+  const handleOpenBoard = useCallback(() => selectBoardTab('overview'), [selectBoardTab])
+  const handleOpenStagePip = useCallback(() => {
+    const swarmId = SWARM_SCENARIO_FIXTURES[scenario].snapshot.swarmId
+    activeUiStore.setSwarmStageHost(swarmId, 'pip')
+    activeUiStore.updateStageRuntime(swarmId, (cur) => ({
+      ...cur,
+      open: true,
+      minimized: false,
+      userClosed: false,
+    }))
+  }, [activeUiStore, scenario])
+
+  const handleDockStageToBoard = useCallback(() => {
+    const swarmId = SWARM_SCENARIO_FIXTURES[scenario].snapshot.swarmId
+    tabNonceRef.current += 1
+    activeUiStore.setSwarmStageHost(swarmId, 'board-tab')
+    activeUiStore.updateStageRuntime(swarmId, (cur) => ({
+      ...cur,
+      open: true,
+      minimized: false,
+      userClosed: false,
+    }))
+    activeUiStore.setSwarmActiveTab(swarmId, 'stage')
+    setTabRequest({ tab: 'stage', nonce: tabNonceRef.current })
+  }, [activeUiStore, scenario])
+
   const handleToggleLocale = useCallback(
     () =>
       activePgStore.update((prev) => ({
@@ -126,6 +185,7 @@ export function SwarmPlaygroundWorkbench({
   const handleSelectScenario = useCallback(
     (id: PreviewScenarioId) => {
       activePgStore.update((prev) => ({ ...prev, scenario: id }))
+      setTabRequest(undefined)
       setOpenedChat(null)
     },
     [activePgStore],
@@ -139,6 +199,8 @@ export function SwarmPlaygroundWorkbench({
   const handleSelectOverviewMode = useCallback(
     (mode: PlaygroundOverviewPresetMode) => {
       const targetSwarmId = SWARM_SCENARIO_FIXTURES[scenario].snapshot.swarmId
+      tabNonceRef.current += 1
+      setTabRequest({ tab: 'overview', nonce: tabNonceRef.current })
       activeUiStore.setSwarmActiveTab(targetSwarmId, 'overview')
       activePgStore.update((prev) => ({
         ...prev,
@@ -178,6 +240,14 @@ export function SwarmPlaygroundWorkbench({
         <SwarmPlaygroundChatColumn
           snapshot={fixture.snapshot}
           waitingSnapshot={waitingSnapshot}
+          syncState={syncState}
+          uiPrefsStore={activeUiStore}
+          stage={stageSnapshot}
+          stageHost={resolveStageHost(uiPrefs, fixture.snapshot.swarmId)}
+          stageOpen={stageRuntime.open}
+          stageMinimized={stageRuntime.minimized}
+          selectedStageArtifactId={stageRuntime.selectedArtifactId}
+          stageFetch={stageFetch}
           wakePayload={wakePayload}
           previewWaitingSince={previewWaitingSince}
           turnProcessOpen={turnProcessOpen}
@@ -185,6 +255,8 @@ export function SwarmPlaygroundWorkbench({
           pt={pt}
           onSetTurnProcessOpen={setTurnProcessOpen}
           onOpenBoard={handleOpenBoard}
+          onOpenStagePip={handleOpenStagePip}
+          onDockStageToBoard={handleDockStageToBoard}
           onOpenWorkerChat={setOpenedChat}
         />
         <div className={css['boardBox']}>
@@ -194,6 +266,7 @@ export function SwarmPlaygroundWorkbench({
             prefsStore={activeUiStore}
             t={t}
             sessionUsage={sessionUsage}
+            fetchImpl={stageFetch}
             onRetry={handleRetry}
             onOpenWorkerChat={setOpenedChat}
           />

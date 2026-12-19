@@ -6,10 +6,15 @@ import type {
   ConversationNodeContext,
   ConversationNodeDefinition,
 } from '@deepseek-ai/dsh-client-ui-conversation/client'
-import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { createElement, useSyncExternalStore } from 'react'
+import type { PropsLocale, PropsRuntime, Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { createElement, useCallback, useSyncExternalStore } from 'react'
 import { SwarmStateEventRecordSchema, type SwarmProjectionSnapshot } from '@shared'
-import { SWARM_LOCALE_NAMESPACE } from '@client/domain/locales'
+import { SWARM_LOCALE_NAMESPACE, type SwarmLocaleKey } from '@client/domain/locales'
+import {
+  createPromptSuggestionDismissalStore,
+  resolvePromptSuggestion,
+  type PromptSuggestionDismissalStore,
+} from '@client/domain/prompt-suggestion'
 import {
   deriveWorkerSurfaceSummary,
   type SwarmTurnPhaseMetadata,
@@ -17,6 +22,14 @@ import {
 import { SwarmTurnProcessView } from '@client/features/chat/SwarmTurnProcessView'
 import { SwarmTurnTailWaiting } from '@client/features/chat/SwarmTurnTailWaiting'
 import { SwarmInputPlaceholder } from '@client/features/session/SwarmInputPlaceholder'
+import { createBoardSyncStore, type BoardSyncStore } from '@client/state/board-sync'
+import { createMountedComposerRegistry, type MountedComposerRegistry } from './composer-bridge.ts'
+import {
+  createComposerSuggestionOverlaySlot,
+  createPromptFillSlot,
+  promptSuggestionContextFromSync,
+  usePromptSuggestionSlotData,
+} from './ComposerSuggestionSlots.tsx'
 import {
   readSessionList,
   readSwarmProjection,
@@ -102,10 +115,9 @@ const SwarmTurnProcessSlot = withSlotErrorBoundary(
         chat?.nodes?.turnDataSource?.(node.data.turn, SWARM_TURN_STATE_NODE_KIND) ??
         EMPTY_TURN_SWARM_SOURCE,
     )
-    const entries = useSyncExternalStore(
-      (listener) => source.subscribe(listener),
-      () => source.getSnapshot(),
-    )
+    const subscribe = useCallback((listener: () => void) => source.subscribe(listener), [source])
+    const getSnapshot = useCallback(() => source.getSnapshot(), [source])
+    const entries = useSyncExternalStore(subscribe, getSnapshot)
     const turnSwarm = entries[entries.length - 1]
     return createElement(SwarmTurnProcessView, {
       node,
@@ -139,29 +151,59 @@ const SwarmTurnTailSlot = withSlotErrorBoundary(
   { getResetKeys: (props) => [props.sessionId, props.turn.turn, props.seq] },
 )
 
-const SwarmInputPlaceholderSlot = withSlotErrorBoundary(
-  function SwarmInputPlaceholderSlot({
-    sessionId,
-    useSessions,
-    t,
-  }: SwarmInputPlaceholderSlotProps) {
-    const snapshot = useSessionSwarmProjection(useSessions, sessionId)
-    return createElement(SwarmInputPlaceholder, { snapshot, t })
-  },
-  { getResetKeys: (props) => [props.sessionId] },
-)
+function createInputPlaceholderSlot(
+  dismissalStore: PromptSuggestionDismissalStore,
+  syncStore: BoardSyncStore,
+) {
+  return withSlotErrorBoundary(
+    function SwarmInputPlaceholderSlot({
+      sessionId,
+      useSessions,
+      t,
+    }: SwarmInputPlaceholderSlotProps) {
+      const { snapshot, dismissal, context } = usePromptSuggestionSlotData(
+        sessionId,
+        useSessions,
+        dismissalStore,
+        syncStore,
+        t,
+      )
+      return createElement(SwarmInputPlaceholder, {
+        snapshot,
+        dismissal,
+        ...context,
+        t,
+      })
+    },
+    { getResetKeys: (props) => [props.sessionId] },
+  )
+}
 
-function collectActivePlaceholderSessions(list: unknown): Set<string> {
-  const active = new Set<string>()
+function collectPlaceholderSyncState(
+  list: unknown,
+  dismissalStore: PromptSuggestionDismissalStore,
+  syncStore: BoardSyncStore,
+  mountedComposers: MountedComposerRegistry,
+  t: Translate<SwarmLocaleKey>,
+): { readonly activeIds: Set<string>; readonly activeSwarmIds: Set<string> } {
+  const activeIds = new Set<string>()
+  const activeSwarmIds = new Set<string>()
   const projections = sessionProjections(list)
-  if (!projections || typeof projections !== 'object') return active
+  if (!projections || typeof projections !== 'object') return { activeIds, activeSwarmIds }
   for (const sessionId of Object.keys(projections)) {
     const snapshot = readSwarmProjection(projections, sessionId)
-    if (deriveWorkerSurfaceSummary(snapshot).hasActiveLiveWorkers) {
-      active.add(sessionId)
+    const active = snapshot !== null && !snapshot.finished && mountedComposers.has(sessionId)
+    if (active) activeSwarmIds.add(snapshot.swarmId)
+    const syncState = active ? syncStore.getSnapshot(snapshot.swarmId) : null
+    const context = syncState !== null ? promptSuggestionContextFromSync(syncState, t) : { t }
+    if (
+      deriveWorkerSurfaceSummary(snapshot).hasActiveLiveWorkers ||
+      resolvePromptSuggestion(snapshot, dismissalStore.getSession(sessionId), context) !== null
+    ) {
+      activeIds.add(sessionId)
     }
   }
-  return active
+  return { activeIds, activeSwarmIds }
 }
 
 function sameStringSet(left: ReadonlySet<string>, right: ReadonlySet<string>): boolean {
@@ -172,7 +214,23 @@ function sameStringSet(left: ReadonlySet<string>, right: ReadonlySet<string>): b
   return true
 }
 
-export function registerTurnSlots(ctx: ClientContext): void {
+export function registerTurnSlots(ctx: ClientContext, syncStore?: BoardSyncStore): void {
+  const activeSyncStore = syncStore ?? createBoardSyncStore()
+  if (syncStore === undefined) {
+    ctx.effect(() => () => activeSyncStore.dispose(), 'dsh-swarmbeat: turn slots sync store')
+  }
+
+  const t = ctx.locale.bind(SWARM_LOCALE_NAMESPACE)
+  const mountedComposers = createMountedComposerRegistry()
+  const dismissalStore = createPromptSuggestionDismissalStore()
+  const SwarmInputPlaceholderSlot = createInputPlaceholderSlot(dismissalStore, activeSyncStore)
+  const SwarmComposerSuggestionOverlaySlot = createComposerSuggestionOverlaySlot(
+    dismissalStore,
+    activeSyncStore,
+    mountedComposers,
+  )
+  const SwarmPromptFillSlot = createPromptFillSlot(dismissalStore, activeSyncStore)
+
   ctx.inject(['uiConversation'], (scope) => {
     scope.effect(
       () => scope.uiConversation.events.register(swarmTurnStateConversationDefinition),
@@ -204,39 +262,110 @@ export function registerTurnSlots(ctx: ClientContext): void {
     ),
   )
 
+  ctx.slots.inject('conversation.input.overlay', () =>
+    ctx.slots.register(
+      {
+        name: 'conversation.input.overlay',
+        id: 'swarmbeat-prompt-suggestion-keybind',
+        locale: SWARM_LOCALE_NAMESPACE,
+      },
+      SwarmComposerSuggestionOverlaySlot,
+    ),
+  )
+
+  ctx.slots.inject('conversation.input.left', () =>
+    ctx.slots.register(
+      {
+        name: 'conversation.input.left',
+        id: 'swarmbeat-prompt-fill',
+        order: 10,
+        locale: SWARM_LOCALE_NAMESPACE,
+      },
+      SwarmPromptFillSlot,
+    ),
+  )
+
   ctx.inject(['sessions'], (scope) => {
     const clientSessions = readSessionList(scope.get('sessions'))
     if (!clientSessions) return
     let activeIds = new Set<string>()
     let unregisterPlaceholder: (() => void) | null = null
+    const syncUnsubs = new Map<string, () => void>()
+    let syncingPlaceholders = false
+    let resyncPending = false
 
     const syncPlaceholderRegistration = (): void => {
-      const nextIds = collectActivePlaceholderSessions(clientSessions.getSnapshot())
-      if (sameStringSet(activeIds, nextIds)) return
-      activeIds = nextIds
-      unregisterPlaceholder?.()
-      unregisterPlaceholder = null
-      if (activeIds.size === 0) return
-      const currentActiveIds = activeIds
-      unregisterPlaceholder = ctx.slots.inject('conversation.input.placeholder', () =>
-        ctx.slots.register(
-          {
-            name: 'conversation.input.placeholder',
-            priority: -10,
-            locale: SWARM_LOCALE_NAMESPACE,
-            select: ({ sessionId }) =>
-              currentActiveIds.has(sessionId) ? { active: true as const } : null,
-          },
-          SwarmInputPlaceholderSlot,
-        ),
-      )
+      if (syncingPlaceholders) {
+        resyncPending = true
+        return
+      }
+      syncingPlaceholders = true
+      try {
+        do {
+          resyncPending = false
+          const snapshotList = clientSessions.getSnapshot()
+          const { activeIds: nextIds, activeSwarmIds } = collectPlaceholderSyncState(
+            snapshotList,
+            dismissalStore,
+            activeSyncStore,
+            mountedComposers,
+            t,
+          )
+          for (const [swarmId, unsub] of syncUnsubs) {
+            if (!activeSwarmIds.has(swarmId)) {
+              syncUnsubs.delete(swarmId)
+              unsub()
+            }
+          }
+          for (const swarmId of activeSwarmIds) {
+            if (!syncUnsubs.has(swarmId)) {
+              const unsub = activeSyncStore.subscribe(swarmId, syncPlaceholderRegistration)
+              syncUnsubs.set(swarmId, unsub)
+            }
+          }
+
+          if (sameStringSet(activeIds, nextIds)) continue
+          activeIds = nextIds
+          unregisterPlaceholder?.()
+          unregisterPlaceholder = null
+          if (activeIds.size === 0) continue
+          const currentActiveIds = activeIds
+          unregisterPlaceholder = ctx.slots.inject('conversation.input.placeholder', () =>
+            ctx.slots.register(
+              {
+                name: 'conversation.input.placeholder',
+                priority: -10,
+                locale: SWARM_LOCALE_NAMESPACE,
+                select: ({ sessionId }) =>
+                  currentActiveIds.has(sessionId) ? { active: true as const } : null,
+              },
+              SwarmInputPlaceholderSlot,
+            ),
+          )
+        } while (resyncPending)
+      } finally {
+        syncingPlaceholders = false
+      }
     }
 
     syncPlaceholderRegistration()
-    const unsubscribe = clientSessions.subscribe(syncPlaceholderRegistration)
+    const unsubscribeSessions = clientSessions.subscribe(syncPlaceholderRegistration)
+    const unsubscribeDismissal = dismissalStore.subscribe(syncPlaceholderRegistration)
+    const unsubscribeMounted = mountedComposers.subscribe(syncPlaceholderRegistration)
+    const unsubscribeLocale =
+      typeof ctx.locale?.subscribe === 'function'
+        ? ctx.locale.subscribe(syncPlaceholderRegistration)
+        : () => {}
     scope.effect(
       () => () => {
-        unsubscribe()
+        unsubscribeSessions()
+        unsubscribeDismissal()
+        unsubscribeMounted()
+        unsubscribeLocale()
+        for (const unsub of syncUnsubs.values()) {
+          unsub()
+        }
+        syncUnsubs.clear()
         unregisterPlaceholder?.()
         unregisterPlaceholder = null
         activeIds = new Set()
