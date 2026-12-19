@@ -12,13 +12,8 @@ const root = document.getElementById('root')
 if (root === null) throw new Error('Missing visual review root')
 createRoot(root).render(
   <>
-    <h1 style={{ margin: 0 }}>
-      <img
-        src={logo.href}
-        alt="SwarmBeat"
-        width={720}
-        style={{ display: 'block', maxWidth: '100%' }}
-      />
+    <h1 className="brandHeading">
+      <img src={logo.href} alt="SwarmBeat" width={720} className="brandLogo" />
     </h1>
     <BrandPreview icon={icon.href} />
   </>,

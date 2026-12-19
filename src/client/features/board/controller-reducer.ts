@@ -13,6 +13,8 @@ export interface BoardViewLocalState {
   readonly highlightedSeq: number | null
   readonly expandedSeqs: ReadonlySet<number>
   readonly milestones: MilestonesLocalState
+  readonly stageBrowserOpenRequestNonce: number
+  readonly stageBrowserOverride: { readonly swarmId: string; readonly open: boolean } | null
 }
 
 export type BoardViewCommand =
@@ -26,6 +28,8 @@ export type BoardViewCommand =
   | { readonly type: 'resetMilestonesForSwarm'; readonly swarmId: string }
   | { readonly type: 'jumpSeq'; readonly seq: number }
   | { readonly type: 'filterAgent'; readonly agent: string }
+  | { readonly type: 'requestStageBrowserOpen'; readonly swarmId: string }
+  | { readonly type: 'setStageBrowserOpen'; readonly swarmId: string; readonly open: boolean }
 
 export const ALL_QUICK_FILTER: BoardQuickFilter = { kind: 'all' }
 const EMPTY_MILESTONE_IDS: ReadonlySet<string> = new Set<string>()
@@ -41,6 +45,8 @@ export const INITIAL_BOARD_VIEW_STATE: BoardViewLocalState = {
     sectionCollapsed: false,
     expandedIds: EMPTY_MILESTONE_IDS,
   },
+  stageBrowserOpenRequestNonce: 0,
+  stageBrowserOverride: null,
 }
 
 export function resolveMilestonesForSwarm(
@@ -127,6 +133,17 @@ export function boardViewReducer(
         quickFilter: { kind: 'agent', agent: command.agent },
         searchQuery: '',
         highlightedSeq: null,
+      }
+    case 'requestStageBrowserOpen':
+      return {
+        ...state,
+        stageBrowserOpenRequestNonce: state.stageBrowserOpenRequestNonce + 1,
+        stageBrowserOverride: { swarmId: command.swarmId, open: true },
+      }
+    case 'setStageBrowserOpen':
+      return {
+        ...state,
+        stageBrowserOverride: { swarmId: command.swarmId, open: command.open },
       }
   }
 }

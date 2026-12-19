@@ -1,3 +1,4 @@
+import { ATELIER_FIXTURE } from './atelier.ts'
 import { DEFAULT_FIXTURE } from './default.ts'
 import { FORK_FIXTURE } from './fork.ts'
 import { QUOTA_FIXTURE } from './quota.ts'
@@ -11,4 +12,5 @@ export const SWARM_SCENARIO_FIXTURES: Readonly<Record<PreviewScenarioId, SwarmSc
   fork: FORK_FIXTURE,
   quota: QUOTA_FIXTURE,
   stall: STALL_FIXTURE,
+  atelier: ATELIER_FIXTURE,
 }

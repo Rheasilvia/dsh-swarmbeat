@@ -6,6 +6,31 @@
 
 按版本倒序记录 SwarmBeat 的主要改动、ADR 和界面截图。安装与用法见 [中文指南](../README.zh.md)。
 
+## v0.2.1
+
+[GitHub Release `v0.2.1`](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.2.1) · [规格说明](specs/reel-stage-ux.md) · [ADR-0028](adr/0028-role-scoped-prompt-suggestions-and-live-swarm-stage.md)
+
+- 将 **概览** 无上限的文本列表重构为可折叠的单行 **Reel** 画廊（宽屏 `5` 槽、窄屏 `2` 槽）：按最新优先展示显式交付物，无显式交付物时按父目录轮询选取代表帧，懒加载 `16:10` 视觉缩略图并提供简洁兜底卡片，全部条目可容纳时自动隐藏 `+N` 尾卡。
+- 将 **舞台** 升级为三层浏览器：可折叠左侧目录栏（支持「全部 / 已交付」、搜索、类型筛选、默认折叠目录、分页加载及窄屏带显式关闭按钮的浮层抽屉），顶栏展示面包屑、`index / total` 与 `‹ ›` 步进切换，底部仅在同目录有多个产物时停靠同排序的兄弟缩略图条。
+- 紧凑画中画切换器升级为可搜索、可筛选、按目录分组且支持分层 `Esc` 收起的列表；全看板统一到四档无衬线字阶，并为被移除的显式交付物渲染清晰的缺失提示。
+- 加固宿主被动发现：热更新 `refresh` 保留显式交付标记，过滤隐藏点目录、参考/下载/临时目录与占位/损坏文件，仅在有活跃成员时被动追加新文件，并在重新加载时自动清理已删除或遗留的噪音自动发现条目（已删除的显式交付物保留并标记为 `missing`）。
+- 统一推导 **概览** 工作流、**Narrator** 对齐与 **Hive** 蜂巢视图的 `stopped` 状态及 `[reopened]` 轮次隔离，避免被取消的成员沿用上一轮 `[done]` 或误回退为 `queued`。
+- 在 Playground 中新增脱敏的 88 产物 `Atelier Showcase` 场景，用于可复现地生成深色主题 `16:10` 发行素材。
+
+[![紧凑概览画廊、宽屏三层舞台浏览器与兄弟缩略图条、已交付筛选与缺失提示、窄屏抽屉以及画中画搜索切换器](images/releases/v0.2.1/stage-showcase.webp)](images/releases/v0.2.1/stage-showcase.webp)
+
+<p align="center">
+  <a href="images/releases/v0.2.1/reel-overview-shelf.png"><img src="images/releases/v0.2.1/reel-overview-shelf.png" width="48%" alt="概览页中的单行紧凑 Reel 画廊与自适应 +84 尾卡"></a>
+  <a href="images/releases/v0.2.1/stage-browser-wide.png"><img src="images/releases/v0.2.1/stage-browser-wide.png" width="48%" alt="宽屏三层舞台浏览器：左侧目录栏、面包屑顶栏、预览画布与底部兄弟缩略图条"></a>
+</p>
+<p align="center">
+  <a href="images/releases/v0.2.1/stage-delivered-filter.png"><img src="images/releases/v0.2.1/stage-delivered-filter.png" width="48%" alt="筛选至已交付视图，展示全部 6 项显式交付物以及缺失文件提示"></a>
+  <a href="images/releases/v0.2.1/stage-browser-narrow-drawer.png"><img src="images/releases/v0.2.1/stage-browser-narrow-drawer.png" width="48%" alt="窄屏舞台浏览器浮层抽屉，带固定头部和显式关闭按钮"></a>
+</p>
+<p align="center">
+  <a href="images/releases/v0.2.1/stage-pip-switcher.png"><img src="images/releases/v0.2.1/stage-pip-switcher.png" width="72%" alt="紧凑画中画窗口及展开的可搜索、可筛选、按目录分组的切换器弹窗"></a>
+</p>
+
 ## v0.2.0
 
 [GitHub Release `v0.2.0`](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.2.0) · [ADR-0028](adr/0028-role-scoped-prompt-suggestions-and-live-swarm-stage.md)

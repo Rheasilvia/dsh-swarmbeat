@@ -81,3 +81,12 @@ body {
   padding: 20px 16px 48px;
   box-sizing: border-box;
 }
+
+.brandHeading {
+  margin: 0;
+}
+
+.brandLogo {
+  display: block;
+  max-width: 100%;
+}

@@ -8,6 +8,7 @@ import {
   type SwarmProjectionSnapshot,
 } from '@shared'
 import type { SwarmLocaleKey } from '@client/domain/locales'
+import { reconcileOverviewWithSnapshot } from '@client/domain/workstream-state'
 import {
   NextStepIcon,
   PauseIcon,
@@ -49,6 +50,13 @@ export function SwarmGraphPanel({
   onFilterBoardAgent,
 }: SwarmGraphPanelProps) {
   const swarmId = snapshot?.swarmId ?? null
+  const effectiveOverview = useMemo(
+    () =>
+      overview !== null && snapshot !== null
+        ? reconcileOverviewWithSnapshot(overview, snapshot, messages)
+        : overview,
+    [messages, overview, snapshot],
+  )
 
   const {
     graphPrefs,
@@ -80,7 +88,7 @@ export function SwarmGraphPanel({
     snapshot,
     messages,
     graph,
-    overview,
+    overview: effectiveOverview,
     ...(prefsStore !== undefined ? { prefsStore } : {}),
   })
 
@@ -94,10 +102,10 @@ export function SwarmGraphPanel({
         snapshot,
         messages,
         fallbackGraph: graph,
-        overview,
+        overview: effectiveOverview,
         cursorIndex: effectiveCursor,
       }),
-    [effectiveCursor, graph, messages, overview, snapshot],
+    [effectiveCursor, effectiveOverview, graph, messages, snapshot],
   )
   const handleSelectHiveGroup = useCallback(
     (group: HiveGroup) =>

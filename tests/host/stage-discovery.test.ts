@@ -403,6 +403,7 @@ describe('stage discovery (watcher and reconciliation)', () => {
   it('uses 175ms default debounce when stageWatchDebounceMs is omitted', async () => {
     const { ws, orch } = setupOrch()
     orch.ensureCoordinator({ model: 'mock-fast' })
+    orch.onTurnStart('coordinator')
 
     writeFileSync(join(ws, 'default-debounce.png'), 'chunk-1', 'utf8')
     await sleep(70)
@@ -943,5 +944,448 @@ describe('stage discovery (watcher and reconciliation)', () => {
     const afterReel = orch.board.stageSnapshot().artifacts
     expect(afterReel.some((a) => a.target === 'renders/escape-diff.png')).toBe(false)
     expect(afterReel.filter((a) => a.target === 'renders/a.png')).toHaveLength(1)
+  })
+
+  it('applies passive-only ignore rules while keeping explicit targets eligible for hot-reload', async () => {
+    const { ws, orch } = setupOrch({ stageWatchDebounceMs: 40 })
+    orch.ensureCoordinator({ model: 'mock-fast' })
+    orch.onTurnStart('coordinator')
+    await orch.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'artist',
+      brief: 'Stage explicit deliverables',
+      workspace: 'inherit',
+    })
+    await orch.settleAfterTurn('coordinator')
+    orch.onTurnStart('artist')
+
+    mkdirSync(join(ws, '.capture'), { recursive: true })
+    mkdirSync(join(ws, 'tmp'), { recursive: true })
+    mkdirSync(join(ws, 'TEMP'), { recursive: true })
+    mkdirSync(join(ws, 'reference'), { recursive: true })
+    mkdirSync(join(ws, 'References'), { recursive: true })
+    mkdirSync(join(ws, 'download'), { recursive: true })
+    mkdirSync(join(ws, 'Downloads'), { recursive: true })
+    mkdirSync(join(ws, 'stage_placeholder_shots'), { recursive: true })
+    mkdirSync(join(ws, 'stage_v1_tmp'), { recursive: true })
+    mkdirSync(join(ws, 'renders'), { recursive: true })
+
+    writeFileSync(join(ws, '.capture/explicit.png'), 'explicit-v1', 'utf8')
+    writeFileSync(join(ws, '.capture/passive.png'), 'passive', 'utf8')
+    writeFileSync(join(ws, '.hidden.png'), 'hidden', 'utf8')
+    writeFileSync(join(ws, 'tmp/explicit.svg'), '<svg>v1</svg>', 'utf8')
+    writeFileSync(join(ws, 'tmp/scratch.png'), 'scratch', 'utf8')
+    writeFileSync(join(ws, 'TEMP/scratch2.png'), 'scratch2', 'utf8')
+    writeFileSync(join(ws, 'reference/mood.png'), 'mood', 'utf8')
+    writeFileSync(join(ws, 'References/ref.png'), 'ref', 'utf8')
+    writeFileSync(join(ws, 'download/input.png'), 'input', 'utf8')
+    writeFileSync(join(ws, 'Downloads/input2.png'), 'input2', 'utf8')
+    writeFileSync(join(ws, 'stage_placeholder_shots/01.png'), 'placeholder-dir', 'utf8')
+    writeFileSync(join(ws, 'stage_v1_tmp/01.png'), 'tmp-suffix-dir', 'utf8')
+    writeFileSync(join(ws, 'renders/mock-PLACEHOLDER.png'), 'placeholder', 'utf8')
+    writeFileSync(join(ws, 'renders/bad-Corrupt.png'), 'corrupt', 'utf8')
+    writeFileSync(join(ws, 'renders/valid.png'), 'valid', 'utf8')
+
+    await orch.executeTool('artist', 'stage_artifact', {
+      path: '.capture/explicit.png',
+      title: 'Capture Hero',
+    })
+    await orch.executeTool('artist', 'stage_artifact', {
+      path: 'tmp/explicit.svg',
+      title: 'Tmp Vector',
+    })
+
+    await vi.waitFor(() => {
+      expect(
+        orch.board.stageSnapshot().artifacts.find((a) => a.target === 'renders/valid.png'),
+      ).toBeDefined()
+    })
+    await sleep(80)
+
+    const targets = orch.board.stageSnapshot().artifacts.map((a) => a.target)
+    expect(targets).toContain('.capture/explicit.png')
+    expect(targets).toContain('tmp/explicit.svg')
+    expect(targets).toContain('renders/valid.png')
+    for (const ignored of [
+      '.capture/passive.png',
+      '.hidden.png',
+      'tmp/scratch.png',
+      'TEMP/scratch2.png',
+      'reference/mood.png',
+      'References/ref.png',
+      'download/input.png',
+      'Downloads/input2.png',
+      'stage_placeholder_shots/01.png',
+      'stage_v1_tmp/01.png',
+      'renders/mock-PLACEHOLDER.png',
+      'renders/bad-Corrupt.png',
+    ]) {
+      expect(targets).not.toContain(ignored)
+    }
+
+    writeFileSync(join(ws, '.capture/explicit.png'), 'explicit-v2-updated', 'utf8')
+    writeFileSync(join(ws, 'tmp/explicit.svg'), '<svg>v2-updated</svg>', 'utf8')
+    await vi.waitFor(() => {
+      const cap = orch.board
+        .stageSnapshot()
+        .artifacts.find((a) => a.target === '.capture/explicit.png')
+      const tmp = orch.board.stageSnapshot().artifacts.find((a) => a.target === 'tmp/explicit.svg')
+      expect(cap?.revision).toBe(2)
+      expect(tmp?.revision).toBe(2)
+    })
+    expect(
+      orch.board.stageSnapshot().artifacts.find((a) => a.target === '.capture/explicit.png'),
+    ).toMatchObject({ source: 'refresh', explicit: true })
+    expect(
+      orch.board.stageSnapshot().artifacts.find((a) => a.target === 'tmp/explicit.svg'),
+    ).toMatchObject({ source: 'refresh', explicit: true })
+  })
+
+  it('skips passive discovery while all members are idle and ignores non-explicit entries when seeding explicitTargets', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-stage-seed-'))
+    tempDirs.push(root)
+    const ws = join(root, 'ws')
+    const dir = join(root, 'swarm-data')
+    mkdirSync(join(ws, 'tmp'), { recursive: true })
+    mkdirSync(join(ws, 'renders'), { recursive: true })
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(ws, 'tmp/seeded-discovery.png'), 'v1-disc', 'utf8')
+    writeFileSync(join(ws, 'renders/seeded-discovery.png'), 'v1-disc', 'utf8')
+    writeFileSync(
+      join(dir, 'stage.json'),
+      JSON.stringify({
+        version: 1,
+        artifacts: [
+          {
+            id: 'art-disc-seed',
+            source: 'discovery',
+            dedupeKey: 'inherit:tmp/seeded-discovery.png',
+            member: 'worker',
+            workspaceMode: 'inherit',
+            target: 'tmp/seeded-discovery.png',
+            title: 'Seeded Discovery',
+            kind: 'image',
+            revision: 1,
+            seq: 0,
+            updatedAt: '2026-12-19T00:00:00.000Z',
+            workspaceReleased: false,
+          },
+          {
+            id: 'art-disc-valid',
+            source: 'discovery',
+            dedupeKey: 'inherit:renders/seeded-discovery.png',
+            member: 'worker',
+            workspaceMode: 'inherit',
+            target: 'renders/seeded-discovery.png',
+            title: 'Seeded Valid',
+            kind: 'image',
+            revision: 1,
+            seq: 0,
+            updatedAt: '2026-12-19T00:00:00.000Z',
+            workspaceReleased: false,
+          },
+        ],
+      }),
+      'utf8',
+    )
+
+    const { orch } = setupOrch({ workspaceRoot: ws, dir, stageWatchDebounceMs: 40 })
+    expect(
+      orch.board.stageSnapshot().artifacts.find((a) => a.target === 'tmp/seeded-discovery.png'),
+    ).toBeUndefined()
+    orch.ensureCoordinator({ model: 'mock-fast' })
+    orch.onTurnStart('coordinator')
+    await orch.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'artist',
+      brief: 'Stage explicit deliverable',
+      workspace: 'inherit',
+    })
+    await orch.settleAfterTurn('coordinator')
+    orch.onTurnStart('artist')
+    writeFileSync(join(ws, 'explicit-idle.html'), '<h1>v1</h1>', 'utf8')
+    await orch.executeTool('artist', 'stage_artifact', {
+      path: 'explicit-idle.html',
+      title: 'Idle Explicit',
+    })
+    await orch.executeTool('artist', 'swarm_wait', { since: orch.board.head })
+    expect(orch.board.member('coordinator')?.status).toBe('waiting')
+    expect(orch.board.member('artist')?.status).toBe('waiting')
+
+    writeFileSync(join(ws, 'sibling-noise.png'), 'noise-v1', 'utf8')
+    writeFileSync(join(ws, 'tmp/seeded-discovery.png'), 'v2-should-not-bypass', 'utf8')
+    writeFileSync(join(ws, 'renders/seeded-discovery.png'), 'v2-should-not-bypass', 'utf8')
+    await sleep(100)
+
+    expect(
+      orch.board.stageSnapshot().artifacts.find((a) => a.target === 'sibling-noise.png'),
+    ).toBeUndefined()
+    expect(
+      orch.board.stageSnapshot().artifacts.find((a) => a.target === 'tmp/seeded-discovery.png'),
+    ).toBeUndefined()
+    expect(
+      orch.board.stageSnapshot().artifacts.find((a) => a.target === 'renders/seeded-discovery.png')
+        ?.revision,
+    ).toBe(1)
+
+    writeFileSync(join(ws, 'explicit-idle.html'), '<h1>v2-while-idle</h1>', 'utf8')
+    await vi.waitFor(() => {
+      expect(
+        orch.board.stageSnapshot().artifacts.find((a) => a.target === 'explicit-idle.html')
+          ?.revision,
+      ).toBe(2)
+    })
+    expect(
+      orch.board.stageSnapshot().artifacts.find((a) => a.target === 'explicit-idle.html'),
+    ).toMatchObject({ source: 'refresh', explicit: true })
+
+    orch.onTurnStart('artist')
+    await sleep(100)
+    expect(
+      orch.board.stageSnapshot().artifacts.find((a) => a.target === 'sibling-noise.png'),
+    ).toBeUndefined()
+    expect(
+      orch.board.stageSnapshot().artifacts.find((a) => a.target === 'tmp/seeded-discovery.png'),
+    ).toBeUndefined()
+    expect(
+      orch.board.stageSnapshot().artifacts.find((a) => a.target === 'renders/seeded-discovery.png')
+        ?.revision,
+    ).toBe(1)
+
+    writeFileSync(join(ws, 'active-render.png'), 'active-bytes', 'utf8')
+    await vi.waitFor(() => {
+      expect(
+        orch.board.stageSnapshot().artifacts.find((a) => a.target === 'active-render.png'),
+      ).toBeDefined()
+    })
+  })
+
+  it('retains missing explicit inherit artifacts with fileMissing and clears it on recreation', async () => {
+    const { ws, orch } = setupOrch({ stageWatchDebounceMs: 35 })
+    orch.ensureCoordinator({ model: 'mock-fast' })
+    orch.onTurnStart('coordinator')
+    await orch.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'artist',
+      brief: 'Stage final deliverable',
+      workspace: 'inherit',
+    })
+    await orch.settleAfterTurn('coordinator')
+    orch.onTurnStart('artist')
+
+    mkdirSync(join(ws, 'deliverables'), { recursive: true })
+    const filePath = join(ws, 'deliverables/final.png')
+    writeFileSync(filePath, 'final-v1', 'utf8')
+    const staged = await orch.executeTool('artist', 'stage_artifact', {
+      path: 'deliverables/final.png',
+      title: 'Final Render',
+    })
+
+    rmSync(filePath, { force: true })
+    await vi.waitFor(() => {
+      const missing = orch.board.stageSnapshot().artifacts.find((a) => a.id === staged.artifactId)
+      expect(missing?.fileMissing).toBe(true)
+      expect(missing?.explicit).toBe(true)
+    })
+
+    writeFileSync(filePath, 'final-v1', 'utf8')
+    await vi.waitFor(() => {
+      const restored = orch.board.stageSnapshot().artifacts.find((a) => a.id === staged.artifactId)
+      expect(restored?.revision).toBe(2)
+      expect(restored?.fileMissing).toBeUndefined()
+      expect(restored?.explicit).toBe(true)
+      expect(restored?.source).toBe('refresh')
+    })
+  })
+
+  it('marks Narrator reel frames explicit and promotes matching non-explicit discovery entries cleanly', async () => {
+    const { ws, orch } = setupOrch({ stageWatchDebounceMs: 40 })
+    orch.ensureCoordinator({ model: 'mock-fast' })
+    orch.onTurnStart('coordinator')
+    await orch.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'worker',
+      brief: 'Create passive render',
+      workspace: 'inherit',
+    })
+    await orch.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'narrator',
+      brief: 'Curate overview',
+    })
+    await orch.settleAfterTurn('coordinator')
+
+    mkdirSync(join(ws, 'renders'), { recursive: true })
+    writeFileSync(join(ws, 'renders/passive-first.png'), 'passive-bytes', 'utf8')
+    await vi.waitFor(() => {
+      expect(
+        orch.board.stageSnapshot().artifacts.find((a) => a.target === 'renders/passive-first.png'),
+      ).toBeDefined()
+    })
+    writeFileSync(join(ws, 'renders/new-reel.png'), 'reel-bytes', 'utf8')
+
+    const beforePromote = orch.board
+      .stageSnapshot()
+      .artifacts.find((a) => a.target === 'renders/passive-first.png')!
+    expect(beforePromote.explicit).toBeUndefined()
+
+    orch.writeView('narrator', {
+      version: 1,
+      as_of_seq: orch.board.head,
+      updated_at: '2026-12-19T12:00:00.000Z',
+      headline: 'Curated reel',
+      phase: { label: 'Run', index: 1, total: 1 },
+      goal: { title: 'Reel', line: 'Promote discoveries' },
+      running_summary: 'Promoting',
+      threads: [],
+      workstreams: [],
+      attention: [],
+      milestones: [],
+      risks: [],
+      reel: {
+        frames: [
+          { path: 'renders/passive-first.png', seq: 1, caption: 'Promoted Frame' },
+          { path: 'renders/passive-first.png', seq: 1, caption: 'Duplicate Frame' },
+          { path: 'renders/new-reel.png', seq: 1, caption: 'New Curated Frame' },
+        ],
+      },
+      now: {},
+    })
+
+    const artifacts = orch.board.stageSnapshot().artifacts
+    expect(artifacts.filter((a) => a.target === 'renders/passive-first.png')).toHaveLength(1)
+    expect(artifacts.find((a) => a.target === 'renders/passive-first.png')).toMatchObject({
+      id: beforePromote.id,
+      member: beforePromote.member,
+      revision: beforePromote.revision,
+      explicit: true,
+    })
+    expect(artifacts.find((a) => a.target === 'renders/new-reel.png')).toMatchObject({
+      explicit: true,
+      title: 'New Curated Frame',
+    })
+
+    const stageEvents: StageSnapshot[] = []
+    const unsub = orch.board.onStageChange((snap) => stageEvents.push(snap))
+    orch.writeView('narrator', {
+      version: 1,
+      as_of_seq: orch.board.head,
+      updated_at: '2026-12-19T12:01:00.000Z',
+      headline: 'Curated reel repeat',
+      phase: { label: 'Run', index: 1, total: 1 },
+      goal: { title: 'Reel', line: 'Promote discoveries' },
+      running_summary: 'Idempotent',
+      threads: [],
+      workstreams: [],
+      attention: [],
+      milestones: [],
+      risks: [],
+      reel: {
+        frames: [
+          { path: 'renders/passive-first.png', seq: 1, caption: 'Promoted Frame' },
+          { path: 'renders/new-reel.png', seq: 1, caption: 'New Curated Frame' },
+        ],
+      },
+      now: {},
+    })
+    expect(stageEvents).toHaveLength(0)
+    unsub()
+
+    rmSync(join(ws, 'renders/passive-first.png'), { force: true })
+    await vi.waitFor(() => {
+      expect(
+        orch.board.stageSnapshot().artifacts.find((a) => a.target === 'renders/passive-first.png')
+          ?.fileMissing,
+      ).toBe(true)
+    })
+  })
+
+  it('promotes a share-workspace passive discovery artifact when Narrator reel.frames cites a coordinator post across dedupeKeys', async () => {
+    const { ws, orch } = setupOrch({ stageWatchDebounceMs: 40 })
+    mkdirSync(join(ws, 'renders'), { recursive: true })
+    writeFileSync(join(ws, 'renders/hero.png'), 'same-hero-bytes', 'utf8')
+    orch.ensureCoordinator({ model: 'mock-fast' })
+    orch.onTurnStart('coordinator')
+    await orch.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'artist',
+      brief: 'Render in share workspace',
+      workspace: 'share',
+    })
+    await orch.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'narrator',
+      brief: 'Curate overview',
+    })
+    await orch.settleAfterTurn('coordinator')
+    orch.onTurnStart('coordinator')
+    const coordPost = await orch.executeTool('coordinator', 'post_message', {
+      text: '@artist Start rendering renders/hero.png and renders/moved.png.',
+    })
+    await orch.settleAfterTurn('coordinator')
+
+    const artistWs = orch.board.member('artist')!.workspace!.path
+    mkdirSync(join(artistWs, 'renders'), { recursive: true })
+    writeFileSync(join(artistWs, 'renders/hero.png'), 'same-hero-bytes', 'utf8')
+    writeFileSync(join(artistWs, 'renders/moved.png'), 'moved-bytes', 'utf8')
+
+    await vi.waitFor(() => {
+      const items = orch.board.stageSnapshot().artifacts
+      expect(items.some((a) => a.dedupeKey === 'share:@artist:renders/hero.png')).toBe(true)
+      expect(items.some((a) => a.dedupeKey === 'share:@artist:renders/moved.png')).toBe(true)
+    })
+
+    const heroBefore = orch.board
+      .stageSnapshot()
+      .artifacts.find((a) => a.dedupeKey === 'share:@artist:renders/hero.png')!
+    const movedBefore = orch.board
+      .stageSnapshot()
+      .artifacts.find((a) => a.dedupeKey === 'share:@artist:renders/moved.png')!
+    expect(heroBefore.explicit).toBeUndefined()
+    expect(movedBefore.explicit).toBeUndefined()
+
+    rmSync(join(artistWs, 'renders/moved.png'), { force: true })
+
+    orch.writeView('narrator', {
+      version: 1,
+      as_of_seq: orch.board.head,
+      updated_at: '2026-12-19T14:00:00.000Z',
+      headline: 'Cross-key promotion',
+      phase: { label: 'Review', index: 1, total: 1 },
+      goal: { title: 'Reel', line: 'Promote share discovery' },
+      running_summary: 'Promoting across dedupeKey',
+      threads: [],
+      workstreams: [],
+      attention: [],
+      milestones: [],
+      risks: [],
+      reel: {
+        frames: [
+          { path: 'renders/hero.png', seq: coordPost.seq, caption: 'Hero Pick' },
+          { path: 'renders/moved.png', seq: coordPost.seq, caption: 'Moved Pick' },
+        ],
+      },
+      now: {},
+    })
+
+    const after = orch.board.stageSnapshot().artifacts
+    expect(after.filter((a) => a.target === 'renders/hero.png')).toHaveLength(1)
+    expect(after.find((a) => a.target === 'renders/hero.png')).toMatchObject({
+      id: heroBefore.id,
+      dedupeKey: 'share:@artist:renders/hero.png',
+      member: 'artist',
+      workspaceMode: 'share',
+      revision: heroBefore.revision,
+      explicit: true,
+    })
+    expect(after.filter((a) => a.target === 'renders/moved.png')).toHaveLength(1)
+    expect(after.find((a) => a.target === 'renders/moved.png')).toMatchObject({
+      id: movedBefore.id,
+      dedupeKey: 'share:@artist:renders/moved.png',
+      member: 'artist',
+      workspaceMode: 'share',
+      revision: movedBefore.revision,
+      explicit: true,
+    })
   })
 })

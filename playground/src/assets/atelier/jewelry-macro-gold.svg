@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200" width="640" height="400">
+<defs>
+<radialGradient id="mbg" cx="50%" cy="48%" r="60%"><stop offset="0%" stop-color="#243456"/><stop offset="100%" stop-color="#0b1120"/></radialGradient>
+<linearGradient id="rim" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#fff0c1"/><stop offset="48%" stop-color="#d2a246"/><stop offset="100%" stop-color="#75521d"/></linearGradient>
+<linearGradient id="gem" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#ffeab0"/><stop offset="52%" stop-color="#c9932f"/><stop offset="100%" stop-color="#704b12"/></linearGradient>
+</defs>
+<rect width="320" height="200" fill="url(#mbg)"/>
+<circle cx="160" cy="94" r="64" fill="none" stroke="url(#rim)" stroke-width="5"/>
+<circle cx="160" cy="94" r="54" fill="none" stroke="url(#rim)" stroke-width="1.5" stroke-dasharray="4 4"/>
+<polygon points="160,36 206,66 206,122 160,152 114,122 114,66" fill="url(#gem)" stroke="url(#rim)" stroke-width="2.2"/>
+<polygon points="160,54 188,74 188,114 160,134 132,114 132,74" fill="#ffeab0" opacity="0.34"/>
+<path d="M160 36 L160 54 M206 66 L188 74 M206 122 L188 114 M160 152 L160 134 M114 122 L132 114 M114 66 L132 74" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1"/>
+<path d="M104 94 Q124 72 134 94 Q124 116 104 94 Z M216 94 Q196 72 186 94 Q196 116 216 94 Z" fill="none" stroke="url(#rim)" stroke-width="3"/>
+<circle cx="144" cy="70" r="3.2" fill="#ffffff" opacity="0.92"/>
+<circle cx="176" cy="116" r="2.1" fill="#ffffff" opacity="0.65"/>
+<text x="16" y="186" font-family="system-ui,sans-serif" font-size="10" fill="#cbd8f0">Sapphire Bevel · r2</text>
+</svg>

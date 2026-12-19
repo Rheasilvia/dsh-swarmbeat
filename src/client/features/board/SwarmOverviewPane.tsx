@@ -12,6 +12,7 @@ import {
   findSharedWorkstreamOwners,
 } from './usage-metrics.ts'
 import { matchWorkstreamOwners } from '@client/domain/workstream-owners'
+import { reconcileOverviewWithSnapshot } from '@client/domain/workstream-state'
 import { renderBoardMarkdown } from '@client/components/BoardMarkdown'
 import { MemberAvatar, MemberIdentityTag } from '@client/components/MemberAvatar'
 import { cx } from '@client/components/class-names'
@@ -21,17 +22,14 @@ import { OverviewUsageSummary } from './OverviewUsageSummary.tsx'
 import { SwarmMilestonesTimeline } from './SwarmMilestonesTimeline.tsx'
 import { SwarmReelGallery } from './SwarmReelGallery.tsx'
 import css from './SwarmOverviewPane.module.css'
-import {
-  deriveOverviewFromBoard,
-  reconcileOverviewWithSnapshot,
-  workstreamStateLocaleKey,
-} from './derived-overview.ts'
+import { deriveOverviewFromBoard, workstreamStateLocaleKey } from './derived-overview.ts'
 
 export interface SwarmOverviewPaneProps {
   readonly t: Translate<SwarmLocaleKey>
+  readonly fetchImpl?: typeof fetch | undefined
 }
 
-export function SwarmOverviewPane({ t }: SwarmOverviewPaneProps) {
+export function SwarmOverviewPane({ t, fetchImpl }: SwarmOverviewPaneProps) {
   const {
     snapshot,
     messages,
@@ -52,7 +50,7 @@ export function SwarmOverviewPane({ t }: SwarmOverviewPaneProps) {
   const effectiveOverview = useMemo(
     () =>
       overview.status === 'ready'
-        ? reconcileOverviewWithSnapshot(overview.view, snapshot)
+        ? reconcileOverviewWithSnapshot(overview.view, snapshot, messages)
         : deriveOverviewFromBoard(snapshot, messages, headlineText, latestPostByAgent),
     [headlineText, latestPostByAgent, messages, overview, snapshot],
   )
@@ -127,6 +125,7 @@ export function SwarmOverviewPane({ t }: SwarmOverviewPaneProps) {
       <SwarmReelGallery
         t={t}
         {...(effectiveOverview.reel !== undefined ? { reel: effectiveOverview.reel } : {})}
+        {...(fetchImpl !== undefined ? { fetchImpl } : {})}
       />
 
       {effectiveOverview.workstreams.length > 0 ? (

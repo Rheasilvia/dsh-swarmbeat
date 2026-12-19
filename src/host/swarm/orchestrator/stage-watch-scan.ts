@@ -8,6 +8,8 @@ import {
   getRoleCapabilities,
   inferStageArtifactKind,
   isCoordinatorMember,
+  isExplicitStageArtifact,
+  isPassiveIgnoredStageTarget,
   isPassiveWatchStageKind,
   memberWorkspacesOf,
   normalizeStageRelativePath,
@@ -81,6 +83,21 @@ export function hasIgnoredStageWatchSegment(relPosix: string): boolean {
   return false
 }
 
+export function hasPassiveIgnoredStageWatchPath(relPosix: string, isDirectory = false): boolean {
+  return isPassiveIgnoredStageTarget(relPosix, isDirectory)
+}
+
+function hasExplicitTargetAtOrUnder(
+  relPosix: string,
+  explicitTargets: ReadonlySet<string>,
+): boolean {
+  const prefix = `${relPosix}/`
+  for (const target of explicitTargets) {
+    if (target === relPosix || target.startsWith(prefix)) return true
+  }
+  return false
+}
+
 export function directoryDepthOf(relPosix: string, isDirectory: boolean): number {
   if (relPosix.length === 0 || relPosix === '.') return 0
   const segments = relPosix.split('/').filter((part) => part.length > 0 && part !== '.')
@@ -88,15 +105,33 @@ export function directoryDepthOf(relPosix: string, isDirectory: boolean): number
 }
 
 export function isIgnoredWatchPath(
-  target: Pick<WatchScanTarget, 'boardDir' | 'ignoreBoardDir'>,
+  target: Pick<WatchScanTarget, 'boardDir' | 'ignoreBoardDir' | 'explicitTargets'>,
   relPosix: string,
   fullPath: string,
+  isDirectory = false,
 ): boolean {
   if (hasIgnoredStageWatchSegment(relPosix)) return true
-  return (
+  if (
     target.ignoreBoardDir &&
     (isSamePath(fullPath, target.boardDir) || isPathWithin(target.boardDir, fullPath))
+  ) {
+    return true
+  }
+  return (
+    hasPassiveIgnoredStageWatchPath(relPosix, isDirectory) &&
+    !hasExplicitTargetAtOrUnder(relPosix, target.explicitTargets)
   )
+}
+
+export function hasActiveStageMember(board: Board): boolean {
+  return board
+    .allMembers()
+    .some(
+      (member) =>
+        !member.killed &&
+        getRoleCapabilities(member).canStageArtifact &&
+        deriveMemberState(member) === 'working',
+    )
 }
 
 export function isAllowedWatchTarget(
@@ -124,7 +159,13 @@ export function resolveInheritMemberName(board: Board): string {
 export function seedExplicitTargets(board: Board, workspaceId: string): Set<string> {
   const explicitTargets = new Set<string>()
   for (const artifact of board.stageSnapshot().artifacts) {
-    if (artifact.kind === 'localhost' || artifact.workspaceReleased) continue
+    if (
+      artifact.kind === 'localhost' ||
+      artifact.workspaceReleased ||
+      !isExplicitStageArtifact(artifact)
+    ) {
+      continue
+    }
     if (memberWorkspaceIdOf(artifact.member, artifact.workspaceMode) === workspaceId) {
       explicitTargets.add(artifact.target)
     }
@@ -175,7 +216,7 @@ export function walkWorkspaceBaselineSync(
     if (dirent.isSymbolicLink()) continue
     const fullPath = join(dirPath, dirent.name)
     const relPosix = relative(target.path, fullPath).replaceAll('\\', '/')
-    if (isIgnoredWatchPath(target, relPosix, fullPath)) continue
+    if (isIgnoredWatchPath(target, relPosix, fullPath, dirent.isDirectory())) continue
     if (dirent.isDirectory()) {
       if (depth < MAX_WATCH_WALK_DEPTH && isPathWithin(target.path, fullPath)) {
         walkWorkspaceBaselineSync(target, fullPath, depth + 1, budget)
@@ -201,12 +242,13 @@ export async function scanWorkspaceDirectoryAsync(
   dirPath: string,
   isAborted: () => boolean,
   onChangedFile: (relPath: string) => void,
+  onMissingFile?: (relPath: string) => void,
 ): Promise<void> {
   if (isAborted()) return
   const rawRelDir = relative(target.path, dirPath).replaceAll('\\', '/')
   const relDir = rawRelDir === '.' ? '' : rawRelDir
   if (relDir === '..' || relDir.startsWith('../') || isAbsolute(relDir)) return
-  if (relDir.length > 0 && isIgnoredWatchPath(target, relDir, dirPath)) return
+  if (relDir.length > 0 && isIgnoredWatchPath(target, relDir, dirPath, true)) return
   const initialDepth = relDir.length === 0 ? 0 : relDir.split('/').length
   if (initialDepth > MAX_WATCH_WALK_DEPTH) return
 
@@ -237,7 +279,7 @@ export async function scanWorkspaceDirectoryAsync(
       if (dirent.isSymbolicLink()) continue
       const fullPath = join(currentDir, dirent.name)
       const relPosix = relative(target.path, fullPath).replaceAll('\\', '/')
-      if (isIgnoredWatchPath(target, relPosix, fullPath)) continue
+      if (isIgnoredWatchPath(target, relPosix, fullPath, dirent.isDirectory())) continue
       if (dirent.isDirectory()) {
         if (depth < MAX_WATCH_WALK_DEPTH && isPathWithin(target.path, fullPath)) {
           await visit(fullPath, depth + 1)
@@ -276,6 +318,7 @@ export async function scanWorkspaceDirectoryAsync(
       !seenRelPaths.has(existingKey)
     ) {
       target.knownStats.delete(existingKey)
+      onMissingFile?.(existingKey)
     }
   }
 }

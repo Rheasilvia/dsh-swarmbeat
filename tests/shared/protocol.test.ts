@@ -26,12 +26,14 @@ import {
   isAllowedStageLoopbackUrl,
   isAuxiliaryMember,
   isCoordinatorMember,
+  isExplicitStageArtifact,
   isLegacyInactiveStatus,
   isMemberStarting,
   isMemberWakeBlocked,
   isMonitorName,
   isNarratorMember,
   isNarratorName,
+  isPassiveIgnoredStageTarget,
   isPassiveWatchStageKind,
   isSwarmRegisteredCommand,
   isSwarmSettingsInvocation,
@@ -1280,6 +1282,43 @@ describe('protocol package', () => {
     expect(legacyWs.owners).toBeUndefined()
   })
 
+  it('accepts stopped as a valid workstream state and rejects unknown states', () => {
+    const parsed = parseSwarmOverviewView({
+      version: 1,
+      as_of_seq: 45,
+      updated_at: '2026-12-19T12:38:06.698Z',
+      headline: 'Swarm cancelled after reopen',
+      phase: { label: 'Done', index: 2, total: 2 },
+      workstreams: [
+        {
+          id: 'ws-stopped',
+          state: 'stopped',
+          owners: ['verifier'],
+          short: { title: 'Verifier', line: 'Stopped on cancel' },
+          refs: ['#40'],
+        },
+      ],
+    })
+    expect(parsed.workstreams[0]?.state).toBe('stopped')
+    expect(() =>
+      parseSwarmOverviewView({
+        version: 1,
+        as_of_seq: 1,
+        updated_at: '2026-12-19T12:38:06.698Z',
+        headline: 'Invalid workstream state',
+        phase: { label: 'Build', index: 1, total: 2 },
+        workstreams: [
+          {
+            id: 'ws-invalid',
+            state: 'cancelled',
+            short: { title: 'Bad', line: 'Unknown state' },
+            refs: ['#1'],
+          },
+        ],
+      }),
+    ).toThrow()
+  })
+
   it('scopes canSuggestPrompt to coordinator and validates/sanitizes prompt_suggestion wire snapshots', () => {
     expect(SWARM_PROMPT_SUGGESTION_MAX_CHARS).toBe(240)
     expect(ROLE_CAPABILITIES.coordinator.canSuggestPrompt).toBe(true)
@@ -1545,5 +1584,38 @@ describe('protocol package', () => {
     expect(StageArtifactViewSchema.safeParse({ ...validArtifact, kind: 'unknown' }).success).toBe(
       false,
     )
+    const explicitMissingArtifact: StageArtifactView = {
+      ...validArtifact,
+      source: 'refresh',
+      explicit: true,
+      fileMissing: true,
+    }
+    expect(StageArtifactViewSchema.parse(explicitMissingArtifact)).toEqual(explicitMissingArtifact)
+    expect(StageArtifactViewSchema.safeParse({ ...validArtifact, explicit: 'yes' }).success).toBe(
+      false,
+    )
+    expect(StageArtifactViewSchema.safeParse({ ...validArtifact, fileMissing: 1 }).success).toBe(
+      false,
+    )
+    expect(isExplicitStageArtifact({ explicit: true, source: 'refresh' })).toBe(true)
+    expect(isExplicitStageArtifact({ explicit: true, source: 'discovery' })).toBe(true)
+    expect(isExplicitStageArtifact({ explicit: false, source: 'publish' })).toBe(false)
+    expect(isExplicitStageArtifact({ source: 'publish' })).toBe(true)
+    expect(isExplicitStageArtifact({ source: 'refresh' })).toBe(false)
+    expect(isExplicitStageArtifact({ source: 'discovery' })).toBe(false)
+    expect(isExplicitStageArtifact({})).toBe(false)
+
+    expect(isPassiveIgnoredStageTarget('SwarmBeat-Case/Bow/.capture/review.png')).toBe(true)
+    expect(isPassiveIgnoredStageTarget('.hidden.png')).toBe(true)
+    expect(isPassiveIgnoredStageTarget('work/reference/mood.png')).toBe(true)
+    expect(isPassiveIgnoredStageTarget('work/Downloads/input.png')).toBe(true)
+    expect(isPassiveIgnoredStageTarget('work/tmp/scratch.png')).toBe(true)
+    expect(isPassiveIgnoredStageTarget('work/stage_v1_tmp/frame.png')).toBe(true)
+    expect(isPassiveIgnoredStageTarget('work/stage-tmp/frame.png')).toBe(true)
+    expect(isPassiveIgnoredStageTarget('work/stage_placeholder_shots/001.png')).toBe(true)
+    expect(isPassiveIgnoredStageTarget('work/renders/stage_corrupt_after.html')).toBe(true)
+    expect(isPassiveIgnoredStageTarget('work/stage_placeholder_shots', true)).toBe(true)
+    expect(isPassiveIgnoredStageTarget('studio/previews/collector/before_after.png')).toBe(false)
+    expect(isPassiveIgnoredStageTarget('studio/exports/CollectorStage.html')).toBe(false)
   })
 })

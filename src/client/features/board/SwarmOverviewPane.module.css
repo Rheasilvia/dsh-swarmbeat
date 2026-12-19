@@ -87,6 +87,11 @@
   color: var(--swarm-label-2);
 }
 
+.statePill[data-state='stopped'] {
+  background: var(--swarm-surface-platform);
+  color: var(--swarm-label-3);
+}
+
 .overviewHeadline {
   margin: 4px 0 2px;
   font-size: 13px;
@@ -189,22 +194,6 @@
 
 .subCardActionBtn:hover {
   background: var(--swarm-hover-accent);
-}
-
-.reelCardBtn {
-  min-height: 24px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--swarm-accent);
-  font-size: 12px;
-  font-weight: 600;
-  text-align: left;
-  cursor: pointer;
-}
-
-.reelCardBtn:hover {
-  text-decoration: underline;
 }
 
 .simpleList {

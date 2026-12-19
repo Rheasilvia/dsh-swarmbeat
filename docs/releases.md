@@ -6,6 +6,31 @@
 
 Release notes, ADRs, and screenshots for SwarmBeat versions. See [README](../README.md) for setup and usage.
 
+## v0.2.1
+
+[GitHub Release `v0.2.1`](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.2.1) · [Spec](specs/reel-stage-ux.md) · [ADR-0028](adr/0028-role-scoped-prompt-suggestions-and-live-swarm-stage.md)
+
+- Replaced **Overview**'s unbounded text grid with a collapsible, single-row **Reel** shelf (`5` slots desktop, `2` narrow) that prioritizes explicit deliverables newest-first, falls back to directory-diverse round-robin representatives, renders lazy `16:10` visual thumbnails with calm fallback tiles, and omits the stacked `+N` tail tile whenever all items fit.
+- Upgraded **Stage** to a 3-layer browser: a collapsible left rail (`All / Delivered`, search, kind chips, collapsed folder accordions, per-folder pagination, and a closeable narrow-viewport overlay drawer), a calm breadcrumb bar with `index / total` and `‹ ›` stepping, and a docked bottom sibling filmstrip sharing identical sort order.
+- Upgraded compact PiP's switcher popover to searchable, filterable, directory-grouped rows with layered `Esc` dismissal, harmonized typography across the board onto the 4-step sans-serif scale, and added clear file-not-found canvas notices for missing explicit deliverables.
+- Hardened Host passive discovery to retain durable explicit deliverable provenance across `refresh` hot-reloads, skip dot-prefixed hidden, reference, download, temporary, and placeholder/corrupt paths, gate passive additions on active swarm members, and prune deleted discovery entries and legacy passive-ignored noise on reload while keeping removed explicit deliverables flagged as `missing`.
+- Aligned derived **Overview** workstreams, **Narrator** reconciliation, and **Hive** view on a shared `stopped` state with `[reopened]` round isolation so cancelled workers never inherit stale prior-round `[done]` status or fall back to `queued`.
+- Added the sanitized 88-artifact `Atelier Showcase` scenario to Playground to power reproducible dark-theme `16:10` release media.
+
+[![Bounded Overview Reel, wide 3-layer Stage Browser with sibling filmstrip, Delivered filter with missing-file notice, narrow drawer overlay, and compact PiP searchable switcher](images/releases/v0.2.1/stage-showcase.webp)](images/releases/v0.2.1/stage-showcase.webp)
+
+<p align="center">
+  <a href="images/releases/v0.2.1/reel-overview-shelf.png"><img src="images/releases/v0.2.1/reel-overview-shelf.png" width="48%" alt="Overview tab with the bounded single-row Reel shelf and adaptive +84 tail tile"></a>
+  <a href="images/releases/v0.2.1/stage-browser-wide.png"><img src="images/releases/v0.2.1/stage-browser-wide.png" width="48%" alt="Wide 3-layer Stage Browser with left directory rail, breadcrumb top bar, preview canvas, and docked sibling filmstrip"></a>
+</p>
+<p align="center">
+  <a href="images/releases/v0.2.1/stage-delivered-filter.png"><img src="images/releases/v0.2.1/stage-delivered-filter.png" width="48%" alt="Stage Browser filtered to Delivered items showing all 6 explicit deliverables and an explicit missing-file notice"></a>
+  <a href="images/releases/v0.2.1/stage-browser-narrow-drawer.png"><img src="images/releases/v0.2.1/stage-browser-narrow-drawer.png" width="48%" alt="Narrow-pane Stage Browser overlay drawer with sticky header and explicit close button"></a>
+</p>
+<p align="center">
+  <a href="images/releases/v0.2.1/stage-pip-switcher.png"><img src="images/releases/v0.2.1/stage-pip-switcher.png" width="72%" alt="Compact PiP Stage window with the open searchable, filterable, directory-grouped switcher popover"></a>
+</p>
+
 ## v0.2.0
 
 [GitHub Release `v0.2.0`](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.2.0) · [ADR-0028](adr/0028-role-scoped-prompt-suggestions-and-live-swarm-stage.md)

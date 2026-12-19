@@ -211,28 +211,21 @@ export function useBoardController({
     if (nextFollow) dispatch({ type: 'clearHighlight' })
     resolvedPrefsStore.setBoardFollow(nextFollow)
   }, [resolvedPrefsStore])
-  const setChannelFilter = useCallback(
-    (channel: BoardChannelFilter) => dispatch({ type: 'setChannelFilter', channel }),
-    [],
-  )
-  const toggleQuickFilter = useCallback(
-    (quick: BoardQuickFilter) => dispatch({ type: 'toggleQuickFilter', quick }),
-    [],
-  )
-  const setSearchQuery = useCallback(
-    (query: string) => dispatch({ type: 'setSearchQuery', query }),
-    [],
-  )
-  const toggleExpandedSeq = useCallback(
-    (seq: number) => dispatch({ type: 'toggleExpandedSeq', seq }),
-    [],
-  )
-  const toggleMilestonesSection = useCallback(
-    () => dispatch({ type: 'toggleMilestonesSection', swarmId: syncState.swarmId }),
-    [syncState.swarmId],
-  )
-  const toggleExpandedMilestone = useCallback(
-    (id: string) => dispatch({ type: 'toggleExpandedMilestone', id, swarmId: syncState.swarmId }),
+  const boardFilters = useMemo(
+    () => ({
+      setChannelFilter: (channel: BoardChannelFilter) =>
+        dispatch({ type: 'setChannelFilter', channel }),
+      toggleQuickFilter: (quick: BoardQuickFilter) =>
+        dispatch({ type: 'toggleQuickFilter', quick }),
+      setSearchQuery: (query: string) => dispatch({ type: 'setSearchQuery', query }),
+      toggleExpandedSeq: (seq: number) => dispatch({ type: 'toggleExpandedSeq', seq }),
+      toggleMilestonesSection: () =>
+        dispatch({ type: 'toggleMilestonesSection', swarmId: syncState.swarmId }),
+      toggleExpandedMilestone: (id: string) =>
+        dispatch({ type: 'toggleExpandedMilestone', id, swarmId: syncState.swarmId }),
+      setStageBrowserOpen: (open: boolean) =>
+        dispatch({ type: 'setStageBrowserOpen', swarmId: syncState.swarmId, open }),
+    }),
     [syncState.swarmId],
   )
 
@@ -266,6 +259,11 @@ export function useBoardController({
     },
     [selectStageArtifact, selectTab],
   )
+
+  const openStageBrowser = useCallback((): void => {
+    dispatch({ type: 'requestStageBrowserOpen', swarmId: syncState.swarmId })
+    selectTab('stage')
+  }, [selectTab, syncState.swarmId])
 
   const popOutStageToPip = useCallback((): void => {
     const targetTab = resolveNonStagePriorTab(
@@ -330,6 +328,8 @@ export function useBoardController({
       expandedSeqs: viewState.expandedSeqs,
       milestonesSectionCollapsed: resolvedMilestones.sectionCollapsed,
       expandedMilestoneIds: resolvedMilestones.expandedIds,
+      stageBrowserOpenRequestNonce: viewState.stageBrowserOpenRequestNonce,
+      stageBrowserOverride: viewState.stageBrowserOverride,
       ...(sessionUsage !== undefined ? { sessionUsage } : {}),
     }),
     [
@@ -352,18 +352,15 @@ export function useBoardController({
       viewState.expandedSeqs,
       viewState.highlightedSeq,
       viewState.searchQuery,
+      viewState.stageBrowserOpenRequestNonce,
+      viewState.stageBrowserOverride,
     ],
   )
 
   const actions = useMemo<BoardViewActions>(
     () => ({
-      setChannelFilter,
-      toggleQuickFilter,
-      setSearchQuery,
+      ...boardFilters,
       toggleFollow,
-      toggleExpandedSeq,
-      toggleMilestonesSection,
-      toggleExpandedMilestone,
       jumpSeq,
       getInitialScrollOffset,
       setScrollOffset,
@@ -371,25 +368,22 @@ export function useBoardController({
       toggleStageLive,
       setStageMediaPlaying,
       openStageArtifact,
+      openStageBrowser,
       popOutStageToPip,
       ...(onOpenWorkerChat !== undefined ? { onOpenWorkerChat } : {}),
     }),
     [
+      boardFilters,
       getInitialScrollOffset,
       jumpSeq,
       onOpenWorkerChat,
       openStageArtifact,
+      openStageBrowser,
       popOutStageToPip,
       selectStageArtifact,
-      setChannelFilter,
       setScrollOffset,
-      setSearchQuery,
       setStageMediaPlaying,
-      toggleExpandedMilestone,
-      toggleExpandedSeq,
       toggleFollow,
-      toggleMilestonesSection,
-      toggleQuickFilter,
       toggleStageLive,
     ],
   )

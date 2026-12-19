@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { createStaticBoardSyncState, IDLE_BOARD_SYNC_STATE } from '@client/sync'
 import { SwarmBoardTab, SwarmGlyph, SwarmSessionSection, SwarmStatusBar } from '@client/ui'
 import { SWARM_SCENARIO_FIXTURES } from '@fixtures/swarm-scenarios'
+import css from './BrandPreview.module.css'
 import { createClientTranslator } from './locales.ts'
 
 const t = createClientTranslator('en')
@@ -9,8 +10,8 @@ const t = createClientTranslator('en')
 export function BrandPreview({ icon }: { readonly icon: string }) {
   const [open, setOpen] = useState(false)
   return (
-    <div style={{ maxWidth: 720 }}>
-      <p style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+    <div className={css['root']}>
+      <p className={css['iconRow']}>
         <SwarmGlyph size={14} />
         14 px
         <SwarmGlyph size={16} />
@@ -27,7 +28,7 @@ export function BrandPreview({ icon }: { readonly icon: string }) {
         onOpenBoard={() => setOpen((previous) => !previous)}
       />
       {open && (
-        <div style={{ height: 340 }}>
+        <div className={css['expandedBoard']}>
           <SwarmBoardTab
             syncState={createStaticBoardSyncState(SWARM_SCENARIO_FIXTURES.stall)}
             t={t}
