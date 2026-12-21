@@ -1,15 +1,21 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { buildRestartRecoveryNotice } from '@shared'
-import { DshAgentAdapter, type DshAdapterRuntime } from '@host/adapter'
+import {
+  buildBlockedSwarmMemberResumeError,
+  DshAgentAdapter,
+  type DshAdapterRuntime,
+} from '@host/adapter'
+import { inspectPersistedSwarmMemberBySession } from '@host/board'
 import { SwarmOrchestrator } from '@host/swarm'
+import type { SessionId } from '@deepseek-ai/dsh-session'
 import {
   isSafeSwarmId,
   readSwarmPluginConfig,
   resolveSwarmRootDir,
   type SwarmPluginConfigSource,
 } from './config.ts'
-import { readAgentWorkingDirectory } from './dsh-compat.ts'
+import { lookupOptionalService, readAgentWorkingDirectory } from './dsh-compat.ts'
 
 export { isSafeSwarmId }
 
@@ -20,9 +26,157 @@ export interface SwarmEntry {
   readonly adapter: DshAgentAdapter
 }
 
+function readParentSessionFromHeader(header: unknown): string | null {
+  if (typeof header !== 'object' || header === null) return null
+  const parentSession = 'parentSession' in header ? header.parentSession : undefined
+  return typeof parentSession === 'string' && parentSession.length > 0 ? parentSession : null
+}
+
+function readAgentParentSession(agent: Agent): string | null {
+  try {
+    return readParentSessionFromHeader(agent.session.header)
+  } catch {
+    return null
+  }
+}
+
+function readLiveOrSessionParent(
+  ctx: Context,
+  sessionId: string,
+): { readonly found: true; readonly parentId: string | null } | { readonly found: false } {
+  const agents = lookupOptionalService(ctx, 'agents')
+  const live = agents?.get(sessionId as SessionId)
+  if (live !== undefined) return { found: true, parentId: readAgentParentSession(live) }
+  const sessions = lookupOptionalService(ctx, 'sessions')
+  try {
+    const stored = sessions?.get?.(sessionId as SessionId)
+    if (stored !== undefined) {
+      return { found: true, parentId: readParentSessionFromHeader(stored.header) }
+    }
+  } catch {
+    return { found: false }
+  }
+  return { found: false }
+}
+
+async function readPersistedParentSession(ctx: Context, sessionId: string): Promise<string | null> {
+  const persistence = lookupOptionalService(ctx, 'sessionPersistence')
+  if (typeof persistence?.open !== 'function') return null
+  let handle: Awaited<ReturnType<NonNullable<typeof persistence.open>>> | undefined
+  try {
+    handle = await persistence.open(sessionId, 'read')
+    return readParentSessionFromHeader(handle.header)
+  } catch {
+    return null
+  } finally {
+    await handle?.close().catch(() => undefined)
+  }
+}
+
+export function resolveChildRootSessionId(
+  ctx: Context,
+  agent: Agent,
+): string | null | Promise<string | null> {
+  const subagents = lookupOptionalService(ctx, 'subagents')
+  if (subagents !== undefined && typeof subagents.rootOf === 'function') {
+    try {
+      const root = subagents.rootOf(agent)
+      if (typeof root?.id === 'string' && root.id.length > 0 && root.id !== agent.id) {
+        return root.id
+      }
+    } catch {
+      return walkParentSessionRoot(ctx, agent)
+    }
+  }
+  return walkParentSessionRoot(ctx, agent)
+}
+
+function walkParentSessionRoot(ctx: Context, agent: Agent): string | null | Promise<string | null> {
+  const visited = new Set<string>([agent.id])
+  let parentId = readAgentParentSession(agent)
+  let topParent: string | null = null
+  for (let hop = 0; hop < 16 && parentId !== null; hop += 1) {
+    if (visited.has(parentId)) break
+    visited.add(parentId)
+    topParent = parentId
+    const syncLookup = readLiveOrSessionParent(ctx, parentId)
+    if (!syncLookup.found) {
+      return continueWalkParentSessionRootAsync(ctx, parentId, topParent, visited, hop)
+    }
+    parentId = syncLookup.parentId
+  }
+  return topParent
+}
+
+async function continueWalkParentSessionRootAsync(
+  ctx: Context,
+  initialParentId: string,
+  initialTopParent: string | null,
+  visited: Set<string>,
+  initialHop: number,
+): Promise<string | null> {
+  let parentId: string | null = await readPersistedParentSession(ctx, initialParentId)
+  let topParent = initialTopParent
+  for (let hop = initialHop + 1; hop < 16 && parentId !== null; hop += 1) {
+    if (visited.has(parentId)) break
+    visited.add(parentId)
+    topParent = parentId
+    const syncLookup = readLiveOrSessionParent(ctx, parentId)
+    parentId = syncLookup.found
+      ? syncLookup.parentId
+      : await readPersistedParentSession(ctx, parentId)
+  }
+  return topParent
+}
+
+interface UnmountedMemberResumeDeps {
+  readonly ctx: Context
+  readonly pluginConfig: SwarmPluginConfigSource
+  readonly agent: Agent
+  readonly isSwarmMounted: (rootId: string) => boolean
+}
+
+function checkPersistedMemberResume(
+  deps: UnmountedMemberResumeDeps,
+  rootSessionId: string | null,
+): void {
+  if (
+    rootSessionId === null ||
+    !isSafeSwarmId(rootSessionId) ||
+    deps.isSwarmMounted(rootSessionId)
+  ) {
+    return
+  }
+  const found = inspectPersistedSwarmMemberBySession(
+    resolveSwarmRootDir(deps.pluginConfig, rootSessionId),
+    deps.agent.id,
+  )
+  if (found === null) return
+  if (found.killed) {
+    throw new Error(buildBlockedSwarmMemberResumeError(found.name, 'killed'))
+  }
+  if (found.finished) {
+    throw new Error(buildBlockedSwarmMemberResumeError(found.name, 'finished'))
+  }
+}
+
+export function assertUnmountedMemberResumeAllowed(
+  deps: UnmountedMemberResumeDeps,
+): void | Promise<void> {
+  const resolved = resolveChildRootSessionId(deps.ctx, deps.agent)
+  if (resolved !== null && typeof resolved === 'object') {
+    return resolved.then((rootId) => {
+      checkPersistedMemberResume(deps, rootId)
+    })
+  }
+  checkPersistedMemberResume(deps, resolved)
+  return undefined
+}
+
 function createSwarmRuntimeBridge(orchestrator: SwarmOrchestrator): DshAdapterRuntime {
   return {
     channelsEnabled: orchestrator.channelsEnabled,
+    isFinished: () => orchestrator.board.finished,
     resolveMember: (memberName) => orchestrator.board.member(memberName),
     resolveMemberBySessionId: (sessionId) =>
       orchestrator.board

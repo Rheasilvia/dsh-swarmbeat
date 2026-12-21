@@ -10995,4 +10995,245 @@ describe('host package', () => {
     expect(doneWithoutSuggestion?.finished).toBe(true)
     expect(doneWithoutSuggestion?.prompt_suggestion).toBeUndefined()
   })
+
+  it('unloads coordinator tools/prompts on [done], restores them on reopen, and blocks external resume for finished and killed members live and after restart', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-post-finish-iso-'))
+    const ws = join(root, 'ws')
+    const dataDir = join(root, 'data')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx1 = new Context()
+    contexts.push(ctx1)
+    const mock1 = createMockHarness(ctx1, ws)
+    await ctx1.plugin(hostPlugin, {
+      enabled: true,
+      dataDir,
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx1.plugin(toolsPlugin)
+    await ctx1.plugin(commandsPlugin)
+
+    const root1 = mock1.createMockAgent('root-iso-1')
+    const execRoot1 = {
+      agent: root1.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    await mock1.commands.get('swarmit')!.handler({
+      commandId: 'cmd-iso-1' as never,
+      agent: root1.agent,
+      rawInput: 'build feature with worker and narrator',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+    const orch1 = ctx1.agySwarm.getSwarm('root-iso-1')!
+    orch1.onTurnStart('coordinator')
+    await root1.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: 'worker-a', brief: 'Do slice A' }, execRoot1)
+    await root1.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: 'worker-k', brief: 'Will be killed' }, execRoot1)
+    await root1.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: 'narrator', brief: 'Maintain overview' }, execRoot1)
+    orch1.onTurnEnd('coordinator')
+    orch1.onTurnStart('coordinator')
+
+    const workerAId = orch1.board.member('worker-a')!.dsh_session_id!
+    const workerKId = orch1.board.member('worker-k')!.dsh_session_id!
+    const narratorId = orch1.board.member('narrator')!.dsh_session_id!
+
+    await root1.tools.get('swarm')!.execute({ action: 'kill', name: 'worker-k' }, execRoot1)
+    await expect(
+      (
+        ctx1.reflect.get('agents') as {
+          resume: (opts: { resumeSessionId: string }) => Promise<unknown>
+        }
+      ).resume({ resumeSessionId: workerKId }),
+    ).rejects.toThrow(/permanently killed.*\/swarmit/i)
+
+    expect(root1.tools.has('swarm')).toBe(true)
+    expect(root1.tools.has('post_message')).toBe(true)
+    expect(root1.tools.has('read_board')).toBe(true)
+    expect(root1.tools.has('swarm_wait')).toBe(true)
+    expect(root1.tools.has('stage_artifact')).toBe(true)
+    expect(root1.promptSections.size).toBeGreaterThan(0)
+
+    await root1.tools.get('post_message')!.execute({ text: '[done] round 1 finished' }, execRoot1)
+
+    expect(root1.tools.has('swarm')).toBe(false)
+    expect(root1.tools.has('post_message')).toBe(false)
+    expect(root1.tools.has('read_board')).toBe(false)
+    expect(root1.tools.has('swarm_wait')).toBe(false)
+    expect(root1.tools.has('stage_artifact')).toBe(false)
+    expect(root1.promptSections.size).toBe(0)
+    expect(root1.restrictions).toHaveLength(0)
+
+    const workerABefore = orch1.board.member('worker-a')!
+    expect(workerABefore.status).toBe('stopped')
+    const agents1 = ctx1.reflect.get('agents') as {
+      resume: (opts: { resumeSessionId: string }) => Promise<unknown>
+    }
+    await expect(agents1.resume({ resumeSessionId: workerAId })).rejects.toThrow(
+      /finished SwarmBeat board.*\/swarmit.*independent subagent/i,
+    )
+    expect(orch1.board.member('worker-a')?.status).toBe('stopped')
+    expect(mock1.agents.get(workerAId)).toBeUndefined()
+
+    const subagents1 = ctx1.reflect.get('subagents') as {
+      startActivation: (spec: SubagentActivationSpec) => Promise<{ childId: SessionId }>
+    }
+    const freshChild = await subagents1.startActivation({
+      provider: 'spawn',
+      delivery: 'caller',
+      name: 'fresh-helper',
+      label: 'fresh-helper',
+      parent: root1.agent,
+      cwd: ws,
+      prompt: [{ type: 'text', text: 'independent task' }],
+      agentOptions: { provider: 'mock', model: 'mock-fast' },
+      signal: new AbortController().signal,
+    } as SubagentActivationSpec)
+    expect(freshChild.childId).toBeTruthy()
+
+    const narratorStop = orch1.board.member('narrator')!
+    await orch1.adapter.stopMember(narratorStop)
+    await expect(agents1.resume({ resumeSessionId: narratorId })).rejects.toThrow(
+      /finished SwarmBeat board.*\/swarmit/i,
+    )
+    await expect(
+      orch1.adapter.deliverTurn(narratorStop, {
+        kind: 'wake',
+        reason: 'board_post',
+        text: 'final settle',
+        messages: [],
+        triggerSeq: orch1.board.head,
+        seqs: [orch1.board.head],
+      }),
+    ).resolves.toBeUndefined()
+    expect(mock1.agents.get(narratorId)).toBeDefined()
+
+    await mock1.commands.get('swarmit')!.handler({
+      commandId: 'cmd-iso-reopen' as never,
+      agent: root1.agent,
+      rawInput: 'round 2',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+    expect(root1.tools.has('swarm')).toBe(true)
+    expect(root1.tools.has('post_message')).toBe(true)
+    expect(root1.tools.has('read_board')).toBe(true)
+    expect(root1.tools.has('swarm_wait')).toBe(true)
+    expect(root1.tools.has('stage_artifact')).toBe(true)
+    expect(root1.promptSections.size).toBeGreaterThan(0)
+    expect(root1.restrictions).toHaveLength(1)
+
+    await root1.tools.get('post_message')!.execute({ text: '@worker-a round 2 slice' }, execRoot1)
+    await vi.waitFor(() => {
+      expect(mock1.agents.get(workerAId)?.tools.has('read_board')).toBe(true)
+    })
+    const revivedWorkerA = mock1.agents.get(workerAId)!
+    await revivedWorkerA.tools.get('read_board')!.execute({ since: 0 }, {
+      agent: revivedWorkerA.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext)
+    await root1.tools.get('post_message')!.execute({ text: '[done] round 2 finished' }, execRoot1)
+
+    const quotaPassThroughNext = vi.fn(async () => 'passed-through')
+    for (const listener of root1.requestErrorListeners) {
+      const outcome = await listener(
+        {
+          agent: root1.agent,
+          turn: 9,
+          step: 1,
+          provider: 'mock',
+          failure: { code: 'RATE_LIMIT', message: '429 quota exceeded', retryable: false },
+          retryPolicy: undefined,
+          signal: new AbortController().signal,
+        } as Parameters<(typeof root1.requestErrorListeners)[number]>[0],
+        quotaPassThroughNext as unknown as Parameters<
+          (typeof root1.requestErrorListeners)[number]
+        >[1],
+      )
+      expect(outcome).toBe('passed-through')
+    }
+    expect(quotaPassThroughNext).toHaveBeenCalledTimes(root1.requestErrorListeners.length)
+
+    const ctx2 = new Context()
+    contexts.push(ctx2)
+    const mock2 = createMockHarness(ctx2, ws)
+    const subagents2 = ctx2.reflect.get('subagents') as Record<string, unknown>
+    subagents2['rootOf'] = () => {
+      throw new Error('agent has no active runtime owner')
+    }
+    ctx2.provide('sessionPersistence', {
+      open: async (id: string) => ({
+        header: id === workerAId ? { id: workerAId, parentSession: 'root-iso-1' } : { id },
+        read: async () => ({ events: [] }),
+        close: async () => {},
+      }),
+    })
+    await ctx2.plugin(hostPlugin, {
+      enabled: true,
+      dataDir,
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx2.plugin(toolsPlugin)
+    await ctx2.plugin(commandsPlugin)
+    mock2.createMockAgent('root-iso-1')
+    expect(ctx2.agySwarm.getSwarm('root-iso-1')).toBeNull()
+
+    const agents2 = ctx2.reflect.get('agents') as {
+      create: (opts: CreateAgentOptions) => Promise<{ agent: Agent; dispose: () => Promise<void> }>
+    }
+    await expect(
+      agents2.create({
+        sessionId: workerAId as SessionId,
+        meta: { parentSession: 'root-iso-1' as SessionId, origin: 'subagent' },
+      } as CreateAgentOptions),
+    ).rejects.toThrow(/finished SwarmBeat board.*\/swarmit/i)
+
+    await expect(
+      agents2.create({
+        sessionId: workerKId as SessionId,
+        meta: { parentSession: 'root-iso-1' as SessionId, origin: 'subagent' },
+      } as CreateAgentOptions),
+    ).rejects.toThrow(/permanently killed.*\/swarmit/i)
+
+    const boardDir = join(dataDir, 'root-iso-1')
+    const membersDisk = JSON.parse(readFileSync(join(boardDir, 'members.json'), 'utf8')) as {
+      members: Record<string, Record<string, unknown>>
+    }
+    membersDisk.members['worker-depth-2'] = {
+      ...membersDisk.members['worker-a']!,
+      conversation_id: 'helper-depth-2',
+      killed: false,
+    }
+    writeFileSync(join(boardDir, 'members.json'), JSON.stringify(membersDisk), 'utf8')
+    await expect(
+      agents2.create({
+        sessionId: 'helper-depth-2' as SessionId,
+        meta: { parentSession: workerAId as SessionId, origin: 'subagent' },
+      } as CreateAgentOptions),
+    ).rejects.toThrow(/finished SwarmBeat board.*\/swarmit/i)
+
+    await expect(
+      agents2.create({
+        sessionId: narratorId as SessionId,
+        meta: { parentSession: 'root-iso-1' as SessionId, origin: 'subagent' },
+      } as CreateAgentOptions),
+    ).rejects.toThrow(/finished SwarmBeat board.*\/swarmit/i)
+
+    const freshAfterRestart = await agents2.create({
+      sessionId: 'ordinary-after-restart' as SessionId,
+      meta: { parentSession: 'root-iso-1' as SessionId, origin: 'subagent' },
+    } as CreateAgentOptions)
+    expect(freshAfterRestart.agent.id).toBe('ordinary-after-restart')
+    await freshAfterRestart.dispose()
+  })
 })

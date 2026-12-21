@@ -113,7 +113,7 @@ it('closes a team once, after pending assignments, on an unaddressed coordinator
     status: 'fulfilled',
     value: { ok: false, code: 'invalid_request' },
   })
-  expect(await late()).toMatchObject({ ok: false, code: 'invalid_request' })
+  await expect(late()).rejects.toThrow(/finished.*\/swarmit/i)
   expect(swarm.board.finished).toBe(true)
   expect(swarm.board.posts().filter((entry) => entry.text.startsWith('[done]'))).toMatchObject([
     { text: '[done] @#api check the change' },

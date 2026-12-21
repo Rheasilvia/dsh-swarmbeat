@@ -1,7 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionId } from '@deepseek-ai/dsh-session'
-import { isCoordinatorMember, type SwarmMemberRecord } from '@shared'
+import { getRoleCapabilities, isCoordinatorMember, type SwarmMemberRecord } from '@shared'
 import { lookupOptionalService, requireDshAgents } from '../dsh-compat.ts'
 import type { DshAgentComposer } from './agent-composer.ts'
 import { composeResumedAgentPreset } from './agent-presets.ts'
@@ -29,13 +29,25 @@ async function runCleanupSafe(cleanup: (() => Promise<void> | void) | undefined)
   await Promise.resolve(cleanup()).catch(() => undefined)
 }
 
+export function buildBlockedSwarmMemberResumeError(
+  memberName: string,
+  reason: 'killed' | 'finished',
+): string {
+  return reason === 'killed'
+    ? `SwarmBeat member @${memberName} was permanently killed and cannot be resumed outside SwarmBeat. Reopen the swarm with /swarmit and add a new worker, or spawn a fresh independent subagent instead.`
+    : `SwarmBeat member @${memberName} belongs to a finished SwarmBeat board and cannot be resumed via built-in subagent tools. Ask the user to reopen the swarm with /swarmit, or spawn a fresh independent subagent instead.`
+}
+
 export async function attachLiveDshMember(deps: AttachLiveMemberDeps): Promise<Agent | null> {
   const latestMember = deps.getRuntime()?.resolveMember(deps.member.name) ?? null
-  if (deps.isDisposed() || latestMember?.killed === true) {
+  const targetMember = latestMember ?? deps.member
+  const blockedWhenFinished =
+    deps.getRuntime()?.isFinished?.() === true &&
+    !getRoleCapabilities(targetMember).wakeableAfterFinish
+  if (deps.isDisposed() || latestMember?.killed === true || blockedWhenFinished) {
     await runCleanupSafe(deps.cleanup)
     return null
   }
-  const targetMember = latestMember ?? deps.member
   if (deps.registry.hasComposed(deps.agent)) {
     deps.onChildRegistered?.(deps.agent.id)
     deps.registry.bindMemberSession(targetMember.name, deps.agent.id)
@@ -149,9 +161,20 @@ export async function handleDshMemberCreated(
   }
   if (deps.isDisposed() || deps.agent.id === deps.rootAgentId) return
   const member = deps.getRuntime()?.resolveMemberBySessionId?.(deps.agent.id) ?? null
+  if (member === null) return
+  if (member.killed) {
+    throw new Error(buildBlockedSwarmMemberResumeError(member.name, 'killed'))
+  }
+  if (deps.getRuntime()?.isFinished?.() === true) {
+    if (
+      getRoleCapabilities(member).wakeableAfterFinish &&
+      deps.pendingMemberAttaches.has(member.name.toLowerCase())
+    ) {
+      return
+    }
+    throw new Error(buildBlockedSwarmMemberResumeError(member.name, 'finished'))
+  }
   if (
-    member === null ||
-    member.killed ||
     deps.registry.hasComposed(deps.agent) ||
     deps.pendingMemberAttaches.has(member.name.toLowerCase())
   ) {

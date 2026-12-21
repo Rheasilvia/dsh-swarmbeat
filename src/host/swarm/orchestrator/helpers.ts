@@ -1,6 +1,7 @@
 import type { Board } from '@host/board'
 import {
   deriveMemberState,
+  getRoleCapabilities,
   isAuxiliaryMember,
   isCoordinatorMember,
   matchGroupMembers,
@@ -13,6 +14,7 @@ import {
   type SwarmMemberRole,
   type SwarmModelDescriptor,
   type SwarmPromptVariant,
+  type SwarmToolName,
   type SwarmWorkspaceMode,
 } from '@shared'
 import type { WakeEngine, WakeLogger } from '@host/wake'
@@ -360,13 +362,36 @@ export function recordMemberTurnEnd(
   memberName: string,
   lastTurnEnd: number,
 ): void {
-  if (closed || !Number.isSafeInteger(lastTurnEnd) || lastTurnEnd < 0) {
-    return
-  }
+  if (closed || !Number.isSafeInteger(lastTurnEnd) || lastTurnEnd < 0) return
   const existing = board.member(memberName)
-  if (existing === null) return
-  if (existing.dsh_last_turn_end !== undefined && lastTurnEnd <= existing.dsh_last_turn_end) {
+  if (
+    existing === null ||
+    (existing.dsh_last_turn_end !== undefined && lastTurnEnd <= existing.dsh_last_turn_end)
+  ) {
     return
   }
   board.updateMemberMetadata(memberName, { dsh_last_turn_end: lastTurnEnd })
+}
+
+export function isMemberBlockedAfterFinish(
+  board: Board,
+  member: SwarmMemberRecord | null,
+): boolean {
+  return board.finished && (member === null || !getRoleCapabilities(member).wakeableAfterFinish)
+}
+
+export function assertSwarmToolAllowedWhenFinished(
+  board: Board,
+  member: SwarmMemberRecord,
+  toolName: SwarmToolName,
+  rawArgs: Readonly<Record<string, unknown>>,
+): void {
+  if (!board.finished) return
+  if (!getRoleCapabilities(member).wakeableAfterFinish) {
+    throw new Error('the swarm is finished; reopen it with /swarmit before using swarm tools')
+  }
+  const action = rawArgs['action']
+  if (toolName === 'read_board' || toolName === 'swarm_wait') return
+  if (toolName === 'swarm' && (action === 'status' || action === 'models')) return
+  throw new Error('the swarm is finished; reopen it with /swarmit before mutating swarm state')
 }

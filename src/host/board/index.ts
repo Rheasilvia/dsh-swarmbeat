@@ -6,7 +6,12 @@ import {
   type RateLimitDecision,
   type RateLimiterOptions,
 } from './rate-limiter.ts'
-import { readPersistedSwarmStatus, type MountRecoveryReport } from './recovery.ts'
+import {
+  inspectPersistedSwarmMemberBySession,
+  readPersistedSwarmStatus,
+  type MountRecoveryReport,
+  type PersistedSwarmMemberLookup,
+} from './recovery.ts'
 import {
   formatMonitorStatusMarkdown,
   formatSwarmStatusMarkdown,
@@ -30,6 +35,7 @@ export {
   Board,
   formatMonitorStatusMarkdown,
   formatSwarmStatusMarkdown,
+  inspectPersistedSwarmMemberBySession,
   RateLimiter,
   readPersistedSwarmStatus,
 }
@@ -42,6 +48,7 @@ export type {
   BoardSnapshot,
   MemberMetadataPatch,
   MountRecoveryReport,
+  PersistedSwarmMemberLookup,
   PersistedSwarmStatus,
   RateLimitDecision,
   RateLimiterOptions,
