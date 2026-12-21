@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -1462,5 +1463,399 @@ describe('stage discovery (watcher and reconciliation)', () => {
         false,
       )
     })
+  })
+
+  async function setupStageScenario(workspace: 'inherit' | 'share' | 'branch' = 'inherit') {
+    const { orch, ws, dir } = setupOrch({ stageWatchDebounceMs: 120 })
+    orch.ensureCoordinator({ model: 'mock-fast', isRunning: true })
+    await orch.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'artist',
+      brief: 'draw',
+      workspace,
+    })
+    orch.onTurnEnd('coordinator')
+    orch.onTurnStart('coordinator')
+    const file = join(orch.board.member('artist')!.workspace!.path, 'hero.png')
+    writeFileSync(file, 'hero', 'utf8')
+    await orch.executeTool('artist', 'stage_artifact', { path: 'hero.png', title: 'Hero Title' })
+    expect(orch.board.stageSnapshot().artifacts).toHaveLength(1)
+    const finish = () => orch.executeTool('coordinator', 'post_message', { text: '[done] close' })
+    return { orch, ws, dir, file, finish }
+  }
+
+  it('propagates deletions within the debounce window on finish without resurrecting or double-bumping on reopen', async () => {
+    const { orch, dir, file, finish } = await setupStageScenario()
+    const events: StageSnapshot[] = []
+    const unsub = orch.board.onStageChange((snapshot) => events.push(snapshot))
+    try {
+      rmSync(file)
+      await finish()
+      const closed = orch.board.stageSnapshot()
+      expect(closed.artifacts).toEqual([])
+      expect(closed.stageVersion).toBe(2)
+      expect(events.at(-1)?.artifacts).toEqual([])
+      expect(events).toHaveLength(1)
+      const persisted = JSON.parse(readFileSync(join(dir, 'stage.json'), 'utf8')) as {
+        readonly stageVersion: number
+        readonly artifacts: readonly unknown[]
+      }
+      expect(persisted).toEqual({ version: 1, stageVersion: 2, artifacts: [] })
+
+      await orch.reopen()
+      await sleep(180)
+      const reopened = orch.board.stageSnapshot()
+      expect(reopened.artifacts).toEqual([])
+      expect(reopened.stageVersion).toBe(2)
+      expect(events).toHaveLength(1)
+    } finally {
+      unsub()
+    }
+  })
+
+  it('removes files deleted while closed on reopen while preserving surviving sibling metadata and localhost previews', async () => {
+    const { orch, ws, file, finish } = await setupStageScenario()
+    const siblingPath = join(ws, 'sibling.png')
+    writeFileSync(siblingPath, 'sibling-bytes', 'utf8')
+    await orch.executeTool('artist', 'stage_artifact', {
+      path: 'sibling.png',
+      title: 'Sibling Title',
+    })
+    await orch.executeTool('artist', 'stage_artifact', {
+      url: 'http://localhost:4173',
+      title: 'Local Preview',
+    })
+    const before = orch.board.stageSnapshot()
+    const versionBefore = before.stageVersion ?? 0
+    const siblingBefore = before.artifacts.find((item) => item.target === 'sibling.png')!
+    const localBefore = before.artifacts.find((item) => item.kind === 'localhost')!
+    const events: StageSnapshot[] = []
+    const unsub = orch.board.onStageChange((snapshot) => events.push(snapshot))
+    try {
+      await finish()
+      expect(orch.board.stageSnapshot().stageVersion).toBe(versionBefore)
+      expect(events).toHaveLength(0)
+
+      rmSync(file)
+      await orch.reopen()
+      const reopened = orch.board.stageSnapshot()
+      expect(reopened.stageVersion).toBe(versionBefore + 1)
+      expect(events).toHaveLength(1)
+      expect(reopened.artifacts.find((item) => item.target === 'hero.png')).toBeUndefined()
+      expect(reopened.artifacts.find((item) => item.id === siblingBefore.id)).toMatchObject({
+        id: siblingBefore.id,
+        member: siblingBefore.member,
+        title: 'Sibling Title',
+        explicit: true,
+        revision: siblingBefore.revision,
+      })
+      expect(reopened.artifacts.find((item) => item.id === localBefore.id)).toMatchObject({
+        id: localBefore.id,
+        kind: 'localhost',
+        target: localBefore.target,
+        title: 'Local Preview',
+      })
+
+      orch.onTurnStart('coordinator')
+      await orch.executeTool('coordinator', 'post_message', { text: '@artist Final sign-off.' })
+      await orch.executeTool('coordinator', 'post_message', { text: '[done] unchanged close' })
+      expect(orch.board.stageSnapshot().stageVersion).toBe(reopened.stageVersion)
+      expect(events).toHaveLength(1)
+    } finally {
+      unsub()
+    }
+  })
+
+  it('retains the primary artifact when deleting a duplicate copy in a same-kind workspace via flush and directory scan and isolates members and modes', async () => {
+    const { orch, file } = await setupStageScenario('share')
+    const primary = orch.board.member('artist')!.workspace!
+    const second = orch.workspaces.create({ memberName: 'artist-extra', kind: 'share' })
+    const branchCopy = orch.workspaces.create({ memberName: 'artist-branch', kind: 'branch' })
+    orch.board.updateMemberMetadata('artist', { workspaces: [primary, second, branchCopy] })
+
+    await orch.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'baker',
+      brief: 'bake',
+      workspace: 'share',
+    })
+    const bakerWs = orch.board.member('baker')!.workspace!
+
+    const primaryDir = join(primary.path, 'renders')
+    const secondDir = join(second.path, 'renders')
+    mkdirSync(primaryDir, { recursive: true })
+    mkdirSync(secondDir, { recursive: true })
+    mkdirSync(join(branchCopy.path, 'renders'), { recursive: true })
+    mkdirSync(join(bakerWs.path, 'renders'), { recursive: true })
+
+    const primaryShot = join(primaryDir, 'shot.png')
+    const duplicateHero = join(second.path, 'hero.png')
+    const duplicateShot = join(secondDir, 'shot.png')
+    const branchShot = join(branchCopy.path, 'renders', 'shot.png')
+    const bakerShot = join(bakerWs.path, 'renders', 'shot.png')
+
+    writeFileSync(primaryShot, 'primary-shot', 'utf8')
+    writeFileSync(duplicateHero, 'second-hero', 'utf8')
+    writeFileSync(duplicateShot, 'second-shot', 'utf8')
+    writeFileSync(branchShot, 'branch-shot', 'utf8')
+    writeFileSync(bakerShot, 'baker-shot', 'utf8')
+
+    await orch.executeTool('artist', 'stage_artifact', {
+      path: 'renders/shot.png',
+      title: 'Artist Shot',
+    })
+    await orch.executeTool('baker', 'stage_artifact', {
+      path: 'renders/shot.png',
+      title: 'Baker Shot',
+    })
+    orch.onTurnStart('artist')
+    const probePath = join(second.path, 'probe.png')
+    writeFileSync(probePath, 'probe', 'utf8')
+    await vi.waitFor(() => {
+      expect(
+        orch.board
+          .stageSnapshot()
+          .artifacts.some((item) => item.dedupeKey === 'share:@artist:probe.png'),
+      ).toBe(true)
+    })
+
+    const heroBefore = orch.board
+      .stageSnapshot()
+      .artifacts.find((item) => item.dedupeKey === 'share:@artist:hero.png')!
+    const shotBefore = orch.board
+      .stageSnapshot()
+      .artifacts.find((item) => item.dedupeKey === 'share:@artist:renders/shot.png')!
+    const bakerBefore = orch.board
+      .stageSnapshot()
+      .artifacts.find((item) => item.dedupeKey === 'share:@baker:renders/shot.png')!
+    const versionBeforeDeletes = orch.board.stageSnapshot().stageVersion ?? 0
+
+    rmSync(duplicateHero)
+    const afterHeroMarker = join(second.path, 'after-hero.png')
+    writeFileSync(afterHeroMarker, 'marker-1', 'utf8')
+    await vi.waitFor(() => {
+      expect(
+        orch.board
+          .stageSnapshot()
+          .artifacts.some((item) => item.dedupeKey === 'share:@artist:after-hero.png'),
+      ).toBe(true)
+    })
+    expect(existsSync(file)).toBe(true)
+    expect(
+      orch.board
+        .stageSnapshot()
+        .artifacts.find((item) => item.dedupeKey === 'share:@artist:hero.png'),
+    ).toMatchObject({
+      id: heroBefore.id,
+      explicit: true,
+      revision: heroBefore.revision,
+    })
+
+    rmSync(secondDir, { recursive: true, force: true })
+    const afterScanMarker = join(second.path, 'after-scan.png')
+    writeFileSync(afterScanMarker, 'marker-2', 'utf8')
+    await vi.waitFor(() => {
+      expect(
+        orch.board
+          .stageSnapshot()
+          .artifacts.some((item) => item.dedupeKey === 'share:@artist:after-scan.png'),
+      ).toBe(true)
+    })
+    expect(existsSync(primaryShot)).toBe(true)
+    expect(
+      orch.board
+        .stageSnapshot()
+        .artifacts.find((item) => item.dedupeKey === 'share:@artist:renders/shot.png'),
+    ).toMatchObject({
+      id: shotBefore.id,
+      explicit: true,
+      revision: shotBefore.revision,
+    })
+
+    const versionBeforeFinal = orch.board.stageSnapshot().stageVersion ?? 0
+    rmSync(primaryShot)
+    await vi.waitFor(() => {
+      expect(
+        orch.board
+          .stageSnapshot()
+          .artifacts.find((item) => item.dedupeKey === 'share:@artist:renders/shot.png'),
+      ).toBeUndefined()
+    })
+    expect(orch.board.stageSnapshot().stageVersion).toBe(versionBeforeFinal + 1)
+    expect(versionBeforeFinal).toBeGreaterThan(versionBeforeDeletes)
+    expect(
+      orch.board
+        .stageSnapshot()
+        .artifacts.find((item) => item.dedupeKey === 'share:@baker:renders/shot.png')?.id,
+    ).toBe(bakerBefore.id)
+
+    orch.board.updateMemberMetadata('artist', { workspaces: [primary] })
+    const artistOnlyBranch = orch.workspaces.create({ memberName: 'artist-mode', kind: 'branch' })
+    mkdirSync(join(artistOnlyBranch.path, 'renders'), { recursive: true })
+    writeFileSync(join(artistOnlyBranch.path, 'renders', 'mode.png'), 'branch-mode', 'utf8')
+    orch.board.updateMemberMetadata('artist', { workspaces: [artistOnlyBranch] })
+    const modeShare = orch.board.upsertStageArtifact({
+      member: 'artist',
+      workspaceMode: 'share',
+      dedupeKey: 'share:@artist:renders/mode.png',
+      target: 'renders/mode.png',
+      kind: 'image',
+    })
+    expect(orch.board.handleStageTargetMissing(modeShare.artifact.dedupeKey)).toBe(true)
+    expect(orch.board.stageArtifact(modeShare.artifact.id)).toBeNull()
+
+    const modeShareRefresh = orch.board.upsertStageArtifact({
+      member: 'artist',
+      workspaceMode: 'share',
+      dedupeKey: 'share:@artist:renders/mode.png',
+      target: 'renders/mode.png',
+      kind: 'image',
+    })
+    expect(orch.board.refreshStageReleaseState()).toBe(true)
+    expect(orch.board.stageArtifact(modeShareRefresh.artifact.id)).toBeNull()
+  })
+
+  it('omits deleted files in retained share and branch workspaces on read-only load and subsequent reads without mutating disk', async () => {
+    const { orch, ws, dir, file: shareKept, finish } = await setupStageScenario('share')
+    const shareWs = orch.board.member('artist')!.workspace!.path
+    const shareDeleted = join(shareWs, 'deleted.png')
+    writeFileSync(shareDeleted, 'share-deleted', 'utf8')
+    const shareDeletedStaged = await orch.executeTool('artist', 'stage_artifact', {
+      path: 'deleted.png',
+      title: 'Share Deleted',
+    })
+
+    await orch.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'brancher',
+      brief: 'branch work',
+      workspace: 'branch',
+    })
+    const branchWs = orch.board.member('brancher')!.workspace!.path
+    const branchKept = join(branchWs, 'branch-kept.png')
+    const branchDeleted = join(branchWs, 'branch-deleted.png')
+    writeFileSync(branchKept, 'branch-kept', 'utf8')
+    writeFileSync(branchDeleted, 'branch-deleted', 'utf8')
+    const branchKeptStaged = await orch.executeTool('brancher', 'stage_artifact', {
+      path: 'branch-kept.png',
+      title: 'Branch Kept',
+    })
+    const branchDeletedStaged = await orch.executeTool('brancher', 'stage_artifact', {
+      path: 'branch-deleted.png',
+      title: 'Branch Deleted',
+    })
+
+    await orch.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'merger',
+      brief: 'merged work',
+      workspace: 'share',
+    })
+    const mergerWs = orch.board.member('merger')!.workspace!.path
+    writeFileSync(join(mergerWs, 'merged.png'), 'merged-bytes', 'utf8')
+    writeFileSync(join(ws, 'merged.png'), 'merged-bytes', 'utf8')
+    const mergedStaged = await orch.executeTool('merger', 'stage_artifact', {
+      path: 'merged.png',
+      title: 'Merged',
+    })
+    orch.board.transitionMember('merger', { type: 'kill' })
+    rmSync(mergerWs, { recursive: true, force: true })
+
+    orch.board.addMember({
+      name: 'legacy',
+      role: 'worker',
+      conversation_id: 'conv-legacy',
+      status: 'waiting',
+    })
+    const legacyStaged = orch.board.upsertStageArtifact({
+      member: 'legacy',
+      workspaceMode: 'share',
+      dedupeKey: 'share:@legacy:legacy.png',
+      target: 'legacy.png',
+      kind: 'image',
+    })
+
+    await finish()
+    orch.close()
+    rmSync(shareDeleted)
+    rmSync(branchDeleted)
+
+    const stageBytes = readFileSync(join(dir, 'stage.json'), 'utf8')
+    const membersBytes = readFileSync(join(dir, 'members.json'), 'utf8')
+    const runtimeBytes = readFileSync(join(dir, 'runtime.json'), 'utf8')
+
+    const { Board } = await import('@host/board')
+    const cold = new Board({ dir, swarmId: 'stage-discovery-test', readOnly: true })
+    try {
+      const initialTargets = cold
+        .stageSnapshot()
+        .artifacts.map((artifact) => artifact.dedupeKey)
+        .sort()
+      expect(initialTargets).toEqual([
+        'branch:@brancher:branch-kept.png',
+        'share:@artist:hero.png',
+        'share:@legacy:legacy.png',
+        'share:@merger:merged.png',
+      ])
+      expect(cold.stageArtifact(shareDeletedStaged.artifactId!)).toBeNull()
+      expect(cold.stageArtifact(branchDeletedStaged.artifactId!)).toBeNull()
+      expect(cold.stageArtifact(branchKeptStaged.artifactId!)?.target).toBe('branch-kept.png')
+      expect(cold.stageArtifact(mergedStaged.artifactId!)?.target).toBe('merged.png')
+      expect(cold.stageArtifact(legacyStaged.artifact.id)?.target).toBe('legacy.png')
+
+      rmSync(shareKept)
+      rmSync(branchKept)
+      expect(
+        cold
+          .stageSnapshot()
+          .artifacts.map((artifact) => artifact.dedupeKey)
+          .sort(),
+      ).toEqual(['share:@legacy:legacy.png', 'share:@merger:merged.png'])
+      expect(cold.stageArtifact(branchKeptStaged.artifactId!)).toBeNull()
+      expect(readFileSync(join(dir, 'stage.json'), 'utf8')).toBe(stageBytes)
+      expect(readFileSync(join(dir, 'members.json'), 'utf8')).toBe(membersBytes)
+      expect(readFileSync(join(dir, 'runtime.json'), 'utf8')).toBe(runtimeBytes)
+    } finally {
+      cold.close()
+    }
+  })
+
+  it('rejects a directory replacing a staged file on refresh, read-only load, and missing report, and allows re-staging a regular file', async () => {
+    const { orch, dir, file } = await setupStageScenario()
+    const stagedId = orch.board.stageSnapshot().artifacts[0]!.id
+    const versionBefore = orch.board.stageSnapshot().stageVersion ?? 0
+    const stageBytesBefore = readFileSync(join(dir, 'stage.json'), 'utf8')
+    rmSync(file)
+    mkdirSync(file)
+
+    const { Board } = await import('@host/board')
+    const cold = new Board({ dir, swarmId: 'stage-discovery-test', readOnly: true })
+    try {
+      expect(cold.stageSnapshot().artifacts).toEqual([])
+      expect(cold.stageArtifact(stagedId)).toBeNull()
+      expect(readFileSync(join(dir, 'stage.json'), 'utf8')).toBe(stageBytesBefore)
+    } finally {
+      cold.close()
+    }
+
+    expect(orch.board.refreshStageReleaseState()).toBe(true)
+    expect(orch.board.stageSnapshot().artifacts).toEqual([])
+    expect(orch.board.stageSnapshot().stageVersion).toBe(versionBefore + 1)
+
+    rmSync(file, { recursive: true, force: true })
+    writeFileSync(file, 'hero-restored', 'utf8')
+    const restaged = await orch.executeTool('artist', 'stage_artifact', {
+      path: 'hero.png',
+      title: 'Restored Hero',
+    })
+    expect(restaged.ok).toBe(true)
+    expect(orch.board.stageSnapshot().artifacts.map((artifact) => artifact.target)).toEqual([
+      'hero.png',
+    ])
+
+    rmSync(file)
+    mkdirSync(file)
+    expect(orch.board.handleStageTargetMissing('inherit:hero.png')).toBe(true)
+    expect(orch.board.stageSnapshot().artifacts).toEqual([])
   })
 })

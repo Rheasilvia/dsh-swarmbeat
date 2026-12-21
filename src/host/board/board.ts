@@ -242,6 +242,9 @@ export class Board {
 
   async append(input: AppendPostInput): Promise<AppendPostResult> {
     return this.log.runSerialized(() => {
+      if (!input.system && this.roster.finished) {
+        throw new Error('the swarm is finished; reopen it with /swarmit before using swarm tools')
+      }
       const prepared = prepareBoardPost(...this.postArgs(), input)
       const limitDecision = this.rateLimiter.allow()
       if (!limitDecision.allowed) throw limitDecision.error

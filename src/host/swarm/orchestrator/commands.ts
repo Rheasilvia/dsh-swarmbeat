@@ -365,7 +365,8 @@ export async function dispatchToolCommand(
   if (member === null || member.killed) {
     throw new Error(`no active swarm member named ${JSON.stringify(memberName)}`)
   }
-  assertSwarmToolAllowedWhenFinished(ctx.board, member, toolName, rawArgs)
+  const closing = ctx.lifecycle.isClosingOrFinished()
+  assertSwarmToolAllowedWhenFinished(ctx.board, member, toolName, rawArgs, closing)
   if (member.manual_pause) throw new Error('Manually paused member cannot execute swarm tools.')
   if (
     toolName !== 'swarm' &&

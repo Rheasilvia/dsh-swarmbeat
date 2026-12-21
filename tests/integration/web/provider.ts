@@ -67,13 +67,24 @@ function turn(response: ServerResponse, data: unknown) {
   const messagesFromUser = messages.filter((m) => m.role === 'user')
   const text = messagesFromUser.flatMap((m) => m.content.flatMap((c) => (c.text ? [c.text] : [])))
   const last = messagesFromUser.at(-1)?.content ?? []
-  assert(!last.some((c) => c.is_error), 'DSH rejected the previous tool call')
+  const isError = last.some((c) => c.is_error)
+  const notice = 'The earlier instructions from agy-swarm:protocol no longer apply.'
+  const retired = messages.flatMap((message) =>
+    message.content
+      .filter((part) => part.text?.includes(notice))
+      .map((part) => ({
+        role: message.role,
+        wrapped: part.text?.includes('<system-reminder>') === true,
+      })),
+  )
   const result = last.flatMap((c) => c.content?.map((v) => v.text) ?? []).join('')
   const actor =
     Object.entries(prompts).find(([name, brief]) => text.includes('@' + name + ' ' + brief))?.[0] ??
     'coordinator'
   return {
     actor,
+    isError,
+    retired,
     fresh: last.flatMap((block) => (block.text ? [block.text] : [])),
     text,
     tools,
@@ -86,9 +97,17 @@ function turn(response: ServerResponse, data: unknown) {
   }
 }
 
+export interface BlockedObservation {
+  readonly phase: 'live' | 'restart'
+  readonly guidance: boolean
+  readonly unavailable: boolean
+  readonly retired: ReadonlyArray<{ readonly role: string; readonly wrapped: boolean }>
+}
+
 export type Provider = Awaited<ReturnType<typeof listen>>
 export async function listen() {
   const queue: ReturnType<typeof turn>[] = []
+  const blocked: BlockedObservation[] = []
   let failure: unknown
   const server = createServer((req, res) => {
     void json(req)
@@ -112,6 +131,7 @@ export async function listen() {
   assert(address && typeof address === 'object')
   return {
     url: 'http://127.0.0.1:' + address.port,
+    blocked,
     close() {
       server.close()
       server.closeAllConnections()
@@ -123,12 +143,20 @@ export async function listen() {
         [],
       )
     },
-    async next(actor: Actor) {
+    async next(actor: Actor, expectError = false) {
       const deadline = Date.now() + 15000
       while (Date.now() < deadline) {
         if (failure) throw failure
         const index = queue.findIndex((t) => t.actor === actor)
-        if (index >= 0) return queue.splice(index, 1)[0]!
+        if (index >= 0) {
+          const current = queue.splice(index, 1)[0]!
+          assert.equal(
+            current.isError,
+            expectError,
+            expectError ? 'Historical worker resumed' : 'DSH rejected the previous tool call',
+          )
+          return current
+        }
         await sleep(25)
       }
       throw new Error(

@@ -1,12 +1,9 @@
 import { randomUUID } from 'node:crypto'
-import { statSync } from 'node:fs'
 import { z } from 'zod'
-import { inspectWorkspaceFile, isPathWithin, isSamePath, writeJsonAtomic } from '@host/platform'
+import { writeJsonAtomic } from '@host/platform'
 import {
   defaultStageArtifactTitle,
   isExplicitStageArtifact,
-  isPassiveIgnoredStageTarget,
-  memberWorkspacesOf,
   StageArtifactViewSchema,
   SWARM_TITLE_MAX_CHARS,
   type StageArtifactKind,
@@ -16,6 +13,14 @@ import {
   type SwarmWorkspaceMode,
 } from '@shared'
 import { nowIso, readJson } from './fs-store.ts'
+import {
+  hasLiveArtifactTarget,
+  isArtifactReleased,
+  normalizeLiveArtifact,
+  omitArtifactFlags,
+  projectLiveArtifacts,
+  reconcileArtifactDiskState,
+} from './stage-paths.ts'
 import type { MutableMemberRecord } from './types.ts'
 
 const StageManifestSchema = z.object({
@@ -81,141 +86,6 @@ function loadManifestFromDisk(stageFile: string): LoadedStageManifest {
   return { stageVersion: versionOnly.success ? versionOnly.data.stageVersion : 0, artifacts: [] }
 }
 
-function isExistingDirectory(dirPath: string): boolean {
-  try {
-    return dirPath.trim().length > 0 && statSync(dirPath).isDirectory()
-  } catch {
-    return false
-  }
-}
-
-function liveIsolatedWorkspacePaths(
-  member: MutableMemberRecord | undefined,
-  mode: StageArtifactView['workspaceMode'],
-): readonly string[] | 'unknown' {
-  if (member === undefined || member.killed) return []
-  const isolated = memberWorkspacesOf(member).filter((ws) => ws.kind !== 'inherit')
-  if (isolated.length === 0) return 'unknown'
-  const matching = isolated.filter((ws) => ws.kind === mode)
-  const candidates = matching.length > 0 ? matching : isolated
-  return candidates.map((ws) => ws.path).filter(isExistingDirectory)
-}
-
-function isArtifactReleased(
-  artifact: StageArtifactView,
-  workspaceRoot: string,
-  membersMap: ReadonlyMap<string, MutableMemberRecord>,
-  boardDir: string | undefined,
-): boolean {
-  if (artifact.kind === 'localhost' || artifact.workspaceMode === 'inherit') return false
-  const livePaths = liveIsolatedWorkspacePaths(
-    membersMap.get(artifact.member.toLowerCase()),
-    artifact.workspaceMode,
-  )
-  if (livePaths === 'unknown' || livePaths.length > 0) return false
-  if (workspaceRoot.trim().length === 0) return true
-  return (
-    inspectWorkspaceFile(workspaceRoot, artifact.target, {
-      excludeDirs: excludeDirsForRoot(workspaceRoot, boardDir),
-    }).kind !== 'file'
-  )
-}
-
-function omitArtifactFlags(item: StageArtifactView, stripExplicit = false): StageArtifactView {
-  const copy = { ...item }
-  Reflect.deleteProperty(copy, 'fileMissing')
-  if (stripExplicit) Reflect.deleteProperty(copy, 'explicit')
-  return copy
-}
-
-function excludeDirsForRoot(
-  workspaceRoot: string,
-  boardDir: string | undefined,
-): readonly string[] {
-  return boardDir !== undefined &&
-    !isSamePath(workspaceRoot, boardDir) &&
-    !isPathWithin(boardDir, workspaceRoot)
-    ? [boardDir]
-    : []
-}
-
-function normalizeLiveArtifact(item: StageArtifactView): {
-  readonly artifact: StageArtifactView
-  readonly changed: boolean
-} {
-  return item.fileMissing === undefined && !item.workspaceReleased
-    ? { artifact: item, changed: false }
-    : { artifact: { ...omitArtifactFlags(item), workspaceReleased: false }, changed: true }
-}
-
-function projectLiveArtifacts(
-  items: readonly StageArtifactView[],
-  workspaceRoot: string,
-  membersMap: ReadonlyMap<string, MutableMemberRecord>,
-  boardDir: string | undefined,
-): StageArtifactView[] {
-  return items
-    .filter((item) => !isArtifactReleased(item, workspaceRoot, membersMap, boardDir))
-    .map((item) => normalizeLiveArtifact(item).artifact)
-}
-
-function reconcileArtifactPaths(
-  item: StageArtifactView,
-  paths: readonly string[],
-  boardDir: string | undefined,
-): { readonly artifact: StageArtifactView | null; readonly changed: boolean } {
-  const present = paths.some(
-    (root) =>
-      inspectWorkspaceFile(root, item.target, { excludeDirs: excludeDirsForRoot(root, boardDir) })
-        .kind !== 'missing',
-  )
-  return present ? normalizeLiveArtifact(item) : { artifact: null, changed: true }
-}
-
-function reconcileArtifactDiskState(
-  items: readonly StageArtifactView[],
-  workspaceRoot: string,
-  membersMap: ReadonlyMap<string, MutableMemberRecord>,
-  boardDir: string | undefined,
-  includeIsolatedRelease = true,
-): { readonly artifacts: StageArtifactView[]; readonly changed: boolean } {
-  const canInspectRoot = isExistingDirectory(workspaceRoot)
-  let changed = false
-  const artifacts: StageArtifactView[] = []
-  for (const item of items) {
-    let res: { readonly artifact: StageArtifactView | null; readonly changed: boolean }
-    if (item.kind === 'localhost') {
-      res = includeIsolatedRelease
-        ? normalizeLiveArtifact(item)
-        : { artifact: item, changed: false }
-    } else if (!isExplicitStageArtifact(item) && isPassiveIgnoredStageTarget(item.target)) {
-      res = { artifact: null, changed: true }
-    } else if (item.workspaceMode === 'inherit') {
-      res = canInspectRoot
-        ? reconcileArtifactPaths(item, [workspaceRoot], boardDir)
-        : includeIsolatedRelease
-          ? normalizeLiveArtifact(item)
-          : { artifact: item, changed: false }
-    } else if (!includeIsolatedRelease) {
-      res = { artifact: item, changed: false }
-    } else {
-      const livePaths = liveIsolatedWorkspacePaths(
-        membersMap.get(item.member.toLowerCase()),
-        item.workspaceMode,
-      )
-      res =
-        livePaths !== 'unknown' && livePaths.length > 0
-          ? reconcileArtifactPaths(item, livePaths, boardDir)
-          : livePaths !== 'unknown' && isArtifactReleased(item, workspaceRoot, membersMap, boardDir)
-            ? { artifact: null, changed: true }
-            : normalizeLiveArtifact(item)
-    }
-    if (res.changed) changed = true
-    if (res.artifact !== null) artifacts.push(res.artifact)
-  }
-  return { artifacts, changed }
-}
-
 export class BoardStageStore {
   private readonly swarmId: string
   private readonly stageFile: string
@@ -244,7 +114,6 @@ export class BoardStageStore {
       this.workspaceRoot,
       this.getMembersMap(),
       this.boardDir,
-      !this.readOnly,
     )
     this.artifacts = reconciled.artifacts
     if (!this.readOnly && reconciled.changed) {
@@ -256,6 +125,15 @@ export class BoardStageStore {
   artifact(id: string): StageArtifactView | null {
     const item = this.artifacts.find((entry) => entry.id === id)
     if (item === undefined) return null
+    if (this.readOnly) {
+      const reconciled = reconcileArtifactDiskState(
+        [item],
+        this.workspaceRoot,
+        this.getMembersMap(),
+        this.boardDir,
+      )
+      return reconciled.artifacts[0] ?? null
+    }
     if (isArtifactReleased(item, this.workspaceRoot, this.getMembersMap(), this.boardDir)) {
       return null
     }
@@ -263,16 +141,16 @@ export class BoardStageStore {
   }
 
   snapshot(): StageSnapshot {
+    const membersMap = this.getMembersMap()
+    const artifacts = this.readOnly
+      ? reconcileArtifactDiskState(this.artifacts, this.workspaceRoot, membersMap, this.boardDir)
+          .artifacts
+      : projectLiveArtifacts(this.artifacts, this.workspaceRoot, membersMap, this.boardDir)
     return {
       swarmId: this.swarmId,
       head: this.getHead(),
       stageVersion: this.stageVersion,
-      artifacts: projectLiveArtifacts(
-        this.artifacts,
-        this.workspaceRoot,
-        this.getMembersMap(),
-        this.boardDir,
-      ),
+      artifacts,
     }
   }
 
@@ -359,6 +237,9 @@ export class BoardStageStore {
     if (index < 0) return false
     const item = this.artifacts[index]!
     if (item.kind === 'localhost') return false
+    if (hasLiveArtifactTarget(item, this.workspaceRoot, this.getMembersMap(), this.boardDir)) {
+      return false
+    }
     this.artifacts = this.artifacts.filter((_, idx) => idx !== index)
     this.stageVersion += 1
     this.persist()

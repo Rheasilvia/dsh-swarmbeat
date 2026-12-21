@@ -1,6 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionId } from '@deepseek-ai/dsh-session'
+import { SubagentError } from '@deepseek-ai/dsh-subagent'
 import { getRoleCapabilities, isCoordinatorMember, type SwarmMemberRecord } from '@shared'
 import { lookupOptionalService, requireDshAgents } from '../dsh-compat.ts'
 import type { DshAgentComposer } from './agent-composer.ts'
@@ -36,6 +37,13 @@ export function buildBlockedSwarmMemberResumeError(
   return reason === 'killed'
     ? `SwarmBeat member @${memberName} was permanently killed and cannot be resumed outside SwarmBeat. Reopen the swarm with /swarmit and add a new worker, or spawn a fresh independent subagent instead.`
     : `SwarmBeat member @${memberName} belongs to a finished SwarmBeat board and cannot be resumed via built-in subagent tools. Ask the user to reopen the swarm with /swarmit, or spawn a fresh independent subagent instead.`
+}
+
+export function createBlockedSwarmMemberResumeError(
+  memberName: string,
+  reason: 'killed' | 'finished',
+): SubagentError {
+  return new SubagentError(buildBlockedSwarmMemberResumeError(memberName, reason), 'NOT_RESUMABLE')
 }
 
 export async function attachLiveDshMember(deps: AttachLiveMemberDeps): Promise<Agent | null> {
@@ -163,7 +171,7 @@ export async function handleDshMemberCreated(
   const member = deps.getRuntime()?.resolveMemberBySessionId?.(deps.agent.id) ?? null
   if (member === null) return
   if (member.killed) {
-    throw new Error(buildBlockedSwarmMemberResumeError(member.name, 'killed'))
+    throw createBlockedSwarmMemberResumeError(member.name, 'killed')
   }
   if (deps.getRuntime()?.isFinished?.() === true) {
     if (
@@ -172,7 +180,7 @@ export async function handleDshMemberCreated(
     ) {
       return
     }
-    throw new Error(buildBlockedSwarmMemberResumeError(member.name, 'finished'))
+    throw createBlockedSwarmMemberResumeError(member.name, 'finished')
   }
   if (
     deps.registry.hasComposed(deps.agent) ||

@@ -6013,4 +6013,143 @@ describe('swarm package', () => {
     expect(orch.board.finished).toBe(false)
     expect(stateChanges).toHaveLength(changesBeforeReopen + 1)
   })
+
+  it('reconciles offline members on explicit reopen without mutating read-only history', async () => {
+    const workspaceRoot = createTempDir()
+    dirs.push(workspaceRoot)
+    const swarmDir = join(workspaceRoot, 'reopen-recovery')
+    const mount = (liveMemberStates?: ReadonlyMap<string, 'idle' | 'running'>) => {
+      const deliveries: string[] = []
+      const base = new ScriptedSwarmAdapter({ swarmDir, workspaceRoot, models: ['mock-fast'] })
+      const orch = new SwarmOrchestrator({
+        dir: swarmDir,
+        swarmId: 'reopen-recovery',
+        workspaceRoot,
+        adapter: wrapScriptedAdapter(base, {
+          deliverTurn: (member) => {
+            deliveries.push(member.name)
+          },
+          ...(liveMemberStates !== undefined
+            ? { snapshotLiveMemberStates: () => liveMemberStates }
+            : {}),
+        }),
+      })
+      swarms.push(orch)
+      return { orch, deliveries }
+    }
+
+    const first = mount()
+    first.orch.ensureCoordinator({ model: 'mock-fast', isRunning: true })
+    await first.orch.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'artist',
+      brief: 'draw',
+    })
+    await first.orch.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'narrator',
+      role: 'narrator',
+      brief: 'summarize',
+    })
+    await first.orch.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'runner',
+      brief: 'live running',
+    })
+    await first.orch.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'idler',
+      brief: 'live idle',
+    })
+    await first.orch.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'paused',
+      brief: 'manual pause',
+    })
+    await first.orch.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'gone',
+      brief: 'killed worker',
+    })
+    first.orch.onTurnStart('artist')
+    await first.orch.executeTool('artist', 'read_board', { since: 0 })
+    const savedArtistReadSeq = first.orch.board.member('artist')!.last_read_seq
+    expect(savedArtistReadSeq).toBeGreaterThan(0)
+    await first.orch.executeTool('coordinator', 'swarm', { action: 'kill', name: 'gone' })
+    first.orch.onTurnEnd('coordinator')
+    first.orch.onTurnStart('coordinator')
+    await first.orch.executeTool('coordinator', 'post_message', { text: '[done] close' })
+
+    first.orch.board.transitionMember('artist', { type: 'start_turn' })
+    first.orch.board.transitionMember('narrator', { type: 'start_turn' })
+    first.orch.board.transitionMember('idler', { type: 'start_turn' })
+    first.orch.board.transitionMember('paused', {
+      type: 'hold',
+      pause: {
+        id: 'p-manual',
+        session: 'root',
+        turn: 1,
+        state: 'paused',
+        brief: 'keep paused',
+      },
+    })
+    const runnerSessionId =
+      first.orch.board.member('runner')!.dsh_session_id ??
+      first.orch.board.member('runner')!.conversation_id!
+    const idlerSessionId =
+      first.orch.board.member('idler')!.dsh_session_id ??
+      first.orch.board.member('idler')!.conversation_id!
+    first.orch.close()
+
+    const membersBefore = readFileSync(join(swarmDir, 'members.json'), 'utf8')
+    const runtimeBefore = readFileSync(join(swarmDir, 'runtime.json'), 'utf8')
+    const readonlyBoard = new Board({ dir: swarmDir, readOnly: true })
+    expect(readonlyBoard.member('artist')?.status).toBe('working')
+    expect(readonlyBoard.status().members.find((member) => member.name === 'artist')?.state).toBe(
+      'stopped',
+    )
+    expect(readFileSync(join(swarmDir, 'members.json'), 'utf8')).toBe(membersBefore)
+    expect(readFileSync(join(swarmDir, 'runtime.json'), 'utf8')).toBe(runtimeBefore)
+
+    const liveStates = new Map<string, 'idle' | 'running'>([
+      [runnerSessionId, 'running'],
+      [idlerSessionId, 'idle'],
+    ])
+    const next = mount(liveStates)
+    expect(next.orch.board.finished).toBe(true)
+    expect(next.orch.board.member('artist')?.status).toBe('working')
+
+    await next.orch.reopen()
+    expect(next.orch.board.member('artist')).toMatchObject({
+      status: 'stopped',
+      wake_mode: 'mentions',
+      wait_since: 0,
+      last_read_seq: savedArtistReadSeq,
+    })
+    expect(next.orch.board.member('narrator')).toMatchObject({
+      status: 'stopped',
+      wake_mode: 'mentions',
+      wait_since: 0,
+    })
+    expect(next.orch.board.member('runner')).toMatchObject({
+      status: 'working',
+      wake_mode: 'working',
+    })
+    expect(next.orch.board.member('idler')).toMatchObject({
+      status: 'waiting',
+      wake_mode: 'mentions',
+    })
+    expect(next.orch.board.member('paused')?.manual_pause).toMatchObject({ id: 'p-manual' })
+    expect(next.orch.board.member('gone')?.killed).toBe(true)
+
+    await next.orch.executeTool('coordinator', 'post_message', { text: 'unaddressed chatter' })
+    expect(next.deliveries).toEqual([])
+    await next.orch.executeTool('coordinator', 'post_message', { text: '@artist do second job' })
+    await vi.waitFor(() => {
+      expect(next.deliveries).toEqual(['artist'])
+    })
+    await next.orch.executeTool('coordinator', 'post_message', { text: '@artist duplicate ping' })
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    expect(next.deliveries).toEqual(['artist'])
+  })
 })

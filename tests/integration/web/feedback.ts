@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
-import { writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { globSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { z } from 'zod'
 import type { Page } from 'playwright-core'
 import { feedbackEvidence } from './feedback-evidence.ts'
 import type { Provider } from './provider.ts'
@@ -126,16 +127,67 @@ export async function verifyFeedback(
   await pip.getByTestId('swarm-stage-artifact-tab').filter({ hasText: 'HEAD v7' }).waitFor()
   await pip.getByText('Revised preview with corrected dimensions', { exact: true }).waitFor()
   assert.equal(await input.innerText(), newDraft)
+  const pane = page.getByTestId('swarm-stage-pane')
   await page.getByTestId('swarm-stage-pip-dock').click()
   await page
     .getByTestId('swarm-stage-meta-bar')
     .getByText('@coordinator', { exact: true })
     .waitFor()
+  await pane.getByText('Revised preview with corrected dimensions', { exact: true }).waitFor()
   assert.equal(await input.innerText(), newDraft)
-  final.call('post_message', { text: '[done] Feedback verified.' })
+  const cwd = join(dirname(workspace), '.dsh')
+  const manifests = globSync('agy-swarm/*/stage.json', { cwd })
+  assert.equal(manifests.length, 1)
+  const manifest = join(cwd, manifests[0]!)
+  const stage = z.object({
+    stageVersion: z.number().int().nonnegative(),
+    artifacts: z.array(z.object({ target: z.string() })),
+  })
+  const empty = page.getByTestId('swarm-stage-empty')
+  const observe = async (label: string) => {
+    const snapshot = stage.parse(JSON.parse(readFileSync(manifest, 'utf8')))
+    const remaining = snapshot.artifacts.filter((item) => item.target === path).length
+    const visible = await meta.isVisible()
+    const cleared = await empty.isVisible()
+    const version = snapshot.stageVersion
+    console.log(
+      'stage delete-and-close',
+      label,
+      'version',
+      version,
+      'remaining',
+      remaining,
+      'visible',
+      visible,
+      'empty',
+      cleared,
+    )
+    return { version, remaining, visible, cleared }
+  }
+  const before = await observe('before')
+  assert.equal(before.remaining, 1)
+  rmSync(join(workspace, path))
+  await empty.waitFor()
+  const removed = await observe('ordinary')
+  assert(removed.version > before.version && removed.remaining === 0 && !removed.visible)
+  writeFileSync(join(workspace, path), 'Final preview')
+  final.call('stage_artifact', { path, title: 'Final' })
+  const published = await root()
+  await meta.getByText('@coordinator', { exact: true }).waitFor()
+  await pane.getByText('Final preview', { exact: true }).waitFor()
+  const restored = await observe('republish')
+  assert(restored.version > removed.version && restored.remaining === 1)
+  rmSync(join(workspace, path))
+  published.call('post_message', { text: '[done] Feedback verified.' })
   ;(await root()).say('The feedback check is complete.')
   await text('The feedback check is complete.').waitFor()
   await bar.waitFor({ state: 'hidden' })
+  await empty.waitFor()
+  const after = await observe('delete-and-close')
+  assert(
+    after.version > restored.version && after.remaining === 0 && !after.visible && after.cleared,
+    'stale stage after delete-and-close',
+  )
   model.idle()
   return {
     member: 'verifier',
@@ -147,6 +199,7 @@ export async function verifyFeedback(
       { revision, title: 'HEAD v6', member: 'verifier' },
       { revision: revision + 1, title: 'HEAD v6', member: 'verifier', source: 'refresh' },
       { revision: revision + 2, title: 'HEAD v7', member: 'coordinator' },
+      { revision: 1, title: 'Final', member: 'coordinator' },
     ],
     originalDraft: oldDraft,
     revisedDraft: newDraft,

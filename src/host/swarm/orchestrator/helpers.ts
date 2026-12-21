@@ -385,8 +385,10 @@ export function assertSwarmToolAllowedWhenFinished(
   member: SwarmMemberRecord,
   toolName: SwarmToolName,
   rawArgs: Readonly<Record<string, unknown>>,
+  isClosing = false,
 ): void {
-  if (!board.finished) return
+  if (!board.finished && !isClosing) return
+  if (!board.finished && isClosing && toolName === 'swarm' && rawArgs['action'] === 'add') return
   if (!getRoleCapabilities(member).wakeableAfterFinish) {
     throw new Error('the swarm is finished; reopen it with /swarmit before using swarm tools')
   }

@@ -2335,8 +2335,11 @@ describe('board package', () => {
     expect(cold.stageArtifact(unmerged.artifact.id)).toBeNull()
 
     const diskBefore = readFileSync(cold.stageFile, 'utf8')
-    const refreshed = cold.refreshStageReleaseState()
-    expect(refreshed).toBe(true)
+    expect(cold.refreshStageReleaseState()).toBe(false)
+    expect(readFileSync(cold.stageFile, 'utf8')).toBe(diskBefore)
+    rmSync(join(ws, 'preview', 'merged.html'))
+    expect(cold.refreshStageReleaseState()).toBe(true)
+    expect(cold.stageArtifact(merged.artifact.id)).toBeNull()
     expect(readFileSync(cold.stageFile, 'utf8')).toBe(diskBefore)
     cold.close()
   })

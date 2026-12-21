@@ -93,12 +93,11 @@ export class SwarmOrchestrator {
     this.board = new Board(buildOrchestratorBoardOptions(options, this.workspaceRoot))
     this.swarmId = this.board.swarmId
     this.openBoardCommand = options.openBoardCommand ?? `agy-swarm board --swarm ${this.swarmId}`
-    const channelsEnabled = options.channels ?? options.promptCapabilities?.channels ?? true
-    this.channelsEnabled = channelsEnabled
+    this.channelsEnabled = options.channels ?? options.promptCapabilities?.channels ?? true
     this.variant = normalizePromptVariant(options.variant)
     this.promptCapabilities = buildOrchestratorPromptCapabilities(
       options,
-      channelsEnabled,
+      this.channelsEnabled,
       this.openBoardCommand,
     )
     this.workspaces = new WorkspaceManager({
@@ -112,9 +111,7 @@ export class SwarmOrchestrator {
         ? { coordinatorCoalesceMs: options.coordinatorCoalesceMs }
         : {}),
       logger: this.logger,
-      onWake: async (memberSnapshot, delivery) => {
-        await this.forwardWake(memberSnapshot, delivery)
-      },
+      onWake: (memberSnapshot, delivery) => this.forwardWake(memberSnapshot, delivery),
     })
     this.monitorTimers = new MonitorTimerRegistry({
       board: this.board,
@@ -205,6 +202,9 @@ export class SwarmOrchestrator {
   }
   isClosed(): boolean {
     return this.closed
+  }
+  isFinishing(): boolean {
+    return this.lifecycle.isFinishing()
   }
 
   assembleMemberPrompt(target: SwarmPromptTarget): SwarmMemberPrompt {

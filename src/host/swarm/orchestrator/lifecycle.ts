@@ -1,4 +1,4 @@
-import type { AddMemberInput, AppendPostResult, Board, MemberMetadataPatch } from '@host/board'
+import type { AppendPostResult, Board } from '@host/board'
 import {
   buildQuotaWarningNotice,
   deriveMemberState,
@@ -12,6 +12,12 @@ import type {
   SwarmMemberPrompt,
   SwarmPromptTarget,
 } from '../adapter.ts'
+import {
+  buildCoordinatorMemberInput,
+  buildCoordinatorMetadataPatch,
+  finishRound,
+  reopenRound,
+} from './finish-reopen.ts'
 import {
   hasTaskAssignmentThisRound,
   isMemberBlockedAfterFinish,
@@ -93,6 +99,8 @@ export class SwarmLifecycle {
   private readonly wakeCoordinatorOnQuotaPause:
     ((pausedMember: SwarmMemberRecord) => Promise<void> | void) | undefined
   private finishPending = false
+  private finishInFlight: Promise<void> | null = null
+  private reopenInFlight: Promise<SwarmMemberRecord> | null = null
 
   constructor(deps: SwarmLifecycleDeps) {
     this.board = deps.board
@@ -132,19 +140,11 @@ export class SwarmLifecycle {
       workspace,
     })
     if (existing !== null) {
-      const metadataPatch: MemberMetadataPatch = {
-        ...(options.conversationId !== undefined
-          ? { conversation_id: options.conversationId }
-          : created?.conversationId !== undefined
-            ? { conversation_id: created.conversationId }
-            : {}),
-        ...(options.dshSessionId !== undefined
-          ? { dsh_session_id: options.dshSessionId }
-          : created?.dshSessionId !== undefined
-            ? { dsh_session_id: created.dshSessionId }
-            : {}),
-      }
-      const updated = this.board.updateMemberMetadata('coordinator', metadataPatch)
+      const metadataPatch = buildCoordinatorMetadataPatch(existing, options, created)
+      const updated =
+        Object.keys(metadataPatch).length > 0
+          ? this.board.updateMemberMetadata('coordinator', metadataPatch)
+          : existing
       if (updated.boardToolsUnlocked) {
         this.adapter.onBoardToolsUnlocked?.(updated)
       }
@@ -155,29 +155,15 @@ export class SwarmLifecycle {
       }
       return options.isRunning === true ? (this.onTurnStart('coordinator') ?? updated) : updated
     }
-    const conversationId =
-      options.conversationId ?? created?.conversationId ?? `conv-coordinator-${this.board.swarmId}`
-    const memberInput: AddMemberInput = {
-      name: 'coordinator',
-      role: 'coordinator',
-      conversation_id: conversationId,
-      model,
-      desired_model: model,
-      applied_model: model,
-      status: 'waiting',
-      phase: 'waiting',
-      wake_mode: 'mentions',
-      wait_since: 0,
-      last_read_seq: 0,
-      workspace,
-      boardToolsUnlocked: false,
-      ...(options.dshSessionId !== undefined
-        ? { dsh_session_id: options.dshSessionId }
-        : created?.dshSessionId !== undefined
-          ? { dsh_session_id: created.dshSessionId }
-          : {}),
-    }
-    const added = this.board.addMember(memberInput)
+    const added = this.board.addMember(
+      buildCoordinatorMemberInput({
+        swarmId: this.board.swarmId,
+        model,
+        workspace,
+        options,
+        created,
+      }),
+    )
     this.resumeLiveMonitorTimers()
     if (!this.board.finished) {
       this.onActivated?.()
@@ -189,11 +175,15 @@ export class SwarmLifecycle {
     return added
   }
 
-  isClosingOrFinished(): boolean {
-    return this.finishPending || this.board.finished || this.isClosed()
+  isFinishing(): boolean {
+    return this.finishPending || this.finishInFlight !== null
   }
 
-  async finishFromCoordinatorPost(
+  isClosingOrFinished(): boolean {
+    return this.isFinishing() || this.board.finished || this.isClosed()
+  }
+
+  finishFromCoordinatorPost(
     coordinator: SwarmMemberRecord,
     options: {
       readonly hasPendingAdds: boolean
@@ -212,62 +202,69 @@ export class SwarmLifecycle {
       )
     }
     this.finishPending = true
-    try {
-      const posted = await options.postMessage()
-      await this.finishSwarm(coordinator, posted.seq)
-      return posted
-    } finally {
+    let settled: Promise<void> | null = null
+    const finishTask = finishRound(
+      {
+        board: this.board,
+        adapter: this.adapter,
+        clearRecoveryNotices: this.clearRecoveryNotices,
+        stopAllMonitorTimers: this.stopAllMonitorTimers,
+        onSwarmFinished: this.onSwarmFinished,
+        emitStateChanged: this.emitStateChanged,
+      },
+      coordinator,
+      options.postMessage,
+    ).finally(() => {
       this.finishPending = false
-    }
-  }
-
-  private async finishSwarm(coordinator: SwarmMemberRecord, doneSeq: number): Promise<void> {
-    this.board.setFinished(true)
-    this.clearRecoveryNotices?.()
-    this.board.transitionMember(coordinator.name, {
-      type: 'finish',
-      waitSince: doneSeq,
-    })
-    this.stopAllMonitorTimers()
-    this.onSwarmFinished?.()
-    try {
-      for (const name of this.board.memberNames()) {
-        const entry = this.board.member(name)
-        if (entry === null || entry.killed || !getRoleCapabilities(entry).stoppedOnFinish) continue
-        const stopped = this.board.transitionMember(entry.name, {
-          type: 'stop',
-          waitSince: doneSeq,
-          clearManualPause: true,
-        })
-        await this.adapter.stopMember(stopped)
+      if (settled !== null && this.finishInFlight === settled) {
+        this.finishInFlight = null
       }
-    } finally {
-      await this.adapter.onSwarmFinished?.()
-    }
+    })
+    settled = finishTask.then(
+      () => undefined,
+      () => undefined,
+    )
+    this.finishInFlight = settled
+    return finishTask
   }
 
-  async reopenSwarm(options: { readonly model?: string } = {}): Promise<SwarmMemberRecord> {
-    await this.board.postSystem('[reopened] Starting a new swarm round on this board.')
-    this.clearRecoveryNotices?.()
-    this.board.setPromptSuggestion(null)
-    let updated: SwarmMemberRecord
-    try {
-      this.ensureCoordinator(options)
-      this.board.setFinished(false)
-      updated = this.board.transitionMember('coordinator', {
-        type: 'reopen',
-        ...(options.model !== undefined ? { model: options.model } : {}),
-      })
-      this.adapter.onSwarmReopened?.()
-    } catch (error) {
-      this.board.setFinished(true)
-      await this.adapter.onSwarmFinished?.()
-      throw error
+  reopenSwarm(options: { readonly model?: string } = {}): Promise<SwarmMemberRecord> {
+    if (this.reopenInFlight !== null) {
+      return this.reopenInFlight
     }
-    this.resumeLiveMonitorTimers()
-    this.onActivated?.()
-    this.emitStateChanged()
-    return updated
+    const reopenTask = this.executeReopenSwarm(options).finally(() => {
+      if (this.reopenInFlight === reopenTask) {
+        this.reopenInFlight = null
+      }
+    })
+    this.reopenInFlight = reopenTask
+    return reopenTask
+  }
+
+  private async executeReopenSwarm(
+    options: { readonly model?: string } = {},
+  ): Promise<SwarmMemberRecord> {
+    while (this.finishInFlight !== null) {
+      await this.finishInFlight.catch(() => undefined)
+    }
+    if (this.isClosed()) {
+      throw new Error('the swarm is already closed')
+    }
+    if (!this.board.finished) {
+      return this.ensureCoordinator(options)
+    }
+    return reopenRound(
+      {
+        board: this.board,
+        adapter: this.adapter,
+        ensureCoordinator: (opts) => this.ensureCoordinator(opts),
+        clearRecoveryNotices: this.clearRecoveryNotices,
+        resumeLiveMonitorTimers: this.resumeLiveMonitorTimers,
+        onActivated: this.onActivated,
+        emitStateChanged: this.emitStateChanged,
+      },
+      options,
+    )
   }
 
   onTurnStart(memberName: string): SwarmMemberRecord | null {

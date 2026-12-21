@@ -182,6 +182,29 @@ async function expectActivity(page: Page) {
   await page.getByRole('button', { name: /Session panel .*Swarm(?:$|,)/ }).waitFor()
 }
 
+async function checkHistoricalWorker(model: Provider, phase: 'live' | 'restart') {
+  const normal = await model.next('coordinator')
+  const swarmTools = ['swarm', 'post_message', 'read_board', 'swarm_wait', 'stage_artifact']
+  const leaked = normal.tools.filter((name) => swarmTools.includes(name))
+  console.log('post-finish tools', phase, 'swarmTools', leaked.length, 'retirement', normal.retired)
+  assert.deepEqual(leaked, [])
+  assert(normal.tools.includes('subagent'))
+  normal.call('list_agents', {})
+  const listed = await model.next('coordinator')
+  assert(listed.result.includes('verifier'))
+  listed.call('send_message', { agent: 'verifier', message: 'Check the closed board.' })
+  const response = await model.next('coordinator', true)
+  const observation = {
+    phase,
+    guidance: response.result.includes('/swarmit'),
+    unavailable: response.result.includes('is unavailable'),
+    retired: normal.retired,
+  }
+  model.blocked.push(observation)
+  console.log('post-finish blocked', observation)
+  return response
+}
+
 export async function review(page: Page, model: Provider, record: Evidence) {
   const { button, text, bar, board, tab, send, discover, input } = view(page)
   for (const name of ['defaults', 'verifier'] as const) {
@@ -329,9 +352,8 @@ export async function review(page: Page, model: Provider, record: Evidence) {
   await bar.waitFor({ state: 'hidden' })
   await button('Collapse right sidebar').click()
   await send('Can we continue a normal conversation?')
-  const normal = await model.next('coordinator')
-  assert(normal.tools.includes('subagent'))
-  normal.say('Yes, the review is complete.')
+  const response = await checkHistoricalWorker(model, 'live')
+  response.say('Yes, the review is complete.')
   await text('Yes, the review is complete.').waitFor()
   model.idle()
   await record('finished')
@@ -422,6 +444,10 @@ export async function history(page: Page, model: Provider, record: Evidence) {
   await checkPanel(page, { status: 'done', text: 'Finished', time: '#8' }, record, 'panel-history')
   await record('history')
   await button('Collapse right sidebar').click()
+  await view(page).send('Verify an inactive worker after restart.')
+  const response = await checkHistoricalWorker(model, 'restart')
+  response.say('Checked after restart.')
+  await text('Checked after restart.').waitFor()
   const again = '/swarmit Recheck the previous review.'
   await activate(again)
   const reopened = await model.next('coordinator')

@@ -2,7 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { buildRestartRecoveryNotice } from '@shared'
 import {
-  buildBlockedSwarmMemberResumeError,
+  createBlockedSwarmMemberResumeError,
   DshAgentAdapter,
   type DshAdapterRuntime,
 } from '@host/adapter'
@@ -153,10 +153,10 @@ function checkPersistedMemberResume(
   )
   if (found === null) return
   if (found.killed) {
-    throw new Error(buildBlockedSwarmMemberResumeError(found.name, 'killed'))
+    throw createBlockedSwarmMemberResumeError(found.name, 'killed')
   }
   if (found.finished) {
-    throw new Error(buildBlockedSwarmMemberResumeError(found.name, 'finished'))
+    throw createBlockedSwarmMemberResumeError(found.name, 'finished')
   }
 }
 

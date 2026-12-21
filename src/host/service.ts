@@ -293,14 +293,16 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
       if (existing !== undefined) {
         if (existing.rootAgent !== rootAgent) {
           this.disposeSwarmForRoot(rootAgent.id)
-        } else if (existing.orchestrator.board.finished) {
+        } else if (existing.orchestrator.board.finished || existing.orchestrator.isFinishing()) {
           if (options.autoRehydrate === true) {
             return existing
           }
-          const currentSelection = rootAgent.model.current()
-          await existing.orchestrator.reopen(
-            currentSelection?.model !== undefined ? { model: currentSelection.model } : {},
-          )
+          const model = rootAgent.model.current()?.model
+          try {
+            await existing.orchestrator.reopen(model !== undefined ? { model } : {})
+          } catch (error) {
+            if (!this.disposed && !this.disposedAgents.has(rootAgent)) throw error
+          }
           if (this.disposed || this.disposedAgents.has(rootAgent)) {
             this.disposeSwarmForRoot(rootAgent.id, rootAgent)
             return null

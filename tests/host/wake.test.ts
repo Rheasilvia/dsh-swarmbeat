@@ -373,7 +373,7 @@ describe('wake package', () => {
 
     board.transitionMember('narrator', { type: 'park', since: 0, mentionsOnly: false })
     board.setFinished(true)
-    await board.append({ agent: 'coordinator', text: '[done] summary' })
+    await board.postSystem('[done] summary')
     await tick()
     expect(woke.some((entry) => entry.name === 'narrator')).toBe(true)
 

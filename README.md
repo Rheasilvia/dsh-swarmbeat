@@ -28,11 +28,7 @@ Give SwarmBeat a goal with `/swarmit` in [DeepSeek Harness](https://github.com/d
 <details>
 <summary><strong>v0.2.1: Bounded Overview Reel, 3-layer Stage Browser, and discovery hardening (5 views)</strong></summary>
 
-- **Overview** replaces the flat text grid with a collapsible, single-row **Reel** shelf (`5` slots desktop, `2` narrow) that prioritizes explicit deliverables newest-first, falls back to per-directory round-robin representatives when none exist, renders lazy `16:10` visual thumbnails with calm fallback tiles, and shows an adaptive `+N` tail tile only when tracked items exceed available slots.
-- **Stage** adopts a 3-layer browser: a collapsible left rail (`All / Delivered`, search, kind chips, collapsed folder accordions, per-folder pagination, and a closeable overlay drawer on narrow panes), a calm breadcrumb bar with `index / total` and `‹ ›` stepping, and a docked bottom sibling filmstrip sharing identical sort order.
-- Compact PiP keeps a single-column layout and upgrades its switcher popover to searchable, filterable, directory-grouped rows with layered `Esc` dismissal. Missing explicit deliverables display a clear file-not-found canvas notice.
-- Passive file discovery now preserves explicit deliverable provenance across hot-reload refreshes, skips hidden dot-prefixed, reference, download, temporary, and placeholder/corrupt paths, gates passive additions on active swarm members, and automatically prunes deleted discovery entries and legacy passive-ignored noise on reload while keeping removed explicit deliverables flagged as missing.
-- **Overview** workstreams and **Hive** view now align on a `stopped` state and isolate prior-round `[done]` tags across `[reopened]` boundaries, so cancelled workers never display stale completion or fall back to `queued`.
+Full notes live in [Release history (`v0.2.1`)](docs/releases.md#v021).
 
 <p align="center">
   <a href="docs/images/releases/v0.2.1/stage-showcase.webp"><img src="docs/images/releases/v0.2.1/stage-showcase.webp" width="100%" alt="Bounded Overview Reel, wide 3-layer Stage Browser with sibling filmstrip, Delivered filter with missing-file notice, narrow drawer overlay, and compact PiP searchable switcher"></a>
