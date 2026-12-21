@@ -94,12 +94,6 @@ function renderNonMediaPreview(
   refreshNonce: number,
   documentRenderers?: StageDocumentRenderers,
 ) {
-  if (artifact.workspaceReleased) {
-    return <StageStatusNotice kind="released" target={artifact.target} t={t} />
-  }
-  if (artifact.fileMissing === true) {
-    return <StageStatusNotice kind="missing" target={artifact.target} t={t} />
-  }
   if (artifact.kind === 'localhost') {
     if (safeLoopbackUrl === null) {
       return <StageStatusNotice kind="blocked" target={artifact.target} t={t} />
@@ -178,22 +172,14 @@ function collectMountedMediaArtifacts(
     playingArtifactId !== null
       ? artifacts.find(
           (item) =>
-            item.id === playingArtifactId &&
-            !item.workspaceReleased &&
-            item.fileMissing !== true &&
-            (item.kind === 'audio' || item.kind === 'video'),
+            item.id === playingArtifactId && (item.kind === 'audio' || item.kind === 'video'),
         )
       : undefined
   const list: StageArtifactView[] = []
   if (playing !== undefined) {
     list.push(playing)
   }
-  if (
-    !active.workspaceReleased &&
-    active.fileMissing !== true &&
-    (active.kind === 'audio' || active.kind === 'video') &&
-    active.id !== playing?.id
-  ) {
+  if ((active.kind === 'audio' || active.kind === 'video') && active.id !== playing?.id) {
     list.push(active)
   }
   return list

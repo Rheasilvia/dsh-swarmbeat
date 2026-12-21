@@ -122,11 +122,7 @@ export function SwarmOverviewPane({ t, fetchImpl }: SwarmOverviewPaneProps) {
         </div>
       </article>
 
-      <SwarmReelGallery
-        t={t}
-        {...(effectiveOverview.reel !== undefined ? { reel: effectiveOverview.reel } : {})}
-        {...(fetchImpl !== undefined ? { fetchImpl } : {})}
-      />
+      <SwarmReelGallery t={t} {...(fetchImpl !== undefined ? { fetchImpl } : {})} />
 
       {effectiveOverview.workstreams.length > 0 ? (
         <section

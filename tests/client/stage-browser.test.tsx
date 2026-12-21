@@ -34,10 +34,13 @@ describe('SwarmStagePane missing-file handling, Stage Browser, and compact PiP s
     vi.restoreAllMocks()
   })
 
-  it('renders explicit fileMissing notice without fetching or mounting missing media and disables mutating meta actions while keeping Copy path', async () => {
+  it('renders transient HTTP 404/410 notices without static missing badges while keeping Copy path', async () => {
     const user = userEvent.setup()
     const base = SWARM_SCENARIO_FIXTURES.default
-    const fetchMock = vi.fn<typeof fetch>(async () => new Response(null, { status: 200 }))
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      return new Response(null, { status: url.includes('art-gone-img') ? 410 : 404 })
+    })
     const missingImg = makeArtifact({
       id: 'art-miss-img',
       target: 'renders/hero.png',
@@ -48,13 +51,13 @@ describe('SwarmStagePane missing-file handling, Stage Browser, and compact PiP s
       seq: 2,
       updatedAt: '2026-12-18T10:05:00.000Z',
     })
-    const missingAudio = makeArtifact({
-      id: 'art-miss-audio',
-      target: 'audio/theme.mp3',
-      title: 'Theme Audio',
-      kind: 'audio',
+    const goneImg = makeArtifact({
+      id: 'art-gone-img',
+      target: 'renders/gone.png',
+      title: 'Gone Render',
+      kind: 'image',
       explicit: true,
-      fileMissing: true,
+      workspaceReleased: true,
       seq: 3,
       updatedAt: '2026-12-18T10:06:00.000Z',
     })
@@ -89,17 +92,15 @@ describe('SwarmStagePane missing-file handling, Stage Browser, and compact PiP s
       />,
     )
 
-    const notice = screen.getByTestId('swarm-stage-missing')
+    fireEvent.error(screen.getByTestId('swarm-stage-image'))
+    const notice = await screen.findByTestId('swarm-stage-missing')
     expect(notice).toHaveAttribute('role', 'alert')
     expect(notice).toHaveTextContent('renders/hero.png')
-    expect(screen.queryByTestId('swarm-stage-image')).toBeNull()
-    expect(fetchMock).not.toHaveBeenCalled()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
 
     const meta = screen.getByTestId('swarm-stage-meta-bar')
-    expect(within(meta).getByTestId('swarm-stage-missing-badge')).toHaveTextContent('Missing')
-    expect(within(meta).queryByTestId('swarm-stage-refresh')).toBeNull()
-    expect(within(meta).queryByTestId('swarm-stage-cite')).toBeNull()
-    expect(within(meta).queryByRole('link', { name: 'Download' })).toBeNull()
+    expect(within(meta).queryByTestId('swarm-stage-missing-badge')).toBeNull()
+    expect(within(meta).getByTestId('swarm-stage-copy-path')).toBeInTheDocument()
     await user.click(within(meta).getByTestId('swarm-stage-copy-path'))
     expect(writeTextSpy).toHaveBeenCalledWith('renders/hero.png')
 
@@ -108,7 +109,7 @@ describe('SwarmStagePane missing-file handling, Stage Browser, and compact PiP s
         syncState={createStaticBoardSyncState({
           snapshot: base.snapshot,
           messages: base.messages,
-          stage: { swarmId: base.snapshot.swarmId, head: 4, artifacts: [missingAudio] },
+          stage: { swarmId: base.snapshot.swarmId, head: 4, artifacts: [goneImg] },
         })}
         initialTab="stage"
         t={createClientTranslator('en')}
@@ -116,8 +117,8 @@ describe('SwarmStagePane missing-file handling, Stage Browser, and compact PiP s
         onReferenceArtifact={vi.fn()}
       />,
     )
-    expect(screen.getByTestId('swarm-stage-missing')).toHaveTextContent('audio/theme.mp3')
-    expect(screen.queryByTestId('swarm-stage-audio')).toBeNull()
+    fireEvent.error(screen.getByTestId('swarm-stage-image'))
+    expect(await screen.findByTestId('swarm-stage-released')).toHaveTextContent('renders/gone.png')
 
     rerender(
       <SwarmBoardTab
@@ -133,12 +134,13 @@ describe('SwarmStagePane missing-file handling, Stage Browser, and compact PiP s
       />,
     )
     const metaLocal = screen.getByTestId('swarm-stage-meta-bar')
-    expect(within(metaLocal).queryByRole('link', { name: 'Open' })).toBeNull()
-    expect(within(metaLocal).queryByTestId('swarm-stage-refresh')).toBeNull()
-    expect(within(metaLocal).queryByTestId('swarm-stage-cite')).toBeNull()
+    expect(within(metaLocal).queryByTestId('swarm-stage-missing-badge')).toBeNull()
+    expect(within(metaLocal).getByRole('link', { name: 'Open' })).toBeInTheDocument()
+    expect(within(metaLocal).getByTestId('swarm-stage-refresh')).toBeInTheDocument()
+    expect(within(metaLocal).getByTestId('swarm-stage-cite')).toBeInTheDocument()
   })
 
-  it('includes explicit and fileMissing changes in stage selection unread signatures', async () => {
+  it('includes explicit changes in stage selection unread signatures and ignores legacy fileMissing', async () => {
     const user = userEvent.setup()
     const base = SWARM_SCENARIO_FIXTURES.default
     const a1 = makeArtifact({
@@ -223,7 +225,7 @@ describe('SwarmStagePane missing-file handling, Stage Browser, and compact PiP s
     const row1Again = screen
       .getAllByTestId('swarm-stage-browser-item')
       .find((el) => el.dataset['artifactId'] === 'art-1')!
-    expect(row1Again.dataset['unread']).toBe('true')
+    expect(row1Again.dataset['unread']).toBe('false')
   })
 
   it('auto-opens Stage Browser rail on wide panes with >12 artifacts, filters/groups/paginates, removes flat tablist, and steps wrap-around in TopBar', async () => {

@@ -1111,4 +1111,300 @@ describe('Board Sync Store & BoardTransport seam', () => {
     unsubErr()
     store.dispose()
   })
+
+  it('replaces stage snapshots authoritatively by stageVersion across live SSE, full load, catch-up, empty lists, and explicit promotion', async () => {
+    const fixture = SWARM_SCENARIO_FIXTURES.default
+    const keepArt: StageArtifactView = {
+      id: 'art-keep',
+      dedupeKey: 'inherit:keep.md',
+      member: 'coordinator',
+      workspaceMode: 'inherit',
+      target: 'keep.md',
+      title: 'Keep',
+      kind: 'markdown',
+      source: 'discovery',
+      revision: 1,
+      seq: 2,
+      updatedAt: '2026-12-20T10:00:00.000Z',
+      workspaceReleased: false,
+    }
+    const tempArt: StageArtifactView = {
+      id: 'art-temp',
+      dedupeKey: 'inherit:temp.webp',
+      member: 'coordinator',
+      workspaceMode: 'inherit',
+      target: 'temp.webp',
+      title: 'Temp',
+      kind: 'image',
+      source: 'discovery',
+      revision: 1,
+      seq: 3,
+      updatedAt: '2026-12-20T10:01:00.000Z',
+      workspaceReleased: false,
+    }
+
+    const transport = createMemoryBoardTransport({
+      swarms: {
+        's-ver': {
+          snapshot: { ...fixture.snapshot, swarmId: 's-ver', head: 5 },
+          messages: fixture.messages,
+          graph: fixture.graph,
+          overview: fixture.overview,
+          stage: {
+            swarmId: 's-ver',
+            head: 5,
+            stageVersion: 2,
+            artifacts: [keepArt, tempArt],
+          },
+        },
+        's-ver-race': {
+          snapshot: { ...fixture.snapshot, swarmId: 's-ver-race', head: 5 },
+          messages: fixture.messages,
+          graph: fixture.graph,
+          overview: fixture.overview,
+          stage: {
+            swarmId: 's-ver-race',
+            head: 5,
+            stageVersion: 2,
+            artifacts: [keepArt, tempArt],
+          },
+        },
+      },
+    })
+
+    const store = createBoardSyncStore({ transport })
+    const unsub = store.subscribe('s-ver', () => {})
+    await flushMicrotasks()
+
+    const initial = store.getSnapshot('s-ver')
+    expect(initial.status).toBe('ready')
+    if (initial.status === 'ready') {
+      expect(initial.data.stage.stageVersion).toBe(2)
+      expect(initial.data.stage.artifacts.map((a) => a.id)).toEqual(['art-keep', 'art-temp'])
+    }
+
+    transport.emitStage('s-ver', {
+      swarmId: 's-ver',
+      head: 5,
+      stageVersion: 3,
+      artifacts: [keepArt],
+    })
+    const afterDelete = store.getSnapshot('s-ver')
+    expect(afterDelete.status).toBe('ready')
+    if (afterDelete.status === 'ready') {
+      expect(afterDelete.data.stage.stageVersion).toBe(3)
+      expect(afterDelete.data.stage.artifacts.map((a) => a.id)).toEqual(['art-keep'])
+    }
+
+    transport.emitStage('s-ver', {
+      swarmId: 's-ver',
+      head: 5,
+      stageVersion: 4,
+      artifacts: [{ ...keepArt, explicit: true }],
+    })
+    const afterPromote = store.getSnapshot('s-ver')
+    expect(afterPromote.status).toBe('ready')
+    if (afterPromote.status === 'ready') {
+      expect(afterPromote.data.stage.stageVersion).toBe(4)
+      expect(afterPromote.data.stage.artifacts[0]?.explicit).toBe(true)
+    }
+
+    transport.emitStage('s-ver', {
+      swarmId: 's-ver',
+      head: 5,
+      stageVersion: 2,
+      artifacts: [keepArt, tempArt],
+    })
+    const afterStale = store.getSnapshot('s-ver')
+    expect(afterStale.status).toBe('ready')
+    if (afterStale.status === 'ready') {
+      expect(afterStale.data.stage.stageVersion).toBe(4)
+      expect(afterStale.data.stage.artifacts.map((a) => a.id)).toEqual(['art-keep'])
+    }
+
+    const deferredCatchUp = transport.deferNext('stage', (req) => req.swarmId === 's-ver')
+    transport.setStage('s-ver', {
+      swarmId: 's-ver',
+      head: 5,
+      stageVersion: 3,
+      artifacts: [keepArt],
+    })
+    transport.emitError('s-ver')
+    transport.emitOpen('s-ver')
+    transport.emitStage('s-ver', {
+      swarmId: 's-ver',
+      head: 5,
+      stageVersion: 5,
+      artifacts: [],
+    })
+    deferredCatchUp.resolve()
+    await flushMicrotasks()
+
+    const afterCatchUpRace = store.getSnapshot('s-ver')
+    expect(afterCatchUpRace.status).toBe('ready')
+    if (afterCatchUpRace.status === 'ready') {
+      expect(afterCatchUpRace.data.stage.stageVersion).toBe(5)
+      expect(afterCatchUpRace.data.stage.artifacts).toEqual([])
+    }
+
+    transport.setStage('s-ver', {
+      swarmId: 's-ver',
+      head: 6,
+      stageVersion: 6,
+      artifacts: [keepArt],
+    })
+    transport.emitError('s-ver')
+    transport.emitOpen('s-ver')
+    await flushMicrotasks()
+
+    const afterCatchUpRestore = store.getSnapshot('s-ver')
+    expect(afterCatchUpRestore.status).toBe('ready')
+    if (afterCatchUpRestore.status === 'ready') {
+      expect(afterCatchUpRestore.data.stage.stageVersion).toBe(6)
+      expect(afterCatchUpRestore.data.stage.artifacts.map((a) => a.id)).toEqual(['art-keep'])
+    }
+
+    transport.setStage('s-ver', {
+      swarmId: 's-ver',
+      head: 6,
+      stageVersion: 7,
+      artifacts: [],
+    })
+    transport.emitError('s-ver')
+    transport.emitOpen('s-ver')
+    await flushMicrotasks()
+
+    const afterCatchUpEmpty = store.getSnapshot('s-ver')
+    expect(afterCatchUpEmpty.status).toBe('ready')
+    if (afterCatchUpEmpty.status === 'ready') {
+      expect(afterCatchUpEmpty.data.stage.stageVersion).toBe(7)
+      expect(afterCatchUpEmpty.data.stage.artifacts).toEqual([])
+    }
+    unsub()
+
+    const deferredFull = transport.deferNext('stage', (req) => req.swarmId === 's-ver-race')
+    const unsubRace = store.subscribe('s-ver-race', () => {})
+    await flushMicrotasks()
+    transport.emitStage('s-ver-race', {
+      swarmId: 's-ver-race',
+      head: 5,
+      stageVersion: 3,
+      artifacts: [keepArt],
+    })
+    deferredFull.resolve()
+    await flushMicrotasks()
+
+    const afterFullRace = store.getSnapshot('s-ver-race')
+    expect(afterFullRace.status).toBe('ready')
+    if (afterFullRace.status === 'ready') {
+      expect(afterFullRace.data.stage.stageVersion).toBe(3)
+      expect(afterFullRace.data.stage.artifacts.map((a) => a.id)).toEqual(['art-keep'])
+    }
+    unsubRace()
+    store.dispose()
+  })
+
+  it('handles equal-stageVersion head ordering, mixed versioned/unversioned frames, and antisymmetric legacy tie-breaks', async () => {
+    const baseArt: StageArtifactView = {
+      id: 'art-1',
+      dedupeKey: 'inherit:renders/a.png',
+      member: 'worker-a',
+      workspaceMode: 'inherit',
+      target: 'renders/a.png',
+      title: 'Frame A',
+      kind: 'image',
+      revision: 1,
+      seq: 1,
+      updatedAt: '2026-12-20T00:00:00.000Z',
+      workspaceReleased: false,
+    }
+    const baseFixture = SWARM_SCENARIO_FIXTURES.default
+    const transport = createMemoryBoardTransport({
+      swarms: {
+        's-eq': {
+          snapshot: { ...baseFixture.snapshot, swarmId: 's-eq' },
+          messages: baseFixture.messages,
+          graph: baseFixture.graph,
+          overview: baseFixture.overview,
+          stage: { swarmId: 's-eq', head: 10, stageVersion: 3, artifacts: [] },
+        },
+        's-mix-a': {
+          snapshot: { ...baseFixture.snapshot, swarmId: 's-mix-a' },
+          messages: baseFixture.messages,
+          graph: baseFixture.graph,
+          overview: baseFixture.overview,
+          stage: { swarmId: 's-mix-a', head: 4, stageVersion: 2, artifacts: [] },
+        },
+        's-mix-b': {
+          snapshot: { ...baseFixture.snapshot, swarmId: 's-mix-b' },
+          messages: baseFixture.messages,
+          graph: baseFixture.graph,
+          overview: baseFixture.overview,
+          stage: { swarmId: 's-mix-b', head: 5, artifacts: [baseArt] },
+        },
+        's-tie-1': {
+          snapshot: { ...baseFixture.snapshot, swarmId: 's-tie-1' },
+          messages: baseFixture.messages,
+          graph: baseFixture.graph,
+          overview: baseFixture.overview,
+          stage: { swarmId: 's-tie-1', head: 1, artifacts: [{ ...baseArt, explicit: true }] },
+        },
+        's-tie-2': {
+          snapshot: { ...baseFixture.snapshot, swarmId: 's-tie-2' },
+          messages: baseFixture.messages,
+          graph: baseFixture.graph,
+          overview: baseFixture.overview,
+          stage: {
+            swarmId: 's-tie-2',
+            head: 1,
+            artifacts: [{ ...baseArt, workspaceReleased: true }],
+          },
+        },
+      },
+    })
+    const store = createBoardSyncStore({ transport })
+    const unsubs = ['s-eq', 's-mix-a', 's-mix-b', 's-tie-1', 's-tie-2'].map((id) =>
+      store.subscribe(id, () => {}),
+    )
+    await flushMicrotasks()
+
+    transport.emitStage('s-eq', { swarmId: 's-eq', head: 8, stageVersion: 3, artifacts: [baseArt] })
+    const eqState = store.getSnapshot('s-eq')
+    expect(eqState.status === 'ready' ? eqState.data.stage.head : -1).toBe(10)
+    expect(eqState.status === 'ready' ? eqState.data.stage.artifacts : null).toEqual([])
+
+    transport.emitStage('s-mix-a', { swarmId: 's-mix-a', head: 5, artifacts: [baseArt] })
+    const mixA = store.getSnapshot('s-mix-a')
+    expect(mixA.status === 'ready' ? mixA.data.stage.stageVersion : undefined).toBe(2)
+    expect(mixA.status === 'ready' ? mixA.data.stage.artifacts : null).toEqual([])
+
+    transport.emitStage('s-mix-b', {
+      swarmId: 's-mix-b',
+      head: 4,
+      stageVersion: 2,
+      artifacts: [],
+    })
+    const mixB = store.getSnapshot('s-mix-b')
+    expect(mixB.status === 'ready' ? mixB.data.stage.stageVersion : undefined).toBe(2)
+    expect(mixB.status === 'ready' ? mixB.data.stage.artifacts : null).toEqual([])
+
+    transport.emitStage('s-tie-1', {
+      swarmId: 's-tie-1',
+      head: 1,
+      artifacts: [{ ...baseArt, workspaceReleased: true }],
+    })
+    const tie1 = store.getSnapshot('s-tie-1')
+    expect(tie1.status === 'ready' ? tie1.data.stage.artifacts[0]?.explicit : undefined).toBe(true)
+
+    transport.emitStage('s-tie-2', {
+      swarmId: 's-tie-2',
+      head: 1,
+      artifacts: [{ ...baseArt, explicit: true }],
+    })
+    const tie2 = store.getSnapshot('s-tie-2')
+    expect(tie2.status === 'ready' ? tie2.data.stage.artifacts[0]?.explicit : undefined).toBe(true)
+
+    for (const unsub of unsubs) unsub()
+    store.dispose()
+  })
 })

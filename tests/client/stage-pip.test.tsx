@@ -1389,15 +1389,6 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
     const base = SWARM_SCENARIO_FIXTURES.default
     const activeSnapshot = buildActiveSnapshot()
     const stageData = makeStageArtifacts(activeSnapshot.swarmId)
-    const releasedArtifact: StageArtifactView = {
-      ...stageData.htmlArtifact,
-      id: 'art-released',
-      dedupeKey: 'share:@api::dist/released.html',
-      target: 'dist/released.html',
-      title: 'Released Preview',
-      seq: 5,
-      workspaceReleased: true,
-    }
     const fetchMock = vi.fn<typeof fetch>(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       if (url.includes('/api/agy-swarm/stage/content')) {
@@ -1429,7 +1420,7 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
           JSON.stringify({
             swarmId: activeSnapshot.swarmId,
             head: 5,
-            artifacts: [...stageData.stage.artifacts, releasedArtifact],
+            artifacts: stageData.stage.artifacts,
           }),
           { status: 200, headers: { 'Content-Type': 'application/json' } },
         )
@@ -1490,7 +1481,7 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
 
       await user.click(screen.getByTestId('swarm-stage-switcher-trigger'))
       const items = screen.getAllByTestId('swarm-stage-switcher-item')
-      expect(items).toHaveLength(4)
+      expect(items).toHaveLength(3)
       await user.click(items.find((el) => el.dataset['artifactId'] === stageData.htmlArtifact.id)!)
       expect(await screen.findByTestId('swarm-stage-path')).toHaveTextContent('dist/canvas.html')
 
@@ -1520,13 +1511,6 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
       await user.click(screen.getByTestId('swarm-stage-cite'))
       expect(setDraftSpy.mock.calls.length).toBe(callCountBeforeDuplicate)
       expect(document.activeElement).toBe(container.querySelector('[data-composer-input]'))
-
-      const releasedTab = screen
-        .getAllByTestId('swarm-stage-artifact-tab')
-        .find((el) => el.dataset['artifactId'] === releasedArtifact.id)!
-      await user.click(releasedTab)
-      expect(screen.getByTestId('swarm-stage-path')).toHaveTextContent('dist/released.html')
-      expect(screen.queryByTestId('swarm-stage-cite')).toBeNull()
       await expectNoA11yViolations(container)
     } finally {
       harness.disposeEffects()

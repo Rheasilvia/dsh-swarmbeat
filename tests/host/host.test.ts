@@ -1292,8 +1292,76 @@ describe('host package', () => {
     expect(stageHttp.status).toBe(200)
     const stageJson = (await stageHttp.json()) as StageSnapshot
     expect(stageJson.artifacts).toHaveLength(1)
+    expect(stageJson.stageVersion).toBe(1)
     expect(stageJson.artifacts[0]?.title).toBe('Live Preview')
     expect(stageJson.artifacts[0]?.revision).toBe(1)
+
+    const liveBoard = ctx.agySwarm.getSwarm('root-http-stage')!.board
+    const tempPath = join(ws, 'temp-shot.png')
+    writeFileSync(tempPath, 'png')
+    const tempArt = liveBoard.upsertStageArtifact({
+      member: 'builder',
+      workspaceMode: 'inherit',
+      dedupeKey: 'inherit:temp-shot.png',
+      target: 'temp-shot.png',
+      kind: 'image',
+    })
+    expect(liveBoard.stageSnapshot().stageVersion).toBe(2)
+    expect(liveBoard.handleStageTargetMissing(tempArt.artifact.dedupeKey)).toBe(true)
+    expect(liveBoard.stageSnapshot().stageVersion).toBe(3)
+
+    const emptyRoot = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-empty-sse-'))
+    dirs.push(emptyRoot)
+    const emptyWs = join(emptyRoot, 'ws')
+    mkdirSync(emptyWs, { recursive: true })
+    const emptyCtx = new Context()
+    contexts.push(emptyCtx)
+    const emptyMock = createMockHarness(emptyCtx, emptyWs)
+    await emptyCtx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(emptyRoot, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await emptyCtx.plugin(toolsPlugin)
+    await emptyCtx.plugin(commandsPlugin)
+    const emptyAgent = emptyMock.createMockAgent('root-empty-sse')
+    await emptyMock.commands.get('swarmit')!.handler({
+      commandId: 'cmd-empty-sse' as never,
+      agent: emptyAgent.agent,
+      rawInput: 'empty stage sse test',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+    const emptyBoard = emptyCtx.agySwarm.getSwarm('root-empty-sse')!.board
+    const added = emptyBoard.upsertStageArtifact({
+      member: 'coordinator',
+      workspaceMode: 'inherit',
+      dedupeKey: 'inherit:gone.png',
+      target: 'gone.png',
+      kind: 'image',
+    })
+    expect(emptyBoard.handleStageTargetMissing(added.artifact.dedupeKey)).toBe(true)
+    expect(emptyBoard.stageSnapshot().artifacts).toEqual([])
+    expect(emptyBoard.stageSnapshot().stageVersion).toBe(2)
+    const emptySseAbort = new AbortController()
+    const emptySseResp = await emptyMock.routes.get('/api/agy-swarm/events')!.fetch(
+      new Request('http://localhost/api/agy-swarm/events?swarmId=root-empty-sse', {
+        signal: emptySseAbort.signal,
+      }),
+    )
+    const emptyReader = emptySseResp.body!.getReader()
+    let emptyCombined = ''
+    while (!emptyCombined.includes('event: stage')) {
+      const next = await emptyReader.read()
+      if (next.done) break
+      emptyCombined += decoder.decode(next.value)
+    }
+    expect(emptyCombined).toContain('event: stage')
+    expect(emptyCombined).toContain('"stageVersion":2')
+    expect(emptyCombined).toContain('"artifacts":[]')
+    emptySseAbort.abort()
+    await emptyReader.cancel()
 
     const missingResp = await mock.routes
       .get('/api/agy-swarm/stage')!
@@ -1716,7 +1784,7 @@ describe('host package', () => {
         `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-sec&artifactId=${unmergedStage.artifactId}`,
       ),
     )
-    expect(unmergedGoneResp.status).toBe(410)
+    expect(unmergedGoneResp.status).toBe(404)
 
     const stageSnapResp = await mock.routes
       .get('/api/agy-swarm/stage')!
@@ -1725,9 +1793,7 @@ describe('host package', () => {
     expect(
       stageSnap.artifacts.find((a) => a.id === mergedStage.artifactId)?.workspaceReleased,
     ).toBe(false)
-    expect(
-      stageSnap.artifacts.find((a) => a.id === unmergedStage.artifactId)?.workspaceReleased,
-    ).toBe(true)
+    expect(stageSnap.artifacts.find((a) => a.id === unmergedStage.artifactId)).toBeUndefined()
 
     await rootSession.tools
       .get('swarm')!
@@ -1975,9 +2041,7 @@ describe('host package', () => {
     expect(
       coldStageJson.artifacts.find((a) => a.id === mergedStage.artifactId)?.workspaceReleased,
     ).toBe(false)
-    expect(
-      coldStageJson.artifacts.find((a) => a.id === unmergedStage.artifactId)?.workspaceReleased,
-    ).toBe(true)
+    expect(coldStageJson.artifacts.find((a) => a.id === unmergedStage.artifactId)).toBeUndefined()
 
     const coldHeroResp = await contentRoute.fetch(
       new Request(
@@ -2000,7 +2064,7 @@ describe('host package', () => {
         `http://localhost/api/agy-swarm/stage/content?swarmId=root-cold-stage&artifactId=${unmergedStage.artifactId}`,
       ),
     )
-    expect(coldUnmergedResp.status).toBe(410)
+    expect(coldUnmergedResp.status).toBe(404)
     expect(readFileSync(stageJsonPath, 'utf8')).toBe(forcedStaleStage)
   })
 

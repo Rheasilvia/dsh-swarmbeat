@@ -262,7 +262,6 @@ describe('A-02 zero-token parked priority overrides and overview suggestions', (
       ],
     })
 
-    const releasedArtifact = makeArtifact({ seq: 7, workspaceReleased: true })
     const olderArtifact = makeArtifact({
       id: 'art-old',
       seq: 5,
@@ -272,7 +271,7 @@ describe('A-02 zero-token parked priority overrides and overview suggestions', (
     const resolved = resolvePromptSuggestion(snapshot, null, {
       messages: routineMessages,
       overview: overviewWithNonBlockerAndOldBlocker,
-      stage: makeStage([releasedArtifact, olderArtifact], 8),
+      stage: makeStage([olderArtifact], 8),
       t: enT,
     })
 

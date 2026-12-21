@@ -1160,7 +1160,7 @@ describe('stage discovery (watcher and reconciliation)', () => {
     })
   })
 
-  it('retains missing explicit inherit artifacts with fileMissing and clears it on recreation', async () => {
+  it('removes missing explicit inherit artifacts on deletion and ignores cache directories passively', async () => {
     const { ws, orch } = setupOrch({ stageWatchDebounceMs: 35 })
     orch.ensureCoordinator({ model: 'mock-fast' })
     orch.onTurnStart('coordinator')
@@ -1174,27 +1174,52 @@ describe('stage discovery (watcher and reconciliation)', () => {
     orch.onTurnStart('artist')
 
     mkdirSync(join(ws, 'deliverables'), { recursive: true })
+    mkdirSync(join(ws, '参考小说/原文摘存/截图缓存/上朝第一天吃瓜'), { recursive: true })
+    mkdirSync(join(ws, 'cache'), { recursive: true })
     const filePath = join(ws, 'deliverables/final.png')
     writeFileSync(filePath, 'final-v1', 'utf8')
     const staged = await orch.executeTool('artist', 'stage_artifact', {
       path: 'deliverables/final.png',
       title: 'Final Render',
     })
+    writeFileSync(
+      join(ws, '参考小说/原文摘存/截图缓存/上朝第一天吃瓜/第005章_12.webp'),
+      'ocr-temp',
+      'utf8',
+    )
+    writeFileSync(join(ws, 'cache/preview.png'), 'cache-temp', 'utf8')
+    await sleep(100)
+    expect(
+      orch.board
+        .stageSnapshot()
+        .artifacts.find(
+          (a) => a.target.includes('第005章_12.webp') || a.target === 'cache/preview.png',
+        ),
+    ).toBeUndefined()
 
+    const explicitCache = await orch.executeTool('artist', 'stage_artifact', {
+      path: 'cache/preview.png',
+      title: 'Explicit Cache',
+    })
+    expect(explicitCache.ok).toBe(true)
+
+    const versionBeforeDelete = orch.board.stageSnapshot().stageVersion ?? 0
     rmSync(filePath, { force: true })
     await vi.waitFor(() => {
-      const missing = orch.board.stageSnapshot().artifacts.find((a) => a.id === staged.artifactId)
-      expect(missing?.fileMissing).toBe(true)
-      expect(missing?.explicit).toBe(true)
+      expect(
+        orch.board.stageSnapshot().artifacts.find((a) => a.id === staged.artifactId),
+      ).toBeUndefined()
+      expect(orch.board.stageSnapshot().stageVersion ?? 0).toBeGreaterThan(versionBeforeDelete)
     })
 
-    writeFileSync(filePath, 'final-v1', 'utf8')
+    writeFileSync(filePath, 'final-v2', 'utf8')
     await vi.waitFor(() => {
-      const restored = orch.board.stageSnapshot().artifacts.find((a) => a.id === staged.artifactId)
-      expect(restored?.revision).toBe(2)
-      expect(restored?.fileMissing).toBeUndefined()
-      expect(restored?.explicit).toBe(true)
-      expect(restored?.source).toBe('refresh')
+      const recreated = orch.board
+        .stageSnapshot()
+        .artifacts.find((a) => a.target === 'deliverables/final.png')
+      expect(recreated).toBeDefined()
+      expect(recreated?.fileMissing).toBeUndefined()
+      expect(recreated?.explicit).toBeUndefined()
     })
   })
 
@@ -1294,10 +1319,34 @@ describe('stage discovery (watcher and reconciliation)', () => {
     rmSync(join(ws, 'renders/passive-first.png'), { force: true })
     await vi.waitFor(() => {
       expect(
-        orch.board.stageSnapshot().artifacts.find((a) => a.target === 'renders/passive-first.png')
-          ?.fileMissing,
-      ).toBe(true)
+        orch.board.stageSnapshot().artifacts.find((a) => a.target === 'renders/passive-first.png'),
+      ).toBeUndefined()
     })
+
+    orch.writeView('narrator', {
+      version: 1,
+      as_of_seq: orch.board.head,
+      updated_at: '2026-12-19T12:02:00.000Z',
+      headline: 'Missing reel frame omitted',
+      phase: { label: 'Run', index: 1, total: 1 },
+      goal: { title: 'Reel', line: 'Skip missing files' },
+      running_summary: 'No missing backfill',
+      threads: [],
+      workstreams: [],
+      attention: [],
+      milestones: [],
+      risks: [],
+      reel: {
+        frames: [
+          { path: 'renders/does-not-exist.png', seq: 1, caption: 'Deleted Frame' },
+          { path: 'renders/new-reel.png', seq: 1, caption: 'Existing Frame' },
+        ],
+      },
+      now: {},
+    })
+    expect(
+      orch.board.stageSnapshot().artifacts.find((a) => a.target === 'renders/does-not-exist.png'),
+    ).toBeUndefined()
   })
 
   it('promotes a share-workspace passive discovery artifact when Narrator reel.frames cites a coordinator post across dedupeKeys', async () => {
@@ -1378,14 +1427,40 @@ describe('stage discovery (watcher and reconciliation)', () => {
       revision: heroBefore.revision,
       explicit: true,
     })
-    expect(after.filter((a) => a.target === 'renders/moved.png')).toHaveLength(1)
-    expect(after.find((a) => a.target === 'renders/moved.png')).toMatchObject({
-      id: movedBefore.id,
-      dedupeKey: 'share:@artist:renders/moved.png',
-      member: 'artist',
-      workspaceMode: 'share',
-      revision: movedBefore.revision,
-      explicit: true,
+    expect(after.find((a) => a.target === 'renders/moved.png')?.explicit).toBeUndefined()
+    await vi.waitFor(() => {
+      expect(
+        orch.board.stageSnapshot().artifacts.find((a) => a.target === 'renders/moved.png'),
+      ).toBeUndefined()
+    })
+  })
+
+  it('removes artifacts deleted inside a live isolated share workspace', async () => {
+    const { orch } = setupOrch({ stageWatchDebounceMs: 35 })
+    orch.ensureCoordinator({ model: 'mock-fast' })
+    orch.onTurnStart('coordinator')
+    await orch.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'artist',
+      brief: 'Stage file in share workspace',
+      workspace: 'share',
+    })
+    await orch.settleAfterTurn('coordinator')
+    orch.onTurnStart('artist')
+    const artistWs = orch.board.member('artist')!.workspace!.path
+    mkdirSync(join(artistWs, 'renders'), { recursive: true })
+    const filePath = join(artistWs, 'renders/share-temp.png')
+    writeFileSync(filePath, 'share-v1', 'utf8')
+    const staged = await orch.executeTool('artist', 'stage_artifact', {
+      path: 'renders/share-temp.png',
+      title: 'Share Temp',
+    })
+    expect(orch.board.stageSnapshot().artifacts.some((a) => a.id === staged.artifactId)).toBe(true)
+    rmSync(filePath, { force: true })
+    await vi.waitFor(() => {
+      expect(orch.board.stageSnapshot().artifacts.some((a) => a.id === staged.artifactId)).toBe(
+        false,
+      )
     })
   })
 })

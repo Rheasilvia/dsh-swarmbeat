@@ -67,7 +67,7 @@ type CandidateSelection = {
 const COORD = 'coordinator'
 
 function isArtifactNewer(a: StageArtifactView, bounds: PromptRoundBounds): boolean {
-  if (a.workspaceReleased || (bounds.roundStart > 0 && a.seq <= bounds.roundStart)) return false
+  if (bounds.roundStart > 0 && a.seq <= bounds.roundStart) return false
   return (
     bounds.floor < 0 ||
     a.seq > bounds.floor ||

@@ -173,7 +173,6 @@ export const en: Record<SwarmLocaleKey, string> = {
   'stage.pathLabel': 'Path',
   'stage.loading': 'Loading artifact…',
   'stage.missing': 'Artifact file not found',
-  'stage.missingBadge': 'Missing',
   'stage.loadError': 'Failed to load artifact',
   'stage.localhostOffline': 'Local preview server offline',
   'stage.offline3d': '3D preview requires network access for the viewer module.',
