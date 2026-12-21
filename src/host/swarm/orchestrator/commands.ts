@@ -30,6 +30,7 @@ import {
   SwarmTitleArgsSchema,
   SwarmWaitArgsSchema,
 } from './command-schemas.ts'
+import { assertSwarmToolAllowedWhenFinished } from './helpers.ts'
 import { MemberControlSchema, type MemberControl } from './member-control.ts'
 import type { SwarmLifecycle } from './lifecycle.ts'
 import { executeStageArtifact } from './stage-action.ts'
@@ -361,10 +362,11 @@ export async function dispatchToolCommand(
     throw new Error(`unknown tool: ${JSON.stringify(toolName)}`)
   }
   const member = ctx.board.member(memberName)
-  if (member?.manual_pause) throw new Error('Manually paused member cannot execute swarm tools.')
   if (member === null || member.killed) {
     throw new Error(`no active swarm member named ${JSON.stringify(memberName)}`)
   }
+  assertSwarmToolAllowedWhenFinished(ctx.board, member, toolName, rawArgs)
+  if (member.manual_pause) throw new Error('Manually paused member cannot execute swarm tools.')
   if (
     toolName !== 'swarm' &&
     getRoleCapabilities(member).requiresBoardToolUnlock &&

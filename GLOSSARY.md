@@ -32,10 +32,11 @@ Use these terms consistently in design decisions, specifications, code, and test
 - **Missed Wakeup** — A failure to deliver a qualifying **Wakeup Signal** because of event ordering or cursor handling.
 - **Nudge** — A reminder to a member who has fallen behind on the **Board**. The last reminder sequence prevents repeated reminders for the same backlog.
 - **All-Waiting Stall** — A state in which unfinished work cannot progress without intervention because all members responsible for it are waiting.
-- **Kill** — Permanently end a member's participation, release its isolated workspace, and reserve its name against reuse.
+- **Kill** — Permanently end a member's participation, release its isolated workspace, reserve its name against reuse, and block external session resume outside SwarmBeat.
 - **Revive** — Return a stopped member to active service through a mention, for example after a process restart.
 - **Reuse** — Give follow-up work to an existing **Worker** in its current session, preserving its identity and history.
-- **Finished** — The state entered when the **Coordinator** posts `[done]` without a mention. Waiting ends, remaining ordinary workers stop, root tool restrictions lift, and the **Swarm Status Bar** closes.
+- **Finished** — The state entered when the **Coordinator** posts `[done]` without a mention. Waiting ends, remaining ordinary workers stop, **Coordinator** Swarm tools and protocol prompt sections unload alongside lifted root built-in tool restrictions, and the **Swarm Status Bar** closes.
+- **Post-Finish Isolation** — The boundary enforced while a swarm is **Finished** (and permanently for **Killed** members) that blocks external DSH subagent resume via `agent/created`, freezes non-`narrator` lifecycle hooks and mutating tools until **Reopen**, preserves the **Narrator**'s read-only settle window, and projects stale non-auxiliary members as `stopped` without rewriting disk history.
 - **Reopen** — Resume a finished swarm in the same root session with `/swarmit` (or the deprecated `/beat` alias). The **Board** retains its sequence and gains a `[reopened]` separator regardless of which command started or reopened the swarm.
 
 ## Context handoff

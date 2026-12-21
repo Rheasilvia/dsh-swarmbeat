@@ -1,6 +1,7 @@
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
 import type { StreamChunk, UserMessage } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-subagent'
+import { getRoleCapabilities } from '@shared'
 import { isQuotaError, type PreStepContext } from '@host/swarm'
 import type { DshAdapterRuntime } from './runtime.ts'
 import type { DshSessionRegistry } from './session-registry.ts'
@@ -227,6 +228,13 @@ export function wireDshAgentLifecycle(
   const unsubErr = agent.ctx.on('agent/request-error', async (payload, next) => {
     if (awaitingInitialTurnStart) return next()
     if (isQuotaError(payload.failure)) {
+      const member = runtime.resolveMember(memberName)
+      if (
+        runtime.isFinished?.() === true &&
+        (member === null || !getRoleCapabilities(member).wakeableAfterFinish)
+      ) {
+        return next()
+      }
       quotaHandledTurn = typeof payload.turn === 'number' ? payload.turn : null
       await runtime.onTurnError(memberName, payload.failure)
       return undefined

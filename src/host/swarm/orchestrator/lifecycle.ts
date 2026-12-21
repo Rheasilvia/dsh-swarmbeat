@@ -14,6 +14,7 @@ import type {
 } from '../adapter.ts'
 import {
   hasTaskAssignmentThisRound,
+  isMemberBlockedAfterFinish,
   isQuotaError,
   type EnsureCoordinatorOptions,
 } from './helpers.ts'
@@ -31,8 +32,7 @@ function formatCodeAndMessage(
 function readOptionalStringField(value: object, key: string): string | undefined {
   if (!(key in value)) return undefined
   const raw = (value as Readonly<Record<string, unknown>>)[key]
-  if (typeof raw !== 'string') return undefined
-  const trimmed = raw.trim()
+  const trimmed = typeof raw === 'string' ? raw.trim() : ''
   return trimmed.length > 0 ? trimmed : undefined
 }
 
@@ -148,15 +148,12 @@ export class SwarmLifecycle {
       if (updated.boardToolsUnlocked) {
         this.adapter.onBoardToolsUnlocked?.(updated)
       }
-      this.resumeLiveMonitorTimers()
       if (!this.board.finished) {
+        this.resumeLiveMonitorTimers()
         this.onActivated?.()
+        this.emitStateChanged()
       }
-      this.emitStateChanged()
-      if (options.isRunning === true) {
-        return this.onTurnStart('coordinator') ?? updated
-      }
-      return updated
+      return options.isRunning === true ? (this.onTurnStart('coordinator') ?? updated) : updated
     }
     const conversationId =
       options.conversationId ?? created?.conversationId ?? `conv-coordinator-${this.board.swarmId}`
@@ -233,32 +230,40 @@ export class SwarmLifecycle {
     })
     this.stopAllMonitorTimers()
     this.onSwarmFinished?.()
-    for (const name of this.board.memberNames()) {
-      const entry = this.board.member(name)
-      if (entry === null || entry.killed || !getRoleCapabilities(entry).stoppedOnFinish) {
-        continue
+    try {
+      for (const name of this.board.memberNames()) {
+        const entry = this.board.member(name)
+        if (entry === null || entry.killed || !getRoleCapabilities(entry).stoppedOnFinish) continue
+        const stopped = this.board.transitionMember(entry.name, {
+          type: 'stop',
+          waitSince: doneSeq,
+          clearManualPause: true,
+        })
+        await this.adapter.stopMember(stopped)
       }
-      const stopped = this.board.transitionMember(entry.name, {
-        type: 'stop',
-        waitSince: doneSeq,
-        clearManualPause: true,
-      })
-      await this.adapter.stopMember(stopped)
+    } finally {
+      await this.adapter.onSwarmFinished?.()
     }
-    await this.adapter.onSwarmFinished?.()
   }
 
   async reopenSwarm(options: { readonly model?: string } = {}): Promise<SwarmMemberRecord> {
-    this.clearRecoveryNotices?.()
-    this.ensureCoordinator(options)
     await this.board.postSystem('[reopened] Starting a new swarm round on this board.')
+    this.clearRecoveryNotices?.()
     this.board.setPromptSuggestion(null)
-    this.board.setFinished(false)
-    const updated = this.board.transitionMember('coordinator', {
-      type: 'reopen',
-      ...(options.model !== undefined ? { model: options.model } : {}),
-    })
-    this.adapter.onSwarmReopened?.()
+    let updated: SwarmMemberRecord
+    try {
+      this.ensureCoordinator(options)
+      this.board.setFinished(false)
+      updated = this.board.transitionMember('coordinator', {
+        type: 'reopen',
+        ...(options.model !== undefined ? { model: options.model } : {}),
+      })
+      this.adapter.onSwarmReopened?.()
+    } catch (error) {
+      this.board.setFinished(true)
+      await this.adapter.onSwarmFinished?.()
+      throw error
+    }
     this.resumeLiveMonitorTimers()
     this.onActivated?.()
     this.emitStateChanged()
@@ -268,7 +273,14 @@ export class SwarmLifecycle {
   onTurnStart(memberName: string): SwarmMemberRecord | null {
     if (this.isClosed()) return null
     const member = this.board.member(memberName)
-    if (member === null || member.killed || member.finished || member.manual_pause) return null
+    if (
+      member === null ||
+      member.killed ||
+      member.finished ||
+      member.manual_pause ||
+      isMemberBlockedAfterFinish(this.board, member)
+    )
+      return null
     const { member: updated, unlockedBoardTools } = this.board.transitionMemberDetailed(
       member.name,
       { type: 'start_turn' },
@@ -300,11 +312,11 @@ export class SwarmLifecycle {
   onTurnEnd(memberName: string): SwarmMemberRecord | null {
     if (this.isClosed()) return null
     const member = this.board.member(memberName)
-    if (member !== null && !member.killed) {
+    if (member === null || isMemberBlockedAfterFinish(this.board, member)) return member
+    if (!member.killed) {
       this.onMemberTurnEnd?.(member.name)
     }
     if (
-      member === null ||
       member.killed ||
       member.finished ||
       !getRoleCapabilities(member).requiresBoardToolUnlock ||
@@ -326,7 +338,14 @@ export class SwarmLifecycle {
   async handleTurnError(memberName: string, error: unknown): Promise<void> {
     if (this.isClosed()) return
     const member = this.board.member(memberName)
-    if (member === null || member.killed || member.finished || member.manual_pause) return
+    if (
+      member === null ||
+      member.killed ||
+      member.finished ||
+      member.manual_pause ||
+      isMemberBlockedAfterFinish(this.board, member)
+    )
+      return
     if (isQuotaError(error)) {
       const pausedMember = this.board.transitionMember(member.name, {
         type: 'pause_quota',
@@ -365,10 +384,10 @@ export class SwarmLifecycle {
       member.finished ||
       member.paused ||
       member.phase === 'failed' ||
+      isMemberBlockedAfterFinish(this.board, member) ||
       deriveMemberState(member) !== 'working'
-    ) {
+    )
       return
-    }
     this.board.transitionMember(member.name, {
       type: 'park',
       since: member.last_read_seq > 0 ? member.last_read_seq : this.board.head,

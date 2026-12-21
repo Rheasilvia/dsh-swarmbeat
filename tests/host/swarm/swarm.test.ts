@@ -13,7 +13,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Board } from '@host/board'
-import { SWARM_SILENT_USER_WAIT_REMINDER, SWARM_SILENT_USER_WAIT_REMINDER_MARKER } from '@shared'
+import {
+  SWARM_SILENT_USER_WAIT_REMINDER,
+  SWARM_SILENT_USER_WAIT_REMINDER_MARKER,
+  type SwarmProjectionSnapshot,
+} from '@shared'
 import {
   SwarmAddCodedError,
   SwarmOrchestrator,
@@ -714,7 +718,9 @@ describe('swarm package', () => {
     expect(stoppedCalls).toContain('core')
     expect(existsSync(coreWorkspace!)).toBe(true)
 
-    await orchestrator.executeTool('coordinator', 'swarm', { action: 'kill', name: 'core' })
+    await expect(
+      orchestrator.executeTool('coordinator', 'swarm', { action: 'kill', name: 'core' }),
+    ).rejects.toThrow(/finished.*\/swarmit/i)
     await new Promise((resolve) => setTimeout(resolve, 25))
 
     expect(orchestrator.board.finished).toBe(true)
@@ -5806,5 +5812,205 @@ describe('swarm package', () => {
     expect(mergedArt?.workspaceReleased).toBe(false)
 
     unsubStage()
+  })
+
+  it('freezes non-narrator lifecycle hooks and tools while board.finished is true and allows only narrator read-only settle until reopen', async () => {
+    const root = createTempDir()
+    dirs.push(root)
+    const swarmDir = join(root, 'swarm-post-finish-freeze')
+    const base = new ScriptedSwarmAdapter({
+      swarmDir,
+      workspaceRoot: root,
+      models: ['mock-fast'],
+    })
+    const stateChanges: SwarmProjectionSnapshot[] = []
+    const adapter = wrapScriptedAdapter(base, {
+      onStateChanged: (snapshot) => {
+        stateChanges.push(snapshot)
+      },
+    })
+    const orch = new SwarmOrchestrator({
+      dir: swarmDir,
+      swarmId: 's-post-finish',
+      workspaceRoot: root,
+      maxLiveWorkers: 6,
+      adapter,
+    })
+    swarms.push(orch)
+
+    orch.ensureCoordinator({ model: 'mock-fast', isRunning: true })
+    await orch.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'worker-a',
+      brief: 'First slice',
+    })
+    await orch.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'narrator',
+      brief: 'Maintain view.json',
+    })
+    orch.onTurnStart('worker-a')
+    await orch.executeTool('worker-a', 'read_board', { since: 0 })
+    await orch.executeTool('worker-a', 'post_message', { text: '@coordinator [done] slice ready' })
+    await orch.executeTool('worker-a', 'swarm_wait', {
+      since: orch.board.head,
+      mentions_only: true,
+    })
+    orch.onTurnEnd('worker-a')
+    orch.onTurnStart('coordinator')
+    await orch.executeTool('coordinator', 'read_board', { since: 0 })
+    await orch.executeTool('coordinator', 'post_message', { text: '[done] Swarm finished' })
+    expect(orch.board.finished).toBe(true)
+
+    const headAfterDone = orch.board.head
+    const changesAfterDone = stateChanges.length
+    expect(orch.onTurnStart('worker-a')).toBeNull()
+    expect(orch.board.member('worker-a')?.status).toBe('stopped')
+    expect(stateChanges).toHaveLength(changesAfterDone)
+
+    expect(orch.onTurnEnd('worker-a')?.status).toBe('stopped')
+    await orch.handleTurnError('worker-a', new Error('boom'))
+    orch.handleTurnAborted('worker-a')
+    expect(orch.board.head).toBe(headAfterDone)
+    expect(orch.board.member('worker-a')?.status).toBe('stopped')
+    expect(stateChanges).toHaveLength(changesAfterDone)
+
+    orch.acceptUserInput('msg-after-done', 'stop worker-a')
+    orch.onAssistantText('worker-a', true)
+    orch.recordAdmittedMentions('worker-a', [headAfterDone])
+    expect(orch.checkStop('worker-a')).toEqual({ allow: true })
+    expect(() => orch.writeView('worker-a', { sections: [] })).toThrow(/finished.*\/swarmit/i)
+
+    for (const [actor, tool, args] of [
+      ['worker-a', 'post_message', { text: '@coordinator [done] ghost' }],
+      ['worker-a', 'swarm_wait', { since: headAfterDone }],
+      ['worker-a', 'swarm', { action: 'status' }],
+      ['coordinator', 'post_message', { text: 'after done' }],
+      ['coordinator', 'swarm', { action: 'add', name: 'x', brief: 'y' }],
+    ] as const) {
+      await expect(orch.executeTool(actor, tool, args)).rejects.toThrow(/finished.*\/swarmit/i)
+    }
+    expect(orch.board.head).toBe(headAfterDone)
+
+    expect(orch.onTurnStart('narrator')?.status).toBe('working')
+    const narRead = await orch.executeTool('narrator', 'read_board', { since: 0 })
+    expect(narRead.ok).toBe(true)
+    const narStatus = await orch.executeTool('narrator', 'swarm', { action: 'status' })
+    expect(narStatus.ok).toBe(true)
+    const narModels = await orch.executeTool('narrator', 'swarm', { action: 'models' })
+    expect(narModels.ok).toBe(true)
+    await expect(
+      orch.executeTool('narrator', 'swarm', { action: 'add', name: 'late', brief: 'no' }),
+    ).rejects.toThrow(/finished.*\/swarmit/i)
+    await expect(
+      orch.executeTool('narrator', 'swarm', { action: 'kill', name: 'worker-a' }),
+    ).rejects.toThrow(/finished.*\/swarmit/i)
+    await expect(
+      orch.executeTool('narrator', 'swarm', { action: 'model', model: 'mock-fast' }),
+    ).rejects.toThrow(/finished.*\/swarmit/i)
+    const narWait = await orch.executeTool('narrator', 'swarm_wait', { since: orch.board.head })
+    expect(narWait).toMatchObject({ ok: true, parked: true })
+    await orch.settleAfterTurn('narrator')
+    orch.onTurnEnd('narrator')
+
+    await orch.reopen()
+    expect(orch.board.finished).toBe(false)
+    expect(orch.onTurnStart('coordinator')?.status).toBe('working')
+    expect(orch.onTurnStart('worker-a')?.status).toBe('working')
+    const reopenedPost = await orch.executeTool('worker-a', 'post_message', {
+      text: '@coordinator round 2 active',
+    })
+    expect(reopenedPost.ok).toBe(true)
+  })
+
+  it('tears down coordinator on stopMember error, rolls back failed reopen, emits once on clean reopen, and prioritizes finished error over manual_pause', async () => {
+    const root = createTempDir()
+    dirs.push(root)
+    const swarmDir = join(root, 'swarm-finish-reopen-resilience')
+    const base = new ScriptedSwarmAdapter({
+      swarmDir,
+      workspaceRoot: root,
+      models: ['mock-fast'],
+    })
+    let failStopMember = false
+    let failReopen = false
+    let finishCalls = 0
+    const stateChanges: SwarmProjectionSnapshot[] = []
+    const adapter = wrapScriptedAdapter(base, {
+      stopMember: (member) => {
+        if (failStopMember) {
+          throw new Error(`stop failed for ${member.name}`)
+        }
+        base.stopMember(member)
+      },
+      onSwarmFinished: () => {
+        finishCalls += 1
+      },
+      onSwarmReopened: () => {
+        if (failReopen) {
+          throw new Error('reopen surface failed')
+        }
+      },
+      onStateChanged: (snapshot) => {
+        stateChanges.push(snapshot)
+      },
+    })
+    const orch = new SwarmOrchestrator({
+      dir: swarmDir,
+      swarmId: 's-finish-reopen-resilience',
+      workspaceRoot: root,
+      maxLiveWorkers: 4,
+      adapter,
+    })
+    swarms.push(orch)
+
+    orch.ensureCoordinator({ model: 'mock-fast', isRunning: true })
+    await orch.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'worker-a',
+      brief: 'Resilience slice',
+    })
+    orch.onTurnStart('worker-a')
+    await orch.executeTool('worker-a', 'read_board', { since: 0 })
+    await orch.executeTool('worker-a', 'post_message', { text: '@coordinator [done] done' })
+    await orch.executeTool('worker-a', 'swarm_wait', {
+      since: orch.board.head,
+      mentions_only: true,
+    })
+    orch.onTurnEnd('worker-a')
+    orch.onTurnStart('coordinator')
+    await orch.executeTool('coordinator', 'read_board', { since: 0 })
+
+    failStopMember = true
+    await expect(
+      orch.executeTool('coordinator', 'post_message', { text: '[done] close with stop error' }),
+    ).rejects.toThrow('stop failed for worker-a')
+    expect(orch.board.finished).toBe(true)
+    expect(finishCalls).toBe(1)
+
+    orch.board.transitionMember('worker-a', {
+      type: 'hold',
+      pause: {
+        id: 'p-resilience',
+        session: 'root',
+        turn: 1,
+        state: 'paused',
+        brief: 'stale hold',
+      },
+    })
+    await expect(
+      orch.executeTool('worker-a', 'post_message', { text: 'should report finished first' }),
+    ).rejects.toThrow(/finished.*\/swarmit/i)
+
+    failReopen = true
+    await expect(orch.reopen()).rejects.toThrow('reopen surface failed')
+    expect(orch.board.finished).toBe(true)
+    expect(finishCalls).toBe(2)
+
+    failReopen = false
+    const changesBeforeReopen = stateChanges.length
+    await orch.reopen()
+    expect(orch.board.finished).toBe(false)
+    expect(stateChanges).toHaveLength(changesBeforeReopen + 1)
   })
 })

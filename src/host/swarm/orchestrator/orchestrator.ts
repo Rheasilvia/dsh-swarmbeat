@@ -34,6 +34,7 @@ import {
   buildOrchestratorBoardOptions,
   buildOrchestratorPromptCapabilities,
   createDefaultWakeLogger,
+  isMemberBlockedAfterFinish,
   resolveOrchestratorLiveConfig,
   resolveWorkerPromptChannels,
   type EnsureCoordinatorOptions,
@@ -193,19 +194,15 @@ export class SwarmOrchestrator {
   get defaultWorkspaceMode(): SwarmWorkspaceMode {
     return this.resolveDefaultWorkspaceMode()
   }
-
   get maxLiveWorkers(): number {
     return this.resolveMaxLiveWorkers()
   }
-
   get artifactDir(): string {
     return join(this.board.dir, 'artifacts')
   }
-
   openBoard(): string {
     return this.openBoardCommand
   }
-
   isClosed(): boolean {
     return this.closed
   }
@@ -236,45 +233,47 @@ export class SwarmOrchestrator {
   ensureCoordinator(options: EnsureCoordinatorOptions = {}): SwarmMemberRecord {
     return this.lifecycle.ensureCoordinator(options)
   }
-
   async reopen(options: { readonly model?: string } = {}): Promise<SwarmMemberRecord> {
     return this.lifecycle.reopenSwarm(options)
   }
 
+  private isBlocked(name: string): boolean {
+    return this.closed || isMemberBlockedAfterFinish(this.board, this.board.member(name))
+  }
+
   onTurnStart(memberName: string, options: TurnStartOptions = {}): SwarmMemberRecord | null {
+    if (this.isBlocked(memberName)) return null
     if (memberName === 'coordinator') this.memberControl.clear()
     this.turnState.reset(memberName, options)
     return this.lifecycle.onTurnStart(memberName)
   }
 
   onTurnEnd(memberName: string): SwarmMemberRecord | null {
+    if (this.isBlocked(memberName)) return this.board.member(memberName)
     if (memberName === 'coordinator') this.memberControl.clear()
     this.turnState.clear(memberName)
     return this.lifecycle.onTurnEnd(memberName)
   }
 
   onAssistantText(memberName: string, hasVisibleText = true): void {
-    this.turnState.setVisibleAssistantText(memberName, hasVisibleText)
+    if (!this.isBlocked(memberName))
+      this.turnState.setVisibleAssistantText(memberName, hasVisibleText)
   }
 
   onPreStep(memberName: string, context: PreStepContext): PreStepOutcome | null {
     return this.turnState.handlePreStep(
-      {
-        board: this.board,
-        wake: this.wake,
-        isClosed: () => this.isClosed(),
-      },
+      { board: this.board, wake: this.wake, isClosed: () => this.isClosed() },
       memberName,
       context,
     )
   }
 
   acceptUserInput(id: string, text: string): void {
-    this.memberControl.acceptUserMessage(id, text)
+    if (!this.closed && !this.board.finished) this.memberControl.acceptUserMessage(id, text)
   }
 
   recordAdmittedMentions(name: string, seqs: readonly number[]): void {
-    if (!this.closed) recordAdmittedMentions(this.board, name, seqs)
+    if (!this.isBlocked(name)) recordAdmittedMentions(this.board, name, seqs)
   }
 
   queueRecoveryNotice(memberName: string, notice: string): void {
@@ -325,19 +324,24 @@ export class SwarmOrchestrator {
   }
 
   async handleTurnError(memberName: string, error: unknown): Promise<void> {
+    if (this.isBlocked(memberName)) return
     this.turnState.clear(memberName)
     await this.lifecycle.handleTurnError(memberName, error)
   }
 
   handleTurnAborted(memberName: string): void {
+    if (this.isBlocked(memberName)) return
     this.turnState.clear(memberName)
     this.lifecycle.handleTurnAborted(memberName)
   }
 
   writeView(memberName: string, rawView: unknown): SwarmOverviewView {
     const member = this.board.member(memberName)
-    if (member === null) {
+    if (member === null || member.killed) {
       throw new Error(`no swarm member named ${JSON.stringify(memberName)}`)
+    }
+    if (isMemberBlockedAfterFinish(this.board, member)) {
+      throw new Error('the swarm is finished; reopen it with /swarmit before updating view.json')
     }
     const view = parseSwarmOverviewView(rawView)
     this.board.writeOverviewViewAtomic(view)

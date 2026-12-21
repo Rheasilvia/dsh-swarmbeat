@@ -260,7 +260,7 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
   }
 
   onSwarmFinished(): void {
-    this.composer.releaseCoordinatorRestriction()
+    this.composer.detachCoordinatorSurface()
   }
 
   onSwarmReopened(): void {
@@ -269,7 +269,7 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
 
   dispose(): void {
     this.disposed = true
-    this.composer.releaseCoordinatorRestriction()
+    this.composer.detachCoordinatorSurface()
     this.registry.disposeAll()
   }
 

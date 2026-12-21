@@ -82,6 +82,7 @@ export class DshAgentComposer {
   private coordinatorInitialized = false
   private coordinatorBoardToolsRegistered = false
   private coordinatorRestrictionDisposer: (() => void) | null = null
+  private readonly coordinatorSurfaceDisposers: Array<() => void> = []
 
   constructor(deps: DshAgentComposerDeps) {
     this.ctx = deps.ctx
@@ -102,15 +103,20 @@ export class DshAgentComposer {
     },
   ): void {
     if (this.coordinatorInitialized) return
-    this.coordinatorInitialized = true
     const runtime = this.requireRuntime()
     const tools = buildSwarmToolsForMember(runtime.executeTool, 'coordinator', {
       channels: this.isChannelsEnabled(),
       role: 'coordinator',
     })
-    this.registry.registerDisposer(rootAgent.ctx.tools.register(tools.swarm))
-    this.applyCoordinatorRestriction(rootAgent)
-    this.registerPromptSections(rootAgent, spec.baseSystemPrompt, spec.promptSections)
+    try {
+      this.coordinatorSurfaceDisposers.push(rootAgent.ctx.tools.register(tools.swarm))
+      this.applyCoordinatorRestriction(rootAgent)
+      this.registerPromptSections(rootAgent, spec.baseSystemPrompt, spec.promptSections)
+      this.coordinatorInitialized = true
+    } catch (error) {
+      this.detachCoordinatorSurface()
+      throw error
+    }
   }
 
   unlockCoordinatorBoardTools(rootAgent: Agent): void {
@@ -120,15 +126,44 @@ export class DshAgentComposer {
       channels: this.isChannelsEnabled(),
       role: 'coordinator',
     })
-    this.registry.registerDisposer(
-      rootAgent.ctx.tools.register(tools.post_message),
-      rootAgent.ctx.tools.register(tools.read_board),
-      rootAgent.ctx.tools.register(tools.swarm_wait),
-      ...(tools.stage_artifact !== undefined
-        ? [rootAgent.ctx.tools.register(tools.stage_artifact)]
-        : []),
-    )
-    this.coordinatorBoardToolsRegistered = true
+    const added: Array<() => void> = []
+    try {
+      for (const tool of [
+        tools.post_message,
+        tools.read_board,
+        tools.swarm_wait,
+        ...(tools.stage_artifact !== undefined ? [tools.stage_artifact] : []),
+      ]) {
+        const dispose = rootAgent.ctx.tools.register(tool)
+        added.push(dispose)
+        this.coordinatorSurfaceDisposers.push(dispose)
+      }
+      this.coordinatorBoardToolsRegistered = true
+    } catch (error) {
+      for (const dispose of added) {
+        const idx = this.coordinatorSurfaceDisposers.indexOf(dispose)
+        if (idx >= 0) this.coordinatorSurfaceDisposers.splice(idx, 1)
+        try {
+          dispose()
+        } catch {
+          continue
+        }
+      }
+      throw error
+    }
+  }
+
+  detachCoordinatorSurface(): void {
+    this.releaseCoordinatorRestriction()
+    for (const dispose of this.coordinatorSurfaceDisposers.splice(0)) {
+      try {
+        dispose()
+      } catch {
+        continue
+      }
+    }
+    this.coordinatorInitialized = false
+    this.coordinatorBoardToolsRegistered = false
   }
 
   applyCoordinatorRestriction(rootAgent: Agent): void {
@@ -282,7 +317,7 @@ export class DshAgentComposer {
     if (memberName !== undefined) {
       this.registry.registerMemberDisposer(memberName, ...disposers)
     } else {
-      this.registry.registerDisposer(...disposers)
+      this.coordinatorSurfaceDisposers.push(...disposers)
     }
   }
 }

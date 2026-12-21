@@ -10,6 +10,7 @@ import type {
 
 export interface DshAdapterRuntime {
   readonly channelsEnabled?: boolean
+  readonly isFinished?: () => boolean
   readonly resolveMember: (memberName: string) => SwarmMemberRecord | null
   readonly resolveMemberBySessionId?: (sessionId: string) => SwarmMemberRecord | null
   readonly assembleMemberPrompt: (target: SwarmPromptTarget) => SwarmMemberPrompt
