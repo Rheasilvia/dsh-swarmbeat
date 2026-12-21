@@ -2,7 +2,7 @@
   <img src="docs/brand/swarmbeat-banner.svg" width="720" alt="SwarmBeat">
 </p>
 <p align="center"><strong>多智能体并行协作，进展一目了然。</strong></p>
-<p align="center"><a href="README.md">English</a> · 简体中文 · <a href="#版本新特性">版本新特性</a> · <a href="#安装">安装</a> · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.2.1">v0.2.1</a></p>
+<p align="center"><a href="README.md">English</a> · 简体中文 · <a href="#版本新特性">版本新特性</a> · <a href="#安装">安装</a> · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.2.2">v0.2.2</a></p>
 
 https://github.com/user-attachments/assets/0bbba479-922d-4fee-983b-d16badf683a2
 
@@ -16,7 +16,17 @@ https://github.com/user-attachments/assets/0bbba479-922d-4fee-983b-d16badf683a2
 ## 版本新特性
 
 <details open>
-<summary><strong>v0.2.1：紧凑概览画廊、三层舞台浏览器与自动发现加固</strong></summary>
+<summary><strong>v0.2.2：权威实时舞台同步与协作结束隔离</strong></summary>
+
+- **舞台** 清单、HTTP 快照与 SSE 流现已携带持久化单调递增的 `stageVersion`，由 `BoardSyncStore` 权威替换状态，已删除的产物会立即移除而不再因并集合并残留（[ADR-0029](docs/adr/0029-authoritative-stage-version-and-live-only-artifacts.md)）。
+- 加载与刷新时自动裁剪 `inherit` 及活跃 `share`/`branch` 工作区中已删除的文件，移除未合入且已释放的隔离工作区条目，**概览 Reel** 不再回填未关联帧，并扩展中英文缓存与临时目录被动过滤规则。
+- 在 `agent/created` 拦截外部 DSH 子代理恢复：实时与重启后均永久禁止唤醒 `killed` 成员和已结束看板成员（含离线多层嵌套助手），同时保留 SwarmBeat 内部 `narrator` 的结算窗口（[ADR-0030](docs/adr/0030-post-finish-swarm-isolation-and-member-resume-guard.md)）。
+- `[done]` 时对称卸载协调者 Swarm 工具、协议提示词与内置工具限制并在 `/swarmit` 重开时完整恢复；补充内核 `board.finished` 冻结防御、结束后配额错误透传，并在只读投影中将历史脏已完成看板成员归一化为 `stopped`。
+
+</details>
+
+<details>
+<summary><strong>v0.2.1：紧凑概览画廊、三层舞台浏览器与自动发现加固（5 张）</strong></summary>
 
 - **概览**将平铺文本列表改为可折叠的单行 **Reel** 画廊（宽屏 `5` 槽、窄屏 `2` 槽）：按最新优先展示显式交付物，无显式交付物时按父目录轮询补齐代表帧，使用懒加载 `16:10` 缩略图与简洁兜底卡片，仅在总数超出槽位时显示自适应 `+N` 尾卡。
 - **舞台**升级为三层浏览结构：可折叠左侧目录栏（支持「全部 / 已交付」、关键词搜索、类型筛选、默认折叠目录、分页加载及窄屏带 `×` 关闭按钮的浮层抽屉），顶栏展示面包屑、`index / total` 与 `‹ ›` 步进切换，底部仅在同目录有多个产物时停靠同排序的兄弟缩略图条。
@@ -28,10 +38,6 @@ https://github.com/user-attachments/assets/0bbba479-922d-4fee-983b-d16badf683a2
   <a href="docs/images/releases/v0.2.1/stage-showcase.webp"><img src="docs/images/releases/v0.2.1/stage-showcase.webp" width="100%" alt="紧凑概览画廊、宽屏三层舞台浏览器与兄弟缩略图条、已交付筛选与缺失提示、窄屏抽屉以及画中画搜索切换器"></a>
 </p>
 <p align="center"><em>依次演示：紧凑概览画廊、宽屏舞台浏览器与兄弟条、已交付筛选、窄屏抽屉以及画中画分组搜索切换器。</em></p>
-
-<details>
-<summary>更多 v0.2.1 截图：概览画廊、舞台浏览器、已交付筛选与画中画切换器（4 张）</summary>
-
 <p align="center">
   <a href="docs/images/releases/v0.2.1/reel-overview-shelf.png"><img src="docs/images/releases/v0.2.1/reel-overview-shelf.png" width="48%" alt="概览页中的单行紧凑 Reel 画廊与自适应 +84 尾卡"></a>
   <a href="docs/images/releases/v0.2.1/stage-browser-wide.png"><img src="docs/images/releases/v0.2.1/stage-browser-wide.png" width="48%" alt="宽屏三层舞台浏览器：左侧目录栏、面包屑顶栏、预览画布与底部兄弟缩略图条"></a>
@@ -40,8 +46,6 @@ https://github.com/user-attachments/assets/0bbba479-922d-4fee-983b-d16badf683a2
   <a href="docs/images/releases/v0.2.1/stage-delivered-filter.png"><img src="docs/images/releases/v0.2.1/stage-delivered-filter.png" width="48%" alt="筛选至已交付视图，展示全部 6 项显式交付物以及缺失文件提示"></a>
   <a href="docs/images/releases/v0.2.1/stage-pip-switcher.png"><img src="docs/images/releases/v0.2.1/stage-pip-switcher.png" width="48%" alt="紧凑画中画窗口及展开的可搜索、可筛选、按目录分组的切换器弹窗"></a>
 </p>
-
-</details>
 
 </details>
 
@@ -88,7 +92,7 @@ https://github.com/user-attachments/assets/0bbba479-922d-4fee-983b-d16badf683a2
 <details>
 <summary>测试覆盖和非 GUI 配置档案（6 组）</summary>
 
-Linux x64 开发测试使用本机脚本化模型，覆盖协作、重启、重开和卸载。桌面端采用从源码构建的 Electron 应用。发行包在 macOS、Windows 和 Linux 上的结果见[发行说明](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.2.1)。桌面端测试仅覆盖开发构建，未验证官方安装程序。
+Linux x64 开发测试使用本机脚本化模型，覆盖协作、重启、重开和卸载。桌面端采用从源码构建的 Electron 应用。发行包在 macOS、Windows 和 Linux 上的结果见[发行说明](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.2.2)。桌面端测试仅覆盖开发构建，未验证官方安装程序。
 
 `headless`、`acp`、`sdk`、`sdk-minimal`、`sdk-preset` 和仅含基础服务的自定义配置档案均在 `0.3.0-rc.4` 通过安装、核心加载和卸载检查（共 6 组非 GUI 检查）。这些检查未启动协作，文本通道可能把 `/swarmit` 直接发给模型。[查看服务矩阵](docs/profile-matrix.md)。
 
@@ -115,7 +119,7 @@ Linux x64 开发测试使用本机脚本化模型，覆盖协作、重启、重�
 3. 核对 `dsh-swarmbeat` 和版本后，选择「立即启用」。
 4. 如有提示，重启应用。`desktop` 与 Web 使用独立的配置档案。
 
-> 新版本发布后 24 小时内，pnpm 的发布时长限制可能跳过未指定版本的安装；此时请显式使用 `dsh-swarmbeat@0.2.1`。
+> 新版本发布后 24 小时内，pnpm 的发布时长限制可能跳过未指定版本的安装；此时请显式使用 `dsh-swarmbeat@0.2.2`。
 
 ### CLI 安装（Web 与 Desktop）
 
@@ -139,19 +143,19 @@ dsh plugin --profile desktop add dsh-swarmbeat
 <details>
 <summary>通过 GitHub Release 压缩包安装（.tgz + SHA-256）</summary>
 
-将 [dsh-swarmbeat-0.2.1.tgz](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.2.1/dsh-swarmbeat-0.2.1.tgz) 和 [dsh-swarmbeat-0.2.1.tgz.sha256](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.2.1/dsh-swarmbeat-0.2.1.tgz.sha256) 下载到同一目录。`.tgz` 是可直接安装的插件包。GitHub 自动生成的源码压缩包需要先构建。
+将 [dsh-swarmbeat-0.2.2.tgz](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.2.2/dsh-swarmbeat-0.2.2.tgz) 和 [dsh-swarmbeat-0.2.2.tgz.sha256](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.2.2/dsh-swarmbeat-0.2.2.tgz.sha256) 下载到同一目录。`.tgz` 是可直接安装的插件包。GitHub 自动生成的源码压缩包需要先构建。
 
 安装前先在下载目录核对校验值。macOS 或装有 `shasum` 的 Linux 可运行下方命令，确认显示 `OK`。
 
 ```sh
-shasum -a 256 -c dsh-swarmbeat-0.2.1.tgz.sha256
-ARCHIVE="$PWD/dsh-swarmbeat-0.2.1.tgz"
+shasum -a 256 -c dsh-swarmbeat-0.2.2.tgz.sha256
+ARCHIVE="$PWD/dsh-swarmbeat-0.2.2.tgz"
 ```
 
 Windows 用户请在 PowerShell 中执行以下命令。确认没有报错后再安装。
 
 ```powershell
-$ARCHIVE = (Resolve-Path .\dsh-swarmbeat-0.2.1.tgz).Path
+$ARCHIVE = (Resolve-Path .\dsh-swarmbeat-0.2.2.tgz).Path
 $expected = (Get-Content "$ARCHIVE.sha256" -Raw).Split(' ')[0]
 if ((Get-FileHash $ARCHIVE -Algorithm SHA256).Hash -ne $expected) { throw 'SHA-256 mismatch' }
 ```
@@ -178,7 +182,7 @@ pnpm install --frozen-lockfile --ignore-scripts
 pnpm run build
 pack_dir="$(mktemp -d)"
 pnpm pack --ignore-scripts --pack-destination "$pack_dir"
-ARCHIVE="$pack_dir/dsh-swarmbeat-0.2.1.tgz"
+ARCHIVE="$pack_dir/dsh-swarmbeat-0.2.2.tgz"
 printf '%s\n' "$ARCHIVE"
 ```
 
@@ -250,7 +254,7 @@ printf '%s\n' "$ARCHIVE"
 
 - 找不到命令：核对版本、配置档案和插件状态，确认在根会话中，重启后再查看斜杠菜单。旧的 `/agy-swarm` 与已废弃的 `/beat` 徽标仍可打开历史记录；新任务请使用 `/swarmit`。
 - 看不到面板：确认首名工作者已经启动且本轮协作尚未完成。查看历史时点击命令徽标；同步失败可点击「重试」或重新加载客户端。
-- 安装失败：确认宿主能访问 npm 仓库（或读取本地压缩包）。新版本发布后 24 小时内请显式指定 `dsh-swarmbeat@0.2.1`。若桌面端提示尚未初始化，先打开一次应用再完全退出，并检查 CLI 来源。详见[安装来源与构建要求](docs/agents/install-sources.md)。
+- 安装失败：确认宿主能访问 npm 仓库（或读取本地压缩包）。新版本发布后 24 小时内请显式指定 `dsh-swarmbeat@0.2.2`。若桌面端提示尚未初始化，先打开一次应用再完全退出，并检查 CLI 来源。详见[安装来源与构建要求](docs/agents/install-sources.md)。
 
 临时停用可在「插件」里关闭 SwarmBeat。要移除插件，在目标配置档案中选择「卸载」。也可以先停止 Web 或完全退出 Desktop，只运行对应的一条 CLI 命令。重启后确认可以正常对话，且命令已消失。
 

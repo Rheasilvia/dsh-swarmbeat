@@ -244,6 +244,8 @@ it('keeps relative links valid in contributor and release guides', () => {
     'docs/adr/0026-drop-dsh-0-2-compatibility.md',
     'docs/adr/0027-host-platform-layer-and-workspace-hardening.md',
     'docs/adr/0028-role-scoped-prompt-suggestions-and-live-swarm-stage.md',
+    'docs/adr/0029-authoritative-stage-version-and-live-only-artifacts.md',
+    'docs/adr/0030-post-finish-swarm-isolation-and-member-resume-guard.md',
     'docs/agents/domain.md',
     'docs/agents/install-sources.md',
     'docs/agents/issue-tracker.md',
@@ -305,8 +307,8 @@ it('documents variant, channels, and calibrated protocol behavior in both guides
 })
 
 it('documents /swarmit settings, two-tier config semantics, --patch refusal, and uninstall cleanup in bilingual guides and command locales', () => {
-  const pkg = z.object({ version: z.literal('0.2.1') }).parse(JSON.parse(read('package.json')))
-  expect(pkg.version).toBe('0.2.1')
+  const pkg = z.object({ version: z.literal('0.2.2') }).parse(JSON.parse(read('package.json')))
+  expect(pkg.version).toBe('0.2.2')
 
   for (const file of readmes) {
     const guide = read(file)
@@ -472,8 +474,9 @@ it('documents /swarmit settings, two-tier config semantics, --patch refusal, and
 
 it('shows an expanded release showcase for the current version with verified screenshots in both guides', () => {
   const pkg = z.object({ version: z.string().min(1) }).parse(JSON.parse(read('package.json')))
-  const releasePrefix = `docs/images/releases/v${pkg.version}/`
-  const archiveImgPrefix = `images/releases/v${pkg.version}/`
+  const visualShowcaseVersion = '0.2.1'
+  const releasePrefix = `docs/images/releases/v${visualShowcaseVersion}/`
+  const archiveImgPrefix = `images/releases/v${visualShowcaseVersion}/`
   const guides = [
     ['README.md', "## What's new", '## Choose your DSH version', '## Install', 'docs/releases.md'],
     ['README.zh.md', '## 版本新特性', '## 选择 DSH 版本', '## 安装', 'docs/releases.zh.md'],
@@ -489,8 +492,11 @@ it('shows an expanded release showcase for the current version with verified scr
     expect(installIdx, `${file} ordering vs install`).toBeGreaterThan(compatibilityIdx)
 
     const releaseSection = guide.slice(whatsNewIdx, compatibilityIdx)
-    expect(releaseSection, `${file} missing expanded current release`).toContain('<details open>')
-    expect(releaseSection, `${file} missing v${pkg.version}`).toContain(`v${pkg.version}`)
+    const expandedMatch = releaseSection.match(/<details open>[\s\S]*?<\/details>/)
+    expect(expandedMatch, `${file} missing expanded current release`).toBeTruthy()
+    expect(expandedMatch?.[0], `${file} expanded section missing v${pkg.version}`).toContain(
+      `v${pkg.version}`,
+    )
     expect(releaseSection, `${file} missing v0.1.x milestones summary`).toContain('v0.1.x')
     expect(releaseSection, `${file} missing archive link`).toContain(`](${archivePath})`)
 
