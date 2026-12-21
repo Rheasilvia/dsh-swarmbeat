@@ -11722,4 +11722,245 @@ describe('host package', () => {
     expect(root.restrictions).toHaveLength(1)
     expect(mock.agents.get(root.agent.id)?.tools.size).toBe(SWARM_TOOL_NAMES.length)
   })
+
+  it('isolates post-finish teardown and resume guard from concurrent active swarms and ordinary root sessions', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-concurrent-iso-'))
+    const ws = join(dir, 'ws')
+    const dataDir = join(dir, 'data')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(dir)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, ws)
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir,
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootA = mock.createMockAgent('root-concurrent-a')
+    const rootB = mock.createMockAgent('root-concurrent-b')
+    const rootC = mock.createMockAgent('root-concurrent-ordinary')
+
+    const makeExec = (handle: MockAgentHandle) =>
+      ({
+        agent: handle.agent,
+        signal: new AbortController().signal,
+        concludeTurn: vi.fn(),
+      }) as unknown as ToolRunContext
+    const emitRunning = (handle: MockAgentHandle) => {
+      for (const listener of handle.statusListeners) {
+        listener({ agent: handle.agent, status: 'running' })
+      }
+    }
+    const emitTurnEnd = (handle: MockAgentHandle, turn: number) => {
+      const event = {
+        type: 'turn/end',
+        data: { turn, reason: { kind: 'completed' } },
+      } as unknown as SessionEvent
+      for (const listener of handle.sessionEventListeners) {
+        listener(handle.agent.session, event)
+      }
+    }
+    const findChildByParent = (parentId: string, existingIds: ReadonlySet<string>): string => {
+      const found = [...mock.agents.entries()].find(
+        ([id, handle]) =>
+          !existingIds.has(id) && handle.agent.session.header.parentSession === parentId,
+      )
+      expect(found).toBeDefined()
+      return found![0]
+    }
+    const startSwarm = async (handle: MockAgentHandle, commandId: string, goal: string) => {
+      const result = await mock.commands.get('swarmit')!.handler({
+        commandId: CommandId(commandId),
+        agent: handle.agent,
+        rawInput: goal,
+        attachments: [],
+        signal: new AbortController().signal,
+      } as CommandInvocation)
+      expect(result).toMatchObject({ kind: 'success' })
+    }
+
+    const expectedSwarmTools = [
+      'post_message',
+      'read_board',
+      'stage_artifact',
+      'swarm',
+      'swarm_wait',
+    ]
+    const execA = makeExec(rootA)
+    const execB = makeExec(rootB)
+
+    await startSwarm(rootA, 'cmd-conc-a', 'round A')
+    await startSwarm(rootB, 'cmd-conc-b', 'round B')
+
+    emitRunning(rootA)
+    const idsBeforeAliceA = new Set(mock.agents.keys())
+    const addAliceAResult = await rootA.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: 'alice', brief: 'Slice A' }, execA)
+    expect(addAliceAResult).toMatchObject({ ok: true })
+    const aliceAId = findChildByParent(rootA.agent.id, idsBeforeAliceA)
+    emitTurnEnd(rootA, 1)
+    emitRunning(rootA)
+
+    emitRunning(rootB)
+    const idsBeforeAliceB = new Set(mock.agents.keys())
+    const addAliceBResult = await rootB.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: 'alice', brief: 'Slice B' }, execB)
+    expect(addAliceBResult).toMatchObject({ ok: true })
+    const aliceBId = findChildByParent(rootB.agent.id, idsBeforeAliceB)
+    emitTurnEnd(rootB, 1)
+    emitRunning(rootB)
+
+    expect(aliceAId).not.toBe(aliceBId)
+
+    const agentsSvc = ctx.reflect.get('agents') as {
+      resume: (opts: { readonly resumeSessionId: SessionId }) => Promise<{
+        readonly agent: Agent
+        readonly dispose: () => Promise<void>
+      }>
+    }
+    const subagentsSvc = ctx.reflect.get('subagents') as {
+      startActivation: (spec: SubagentActivationSpec) => Promise<{
+        readonly childId: SessionId
+        readonly dispose: () => Promise<void>
+      }>
+    }
+    const ordinaryChild = await subagentsSvc.startActivation({
+      provider: 'spawn',
+      delivery: 'caller',
+      name: 'c-helper',
+      label: 'c-helper',
+      parent: rootC.agent,
+      cwd: ws,
+      prompt: [{ type: 'text', text: 'ordinary task 1' }],
+      agentOptions: { provider: 'mock', model: 'mock-fast' },
+      signal: new AbortController().signal,
+    } as SubagentActivationSpec)
+    const ordinaryChildId = ordinaryChild.childId
+
+    for (const rootHandle of [rootA, rootB]) {
+      expect([...rootHandle.tools.keys()].sort()).toEqual(expectedSwarmTools)
+      expect(rootHandle.restrictions).toHaveLength(1)
+      expect(rootHandle.promptSections.has('agy-swarm:protocol')).toBe(true)
+    }
+    const aliceAHandle = mock.agents.get(aliceAId)!
+    const aliceBHandle = mock.agents.get(aliceBId)!
+    for (const workerHandle of [aliceAHandle, aliceBHandle]) {
+      expect(workerHandle.tools.has('read_board')).toBe(true)
+      expect(workerHandle.tools.has('post_message')).toBe(true)
+      expect(workerHandle.tools.has('swarm_wait')).toBe(true)
+      expect(workerHandle.tools.has('swarm')).toBe(true)
+    }
+    expect(rootC.tools.size).toBe(0)
+    expect(rootC.restrictions).toHaveLength(0)
+    expect(rootC.promptSections.size).toBe(0)
+    expect(mock.agents.get(ordinaryChildId)?.tools.size).toBe(0)
+
+    const finishAResult = await rootA.tools
+      .get('post_message')!
+      .execute({ text: '[done] Swarm A complete' }, execA)
+    expect(finishAResult).toMatchObject({ ok: true })
+
+    expect([...rootA.tools.keys()]).toEqual([])
+    expect(rootA.restrictions).toHaveLength(0)
+    expect(rootA.promptSections.size).toBe(0)
+    expect(mock.agents.get(aliceAId)).toBeUndefined()
+
+    let aliceAResumeError: unknown
+    try {
+      await agentsSvc.resume({ resumeSessionId: aliceAId as SessionId })
+    } catch (error) {
+      aliceAResumeError = error
+    }
+    expect(aliceAResumeError).toBeInstanceOf(SubagentError)
+    expect((aliceAResumeError as SubagentError).code).toBe('NOT_RESUMABLE')
+    expect((aliceAResumeError as SubagentError).message).toMatch(
+      /finished SwarmBeat board.*\/swarmit/i,
+    )
+
+    const freshUnderA = await subagentsSvc.startActivation({
+      provider: 'spawn',
+      delivery: 'caller',
+      name: 'a-followup-helper',
+      label: 'a-followup-helper',
+      parent: rootA.agent,
+      cwd: ws,
+      prompt: [{ type: 'text', text: 'post-finish ordinary helper' }],
+      agentOptions: { provider: 'mock', model: 'mock-fast' },
+      signal: new AbortController().signal,
+    } as SubagentActivationSpec)
+    expect(freshUnderA.childId).toBeTruthy()
+    expect(mock.agents.get(freshUnderA.childId)?.tools.size).toBe(0)
+
+    expect([...rootB.tools.keys()].sort()).toEqual(expectedSwarmTools)
+    expect(rootB.restrictions).toHaveLength(1)
+    expect(rootB.promptSections.has('agy-swarm:protocol')).toBe(true)
+
+    const liveAliceB = mock.agents.get(aliceBId)!
+    expect(liveAliceB.tools.has('read_board')).toBe(true)
+    expect(liveAliceB.tools.has('post_message')).toBe(true)
+    expect(liveAliceB.tools.has('swarm_wait')).toBe(true)
+    expect(liveAliceB.tools.has('swarm')).toBe(true)
+    expect(liveAliceB.restrictions).toHaveLength(1)
+
+    await expect(
+      rootB.tools.get('post_message')!.execute({ text: '@alice deliver slice B' }, execB),
+    ).resolves.toMatchObject({ ok: true })
+    const execAliceB = makeExec(liveAliceB)
+    await expect(
+      liveAliceB.tools.get('read_board')!.execute({ since: 0 }, execAliceB),
+    ).resolves.toMatchObject({ ok: true })
+    await expect(
+      liveAliceB.tools
+        .get('post_message')!
+        .execute({ text: '@coordinator Slice B ready' }, execAliceB),
+    ).resolves.toMatchObject({ ok: true })
+
+    const idsBeforeBobB = new Set(mock.agents.keys())
+    await expect(
+      rootB.tools
+        .get('swarm')!
+        .execute({ action: 'add', name: 'bob', brief: 'Verify slice B' }, execB),
+    ).resolves.toMatchObject({ ok: true })
+    const bobBId = findChildByParent(rootB.agent.id, idsBeforeBobB)
+    expect(mock.agents.get(bobBId)?.tools.has('read_board')).toBe(true)
+
+    await expect(
+      rootB.tools.get('post_message')!.execute({ text: '[done] Swarm B complete' }, execB),
+    ).resolves.toMatchObject({ ok: true })
+    expect([...rootB.tools.keys()]).toEqual([])
+    expect(rootB.restrictions).toHaveLength(0)
+    expect(rootB.promptSections.size).toBe(0)
+
+    expect(rootC.tools.size).toBe(0)
+    expect(rootC.restrictions).toHaveLength(0)
+    expect(rootC.promptSections.size).toBe(0)
+    const ordinaryChild2 = await subagentsSvc.startActivation({
+      provider: 'spawn',
+      delivery: 'caller',
+      name: 'c-helper-2',
+      label: 'c-helper-2',
+      parent: rootC.agent,
+      cwd: ws,
+      prompt: [{ type: 'text', text: 'ordinary task 2' }],
+      agentOptions: { provider: 'mock', model: 'mock-fast' },
+      signal: new AbortController().signal,
+    } as SubagentActivationSpec)
+    expect(ordinaryChild2.childId).toBeTruthy()
+    expect(mock.agents.get(ordinaryChild2.childId)?.tools.size).toBe(0)
+
+    await ordinaryChild.dispose()
+    expect(mock.agents.get(ordinaryChildId)).toBeUndefined()
+    const resumedOrdinary = await agentsSvc.resume({ resumeSessionId: ordinaryChildId })
+    expect(resumedOrdinary.agent.id).toBe(ordinaryChildId)
+    expect(mock.agents.get(ordinaryChildId)?.tools.size).toBe(0)
+    await resumedOrdinary.dispose()
+  })
 })
