@@ -374,11 +374,8 @@ export class TurnStateTracker {
   ): StopCheckResult {
     if (this.hasSelfModelSwitch(memberName)) return { allow: true }
     const member = deps.board.member(memberName)
-    if (
-      member !== null &&
-      getRoleCapabilities(member).requiresBoardToolUnlock &&
-      !member.boardToolsUnlocked
-    ) {
+    if (member === null || isMemberWakeBlocked(member, deps.board.finished)) return { allow: true }
+    if (getRoleCapabilities(member).requiresBoardToolUnlock && !member.boardToolsUnlocked) {
       return { allow: true }
     }
     const wakeGuard = deps.wake.checkStop(memberName)
@@ -386,12 +383,10 @@ export class TurnStateTracker {
       this.clearDeferredPark(memberName)
       return wakeGuard
     }
-    if (member !== null) {
-      const note = this.consumeUnaddressedPostWarning(deps.board, member)
-      if (note !== null) {
-        this.clearDeferredPark(memberName)
-        return { allow: false, unread: [], note, reason: 'unaddressed_post' }
-      }
+    const note = this.consumeUnaddressedPostWarning(deps.board, member)
+    if (note !== null) {
+      this.clearDeferredPark(memberName)
+      return { allow: false, unread: [], note, reason: 'unaddressed_post' }
     }
     return { allow: true }
   }

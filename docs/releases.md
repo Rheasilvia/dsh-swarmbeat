@@ -6,6 +6,15 @@
 
 Release notes, ADRs, and screenshots for SwarmBeat versions. See [README](../README.md) for setup and usage.
 
+## v0.2.2
+
+[GitHub Release `v0.2.2`](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.2.2) · [ADR-0029](adr/0029-authoritative-stage-version-and-live-only-artifacts.md) · [ADR-0030](adr/0030-post-finish-swarm-isolation-and-member-resume-guard.md)
+
+- Added persisted monotonic `stageVersion` across **Stage** manifests, HTTP snapshots, and SSE streams with authoritative client replacement in `BoardSyncStore`, so deleted artifacts disappear instead of lingering through union merges while preserving legacy fallback when neither snapshot carries `stageVersion`.
+- Enforced live-only **Stage** artifacts: pruned missing files across `inherit` and live `share`/`branch` workspaces on load/refresh, removed unmerged released isolated workspace entries, stopped Overview **Reel** from backfilling unlinked frames, and expanded Chinese and English passive cache/temporary directory filters.
+- Added an external DSH subagent resume guard in `agent/created` that permanently blocks `killed` members and finished board members live and after restart (including offline nested helpers resolved via `sessionPersistence` ancestor lookup), while keeping SwarmBeat's internal `narrator` settle window working.
+- Made coordinator teardown symmetric on `[done]` by unloading coordinator Swarm tools, protocol prompt sections, and built-in tool restrictions (restored cleanly on `/swarmit` reopen), added kernel `board.finished` freeze defense-in-depth with post-finish quota error pass-through, and normalized dirty historical finished boards to `stopped` on read-only projections without mutating disk files.
+
 ## v0.2.1
 
 [GitHub Release `v0.2.1`](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.2.1) · [Spec](specs/reel-stage-ux.md) · [ADR-0028](adr/0028-role-scoped-prompt-suggestions-and-live-swarm-stage.md)

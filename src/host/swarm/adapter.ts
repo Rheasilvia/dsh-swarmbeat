@@ -131,6 +131,7 @@ export interface SwarmAgentAdapter {
   listModels(): Promise<readonly SwarmModelDescriptor[]> | readonly SwarmModelDescriptor[]
   startMonitorTimer(name: string, intervalMs: number, onTick: () => void): void
   stopMonitorTimer(name: string): void
+  snapshotLiveMemberStates?(): ReadonlyMap<string, 'idle' | 'running'>
   onBoardToolsUnlocked?(member: SwarmMemberRecord): void
   onStateChanged?(snapshot: SwarmProjectionSnapshot): void
   onSwarmFinished?(): Promise<void> | void

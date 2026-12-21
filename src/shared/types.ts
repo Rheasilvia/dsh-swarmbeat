@@ -277,5 +277,6 @@ export interface StageArtifactView {
 export interface StageSnapshot {
   readonly swarmId: string
   readonly head: number
+  readonly stageVersion?: number | undefined
   readonly artifacts: readonly StageArtifactView[]
 }

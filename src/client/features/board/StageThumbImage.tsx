@@ -57,9 +57,7 @@ export function StageThumbImage({
   const [fetched, setFetched] = useState<FetchThumbState | null>(null)
 
   const kind: StageArtifactView['kind'] = artifact?.kind ?? fallbackKind ?? 'image'
-  const isMissing = artifact?.fileMissing === true
-  const isReleased = artifact?.workspaceReleased === true
-  const canLoadImage = !isMissing && !isReleased && isImageArtifact(artifact)
+  const canLoadImage = isImageArtifact(artifact)
   const contentUrl =
     canLoadImage && artifact !== undefined
       ? buildStageContentUrl({ swarmId, artifactId: artifact.id, revision: artifact.revision })
@@ -143,8 +141,8 @@ export function StageThumbImage({
   const iconClass = size === 'mini' ? undefined : size === 'strip' ? css['iStrip'] : css['iCard']
   const showLabel = size !== 'mini'
 
-  const effectiveMissing = isMissing || activeFetched?.errorKind === 'missing'
-  const effectiveReleased = isReleased || activeFetched?.errorKind === 'released'
+  const effectiveMissing = activeFetched?.errorKind === 'missing'
+  const effectiveReleased = activeFetched?.errorKind === 'released'
   const mutedFallback = effectiveMissing || effectiveReleased || activeFetched?.status === 'error'
   const labelText = effectiveMissing
     ? t('overview.reelThumbMissing')

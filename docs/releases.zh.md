@@ -6,6 +6,15 @@
 
 按版本倒序记录 SwarmBeat 的主要改动、ADR 和界面截图。安装与用法见 [中文指南](../README.zh.md)。
 
+## v0.2.2
+
+[GitHub Release `v0.2.2`](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.2.2) · [ADR-0029](adr/0029-authoritative-stage-version-and-live-only-artifacts.md) · [ADR-0030](adr/0030-post-finish-swarm-isolation-and-member-resume-guard.md)
+
+- 为 **舞台** 清单、HTTP 快照与 SSE 流引入持久化的单调递增 `stageVersion`，并在客户端 `BoardSyncStore` 采用权威替换语义，避免已删除产物因并集合并残留（仅在双方均缺失 `stageVersion` 时保留旧版兼容回退）。
+- 强制仅保留实时存在的 **舞台** 产物：加载与刷新时裁剪 `inherit` 及活跃 `share`/`branch` 工作区中已删除的文件，移除未合入且已释放的隔离工作区条目，停止 **概览** Reel 回填未关联帧，并扩展中英文缓存与临时目录被动过滤规则。
+- 在 `agent/created` 增加外部 DSH 子代理恢复拦截：实时与重启后均永久阻止 `killed` 成员及已结束看板成员被外部唤醒（含通过 `sessionPersistence` 逐级回溯离线多层嵌套助手），同时保留 SwarmBeat 内部 `narrator` 的收尾结算窗口。
+- 在 `[done]` 时对称卸载协调者 Swarm 工具、协议提示词与内置工具限制，并在 `/swarmit` 重开时完整恢复；补充内核 `board.finished` 冻结防御与结束后配额错误透传，并在只读投影中将历史脏 `finished: true` 看板成员归一化为 `stopped`（不改写磁盘记录）。
+
 ## v0.2.1
 
 [GitHub Release `v0.2.1`](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.2.1) · [规格说明](specs/reel-stage-ux.md) · [ADR-0028](adr/0028-role-scoped-prompt-suggestions-and-live-swarm-stage.md)

@@ -117,8 +117,7 @@
   gap: 5px;
 }
 
-.title,
-.static {
+.title {
   font-size: 12px;
   font-weight: 600;
   line-height: 1.35;

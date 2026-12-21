@@ -566,7 +566,19 @@ describe('dsh-swarmbeat end-to-end integration', () => {
       .fetch(new Request('http://localhost/api/agy-swarm/snapshot', { method: 'POST', body: '{}' }))
     expect(writeAttempt.status).toBe(405)
 
-    await coordSwarm.execute({ action: 'kill', name: 'alpha' }, rootExec)
+    expect(rootAgent.tools.has('swarm')).toBe(false)
+    await expect(coordSwarm.execute({ action: 'kill', name: 'alpha' }, rootExec)).rejects.toThrow(
+      /finished.*\/swarmit/i,
+    )
+    const reopenRes = await harness.commands.get('swarmit')!.handler({
+      commandId: 'cmd-e2e-reopen' as never,
+      agent: rootAgent.agent,
+      rawInput: 'cleanup alpha',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+    expect(reopenRes.kind).toBe('success')
+    await rootAgent.tools.get('swarm')!.execute({ action: 'kill', name: 'alpha' }, rootExec)
     expect(existsSync(alphaSharedFile)).toBe(false)
 
     const swarmDir = join(dataDir, 'e2e-root')

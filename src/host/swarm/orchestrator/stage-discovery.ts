@@ -68,6 +68,7 @@ export class StageDiscoveryCoordinator {
 
   start(): void {
     if (this.closed || this.isClosed() || this.board.finished) return
+    this.refreshStageFromDisk()
     this.reconcileOverviewFromDisk()
     try {
       this.watcher.startAllActive()
@@ -110,8 +111,9 @@ export class StageDiscoveryCoordinator {
   }
 
   onSwarmFinished(): void {
-    this.reconcileOverviewFromDisk()
     this.watcher.stopAll()
+    this.refreshStageFromDisk()
+    this.reconcileOverviewFromDisk()
   }
 
   close(): void {
@@ -119,6 +121,15 @@ export class StageDiscoveryCoordinator {
     this.unsubPost()
     this.unsubStage()
     this.watcher.close()
+  }
+
+  private refreshStageFromDisk(): void {
+    if (this.closed || this.isClosed()) return
+    try {
+      this.board.refreshStageReleaseState()
+    } catch (error: unknown) {
+      this.logWarn('stage discovery disk refresh failed', error)
+    }
   }
 
   private reconcileOverviewFromDisk(): void {

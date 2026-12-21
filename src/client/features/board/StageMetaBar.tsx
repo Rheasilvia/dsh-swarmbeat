@@ -41,9 +41,8 @@ export function StageMetaBar({
   onRefresh,
   onReferenceArtifact,
 }: StageMetaBarProps) {
-  const unavailable = active.workspaceReleased || active.fileMissing === true
-  const canRefresh = !unavailable && active.kind !== 'audio' && active.kind !== 'video'
-  const canCite = onReferenceArtifact !== undefined && !unavailable
+  const canRefresh = active.kind !== 'audio' && active.kind !== 'video'
+  const canCite = onReferenceArtifact !== undefined
   const downloadHref = buildStageContentUrl({
     swarmId,
     artifactId: active.id,
@@ -59,14 +58,6 @@ export function StageMetaBar({
           <span className={cx(primitives['pill'], primitives['tabular'], css['compactBadge'])}>
             {formatStageRevision(active.revision)}
           </span>
-          {active.fileMissing === true ? (
-            <span
-              data-testid="swarm-stage-missing-badge"
-              className={cx(primitives['pill'], css['compactBadge'])}
-            >
-              {t('stage.missingBadge')}
-            </span>
-          ) : null}
           {active.source === 'refresh' ? (
             <span className={cx(primitives['pill'], css['compactBadge'])}>
               {t('stage.updated')}
@@ -109,7 +100,7 @@ export function StageMetaBar({
               ↻
             </button>
           ) : null}
-          {safeUrl !== null && !unavailable ? (
+          {safeUrl !== null ? (
             <a
               href={safeUrl}
               target="_blank"
@@ -121,7 +112,7 @@ export function StageMetaBar({
               ↗
             </a>
           ) : null}
-          {active.kind !== 'localhost' && !unavailable ? (
+          {active.kind !== 'localhost' ? (
             <a
               href={downloadHref}
               download={downloadName}
@@ -169,14 +160,6 @@ export function StageMetaBar({
         <span className={cx(primitives['pill'], primitives['tabular'], overviewCss['metaTag'])}>
           {formatStageRevision(active.revision)}
         </span>
-        {active.fileMissing === true ? (
-          <span
-            data-testid="swarm-stage-missing-badge"
-            className={cx(primitives['pill'], overviewCss['metaTag'])}
-          >
-            {t('stage.missingBadge')}
-          </span>
-        ) : null}
         {active.source === 'refresh' ? (
           <span className={cx(primitives['pill'], overviewCss['metaTag'])}>
             {t('stage.updated')}
@@ -224,7 +207,7 @@ export function StageMetaBar({
             {t('stage.refresh')}
           </button>
         ) : null}
-        {safeUrl !== null && !unavailable ? (
+        {safeUrl !== null ? (
           <a
             href={safeUrl}
             target="_blank"
@@ -234,7 +217,7 @@ export function StageMetaBar({
             {t('stage.openExternal')}
           </a>
         ) : null}
-        {active.kind !== 'localhost' && !unavailable ? (
+        {active.kind !== 'localhost' ? (
           <a href={downloadHref} download={downloadName} className={cx(pillBtn, css['actionLink'])}>
             {t('stage.download')}
           </a>

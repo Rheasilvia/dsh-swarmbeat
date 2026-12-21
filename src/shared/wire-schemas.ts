@@ -319,6 +319,7 @@ export const StageArtifactViewSchema: z.ZodType<StageArtifactView> = z.object({
 export const StageSnapshotSchema: z.ZodType<StageSnapshot> = z.object({
   swarmId: z.string(),
   head: z.number().int().min(0),
+  stageVersion: z.number().int().min(0).optional(),
   artifacts: z.array(StageArtifactViewSchema),
 })
 

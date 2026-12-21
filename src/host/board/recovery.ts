@@ -3,9 +3,12 @@ import { join } from 'node:path'
 import {
   applyMemberLifecycleTransition,
   deriveMemberState,
+  getRoleCapabilities,
   isCoordinatorMember,
+  normalizeLegacyMemberRole,
   type MemberLifecyclePatch,
   type MemberLifecycleTransition,
+  type SwarmMemberRole,
 } from '@shared'
 import { nowIso, readJson } from './fs-store.ts'
 import type { MutableMemberRecord, PersistedSwarmStatus } from './types.ts'
@@ -30,6 +33,71 @@ const EMPTY_RECOVERY_REPORT: MountRecoveryReport = Object.freeze({
   live: [],
   hasStoppedWorkers: false,
 })
+
+export interface PersistedSwarmMemberLookup {
+  readonly name: string
+  readonly role: SwarmMemberRole
+  readonly killed: boolean
+  readonly finished: boolean
+  readonly wakeableAfterFinish: boolean
+}
+
+function isPlainObject(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function readMemberMap(raw: unknown): Readonly<Record<string, unknown>> {
+  if (!isPlainObject(raw)) return {}
+  const members = raw['members']
+  return isPlainObject(members) ? members : {}
+}
+
+function safeNormalizeRole(raw: unknown): SwarmMemberRole {
+  try {
+    return normalizeLegacyMemberRole(raw)
+  } catch {
+    return 'worker'
+  }
+}
+
+export function inspectPersistedSwarmMemberBySession(
+  dir: string,
+  sessionId: string,
+): PersistedSwarmMemberLookup | null {
+  const trimmedSessionId = sessionId.trim()
+  if (trimmedSessionId.length === 0) return null
+  const membersPath = join(dir, 'members.json')
+  const runtimePath = join(dir, 'runtime.json')
+  if (!existsSync(membersPath) && !existsSync(runtimePath)) return null
+  const rawRoster = readJson<unknown>(membersPath, {})
+  const rawRuntime = readJson<unknown>(runtimePath, {})
+  const rosterByLower = new Map<string, Readonly<Record<string, unknown>>>()
+  for (const [key, value] of Object.entries(readMemberMap(rawRoster))) {
+    if (isPlainObject(value)) rosterByLower.set(key.toLowerCase(), value)
+  }
+  const runtimeByLower = new Map<string, Readonly<Record<string, unknown>>>()
+  for (const [key, value] of Object.entries(readMemberMap(rawRuntime))) {
+    if (isPlainObject(value)) runtimeByLower.set(key.toLowerCase(), value)
+  }
+  const allNames = new Set<string>([...rosterByLower.keys(), ...runtimeByLower.keys()])
+  const finished = isPlainObject(rawRuntime) && rawRuntime['finished'] === true
+  for (const name of allNames) {
+    const nat = rosterByLower.get(name)
+    const rt = runtimeByLower.get(name)
+    const matchesDshSession = rt?.['dsh_session_id'] === trimmedSessionId
+    const matchesConversation = nat?.['conversation_id'] === trimmedSessionId
+    if (!matchesDshSession && !matchesConversation) continue
+    const role = safeNormalizeRole(nat?.['role'])
+    return {
+      name,
+      role,
+      killed: nat?.['killed'] === true,
+      finished,
+      wakeableAfterFinish: getRoleCapabilities({ name, role }).wakeableAfterFinish,
+    }
+  }
+  return null
+}
 
 export function readPersistedSwarmStatus(dir: string): PersistedSwarmStatus {
   if (!existsSync(join(dir, 'members.json')) && !existsSync(join(dir, 'board.jsonl'))) {

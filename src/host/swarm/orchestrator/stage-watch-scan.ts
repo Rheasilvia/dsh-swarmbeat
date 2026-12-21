@@ -314,7 +314,7 @@ export async function scanWorkspaceDirectoryAsync(
   if (isAborted() || budget.exhausted) return
   for (const existingKey of [...target.knownStats.keys()]) {
     if (
-      (prunePrefix.length === 0 || existingKey.startsWith(prunePrefix)) &&
+      (prunePrefix.length === 0 || existingKey === relDir || existingKey.startsWith(prunePrefix)) &&
       !seenRelPaths.has(existingKey)
     ) {
       target.knownStats.delete(existingKey)

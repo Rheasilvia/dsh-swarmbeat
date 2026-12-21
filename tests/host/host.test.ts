@@ -31,7 +31,7 @@ import {
 } from '@deepseek-ai/dsh-session'
 import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
 import { pluginRecordOf, Session } from '@deepseek-ai/dsh-session-store'
-import type { SubagentActivationSpec } from '@deepseek-ai/dsh-subagent'
+import { SubagentError, type SubagentActivationSpec } from '@deepseek-ai/dsh-subagent'
 import type { ToolDefinition, ToolRestriction, ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { spawnSync } from 'node:child_process'
 import {
@@ -1292,8 +1292,77 @@ describe('host package', () => {
     expect(stageHttp.status).toBe(200)
     const stageJson = (await stageHttp.json()) as StageSnapshot
     expect(stageJson.artifacts).toHaveLength(1)
+    expect(stageJson.stageVersion).toBe(1)
     expect(stageJson.artifacts[0]?.title).toBe('Live Preview')
     expect(stageJson.artifacts[0]?.revision).toBe(1)
+
+    const liveBoard = ctx.agySwarm.getSwarm('root-http-stage')!.board
+    const tempPath = join(ws, 'temp-shot.png')
+    writeFileSync(tempPath, 'png')
+    const tempArt = liveBoard.upsertStageArtifact({
+      member: 'builder',
+      workspaceMode: 'inherit',
+      dedupeKey: 'inherit:temp-shot.png',
+      target: 'temp-shot.png',
+      kind: 'image',
+    })
+    expect(liveBoard.stageSnapshot().stageVersion).toBe(2)
+    rmSync(tempPath)
+    expect(liveBoard.handleStageTargetMissing(tempArt.artifact.dedupeKey)).toBe(true)
+    expect(liveBoard.stageSnapshot().stageVersion).toBe(3)
+
+    const emptyRoot = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-empty-sse-'))
+    dirs.push(emptyRoot)
+    const emptyWs = join(emptyRoot, 'ws')
+    mkdirSync(emptyWs, { recursive: true })
+    const emptyCtx = new Context()
+    contexts.push(emptyCtx)
+    const emptyMock = createMockHarness(emptyCtx, emptyWs)
+    await emptyCtx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir: join(emptyRoot, 'data'),
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await emptyCtx.plugin(toolsPlugin)
+    await emptyCtx.plugin(commandsPlugin)
+    const emptyAgent = emptyMock.createMockAgent('root-empty-sse')
+    await emptyMock.commands.get('swarmit')!.handler({
+      commandId: 'cmd-empty-sse' as never,
+      agent: emptyAgent.agent,
+      rawInput: 'empty stage sse test',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+    const emptyBoard = emptyCtx.agySwarm.getSwarm('root-empty-sse')!.board
+    const added = emptyBoard.upsertStageArtifact({
+      member: 'coordinator',
+      workspaceMode: 'inherit',
+      dedupeKey: 'inherit:gone.png',
+      target: 'gone.png',
+      kind: 'image',
+    })
+    expect(emptyBoard.handleStageTargetMissing(added.artifact.dedupeKey)).toBe(true)
+    expect(emptyBoard.stageSnapshot().artifacts).toEqual([])
+    expect(emptyBoard.stageSnapshot().stageVersion).toBe(2)
+    const emptySseAbort = new AbortController()
+    const emptySseResp = await emptyMock.routes.get('/api/agy-swarm/events')!.fetch(
+      new Request('http://localhost/api/agy-swarm/events?swarmId=root-empty-sse', {
+        signal: emptySseAbort.signal,
+      }),
+    )
+    const emptyReader = emptySseResp.body!.getReader()
+    let emptyCombined = ''
+    while (!emptyCombined.includes('event: stage')) {
+      const next = await emptyReader.read()
+      if (next.done) break
+      emptyCombined += decoder.decode(next.value)
+    }
+    expect(emptyCombined).toContain('event: stage')
+    expect(emptyCombined).toContain('"stageVersion":2')
+    expect(emptyCombined).toContain('"artifacts":[]')
+    emptySseAbort.abort()
+    await emptyReader.cancel()
 
     const missingResp = await mock.routes
       .get('/api/agy-swarm/stage')!
@@ -1716,7 +1785,7 @@ describe('host package', () => {
         `http://localhost/api/agy-swarm/stage/content?swarmId=root-stage-sec&artifactId=${unmergedStage.artifactId}`,
       ),
     )
-    expect(unmergedGoneResp.status).toBe(410)
+    expect(unmergedGoneResp.status).toBe(404)
 
     const stageSnapResp = await mock.routes
       .get('/api/agy-swarm/stage')!
@@ -1725,9 +1794,7 @@ describe('host package', () => {
     expect(
       stageSnap.artifacts.find((a) => a.id === mergedStage.artifactId)?.workspaceReleased,
     ).toBe(false)
-    expect(
-      stageSnap.artifacts.find((a) => a.id === unmergedStage.artifactId)?.workspaceReleased,
-    ).toBe(true)
+    expect(stageSnap.artifacts.find((a) => a.id === unmergedStage.artifactId)).toBeUndefined()
 
     await rootSession.tools
       .get('swarm')!
@@ -1975,9 +2042,7 @@ describe('host package', () => {
     expect(
       coldStageJson.artifacts.find((a) => a.id === mergedStage.artifactId)?.workspaceReleased,
     ).toBe(false)
-    expect(
-      coldStageJson.artifacts.find((a) => a.id === unmergedStage.artifactId)?.workspaceReleased,
-    ).toBe(true)
+    expect(coldStageJson.artifacts.find((a) => a.id === unmergedStage.artifactId)).toBeUndefined()
 
     const coldHeroResp = await contentRoute.fetch(
       new Request(
@@ -2000,7 +2065,7 @@ describe('host package', () => {
         `http://localhost/api/agy-swarm/stage/content?swarmId=root-cold-stage&artifactId=${unmergedStage.artifactId}`,
       ),
     )
-    expect(coldUnmergedResp.status).toBe(410)
+    expect(coldUnmergedResp.status).toBe(404)
     expect(readFileSync(stageJsonPath, 'utf8')).toBe(forcedStaleStage)
   })
 
@@ -10994,5 +11059,908 @@ describe('host package', () => {
     const doneWithoutSuggestion = readFoldedProjection(root2, mock2)
     expect(doneWithoutSuggestion?.finished).toBe(true)
     expect(doneWithoutSuggestion?.prompt_suggestion).toBeUndefined()
+  })
+
+  it('unloads coordinator tools/prompts on [done], restores them on reopen, and blocks external resume for finished and killed members live and after restart', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-post-finish-iso-'))
+    const ws = join(root, 'ws')
+    const dataDir = join(root, 'data')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(root)
+
+    const ctx1 = new Context()
+    contexts.push(ctx1)
+    const mock1 = createMockHarness(ctx1, ws)
+    await ctx1.plugin(hostPlugin, {
+      enabled: true,
+      dataDir,
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx1.plugin(toolsPlugin)
+    await ctx1.plugin(commandsPlugin)
+
+    const root1 = mock1.createMockAgent('root-iso-1')
+    const execRoot1 = {
+      agent: root1.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    await mock1.commands.get('swarmit')!.handler({
+      commandId: 'cmd-iso-1' as never,
+      agent: root1.agent,
+      rawInput: 'build feature with worker and narrator',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+    const orch1 = ctx1.agySwarm.getSwarm('root-iso-1')!
+    orch1.onTurnStart('coordinator')
+    await root1.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: 'worker-a', brief: 'Do slice A' }, execRoot1)
+    await root1.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: 'worker-k', brief: 'Will be killed' }, execRoot1)
+    await root1.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: 'narrator', brief: 'Maintain overview' }, execRoot1)
+    orch1.onTurnEnd('coordinator')
+    orch1.onTurnStart('coordinator')
+
+    const workerAId = orch1.board.member('worker-a')!.dsh_session_id!
+    const workerKId = orch1.board.member('worker-k')!.dsh_session_id!
+    const narratorId = orch1.board.member('narrator')!.dsh_session_id!
+
+    await root1.tools.get('swarm')!.execute({ action: 'kill', name: 'worker-k' }, execRoot1)
+    await expect(
+      (
+        ctx1.reflect.get('agents') as {
+          resume: (opts: { resumeSessionId: string }) => Promise<unknown>
+        }
+      ).resume({ resumeSessionId: workerKId }),
+    ).rejects.toThrow(/permanently killed.*\/swarmit/i)
+
+    expect(root1.tools.has('swarm')).toBe(true)
+    expect(root1.tools.has('post_message')).toBe(true)
+    expect(root1.tools.has('read_board')).toBe(true)
+    expect(root1.tools.has('swarm_wait')).toBe(true)
+    expect(root1.tools.has('stage_artifact')).toBe(true)
+    expect(root1.promptSections.size).toBeGreaterThan(0)
+
+    await root1.tools.get('post_message')!.execute({ text: '[done] round 1 finished' }, execRoot1)
+
+    expect(root1.tools.has('swarm')).toBe(false)
+    expect(root1.tools.has('post_message')).toBe(false)
+    expect(root1.tools.has('read_board')).toBe(false)
+    expect(root1.tools.has('swarm_wait')).toBe(false)
+    expect(root1.tools.has('stage_artifact')).toBe(false)
+    expect(root1.promptSections.size).toBe(0)
+    expect(root1.restrictions).toHaveLength(0)
+
+    const workerABefore = orch1.board.member('worker-a')!
+    expect(workerABefore.status).toBe('stopped')
+    const agents1 = ctx1.reflect.get('agents') as {
+      resume: (opts: { resumeSessionId: string }) => Promise<unknown>
+    }
+    await expect(agents1.resume({ resumeSessionId: workerAId })).rejects.toThrow(
+      /finished SwarmBeat board.*\/swarmit.*independent subagent/i,
+    )
+    expect(orch1.board.member('worker-a')?.status).toBe('stopped')
+    expect(mock1.agents.get(workerAId)).toBeUndefined()
+
+    const subagents1 = ctx1.reflect.get('subagents') as {
+      startActivation: (spec: SubagentActivationSpec) => Promise<{ childId: SessionId }>
+    }
+    const freshChild = await subagents1.startActivation({
+      provider: 'spawn',
+      delivery: 'caller',
+      name: 'fresh-helper',
+      label: 'fresh-helper',
+      parent: root1.agent,
+      cwd: ws,
+      prompt: [{ type: 'text', text: 'independent task' }],
+      agentOptions: { provider: 'mock', model: 'mock-fast' },
+      signal: new AbortController().signal,
+    } as SubagentActivationSpec)
+    expect(freshChild.childId).toBeTruthy()
+
+    const narratorStop = orch1.board.member('narrator')!
+    await orch1.adapter.stopMember(narratorStop)
+    await expect(agents1.resume({ resumeSessionId: narratorId })).rejects.toThrow(
+      /finished SwarmBeat board.*\/swarmit/i,
+    )
+    await expect(
+      orch1.adapter.deliverTurn(narratorStop, {
+        kind: 'wake',
+        reason: 'board_post',
+        text: 'final settle',
+        messages: [],
+        triggerSeq: orch1.board.head,
+        seqs: [orch1.board.head],
+      }),
+    ).resolves.toBeUndefined()
+    expect(mock1.agents.get(narratorId)).toBeDefined()
+
+    await mock1.commands.get('swarmit')!.handler({
+      commandId: 'cmd-iso-reopen' as never,
+      agent: root1.agent,
+      rawInput: 'round 2',
+      attachments: [],
+      signal: new AbortController().signal,
+    } as CommandInvocation)
+    expect(root1.tools.has('swarm')).toBe(true)
+    expect(root1.tools.has('post_message')).toBe(true)
+    expect(root1.tools.has('read_board')).toBe(true)
+    expect(root1.tools.has('swarm_wait')).toBe(true)
+    expect(root1.tools.has('stage_artifact')).toBe(true)
+    expect(root1.promptSections.size).toBeGreaterThan(0)
+    expect(root1.restrictions).toHaveLength(1)
+
+    await root1.tools.get('post_message')!.execute({ text: '@worker-a round 2 slice' }, execRoot1)
+    await vi.waitFor(() => {
+      expect(mock1.agents.get(workerAId)?.tools.has('read_board')).toBe(true)
+    })
+    const revivedWorkerA = mock1.agents.get(workerAId)!
+    await revivedWorkerA.tools.get('read_board')!.execute({ since: 0 }, {
+      agent: revivedWorkerA.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext)
+    await root1.tools.get('post_message')!.execute({ text: '[done] round 2 finished' }, execRoot1)
+
+    const quotaPassThroughNext = vi.fn(async () => 'passed-through')
+    for (const listener of root1.requestErrorListeners) {
+      const outcome = await listener(
+        {
+          agent: root1.agent,
+          turn: 9,
+          step: 1,
+          provider: 'mock',
+          failure: { code: 'RATE_LIMIT', message: '429 quota exceeded', retryable: false },
+          retryPolicy: undefined,
+          signal: new AbortController().signal,
+        } as Parameters<(typeof root1.requestErrorListeners)[number]>[0],
+        quotaPassThroughNext as unknown as Parameters<
+          (typeof root1.requestErrorListeners)[number]
+        >[1],
+      )
+      expect(outcome).toBe('passed-through')
+    }
+    expect(quotaPassThroughNext).toHaveBeenCalledTimes(root1.requestErrorListeners.length)
+
+    const ctx2 = new Context()
+    contexts.push(ctx2)
+    const mock2 = createMockHarness(ctx2, ws)
+    const subagents2 = ctx2.reflect.get('subagents') as Record<string, unknown>
+    subagents2['rootOf'] = () => {
+      throw new Error('agent has no active runtime owner')
+    }
+    ctx2.provide('sessionPersistence', {
+      open: async (id: string) => ({
+        header: id === workerAId ? { id: workerAId, parentSession: 'root-iso-1' } : { id },
+        read: async () => ({ events: [] }),
+        close: async () => {},
+      }),
+    })
+    await ctx2.plugin(hostPlugin, {
+      enabled: true,
+      dataDir,
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx2.plugin(toolsPlugin)
+    await ctx2.plugin(commandsPlugin)
+    mock2.createMockAgent('root-iso-1')
+    expect(ctx2.agySwarm.getSwarm('root-iso-1')).toBeNull()
+
+    const agents2 = ctx2.reflect.get('agents') as {
+      create: (opts: CreateAgentOptions) => Promise<{ agent: Agent; dispose: () => Promise<void> }>
+    }
+    await expect(
+      agents2.create({
+        sessionId: workerAId as SessionId,
+        meta: { parentSession: 'root-iso-1' as SessionId, origin: 'subagent' },
+      } as CreateAgentOptions),
+    ).rejects.toThrow(/finished SwarmBeat board.*\/swarmit/i)
+
+    await expect(
+      agents2.create({
+        sessionId: workerKId as SessionId,
+        meta: { parentSession: 'root-iso-1' as SessionId, origin: 'subagent' },
+      } as CreateAgentOptions),
+    ).rejects.toThrow(/permanently killed.*\/swarmit/i)
+
+    const boardDir = join(dataDir, 'root-iso-1')
+    const membersDisk = JSON.parse(readFileSync(join(boardDir, 'members.json'), 'utf8')) as {
+      members: Record<string, Record<string, unknown>>
+    }
+    membersDisk.members['worker-depth-2'] = {
+      ...membersDisk.members['worker-a']!,
+      conversation_id: 'helper-depth-2',
+      killed: false,
+    }
+    writeFileSync(join(boardDir, 'members.json'), JSON.stringify(membersDisk), 'utf8')
+    await expect(
+      agents2.create({
+        sessionId: 'helper-depth-2' as SessionId,
+        meta: { parentSession: workerAId as SessionId, origin: 'subagent' },
+      } as CreateAgentOptions),
+    ).rejects.toThrow(/finished SwarmBeat board.*\/swarmit/i)
+
+    await expect(
+      agents2.create({
+        sessionId: narratorId as SessionId,
+        meta: { parentSession: 'root-iso-1' as SessionId, origin: 'subagent' },
+      } as CreateAgentOptions),
+    ).rejects.toThrow(/finished SwarmBeat board.*\/swarmit/i)
+
+    const freshAfterRestart = await agents2.create({
+      sessionId: 'ordinary-after-restart' as SessionId,
+      meta: { parentSession: 'root-iso-1' as SessionId, origin: 'subagent' },
+    } as CreateAgentOptions)
+    expect(freshAfterRestart.agent.id).toBe('ordinary-after-restart')
+    await freshAfterRestart.dispose()
+  })
+
+  async function setupFinishLifecycleHarness(options?: { readonly unlockCoordinator?: boolean }) {
+    const dir = mkdtempSync(join(tmpdir(), 'swarmbeat-finish-lifecycle-'))
+    dirs.push(dir)
+    const ws = join(dir, 'ws')
+    mkdirSync(ws)
+    const dataDir = join(dir, 'data')
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, ws)
+    await ctx.plugin(hostPlugin, { enabled: true, dataDir })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+    const root = mock.createMockAgent('lifecycle-root')
+    const start = (goal: string) =>
+      mock.commands.get('swarmit')!.handler({
+        commandId: CommandId('lifecycle-' + goal),
+        agent: root.agent,
+        rawInput: goal,
+        attachments: [],
+        signal: new AbortController().signal,
+      } as CommandInvocation)
+    await start('first')
+    const orch = ctx.agySwarm.getSwarm(root.agent.id)!
+    orch.onTurnStart('coordinator')
+    if (options?.unlockCoordinator !== false) {
+      for (const name of ['alice', 'bob']) {
+        await orch.executeTool('coordinator', 'swarm', {
+          action: 'add',
+          name,
+          brief: 'lifecycle ' + name,
+        })
+      }
+      orch.onTurnEnd('coordinator')
+      orch.onTurnStart('coordinator')
+    }
+    const exec = {
+      agent: root.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext
+    const finish = () =>
+      orch.executeTool('coordinator', 'post_message', {
+        text: '[done] close',
+        suggest_prompt: 'Continue?',
+      })
+    const surface = () => ({
+      tools: [...root.tools.keys()].sort(),
+      restrictions: root.restrictions.length,
+      protocol: root.promptSections.has('agy-swarm:protocol'),
+    })
+    const activeSurface = {
+      tools: [...SWARM_TOOL_NAMES].sort(),
+      restrictions: 1,
+      protocol: true,
+    }
+    const closedSurface = { tools: [] as string[], restrictions: 0, protocol: false }
+    return {
+      ctx,
+      ws,
+      mock,
+      orch,
+      root,
+      start,
+      finish,
+      surface,
+      activeSurface,
+      closedSurface,
+      dataDir,
+      exec,
+    }
+  }
+
+  it.each(['stop succeeds', 'stop fails'] as const)(
+    'keeps coordinator tools and coalesces concurrent reopen when %s during finish',
+    async (mode) => {
+      const { orch, root, start, finish, surface, activeSurface, exec } =
+        await setupFinishLifecycleHarness()
+      expect(surface()).toEqual(activeSurface)
+      const headBefore = orch.board.head
+      const reached = Promise.withResolvers<void>()
+      const release = Promise.withResolvers<void>()
+      const stop = orch.adapter.stopMember.bind(orch.adapter)
+      vi.spyOn(orch.adapter, 'stopMember').mockImplementationOnce(async (member) => {
+        reached.resolve()
+        await release.promise
+        if (mode === 'stop fails') {
+          throw new Error('stop failed during overlap')
+        }
+        await stop(member)
+      })
+      const closing = finish()
+      await reached.promise
+      const next = start('second')
+      const duplicate = start('third')
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      release.resolve()
+      const [closingOutcome, reopened, duplicateResult] = await Promise.allSettled([
+        closing,
+        next,
+        duplicate,
+      ])
+      if (mode === 'stop succeeds') {
+        expect(closingOutcome.status).toBe('fulfilled')
+      } else {
+        expect(closingOutcome.status).toBe('rejected')
+        if (closingOutcome.status === 'rejected') {
+          expect(String(closingOutcome.reason)).toMatch(/alice/)
+        }
+      }
+      expect(reopened).toMatchObject({ status: 'fulfilled', value: { kind: 'success' } })
+      expect(duplicateResult).toMatchObject({ status: 'fulfilled', value: { kind: 'success' } })
+      expect(orch.board.finished).toBe(false)
+      expect(surface()).toEqual(activeSurface)
+      const reopenedPosts = orch.board
+        .posts()
+        .slice(headBefore)
+        .filter((post) => post.text.startsWith('[reopened]'))
+      expect(reopenedPosts).toHaveLength(1)
+      await expect(
+        root.tools.get('read_board')!.execute({ since: 0 }, exec),
+      ).resolves.toMatchObject({ ok: true })
+    },
+  )
+
+  it('removes coordinator tools on standalone finish and preserves Turn-1 unlock gate on reopen', async () => {
+    const unlocked = await setupFinishLifecycleHarness()
+    await unlocked.finish()
+    expect(unlocked.orch.board.finished).toBe(true)
+    expect(unlocked.surface()).toEqual(unlocked.closedSurface)
+
+    const locked = await setupFinishLifecycleHarness({ unlockCoordinator: false })
+    expect(locked.orch.board.coordinator()?.boardToolsUnlocked).toBe(false)
+    expect(locked.surface()).toEqual({ tools: ['swarm'], restrictions: 1, protocol: true })
+    locked.orch.board.setFinished(true)
+    await locked.orch.adapter.onSwarmFinished?.()
+    expect(locked.surface()).toEqual(locked.closedSurface)
+    await locked.orch.reopen()
+    expect(locked.orch.board.finished).toBe(false)
+    expect(locked.orch.board.coordinator()?.boardToolsUnlocked).toBe(false)
+    expect(locked.surface()).toEqual({ tools: ['swarm'], restrictions: 1, protocol: true })
+  })
+
+  it('attempts stopping all remaining members when the first member stop fails', async () => {
+    const { orch, mock, finish } = await setupFinishLifecycleHarness()
+    const bobId = orch.board.member('bob')!.dsh_session_id!
+    orch.onTurnStart('alice')
+    orch.onTurnStart('bob')
+    const finishHook = vi.spyOn(orch.adapter, 'onSwarmFinished')
+    const stopCalls = vi
+      .spyOn(orch.adapter, 'stopMember')
+      .mockRejectedValueOnce(new Error('flush failed'))
+    await expect(finish()).rejects.toThrow(/alice.*flush failed/)
+    expect({
+      attempted: stopCalls.mock.calls.map(([member]) => member.name),
+      bobResident: mock.agents.has(bobId),
+      bobRaw: orch.board.member('bob')?.status,
+      bobProjected: orch.board.status().members.find((member) => member.name === 'bob')?.state,
+      aliceRaw: orch.board.member('alice')?.status,
+      aliceProjected: orch.board.status().members.find((member) => member.name === 'alice')?.state,
+      finished: orch.board.finished,
+      finishHookCalls: finishHook.mock.calls.length,
+    }).toEqual({
+      attempted: ['alice', 'bob'],
+      bobResident: false,
+      bobRaw: 'stopped',
+      bobProjected: 'stopped',
+      aliceRaw: 'working',
+      aliceProjected: 'stopped',
+      finished: true,
+      finishHookCalls: 1,
+    })
+    await expect(
+      orch.executeTool('bob', 'post_message', { text: '@coordinator after failed stop' }),
+    ).rejects.toThrow(/finished/i)
+  })
+
+  it('handles last-member stop failure, multiple stop failures as AggregateError, and skips killed members', async () => {
+    const lastFailure = await setupFinishLifecycleHarness()
+    const aliceId = lastFailure.orch.board.member('alice')!.dsh_session_id!
+    const lastHook = vi.spyOn(lastFailure.orch.adapter, 'onSwarmFinished')
+    const realLastStop = lastFailure.orch.adapter.stopMember.bind(lastFailure.orch.adapter)
+    vi.spyOn(lastFailure.orch.adapter, 'stopMember').mockImplementation(async (member) => {
+      if (member.name === 'bob') throw new Error('bob stop failed')
+      await realLastStop(member)
+    })
+    await expect(lastFailure.finish()).rejects.toThrow('bob stop failed')
+    expect(lastFailure.mock.agents.has(aliceId)).toBe(false)
+    expect(lastFailure.orch.board.member('alice')?.status).toBe('stopped')
+    expect(lastFailure.orch.board.member('bob')?.status).not.toBe('stopped')
+    expect(lastHook).toHaveBeenCalledTimes(1)
+
+    const multiFailure = await setupFinishLifecycleHarness()
+    const multiHook = vi.spyOn(multiFailure.orch.adapter, 'onSwarmFinished')
+    vi.spyOn(multiFailure.orch.adapter, 'stopMember')
+      .mockRejectedValueOnce(new Error('first boom'))
+      .mockRejectedValueOnce(new Error('second boom'))
+    const multiError = await multiFailure.finish().catch((error: unknown) => error)
+    expect(multiError).toBeInstanceOf(AggregateError)
+    const agg = multiError as AggregateError
+    expect(agg.message).toMatch(/@alice/)
+    expect(agg.message).toMatch(/@bob/)
+    expect(agg.errors).toHaveLength(2)
+    expect(multiHook).toHaveBeenCalledTimes(1)
+
+    const skipKilled = await setupFinishLifecycleHarness()
+    await skipKilled.orch.executeTool('coordinator', 'swarm', { action: 'kill', name: 'alice' })
+    const skipStopCalls = vi.spyOn(skipKilled.orch.adapter, 'stopMember')
+    await skipKilled.finish()
+    expect(skipStopCalls.mock.calls.map(([member]) => member.name)).toEqual(['bob'])
+    expect(skipKilled.orch.board.member('bob')?.status).toBe('stopped')
+    expect(
+      skipKilled.orch.board.status().members.find((member) => member.name === 'bob')?.state,
+    ).toBe('stopped')
+  })
+
+  it('preserves the closed round in memory and on disk when reopen registration or callback fails', async () => {
+    const { orch, start, finish, surface, activeSurface, closedSurface, dataDir } =
+      await setupFinishLifecycleHarness()
+    await finish()
+    const snapshotState = (board: Board) => ({
+      head: board.head,
+      last: board.posts().at(-1)?.text,
+      suggestion: board.promptSuggestion,
+      closed: board.finished,
+    })
+    const expectedClosed = snapshotState(orch.board)
+    expect(expectedClosed.suggestion).toMatchObject({ text: 'Continue?' })
+    expect(surface()).toEqual(closedSurface)
+
+    vi.spyOn(orch.adapter, 'createCoordinator').mockImplementationOnce(() => {
+      throw new Error('register failed')
+    })
+    expect(await start('second')).toMatchObject({ kind: 'error', text: 'register failed' })
+    expect(snapshotState(orch.board)).toEqual(expectedClosed)
+    const afterRegFail = new Board({ dir: join(dataDir, 'lifecycle-root'), readOnly: true })
+    expect(snapshotState(afterRegFail)).toEqual(expectedClosed)
+    expect(surface()).toEqual(closedSurface)
+
+    vi.spyOn(orch.adapter, 'onSwarmReopened').mockImplementationOnce(() => {
+      throw new Error('reopen hook failed')
+    })
+    expect(await start('second')).toMatchObject({ kind: 'error', text: 'reopen hook failed' })
+    expect(snapshotState(orch.board)).toEqual(expectedClosed)
+    const afterHookFail = new Board({ dir: join(dataDir, 'lifecycle-root'), readOnly: true })
+    expect(snapshotState(afterHookFail)).toEqual(expectedClosed)
+    expect(surface()).toEqual(closedSurface)
+
+    expect(await start('second')).toMatchObject({ kind: 'success' })
+    expect(orch.board.finished).toBe(false)
+    expect(orch.board.promptSuggestion).toBeNull()
+    expect(orch.board.head).toBe(expectedClosed.head + 1)
+    expect(orch.board.posts().at(-1)?.text).toBe(
+      '[reopened] Starting a new swarm round on this board.',
+    )
+    expect(surface()).toEqual(activeSurface)
+  })
+
+  it('enforces the closing post boundary for concurrent posts, retries, duplicate closes, and reopen', async () => {
+    const lateCase = await setupFinishLifecycleHarness()
+    const lateResults = await Promise.allSettled([
+      lateCase.finish(),
+      lateCase.orch.executeTool('alice', 'post_message', { text: '@coordinator late' }),
+    ])
+    expect({
+      done: lateCase.orch.board.finished,
+      results: lateResults.map((result) => result.status),
+      last: lateCase.orch.board.posts().at(-1)?.text,
+    }).toEqual({ done: true, results: ['fulfilled', 'rejected'], last: '[done] close' })
+    await expect(
+      lateCase.orch.board.append({ agent: 'alice', text: '@coordinator direct append' }),
+    ).rejects.toThrow(/finished/i)
+    const systemNotice = await lateCase.orch.board.postSystem('system notice allowed')
+    expect(systemNotice.seq).toBeGreaterThan(0)
+
+    const earlyCase = await setupFinishLifecycleHarness()
+    const earlyResults = await Promise.allSettled([
+      earlyCase.orch.executeTool('alice', 'post_message', { text: '@coordinator early' }),
+      earlyCase.finish(),
+    ])
+    expect(earlyResults.map((result) => result.status)).toEqual(['fulfilled', 'fulfilled'])
+    expect(earlyCase.orch.board.finished).toBe(true)
+    expect(
+      earlyCase.orch.board
+        .posts()
+        .slice(-2)
+        .map((post) => post.text),
+    ).toEqual(['@coordinator early', '[done] close'])
+
+    const retryCase = await setupFinishLifecycleHarness()
+    vi.mocked(appendFileSync).mockImplementationOnce(() => {
+      throw new Error('ENOSPC: board.jsonl')
+    })
+    await expect(retryCase.finish()).rejects.toThrow('ENOSPC: board.jsonl')
+    expect(retryCase.orch.board.finished).toBe(false)
+    await expect(
+      retryCase.orch.executeTool('alice', 'post_message', { text: '@coordinator still open' }),
+    ).resolves.toMatchObject({ ok: true })
+    const dupClose = await Promise.allSettled([retryCase.finish(), retryCase.finish()])
+    expect(dupClose.filter((result) => result.status === 'fulfilled')).toHaveLength(1)
+    expect(dupClose.filter((result) => result.status === 'rejected')).toHaveLength(1)
+    expect(retryCase.orch.board.finished).toBe(true)
+    expect(
+      retryCase.orch.board.posts().filter((post) => post.text === '[done] close'),
+    ).toHaveLength(1)
+
+    const headBeforeReopen = retryCase.orch.board.head
+    await Promise.all([retryCase.orch.reopen(), retryCase.orch.reopen()])
+    expect(retryCase.orch.board.head).toBe(headBeforeReopen + 1)
+    await expect(
+      retryCase.orch.executeTool('alice', 'post_message', { text: '@coordinator round 2 first' }),
+    ).resolves.toMatchObject({ ok: true })
+
+    const disposedCase = await setupFinishLifecycleHarness()
+    let releaseStop = (): void => undefined
+    const stopGate = new Promise<void>((resolveStop) => {
+      releaseStop = resolveStop
+    })
+    vi.spyOn(disposedCase.orch.adapter, 'stopMember').mockImplementationOnce(async () => {
+      await stopGate
+    })
+    const closingTask = disposedCase.finish()
+    await vi.waitFor(() => {
+      expect(disposedCase.orch.board.finished).toBe(true)
+    })
+    const reopenWhileDisposing = disposedCase.orch.reopen()
+    disposedCase.orch.close()
+    releaseStop()
+    await closingTask
+    await expect(reopenWhileDisposing).rejects.toThrow('the swarm is already closed')
+    expect(disposedCase.orch.board.finished).toBe(true)
+    expect(disposedCase.orch.board.posts().some((post) => post.text.startsWith('[reopened]'))).toBe(
+      false,
+    )
+  })
+
+  it('coordinates overlapping reopen with immediate delete-and-close stage reconciliation and resume guard', async () => {
+    const { ctx, mock, orch, root, start, finish, ws } = await setupFinishLifecycleHarness()
+    const keepPath = join(ws, 'keep.png')
+    const dropPath = join(ws, 'drop.png')
+    writeFileSync(keepPath, 'keep-bytes')
+    writeFileSync(dropPath, 'drop-bytes')
+    await orch.executeTool('coordinator', 'stage_artifact', {
+      path: 'keep.png',
+      title: 'Keep Deliverable',
+    })
+    await orch.executeTool('coordinator', 'stage_artifact', {
+      path: 'drop.png',
+      title: 'Drop Deliverable',
+    })
+    const beforeClose = orch.board.stageSnapshot()
+    const keepBefore = beforeClose.artifacts.find((item) => item.target === 'keep.png')!
+    expect(beforeClose.artifacts).toHaveLength(2)
+
+    const aliceId = orch.board.member('alice')!.dsh_session_id as SessionId
+    const reachedStop = Promise.withResolvers<void>()
+    const releaseStop = Promise.withResolvers<void>()
+    const origStop = orch.adapter.stopMember.bind(orch.adapter)
+    vi.spyOn(orch.adapter, 'stopMember').mockImplementationOnce(async (member) => {
+      reachedStop.resolve()
+      await releaseStop.promise
+      await origStop(member)
+    })
+
+    rmSync(dropPath)
+    const closing = finish()
+    await reachedStop.promise
+    const nextRound = start('second')
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    releaseStop.resolve()
+    const [, reopened] = await Promise.all([closing, nextRound])
+    expect(reopened).toMatchObject({ kind: 'success' })
+    expect(orch.board.finished).toBe(false)
+
+    const afterReopenStage = orch.board.stageSnapshot()
+    expect(afterReopenStage.stageVersion).toBe((beforeClose.stageVersion ?? 0) + 1)
+    expect(afterReopenStage.artifacts).toHaveLength(1)
+    expect(afterReopenStage.artifacts[0]).toMatchObject({
+      id: keepBefore.id,
+      title: 'Keep Deliverable',
+      explicit: true,
+      revision: keepBefore.revision,
+    })
+
+    expect([...root.tools.keys()].sort()).toEqual([...SWARM_TOOL_NAMES].sort())
+    expect(root.promptSections.has('agy-swarm:protocol')).toBe(true)
+    expect(root.restrictions).toHaveLength(1)
+    const readTool = root.tools.get('read_board')!
+    const readOutcome = await readTool.execute({ since: 0 }, {
+      agent: root.agent,
+      signal: new AbortController().signal,
+      concludeTurn: vi.fn(),
+    } as unknown as ToolRunContext)
+    expect(readOutcome).toMatchObject({ ok: true })
+
+    await orch.executeTool('coordinator', 'post_message', { text: '@alice round 2 slice' })
+    await orch.executeTool('alice', 'read_board', { since: 0 })
+    await orch.executeTool('coordinator', 'post_message', { text: '[done] round 2 complete' })
+    expect(orch.board.finished).toBe(true)
+    expect([...root.tools.keys()]).toEqual([])
+    expect(root.promptSections.has('agy-swarm:protocol')).toBe(false)
+    expect(root.restrictions).toHaveLength(0)
+
+    const agentsSvc = ctx.reflect.get('agents') as {
+      resume: (opts: { readonly resumeSessionId: SessionId }) => Promise<unknown>
+    }
+    let resumeError: unknown
+    try {
+      await agentsSvc.resume({ resumeSessionId: aliceId })
+    } catch (error) {
+      resumeError = error
+    }
+    expect(resumeError).toBeInstanceOf(SubagentError)
+    expect((resumeError as SubagentError).code).toBe('NOT_RESUMABLE')
+    expect((resumeError as SubagentError).message).toMatch(/finished SwarmBeat board.*\/swarmit/i)
+
+    expect(await start('third')).toMatchObject({ kind: 'success' })
+    expect([...root.tools.keys()].sort()).toEqual([...SWARM_TOOL_NAMES].sort())
+    expect(root.restrictions).toHaveLength(1)
+    expect(mock.agents.get(root.agent.id)?.tools.size).toBe(SWARM_TOOL_NAMES.length)
+  })
+
+  it('isolates post-finish teardown and resume guard from concurrent active swarms and ordinary root sessions', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-concurrent-iso-'))
+    const ws = join(dir, 'ws')
+    const dataDir = join(dir, 'data')
+    mkdirSync(ws, { recursive: true })
+    dirs.push(dir)
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    const mock = createMockHarness(ctx, ws)
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir,
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+    })
+    await ctx.plugin(toolsPlugin)
+    await ctx.plugin(commandsPlugin)
+
+    const rootA = mock.createMockAgent('root-concurrent-a')
+    const rootB = mock.createMockAgent('root-concurrent-b')
+    const rootC = mock.createMockAgent('root-concurrent-ordinary')
+
+    const makeExec = (handle: MockAgentHandle) =>
+      ({
+        agent: handle.agent,
+        signal: new AbortController().signal,
+        concludeTurn: vi.fn(),
+      }) as unknown as ToolRunContext
+    const emitRunning = (handle: MockAgentHandle) => {
+      for (const listener of handle.statusListeners) {
+        listener({ agent: handle.agent, status: 'running' })
+      }
+    }
+    const emitTurnEnd = (handle: MockAgentHandle, turn: number) => {
+      const event = {
+        type: 'turn/end',
+        data: { turn, reason: { kind: 'completed' } },
+      } as unknown as SessionEvent
+      for (const listener of handle.sessionEventListeners) {
+        listener(handle.agent.session, event)
+      }
+    }
+    const findChildByParent = (parentId: string, existingIds: ReadonlySet<string>): string => {
+      const found = [...mock.agents.entries()].find(
+        ([id, handle]) =>
+          !existingIds.has(id) && handle.agent.session.header.parentSession === parentId,
+      )
+      expect(found).toBeDefined()
+      return found![0]
+    }
+    const startSwarm = async (handle: MockAgentHandle, commandId: string, goal: string) => {
+      const result = await mock.commands.get('swarmit')!.handler({
+        commandId: CommandId(commandId),
+        agent: handle.agent,
+        rawInput: goal,
+        attachments: [],
+        signal: new AbortController().signal,
+      } as CommandInvocation)
+      expect(result).toMatchObject({ kind: 'success' })
+    }
+
+    const expectedSwarmTools = [
+      'post_message',
+      'read_board',
+      'stage_artifact',
+      'swarm',
+      'swarm_wait',
+    ]
+    const execA = makeExec(rootA)
+    const execB = makeExec(rootB)
+
+    await startSwarm(rootA, 'cmd-conc-a', 'round A')
+    await startSwarm(rootB, 'cmd-conc-b', 'round B')
+
+    emitRunning(rootA)
+    const idsBeforeAliceA = new Set(mock.agents.keys())
+    const addAliceAResult = await rootA.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: 'alice', brief: 'Slice A' }, execA)
+    expect(addAliceAResult).toMatchObject({ ok: true })
+    const aliceAId = findChildByParent(rootA.agent.id, idsBeforeAliceA)
+    emitTurnEnd(rootA, 1)
+    emitRunning(rootA)
+
+    emitRunning(rootB)
+    const idsBeforeAliceB = new Set(mock.agents.keys())
+    const addAliceBResult = await rootB.tools
+      .get('swarm')!
+      .execute({ action: 'add', name: 'alice', brief: 'Slice B' }, execB)
+    expect(addAliceBResult).toMatchObject({ ok: true })
+    const aliceBId = findChildByParent(rootB.agent.id, idsBeforeAliceB)
+    emitTurnEnd(rootB, 1)
+    emitRunning(rootB)
+
+    expect(aliceAId).not.toBe(aliceBId)
+
+    const agentsSvc = ctx.reflect.get('agents') as {
+      resume: (opts: { readonly resumeSessionId: SessionId }) => Promise<{
+        readonly agent: Agent
+        readonly dispose: () => Promise<void>
+      }>
+    }
+    const subagentsSvc = ctx.reflect.get('subagents') as {
+      startActivation: (spec: SubagentActivationSpec) => Promise<{
+        readonly childId: SessionId
+        readonly dispose: () => Promise<void>
+      }>
+    }
+    const ordinaryChild = await subagentsSvc.startActivation({
+      provider: 'spawn',
+      delivery: 'caller',
+      name: 'c-helper',
+      label: 'c-helper',
+      parent: rootC.agent,
+      cwd: ws,
+      prompt: [{ type: 'text', text: 'ordinary task 1' }],
+      agentOptions: { provider: 'mock', model: 'mock-fast' },
+      signal: new AbortController().signal,
+    } as SubagentActivationSpec)
+    const ordinaryChildId = ordinaryChild.childId
+
+    for (const rootHandle of [rootA, rootB]) {
+      expect([...rootHandle.tools.keys()].sort()).toEqual(expectedSwarmTools)
+      expect(rootHandle.restrictions).toHaveLength(1)
+      expect(rootHandle.promptSections.has('agy-swarm:protocol')).toBe(true)
+    }
+    const aliceAHandle = mock.agents.get(aliceAId)!
+    const aliceBHandle = mock.agents.get(aliceBId)!
+    for (const workerHandle of [aliceAHandle, aliceBHandle]) {
+      expect(workerHandle.tools.has('read_board')).toBe(true)
+      expect(workerHandle.tools.has('post_message')).toBe(true)
+      expect(workerHandle.tools.has('swarm_wait')).toBe(true)
+      expect(workerHandle.tools.has('swarm')).toBe(true)
+    }
+    expect(rootC.tools.size).toBe(0)
+    expect(rootC.restrictions).toHaveLength(0)
+    expect(rootC.promptSections.size).toBe(0)
+    expect(mock.agents.get(ordinaryChildId)?.tools.size).toBe(0)
+
+    const finishAResult = await rootA.tools
+      .get('post_message')!
+      .execute({ text: '[done] Swarm A complete' }, execA)
+    expect(finishAResult).toMatchObject({ ok: true })
+
+    expect([...rootA.tools.keys()]).toEqual([])
+    expect(rootA.restrictions).toHaveLength(0)
+    expect(rootA.promptSections.size).toBe(0)
+    expect(mock.agents.get(aliceAId)).toBeUndefined()
+
+    let aliceAResumeError: unknown
+    try {
+      await agentsSvc.resume({ resumeSessionId: aliceAId as SessionId })
+    } catch (error) {
+      aliceAResumeError = error
+    }
+    expect(aliceAResumeError).toBeInstanceOf(SubagentError)
+    expect((aliceAResumeError as SubagentError).code).toBe('NOT_RESUMABLE')
+    expect((aliceAResumeError as SubagentError).message).toMatch(
+      /finished SwarmBeat board.*\/swarmit/i,
+    )
+
+    const freshUnderA = await subagentsSvc.startActivation({
+      provider: 'spawn',
+      delivery: 'caller',
+      name: 'a-followup-helper',
+      label: 'a-followup-helper',
+      parent: rootA.agent,
+      cwd: ws,
+      prompt: [{ type: 'text', text: 'post-finish ordinary helper' }],
+      agentOptions: { provider: 'mock', model: 'mock-fast' },
+      signal: new AbortController().signal,
+    } as SubagentActivationSpec)
+    expect(freshUnderA.childId).toBeTruthy()
+    expect(mock.agents.get(freshUnderA.childId)?.tools.size).toBe(0)
+
+    expect([...rootB.tools.keys()].sort()).toEqual(expectedSwarmTools)
+    expect(rootB.restrictions).toHaveLength(1)
+    expect(rootB.promptSections.has('agy-swarm:protocol')).toBe(true)
+
+    const liveAliceB = mock.agents.get(aliceBId)!
+    expect(liveAliceB.tools.has('read_board')).toBe(true)
+    expect(liveAliceB.tools.has('post_message')).toBe(true)
+    expect(liveAliceB.tools.has('swarm_wait')).toBe(true)
+    expect(liveAliceB.tools.has('swarm')).toBe(true)
+    expect(liveAliceB.restrictions).toHaveLength(1)
+
+    await expect(
+      rootB.tools.get('post_message')!.execute({ text: '@alice deliver slice B' }, execB),
+    ).resolves.toMatchObject({ ok: true })
+    const execAliceB = makeExec(liveAliceB)
+    await expect(
+      liveAliceB.tools.get('read_board')!.execute({ since: 0 }, execAliceB),
+    ).resolves.toMatchObject({ ok: true })
+    await expect(
+      liveAliceB.tools
+        .get('post_message')!
+        .execute({ text: '@coordinator Slice B ready' }, execAliceB),
+    ).resolves.toMatchObject({ ok: true })
+
+    const idsBeforeBobB = new Set(mock.agents.keys())
+    await expect(
+      rootB.tools
+        .get('swarm')!
+        .execute({ action: 'add', name: 'bob', brief: 'Verify slice B' }, execB),
+    ).resolves.toMatchObject({ ok: true })
+    const bobBId = findChildByParent(rootB.agent.id, idsBeforeBobB)
+    expect(mock.agents.get(bobBId)?.tools.has('read_board')).toBe(true)
+
+    await expect(
+      rootB.tools.get('post_message')!.execute({ text: '[done] Swarm B complete' }, execB),
+    ).resolves.toMatchObject({ ok: true })
+    expect([...rootB.tools.keys()]).toEqual([])
+    expect(rootB.restrictions).toHaveLength(0)
+    expect(rootB.promptSections.size).toBe(0)
+
+    expect(rootC.tools.size).toBe(0)
+    expect(rootC.restrictions).toHaveLength(0)
+    expect(rootC.promptSections.size).toBe(0)
+    const ordinaryChild2 = await subagentsSvc.startActivation({
+      provider: 'spawn',
+      delivery: 'caller',
+      name: 'c-helper-2',
+      label: 'c-helper-2',
+      parent: rootC.agent,
+      cwd: ws,
+      prompt: [{ type: 'text', text: 'ordinary task 2' }],
+      agentOptions: { provider: 'mock', model: 'mock-fast' },
+      signal: new AbortController().signal,
+    } as SubagentActivationSpec)
+    expect(ordinaryChild2.childId).toBeTruthy()
+    expect(mock.agents.get(ordinaryChild2.childId)?.tools.size).toBe(0)
+
+    await ordinaryChild.dispose()
+    expect(mock.agents.get(ordinaryChildId)).toBeUndefined()
+    const resumedOrdinary = await agentsSvc.resume({ resumeSessionId: ordinaryChildId })
+    expect(resumedOrdinary.agent.id).toBe(ordinaryChildId)
+    expect(mock.agents.get(ordinaryChildId)?.tools.size).toBe(0)
+    await resumedOrdinary.dispose()
   })
 })

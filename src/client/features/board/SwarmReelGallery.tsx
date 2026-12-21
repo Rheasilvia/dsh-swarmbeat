@@ -1,6 +1,6 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { useEffect, useId, useMemo, useState } from 'react'
-import { formatStageRevision, inferStageArtifactKind, type ReelFrameView } from '@shared'
+import { formatStageRevision, inferStageArtifactKind } from '@shared'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import { resolveMemberDisplayRole } from '@client/domain/member-display'
 import { MemberAvatar } from '@client/components/MemberAvatar'
@@ -13,7 +13,6 @@ import { curateOverviewReelEntries, leafDirectoryLabel } from './reel-curation.t
 
 export interface SwarmReelGalleryProps {
   readonly t: Translate<SwarmLocaleKey>
-  readonly reel?: { readonly frames: readonly ReelFrameView[] }
   readonly fetchImpl?: typeof fetch | undefined
 }
 
@@ -21,7 +20,7 @@ const DESKTOP_SLOTS = 5
 const NARROW_SLOTS = 2
 const NARROW_PX = 620
 
-export function SwarmReelGallery({ t, reel, fetchImpl }: SwarmReelGalleryProps) {
+export function SwarmReelGallery({ t, fetchImpl }: SwarmReelGalleryProps) {
   const { snapshot, knownSeqs, stage } = useBoardState()
   const { jumpSeq, openStageArtifact, openStageBrowser } = useBoardActions()
   const gridId = useId()
@@ -29,10 +28,7 @@ export function SwarmReelGallery({ t, reel, fetchImpl }: SwarmReelGalleryProps) 
   const [narrow, setNarrow] = useState(false)
   const [collapsed, setCollapsed] = useState(false)
 
-  const curated = useMemo(
-    () => curateOverviewReelEntries(stage.artifacts, reel?.frames),
-    [reel?.frames, stage.artifacts],
-  )
+  const curated = useMemo(() => curateOverviewReelEntries(stage.artifacts), [stage.artifacts])
 
   useEffect(() => {
     if (sectionEl === null || typeof ResizeObserver === 'undefined') return undefined
@@ -128,11 +124,9 @@ export function SwarmReelGallery({ t, reel, fetchImpl }: SwarmReelGalleryProps) 
           {shown.map((entry) => {
             const artifact = entry.artifact
             const owner =
-              artifact !== undefined
-                ? (snapshot.members.find(
-                    (member) => member.name.toLowerCase() === artifact.member.toLowerCase(),
-                  ) ?? null)
-                : null
+              snapshot.members.find(
+                (member) => member.name.toLowerCase() === artifact.member.toLowerCase(),
+              ) ?? null
             const canJumpSeq = entry.seq > 0 && knownSeqs.has(entry.seq)
             return (
               <article
@@ -149,21 +143,13 @@ export function SwarmReelGallery({ t, reel, fetchImpl }: SwarmReelGalleryProps) 
                   fetchImpl={fetchImpl}
                 />
                 <div className={cx(primitives['row'], primitives['minW0'], css['line'])}>
-                  {artifact !== undefined ? (
-                    <button
-                      type="button"
-                      className={cx(primitives['grow'], primitives['ellipsis'], css['title'])}
-                      onClick={() => openStageArtifact(artifact.id)}
-                    >
-                      {entry.title}
-                    </button>
-                  ) : (
-                    <strong
-                      className={cx(primitives['grow'], primitives['ellipsis'], css['static'])}
-                    >
-                      {entry.title}
-                    </strong>
-                  )}
+                  <button
+                    type="button"
+                    className={cx(primitives['grow'], primitives['ellipsis'], css['title'])}
+                    onClick={() => openStageArtifact(artifact.id)}
+                  >
+                    {entry.title}
+                  </button>
                   {canJumpSeq ? (
                     <button
                       type="button"
@@ -181,14 +167,12 @@ export function SwarmReelGallery({ t, reel, fetchImpl }: SwarmReelGalleryProps) 
                   ) : null}
                 </div>
                 <div className={cx(primitives['row'], primitives['minW0'], css['metaLine'])}>
-                  {artifact !== undefined ? (
-                    <MemberAvatar
-                      memberRole={owner !== null ? resolveMemberDisplayRole(owner) : 'worker'}
-                      name={artifact.member}
-                      size={16}
-                      killed={owner?.killed ?? false}
-                    />
-                  ) : null}
+                  <MemberAvatar
+                    memberRole={owner !== null ? resolveMemberDisplayRole(owner) : 'worker'}
+                    name={artifact.member}
+                    size={16}
+                    killed={owner?.killed ?? false}
+                  />
                   <span
                     className={cx(primitives['grow'], primitives['ellipsis'])}
                     title={entry.target}
@@ -206,7 +190,7 @@ export function SwarmReelGallery({ t, reel, fetchImpl }: SwarmReelGalleryProps) 
                       </span>
                     </span>
                   ) : null}
-                  {artifact !== undefined && artifact.revision > 1 ? (
+                  {artifact.revision > 1 ? (
                     <span className={cx(primitives['tabular'], primitives['shrink0'], css['rev'])}>
                       {formatStageRevision(artifact.revision)}
                     </span>

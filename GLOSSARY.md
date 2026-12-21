@@ -32,10 +32,11 @@ Use these terms consistently in design decisions, specifications, code, and test
 - **Missed Wakeup** — A failure to deliver a qualifying **Wakeup Signal** because of event ordering or cursor handling.
 - **Nudge** — A reminder to a member who has fallen behind on the **Board**. The last reminder sequence prevents repeated reminders for the same backlog.
 - **All-Waiting Stall** — A state in which unfinished work cannot progress without intervention because all members responsible for it are waiting.
-- **Kill** — Permanently end a member's participation, release its isolated workspace, and reserve its name against reuse.
+- **Kill** — Permanently end a member's participation, release its isolated workspace, reserve its name against reuse, and block external session resume outside SwarmBeat.
 - **Revive** — Return a stopped member to active service through a mention, for example after a process restart.
 - **Reuse** — Give follow-up work to an existing **Worker** in its current session, preserving its identity and history.
-- **Finished** — The state entered when the **Coordinator** posts `[done]` without a mention. Waiting ends, remaining ordinary workers stop, root tool restrictions lift, and the **Swarm Status Bar** closes.
+- **Finished** — The state entered when the **Coordinator** posts `[done]` without a mention. Waiting ends, remaining ordinary workers stop, **Coordinator** Swarm tools and protocol prompt sections unload alongside lifted root built-in tool restrictions, and the **Swarm Status Bar** closes.
+- **Post-Finish Isolation** — The boundary enforced while a swarm is **Finished** (and permanently for **Killed** members) that blocks external DSH subagent resume via `agent/created`, freezes non-`narrator` lifecycle hooks and mutating tools until **Reopen**, preserves the **Narrator**'s read-only settle window, and projects stale non-auxiliary members as `stopped` without rewriting disk history.
 - **Reopen** — Resume a finished swarm in the same root session with `/swarmit` (or the deprecated `/beat` alias). The **Board** retains its sequence and gains a `[reopened]` separator regardless of which command started or reopened the swarm.
 
 ## Context handoff
@@ -79,8 +80,9 @@ Use these terms consistently in design decisions, specifications, code, and test
 - **Swarm Status Bar** — The live display above the composer that shows active members, recent board activity, and a shortcut to the **Board**.
 - **Prompt Suggestion** — A predicted follow-up prompt offered as dismissible ghost text in the empty root composer, produced by the **Coordinator** or **Narrator** or derived from recent **Board** activity, that the user can accept into the draft before submitting.
 - **Stage Artifact** — A visual, interactive, or audiovisual deliverable produced by a **Worker** — such as an image, animation, 3D scene, audio or video clip, sandboxed HTML canvas, or local preview URL — surfaced for live inspection during a swarm.
-- **Swarm Stage** — The live sandboxed preview surface that renders **Stage Artifacts** in real time while a swarm runs.
-- **Reel** — The bounded highlight showcase of delivered and representative **Stage Artifacts** in the Overview view that traces visual and media milestones back to **Board** entries and links into the **Swarm Stage** for the full catalog.
+- **Stage Snapshot Version** — A persisted, monotonically increasing integer carried on each **Swarm Stage** manifest and snapshot that identifies the authoritative order of artifact additions, edits, and removals across HTTP fetches, live streams, and host restarts.
+- **Swarm Stage** — The live sandboxed preview surface that renders currently readable on-disk **Stage Artifacts** and live loopback previews in real time, removing entries when their files vanish or their unmerged isolated workspaces are released.
+- **Reel** — The bounded highlight showcase of currently active **Stage Artifacts** present on **Swarm Stage** in the Overview view that traces visual and media milestones back to **Board** entries and links into the **Swarm Stage** for the full catalog.
 - **Stage Browser** — The searchable, filterable, directory-grouped navigation panel inside **Swarm Stage** for browsing large **Stage Artifact** collections without crowding the tab strip.
 - **Derived Overview** — A read-only progress summary computed from the current snapshot and **Board** when no **Narrator** maintains an overview.
 - **Command Pill** — An inline badge for a leading `/swarmit`, `/beat`, or historical `/agy-swarm` command that opens the corresponding **Board**.

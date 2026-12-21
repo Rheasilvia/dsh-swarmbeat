@@ -6,6 +6,7 @@ import {
   getRoleCapabilities,
   isCoordinatorMember,
   isExplicitStageArtifact,
+  isPassiveIgnoredStageTarget,
   isPassiveWatchStageKind,
   memberWorkspacesOf,
   type DecoratedBoardMessage,
@@ -86,9 +87,7 @@ function commitStageArtifactIfNew(
   }
   if (seenKeys.has(entry.dedupeKey)) return
   if (allowTargetDedupe) {
-    const matchIndex = knownArtifacts.findIndex(
-      (item) => item.target === entry.target && !item.workspaceReleased,
-    )
+    const matchIndex = knownArtifacts.findIndex((item) => item.target === entry.target)
     if (matchIndex >= 0) {
       promoteIfNeeded(board, knownArtifacts, matchIndex, entry.explicit)
       return
@@ -114,18 +113,13 @@ function resolveFileTargetInWorkspaces(
   candidates: readonly { readonly memberName: string; readonly ws: WorkspaceDescriptor }[],
   relPath: string,
   kind: StageArtifactKind,
-  requireExists: boolean,
 ): ResolvedWorkspaceTarget | 'escape' | null {
   for (const { memberName, ws } of candidates) {
     const inspected = inspectWorkspaceFile(ws.path, relPath, {
       excludeDirs: excludeDirsFor(ws.path, boardDir),
     })
     if (inspected.kind === 'escape' || inspected.kind === 'excluded') return 'escape'
-    if (requireExists) {
-      if (inspected.kind !== 'file' || inspected.size <= 0) continue
-    } else if (inspected.kind !== 'file' && inspected.kind !== 'missing') {
-      continue
-    }
+    if (inspected.kind !== 'file' || inspected.size <= 0) continue
     return {
       member: memberName,
       workspaceMode: ws.kind,
@@ -184,7 +178,6 @@ function collectNonInheritWorkspaces(
 function resolveReelFrameTarget(
   board: Board,
   frame: ReelFrameView,
-  knownArtifacts: readonly StageArtifactView[],
 ): { readonly resolved: ResolvedWorkspaceTarget; readonly allowTargetDedupe: boolean } | null {
   const citedPost = board.posts().find((post) => post.seq === frame.seq)
   const citedMember = citedPost !== undefined ? board.member(citedPost.agent) : null
@@ -226,40 +219,12 @@ function resolveReelFrameTarget(
       candidates,
       normalized.relPath,
       normalized.kind,
-      true,
     )
     if (match === 'escape') return null
     if (match !== null) return { resolved: match, allowTargetDedupe }
   }
 
-  if (allowTargetDedupe) {
-    const existing = knownArtifacts.find(
-      (item) => item.target === normalized.relPath && !item.workspaceReleased,
-    )
-    if (existing !== undefined) {
-      return {
-        resolved: {
-          member: existing.member,
-          workspaceMode: existing.workspaceMode,
-          dedupeKey: existing.dedupeKey,
-          target: existing.target,
-          kind: existing.kind,
-        },
-        allowTargetDedupe: true,
-      }
-    }
-  }
-
-  const fallbackMatch = resolveFileTargetInWorkspaces(
-    board.dir,
-    [{ memberName: ownerName, ws: resolvePrimaryMemberWorkspace(board, cited) }],
-    normalized.relPath,
-    normalized.kind,
-    false,
-  )
-  return fallbackMatch === 'escape' || fallbackMatch === null
-    ? null
-    : { resolved: fallbackMatch, allowTargetDedupe }
+  return null
 }
 
 export function reconcileOverviewReel(board: Board, view: SwarmOverviewView): void {
@@ -268,7 +233,7 @@ export function reconcileOverviewReel(board: Board, view: SwarmOverviewView): vo
   const knownArtifacts = [...board.stageSnapshot().artifacts]
   const seenKeys = new Set(knownArtifacts.map((item) => item.dedupeKey))
   for (const frame of frames) {
-    const entry = resolveReelFrameTarget(board, frame, knownArtifacts)
+    const entry = resolveReelFrameTarget(board, frame)
     if (entry === null) continue
     commitStageArtifactIfNew(
       board,
@@ -321,7 +286,8 @@ export function reconcileDonePost(board: Board, message: DecoratedBoardMessage):
     if (
       normalized === null ||
       !isPassiveWatchStageKind(normalized.kind) ||
-      hasIgnoredStageWatchSegment(normalized.relPath)
+      hasIgnoredStageWatchSegment(normalized.relPath) ||
+      isPassiveIgnoredStageTarget(normalized.relPath)
     ) {
       continue
     }
@@ -333,7 +299,6 @@ export function reconcileDonePost(board: Board, message: DecoratedBoardMessage):
       workspaceList,
       normalized.relPath,
       normalized.kind,
-      true,
     )
     if (matched === 'escape' || matched === null) continue
     const allowTargetDedupe =
@@ -341,7 +306,6 @@ export function reconcileDonePost(board: Board, message: DecoratedBoardMessage):
       knownArtifacts.some(
         (item) =>
           item.target === matched.target &&
-          !item.workspaceReleased &&
           (item.workspaceMode === 'inherit' || board.member(item.member)?.killed === true),
       )
     commitStageArtifactIfNew(

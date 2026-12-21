@@ -1,6 +1,7 @@
 import {
   deriveMemberState,
   formatMemberParkedOn,
+  getRoleCapabilities,
   isAuxiliaryMember,
   matchGroupMembers,
   parseSwarmOverviewView,
@@ -50,12 +51,41 @@ function countUnreadForMember(
   return count
 }
 
+function projectMemberForBoardState(
+  state: BoardReadView,
+  member: MutableMemberRecord,
+): MutableMemberRecord {
+  if (!state.finished || member.killed || !getRoleCapabilities(member).stoppedOnFinish) {
+    return member
+  }
+  if (
+    deriveMemberState(member) === 'stopped' &&
+    !member.paused &&
+    member.manual_pause === undefined &&
+    member.wake_mode === 'mentions' &&
+    member.wait_since === 0
+  ) {
+    return member
+  }
+  const normalized: MutableMemberRecord = {
+    ...member,
+    status: 'stopped',
+    phase: 'stopped',
+    paused: false,
+    wake_mode: 'mentions',
+    wait_since: 0,
+  }
+  Reflect.deleteProperty(normalized, 'manual_pause')
+  return normalized
+}
+
 function buildMemberView(
   state: BoardReadView,
-  m: MutableMemberRecord,
+  rawMember: MutableMemberRecord,
   posts: readonly BoardPostRecord[],
   decoratedCache: Map<number, DecoratedBoardMessage>,
 ): SwarmMemberView {
+  const m = projectMemberForBoardState(state, rawMember)
   const last = lastPostOfMember(state.records, m.name)
   return {
     name: m.name,
@@ -110,11 +140,14 @@ export function buildStatusSnapshot(state: BoardReadView): SwarmStatusSnapshot {
 export function buildGraphSnapshot(state: BoardReadView): SwarmGraphSnapshot {
   const nodes = [...state.membersMap.values()]
     .filter((m) => !isAuxiliaryMember(m))
-    .map((m) => ({
-      id: m.name,
-      role: m.role,
-      state: deriveMemberState(m),
-    }))
+    .map((raw) => {
+      const m = projectMemberForBoardState(state, raw)
+      return {
+        id: m.name,
+        role: m.role,
+        state: deriveMemberState(m),
+      }
+    })
   const nodeIds = new Set(nodes.map((node) => node.id))
   const edgeWeights = new Map<string, number>()
 

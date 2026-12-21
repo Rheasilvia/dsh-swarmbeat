@@ -119,6 +119,21 @@ export class StageWorkspaceWatcher {
 
   noteCommittedSnapshot(snapshot: StageSnapshot): void {
     if (this.closed || this.isClosed()) return
+    const activeIds = new Set(snapshot.artifacts.map((artifact) => artifact.id))
+    for (const seenId of [...this.lastSeenArtifactRevisions.keys()]) {
+      if (!activeIds.has(seenId)) this.lastSeenArtifactRevisions.delete(seenId)
+    }
+    const explicitKeys = new Set(
+      snapshot.artifacts
+        .filter((a) => a.kind !== 'localhost' && isExplicitStageArtifact(a))
+        .map((a) => `${memberWorkspaceIdOf(a.member, a.workspaceMode)}\0${a.target}`),
+    )
+    for (const entry of this.entries.values()) {
+      for (const target of [...entry.explicitTargets]) {
+        if (!explicitKeys.has(`${entry.workspaceId}\0${target}`))
+          entry.explicitTargets.delete(target)
+      }
+    }
     const changedArtifacts: StageArtifactView[] = []
     for (const artifact of snapshot.artifacts) {
       const marker = `${String(artifact.revision)}:${isExplicitStageArtifact(artifact) ? '1' : '0'}`
@@ -288,10 +303,12 @@ export class StageWorkspaceWatcher {
   }
 
   private reportTargetMissing(entry: WatchedWorkspaceEntry, relPath: string): void {
-    if (entry.workspaceMode !== 'inherit') return
     const excludeDirs = entry.ignoreBoardDir ? [this.boardDir] : []
-    if (inspectWorkspaceFile(entry.path, relPath, { excludeDirs }).kind !== 'missing') return
-    this.board.handleStageTargetMissing(createStageArtifactDedupeKey(entry.workspaceId, relPath))
+    if (inspectWorkspaceFile(entry.path, relPath, { excludeDirs }).kind === 'file') return
+    const removed = this.board.handleStageTargetMissing(
+      createStageArtifactDedupeKey(entry.workspaceId, relPath),
+    )
+    if (removed) entry.explicitTargets.delete(relPath)
   }
 
   private async runDirectoryScan(entry: WatchedWorkspaceEntry, dirPath: string): Promise<void> {
@@ -343,16 +360,15 @@ export class StageWorkspaceWatcher {
       if (!isExplicit && directoryDepthOf(relPath, false) > MAX_WATCH_WALK_DEPTH) return
       const excludeDirs = entry.ignoreBoardDir ? [this.boardDir] : []
       const inspected = inspectWorkspaceFile(entry.path, relPath, { excludeDirs })
-      if (inspected.kind === 'missing') {
+      if (inspected.kind !== 'file') {
         entry.knownStats.delete(relPath)
-        if (entry.workspaceMode === 'inherit') {
-          this.board.handleStageTargetMissing(
-            createStageArtifactDedupeKey(entry.workspaceId, relPath),
-          )
-        }
+        const removed = this.board.handleStageTargetMissing(
+          createStageArtifactDedupeKey(entry.workspaceId, relPath),
+        )
+        if (removed) entry.explicitTargets.delete(relPath)
         return
       }
-      if (inspected.kind !== 'file' || inspected.size <= 0) return
+      if (inspected.size <= 0) return
       const fileStat = tryStat(inspected.path)
       if (fileStat === null || !fileStat.isFile()) return
       const nextFingerprint = toFingerprint(fileStat)

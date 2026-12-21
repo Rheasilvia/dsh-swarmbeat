@@ -19,7 +19,12 @@ import {
   SwarmProjectionSnapshotSchema,
   type SwarmMemberRole,
 } from '@shared'
-import { Board, RateLimiter, readPersistedSwarmStatus } from '@host/board'
+import {
+  Board,
+  inspectPersistedSwarmMemberBySession,
+  RateLimiter,
+  readPersistedSwarmStatus,
+} from '@host/board'
 
 const createdDirs: string[] = []
 
@@ -381,7 +386,7 @@ describe('board package', () => {
     expect(status.finished).toBe(true)
     expect(status.members.some((m) => m.name === 'beta')).toBe(false)
     const alphaStatus = status.members.find((m) => m.name === 'alpha')
-    expect(alphaStatus?.state).toBe('waiting')
+    expect(alphaStatus?.state).toBe('stopped')
     expect(alphaStatus?.last_post).toMatch(/^#4 /)
     expect(board.lastPostOf('alpha')?.seq).toBe(4)
 
@@ -2228,6 +2233,7 @@ describe('board package', () => {
     expect(board.stageSnapshot()).toEqual({
       swarmId: 'test-swarm',
       head: 0,
+      stageVersion: 0,
       artifacts: [],
     })
 
@@ -2325,11 +2331,15 @@ describe('board package', () => {
     expect(cold.workspaceRoot).toBe(resolve(ws))
     const artifacts = cold.stageSnapshot().artifacts
     expect(artifacts.find((item) => item.id === merged.artifact.id)?.workspaceReleased).toBe(false)
-    expect(artifacts.find((item) => item.id === unmerged.artifact.id)?.workspaceReleased).toBe(true)
+    expect(artifacts.find((item) => item.id === unmerged.artifact.id)).toBeUndefined()
+    expect(cold.stageArtifact(unmerged.artifact.id)).toBeNull()
 
     const diskBefore = readFileSync(cold.stageFile, 'utf8')
-    const refreshed = cold.refreshStageReleaseState()
-    expect(refreshed).toBe(true)
+    expect(cold.refreshStageReleaseState()).toBe(false)
+    expect(readFileSync(cold.stageFile, 'utf8')).toBe(diskBefore)
+    rmSync(join(ws, 'preview', 'merged.html'))
+    expect(cold.refreshStageReleaseState()).toBe(true)
+    expect(cold.stageArtifact(merged.artifact.id)).toBeNull()
     expect(readFileSync(cold.stageFile, 'utf8')).toBe(diskBefore)
     cold.close()
   })
@@ -2385,7 +2395,7 @@ describe('board package', () => {
 
     rmSync(shareWs, { recursive: true, force: true })
     const lookupVanished = board.stageArtifact(upserted.artifact.id)
-    expect(lookupVanished?.workspaceReleased).toBe(true)
+    expect(lookupVanished).toBeNull()
     expect(board.stageArtifact('art-does-not-exist')).toBeNull()
     board.close()
   })
@@ -2462,16 +2472,23 @@ describe('board package', () => {
       target: 'isolated.png',
       kind: 'image',
     })
-    expect(board.handleStageTargetMissing(share.artifact.dedupeKey)).toBe(false)
+    const versionBeforeShareMissing = board.stageSnapshot().stageVersion ?? 0
+    expect(board.handleStageTargetMissing(share.artifact.dedupeKey)).toBe(true)
+    expect(board.stageSnapshot().stageVersion).toBe(versionBeforeShareMissing + 1)
+    expect(board.stageArtifact(share.artifact.id)).toBeNull()
 
     const eventsBeforeMissing = stageEvents.length
+    const versionBeforeDiscMissing = board.stageSnapshot().stageVersion ?? 0
     expect(board.handleStageTargetMissing(disc.artifact.dedupeKey)).toBe(true)
     expect(stageEvents).toHaveLength(eventsBeforeMissing + 1)
+    expect(stageEvents.at(-1)?.stageVersion).toBe(versionBeforeDiscMissing + 1)
     expect(board.stageArtifact(disc.artifact.id)).toBeNull()
 
+    const versionBeforePubMissing = board.stageSnapshot().stageVersion ?? 0
     expect(board.handleStageTargetMissing(pub.artifact.dedupeKey)).toBe(true)
     expect(board.handleStageTargetMissing(pub.artifact.dedupeKey)).toBe(false)
-    expect(board.stageArtifact(pub.artifact.id)?.fileMissing).toBe(true)
+    expect(board.stageSnapshot().stageVersion).toBe(versionBeforePubMissing + 1)
+    expect(board.stageArtifact(pub.artifact.id)).toBeNull()
 
     const reupserted = board.upsertStageArtifact({
       source: 'refresh',
@@ -2481,17 +2498,20 @@ describe('board package', () => {
       target: 'deliverable.png',
       kind: 'image',
     })
-    expect(reupserted.artifact.explicit).toBe(true)
+    expect(reupserted.artifact.explicit).toBeUndefined()
     expect(reupserted.artifact.fileMissing).toBeUndefined()
-    expect(reupserted.artifact.source).toBe('refresh')
+    expect(reupserted.artifact.source).toBe('discovery')
 
     writeFileSync(join(ws, 'deliverable.png'), 'png-bytes', 'utf8')
     writeFileSync(join(ws, 'curated.png'), 'curated-bytes', 'utf8')
-    expect(board.handleStageTargetMissing(pub.artifact.dedupeKey)).toBe(true)
-    expect(board.refreshStageReleaseState()).toBe(true)
-    expect(board.stageArtifact(pub.artifact.id)?.fileMissing).toBeUndefined()
+    const versionBeforeRestart = board.stageSnapshot().stageVersion ?? 0
+    expect(versionBeforeRestart).toBeGreaterThan(0)
     unsub()
     board.close()
+
+    const reopened = new Board({ dir, swarmId: 'stage-provenance', workspaceRoot: ws })
+    expect(reopened.stageSnapshot().stageVersion).toBe(versionBeforeRestart)
+    reopened.close()
 
     const legacyDir = makeTempDir()
     const legacyWs = makeTempDir()
@@ -2500,10 +2520,16 @@ describe('board package', () => {
     mkdirSync(join(legacyWs, 'work/stage_placeholder_shots'), { recursive: true })
     mkdirSync(join(legacyWs, 'work/stage_v1_tmp'), { recursive: true })
     mkdirSync(join(legacyWs, 'SwarmBeat-Case/Bow/reference'), { recursive: true })
+    mkdirSync(join(legacyWs, '参考小说/原文摘存/截图缓存/上朝第一天吃瓜'), { recursive: true })
     writeFileSync(join(legacyWs, 'SwarmBeat-Case/Bow/.capture/review.png'), 'noise', 'utf8')
     writeFileSync(join(legacyWs, 'work/stage_placeholder_shots/01.png'), 'noise', 'utf8')
     writeFileSync(join(legacyWs, 'work/stage_v1_tmp/01.png'), 'noise', 'utf8')
     writeFileSync(join(legacyWs, 'SwarmBeat-Case/Bow/reference/ref.png'), 'noise', 'utf8')
+    writeFileSync(
+      join(legacyWs, '参考小说/原文摘存/截图缓存/上朝第一天吃瓜/第005章_12.webp'),
+      'noise',
+      'utf8',
+    )
     writeFileSync(join(legacyWs, 'corrupt_after.html'), 'noise', 'utf8')
     writeFileSync(
       join(legacyDir, 'stage.json'),
@@ -2639,6 +2665,20 @@ describe('board package', () => {
             workspaceReleased: false,
           },
           {
+            id: 'leg-noise-zh-cache',
+            source: 'discovery',
+            dedupeKey: 'inherit:参考小说/原文摘存/截图缓存/上朝第一天吃瓜/第005章_12.webp',
+            member: 'alpha',
+            workspaceMode: 'inherit',
+            target: '参考小说/原文摘存/截图缓存/上朝第一天吃瓜/第005章_12.webp',
+            title: '第005章_12.webp',
+            kind: 'image',
+            revision: 1,
+            seq: 1,
+            updatedAt: '2026-12-19T00:00:00.000Z',
+            workspaceReleased: false,
+          },
+          {
             id: 'leg-explicit-cap',
             explicit: true,
             source: 'refresh',
@@ -2665,12 +2705,12 @@ describe('board package', () => {
       workspaceRoot: legacyWs,
       readOnly: true,
     })
+    expect(roLegacy.stageSnapshot().stageVersion).toBe(0)
     expect(roLegacy.stageSnapshot().artifacts.map((a) => a.id)).toEqual([
-      'leg-pub',
       'leg-back',
       'leg-explicit-cap',
     ])
-    expect(roLegacy.stageArtifact('leg-pub')?.fileMissing).toBe(true)
+    expect(roLegacy.stageArtifact('leg-pub')).toBeNull()
     expect(roLegacy.stageArtifact('leg-back')?.fileMissing).toBeUndefined()
     expect(readFileSync(join(legacyDir, 'stage.json'), 'utf8')).toBe(diskBeforeReadOnly)
     roLegacy.close()
@@ -2681,17 +2721,465 @@ describe('board package', () => {
       workspaceRoot: legacyWs,
     })
     const persistedAfterLoad = JSON.parse(readFileSync(join(legacyDir, 'stage.json'), 'utf8')) as {
+      readonly stageVersion?: number
       readonly artifacts: Array<{ readonly id: string; readonly fileMissing?: boolean }>
     }
-    expect(persistedAfterLoad.artifacts.map((a) => a.id)).toEqual([
-      'leg-pub',
-      'leg-back',
-      'leg-explicit-cap',
-    ])
-    expect(persistedAfterLoad.artifacts.find((a) => a.id === 'leg-pub')?.fileMissing).toBe(true)
+    expect(persistedAfterLoad.stageVersion).toBe(1)
+    expect(persistedAfterLoad.artifacts.map((a) => a.id)).toEqual(['leg-back', 'leg-explicit-cap'])
     expect(
       persistedAfterLoad.artifacts.find((a) => a.id === 'leg-back')?.fileMissing,
     ).toBeUndefined()
     rwLegacy.close()
+  })
+
+  it('prunes missing files inside live share workspaces on load and refresh, and preserves stageVersion on malformed manifest entries', () => {
+    const dir = makeTempDir()
+    const ws = makeTempDir()
+    const shareWs = join(dir, 'ws-share-live')
+    mkdirSync(join(shareWs, 'renders'), { recursive: true })
+    writeFileSync(join(shareWs, 'renders', 'kept.png'), 'png', 'utf8')
+    writeFileSync(join(shareWs, 'renders', 'gone-explicit.png'), 'png', 'utf8')
+
+    const board = new Board({ dir, swarmId: 'share-prune', workspaceRoot: ws })
+    board.addMember({
+      name: 'artist',
+      role: 'worker',
+      conversation_id: 'ca1',
+      status: 'waiting',
+      workspace: { kind: 'share', path: shareWs, owned: true },
+    })
+    const kept = board.upsertStageArtifact({
+      member: 'artist',
+      workspaceMode: 'share',
+      dedupeKey: 'share:@artist:renders/kept.png',
+      target: 'renders/kept.png',
+      kind: 'image',
+    })
+    const goneExplicit = board.upsertStageArtifact({
+      member: 'artist',
+      workspaceMode: 'share',
+      dedupeKey: 'share:@artist:renders/gone-explicit.png',
+      target: 'renders/gone-explicit.png',
+      kind: 'image',
+      explicit: true,
+    })
+    rmSync(join(shareWs, 'renders', 'gone-explicit.png'))
+    expect(board.refreshStageReleaseState()).toBe(true)
+    expect(board.stageSnapshot().artifacts.map((a) => a.id)).toEqual([kept.artifact.id])
+    expect(
+      board.stageSnapshot().artifacts.find((a) => a.id === goneExplicit.artifact.id),
+    ).toBeUndefined()
+    const vAfterRefresh = board.stageSnapshot().stageVersion ?? 0
+    expect(vAfterRefresh).toBe(3)
+    board.close()
+
+    rmSync(join(shareWs, 'renders', 'kept.png'))
+    const reloaded = new Board({ dir, swarmId: 'share-prune', workspaceRoot: ws })
+    expect(reloaded.stageSnapshot().artifacts).toEqual([])
+    expect(reloaded.stageSnapshot().stageVersion).toBe(vAfterRefresh + 1)
+    reloaded.close()
+
+    const corruptDir = makeTempDir()
+    writeFileSync(
+      join(corruptDir, 'stage.json'),
+      JSON.stringify({ version: 1, stageVersion: 12, artifacts: [{ invalid: true }] }),
+      'utf8',
+    )
+    const corruptBoard = new Board({ dir: corruptDir, swarmId: 'corrupt-stage', workspaceRoot: ws })
+    expect(corruptBoard.stageSnapshot().stageVersion).toBe(12)
+    expect(corruptBoard.stageSnapshot().artifacts).toEqual([])
+    corruptBoard.close()
+  })
+
+  it('looks up persisted swarm members read-only by session id and normalizes dirty finished projections without mutating disk', () => {
+    const missingDir = join(makeTempDir(), 'no-board-here')
+    expect(inspectPersistedSwarmMemberBySession(missingDir, 'sess-1')).toBeNull()
+    expect(existsSync(missingDir)).toBe(false)
+
+    const dir = makeTempDir()
+    const ws = makeTempDir()
+    const membersJson = JSON.stringify({
+      title: 'Dirty Finished Board',
+      members: {
+        coordinator: {
+          conversation_id: 'root-sess',
+          model: 'm1',
+          role: 'coordinator',
+          wake_mode: 'mentions',
+          wait_since: 2,
+          last_read_seq: 2,
+          last_nudged_seq: 0,
+          last_park_blocked_seq: 0,
+          killed: false,
+          added_by: null,
+          channels: [],
+          desired_state: '',
+          desired_model: 'm1',
+          applied_model: 'm1',
+          phase: 'done',
+        },
+        'worker-a': {
+          conversation_id: 'wa-conv',
+          model: 'm1',
+          role: 'worker',
+          wake_mode: 'working',
+          wait_since: 0,
+          last_read_seq: 1,
+          last_nudged_seq: 0,
+          last_park_blocked_seq: 0,
+          killed: false,
+          added_by: 'coordinator',
+          channels: [],
+          desired_state: '',
+          desired_model: 'm1',
+          applied_model: 'm1',
+          phase: 'running',
+        },
+        'worker-b': {
+          conversation_id: 'wb-conv',
+          model: 'm1',
+          role: 'worker',
+          wake_mode: 'mentions',
+          wait_since: 2,
+          last_read_seq: 2,
+          last_nudged_seq: 0,
+          last_park_blocked_seq: 0,
+          killed: false,
+          added_by: 'coordinator',
+          channels: [],
+          desired_state: '',
+          desired_model: 'm1',
+          applied_model: 'm1',
+          phase: 'waiting',
+        },
+        monitor: {
+          conversation_id: 'mon-conv',
+          model: 'm1',
+          role: 'monitor',
+          wake_mode: 'working',
+          wait_since: 0,
+          last_read_seq: 1,
+          last_nudged_seq: 0,
+          last_park_blocked_seq: 0,
+          killed: false,
+          added_by: 'coordinator',
+          channels: [],
+          desired_state: '',
+          desired_model: 'm1',
+          applied_model: 'm1',
+          phase: 'running',
+        },
+        narrator: {
+          conversation_id: 'nar-conv',
+          model: 'm1',
+          role: 'narrator',
+          wake_mode: 'anything',
+          wait_since: 2,
+          last_read_seq: 2,
+          last_nudged_seq: 0,
+          last_park_blocked_seq: 0,
+          killed: false,
+          added_by: 'coordinator',
+          channels: [],
+          desired_state: '',
+          desired_model: 'm1',
+          applied_model: 'm1',
+          phase: 'waiting',
+        },
+        'killed-w': {
+          conversation_id: 'kw-conv',
+          model: 'm1',
+          role: 'worker',
+          wake_mode: 'mentions',
+          wait_since: 0,
+          last_read_seq: 0,
+          last_nudged_seq: 0,
+          last_park_blocked_seq: 0,
+          killed: true,
+          added_by: 'coordinator',
+          channels: [],
+          desired_state: '',
+          desired_model: 'm1',
+          applied_model: 'm1',
+          phase: 'killed',
+        },
+      },
+    })
+    const runtimeJson = JSON.stringify({
+      swarm_id: 'dirty-finished',
+      workspace_root: ws,
+      created_at: '2026-12-20T00:00:00.000Z',
+      finished: true,
+      members: {
+        coordinator: {
+          status: 'waiting',
+          paused: false,
+          finished: true,
+          fork_of: null,
+          workspace: { kind: 'inherit', path: ws, owned: false },
+          boardToolsUnlocked: true,
+          step_count: 0,
+          created_at: '2026-12-20T00:00:00.000Z',
+          updated_at: '2026-12-20T00:00:00.000Z',
+          dsh_session_id: 'root-sess',
+        },
+        'worker-a': {
+          status: 'working',
+          paused: true,
+          finished: false,
+          fork_of: null,
+          workspace: { kind: 'inherit', path: ws, owned: false },
+          boardToolsUnlocked: true,
+          manual_pause: {
+            id: 'pause-1',
+            session: 'root-sess',
+            turn: 1,
+            state: 'paused',
+            brief: 'hold worker-a',
+          },
+          step_count: 0,
+          created_at: '2026-12-20T00:00:00.000Z',
+          updated_at: '2026-12-20T00:00:00.000Z',
+          dsh_session_id: 'wa-dsh',
+        },
+        'worker-b': {
+          status: 'waiting',
+          paused: false,
+          finished: false,
+          fork_of: null,
+          workspace: { kind: 'inherit', path: ws, owned: false },
+          boardToolsUnlocked: true,
+          step_count: 0,
+          created_at: '2026-12-20T00:00:00.000Z',
+          updated_at: '2026-12-20T00:00:00.000Z',
+          dsh_session_id: 'wb-dsh',
+        },
+        monitor: {
+          status: 'working',
+          paused: false,
+          finished: false,
+          fork_of: null,
+          workspace: { kind: 'inherit', path: ws, owned: false },
+          boardToolsUnlocked: true,
+          step_count: 0,
+          created_at: '2026-12-20T00:00:00.000Z',
+          updated_at: '2026-12-20T00:00:00.000Z',
+          dsh_session_id: 'mon-dsh',
+        },
+        narrator: {
+          status: 'waiting',
+          paused: false,
+          finished: false,
+          fork_of: null,
+          workspace: { kind: 'inherit', path: ws, owned: false },
+          boardToolsUnlocked: true,
+          step_count: 0,
+          created_at: '2026-12-20T00:00:00.000Z',
+          updated_at: '2026-12-20T00:00:00.000Z',
+          dsh_session_id: 'nar-dsh',
+        },
+        'killed-w': {
+          status: 'stopped',
+          paused: false,
+          finished: false,
+          fork_of: null,
+          workspace: { kind: 'inherit', path: ws, owned: false },
+          boardToolsUnlocked: true,
+          step_count: 0,
+          created_at: '2026-12-20T00:00:00.000Z',
+          updated_at: '2026-12-20T00:00:00.000Z',
+          dsh_session_id: 'kw-dsh',
+        },
+      },
+    })
+    const boardJsonl =
+      JSON.stringify({
+        seq: 1,
+        time: '00:00:00',
+        agent: 'coordinator',
+        text: '@worker-a do work',
+      }) +
+      '\n' +
+      JSON.stringify({
+        seq: 2,
+        time: '00:01:00',
+        agent: 'coordinator',
+        text: '[done] complete',
+      }) +
+      '\n'
+    writeFileSync(join(dir, 'members.json'), membersJson, 'utf8')
+    writeFileSync(join(dir, 'runtime.json'), runtimeJson, 'utf8')
+    writeFileSync(join(dir, 'board.jsonl'), boardJsonl, 'utf8')
+
+    expect(inspectPersistedSwarmMemberBySession(dir, '')).toBeNull()
+    expect(inspectPersistedSwarmMemberBySession(dir, 'unknown-sess')).toBeNull()
+    expect(inspectPersistedSwarmMemberBySession(dir, 'wa-dsh')).toEqual({
+      name: 'worker-a',
+      role: 'worker',
+      killed: false,
+      finished: true,
+      wakeableAfterFinish: false,
+    })
+    expect(inspectPersistedSwarmMemberBySession(dir, 'wb-conv')).toEqual({
+      name: 'worker-b',
+      role: 'worker',
+      killed: false,
+      finished: true,
+      wakeableAfterFinish: false,
+    })
+    expect(inspectPersistedSwarmMemberBySession(dir, 'mon-dsh')).toEqual({
+      name: 'monitor',
+      role: 'monitor',
+      killed: false,
+      finished: true,
+      wakeableAfterFinish: false,
+    })
+    expect(inspectPersistedSwarmMemberBySession(dir, 'nar-dsh')).toEqual({
+      name: 'narrator',
+      role: 'narrator',
+      killed: false,
+      finished: true,
+      wakeableAfterFinish: true,
+    })
+    expect(inspectPersistedSwarmMemberBySession(dir, 'kw-dsh')).toEqual({
+      name: 'killed-w',
+      role: 'worker',
+      killed: true,
+      finished: true,
+      wakeableAfterFinish: false,
+    })
+
+    const board = new Board({ dir, swarmId: 'dirty-finished', readOnly: true })
+    const status = board.status()
+    const proj = board.projectionSummary()
+    const snap = board.snapshot()
+    const graph = board.graph()
+
+    expect(status.counts.working).toBe(0)
+    expect(proj.counts.working).toBe(0)
+    expect(snap.counts.working).toBe(0)
+
+    for (const collection of [status.members, proj.members, snap.members]) {
+      for (const name of ['worker-a', 'worker-b', 'monitor']) {
+        const m = collection.find((entry) => entry.name === name)!
+        expect(m.state).toBe('stopped')
+        expect(m.status).toBe('stopped')
+        expect(m.paused).toBe(false)
+        expect(m.pauseState).toBeUndefined()
+        expect(m.parked_on).not.toContain('working')
+      }
+      expect(collection.find((entry) => entry.name === 'coordinator')?.state).toBe('waiting')
+      expect(collection.find((entry) => entry.name === 'coordinator')?.finished).toBe(true)
+      expect(collection.find((entry) => entry.name === 'narrator')?.state).toBe('waiting')
+    }
+    expect(proj.members.find((entry) => entry.name === 'killed-w')?.killed).toBe(true)
+    expect(graph.nodes.find((n) => n.id === 'worker-a')?.state).toBe('stopped')
+    expect(graph.nodes.find((n) => n.id === 'worker-b')?.state).toBe('stopped')
+    expect(graph.nodes.find((n) => n.id === 'coordinator')?.state).toBe('waiting')
+
+    expect(readFileSync(join(dir, 'members.json'), 'utf8')).toBe(membersJson)
+    expect(readFileSync(join(dir, 'runtime.json'), 'utf8')).toBe(runtimeJson)
+    expect(readFileSync(join(dir, 'board.jsonl'), 'utf8')).toBe(boardJsonl)
+    board.close()
+
+    const malformedDir = makeTempDir()
+    writeFileSync(join(malformedDir, 'members.json'), 'null', 'utf8')
+    writeFileSync(join(malformedDir, 'runtime.json'), '[]', 'utf8')
+    expect(inspectPersistedSwarmMemberBySession(malformedDir, 'any-sess')).toBeNull()
+
+    const mixedDir = makeTempDir()
+    writeFileSync(
+      join(mixedDir, 'members.json'),
+      JSON.stringify({
+        members: {
+          'Worker-Mix': { role: 'future-role', killed: 'false', conversation_id: 'mix-conv' },
+        },
+      }),
+      'utf8',
+    )
+    writeFileSync(
+      join(mixedDir, 'runtime.json'),
+      JSON.stringify({
+        finished: true,
+        members: { 'worker-mix': { dsh_session_id: 'mix-dsh' } },
+      }),
+      'utf8',
+    )
+    expect(inspectPersistedSwarmMemberBySession(mixedDir, 'mix-dsh')).toEqual({
+      name: 'worker-mix',
+      role: 'worker',
+      killed: false,
+      finished: true,
+      wakeableAfterFinish: false,
+    })
+
+    const stoppedDirtyDir = makeTempDir()
+    writeFileSync(
+      join(stoppedDirtyDir, 'members.json'),
+      JSON.stringify({
+        title: 'Dirty Stopped',
+        members: {
+          worker: {
+            conversation_id: 'ws-conv',
+            model: 'm1',
+            role: 'worker',
+            wake_mode: 'working',
+            wait_since: 5,
+            last_read_seq: 1,
+            last_nudged_seq: 0,
+            last_park_blocked_seq: 0,
+            killed: false,
+            added_by: 'coordinator',
+            channels: [],
+            desired_state: '',
+            desired_model: 'm1',
+            applied_model: 'm1',
+            phase: 'stopped',
+          },
+        },
+      }),
+      'utf8',
+    )
+    writeFileSync(
+      join(stoppedDirtyDir, 'runtime.json'),
+      JSON.stringify({
+        swarm_id: 'dirty-stopped',
+        workspace_root: ws,
+        created_at: '2026-12-20T00:00:00.000Z',
+        finished: true,
+        members: {
+          worker: {
+            status: 'stopped',
+            paused: true,
+            finished: false,
+            fork_of: null,
+            workspace: { kind: 'inherit', path: ws, owned: false },
+            boardToolsUnlocked: true,
+            manual_pause: {
+              id: 'p-dirty',
+              session: 'root',
+              turn: 1,
+              state: 'paused',
+              brief: 'stale',
+            },
+            step_count: 0,
+            created_at: '2026-12-20T00:00:00.000Z',
+            updated_at: '2026-12-20T00:00:00.000Z',
+          },
+        },
+      }),
+      'utf8',
+    )
+    const dirtyStoppedBoard = new Board({
+      dir: stoppedDirtyDir,
+      swarmId: 'dirty-stopped',
+      readOnly: true,
+    })
+    const dirtyWorker = dirtyStoppedBoard.status().members.find((m) => m.name === 'worker')!
+    expect(dirtyWorker.state).toBe('stopped')
+    expect(dirtyWorker.paused).toBe(false)
+    expect(dirtyWorker.pauseState).toBeUndefined()
+    expect(dirtyWorker.parked_on).not.toContain('manual')
+    dirtyStoppedBoard.close()
   })
 })

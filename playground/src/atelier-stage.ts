@@ -17,8 +17,6 @@ function makeArtifact(
     readonly revision: number
     readonly seq: number
     readonly minute: number
-    readonly workspaceReleased?: boolean
-    readonly fileMissing?: boolean
   },
 ): StageArtifactView {
   return {
@@ -34,8 +32,7 @@ function makeArtifact(
     revision: opts.revision,
     seq: opts.seq,
     updatedAt: isoAt(opts.minute),
-    workspaceReleased: opts.workspaceReleased ?? false,
-    ...(opts.fileMissing === true ? { fileMissing: true } : {}),
+    workspaceReleased: false,
   }
 }
 
@@ -153,14 +150,6 @@ export function buildAtelierStageSnapshot(fixture: SwarmScenarioFixture): StageS
       'model3d',
       { source: 'refresh', explicit: true, revision: 14, seq: 6, minute: 91 },
     ),
-    makeArtifact(
-      'atelier-draft-missing',
-      'stage-maker',
-      'studio/exports/DraftShowcase.html',
-      'Draft Showcase (removed)',
-      'html',
-      { source: 'publish', explicit: true, revision: 1, seq: 2, minute: 40, fileMissing: true },
-    ),
   ]
 
   const stageScreens = STAGE_SCREEN_NAMES.map((name, idx) =>
@@ -180,39 +169,22 @@ export function buildAtelierStageSnapshot(fixture: SwarmScenarioFixture): StageS
     ),
   )
 
-  const collectorPreviews: StageArtifactView[] = [
+  const collectorPreviews: StageArtifactView[] = COLLECTOR_PREVIEW_NAMES.map((name, idx) =>
     makeArtifact(
-      'atelier-col-released',
+      `atelier-col-prev-${String(idx)}`,
       'finisher',
-      'studio/previews/collector/isolated_cut.png',
-      'isolated_cut.png',
+      `studio/previews/collector/${name}`,
+      name,
       'image',
       {
         source: 'discovery',
         explicit: false,
-        revision: 1,
+        revision: idx === 8 ? 2 : 1,
         seq: 4,
-        minute: 42,
-        workspaceReleased: true,
+        minute: 44 + idx * 0.9,
       },
     ),
-    ...COLLECTOR_PREVIEW_NAMES.map((name, idx) =>
-      makeArtifact(
-        `atelier-col-prev-${String(idx)}`,
-        'finisher',
-        `studio/previews/collector/${name}`,
-        name,
-        'image',
-        {
-          source: 'discovery',
-          explicit: false,
-          revision: idx === 8 ? 2 : 1,
-          seq: 4,
-          minute: 44 + idx * 0.9,
-        },
-      ),
-    ),
-  ]
+  )
 
   const docs = DOC_ITEMS.map(([name, kind, seq], idx) =>
     makeArtifact(

@@ -2128,10 +2128,9 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
       revision: 2,
       updatedAt: '2026-12-10T10:03:00.000Z',
     }
-    const releasedBuild: StageArtifactView = {
+    const refreshedBuild: StageArtifactView = {
       ...buildArtifact,
       revision: 2,
-      workspaceReleased: true,
       updatedAt: '2026-12-10T10:04:00.000Z',
     }
 
@@ -2196,11 +2195,12 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
           stage: {
             swarmId: base.snapshot.swarmId,
             head: base.snapshot.head,
-            artifacts: [previewArtifact, releasedBuild],
+            artifacts: [previewArtifact, refreshedBuild],
           },
         })}
         initialTab="stage"
         t={createClientTranslator('en')}
+        fetchImpl={htmlFetch}
       />,
     )
 
@@ -2211,7 +2211,7 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
 
     await user.click(reportTab)
     expect(reportTab.dataset['unread']).toBe('false')
-    expect(screen.getByTestId('swarm-stage-released')).toHaveTextContent('Workspace released')
+    expect(await screen.findByTestId('swarm-stage-iframe')).toHaveAttribute('srcdoc')
 
     rerender(
       <SwarmBoardTab
@@ -2223,17 +2223,18 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
           stage: {
             swarmId: base.snapshot.swarmId,
             head: base.snapshot.head,
-            artifacts: [updatedPreview, releasedBuild],
+            artifacts: [updatedPreview, refreshedBuild],
           },
         })}
         initialTab="stage"
         t={createClientTranslator('zh')}
+        fetchImpl={htmlFetch}
       />,
     )
 
     await user.click(screen.getByTestId('swarm-stage-live-toggle'))
     expect(screen.getByTestId('swarm-stage-live-toggle')).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByTestId('swarm-stage-released')).toBeInTheDocument()
+    expect(await screen.findByTestId('swarm-stage-iframe')).toHaveAttribute('srcdoc')
     await expectNoA11yViolations(container)
 
     rerender(
@@ -2328,7 +2329,7 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
 
     const reelSection = screen.getByRole('region', { name: 'Reel' })
     expect(reelSection).toHaveTextContent('Dashboard UI')
-    expect(reelSection).toHaveTextContent('Landing screen capture')
+    expect(reelSection).not.toHaveTextContent('Landing screen capture')
     await expectNoA11yViolations(container)
 
     await user.click(within(reelSection).getByRole('button', { name: /Dashboard UI/ }))
@@ -2769,6 +2770,7 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
     expect(downloadLink.getAttribute('href')).toContain('/api/agy-swarm/stage/content')
     await expectNoA11yViolations(container)
 
+    const goneFetch: typeof fetch = vi.fn(async () => new Response(null, { status: 410 }))
     rerender(
       <SwarmBoardTab
         syncState={createStaticBoardSyncState({
@@ -2779,15 +2781,17 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
           stage: {
             swarmId: base.snapshot.swarmId,
             head: base.snapshot.head,
-            artifacts: [{ ...glbArtifact, workspaceReleased: true }],
+            artifacts: [glbArtifact],
           },
         })}
         initialTab="stage"
         t={createClientTranslator('en')}
-        fetchImpl={fetchMock}
+        fetchImpl={goneFetch}
       />,
     )
-    expect(screen.getByTestId('swarm-stage-released')).toHaveTextContent('Workspace released')
+    expect(await screen.findByTestId('swarm-stage-released')).toHaveTextContent(
+      'Workspace released',
+    )
   })
 
   it('distinguishes 404 missing, 410 released, and localhost offline states with functional Retry recovery across HTML, image, and localhost viewers', async () => {
@@ -3749,9 +3753,9 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
       expect(within(region).queryByText('Discovery Three')).toBeNull()
 
       const tailTile = within(region).getByTestId('swarm-reel-tail-tile')
-      expect(tailTile).toHaveTextContent('+5')
-      expect(tailTile).toHaveTextContent('6 folders')
-      expect(tailTile).toHaveTextContent('2 more delivered')
+      expect(tailTile).toHaveTextContent('+4')
+      expect(tailTile).toHaveTextContent('5 folders')
+      expect(tailTile).toHaveTextContent('1 more delivered')
 
       act(() => {
         const entry = {
@@ -3765,9 +3769,9 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
 
       expect(within(region).getByTestId('swarm-reel-grid')).toHaveAttribute('data-slots', '2')
       expect(within(region).getAllByTestId('swarm-reel-card')).toHaveLength(1)
-      expect(within(region).getByTestId('swarm-reel-tail-tile')).toHaveTextContent('+8')
+      expect(within(region).getByTestId('swarm-reel-tail-tile')).toHaveTextContent('+7')
       expect(within(region).getByTestId('swarm-reel-tail-tile')).toHaveTextContent(
-        '5 more delivered',
+        '4 more delivered',
       )
     } finally {
       vi.unstubAllGlobals()
@@ -4075,6 +4079,9 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
       if (raw.includes('artifactId=thumb-err')) {
         return new Response(null, { status: 500 })
       }
+      if (raw.includes('artifactId=thumb-released')) {
+        return new Response(null, { status: 410 })
+      }
       return new Response(null, { status: 404 })
     })
 
@@ -4176,7 +4183,7 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
       })
 
       await waitFor(() => {
-        expect(fetchMock).toHaveBeenCalledTimes(2)
+        expect(fetchMock).toHaveBeenCalledTimes(4)
         expect(createdUrls).toEqual(['blob:mock-1'])
       })
 
@@ -4191,15 +4198,17 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
         'data-state',
         'fallback',
       )
-      expect(within(cards[2]!).getByTestId('swarm-stage-thumb')).toHaveAttribute(
-        'data-state',
-        'missing',
-      )
+      await waitFor(() => {
+        expect(within(cards[2]!).getByTestId('swarm-stage-thumb')).toHaveAttribute(
+          'data-state',
+          'missing',
+        )
+        expect(within(cards[3]!).getByTestId('swarm-stage-thumb')).toHaveAttribute(
+          'data-state',
+          'released',
+        )
+      })
       expect(within(cards[2]!).getByText('Missing')).toBeInTheDocument()
-      expect(within(cards[3]!).getByTestId('swarm-stage-thumb')).toHaveAttribute(
-        'data-state',
-        'released',
-      )
       expect(within(cards[3]!).getByText('Released')).toBeInTheDocument()
       expect(within(cards[4]!).getByTestId('swarm-stage-thumb')).toHaveAttribute(
         'data-state',

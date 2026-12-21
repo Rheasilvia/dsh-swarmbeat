@@ -49,7 +49,7 @@ export interface DshSessionsService {
 }
 
 export interface DshPersistedSessionHandle {
-  readonly header?: { readonly id?: unknown }
+  readonly header?: { readonly id?: unknown; readonly parentSession?: unknown }
   read(
     offset?: number,
     length?: number,
