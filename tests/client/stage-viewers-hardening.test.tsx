@@ -558,6 +558,7 @@ describe('stage viewers, sandbox CSP/caps, PiP layout/perf, and WCAG 2.2 AA hard
     expect(within(error3d).getByTestId('swarm-stage-retry')).toBeInTheDocument()
     expect(within(error3d).getByTestId('swarm-stage-download')).toBeInTheDocument()
 
+    const goneFetch = vi.fn<typeof fetch>(async () => new Response(null, { status: 410 }))
     rerender(
       <SwarmBoardTab
         syncState={createStaticBoardSyncState({
@@ -566,15 +567,15 @@ describe('stage viewers, sandbox CSP/caps, PiP layout/perf, and WCAG 2.2 AA hard
           stage: {
             swarmId: base.snapshot.swarmId,
             head: 2,
-            artifacts: [{ ...glbArt, workspaceReleased: true }],
+            artifacts: [glbArt],
           },
         })}
         initialTab="stage"
         t={createClientTranslator('en')}
-        fetchImpl={fetchMock}
+        fetchImpl={goneFetch}
       />,
     )
-    expect(screen.getByTestId('swarm-stage-released')).toHaveAttribute('role', 'status')
+    expect(await screen.findByTestId('swarm-stage-released')).toHaveAttribute('role', 'status')
   })
 
   it('requests bounded Range previews, handles empty 416 and 206 truncation, memoizes parsing, and sorts empty CSV cells last on desc', async () => {
@@ -833,7 +834,8 @@ describe('stage viewers, sandbox CSP/caps, PiP layout/perf, and WCAG 2.2 AA hard
     const reelRegion = screen.getByRole('region', { name: 'Reel' })
     expect(within(reelRegion).queryByText('Dup slash')).toBeNull()
     expect(within(reelRegion).queryByText('Dup backslash')).toBeNull()
-    expect(within(reelRegion).getByText('Unique frame')).toBeInTheDocument()
+    expect(within(reelRegion).queryByText('Unique frame')).toBeNull()
+    expect(within(reelRegion).getByText('Home Shot')).toBeInTheDocument()
     const revBadge = within(reelRegion).getByText('r2')
     expect(revBadge.className).toContain('tabular')
   })

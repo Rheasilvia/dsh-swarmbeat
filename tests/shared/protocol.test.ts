@@ -1580,6 +1580,10 @@ describe('protocol package', () => {
       artifacts: [validArtifact],
     }
     expect(StageSnapshotSchema.parse(snapshot)).toEqual(snapshot)
+    expect(StageSnapshotSchema.parse({ ...snapshot, stageVersion: 0 }).stageVersion).toBe(0)
+    expect(StageSnapshotSchema.parse({ ...snapshot, stageVersion: 5 }).stageVersion).toBe(5)
+    expect(StageSnapshotSchema.safeParse({ ...snapshot, stageVersion: -1 }).success).toBe(false)
+    expect(StageSnapshotSchema.safeParse({ ...snapshot, stageVersion: 1.5 }).success).toBe(false)
     expect(SwarmSseFrameSchema.safeParse({ event: 'stage', data: snapshot }).success).toBe(true)
     expect(StageArtifactViewSchema.safeParse({ ...validArtifact, kind: 'unknown' }).success).toBe(
       false,
@@ -1612,9 +1616,26 @@ describe('protocol package', () => {
     expect(isPassiveIgnoredStageTarget('work/tmp/scratch.png')).toBe(true)
     expect(isPassiveIgnoredStageTarget('work/stage_v1_tmp/frame.png')).toBe(true)
     expect(isPassiveIgnoredStageTarget('work/stage-tmp/frame.png')).toBe(true)
+    expect(isPassiveIgnoredStageTarget('work/cache/a.png')).toBe(true)
+    expect(isPassiveIgnoredStageTarget('work/caches/a.png')).toBe(true)
+    expect(isPassiveIgnoredStageTarget('work/scratch/a.webp')).toBe(true)
+    expect(isPassiveIgnoredStageTarget('work/ocr_cache/a.webp')).toBe(true)
+    expect(isPassiveIgnoredStageTarget('work/img-cache/a.png')).toBe(true)
+    expect(
+      isPassiveIgnoredStageTarget('参考小说/原文摘存/截图缓存/上朝第一天吃瓜/第005章_12.webp'),
+    ).toBe(true)
+    expect(isPassiveIgnoredStageTarget('work/图片缓存/frame.png')).toBe(true)
+    expect(isPassiveIgnoredStageTarget('work/缓存/frame.png')).toBe(true)
+    expect(isPassiveIgnoredStageTarget('work/临时/frame.png')).toBe(true)
+    expect(isPassiveIgnoredStageTarget('work/临时截图/frame.png')).toBe(true)
+    expect(isPassiveIgnoredStageTarget('work/草稿临时/frame.png')).toBe(true)
+    expect(isPassiveIgnoredStageTarget('work/截图缓存', true)).toBe(true)
     expect(isPassiveIgnoredStageTarget('work/stage_placeholder_shots/001.png')).toBe(true)
     expect(isPassiveIgnoredStageTarget('work/renders/stage_corrupt_after.html')).toBe(true)
     expect(isPassiveIgnoredStageTarget('work/stage_placeholder_shots', true)).toBe(true)
+    expect(isPassiveIgnoredStageTarget('缓存架构设计/arch.png')).toBe(false)
+    expect(isPassiveIgnoredStageTarget('deliverables/final.png')).toBe(false)
+    expect(isPassiveIgnoredStageTarget('renders/hero.webp')).toBe(false)
     expect(isPassiveIgnoredStageTarget('studio/previews/collector/before_after.png')).toBe(false)
     expect(isPassiveIgnoredStageTarget('studio/exports/CollectorStage.html')).toBe(false)
   })

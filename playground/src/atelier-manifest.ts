@@ -95,22 +95,6 @@ export function hydrateCompareStageHtml(htmlTemplate: string, beforeAfterSvg: st
 
 export function resolveAtelierManifest(artifactId: string): AtelierManifestMatch | null {
   if (!artifactId.startsWith('atelier-')) return null
-  if (artifactId === 'atelier-draft-missing') {
-    return {
-      kind: 'inline',
-      status: 404,
-      contentType: 'text/plain; charset=utf-8',
-      body: 'File missing',
-    }
-  }
-  if (artifactId === 'atelier-col-released') {
-    return {
-      kind: 'inline',
-      status: 410,
-      contentType: 'text/plain; charset=utf-8',
-      body: 'Workspace released',
-    }
-  }
   if (artifactId === 'atelier-before-after') {
     return fileMatch('beforeAfter', SVG_CONTENT_TYPE)
   }

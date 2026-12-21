@@ -172,7 +172,6 @@ export const zh = {
   'stage.pathLabel': '路径',
   'stage.loading': '正在加载产物…',
   'stage.missing': '未找到产物文件',
-  'stage.missingBadge': '缺失',
   'stage.loadError': '产物加载失败',
   'stage.localhostOffline': '本地预览服务未运行',
   'stage.offline3d': '3D 预览需要联网加载渲染模块。',

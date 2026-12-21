@@ -47,6 +47,9 @@ const PASSIVE_WATCH_STAGE_KINDS = new Set<StageArtifactKind>([
 const PASSIVE_IGNORED_DIR_SEGMENTS = new Set([
   'tmp',
   'temp',
+  'cache',
+  'caches',
+  'scratch',
   'reference',
   'references',
   'download',
@@ -54,6 +57,10 @@ const PASSIVE_IGNORED_DIR_SEGMENTS = new Set([
 ])
 
 const PASSIVE_IGNORED_TERMS = ['placeholder', 'corrupt'] as const
+
+function isPassiveIgnoredChineseDirSegment(segment: string): boolean {
+  return segment.endsWith('缓存') || segment.startsWith('临时') || segment.endsWith('临时')
+}
 
 export function isPassiveWatchStageKind(kind: StageArtifactKind | null): boolean {
   return kind !== null && PASSIVE_WATCH_STAGE_KINDS.has(kind)
@@ -71,7 +78,15 @@ export function isPassiveIgnoredStageTarget(relPosix: string, isDirectory = fals
     if (segment.startsWith('.')) return true
     const lowerDir = segment.toLowerCase()
     if (PASSIVE_IGNORED_DIR_SEGMENTS.has(lowerDir)) return true
-    if (lowerDir.endsWith('_tmp') || lowerDir.endsWith('-tmp')) return true
+    if (
+      lowerDir.endsWith('_tmp') ||
+      lowerDir.endsWith('-tmp') ||
+      lowerDir.endsWith('_cache') ||
+      lowerDir.endsWith('-cache')
+    ) {
+      return true
+    }
+    if (isPassiveIgnoredChineseDirSegment(segment)) return true
     if (PASSIVE_IGNORED_TERMS.some((term) => lowerDir.includes(term))) return true
   }
   if (isDirectory) return false

@@ -3,7 +3,6 @@ import {
   isExplicitStageArtifact,
   normalizeStageLoopbackUrl,
   normalizeStageRelativePath,
-  type ReelFrameView,
   type StageArtifactView,
 } from '@shared'
 
@@ -15,7 +14,7 @@ export interface CuratedReelEntry {
   readonly target: string
   readonly seq: number
   readonly explicit: boolean
-  readonly artifact?: StageArtifactView
+  readonly artifact: StageArtifactView
 }
 
 export interface CuratedReelResult {
@@ -28,7 +27,7 @@ export interface CuratedReelResult {
 
 export const ROOT_DIRECTORY_LABEL = '(root)'
 
-export function normalizeReelTarget(raw: string): string {
+function normalizeReelTarget(raw: string): string {
   if (isAllowedStageLoopbackUrl(raw)) {
     return normalizeStageLoopbackUrl(raw)
   }
@@ -94,16 +93,6 @@ function artifactToEntry(artifact: StageArtifactView, explicit: boolean): Curate
   }
 }
 
-function frameToEntry(frame: ReelFrameView): CuratedReelEntry {
-  return {
-    key: `${normalizeReelTarget(frame.path)}:${String(frame.seq)}`,
-    title: frame.caption,
-    target: frame.path,
-    seq: frame.seq,
-    explicit: true,
-  }
-}
-
 function roundRobinEntriesByDirectory(
   sortedArtifacts: readonly StageArtifactView[],
 ): CuratedReelEntry[] {
@@ -140,29 +129,8 @@ function roundRobinEntriesByDirectory(
 
 export function curateOverviewReelEntries(
   artifacts: readonly StageArtifactView[],
-  reelFrames: readonly ReelFrameView[] = [],
 ): CuratedReelResult {
-  const stageTargets = new Set<string>()
-  const folders = new Set<string>()
-  for (const artifact of artifacts) {
-    stageTargets.add(normalizeReelTarget(artifact.target))
-    folders.add(parentDirectoryOf(artifact.target))
-  }
-
-  const seenFrameTargets = new Set<string>()
-  const unlinkedFrames: ReelFrameView[] = []
-  for (const frame of reelFrames) {
-    const normalized = normalizeReelTarget(frame.path)
-    if (stageTargets.has(normalized) || seenFrameTargets.has(normalized)) {
-      continue
-    }
-    seenFrameTargets.add(normalized)
-    unlinkedFrames.push(frame)
-    folders.add(parentDirectoryOf(frame.path))
-  }
-
-  const totalCount = artifacts.length + unlinkedFrames.length
-  if (totalCount === 0) {
+  if (artifacts.length === 0) {
     return {
       entries: [],
       totalCount: 0,
@@ -172,20 +140,23 @@ export function curateOverviewReelEntries(
     }
   }
 
+  const folders = new Set<string>()
+  for (const artifact of artifacts) {
+    folders.add(parentDirectoryOf(artifact.target))
+  }
+
   const sortedArtifacts = [...artifacts].sort(compareStageArtifactsNewestFirst)
   const explicitArtifacts = sortedArtifacts.filter((item) => isExplicitStageArtifact(item))
-  const sortedFrames = [...unlinkedFrames].sort((left, right) => right.seq - left.seq)
-  const explicitCount = explicitArtifacts.length + sortedFrames.length
+  const explicitCount = explicitArtifacts.length
 
   if (explicitCount > 0) {
     const discoveryArtifacts = sortedArtifacts.filter((item) => !isExplicitStageArtifact(item))
     return {
       entries: [
         ...explicitArtifacts.map((item) => artifactToEntry(item, true)),
-        ...sortedFrames.map(frameToEntry),
         ...roundRobinEntriesByDirectory(discoveryArtifacts),
       ],
-      totalCount,
+      totalCount: artifacts.length,
       explicitCount,
       folderCount: folders.size,
       mode: 'explicit',
@@ -194,7 +165,7 @@ export function curateOverviewReelEntries(
 
   return {
     entries: roundRobinEntriesByDirectory(sortedArtifacts),
-    totalCount,
+    totalCount: artifacts.length,
     explicitCount: 0,
     folderCount: folders.size,
     mode: 'fallback',

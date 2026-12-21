@@ -5802,7 +5802,7 @@ describe('swarm package', () => {
     const afterKill = orch.board.stageSnapshot().artifacts
     const unmergedArt = afterKill.find((a) => a.id === first.artifactId)
     const mergedArt = afterKill.find((a) => a.id === mergedStage.artifactId)
-    expect(unmergedArt?.workspaceReleased).toBe(true)
+    expect(unmergedArt).toBeUndefined()
     expect(mergedArt?.workspaceReleased).toBe(false)
 
     unsubStage()

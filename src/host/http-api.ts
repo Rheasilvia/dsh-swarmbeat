@@ -197,7 +197,7 @@ export function registerSwarmHttpRoutes(ctx: Context, provider: SwarmLookupProvi
               sendEvent('snapshot', live.projectionSummary())
               if (closed) return
               const stageSnapshot = live.stageSnapshot()
-              if (stageSnapshot.artifacts.length > 0) {
+              if (stageSnapshot.artifacts.length > 0 || (stageSnapshot.stageVersion ?? 0) > 0) {
                 sendEvent('stage', stageSnapshot)
               }
             }
@@ -206,7 +206,7 @@ export function registerSwarmHttpRoutes(ctx: Context, provider: SwarmLookupProvi
               sendEvent('snapshot', board.projectionSummary())
               if (!closed) {
                 const stageSnapshot = board.stageSnapshot()
-                if (stageSnapshot.artifacts.length > 0) {
+                if (stageSnapshot.artifacts.length > 0 || (stageSnapshot.stageVersion ?? 0) > 0) {
                   sendEvent('stage', stageSnapshot)
                 }
               }

@@ -43,6 +43,7 @@ function isNewerStageArtifact(candidate: StageArtifactView, existing: StageArtif
   const timeCmp = compareIsoTimestamps(candidate.updatedAt, existing.updatedAt)
   if (timeCmp !== 0) return timeCmp > 0
   if (candidate.seq !== existing.seq) return candidate.seq > existing.seq
+  if (candidate.explicit !== existing.explicit) return candidate.explicit === true
   return candidate.workspaceReleased && !existing.workspaceReleased
 }
 
@@ -57,6 +58,13 @@ export function mergeStageSnapshots(
 ): StageSnapshot | null {
   if (current === null) return incoming
   if (incoming === null) return current
+  if (current.stageVersion !== undefined && incoming.stageVersion !== undefined) {
+    if (incoming.stageVersion < current.stageVersion) return current
+    if (incoming.stageVersion > current.stageVersion) return incoming
+    return incoming.head >= current.head ? incoming : current
+  }
+  if (incoming.stageVersion !== undefined) return incoming
+  if (current.stageVersion !== undefined) return current
   const merged: StageArtifactView[] = [...current.artifacts]
   const indexById = new Map<string, number>()
   const indexByDedupeKey = new Map<string, number>()

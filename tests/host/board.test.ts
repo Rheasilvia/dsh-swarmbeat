@@ -2228,6 +2228,7 @@ describe('board package', () => {
     expect(board.stageSnapshot()).toEqual({
       swarmId: 'test-swarm',
       head: 0,
+      stageVersion: 0,
       artifacts: [],
     })
 
@@ -2325,7 +2326,8 @@ describe('board package', () => {
     expect(cold.workspaceRoot).toBe(resolve(ws))
     const artifacts = cold.stageSnapshot().artifacts
     expect(artifacts.find((item) => item.id === merged.artifact.id)?.workspaceReleased).toBe(false)
-    expect(artifacts.find((item) => item.id === unmerged.artifact.id)?.workspaceReleased).toBe(true)
+    expect(artifacts.find((item) => item.id === unmerged.artifact.id)).toBeUndefined()
+    expect(cold.stageArtifact(unmerged.artifact.id)).toBeNull()
 
     const diskBefore = readFileSync(cold.stageFile, 'utf8')
     const refreshed = cold.refreshStageReleaseState()
@@ -2385,7 +2387,7 @@ describe('board package', () => {
 
     rmSync(shareWs, { recursive: true, force: true })
     const lookupVanished = board.stageArtifact(upserted.artifact.id)
-    expect(lookupVanished?.workspaceReleased).toBe(true)
+    expect(lookupVanished).toBeNull()
     expect(board.stageArtifact('art-does-not-exist')).toBeNull()
     board.close()
   })
@@ -2462,16 +2464,23 @@ describe('board package', () => {
       target: 'isolated.png',
       kind: 'image',
     })
-    expect(board.handleStageTargetMissing(share.artifact.dedupeKey)).toBe(false)
+    const versionBeforeShareMissing = board.stageSnapshot().stageVersion ?? 0
+    expect(board.handleStageTargetMissing(share.artifact.dedupeKey)).toBe(true)
+    expect(board.stageSnapshot().stageVersion).toBe(versionBeforeShareMissing + 1)
+    expect(board.stageArtifact(share.artifact.id)).toBeNull()
 
     const eventsBeforeMissing = stageEvents.length
+    const versionBeforeDiscMissing = board.stageSnapshot().stageVersion ?? 0
     expect(board.handleStageTargetMissing(disc.artifact.dedupeKey)).toBe(true)
     expect(stageEvents).toHaveLength(eventsBeforeMissing + 1)
+    expect(stageEvents.at(-1)?.stageVersion).toBe(versionBeforeDiscMissing + 1)
     expect(board.stageArtifact(disc.artifact.id)).toBeNull()
 
+    const versionBeforePubMissing = board.stageSnapshot().stageVersion ?? 0
     expect(board.handleStageTargetMissing(pub.artifact.dedupeKey)).toBe(true)
     expect(board.handleStageTargetMissing(pub.artifact.dedupeKey)).toBe(false)
-    expect(board.stageArtifact(pub.artifact.id)?.fileMissing).toBe(true)
+    expect(board.stageSnapshot().stageVersion).toBe(versionBeforePubMissing + 1)
+    expect(board.stageArtifact(pub.artifact.id)).toBeNull()
 
     const reupserted = board.upsertStageArtifact({
       source: 'refresh',
@@ -2481,17 +2490,20 @@ describe('board package', () => {
       target: 'deliverable.png',
       kind: 'image',
     })
-    expect(reupserted.artifact.explicit).toBe(true)
+    expect(reupserted.artifact.explicit).toBeUndefined()
     expect(reupserted.artifact.fileMissing).toBeUndefined()
-    expect(reupserted.artifact.source).toBe('refresh')
+    expect(reupserted.artifact.source).toBe('discovery')
 
     writeFileSync(join(ws, 'deliverable.png'), 'png-bytes', 'utf8')
     writeFileSync(join(ws, 'curated.png'), 'curated-bytes', 'utf8')
-    expect(board.handleStageTargetMissing(pub.artifact.dedupeKey)).toBe(true)
-    expect(board.refreshStageReleaseState()).toBe(true)
-    expect(board.stageArtifact(pub.artifact.id)?.fileMissing).toBeUndefined()
+    const versionBeforeRestart = board.stageSnapshot().stageVersion ?? 0
+    expect(versionBeforeRestart).toBeGreaterThan(0)
     unsub()
     board.close()
+
+    const reopened = new Board({ dir, swarmId: 'stage-provenance', workspaceRoot: ws })
+    expect(reopened.stageSnapshot().stageVersion).toBe(versionBeforeRestart)
+    reopened.close()
 
     const legacyDir = makeTempDir()
     const legacyWs = makeTempDir()
@@ -2500,10 +2512,16 @@ describe('board package', () => {
     mkdirSync(join(legacyWs, 'work/stage_placeholder_shots'), { recursive: true })
     mkdirSync(join(legacyWs, 'work/stage_v1_tmp'), { recursive: true })
     mkdirSync(join(legacyWs, 'SwarmBeat-Case/Bow/reference'), { recursive: true })
+    mkdirSync(join(legacyWs, '参考小说/原文摘存/截图缓存/上朝第一天吃瓜'), { recursive: true })
     writeFileSync(join(legacyWs, 'SwarmBeat-Case/Bow/.capture/review.png'), 'noise', 'utf8')
     writeFileSync(join(legacyWs, 'work/stage_placeholder_shots/01.png'), 'noise', 'utf8')
     writeFileSync(join(legacyWs, 'work/stage_v1_tmp/01.png'), 'noise', 'utf8')
     writeFileSync(join(legacyWs, 'SwarmBeat-Case/Bow/reference/ref.png'), 'noise', 'utf8')
+    writeFileSync(
+      join(legacyWs, '参考小说/原文摘存/截图缓存/上朝第一天吃瓜/第005章_12.webp'),
+      'noise',
+      'utf8',
+    )
     writeFileSync(join(legacyWs, 'corrupt_after.html'), 'noise', 'utf8')
     writeFileSync(
       join(legacyDir, 'stage.json'),
@@ -2639,6 +2657,20 @@ describe('board package', () => {
             workspaceReleased: false,
           },
           {
+            id: 'leg-noise-zh-cache',
+            source: 'discovery',
+            dedupeKey: 'inherit:参考小说/原文摘存/截图缓存/上朝第一天吃瓜/第005章_12.webp',
+            member: 'alpha',
+            workspaceMode: 'inherit',
+            target: '参考小说/原文摘存/截图缓存/上朝第一天吃瓜/第005章_12.webp',
+            title: '第005章_12.webp',
+            kind: 'image',
+            revision: 1,
+            seq: 1,
+            updatedAt: '2026-12-19T00:00:00.000Z',
+            workspaceReleased: false,
+          },
+          {
             id: 'leg-explicit-cap',
             explicit: true,
             source: 'refresh',
@@ -2665,12 +2697,12 @@ describe('board package', () => {
       workspaceRoot: legacyWs,
       readOnly: true,
     })
+    expect(roLegacy.stageSnapshot().stageVersion).toBe(0)
     expect(roLegacy.stageSnapshot().artifacts.map((a) => a.id)).toEqual([
-      'leg-pub',
       'leg-back',
       'leg-explicit-cap',
     ])
-    expect(roLegacy.stageArtifact('leg-pub')?.fileMissing).toBe(true)
+    expect(roLegacy.stageArtifact('leg-pub')).toBeNull()
     expect(roLegacy.stageArtifact('leg-back')?.fileMissing).toBeUndefined()
     expect(readFileSync(join(legacyDir, 'stage.json'), 'utf8')).toBe(diskBeforeReadOnly)
     roLegacy.close()
@@ -2681,17 +2713,73 @@ describe('board package', () => {
       workspaceRoot: legacyWs,
     })
     const persistedAfterLoad = JSON.parse(readFileSync(join(legacyDir, 'stage.json'), 'utf8')) as {
+      readonly stageVersion?: number
       readonly artifacts: Array<{ readonly id: string; readonly fileMissing?: boolean }>
     }
-    expect(persistedAfterLoad.artifacts.map((a) => a.id)).toEqual([
-      'leg-pub',
-      'leg-back',
-      'leg-explicit-cap',
-    ])
-    expect(persistedAfterLoad.artifacts.find((a) => a.id === 'leg-pub')?.fileMissing).toBe(true)
+    expect(persistedAfterLoad.stageVersion).toBe(1)
+    expect(persistedAfterLoad.artifacts.map((a) => a.id)).toEqual(['leg-back', 'leg-explicit-cap'])
     expect(
       persistedAfterLoad.artifacts.find((a) => a.id === 'leg-back')?.fileMissing,
     ).toBeUndefined()
     rwLegacy.close()
+  })
+
+  it('prunes missing files inside live share workspaces on load and refresh, and preserves stageVersion on malformed manifest entries', () => {
+    const dir = makeTempDir()
+    const ws = makeTempDir()
+    const shareWs = join(dir, 'ws-share-live')
+    mkdirSync(join(shareWs, 'renders'), { recursive: true })
+    writeFileSync(join(shareWs, 'renders', 'kept.png'), 'png', 'utf8')
+    writeFileSync(join(shareWs, 'renders', 'gone-explicit.png'), 'png', 'utf8')
+
+    const board = new Board({ dir, swarmId: 'share-prune', workspaceRoot: ws })
+    board.addMember({
+      name: 'artist',
+      role: 'worker',
+      conversation_id: 'ca1',
+      status: 'waiting',
+      workspace: { kind: 'share', path: shareWs, owned: true },
+    })
+    const kept = board.upsertStageArtifact({
+      member: 'artist',
+      workspaceMode: 'share',
+      dedupeKey: 'share:@artist:renders/kept.png',
+      target: 'renders/kept.png',
+      kind: 'image',
+    })
+    const goneExplicit = board.upsertStageArtifact({
+      member: 'artist',
+      workspaceMode: 'share',
+      dedupeKey: 'share:@artist:renders/gone-explicit.png',
+      target: 'renders/gone-explicit.png',
+      kind: 'image',
+      explicit: true,
+    })
+    rmSync(join(shareWs, 'renders', 'gone-explicit.png'))
+    expect(board.refreshStageReleaseState()).toBe(true)
+    expect(board.stageSnapshot().artifacts.map((a) => a.id)).toEqual([kept.artifact.id])
+    expect(
+      board.stageSnapshot().artifacts.find((a) => a.id === goneExplicit.artifact.id),
+    ).toBeUndefined()
+    const vAfterRefresh = board.stageSnapshot().stageVersion ?? 0
+    expect(vAfterRefresh).toBe(3)
+    board.close()
+
+    rmSync(join(shareWs, 'renders', 'kept.png'))
+    const reloaded = new Board({ dir, swarmId: 'share-prune', workspaceRoot: ws })
+    expect(reloaded.stageSnapshot().artifacts).toEqual([])
+    expect(reloaded.stageSnapshot().stageVersion).toBe(vAfterRefresh + 1)
+    reloaded.close()
+
+    const corruptDir = makeTempDir()
+    writeFileSync(
+      join(corruptDir, 'stage.json'),
+      JSON.stringify({ version: 1, stageVersion: 12, artifacts: [{ invalid: true }] }),
+      'utf8',
+    )
+    const corruptBoard = new Board({ dir: corruptDir, swarmId: 'corrupt-stage', workspaceRoot: ws })
+    expect(corruptBoard.stageSnapshot().stageVersion).toBe(12)
+    expect(corruptBoard.stageSnapshot().artifacts).toEqual([])
+    corruptBoard.close()
   })
 })

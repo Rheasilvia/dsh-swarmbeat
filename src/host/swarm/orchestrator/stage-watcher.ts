@@ -119,6 +119,21 @@ export class StageWorkspaceWatcher {
 
   noteCommittedSnapshot(snapshot: StageSnapshot): void {
     if (this.closed || this.isClosed()) return
+    const activeIds = new Set(snapshot.artifacts.map((artifact) => artifact.id))
+    for (const seenId of [...this.lastSeenArtifactRevisions.keys()]) {
+      if (!activeIds.has(seenId)) this.lastSeenArtifactRevisions.delete(seenId)
+    }
+    const explicitKeys = new Set(
+      snapshot.artifacts
+        .filter((a) => a.kind !== 'localhost' && isExplicitStageArtifact(a))
+        .map((a) => `${memberWorkspaceIdOf(a.member, a.workspaceMode)}\0${a.target}`),
+    )
+    for (const entry of this.entries.values()) {
+      for (const target of [...entry.explicitTargets]) {
+        if (!explicitKeys.has(`${entry.workspaceId}\0${target}`))
+          entry.explicitTargets.delete(target)
+      }
+    }
     const changedArtifacts: StageArtifactView[] = []
     for (const artifact of snapshot.artifacts) {
       const marker = `${String(artifact.revision)}:${isExplicitStageArtifact(artifact) ? '1' : '0'}`
@@ -288,9 +303,9 @@ export class StageWorkspaceWatcher {
   }
 
   private reportTargetMissing(entry: WatchedWorkspaceEntry, relPath: string): void {
-    if (entry.workspaceMode !== 'inherit') return
     const excludeDirs = entry.ignoreBoardDir ? [this.boardDir] : []
     if (inspectWorkspaceFile(entry.path, relPath, { excludeDirs }).kind !== 'missing') return
+    entry.explicitTargets.delete(relPath)
     this.board.handleStageTargetMissing(createStageArtifactDedupeKey(entry.workspaceId, relPath))
   }
 
@@ -345,11 +360,10 @@ export class StageWorkspaceWatcher {
       const inspected = inspectWorkspaceFile(entry.path, relPath, { excludeDirs })
       if (inspected.kind === 'missing') {
         entry.knownStats.delete(relPath)
-        if (entry.workspaceMode === 'inherit') {
-          this.board.handleStageTargetMissing(
-            createStageArtifactDedupeKey(entry.workspaceId, relPath),
-          )
-        }
+        entry.explicitTargets.delete(relPath)
+        this.board.handleStageTargetMissing(
+          createStageArtifactDedupeKey(entry.workspaceId, relPath),
+        )
         return
       }
       if (inspected.kind !== 'file' || inspected.size <= 0) return
