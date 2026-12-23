@@ -179,4 +179,41 @@ describe('Ticket 08 authoritative Host progress & Narrator commentary', () => {
 
     await expectNoA11yViolations(container)
   })
+
+  it('renders StallBanner, Retired member group, and ZH locale parity with zero axe violations', async () => {
+    const planC = SWARM_SCENARIO_FIXTURES['plan-c']
+    const { container, rerender } = render(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: planC.snapshot,
+          messages: planC.messages,
+          graph: planC.graph,
+          overview: planC.overview,
+        })}
+        initialTab="members"
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    expect(screen.getByTestId('swarm-stall-banner')).toHaveTextContent(/Stall alert/i)
+    expect(screen.getByRole('region', { name: 'Retired' })).toBeInTheDocument()
+    expect(screen.getByText('@worker-retired')).toBeInTheDocument()
+    await expectNoA11yViolations(container)
+
+    rerender(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: planC.snapshot,
+          messages: planC.messages,
+          graph: planC.graph,
+          overview: planC.overview,
+        })}
+        initialTab="members"
+        t={createClientTranslator('zh')}
+      />,
+    )
+    expect(screen.getByTestId('swarm-stall-banner')).toHaveTextContent('停滞提示')
+    expect(screen.getByRole('region', { name: '已退场' })).toBeInTheDocument()
+    await expectNoA11yViolations(container)
+  })
 })

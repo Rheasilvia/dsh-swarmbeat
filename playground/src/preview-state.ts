@@ -271,6 +271,13 @@ const PREVIEW_USAGE_BY_SCENARIO: Readonly<
     },
     'sess-verifier-atelier': { status: 'cached', usage: makeBuckets(1_600, 12_400, 400, 1_800) },
   },
+  'plan-c': {
+    'conv-coord-planc': { status: 'ready', usage: makeBuckets(1_800, 10_200, 600, 1_100) },
+    'sess-api-owner': { status: 'ready', usage: makeBuckets(2_600, 15_400, 800, 2_100) },
+    'sess-api-reviewer': { status: 'cached', usage: makeBuckets(1_200, 7_600, 400, 900) },
+    'sess-reporter': { status: 'cached', usage: makeBuckets(900, 4_100, 200, 500) },
+    'sess-worker-retired': { status: 'cached', usage: makeBuckets(700, 3_300, 100, 400) },
+  },
 }
 
 export function buildPreviewSessionUsage(

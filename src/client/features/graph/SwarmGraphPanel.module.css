@@ -136,7 +136,9 @@
   height: 14px;
   border-radius: 999px;
   background: var(--swarm-track-bg);
-  transition: background-color 140ms ease;
+  transition-property: background-color;
+  transition-duration: 140ms;
+  transition-timing-function: ease-out;
 }
 
 .switchBtn[aria-checked='true'] .switchTrack {
@@ -151,7 +153,9 @@
   height: 10px;
   border-radius: 50%;
   background: var(--swarm-on-color);
-  transition: transform 140ms ease;
+  transition-property: transform;
+  transition-duration: 140ms;
+  transition-timing-function: ease-out;
 }
 
 .switchBtn[aria-checked='true'] .switchThumb {

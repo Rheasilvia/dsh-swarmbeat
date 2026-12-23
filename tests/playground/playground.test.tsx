@@ -80,6 +80,15 @@ describe('SwarmPlaygroundWorkbench and playground preferences', () => {
       /^\d+s$/,
     )
 
+    await user.click(screen.getByRole('button', { name: /Plan C/i }))
+    expect(
+      screen.getByRole('heading', {
+        name: SWARM_SCENARIO_FIXTURES['plan-c'].snapshot.title,
+        level: 2,
+      }),
+    ).toBeInTheDocument()
+    expect(screen.getByTestId('swarm-stall-banner')).toBeVisible()
+
     cleanup()
     const storage = createMemoryStorageAdapter()
     const pgPrefsStore = createPlaygroundPreferencesStore({ storage })

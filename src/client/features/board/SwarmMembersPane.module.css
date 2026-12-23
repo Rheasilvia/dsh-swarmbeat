@@ -90,6 +90,7 @@
 }
 
 .statePill[data-state='killed'],
+.statePill[data-state='retired'],
 .statePill[data-state='stopped'] {
   background: var(--swarm-surface-platform);
   color: var(--swarm-label-3);

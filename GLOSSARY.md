@@ -10,6 +10,10 @@ Use these terms consistently in design decisions, specifications, code, and test
 - **Monitor** — A member who periodically checks the **Board** and **Roster** for an **All-Waiting Stall**, nudges the member who can resolve it, and alerts the **Coordinator**.
 - **Narrator** — A read-only observer of the **Board** who maintains the user's overview of progress.
 - **Roster** — The record of member identities, the four canonical roles (`coordinator`, `worker`, `monitor`, and `narrator`), lifecycle states, read cursors, and channel subscriptions for one swarm.
+- **Public Role / Duty** — The five user-visible identities (`coordinator`, `worker`, `verifier`, `monitor`, `narrator`) mapped onto the four canonical wire roles, with **Verifier** persisted via `duty: "verifier"` and `public_role: "verifier"` in `runtime.json` (`format_version: 2`).
+- **Verifier Confinement** — Verification of whether a **Verifier** runs with enforced read-only host isolation (`verified` vs `unverified`); unverified Verifiers lose shell tools and cannot issue formal task approvals.
+- **Graceful Retirement** — Clean exit (`retired: true`, `killed: false`) for an idle member with no open turns, pauses, owned tasks, pending reviews, or dirty owned workspaces, releasing quota while reserving the name and preserving history.
+- **Monitor Mode** — Board-level stall monitoring policy (`off`, `passive` default at 20 min with zero seats/posts/wakes, or `active` bound to one real **Monitor**).
 
 ## Board and channels
 
@@ -55,6 +59,9 @@ Use these terms consistently in design decisions, specifications, code, and test
 - **Scheduling Policy** — The guidance that members use to choose between **Reuse**, a **Cold start**, and a **Fork** when assigning a **Slice**.
 - **Prompt Variant** — The selectable coordination posture (`base`, `coordination`, or `sizing`) that governs whether the **Coordinator** delegates every task **Slice** or may handle small, non-splittable work directly.
 - **Task Acceptance** — An independent check that the deliverable satisfies the task and every critical constraint. A swarm can be **Finished** and still fail acceptance.
+- **Task / Submission / Verdict** — Host-tracked work records (`tasks.json` + checkpointed `events.jsonl`) separating task `owner`, `waiting` input provider, and `reviewer_id`, with immutable **Submissions** and generation-bound **Verdicts**.
+- **Delivery Receipt** — Per-recipient outcome (`unknown_target`, `suppressed`, `queued`, `admitted`, `failed`, or `unknown`) and read status attached to a **Board** post without advancing unrelated read cursors.
+- **Historical Cut** — A deterministic replay snapshot reconstructed at a specific **Board** sequence (`pre_post`, `post_commit`, or `between_posts`) from checkpointed `events.jsonl`, flagging `historyIncomplete` rather than borrowing live state.
 - **Stalled Without Done** — A trial exit state in which the swarm never became **Finished**, yet the **Coordinator** and all non-auxiliary live **Workers** remain idle with no pending wake timers past a quiescence grace window; evaluated independently from **Task Acceptance**.
 - **Symmetric History Fixture** — A deterministic scripted setup for historical evaluation tasks that writes identical prior events without calling a live model and mounts each policy arm's wording from startup so prefix caching and instructions stay symmetric.
 - **Held-out Suite** — Frozen evaluation tasks kept separate from prompt tuning and used only to qualify a frozen candidate **Scheduling Policy**, spanning both SwarmBeat stateful tasks (Track A) and pinned Harbor Hub external benchmark tasks (Track B).
