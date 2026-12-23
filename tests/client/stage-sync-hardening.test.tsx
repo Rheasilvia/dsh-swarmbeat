@@ -9,12 +9,7 @@ import {
   resolveStageHost,
   UI_PREFS_STORAGE_KEY,
 } from '@client/prefs'
-import {
-  createBoardSyncStore,
-  createStaticBoardSyncState,
-  useBoardSync,
-  type EventSourceLike,
-} from '@client/sync'
+import { createBoardSyncStore, createStaticBoardSyncState, useBoardSync } from '@client/sync'
 import { SwarmBoardTab, SwarmStagePipWindow } from '@client/ui'
 import { SWARM_SCENARIO_FIXTURES } from '@fixtures/swarm-scenarios'
 import { applyClientPlugin, type SessionListSnapshot } from './helpers/client-slot-harness.ts'
@@ -93,27 +88,25 @@ describe('v0.2.0 Client Hardening: SSE pool, single-mount Stage, keystroke perf,
   it('eliminates startup SSE fan-out across unfinished historical sessions and subscribes only mounted root composers', async () => {
     const openedStreams: string[] = []
     let closedStreams = 0
-    const OriginalEventSource = globalThis.EventSource
 
-    class SpyEventSource {
-      constructor(url: string) {
-        openedStreams.push(url)
-      }
-      addEventListener() {}
-      removeEventListener() {}
-      close() {
-        closedStreams += 1
-      }
-    }
-
-    Object.defineProperty(globalThis, 'EventSource', {
-      value: SpyEventSource,
-      configurable: true,
-    })
-
-    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       const parsed = new URL(url, 'http://localhost')
+      if (parsed.pathname.endsWith('/events')) {
+        openedStreams.push(url)
+        init?.signal?.addEventListener(
+          'abort',
+          () => {
+            closedStreams += 1
+          },
+          { once: true },
+        )
+        const stream = new ReadableStream<Uint8Array>({ start() {} })
+        return new Response(stream, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream; charset=utf-8' },
+        })
+      }
       const swarmId = parsed.searchParams.get('swarmId') ?? 'hist-1'
       if (url.includes('/snapshot')) {
         return new Response(JSON.stringify(makeActiveSnapshot(swarmId)), { status: 200 })
@@ -208,7 +201,7 @@ describe('v0.2.0 Client Hardening: SSE pool, single-mount Stage, keystroke perf,
       )
 
       await waitFor(() => {
-        expect(openedStreams).toEqual(['/api/agy-swarm/events?swarmId=hist-1'])
+        expect(openedStreams).toEqual(['/api/agy-swarm/events?swarmIds=hist-1'])
       })
       expect(
         harness.registeredSlots.some(
@@ -220,10 +213,6 @@ describe('v0.2.0 Client Hardening: SSE pool, single-mount Stage, keystroke perf,
       expect(closedStreams).toBe(1)
       embeddedRender.unmount()
     } finally {
-      Object.defineProperty(globalThis, 'EventSource', {
-        value: OriginalEventSource,
-        configurable: true,
-      })
       harness.disposeEffects()
     }
   })
@@ -359,20 +348,6 @@ describe('v0.2.0 Client Hardening: SSE pool, single-mount Stage, keystroke perf,
 
   it('gates StagePipSlot SSE on finished state and autoOpenStage on pip host, and avoids redundant dock writes', async () => {
     const openedStreams: string[] = []
-    const OriginalEventSource = globalThis.EventSource
-    class SpyEventSource implements EventSourceLike {
-      constructor(url: string) {
-        openedStreams.push(url)
-      }
-      addEventListener() {}
-      removeEventListener() {}
-      close() {}
-    }
-    Object.defineProperty(globalThis, 'EventSource', {
-      value: SpyEventSource,
-      configurable: true,
-    })
-
     const finishedSnapshot = makeActiveSnapshot('swarm-fin-board', { finished: true })
     const activeBoardSnapshot = makeActiveSnapshot('swarm-active-board', {
       finished: false,
@@ -383,7 +358,16 @@ describe('v0.2.0 Client Hardening: SSE pool, single-mount Stage, keystroke perf,
 
     const fetchMock = vi.fn<typeof fetch>(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-      const swarmId = new URL(url, 'http://localhost').searchParams.get('swarmId') ?? ''
+      const parsed = new URL(url, 'http://localhost')
+      if (parsed.pathname.endsWith('/events')) {
+        openedStreams.push(url)
+        const stream = new ReadableStream<Uint8Array>({ start() {} })
+        return new Response(stream, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream; charset=utf-8' },
+        })
+      }
+      const swarmId = parsed.searchParams.get('swarmId') ?? ''
       if (url.includes('/snapshot')) {
         return new Response(
           JSON.stringify(swarmId === 'swarm-fin-board' ? finishedSnapshot : activeBoardSnapshot),
@@ -490,7 +474,7 @@ describe('v0.2.0 Client Hardening: SSE pool, single-mount Stage, keystroke perf,
       )
 
       await waitFor(() => {
-        expect(openedStreams).toEqual(['/api/agy-swarm/events?swarmId=swarm-active-board'])
+        expect(openedStreams).toEqual(['/api/agy-swarm/events?swarmIds=swarm-active-board'])
       })
       expect(screen.queryByTestId('swarm-stage-pip-window')).toBeNull()
 
@@ -498,10 +482,6 @@ describe('v0.2.0 Client Hardening: SSE pool, single-mount Stage, keystroke perf,
       await userEvent.setup().click(screen.getByTestId('swarm-status-stage-board'))
       expect(setItemSpy.mock.calls.length).toBeLessThanOrEqual(1)
     } finally {
-      Object.defineProperty(globalThis, 'EventSource', {
-        value: OriginalEventSource,
-        configurable: true,
-      })
       localStorage.clear()
       harness.disposeEffects()
     }

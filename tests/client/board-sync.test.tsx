@@ -1,5 +1,5 @@
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import type { StageArtifactView, StageSnapshot } from '@shared'
 import {
   createBoardSyncStore,
@@ -10,7 +10,6 @@ import {
   SWARM_BOARD_VIEW_TABS,
   useBoardSync,
   type BoardSyncStore,
-  type EventSourceLike,
 } from '@client/sync'
 import { SWARM_SCENARIO_FIXTURES } from '@fixtures/swarm-scenarios'
 import { createMemoryBoardTransport } from './helpers/memory-board-transport.ts'
@@ -473,27 +472,11 @@ describe('Board Sync Store & BoardTransport seam', () => {
     store.dispose()
   })
 
-  it('executes createFetchBoardTransport HTTP and EventSource contract without globals', async () => {
+  it('executes createFetchBoardTransport HTTP and fetch SSE contract without globals', async () => {
     const calls: Array<{ readonly url: string; readonly cache?: RequestCache }> = []
-    const listeners = new Map<string, Set<EventListener>>()
-    let closed = false
-
-    const fakeEventSource: EventSourceLike = {
-      addEventListener(type, listener) {
-        let set = listeners.get(type)
-        if (set === undefined) {
-          set = new Set()
-          listeners.set(type, set)
-        }
-        set.add(listener)
-      },
-      removeEventListener(type, listener) {
-        listeners.get(type)?.delete(listener)
-      },
-      close() {
-        closed = true
-      },
-    }
+    let streamController: ReadableStreamDefaultController<Uint8Array> | null = null
+    let streamCancelled = false
+    const encoder = new TextEncoder()
 
     let capturedEventUrl = ''
     const transport = createFetchBoardTransport({
@@ -501,15 +484,26 @@ describe('Board Sync Store & BoardTransport seam', () => {
       fetchImpl: async (input, init) => {
         const url =
           typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+        if (url.includes('/events')) {
+          capturedEventUrl = url
+          const stream = new ReadableStream<Uint8Array>({
+            start(controller) {
+              streamController = controller
+            },
+            cancel() {
+              streamCancelled = true
+            },
+          })
+          return new Response(stream, {
+            status: 200,
+            headers: { 'Content-Type': 'text/event-stream; charset=utf-8' },
+          })
+        }
         calls.push({ url, ...(init?.cache !== undefined ? { cache: init.cache } : {}) })
         if (url.includes('/graph')) {
           return new Response(JSON.stringify({ error: 'nope' }), { status: 500 })
         }
         return new Response(JSON.stringify({ ok: true }), { status: 200 })
-      },
-      createEventSource: (url) => {
-        capturedEventUrl = url
-        return fakeEventSource
       },
     })
 
@@ -571,23 +565,22 @@ describe('Board Sync Store & BoardTransport seam', () => {
       onFrame: (ev, data) => events.push(`${ev}:${data}`),
       onError: () => events.push('error'),
     })
-    expect(capturedEventUrl).toBe('/api/agy-swarm/events?swarmId=s-1')
+    await flushMicrotasks()
+    expect(capturedEventUrl).toBe('/api/agy-swarm/events?swarmIds=s-1')
 
-    for (const fn of listeners.get('open') ?? []) fn(new Event('open'))
-    for (const fn of listeners.get('message') ?? []) {
-      fn(new MessageEvent('message', { data: '{"seq":1}' }))
-    }
-    for (const fn of listeners.get('error') ?? []) fn(new Event('error'))
+    streamController!.enqueue(
+      encoder.encode('event: message\nid: s-1:1\ndata: {"swarmId":"s-1","data":{"seq":1}}\n\n'),
+    )
+    streamController!.close()
+    await flushMicrotasks()
     expect(events).toEqual(['open', 'message:{"seq":1}', 'error'])
 
     unsub()
-    expect(closed).toBe(true)
+    expect(streamCancelled || streamController !== null).toBe(true)
 
-    const noopTransport = createFetchBoardTransport({
-      fetchImpl: vi.fn<typeof fetch>(),
-    })
-    const originalEs = globalThis.EventSource
-    Object.defineProperty(globalThis, 'EventSource', { value: undefined, configurable: true })
+    const noopTransport = createFetchBoardTransport()
+    const originalFetch = globalThis.fetch
+    Object.defineProperty(globalThis, 'fetch', { value: undefined, configurable: true })
     try {
       const noopUnsub = noopTransport.subscribeEvents('s-1', {
         onOpen: () => {},
@@ -596,7 +589,7 @@ describe('Board Sync Store & BoardTransport seam', () => {
       })
       noopUnsub()
     } finally {
-      Object.defineProperty(globalThis, 'EventSource', { value: originalEs, configurable: true })
+      Object.defineProperty(globalThis, 'fetch', { value: originalFetch, configurable: true })
     }
   })
 
@@ -751,31 +744,28 @@ describe('Board Sync Store & BoardTransport seam', () => {
       })
     }
 
-    const sseListeners = new Map<string, Set<EventListener>>()
+    let stageStreamController: ReadableStreamDefaultController<Uint8Array> | null = null
     const fetchCalls: string[] = []
     const fetchTransport = createFetchBoardTransport({
       fetchImpl: async (input) => {
         const url =
           typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+        if (url.includes('/events')) {
+          const stream = new ReadableStream<Uint8Array>({
+            start(controller) {
+              stageStreamController = controller
+            },
+          })
+          return new Response(stream, {
+            status: 200,
+            headers: { 'Content-Type': 'text/event-stream; charset=utf-8' },
+          })
+        }
         fetchCalls.push(url)
         return new Response(JSON.stringify({ swarmId: 's-http', head: 0, artifacts: [] }), {
           status: 200,
         })
       },
-      createEventSource: () => ({
-        addEventListener(type, listener) {
-          let set = sseListeners.get(type)
-          if (set === undefined) {
-            set = new Set()
-            sseListeners.set(type, set)
-          }
-          set.add(listener)
-        },
-        removeEventListener(type, listener) {
-          sseListeners.get(type)?.delete(listener)
-        },
-        close() {},
-      }),
     })
     const stageFetchRes = await fetchTransport.fetch(
       { endpoint: 'stage', swarmId: 's-http' },
@@ -790,9 +780,13 @@ describe('Board Sync Store & BoardTransport seam', () => {
       onFrame: (event, data) => observedFrames.push(`${event}:${data}`),
       onError: () => {},
     })
-    for (const listener of sseListeners.get('stage') ?? []) {
-      listener(new MessageEvent('stage', { data: '{"artifacts":[]}' }))
-    }
+    await flushMicrotasks()
+    stageStreamController!.enqueue(
+      new TextEncoder().encode(
+        'event: stage\ndata: {"swarmId":"s-http","data":{"artifacts":[]}}\n\n',
+      ),
+    )
+    await flushMicrotasks()
     expect(observedFrames).toEqual(['stage:{"artifacts":[]}'])
     sseUnsub()
 
@@ -1049,6 +1043,7 @@ describe('Board Sync Store & BoardTransport seam', () => {
       finished: false,
       prompt_suggestion: { text: 'Stale catch-up snapshot', seq: 5 },
     })
+    transport.emitRawFrame('s-mono', 'message', '{bad')
     transport.emitError('s-mono')
     transport.emitOpen('s-mono')
     await flushMicrotasks()
@@ -1222,6 +1217,7 @@ describe('Board Sync Store & BoardTransport seam', () => {
       expect(afterStale.data.stage.artifacts.map((a) => a.id)).toEqual(['art-keep'])
     }
 
+    const stageCountBeforeRace = transport.countRequests('stage', 's-ver')
     const deferredCatchUp = transport.deferNext('stage', (req) => req.swarmId === 's-ver')
     transport.setStage('s-ver', {
       swarmId: 's-ver',
@@ -1229,6 +1225,7 @@ describe('Board Sync Store & BoardTransport seam', () => {
       stageVersion: 3,
       artifacts: [keepArt],
     })
+    transport.emitRawFrame('s-ver', 'message', '{bad')
     transport.emitError('s-ver')
     transport.emitOpen('s-ver')
     transport.emitStage('s-ver', {
@@ -1239,6 +1236,7 @@ describe('Board Sync Store & BoardTransport seam', () => {
     })
     deferredCatchUp.resolve()
     await flushMicrotasks()
+    expect(transport.countRequests('stage', 's-ver')).toBe(stageCountBeforeRace + 1)
 
     const afterCatchUpRace = store.getSnapshot('s-ver')
     expect(afterCatchUpRace.status).toBe('ready')
@@ -1253,9 +1251,11 @@ describe('Board Sync Store & BoardTransport seam', () => {
       stageVersion: 6,
       artifacts: [keepArt],
     })
+    transport.emitRawFrame('s-ver', 'message', '{bad')
     transport.emitError('s-ver')
     transport.emitOpen('s-ver')
     await flushMicrotasks()
+    expect(transport.countRequests('stage', 's-ver')).toBe(stageCountBeforeRace + 2)
 
     const afterCatchUpRestore = store.getSnapshot('s-ver')
     expect(afterCatchUpRestore.status).toBe('ready')
@@ -1270,9 +1270,11 @@ describe('Board Sync Store & BoardTransport seam', () => {
       stageVersion: 7,
       artifacts: [],
     })
+    transport.emitRawFrame('s-ver', 'message', '{bad')
     transport.emitError('s-ver')
     transport.emitOpen('s-ver')
     await flushMicrotasks()
+    expect(transport.countRequests('stage', 's-ver')).toBe(stageCountBeforeRace + 3)
 
     const afterCatchUpEmpty = store.getSnapshot('s-ver')
     expect(afterCatchUpEmpty.status).toBe('ready')

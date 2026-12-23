@@ -1,5 +1,7 @@
+import { isRetryableSyncError } from './cursor.ts'
 import {
   createInitialSyncSessionState,
+  hasUnsyncedGap,
   mergePageAndComputeCursor,
   resetForFreshFullLoad,
   scheduleGraphFallback,
@@ -12,6 +14,7 @@ import {
   type SyncSessionState,
   type SyncTransitionResult,
 } from './model.ts'
+import { computeReconnectDelayMs } from './reconnect.ts'
 import { mergeStageSnapshots, reduceStreamEvent } from './stream.ts'
 import {
   buildErrorState,
@@ -23,6 +26,31 @@ import {
 } from './types.ts'
 
 export { createInitialSyncSessionState, type SyncTransitionResult }
+
+function applyRetryableError(
+  state: SyncSessionState,
+  error: Extract<SyncSessionEvent, { readonly type: 'page_error' | 'catch_up_error' }>['error'],
+  shouldRetry: boolean,
+  patch: Partial<Pick<SyncSessionState, 'isPaginating' | 'isCatchingUp'>>,
+): SyncTransitionResult {
+  const effects: SyncSessionEffect[] = [{ type: 'notify' }]
+  let catchUpRetryAttempt = state.catchUpRetryAttempt
+  if (shouldRetry && isRetryableSyncError(error)) {
+    effects.push({
+      type: 'schedule_catch_up_retry',
+      requestGeneration: state.requestGeneration,
+      delayMs: computeReconnectDelayMs(catchUpRetryAttempt),
+    })
+    catchUpRetryAttempt += 1
+  }
+  return {
+    state: withSyncedMeta(
+      { ...state, ...patch, catchUpRetryAttempt },
+      { refresh: 'idle', refreshError: error },
+    ),
+    effects,
+  }
+}
 
 export function reduceSyncSession(
   state: SyncSessionState,
@@ -53,6 +81,9 @@ export function reduceSyncSession(
         isPaginating: false,
         isCatchingUp: false,
         catchUpQueued: false,
+        catchUpRetryAttempt: 0,
+        awaitingReconnectSnapshot: false,
+        awaitingReconnectReplay: false,
         graphFallbackRequested: false,
         pendingLiveSnapshot: null,
         pendingLiveStage: null,
@@ -74,6 +105,9 @@ export function reduceSyncSession(
           isPaginating: false,
           isCatchingUp: false,
           catchUpQueued: false,
+          catchUpRetryAttempt: 0,
+          awaitingReconnectSnapshot: false,
+          awaitingReconnectReplay: false,
           inFlightViewHead: null,
           pendingViewHead: null,
           pendingLiveSnapshot: null,
@@ -130,6 +164,34 @@ export function reduceSyncSession(
     case 'stream_stage':
       return reduceStreamEvent(state, event)
 
+    case 'reconnect_check': {
+      if (!state.awaitingReconnectReplay) return { state, effects: [] }
+      const cleared: SyncSessionState = { ...state, awaitingReconnectReplay: false }
+      if (
+        cleared.publicState.status === 'ready' &&
+        !cleared.isPaginating &&
+        !cleared.isCatchingUp &&
+        (hasUnsyncedGap(cleared) || cleared.stream.degraded)
+      ) {
+        const effects: SyncSessionEffect[] = []
+        return { state: triggerCatchUp(cleared, effects), effects }
+      }
+      return { state: cleared, effects: [] }
+    }
+
+    case 'catch_up_retry': {
+      if (
+        state.publicState.status !== 'ready' ||
+        state.isCatchingUp ||
+        state.isPaginating ||
+        !(hasUnsyncedGap(state) || state.stream.degraded)
+      ) {
+        return { state, effects: [] }
+      }
+      const effects: SyncSessionEffect[] = []
+      return { state: triggerCatchUp(state, effects), effects }
+    }
+
     case 'full_load_ok': {
       const merged = mergePageAndComputeCursor(state, event.page, 0, pageLimit, false)
       const liveSnap = state.pendingLiveSnapshot
@@ -147,6 +209,7 @@ export function reduceSyncSession(
         fetchedViewHead,
         pendingLiveSnapshot: null,
         pendingLiveStage: null,
+        catchUpRetryAttempt: 0,
         isPaginating: merged.hasMore,
         publicState: buildReadyState(
           state.swarmId,
@@ -228,13 +291,7 @@ export function reduceSyncSession(
     }
 
     case 'page_error':
-      return {
-        state: withSyncedMeta(
-          { ...state, isPaginating: false },
-          { refresh: 'idle', refreshError: event.error },
-        ),
-        effects: [{ type: 'notify' }],
-      }
+      return applyRetryableError(state, event.error, state.catchUpQueued, { isPaginating: false })
 
     case 'catch_up_ok': {
       const merged = mergePageAndComputeCursor(
@@ -255,7 +312,10 @@ export function reduceSyncSession(
             : event.snapshot
       const existingStage =
         state.publicState.status === 'ready' ? state.publicState.data.stage : null
-      const nextStage = mergeStageSnapshots(existingStage, event.stage)
+      const nextStage = mergeStageSnapshots(
+        mergeStageSnapshots(existingStage, event.stage),
+        state.pendingLiveStage,
+      )
       let next = withUpdatedReadyData(
         {
           ...state,
@@ -263,6 +323,7 @@ export function reduceSyncSession(
           syncedHead: merged.syncedHead,
           contiguousSeq: merged.contiguousSeq,
           isCatchingUp: false,
+          catchUpRetryAttempt: 0,
           isPaginating: merged.hasMore,
           pendingLiveSnapshot: null,
           pendingLiveStage: null,
@@ -300,13 +361,7 @@ export function reduceSyncSession(
     }
 
     case 'catch_up_error':
-      return {
-        state: withSyncedMeta(
-          { ...state, isCatchingUp: false, pendingLiveSnapshot: null, pendingLiveStage: null },
-          { refresh: 'idle', refreshError: event.error },
-        ),
-        effects: [{ type: 'notify' }],
-      }
+      return applyRetryableError(state, event.error, hasUnsyncedGap(state), { isCatchingUp: false })
 
     case 'view_done': {
       const pendingHead = state.pendingViewHead

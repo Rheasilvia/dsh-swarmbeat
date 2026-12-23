@@ -1,4 +1,5 @@
 import { normalizeStageRelativePath } from '@shared'
+import { resolveSwarmApiBasePath } from '@client/state/board-sync'
 import {
   buildMermaidViewerSrcDoc,
   buildModel3dViewerSrcDoc,
@@ -31,6 +32,7 @@ export interface StageContentUrlParams {
   readonly artifactId: string
   readonly asset?: string
   readonly revision?: number
+  readonly basePath?: string
 }
 
 export interface ResolvedStageAsset {
@@ -60,6 +62,7 @@ export function buildStageContentUrl({
   artifactId,
   asset,
   revision,
+  basePath,
 }: StageContentUrlParams): string {
   const search = new URLSearchParams({ swarmId, artifactId })
   if (asset !== undefined && asset.length > 0) {
@@ -68,7 +71,7 @@ export function buildStageContentUrl({
   if (revision !== undefined) {
     search.set('v', String(revision))
   }
-  return `/api/agy-swarm/stage/content?${search.toString()}`
+  return `${resolveSwarmApiBasePath(basePath)}/stage/content?${search.toString()}`
 }
 
 export function normalizeRelativeStageAssetRef(

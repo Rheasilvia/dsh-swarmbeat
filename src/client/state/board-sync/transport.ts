@@ -1,8 +1,21 @@
+import {
+  computeReconnectDelayMs,
+  HTTP_FETCH_TIMEOUT_MS,
+  isTerminalSseStatus,
+  parseRetryAfterMs,
+  resolveSwarmApiBasePath,
+  SSE_WATCHDOG_TIMEOUT_MS,
+} from './reconnect.ts'
+import {
+  createSseStreamParser,
+  decodeMultiplexedFrame,
+  isValidMultiplexedEventId,
+} from './sse-parser.ts'
 import type {
   BoardHttpResult,
   BoardRequest,
+  BoardStreamObserver,
   BoardTransport,
-  EventSourceLike,
   FetchBoardTransportOptions,
 } from './types.ts'
 
@@ -33,14 +46,250 @@ function isAbortError(error: unknown, signal: AbortSignal): boolean {
   return error instanceof DOMException && error.name === 'AbortError'
 }
 
-function isStringMessageEvent(event: Event): event is MessageEvent<string> {
-  return 'data' in event && typeof event.data === 'string'
+function createTimedAbortSignal(
+  parentSignal: AbortSignal | undefined,
+  timeoutMs: number,
+): {
+  readonly signal: AbortSignal
+  readonly didTimeout: () => boolean
+  readonly dispose: () => void
+} {
+  const controller = new AbortController()
+  let timedOut = false
+  const onParentAbort = (): void => {
+    controller.abort(parentSignal?.reason)
+  }
+  if (parentSignal !== undefined) {
+    if (parentSignal.aborted) {
+      controller.abort(parentSignal.reason)
+    } else {
+      parentSignal.addEventListener('abort', onParentAbort, { once: true })
+    }
+  }
+  const timer = setTimeout(() => {
+    timedOut = true
+    controller.abort(new DOMException(`Timeout after ${String(timeoutMs)}ms`, 'AbortError'))
+  }, timeoutMs)
+  return {
+    signal: controller.signal,
+    didTimeout: () => timedOut,
+    dispose: () => {
+      clearTimeout(timer)
+      parentSignal?.removeEventListener('abort', onParentAbort)
+    },
+  }
+}
+
+function subscribeFetchSseStream(
+  getBasePath: () => string,
+  fetchFn: typeof globalThis.fetch,
+  swarmId: string,
+  observer: BoardStreamObserver,
+): () => void {
+  let disposed = false
+  let hasOpened = false
+  let attempt = 0
+  let trackedLastEventId: string | undefined = undefined
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null
+  let watchdogTimer: ReturnType<typeof setTimeout> | null = null
+  let activeController: AbortController | null = null
+  let activeReader: ReadableStreamDefaultReader<Uint8Array> | null = null
+  let clearHandshake: (() => void) | null = null
+
+  const clearTimers = (): void => {
+    if (reconnectTimer !== null) {
+      clearTimeout(reconnectTimer)
+      reconnectTimer = null
+    }
+    if (watchdogTimer !== null) {
+      clearTimeout(watchdogTimer)
+      watchdogTimer = null
+    }
+    clearHandshake?.()
+    clearHandshake = null
+  }
+
+  const scheduleReconnect = (retryAfterMs?: number | null): void => {
+    if (disposed) return
+    const delayMs = computeReconnectDelayMs(attempt, {
+      ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
+    })
+    attempt += 1
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null
+      void connect()
+    }, delayMs)
+  }
+
+  const connect = async (): Promise<void> => {
+    if (disposed) return
+    const controller = new AbortController()
+    activeController = controller
+    let handshakeTimedOut = false
+    const handshakeTimer = setTimeout(() => {
+      if (disposed || activeController !== controller) return
+      handshakeTimedOut = true
+      controller.abort(
+        new DOMException(`Timeout after ${String(HTTP_FETCH_TIMEOUT_MS)}ms`, 'AbortError'),
+      )
+    }, HTTP_FETCH_TIMEOUT_MS)
+    clearHandshake = () => clearTimeout(handshakeTimer)
+    const url = buildApiUrl(`${getBasePath()}/events`, { swarmIds: swarmId })
+    const cursor =
+      observer.getLastEventId !== undefined ? observer.getLastEventId() : trackedLastEventId
+    const headers: Record<string, string> = { Accept: 'text/event-stream' }
+    if (cursor !== undefined && cursor.length > 0) {
+      headers['Last-Event-ID'] = cursor
+    }
+
+    let response: Response
+    try {
+      response = await fetchFn(url, {
+        method: 'GET',
+        cache: 'no-store',
+        headers,
+        signal: controller.signal,
+      })
+    } catch (error: unknown) {
+      clearTimeout(handshakeTimer)
+      clearHandshake = null
+      if (disposed || activeController !== controller) return
+      const message = handshakeTimedOut
+        ? `${url}: timeout after ${String(HTTP_FETCH_TIMEOUT_MS)}ms`
+        : error instanceof Error
+          ? error.message
+          : String(error)
+      observer.onError({ message })
+      scheduleReconnect()
+      return
+    }
+
+    clearTimeout(handshakeTimer)
+    clearHandshake = null
+    if (disposed || activeController !== controller) {
+      void response.body?.cancel().catch(() => undefined)
+      return
+    }
+
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => undefined)
+      const retryAfterMs = parseRetryAfterMs(response.headers.get('retry-after'))
+      const hasReadyState =
+        observer.hasReadyState !== undefined ? observer.hasReadyState() : hasOpened
+      const terminal = isTerminalSseStatus(response.status, hasReadyState)
+      observer.onError({
+        status: response.status,
+        message: `${url}: HTTP ${String(response.status)}`,
+        terminal,
+        ...(retryAfterMs !== null ? { retryAfterMs } : {}),
+      })
+      if (!terminal) {
+        scheduleReconnect(retryAfterMs)
+      }
+      return
+    }
+
+    if (response.body === null) {
+      observer.onError({ message: `${url}: empty stream body` })
+      scheduleReconnect()
+      return
+    }
+
+    hasOpened = true
+    observer.onOpen()
+    if (disposed || activeController !== controller) {
+      void response.body.cancel().catch(() => undefined)
+      return
+    }
+
+    const reader = response.body.getReader()
+    activeReader = reader
+    const resetWatchdog = (): void => {
+      if (watchdogTimer !== null) {
+        clearTimeout(watchdogTimer)
+      }
+      watchdogTimer = setTimeout(() => {
+        watchdogTimer = null
+        if (disposed || activeController !== controller) return
+        activeController = null
+        if (activeReader === reader) {
+          activeReader = null
+        }
+        controller.abort(new DOMException('Stream watchdog timeout', 'AbortError'))
+        void reader.cancel().catch(() => undefined)
+        observer.onError({ message: 'Stream watchdog timeout' })
+        scheduleReconnect()
+      }, SSE_WATCHDOG_TIMEOUT_MS)
+    }
+
+    resetWatchdog()
+    const decoder = new TextDecoder('utf-8')
+    const parser = createSseStreamParser()
+
+    try {
+      while (!disposed && activeController === controller) {
+        const chunk = await reader.read()
+        if (disposed || activeController !== controller) return
+        if (chunk.done) {
+          if (watchdogTimer !== null) {
+            clearTimeout(watchdogTimer)
+            watchdogTimer = null
+          }
+          parser.finish()
+          observer.onError({ message: 'Stream closed by server' })
+          scheduleReconnect()
+          return
+        }
+        if (chunk.value.byteLength === 0) continue
+        resetWatchdog()
+        const text = decoder.decode(chunk.value, { stream: true })
+        for (const frame of parser.feed(text)) {
+          if (disposed || activeController !== controller) return
+          const decoded = decodeMultiplexedFrame(frame.event, frame.data, swarmId)
+          if (decoded.kind === 'ignore') continue
+          attempt = 0
+          if (frame.event === 'message' && isValidMultiplexedEventId(frame.id, swarmId)) {
+            trackedLastEventId = frame.id
+          }
+          observer.onFrame(frame.event, decoded.rawData, frame.id)
+        }
+      }
+    } catch (error: unknown) {
+      if (watchdogTimer !== null) {
+        clearTimeout(watchdogTimer)
+        watchdogTimer = null
+      }
+      parser.finish()
+      if (disposed || activeController !== controller) return
+      const message = error instanceof Error ? error.message : String(error)
+      observer.onError({ message })
+      scheduleReconnect()
+    } finally {
+      if (activeReader === reader) {
+        activeReader = null
+      }
+    }
+  }
+
+  void connect()
+
+  return () => {
+    disposed = true
+    clearTimers()
+    activeController?.abort()
+    activeController = null
+    const reader = activeReader
+    activeReader = null
+    if (reader !== null) {
+      void reader.cancel().catch(() => undefined)
+    }
+  }
 }
 
 export function createFetchBoardTransport(
   options: FetchBoardTransportOptions = {},
 ): BoardTransport {
-  const basePath = (options.basePath ?? '/api/agy-swarm').replace(/\/+$/u, '')
+  const getBasePath = (): string => resolveSwarmApiBasePath(options.basePath)
 
   return {
     async fetch(request, signal): Promise<BoardHttpResult> {
@@ -48,12 +297,13 @@ export function createFetchBoardTransport(
         return { ok: false, kind: 'aborted' }
       }
       const fetchFn = options.fetchImpl ?? globalThis.fetch
-      const url = buildRequestUrl(basePath, request)
+      const url = buildRequestUrl(getBasePath(), request)
+      const timed = createTimedAbortSignal(signal, HTTP_FETCH_TIMEOUT_MS)
       try {
         const response = await fetchFn(url, {
           method: 'GET',
           cache: 'no-store',
-          signal,
+          signal: timed.signal,
         })
         if (!response.ok) {
           return {
@@ -66,6 +316,16 @@ export function createFetchBoardTransport(
         const payload: unknown = await response.json()
         return { ok: true, payload }
       } catch (error: unknown) {
+        if (signal.aborted) {
+          return { ok: false, kind: 'aborted' }
+        }
+        if (timed.didTimeout()) {
+          return {
+            ok: false,
+            kind: 'network',
+            message: `${url}: timeout after ${String(HTTP_FETCH_TIMEOUT_MS)}ms`,
+          }
+        }
         if (isAbortError(error, signal)) {
           return { ok: false, kind: 'aborted' }
         }
@@ -74,56 +334,17 @@ export function createFetchBoardTransport(
           kind: 'network',
           message: error instanceof Error ? error.message : String(error),
         }
+      } finally {
+        timed.dispose()
       }
     },
 
     subscribeEvents(swarmId, observer) {
-      if (
-        options.createEventSource === undefined &&
-        typeof globalThis.EventSource === 'undefined'
-      ) {
+      const fetchFn = options.fetchImpl ?? globalThis.fetch
+      if (typeof fetchFn !== 'function') {
         return () => {}
       }
-      const createEventSource =
-        options.createEventSource ??
-        ((url: string): EventSourceLike => new globalThis.EventSource(url))
-      const source = createEventSource(buildApiUrl(`${basePath}/events`, { swarmId }))
-      const handleOpen: EventListener = () => {
-        observer.onOpen()
-      }
-      const handleSnapshot: EventListener = (event) => {
-        if (isStringMessageEvent(event)) {
-          observer.onFrame('snapshot', event.data)
-        }
-      }
-      const handleMessage: EventListener = (event) => {
-        if (isStringMessageEvent(event)) {
-          observer.onFrame('message', event.data)
-        }
-      }
-      const handleStage: EventListener = (event) => {
-        if (isStringMessageEvent(event)) {
-          observer.onFrame('stage', event.data)
-        }
-      }
-      const handleError: EventListener = () => {
-        observer.onError()
-      }
-
-      source.addEventListener('open', handleOpen)
-      source.addEventListener('snapshot', handleSnapshot)
-      source.addEventListener('message', handleMessage)
-      source.addEventListener('stage', handleStage)
-      source.addEventListener('error', handleError)
-
-      return () => {
-        source.removeEventListener('open', handleOpen)
-        source.removeEventListener('snapshot', handleSnapshot)
-        source.removeEventListener('message', handleMessage)
-        source.removeEventListener('stage', handleStage)
-        source.removeEventListener('error', handleError)
-        source.close()
-      }
+      return subscribeFetchSseStream(getBasePath, fetchFn, swarmId, observer)
     },
   }
 }
