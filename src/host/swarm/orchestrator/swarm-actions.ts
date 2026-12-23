@@ -85,7 +85,7 @@ export async function executeKillMembers(
     deps.stopMonitorTimer(target.name)
     await deps.adapter.stopMember(updated)
     for (const ws of memberWorkspacesOf(target)) {
-      deps.workspaces.remove(ws)
+      await deps.workspaces.remove(ws)
     }
     deps.board.refreshStageReleaseState()
     killed.push(target.name)

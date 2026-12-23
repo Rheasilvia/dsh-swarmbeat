@@ -292,6 +292,39 @@ export class BoardRoster {
     }
   }
 
+  markReadAndSeen(name: string, seq: number): void {
+    const member = this.membersMap.get(name.toLowerCase())
+    if (member === undefined) return
+    const target = Number(seq) || 0
+    const nextRead = Math.max(member.last_read_seq, target)
+    const nextSeen = Math.max(member.last_nudged_seq, target)
+    const readChanged = nextRead !== member.last_read_seq
+    const seenChanged = nextSeen !== member.last_nudged_seq
+    if (!readChanged && !seenChanged) return
+    let runtimeChanged = false
+    if (readChanged) {
+      member.last_read_seq = nextRead
+      if (member.notified_seqs) {
+        const filtered = member.notified_seqs.filter((entry) => entry > nextRead)
+        if (filtered.length !== member.notified_seqs.length) {
+          member.notified_seqs = filtered
+          runtimeChanged = true
+        }
+      }
+    }
+    if (seenChanged) {
+      member.last_nudged_seq = nextSeen
+    }
+    if (runtimeChanged) {
+      member.updated_at = nowIso()
+    }
+    this.persistMembers()
+    if (runtimeChanged) {
+      this.persistRuntime()
+    }
+    this.onChange()
+  }
+
   markParkBlocked(name: string, seq: number): void {
     const member = this.membersMap.get(name.toLowerCase())
     if (member === undefined) return

@@ -65,7 +65,7 @@ export interface SpawnWorkerInput {
   readonly request: PlannedMemberRequest
   readonly pendingMissedSeqs: ReadonlySet<number> | undefined
   readonly onMissedMentions: (seqs: readonly number[]) => void
-  readonly onMemberWorkspaceReady?: (memberName: string) => void
+  readonly onMemberWorkspaceReady?: (memberName: string) => void | Promise<void>
   readonly onMemberSpawnFailed?: (memberName: string) => void
 }
 
@@ -105,7 +105,7 @@ async function cleanupFailedMemberSpawn(
     }
   }
   board.removePendingMember(memberName)
-  cleanupMemberWorkspaces(workspaces, allocatedWorkspaces)
+  await cleanupMemberWorkspaces(workspaces, allocatedWorkspaces)
 }
 
 export function maybeMarkCoordinatorUnlockPending(board: Board, adderName: string): boolean {
@@ -208,7 +208,7 @@ export async function spawnWorkerMember(input: SpawnWorkerInput): Promise<AddedM
   try {
     const forkSourceRecord =
       plan.forkSource !== null ? (board.member(plan.forkSource.name) ?? plan.forkSource) : null
-    allocatedWorkspaces = allocateMemberWorkspaces({
+    allocatedWorkspaces = await allocateMemberWorkspaces({
       workspaces,
       memberName: request.name,
       role,
@@ -216,6 +216,9 @@ export async function spawnWorkerMember(input: SpawnWorkerInput): Promise<AddedM
       defaultWorkspaceKind: input.workspaceKind,
       forkSource: forkSourceRecord,
     })
+    if (isClosed() || board.finished) {
+      throw new Error(`cannot add inactive member @${request.name} to a closed or finished swarm`)
+    }
     const workspace = allocatedWorkspaces[0]!
     const extraWorkspaces = allocatedWorkspaces.length > 1 ? allocatedWorkspaces : undefined
     const assembled = input.assembleMemberPrompt({
@@ -245,7 +248,7 @@ export async function spawnWorkerMember(input: SpawnWorkerInput): Promise<AddedM
       boardToolsUnlocked: true,
     }
     board.addMember(pendingInput)
-    input.onMemberWorkspaceReady?.(request.name)
+    await input.onMemberWorkspaceReady?.(request.name)
 
     let briefPost: Promise<AppendPostResult> | undefined
     const appendBrief = (): Promise<AppendPostResult> => {

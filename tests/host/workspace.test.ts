@@ -72,32 +72,34 @@ afterEach(() => {
 })
 
 describe('workspace package', () => {
-  it('supports inherit, share, and branch modes and rejects unsupported workspace modes', () => {
+  it('supports inherit, share, and branch modes and rejects unsupported workspace modes', async () => {
     const root = makeTempDir('dsh-agy-ws-modes-')
     const baseDir = makeTempDir('dsh-agy-ws-modes-data-')
     const manager = new WorkspaceManager({ root, baseDir })
 
-    expect(manager.create({ memberName: 'm-inherit', kind: 'inherit' }).kind).toBe('inherit')
-    expect(manager.create({ memberName: 'm-share', kind: 'share' }).kind).toBe('share')
-    expect(manager.create({ memberName: 'm-branch', kind: 'branch' }).kind).toBe('branch')
-    expect(() => manager.create({ memberName: 'm-invalid', kind: 'unknown' as never })).toThrow(
-      /unsupported workspace action/i,
+    expect((await manager.create({ memberName: 'm-inherit', kind: 'inherit' })).kind).toBe(
+      'inherit',
     )
+    expect((await manager.create({ memberName: 'm-share', kind: 'share' })).kind).toBe('share')
+    expect((await manager.create({ memberName: 'm-branch', kind: 'branch' })).kind).toBe('branch')
+    await expect(
+      manager.create({ memberName: 'm-invalid', kind: 'unknown' as never }),
+    ).rejects.toThrow(/unsupported workspace action/i)
   })
 
-  it('keeps inherit workspace untouched on remove', () => {
+  it('keeps inherit workspace untouched on remove', async () => {
     const root = makeTempDir('dsh-agy-ws-root-')
     const baseDir = makeTempDir('dsh-agy-ws-data-')
     writeFileSync(join(root, 'README.md'), 'hello\n', 'utf8')
 
     const manager = new WorkspaceManager({ root, baseDir })
-    const handle = manager.create({ memberName: 'alpha', kind: 'inherit' })
+    const handle = await manager.create({ memberName: 'alpha', kind: 'inherit' })
     expect(handle).toEqual({ kind: 'inherit', path: root, owned: false })
-    manager.remove(handle)
+    await manager.remove(handle)
     expect(existsSync(join(root, 'README.md'))).toBe(true)
   })
 
-  it('creates isolated share copy excluding .git and node_modules and deletes it on remove', () => {
+  it('creates isolated share copy excluding .git and node_modules and deletes it on remove', async () => {
     const root = makeTempDir('dsh-agy-ws-share-')
     const baseDir = makeTempDir('dsh-agy-ws-share-data-')
     mkdirSync(join(root, '.git'))
@@ -107,7 +109,7 @@ describe('workspace package', () => {
     writeFileSync(join(root, 'node_modules', 'dep.js'), 'ignored\n', 'utf8')
 
     const manager = new WorkspaceManager({ root, baseDir })
-    const handle = manager.create({ memberName: 'api_1', kind: 'share' })
+    const handle = await manager.create({ memberName: 'api_1', kind: 'share' })
     expect(handle.owned).toBe(true)
     expect(handle.worktree).toBe(false)
     expect(existsSync(join(handle.path, 'src', 'index.ts'))).toBe(true)
@@ -117,21 +119,21 @@ describe('workspace package', () => {
     writeFileSync(join(handle.path, 'src', 'index.ts'), 'export const value = 2\n', 'utf8')
     expect(readFileSync(join(root, 'src', 'index.ts'), 'utf8')).toContain('1')
 
-    manager.remove(handle)
+    await manager.remove(handle)
     expect(existsSync(handle.path)).toBe(false)
   })
 
-  it('creates and cleans up real git worktree in branch mode, falling back to copy without commits', () => {
+  it('creates and cleans up real git worktree in branch mode, falling back to copy without commits', async () => {
     const nonGitRoot = makeTempDir('dsh-agy-ws-nogit-')
     const nonGitBase = makeTempDir('dsh-agy-ws-nogit-data-')
     writeFileSync(join(nonGitRoot, 'file.txt'), 'copy me\n', 'utf8')
     const fallbackManager = new WorkspaceManager({ root: nonGitRoot, baseDir: nonGitBase })
-    const fallbackHandle = fallbackManager.create({ memberName: 'worker-1', kind: 'branch' })
+    const fallbackHandle = await fallbackManager.create({ memberName: 'worker-1', kind: 'branch' })
     expect(fallbackHandle.owned).toBe(true)
     expect(fallbackHandle.worktree).toBe(false)
     expect(fallbackHandle.note).toContain('fell back')
     expect(existsSync(join(fallbackHandle.path, 'file.txt'))).toBe(true)
-    fallbackManager.remove(fallbackHandle)
+    await fallbackManager.remove(fallbackHandle)
     expect(existsSync(fallbackHandle.path)).toBe(false)
 
     const gitRoot = makeTempDir('dsh-agy-ws-git-')
@@ -144,17 +146,17 @@ describe('workspace package', () => {
     expect(runCleanGit(['commit', '-m', 'init'], gitRoot)).toBe(0)
 
     const gitManager = new WorkspaceManager({ root: gitRoot, baseDir: gitBase })
-    const worktreeHandle = gitManager.create({ memberName: 'worker-2', kind: 'branch' })
+    const worktreeHandle = await gitManager.create({ memberName: 'worker-2', kind: 'branch' })
     expect(worktreeHandle.kind).toBe('branch')
     expect(worktreeHandle.owned).toBe(true)
     expect(worktreeHandle.worktree).toBe(true)
     expect(existsSync(join(worktreeHandle.path, 'tracked.txt'))).toBe(true)
 
-    gitManager.remove(worktreeHandle)
+    await gitManager.remove(worktreeHandle)
     expect(existsSync(worktreeHandle.path)).toBe(false)
   })
 
-  it('forks share workspaces with uncommitted changes, returns null for inherit, and cleans up on copy failure', () => {
+  it('forks share workspaces with uncommitted changes, returns null for inherit, and cleans up on copy failure', async () => {
     const root = makeTempDir('dsh-agy-ws-fork-share-')
     const baseDir = makeTempDir('dsh-agy-ws-fork-share-data-')
     mkdirSync(join(root, 'src'))
@@ -162,24 +164,24 @@ describe('workspace package', () => {
     writeFileSync(join(root, 'remove-me.txt'), 'gone later\n', 'utf8')
 
     const manager = new WorkspaceManager({ root, baseDir })
-    const inheritHandle = manager.create({ memberName: 'coord', kind: 'inherit' })
-    expect(manager.fork(null, { memberName: 'x' })).toBeNull()
-    expect(manager.fork(undefined, { memberName: 'x' })).toBeNull()
-    expect(manager.fork(inheritHandle, { memberName: 'x' })).toBeNull()
+    const inheritHandle = await manager.create({ memberName: 'coord', kind: 'inherit' })
+    expect(await manager.fork(null, { memberName: 'x' })).toBeNull()
+    expect(await manager.fork(undefined, { memberName: 'x' })).toBeNull()
+    expect(await manager.fork(inheritHandle, { memberName: 'x' })).toBeNull()
 
-    expect(() =>
+    await expect(
       manager.fork(
         { kind: 'share', path: join(baseDir, 'workspaces', 'missing'), owned: true },
         { memberName: 'beta' },
       ),
-    ).toThrow(/source workspace does not exist/)
+    ).rejects.toThrow(/source workspace does not exist/)
 
-    const alpha = manager.create({ memberName: 'alpha', kind: 'share' })
+    const alpha = await manager.create({ memberName: 'alpha', kind: 'share' })
     writeFileSync(join(alpha.path, 'src', 'app.ts'), 'export const version = 2\n', 'utf8')
     writeFileSync(join(alpha.path, 'src', 'extra.ts'), 'export const extra = true\n', 'utf8')
     rmSync(join(alpha.path, 'remove-me.txt'))
 
-    const beta = manager.fork(alpha, { memberName: 'beta' })
+    const beta = await manager.fork(alpha, { memberName: 'beta' })
     expect(beta).toEqual({
       kind: 'share',
       path: join(baseDir, 'workspaces', 'beta'),
@@ -212,17 +214,17 @@ describe('workspace package', () => {
         },
       },
     })
-    expect(() => failingCopyManager.fork(alpha, { memberName: 'gamma' })).toThrow(
+    await expect(failingCopyManager.fork(alpha, { memberName: 'gamma' })).rejects.toThrow(
       /simulated share copy failure/,
     )
     expect(existsSync(join(baseDir, 'workspaces', 'gamma'))).toBe(false)
 
-    manager.remove(beta)
+    await manager.remove(beta)
     expect(existsSync(beta!.path)).toBe(false)
     expect(existsSync(alpha.path)).toBe(true)
   })
 
-  it('forks real git branch worktrees preserving staged and unstaged edits while stripping inherited git env vars', () => {
+  it('forks real git branch worktrees preserving staged and unstaged edits while stripping inherited git env vars', async () => {
     const gitRoot = makeTempDir('dsh-agy-ws-fork-git-')
     const gitBase = makeTempDir('dsh-agy-ws-fork-git-data-')
     expect(runCleanGit(['init'], gitRoot)).toBe(0)
@@ -235,7 +237,7 @@ describe('workspace package', () => {
     expect(runCleanGit(['commit', '-m', 'init'], gitRoot)).toBe(0)
 
     const manager = new WorkspaceManager({ root: gitRoot, baseDir: gitBase })
-    const alpha = manager.create({ memberName: 'alpha', kind: 'branch' })
+    const alpha = await manager.create({ memberName: 'alpha', kind: 'branch' })
     expect(alpha.worktree).toBe(true)
 
     writeFileSync(join(alpha.path, 'ahead.txt'), 'alpha commit\n', 'utf8')
@@ -263,9 +265,9 @@ describe('workspace package', () => {
       process.env[key] = `/tmp/bogus-${key}`
     }
 
-    let beta: ReturnType<WorkspaceManager['fork']>
+    let beta: Awaited<ReturnType<WorkspaceManager['fork']>>
     try {
-      beta = manager.fork(alpha, { memberName: 'beta' })
+      beta = await manager.fork(alpha, { memberName: 'beta' })
     } finally {
       for (const [key, value] of savedEnv.entries()) {
         if (value === undefined) {
@@ -306,14 +308,14 @@ describe('workspace package', () => {
         },
       },
     })
-    expect(() => failingForkManager.fork(alpha, { memberName: 'gamma' })).toThrow(
+    await expect(failingForkManager.fork(alpha, { memberName: 'gamma' })).rejects.toThrow(
       /simulated worktree copy failure/,
     )
     const gammaPath = join(gitBase, 'workspaces', 'gamma')
     expect(existsSync(gammaPath)).toBe(false)
     expect(readCleanGit(['worktree', 'list', '--porcelain'], gitRoot)).not.toContain(gammaPath)
 
-    manager.remove(beta)
+    await manager.remove(beta)
     expect(existsSync(beta!.path)).toBe(false)
     const worktreesAfterRemove = readCleanGit(['worktree', 'list', '--porcelain'], gitRoot)
     expect(worktreesAfterRemove).not.toContain(beta!.path)
@@ -323,9 +325,9 @@ describe('workspace package', () => {
     const nonGitBase = makeTempDir('dsh-agy-ws-fork-fallback-data-')
     writeFileSync(join(nonGitRoot, 'plain.txt'), 'v1\n', 'utf8')
     const fallbackMgr = new WorkspaceManager({ root: nonGitRoot, baseDir: nonGitBase })
-    const fallbackAlpha = fallbackMgr.create({ memberName: 'alpha', kind: 'branch' })
+    const fallbackAlpha = await fallbackMgr.create({ memberName: 'alpha', kind: 'branch' })
     writeFileSync(join(fallbackAlpha.path, 'plain.txt'), 'v2\n', 'utf8')
-    const fallbackBeta = fallbackMgr.fork(fallbackAlpha, { memberName: 'beta' })
+    const fallbackBeta = await fallbackMgr.fork(fallbackAlpha, { memberName: 'beta' })
     expect(fallbackBeta).toMatchObject({
       kind: 'branch',
       path: join(nonGitBase, 'workspaces', 'beta'),
@@ -336,7 +338,7 @@ describe('workspace package', () => {
     expect(readFileSync(join(fallbackBeta!.path, 'plain.txt'), 'utf8')).toBe('v2\n')
   })
 
-  it('classifies branch fallback reasons and caches git-missing per instance while keeping repo and HEAD uncached', () => {
+  it('classifies branch fallback reasons and caches git-missing per instance while keeping repo and HEAD uncached', async () => {
     const noGitRoot = makeTempDir('dsh-agy-ws-reason-nogit-')
     const noGitBase = makeTempDir('dsh-agy-ws-reason-nogit-data-')
     writeFileSync(join(noGitRoot, 'app.txt'), 'hello\n', 'utf8')
@@ -351,7 +353,7 @@ describe('workspace package', () => {
         },
       },
     })
-    const noGitHandle = noGitManager.create({ memberName: 'w-nogit', kind: 'branch' })
+    const noGitHandle = await noGitManager.create({ memberName: 'w-nogit', kind: 'branch' })
     expect(noGitHandle.worktree).toBe(false)
     expect(noGitHandle.note).toContain('fell back')
     expect(noGitHandle.note).toContain('not-git-repo')
@@ -364,12 +366,12 @@ describe('workspace package', () => {
     expect(runCleanGit(['commit', '-m', 'init'], noGitRoot)).toBe(0)
     const realAfterInitManager = new WorkspaceManager({ root: noGitRoot, baseDir: noGitBase })
     expect(noGitManager.isGitRepo()).toBe(true)
-    const recoveredAfterInit = realAfterInitManager.create({
+    const recoveredAfterInit = await realAfterInitManager.create({
       memberName: 'w-after-init',
       kind: 'branch',
     })
     expect(recoveredAfterInit.worktree).toBe(true)
-    realAfterInitManager.remove(recoveredAfterInit)
+    await realAfterInitManager.remove(recoveredAfterInit)
 
     const missingGitRoot = makeTempDir('dsh-agy-ws-reason-missing-')
     const missingGitBase = makeTempDir('dsh-agy-ws-reason-missing-data-')
@@ -393,8 +395,14 @@ describe('workspace package', () => {
         },
       },
     })
-    const missingFirst = missingGitManager.create({ memberName: 'w-missing-1', kind: 'branch' })
-    const missingSecond = missingGitManager.create({ memberName: 'w-missing-2', kind: 'branch' })
+    const missingFirst = await missingGitManager.create({
+      memberName: 'w-missing-1',
+      kind: 'branch',
+    })
+    const missingSecond = await missingGitManager.create({
+      memberName: 'w-missing-2',
+      kind: 'branch',
+    })
     expect(missingSpawnCalls).toBe(1)
     expect(missingFirst.worktree).toBe(false)
     expect(missingFirst.note).toContain('fell back')
@@ -411,16 +419,22 @@ describe('workspace package', () => {
     expect(runCleanGit(['config', 'user.name', 'Test User'], noCommitRoot)).toBe(0)
     writeFileSync(join(noCommitRoot, 'draft.txt'), 'uncommitted\n', 'utf8')
     const noCommitManager = new WorkspaceManager({ root: noCommitRoot, baseDir: noCommitBase })
-    const noCommitHandle = noCommitManager.create({ memberName: 'w-nocommit', kind: 'branch' })
+    const noCommitHandle = await noCommitManager.create({
+      memberName: 'w-nocommit',
+      kind: 'branch',
+    })
     expect(noCommitHandle.worktree).toBe(false)
     expect(noCommitHandle.note).toContain('fell back')
     expect(noCommitHandle.note).toContain('no-commit')
 
     expect(runCleanGit(['add', 'draft.txt'], noCommitRoot)).toBe(0)
     expect(runCleanGit(['commit', '-m', 'first commit'], noCommitRoot)).toBe(0)
-    const committedHandle = noCommitManager.create({ memberName: 'w-committed', kind: 'branch' })
+    const committedHandle = await noCommitManager.create({
+      memberName: 'w-committed',
+      kind: 'branch',
+    })
     expect(committedHandle.worktree).toBe(true)
-    noCommitManager.remove(committedHandle)
+    await noCommitManager.remove(committedHandle)
 
     const errorRoot = makeTempDir('dsh-agy-ws-reason-error-')
     const errorBase = makeTempDir('dsh-agy-ws-reason-error-data-')
@@ -442,7 +456,7 @@ describe('workspace package', () => {
         },
       },
     })
-    const errorHandle = worktreeErrorManager.create({ memberName: 'w-error', kind: 'branch' })
+    const errorHandle = await worktreeErrorManager.create({ memberName: 'w-error', kind: 'branch' })
     expect(errorHandle.worktree).toBe(false)
     expect(errorHandle.note).toContain('fell back')
     expect(errorHandle.note).toContain('git-error')
@@ -460,14 +474,17 @@ describe('workspace package', () => {
         }),
       },
     })
-    const headErrorHandle = headErrorManager.create({ memberName: 'w-head-err', kind: 'branch' })
+    const headErrorHandle = await headErrorManager.create({
+      memberName: 'w-head-err',
+      kind: 'branch',
+    })
     expect(headErrorHandle.worktree).toBe(false)
     expect(headErrorHandle.note).toContain('fell back')
     expect(headErrorHandle.note).toContain('git-error')
     expect(headErrorHandle.note).not.toContain('no-commit')
   })
 
-  it('scrubs all inherited git config env vars and injects non-interactive flags on every git call', () => {
+  it('scrubs all inherited git config env vars and injects non-interactive flags on every git call', async () => {
     const gitRoot = makeTempDir('dsh-agy-ws-hardened-')
     const gitBase = makeTempDir('dsh-agy-ws-hardened-data-')
     expect(runCleanGit(['init'], gitRoot)).toBe(0)
@@ -515,14 +532,14 @@ describe('workspace package', () => {
     process.env['GIT_TERMINAL_PROMPT'] = '1'
 
     try {
-      const alpha = manager.create({ memberName: 'alpha', kind: 'branch' })
+      const alpha = await manager.create({ memberName: 'alpha', kind: 'branch' })
       expect(alpha.worktree).toBe(true)
       writeFileSync(join(alpha.path, 'tracked.txt'), 'v2\n', 'utf8')
       expect(runCleanGit(['add', 'tracked.txt'], alpha.path)).toBe(0)
-      const beta = manager.fork(alpha, { memberName: 'beta' })
+      const beta = await manager.fork(alpha, { memberName: 'beta' })
       expect(beta?.worktree).toBe(true)
-      manager.remove(beta)
-      manager.remove(alpha)
+      await manager.remove(beta)
+      await manager.remove(alpha)
     } finally {
       for (const [key, value] of savedEnv.entries()) {
         if (value === undefined) {
@@ -553,7 +570,7 @@ describe('workspace package', () => {
     }
   })
 
-  it('cleans pre-existing stale destinations during create and enforces strict worktree fork rollback', () => {
+  it('cleans pre-existing stale destinations during create and enforces strict worktree fork rollback', async () => {
     const gitRoot = makeTempDir('dsh-agy-ws-cleanup-')
     const gitBase = makeTempDir('dsh-agy-ws-cleanup-data-')
     expect(runCleanGit(['init'], gitRoot)).toBe(0)
@@ -592,11 +609,11 @@ describe('workspace package', () => {
       },
     })
 
-    const first = manager.create({ memberName: 'worker-stale', kind: 'branch' })
+    const first = await manager.create({ memberName: 'worker-stale', kind: 'branch' })
     expect(first.worktree).toBe(true)
     expect(existsSync(first.path)).toBe(true)
 
-    const recreated = manager.create({ memberName: 'worker-stale', kind: 'branch' })
+    const recreated = await manager.create({ memberName: 'worker-stale', kind: 'branch' })
     expect(recreated.worktree).toBe(true)
     expect(gitCalls.some((args) => args.includes('worktree') && args.includes('remove'))).toBe(true)
     expect(gitCalls.some((args) => args.includes('worktree') && args.includes('prune'))).toBe(true)
@@ -604,17 +621,17 @@ describe('workspace package', () => {
     const staleSharePath = join(gitBase, 'workspaces', 'worker-share-stale')
     mkdirSync(staleSharePath, { recursive: true })
     writeFileSync(join(staleSharePath, 'leftover.txt'), 'old\n', 'utf8')
-    const shareRecreated = manager.create({ memberName: 'worker-share-stale', kind: 'share' })
+    const shareRecreated = await manager.create({ memberName: 'worker-share-stale', kind: 'share' })
     expect(removedTrees).toContain(staleSharePath)
     expect(existsSync(join(shareRecreated.path, 'leftover.txt'))).toBe(false)
-    manager.remove(shareRecreated)
+    await manager.remove(shareRecreated)
     expect(removedTrees.filter((p) => p === staleSharePath).length).toBeGreaterThanOrEqual(2)
 
     const nonGitRoot = makeTempDir('dsh-agy-ws-strict-nogit-')
     const strictNonGitManager = new WorkspaceManager({ root: nonGitRoot, baseDir: gitBase })
-    expect(() => strictNonGitManager.fork(recreated, { memberName: 'strict-fail-nogit' })).toThrow(
-      /not a git repository/i,
-    )
+    await expect(
+      strictNonGitManager.fork(recreated, { memberName: 'strict-fail-nogit' }),
+    ).rejects.toThrow(/not a git repository/i)
     expect(existsSync(join(gitBase, 'workspaces', 'strict-fail-nogit'))).toBe(false)
 
     const strictAddFailManager = new WorkspaceManager({
@@ -639,9 +656,9 @@ describe('workspace package', () => {
         },
       },
     })
-    expect(() => strictAddFailManager.fork(recreated, { memberName: 'strict-fail-add' })).toThrow(
-      /git worktree add failed/i,
-    )
+    await expect(
+      strictAddFailManager.fork(recreated, { memberName: 'strict-fail-add' }),
+    ).rejects.toThrow(/git worktree add failed/i)
     expect(existsSync(join(gitBase, 'workspaces', 'strict-fail-add'))).toBe(false)
 
     writeFileSync(join(recreated.path, 'tracked.txt'), 'v2-staged\n', 'utf8')
@@ -675,9 +692,9 @@ describe('workspace package', () => {
       },
     })
     const strictApplyDest = join(gitBase, 'workspaces', 'strict-fail-apply')
-    expect(() =>
+    await expect(
       strictApplyFailManager.fork(recreated, { memberName: 'strict-fail-apply' }),
-    ).toThrow(/git apply --cached failed/i)
+    ).rejects.toThrow(/git apply --cached failed/i)
     expect(existsSync(strictApplyDest)).toBe(false)
     expect(readCleanGit(['worktree', 'list', '--porcelain'], gitRoot)).not.toContain(
       strictApplyDest,
@@ -695,15 +712,15 @@ describe('workspace package', () => {
         }),
       },
     })
-    expect(() =>
+    await expect(
       strictMissingGitManager.fork(recreated, { memberName: 'strict-fail-enoent' }),
-    ).toThrow(/cannot resolve HEAD|git executable is not available/i)
+    ).rejects.toThrow(/cannot resolve HEAD|git executable is not available/i)
     expect(existsSync(join(gitBase, 'workspaces', 'strict-fail-enoent'))).toBe(false)
 
-    manager.remove(recreated)
+    await manager.remove(recreated)
   })
 
-  it('respects canonical paths and platform case sensitivity for copyTree exclusions and self-containment', () => {
+  it('respects canonical paths and platform case sensitivity for copyTree exclusions and self-containment', async () => {
     const root = makeTempDir('dsh-agy-ws-case-')
     mkdirSync(join(root, 'NODE_MODULES'))
     writeFileSync(join(root, 'NODE_MODULES', 'dep.js'), 'dep\n', 'utf8')
@@ -716,7 +733,7 @@ describe('workspace package', () => {
       baseDir: winBase,
       hooks: { platform: 'win32' },
     })
-    const winHandle = winManager.create({ memberName: 'win-worker', kind: 'share' })
+    const winHandle = await winManager.create({ memberName: 'win-worker', kind: 'share' })
     expect(existsSync(join(winHandle.path, 'NODE_MODULES'))).toBe(false)
     expect(existsSync(join(winHandle.path, 'src', 'index.ts'))).toBe(true)
 
@@ -726,7 +743,7 @@ describe('workspace package', () => {
       baseDir: darwinBase,
       hooks: { platform: 'darwin' },
     })
-    const darwinHandle = darwinManager.create({ memberName: 'mac-worker', kind: 'share' })
+    const darwinHandle = await darwinManager.create({ memberName: 'mac-worker', kind: 'share' })
     expect(existsSync(join(darwinHandle.path, 'NODE_MODULES'))).toBe(false)
     expect(existsSync(join(darwinHandle.path, 'src', 'index.ts'))).toBe(true)
 
@@ -737,7 +754,7 @@ describe('workspace package', () => {
         baseDir: linuxBase,
         hooks: { platform: 'linux' },
       })
-      const linuxHandle = linuxManager.create({ memberName: 'linux-worker', kind: 'share' })
+      const linuxHandle = await linuxManager.create({ memberName: 'linux-worker', kind: 'share' })
       expect(existsSync(join(linuxHandle.path, 'NODE_MODULES', 'dep.js'))).toBe(true)
     }
 
@@ -757,9 +774,84 @@ describe('workspace package', () => {
       baseDir: nestedBase,
       hooks: { platform: 'darwin' },
     })
-    const nestedHandle = nestedManager.create({ memberName: 'nested', kind: 'share' })
+    const nestedHandle = await nestedManager.create({ memberName: 'nested', kind: 'share' })
     expect(existsSync(join(nestedHandle.path, 'top.txt'))).toBe(true)
     expect(existsSync(join(nestedHandle.path, 'sub'))).toBe(false)
     expect(existsSync(join(nestedHandle.path, 'link-sub'))).toBe(false)
+  })
+
+  it('runs workspace copy, git commands, and tree removal asynchronously without blocking event-loop timers', async () => {
+    const gitRoot = makeTempDir('dsh-agy-ws-async-git-')
+    const gitBase = makeTempDir('dsh-agy-ws-async-data-')
+    expect(runCleanGit(['init'], gitRoot)).toBe(0)
+    expect(runCleanGit(['config', 'user.email', 'test@example.com'], gitRoot)).toBe(0)
+    expect(runCleanGit(['config', 'user.name', 'Test User'], gitRoot)).toBe(0)
+    writeFileSync(join(gitRoot, 'tracked.txt'), 'async\n', 'utf8')
+    expect(runCleanGit(['add', 'tracked.txt'], gitRoot)).toBe(0)
+    expect(runCleanGit(['commit', '-m', 'init'], gitRoot)).toBe(0)
+
+    const ticks: string[] = []
+    const realManager = new WorkspaceManager({ root: gitRoot, baseDir: gitBase })
+    const timer = setInterval(() => {
+      ticks.push('tick')
+    }, 1)
+    try {
+      const sharePromise = realManager.create({ memberName: 'async-share', kind: 'share' })
+      expect(sharePromise).toBeInstanceOf(Promise)
+      const shareHandle = await sharePromise
+      expect(existsSync(join(shareHandle.path, 'tracked.txt'))).toBe(true)
+
+      const branchHandle = await realManager.create({ memberName: 'async-branch', kind: 'branch' })
+      expect(branchHandle.worktree).toBe(true)
+
+      await realManager.remove(branchHandle)
+      await realManager.remove(shareHandle)
+      expect(existsSync(branchHandle.path)).toBe(false)
+      expect(existsSync(shareHandle.path)).toBe(false)
+    } finally {
+      clearInterval(timer)
+    }
+    expect(ticks.length).toBeGreaterThan(0)
+
+    let asyncSpawnRan = false
+    let asyncCopyRan = false
+    let asyncRemoveRan = false
+    const asyncHookManager = new WorkspaceManager({
+      root: gitRoot,
+      baseDir: gitBase,
+      hooks: {
+        spawn: async (_command, args) => {
+          await new Promise((resolvePromise) => setTimeout(resolvePromise, 5))
+          asyncSpawnRan = true
+          if (args.includes('rev-parse')) {
+            return { status: 0, stdout: 'abc123\n', stderr: '' }
+          }
+          return { status: 128, stdout: '', stderr: 'fatal: simulated async error' }
+        },
+        copyTree: async (_from, to) => {
+          await new Promise((resolvePromise) => setTimeout(resolvePromise, 5))
+          asyncCopyRan = true
+          mkdirSync(to, { recursive: true })
+          writeFileSync(join(to, 'copied.txt'), 'ok\n', 'utf8')
+        },
+        removeTree: async (targetPath) => {
+          await new Promise((resolvePromise) => setTimeout(resolvePromise, 5))
+          asyncRemoveRan = true
+          rmSync(targetPath, { recursive: true, force: true })
+        },
+      },
+    })
+
+    const fallbackHandle = await asyncHookManager.create({
+      memberName: 'async-hook',
+      kind: 'branch',
+    })
+    expect(asyncSpawnRan).toBe(true)
+    expect(asyncCopyRan).toBe(true)
+    expect(fallbackHandle.worktree).toBe(false)
+    expect(existsSync(join(fallbackHandle.path, 'copied.txt'))).toBe(true)
+    await asyncHookManager.remove(fallbackHandle)
+    expect(asyncRemoveRan).toBe(true)
+    expect(existsSync(fallbackHandle.path)).toBe(false)
   })
 })

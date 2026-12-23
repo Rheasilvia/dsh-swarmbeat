@@ -10,6 +10,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
+import type * as nodeFs from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -1569,8 +1570,11 @@ describe('stage discovery (watcher and reconciliation)', () => {
   it('retains the primary artifact when deleting a duplicate copy in a same-kind workspace via flush and directory scan and isolates members and modes', async () => {
     const { orch, file } = await setupStageScenario('share')
     const primary = orch.board.member('artist')!.workspace!
-    const second = orch.workspaces.create({ memberName: 'artist-extra', kind: 'share' })
-    const branchCopy = orch.workspaces.create({ memberName: 'artist-branch', kind: 'branch' })
+    const second = await orch.workspaces.create({ memberName: 'artist-extra', kind: 'share' })
+    const branchCopy = await orch.workspaces.create({
+      memberName: 'artist-branch',
+      kind: 'branch',
+    })
     orch.board.updateMemberMetadata('artist', { workspaces: [primary, second, branchCopy] })
 
     await orch.executeTool('coordinator', 'swarm', {
@@ -1690,7 +1694,10 @@ describe('stage discovery (watcher and reconciliation)', () => {
     ).toBe(bakerBefore.id)
 
     orch.board.updateMemberMetadata('artist', { workspaces: [primary] })
-    const artistOnlyBranch = orch.workspaces.create({ memberName: 'artist-mode', kind: 'branch' })
+    const artistOnlyBranch = await orch.workspaces.create({
+      memberName: 'artist-mode',
+      kind: 'branch',
+    })
     mkdirSync(join(artistOnlyBranch.path, 'renders'), { recursive: true })
     writeFileSync(join(artistOnlyBranch.path, 'renders', 'mode.png'), 'branch-mode', 'utf8')
     orch.board.updateMemberMetadata('artist', { workspaces: [artistOnlyBranch] })
@@ -1857,5 +1864,71 @@ describe('stage discovery (watcher and reconciliation)', () => {
     mkdirSync(file)
     expect(orch.board.handleStageTargetMissing('inherit:hero.png')).toBe(true)
     expect(orch.board.stageSnapshot().artifacts).toEqual([])
+  })
+
+  it('scans initial stage watcher baseline asynchronously without calling readdirSync on workspace directories', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-agy-stage-async-base-'))
+    tempDirs.push(root)
+    const ws = join(root, 'ws')
+    const dir = join(root, 'board')
+    mkdirSync(join(ws, 'preexisting'), { recursive: true })
+    mkdirSync(join(ws, 'node_modules', 'pkg'), { recursive: true })
+    writeFileSync(join(ws, 'preexisting', 'untouched.png'), 'baseline-png', 'utf8')
+    writeFileSync(join(ws, 'node_modules', 'pkg', 'ignored.png'), 'ignored-png', 'utf8')
+
+    const syncScannedDirs: string[] = []
+    vi.resetModules()
+    vi.doMock('node:fs', async (importOriginal) => {
+      const actual = await importOriginal<typeof nodeFs>()
+      return {
+        ...actual,
+        readdirSync: (...args: Parameters<typeof actual.readdirSync>) => {
+          const target = String(args[0])
+          if (target.startsWith(ws)) {
+            syncScannedDirs.push(target)
+          }
+          return actual.readdirSync(...args)
+        },
+      }
+    })
+    try {
+      const { SwarmOrchestrator: IsolatedOrchestrator } = await import('@host/swarm')
+      const { adapter } = createMockAdapter()
+      const orch = new IsolatedOrchestrator({
+        dir,
+        swarmId: 'stage-async-baseline',
+        workspaceRoot: ws,
+        stageWatchDebounceMs: 30,
+        adapter,
+      })
+      try {
+        orch.ensureCoordinator({ model: 'mock-fast' })
+        orch.onTurnStart('coordinator')
+        await orch.executeTool('coordinator', 'swarm', {
+          action: 'add',
+          name: 'artist',
+          brief: 'create visuals',
+          workspace: 'inherit',
+        })
+        await sleep(120)
+        expect(syncScannedDirs).toEqual([])
+        expect(orch.board.stageSnapshot().artifacts).toEqual([])
+
+        orch.onTurnStart('artist')
+        writeFileSync(join(ws, 'live.png'), 'new-png', 'utf8')
+        await vi.waitFor(() => {
+          expect(orch.board.stageSnapshot().artifacts.map((item) => item.target)).toEqual([
+            'live.png',
+          ])
+        })
+        expect(orch.board.stageSnapshot().artifacts[0]?.member).toBe('artist')
+        expect(syncScannedDirs).toEqual([])
+      } finally {
+        orch.close()
+      }
+    } finally {
+      vi.doUnmock('node:fs')
+      vi.resetModules()
+    }
   })
 })

@@ -1,6 +1,7 @@
-import { existsSync, mkdirSync, readdirSync } from 'node:fs'
+import { existsSync } from 'node:fs'
+import { access, mkdir, readdir } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
-import { removeTree } from '@host/platform'
+import { removeTreeAsync } from '@host/platform'
 import { SWARM_WORKSPACE_MODES, type SwarmWorkspaceMode, type WorkspaceDescriptor } from '@shared'
 import { copyWorkspaceTree } from './copy.ts'
 import {
@@ -21,9 +22,14 @@ export type { WorkspaceGitRunner, WorkspaceGitSpawnOptions, WorkspaceGitSpawnRes
 
 export interface WorkspaceManagerHooks {
   readonly platform?: NodeJS.Platform
+  readonly spawn?: WorkspaceGitRunner
   readonly spawnSync?: WorkspaceGitRunner
-  readonly copyTree?: (from: string, to: string, excludedNames: readonly string[]) => void
-  readonly removeTree?: (targetPath: string) => void
+  readonly copyTree?: (
+    from: string,
+    to: string,
+    excludedNames: readonly string[],
+  ) => void | Promise<void>
+  readonly removeTree?: (targetPath: string) => void | Promise<void>
 }
 
 export interface WorkspaceManagerOptions {
@@ -64,23 +70,33 @@ function assertNeverMode(value: never): never {
   throw unsupportedWorkspaceModeError(value)
 }
 
+async function pathExists(targetPath: string): Promise<boolean> {
+  try {
+    await access(targetPath)
+    return true
+  } catch {
+    return false
+  }
+}
+
 export class WorkspaceManager {
   readonly root: string
   readonly baseDir: string
   readonly worktreeRoot: string
   private readonly git: WorkspaceGitClient
   private readonly platform: NodeJS.Platform
-  private readonly removeTreeImpl: (targetPath: string) => void
+  private readonly removeTreeImpl: (targetPath: string) => void | Promise<void>
   private readonly copyTreeImpl:
-    ((from: string, to: string, excludedNames: readonly string[]) => void) | undefined
+    | ((from: string, to: string, excludedNames: readonly string[]) => void | Promise<void>)
+    | undefined
 
   constructor(options: WorkspaceManagerOptions) {
     this.root = resolve(options.root ?? process.cwd())
     this.baseDir = resolve(options.baseDir)
     this.worktreeRoot = join(this.baseDir, 'workspaces')
-    this.git = new WorkspaceGitClient(options.hooks?.spawnSync)
+    this.git = new WorkspaceGitClient(options.hooks?.spawn ?? options.hooks?.spawnSync)
     this.platform = options.hooks?.platform ?? process.platform
-    this.removeTreeImpl = options.hooks?.removeTree ?? ((targetPath) => removeTree(targetPath))
+    this.removeTreeImpl = options.hooks?.removeTree ?? ((targetPath) => removeTreeAsync(targetPath))
     this.copyTreeImpl = options.hooks?.copyTree
   }
 
@@ -88,7 +104,7 @@ export class WorkspaceManager {
     return existsSync(join(this.root, '.git'))
   }
 
-  create(options: CreateWorkspaceOptions): WorkspaceDescriptor {
+  async create(options: CreateWorkspaceOptions): Promise<WorkspaceDescriptor> {
     const kind = options.kind ?? 'inherit'
     if (!isSwarmWorkspaceMode(kind)) {
       throw unsupportedWorkspaceModeError(kind)
@@ -105,10 +121,10 @@ export class WorkspaceManager {
     }
   }
 
-  fork(
+  async fork(
     sourceWorkspace: WorkspaceDescriptor | null | undefined,
     options: ForkWorkspaceOptions,
-  ): WorkspaceDescriptor | null {
+  ): Promise<WorkspaceDescriptor | null> {
     if (sourceWorkspace === null || sourceWorkspace === undefined) {
       return null
     }
@@ -122,21 +138,21 @@ export class WorkspaceManager {
         return assertNeverMode(sourceWorkspace.kind)
     }
     const sourcePath = sourceWorkspace.path
-    if (sourcePath.length === 0 || !existsSync(sourcePath)) {
+    if (sourcePath.length === 0 || !(await pathExists(sourcePath))) {
       throw new Error(`source workspace does not exist: ${sourcePath}`)
     }
 
-    const dest = this.prepareDestination(options.memberName)
+    const dest = await this.prepareDestination(options.memberName)
 
     if (sourceWorkspace.kind === 'branch' && sourceWorkspace.worktree !== false) {
       const requireWorktree = sourceWorkspace.worktree === true
-      const forkedWorktree = this.forkGitWorktree(sourcePath, dest, requireWorktree)
+      const forkedWorktree = await this.forkGitWorktree(sourcePath, dest, requireWorktree)
       if (forkedWorktree !== null) {
         return forkedWorktree
       }
     }
 
-    this.copyOrRollback(sourcePath, dest, ['.git'])
+    await this.copyOrRollback(sourcePath, dest, ['.git'])
     return {
       kind: sourceWorkspace.kind,
       path: dest,
@@ -149,7 +165,7 @@ export class WorkspaceManager {
     }
   }
 
-  remove(workspace: WorkspaceDescriptor | null | undefined): void {
+  async remove(workspace: WorkspaceDescriptor | null | undefined): Promise<void> {
     if (
       workspace === null ||
       workspace === undefined ||
@@ -159,38 +175,38 @@ export class WorkspaceManager {
       return
     }
     if (workspace.kind === 'branch' && workspace.worktree === true) {
-      this.cleanupWorktreeDest(workspace.path)
+      await this.cleanupWorktreeDest(workspace.path)
       return
     }
-    this.removeTreeImpl(workspace.path)
+    await this.removeTreeImpl(workspace.path)
   }
 
   private rootExcludedNames(): readonly string[] {
     return ['.git', 'node_modules', '.agy-swarm', basename(this.baseDir)]
   }
 
-  private prepareDestination(memberName: string): string {
-    mkdirSync(this.worktreeRoot, { recursive: true })
+  private async prepareDestination(memberName: string): Promise<string> {
+    await mkdir(this.worktreeRoot, { recursive: true })
     const dest = join(this.worktreeRoot, sanitizeMemberDirName(memberName))
-    if (existsSync(dest)) {
-      this.cleanupWorktreeDest(dest)
+    if (await pathExists(dest)) {
+      await this.cleanupWorktreeDest(dest)
     }
     return dest
   }
 
-  private createShareWorkspace(memberName: string): WorkspaceDescriptor {
-    const dest = this.prepareDestination(memberName)
-    this.copyOrRollback(this.root, dest, this.rootExcludedNames())
+  private async createShareWorkspace(memberName: string): Promise<WorkspaceDescriptor> {
+    const dest = await this.prepareDestination(memberName)
+    await this.copyOrRollback(this.root, dest, this.rootExcludedNames())
     return { kind: 'share', path: dest, owned: true, worktree: false }
   }
 
-  private createBranchWorkspace(memberName: string): WorkspaceDescriptor {
-    const dest = this.prepareDestination(memberName)
-    const attempt = this.tryCreateGitWorktree(dest)
+  private async createBranchWorkspace(memberName: string): Promise<WorkspaceDescriptor> {
+    const dest = await this.prepareDestination(memberName)
+    const attempt = await this.tryCreateGitWorktree(dest)
     if (attempt.ok) {
       return { kind: 'branch', path: dest, owned: true, worktree: true }
     }
-    this.copyOrRollback(this.root, dest, this.rootExcludedNames())
+    await this.copyOrRollback(this.root, dest, this.rootExcludedNames())
     return {
       kind: 'branch',
       path: dest,
@@ -222,49 +238,56 @@ export class WorkspaceManager {
     return null
   }
 
-  private tryCreateGitWorktree(dest: string): WorktreeAttempt {
+  private async tryCreateGitWorktree(dest: string): Promise<WorktreeAttempt> {
     const precondition = this.checkWorktreePrecondition()
     if (precondition !== null) {
       return { ok: false, reason: precondition.reason, detail: precondition.detail }
     }
-    const headResult = this.git.runText(['rev-parse', '--verify', 'HEAD'], this.root)
+    const headResult = await this.git.runText(['rev-parse', '--verify', 'HEAD'], this.root)
     if (isGitFailure(headResult)) {
       return { ok: false, ...classifyBranchGitFailure(headResult, 'head') }
     }
-    const addResult = this.git.runText(['worktree', 'add', '--detach', dest, 'HEAD'], this.root)
+    const addResult = await this.git.runText(
+      ['worktree', 'add', '--detach', dest, 'HEAD'],
+      this.root,
+    )
     if (isGitFailure(addResult)) {
-      this.cleanupWorktreeDest(dest)
+      await this.cleanupWorktreeDest(dest)
       return { ok: false, ...classifyBranchGitFailure(addResult, 'worktree') }
     }
     return { ok: true }
   }
 
-  private copyOrRollback(from: string, dest: string, excludedNames: readonly string[]): void {
+  private async copyOrRollback(
+    from: string,
+    dest: string,
+    excludedNames: readonly string[],
+  ): Promise<void> {
     try {
-      this.copyTree(from, dest, excludedNames)
+      await this.copyTree(from, dest, excludedNames)
     } catch (error) {
-      this.removeTreeImpl(dest)
+      await this.removeTreeImpl(dest)
       throw error
     }
   }
 
-  private cleanupWorktreeDest(dest: string): void {
+  private async cleanupWorktreeDest(dest: string): Promise<void> {
     if (this.isGitRepo() && !this.git.isMissing()) {
-      this.git.runText(['worktree', 'remove', '--force', dest], this.root)
+      await this.git.runText(['worktree', 'remove', '--force', dest], this.root)
     }
-    if (existsSync(dest)) {
-      this.removeTreeImpl(dest)
+    if (await pathExists(dest)) {
+      await this.removeTreeImpl(dest)
     }
     if (this.isGitRepo() && !this.git.isMissing()) {
-      this.git.runText(['worktree', 'prune'], this.root)
+      await this.git.runText(['worktree', 'prune'], this.root)
     }
   }
 
-  private forkGitWorktree(
+  private async forkGitWorktree(
     sourcePath: string,
     dest: string,
     requireWorktree: boolean,
-  ): WorkspaceDescriptor | null {
+  ): Promise<WorkspaceDescriptor | null> {
     const precondition = this.checkWorktreePrecondition()
     if (precondition !== null) {
       if (requireWorktree) {
@@ -272,8 +295,8 @@ export class WorkspaceManager {
       }
       return null
     }
-    const headSource = existsSync(join(sourcePath, '.git')) ? sourcePath : this.root
-    const headResult = this.git.runText(['rev-parse', '--verify', 'HEAD'], headSource)
+    const headSource = (await pathExists(join(sourcePath, '.git'))) ? sourcePath : this.root
+    const headResult = await this.git.runText(['rev-parse', '--verify', 'HEAD'], headSource)
     if (isGitFailure(headResult)) {
       if (requireWorktree) {
         throw formatGitStepError(
@@ -285,10 +308,13 @@ export class WorkspaceManager {
       return null
     }
     const headRef = readStdText(headResult.stdout).trim()
-    this.git.runText(['worktree', 'prune'], this.root)
-    const addResult = this.git.runText(['worktree', 'add', '--detach', dest, headRef], this.root)
+    await this.git.runText(['worktree', 'prune'], this.root)
+    const addResult = await this.git.runText(
+      ['worktree', 'add', '--detach', dest, headRef],
+      this.root,
+    )
     if (isGitFailure(addResult)) {
-      this.cleanupWorktreeDest(dest)
+      await this.cleanupWorktreeDest(dest)
       if (requireWorktree) {
         throw formatGitStepError(
           `git worktree add failed for ${dest}`,
@@ -300,12 +326,12 @@ export class WorkspaceManager {
     }
 
     try {
-      this.syncStagedDiff(sourcePath, dest)
-      for (const entry of readdirSync(dest)) {
+      await this.syncStagedDiff(sourcePath, dest)
+      for (const entry of await readdir(dest)) {
         if (entry === '.git') continue
-        this.removeTreeImpl(join(dest, entry))
+        await this.removeTreeImpl(join(dest, entry))
       }
-      this.copyTree(sourcePath, dest, ['.git'])
+      await this.copyTree(sourcePath, dest, ['.git'])
       return {
         kind: 'branch',
         path: dest,
@@ -314,16 +340,16 @@ export class WorkspaceManager {
         forked_from: sourcePath,
       }
     } catch (error) {
-      this.cleanupWorktreeDest(dest)
+      await this.cleanupWorktreeDest(dest)
       throw error
     }
   }
 
-  private syncStagedDiff(sourcePath: string, dest: string): void {
-    if (!existsSync(join(sourcePath, '.git'))) {
+  private async syncStagedDiff(sourcePath: string, dest: string): Promise<void> {
+    if (!(await pathExists(join(sourcePath, '.git')))) {
       return
     }
-    const diffResult = this.git.runBinary(
+    const diffResult = await this.git.runBinary(
       ['diff', '--cached', '--binary', '--full-index', '--no-renames', '--no-ext-diff', 'HEAD'],
       sourcePath,
     )
@@ -338,7 +364,11 @@ export class WorkspaceManager {
     if (diffStdout.length === 0) {
       return
     }
-    const applyResult = this.git.runBinary(['apply', '--cached', '--binary'], dest, diffStdout)
+    const applyResult = await this.git.runBinary(
+      ['apply', '--cached', '--binary'],
+      dest,
+      diffStdout,
+    )
     if (isGitFailure(applyResult)) {
       throw formatGitStepError(
         `git apply --cached failed for ${dest}`,
@@ -348,11 +378,15 @@ export class WorkspaceManager {
     }
   }
 
-  private copyTree(from: string, to: string, excludedNames: readonly string[]): void {
+  private async copyTree(
+    from: string,
+    to: string,
+    excludedNames: readonly string[],
+  ): Promise<void> {
     if (this.copyTreeImpl !== undefined) {
-      this.copyTreeImpl(from, to, excludedNames)
+      await this.copyTreeImpl(from, to, excludedNames)
       return
     }
-    copyWorkspaceTree(from, to, excludedNames, this.platform)
+    await copyWorkspaceTree(from, to, excludedNames, this.platform)
   }
 }

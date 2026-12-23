@@ -8910,7 +8910,7 @@ describe('host package', () => {
 
     const orchestrator = ctx.agySwarm.getSwarm('sess-fork-ws-host')!
     const alphaWs = orchestrator.board.member('alpha')!.workspace!
-    const alphaExtraWs = orchestrator.workspaces.create({
+    const alphaExtraWs = await orchestrator.workspaces.create({
       memberName: 'alpha-extra',
       kind: 'share',
     })

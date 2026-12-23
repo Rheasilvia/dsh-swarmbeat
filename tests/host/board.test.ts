@@ -3182,4 +3182,70 @@ describe('board package', () => {
     expect(dirtyWorker.parked_on).not.toContain('manual')
     dirtyStoppedBoard.close()
   })
+
+  it('persists markRead and markSeen once with a single onChange broadcast during board.read', async () => {
+    const dir = makeTempDir()
+    const renameTargets: string[] = []
+    vi.resetModules()
+    vi.doMock('node:fs', async (importOriginal) => {
+      const actual = await importOriginal<typeof nodeFs>()
+      return {
+        ...actual,
+        renameSync: (
+          fromPath: Parameters<typeof actual.renameSync>[0],
+          toPath: Parameters<typeof actual.renameSync>[1],
+        ) => {
+          renameTargets.push(String(toPath))
+          return actual.renameSync(fromPath, toPath)
+        },
+      }
+    })
+    try {
+      const { Board: IsolatedBoard } = await import('@host/board')
+      const board = new IsolatedBoard({ dir, swarmId: 'read-once', workspaceRoot: dir })
+      board.addMember({ name: 'coordinator', role: 'coordinator', conversation_id: 'c0' })
+      board.addMember({ name: 'alpha', role: 'worker', conversation_id: 'c1' })
+      const p1 = await board.append({ agent: 'coordinator', text: '@alpha first' })
+      const p2 = await board.append({ agent: 'coordinator', text: '@alpha second' })
+      let changeCount = 0
+      const unsub = board.onChange(() => {
+        changeCount += 1
+      })
+
+      renameTargets.length = 0
+      const page = board.read('alpha', { since: 0 })
+      expect(page.messages.map((m) => m.seq)).toEqual([p1.seq, p2.seq])
+      expect(changeCount).toBe(1)
+      expect(renameTargets).toEqual([board.membersFile])
+      const persistedMembers = JSON.parse(readFileSync(board.membersFile, 'utf8')) as {
+        members: Record<string, { last_read_seq: number; last_nudged_seq: number }>
+      }
+      expect(persistedMembers.members['alpha']?.last_read_seq).toBe(p2.seq)
+      expect(persistedMembers.members['alpha']?.last_nudged_seq).toBe(p2.seq)
+
+      changeCount = 0
+      renameTargets.length = 0
+      board.read('alpha', { since: 0 })
+      expect(changeCount).toBe(0)
+      expect(renameTargets).toEqual([])
+
+      const p3 = await board.append({ agent: 'coordinator', text: '@alpha third' })
+      board.updateMemberMetadata('alpha', { notified_seqs: [p3.seq] })
+      changeCount = 0
+      renameTargets.length = 0
+      board.read('alpha', { since: p2.seq })
+      expect(changeCount).toBe(1)
+      expect(renameTargets).toEqual([board.membersFile, board.runtimeFile])
+      const persistedRuntime = JSON.parse(readFileSync(board.runtimeFile, 'utf8')) as {
+        members: Record<string, { notified_seqs?: number[] }>
+      }
+      expect(persistedRuntime.members['alpha']?.notified_seqs).toBeUndefined()
+
+      unsub()
+      board.close()
+    } finally {
+      vi.doUnmock('node:fs')
+      vi.resetModules()
+    }
+  })
 })
