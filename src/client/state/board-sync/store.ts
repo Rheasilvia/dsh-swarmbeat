@@ -1,3 +1,4 @@
+import { createMultiplexCoordinator, readSnapshotSettled } from './multiplex.ts'
 import { SwarmSyncSession } from './session.ts'
 import { createFetchBoardTransport } from './transport.ts'
 import {
@@ -9,9 +10,21 @@ import {
   type BoardSyncState,
   type BoardSyncStore,
   type BoardSyncStoreOptions,
+  type BoardTransport,
 } from './types.ts'
 
 const MAX_UNSUBSCRIBED_SHELLS = 64
+
+function needsRecoveryWake(session: SwarmSyncSession): boolean {
+  if (session.listenerCount === 0) return false
+  const state = session.publicState
+  if (state.status === 'error') return true
+  if (state.status === 'loading') return state.stream.status === 'reconnecting'
+  if (state.status === 'ready') {
+    return state.stream.status === 'reconnecting' || state.stream.terminalStatus !== undefined
+  }
+  return false
+}
 
 export function createBoardSyncStore(options: BoardSyncStoreOptions = {}): BoardSyncStore {
   const maxSwarms = options.maxSwarms ?? DEFAULT_BOARD_SYNC_MAX_SWARMS
@@ -22,12 +35,52 @@ export function createBoardSyncStore(options: BoardSyncStoreOptions = {}): Board
   if (!Number.isInteger(pageLimit) || pageLimit < 1) {
     throw new RangeError(`Expected pageLimit to be a positive integer, got: ${String(pageLimit)}`)
   }
+  const lingerMs = options.lingerMs ?? 0
 
-  const transport = options.transport ?? createFetchBoardTransport()
+  const baseTransport = options.transport ?? createFetchBoardTransport()
+  const coordinator = createMultiplexCoordinator({
+    transport: baseTransport,
+    ...(options.debounceMs !== undefined ? { debounceMs: options.debounceMs } : {}),
+    ...(options.channelName !== undefined ? { channelName: options.channelName } : {}),
+    ...(options.leaseMs !== undefined ? { leaseMs: options.leaseMs } : {}),
+    ...(options.heartbeatMs !== undefined ? { heartbeatMs: options.heartbeatMs } : {}),
+  })
+
+  const explicitSettled = new Set<string>()
+  const sessionTransport: BoardTransport = {
+    fetch: coordinator.isMultiplexed
+      ? async (request, signal) => {
+          const result = await baseTransport.fetch(request, signal)
+          if (
+            result.ok &&
+            request.endpoint === 'snapshot' &&
+            !explicitSettled.has(request.swarmId)
+          ) {
+            const settled = readSnapshotSettled(result.payload)
+            if (settled !== null) {
+              coordinator.setSettled(request.swarmId, settled)
+            }
+          }
+          return result
+        }
+      : (request, signal) => baseTransport.fetch(request, signal),
+    subscribeEvents: (swarmId, observer) => coordinator.subscribeEvents(swarmId, observer),
+  }
+
   const sessions = new Map<string, SwarmSyncSession>()
   const unsubscribedShells = new Map<string, BoardSyncState>()
+  const lingerTimers = new Map<string, ReturnType<typeof setTimeout>>()
   let tabNonce = 0
+  let paused = false
   let disposed = false
+
+  function cancelLinger(swarmId: string): boolean {
+    const timer = lingerTimers.get(swarmId)
+    if (timer === undefined) return false
+    clearTimeout(timer)
+    lingerTimers.delete(swarmId)
+    return true
+  }
 
   function touchLru(session: SwarmSyncSession): void {
     sessions.delete(session.swarmId)
@@ -39,6 +92,7 @@ export function createBoardSyncStore(options: BoardSyncStoreOptions = {}): Board
     for (const [id, candidate] of sessions) {
       if (sessions.size <= maxSwarms) break
       if (id === protectedSwarmId || candidate.listenerCount > 0) continue
+      cancelLinger(id)
       candidate.dispose()
       sessions.delete(id)
     }
@@ -50,7 +104,8 @@ export function createBoardSyncStore(options: BoardSyncStoreOptions = {}): Board
       touchLru(existing)
       return existing
     }
-    const created = new SwarmSyncSession(swarmId, transport, pageLimit)
+    const created = new SwarmSyncSession(swarmId, sessionTransport, pageLimit)
+    if (paused) created.setPaused(true)
     sessions.set(swarmId, created)
     unsubscribedShells.delete(swarmId)
     evictInactiveLru(swarmId)
@@ -79,9 +134,10 @@ export function createBoardSyncStore(options: BoardSyncStoreOptions = {}): Board
       if (disposed || swarmId === null) {
         return () => {}
       }
+      const wasLingering = cancelLinger(swarmId)
       const session = getOrCreateSession(swarmId)
       const wasEmpty = session.addListener(listener)
-      if (wasEmpty) {
+      if (wasEmpty && !wasLingering) {
         session.dispatch({
           type: 'start_sync',
           forceFull: session.publicState.status !== 'ready',
@@ -92,10 +148,21 @@ export function createBoardSyncStore(options: BoardSyncStoreOptions = {}): Board
         if (unsubscribed) return
         unsubscribed = true
         const isNowEmpty = session.removeListener(listener)
-        if (isNowEmpty) {
-          session.stop()
+        if (!isNowEmpty) return
+        if (lingerMs > 0) {
+          cancelLinger(swarmId)
+          const timer = setTimeout(() => {
+            lingerTimers.delete(swarmId)
+            if (disposed || session.listenerCount > 0) return
+            session.stop()
+            evictInactiveLru()
+          }, lingerMs)
+          lingerTimers.set(swarmId, timer)
           evictInactiveLru()
+          return
         }
+        session.stop()
+        evictInactiveLru()
       }
     },
 
@@ -117,14 +184,48 @@ export function createBoardSyncStore(options: BoardSyncStoreOptions = {}): Board
       session.dispatch({ type: 'retry', hasListeners: session.listenerCount > 0 })
     },
 
+    setSettled(swarmId, settled) {
+      if (disposed) return
+      explicitSettled.add(swarmId)
+      coordinator.setSettled(swarmId, settled)
+    },
+
+    setPaused(nextPaused) {
+      paused = nextPaused
+      coordinator.setPaused(nextPaused)
+      for (const session of sessions.values()) {
+        session.setPaused(nextPaused)
+      }
+    },
+
+    probeNow(force = false, recoveryOnly = false) {
+      let wake = force
+      if (!wake) {
+        for (const session of sessions.values()) {
+          if (needsRecoveryWake(session)) {
+            wake = true
+            break
+          }
+        }
+      }
+      if (recoveryOnly && !wake) return
+      coordinator.probeNow(wake)
+    },
+
     dispose() {
       if (disposed) return
       disposed = true
+      for (const timer of lingerTimers.values()) {
+        clearTimeout(timer)
+      }
+      lingerTimers.clear()
+      coordinator.dispose()
       for (const session of sessions.values()) {
         session.dispose()
       }
       sessions.clear()
       unsubscribedShells.clear()
+      explicitSettled.clear()
     },
   }
 }

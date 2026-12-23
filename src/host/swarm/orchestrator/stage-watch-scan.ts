@@ -1,4 +1,4 @@
-import { readdirSync, watch, type FSWatcher, type Stats } from 'node:fs'
+import { watch, type FSWatcher, type Stats } from 'node:fs'
 import { readdir, stat } from 'node:fs/promises'
 import { isAbsolute, join, relative } from 'node:path'
 import type { Board } from '@host/board'
@@ -15,7 +15,7 @@ import {
   normalizeStageRelativePath,
   type SwarmWorkspaceMode,
 } from '@shared'
-import { memberWorkspaceIdOf, tryStat } from './stage-action.ts'
+import { memberWorkspaceIdOf } from './stage-action.ts'
 
 export const MAX_WATCH_WALK_ENTRIES = 10_000
 export const MAX_WATCH_WALK_DEPTH = 16
@@ -53,7 +53,57 @@ export interface WatchedWorkspaceEntry extends WatchScanTarget {
   readonly inFlightScans: Set<string>
   readonly pendingRescans: Set<string>
   watcher: FSWatcher
+  baselineDone: boolean
+  baselinePromise: Promise<void>
   closed: boolean
+}
+
+export function createWatchedWorkspaceEntry(options: {
+  readonly entryKey: string
+  readonly workspaceId: string
+  readonly workspaceMode: SwarmWorkspaceMode
+  readonly ownerLower: string | null
+  readonly memberName: string | null
+  readonly path: string
+  readonly boardDir: string
+  readonly explicitTargets: Set<string>
+  readonly watcher: FSWatcher
+}): WatchedWorkspaceEntry {
+  return {
+    ...options,
+    ignoreBoardDir: isPathWithin(options.path, options.boardDir),
+    knownStats: new Map<string, FileFingerprint>(),
+    timers: new Map<string, ReturnType<typeof setTimeout>>(),
+    scanTimers: new Map<string, ReturnType<typeof setTimeout>>(),
+    inFlightScans: new Set<string>(),
+    pendingRescans: new Set<string>(),
+    baselineDone: false,
+    baselinePromise: Promise.resolve(),
+    closed: false,
+  }
+}
+
+export function disposeWatchedEntry(entry: WatchedWorkspaceEntry): void {
+  entry.closed = true
+  for (const timer of entry.scanTimers.values()) clearTimeout(timer)
+  entry.scanTimers.clear()
+  entry.pendingRescans.clear()
+  for (const timer of entry.timers.values()) clearTimeout(timer)
+  entry.timers.clear()
+  try {
+    entry.watcher.close()
+  } catch {
+    return
+  }
+}
+
+export function normalizeWatchEventPath(rawFilename: string | null): string {
+  return rawFilename === null
+    ? ''
+    : rawFilename
+        .replaceAll('\\', '/')
+        .replace(/^\.\/+/u, '')
+        .replace(/\/+$/u, '')
 }
 
 export function toFingerprint(fileStat: Stats): FileFingerprint {
@@ -197,21 +247,23 @@ export function openWorkspaceFsWatcher(
   }
 }
 
-export function walkWorkspaceBaselineSync(
+export async function walkWorkspaceBaselineAsync(
   target: WatchScanTarget,
   dirPath: string,
+  isAborted: () => boolean,
   depth = 0,
   budget = { remaining: MAX_WATCH_WALK_ENTRIES },
-): void {
-  if (depth > MAX_WATCH_WALK_DEPTH || budget.remaining <= 0) return
+): Promise<void> {
+  if (isAborted() || depth > MAX_WATCH_WALK_DEPTH || budget.remaining <= 0) return
   let dirEntries
   try {
-    dirEntries = readdirSync(dirPath, { withFileTypes: true })
+    dirEntries = await readdir(dirPath, { withFileTypes: true })
   } catch {
     return
   }
+  if (isAborted()) return
   for (const dirent of dirEntries) {
-    if (budget.remaining <= 0) return
+    if (isAborted() || budget.remaining <= 0) return
     budget.remaining -= 1
     if (dirent.isSymbolicLink()) continue
     const fullPath = join(dirPath, dirent.name)
@@ -219,7 +271,7 @@ export function walkWorkspaceBaselineSync(
     if (isIgnoredWatchPath(target, relPosix, fullPath, dirent.isDirectory())) continue
     if (dirent.isDirectory()) {
       if (depth < MAX_WATCH_WALK_DEPTH && isPathWithin(target.path, fullPath)) {
-        walkWorkspaceBaselineSync(target, fullPath, depth + 1, budget)
+        await walkWorkspaceBaselineAsync(target, fullPath, isAborted, depth + 1, budget)
       }
       continue
     }
@@ -231,9 +283,16 @@ export function walkWorkspaceBaselineSync(
       continue
     }
     if (!isAllowedWatchTarget(normalizedRel, target.explicitTargets)) continue
-    const fileStat = tryStat(fullPath)
-    if (fileStat === null || !fileStat.isFile() || !isPathWithin(target.path, fullPath)) continue
-    target.knownStats.set(normalizedRel, toFingerprint(fileStat))
+    let fileStat: Stats
+    try {
+      fileStat = await stat(fullPath)
+    } catch {
+      continue
+    }
+    if (isAborted() || !fileStat.isFile() || !isPathWithin(target.path, fullPath)) continue
+    if (!target.knownStats.has(normalizedRel)) {
+      target.knownStats.set(normalizedRel, toFingerprint(fileStat))
+    }
   }
 }
 

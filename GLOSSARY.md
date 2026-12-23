@@ -37,6 +37,7 @@ Use these terms consistently in design decisions, specifications, code, and test
 - **Reuse** — Give follow-up work to an existing **Worker** in its current session, preserving its identity and history.
 - **Finished** — The state entered when the **Coordinator** posts `[done]` without a mention. Waiting ends, remaining ordinary workers stop, **Coordinator** Swarm tools and protocol prompt sections unload alongside lifted root built-in tool restrictions, and the **Swarm Status Bar** closes.
 - **Post-Finish Isolation** — The boundary enforced while a swarm is **Finished** (and permanently for **Killed** members) that blocks external DSH subagent resume via `agent/created`, freezes non-`narrator` lifecycle hooks and mutating tools until **Reopen**, preserves the **Narrator**'s read-only settle window, and projects stale non-auxiliary members as `stopped` without rewriting disk history.
+- **Settled Swarm** — A **Finished** swarm whose post-finish **Narrator** settlement has also ended with no working members, so live board updates pause until **Reopen**.
 - **Reopen** — Resume a finished swarm in the same root session with `/swarmit` (or the deprecated `/beat` alias). The **Board** retains its sequence and gains a `[reopened]` separator regardless of which command started or reopened the swarm.
 
 ## Context handoff
@@ -75,7 +76,8 @@ Use these terms consistently in design decisions, specifications, code, and test
 - **Activation-scoped setting** — A SwarmBeat **Profile** configuration option captured when a swarm is first activated in memory and kept unchanged for already-running or in-memory **Reopen**ed swarms (`dataDir`, `channels`, and **Prompt Variant**).
 - **SwarmAgentAdapter** — The **Seam** between swarm orchestration and the runtime that creates and drives member sessions.
 - **Session Projection** (`agySwarm`) — A read-only summary of swarm and member state attached to the root session for Web and Desktop clients.
-- **Read-only connection bridge** (`connection.fetch`) — The authenticated HTTP and server-sent event channel that delivers board queries and updates to Web and Desktop clients.
+- **Read-only connection bridge** (`connection.fetch`) — The authenticated HTTP and server-sent event channel that delivers board queries and live **Multiplexed Board Stream** updates to Web and Desktop clients.
+- **Multiplexed Board Stream** — The single origin-wide live event stream on the **Read-only connection bridge** that carries **Board**, **Roster**, and **Swarm Stage** updates for one or more active swarms with resumable per-swarm cursors.
 - **Board Wake Notice** — A collapsible notification that delivers board activity within the current conversation group and identifies the **Board** as its source.
 - **Swarm Status Bar** — The live display above the composer that shows active members, recent board activity, and a shortcut to the **Board**.
 - **Prompt Suggestion** — A predicted follow-up prompt offered as dismissible ghost text in the empty root composer, produced by the **Coordinator** or **Narrator** or derived from recent **Board** activity, that the user can accept into the draft before submitting.

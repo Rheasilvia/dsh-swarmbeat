@@ -22,6 +22,7 @@ import { SwarmMembersPane } from './SwarmMembersPane.tsx'
 import { SwarmOverviewPane } from './SwarmOverviewPane.tsx'
 import { SwarmStagePane, type StageDocumentRenderers } from './SwarmStagePane.tsx'
 import { useBoardController, type ReadyBoardSyncState } from './useBoardController.ts'
+import { useSyncBannerText } from './useReconnectBannerGrace.ts'
 
 export type { SwarmBoardViewTab }
 
@@ -174,16 +175,7 @@ function SwarmBoardReadyView({
   const stageTabCount = syncState.data.stage.artifacts.length
   const titleText = resolveSwarmDisplayTitle(snapshot, t('board.title'))
 
-  const showSyncBanner =
-    syncState.stream.status === 'reconnecting' ||
-    syncState.stream.degraded ||
-    syncState.refreshError !== undefined
-  const syncBannerText =
-    syncState.stream.status === 'reconnecting'
-      ? t('board.sync.reconnecting')
-      : syncState.refreshError !== undefined
-        ? syncState.refreshError.message
-        : t('board.sync.degraded')
+  const syncBannerText = useSyncBannerText(syncState, snapshot.swarmId, t)
 
   const panelClass = cx(primitives['col'], primitives['grow'], css['panel'])
   const scrollClass = cx(primitives['grow'], css['panelScroll'])
@@ -226,7 +218,7 @@ function SwarmBoardReadyView({
           </div>
         </header>
 
-        {showSyncBanner ? (
+        {syncBannerText !== null ? (
           <output
             className={cx(primitives['row'], primitives['shrink0'], css['syncBanner'])}
             data-testid="swarm-board-sync-banner"

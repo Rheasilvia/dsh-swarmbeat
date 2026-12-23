@@ -54,16 +54,17 @@ export class StageDiscoveryCoordinator {
     this.logger?.warn(`${context}: ${detail}`)
   }
 
-  private watchMemberByName(memberName: string, context: string): void {
-    if (this.closed || this.isClosed() || this.board.finished) return
+  private watchMemberByName(memberName: string, context: string): Promise<void> {
+    if (this.closed || this.isClosed() || this.board.finished) return Promise.resolve()
     try {
       const member = this.board.member(memberName)
       if (member !== null) {
-        this.watcher.watchMember(member)
+        return this.watcher.watchMember(member)
       }
     } catch (error: unknown) {
       this.logWarn(`${context} for ${memberName}`, error)
     }
+    return Promise.resolve()
   }
 
   start(): void {
@@ -77,12 +78,12 @@ export class StageDiscoveryCoordinator {
     }
   }
 
-  onMemberSpawned(memberName: string): void {
-    this.watchMemberByName(memberName, 'stage watcher spawn failed')
+  onMemberSpawned(memberName: string): Promise<void> {
+    return this.watchMemberByName(memberName, 'stage watcher spawn failed')
   }
 
   onMemberActivated(memberName: string): void {
-    this.watchMemberByName(memberName, 'stage watcher activation failed')
+    void this.watchMemberByName(memberName, 'stage watcher activation failed')
   }
 
   onMemberKilled(memberName: string): void {

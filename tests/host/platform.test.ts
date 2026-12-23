@@ -23,6 +23,7 @@ import {
   pathBasename,
   readErrorCode,
   removeTree,
+  removeTreeAsync,
   writeJsonAtomic,
 } from '@host/platform'
 
@@ -399,6 +400,60 @@ describe('@host/platform fs', () => {
     })
     expect(rmCalls[1]).toEqual({
       targetPath: '/tmp/custom-tree',
+      options: {
+        recursive: true,
+        force: true,
+        maxRetries: 2,
+        retryDelay: 15,
+      },
+    })
+  })
+
+  it('removes directory trees asynchronously with bounded retry options and ignores missing paths', async () => {
+    const dir = makeTempDir()
+    const nested = join(dir, 'async-tree', 'sub')
+    mkdirSync(nested, { recursive: true })
+    writeFileSync(join(nested, 'data.txt'), 'hello', 'utf8')
+
+    await removeTreeAsync(join(dir, 'async-tree'))
+    expect(existsSync(join(dir, 'async-tree'))).toBe(false)
+
+    await expect(removeTreeAsync(join(dir, 'never-existed'))).resolves.toBeUndefined()
+
+    const rmCalls: Array<{
+      readonly targetPath: string
+      readonly options: {
+        readonly recursive: boolean
+        readonly force: boolean
+        readonly maxRetries: number
+        readonly retryDelay: number
+      }
+    }> = []
+
+    await removeTreeAsync('/tmp/example-async-tree', {
+      rm: async (targetPath, options) => {
+        rmCalls.push({ targetPath, options })
+      },
+    })
+    expect(rmCalls[0]).toEqual({
+      targetPath: '/tmp/example-async-tree',
+      options: {
+        recursive: true,
+        force: true,
+        maxRetries: 4,
+        retryDelay: 25,
+      },
+    })
+
+    await removeTreeAsync('/tmp/custom-async-tree', {
+      maxRetries: 2,
+      retryDelay: 15,
+      rm: async (targetPath, options) => {
+        rmCalls.push({ targetPath, options })
+      },
+    })
+    expect(rmCalls[1]).toEqual({
+      targetPath: '/tmp/custom-async-tree',
       options: {
         recursive: true,
         force: true,

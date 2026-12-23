@@ -34,7 +34,7 @@ export interface WorkerSpawnerOptions {
   readonly isClosed: () => boolean
   readonly isClosingOrFinished: () => boolean
   readonly startMonitorTimer: (name: string) => void
-  readonly onMemberWorkspaceReady?: (name: string) => void
+  readonly onMemberWorkspaceReady?: (name: string) => void | Promise<void>
   readonly onMemberSpawnFailed?: (name: string) => void
   readonly assembleMemberPrompt: (target: SwarmPromptTarget) => SwarmMemberPrompt
 }
@@ -49,7 +49,7 @@ export class WorkerSpawner {
   private readonly isClosed: () => boolean
   private readonly isClosingOrFinished: () => boolean
   private readonly startMonitorTimer: (name: string) => void
-  private readonly onMemberWorkspaceReady: ((name: string) => void) | undefined
+  private readonly onMemberWorkspaceReady: ((name: string) => void | Promise<void>) | undefined
   private readonly onMemberSpawnFailed: ((name: string) => void) | undefined
   private readonly assembleMemberPrompt: (target: SwarmPromptTarget) => SwarmMemberPrompt
   private readonly reservedWorkerNames = new Set<string>()

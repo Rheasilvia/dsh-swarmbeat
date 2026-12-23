@@ -502,35 +502,10 @@ describe('A-02 zero-token parked priority overrides and overview suggestions', (
       },
     }
 
-    const sseListeners = new Map<string, Set<EventListener>>()
+    let sseController: ReadableStreamDefaultController<Uint8Array> | null = null
+    const encoder = new TextEncoder()
     let openedStreamUrls: string[] = []
     let closedStreamCount = 0
-    const OriginalEventSource = globalThis.EventSource
-
-    class FakeEventSource {
-      constructor(url: string) {
-        openedStreamUrls.push(url)
-      }
-      addEventListener(type: string, listener: EventListener) {
-        let set = sseListeners.get(type)
-        if (set === undefined) {
-          set = new Set()
-          sseListeners.set(type, set)
-        }
-        set.add(listener)
-      }
-      removeEventListener(type: string, listener: EventListener) {
-        sseListeners.get(type)?.delete(listener)
-      }
-      close() {
-        closedStreamCount += 1
-      }
-    }
-
-    Object.defineProperty(globalThis, 'EventSource', {
-      value: FakeEventSource,
-      configurable: true,
-    })
 
     const initialOverview = parseSwarmOverviewView({
       version: 1,
@@ -540,9 +515,28 @@ describe('A-02 zero-token parked priority overrides and overview suggestions', (
       phase: { label: 'Build', index: 1, total: 2 },
     })
 
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url =
         typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (url.includes('/events')) {
+        openedStreamUrls.push(url)
+        init?.signal?.addEventListener(
+          'abort',
+          () => {
+            closedStreamCount += 1
+          },
+          { once: true },
+        )
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            sseController = controller
+          },
+        })
+        return new Response(stream, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream; charset=utf-8' },
+        })
+      }
       if (url.includes('/snapshot')) {
         return new Response(JSON.stringify(activeSnapshot), { status: 200 })
       }
@@ -649,13 +643,14 @@ describe('A-02 zero-token parked priority overrides and overview suggestions', (
           'coordinator',
         )
       })
-      expect(openedStreamUrls).toEqual(['/api/agy-swarm/events?swarmId=sess-live-a2'])
+      await waitFor(() => {
+        expect(openedStreamUrls).toEqual(['/api/agy-swarm/events?swarmIds=sess-live-a2'])
+      })
 
       const emitSse = (type: string, payload: unknown) => {
         act(() => {
-          for (const listener of sseListeners.get(type) ?? []) {
-            listener(new MessageEvent(type, { data: JSON.stringify(payload) }))
-          }
+          const envelope = JSON.stringify({ swarmId: 'sess-live-a2', data: payload })
+          sseController?.enqueue(encoder.encode(`event: ${type}\ndata: ${envelope}\n\n`))
         })
       }
 
@@ -780,10 +775,6 @@ describe('A-02 zero-token parked priority overrides and overview suggestions', (
       })
       expect(closedStreamCount).toBe(0)
     } finally {
-      Object.defineProperty(globalThis, 'EventSource', {
-        value: OriginalEventSource,
-        configurable: true,
-      })
       disposeEffects()
     }
   })

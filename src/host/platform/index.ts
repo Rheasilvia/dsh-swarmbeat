@@ -9,7 +9,9 @@ export {
 export {
   readErrorCode,
   removeTree,
+  removeTreeAsync,
   writeJsonAtomic,
+  type RemoveTreeAsyncDeps,
   type RemoveTreeDeps,
   type RemoveTreeOptions,
   type WriteJsonAtomicDeps,
