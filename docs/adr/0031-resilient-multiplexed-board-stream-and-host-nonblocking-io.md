@@ -68,7 +68,7 @@ Desktop and Web users reported frequent **Board** stream reconnect banners durin
 ### 8. Client bundle budget amendment
 
 - _Amends [ADR-0025](0025-css-modules-bundle-and-ci-optimization.md)_: Increase the `lib/client.js` bundle budget by `+18 KB` raw headroom (from `482,000 B` to `500,000 B` raw, and proportional gzip budget from `134,500 B` to `140,500 B`) and proportionally increase the packed npm tarball cap from `256,000 B` to `272,000 B` (the v0.2.2 baseline tarball was already `~255.4 KB`, leaving only ~550 B of headroom). This accommodates the Host SSE/async I/O improvements, custom SSE parser, multiplexed stream coordinator, `BroadcastChannel` leader-follower layer, and DSH connection bridge with future extensibility margin.
-- Measured final build sizes: `lib/client.js` `498,254 B` raw / `138,907 B` gzip (level 9), `lib/index.js` `275,039 B` raw / `79,222 B` gzip, `lib/commands.js` `1,720 B` raw / `837 B` gzip, `lib/tools.js` `167 B` raw / `148 B` gzip, `lib/types/index.d.ts` `41,956 B` raw / `8,291 B` gzip, `lib/prompts.br` `10,892 B`, and packed tarball `dsh-swarmbeat-0.2.2.tgz` `264,873 B`.
+- Measured final build sizes: `lib/client.js` `499,427 B` raw / `139,200 B` gzip (level 9), `lib/index.js` `275,038 B` raw / `79,322 B` gzip, `lib/commands.js` `1,720 B` raw / `837 B` gzip, `lib/tools.js` `167 B` raw / `148 B` gzip, `lib/types/index.d.ts` `41,956 B` raw / `8,291 B` gzip, `lib/prompts.br` `10,892 B`, and packed tarball `dsh-swarmbeat-0.2.3.tgz` `265,878 B`.
 
 ## Considered Options
 
