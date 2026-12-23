@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { readErrorCode } from '@host/platform'
 
 export interface WorkspaceGitSpawnOptions {
@@ -20,7 +20,7 @@ export type WorkspaceGitRunner = (
   command: string,
   args: readonly string[],
   options: WorkspaceGitSpawnOptions,
-) => WorkspaceGitSpawnResult
+) => WorkspaceGitSpawnResult | Promise<WorkspaceGitSpawnResult>
 
 export type BranchFallbackReason = 'not-git-repo' | 'git-missing' | 'no-commit' | 'git-error'
 
@@ -58,21 +58,76 @@ const MAX_DETAIL_LENGTH = 160
 const NO_COMMIT_PATTERN =
   /needed a single revision|invalid reference:\s*head|unknown revision|ambiguous argument ['"]?head['"]?|does not have any commits yet|unborn/i
 
-const defaultGitRunner: WorkspaceGitRunner = (command, args, options) => {
-  if (options.encoding === 'utf8') {
-    return spawnSync(command, [...args], {
+const defaultGitRunner: WorkspaceGitRunner = (command, args, options) =>
+  new Promise<WorkspaceGitSpawnResult>((resolveResult) => {
+    const child = spawn(command, [...args], {
       cwd: options.cwd,
       env: options.env,
-      encoding: 'utf8',
+      stdio: ['pipe', 'pipe', 'pipe'],
     })
-  }
-  return spawnSync(command, [...args], {
-    cwd: options.cwd,
-    env: options.env,
-    ...(options.input !== undefined ? { input: options.input } : {}),
-    ...(options.maxBuffer !== undefined ? { maxBuffer: options.maxBuffer } : {}),
+    const stdoutChunks: Buffer[] = []
+    const stderrChunks: Buffer[] = []
+    let stdoutBytes = 0
+    let stderrBytes = 0
+    let overflowError: Error | undefined
+    let settled = false
+
+    const finish = (result: WorkspaceGitSpawnResult): void => {
+      if (settled) return
+      settled = true
+      resolveResult(result)
+    }
+
+    const collect = (
+      stream: 'stdout' | 'stderr',
+      chunks: Buffer[],
+      chunk: Buffer | string,
+    ): void => {
+      if (settled || overflowError !== undefined) return
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+      if (stream === 'stdout') {
+        stdoutBytes += buf.length
+      } else {
+        stderrBytes += buf.length
+      }
+      const totalBytes = stream === 'stdout' ? stdoutBytes : stderrBytes
+      if (options.maxBuffer !== undefined && totalBytes > options.maxBuffer) {
+        overflowError = Object.assign(new Error(`${stream} maxBuffer length exceeded`), {
+          code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER',
+        })
+        child.kill()
+        return
+      }
+      chunks.push(buf)
+    }
+
+    child.stdout.on('data', (chunk: Buffer | string) => {
+      collect('stdout', stdoutChunks, chunk)
+    })
+    child.stderr.on('data', (chunk: Buffer | string) => {
+      collect('stderr', stderrChunks, chunk)
+    })
+    child.on('error', (error: Error) => {
+      finish({ status: null, stdout: null, stderr: null, error })
+    })
+    child.on('close', (status: number | null) => {
+      const stdoutBuffer = Buffer.concat(stdoutChunks)
+      const stderrBuffer = Buffer.concat(stderrChunks)
+      const stdout = options.encoding === 'utf8' ? stdoutBuffer.toString('utf8') : stdoutBuffer
+      const stderr = options.encoding === 'utf8' ? stderrBuffer.toString('utf8') : stderrBuffer
+      if (overflowError !== undefined) {
+        finish({ status: null, stdout, stderr, error: overflowError })
+        return
+      }
+      finish({ status, stdout, stderr })
+    })
+    child.stdin.on('error', () => undefined)
+    if (options.input !== undefined) {
+      child.stdin.end(options.input)
+    } else {
+      child.stdin.end()
+    }
   })
-}
 
 export function cleanGitEnv(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env }
@@ -176,7 +231,7 @@ export class WorkspaceGitClient {
     return this.availability === 'git-missing'
   }
 
-  runText(args: readonly string[], cwd: string): WorkspaceGitSpawnResult {
+  async runText(args: readonly string[], cwd: string): Promise<WorkspaceGitSpawnResult> {
     return this.invoke(args, {
       cwd,
       env: cleanGitEnv(),
@@ -184,7 +239,11 @@ export class WorkspaceGitClient {
     })
   }
 
-  runBinary(args: readonly string[], cwd: string, input?: Buffer): WorkspaceGitSpawnResult {
+  async runBinary(
+    args: readonly string[],
+    cwd: string,
+    input?: Buffer,
+  ): Promise<WorkspaceGitSpawnResult> {
     return this.invoke(args, {
       cwd,
       env: cleanGitEnv(),
@@ -193,11 +252,11 @@ export class WorkspaceGitClient {
     })
   }
 
-  private invoke(
+  private async invoke(
     args: readonly string[],
     options: WorkspaceGitSpawnOptions,
-  ): WorkspaceGitSpawnResult {
-    const result = this.runner('git', buildHardenedGitArgs(args), options)
+  ): Promise<WorkspaceGitSpawnResult> {
+    const result = await this.runner('git', buildHardenedGitArgs(args), options)
     if (isGitMissingError(result)) {
       this.availability = 'git-missing'
     } else if (result.error === undefined) {

@@ -266,30 +266,60 @@ export class BoardRoster {
     return current
   }
 
-  markRead(name: string, seq: number): void {
+  private advanceCursors(
+    name: string,
+    seq: number,
+    options: {
+      readonly read: boolean
+      readonly seen: boolean
+      readonly alwaysPersistRuntime: boolean
+    },
+  ): void {
     const member = this.membersMap.get(name.toLowerCase())
     if (member === undefined) return
-    const next = Math.max(member.last_read_seq, Number(seq) || 0)
-    if (next !== member.last_read_seq) {
-      member.last_read_seq = next
-      if (member.notified_seqs)
-        member.notified_seqs = member.notified_seqs.filter((seq) => seq > next)
-      member.updated_at = nowIso()
-      this.persistAll()
-      this.onChange()
+    const target = Number(seq) || 0
+    const nextRead = options.read ? Math.max(member.last_read_seq, target) : member.last_read_seq
+    const nextSeen = options.seen
+      ? Math.max(member.last_nudged_seq, target)
+      : member.last_nudged_seq
+    const readChanged = options.read && nextRead !== member.last_read_seq
+    const seenChanged = options.seen && nextSeen !== member.last_nudged_seq
+    if (!readChanged && !seenChanged) return
+    let runtimeChanged = false
+    if (readChanged) {
+      member.last_read_seq = nextRead
+      if (member.notified_seqs) {
+        const filtered = member.notified_seqs.filter((entry) => entry > nextRead)
+        if (filtered.length !== member.notified_seqs.length) {
+          member.notified_seqs = filtered
+          runtimeChanged = true
+        }
+      }
     }
+    if (seenChanged) {
+      member.last_nudged_seq = nextSeen
+    }
+    const shouldPersistRuntime = options.alwaysPersistRuntime || runtimeChanged
+    if (shouldPersistRuntime) {
+      member.updated_at = nowIso()
+    }
+    this.persistMembers()
+    if (shouldPersistRuntime) {
+      this.persistRuntime()
+    }
+    this.onChange()
+  }
+
+  markRead(name: string, seq: number): void {
+    this.advanceCursors(name, seq, { read: true, seen: false, alwaysPersistRuntime: true })
   }
 
   markSeen(name: string, seq: number): void {
-    const member = this.membersMap.get(name.toLowerCase())
-    if (member === undefined) return
-    const next = Math.max(member.last_nudged_seq, Number(seq) || 0)
-    if (next !== member.last_nudged_seq) {
-      member.last_nudged_seq = next
-      member.updated_at = nowIso()
-      this.persistAll()
-      this.onChange()
-    }
+    this.advanceCursors(name, seq, { read: false, seen: true, alwaysPersistRuntime: true })
+  }
+
+  markReadAndSeen(name: string, seq: number): void {
+    this.advanceCursors(name, seq, { read: true, seen: true, alwaysPersistRuntime: false })
   }
 
   markParkBlocked(name: string, seq: number): void {

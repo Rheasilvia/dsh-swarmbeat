@@ -11,11 +11,11 @@ export {
   type BoardHttpResult,
   type BoardOverviewState,
   type BoardRequest,
+  type BoardStreamErrorInfo,
   type BoardStreamObserver,
   type BoardSyncState,
   type BoardSyncStore,
   type BoardTabRequest,
   type BoardTransport,
-  type EventSourceLike,
   type SwarmBoardViewTab,
 } from './state/board-sync/index.ts'

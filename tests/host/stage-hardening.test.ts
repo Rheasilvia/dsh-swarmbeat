@@ -741,6 +741,12 @@ describe('host stage & runtime hardening', () => {
 
     orch.ensureCoordinator({ model: 'mock-fast' })
     orch.onTurnStart('coordinator')
+    await orch.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'watcher',
+      brief: 'Wait for baseline scan',
+      workspace: 'inherit',
+    })
 
     mkdirSync(join(ws, 'ephemeral'), { recursive: true })
     writeFileSync(join(ws, 'ephemeral', 'item.png'), 'same-content', 'utf8')

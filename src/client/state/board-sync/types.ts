@@ -35,26 +35,38 @@ export type BoardHttpResult =
   | { readonly ok: false; readonly kind: 'network'; readonly message: string }
   | { readonly ok: false; readonly kind: 'aborted' }
 
+export interface BoardStreamErrorInfo {
+  readonly status?: number
+  readonly message?: string
+  readonly terminal?: boolean
+  readonly retryAfterMs?: number
+}
+
 export interface BoardStreamObserver {
   readonly onOpen: () => void
-  readonly onFrame: (event: string, rawData: string) => void
-  readonly onError: () => void
+  readonly onFrame: (event: string, rawData: string, id?: string) => void
+  readonly onError: (error?: BoardStreamErrorInfo) => void
+  readonly getLastEventId?: () => string | undefined
+  readonly hasReadyState?: () => boolean
+}
+
+export interface BoardMultiplexObserver {
+  readonly onOpen: () => void
+  readonly onFrame: (swarmId: string, event: string, rawData: string, id?: string) => void
+  readonly onError: (error?: BoardStreamErrorInfo) => void
+  readonly onActivity?: () => void
+  readonly getLastEventId?: () => string | undefined
+  readonly hasReadyState?: () => boolean
 }
 
 export interface BoardTransport {
   fetch(request: BoardRequest, signal: AbortSignal): Promise<BoardHttpResult>
   subscribeEvents(swarmId: string, observer: BoardStreamObserver): () => void
-}
-
-export interface EventSourceLike {
-  addEventListener(type: string, listener: EventListener): void
-  removeEventListener(type: string, listener: EventListener): void
-  close(): void
+  subscribeMultiplexed?(swarmIds: readonly string[], observer: BoardMultiplexObserver): () => void
 }
 
 export interface FetchBoardTransportOptions {
   readonly fetchImpl?: typeof globalThis.fetch
-  readonly createEventSource?: (url: string) => EventSourceLike
   readonly basePath?: string
 }
 
@@ -72,6 +84,7 @@ export interface BoardStreamHealth {
   readonly degraded: boolean
   readonly malformedFrameCount: number
   readonly lastMalformedReason?: string
+  readonly terminalStatus?: number
 }
 
 export type BoardSyncError =
@@ -128,6 +141,11 @@ export interface BoardSyncStoreOptions {
   readonly transport?: BoardTransport
   readonly maxSwarms?: number
   readonly pageLimit?: number
+  readonly lingerMs?: number
+  readonly channelName?: string | null
+  readonly debounceMs?: number
+  readonly leaseMs?: number
+  readonly heartbeatMs?: number
 }
 
 export interface BoardSyncStore {
@@ -135,6 +153,9 @@ export interface BoardSyncStore {
   subscribe(swarmId: string | null, listener: () => void): () => void
   requestTab(swarmId: string, tab?: SwarmBoardViewTab, artifactId?: string): void
   retry(swarmId: string | null): void
+  setSettled(swarmId: string, settled: boolean): void
+  setPaused(paused: boolean): void
+  probeNow(force?: boolean, recoveryOnly?: boolean): void
   dispose(): void
 }
 

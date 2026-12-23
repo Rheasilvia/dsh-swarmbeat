@@ -10,12 +10,25 @@ import {
   type SwarmVolatilePluginConfig,
   type SwarmVolatileRef,
 } from './config.ts'
+import {
+  registerSwarmHttpRoutes,
+  type SwarmHttpRouteOptions,
+  type SwarmLookupProvider,
+} from './http-api.ts'
 import { AgySwarmService } from './service.ts'
 
-export { AgySwarmService, DshAgentAdapter, readSwarmPluginConfig, resolveSwarmRootDir }
+export {
+  AgySwarmService,
+  DshAgentAdapter,
+  readSwarmPluginConfig,
+  registerSwarmHttpRoutes,
+  resolveSwarmRootDir,
+}
 export type {
   DshAdapterRuntime,
   DshAgentAdapterOptions,
+  SwarmHttpRouteOptions,
+  SwarmLookupProvider,
   SwarmPluginConfig,
   SwarmPluginConfigInput,
   SwarmPluginConfigSource,

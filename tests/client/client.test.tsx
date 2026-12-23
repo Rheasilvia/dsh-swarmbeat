@@ -1,5 +1,5 @@
 import type { UserTextRule } from '@deepseek-ai/dsh-client-ui-conversation/client'
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createElement } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -389,10 +389,7 @@ describe('client package', () => {
         onRetry={onRetry}
       />,
     )
-    expect(screen.getByTestId('swarm-board-sync-banner')).toHaveAttribute(
-      'data-stream',
-      'reconnecting',
-    )
+    expect(screen.queryByTestId('swarm-board-sync-banner')).toBeNull()
 
     rerender(
       <SwarmBoardTab
@@ -436,6 +433,213 @@ describe('client package', () => {
     expect(screen.getByTestId('swarm-board-sync-banner')).toHaveTextContent('Catch-up timeout')
     await user.click(screen.getByRole('button', { name: 'Retry' }))
     expect(onRetry).toHaveBeenCalledTimes(3)
+  })
+
+  it('delays transient reconnecting banner by 2s, clears on live recovery, resets across swarm switches, and shows degraded/terminal errors immediately with zero a11y violations', async () => {
+    const fixture = SWARM_SCENARIO_FIXTURES.default
+    const t = createClientTranslator('en')
+    const onRetry = vi.fn()
+    const makeReadyWithStream = (
+      swarmId: string,
+      stream: Extract<BoardSyncState, { readonly status: 'ready' }>['stream'],
+      refreshError?: Extract<BoardSyncState, { readonly status: 'ready' }>['refreshError'],
+    ): BoardSyncState => {
+      const base = createStaticBoardSyncState({
+        snapshot: { ...fixture.snapshot, swarmId },
+        messages: fixture.messages,
+        graph: fixture.graph,
+        overview: fixture.overview,
+        ...(refreshError !== undefined ? { refreshError } : {}),
+      })
+      if (base.status !== 'ready') throw new Error('Expected ready state')
+      return { ...base, stream }
+    }
+
+    vi.useFakeTimers()
+    try {
+      const { rerender } = render(
+        <SwarmBoardTab
+          syncState={makeReadyWithStream('swarm-grace-a', {
+            status: 'reconnecting',
+            degraded: false,
+            malformedFrameCount: 0,
+          })}
+          t={t}
+          onRetry={onRetry}
+        />,
+      )
+
+      expect(screen.queryByTestId('swarm-board-sync-banner')).toBeNull()
+      await act(async () => {
+        vi.advanceTimersByTime(1_999)
+      })
+      expect(screen.queryByTestId('swarm-board-sync-banner')).toBeNull()
+
+      rerender(
+        <SwarmBoardTab
+          syncState={makeReadyWithStream('swarm-grace-a', {
+            status: 'live',
+            degraded: false,
+            malformedFrameCount: 0,
+          })}
+          t={t}
+          onRetry={onRetry}
+        />,
+      )
+      await act(async () => {
+        vi.advanceTimersByTime(5_000)
+      })
+      expect(screen.queryByTestId('swarm-board-sync-banner')).toBeNull()
+
+      rerender(
+        <SwarmBoardTab
+          syncState={makeReadyWithStream('swarm-grace-a', {
+            status: 'reconnecting',
+            degraded: false,
+            malformedFrameCount: 0,
+          })}
+          t={t}
+          onRetry={onRetry}
+        />,
+      )
+      await act(async () => {
+        vi.advanceTimersByTime(1_500)
+      })
+      expect(screen.queryByTestId('swarm-board-sync-banner')).toBeNull()
+
+      rerender(
+        <SwarmBoardTab
+          syncState={makeReadyWithStream('swarm-grace-b', {
+            status: 'reconnecting',
+            degraded: false,
+            malformedFrameCount: 0,
+          })}
+          t={t}
+          onRetry={onRetry}
+        />,
+      )
+      await act(async () => {
+        vi.advanceTimersByTime(1_999)
+      })
+      expect(screen.queryByTestId('swarm-board-sync-banner')).toBeNull()
+
+      await act(async () => {
+        vi.advanceTimersByTime(1)
+      })
+      const banner = screen.getByTestId('swarm-board-sync-banner')
+      expect(banner).toHaveAttribute('data-stream', 'reconnecting')
+      fireEvent.click(within(banner).getByRole('button', { name: 'Retry' }))
+      expect(onRetry).toHaveBeenCalledTimes(1)
+
+      rerender(
+        <SwarmBoardTab
+          syncState={makeReadyWithStream('swarm-grace-b', {
+            status: 'reconnecting',
+            degraded: true,
+            malformedFrameCount: 1,
+            lastMalformedReason: 'Bad frame',
+          })}
+          t={t}
+          onRetry={onRetry}
+        />,
+      )
+      expect(screen.getByTestId('swarm-board-sync-banner')).toHaveAttribute('data-degraded', 'true')
+      expect(screen.getByTestId('swarm-board-sync-banner')).toHaveTextContent(
+        'Ignored a malformed live event',
+      )
+
+      rerender(
+        <SwarmBoardTab
+          syncState={makeReadyWithStream('swarm-grace-c', {
+            status: 'idle',
+            degraded: false,
+            malformedFrameCount: 0,
+            terminalStatus: 403,
+          })}
+          t={t}
+          onRetry={onRetry}
+        />,
+      )
+      const terminalOnlyBanner = screen.getByTestId('swarm-board-sync-banner')
+      expect(terminalOnlyBanner).toHaveTextContent('HTTP 403')
+      fireEvent.click(within(terminalOnlyBanner).getByRole('button', { name: 'Retry' }))
+      expect(onRetry).toHaveBeenCalledTimes(2)
+
+      rerender(
+        <SwarmBoardTab
+          syncState={makeReadyWithStream(
+            'swarm-grace-d',
+            {
+              status: 'idle',
+              degraded: false,
+              malformedFrameCount: 0,
+              terminalStatus: 401,
+            },
+            {
+              kind: 'http',
+              endpoint: 'snapshot',
+              status: 401,
+              message: 'Session expired (401)',
+            },
+          )}
+          t={t}
+          onRetry={onRetry}
+        />,
+      )
+      expect(screen.getByTestId('swarm-board-sync-banner')).toHaveTextContent(
+        'Session expired (401)',
+      )
+
+      rerender(
+        <SwarmBoardTab
+          syncState={makeReadyWithStream(
+            'swarm-grace-e',
+            {
+              status: 'reconnecting',
+              degraded: false,
+              malformedFrameCount: 0,
+              terminalStatus: 404,
+            },
+            {
+              kind: 'http',
+              endpoint: 'snapshot',
+              status: 404,
+              message: 'Board not found (404)',
+            },
+          )}
+          t={t}
+          onRetry={onRetry}
+        />,
+      )
+      expect(screen.getByTestId('swarm-board-sync-banner')).toHaveTextContent(
+        'Board not found (404)',
+      )
+    } finally {
+      vi.useRealTimers()
+    }
+
+    const { container } = render(
+      <SwarmBoardTab
+        syncState={makeReadyWithStream(
+          'swarm-grace-a11y',
+          {
+            status: 'idle',
+            degraded: false,
+            malformedFrameCount: 0,
+            terminalStatus: 403,
+          },
+          {
+            kind: 'http',
+            endpoint: 'snapshot',
+            status: 403,
+            message: 'Access denied (403)',
+          },
+        )}
+        t={t}
+        onRetry={onRetry}
+      />,
+    )
+    await expectNoA11yViolations(container)
   })
 
   it('registers activity icon, mounts sidebarRight board, unifies 6 open-board entry points, and rejects malformed projections', async () => {

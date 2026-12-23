@@ -1,4 +1,5 @@
 import { normalizeStageRelativePath } from '@shared'
+import { resolveSwarmApiBasePath } from '@client/state/board-sync'
 import {
   buildMermaidViewerSrcDoc,
   buildModel3dViewerSrcDoc,
@@ -31,6 +32,7 @@ export interface StageContentUrlParams {
   readonly artifactId: string
   readonly asset?: string
   readonly revision?: number
+  readonly basePath?: string
 }
 
 export interface ResolvedStageAsset {
@@ -42,6 +44,7 @@ export interface ResolvedStageAsset {
 export const MAX_INLINE_ASSET_COUNT = 24
 export const MAX_INLINE_SINGLE_ASSET_BYTES = 512 * 1024
 export const MAX_INLINE_TOTAL_BYTES = 2 * 1024 * 1024
+const MAX_CONCURRENT_ASSET_FETCHES = 3
 
 const SCHEME_OR_SPECIAL_PREFIX = /^(?:#|\/\/|\/|\\)/
 const URL_SCHEME_PATTERN = /^[a-zA-Z][a-zA-Z0-9+.-]*:/u
@@ -60,6 +63,7 @@ export function buildStageContentUrl({
   artifactId,
   asset,
   revision,
+  basePath,
 }: StageContentUrlParams): string {
   const search = new URLSearchParams({ swarmId, artifactId })
   if (asset !== undefined && asset.length > 0) {
@@ -68,7 +72,7 @@ export function buildStageContentUrl({
   if (revision !== undefined) {
     search.set('v', String(revision))
   }
-  return `/api/agy-swarm/stage/content?${search.toString()}`
+  return `${resolveSwarmApiBasePath(basePath)}/stage/content?${search.toString()}`
 }
 
 export function normalizeRelativeStageAssetRef(
@@ -185,18 +189,36 @@ export async function resolveSiblingAssets(
       })
       .slice(0, slotsLeft)
     if (toFetch.length === 0) return
-    const fetched = await Promise.all(
-      toFetch.map(async (assetPath) => {
-        try {
-          const assetUrl = buildStageContentUrl({ swarmId, artifactId, asset: assetPath, revision })
-          const resp = await fetchFn(assetUrl, { method: 'GET', cache: 'no-store', signal })
-          if (!resp.ok) return null
-          const buffer = await readBoundedResponseBuffer(resp, MAX_INLINE_SINGLE_ASSET_BYTES)
-          if (buffer === 'too-large') return null
-          const contentType = resp.headers.get('content-type') ?? 'application/octet-stream'
-          return { assetPath, buffer, contentType }
-        } catch {
-          return null
+    const fetched: Array<{
+      readonly assetPath: string
+      readonly buffer: ArrayBuffer
+      readonly contentType: string
+    } | null> = Array.from({ length: toFetch.length }, () => null)
+    let nextIndex = 0
+    const workerCount = Math.min(MAX_CONCURRENT_ASSET_FETCHES, toFetch.length)
+    await Promise.all(
+      Array.from({ length: workerCount }, async () => {
+        while (!signal.aborted) {
+          const index = nextIndex
+          if (index >= toFetch.length) return
+          nextIndex += 1
+          const assetPath = toFetch[index]!
+          try {
+            const assetUrl = buildStageContentUrl({
+              swarmId,
+              artifactId,
+              asset: assetPath,
+              revision,
+            })
+            const resp = await fetchFn(assetUrl, { method: 'GET', cache: 'no-store', signal })
+            if (!resp.ok) continue
+            const buffer = await readBoundedResponseBuffer(resp, MAX_INLINE_SINGLE_ASSET_BYTES)
+            if (buffer === 'too-large') continue
+            const contentType = resp.headers.get('content-type') ?? 'application/octet-stream'
+            fetched[index] = { assetPath, buffer, contentType }
+          } catch {
+            fetched[index] = null
+          }
         }
       }),
     )

@@ -234,6 +234,7 @@ it('keeps relative links valid in contributor and release guides', () => {
     'docs/specs/harbor-evaluation-infrastructure.md',
     'docs/specs/protocol-calibration-285mb.md',
     'docs/specs/reel-stage-ux.md',
+    'docs/specs/resilient-board-stream.md',
     'docs/specs/scheduling-policy-evaluation.md',
     'docs/adr/0020-host-deep-seams-and-single-authorities.md',
     'docs/adr/0021-client-deep-seams-feature-locality-and-zero-allowlist-testing.md',
@@ -246,6 +247,7 @@ it('keeps relative links valid in contributor and release guides', () => {
     'docs/adr/0028-role-scoped-prompt-suggestions-and-live-swarm-stage.md',
     'docs/adr/0029-authoritative-stage-version-and-live-only-artifacts.md',
     'docs/adr/0030-post-finish-swarm-isolation-and-member-resume-guard.md',
+    'docs/adr/0031-resilient-multiplexed-board-stream-and-host-nonblocking-io.md',
     'docs/agents/domain.md',
     'docs/agents/install-sources.md',
     'docs/agents/issue-tracker.md',
@@ -307,8 +309,8 @@ it('documents variant, channels, and calibrated protocol behavior in both guides
 })
 
 it('documents /swarmit settings, two-tier config semantics, --patch refusal, and uninstall cleanup in bilingual guides and command locales', () => {
-  const pkg = z.object({ version: z.literal('0.2.2') }).parse(JSON.parse(read('package.json')))
-  expect(pkg.version).toBe('0.2.2')
+  const pkg = z.object({ version: z.literal('0.2.3') }).parse(JSON.parse(read('package.json')))
+  expect(pkg.version).toBe('0.2.3')
 
   for (const file of readmes) {
     const guide = read(file)

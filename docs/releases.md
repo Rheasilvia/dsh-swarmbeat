@@ -6,6 +6,17 @@
 
 Release notes, ADRs, and screenshots for SwarmBeat versions. See [README](../README.md) for setup and usage.
 
+## v0.2.3
+
+[GitHub Release `v0.2.3`](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.2.3) · [Spec](specs/resilient-board-stream.md) · [ADR-0031](adr/0031-resilient-multiplexed-board-stream-and-host-nonblocking-io.md)
+
+- Added resilient multiplexed Host SSE streaming at `GET /api/agy-swarm/events?swarmIds=...` (retaining `?swarmId=` legacy compatibility) with a shared `.unref()` `20s` `: keepalive` heartbeat timer, `Cache-Control: no-cache, no-transform` and `X-Accel-Buffering: no` headers, header-only `Last-Event-ID` vector resume with bounded inline replay (`<= 200` messages / `1 MiB` per swarm), and O(1) bounded backpressure handling (`desiredSize <= 0` drops heartbeats, coalesces snapshot/stage updates, and collapses stalled lag to a snapshot with `ctx.logger.warn` without force-closing slow clients).
+- Replaced client native `EventSource` with a `fetch` + `ReadableStream` SSE transport and custom parser providing a `60s` byte-level watchdog, explicit-timer `15s` per-request HTTP timeouts, jittered exponential backoff (`500ms`→`15s`) honoring `Retry-After`, terminal `401`/`403` and initial-`404` pause, `document.baseURI` subpath resolution for Board API and Stage content URLs, zero-GET reconnect when caught up, and fixes for `full_load_error + connecting -> stream_open`, `catch_up_error`, and `page_error` recovery.
+- Contained HTTP/1.1 6-connection-per-origin contention via a single-origin multiplexed coordinator, cross-tab `BroadcastChannel` leader-follower sharing, `4s` production `lingerMs` reuse, **Settled Swarm** (`finished && counts.working === 0`) zero-SSE loading with automatic **Reopen** upgrade through the `agySwarm` projection, HTML sibling asset concurrency reduction (`24 → 3`), projection refresh concurrency cap (`2`), two-wave staggered initial loads, and a `2s` transient reconnect banner grace window.
+- Added a passive DSH `ctx.connection` bridge (`import type` only, never calling `reconnect()`) that pauses retries while offline/disconnected, wakes immediately on generation-ID advance, and probes on `visibilitychange`/`online` after `> 20s` silence.
+- Converted heavy Host workspace copy/git/delete operations and **Stage** baseline directory scans to non-blocking async I/O, added active SSE teardown on `Board.close()` and route disposal, coalesced same-tick `onChange` snapshot broadcasts via `queueMicrotask`, and combined `BoardRoster.markRead` and `markSeen` into a single atomic persist via `markReadAndSeen`.
+- Upgraded Desktop E2E verification (`tests/integration/desktop/stream-capture.ts`) to capture multiplexed `fetch`+`ReadableStream` SSE frames and quiet `: keepalive` heartbeats, and raised the `lib/client.js` bundle budget to `500,000 B` raw / `140,500 B` gzip with a `272,000 B` packed tarball cap.
+
 ## v0.2.2
 
 [GitHub Release `v0.2.2`](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.2.2) · [ADR-0029](adr/0029-authoritative-stage-version-and-live-only-artifacts.md) · [ADR-0030](adr/0030-post-finish-swarm-isolation-and-member-resume-guard.md)

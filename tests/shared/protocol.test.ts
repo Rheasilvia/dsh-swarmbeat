@@ -87,6 +87,7 @@ import {
   SwarmOverviewViewSchema,
   SwarmProjectionSnapshotSchema,
   SwarmPromptSuggestionViewSchema,
+  SwarmMultiplexedSseFrameSchema,
   SwarmSseFrameSchema,
   SwarmStateEventRecordSchema,
   WorkspaceDescriptorSchema,
@@ -809,6 +810,41 @@ describe('protocol package', () => {
       true,
     )
     expect(SwarmSseFrameSchema.safeParse({ event: 'ping', data: {} }).success).toBe(false)
+
+    expect(
+      SwarmMultiplexedSseFrameSchema.safeParse({
+        event: 'snapshot',
+        swarmId: 'swarm-1',
+        data: validSnapshot,
+      }).success,
+    ).toBe(true)
+    expect(
+      SwarmMultiplexedSseFrameSchema.safeParse({
+        event: 'message',
+        swarmId: 'swarm-1',
+        data: validMessage,
+      }).success,
+    ).toBe(true)
+    expect(
+      SwarmMultiplexedSseFrameSchema.safeParse({
+        event: 'message',
+        swarmId: '',
+        data: validMessage,
+      }).success,
+    ).toBe(false)
+    expect(
+      SwarmMultiplexedSseFrameSchema.safeParse({
+        event: 'message',
+        data: validMessage,
+      }).success,
+    ).toBe(false)
+    expect(
+      SwarmMultiplexedSseFrameSchema.safeParse({
+        event: 'ping',
+        swarmId: 'swarm-1',
+        data: {},
+      }).success,
+    ).toBe(false)
 
     expect(
       SwarmStateEventRecordSchema.safeParse({
@@ -1585,6 +1621,13 @@ describe('protocol package', () => {
     expect(StageSnapshotSchema.safeParse({ ...snapshot, stageVersion: -1 }).success).toBe(false)
     expect(StageSnapshotSchema.safeParse({ ...snapshot, stageVersion: 1.5 }).success).toBe(false)
     expect(SwarmSseFrameSchema.safeParse({ event: 'stage', data: snapshot }).success).toBe(true)
+    expect(
+      SwarmMultiplexedSseFrameSchema.safeParse({
+        event: 'stage',
+        swarmId: 'swarm-1',
+        data: snapshot,
+      }).success,
+    ).toBe(true)
     expect(StageArtifactViewSchema.safeParse({ ...validArtifact, kind: 'unknown' }).success).toBe(
       false,
     )

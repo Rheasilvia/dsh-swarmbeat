@@ -13,6 +13,7 @@ import {
   type BoardOverviewState,
   type BoardReadyData,
   type BoardRefreshStatus,
+  type BoardStreamErrorInfo,
   type BoardStreamHealth,
   type BoardSyncError,
   type BoardSyncState,
@@ -39,6 +40,9 @@ export interface SyncSessionState {
   readonly isPaginating: boolean
   readonly isCatchingUp: boolean
   readonly catchUpQueued: boolean
+  readonly catchUpRetryAttempt: number
+  readonly awaitingReconnectSnapshot: boolean
+  readonly awaitingReconnectReplay: boolean
   readonly fetchedViewHead: number | null
   readonly inFlightViewHead: number | null
   readonly pendingViewHead: number | null
@@ -60,7 +64,9 @@ export type SyncSessionEvent =
     }
   | { readonly type: 'retry'; readonly hasListeners: boolean }
   | { readonly type: 'stream_open' }
-  | { readonly type: 'stream_error' }
+  | { readonly type: 'stream_error'; readonly error?: BoardStreamErrorInfo }
+  | { readonly type: 'reconnect_check' }
+  | { readonly type: 'catch_up_retry' }
   | { readonly type: 'stream_degraded'; readonly reason: string }
   | { readonly type: 'stream_snapshot'; readonly snapshot: SwarmProjectionSnapshot }
   | { readonly type: 'stream_message'; readonly message: DecoratedBoardMessage }
@@ -99,6 +105,13 @@ export type SyncSessionEvent =
 
 export type SyncSessionEffect =
   | { readonly type: 'abort_http' }
+  | { readonly type: 'cancel_catch_up_retry' }
+  | {
+      readonly type: 'schedule_catch_up_retry'
+      readonly requestGeneration: number
+      readonly delayMs: number
+    }
+  | { readonly type: 'schedule_reconnect_check'; readonly streamGeneration: number }
   | { readonly type: 'open_stream'; readonly streamGeneration: number }
   | { readonly type: 'close_stream' }
   | { readonly type: 'fetch_full_load'; readonly requestGeneration: number }
@@ -132,6 +145,9 @@ export function createInitialSyncSessionState(swarmId: string): SyncSessionState
     isPaginating: false,
     isCatchingUp: false,
     catchUpQueued: false,
+    catchUpRetryAttempt: 0,
+    awaitingReconnectSnapshot: false,
+    awaitingReconnectReplay: false,
     fetchedViewHead: null,
     inFlightViewHead: null,
     pendingViewHead: null,
@@ -142,25 +158,19 @@ export function createInitialSyncSessionState(swarmId: string): SyncSessionState
   }
 }
 
-export function materializeMessages(
-  bySeq: ReadonlyMap<number, DecoratedBoardMessage>,
-): readonly DecoratedBoardMessage[] {
-  return [...bySeq.values()].sort((left, right) => left.seq - right.seq)
-}
-
-function advanceContiguousFromMap(
-  bySeq: ReadonlyMap<number, DecoratedBoardMessage>,
-  baseSeq: number,
-): number {
-  let cursor = baseSeq
-  while (bySeq.has(cursor + 1)) {
-    cursor += 1
-  }
-  return cursor
-}
-
-function shouldContinuePagination(page: BoardMessagesResponse, pageLimit: number): boolean {
-  return page.trimmed || (page.messages.length >= pageLimit && page.tail_from_seq < page.head)
+import {
+  hasUnsyncedGap,
+  materializeMessages,
+  mergeMessagesMap,
+  mergePageAndComputeCursor,
+  needsCatchUpOnOpen,
+} from './cursor.ts'
+export {
+  hasUnsyncedGap,
+  materializeMessages,
+  mergeMessagesMap,
+  mergePageAndComputeCursor,
+  needsCatchUpOnOpen,
 }
 
 function buildNextReadyState(
@@ -225,56 +235,6 @@ export function withUpdatedReadyData(
   return {
     ...state,
     publicState: buildNextReadyState(state, { ...state.publicState.data, ...patch }, optionsPatch),
-  }
-}
-
-export function mergeMessagesMap(
-  existing: ReadonlyMap<number, DecoratedBoardMessage>,
-  incoming: readonly DecoratedBoardMessage[],
-): ReadonlyMap<number, DecoratedBoardMessage> {
-  if (incoming.length === 0) return existing
-  const next = new Map(existing)
-  for (const msg of incoming) {
-    next.set(msg.seq, msg)
-  }
-  return next
-}
-
-export function mergePageAndComputeCursor(
-  state: SyncSessionState,
-  page: BoardMessagesResponse,
-  sinceCursor: number,
-  pageLimit: number,
-  requireProgress: boolean,
-): {
-  readonly messagesBySeq: ReadonlyMap<number, DecoratedBoardMessage>
-  readonly materialized: readonly DecoratedBoardMessage[]
-  readonly hasMore: boolean
-  readonly nextCursor: number
-  readonly contiguousSeq: number
-  readonly syncedHead: number
-} {
-  const messagesBySeq = mergeMessagesMap(state.messagesBySeq, page.messages)
-  const materialized = materializeMessages(messagesBySeq)
-  const progressed =
-    !requireProgress || (page.messages.length > 0 && page.tail_from_seq > sinceCursor)
-  const nextCursor = progressed ? page.tail_from_seq : sinceCursor
-  const hasMore =
-    progressed &&
-    (requireProgress ? true : page.messages.length > 0) &&
-    nextCursor > (requireProgress ? 0 : sinceCursor) &&
-    shouldContinuePagination(page, pageLimit)
-  const syncedHead = Math.max(state.syncedHead, page.head)
-  const contiguousSeq = hasMore
-    ? nextCursor
-    : advanceContiguousFromMap(messagesBySeq, Math.max(state.contiguousSeq, nextCursor, page.head))
-  return {
-    messagesBySeq,
-    materialized,
-    hasMore,
-    nextCursor,
-    contiguousSeq,
-    syncedHead,
   }
 }
 
@@ -348,6 +308,9 @@ export function resetForFreshFullLoad(
     isPaginating: false,
     isCatchingUp: false,
     catchUpQueued: false,
+    catchUpRetryAttempt: 0,
+    awaitingReconnectSnapshot: false,
+    awaitingReconnectReplay: false,
     fetchedViewHead: null,
     inFlightViewHead: null,
     pendingViewHead: null,

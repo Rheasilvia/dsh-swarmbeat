@@ -68,6 +68,7 @@ export class Board {
   private readonly rateLimiter: BoardRateLimiter
 
   constructor(options: BoardOptions) {
+    this.emitter.setMaxListeners(0)
     this.dir = resolve(options.dir)
     this.swarmId = options.swarmId ?? (pathBasename(this.dir) || 'swarm')
     this.boardFile = join(this.dir, 'board.jsonl')
@@ -143,17 +144,18 @@ export class Board {
     this.emitter.on('post', listener)
     return () => this.emitter.off('post', listener)
   }
-
   onChange(listener: () => void): () => void {
     this.emitter.on('change', listener)
     return () => this.emitter.off('change', listener)
   }
-
   onStageChange(listener: (snapshot: StageSnapshot) => void): () => void {
     this.emitter.on('stage', listener)
     return () => this.emitter.off('stage', listener)
   }
-
+  onClose(listener: () => void): () => void {
+    this.emitter.on('close', listener)
+    return () => this.emitter.off('close', listener)
+  }
   setTitle(title: string): void {
     this.roster.setTitle(title)
   }
@@ -163,7 +165,6 @@ export class Board {
   setPromptSuggestion(s: SwarmPromptSuggestionView | null): void {
     this.roster.setPromptSuggestion(s)
   }
-
   coordinator(): SwarmMemberRecord | null {
     return this.member('coordinator')
   }
@@ -281,8 +282,7 @@ export class Board {
 
   read(memberName: string, options: ReadBoardOptions = {}): ReadBoardResult {
     return queries.readMemberBoard(this.readView(), memberName, options, (name, seq) => {
-      this.markRead(name, seq)
-      this.markSeen(name, seq)
+      this.roster.markReadAndSeen(name, seq)
     })
   }
 
@@ -378,6 +378,7 @@ export class Board {
 
   close(): void {
     fsStore.releaseMountedBoard(this.mountKey, this)
+    this.emitter.emit('close')
     this.emitter.removeAllListeners()
   }
 

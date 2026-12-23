@@ -1,4 +1,6 @@
+export { isSettledSwarmSnapshot } from './multiplex.ts'
 export { createBoardSyncStore } from './store.ts'
+export { resolveSwarmApiBasePath } from './reconnect.ts'
 export { createFetchBoardTransport } from './transport.ts'
 export {
   createEmptyStageSnapshot,
@@ -8,13 +10,14 @@ export {
   SWARM_BOARD_VIEW_TABS,
   type BoardEndpoint,
   type BoardHttpResult,
+  type BoardMultiplexObserver,
   type BoardOverviewState,
   type BoardRequest,
+  type BoardStreamErrorInfo,
   type BoardStreamObserver,
   type BoardSyncState,
   type BoardSyncStore,
   type BoardTabRequest,
   type BoardTransport,
-  type EventSourceLike,
   type SwarmBoardViewTab,
 } from './types.ts'

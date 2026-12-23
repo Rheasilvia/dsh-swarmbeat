@@ -22,6 +22,30 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+export function readOptionalService(scope: unknown, name: string): unknown {
+  if (!isRecord(scope)) return undefined
+  if (typeof scope['get'] === 'function') {
+    const direct: unknown = (scope['get'] as (service: string) => unknown).call(scope, name)
+    if (direct !== undefined) return direct
+  }
+  const reflect = scope['reflect']
+  if (isRecord(reflect) && typeof reflect['get'] === 'function') {
+    const reflected: unknown = (reflect['get'] as (service: string) => unknown)(name)
+    if (reflected !== undefined) return reflected
+  }
+  return Object.hasOwn(scope, name) ? scope[name] : undefined
+}
+
+export function disposeOptionalHandle(handle: unknown): void {
+  if (typeof handle === 'function') {
+    ;(handle as () => void)()
+    return
+  }
+  if (isRecord(handle) && typeof handle['dispose'] === 'function') {
+    ;(handle['dispose'] as () => void)()
+  }
+}
+
 function isOpenResourceFn(value: unknown): value is (address: string) => void {
   return typeof value === 'function'
 }

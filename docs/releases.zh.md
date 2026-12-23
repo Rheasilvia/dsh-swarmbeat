@@ -6,6 +6,17 @@
 
 按版本倒序记录 SwarmBeat 的主要改动、ADR 和界面截图。安装与用法见 [中文指南](../README.zh.md)。
 
+## v0.2.3
+
+[GitHub Release `v0.2.3`](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.2.3) · [规格说明](specs/resilient-board-stream.md) · [ADR-0031](adr/0031-resilient-multiplexed-board-stream-and-host-nonblocking-io.md)
+
+- 在宿主新增高韧性多路复用 SSE 接口 `GET /api/agy-swarm/events?swarmIds=...`（保留 `?swarmId=` 旧版兼容）：采用共享 `.unref()` `20s` `: keepalive` 心跳定时器、反缓冲响应头（`Cache-Control: no-cache, no-transform`、`X-Accel-Buffering: no`）、仅通过 `Last-Event-ID` 请求头传递的向量游标有界内联回放（每协作 `<= 200` 条且 `<= 1 MiB`），以及 `desiredSize <= 0` 有界内存背压处理（丢弃心跳、合并最新快照/舞台更新，积压超限时记录 `ctx.logger.warn` 并折叠为最新快照，不强断慢客户端）。
+- 以 `fetch` + `ReadableStream` SSE 传输及自定义解析器替换客户端原生 `EventSource`，支持 `60s` 字节级看门狗、基于显式定时器的 `15s` 单请求超时、遵循 `Retry-After` 的抖动指数退避（`500ms`→`15s`）、`401`/`403` 与初始 `404` 终态暂停、`document.baseURI` 子路径 URL 解析、无缺口零 GET 重连，并修复 `full_load_error + connecting -> stream_open`、`catch_up_error` 与 `page_error` 状态机恢复缺陷。
+- 收敛同源 HTTP/1.1 6 连接池占用：实现单源多路复用协调器、跨标签页 `BroadcastChannel` 领主-跟随共享、生产环境 `4s` `lingerMs` 复用、**已结算协作**（`finished && counts.working === 0`）零 SSE 并在 `agySwarm` 投影报告 **Reopen** 时自动升级为实时流；将 HTML 子资源并发从 `24` 降至 `3`、成员投影刷新并发限制为 `2`、首屏加载拆为两波交错请求，并为瞬时 `reconnecting` 横幅增加 `2s` 显示缓冲窗口。
+- 新增被动式 DSH `ctx.connection` 桥接（仅 `import type`，绝不调用 `reconnect()`），在离线或断开期间暂停重试，在连接代际推进时立即唤醒，并在 `visibilitychange`/`online` 且静默超过 `20s` 时触发探活。
+- 将宿主 `share`/`branch` 工作区复制/Git/删除操作与 **舞台** 基线目录扫描改为异步非阻塞 I/O；在 `Board.close()` 与路由销毁时主动关闭 SSE 流，通过 `queueMicrotask` 合并同 tick 的 `onChange` 快照广播，并将 `BoardRoster.markRead` 与 `markSeen` 合并为单次原子持久化 `markReadAndSeen`。
+- 升级桌面端 E2E 测试（`tests/integration/desktop/stream-capture.ts`）以直接捕获多路复用 `fetch`+`ReadableStream` SSE 帧与静默 `: keepalive` 心跳，并将 `lib/client.js` 包体积预算调整至 `500,000 B` raw / `140,500 B` gzip、npm 打包体积上限调整至 `272,000 B`。
+
 ## v0.2.2
 
 [GitHub Release `v0.2.2`](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.2.2) · [ADR-0029](adr/0029-authoritative-stage-version-and-live-only-artifacts.md) · [ADR-0030](adr/0030-post-finish-swarm-isolation-and-member-resume-guard.md)
