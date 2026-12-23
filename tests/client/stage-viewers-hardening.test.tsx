@@ -1312,4 +1312,60 @@ describe('stage viewers, sandbox CSP/caps, PiP layout/perf, and WCAG 2.2 AA hard
     expect(nativeFetch).toHaveBeenCalledTimes(2)
     expect(parentTarget.postMessage).toHaveBeenCalledTimes(2)
   })
+
+  it('bounds HTML sibling asset fetches to concurrency 3 while inlining all 24 capped assets', async () => {
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const imgTags = Array.from(
+      { length: 26 },
+      (_, idx) => `<img src="assets/item-${String(idx)}.png" alt="item-${String(idx)}">`,
+    ).join('')
+    const htmlArt = makeArtifact('art-pool', 'pages/pool.html', 'Pool Page', 'html', 1)
+
+    let inFlight = 0
+    let maxInFlight = 0
+    const requestedAssets: string[] = []
+
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const parsed = new URL(requestUrl(input), 'http://localhost')
+      const asset = parsed.searchParams.get('asset')
+      if (asset === null) {
+        return new Response(`<html><head></head><body>${imgTags}</body></html>`, {
+          status: 200,
+          headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        })
+      }
+      requestedAssets.push(asset)
+      inFlight += 1
+      if (inFlight > maxInFlight) maxInFlight = inFlight
+      await new Promise<void>((resolvePromise) => {
+        setTimeout(resolvePromise, 5)
+      })
+      inFlight -= 1
+      return new Response(Uint8Array.from([137, 80, 78, 71]), {
+        status: 200,
+        headers: { 'Content-Type': 'image/png' },
+      })
+    })
+
+    render(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: base.snapshot,
+          messages: base.messages,
+          stage: { swarmId: base.snapshot.swarmId, head: 1, artifacts: [htmlArt] },
+        })}
+        initialTab="stage"
+        t={createClientTranslator('en')}
+        fetchImpl={fetchMock}
+      />,
+    )
+
+    const frame = await screen.findByTestId('swarm-stage-iframe')
+    const srcdoc = frame.getAttribute('srcdoc') ?? ''
+    expect(requestedAssets).toHaveLength(24)
+    expect(maxInFlight).toBe(3)
+    expect(srcdoc.match(/data:image\/png;base64,/g)).toHaveLength(24)
+    expect(srcdoc).toContain('assets/item-24.png')
+    expect(srcdoc).not.toContain('assets/item-0.png')
+  })
 })

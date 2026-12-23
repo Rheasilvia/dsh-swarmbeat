@@ -206,14 +206,12 @@ export class SwarmSyncSession {
   }
 
   private async fetchFullLoad(requestGeneration: number, signal: AbortSignal): Promise<void> {
-    const [snapshotRes, messagesRes, viewRes, stageRes] = await Promise.all([
+    const [snapshotRes, messagesRes] = await Promise.all([
       this.transport.fetch({ endpoint: 'snapshot', swarmId: this.swarmId }, signal),
       this.transport.fetch(
         { endpoint: 'messages', swarmId: this.swarmId, since: 0, limit: this.pageLimit },
         signal,
       ),
-      this.transport.fetch({ endpoint: 'view', swarmId: this.swarmId }, signal),
-      this.transport.fetch({ endpoint: 'stage', swarmId: this.swarmId }, signal),
     ])
     if (!this.isActiveRequest(requestGeneration)) return
 
@@ -228,6 +226,12 @@ export class SwarmSyncSession {
       this.dispatch({ type: 'full_load_error', error: parsedMessages.error })
       return
     }
+
+    const [viewRes, stageRes] = await Promise.all([
+      this.transport.fetch({ endpoint: 'view', swarmId: this.swarmId }, signal),
+      this.transport.fetch({ endpoint: 'stage', swarmId: this.swarmId }, signal),
+    ])
+    if (!this.isActiveRequest(requestGeneration)) return
     const parsedStage = parseStageResult(stageRes)
     this.dispatch({
       type: 'full_load_ok',
