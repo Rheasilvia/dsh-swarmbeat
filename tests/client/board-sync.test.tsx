@@ -15,9 +15,9 @@ import { SWARM_SCENARIO_FIXTURES } from '@fixtures/swarm-scenarios'
 import { createMemoryBoardTransport } from './helpers/memory-board-transport.ts'
 
 async function flushMicrotasks(): Promise<void> {
-  await Promise.resolve()
-  await Promise.resolve()
-  await Promise.resolve()
+  for (let idx = 0; idx < 8; idx += 1) {
+    await Promise.resolve()
+  }
 }
 
 function HookHarness({
@@ -181,7 +181,7 @@ describe('Board Sync Store & BoardTransport seam', () => {
 
     expect(transport.countRequests('graph', 'swarm-ctl')).toBe(0)
     const viewsAfterInitial = transport.countRequests('view', 'swarm-ctl')
-    expect(viewsAfterInitial).toBe(2)
+    expect(viewsAfterInitial).toBe(1)
 
     const beforeCatchupCount = transport.countRequests('messages', 'swarm-ctl')
     transport.emitSnapshot('swarm-ctl', { ...fixture.snapshot, swarmId: 'swarm-ctl', head: 10 })

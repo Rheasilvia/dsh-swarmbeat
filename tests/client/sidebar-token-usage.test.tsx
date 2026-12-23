@@ -312,6 +312,71 @@ describe('sidebar slot tokenUsage adapter', () => {
     }
   })
 
+  it('bounds refreshProjections concurrency to 2, cancels queued items when leaving Overview, and resumes on return', async () => {
+    const user = userEvent.setup()
+    const fixture = SWARM_SCENARIO_FIXTURES.default
+    const fetchSpy = mockBoardFetch(fixture)
+    let inFlight = 0
+    let maxInFlight = 0
+    const pending: Array<() => void> = []
+
+    const refreshProjections = vi.fn(async (_sessionId: string) => {
+      inFlight += 1
+      if (inFlight > maxInFlight) maxInFlight = inFlight
+      await new Promise<void>((resolvePromise) => {
+        pending.push(() => {
+          inFlight -= 1
+          resolvePromise()
+        })
+      })
+    })
+
+    const harness = applyClientPlugin({
+      getSessionList: () => ({ projectionsBySession: {} }),
+      refreshProjections,
+    })
+
+    try {
+      const { rendered } = renderSidebarBoardSlot(harness, fixture.snapshot.swarmId)
+      await within(rendered.container).findByRole('tab', { name: 'Overview' })
+
+      await waitFor(() => {
+        expect(refreshProjections).toHaveBeenCalledTimes(2)
+      })
+      expect(maxInFlight).toBe(2)
+
+      await user.click(within(rendered.container).getByRole('tab', { name: 'Board' }))
+      pending.shift()?.()
+      pending.shift()?.()
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(refreshProjections).toHaveBeenCalledTimes(2)
+
+      await user.click(within(rendered.container).getByRole('tab', { name: 'Overview' }))
+      await waitFor(() => {
+        expect(refreshProjections).toHaveBeenCalledTimes(4)
+      })
+      expect(maxInFlight).toBe(2)
+
+      while (pending.length > 0 || refreshProjections.mock.calls.length < 5) {
+        pending.shift()?.()
+        await new Promise((resolvePromise) => setTimeout(resolvePromise, 0))
+      }
+      expect(refreshProjections).toHaveBeenCalledTimes(5)
+      expect(maxInFlight).toBe(2)
+      expect(refreshProjections.mock.calls.map((call) => call[0])).toEqual([
+        'conv-coord-1',
+        'sess-api-1',
+        'sess-web-1',
+        'sess-verifier-1',
+        'sess-narrator-1',
+      ])
+    } finally {
+      fetchSpy.mockRestore()
+      harness.disposeEffects()
+    }
+  })
+
   it('maps migration-required, error, and loading states cleanly without trusting stale pre-migration caches', async () => {
     const user = userEvent.setup()
     const fixture = SWARM_SCENARIO_FIXTURES.default
