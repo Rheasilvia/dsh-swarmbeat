@@ -3221,10 +3221,18 @@ describe('host package', () => {
       const firstOrch = ctx2.agySwarm.getSwarm('root-disposed-cycle')!
       expect(firstOrch).not.toBeNull()
 
+      const eventsRoute = mock2.routes.get('/api/agy-swarm/events')!
+      const sseResp = await eventsRoute.fetch(
+        new Request('http://localhost/api/agy-swarm/events?swarmId=root-disposed-cycle'),
+      )
+      const sseReader = sseResp.body!.getReader()
+      expect(new TextDecoder().decode((await sseReader.read()).value)).toContain('event: snapshot')
+
       mock2.emitAgentDisposed(firstHandle.agent)
       await firstHandle.dispose()
       expect(ctx2.agySwarm.getSwarm('root-disposed-cycle')).toBeNull()
       expect(firstOrch.isClosed()).toBe(true)
+      expect((await sseReader.read()).done).toBe(true)
 
       const secondHandle = await ctx2.agents.resume({
         resumeSessionId: 'root-disposed-cycle' as SessionId,
