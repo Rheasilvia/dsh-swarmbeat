@@ -56,12 +56,12 @@ To absorb all thirteen tickets without inflating client bundle size or prompt co
 
 | Artifact                      | Baseline (`df91504f`) |        Baseline cap |        Final Plan C |                              Final cap |
 | ----------------------------- | --------------------: | ------------------: | ------------------: | -------------------------------------: |
-| `lib/client.js` (raw / gz9)   |   499,427 / 139,200 B | 500,000 / 140,500 B | 498,619 / 138,343 B |        500,000 / 140,500 B (unchanged) |
+| `lib/client.js` (raw / gz9)   |   499,427 / 139,200 B | 500,000 / 140,500 B | 498,787 / 138,349 B |        500,000 / 140,500 B (unchanged) |
 | `lib/prompts.br`              |              10,892 B |            11,500 B |            10,869 B |                   11,500 B (unchanged) |
 | `lib/commands.js` (raw / gz9) |         1,720 / 837 B |     2,000 / 1,000 B |       1,720 / 837 B |            2,000 / 1,000 B (unchanged) |
 | `lib/tools.js` (raw / gz9)    |           167 / 148 B |         256 / 256 B |         167 / 148 B |                256 / 256 B (unchanged) |
 | `lib/index.js` (raw / gz9)    |    275,038 / 79,322 B |  285,000 / 82,500 B |  349,893 / 99,048 B | **368,000 / 104,500 B** (+5% headroom) |
-| Packed `.tgz`                 |             265,878 B |           272,000 B |           287,619 B |           **302,000 B** (+5% headroom) |
+| Packed `.tgz`                 |             265,878 B |           272,000 B |           288,547 B |           **302,000 B** (+5% headroom) |
 
 - **Rejected alternative**: Splitting host orchestration into external runtime dependencies would add install/resolution risk inside DSH profiles and violate the single-bundle plugin contract. Updating `lib/index.js` and `.tgz` caps explicitly preserves ~5% headroom while keeping `lib/client.js` and `lib/prompts.br` strictly below their original limits.
 
