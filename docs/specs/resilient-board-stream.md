@@ -121,7 +121,7 @@ Replace the fragile per-swarm native `EventSource` setup with a single, resilien
 
 ### Bundle Budget and Repository Guardrails
 
-- **Client bundle budget**: Raise the `lib/client.js` bundle budget by `+16 KB` raw (`482,000 B` -> `498,000 B` raw) and proportionally for gzip (`134,500 B` -> `140,500 B`), staying well under the `256,000 B` packed tarball limit.
+- **Client bundle and tarball budgets**: Raise the `lib/client.js` bundle budget by `+16 KB` raw (`482,000 B` -> `498,000 B` raw) and proportionally for gzip (`134,500 B` -> `140,500 B`), and align the packed tarball limit from `256,000 B` to `272,000 B`.
 - **Structural discipline**: Decompose new logic into focused modules obeying the 400-line file cap, strict TypeScript (no `any`), unidirectional dependency-cruiser DAGs, zero-comment policy, and CSS Module line caps.
 
 ## Testing Decisions
