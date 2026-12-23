@@ -224,6 +224,7 @@ export class WakeEngine {
     const lastMessage = messages[messages.length - 1]
     const before = { ...member }
     const head = this.board.head
+    const roundStartSeq = this.board.currentRoundStartSeq()
     this.board.transitionMember(name, { type: 'wake' })
     const delivery = this.buildDelivery(member, messages, {
       reason: wakeReason,
@@ -235,6 +236,16 @@ export class WakeEngine {
     } catch (error) {
       const text = error instanceof Error ? (error.stack ?? error.message) : String(error)
       this.logger.error(`wake ${name} failed: ${text}`)
+      for (const msg of messages) {
+        this.board.recordDeliveryOutcome({
+          seq: msg.seq,
+          recipient: name,
+          status: 'failed',
+          path: 'wake',
+          reason: error instanceof Error ? error.message.slice(0, 120) : 'wake_failed',
+          roundStartSeq,
+        })
+      }
       if (
         this.closed ||
         this.board.member(name) !== member ||
@@ -258,6 +269,15 @@ export class WakeEngine {
       if (next.length > 0)
         this.scheduleWake(name, { reason: 'board_moved', triggerSeq: next.at(-1)?.seq ?? null })
       return null
+    }
+    for (const msg of messages) {
+      this.board.recordDeliveryOutcome({
+        seq: msg.seq,
+        recipient: name,
+        status: 'admitted',
+        path: 'wake',
+        roundStartSeq,
+      })
     }
     if (lastMessage && this.board.member(name) === member)
       this.board.markSeen(name, lastMessage.seq)

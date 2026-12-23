@@ -1,0 +1,224 @@
+import {
+  isMemberWakeBlocked,
+  matchGroupMembers,
+  parseMentions,
+  type BoardPostRecord,
+  type BoardRecord,
+  type DecoratedBoardMessage,
+  type SwarmMemberRecord,
+} from '@shared'
+import { computePostIntentHash, validateRequestId, type RequestIdIndex } from './idempotency.ts'
+import type { BoardLog } from './log.ts'
+import type { BoardRateLimiter } from './rate-limiter.ts'
+import type { BoardReceiptStore } from './receipts.ts'
+import * as queries from './queries.ts'
+import type {
+  AppendPostInput,
+  AppendPostResult,
+  BoardReadView,
+  InternalChannelState,
+  MutableMemberRecord,
+} from './types.ts'
+import { prepareBoardPost } from './validation.ts'
+
+export interface PostExecutionDeps {
+  readonly log: BoardLog
+  readonly requestIds: RequestIdIndex
+  readonly receipts: BoardReceiptStore
+  readonly rateLimiter: BoardRateLimiter
+  readonly membersMap: ReadonlyMap<string, MutableMemberRecord>
+  readonly channelsMap: ReadonlyMap<string, InternalChannelState>
+  readonly homeChannelOf: (member: SwarmMemberRecord) => string
+  readonly isFinished: () => boolean
+  readonly readView: () => BoardReadView
+  readonly onPost: (message: DecoratedBoardMessage) => void
+}
+
+export function lookupDuplicatePost(
+  deps: Pick<PostExecutionDeps, 'requestIds' | 'receipts' | 'readView'>,
+  input: {
+    readonly agent: string
+    readonly request_id?: string | null
+    readonly text: string
+    readonly channel?: string | null
+    readonly suggest_prompt?: string | null
+    readonly kind?: AppendPostInput['kind']
+    readonly task_id?: string | null
+    readonly thread_id?: string | null
+  },
+): AppendPostResult | null {
+  const fp = resolveRequestFingerprint(input)
+  if (fp === null) return null
+  const existing = deps.requestIds.lookup(input.agent, fp.requestId, fp.requestHash)
+  if (existing === null) return null
+  return {
+    seq: existing.seq,
+    message: queries.decorateBoardMessage(deps.readView(), existing.record),
+    warnings: deps.receipts.getWarnings(existing.seq),
+    duplicate: true,
+  }
+}
+
+export async function executeAppendPost(
+  deps: PostExecutionDeps,
+  input: AppendPostInput,
+): Promise<AppendPostResult> {
+  return deps.log.runSerialized(() => {
+    const fp = resolveRequestFingerprint(input)
+    if (fp !== null) {
+      const existing = deps.requestIds.lookup(input.agent, fp.requestId, fp.requestHash)
+      if (existing !== null) {
+        return {
+          seq: existing.seq,
+          message: queries.decorateBoardMessage(deps.readView(), existing.record),
+          warnings: deps.receipts.getWarnings(existing.seq),
+          duplicate: true,
+        }
+      }
+    }
+    if (!input.system && deps.isFinished()) {
+      throw new Error('the swarm is finished; reopen it with /swarmit before using swarm tools')
+    }
+    const prepared = prepareBoardPost(deps.membersMap, deps.channelsMap, deps.homeChannelOf, input)
+    const limitDecision = deps.rateLimiter.allow()
+    if (!limitDecision.allowed) throw limitDecision.error
+    const record = deps.log.appendPost({
+      agent: prepared.agent,
+      text: prepared.text,
+      channel: prepared.channel,
+      ...(fp !== null ? { request_id: fp.requestId, request_hash: fp.requestHash } : {}),
+      ...(input.kind != null ? { kind: input.kind } : {}),
+      ...(input.task_id != null ? { task_id: input.task_id } : {}),
+      ...(input.thread_id != null ? { thread_id: input.thread_id } : {}),
+    })
+    if (fp !== null) deps.requestIds.record(record.agent, fp.requestId, fp.requestHash, record)
+    const decorated = queries.decorateBoardMessage(deps.readView(), record)
+    recordInitialPostTargets(
+      deps.receipts,
+      deps.membersMap,
+      deps.channelsMap,
+      deps.isFinished(),
+      findRoundStartSeq(deps.log.records),
+      record,
+      decorated,
+      prepared.warnings,
+    )
+    deps.onPost(decorated)
+    return { seq: record.seq, message: decorated, warnings: prepared.warnings }
+  })
+}
+
+export function findRoundStartSeq(records: readonly BoardRecord[]): number {
+  for (let i = records.length - 1; i >= 0; i -= 1) {
+    const rec = records[i]
+    if (
+      rec !== undefined &&
+      !('control' in rec) &&
+      rec.agent.toLowerCase() === 'system' &&
+      /^\s*\[reopened\]/i.test(rec.text)
+    ) {
+      return rec.seq
+    }
+  }
+  return 0
+}
+
+export function resolveRequestFingerprint(input: {
+  readonly request_id?: string | null
+  readonly text: string
+  readonly channel?: string | null
+  readonly suggest_prompt?: string | null
+  readonly kind?: AppendPostInput['kind']
+  readonly task_id?: string | null
+  readonly thread_id?: string | null
+}): { readonly requestId: string; readonly requestHash: string } | null {
+  const requestId = validateRequestId(input.request_id)
+  if (requestId === undefined) return null
+  const channelPresent = input.channel !== undefined
+  const channelNormalized =
+    typeof input.channel === 'string' && input.channel.trim().length > 0
+      ? input.channel.trim().toLowerCase()
+      : null
+  const requestHash = computePostIntentHash({
+    text: input.text,
+    channelPresent,
+    channelNormalized,
+    suggestPrompt: input.suggest_prompt ?? null,
+    kind: input.kind ?? null,
+    taskId: input.task_id ?? null,
+    threadId: input.thread_id ?? null,
+  })
+  return { requestId, requestHash }
+}
+
+export function recordInitialPostTargets(
+  receipts: BoardReceiptStore,
+  membersMap: ReadonlyMap<string, MutableMemberRecord>,
+  channelsMap: ReadonlyMap<string, InternalChannelState>,
+  boardFinished: boolean,
+  roundStartSeq: number,
+  record: BoardPostRecord,
+  decorated: DecoratedBoardMessage,
+  warnings: readonly string[],
+): void {
+  const parsed = parseMentions(record.text, {
+    roster: [...membersMap.keys()],
+    channels: channelsMap.keys(),
+    acceptUnknownChannels: true,
+  })
+  const resolved = new Set<string>()
+  for (const token of decorated.mentions) {
+    const lower = token.toLowerCase()
+    if (membersMap.has(lower)) {
+      resolved.add(lower)
+    } else {
+      for (const matched of matchGroupMembers(lower, membersMap.keys())) {
+        resolved.add(matched.toLowerCase())
+      }
+    }
+  }
+  for (const via of decorated.via_channel ?? []) resolved.add(via.toLowerCase())
+  if (decorated.all === true) {
+    for (const m of membersMap.values()) {
+      if (!m.killed && m.name !== record.agent) resolved.add(m.name)
+    }
+  }
+  resolved.delete(record.agent.toLowerCase())
+  receipts.recordTargets({
+    seq: record.seq,
+    agent: record.agent,
+    resolved: [...resolved],
+    unresolved: parsed.unknown,
+    warnings,
+    roundStartSeq,
+  })
+  for (const name of resolved) {
+    const target = membersMap.get(name)
+    if (target === undefined) continue
+    if (isMemberWakeBlocked(target, boardFinished)) {
+      const reason = target.killed
+        ? 'killed'
+        : target.retired
+          ? 'retired'
+          : target.manual_pause
+            ? 'manual_pause'
+            : 'finished'
+      receipts.recordOutcome({
+        seq: record.seq,
+        recipient: name,
+        status: 'suppressed',
+        reason,
+        roundStartSeq,
+      })
+    } else {
+      const path = target.wake_mode === 'working' ? 'in_turn' : 'wake'
+      receipts.recordOutcome({
+        seq: record.seq,
+        recipient: name,
+        status: 'queued',
+        path,
+        roundStartSeq,
+      })
+    }
+  }
+}

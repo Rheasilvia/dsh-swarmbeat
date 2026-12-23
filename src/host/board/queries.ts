@@ -17,6 +17,8 @@ import {
   type ReadBoardResult,
 } from './types.ts'
 import { channelsForMemberAt, isChannelActiveAt } from './channels.ts'
+import type { BoardReceiptStore } from './receipts.ts'
+import { matchesBoardSearchFilter, validateReadBoardFilters } from './search.ts'
 
 export function decorateBoardMessage(
   state: BoardReadView,
@@ -63,6 +65,9 @@ export function decorateBoardMessage(
           via_channel: [...viaSet],
         }
       : {}),
+    ...(msg.kind !== undefined ? { kind: msg.kind } : {}),
+    ...(msg.task_id !== undefined ? { task_id: msg.task_id } : {}),
+    ...(msg.thread_id !== undefined ? { thread_id: msg.thread_id } : {}),
   }
 }
 
@@ -218,11 +223,13 @@ export function readMemberBoard(
   memberName: string,
   options: ReadBoardOptions,
   markCursor: (name: string, seq: number) => void,
+  receiptStore?: BoardReceiptStore,
 ): ReadBoardResult {
   const member = state.membersMap.get(memberName.toLowerCase()) ?? null
   if (member === null) {
     throw new Error(`no swarm member named ${JSON.stringify(memberName)}`)
   }
+  const filter = validateReadBoardFilters(options)
   const hasSeqs = Array.isArray(options.seqs)
   const hasSince =
     options.since !== null && options.since !== undefined && Number.isFinite(Number(options.since))
@@ -235,21 +242,38 @@ export function readMemberBoard(
   const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.floor(rawLimit)) : 20
   const maxBytes = options.maxBytes ?? SWARM_DEFAULT_PAGE_BYTES
 
+  const wantedSet = hasSeqs ? new Set((options.seqs ?? []).map(Number)) : null
+  const sinceSeq = hasSince ? Number(options.since) : -1
+  let pool = visible
+  if (wantedSet !== null) {
+    pool = pool.filter((msg) => wantedSet.has(msg.seq))
+  }
+  if (filter.active) {
+    pool = pool.filter((msg) => matchesBoardSearchFilter(state, msg, filter, receiptStore))
+  }
+
   let chosen: readonly DecoratedBoardMessage[]
   let mode: 'seqs' | 'oldest' | 'newest'
+  let nextSince: number | undefined
   if (hasSeqs) {
-    const wanted = new Set((options.seqs ?? []).map(Number))
-    chosen = visible.filter((msg) => wanted.has(msg.seq))
+    chosen = pool
     mode = 'seqs'
   } else if (hasSince) {
-    const sinceSeq = Number(options.since)
-    chosen = visible
+    const ordered = pool
       .filter((msg) => msg.seq > sinceSeq)
       .sort((left, right) => left.seq - right.seq)
-      .slice(0, limit)
+    chosen = ordered.slice(0, limit)
+    if (filter.active) {
+      const lastMatched = chosen[chosen.length - 1]
+      if (ordered.length > chosen.length && lastMatched !== undefined) {
+        nextSince = lastMatched.seq
+      } else {
+        nextSince = state.head
+      }
+    }
     mode = 'oldest'
   } else {
-    chosen = visible.slice(-limit)
+    chosen = pool.slice(-limit)
     mode = 'newest'
   }
 
@@ -259,6 +283,9 @@ export function readMemberBoard(
   const lastReturned = returned[returned.length - 1]
   const tailFromSeq =
     lastReturned !== undefined ? lastReturned.seq : hasSince ? Number(options.since) || 0 : 0
+  if (filter.active && hasSince && fit.trimmed && lastReturned !== undefined) {
+    nextSince = lastReturned.seq
+  }
 
   const allPosts = postsFromMessages(state.records)
   const returnedSeqs = new Set(returned.map((msg) => msg.seq))
@@ -266,6 +293,7 @@ export function readMemberBoard(
   let resultingReadSeq = priorReadSeq
   if (
     options.advance !== false &&
+    !filter.active &&
     returned.length > 0 &&
     canAdvanceReadCursor(state, member, allPosts, returnedSeqs, tailFromSeq, {
       hasSeqs,
@@ -287,14 +315,26 @@ export function readMemberBoard(
       : null
   const notes = [cutNote, missedNote].filter((entry): entry is string => entry !== null)
   const note = notes.length > 0 ? notes.join('\n') : null
+  const targetingIncomplete =
+    filter.active &&
+    filter.member !== null &&
+    filter.direction !== 'authored' &&
+    receiptStore !== undefined &&
+    returned.some((msg) => !receiptStore.hasTargetsFor(msg.seq))
 
   return {
-    messages: returned,
+    messages: targetingIncomplete
+      ? returned.map((msg) =>
+          !receiptStore.hasTargetsFor(msg.seq) ? { ...msg, targeting_incomplete: true } : msg,
+        )
+      : returned,
     head: state.head,
     tail_from_seq: tailFromSeq,
+    ...(nextSince !== undefined ? { next_since: nextSince } : {}),
     trimmed: fit.trimmed,
     cut_note: cutNote,
     missed_note: missedNote,
     note,
+    ...(targetingIncomplete ? { targeting_incomplete: true } : {}),
   }
 }

@@ -25,6 +25,7 @@ const VIRTUAL_OVERSCAN = 6
 
 export function SwarmBoardFeed({ t, initialScrollOffset }: SwarmBoardFeedProps) {
   const {
+    snapshot,
     annotatedMessages,
     messages,
     channels,
@@ -32,6 +33,7 @@ export function SwarmBoardFeed({ t, initialScrollOffset }: SwarmBoardFeedProps) 
     knownSeqs,
     channelFilter,
     quickFilter,
+    memberDirection,
     searchQuery,
     follow,
     highlightedSeq,
@@ -41,6 +43,8 @@ export function SwarmBoardFeed({ t, initialScrollOffset }: SwarmBoardFeedProps) 
     setScrollOffset,
     setChannelFilter,
     toggleQuickFilter,
+    setMemberDirection,
+    clearFilters,
     setSearchQuery,
     toggleFollow,
     toggleExpandedSeq,
@@ -57,14 +61,21 @@ export function SwarmBoardFeed({ t, initialScrollOffset }: SwarmBoardFeedProps) 
     [annotatedMessages],
   )
 
+  const rosterNames = useMemo(
+    () => snapshot.members.map((member) => member.name),
+    [snapshot.members],
+  )
+
   const filteredMessages = useMemo(
     () =>
       filterBoardMessages(annotatedMessages, {
         channel: channelFilter,
         quick: quickFilter,
         query: deferredQuery,
+        memberDirection,
+        rosterNames,
       }),
-    [annotatedMessages, channelFilter, deferredQuery, quickFilter],
+    [annotatedMessages, channelFilter, deferredQuery, memberDirection, quickFilter, rosterNames],
   )
 
   const virtualizer = useVirtualizer<HTMLDivElement, HTMLDivElement>({
@@ -153,6 +164,7 @@ export function SwarmBoardFeed({ t, initialScrollOffset }: SwarmBoardFeedProps) 
         hasCheckpointPosts={hasCheckpointPosts}
         channelFilter={channelFilter}
         quickFilter={quickFilter}
+        memberDirection={memberDirection}
         searchQuery={searchQuery}
         follow={follow}
         t={t}
@@ -160,6 +172,8 @@ export function SwarmBoardFeed({ t, initialScrollOffset }: SwarmBoardFeedProps) 
         onSearchQueryChange={setSearchQuery}
         onToggleFollow={toggleFollow}
         onToggleQuickFilter={toggleQuickFilter}
+        onMemberDirectionChange={setMemberDirection}
+        onClearFilters={clearFilters}
       />
 
       {filteredMessages.length === 0 ? (
@@ -192,6 +206,8 @@ export function SwarmBoardFeed({ t, initialScrollOffset }: SwarmBoardFeedProps) 
                 >
                   <BoardPostRow
                     item={item}
+                    swarmId={snapshot.swarmId}
+                    t={t}
                     isHighlighted={isHighlighted}
                     expanded={expanded}
                     knownSeqs={knownSeqs}

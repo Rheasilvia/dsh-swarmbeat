@@ -1,0 +1,130 @@
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import { Board } from '@host/board'
+
+const tempDirs: string[] = []
+
+function makeTempDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'swarmbeat-t02-'))
+  tempDirs.push(dir)
+  return dir
+}
+
+function createFixture(dir: string): Board {
+  const board = new Board({ dir, swarmId: 'torn', workspaceRoot: dir })
+  board.addMember({
+    name: 'coordinator',
+    role: 'coordinator',
+    conversation_id: 'c0',
+    status: 'waiting',
+  })
+  board.addMember({ name: 'alpha', role: 'worker', conversation_id: 'c1', status: 'waiting' })
+  return board
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    rmSync(tempDirs.pop()!, { recursive: true, force: true })
+  }
+})
+
+describe('Ticket 02 torn message log recovery', () => {
+  it('keeps intact posts after an unterminated torn line visible across two restarts without losing seqs', async () => {
+    const dir = makeTempDir()
+    const first = createFixture(dir)
+    const p1 = await first.append({ agent: 'coordinator', text: 'one' })
+    expect(p1.seq).toBe(1)
+    first.close()
+
+    const tornFragment = '{"seq":2,"broken":'
+    appendFileSync(join(dir, 'board.jsonl'), tornFragment, 'utf8')
+
+    const readOnly = new Board({ dir, swarmId: 'torn', workspaceRoot: dir, readOnly: true })
+    const rawBeforeAppend = readFileSync(join(dir, 'board.jsonl'))
+    readOnly.close()
+    expect(readFileSync(join(dir, 'board.jsonl')).equals(rawBeforeAppend)).toBe(true)
+
+    const second = new Board({ dir, swarmId: 'torn', workspaceRoot: dir })
+    const p2 = await second.append({ agent: 'coordinator', text: 'two' })
+    const p3 = await second.append({ agent: 'coordinator', text: 'three' })
+    expect(p2.seq).toBeGreaterThan(1)
+    expect(p3.seq).toBeGreaterThan(p2.seq)
+    second.close()
+
+    const third = new Board({ dir, swarmId: 'torn', workspaceRoot: dir })
+    const visible = third.posts().map((p) => p.seq)
+    expect(visible).toEqual([p1.seq, p2.seq, p3.seq])
+    const p4 = await third.append({ agent: 'coordinator', text: 'four' })
+    expect(p4.seq).toBeGreaterThan(p3.seq)
+    third.close()
+
+    expect(readFileSync(join(dir, 'board.jsonl'), 'utf8')).toContain(tornFragment)
+  })
+
+  it('handles complete final line without newline, CRLF, blank lines, truncated UTF-8, mid-file corruption, and duplicate/decreasing seqs', async () => {
+    const dir = makeTempDir()
+    const init = createFixture(dir)
+    init.close()
+
+    const now = new Date().toISOString()
+    const lines = [
+      JSON.stringify({ seq: 1, agent: 'coordinator', text: 'first', time: now }),
+      '',
+      'not-json-at-all',
+      '{"seq":999,"wrong":true}',
+      JSON.stringify({ seq: 1, agent: 'coordinator', text: 'dup-seq', time: now }),
+      JSON.stringify({ seq: 3, agent: 'coordinator', text: 'third', time: now }),
+      JSON.stringify({ seq: 2, agent: 'coordinator', text: 'decreasing', time: now }),
+      JSON.stringify({ seq: 4, agent: 'coordinator', text: 'fourth-no-nl', time: now }),
+    ]
+    const validBuf = Buffer.from(lines.join('\r\n'), 'utf8')
+    writeFileSync(join(dir, 'board.jsonl'), validBuf)
+
+    const loaded = new Board({ dir, swarmId: 'torn', workspaceRoot: dir, readOnly: true })
+    expect(loaded.posts().map((p) => [p.seq, p.text])).toEqual([
+      [1, 'first'],
+      [3, 'third'],
+      [4, 'fourth-no-nl'],
+    ])
+    expect(loaded.head).toBe(4)
+    expect(loaded.logDiagnostics.incompleteHistory).toBe(true)
+    expect(loaded.logDiagnostics.corruptSegments.length).toBeGreaterThanOrEqual(4)
+    loaded.close()
+
+    const utf8Dir = makeTempDir()
+    const uInit = createFixture(utf8Dir)
+    await uInit.append({ agent: 'coordinator', text: 'alpha' })
+    uInit.close()
+    const badUtf8 = Buffer.from([0x7b, 0x22, 0x74, 0x22, 0x3a, 0x22, 0xe4, 0xb8])
+    appendFileSync(join(utf8Dir, 'board.jsonl'), badUtf8)
+    const uSecond = new Board({ dir: utf8Dir, swarmId: 'torn', workspaceRoot: utf8Dir })
+    const afterUtf8 = await uSecond.append({ agent: 'coordinator', text: 'survived-utf8' })
+    expect(afterUtf8.seq).toBe(2)
+    uSecond.close()
+    const uThird = new Board({
+      dir: utf8Dir,
+      swarmId: 'torn',
+      workspaceRoot: utf8Dir,
+      readOnly: true,
+    })
+    expect(uThird.posts().map((p) => p.text)).toEqual(['alpha', 'survived-utf8'])
+    uThird.close()
+  })
+
+  it('preserves ordered channel control record after torn tail and flags uncertain channel history on mid-log corruption', async () => {
+    const dir = makeTempDir()
+    const first = createFixture(dir)
+    await first.createChannel({ name: 'backend', by: 'coordinator', topic: 'API' })
+    await first.append({ agent: 'coordinator', text: 'hi' })
+    first.close()
+
+    appendFileSync(join(dir, 'board.jsonl'), '{"seq":3,"bad', 'utf8')
+    const second = new Board({ dir, swarmId: 'torn', workspaceRoot: dir })
+    await second.subscribe({ name: 'alpha', channel: 'backend', by: 'coordinator' })
+    expect(second.logDiagnostics.incompleteHistory).toBe(true)
+    expect(second.logDiagnostics.channelHistoryUncertain).toBe(true)
+    second.close()
+  })
+})

@@ -2,6 +2,7 @@ import type { MemberControlResult } from './member-control.ts'
 import type { ReadBoardResult } from '@host/board'
 import type { ParkResult } from '@host/wake'
 import type {
+  PostDeliveryDetail,
   SWARM_SILENT_USER_WAIT_REMINDER_MARKER,
   SwarmChannelInfo,
   SwarmModelDescriptor,
@@ -80,6 +81,8 @@ export type SwarmPostMessageToolOutcome = {
   readonly seq: number
   readonly warnings: readonly string[]
   readonly head: number
+  readonly duplicate?: true
+  readonly delivery_seq?: number
   readonly open_board: string
 }
 
@@ -90,7 +93,11 @@ export type SwarmReadBoardStatusResult = {
 }
 
 export type SwarmReadBoardResult =
-  SwarmReadBoardStatusResult | ({ readonly ok: true } & ReadBoardResult)
+  | SwarmReadBoardStatusResult
+  | ({
+      readonly ok: true
+      readonly delivery?: Readonly<Record<string, PostDeliveryDetail>>
+    } & ReadBoardResult)
 
 export type SwarmReadBoardToolOutcome = SwarmReadBoardResult & { readonly open_board: string }
 

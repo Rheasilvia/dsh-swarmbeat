@@ -317,8 +317,26 @@ export async function spawnWorkerMember(input: SpawnWorkerInput): Promise<AddedM
         request.brief,
         refreshForkSourceSpec(board, forkFrom, request.name),
       )
-      await adapter.deliverTurn(member, assignment)
+      try {
+        await adapter.deliverTurn(member, assignment)
+      } catch (deliverError) {
+        board.recordDeliveryOutcome({
+          seq: posted.seq,
+          recipient: request.name,
+          status: 'failed',
+          path: 'brief',
+          reason:
+            deliverError instanceof Error ? deliverError.message.slice(0, 120) : 'brief_failed',
+        })
+        throw deliverError
+      }
     }
+    board.recordDeliveryOutcome({
+      seq: posted.seq,
+      recipient: request.name,
+      status: 'admitted',
+      path: 'brief',
+    })
     board.markRead(request.name, posted.seq)
     board.transitionMember(request.name, {
       type: 'complete_assignment',

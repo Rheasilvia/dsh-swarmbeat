@@ -2,16 +2,22 @@ import {
   NATIVE_MEMBER_KEYS,
   WorkspaceDescriptorSchema,
   type BoardControlRecord,
+  type BoardPostKind,
   type BoardPostRecord,
   type BoardRecord,
+  type BoardSearchDirection,
   type DecoratedBoardMessage,
+  type DeliveryOutcomeStatus,
+  type MemberConfinementState,
   type MemberManualPause,
   type RuntimeMemberRecord,
   type SwarmChannelInfo,
+  type SwarmMemberDuty,
   type SwarmMemberPhase,
   type SwarmMemberRecord,
   type SwarmMemberRole,
   type SwarmPromptSuggestionView,
+  type SwarmPublicRole,
   type SwarmStatusSnapshot,
   type SwarmWakeMode,
   type WorkspaceDescriptor,
@@ -19,7 +25,7 @@ import {
 
 import type { BoardRateLimiter } from './rate-limiter.ts'
 
-export type PersistedSwarmStatus = 'missing' | 'unfinished' | 'finished'
+export type PersistedSwarmStatus = 'missing' | 'unfinished' | 'finished' | 'corrupt'
 
 export interface BoardOptions {
   readonly dir: string
@@ -105,6 +111,13 @@ export interface MutableMemberRecord {
   dsh_last_turn_end?: number
   sees_all_channels?: boolean
   board_tools_unlock_pending?: boolean
+  duty?: SwarmMemberDuty
+  public_role?: SwarmPublicRole
+  confinement?: MemberConfinementState
+  legacy_role_origin?: 'verifier'
+  retired?: boolean
+  retired_at?: string
+  retired_seq?: number
 }
 
 export interface MemberMetadataPatch {
@@ -130,12 +143,18 @@ export interface AppendPostInput {
   readonly channel?: string | null
   readonly system?: boolean
   readonly validateMentions?: boolean
+  readonly request_id?: string | null
+  readonly suggest_prompt?: string | null
+  readonly kind?: BoardPostKind | null
+  readonly task_id?: string | null
+  readonly thread_id?: string | null
 }
 
 export interface AppendPostResult {
   readonly seq: number
   readonly message: DecoratedBoardMessage
   readonly warnings: readonly string[]
+  readonly duplicate?: boolean
 }
 
 export interface ReadBoardOptions {
@@ -145,16 +164,25 @@ export interface ReadBoardOptions {
   readonly channel?: string | null
   readonly maxBytes?: number
   readonly advance?: boolean
+  readonly member?: string | null
+  readonly direction?: BoardSearchDirection
+  readonly kind?: BoardPostKind | null
+  readonly task_id?: string | null
+  readonly thread_id?: string | null
+  readonly query?: string | null
+  readonly include_delivery?: boolean
 }
 
 export interface ReadBoardResult {
   readonly messages: readonly DecoratedBoardMessage[]
   readonly head: number
   readonly tail_from_seq: number
+  readonly next_since?: number
   readonly trimmed: boolean
   readonly cut_note: string | null
   readonly missed_note: string | null
   readonly note: string | null
+  readonly targeting_incomplete?: boolean
 }
 
 export interface BoardSnapshot {
@@ -242,6 +270,26 @@ export function isControlRecord(record: BoardRecord): record is BoardControlReco
 
 export function postsFromMessages(messages: readonly BoardRecord[]): readonly BoardPostRecord[] {
   return messages.filter((record): record is BoardPostRecord => !isControlRecord(record))
+}
+
+export interface LookupRequestInput {
+  readonly agent: string
+  readonly request_id?: string | null
+  readonly text: string
+  readonly channel?: string | null
+  readonly suggest_prompt?: string | null
+  readonly kind?: AppendPostInput['kind']
+  readonly task_id?: string | null
+  readonly thread_id?: string | null
+}
+
+export interface RecordDeliveryInput {
+  readonly seq: number
+  readonly recipient: string
+  readonly status: DeliveryOutcomeStatus
+  readonly path?: 'wake' | 'in_turn' | 'brief'
+  readonly reason?: string
+  readonly roundStartSeq?: number
 }
 
 export function parseRuntimeWorkspaces(raw: unknown): readonly WorkspaceDescriptor[] | undefined {

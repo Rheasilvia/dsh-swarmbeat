@@ -1,5 +1,6 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { memo } from 'react'
+import type { BoardSearchDirection } from '@shared'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import { cx } from '@client/components/class-names'
 import primitives from '@client/components/primitives.module.css'
@@ -19,6 +20,15 @@ const QUICK_FILTER_PRESETS: ReadonlyArray<{
   { key: 'done', filter: { kind: 'done' }, labelKey: 'board.filterDone' },
 ]
 
+const DIRECTION_OPTIONS: ReadonlyArray<{
+  readonly value: BoardSearchDirection
+  readonly labelKey: SwarmLocaleKey
+}> = [
+  { value: 'authored', labelKey: 'board.dir.authored' },
+  { value: 'addressed', labelKey: 'board.dir.addressed' },
+  { value: 'either', labelKey: 'board.dir.either' },
+]
+
 export interface SwarmBoardControlsProps {
   readonly channels: readonly string[]
   readonly authors: readonly string[]
@@ -26,6 +36,7 @@ export interface SwarmBoardControlsProps {
   readonly hasCheckpointPosts: boolean
   readonly channelFilter: BoardChannelFilter
   readonly quickFilter: BoardQuickFilter
+  readonly memberDirection: BoardSearchDirection
   readonly searchQuery: string
   readonly follow: boolean
   readonly t: Translate<SwarmLocaleKey>
@@ -33,6 +44,8 @@ export interface SwarmBoardControlsProps {
   readonly onSearchQueryChange: (next: string) => void
   readonly onToggleFollow: () => void
   readonly onToggleQuickFilter: (next: BoardQuickFilter) => void
+  readonly onMemberDirectionChange: (next: BoardSearchDirection) => void
+  readonly onClearFilters: () => void
 }
 
 export const SwarmBoardControls = memo(function SwarmBoardControls({
@@ -42,6 +55,7 @@ export const SwarmBoardControls = memo(function SwarmBoardControls({
   hasCheckpointPosts,
   channelFilter,
   quickFilter,
+  memberDirection,
   searchQuery,
   follow,
   t,
@@ -49,10 +63,14 @@ export const SwarmBoardControls = memo(function SwarmBoardControls({
   onSearchQueryChange,
   onToggleFollow,
   onToggleQuickFilter,
+  onMemberDirectionChange,
+  onClearFilters,
 }: SwarmBoardControlsProps) {
   const visibleQuickFilterPresets = hasCheckpointPosts
     ? QUICK_FILTER_PRESETS
     : QUICK_FILTER_PRESETS.filter((preset) => preset.key !== 'checkpoint')
+  const hasActiveFilter =
+    channelFilter.kind !== 'all' || quickFilter.kind !== 'all' || searchQuery.trim().length > 0
 
   return (
     <div
@@ -149,6 +167,39 @@ export const SwarmBoardControls = memo(function SwarmBoardControls({
               </button>
             )
           })}
+        </div>
+      ) : null}
+
+      {quickFilter.kind === 'agent' || hasActiveFilter ? (
+        <div className={cx(primitives['rowWrap'], css['directionBar'])}>
+          {quickFilter.kind === 'agent' ? (
+            <fieldset aria-label={t('board.dir.label')} className={css['directionGroup']}>
+              {DIRECTION_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  aria-pressed={memberDirection === opt.value}
+                  className={cx(
+                    primitives['pill'],
+                    primitives['focusRingInset'],
+                    css['filterChip'],
+                  )}
+                  onClick={() => onMemberDirectionChange(opt.value)}
+                >
+                  {t(opt.labelKey)}
+                </button>
+              ))}
+            </fieldset>
+          ) : null}
+          {hasActiveFilter ? (
+            <button
+              type="button"
+              className={cx(primitives['pill'], primitives['focusRingInset'], css['clearButton'])}
+              onClick={onClearFilters}
+            >
+              {t('board.clearFilters')}
+            </button>
+          ) : null}
         </div>
       ) : null}
     </div>

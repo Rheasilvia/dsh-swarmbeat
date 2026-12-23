@@ -34,6 +34,7 @@ export interface BoardMessagesResponse {
   readonly tail_from_seq: number
   readonly trimmed: boolean
   readonly note?: string | null
+  readonly incomplete_history?: boolean
 }
 
 export type BoardOverviewResponse =
@@ -276,6 +277,7 @@ export const BoardMessagesResponseSchema: z.ZodType<BoardMessagesResponse> = z
     tail_from_seq: z.number(),
     trimmed: z.boolean(),
     note: z.string().nullable().optional(),
+    incomplete_history: z.boolean().optional(),
   })
   .transform((value): BoardMessagesResponse => ({
     messages: value.messages,
@@ -283,6 +285,9 @@ export const BoardMessagesResponseSchema: z.ZodType<BoardMessagesResponse> = z
     tail_from_seq: value.tail_from_seq,
     trimmed: value.trimmed,
     ...(value.note !== undefined ? { note: value.note } : {}),
+    ...(value.incomplete_history !== undefined
+      ? { incomplete_history: value.incomplete_history }
+      : {}),
   }))
 
 export const BoardOverviewResponseSchema: z.ZodType<BoardOverviewResponse> = z.discriminatedUnion(

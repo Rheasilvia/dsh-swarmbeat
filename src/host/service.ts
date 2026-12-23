@@ -2,7 +2,6 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import {
   isSwarmRegisteredCommand,
   SWARM_PRIMARY_COMMAND,
@@ -10,7 +9,7 @@ import {
   SWARM_SETTINGS_SUBCOMMAND,
   type SwarmRegisteredCommand,
 } from '@shared'
-import { readPersistedSwarmStatus, type Board } from '@host/board'
+import { isBoardStorageError, readPersistedSwarmStatus, type Board } from '@host/board'
 import type { SwarmOrchestrator } from '@host/swarm'
 import { ColdBoardCache } from './cold-board-cache.ts'
 import {
@@ -19,25 +18,18 @@ import {
   type SwarmPluginConfig,
   type SwarmPluginConfigSource,
 } from './config.ts'
-import { lookupOptionalService, readAgentWorkingDirectory } from './dsh-compat.ts'
+import { lookupOptionalService } from './dsh-compat.ts'
 import { registerSwarmHttpRoutes, type SwarmLookupProvider } from './http-api.ts'
 import { registerSwarmProjection } from './projection.ts'
 import {
   assertUnmountedMemberResumeAllowed,
+  enqueueCoordinatorGoal,
+  findLiveAgentWorkspaceRoot,
+  isRootAgentSession,
   isSafeSwarmId,
   mountSwarmEntry,
   type SwarmEntry,
 } from './swarm-mount.ts'
-
-function findLiveAgentWorkspaceRoot(ctx: Context, swarmId: string): string | undefined {
-  const agents = lookupOptionalService(ctx, 'agents')
-  const agent =
-    agents !== undefined && typeof agents.list === 'function'
-      ? agents.list().find((candidate) => candidate.id === swarmId)
-      : undefined
-  if (agent === undefined) return undefined
-  return readAgentWorkingDirectory(ctx, agent, { fallbackToHeaderCwd: true })
-}
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -128,11 +120,16 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
       return null
     }
     const fallbackWorkspaceRoot = findLiveAgentWorkspaceRoot(this.ctx, trimmed)
-    return this.coldBoardCache.getOrLoad({
-      dir,
-      swarmId: trimmed,
-      ...(fallbackWorkspaceRoot !== undefined ? { fallbackWorkspaceRoot } : {}),
-    })
+    try {
+      return this.coldBoardCache.getOrLoad({
+        dir,
+        swarmId: trimmed,
+        ...(fallbackWorkspaceRoot !== undefined ? { fallbackWorkspaceRoot } : {}),
+      })
+    } catch (error) {
+      if (isBoardStorageError(error)) this.coldBoardCache.delete(dir)
+      throw error
+    }
   }
 
   onBoardActivation(swarmId: string, listener: (live: Board) => void): () => void {
@@ -204,7 +201,7 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
       if (entry === null) {
         throw new Error('SwarmBeat root session is no longer active.')
       }
-      this.enqueueCoordinatorGoal(rootAgent, rawGoal, commandName)
+      enqueueCoordinatorGoal(rootAgent, rawGoal, commandName)
       return { swarmId: entry.orchestrator.swarmId, orchestrator: entry.orchestrator }
     } finally {
       if (this.activations.get(sessionId) === activation) this.activations.delete(sessionId)
@@ -244,9 +241,12 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
           }
         }
         const dir = resolveSwarmRootDir(this.pluginConfigSource, sessionId)
-        if (readPersistedSwarmStatus(dir) !== 'unfinished') {
+        const persisted = readPersistedSwarmStatus(dir)
+        if (persisted === 'corrupt') {
+          this.warnAutoRehydrate(sessionId, new Error('corrupt board metadata; mount skipped'))
           return
         }
+        if (persisted !== 'unfinished') return
         const inFlight = this.activations.get(sessionId)
         const joinedOther = inFlight !== undefined && inFlight !== activation
         if (joinedOther) {
@@ -294,9 +294,7 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
         if (existing.rootAgent !== rootAgent) {
           this.disposeSwarmForRoot(rootAgent.id)
         } else if (existing.orchestrator.board.finished || existing.orchestrator.isFinishing()) {
-          if (options.autoRehydrate === true) {
-            return existing
-          }
+          if (options.autoRehydrate === true) return existing
           const model = rootAgent.model.current()?.model
           try {
             await existing.orchestrator.reopen(model !== undefined ? { model } : {})
@@ -308,9 +306,7 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
             return null
           }
           return existing
-        } else {
-          return existing
-        }
+        } else return existing
       }
     }
 
@@ -355,27 +351,7 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
   }
 
   private isRootSession(agent: Agent): boolean {
-    if (this.knownChildSessions.has(agent.id)) return false
-    const header = agent.session.header as {
-      readonly origin?: string
-      readonly parentSession?: string
-    }
-    return header.origin === undefined && header.parentSession === undefined
-  }
-
-  private enqueueCoordinatorGoal(
-    rootAgent: Agent,
-    rawGoal: string,
-    commandName: SwarmRegisteredCommand,
-  ): void {
-    const trimmed = rawGoal.trim()
-    if (trimmed.length === 0) return
-    rootAgent.followup(
-      createUserMessage({
-        content: [{ type: 'text', text: `/${commandName} ${trimmed}` }],
-        source: { kind: 'user' },
-      }),
-    )
+    return isRootAgentSession(this.knownChildSessions, agent)
   }
 
   private cleanupAll(): void {

@@ -7,7 +7,7 @@ import {
   useRef,
   useState,
 } from 'react'
-import type { SwarmMemberView } from '@shared'
+import type { BoardSearchDirection, SwarmMemberView } from '@shared'
 import type { SessionTokenUsageSnapshot } from '@client/domain/token-usage'
 import type { BoardSyncState, BoardTabRequest, SwarmBoardViewTab } from '@client/state/board-sync'
 import {
@@ -217,6 +217,9 @@ export function useBoardController({
         dispatch({ type: 'setChannelFilter', channel }),
       toggleQuickFilter: (quick: BoardQuickFilter) =>
         dispatch({ type: 'toggleQuickFilter', quick }),
+      setMemberDirection: (direction: BoardSearchDirection) =>
+        dispatch({ type: 'setMemberDirection', direction }),
+      clearFilters: () => dispatch({ type: 'clearFilters' }),
       setSearchQuery: (query: string) => dispatch({ type: 'setSearchQuery', query }),
       toggleExpandedSeq: (seq: number) => dispatch({ type: 'toggleExpandedSeq', seq }),
       toggleMilestonesSection: () =>
@@ -322,6 +325,7 @@ export function useBoardController({
       latestPostByAgent,
       channelFilter: viewState.channelFilter,
       quickFilter: effectiveQuickFilter,
+      memberDirection: viewState.memberDirection,
       searchQuery: viewState.searchQuery,
       follow,
       highlightedSeq: viewState.highlightedSeq,
@@ -351,6 +355,7 @@ export function useBoardController({
       viewState.channelFilter,
       viewState.expandedSeqs,
       viewState.highlightedSeq,
+      viewState.memberDirection,
       viewState.searchQuery,
       viewState.stageBrowserOpenRequestNonce,
       viewState.stageBrowserOverride,

@@ -89,7 +89,85 @@
 
 @media (prefers-reduced-motion: reduce) {
   .postCard,
-  .expandToggle {
+  .expandToggle,
+  .deliveryToggle {
     transition: none;
   }
+}
+
+.postTargets {
+  font-size: 11px;
+  color: var(--swarm-label-3);
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.deliveryToggle {
+  padding: 1px 7px;
+  min-height: 20px;
+  border: 1px solid var(--swarm-border-1);
+  background: transparent;
+  color: var(--swarm-label-3);
+  font-size: 10.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition-property: background-color, color, border-color;
+  transition-duration: 150ms;
+  transition-timing-function: ease-out;
+}
+
+.deliveryToggle:hover,
+.deliveryToggle[aria-expanded='true'] {
+  background: var(--swarm-accent-bg);
+  border-color: var(--swarm-accent);
+  color: var(--swarm-accent);
+}
+
+.deliveryDrawer {
+  gap: 5px;
+  margin-top: 2px;
+  padding: 8px 10px;
+  border-radius: var(--swarm-radius-md);
+  border: 1px solid var(--swarm-border-1);
+  background: var(--swarm-surface-platform);
+  font-size: 11.5px;
+  color: var(--swarm-label-2);
+}
+
+.deliveryRow {
+  gap: 6px;
+}
+
+.deliveryLabel {
+  color: var(--swarm-label-3);
+  font-size: 11px;
+}
+
+.deliveryBadge {
+  padding: 1px 6px;
+  font-size: 10.5px;
+  background: var(--swarm-surface-1);
+  color: var(--swarm-label-2);
+}
+
+.deliveryBadge[data-status='admitted'] {
+  color: var(--swarm-success);
+}
+
+.deliveryBadge[data-status='failed'] {
+  color: var(--swarm-danger);
+}
+
+.deliveryBadgeWarn {
+  padding: 1px 6px;
+  font-size: 10.5px;
+  color: var(--swarm-warn);
+  background: var(--swarm-surface-1);
+}
+
+.deliveryReason {
+  color: var(--swarm-label-3);
+  font-size: 11px;
 }

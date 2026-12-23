@@ -151,7 +151,44 @@
   .channelSelect,
   .searchInput,
   .followButton,
-  .filterChip {
+  .filterChip,
+  .clearButton {
     transition: none;
   }
+}
+
+.directionBar {
+  gap: 8px;
+  justify-content: space-between;
+}
+
+.directionGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin: 0;
+  padding: 2px;
+  border: 0;
+  min-inline-size: 0;
+  border-radius: var(--swarm-radius-md);
+  background: var(--swarm-surface-platform);
+}
+
+.clearButton {
+  height: 22px;
+  min-height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--swarm-border-1);
+  background: transparent;
+  color: var(--swarm-label-2);
+  font-size: 11px;
+  cursor: pointer;
+  transition-property: background-color, color;
+  transition-duration: 150ms;
+  transition-timing-function: ease-out;
+}
+
+.clearButton:hover {
+  background: var(--swarm-hover);
+  color: var(--swarm-label-1);
 }

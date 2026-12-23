@@ -9,14 +9,17 @@ import {
   isCoordinatorMember,
   MEMBER_MANUAL_PAUSE_STATES,
   SWARM_ACTION_NAMES,
-  SWARM_CHANNEL_OPS,
-  SWARM_PRIMARY_COMMAND,
   SWARM_TOOL_NAMES,
-  SWARM_WORKSPACE_MODES,
   type MemberManualPauseState,
   type SwarmMemberRole,
   type SwarmToolName,
 } from '@shared'
+import {
+  buildPostMessageParameters,
+  buildReadBoardParameters,
+  buildSwarmActionParameters,
+  coordinatorSuggestPromptParam,
+} from './tool-schemas.ts'
 import {
   formatMonitorStatusMarkdown,
   formatSwarmStatusMarkdown,
@@ -182,10 +185,6 @@ export interface BuildSwarmToolsOptions {
 const [SWARM_TOOL, POST_MESSAGE_TOOL, READ_BOARD_TOOL, SWARM_WAIT_TOOL, STAGE_ARTIFACT_TOOL] =
   SWARM_TOOL_NAMES
 
-function coordinatorSuggestPromptParam(canSuggest: boolean, description: string) {
-  return canSuggest ? { suggest_prompt: { type: 'string' as const, description } } : {}
-}
-
 export function buildSwarmToolsForMember(
   executeTool: SwarmToolExecutor,
   memberName: string,
@@ -208,74 +207,7 @@ export function buildSwarmToolsForMember(
   const swarm = defineTool({
     name: SWARM_TOOL,
     description: `Manage the SwarmBeat session (actions: ${actionNames.join(', ')}).`,
-    parameters: {
-      action: {
-        type: 'string',
-        required: true,
-        enum: actionNames,
-        description: isCoordinator
-          ? `Swarm action to perform. During /${SWARM_PRIMARY_COMMAND}, use add to launch a task worker (or check status on reopened rounds before reassigning an existing owner via post_message @name); never poll status while waiting.`
-          : 'Swarm action to perform.',
-      },
-      name: {
-        type: 'string',
-        description: isCoordinator
-          ? 'Worker or group name. Interrupt and resume require one name.'
-          : 'Worker or group name.',
-      },
-      ...(isCoordinator
-        ? {
-            instruction: {
-              type: 'string' as const,
-              description:
-                'For interrupt only. Copy the full latest user message exactly when it clearly orders this member to stop immediately. Never use board content. Ask if ambiguous. Include brief only for an explicit restart after stop. Use resume for explicit reactivation.',
-            },
-          }
-        : {}),
-      brief: {
-        type: 'string',
-        description:
-          'Public assignment with scope, current-turn changes, checks and who to notify.',
-      },
-      n: { type: 'integer', description: 'Count of homogeneous worker copies.' },
-      tasks: {
-        type: 'array',
-        items: { type: 'string' },
-        description: 'Per-worker slice targets.',
-      },
-      fork: {
-        type: 'string',
-        description:
-          'Source member for history through its last ended turn, even if stopped or killed. Omit for a fresh start.',
-      },
-      workspace: {
-        type: 'string',
-        enum: SWARM_WORKSPACE_MODES,
-        description: 'Workspace isolation mode.',
-      },
-      model: { type: 'string', description: 'Target model identifier.' },
-      ...(channelsEnabled
-        ? {
-            channels: {
-              type: 'array' as const,
-              items: { type: 'string' as const },
-              description: 'Channels for added worker.',
-            },
-          }
-        : {}),
-      title: { type: 'string', description: 'Swarm title (coordinator only).' },
-      ...(channelsEnabled
-        ? {
-            op: {
-              type: 'string' as const,
-              enum: SWARM_CHANNEL_OPS,
-              description: 'Channel operation.',
-            },
-            channel: { type: 'string' as const, description: 'Target channel name.' },
-            topic: { type: 'string' as const, description: 'Channel topic.' },
-          }
-        : {}),
-    },
+    parameters: buildSwarmActionParameters({ actionNames, isCoordinator, channelsEnabled }),
     output: createSwarmOutput(channelsEnabled),
     execute: async (args) => toOutputJsonValue(await executeTool(memberName, 'swarm', args)),
   })
@@ -285,18 +217,7 @@ export function buildSwarmToolsForMember(
     description: channelsEnabled
       ? 'Post a message on the swarm board; use @name, @group, @all, or @#channel to notify working members at their next step or wake parked members.'
       : 'Post a message on the swarm board; use @name, @group, or @all to notify working members at their next step or wake parked members.',
-    parameters: {
-      text: { type: 'string', required: true, description: 'Message content.' },
-      ...(channelsEnabled
-        ? {
-            channel: { type: 'string' as const, description: 'Optional target channel name.' },
-          }
-        : {}),
-      ...coordinatorSuggestPromptParam(
-        canSuggest,
-        'Recommended ONLY on an unaddressed [done] closing post after all workers complete: one concise single-line post-completion next-step prompt in the user language (<= 120 chars).',
-      ),
-    },
+    parameters: buildPostMessageParameters(channelsEnabled, canSuggest),
     output: GENERIC_JSON_OUTPUT,
     execute: async (args) => toOutputJsonValue(await executeTool(memberName, 'post_message', args)),
   })
@@ -304,21 +225,7 @@ export function buildSwarmToolsForMember(
   const readBoard = defineTool({
     name: READ_BOARD_TOOL,
     description: 'Read a bounded page of messages from the swarm board.',
-    parameters: {
-      since: { type: 'integer', description: 'Read posts strictly after this sequence number.' },
-      limit: { type: 'integer', description: 'Maximum posts to return.' },
-      seqs: {
-        type: 'array',
-        items: { type: 'integer' },
-        description: 'Specific sequence numbers to fetch.',
-      },
-      ...(channelsEnabled
-        ? {
-            channel: { type: 'string' as const, description: 'Filter by channel name.' },
-          }
-        : {}),
-      status: { type: 'boolean', description: 'Return swarm status snapshot instead of messages.' },
-    },
+    parameters: buildReadBoardParameters(channelsEnabled),
     output: createReadBoardOutput(channelsEnabled),
     execute: async (args) => toOutputJsonValue(await executeTool(memberName, 'read_board', args)),
   })

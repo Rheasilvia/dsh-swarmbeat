@@ -2,6 +2,7 @@ import { z } from 'zod'
 import {
   SWARM_ACTION_NAMES,
   SWARM_CHANNEL_OPS,
+  SWARM_POST_KINDS,
   SWARM_WORKSPACE_MODES,
   type SwarmChannelOp,
 } from '@shared'
@@ -19,6 +20,10 @@ export const PostMessageArgsSchema = z.object({
     z.string().nullable().optional(),
   ),
   suggest_prompt: z.string().nullable().optional(),
+  request_id: optionalNonEmptyString,
+  kind: z.enum(SWARM_POST_KINDS).optional(),
+  task_id: optionalNonEmptyString,
+  thread_id: optionalNonEmptyString,
 })
 
 export const ReadBoardArgsSchema = z.object({
@@ -30,6 +35,13 @@ export const ReadBoardArgsSchema = z.object({
     (value) => (typeof value === 'string' && value.length === 0 ? null : value),
     z.string().nullable().optional(),
   ),
+  member: optionalNonEmptyString,
+  direction: z.enum(['authored', 'addressed', 'either']).optional(),
+  kind: z.enum(SWARM_POST_KINDS).optional(),
+  task_id: optionalNonEmptyString,
+  thread_id: optionalNonEmptyString,
+  query: optionalNonEmptyString,
+  include_delivery: z.boolean().optional(),
 })
 
 export const SwarmWaitArgsSchema = z.object({

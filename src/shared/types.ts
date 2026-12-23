@@ -4,12 +4,17 @@ import type {
   STAGE_ARTIFACT_SOURCES,
   SWARM_ACTION_NAMES,
   SWARM_ADD_ERROR_CODES,
+  SWARM_ADDABLE_ROLES,
   SWARM_CHANNEL_OPS,
   SWARM_DISPLAY_COMMANDS,
+  SWARM_MEMBER_DUTIES,
   SWARM_MEMBER_PHASES,
   SWARM_MEMBER_ROLES,
   SWARM_MEMBER_STATES,
+  SWARM_MONITOR_MODES,
+  SWARM_POST_KINDS,
   SWARM_PROMPT_VARIANTS,
+  SWARM_PUBLIC_ROLES,
   SWARM_REGISTERED_COMMANDS,
   SWARM_TOOL_NAMES,
   SWARM_WAKE_MODES,
@@ -17,6 +22,12 @@ import type {
 } from './constants.ts'
 
 export type SwarmMemberRole = (typeof SWARM_MEMBER_ROLES)[number]
+export type SwarmPublicRole = (typeof SWARM_PUBLIC_ROLES)[number]
+export type SwarmAddableRole = (typeof SWARM_ADDABLE_ROLES)[number]
+export type SwarmMemberDuty = (typeof SWARM_MEMBER_DUTIES)[number]
+export type MemberConfinementState = 'verified' | 'unverified'
+export type BoardPostKind = (typeof SWARM_POST_KINDS)[number]
+export type SwarmMonitorMode = (typeof SWARM_MONITOR_MODES)[number]
 export type SwarmMemberState = (typeof SWARM_MEMBER_STATES)[number]
 export type SwarmMemberPhase = (typeof SWARM_MEMBER_PHASES)[number]
 export type SwarmWakeMode = (typeof SWARM_WAKE_MODES)[number]
@@ -90,15 +101,31 @@ export interface RuntimeMemberRecord {
   readonly dsh_session_id?: string
   readonly dsh_last_turn_end?: number
   readonly board_tools_unlock_pending?: boolean
+  readonly duty?: SwarmMemberDuty
+  readonly public_role?: SwarmPublicRole
+  readonly confinement?: MemberConfinementState
+  readonly legacy_role_origin?: 'verifier'
+  readonly retired?: boolean
+  readonly retired_at?: string
+  readonly retired_seq?: number
 }
 
 export interface RuntimeStateFile {
+  readonly format_version?: number
   readonly swarm_id: string
   readonly workspace_root?: string
   readonly created_at: string
   readonly finished: boolean
   readonly members: Readonly<Record<string, RuntimeMemberRecord>>
   readonly prompt_suggestion?: SwarmPromptSuggestionView | null
+  readonly monitor_mode?: SwarmMonitorMode
+  readonly monitor_threshold_ms?: number
+  readonly stall_alert?: {
+    readonly incident_key: string
+    readonly since_iso: string
+    readonly board_seq: number
+    readonly reason: string
+  } | null
 }
 
 export interface SwarmMemberRecord extends NativeMemberRecord, RuntimeMemberRecord {
@@ -112,6 +139,11 @@ export interface BoardPostRecord {
   readonly text: string
   readonly time: string
   readonly channel?: string
+  readonly request_id?: string
+  readonly request_hash?: string
+  readonly kind?: BoardPostKind
+  readonly task_id?: string
+  readonly thread_id?: string
 }
 
 export type BoardControlOperation =
@@ -141,6 +173,30 @@ export interface BoardControlRecord {
 
 export type BoardRecord = BoardPostRecord | BoardControlRecord
 
+export type DeliveryOutcomeStatus =
+  'unknown_target' | 'suppressed' | 'queued' | 'admitted' | 'failed' | 'unknown'
+
+export type RecipientReadStatus = 'read' | 'unread' | 'unknown'
+
+export interface RecipientDeliveryReceipt {
+  readonly recipient: string
+  readonly status: DeliveryOutcomeStatus
+  readonly read_status: RecipientReadStatus
+  readonly path?: 'wake' | 'in_turn' | 'brief'
+  readonly reason?: string
+  readonly updated_at?: string
+}
+
+export interface PostDeliveryDetail {
+  readonly seq: number
+  readonly legacy: boolean
+  readonly unresolved: readonly string[]
+  readonly recipients: readonly RecipientDeliveryReceipt[]
+  readonly warnings: readonly string[]
+}
+
+export type BoardSearchDirection = 'authored' | 'addressed' | 'either'
+
 export interface DecoratedBoardMessage {
   readonly seq: number
   readonly agent: string
@@ -151,6 +207,10 @@ export interface DecoratedBoardMessage {
   readonly all?: true
   readonly channel_mentions?: readonly string[]
   readonly via_channel?: readonly string[]
+  readonly kind?: BoardPostKind
+  readonly task_id?: string
+  readonly thread_id?: string
+  readonly targeting_incomplete?: boolean
 }
 
 export interface SwarmChannelInfo {

@@ -68,8 +68,15 @@ export function recordAdmittedMentions(board: Board, name: string, seqs: readonl
   const covered = new Set(member.notified_seqs)
   const before = covered.size
   for (const seq of seqs) {
-    if (seq > member.last_read_seq && seq <= board.head && Number.isSafeInteger(seq))
+    if (seq > member.last_read_seq && seq <= board.head && Number.isSafeInteger(seq)) {
       covered.add(seq)
+      board.recordDeliveryOutcome({
+        seq,
+        recipient: name,
+        status: 'admitted',
+        path: 'in_turn',
+      })
+    }
   }
   if (covered.size !== before) board.updateMemberMetadata(name, { notified_seqs: [...covered] })
 }

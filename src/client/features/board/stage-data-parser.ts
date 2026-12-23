@@ -1,4 +1,3 @@
-import Papa from 'papaparse'
 import { readBoundedStreamBytes } from './stage-sandbox-templates.ts'
 
 export const MAX_STAGE_TEXT_PREVIEW_BYTES = 512 * 1024
@@ -80,19 +79,65 @@ export async function readBoundedTextPreview(
   }
 }
 
+function parseDelimitedRows(source: string, delimiter: ',' | '\t'): string[][] {
+  const rows: string[][] = []
+  let row: string[] = []
+  let cell = ''
+  let inQuotes = false
+  let hasContent = false
+  const len = source.length
+  const pushRow = (): void => {
+    row.push(cell)
+    cell = ''
+    if (hasContent || row.some((entry) => entry.trim().length > 0)) {
+      rows.push(row)
+    }
+    row = []
+    hasContent = false
+  }
+  for (let i = 0; i < len; i += 1) {
+    const ch = source[i]!
+    if (inQuotes) {
+      if (ch === '"') {
+        if (source[i + 1] === '"') {
+          cell += '"'
+          hasContent = true
+          i += 1
+        } else {
+          inQuotes = false
+        }
+      } else {
+        cell += ch
+        if (ch.trim().length > 0) hasContent = true
+      }
+      continue
+    }
+    if (ch === '"' && cell.length === 0) {
+      inQuotes = true
+    } else if (ch === delimiter) {
+      row.push(cell)
+      cell = ''
+    } else if (ch === '\r') {
+      if (source[i + 1] === '\n') i += 1
+      pushRow()
+    } else if (ch === '\n') {
+      pushRow()
+    } else {
+      cell += ch
+      if (ch.trim().length > 0) hasContent = true
+    }
+  }
+  if (cell.length > 0 || row.length > 0) pushRow()
+  return rows
+}
+
 export function parseDelimitedTable(
   text: string,
   delimiter: ',' | '\t',
   maxRows = MAX_CSV_PREVIEW_ROWS,
 ): DelimitedTablePreview {
   const source = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text
-  const parsed = Papa.parse<string[]>(source, {
-    delimiter,
-    skipEmptyLines: 'greedy',
-    download: false,
-    worker: false,
-  })
-  const records = parsed.data
+  const records = parseDelimitedRows(source, delimiter)
   const header = records[0]
   if (header === undefined) {
     return { headers: [], rows: [], totalRows: 0, truncated: false }

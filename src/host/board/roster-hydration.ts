@@ -108,6 +108,15 @@ export function pickRuntimeMember(member: MutableMemberRecord): RuntimeMemberRec
       ? { dsh_last_turn_end: member.dsh_last_turn_end }
       : {}),
     ...(member.board_tools_unlock_pending === true ? { board_tools_unlock_pending: true } : {}),
+    ...(member.duty !== undefined ? { duty: member.duty } : {}),
+    ...(member.public_role !== undefined ? { public_role: member.public_role } : {}),
+    ...(member.confinement !== undefined ? { confinement: member.confinement } : {}),
+    ...(member.legacy_role_origin !== undefined
+      ? { legacy_role_origin: member.legacy_role_origin }
+      : {}),
+    ...(member.retired === true ? { retired: true } : {}),
+    ...(member.retired_at !== undefined ? { retired_at: member.retired_at } : {}),
+    ...(member.retired_seq !== undefined ? { retired_seq: member.retired_seq } : {}),
   }
 }
 
@@ -176,6 +185,15 @@ export function hydrateMembersMap(
         ? { dsh_last_turn_end: Number.isSafeInteger(turnEnd) && turnEnd >= 0 ? turnEnd : -1 }
         : {}),
       ...(rt?.board_tools_unlock_pending === true ? { board_tools_unlock_pending: true } : {}),
+      ...(rt?.duty !== undefined ? { duty: rt.duty } : {}),
+      ...(rt?.public_role !== undefined ? { public_role: rt.public_role } : {}),
+      ...(rt?.confinement !== undefined ? { confinement: rt.confinement } : {}),
+      ...(rt?.legacy_role_origin !== undefined
+        ? { legacy_role_origin: rt.legacy_role_origin }
+        : {}),
+      ...(rt?.retired === true ? { retired: true } : {}),
+      ...(rt?.retired_at !== undefined ? { retired_at: rt.retired_at } : {}),
+      ...(rt?.retired_seq !== undefined ? { retired_seq: rt.retired_seq } : {}),
     })
   }
 }

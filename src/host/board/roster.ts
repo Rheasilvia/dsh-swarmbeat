@@ -1,3 +1,4 @@
+import { dirname } from 'node:path'
 import {
   applyMemberLifecycleTransition,
   parseCanonicalMemberRole,
@@ -13,7 +14,8 @@ import {
   type SwarmPromptSuggestionView,
 } from '@shared'
 import { writeJsonAtomic } from '@host/platform'
-import { nowIso, readJson } from './fs-store.ts'
+import { nowIso } from './fs-store.ts'
+import { loadValidatedBoardMetadata } from './metadata-validation.ts'
 import { recoverRosterOnMount, type MountRecoveryReport } from './recovery.ts'
 import { hydrateMembersMap, pickNativeMember, pickRuntimeMember } from './roster-hydration.ts'
 import {
@@ -45,13 +47,15 @@ export class BoardRoster {
     this.runtimeFile = options.runtimeFile
     this.onChange = options.onChange
 
-    const diskRoster = readJson<NativeMembersFile>(options.membersFile, { title: '', members: {} })
-    const diskRuntime = readJson<RuntimeStateFile>(options.runtimeFile, {
-      swarm_id: options.swarmId,
-      created_at: nowIso(),
-      finished: false,
-      members: {},
+    const metadata = loadValidatedBoardMetadata({
+      dir: dirname(options.membersFile),
+      membersFile: options.membersFile,
+      runtimeFile: options.runtimeFile,
+      swarmId: options.swarmId,
+      defaultCreatedAt: nowIso(),
     })
+    const diskRoster = metadata.roster
+    const diskRuntime = metadata.runtime
 
     this.titleValue = diskRoster.title
     this.createdAt = diskRuntime.created_at

@@ -96,6 +96,7 @@ it('retains native fields and steps across old and current runtime records', () 
   }
   delete runtime.members['arm']?.step_count
   writeFileSync(board.runtimeFile, JSON.stringify(runtime))
+  board.close()
   const recovered = new Board({ dir, workspaceRoot })
   recovered.setTitle('reopened')
   recovered.close()
@@ -123,6 +124,7 @@ it('keeps the last publisher and title across passive updates, reconnect and exp
     revision: 2,
     source: 'refresh',
   })
+  board.close()
   const again = new Board({ dir, workspaceRoot })
   expect(again.stageSnapshot().artifacts[0]).toMatchObject({
     member: 'head',

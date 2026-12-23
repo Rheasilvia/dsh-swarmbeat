@@ -1,6 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { buildRestartRecoveryNotice } from '@shared'
+import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { buildRestartRecoveryNotice, type SwarmRegisteredCommand } from '@shared'
 import {
   createBlockedSwarmMemberResumeError,
   DshAgentAdapter,
@@ -213,6 +214,40 @@ function createSwarmRuntimeBridge(orchestrator: SwarmOrchestrator): DshAdapterRu
     executeTool: (memberName, toolName, rawArgs) =>
       orchestrator.executeTool(memberName, toolName, rawArgs),
   }
+}
+
+export function findLiveAgentWorkspaceRoot(ctx: Context, swarmId: string): string | undefined {
+  const agents = lookupOptionalService(ctx, 'agents')
+  const agent =
+    agents !== undefined && typeof agents.list === 'function'
+      ? agents.list().find((candidate) => candidate.id === swarmId)
+      : undefined
+  if (agent === undefined) return undefined
+  return readAgentWorkingDirectory(ctx, agent, { fallbackToHeaderCwd: true })
+}
+
+export function isRootAgentSession(knownChildSessions: ReadonlySet<string>, agent: Agent): boolean {
+  if (knownChildSessions.has(agent.id)) return false
+  const header = agent.session.header as {
+    readonly origin?: string
+    readonly parentSession?: string
+  }
+  return header.origin === undefined && header.parentSession === undefined
+}
+
+export function enqueueCoordinatorGoal(
+  rootAgent: Agent,
+  rawGoal: string,
+  commandName: SwarmRegisteredCommand,
+): void {
+  const trimmed = rawGoal.trim()
+  if (trimmed.length === 0) return
+  rootAgent.followup(
+    createUserMessage({
+      content: [{ type: 'text', text: `/${commandName} ${trimmed}` }],
+      source: { kind: 'user' },
+    }),
+  )
 }
 
 function resolveWorkspaceRoot(ctx: Context, agent: Agent): string {

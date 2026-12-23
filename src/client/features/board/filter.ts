@@ -1,4 +1,10 @@
-import type { DecoratedBoardMessage, SwarmMemberView, SwarmProjectionSnapshot } from '@shared'
+import {
+  matchGroupMembers,
+  type BoardSearchDirection,
+  type DecoratedBoardMessage,
+  type SwarmMemberView,
+  type SwarmProjectionSnapshot,
+} from '@shared'
 import { extractLeadingBoardStatusTag } from '@client/domain/board-wake-parser'
 import {
   colorForBoardAgent,
@@ -36,6 +42,8 @@ export interface BoardMessageFilterCriteria {
   readonly channel: BoardChannelFilter
   readonly quick: BoardQuickFilter
   readonly query: string
+  readonly memberDirection?: BoardSearchDirection
+  readonly rosterNames?: readonly string[]
 }
 
 export function isQuickFilterEqual(left: BoardQuickFilter, right: BoardQuickFilter): boolean {
@@ -126,6 +134,8 @@ export function filterBoardMessages(
   const needle = criteria.query.trim().toLowerCase()
   const targetAgentLower =
     criteria.quick.kind === 'agent' ? criteria.quick.agent.toLowerCase() : null
+  const direction: BoardSearchDirection = criteria.memberDirection ?? 'authored'
+  const roster = criteria.rosterNames ?? []
 
   return annotated.filter((item) => {
     if (criteria.channel.kind === 'channel' && item.message.channel !== criteria.channel.channel) {
@@ -144,8 +154,26 @@ export function filterBoardMessages(
     if (criteria.quick.kind === 'done' && item.statusTag !== '[done]') {
       return false
     }
-    if (targetAgentLower !== null && item.lowerAgent !== targetAgentLower) {
-      return false
+    if (targetAgentLower !== null) {
+      const isAuthor = item.lowerAgent === targetAgentLower
+      if (direction === 'authored') {
+        if (!isAuthor) return false
+      } else {
+        const msg = item.message
+        const direct =
+          msg.mentions.some((m) => {
+            const lm = m.toLowerCase()
+            if (lm === targetAgentLower) return true
+            return (
+              roster.length > 0 &&
+              matchGroupMembers(lm, roster).some((g) => g.toLowerCase() === targetAgentLower)
+            )
+          }) ||
+          (msg.via_channel?.some((m) => m.toLowerCase() === targetAgentLower) ?? false) ||
+          (msg.all === true && !isAuthor)
+        if (direction === 'addressed' && !direct) return false
+        if (direction === 'either' && !isAuthor && !direct) return false
+      }
     }
     if (needle.length === 0) return true
     return (

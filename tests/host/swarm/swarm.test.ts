@@ -3109,7 +3109,12 @@ describe('swarm package', () => {
       'post-add api post',
     ])
 
-    const reloaded = new Board({ dir: swarmDir, swarmId: 's-init-channels', workspaceRoot: root })
+    const reloaded = new Board({
+      dir: swarmDir,
+      swarmId: 's-init-channels',
+      workspaceRoot: root,
+      readOnly: true,
+    })
     expect(reloaded.member('alpha')?.channels).toEqual(['api', 'web'])
     expect(reloaded.visibleTo('alpha').map((msg) => msg.text)).toEqual([
       '@alpha build api and web',
@@ -3145,6 +3150,7 @@ describe('swarm package', () => {
       dir: swarmDir,
       swarmId: 's-init-channels',
       workspaceRoot: root,
+      readOnly: true,
     })
     expect(reloadedAfterBatch.member('helper')?.channels).toEqual(['api', 'web'])
     expect(reloadedAfterBatch.member('pool-1')?.channels).toEqual(['api'])

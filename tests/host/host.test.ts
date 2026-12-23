@@ -2362,8 +2362,8 @@ describe('host package', () => {
       expect(session.restrictions).toHaveLength(1)
       expect(session.followups).toMatchObject([{ content: [{ text: '/beat retry' }] }])
       expect(board().finished).toBe(false)
-      expect(board().posts().slice(head)).toMatchObject([
-        { seq: head + 1, text: '[reopened] Starting a new swarm round on this board.' },
+      expect(board().posts().slice(-1)).toMatchObject([
+        { seq: head + 2, text: '[reopened] Starting a new swarm round on this board.' },
       ])
     },
   )
@@ -6135,6 +6135,7 @@ describe('host package', () => {
         ]),
       ),
     }
+    writeFileSync(join(dir, 'members.json'), JSON.stringify({ title: '', members: {} }))
     writeFileSync(join(dir, 'runtime.json'), JSON.stringify({ members }))
     const board = new Board({ dir })
     for (const index of invalid.keys()) {
@@ -10325,6 +10326,7 @@ describe('host package', () => {
       '/api/agy-swarm/events',
       '/api/agy-swarm/graph',
       '/api/agy-swarm/messages',
+      '/api/agy-swarm/messages/delivery',
       '/api/agy-swarm/snapshot',
       '/api/agy-swarm/stage',
       '/api/agy-swarm/stage/content',

@@ -1,3 +1,4 @@
+import type { BoardSearchDirection } from '@shared'
 import { isQuickFilterEqual, type BoardChannelFilter, type BoardQuickFilter } from './filter.ts'
 
 export interface MilestonesLocalState {
@@ -9,6 +10,7 @@ export interface MilestonesLocalState {
 export interface BoardViewLocalState {
   readonly channelFilter: BoardChannelFilter
   readonly quickFilter: BoardQuickFilter
+  readonly memberDirection: BoardSearchDirection
   readonly searchQuery: string
   readonly highlightedSeq: number | null
   readonly expandedSeqs: ReadonlySet<number>
@@ -20,6 +22,8 @@ export interface BoardViewLocalState {
 export type BoardViewCommand =
   | { readonly type: 'setChannelFilter'; readonly channel: BoardChannelFilter }
   | { readonly type: 'toggleQuickFilter'; readonly quick: BoardQuickFilter }
+  | { readonly type: 'setMemberDirection'; readonly direction: BoardSearchDirection }
+  | { readonly type: 'clearFilters' }
   | { readonly type: 'setSearchQuery'; readonly query: string }
   | { readonly type: 'clearHighlight' }
   | { readonly type: 'toggleExpandedSeq'; readonly seq: number }
@@ -37,6 +41,7 @@ const EMPTY_MILESTONE_IDS: ReadonlySet<string> = new Set<string>()
 export const INITIAL_BOARD_VIEW_STATE: BoardViewLocalState = {
   channelFilter: { kind: 'all' },
   quickFilter: ALL_QUICK_FILTER,
+  memberDirection: 'authored',
   searchQuery: '',
   highlightedSeq: null,
   expandedSeqs: new Set<number>(),
@@ -70,6 +75,17 @@ export function boardViewReducer(
   switch (command.type) {
     case 'setChannelFilter':
       return { ...state, channelFilter: command.channel }
+    case 'setMemberDirection':
+      return { ...state, memberDirection: command.direction }
+    case 'clearFilters':
+      return {
+        ...state,
+        channelFilter: { kind: 'all' },
+        quickFilter: { kind: 'all' },
+        memberDirection: 'authored',
+        searchQuery: '',
+        highlightedSeq: null,
+      }
     case 'toggleQuickFilter': {
       if (command.quick.kind === 'all') {
         return { ...state, quickFilter: { kind: 'all' } }

@@ -300,7 +300,7 @@ describe('board package', () => {
       'back in main',
     ])
 
-    const reloaded = new Board({ dir, swarmId: 'test-swarm', workspaceRoot: dir })
+    const reloaded = new Board({ dir, swarmId: 'test-swarm', workspaceRoot: dir, readOnly: true })
     expect(reloaded.listChannels().find((c) => c.name === 'parser')?.archived).toBe(true)
     expect(reloaded.member('alpha')?.channels).toEqual(['parser'])
     expect(reloaded.member('beta')?.channels).toEqual([])
@@ -473,7 +473,7 @@ describe('board package', () => {
     expect(board.head).toBe(4)
     expect(board.messages.map((record) => record.seq)).toEqual([1, 2, 3, 4])
 
-    const reloaded = new Board({ dir, swarmId: 'test-swarm', workspaceRoot: dir })
+    const reloaded = new Board({ dir, swarmId: 'test-swarm', workspaceRoot: dir, readOnly: true })
     expect(reloaded.head).toBe(4)
     expect(reloaded.messages.map((record) => record.seq)).toEqual([1, 2, 3, 4])
     reloaded.close()
@@ -884,20 +884,9 @@ describe('board package', () => {
     })
     active.transitionMember('dead', { type: 'kill' })
 
-    const inProcessRead = new Board({ dir, swarmId: 'recovery-swarm', workspaceRoot: dir })
-    expect(inProcessRead.member('alpha')).toMatchObject({
-      status: 'working',
-      wake_mode: 'working',
-      wait_since: 3,
-    })
-    expect(inProcessRead.member('monitor')).toMatchObject({
-      status: 'waiting',
-      wake_mode: 'anything',
-      wait_since: 4,
-      paused: true,
-    })
-    expect(inProcessRead.member('coordinator')?.boardToolsUnlocked).toBe(false)
-    inProcessRead.close()
+    expect(() => new Board({ dir, swarmId: 'recovery-swarm', workspaceRoot: dir })).toThrow(
+      /locked/i,
+    )
 
     const readOnlyProbe = new Board({
       dir,
@@ -1062,7 +1051,7 @@ describe('board package', () => {
       ).rejects.toThrow("a topic may not contain '@' or line breaks")
     }
 
-    const reloaded = new Board({ dir, swarmId: 'test-swarm', workspaceRoot: dir })
+    const reloaded = new Board({ dir, swarmId: 'test-swarm', workspaceRoot: dir, readOnly: true })
     expect(reloaded.getChannel('ascii-max')?.topic).toBe(exactAscii)
     expect(reloaded.getChannel('utf8-max')?.topic).toBe(exactUtf8)
     reloaded.close()
@@ -1138,7 +1127,12 @@ describe('board package', () => {
     expect(board.decorateMessage(mentionMsg).via_channel).toContain('alpha')
     expect(board.concerns(board.member('alpha'), mentionMsg, { mentionsOnly: true })).toBe(true)
 
-    const reloadedWild = new Board({ dir, swarmId: 'test-swarm', workspaceRoot: dir })
+    const reloadedWild = new Board({
+      dir,
+      swarmId: 'test-swarm',
+      workspaceRoot: dir,
+      readOnly: true,
+    })
     expect(reloadedWild.member('alpha')?.channels).toEqual(['*'])
     expect(reloadedWild.homeChannelOf('alpha')).toBe('main')
     reloadedWild.close()
@@ -1952,20 +1946,18 @@ describe('board package', () => {
       wake_mode: 'working',
     })
 
-    const alias = new Board({ dir: realBoardDir, swarmId: 'alias-swarm', workspaceRoot: parent })
-    expect(alias.mountRecovery.recovered).toBe(false)
-    expect(alias.member('alpha')?.status).toBe('working')
+    expect(
+      () => new Board({ dir: realBoardDir, swarmId: 'alias-swarm', workspaceRoot: parent }),
+    ).toThrow(/locked/i)
 
-    alias.close()
-
-    const stillMounted = new Board({
+    const reader = new Board({
       dir: realBoardDir,
       swarmId: 'alias-swarm',
       workspaceRoot: parent,
+      readOnly: true,
     })
-    expect(stillMounted.mountRecovery.recovered).toBe(false)
-    expect(stillMounted.member('alpha')?.status).toBe('working')
-    stillMounted.close()
+    expect(reader.member('alpha')?.status).toBe('working')
+    reader.close()
 
     primary.close()
 
@@ -2086,25 +2078,24 @@ describe('board package', () => {
         wake_mode: 'working',
       })
 
-      alias = new IsolatedBoard({
+      expect(
+        () =>
+          new IsolatedBoard({
+            dir: variantDir,
+            swarmId: 'case-swarm',
+            workspaceRoot: parent,
+          }),
+      ).toThrow(/locked/i)
+      const caseReader = new IsolatedBoard({
         dir: variantDir,
         swarmId: 'case-swarm',
         workspaceRoot: parent,
+        readOnly: true,
       })
-      expect(alias.dir).toBe(variantDir)
-      expect(alias.mountRecovery.recovered).toBe(false)
-      expect(alias.member('alpha')?.status).toBe('working')
-
-      alias.close()
-
-      stillMounted = new IsolatedBoard({
-        dir: variantDir,
-        swarmId: 'case-swarm',
-        workspaceRoot: parent,
-      })
-      expect(stillMounted.mountRecovery.recovered).toBe(false)
-      expect(stillMounted.member('alpha')?.status).toBe('working')
-      stillMounted.close()
+      expect(caseReader.member('alpha')?.status).toBe('working')
+      caseReader.close()
+      alias = undefined
+      stillMounted = undefined
 
       primary.close()
 
@@ -3085,14 +3076,14 @@ describe('board package', () => {
     const malformedDir = makeTempDir()
     writeFileSync(join(malformedDir, 'members.json'), 'null', 'utf8')
     writeFileSync(join(malformedDir, 'runtime.json'), '[]', 'utf8')
-    expect(inspectPersistedSwarmMemberBySession(malformedDir, 'any-sess')).toBeNull()
+    expect(() => inspectPersistedSwarmMemberBySession(malformedDir, 'any-sess')).toThrow()
 
     const mixedDir = makeTempDir()
     writeFileSync(
       join(mixedDir, 'members.json'),
       JSON.stringify({
         members: {
-          'Worker-Mix': { role: 'future-role', killed: 'false', conversation_id: 'mix-conv' },
+          'Worker-Mix': { role: 'worker', killed: false, conversation_id: 'mix-conv' },
         },
       }),
       'utf8',

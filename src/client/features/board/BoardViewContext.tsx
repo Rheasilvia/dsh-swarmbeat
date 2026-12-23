@@ -1,5 +1,6 @@
 import { createContext, useContext, type ReactNode } from 'react'
 import type {
+  BoardSearchDirection,
   DecoratedBoardMessage,
   StageSnapshot,
   SwarmMemberView,
@@ -23,6 +24,7 @@ export interface BoardViewState {
   readonly latestPostByAgent: ReadonlyMap<string, DecoratedBoardMessage>
   readonly channelFilter: BoardChannelFilter
   readonly quickFilter: BoardQuickFilter
+  readonly memberDirection: BoardSearchDirection
   readonly searchQuery: string
   readonly follow: boolean
   readonly highlightedSeq: number | null
@@ -37,6 +39,8 @@ export interface BoardViewState {
 export interface BoardViewActions {
   readonly setChannelFilter: (next: BoardChannelFilter) => void
   readonly toggleQuickFilter: (next: BoardQuickFilter) => void
+  readonly setMemberDirection: (next: BoardSearchDirection) => void
+  readonly clearFilters: () => void
   readonly setSearchQuery: (next: string) => void
   readonly toggleFollow: () => void
   readonly toggleExpandedSeq: (seq: number) => void
