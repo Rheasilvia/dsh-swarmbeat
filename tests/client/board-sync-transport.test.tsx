@@ -45,7 +45,7 @@ function createControllableSseStream(): {
   }
 }
 
-async function flushAsync(turns = 6): Promise<void> {
+async function flushAsync(turns = 10): Promise<void> {
   for (let idx = 0; idx < turns; idx += 1) {
     await Promise.resolve()
   }
@@ -785,5 +785,68 @@ describe('fetch + ReadableStream SSE transport', () => {
     } finally {
       base.remove()
     }
+  })
+
+  it('staggers initial full-load HTTP fetches into two waves of 2 and skips secondary fetches when primary fails', async () => {
+    const fixture = SWARM_SCENARIO_FIXTURES.default
+    const transport = createMemoryBoardTransport({
+      swarms: {
+        's-stagger': {
+          snapshot: { ...fixture.snapshot, swarmId: 's-stagger', head: 3 },
+          messages: fixture.messages.slice(0, 3),
+          graph: fixture.graph,
+          overview: fixture.overview,
+        },
+        's-stagger-err': {
+          snapshot: { ...fixture.snapshot, swarmId: 's-stagger-err', head: 3 },
+          messages: fixture.messages.slice(0, 3),
+          graph: fixture.graph,
+          overview: fixture.overview,
+        },
+      },
+    })
+
+    const deferredSnapshot = transport.deferNext('snapshot', (req) => req.swarmId === 's-stagger')
+    const deferredMessages = transport.deferNext('messages', (req) => req.swarmId === 's-stagger')
+
+    const store = createBoardSyncStore({ transport })
+    const unsubOk = store.subscribe('s-stagger', () => {})
+    await flushAsync()
+
+    const wave1 = transport
+      .getRequestLog()
+      .filter((entry) => entry.swarmId === 's-stagger')
+      .map((entry) => entry.endpoint)
+    expect(wave1).toEqual(['snapshot', 'messages'])
+
+    deferredSnapshot.resolve()
+    deferredMessages.resolve()
+    await flushAsync()
+
+    const waveAll = transport
+      .getRequestLog()
+      .filter((entry) => entry.swarmId === 's-stagger')
+      .map((entry) => entry.endpoint)
+    expect(waveAll).toEqual(['snapshot', 'messages', 'view', 'stage'])
+    expect(store.getSnapshot('s-stagger').status).toBe('ready')
+    unsubOk()
+
+    transport.setRawOverride('snapshot', () => ({
+      ok: false,
+      kind: 'http',
+      status: 503,
+      message: 'down',
+    }))
+    const unsubErr = store.subscribe('s-stagger-err', () => {})
+    await flushAsync()
+
+    const errRequests = transport
+      .getRequestLog()
+      .filter((entry) => entry.swarmId === 's-stagger-err')
+      .map((entry) => entry.endpoint)
+    expect(errRequests).toEqual(['snapshot', 'messages'])
+    expect(store.getSnapshot('s-stagger-err').status).toBe('error')
+    unsubErr()
+    store.dispose()
   })
 })
