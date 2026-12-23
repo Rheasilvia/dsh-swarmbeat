@@ -148,6 +148,10 @@ async function run() {
   const workspace = join(home, 'Review')
   mkdirSync(workspace)
   await startReview(page, workspace, model, record)
+  await button('Open Swarm Board').click()
+  await view(page).board.waitFor()
+  await app.verifyQuietHeartbeat()
+  await button('Collapse right sidebar').click()
   await review(page, model, record)
   await toggle(page, record)
   await app.stop()
@@ -159,6 +163,41 @@ async function run() {
   assert(app.routes.has('GET /api/agy-swarm/snapshot 200'))
   assert(app.routes.has('GET /api/agy-swarm/events 200'))
   assert([...app.routes].every((route) => route.startsWith('GET ')))
+  assert(app.streamOpens.length > 0, 'Expected captured /api/agy-swarm/events fetch streams')
+  assert(
+    app.streamOpens.every(
+      (open) =>
+        open.method === 'GET' &&
+        open.hasSwarmIds &&
+        open.swarmIds.length >= 1 &&
+        open.status === 200 &&
+        open.isEventStream,
+    ),
+    'Expected GET multiplexed ?swarmIds= SSE streams',
+  )
+  assert(app.cdpEventStreams.length > 0, 'Expected CDP text/event-stream responses')
+  assert(
+    app.cdpEventStreams.every(
+      (stream) =>
+        stream.hasSwarmIds && stream.status === 200 && stream.mimeType === 'text/event-stream',
+    ),
+    'Expected CDP multiplexed text/event-stream responses',
+  )
+  assert(
+    app.streamFrames.some((frame) => frame.event === 'snapshot' && frame.enveloped),
+    'Expected swarmId-enveloped snapshot frames',
+  )
+  assert(
+    app.streamFrames.some((frame) => frame.event === 'message' && frame.enveloped),
+    'Expected swarmId-enveloped message frames',
+  )
+  assert(
+    app.streamFrames.every(
+      (frame) => (frame.event !== 'snapshot' && frame.event !== 'message') || frame.enveloped,
+    ),
+    'Unexpected un-enveloped multiplexed stream frame',
+  )
+  assert(app.keepaliveCount >= 1, 'Expected at least one SSE : keepalive heartbeat')
   assert(app.frames.includes('snapshot #9'))
   for (const seq of [5, 10, 12])
     assert.equal(
@@ -212,6 +251,11 @@ try {
 } finally {
   report['routes'] = [...app.routes]
   report['frames'] = [...new Set(app.frames)]
+  report['stream'] = {
+    opens: app.streamOpens.length,
+    keepalives: app.keepaliveCount,
+    multiplexed: app.streamOpens.length > 0 && app.streamOpens.every((open) => open.hasSwarmIds),
+  }
   model.close()
   try {
     await app.stop()
