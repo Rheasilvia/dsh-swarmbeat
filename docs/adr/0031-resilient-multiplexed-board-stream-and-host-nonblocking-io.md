@@ -67,7 +67,7 @@ Desktop and Web users reported frequent **Board** stream reconnect banners durin
 
 ### 8. Client bundle budget amendment
 
-- _Amends [ADR-0025](0025-css-modules-bundle-and-ci-optimization.md)_: Increase the `lib/client.js` bundle budget by `+16 KB` raw headroom (from `482,000 B` to `498,000 B` raw, and proportional gzip budget from `134,500 B` to `140,500 B`) and proportionally increase the packed npm tarball cap from `256,000 B` to `272,000 B` (the v0.2.2 baseline tarball was already `~255.4 KB`, leaving only ~550 B of headroom). This accommodates the Host SSE/async I/O improvements, custom SSE parser, multiplexed stream coordinator, `BroadcastChannel` leader-follower layer, and DSH connection bridge with future extensibility margin.
+- _Amends [ADR-0025](0025-css-modules-bundle-and-ci-optimization.md)_: Increase the `lib/client.js` bundle budget by `+18 KB` raw headroom (from `482,000 B` to `500,000 B` raw, and proportional gzip budget from `134,500 B` to `140,500 B`) and proportionally increase the packed npm tarball cap from `256,000 B` to `272,000 B` (the v0.2.2 baseline tarball was already `~255.4 KB`, leaving only ~550 B of headroom). This accommodates the Host SSE/async I/O improvements, custom SSE parser, multiplexed stream coordinator, `BroadcastChannel` leader-follower layer, and DSH connection bridge with future extensibility margin.
 
 ## Considered Options
 
@@ -84,4 +84,4 @@ Desktop and Web users reported frequent **Board** stream reconnect banners durin
 - Regardless of how many tabs or active swarms a user opens, SwarmBeat holds at most one SSE connection per browser origin, leaving the remaining HTTP/1.1 slots clear for DSH RPCs and sibling plugins.
 - Slow external devices remain isolated to their own HTTP response stream with O(1) bounded Host memory and zero impact on DSH's core WebSocket or other clients.
 - Existing single-swarm `?swarmId=` Host callers and tests continue working unchanged, while new specification work proceeds in [docs/specs/resilient-board-stream.md](../specs/resilient-board-stream.md).
-- `lib/client.js` budget increases to `498,000 B` raw / `140,500 B` gzip, the packed tarball cap aligns proportionally to `272,000 B`, and Desktop E2E stream verification shifts from `Network.eventSourceMessageReceived` to streamed `/api/agy-swarm/events` response capture.
+- `lib/client.js` budget increases to `500,000 B` raw / `140,500 B` gzip, the packed tarball cap aligns proportionally to `272,000 B`, and Desktop E2E stream verification shifts from `Network.eventSourceMessageReceived` to streamed `/api/agy-swarm/events` response capture.

@@ -182,7 +182,16 @@ export function createBoardSyncStore(options: BoardSyncStoreOptions = {}): Board
     },
 
     probeNow(force = false) {
-      coordinator.probeNow(force)
+      let wake = force
+      if (!wake) {
+        for (const session of sessions.values()) {
+          if (session.listenerCount > 0 && session.publicState.status === 'error') {
+            wake = true
+            break
+          }
+        }
+      }
+      coordinator.probeNow(wake)
     },
 
     dispose() {
