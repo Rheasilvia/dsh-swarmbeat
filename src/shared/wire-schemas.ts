@@ -54,6 +54,11 @@ export type SwarmSseFrame =
   | { readonly event: 'message'; readonly data: DecoratedBoardMessage }
   | { readonly event: 'stage'; readonly data: StageSnapshot }
 
+export type SwarmMultiplexedSseFrame =
+  | { readonly event: 'snapshot'; readonly swarmId: string; readonly data: SwarmProjectionSnapshot }
+  | { readonly event: 'message'; readonly swarmId: string; readonly data: DecoratedBoardMessage }
+  | { readonly event: 'stage'; readonly swarmId: string; readonly data: StageSnapshot }
+
 export interface SwarmStateEventRecord {
   readonly type: 'plugin:agy-swarm/state'
   readonly data: SwarmProjectionSnapshot
@@ -337,6 +342,25 @@ export const SwarmSseFrameSchema: z.ZodType<SwarmSseFrame> = z.discriminatedUnio
     data: StageSnapshotSchema,
   }),
 ])
+
+export const SwarmMultiplexedSseFrameSchema: z.ZodType<SwarmMultiplexedSseFrame> =
+  z.discriminatedUnion('event', [
+    z.object({
+      event: z.literal('snapshot'),
+      swarmId: z.string().min(1),
+      data: SwarmProjectionSnapshotSchema,
+    }),
+    z.object({
+      event: z.literal('message'),
+      swarmId: z.string().min(1),
+      data: DecoratedBoardMessageSchema,
+    }),
+    z.object({
+      event: z.literal('stage'),
+      swarmId: z.string().min(1),
+      data: StageSnapshotSchema,
+    }),
+  ])
 
 export const SwarmStateEventRecordSchema: z.ZodType<SwarmStateEventRecord> = z.object({
   type: z.literal('plugin:agy-swarm/state'),

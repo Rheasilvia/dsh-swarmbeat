@@ -2,12 +2,17 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { ConnectionFetchRoute } from '@deepseek-ai/dsh-client-connection'
 import type { Board } from '@host/board'
 import type { SwarmOrchestrator } from '@host/swarm'
+import { createSwarmSseHub, type SwarmSseHubOptions } from './sse-stream.ts'
 import { serveStageContent } from './stage-content.ts'
 
 export interface SwarmLookupProvider {
   getSwarm(swarmId?: string | null): SwarmOrchestrator | null
   getBoard?(swarmId?: string | null): Board | null
   onBoardActivation(swarmId: string, listener: (live: Board) => void): () => void
+}
+
+export interface SwarmHttpRouteOptions {
+  readonly heartbeatIntervalMs?: number
 }
 
 const UI_MESSAGES_MAX_BYTES = 1024 * 1024
@@ -87,9 +92,21 @@ function createReadOnlyRoute(
   }
 }
 
-export function registerSwarmHttpRoutes(ctx: Context, provider: SwarmLookupProvider): () => void {
+export function registerSwarmHttpRoutes(
+  ctx: Context,
+  provider: SwarmLookupProvider,
+  options: SwarmHttpRouteOptions = {},
+): () => void {
   const fiber = ctx.inject(['connection'], (scope) => {
-    const encoder = new TextEncoder()
+    const hubOptions: SwarmSseHubOptions = {
+      ...(options.heartbeatIntervalMs !== undefined
+        ? { heartbeatIntervalMs: options.heartbeatIntervalMs }
+        : {}),
+      warn: (message) => {
+        if (typeof ctx.logger?.warn === 'function') ctx.logger.warn(message)
+      },
+    }
+    const sseHub = createSwarmSseHub(provider, hubOptions)
     const routes: ConnectionFetchRoute[] = [
       createReadOnlyRoute('/api/agy-swarm/snapshot', provider, (board, request) =>
         jsonResponse(board.projectionSummary(), request.method),
@@ -128,114 +145,22 @@ export function registerSwarmHttpRoutes(ctx: Context, provider: SwarmLookupProvi
           )
         }
       }),
-      createReadOnlyRoute('/api/agy-swarm/events', provider, (board, request) => {
-        if (request.method === 'HEAD') {
-          return new Response(null, {
-            status: 200,
-            headers: {
-              'Content-Type': 'text/event-stream; charset=utf-8',
-              'Cache-Control': 'no-cache',
-            },
-          })
-        }
-
-        let cleanup: (() => void) | null = null
-        let closed = false
-        const stream = new ReadableStream<Uint8Array>({
-          start(controller) {
-            const closeStream = (): void => {
-              if (closed) return
-              closed = true
-              const teardown = cleanup
-              cleanup = null
-              teardown?.()
-              try {
-                controller.close()
-              } catch {
-                return
-              }
-            }
-            const sendEvent = (event: string, data: unknown): void => {
-              if (closed) return
-              try {
-                const frame = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`
-                controller.enqueue(encoder.encode(frame))
-              } catch {
-                closeStream()
-              }
-            }
-            if (request.signal.aborted) {
-              closed = true
-              try {
-                controller.close()
-              } catch {
-                return
-              }
-              return
-            }
-            let unsubscribe: () => void = () => undefined
-            cleanup = () => {
-              const dispose = unsubscribe
-              unsubscribe = () => undefined
-              dispose()
-              request.signal.removeEventListener('abort', closeStream)
-            }
-            request.signal.addEventListener('abort', closeStream, { once: true })
-
-            const follow = (live: Board): void => {
-              if (closed) return
-              const unsubPost = live.onPost((msg) => sendEvent('message', msg))
-              const unsubChange = live.onChange(() =>
-                sendEvent('snapshot', live.projectionSummary()),
-              )
-              const unsubStage = live.onStageChange((stage) => sendEvent('stage', stage))
-              unsubscribe = () => {
-                unsubPost()
-                unsubChange()
-                unsubStage()
-              }
-              sendEvent('snapshot', live.projectionSummary())
-              if (closed) return
-              const stageSnapshot = live.stageSnapshot()
-              if (stageSnapshot.artifacts.length > 0 || (stageSnapshot.stageVersion ?? 0) > 0) {
-                sendEvent('stage', stageSnapshot)
-              }
-            }
-            if (provider.getSwarm(board.swarmId) === null) {
-              unsubscribe = provider.onBoardActivation(board.swarmId, follow)
-              sendEvent('snapshot', board.projectionSummary())
-              if (!closed) {
-                const stageSnapshot = board.stageSnapshot()
-                if (stageSnapshot.artifacts.length > 0 || (stageSnapshot.stageVersion ?? 0) > 0) {
-                  sendEvent('stage', stageSnapshot)
-                }
-              }
-            } else {
-              follow(board)
-            }
-            if (request.signal.aborted) {
-              closeStream()
-            }
-          },
-          cancel() {
-            closed = true
-            cleanup?.()
-            cleanup = null
-          },
-        })
-
-        return new Response(stream, {
-          status: 200,
-          headers: {
-            'Content-Type': 'text/event-stream; charset=utf-8',
-            'Cache-Control': 'no-cache',
-          },
-        })
-      }),
+      {
+        path: '/api/agy-swarm/events',
+        methods: ['GET', 'HEAD', 'POST'],
+        requestBody: 'buffered',
+        fetch: async (request: Request) => {
+          if (request.method !== 'GET' && request.method !== 'HEAD') {
+            return methodNotAllowedResponse()
+          }
+          return sseHub.handleRequest(request, new URL(request.url))
+        },
+      },
     ]
 
     const disposers = routes.map((route) => scope.connection.fetch.register(route))
     scope.effect(() => () => {
+      sseHub.dispose()
       for (const dispose of disposers) {
         void dispose()
       }
