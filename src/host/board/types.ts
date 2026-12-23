@@ -16,8 +16,10 @@ import {
   type SwarmMemberPhase,
   type SwarmMemberRecord,
   type SwarmMemberRole,
+  type SwarmMonitorMode,
   type SwarmPromptSuggestionView,
   type SwarmPublicRole,
+  type SwarmStallAlert,
   type SwarmStatusSnapshot,
   type SwarmWakeMode,
   type WorkspaceDescriptor,
@@ -259,6 +261,10 @@ export interface BoardReadView {
   readonly channelsMap: ReadonlyMap<string, InternalChannelState>
   readonly taskVersion?: number
   readonly eventHead?: number
+  readonly monitorMode?: SwarmMonitorMode
+  readonly monitorThresholdMs?: number
+  readonly stallAlert?: SwarmStallAlert | null
+  readonly monitorStatusNote?: string | null
 }
 
 export const NATIVE_KEY_SET = new Set<string>(NATIVE_MEMBER_KEYS)

@@ -4,6 +4,7 @@ import type {
   MemberConfinementState,
   SwarmMemberDuty,
   SwarmMemberRole,
+  SwarmMonitorMode,
   SwarmPromptVariant,
   SwarmPublicRole,
   SwarmWorkspaceMode,
@@ -16,6 +17,7 @@ export const DEFAULT_PROMPT_VARIANT: PromptVariant = 'base'
 export interface PromptCapabilities {
   readonly channels: boolean
   readonly monitor: boolean
+  readonly monitorMode?: SwarmMonitorMode | undefined
   readonly narrator: boolean
   readonly openBoard: boolean
 }
@@ -92,6 +94,7 @@ function resolveCapabilities(overrides?: Partial<PromptCapabilities>): PromptCap
   return {
     channels: overrides?.channels ?? DEFAULT_PROMPT_CAPABILITIES.channels,
     monitor: overrides?.monitor ?? DEFAULT_PROMPT_CAPABILITIES.monitor,
+    ...(overrides?.monitorMode !== undefined ? { monitorMode: overrides.monitorMode } : {}),
     narrator: overrides?.narrator ?? DEFAULT_PROMPT_CAPABILITIES.narrator,
     openBoard: overrides?.openBoard ?? DEFAULT_PROMPT_CAPABILITIES.openBoard,
   }
@@ -133,7 +136,12 @@ function selectProtocolFragments(
         workspacesAndQuota,
       ]
       if (capabilities.channels) fragments.push(capFragments.channels)
-      if (capabilities.monitor) fragments.push(capFragments.coordinatorMonitor)
+      if (
+        capabilities.monitor &&
+        (capabilities.monitorMode === undefined || capabilities.monitorMode === 'active')
+      ) {
+        fragments.push(capFragments.coordinatorMonitor)
+      }
       if (capabilities.narrator) fragments.push(capFragments.coordinatorNarrator)
       if (capabilities.openBoard) fragments.push(capFragments.coordinatorOpenBoard)
       return fragments

@@ -1,8 +1,8 @@
-## Swarm Monitor (Stall Watcher)
+## Swarm Monitor (Active Mode)
 
-Add a read-only `monitor` when the user requests one or several workers risk waiting on each other and capacity allows. Give task owners priority for available slots.
+In `passive` (default) or `off` mode, do not spawn a monitor or set timers. Switch to `active` via `swarm{action:"monitor", mode:"active"}` only when explicit diagnosis is needed and capacity allows.
 
-- `swarm{action:"add", name:"monitor", brief:"You are this swarm's read-only stall monitor. Watch board state on host ticks and post @<member> [stall] only to break genuine stalls."}` (leave `model` off).
-- The DSH host drives periodic `[monitor] tick: check the swarm for a stall` wakes automatically and stops them when the swarm finishes—no timers needed.
-- Do not brief `monitor` with task work, reply to its posts on the board, or kill it prematurely unless asked.
-- When `monitor` posts `@coordinator [stall]`, read the cited `#seq`s and act immediately (unblock, redirect by `@name`, or switch a stalled worker's model via `swarm{action:"model"}`).
+- `swarm{action:"add", name:"team-watch", role:"monitor", brief:"Watch board state on host ticks and post @<member> [stall] only to break genuine stalls."}` (leave `model` off).
+- The host drives `[monitor] tick` wakes and stops them on finish or mode change.
+- Do not brief the monitor with task work, reply to it, or kill it prematurely unless asked.
+- On `@coordinator [stall]`, read cited `#seq`s and act (unblock, redirect by `@name`, or switch model).

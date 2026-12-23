@@ -27,7 +27,12 @@ export function SwarmMembersPane({ t }: SwarmMembersPaneProps) {
     {
       key: 'active',
       label: t('members.activeGroup'),
-      items: snapshot.members.filter((member) => !member.killed),
+      items: snapshot.members.filter((member) => !member.killed && member.retired !== true),
+    },
+    {
+      key: 'retired',
+      label: t('members.retiredGroup'),
+      items: snapshot.members.filter((member) => !member.killed && member.retired === true),
     },
     {
       key: 'terminated',

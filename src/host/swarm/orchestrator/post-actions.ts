@@ -35,6 +35,8 @@ export async function executeBoardPost(
     readonly lifecycle: SwarmLifecycle
     readonly hasPendingAdds: () => boolean
     readonly coordinatorDeferredPark?: boolean
+    readonly canMonitorPostStall?: (actor: SwarmMemberRecord) => boolean
+    readonly onBoardProgress?: () => void
     readonly onWorkerPost?: (
       memberName: string,
       seq: number,
@@ -49,6 +51,13 @@ export async function executeBoardPost(
   input: z.infer<typeof PostMessageArgsSchema>,
 ): Promise<ExecuteBoardPostOutcome> {
   const suggestedPrompt = resolveCoordinatorSuggestPrompt(actor, input.suggest_prompt)
+  if (
+    /\[stall\]/i.test(input.text) &&
+    deps.canMonitorPostStall !== undefined &&
+    !deps.canMonitorPostStall(actor)
+  ) {
+    throw new Error('monitor is not active; stale [stall] post rejected')
+  }
   const postFields = {
     text: input.text,
     ...(input.channel !== undefined ? { channel: input.channel } : {}),
@@ -119,6 +128,7 @@ export async function executeBoardPost(
       delivery_seq: posted.seq,
     }
   }
+  deps.onBoardProgress?.()
   const warnings = [...posted.warnings]
   if (isCoordinatorLeadingDone) {
     warnings.push(

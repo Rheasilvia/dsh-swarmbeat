@@ -38,6 +38,7 @@ import { isMemberBlockedAfterFinish } from './helpers.ts'
 import { SwarmLifecycle } from './lifecycle.ts'
 import { MonitorTimerRegistry } from './monitor-timer.ts'
 import { StageDiscoveryCoordinator } from './stage-discovery.ts'
+import { StallController } from './stall-controller.ts'
 import type { SwarmToolOutcome } from './tool-outcomes.ts'
 import {
   recordMemberTurnEnd,
@@ -48,6 +49,7 @@ import {
 } from './turn-state.ts'
 import { WorkerSpawner } from './worker-spawner.ts'
 import { MemberControl } from './member-control.ts'
+import { MemberRetireCoordinator } from './member-retire.ts'
 import { recordAdmittedMentions } from './working-mentions.ts'
 
 export class SwarmOrchestrator {
@@ -56,6 +58,7 @@ export class SwarmOrchestrator {
   readonly workspaceRoot: string
   readonly board: Board
   private readonly memberControl: MemberControl
+  private readonly retireCoordinator = new MemberRetireCoordinator()
   readonly wake: WakeEngine
   readonly workspaces: WorkspaceManager
   readonly adapter: SwarmAgentAdapter
@@ -69,6 +72,7 @@ export class SwarmOrchestrator {
   private readonly openBoardCommand: string
   private readonly logger: WakeLogger
   private readonly monitorTimers: MonitorTimerRegistry
+  private readonly stallController: StallController
   private readonly stageDiscovery: StageDiscoveryCoordinator
   private readonly lifecycle: SwarmLifecycle
   private readonly spawner: WorkerSpawner
@@ -114,6 +118,17 @@ export class SwarmOrchestrator {
       logger: this.logger,
       intervalMs: this.monitorIntervalMs,
       isClosed: () => this.isClosed(),
+      canRunActiveTick: () => this.stallController.effectiveMode() === 'active',
+      getGeneration: () => this.stallController.currentGeneration(),
+    })
+    this.stallController = new StallController({
+      board: this.board,
+      getMaxLiveWorkers: () => this.maxLiveWorkers,
+      hasPendingWakes: () => this.wake.hasPendingWakes(),
+      isClosed: () => this.isClosed(),
+      emitStateChanged: () => this.emitStateChanged(),
+      syncActiveTimer: (name) => this.monitorTimers.syncActive(name),
+      stopActiveTimers: () => this.monitorTimers.stopAll(),
     })
     this.stageDiscovery = new StageDiscoveryCoordinator({
       board: this.board,
@@ -130,8 +145,8 @@ export class SwarmOrchestrator {
       adapter: this.adapter,
       variant: this.variant,
       isClosed: () => this.isClosed(),
-      resumeLiveMonitorTimers: () => this.monitorTimers.resumeLive(),
-      stopAllMonitorTimers: () => this.monitorTimers.stopAll(),
+      resumeLiveMonitorTimers: () => this.stallController.syncRuntimeState(),
+      stopAllMonitorTimers: () => this.stallController.onFinishOrClose(),
       onActivated: () => this.stageDiscovery.start(),
       onMemberActivated: (name) => this.stageDiscovery.onMemberActivated(name),
       onSwarmFinished: () => this.stageDiscovery.onSwarmFinished(),
@@ -152,7 +167,7 @@ export class SwarmOrchestrator {
       channelsEnabled: this.channelsEnabled,
       isClosed: () => this.isClosed(),
       isClosingOrFinished: () => this.lifecycle.isClosingOrFinished(),
-      startMonitorTimer: (name: string) => this.monitorTimers.start(name),
+      startMonitorTimer: () => this.stallController.syncRuntimeState(),
       onMemberWorkspaceReady: (name: string) => this.stageDiscovery.onMemberSpawned(name),
       onMemberSpawnFailed: (name: string) => this.stopStageDiscoveryMember(name),
       assembleMemberPrompt: (target) => this.assembleMemberPrompt(target),
@@ -166,6 +181,8 @@ export class SwarmOrchestrator {
     )
     this.commandContext = {
       memberControl: this.memberControl,
+      retireCoordinator: this.retireCoordinator,
+      stallController: this.stallController,
       board: this.board,
       wake: this.wake,
       workspaces: this.workspaces,
@@ -177,6 +194,7 @@ export class SwarmOrchestrator {
       openBoard: () => this.openBoard(),
       stopMonitorTimer: (name: string) => {
         this.monitorTimers.stop(name)
+        this.stallController.syncRuntimeState()
         this.stopStageDiscoveryMember(name)
       },
       emitStateChanged: () => this.emitStateChanged(),
@@ -192,15 +210,9 @@ export class SwarmOrchestrator {
   get artifactDir(): string {
     return join(this.board.dir, 'artifacts')
   }
-  openBoard(): string {
-    return this.openBoardCommand
-  }
-  isClosed(): boolean {
-    return this.closed
-  }
-  isFinishing(): boolean {
-    return this.lifecycle.isFinishing()
-  }
+  openBoard = () => this.openBoardCommand
+  isClosed = () => this.closed
+  isFinishing = () => this.lifecycle.isFinishing()
 
   assembleMemberPrompt(target: SwarmPromptTarget): SwarmMemberPrompt {
     return buildMemberPromptAssembly({
@@ -215,15 +227,18 @@ export class SwarmOrchestrator {
     return this.lifecycle.ensureCoordinator(options)
   }
   async reopen(options: { readonly model?: string } = {}): Promise<SwarmMemberRecord> {
+    this.stallController.prepareReopen()
     return this.lifecycle.reopenSwarm(options)
   }
 
   private isBlocked(name: string): boolean {
-    return this.closed || isMemberBlockedAfterFinish(this.board, this.board.member(name))
+    const m = this.board.member(name)
+    return this.closed || m?.retired === true || isMemberBlockedAfterFinish(this.board, m)
   }
 
   onTurnStart(memberName: string, options: TurnStartOptions = {}): SwarmMemberRecord | null {
     if (this.isBlocked(memberName)) return null
+    this.stallController.recordProgress()
     if (memberName === 'coordinator') this.memberControl.clear()
     this.turnState.reset(memberName, options)
     return this.lifecycle.onTurnStart(memberName)
@@ -339,7 +354,7 @@ export class SwarmOrchestrator {
   close(): void {
     this.closed = true
     this.stageDiscovery.close()
-    this.monitorTimers.stopAll()
+    this.stallController.onFinishOrClose()
     this.turnState.clearRecoveryNotices()
     this.wake.close()
     this.board.close()
@@ -360,7 +375,7 @@ export class SwarmOrchestrator {
   ): Promise<void> {
     if (this.closed) return
     const latest = this.board.member(memberBeforeWake.name)
-    if (latest === null || latest.killed) return
+    if (latest === null || latest.killed || latest.retired === true) return
     const reason = resolveWakeReason(memberBeforeWake, delivery.reason)
     const turnDelivery: SwarmTurnDelivery = {
       kind: 'wake',

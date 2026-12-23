@@ -538,6 +538,7 @@ describe('wake package', () => {
       | 'unreadMentions'
       | 'wakeQuotaPause'
       | 'nudge'
+      | 'hasPendingWakes'
       | 'close'
     >()
 

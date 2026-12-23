@@ -327,7 +327,7 @@ export function deriveHiveSummary({
 
   const doneGroups = groups.filter((g) => g.state === 'done').length
   const taskTotals =
-    isAtLive && tasks !== undefined && tasks !== null && tasks.tasks.length > 0
+    tasks !== undefined && tasks !== null && tasks.tasks.length > 0
       ? computeTaskProgressSummary(tasks)
       : null
   const doneTasks =

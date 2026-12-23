@@ -74,6 +74,8 @@ export function buildBoardToolCommands(helpers: {
             lifecycle: ctx.lifecycle,
             hasPendingAdds: () => ctx.spawner.hasPendingAdds(),
             coordinatorDeferredPark: ctx.turnState.deferredParkOf('coordinator').active,
+            canMonitorPostStall: (candidate) => ctx.stallController.canMonitorPostStall(candidate),
+            onBoardProgress: () => ctx.stallController.recordProgress(),
             onWorkerPost: (name, seq, outcome) =>
               ctx.turnState.recordWorkerPost(name, seq, outcome),
           },

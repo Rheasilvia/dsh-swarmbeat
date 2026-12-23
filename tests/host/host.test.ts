@@ -969,7 +969,9 @@ describe('host package', () => {
     expect(workerHandle.tools.has('swarm')).toBe(true)
     const workerSwarm = workerHandle.tools.get('swarm')!
     expect(workerSwarm.description).toBe(
-      swarmTool.description.replace('title, interrupt, resume, ', ''),
+      swarmTool.description
+        .replace('title, interrupt, resume, ', '')
+        .replace(', monitor, retire', ''),
     )
     expect(workerSwarm.parameters).not.toHaveProperty('properties.instruction')
     expect(swarmTool.parameters).toHaveProperty('properties.instruction')
@@ -9068,7 +9070,8 @@ describe('host package', () => {
         SWARM_ACTION_NAMES.filter(
           (action) =>
             action !== 'channel' &&
-            (handle === rootSession || !['interrupt', 'resume', 'title'].includes(action)),
+            (handle === rootSession ||
+              !['interrupt', 'resume', 'title', 'monitor', 'retire'].includes(action)),
         ),
       )
       expect(memberSwarm.parameters).not.toHaveProperty('properties.channels')
@@ -10327,6 +10330,7 @@ describe('host package', () => {
     expect([...mock.routes.keys()].sort()).toEqual([
       '/api/agy-swarm/events',
       '/api/agy-swarm/graph',
+      '/api/agy-swarm/history',
       '/api/agy-swarm/messages',
       '/api/agy-swarm/messages/delivery',
       '/api/agy-swarm/snapshot',

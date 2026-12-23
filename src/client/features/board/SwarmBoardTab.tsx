@@ -17,6 +17,7 @@ import type { UiPreferencesStore } from '@client/state/preferences'
 import { SwarmGraphPanel } from '@client/features/graph/SwarmGraphPanel'
 import { renderSyncFallback } from './BoardSyncFallback.tsx'
 import { BoardViewProvider } from './BoardViewContext.tsx'
+import { StallBanner } from './StallBanner.tsx'
 import { SwarmBoardFeed } from './SwarmBoardFeed.tsx'
 import css from './SwarmBoardTab.module.css'
 import { SwarmMembersPane } from './SwarmMembersPane.tsx'
@@ -202,6 +203,13 @@ function SwarmBoardReadyView({
           </output>
         ) : null}
 
+        <StallBanner
+          mode={snapshot.monitor_mode}
+          alert={snapshot.stall_alert}
+          statusNote={snapshot.monitor_status_note}
+          t={t}
+        />
+
         <div
           className={cx(
             primitives['row'],
@@ -332,6 +340,7 @@ function SwarmBoardReadyView({
                   syncState.data.overview.status === 'ready' ? syncState.data.overview.view : null
                 }
                 {...(prefsStore !== undefined ? { prefsStore } : {})}
+                {...(fetchImpl !== undefined ? { fetchImpl } : {})}
                 t={t}
                 onJumpToBoardSeq={actions.jumpSeq}
                 onFilterBoardAgent={filterAgent}

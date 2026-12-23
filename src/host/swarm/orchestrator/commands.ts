@@ -29,9 +29,19 @@ import {
 } from './command-schemas.ts'
 import { buildBoardToolCommands } from './board-tool-commands.ts'
 import { assertSwarmToolAllowedWhenFinished } from './helpers.ts'
+import {
+  SwarmRetireArgsSchema,
+  type MemberRetireCoordinator,
+  type SwarmRetireToolOutcome,
+} from './member-retire.ts'
 import { MemberControlSchema, type MemberControl } from './member-control.ts'
 import type { SwarmLifecycle } from './lifecycle.ts'
 import { executeKillMembers, executeSwitchModel, executeChannelAction } from './swarm-actions.ts'
+import {
+  SwarmMonitorArgsSchema,
+  type StallController,
+  type SwarmMonitorToolOutcome,
+} from './stall-controller.ts'
 import { executeTaskAction, SwarmTaskArgsSchema } from './task-actions.ts'
 import type {
   SwarmActionToolOutcome,
@@ -50,6 +60,8 @@ import type { WorkerSpawner } from './worker-spawner.ts'
 
 export interface CommandContext {
   readonly memberControl: MemberControl
+  readonly retireCoordinator: MemberRetireCoordinator
+  readonly stallController: StallController
   readonly board: Board
   readonly wake: WakeEngine
   readonly workspaces: WorkspaceManager
@@ -267,9 +279,57 @@ const SWARM_ACTION_COMMANDS: {
   task: defineOpenBoardCommand({
     schema: SwarmTaskArgsSchema,
     mutatesState: false,
-    execute: (ctx, actor, input) =>
-      executeTaskAction({ board: ctx.board, emitStateChanged: ctx.emitStateChanged }, actor, input),
+    execute: (ctx, actor, input) => {
+      const result = executeTaskAction(
+        { board: ctx.board, emitStateChanged: ctx.emitStateChanged },
+        actor,
+        input,
+      )
+      if (input.task_op !== 'list' && input.task_op !== 'get') {
+        ctx.stallController.recordProgress()
+      }
+      return result
+    },
   }) satisfies AnyCommandSpec<SwarmTaskToolOutcome>,
+
+  monitor: defineOpenBoardCommand({
+    schema: SwarmMonitorArgsSchema,
+    mutatesState: false,
+    authorize: (actor) => {
+      if (!getRoleCapabilities(actor).canSetTitle) {
+        throw new Error('only the coordinator can change monitor mode')
+      }
+    },
+    execute: (ctx, _actor, input) => {
+      const res = ctx.stallController.setMode(input.mode, input.threshold_ms)
+      return { ok: true as const, ...res }
+    },
+  }) satisfies AnyCommandSpec<SwarmMonitorToolOutcome>,
+
+  retire: defineOpenBoardCommand({
+    schema: SwarmRetireArgsSchema,
+    mutatesState: false,
+    authorize: (actor) => {
+      if (!getRoleCapabilities(actor).canSetTitle) {
+        throw new Error('only the coordinator can retire swarm members')
+      }
+    },
+    execute: (ctx, actor, input) =>
+      ctx.retireCoordinator.execute(
+        {
+          board: ctx.board,
+          adapter: ctx.adapter,
+          isClosed: () => ctx.lifecycle.isClosingOrFinished(),
+          stopMonitorTimer: ctx.stopMonitorTimer,
+          onRetired: () => {
+            ctx.stallController.syncRuntimeState()
+            ctx.emitStateChanged()
+          },
+        },
+        actor,
+        input,
+      ),
+  }) satisfies AnyCommandSpec<SwarmRetireToolOutcome>,
 }
 
 const BOARD_TOOL_COMMANDS = buildBoardToolCommands({
@@ -299,8 +359,12 @@ export async function dispatchToolCommand(
     throw new Error(`unknown tool: ${JSON.stringify(toolName)}`)
   }
   const member = ctx.board.member(memberName)
-  if (member === null || member.killed) {
-    throw new Error(`no active swarm member named ${JSON.stringify(memberName)}`)
+  if (member === null || member.killed || member.retired === true) {
+    throw new Error(
+      member?.retired === true
+        ? `member @${member.name} has been retired and cannot execute swarm tools`
+        : `no active swarm member named ${JSON.stringify(memberName)}`,
+    )
   }
   const closing = ctx.lifecycle.isClosingOrFinished()
   assertSwarmToolAllowedWhenFinished(ctx.board, member, toolName, rawArgs, closing)

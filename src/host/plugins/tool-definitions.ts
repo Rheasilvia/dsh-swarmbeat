@@ -221,7 +221,14 @@ export function buildSwarmToolsForMember(
     publicRole === 'verifier' || publicRole === 'monitor' || publicRole === 'narrator'
   const actionNames = SWARM_ACTION_NAMES.filter((action) => {
     if (!channelsEnabled && action === 'channel') return false
-    if (!isCoordinator && (action === 'interrupt' || action === 'resume' || action === 'title')) {
+    if (
+      !isCoordinator &&
+      (action === 'interrupt' ||
+        action === 'resume' ||
+        action === 'title' ||
+        action === 'monitor' ||
+        action === 'retire')
+    ) {
       return false
     }
     if (!publicCaps.canAddHelpers && (action === 'add' || action === 'kill')) return false
@@ -238,6 +245,8 @@ export function buildSwarmToolsForMember(
       channelsEnabled,
       includeTaskAction: true,
       includeVerdictAction: publicRole === 'verifier',
+      includeMonitorAction: isCoordinator,
+      includeRetireAction: isCoordinator,
     }),
     output: createSwarmOutput(channelsEnabled),
     execute: async (args) => toOutputJsonValue(await executeTool(memberName, 'swarm', args)),

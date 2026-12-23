@@ -10,9 +10,9 @@ import { BoardRoster } from './roster.ts'
 import { resolveBoardWorkspaceRoot } from './roster-hydration.ts'
 import { BoardStageStore } from './stage.ts'
 import { BoardTaskStore } from './tasks.ts'
-import type { BoardOptions } from './types.ts'
+import type { AddMemberInput, BoardOptions, BoardReadView } from './types.ts'
 import { BoardWriterLease } from './writer-lock.ts'
-import type { StageSnapshot } from '@shared'
+import type { MemberLifecycleTransition, StageSnapshot, SwarmMemberRecord } from '@shared'
 
 export interface MountedBoardParts {
   readonly workspaceRoot: string
@@ -103,4 +103,107 @@ export function mountBoardParts(params: {
     writerLease?.release()
     throw error
   }
+}
+
+export function buildBoardReadView(swarmId: string, parts: MountedBoardParts): BoardReadView {
+  const { roster, log, channelRegistry } = parts
+  return {
+    swarmId,
+    title: roster.title,
+    finished: roster.finished,
+    promptSuggestion: roster.promptSuggestion,
+    createdAt: roster.createdAt,
+    head: log.head,
+    records: log.records,
+    membersMap: roster.membersMap,
+    channelsMap: channelRegistry.channelsMap,
+    taskVersion: parts.tasks.version,
+    eventHead: parts.events.eventHead,
+    ...(roster.monitorMode !== undefined ? { monitorMode: roster.monitorMode } : {}),
+    ...(roster.monitorThresholdMs !== undefined
+      ? { monitorThresholdMs: roster.monitorThresholdMs }
+      : {}),
+    stallAlert: roster.stallAlert,
+    monitorStatusNote: roster.monitorStatusNote,
+  }
+}
+
+export function buildReplayCheckpoint(parts: MountedBoardParts): Readonly<Record<string, unknown>> {
+  const tasks = parts.tasks.snapshot()
+  const members: Record<string, Record<string, unknown>> = {}
+  for (const [name, m] of parts.roster.membersMap.entries()) {
+    members[name] = {
+      name: m.name,
+      role: m.role,
+      ...(m.duty !== undefined ? { duty: m.duty } : {}),
+      ...(m.public_role !== undefined ? { public_role: m.public_role } : {}),
+      killed: m.killed,
+      ...(m.retired === true ? { retired: true } : {}),
+      ...(m.retired_at !== undefined ? { retired_at: m.retired_at } : {}),
+      ...(m.retired_seq !== undefined ? { retired_seq: m.retired_seq } : {}),
+    }
+  }
+  return {
+    goal: tasks.goal,
+    threads: tasks.threads,
+    tasks: tasks.tasks,
+    members,
+    finished: parts.roster.finished,
+  }
+}
+
+export function recordLifecycleEvent(
+  parts: MountedBoardParts,
+  actor: string,
+  type: string,
+  objectId: string | undefined,
+  data: Readonly<Record<string, unknown>>,
+): void {
+  parts.events.append({
+    boardSeq: parts.log.head,
+    cutPhase: 'between_posts',
+    actor,
+    type,
+    ...(objectId !== undefined ? { objectId } : {}),
+    data,
+    checkpoint: buildReplayCheckpoint(parts),
+  })
+}
+
+export function applyBoardTransition(
+  parts: MountedBoardParts,
+  name: string,
+  transition: MemberLifecycleTransition,
+): SwarmMemberRecord {
+  const prev = parts.roster.member(name)
+  const wasKilled = prev?.killed === true
+  const wasRetired = prev?.retired === true
+  const member = parts.roster.transitionMember(name, transition).member
+  if (transition.type === 'kill' && !wasKilled) {
+    recordLifecycleEvent(parts, 'coordinator', 'member_killed', member.name, { name: member.name })
+  } else if (transition.type === 'retire' && !wasRetired) {
+    recordLifecycleEvent(parts, 'coordinator', 'member_retired', member.name, {
+      name: member.name,
+      retired_at: transition.retiredAt,
+      retired_seq: transition.retiredSeq,
+    })
+  }
+  return member
+}
+
+export function addBoardMemberWithEvent(
+  parts: MountedBoardParts,
+  input: AddMemberInput,
+): SwarmMemberRecord {
+  const added = parts.roster.addMember(input)
+  recordLifecycleEvent(parts, input.added_by ?? 'host', 'member_added', added.name, {
+    member: {
+      name: added.name,
+      role: added.role,
+      ...(added.duty !== undefined ? { duty: added.duty } : {}),
+      ...(added.public_role !== undefined ? { public_role: added.public_role } : {}),
+      killed: added.killed,
+    },
+  })
+  return added
 }

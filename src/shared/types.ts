@@ -110,6 +110,14 @@ export interface RuntimeMemberRecord {
   readonly retired_seq?: number
 }
 
+export interface SwarmStallAlert {
+  readonly incident_key: string
+  readonly since_iso: string
+  readonly board_seq: number
+  readonly reason: string
+  readonly idle_ms?: number
+}
+
 export interface RuntimeStateFile {
   readonly format_version?: number
   readonly swarm_id: string
@@ -119,13 +127,9 @@ export interface RuntimeStateFile {
   readonly members: Readonly<Record<string, RuntimeMemberRecord>>
   readonly prompt_suggestion?: SwarmPromptSuggestionView | null
   readonly monitor_mode?: SwarmMonitorMode
+  readonly monitor_mode_explicit?: boolean
   readonly monitor_threshold_ms?: number
-  readonly stall_alert?: {
-    readonly incident_key: string
-    readonly since_iso: string
-    readonly board_seq: number
-    readonly reason: string
-  } | null
+  readonly stall_alert?: SwarmStallAlert | null
 }
 
 export interface SwarmMemberRecord extends NativeMemberRecord, RuntimeMemberRecord {
@@ -315,6 +319,10 @@ export interface SwarmProjectionSnapshot {
   readonly prompt_suggestion?: SwarmPromptSuggestionView | null
   readonly task_version?: number
   readonly event_head?: number
+  readonly monitor_mode?: SwarmMonitorMode
+  readonly monitor_threshold_ms?: number
+  readonly stall_alert?: SwarmStallAlert | null
+  readonly monitor_status_note?: string | null
 }
 
 export interface SwarmModelDescriptor {

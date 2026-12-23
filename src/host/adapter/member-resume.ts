@@ -32,8 +32,11 @@ async function runCleanupSafe(cleanup: (() => Promise<void> | void) | undefined)
 
 export function buildBlockedSwarmMemberResumeError(
   memberName: string,
-  reason: 'killed' | 'finished',
+  reason: 'killed' | 'retired' | 'finished',
 ): string {
+  if (reason === 'retired') {
+    return `SwarmBeat member @${memberName} was retired and cannot be resumed outside SwarmBeat. Add a fresh worker instead.`
+  }
   return reason === 'killed'
     ? `SwarmBeat member @${memberName} was permanently killed and cannot be resumed outside SwarmBeat. Reopen the swarm with /swarmit and add a new worker, or spawn a fresh independent subagent instead.`
     : `SwarmBeat member @${memberName} belongs to a finished SwarmBeat board and cannot be resumed via built-in subagent tools. Ask the user to reopen the swarm with /swarmit, or spawn a fresh independent subagent instead.`
@@ -41,7 +44,7 @@ export function buildBlockedSwarmMemberResumeError(
 
 export function createBlockedSwarmMemberResumeError(
   memberName: string,
-  reason: 'killed' | 'finished',
+  reason: 'killed' | 'retired' | 'finished',
 ): SubagentError {
   return new SubagentError(buildBlockedSwarmMemberResumeError(memberName, reason), 'NOT_RESUMABLE')
 }
@@ -52,7 +55,12 @@ export async function attachLiveDshMember(deps: AttachLiveMemberDeps): Promise<A
   const blockedWhenFinished =
     deps.getRuntime()?.isFinished?.() === true &&
     !getRoleCapabilities(targetMember).wakeableAfterFinish
-  if (deps.isDisposed() || latestMember?.killed === true || blockedWhenFinished) {
+  if (
+    deps.isDisposed() ||
+    latestMember?.killed === true ||
+    latestMember?.retired === true ||
+    blockedWhenFinished
+  ) {
     await runCleanupSafe(deps.cleanup)
     return null
   }
@@ -133,7 +141,7 @@ export async function reattachLiveDshMembers(deps: {
   const agents = lookupOptionalService(deps.ctx, 'agents')
   if (agents === undefined) return
   for (const member of deps.members) {
-    if (member.killed || isCoordinatorMember(member)) {
+    if (member.killed || member.retired === true || isCoordinatorMember(member)) {
       continue
     }
     const knownId =
@@ -186,6 +194,9 @@ export async function handleDshMemberCreated(
   if (member === null) return
   if (member.killed) {
     throw createBlockedSwarmMemberResumeError(member.name, 'killed')
+  }
+  if (member.retired === true) {
+    throw createBlockedSwarmMemberResumeError(member.name, 'retired')
   }
   if (deps.getRuntime()?.isFinished?.() === true) {
     if (

@@ -3,7 +3,14 @@ import { join, resolve } from 'node:path'
 import { canonicalizePath, pathBasename } from '@host/platform'
 import type * as S from '@shared'
 import * as fsStore from './fs-store.ts'
-import { mountBoardParts, type MountedBoardParts } from './mount.ts'
+import {
+  addBoardMemberWithEvent,
+  applyBoardTransition,
+  buildBoardReadView,
+  mountBoardParts,
+  recordLifecycleEvent,
+  type MountedBoardParts,
+} from './mount.ts'
 import { executeAppendPost, findRoundStartSeq, lookupDuplicatePost } from './posting.ts'
 import * as queries from './queries.ts'
 import type { BoardLogDiagnostics } from './log.ts'
@@ -75,6 +82,30 @@ export class Board {
   get promptSuggestion(): S.SwarmPromptSuggestionView | null {
     return this.parts.roster.promptSuggestion
   }
+  get monitorMode(): S.SwarmMonitorMode | undefined {
+    return this.parts.roster.monitorMode
+  }
+  get monitorModeExplicit(): boolean {
+    return this.parts.roster.monitorModeExplicit
+  }
+  get monitorThresholdMs(): number | undefined {
+    return this.parts.roster.monitorThresholdMs
+  }
+  get stallAlert(): S.SwarmStallAlert | null {
+    return this.parts.roster.stallAlert
+  }
+  get monitorStatusNote(): string | null {
+    return this.parts.roster.monitorStatusNote
+  }
+  setMonitorConfig(mode: S.SwarmMonitorMode, thresholdMs?: number): void {
+    this.parts.roster.setMonitorConfig(mode, thresholdMs)
+  }
+  setStallAlert(alert: S.SwarmStallAlert | null): void {
+    this.parts.roster.setStallAlert(alert)
+  }
+  setMonitorStatusNote(note: string | null): void {
+    this.parts.roster.setMonitorStatusNote(note)
+  }
   get mountRecovery(): MountRecoveryReport {
     return this.parts.roster.mountRecovery
   }
@@ -108,7 +139,17 @@ export class Board {
     this.parts.roster.setTitle(title)
   }
   setFinished(finished = true): void {
+    const prev = this.parts.roster.finished
     this.parts.roster.setFinished(finished)
+    if (prev !== finished) {
+      recordLifecycleEvent(
+        this.parts,
+        'coordinator',
+        finished ? 'swarm_finished' : 'swarm_reopened',
+        this.swarmId,
+        { finished },
+      )
+    }
   }
   setPromptSuggestion(s: S.SwarmPromptSuggestionView | null): void {
     this.parts.roster.setPromptSuggestion(s)
@@ -125,7 +166,9 @@ export class Board {
   memberNames(): readonly string[] {
     return this.parts.roster.memberNames()
   }
-  workers(options: { readonly includeKilled?: boolean } = {}): readonly S.SwarmMemberRecord[] {
+  workers(
+    options: { readonly includeKilled?: boolean; readonly includeRetired?: boolean } = {},
+  ): readonly S.SwarmMemberRecord[] {
     return this.parts.roster.workers(options)
   }
   liveWorkers(): readonly S.SwarmMemberRecord[] {
@@ -138,13 +181,13 @@ export class Board {
     return this.parts.channelRegistry.homeChannelOf(memberOrName)
   }
   addMember(input: T.AddMemberInput): S.SwarmMemberRecord {
-    return this.parts.roster.addMember(input)
+    return addBoardMemberWithEvent(this.parts, input)
   }
   removePendingMember(name: string): void {
     this.parts.roster.removePendingMember(name)
   }
   transitionMember(name: string, transition: S.MemberLifecycleTransition): S.SwarmMemberRecord {
-    return this.parts.roster.transitionMember(name, transition).member
+    return applyBoardTransition(this.parts, name, transition)
   }
   transitionMemberDetailed(
     name: string,
@@ -349,19 +392,6 @@ export class Board {
   }
 
   private readView(): T.BoardReadView {
-    const { roster, log, channelRegistry } = this.parts
-    return {
-      swarmId: this.swarmId,
-      title: roster.title,
-      finished: roster.finished,
-      promptSuggestion: roster.promptSuggestion,
-      createdAt: roster.createdAt,
-      head: log.head,
-      records: log.records,
-      membersMap: roster.membersMap,
-      channelsMap: channelRegistry.channelsMap,
-      taskVersion: this.parts.tasks.version,
-      eventHead: this.parts.events.eventHead,
-    }
+    return buildBoardReadView(this.swarmId, this.parts)
   }
 }

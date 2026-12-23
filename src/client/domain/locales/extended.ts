@@ -307,4 +307,10 @@ export const EXTENDED_LOCALE_ENTRIES = [
   ['tasks.state.done', '已完成', 'Done'],
   ['tasks.state.blocked', '受阻', 'Blocked'],
   ['stage.previewUnavailable', '预览不可用', 'Preview unavailable'],
+  ['monitor.stallLabel', '停滞提示', 'Stall alert'],
+  ['members.retiredGroup', '已退场', 'Retired'],
+  ['state.retired', '已退场', 'retired'],
+  ['graph.viewingCut', '正在回看 #{seq} / 共 {total}', 'Viewing #{seq} of {total}'],
+  ['graph.returnToLive', '返回实时', 'Return to Live'],
+  ['graph.incompleteHistory', '历史不完整', 'Incomplete history'],
 ] as const

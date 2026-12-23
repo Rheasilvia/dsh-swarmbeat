@@ -1,19 +1,22 @@
 import { z } from 'zod'
 import {
   MEMBER_MANUAL_PAUSE_STATES,
-  STAGE_ARTIFACT_KINDS,
-  STAGE_ARTIFACT_SOURCES,
   SWARM_MEMBER_ROLES,
   SWARM_MEMBER_STATES,
+  SWARM_MONITOR_MODES,
   SWARM_PROMPT_SUGGESTION_MAX_CHARS,
-  SWARM_WORKSPACE_MODES,
 } from './constants.ts'
+import {
+  MemberManualPauseSchema,
+  StageArtifactKindSchema,
+  StageArtifactViewSchema,
+  StageSnapshotSchema,
+  SwarmChannelInfoSchema,
+  WorkspaceDescriptorSchema,
+} from './stream-schemas.ts'
 import type {
   DecoratedBoardMessage,
-  MemberManualPause,
-  StageArtifactView,
   StageSnapshot,
-  SwarmChannelInfo,
   SwarmGraphEdge,
   SwarmGraphNode,
   SwarmGraphSnapshot,
@@ -21,12 +24,20 @@ import type {
   SwarmMemberView,
   SwarmProjectionSnapshot,
   SwarmPromptSuggestionView,
-  WorkspaceDescriptor,
+  SwarmStallAlert,
 } from './types.ts'
 import { SwarmOverviewViewSchema, type SwarmOverviewView } from './view-schema.ts'
 import { normalizePromptSuggestionText } from './prompt-suggestion.ts'
 
-export { normalizePromptSuggestionText }
+export {
+  MemberManualPauseSchema,
+  normalizePromptSuggestionText,
+  StageArtifactKindSchema,
+  StageArtifactViewSchema,
+  StageSnapshotSchema,
+  SwarmChannelInfoSchema,
+  WorkspaceDescriptorSchema,
+}
 
 export interface BoardMessagesResponse {
   readonly messages: readonly DecoratedBoardMessage[]
@@ -64,34 +75,6 @@ export interface SwarmStateEventRecord {
   readonly type: 'plugin:agy-swarm/state'
   readonly data: SwarmProjectionSnapshot
 }
-
-export const WorkspaceDescriptorSchema: z.ZodType<WorkspaceDescriptor> = z
-  .object({
-    kind: z.enum(SWARM_WORKSPACE_MODES),
-    path: z.string(),
-    owned: z.boolean(),
-    worktree: z.boolean().optional(),
-    note: z.string().optional(),
-    forked_from: z.string().optional(),
-  })
-  .transform((value): WorkspaceDescriptor => {
-    return {
-      kind: value.kind,
-      path: value.path,
-      owned: value.owned,
-      ...(value.worktree !== undefined ? { worktree: value.worktree } : {}),
-      ...(value.note !== undefined ? { note: value.note } : {}),
-      ...(value.forked_from !== undefined ? { forked_from: value.forked_from } : {}),
-    }
-  })
-
-export const MemberManualPauseSchema: z.ZodType<MemberManualPause> = z.object({
-  id: z.string().min(1),
-  session: z.string().min(1),
-  turn: z.number().int().nonnegative(),
-  state: z.enum(MEMBER_MANUAL_PAUSE_STATES),
-  brief: z.string(),
-})
 
 export const SwarmMemberViewSchema: z.ZodType<SwarmMemberView> = z
   .object({
@@ -161,26 +144,6 @@ export const SwarmMemberViewSchema: z.ZodType<SwarmMemberView> = z
     }
   })
 
-export const SwarmChannelInfoSchema: z.ZodType<SwarmChannelInfo> = z
-  .object({
-    name: z.string(),
-    topic: z.string(),
-    created_by: z.string(),
-    archived: z.boolean(),
-    default: z.boolean(),
-    subscribers: z.array(z.string()).optional(),
-  })
-  .transform((value): SwarmChannelInfo => {
-    return {
-      name: value.name,
-      topic: value.topic,
-      created_by: value.created_by,
-      archived: value.archived,
-      default: value.default,
-      ...(value.subscribers !== undefined ? { subscribers: value.subscribers } : {}),
-    }
-  })
-
 export const SwarmLatestPostSummarySchema: z.ZodType<SwarmLatestPostSummary> = z.object({
   seq: z.number(),
   agent: z.string(),
@@ -204,6 +167,22 @@ export const SwarmPromptSuggestionViewSchema: z.ZodType<SwarmPromptSuggestionVie
     ...(value.updatedAt !== undefined ? { updatedAt: value.updatedAt } : {}),
   }))
 
+export const SwarmStallAlertSchema: z.ZodType<SwarmStallAlert> = z
+  .object({
+    incident_key: z.string().min(1),
+    since_iso: z.string().min(1),
+    board_seq: z.number().int().min(0),
+    reason: z.string().min(1),
+    idle_ms: z.number().int().nonnegative().optional(),
+  })
+  .transform((value): SwarmStallAlert => ({
+    incident_key: value.incident_key,
+    since_iso: value.since_iso,
+    board_seq: value.board_seq,
+    reason: value.reason,
+    ...(value.idle_ms !== undefined ? { idle_ms: value.idle_ms } : {}),
+  }))
+
 export const SwarmProjectionSnapshotSchema: z.ZodType<SwarmProjectionSnapshot> = z
   .object({
     swarmId: z.string(),
@@ -224,6 +203,10 @@ export const SwarmProjectionSnapshotSchema: z.ZodType<SwarmProjectionSnapshot> =
     prompt_suggestion: SwarmPromptSuggestionViewSchema.nullable().optional(),
     task_version: z.number().int().min(0).optional(),
     event_head: z.number().int().min(0).optional(),
+    monitor_mode: z.enum(SWARM_MONITOR_MODES).optional(),
+    monitor_threshold_ms: z.number().int().positive().optional(),
+    stall_alert: SwarmStallAlertSchema.nullable().optional(),
+    monitor_status_note: z.string().nullable().optional(),
   })
   .transform((value): SwarmProjectionSnapshot => ({
     swarmId: value.swarmId,
@@ -240,6 +223,14 @@ export const SwarmProjectionSnapshotSchema: z.ZodType<SwarmProjectionSnapshot> =
       : {}),
     ...(value.task_version !== undefined ? { task_version: value.task_version } : {}),
     ...(value.event_head !== undefined ? { event_head: value.event_head } : {}),
+    ...(value.monitor_mode !== undefined ? { monitor_mode: value.monitor_mode } : {}),
+    ...(value.monitor_threshold_ms !== undefined
+      ? { monitor_threshold_ms: value.monitor_threshold_ms }
+      : {}),
+    ...(value.stall_alert !== undefined ? { stall_alert: value.stall_alert } : {}),
+    ...(value.monitor_status_note !== undefined
+      ? { monitor_status_note: value.monitor_status_note }
+      : {}),
   }))
 
 export const NullableSwarmProjectionSnapshotSchema: z.ZodType<SwarmProjectionSnapshot | null> =
@@ -322,33 +313,6 @@ export const BoardOverviewResponseSchema: z.ZodType<BoardOverviewResponse> = z.d
     }),
   ],
 )
-
-export const StageArtifactKindSchema = z.enum(STAGE_ARTIFACT_KINDS)
-
-export const StageArtifactViewSchema: z.ZodType<StageArtifactView> = z.object({
-  source: z.enum(STAGE_ARTIFACT_SOURCES).optional(),
-  explicit: z.boolean().optional(),
-  fileMissing: z.boolean().optional(),
-  id: z.string().min(1),
-  dedupeKey: z.string().min(1),
-  member: z.string().min(1),
-  workspaceMode: z.enum(SWARM_WORKSPACE_MODES),
-  target: z.string().min(1),
-  title: z.string().min(1),
-  kind: StageArtifactKindSchema,
-  revision: z.number().int().min(1),
-  seq: z.number().int().min(0),
-  updatedAt: z.string().min(1),
-  workspaceReleased: z.boolean(),
-  generationId: z.string().min(1).optional(),
-})
-
-export const StageSnapshotSchema: z.ZodType<StageSnapshot> = z.object({
-  swarmId: z.string(),
-  head: z.number().int().min(0),
-  stageVersion: z.number().int().min(0).optional(),
-  artifacts: z.array(StageArtifactViewSchema),
-})
 
 export const SwarmSseFrameSchema: z.ZodType<SwarmSseFrame> = z.discriminatedUnion('event', [
   z.object({

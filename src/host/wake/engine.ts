@@ -56,6 +56,10 @@ export class WakeEngine {
     })
   }
 
+  hasPendingWakes(): boolean {
+    return this.pending.size > 0 || this.pendingContext.size > 0
+  }
+
   close(): void {
     this.closed = true
     for (const timer of this.timers.values()) {

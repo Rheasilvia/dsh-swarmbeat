@@ -3008,6 +3008,7 @@ describe('board package', () => {
       name: 'worker-a',
       role: 'worker',
       killed: false,
+      retired: false,
       finished: true,
       wakeableAfterFinish: false,
     })
@@ -3015,6 +3016,7 @@ describe('board package', () => {
       name: 'worker-b',
       role: 'worker',
       killed: false,
+      retired: false,
       finished: true,
       wakeableAfterFinish: false,
     })
@@ -3022,6 +3024,7 @@ describe('board package', () => {
       name: 'monitor',
       role: 'monitor',
       killed: false,
+      retired: false,
       finished: true,
       wakeableAfterFinish: false,
     })
@@ -3029,6 +3032,7 @@ describe('board package', () => {
       name: 'narrator',
       role: 'narrator',
       killed: false,
+      retired: false,
       finished: true,
       wakeableAfterFinish: true,
     })
@@ -3036,6 +3040,7 @@ describe('board package', () => {
       name: 'killed-w',
       role: 'worker',
       killed: true,
+      retired: false,
       finished: true,
       wakeableAfterFinish: false,
     })
@@ -3100,6 +3105,7 @@ describe('board package', () => {
       name: 'worker-mix',
       role: 'worker',
       killed: false,
+      retired: false,
       finished: true,
       wakeableAfterFinish: false,
     })

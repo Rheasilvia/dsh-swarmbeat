@@ -11,6 +11,7 @@ export type MemberDisplayState =
   | 'paused'
   | 'stopping'
   | 'unconfirmed'
+  | 'retired'
   | 'done'
 
 const AGENT_COLORS = [
@@ -97,10 +98,14 @@ export function isHeldOrPausedDisplayState(state: MemberDisplayState): boolean {
 }
 
 export function resolveMemberDisplayState(
-  member: Pick<SwarmMemberView, 'finished' | 'paused' | 'killed' | 'state' | 'pauseState'>,
+  member: Pick<
+    SwarmMemberView,
+    'finished' | 'paused' | 'killed' | 'retired' | 'state' | 'pauseState'
+  >,
 ): MemberDisplayState {
   if (member.finished) return 'done'
   if (member.killed) return 'killed'
+  if (member.retired === true) return 'retired'
   if (member.pauseState) return member.pauseState
   if (member.paused) return 'paused'
   return member.state

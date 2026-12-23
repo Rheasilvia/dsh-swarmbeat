@@ -40,6 +40,7 @@ export interface PersistedSwarmMemberLookup {
   readonly name: string
   readonly role: SwarmMemberRole
   readonly killed: boolean
+  readonly retired: boolean
   readonly finished: boolean
   readonly wakeableAfterFinish: boolean
 }
@@ -109,7 +110,8 @@ export function inspectPersistedSwarmMemberBySession(
     return {
       name,
       role,
-      killed: nat?.['killed'] === true || rt?.['retired'] === true,
+      killed: nat?.['killed'] === true,
+      retired: rt?.['retired'] === true,
       finished,
       wakeableAfterFinish: getRoleCapabilities({ name, role }).wakeableAfterFinish,
     }
@@ -204,7 +206,7 @@ export function recoverRosterOnMount(
   for (const member of membersMap.values()) {
     if (!isCoordinatorMember(member)) {
       hasWorkerRecord = true
-      if (!member.killed) {
+      if (!member.killed && member.retired !== true) {
         if (member.manual_pause) {
           manual.push(member.name)
           const pause =

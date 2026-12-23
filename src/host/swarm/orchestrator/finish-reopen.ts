@@ -85,7 +85,13 @@ export async function stopMembersOnFinish(
   try {
     for (const name of board.memberNames()) {
       const entry = board.member(name)
-      if (entry === null || entry.killed || !getRoleCapabilities(entry).stoppedOnFinish) continue
+      if (
+        entry === null ||
+        entry.killed ||
+        entry.retired === true ||
+        !getRoleCapabilities(entry).stoppedOnFinish
+      )
+        continue
       try {
         await adapter.stopMember(entry)
         board.transitionMember(entry.name, {
@@ -138,7 +144,13 @@ export function reconcileMembersOnReopen(board: Board, adapter: SwarmAgentAdapte
   const liveStates = adapter.snapshotLiveMemberStates?.()
   for (const name of board.memberNames()) {
     const member = board.member(name)
-    if (member === null || member.role === 'coordinator' || member.killed || member.manual_pause) {
+    if (
+      member === null ||
+      member.role === 'coordinator' ||
+      member.killed ||
+      member.retired === true ||
+      member.manual_pause
+    ) {
       continue
     }
     const sessionId = member.dsh_session_id ?? member.conversation_id ?? undefined

@@ -3,6 +3,7 @@ import {
   formatMemberParkedOn,
   getRoleCapabilities,
   isAuxiliaryMember,
+  isMonitorMember,
   matchGroupMembers,
   parseSwarmOverviewView,
   type BoardPostRecord,
@@ -230,6 +231,10 @@ export function buildProjectionSummary(state: BoardReadView): SwarmProjectionSna
   const projectionMembers = [...state.membersMap.values()].map((m) =>
     buildMemberView(state, m, allPosts, decoratedCache),
   )
+  const hasLiveMonitor = [...state.membersMap.values()].some(
+    (member) => !member.killed && member.retired !== true && isMonitorMember(member),
+  )
+  const effectiveMonitorMode = state.monitorMode ?? (hasLiveMonitor ? 'active' : 'passive')
   return {
     swarmId: state.swarmId,
     title: state.title,
@@ -243,6 +248,12 @@ export function buildProjectionSummary(state: BoardReadView): SwarmProjectionSna
     ...(state.promptSuggestion !== null ? { prompt_suggestion: state.promptSuggestion } : {}),
     ...(state.taskVersion !== undefined ? { task_version: state.taskVersion } : {}),
     ...(state.eventHead !== undefined ? { event_head: state.eventHead } : {}),
+    monitor_mode: effectiveMonitorMode,
+    monitor_threshold_ms: state.monitorThresholdMs ?? 1_200_000,
+    ...(state.stallAlert !== undefined ? { stall_alert: state.stallAlert } : {}),
+    ...(state.monitorStatusNote !== undefined
+      ? { monitor_status_note: state.monitorStatusNote }
+      : {}),
   }
 }
 

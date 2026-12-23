@@ -149,6 +149,28 @@ export function validateRuntimeFileShape(raw: unknown): RuntimeStateFile | null 
     const fv = raw['format_version']
     if (typeof fv !== 'number' || !Number.isInteger(fv) || fv < 1) return null
   }
+  if (
+    raw['monitor_mode'] !== undefined &&
+    raw['monitor_mode'] !== 'off' &&
+    raw['monitor_mode'] !== 'passive' &&
+    raw['monitor_mode'] !== 'active'
+  ) {
+    return null
+  }
+  if (
+    raw['monitor_mode_explicit'] !== undefined &&
+    typeof raw['monitor_mode_explicit'] !== 'boolean'
+  ) {
+    return null
+  }
+  if (
+    raw['monitor_threshold_ms'] !== undefined &&
+    (typeof raw['monitor_threshold_ms'] !== 'number' ||
+      !Number.isFinite(raw['monitor_threshold_ms']) ||
+      raw['monitor_threshold_ms'] <= 0)
+  ) {
+    return null
+  }
   const members = raw['members']
   if (!isPlainObject(members)) return null
   const requireV2 = typeof raw['format_version'] === 'number' && raw['format_version'] >= 2

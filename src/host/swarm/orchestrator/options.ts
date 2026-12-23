@@ -111,13 +111,18 @@ export function buildMemberPromptAssembly(params: {
       : isWorkerOrVerifier && target.name !== 'coordinator'
         ? board.homeChannelOf(target.name)
         : undefined
+  const resolvedMonitorMode =
+    board.monitorModeExplicit && board.monitorMode !== undefined ? board.monitorMode : undefined
   const assembled = assembleSystemPrompt({
     role: target.role,
     ...(target.duty !== undefined ? { duty: target.duty } : {}),
     ...(target.confinement !== undefined ? { confinement: target.confinement } : {}),
     name: target.name,
     variant,
-    capabilities,
+    capabilities:
+      resolvedMonitorMode !== undefined
+        ? { ...capabilities, monitorMode: resolvedMonitorMode }
+        : capabilities,
     workspace: target.workspace,
     ...(overviewFile !== undefined ? { overviewFile } : {}),
     ...(channels !== undefined ? { channels } : {}),

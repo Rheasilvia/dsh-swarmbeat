@@ -97,28 +97,45 @@ export class BoardEventsLog {
   page(
     options: {
       readonly afterEventSeq?: number
+      readonly beforeBoardSeq?: number
       readonly limit?: number
       readonly includeCheckpoint?: boolean
     } = {},
   ): BoardEventsPage {
     const after = Math.max(0, Math.trunc(options.afterEventSeq ?? 0))
     const limit = Math.max(1, Math.min(2000, Math.trunc(options.limit ?? 500)))
+    let endIdx = this.records.length
+    if (options.beforeBoardSeq !== undefined && Number.isFinite(options.beforeBoardSeq)) {
+      const target = Math.trunc(options.beforeBoardSeq)
+      const firstAfter = this.records.findIndex((rec) => rec.board_seq > target)
+      if (firstAfter >= 0) endIdx = firstAfter
+    }
     let startIdx = 0
     if (options.includeCheckpoint && after > 0) {
-      for (let i = this.records.length - 1; i >= 0; i -= 1) {
+      for (let i = endIdx - 1; i >= 0; i -= 1) {
         const rec = this.records[i]!
         if (rec.event_seq <= after && rec.checkpoint !== undefined) {
           startIdx = i
           break
         }
       }
+    } else if (options.includeCheckpoint && options.beforeBoardSeq !== undefined) {
+      const windowStart = Math.max(0, endIdx - limit)
+      for (let i = windowStart; i >= 0; i -= 1) {
+        const rec = this.records[i]!
+        if (rec.checkpoint !== undefined) {
+          startIdx = i
+          break
+        }
+      }
     } else if (after > 0) {
       startIdx = this.records.findIndex((rec) => rec.event_seq > after)
-      if (startIdx < 0) startIdx = this.records.length
+      if (startIdx < 0) startIdx = endIdx
     }
-    const slice = this.records.slice(startIdx, startIdx + limit)
+    const boundedEnd = Math.min(endIdx, startIdx + limit)
+    const slice = this.records.slice(startIdx, boundedEnd)
     const last = slice[slice.length - 1]
-    const hasMore = startIdx + slice.length < this.records.length
+    const hasMore = boundedEnd < this.records.length
     return {
       events: slice,
       eventHead: this.headSeq,

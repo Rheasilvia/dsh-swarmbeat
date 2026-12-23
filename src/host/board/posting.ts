@@ -180,7 +180,7 @@ export function recordInitialPostTargets(
   for (const via of decorated.via_channel ?? []) resolved.add(via.toLowerCase())
   if (decorated.all === true) {
     for (const m of membersMap.values()) {
-      if (!m.killed && m.name !== record.agent) resolved.add(m.name)
+      if (!m.killed && m.retired !== true && m.name !== record.agent) resolved.add(m.name)
     }
   }
   resolved.delete(record.agent.toLowerCase())

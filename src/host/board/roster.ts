@@ -1,23 +1,27 @@
 import { dirname } from 'node:path'
 import {
   applyMemberLifecycleTransition,
-  parseCanonicalMemberRole,
   SWARM_TITLE_MAX_CHARS,
   SwarmPromptSuggestionViewSchema,
   type MemberLifecycleTransition,
   type MemberTransitionResult,
   type NativeMemberRecord,
   type NativeMembersFile,
-  type RuntimeMemberRecord,
-  type RuntimeStateFile,
   type SwarmMemberRecord,
+  type SwarmMonitorMode,
   type SwarmPromptSuggestionView,
+  type SwarmStallAlert,
 } from '@shared'
 import { writeJsonAtomic } from '@host/platform'
 import { nowIso } from './fs-store.ts'
 import { loadValidatedBoardMetadata } from './metadata-validation.ts'
 import { recoverRosterOnMount, type MountRecoveryReport } from './recovery.ts'
-import { hydrateMembersMap, pickNativeMember, pickRuntimeMember } from './roster-hydration.ts'
+import {
+  buildCreatedMemberRecord,
+  buildRuntimeStatePayload,
+  hydrateMembersMap,
+  pickNativeMember,
+} from './roster-hydration.ts'
 import {
   NATIVE_KEY_SET,
   type AddMemberInput,
@@ -38,6 +42,11 @@ export class BoardRoster {
   private titleValue: string
   private finishedFlag: boolean
   private promptSuggestionValue: SwarmPromptSuggestionView | null
+  private monitorModeValue: SwarmMonitorMode | undefined
+  private monitorModeExplicitFlag: boolean
+  private monitorThresholdMsValue: number | undefined
+  private stallAlertValue: SwarmStallAlert | null
+  private monitorStatusNoteValue: string | null
   private readonly onChange: () => void
 
   constructor(options: BoardRosterOptions) {
@@ -65,6 +74,12 @@ export class BoardRoster {
         ? SwarmPromptSuggestionViewSchema.safeParse(diskRuntime.prompt_suggestion)
         : null
     this.promptSuggestionValue = parsedSuggestion?.success ? parsedSuggestion.data : null
+    this.monitorModeValue = diskRuntime.monitor_mode
+    this.monitorModeExplicitFlag =
+      diskRuntime.monitor_mode_explicit === true || diskRuntime.monitor_mode !== undefined
+    this.monitorThresholdMsValue = diskRuntime.monitor_threshold_ms
+    this.stallAlertValue = diskRuntime.stall_alert ?? null
+    this.monitorStatusNoteValue = null
     hydrateMembersMap(
       this.membersMap,
       diskRoster,
@@ -93,6 +108,49 @@ export class BoardRoster {
 
   get promptSuggestion(): SwarmPromptSuggestionView | null {
     return this.promptSuggestionValue
+  }
+
+  get monitorMode(): SwarmMonitorMode | undefined {
+    return this.monitorModeValue
+  }
+
+  get monitorModeExplicit(): boolean {
+    return this.monitorModeExplicitFlag
+  }
+
+  get monitorThresholdMs(): number | undefined {
+    return this.monitorThresholdMsValue
+  }
+
+  get stallAlert(): SwarmStallAlert | null {
+    return this.stallAlertValue
+  }
+
+  get monitorStatusNote(): string | null {
+    return this.monitorStatusNoteValue
+  }
+
+  setMonitorConfig(mode: SwarmMonitorMode, thresholdMs?: number): void {
+    this.monitorModeValue = mode
+    this.monitorModeExplicitFlag = true
+    if (thresholdMs !== undefined) this.monitorThresholdMsValue = thresholdMs
+    this.persistRuntime()
+    this.onChange()
+  }
+
+  setStallAlert(alert: SwarmStallAlert | null, options: { readonly persist?: boolean } = {}): void {
+    const prevKey = this.stallAlertValue?.incident_key ?? null
+    const nextKey = alert?.incident_key ?? null
+    if (prevKey === nextKey && this.stallAlertValue?.reason === alert?.reason) return
+    this.stallAlertValue = alert
+    if (options.persist !== false) this.persistRuntime()
+    this.onChange()
+  }
+
+  setMonitorStatusNote(note: string | null): void {
+    if (this.monitorStatusNoteValue === note) return
+    this.monitorStatusNoteValue = note
+    this.onChange()
   }
 
   setTitle(title: string): void {
@@ -126,38 +184,22 @@ export class BoardRoster {
     writeJsonAtomic(this.membersFile, payload)
   }
 
-  private hasV2Extensions(): boolean {
-    for (const member of this.membersMap.values()) {
-      if (
-        member.duty !== undefined ||
-        member.public_role !== undefined ||
-        member.confinement !== undefined ||
-        member.legacy_role_origin !== undefined ||
-        member.retired === true
-      ) {
-        return true
-      }
-    }
-    return false
-  }
-
   private persistRuntime(): void {
-    const members: Record<string, RuntimeMemberRecord> = {}
-    for (const [name, member] of this.membersMap.entries()) {
-      members[name] = pickRuntimeMember(member)
-    }
-    const payload: RuntimeStateFile = {
-      ...(this.hasV2Extensions() ? { format_version: 2 } : {}),
-      swarm_id: this.swarmId,
-      workspace_root: this.workspaceRoot,
-      created_at: this.createdAt,
-      finished: this.finishedFlag,
-      members,
-      ...(this.promptSuggestionValue !== null
-        ? { prompt_suggestion: this.promptSuggestionValue }
-        : {}),
-    }
-    writeJsonAtomic(this.runtimeFile, payload)
+    writeJsonAtomic(
+      this.runtimeFile,
+      buildRuntimeStatePayload({
+        swarmId: this.swarmId,
+        workspaceRoot: this.workspaceRoot,
+        createdAt: this.createdAt,
+        finished: this.finishedFlag,
+        membersMap: this.membersMap,
+        promptSuggestion: this.promptSuggestionValue,
+        monitorMode: this.monitorModeValue,
+        monitorModeExplicit: this.monitorModeExplicitFlag,
+        monitorThresholdMs: this.monitorThresholdMsValue,
+        stallAlert: this.stallAlertValue,
+      }),
+    )
   }
 
   private persistAll(): void {
@@ -181,15 +223,21 @@ export class BoardRoster {
     return [...this.membersMap.keys()]
   }
 
-  workers(options: { readonly includeKilled?: boolean } = {}): readonly SwarmMemberRecord[] {
+  workers(
+    options: { readonly includeKilled?: boolean; readonly includeRetired?: boolean } = {},
+  ): readonly SwarmMemberRecord[] {
     const includeKilled = options.includeKilled === true
+    const includeRetired = options.includeRetired === true
     return [...this.membersMap.values()].filter(
-      (m) => m.role !== 'coordinator' && (includeKilled || !m.killed),
+      (m) =>
+        m.role !== 'coordinator' &&
+        (includeKilled || !m.killed) &&
+        (includeRetired || m.retired !== true),
     )
   }
 
   liveWorkers(): readonly SwarmMemberRecord[] {
-    return this.workers({ includeKilled: false })
+    return this.workers({ includeKilled: false, includeRetired: false })
   }
 
   liveWorkerCount(): number {
@@ -197,47 +245,8 @@ export class BoardRoster {
   }
 
   addMember(input: AddMemberInput): SwarmMemberRecord {
-    const lower = input.name.toLowerCase()
-    const now = nowIso()
-    const created: MutableMemberRecord = {
-      name: lower,
-      role: input.role !== undefined ? parseCanonicalMemberRole(input.role) : 'worker',
-      conversation_id: input.conversation_id ?? null,
-      model: input.model ?? '',
-      desired_state: input.desired_state ?? '',
-      desired_model: input.desired_model ?? '',
-      applied_model: input.applied_model ?? input.model ?? '',
-      phase: input.phase ?? 'starting',
-      wake_mode: input.wake_mode ?? 'mentions',
-      wait_since: input.wait_since ?? 0,
-      last_read_seq: input.last_read_seq ?? 0,
-      last_nudged_seq: input.last_nudged_seq ?? 0,
-      last_park_blocked_seq: input.last_park_blocked_seq ?? 0,
-      killed: input.killed ?? false,
-      channels: input.channels !== undefined ? [...input.channels] : [],
-      added_by: input.added_by ?? null,
-      status: input.status ?? 'starting',
-      paused: input.paused ?? false,
-      finished: input.finished ?? false,
-      workspace: input.workspace ?? { kind: 'inherit', path: this.workspaceRoot, owned: false },
-      ...(input.workspaces !== undefined ? { workspaces: [...input.workspaces] } : {}),
-      fork_of: input.fork_of ?? null,
-      boardToolsUnlocked: input.boardToolsUnlocked ?? false,
-      step_count: input.step_count ?? 0,
-      created_at: now,
-      updated_at: now,
-      ...(input.dsh_subagent_name !== undefined
-        ? { dsh_subagent_name: input.dsh_subagent_name }
-        : {}),
-      ...(input.dsh_session_id !== undefined ? { dsh_session_id: input.dsh_session_id } : {}),
-      ...(input.duty !== undefined ? { duty: input.duty } : {}),
-      ...(input.public_role !== undefined ? { public_role: input.public_role } : {}),
-      ...(input.confinement !== undefined ? { confinement: input.confinement } : {}),
-      ...(input.legacy_role_origin !== undefined
-        ? { legacy_role_origin: input.legacy_role_origin }
-        : {}),
-    }
-    this.membersMap.set(lower, created)
+    const created = buildCreatedMemberRecord(input, this.workspaceRoot)
+    this.membersMap.set(created.name, created)
     this.persistAll()
     this.onChange()
     return created

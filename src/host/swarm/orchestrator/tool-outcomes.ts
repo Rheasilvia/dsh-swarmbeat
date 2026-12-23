@@ -14,10 +14,19 @@ import type {
   TaskThread,
   TaskVerdict,
 } from '@shared'
+import type { SwarmMonitorToolOutcome } from './stall-controller.ts'
+import type { SwarmRetireToolOutcome } from './member-retire.ts'
 import type { SwarmAddFailure, SwarmAddPreflightErrorCode } from './add-preflight.ts'
 import type { SwarmAddPartialFailure, SwarmAddSuccess } from './worker-spawn.ts'
 
-export type { SwarmAddFailure, SwarmAddPartialFailure, SwarmAddPreflightErrorCode, SwarmAddSuccess }
+export type {
+  SwarmAddFailure,
+  SwarmAddPartialFailure,
+  SwarmAddPreflightErrorCode,
+  SwarmAddSuccess,
+  SwarmMonitorToolOutcome,
+  SwarmRetireToolOutcome,
+}
 
 export type SwarmChannelActionResult =
   | { readonly ok: true; readonly channels: readonly SwarmChannelInfo[] }
@@ -99,6 +108,8 @@ export type SwarmActionToolOutcome =
   | SwarmModelToolOutcome
   | SwarmChannelToolOutcome
   | SwarmTaskToolOutcome
+  | SwarmMonitorToolOutcome
+  | SwarmRetireToolOutcome
 
 export type SwarmPostMessageToolOutcome = {
   readonly ok: true

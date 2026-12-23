@@ -200,6 +200,33 @@
   color: var(--swarm-label-3);
 }
 
+.cutBar {
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: var(--swarm-radius-sm);
+  border: 0.5px solid var(--swarm-border-2);
+  background: var(--swarm-surface-1);
+  font-size: 11px;
+}
+
+.cutText {
+  font-weight: 600;
+  color: var(--swarm-label-1);
+}
+
+.cutWarn {
+  padding: 1px 7px;
+  color: var(--swarm-warn);
+  background: color-mix(in srgb, var(--swarm-warn) 12%, transparent);
+}
+
+.cutMeta {
+  padding: 1px 7px;
+  color: var(--swarm-label-2);
+  background: var(--swarm-surface-2);
+}
+
 @container (max-width: 310px) {
   .transportBar {
     flex-wrap: wrap;

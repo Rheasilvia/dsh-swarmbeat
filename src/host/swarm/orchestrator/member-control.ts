@@ -66,7 +66,14 @@ export class MemberControl {
     if (!isCoordinatorMember(actor))
       throw new Error('Only the coordinator can interrupt or resume members.')
     const member = this.board.member(input.name)
-    if (this.closed() || !member || member.killed || member.finished || isCoordinatorMember(member))
+    if (
+      this.closed() ||
+      !member ||
+      member.killed ||
+      member.retired === true ||
+      member.finished ||
+      isCoordinatorMember(member)
+    )
       throw new Error('Name one active swarm member.')
     const name = member.name
     if (this.busy.has(name))

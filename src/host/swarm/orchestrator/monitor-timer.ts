@@ -11,6 +11,8 @@ export interface MonitorTimerRegistryDeps {
   readonly logger: WakeLogger
   readonly intervalMs: number
   readonly isClosed: () => boolean
+  readonly canRunActiveTick?: () => boolean
+  readonly getGeneration?: () => number
 }
 
 export class MonitorTimerRegistry {
@@ -19,6 +21,8 @@ export class MonitorTimerRegistry {
   private readonly logger: WakeLogger
   private readonly intervalMs: number
   private readonly isClosed: () => boolean
+  private readonly canRunActiveTick: (() => boolean) | undefined
+  private readonly getGeneration: (() => number) | undefined
   private readonly activeTimers = new Set<string>()
   private readonly inFlightTicks = new Map<string, symbol>()
 
@@ -28,16 +32,23 @@ export class MonitorTimerRegistry {
     this.logger = deps.logger
     this.intervalMs = deps.intervalMs
     this.isClosed = deps.isClosed
+    this.canRunActiveTick = deps.canRunActiveTick
+    this.getGeneration = deps.getGeneration
   }
 
   start(name: string): void {
     const lower = name.toLowerCase()
     if (this.isClosed() || this.activeTimers.has(lower)) return
+    if (this.canRunActiveTick !== undefined && !this.canRunActiveTick()) return
     this.activeTimers.add(lower)
     this.adapter.startMonitorTimer(lower, this.intervalMs, () => {
       if (this.isClosed() || this.board.finished) return
+      if (this.canRunActiveTick !== undefined && !this.canRunActiveTick()) {
+        this.stop(lower)
+        return
+      }
       const current = this.board.member(lower)
-      if (current === null || current.killed) {
+      if (current === null || current.killed || current.retired === true) {
         this.stop(lower)
         return
       }
@@ -50,7 +61,8 @@ export class MonitorTimerRegistry {
         return
       }
       if (!isSwarmStalledForMonitor(this.board.allMembers())) return
-      void this.dispatchTick(lower, { ...current })
+      const tickGen = this.getGeneration?.() ?? 0
+      void this.dispatchTick(lower, { ...current }, tickGen)
     })
   }
 
@@ -68,25 +80,48 @@ export class MonitorTimerRegistry {
     this.inFlightTicks.clear()
   }
 
-  resumeLive(): void {
-    if (this.isClosed() || this.board.finished) return
-    for (const member of this.board.allMembers()) {
-      if (!member.killed && isMonitorMember(member)) {
-        this.start(member.name)
+  syncActive(executorName: string | null): void {
+    const target = executorName !== null ? executorName.toLowerCase() : null
+    for (const active of [...this.activeTimers]) {
+      if (active !== target) {
+        this.stop(active)
       }
+    }
+    if (target !== null && !this.activeTimers.has(target)) {
+      this.start(target)
     }
   }
 
-  private async dispatchTick(lower: string, before: SwarmMemberRecord): Promise<void> {
+  resumeLive(): void {
+    if (this.isClosed() || this.board.finished) return
+    if (this.canRunActiveTick !== undefined && !this.canRunActiveTick()) return
+    const candidates = this.board
+      .allMembers()
+      .filter((member) => !member.killed && member.retired !== true && isMonitorMember(member))
+      .sort((a, b) => a.name.localeCompare(b.name))
+    const primary = candidates[0]
+    if (primary !== undefined) {
+      this.start(primary.name)
+    }
+  }
+
+  private async dispatchTick(
+    lower: string,
+    before: SwarmMemberRecord,
+    tickGen: number,
+  ): Promise<void> {
     const token = Symbol('monitor-tick')
     this.inFlightTicks.set(lower, token)
     let transitioned = false
     try {
       if (this.isClosed() || this.board.finished) return
+      if (this.getGeneration !== undefined && this.getGeneration() !== tickGen) return
+      if (this.canRunActiveTick !== undefined && !this.canRunActiveTick()) return
       const latest = this.board.member(lower)
       if (
         latest === null ||
         latest.killed ||
+        latest.retired === true ||
         latest.paused ||
         latest.phase === 'failed' ||
         deriveMemberState(latest) === 'working'
@@ -95,7 +130,12 @@ export class MonitorTimerRegistry {
       }
       const woken = this.board.transitionMember(lower, { type: 'wake' })
       transitioned = true
-      if (this.isClosed() || this.board.finished) {
+      if (
+        this.isClosed() ||
+        this.board.finished ||
+        (this.getGeneration !== undefined && this.getGeneration() !== tickGen) ||
+        (this.canRunActiveTick !== undefined && !this.canRunActiveTick())
+      ) {
         this.rollbackWake(lower, before)
         return
       }

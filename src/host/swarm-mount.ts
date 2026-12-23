@@ -156,6 +156,9 @@ function checkPersistedMemberResume(
   if (found.killed) {
     throw createBlockedSwarmMemberResumeError(found.name, 'killed')
   }
+  if (found.retired) {
+    throw createBlockedSwarmMemberResumeError(found.name, 'retired')
+  }
   if (found.finished) {
     throw createBlockedSwarmMemberResumeError(found.name, 'finished')
   }

@@ -193,6 +193,19 @@ export function registerSwarmHttpRoutes(
       createReadOnlyRoute('/api/agy-swarm/tasks', provider, (board, request) =>
         jsonResponse(board.tasksSnapshot(), request.method),
       ),
+      createReadOnlyRoute('/api/agy-swarm/history', provider, (board, request, url) => {
+        const afterEventSeq = parseIntParam(url.searchParams.get('afterEventSeq'))
+        const beforeBoardSeq = parseIntParam(url.searchParams.get('beforeBoardSeq'))
+        const limit = parseIntParam(url.searchParams.get('limit'))
+        const includeCheckpoint = url.searchParams.get('checkpoint') === '1'
+        const page = board.events.page({
+          ...(afterEventSeq !== null ? { afterEventSeq } : {}),
+          ...(beforeBoardSeq !== null ? { beforeBoardSeq } : {}),
+          ...(limit !== null ? { limit } : {}),
+          ...(includeCheckpoint ? { includeCheckpoint: true } : {}),
+        })
+        return jsonResponse(page, request.method)
+      }),
       createReadOnlyRoute('/api/agy-swarm/stage', provider, (board, request) =>
         jsonResponse(board.stageSnapshot(), request.method),
       ),

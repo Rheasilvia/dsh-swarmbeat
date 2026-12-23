@@ -170,6 +170,7 @@ export type {
   SwarmPromptVariant,
   SwarmPublicRole,
   SwarmRegisteredCommand,
+  SwarmStallAlert,
   SwarmStatusCounts,
   SwarmStatusSnapshot,
   SwarmToolName,
@@ -205,6 +206,7 @@ export {
   SwarmProjectionSnapshotSchema,
   SwarmPromptSuggestionViewSchema,
   SwarmSseFrameSchema,
+  SwarmStallAlertSchema,
   SwarmStateEventRecordSchema,
   WorkspaceDescriptorSchema,
   type BoardMessagesResponse,
@@ -250,3 +252,9 @@ export {
   type TaskProgressSummary,
   type ThreadTaskSummary,
 } from './task-stats.ts'
+export {
+  reconstructBoardCut,
+  type ReconstructBoardCutOptions,
+  type ReconstructedBoardCut,
+  type ReplayedMemberSummary,
+} from './replay.ts'

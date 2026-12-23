@@ -892,6 +892,8 @@ describe('protocol package', () => {
       'resume',
       'channel',
       'task',
+      'monitor',
+      'retire',
     ])
     expect(SWARM_CHANNEL_OPS).toEqual(['create', 'archive', 'subscribe', 'unsubscribe', 'list'])
     expect(SWARM_WORKSPACE_MODES).toEqual(['inherit', 'share', 'branch'])
@@ -906,6 +908,8 @@ describe('protocol package', () => {
       | 'resume'
       | 'channel'
       | 'task'
+      | 'monitor'
+      | 'retire'
     >()
     expectTypeOf<SwarmChannelOp>().toEqualTypeOf<
       'create' | 'archive' | 'subscribe' | 'unsubscribe' | 'list'
