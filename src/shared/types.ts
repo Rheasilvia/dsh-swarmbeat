@@ -313,6 +313,8 @@ export interface SwarmProjectionSnapshot {
   readonly channels: readonly SwarmChannelInfo[]
   readonly latest_post?: SwarmLatestPostSummary | null
   readonly prompt_suggestion?: SwarmPromptSuggestionView | null
+  readonly task_version?: number
+  readonly event_head?: number
 }
 
 export interface SwarmModelDescriptor {
@@ -337,6 +339,7 @@ export interface StageArtifactView {
   readonly seq: number
   readonly updatedAt: string
   readonly workspaceReleased: boolean
+  readonly generationId?: string | undefined
 }
 
 export interface StageSnapshot {

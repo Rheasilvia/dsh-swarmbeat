@@ -10332,6 +10332,7 @@ describe('host package', () => {
       '/api/agy-swarm/snapshot',
       '/api/agy-swarm/stage',
       '/api/agy-swarm/stage/content',
+      '/api/agy-swarm/tasks',
       '/api/agy-swarm/view',
     ])
     for (const [path, route] of mock.routes) {

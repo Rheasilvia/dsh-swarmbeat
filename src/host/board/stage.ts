@@ -12,6 +12,7 @@ import {
   type StageSnapshot,
   type SwarmWorkspaceMode,
 } from '@shared'
+import type { BoardEventsLog } from './events-log.ts'
 import { nowIso, readJson } from './fs-store.ts'
 import {
   hasLiveArtifactTarget,
@@ -61,6 +62,7 @@ export interface BoardStageStoreOptions {
   readonly getHead: () => number
   readonly getMembersMap: () => ReadonlyMap<string, MutableMemberRecord>
   readonly onStage: (snapshot: StageSnapshot) => void
+  readonly events?: BoardEventsLog
 }
 
 function normalizeStageTitle(raw: string | undefined): string {
@@ -95,6 +97,7 @@ export class BoardStageStore {
   private readonly getHead: () => number
   private readonly getMembersMap: () => ReadonlyMap<string, MutableMemberRecord>
   private readonly onStage: (snapshot: StageSnapshot) => void
+  private readonly events: BoardEventsLog | undefined
   private artifacts: StageArtifactView[]
   private stageVersion: number
 
@@ -107,6 +110,7 @@ export class BoardStageStore {
     this.getHead = options.getHead
     this.getMembersMap = options.getMembersMap
     this.onStage = options.onStage
+    this.events = options.events
     const loaded = loadManifestFromDisk(this.stageFile)
     this.stageVersion = loaded.stageVersion
     const reconciled = reconcileArtifactDiskState(
@@ -178,6 +182,7 @@ export class BoardStageStore {
         title: source === 'publish' && normalizedTitle.length > 0 ? normalizedTitle : prev.title,
         kind: input.kind,
         revision: prev.revision + 1,
+        generationId: randomUUID(),
         seq,
         updatedAt,
         workspaceReleased: false,
@@ -202,6 +207,7 @@ export class BoardStageStore {
         title: normalizedTitle.length > 0 ? normalizedTitle : fallbackTitle || input.kind,
         kind: input.kind,
         revision: 1,
+        generationId: randomUUID(),
         seq,
         updatedAt,
         workspaceReleased: false,
@@ -211,6 +217,19 @@ export class BoardStageStore {
 
     this.stageVersion += 1
     this.persist()
+    this.events?.append({
+      boardSeq: this.getHead(),
+      cutPhase: 'between_posts',
+      actor: input.member,
+      type: 'stage_artifact',
+      objectId: saved.id,
+      data: {
+        artifact_id: saved.id,
+        revision: saved.revision,
+        generation_id: saved.generationId,
+        target: saved.target,
+      },
+    })
     const snapshot = this.snapshot()
     this.onStage(snapshot)
     return { artifact: saved, snapshot }

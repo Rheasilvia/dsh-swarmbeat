@@ -78,6 +78,15 @@ export class Board {
   get mountRecovery(): MountRecoveryReport {
     return this.parts.roster.mountRecovery
   }
+  get events() {
+    return this.parts.events
+  }
+  get tasks() {
+    return this.parts.tasks
+  }
+  tasksSnapshot(): S.TaskBoardSnapshot {
+    return this.parts.tasks.snapshot()
+  }
 
   onPost(listener: (message: S.DecoratedBoardMessage) => void): () => void {
     this.emitter.on('post', listener)
@@ -351,6 +360,8 @@ export class Board {
       records: log.records,
       membersMap: roster.membersMap,
       channelsMap: channelRegistry.channelsMap,
+      taskVersion: this.parts.tasks.version,
+      eventHead: this.parts.events.eventHead,
     }
   }
 }

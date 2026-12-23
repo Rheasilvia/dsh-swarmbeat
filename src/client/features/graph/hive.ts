@@ -1,10 +1,12 @@
 import {
+  computeTaskProgressSummary,
   isCoordinatorMember,
   type DecoratedBoardMessage,
   type SwarmGraphSnapshot,
   type SwarmMemberView,
   type SwarmOverviewView,
   type SwarmProjectionSnapshot,
+  type TaskBoardSnapshot,
 } from '@shared'
 import { extractLeadingBoardStatusTag } from '@client/domain/board-wake-parser'
 import {
@@ -59,6 +61,7 @@ export interface DeriveHiveSummaryInput {
   readonly fallbackGraph?: SwarmGraphSnapshot
   readonly overview: SwarmOverviewView | null
   readonly cursorIndex: number
+  readonly tasks?: TaskBoardSnapshot | null | undefined
 }
 
 const EXPLICIT_HIVE_STATE: Readonly<
@@ -147,6 +150,7 @@ export function deriveHiveSummary({
   fallbackGraph,
   overview,
   cursorIndex,
+  tasks,
 }: DeriveHiveSummaryInput): HiveSummary {
   const clamped = Math.max(0, Math.min(messages.length, Math.trunc(cursorIndex)))
   const visible = messages.slice(0, clamped)
@@ -322,8 +326,14 @@ export function deriveHiveSummary({
   }
 
   const doneGroups = groups.filter((g) => g.state === 'done').length
-  const doneTasks = groups.reduce((sum, g) => sum + g.doneCount, 0)
-  const totalTasks = groups.reduce((sum, g) => sum + g.totalCount, 0)
+  const taskTotals =
+    isAtLive && tasks !== undefined && tasks !== null && tasks.tasks.length > 0
+      ? computeTaskProgressSummary(tasks)
+      : null
+  const doneTasks =
+    taskTotals !== null ? taskTotals.done : groups.reduce((sum, g) => sum + g.doneCount, 0)
+  const totalTasks =
+    taskTotals !== null ? taskTotals.total : groups.reduce((sum, g) => sum + g.totalCount, 0)
 
   return {
     coordinatorId,

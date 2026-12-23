@@ -232,7 +232,13 @@ export function buildSwarmToolsForMember(
   const swarm = defineTool({
     name: SWARM_TOOL,
     description: `Manage the SwarmBeat session (actions: ${actionNames.join(', ')}).`,
-    parameters: buildSwarmActionParameters({ actionNames, isCoordinator, channelsEnabled }),
+    parameters: buildSwarmActionParameters({
+      actionNames,
+      isCoordinator,
+      channelsEnabled,
+      includeTaskAction: true,
+      includeVerdictAction: publicRole === 'verifier',
+    }),
     output: createSwarmOutput(channelsEnabled),
     execute: async (args) => toOutputJsonValue(await executeTool(memberName, 'swarm', args)),
   })

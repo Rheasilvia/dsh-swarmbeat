@@ -222,6 +222,8 @@ export const SwarmProjectionSnapshotSchema: z.ZodType<SwarmProjectionSnapshot> =
     channels: z.array(SwarmChannelInfoSchema),
     latest_post: SwarmLatestPostSummarySchema.nullable().optional(),
     prompt_suggestion: SwarmPromptSuggestionViewSchema.nullable().optional(),
+    task_version: z.number().int().min(0).optional(),
+    event_head: z.number().int().min(0).optional(),
   })
   .transform((value): SwarmProjectionSnapshot => ({
     swarmId: value.swarmId,
@@ -236,6 +238,8 @@ export const SwarmProjectionSnapshotSchema: z.ZodType<SwarmProjectionSnapshot> =
     ...(value.prompt_suggestion !== undefined
       ? { prompt_suggestion: value.prompt_suggestion }
       : {}),
+    ...(value.task_version !== undefined ? { task_version: value.task_version } : {}),
+    ...(value.event_head !== undefined ? { event_head: value.event_head } : {}),
   }))
 
 export const NullableSwarmProjectionSnapshotSchema: z.ZodType<SwarmProjectionSnapshot | null> =
@@ -336,6 +340,7 @@ export const StageArtifactViewSchema: z.ZodType<StageArtifactView> = z.object({
   seq: z.number().int().min(0),
   updatedAt: z.string().min(1),
   workspaceReleased: z.boolean(),
+  generationId: z.string().min(1).optional(),
 })
 
 export const StageSnapshotSchema: z.ZodType<StageSnapshot> = z.object({

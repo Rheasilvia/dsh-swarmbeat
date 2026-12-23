@@ -241,6 +241,8 @@ export function buildProjectionSummary(state: BoardReadView): SwarmProjectionSna
     channels: listChannelInfos(state.channelsMap, state.membersMap),
     latest_post: latestPost,
     ...(state.promptSuggestion !== null ? { prompt_suggestion: state.promptSuggestion } : {}),
+    ...(state.taskVersion !== undefined ? { task_version: state.taskVersion } : {}),
+    ...(state.eventHead !== undefined ? { event_head: state.eventHead } : {}),
   }
 }
 

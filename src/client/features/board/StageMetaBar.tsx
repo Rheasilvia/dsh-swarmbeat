@@ -160,6 +160,16 @@ export function StageMetaBar({
         <span className={cx(primitives['pill'], primitives['tabular'], overviewCss['metaTag'])}>
           {formatStageRevision(active.revision)}
         </span>
+        {active.generationId !== undefined ? (
+          <span className={cx(primitives['pill'], primitives['mono'], overviewCss['metaTag'])}>
+            {active.generationId.slice(0, 8)}
+          </span>
+        ) : null}
+        {active.fileMissing === true ? (
+          <span className={cx(primitives['pill'], overviewCss['metaTag'])}>
+            {t('stage.previewUnavailable')}
+          </span>
+        ) : null}
         {active.source === 'refresh' ? (
           <span className={cx(primitives['pill'], overviewCss['metaTag'])}>
             {t('stage.updated')}

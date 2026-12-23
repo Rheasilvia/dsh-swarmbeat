@@ -1,6 +1,6 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { useEffect, useId, useRef, type KeyboardEvent } from 'react'
-import type { StageArtifactView, SwarmMemberView } from '@shared'
+import type { StageArtifactView, SwarmMemberView, TaskBoardSnapshot } from '@shared'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import { resolveSwarmDisplayTitle } from '@client/domain/swarm-surface-state'
 import type { SessionTokenUsageSnapshot } from '@client/domain/token-usage'
@@ -15,12 +15,14 @@ import {
 } from '@client/state/board-sync'
 import type { UiPreferencesStore } from '@client/state/preferences'
 import { SwarmGraphPanel } from '@client/features/graph/SwarmGraphPanel'
+import { renderSyncFallback } from './BoardSyncFallback.tsx'
 import { BoardViewProvider } from './BoardViewContext.tsx'
 import { SwarmBoardFeed } from './SwarmBoardFeed.tsx'
 import css from './SwarmBoardTab.module.css'
 import { SwarmMembersPane } from './SwarmMembersPane.tsx'
 import { SwarmOverviewPane } from './SwarmOverviewPane.tsx'
 import { SwarmStagePane, type StageDocumentRenderers } from './SwarmStagePane.tsx'
+import { useBoardTasks } from './useBoardTasks.ts'
 import { useBoardController, type ReadyBoardSyncState } from './useBoardController.ts'
 import { useSyncBannerText } from './useReconnectBannerGrace.ts'
 
@@ -33,57 +35,12 @@ export interface SwarmBoardTabProps {
   readonly t: Translate<SwarmLocaleKey>
   readonly sessionUsage?: SessionTokenUsageSnapshot
   readonly fetchImpl?: typeof fetch
+  readonly tasksOverride?: TaskBoardSnapshot | null
   readonly documentRenderers?: StageDocumentRenderers | undefined
   readonly onOverviewActiveChange?: (active: boolean) => void
   readonly onRetry?: () => void
   readonly onOpenWorkerChat?: (member: SwarmMemberView) => void
   readonly onReferenceArtifact?: ((artifact: StageArtifactView) => void) | undefined
-}
-
-function renderSyncFallback(
-  syncState: Exclude<BoardSyncState, ReadyBoardSyncState>,
-  t: Translate<SwarmLocaleKey>,
-  rootClass: string,
-  onRetry?: () => void,
-) {
-  if (syncState.status === 'idle' || syncState.status === 'loading') {
-    const isLoading = syncState.status === 'loading'
-    return (
-      <section
-        className={rootClass}
-        aria-label={t('board.title')}
-        aria-busy={isLoading || undefined}
-      >
-        <output
-          className={cx(primitives['emptyBox'], css['syncStateBox'])}
-          data-testid={isLoading ? 'swarm-board-loading' : 'swarm-board-idle'}
-        >
-          {t(isLoading ? 'board.sync.loading' : 'board.empty')}
-        </output>
-      </section>
-    )
-  }
-  return (
-    <section className={rootClass} aria-label={t('board.title')}>
-      <div
-        className={cx(primitives['col'], css['syncErrorBox'])}
-        role="alert"
-        data-testid="swarm-board-error"
-      >
-        <strong>{t('board.sync.errorTitle')}</strong>
-        <span>{syncState.error.message}</span>
-        {onRetry !== undefined ? (
-          <button
-            type="button"
-            className={cx(primitives['pill'], primitives['focusRing'], css['syncRetryButton'])}
-            onClick={onRetry}
-          >
-            {t('board.sync.retry')}
-          </button>
-        ) : null}
-      </div>
-    </section>
-  )
 }
 
 export function SwarmBoardTab(props: SwarmBoardTabProps) {
@@ -120,6 +77,7 @@ function SwarmBoardReadyView({
   t,
   sessionUsage,
   fetchImpl,
+  tasksOverride,
   documentRenderers,
   onOverviewActiveChange,
   onRetry,
@@ -127,6 +85,12 @@ function SwarmBoardReadyView({
   onReferenceArtifact,
 }: SwarmBoardReadyViewProps) {
   const { snapshot, messages, graph } = syncState.data
+  const tasks = useBoardTasks({
+    swarmId: snapshot.swarmId,
+    taskVersion: snapshot.task_version,
+    tasksOverride,
+    fetchImpl,
+  })
   const baseId = useId()
   const tabRefs = useRef<Partial<Record<SwarmBoardViewTab, HTMLButtonElement | null>>>({})
 
@@ -301,7 +265,11 @@ function SwarmBoardReadyView({
         >
           {activeTab === 'overview' ? (
             <div className={scrollClass}>
-              <SwarmOverviewPane t={t} {...(fetchImpl !== undefined ? { fetchImpl } : {})} />
+              <SwarmOverviewPane
+                t={t}
+                tasks={tasks}
+                {...(fetchImpl !== undefined ? { fetchImpl } : {})}
+              />
             </div>
           ) : null}
         </div>

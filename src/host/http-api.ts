@@ -190,6 +190,9 @@ export function registerSwarmHttpRoutes(
       createReadOnlyRoute('/api/agy-swarm/graph', provider, (board, request) =>
         jsonResponse(board.graph(), request.method),
       ),
+      createReadOnlyRoute('/api/agy-swarm/tasks', provider, (board, request) =>
+        jsonResponse(board.tasksSnapshot(), request.method),
+      ),
       createReadOnlyRoute('/api/agy-swarm/stage', provider, (board, request) =>
         jsonResponse(board.stageSnapshot(), request.method),
       ),

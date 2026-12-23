@@ -257,6 +257,8 @@ export interface BoardReadView {
   readonly records: readonly BoardRecord[]
   readonly membersMap: ReadonlyMap<string, MutableMemberRecord>
   readonly channelsMap: ReadonlyMap<string, InternalChannelState>
+  readonly taskVersion?: number
+  readonly eventHead?: number
 }
 
 export const NATIVE_KEY_SET = new Set<string>(NATIVE_MEMBER_KEYS)

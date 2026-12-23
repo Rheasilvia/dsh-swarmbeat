@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 import { ChannelRegistry } from './channels.ts'
+import { BoardEventsLog } from './events-log.ts'
 import { RequestIdIndex } from './idempotency.ts'
 import { BoardLog } from './log.ts'
 import type { BoardRateLimiter } from './rate-limiter.ts'
@@ -8,6 +9,7 @@ import { BoardReceiptStore } from './receipts.ts'
 import { BoardRoster } from './roster.ts'
 import { resolveBoardWorkspaceRoot } from './roster-hydration.ts'
 import { BoardStageStore } from './stage.ts'
+import { BoardTaskStore } from './tasks.ts'
 import type { BoardOptions } from './types.ts'
 import { BoardWriterLease } from './writer-lock.ts'
 import type { StageSnapshot } from '@shared'
@@ -22,6 +24,8 @@ export interface MountedBoardParts {
   readonly roster: BoardRoster
   readonly channelRegistry: ChannelRegistry
   readonly stageStore: BoardStageStore
+  readonly events: BoardEventsLog
+  readonly tasks: BoardTaskStore
 }
 
 export function mountBoardParts(params: {
@@ -62,6 +66,15 @@ export function mountBoardParts(params: {
       onChange: emitChange,
     })
     const channelRegistry = new ChannelRegistry({ log, roster, onChange: emitChange })
+    const events = new BoardEventsLog(dir, { readOnly })
+    const tasks = new BoardTaskStore({
+      swarmId,
+      dir,
+      readOnly,
+      events,
+      getHead: () => log.head,
+      onChange: emitChange,
+    })
     const stageStore = new BoardStageStore({
       swarmId,
       stageFile,
@@ -71,6 +84,7 @@ export function mountBoardParts(params: {
       getHead: () => log.head,
       getMembersMap: () => roster.membersMap,
       onStage: emitStage,
+      events,
     })
     return {
       workspaceRoot,
@@ -82,6 +96,8 @@ export function mountBoardParts(params: {
       roster,
       channelRegistry,
       stageStore,
+      events,
+      tasks,
     }
   } catch (error) {
     writerLease?.release()

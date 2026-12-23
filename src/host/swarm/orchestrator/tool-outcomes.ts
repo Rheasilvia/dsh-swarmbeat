@@ -8,6 +8,11 @@ import type {
   SwarmModelDescriptor,
   SwarmStatusSnapshot,
   SwarmToolName,
+  TaskGoal,
+  TaskRecord,
+  TaskSubmission,
+  TaskThread,
+  TaskVerdict,
 } from '@shared'
 import type { SwarmAddFailure, SwarmAddPreflightErrorCode } from './add-preflight.ts'
 import type { SwarmAddPartialFailure, SwarmAddSuccess } from './worker-spawn.ts'
@@ -66,6 +71,24 @@ export type SwarmModelToolOutcome = {
 
 export type SwarmChannelToolOutcome = SwarmChannelActionResult & { readonly open_board: string }
 
+export type SwarmTaskToolOutcome = {
+  readonly ok: true
+  readonly open_board: string
+  readonly task?: TaskRecord
+  readonly tasks?: readonly TaskRecord[]
+  readonly thread?: TaskThread
+  readonly threads?: readonly TaskThread[]
+  readonly goal?: TaskGoal | null
+  readonly version?: number
+  readonly eventHead?: number
+  readonly brief_seq?: number
+  readonly duplicate?: boolean
+  readonly submission?: TaskSubmission
+  readonly verdict?: TaskVerdict
+  readonly submissions?: readonly TaskSubmission[]
+  readonly verdicts?: readonly TaskVerdict[]
+}
+
 export type SwarmActionToolOutcome =
   | MemberControlResult
   | SwarmTitleToolOutcome
@@ -75,6 +98,7 @@ export type SwarmActionToolOutcome =
   | SwarmKillToolOutcome
   | SwarmModelToolOutcome
   | SwarmChannelToolOutcome
+  | SwarmTaskToolOutcome
 
 export type SwarmPostMessageToolOutcome = {
   readonly ok: true

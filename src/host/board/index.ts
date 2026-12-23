@@ -1,4 +1,6 @@
 import { Board } from './board.ts'
+import { BoardEventsLog, EVENTS_CHECKPOINT_INTERVAL, type BoardEventsPage } from './events-log.ts'
+import { BoardTaskStore } from './tasks.ts'
 import {
   BoardStorageError,
   buildBoardDiagnostic,
@@ -45,8 +47,11 @@ import type {
 
 export {
   Board,
+  BoardEventsLog,
   BoardStorageError,
+  BoardTaskStore,
   buildBoardDiagnostic,
+  EVENTS_CHECKPOINT_INTERVAL,
   formatMonitorStatusMarkdown,
   formatSwarmStatusMarkdown,
   inspectPersistedSwarmMemberBySession,
@@ -62,6 +67,7 @@ export type {
   BoardDiagnostic,
   BoardDiagnosticCode,
   BoardDiagnosticFileCategory,
+  BoardEventsPage,
   BoardLogCorruptReason,
   BoardLogCorruptSegment,
   BoardLogDiagnostics,
