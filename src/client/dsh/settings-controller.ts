@@ -8,7 +8,7 @@ import {
   type SwarmSettingsFormStatus,
   type SwarmSettingsMutationOp,
 } from '@client/features/session/settings-draft'
-import { isRecord } from './host-state.ts'
+import { disposeOptionalHandle, isRecord, readOptionalService } from './host-state.ts'
 
 const SWARM_SETTINGS_ENTRY_ID = 'swarmbeat'
 
@@ -67,30 +67,6 @@ function isDshConfigFormHandle(handle: unknown): handle is DshConfigFormHandle {
     typeof handle['subscribe'] === 'function' &&
     typeof handle['mutate'] === 'function'
   )
-}
-
-function readOptionalConfigForms(scope: unknown): unknown {
-  if (!isRecord(scope)) return undefined
-  if (typeof scope['get'] === 'function') {
-    const direct: unknown = (scope['get'] as (name: string) => unknown).call(scope, 'configForms')
-    if (direct !== undefined) return direct
-  }
-  const reflect = scope['reflect']
-  if (isRecord(reflect) && typeof reflect['get'] === 'function') {
-    const reflected: unknown = (reflect['get'] as (name: string) => unknown)('configForms')
-    if (reflected !== undefined) return reflected
-  }
-  return Object.hasOwn(scope, 'configForms') ? scope['configForms'] : undefined
-}
-
-function disposeOptionalHandle(handle: unknown): void {
-  if (typeof handle === 'function') {
-    ;(handle as () => void)()
-    return
-  }
-  if (isRecord(handle) && typeof handle['dispose'] === 'function') {
-    ;(handle['dispose'] as () => void)()
-  }
 }
 
 function isFormStatus(value: unknown): value is SwarmSettingsFormStatus {
@@ -197,7 +173,7 @@ export function createSwarmSettingsController(ctx: ClientContext): SwarmSettings
 
   const injectHandle: unknown = ctx.inject(['configForms'], (scope) => {
     if (disposed) return
-    const rawService = readOptionalConfigForms(scope)
+    const rawService = readOptionalService(scope, 'configForms')
     if (!isDshConfigFormsService(rawService)) return
     const rawForm = rawService.get(SWARM_SETTINGS_ENTRY_ID)
     if (!isDshConfigFormHandle(rawForm)) return

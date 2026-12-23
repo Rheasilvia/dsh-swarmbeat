@@ -3,6 +3,7 @@ import { en, SWARM_LOCALE_NAMESPACE, zh } from '@client/domain/locales'
 import { createBoardSyncStore } from '@client/state/board-sync'
 import { createUiPreferencesStore } from '@client/state/preferences'
 import { createComposerBridge } from './composer-bridge.ts'
+import { installConnectionBridge } from './connection-bridge.ts'
 import { createSwarmNavigation } from './navigation.ts'
 import { registerActivitySource } from './register-activity-source.ts'
 import { registerChatSlots } from './register-chat-slots.ts'
@@ -24,6 +25,7 @@ export function registerSwarmClientUi(ctx: ClientContext): void {
   const uiPrefsStore = createUiPreferencesStore()
   ctx.effect(() => () => syncStore.dispose(), 'dsh-swarmbeat: board sync store')
   ctx.effect(() => () => uiPrefsStore.dispose(), 'dsh-swarmbeat: ui preferences store')
+  installConnectionBridge(ctx, syncStore)
 
   const navigation = createSwarmNavigation(ctx, syncStore, uiPrefsStore)
   const composerBridge = createComposerBridge()

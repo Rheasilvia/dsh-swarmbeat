@@ -37,6 +37,7 @@ describe('built DSH bundles', () => {
     expect(bundleSource).toMatch(/__ModuleLoader__\.load\(\{id:[`'"]dsh-swarmbeat[`'"]/)
     expect(bundleSource).not.toContain('node:fs')
     expect(bundleSource).not.toContain('node:child_process')
+    expect(bundleSource).not.toContain('dsh-client-connection')
     expect(bundleSource).not.toContain('ZodObject')
     expect(bundleSource).not.toContain('@tanstack/virtual-core')
     expect(bundleSource).not.toContain('SWARM_SCENARIO_FIXTURES')
@@ -302,7 +303,7 @@ describe('built DSH bundles', () => {
       readonly maxGzipBytes: number
     }> = [
       { path: 'lib/index.js', maxRawBytes: 285_000, maxGzipBytes: 82_500 },
-      { path: 'lib/client.js', maxRawBytes: 498_000, maxGzipBytes: 140_500 },
+      { path: 'lib/client.js', maxRawBytes: 500_000, maxGzipBytes: 140_500 },
       { path: 'lib/commands.js', maxRawBytes: 2_000, maxGzipBytes: 1_000 },
       { path: 'lib/tools.js', maxRawBytes: 256, maxGzipBytes: 256 },
     ]

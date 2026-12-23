@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react'
 import type { SessionTokenUsageEntry, SessionTokenUsageSnapshot } from '@client/domain/token-usage'
 import {
   isRecord,
+  readOptionalService,
   readSessionList,
   readSessionRefreshProjections,
   readSessionTokenUsageEntry,
@@ -72,15 +73,6 @@ function enqueueProjectionRefresh(token: object, entry: RefreshQueueEntry): void
   drainRefreshQueue(state)
 }
 
-function readOptionalSessions(scope: unknown): unknown {
-  if (!isRecord(scope)) return undefined
-  if (typeof scope['get'] === 'function') {
-    const direct: unknown = (scope['get'] as (name: string) => unknown).call(scope, 'sessions')
-    if (direct !== undefined) return direct
-  }
-  return Object.hasOwn(scope, 'sessions') ? scope['sessions'] : undefined
-}
-
 function entriesEqual(a: SessionTokenUsageEntry, b: SessionTokenUsageEntry): boolean {
   if (a.status !== b.status) return false
   if (a.usage === undefined && b.usage === undefined) return true
@@ -122,7 +114,7 @@ export function createSessionsHolder(ctx: ClientContext): SessionsHolder {
   }
 
   ctx.inject(['sessions'], (scope) => {
-    const rawService = readOptionalSessions(scope)
+    const rawService = readOptionalService(scope, 'sessions')
     if (!isRecord(rawService)) return
     const list = readSessionList(rawService)
     if (list === undefined) return

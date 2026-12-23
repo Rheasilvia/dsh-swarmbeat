@@ -62,6 +62,8 @@ export interface ApplyClientPluginOptions {
   readonly refreshProjections?: (sessionId: string) => Promise<void>
   readonly omitSessions?: boolean
   readonly configForms?: FakeConfigFormsService
+  readonly connection?: Record<string, unknown>
+  readonly omitOn?: boolean
   readonly locale?: ClientTestLocale
 }
 
@@ -76,6 +78,8 @@ export interface ClientSlotHarness {
   readonly notifySessionList: () => void
   readonly setLocale: (next: ClientTestLocale) => void
   readonly emitCommandExecuted: (sessionId: string, name: string, result: unknown) => void
+  readonly emitConnectionReset: () => void
+  readonly disposeConnectionScope: () => void
   readonly disposeEffects: () => void
 }
 
@@ -89,6 +93,7 @@ export function applyClientPlugin(options: ApplyClientPluginOptions = {}): Clien
   const localeListeners = new Set<() => void>()
   const eventListeners = new Map<string, Set<(...args: unknown[]) => void>>()
   let registeredActivitySource: RegisteredActivitySource | undefined
+  let disposeConnection: () => void = () => {}
   const getSessionList = options.getSessionList ?? (() => ({ projectionsBySession: {} }))
   let activeLocale = options.locale ?? 'en'
   let localeRevision = 1
@@ -121,25 +126,29 @@ export function applyClientPlugin(options: ApplyClientPluginOptions = {}): Clien
 
   const mockCtx = {
     effect: collectEffect,
-    on: (eventName: string, listener: (...args: unknown[]) => void) => {
-      let listeners = eventListeners.get(eventName)
-      if (listeners === undefined) {
-        listeners = new Set()
-        eventListeners.set(eventName, listeners)
-      }
-      listeners.add(listener)
-      const dispose = () => {
-        const current = eventListeners.get(eventName)
-        if (current === undefined) return false
-        const removed = current.delete(listener)
-        if (current.size === 0) eventListeners.delete(eventName)
-        return removed
-      }
-      effectDisposers.push(() => {
-        dispose()
-      })
-      return dispose
-    },
+    ...(options.omitOn === true
+      ? {}
+      : {
+          on: (eventName: string, listener: (...args: unknown[]) => void) => {
+            let listeners = eventListeners.get(eventName)
+            if (listeners === undefined) {
+              listeners = new Set()
+              eventListeners.set(eventName, listeners)
+            }
+            listeners.add(listener)
+            const dispose = () => {
+              const current = eventListeners.get(eventName)
+              if (current === undefined) return false
+              const removed = current.delete(listener)
+              if (current.size === 0) eventListeners.delete(eventName)
+              return removed
+            }
+            effectDisposers.push(() => {
+              dispose()
+            })
+            return dispose
+          },
+        }),
     locale: {
       register: () => () => {},
       bind: () => (key: string) => createClientTranslator(activeLocale)(key as never),
@@ -176,6 +185,29 @@ export function applyClientPlugin(options: ApplyClientPluginOptions = {}): Clien
             }
           },
         }
+      }
+      if (deps.includes('connection')) {
+        if (options.connection === undefined) return () => {}
+        const scopeDisposers: Array<() => void> = []
+        const scopeEffect = (effectFn: () => (() => void) | void) => {
+          const result = effectFn()
+          if (typeof result === 'function') {
+            scopeDisposers.push(result)
+            effectDisposers.push(result)
+          }
+          return result
+        }
+        fn({
+          connection: options.connection,
+          effect: scopeEffect,
+          get: (name: string) => (name === 'connection' ? options.connection : undefined),
+        })
+        disposeConnection = () => {
+          for (const dispose of scopeDisposers.splice(0, scopeDisposers.length)) {
+            dispose()
+          }
+        }
+        return { dispose: disposeConnection }
       }
       if (options.omitSessions === true && deps.includes('sessions')) {
         return () => {}
@@ -266,6 +298,16 @@ export function applyClientPlugin(options: ApplyClientPluginOptions = {}): Clien
       for (const listener of [...listeners]) {
         listener(sessionId, name, result)
       }
+    },
+    emitConnectionReset: () => {
+      const listeners = eventListeners.get('connection/reset')
+      if (listeners === undefined) return
+      for (const listener of [...listeners]) {
+        listener()
+      }
+    },
+    disposeConnectionScope: () => {
+      disposeConnection()
     },
     disposeEffects: () => {
       for (const dispose of effectDisposers.splice(0, effectDisposers.length)) {
