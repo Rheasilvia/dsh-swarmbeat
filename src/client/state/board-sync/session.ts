@@ -1,12 +1,8 @@
-import type { z } from 'zod'
 import {
   BoardMessagesResponseSchema,
-  BoardOverviewResponseSchema,
-  StageSnapshotSchema,
   SwarmGraphSnapshotSchema,
   SwarmProjectionSnapshotSchema,
   SwarmSseFrameSchema,
-  type StageSnapshot,
 } from '@shared'
 import { reduceSyncSession } from './machine.ts'
 import {
@@ -15,87 +11,8 @@ import {
   type SyncSessionEvent,
   type SyncSessionState,
 } from './model.ts'
-import type {
-  BoardEndpoint,
-  BoardHttpResult,
-  BoardOverviewState,
-  BoardSyncError,
-  BoardSyncState,
-  BoardTransport,
-} from './types.ts'
-
-function formatZodIssue(error: z.ZodError): string {
-  const first = error.issues[0]
-  if (first === undefined) return error.message
-  const path = first.path.length > 0 ? `${first.path.join('.')}: ` : ''
-  return `${path}${first.message}`
-}
-
-function mapFailureToSyncError(
-  endpoint: BoardEndpoint,
-  result: Exclude<BoardHttpResult, { readonly ok: true }>,
-): BoardSyncError | null {
-  if (result.kind === 'aborted') return null
-  if (result.kind === 'http') {
-    return { kind: 'http', endpoint, status: result.status, message: result.message }
-  }
-  return { kind: 'network', endpoint, message: result.message }
-}
-
-function parseWithSchema<T>(
-  endpoint: BoardEndpoint,
-  schema: z.ZodType<T>,
-  result: BoardHttpResult,
-):
-  | { readonly kind: 'ok'; readonly data: T }
-  | { readonly kind: 'aborted' }
-  | { readonly kind: 'error'; readonly error: BoardSyncError } {
-  if (!result.ok) {
-    const mapped = mapFailureToSyncError(endpoint, result)
-    return mapped === null ? { kind: 'aborted' } : { kind: 'error', error: mapped }
-  }
-  const parsed = schema.safeParse(result.payload)
-  if (!parsed.success) {
-    return {
-      kind: 'error',
-      error: { kind: 'schema', endpoint, message: formatZodIssue(parsed.error) },
-    }
-  }
-  return { kind: 'ok', data: parsed.data }
-}
-
-function parseOverviewResult(result: BoardHttpResult): BoardOverviewState | null {
-  const parsed = parseWithSchema('view', BoardOverviewResponseSchema, result)
-  if (parsed.kind === 'aborted') return null
-  if (parsed.kind === 'error') {
-    return { status: 'error', error: parsed.error.message }
-  }
-  if (!parsed.data.ok) {
-    return { status: 'error', error: parsed.data.error }
-  }
-  return parsed.data.view === null
-    ? { status: 'empty' }
-    : { status: 'ready', view: parsed.data.view }
-}
-
-type StageParseResult =
-  | { readonly kind: 'ok'; readonly stage: StageSnapshot }
-  | { readonly kind: 'missing' }
-  | { readonly kind: 'error'; readonly error: BoardSyncError }
-
-function parseStageResult(result: BoardHttpResult): StageParseResult {
-  const parsed = parseWithSchema('stage', StageSnapshotSchema, result)
-  if (parsed.kind === 'ok') {
-    return { kind: 'ok', stage: parsed.data }
-  }
-  if (parsed.kind === 'aborted') {
-    return { kind: 'missing' }
-  }
-  if (parsed.error.kind === 'http' && parsed.error.status === 404) {
-    return { kind: 'missing' }
-  }
-  return { kind: 'error', error: parsed.error }
-}
+import { formatZodIssue, parseOverviewResult, parseStageResult, parseWithSchema } from './parse.ts'
+import type { BoardSyncState, BoardTransport } from './types.ts'
 
 export class SwarmSyncSession {
   readonly swarmId: string
@@ -106,6 +23,7 @@ export class SwarmSyncSession {
   private state: SyncSessionState
   private abortController: AbortController | null = null
   private streamUnsub: (() => void) | null = null
+  private catchUpRetryTimer: ReturnType<typeof setTimeout> | null = null
 
   constructor(swarmId: string, transport: BoardTransport, pageLimit: number) {
     this.swarmId = swarmId
@@ -150,6 +68,13 @@ export class SwarmSyncSession {
     this.listeners.clear()
   }
 
+  private clearCatchUpRetryTimer(): void {
+    if (this.catchUpRetryTimer !== null) {
+      clearTimeout(this.catchUpRetryTimer)
+      this.catchUpRetryTimer = null
+    }
+  }
+
   private isActiveRequest(requestGeneration: number): boolean {
     return !this.state.disposed && this.state.requestGeneration === requestGeneration
   }
@@ -161,10 +86,29 @@ export class SwarmSyncSession {
   private runEffect(effect: SyncSessionEffect): void {
     switch (effect.type) {
       case 'abort_http':
+        this.clearCatchUpRetryTimer()
         this.abortController?.abort()
         this.abortController = new AbortController()
         return
+      case 'cancel_catch_up_retry':
+        this.clearCatchUpRetryTimer()
+        return
+      case 'schedule_catch_up_retry':
+        this.clearCatchUpRetryTimer()
+        this.catchUpRetryTimer = setTimeout(() => {
+          this.catchUpRetryTimer = null
+          if (!this.isActiveRequest(effect.requestGeneration)) return
+          this.dispatch({ type: 'catch_up_retry' })
+        }, effect.delayMs)
+        return
+      case 'schedule_reconnect_check':
+        queueMicrotask(() => {
+          if (!this.isActiveStream(effect.streamGeneration)) return
+          this.dispatch({ type: 'reconnect_check' })
+        })
+        return
       case 'close_stream':
+        this.clearCatchUpRetryTimer()
         this.abortController?.abort()
         this.abortController = null
         this.streamUnsub?.()
@@ -185,6 +129,7 @@ export class SwarmSyncSession {
         void this.fetchPage(effect.requestGeneration, effect.cursor, this.requireSignal())
         return
       case 'fetch_catch_up':
+        this.clearCatchUpRetryTimer()
         void this.fetchCatchUp(
           effect.requestGeneration,
           effect.sinceCursor,
@@ -211,6 +156,11 @@ export class SwarmSyncSession {
   private openStream(streamGeneration: number): void {
     this.streamUnsub?.()
     this.streamUnsub = this.transport.subscribeEvents(this.swarmId, {
+      getLastEventId: () =>
+        this.state.publicState.status === 'ready' && this.state.contiguousSeq > 0
+          ? `${this.swarmId}:${String(this.state.contiguousSeq)}`
+          : undefined,
+      hasReadyState: () => this.state.publicState.status === 'ready',
       onOpen: () => {
         if (!this.isActiveStream(streamGeneration)) return
         this.dispatch({ type: 'stream_open' })
@@ -245,9 +195,12 @@ export class SwarmSyncSession {
         }
         this.dispatch({ type: 'stream_message', message: frame.data.data })
       },
-      onError: () => {
+      onError: (error) => {
         if (!this.isActiveStream(streamGeneration)) return
-        this.dispatch({ type: 'stream_error' })
+        this.dispatch({
+          type: 'stream_error',
+          ...(error !== undefined ? { error } : {}),
+        })
       },
     })
   }

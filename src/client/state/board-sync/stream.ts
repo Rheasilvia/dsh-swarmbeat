@@ -2,6 +2,7 @@ import type { StageArtifactView, StageSnapshot, SwarmProjectionSnapshot } from '
 import {
   materializeMessages,
   mergeMessagesMap,
+  needsCatchUpOnOpen,
   resetForFreshFullLoad,
   scheduleGraphFallback,
   scheduleView,
@@ -13,6 +14,7 @@ import {
   type SyncSessionState,
   type SyncTransitionResult,
 } from './model.ts'
+import { buildErrorState, type BoardStreamHealth } from './types.ts'
 
 export type StreamSessionEvent = Extract<
   SyncSessionEvent,
@@ -118,6 +120,17 @@ function shouldRefreshViewOnSnapshot(
   return false
 }
 
+function toLiveStreamHealth(stream: BoardStreamHealth): BoardStreamHealth {
+  return {
+    status: 'live',
+    degraded: stream.degraded,
+    malformedFrameCount: stream.malformedFrameCount,
+    ...(stream.lastMalformedReason !== undefined
+      ? { lastMalformedReason: stream.lastMalformedReason }
+      : {}),
+  }
+}
+
 export function reduceStreamEvent(
   state: SyncSessionState,
   event: StreamSessionEvent,
@@ -127,9 +140,9 @@ export function reduceStreamEvent(
       const wasReconnecting = state.stream.status === 'reconnecting'
       const withLiveStream: SyncSessionState = {
         ...state,
-        stream: { ...state.stream, status: 'live' },
+        stream: toLiveStreamHealth(state.stream),
       }
-      if (wasReconnecting && withLiveStream.publicState.status === 'error') {
+      if (withLiveStream.publicState.status === 'error') {
         return resetForFreshFullLoad(withLiveStream, {
           bumpStreamGeneration: false,
           connectingStream: false,
@@ -138,19 +151,73 @@ export function reduceStreamEvent(
       const next = withSyncedMeta(withLiveStream)
       const effects: SyncSessionEffect[] = [{ type: 'notify' }]
       if (wasReconnecting && next.publicState.status === 'ready') {
-        return { state: triggerCatchUp(next, effects), effects }
+        if (needsCatchUpOnOpen(next)) {
+          return {
+            state: triggerCatchUp(
+              { ...next, awaitingReconnectSnapshot: false, awaitingReconnectReplay: false },
+              effects,
+            ),
+            effects,
+          }
+        }
+        return {
+          state: { ...next, awaitingReconnectSnapshot: true, awaitingReconnectReplay: false },
+          effects,
+        }
       }
       return { state: next, effects }
     }
 
-    case 'stream_error':
+    case 'stream_error': {
+      const cleared: SyncSessionState = {
+        ...state,
+        awaitingReconnectSnapshot: false,
+        awaitingReconnectReplay: false,
+      }
+      if (event.error?.terminal === true) {
+        const status = event.error.status
+        const terminalStream: BoardStreamHealth = {
+          ...cleared.stream,
+          status: 'idle',
+          ...(status !== undefined ? { terminalStatus: status } : {}),
+        }
+        const syncError = {
+          kind: 'http' as const,
+          endpoint: 'snapshot' as const,
+          status: status ?? 403,
+          message: event.error.message ?? `HTTP ${String(status ?? 403)}`,
+        }
+        const nextState =
+          cleared.publicState.status === 'loading'
+            ? {
+                ...cleared,
+                stream: terminalStream,
+                publicState: buildErrorState(
+                  cleared.swarmId,
+                  syncError,
+                  terminalStream,
+                  cleared.tabRequest,
+                ),
+              }
+            : withSyncedMeta(
+                { ...cleared, stream: terminalStream },
+                cleared.publicState.status === 'ready'
+                  ? { refresh: 'idle', refreshError: syncError }
+                  : {},
+              )
+        return {
+          state: nextState,
+          effects: [{ type: 'cancel_catch_up_retry' }, { type: 'notify' }],
+        }
+      }
       return {
         state: withSyncedMeta({
-          ...state,
-          stream: { ...state.stream, status: 'reconnecting' },
+          ...cleared,
+          stream: { ...cleared.stream, status: 'reconnecting' },
         }),
         effects: [{ type: 'notify' }],
       }
+    }
 
     case 'stream_degraded':
       return {
@@ -207,6 +274,18 @@ export function reduceStreamEvent(
       )
       if (next.publicState.status === 'ready' && next.publicState.data.messages.length === 0) {
         next = scheduleGraphFallback(next, effects)
+      }
+      if (withLive.publicState.status === 'ready' && withLive.awaitingReconnectSnapshot) {
+        if (nextSnapshot.head <= next.contiguousSeq && !needsCatchUpOnOpen(next)) {
+          next = { ...next, awaitingReconnectSnapshot: false, awaitingReconnectReplay: false }
+          return { state: next, effects }
+        }
+        next = { ...next, awaitingReconnectSnapshot: false, awaitingReconnectReplay: true }
+        effects.push({ type: 'schedule_reconnect_check', streamGeneration: next.streamGeneration })
+        return { state: next, effects }
+      }
+      if (withLive.awaitingReconnectReplay) {
+        return { state: next, effects }
       }
       if (nextSnapshot.head > next.syncedHead && !next.isPaginating && !next.isCatchingUp) {
         next = triggerCatchUp(next, effects)
