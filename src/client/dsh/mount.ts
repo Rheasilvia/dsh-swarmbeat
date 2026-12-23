@@ -20,7 +20,7 @@ export function registerSwarmClientUi(ctx: ClientContext): void {
   )
   const t = ctx.locale.bind(SWARM_LOCALE_NAMESPACE)
 
-  const syncStore = createBoardSyncStore()
+  const syncStore = createBoardSyncStore({ lingerMs: 4_000 })
   const uiPrefsStore = createUiPreferencesStore()
   ctx.effect(() => () => syncStore.dispose(), 'dsh-swarmbeat: board sync store')
   ctx.effect(() => () => uiPrefsStore.dispose(), 'dsh-swarmbeat: ui preferences store')

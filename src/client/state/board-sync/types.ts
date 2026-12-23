@@ -50,9 +50,19 @@ export interface BoardStreamObserver {
   readonly hasReadyState?: () => boolean
 }
 
+export interface BoardMultiplexObserver {
+  readonly onOpen: () => void
+  readonly onFrame: (swarmId: string, event: string, rawData: string, id?: string) => void
+  readonly onError: (error?: BoardStreamErrorInfo) => void
+  readonly onActivity?: () => void
+  readonly getLastEventId?: () => string | undefined
+  readonly hasReadyState?: () => boolean
+}
+
 export interface BoardTransport {
   fetch(request: BoardRequest, signal: AbortSignal): Promise<BoardHttpResult>
   subscribeEvents(swarmId: string, observer: BoardStreamObserver): () => void
+  subscribeMultiplexed?(swarmIds: readonly string[], observer: BoardMultiplexObserver): () => void
 }
 
 export interface FetchBoardTransportOptions {
@@ -131,6 +141,11 @@ export interface BoardSyncStoreOptions {
   readonly transport?: BoardTransport
   readonly maxSwarms?: number
   readonly pageLimit?: number
+  readonly lingerMs?: number
+  readonly channelName?: string | null
+  readonly debounceMs?: number
+  readonly leaseMs?: number
+  readonly heartbeatMs?: number
 }
 
 export interface BoardSyncStore {
@@ -138,6 +153,9 @@ export interface BoardSyncStore {
   subscribe(swarmId: string | null, listener: () => void): () => void
   requestTab(swarmId: string, tab?: SwarmBoardViewTab, artifactId?: string): void
   retry(swarmId: string | null): void
+  setSettled(swarmId: string, settled: boolean): void
+  setPaused(paused: boolean): void
+  probeNow(force?: boolean): void
   dispose(): void
 }
 
