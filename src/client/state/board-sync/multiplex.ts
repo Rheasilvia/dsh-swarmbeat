@@ -22,284 +22,368 @@ export interface MultiplexCoordinator {
   dispose(): void
 }
 
-export const isSettledSwarmSnapshot = (snap: {
+export const isSettledSwarmSnapshot = (snapshot: {
   readonly finished: boolean
   readonly counts: { readonly working: number }
-}): boolean => snap.finished && snap.counts.working === 0
+}): boolean => snapshot.finished && snapshot.counts.working === 0
 
 export function readSnapshotSettled(payload: unknown): boolean | null {
   if (typeof payload !== 'object' || payload === null) return null
-  const r = payload as Record<string, unknown>
-  const c = r['counts']
-  if (typeof r['finished'] !== 'boolean' || typeof c !== 'object' || c === null) return null
-  const w = (c as Record<string, unknown>)['working']
-  return typeof w === 'number' ? r['finished'] && w === 0 : null
+  const record = payload as Record<string, unknown>
+  const counts = record['counts']
+  if (typeof record['finished'] !== 'boolean' || typeof counts !== 'object' || counts === null) {
+    return null
+  }
+  const working = (counts as Record<string, unknown>)['working']
+  return typeof working === 'number' ? record['finished'] && working === 0 : null
 }
 
-function parseSeq(id: string | undefined, sid: string): number {
-  if (!isValidMultiplexedEventId(id, sid)) return 0
-  const n = Number(id.slice(sid.length + 1))
-  return Number.isSafeInteger(n) && n > 0 ? n : 0
+function parseEventSeq(id: string | undefined, swarmId: string): number {
+  if (!isValidMultiplexedEventId(id, swarmId)) return 0
+  const seq = Number(id.slice(swarmId.length + 1))
+  return Number.isSafeInteger(seq) && seq > 0 ? seq : 0
 }
 
-export function createMultiplexCoordinator(opt: MultiplexCoordinatorOptions): MultiplexCoordinator {
-  const { transport } = opt
-  const debMs = opt.debounceMs ?? MULTIPLEX_DEBOUNCE_MS
-  const obsMap = new Map<string, Set<BoardStreamObserver>>()
-  const settled = new Set<string>()
-  const cursors = new Map<string, number>()
-  const direct = new Map<string, () => void>()
-  const subMx = transport.subscribeMultiplexed?.bind(transport)
-  const isMx = subMx !== undefined
+export function createMultiplexCoordinator(
+  options: MultiplexCoordinatorOptions,
+): MultiplexCoordinator {
+  const { transport } = options
+  const debounceMs = options.debounceMs ?? MULTIPLEX_DEBOUNCE_MS
+  const observersBySwarm = new Map<string, Set<BoardStreamObserver>>()
+  const settledSwarms = new Set<string>()
+  const cursorsBySwarm = new Map<string, number>()
+  const directSubscriptions = new Map<string, () => void>()
+  const subscribeMultiplexed = transport.subscribeMultiplexed?.bind(transport)
+  const isMultiplexed = subscribeMultiplexed !== undefined
 
-  let off = false
-  let paused = false
-  let open = false
-  let term = false
-  let lastAt = 0
-  let key = ''
+  let isDisposed = false
+  let isPaused = false
+  let isOpen = false
+  let hasError = false
+  let isTerminal = false
+  let lastActivityAt = 0
+  let activeKey = ''
   let activeUnsub: (() => void) | null = null
-  let debT: ReturnType<typeof setTimeout> | null = null
-  let mq = false
-  let ch: LeaderChannel | null = null
+  let debounceTimer: ReturnType<typeof setTimeout> | null = null
+  let isMicrotaskQueued = false
+  let leaderChannel: LeaderChannel | null = null
 
-  const clrDeb = (): void => {
-    if (debT !== null) {
-      clearTimeout(debT)
-      debT = null
+  const clearDebounce = (): void => {
+    if (debounceTimer !== null) {
+      clearTimeout(debounceTimer)
+      debounceTimer = null
     }
   }
-  const closeMx = (): void => {
-    clrDeb()
+
+  const closeMultiplexStream = (): void => {
+    clearDebounce()
     activeUnsub?.()
     activeUnsub = null
-    key = ''
-    open = false
+    activeKey = ''
+    isOpen = false
+    hasError = false
   }
-  const localIds = (): string[] =>
-    [...obsMap]
-      .filter(([id, set]) => set.size > 0 && !settled.has(id))
-      .map(([id]) => id)
+
+  const localSwarmIds = (): string[] =>
+    [...observersBySwarm]
+      .filter(([swarmId, observers]) => observers.size > 0 && !settledSwarms.has(swarmId))
+      .map(([swarmId]) => swarmId)
       .sort()
-  const unionIds = (): string[] =>
-    [...new Set([...localIds(), ...(ch?.lead() ? ch.pIds() : [])])].sort()
-  const getCur = (ids: readonly string[]): Record<string, number> => {
+
+  const unionSwarmIds = (): string[] =>
+    [
+      ...new Set([...localSwarmIds(), ...(leaderChannel?.lead() ? leaderChannel.pIds() : [])]),
+    ].sort()
+
+  const getCursors = (swarmIds: readonly string[]): Record<string, number> => {
     const out: Record<string, number> = {}
-    for (const id of ids) {
-      let best = Math.max(cursors.get(id) ?? 0, ch?.pCur(id) ?? 0)
-      for (const obs of obsMap.get(id) ?? [])
-        best = Math.max(best, parseSeq(obs.getLastEventId?.(), id))
-      if (best > 0) out[id] = best
+    for (const swarmId of swarmIds) {
+      let highest = Math.max(cursorsBySwarm.get(swarmId) ?? 0, leaderChannel?.pCur(swarmId) ?? 0)
+      for (const observer of observersBySwarm.get(swarmId) ?? []) {
+        highest = Math.max(highest, parseEventSeq(observer.getLastEventId?.(), swarmId))
+      }
+      if (highest > 0) out[swarmId] = highest
     }
     return out
   }
-  const liveEach = (fn: (obs: BoardStreamObserver) => void): void => {
-    for (const [id, set] of obsMap) if (!settled.has(id)) for (const obs of [...set]) fn(obs)
+
+  const notifyLiveObservers = (callback: (observer: BoardStreamObserver) => void): void => {
+    for (const [swarmId, observers] of observersBySwarm) {
+      if (!settledSwarms.has(swarmId)) {
+        for (const observer of [...observers]) callback(observer)
+      }
+    }
   }
-  const onOpen = (rel: boolean): void => {
-    open = true
-    term = false
-    lastAt = Date.now()
-    if (!rel) ch?.tx('o')
-    liveEach((o) => o.onOpen())
+
+  const handleOpen = (isRelayed: boolean): void => {
+    isOpen = true
+    hasError = false
+    isTerminal = false
+    lastActivityAt = Date.now()
+    if (!isRelayed) leaderChannel?.relay({ t: 'o' })
+    notifyLiveObservers((observer) => observer.onOpen())
   }
-  const onFrame = (
-    sid: string,
-    evt: string,
+
+  const handleFrame = (
+    swarmId: string,
+    event: string,
     data: string,
     id: string | undefined,
-    rel: boolean,
+    isRelayed: boolean,
   ): void => {
-    lastAt = Date.now()
-    if (evt === 'message') {
-      const seq = parseSeq(id, sid)
-      if (seq > (cursors.get(sid) ?? 0)) cursors.set(sid, seq)
+    lastActivityAt = Date.now()
+    if (event === 'message') {
+      const seq = parseEventSeq(id, swarmId)
+      if (seq > (cursorsBySwarm.get(swarmId) ?? 0)) cursorsBySwarm.set(swarmId, seq)
     }
-    if (!rel) ch?.tx('f', sid, evt, data, id)
-    if (settled.has(sid)) return
-    for (const o of [...(obsMap.get(sid) ?? [])]) o.onFrame(evt, data, id)
-    if (evt === 'snapshot') {
+    if (!isRelayed) {
+      leaderChannel?.relay({
+        t: 'f',
+        s: swarmId,
+        e: event,
+        d: data,
+        ...(id !== undefined ? { i: id } : {}),
+      })
+    }
+    if (settledSwarms.has(swarmId)) return
+    for (const observer of [...(observersBySwarm.get(swarmId) ?? [])]) {
+      observer.onFrame(event, data, id)
+    }
+    if (event === 'snapshot') {
       try {
-        if (readSnapshotSettled(JSON.parse(data)) === true) setSettled(sid, true)
+        if (readSnapshotSettled(JSON.parse(data)) === true) setSettled(swarmId, true)
       } catch {
         return
       }
     }
   }
-  const onErr = (info: BoardStreamErrorInfo | undefined, rel: boolean): void => {
-    open = false
-    if (info?.terminal) term = true
-    if (!rel) ch?.tx('e', info)
-    liveEach((o) => o.onError(info))
+
+  const handleError = (error: BoardStreamErrorInfo | undefined, isRelayed: boolean): void => {
+    isOpen = false
+    hasError = true
+    if (error?.terminal) isTerminal = true
+    if (!isRelayed) {
+      leaderChannel?.relay({ t: 'e', ...(error !== undefined ? { x: error } : {}) })
+    }
+    notifyLiveObservers((observer) => observer.onError(error))
   }
-  const openNow = (ids: readonly string[]): void => {
-    if (off || paused || !subMx || (ch && !ch.lead())) return
-    closeMx()
-    if (ids.length === 0) return
-    key = ids.join(',')
-    term = false
-    activeUnsub = subMx(ids, {
-      onOpen: () => onOpen(false),
+
+  const openNow = (swarmIds: readonly string[]): void => {
+    if (
+      isDisposed ||
+      isPaused ||
+      !subscribeMultiplexed ||
+      (leaderChannel !== null && !leaderChannel.lead())
+    ) {
+      return
+    }
+    closeMultiplexStream()
+    if (swarmIds.length === 0) return
+    activeKey = swarmIds.join(',')
+    isTerminal = false
+    hasError = false
+    lastActivityAt = Date.now()
+    activeUnsub = subscribeMultiplexed(swarmIds, {
+      onOpen: () => handleOpen(false),
       onActivity: () => {
-        lastAt = Date.now()
+        lastActivityAt = Date.now()
       },
-      onFrame: (sid, evt, data, id) => onFrame(sid, evt, data, id, false),
-      onError: (info) => onErr(info, false),
+      onFrame: (swarmId, event, data, id) => handleFrame(swarmId, event, data, id, false),
+      onError: (error) => handleError(error, false),
       getLastEventId: () => {
-        const c = getCur(ids)
+        const cursors = getCursors(swarmIds)
         return (
-          ids
-            .filter((id) => c[id])
-            .map((id) => `${id}:${String(c[id])}`)
+          swarmIds
+            .filter((swarmId) => cursors[swarmId])
+            .map((swarmId) => `${swarmId}:${String(cursors[swarmId])}`)
             .join(',') || undefined
         )
       },
       hasReadyState: () =>
-        ids.some((id) => [...(obsMap.get(id) ?? [])].some((o) => o.hasReadyState?.())),
+        swarmIds.some((swarmId) =>
+          [...(observersBySwarm.get(swarmId) ?? [])].some((observer) => observer.hasReadyState?.()),
+        ),
     })
   }
-  const apply = (): void => {
-    if (off || paused || (ch && !ch.lead())) return
-    const ids = unionIds()
-    if (ids.length === 0) {
-      closeMx()
-      ch?.sync(true)
-    } else if (ids.join(',') !== key || term) openNow(ids)
+
+  const applyStreamSet = (): void => {
+    if (isDisposed || isPaused || (leaderChannel !== null && !leaderChannel.lead())) return
+    const swarmIds = unionSwarmIds()
+    if (swarmIds.length === 0) {
+      closeMultiplexStream()
+      leaderChannel?.sync(true)
+    } else if (swarmIds.join(',') !== activeKey || isTerminal) {
+      openNow(swarmIds)
+    }
   }
-  const reconcile = (imm: boolean): void => {
-    if (off || !isMx) return
-    ch?.sync(false)
-    if (paused || (ch && !ch.lead())) return closeMx()
-    const ids = unionIds()
-    if (ids.length > 0 && ids.join(',') === key && !term) return clrDeb()
-    if (imm || (ids.length === 0 && !key)) return apply()
-    if (!key) {
-      if (!mq) {
-        mq = true
+
+  const reconcile = (immediate: boolean): void => {
+    if (isDisposed || !isMultiplexed) return
+    leaderChannel?.sync(false)
+    if (isPaused || (leaderChannel !== null && !leaderChannel.lead())) {
+      closeMultiplexStream()
+      return
+    }
+    const swarmIds = unionSwarmIds()
+    if (swarmIds.length > 0 && swarmIds.join(',') === activeKey && !isTerminal) {
+      clearDebounce()
+      return
+    }
+    if (immediate || (swarmIds.length === 0 && !activeKey)) {
+      applyStreamSet()
+      return
+    }
+    if (!activeKey) {
+      if (!isMicrotaskQueued) {
+        isMicrotaskQueued = true
         queueMicrotask(() => {
-          mq = false
-          if (!key) apply()
+          isMicrotaskQueued = false
+          if (!activeKey) applyStreamSet()
         })
       }
       return
     }
-    clrDeb()
-    debT = setTimeout(() => ((debT = null), apply()), debMs)
+    clearDebounce()
+    debounceTimer = setTimeout(() => {
+      debounceTimer = null
+      applyStreamSet()
+    }, debounceMs)
   }
-  const syncDirect = (sid: string): void => {
-    const set = obsMap.get(sid)
-    const want = !off && !paused && !settled.has(sid) && (set?.size ?? 0) > 0
-    const cur = direct.get(sid)
-    if (!want) {
-      if (cur) {
-        direct.delete(sid)
-        cur()
+
+  const syncDirect = (swarmId: string): void => {
+    const observers = observersBySwarm.get(swarmId)
+    const shouldSubscribe =
+      !isDisposed && !isPaused && !settledSwarms.has(swarmId) && (observers?.size ?? 0) > 0
+    const existingUnsub = directSubscriptions.get(swarmId)
+    if (!shouldSubscribe) {
+      if (existingUnsub) {
+        directSubscriptions.delete(swarmId)
+        existingUnsub()
       }
       return
     }
-    if (cur) return
-    const first = set?.values().next().value
-    if (!first) return
-    direct.set(
-      sid,
-      transport.subscribeEvents(sid, {
-        onOpen: () => [...(obsMap.get(sid) ?? [])].forEach((o) => o.onOpen()),
-        onFrame: (e, d, i) => [...(obsMap.get(sid) ?? [])].forEach((o) => o.onFrame(e, d, i)),
-        onError: (x) => [...(obsMap.get(sid) ?? [])].forEach((o) => o.onError(x)),
-        getLastEventId: () => first.getLastEventId?.(),
-        hasReadyState: () => first.hasReadyState?.() ?? false,
+    if (existingUnsub) return
+    const firstObserver = observers?.values().next().value
+    if (!firstObserver) return
+    directSubscriptions.set(
+      swarmId,
+      transport.subscribeEvents(swarmId, {
+        onOpen: () => [...(observersBySwarm.get(swarmId) ?? [])].forEach((obs) => obs.onOpen()),
+        onFrame: (event, data, id) =>
+          [...(observersBySwarm.get(swarmId) ?? [])].forEach((obs) => obs.onFrame(event, data, id)),
+        onError: (error) =>
+          [...(observersBySwarm.get(swarmId) ?? [])].forEach((obs) => obs.onError(error)),
+        getLastEventId: () => firstObserver.getLastEventId?.(),
+        hasReadyState: () => firstObserver.hasReadyState?.() ?? false,
       }),
     )
   }
-  const setSettled = (sid: string, next: boolean): void => {
-    if (off || next === settled.has(sid)) return
-    if (next) settled.add(sid)
-    else settled.delete(sid)
-    if (isMx) reconcile(false)
-    else syncDirect(sid)
+
+  const setSettled = (swarmId: string, nextSettled: boolean): void => {
+    if (isDisposed || nextSettled === settledSwarms.has(swarmId)) return
+    if (nextSettled) settledSwarms.add(swarmId)
+    else settledSwarms.delete(swarmId)
+    if (isMultiplexed) reconcile(false)
+    else syncDirect(swarmId)
   }
+
   const probeNow = (force = false): void => {
-    if (off || paused) return
-    if (!isMx) {
+    if (isDisposed || isPaused) return
+    if (!isMultiplexed) {
       if (force) {
-        for (const [id, u] of [...direct]) {
-          direct.delete(id)
-          u()
-          syncDirect(id)
+        for (const [swarmId, unsubscribe] of [...directSubscriptions]) {
+          directSubscriptions.delete(swarmId)
+          unsubscribe()
+          syncDirect(swarmId)
         }
       }
       return
     }
-    if (ch && !ch.lead()) return ch.tx('p', force)
-    const ids = unionIds()
-    if (ids.length > 0 && (force || !open || Date.now() - lastAt > PROBE_SILENCE_MS)) openNow(ids)
+    if (leaderChannel !== null && !leaderChannel.lead()) {
+      leaderChannel.relay({ t: 'p', f: force })
+      return
+    }
+    const swarmIds = unionSwarmIds()
+    if (swarmIds.length === 0) return
+    const isConnecting = activeUnsub !== null && !isOpen && !hasError
+    const isStaleOpen = isOpen && Date.now() - lastActivityAt > PROBE_SILENCE_MS
+    if (force || (!isConnecting && !isOpen) || isStaleOpen) {
+      openNow(swarmIds)
+    }
   }
 
-  if (isMx) {
-    ch = createLeaderChannel({
-      ...(opt.channelName !== undefined ? { ch: opt.channelName } : {}),
-      elMs: debMs,
-      ...(opt.heartbeatMs !== undefined ? { hbMs: opt.heartbeatMs } : {}),
-      ...(opt.leaseMs !== undefined ? { lsMs: opt.leaseMs } : {}),
+  if (isMultiplexed) {
+    leaderChannel = createLeaderChannel({
+      ...(options.channelName !== undefined ? { ch: options.channelName } : {}),
+      elMs: debounceMs,
+      ...(options.heartbeatMs !== undefined ? { hbMs: options.heartbeatMs } : {}),
+      ...(options.leaseMs !== undefined ? { lsMs: options.leaseMs } : {}),
       local: () => {
-        const ids = localIds()
-        return { ids, cur: getCur(ids) }
+        const swarmIds = localSwarmIds()
+        return { ids: swarmIds, cur: getCursors(swarmIds) }
       },
       h: {
-        role: (isLead) => (!off && isLead ? reconcile(true) : closeMx()),
-        peers: () => !off && ch?.lead() && reconcile(false),
-        open: () => onOpen(true),
-        frame: (sid, evt, data, id) => onFrame(sid, evt, data, id, true),
-        err: (info) => onErr(info, true),
+        role: (isLeader) => {
+          if (!isDisposed && isLeader) reconcile(true)
+          else closeMultiplexStream()
+        },
+        peers: () => {
+          if (!isDisposed && leaderChannel?.lead()) reconcile(false)
+        },
+        open: () => handleOpen(true),
+        frame: (swarmId, event, data, id) => handleFrame(swarmId, event, data, id, true),
+        err: (error) => handleError(error, true),
         probe: probeNow,
       },
     })
   }
 
   return {
-    isMultiplexed: isMx,
-    subscribeEvents(sid, obs) {
-      if (off) return () => {}
-      const set = obsMap.get(sid) ?? new Set<BoardStreamObserver>()
-      set.add(obs)
-      obsMap.set(sid, set)
-      term = false
-      if (isMx) {
-        if (ch && !ch.lead() && open) obs.onOpen()
+    isMultiplexed,
+    subscribeEvents(swarmId, observer) {
+      if (isDisposed) return () => {}
+      const observers = observersBySwarm.get(swarmId) ?? new Set<BoardStreamObserver>()
+      observers.add(observer)
+      observersBySwarm.set(swarmId, observers)
+      isTerminal = false
+      if (isMultiplexed) {
+        if (leaderChannel !== null && !leaderChannel.lead() && isOpen) observer.onOpen()
         reconcile(false)
-      } else syncDirect(sid)
-      let done = false
+      } else {
+        syncDirect(swarmId)
+      }
+      let unsubscribed = false
       return () => {
-        if (done) return
-        done = true
-        const cur = obsMap.get(sid)
-        if (cur) {
-          cur.delete(obs)
-          if (cur.size === 0) obsMap.delete(sid)
+        if (unsubscribed) return
+        unsubscribed = true
+        const current = observersBySwarm.get(swarmId)
+        if (current) {
+          current.delete(observer)
+          if (current.size === 0) observersBySwarm.delete(swarmId)
         }
-        if (isMx) reconcile(obsMap.size === 0)
-        else syncDirect(sid)
+        if (isMultiplexed) reconcile(observersBySwarm.size === 0)
+        else syncDirect(swarmId)
       }
     },
     setSettled,
-    setPaused(next) {
-      if (off || paused === next) return
-      paused = next
-      if (isMx) reconcile(true)
-      else for (const id of obsMap.keys()) syncDirect(id)
+    setPaused(nextPaused) {
+      if (isDisposed || isPaused === nextPaused) return
+      isPaused = nextPaused
+      if (isMultiplexed) reconcile(true)
+      else for (const swarmId of observersBySwarm.keys()) syncDirect(swarmId)
     },
     probeNow,
     dispose() {
-      if (off) return
-      off = true
-      closeMx()
-      ch?.dispose()
-      ch = null
-      for (const u of direct.values()) u()
-      direct.clear()
-      obsMap.clear()
-      settled.clear()
-      cursors.clear()
+      if (isDisposed) return
+      isDisposed = true
+      closeMultiplexStream()
+      leaderChannel?.dispose()
+      leaderChannel = null
+      for (const unsubscribe of directSubscriptions.values()) unsubscribe()
+      directSubscriptions.clear()
+      observersBySwarm.clear()
+      settledSwarms.clear()
+      cursorsBySwarm.clear()
     },
   }
 }

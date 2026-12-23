@@ -1,112 +1,140 @@
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
-import type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client'
 import type { BoardSyncStore } from '@client/state/board-sync'
 import { disposeOptionalHandle, isRecord, readOptionalService } from './host-state.ts'
 
-export function installConnectionBridge(ctx: ClientContext, store: BoardSyncStore): void {
-  const win = globalThis
-  const doc = win.document
-  let dshOff = false
-  let netOff = win.navigator?.onLine === false
-  let paused = netOff
-  let seen: number | undefined
-  let woke: number | undefined
-  let readGen: (() => number | undefined) | null = null
-  let unsubs: Array<() => void> = []
-  let done = false
+interface SubscribableSnapshot {
+  readonly getSnapshot: () => unknown
+  readonly subscribe: (listener: () => void) => unknown
+}
 
-  const probe = (force?: boolean): void => {
-    if (!paused) store.probeNow(force)
+function isSubscribableSnapshot(value: unknown): value is SubscribableSnapshot {
+  return (
+    isRecord(value) &&
+    typeof value['getSnapshot'] === 'function' &&
+    typeof value['subscribe'] === 'function'
+  )
+}
+
+function readGenerationId(snapshot: unknown): number | undefined {
+  if (!isRecord(snapshot)) return undefined
+  const id = snapshot['id']
+  return typeof id === 'number' && Number.isFinite(id) ? id : undefined
+}
+
+export function installConnectionBridge(ctx: ClientContext, store: BoardSyncStore): void {
+  const globalTarget = globalThis
+  const doc = globalTarget.document
+  let isDshDisconnected = false
+  let isNetworkOffline = globalTarget.navigator?.onLine === false
+  let isPaused = isNetworkOffline
+  let seenGenerationId: number | undefined
+  let wokenGenerationId: number | undefined
+  let readCurrentGenerationId: (() => number | undefined) | null = null
+  let unsubscribers: Array<() => void> = []
+  let isDisposed = false
+
+  const probe = (force = false, recoveryOnly = false): void => {
+    if (!isPaused) store.probeNow(force, recoveryOnly)
   }
+
   const applyPause = (): boolean => {
-    const next = dshOff || netOff
-    const resumed = paused && !next
-    paused = next
-    store.setPaused(next)
+    const nextPaused = isDshDisconnected || isNetworkOffline
+    const resumed = isPaused && !nextPaused
+    isPaused = nextPaused
+    store.setPaused(nextPaused)
     return resumed
   }
-  const syncGen = (fromReset?: boolean): void => {
-    if (done) return
-    const id = readGen?.()
-    if (id !== undefined) {
-      if (fromReset && id === woke) {
-        woke = undefined
+
+  const syncGeneration = (fromReset = false): void => {
+    if (isDisposed) return
+    const generationId = readCurrentGenerationId?.()
+    if (generationId !== undefined) {
+      if (fromReset && generationId === wokenGenerationId) {
+        wokenGenerationId = undefined
         return
       }
-      if (seen === undefined) seen = id
-      else if (id > seen) {
-        seen = id
-        woke = fromReset ? undefined : id
-        probe(true)
+      if (seenGenerationId === undefined) {
+        seenGenerationId = generationId
+      } else if (generationId > seenGenerationId) {
+        seenGenerationId = generationId
+        wokenGenerationId = fromReset ? undefined : generationId
+        probe(true, false)
         return
       }
     }
     if (fromReset) {
-      woke = undefined
-      probe()
+      wokenGenerationId = undefined
+      probe(false, true)
     }
   }
-  const detach = (): void => {
-    for (const u of unsubs) u()
-    unsubs = []
-    readGen = null
+
+  const detachSubscriptions = (): void => {
+    for (const unsubscribe of unsubscribers) unsubscribe()
+    unsubscribers = []
+    readCurrentGenerationId = null
   }
 
-  if (paused) store.setPaused(true)
+  if (isPaused) store.setPaused(true)
 
-  const onOff = (): void => {
-    netOff = true
+  const handleOffline = (): void => {
+    isNetworkOffline = true
     applyPause()
   }
-  const onOn = (): void => {
-    netOff = false
-    if (!applyPause()) probe()
+  const handleOnline = (): void => {
+    isNetworkOffline = false
+    if (!applyPause()) probe(false, false)
   }
-  const onVis = (): void => {
-    if (doc?.visibilityState === 'visible') probe()
+  const handleVisibilityChange = (): void => {
+    if (doc?.visibilityState === 'visible') probe(false, false)
   }
-  win.addEventListener?.('offline', onOff)
-  win.addEventListener?.('online', onOn)
-  doc?.addEventListener?.('visibilitychange', onVis)
 
-  const unsubReset: unknown =
-    typeof ctx.on === 'function' ? ctx.on('connection/reset', () => syncGen(true)) : undefined
+  globalTarget.addEventListener?.('offline', handleOffline)
+  globalTarget.addEventListener?.('online', handleOnline)
+  doc?.addEventListener?.('visibilitychange', handleVisibilityChange)
+
+  const resetListenerDisposer: unknown =
+    typeof ctx.on === 'function'
+      ? ctx.on('connection/reset', () => syncGeneration(true))
+      : undefined
 
   const injectHandle: unknown = ctx.inject(['connection'], (scope) => {
-    if (done) return
-    const raw = readOptionalService(scope, 'connection')
-    if (!isRecord(raw)) return
-    const conn = raw as unknown as ConnectionHandle
-    if (isRecord(conn.state)) {
+    if (isDisposed) return
+    const rawConnection = readOptionalService(scope, 'connection')
+    if (!isRecord(rawConnection)) return
+    const stateHandle = rawConnection['state']
+    if (isSubscribableSnapshot(stateHandle)) {
       const syncState = (): void => {
-        if (done) return
-        dshOff = conn.state.getSnapshot() === 'disconnected'
+        if (isDisposed) return
+        isDshDisconnected = stateHandle.getSnapshot() === 'disconnected'
         applyPause()
       }
       syncState()
-      unsubs.push(conn.state.subscribe(syncState))
+      const rawUnsubscribe = stateHandle.subscribe(syncState)
+      unsubscribers.push(() => disposeOptionalHandle(rawUnsubscribe))
     }
-    if (isRecord(conn.generation)) {
-      readGen = () => conn.generation.getSnapshot()?.id
-      syncGen()
-      unsubs.push(conn.generation.subscribe(() => syncGen()))
+    const generationHandle = rawConnection['generation']
+    if (isSubscribableSnapshot(generationHandle)) {
+      readCurrentGenerationId = () => readGenerationId(generationHandle.getSnapshot())
+      syncGeneration()
+      const rawUnsubscribe = generationHandle.subscribe(() => syncGeneration())
+      unsubscribers.push(() => disposeOptionalHandle(rawUnsubscribe))
     }
     scope.effect(() => () => {
-      detach()
-      if (!done && dshOff) {
-        dshOff = false
+      detachSubscriptions()
+      if (!isDisposed && isDshDisconnected) {
+        isDshDisconnected = false
         applyPause()
       }
     })
   })
 
   ctx.effect(() => () => {
-    done = true
-    detach()
-    disposeOptionalHandle(unsubReset)
+    isDisposed = true
+    detachSubscriptions()
+    disposeOptionalHandle(resetListenerDisposer)
     disposeOptionalHandle(injectHandle)
-    win.removeEventListener?.('offline', onOff)
-    win.removeEventListener?.('online', onOn)
-    doc?.removeEventListener?.('visibilitychange', onVis)
+    globalTarget.removeEventListener?.('offline', handleOffline)
+    globalTarget.removeEventListener?.('online', handleOnline)
+    doc?.removeEventListener?.('visibilitychange', handleVisibilityChange)
   })
 }

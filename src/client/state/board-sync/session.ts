@@ -24,6 +24,8 @@ export class SwarmSyncSession {
   private abortController: AbortController | null = null
   private streamUnsub: (() => void) | null = null
   private catchUpRetryTimer: ReturnType<typeof setTimeout> | null = null
+  private retryGen: number | null = null
+  private paused = false
 
   constructor(swarmId: string, transport: BoardTransport, pageLimit: number) {
     this.swarmId = swarmId
@@ -63,6 +65,20 @@ export class SwarmSyncSession {
     this.dispatch({ type: 'stop_sync' })
   }
 
+  setPaused(paused: boolean): void {
+    if (this.paused === paused) return
+    this.paused = paused
+    if (paused) {
+      this.clearCatchUpRetryTimer()
+      return
+    }
+    const pendingGen = this.retryGen
+    this.retryGen = null
+    if (pendingGen !== null && this.isActiveRequest(pendingGen)) {
+      this.dispatch({ type: 'catch_up_retry' })
+    }
+  }
+
   dispose(): void {
     this.dispatch({ type: 'dispose' })
     this.listeners.clear()
@@ -73,6 +89,11 @@ export class SwarmSyncSession {
       clearTimeout(this.catchUpRetryTimer)
       this.catchUpRetryTimer = null
     }
+  }
+
+  private cancelCatchUpRetry(): void {
+    this.clearCatchUpRetryTimer()
+    this.retryGen = null
   }
 
   private isActiveRequest(requestGeneration: number): boolean {
@@ -86,17 +107,20 @@ export class SwarmSyncSession {
   private runEffect(effect: SyncSessionEffect): void {
     switch (effect.type) {
       case 'abort_http':
-        this.clearCatchUpRetryTimer()
+        this.cancelCatchUpRetry()
         this.abortController?.abort()
         this.abortController = new AbortController()
         return
       case 'cancel_catch_up_retry':
-        this.clearCatchUpRetryTimer()
+        this.cancelCatchUpRetry()
         return
       case 'schedule_catch_up_retry':
         this.clearCatchUpRetryTimer()
+        this.retryGen = effect.requestGeneration
+        if (this.paused) return
         this.catchUpRetryTimer = setTimeout(() => {
           this.catchUpRetryTimer = null
+          this.retryGen = null
           if (!this.isActiveRequest(effect.requestGeneration)) return
           this.dispatch({ type: 'catch_up_retry' })
         }, effect.delayMs)
@@ -108,7 +132,7 @@ export class SwarmSyncSession {
         })
         return
       case 'close_stream':
-        this.clearCatchUpRetryTimer()
+        this.cancelCatchUpRetry()
         this.abortController?.abort()
         this.abortController = null
         this.streamUnsub?.()
@@ -129,7 +153,7 @@ export class SwarmSyncSession {
         void this.fetchPage(effect.requestGeneration, effect.cursor, this.requireSignal())
         return
       case 'fetch_catch_up':
-        this.clearCatchUpRetryTimer()
+        this.cancelCatchUpRetry()
         void this.fetchCatchUp(
           effect.requestGeneration,
           effect.sinceCursor,

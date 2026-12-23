@@ -155,7 +155,7 @@ export interface BoardSyncStore {
   retry(swarmId: string | null): void
   setSettled(swarmId: string, settled: boolean): void
   setPaused(paused: boolean): void
-  probeNow(force?: boolean): void
+  probeNow(force?: boolean, recoveryOnly?: boolean): void
   dispose(): void
 }
 

@@ -15,6 +15,17 @@ import {
 
 const MAX_UNSUBSCRIBED_SHELLS = 64
 
+function needsRecoveryWake(session: SwarmSyncSession): boolean {
+  if (session.listenerCount === 0) return false
+  const state = session.publicState
+  if (state.status === 'error') return true
+  if (state.status === 'loading') return state.stream.status === 'reconnecting'
+  if (state.status === 'ready') {
+    return state.stream.status === 'reconnecting' || state.stream.terminalStatus !== undefined
+  }
+  return false
+}
+
 export function createBoardSyncStore(options: BoardSyncStoreOptions = {}): BoardSyncStore {
   const maxSwarms = options.maxSwarms ?? DEFAULT_BOARD_SYNC_MAX_SWARMS
   if (!Number.isInteger(maxSwarms) || maxSwarms < 1) {
@@ -60,6 +71,7 @@ export function createBoardSyncStore(options: BoardSyncStoreOptions = {}): Board
   const unsubscribedShells = new Map<string, BoardSyncState>()
   const lingerTimers = new Map<string, ReturnType<typeof setTimeout>>()
   let tabNonce = 0
+  let paused = false
   let disposed = false
 
   function cancelLinger(swarmId: string): boolean {
@@ -93,6 +105,7 @@ export function createBoardSyncStore(options: BoardSyncStoreOptions = {}): Board
       return existing
     }
     const created = new SwarmSyncSession(swarmId, sessionTransport, pageLimit)
+    if (paused) created.setPaused(true)
     sessions.set(swarmId, created)
     unsubscribedShells.delete(swarmId)
     evictInactiveLru(swarmId)
@@ -177,20 +190,25 @@ export function createBoardSyncStore(options: BoardSyncStoreOptions = {}): Board
       coordinator.setSettled(swarmId, settled)
     },
 
-    setPaused(paused) {
-      coordinator.setPaused(paused)
+    setPaused(nextPaused) {
+      paused = nextPaused
+      coordinator.setPaused(nextPaused)
+      for (const session of sessions.values()) {
+        session.setPaused(nextPaused)
+      }
     },
 
-    probeNow(force = false) {
+    probeNow(force = false, recoveryOnly = false) {
       let wake = force
       if (!wake) {
         for (const session of sessions.values()) {
-          if (session.listenerCount > 0 && session.publicState.status === 'error') {
+          if (needsRecoveryWake(session)) {
             wake = true
             break
           }
         }
       }
+      if (recoveryOnly && !wake) return
       coordinator.probeNow(wake)
     },
 

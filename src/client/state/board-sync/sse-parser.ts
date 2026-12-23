@@ -10,7 +10,8 @@ export interface SseStreamParser {
 }
 
 export type DecodedMultiplexedFrame =
-  { readonly kind: 'forward'; readonly rawData: string } | { readonly kind: 'ignore' }
+  | { readonly kind: 'forward'; readonly swarmId: string; readonly rawData: string }
+  | { readonly kind: 'ignore' }
 
 const BOARD_STREAM_EVENTS = new Set(['snapshot', 'message', 'stage'])
 
@@ -110,7 +111,8 @@ export function createSseStreamParser(): SseStreamParser {
 export function decodeMultiplexedFrame(
   event: string,
   rawData: string,
-  expectedSwarmId: string,
+  allowedSwarmIds: ReadonlySet<string>,
+  fallbackSwarmId?: string,
 ): DecodedMultiplexedFrame {
   if (!BOARD_STREAM_EVENTS.has(event)) {
     return { kind: 'ignore' }
@@ -119,18 +121,27 @@ export function decodeMultiplexedFrame(
   try {
     parsed = JSON.parse(rawData)
   } catch {
-    return { kind: 'forward', rawData }
+    return fallbackSwarmId !== undefined
+      ? { kind: 'forward', swarmId: fallbackSwarmId, rawData }
+      : { kind: 'ignore' }
   }
   if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
     const record = parsed as Record<string, unknown>
-    if (typeof record['swarmId'] === 'string' && 'data' in record) {
-      if (record['swarmId'] !== expectedSwarmId) {
+    const envelopeSwarmId = record['swarmId']
+    if (typeof envelopeSwarmId === 'string' && 'data' in record) {
+      if (!allowedSwarmIds.has(envelopeSwarmId)) {
         return { kind: 'ignore' }
       }
-      return { kind: 'forward', rawData: JSON.stringify(record['data']) }
+      return {
+        kind: 'forward',
+        swarmId: envelopeSwarmId,
+        rawData: JSON.stringify(record['data']),
+      }
     }
   }
-  return { kind: 'forward', rawData }
+  return fallbackSwarmId !== undefined
+    ? { kind: 'forward', swarmId: fallbackSwarmId, rawData }
+    : { kind: 'ignore' }
 }
 
 export function isValidMultiplexedEventId(id: string | undefined, swarmId: string): id is string {

@@ -709,4 +709,38 @@ describe('host SSE stream', () => {
     expect((await reader.read()).done).toBe(true)
     abort.abort()
   })
+
+  it('logs a warning via ctx.logger.warn and closes cleanly when controller.enqueue throws while open', async () => {
+    const harness = await createSseTestHarness()
+    cleanups.push(() => harness.dispose())
+    const board = createTempBoard(dirs, 'abnormal-close')
+    cleanups.push(() => board.close())
+    harness.registerLiveBoard(board)
+
+    const route = harness.routes.get('/api/agy-swarm/events')!
+    const abort = new AbortController()
+    const resp = await route.fetch(
+      new Request('http://localhost/api/agy-swarm/events?swarmId=abnormal-close', {
+        signal: abort.signal,
+      }),
+    )
+    const reader = resp.body!.getReader()
+    const decoder = new TextDecoder()
+    expect(decoder.decode((await reader.read()).value)).toContain('event: snapshot')
+
+    const enqueueSpy = vi
+      .spyOn(ReadableStreamDefaultController.prototype, 'enqueue')
+      .mockImplementationOnce(() => {
+        throw new TypeError('controller exploded')
+      })
+    try {
+      await board.append({ agent: 'alpha', text: 'boom' })
+    } finally {
+      enqueueSpy.mockRestore()
+    }
+
+    expect(harness.warnings.some((msg) => msg.includes('controller exploded'))).toBe(true)
+    expect((await reader.read()).done).toBe(true)
+    abort.abort()
+  })
 })

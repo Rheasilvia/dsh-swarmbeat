@@ -30,11 +30,11 @@ export { createInitialSyncSessionState, type SyncTransitionResult }
 function applyRetryableError(
   state: SyncSessionState,
   error: Extract<SyncSessionEvent, { readonly type: 'page_error' | 'catch_up_error' }>['error'],
-  shouldRetry: boolean,
   patch: Partial<Pick<SyncSessionState, 'isPaginating' | 'isCatchingUp'>>,
 ): SyncTransitionResult {
   const effects: SyncSessionEffect[] = [{ type: 'notify' }]
   let catchUpRetryAttempt = state.catchUpRetryAttempt
+  const shouldRetry = hasUnsyncedGap(state) || state.stream.degraded
   if (shouldRetry && isRetryableSyncError(error)) {
     effects.push({
       type: 'schedule_catch_up_retry',
@@ -291,7 +291,7 @@ export function reduceSyncSession(
     }
 
     case 'page_error':
-      return applyRetryableError(state, event.error, state.catchUpQueued, { isPaginating: false })
+      return applyRetryableError(state, event.error, { isPaginating: false })
 
     case 'catch_up_ok': {
       const merged = mergePageAndComputeCursor(
@@ -361,7 +361,7 @@ export function reduceSyncSession(
     }
 
     case 'catch_up_error':
-      return applyRetryableError(state, event.error, hasUnsyncedGap(state), { isCatchingUp: false })
+      return applyRetryableError(state, event.error, { isCatchingUp: false })
 
     case 'view_done': {
       const pendingHead = state.pendingViewHead

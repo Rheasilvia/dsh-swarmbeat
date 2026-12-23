@@ -49,12 +49,12 @@ function isAbortError(error: unknown, signal: AbortSignal): boolean {
 function createTimedAbortSignal(
   parentSignal: AbortSignal | undefined,
   timeoutMs: number,
+  controller = new AbortController(),
 ): {
   readonly signal: AbortSignal
   readonly didTimeout: () => boolean
   readonly dispose: () => void
 } {
-  const controller = new AbortController()
   let timedOut = false
   const onParentAbort = (): void => {
     controller.abort(parentSignal?.reason)
@@ -80,31 +80,6 @@ function createTimedAbortSignal(
   }
 }
 
-function decodeFrameForSwarms(
-  event: string,
-  rawData: string,
-  swarmIds: readonly string[],
-  allowedIds: ReadonlySet<string>,
-): { readonly swarmId: string; readonly rawData: string } | null {
-  if (swarmIds.length === 1) {
-    const only = swarmIds[0]!
-    const decoded = decodeMultiplexedFrame(event, rawData, only)
-    return decoded.kind === 'forward' ? { swarmId: only, rawData: decoded.rawData } : null
-  }
-  if (event !== 'snapshot' && event !== 'message' && event !== 'stage') return null
-  try {
-    const parsed: unknown = JSON.parse(rawData)
-    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null
-    const record = parsed as Record<string, unknown>
-    const id = record['swarmId']
-    return typeof id === 'string' && 'data' in record && allowedIds.has(id)
-      ? { swarmId: id, rawData: JSON.stringify(record['data']) }
-      : null
-  } catch {
-    return null
-  }
-}
-
 function formatTrackedIds(ids: ReadonlyMap<string, string>): string | undefined {
   if (ids.size === 0) return undefined
   return [...ids.entries()]
@@ -121,6 +96,7 @@ function subscribeFetchSseStream(
 ): () => void {
   if (swarmIds.length === 0) return () => {}
   const allowedIds = new Set(swarmIds)
+  const fallbackSwarmId = swarmIds.length === 1 ? swarmIds[0] : undefined
   let disposed = false
   let hasOpened = false
   let attempt = 0
@@ -156,15 +132,8 @@ function subscribeFetchSseStream(
     if (disposed) return
     const controller = new AbortController()
     activeController = controller
-    let handshakeTimedOut = false
-    const handshakeTimer = setTimeout(() => {
-      if (disposed || activeController !== controller) return
-      handshakeTimedOut = true
-      controller.abort(
-        new DOMException(`Timeout after ${String(HTTP_FETCH_TIMEOUT_MS)}ms`, 'AbortError'),
-      )
-    }, HTTP_FETCH_TIMEOUT_MS)
-    clearHandshake = () => clearTimeout(handshakeTimer)
+    const handshake = createTimedAbortSignal(undefined, HTTP_FETCH_TIMEOUT_MS, controller)
+    clearHandshake = () => handshake.dispose()
     const url = buildApiUrl(`${getBasePath()}/events`, { swarmIds: swarmIds.join(',') })
     const cursor = observer.getLastEventId?.() ?? formatTrackedIds(trackedLastEventIds)
     const headers: Record<string, string> = { Accept: 'text/event-stream' }
@@ -181,10 +150,10 @@ function subscribeFetchSseStream(
         signal: controller.signal,
       })
     } catch (error: unknown) {
-      clearTimeout(handshakeTimer)
+      handshake.dispose()
       clearHandshake = null
       if (disposed || activeController !== controller) return
-      const message = handshakeTimedOut
+      const message = handshake.didTimeout()
         ? `${url}: timeout after ${String(HTTP_FETCH_TIMEOUT_MS)}ms`
         : error instanceof Error
           ? error.message
@@ -194,7 +163,7 @@ function subscribeFetchSseStream(
       return
     }
 
-    clearTimeout(handshakeTimer)
+    handshake.dispose()
     clearHandshake = null
     if (disposed || activeController !== controller) {
       void response.body?.cancel().catch(() => undefined)
@@ -276,8 +245,13 @@ function subscribeFetchSseStream(
         const text = decoder.decode(chunk.value, { stream: true })
         for (const frame of parser.feed(text)) {
           if (disposed || activeController !== controller) return
-          const decoded = decodeFrameForSwarms(frame.event, frame.data, swarmIds, allowedIds)
-          if (decoded === null) continue
+          const decoded = decodeMultiplexedFrame(
+            frame.event,
+            frame.data,
+            allowedIds,
+            fallbackSwarmId,
+          )
+          if (decoded.kind !== 'forward') continue
           attempt = 0
           if (frame.event === 'message' && isValidMultiplexedEventId(frame.id, decoded.swarmId)) {
             trackedLastEventIds.set(decoded.swarmId, frame.id)
