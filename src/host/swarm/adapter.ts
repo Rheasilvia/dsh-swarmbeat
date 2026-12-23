@@ -1,11 +1,14 @@
 import type {
   DecoratedBoardMessage,
   ForkSourceState,
+  MemberConfinementState,
   MemberManualPause,
+  SwarmMemberDuty,
   SwarmMemberRecord,
   SwarmMemberRole,
   SwarmModelDescriptor,
   SwarmProjectionSnapshot,
+  SwarmPublicRole,
   WorkspaceDescriptor,
 } from '@shared'
 import type { AssembledPromptSection } from '@shared/prompts'
@@ -13,6 +16,9 @@ import type { AssembledPromptSection } from '@shared/prompts'
 export interface SwarmPromptTarget {
   readonly name: string
   readonly role: SwarmMemberRole
+  readonly duty?: SwarmMemberDuty
+  readonly publicRole?: SwarmPublicRole
+  readonly confinement?: MemberConfinementState
   readonly workspace: WorkspaceDescriptor | null
   readonly channels?: readonly string[]
   readonly homeChannel?: string
@@ -39,6 +45,7 @@ export interface CreatedMemberBinding {
   readonly dshSubagentName?: string
   readonly dshSessionId?: string
   readonly initialTurnDelivered?: boolean
+  readonly confinement?: MemberConfinementState
 }
 
 export interface CreateCoordinatorSpec {
@@ -88,6 +95,8 @@ export interface ForkSourceSpec {
 export interface CreateMemberSpec {
   readonly name: string
   readonly role: SwarmMemberRole
+  readonly duty?: SwarmMemberDuty
+  readonly publicRole?: SwarmPublicRole
   readonly model: string
   readonly brief: string
   readonly beforeActivate?: () => Promise<string>

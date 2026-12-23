@@ -75,6 +75,10 @@ export interface AddMemberInput {
   readonly step_count?: number
   readonly dsh_subagent_name?: string
   readonly dsh_session_id?: string
+  readonly duty?: SwarmMemberDuty
+  readonly public_role?: SwarmPublicRole
+  readonly confinement?: MemberConfinementState
+  readonly legacy_role_origin?: 'verifier'
 }
 
 export interface MutableMemberRecord {
@@ -135,6 +139,9 @@ export interface MemberMetadataPatch {
   readonly last_nudged_seq?: number
   readonly last_park_blocked_seq?: number
   readonly desired_state?: string
+  readonly confinement?: MemberConfinementState
+  readonly duty?: SwarmMemberDuty
+  readonly public_role?: SwarmPublicRole
 }
 
 export interface AppendPostInput {

@@ -125,6 +125,7 @@ export function hydrateMembersMap(
   diskRoster: NativeMembersFile,
   diskRuntime: RuntimeStateFile,
   workspaceRoot: string,
+  legacyVerifierNames?: ReadonlySet<string>,
 ): void {
   const allNames = new Set<string>([
     ...Object.keys(diskRoster.members),
@@ -137,6 +138,8 @@ export function hydrateMembersMap(
     const turnEnd = rt?.dsh_last_turn_end
     const pause = MemberManualPauseSchema.safeParse(rt?.manual_pause)
     const runtimeWorkspaces = parseRuntimeWorkspaces(rt?.workspaces)
+    const legacyVerifier =
+      rt?.legacy_role_origin === 'verifier' || legacyVerifierNames?.has(lower) === true
     const now = nowIso()
     target.set(lower, {
       name: lower,
@@ -190,7 +193,9 @@ export function hydrateMembersMap(
       ...(rt?.confinement !== undefined ? { confinement: rt.confinement } : {}),
       ...(rt?.legacy_role_origin !== undefined
         ? { legacy_role_origin: rt.legacy_role_origin }
-        : {}),
+        : legacyVerifier
+          ? { legacy_role_origin: 'verifier' as const }
+          : {}),
       ...(rt?.retired === true ? { retired: true } : {}),
       ...(rt?.retired_at !== undefined ? { retired_at: rt.retired_at } : {}),
       ...(rt?.retired_seq !== undefined ? { retired_seq: rt.retired_seq } : {}),

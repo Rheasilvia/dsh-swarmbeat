@@ -290,4 +290,6 @@ export const EXTENDED_LOCALE_ENTRIES = [
   ['board.delivery.read.read', '已读', 'read'],
   ['board.delivery.read.unread', '未读', 'unread'],
   ['board.delivery.read.unknown', '未知', 'unknown'],
+  ['members.confinementUnverified', '隔离未验证', 'Unverified confinement'],
+  ['members.legacyVerifier', '旧版审阅来源', 'Legacy verifier origin'],
 ] as const

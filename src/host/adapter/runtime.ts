@@ -1,4 +1,4 @@
-import type { SwarmMemberRecord } from '@shared'
+import type { MemberConfinementState, SwarmMemberRecord } from '@shared'
 import type {
   PreStepContext,
   PreStepOutcome,
@@ -15,6 +15,7 @@ export interface DshAdapterRuntime {
   readonly resolveMemberBySessionId?: (sessionId: string) => SwarmMemberRecord | null
   readonly assembleMemberPrompt: (target: SwarmPromptTarget) => SwarmMemberPrompt
   readonly recordLastTurnEnd: (memberName: string, lastTurnEnd: number) => void
+  readonly onConfinementResolved?: (memberName: string, state: MemberConfinementState) => void
   readonly onTurnStart: (memberName: string) => void
   readonly onTurnEnd?: (memberName: string) => void
   readonly onAssistantText?: (memberName: string, hasVisibleText: boolean) => void

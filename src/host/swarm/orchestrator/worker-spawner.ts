@@ -3,6 +3,7 @@ import {
   isMonitorMember,
   isNarratorMember,
   resolveEffectiveRole,
+  type ResolvedAddIdentity,
   type SwarmMemberRecord,
   type SwarmWorkspaceMode,
 } from '@shared'
@@ -117,6 +118,7 @@ export class WorkerSpawner {
       }
       const plan: ValidatedAddPlan = {
         requests: prepared.requests,
+        identities: confirmed.identities,
         homeChannel: confirmed.homeChannel,
         effectiveChannels: confirmed.effectiveChannels,
         model: prepared.model,
@@ -166,11 +168,21 @@ export class WorkerSpawner {
     for (let index = 0; index < plan.requests.length; index += 1) {
       const request = plan.requests[index]!
       try {
-        const role = resolveEffectiveRole({ name: request.name })
+        const fallbackRole = resolveEffectiveRole({ name: request.name })
+        const identity: ResolvedAddIdentity = plan.identities.get(request.name) ?? {
+          role: fallbackRole,
+          publicRole: fallbackRole === 'coordinator' ? 'worker' : fallbackRole,
+        }
+        const role = identity.role
         const workspaceKind = resolveMemberWorkspaceMode(
           args.workspace,
           this.getDefaultWorkspaceMode(),
-          { name: request.name, role },
+          {
+            name: request.name,
+            role,
+            ...(identity.duty !== undefined ? { duty: identity.duty } : {}),
+            public_role: identity.publicRole,
+          },
         )
         const summary = await spawnWorkerMember({
           board: this.board,
@@ -180,6 +192,8 @@ export class WorkerSpawner {
           assembleMemberPrompt: this.assembleMemberPrompt,
           adder,
           role,
+          ...(identity.duty !== undefined ? { duty: identity.duty } : {}),
+          publicRole: identity.publicRole,
           requestedWorkspace: args.workspace,
           workspaceKind,
           plan,
@@ -219,7 +233,13 @@ export class WorkerSpawner {
     const baseNote =
       added.length > 1 ? `Added ${String(added.length)} workers.` : `Added ${firstName}.`
     const narratorNames = added
-      .filter((entry) => isNarratorMember({ name: entry.name }))
+      .filter((entry) => {
+        const entryRole = plan.identities.get(entry.name)?.role
+        return isNarratorMember({
+          name: entry.name,
+          ...(entryRole !== undefined ? { role: entryRole } : {}),
+        })
+      })
       .map((entry) => entry.name)
     const narratorNote =
       narratorNames.length > 0

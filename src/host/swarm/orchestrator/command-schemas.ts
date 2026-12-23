@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import {
   SWARM_ACTION_NAMES,
+  SWARM_ADDABLE_ROLES,
   SWARM_CHANNEL_OPS,
   SWARM_POST_KINDS,
   SWARM_WORKSPACE_MODES,
@@ -123,6 +124,7 @@ export const SwarmAddArgsSchema = z
   .object({
     name: z.string(),
     brief: z.string(),
+    role: z.enum(SWARM_ADDABLE_ROLES).optional(),
     n: optionalPositiveInt,
     tasks: optionalTaskList,
     workspace: z.preprocess(

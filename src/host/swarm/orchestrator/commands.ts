@@ -1,8 +1,9 @@
 import type { z } from 'zod'
 import type { Board } from '@host/board'
 import {
+  getPublicRoleCapabilities,
   getRoleCapabilities,
-  resolveEffectiveRole,
+  resolvePublicRole,
   SWARM_ACTION_NAMES,
   SWARM_TOOL_NAMES,
   type SwarmActionName,
@@ -244,6 +245,10 @@ const SWARM_ACTION_COMMANDS: {
   kill: defineOpenBoardCommand({
     schema: SwarmKillArgsSchema,
     mutatesState: true,
+    authorize: (actor) => {
+      if (!getPublicRoleCapabilities(actor).canAddHelpers)
+        throw new Error(`${resolvePublicRole(actor)} members cannot kill swarm members`)
+    },
     execute: (ctx, actor, input) => {
       const { board, workspaces, adapter, stopMonitorTimer } = ctx
       return executeKillMembers({ board, workspaces, adapter, stopMonitorTimer }, actor, input)
@@ -331,9 +336,8 @@ const BOARD_TOOL_COMMANDS: {
     schema: StageArtifactArgsSchema,
     mutatesState: false,
     authorize: (actor) => {
-      if (!getRoleCapabilities(actor).canStageArtifact) {
-        throw new Error(`${resolveEffectiveRole(actor)} members cannot call stage_artifact`)
-      }
+      if (!getRoleCapabilities(actor).canStageArtifact)
+        throw new Error(`${resolvePublicRole(actor)} members cannot call stage_artifact`)
     },
     execute: (ctx, actor, input) =>
       executeStageArtifact({ board: ctx.board, workspaces: ctx.workspaces }, actor, input),

@@ -54,8 +54,14 @@ export function colorScaleForMember(name: string): MemberColorScale {
 }
 
 export function resolveMemberDisplayRole(
-  member: Pick<SwarmMemberView, 'name' | 'role'>,
+  member: Pick<SwarmMemberView, 'name' | 'role' | 'duty' | 'public_role'>,
 ): MemberDisplayRole {
+  if (
+    member.role === 'worker' &&
+    (member.public_role === 'verifier' || member.duty === 'verifier')
+  ) {
+    return 'verifier'
+  }
   if (member.role === 'worker' && isVerifierName(member.name)) {
     return 'verifier'
   }
@@ -64,7 +70,10 @@ export function resolveMemberDisplayRole(
 
 export function resolveBoardAuthorAppearance(
   agent: string,
-  membersByLowerName: ReadonlyMap<string, Pick<SwarmMemberView, 'name' | 'role' | 'killed'>>,
+  membersByLowerName: ReadonlyMap<
+    string,
+    Pick<SwarmMemberView, 'name' | 'role' | 'killed' | 'duty' | 'public_role'>
+  >,
 ): { readonly displayRole: MemberDisplayRole; readonly killed: boolean } {
   const normalized = agent.trim().toLowerCase()
   const member = membersByLowerName.get(normalized)

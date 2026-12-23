@@ -1,7 +1,6 @@
 import { join } from 'node:path'
 import { Board } from '@host/board'
 import {
-  isNarratorMember,
   parseSwarmOverviewView,
   type SwarmMemberRecord,
   type SwarmOverviewView,
@@ -9,11 +8,7 @@ import {
   type SwarmToolName,
   type SwarmWorkspaceMode,
 } from '@shared'
-import {
-  assembleSystemPrompt,
-  normalizePromptVariant,
-  type PromptCapabilities,
-} from '@shared/prompts'
+import { normalizePromptVariant, type PromptCapabilities } from '@shared/prompts'
 import {
   resolveWakeReason,
   WakeEngine,
@@ -31,15 +26,15 @@ import type {
 } from '../adapter.ts'
 import { dispatchToolCommand, type CommandContext } from './commands.ts'
 import {
+  buildMemberPromptAssembly,
   buildOrchestratorBoardOptions,
   buildOrchestratorPromptCapabilities,
   createDefaultWakeLogger,
-  isMemberBlockedAfterFinish,
   resolveOrchestratorLiveConfig,
-  resolveWorkerPromptChannels,
   type EnsureCoordinatorOptions,
   type SwarmOrchestratorOptions,
-} from './helpers.ts'
+} from './options.ts'
+import { isMemberBlockedAfterFinish } from './helpers.ts'
 import { SwarmLifecycle } from './lifecycle.ts'
 import { MonitorTimerRegistry } from './monitor-timer.ts'
 import { StageDiscoveryCoordinator } from './stage-discovery.ts'
@@ -208,26 +203,12 @@ export class SwarmOrchestrator {
   }
 
   assembleMemberPrompt(target: SwarmPromptTarget): SwarmMemberPrompt {
-    const narrator = isNarratorMember({ name: target.name, role: target.role })
-    const overviewFile = narrator ? this.board.viewFile : undefined
-    const workerChannels = resolveWorkerPromptChannels(this.board, target)
-    const assembled = assembleSystemPrompt({
-      role: target.role,
-      name: target.name,
+    return buildMemberPromptAssembly({
+      board: this.board,
       variant: this.variant,
       capabilities: this.promptCapabilities,
-      workspace: target.workspace,
-      ...(overviewFile !== undefined ? { overviewFile } : {}),
-      ...(workerChannels.channels !== undefined ? { channels: workerChannels.channels } : {}),
-      ...(workerChannels.homeChannel !== undefined
-        ? { homeChannel: workerChannels.homeChannel }
-        : {}),
+      target,
     })
-    return {
-      fullText: assembled.fullText,
-      sections: assembled.sections,
-      ...(overviewFile !== undefined ? { overviewFile } : {}),
-    }
   }
 
   ensureCoordinator(options: EnsureCoordinatorOptions = {}): SwarmMemberRecord {

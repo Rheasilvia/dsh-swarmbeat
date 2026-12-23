@@ -1,6 +1,13 @@
 import { PROMPT_FRAGMENTS } from './prompts/registry.ts'
-import { resolveEffectiveRole } from './role-policy.ts'
-import type { SwarmMemberRole, SwarmPromptVariant, SwarmWorkspaceMode } from './types.ts'
+import { resolveEffectiveRole, resolvePublicRole } from './role-policy.ts'
+import type {
+  MemberConfinementState,
+  SwarmMemberDuty,
+  SwarmMemberRole,
+  SwarmPromptVariant,
+  SwarmPublicRole,
+  SwarmWorkspaceMode,
+} from './types.ts'
 
 export type PromptVariant = SwarmPromptVariant
 
@@ -36,6 +43,7 @@ export interface AssembledPromptSection {
 
 export interface AssembledSystemPrompt {
   readonly effectiveRole: SwarmMemberRole
+  readonly publicRole: SwarmPublicRole
   readonly variant: PromptVariant
   readonly sections: readonly AssembledPromptSection[]
   readonly fullText: string
@@ -43,6 +51,8 @@ export interface AssembledSystemPrompt {
 
 export interface BuildSystemPromptOptions {
   readonly role: SwarmMemberRole
+  readonly duty?: SwarmMemberDuty | undefined
+  readonly confinement?: MemberConfinementState | undefined
   readonly name: string
   readonly variant?: PromptVariant | undefined
   readonly capabilities?: Partial<PromptCapabilities> | undefined
@@ -95,7 +105,7 @@ function joinMarkdownFragments(fragments: readonly string[]): string {
 }
 
 function selectProtocolFragments(
-  effectiveRole: SwarmMemberRole,
+  publicRole: SwarmPublicRole,
   variant: PromptVariant,
   capabilities: PromptCapabilities,
 ): readonly string[] {
@@ -103,7 +113,7 @@ function selectProtocolFragments(
   const workspacesAndQuota =
     variant === 'coordination' ? shared.workspacesAndQuotaCoordination : shared.workspacesAndQuota
 
-  switch (effectiveRole) {
+  switch (publicRole) {
     case 'coordinator': {
       const core =
         variant === 'coordination'
@@ -143,6 +153,11 @@ function selectProtocolFragments(
       fragments.push(helpers)
       return fragments
     }
+    case 'verifier': {
+      const fragments: string[] = [roles.verifierCore, shared.boardTools, shared.addressing]
+      if (capabilities.channels) fragments.push(capFragments.channels)
+      return fragments
+    }
     case 'monitor': {
       const fragments: string[] = [roles.monitorCore, shared.boardTools, shared.addressing]
       if (capabilities.channels) fragments.push(capFragments.channelsObserver)
@@ -157,11 +172,11 @@ function selectProtocolFragments(
 }
 
 function renderWorkerChannelsParagraph(
-  effectiveRole: SwarmMemberRole,
+  publicRole: SwarmPublicRole,
   capabilities: PromptCapabilities,
   options: BuildSystemPromptOptions,
 ): string | null {
-  if (!capabilities.channels || effectiveRole !== 'worker') return null
+  if (!capabilities.channels || (publicRole !== 'worker' && publicRole !== 'verifier')) return null
   const normalized = (options.channels ?? [])
     .map((ch) => ch.trim().replace(/^#/, '').toLowerCase())
     .filter((ch) => ch.length > 0)
@@ -178,26 +193,33 @@ function renderWorkerChannelsParagraph(
 }
 
 function buildRuntimeText(
-  effectiveRole: SwarmMemberRole,
+  publicRole: SwarmPublicRole,
   capabilities: PromptCapabilities,
   options: BuildSystemPromptOptions,
 ): string {
   const { runtime } = PROMPT_FRAGMENTS
   const parts: string[] = []
 
-  if (effectiveRole !== 'coordinator' || options.name !== 'coordinator') {
+  if (publicRole !== 'coordinator' || options.name !== 'coordinator') {
     parts.push(
       renderPromptTemplate(runtime.member, {
         name: options.name,
-        role: effectiveRole,
+        role: publicRole,
       }),
+    )
+  }
+
+  if (publicRole === 'verifier' && options.confinement === 'unverified') {
+    parts.push(
+      'Confinement status: **unverified** — read-only sandbox could not be confirmed; shell and terminal tools are restricted. Perform read-only inspection only and report blockers.',
     )
   }
 
   if (
     options.workspace !== undefined &&
     options.workspace !== null &&
-    options.workspace.kind !== 'inherit'
+    options.workspace.kind !== 'inherit' &&
+    publicRole !== 'verifier'
   ) {
     parts.push(
       renderPromptTemplate(runtime.workspace, {
@@ -208,7 +230,7 @@ function buildRuntimeText(
   }
 
   if (
-    effectiveRole === 'narrator' &&
+    publicRole === 'narrator' &&
     options.overviewFile !== undefined &&
     options.overviewFile.length > 0
   ) {
@@ -219,7 +241,7 @@ function buildRuntimeText(
     )
   }
 
-  const workerChannels = renderWorkerChannelsParagraph(effectiveRole, capabilities, options)
+  const workerChannels = renderWorkerChannelsParagraph(publicRole, capabilities, options)
   if (workerChannels !== null) {
     parts.push(workerChannels)
   }
@@ -229,13 +251,18 @@ function buildRuntimeText(
 
 export function assembleSystemPrompt(options: BuildSystemPromptOptions): AssembledSystemPrompt {
   const effectiveRole = resolveEffectiveRole({ name: options.name, role: options.role })
+  const publicRole = resolvePublicRole({
+    name: options.name,
+    role: options.role,
+    duty: options.duty,
+  })
   const variant = normalizePromptVariant(options.variant)
   const capabilities = resolveCapabilities(options.capabilities)
   const protocolRaw = joinMarkdownFragments(
-    selectProtocolFragments(effectiveRole, variant, capabilities),
+    selectProtocolFragments(publicRole, variant, capabilities),
   )
   const protocolText = renderPromptTemplate(protocolRaw, {})
-  const runtimeText = buildRuntimeText(effectiveRole, capabilities, options)
+  const runtimeText = buildRuntimeText(publicRole, capabilities, options)
 
   const sections: AssembledPromptSection[] = [
     {
@@ -257,6 +284,7 @@ export function assembleSystemPrompt(options: BuildSystemPromptOptions): Assembl
 
   return {
     effectiveRole,
+    publicRole,
     variant,
     sections,
     fullText: sections.map((section) => section.text).join('\n\n'),

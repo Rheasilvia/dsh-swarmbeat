@@ -1,8 +1,10 @@
 import type { AddMemberInput, AppendPostResult, Board } from '@host/board'
 import {
   getRoleCapabilities,
+  type SwarmMemberDuty,
   type SwarmMemberRecord,
   type SwarmMemberRole,
+  type SwarmPublicRole,
   type SwarmWorkspaceMode,
   type WorkspaceDescriptor,
 } from '@shared'
@@ -59,6 +61,8 @@ export interface SpawnWorkerInput {
   readonly assembleMemberPrompt: (target: SwarmPromptTarget) => SwarmMemberPrompt
   readonly adder: SwarmMemberRecord
   readonly role: SwarmMemberRole
+  readonly duty?: SwarmMemberDuty
+  readonly publicRole?: SwarmPublicRole
   readonly requestedWorkspace: SwarmWorkspaceMode | undefined
   readonly workspaceKind: SwarmWorkspaceMode
   readonly plan: ValidatedAddPlan
@@ -223,6 +227,8 @@ export async function spawnWorkerMember(input: SpawnWorkerInput): Promise<AddedM
     const extraWorkspaces = allocatedWorkspaces.length > 1 ? allocatedWorkspaces : undefined
     const assembled = input.assembleMemberPrompt({
       role,
+      ...(input.duty !== undefined ? { duty: input.duty } : {}),
+      ...(input.publicRole !== undefined ? { publicRole: input.publicRole } : {}),
       name: request.name,
       workspace,
       channels: plan.effectiveChannels,
@@ -231,6 +237,8 @@ export async function spawnWorkerMember(input: SpawnWorkerInput): Promise<AddedM
     const pendingInput: AddMemberInput = {
       name: request.name,
       role,
+      ...(input.duty !== undefined ? { duty: input.duty } : {}),
+      ...(input.publicRole !== undefined ? { public_role: input.publicRole } : {}),
       conversation_id: null,
       model: plan.model,
       desired_model: plan.model,
@@ -276,6 +284,8 @@ export async function spawnWorkerMember(input: SpawnWorkerInput): Promise<AddedM
     binding = await adapter.createMember({
       name: request.name,
       role,
+      ...(input.duty !== undefined ? { duty: input.duty } : {}),
+      ...(input.publicRole !== undefined ? { publicRole: input.publicRole } : {}),
       model: plan.model,
       brief: request.brief,
       beforeActivate: async () =>
@@ -304,6 +314,7 @@ export async function spawnWorkerMember(input: SpawnWorkerInput): Promise<AddedM
         ? { dsh_subagent_name: binding.dshSubagentName }
         : {}),
       ...(binding.dshSessionId !== undefined ? { dsh_session_id: binding.dshSessionId } : {}),
+      ...(binding.confinement !== undefined ? { confinement: binding.confinement } : {}),
     })
 
     posted = await appendBrief()

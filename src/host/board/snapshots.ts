@@ -109,6 +109,11 @@ function buildMemberView(
     killed: m.killed,
     conversation_id: m.conversation_id,
     ...(m.dsh_session_id !== undefined ? { dsh_session_id: m.dsh_session_id } : {}),
+    ...(m.duty !== undefined ? { duty: m.duty } : {}),
+    ...(m.public_role !== undefined ? { public_role: m.public_role } : {}),
+    ...(m.confinement !== undefined ? { confinement: m.confinement } : {}),
+    ...(m.legacy_role_origin !== undefined ? { legacy_role_origin: m.legacy_role_origin } : {}),
+    ...(m.retired === true ? { retired: true } : {}),
   }
 }
 

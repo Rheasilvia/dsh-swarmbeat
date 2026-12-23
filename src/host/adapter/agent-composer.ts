@@ -4,19 +4,33 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import {
   getRoleCapabilities,
+  isMonitorMember,
   isNarratorMember,
+  isVerifierMember,
   memberWorkspacesOf,
+  type MemberConfinementState,
+  type SwarmMemberDuty,
   type SwarmMemberRole,
+  type SwarmPublicRole,
   type WorkspaceDescriptor,
 } from '@shared'
 import type { AssembledPromptSection } from '@shared/prompts'
 import { SwarmAddCodedError } from '@host/swarm'
-import { canonicalizePath, isSamePath } from '@host/platform'
+import { isSamePath } from '@host/platform'
 import {
   buildSwarmToolsForMember,
-  SWARM_DENIED_BUILTIN_TOOLS,
+  MONITOR_DENIED_TOOLS,
+  NARRATOR_EXTRA_DENIED_TOOLS,
+  VERIFIER_SHELL_DENIED_TOOLS,
+  VERIFIER_WRITE_DENIED_TOOLS,
 } from '../plugins/tool-definitions.ts'
 import { lookupOptionalService, readAgentWorkingDirectory } from '../dsh-compat.ts'
+import {
+  grantSessionWritableRoot,
+  resolveVerifierSandboxConfinement,
+  restrictBuiltinTools,
+  type WritableRootGrantContext,
+} from './confinement.ts'
 import type { DshAdapterRuntime } from './runtime.ts'
 import type { DshSessionRegistry } from './session-registry.ts'
 import { wireDshAgentLifecycle, type DshAgentLifecycleOptions } from './turn-hooks.ts'
@@ -31,39 +45,6 @@ function safeSectionOrder(agentCtx: Context): number {
     }
   }
   return 610
-}
-
-interface WritableRootGrantContext {
-  readonly ctx: Context
-  readonly session: Agent['session']
-  readonly activeWorkingDirectory: string | undefined
-  readonly registeredDirs: string[]
-  readonly disposers: Array<() => void>
-}
-
-function grantSessionWritableRoot(grantCtx: WritableRootGrantContext, directory: string): void {
-  mkdirSync(directory, { recursive: true })
-  const physicalDirectory = canonicalizePath(directory)
-  if (
-    grantCtx.activeWorkingDirectory !== undefined &&
-    isSamePath(grantCtx.activeWorkingDirectory, physicalDirectory)
-  ) {
-    return
-  }
-  if (grantCtx.registeredDirs.some((existing) => isSamePath(existing, physicalDirectory))) {
-    return
-  }
-  const sandboxPolicy = lookupOptionalService(grantCtx.ctx, 'sandboxPolicy')
-  if (sandboxPolicy === undefined || typeof sandboxPolicy.registerWritableRoot !== 'function') {
-    return
-  }
-  grantCtx.registeredDirs.push(physicalDirectory)
-  const dispose = sandboxPolicy.registerWritableRoot(grantCtx.session, physicalDirectory)
-  grantCtx.disposers.push(dispose)
-}
-
-function restrictBuiltinTools(agent: Agent): () => void {
-  return agent.ctx.tools.restrict({ deny: [...SWARM_DENIED_BUILTIN_TOOLS] })
 }
 
 export interface DshAgentComposerDeps {
@@ -83,12 +64,17 @@ export class DshAgentComposer {
   private coordinatorBoardToolsRegistered = false
   private coordinatorRestrictionDisposer: (() => void) | null = null
   private readonly coordinatorSurfaceDisposers: Array<() => void> = []
+  private readonly confinementByMember = new Map<string, MemberConfinementState>()
 
   constructor(deps: DshAgentComposerDeps) {
     this.ctx = deps.ctx
     this.registry = deps.registry
     this.requireRuntime = deps.requireRuntime
     this.channelsOption = deps.channels
+  }
+
+  lastConfinementOf(name: string): MemberConfinementState | undefined {
+    return this.confinementByMember.get(name.toLowerCase())
   }
 
   private isChannelsEnabled(): boolean {
@@ -168,7 +154,8 @@ export class DshAgentComposer {
 
   applyCoordinatorRestriction(rootAgent: Agent): void {
     if (this.coordinatorRestrictionDisposer !== null) return
-    this.coordinatorRestrictionDisposer = restrictBuiltinTools(rootAgent)
+    const [dispose] = restrictBuiltinTools(rootAgent)
+    this.coordinatorRestrictionDisposer = dispose ?? null
   }
 
   releaseCoordinatorRestriction(): void {
@@ -193,22 +180,50 @@ export class DshAgentComposer {
       readonly forked?: boolean
       readonly initialTurnViaSubagent?: boolean
       readonly role: SwarmMemberRole
+      readonly duty?: SwarmMemberDuty
+      readonly publicRole?: SwarmPublicRole
       readonly baseSystemPrompt: string
       readonly promptSections?: readonly AssembledPromptSection[]
       readonly overviewFile?: string
       readonly workspace: WorkspaceDescriptor | null
       readonly workspaces?: readonly WorkspaceDescriptor[]
+      readonly onConfinementResolved?: (state: MemberConfinementState) => void
     },
   ): Promise<void> {
     if (this.registry.hasComposed(agent)) return
     this.registry.markComposed(agent)
     const runtime = this.requireRuntime()
+    const memberRef = {
+      name: spec.memberName,
+      role: spec.role,
+      ...(spec.duty !== undefined ? { duty: spec.duty } : {}),
+      ...(spec.publicRole !== undefined ? { public_role: spec.publicRole } : {}),
+    }
     const tools = buildSwarmToolsForMember(runtime.executeTool, spec.memberName, {
       channels: this.isChannelsEnabled(),
       role: spec.role,
+      ...(spec.duty !== undefined ? { duty: spec.duty } : {}),
+      ...(spec.publicRole !== undefined ? { public_role: spec.publicRole } : {}),
     })
-    const capabilities = getRoleCapabilities({ name: spec.memberName, role: spec.role })
-    const narrator = isNarratorMember({ name: spec.memberName, role: spec.role })
+    const capabilities = getRoleCapabilities(memberRef)
+    const narrator = isNarratorMember(memberRef)
+    const monitor = isMonitorMember(memberRef)
+    const verifier = isVerifierMember(memberRef)
+
+    let extraDenied: readonly string[] = []
+    if (verifier) {
+      const confinement = resolveVerifierSandboxConfinement(this.ctx, agent.session)
+      this.confinementByMember.set(spec.memberName.toLowerCase(), confinement)
+      spec.onConfinementResolved?.(confinement)
+      extraDenied =
+        confinement === 'verified'
+          ? VERIFIER_WRITE_DENIED_TOOLS
+          : [...VERIFIER_WRITE_DENIED_TOOLS, ...VERIFIER_SHELL_DENIED_TOOLS]
+    } else if (monitor) {
+      extraDenied = MONITOR_DENIED_TOOLS
+    } else if (narrator) {
+      extraDenied = NARRATOR_EXTRA_DENIED_TOOLS
+    }
 
     this.registry.registerMemberDisposer(spec.memberName, agent.ctx.tools.register(tools.swarm))
     if (capabilities.canPostMessage) {
@@ -224,7 +239,7 @@ export class DshAgentComposer {
       ...(capabilities.canStageArtifact && tools.stage_artifact !== undefined
         ? [agent.ctx.tools.register(tools.stage_artifact)]
         : []),
-      restrictBuiltinTools(agent),
+      ...restrictBuiltinTools(agent, extraDenied),
     )
 
     this.registerPromptSections(agent, spec.baseSystemPrompt, spec.promptSections, spec.memberName)
@@ -269,9 +284,11 @@ export class DshAgentComposer {
       disposers: writableDisposers,
     }
     try {
-      for (const ws of memberWorkspacesOf(spec)) {
-        if (ws.owned && ws.path.length > 0) {
-          grantSessionWritableRoot(grantCtx, ws.path)
+      if (!verifier) {
+        for (const ws of memberWorkspacesOf(spec)) {
+          if (ws.owned && ws.path.length > 0) {
+            grantSessionWritableRoot(grantCtx, ws.path)
+          }
         }
       }
       if (narrator && spec.overviewFile !== undefined && spec.overviewFile.length > 0) {

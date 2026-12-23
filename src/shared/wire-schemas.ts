@@ -118,6 +118,11 @@ export const SwarmMemberViewSchema: z.ZodType<SwarmMemberView> = z
     killed: z.boolean(),
     conversation_id: z.string().nullable(),
     dsh_session_id: z.string().optional(),
+    duty: z.literal('verifier').optional(),
+    public_role: z.enum(['coordinator', 'worker', 'verifier', 'monitor', 'narrator']).optional(),
+    confinement: z.enum(['verified', 'unverified']).optional(),
+    legacy_role_origin: z.literal('verifier').optional(),
+    retired: z.boolean().optional(),
   })
   .transform((value): SwarmMemberView => {
     return {
@@ -146,6 +151,13 @@ export const SwarmMemberViewSchema: z.ZodType<SwarmMemberView> = z
       killed: value.killed,
       conversation_id: value.conversation_id,
       ...(value.dsh_session_id !== undefined ? { dsh_session_id: value.dsh_session_id } : {}),
+      ...(value.duty !== undefined ? { duty: value.duty } : {}),
+      ...(value.public_role !== undefined ? { public_role: value.public_role } : {}),
+      ...(value.confinement !== undefined ? { confinement: value.confinement } : {}),
+      ...(value.legacy_role_origin !== undefined
+        ? { legacy_role_origin: value.legacy_role_origin }
+        : {}),
+      ...(value.retired !== undefined ? { retired: value.retired } : {}),
     }
   })
 

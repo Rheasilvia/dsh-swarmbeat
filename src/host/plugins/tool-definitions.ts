@@ -5,13 +5,17 @@ import {
   type ToolRunContext,
 } from '@deepseek-ai/dsh-tools'
 import {
+  getPublicRoleCapabilities,
   getRoleCapabilities,
   isCoordinatorMember,
   MEMBER_MANUAL_PAUSE_STATES,
+  resolvePublicRole,
   SWARM_ACTION_NAMES,
   SWARM_TOOL_NAMES,
   type MemberManualPauseState,
+  type SwarmMemberDuty,
   type SwarmMemberRole,
+  type SwarmPublicRole,
   type SwarmToolName,
 } from '@shared'
 import {
@@ -169,7 +173,13 @@ function createReadBoardOutput(channelsEnabled: boolean) {
   })
 }
 
-export { SWARM_DENIED_BUILTIN_TOOLS } from './denied-tools.ts'
+export {
+  MONITOR_DENIED_TOOLS,
+  NARRATOR_EXTRA_DENIED_TOOLS,
+  SWARM_DENIED_BUILTIN_TOOLS,
+  VERIFIER_SHELL_DENIED_TOOLS,
+  VERIFIER_WRITE_DENIED_TOOLS,
+} from './denied-tools.ts'
 
 export type CoreMemberToolName = Exclude<SwarmToolName, 'stage_artifact'>
 
@@ -180,6 +190,8 @@ export type MemberToolSet = Readonly<Record<CoreMemberToolName, ToolDefinition>>
 export interface BuildSwarmToolsOptions {
   readonly channels?: boolean
   readonly role?: SwarmMemberRole
+  readonly duty?: SwarmMemberDuty
+  readonly public_role?: SwarmPublicRole
 }
 
 const [SWARM_TOOL, POST_MESSAGE_TOOL, READ_BOARD_TOOL, SWARM_WAIT_TOOL, STAGE_ARTIFACT_TOOL] =
@@ -192,17 +204,30 @@ export function buildSwarmToolsForMember(
 ): MemberToolSet {
   const role =
     options.role ?? (memberName.toLowerCase() === 'coordinator' ? 'coordinator' : undefined)
-  const member = { name: memberName, ...(role !== undefined ? { role } : {}) }
+  const member = {
+    name: memberName,
+    ...(role !== undefined ? { role } : {}),
+    ...(options.duty !== undefined ? { duty: options.duty } : {}),
+    ...(options.public_role !== undefined ? { public_role: options.public_role } : {}),
+  }
   const capabilities = getRoleCapabilities(member)
+  const publicCaps = getPublicRoleCapabilities(member)
+  const publicRole = resolvePublicRole(member)
   const isCoordinator = isCoordinatorMember(member)
   const channelsEnabled = options.channels !== false
   const canStage = capabilities.canStageArtifact
   const canSuggest = capabilities.canSuggestPrompt
-  const actionNames = SWARM_ACTION_NAMES.filter(
-    (action) =>
-      (channelsEnabled || action !== 'channel') &&
-      (isCoordinator || (action !== 'interrupt' && action !== 'resume')),
-  )
+  const restrictedMember =
+    publicRole === 'verifier' || publicRole === 'monitor' || publicRole === 'narrator'
+  const actionNames = SWARM_ACTION_NAMES.filter((action) => {
+    if (!channelsEnabled && action === 'channel') return false
+    if (!isCoordinator && (action === 'interrupt' || action === 'resume' || action === 'title')) {
+      return false
+    }
+    if (!publicCaps.canAddHelpers && (action === 'add' || action === 'kill')) return false
+    if (restrictedMember && action === 'channel') return false
+    return true
+  })
 
   const swarm = defineTool({
     name: SWARM_TOOL,

@@ -1,105 +1,34 @@
 import type { Board } from '@host/board'
 import {
   deriveMemberState,
+  getPublicRoleCapabilities,
   getRoleCapabilities,
   isAuxiliaryMember,
   isCoordinatorMember,
   matchGroupMembers,
   parseMentions,
   resolveEffectiveRole,
-  SWARM_PLUGIN_CONFIG_DEFAULTS,
   SWARM_SILENT_USER_WAIT_REMINDER,
   SWARM_SILENT_USER_WAIT_REMINDER_MARKER,
+  type SwarmMemberDuty,
   type SwarmMemberRecord,
   type SwarmMemberRole,
   type SwarmModelDescriptor,
   type SwarmPromptVariant,
+  type SwarmPublicRole,
   type SwarmToolName,
   type SwarmWorkspaceMode,
 } from '@shared'
-import type { WakeEngine, WakeLogger } from '@host/wake'
-import { DEFAULT_PROMPT_CAPABILITIES, type PromptCapabilities } from '@shared/prompts'
-import type { SwarmAgentAdapter } from '../adapter.ts'
+import type { WakeEngine } from '@host/wake'
 import type { SwarmWaitDeferredResult } from './tool-outcomes.ts'
-
-export interface SwarmOrchestratorOptions {
-  readonly dir: string
-  readonly swarmId?: string
-  readonly workspaceRoot?: string
-  readonly defaultWorkspaceMode?: SwarmWorkspaceMode
-  readonly maxLiveWorkers?: number
-  readonly getDefaultWorkspaceMode?: () => SwarmWorkspaceMode
-  readonly getMaxLiveWorkers?: () => number
-  readonly monitorIntervalMs?: number
-  readonly coordinatorCoalesceMs?: number
-  readonly stageWatchDebounceMs?: number
-  readonly openBoardCommand?: string
-  readonly channels?: boolean
-  readonly variant?: SwarmPromptVariant
-  readonly promptCapabilities?: Partial<PromptCapabilities>
-  readonly logger?: WakeLogger
-  readonly adapter: SwarmAgentAdapter
-  readonly liveMemberStates?: ReadonlyMap<string, 'idle' | 'running'>
-}
-
-export interface EnsureCoordinatorOptions {
-  readonly model?: string
-  readonly conversationId?: string
-  readonly dshSessionId?: string
-  readonly isRunning?: boolean
-}
-
-export function createDefaultWakeLogger(): WakeLogger {
-  return {
-    warn: (message: string) => process.stderr.write(`${message}\n`),
-    error: (message: string) => process.stderr.write(`${message}\n`),
-  }
-}
-
-export function resolveOrchestratorLiveConfig(options: SwarmOrchestratorOptions): {
-  readonly getDefaultWorkspaceMode: () => SwarmWorkspaceMode
-  readonly getMaxLiveWorkers: () => number
-} {
-  const defaultWorkspaceMode =
-    options.defaultWorkspaceMode ?? SWARM_PLUGIN_CONFIG_DEFAULTS.defaultWorkspaceMode
-  const maxLiveWorkers = options.maxLiveWorkers ?? SWARM_PLUGIN_CONFIG_DEFAULTS.maxLiveWorkers
-  return {
-    getDefaultWorkspaceMode: options.getDefaultWorkspaceMode ?? (() => defaultWorkspaceMode),
-    getMaxLiveWorkers: options.getMaxLiveWorkers ?? (() => maxLiveWorkers),
-  }
-}
-
-export function buildOrchestratorBoardOptions(
-  options: SwarmOrchestratorOptions,
-  workspaceRoot: string,
-): {
-  readonly dir: string
-  readonly workspaceRoot: string
-  readonly swarmId?: string
-  readonly liveMemberStates?: ReadonlyMap<string, 'idle' | 'running'>
-} {
-  return {
-    dir: options.dir,
-    workspaceRoot,
-    ...(options.swarmId !== undefined ? { swarmId: options.swarmId } : {}),
-    ...(options.liveMemberStates !== undefined
-      ? { liveMemberStates: options.liveMemberStates }
-      : {}),
-  }
-}
-
-export function buildOrchestratorPromptCapabilities(
-  options: SwarmOrchestratorOptions,
-  channelsEnabled: boolean,
-  openBoardCommand: string,
-): PromptCapabilities {
-  return {
-    ...DEFAULT_PROMPT_CAPABILITIES,
-    ...options.promptCapabilities,
-    channels: channelsEnabled,
-    openBoard: options.promptCapabilities?.openBoard ?? openBoardCommand.trim().length > 0,
-  }
-}
+export {
+  buildOrchestratorBoardOptions,
+  buildOrchestratorPromptCapabilities,
+  createDefaultWakeLogger,
+  resolveOrchestratorLiveConfig,
+  type EnsureCoordinatorOptions,
+  type SwarmOrchestratorOptions,
+} from './options.ts'
 
 export interface PlannedMemberRequest {
   readonly name: string
@@ -163,10 +92,15 @@ export function buildPlannedRequests(
 export function resolveMemberWorkspaceMode(
   requested: SwarmWorkspaceMode | undefined,
   defaultMode: SwarmWorkspaceMode,
-  member: { readonly name: string; readonly role?: SwarmMemberRole },
+  member: {
+    readonly name: string
+    readonly role?: SwarmMemberRole
+    readonly duty?: SwarmMemberDuty
+    readonly public_role?: SwarmPublicRole
+  },
 ): SwarmWorkspaceMode {
   if (requested !== undefined) return requested
-  if (isAuxiliaryMember(member)) return 'inherit'
+  if (getPublicRoleCapabilities(member).readOnlyWorkspace) return 'inherit'
   return defaultMode
 }
 
@@ -219,7 +153,10 @@ export function hasTaskAssignmentThisRound(
   if (variant === 'sizing') return true
   const workers = board
     .workers({ includeKilled: true })
-    .filter((member) => !isAuxiliaryMember(member) && member.conversation_id !== null)
+    .filter(
+      (member) =>
+        getPublicRoleCapabilities(member).countsAsTaskWorker && member.conversation_id !== null,
+    )
   const posts = board.posts()
   const start = posts.findLastIndex(
     (post) => post.agent === 'system' && post.text.startsWith('[reopened]'),

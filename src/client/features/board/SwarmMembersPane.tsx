@@ -84,6 +84,16 @@ export function SwarmMembersPane({ t }: SwarmMembersPaneProps) {
                         </span>
                       )}
                       <span className={cx(primitives['pill'], css['rolePill'])}>{displayRole}</span>
+                      {member.confinement === 'unverified' ? (
+                        <span className={cx(primitives['pill'], css['metaTag'])}>
+                          {t('members.confinementUnverified')}
+                        </span>
+                      ) : null}
+                      {member.legacy_role_origin === 'verifier' && member.duty === undefined ? (
+                        <span className={cx(primitives['pill'], css['metaTag'])}>
+                          {t('members.legacyVerifier')}
+                        </span>
+                      ) : null}
                       <span
                         className={cx(primitives['pill'], css['statePill'])}
                         data-state={badgeState}

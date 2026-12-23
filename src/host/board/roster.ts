@@ -65,7 +65,13 @@ export class BoardRoster {
         ? SwarmPromptSuggestionViewSchema.safeParse(diskRuntime.prompt_suggestion)
         : null
     this.promptSuggestionValue = parsedSuggestion?.success ? parsedSuggestion.data : null
-    hydrateMembersMap(this.membersMap, diskRoster, diskRuntime, this.workspaceRoot)
+    hydrateMembersMap(
+      this.membersMap,
+      diskRoster,
+      diskRuntime,
+      this.workspaceRoot,
+      metadata.legacyVerifierNames,
+    )
     this.mountRecovery = recoverRosterOnMount(this.membersMap, this.finishedFlag, {
       enabled: options.recoverOnMount === true,
       ...(options.liveMemberStates !== undefined
@@ -120,12 +126,28 @@ export class BoardRoster {
     writeJsonAtomic(this.membersFile, payload)
   }
 
+  private hasV2Extensions(): boolean {
+    for (const member of this.membersMap.values()) {
+      if (
+        member.duty !== undefined ||
+        member.public_role !== undefined ||
+        member.confinement !== undefined ||
+        member.legacy_role_origin !== undefined ||
+        member.retired === true
+      ) {
+        return true
+      }
+    }
+    return false
+  }
+
   private persistRuntime(): void {
     const members: Record<string, RuntimeMemberRecord> = {}
     for (const [name, member] of this.membersMap.entries()) {
       members[name] = pickRuntimeMember(member)
     }
     const payload: RuntimeStateFile = {
+      ...(this.hasV2Extensions() ? { format_version: 2 } : {}),
       swarm_id: this.swarmId,
       workspace_root: this.workspaceRoot,
       created_at: this.createdAt,
@@ -208,6 +230,12 @@ export class BoardRoster {
         ? { dsh_subagent_name: input.dsh_subagent_name }
         : {}),
       ...(input.dsh_session_id !== undefined ? { dsh_session_id: input.dsh_session_id } : {}),
+      ...(input.duty !== undefined ? { duty: input.duty } : {}),
+      ...(input.public_role !== undefined ? { public_role: input.public_role } : {}),
+      ...(input.confinement !== undefined ? { confinement: input.confinement } : {}),
+      ...(input.legacy_role_origin !== undefined
+        ? { legacy_role_origin: input.legacy_role_origin }
+        : {}),
     }
     this.membersMap.set(lower, created)
     this.persistAll()

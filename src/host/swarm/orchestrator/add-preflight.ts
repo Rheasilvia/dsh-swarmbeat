@@ -4,6 +4,9 @@ import {
   getRoleCapabilities,
   isMemberStarting,
   isValidMemberName,
+  resolvePublicRole,
+  resolveRequestedAddIdentity,
+  type ResolvedAddIdentity,
   type SwarmAddErrorCode,
   type SwarmMemberRecord,
 } from '@shared'
@@ -25,6 +28,7 @@ export type SwarmAddFailure = {
 
 export interface ValidatedAddPlan {
   readonly requests: readonly PlannedMemberRequest[]
+  readonly identities: ReadonlyMap<string, ResolvedAddIdentity>
   readonly homeChannel: string
   readonly effectiveChannels: readonly string[]
   readonly model: string
@@ -45,6 +49,7 @@ export type BoardPreflightResult =
   | {
       readonly ok: true
       readonly adder: SwarmMemberRecord
+      readonly identities: ReadonlyMap<string, ResolvedAddIdentity>
       readonly homeChannel: string
       readonly effectiveChannels: readonly string[]
       readonly forkSource: SwarmMemberRecord | null
@@ -216,6 +221,18 @@ export function validateBoardPreflight(
   if (nameFailure !== null) {
     return nameFailure
   }
+  const identities = new Map<string, ResolvedAddIdentity>()
+  for (const request of requests) {
+    const resolved = resolveRequestedAddIdentity({
+      name: request.name,
+      ...(args.role !== undefined ? { requestedRole: args.role } : {}),
+      adder: latestAdder,
+    })
+    if (!resolved.ok) {
+      return createAddFailure('invalid_request', resolved.reason)
+    }
+    identities.set(request.name, resolved.identity)
+  }
   const channelResult = resolveTargetChannels(board, latestAdder, args.channels, channelsEnabled)
   if (!channelResult.ok) {
     return channelResult
@@ -233,6 +250,20 @@ export function validateBoardPreflight(
   if (!forkResult.ok) {
     return forkResult
   }
+  if (forkResult.forkSource !== null) {
+    const sourcePublicRole = resolvePublicRole(forkResult.forkSource)
+    for (const identity of identities.values()) {
+      const allowedFork =
+        identity.publicRole === sourcePublicRole ||
+        (sourcePublicRole === 'coordinator' && identity.publicRole === 'worker')
+      if (!allowedFork) {
+        return createAddFailure(
+          'fork_boundary_unsupported',
+          `cannot fork ${sourcePublicRole} @${forkResult.forkSource.name} into ${identity.publicRole}; omit fork to start cold`,
+        )
+      }
+    }
+  }
   const reservedCount = [...reservedWorkerNames].filter(
     (name) => board.member(name) === null,
   ).length
@@ -246,6 +277,7 @@ export function validateBoardPreflight(
   return {
     ok: true,
     adder: latestAdder,
+    identities,
     homeChannel: channelResult.homeChannel,
     effectiveChannels: channelResult.effectiveChannels,
     forkSource: forkResult.forkSource,

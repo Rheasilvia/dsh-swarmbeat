@@ -3266,7 +3266,6 @@ describe('swarm package', () => {
       ['alpha', alphaRes],
       ['beta', betaRes],
       ['gamma', gammaRes],
-      ['verifier', verifierRes],
     ] as const) {
       const ws = orchestrator.board.member(name)?.workspace
       expect(ws?.kind).toBe('share')
@@ -3280,6 +3279,15 @@ describe('swarm package', () => {
         members: [{ name, workspace: ws }],
       })
     }
+    expect(orchestrator.board.member('verifier')?.workspace).toEqual({
+      kind: 'inherit',
+      path: orchestrator.workspaceRoot,
+      owned: false,
+    })
+    expect(verifierRes).toMatchObject({
+      ok: true,
+      members: [{ name: 'verifier', workspace: orchestrator.board.member('verifier')?.workspace }],
+    })
 
     expect(batchRes).toMatchObject({
       ok: true,
@@ -3431,14 +3439,14 @@ describe('swarm package', () => {
       workspace: 'share',
     })
 
-    for (const workerName of ['alpha', 'verifier']) {
+    for (const workerName of ['alpha']) {
       const ws = branchOrch.board.member(workerName)?.workspace
       expect(ws?.kind).toBe('branch')
       expect(ws?.owned).toBe(true)
       expect(ws?.worktree).toBe(true)
       expect(existsSync(join(ws!.path, 'tracked.txt'))).toBe(true)
     }
-    for (const auxName of ['monitor', 'narrator']) {
+    for (const auxName of ['monitor', 'narrator', 'verifier']) {
       expect(branchOrch.board.member(auxName)?.workspace).toEqual({
         kind: 'inherit',
         path: gitRoot,

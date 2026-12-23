@@ -246,6 +246,11 @@ export interface SwarmMemberView {
   readonly killed: boolean
   readonly conversation_id: string | null
   readonly dsh_session_id?: string
+  readonly duty?: SwarmMemberDuty
+  readonly public_role?: SwarmPublicRole
+  readonly confinement?: MemberConfinementState
+  readonly legacy_role_origin?: 'verifier'
+  readonly retired?: boolean
 }
 
 export interface SwarmStatusCounts {

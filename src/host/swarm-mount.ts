@@ -187,6 +187,11 @@ function createSwarmRuntimeBridge(orchestrator: SwarmOrchestrator): DshAdapterRu
     recordLastTurnEnd: (memberName, lastTurnEnd) => {
       orchestrator.recordLastTurnEnd(memberName, lastTurnEnd)
     },
+    onConfinementResolved: (memberName, state) => {
+      if (orchestrator.board.member(memberName) !== null) {
+        orchestrator.board.updateMemberMetadata(memberName, { confinement: state })
+      }
+    },
     onTurnStart: (memberName) => {
       orchestrator.onTurnStart(memberName)
     },

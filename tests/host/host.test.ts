@@ -968,7 +968,9 @@ describe('host package', () => {
     const workerHandle = mock.agents.get(workerId)!
     expect(workerHandle.tools.has('swarm')).toBe(true)
     const workerSwarm = workerHandle.tools.get('swarm')!
-    expect(workerSwarm.description).toBe(swarmTool.description.replace('interrupt, resume, ', ''))
+    expect(workerSwarm.description).toBe(
+      swarmTool.description.replace('title, interrupt, resume, ', ''),
+    )
     expect(workerSwarm.parameters).not.toHaveProperty('properties.instruction')
     expect(swarmTool.parameters).toHaveProperty('properties.instruction')
     expect(swarmTool.parameters).toHaveProperty(
@@ -8393,7 +8395,7 @@ describe('host package', () => {
       shareExec,
     )
 
-    for (const workerName of ['alpha', 'verifier']) {
+    for (const workerName of ['alpha']) {
       const ws = shareOrch.board.member(workerName)?.workspace
       expect(ws?.kind).toBe('share')
       expect(ws?.owned).toBe(true)
@@ -8419,7 +8421,7 @@ describe('host package', () => {
       members: [{ name: 'alpha', workspace: shareOrch.board.member('alpha')?.workspace }],
     })
 
-    for (const inheritName of ['monitor', 'narrator', 'beta']) {
+    for (const inheritName of ['monitor', 'narrator', 'verifier', 'beta']) {
       const ws = shareOrch.board.member(inheritName)?.workspace
       expect(ws).toEqual({ kind: 'inherit', path: shareWs, owned: false })
       const activation = shareMock.activations.find((entry) => entry.name === inheritName)
@@ -8495,7 +8497,7 @@ describe('host package', () => {
       branchExec,
     )
 
-    for (const workerName of ['alpha', 'verifier']) {
+    for (const workerName of ['alpha']) {
       const ws = branchOrch.board.member(workerName)?.workspace
       expect(ws?.kind).toBe('branch')
       expect(ws?.owned).toBe(true)
@@ -8506,7 +8508,7 @@ describe('host package', () => {
       const runtimeText = readRuntimePromptText(branchMock.agents, activation?.childId)
       expect(runtimeText).toContain('workspace mode is `branch`')
     }
-    for (const auxName of ['monitor', 'narrator']) {
+    for (const auxName of ['monitor', 'narrator', 'verifier']) {
       expect(branchOrch.board.member(auxName)?.workspace).toEqual({
         kind: 'inherit',
         path: branchWs,
@@ -9066,7 +9068,7 @@ describe('host package', () => {
         SWARM_ACTION_NAMES.filter(
           (action) =>
             action !== 'channel' &&
-            (handle === rootSession || !['interrupt', 'resume'].includes(action)),
+            (handle === rootSession || !['interrupt', 'resume', 'title'].includes(action)),
         ),
       )
       expect(memberSwarm.parameters).not.toHaveProperty('properties.channels')
@@ -11290,6 +11292,11 @@ describe('host package', () => {
       killed: false,
     }
     writeFileSync(join(boardDir, 'members.json'), JSON.stringify(membersDisk), 'utf8')
+    const runtimeDisk = JSON.parse(readFileSync(join(boardDir, 'runtime.json'), 'utf8')) as {
+      members: Record<string, Record<string, unknown>>
+    }
+    runtimeDisk.members['worker-depth-2'] = { ...runtimeDisk.members['worker-a']! }
+    writeFileSync(join(boardDir, 'runtime.json'), JSON.stringify(runtimeDisk), 'utf8')
     await expect(
       agents2.create({
         sessionId: 'helper-depth-2' as SessionId,

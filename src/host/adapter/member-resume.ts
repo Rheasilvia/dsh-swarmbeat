@@ -73,6 +73,9 @@ export async function attachLiveDshMember(deps: AttachLiveMemberDeps): Promise<A
     const assembled = runtime.assembleMemberPrompt({
       name: targetMember.name,
       role: targetMember.role,
+      ...(targetMember.duty !== undefined ? { duty: targetMember.duty } : {}),
+      ...(targetMember.public_role !== undefined ? { publicRole: targetMember.public_role } : {}),
+      ...(targetMember.confinement !== undefined ? { confinement: targetMember.confinement } : {}),
       workspace: targetMember.workspace,
       ...(targetMember.workspaces !== undefined ? { workspaces: targetMember.workspaces } : {}),
       channels: targetMember.channels,
@@ -80,11 +83,16 @@ export async function attachLiveDshMember(deps: AttachLiveMemberDeps): Promise<A
     await deps.composer.composeMember(deps.agent, {
       memberName: targetMember.name,
       role: targetMember.role,
+      ...(targetMember.duty !== undefined ? { duty: targetMember.duty } : {}),
+      ...(targetMember.public_role !== undefined ? { publicRole: targetMember.public_role } : {}),
       baseSystemPrompt: assembled.fullText,
       promptSections: assembled.sections,
       ...(assembled.overviewFile !== undefined ? { overviewFile: assembled.overviewFile } : {}),
       workspace: targetMember.workspace,
       ...(targetMember.workspaces !== undefined ? { workspaces: targetMember.workspaces } : {}),
+      onConfinementResolved: (state) => {
+        runtime.onConfinementResolved?.(targetMember.name, state)
+      },
     })
     deps.onChildRegistered?.(deps.agent.id)
     deps.registry.bindMemberSession(targetMember.name, deps.agent.id)
@@ -150,11 +158,14 @@ export async function handleDshMemberCreated(
   const pending = deps.registry.consumePendingSetup(deps.agent.id)
   if (pending !== undefined) {
     deps.registry.bindMemberSession(pending.spec.name, deps.agent.id)
+    const runtime = deps.getRuntime()
     await deps.composer.composeMember(deps.agent, {
       memberName: pending.spec.name,
       forked: pending.spec.forkFrom !== null,
       ...(pending.initialTurnViaSubagent ? { initialTurnViaSubagent: true } : {}),
       role: pending.spec.role,
+      ...(pending.spec.duty !== undefined ? { duty: pending.spec.duty } : {}),
+      ...(pending.spec.publicRole !== undefined ? { publicRole: pending.spec.publicRole } : {}),
       baseSystemPrompt: pending.spec.systemPrompt,
       ...(pending.spec.promptSections !== undefined
         ? { promptSections: pending.spec.promptSections }
@@ -164,6 +175,9 @@ export async function handleDshMemberCreated(
         : {}),
       workspace: pending.spec.workspace,
       ...(pending.spec.workspaces !== undefined ? { workspaces: pending.spec.workspaces } : {}),
+      onConfinementResolved: (state) => {
+        runtime?.onConfinementResolved?.(pending.spec.name, state)
+      },
     })
     return
   }
