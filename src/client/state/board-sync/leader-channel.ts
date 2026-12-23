@@ -1,287 +1,294 @@
+import {
+  parseLeaderBroadcastMessage,
+  type LeaderBroadcastMessage,
+  type LeaderRelayMessage,
+} from './leader-protocol.ts'
 import type { BoardStreamErrorInfo } from './types.ts'
+
+export type { LeaderRelayMessage }
 
 export const DEFAULT_LEADER_CHANNEL_NAME = 'dsh-swarmbeat:board-stream'
 
-interface Peer {
-  ids: readonly string[]
-  cur: Record<string, number>
-  ts: number
+interface PeerEntry {
+  readonly ids: readonly string[]
+  readonly cur: Readonly<Record<string, number>>
+  readonly ts: number
 }
 
 export interface LeaderHandlers {
-  role(leader: boolean): void
+  role(isLeader: boolean): void
   peers(): void
   open(): void
-  frame(sid: string, evt: string, data: string, id?: string): void
-  err(info?: BoardStreamErrorInfo): void
+  frame(swarmId: string, event: string, data: string, id?: string): void
+  err(error?: BoardStreamErrorInfo): void
   probe(force: boolean): void
 }
 
 export interface LeaderOptions {
-  ch?: string | null
-  elMs: number
-  hbMs?: number
-  lsMs?: number
-  local(): { ids: readonly string[]; cur: Record<string, number> }
-  h: LeaderHandlers
+  readonly ch?: string | null
+  readonly elMs: number
+  readonly hbMs?: number
+  readonly lsMs?: number
+  local(): {
+    readonly ids: readonly string[]
+    readonly cur: Record<string, number>
+  }
+  readonly h: LeaderHandlers
 }
 
 export interface LeaderChannel {
   lead(): boolean
   pIds(): string[]
-  pCur(sid: string): number
-  sync(rel?: boolean): void
-  tx(t: 'o' | 'f' | 'e' | 'p', a?: unknown, b?: string, c?: string, d?: string): void
+  pCur(swarmId: string): number
+  sync(releaseIfIdle?: boolean): void
+  relay(message: LeaderRelayMessage): void
   dispose(): void
 }
 
-const isObj = (v: unknown): v is Record<string, unknown> =>
-  typeof v === 'object' && v !== null && !Array.isArray(v)
-const s = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined)
-const n = (v: unknown): number | undefined => (typeof v === 'number' ? v : undefined)
-const DIRECT: LeaderChannel = {
+const DIRECT_CHANNEL: LeaderChannel = {
   lead: () => true,
   pIds: () => [],
   pCur: () => 0,
   sync: () => {},
-  tx: () => {},
+  relay: () => {},
   dispose: () => {},
 }
 
-export function createLeaderChannel(opt: LeaderOptions): LeaderChannel {
-  const Ctor = globalThis.BroadcastChannel
-  const name = opt.ch === undefined ? DEFAULT_LEADER_CHANNEL_NAME : opt.ch
-  if (name === null || typeof Ctor !== 'function') return DIRECT
-  let ch: BroadcastChannel
+export function createLeaderChannel(options: LeaderOptions): LeaderChannel {
+  const ChannelCtor = globalThis.BroadcastChannel
+  const name = options.ch === undefined ? DEFAULT_LEADER_CHANNEL_NAME : options.ch
+  if (name === null || typeof ChannelCtor !== 'function') return DIRECT_CHANNEL
+  let channel: BroadcastChannel
   try {
-    ch = new Ctor(name)
+    channel = new ChannelCtor(name)
   } catch {
-    return DIRECT
+    return DIRECT_CHANNEL
   }
 
-  const me = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
-  const hbMs = opt.hbMs ?? 1_000
-  const lsMs = opt.lsMs ?? 3_000
-  const peers = new Map<string, Peer>()
-  const h = opt.h
-  let lead = false
-  let lid: string | null = null
-  let off = false
-  let elT: ReturnType<typeof setTimeout> | null = null
-  let hbT: ReturnType<typeof setInterval> | null = null
-  let lsT: ReturnType<typeof setTimeout> | null = null
+  const clientId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+  const heartbeatMs = options.hbMs ?? 1_000
+  const leaseMs = options.lsMs ?? 3_000
+  const peers = new Map<string, PeerEntry>()
+  const handlers = options.h
+  let isLeader = false
+  let leaderId: string | null = null
+  let isDisposed = false
+  let electionTimer: ReturnType<typeof setTimeout> | null = null
+  let heartbeatTimer: ReturnType<typeof setInterval> | null = null
+  let leaseTimer: ReturnType<typeof setTimeout> | null = null
 
-  const post = (m: Record<string, unknown>): void => {
-    if (!off) {
-      try {
-        ch.postMessage(m)
-      } catch {
-        return
-      }
+  const post = (message: LeaderBroadcastMessage): void => {
+    if (isDisposed) return
+    try {
+      channel.postMessage(message)
+    } catch {
+      return
     }
   }
-  const loc = (t: 'h' | 'c' | 'w'): void => {
-    const l = opt.local()
-    post({ t, id: me, ids: l.ids, cur: l.cur })
+
+  const sendLocal = (tag: 'h' | 'c' | 'w'): void => {
+    const localState = options.local()
+    post({ t: tag, id: clientId, ids: localState.ids, cur: localState.cur })
   }
-  const stopT = (x: 'el' | 'hb' | 'ls'): void => {
-    if (x === 'el' && elT !== null) {
-      clearTimeout(elT)
-      elT = null
+
+  const clearTimer = (kind: 'election' | 'heartbeat' | 'lease'): void => {
+    if (kind === 'election' && electionTimer !== null) {
+      clearTimeout(electionTimer)
+      electionTimer = null
     }
-    if (x === 'hb' && hbT !== null) {
-      clearInterval(hbT)
-      hbT = null
+    if (kind === 'heartbeat' && heartbeatTimer !== null) {
+      clearInterval(heartbeatTimer)
+      heartbeatTimer = null
     }
-    if (x === 'ls' && lsT !== null) {
-      clearTimeout(lsT)
-      lsT = null
+    if (kind === 'lease' && leaseTimer !== null) {
+      clearTimeout(leaseTimer)
+      leaseTimer = null
     }
   }
-  const setLead = (next: boolean): void => {
-    if (lead === next) return
-    lead = next
-    stopT('hb')
-    if (lead) {
-      lid = me
-      stopT('el')
-      stopT('ls')
-      loc('c')
-      hbT = setInterval(() => {
-        if (off || !lead) return
-        loc('c')
-        const cut = Date.now() - lsMs
-        let chg = false
-        for (const [k, p] of peers) {
-          if (p.ts < cut) {
-            peers.delete(k)
-            chg = true
+
+  const setLeader = (nextIsLeader: boolean): void => {
+    if (isLeader === nextIsLeader) return
+    isLeader = nextIsLeader
+    clearTimer('heartbeat')
+    if (isLeader) {
+      leaderId = clientId
+      clearTimer('election')
+      clearTimer('lease')
+      sendLocal('c')
+      heartbeatTimer = setInterval(() => {
+        if (isDisposed || !isLeader) return
+        sendLocal('c')
+        const expiryCutoff = Date.now() - leaseMs
+        let changed = false
+        for (const [peerId, peer] of peers) {
+          if (peer.ts < expiryCutoff) {
+            peers.delete(peerId)
+            changed = true
           }
         }
-        if (chg) h.peers()
-      }, hbMs)
-    } else peers.clear()
-    h.role(lead)
+        if (changed) handlers.peers()
+      }, heartbeatMs)
+    } else {
+      peers.clear()
+    }
+    handlers.role(isLeader)
   }
-  const sched = (ms = opt.elMs): void => {
-    if (off || lead || lid !== null) return
-    stopT('el')
-    elT = setTimeout(() => {
-      elT = null
-      if (!off && !lead && lid === null && opt.local().ids.length > 0) setLead(true)
-    }, ms)
+
+  const scheduleElection = (delayMs = options.elMs): void => {
+    if (isDisposed || isLeader || leaderId !== null) return
+    clearTimer('election')
+    electionTimer = setTimeout(() => {
+      electionTimer = null
+      if (!isDisposed && !isLeader && leaderId === null && options.local().ids.length > 0) {
+        setLeader(true)
+      }
+    }, delayMs)
   }
-  const elect = (): void => {
-    if (!off && !lead && opt.local().ids.length > 0) {
-      loc('h')
-      sched()
+
+  const startElection = (): void => {
+    if (!isDisposed && !isLeader && options.local().ids.length > 0) {
+      sendLocal('h')
+      scheduleElection()
     }
   }
-  const lease = (): void => {
-    stopT('ls')
-    lsT = setTimeout(() => {
-      lsT = null
-      if (off || lead) return
-      if (lid !== null) peers.delete(lid)
-      lid = null
-      elect()
-    }, lsMs)
+
+  const resetLease = (): void => {
+    clearTimer('lease')
+    leaseTimer = setTimeout(() => {
+      leaseTimer = null
+      if (isDisposed || isLeader) return
+      if (leaderId !== null) peers.delete(leaderId)
+      leaderId = null
+      startElection()
+    }, leaseMs)
   }
-  const putPeer = (id: string, rawIds: unknown, rawCur: unknown): void => {
-    const ids = Array.isArray(rawIds)
-      ? rawIds.filter((x): x is string => !!x && typeof x === 'string')
-      : []
-    const prev = peers.get(id)
-    if (ids.length === 0) {
-      if (prev) {
-        peers.delete(id)
-        if (lead) h.peers()
+
+  const upsertPeer = (
+    peerId: string,
+    swarmIds: readonly string[],
+    cursors: Readonly<Record<string, number>>,
+  ): void => {
+    const previous = peers.get(peerId)
+    if (swarmIds.length === 0) {
+      if (previous !== undefined) {
+        peers.delete(peerId)
+        if (isLeader) handlers.peers()
       }
       return
     }
-    const cur: Record<string, number> = {}
-    if (isObj(rawCur)) {
-      for (const [k, v] of Object.entries(rawCur)) {
-        if (typeof v === 'number' && Number.isSafeInteger(v) && v > 0) cur[k] = v
-      }
-    }
-    peers.set(id, { ids, cur, ts: Date.now() })
-    if (lead && (!prev || prev.ids.join(',') !== ids.join(','))) h.peers()
-  }
-
-  ch.onmessage = (ev: MessageEvent<unknown>): void => {
-    const d = ev.data
-    if (off || !isObj(d)) return
-    const t = s(d['t'])
-    const id = s(d['id'])
-    if (!t || !id || id === me) return
-    if (t === 'h' || t === 'w') {
-      putPeer(id, d['ids'], d['cur'])
-      if (t === 'h') {
-        if (lead) loc('c')
-        else if (lid === null && id < me) sched(opt.elMs * 3)
-      }
-    } else if (t === 'c') {
-      if (lead) {
-        if (id < me) {
-          lid = id
-          setLead(false)
-          lease()
-          loc('w')
-        }
-      } else {
-        stopT('el')
-        lid = id
-        lease()
-        if (opt.local().ids.length > 0) loc('w')
-      }
-    } else if (t === 'r') {
-      peers.delete(id)
-      if (lead) h.peers()
-      else if (lid === id) {
-        lid = null
-        stopT('ls')
-        elect()
-      }
-    } else if (lead) {
-      if (t === 'p') h.probe(d['f'] === true)
-    } else if (lid === id) {
-      lease()
-      if (t === 'o') h.open()
-      else if (t === 'f') {
-        const sid = s(d['s'])
-        const evt = s(d['e'])
-        const raw = s(d['d'])
-        if (sid && evt && raw !== undefined) h.frame(sid, evt, raw, s(d['i']))
-      } else if (t === 'e') {
-        const r = d['x']
-        if (!isObj(r)) h.err(undefined)
-        else {
-          const st = n(r['status'])
-          const msg = s(r['message'])
-          const retry = n(r['retryAfterMs'])
-          h.err({
-            ...(st !== undefined ? { status: st } : {}),
-            ...(msg !== undefined ? { message: msg } : {}),
-            ...(typeof r['terminal'] === 'boolean' ? { terminal: r['terminal'] } : {}),
-            ...(retry !== undefined ? { retryAfterMs: retry } : {}),
-          })
-        }
-      }
+    peers.set(peerId, { ids: swarmIds, cur: cursors, ts: Date.now() })
+    if (isLeader && (previous === undefined || previous.ids.join(',') !== swarmIds.join(','))) {
+      handlers.peers()
     }
   }
 
-  const onHide = (): void => post({ t: 'r', id: me })
-  globalThis.addEventListener?.('pagehide', onHide)
+  channel.onmessage = (event: MessageEvent<unknown>): void => {
+    if (isDisposed) return
+    const message = parseLeaderBroadcastMessage(event.data)
+    if (message === null || message.id === clientId) return
+    switch (message.t) {
+      case 'h':
+      case 'w':
+        upsertPeer(message.id, message.ids, message.cur)
+        if (message.t === 'h') {
+          if (isLeader) sendLocal('c')
+          else if (leaderId === null && message.id < clientId) {
+            scheduleElection(options.elMs * 3)
+          }
+        }
+        return
+      case 'c':
+        if (isLeader) {
+          if (message.id < clientId) {
+            leaderId = message.id
+            setLeader(false)
+            resetLease()
+            sendLocal('w')
+          }
+        } else {
+          clearTimer('election')
+          leaderId = message.id
+          resetLease()
+          if (options.local().ids.length > 0) sendLocal('w')
+        }
+        return
+      case 'r':
+        peers.delete(message.id)
+        if (isLeader) handlers.peers()
+        else if (leaderId === message.id) {
+          leaderId = null
+          clearTimer('lease')
+          startElection()
+        }
+        return
+      case 'p':
+        if (isLeader) handlers.probe(message.f)
+        return
+      case 'o':
+      case 'f':
+      case 'e':
+        if (isLeader || leaderId !== message.id) return
+        resetLease()
+        if (message.t === 'o') handlers.open()
+        else if (message.t === 'f') {
+          handlers.frame(message.s, message.e, message.d, message.i)
+        } else {
+          handlers.err(message.x)
+        }
+        return
+    }
+  }
+
+  const handlePageHide = (): void => post({ t: 'r', id: clientId })
+  globalThis.addEventListener?.('pagehide', handlePageHide)
 
   return {
-    lead: () => lead,
+    lead: () => isLeader,
     pIds: () => {
-      const out = new Set<string>()
-      for (const p of peers.values()) for (const id of p.ids) out.add(id)
-      return [...out]
+      const merged = new Set<string>()
+      for (const peer of peers.values()) {
+        for (const swarmId of peer.ids) merged.add(swarmId)
+      }
+      return [...merged]
     },
-    pCur: (sid) => {
-      let best = 0
-      for (const p of peers.values()) best = Math.max(best, p.cur[sid] ?? 0)
-      return best
+    pCur: (swarmId) => {
+      let highest = 0
+      for (const peer of peers.values()) highest = Math.max(highest, peer.cur[swarmId] ?? 0)
+      return highest
     },
-    sync: (rel = false) => {
-      if (off) return
-      if (lead) {
-        if (rel && opt.local().ids.length === 0 && peers.size === 0) {
-          setLead(false)
-          lid = null
-          post({ t: 'r', id: me })
+    sync: (releaseIfIdle = false) => {
+      if (isDisposed) return
+      if (isLeader) {
+        if (releaseIfIdle && options.local().ids.length === 0 && peers.size === 0) {
+          setLeader(false)
+          leaderId = null
+          post({ t: 'r', id: clientId })
         }
-      } else if (lid !== null) loc('w')
-      else elect()
-    },
-    tx: (t, a, b, c, d) => {
-      if (t === 'p') {
-        if (!lead && lid !== null) post({ t, id: me, f: a === true })
-      } else if (lead) {
-        post(
-          t === 'o'
-            ? { t, id: me }
-            : t === 'f'
-              ? { t, id: me, s: a, e: b, d: c, ...(d !== undefined ? { i: d } : {}) }
-              : a !== undefined
-                ? { t, id: me, x: a }
-                : { t, id: me },
-        )
+      } else if (leaderId !== null) {
+        sendLocal('w')
+      } else {
+        startElection()
       }
     },
+    relay: (message) => {
+      if (message.t === 'p') {
+        if (!isLeader && leaderId !== null) {
+          post({ ...message, id: clientId })
+        }
+        return
+      }
+      if (isLeader) post({ ...message, id: clientId })
+    },
     dispose: () => {
-      if (off) return
-      off = true
-      stopT('el')
-      stopT('hb')
-      stopT('ls')
-      globalThis.removeEventListener?.('pagehide', onHide)
+      if (isDisposed) return
+      isDisposed = true
+      clearTimer('election')
+      clearTimer('heartbeat')
+      clearTimer('lease')
+      globalThis.removeEventListener?.('pagehide', handlePageHide)
       try {
-        ch.postMessage({ t: 'r', id: me })
-        ch.close()
+        channel.postMessage({ t: 'r', id: clientId } satisfies LeaderBroadcastMessage)
+        channel.close()
       } catch {
         void 0
       }

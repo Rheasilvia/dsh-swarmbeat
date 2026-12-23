@@ -849,4 +849,199 @@ describe('fetch + ReadableStream SSE transport', () => {
     unsubErr()
     store.dispose()
   })
+
+  it('auto-retries page_error when hasMoreHistory is true even without catchUpQueued', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(Math, 'random').mockReturnValue(0)
+    const fixture = SWARM_SCENARIO_FIXTURES.default
+    const transport = createMemoryBoardTransport({
+      swarms: {
+        's-page-retry': {
+          snapshot: { ...fixture.snapshot, swarmId: 's-page-retry', head: 4 },
+          messages: fixture.messages.slice(0, 4),
+          graph: fixture.graph,
+          overview: fixture.overview,
+        },
+      },
+    })
+    let failPage2 = true
+    transport.setRawOverride('messages', (req) => {
+      if (req.endpoint !== 'messages') {
+        return { ok: false, kind: 'http', status: 400, message: 'unexpected endpoint' }
+      }
+      if (req.since > 0 && failPage2) {
+        return { ok: false, kind: 'http', status: 503, message: 'page busy' }
+      }
+      const filtered = fixture.messages.slice(req.since, 4).slice(0, req.limit)
+      const last = filtered[filtered.length - 1]
+      return {
+        ok: true,
+        payload: {
+          messages: filtered,
+          head: 4,
+          tail_from_seq: last?.seq ?? req.since,
+          trimmed: false,
+          note: null,
+        },
+      }
+    })
+    const store = createBoardSyncStore({ transport, pageLimit: 2 })
+    const unsub = store.subscribe('s-page-retry', () => {})
+    await flushAsync()
+
+    const failed = store.getSnapshot('s-page-retry')
+    expect(failed.status).toBe('ready')
+    if (failed.status === 'ready') {
+      expect(failed.data.hasMoreHistory).toBe(true)
+      expect(failed.refreshError?.message).toBe('page busy')
+    }
+
+    failPage2 = false
+    await vi.advanceTimersByTimeAsync(500)
+    await flushAsync()
+
+    const recovered = store.getSnapshot('s-page-retry')
+    expect(recovered.status).toBe('ready')
+    if (recovered.status === 'ready') {
+      expect(recovered.data.hasMoreHistory).toBe(false)
+      expect(recovered.refreshError).toBeUndefined()
+      expect(recovered.data.messages.map((m) => m.seq)).toEqual([1, 2, 3, 4])
+    }
+    unsub()
+    store.dispose()
+  })
+
+  it('auto-retries catch_up_error when stream is degraded without a sequence gap', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(Math, 'random').mockReturnValue(0)
+    const fixture = SWARM_SCENARIO_FIXTURES.default
+    const transport = createMemoryBoardTransport({
+      swarms: {
+        's-degraded-retry': {
+          snapshot: { ...fixture.snapshot, swarmId: 's-degraded-retry', head: 2 },
+          messages: fixture.messages.slice(0, 2),
+          graph: fixture.graph,
+          overview: fixture.overview,
+        },
+      },
+    })
+    const store = createBoardSyncStore({ transport })
+    const unsub = store.subscribe('s-degraded-retry', () => {})
+    await flushAsync()
+
+    let failCatchUp = true
+    transport.setRawOverride('messages', (req) => {
+      if (req.endpoint !== 'messages') {
+        return { ok: false, kind: 'http', status: 400, message: 'unexpected endpoint' }
+      }
+      if (failCatchUp && req.since >= 2) {
+        return { ok: false, kind: 'http', status: 503, message: 'degraded retry busy' }
+      }
+      return {
+        ok: true,
+        payload: {
+          messages: [],
+          head: 2,
+          tail_from_seq: 2,
+          trimmed: false,
+          note: null,
+        },
+      }
+    })
+
+    transport.emitRawFrame('s-degraded-retry', 'message', '{bad-json')
+    transport.emitError('s-degraded-retry')
+    transport.emitOpen('s-degraded-retry')
+    await flushAsync()
+
+    const afterFail = store.getSnapshot('s-degraded-retry')
+    expect(afterFail.status).toBe('ready')
+    if (afterFail.status === 'ready') {
+      expect(afterFail.stream.degraded).toBe(true)
+      expect(afterFail.refreshError?.message).toBe('degraded retry busy')
+    }
+
+    failCatchUp = false
+    await vi.advanceTimersByTimeAsync(500)
+    await flushAsync()
+
+    const recovered = store.getSnapshot('s-degraded-retry')
+    expect(recovered.status).toBe('ready')
+    if (recovered.status === 'ready') {
+      expect(recovered.stream.degraded).toBe(false)
+      expect(recovered.refreshError).toBeUndefined()
+    }
+    unsub()
+    store.dispose()
+  })
+
+  it('pauses catch-up retry timers while setPaused(true) and resumes retry intent on setPaused(false)', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(Math, 'random').mockReturnValue(0)
+    const fixture = SWARM_SCENARIO_FIXTURES.default
+    const transport = createMemoryBoardTransport({
+      swarms: {
+        's-pause-retry': {
+          snapshot: { ...fixture.snapshot, swarmId: 's-pause-retry', head: 2 },
+          messages: fixture.messages.slice(0, 2),
+          graph: fixture.graph,
+          overview: fixture.overview,
+        },
+      },
+    })
+    const store = createBoardSyncStore({ transport })
+    const unsub = store.subscribe('s-pause-retry', () => {})
+    await flushAsync()
+
+    let catchUpAttempts = 0
+    let failCatchUp = true
+    transport.setRawOverride('messages', (req) => {
+      if (req.endpoint !== 'messages') {
+        return { ok: false, kind: 'http', status: 400, message: 'unexpected endpoint' }
+      }
+      if (req.since >= 2) {
+        catchUpAttempts += 1
+        if (failCatchUp) {
+          return { ok: false, kind: 'http', status: 503, message: 'offline catch-up' }
+        }
+      }
+      return {
+        ok: true,
+        payload: {
+          messages: fixture.messages.slice(req.since, 4),
+          head: 4,
+          tail_from_seq: 4,
+          trimmed: false,
+          note: null,
+        },
+      }
+    })
+
+    transport.emitSnapshot('s-pause-retry', {
+      ...fixture.snapshot,
+      swarmId: 's-pause-retry',
+      head: 4,
+    })
+    await flushAsync()
+    expect(catchUpAttempts).toBe(1)
+
+    store.setPaused(true)
+    await vi.advanceTimersByTimeAsync(60_000)
+    await flushAsync()
+    expect(catchUpAttempts).toBe(1)
+
+    failCatchUp = false
+    store.setPaused(false)
+    await flushAsync()
+    expect(catchUpAttempts).toBeGreaterThanOrEqual(2)
+
+    const recovered = store.getSnapshot('s-pause-retry')
+    expect(recovered.status).toBe('ready')
+    if (recovered.status === 'ready') {
+      expect(recovered.refreshError).toBeUndefined()
+      expect(recovered.data.messages.map((m) => m.seq)).toEqual([1, 2, 3, 4])
+    }
+    unsub()
+    store.dispose()
+  })
 })

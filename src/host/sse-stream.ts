@@ -60,6 +60,14 @@ function hasBufferedEntry(entries: ReadonlyMap<string, SwarmEntryState>): boolea
   return false
 }
 
+function closeControllerSafely(controller: ReadableStreamDefaultController<Uint8Array>): void {
+  try {
+    controller.close()
+  } catch {
+    return
+  }
+}
+
 function createEntryState(swarmId: string): SwarmEntryState {
   return {
     swarmId,
@@ -112,21 +120,13 @@ export function createSwarmSseHub(
           cleanup = null
           flushPending = null
           teardown?.()
-          try {
-            controller.close()
-          } catch {
-            return
-          }
+          closeControllerSafely(controller)
         }
         closeActiveStream = closeStream
 
         if (request.signal.aborted) {
           closed = true
-          try {
-            controller.close()
-          } catch {
-            return
-          }
+          closeControllerSafely(controller)
           return
         }
 
@@ -135,7 +135,9 @@ export function createSwarmSseHub(
           try {
             controller.enqueue(chunk)
             return true
-          } catch {
+          } catch (error) {
+            const detail = error instanceof Error ? error.message : String(error)
+            warn?.(`Abnormal SSE stream teardown while enqueueing chunk: ${detail}`)
             closeStream()
             return false
           }
@@ -157,23 +159,29 @@ export function createSwarmSseHub(
           controller.desiredSize > 0 &&
           !hasBufferedEntry(entries)
 
-        const emitSnapshot = (entry: SwarmEntryState, snapshot: SwarmProjectionSnapshot): void => {
+        const emitCoalesced = (
+          entry: SwarmEntryState,
+          event: 'snapshot' | 'stage',
+          payload: SwarmProjectionSnapshot | StageSnapshot,
+          bufferPending: () => void,
+        ): void => {
           if (closed) return
           if (canSendImmediately()) {
-            sendEventNow(entry.swarmId, 'snapshot', snapshot)
+            sendEventNow(entry.swarmId, event, payload)
             return
           }
-          entry.pendingSnapshot = snapshot
+          bufferPending()
         }
 
-        const emitStage = (entry: SwarmEntryState, stage: StageSnapshot): void => {
-          if (closed) return
-          if (canSendImmediately()) {
-            sendEventNow(entry.swarmId, 'stage', stage)
-            return
-          }
-          entry.pendingStage = stage
-        }
+        const emitSnapshot = (entry: SwarmEntryState, snapshot: SwarmProjectionSnapshot): void =>
+          emitCoalesced(entry, 'snapshot', snapshot, () => {
+            entry.pendingSnapshot = snapshot
+          })
+
+        const emitStage = (entry: SwarmEntryState, stage: StageSnapshot): void =>
+          emitCoalesced(entry, 'stage', stage, () => {
+            entry.pendingStage = stage
+          })
 
         const emitMessage = (entry: SwarmEntryState, message: DecoratedBoardMessage): void => {
           if (closed) return

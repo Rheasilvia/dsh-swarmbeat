@@ -762,4 +762,79 @@ describe('multiplexed board stream & leader coordination', () => {
     s2.dispose()
     vi.unstubAllGlobals()
   })
+
+  it('does not interrupt an in-flight connecting handshake on probeNow(false)', async () => {
+    vi.useFakeTimers()
+    const fixture = SWARM_SCENARIO_FIXTURES.default
+    const activeSnapshot = (id: string) => ({
+      ...fixture.snapshot,
+      swarmId: id,
+      head: 2,
+      finished: false,
+      counts: { ...fixture.snapshot.counts, working: 1 },
+    })
+
+    let releaseHeaders: () => void = () => {}
+    const requests: Array<{ readonly aborted: () => boolean }> = []
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      const parsed = new URL(url, 'http://localhost')
+      const swarmId = parsed.searchParams.get('swarmId') ?? 's-conn'
+      if (parsed.pathname.endsWith('/events')) {
+        let aborted = false
+        init?.signal?.addEventListener(
+          'abort',
+          () => {
+            aborted = true
+          },
+          { once: true },
+        )
+        requests.push({ aborted: () => aborted })
+        await new Promise<void>((resolve) => {
+          releaseHeaders = resolve
+        })
+        return new Response(makeStream().stream, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream; charset=utf-8' },
+        })
+      }
+      if (parsed.pathname.endsWith('/snapshot')) {
+        return new Response(JSON.stringify(activeSnapshot(swarmId)), { status: 200 })
+      }
+      if (parsed.pathname.endsWith('/messages')) {
+        return new Response(
+          JSON.stringify({
+            messages: fixture.messages.slice(0, 2),
+            head: 2,
+            tail_from_seq: 2,
+            trimmed: false,
+            note: null,
+          }),
+          { status: 200 },
+        )
+      }
+      if (parsed.pathname.endsWith('/stage')) {
+        return new Response(JSON.stringify({ swarmId, head: 2, artifacts: [] }), { status: 200 })
+      }
+      return new Response(JSON.stringify({ ok: true, view: null, head: 2 }), { status: 200 })
+    })
+
+    const store = createBoardSyncStore({
+      transport: createFetchBoardTransport({ basePath: '/api/agy-swarm', fetchImpl }),
+      channelName: null,
+    })
+    const unsub = store.subscribe('s-conn', () => {})
+    await flush()
+    expect(requests).toHaveLength(1)
+
+    store.probeNow(false)
+    await flush()
+    expect(requests).toHaveLength(1)
+    expect(requests[0]!.aborted()).toBe(false)
+
+    releaseHeaders()
+    await flush()
+    unsub()
+    store.dispose()
+  })
 })

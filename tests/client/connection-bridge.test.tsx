@@ -589,7 +589,141 @@ describe('passive DSH connection bridge', () => {
       harness.disposeEffects()
       if (prevOnLine !== undefined) {
         Object.defineProperty(navigator, 'onLine', prevOnLine)
+      } else {
+        Reflect.deleteProperty(navigator, 'onLine')
       }
+    }
+  })
+
+  it('ignores malformed connection services lacking getSnapshot/subscribe guards', async () => {
+    vi.useFakeTimers()
+    const swarmId = 'bridge-malformed'
+    const mock = makeMockFetch(swarmId)
+    vi.stubGlobal('fetch', mock.fetchImpl)
+    vi.stubGlobal('BroadcastChannel', undefined)
+
+    const harness = applyClientPlugin({
+      connection: {
+        state: { getSnapshot: () => 'disconnected' },
+        generation: { subscribe: () => () => {} },
+      },
+    })
+    const unmount = mountSidebarSwarm(harness, swarmId)
+
+    try {
+      await flush()
+      expect(mock.eventOpens).toHaveLength(1)
+      expect(() => {
+        harness.emitConnectionReset()
+      }).not.toThrow()
+    } finally {
+      unmount()
+      harness.disposeEffects()
+    }
+  })
+
+  it('does not abort an in-flight connecting handshake or silent live stream on cold-start connection/reset, but wakes reconnecting streams', async () => {
+    vi.useFakeTimers()
+    const swarmId = 'bridge-cold-connecting'
+    let releaseFirstHeaders: (() => void) | null = null
+    const eventOpens: Array<{ readonly aborted: () => boolean }> = []
+    const streams: StreamControl[] = []
+    const fixture = SWARM_SCENARIO_FIXTURES.default
+    const activeSnap = {
+      ...fixture.snapshot,
+      swarmId,
+      head: 2,
+      finished: false,
+      counts: { ...fixture.snapshot.counts, working: 1 },
+    }
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      const parsed = new URL(url, 'http://localhost')
+      if (parsed.pathname.endsWith('/events')) {
+        let aborted = false
+        init?.signal?.addEventListener(
+          'abort',
+          () => {
+            aborted = true
+          },
+          { once: true },
+        )
+        const idx = eventOpens.length
+        eventOpens.push({ aborted: () => aborted })
+        if (idx === 0) {
+          await new Promise<void>((resolve) => {
+            releaseFirstHeaders = resolve
+          })
+        }
+        const created = makeStream()
+        streams.push(created.control)
+        return new Response(created.stream, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream; charset=utf-8' },
+        })
+      }
+      if (parsed.pathname.endsWith('/snapshot')) {
+        return new Response(JSON.stringify(activeSnap), { status: 200 })
+      }
+      if (parsed.pathname.endsWith('/messages')) {
+        return new Response(
+          JSON.stringify({
+            messages: fixture.messages.slice(0, 2),
+            head: 2,
+            tail_from_seq: 2,
+            trimmed: false,
+            note: null,
+          }),
+          { status: 200 },
+        )
+      }
+      if (parsed.pathname.endsWith('/stage')) {
+        return new Response(JSON.stringify({ swarmId, head: 2, artifacts: [] }), { status: 200 })
+      }
+      return new Response(JSON.stringify({ ok: true, view: null, head: 2 }), { status: 200 })
+    })
+    vi.stubGlobal('fetch', fetchImpl)
+    vi.stubGlobal('BroadcastChannel', undefined)
+
+    const conn = createFakeConnection('connected', { id: 1, host: { home: '/tmp' } })
+    const harness = applyClientPlugin({ connection: conn.service })
+    const unmount = mountSidebarSwarm(harness, swarmId)
+
+    try {
+      await flush()
+      expect(eventOpens).toHaveLength(1)
+      expect(releaseFirstHeaders).not.toBeNull()
+
+      act(() => {
+        harness.emitConnectionReset()
+      })
+      await flush()
+      expect(eventOpens).toHaveLength(1)
+      expect(eventOpens[0]!.aborted()).toBe(false)
+
+      await act(async () => {
+        releaseFirstHeaders?.()
+        await flush()
+      })
+
+      await vi.advanceTimersByTimeAsync(25_000)
+      act(() => {
+        harness.emitConnectionReset()
+      })
+      await flush()
+      expect(eventOpens).toHaveLength(1)
+      expect(eventOpens[0]!.aborted()).toBe(false)
+
+      streams[0]!.close()
+      await flush()
+      act(() => {
+        harness.emitConnectionReset()
+      })
+      await flush()
+      expect(eventOpens).toHaveLength(2)
+    } finally {
+      unmount()
+      harness.disposeEffects()
     }
   })
 })
