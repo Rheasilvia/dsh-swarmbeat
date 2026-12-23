@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { dirname } from 'node:path'
 
 const WIN32_RENAME_RETRY_DELAYS_MS = [10, 20, 40, 80] as const
@@ -97,11 +98,32 @@ export interface RemoveTreeDeps {
   readonly retryDelay?: number
 }
 
+export interface RemoveTreeAsyncDeps {
+  readonly rm?: (targetPath: string, options: RemoveTreeOptions) => Promise<void>
+  readonly maxRetries?: number
+  readonly retryDelay?: number
+}
+
 export function removeTree(targetPath: string, deps?: RemoveTreeDeps): void {
   const remove = deps?.rmSync ?? rmSync
   const maxRetries = deps?.maxRetries ?? DEFAULT_REMOVE_MAX_RETRIES
   const retryDelay = deps?.retryDelay ?? DEFAULT_REMOVE_RETRY_DELAY_MS
   remove(targetPath, {
+    recursive: true,
+    force: true,
+    maxRetries,
+    retryDelay,
+  })
+}
+
+export async function removeTreeAsync(
+  targetPath: string,
+  deps?: RemoveTreeAsyncDeps,
+): Promise<void> {
+  const remove = deps?.rm ?? rm
+  const maxRetries = deps?.maxRetries ?? DEFAULT_REMOVE_MAX_RETRIES
+  const retryDelay = deps?.retryDelay ?? DEFAULT_REMOVE_RETRY_DELAY_MS
+  await remove(targetPath, {
     recursive: true,
     force: true,
     maxRetries,

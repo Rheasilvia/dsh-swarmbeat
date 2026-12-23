@@ -2439,7 +2439,7 @@ describe('swarm package', () => {
 
     const origWorkspaceCreate = orchestrator.workspaces.create.bind(orchestrator.workspaces)
     let failWorkspaceOn = 'wsfail-2'
-    vi.spyOn(orchestrator.workspaces, 'create').mockImplementation((opts) => {
+    vi.spyOn(orchestrator.workspaces, 'create').mockImplementation(async (opts) => {
       if (opts.memberName === failWorkspaceOn) {
         failWorkspaceOn = ''
         throw new Error('EACCES: workspace create failed')
@@ -3884,7 +3884,10 @@ describe('swarm package', () => {
     adapter.recordCompletedTurn('multi-src', [{ role: 'assistant', content: 'MULTI_FACT' }])
 
     const primaryWs = orchestrator.board.member('multi-src')!.workspace!
-    const extraWs = orchestrator.workspaces.create({ memberName: 'multi-src-extra', kind: 'share' })
+    const extraWs = await orchestrator.workspaces.create({
+      memberName: 'multi-src-extra',
+      kind: 'share',
+    })
     orchestrator.board.updateMemberMetadata('multi-src', {
       workspaces: [primaryWs, extraWs],
     })

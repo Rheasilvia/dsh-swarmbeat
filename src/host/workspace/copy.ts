@@ -1,13 +1,13 @@
-import { cpSync, mkdirSync, readdirSync } from 'node:fs'
+import { cp, mkdir, readdir } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { canonicalizePath, isPathWithin, isSamePath } from '@host/platform'
 
-export function copyWorkspaceTree(
+export async function copyWorkspaceTree(
   from: string,
   to: string,
   excludedNames: readonly string[],
   platform: NodeJS.Platform,
-): void {
+): Promise<void> {
   const resolvedFrom = resolve(from)
   const resolvedTo = resolve(to)
   const canonicalFrom = canonicalizePath(resolvedFrom)
@@ -20,8 +20,9 @@ export function copyWorkspaceTree(
         isPathWithin(excludedPath, candidatePath, platformDeps),
     )
 
-  mkdirSync(resolvedTo, { recursive: true })
-  for (const entry of readdirSync(resolvedFrom, { withFileTypes: true })) {
+  await mkdir(resolvedTo, { recursive: true })
+  const entries = await readdir(resolvedFrom, { withFileTypes: true })
+  for (const entry of entries) {
     const srcPath = join(resolvedFrom, entry.name)
     const destPath = join(resolvedTo, entry.name)
     if (
@@ -31,7 +32,7 @@ export function copyWorkspaceTree(
     ) {
       continue
     }
-    cpSync(srcPath, destPath, {
+    await cp(srcPath, destPath, {
       recursive: true,
       dereference: false,
       filter: (src) => !isExcludedPath(resolve(src)),

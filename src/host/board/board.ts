@@ -281,8 +281,7 @@ export class Board {
 
   read(memberName: string, options: ReadBoardOptions = {}): ReadBoardResult {
     return queries.readMemberBoard(this.readView(), memberName, options, (name, seq) => {
-      this.markRead(name, seq)
-      this.markSeen(name, seq)
+      this.roster.markReadAndSeen(name, seq)
     })
   }
 

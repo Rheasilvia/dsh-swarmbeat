@@ -23,24 +23,24 @@ export function getForkableSourceWorkspaces(
   return memberWorkspacesOf(source).filter((ws) => ws.kind === 'share' || ws.kind === 'branch')
 }
 
-export function cleanupMemberWorkspaces(
+export async function cleanupMemberWorkspaces(
   workspaces: WorkspaceManager,
   allocated: readonly WorkspaceDescriptor[],
-): void {
+): Promise<void> {
   for (let index = allocated.length - 1; index >= 0; index -= 1) {
     const ws = allocated[index]
     if (ws === undefined) continue
     try {
-      workspaces.remove(ws)
+      await workspaces.remove(ws)
     } catch {
       continue
     }
   }
 }
 
-export function allocateMemberWorkspaces(
+export async function allocateMemberWorkspaces(
   input: AllocateMemberWorkspacesInput,
-): readonly WorkspaceDescriptor[] {
+): Promise<readonly WorkspaceDescriptor[]> {
   const { workspaces, memberName, role, requestedWorkspace, defaultWorkspaceKind, forkSource } =
     input
   const shouldCloneSourceWorkspaces =
@@ -53,7 +53,7 @@ export function allocateMemberWorkspaces(
 
   if (sourceWorkspaces.length === 0) {
     return [
-      workspaces.create({
+      await workspaces.create({
         memberName,
         kind: defaultWorkspaceKind,
       }),
@@ -65,7 +65,7 @@ export function allocateMemberWorkspaces(
     for (let index = 0; index < sourceWorkspaces.length; index += 1) {
       const sourceWs = sourceWorkspaces[index]!
       const targetName = index === 0 ? memberName : `${memberName}-${String(index + 1)}`
-      const forkedWs = workspaces.fork(sourceWs, { memberName: targetName })
+      const forkedWs = await workspaces.fork(sourceWs, { memberName: targetName })
       if (forkedWs === null) {
         throw new Error(`cannot fork workspace of kind ${sourceWs.kind}`)
       }
@@ -73,7 +73,7 @@ export function allocateMemberWorkspaces(
     }
     return cloned
   } catch (cause) {
-    cleanupMemberWorkspaces(workspaces, cloned)
+    await cleanupMemberWorkspaces(workspaces, cloned)
     throw new Error(
       `failed to fork every workspace for ${JSON.stringify(forkSource!.name)}; add it with workspace inherit instead`,
       { cause },
