@@ -1,9 +1,22 @@
 import assert from 'node:assert/strict'
 import { spawnSync, type ChildProcess } from 'node:child_process'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
-import { z } from 'zod'
 import { view } from '../web/scenario.ts'
 import type { runtime } from './runtime.ts'
+import {
+  buildStreamCaptureInitScript,
+  CapturedStreamRecordSchema,
+  STREAM_CAPTURE_BINDING,
+  type StreamFrameRecord,
+  type StreamOpenRecord,
+} from './stream-capture.ts'
+
+export interface CdpEventStreamRecord {
+  readonly status: number
+  readonly mimeType: string
+  readonly hasSwarmIds: boolean
+  readonly swarmIds: readonly string[]
+}
 
 function forceTerminate(child: ChildProcess) {
   if (process.platform === 'win32' && child.pid !== undefined) {
@@ -22,6 +35,11 @@ export class Desktop {
   readonly errors: string[] = []
   readonly routes = new Set<string>()
   readonly frames: string[] = []
+  readonly streamOpens: StreamOpenRecord[] = []
+  readonly streamFrames: StreamFrameRecord[] = []
+  readonly cdpEventStreams: CdpEventStreamRecord[] = []
+  keepaliveCount = 0
+
   async start({ app, env, electron }: Awaited<ReturnType<typeof runtime>>) {
     const application = await _electron.launch({
       executablePath: electron,
@@ -42,25 +60,46 @@ export class Desktop {
       await notice.click()
     })
     page.on('pageerror', (e) => this.errors.push(e.name))
+    await page.exposeFunction(STREAM_CAPTURE_BINDING, (raw: unknown) => {
+      const parsed = CapturedStreamRecordSchema.safeParse(raw)
+      if (!parsed.success) return
+      const record = parsed.data
+      if (record.kind === 'open') {
+        this.streamOpens.push(record)
+        return
+      }
+      if (record.kind === 'keepalive') {
+        this.keepaliveCount += 1
+        return
+      }
+      this.streamFrames.push(record)
+      if (record.event === 'snapshot' && record.head !== undefined) {
+        this.frames.push('snapshot #' + record.head)
+      }
+      if (record.event === 'message' && record.seq !== undefined) {
+        this.frames.push('message #' + record.seq)
+      }
+    })
+    const captureScript = buildStreamCaptureInitScript(STREAM_CAPTURE_BINDING)
+    await page.addInitScript(captureScript)
     const session = await context.newCDPSession(page)
     await session.send('Network.enable')
-    const streams = new Set<string>()
-    session.on('Network.responseReceived', ({ requestId, response }) => {
-      if (
-        new URL(response.url).pathname === '/api/agy-swarm/events' &&
-        response.mimeType === 'text/event-stream'
-      )
-        streams.add(requestId)
-    })
-    session.on('Network.eventSourceMessageReceived', ({ requestId, eventName, data }) => {
-      if (!streams.has(requestId)) return
-      if (eventName === 'snapshot') {
-        const snapshot = z.object({ head: z.number() }).safeParse(JSON.parse(data))
-        if (snapshot.success) this.frames.push('snapshot #' + snapshot.data.head)
-      }
-      if (eventName === 'message') {
-        const message = z.object({ seq: z.number() }).safeParse(JSON.parse(data))
-        if (message.success) this.frames.push('message #' + message.data.seq)
+    session.on('Network.responseReceived', ({ response }) => {
+      const url = new URL(response.url)
+      if (url.pathname === '/api/agy-swarm/events' && response.mimeType === 'text/event-stream') {
+        const hasSwarmIds = url.searchParams.has('swarmIds')
+        const swarmIds = hasSwarmIds
+          ? (url.searchParams.get('swarmIds') ?? '')
+              .split(',')
+              .map((item) => item.trim())
+              .filter((item) => item.length > 0)
+          : []
+        this.cdpEventStreams.push({
+          status: response.status,
+          mimeType: response.mimeType,
+          hasSwarmIds,
+          swarmIds,
+        })
       }
     })
     page.on('response', (r) => {
@@ -69,6 +108,7 @@ export class Desktop {
         this.routes.add([r.request().method(), url.pathname, r.status()].join(' '))
     })
     await page.waitForURL('dsh-app://app/')
+    await page.evaluate(captureScript)
     const { button } = view(page)
     const plugins = page
       .getByRole('navigation', { name: 'Global panels' })
@@ -84,6 +124,38 @@ export class Desktop {
     )
       await button('Close').click()
     return page
+  }
+
+  async verifyQuietHeartbeat(timeoutMs = 25000) {
+    const page = this.page
+    assert(page && !page.isClosed(), 'Desktop page is not active')
+    const deadline = Date.now() + timeoutMs
+    let baselineOpens: number | null = this.streamOpens.length > 0 ? this.streamOpens.length : null
+    const baselineKeepalives = this.keepaliveCount
+    while (Date.now() < deadline) {
+      assert.equal(
+        await page.locator('[data-testid="swarm-board-sync-banner"]').count(),
+        0,
+        'Unexpected reconnect banner during quiet period',
+      )
+      assert.equal(
+        await page.locator('[data-stream="reconnecting"]').count(),
+        0,
+        'Unexpected reconnecting state during quiet period',
+      )
+      if (baselineOpens === null && this.streamOpens.length > 0) {
+        baselineOpens = this.streamOpens.length
+      } else if (baselineOpens !== null) {
+        assert.equal(
+          this.streamOpens.length,
+          baselineOpens,
+          'Unexpected SSE reconnect during quiet period',
+        )
+      }
+      if (this.keepaliveCount > baselineKeepalives) return
+      await new Promise((resolve) => setTimeout(resolve, 250))
+    }
+    throw new Error(`Timed out after ${String(timeoutMs)}ms waiting for SSE : keepalive`)
   }
 
   async stop() {

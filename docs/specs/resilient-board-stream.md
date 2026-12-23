@@ -1,6 +1,6 @@
 # Resilient Multiplexed Board Stream and Host Non-Blocking I/O
 
-Status: ready-for-agent
+Status: implemented
 
 Design decisions recorded in [ADR-0031](../adr/0031-resilient-multiplexed-board-stream-and-host-nonblocking-io.md) (amending [ADR-0008](../adr/0008-client-board-sync-store-and-protocol-wire-schemas.md) and [ADR-0025](../adr/0025-css-modules-bundle-and-ci-optimization.md), aligned with [ADR-0030](../adr/0030-post-finish-swarm-isolation-and-member-resume-guard.md)).
 
