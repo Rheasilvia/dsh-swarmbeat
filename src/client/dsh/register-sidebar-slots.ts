@@ -7,10 +7,15 @@ import { resolveMemberSessionId } from '@client/domain/token-usage'
 import { SlotErrorBoundary } from '@client/components/SlotErrorBoundary'
 import { SwarmBoardTab } from '@client/features/board/SwarmBoardTab'
 import { useBoardSync } from '@client/hooks/useBoardSync'
-import type { BoardSyncStore } from '@client/state/board-sync'
+import { isSettledSwarmSnapshot, type BoardSyncStore } from '@client/state/board-sync'
 import type { UiPreferencesStore } from '@client/state/preferences'
 import { buildStageArtifactCitation, type ComposerBridge } from './composer-bridge.ts'
-import { readSidebarTabView, type SidebarTabView } from './host-state.ts'
+import {
+  readSidebarTabView,
+  readSwarmProjection,
+  sessionProjections,
+  type SidebarTabView,
+} from './host-state.ts'
 import { createSessionsHolder, useSessionTokenUsage, type SessionsHolder } from './session-usage.ts'
 import { SWARM_RESOURCE_PREFIX, SWARM_TAB_PROVIDER_ID, withSlotErrorBoundary } from './slots.ts'
 import { createDshStageDocumentRenderers } from './stage-renderers.ts'
@@ -27,10 +32,77 @@ export interface RegisterSidebarSlotsOptions {
   readonly openWorkerInTab: (tab: SidebarTabView | null, member: SwarmMemberView) => void
 }
 
+interface SettledTracker {
+  track(swarmId: string, sessionId: string): () => void
+  dispose(): void
+}
+
+function createSettledTracker(
+  syncStore: BoardSyncStore,
+  sessionsHolder: SessionsHolder,
+): SettledTracker {
+  const tracked = new Map<string, { readonly sessionId: string; count: number }>()
+  let unsubList: (() => void) | null = null
+
+  const syncEntry = (swarmId: string, sessionId: string): void => {
+    const handle = sessionsHolder.get()
+    if (handle === null) return
+    const projections = sessionProjections(handle.list.getSnapshot())
+    const projection =
+      readSwarmProjection(projections, swarmId) ?? readSwarmProjection(projections, sessionId)
+    if (projection !== null) {
+      syncStore.setSettled(swarmId, isSettledSwarmSnapshot(projection))
+    }
+  }
+
+  const syncAll = (): void => {
+    for (const [swarmId, entry] of tracked) {
+      syncEntry(swarmId, entry.sessionId)
+    }
+  }
+
+  const bindList = (): void => {
+    unsubList?.()
+    unsubList = sessionsHolder.get()?.list.subscribe(syncAll) ?? null
+    syncAll()
+  }
+
+  bindList()
+  const unsubHolder = sessionsHolder.subscribe(bindList)
+
+  return {
+    track(swarmId, sessionId) {
+      const existing = tracked.get(swarmId)
+      if (existing !== undefined) {
+        existing.count += 1
+      } else {
+        tracked.set(swarmId, { sessionId, count: 1 })
+      }
+      syncEntry(swarmId, sessionId)
+      let released = false
+      return () => {
+        if (released) return
+        released = true
+        const current = tracked.get(swarmId)
+        if (current === undefined) return
+        current.count -= 1
+        if (current.count <= 0) tracked.delete(swarmId)
+      }
+    },
+    dispose() {
+      unsubHolder()
+      unsubList?.()
+      unsubList = null
+      tracked.clear()
+    },
+  }
+}
+
 function createSwarmSidebarBoardContainer(
   syncStore: BoardSyncStore,
   prefsStore: UiPreferencesStore,
   sessionsHolder: SessionsHolder,
+  settledTracker: SettledTracker,
   composerBridge: ComposerBridge,
   openWorkerInTab: (tab: SidebarTabView | null, member: SwarmMemberView) => void,
 ) {
@@ -44,6 +116,7 @@ function createSwarmSidebarBoardContainer(
           : sessionId
 
       const [overviewActive, setOverviewActive] = useState(false)
+      useLayoutEffect(() => settledTracker.track(swarmId, sessionId), [swarmId, sessionId])
       const syncState = useBoardSync(syncStore, swarmId)
       const documentRenderers = useMemo(() => createDshStageDocumentRenderers(t), [t])
 
@@ -117,10 +190,13 @@ export function registerSidebarSlots({
   openWorkerInTab,
 }: RegisterSidebarSlotsOptions): void {
   const sessionsHolder = createSessionsHolder(ctx)
+  const settledTracker = createSettledTracker(syncStore, sessionsHolder)
+  ctx.effect(() => () => settledTracker.dispose(), 'dsh-swarmbeat: settled tracker')
   const SwarmSidebarBoardContainer = createSwarmSidebarBoardContainer(
     syncStore,
     uiPrefsStore,
     sessionsHolder,
+    settledTracker,
     composerBridge,
     openWorkerInTab,
   )

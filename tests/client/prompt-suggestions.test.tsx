@@ -643,7 +643,9 @@ describe('A-02 zero-token parked priority overrides and overview suggestions', (
           'coordinator',
         )
       })
-      expect(openedStreamUrls).toEqual(['/api/agy-swarm/events?swarmIds=sess-live-a2'])
+      await waitFor(() => {
+        expect(openedStreamUrls).toEqual(['/api/agy-swarm/events?swarmIds=sess-live-a2'])
+      })
 
       const emitSse = (type: string, payload: unknown) => {
         act(() => {

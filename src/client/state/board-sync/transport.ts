@@ -13,8 +13,8 @@ import {
 } from './sse-parser.ts'
 import type {
   BoardHttpResult,
+  BoardMultiplexObserver,
   BoardRequest,
-  BoardStreamObserver,
   BoardTransport,
   FetchBoardTransportOptions,
 } from './types.ts'
@@ -80,16 +80,51 @@ function createTimedAbortSignal(
   }
 }
 
+function decodeFrameForSwarms(
+  event: string,
+  rawData: string,
+  swarmIds: readonly string[],
+  allowedIds: ReadonlySet<string>,
+): { readonly swarmId: string; readonly rawData: string } | null {
+  if (swarmIds.length === 1) {
+    const only = swarmIds[0]!
+    const decoded = decodeMultiplexedFrame(event, rawData, only)
+    return decoded.kind === 'forward' ? { swarmId: only, rawData: decoded.rawData } : null
+  }
+  if (event !== 'snapshot' && event !== 'message' && event !== 'stage') return null
+  try {
+    const parsed: unknown = JSON.parse(rawData)
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+    const record = parsed as Record<string, unknown>
+    const id = record['swarmId']
+    return typeof id === 'string' && 'data' in record && allowedIds.has(id)
+      ? { swarmId: id, rawData: JSON.stringify(record['data']) }
+      : null
+  } catch {
+    return null
+  }
+}
+
+function formatTrackedIds(ids: ReadonlyMap<string, string>): string | undefined {
+  if (ids.size === 0) return undefined
+  return [...ids.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([, id]) => id)
+    .join(',')
+}
+
 function subscribeFetchSseStream(
   getBasePath: () => string,
   fetchFn: typeof globalThis.fetch,
-  swarmId: string,
-  observer: BoardStreamObserver,
+  swarmIds: readonly string[],
+  observer: BoardMultiplexObserver,
 ): () => void {
+  if (swarmIds.length === 0) return () => {}
+  const allowedIds = new Set(swarmIds)
   let disposed = false
   let hasOpened = false
   let attempt = 0
-  let trackedLastEventId: string | undefined = undefined
+  const trackedLastEventIds = new Map<string, string>()
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null
   let watchdogTimer: ReturnType<typeof setTimeout> | null = null
   let activeController: AbortController | null = null
@@ -97,14 +132,10 @@ function subscribeFetchSseStream(
   let clearHandshake: (() => void) | null = null
 
   const clearTimers = (): void => {
-    if (reconnectTimer !== null) {
-      clearTimeout(reconnectTimer)
-      reconnectTimer = null
-    }
-    if (watchdogTimer !== null) {
-      clearTimeout(watchdogTimer)
-      watchdogTimer = null
-    }
+    if (reconnectTimer !== null) clearTimeout(reconnectTimer)
+    reconnectTimer = null
+    if (watchdogTimer !== null) clearTimeout(watchdogTimer)
+    watchdogTimer = null
     clearHandshake?.()
     clearHandshake = null
   }
@@ -134,9 +165,8 @@ function subscribeFetchSseStream(
       )
     }, HTTP_FETCH_TIMEOUT_MS)
     clearHandshake = () => clearTimeout(handshakeTimer)
-    const url = buildApiUrl(`${getBasePath()}/events`, { swarmIds: swarmId })
-    const cursor =
-      observer.getLastEventId !== undefined ? observer.getLastEventId() : trackedLastEventId
+    const url = buildApiUrl(`${getBasePath()}/events`, { swarmIds: swarmIds.join(',') })
+    const cursor = observer.getLastEventId?.() ?? formatTrackedIds(trackedLastEventIds)
     const headers: Record<string, string> = { Accept: 'text/event-stream' }
     if (cursor !== undefined && cursor.length > 0) {
       headers['Last-Event-ID'] = cursor
@@ -242,16 +272,17 @@ function subscribeFetchSseStream(
         }
         if (chunk.value.byteLength === 0) continue
         resetWatchdog()
+        observer.onActivity?.()
         const text = decoder.decode(chunk.value, { stream: true })
         for (const frame of parser.feed(text)) {
           if (disposed || activeController !== controller) return
-          const decoded = decodeMultiplexedFrame(frame.event, frame.data, swarmId)
-          if (decoded.kind === 'ignore') continue
+          const decoded = decodeFrameForSwarms(frame.event, frame.data, swarmIds, allowedIds)
+          if (decoded === null) continue
           attempt = 0
-          if (frame.event === 'message' && isValidMultiplexedEventId(frame.id, swarmId)) {
-            trackedLastEventId = frame.id
+          if (frame.event === 'message' && isValidMultiplexedEventId(frame.id, decoded.swarmId)) {
+            trackedLastEventIds.set(decoded.swarmId, frame.id)
           }
-          observer.onFrame(frame.event, decoded.rawData, frame.id)
+          observer.onFrame(decoded.swarmId, frame.event, decoded.rawData, frame.id)
         }
       }
     } catch (error: unknown) {
@@ -344,7 +375,23 @@ export function createFetchBoardTransport(
       if (typeof fetchFn !== 'function') {
         return () => {}
       }
-      return subscribeFetchSseStream(getBasePath, fetchFn, swarmId, observer)
+      return subscribeFetchSseStream(getBasePath, fetchFn, [swarmId], {
+        onOpen: observer.onOpen,
+        onError: observer.onError,
+        onFrame: (_id, event, rawData, frameId) => observer.onFrame(event, rawData, frameId),
+        ...(observer.getLastEventId !== undefined
+          ? { getLastEventId: observer.getLastEventId }
+          : {}),
+        ...(observer.hasReadyState !== undefined ? { hasReadyState: observer.hasReadyState } : {}),
+      })
+    },
+
+    subscribeMultiplexed(swarmIds, observer) {
+      const fetchFn = options.fetchImpl ?? globalThis.fetch
+      if (typeof fetchFn !== 'function') {
+        return () => {}
+      }
+      return subscribeFetchSseStream(getBasePath, fetchFn, swarmIds, observer)
     },
   }
 }

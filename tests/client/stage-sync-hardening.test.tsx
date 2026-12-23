@@ -210,11 +210,12 @@ describe('v0.2.0 Client Hardening: SSE pool, single-mount Stage, keystroke perf,
       ).toBe(true)
 
       rootRender.unmount()
-      expect(closedStreams).toBe(1)
+      expect(closedStreams).toBe(0)
       embeddedRender.unmount()
     } finally {
       harness.disposeEffects()
     }
+    expect(closedStreams).toBe(1)
   })
 
   it('prevents stale tabRequest hijack on remount, never defaults fallbackTab to stage in PiP mode, and preserves slow-arriving artifactId focus', async () => {
