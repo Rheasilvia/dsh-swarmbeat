@@ -183,7 +183,8 @@ export function parseMentions(text: string, options: ParseMentionsOptions = {}):
   for (let idx = 0; idx < chars.length; idx += 1) {
     const current = chars[idx]
     if (current === undefined || current.ch !== '@') continue
-    if (idx > 0 && isNameCharacter(chars[idx - 1]?.ch)) continue
+    const previous = chars[idx - 1]?.ch
+    if (isNameCharacter(previous) || previous === '/' || previous === '@') continue
     const inCode = masked[current.start] === '\0'
     const nextRune = chars[idx + 1]
     if (!inCode && nextRune !== undefined && nextRune.ch === '<') {

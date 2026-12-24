@@ -159,6 +159,7 @@ export type SwarmStageArtifactToolOutcome = {
   readonly artifactId: string
   readonly revision: number
   readonly hotReload: boolean
+  readonly invalidatedTaskIds?: readonly string[]
   readonly note: string
 }
 

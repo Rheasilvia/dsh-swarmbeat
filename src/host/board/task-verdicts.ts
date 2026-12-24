@@ -73,16 +73,24 @@ export function applyValidatedTaskUpdate(
   }
   const effectivePolicy = input.review_policy ?? existing.review_policy
   const nextState = input.state ?? (substantiveReopen ? 'in_progress' : existing.state)
+  const reviewHint =
+    existing.state === 'review' && existing.active_submission_id
+      ? 'Ask the assigned Verifier for a verdict on ' + existing.active_submission_id + '.'
+      : 'Have the Worker owner submit evidence, then ask the assigned Verifier for a verdict.'
   if (nextState !== existing.state) {
     if (!ALLOWED_TASK_TRANSITIONS[existing.state].includes(nextState)) {
       throw new Error(`invalid transition: ${existing.state} -> ${nextState}`)
     }
     if (nextState === 'done' && effectivePolicy === 'independent' && !input.allow_done_bypass) {
-      throw new Error('independent review requires accepted verdict before done')
+      throw new Error('independent review requires accepted verdict before done. ' + reviewHint)
     }
   }
   if (input.review_policy === 'ordinary' && existing.review_policy === 'independent') {
-    throw new Error('cannot downgrade review_policy')
+    throw new Error(
+      existing.state === 'done'
+        ? 'cannot downgrade review_policy'
+        : 'cannot downgrade review_policy. ' + reviewHint,
+    )
   }
   if (input.progress != null && input.progress.done > input.progress.total) {
     throw new Error('progress done exceeds total')

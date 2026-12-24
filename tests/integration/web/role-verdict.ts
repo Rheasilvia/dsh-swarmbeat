@@ -272,7 +272,15 @@ export async function verifyRolesAndVerdicts(
   writeFileSync(sample, 'v2 replaced content')
   author.call('stage_artifact', { path: 'verdict-sample.md', title: 'Sample' })
   author = await provider.next('defaults')
-  const replacement = JSON.parse(author.result) as { artifactId: string; revision: number }
+  const replacement = JSON.parse(author.result) as {
+    artifactId: string
+    revision: number
+    invalidatedTaskIds?: string[]
+    note: string
+  }
+  assert(replacement.invalidatedTaskIds?.includes('task-rv'))
+  assert.match(replacement.note, /approval.*task-rv.*defaults.*submit.*api-reviewer/i)
+  evidence['replacementGuidance'] = true
   assert.equal(replacement.artifactId, artId)
   assert(replacement.revision > rev)
   reviewer.call('swarm', {

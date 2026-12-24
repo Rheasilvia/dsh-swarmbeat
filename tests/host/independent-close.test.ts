@@ -143,6 +143,55 @@ it('blocks closure of an orphaned independent task despite other done tasks and 
   expect(reloaded.board.posts().some((p) => p.text.startsWith('[done]'))).toBe(false)
 })
 
+it('reports each lost approval on a coordinator republish even for unchanged bytes', async () => {
+  const { swarm, assign, task, submit, decide, finish, get, publish } = await market()
+  await assign()
+  await task('create', {
+    id: 'page',
+    thread_id: 'report',
+    title: 'Page',
+    review_policy: 'independent',
+    owner: 'builder',
+    reviewer_id: 'inspector',
+  })
+  const original = await publish('v1')
+  for (const id of ['qa', 'page']) {
+    await submit([original], id)
+    await decide('accepted', id)
+  }
+  const updated = await swarm.executeTool('coordinator', 'stage_artifact', {
+    path: 'report.html',
+    title: 'Final version',
+  })
+  expect(updated).toMatchObject({
+    artifactId: original.artifact_id,
+    invalidatedTaskIds: ['qa', 'page'],
+  })
+  expect(updated.note).toMatch(/approval.*qa.*builder.*submit.*inspector.*page.*builder/i)
+  expect(updated.revision).toBeGreaterThan(original.revision)
+  await expect(finish()).rejects.toThrow(/qa.*page/i)
+  expect(get().accepted_submission_id).toBeNull()
+  const again = await swarm.executeTool('coordinator', 'stage_artifact', { path: 'report.html' })
+  expect(again).not.toHaveProperty('invalidatedTaskIds')
+})
+
+it('guides an independent task owner through submission without allowing a shortcut', async () => {
+  const { task, assign, get, publish, submit } = await market()
+  await assign()
+  for (const fields of [{ state: 'done' }, { review_policy: 'ordinary' }]) {
+    const before = get()
+    await expect(task('update', { task_id: 'qa', ...fields })).rejects.toThrow(
+      /owner.*submit.*verifier/i,
+    )
+    expect(get()).toEqual(before)
+  }
+  await submit([await publish('v1')])
+  await expect(task('update', { task_id: 'qa', state: 'done' })).rejects.toThrow(
+    /assigned Verifier for a verdict on sub-/i,
+  )
+  expect(get().state).toBe('review')
+})
+
 it('requires current independent acceptance and rechecks disk content at the closing post', async () => {
   const { board, finish, get, task, assign, publish, submit, decide, workspaceRoot } =
     await market()

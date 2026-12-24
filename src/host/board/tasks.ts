@@ -291,9 +291,10 @@ export class BoardTaskStore {
     return updated
   }
 
-  invalidateAcceptanceForArtifact(event: ArtifactMutationEvent): void {
-    if (this.#opts.readOnly === true) return
-    for (const nextTask of findTasksInvalidatedByArtifact(this.#state, event)) {
+  invalidateAcceptanceForArtifact(event: ArtifactMutationEvent): readonly string[] {
+    if (this.#opts.readOnly === true) return []
+    const invalidated = findTasksInvalidatedByArtifact(this.#state, event)
+    for (const nextTask of invalidated) {
       this.#commitTask(
         event.actor,
         'task_acceptance_invalidated',
@@ -301,6 +302,7 @@ export class BoardTaskStore {
         nextTask,
       )
     }
+    return invalidated.map((task) => task.id)
   }
 
   invalidateAcceptanceForMissingPost(taskId: string, seq: number, actor = 'system'): void {

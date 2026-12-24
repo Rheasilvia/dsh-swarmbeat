@@ -41,6 +41,7 @@ export interface UpsertStageArtifactInput {
 }
 
 export interface UpsertStageArtifactResult {
+  readonly invalidatedTaskIds?: readonly string[]
   readonly artifact: StageArtifactView
   readonly snapshot: StageSnapshot
 }
@@ -55,7 +56,7 @@ export interface BoardStageStoreOptions {
   readonly getHead: () => number
   readonly getMembersMap: () => ReadonlyMap<string, MutableMemberRecord>
   readonly onStage: (snapshot: StageSnapshot) => void
-  readonly onArtifactMutated?: (event: ArtifactMutationEvent) => void
+  readonly onArtifactMutated?: (event: ArtifactMutationEvent) => readonly string[]
   readonly getCheckpoint?: () => Readonly<Record<string, unknown>>
   readonly events?: BoardEventsLog
 }
@@ -253,8 +254,9 @@ export class BoardStageStore {
       },
       ...(checkpoint !== undefined ? { checkpoint } : {}),
     })
+    let invalidatedTaskIds: readonly string[] | undefined
     if (existingIndex >= 0) {
-      o.onArtifactMutated?.({
+      invalidatedTaskIds = o.onArtifactMutated?.({
         kind: 'upserted',
         artifactId: saved.id,
         generationId: saved.generationId,
@@ -264,7 +266,11 @@ export class BoardStageStore {
     }
     const snapshot = this.snapshot()
     o.onStage(snapshot)
-    return { artifact: saved, snapshot }
+    return {
+      artifact: saved,
+      snapshot,
+      ...(invalidatedTaskIds?.length ? { invalidatedTaskIds } : {}),
+    }
   }
 
   promoteExplicit(dedupeKey: string): boolean {
