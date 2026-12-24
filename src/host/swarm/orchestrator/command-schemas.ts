@@ -115,6 +115,8 @@ export function validateBatchAddArgs(
   return null
 }
 
+const memberReference = str.max(128).optional()
+
 export const SwarmAddArgsSchema = z
   .object({
     name: str,
@@ -122,6 +124,8 @@ export const SwarmAddArgsSchema = z
     role: z.enum(SWARM_ADDABLE_ROLES).optional(),
     n: optionalPositiveInt,
     tasks: optionalTaskList,
+    thread_id: memberReference,
+    task_id: memberReference,
     workspace: z.preprocess(
       (value) => (value == null || value === '' ? undefined : value),
       z.enum(SWARM_WORKSPACE_MODES).optional(),

@@ -55,6 +55,8 @@ export const SwarmMemberViewSchema: z.ZodType<SwarmMemberView> = z
     public_role: z.enum(['coordinator', 'worker', 'verifier', 'monitor', 'narrator']).optional(),
     confinement: z.enum(['verified', 'unverified']).optional(),
     legacy_role_origin: z.literal('verifier').optional(),
+    thread_id: str.optional(),
+    task_id: str.optional(),
     retired: bool.optional(),
   })
   .transform((value) => omitUndefined<SwarmMemberView>(value))

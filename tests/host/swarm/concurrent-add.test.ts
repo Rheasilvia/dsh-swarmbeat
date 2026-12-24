@@ -157,6 +157,37 @@ it('publishes the cold brief once before a host starts the first turn during cre
   expect(swarm.board.head).toBe(1)
 })
 
+it('isolates initial references across cold activation, failed forks, retries and competing adds', async () => {
+  const { swarm, adapter, add } = setup()
+  const create = adapter.createMember.bind(adapter)
+  vi.spyOn(swarm.adapter, 'createMember').mockImplementationOnce(async (spec) => {
+    await spec.beforeActivate?.()
+    expect(swarm.board.member('author')).toMatchObject({ task_id: 'source' })
+    return create(spec)
+  })
+  expect(await add('coordinator', 'author', { task_id: 'source' })).toMatchObject({ ok: true })
+  swarm.onTurnStart('author')
+  adapter.recordCompletedTurn('author', [{ role: 'assistant', content: 'ready' }])
+  vi.spyOn(swarm.adapter, 'deliverTurn').mockRejectedValueOnce(new Error('offline'))
+  expect(await add('coordinator', 'helper', { fork: 'author', task_id: 'failed' })).toMatchObject({
+    ok: false,
+  })
+  expect(swarm.board.member('helper')).toBeNull()
+  expect(await add('coordinator', 'helper', { fork: 'author', thread_id: 'retry' })).toMatchObject({
+    ok: true,
+  })
+  expect(swarm.board.member('helper')).not.toHaveProperty('task_id')
+  const [first, second] = await Promise.all(
+    ['x', 'y'].map((task_id) => add('coordinator', 'same', { task_id })),
+  )
+  expect([first, second].filter((result) => result?.['ok'])).toHaveLength(1)
+  expect(swarm.board.member('same')?.task_id).toBe(first?.['ok'] ? 'x' : 'y')
+  expect(swarm.board.projectionSummary().members.find((m) => m.name === 'helper')).toMatchObject({
+    thread_id: 'retry',
+  })
+  expect(swarm.board.tasksSnapshot().tasks).toEqual([])
+})
+
 it('does not acknowledge a pending mention when the worker posts a progress update', async () => {
   const { swarm, add } = setup()
   expect(await add('coordinator', 'alpha')).toMatchObject({ ok: true })

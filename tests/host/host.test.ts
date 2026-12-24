@@ -956,7 +956,9 @@ describe('host package', () => {
       unknown
     >
     expect(lockedStatusPayload['note']).toEqual(
-      expect.stringMatching(/remain locked.*planned.*add.*assign.*end this turn/i),
+      expect.stringMatching(
+        /not available until your next turn.*planned.*add.*assign.*end this turn/i,
+      ),
     )
 
     expect(addPayload['note']).toContain(lockedStatusPayload['note'])
@@ -977,6 +979,12 @@ describe('host package', () => {
     )
     expect(workerSwarm.parameters).not.toHaveProperty('properties.instruction')
     expect(swarmTool.parameters).toHaveProperty('properties.instruction')
+    for (const field of ['thread_id', 'task_id']) {
+      expect(swarmTool.parameters).toHaveProperty(
+        `properties.${field}.description`,
+        expect.stringMatching(/add.*reference/i),
+      )
+    }
     expect(swarmTool.parameters).toHaveProperty(
       'properties.action.description',
       expect.stringMatching(

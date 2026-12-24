@@ -1,6 +1,7 @@
 import type { AddMemberInput, AppendPostResult, Board } from '@host/board'
 import {
   getRoleCapabilities,
+  type MemberTaskReference,
   type SwarmMemberDuty,
   type SwarmMemberRecord,
   type SwarmMemberRole,
@@ -27,7 +28,7 @@ import { buildForkSourceSpec, refreshForkSourceSpec } from './fork-spec.ts'
 import type { PlannedMemberRequest } from './helpers.ts'
 import { allocateMemberWorkspaces, cleanupMemberWorkspaces } from './member-workspaces.ts'
 
-export type AddedMemberSummary = {
+export type AddedMemberSummary = MemberTaskReference & {
   readonly name: string
   readonly conversation_id: string
   readonly fork_of: string | null
@@ -235,6 +236,7 @@ export async function spawnWorkerMember(input: SpawnWorkerInput): Promise<AddedM
       homeChannel: plan.homeChannel,
     })
     const pendingInput: AddMemberInput = {
+      ...plan.references,
       name: request.name,
       role,
       ...(input.duty !== undefined ? { duty: input.duty } : {}),
@@ -359,6 +361,7 @@ export async function spawnWorkerMember(input: SpawnWorkerInput): Promise<AddedM
       conversation_id: binding.conversationId,
       fork_of: plan.forkSource !== null ? plan.forkSource.name : null,
       brief_seq: posted.seq,
+      ...plan.references,
       workspace,
       ...(extraWorkspaces !== undefined ? { workspaces: extraWorkspaces } : {}),
     }

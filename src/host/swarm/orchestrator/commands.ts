@@ -370,9 +370,7 @@ export async function dispatchToolCommand(
     getRoleCapabilities(member).requiresBoardToolUnlock &&
     !member.boardToolsUnlocked
   ) {
-    throw new Error(
-      'post_message, read_board, swarm_wait and stage_artifact are not available until your next turn. Finish planned dispatches before ending this turn.',
-    )
+    throw new Error(DISPATCH_TURN_NOTE)
   }
   if (toolName === 'swarm') {
     const envelope = parseCommandArgs(SwarmActionEnvelopeSchema, rawArgs)

@@ -66,6 +66,7 @@ function isValidRuntimeMemberEntry(
   if (!isPlainObject(value)) return false
   return (
     checkOpt(value, ['status'], inSet(STATUS_SET)) &&
+    checkOpt(value, ['thread_id', 'task_id'], isStr) &&
     checkOpt(
       value,
       ['paused', 'finished', 'boardToolsUnlocked', 'board_tools_unlock_pending', 'retired'],

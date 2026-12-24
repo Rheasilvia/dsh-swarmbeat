@@ -80,7 +80,11 @@ function toStatusMemberRow(raw: unknown): StatusMemberRow | null {
     name,
     state,
     ...pickFields(raw, ['paused'], 'boolean'),
-    ...pickFields(raw, ['parked_on', 'last_post', 'node', 'last_seen'], 'string'),
+    ...pickFields(
+      raw,
+      ['parked_on', 'last_post', 'node', 'last_seen', 'thread_id', 'task_id'],
+      'string',
+    ),
     ...pickFields(raw, ['read', 'last_park_blocked_seq', 'unread'], 'number'),
     ...(pauseState !== undefined ? { pauseState } : {}),
     ...(channels !== undefined ? { channels } : {}),

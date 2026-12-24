@@ -1,6 +1,6 @@
-import type { MemberManualPauseState, SwarmStatusSnapshot } from '@shared'
+import type { MemberManualPauseState, MemberTaskReference, SwarmStatusSnapshot } from '@shared'
 
-export interface StatusMemberRow {
+export interface StatusMemberRow extends MemberTaskReference {
   readonly name: string
   readonly state: string
   readonly paused?: boolean
@@ -72,7 +72,12 @@ export function formatSwarmStatusMarkdown(
         : row.paused === true
           ? `${row.state}, paused`
           : row.state
-    lines.push(`- **@${row.name}** (${stateText}), last seen ${lastPost}`)
+    const { thread_id, task_id } = row
+    const refs =
+      thread_id !== undefined || task_id !== undefined
+        ? `, add refs ${JSON.stringify({ thread_id, task_id })}`
+        : ''
+    lines.push(`- **@${row.name}** (${stateText}), last seen ${lastPost}${refs}`)
   }
   if (options.channelsEnabled !== false) {
     const statusChannels = 'channels' in status ? status.channels : undefined

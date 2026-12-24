@@ -31,7 +31,7 @@ export {
 } from './options.ts'
 
 export const DISPATCH_TURN_NOTE =
-  'Board tools (read_board, post_message, swarm_wait, stage_artifact) remain locked until your next turn. Finish planned swarm calls (add, task assign or assign_reviewer), then end this turn with a brief reply. A post naming @coordinator wakes you.'
+  'post_message, read_board, swarm_wait and stage_artifact are not available until your next turn. Finish planned swarm calls (add, task assign or assign_reviewer), then end this turn with a brief reply. Workers wake you via @coordinator.'
 
 export interface PlannedMemberRequest {
   readonly name: string

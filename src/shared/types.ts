@@ -84,7 +84,12 @@ export interface NativeMembersFile {
   readonly members: Readonly<Record<string, NativeMemberRecord>>
 }
 
-export interface RuntimeMemberRecord {
+export interface MemberTaskReference {
+  readonly thread_id?: string
+  readonly task_id?: string
+}
+
+export interface RuntimeMemberRecord extends MemberTaskReference {
   readonly status: 'starting' | 'working' | 'waiting' | 'stopped'
   readonly paused: boolean
   readonly finished: boolean
@@ -234,7 +239,7 @@ export interface SwarmChannelInfo {
   readonly subscribers?: readonly string[]
 }
 
-export interface SwarmMemberView {
+export interface SwarmMemberView extends MemberTaskReference {
   readonly name: string
   readonly role: SwarmMemberRole
   readonly state: SwarmMemberState

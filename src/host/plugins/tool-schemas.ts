@@ -33,6 +33,9 @@ export function buildSwarmActionParameters(options: {
   readonly includeRetireAction?: boolean
   readonly includeMonitorAction?: boolean
 }) {
+  const addHint = options.actionNames.includes('add')
+    ? ' Optional add reference for the batch, no assignment.'
+    : ''
   return {
     action: strParam(
       options.isCoordinator
@@ -87,8 +90,8 @@ export function buildSwarmActionParameters(options: {
           task_op: strParam(
             'Structured task operation (list, get, set_goal, create_thread, update_thread, create, assign, assign_reviewer, move, reopen, update, submit, verdict).',
           ),
-          task_id: strParam('Task identifier (merged with payload.task_id if both given).'),
-          thread_id: strParam('Thread identifier (merged with payload.thread_id if both given).'),
+          task_id: strParam(`Task ID.${addHint}`),
+          thread_id: strParam(`Thread ID.${addHint}`),
           payload: strParam(
             'JSON object for task fields; top-level task_id, thread_id, submission_id, decision are merged and must not conflict.',
           ),

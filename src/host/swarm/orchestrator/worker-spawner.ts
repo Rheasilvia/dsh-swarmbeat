@@ -97,6 +97,10 @@ export class WorkerSpawner {
       )
       if (!confirmed.ok) return confirmed
       const plan: ValidatedAddPlan = {
+        references: {
+          ...(args.thread_id !== undefined ? { thread_id: args.thread_id } : {}),
+          ...(args.task_id !== undefined ? { task_id: args.task_id } : {}),
+        },
         requests: prepared.requests,
         identities: confirmed.identities,
         homeChannel: confirmed.homeChannel,

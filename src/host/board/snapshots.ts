@@ -30,6 +30,8 @@ import { decorateBoardMessage, messageConcernsMember } from './queries.ts'
 import { copyDefined } from './roster-hydration.ts'
 
 const MEMBER_VIEW_OPTIONAL_KEYS = [
+  'thread_id',
+  'task_id',
   'dsh_session_id',
   'duty',
   'public_role',

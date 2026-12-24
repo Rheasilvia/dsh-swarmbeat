@@ -102,25 +102,22 @@ export function copyDefined<T extends object, K extends keyof T>(
   return out
 }
 
-const RUNTIME_OPT_KEYS = [
+const CREATED_OPT_KEYS = [
+  'thread_id',
+  'task_id',
   'dsh_subagent_name',
   'dsh_session_id',
-  'dsh_last_turn_end',
   'duty',
   'public_role',
   'confinement',
   'legacy_role_origin',
-  'retired_at',
-  'retired_seq',
 ] as const
 
-const CREATED_OPT_KEYS = [
-  'dsh_subagent_name',
-  'dsh_session_id',
-  'duty',
-  'public_role',
-  'confinement',
-  'legacy_role_origin',
+const RUNTIME_OPT_KEYS = [
+  ...CREATED_OPT_KEYS,
+  'dsh_last_turn_end',
+  'retired_at',
+  'retired_seq',
 ] as const
 
 export function pickRuntimeMember(member: MutableMemberRecord): RuntimeMemberRecord {

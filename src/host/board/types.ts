@@ -10,6 +10,7 @@ import {
   type DeliveryOutcomeStatus,
   type MemberConfinementState,
   type MemberManualPause,
+  type MemberTaskReference,
   type RuntimeMemberRecord,
   type SwarmChannelInfo,
   type SwarmMemberDuty,
@@ -51,7 +52,7 @@ export interface BoardRosterOptions {
   readonly onChange: () => void
 }
 
-export interface AddMemberInput {
+export interface AddMemberInput extends MemberTaskReference {
   readonly name: string
   readonly role?: SwarmMemberRole
   readonly conversation_id?: string | null
@@ -84,7 +85,7 @@ export interface AddMemberInput {
   readonly legacy_role_origin?: 'verifier'
 }
 
-export interface MutableMemberRecord {
+export interface MutableMemberRecord extends MemberTaskReference {
   name: string
   role: SwarmMemberRole
   conversation_id: string | null

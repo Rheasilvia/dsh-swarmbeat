@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Board } from '@host/board'
+import { NATIVE_MEMBER_KEYS, SwarmMemberViewSchema } from '@shared'
 import { SwarmOrchestrator, type SwarmAgentAdapter } from '@host/swarm'
 import { ScriptedSwarmAdapter } from './swarm/scripted/adapter.ts'
 
@@ -48,6 +49,141 @@ afterEach(() => {
 })
 
 describe('Ticket 07 structured tasks, events log, and reviewer assignment', () => {
+  it('keeps add references across status, projection and restart without delegating ownership or review', async () => {
+    const { swarm, dir } = makeHarness()
+    const refs = { thread_id: 'report', task_id: 'page' }
+    try {
+      await callTask(swarm, 'coordinator', 'create_thread', { id: refs.thread_id, title: 'Market' })
+      await callTask(swarm, 'coordinator', 'create', {
+        id: refs.task_id,
+        thread_id: refs.thread_id,
+        title: 'Report',
+        review_policy: 'independent',
+      })
+      const original = swarm.board.tasksSnapshot()
+      for (const role of ['worker', 'verifier']) {
+        const name = `market-${role}`
+        await expect(
+          swarm.executeTool('coordinator', 'swarm', {
+            action: 'add',
+            name,
+            role,
+            brief: 'Inspect the report',
+            ...refs,
+          }),
+        ).resolves.toMatchObject({ ok: true, members: [{ name, ...refs }] })
+        const view = swarm.board.status().members.find((member) => member.name === name)
+        expect(SwarmMemberViewSchema.parse(view)).toMatchObject(refs)
+        expect(swarm.board.member(name)).toMatchObject(refs)
+      }
+      expect(swarm.board.tasksSnapshot()).toEqual({
+        ...original,
+        eventHead: original.eventHead + 2,
+      })
+      await expect(callTask(swarm, 'market-worker', 'submit', { task_id: 'page' })).rejects.toThrow(
+        /only task owner/,
+      )
+      await expect(
+        callTask(swarm, 'market-verifier', 'verdict', {
+          task_id: 'page',
+          submission_id: 'sub-1',
+          decision: 'accepted',
+          expected_revision: 1,
+          assignment_version: 1,
+          reason: 'check',
+        }),
+      ).rejects.toThrow(/not assigned verifier/)
+      const native = JSON.parse(readFileSync(join(dir, 'members.json'), 'utf8')) as {
+        members: Record<string, unknown>
+      }
+      expect(Object.keys(native.members['market-worker'] as object).sort()).toEqual(
+        [...NATIVE_MEMBER_KEYS].sort(),
+      )
+      expect(swarm.board.head).toBe(2)
+      const status = await swarm.executeTool('coordinator', 'swarm', { action: 'status' })
+      expect(status).toHaveProperty('text', expect.stringMatching(/market-worker.*report.*page/))
+      expect(swarm.board.member('coordinator')).not.toHaveProperty('task_id')
+    } finally {
+      swarm.close()
+    }
+    const restored = new Board({ dir, swarmId: 'tasks-test', readOnly: true })
+    try {
+      expect(restored.status().members.find((m) => m.name === 'market-worker')).toMatchObject(refs)
+      expect(restored.member('market-verifier')).toMatchObject(refs)
+      expect(restored.tasks.getTask('page')).toMatchObject({
+        owner: null,
+        reviewer_id: null,
+        brief_seq: null,
+      })
+    } finally {
+      restored.close()
+    }
+  })
+
+  it('keeps optional references distinct from slice targets, task state and helper authority', async () => {
+    const { swarm } = makeHarness()
+    try {
+      const add = (name: string, options: Record<string, unknown>, caller = 'coordinator') =>
+        swarm.executeTool(caller, 'swarm', {
+          action: 'add',
+          name,
+          brief: 'Examine sources',
+          ...options,
+        })
+      await expect(add('plain', {})).resolves.toMatchObject({ ok: true })
+      expect(swarm.board.member('plain')).not.toHaveProperty('task_id')
+      await expect(
+        add('read', { thread_id: 'ideas', tasks: ['one', 'two'] }),
+      ).resolves.toMatchObject({
+        ok: true,
+        members: [
+          { name: 'read-1', thread_id: 'ideas' },
+          { name: 'read-2', thread_id: 'ideas' },
+        ],
+      })
+      expect(swarm.board.posts().map((p) => p.text)).toEqual([
+        '@plain Examine sources',
+        '@read-1 Examine sources\n\nAssigned slice: one',
+        '@read-2 Examine sources\n\nAssigned slice: two',
+      ])
+      await expect(add('helper', { task_id: 'unresolved' }, 'plain')).resolves.toMatchObject({
+        ok: true,
+        members: [{ name: 'helper', task_id: 'unresolved' }],
+      })
+      expect(swarm.board.member('helper')).not.toHaveProperty('thread_id')
+      expect(swarm.board.tasksSnapshot()).toMatchObject({ threads: [], tasks: [] })
+      await expect(
+        callTask(swarm, 'helper', 'create_thread', { title: 'Unauthorized' }),
+      ).rejects.toThrow(/coordinator/)
+      for (const invalid of [
+        { task_id: 123 },
+        { thread_id: 'x'.repeat(129) },
+        { task_id: 'x'.repeat(129) },
+      ]) {
+        await expect(add('invalid', invalid)).resolves.toMatchObject({
+          ok: false,
+          code: 'invalid_request',
+        })
+      }
+      expect(swarm.board.member('invalid')).toBeNull()
+      expect(swarm.board.head).toBe(4)
+      await callTask(swarm, 'coordinator', 'create_thread', { id: 'ideas', title: 'Ideas' })
+      await callTask(swarm, 'coordinator', 'create', {
+        thread_id: 'ideas',
+        id: 'unresolved',
+        title: 'Revisit',
+        owner: 'plain',
+      })
+      expect(swarm.board.member('helper')?.task_id).toBe('unresolved')
+      await expect(
+        callTask(swarm, 'helper', 'update', { task_id: 'unresolved', state: 'done' }),
+      ).rejects.toThrow(/only owner @plain/)
+      expect(swarm.board.tasks.getTask('unresolved')?.owner).toBe('plain')
+    } finally {
+      swarm.close()
+    }
+  })
+
   it('plans and delegates to two authors and a verifier before the board unlocks, without repeating briefs', async () => {
     const { swarm } = makeHarness()
     try {
@@ -78,7 +214,8 @@ describe('Ticket 07 structured tasks, events log, and reviewer assignment', () =
           brief: `${name} on ${id}`,
           role: reviewer ? 'verifier' : 'worker',
         })
-        expect(result).toMatchObject({ ok: true, note: expect.stringContaining('planned') })
+        expect(result).toHaveProperty('ok', true)
+        expect(result).toHaveProperty('note', expect.stringContaining('planned'))
         if (reviewer) await plan('assign_reviewer', { task_id: id, reviewer_id: name })
         else await plan('assign', { task_id: id, owner: name })
       }
@@ -102,7 +239,7 @@ describe('Ticket 07 structured tasks, events log, and reviewer assignment', () =
       swarm.onTurnStart('coordinator')
       await expect(
         swarm.executeTool('coordinator', 'read_board', { since: 0 }),
-      ).resolves.toMatchObject({ messages: expect.any(Array) })
+      ).resolves.toHaveProperty('messages.length', 3)
     } finally {
       swarm.close()
     }

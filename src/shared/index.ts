@@ -141,6 +141,7 @@ export type {
   PostDeliveryDetail,
   RecipientDeliveryReceipt,
   RecipientReadStatus,
+  MemberTaskReference,
   RuntimeMemberRecord,
   RuntimeStateFile,
   StageArtifactKind,

@@ -6,6 +6,7 @@ import {
   isValidMemberName,
   resolvePublicRole,
   resolveRequestedAddIdentity,
+  type MemberTaskReference,
   type ResolvedAddIdentity,
   type SwarmAddErrorCode,
   type SwarmMemberRecord,
@@ -27,6 +28,7 @@ export type SwarmAddFailure = {
 }
 
 export interface ValidatedAddPlan {
+  readonly references: MemberTaskReference
   readonly requests: readonly PlannedMemberRequest[]
   readonly identities: ReadonlyMap<string, ResolvedAddIdentity>
   readonly homeChannel: string

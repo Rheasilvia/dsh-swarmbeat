@@ -152,7 +152,11 @@ describe('assembleSystemPrompt', () => {
   it.each(['base', 'coordination'] as const)(
     'frames the outcome and delegates as soon as work is clear in %s',
     (variant) => {
-      const { fullText } = assembleSystemPrompt({ role: 'coordinator', name: 'coordinator', variant })
+      const { fullText } = assembleSystemPrompt({
+        role: 'coordinator',
+        name: 'coordinator',
+        variant,
+      })
 
       expect(fullText).toMatch(/outcome, constraints and acceptance checks/i)
       expect(fullText).toMatch(/cause or fix.*hypothesis.*counterexample/i)
@@ -174,18 +178,23 @@ describe('assembleSystemPrompt', () => {
   it.each(SWARM_PROMPT_VARIANTS)(
     'models tracked work before dispatch and binds existing members without a second brief in %s',
     (variant) => {
-      const { fullText } = assembleSystemPrompt({ role: 'coordinator', name: 'coordinator', variant })
+      const { fullText } = assembleSystemPrompt({
+        role: 'coordinator',
+        name: 'coordinator',
+        variant,
+      })
 
       expect(fullText).toMatch(/task_op:"set_goal".*create_thread.*create` per task.*thread_id/i)
       expect(fullText).toMatch(/review_policy.*independent.*preflight checks can skip tracking/i)
       expect(fullText).toMatch(/action:"add".*tasks.*slice descriptions.*off-limits paths/i)
       expect(fullText.indexOf('`create_thread`')).toBeLessThan(fullText.indexOf('action:"add"'))
+      expect(fullText).toMatch(/optional `thread_id` and `task_id`.*references.*batch/i)
       expect(fullText).toMatch(/members exist.*`assign`.*owner.*omit `brief` after `add`/i)
       expect(fullText).toMatch(/assign_reviewer.*reviewer_id.*before submission/i)
       expect(fullText).toMatch(/verifier alone grants no review authority/i)
       expect(fullText).toMatch(/skipped tests.*weakened assertions.*catches the original failure/i)
       expect(fullText).toMatch(/independent review.*accepted verdict.*final submission/i)
-      expect(fullText).not.toMatch(/action:"add"[^}]*\b(?:task_id|thread_id)\b/i)
+      expect(fullText).toMatch(/current owners and reviewers.*get.*list.*references may be stale/i)
     },
   )
 
