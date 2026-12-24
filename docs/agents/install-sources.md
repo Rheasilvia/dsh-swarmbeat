@@ -2,7 +2,7 @@
 
 For a released version, download the prebuilt `.tgz` and its `.sha256` from [SwarmBeat releases](https://github.com/Rheasilvia/dsh-swarmbeat/releases). Verify the checksum as described in the [installation guide](../../README.md) and use that archive for the binary tests. GitHub’s automatic source archives omit `lib/`.
 
-Use a trusted SwarmBeat checkout on Linux with Git, Node 24.24.0, pnpm 12.29.0 and an executable npm installation of `@deepseek-ai/dsh@0.3.0-rc.4` on PATH. Set `DSH_BIN` to an absolute CLI path to select a different installation. To repeat the test with the package manager version used by this Desktop release, put pnpm 11.28.5 first on PATH and reuse the same tarball.
+Use a trusted SwarmBeat checkout on Linux with Git, Node 24.24.0, pnpm 12.29.0 and an executable npm installation of `@deepseek-ai/dsh@0.3.0-rc.5` on PATH. Set `DSH_BIN` to an absolute CLI path to select a different installation. To repeat the test with the package manager version used by this Desktop release, put pnpm 11.28.5 first on PATH and reuse the same tarball.
 
 ```sh
 pnpm install --frozen-lockfile --ignore-scripts
@@ -12,7 +12,7 @@ pnpm pack --ignore-scripts --pack-destination "$pack_dir"
 DSH_REPO_DIR=../deepseek-harness node scripts/test-install-sources.ts "$pack_dir"/*.tgz
 ```
 
-`DSH_REPO_DIR` points to a **built** DSH checkout. The test invokes its `apps/cli/lib/bin.js` in an isolated working directory. Leaving the variable unset skips this extra source-host check. To reproduce the baseline without writing to an adjacent repository, clone its `dsh-v0.3.0-rc.4` tag into a temporary directory with `git clone --local --no-hardlinks --single-branch --branch dsh-v0.3.0-rc.4`. In the copy, use pnpm 11.28.5 to run `pnpm install --frozen-lockfile --ignore-scripts` and `pnpm run build:artifacts`.
+`DSH_REPO_DIR` points to a **built** DSH checkout. The test invokes its `apps/cli/lib/bin.js` in an isolated working directory. Leaving the variable unset skips this extra source-host check. To reproduce the baseline without writing to an adjacent repository, clone its `dsh-v0.3.0-rc.5` tag into a temporary directory with `git clone --local --no-hardlinks --single-branch --branch dsh-v0.3.0-rc.5`. In the copy, use pnpm 11.28.5 to run `pnpm install --frozen-lockfile --ignore-scripts` and `pnpm run build:artifacts`.
 
 The test uses `dsh plugin --profile web add` in a new temporary home for each row. It prints the Git commit and archive SHA-256. Run against a clean commit when collecting release evidence. The local registry and HTTP server bind to loopback. They serve the candidate archive, with synthetic registry metadata for the exact version. Dependencies can still download from npm. No model account or publication is needed.
 

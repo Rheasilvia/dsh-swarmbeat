@@ -30,7 +30,7 @@ const run = (mode: string, input = archive, ...flags: string[]) =>
   spawnSync(process.execPath, ['scripts/release.ts', input, mode, ...flags], { encoding: 'utf8' })
 
 const hostVersions = {
-  rc3: '0.3.0-rc.4',
+  rc3: '0.3.0-rc.5',
 } as const
 type HostKey = keyof typeof hostVersions
 
@@ -415,7 +415,7 @@ it('requires ordered steps, matching runtimes, service transitions, read-only tr
   for (const file of Object.keys(damaged)) expect(invalid.stderr).toContain(file + ' failed')
 })
 
-it('rejects compatibility reports with a stale rejected version, missing 0.3.0-rc.4 host or out-of-range peer', () => {
+it('rejects compatibility reports with a stale rejected version, missing 0.3.0-rc.5 host or out-of-range peer', () => {
   const cases: {
     name: string
     mutate: (report: {
@@ -431,7 +431,7 @@ it('rejects compatibility reports with a stale rejected version, missing 0.3.0-r
       mutate: (report) => {
         const rc3 = report.results[0]
         if (!rc3?.rejected[0]) throw new Error('Missing rejected fixture')
-        rc3.rejected[0].runtimeVersion = '0.3.0-rc.4'
+        rc3.rejected[0].runtimeVersion = '0.3.0-rc.5'
       },
     },
     {

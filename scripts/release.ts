@@ -85,7 +85,7 @@ function inventory(archive: string) {
 }
 
 const versions = {
-  rc3: '0.3.0-rc.4',
+  rc3: '0.3.0-rc.5',
 }
 const expectedRejected = ['0.2.2-rc.5', '0.4.0-rc.1']
 

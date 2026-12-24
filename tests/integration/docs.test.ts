@@ -51,7 +51,7 @@ it('presents official release copy without prerelease labels, stale 3-host claim
     expect(guide).not.toContain('all three versions')
     expect(guide).not.toContain('仅 `0.3.0-alpha.1`')
     expect(guide).not.toContain('only on `0.3.0-alpha.1`')
-    expect(guide).toMatch(/sdk-preset[\s\S]{0,80}0\.3\.0-rc\.4/)
+    expect(guide).toMatch(/sdk-preset[\s\S]{0,80}0\.3\.0-rc\.5/)
   }
   for (const [file, url] of [
     ['docs/DETAIL.md', 'https://github.com/Rheasilvia/dsh-swarmbeat#readme'],
