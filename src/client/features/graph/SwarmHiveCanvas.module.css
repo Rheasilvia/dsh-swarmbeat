@@ -38,9 +38,10 @@
   fill: color-mix(in srgb, var(--hive-tint, transparent) 9%, var(--swarm-surface-2));
   stroke: var(--swarm-border-2);
   stroke-width: 2;
-  transition-property: stroke, fill, filter;
-  transition-duration: 140ms;
-  transition-timing-function: ease;
+  transition:
+    stroke 140ms ease,
+    fill 140ms ease,
+    filter 140ms ease;
 }
 
 .hexTile[data-state='done'],

@@ -85,7 +85,7 @@ function inventory(archive: string) {
 }
 
 const versions = {
-  rc3: '0.3.0-rc.4',
+  rc3: '0.3.0-rc.5',
 }
 const expectedRejected = ['0.2.2-rc.5', '0.4.0-rc.1']
 
@@ -235,7 +235,17 @@ function verifyEvidence(
             .parse(raw)
           assert.deepEqual(
             routes.sort(),
-            ['events', 'graph', 'messages', 'snapshot', 'stage', 'stage/content', 'view'].map(
+            [
+              'events',
+              'graph',
+              'history',
+              'messages',
+              'snapshot',
+              'stage',
+              'stage/content',
+              'tasks',
+              'view',
+            ].map(
               (route) =>
                 'GET /api/agy-swarm/' + route + (route === 'stage/content' ? ' 206' : ' 200'),
             ),

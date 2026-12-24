@@ -35,7 +35,7 @@ export type PlaygroundPreferencesStore = VersionedStorageStore<PlaygroundPrefere
 const PlaygroundPreferencesSchema: z.ZodType<PlaygroundPreferences> = z.object({
   theme: z.enum(['light', 'dark']).nullable(),
   locale: z.enum(['en', 'zh']),
-  scenario: z.enum(['default', 'fork', 'quota', 'stall', 'atelier']),
+  scenario: z.enum(['default', 'fork', 'quota', 'stall', 'atelier', 'plan-c']),
   overviewMode: z.enum(['live', 'stale', 'empty', 'error']),
   syncMode: z.enum(['ready', 'loading', 'error', 'reconnecting', 'degraded']),
   boardTab: z.enum(SWARM_BOARD_VIEW_TABS),

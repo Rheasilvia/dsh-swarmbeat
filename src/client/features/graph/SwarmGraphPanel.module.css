@@ -136,7 +136,7 @@
   height: 14px;
   border-radius: 999px;
   background: var(--swarm-track-bg);
-  transition: background-color 140ms ease;
+  transition: background-color 140ms ease-out;
 }
 
 .switchBtn[aria-checked='true'] .switchTrack {
@@ -151,7 +151,7 @@
   height: 10px;
   border-radius: 50%;
   background: var(--swarm-on-color);
-  transition: transform 140ms ease;
+  transition: transform 140ms ease-out;
 }
 
 .switchBtn[aria-checked='true'] .switchThumb {
@@ -198,6 +198,24 @@
 
 .previewEmpty {
   color: var(--swarm-label-3);
+}
+
+.cutInline {
+  gap: 5px;
+  font-size: 11px;
+}
+
+.cutSeq {
+  font-weight: 600;
+  color: var(--swarm-label-2);
+}
+
+.cutWarn {
+  padding: 1px 6px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--swarm-warn-label);
+  background: var(--swarm-warn-bg);
 }
 
 @container (max-width: 310px) {

@@ -43,52 +43,60 @@ export interface PendingMemberSetup {
   readonly initialTurnViaSubagent?: boolean
 }
 
+function drainDisposers(list: Array<() => void>): void {
+  for (const dispose of list.splice(0)) {
+    try {
+      dispose()
+    } catch {
+      continue
+    }
+  }
+}
+
 export class DshSessionRegistry {
-  private readonly memberToSession = new Map<string, SessionId>()
-  private readonly sessionToMember = new Map<SessionId, string>()
-  private readonly allocatedSubagentNames = new Set<string>()
-  private readonly memberToSubagentName = new Map<string, string>()
-  private readonly pendingSetups = new Map<SessionId, PendingMemberSetup>()
-  private composedAgents = new WeakSet<Agent>()
-  private readonly childCleanups = new Map<string, () => Promise<void> | void>()
-  private readonly memberDisposers = new Map<string, Array<() => void>>()
-  private readonly timers = new Map<string, ReturnType<typeof setInterval>>()
-  private readonly disposers: Array<() => void> = []
+  readonly #byMember = new Map<string, SessionId>()
+  readonly #bySession = new Map<SessionId, string>()
+  readonly #alloc = new Set<string>()
+  readonly #subNames = new Map<string, string>()
+  readonly #pending = new Map<SessionId, PendingMemberSetup>()
+  #composed = new WeakSet<Agent>()
+  readonly #cleanups = new Map<string, () => Promise<void> | void>()
+  readonly #mDisposers = new Map<string, Array<() => void>>()
+  readonly #timers = new Map<string, ReturnType<typeof setInterval>>()
+  readonly #disposers: Array<() => void> = []
 
   allocateSubagentName(swarmName: string): string {
-    const normalized = normalizeDshSubagentName(swarmName, this.allocatedSubagentNames)
-    this.allocatedSubagentNames.add(normalized)
-    this.memberToSubagentName.set(swarmName.toLowerCase(), normalized)
+    const normalized = normalizeDshSubagentName(swarmName, this.#alloc)
+    this.#alloc.add(normalized)
+    this.#subNames.set(swarmName.toLowerCase(), normalized)
     return normalized
   }
 
   releaseSubagentName(memberName: string): void {
     const lower = memberName.toLowerCase()
-    const mapped = this.memberToSubagentName.get(lower)
+    const mapped = this.#subNames.get(lower)
     if (mapped !== undefined) {
-      this.allocatedSubagentNames.delete(mapped)
-      this.memberToSubagentName.delete(lower)
+      this.#alloc.delete(mapped)
+      this.#subNames.delete(lower)
     }
   }
 
   setPendingSetup(childId: SessionId, setup: PendingMemberSetup): void {
-    this.pendingSetups.set(childId, setup)
+    this.#pending.set(childId, setup)
   }
 
   consumePendingSetup(childId: SessionId): PendingMemberSetup | undefined {
-    const setup = this.pendingSetups.get(childId)
-    if (setup !== undefined) {
-      this.pendingSetups.delete(childId)
-    }
+    const setup = this.#pending.get(childId)
+    if (setup !== undefined) this.#pending.delete(childId)
     return setup
   }
 
-  private clearPendingSetupsForMember(memberName: string): readonly SessionId[] {
+  #clearPending(memberName: string): readonly SessionId[] {
     const lower = memberName.toLowerCase()
     const cleared: SessionId[] = []
-    for (const [childId, setup] of this.pendingSetups.entries()) {
+    for (const [childId, setup] of this.#pending.entries()) {
       if (setup.spec.name.toLowerCase() === lower) {
-        this.pendingSetups.delete(childId)
+        this.#pending.delete(childId)
         cleared.push(childId)
       }
     }
@@ -97,75 +105,67 @@ export class DshSessionRegistry {
 
   bindMemberSession(memberName: string, sessionId: SessionId): void {
     const lower = memberName.toLowerCase()
-    this.memberToSession.set(lower, sessionId)
-    this.sessionToMember.set(sessionId, lower)
+    this.#byMember.set(lower, sessionId)
+    this.#bySession.set(sessionId, lower)
   }
 
   sessionIdOf(memberName: string | null | undefined): SessionId | undefined {
-    if (memberName === null || memberName === undefined) return undefined
-    return this.memberToSession.get(memberName.toLowerCase())
+    return memberName != null ? this.#byMember.get(memberName.toLowerCase()) : undefined
   }
 
   hasComposed(agent: Agent): boolean {
-    return this.composedAgents.has(agent)
+    return this.#composed.has(agent)
   }
 
   markComposed(agent: Agent): void {
-    this.composedAgents.add(agent)
+    this.#composed.add(agent)
   }
 
   registerChildCleanup(memberName: string, cleanup: () => Promise<void> | void): void {
-    this.childCleanups.set(memberName.toLowerCase(), cleanup)
+    this.#cleanups.set(memberName.toLowerCase(), cleanup)
   }
 
   registerMemberDisposer(memberName: string, ...disposers: ReadonlyArray<() => void>): void {
     const lower = memberName.toLowerCase()
-    const existing = this.memberDisposers.get(lower) ?? []
+    const existing = this.#mDisposers.get(lower) ?? []
     existing.push(...disposers)
-    this.memberDisposers.set(lower, existing)
+    this.#mDisposers.set(lower, existing)
   }
 
   registerDisposer(...disposers: ReadonlyArray<() => void>): void {
-    this.disposers.push(...disposers)
+    this.#disposers.push(...disposers)
   }
 
   resolveAgentByName(ctx: Context, memberName: string | null | undefined): Agent | null {
     const sessionId = this.sessionIdOf(memberName)
-    if (sessionId === undefined) return null
-    const agents = lookupOptionalService(ctx, 'agents')
-    if (agents === undefined) return null
-    return agents.get(sessionId) ?? null
+    return sessionId !== undefined
+      ? (lookupOptionalService(ctx, 'agents')?.get(sessionId) ?? null)
+      : null
   }
 
   startMonitorTimer(name: string, intervalMs: number, onTick: () => void): void {
     const lower = name.toLowerCase()
-    if (this.timers.has(lower)) return
+    if (this.#timers.has(lower)) return
     const timer = setInterval(onTick, intervalMs)
-    if (typeof timer.unref === 'function') timer.unref()
-    this.timers.set(lower, timer)
+    timer.unref?.()
+    this.#timers.set(lower, timer)
   }
 
   stopMonitorTimer(name: string): void {
     const lower = name.toLowerCase()
-    const timer = this.timers.get(lower)
+    const timer = this.#timers.get(lower)
     if (timer !== undefined) {
       clearInterval(timer)
-      this.timers.delete(lower)
+      this.#timers.delete(lower)
     }
   }
 
   disposeMemberDisposers(memberName: string): void {
     const lower = memberName.toLowerCase()
-    const disposers = this.memberDisposers.get(lower)
+    const disposers = this.#mDisposers.get(lower)
     if (disposers === undefined) return
-    this.memberDisposers.delete(lower)
-    for (const dispose of disposers.splice(0)) {
-      try {
-        dispose()
-      } catch {
-        continue
-      }
-    }
+    this.#mDisposers.delete(lower)
+    drainDisposers(disposers)
   }
 
   async unbindAndStopMember(
@@ -175,23 +175,23 @@ export class DshSessionRegistry {
   ): Promise<void> {
     const lower = memberName.toLowerCase()
     this.stopMonitorTimer(lower)
-    this.clearPendingSetupsForMember(lower)
+    this.#clearPending(lower)
     const agent = this.resolveAgentByName(ctx, lower)
     if (agent !== null) {
-      this.composedAgents.delete(agent)
+      this.#composed.delete(agent)
       agent.cancel({ kind: 'user' })
       if (beforeDispose !== undefined) await beforeDispose(agent)
     }
     this.disposeMemberDisposers(lower)
-    const cleanup = this.childCleanups.get(lower)
+    const cleanup = this.#cleanups.get(lower)
     if (cleanup !== undefined) {
-      this.childCleanups.delete(lower)
+      this.#cleanups.delete(lower)
       await Promise.resolve(cleanup()).catch(() => undefined)
     }
-    const sessionId = this.memberToSession.get(lower)
+    const sessionId = this.#byMember.get(lower)
     if (sessionId !== undefined) {
-      this.sessionToMember.delete(sessionId)
-      this.memberToSession.delete(lower)
+      this.#bySession.delete(sessionId)
+      this.#byMember.delete(lower)
     }
   }
 
@@ -205,55 +205,31 @@ export class DshSessionRegistry {
   ): Promise<void> {
     const sessionIds = new Set<string>()
     const boundId = this.sessionIdOf(memberName)
-    if (boundId !== undefined) {
-      sessionIds.add(boundId)
-    }
+    if (boundId !== undefined) sessionIds.add(boundId)
     for (const extraId of options?.extraSessionIds ?? []) {
-      if (extraId !== undefined && extraId.length > 0) {
-        sessionIds.add(extraId)
-      }
+      if (extraId !== undefined && extraId.length > 0) sessionIds.add(extraId)
     }
-    for (const pendingId of this.clearPendingSetupsForMember(memberName)) {
-      sessionIds.add(pendingId)
-    }
+    for (const pendingId of this.#clearPending(memberName)) sessionIds.add(pendingId)
     await this.unbindAndStopMember(ctx, memberName).catch(() => undefined)
     this.releaseSubagentName(memberName)
-    for (const sessionId of sessionIds) {
-      options?.onChildUnregistered?.(sessionId)
-    }
+    for (const sessionId of sessionIds) options?.onChildUnregistered?.(sessionId)
   }
 
   disposeAll(): void {
-    for (const timer of this.timers.values()) {
-      clearInterval(timer)
-    }
-    this.timers.clear()
-    for (const disposers of this.memberDisposers.values()) {
-      for (const dispose of disposers.splice(0)) {
-        try {
-          dispose()
-        } catch {
-          continue
-        }
-      }
-    }
-    this.memberDisposers.clear()
-    for (const cleanup of this.childCleanups.values()) {
+    for (const timer of this.#timers.values()) clearInterval(timer)
+    this.#timers.clear()
+    for (const disposers of this.#mDisposers.values()) drainDisposers(disposers)
+    this.#mDisposers.clear()
+    for (const cleanup of this.#cleanups.values()) {
       void Promise.resolve(cleanup()).catch(() => undefined)
     }
-    this.childCleanups.clear()
-    for (const dispose of this.disposers.splice(0)) {
-      try {
-        dispose()
-      } catch {
-        continue
-      }
-    }
-    this.pendingSetups.clear()
-    this.memberToSession.clear()
-    this.sessionToMember.clear()
-    this.allocatedSubagentNames.clear()
-    this.memberToSubagentName.clear()
-    this.composedAgents = new WeakSet<Agent>()
+    this.#cleanups.clear()
+    drainDisposers(this.#disposers)
+    this.#pending.clear()
+    this.#byMember.clear()
+    this.#bySession.clear()
+    this.#alloc.clear()
+    this.#subNames.clear()
+    this.#composed = new WeakSet<Agent>()
   }
 }

@@ -30,6 +30,10 @@
   opacity: 0.72;
 }
 
+.memberRow[data-retired='true'] {
+  opacity: 0.68;
+}
+
 .memberPrimary {
   gap: 6px;
 }
@@ -46,9 +50,7 @@
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
-  transition-property: background-color;
-  transition-duration: 150ms;
-  transition-timing-function: ease-out;
+  transition: background-color 150ms ease-out;
 }
 
 .memberLink:hover {
@@ -62,12 +64,30 @@
 
 .rolePill,
 .statePill,
-.metaTag {
+.metaTag,
+.warnTag {
   padding: 2px 7px;
   font-size: 10.5px;
   font-weight: 600;
   background: var(--swarm-surface-platform);
   color: var(--swarm-label-2);
+}
+
+.warnTag {
+  background: var(--swarm-warn-bg);
+  color: var(--swarm-warn-label);
+}
+
+.unverifiedNotice {
+  margin: 0;
+  padding: 5px 8px;
+  border-radius: var(--swarm-radius-sm);
+  border: 0.5px solid color-mix(in srgb, var(--swarm-warn) 40%, transparent);
+  background: var(--swarm-warn-bg);
+  color: var(--swarm-warn-label);
+  font-size: 11px;
+  font-weight: 500;
+  text-wrap: pretty;
 }
 
 .statePill[data-state='done'],
@@ -85,11 +105,17 @@
 .statePill[data-state='paused'],
 .statePill[data-state='stopping'],
 .statePill[data-state='unconfirmed'] {
-  background: color-mix(in srgb, var(--swarm-warn) 16%, transparent);
+  background: var(--swarm-warn-bg);
   color: var(--swarm-warn-label);
 }
 
+.statePill[data-state='failed'] {
+  background: var(--swarm-error-bg);
+  color: var(--swarm-error);
+}
+
 .statePill[data-state='killed'],
+.statePill[data-state='retired'],
 .statePill[data-state='stopped'] {
   background: var(--swarm-surface-platform);
   color: var(--swarm-label-3);

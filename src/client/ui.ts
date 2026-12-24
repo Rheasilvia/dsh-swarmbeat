@@ -27,6 +27,7 @@ export {
   type TokenUsageBuckets,
 } from './domain/token-usage.ts'
 export { SwarmGraphPanel } from './features/graph/SwarmGraphPanel.tsx'
+export { deriveHiveSummary } from './features/graph/hive.ts'
 export { SwarmCommandCard, SwarmToolCard } from './features/chat/SwarmChatCards.tsx'
 export { SwarmCommandPill } from './features/chat/SwarmCommandPill.tsx'
 export { SwarmLegacyWakeBubble } from './features/chat/SwarmLegacyWakeBubble.tsx'

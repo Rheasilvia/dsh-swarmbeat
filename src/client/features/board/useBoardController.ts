@@ -7,7 +7,7 @@ import {
   useRef,
   useState,
 } from 'react'
-import type { SwarmMemberView } from '@shared'
+import type { BoardSearchDirection, SwarmMemberView } from '@shared'
 import type { SessionTokenUsageSnapshot } from '@client/domain/token-usage'
 import type { BoardSyncState, BoardTabRequest, SwarmBoardViewTab } from '@client/state/board-sync'
 import {
@@ -57,6 +57,7 @@ export interface BoardControllerResult {
   readonly stageHost: StageHostMode
   readonly selectTab: (tab: SwarmBoardViewTab) => void
   readonly filterAgent: (agent: string) => void
+  readonly focusThread: (threadId: string) => void
   readonly state: BoardViewState
   readonly actions: BoardViewActions
 }
@@ -217,6 +218,9 @@ export function useBoardController({
         dispatch({ type: 'setChannelFilter', channel }),
       toggleQuickFilter: (quick: BoardQuickFilter) =>
         dispatch({ type: 'toggleQuickFilter', quick }),
+      setMemberDirection: (direction: BoardSearchDirection) =>
+        dispatch({ type: 'setMemberDirection', direction }),
+      setThreadFilter: (threadId: string | null) => dispatch({ type: 'setThreadFilter', threadId }),
       setSearchQuery: (query: string) => dispatch({ type: 'setSearchQuery', query }),
       toggleExpandedSeq: (seq: number) => dispatch({ type: 'toggleExpandedSeq', seq }),
       toggleMilestonesSection: () =>
@@ -251,6 +255,13 @@ export function useBoardController({
     },
     [selectTab],
   )
+  const focusThread = useCallback(
+    (threadId: string): void => {
+      dispatch({ type: 'focusThread', threadId })
+      selectTab('board')
+    },
+    [selectTab],
+  )
 
   const openStageArtifact = useCallback(
     (artifactId: string): void => {
@@ -280,7 +291,7 @@ export function useBoardController({
   )
   const knownSeqs = useMemo(() => new Set(messages.map((msg) => msg.seq)), [messages])
   const channels = useMemo(() => deriveBoardChannels(snapshot, messages), [messages, snapshot])
-  const authors = useMemo(() => deriveBoardAuthors(messages), [messages])
+  const authors = useMemo(() => deriveBoardAuthors(messages, snapshot), [messages, snapshot])
   const membersByLowerName = useMemo(
     () => new Map(snapshot.members.map((member) => [member.name.toLowerCase(), member])),
     [snapshot.members],
@@ -306,8 +317,6 @@ export function useBoardController({
   }, [hasCheckpointPosts, viewState.quickFilter.kind])
 
   const resolvedMilestones = resolveMilestonesForSwarm(viewState, syncState.swarmId)
-  const follow = prefs.board.follow
-
   const state = useMemo<BoardViewState>(
     () => ({
       snapshot,
@@ -322,8 +331,10 @@ export function useBoardController({
       latestPostByAgent,
       channelFilter: viewState.channelFilter,
       quickFilter: effectiveQuickFilter,
+      threadFilter: viewState.threadFilter,
+      memberDirection: viewState.memberDirection,
       searchQuery: viewState.searchQuery,
-      follow,
+      follow: prefs.board.follow,
       highlightedSeq: viewState.highlightedSeq,
       expandedSeqs: viewState.expandedSeqs,
       milestonesSectionCollapsed: resolvedMilestones.sectionCollapsed,
@@ -337,23 +348,17 @@ export function useBoardController({
       authors,
       channels,
       effectiveQuickFilter,
-      follow,
       knownSeqs,
       latestPostByAgent,
       messages,
       overview,
-      resolvedMilestones.expandedIds,
-      resolvedMilestones.sectionCollapsed,
+      prefs.board.follow,
+      resolvedMilestones,
       sessionUsage,
       snapshot,
       stage,
       stageSelection,
-      viewState.channelFilter,
-      viewState.expandedSeqs,
-      viewState.highlightedSeq,
-      viewState.searchQuery,
-      viewState.stageBrowserOpenRequestNonce,
-      viewState.stageBrowserOverride,
+      viewState,
     ],
   )
 
@@ -361,6 +366,7 @@ export function useBoardController({
     () => ({
       ...boardFilters,
       toggleFollow,
+      focusThread,
       jumpSeq,
       getInitialScrollOffset,
       setScrollOffset,
@@ -374,6 +380,7 @@ export function useBoardController({
     }),
     [
       boardFilters,
+      focusThread,
       getInitialScrollOffset,
       jumpSeq,
       onOpenWorkerChat,
@@ -388,5 +395,5 @@ export function useBoardController({
     ],
   )
 
-  return { activeTab, stageHost, selectTab, filterAgent, state, actions }
+  return { activeTab, stageHost, selectTab, filterAgent, focusThread, state, actions }
 }

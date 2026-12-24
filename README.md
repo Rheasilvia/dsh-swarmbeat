@@ -22,6 +22,7 @@ Give SwarmBeat a goal with `/swarmit` in [DeepSeek Harness](https://github.com/d
 - Client `fetch` + `ReadableStream` SSE transport replaces native `EventSource` with a `60s` byte watchdog, `15s` per-request HTTP timeout, jittered backoff (`500ms`→`15s`) honoring `Retry-After`, terminal `401`/`403`/initial-`404` pause, `document.baseURI` subpath resolution, and `full_load_error`/`catch_up_error`/`page_error` state-machine fixes.
 - Origin HTTP/1.1 connection-pool containment adds cross-tab `BroadcastChannel` leader-follower sharing, `4s` linger reuse, **Settled Swarm** zero-SSE with automatic **Reopen** upgrade, passive DSH `ctx.connection` observation (offline/sleep/generation-advance recovery without calling `reconnect()`), HTML sibling (`24 → 3`) and projection (`2`) concurrency caps, two-wave initial load, and a `2s` transient reconnect banner grace window.
 - Non-blocking async Host I/O covers `share`/`branch` workspace copy/git/delete and **Stage** baseline directory scans, paired with active SSE teardown on `Board.close()` and route disposal, microtask `onChange` coalescing, and single-persist `BoardRoster.markReadAndSeen`.
+- Reliability & governance (Plan C, [ADR-0032](docs/adr/0032-plan-c-reliability-tasks-and-explicit-roles.md)): strict metadata validation preserving damaged originals with HTTP `503` diagnostics, torn-log quarantine and missing-seq cursor caps, canonical single-writer lease, scoped `request_id` post idempotency preserving first-attempt warnings, per-recipient delivery receipts (`GET /api/agy-swarm/messages/delivery`), post-time directional `read_board` filtering, explicit 5 public roles on 4 native wire roles with Verifier read-only confinement and custom narrator feedback handles (`@<narrator-name> user feedback:`), Host-tracked tasks (`GET /api/agy-swarm/tasks`) driving both **Overview** and live **Hive** with unified top-level/`payload` generation-bound single terminal verdicts, 3-mode stall monitoring (`off` / `passive` default / single-target `active`), graceful member retirement (`swarm{action:"retire"}`, blocking unmerged commits/stashes), and paginated checkpointed historical cut replay (`GET /api/agy-swarm/history`).
 
 </details>
 
@@ -86,18 +87,18 @@ Older release notes and full screenshots live in [Release history](docs/releases
 
 ## Choose your DSH version
 
-Use the DSH version bundled with Desktop, or check `dsh --version` for Web. SwarmBeat declares compatibility across `^0.3.0-rc.1`. Start with `0.3.0-rc.4`.
+Use the DSH version bundled with Desktop, or check `dsh --version` for Web. SwarmBeat declares compatibility across `^0.3.0-rc.1`. Start with `0.3.0-rc.5`.
 
 | DSH          | Web    | Desktop app tested | Where to see workers                  |
 | ------------ | ------ | ------------------ | ------------------------------------- |
-| `0.3.0-rc.4` | Passed | 0.3.0-rc.4         | Session panel → individual activities |
+| `0.3.0-rc.5` | Passed | 0.3.0-rc.5         | Session panel → individual activities |
 
 <details>
 <summary>Test coverage and non-GUI profiles (6)</summary>
 
 The Linux x64 development runs covered collaboration, restart, reopen, and removal with a local scripted model. Desktop used source-built Electron apps. See the [release notes](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.2.3) for the downloadable archive's macOS, Windows, and Linux results. Desktop tests cover development builds only.
 
-`headless`, `acp`, `sdk`, `sdk-minimal`, `sdk-preset`, and a custom base profile passed installation, core loading, and removal on `0.3.0-rc.4` (6 non-GUI runs on the verified anchor host). These checks leave collaboration idle. A text channel may send `/swarmit` straight to the model. [View the service matrix](docs/profile-matrix.md).
+`headless`, `acp`, `sdk`, `sdk-minimal`, `sdk-preset`, and a custom base profile passed installation, core loading, and removal on `0.3.0-rc.5` (6 non-GUI runs on the verified anchor host). These checks leave collaboration idle. A text channel may send `/swarmit` straight to the model. [View the service matrix](docs/profile-matrix.md).
 
 </details>
 
@@ -126,7 +127,7 @@ Install directly in DSH Desktop or DSH Web (`dsh web`) without using a terminal:
 
 ### CLI (Web and Desktop)
 
-For Web CLI, stop any running server, put the matching DSH CLI (for example, `@deepseek-ai/dsh@0.3.0-rc.4`) and pnpm on your PATH, and keep the same `DSH_HOME` when restarting.
+For Web CLI, stop any running server, put the matching DSH CLI (for example, `@deepseek-ai/dsh@0.3.0-rc.5`) and pnpm on your PATH, and keep the same `DSH_HOME` when restarting.
 
 ```sh
 dsh --version
@@ -233,7 +234,7 @@ Run exact `/swarmit settings` in a root session (hint `[goal | settings]`, no tr
 ![In-chat settings popover routing, persistence, and two-tier effect](docs/images/settings-flow.svg)
 
 - **Save** writes atomically to `cordis.patch.yml` via `SettingsForms` (`autoGenerate: true`) and `ctx.configForms`; **Reset** then **Save** clears overrides, and CLI `--patch` overlays or concurrent edits are refused inline.
-- Shipped DSH `0.3.0-rc.4` **Plugins** pages do not yet render `autoGenerate` schema forms, so edit or reset options via `/swarmit settings` or `cordis.patch.yml` directly.
+- Shipped DSH `0.3.0-rc.5` **Plugins** pages do not yet render `autoGenerate` schema forms, so edit or reset options via `/swarmit settings` or `cordis.patch.yml` directly.
 
 </details>
 

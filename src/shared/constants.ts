@@ -8,6 +8,25 @@ export const SWARM_PROMPT_SUGGESTION_MAX_CHARS = 240
 export const SWARM_TOPIC_MAX_BYTES = 1024
 
 export const SWARM_MEMBER_ROLES = ['coordinator', 'worker', 'monitor', 'narrator'] as const
+export const SWARM_PUBLIC_ROLES = [
+  'coordinator',
+  'worker',
+  'verifier',
+  'monitor',
+  'narrator',
+] as const
+export const SWARM_ADDABLE_ROLES = ['worker', 'verifier', 'monitor', 'narrator'] as const
+export const SWARM_MEMBER_DUTIES = ['verifier'] as const
+export const SWARM_POST_KINDS = [
+  'update',
+  'brief',
+  'decision',
+  'review',
+  'blocker',
+  'done',
+  'stall',
+] as const
+export const SWARM_MONITOR_MODES = ['off', 'passive', 'active'] as const
 export const SWARM_MEMBER_STATES = ['working', 'waiting', 'stopped', 'killed'] as const
 export const SWARM_MEMBER_PHASES = [
   'starting',
@@ -93,6 +112,9 @@ export const SWARM_ACTION_NAMES = [
   'interrupt',
   'resume',
   'channel',
+  'task',
+  'monitor',
+  'retire',
 ] as const
 export const SWARM_CHANNEL_OPS = ['create', 'archive', 'subscribe', 'unsubscribe', 'list'] as const
 export const SWARM_ADD_ERROR_CODES = [

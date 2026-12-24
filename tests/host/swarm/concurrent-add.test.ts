@@ -157,6 +157,37 @@ it('publishes the cold brief once before a host starts the first turn during cre
   expect(swarm.board.head).toBe(1)
 })
 
+it('isolates initial references across cold activation, failed forks, retries and competing adds', async () => {
+  const { swarm, adapter, add } = setup()
+  const create = adapter.createMember.bind(adapter)
+  vi.spyOn(swarm.adapter, 'createMember').mockImplementationOnce(async (spec) => {
+    await spec.beforeActivate?.()
+    expect(swarm.board.member('author')).toMatchObject({ task_id: 'source' })
+    return create(spec)
+  })
+  expect(await add('coordinator', 'author', { task_id: 'source' })).toMatchObject({ ok: true })
+  swarm.onTurnStart('author')
+  adapter.recordCompletedTurn('author', [{ role: 'assistant', content: 'ready' }])
+  vi.spyOn(swarm.adapter, 'deliverTurn').mockRejectedValueOnce(new Error('offline'))
+  expect(await add('coordinator', 'helper', { fork: 'author', task_id: 'failed' })).toMatchObject({
+    ok: false,
+  })
+  expect(swarm.board.member('helper')).toBeNull()
+  expect(await add('coordinator', 'helper', { fork: 'author', thread_id: 'retry' })).toMatchObject({
+    ok: true,
+  })
+  expect(swarm.board.member('helper')).not.toHaveProperty('task_id')
+  const [first, second] = await Promise.all(
+    ['x', 'y'].map((task_id) => add('coordinator', 'same', { task_id })),
+  )
+  expect([first, second].filter((result) => result?.['ok'])).toHaveLength(1)
+  expect(swarm.board.member('same')?.task_id).toBe(first?.['ok'] ? 'x' : 'y')
+  expect(swarm.board.projectionSummary().members.find((m) => m.name === 'helper')).toMatchObject({
+    thread_id: 'retry',
+  })
+  expect(swarm.board.tasksSnapshot().tasks).toEqual([])
+})
+
 it('does not acknowledge a pending mention when the worker posts a progress update', async () => {
   const { swarm, add } = setup()
   expect(await add('coordinator', 'alpha')).toMatchObject({ ok: true })
@@ -356,15 +387,15 @@ it('points a sparse board read back to the first omitted mention without blockin
   expect(page.note).toBe(page.missed_note)
   expect(swarm.checkStop('alpha')).toMatchObject({
     allow: false,
-    unread: [{ seq: 3 }, { seq: 5 }],
+    unread: [{ seq: 5 }],
   })
 
   const jumpBlocked = await swarm.executeTool('alpha', 'read_board', { since: 4 })
   expect(jumpBlocked).toMatchObject({
     messages: [{ seq: 5 }, { seq: 6 }],
-    missed_note:
-      'Unread #3 calls on you and is not on this page; more after it may too. Read on from it with since=2 until you reach the head before you swarm_wait.',
+    missed_note: null,
   })
+  expect(swarm.checkStop('alpha')).toEqual({ allow: true })
   expect(swarm.board.member('alpha')?.last_read_seq).toBe(1)
 
   const rest = await swarm.executeTool('alpha', 'read_board', { since: 2 })

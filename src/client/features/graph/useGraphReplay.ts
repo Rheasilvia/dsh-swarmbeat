@@ -4,6 +4,7 @@ import type {
   SwarmGraphSnapshot,
   SwarmOverviewView,
   SwarmProjectionSnapshot,
+  TaskBoardSnapshot,
 } from '@shared'
 import { useResolvedUiPreferences } from '@client/hooks/useUiPreferences'
 import type { GraphUiPreferences, UiPreferencesStore } from '@client/state/preferences'
@@ -29,6 +30,7 @@ export interface UseGraphReplayOptions {
   readonly messages: readonly DecoratedBoardMessage[]
   readonly graph: SwarmGraphSnapshot
   readonly overview?: SwarmOverviewView | null
+  readonly tasks?: TaskBoardSnapshot | null | undefined
   readonly prefsStore?: UiPreferencesStore
 }
 
@@ -45,6 +47,8 @@ export interface UseGraphReplayResult {
   readonly selectedEdge: SelectedGraphEdgeKey | null
   readonly selectedGroupId: string | null
   readonly selectedGroupTitle: string | null
+  readonly selectedGroupThreadId: string | null
+  readonly selectedGroupSubtitle: string | null
   readonly previewPost: DecoratedBoardMessage | null
   readonly targetAgent: string | null
   readonly durationText: string
@@ -65,6 +69,7 @@ export function useGraphReplay({
   messages,
   graph,
   overview = null,
+  tasks = null,
   prefsStore,
 }: UseGraphReplayOptions): UseGraphReplayResult {
   const [replayState, dispatch] = useReducer(graphReplayReducer, INITIAL_REPLAY_STATE)
@@ -116,6 +121,7 @@ export function useGraphReplay({
         hideInactive: graphPrefs.hideInactive,
         expandAll: graphPrefs.expandAll,
         overview,
+        tasks,
       }),
     [
       effectiveCursor,
@@ -125,6 +131,7 @@ export function useGraphReplay({
       messages,
       overview,
       snapshot,
+      tasks,
     ],
   )
 
@@ -134,6 +141,8 @@ export function useGraphReplay({
   const activeGroup = graphPrefs.viewMode === 'hive' ? selectedGroup : null
   const selectedGroupId = activeGroup?.groupId ?? null
   const selectedGroupTitle = activeGroup?.title ?? null
+  const selectedGroupThreadId = activeGroup?.threadId ?? null
+  const selectedGroupSubtitle = activeGroup?.subtitle ?? null
 
   const previewPost = useMemo(() => {
     const visibleSlice = messages.slice(0, effectiveCursor)
@@ -157,6 +166,14 @@ export function useGraphReplay({
       }
     }
     if (activeGroup !== null) {
+      if (activeGroup.threadId !== undefined) {
+        for (let idx = visibleSlice.length - 1; idx >= 0; idx -= 1) {
+          const candidate = visibleSlice[idx]
+          if (candidate !== undefined && candidate.thread_id === activeGroup.threadId) {
+            return candidate
+          }
+        }
+      }
       const memberSet = new Set(activeGroup.memberIds.map((id) => id.toLowerCase()))
       for (let idx = visibleSlice.length - 1; idx >= 0; idx -= 1) {
         const candidate = visibleSlice[idx]
@@ -241,6 +258,8 @@ export function useGraphReplay({
     selectedEdge,
     selectedGroupId,
     selectedGroupTitle,
+    selectedGroupThreadId,
+    selectedGroupSubtitle,
     previewPost,
     targetAgent,
     durationText,

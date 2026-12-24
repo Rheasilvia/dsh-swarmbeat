@@ -31,9 +31,7 @@
   line-height: 1.4;
   text-align: left;
   cursor: pointer;
-  transition-property: color;
-  transition-duration: 120ms;
-  transition-timing-function: ease-out;
+  transition: color 120ms ease-out;
 }
 
 .usageTrigger:hover,
@@ -60,7 +58,7 @@
 }
 
 .partialBadge {
-  background: color-mix(in srgb, var(--swarm-warn) 16%, transparent);
+  background: var(--swarm-warn-bg);
   color: var(--swarm-warn-label);
 }
 

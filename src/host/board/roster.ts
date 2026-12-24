@@ -1,21 +1,28 @@
+import { dirname } from 'node:path'
 import {
   applyMemberLifecycleTransition,
-  parseCanonicalMemberRole,
   SWARM_TITLE_MAX_CHARS,
   SwarmPromptSuggestionViewSchema,
   type MemberLifecycleTransition,
   type MemberTransitionResult,
   type NativeMemberRecord,
   type NativeMembersFile,
-  type RuntimeMemberRecord,
   type RuntimeStateFile,
   type SwarmMemberRecord,
+  type SwarmMonitorMode,
   type SwarmPromptSuggestionView,
+  type SwarmStallAlert,
 } from '@shared'
 import { writeJsonAtomic } from '@host/platform'
-import { nowIso, readJson } from './fs-store.ts'
+import { nowIso } from './fs-store.ts'
+import { loadValidatedBoardMetadata } from './metadata-validation.ts'
 import { recoverRosterOnMount, type MountRecoveryReport } from './recovery.ts'
-import { hydrateMembersMap, pickNativeMember, pickRuntimeMember } from './roster-hydration.ts'
+import {
+  buildCreatedMemberRecord,
+  buildRuntimeStatePayload,
+  hydrateMembersMap,
+  pickNativeMember,
+} from './roster-hydration.ts'
 import {
   NATIVE_KEY_SET,
   type AddMemberInput,
@@ -33,110 +40,183 @@ export class BoardRoster {
   readonly membersMap = new Map<string, MutableMemberRecord>()
   readonly mountRecovery: MountRecoveryReport
 
-  private titleValue: string
-  private finishedFlag: boolean
-  private promptSuggestionValue: SwarmPromptSuggestionView | null
-  private readonly onChange: () => void
+  #titleVal: string
+  #done: boolean
+  #transition: RuntimeStateFile['lifecycle']
+  #suggestion: SwarmPromptSuggestionView | null
+  #monMode: SwarmMonitorMode | undefined
+  #monExplicit: boolean
+  #monMs: number | undefined
+  #stall: SwarmStallAlert | null
+  #monNote: string | null
+  readonly #opts: BoardRosterOptions
 
   constructor(options: BoardRosterOptions) {
+    this.#opts = options
     this.swarmId = options.swarmId
     this.workspaceRoot = options.workspaceRoot
     this.membersFile = options.membersFile
     this.runtimeFile = options.runtimeFile
-    this.onChange = options.onChange
 
-    const diskRoster = readJson<NativeMembersFile>(options.membersFile, { title: '', members: {} })
-    const diskRuntime = readJson<RuntimeStateFile>(options.runtimeFile, {
-      swarm_id: options.swarmId,
-      created_at: nowIso(),
-      finished: false,
-      members: {},
+    const metadata = loadValidatedBoardMetadata({
+      dir: dirname(options.membersFile),
+      membersFile: options.membersFile,
+      runtimeFile: options.runtimeFile,
+      swarmId: options.swarmId,
+      defaultCreatedAt: nowIso(),
     })
+    const diskRoster = metadata.roster
+    const diskRuntime = metadata.runtime
 
-    this.titleValue = diskRoster.title
+    this.#titleVal = diskRoster.title
     this.createdAt = diskRuntime.created_at
-    this.finishedFlag = Boolean(diskRuntime.finished)
+    this.#done = Boolean(diskRuntime.finished)
+    this.#transition = diskRuntime.lifecycle
     const parsedSuggestion =
       diskRuntime.prompt_suggestion != null
         ? SwarmPromptSuggestionViewSchema.safeParse(diskRuntime.prompt_suggestion)
         : null
-    this.promptSuggestionValue = parsedSuggestion?.success ? parsedSuggestion.data : null
-    hydrateMembersMap(this.membersMap, diskRoster, diskRuntime, this.workspaceRoot)
-    this.mountRecovery = recoverRosterOnMount(this.membersMap, this.finishedFlag, {
+    this.#suggestion = parsedSuggestion?.success ? parsedSuggestion.data : null
+    this.#monMode = diskRuntime.monitor_mode
+    this.#monExplicit =
+      diskRuntime.monitor_mode_explicit === true || diskRuntime.monitor_mode !== undefined
+    this.#monMs = diskRuntime.monitor_threshold_ms
+    this.#stall = diskRuntime.stall_alert ?? null
+    this.#monNote = null
+    hydrateMembersMap(
+      this.membersMap,
+      diskRoster,
+      diskRuntime,
+      this.workspaceRoot,
+      metadata.legacyVerifierNames,
+    )
+    this.mountRecovery = recoverRosterOnMount(this.membersMap, this.#done, {
       enabled: options.recoverOnMount === true,
       ...(options.liveMemberStates !== undefined
         ? { liveMemberStates: options.liveMemberStates }
         : {}),
     })
-    if (this.mountRecovery.mutated) {
-      this.persistAll()
-    }
+    if (this.mountRecovery.mutated) this.#saveAll()
   }
 
-  get title(): string {
-    return this.titleValue
+  get title() {
+    return this.#titleVal
+  }
+  get finished() {
+    return this.#done
+  }
+  get promptSuggestion() {
+    return this.#suggestion
+  }
+  get monitorMode() {
+    return this.#monMode
+  }
+  get monitorModeExplicit() {
+    return this.#monExplicit
+  }
+  get monitorThresholdMs() {
+    return this.#monMs
+  }
+  get stallAlert() {
+    return this.#stall
+  }
+  get monitorStatusNote() {
+    return this.#monNote
   }
 
-  get finished(): boolean {
-    return this.finishedFlag
+  #save(members: boolean, runtime: boolean): void {
+    if (members) this.#saveMembers()
+    if (runtime) this.#saveRuntime()
+    this.#opts.onChange()
   }
 
-  get promptSuggestion(): SwarmPromptSuggestionView | null {
-    return this.promptSuggestionValue
+  setMonitorConfig(mode: SwarmMonitorMode, thresholdMs?: number): void {
+    this.#opts.assertWritable?.()
+    this.#monMode = mode
+    this.#monExplicit = true
+    if (thresholdMs !== undefined) this.#monMs = thresholdMs
+    this.#save(false, true)
+  }
+
+  setStallAlert(alert: SwarmStallAlert | null, options: { readonly persist?: boolean } = {}): void {
+    const prevKey = this.#stall?.incident_key ?? null
+    const nextKey = alert?.incident_key ?? null
+    if (prevKey === nextKey && this.#stall?.reason === alert?.reason) return
+    if (options.persist !== false) this.#opts.assertWritable?.()
+    this.#stall = alert
+    this.#save(false, options.persist !== false)
+  }
+
+  setMonitorStatusNote(note: string | null): void {
+    if (this.#monNote === note) return
+    this.#monNote = note
+    this.#opts.onChange()
   }
 
   setTitle(title: string): void {
-    this.titleValue = title.slice(0, SWARM_TITLE_MAX_CHARS)
-    this.persistMembers()
-    this.onChange()
+    this.#opts.assertWritable?.()
+    this.#titleVal = title.slice(0, SWARM_TITLE_MAX_CHARS)
+    this.#save(true, false)
   }
 
-  setFinished(finished = true): void {
-    this.finishedFlag = finished
-    this.persistRuntime()
-    this.onChange()
+  get lifecycle() {
+    return this.#transition
+  }
+
+  setFinished(finished: boolean, lifecycle: RuntimeStateFile['lifecycle']): void {
+    this.#opts.assertWritable?.()
+    const prev = this.#done
+    const previous = this.#transition
+    this.#done = finished
+    this.#transition = lifecycle
+    try {
+      this.#saveRuntime()
+    } catch (error) {
+      this.#done = prev
+      this.#transition = previous
+      throw error
+    }
   }
 
   setPromptSuggestion(suggestion: SwarmPromptSuggestionView | null): void {
-    this.promptSuggestionValue =
+    this.#opts.assertWritable?.()
+    this.#suggestion =
       suggestion === null ? null : SwarmPromptSuggestionViewSchema.parse(suggestion)
-    this.persistRuntime()
-    this.onChange()
+    this.#save(false, true)
   }
 
-  private persistMembers(): void {
+  #saveMembers(): void {
+    this.#opts.assertWritable?.()
     const members: Record<string, NativeMemberRecord> = {}
     for (const [name, member] of this.membersMap.entries()) {
       members[name] = pickNativeMember(member)
     }
-    const payload: NativeMembersFile = {
-      title: this.titleValue,
-      members,
-    }
+    const payload: NativeMembersFile = { title: this.#titleVal, members }
     writeJsonAtomic(this.membersFile, payload)
   }
 
-  private persistRuntime(): void {
-    const members: Record<string, RuntimeMemberRecord> = {}
-    for (const [name, member] of this.membersMap.entries()) {
-      members[name] = pickRuntimeMember(member)
-    }
-    const payload: RuntimeStateFile = {
-      swarm_id: this.swarmId,
-      workspace_root: this.workspaceRoot,
-      created_at: this.createdAt,
-      finished: this.finishedFlag,
-      members,
-      ...(this.promptSuggestionValue !== null
-        ? { prompt_suggestion: this.promptSuggestionValue }
-        : {}),
-    }
-    writeJsonAtomic(this.runtimeFile, payload)
+  #saveRuntime(): void {
+    this.#opts.assertWritable?.()
+    writeJsonAtomic(this.runtimeFile, {
+      lifecycle: this.#transition,
+      ...buildRuntimeStatePayload({
+        swarmId: this.swarmId,
+        workspaceRoot: this.workspaceRoot,
+        createdAt: this.createdAt,
+        finished: this.#done,
+        membersMap: this.membersMap,
+        promptSuggestion: this.#suggestion,
+        monitorMode: this.#monMode,
+        monitorModeExplicit: this.#monExplicit,
+        monitorThresholdMs: this.#monMs,
+        stallAlert: this.#stall,
+      }),
+    })
   }
 
-  private persistAll(): void {
-    this.persistMembers()
-    this.persistRuntime()
+  #saveAll(): void {
+    this.#saveMembers()
+    this.#saveRuntime()
   }
 
   member(name: string): SwarmMemberRecord | null {
@@ -155,15 +235,21 @@ export class BoardRoster {
     return [...this.membersMap.keys()]
   }
 
-  workers(options: { readonly includeKilled?: boolean } = {}): readonly SwarmMemberRecord[] {
+  workers(
+    options: { readonly includeKilled?: boolean; readonly includeRetired?: boolean } = {},
+  ): readonly SwarmMemberRecord[] {
     const includeKilled = options.includeKilled === true
+    const includeRetired = options.includeRetired === true
     return [...this.membersMap.values()].filter(
-      (m) => m.role !== 'coordinator' && (includeKilled || !m.killed),
+      (m) =>
+        m.role !== 'coordinator' &&
+        (includeKilled || !m.killed) &&
+        (includeRetired || m.retired !== true),
     )
   }
 
   liveWorkers(): readonly SwarmMemberRecord[] {
-    return this.workers({ includeKilled: false })
+    return this.workers({ includeKilled: false, includeRetired: false })
   }
 
   liveWorkerCount(): number {
@@ -171,43 +257,9 @@ export class BoardRoster {
   }
 
   addMember(input: AddMemberInput): SwarmMemberRecord {
-    const lower = input.name.toLowerCase()
-    const now = nowIso()
-    const created: MutableMemberRecord = {
-      name: lower,
-      role: input.role !== undefined ? parseCanonicalMemberRole(input.role) : 'worker',
-      conversation_id: input.conversation_id ?? null,
-      model: input.model ?? '',
-      desired_state: input.desired_state ?? '',
-      desired_model: input.desired_model ?? '',
-      applied_model: input.applied_model ?? input.model ?? '',
-      phase: input.phase ?? 'starting',
-      wake_mode: input.wake_mode ?? 'mentions',
-      wait_since: input.wait_since ?? 0,
-      last_read_seq: input.last_read_seq ?? 0,
-      last_nudged_seq: input.last_nudged_seq ?? 0,
-      last_park_blocked_seq: input.last_park_blocked_seq ?? 0,
-      killed: input.killed ?? false,
-      channels: input.channels !== undefined ? [...input.channels] : [],
-      added_by: input.added_by ?? null,
-      status: input.status ?? 'starting',
-      paused: input.paused ?? false,
-      finished: input.finished ?? false,
-      workspace: input.workspace ?? { kind: 'inherit', path: this.workspaceRoot, owned: false },
-      ...(input.workspaces !== undefined ? { workspaces: [...input.workspaces] } : {}),
-      fork_of: input.fork_of ?? null,
-      boardToolsUnlocked: input.boardToolsUnlocked ?? false,
-      step_count: input.step_count ?? 0,
-      created_at: now,
-      updated_at: now,
-      ...(input.dsh_subagent_name !== undefined
-        ? { dsh_subagent_name: input.dsh_subagent_name }
-        : {}),
-      ...(input.dsh_session_id !== undefined ? { dsh_session_id: input.dsh_session_id } : {}),
-    }
-    this.membersMap.set(lower, created)
-    this.persistAll()
-    this.onChange()
+    const created = buildCreatedMemberRecord(input, this.workspaceRoot)
+    this.membersMap.set(created.name, created)
+    this.#save(true, true)
     return created
   }
 
@@ -216,23 +268,20 @@ export class BoardRoster {
     const current = this.membersMap.get(lower)
     if (current === undefined || current.killed) return
     this.membersMap.delete(lower)
-    this.persistAll()
-    this.onChange()
+    this.#save(true, true)
   }
 
   transitionMember(
     name: string,
     transition: MemberLifecycleTransition,
   ): { readonly member: SwarmMemberRecord; readonly unlockedBoardTools: boolean } {
-    const current = this.requireMutableMember(name)
+    const current = this.#reqMember(name)
     const result: MemberTransitionResult = applyMemberLifecycleTransition(current, transition)
     Object.assign(current, result.patch, { updated_at: nowIso() })
-    const touchesNative = Object.keys(result.patch).some((key) => NATIVE_KEY_SET.has(key))
-    if (touchesNative) {
-      this.persistMembers()
-    }
-    this.persistRuntime()
-    this.onChange()
+    this.#save(
+      Object.keys(result.patch).some((key) => NATIVE_KEY_SET.has(key)),
+      true,
+    )
     return {
       member: current,
       unlockedBoardTools: result.unlockedBoardTools,
@@ -244,29 +293,22 @@ export class BoardRoster {
     patch: MemberMetadataPatch,
     options: { readonly persist?: boolean } = {},
   ): SwarmMemberRecord {
-    const current = this.requireMutableMember(name)
+    const current = this.#reqMember(name)
     Object.assign(current, patch, { updated_at: nowIso() })
-    if (options.persist !== false) {
-      const touchesNative = Object.keys(patch).some((key) => NATIVE_KEY_SET.has(key))
-      if (touchesNative) {
-        this.persistMembers()
-      }
-      this.persistRuntime()
-    }
-    this.onChange()
+    const persist = options.persist !== false
+    this.#save(persist && Object.keys(patch).some((key) => NATIVE_KEY_SET.has(key)), persist)
     return current
   }
 
   setMemberChannels(name: string, channels: readonly string[]): SwarmMemberRecord {
-    const current = this.requireMutableMember(name)
+    const current = this.#reqMember(name)
     current.channels = [...channels]
     current.updated_at = nowIso()
-    this.persistAll()
-    this.onChange()
+    this.#save(true, true)
     return current
   }
 
-  private advanceCursors(
+  #stepCursors(
     name: string,
     seq: number,
     options: {
@@ -303,23 +345,23 @@ export class BoardRoster {
     if (shouldPersistRuntime) {
       member.updated_at = nowIso()
     }
-    this.persistMembers()
+    this.#saveMembers()
     if (shouldPersistRuntime) {
-      this.persistRuntime()
+      this.#saveRuntime()
     }
-    this.onChange()
+    this.#opts.onChange()
   }
 
   markRead(name: string, seq: number): void {
-    this.advanceCursors(name, seq, { read: true, seen: false, alwaysPersistRuntime: true })
+    this.#stepCursors(name, seq, { read: true, seen: false, alwaysPersistRuntime: true })
   }
 
   markSeen(name: string, seq: number): void {
-    this.advanceCursors(name, seq, { read: false, seen: true, alwaysPersistRuntime: true })
+    this.#stepCursors(name, seq, { read: false, seen: true, alwaysPersistRuntime: true })
   }
 
   markReadAndSeen(name: string, seq: number): void {
-    this.advanceCursors(name, seq, { read: true, seen: true, alwaysPersistRuntime: false })
+    this.#stepCursors(name, seq, { read: true, seen: true, alwaysPersistRuntime: false })
   }
 
   markParkBlocked(name: string, seq: number): void {
@@ -329,12 +371,12 @@ export class BoardRoster {
     if (next !== member.last_park_blocked_seq) {
       member.last_park_blocked_seq = next
       member.updated_at = nowIso()
-      this.persistAll()
-      this.onChange()
+      this.#saveAll()
+      this.#opts.onChange()
     }
   }
 
-  private requireMutableMember(name: string): MutableMemberRecord {
+  #reqMember(name: string): MutableMemberRecord {
     const member = this.membersMap.get(name.toLowerCase())
     if (member === undefined) {
       throw new Error(`no swarm member named ${JSON.stringify(name)}`)

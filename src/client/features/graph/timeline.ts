@@ -5,28 +5,40 @@ import {
   type DecoratedBoardMessage,
   type MemberManualPauseState,
   type SwarmGraphSnapshot,
+  type SwarmMemberDuty,
+  type SwarmMemberPhase,
   type SwarmMemberRole,
   type SwarmMemberState,
   type SwarmOverviewView,
   type SwarmProjectionSnapshot,
+  type SwarmPublicRole,
+  type TaskBoardSnapshot,
   type WorkstreamView,
 } from '@shared'
 import { matchWorkstreamOwners } from '@client/domain/workstream-owners'
 import type { GraphPacingMode, GraphReplaySpeed } from '@client/state/preferences'
 
-export interface GraphTimelineNode {
+interface RosterEntry {
   readonly id: string
   readonly displayName: string
   readonly role: SwarmMemberRole
+  readonly duty?: SwarmMemberDuty | undefined
+  readonly public_role?: SwarmPublicRole | undefined
   readonly state: SwarmMemberState
+  readonly phase?: SwarmMemberPhase | undefined
   readonly paused: boolean
   readonly pauseState?: MemberManualPauseState
   readonly finished: boolean
+  readonly retired?: boolean | undefined
   readonly killed: boolean
+  readonly threadId?: string | undefined
+  readonly channel: string
+}
+
+export interface GraphTimelineNode extends Omit<RosterEntry, 'threadId'> {
   readonly postCount: number
   readonly active: boolean
   readonly postedWithoutMention: boolean
-  readonly channel: string
   readonly workstreamId: string | null
   readonly workstreamLabel: string | null
 }
@@ -58,22 +70,36 @@ export interface DeriveGraphTimelineInput {
   readonly hideInactive: boolean
   readonly expandAll: boolean
   readonly overview?: SwarmOverviewView | null
+  readonly tasks?: TaskBoardSnapshot | null | undefined
 }
 
-interface RosterEntry {
-  readonly id: string
-  readonly displayName: string
-  readonly role: SwarmMemberRole
-  readonly state: SwarmMemberState
-  readonly paused: boolean
-  readonly pauseState?: MemberManualPauseState
-  readonly finished: boolean
-  readonly killed: boolean
-  readonly channel: string
+type MutableEdge = {
+  from: string
+  to: string
+  kind: 'mention' | 'all'
+  count: number
+  latestSeq: number
 }
 
 function edgeKey(from: string, to: string, kind: 'mention' | 'all'): string {
   return `${from}\u0000${to}\u0000${kind}`
+}
+
+function upsertEdge(
+  map: Map<string, MutableEdge>,
+  from: string,
+  to: string,
+  kind: 'mention' | 'all',
+  seq: number,
+): void {
+  const key = edgeKey(from, to, kind)
+  const existing = map.get(key)
+  if (existing !== undefined) {
+    existing.count += 1
+    existing.latestSeq = seq
+  } else {
+    map.set(key, { from, to, kind, count: 1, latestSeq: seq })
+  }
 }
 
 export function formatDurationSpan(ms: number): string {
@@ -134,11 +160,14 @@ function resolveActiveHomeChannel(
   return 'main'
 }
 
+function truncateSectorLabel(title: string): string {
+  const trimmed = title.trim()
+  return trimmed.length > 24 ? `${trimmed.slice(0, 23)}…` : trimmed
+}
+
 function formatWorkstreamSectorLabel(ws: Pick<WorkstreamView, 'id' | 'short'>): string {
   const title = ws.short.title.trim()
-  if (title.length > 0) {
-    return title.length > 24 ? `${title.slice(0, 23)}…` : title
-  }
+  if (title.length > 0) return truncateSectorLabel(title)
   return ws.id.startsWith('ws-') ? ws.id.slice(3) : ws.id
 }
 
@@ -150,6 +179,7 @@ export function deriveGraphTimeline({
   hideInactive,
   expandAll,
   overview = null,
+  tasks = null,
 }: DeriveGraphTimelineInput): GraphTimelineSnapshot {
   const rosterMap = new Map<string, RosterEntry>()
   const archivedChannels = new Set<string>()
@@ -164,11 +194,16 @@ export function deriveGraphTimeline({
         id,
         displayName: member.name,
         role: member.role,
+        duty: member.duty,
+        public_role: member.public_role,
         state: member.killed ? 'killed' : member.state,
+        phase: member.phase,
         paused: member.paused,
         ...(member.pauseState !== undefined ? { pauseState: member.pauseState } : {}),
         finished: member.finished,
+        retired: member.retired,
         killed: member.killed,
+        threadId: member.thread_id,
         channel: resolveActiveHomeChannel(member.home_channel, member.channels, archivedChannels),
       })
     }
@@ -220,22 +255,15 @@ export function deriveGraphTimeline({
 
   const postCounts = new Map<string, number>()
   const postedWithoutMentionSet = new Set<string>()
-  const edgesMap = new Map<
-    string,
-    { from: string; to: string; kind: 'mention' | 'all'; count: number; latestSeq: number }
-  >()
+  const edgesMap = new Map<string, MutableEdge>()
   let allBroadcastCount = 0
 
   for (const msg of visible) {
     const sender = msg.agent.toLowerCase()
     if (sender === 'system' || !rosterMap.has(sender)) continue
     postCounts.set(sender, (postCounts.get(sender) ?? 0) + 1)
-
     const isBroadcast = msg.all === true || parseMentions(msg.text).all
-    if (isBroadcast) {
-      allBroadcastCount += 1
-    }
-
+    if (isBroadcast) allBroadcastCount += 1
     const directTargets = new Set<string>()
     for (const target of msg.mentions) {
       const normalized = target.toLowerCase()
@@ -247,50 +275,16 @@ export function deriveGraphTimeline({
         }
       }
     }
-    if (msg.via_channel !== undefined) {
-      for (const target of msg.via_channel) {
-        const normalized = target.toLowerCase()
-        if (normalized !== sender && rosterMap.has(normalized)) {
-          directTargets.add(normalized)
-        }
-      }
+    for (const target of msg.via_channel ?? []) {
+      const normalized = target.toLowerCase()
+      if (normalized !== sender && rosterMap.has(normalized)) directTargets.add(normalized)
     }
-
     if (directTargets.size > 0) {
-      for (const target of directTargets) {
-        const key = edgeKey(sender, target, 'mention')
-        const existing = edgesMap.get(key)
-        if (existing !== undefined) {
-          existing.count += 1
-          existing.latestSeq = msg.seq
-        } else {
-          edgesMap.set(key, {
-            from: sender,
-            to: target,
-            kind: 'mention',
-            count: 1,
-            latestSeq: msg.seq,
-          })
-        }
-      }
+      for (const target of directTargets) upsertEdge(edgesMap, sender, target, 'mention', msg.seq)
     } else if (isBroadcast) {
       if (expandAll) {
         for (const entry of orderedEntries) {
-          if (entry.id === sender) continue
-          const key = edgeKey(sender, entry.id, 'all')
-          const existing = edgesMap.get(key)
-          if (existing !== undefined) {
-            existing.count += 1
-            existing.latestSeq = msg.seq
-          } else {
-            edgesMap.set(key, {
-              from: sender,
-              to: entry.id,
-              kind: 'all',
-              count: 1,
-              latestSeq: msg.seq,
-            })
-          }
+          if (entry.id !== sender) upsertEdge(edgesMap, sender, entry.id, 'all', msg.seq)
         }
       }
     } else {
@@ -325,7 +319,26 @@ export function deriveGraphTimeline({
   }
 
   const memberToWorkstream = new Map<string, { readonly id: string; readonly label: string }>()
-  if (overview !== null && overview.workstreams.length > 0) {
+  if (tasks !== null && tasks.tasks.length > 0) {
+    const threadById = new Map(tasks.threads.map((th) => [th.id, th]))
+    const assign = (raw: string | null | undefined, threadId: string) => {
+      if (!raw) return
+      const key = raw.toLowerCase()
+      if (memberToWorkstream.has(key)) return
+      const title = threadById.get(threadId)?.title ?? threadId
+      memberToWorkstream.set(key, {
+        id: threadId.startsWith('th-') ? threadId : `th-${threadId}`,
+        label: truncateSectorLabel(title),
+      })
+    }
+    for (const task of tasks.tasks) {
+      assign(task.owner, task.thread_id)
+      assign(task.reviewer_id, task.thread_id)
+    }
+    for (const entry of orderedEntries) {
+      if (entry.threadId !== undefined) assign(entry.id, entry.threadId)
+    }
+  } else if (overview !== null && overview.workstreams.length > 0) {
     const eligibleEntries = orderedEntries.map((entry) => ({
       name: entry.displayName,
       role: entry.role,
@@ -344,19 +357,12 @@ export function deriveGraphTimeline({
 
   const allNodes: GraphTimelineNode[] = orderedEntries.map((entry) => {
     const matchedWs = memberToWorkstream.get(entry.id)
+    const { threadId: _, ...base } = entry
     return {
-      id: entry.id,
-      displayName: entry.displayName,
-      role: entry.role,
-      state: entry.state,
-      paused: entry.paused,
-      ...(entry.pauseState !== undefined ? { pauseState: entry.pauseState } : {}),
-      finished: entry.finished,
-      killed: entry.killed,
+      ...base,
       postCount: postCounts.get(entry.id) ?? 0,
       active: activeNodeSet.has(entry.id),
       postedWithoutMention: postedWithoutMentionSet.has(entry.id),
-      channel: entry.channel,
       workstreamId: matchedWs?.id ?? null,
       workstreamLabel: matchedWs?.label ?? null,
     }

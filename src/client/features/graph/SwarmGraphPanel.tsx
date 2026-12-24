@@ -2,41 +2,42 @@ import { useCallback, useMemo } from 'react'
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import {
   isCoordinatorMember,
+  type BoardEventRecord,
   type DecoratedBoardMessage,
   type SwarmGraphSnapshot,
   type SwarmOverviewView,
   type SwarmProjectionSnapshot,
+  type TaskBoardSnapshot,
 } from '@shared'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import { reconcileOverviewWithSnapshot } from '@client/domain/workstream-state'
-import {
-  NextStepIcon,
-  PauseIcon,
-  PlayIcon,
-  PrevStepIcon,
-  ToStartIcon,
-} from '@client/components/SwarmIcons'
 import { cx } from '@client/components/class-names'
 import primitives from '@client/components/primitives.module.css'
 import tokensCss from '@client/components/tokens.module.css'
 import { useCanvasLayoutState } from '@client/hooks/useCanvasViewport'
 import type { UiPreferencesStore } from '@client/state/preferences'
+import { GraphTransportBar } from './GraphTransportBar.tsx'
 import { SwarmGraphCanvas } from './SwarmGraphCanvas.tsx'
 import { SwarmGraphInspector } from './SwarmGraphInspector.tsx'
 import css from './SwarmGraphPanel.module.css'
 import { SwarmHiveCanvas } from './SwarmHiveCanvas.tsx'
 import { deriveHiveSummary, type HiveGroup } from './hive.ts'
 import { useGraphReplay } from './useGraphReplay.ts'
+import { useHistoricalReplay } from './useHistoricalReplay.ts'
 
 export interface SwarmGraphPanelProps {
   readonly snapshot: SwarmProjectionSnapshot | null
   readonly messages: readonly DecoratedBoardMessage[]
   readonly graph: SwarmGraphSnapshot
   readonly overview?: SwarmOverviewView | null
+  readonly tasks?: TaskBoardSnapshot | null | undefined
   readonly prefsStore?: UiPreferencesStore
+  readonly eventsOverride?: readonly BoardEventRecord[] | undefined
+  readonly fetchImpl?: typeof fetch | undefined
   readonly t: Translate<SwarmLocaleKey>
   readonly onJumpToBoardSeq?: (seq: number) => void
   readonly onFilterBoardAgent?: (agent: string) => void
+  readonly onFilterBoardThread?: (threadId: string) => void
 }
 
 export function SwarmGraphPanel({
@@ -44,10 +45,14 @@ export function SwarmGraphPanel({
   messages,
   graph,
   overview = null,
+  tasks = null,
   prefsStore,
+  eventsOverride,
+  fetchImpl,
   t,
   onJumpToBoardSeq,
   onFilterBoardAgent,
+  onFilterBoardThread,
 }: SwarmGraphPanelProps) {
   const swarmId = snapshot?.swarmId ?? null
   const effectiveOverview = useMemo(
@@ -71,6 +76,8 @@ export function SwarmGraphPanel({
     selectedEdge,
     selectedGroupId,
     selectedGroupTitle,
+    selectedGroupThreadId,
+    selectedGroupSubtitle,
     previewPost,
     targetAgent,
     durationText,
@@ -89,6 +96,7 @@ export function SwarmGraphPanel({
     messages,
     graph,
     overview: effectiveOverview,
+    tasks,
     ...(prefsStore !== undefined ? { prefsStore } : {}),
   })
 
@@ -96,6 +104,32 @@ export function SwarmGraphPanel({
     useCanvasLayoutState(swarmId, graphPrefs.viewMode)
 
   const isHiveMode = graphPrefs.viewMode === 'hive'
+  const cursorSeq =
+    effectiveCursor > 0 ? (messages[effectiveCursor - 1]?.seq ?? effectiveCursor) : 0
+  const totalSeq = snapshot?.head ?? messages[messages.length - 1]?.seq ?? messages.length
+  const historicalCut = useHistoricalReplay({
+    swarmId,
+    isLive,
+    targetBoardSeq: cursorSeq,
+    eventsOverride,
+    fetchImpl,
+  })
+  const historicalTasks = useMemo(
+    () =>
+      !isLive && historicalCut !== null && !historicalCut.historyIncomplete
+        ? {
+            swarmId: swarmId ?? '',
+            version: 0,
+            eventHead: historicalCut.eventSeq,
+            goal: historicalCut.goal,
+            threads: [...historicalCut.threads],
+            tasks: [...historicalCut.tasks],
+            submissions: [...historicalCut.submissions],
+            verdicts: [...historicalCut.verdicts],
+          }
+        : null,
+    [historicalCut, isLive, swarmId],
+  )
   const hiveSummary = useMemo(
     () =>
       deriveHiveSummary({
@@ -104,8 +138,9 @@ export function SwarmGraphPanel({
         fallbackGraph: graph,
         overview: effectiveOverview,
         cursorIndex: effectiveCursor,
+        tasks: isLive ? tasks : historicalTasks,
       }),
-    [effectiveCursor, effectiveOverview, graph, messages, snapshot],
+    [effectiveCursor, effectiveOverview, graph, historicalTasks, isLive, messages, snapshot, tasks],
   )
   const handleSelectHiveGroup = useCallback(
     (group: HiveGroup) =>
@@ -113,6 +148,8 @@ export function SwarmGraphPanel({
         groupId: group.id,
         title: group.title,
         memberIds: group.members.map((member) => member.id),
+        threadId: group.threadId,
+        subtitle: group.threadGoal,
       }),
     [selectGroup],
   )
@@ -134,98 +171,22 @@ export function SwarmGraphPanel({
       className={cx(tokensCss['swarmTokens'], primitives['col'], primitives['minW0'], css['root'])}
       data-testid="swarm-graph-panel"
     >
-      <div className={cx(primitives['row'], css['transportBar'])}>
-        <button
-          type="button"
-          className={cx(
-            primitives['inlineRow'],
-            primitives['shrink0'],
-            primitives['focusRing'],
-            css['transportBtn'],
-          )}
-          aria-label={t('graph.toStart')}
-          title={t('graph.toStart')}
-          disabled={effectiveCursor === 0}
-          onClick={toStart}
-        >
-          <ToStartIcon />
-        </button>
-
-        <button
-          type="button"
-          className={cx(
-            primitives['inlineRow'],
-            primitives['shrink0'],
-            primitives['focusRing'],
-            css['transportBtn'],
-          )}
-          aria-label={t('graph.prevStep')}
-          title={t('graph.prevStep')}
-          disabled={effectiveCursor === 0}
-          onClick={prevStep}
-        >
-          <PrevStepIcon />
-        </button>
-
-        <button
-          type="button"
-          className={cx(
-            primitives['inlineRow'],
-            primitives['shrink0'],
-            primitives['focusRing'],
-            css['transportBtn'],
-          )}
-          aria-label={isPlaying ? t('graph.pause') : t('graph.play')}
-          title={isPlaying ? t('graph.pause') : t('graph.play')}
-          disabled={messages.length === 0}
-          onClick={togglePlay}
-        >
-          {isPlaying ? <PauseIcon /> : <PlayIcon />}
-        </button>
-
-        <button
-          type="button"
-          className={cx(
-            primitives['inlineRow'],
-            primitives['shrink0'],
-            primitives['focusRing'],
-            css['transportBtn'],
-          )}
-          aria-label={t('graph.nextStep')}
-          title={t('graph.nextStep')}
-          disabled={effectiveCursor >= messages.length}
-          onClick={nextStep}
-        >
-          <NextStepIcon />
-        </button>
-
-        <input
-          type="range"
-          data-testid="swarm-graph-scrubber"
-          className={cx(primitives['focusRing'], css['scrubber'])}
-          aria-label={t('graph.scrubberLabel')}
-          min={0}
-          max={Math.max(0, messages.length)}
-          value={effectiveCursor}
-          onChange={(event) => scrub(Number(event.target.value))}
-        />
-
-        <button
-          type="button"
-          data-testid="swarm-graph-live"
-          className={cx(
-            primitives['pill'],
-            primitives['shrink0'],
-            primitives['focusRing'],
-            css['liveBtn'],
-          )}
-          aria-pressed={isLive}
-          onClick={goLive}
-        >
-          <span className={cx(primitives['dot'], css['liveDot'])} aria-hidden="true" />
-          <span>{t('graph.live')}</span>
-        </button>
-      </div>
+      <GraphTransportBar
+        effectiveCursor={effectiveCursor}
+        maxCursor={messages.length}
+        isPlaying={isPlaying}
+        isLive={isLive}
+        cursorSeq={cursorSeq}
+        totalSeq={totalSeq}
+        cut={historicalCut}
+        t={t}
+        onToStart={toStart}
+        onPrevStep={prevStep}
+        onTogglePlay={togglePlay}
+        onNextStep={nextStep}
+        onScrub={scrub}
+        onGoLive={goLive}
+      />
 
       <div className={cx(primitives['rowWrap'], css['controlsRow'])}>
         <span
@@ -375,6 +336,8 @@ export function SwarmGraphPanel({
       <SwarmGraphInspector
         viewMode={graphPrefs.viewMode}
         selectedGroupTitle={isHiveMode ? selectedGroupTitle : null}
+        selectedGroupThreadId={isHiveMode ? selectedGroupThreadId : null}
+        selectedGroupSubtitle={isHiveMode ? selectedGroupSubtitle : null}
         previewPost={previewPost}
         targetAgent={targetAgent}
         allBroadcastCount={timeline.allBroadcastCount}
@@ -383,6 +346,7 @@ export function SwarmGraphPanel({
         onToggleExpandAll={() => updateGraphPrefs({ expandAll: !graphPrefs.expandAll })}
         {...(onJumpToBoardSeq !== undefined ? { onJumpToBoardSeq } : {})}
         {...(onFilterBoardAgent !== undefined ? { onFilterBoardAgent } : {})}
+        {...(onFilterBoardThread !== undefined ? { onFilterBoardThread } : {})}
       />
     </div>
   )

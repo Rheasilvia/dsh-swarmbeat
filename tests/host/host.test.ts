@@ -956,9 +956,13 @@ describe('host package', () => {
       unknown
     >
     expect(lockedStatusPayload['note']).toEqual(
-      expect.stringMatching(/remain locked until you end this turn.*Stop calling tools/i),
+      expect.stringMatching(
+        /not available until your next turn.*planned.*add.*assign.*end this turn/i,
+      ),
     )
 
+    expect(addPayload['note']).toContain(lockedStatusPayload['note'])
+    expect(lockedStatusPayload['text']).toContain(lockedStatusPayload['note'])
     expect(mock.activations).toHaveLength(1)
     expect(mock.activations[0]?.provider).toBe('spawn')
     expect(mock.activations[0]?.delivery).toBe('caller')
@@ -968,12 +972,24 @@ describe('host package', () => {
     const workerHandle = mock.agents.get(workerId)!
     expect(workerHandle.tools.has('swarm')).toBe(true)
     const workerSwarm = workerHandle.tools.get('swarm')!
-    expect(workerSwarm.description).toBe(swarmTool.description.replace('interrupt, resume, ', ''))
+    expect(workerSwarm.description).toBe(
+      swarmTool.description
+        .replace('title, interrupt, resume, ', '')
+        .replace(', monitor, retire', ''),
+    )
     expect(workerSwarm.parameters).not.toHaveProperty('properties.instruction')
     expect(swarmTool.parameters).toHaveProperty('properties.instruction')
+    for (const field of ['thread_id', 'task_id']) {
+      expect(swarmTool.parameters).toHaveProperty(
+        `properties.${field}.description`,
+        expect.stringMatching(/add.*reference/i),
+      )
+    }
     expect(swarmTool.parameters).toHaveProperty(
       'properties.action.description',
-      expect.stringMatching(/add.*status.*post_message @name.*never poll status/i),
+      expect.stringMatching(
+        /set_goal.*create_thread.*create.*add.*status.*post_message @name.*never poll status/i,
+      ),
     )
     expect(swarmTool.parameters).toHaveProperty(
       'properties.action.description',
@@ -2362,8 +2378,8 @@ describe('host package', () => {
       expect(session.restrictions).toHaveLength(1)
       expect(session.followups).toMatchObject([{ content: [{ text: '/beat retry' }] }])
       expect(board().finished).toBe(false)
-      expect(board().posts().slice(head)).toMatchObject([
-        { seq: head + 1, text: '[reopened] Starting a new swarm round on this board.' },
+      expect(board().posts().slice(-1)).toMatchObject([
+        { seq: head + 2, text: '[reopened] Starting a new swarm round on this board.' },
       ])
     },
   )
@@ -6135,6 +6151,7 @@ describe('host package', () => {
         ]),
       ),
     }
+    writeFileSync(join(dir, 'members.json'), JSON.stringify({ title: '', members: {} }))
     writeFileSync(join(dir, 'runtime.json'), JSON.stringify({ members }))
     const board = new Board({ dir })
     for (const index of invalid.keys()) {
@@ -8392,7 +8409,7 @@ describe('host package', () => {
       shareExec,
     )
 
-    for (const workerName of ['alpha', 'verifier']) {
+    for (const workerName of ['alpha']) {
       const ws = shareOrch.board.member(workerName)?.workspace
       expect(ws?.kind).toBe('share')
       expect(ws?.owned).toBe(true)
@@ -8418,7 +8435,7 @@ describe('host package', () => {
       members: [{ name: 'alpha', workspace: shareOrch.board.member('alpha')?.workspace }],
     })
 
-    for (const inheritName of ['monitor', 'narrator', 'beta']) {
+    for (const inheritName of ['monitor', 'narrator', 'verifier', 'beta']) {
       const ws = shareOrch.board.member(inheritName)?.workspace
       expect(ws).toEqual({ kind: 'inherit', path: shareWs, owned: false })
       const activation = shareMock.activations.find((entry) => entry.name === inheritName)
@@ -8494,7 +8511,7 @@ describe('host package', () => {
       branchExec,
     )
 
-    for (const workerName of ['alpha', 'verifier']) {
+    for (const workerName of ['alpha']) {
       const ws = branchOrch.board.member(workerName)?.workspace
       expect(ws?.kind).toBe('branch')
       expect(ws?.owned).toBe(true)
@@ -8505,7 +8522,7 @@ describe('host package', () => {
       const runtimeText = readRuntimePromptText(branchMock.agents, activation?.childId)
       expect(runtimeText).toContain('workspace mode is `branch`')
     }
-    for (const auxName of ['monitor', 'narrator']) {
+    for (const auxName of ['monitor', 'narrator', 'verifier']) {
       expect(branchOrch.board.member(auxName)?.workspace).toEqual({
         kind: 'inherit',
         path: branchWs,
@@ -9065,7 +9082,8 @@ describe('host package', () => {
         SWARM_ACTION_NAMES.filter(
           (action) =>
             action !== 'channel' &&
-            (handle === rootSession || !['interrupt', 'resume'].includes(action)),
+            (handle === rootSession ||
+              !['interrupt', 'resume', 'title', 'monitor', 'retire'].includes(action)),
         ),
       )
       expect(memberSwarm.parameters).not.toHaveProperty('properties.channels')
@@ -10324,10 +10342,13 @@ describe('host package', () => {
     expect([...mock.routes.keys()].sort()).toEqual([
       '/api/agy-swarm/events',
       '/api/agy-swarm/graph',
+      '/api/agy-swarm/history',
       '/api/agy-swarm/messages',
+      '/api/agy-swarm/messages/delivery',
       '/api/agy-swarm/snapshot',
       '/api/agy-swarm/stage',
       '/api/agy-swarm/stage/content',
+      '/api/agy-swarm/tasks',
       '/api/agy-swarm/view',
     ])
     for (const [path, route] of mock.routes) {
@@ -11288,6 +11309,11 @@ describe('host package', () => {
       killed: false,
     }
     writeFileSync(join(boardDir, 'members.json'), JSON.stringify(membersDisk), 'utf8')
+    const runtimeDisk = JSON.parse(readFileSync(join(boardDir, 'runtime.json'), 'utf8')) as {
+      members: Record<string, Record<string, unknown>>
+    }
+    runtimeDisk.members['worker-depth-2'] = { ...runtimeDisk.members['worker-a']! }
+    writeFileSync(join(boardDir, 'runtime.json'), JSON.stringify(runtimeDisk), 'utf8')
     await expect(
       agents2.create({
         sessionId: 'helper-depth-2' as SessionId,

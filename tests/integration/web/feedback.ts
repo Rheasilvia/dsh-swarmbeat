@@ -7,6 +7,12 @@ import { feedbackEvidence } from './feedback-evidence.ts'
 import type { Provider } from './provider.ts'
 import { view } from './scenario.ts'
 
+function extractSeq(result: string): number {
+  const match = /"seq":(\d+)/u.exec(result)
+  assert(match?.[1], 'Missing seq in ' + result)
+  return Number(match[1])
+}
+
 export async function verifyFeedback(
   page: Page,
   model: Provider,
@@ -15,7 +21,7 @@ export async function verifyFeedback(
 ) {
   const { activate, bar, button, send, tab, input, text } = view(page)
   const root = () => model.next('coordinator')
-  const worker = () => model.next('verifier')
+  const worker = () => model.next('defaults')
   const park = async (message: string) => {
     const result = await root()
     result.say(message)
@@ -23,51 +29,64 @@ export async function verifyFeedback(
     await bar.getByText(/Coordinator waiting/).waitFor()
   }
   await button('Collapse right sidebar').click()
-  await activate('/swarmit Check how a revised specification reaches the verifier.')
+  await activate('/swarmit Check how a revised specification reaches the defaults worker.')
   const reopened = await root()
-  reopened.call('post_message', { text: '@verifier Review the draft.' })
+  reopened.call('post_message', { text: '@defaults Review the draft.' })
   const active = await worker()
-  await park('The draft is under review.')
+  const postedStart = await root()
+  const startSeq = extractSeq(postedStart.result)
+  postedStart.say('The draft is under review.')
+  await text('The draft is under review.').waitFor()
+  await bar.getByText(/Coordinator waiting/).waitFor()
   await send('Use the corrected dimensions and updated finish.')
   const update = await root()
-  update.call('post_message', { text: '@verifier measurement-F41' })
+  update.call('post_message', { text: '@defaults measurement-F41' })
   const first = await root()
-  assert.match(first.result, /"seq":15/u)
-  first.call('post_message', { text: '@verifier finish-F42' })
-  await park('The corrections were forwarded.')
+  const f41Seq = extractSeq(first.result)
+  first.call('post_message', { text: '@defaults finish-F42' })
+  const second = await root()
+  const f42Seq = extractSeq(second.result)
+  second.say('The corrections were forwarded.')
+  await text('The corrections were forwarded.').waitFor()
+  await bar.getByText(/Coordinator waiting/).waitFor()
   active.call('swarm', { action: 'status' })
   const next = await worker()
   const notice = next.fresh.filter((s) => s.includes('measurement-F41') || s.includes('finish-F42'))
   assert.equal(notice.length, 1, 'Expected one new combined notice')
   assert.match(
     notice[0] ?? '',
-    /#15 @coordinator.*measurement-F41[\s\S]*#16 @coordinator.*finish-F42/u,
+    new RegExp(
+      `#${String(f41Seq)} @coordinator.*measurement-F41[\\s\\S]*#${String(f42Seq)} @coordinator.*finish-F42`,
+      'u',
+    ),
   )
-  next.call('read_board', { since: 12 })
+  next.call('read_board', { since: startSeq - 2 })
   const reviewed = await worker()
   assert.match(reviewed.result, /measurement-F41[\s\S]*finish-F42/u)
   assert(!reviewed.fresh.some((s) => s.includes('measurement-F41')))
   console.log('OK working feedback')
-  const instruction = 'Stop the verifier now and leave it paused.'
+  const instruction = 'Stop the defaults worker now and leave it paused.'
   await send(instruction)
   const stop = await root()
-  stop.call('swarm', { action: 'interrupt', name: 'verifier', instruction })
+  stop.call('swarm', { action: 'interrupt', name: 'defaults', instruction })
   const stopped = await root()
   assert.match(stopped.result, /"state":"paused"/u)
-  stopped.call('post_message', { text: '@verifier keep-F43 for the next review' })
-  ;(await root()).say('The verifier is paused.')
-  await text('The verifier is paused.').waitFor()
-  await button('@verifier paused').waitFor()
+  stopped.call('post_message', { text: '@defaults keep-F43 for the next review' })
+  const queued = await root()
+  const f43Seq = extractSeq(queued.result)
+  queued.say('The defaults worker is paused.')
+  await text('The defaults worker is paused.').waitFor()
+  await button('@defaults paused').waitFor()
   model.idle()
-  await send('Resume the verifier with the retained corrections.')
+  await send('Resume the defaults worker with the retained corrections.')
   const resume = await root()
-  resume.call('swarm', { action: 'resume', name: 'verifier' })
+  resume.call('swarm', { action: 'resume', name: 'defaults' })
   const resumed = await worker()
   assert.equal(resumed.fresh.filter((s) => s.includes('keep-F43')).length, 1)
   assert(!resumed.fresh.some((s) => s.includes('measurement-F41')))
-  await park('The verifier resumed.')
+  await park('The defaults worker resumed.')
   console.log('OK explicit resume')
-  resumed.call('read_board', { since: 16 })
+  resumed.call('read_board', { since: f42Seq })
   const publish = await worker()
   const path = 'feedback.md'
   writeFileSync(join(workspace, path), 'Initial preview')
@@ -78,13 +97,13 @@ export async function verifyFeedback(
   await button('Open Swarm Board').click()
   await tab('Stage').click()
   const meta = page.getByTestId('swarm-stage-meta-bar')
-  await meta.getByText('@verifier', { exact: true }).waitFor()
+  await meta.getByText('@defaults', { exact: true }).waitFor()
   await meta.getByText('r' + revision, { exact: true }).waitFor()
   await input.fill('Preserve my notes')
   const cite = page.getByTestId('swarm-stage-cite')
   await cite.click()
   const oldDraft = await input.innerText()
-  assert(oldDraft.includes('r' + revision + ', @verifier'))
+  assert(oldDraft.includes('r' + revision + ', @defaults'))
   writeFileSync(join(workspace, path), 'Revised preview with corrected dimensions')
   await meta.getByText('Updated', { exact: true }).waitFor()
   await meta.getByText('r' + (revision + 1), { exact: true }).waitFor()
@@ -104,7 +123,7 @@ export async function verifyFeedback(
   const newDraft = await input.innerText()
   assert(
     newDraft.startsWith(oldDraft.trimEnd()) &&
-      newDraft.includes('r' + (revision + 1) + ', @verifier'),
+      newDraft.includes('r' + (revision + 1) + ', @defaults'),
   )
   await cite.click()
   assert.equal(await input.innerText(), newDraft)
@@ -115,10 +134,10 @@ export async function verifyFeedback(
   })
   if (await restore.isVisible()) await restore.click()
   await page.getByTestId('swarm-stage-pip-expand').click()
-  await meta.getByText('@verifier', { exact: true }).waitFor()
+  await meta.getByText('@defaults', { exact: true }).waitFor()
   staged.call('post_message', { text: '@coordinator [done] Applied the corrections.' })
   ;(await worker()).say('Verification complete.')
-  ;(await root()).call('read_board', { since: 12 })
+  ;(await root()).call('read_board', { since: startSeq - 2 })
   ;(await root()).call('stage_artifact', { path, title: 'HEAD v7' })
   const final = await root()
   assert(final.result.includes('"revision":' + (revision + 2)))
@@ -190,14 +209,14 @@ export async function verifyFeedback(
   )
   model.idle()
   return {
-    member: 'verifier',
-    ...feedbackEvidence(workspace),
-    readBack: [15, 16],
-    combined: [15, 16],
-    resumed: [17],
+    member: 'defaults',
+    ...feedbackEvidence(workspace, { start: startSeq, f41: f41Seq, f42: f42Seq, f43: f43Seq }),
+    readBack: [f41Seq, f42Seq],
+    combined: [f41Seq, f42Seq],
+    resumed: [f43Seq],
     stage: [
-      { revision, title: 'HEAD v6', member: 'verifier' },
-      { revision: revision + 1, title: 'HEAD v6', member: 'verifier', source: 'refresh' },
+      { revision, title: 'HEAD v6', member: 'defaults' },
+      { revision: revision + 1, title: 'HEAD v6', member: 'defaults', source: 'refresh' },
       { revision: revision + 2, title: 'HEAD v7', member: 'coordinator' },
       { revision: 1, title: 'Final', member: 'coordinator' },
     ],

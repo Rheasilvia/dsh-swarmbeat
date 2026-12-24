@@ -32,8 +32,11 @@ async function runCleanupSafe(cleanup: (() => Promise<void> | void) | undefined)
 
 export function buildBlockedSwarmMemberResumeError(
   memberName: string,
-  reason: 'killed' | 'finished',
+  reason: 'killed' | 'retired' | 'finished',
 ): string {
+  if (reason === 'retired') {
+    return `SwarmBeat member @${memberName} was retired and cannot be resumed outside SwarmBeat. Add a fresh worker instead.`
+  }
   return reason === 'killed'
     ? `SwarmBeat member @${memberName} was permanently killed and cannot be resumed outside SwarmBeat. Reopen the swarm with /swarmit and add a new worker, or spawn a fresh independent subagent instead.`
     : `SwarmBeat member @${memberName} belongs to a finished SwarmBeat board and cannot be resumed via built-in subagent tools. Ask the user to reopen the swarm with /swarmit, or spawn a fresh independent subagent instead.`
@@ -41,7 +44,7 @@ export function buildBlockedSwarmMemberResumeError(
 
 export function createBlockedSwarmMemberResumeError(
   memberName: string,
-  reason: 'killed' | 'finished',
+  reason: 'killed' | 'retired' | 'finished',
 ): SubagentError {
   return new SubagentError(buildBlockedSwarmMemberResumeError(memberName, reason), 'NOT_RESUMABLE')
 }
@@ -52,7 +55,12 @@ export async function attachLiveDshMember(deps: AttachLiveMemberDeps): Promise<A
   const blockedWhenFinished =
     deps.getRuntime()?.isFinished?.() === true &&
     !getRoleCapabilities(targetMember).wakeableAfterFinish
-  if (deps.isDisposed() || latestMember?.killed === true || blockedWhenFinished) {
+  if (
+    deps.isDisposed() ||
+    latestMember?.killed === true ||
+    latestMember?.retired === true ||
+    blockedWhenFinished
+  ) {
     await runCleanupSafe(deps.cleanup)
     return null
   }
@@ -73,6 +81,9 @@ export async function attachLiveDshMember(deps: AttachLiveMemberDeps): Promise<A
     const assembled = runtime.assembleMemberPrompt({
       name: targetMember.name,
       role: targetMember.role,
+      ...(targetMember.duty !== undefined ? { duty: targetMember.duty } : {}),
+      ...(targetMember.public_role !== undefined ? { publicRole: targetMember.public_role } : {}),
+      ...(targetMember.confinement !== undefined ? { confinement: targetMember.confinement } : {}),
       workspace: targetMember.workspace,
       ...(targetMember.workspaces !== undefined ? { workspaces: targetMember.workspaces } : {}),
       channels: targetMember.channels,
@@ -80,11 +91,16 @@ export async function attachLiveDshMember(deps: AttachLiveMemberDeps): Promise<A
     await deps.composer.composeMember(deps.agent, {
       memberName: targetMember.name,
       role: targetMember.role,
+      ...(targetMember.duty !== undefined ? { duty: targetMember.duty } : {}),
+      ...(targetMember.public_role !== undefined ? { publicRole: targetMember.public_role } : {}),
       baseSystemPrompt: assembled.fullText,
       promptSections: assembled.sections,
       ...(assembled.overviewFile !== undefined ? { overviewFile: assembled.overviewFile } : {}),
       workspace: targetMember.workspace,
       ...(targetMember.workspaces !== undefined ? { workspaces: targetMember.workspaces } : {}),
+      onConfinementResolved: (state) => {
+        runtime.onConfinementResolved?.(targetMember.name, state)
+      },
     })
     deps.onChildRegistered?.(deps.agent.id)
     deps.registry.bindMemberSession(targetMember.name, deps.agent.id)
@@ -125,7 +141,7 @@ export async function reattachLiveDshMembers(deps: {
   const agents = lookupOptionalService(deps.ctx, 'agents')
   if (agents === undefined) return
   for (const member of deps.members) {
-    if (member.killed || isCoordinatorMember(member)) {
+    if (member.killed || member.retired === true || isCoordinatorMember(member)) {
       continue
     }
     const knownId =
@@ -150,11 +166,14 @@ export async function handleDshMemberCreated(
   const pending = deps.registry.consumePendingSetup(deps.agent.id)
   if (pending !== undefined) {
     deps.registry.bindMemberSession(pending.spec.name, deps.agent.id)
+    const runtime = deps.getRuntime()
     await deps.composer.composeMember(deps.agent, {
       memberName: pending.spec.name,
       forked: pending.spec.forkFrom !== null,
       ...(pending.initialTurnViaSubagent ? { initialTurnViaSubagent: true } : {}),
       role: pending.spec.role,
+      ...(pending.spec.duty !== undefined ? { duty: pending.spec.duty } : {}),
+      ...(pending.spec.publicRole !== undefined ? { publicRole: pending.spec.publicRole } : {}),
       baseSystemPrompt: pending.spec.systemPrompt,
       ...(pending.spec.promptSections !== undefined
         ? { promptSections: pending.spec.promptSections }
@@ -164,6 +183,9 @@ export async function handleDshMemberCreated(
         : {}),
       workspace: pending.spec.workspace,
       ...(pending.spec.workspaces !== undefined ? { workspaces: pending.spec.workspaces } : {}),
+      onConfinementResolved: (state) => {
+        runtime?.onConfinementResolved?.(pending.spec.name, state)
+      },
     })
     return
   }
@@ -172,6 +194,9 @@ export async function handleDshMemberCreated(
   if (member === null) return
   if (member.killed) {
     throw createBlockedSwarmMemberResumeError(member.name, 'killed')
+  }
+  if (member.retired === true) {
+    throw createBlockedSwarmMemberResumeError(member.name, 'retired')
   }
   if (deps.getRuntime()?.isFinished?.() === true) {
     if (

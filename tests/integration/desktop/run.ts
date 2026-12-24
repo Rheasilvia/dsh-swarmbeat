@@ -8,6 +8,7 @@ import { reportError } from '../reports.ts'
 import { z } from 'zod'
 import { verifyFeedback } from '../web/feedback.ts'
 import { listen } from '../web/provider.ts'
+import { verifyRolesAndVerdicts } from '../web/role-verdict.ts'
 import { history, review, startReview, toggle, uninstalled, view } from '../web/scenario.ts'
 import { Desktop } from './app.ts'
 import { runtime } from './runtime.ts'
@@ -160,6 +161,7 @@ async function run() {
   await history(page, model, record)
   await record('second-round')
   report['feedback'] = await verifyFeedback(page, model, workspace, output)
+  await verifyRolesAndVerdicts(page, model, workspace, output, report)
   assert(app.routes.has('GET /api/agy-swarm/snapshot 200'))
   assert(app.routes.has('GET /api/agy-swarm/events 200'))
   assert([...app.routes].every((route) => route.startsWith('GET ')))
@@ -199,7 +201,7 @@ async function run() {
   )
   assert(app.keepaliveCount >= 1, 'Expected at least one SSE : keepalive heartbeat')
   assert(app.frames.includes('snapshot #9'))
-  for (const seq of [5, 10, 12])
+  for (const seq of [5, 12, 14])
     assert.equal(
       app.frames.filter((frame) => frame === 'message #' + seq).length,
       1,

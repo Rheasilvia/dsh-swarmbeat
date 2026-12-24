@@ -50,13 +50,20 @@ export function StageMetaBar({
   })
   const downloadName = fileBasename(active.target)
 
+  const revText = formatStageRevision(active.revision)
+  const revTitle =
+    active.generationId !== undefined ? `${revText} · ${active.generationId}` : undefined
+
   if (compact) {
     return (
       <div data-testid="swarm-stage-compact-bar" className={css['compactBar']}>
         <div className={css['compactInfo']}>
           <span className={css['compactMember']}>{`@${active.member}`}</span>
-          <span className={cx(primitives['pill'], primitives['tabular'], css['compactBadge'])}>
-            {formatStageRevision(active.revision)}
+          <span
+            title={revTitle}
+            className={cx(primitives['pill'], primitives['tabular'], css['compactBadge'])}
+          >
+            {revText}
           </span>
           {active.source === 'refresh' ? (
             <span className={cx(primitives['pill'], css['compactBadge'])}>
@@ -157,9 +164,17 @@ export function StageMetaBar({
             ? t('stage.kindPreview')
             : `${t('stage.kindArtifact')} · ${active.kind}`}
         </span>
-        <span className={cx(primitives['pill'], primitives['tabular'], overviewCss['metaTag'])}>
-          {formatStageRevision(active.revision)}
+        <span
+          title={revTitle}
+          className={cx(primitives['pill'], primitives['tabular'], overviewCss['metaTag'])}
+        >
+          {revText}
         </span>
+        {active.fileMissing === true ? (
+          <span className={cx(primitives['pill'], css['warnBadge'])}>
+            {t('stage.previewUnavailable')}
+          </span>
+        ) : null}
         {active.source === 'refresh' ? (
           <span className={cx(primitives['pill'], overviewCss['metaTag'])}>
             {t('stage.updated')}

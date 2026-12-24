@@ -303,6 +303,16 @@ describe('protocol package', () => {
     )
   })
 
+  it('ignores path segments and escaped member handles in reports without dropping real mentions', () => {
+    const parsed = parseMentions(
+      'No fetch/import()/@import in src/@all. See example.test/@alpha or @@beta. @coordinator review @gamma.',
+      { roster: ['coordinator', 'alpha', 'beta', 'gamma'] },
+    )
+    expect(parsed.names).toEqual(['coordinator', 'gamma'])
+    expect(parsed.unknown).toEqual([])
+    expect(parsed.all).toBe(false)
+  })
+
   it('enforces Unicode name-rune boundaries and member non-mention suffix heuristics', () => {
     const unicode = parseMentions(
       '@Pärser @数据 ä@alpha 1@alpha @thisisaverylongunknownname12345',
@@ -891,11 +901,25 @@ describe('protocol package', () => {
       'interrupt',
       'resume',
       'channel',
+      'task',
+      'monitor',
+      'retire',
     ])
     expect(SWARM_CHANNEL_OPS).toEqual(['create', 'archive', 'subscribe', 'unsubscribe', 'list'])
     expect(SWARM_WORKSPACE_MODES).toEqual(['inherit', 'share', 'branch'])
     expectTypeOf<SwarmActionName>().toEqualTypeOf<
-      'status' | 'models' | 'add' | 'model' | 'kill' | 'title' | 'interrupt' | 'resume' | 'channel'
+      | 'status'
+      | 'models'
+      | 'add'
+      | 'model'
+      | 'kill'
+      | 'title'
+      | 'interrupt'
+      | 'resume'
+      | 'channel'
+      | 'task'
+      | 'monitor'
+      | 'retire'
     >()
     expectTypeOf<SwarmChannelOp>().toEqualTypeOf<
       'create' | 'archive' | 'subscribe' | 'unsubscribe' | 'list'

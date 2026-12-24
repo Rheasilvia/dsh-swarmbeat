@@ -774,6 +774,66 @@ describe('DSH turn hooks (DeferPark, self-switch bypass, head_hook, and Nudge)',
     return { ctx, mock, alphaHandle, orchestrator, admit, authorize, interrupt, resume }
   }
 
+  it('delivers a complete targeted read on repeated stop and waits for the exact DSH admission', async () => {
+    const { alphaHandle: worker, orchestrator, admit } = await workingAgent()
+    const { board } = orchestrator
+    const cursor = board.member('alpha')!.last_read_seq
+    const text = '@alpha ' + '总'.repeat(1300) + ' verify the revised sum'
+    const first = await board.append({ agent: 'coordinator', text })
+    await emitTurnStopping(worker, 1)
+    const note = worker.steered.at(-1)!
+    expect(note.source).toMatchObject({ reason: 'park_guard' })
+    expect(JSON.stringify(note.content)).toContain('seqs')
+    admit(worker, note)
+    await emitTurnStopping(worker, 1)
+    const read = worker.steered.at(-1)!
+    expect(read.source).toMatchObject({ reason: 'park_guard_read', seqs: [first.seq] })
+    expect(read.content[0]).toHaveProperty('text', expect.stringContaining(text))
+    const later = await board.append({
+      agent: 'coordinator',
+      text: '@alpha check an additional figure',
+    })
+    const pending = () => orchestrator.wake.unreadMentions(board.member('alpha')!).map((m) => m.seq)
+    expect(pending()).toEqual([first.seq, later.seq])
+    admit(worker, { ...read, id: note.id })
+    admit(worker, { ...read, content: [{ type: 'text', text: 'clipped' }] })
+    expect(pending()).toEqual([first.seq, later.seq])
+    admit(worker, read)
+    admit(worker, read)
+    expect(pending()).toEqual([later.seq])
+    expect(board.member('alpha')?.last_read_seq).toBe(cursor)
+    expect(board.deliveryDetail(first.seq).recipients[0]?.read_status).toBe('read')
+    await emitTurnStopping(worker, 1)
+    expect(worker.steered).toHaveLength(3)
+    expect(worker.steered[2]?.source).toMatchObject({ reason: 'park_guard' })
+    await orchestrator.executeTool('alpha', 'read_board', { seqs: [later.seq] })
+    await emitTurnStopping(worker, 1)
+    expect(worker.steered).toHaveLength(3)
+  })
+
+  it('retains the original unread post after failed recovery or a stale admission in another turn', async () => {
+    const { alphaHandle: worker, orchestrator, admit } = await workingAgent()
+    const { board } = orchestrator
+    const first = await board.append({ agent: 'coordinator', text: '@alpha inspect inputs' })
+    await emitTurnStopping(worker, 1)
+    admit(worker, worker.steered.at(-1)!)
+    vi.spyOn(worker.agent, 'steer').mockImplementationOnce(() => {
+      throw new Error('queue closed')
+    })
+    await expect(emitTurnStopping(worker, 1)).rejects.toThrow('queue closed')
+    expect(orchestrator.checkStop('alpha').allow).toBe(false)
+    await emitTurnStopping(worker, 1)
+    const read = worker.steered.at(-1)!
+    expect(read.source).toMatchObject({ reason: 'park_guard_read' })
+    emitTurnEnd(worker, 1, { kind: 'aborted' })
+    emitTurnStart(worker, 2)
+    admit(worker, read)
+    expect(board.deliveryDetail(first.seq).recipients[0]?.read_status).toBe('unread')
+    expect(orchestrator.checkStop('alpha').allow).toBe(false)
+    await emitTurnStopping(worker, 2)
+    expect(worker.steered.at(-1)?.source).toMatchObject({ reason: 'park_guard' })
+  })
+
   it('retries a rejected, aborted or discarded step until the actual board notice is admitted', async () => {
     const { alphaHandle: worker, orchestrator, admit } = await workingAgent()
     const post = await orchestrator.board.append({

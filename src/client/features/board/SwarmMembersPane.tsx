@@ -27,7 +27,12 @@ export function SwarmMembersPane({ t }: SwarmMembersPaneProps) {
     {
       key: 'active',
       label: t('members.activeGroup'),
-      items: snapshot.members.filter((member) => !member.killed),
+      items: snapshot.members.filter((member) => !member.killed && member.retired !== true),
+    },
+    {
+      key: 'retired',
+      label: t('members.retiredGroup'),
+      items: snapshot.members.filter((member) => !member.killed && member.retired === true),
     },
     {
       key: 'terminated',
@@ -57,6 +62,7 @@ export function SwarmMembersPane({ t }: SwarmMembersPaneProps) {
                     key={member.name}
                     className={cx(primitives['col'], primitives['minW0'], css['memberRow'])}
                     data-killed={member.killed ? 'true' : undefined}
+                    data-retired={member.retired === true ? 'true' : undefined}
                   >
                     <div className={cx(primitives['rowWrap'], css['memberPrimary'])}>
                       <MemberAvatar
@@ -83,7 +89,19 @@ export function SwarmMembersPane({ t }: SwarmMembersPaneProps) {
                           {`@${member.name}`}
                         </span>
                       )}
-                      <span className={cx(primitives['pill'], css['rolePill'])}>{displayRole}</span>
+                      <span className={cx(primitives['pill'], css['rolePill'])}>
+                        {t(`role.${displayRole}`)}
+                      </span>
+                      {member.confinement === 'unverified' ? (
+                        <span className={cx(primitives['pill'], css['warnTag'])}>
+                          {t('members.confinementUnverified')}
+                        </span>
+                      ) : null}
+                      {member.legacy_role_origin === 'verifier' && member.duty === undefined ? (
+                        <span className={cx(primitives['pill'], css['metaTag'])}>
+                          {t('members.legacyVerifier')}
+                        </span>
+                      ) : null}
                       <span
                         className={cx(primitives['pill'], css['statePill'])}
                         data-state={badgeState}
@@ -96,6 +114,9 @@ export function SwarmMembersPane({ t }: SwarmMembersPaneProps) {
                         </span>
                       ) : null}
                     </div>
+                    {member.confinement === 'unverified' ? (
+                      <p className={css['unverifiedNotice']}>{t('members.unverifiedHint')}</p>
+                    ) : null}
                     <div
                       className={cx(
                         primitives['rowWrap'],

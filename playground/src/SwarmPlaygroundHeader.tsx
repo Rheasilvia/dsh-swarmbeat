@@ -6,7 +6,14 @@ import type { PlaygroundOverviewPresetMode, PlaygroundSyncPresetMode } from './p
 import { isOverviewPresetMode, isSyncPresetMode } from './preview-state.ts'
 import css from './SwarmPlaygroundWorkbench.module.css'
 
-const SCENARIO_IDS: readonly PreviewScenarioId[] = ['default', 'fork', 'quota', 'stall', 'atelier']
+const SCENARIO_IDS: readonly PreviewScenarioId[] = [
+  'default',
+  'fork',
+  'quota',
+  'stall',
+  'atelier',
+  'plan-c',
+]
 const SYNC_MODES: readonly PlaygroundSyncPresetMode[] = [
   'ready',
   'loading',

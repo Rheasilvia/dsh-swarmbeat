@@ -36,26 +36,19 @@ export interface SwarmSseHub {
 }
 
 interface SwarmEntryState {
-  readonly swarmId: string
-  liveBoard: Board | null
-  unsubscribe: () => void
-  pendingSnapshot: SwarmProjectionSnapshot | null
-  pendingMessages: DecoratedBoardMessage[]
-  pendingStage: StageSnapshot | null
-  collapsed: boolean
-  changeScheduled: boolean
+  readonly id: string
+  board: Board | null
+  unsub: () => void
+  snap: SwarmProjectionSnapshot | null
+  msgs: DecoratedBoardMessage[]
+  stage: StageSnapshot | null
+  col: boolean
+  sched: boolean
 }
 
 function hasBufferedEntry(entries: ReadonlyMap<string, SwarmEntryState>): boolean {
-  for (const entry of entries.values()) {
-    if (
-      entry.collapsed ||
-      entry.pendingSnapshot !== null ||
-      entry.pendingMessages.length > 0 ||
-      entry.pendingStage !== null
-    ) {
-      return true
-    }
+  for (const e of entries.values()) {
+    if (e.col || e.snap !== null || e.msgs.length > 0 || e.stage !== null) return true
   }
   return false
 }
@@ -68,16 +61,16 @@ function closeControllerSafely(controller: ReadableStreamDefaultController<Uint8
   }
 }
 
-function createEntryState(swarmId: string): SwarmEntryState {
+function createEntryState(id: string): SwarmEntryState {
   return {
-    swarmId,
-    liveBoard: null,
-    unsubscribe: () => undefined,
-    pendingSnapshot: null,
-    pendingMessages: [],
-    pendingStage: null,
-    collapsed: false,
-    changeScheduled: false,
+    id,
+    board: null,
+    unsub: () => undefined,
+    snap: null,
+    msgs: [],
+    stage: null,
+    col: false,
+    sched: false,
   }
 }
 
@@ -167,7 +160,7 @@ export function createSwarmSseHub(
         ): void => {
           if (closed) return
           if (canSendImmediately()) {
-            sendEventNow(entry.swarmId, event, payload)
+            sendEventNow(entry.id, event, payload)
             return
           }
           bufferPending()
@@ -175,40 +168,40 @@ export function createSwarmSseHub(
 
         const emitSnapshot = (entry: SwarmEntryState, snapshot: SwarmProjectionSnapshot): void =>
           emitCoalesced(entry, 'snapshot', snapshot, () => {
-            entry.pendingSnapshot = snapshot
+            entry.snap = snapshot
           })
 
         const emitStage = (entry: SwarmEntryState, stage: StageSnapshot): void =>
           emitCoalesced(entry, 'stage', stage, () => {
-            entry.pendingStage = stage
+            entry.stage = stage
           })
 
         const emitMessage = (entry: SwarmEntryState, message: DecoratedBoardMessage): void => {
           if (closed) return
           if (canSendImmediately()) {
-            sendEventNow(entry.swarmId, 'message', message, message.seq)
+            sendEventNow(entry.id, 'message', message, message.seq)
             return
           }
-          if (entry.collapsed) return
-          if (entry.pendingMessages.length >= SSE_MAX_PENDING_MESSAGES) {
-            const dropped = entry.pendingMessages.length + 1
-            entry.pendingMessages.length = 0
-            entry.collapsed = true
-            entry.pendingSnapshot = entry.liveBoard?.projectionSummary() ?? entry.pendingSnapshot
+          if (entry.col) return
+          if (entry.msgs.length >= SSE_MAX_PENDING_MESSAGES) {
+            const dropped = entry.msgs.length + 1
+            entry.msgs.length = 0
+            entry.col = true
+            entry.snap = entry.board?.projectionSummary() ?? entry.snap
             warn?.(
-              `SSE stream for swarm ${entry.swarmId} stalled with >${String(SSE_MAX_PENDING_MESSAGES)} pending messages (dropped ${String(dropped)}); collapsing to latest snapshot`,
+              `SSE stream for swarm ${entry.id} stalled with >${String(SSE_MAX_PENDING_MESSAGES)} pending messages (dropped ${String(dropped)}); collapsing to latest snapshot`,
             )
             return
           }
-          entry.pendingMessages.push(message)
+          entry.msgs.push(message)
         }
 
         const scheduleSnapshot = (entry: SwarmEntryState, live: Board): void => {
-          if (closed || entry.changeScheduled) return
-          entry.changeScheduled = true
+          if (closed || entry.sched) return
+          entry.sched = true
           queueMicrotask(() => {
-            entry.changeScheduled = false
-            if (closed || entries.get(entry.swarmId) !== entry || entry.collapsed) return
+            entry.sched = false
+            if (closed || entries.get(entry.id) !== entry || entry.col) return
             emitSnapshot(entry, live.projectionSummary())
           })
         }
@@ -231,37 +224,37 @@ export function createSwarmSseHub(
 
         const flushOne = (): void => {
           if (closed || controller.desiredSize === null || controller.desiredSize <= 0) return
-          for (const entry of entries.values()) {
-            if (entry.collapsed) {
-              const snapshot = entry.liveBoard?.projectionSummary() ?? entry.pendingSnapshot
-              entry.collapsed = false
-              entry.pendingSnapshot = null
-              if (snapshot !== null) {
-                sendEventNow(entry.swarmId, 'snapshot', snapshot)
+          for (const e of entries.values()) {
+            if (e.col) {
+              const s = e.board?.projectionSummary() ?? e.snap
+              e.col = false
+              e.snap = null
+              if (s !== null) {
+                sendEventNow(e.id, 'snapshot', s)
                 return
               }
             }
           }
-          for (const entry of entries.values()) {
-            const nextMessage = entry.pendingMessages.shift()
-            if (nextMessage !== undefined) {
-              sendEventNow(entry.swarmId, 'message', nextMessage, nextMessage.seq)
+          for (const e of entries.values()) {
+            const m = e.msgs.shift()
+            if (m !== undefined) {
+              sendEventNow(e.id, 'message', m, m.seq)
               return
             }
           }
-          for (const entry of entries.values()) {
-            if (entry.pendingSnapshot !== null) {
-              const snapshot = entry.pendingSnapshot
-              entry.pendingSnapshot = null
-              sendEventNow(entry.swarmId, 'snapshot', snapshot)
+          for (const e of entries.values()) {
+            if (e.snap !== null) {
+              const s = e.snap
+              e.snap = null
+              sendEventNow(e.id, 'snapshot', s)
               return
             }
           }
-          for (const entry of entries.values()) {
-            if (entry.pendingStage !== null) {
-              const stage = entry.pendingStage
-              entry.pendingStage = null
-              sendEventNow(entry.swarmId, 'stage', stage)
+          for (const e of entries.values()) {
+            if (e.stage !== null) {
+              const st = e.stage
+              e.stage = null
+              sendEventNow(e.id, 'stage', st)
               return
             }
           }
@@ -273,9 +266,7 @@ export function createSwarmSseHub(
         })
         activeStreams.add(closeStream)
         cleanup = () => {
-          for (const entry of entries.values()) {
-            entry.unsubscribe()
-          }
+          for (const entry of entries.values()) entry.unsub()
           entries.clear()
           unsubHeartbeat()
           request.signal.removeEventListener('abort', closeStream)
@@ -286,38 +277,36 @@ export function createSwarmSseHub(
         for (const board of resolved.boards) {
           if (closed) break
           const entry = createEntryState(board.swarmId)
-          entries.set(entry.swarmId, entry)
-          const afterSeq = resolved.cursors.get(entry.swarmId) ?? null
+          entries.set(entry.id, entry)
+          const afterSeq = resolved.cursors.get(entry.id) ?? null
           const follow = (live: Board, replayAfter: number | null): void => {
-            if (closed || entries.get(entry.swarmId) !== entry) return
-            entry.unsubscribe()
-            entry.liveBoard = live
-            const unsubPost = live.onPost((msg) => emitMessage(entry, msg))
-            const unsubChange = live.onChange(() => scheduleSnapshot(entry, live))
-            const unsubStage = live.onStageChange((stage) => emitStage(entry, stage))
-            const unsubClose = live.onClose(() => {
-              if (closed || entries.get(entry.swarmId) !== entry) return
-              entry.unsubscribe()
-              entries.delete(entry.swarmId)
-              entry.liveBoard = null
-              entry.pendingSnapshot = null
-              entry.pendingMessages.length = 0
-              entry.pendingStage = null
-              entry.collapsed = false
+            if (closed || entries.get(entry.id) !== entry) return
+            entry.unsub()
+            entry.board = live
+            const u1 = live.onPost((msg) => emitMessage(entry, msg))
+            const u2 = live.onChange(() => scheduleSnapshot(entry, live))
+            const u3 = live.onStageChange((stage) => emitStage(entry, stage))
+            const u4 = live.onClose(() => {
+              if (closed || entries.get(entry.id) !== entry) return
+              entry.unsub()
+              entries.delete(entry.id)
+              entry.board = null
+              entry.snap = null
+              entry.msgs.length = 0
+              entry.stage = null
+              entry.col = false
               if (entries.size === 0) closeStream()
             })
-            entry.unsubscribe = () => {
-              unsubPost()
-              unsubChange()
-              unsubStage()
-              unsubClose()
+            entry.unsub = () => {
+              u1()
+              u2()
+              u3()
+              u4()
             }
             emitInitial(entry, live, replayAfter)
           }
-          if (provider.getSwarm(entry.swarmId) === null) {
-            entry.unsubscribe = provider.onBoardActivation(entry.swarmId, (live) =>
-              follow(live, null),
-            )
+          if (provider.getSwarm(entry.id) === null) {
+            entry.unsub = provider.onBoardActivation(entry.id, (live) => follow(live, null))
             emitInitial(entry, board, afterSeq)
           } else {
             follow(board, afterSeq)

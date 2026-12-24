@@ -22,6 +22,7 @@ import {
   type WorkspaceDescriptor,
 } from '@shared'
 import type { StageArtifactArgs } from './command-schemas.ts'
+import { reviewAction } from './independent-review.ts'
 import type { SwarmStageArtifactToolOutcome } from './tool-outcomes.ts'
 
 export function tryLstat(targetPath: string): Stats | null {
@@ -184,7 +185,7 @@ export function executeStageArtifact(
     memberWorkspaceIdOf(actor.name, workspace.kind),
     target,
   )
-  const { artifact } = deps.board.upsertStageArtifact({
+  const { artifact, invalidatedTaskIds } = deps.board.upsertStageArtifact({
     source: 'publish',
     member: actor.name,
     workspaceMode: workspace.kind,
@@ -195,12 +196,20 @@ export function executeStageArtifact(
   })
 
   const hotReload = kind !== 'localhost'
-  const note = hotReload
+  let note = hotReload
     ? `Staged ${target} (rev ${String(artifact.revision)}). Disk edits hot-reload automatically without re-calling stage_artifact.`
     : `Loopback preview ${target} is live on Swarm Stage.`
 
+  if (invalidatedTaskIds?.length) {
+    const actions = invalidatedTaskIds.map((id) => {
+      const task = deps.board.tasks.getTask(id)
+      return id + ': ' + ((task && reviewAction(deps.board, task)) ?? 'Refresh this task.')
+    })
+    note += ' Republish invalidated prior approval. ' + actions.join(' ')
+  }
   return {
     ok: true,
+    ...(invalidatedTaskIds?.length ? { invalidatedTaskIds } : {}),
     artifactId: artifact.id,
     revision: artifact.revision,
     hotReload,

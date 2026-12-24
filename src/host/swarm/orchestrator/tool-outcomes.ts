@@ -2,16 +2,31 @@ import type { MemberControlResult } from './member-control.ts'
 import type { ReadBoardResult } from '@host/board'
 import type { ParkResult } from '@host/wake'
 import type {
+  PostDeliveryDetail,
   SWARM_SILENT_USER_WAIT_REMINDER_MARKER,
   SwarmChannelInfo,
   SwarmModelDescriptor,
   SwarmStatusSnapshot,
   SwarmToolName,
+  TaskGoal,
+  TaskRecord,
+  TaskSubmission,
+  TaskThread,
+  TaskVerdict,
 } from '@shared'
+import type { SwarmMonitorToolOutcome } from './stall-controller.ts'
+import type { SwarmRetireToolOutcome } from './member-retire.ts'
 import type { SwarmAddFailure, SwarmAddPreflightErrorCode } from './add-preflight.ts'
 import type { SwarmAddPartialFailure, SwarmAddSuccess } from './worker-spawn.ts'
 
-export type { SwarmAddFailure, SwarmAddPartialFailure, SwarmAddPreflightErrorCode, SwarmAddSuccess }
+export type {
+  SwarmAddFailure,
+  SwarmAddPartialFailure,
+  SwarmAddPreflightErrorCode,
+  SwarmAddSuccess,
+  SwarmMonitorToolOutcome,
+  SwarmRetireToolOutcome,
+}
 
 export type SwarmChannelActionResult =
   | { readonly ok: true; readonly channels: readonly SwarmChannelInfo[] }
@@ -65,6 +80,25 @@ export type SwarmModelToolOutcome = {
 
 export type SwarmChannelToolOutcome = SwarmChannelActionResult & { readonly open_board: string }
 
+export type SwarmTaskToolOutcome = {
+  readonly ok: true
+  readonly open_board: string
+  readonly task?: TaskRecord
+  readonly next_action?: string
+  readonly tasks?: readonly TaskRecord[]
+  readonly thread?: TaskThread
+  readonly threads?: readonly TaskThread[]
+  readonly goal?: TaskGoal | null
+  readonly version?: number
+  readonly eventHead?: number
+  readonly brief_seq?: number
+  readonly duplicate?: boolean
+  readonly submission?: TaskSubmission
+  readonly verdict?: TaskVerdict
+  readonly submissions?: readonly TaskSubmission[]
+  readonly verdicts?: readonly TaskVerdict[]
+}
+
 export type SwarmActionToolOutcome =
   | MemberControlResult
   | SwarmTitleToolOutcome
@@ -74,12 +108,17 @@ export type SwarmActionToolOutcome =
   | SwarmKillToolOutcome
   | SwarmModelToolOutcome
   | SwarmChannelToolOutcome
+  | SwarmTaskToolOutcome
+  | SwarmMonitorToolOutcome
+  | SwarmRetireToolOutcome
 
 export type SwarmPostMessageToolOutcome = {
   readonly ok: true
   readonly seq: number
   readonly warnings: readonly string[]
   readonly head: number
+  readonly duplicate?: true
+  readonly delivery_seq?: number
   readonly open_board: string
 }
 
@@ -90,7 +129,11 @@ export type SwarmReadBoardStatusResult = {
 }
 
 export type SwarmReadBoardResult =
-  SwarmReadBoardStatusResult | ({ readonly ok: true } & ReadBoardResult)
+  | SwarmReadBoardStatusResult
+  | ({
+      readonly ok: true
+      readonly delivery?: Readonly<Record<string, PostDeliveryDetail>>
+    } & ReadBoardResult)
 
 export type SwarmReadBoardToolOutcome = SwarmReadBoardResult & { readonly open_board: string }
 
@@ -116,6 +159,7 @@ export type SwarmStageArtifactToolOutcome = {
   readonly artifactId: string
   readonly revision: number
   readonly hotReload: boolean
+  readonly invalidatedTaskIds?: readonly string[]
   readonly note: string
 }
 

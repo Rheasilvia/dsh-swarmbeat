@@ -3,12 +3,12 @@ import {
   formatMemberParkedOn,
   getRoleCapabilities,
   isAuxiliaryMember,
+  isMonitorMember,
   matchGroupMembers,
   parseSwarmOverviewView,
   type BoardPostRecord,
   type DecoratedBoardMessage,
   type SwarmGraphSnapshot,
-  type SwarmLatestPostSummary,
   type SwarmMemberView,
   type SwarmOverviewView,
   type SwarmProjectionSnapshot,
@@ -27,6 +27,17 @@ import {
 import { homeChannelOfMember, listChannelInfos } from './channels.ts'
 import { lastPostOfMember } from './log.ts'
 import { decorateBoardMessage, messageConcernsMember } from './queries.ts'
+import { copyDefined } from './roster-hydration.ts'
+
+const MEMBER_VIEW_OPTIONAL_KEYS = [
+  'thread_id',
+  'task_id',
+  'dsh_session_id',
+  'duty',
+  'public_role',
+  'confinement',
+  'legacy_role_origin',
+] as const
 
 function countUnreadForMember(
   state: BoardReadView,
@@ -38,7 +49,7 @@ function countUnreadForMember(
   const lastReadSeq = Number(member.last_read_seq) || 0
   let count = 0
   for (const post of posts) {
-    if (post.seq <= lastReadSeq || post.agent === member.name) continue
+    if (!state.isUnread(post.seq, member.name, lastReadSeq) || post.agent === member.name) continue
     let decorated = decoratedCache.get(post.seq)
     if (decorated === undefined) {
       decorated = decorateBoardMessage(state, post)
@@ -92,13 +103,16 @@ function buildMemberView(
     role: m.role,
     state: deriveMemberState(m),
     status: m.status,
+    phase: m.phase,
     paused: m.manual_pause ? m.manual_pause.state === 'paused' : m.paused,
     ...(m.manual_pause ? { pauseState: m.manual_pause.state } : {}),
     finished: m.finished,
     parked_on: formatMemberParkedOn(m),
     read: m.last_read_seq,
     last_post: last !== null ? `#${String(last.seq)} ${last.time}` : '—',
-    last_park_blocked_seq: Number(m.last_park_blocked_seq) || 0,
+    last_park_blocked_seq: state.isUnread(m.last_park_blocked_seq, m.name, m.last_read_seq)
+      ? m.last_park_blocked_seq
+      : 0,
     unread: countUnreadForMember(state, m, posts, decoratedCache),
     model: m.model,
     channels: [...m.channels],
@@ -108,7 +122,8 @@ function buildMemberView(
     fork_of: m.fork_of,
     killed: m.killed,
     conversation_id: m.conversation_id,
-    ...(m.dsh_session_id !== undefined ? { dsh_session_id: m.dsh_session_id } : {}),
+    ...copyDefined(m, MEMBER_VIEW_OPTIONAL_KEYS),
+    ...(m.retired === true ? { retired: true } : {}),
   }
 }
 
@@ -200,30 +215,15 @@ export function buildBoardSnapshot(state: BoardReadView): BoardSnapshot {
 }
 
 export function buildProjectionSummary(state: BoardReadView): SwarmProjectionSnapshot {
-  const st = buildStatusSnapshot(state)
-  const allPosts = postsFromMessages(state.records)
-  const latest = allPosts[allPosts.length - 1]
-  const latestPost: SwarmLatestPostSummary | null =
-    latest !== undefined
-      ? {
-          seq: latest.seq,
-          agent: latest.agent,
-          channel: latest.channel ?? 'main',
-          time: latest.time,
-          preview: summarizePostText(latest.text),
-        }
-      : null
-  let roundStartSeq = 0
-  for (let index = allPosts.length - 1; index >= 0; index -= 1) {
-    const post = allPosts[index]!
-    if (post.agent.toLowerCase() === 'system' && /^\s*\[reopened\]/i.test(post.text)) {
-      roundStartSeq = post.seq
-      break
-    }
-  }
+  const allMembers = [...state.membersMap.values()]
+  const visible = postsFromMessages(state.records)
+  const latest = visible[visible.length - 1]
   const decoratedCache = new Map<number, DecoratedBoardMessage>()
-  const projectionMembers = [...state.membersMap.values()].map((m) =>
-    buildMemberView(state, m, allPosts, decoratedCache),
+  const members = allMembers.map((m) => buildMemberView(state, m, visible, decoratedCache))
+  const live = members.filter((m) => !m.killed)
+  const roundStartSeq = state.roundStartSeq ?? 0
+  const hasLiveMonitor = allMembers.some(
+    (m) => !m.killed && m.retired !== true && isMonitorMember(m),
   )
   return {
     swarmId: state.swarmId,
@@ -231,11 +231,34 @@ export function buildProjectionSummary(state: BoardReadView): SwarmProjectionSna
     head: state.head,
     ...(roundStartSeq > 0 ? { round_start_seq: roundStartSeq } : {}),
     finished: state.finished,
-    counts: st.counts,
-    members: projectionMembers,
+    counts: {
+      members: allMembers.length,
+      live: live.length,
+      waiting: live.filter((r) => r.state === 'waiting').length,
+      working: live.filter((r) => r.state === 'working').length,
+      killed: allMembers.length - live.length,
+    },
+    members,
     channels: listChannelInfos(state.channelsMap, state.membersMap),
-    latest_post: latestPost,
+    latest_post:
+      latest !== undefined
+        ? {
+            seq: latest.seq,
+            agent: latest.agent,
+            channel: latest.channel ?? 'main',
+            time: latest.time,
+            preview: summarizePostText(latest.text),
+          }
+        : null,
     ...(state.promptSuggestion !== null ? { prompt_suggestion: state.promptSuggestion } : {}),
+    ...(state.taskVersion !== undefined ? { task_version: state.taskVersion } : {}),
+    ...(state.eventHead !== undefined ? { event_head: state.eventHead } : {}),
+    monitor_mode: state.monitorMode ?? (hasLiveMonitor ? 'active' : 'passive'),
+    monitor_threshold_ms: state.monitorThresholdMs ?? 1_200_000,
+    ...(state.stallAlert !== undefined ? { stall_alert: state.stallAlert } : {}),
+    ...(state.monitorStatusNote !== undefined
+      ? { monitor_status_note: state.monitorStatusNote }
+      : {}),
   }
 }
 

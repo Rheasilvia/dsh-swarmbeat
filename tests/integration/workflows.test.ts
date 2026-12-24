@@ -247,8 +247,8 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
     expect(hosts).toEqual([
       {
         key: 'rc3',
-        version: '0.3.0-rc.4',
-        revision: '22a53e17f6b4c38096bfa655da76c46f2f9887b3',
+        version: '0.3.0-rc.5',
+        revision: '42235f1263a2e7bd2e07617d27f498dcbb77a261',
       },
     ])
     for (const host of hosts) {

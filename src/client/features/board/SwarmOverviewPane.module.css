@@ -7,7 +7,7 @@
   padding: 8px 12px;
   border-radius: var(--swarm-radius-md);
   border: 0.5px solid var(--swarm-warn);
-  background: color-mix(in srgb, var(--swarm-warn) 12%, transparent);
+  background: var(--swarm-warn-bg);
   color: inherit;
   font-size: 12px;
   font-weight: 600;
@@ -28,7 +28,7 @@
   padding: 12px;
   border-radius: var(--swarm-radius-md);
   border: 0.5px solid var(--swarm-error);
-  background: color-mix(in srgb, var(--swarm-error) 10%, transparent);
+  background: var(--swarm-error-bg);
   font-size: 12px;
 }
 
@@ -67,18 +67,20 @@
 }
 
 .statePill[data-state='active'],
-.statePill[data-state='review'] {
+.statePill[data-state='review'],
+.statePill[data-state='in_progress'] {
   background: var(--swarm-accent-bg);
   color: var(--swarm-accent);
 }
 
-.statePill[data-state='blocked'] {
-  background: color-mix(in srgb, var(--swarm-warn) 16%, transparent);
+.statePill[data-state='waiting'] {
+  background: var(--swarm-warn-bg);
   color: var(--swarm-warn-label);
 }
 
+.statePill[data-state='blocked'],
 .statePill[data-state='failed'] {
-  background: color-mix(in srgb, var(--swarm-error) 14%, transparent);
+  background: var(--swarm-error-bg);
   color: var(--swarm-error);
 }
 
@@ -122,6 +124,25 @@
   font-size: 12px;
   font-weight: 600;
   color: var(--swarm-label-2);
+}
+
+.narratorToggle {
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: var(--swarm-radius-md);
+  border: 0.5px solid var(--swarm-border-1);
+  background: var(--swarm-surface-1);
+  color: var(--swarm-label-2);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.narratorStale {
+  padding: 1px 6px;
+  font-size: 10.5px;
+  font-weight: 600;
+  background: var(--swarm-warn-bg);
+  color: var(--swarm-warn-label);
 }
 
 .overviewGrid {
@@ -187,9 +208,7 @@
   font-size: 11px;
   font-weight: 600;
   cursor: pointer;
-  transition-property: background-color;
-  transition-duration: 120ms;
-  transition-timing-function: ease-out;
+  transition: background-color 120ms ease-out;
 }
 
 .subCardActionBtn:hover {

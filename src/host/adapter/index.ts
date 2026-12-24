@@ -1,4 +1,6 @@
 export { DshAgentAdapter, type DshAdapterRuntime, type DshAgentAdapterOptions } from './adapter.ts'
+export { DshAgentComposer, type DshAgentComposerDeps } from './agent-composer.ts'
+export { DshSessionRegistry } from './session-registry.ts'
 export {
   buildBlockedSwarmMemberResumeError,
   createBlockedSwarmMemberResumeError,

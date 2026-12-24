@@ -14,7 +14,7 @@ import { join } from 'node:path'
 import { z } from 'zod'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 
-const MAX_TARBALL_BYTES = 272_000
+const MAX_TARBALL_BYTES = 310_000
 
 const dir = mkdtempSync(join(tmpdir(), 'swarmbeat-release-'))
 let archive: string
@@ -30,7 +30,7 @@ const run = (mode: string, input = archive, ...flags: string[]) =>
   spawnSync(process.execPath, ['scripts/release.ts', input, mode, ...flags], { encoding: 'utf8' })
 
 const hostVersions = {
-  rc3: '0.3.0-rc.4',
+  rc3: '0.3.0-rc.5',
 } as const
 type HostKey = keyof typeof hostVersions
 
@@ -140,10 +140,12 @@ function writeDesktopReport(input: string, key: HostKey, dsh: string, os = 'linu
         routes: [
           'GET /api/agy-swarm/events 200',
           'GET /api/agy-swarm/graph 200',
+          'GET /api/agy-swarm/history 200',
           'GET /api/agy-swarm/stage 200',
           'GET /api/agy-swarm/stage/content 206',
           'GET /api/agy-swarm/messages 200',
           'GET /api/agy-swarm/snapshot 200',
+          'GET /api/agy-swarm/tasks 200',
           'GET /api/agy-swarm/view 200',
         ],
         frames: ['message #5', 'snapshot #9', 'message #10', 'message #12'],
@@ -387,13 +389,28 @@ it('requires ordered steps, matching runtimes, service transitions, read-only tr
     'POST /api/agy-swarm/stage 200',
     'GET /api/agy-swarm/unexpected 200',
     'GET /api/agy-swarm/graph 200',
+    'GET /api/agy-swarm/stage 500',
   ]) {
     writeFileSync(desktopPath, original.replace('GET /api/agy-swarm/stage 200', invalid))
     const rejected = run(input)
     expect(rejected.status).toBe(1)
     expect(rejected.stderr).toContain('desktop-rc3/report.json failed')
   }
-  writeFileSync(desktopPath, original.replace('"GET /api/agy-swarm/stage/content 206",', ''))
+  for (const missing of [
+    '"GET /api/agy-swarm/stage/content 206",',
+    '"GET /api/agy-swarm/tasks 200",',
+    '"GET /api/agy-swarm/history 200",',
+  ]) {
+    writeFileSync(desktopPath, original.replace(missing, ''))
+    expect(run(input).stderr).toContain('desktop-rc3/report.json failed')
+  }
+  writeFileSync(
+    desktopPath,
+    original.replace(
+      'GET /api/agy-swarm/stage/content 206',
+      'GET /api/agy-swarm/stage/content 200',
+    ),
+  )
   expect(run(input).stderr).toContain('desktop-rc3/report.json failed')
   writeFileSync(desktopPath, original)
   const damaged = {
@@ -415,7 +432,7 @@ it('requires ordered steps, matching runtimes, service transitions, read-only tr
   for (const file of Object.keys(damaged)) expect(invalid.stderr).toContain(file + ' failed')
 })
 
-it('rejects compatibility reports with a stale rejected version, missing 0.3.0-rc.4 host or out-of-range peer', () => {
+it('rejects compatibility reports with a stale rejected version, missing 0.3.0-rc.5 host or out-of-range peer', () => {
   const cases: {
     name: string
     mutate: (report: {
@@ -431,7 +448,7 @@ it('rejects compatibility reports with a stale rejected version, missing 0.3.0-r
       mutate: (report) => {
         const rc3 = report.results[0]
         if (!rc3?.rejected[0]) throw new Error('Missing rejected fixture')
-        rc3.rejected[0].runtimeVersion = '0.3.0-rc.4'
+        rc3.rejected[0].runtimeVersion = '0.3.0-rc.5'
       },
     },
     {
