@@ -248,6 +248,7 @@ it('keeps relative links valid in contributor and release guides', () => {
     'docs/adr/0029-authoritative-stage-version-and-live-only-artifacts.md',
     'docs/adr/0030-post-finish-swarm-isolation-and-member-resume-guard.md',
     'docs/adr/0031-resilient-multiplexed-board-stream-and-host-nonblocking-io.md',
+    'docs/adr/0032-plan-c-reliability-tasks-and-explicit-roles.md',
     'docs/agents/domain.md',
     'docs/agents/install-sources.md',
     'docs/agents/issue-tracker.md',
@@ -309,8 +310,8 @@ it('documents variant, channels, and calibrated protocol behavior in both guides
 })
 
 it('documents /swarmit settings, two-tier config semantics, --patch refusal, and uninstall cleanup in bilingual guides and command locales', () => {
-  const pkg = z.object({ version: z.literal('0.2.3') }).parse(JSON.parse(read('package.json')))
-  expect(pkg.version).toBe('0.2.3')
+  const pkg = z.object({ version: z.literal('0.3.0') }).parse(JSON.parse(read('package.json')))
+  expect(pkg.version).toBe('0.3.0')
 
   for (const file of readmes) {
     const guide = read(file)
@@ -476,7 +477,7 @@ it('documents /swarmit settings, two-tier config semantics, --patch refusal, and
 
 it('shows an expanded release showcase for the current version with verified screenshots in both guides', () => {
   const pkg = z.object({ version: z.string().min(1) }).parse(JSON.parse(read('package.json')))
-  const visualShowcaseVersion = '0.2.1'
+  const visualShowcaseVersion = '0.3.0'
   const releasePrefix = `docs/images/releases/v${visualShowcaseVersion}/`
   const archiveImgPrefix = `images/releases/v${visualShowcaseVersion}/`
   const guides = [
@@ -532,7 +533,7 @@ it('shows an expanded release showcase for the current version with verified scr
     expect(archiveContent, `${archivePath} heading`).toContain(`## v${pkg.version}`)
     expect(archiveContent, `${archivePath} v0.1.9`).toContain('## v0.1.9')
     expect(archiveContent, `${archivePath} WebP`).toContain(
-      `${archiveImgPrefix}stage-showcase.webp`,
+      `${archiveImgPrefix}plan-c-showcase.webp`,
     )
     const archivePngs = [...archiveContent.matchAll(/src="(images\/releases\/[^"]+\.png)"/g)].map(
       (match) => match[1] ?? '',

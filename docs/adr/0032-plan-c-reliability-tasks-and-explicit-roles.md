@@ -3,7 +3,7 @@
 - **Status**: Accepted
 - **Implementation**: Implemented
 - **Date**: 2026-12-23
-- **Amends**: [ADR-0003](0003-host-runtime-storage-and-board-compatibility.md), [ADR-0022](0022-native-protocol-calibration-and-dsh-host-boundaries.md), [ADR-0025](0025-css-modules-bundle-and-ci-optimization.md), [ADR-0031](0031-resilient-multiplexed-board-stream-and-host-nonblocking-io.md)
+- **Amends**: [ADR-0003](0003-hybrid-tier2-disk-and-dsh-projection-sync.md), [ADR-0022](0022-native-protocol-calibration-and-dsh-host-boundaries.md), [ADR-0025](0025-css-modules-bundle-and-ci-optimization.md), [ADR-0031](0031-resilient-multiplexed-board-stream-and-host-nonblocking-io.md)
 
 ## Context
 

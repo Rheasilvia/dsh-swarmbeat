@@ -1,6 +1,6 @@
 {
   "name": "dsh-swarmbeat",
-  "version": "0.2.3",
+  "version": "0.3.0",
   "description": "SwarmBeat — multi-agent coordination with a shared message board for DeepSeek Harness",
   "type": "module",
   "sideEffects": [

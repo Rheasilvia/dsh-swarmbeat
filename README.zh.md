@@ -2,7 +2,7 @@
   <img src="docs/brand/swarmbeat-banner.svg" width="720" alt="SwarmBeat">
 </p>
 <p align="center"><strong>多智能体并行协作，进展一目了然。</strong></p>
-<p align="center"><a href="README.md">English</a> · 简体中文 · <a href="#版本新特性">版本新特性</a> · <a href="#安装">安装</a> · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.2.3">v0.2.3</a></p>
+<p align="center"><a href="README.md">English</a> · 简体中文 · <a href="#版本新特性">版本新特性</a> · <a href="#安装">安装</a> · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.3.0">v0.3.0</a></p>
 
 https://github.com/user-attachments/assets/0bbba479-922d-4fee-983b-d16badf683a2
 
@@ -16,13 +16,32 @@ https://github.com/user-attachments/assets/0bbba479-922d-4fee-983b-d16badf683a2
 ## 版本新特性
 
 <details open>
+<summary><strong>v0.3.0：宿主权威任务、显式角色治理、投递回执与全新看板交互（5 张）</strong></summary>
+
+- **概览与治理**（[ADR-0032](docs/adr/0032-plan-c-reliability-tasks-and-explicit-roles.md)）：宿主权威任务（`GET /api/agy-swarm/tasks`）配备分段进度条、默认折叠的已完成议题手风琴、「看讨论 (N)」直达消息板聚焦、默认折叠的「叙述者解读」，以及用于三模式停滞监控（`off` / `passive` / 单一目标 `active`）的紧凑页眉「停滞提示」胶囊。
+- **消息板与投递回执**：内联议题胶囊、带「退出聚焦」的议题聚焦条、按发帖时 `addressed_members` 判定的同行方向切换（`发出的 / 收到的 / 往来`），以及可展开的逐收件人「回执」抽屉（`GET /api/agy-swarm/messages/delivery`）。
+- **关系图与回放**：「提及」按议题分组扇区、审阅员角标与弱化已退场节点；「蜂巢」议题六边形与检查器「按议题筛选」；融合历史回看（`#N/M` 与「返回实时」）的单行传输栏，接入分页检查点历史接口（`GET /api/agy-swarm/history`）。
+- **成员、舞台与可靠性**：五种公开角色标签与「活跃 / 已退场 / 已终止」分组（`swarm{action:"retire"}`，修复 DSH Desktop `0.3.0-rc.5` 下空闲/离线成员退场停机确认缺陷）、隔离未验证警示、绑定生成 ID 的单次终局裁决、`request_id` 幂等、单写租约、断写日志隔离与损坏元数据 HTTP `503` 保全。
+
+<p align="center">
+  <a href="docs/images/releases/v0.3.0/plan-c-showcase.webp"><img src="docs/images/releases/v0.3.0/plan-c-showcase.webp" width="100%" alt="SwarmBeat v0.3.0 DSH Desktop 深色实拍演示：概览议题、消息板回执、蜂巢回放、提及扇区与成员角色"></a>
+</p>
+<p align="center"><em>DSH Desktop <code>0.3.0-rc.5</code> 深色主题实拍：概览议题手风琴、消息板聚焦与投递回执、蜂巢回放、提及扇区与成员退场分组。</em></p>
+<p align="center">
+  <a href="docs/images/releases/v0.3.0/overview-threads.png"><img src="docs/images/releases/v0.3.0/overview-threads.png" width="48%" alt="概览页：宿主权威目标、分段进度条、折叠的已完成议题与展开的进行中议题"></a>
+  <a href="docs/images/releases/v0.3.0/board-thread-receipts.png"><img src="docs/images/releases/v0.3.0/board-thread-receipts.png" width="48%" alt="消息板：同行方向切换、议题聚焦条、内联议题胶囊与展开的投递回执抽屉"></a>
+</p>
+<p align="center">
+  <a href="docs/images/releases/v0.3.0/graph-hive-replay.png"><img src="docs/images/releases/v0.3.0/graph-hive-replay.png" width="48%" alt="蜂巢图回看历史截点 #8/9，显示返回实时按钮与按议题筛选检查器"></a>
+  <a href="docs/images/releases/v0.3.0/members-roles-retired.png"><img src="docs/images/releases/v0.3.0/members-roles-retired.png" width="48%" alt="成员页：活跃成员角色标签与弱化展示的已退场分组"></a>
+</p>
+
+</details>
+
+<details>
 <summary><strong>v0.2.3：高韧性多路复用消息板流与非阻塞宿主 I/O</strong></summary>
 
-- 宿主多路复用 SSE `GET /api/agy-swarm/events?swarmIds=...` 新增 `20s` 共享 `.unref()` `: keepalive` 心跳、反缓冲响应头（`Cache-Control: no-cache, no-transform`、`X-Accel-Buffering: no`）、仅基于请求头 `Last-Event-ID` 的有界内联回放（`<= 200` 条 / `1 MiB`）、`desiredSize <= 0` 有界内存背压（不强断慢客户端），并保留 `?swarmId=` 向后兼容（[ADR-0031](docs/adr/0031-resilient-multiplexed-board-stream-and-host-nonblocking-io.md)）。
-- 客户端以 `fetch` + `ReadableStream` SSE 传输替换原生 `EventSource`，支持 `60s` 字节看门狗、`15s` 单请求超时、遵循 `Retry-After` 的抖动退避（`500ms`→`15s`）、`401`/`403`/初始 `404` 终态暂停、`document.baseURI` 子路径解析，并修复 `full_load_error`/`catch_up_error`/`page_error` 状态机缺陷。
-- 同源 HTTP/1.1 连接池收敛：新增跨标签页 `BroadcastChannel` 领主-跟随共享、`4s` linger 复用、**已结算协作**零 SSE 并在重开时自动升级、被动监听 DSH `ctx.connection`（离线/休眠/代际推进时立即恢复且不调用 `reconnect()`）、HTML 子资源（`24 → 3`）与投影刷新（`2`）并发限流、双波次首屏加载以及 `2s` 瞬时重连横幅缓冲窗口。
-- 宿主重 I/O 非阻塞化：将 `share`/`branch` 工作区复制/Git/删除与 **舞台** 基线目录扫描改为异步非阻塞操作；在 `Board.close()` 与路由销毁时主动关闭 SSE 流，合并微任务 `onChange` 广播，并将 `BoardRoster.markReadAndSeen` 收敛为单次持久化。
-- 可靠性与治理升级（方案 C，[ADR-0032](docs/adr/0032-plan-c-reliability-tasks-and-explicit-roles.md)）：严格校验元数据并保留损坏原件返回 HTTP `503`、隔离断写尾部并拦截缺失序号游标前推、规范化路径单写租约、按板与发送者作用域的 `request_id` 发帖幂等（保留完整首次警告）、按收件人投递回执（`GET /api/agy-swarm/messages/delivery`）、按发帖时目标判定的方向化 `read_board` 检索、四原生角色承载五种公开身份与验证者只读隔离及自定义叙述者反馈前缀（`@<narrator-name> user feedback:`）、宿主权威任务追踪（`GET /api/agy-swarm/tasks`，驱动**概览**与实时**蜂巢**）及统一顶层/`payload` 的绑定生成 ID 单次终局裁决、三模式停滞监控（`off` / 默认 `passive` / 单一目标 `active`）、成员优雅退场（`swarm{action:"retire"}`，拦截未合并提交与 stash），以及支持 `hasMore` 分页的检查点历史截点回放（`GET /api/agy-swarm/history`）。
+完整说明见[版本记录（`v0.2.3`）](docs/releases.zh.md#v023)。
 
 </details>
 
@@ -36,20 +55,7 @@ https://github.com/user-attachments/assets/0bbba479-922d-4fee-983b-d16badf683a2
 <details>
 <summary><strong>v0.2.1：紧凑概览画廊、三层舞台浏览器与自动发现加固（5 张）</strong></summary>
 
-完整说明见[版本记录（`v0.2.1`）](docs/releases.zh.md#v021)。
-
-<p align="center">
-  <a href="docs/images/releases/v0.2.1/stage-showcase.webp"><img src="docs/images/releases/v0.2.1/stage-showcase.webp" width="100%" alt="紧凑概览画廊、宽屏三层舞台浏览器与兄弟缩略图条、已交付筛选与缺失提示、窄屏抽屉以及画中画搜索切换器"></a>
-</p>
-<p align="center"><em>依次演示：紧凑概览画廊、宽屏舞台浏览器与兄弟条、已交付筛选、窄屏抽屉以及画中画分组搜索切换器。</em></p>
-<p align="center">
-  <a href="docs/images/releases/v0.2.1/reel-overview-shelf.png"><img src="docs/images/releases/v0.2.1/reel-overview-shelf.png" width="48%" alt="概览页中的单行紧凑 Reel 画廊与自适应 +84 尾卡"></a>
-  <a href="docs/images/releases/v0.2.1/stage-browser-wide.png"><img src="docs/images/releases/v0.2.1/stage-browser-wide.png" width="48%" alt="宽屏三层舞台浏览器：左侧目录栏、面包屑顶栏、预览画布与底部兄弟缩略图条"></a>
-</p>
-<p align="center">
-  <a href="docs/images/releases/v0.2.1/stage-delivered-filter.png"><img src="docs/images/releases/v0.2.1/stage-delivered-filter.png" width="48%" alt="筛选至已交付视图，展示全部 6 项显式交付物以及缺失文件提示"></a>
-  <a href="docs/images/releases/v0.2.1/stage-pip-switcher.png"><img src="docs/images/releases/v0.2.1/stage-pip-switcher.png" width="48%" alt="紧凑画中画窗口及展开的可搜索、可筛选、按目录分组的切换器弹窗"></a>
-</p>
+完整说明与截图见[版本记录（`v0.2.1`）](docs/releases.zh.md#v021)。
 
 </details>
 
@@ -96,7 +102,7 @@ https://github.com/user-attachments/assets/0bbba479-922d-4fee-983b-d16badf683a2
 <details>
 <summary>测试覆盖和非 GUI 配置档案（6 组）</summary>
 
-Linux x64 开发测试使用本机脚本化模型，覆盖协作、重启、重开和卸载。桌面端采用从源码构建的 Electron 应用。发行包在 macOS、Windows 和 Linux 上的结果见[发行说明](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.2.3)。桌面端测试仅覆盖开发构建，未验证官方安装程序。
+Linux x64 开发测试使用本机脚本化模型，覆盖协作、重启、重开和卸载。桌面端采用从源码构建的 Electron 应用。发行包在 macOS、Windows 和 Linux 上的结果见[发行说明](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.3.0)。桌面端测试仅覆盖开发构建，未验证官方安装程序。
 
 `headless`、`acp`、`sdk`、`sdk-minimal`、`sdk-preset` 和仅含基础服务的自定义配置档案均在 `0.3.0-rc.5` 通过安装、核心加载和卸载检查（共 6 组非 GUI 检查）。这些检查未启动协作，文本通道可能把 `/swarmit` 直接发给模型。[查看服务矩阵](docs/profile-matrix.md)。
 
@@ -123,7 +129,7 @@ Linux x64 开发测试使用本机脚本化模型，覆盖协作、重启、重�
 3. 核对 `dsh-swarmbeat` 和版本后，选择「立即启用」。
 4. 如有提示，重启应用。`desktop` 与 Web 使用独立的配置档案。
 
-> 新版本发布后 24 小时内，pnpm 的发布时长限制可能跳过未指定版本的安装；此时请显式使用 `dsh-swarmbeat@0.2.3`。
+> 新版本发布后 24 小时内，pnpm 的发布时长限制可能跳过未指定版本的安装；此时请显式使用 `dsh-swarmbeat@0.3.0`。
 
 ### CLI 安装（Web 与 Desktop）
 
@@ -147,19 +153,19 @@ dsh plugin --profile desktop add dsh-swarmbeat
 <details>
 <summary>通过 GitHub Release 压缩包安装（.tgz + SHA-256）</summary>
 
-将 [dsh-swarmbeat-0.2.3.tgz](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.2.3/dsh-swarmbeat-0.2.3.tgz) 和 [dsh-swarmbeat-0.2.3.tgz.sha256](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.2.3/dsh-swarmbeat-0.2.3.tgz.sha256) 下载到同一目录。`.tgz` 是可直接安装的插件包。GitHub 自动生成的源码压缩包需要先构建。
+将 [dsh-swarmbeat-0.3.0.tgz](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.3.0/dsh-swarmbeat-0.3.0.tgz) 和 [dsh-swarmbeat-0.3.0.tgz.sha256](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.3.0/dsh-swarmbeat-0.3.0.tgz.sha256) 下载到同一目录。`.tgz` 是可直接安装的插件包。GitHub 自动生成的源码压缩包需要先构建。
 
 安装前先在下载目录核对校验值。macOS 或装有 `shasum` 的 Linux 可运行下方命令，确认显示 `OK`。
 
 ```sh
-shasum -a 256 -c dsh-swarmbeat-0.2.3.tgz.sha256
-ARCHIVE="$PWD/dsh-swarmbeat-0.2.3.tgz"
+shasum -a 256 -c dsh-swarmbeat-0.3.0.tgz.sha256
+ARCHIVE="$PWD/dsh-swarmbeat-0.3.0.tgz"
 ```
 
 Windows 用户请在 PowerShell 中执行以下命令。确认没有报错后再安装。
 
 ```powershell
-$ARCHIVE = (Resolve-Path .\dsh-swarmbeat-0.2.3.tgz).Path
+$ARCHIVE = (Resolve-Path .\dsh-swarmbeat-0.3.0.tgz).Path
 $expected = (Get-Content "$ARCHIVE.sha256" -Raw).Split(' ')[0]
 if ((Get-FileHash $ARCHIVE -Algorithm SHA256).Hash -ne $expected) { throw 'SHA-256 mismatch' }
 ```
@@ -186,7 +192,7 @@ pnpm install --frozen-lockfile --ignore-scripts
 pnpm run build
 pack_dir="$(mktemp -d)"
 pnpm pack --ignore-scripts --pack-destination "$pack_dir"
-ARCHIVE="$pack_dir/dsh-swarmbeat-0.2.3.tgz"
+ARCHIVE="$pack_dir/dsh-swarmbeat-0.3.0.tgz"
 printf '%s\n' "$ARCHIVE"
 ```
 
@@ -258,7 +264,7 @@ printf '%s\n' "$ARCHIVE"
 
 - 找不到命令：核对版本、配置档案和插件状态，确认在根会话中，重启后再查看斜杠菜单。旧的 `/agy-swarm` 与已废弃的 `/beat` 徽标仍可打开历史记录；新任务请使用 `/swarmit`。
 - 看不到面板：确认首名工作者已经启动且本轮协作尚未完成。查看历史时点击命令徽标；同步失败可点击「重试」或重新加载客户端。
-- 安装失败：确认宿主能访问 npm 仓库（或读取本地压缩包）。新版本发布后 24 小时内请显式指定 `dsh-swarmbeat@0.2.3`。若桌面端提示尚未初始化，先打开一次应用再完全退出，并检查 CLI 来源。详见[安装来源与构建要求](docs/agents/install-sources.md)。
+- 安装失败：确认宿主能访问 npm 仓库（或读取本地压缩包）。新版本发布后 24 小时内请显式指定 `dsh-swarmbeat@0.3.0`。若桌面端提示尚未初始化，先打开一次应用再完全退出，并检查 CLI 来源。详见[安装来源与构建要求](docs/agents/install-sources.md)。
 
 临时停用可在「插件」里关闭 SwarmBeat。要移除插件，在目标配置档案中选择「卸载」。也可以先停止 Web 或完全退出 Desktop，只运行对应的一条 CLI 命令。重启后确认可以正常对话，且命令已消失。
 
