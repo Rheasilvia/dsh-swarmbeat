@@ -33,8 +33,8 @@ interface Request {
 }
 
 export class MemberControl {
-  private request: Request | null = null
-  private readonly busy = new Set<string>()
+  #request: Request | null = null
+  readonly #busy = new Set<string>()
 
   constructor(
     private readonly board: Board,
@@ -45,7 +45,7 @@ export class MemberControl {
   ) {}
 
   clear(): void {
-    this.request = null
+    this.#request = null
   }
 
   acceptUserMessage(id: string, text: string): void {
@@ -56,7 +56,7 @@ export class MemberControl {
       const turn = this.adapter.memberTurn?.(worker)
       if (typeof turn === 'number') targets.set(worker.name, { session, turn })
     }
-    this.request = { id, text: text.trim(), targets }
+    this.#request = { id, text: text.trim(), targets }
   }
 
   async execute(
@@ -76,17 +76,17 @@ export class MemberControl {
     )
       throw new Error('Name one active swarm member.')
     const name = member.name
-    if (this.busy.has(name))
+    if (this.#busy.has(name))
       throw new Error('A control request for @' + name + ' is still pending.')
-    this.busy.add(name)
+    this.#busy.add(name)
     try {
-      if (input.action === 'resume') return await this.resume(member, input.brief)
-      const request = this.request
+      if (input.action === 'resume') return await this.#resume(member, input.brief)
+      const request = this.#request
       if (!request || request.text !== input.instruction)
         throw new Error(
           'Interrupt requires the exact latest user instruction from this coordinator turn.',
         )
-      if (member.manual_pause) return this.report(member.manual_pause, name)
+      if (member.manual_pause) return this.#report(member.manual_pause, name)
       const target = request.targets.get(name)
       if (
         !target ||
@@ -103,25 +103,25 @@ export class MemberControl {
         state: 'stopping',
         brief: input.brief ?? '',
       }
-      this.hold(member, pause)
+      this.#hold(member, pause)
       let confirmed = false
       try {
         confirmed = await this.adapter.interruptMember(member, pause)
       } catch {
         confirmed = false
       }
-      this.requireCurrent(member, pause)
+      this.#requireCurrent(member, pause)
       const result: MemberManualPause = { ...pause, state: confirmed ? 'paused' : 'unconfirmed' }
-      this.hold(member, result)
-      if (confirmed && result.brief && this.request === request)
-        return await this.resume(member, result.brief)
-      return this.report(result, name)
+      this.#hold(member, result)
+      if (confirmed && result.brief && this.#request === request)
+        return await this.#resume(member, result.brief)
+      return this.#report(result, name)
     } finally {
-      this.busy.delete(name)
+      this.#busy.delete(name)
     }
   }
 
-  private report(pause: MemberManualPause, name: string): MemberControlResult {
+  #report(pause: MemberManualPause, name: string): MemberControlResult {
     return {
       ok: true,
       name,
@@ -133,12 +133,12 @@ export class MemberControl {
     }
   }
 
-  private hold(member: SwarmMemberRecord, pause: MemberManualPause): void {
+  #hold(member: SwarmMemberRecord, pause: MemberManualPause): void {
     this.board.transitionMember(member.name, { type: 'hold', pause })
     this.emit()
   }
 
-  private requireCurrent(member: SwarmMemberRecord, pause: MemberManualPause): void {
+  #requireCurrent(member: SwarmMemberRecord, pause: MemberManualPause): void {
     if (
       this.closed() ||
       member.killed ||
@@ -150,23 +150,23 @@ export class MemberControl {
       throw new Error('The member or task changed while stopping.')
   }
 
-  private async resume(
+  async #resume(
     member: SwarmMemberRecord,
     brief: string | undefined,
   ): Promise<MemberControlResult> {
     const { manual_pause: pause, name } = member
     if (!pause) throw new Error('This member has no manual pause to resume.')
-    this.requireCurrent(member, pause)
+    this.#requireCurrent(member, pause)
     const stopped = await this.adapter.isMemberStopped?.(member, pause)
-    this.requireCurrent(member, pause)
+    this.#requireCurrent(member, pause)
     if (!stopped) {
       const pending: MemberManualPause = {
         ...pause,
         state: 'unconfirmed',
         brief: brief ?? pause.brief,
       }
-      this.hold(member, pending)
-      return this.report(pending, name)
+      this.#hold(member, pending)
+      return this.#report(pending, name)
     }
     const task = brief ?? pause.brief
     const updates = collectPendingMentions(this.wake, member)
@@ -189,7 +189,7 @@ export class MemberControl {
       })
     } catch (error) {
       if (!this.closed() && !member.killed && !member.manual_pause)
-        this.hold(member, { ...pause, state: 'paused', brief: task })
+        this.#hold(member, { ...pause, state: 'paused', brief: task })
       throw error
     }
     return { ok: true, name, state: 'resumed', note: 'Resumed the same member and workspace.' }

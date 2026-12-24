@@ -125,10 +125,10 @@ function hasDirtyOwnedWorkspace(member: SwarmMemberRecord, board: Board): string
 }
 
 export class MemberRetireCoordinator {
-  private readonly busy = new Set<string>()
+  readonly #busy = new Set<string>()
 
   isRetiring(name: string): boolean {
-    return this.busy.has(name.toLowerCase())
+    return this.#busy.has(name.toLowerCase())
   }
 
   async execute(
@@ -170,10 +170,10 @@ export class MemberRetireCoordinator {
       }
     }
     const lower = target.name.toLowerCase()
-    if (this.busy.has(lower)) {
+    if (this.#busy.has(lower)) {
       throw new Error(`retirement for @${target.name} is already in progress`)
     }
-    this.busy.add(lower)
+    this.#busy.add(lower)
     try {
       const state = deriveMemberState(target)
       if (state === 'working' || deps.adapter.memberTurn?.(target) != null) {
@@ -244,7 +244,7 @@ export class MemberRetireCoordinator {
         note: `Retired @${target.name}. Name and history remain reserved; quota slot released.`,
       }
     } finally {
-      this.busy.delete(lower)
+      this.#busy.delete(lower)
     }
   }
 }

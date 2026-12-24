@@ -100,27 +100,27 @@ function readReceiptEvents(filePath: string): ReceiptEvent[] {
 
 export class BoardReceiptStore {
   readonly filePath: string
-  private readonly readOnly: boolean
-  private readonly targets = new Map<number, MutableTargetState>()
+  readonly #readOnly: boolean
+  readonly #targets = new Map<number, MutableTargetState>()
   private readonly pending = new Set<number>()
-  private readonly sent = new Set<number>()
+  readonly #sent = new Set<number>()
 
   constructor(dir: string, options: { readonly readOnly?: boolean } = {}) {
     this.filePath = join(dir, 'receipts.jsonl')
-    this.readOnly = options.readOnly === true
+    this.#readOnly = options.readOnly === true
     for (const event of readReceiptEvents(this.filePath)) {
-      this.applyEvent(event)
+      this.#applyEvent(event)
     }
   }
 
-  private applyEvent(event: ReceiptEvent): void {
+  #applyEvent(event: ReceiptEvent): void {
     if (event.type === 'pending' || event.type === 'dispatched') {
-      ;(event.type === 'pending' ? this.pending : this.sent).add(event.seq)
+      ;(event.type === 'pending' ? this.pending : this.#sent).add(event.seq)
       return
     }
     if (event.type === 'targets') {
-      if (!this.targets.has(event.seq)) {
-        this.targets.set(event.seq, {
+      if (!this.#targets.has(event.seq)) {
+        this.#targets.set(event.seq, {
           seq: event.seq,
           agent: event.agent,
           resolved: [...new Set(event.resolved.map((name) => name.toLowerCase()))],
@@ -133,13 +133,13 @@ export class BoardReceiptStore {
       return
     }
     if (event.type === 'warnings') {
-      const target = this.targets.get(event.seq)
+      const target = this.#targets.get(event.seq)
       if (target === undefined) return
       target.warnings = [...new Set([...target.warnings, ...event.warnings])]
       return
     }
     if (event.type !== 'outcome') return
-    const target = this.targets.get(event.seq)
+    const target = this.#targets.get(event.seq)
     if (target === undefined) return
     if (event.round_start_seq < target.roundStartSeq) return
     const key = event.recipient.toLowerCase()
@@ -162,7 +162,7 @@ export class BoardReceiptStore {
     readonly warnings: readonly string[]
     readonly roundStartSeq: number
   }): void {
-    if (this.readOnly) return
+    if (this.#readOnly) return
     const event: ReceiptTargetsEvent = {
       type: 'targets',
       seq: input.seq,
@@ -174,7 +174,7 @@ export class BoardReceiptStore {
       time: nowIso(),
     }
     appendJsonLine(this.filePath, event)
-    this.applyEvent(event)
+    this.#applyEvent(event)
   }
 
   recordOutcome(input: {
@@ -185,8 +185,8 @@ export class BoardReceiptStore {
     readonly reason?: string
     readonly roundStartSeq: number
   }): void {
-    if (this.readOnly) return
-    const target = this.targets.get(input.seq)
+    if (this.#readOnly) return
+    const target = this.#targets.get(input.seq)
     if (target === undefined) return
     if (input.roundStartSeq < target.roundStartSeq) return
     const event: ReceiptOutcomeEvent = {
@@ -200,12 +200,12 @@ export class BoardReceiptStore {
       time: nowIso(),
     }
     appendJsonLine(this.filePath, event)
-    this.applyEvent(event)
+    this.#applyEvent(event)
   }
 
   appendWarnings(seq: number, warnings: readonly string[]): void {
-    if (this.readOnly || warnings.length === 0) return
-    const target = this.targets.get(seq)
+    if (this.#readOnly || warnings.length === 0) return
+    const target = this.#targets.get(seq)
     if (target === undefined) return
     const event: ReceiptWarningsEvent = {
       type: 'warnings',
@@ -214,11 +214,12 @@ export class BoardReceiptStore {
       time: nowIso(),
     }
     appendJsonLine(this.filePath, event)
-    this.applyEvent(event)
+    this.#applyEvent(event)
   }
 
-  private markBroadcast(type: 'pending' | 'dispatched', seq: number, roundStartSeq: number): void {
-    if (this.readOnly || this.sent.has(seq) || (type === 'pending' && this.pending.has(seq))) return
+  #markBroadcast(type: 'pending' | 'dispatched', seq: number, roundStartSeq: number): void {
+    if (this.#readOnly || this.#sent.has(seq) || (type === 'pending' && this.pending.has(seq)))
+      return
     const event: ReceiptBroadcastEvent = {
       type,
       seq,
@@ -226,39 +227,39 @@ export class BoardReceiptStore {
       time: nowIso(),
     }
     appendJsonLine(this.filePath, event)
-    this.applyEvent(event)
+    this.#applyEvent(event)
   }
 
   markPendingBroadcast(seq: number, roundStartSeq: number): void {
-    this.markBroadcast('pending', seq, roundStartSeq)
+    this.#markBroadcast('pending', seq, roundStartSeq)
   }
 
   markBroadcastDispatched(seq: number, roundStartSeq: number): void {
-    this.markBroadcast('dispatched', seq, roundStartSeq)
+    this.#markBroadcast('dispatched', seq, roundStartSeq)
   }
 
   isPendingBroadcast(seq: number): boolean {
-    return this.pending.has(seq) && !this.sent.has(seq)
+    return this.pending.has(seq) && !this.#sent.has(seq)
   }
 
   hasTargetsFor(seq: number): boolean {
-    return this.targets.has(seq)
+    return this.#targets.has(seq)
   }
 
   getResolvedTargets(seq: number): readonly string[] | null {
-    const entry = this.targets.get(seq)
+    const entry = this.#targets.get(seq)
     return entry !== undefined ? entry.resolved : null
   }
 
   getWarnings(seq: number): readonly string[] {
-    return this.targets.get(seq)?.warnings ?? []
+    return this.#targets.get(seq)?.warnings ?? []
   }
 
   getDetail(
     seq: number,
     membersMap: ReadonlyMap<string, MutableMemberRecord | SwarmMemberRecord>,
   ): PostDeliveryDetail {
-    const target = this.targets.get(seq)
+    const target = this.#targets.get(seq)
     if (target === undefined) {
       return { seq, legacy: true, unresolved: [], recipients: [], warnings: [] }
     }

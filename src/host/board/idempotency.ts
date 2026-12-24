@@ -50,7 +50,7 @@ export interface StoredRequestEntry {
 }
 
 export class RequestIdIndex {
-  private readonly entries = new Map<string, StoredRequestEntry>()
+  readonly #entries = new Map<string, StoredRequestEntry>()
 
   constructor(records: readonly BoardRecord[]) {
     for (const record of records) {
@@ -61,12 +61,12 @@ export class RequestIdIndex {
     }
   }
 
-  private keyOf(agent: string, requestId: string): string {
+  #keyOf(agent: string, requestId: string): string {
     return `${agent.toLowerCase()}\u0000${requestId}`
   }
 
   lookup(agent: string, requestId: string, hash: string): StoredRequestEntry | null {
-    const existing = this.entries.get(this.keyOf(agent, requestId))
+    const existing = this.#entries.get(this.#keyOf(agent, requestId))
     if (existing === undefined) return null
     if (existing.hash !== hash) {
       throw new BoardStorageError(
@@ -79,6 +79,6 @@ export class RequestIdIndex {
   }
 
   record(agent: string, requestId: string, hash: string, record: BoardPostRecord): void {
-    this.entries.set(this.keyOf(agent, requestId), { seq: record.seq, hash, record })
+    this.#entries.set(this.#keyOf(agent, requestId), { seq: record.seq, hash, record })
   }
 }

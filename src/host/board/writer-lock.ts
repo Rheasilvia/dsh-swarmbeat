@@ -80,7 +80,7 @@ export class BoardWriterLease {
   readonly canonicalDir: string
   readonly lockPath: string
   readonly ownerId: string
-  private released = false
+  #released = false
 
   private constructor(canonicalDir: string, lockPath: string, ownerId: string) {
     this.canonicalDir = canonicalDir
@@ -142,7 +142,7 @@ export class BoardWriterLease {
   }
 
   assertHeld(): void {
-    if (this.released) lockErr('board_locked', 'Board writer lease has already been released.')
+    if (this.#released) lockErr('board_locked', 'Board writer lease has already been released.')
     const existing = readExistingLock(this.lockPath)
     if (existing?.payload?.ownerId !== this.ownerId) {
       lockErr('board_locked', 'Board writer lease ownership was lost.')
@@ -150,8 +150,8 @@ export class BoardWriterLease {
   }
 
   release(): void {
-    if (this.released) return
-    this.released = true
+    if (this.#released) return
+    this.#released = true
     if (ACTIVE_WRITABLE_OWNERS.get(this.canonicalDir) === this) {
       ACTIVE_WRITABLE_OWNERS.delete(this.canonicalDir)
     }

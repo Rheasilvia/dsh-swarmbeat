@@ -82,19 +82,19 @@ export interface SwarmLifecycleDeps {
 }
 
 export class SwarmLifecycle {
-  private readonly deps: SwarmLifecycleDeps
-  private readonly variant: SwarmPromptVariant
-  private finishing = false
-  private finishP: Promise<void> | null = null
-  private reopenP: Promise<SwarmMemberRecord> | null = null
+  readonly #deps: SwarmLifecycleDeps
+  readonly #variant: SwarmPromptVariant
+  #finishing = false
+  #finishP: Promise<void> | null = null
+  #reopenP: Promise<SwarmMemberRecord> | null = null
 
   constructor(deps: SwarmLifecycleDeps) {
-    this.deps = deps
-    this.variant = deps.variant ?? 'base'
+    this.#deps = deps
+    this.#variant = deps.variant ?? 'base'
   }
 
   ensureCoordinator(options: EnsureCoordinatorOptions = {}): SwarmMemberRecord {
-    const { board, workspaceRoot, adapter } = this.deps
+    const { board, workspaceRoot, adapter } = this.#deps
     const existing = board.member('coordinator')
     const model = options.model ?? existing?.model ?? 'default'
     const workspace = existing?.workspace ?? {
@@ -102,7 +102,7 @@ export class SwarmLifecycle {
       path: workspaceRoot,
       owned: false,
     }
-    const assembled = this.deps.assembleMemberPrompt({
+    const assembled = this.#deps.assembleMemberPrompt({
       role: 'coordinator',
       name: 'coordinator',
       workspace,
@@ -123,9 +123,9 @@ export class SwarmLifecycle {
         adapter.onBoardToolsUnlocked?.(updated)
       }
       if (!board.finished) {
-        this.deps.resumeLiveMonitorTimers()
-        this.deps.onActivated?.()
-        this.deps.emitStateChanged()
+        this.#deps.resumeLiveMonitorTimers()
+        this.#deps.onActivated?.()
+        this.#deps.emitStateChanged()
       }
       return options.isRunning === true ? (this.onTurnStart('coordinator') ?? updated) : updated
     }
@@ -138,11 +138,11 @@ export class SwarmLifecycle {
         created,
       }),
     )
-    this.deps.resumeLiveMonitorTimers()
+    this.#deps.resumeLiveMonitorTimers()
     if (!board.finished) {
-      this.deps.onActivated?.()
+      this.#deps.onActivated?.()
     }
-    this.deps.emitStateChanged()
+    this.#deps.emitStateChanged()
     if (options.isRunning === true) {
       return this.onTurnStart('coordinator') ?? added
     }
@@ -150,11 +150,11 @@ export class SwarmLifecycle {
   }
 
   isFinishing(): boolean {
-    return this.finishing || this.finishP !== null
+    return this.#finishing || this.#finishP !== null
   }
 
   isClosingOrFinished(): boolean {
-    return this.isFinishing() || this.deps.board.finished || this.deps.isClosed()
+    return this.isFinishing() || this.#deps.board.finished || this.#deps.isClosed()
   }
 
   finishFromCoordinatorPost(
@@ -170,59 +170,59 @@ export class SwarmLifecycle {
     if (options.hasPendingAdds) {
       throw new Error('cannot finish while adding members')
     }
-    if (!hasTaskAssignmentThisRound(this.deps.board, this.variant)) {
+    if (!hasTaskAssignmentThisRound(this.#deps.board, this.#variant)) {
       throw new Error(
         'Delegate this round to a task worker before closing. Add a worker or mention an existing owner and wait for results.',
       )
     }
-    this.finishing = true
+    this.#finishing = true
     let settled: Promise<void> | null = null
-    const finishTask = finishRound(this.deps, coordinator, options.postMessage).finally(() => {
-      this.finishing = false
-      if (settled !== null && this.finishP === settled) {
-        this.finishP = null
+    const finishTask = finishRound(this.#deps, coordinator, options.postMessage).finally(() => {
+      this.#finishing = false
+      if (settled !== null && this.#finishP === settled) {
+        this.#finishP = null
       }
     })
     settled = finishTask.then(
       () => undefined,
       () => undefined,
     )
-    this.finishP = settled
+    this.#finishP = settled
     return finishTask
   }
 
   reopenSwarm(options: { readonly model?: string } = {}): Promise<SwarmMemberRecord> {
-    if (this.reopenP !== null) {
-      return this.reopenP
+    if (this.#reopenP !== null) {
+      return this.#reopenP
     }
-    const reopenTask = this.doReopen(options).finally(() => {
-      if (this.reopenP === reopenTask) {
-        this.reopenP = null
+    const reopenTask = this.#doReopen(options).finally(() => {
+      if (this.#reopenP === reopenTask) {
+        this.#reopenP = null
       }
     })
-    this.reopenP = reopenTask
+    this.#reopenP = reopenTask
     return reopenTask
   }
 
-  private async doReopen(options: { readonly model?: string } = {}): Promise<SwarmMemberRecord> {
-    while (this.finishP !== null) {
-      await this.finishP.catch(() => undefined)
+  async #doReopen(options: { readonly model?: string } = {}): Promise<SwarmMemberRecord> {
+    while (this.#finishP !== null) {
+      await this.#finishP.catch(() => undefined)
     }
-    if (this.deps.isClosed()) {
+    if (this.#deps.isClosed()) {
       throw new Error('the swarm is already closed')
     }
-    if (!this.deps.board.finished) {
+    if (!this.#deps.board.finished) {
       return this.ensureCoordinator(options)
     }
     return reopenRound(
-      { ...this.deps, ensureCoordinator: (opts) => this.ensureCoordinator(opts) },
+      { ...this.#deps, ensureCoordinator: (opts) => this.ensureCoordinator(opts) },
       options,
     )
   }
 
   onTurnStart(memberName: string): SwarmMemberRecord | null {
-    const { board, adapter } = this.deps
-    if (this.deps.isClosed()) return null
+    const { board, adapter } = this.#deps
+    if (this.#deps.isClosed()) return null
     const member = board.member(memberName)
     if (
       member === null ||
@@ -235,17 +235,17 @@ export class SwarmLifecycle {
     const { member: updated, unlockedBoardTools } = board.transitionMemberDetailed(member.name, {
       type: 'start_turn',
     })
-    this.deps.onMemberActivated?.(updated.name)
+    this.#deps.onMemberActivated?.(updated.name)
     if (unlockedBoardTools) {
       adapter.onBoardToolsUnlocked?.(updated)
     }
-    this.deps.emitStateChanged()
+    this.#deps.emitStateChanged()
     return updated
   }
 
   markFirstTurnUnlockPending(memberName: string): void {
-    if (this.deps.isClosed()) return
-    const member = this.deps.board.member(memberName)
+    if (this.#deps.isClosed()) return
+    const member = this.#deps.board.member(memberName)
     if (
       member === null ||
       member.killed ||
@@ -256,16 +256,16 @@ export class SwarmLifecycle {
     ) {
       return
     }
-    this.deps.board.transitionMember(member.name, { type: 'mark_unlock_pending' })
+    this.#deps.board.transitionMember(member.name, { type: 'mark_unlock_pending' })
   }
 
   onTurnEnd(memberName: string): SwarmMemberRecord | null {
-    const { board, adapter } = this.deps
-    if (this.deps.isClosed()) return null
+    const { board, adapter } = this.#deps
+    if (this.#deps.isClosed()) return null
     const member = board.member(memberName)
     if (member === null || isMemberBlockedAfterFinish(board, member)) return member
     if (!member.killed) {
-      this.deps.onMemberTurnEnd?.(member.name)
+      this.#deps.onMemberTurnEnd?.(member.name)
     }
     if (
       member.killed ||
@@ -281,13 +281,13 @@ export class SwarmLifecycle {
     if (unlockedBoardTools) {
       adapter.onBoardToolsUnlocked?.(updated)
     }
-    this.deps.emitStateChanged()
+    this.#deps.emitStateChanged()
     return updated
   }
 
   async handleTurnError(memberName: string, error: unknown): Promise<void> {
-    const { board, adapter } = this.deps
-    if (this.deps.isClosed()) return
+    const { board, adapter } = this.#deps
+    if (this.#deps.isClosed()) return
     const member = board.member(memberName)
     if (
       member === null ||
@@ -308,10 +308,10 @@ export class SwarmLifecycle {
         reason: 'quota_warning',
       })
       if (member.name !== 'coordinator') {
-        await this.deps.wakeCoordinatorOnQuotaPause?.(pausedMember)
+        await this.#deps.wakeCoordinatorOnQuotaPause?.(pausedMember)
       }
       this.markFirstTurnUnlockPending(member.name)
-      this.deps.emitStateChanged()
+      this.#deps.emitStateChanged()
       return
     }
     const message = formatTurnErrorMessage(error)
@@ -324,12 +324,12 @@ export class SwarmLifecycle {
       `${prefix}[error] ${member.name} failed its turn: ${message.slice(0, 300)}`,
     )
     this.markFirstTurnUnlockPending(member.name)
-    this.deps.emitStateChanged()
+    this.#deps.emitStateChanged()
   }
 
   handleTurnAborted(memberName: string): void {
-    const { board } = this.deps
-    if (this.deps.isClosed()) return
+    const { board } = this.#deps
+    if (this.#deps.isClosed()) return
     const member = board.member(memberName)
     if (
       member === null ||
@@ -346,6 +346,6 @@ export class SwarmLifecycle {
       mentionsOnly: true,
     })
     this.markFirstTurnUnlockPending(member.name)
-    this.deps.emitStateChanged()
+    this.#deps.emitStateChanged()
   }
 }

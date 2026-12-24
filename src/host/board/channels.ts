@@ -112,11 +112,11 @@ export interface ChannelRegistryOptions {
 export class ChannelRegistry {
   readonly channelsMap = new Map<string, InternalChannelState>()
 
-  private readonly opts: ChannelRegistryOptions
+  readonly #opts: ChannelRegistryOptions
 
   constructor(options: ChannelRegistryOptions) {
-    this.opts = options
-    this.rebuild()
+    this.#opts = options
+    this.#rebuild()
   }
 
   getChannel(name: string): SwarmChannelInfo | null {
@@ -132,23 +132,23 @@ export class ChannelRegistry {
   }
 
   homeChannelOf(memberOrName: SwarmMemberRecord | string): string {
-    return homeChannelOfMember(this.opts.roster.membersMap, this.channelsMap, memberOrName)
+    return homeChannelOfMember(this.#opts.roster.membersMap, this.channelsMap, memberOrName)
   }
 
   listChannels(): readonly SwarmChannelInfo[] {
-    return listChannelInfos(this.channelsMap, this.opts.roster.membersMap)
+    return listChannelInfos(this.channelsMap, this.#opts.roster.membersMap)
   }
 
-  private assertChHistory(): void {
-    const diag = this.opts.log.diagnostics()
+  #assertChHistory(): void {
+    const diag = this.#opts.log.diagnostics()
     if (diag.channelHistoryUncertain && diag.hasMidLogCorruption) {
       throw new BoardStorageError('channel_history_uncertain', 'board')
     }
   }
 
   async createChannel(input: ChannelCreateInput): Promise<SwarmChannelInfo> {
-    return this.opts.log.runSerialized(() => {
-      this.assertChHistory()
+    return this.#opts.log.runSerialized(() => {
+      this.#assertChHistory()
       const chName = validateChannelNameInput(input.name)
       const rawTopic = input.topic ?? ''
       if (byteLength(rawTopic) > SWARM_TOPIC_MAX_BYTES) {
@@ -170,17 +170,17 @@ export class ChannelRegistry {
         default: false,
       }
       this.channelsMap.set(chName, created)
-      this.opts.log.appendControl({
+      this.#opts.log.appendControl({
         agent: creator,
         control: { op: 'create', channel: chName, topic: cleanTopic },
       })
       if (input.archived === true) {
-        this.opts.log.appendControl({
+        this.#opts.log.appendControl({
           agent: creator,
           control: { op: 'archive', channel: chName },
         })
       }
-      this.opts.onChange()
+      this.#opts.onChange()
       return { ...created }
     })
   }
@@ -189,8 +189,8 @@ export class ChannelRegistry {
     readonly name: string
     readonly by?: string
   }): Promise<SwarmChannelInfo> {
-    return this.opts.log.runSerialized(() => {
-      this.assertChHistory()
+    return this.#opts.log.runSerialized(() => {
+      this.#assertChHistory()
       const chName = input.name.toLowerCase()
       const ch = this.channelsMap.get(chName)
       if (ch === undefined) {
@@ -204,32 +204,32 @@ export class ChannelRegistry {
         throw new Error(`only the coordinator or the channel creator can archive #${chName}`)
       }
       ch.archived = true
-      this.opts.log.appendControl({
+      this.#opts.log.appendControl({
         agent: actor,
         control: { op: 'archive', channel: chName },
       })
-      this.opts.onChange()
+      this.#opts.onChange()
       return { ...ch }
     })
   }
 
   async subscribe(input: ChannelSubscriptionInput): Promise<SwarmMemberRecord> {
-    return this.updateSubscription('subscribe', input)
+    return this.#updateSubscription('subscribe', input)
   }
 
   async unsubscribe(input: ChannelSubscriptionInput): Promise<SwarmMemberRecord> {
-    return this.updateSubscription('unsubscribe', input)
+    return this.#updateSubscription('unsubscribe', input)
   }
 
-  private async updateSubscription(
+  async #updateSubscription(
     op: 'subscribe' | 'unsubscribe',
     input: ChannelSubscriptionInput,
   ): Promise<SwarmMemberRecord> {
-    return this.opts.log.runSerialized(() => {
-      this.assertChHistory()
+    return this.#opts.log.runSerialized(() => {
+      this.#assertChHistory()
       const actor = (input.by ?? 'coordinator').toLowerCase()
       const rawTarget = input.name ?? actor
-      const member = this.opts.roster.mutableMember(rawTarget)
+      const member = this.#opts.roster.mutableMember(rawTarget)
       if (member === null) {
         throw new Error(
           `invalid argument: not a member of this swarm: ${JSON.stringify(rawTarget)}`,
@@ -267,7 +267,7 @@ export class ChannelRegistry {
             : [...member.channels, chName]
           : member.channels.filter((entry) => entry !== chName)
 
-      this.opts.log.appendControl({
+      this.#opts.log.appendControl({
         agent: actor,
         control: {
           op,
@@ -277,11 +277,11 @@ export class ChannelRegistry {
           next: { [member.name]: nextList },
         },
       })
-      return this.opts.roster.setMemberChannels(member.name, nextList)
+      return this.#opts.roster.setMemberChannels(member.name, nextList)
     })
   }
 
-  private rebuild(): void {
+  #rebuild(): void {
     this.channelsMap.clear()
     this.channelsMap.set('main', {
       name: 'main',
@@ -292,7 +292,7 @@ export class ChannelRegistry {
     })
 
     const replayedSubscriptions = new Map<string, string[]>()
-    for (const record of this.opts.log.records) {
+    for (const record of this.#opts.log.records) {
       if (!isControlRecord(record)) continue
       const control = record.control
       const chName = control.channel.toLowerCase()
@@ -343,7 +343,7 @@ export class ChannelRegistry {
     }
 
     for (const [name, channels] of replayedSubscriptions.entries()) {
-      const member = this.opts.roster.mutableMember(name)
+      const member = this.#opts.roster.mutableMember(name)
       if (member !== null) {
         member.channels = channels
       }

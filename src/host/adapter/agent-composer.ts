@@ -63,23 +63,23 @@ function safeDispose(dispose: () => void): void {
 }
 
 export class DshAgentComposer {
-  private readonly deps: DshAgentComposerDeps
-  private init = false
-  private unlocked = false
-  private restrict: (() => void) | null = null
-  private readonly cDisposers: Array<() => void> = []
-  private readonly conf = new Map<string, MemberConfinementState>()
+  readonly #deps: DshAgentComposerDeps
+  #init = false
+  #unlocked = false
+  #restrict: (() => void) | null = null
+  readonly #cDisposers: Array<() => void> = []
+  readonly #conf = new Map<string, MemberConfinementState>()
 
   constructor(deps: DshAgentComposerDeps) {
-    this.deps = deps
+    this.#deps = deps
   }
 
   lastConfinementOf(name: string): MemberConfinementState | undefined {
-    return this.conf.get(name.toLowerCase())
+    return this.#conf.get(name.toLowerCase())
   }
 
-  private chOn(): boolean {
-    return this.deps.channels ?? this.deps.requireRuntime().channelsEnabled ?? true
+  #chOn(): boolean {
+    return this.#deps.channels ?? this.#deps.requireRuntime().channelsEnabled ?? true
   }
 
   composeCoordinator(
@@ -89,16 +89,16 @@ export class DshAgentComposer {
       readonly promptSections?: readonly AssembledPromptSection[]
     },
   ): void {
-    if (this.init) return
-    const tools = buildSwarmToolsForMember(this.deps.requireRuntime().executeTool, 'coordinator', {
-      channels: this.chOn(),
+    if (this.#init) return
+    const tools = buildSwarmToolsForMember(this.#deps.requireRuntime().executeTool, 'coordinator', {
+      channels: this.#chOn(),
       role: 'coordinator',
     })
     try {
-      this.cDisposers.push(rootAgent.ctx.tools.register(tools.swarm))
+      this.#cDisposers.push(rootAgent.ctx.tools.register(tools.swarm))
       this.applyCoordinatorRestriction(rootAgent)
-      this.regPrompts(rootAgent, spec.baseSystemPrompt, spec.promptSections)
-      this.init = true
+      this.#regPrompts(rootAgent, spec.baseSystemPrompt, spec.promptSections)
+      this.#init = true
     } catch (error) {
       this.detachCoordinatorSurface()
       throw error
@@ -106,9 +106,9 @@ export class DshAgentComposer {
   }
 
   unlockCoordinatorBoardTools(rootAgent: Agent): void {
-    if (this.unlocked) return
-    const tools = buildSwarmToolsForMember(this.deps.requireRuntime().executeTool, 'coordinator', {
-      channels: this.chOn(),
+    if (this.#unlocked) return
+    const tools = buildSwarmToolsForMember(this.#deps.requireRuntime().executeTool, 'coordinator', {
+      channels: this.#chOn(),
       role: 'coordinator',
     })
     const added: Array<() => void> = []
@@ -121,13 +121,13 @@ export class DshAgentComposer {
       ]) {
         const dispose = rootAgent.ctx.tools.register(tool)
         added.push(dispose)
-        this.cDisposers.push(dispose)
+        this.#cDisposers.push(dispose)
       }
-      this.unlocked = true
+      this.#unlocked = true
     } catch (error) {
       for (const dispose of added) {
-        const idx = this.cDisposers.indexOf(dispose)
-        if (idx >= 0) this.cDisposers.splice(idx, 1)
+        const idx = this.#cDisposers.indexOf(dispose)
+        if (idx >= 0) this.#cDisposers.splice(idx, 1)
         safeDispose(dispose)
       }
       throw error
@@ -136,28 +136,28 @@ export class DshAgentComposer {
 
   detachCoordinatorSurface(): void {
     this.releaseCoordinatorRestriction()
-    for (const dispose of this.cDisposers.splice(0)) safeDispose(dispose)
-    this.init = false
-    this.unlocked = false
+    for (const dispose of this.#cDisposers.splice(0)) safeDispose(dispose)
+    this.#init = false
+    this.#unlocked = false
   }
 
   applyCoordinatorRestriction(rootAgent: Agent): void {
-    if (this.restrict !== null) return
+    if (this.#restrict !== null) return
     const [dispose] = restrictBuiltinTools(rootAgent)
-    this.restrict = dispose ?? null
+    this.#restrict = dispose ?? null
   }
 
   releaseCoordinatorRestriction(): void {
-    const dispose = this.restrict
+    const dispose = this.#restrict
     if (dispose === null) return
-    this.restrict = null
+    this.#restrict = null
     safeDispose(dispose)
   }
 
   wireAgentLifecycle(agent: Agent, memberName: string, options?: DshAgentLifecycleOptions): void {
     wireDshAgentLifecycle(
-      this.deps.registry,
-      this.deps.requireRuntime(),
+      this.#deps.registry,
+      this.#deps.requireRuntime(),
       agent,
       memberName,
       options,
@@ -181,10 +181,10 @@ export class DshAgentComposer {
       readonly onConfinementResolved?: (state: MemberConfinementState) => void
     },
   ): Promise<void> {
-    const { ctx, registry } = this.deps
+    const { ctx, registry } = this.#deps
     if (registry.hasComposed(agent)) return
     registry.markComposed(agent)
-    const runtime = this.deps.requireRuntime()
+    const runtime = this.#deps.requireRuntime()
     const roleFields = {
       role: spec.role,
       ...(spec.duty !== undefined ? { duty: spec.duty } : {}),
@@ -192,7 +192,7 @@ export class DshAgentComposer {
     }
     const memberRef = { name: spec.memberName, ...roleFields }
     const tools = buildSwarmToolsForMember(runtime.executeTool, spec.memberName, {
-      channels: this.chOn(),
+      channels: this.#chOn(),
       role: spec.role,
       ...(spec.duty !== undefined ? { duty: spec.duty } : {}),
       ...(spec.publicRole !== undefined ? { publicRole: spec.publicRole } : {}),
@@ -205,7 +205,7 @@ export class DshAgentComposer {
     let extraDenied: readonly string[] = []
     if (verifier) {
       const confinement = resolveVerifierSandboxConfinement(ctx, agent.session)
-      this.conf.set(spec.memberName.toLowerCase(), confinement)
+      this.#conf.set(spec.memberName.toLowerCase(), confinement)
       spec.onConfinementResolved?.(confinement)
       extraDenied =
         confinement === 'verified'
@@ -229,7 +229,7 @@ export class DshAgentComposer {
       ...restrictBuiltinTools(agent, extraDenied),
     )
 
-    this.regPrompts(agent, spec.baseSystemPrompt, spec.promptSections, spec.memberName)
+    this.#regPrompts(agent, spec.baseSystemPrompt, spec.promptSections, spec.memberName)
 
     if (spec.workspace !== null && (spec.forked || spec.workspace.kind !== 'inherit')) {
       const workspace = spec.workspace
@@ -291,7 +291,7 @@ export class DshAgentComposer {
     )
   }
 
-  private regPrompts(
+  #regPrompts(
     agent: Agent,
     baseSystemPrompt: string,
     promptSections?: readonly AssembledPromptSection[],
@@ -319,9 +319,9 @@ export class DshAgentComposer {
       }),
     )
     if (memberName !== undefined) {
-      this.deps.registry.registerMemberDisposer(memberName, ...disposers)
+      this.#deps.registry.registerMemberDisposer(memberName, ...disposers)
     } else {
-      this.cDisposers.push(...disposers)
+      this.#cDisposers.push(...disposers)
     }
   }
 }

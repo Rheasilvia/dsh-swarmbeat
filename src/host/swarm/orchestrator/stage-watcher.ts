@@ -48,41 +48,43 @@ export interface StageWorkspaceWatcherOptions {
 }
 
 export class StageWorkspaceWatcher {
-  private readonly opts: StageWorkspaceWatcherOptions
-  private readonly root: string
-  private readonly bDir: string
-  private readonly ms: number
-  private readonly scanMs: number
-  private readonly entries = new Map<string, WatchedWorkspaceEntry>()
-  private readonly seenRevs = new Map<string, string>()
-  private inUpsert = false
-  private closed = false
+  readonly #opts: StageWorkspaceWatcherOptions
+  readonly #root: string
+  readonly #bDir: string
+  readonly #ms: number
+  readonly #scanMs: number
+  readonly #entries = new Map<string, WatchedWorkspaceEntry>()
+  readonly #seenRevs = new Map<string, string>()
+  #inUpsert = false
+  #closed = false
 
   constructor(options: StageWorkspaceWatcherOptions) {
-    this.opts = options
-    this.root = resolve(options.workspaceRoot)
-    this.bDir = resolve(options.board.dir)
+    this.#opts = options
+    this.#root = resolve(options.workspaceRoot)
+    this.#bDir = resolve(options.board.dir)
     const raw = options.debounceMs ?? DEFAULT_STAGE_WATCH_DEBOUNCE_MS
-    this.ms = Number.isFinite(raw) ? Math.max(1, Math.trunc(raw)) : DEFAULT_STAGE_WATCH_DEBOUNCE_MS
-    this.scanMs = Math.min(50, Math.max(10, Math.floor(this.ms / 2)))
+    this.#ms = Number.isFinite(raw) ? Math.max(1, Math.trunc(raw)) : DEFAULT_STAGE_WATCH_DEBOUNCE_MS
+    this.#scanMs = Math.min(50, Math.max(10, Math.floor(this.#ms / 2)))
   }
 
-  private warn(context: string, error: unknown): void {
-    this.opts.logger?.warn(`${context}: ${error instanceof Error ? error.message : String(error)}`)
+  #warn(context: string, error: unknown): void {
+    this.#opts.logger?.warn(`${context}: ${error instanceof Error ? error.message : String(error)}`)
   }
 
-  private stopped(entry?: WatchedWorkspaceEntry): boolean {
-    return this.closed || entry?.closed === true || this.opts.isClosed() || this.opts.board.finished
+  #stopped(entry?: WatchedWorkspaceEntry): boolean {
+    return (
+      this.#closed || entry?.closed === true || this.#opts.isClosed() || this.#opts.board.finished
+    )
   }
 
   startAllActive(): void {
-    if (this.stopped()) return
-    void this.watchWorkspace({ kind: 'inherit', path: this.root, owned: false }, null)
-    for (const member of this.opts.board.allMembers()) void this.watchMember(member)
+    if (this.#stopped()) return
+    void this.#watchWorkspace({ kind: 'inherit', path: this.#root, owned: false }, null)
+    for (const member of this.#opts.board.allMembers()) void this.watchMember(member)
   }
 
   watchMember(member: SwarmMemberRecord): Promise<void> {
-    if (this.stopped()) return Promise.resolve()
+    if (this.#stopped()) return Promise.resolve()
     const state = deriveMemberState(member)
     if (
       state === 'killed' ||
@@ -92,43 +94,43 @@ export class StageWorkspaceWatcher {
       return Promise.resolve()
     }
     const pending = memberWorkspacesOf(member).map((ws) =>
-      this.watchWorkspace(ws, ws.kind === 'inherit' ? null : member.name),
+      this.#watchWorkspace(ws, ws.kind === 'inherit' ? null : member.name),
     )
     return pending.length === 0 ? Promise.resolve() : Promise.all(pending).then(() => undefined)
   }
 
   stopMember(memberName: string): void {
     const ownerLower = memberName.toLowerCase()
-    for (const [entryKey, entry] of [...this.entries.entries()]) {
+    for (const [entryKey, entry] of [...this.#entries.entries()]) {
       if (entry.ownerLower === ownerLower) {
-        this.entries.delete(entryKey)
+        this.#entries.delete(entryKey)
         disposeWatchedEntry(entry)
       }
     }
   }
 
   stopAll(): void {
-    for (const entry of this.entries.values()) disposeWatchedEntry(entry)
-    this.entries.clear()
+    for (const entry of this.#entries.values()) disposeWatchedEntry(entry)
+    this.#entries.clear()
   }
 
   close(): void {
-    this.closed = true
+    this.#closed = true
     this.stopAll()
   }
 
   noteCommittedSnapshot(snapshot: StageSnapshot): void {
-    if (this.closed || this.opts.isClosed()) return
+    if (this.#closed || this.#opts.isClosed()) return
     const activeIds = new Set(snapshot.artifacts.map((artifact) => artifact.id))
-    for (const seenId of [...this.seenRevs.keys()]) {
-      if (!activeIds.has(seenId)) this.seenRevs.delete(seenId)
+    for (const seenId of [...this.#seenRevs.keys()]) {
+      if (!activeIds.has(seenId)) this.#seenRevs.delete(seenId)
     }
     const explicitKeys = new Set(
       snapshot.artifacts
         .filter((a) => a.kind !== 'localhost' && isExplicitStageArtifact(a))
         .map((a) => `${memberWorkspaceIdOf(a.member, a.workspaceMode)}\0${a.target}`),
     )
-    for (const entry of this.entries.values()) {
+    for (const entry of this.#entries.values()) {
       for (const target of [...entry.explicit]) {
         if (!explicitKeys.has(`${entry.workspaceId}\0${target}`)) entry.explicit.delete(target)
       }
@@ -136,19 +138,19 @@ export class StageWorkspaceWatcher {
     const changedArtifacts: StageArtifactView[] = []
     for (const artifact of snapshot.artifacts) {
       const marker = `${String(artifact.revision)}:${isExplicitStageArtifact(artifact) ? '1' : '0'}`
-      if (this.seenRevs.get(artifact.id) === marker) continue
-      this.seenRevs.set(artifact.id, marker)
+      if (this.#seenRevs.get(artifact.id) === marker) continue
+      this.#seenRevs.set(artifact.id, marker)
       changedArtifacts.push(artifact)
     }
-    if (this.inUpsert) return
+    if (this.#inUpsert) return
 
     for (const artifact of changedArtifacts) {
       if (artifact.kind === 'localhost' || artifact.workspaceReleased) continue
       const targetWorkspaceId = memberWorkspaceIdOf(artifact.member, artifact.workspaceMode)
-      for (const entry of this.entries.values()) {
+      for (const entry of this.#entries.values()) {
         if (entry.workspaceId !== targetWorkspaceId) continue
         if (isExplicitStageArtifact(artifact)) entry.explicit.add(artifact.target)
-        const excludeDirs = entry.ignDir ? [this.bDir] : []
+        const excludeDirs = entry.ignDir ? [this.#bDir] : []
         const inspected = inspectWorkspaceFile(entry.path, artifact.target, { excludeDirs })
         if (inspected.kind !== 'file' || inspected.size <= 0) continue
         const fileStat = tryStat(inspected.path)
@@ -163,8 +165,8 @@ export class StageWorkspaceWatcher {
     }
   }
 
-  private watchWorkspace(ws: WorkspaceDescriptor, memberName: string | null): Promise<void> {
-    if (this.closed || this.opts.isClosed() || this.opts.board.finished) return Promise.resolve()
+  #watchWorkspace(ws: WorkspaceDescriptor, memberName: string | null): Promise<void> {
+    if (this.#closed || this.#opts.isClosed() || this.#opts.board.finished) return Promise.resolve()
     if (ws.path.trim().length === 0 || !existsSync(ws.path)) return Promise.resolve()
     const rootStat = tryStat(ws.path)
     if (rootStat === null || !rootStat.isDirectory()) return Promise.resolve()
@@ -177,17 +179,17 @@ export class StageWorkspaceWatcher {
     const canonicalRoot = canonicalizePath(resolve(ws.path))
     const entryKey =
       ws.kind === 'inherit' ? 'inherit' : `${workspaceId}:${canonicalRoot.toLowerCase()}`
-    const existing = this.entries.get(entryKey)
+    const existing = this.#entries.get(entryKey)
     if (existing !== undefined) return existing.baseP
 
     let entry!: WatchedWorkspaceEntry
     const watcher = openWorkspaceFsWatcher(
       ws.path,
-      (rawFilename) => this.handleFsEvent(entry, rawFilename),
+      (rawFilename) => this.#handleFsEvent(entry, rawFilename),
       (error) => {
         if (entry === undefined || entry.closed) return
-        this.warn(`stage watcher error for ${entry.workspaceId}`, error)
-        if (this.entries.get(entry.entryKey) === entry) this.entries.delete(entry.entryKey)
+        this.#warn(`stage watcher error for ${entry.workspaceId}`, error)
+        if (this.#entries.get(entry.entryKey) === entry) this.#entries.delete(entry.entryKey)
         disposeWatchedEntry(entry)
       },
     )
@@ -200,36 +202,36 @@ export class StageWorkspaceWatcher {
       ownerLower,
       memberName,
       path: resolve(ws.path),
-      boardDir: this.bDir,
-      explicit: seedExplicitTargets(this.opts.board, workspaceId),
+      boardDir: this.#bDir,
+      explicit: seedExplicitTargets(this.#opts.board, workspaceId),
       watcher,
     })
-    this.entries.set(entryKey, entry)
-    entry.baseP = this.scanBase(entry)
+    this.#entries.set(entryKey, entry)
+    entry.baseP = this.#scanBase(entry)
     return entry.baseP
   }
 
-  private async scanBase(entry: WatchedWorkspaceEntry): Promise<void> {
-    if (this.stopped(entry)) return
+  async #scanBase(entry: WatchedWorkspaceEntry): Promise<void> {
+    if (this.#stopped(entry)) return
     entry.inFlight.add(entry.path)
     try {
-      await walkWorkspaceBaselineAsync(entry, entry.path, () => this.stopped(entry))
+      await walkWorkspaceBaselineAsync(entry, entry.path, () => this.#stopped(entry))
     } catch (error: unknown) {
-      this.warn(`stage watcher baseline scan failed for ${entry.workspaceId}`, error)
+      this.#warn(`stage watcher baseline scan failed for ${entry.workspaceId}`, error)
     } finally {
       entry.inFlight.delete(entry.path)
     }
-    if (this.stopped(entry)) return
+    if (this.#stopped(entry)) return
     entry.baseDone = true
     entry.rescans.clear()
-    this.schedScan(entry, entry.path)
+    this.#schedScan(entry, entry.path)
   }
 
-  private handleFsEvent(entry: WatchedWorkspaceEntry, rawFilename: string | null): void {
-    if (this.stopped(entry)) return
+  #handleFsEvent(entry: WatchedWorkspaceEntry, rawFilename: string | null): void {
+    if (this.#stopped(entry)) return
     const relPosix = normalizeWatchEventPath(rawFilename)
     if (relPosix.length === 0 || relPosix === '.') {
-      this.schedScan(entry, entry.path)
+      this.#schedScan(entry, entry.path)
       return
     }
     const fullPath = resolve(entry.path, relPosix)
@@ -242,14 +244,14 @@ export class StageWorkspaceWatcher {
         directoryDepthOf(relPosix, true) <= MAX_WATCH_WALK_DEPTH &&
         isPathWithin(entry.path, fullPath)
       ) {
-        this.schedScan(entry, fullPath)
+        this.#schedScan(entry, fullPath)
       }
       return
     }
     if (lstat === null) {
       const prefix = `${relPosix}/`
       if ([...entry.stats.keys()].some((key) => key.startsWith(prefix))) {
-        this.schedScan(entry, fullPath)
+        this.#schedScan(entry, fullPath)
         return
       }
     }
@@ -267,10 +269,10 @@ export class StageWorkspaceWatcher {
       return
     }
     if (!isAllowedWatchTarget(normalizedRel, entry.explicit)) return
-    this.schedFile(entry, normalizedRel)
+    this.#schedFile(entry, normalizedRel)
   }
 
-  private schedScan(entry: WatchedWorkspaceEntry, dirPath: string): void {
+  #schedScan(entry: WatchedWorkspaceEntry, dirPath: string): void {
     const targetDir = resolve(dirPath)
     if (!entry.baseDone || entry.inFlight.has(targetDir)) {
       entry.rescans.add(targetDir)
@@ -280,59 +282,59 @@ export class StageWorkspaceWatcher {
     if (existing !== undefined) clearTimeout(existing)
     const timer = setTimeout(() => {
       entry.sTimers.delete(targetDir)
-      if (this.stopped(entry)) return
-      void this.scanDir(entry, targetDir)
-    }, this.scanMs)
+      if (this.#stopped(entry)) return
+      void this.#scanDir(entry, targetDir)
+    }, this.#scanMs)
     timer.unref?.()
     entry.sTimers.set(targetDir, timer)
   }
 
-  private markMissing(entry: WatchedWorkspaceEntry, relPath: string): void {
-    const excludeDirs = entry.ignDir ? [this.bDir] : []
+  #markMissing(entry: WatchedWorkspaceEntry, relPath: string): void {
+    const excludeDirs = entry.ignDir ? [this.#bDir] : []
     if (inspectWorkspaceFile(entry.path, relPath, { excludeDirs }).kind === 'file') return
-    const removed = this.opts.board.handleStageTargetMissing(
+    const removed = this.#opts.board.handleStageTargetMissing(
       createStageArtifactDedupeKey(entry.workspaceId, relPath),
     )
     if (removed) entry.explicit.delete(relPath)
   }
 
-  private async scanDir(entry: WatchedWorkspaceEntry, dirPath: string): Promise<void> {
-    if (this.stopped(entry)) return
+  async #scanDir(entry: WatchedWorkspaceEntry, dirPath: string): Promise<void> {
+    if (this.#stopped(entry)) return
     entry.inFlight.add(dirPath)
     try {
       await scanWorkspaceDirectoryAsync(
         entry,
         dirPath,
-        () => this.stopped(entry),
-        (relPath) => this.schedFile(entry, relPath),
-        (relPath) => this.markMissing(entry, relPath),
+        () => this.#stopped(entry),
+        (relPath) => this.#schedFile(entry, relPath),
+        (relPath) => this.#markMissing(entry, relPath),
       )
     } catch (error: unknown) {
-      this.warn(`stage watcher directory scan failed for ${entry.workspaceId}`, error)
+      this.#warn(`stage watcher directory scan failed for ${entry.workspaceId}`, error)
     } finally {
       entry.inFlight.delete(dirPath)
     }
-    if (!this.stopped(entry) && entry.rescans.delete(dirPath)) {
-      this.schedScan(entry, dirPath)
+    if (!this.#stopped(entry) && entry.rescans.delete(dirPath)) {
+      this.#schedScan(entry, dirPath)
     }
   }
 
-  private schedFile(entry: WatchedWorkspaceEntry, relPath: string): void {
+  #schedFile(entry: WatchedWorkspaceEntry, relPath: string): void {
     const existingTimer = entry.timers.get(relPath)
     if (existingTimer !== undefined) clearTimeout(existingTimer)
     const timer = setTimeout(() => {
       entry.timers.delete(relPath)
-      this.flushFile(entry, relPath)
-    }, this.ms)
+      this.#flushFile(entry, relPath)
+    }, this.#ms)
     timer.unref?.()
     entry.timers.set(relPath, timer)
   }
 
-  private flushFile(entry: WatchedWorkspaceEntry, relPath: string): void {
+  #flushFile(entry: WatchedWorkspaceEntry, relPath: string): void {
     try {
-      if (this.stopped(entry)) return
+      if (this.#stopped(entry)) return
       if (!entry.baseDone) {
-        this.schedFile(entry, relPath)
+        this.#schedFile(entry, relPath)
         return
       }
       const fullPath = resolve(entry.path, relPath)
@@ -341,11 +343,11 @@ export class StageWorkspaceWatcher {
       const isExplicit = entry.explicit.has(relPath)
       if (kind === null || (!isPassiveWatchStageKind(kind) && !isExplicit)) return
       if (!isExplicit && directoryDepthOf(relPath, false) > MAX_WATCH_WALK_DEPTH) return
-      const excludeDirs = entry.ignDir ? [this.bDir] : []
+      const excludeDirs = entry.ignDir ? [this.#bDir] : []
       const inspected = inspectWorkspaceFile(entry.path, relPath, { excludeDirs })
       if (inspected.kind !== 'file') {
         entry.stats.delete(relPath)
-        const removed = this.opts.board.handleStageTargetMissing(
+        const removed = this.#opts.board.handleStageTargetMissing(
           createStageArtifactDedupeKey(entry.workspaceId, relPath),
         )
         if (removed) entry.explicit.delete(relPath)
@@ -360,12 +362,12 @@ export class StageWorkspaceWatcher {
         return
       }
       entry.stats.set(relPath, nextFingerprint)
-      if (!isExplicit && !hasActiveStageMember(this.opts.board)) return
+      if (!isExplicit && !hasActiveStageMember(this.#opts.board)) return
 
-      const member = entry.memberName ?? resolveInheritMemberName(this.opts.board)
-      this.inUpsert = true
+      const member = entry.memberName ?? resolveInheritMemberName(this.#opts.board)
+      this.#inUpsert = true
       try {
-        this.opts.board.upsertStageArtifact({
+        this.#opts.board.upsertStageArtifact({
           source: 'refresh',
           member,
           workspaceMode: entry.workspaceMode,
@@ -374,10 +376,10 @@ export class StageWorkspaceWatcher {
           kind,
         })
       } finally {
-        this.inUpsert = false
+        this.#inUpsert = false
       }
     } catch (error: unknown) {
-      this.warn(`stage watcher flush failed for ${relPath}`, error)
+      this.#warn(`stage watcher flush failed for ${relPath}`, error)
     }
   }
 }

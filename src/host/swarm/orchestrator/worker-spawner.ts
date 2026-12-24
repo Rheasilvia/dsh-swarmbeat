@@ -41,39 +41,39 @@ export interface WorkerSpawnerOptions {
 }
 
 export class WorkerSpawner {
-  private readonly opts: WorkerSpawnerOptions
-  private readonly chOn: boolean
-  private readonly reserved = new Set<string>()
-  private readonly missed = new Map<string, Set<number>>()
-  private adding = 0
+  readonly #opts: WorkerSpawnerOptions
+  readonly #chOn: boolean
+  readonly #reserved = new Set<string>()
+  readonly #missed = new Map<string, Set<number>>()
+  #adding = 0
 
   constructor(options: WorkerSpawnerOptions) {
-    this.opts = options
-    this.chOn = options.channelsEnabled ?? true
+    this.#opts = options
+    this.#chOn = options.channelsEnabled ?? true
   }
 
   hasPendingAdds(): boolean {
-    return this.adding > 0
+    return this.#adding > 0
   }
 
   async addWorkers(adder: SwarmMemberRecord, args: SwarmAddArgs): Promise<SwarmAddOutcome> {
-    const o = this.opts
+    const o = this.#opts
     if (o.isClosingOrFinished()) {
       return createAddFailure(
         'invalid_request',
         'cannot add members to a closing or finished swarm',
       )
     }
-    this.adding += 1
+    this.#adding += 1
     try {
       const prepared = await preflightAddWorkers(
         o.board,
         o.adapter,
         o.getMaxLiveWorkers(),
-        this.reserved,
+        this.#reserved,
         adder,
         args,
-        this.chOn,
+        this.#chOn,
       )
       if (!prepared.ok) return prepared
       if (o.isClosingOrFinished()) {
@@ -85,11 +85,11 @@ export class WorkerSpawner {
       const confirmed = validateBoardPreflight(
         o.board,
         o.getMaxLiveWorkers(),
-        this.reserved,
+        this.#reserved,
         adder.name,
         args,
         prepared.requests,
-        this.chOn,
+        this.#chOn,
       )
       if (!confirmed.ok) return confirmed
       const plan: ValidatedAddPlan = {
@@ -101,36 +101,36 @@ export class WorkerSpawner {
         forkSource: confirmed.forkSource,
         forkSnapshot: prepared.forkSnapshot,
       }
-      return await this.withReservedNames(plan.requests, () => this.spawnPlan(adder, args, plan))
+      return await this.#withReservedNames(plan.requests, () => this.#spawnPlan(adder, args, plan))
     } finally {
-      this.adding -= 1
+      this.#adding -= 1
     }
   }
 
-  private async withReservedNames<T>(
+  async #withReservedNames<T>(
     requests: readonly PlannedMemberRequest[],
     fn: () => Promise<T>,
   ): Promise<T> {
-    for (const request of requests) this.reserved.add(request.name)
+    for (const request of requests) this.#reserved.add(request.name)
     try {
       return await fn()
     } finally {
-      for (const request of requests) this.reserved.delete(request.name)
+      for (const request of requests) this.#reserved.delete(request.name)
     }
   }
 
-  private recordMissedMentions(memberName: string, seqs: readonly number[]): void {
-    const existing = this.missed.get(memberName) ?? new Set<number>()
+  #recordMissedMentions(memberName: string, seqs: readonly number[]): void {
+    const existing = this.#missed.get(memberName) ?? new Set<number>()
     for (const seq of seqs) existing.add(seq)
-    if (existing.size > 0) this.missed.set(memberName, existing)
+    if (existing.size > 0) this.#missed.set(memberName, existing)
   }
 
-  private async spawnPlan(
+  async #spawnPlan(
     adder: SwarmMemberRecord,
     args: SwarmAddArgs,
     plan: ValidatedAddPlan,
   ): Promise<SwarmAddOutcome> {
-    const o = this.opts
+    const o = this.#opts
     const added: AddedMemberSummary[] = []
     const startedNames: string[] = []
 
@@ -167,8 +167,8 @@ export class WorkerSpawner {
           workspaceKind,
           plan,
           request,
-          pendingMissedSeqs: this.missed.get(request.name),
-          onMissedMentions: (seqs) => this.recordMissedMentions(request.name, seqs),
+          pendingMissedSeqs: this.#missed.get(request.name),
+          onMissedMentions: (seqs) => this.#recordMissedMentions(request.name, seqs),
           ...(o.onMemberWorkspaceReady !== undefined
             ? { onMemberWorkspaceReady: o.onMemberWorkspaceReady }
             : {}),
@@ -176,7 +176,7 @@ export class WorkerSpawner {
             ? { onMemberSpawnFailed: o.onMemberSpawnFailed }
             : {}),
         })
-        this.missed.delete(request.name)
+        this.#missed.delete(request.name)
         if (isMonitorMember({ name: request.name, role })) o.startMonitorTimer(request.name)
         startedNames.push(request.name)
         added.push(summary)

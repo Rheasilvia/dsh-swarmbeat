@@ -25,23 +25,23 @@ export interface BoardEventsPage {
 
 export class BoardEventsLog {
   readonly filePath: string
-  private readonly ro: boolean
-  private readonly checkW: (() => void) | undefined
-  private readonly recs: BoardEventRecord[] = []
-  private headSeq = 0
-  private inc = false
+  readonly #ro: boolean
+  readonly #checkW: (() => void) | undefined
+  readonly #recs: BoardEventRecord[] = []
+  #headSeq = 0
+  #inc = false
 
   constructor(
     dir: string,
     options: { readonly readOnly?: boolean; readonly assertWritable?: () => void } = {},
   ) {
     this.filePath = join(dir, 'events.jsonl')
-    this.ro = options.readOnly === true
-    this.checkW = options.assertWritable
-    this.load()
+    this.#ro = options.readOnly === true
+    this.#checkW = options.assertWritable
+    this.#load()
   }
 
-  private load(): void {
+  #load(): void {
     if (!existsSync(this.filePath)) return
     const raw = readFileSync(this.filePath, 'utf8')
     const lines = raw.split(/\r?\n/u)
@@ -51,31 +51,31 @@ export class BoardEventsLog {
       try {
         const parsed = JSON.parse(trimmed) as BoardEventRecord
         if (typeof parsed.event_seq === 'number' && Number.isSafeInteger(parsed.event_seq)) {
-          this.recs.push(parsed)
-          if (parsed.event_seq > this.headSeq) this.headSeq = parsed.event_seq
+          this.#recs.push(parsed)
+          if (parsed.event_seq > this.#headSeq) this.#headSeq = parsed.event_seq
         } else {
-          this.inc = true
+          this.#inc = true
         }
       } catch {
-        this.inc = true
+        this.#inc = true
       }
     }
   }
 
   get eventHead(): number {
-    return this.headSeq
+    return this.#headSeq
   }
 
   get incomplete(): boolean {
-    return this.inc
+    return this.#inc
   }
 
   all(): readonly BoardEventRecord[] {
-    return this.recs
+    return this.#recs
   }
 
   append(input: AppendBoardEventInput): BoardEventRecord {
-    const nextSeq = this.headSeq + 1
+    const nextSeq = this.#headSeq + 1
     return this.appendPrepared(
       {
         event_seq: nextSeq,
@@ -95,9 +95,9 @@ export class BoardEventsLog {
     base: BoardEventRecord,
     checkpoint?: Readonly<Record<string, unknown>>,
   ): BoardEventRecord {
-    if (this.ro) throw new Error('read-only board')
-    this.checkW?.()
-    const nextSeq = this.headSeq + 1
+    if (this.#ro) throw new Error('read-only board')
+    this.#checkW?.()
+    const nextSeq = this.#headSeq + 1
     if (base.event_seq !== nextSeq) {
       throw new Error(
         `event_seq mismatch: expected ${String(nextSeq)}, got ${String(base.event_seq)}`,
@@ -110,8 +110,8 @@ export class BoardEventsLog {
       ...(includeCheckpoint ? { checkpoint } : {}),
     }
     appendFileSync(this.filePath, `${JSON.stringify(entry)}\n`, 'utf8')
-    this.recs.push(entry)
-    this.headSeq = nextSeq
+    this.#recs.push(entry)
+    this.#headSeq = nextSeq
     return entry
   }
 
@@ -127,10 +127,10 @@ export class BoardEventsLog {
     const after = Math.max(0, Math.trunc(options.afterEventSeq ?? 0))
     const limit = Math.max(1, Math.min(2000, Math.trunc(options.limit ?? 500)))
     const includeBetween = options.includeBetweenPosts === true
-    let endIdx = this.recs.length
+    let endIdx = this.#recs.length
     if (options.beforeBoardSeq !== undefined && Number.isFinite(options.beforeBoardSeq)) {
       const target = Math.trunc(options.beforeBoardSeq)
-      const firstAfter = this.recs.findIndex(
+      const firstAfter = this.#recs.findIndex(
         (rec) =>
           rec.board_seq > target ||
           (rec.board_seq === target && !includeBetween && rec.cut_phase === 'between_posts'),
@@ -140,28 +140,28 @@ export class BoardEventsLog {
     let startIdx = 0
     if (options.includeCheckpoint && (after > 0 || options.beforeBoardSeq !== undefined)) {
       for (let i = endIdx - 1; i >= 0; i -= 1) {
-        const rec = this.recs[i]!
+        const rec = this.#recs[i]!
         if ((after === 0 || rec.event_seq <= after) && rec.checkpoint !== undefined) {
           startIdx = i
           break
         }
       }
     } else if (after > 0) {
-      startIdx = this.recs.findIndex((rec) => rec.event_seq > after)
+      startIdx = this.#recs.findIndex((rec) => rec.event_seq > after)
       if (startIdx < 0) startIdx = endIdx
     }
     const boundedEnd = Math.min(endIdx, startIdx + limit)
-    const slice = this.recs.slice(startIdx, boundedEnd)
+    const slice = this.#recs.slice(startIdx, boundedEnd)
     const last = slice[slice.length - 1]
     const cutTruncated = boundedEnd < endIdx
     const hasMore =
-      options.beforeBoardSeq !== undefined ? cutTruncated : boundedEnd < this.recs.length
+      options.beforeBoardSeq !== undefined ? cutTruncated : boundedEnd < this.#recs.length
     return {
       events: slice,
-      eventHead: this.headSeq,
+      eventHead: this.#headSeq,
       hasMore,
       nextAfterEventSeq: last !== undefined ? last.event_seq : after,
-      incomplete: this.inc || cutTruncated,
+      incomplete: this.#inc || cutTruncated,
     }
   }
 }

@@ -18,9 +18,9 @@ export class RateLimiter implements BoardRateLimiter {
   readonly ratePerSecond: number
   readonly capacity: number
 
-  private tokens: number
-  private lastSec: number | null = null
-  private readonly now: () => number
+  #tokens: number
+  #lastSec: number | null = null
+  readonly #now: () => number
 
   constructor(options: RateLimiterOptions = {}) {
     const ratePerSecond = options.ratePerSecond ?? DEFAULT_POST_RATE_PER_SECOND
@@ -33,19 +33,19 @@ export class RateLimiter implements BoardRateLimiter {
     }
     this.ratePerSecond = ratePerSecond
     this.capacity = capacity
-    this.tokens = capacity
-    this.now = options.now ?? (() => Date.now() / 1000)
+    this.#tokens = capacity
+    this.#now = options.now ?? (() => Date.now() / 1000)
   }
 
   allow(): RateLimitDecision {
-    const current = Number(this.now())
-    if (this.lastSec === null) {
-      this.lastSec = current
+    const current = Number(this.#now())
+    if (this.#lastSec === null) {
+      this.#lastSec = current
     }
-    const elapsed = Math.max(0, current - this.lastSec)
-    this.lastSec = current
-    this.tokens = Math.min(this.capacity, this.tokens + elapsed * this.ratePerSecond)
-    if (this.tokens + 1e-9 < 1) {
+    const elapsed = Math.max(0, current - this.#lastSec)
+    this.#lastSec = current
+    this.#tokens = Math.min(this.capacity, this.#tokens + elapsed * this.ratePerSecond)
+    if (this.#tokens + 1e-9 < 1) {
       const perMinute = Math.round(this.ratePerSecond * 60)
       return {
         allowed: false,
@@ -54,7 +54,7 @@ export class RateLimiter implements BoardRateLimiter {
         ),
       }
     }
-    this.tokens = Math.max(0, this.tokens - 1)
+    this.#tokens = Math.max(0, this.#tokens - 1)
     return { allowed: true }
   }
 }
