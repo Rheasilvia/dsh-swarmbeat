@@ -243,4 +243,61 @@ describe('Ticket 01 metadata corruption protection', () => {
     rmSync(runtimePath)
     expect(() => new Board({ dir, swarmId: 'probe', workspaceRoot: dir })).toThrow(/runtime/i)
   })
+
+  it('rejects missing tasks.json with committed events, foreign swarmId snapshots, and rolled-back snapshots (B02/B09/B16)', () => {
+    const dir = makeTempDir('swarmbeat-r2-tasks-rec-')
+    const board = seedFixtureBoard(dir)
+    board.addMember({
+      name: 'author',
+      role: 'worker',
+      conversation_id: 'c1',
+      status: 'waiting',
+    })
+    board.tasks.createThread('coordinator', { id: 'th', title: 'Main' })
+    board.tasks.createTask('coordinator', {
+      id: 't1',
+      thread_id: 'th',
+      title: 'Initial',
+      owner: 'author',
+      review_policy: 'independent',
+    })
+    const sub = board.tasks.recordSubmission('author', { task_id: 't1', evidence: [] })
+    const tasksPath = join(dir, 'tasks.json')
+    const beforeVerdict = readFileSync(tasksPath, 'utf8')
+    const valid = board.tasks.recordVerdict('coordinator', {
+      task_id: 't1',
+      submission_id: sub.submission.id,
+      expected_revision: sub.task.revision,
+      assignment_version: sub.task.assignment_version,
+      decision: 'accepted',
+      reason: 'verified',
+      evidence: [],
+    })
+    expect(valid.task.state).toBe('done')
+    const afterVerdict = readFileSync(tasksPath, 'utf8')
+    board.close()
+
+    rmSync(tasksPath)
+    expect(() => new Board({ dir, swarmId: 'probe', workspaceRoot: dir })).toThrow(
+      /tasks\.json missing with committed/i,
+    )
+
+    const foreign = JSON.parse(afterVerdict) as { swarmId: string }
+    foreign.swarmId = 'other-board'
+    writeFileSync(tasksPath, JSON.stringify(foreign), 'utf8')
+    expect(() => new Board({ dir, swarmId: 'probe', workspaceRoot: dir })).toThrow(/other-board/i)
+
+    writeFileSync(tasksPath, beforeVerdict, 'utf8')
+    expect(() => new Board({ dir, swarmId: 'probe', workspaceRoot: dir })).toThrow(
+      /eventHead \d+ < committed task event|missing committed/i,
+    )
+
+    writeFileSync(tasksPath, afterVerdict, 'utf8')
+    const clean = new Board({ dir, swarmId: 'probe', workspaceRoot: dir })
+    try {
+      expect(clean.tasks.getTask('t1')?.state).toBe('done')
+    } finally {
+      clean.close()
+    }
+  })
 })

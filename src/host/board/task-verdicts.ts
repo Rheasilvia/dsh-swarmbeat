@@ -44,18 +44,34 @@ export function applyValidatedTaskUpdate(
   threads: TaskBoardSnapshot['threads'],
   input: TaskUpdateInput,
 ): TaskRecord {
+  if (input.title !== undefined && input.title.trim().length === 0) {
+    throw new Error('task title must not be empty')
+  }
   if (input.thread_id !== undefined && !threads.some((th) => th.id === input.thread_id)) {
     throw new Error(`thread ${JSON.stringify(input.thread_id)} not found`)
   }
-  if (input.state !== undefined && input.state !== existing.state) {
-    if (!ALLOWED_TASK_TRANSITIONS[existing.state].includes(input.state)) {
-      throw new Error(`invalid task state transition: ${existing.state} -> ${input.state}`)
+  const acceptanceChanged =
+    input.acceptance !== undefined && input.acceptance.trim() !== (existing.acceptance ?? '')
+  const ownerChanged = input.owner !== undefined && input.owner !== existing.owner
+  const reviewerChanged =
+    input.reviewer_id !== undefined && input.reviewer_id !== existing.reviewer_id
+  const upgradedToIndependent =
+    input.review_policy === 'independent' && existing.review_policy !== 'independent'
+  const substantiveReopen =
+    existing.state === 'done' &&
+    (acceptanceChanged || ownerChanged || reviewerChanged || upgradedToIndependent)
+  if (substantiveReopen && input.state === 'done') {
+    throw new Error(
+      'cannot keep task done when changing acceptance, owner, reviewer, or review_policy',
+    )
+  }
+  const effectivePolicy = input.review_policy ?? existing.review_policy
+  const nextState = input.state ?? (substantiveReopen ? 'in_progress' : existing.state)
+  if (nextState !== existing.state) {
+    if (!ALLOWED_TASK_TRANSITIONS[existing.state].includes(nextState)) {
+      throw new Error(`invalid task state transition: ${existing.state} -> ${nextState}`)
     }
-    if (
-      input.state === 'done' &&
-      existing.review_policy === 'independent' &&
-      !input.allow_done_bypass
-    ) {
+    if (nextState === 'done' && effectivePolicy === 'independent' && !input.allow_done_bypass) {
       throw new Error('independent review policy requires an accepted verdict before marking done')
     }
   }
@@ -73,20 +89,18 @@ export function applyValidatedTaskUpdate(
     input.ref_seq !== undefined && !existing.refs.includes(input.ref_seq)
       ? [...existing.refs, input.ref_seq]
       : existing.refs
-  const acceptanceChanged =
-    input.acceptance !== undefined && input.acceptance.trim() !== (existing.acceptance ?? '')
-  const leavingDone =
-    input.state !== undefined && input.state !== 'done' && existing.state === 'done'
+  const leavingDone = existing.state === 'done' && nextState !== 'done'
   const bumpAssignment =
     input.bump_assignment === true ||
     acceptanceChanged ||
-    (input.owner !== undefined && input.owner !== existing.owner) ||
-    (input.reviewer_id !== undefined && input.reviewer_id !== existing.reviewer_id)
+    ownerChanged ||
+    reviewerChanged ||
+    upgradedToIndependent
   return {
     ...existing,
     ...(input.title !== undefined ? { title: input.title.trim() } : {}),
     ...(input.acceptance !== undefined ? { acceptance: input.acceptance.trim() } : {}),
-    ...(input.state !== undefined ? { state: input.state } : {}),
+    state: nextState,
     ...(input.owner !== undefined ? { owner: input.owner } : {}),
     ...(input.thread_id !== undefined ? { thread_id: input.thread_id } : {}),
     ...(input.review_policy !== undefined ? { review_policy: input.review_policy } : {}),
@@ -219,6 +233,10 @@ export function buildTaskVerdict(
       `submission ${input.submission_id} acceptance criteria no longer match task ${existing.id}`,
     )
   }
+  const trimmedReason = input.reason.trim()
+  if (trimmedReason.length === 0) {
+    throw new Error('verdict reason must not be empty')
+  }
   const effectiveEvidence = input.evidence.length > 0 ? input.evidence : submission.evidence
   const verdict: TaskVerdict = {
     id: `vrd-${randomUUID().slice(0, 8)}`,
@@ -227,7 +245,7 @@ export function buildTaskVerdict(
     assignment_version: existing.assignment_version,
     reviewer_id: actor,
     decision: input.decision,
-    reason: input.reason.trim(),
+    reason: trimmedReason,
     evidence: [...effectiveEvidence],
     decided_at: nowIso(),
     ...(input.request_id !== undefined ? { request_id: input.request_id } : {}),

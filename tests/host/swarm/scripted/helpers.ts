@@ -149,13 +149,15 @@ export function decideMonitorTurn(
   if (stalled && !state.monitorAlerted) {
     state.monitorAlerted = true
     const waiting = workers.map((m) => m.name).join(', ')
+    const latestSeq = orchestrator.board.posts().at(-1)?.seq
+    const cite = latestSeq !== undefined ? ` #${String(latestSeq)}` : ''
     return {
       text: '',
       calls: [
         {
           name: 'post_message',
           args: {
-            text: `@coordinator [stall] everyone is waiting (${waiting}); no one is coming.`,
+            text: `@coordinator [stall] everyone is waiting (${waiting}); no one is coming.${cite}`,
           },
         },
       ],

@@ -1,6 +1,89 @@
 import { randomUUID } from 'node:crypto'
 import type { ReviewPolicy, TaskBoardSnapshot, TaskGoal, TaskRecord, TaskThread } from '@shared'
+import { BoardStorageError } from './diagnostics.ts'
+import type { BoardEventsLog } from './events-log.ts'
 import { nowIso } from './fs-store.ts'
+
+const TASK_EVENT_TYPES = new Set([
+  'goal_updated',
+  'thread_created',
+  'thread_updated',
+  'task_created',
+  'task_updated',
+  'task_assigned',
+  'task_reviewer_assigned',
+  'task_moved',
+  'task_reopened',
+  'task_acceptance_invalidated',
+  'task_submitted',
+  'task_verdict',
+])
+
+function requireNonEmptyTitle(raw: string, label: string): string {
+  const trimmed = raw.trim()
+  if (trimmed.length === 0) {
+    throw new Error(`${label} title must not be empty`)
+  }
+  return trimmed
+}
+
+function normalizeOptionalMemberId(raw: string | null | undefined, label: string): string | null {
+  if (raw == null) return null
+  const normalized = raw.trim().replace(/^@/u, '').toLowerCase()
+  if (normalized.length === 0) {
+    throw new Error(`${label} must not be empty`)
+  }
+  return normalized
+}
+
+export function validateTaskSnapshotAgainstEvents(
+  swarmId: string,
+  loaded: { readonly found: true; readonly value: TaskBoardSnapshot } | { readonly found: false },
+  events: BoardEventsLog,
+): TaskBoardSnapshot {
+  const taskEvents = events.all().filter((ev) => TASK_EVENT_TYPES.has(ev.type))
+  const latestTaskEventSeq = taskEvents[taskEvents.length - 1]?.event_seq ?? 0
+  if (!loaded.found) {
+    if (latestTaskEventSeq > 0) {
+      throw new BoardStorageError(
+        'missing_required_file',
+        'tasks',
+        'tasks.json missing with committed task events',
+      )
+    }
+    return emptyTaskSnapshot(swarmId, events.eventHead)
+  }
+  const snap = loaded.value
+  const fail = (msg: string): never => {
+    throw new BoardStorageError('invalid_schema', 'tasks', msg)
+  }
+  if (snap.swarmId !== swarmId) {
+    fail(
+      `tasks.json belongs to ${JSON.stringify(snap.swarmId)}, expected ${JSON.stringify(swarmId)}`,
+    )
+  }
+  if (snap.eventHead < latestTaskEventSeq) {
+    fail(
+      `tasks.json eventHead ${String(snap.eventHead)} < committed task event ${String(latestTaskEventSeq)}`,
+    )
+  }
+  const taskIds = new Set(snap.tasks.map((t) => t.id))
+  const verdictIds = new Set(snap.verdicts.map((v) => v.id))
+  for (const ev of taskEvents) {
+    const check =
+      ev.type === 'task_created'
+        ? (['task', taskIds] as const)
+        : ev.type === 'task_verdict'
+          ? (['verdict', verdictIds] as const)
+          : null
+    if (check === null) continue
+    const id = (ev.data[check[0]] as { readonly id?: unknown } | undefined)?.id
+    if (typeof id === 'string' && !check[1].has(id)) {
+      fail(`tasks.json missing committed ${check[0]} ${JSON.stringify(id)}`)
+    }
+  }
+  return { ...snap, eventHead: events.eventHead }
+}
 
 export function emptyTaskSnapshot(swarmId: string, eventHead: number): TaskBoardSnapshot {
   return {
@@ -40,7 +123,7 @@ export function buildGoalRecord(
   input: { readonly title: string; readonly line?: string | undefined },
 ): TaskGoal {
   return {
-    title: input.title.trim(),
+    title: requireNonEmptyTitle(input.title, 'goal'),
     ...(input.line !== undefined ? { line: input.line.trim() } : {}),
     revision: (prev?.revision ?? 0) + 1,
     updated_at: nowIso(),
@@ -61,7 +144,7 @@ export function buildThreadRecord(
   }
   return {
     id,
-    title: input.title.trim(),
+    title: requireNonEmptyTitle(input.title, 'thread'),
     ...(input.goal !== undefined ? { goal: input.goal.trim() } : {}),
     revision: 1,
     updated_at: nowIso(),
@@ -86,7 +169,7 @@ export function buildUpdatedThreadRecord(
   }
   return {
     ...existing,
-    ...(input.title !== undefined ? { title: input.title.trim() } : {}),
+    ...(input.title !== undefined ? { title: requireNonEmptyTitle(input.title, 'thread') } : {}),
     ...(input.goal !== undefined ? { goal: input.goal.trim() } : {}),
     revision: existing.revision + 1,
     updated_at: nowIso(),
@@ -117,12 +200,12 @@ export function buildCreatedTaskRecord(
   return {
     id,
     thread_id: input.thread_id,
-    title: input.title.trim(),
+    title: requireNonEmptyTitle(input.title, 'task'),
     ...(input.acceptance !== undefined ? { acceptance: input.acceptance.trim() } : {}),
     state: 'todo',
-    owner: input.owner ?? null,
+    owner: normalizeOptionalMemberId(input.owner, 'owner'),
     review_policy: input.review_policy ?? 'ordinary',
-    reviewer_id: input.reviewer_id ?? null,
+    reviewer_id: normalizeOptionalMemberId(input.reviewer_id, 'reviewer_id'),
     assignment_version: 1,
     revision: 1,
     waiting: null,

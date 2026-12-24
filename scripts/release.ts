@@ -235,7 +235,17 @@ function verifyEvidence(
             .parse(raw)
           assert.deepEqual(
             routes.sort(),
-            ['events', 'graph', 'messages', 'snapshot', 'stage', 'stage/content', 'view'].map(
+            [
+              'events',
+              'graph',
+              'history',
+              'messages',
+              'snapshot',
+              'stage',
+              'stage/content',
+              'tasks',
+              'view',
+            ].map(
               (route) =>
                 'GET /api/agy-swarm/' + route + (route === 'stage/content' ? ' 206' : ' 200'),
             ),

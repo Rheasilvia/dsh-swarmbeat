@@ -140,10 +140,12 @@ function writeDesktopReport(input: string, key: HostKey, dsh: string, os = 'linu
         routes: [
           'GET /api/agy-swarm/events 200',
           'GET /api/agy-swarm/graph 200',
+          'GET /api/agy-swarm/history 200',
           'GET /api/agy-swarm/stage 200',
           'GET /api/agy-swarm/stage/content 206',
           'GET /api/agy-swarm/messages 200',
           'GET /api/agy-swarm/snapshot 200',
+          'GET /api/agy-swarm/tasks 200',
           'GET /api/agy-swarm/view 200',
         ],
         frames: ['message #5', 'snapshot #9', 'message #10', 'message #12'],
@@ -387,13 +389,28 @@ it('requires ordered steps, matching runtimes, service transitions, read-only tr
     'POST /api/agy-swarm/stage 200',
     'GET /api/agy-swarm/unexpected 200',
     'GET /api/agy-swarm/graph 200',
+    'GET /api/agy-swarm/stage 500',
   ]) {
     writeFileSync(desktopPath, original.replace('GET /api/agy-swarm/stage 200', invalid))
     const rejected = run(input)
     expect(rejected.status).toBe(1)
     expect(rejected.stderr).toContain('desktop-rc3/report.json failed')
   }
-  writeFileSync(desktopPath, original.replace('"GET /api/agy-swarm/stage/content 206",', ''))
+  for (const missing of [
+    '"GET /api/agy-swarm/stage/content 206",',
+    '"GET /api/agy-swarm/tasks 200",',
+    '"GET /api/agy-swarm/history 200",',
+  ]) {
+    writeFileSync(desktopPath, original.replace(missing, ''))
+    expect(run(input).stderr).toContain('desktop-rc3/report.json failed')
+  }
+  writeFileSync(
+    desktopPath,
+    original.replace(
+      'GET /api/agy-swarm/stage/content 206',
+      'GET /api/agy-swarm/stage/content 200',
+    ),
+  )
   expect(run(input).stderr).toContain('desktop-rc3/report.json failed')
   writeFileSync(desktopPath, original)
   const damaged = {

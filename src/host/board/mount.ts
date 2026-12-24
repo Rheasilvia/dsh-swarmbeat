@@ -120,6 +120,35 @@ export function mountBoardParts(params: {
       getCheckpoint: () => buildCheckpointForMembers(tasks.snapshot()),
       events,
     })
+    if (!readOnly) {
+      const snap = tasks.snapshot()
+      for (const task of snap.tasks) {
+        const subId = task.accepted_submission_id
+        if (subId === null) continue
+        const sub = snap.submissions.find((e) => e.id === subId)
+        const vrd = snap.verdicts.find(
+          (e) => e.submission_id === subId && e.decision === 'accepted',
+        )
+        const stale = [...(sub?.evidence ?? []), ...(vrd?.evidence ?? [])].find((ref) => {
+          if (ref.artifact_id === undefined) return false
+          const live = stageStore.artifact(ref.artifact_id)
+          return (
+            live === null ||
+            live.fileMissing === true ||
+            live.workspaceReleased ||
+            (ref.content_sha256 !== undefined &&
+              stageStore.artifactContentSha256(ref.artifact_id) !== ref.content_sha256)
+          )
+        })
+        if (stale?.artifact_id !== undefined) {
+          tasks.invalidateAcceptanceForArtifact({
+            kind: 'removed',
+            artifactId: stale.artifact_id,
+            actor: 'system',
+          })
+        }
+      }
+    }
     return {
       workspaceRoot,
       writerLease,

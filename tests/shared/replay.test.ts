@@ -295,4 +295,60 @@ describe('Ticket 11 historical cut replay', () => {
     expect(assigned.tasks[0]?.owner).toBe('beta')
     expect(assigned.tasks[0]?.state).toBe('in_progress')
   })
+
+  it('excludes between_posts checkpoints created after the target board post when paging (B13)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'swarmbeat-replay-'))
+    tempDirs.push(dir)
+    const log = new BoardEventsLog(dir)
+    const ts = '2026-12-24T00:00:00.000Z'
+    const baseTask = {
+      id: 't1',
+      thread_id: 'th-1',
+      title: 'Original',
+      state: 'in_progress' as const,
+      owner: 'alpha',
+      review_policy: 'ordinary' as const,
+      reviewer_id: null,
+      assignment_version: 1,
+      revision: 1,
+      waiting: null,
+      brief_seq: null,
+      refs: [],
+      progress: null,
+      active_submission_id: null,
+      accepted_submission_id: null,
+      created_at: ts,
+      updated_at: ts,
+    }
+    log.append({
+      boardSeq: 0,
+      cutPhase: 'between_posts',
+      actor: 'coordinator',
+      type: 'task_created',
+      objectId: 't1',
+      data: { task: baseTask },
+      checkpoint: { goal: null, threads: [], tasks: [baseTask], members: {}, finished: false },
+    })
+    for (let i = 1; i <= 270; i++) {
+      const updated = { ...baseTask, title: `later-${String(i)}`, revision: i + 1 }
+      log.append({
+        boardSeq: 4,
+        cutPhase: 'between_posts',
+        actor: 'coordinator',
+        type: 'task_updated',
+        objectId: 't1',
+        data: { task: updated },
+        checkpoint: { goal: null, threads: [], tasks: [updated], members: {}, finished: false },
+      })
+    }
+    const page = log.page({ beforeBoardSeq: 4, includeCheckpoint: true, limit: 500 })
+    const viaPage = reconstructBoardCut(page.events, {
+      targetBoardSeq: 4,
+      sourceIncomplete: page.incomplete,
+    })
+    const full = reconstructBoardCut(log.all(), { targetBoardSeq: 4 })
+    expect(full.tasks[0]?.title).toBe('Original')
+    expect(viaPage.tasks[0]?.title).toBe('Original')
+    expect(viaPage.historyIncomplete).toBe(false)
+  })
 })

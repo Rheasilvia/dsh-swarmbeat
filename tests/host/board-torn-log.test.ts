@@ -161,8 +161,57 @@ describe('Ticket 02 torn message log recovery', () => {
       await expect(
         reopened.createChannel({ name: 'ops', by: 'coordinator', topic: 'blocked' }),
       ).rejects.toThrow(/uncertain|channel/i)
+      await expect(
+        reopened.append({ agent: 'coordinator', channel: 'main', text: '@#backend route test' }),
+      ).rejects.toThrow(/uncertain|channel/i)
+      const direct = await reopened.append({
+        agent: 'coordinator',
+        channel: 'main',
+        text: '@alpha direct ok',
+      })
+      expect(direct.seq).toBeGreaterThan(0)
     } finally {
       reopened.close()
+    }
+  })
+
+  it('detects deleted confirmed tail archive records across restarts without confusing them with unused reservations (B17)', async () => {
+    const dir = makeTempDir()
+    const first = createFixture(dir)
+    await first.createChannel({ name: 'backend', by: 'coordinator', topic: 'API' })
+    await first.subscribe({ name: 'alpha', channel: 'backend', by: 'coordinator' })
+    await first.archiveChannel({ name: 'backend', by: 'coordinator' })
+    const lost = first.head
+    first.close()
+
+    const boardPath = join(dir, 'board.jsonl')
+    const lines = readFileSync(boardPath, 'utf8').split('\n')
+    writeFileSync(
+      boardPath,
+      lines
+        .filter((line) => !line || (JSON.parse(line) as { seq: number }).seq !== lost)
+        .join('\n'),
+      'utf8',
+    )
+
+    const reopened = new Board({ dir, swarmId: 'torn', workspaceRoot: dir })
+    try {
+      expect(reopened.logDiagnostics.incompleteHistory).toBe(true)
+      expect(reopened.logDiagnostics.channelHistoryUncertain).toBe(true)
+      expect(reopened.logDiagnostics.missingSeqs).toContain(lost)
+      await expect(
+        reopened.append({ agent: 'coordinator', channel: 'backend', text: '@alpha blocked' }),
+      ).rejects.toThrow(/uncertain|channel/i)
+    } finally {
+      reopened.close()
+    }
+
+    const again = new Board({ dir, swarmId: 'torn', workspaceRoot: dir })
+    try {
+      expect(again.logDiagnostics.incompleteHistory).toBe(true)
+      expect(again.logDiagnostics.missingSeqs).toContain(lost)
+    } finally {
+      again.close()
     }
   })
 })

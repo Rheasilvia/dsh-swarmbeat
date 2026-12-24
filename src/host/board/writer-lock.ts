@@ -193,11 +193,12 @@ export function isDirWritableLocked(dir: string): boolean {
 export interface SeqFloorState {
   readonly floor: number
   readonly skipped: readonly number[]
+  readonly committed: number
 }
 
 export function readSeqFloorState(dir: string): SeqFloorState {
   const floorPath = join(dir, 'seq-floor.json')
-  if (!existsSync(floorPath)) return { floor: 0, skipped: [] }
+  if (!existsSync(floorPath)) return { floor: 0, skipped: [], committed: 0 }
   let raw: string
   try {
     raw = readFileSync(floorPath, 'utf8')
@@ -210,47 +211,45 @@ export function readSeqFloorState(dir: string): SeqFloorState {
   } catch {
     throw new BoardStorageError('corrupt_json', 'seq_floor', 'Sequence floor file is corrupt JSON.')
   }
+  const failSchema: (msg: string) => never = (msg) => {
+    throw new BoardStorageError('invalid_schema', 'seq_floor', msg)
+  }
+  const isNonNegInt = (v: unknown): v is number =>
+    typeof v === 'number' && Number.isSafeInteger(v) && v >= 0
+  const isPosIntArray = (v: unknown): v is number[] =>
+    Array.isArray(v) && v.every((entry): entry is number => isNonNegInt(entry) && entry > 0)
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-    throw new BoardStorageError(
-      'invalid_schema',
-      'seq_floor',
-      'Sequence floor file has invalid shape.',
-    )
+    failSchema('Sequence floor file has invalid shape.')
   }
   const obj = parsed as Record<string, unknown>
   const floor = obj['floor']
-  if (typeof floor !== 'number' || !Number.isSafeInteger(floor) || floor < 0) {
-    throw new BoardStorageError(
-      'invalid_schema',
-      'seq_floor',
-      'Sequence floor value must be a non-negative integer.',
-    )
+  if (!isNonNegInt(floor)) failSchema('Sequence floor value must be a non-negative integer.')
+  const rawCommitted = obj['committed']
+  if (rawCommitted !== undefined && !isNonNegInt(rawCommitted)) {
+    failSchema('Sequence floor committed value must be a non-negative integer.')
   }
   const rawSkipped = obj['skipped']
-  const skipped: number[] = []
-  if (rawSkipped !== undefined) {
-    if (
-      !Array.isArray(rawSkipped) ||
-      !rawSkipped.every((v) => typeof v === 'number' && Number.isSafeInteger(v) && v > 0)
-    ) {
-      throw new BoardStorageError(
-        'invalid_schema',
-        'seq_floor',
-        'Sequence floor skipped list must contain positive integers.',
-      )
-    }
-    for (const v of rawSkipped) skipped.push(v)
+  if (rawSkipped !== undefined && !isPosIntArray(rawSkipped)) {
+    failSchema('Sequence floor skipped list must contain positive integers.')
   }
-  return { floor, skipped }
+  return { floor, skipped: rawSkipped ?? [], committed: rawCommitted ?? 0 }
 }
 
 export function readSeqFloor(dir: string): number {
   return readSeqFloorState(dir).floor
 }
 
-export function writeSeqFloorState(dir: string, floor: number, skipped: readonly number[]): void {
-  const payload =
-    skipped.length > 0 ? { floor, skipped: [...new Set(skipped)].sort((a, b) => a - b) } : { floor }
+export function writeSeqFloorState(
+  dir: string,
+  floor: number,
+  skipped: readonly number[],
+  committed = 0,
+): void {
+  const payload = {
+    floor,
+    ...(committed > 0 ? { committed } : {}),
+    ...(skipped.length > 0 ? { skipped: [...new Set(skipped)].sort((a, b) => a - b) } : {}),
+  }
   writeJsonAtomic(join(dir, 'seq-floor.json'), payload)
 }
 

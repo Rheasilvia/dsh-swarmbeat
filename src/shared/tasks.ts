@@ -3,14 +3,40 @@ import { z } from 'zod'
 export const TASK_STATES = ['todo', 'in_progress', 'waiting', 'review', 'done', 'blocked'] as const
 export type TaskState = (typeof TASK_STATES)[number]
 
+const TaskStateSchema: z.ZodEnum<{
+  todo: 'todo'
+  in_progress: 'in_progress'
+  waiting: 'waiting'
+  review: 'review'
+  done: 'done'
+  blocked: 'blocked'
+}> = z.enum(TASK_STATES)
+
 export const REVIEW_POLICIES = ['ordinary', 'independent'] as const
 export type ReviewPolicy = (typeof REVIEW_POLICIES)[number]
+
+const ReviewPolicySchema: z.ZodEnum<{
+  ordinary: 'ordinary'
+  independent: 'independent'
+}> = z.enum(REVIEW_POLICIES)
 
 export const INPUT_PROVIDER_TYPES = ['member', 'user', 'external', 'unknown'] as const
 export type InputProviderType = (typeof INPUT_PROVIDER_TYPES)[number]
 
+const InputProviderTypeSchema: z.ZodEnum<{
+  member: 'member'
+  user: 'user'
+  external: 'external'
+  unknown: 'unknown'
+}> = z.enum(INPUT_PROVIDER_TYPES)
+
 export const VERDICT_DECISIONS = ['accepted', 'returned'] as const
 export type VerdictDecision = (typeof VERDICT_DECISIONS)[number]
+
+const VerdictDecisionSchema: z.ZodEnum<{
+  accepted: 'accepted'
+  returned: 'returned'
+}> = z.enum(VERDICT_DECISIONS)
 
 export const TASK_OPS = [
   'set_goal',
@@ -32,14 +58,14 @@ export type TaskOp = (typeof TASK_OPS)[number]
 export const TaskWaitingSchema = z.object({
   reason: z.string().min(1),
   missing_input: z.string().optional(),
-  provider_type: z.enum(INPUT_PROVIDER_TYPES).default('unknown'),
+  provider_type: InputProviderTypeSchema.default('unknown'),
   provider_id: z.string().optional(),
   source_seq: z.number().int().positive().optional(),
 })
 export type TaskWaiting = z.infer<typeof TaskWaitingSchema>
 
 export const TaskGoalSchema = z.object({
-  title: z.string().min(1),
+  title: z.string().trim().min(1),
   line: z.string().optional(),
   revision: z.number().int().min(1),
   updated_at: z.string(),
@@ -48,7 +74,7 @@ export type TaskGoal = z.infer<typeof TaskGoalSchema>
 
 export const TaskThreadSchema = z.object({
   id: z.string().min(1),
-  title: z.string().min(1),
+  title: z.string().trim().min(1),
   goal: z.string().optional(),
   revision: z.number().int().min(1),
   updated_at: z.string(),
@@ -59,6 +85,7 @@ export const TaskEvidenceRefSchema = z.object({
   artifact_id: z.string().optional(),
   revision: z.number().int().positive().optional(),
   generation_id: z.string().optional(),
+  content_sha256: z.string().optional(),
   seq: z.number().int().positive().optional(),
   label: z.string().optional(),
 })
@@ -95,8 +122,8 @@ export const TaskVerdictSchema = z.object({
   submission_id: z.string().min(1),
   assignment_version: z.number().int().min(1),
   reviewer_id: z.string().min(1),
-  decision: z.enum(VERDICT_DECISIONS),
-  reason: z.string().min(1),
+  decision: VerdictDecisionSchema,
+  reason: z.string().trim().min(1),
   evidence: z.array(TaskEvidenceRefSchema),
   decided_at: z.string(),
   request_id: z.string().optional(),
@@ -106,11 +133,11 @@ export type TaskVerdict = z.infer<typeof TaskVerdictSchema>
 export const TaskRecordSchema = z.object({
   id: z.string().min(1),
   thread_id: z.string().min(1),
-  title: z.string().min(1),
+  title: z.string().trim().min(1),
   acceptance: z.string().optional(),
-  state: z.enum(TASK_STATES),
+  state: TaskStateSchema,
   owner: z.string().nullable(),
-  review_policy: z.enum(REVIEW_POLICIES),
+  review_policy: ReviewPolicySchema,
   reviewer_id: z.string().nullable(),
   assignment_version: z.number().int().min(1),
   revision: z.number().int().min(1),

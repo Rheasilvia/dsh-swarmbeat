@@ -300,6 +300,10 @@ export class Board {
     return this.parts.log.lastPostOf(name)
   }
 
+  hasPostSeq(seq: number): boolean {
+    return this.parts.log.posts().some((post) => post.seq === seq)
+  }
+
   status(): S.SwarmStatusSnapshot {
     return snapshots.buildStatusSnapshot(this.readView())
   }
@@ -357,6 +361,9 @@ export class Board {
   }
   verifyStageEvidence(ref: S.TaskEvidenceRef): S.StageArtifactView | null {
     return this.parts.stageStore.verifyEvidence(ref)
+  }
+  stageArtifactContentSha256(id: string): string | null {
+    return this.parts.stageStore.artifactContentSha256(id)
   }
   stageSnapshot(): S.StageSnapshot {
     return this.parts.stageStore.snapshot()

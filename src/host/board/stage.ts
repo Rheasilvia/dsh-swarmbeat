@@ -1,11 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import { z } from 'zod'
 import { writeJsonAtomic } from '@host/platform'
 import {
   defaultStageArtifactTitle,
   isExplicitStageArtifact,
-  StageArtifactViewSchema,
-  SWARM_TITLE_MAX_CHARS,
   type StageArtifactKind,
   type StageArtifactSource,
   type StageArtifactView,
@@ -14,28 +11,20 @@ import {
   type TaskEvidenceRef,
 } from '@shared'
 import type { BoardEventsLog } from './events-log.ts'
-import { nowIso, readJson } from './fs-store.ts'
+import { nowIso } from './fs-store.ts'
 import type { ArtifactMutationEvent } from './task-verdicts.ts'
 import {
+  computeArtifactContentSha256,
   hasLiveArtifactTarget,
   isArtifactReleased,
+  loadStageManifestFromDisk,
   normalizeLiveArtifact,
+  normalizeStageTitle,
   omitArtifactFlags,
   projectLiveArtifacts,
   reconcileArtifactDiskState,
 } from './stage-paths.ts'
 import type { MutableMemberRecord } from './types.ts'
-
-const StageManifestSchema = z.object({
-  version: z.literal(1),
-  stageVersion: z.number().int().min(0).optional(),
-  artifacts: z.array(StageArtifactViewSchema),
-})
-
-interface LoadedStageManifest {
-  readonly stageVersion: number
-  readonly artifacts: StageArtifactView[]
-}
 
 export interface UpsertStageArtifactInput {
   readonly source?: StageArtifactSource
@@ -69,29 +58,6 @@ export interface BoardStageStoreOptions {
   readonly events?: BoardEventsLog
 }
 
-function normalizeStageTitle(raw: string | undefined): string {
-  if (raw === undefined) return ''
-  const singleLine = Array.from(raw, (ch) => {
-    const c = ch.codePointAt(0) ?? 0
-    return c <= 0x1f || (c >= 0x7f && c <= 0x9f) || c === 0x2028 || c === 0x2029 ? ' ' : ch
-  })
-    .join('')
-    .replace(/\s+/gu, ' ')
-    .trim()
-  return singleLine.slice(0, SWARM_TITLE_MAX_CHARS).trimEnd()
-}
-
-function loadManifestFromDisk(stageFile: string): LoadedStageManifest {
-  const raw = readJson<unknown>(stageFile, null)
-  if (raw === null) return { stageVersion: 0, artifacts: [] }
-  const parsed = StageManifestSchema.safeParse(raw)
-  if (parsed.success) {
-    return { stageVersion: parsed.data.stageVersion ?? 0, artifacts: [...parsed.data.artifacts] }
-  }
-  const versionOnly = z.object({ stageVersion: z.number().int().min(0) }).safeParse(raw)
-  return { stageVersion: versionOnly.success ? versionOnly.data.stageVersion : 0, artifacts: [] }
-}
-
 export class BoardStageStore {
   private readonly swarmId: string
   private readonly stageFile: string
@@ -105,6 +71,7 @@ export class BoardStageStore {
   private readonly getCheckpoint: (() => Readonly<Record<string, unknown>>) | undefined
   private readonly events: BoardEventsLog | undefined
   private readonly diskBackedArtifactIds = new Set<string>()
+  private readonly artifactContentHashes = new Map<string, string>()
   private artifacts: StageArtifactView[]
   private stageVersion: number
 
@@ -120,7 +87,7 @@ export class BoardStageStore {
     this.onArtifactMutated = options.onArtifactMutated
     this.getCheckpoint = options.getCheckpoint
     this.events = options.events
-    const loaded = loadManifestFromDisk(this.stageFile)
+    const loaded = loadStageManifestFromDisk(this.stageFile)
     this.stageVersion = loaded.stageVersion
     const reconciled = reconcileArtifactDiskState(
       loaded.artifacts,
@@ -129,32 +96,57 @@ export class BoardStageStore {
       this.boardDir,
     )
     this.artifacts = reconciled.artifacts
-    for (const item of this.artifacts) {
-      if (
-        item.kind !== 'localhost' &&
-        hasLiveArtifactTarget(item, this.workspaceRoot, this.getMembersMap(), this.boardDir)
-      ) {
-        this.diskBackedArtifactIds.add(item.id)
-      }
-    }
+    for (const item of this.artifacts) this.syncArtifactDiskHash(item)
     if (!this.readOnly && reconciled.changed) {
       this.stageVersion += 1
       this.persist()
+      const survivingIds = new Set(reconciled.artifacts.map((entry) => entry.id))
+      for (const old of loaded.artifacts) {
+        if (!survivingIds.has(old.id)) {
+          this.onArtifactMutated?.({ kind: 'removed', artifactId: old.id, actor: 'system' })
+        }
+      }
     }
+  }
+
+  private diskHash(item: StageArtifactView): string | null {
+    return item.kind === 'localhost'
+      ? null
+      : computeArtifactContentSha256(item, this.workspaceRoot, this.getMembersMap(), this.boardDir)
+  }
+
+  private hasTarget(item: StageArtifactView): boolean {
+    return hasLiveArtifactTarget(item, this.workspaceRoot, this.getMembersMap(), this.boardDir)
+  }
+
+  private syncArtifactDiskHash(item: StageArtifactView): void {
+    const hasTarget = item.kind !== 'localhost' && this.hasTarget(item)
+    if (hasTarget) this.diskBackedArtifactIds.add(item.id)
+    const hash = hasTarget ? this.diskHash(item) : null
+    if (hash !== null) this.artifactContentHashes.set(item.id, hash)
+    else this.artifactContentHashes.delete(item.id)
+  }
+
+  artifactContentSha256(id: string): string | null {
+    const live = this.artifact(id)
+    return live === null || live.fileMissing === true || live.workspaceReleased
+      ? null
+      : this.diskHash(live)
   }
 
   verifyEvidence(ref: TaskEvidenceRef): StageArtifactView | null {
     if (ref.artifact_id === undefined) return null
-    const live = this.artifact(ref.artifact_id)
+    const id = ref.artifact_id
+    const live = this.artifact(id)
     if (live === null || live.fileMissing === true || live.workspaceReleased) {
-      throw new Error(`evidence artifact ${ref.artifact_id} is missing or no longer live`)
+      throw new Error(`evidence artifact ${id} missing or stale`)
     }
     if (
       this.diskBackedArtifactIds.has(live.id) &&
       live.kind !== 'localhost' &&
-      !hasLiveArtifactTarget(live, this.workspaceRoot, this.getMembersMap(), this.boardDir)
+      !this.hasTarget(live)
     ) {
-      throw new Error(`evidence artifact ${ref.artifact_id} file is missing or unreadable on disk`)
+      throw new Error(`evidence artifact ${id} file missing on disk`)
     }
     if (
       ref.generation_id !== undefined &&
@@ -162,13 +154,19 @@ export class BoardStageStore {
       live.generationId !== ref.generation_id
     ) {
       throw new Error(
-        `stale evidence generation_id for artifact ${ref.artifact_id}: expected ${live.generationId}, got ${ref.generation_id}`,
+        `stale evidence generation_id for ${id}: expected ${live.generationId}, got ${ref.generation_id}`,
       )
     }
     if (ref.revision !== undefined && live.revision !== ref.revision) {
       throw new Error(
-        `stale evidence revision for artifact ${ref.artifact_id}: expected ${String(live.revision)}, got ${String(ref.revision)}`,
+        `stale evidence revision for ${id}: expected ${String(live.revision)}, got ${String(ref.revision)}`,
       )
+    }
+    const expectedHash = ref.content_sha256 ?? this.artifactContentHashes.get(live.id)
+    if (expectedHash !== undefined && live.kind !== 'localhost') {
+      const liveHash = this.diskHash(live)
+      if (liveHash === null) throw new Error(`evidence artifact ${id} file missing on disk`)
+      if (liveHash !== expectedHash) throw new Error(`stale evidence content hash for ${id}`)
     }
     return live
   }
@@ -262,12 +260,7 @@ export class BoardStageStore {
       this.artifacts = [...this.artifacts, saved]
     }
 
-    if (
-      saved.kind !== 'localhost' &&
-      hasLiveArtifactTarget(saved, this.workspaceRoot, this.getMembersMap(), this.boardDir)
-    ) {
-      this.diskBackedArtifactIds.add(saved.id)
-    }
+    this.syncArtifactDiskHash(saved)
     this.stageVersion += 1
     this.persist()
     const checkpoint = this.getCheckpoint?.()

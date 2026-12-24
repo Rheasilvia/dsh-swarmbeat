@@ -11,7 +11,7 @@ import type { TaskActionResult } from './task-actions.ts'
 
 const taskQueues = new WeakMap<Board, Map<string, Promise<void>>>()
 
-async function runTaskSerialized<T>(
+export async function runTaskSerialized<T>(
   board: Board,
   taskKey: string,
   work: () => Promise<T>,
@@ -106,7 +106,8 @@ export async function executeAssignTask(
         `revision conflict on task ${current.id}: expected ${String(parsed.expected_revision)}, current ${String(current.revision)}`,
       )
     }
-    const nextState = current.state === 'todo' ? 'in_progress' : current.state
+    const nextState =
+      current.state === 'todo' || current.state === 'done' ? 'in_progress' : current.state
     if (
       nextState !== current.state &&
       !ALLOWED_TASK_TRANSITIONS[current.state].includes(nextState)

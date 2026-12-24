@@ -1242,7 +1242,7 @@ describe('swarm package', () => {
       }),
     ).rejects.toThrow(/address exactly one actionable member/i)
     const monitorStall = await orchestrator.executeTool('monitor', 'post_message', {
-      text: '@coordinator [stall] auxiliary alert directed to coordinator',
+      text: `@coordinator [stall] auxiliary alert directed to coordinator #${String(addressedDone.seq)}`,
     })
     expect(monitorStall['warnings']).toEqual([])
 

@@ -84,17 +84,24 @@ export async function executeAppendPost(
     }
     const prepared = prepareBoardPost(deps.membersMap, deps.channelsMap, deps.homeChannelOf, input)
     if (!input.system && deps.log.diagnostics().channelHistoryUncertain) {
+      const failUncertain = (msg: string): never => {
+        throw new BoardStorageError('channel_history_uncertain', 'board', msg)
+      }
       if (
         prepared.channel !== 'main' ||
         (input.channel != null &&
           input.channel.trim().length > 0 &&
           input.channel.trim().toLowerCase() !== 'main')
       ) {
-        throw new BoardStorageError(
-          'channel_history_uncertain',
-          'board',
-          'Channel history is uncertain due to corrupt log entries; posting to non-main channels is blocked.',
-        )
+        failUncertain('channel history uncertain; non-main channel posts are blocked')
+      }
+      const parsedMentions = parseMentions(prepared.text, {
+        roster: [...deps.membersMap.keys()],
+        channels: deps.channelsMap.keys(),
+        acceptUnknownChannels: true,
+      })
+      if (parsedMentions.channels.length > 0) {
+        failUncertain('channel history uncertain; @#channel routing is blocked')
       }
     }
     if (!input.system && deps.tasks !== undefined) {

@@ -1,12 +1,52 @@
-import { statSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { readFileSync, statSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { z } from 'zod'
 import { inspectWorkspaceFile, isPathWithin, isSamePath } from '@host/platform'
 import {
   isExplicitStageArtifact,
   isPassiveIgnoredStageTarget,
   memberWorkspacesOf,
+  StageArtifactViewSchema,
+  SWARM_TITLE_MAX_CHARS,
   type StageArtifactView,
 } from '@shared'
+import { readJson } from './fs-store.ts'
 import type { MutableMemberRecord } from './types.ts'
+
+const StageManifestSchema = z.object({
+  version: z.literal(1),
+  stageVersion: z.number().int().min(0).optional(),
+  artifacts: z.array(StageArtifactViewSchema),
+})
+
+export interface LoadedStageManifest {
+  readonly stageVersion: number
+  readonly artifacts: StageArtifactView[]
+}
+
+export function normalizeStageTitle(raw: string | undefined): string {
+  if (raw === undefined) return ''
+  const singleLine = Array.from(raw, (ch) => {
+    const c = ch.codePointAt(0) ?? 0
+    return c <= 0x1f || (c >= 0x7f && c <= 0x9f) || c === 0x2028 || c === 0x2029 ? ' ' : ch
+  })
+    .join('')
+    .replace(/\s+/gu, ' ')
+    .trim()
+  return singleLine.slice(0, SWARM_TITLE_MAX_CHARS).trimEnd()
+}
+
+export function loadStageManifestFromDisk(stageFile: string): LoadedStageManifest {
+  const raw = readJson<unknown>(stageFile, null)
+  if (raw === null) return { stageVersion: 0, artifacts: [] }
+  const parsed = StageManifestSchema.safeParse(raw)
+  if (parsed.success) {
+    return { stageVersion: parsed.data.stageVersion ?? 0, artifacts: [...parsed.data.artifacts] }
+  }
+  const versionOnly = z.object({ stageVersion: z.number().int().min(0) }).safeParse(raw)
+  return { stageVersion: versionOnly.success ? versionOnly.data.stageVersion : 0, artifacts: [] }
+}
 
 export function isExistingDirectory(dirPath: string): boolean {
   try {
@@ -50,23 +90,51 @@ export function liveIsolatedWorkspacePaths(
   return matching.map((ws) => ws.path).filter(isExistingDirectory)
 }
 
+function liveArtifactRoots(
+  item: StageArtifactView,
+  workspaceRoot: string,
+  membersMap: ReadonlyMap<string, MutableMemberRecord>,
+): readonly string[] {
+  if (item.workspaceMode === 'inherit') {
+    return isExistingDirectory(workspaceRoot) ? [workspaceRoot] : []
+  }
+  const member = membersMap.get(item.member.toLowerCase())
+  if (member === undefined || member.killed) return []
+  return memberWorkspacesOf(member)
+    .filter((ws) => ws.kind === item.workspaceMode)
+    .map((ws) => ws.path)
+    .filter(isExistingDirectory)
+}
+
 export function hasLiveArtifactTarget(
   item: StageArtifactView,
   workspaceRoot: string,
   membersMap: ReadonlyMap<string, MutableMemberRecord>,
   boardDir: string | undefined,
 ): boolean {
-  if (item.workspaceMode === 'inherit') {
-    if (!isExistingDirectory(workspaceRoot)) return false
-    return hasRegularArtifactFile(item.target, [workspaceRoot], boardDir)
+  const roots = liveArtifactRoots(item, workspaceRoot, membersMap)
+  return roots.length > 0 && hasRegularArtifactFile(item.target, roots, boardDir)
+}
+
+export function computeArtifactContentSha256(
+  item: StageArtifactView,
+  workspaceRoot: string,
+  membersMap: ReadonlyMap<string, MutableMemberRecord>,
+  boardDir: string | undefined,
+): string | null {
+  if (item.kind === 'localhost') return null
+  for (const root of liveArtifactRoots(item, workspaceRoot, membersMap)) {
+    const excludeDirs = excludeDirsForRoot(root, boardDir)
+    if (inspectWorkspaceFile(root, item.target, { excludeDirs }).kind !== 'file') continue
+    try {
+      return createHash('sha256')
+        .update(readFileSync(resolve(root, item.target)))
+        .digest('hex')
+    } catch {
+      return null
+    }
   }
-  const member = membersMap.get(item.member.toLowerCase())
-  if (member === undefined || member.killed) return false
-  const matching = memberWorkspacesOf(member).filter((ws) => ws.kind === item.workspaceMode)
-  if (matching.length === 0) return false
-  const livePaths = matching.map((ws) => ws.path).filter(isExistingDirectory)
-  if (livePaths.length === 0) return false
-  return hasRegularArtifactFile(item.target, livePaths, boardDir)
+  return null
 }
 
 export function isArtifactReleased(

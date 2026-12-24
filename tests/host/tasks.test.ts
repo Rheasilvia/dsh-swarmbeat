@@ -294,4 +294,164 @@ describe('Ticket 07 structured tasks, events log, and reviewer assignment', () =
       swarm.close()
     }
   })
+
+  it('rejects whitespace titles, normalizes @mention identities, serializes concurrent assign/update, and reopens done tasks on substantive changes (B01/B03/B04/B05/B11/B18)', async () => {
+    const { swarm, dir } = makeHarness('swarmbeat-r2-tasks-')
+    try {
+      await swarm.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'author',
+        role: 'worker',
+        brief: 'Author work',
+      })
+      await swarm.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'beta',
+        role: 'worker',
+        brief: 'Beta work',
+      })
+      await swarm.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'api-reviewer',
+        role: 'verifier',
+        brief: 'Verify work',
+      })
+      swarm.onTurnStart('coordinator')
+      swarm.board.updateMemberMetadata('api-reviewer', { confinement: 'verified' })
+      await callTask(swarm, 'coordinator', 'create_thread', { id: 'th', title: 'Core' })
+
+      await expect(
+        callTask(swarm, 'coordinator', 'create', { id: 'blank', thread_id: 'th', title: '   ' }),
+      ).rejects.toThrow(/empty|too small|>=1|min/i)
+
+      const created = (await callTask(swarm, 'coordinator', 'create', {
+        id: 't1',
+        thread_id: 'th',
+        title: 'Task',
+        owner: '@author',
+        reviewer_id: '@api-reviewer',
+        review_policy: 'independent',
+        acceptance: 'r1',
+      })) as { ok: true; task: { owner: string; reviewer_id: string; revision: number } }
+      expect(created.task.owner).toBe('author')
+      expect(created.task.reviewer_id).toBe('api-reviewer')
+
+      await expect(
+        callTask(swarm, 'coordinator', 'update', {
+          task_id: 't1',
+          expected_revision: created.task.revision,
+          title: '   ',
+        }),
+      ).rejects.toThrow(/empty|too small|>=1|min/i)
+      expect(swarm.board.tasks.getTask('t1')?.title).toBe('Task')
+      expect(swarm.board.tasks.getTask('t1')?.revision).toBe(created.task.revision)
+
+      const rev = swarm.board.tasks.getTask('t1')!.revision
+      const headBefore = swarm.board.head
+      const [assignRes, updateRes] = await Promise.allSettled([
+        callTask(swarm, 'coordinator', 'assign', {
+          task_id: 't1',
+          owner: 'beta',
+          brief: 'concurrent brief',
+          expected_revision: rev,
+          request_id: 'r2-par',
+        }),
+        callTask(swarm, 'coordinator', 'update', {
+          task_id: 't1',
+          title: 'Changed',
+          expected_revision: rev,
+        }),
+      ])
+      if (assignRes.status === 'rejected') {
+        expect(updateRes.status).toBe('fulfilled')
+        expect(swarm.board.head).toBe(headBefore)
+        expect(swarm.board.tasks.getTask('t1')?.owner).toBe('author')
+      } else {
+        expect(updateRes.status).toBe('rejected')
+        expect(swarm.board.head).toBe(headBefore + 1)
+        expect(swarm.board.tasks.getTask('t1')?.owner).toBe('beta')
+      }
+
+      const activeOwner = swarm.board.tasks.getTask('t1')!.owner!
+      const nextOwner = activeOwner === 'author' ? 'beta' : 'author'
+      const sub = (await callTask(swarm, activeOwner, 'submit', {
+        task_id: 't1',
+        expected_revision: swarm.board.tasks.getTask('t1')!.revision,
+        evidence: [{ seq: 1 }],
+      })) as { submission: { id: string }; task: { revision: number; assignment_version: number } }
+      await callTask(swarm, 'api-reviewer', 'verdict', {
+        task_id: 't1',
+        submission_id: sub.submission.id,
+        expected_revision: sub.task.revision,
+        assignment_version: sub.task.assignment_version,
+        decision: 'accepted',
+        reason: 'looks good',
+      })
+      expect(swarm.board.tasks.getTask('t1')?.state).toBe('done')
+
+      await callTask(swarm, 'coordinator', 'update', {
+        task_id: 't1',
+        expected_revision: swarm.board.tasks.getTask('t1')!.revision,
+        acceptance: 'r2 criteria',
+      })
+      const reopenedAfterCriteria = swarm.board.tasks.getTask('t1')!
+      expect(reopenedAfterCriteria.state).toBe('in_progress')
+      expect(reopenedAfterCriteria.accepted_submission_id).toBeNull()
+      expect(swarm.board.tasksSnapshot().verdicts).toHaveLength(1)
+
+      const sub2 = (await callTask(swarm, activeOwner, 'submit', {
+        task_id: 't1',
+        expected_revision: reopenedAfterCriteria.revision,
+        evidence: [{ seq: 1 }],
+      })) as { submission: { id: string }; task: { revision: number; assignment_version: number } }
+      await callTask(swarm, 'api-reviewer', 'verdict', {
+        task_id: 't1',
+        submission_id: sub2.submission.id,
+        expected_revision: sub2.task.revision,
+        assignment_version: sub2.task.assignment_version,
+        decision: 'accepted',
+        reason: 'r2 verified',
+      })
+
+      await callTask(swarm, 'coordinator', 'assign', {
+        task_id: 't1',
+        owner: nextOwner,
+        brief: 'next iteration',
+        expected_revision: swarm.board.tasks.getTask('t1')!.revision,
+      })
+      const reassigned = swarm.board.tasks.getTask('t1')!
+      expect(reassigned.owner).toBe(nextOwner)
+      expect(reassigned.state).toBe('in_progress')
+      expect(reassigned.accepted_submission_id).toBeNull()
+      expect(swarm.board.tasks.hasOpenObligationsForMember(nextOwner).ownedTasks).toContain('t1')
+
+      await callTask(swarm, 'coordinator', 'create', {
+        id: 'ord',
+        thread_id: 'th',
+        title: 'Ordinary',
+        owner: 'author',
+        reviewer_id: 'api-reviewer',
+      })
+      await callTask(swarm, 'author', 'update', { task_id: 'ord', state: 'in_progress' })
+      await callTask(swarm, 'author', 'update', { task_id: 'ord', state: 'done' })
+      await callTask(swarm, 'coordinator', 'update', {
+        task_id: 'ord',
+        review_policy: 'independent',
+      })
+      const upgraded = swarm.board.tasks.getTask('ord')!
+      expect(upgraded.review_policy).toBe('independent')
+      expect(upgraded.state).toBe('in_progress')
+      expect(upgraded.accepted_submission_id).toBeNull()
+
+      swarm.close()
+      const reloaded = new Board({ dir, swarmId: 'tasks-test', readOnly: true })
+      try {
+        expect(reloaded.tasksSnapshot().tasks.find((t) => t.id === 't1')?.owner).toBe(nextOwner)
+      } finally {
+        reloaded.close()
+      }
+    } finally {
+      swarm.close()
+    }
+  })
 })

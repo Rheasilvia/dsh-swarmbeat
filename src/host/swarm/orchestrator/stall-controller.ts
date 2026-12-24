@@ -273,6 +273,21 @@ export class StallController {
     ) {
       throw new Error('monitor can only address one live non-auxiliary member')
     }
+    const citedSeqs: number[] = []
+    for (const match of text.matchAll(/(?:^|[^\w@#])#(\d+)\b/gu)) {
+      const parsedSeq = Number(match[1])
+      if (Number.isSafeInteger(parsedSeq) && parsedSeq > 0) {
+        citedSeqs.push(parsedSeq)
+      }
+    }
+    if (board.posts().length > 0 && citedSeqs.length === 0) {
+      throw new Error('active monitor report must cite at least one existing board post (#seq)')
+    }
+    for (const seq of citedSeqs) {
+      if (!board.hasPostSeq(seq)) {
+        throw new Error(`monitor report cites non-existent board post #${String(seq)}`)
+      }
+    }
   }
 
   evaluatePassiveNow(): void {

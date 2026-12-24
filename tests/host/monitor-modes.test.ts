@@ -375,6 +375,22 @@ describe('Ticket 12 monitor modes (off / passive / active) and stall alerting', 
       await expect(
         swarm.executeTool('team-watch', 'post_message', { text: '@alpha untagged ping' }),
       ).rejects.toThrow(/passive/i)
+
+      await swarm.executeTool('coordinator', 'swarm', { action: 'monitor', mode: 'active' })
+      await expect(
+        swarm.executeTool('team-watch', 'post_message', {
+          text: '[stall] @alpha check impossible #12345',
+        }),
+      ).rejects.toThrow(/12345|non-existent/i)
+      await expect(
+        swarm.executeTool('team-watch', 'post_message', {
+          text: '[stall] @alpha missing citation',
+        }),
+      ).rejects.toThrow(/cite at least one/i)
+      const validPost = await swarm.executeTool('team-watch', 'post_message', {
+        text: '[stall] @alpha check brief #1',
+      })
+      expect(validPost.ok).toBe(true)
     } finally {
       swarm.close()
     }

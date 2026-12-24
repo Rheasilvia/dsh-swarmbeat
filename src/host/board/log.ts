@@ -49,6 +49,7 @@ export class BoardLog {
   private readonly missingSeqsList: number[]
   private headSeq: number
   private reservedFloorValue: number
+  private committedFloorValue: number
   private lock: Promise<void> = Promise.resolve()
 
   constructor(
@@ -67,10 +68,11 @@ export class BoardLog {
     this.hasCorruptChannelHint = parsed.hasCorruptChannelHint
     const floorState = readSeqFloorState(this.dir)
     this.reservedFloorValue = Math.max(this.headSeq, floorState.floor)
+    this.committedFloorValue = Math.max(this.headSeq, floorState.committed)
     this.skippedReservedSeqs = new Set(floorState.skipped)
     const seen = new Set(this.recordsList.map((r) => r.seq))
     const missing: number[] = []
-    for (let s = 1; s < this.headSeq; s += 1) {
+    for (let s = 1; s <= this.committedFloorValue; s += 1) {
       if (!seen.has(s) && !this.skippedReservedSeqs.has(s)) {
         missing.push(s)
       }
@@ -139,15 +141,25 @@ export class BoardLog {
       throw new Error('cannot append to a read-only board log')
     }
     this.writerLease?.assertHeld()
-    if (this.reservedFloorValue > this.headSeq) {
-      for (let s = this.headSeq + 1; s <= this.reservedFloorValue; s += 1) {
+    if (this.reservedFloorValue > this.committedFloorValue) {
+      for (let s = this.committedFloorValue + 1; s <= this.reservedFloorValue; s += 1) {
         this.skippedReservedSeqs.add(s)
       }
     }
-    const seq = Math.max(this.headSeq, this.reservedFloorValue) + 1
-    writeSeqFloorState(this.dir, seq, [...this.skippedReservedSeqs])
+    const seq = Math.max(this.headSeq, this.reservedFloorValue, this.committedFloorValue) + 1
+    writeSeqFloorState(this.dir, seq, [...this.skippedReservedSeqs], this.committedFloorValue)
     this.reservedFloorValue = seq
     return seq
+  }
+
+  private markSeqCommitted(seq: number): void {
+    this.committedFloorValue = Math.max(this.committedFloorValue, seq)
+    writeSeqFloorState(
+      this.dir,
+      this.reservedFloorValue,
+      [...this.skippedReservedSeqs],
+      this.committedFloorValue,
+    )
   }
 
   appendPost(entry: {
@@ -174,6 +186,7 @@ export class BoardLog {
       ...(entry.thread_id !== undefined ? { thread_id: entry.thread_id } : {}),
     }
     appendJsonLine(this.boardFile, record)
+    this.markSeqCommitted(seq)
     this.recordsList.push(record)
     this.headSeq = seq
     return record
@@ -191,6 +204,7 @@ export class BoardLog {
       control: entry.control,
     }
     appendJsonLine(this.boardFile, record)
+    this.markSeqCommitted(seq)
     this.recordsList.push(record)
     this.headSeq = seq
     return record

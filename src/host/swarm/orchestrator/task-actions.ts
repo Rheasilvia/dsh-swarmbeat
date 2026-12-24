@@ -9,7 +9,7 @@ import {
   VERDICT_DECISIONS,
   type SwarmMemberRecord,
 } from '@shared'
-import { executeAssignTask } from './task-assign-action.ts'
+import { executeAssignTask, runTaskSerialized } from './task-assign-action.ts'
 import { executeSubmitTask, executeVerdictTask } from './task-verdict-actions.ts'
 import type { SwarmTaskToolOutcome } from './tool-outcomes.ts'
 
@@ -62,6 +62,22 @@ function requireTaskMember(board: Board, rawName: string): SwarmMemberRecord {
   return member
 }
 
+function resolveReviewerName(
+  board: Board,
+  rawName: string | null | undefined,
+  ownerName: string | null,
+): string | null {
+  if (rawName == null) return null
+  const rev = requireTaskMember(board, rawName)
+  if (!getPublicRoleCapabilities(rev).canVerifyTask) {
+    throw new Error(`@${rev.name} does not hold verifier duty`)
+  }
+  if (ownerName !== null && ownerName.toLowerCase() === rev.name) {
+    throw new Error('reviewer must be separate from task owner')
+  }
+  return rev.name
+}
+
 export type TaskActionResult = Omit<SwarmTaskToolOutcome, 'open_board'>
 
 export async function executeTaskAction(
@@ -77,10 +93,23 @@ export async function executeTaskAction(
   const op = input.task_op.trim().toLowerCase()
   const actorRole = resolvePublicRole(actor)
   const payload = mergeTaskPayload(input.payload, input)
-
-  if (op === 'list') {
-    return { ok: true, ...board.tasksSnapshot() }
+  const commit = <T extends Record<string, unknown>>(res: T): T & { readonly ok: true } => {
+    deps.emitStateChanged()
+    return { ok: true, ...res }
   }
+  const updateSerialized = (
+    taskId: string,
+    patch: Parameters<Board['tasks']['updateTask']>[1],
+    event?: Parameters<Board['tasks']['updateTask']>[2],
+  ) =>
+    runTaskSerialized(board, taskId, async () =>
+      commit({ task: board.tasks.updateTask(actor.name, patch, event) }),
+    )
+  const revField = { expected_revision: z.number().int().min(1).optional() }
+  const idStr = z.string().min(1)
+  const titleStr = z.string().trim().min(1)
+
+  if (op === 'list') return { ok: true, ...board.tasksSnapshot() }
   if (op === 'get') {
     const taskId = typeof payload['task_id'] === 'string' ? payload['task_id'].trim() : ''
     const task = board.tasks.getTask(taskId)
@@ -94,53 +123,51 @@ export async function executeTaskAction(
   switch (op) {
     case 'set_goal': {
       requireCoordinator(actor, op)
-      const parsed = z
-        .object({ title: z.string().min(1), line: z.string().optional() })
-        .parse(payload)
-      const goal = board.tasks.setGoal(actor.name, parsed)
-      deps.emitStateChanged()
-      return { ok: true, goal, version: board.tasks.version }
+      const goal = board.tasks.setGoal(
+        actor.name,
+        z.object({ title: titleStr, line: z.string().optional() }).parse(payload),
+      )
+      return commit({ goal, version: board.tasks.version })
     }
     case 'create_thread': {
       requireCoordinator(actor, op)
-      const parsed = z
-        .object({
-          id: z.string().min(1).optional(),
-          title: z.string().min(1),
-          goal: z.string().optional(),
-        })
-        .parse(payload)
-      const thread = board.tasks.createThread(actor.name, parsed)
-      deps.emitStateChanged()
-      return { ok: true, thread, version: board.tasks.version }
+      const thread = board.tasks.createThread(
+        actor.name,
+        z
+          .object({ id: idStr.optional(), title: titleStr, goal: z.string().optional() })
+          .parse(payload),
+      )
+      return commit({ thread, version: board.tasks.version })
     }
     case 'update_thread': {
       requireCoordinator(actor, op)
-      const parsed = z
-        .object({
-          id: z.string().min(1),
-          title: z.string().min(1).optional(),
-          goal: z.string().optional(),
-          expected_revision: z.number().int().min(1).optional(),
-        })
-        .parse(payload)
-      const thread = board.tasks.updateThread(actor.name, parsed)
-      deps.emitStateChanged()
-      return { ok: true, thread, version: board.tasks.version }
+      const thread = board.tasks.updateThread(
+        actor.name,
+        z
+          .object({
+            id: idStr,
+            title: titleStr.optional(),
+            goal: z.string().optional(),
+            ...revField,
+          })
+          .parse(payload),
+      )
+      return commit({ thread, version: board.tasks.version })
     }
     case 'create': {
       requireCoordinator(actor, op)
       const parsed = z
         .object({
-          id: z.string().min(1).optional(),
-          thread_id: z.string().min(1),
-          title: z.string().min(1),
+          id: idStr.optional(),
+          thread_id: idStr,
+          title: titleStr,
           acceptance: z.string().optional(),
           review_policy: z.enum(REVIEW_POLICIES).optional(),
-          owner: z.string().min(1).nullable().optional(),
-          reviewer_id: z.string().min(1).nullable().optional(),
+          owner: idStr.nullable().optional(),
+          reviewer_id: idStr.nullable().optional(),
         })
         .parse(payload)
+      let ownerName: string | null = null
       if (parsed.owner != null) {
         const owner = requireTaskMember(board, parsed.owner)
         if (!getPublicRoleCapabilities(owner).canOwnTask) {
@@ -148,19 +175,15 @@ export async function executeTaskAction(
             `${resolvePublicRole(owner)} @${owner.name} cannot own implementation tasks`,
           )
         }
+        ownerName = owner.name
       }
-      if (parsed.reviewer_id != null) {
-        const rev = requireTaskMember(board, parsed.reviewer_id)
-        if (!getPublicRoleCapabilities(rev).canVerifyTask) {
-          throw new Error(`@${rev.name} does not hold verifier duty`)
-        }
-        if (parsed.owner != null && rev.name === parsed.owner.toLowerCase()) {
-          throw new Error('reviewer must be separate from task owner')
-        }
-      }
-      const task = board.tasks.createTask(actor.name, parsed)
-      deps.emitStateChanged()
-      return { ok: true, task, version: board.tasks.version }
+      const reviewerName = resolveReviewerName(board, parsed.reviewer_id, ownerName)
+      const task = board.tasks.createTask(actor.name, {
+        ...parsed,
+        owner: ownerName,
+        reviewer_id: reviewerName,
+      })
+      return commit({ task, version: board.tasks.version })
     }
     case 'assign': {
       requireCoordinator(actor, op)
@@ -169,91 +192,44 @@ export async function executeTaskAction(
     case 'assign_reviewer': {
       requireCoordinator(actor, op)
       const parsed = z
-        .object({
-          task_id: z.string().min(1),
-          reviewer_id: z.string().min(1).nullable(),
-          expected_revision: z.number().int().min(1).optional(),
-        })
+        .object({ task_id: idStr, reviewer_id: idStr.nullable(), ...revField })
         .parse(payload)
-      const current = board.tasks.getTask(parsed.task_id)
-      if (current === null) throw new Error(`task ${JSON.stringify(parsed.task_id)} not found`)
-      let reviewerName: string | null = null
-      if (parsed.reviewer_id !== null) {
-        const rev = requireTaskMember(board, parsed.reviewer_id)
-        if (!getPublicRoleCapabilities(rev).canVerifyTask) {
-          throw new Error(`@${rev.name} does not hold verifier duty`)
-        }
-        if (current.owner !== null && current.owner.toLowerCase() === rev.name) {
-          throw new Error('reviewer must be separate from task owner')
-        }
-        reviewerName = rev.name
-      }
-      const task = board.tasks.updateTask(
-        actor.name,
-        {
-          task_id: current.id,
-          ...(parsed.expected_revision !== undefined
-            ? { expected_revision: parsed.expected_revision }
-            : {}),
-          reviewer_id: reviewerName,
-          bump_assignment: true,
-        },
-        'task_reviewer_assigned',
-      )
-      deps.emitStateChanged()
-      return { ok: true, task }
+      return runTaskSerialized(board, parsed.task_id, async () => {
+        const current = board.tasks.getTask(parsed.task_id)
+        if (current === null) throw new Error(`task ${JSON.stringify(parsed.task_id)} not found`)
+        const reviewerName = resolveReviewerName(board, parsed.reviewer_id, current.owner)
+        return commit({
+          task: board.tasks.updateTask(
+            actor.name,
+            {
+              task_id: current.id,
+              ...(parsed.expected_revision !== undefined
+                ? { expected_revision: parsed.expected_revision }
+                : {}),
+              reviewer_id: reviewerName,
+              bump_assignment: true,
+            },
+            'task_reviewer_assigned',
+          ),
+        })
+      })
     }
     case 'move': {
       requireCoordinator(actor, op)
-      const parsed = z
-        .object({
-          task_id: z.string().min(1),
-          thread_id: z.string().min(1),
-          expected_revision: z.number().int().min(1).optional(),
-        })
-        .parse(payload)
-      const task = board.tasks.updateTask(
-        actor.name,
-        {
-          task_id: parsed.task_id,
-          thread_id: parsed.thread_id,
-          ...(parsed.expected_revision !== undefined
-            ? { expected_revision: parsed.expected_revision }
-            : {}),
-        },
-        'task_moved',
-      )
-      deps.emitStateChanged()
-      return { ok: true, task }
+      const p = z.object({ task_id: idStr, thread_id: idStr, ...revField }).parse(payload)
+      return updateSerialized(p.task_id, p, 'task_moved')
     }
     case 'reopen': {
       requireCoordinator(actor, op)
-      const parsed = z
-        .object({
-          task_id: z.string().min(1),
-          expected_revision: z.number().int().min(1).optional(),
-        })
-        .parse(payload)
-      const task = board.tasks.updateTask(
-        actor.name,
-        {
-          task_id: parsed.task_id,
-          state: 'in_progress',
-          ...(parsed.expected_revision !== undefined
-            ? { expected_revision: parsed.expected_revision }
-            : {}),
-        },
-        'task_reopened',
-      )
-      deps.emitStateChanged()
-      return { ok: true, task }
+      const p = z.object({ task_id: idStr, ...revField }).parse(payload)
+      return updateSerialized(p.task_id, { ...p, state: 'in_progress' }, 'task_reopened')
     }
     case 'update': {
       const parsed = z
         .object({
-          task_id: z.string().min(1),
-          expected_revision: z.number().int().min(1).optional(),
-          title: z.string().min(1).optional(),
+          task_id: idStr,
+          ...revField,
+          title: titleStr.optional(),
           acceptance: z.string().optional(),
           state: z.enum(TASK_STATES).optional(),
           review_policy: z.enum(REVIEW_POLICIES).optional(),
@@ -265,30 +241,32 @@ export async function executeTaskAction(
           ref_seq: z.number().int().positive().optional(),
         })
         .parse(payload)
-      const current = board.tasks.getTask(parsed.task_id)
-      if (current === null) throw new Error(`task ${JSON.stringify(parsed.task_id)} not found`)
-      if (actorRole === 'verifier') {
-        throw new Error('verifier members cannot update task execution fields')
-      }
-      if (actorRole === 'worker' && current.owner !== actor.name) {
-        throw new Error(
-          `only task owner @${current.owner ?? 'unassigned'} or coordinator can update ${current.id}`,
-        )
-      }
-      if (
-        actorRole !== 'coordinator' &&
-        (parsed.review_policy !== undefined || parsed.acceptance !== undefined)
-      ) {
-        throw new Error('only the coordinator can change acceptance criteria or review_policy')
-      }
-      const task = board.tasks.updateTask(actor.name, parsed)
-      deps.emitStateChanged()
-      return { ok: true, task }
+      return runTaskSerialized(board, parsed.task_id, async () => {
+        const current = board.tasks.getTask(parsed.task_id)
+        if (current === null) throw new Error(`task ${JSON.stringify(parsed.task_id)} not found`)
+        if (actorRole === 'verifier') {
+          throw new Error('verifier members cannot update task execution fields')
+        }
+        if (actorRole === 'worker' && current.owner !== actor.name) {
+          throw new Error(
+            `only task owner @${current.owner ?? 'unassigned'} or coordinator can update ${current.id}`,
+          )
+        }
+        if (
+          actorRole !== 'coordinator' &&
+          (parsed.review_policy !== undefined || parsed.acceptance !== undefined)
+        ) {
+          throw new Error('only the coordinator can change acceptance criteria or review_policy')
+        }
+        return commit({ task: board.tasks.updateTask(actor.name, parsed) })
+      })
     }
     case 'submit':
-      return executeSubmitTask(deps, actor, payload)
-    case 'verdict':
-      return executeVerdictTask(deps, actor, payload)
+    case 'verdict': {
+      const taskId = typeof payload['task_id'] === 'string' ? payload['task_id'] : ''
+      const fn = op === 'submit' ? executeSubmitTask : executeVerdictTask
+      return runTaskSerialized(board, taskId, async () => fn(deps, actor, payload))
+    }
     default:
       throw new Error(`unknown task op ${JSON.stringify(op)}`)
   }

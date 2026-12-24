@@ -20,8 +20,8 @@ import {
   buildGoalRecord,
   buildThreadRecord,
   buildUpdatedThreadRecord,
-  emptyTaskSnapshot,
   findMemberOpenObligations,
+  validateTaskSnapshotAgainstEvents,
 } from './task-records.ts'
 import {
   applyValidatedTaskUpdate,
@@ -66,9 +66,7 @@ export class BoardTaskStore {
       const parsed = TaskBoardSnapshotSchema.safeParse(raw)
       return parsed.success ? parsed.data : null
     })
-    this.state = loaded.found
-      ? { ...loaded.value, eventHead: this.events.eventHead }
-      : emptyTaskSnapshot(this.swarmId, this.events.eventHead)
+    this.state = validateTaskSnapshotAgainstEvents(this.swarmId, loaded, this.events)
   }
 
   get version(): number {

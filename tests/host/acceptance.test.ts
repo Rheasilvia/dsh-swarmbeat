@@ -1,7 +1,8 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { Board } from '@host/board'
 import { SwarmOrchestrator } from '@host/swarm'
 import { ScriptedSwarmAdapter } from './swarm/scripted/adapter.ts'
 
@@ -432,6 +433,150 @@ describe('Ticket 09 independent Verifier acceptance and Stage generationId', () 
       expect(invalidated.accepted_submission_id).toBeNull()
       expect(swarm.board.tasksSnapshot().verdicts).toHaveLength(1)
       expect(dir.length).toBeGreaterThan(0)
+    } finally {
+      swarm.close()
+    }
+  })
+
+  it('rejects phantom board posts, whitespace reasons, unconfined retries, unrefreshed disk replacements, and offline deletions (B07/B08/B10/B14/B15)', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'swarmbeat-r2-accept-'))
+    tempDirs.push(root)
+    const dir = join(root, 'board')
+    const adapter = new ScriptedSwarmAdapter({
+      swarmDir: dir,
+      workspaceRoot: root,
+      models: ['mock-fast'],
+    })
+    const swarm = new SwarmOrchestrator({
+      dir,
+      swarmId: 'r2-accept',
+      workspaceRoot: root,
+      maxLiveWorkers: 4,
+      adapter,
+    })
+    adapter.attachOrchestrator(swarm)
+    swarm.ensureCoordinator({ model: 'mock-fast' })
+    try {
+      await swarm.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'author',
+        role: 'worker',
+        brief: 'Author',
+      })
+      await swarm.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'rev',
+        role: 'verifier',
+        brief: 'Verifier',
+      })
+      swarm.onTurnStart('coordinator')
+      swarm.board.updateMemberMetadata('rev', { confinement: 'verified' })
+      await callTask(swarm, 'coordinator', 'create_thread', { id: 'th', title: 'Main' })
+      await callTask(swarm, 'coordinator', 'create', {
+        id: 't',
+        thread_id: 'th',
+        title: 'Evidence check',
+        owner: 'author',
+        reviewer_id: 'rev',
+        review_policy: 'independent',
+        acceptance: 'r1',
+      })
+
+      await expect(
+        callTask(swarm, 'author', 'submit', {
+          task_id: 't',
+          seq: 12345,
+          evidence: [{ seq: 12345 }],
+        }),
+      ).rejects.toThrow(/12345|does not exist/i)
+
+      const filePath = join(root, 'parser.md')
+      writeFileSync(filePath, 'v1 initial bytes', 'utf8')
+      const art1 = swarm.board.upsertStageArtifact({
+        member: 'author',
+        workspaceMode: 'inherit',
+        dedupeKey: 'art:parser',
+        target: 'parser.md',
+        kind: 'markdown',
+      }).artifact
+      const sub1 = (await callTask(swarm, 'author', 'submit', {
+        task_id: 't',
+        evidence: [
+          { artifact_id: art1.id, generation_id: art1.generationId, revision: art1.revision },
+        ],
+      })) as { submission: { id: string }; task: { revision: number; assignment_version: number } }
+
+      await expect(
+        callTask(swarm, 'rev', 'verdict', {
+          task_id: 't',
+          submission_id: sub1.submission.id,
+          expected_revision: sub1.task.revision,
+          assignment_version: sub1.task.assignment_version,
+          decision: 'accepted',
+          reason: '   ',
+        }),
+      ).rejects.toThrow(/empty|reason|too small|>=1|min/i)
+      expect(swarm.board.tasks.getTask('t')?.state).toBe('review')
+
+      unlinkSync(filePath)
+      writeFileSync(filePath, 'v2 replaced bytes without refresh', 'utf8')
+      await expect(
+        callTask(swarm, 'rev', 'verdict', {
+          task_id: 't',
+          submission_id: sub1.submission.id,
+          expected_revision: sub1.task.revision,
+          assignment_version: sub1.task.assignment_version,
+          decision: 'accepted',
+          reason: 'stale disk bytes',
+        }),
+      ).rejects.toThrow(/content hash|changed|stale/i)
+
+      const art2 = swarm.board.upsertStageArtifact({
+        member: 'author',
+        workspaceMode: 'inherit',
+        dedupeKey: 'art:parser',
+        target: 'parser.md',
+        kind: 'markdown',
+      }).artifact
+      const sub2 = (await callTask(swarm, 'author', 'submit', {
+        task_id: 't',
+        evidence: [
+          { artifact_id: art2.id, generation_id: art2.generationId, revision: art2.revision },
+        ],
+      })) as { submission: { id: string }; task: { revision: number; assignment_version: number } }
+      const approvePayload = {
+        task_id: 't',
+        submission_id: sub2.submission.id,
+        expected_revision: sub2.task.revision,
+        assignment_version: sub2.task.assignment_version,
+        decision: 'accepted',
+        reason: 'verified v2',
+        request_id: 'vrd-ok',
+      }
+      await callTask(swarm, 'rev', 'verdict', approvePayload)
+      const dupOk = (await callTask(swarm, 'rev', 'verdict', approvePayload)) as {
+        ok: true
+        duplicate?: boolean
+      }
+      expect(dupOk.duplicate).toBe(true)
+
+      swarm.board.updateMemberMetadata('rev', { confinement: 'unverified' })
+      await expect(callTask(swarm, 'rev', 'verdict', approvePayload)).rejects.toThrow(
+        /unverified|confinement/i,
+      )
+      expect(swarm.board.tasksSnapshot().verdicts).toHaveLength(1)
+
+      swarm.close()
+      unlinkSync(filePath)
+      const reopened = new Board({ dir, swarmId: 'r2-accept', workspaceRoot: root })
+      try {
+        const afterOffline = reopened.tasks.getTask('t')!
+        expect(afterOffline.state).toBe('in_progress')
+        expect(afterOffline.accepted_submission_id).toBeNull()
+        expect(reopened.tasksSnapshot().verdicts).toHaveLength(1)
+      } finally {
+        reopened.close()
+      }
     } finally {
       swarm.close()
     }

@@ -98,16 +98,22 @@ export class BoardEventsLog {
     options: {
       readonly afterEventSeq?: number
       readonly beforeBoardSeq?: number
+      readonly includeBetweenPosts?: boolean
       readonly limit?: number
       readonly includeCheckpoint?: boolean
     } = {},
   ): BoardEventsPage {
     const after = Math.max(0, Math.trunc(options.afterEventSeq ?? 0))
     const limit = Math.max(1, Math.min(2000, Math.trunc(options.limit ?? 500)))
+    const includeBetween = options.includeBetweenPosts === true
     let endIdx = this.records.length
     if (options.beforeBoardSeq !== undefined && Number.isFinite(options.beforeBoardSeq)) {
       const target = Math.trunc(options.beforeBoardSeq)
-      const firstAfter = this.records.findIndex((rec) => rec.board_seq > target)
+      const firstAfter = this.records.findIndex(
+        (rec) =>
+          rec.board_seq > target ||
+          (rec.board_seq === target && !includeBetween && rec.cut_phase === 'between_posts'),
+      )
       if (firstAfter >= 0) endIdx = firstAfter
     }
     let startIdx = 0

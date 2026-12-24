@@ -153,6 +153,91 @@ export async function verifyRolesAndVerdicts(
   evidence['conflictingDecisionRejected'] = reviewer.isError
   assert(await card.getByText('100%', { exact: true }).isVisible())
 
+  const round2: Record<string, unknown> = {}
+  report['round2'] = round2
+  lead = await runTask('coordinator', lead, 'update', {
+    task_id: 'task-rv',
+    expected_revision: 3,
+    title: 'B03 New acceptance terms',
+    acceptance: 'r2 requires regression tests',
+  })
+  const b03AfterUpdate = JSON.parse(lead.result) as {
+    task: {
+      state: string
+      accepted_submission_id: string | null
+      assignment_version: number
+      revision: number
+      acceptance: string
+    }
+  }
+  await card.locator('[data-state="in_progress"]').first().waitFor()
+  const expandB03 = card.locator('button[aria-expanded="false"]').first()
+  if (await expandB03.isVisible()) await expandB03.click()
+  await card.getByText('B03 New acceptance terms', { exact: true }).waitFor()
+  const b03CardText = await card.innerText()
+  await page.screenshot({
+    path: join(output, 'criteria.png'),
+    animations: 'disabled',
+    mask: [page.getByText(/token=|\/Users\/|\/tmp\/|\/home\//)],
+  })
+  const b03ReopenedOk =
+    b03AfterUpdate.task.state === 'in_progress' &&
+    b03AfterUpdate.task.accepted_submission_id === null &&
+    b03AfterUpdate.task.assignment_version === 2 &&
+    b03AfterUpdate.task.acceptance === 'r2 requires regression tests' &&
+    !b03CardText.includes('100%') &&
+    !b03CardText.includes(subId)
+  assert(b03ReopenedOk, 'B03 failed: approved task stayed done or kept old approval badge')
+
+  author = await runTask('defaults', author, 'submit', {
+    task_id: 'task-rv',
+    expected_revision: b03AfterUpdate.task.revision,
+    summary: 'Resubmit for r2',
+    evidence: [{ artifact_id: artId, revision: rev }],
+  })
+  const subId2 = (JSON.parse(author.result) as { submission: { id: string } }).submission.id
+  reviewer = await runTask('api-reviewer', reviewer, 'get', { task_id: 'task-rv' })
+  const r2Rev = (JSON.parse(reviewer.result) as { task: { revision: number } }).task.revision
+  reviewer = await runTask(
+    'api-reviewer',
+    reviewer,
+    'verdict',
+    {
+      task_id: 'task-rv',
+      expected_revision: r2Rev,
+      assignment_version: 2,
+      reason: 'r2 verified',
+      request_id: 'rv-b03-reapprove',
+    },
+    { submission_id: subId2, decision: 'accepted' },
+  )
+  const b03Reapproved = JSON.parse(reviewer.result) as {
+    task: { state: string; accepted_submission_id: string | null; revision: number }
+  }
+  await card.getByText('100%', { exact: true }).waitFor()
+  const b03List = await runTask('api-reviewer', reviewer, 'list', {})
+  reviewer = b03List
+  const b03Verdicts = (JSON.parse(b03List.result) as { verdicts: unknown[] }).verdicts
+  assert.equal(b03Reapproved.task.state, 'done')
+  assert.equal(b03Reapproved.task.accepted_submission_id, subId2)
+  assert.equal(b03Verdicts.length, 2)
+  round2['b03'] = {
+    stateAfterCriteriaChange: b03AfterUpdate.task.state,
+    taskRevision: b03AfterUpdate.task.revision,
+    acceptedSubmissionIdAfterChange: b03AfterUpdate.task.accepted_submission_id,
+    acceptedPointerCleared: b03AfterUpdate.task.accepted_submission_id === null,
+    assignmentVersion: b03AfterUpdate.task.assignment_version,
+    acceptanceAfterChange: b03AfterUpdate.task.acceptance,
+    requirementsUpdated: b03AfterUpdate.task.acceptance === 'r2 requires regression tests',
+    uiHundredHiddenAfterChange: !b03CardText.includes('100%'),
+    oldApprovalHiddenAfterChange: !b03CardText.includes(subId),
+    resubmittedId: subId2,
+    reapprovedState: b03Reapproved.task.state,
+    reapprovedAcceptedId: b03Reapproved.task.accepted_submission_id,
+    reapprovedUiHundred: true,
+    totalVerdicts: b03Verdicts.length,
+  }
+
   writeFileSync(sample, 'v2 replaced content')
   author.call('stage_artifact', { path: 'verdict-sample.md', title: 'Sample' })
   author = await provider.next('defaults')
@@ -181,22 +266,81 @@ export async function verifyRolesAndVerdicts(
   }
 
   const invalidatedRev = Number(/"revision":(\d+)/u.exec(reviewer.result)?.[1] ?? '0')
-  assert(invalidatedRev >= 4)
+  assert(invalidatedRev >= b03Reapproved.task.revision + 1)
   reviewer.call('swarm', {
     action: 'task',
     task_op: 'verdict',
-    submission_id: subId,
+    submission_id: subId2,
     decision: 'accepted',
     payload: JSON.stringify({
       task_id: 'task-rv',
       expected_revision: invalidatedRev,
-      assignment_version: 1,
+      assignment_version: 2,
       reason: 'stale approval',
       request_id: 'rv-stale',
     }),
   })
   reviewer = await provider.next('api-reviewer', true)
   evidence['staleArtifactRejected'] = reviewer.isError
+
+  lead = await runTask('coordinator', lead, 'create', {
+    id: 'task-phantom',
+    thread_id: 'th-rv',
+    title: 'B07 Missing post',
+    owner: 'defaults',
+    reviewer_id: 'api-reviewer',
+    acceptance: 'provide a valid board post',
+    review_policy: 'independent',
+  })
+  author.call('swarm', {
+    action: 'task',
+    task_op: 'submit',
+    payload: JSON.stringify({
+      task_id: 'task-phantom',
+      expected_revision: 1,
+      seq: 12345,
+      evidence: [{ seq: 12345 }],
+    }),
+  })
+  author = await provider.next('defaults', true)
+  assert.match(author.result, /12345|does not exist/i)
+  const afterPhantom = await runTask('api-reviewer', reviewer, 'list', {})
+  reviewer = afterPhantom
+  const phantomVerdicts = (
+    JSON.parse(afterPhantom.result) as { verdicts: Array<{ task_id: string }> }
+  ).verdicts.filter((v) => v.task_id === 'task-phantom')
+  assert.equal(phantomVerdicts.length, 0)
+
+  author = await runTask('defaults', author, 'submit', {
+    task_id: 'task-phantom',
+    expected_revision: 1,
+    seq: 1,
+    evidence: [{ seq: 1 }],
+  })
+  const validPostSubId = (JSON.parse(author.result) as { submission: { id: string } }).submission.id
+  reviewer = await runTask(
+    'api-reviewer',
+    reviewer,
+    'verdict',
+    {
+      task_id: 'task-phantom',
+      expected_revision: 2,
+      assignment_version: 1,
+      reason: 'verified real post #1',
+      request_id: 'rv-b07-valid',
+    },
+    { submission_id: validPostSubId, decision: 'accepted' },
+  )
+  const validPostOutcome = JSON.parse(reviewer.result) as { task: { state: string } }
+  assert.equal(validPostOutcome.task.state, 'done')
+  round2['b07'] = {
+    missingPostRejected: true,
+    missingPostError: author.result.slice(0, 120),
+    verdictsWrittenForMissingPost: phantomVerdicts.length,
+    approvedWithoutPost: false,
+    validPostSubId,
+    validPostApproved: validPostOutcome.task.state === 'done',
+  }
 
   author.call('post_message', { text: '@coordinator [done] Role verdict checks done.' })
   ;(await provider.next('defaults')).say('Role checks finished.')
