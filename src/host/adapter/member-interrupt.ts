@@ -60,8 +60,30 @@ export function currentMemberTurn(agent: Agent | null): number | null {
 export async function confirmMemberStopped(
   ctx: Context,
   agent: Agent | null,
-  pause: MemberManualPause,
+  pause?: MemberManualPause,
+  sessionId?: string | null,
 ): Promise<boolean> {
+  if (pause === undefined) {
+    if (!agent) {
+      if (!sessionId) return true
+      const jobs = lookupOptionalService(ctx, 'jobs')
+      if (jobs === undefined || typeof jobs.list !== 'function') return true
+      try {
+        return jobsStopped(ctx, sessionId as SessionId)
+      } catch {
+        return false
+      }
+    }
+    if (!boundaries.has(agent)) await restoreTurnBoundary(agent)
+    if (agent.status !== 'idle') return false
+    const event = boundaries.get(agent)
+    if (event !== undefined && event.type !== 'turn/end') return false
+    try {
+      return jobsStopped(agent.ctx, agent.id, ctx)
+    } catch {
+      return false
+    }
+  }
   if (!agent) {
     if (pause.state === 'paused') return true
     if (pause.state !== 'unconfirmed') return false

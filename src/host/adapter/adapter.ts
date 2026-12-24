@@ -147,7 +147,7 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
   readonly interruptMember: NonNullable<SwarmAgentAdapter['interruptMember']> = (m, p) =>
     interruptMemberTurn(this.#ctx, this.#liveMember, m, p)
   readonly isMemberStopped: NonNullable<SwarmAgentAdapter['isMemberStopped']> = (m, p) =>
-    confirmMemberStopped(this.#ctx, this.#liveMember(m), p)
+    confirmMemberStopped(this.#ctx, this.#liveMember(m), p, m.dsh_session_id ?? m.conversation_id)
 
   async deliverTurn(member: SwarmMemberRecord, delivery: SwarmTurnDelivery): Promise<void> {
     let agent: Agent | null

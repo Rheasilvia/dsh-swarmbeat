@@ -176,7 +176,7 @@ export class MemberRetireCoordinator {
     this.#busy.add(lower)
     try {
       const state = deriveMemberState(target)
-      if (state === 'working' || deps.adapter.memberTurn?.(target) != null) {
+      if (state === 'working') {
         throw new Error(
           `member @${target.name} still has an active turn; wait for it to park before retiring`,
         )
@@ -187,13 +187,7 @@ export class MemberRetireCoordinator {
         )
       }
       if (deps.adapter.isMemberStopped !== undefined) {
-        const stopped = await deps.adapter.isMemberStopped(target, {
-          id: `retire-${target.name}`,
-          session: target.dsh_session_id ?? target.conversation_id ?? target.name,
-          turn: 0,
-          state: 'stopping',
-          brief: '',
-        })
+        const stopped = await deps.adapter.isMemberStopped(target)
         if (!stopped) {
           throw new Error(
             `cannot confirm member @${target.name} is stopped; seat and files were preserved`,

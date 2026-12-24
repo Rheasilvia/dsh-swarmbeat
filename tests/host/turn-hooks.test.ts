@@ -1021,6 +1021,64 @@ describe('DSH turn hooks (DeferPark, self-switch bypass, head_hook, and Nudge)',
     await expect(resuming).resolves.toMatchObject({ state: 'resumed' })
   })
 
+  it('confirms idle, running, and detached members without a manual pause during retire', async () => {
+    const { ctx, mock, alphaHandle: worker, orchestrator } = await workingAgent()
+    const { agent } = worker
+    let tasks: Array<{ status: string; owner: SessionId }> = []
+    const list = vi.fn(() => tasks)
+    Object.assign(agent.ctx, { jobs: { list } })
+    ctx.provide('jobs', { list })
+
+    orchestrator.board.transitionMember('alpha', {
+      type: 'park',
+      since: orchestrator.board.head,
+      mentionsOnly: true,
+    })
+
+    worker.setStatus('running')
+    await expect(
+      orchestrator.executeTool('coordinator', 'swarm', { action: 'retire', name: 'alpha' }),
+    ).rejects.toThrow(/cannot confirm member @alpha is stopped/i)
+
+    emitTurnEnd(worker, 2)
+    worker.setStatus('idle')
+    tasks = [{ status: 'running', owner: agent.id }]
+    await expect(
+      orchestrator.executeTool('coordinator', 'swarm', { action: 'retire', name: 'alpha' }),
+    ).rejects.toThrow(/cannot confirm member @alpha is stopped/i)
+
+    mock.agents.delete(agent.id)
+    try {
+      await expect(
+        orchestrator.executeTool('coordinator', 'swarm', { action: 'retire', name: 'alpha' }),
+      ).rejects.toThrow(/cannot confirm member @alpha is stopped/i)
+      tasks = [{ status: 'completed', owner: agent.id }]
+    } finally {
+      mock.agents.set(agent.id, worker)
+    }
+
+    const res = await orchestrator.executeTool('coordinator', 'swarm', {
+      action: 'retire',
+      name: 'alpha',
+    })
+    expect(res).toMatchObject({ ok: true, name: 'alpha', retired: true })
+    expect(orchestrator.board.member('alpha')?.retired).toBe(true)
+
+    const detach = await workingAgent()
+    detach.orchestrator.board.transitionMember('alpha', {
+      type: 'park',
+      since: detach.orchestrator.board.head,
+      mentionsOnly: true,
+    })
+    detach.ctx.provide('jobs', {
+      list: () => [{ status: 'completed', owner: detach.alphaHandle.agent.id }],
+    })
+    detach.mock.agents.delete(detach.alphaHandle.agent.id)
+    await expect(
+      detach.orchestrator.executeTool('coordinator', 'swarm', { action: 'retire', name: 'alpha' }),
+    ).resolves.toMatchObject({ ok: true, name: 'alpha', retired: true })
+  })
+
   it('bypasses wait_check and park guard in DSH after self model switch and resets on next turn', async () => {
     const root = mkdtempSync(join(tmpdir(), 'dsh-swarmbeat-dsh-bypass-'))
     const ws = join(root, 'ws')

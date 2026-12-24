@@ -359,4 +359,65 @@ describe('Ticket 10 graceful member retirement', () => {
       swarm.close()
     }
   })
+
+  it('retires a parked member when memberTurn reports a completed turn and passes no synthetic pause', async () => {
+    const receivedPauses: unknown[] = []
+    let stopped = true
+    const root = mkdtempSync(join(tmpdir(), 'swarmbeat-t10-turn-'))
+    tempDirs.push(root)
+    const dir = join(root, 'board')
+    const adapter = new ScriptedSwarmAdapter({
+      swarmDir: dir,
+      workspaceRoot: root,
+      models: ['mock-fast'],
+    })
+    const wrappedAdapter = Object.assign(adapter, {
+      memberTurn: () => 2,
+      isMemberStopped: async (_member: SwarmMemberRecord, pause?: unknown) => {
+        receivedPauses.push(pause)
+        return stopped
+      },
+    })
+    const s2 = new SwarmOrchestrator({
+      dir,
+      swarmId: 'retire-turn-test',
+      workspaceRoot: root,
+      maxLiveWorkers: 1,
+      adapter: wrappedAdapter,
+    })
+    wrappedAdapter.attachOrchestrator(s2)
+    s2.ensureCoordinator({ model: 'mock-fast' })
+    try {
+      await s2.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'worker-t2',
+        role: 'worker',
+        brief: 'Completed turn 2',
+      })
+      s2.onTurnStart('coordinator')
+      s2.board.transitionMember('worker-t2', {
+        type: 'park',
+        since: s2.board.head,
+        mentionsOnly: true,
+      })
+
+      stopped = false
+      await expect(
+        s2.executeTool('coordinator', 'swarm', { action: 'retire', name: 'worker-t2' }),
+      ).rejects.toThrow(/cannot confirm member @worker-t2 is stopped/i)
+      expect(receivedPauses.at(-1)).toBeUndefined()
+
+      stopped = true
+      const res = (await s2.executeTool('coordinator', 'swarm', {
+        action: 'retire',
+        name: 'worker-t2',
+      })) as { ok: true; retired: true }
+      expect(res.ok).toBe(true)
+      expect(res.retired).toBe(true)
+      expect(receivedPauses.at(-1)).toBeUndefined()
+      expect(s2.board.member('worker-t2')?.retired).toBe(true)
+    } finally {
+      s2.close()
+    }
+  })
 })
