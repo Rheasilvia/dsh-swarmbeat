@@ -204,7 +204,7 @@ export async function verifyRolesAndVerdicts(
   lead.call('post_message', { text: '[done] Role and verdict verification complete.' })
   const closed = await provider.next('coordinator')
   closed.say('Role and verdict verification complete.')
-  await text('Role and verdict verification complete.').waitFor()
+  await text('Role and verdict verification complete.').first().waitFor()
   await bar.waitFor({ state: 'hidden' })
   provider.idle()
 }
