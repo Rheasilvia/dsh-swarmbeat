@@ -51,6 +51,20 @@ function toStringArray(raw: unknown): readonly string[] | undefined {
   return out
 }
 
+const PAUSE_STATE_SET = new Set<string>(MEMBER_MANUAL_PAUSE_STATES)
+
+function pickFields(
+  raw: Readonly<Record<string, unknown>>,
+  keys: readonly string[],
+  type: 'string' | 'number' | 'boolean',
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  for (const key of keys) {
+    if (typeof raw[key] === type) out[key] = raw[key]
+  }
+  return out
+}
+
 function toStatusMemberRow(raw: unknown): StatusMemberRow | null {
   if (!isPlainRecord(raw)) return null
   const name = raw['name']
@@ -58,27 +72,19 @@ function toStatusMemberRow(raw: unknown): StatusMemberRow | null {
   if (typeof name !== 'string' || typeof state !== 'string') return null
   const channels = toStringArray(raw['channels'])
   const rawPause = raw['pauseState']
-  const pauseSet = new Set<string>(MEMBER_MANUAL_PAUSE_STATES)
   const pauseState =
-    typeof rawPause === 'string' && pauseSet.has(rawPause)
+    typeof rawPause === 'string' && PAUSE_STATE_SET.has(rawPause)
       ? (rawPause as MemberManualPauseState)
       : undefined
   return {
     name,
     state,
-    ...(typeof raw['paused'] === 'boolean' ? { paused: raw['paused'] } : {}),
+    ...pickFields(raw, ['paused'], 'boolean'),
+    ...pickFields(raw, ['parked_on', 'last_post', 'node', 'last_seen'], 'string'),
+    ...pickFields(raw, ['read', 'last_park_blocked_seq', 'unread'], 'number'),
     ...(pauseState !== undefined ? { pauseState } : {}),
-    ...(typeof raw['parked_on'] === 'string' ? { parked_on: raw['parked_on'] } : {}),
-    ...(typeof raw['read'] === 'number' ? { read: raw['read'] } : {}),
-    ...(typeof raw['last_post'] === 'string' ? { last_post: raw['last_post'] } : {}),
-    ...(typeof raw['last_park_blocked_seq'] === 'number'
-      ? { last_park_blocked_seq: raw['last_park_blocked_seq'] }
-      : {}),
-    ...(typeof raw['unread'] === 'number' ? { unread: raw['unread'] } : {}),
     ...(channels !== undefined ? { channels } : {}),
-    ...(typeof raw['node'] === 'string' ? { node: raw['node'] } : {}),
-    ...(typeof raw['last_seen'] === 'string' ? { last_seen: raw['last_seen'] } : {}),
-  }
+  } as StatusMemberRow
 }
 
 function toStatusRenderInput(
@@ -99,14 +105,12 @@ function toStatusRenderInput(
         : undefined
   const channels = toStringArray(raw['channels'] ?? fallbackChannels)
   return {
-    ...(typeof raw['title'] === 'string' ? { title: raw['title'] } : {}),
+    ...pickFields(raw, ['title'], 'string'),
+    ...pickFields(raw, ['head', 'tail_from_seq', 'killedCount'], 'number'),
     ...(swarmId !== undefined ? { swarmId } : {}),
-    ...(typeof raw['head'] === 'number' ? { head: raw['head'] } : {}),
-    ...(typeof raw['tail_from_seq'] === 'number' ? { tail_from_seq: raw['tail_from_seq'] } : {}),
-    ...(typeof raw['killedCount'] === 'number' ? { killedCount: raw['killedCount'] } : {}),
     members,
     ...(channels !== undefined ? { channels } : {}),
-  }
+  } as SwarmStatusRenderInput
 }
 
 function toOutputJsonValue(value: unknown): OutputJsonValue {

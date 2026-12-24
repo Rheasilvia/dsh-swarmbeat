@@ -145,35 +145,26 @@ function verifyOverrideMatch(
   }
 }
 
+interface DelegatedBoundaryInput {
+  readonly delegationDepth: number
+  readonly agentPreset: string | undefined
+  readonly delegatingParent: Agent
+  readonly callerPermissionPreset: string | undefined
+  readonly explicitSandboxMode: SandboxModeValue | undefined
+  readonly effectiveSandboxMode: SandboxModeValue | undefined
+  readonly approvalPolicy: 'never' | undefined
+  readonly services: DelegatedServices
+}
+
 export class DelegatedBoundary {
   readonly delegationDepth: number
   readonly agentPreset: string | undefined
+  private readonly state: DelegatedBoundaryInput
 
-  private readonly delegatingParent: Agent
-  private readonly callerPermissionPreset: string | undefined
-  private readonly explicitSandboxMode: SandboxModeValue | undefined
-  private readonly effectiveSandboxMode: SandboxModeValue | undefined
-  private readonly approvalPolicy: 'never' | undefined
-  private readonly services: DelegatedServices
-
-  constructor(input: {
-    readonly delegationDepth: number
-    readonly agentPreset: string | undefined
-    readonly delegatingParent: Agent
-    readonly callerPermissionPreset: string | undefined
-    readonly explicitSandboxMode: SandboxModeValue | undefined
-    readonly effectiveSandboxMode: SandboxModeValue | undefined
-    readonly approvalPolicy: 'never' | undefined
-    readonly services: DelegatedServices
-  }) {
+  constructor(input: DelegatedBoundaryInput) {
     this.delegationDepth = input.delegationDepth
     this.agentPreset = input.agentPreset
-    this.delegatingParent = input.delegatingParent
-    this.callerPermissionPreset = input.callerPermissionPreset
-    this.explicitSandboxMode = input.explicitSandboxMode
-    this.effectiveSandboxMode = input.effectiveSandboxMode
-    this.approvalPolicy = input.approvalPolicy
-    this.services = input.services
+    this.state = input
   }
 
   async createAndVerifyChild<T extends { readonly agent: Agent; dispose(): Promise<void> }>(
@@ -200,9 +191,9 @@ export class DelegatedBoundary {
   private resolveExpectedSandboxMode(
     seedEvents: readonly SessionEvent[],
   ): SandboxModeValue | undefined {
-    if (this.explicitSandboxMode !== undefined) return this.explicitSandboxMode
+    if (this.state.explicitSandboxMode !== undefined) return this.state.explicitSandboxMode
     if (!hasSeedEventType(seedEvents, 'sandbox/mode')) return undefined
-    if (this.effectiveSandboxMode !== undefined) return this.effectiveSandboxMode
+    if (this.state.effectiveSandboxMode !== undefined) return this.state.effectiveSandboxMode
     failBoundary(
       'cannot fork seeded session containing sandbox/mode without caller override or effective deployment mode',
     )
@@ -213,9 +204,9 @@ export class DelegatedBoundary {
     childSession: Session,
     seedEvents: readonly SessionEvent[],
   ): void {
-    const { agentPresets, sandboxPolicy, approval, permissionPresets } = this.services
+    const { agentPresets, sandboxPolicy, approval, permissionPresets } = this.state.services
 
-    applyAgentPreset(childCtx, this.delegatingParent, this.agentPreset, agentPresets)
+    applyAgentPreset(childCtx, this.state.delegatingParent, this.agentPreset, agentPresets)
 
     const expectedSandboxMode = this.resolveExpectedSandboxMode(seedEvents)
     if (expectedSandboxMode !== undefined) {
@@ -235,7 +226,7 @@ export class DelegatedBoundary {
       )
     }
 
-    if (this.approvalPolicy !== undefined) {
+    if (this.state.approvalPolicy !== undefined) {
       const verifyApproval =
         typeof approval?.overrideOf === 'function'
           ? (session: Session) => approval.overrideOf!(session)
@@ -244,7 +235,7 @@ export class DelegatedBoundary {
         childSession,
         'approval/policy',
         'policy',
-        this.approvalPolicy,
+        this.state.approvalPolicy,
         true,
         verifyApproval,
       )
@@ -252,7 +243,7 @@ export class DelegatedBoundary {
       failBoundary('cannot fork seeded session containing approval/policy without approval service')
     }
 
-    const callerPreset = this.callerPermissionPreset
+    const callerPreset = this.state.callerPermissionPreset
     if (isElevatedPermissionPreset(callerPreset)) {
       const verifyPreset =
         typeof permissionPresets?.current === 'function'
@@ -286,18 +277,18 @@ export class DelegatedBoundary {
 
   private verifyChild(childAgent: Agent, seedEvents: readonly SessionEvent[]): void {
     const childSession = childAgent.session
-    const { sandboxPolicy, approval, permissionPresets } = this.services
+    const { sandboxPolicy, approval, permissionPresets } = this.state.services
 
     verifyOverrideMatch(
       'sandbox/mode',
       sandboxPolicy,
       childSession,
       this.resolveExpectedSandboxMode(seedEvents),
-      this.effectiveSandboxMode,
+      this.state.effectiveSandboxMode,
     )
-    verifyOverrideMatch('approval/policy', approval, childSession, this.approvalPolicy)
+    verifyOverrideMatch('approval/policy', approval, childSession, this.state.approvalPolicy)
 
-    const callerPreset = this.callerPermissionPreset
+    const callerPreset = this.state.callerPermissionPreset
     if (typeof permissionPresets?.current === 'function') {
       const childPreset = tryBoundary('cannot verify child permission preset', () =>
         permissionPresets.current!(childSession),

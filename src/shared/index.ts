@@ -188,27 +188,31 @@ export {
 } from './view-schema.ts'
 export { normalizePromptSuggestionText } from './prompt-suggestion.ts'
 export {
+  MemberManualPauseSchema,
+  StageArtifactKindSchema,
+  StageArtifactViewSchema,
+  SwarmChannelInfoSchema,
+  WorkspaceDescriptorSchema,
+} from './stream-schemas.ts'
+export {
+  NullableSwarmProjectionSnapshotSchema,
+  SwarmLatestPostSummarySchema,
+  SwarmMemberViewSchema,
+  SwarmProjectionSnapshotSchema,
+  SwarmPromptSuggestionViewSchema,
+  SwarmStallAlertSchema,
+} from './projection-schemas.ts'
+export {
   BoardMessagesResponseSchema,
   BoardOverviewResponseSchema,
   DecoratedBoardMessageSchema,
-  MemberManualPauseSchema,
-  NullableSwarmProjectionSnapshotSchema,
-  StageArtifactKindSchema,
-  StageArtifactViewSchema,
   StageSnapshotSchema,
-  SwarmChannelInfoSchema,
   SwarmGraphEdgeSchema,
   SwarmGraphNodeSchema,
   SwarmGraphSnapshotSchema,
-  SwarmLatestPostSummarySchema,
-  SwarmMemberViewSchema,
   SwarmMultiplexedSseFrameSchema,
-  SwarmProjectionSnapshotSchema,
-  SwarmPromptSuggestionViewSchema,
   SwarmSseFrameSchema,
-  SwarmStallAlertSchema,
   SwarmStateEventRecordSchema,
-  WorkspaceDescriptorSchema,
   type BoardMessagesResponse,
   type BoardOverviewResponse,
   type SwarmMultiplexedSseFrame,

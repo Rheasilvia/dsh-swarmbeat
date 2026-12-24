@@ -101,6 +101,7 @@ export function mountBoardParts(params: {
       membersFile,
       runtimeFile,
       recoverOnMount,
+      assertWritable,
       ...(options.liveMemberStates !== undefined
         ? { liveMemberStates: options.liveMemberStates }
         : {}),
@@ -132,45 +133,7 @@ export function mountBoardParts(params: {
       getCheckpoint: () => buildMemberCheckpoint(roster, tasks.snapshot()),
       events,
     })
-    const postSeqs = new Set(log.posts().map((p) => p.seq))
-    const staleReadOnlyIds = new Set<string>()
-    const snap = tasks.snapshot()
-    for (const task of snap.tasks) {
-      const subId = task.accepted_submission_id
-      if (subId === null) continue
-      const sub = snap.submissions.find((e) => e.id === subId)
-      const vrd = snap.verdicts.find((e) => e.submission_id === subId && e.decision === 'accepted')
-      const refs = [...(sub?.evidence ?? []), ...(vrd?.evidence ?? [])]
-      const missingSeq =
-        sub?.seq !== undefined && !postSeqs.has(sub.seq)
-          ? sub.seq
-          : refs.find((r) => r.seq !== undefined && !postSeqs.has(r.seq))?.seq
-      if (missingSeq !== undefined) {
-        if (readOnly) staleReadOnlyIds.add(task.id)
-        else tasks.invalidateAcceptanceForMissingPost(task.id, missingSeq)
-        continue
-      }
-      const stale = refs.find((ref) => {
-        if (ref.artifact_id === undefined) return false
-        try {
-          stageStore.verifyEvidence(ref)
-          return false
-        } catch {
-          return true
-        }
-      })
-      if (stale?.artifact_id !== undefined) {
-        if (readOnly) staleReadOnlyIds.add(task.id)
-        else {
-          tasks.invalidateAcceptanceForArtifact({
-            kind: 'removed',
-            artifactId: stale.artifact_id,
-            actor: 'system',
-          })
-        }
-      }
-    }
-    if (readOnly) tasks.applyReadOnlyInvalidations(staleReadOnlyIds)
+    reconcileAcceptedTaskEvidence({ log, tasks, stageStore }, readOnly)
     return {
       workspaceRoot,
       writerLease,
@@ -189,6 +152,55 @@ export function mountBoardParts(params: {
     writerLease?.release()
     throw error
   }
+}
+
+export function reconcileAcceptedTaskEvidence(
+  parts: Pick<MountedBoardParts, 'log' | 'tasks' | 'stageStore'>,
+  readOnly: boolean,
+): void {
+  const postSeqs = new Set(parts.log.posts().map((p) => p.seq))
+  const staleIds = new Set<string>()
+  const snap = parts.tasks.snapshot()
+  for (const task of snap.tasks) {
+    const subId = task.accepted_submission_id
+    if (subId === null) continue
+    const sub = snap.submissions.find((e) => e.id === subId)
+    const vrd = snap.verdicts.find((e) => e.submission_id === subId && e.decision === 'accepted')
+    const refs = [...(sub?.evidence ?? []), ...(vrd?.evidence ?? [])]
+    const missingSeq =
+      sub?.seq !== undefined && !postSeqs.has(sub.seq)
+        ? sub.seq
+        : refs.find((r) => r.seq !== undefined && !postSeqs.has(r.seq))?.seq
+    if (missingSeq !== undefined) {
+      if (readOnly) staleIds.add(task.id)
+      else parts.tasks.invalidateAcceptanceForMissingPost(task.id, missingSeq)
+      continue
+    }
+    let hasDurable = sub?.seq !== undefined || refs.some((r) => r.seq !== undefined)
+    let staleArtifactId: string | undefined
+    for (const ref of refs) {
+      if (ref.artifact_id === undefined) continue
+      try {
+        if (parts.stageStore.verifyEvidence(ref)?.kind !== 'localhost') hasDurable = true
+      } catch {
+        staleArtifactId = ref.artifact_id
+        break
+      }
+    }
+    if (staleArtifactId !== undefined) {
+      if (readOnly) staleIds.add(task.id)
+      else
+        parts.tasks.invalidateAcceptanceForArtifact({
+          kind: 'removed',
+          artifactId: staleArtifactId,
+          actor: 'system',
+        })
+    } else if (!hasDurable && task.review_policy === 'independent') {
+      if (readOnly) staleIds.add(task.id)
+      else parts.tasks.invalidateAcceptanceForMissingPost(task.id, 0)
+    }
+  }
+  if (readOnly) parts.tasks.applyReadOnlyInvalidations(staleIds)
 }
 
 export function buildBoardReadView(swarmId: string, parts: MountedBoardParts): BoardReadView {
@@ -276,26 +288,31 @@ export function addBoardMemberWithEvent(
   return added
 }
 
+export function buildPostExecutionDeps(
+  swarmId: string,
+  parts: MountedBoardParts,
+  onPost: (message: DecoratedBoardMessage) => void,
+) {
+  return {
+    log: parts.log,
+    requestIds: parts.requestIds,
+    receipts: parts.receipts,
+    rateLimiter: parts.rateLimiter,
+    membersMap: parts.roster.membersMap,
+    channelsMap: parts.channelRegistry.channelsMap,
+    tasks: parts.tasks,
+    homeChannelOf: (member: SwarmMemberRecord) => parts.channelRegistry.homeChannelOf(member),
+    isFinished: () => parts.roster.finished,
+    readView: () => buildBoardReadView(swarmId, parts),
+    onPost,
+  }
+}
+
 export function appendBoardPostWithParts(
   swarmId: string,
   parts: MountedBoardParts,
   input: Parameters<typeof executeAppendPost>[1],
   onPost: (message: DecoratedBoardMessage) => void,
 ) {
-  return executeAppendPost(
-    {
-      log: parts.log,
-      requestIds: parts.requestIds,
-      receipts: parts.receipts,
-      rateLimiter: parts.rateLimiter,
-      membersMap: parts.roster.membersMap,
-      channelsMap: parts.channelRegistry.channelsMap,
-      tasks: parts.tasks,
-      homeChannelOf: (member) => parts.channelRegistry.homeChannelOf(member),
-      isFinished: () => parts.roster.finished,
-      readView: () => buildBoardReadView(swarmId, parts),
-      onPost,
-    },
-    input,
-  )
+  return executeAppendPost(buildPostExecutionDeps(swarmId, parts, onPost), input)
 }

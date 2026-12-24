@@ -98,6 +98,8 @@ export class BoardTaskStore {
       readonly task_id: string
       readonly submission_id: string
       readonly decision: VerdictDecision
+      readonly reason: string
+      readonly evidence: readonly TaskEvidenceRef[]
       readonly request_id?: string | undefined
     },
   ): TaskVerdict | null {
@@ -120,33 +122,34 @@ export class BoardTaskStore {
   ): void {
     if (this.readOnly) throw new Error('read-only board')
     this.assertWritable?.()
-    const nextVersion = this.state.version + 1
-    const baseState: TaskBoardSnapshot = {
+    const prevState = this.state
+    const nextState: TaskBoardSnapshot = {
       ...next,
       swarmId: this.swarmId,
-      version: nextVersion,
+      version: this.state.version + 1,
       eventHead: this.events.eventHead + 1,
     }
-    const event = this.events.append({
-      boardSeq: this.getHead(),
-      cutPhase: 'between_posts',
-      actor,
-      type,
-      ...(objectId !== undefined ? { objectId } : {}),
-      data,
-      checkpoint:
-        this.getCheckpoint !== undefined
-          ? this.getCheckpoint(baseState)
-          : {
-              goal: baseState.goal,
-              threads: baseState.threads,
-              tasks: baseState.tasks,
-              submissions: baseState.submissions,
-              verdicts: baseState.verdicts,
-            },
-    })
-    this.state = { ...baseState, eventHead: event.event_seq }
-    writeJsonAtomic(this.filePath, this.state)
+    writeJsonAtomic(this.filePath, nextState)
+    try {
+      const checkpoint = this.getCheckpoint?.(nextState)
+      this.events.append({
+        boardSeq: this.getHead(),
+        cutPhase: 'between_posts',
+        actor,
+        type,
+        ...(objectId !== undefined ? { objectId } : {}),
+        data,
+        ...(checkpoint !== undefined ? { checkpoint } : {}),
+      })
+    } catch (err) {
+      try {
+        writeJsonAtomic(this.filePath, prevState)
+      } catch {
+        throw err
+      }
+      throw err
+    }
+    this.state = nextState
     this.onChange()
   }
 

@@ -55,40 +55,49 @@ export const TASK_OPS = [
 ] as const
 export type TaskOp = (typeof TASK_OPS)[number]
 
+const str = z.string()
+const nonEmpty = str.min(1)
+const trimmed = str.trim().min(1)
+const optStr = str.optional()
+const nullStr = str.nullable()
+const posInt = z.number().int().positive()
+const min1 = z.number().int().min(1)
+const min0 = z.number().int().min(0)
+
 export const TaskWaitingSchema = z.object({
-  reason: z.string().min(1),
-  missing_input: z.string().optional(),
+  reason: nonEmpty,
+  missing_input: optStr,
   provider_type: InputProviderTypeSchema.default('unknown'),
-  provider_id: z.string().optional(),
-  source_seq: z.number().int().positive().optional(),
+  provider_id: optStr,
+  source_seq: posInt.optional(),
 })
 export type TaskWaiting = z.infer<typeof TaskWaitingSchema>
 
 export const TaskGoalSchema = z.object({
-  title: z.string().trim().min(1),
-  line: z.string().optional(),
-  revision: z.number().int().min(1),
-  updated_at: z.string(),
+  title: trimmed,
+  line: optStr,
+  revision: min1,
+  updated_at: str,
 })
 export type TaskGoal = z.infer<typeof TaskGoalSchema>
 
 export const TaskThreadSchema = z.object({
-  id: z.string().min(1),
-  title: z.string().trim().min(1),
-  goal: z.string().optional(),
-  revision: z.number().int().min(1),
-  updated_at: z.string(),
+  id: nonEmpty,
+  title: trimmed,
+  goal: optStr,
+  revision: min1,
+  updated_at: str,
 })
 export type TaskThread = z.infer<typeof TaskThreadSchema>
 
 export const TaskEvidenceRefSchema = z.object({
-  artifact_id: z.string().optional(),
-  revision: z.number().int().positive().optional(),
-  generation_id: z.string().optional(),
-  content_sha256: z.string().optional(),
-  file_identity: z.string().optional(),
-  seq: z.number().int().positive().optional(),
-  label: z.string().optional(),
+  artifact_id: optStr,
+  revision: posInt.optional(),
+  generation_id: optStr,
+  content_sha256: optStr,
+  file_identity: optStr,
+  seq: posInt.optional(),
+  label: optStr,
 })
 export type TaskEvidenceRef = z.infer<typeof TaskEvidenceRefSchema>
 
@@ -100,81 +109,76 @@ export function isVerifiableEvidenceRef(ref: TaskEvidenceRef): boolean {
 }
 
 export const AssignRequestRecordSchema = z.object({
-  actor: z.string().min(1),
-  task_id: z.string().min(1),
-  owner: z.string().min(1),
-  brief_seq: z.number().int().positive().nullable(),
-  task_revision: z.number().int().min(1),
-  assignment_version: z.number().int().min(1),
-  request_hash: z.string().min(1),
+  actor: nonEmpty,
+  task_id: nonEmpty,
+  owner: nonEmpty,
+  brief_seq: posInt.nullable(),
+  task_revision: min1,
+  assignment_version: min1,
+  request_hash: nonEmpty,
 })
 export type AssignRequestRecord = z.infer<typeof AssignRequestRecordSchema>
 
 export const TaskSubmissionSchema = z.object({
-  id: z.string().min(1),
-  task_id: z.string().min(1),
-  task_revision: z.number().int().min(1),
-  assignment_version: z.number().int().min(1).optional(),
-  acceptance: z.string().optional(),
-  submitted_by: z.string().min(1),
-  summary: z.string().optional(),
+  id: nonEmpty,
+  task_id: nonEmpty,
+  task_revision: min1,
+  assignment_version: min1.optional(),
+  acceptance: optStr,
+  submitted_by: nonEmpty,
+  summary: optStr,
   evidence: z.array(TaskEvidenceRefSchema),
-  created_at: z.string(),
-  seq: z.number().int().positive().optional(),
+  created_at: str,
+  seq: posInt.optional(),
 })
 export type TaskSubmission = z.infer<typeof TaskSubmissionSchema>
 
 export const TaskVerdictSchema = z.object({
-  id: z.string().min(1),
-  task_id: z.string().min(1),
-  submission_id: z.string().min(1),
-  assignment_version: z.number().int().min(1),
-  reviewer_id: z.string().min(1),
+  id: nonEmpty,
+  task_id: nonEmpty,
+  submission_id: nonEmpty,
+  assignment_version: min1,
+  reviewer_id: nonEmpty,
   decision: VerdictDecisionSchema,
-  reason: z.string().trim().min(1),
+  reason: trimmed,
   evidence: z.array(TaskEvidenceRefSchema),
-  decided_at: z.string(),
-  request_id: z.string().optional(),
+  decided_at: str,
+  request_id: optStr,
 })
 export type TaskVerdict = z.infer<typeof TaskVerdictSchema>
 
 export const TaskRecordSchema = z.object({
-  id: z.string().min(1),
-  thread_id: z.string().min(1),
-  title: z.string().trim().min(1),
-  acceptance: z.string().optional(),
+  id: nonEmpty,
+  thread_id: nonEmpty,
+  title: trimmed,
+  acceptance: optStr,
   state: TaskStateSchema,
-  owner: z.string().nullable(),
+  owner: nullStr,
   review_policy: ReviewPolicySchema,
-  reviewer_id: z.string().nullable(),
-  assignment_version: z.number().int().min(1),
-  revision: z.number().int().min(1),
+  reviewer_id: nullStr,
+  assignment_version: min1,
+  revision: min1,
   waiting: TaskWaitingSchema.nullable(),
-  brief_seq: z.number().int().positive().nullable(),
-  refs: z.array(z.number().int().positive()),
-  progress: z
-    .object({
-      done: z.number().int().min(0),
-      total: z.number().int().min(0),
-    })
-    .nullable(),
-  active_submission_id: z.string().nullable(),
-  accepted_submission_id: z.string().nullable(),
-  created_at: z.string(),
-  updated_at: z.string(),
+  brief_seq: posInt.nullable(),
+  refs: z.array(posInt),
+  progress: z.object({ done: min0, total: min0 }).nullable(),
+  active_submission_id: nullStr,
+  accepted_submission_id: nullStr,
+  created_at: str,
+  updated_at: str,
 })
 export type TaskRecord = z.infer<typeof TaskRecordSchema>
 
 export const TaskBoardSnapshotSchema = z.object({
-  swarmId: z.string(),
-  version: z.number().int().min(0),
-  eventHead: z.number().int().min(0),
+  swarmId: str,
+  version: min0,
+  eventHead: min0,
   goal: TaskGoalSchema.nullable(),
   threads: z.array(TaskThreadSchema),
   tasks: z.array(TaskRecordSchema),
   submissions: z.array(TaskSubmissionSchema),
   verdicts: z.array(TaskVerdictSchema),
-  assign_requests: z.record(z.string(), AssignRequestRecordSchema).optional(),
+  assign_requests: z.record(str, AssignRequestRecordSchema).optional(),
 })
 export type TaskBoardSnapshot = z.infer<typeof TaskBoardSnapshotSchema>
 

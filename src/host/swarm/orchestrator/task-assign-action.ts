@@ -63,6 +63,7 @@ export async function executeAssignTask(
   actor: SwarmMemberRecord,
   payload: Readonly<Record<string, unknown>>,
   requireTaskMember: (board: Board, rawName: string) => SwarmMemberRecord,
+  requireLiveActor: (board: Board, name: string) => SwarmMemberRecord = requireTaskMember,
 ): Promise<TaskActionResult> {
   const { board } = deps
   const parsed = z
@@ -78,6 +79,7 @@ export async function executeAssignTask(
   return runTaskSerialized(board, parsed.task_id, async (assertActive) => {
     const validate = () => {
       assertActive()
+      requireLiveActor(board, actor.name)
       const owner = requireTaskMember(board, parsed.owner)
       if (deps.isRetiring?.(owner.name)) {
         throw new Error(`@${owner.name} is retiring`)
@@ -171,7 +173,10 @@ export async function executeAssignTask(
         thread_id: current.thread_id,
         ...(parsed.request_id !== undefined ? { request_id: parsed.request_id } : {}),
       }
-      const dupPost = parsed.request_id !== undefined ? board.lookupRequestId(postReq) : null
+      const dupPost =
+        parsed.request_id !== undefined
+          ? board.lookupRequestId({ ...postReq, deferBroadcast: true })
+          : null
       if (
         dupPost !== null &&
         current.brief_seq !== null &&
@@ -184,6 +189,7 @@ export async function executeAssignTask(
       let committedTask: ReturnType<typeof commitAssignment> | undefined
       const posted = await board.append({
         ...postReq,
+        deferBroadcast: true,
         beforeCommit: () => {
           if (validate().kind === 'duplicate') {
             throw new Error(`assign request_id ${JSON.stringify(parsed.request_id)} conflict`)
@@ -195,9 +201,13 @@ export async function executeAssignTask(
       })
       if (committedTask === undefined) {
         const recheck = validate()
-        if (recheck.kind === 'duplicate') return recheck.result
+        if (recheck.kind === 'duplicate') {
+          board.flushPendingBroadcast(posted.seq)
+          return recheck.result
+        }
         committedTask = commitAssignment(posted.seq)
       }
+      board.flushPendingBroadcast(posted.seq)
       deps.emitStateChanged()
       return { ok: true as const, task: committedTask, brief_seq: posted.seq }
     }

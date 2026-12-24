@@ -122,16 +122,22 @@ export class BoardLog {
     )
   }
 
+  private unresolvedLegacyGaps(): number[] {
+    return this.legacyGapSeqs.filter((s) => !this.skippedReservedSeqs.has(s))
+  }
+
   diagnostics(): BoardLogDiagnostics {
     const hasChannel = this.hasControlOrChannel()
-    const uncertainLegacyChannel = this.legacyGapSeqs.length > 0 && hasChannel
+    const legacyGaps = this.unresolvedLegacyGaps()
+    const uncertainLegacyChannel = legacyGaps.length > 0 && hasChannel
     const incompleteHistory =
       this.corruptSegments.length > 0 || this.missingSeqsList.length > 0 || uncertainLegacyChannel
     const hasMidLogCorruption =
       this.corruptSegments.length > (this.hasUnterminatedTail ? 1 : 0) ||
-      this.missingSeqsList.length > 0
+      this.missingSeqsList.length > 0 ||
+      uncertainLegacyChannel
     const missingSeqs = uncertainLegacyChannel
-      ? [...this.missingSeqsList, ...this.legacyGapSeqs]
+      ? [...this.missingSeqsList, ...legacyGaps]
       : this.missingSeqsList
     return {
       incompleteHistory,
@@ -184,7 +190,7 @@ export class BoardLog {
     this.syncCommittedFloor()
     if (
       this.reservedFloorValue > this.committedFloorValue &&
-      !(this.legacyGapSeqs.length > 0 && this.hasControlOrChannel())
+      !(this.unresolvedLegacyGaps().length > 0 && this.hasControlOrChannel())
     ) {
       for (let s = this.committedFloorValue + 1; s <= this.reservedFloorValue; s += 1) {
         this.skippedReservedSeqs.add(s)

@@ -24,32 +24,20 @@ function assertVerifiableRef(ref: TaskEvidenceRef): void {
 
 function pinEvidenceRef(board: Board, ref: TaskEvidenceRef): TaskEvidenceRef {
   assertVerifiableRef(ref)
-  if (ref.seq !== undefined) {
-    assertEvidencePostExists(board, ref.seq)
-  }
+  if (ref.seq !== undefined) assertEvidencePostExists(board, ref.seq)
   if (ref.artifact_id === undefined) return ref
   const live = board.verifyStageEvidence(ref)
   if (live === null) return ref
   const fp = board.stageArtifactFingerprint(live.id)
-  return {
-    ...ref,
+  const fields: Partial<TaskEvidenceRef> = {
     revision: ref.revision ?? live.revision,
-    ...(ref.generation_id !== undefined
-      ? { generation_id: ref.generation_id }
-      : live.generationId !== undefined
-        ? { generation_id: live.generationId }
-        : {}),
-    ...(ref.content_sha256 !== undefined
-      ? { content_sha256: ref.content_sha256 }
-      : fp !== null
-        ? { content_sha256: fp.sha256 }
-        : {}),
-    ...(ref.file_identity !== undefined
-      ? { file_identity: ref.file_identity }
-      : fp !== null
-        ? { file_identity: fp.identity }
-        : {}),
+    generation_id: ref.generation_id ?? live.generationId,
+    content_sha256: ref.content_sha256 ?? fp?.sha256,
+    file_identity: ref.file_identity ?? fp?.identity,
   }
+  return Object.fromEntries(
+    Object.entries({ ...ref, ...fields }).filter(([, v]) => v !== undefined),
+  ) as TaskEvidenceRef
 }
 
 export function executeSubmitTask(
@@ -147,9 +135,19 @@ export function executeVerdictTask(
   if (parsed.decision === 'accepted') {
     finalEvidence = parsed.evidence.map((ref) => pinEvidenceRef(board, ref))
     if (submission.seq !== undefined) assertEvidencePostExists(board, submission.seq)
+    let hasDurable = submission.seq !== undefined
     for (const ref of [...submission.evidence, ...finalEvidence]) {
-      if (ref.seq !== undefined) assertEvidencePostExists(board, ref.seq)
-      board.verifyStageEvidence(ref)
+      if (ref.seq !== undefined) {
+        assertEvidencePostExists(board, ref.seq)
+        hasDurable = true
+      }
+      const live = board.verifyStageEvidence(ref)
+      if (live !== null && live.kind !== 'localhost') hasDurable = true
+    }
+    if (!hasDurable) {
+      throw new Error(
+        'accepted verdict requires durable file or board post evidence, not only a localhost preview',
+      )
     }
   }
   const result = board.tasks.recordVerdict(actor.name, { ...parsed, evidence: finalEvidence })

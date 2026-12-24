@@ -57,18 +57,20 @@ function validateContiguousEventAt(
 ):
   | { readonly ok: true; readonly event: SessionEvent }
   | { readonly ok: false; readonly detail: string } {
-  if (!isRecord(entry)) {
-    return { ok: false, detail: `event at index ${String(expectedSeq)} has invalid envelope` }
-  }
-  const type = entry['type']
-  const seq = entry['seq']
-  const time = entry['time']
-  const ignorable = entry['ignorable']
-  if (typeof type !== 'string' || type.length === 0) {
-    return { ok: false, detail: `event at index ${String(expectedSeq)} has invalid envelope` }
-  }
-  if (typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq < 0) {
-    return { ok: false, detail: `event at index ${String(expectedSeq)} has invalid envelope` }
+  const bad = () => ({
+    ok: false as const,
+    detail: `event at index ${String(expectedSeq)} has invalid envelope`,
+  })
+  if (!isRecord(entry)) return bad()
+  const { type, seq, time, ignorable, data } = entry
+  if (
+    typeof type !== 'string' ||
+    type.length === 0 ||
+    typeof seq !== 'number' ||
+    !Number.isSafeInteger(seq) ||
+    seq < 0
+  ) {
+    return bad()
   }
   if (seq !== expectedSeq) {
     return {
@@ -76,20 +78,19 @@ function validateContiguousEventAt(
       detail: `event at index ${String(expectedSeq)} has seq ${String(seq)} (expected ${String(expectedSeq)})`,
     }
   }
-  if (typeof time !== 'number' || !Number.isSafeInteger(time) || time < 0) {
-    return { ok: false, detail: `event at index ${String(expectedSeq)} has invalid envelope` }
-  }
-  if (entry['data'] === undefined || (ignorable !== undefined && ignorable !== true)) {
-    return { ok: false, detail: `event at index ${String(expectedSeq)} has invalid envelope` }
+  if (
+    typeof time !== 'number' ||
+    !Number.isSafeInteger(time) ||
+    time < 0 ||
+    data === undefined ||
+    (ignorable !== undefined && ignorable !== true)
+  ) {
+    return bad()
   }
   if (type === 'turn/end') {
-    const data = entry['data']
-    if (!isRecord(data)) {
-      return { ok: false, detail: `event at index ${String(expectedSeq)} has invalid envelope` }
-    }
-    const reason = data['reason']
+    const reason = isRecord(data) ? data['reason'] : undefined
     if (!isRecord(reason) || typeof reason['kind'] !== 'string' || reason['kind'].length === 0) {
-      return { ok: false, detail: `event at index ${String(expectedSeq)} has invalid envelope` }
+      return bad()
     }
   }
   return { ok: true, event: entry as unknown as SessionEvent }

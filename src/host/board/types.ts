@@ -46,6 +46,7 @@ export interface BoardRosterOptions {
   readonly membersFile: string
   readonly runtimeFile: string
   readonly recoverOnMount?: boolean
+  readonly assertWritable?: () => void
   readonly liveMemberStates?: ReadonlyMap<string, 'idle' | 'running'>
   readonly onChange: () => void
 }
@@ -157,6 +158,7 @@ export interface AppendPostInput {
   readonly kind?: BoardPostKind | null
   readonly task_id?: string | null
   readonly thread_id?: string | null
+  readonly deferBroadcast?: boolean
   readonly beforeCommit?: () => void
   readonly onCommitted?: (record: BoardPostRecord) => void
 }
@@ -300,6 +302,7 @@ export interface LookupRequestInput {
   readonly kind?: AppendPostInput['kind']
   readonly task_id?: string | null
   readonly thread_id?: string | null
+  readonly deferBroadcast?: boolean
 }
 
 export interface RecordDeliveryInput {

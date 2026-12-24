@@ -770,6 +770,275 @@ describe('Ticket 07 structured tasks, events log, and reviewer assignment', () =
       swarm.close()
     }
   })
+
+  it('blocks worker update reopening of done tasks while preserving coordinator reopen (D01)', async () => {
+    const { swarm } = makeHarness('swarmbeat-d01-')
+    try {
+      await swarm.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'author',
+        role: 'worker',
+        brief: 'Author worker',
+      })
+      await swarm.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'rev',
+        role: 'verifier',
+        brief: 'Verifier',
+      })
+      swarm.board.updateMemberMetadata('rev', { confinement: 'verified' })
+      await callTask(swarm, 'coordinator', 'create_thread', { id: 'th', title: 'Core' })
+      await callTask(swarm, 'coordinator', 'create', {
+        id: 't1',
+        thread_id: 'th',
+        title: 'Parser',
+        owner: 'author',
+        reviewer_id: 'rev',
+        review_policy: 'independent',
+      })
+      const post = await swarm.board.append({ agent: 'author', text: 'proof' })
+      const sub = (await callTask(swarm, 'author', 'submit', {
+        task_id: 't1',
+        evidence: [{ seq: post.seq }],
+      })) as { submission: { id: string }; task: { revision: number; assignment_version: number } }
+      await callTask(swarm, 'rev', 'verdict', {
+        task_id: 't1',
+        submission_id: sub.submission.id,
+        expected_revision: sub.task.revision,
+        assignment_version: sub.task.assignment_version,
+        decision: 'accepted',
+        reason: 'verified',
+      })
+
+      for (const nextState of ['in_progress', 'todo'] as const) {
+        await expect(
+          callTask(swarm, 'author', 'update', { task_id: 't1', state: nextState }),
+        ).rejects.toThrow(/only coordinator can reopen/i)
+      }
+      const stillDone = swarm.board.tasks.getTask('t1')!
+      expect(stillDone.state).toBe('done')
+      expect(stillDone.accepted_submission_id).toBe(sub.submission.id)
+
+      await callTask(swarm, 'coordinator', 'reopen', {
+        task_id: 't1',
+        expected_revision: stillDone.revision,
+      })
+      expect(swarm.board.tasks.getTask('t1')?.state).toBe('in_progress')
+      expect(swarm.board.tasks.getTask('t1')?.accepted_submission_id).toBeNull()
+    } finally {
+      swarm.close()
+    }
+  })
+
+  it('rejects queued worker update after kill and queued verifier verdict after manual pause (D09/D11)', async () => {
+    const { swarm } = makeHarness('swarmbeat-d09-d11-')
+    try {
+      await swarm.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'author',
+        role: 'worker',
+        brief: 'Author worker',
+      })
+      await swarm.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'beta',
+        role: 'worker',
+        brief: 'Beta worker',
+      })
+      await swarm.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'rev',
+        role: 'verifier',
+        brief: 'Verifier',
+      })
+      swarm.board.updateMemberMetadata('rev', { confinement: 'verified' })
+      await callTask(swarm, 'coordinator', 'create_thread', { id: 'th', title: 'Core' })
+      await callTask(swarm, 'coordinator', 'create', {
+        id: 't-kill',
+        thread_id: 'th',
+        title: 'Kill race',
+        owner: 'author',
+        review_policy: 'ordinary',
+      })
+
+      const origAppend = swarm.board.append.bind(swarm.board)
+      let releaseFirst!: () => void
+      const firstGate = new Promise<void>((r) => {
+        releaseFirst = r
+      })
+      let entered = false
+      swarm.board.append = (async (input) => {
+        if (!entered) {
+          entered = true
+          await firstGate
+        }
+        return origAppend(input)
+      }) as typeof swarm.board.append
+
+      const firstAssign = callTask(swarm, 'coordinator', 'assign', {
+        task_id: 't-kill',
+        owner: 'beta',
+        brief: 'hold queue',
+      })
+      await new Promise((r) => setTimeout(r, 15))
+      const queuedUpdate = callTask(swarm, 'author', 'update', {
+        task_id: 't-kill',
+        title: 'should not commit after kill',
+      })
+      const queuedExpect = expect(queuedUpdate).rejects.toThrow(/not active/i)
+      swarm.board.transitionMember('author', { type: 'kill' })
+      releaseFirst()
+      await firstAssign
+      await queuedExpect
+      expect(swarm.board.tasks.getTask('t-kill')?.title).toBe('Kill race')
+
+      await callTask(swarm, 'coordinator', 'create', {
+        id: 't-pause',
+        thread_id: 'th',
+        title: 'Pause race',
+        owner: 'beta',
+        reviewer_id: 'rev',
+        review_policy: 'independent',
+      })
+      const post = await origAppend({ agent: 'beta', text: 'evidence' })
+      const sub = (await callTask(swarm, 'beta', 'submit', {
+        task_id: 't-pause',
+        evidence: [{ seq: post.seq }],
+      })) as { submission: { id: string }; task: { revision: number; assignment_version: number } }
+
+      let releasePauseGate!: () => void
+      const pauseGate = new Promise<void>((r) => {
+        releasePauseGate = r
+      })
+      let enteredPause = false
+      swarm.board.append = (async (input) => {
+        if (!enteredPause) {
+          enteredPause = true
+          await pauseGate
+        }
+        return origAppend(input)
+      }) as typeof swarm.board.append
+      const holdAssign = callTask(swarm, 'coordinator', 'assign', {
+        task_id: 't-pause',
+        owner: 'beta',
+        brief: 'block verdict queue',
+      })
+      await new Promise((r) => setTimeout(r, 15))
+      const queuedVerdict = callTask(swarm, 'rev', 'verdict', {
+        task_id: 't-pause',
+        submission_id: sub.submission.id,
+        expected_revision: sub.task.revision,
+        assignment_version: sub.task.assignment_version,
+        decision: 'accepted',
+        reason: 'must fail while paused',
+      })
+      const verdictExpect = expect(queuedVerdict).rejects.toThrow(/manually paused/i)
+      swarm.board.transitionMember('rev', {
+        type: 'hold',
+        pause: {
+          id: 'hold-1',
+          session: 's-rev',
+          turn: 1,
+          state: 'paused',
+          brief: 'manual stop',
+        },
+      })
+      releasePauseGate()
+      swarm.board.append = origAppend
+      await holdAssign
+      await verdictExpect
+      expect(swarm.board.tasks.getTask('t-pause')?.state).toBe('review')
+      expect(swarm.board.tasksSnapshot().verdicts).toHaveLength(0)
+
+      swarm.board.transitionMember('rev', { type: 'release_hold' })
+      const post2 = await origAppend({ agent: 'beta', text: 'evidence 2' })
+      const sub2 = (await callTask(swarm, 'beta', 'submit', {
+        task_id: 't-pause',
+        evidence: [{ seq: post2.seq }],
+      })) as { submission: { id: string }; task: { revision: number; assignment_version: number } }
+      await callTask(swarm, 'rev', 'verdict', {
+        task_id: 't-pause',
+        submission_id: sub2.submission.id,
+        expected_revision: sub2.task.revision,
+        assignment_version: sub2.task.assignment_version,
+        decision: 'accepted',
+        reason: 'verified after release_hold',
+      })
+      expect(swarm.board.tasks.getTask('t-pause')?.state).toBe('done')
+    } finally {
+      swarm.close()
+    }
+  })
+
+  it('prevents closed old orchestrator from overwriting new owner runtime.json during finish handoff (D12)', async () => {
+    const { swarm, dir, root } = makeHarness('swarmbeat-d12-')
+    await swarm.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      role: 'worker',
+      brief: 'Do work',
+    })
+    swarm.onTurnStart('coordinator')
+    await swarm.executeTool('alpha', 'read_board', { since: 0 })
+    await swarm.executeTool('alpha', 'post_message', { text: '@coordinator ready' })
+
+    const origAppend = swarm.board.append.bind(swarm.board)
+    let releaseDone!: () => void
+    const doneGate = new Promise<void>((r) => {
+      releaseDone = r
+    })
+    let appendedDone!: () => void
+    const waitAppended = new Promise<void>((r) => {
+      appendedDone = r
+    })
+    swarm.board.append = (async (input) => {
+      const res = await origAppend(input)
+      appendedDone()
+      await doneGate
+      return res
+    }) as typeof swarm.board.append
+
+    const oldFinish = swarm.executeTool('coordinator', 'post_message', {
+      text: '[done] finishing old owner',
+    })
+    await waitAppended
+    swarm.close()
+
+    const newSwarm = new SwarmOrchestrator({
+      dir,
+      swarmId: 'tasks-test',
+      workspaceRoot: root,
+      maxLiveWorkers: 8,
+      adapter: new ScriptedSwarmAdapter({
+        swarmDir: dir,
+        workspaceRoot: root,
+        models: ['mock-fast'],
+      }),
+    })
+    try {
+      newSwarm.board.setMonitorConfig('off')
+      releaseDone()
+      await expect(oldFinish).rejects.toThrow(/closed|writer lease/i)
+
+      const runtimeDisk = JSON.parse(readFileSync(join(dir, 'runtime.json'), 'utf8')) as {
+        finished: boolean
+        monitor_mode?: string
+      }
+      expect(runtimeDisk.finished).toBe(false)
+      expect(runtimeDisk.monitor_mode).toBe('off')
+      expect(newSwarm.board.events.all().filter((e) => e.type === 'swarm_finished')).toHaveLength(0)
+    } finally {
+      newSwarm.close()
+    }
+
+    const remount = new Board({ dir, swarmId: 'tasks-test', workspaceRoot: root, readOnly: true })
+    try {
+      expect(remount.finished).toBe(false)
+      expect(remount.monitorMode).toBe('off')
+    } finally {
+      remount.close()
+    }
+  })
 })
 
 function reopenedCheck(board: Board): void {

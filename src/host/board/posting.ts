@@ -37,8 +37,30 @@ export interface PostExecutionDeps {
   readonly onPost: (message: DecoratedBoardMessage) => void
 }
 
+export function flushPendingPostBroadcast(
+  deps: Pick<PostExecutionDeps, 'log' | 'isFinished' | 'readView' | 'onPost'>,
+  seq: number,
+  decorated?: DecoratedBoardMessage,
+): void {
+  if (
+    !deps.log.pendingBroadcasts.delete(seq) ||
+    deps.isFinished() ||
+    seq < findRoundStartSeq(deps.log.records)
+  ) {
+    return
+  }
+  const rec = decorated === undefined ? deps.log.posts().find((p) => p.seq === seq) : undefined
+  const msg =
+    decorated ??
+    (rec !== undefined ? queries.decorateBoardMessage(deps.readView(), rec) : undefined)
+  if (msg !== undefined) deps.onPost(msg)
+}
+
 export function lookupDuplicatePost(
-  deps: Pick<PostExecutionDeps, 'log' | 'requestIds' | 'receipts' | 'readView' | 'onPost'>,
+  deps: Pick<
+    PostExecutionDeps,
+    'log' | 'requestIds' | 'receipts' | 'isFinished' | 'readView' | 'onPost'
+  >,
   input: {
     readonly agent: string
     readonly request_id?: string | null
@@ -48,6 +70,7 @@ export function lookupDuplicatePost(
     readonly kind?: AppendPostInput['kind']
     readonly task_id?: string | null
     readonly thread_id?: string | null
+    readonly deferBroadcast?: boolean
   },
 ): AppendPostResult | null {
   deps.log.syncCommittedFloor()
@@ -56,8 +79,8 @@ export function lookupDuplicatePost(
   const existing = deps.requestIds.lookup(input.agent, fp.requestId, fp.requestHash)
   if (existing === null) return null
   const decorated = queries.decorateBoardMessage(deps.readView(), existing.record)
-  if (deps.log.pendingBroadcasts.delete(existing.seq)) {
-    deps.onPost(decorated)
+  if (input.deferBroadcast !== true) {
+    flushPendingPostBroadcast(deps, existing.seq, decorated)
   }
   return {
     seq: existing.seq,
@@ -148,10 +171,12 @@ export async function executeAppendPost(
         deps.log.pendingBroadcasts.add(durableRecord.seq)
       },
     )
-    deps.log.pendingBroadcasts.delete(record.seq)
     input.onCommitted?.(record)
     const decorated = queries.decorateBoardMessage(deps.readView(), record)
-    deps.onPost(decorated)
+    if (input.deferBroadcast !== true) {
+      deps.log.pendingBroadcasts.delete(record.seq)
+      deps.onPost(decorated)
+    }
     return { seq: record.seq, message: decorated, warnings: prepared.warnings }
   })
 }

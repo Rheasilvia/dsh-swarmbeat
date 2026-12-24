@@ -8,7 +8,6 @@ import {
 import type {
   MemberManualPause,
   StageArtifactView,
-  StageSnapshot,
   SwarmChannelInfo,
   WorkspaceDescriptor,
 } from './types.ts'
@@ -65,11 +64,4 @@ export const StageArtifactViewSchema: z.ZodType<StageArtifactView> = z.object({
   updatedAt: z.string().min(1),
   workspaceReleased: z.boolean(),
   generationId: z.string().min(1).optional(),
-})
-
-export const StageSnapshotSchema: z.ZodType<StageSnapshot> = z.object({
-  swarmId: z.string(),
-  head: z.number().int().min(0),
-  stageVersion: z.number().int().min(0).optional(),
-  artifacts: z.array(StageArtifactViewSchema),
 })

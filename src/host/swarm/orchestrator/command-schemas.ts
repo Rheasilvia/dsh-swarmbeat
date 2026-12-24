@@ -8,50 +8,54 @@ import {
   type SwarmChannelOp,
 } from '@shared'
 
+const str = z.string()
+const optStr = str.optional()
+const optBool = z.boolean().optional()
+
 const optionalNonEmptyString = z.preprocess((value) => {
   if (typeof value !== 'string') return value
   const trimmed = value.trim()
   return trimmed.length === 0 ? undefined : trimmed
-}, z.string().optional())
+}, optStr)
+
+const nullableChannel = z.preprocess(
+  (value) => (typeof value === 'string' && value.length === 0 ? null : value),
+  str.nullable().optional(),
+)
+
+const postKindOpt = z.enum(SWARM_POST_KINDS).optional()
 
 export const PostMessageArgsSchema = z.object({
-  text: z.string(),
-  channel: z.preprocess(
-    (value) => (typeof value === 'string' && value.length === 0 ? null : value),
-    z.string().nullable().optional(),
-  ),
-  suggest_prompt: z.string().nullable().optional(),
+  text: str,
+  channel: nullableChannel,
+  suggest_prompt: str.nullable().optional(),
   request_id: optionalNonEmptyString,
-  kind: z.enum(SWARM_POST_KINDS).optional(),
+  kind: postKindOpt,
   task_id: optionalNonEmptyString,
   thread_id: optionalNonEmptyString,
 })
 
 export const ReadBoardArgsSchema = z.object({
-  status: z.boolean().optional(),
+  status: optBool,
   since: z.number().nullable().optional(),
   limit: z.number().nullable().optional(),
   seqs: z.array(z.coerce.number()).nullable().optional(),
-  channel: z.preprocess(
-    (value) => (typeof value === 'string' && value.length === 0 ? null : value),
-    z.string().nullable().optional(),
-  ),
+  channel: nullableChannel,
   member: optionalNonEmptyString,
   direction: z.enum(['authored', 'addressed', 'either']).optional(),
-  kind: z.enum(SWARM_POST_KINDS).optional(),
+  kind: postKindOpt,
   task_id: optionalNonEmptyString,
   thread_id: optionalNonEmptyString,
   query: optionalNonEmptyString,
-  include_delivery: z.boolean().optional(),
+  include_delivery: optBool,
 })
 
+const WAIT_SINCE_ERR = 'swarm_wait requires since: the highest board sequence number you have read'
+
 export const SwarmWaitArgsSchema = z.object({
-  since: z
-    .number({ error: 'swarm_wait requires since: the highest board sequence number you have read' })
-    .finite()
-    .nonnegative('swarm_wait requires since: the highest board sequence number you have read'),
-  mentions_only: z.boolean().optional(),
-  suggest_prompt: z.string().nullable().optional(),
+  since: z.number({ error: WAIT_SINCE_ERR }).finite().nonnegative(WAIT_SINCE_ERR),
+  mentions_only: optBool,
+  suggest_prompt: str.nullable().optional(),
 })
 
 export const StageArtifactArgsSchema = z
@@ -61,9 +65,7 @@ export const StageArtifactArgsSchema = z
     title: optionalNonEmptyString,
   })
   .superRefine((value, ctx) => {
-    const hasPath = value.path !== undefined
-    const hasUrl = value.url !== undefined
-    if (hasPath === hasUrl) {
+    if ((value.path !== undefined) === (value.url !== undefined)) {
       ctx.addIssue({
         code: 'custom',
         message: 'stage_artifact requires exactly one of path or url',
@@ -75,27 +77,20 @@ export type StageArtifactArgs = z.infer<typeof StageArtifactArgsSchema>
 
 export const SwarmActionNameSchema = z.enum(SWARM_ACTION_NAMES)
 
-export const SwarmActionEnvelopeSchema = z.object({
-  action: z.string(),
-})
+export const SwarmActionEnvelopeSchema = z.object({ action: str })
 
-export const SwarmTitleArgsSchema = z.object({
-  title: z.string(),
-})
+export const SwarmTitleArgsSchema = z.object({ title: str })
 
-export const SwarmStatusArgsSchema = z.object({})
-
-export const SwarmModelsArgsSchema = z.object({})
+const emptyObj = z.object({})
+export const SwarmStatusArgsSchema = emptyObj
+export const SwarmModelsArgsSchema = emptyObj
 
 const optionalPositiveInt = z.preprocess(
   (value) => (value === null ? undefined : value),
   z.number().int().positive().optional(),
 )
 
-const taskSliceSchema = z.preprocess(
-  (value) => (value === null || value === undefined ? '' : value),
-  z.coerce.string(),
-)
+const taskSliceSchema = z.preprocess((value) => (value == null ? '' : value), z.coerce.string())
 
 const optionalTaskList = z.preprocess(
   (value) => (value === null ? undefined : value),
@@ -122,45 +117,32 @@ export function validateBatchAddArgs(
 
 export const SwarmAddArgsSchema = z
   .object({
-    name: z.string(),
-    brief: z.string(),
+    name: str,
+    brief: str,
     role: z.enum(SWARM_ADDABLE_ROLES).optional(),
     n: optionalPositiveInt,
     tasks: optionalTaskList,
     workspace: z.preprocess(
-      (value) => (value === undefined || value === null || value === '' ? undefined : value),
+      (value) => (value == null || value === '' ? undefined : value),
       z.enum(SWARM_WORKSPACE_MODES).optional(),
     ),
-    fork: z.string().optional(),
-    model: z.string().optional(),
+    fork: optStr,
+    model: optStr,
     channels: z.array(z.coerce.string()).optional(),
   })
   .superRefine((value, ctx) => {
     const error = validateBatchAddArgs(value.n, value.tasks)
-    if (error !== null) {
-      ctx.addIssue({
-        code: 'custom',
-        message: error,
-      })
-    }
+    if (error !== null) ctx.addIssue({ code: 'custom', message: error })
   })
 
 export type SwarmAddArgs = z.infer<typeof SwarmAddArgsSchema>
 
-export const SwarmKillArgsSchema = z.object({
-  name: z.string(),
-})
+export const SwarmKillArgsSchema = z.object({ name: str })
 
 export type SwarmKillArgs = z.infer<typeof SwarmKillArgsSchema>
 
 export const SwarmModelArgsSchema = z.object({
-  name: z.preprocess(
-    (value) =>
-      value === null || (typeof value === 'string' && value.trim().length === 0)
-        ? undefined
-        : value,
-    z.string().optional(),
-  ),
+  name: z.preprocess((value) => (value === null ? undefined : value), optionalNonEmptyString),
   model: optionalNonEmptyString,
 })
 

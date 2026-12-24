@@ -69,20 +69,22 @@ export async function executeBoardPost(
     ...(input.task_id !== undefined ? { task_id: input.task_id } : {}),
     ...(input.thread_id !== undefined ? { thread_id: input.thread_id } : {}),
   }
-  const existingDuplicate = deps.board.lookupRequestId({
-    agent: actor.name,
-    ...postFields,
+  const formatOutcome = (
+    res: {
+      readonly seq: number
+      readonly warnings: readonly string[]
+      readonly duplicate?: boolean
+    },
+    warnings = res.warnings,
+    dup = res.duplicate,
+  ): ExecuteBoardPostOutcome => ({
+    ok: true,
+    ...(dup ? { duplicate: true as const } : {}),
+    seq: res.seq,
+    warnings: [...warnings],
+    head: deps.board.head,
+    delivery_seq: res.seq,
   })
-  if (existingDuplicate !== null) {
-    return {
-      ok: true,
-      duplicate: true,
-      seq: existingDuplicate.seq,
-      warnings: [...existingDuplicate.warnings],
-      head: deps.board.head,
-      delivery_seq: existingDuplicate.seq,
-    }
-  }
   const isCoordinatorLeadingDone = actor.role === 'coordinator' && /^\s*\[done\]/.test(input.text)
   const hasMention =
     isCoordinatorLeadingDone &&
@@ -91,15 +93,30 @@ export async function executeBoardPost(
       channels: deps.board.listChannels().map((ch) => ch.name),
       acceptUnknownChannels: true,
     }).ordered.length > 0
+  const existingDuplicate = deps.board.lookupRequestId({
+    agent: actor.name,
+    ...postFields,
+  })
+  const resumeUnfinishedDone =
+    existingDuplicate !== null &&
+    isCoordinatorLeadingDone &&
+    !hasMention &&
+    !deps.board.finished &&
+    existingDuplicate.seq >= deps.board.currentRoundStartSeq()
+  if (existingDuplicate !== null && !resumeUnfinishedDone) {
+    return formatOutcome(existingDuplicate, existingDuplicate.warnings, true)
+  }
   if (isCoordinatorLeadingDone && !hasMention) {
     const posted = await deps.lifecycle.finishFromCoordinatorPost(actor, {
       hasPendingAdds: deps.hasPendingAdds(),
       postMessage: async () => {
-        const entry = await deps.board.append({
-          agent: actor.name,
-          ...postFields,
-        })
-        if (!entry.duplicate) {
+        const entry =
+          existingDuplicate ??
+          (await deps.board.append({
+            agent: actor.name,
+            ...postFields,
+          }))
+        if (!entry.duplicate || resumeUnfinishedDone) {
           applyCoordinatorSuggestPrompt(deps.board, actor, suggestedPrompt, entry.seq, {
             clearWhenMissing: true,
           })
@@ -107,28 +124,14 @@ export async function executeBoardPost(
         return entry
       },
     })
-    return {
-      ok: true,
-      ...(posted.duplicate ? { duplicate: true as const } : {}),
-      seq: posted.seq,
-      warnings: [...posted.warnings],
-      head: deps.board.head,
-      delivery_seq: posted.seq,
-    }
+    return formatOutcome(posted, posted.warnings, resumeUnfinishedDone || posted.duplicate)
   }
   const posted = await deps.board.append({
     agent: actor.name,
     ...postFields,
   })
   if (posted.duplicate) {
-    return {
-      ok: true,
-      duplicate: true,
-      seq: posted.seq,
-      warnings: [...posted.warnings],
-      head: deps.board.head,
-      delivery_seq: posted.seq,
-    }
+    return formatOutcome(posted, posted.warnings, true)
   }
   deps.onBoardProgress?.()
   const extraWarnings: string[] = []

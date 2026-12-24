@@ -150,6 +150,25 @@ export function buildTaskSubmission(
   return { submission, task }
 }
 
+const EVIDENCE_PIN_KEYS = ['revision', 'generation_id', 'content_sha256', 'file_identity'] as const
+
+function evidenceRefsMatch(
+  prior: readonly TaskEvidenceRef[],
+  incoming: readonly TaskEvidenceRef[],
+): boolean {
+  return (
+    prior.length === incoming.length &&
+    incoming.every((ref, i) => {
+      const p = prior[i]!
+      return (
+        (['artifact_id', 'seq', 'label'] as const).every(
+          (k) => (ref[k] ?? null) === (p[k] ?? null),
+        ) && EVIDENCE_PIN_KEYS.every((k) => ref[k] === undefined || ref[k] === p[k])
+      )
+    })
+  )
+}
+
 export function findDuplicateVerdict(
   state: TaskBoardSnapshot,
   actor: string,
@@ -157,6 +176,8 @@ export function findDuplicateVerdict(
     readonly task_id: string
     readonly submission_id: string
     readonly decision: VerdictDecision
+    readonly reason: string
+    readonly evidence: readonly TaskEvidenceRef[]
     readonly request_id?: string | undefined
   },
 ): TaskVerdict | null {
@@ -165,10 +186,14 @@ export function findDuplicateVerdict(
     (v) => v.reviewer_id === actor && v.request_id === input.request_id,
   )
   if (prior === undefined) return null
+  const sub = state.submissions.find((s) => s.id === input.submission_id)
+  const expectedEvidence = input.evidence.length > 0 ? input.evidence : (sub?.evidence ?? [])
   if (
     prior.task_id !== input.task_id ||
     prior.submission_id !== input.submission_id ||
-    prior.decision !== input.decision
+    prior.decision !== input.decision ||
+    prior.reason.trim() !== input.reason.trim() ||
+    !evidenceRefsMatch(prior.evidence, expectedEvidence)
   ) {
     throw new Error(`verdict request_id ${JSON.stringify(input.request_id)} conflict`)
   }

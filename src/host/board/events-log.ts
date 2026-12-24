@@ -121,18 +121,10 @@ export class BoardEventsLog {
       if (firstAfter >= 0) endIdx = firstAfter
     }
     let startIdx = 0
-    if (options.includeCheckpoint && after > 0) {
+    if (options.includeCheckpoint && (after > 0 || options.beforeBoardSeq !== undefined)) {
       for (let i = endIdx - 1; i >= 0; i -= 1) {
         const rec = this.records[i]!
-        if (rec.event_seq <= after && rec.checkpoint !== undefined) {
-          startIdx = i
-          break
-        }
-      }
-    } else if (options.includeCheckpoint && options.beforeBoardSeq !== undefined) {
-      for (let i = endIdx - 1; i >= 0; i -= 1) {
-        const rec = this.records[i]!
-        if (rec.checkpoint !== undefined) {
+        if ((after === 0 || rec.event_seq <= after) && rec.checkpoint !== undefined) {
           startIdx = i
           break
         }

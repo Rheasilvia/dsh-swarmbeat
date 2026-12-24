@@ -94,6 +94,7 @@ export async function stopMembersOnFinish(
         continue
       try {
         await adapter.stopMember(entry)
+        if (board.isClosed) return
         board.transitionMember(entry.name, {
           type: 'stop',
           waitSince: doneSeq,
@@ -116,9 +117,9 @@ export async function stopMembersOnFinish(
 export interface FinishRoundDeps {
   readonly board: Board
   readonly adapter: SwarmAgentAdapter
-  readonly clearRecoveryNotices: (() => void) | undefined
+  readonly clearRecoveryNotices?: (() => void) | undefined
   readonly stopAllMonitorTimers: () => void
-  readonly onSwarmFinished: (() => void) | undefined
+  readonly onSwarmFinished?: (() => void) | undefined
   readonly emitStateChanged: () => void
 }
 
@@ -128,6 +129,7 @@ export async function finishRound(
   postMessage: () => Promise<AppendPostResult>,
 ): Promise<AppendPostResult> {
   const posted = await postMessage()
+  deps.board.assertWritable()
   deps.board.setFinished(true)
   deps.clearRecoveryNotices?.()
   deps.board.transitionMember(coordinator.name, {
@@ -188,9 +190,9 @@ export interface ReopenRoundDeps {
   readonly board: Board
   readonly adapter: SwarmAgentAdapter
   readonly ensureCoordinator: (options: { readonly model?: string }) => SwarmMemberRecord
-  readonly clearRecoveryNotices: (() => void) | undefined
+  readonly clearRecoveryNotices?: (() => void) | undefined
   readonly resumeLiveMonitorTimers: () => void
-  readonly onActivated: (() => void) | undefined
+  readonly onActivated?: (() => void) | undefined
   readonly emitStateChanged: () => void
 }
 

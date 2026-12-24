@@ -48,6 +48,7 @@ export class BoardRoster {
   private stallAlertValue: SwarmStallAlert | null
   private monitorStatusNoteValue: string | null
   private readonly onChange: () => void
+  private readonly assertWritable: (() => void) | undefined
 
   constructor(options: BoardRosterOptions) {
     this.swarmId = options.swarmId
@@ -55,6 +56,7 @@ export class BoardRoster {
     this.membersFile = options.membersFile
     this.runtimeFile = options.runtimeFile
     this.onChange = options.onChange
+    this.assertWritable = options.assertWritable
 
     const metadata = loadValidatedBoardMetadata({
       dir: dirname(options.membersFile),
@@ -98,39 +100,33 @@ export class BoardRoster {
     }
   }
 
-  get title(): string {
+  get title() {
     return this.titleValue
   }
-
-  get finished(): boolean {
+  get finished() {
     return this.finishedFlag
   }
-
-  get promptSuggestion(): SwarmPromptSuggestionView | null {
+  get promptSuggestion() {
     return this.promptSuggestionValue
   }
-
-  get monitorMode(): SwarmMonitorMode | undefined {
+  get monitorMode() {
     return this.monitorModeValue
   }
-
-  get monitorModeExplicit(): boolean {
+  get monitorModeExplicit() {
     return this.monitorModeExplicitFlag
   }
-
-  get monitorThresholdMs(): number | undefined {
+  get monitorThresholdMs() {
     return this.monitorThresholdMsValue
   }
-
-  get stallAlert(): SwarmStallAlert | null {
+  get stallAlert() {
     return this.stallAlertValue
   }
-
-  get monitorStatusNote(): string | null {
+  get monitorStatusNote() {
     return this.monitorStatusNoteValue
   }
 
   setMonitorConfig(mode: SwarmMonitorMode, thresholdMs?: number): void {
+    this.assertWritable?.()
     this.monitorModeValue = mode
     this.monitorModeExplicitFlag = true
     if (thresholdMs !== undefined) this.monitorThresholdMsValue = thresholdMs
@@ -142,6 +138,7 @@ export class BoardRoster {
     const prevKey = this.stallAlertValue?.incident_key ?? null
     const nextKey = alert?.incident_key ?? null
     if (prevKey === nextKey && this.stallAlertValue?.reason === alert?.reason) return
+    if (options.persist !== false) this.assertWritable?.()
     this.stallAlertValue = alert
     if (options.persist !== false) this.persistRuntime()
     this.onChange()
@@ -154,18 +151,21 @@ export class BoardRoster {
   }
 
   setTitle(title: string): void {
+    this.assertWritable?.()
     this.titleValue = title.slice(0, SWARM_TITLE_MAX_CHARS)
     this.persistMembers()
     this.onChange()
   }
 
   setFinished(finished = true): void {
+    this.assertWritable?.()
     this.finishedFlag = finished
     this.persistRuntime()
     this.onChange()
   }
 
   setPromptSuggestion(suggestion: SwarmPromptSuggestionView | null): void {
+    this.assertWritable?.()
     this.promptSuggestionValue =
       suggestion === null ? null : SwarmPromptSuggestionViewSchema.parse(suggestion)
     this.persistRuntime()
@@ -173,6 +173,7 @@ export class BoardRoster {
   }
 
   private persistMembers(): void {
+    this.assertWritable?.()
     const members: Record<string, NativeMemberRecord> = {}
     for (const [name, member] of this.membersMap.entries()) {
       members[name] = pickNativeMember(member)
@@ -185,6 +186,7 @@ export class BoardRoster {
   }
 
   private persistRuntime(): void {
+    this.assertWritable?.()
     writeJsonAtomic(
       this.runtimeFile,
       buildRuntimeStatePayload({

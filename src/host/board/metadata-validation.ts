@@ -23,63 +23,50 @@ const STATUS_SET = new Set<string>([
   'failed',
 ])
 
+const PUBLIC_ROLE_SET = new Set<string>([
+  'coordinator',
+  'worker',
+  'verifier',
+  'monitor',
+  'narrator',
+])
+const MONITOR_MODE_SET = new Set<string>(['off', 'passive', 'active'])
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function isValidRoleValue(value: unknown): boolean {
-  return value === undefined || value === 'verifier' || isSwarmMemberRole(value)
+function checkOpt(
+  obj: Record<string, unknown>,
+  keys: readonly string[],
+  pred: (v: unknown) => boolean,
+): boolean {
+  return keys.every((k) => obj[k] === undefined || pred(obj[k]))
 }
+
+const isStr = (v: unknown) => typeof v === 'string'
+const isBool = (v: unknown) => typeof v === 'boolean'
+const isOptNullStr = (v: unknown) => v === null || isStr(v)
+const isFinNum = (v: unknown) => typeof v === 'number' && Number.isFinite(v)
+const inSet = (set: ReadonlySet<string>) => (v: unknown) => isStr(v) && set.has(v)
 
 function isValidNativeMemberEntry(value: unknown): value is NativeMemberRecord {
   if (!isPlainObject(value)) return false
-  if (!isValidRoleValue(value['role'])) return false
-  if (
-    value['conversation_id'] !== undefined &&
-    value['conversation_id'] !== null &&
-    typeof value['conversation_id'] !== 'string'
-  ) {
-    return false
-  }
-  if (value['killed'] !== undefined && typeof value['killed'] !== 'boolean') return false
-  if (value['model'] !== undefined && typeof value['model'] !== 'string') return false
-  if (
-    value['added_by'] !== undefined &&
-    value['added_by'] !== null &&
-    typeof value['added_by'] !== 'string'
-  ) {
-    return false
-  }
-  if (
-    value['channels'] !== undefined &&
-    (!Array.isArray(value['channels']) || !value['channels'].every((c) => typeof c === 'string'))
-  ) {
-    return false
-  }
-  if (
-    value['wake_mode'] !== undefined &&
-    (typeof value['wake_mode'] !== 'string' || !WAKE_SET.has(value['wake_mode']))
-  ) {
-    return false
-  }
-  if (
-    value['phase'] !== undefined &&
-    (typeof value['phase'] !== 'string' || !PHASE_SET.has(value['phase']))
-  ) {
-    return false
-  }
-  for (const numKey of [
-    'wait_since',
-    'last_read_seq',
-    'last_nudged_seq',
-    'last_park_blocked_seq',
-  ] as const) {
-    const entry = value[numKey]
-    if (entry !== undefined && (typeof entry !== 'number' || !Number.isFinite(entry))) {
-      return false
-    }
-  }
-  return true
+  const role = value['role']
+  if (role !== undefined && role !== 'verifier' && !isSwarmMemberRole(role)) return false
+  return (
+    checkOpt(value, ['conversation_id', 'added_by'], isOptNullStr) &&
+    checkOpt(value, ['killed'], isBool) &&
+    checkOpt(value, ['model'], isStr) &&
+    checkOpt(value, ['channels'], (v) => Array.isArray(v) && v.every(isStr)) &&
+    checkOpt(value, ['wake_mode'], inSet(WAKE_SET)) &&
+    checkOpt(value, ['phase'], inSet(PHASE_SET)) &&
+    checkOpt(
+      value,
+      ['wait_since', 'last_read_seq', 'last_nudged_seq', 'last_park_blocked_seq'],
+      isFinNum,
+    )
+  )
 }
 
 function isValidRuntimeMemberEntry(
@@ -87,52 +74,24 @@ function isValidRuntimeMemberEntry(
   requireV2: boolean,
 ): value is RuntimeMemberRecord {
   if (!isPlainObject(value)) return false
-  if (
-    value['status'] !== undefined &&
-    (typeof value['status'] !== 'string' || !STATUS_SET.has(value['status']))
-  ) {
-    return false
-  }
-  for (const boolKey of [
-    'paused',
-    'finished',
-    'boardToolsUnlocked',
-    'board_tools_unlock_pending',
-    'retired',
-  ] as const) {
-    const entry = value[boolKey]
-    if (entry !== undefined && typeof entry !== 'boolean') return false
-  }
-  if (value['duty'] !== undefined && value['duty'] !== 'verifier') return false
-  if (
-    value['confinement'] !== undefined &&
-    value['confinement'] !== 'verified' &&
-    value['confinement'] !== 'unverified'
-  ) {
-    return false
-  }
-  if (requireV2 && value['public_role'] !== undefined) {
-    const pr = value['public_role']
-    if (
-      pr !== 'coordinator' &&
-      pr !== 'worker' &&
-      pr !== 'verifier' &&
-      pr !== 'monitor' &&
-      pr !== 'narrator'
-    ) {
-      return false
-    }
-  }
-  return true
+  return (
+    checkOpt(value, ['status'], inSet(STATUS_SET)) &&
+    checkOpt(
+      value,
+      ['paused', 'finished', 'boardToolsUnlocked', 'board_tools_unlock_pending', 'retired'],
+      isBool,
+    ) &&
+    checkOpt(value, ['duty'], (v) => v === 'verifier') &&
+    checkOpt(value, ['confinement'], (v) => v === 'verified' || v === 'unverified') &&
+    (!requireV2 || checkOpt(value, ['public_role'], inSet(PUBLIC_ROLE_SET)))
+  )
 }
 
 export function validateMembersFileShape(raw: unknown): NativeMembersFile | null {
-  if (!isPlainObject(raw)) return null
-  if (raw['title'] !== undefined && typeof raw['title'] !== 'string') return null
+  if (!isPlainObject(raw) || !checkOpt(raw, ['title'], isStr)) return null
   const members = raw['members']
-  if (!isPlainObject(members)) return null
-  for (const entry of Object.values(members)) {
-    if (!isValidNativeMemberEntry(entry)) return null
+  if (!isPlainObject(members) || !Object.values(members).every(isValidNativeMemberEntry)) {
+    return null
   }
   return {
     title: typeof raw['title'] === 'string' ? raw['title'] : '',
@@ -141,41 +100,25 @@ export function validateMembersFileShape(raw: unknown): NativeMembersFile | null
 }
 
 export function validateRuntimeFileShape(raw: unknown): RuntimeStateFile | null {
-  if (!isPlainObject(raw)) return null
-  if (raw['finished'] !== undefined && typeof raw['finished'] !== 'boolean') return null
-  if (raw['created_at'] !== undefined && typeof raw['created_at'] !== 'string') return null
-  if (raw['swarm_id'] !== undefined && typeof raw['swarm_id'] !== 'string') return null
-  if (raw['format_version'] !== undefined) {
-    const fv = raw['format_version']
-    if (typeof fv !== 'number' || !Number.isInteger(fv) || fv < 1) return null
-  }
   if (
-    raw['monitor_mode'] !== undefined &&
-    raw['monitor_mode'] !== 'off' &&
-    raw['monitor_mode'] !== 'passive' &&
-    raw['monitor_mode'] !== 'active'
-  ) {
-    return null
-  }
-  if (
-    raw['monitor_mode_explicit'] !== undefined &&
-    typeof raw['monitor_mode_explicit'] !== 'boolean'
-  ) {
-    return null
-  }
-  if (
-    raw['monitor_threshold_ms'] !== undefined &&
-    (typeof raw['monitor_threshold_ms'] !== 'number' ||
-      !Number.isFinite(raw['monitor_threshold_ms']) ||
-      raw['monitor_threshold_ms'] <= 0)
+    !isPlainObject(raw) ||
+    !checkOpt(raw, ['finished', 'monitor_mode_explicit'], isBool) ||
+    !checkOpt(raw, ['created_at', 'swarm_id'], isStr) ||
+    !checkOpt(
+      raw,
+      ['format_version'],
+      (v) => typeof v === 'number' && Number.isInteger(v) && v >= 1,
+    ) ||
+    !checkOpt(raw, ['monitor_mode'], inSet(MONITOR_MODE_SET)) ||
+    !checkOpt(raw, ['monitor_threshold_ms'], (v) => isFinNum(v) && (v as number) > 0)
   ) {
     return null
   }
   const members = raw['members']
   if (!isPlainObject(members)) return null
   const requireV2 = typeof raw['format_version'] === 'number' && raw['format_version'] >= 2
-  for (const entry of Object.values(members)) {
-    if (!isValidRuntimeMemberEntry(entry, requireV2)) return null
+  if (!Object.values(members).every((entry) => isValidRuntimeMemberEntry(entry, requireV2))) {
+    return null
   }
   return raw as unknown as RuntimeStateFile
 }

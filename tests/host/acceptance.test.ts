@@ -946,4 +946,213 @@ describe('Ticket 09 independent Verifier acceptance and Stage generationId', () 
       swarm.close()
     }
   })
+
+  it('rejects localhost-only approval while allowing localhost preview paired with durable evidence (D02/D17)', async () => {
+    const { swarm, dir, root } = makeHarness('swarmbeat-d02-')
+    try {
+      await swarm.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'author',
+        role: 'worker',
+        brief: 'Author worker',
+      })
+      await swarm.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'rev',
+        role: 'verifier',
+        brief: 'Verifier',
+      })
+      swarm.board.updateMemberMetadata('rev', { confinement: 'verified' })
+      await callTask(swarm, 'coordinator', 'create_thread', { id: 'th', title: 'UI' })
+      await callTask(swarm, 'coordinator', 'create', {
+        id: 't-local',
+        thread_id: 'th',
+        title: 'Preview only',
+        owner: 'author',
+        reviewer_id: 'rev',
+        review_policy: 'independent',
+      })
+
+      const preview = swarm.board.upsertStageArtifact({
+        member: 'author',
+        workspaceMode: 'inherit',
+        dedupeKey: 'url:http://localhost:4321/',
+        target: 'http://localhost:4321/',
+        kind: 'localhost',
+        title: 'Live Preview',
+      }).artifact
+
+      const subOnlyPreview = (await callTask(swarm, 'author', 'submit', {
+        task_id: 't-local',
+        evidence: [
+          {
+            artifact_id: preview.id,
+            revision: preview.revision,
+            generation_id: preview.generationId,
+          },
+        ],
+      })) as { submission: { id: string }; task: { revision: number; assignment_version: number } }
+
+      await expect(
+        callTask(swarm, 'rev', 'verdict', {
+          task_id: 't-local',
+          submission_id: subOnlyPreview.submission.id,
+          expected_revision: subOnlyPreview.task.revision,
+          assignment_version: subOnlyPreview.task.assignment_version,
+          decision: 'accepted',
+          reason: 'preview looked fine',
+        }),
+      ).rejects.toThrow(/durable|localhost/i)
+      expect(swarm.board.tasks.getTask('t-local')?.state).toBe('review')
+      expect(swarm.board.tasksSnapshot().verdicts).toHaveLength(0)
+
+      const proofPost = await swarm.board.append({
+        agent: 'author',
+        text: 'durable verification transcript',
+      })
+      const subWithDurable = (await callTask(swarm, 'author', 'submit', {
+        task_id: 't-local',
+        evidence: [
+          {
+            artifact_id: preview.id,
+            revision: preview.revision,
+            generation_id: preview.generationId,
+          },
+          { seq: proofPost.seq },
+        ],
+      })) as { submission: { id: string }; task: { revision: number; assignment_version: number } }
+      await callTask(swarm, 'rev', 'verdict', {
+        task_id: 't-local',
+        submission_id: subWithDurable.submission.id,
+        expected_revision: subWithDurable.task.revision,
+        assignment_version: subWithDurable.task.assignment_version,
+        decision: 'accepted',
+        reason: 'preview + durable board post verified',
+      })
+      expect(swarm.board.tasks.getTask('t-local')?.state).toBe('done')
+      expect(swarm.board.tasks.getTask('t-local')?.accepted_submission_id).toBe(
+        subWithDurable.submission.id,
+      )
+      swarm.close()
+
+      const remount = new Board({
+        dir,
+        swarmId: 'accept-test',
+        workspaceRoot: root,
+        readOnly: true,
+      })
+      try {
+        expect(remount.tasks.getTask('t-local')?.state).toBe('done')
+        expect(remount.tasks.getTask('t-local')?.accepted_submission_id).toBe(
+          subWithDurable.submission.id,
+        )
+      } finally {
+        remount.close()
+      }
+    } finally {
+      swarm.close()
+    }
+  })
+
+  it('treats same verdict request_id with mutated reason or evidence as a conflict (D10)', async () => {
+    const { swarm } = makeHarness('swarmbeat-d10-')
+    try {
+      await swarm.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'author',
+        role: 'worker',
+        brief: 'Author worker',
+      })
+      await swarm.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'rev',
+        role: 'verifier',
+        brief: 'Verifier',
+      })
+      swarm.board.updateMemberMetadata('rev', { confinement: 'verified' })
+      await callTask(swarm, 'coordinator', 'create_thread', { id: 'th', title: 'Core' })
+      await callTask(swarm, 'coordinator', 'create', {
+        id: 't1',
+        thread_id: 'th',
+        title: 'Task',
+        owner: 'author',
+        reviewer_id: 'rev',
+        review_policy: 'independent',
+      })
+
+      const p1 = await swarm.board.append({ agent: 'author', text: 'evidence 1' })
+      const p2 = await swarm.board.append({ agent: 'author', text: 'evidence 2' })
+      const sub = (await callTask(swarm, 'author', 'submit', {
+        task_id: 't1',
+        evidence: [{ seq: p1.seq }],
+      })) as { submission: { id: string }; task: { revision: number; assignment_version: number } }
+
+      const first = (await callTask(swarm, 'rev', 'verdict', {
+        task_id: 't1',
+        submission_id: sub.submission.id,
+        expected_revision: sub.task.revision,
+        assignment_version: sub.task.assignment_version,
+        decision: 'accepted',
+        reason: 'original reason',
+        evidence: [{ seq: p1.seq }],
+        request_id: 'vrd-d10',
+      })) as { ok: true; duplicate?: boolean }
+      expect(first.ok).toBe(true)
+
+      const exactRetry = (await callTask(swarm, 'rev', 'verdict', {
+        task_id: 't1',
+        submission_id: sub.submission.id,
+        expected_revision: sub.task.revision,
+        assignment_version: sub.task.assignment_version,
+        decision: 'accepted',
+        reason: 'original reason',
+        evidence: [{ seq: p1.seq }],
+        request_id: 'vrd-d10',
+      })) as { ok: true; duplicate?: boolean }
+      expect(exactRetry.duplicate).toBe(true)
+
+      await expect(
+        callTask(swarm, 'rev', 'verdict', {
+          task_id: 't1',
+          submission_id: sub.submission.id,
+          expected_revision: sub.task.revision,
+          assignment_version: sub.task.assignment_version,
+          decision: 'accepted',
+          reason: 'mutated reason only',
+          evidence: [{ seq: p1.seq }],
+          request_id: 'vrd-d10',
+        }),
+      ).rejects.toThrow(/conflict/i)
+
+      await expect(
+        callTask(swarm, 'rev', 'verdict', {
+          task_id: 't1',
+          submission_id: sub.submission.id,
+          expected_revision: sub.task.revision,
+          assignment_version: sub.task.assignment_version,
+          decision: 'accepted',
+          reason: 'original reason',
+          evidence: [{ seq: p2.seq }],
+          request_id: 'vrd-d10',
+        }),
+      ).rejects.toThrow(/conflict/i)
+
+      await expect(
+        callTask(swarm, 'rev', 'verdict', {
+          task_id: 't1',
+          submission_id: sub.submission.id,
+          expected_revision: sub.task.revision,
+          assignment_version: sub.task.assignment_version,
+          decision: 'accepted',
+          reason: 'original reason',
+          evidence: [{ seq: 9999 }],
+          request_id: 'vrd-d10',
+        }),
+      ).rejects.toThrow(/conflict/i)
+
+      expect(swarm.board.tasksSnapshot().verdicts).toHaveLength(1)
+    } finally {
+      swarm.close()
+    }
+  })
 })

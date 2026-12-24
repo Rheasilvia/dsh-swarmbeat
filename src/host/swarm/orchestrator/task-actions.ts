@@ -60,6 +60,14 @@ function requireTaskMember(board: Board, rawName: string): SwarmMemberRecord {
   return member
 }
 
+function requireLiveTaskActor(board: Board, actorName: string): SwarmMemberRecord {
+  const member = requireTaskMember(board, actorName)
+  if (member.manual_pause != null) {
+    throw new Error(`member ${JSON.stringify(member.name)} is manually paused`)
+  }
+  return member
+}
+
 function resolveReviewerName(
   board: Board,
   rawName: string | null | undefined,
@@ -100,9 +108,10 @@ export async function executeTaskAction(
     patch: Parameters<Board['tasks']['updateTask']>[1],
     event?: Parameters<Board['tasks']['updateTask']>[2],
   ) =>
-    runTaskSerialized(board, taskId, async () =>
-      commit({ task: board.tasks.updateTask(actor.name, patch, event) }),
-    )
+    runTaskSerialized(board, taskId, async () => {
+      const liveActor = requireLiveTaskActor(board, actor.name)
+      return commit({ task: board.tasks.updateTask(liveActor.name, patch, event) })
+    })
   const revField = { expected_revision: z.number().int().min(1).optional() }
   const idStr = z.string().min(1)
   const titleStr = z.string().trim().min(1)
@@ -185,7 +194,7 @@ export async function executeTaskAction(
     }
     case 'assign': {
       requireCoordinator(actor, op)
-      return executeAssignTask(deps, actor, payload, requireTaskMember)
+      return executeAssignTask(deps, actor, payload, requireTaskMember, requireLiveTaskActor)
     }
     case 'assign_reviewer': {
       requireCoordinator(actor, op)
@@ -193,12 +202,13 @@ export async function executeTaskAction(
         .object({ task_id: idStr, reviewer_id: idStr.nullable(), ...revField })
         .parse(payload)
       return runTaskSerialized(board, parsed.task_id, async () => {
+        const liveActor = requireLiveTaskActor(board, actor.name)
         const current = board.tasks.getTask(parsed.task_id)
         if (current === null) throw new Error(`task ${JSON.stringify(parsed.task_id)} not found`)
         const reviewerName = resolveReviewerName(board, parsed.reviewer_id, current.owner)
         return commit({
           task: board.tasks.updateTask(
-            actor.name,
+            liveActor.name,
             {
               task_id: current.id,
               ...(parsed.expected_revision !== undefined
@@ -240,21 +250,31 @@ export async function executeTaskAction(
         })
         .parse(payload)
       return runTaskSerialized(board, parsed.task_id, async () => {
+        const liveActor = requireLiveTaskActor(board, actor.name)
+        const liveRole = resolvePublicRole(liveActor)
         const current = board.tasks.getTask(parsed.task_id)
         if (current === null) throw new Error(`task ${JSON.stringify(parsed.task_id)} not found`)
-        if (actorRole === 'verifier') throw new Error('verifier cannot update task')
-        if (actorRole === 'worker' && current.owner !== actor.name) {
+        if (liveRole === 'verifier') throw new Error('verifier cannot update task')
+        if (liveRole === 'worker' && current.owner !== liveActor.name) {
           throw new Error(
             `only owner @${current.owner ?? 'none'} or coordinator can update ${current.id}`,
           )
         }
         if (
-          actorRole !== 'coordinator' &&
+          liveRole !== 'coordinator' &&
           (parsed.review_policy !== undefined || parsed.acceptance !== undefined)
         ) {
           throw new Error('only coordinator can change acceptance or review_policy')
         }
-        return commit({ task: board.tasks.updateTask(actor.name, parsed) })
+        if (
+          liveRole !== 'coordinator' &&
+          current.state === 'done' &&
+          parsed.state !== undefined &&
+          parsed.state !== 'done'
+        ) {
+          throw new Error('only coordinator can reopen a done task')
+        }
+        return commit({ task: board.tasks.updateTask(liveActor.name, parsed) })
       })
     }
     case 'submit':
@@ -262,7 +282,7 @@ export async function executeTaskAction(
       const taskId = typeof payload['task_id'] === 'string' ? payload['task_id'] : ''
       const fn = op === 'submit' ? executeSubmitTask : executeVerdictTask
       return runTaskSerialized(board, taskId, async () => {
-        const liveActor = requireTaskMember(board, actor.name)
+        const liveActor = requireLiveTaskActor(board, actor.name)
         return fn(deps, liveActor, payload)
       })
     }

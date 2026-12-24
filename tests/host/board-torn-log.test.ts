@@ -284,4 +284,106 @@ describe('Ticket 02 torn message log recovery', () => {
       reopenedHealthy.close()
     }
   })
+
+  it('blocks subscribe, unsubscribe, archive, and createChannel when legacy channel history is uncertain (D04)', async () => {
+    const dir = makeTempDir()
+    const first = createFixture(dir)
+    await first.createChannel({ name: 'backend', by: 'coordinator', topic: 'API' })
+    await first.subscribe({ name: 'alpha', channel: 'backend', by: 'coordinator' })
+    await first.archiveChannel({ name: 'backend', by: 'coordinator' })
+    const lost = first.head
+    first.close()
+
+    const boardPath = join(dir, 'board.jsonl')
+    const lines = readFileSync(boardPath, 'utf8').split('\n')
+    writeFileSync(
+      boardPath,
+      lines
+        .filter((line) => !line || (JSON.parse(line) as { seq: number }).seq !== lost)
+        .join('\n'),
+      'utf8',
+    )
+    writeFileSync(join(dir, 'seq-floor.json'), JSON.stringify({ floor: lost }), 'utf8')
+
+    const reopened = new Board({ dir, swarmId: 'torn', workspaceRoot: dir })
+    try {
+      expect(reopened.logDiagnostics.channelHistoryUncertain).toBe(true)
+      await expect(
+        reopened.subscribe({ name: 'alpha', channel: 'backend', by: 'coordinator' }),
+      ).rejects.toThrow(/uncertain|channel/i)
+      await expect(
+        reopened.unsubscribe({ name: 'alpha', channel: 'backend', by: 'coordinator' }),
+      ).rejects.toThrow(/uncertain|channel/i)
+      await expect(reopened.archiveChannel({ name: 'backend', by: 'coordinator' })).rejects.toThrow(
+        /uncertain|channel/i,
+      )
+      await expect(
+        reopened.createChannel({ name: 'ops', by: 'coordinator', topic: 'blocked' }),
+      ).rejects.toThrow(/uncertain|channel/i)
+      const direct = await reopened.append({
+        agent: 'coordinator',
+        channel: 'main',
+        text: '@alpha direct post ok',
+      })
+      expect(direct.seq).toBeGreaterThan(lost)
+    } finally {
+      reopened.close()
+    }
+  })
+
+  it('keeps legitimate legacy main-only reservations healthy after creating a new channel and remounting (D05)', async () => {
+    const dirA = makeTempDir()
+    const firstA = createFixture(dirA)
+    await firstA.append({ agent: 'coordinator', text: 'p1' })
+    await firstA.append({ agent: 'coordinator', text: 'p2' })
+    await firstA.append({ agent: 'coordinator', text: 'p3' })
+    const reserved = firstA.head + 1
+    firstA.close()
+    writeFileSync(join(dirA, 'seq-floor.json'), JSON.stringify({ floor: reserved }), 'utf8')
+
+    const secondA = new Board({ dir: dirA, swarmId: 'torn', workspaceRoot: dirA })
+    try {
+      const p5 = await secondA.append({ agent: 'coordinator', text: 'after reservation' })
+      expect(p5.seq).toBe(reserved + 1)
+      await secondA.createChannel({ name: 'fresh', by: 'coordinator', topic: 'New channel' })
+      expect(secondA.logDiagnostics.channelHistoryUncertain).toBe(false)
+      expect(secondA.logDiagnostics.missingSeqs).toEqual([])
+      const p7 = await secondA.append({ agent: 'coordinator', channel: 'fresh', text: 'in fresh' })
+      expect(p7.seq).toBeGreaterThan(p5.seq)
+    } finally {
+      secondA.close()
+    }
+
+    const thirdA = new Board({ dir: dirA, swarmId: 'torn', workspaceRoot: dirA })
+    try {
+      expect(thirdA.logDiagnostics.channelHistoryUncertain).toBe(false)
+      expect(thirdA.logDiagnostics.missingSeqs).toEqual([])
+      const p8 = await thirdA.append({ agent: 'coordinator', channel: 'fresh', text: 'remount ok' })
+      expect(p8.seq).toBeGreaterThan(0)
+    } finally {
+      thirdA.close()
+    }
+
+    const dirB = makeTempDir()
+    const firstB = createFixture(dirB)
+    await firstB.append({ agent: 'coordinator', text: 'm1' })
+    const reservedB = firstB.head + 1
+    firstB.close()
+    writeFileSync(join(dirB, 'seq-floor.json'), JSON.stringify({ floor: reservedB }), 'utf8')
+
+    const secondB = new Board({ dir: dirB, swarmId: 'torn', workspaceRoot: dirB })
+    try {
+      await secondB.createChannel({ name: 'fresh', by: 'coordinator', topic: 'First write' })
+      expect(secondB.logDiagnostics.channelHistoryUncertain).toBe(false)
+      expect(secondB.logDiagnostics.missingSeqs).toEqual([])
+      const postB = await secondB.append({
+        agent: 'coordinator',
+        channel: 'fresh',
+        text: 'channel first ok',
+      })
+      expect(postB.seq).toBeGreaterThan(reservedB)
+    } finally {
+      secondB.close()
+    }
+  })
 })

@@ -27,7 +27,17 @@ import {
 } from './types.ts'
 import { homeChannelOfMember, listChannelInfos } from './channels.ts'
 import { lastPostOfMember } from './log.ts'
+import { findRoundStartSeq } from './posting.ts'
 import { decorateBoardMessage, messageConcernsMember } from './queries.ts'
+import { copyDefined } from './roster-hydration.ts'
+
+const MEMBER_VIEW_OPTIONAL_KEYS = [
+  'dsh_session_id',
+  'duty',
+  'public_role',
+  'confinement',
+  'legacy_role_origin',
+] as const
 
 function countUnreadForMember(
   state: BoardReadView,
@@ -109,11 +119,7 @@ function buildMemberView(
     fork_of: m.fork_of,
     killed: m.killed,
     conversation_id: m.conversation_id,
-    ...(m.dsh_session_id !== undefined ? { dsh_session_id: m.dsh_session_id } : {}),
-    ...(m.duty !== undefined ? { duty: m.duty } : {}),
-    ...(m.public_role !== undefined ? { public_role: m.public_role } : {}),
-    ...(m.confinement !== undefined ? { confinement: m.confinement } : {}),
-    ...(m.legacy_role_origin !== undefined ? { legacy_role_origin: m.legacy_role_origin } : {}),
+    ...copyDefined(m, MEMBER_VIEW_OPTIONAL_KEYS),
     ...(m.retired === true ? { retired: true } : {}),
   }
 }
@@ -219,14 +225,7 @@ export function buildProjectionSummary(state: BoardReadView): SwarmProjectionSna
           preview: summarizePostText(latest.text),
         }
       : null
-  let roundStartSeq = 0
-  for (let index = allPosts.length - 1; index >= 0; index -= 1) {
-    const post = allPosts[index]!
-    if (post.agent.toLowerCase() === 'system' && /^\s*\[reopened\]/i.test(post.text)) {
-      roundStartSeq = post.seq
-      break
-    }
-  }
+  const roundStartSeq = findRoundStartSeq(state.records)
   const decoratedCache = new Map<number, DecoratedBoardMessage>()
   const projectionMembers = [...state.membersMap.values()].map((m) =>
     buildMemberView(state, m, allPosts, decoratedCache),
