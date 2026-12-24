@@ -9,6 +9,7 @@ import {
   type ParsedMentions,
   type SwarmMemberRecord,
 } from '@shared'
+import { addressText } from './validation.ts'
 import { fitMessages, fitMessagesNewest } from './fs-store.ts'
 import {
   postsFromMessages,
@@ -17,6 +18,9 @@ import {
   type ReadBoardResult,
 } from './types.ts'
 import { channelsForMemberAt, isChannelActiveAt } from './channels.ts'
+import type { BoardReceiptStore } from './receipts.ts'
+import { copyDefined } from './roster-hydration.ts'
+import { matchesBoardSearchFilter, validateReadBoardFilters } from './search.ts'
 
 export function decorateBoardMessage(
   state: BoardReadView,
@@ -24,7 +28,7 @@ export function decorateBoardMessage(
 ): DecoratedBoardMessage {
   const { records, membersMap, channelsMap } = state
   const seq = Number(msg.seq) || 0
-  const parsed = parseMentions(msg.text, {
+  const parsed = parseMentions(addressText(msg), {
     roster: [...membersMap.keys()],
     channels: channelsMap.keys(),
     acceptUnknownChannels: true,
@@ -49,6 +53,7 @@ export function decorateBoardMessage(
       }
     }
   }
+  const recorded = state.getRecordedTargets?.(msg.seq)
   return {
     seq: msg.seq,
     agent: msg.agent,
@@ -63,6 +68,8 @@ export function decorateBoardMessage(
           via_channel: [...viaSet],
         }
       : {}),
+    ...copyDefined(msg, ['kind', 'task_id', 'thread_id']),
+    ...(recorded != null ? { addressed_members: recorded } : {}),
   }
 }
 
@@ -102,7 +109,7 @@ export function visibleMessagesForMember(
       if (subscribed.has('*') || subscribed.has(ch)) return true
       let parsed = parsedCache.get(seq)
       if (parsed === undefined) {
-        parsed = parseMentions(msg.text, {
+        parsed = parseMentions(addressText(msg), {
           roster: memberNames,
           channels: channelsMap.keys(),
           acceptUnknownChannels: true,
@@ -152,22 +159,14 @@ function canAdvanceReadCursor(
   allPosts: readonly BoardPostRecord[],
   returnedSeqs: ReadonlySet<number>,
   tailFromSeq: number,
-  context: {
-    readonly hasSeqs: boolean
-    readonly hasSince: boolean
-    readonly channelView: string
-  },
 ): boolean {
-  if (context.hasSeqs || context.channelView.length > 0 || !context.hasSince) {
-    return false
-  }
   const oldCursor = Number(member.last_read_seq) || 0
   if (tailFromSeq <= oldCursor) {
     return false
   }
   return !allPosts.some(
     (msg) =>
-      msg.seq > oldCursor &&
+      msg.seq > Math.max(oldCursor, state.roundStartSeq ?? 0) &&
       msg.seq <= tailFromSeq &&
       !returnedSeqs.has(msg.seq) &&
       msg.agent !== member.name &&
@@ -183,7 +182,11 @@ function findFirstMissedMention(
   afterCursor: number,
 ): number | null {
   for (const msg of allPosts) {
-    if (msg.seq <= afterCursor || msg.agent === member.name || returnedSeqs.has(msg.seq)) {
+    if (
+      !state.isUnread(msg.seq, member.name, afterCursor) ||
+      msg.agent === member.name ||
+      returnedSeqs.has(msg.seq)
+    ) {
       continue
     }
     if (messageConcernsMember(state, member, msg, { mentionsOnly: true })) {
@@ -218,11 +221,13 @@ export function readMemberBoard(
   memberName: string,
   options: ReadBoardOptions,
   markCursor: (name: string, seq: number) => void,
+  receiptStore?: BoardReceiptStore,
 ): ReadBoardResult {
   const member = state.membersMap.get(memberName.toLowerCase()) ?? null
   if (member === null) {
     throw new Error(`no swarm member named ${JSON.stringify(memberName)}`)
   }
+  const filter = validateReadBoardFilters(options)
   const hasSeqs = Array.isArray(options.seqs)
   const hasSince =
     options.since !== null && options.since !== undefined && Number.isFinite(Number(options.since))
@@ -235,21 +240,40 @@ export function readMemberBoard(
   const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.floor(rawLimit)) : 20
   const maxBytes = options.maxBytes ?? SWARM_DEFAULT_PAGE_BYTES
 
+  const wantedSet = hasSeqs ? new Set((options.seqs ?? []).map(Number)) : null
+  const sinceSeq = hasSince ? Number(options.since) : -1
+  const advance =
+    options.advance !== false && hasSince && !hasSeqs && !filter.active && !channelView
+  let pool = visible
+  if (wantedSet !== null) {
+    pool = pool.filter((msg) => wantedSet.has(msg.seq))
+  }
+  if (filter.active) {
+    pool = pool.filter((msg) => matchesBoardSearchFilter(state, msg, filter, receiptStore))
+  }
+
   let chosen: readonly DecoratedBoardMessage[]
   let mode: 'seqs' | 'oldest' | 'newest'
+  let nextSince: number | undefined
   if (hasSeqs) {
-    const wanted = new Set((options.seqs ?? []).map(Number))
-    chosen = visible.filter((msg) => wanted.has(msg.seq))
+    chosen = pool
     mode = 'seqs'
   } else if (hasSince) {
-    const sinceSeq = Number(options.since)
-    chosen = visible
+    const ordered = pool
       .filter((msg) => msg.seq > sinceSeq)
       .sort((left, right) => left.seq - right.seq)
-      .slice(0, limit)
+    chosen = ordered.slice(0, limit)
+    if (filter.active) {
+      const lastMatched = chosen[chosen.length - 1]
+      if (ordered.length > chosen.length && lastMatched !== undefined) {
+        nextSince = lastMatched.seq
+      } else {
+        nextSince = state.head
+      }
+    }
     mode = 'oldest'
   } else {
-    chosen = visible.slice(-limit)
+    chosen = pool.slice(-limit)
     mode = 'newest'
   }
 
@@ -257,26 +281,41 @@ export function readMemberBoard(
     mode === 'newest' ? fitMessagesNewest(chosen, maxBytes) : fitMessages(chosen, maxBytes)
   const returned = fit.messages
   const lastReturned = returned[returned.length - 1]
-  const tailFromSeq =
-    lastReturned !== undefined ? lastReturned.seq : hasSince ? Number(options.since) || 0 : 0
+  const tailFromSeq = lastReturned?.seq ?? (hasSince ? sinceSeq : 0)
+  if (filter.active && hasSince && fit.trimmed && lastReturned !== undefined) {
+    nextSince = lastReturned.seq
+  }
 
   const allPosts = postsFromMessages(state.records)
   const returnedSeqs = new Set(returned.map((msg) => msg.seq))
   const priorReadSeq = Number(member.last_read_seq) || 0
   let resultingReadSeq = priorReadSeq
+  const firstMissing = state.firstMissingSeq ?? null
+  const safeCursorSeq =
+    firstMissing !== null && tailFromSeq >= firstMissing
+      ? returned.reduce((max, msg) => (msg.seq < firstMissing && msg.seq > max ? msg.seq : max), 0)
+      : tailFromSeq
   if (
-    options.advance !== false &&
+    advance &&
     returned.length > 0 &&
-    canAdvanceReadCursor(state, member, allPosts, returnedSeqs, tailFromSeq, {
-      hasSeqs,
-      hasSince,
-      channelView,
-    })
+    safeCursorSeq > priorReadSeq &&
+    canAdvanceReadCursor(state, member, allPosts, returnedSeqs, safeCursorSeq)
   ) {
-    markCursor(member.name, tailFromSeq)
-    resultingReadSeq = Math.max(priorReadSeq, tailFromSeq)
+    markCursor(member.name, safeCursorSeq)
+    resultingReadSeq = Math.max(priorReadSeq, safeCursorSeq)
   }
 
+  if (advance || (options.acknowledgeMentions && options.advance !== false)) {
+    for (const post of returned) {
+      if (!messageConcernsMember(state, member, post)) continue
+      receiptStore?.acknowledgeRead(
+        post.seq,
+        member.name,
+        resultingReadSeq,
+        options.acknowledgeMentions,
+      )
+    }
+  }
   const cutNote = fit.trimmed
     ? formatCutNote(mode, returned.length, chosen.length, tailFromSeq, channelView)
     : null
@@ -287,14 +326,26 @@ export function readMemberBoard(
       : null
   const notes = [cutNote, missedNote].filter((entry): entry is string => entry !== null)
   const note = notes.length > 0 ? notes.join('\n') : null
+  const targetingIncomplete =
+    filter.active &&
+    filter.member !== null &&
+    filter.direction !== 'authored' &&
+    receiptStore !== undefined &&
+    returned.some((msg) => !receiptStore.hasTargetsFor(msg.seq))
 
   return {
-    messages: returned,
+    messages: targetingIncomplete
+      ? returned.map((msg) =>
+          !receiptStore.hasTargetsFor(msg.seq) ? { ...msg, targeting_incomplete: true } : msg,
+        )
+      : returned,
     head: state.head,
     tail_from_seq: tailFromSeq,
+    ...(nextSince !== undefined ? { next_since: nextSince } : {}),
     trimmed: fit.trimmed,
     cut_note: cutNote,
     missed_note: missedNote,
     note,
+    ...(targetingIncomplete ? { targeting_incomplete: true } : {}),
   }
 }

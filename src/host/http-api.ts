@@ -1,6 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { ConnectionFetchRoute } from '@deepseek-ai/dsh-client-connection'
-import type { Board } from '@host/board'
+import { isBoardStorageError, type Board, type ReadBoardOptions } from '@host/board'
+import type { BoardPostKind, BoardSearchDirection } from '@shared'
 import type { SwarmOrchestrator } from '@host/swarm'
 import { createSwarmSseHub, type SwarmSseHubOptions } from './sse-stream.ts'
 import { serveStageContent } from './stage-content.ts'
@@ -83,9 +84,22 @@ function createReadOnlyRoute(
       if (request.method !== 'GET' && request.method !== 'HEAD') {
         return methodNotAllowedResponse()
       }
-      const { swarmIdParam, board } = resolveRequestedBoard(provider, request)
-      if (board === null) {
-        return notFoundResponse(swarmIdParam, request.method)
+      let board: Board | null
+      try {
+        const resolved = resolveRequestedBoard(provider, request)
+        board = resolved.board
+        if (board === null) {
+          return notFoundResponse(resolved.swarmIdParam, request.method)
+        }
+      } catch (error) {
+        if (isBoardStorageError(error)) {
+          return jsonResponse(
+            { error: error.message, diagnostic: error.diagnostic },
+            request.method,
+            503,
+          )
+        }
+        throw error
       }
       return handleGet(board, request, new URL(request.url))
     },
@@ -112,21 +126,81 @@ export function registerSwarmHttpRoutes(
         jsonResponse(board.projectionSummary(), request.method),
       ),
       createReadOnlyRoute('/api/agy-swarm/messages', provider, (board, request, url) => {
-        const since = parseIntParam(url.searchParams.get('since'))
-        const limit = parseIntParam(url.searchParams.get('limit'))
-        const channel = url.searchParams.get('channel')
-        const page = board.read('coordinator', {
-          since,
+        const sp = url.searchParams
+        const optStr = (k: string) => sp.get(k) || undefined
+        const limit = parseIntParam(sp.get('limit'))
+        const dir = sp.get('direction')
+        const options: ReadBoardOptions = {
+          since: parseIntParam(sp.get('since')),
           ...(limit !== null ? { limit } : {}),
-          ...(channel !== null && channel.length > 0 ? { channel } : {}),
+          ...(optStr('channel') ? { channel: optStr('channel')! } : {}),
+          ...(optStr('member') ? { member: optStr('member')! } : {}),
+          ...(dir === 'authored' || dir === 'addressed' || dir === 'either'
+            ? { direction: dir as BoardSearchDirection }
+            : {}),
+          ...(optStr('kind') ? { kind: optStr('kind') as BoardPostKind } : {}),
+          ...(optStr('task_id') ? { task_id: optStr('task_id')! } : {}),
+          ...(optStr('thread_id') ? { thread_id: optStr('thread_id')! } : {}),
+          ...(optStr('query') ? { query: optStr('query')! } : {}),
           maxBytes: UI_MESSAGES_MAX_BYTES,
           advance: false,
-        })
-        return jsonResponse(page, request.method)
+        }
+        try {
+          const page = board.read('coordinator', options)
+          return jsonResponse(
+            {
+              ...page,
+              ...(board.logDiagnostics.incompleteHistory ? { incomplete_history: true } : {}),
+            },
+            request.method,
+          )
+        } catch (error) {
+          return jsonResponse(
+            { error: error instanceof Error ? error.message : String(error) },
+            request.method,
+            400,
+          )
+        }
+      }),
+      createReadOnlyRoute('/api/agy-swarm/messages/delivery', provider, (board, request, url) => {
+        const seqParam = parseIntParam(url.searchParams.get('seq'))
+        const seqsRaw = url.searchParams.get('seqs')
+        if (seqParam !== null && seqParam > 0) {
+          return jsonResponse(board.deliveryDetail(seqParam), request.method)
+        }
+        if (seqsRaw !== null && seqsRaw.trim().length > 0) {
+          const seqs = seqsRaw
+            .split(',')
+            .map((part) => parseIntParam(part))
+            .filter((n): n is number => n !== null && n > 0)
+            .slice(0, 50)
+          return jsonResponse({ delivery: board.deliveryDetails(seqs) }, request.method)
+        }
+        return jsonResponse(
+          { error: 'seq or seqs query parameter is required' },
+          request.method,
+          400,
+        )
       }),
       createReadOnlyRoute('/api/agy-swarm/graph', provider, (board, request) =>
         jsonResponse(board.graph(), request.method),
       ),
+      createReadOnlyRoute('/api/agy-swarm/tasks', provider, (board, request) =>
+        jsonResponse(board.tasksSnapshot(), request.method),
+      ),
+      createReadOnlyRoute('/api/agy-swarm/history', provider, (board, request, url) => {
+        const afterEventSeq = parseIntParam(url.searchParams.get('afterEventSeq'))
+        const beforeBoardSeq = parseIntParam(url.searchParams.get('beforeBoardSeq'))
+        const limit = parseIntParam(url.searchParams.get('limit'))
+        const includeCheckpoint = url.searchParams.get('checkpoint') === '1'
+        const page = board.events.page({
+          ...(afterEventSeq !== null ? { afterEventSeq } : {}),
+          ...(beforeBoardSeq !== null ? { beforeBoardSeq } : {}),
+          ...(limit !== null ? { limit } : {}),
+          ...(includeCheckpoint ? { includeCheckpoint: true } : {}),
+        })
+        return jsonResponse(page, request.method)
+      }),
       createReadOnlyRoute('/api/agy-swarm/stage', provider, (board, request) =>
         jsonResponse(board.stageSnapshot(), request.method),
       ),

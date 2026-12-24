@@ -11,6 +11,8 @@ export type MemberDisplayState =
   | 'paused'
   | 'stopping'
   | 'unconfirmed'
+  | 'retired'
+  | 'failed'
   | 'done'
 
 const AGENT_COLORS = [
@@ -54,8 +56,17 @@ export function colorScaleForMember(name: string): MemberColorScale {
 }
 
 export function resolveMemberDisplayRole(
-  member: Pick<SwarmMemberView, 'name' | 'role'>,
+  member: Pick<SwarmMemberView, 'name' | 'role'> & {
+    readonly duty?: SwarmMemberView['duty'] | undefined
+    readonly public_role?: SwarmMemberView['public_role'] | undefined
+  },
 ): MemberDisplayRole {
+  if (
+    member.role === 'worker' &&
+    (member.public_role === 'verifier' || member.duty === 'verifier')
+  ) {
+    return 'verifier'
+  }
   if (member.role === 'worker' && isVerifierName(member.name)) {
     return 'verifier'
   }
@@ -64,7 +75,10 @@ export function resolveMemberDisplayRole(
 
 export function resolveBoardAuthorAppearance(
   agent: string,
-  membersByLowerName: ReadonlyMap<string, Pick<SwarmMemberView, 'name' | 'role' | 'killed'>>,
+  membersByLowerName: ReadonlyMap<
+    string,
+    Pick<SwarmMemberView, 'name' | 'role' | 'killed' | 'duty' | 'public_role'>
+  >,
 ): { readonly displayRole: MemberDisplayRole; readonly killed: boolean } {
   const normalized = agent.trim().toLowerCase()
   const member = membersByLowerName.get(normalized)
@@ -88,12 +102,18 @@ export function isHeldOrPausedDisplayState(state: MemberDisplayState): boolean {
 }
 
 export function resolveMemberDisplayState(
-  member: Pick<SwarmMemberView, 'finished' | 'paused' | 'killed' | 'state' | 'pauseState'>,
+  member: Pick<SwarmMemberView, 'finished' | 'paused' | 'killed' | 'state'> & {
+    readonly retired?: SwarmMemberView['retired'] | undefined
+    readonly phase?: SwarmMemberView['phase'] | undefined
+    readonly pauseState?: SwarmMemberView['pauseState'] | undefined
+  },
 ): MemberDisplayState {
   if (member.finished) return 'done'
   if (member.killed) return 'killed'
+  if (member.retired === true) return 'retired'
   if (member.pauseState) return member.pauseState
   if (member.paused) return 'paused'
+  if (member.phase === 'failed') return 'failed'
   return member.state
 }
 

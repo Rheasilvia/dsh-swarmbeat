@@ -13,135 +13,126 @@ export interface StageDiscoveryCoordinatorOptions {
 }
 
 export class StageDiscoveryCoordinator {
-  private readonly board: Board
-  private readonly isClosed: () => boolean
-  private readonly logger: WakeLogger | undefined
-  private readonly watcher: StageWorkspaceWatcher
-  private readonly unsubPost: () => void
-  private readonly unsubStage: () => void
-  private closed = false
+  readonly #opts: StageDiscoveryCoordinatorOptions
+  readonly #watcher: StageWorkspaceWatcher
+  readonly #unsubPost: () => void
+  readonly #unsubStage: () => void
+  #closed = false
 
   constructor(options: StageDiscoveryCoordinatorOptions) {
-    this.board = options.board
-    this.isClosed = options.isClosed
-    this.logger = options.logger
-    this.watcher = new StageWorkspaceWatcher({
+    this.#opts = options
+    this.#watcher = new StageWorkspaceWatcher({
       board: options.board,
       workspaceRoot: options.workspaceRoot,
       ...(options.debounceMs !== undefined ? { debounceMs: options.debounceMs } : {}),
       ...(options.logger !== undefined ? { logger: options.logger } : {}),
-      isClosed: () => this.closed || options.isClosed(),
+      isClosed: () => this.#isStopped(),
     })
-    this.unsubPost = this.board.onPost((message) => {
-      if (this.closed || this.isClosed()) return
-      try {
-        reconcileDonePost(this.board, message)
-      } catch (error: unknown) {
-        this.logWarn('stage discovery post reconciliation failed', error)
+    this.#unsubPost = options.board.onPost((message) => {
+      if (!this.#isStopped()) {
+        this.#runSafe('stage discovery post reconciliation failed', () =>
+          reconcileDonePost(options.board, message),
+        )
       }
     })
-    this.unsubStage = this.board.onStageChange((snapshot) => {
-      try {
-        this.watcher.noteCommittedSnapshot(snapshot)
-      } catch (error: unknown) {
-        this.logWarn('stage discovery snapshot notification failed', error)
-      }
+    this.#unsubStage = options.board.onStageChange((snapshot) => {
+      this.#runSafe('stage discovery snapshot notification failed', () =>
+        this.#watcher.noteCommittedSnapshot(snapshot),
+      )
     })
   }
 
-  private logWarn(context: string, error: unknown): void {
-    const detail = error instanceof Error ? error.message : String(error)
-    this.logger?.warn(`${context}: ${detail}`)
+  #isStopped(checkFinished = false): boolean {
+    return this.#closed || this.#opts.isClosed() || (checkFinished && this.#opts.board.finished)
   }
 
-  private watchMemberByName(memberName: string, context: string): Promise<void> {
-    if (this.closed || this.isClosed() || this.board.finished) return Promise.resolve()
+  #logWarn(context: string, error: unknown): void {
+    this.#opts.logger?.warn(`${context}: ${error instanceof Error ? error.message : String(error)}`)
+  }
+
+  #runSafe(context: string, fn: () => void): void {
     try {
-      const member = this.board.member(memberName)
-      if (member !== null) {
-        return this.watcher.watchMember(member)
-      }
+      fn()
     } catch (error: unknown) {
-      this.logWarn(`${context} for ${memberName}`, error)
+      this.#logWarn(context, error)
+    }
+  }
+
+  #watchByName(memberName: string, context: string): Promise<void> {
+    if (this.#isStopped(true)) return Promise.resolve()
+    try {
+      const member = this.#opts.board.member(memberName)
+      if (member !== null) return this.#watcher.watchMember(member)
+    } catch (error: unknown) {
+      this.#logWarn(`${context} for ${memberName}`, error)
     }
     return Promise.resolve()
   }
 
   start(): void {
-    if (this.closed || this.isClosed() || this.board.finished) return
-    this.refreshStageFromDisk()
-    this.reconcileOverviewFromDisk()
-    try {
-      this.watcher.startAllActive()
-    } catch (error: unknown) {
-      this.logWarn('stage watcher startup failed', error)
-    }
+    if (this.#isStopped(true)) return
+    this.#refreshDisk()
+    this.#reconcileDisk()
+    this.#runSafe('stage watcher startup failed', () => this.#watcher.startAllActive())
   }
 
   onMemberSpawned(memberName: string): Promise<void> {
-    return this.watchMemberByName(memberName, 'stage watcher spawn failed')
+    return this.#watchByName(memberName, 'stage watcher spawn failed')
   }
 
   onMemberActivated(memberName: string): void {
-    void this.watchMemberByName(memberName, 'stage watcher activation failed')
+    void this.#watchByName(memberName, 'stage watcher activation failed')
   }
 
   onMemberKilled(memberName: string): void {
-    try {
-      this.watcher.stopMember(memberName)
-    } catch (error: unknown) {
-      this.logWarn(`stage watcher stop failed for ${memberName}`, error)
-    }
+    this.#runSafe(`stage watcher stop failed for ${memberName}`, () =>
+      this.#watcher.stopMember(memberName),
+    )
   }
 
   onMemberTurnEnd(memberName: string): void {
-    if (this.closed || this.isClosed()) return
-    const member = this.board.member(memberName)
+    if (this.#isStopped()) return
+    const member = this.#opts.board.member(memberName)
     if (member !== null && !member.killed && isNarratorMember(member)) {
-      this.reconcileOverviewFromDisk()
+      this.#reconcileDisk()
     }
   }
 
   reconcileOverview(view: SwarmOverviewView): void {
-    if (this.closed || this.isClosed()) return
-    try {
-      reconcileOverviewReel(this.board, view)
-    } catch (error: unknown) {
-      this.logWarn('stage discovery overview reconciliation failed', error)
+    if (!this.#isStopped()) {
+      this.#runSafe('stage discovery overview reconciliation failed', () =>
+        reconcileOverviewReel(this.#opts.board, view),
+      )
     }
   }
 
   onSwarmFinished(): void {
-    this.watcher.stopAll()
-    this.refreshStageFromDisk()
-    this.reconcileOverviewFromDisk()
+    this.#watcher.stopAll()
+    this.#refreshDisk()
+    this.#reconcileDisk()
   }
 
   close(): void {
-    this.closed = true
-    this.unsubPost()
-    this.unsubStage()
-    this.watcher.close()
+    this.#closed = true
+    this.#unsubPost()
+    this.#unsubStage()
+    this.#watcher.close()
   }
 
-  private refreshStageFromDisk(): void {
-    if (this.closed || this.isClosed()) return
-    try {
-      this.board.refreshStageReleaseState()
-    } catch (error: unknown) {
-      this.logWarn('stage discovery disk refresh failed', error)
+  #refreshDisk(): void {
+    if (!this.#isStopped()) {
+      this.#runSafe('stage discovery disk refresh failed', () =>
+        this.#opts.board.refreshStageReleaseState(),
+      )
     }
   }
 
-  private reconcileOverviewFromDisk(): void {
-    if (this.closed || this.isClosed()) return
-    try {
-      const view = this.board.readOverviewView()
-      if (view !== null) {
-        reconcileOverviewReel(this.board, view)
-      }
-    } catch (error: unknown) {
-      this.logWarn('stage discovery disk overview reconciliation failed', error)
+  #reconcileDisk(): void {
+    if (!this.#isStopped()) {
+      this.#runSafe('stage discovery disk overview reconciliation failed', () => {
+        const view = this.#opts.board.readOverviewView()
+        if (view !== null) reconcileOverviewReel(this.#opts.board, view)
+      })
     }
   }
 }

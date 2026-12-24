@@ -1,5 +1,4 @@
-import type { z } from 'zod'
-import type { Board, ReadBoardResult } from '@host/board'
+import type { Board } from '@host/board'
 import {
   buildModelSwitchNotice,
   canSwitchMemberModel,
@@ -7,40 +6,13 @@ import {
   getRoleCapabilities,
   matchGroupMembers,
   memberWorkspacesOf,
-  parseMentions,
   type SwarmMemberRecord,
 } from '@shared'
-import type { WakeEngine } from '@host/wake'
 import type { WorkspaceManager } from '@host/workspace'
-import { recordAdmittedMentions } from './working-mentions.ts'
 import type { SwarmAgentAdapter } from '../adapter.ts'
-import type {
-  PostMessageArgsSchema,
-  ReadBoardArgsSchema,
-  SwarmChannelArgs,
-  SwarmKillArgs,
-  SwarmModelArgs,
-} from './command-schemas.ts'
-import {
-  collectUnreadMentionWarning,
-  expandKillMemberTargets,
-  hasEffectiveBoardMention,
-  isCheckpointPost,
-  resolveRequestedModel,
-  shouldTrackUnaddressedWorkerPost,
-  shouldWarnUnaddressedPost,
-} from './helpers.ts'
-import { collectReadOnlyMentionWarning } from './narrator-guards.ts'
-import {
-  applyCoordinatorSuggestPrompt,
-  resolveCoordinatorSuggestPrompt,
-} from './prompt-suggestion.ts'
-import type { SwarmLifecycle } from './lifecycle.ts'
-import type {
-  SwarmChannelActionResult,
-  SwarmModelSwitchResultItem,
-  SwarmReadBoardResult,
-} from './tool-outcomes.ts'
+import type { SwarmChannelArgs, SwarmKillArgs, SwarmModelArgs } from './command-schemas.ts'
+import { expandKillMemberTargets, resolveRequestedModel } from './helpers.ts'
+import type { SwarmChannelActionResult, SwarmModelSwitchResultItem } from './tool-outcomes.ts'
 
 export function requireMemberControl(
   actor: SwarmMemberRecord,
@@ -264,133 +236,4 @@ export async function executeChannelAction(
   }
 }
 
-export async function executeBoardPost(
-  deps: {
-    readonly board: Board
-    readonly wake: WakeEngine
-    readonly lifecycle: SwarmLifecycle
-    readonly hasPendingAdds: () => boolean
-    readonly coordinatorDeferredPark?: boolean
-    readonly onWorkerPost?: (
-      memberName: string,
-      seq: number,
-      outcome: {
-        readonly addressed: boolean
-        readonly checkpoint: boolean
-        readonly warned: boolean
-      },
-    ) => void
-  },
-  actor: SwarmMemberRecord,
-  input: z.infer<typeof PostMessageArgsSchema>,
-): Promise<{
-  readonly ok: true
-  readonly seq: number
-  readonly warnings: readonly string[]
-  readonly head: number
-}> {
-  const suggestedPrompt = resolveCoordinatorSuggestPrompt(actor, input.suggest_prompt)
-  const isCoordinatorLeadingDone = actor.role === 'coordinator' && /^\s*\[done\]/.test(input.text)
-  const hasMention =
-    isCoordinatorLeadingDone &&
-    parseMentions(input.text, {
-      roster: deps.board.memberNames(),
-      channels: deps.board.listChannels().map((ch) => ch.name),
-      acceptUnknownChannels: true,
-    }).ordered.length > 0
-  if (isCoordinatorLeadingDone && !hasMention) {
-    const posted = await deps.lifecycle.finishFromCoordinatorPost(actor, {
-      hasPendingAdds: deps.hasPendingAdds(),
-      postMessage: async () => {
-        const entry = await deps.board.append({
-          agent: actor.name,
-          text: input.text,
-          channel: input.channel ?? null,
-        })
-        applyCoordinatorSuggestPrompt(deps.board, actor, suggestedPrompt, entry.seq, {
-          clearWhenMissing: true,
-        })
-        return entry
-      },
-    })
-    return { ok: true, seq: posted.seq, warnings: [...posted.warnings], head: deps.board.head }
-  }
-  const posted = await deps.board.append({
-    agent: actor.name,
-    text: input.text,
-    channel: input.channel ?? null,
-  })
-  const warnings = [...posted.warnings]
-  if (isCoordinatorLeadingDone) {
-    warnings.push(
-      '[done] line was not treated as completion because it contains a mention or channel mention; remove @ mentions to finish the swarm',
-    )
-  }
-  if (suggestedPrompt !== undefined) {
-    warnings.push(
-      isCoordinatorLeadingDone
-        ? 'suggest_prompt on post_message was ignored because this [done] post has @ mentions; remove @ mentions to close, or pass suggest_prompt on swarm_wait while active.'
-        : 'suggest_prompt on post_message applies only to an unaddressed [done] closing post and was ignored; pass suggest_prompt on swarm_wait while active.',
-    )
-  }
-  if (shouldTrackUnaddressedWorkerPost(actor)) {
-    const addressed = hasEffectiveBoardMention(deps.board, actor.name, input.text)
-    const checkpoint = isCheckpointPost(input.text)
-    const warned =
-      !addressed &&
-      shouldWarnUnaddressedPost(deps.board, actor, input.text, {
-        coordinatorDeferredPark: deps.coordinatorDeferredPark === true,
-      })
-    if (warned) {
-      warnings.push(
-        'No member was @mentioned; @coordinator is parked in mentions mode and will not wake from this post. Post a follow-up mentioning @coordinator (or the next @peer) if someone should act now.',
-      )
-    }
-    deps.onWorkerPost?.(actor.name, posted.seq, { addressed, checkpoint, warned })
-  }
-  const unreadWarning = collectUnreadMentionWarning(deps.board, deps.wake, actor, posted.seq)
-  if (unreadWarning !== null) warnings.push(unreadWarning)
-  const readOnlyWarning = collectReadOnlyMentionWarning(deps.board, actor, input.text)
-  if (readOnlyWarning !== null) warnings.push(readOnlyWarning)
-  return { ok: true, seq: posted.seq, warnings, head: deps.board.head }
-}
-
-export function executeReadBoard(
-  deps: {
-    readonly board: Board
-    readonly channelsEnabled: boolean
-    readonly emitStateChanged: () => void
-  },
-  actor: SwarmMemberRecord,
-  input: z.infer<typeof ReadBoardArgsSchema>,
-): SwarmReadBoardResult {
-  if (!deps.channelsEnabled && input.channel !== undefined && input.channel !== null) {
-    throw new Error('channels are disabled: read_board does not accept channel')
-  }
-  if (input.status === true) {
-    const status = deps.board.status()
-    const text = deps.board.formatMonitorStatus(status, { channels: deps.channelsEnabled })
-    return { ok: true as const, status, text }
-  }
-  const beforeRead = actor.last_read_seq
-  const beforeNudged = actor.last_nudged_seq
-  const page: ReadBoardResult = deps.board.read(actor.name, {
-    since: input.since ?? null,
-    limit: input.limit ?? 20,
-    seqs: input.seqs ?? null,
-    channel: input.channel ?? null,
-  })
-  recordAdmittedMentions(
-    deps.board,
-    actor.name,
-    page.messages.map((m) => m.seq),
-  )
-  const after = deps.board.member(actor.name)
-  if (
-    after !== null &&
-    (after.last_read_seq !== beforeRead || after.last_nudged_seq !== beforeNudged)
-  ) {
-    deps.emitStateChanged()
-  }
-  return { ok: true as const, ...page }
-}
+export { executeBoardPost, executeReadBoard } from './post-actions.ts'

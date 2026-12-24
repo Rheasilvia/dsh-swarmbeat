@@ -10,6 +10,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -898,5 +899,210 @@ describe('host stage & runtime hardening', () => {
     await sleep(10)
     expect(errors.some((entry) => entry.includes('monitor offline'))).toBe(true)
     expect(orch.board.member('monitor')?.status).toBe('waiting')
+  })
+
+  it('reconciles cached read-only board acceptance on cache hit after offline artifact deletion without mutating tasks.json (D03)', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'swarmbeat-d03-cache-'))
+    tempDirs.push(root)
+    const dataDir = join(root, 'data')
+    const boardId = 'd03-cold'
+    const boardDir = join(dataDir, boardId)
+    mkdirSync(boardDir, { recursive: true })
+    const artPath = join(root, 'deliverable.md')
+    writeFileSync(artPath, 'v1 content', 'utf8')
+
+    const seed = new Board({ dir: boardDir, swarmId: boardId, workspaceRoot: root })
+    seed.addMember({
+      name: 'coordinator',
+      role: 'coordinator',
+      conversation_id: 'c0',
+      status: 'waiting',
+    })
+    seed.addMember({ name: 'author', role: 'worker', conversation_id: 'c1', status: 'waiting' })
+    seed.addMember({
+      name: 'rev',
+      role: 'worker',
+      duty: 'verifier',
+      public_role: 'verifier',
+      confinement: 'verified',
+      conversation_id: 'c2',
+      status: 'waiting',
+    })
+    seed.tasks.createThread('coordinator', { id: 'th', title: 'Core' })
+    seed.tasks.createTask('coordinator', {
+      id: 't1',
+      thread_id: 'th',
+      title: 'Deliverable',
+      owner: 'author',
+      reviewer_id: 'rev',
+      review_policy: 'independent',
+    })
+    const art = seed.upsertStageArtifact({
+      member: 'author',
+      workspaceMode: 'inherit',
+      dedupeKey: 'art:deliv',
+      target: 'deliverable.md',
+      kind: 'markdown',
+    }).artifact
+    const fp = seed.stageArtifactFingerprint(art.id)!
+    const sub = seed.tasks.recordSubmission('author', {
+      task_id: 't1',
+      evidence: [
+        {
+          artifact_id: art.id,
+          revision: art.revision,
+          generation_id: art.generationId,
+          content_sha256: fp.sha256,
+          file_identity: fp.identity,
+        },
+      ],
+    })
+    seed.tasks.recordVerdict('rev', {
+      task_id: 't1',
+      submission_id: sub.submission.id,
+      expected_revision: sub.task.revision,
+      assignment_version: sub.task.assignment_version,
+      decision: 'accepted',
+      reason: 'verified',
+      evidence: [],
+    })
+    seed.close()
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    createHarness(ctx, root)
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir,
+      maxLiveWorkers: 4,
+      defaultWorkspaceMode: 'inherit',
+    })
+
+    const warm = ctx.agySwarm.getBoard(boardId)!
+    expect(warm.tasks.getTask('t1')?.state).toBe('done')
+    expect(warm.tasks.getTask('t1')?.accepted_submission_id).toBe(sub.submission.id)
+
+    const tasksBytesBefore = readFileSync(join(boardDir, 'tasks.json'))
+    rmSync(artPath)
+
+    const cachedHit = ctx.agySwarm.getBoard(boardId)!
+    expect(cachedHit).toBe(warm)
+    expect(cachedHit.tasks.getTask('t1')?.state).toBe('in_progress')
+    expect(cachedHit.tasks.getTask('t1')?.accepted_submission_id).toBeNull()
+    expect(readFileSync(join(boardDir, 'tasks.json')).equals(tasksBytesBefore)).toBe(true)
+  })
+
+  it('keeps cached and fresh read-only boards consistent when approved evidence file is moved away and restored unchanged without reviving formally revoked acceptance (E15)', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'swarmbeat-e15-cache-'))
+    tempDirs.push(root)
+    const dataDir = join(root, 'data')
+    const boardId = 'e15-cold'
+    const boardDir = join(dataDir, boardId)
+    mkdirSync(boardDir, { recursive: true })
+    const artPath = join(root, 'deliverable.md')
+    const backupPath = join(root, 'deliverable.md.bak')
+    writeFileSync(artPath, 'v1 exact bytes', 'utf8')
+
+    const seed = new Board({ dir: boardDir, swarmId: boardId, workspaceRoot: root })
+    seed.addMember({
+      name: 'coordinator',
+      role: 'coordinator',
+      conversation_id: 'c0',
+      status: 'waiting',
+    })
+    seed.addMember({ name: 'author', role: 'worker', conversation_id: 'c1', status: 'waiting' })
+    seed.addMember({
+      name: 'rev',
+      role: 'worker',
+      duty: 'verifier',
+      public_role: 'verifier',
+      confinement: 'verified',
+      conversation_id: 'c2',
+      status: 'waiting',
+    })
+    seed.tasks.createThread('coordinator', { id: 'th', title: 'Core' })
+    seed.tasks.createTask('coordinator', {
+      id: 't1',
+      thread_id: 'th',
+      title: 'Deliverable',
+      owner: 'author',
+      reviewer_id: 'rev',
+      review_policy: 'independent',
+    })
+    const art = seed.upsertStageArtifact({
+      member: 'author',
+      workspaceMode: 'inherit',
+      dedupeKey: 'art:e15',
+      target: 'deliverable.md',
+      kind: 'markdown',
+    }).artifact
+    const fp = seed.stageArtifactFingerprint(art.id)!
+    const sub = seed.tasks.recordSubmission('author', {
+      task_id: 't1',
+      evidence: [
+        {
+          artifact_id: art.id,
+          revision: art.revision,
+          generation_id: art.generationId,
+          content_sha256: fp.sha256,
+          file_identity: fp.identity,
+        },
+      ],
+    })
+    seed.tasks.recordVerdict('rev', {
+      task_id: 't1',
+      submission_id: sub.submission.id,
+      expected_revision: sub.task.revision,
+      assignment_version: sub.task.assignment_version,
+      decision: 'accepted',
+      reason: 'verified',
+      evidence: [],
+    })
+    seed.close()
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    createHarness(ctx, root)
+    await ctx.plugin(hostPlugin, {
+      enabled: true,
+      dataDir,
+      maxLiveWorkers: 4,
+      defaultWorkspaceMode: 'inherit',
+    })
+
+    const warm = ctx.agySwarm.getBoard(boardId)!
+    expect(warm.tasks.getTask('t1')?.state).toBe('done')
+    const tasksBytesBefore = readFileSync(join(boardDir, 'tasks.json'))
+
+    renameSync(artPath, backupPath)
+    const whileAway = ctx.agySwarm.getBoard(boardId)!
+    expect(whileAway).toBe(warm)
+    expect(whileAway.tasks.getTask('t1')?.state).toBe('in_progress')
+
+    renameSync(backupPath, artPath)
+    const cachedRestored = ctx.agySwarm.getBoard(boardId)!
+    expect(cachedRestored).toBe(warm)
+    const freshRo = new Board({
+      dir: boardDir,
+      swarmId: boardId,
+      workspaceRoot: root,
+      readOnly: true,
+    })
+    try {
+      expect(cachedRestored.tasks.getTask('t1')?.state).toBe('done')
+      expect(freshRo.tasks.getTask('t1')?.state).toBe('done')
+      expect(readFileSync(join(boardDir, 'tasks.json')).equals(tasksBytesBefore)).toBe(true)
+    } finally {
+      freshRo.close()
+    }
+
+    renameSync(artPath, backupPath)
+    const writableRevoke = new Board({ dir: boardDir, swarmId: boardId, workspaceRoot: root })
+    expect(writableRevoke.tasks.getTask('t1')?.state).toBe('in_progress')
+    writableRevoke.close()
+
+    renameSync(backupPath, artPath)
+    const afterRevoke = ctx.agySwarm.getBoard(boardId)!
+    expect(afterRevoke.tasks.getTask('t1')?.state).toBe('in_progress')
   })
 })

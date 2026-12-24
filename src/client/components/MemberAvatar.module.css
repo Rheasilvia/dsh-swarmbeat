@@ -3,9 +3,9 @@
   gap: 5px;
   border-radius: 999px;
   box-sizing: border-box;
-  transition-property: transform, opacity;
-  transition-duration: 140ms;
-  transition-timing-function: ease-out;
+  transition:
+    transform 140ms ease-out,
+    opacity 140ms ease-out;
 }
 
 .tagBar {

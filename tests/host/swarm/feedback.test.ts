@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { Board } from '@host/board'
+import { SwarmMemberViewSchema } from '@shared'
 import { SwarmOrchestrator } from '@host/swarm'
 import { ScriptedSwarmAdapter } from './scripted/adapter.ts'
 
@@ -96,6 +97,7 @@ it('retains native fields and steps across old and current runtime records', () 
   }
   delete runtime.members['arm']?.step_count
   writeFileSync(board.runtimeFile, JSON.stringify(runtime))
+  board.close()
   const recovered = new Board({ dir, workspaceRoot })
   recovered.setTitle('reopened')
   recovered.close()
@@ -123,6 +125,7 @@ it('keeps the last publisher and title across passive updates, reconnect and exp
     revision: 2,
     source: 'refresh',
   })
+  board.close()
   const again = new Board({ dir, workspaceRoot })
   expect(again.stageSnapshot().artifacts[0]).toMatchObject({
     member: 'head',
@@ -351,4 +354,166 @@ it('skips stepMentions while coordinator board tools remain locked on turn 1', a
   Object.assign(locked, { boardToolsUnlocked: false })
   await board.append({ agent: 'arm', text: '@coordinator check this' })
   expect(step(2, 'coordinator')).toBeUndefined()
+})
+
+it('clears the stop guard for a full channel read without advancing over other posts', async () => {
+  const { board, swarm, step, dir, workspaceRoot } = setup()
+  await board.append({ agent: 'arm', text: 'background' })
+  const addressed = await board.append({
+    agent: 'coordinator',
+    text: '@arm ' + '验'.repeat(1000) + ' @head check these totals',
+  })
+  const batch = step(2)
+  expect(batch?.seqs).toEqual([addressed.seq])
+  expect(batch?.text).not.toContain('check these totals')
+  swarm.recordAdmittedMentions('head', [addressed.seq])
+  expect(swarm.checkStop('head').allow).toBe(false)
+  await expect(
+    swarm.executeTool('head', 'read_board', { since: 0, channel: 'main' }),
+  ).resolves.toMatchObject({
+    messages: [{ seq: 1 }, { seq: addressed.seq, text: addressed.message.text }],
+  })
+  expect(board.member('head')?.last_read_seq).toBe(0)
+  expect(board.deliveryDetail(addressed.seq).recipients).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ recipient: 'head', read_status: 'read' }),
+      expect.objectContaining({ recipient: 'arm', read_status: 'unread' }),
+    ]),
+  )
+  for (let n = 0; n < 39; n++) expect(swarm.checkStop('head').allow).toBe(true)
+  expect(swarm.wake.park('head', { since: addressed.seq })).toMatchObject({ parked: true })
+  expect(board.status().members.find((member) => member.name === 'head')?.unread).toBe(1)
+  swarm.close()
+  const restored = new Board({ dir, workspaceRoot, readOnly: true })
+  cleanup.push(() => restored.close())
+  expect(restored.deliveryDetail(addressed.seq).recipients).toContainEqual(
+    expect.objectContaining({ recipient: 'head', read_status: 'read' }),
+  )
+  expect(restored.read('head', { since: addressed.seq, advance: false }).missed_note).toBeNull()
+})
+
+it('only acknowledges addressed posts actually returned to the member and preserves their delivery path', async () => {
+  const { board, swarm, step } = setup()
+  const first = await board.append({ agent: 'arm', text: '@head original' })
+  const next = await board.append({ agent: 'arm', text: '@head modified' })
+  board.recordDeliveryOutcome({
+    seq: next.seq,
+    recipient: 'head',
+    status: 'admitted',
+    path: 'wake',
+  })
+  swarm.recordAdmittedMentions('head', [next.seq])
+  board.read('head', { since: 0, advance: false })
+  await swarm.executeTool('head', 'read_board', { query: 'modified', since: 0 })
+  expect(swarm.checkStop('head')).toMatchObject({ allow: false, unread: [{ seq: first.seq }] })
+  expect(step(3)?.seqs).toEqual([first.seq])
+  expect(board.deliveryDetail(next.seq).recipients[0]).toMatchObject({
+    path: 'wake',
+    read_status: 'read',
+  })
+  expect(swarm.wake.park('head', { since: next.seq })).toMatchObject({ blocked: true })
+  await swarm.executeTool('head', 'read_board', { seqs: [first.seq] })
+  expect(swarm.checkStop('head').allow).toBe(true)
+  expect(board.member('head')?.last_read_seq).toBe(0)
+  const last = await board.append({ agent: 'coordinator', text: '@head new request' })
+  expect(swarm.checkStop('head')).toMatchObject({ allow: false, unread: [{ seq: last.seq }] })
+  await swarm.executeTool('head', 'read_board', { since: 0 })
+  expect(board.member('head')?.last_read_seq).toBe(last.seq)
+})
+
+it('keeps a failed coordinator visible across status and remount until the next turn starts', async () => {
+  const { board, swarm, dir, workspaceRoot, adapter } = setup()
+  const deliver = vi.spyOn(adapter, 'deliverTurn')
+  await swarm.handleTurnError('coordinator', new Error('Meter interrupted'))
+  swarm.onTurnEnd('coordinator')
+  const failed = { name: 'coordinator', state: 'waiting', phase: 'failed' }
+  expect(board.status().members).toContainEqual(expect.objectContaining(failed))
+  expect(board.finished).toBe(false)
+  expect(board.posts().at(-1)?.text).toMatch(/failed its turn.*Meter interrupted/)
+  expect(deliver).not.toHaveBeenCalled()
+  await expect(swarm.executeTool('arm', 'read_board', { status: true })).resolves.toHaveProperty(
+    'text',
+    expect.stringMatching(/coordinator.*failed/),
+  )
+  const restored = new Board({ dir, workspaceRoot, readOnly: true })
+  cleanup.push(() => restored.close())
+  expect(restored.status().members).toContainEqual(expect.objectContaining(failed))
+  expect(
+    SwarmMemberViewSchema.parse(restored.status().members.find((m) => m.name === 'coordinator')),
+  ).toMatchObject(failed)
+  swarm.onTurnStart('coordinator')
+  expect(board.status().members).not.toContainEqual(expect.objectContaining(failed))
+})
+
+it('persists one wake admission and clears the block without skipping a sparse cursor gap', async () => {
+  const { board, swarm, dir } = setup()
+  const one = await board.append({ agent: 'arm', text: '@head read this' })
+  board.recordDeliveryOutcome({ seq: one.seq, recipient: 'head', status: 'admitted', path: 'wake' })
+  swarm.recordAdmittedMentions('head', [one.seq])
+  swarm.recordAdmittedMentions('head', [one.seq])
+  expect(swarm.checkStop('head').allow).toBe(false)
+  expect(board.formatMonitorStatus(board.status())).toContain('park blocked')
+  await swarm.executeTool('head', 'read_board', { seqs: [one.seq] })
+  expect(board.member('head')?.last_read_seq).toBe(0)
+  expect(board.formatMonitorStatus(board.status())).not.toContain('park blocked')
+  const two = await board.append({ agent: 'arm', text: '@head next' })
+  await swarm.executeTool('head', 'read_board', { since: one.seq })
+  expect(swarm.checkStop('head').allow).toBe(true)
+  expect(board.member('head')?.last_read_seq).toBe(0)
+  await swarm.executeTool('head', 'read_board', { since: 0 })
+  expect(board.member('head')?.last_read_seq).toBe(two.seq)
+  const events = readFileSync(join(dir, 'receipts.jsonl'), 'utf8')
+    .trim()
+    .split('\n')
+    .filter((line) => line.includes('"admitted"'))
+  expect(events).toHaveLength(1)
+})
+
+it('resumes a failed coordinator once on fresh input without reinterpreting error text as a wake', async () => {
+  const { board, swarm, adapter } = setup()
+  const deliver = vi.spyOn(adapter, 'deliverTurn').mockResolvedValue(undefined)
+  await swarm.handleTurnError('coordinator', new Error('Meter interrupted @arm @all @coordinator'))
+  swarm.onTurnEnd('coordinator')
+  const errorSeq = board.head
+  expect(board.deliveryDetail(errorSeq).recipients).toEqual([])
+  expect(board.member('coordinator')?.phase).toBe('failed')
+  expect(swarm.wake.unreadMentions(board.member('head')!)).toEqual([])
+  expect(deliver).not.toHaveBeenCalled()
+  const request = await swarm.executeTool('head', 'post_message', {
+    text: '@coordinator source is ready',
+    request_id: 'after-err',
+  })
+  await swarm.executeTool('head', 'post_message', {
+    text: '@coordinator source is ready',
+    request_id: 'after-err',
+  })
+  await vi.waitFor(() => expect(deliver).toHaveBeenCalledTimes(1))
+  expect(deliver.mock.calls[0]?.[0].name).toBe('coordinator')
+  expect(deliver.mock.calls[0]?.[1].seqs).toContain(request.seq)
+  expect(board.deliveryDetail(request.seq).recipients).toContainEqual(
+    expect.objectContaining({ recipient: 'coordinator', status: 'admitted' }),
+  )
+  swarm.onTurnStart('coordinator')
+  expect(board.member('coordinator')?.phase).toBe('running')
+  expect(board.finished).toBe(false)
+})
+
+it('remembers exact reads on legacy boards without inventing targets or moving the cursor', async () => {
+  const { board, swarm, dir, workspaceRoot } = setup()
+  const post = await board.append({ agent: 'arm', text: '@head pre-receipt instructions' })
+  await board.append({ agent: 'arm', text: '@head another instruction' })
+  swarm.close()
+  rmSync(join(dir, 'receipts.jsonl'))
+  const adapter = new ScriptedSwarmAdapter({ workspaceRoot, swarmDir: dir })
+  const again = new SwarmOrchestrator({ dir, workspaceRoot, adapter, swarmId: 'feedback' })
+  cleanup.push(() => again.close())
+  expect(again.board.deliveryDetail(post.seq).legacy).toBe(true)
+  await again.executeTool('head', 'read_board', { seqs: [post.seq] })
+  expect(again.board.member('head')?.last_read_seq).toBe(0)
+  expect(again.checkStop('head')).toMatchObject({ allow: false, unread: [{ seq: post.seq + 1 }] })
+  again.close()
+  const readonly = new Board({ dir, workspaceRoot, readOnly: true })
+  cleanup.push(() => readonly.close())
+  expect(readonly.deliveryDetail(post.seq).legacy).toBe(true)
+  expect(readonly.isUnread(post.seq, 'head', 0)).toBe(false)
 })

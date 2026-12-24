@@ -1,10 +1,12 @@
 import {
+  computeTaskProgressSummary,
   isCoordinatorMember,
   type DecoratedBoardMessage,
   type SwarmGraphSnapshot,
   type SwarmMemberView,
   type SwarmOverviewView,
   type SwarmProjectionSnapshot,
+  type TaskBoardSnapshot,
 } from '@shared'
 import { extractLeadingBoardStatusTag } from '@client/domain/board-wake-parser'
 import {
@@ -41,6 +43,8 @@ export interface HiveGroup {
   readonly members: readonly HiveMemberItem[]
   readonly latestSeq: number | null
   readonly isSending: boolean
+  readonly threadId?: string | undefined
+  readonly threadGoal?: string | undefined
 }
 
 export interface HiveSummary {
@@ -51,6 +55,7 @@ export interface HiveSummary {
   readonly totalGroups: number
   readonly doneTasks: number
   readonly totalTasks: number
+  readonly hasHostTasks?: boolean
 }
 
 export interface DeriveHiveSummaryInput {
@@ -59,6 +64,7 @@ export interface DeriveHiveSummaryInput {
   readonly fallbackGraph?: SwarmGraphSnapshot
   readonly overview: SwarmOverviewView | null
   readonly cursorIndex: number
+  readonly tasks?: TaskBoardSnapshot | null | undefined
 }
 
 const EXPLICIT_HIVE_STATE: Readonly<
@@ -82,7 +88,11 @@ function groupStateFromMembers(
   if (members.length > 0 && members.every((m) => m.displayState === 'done' || m.killed)) {
     return 'done'
   }
-  if (members.some((m) => isHeldOrPausedDisplayState(m.displayState))) return 'blocked'
+  if (
+    members.some((m) => m.displayState === 'failed' || isHeldOrPausedDisplayState(m.displayState))
+  ) {
+    return 'blocked'
+  }
   if (members.some((m) => m.displayState === 'working')) return 'active'
   if (members.length > 0 && (members.some((m) => m.displayState === 'stopped') || boardFinished)) {
     return 'stopped'
@@ -147,6 +157,7 @@ export function deriveHiveSummary({
   fallbackGraph,
   overview,
   cursorIndex,
+  tasks,
 }: DeriveHiveSummaryInput): HiveSummary {
   const clamped = Math.max(0, Math.min(messages.length, Math.trunc(cursorIndex)))
   const visible = messages.slice(0, clamped)
@@ -185,11 +196,16 @@ export function deriveHiveSummary({
     SwarmMemberView,
     | 'name'
     | 'role'
+    | 'duty'
+    | 'public_role'
     | 'state'
+    | 'phase'
     | 'finished'
     | 'paused'
     | 'pauseState'
+    | 'retired'
     | 'killed'
+    | 'thread_id'
     | 'channels'
     | 'home_channel'
   >[] =
@@ -248,8 +264,51 @@ export function deriveHiveSummary({
   }
 
   const groups: HiveGroup[] = []
+  const hasHostTasks = tasks !== undefined && tasks !== null && tasks.tasks.length > 0
 
-  if (overview !== null && overview.workstreams.length > 0) {
+  if (hasHostTasks) {
+    const byThread = new Map<string, typeof tasks.tasks>()
+    for (const task of tasks.tasks) {
+      const list = byThread.get(task.thread_id)
+      if (list !== undefined) list.push(task)
+      else byThread.set(task.thread_id, [task])
+    }
+    for (const [threadId, threadTasks] of byThread) {
+      const thread = tasks.threads.find((th) => th.id === threadId)
+      const memberIds = new Set<string>()
+      for (const task of threadTasks) {
+        if (task.owner !== null) memberIds.add(task.owner.toLowerCase())
+        if (task.reviewer_id !== null) memberIds.add(task.reviewer_id.toLowerCase())
+      }
+      for (const member of sourceMembers) {
+        if (member.thread_id === threadId) memberIds.add(member.name.toLowerCase())
+      }
+      const members = [...memberIds]
+        .map((id) => workerMap.get(id))
+        .filter((item): item is HiveMemberItem => item !== undefined)
+      const doneCount = threadTasks.filter((t) => t.state === 'done').length
+      const state: HiveGroupState =
+        doneCount === threadTasks.length
+          ? 'done'
+          : threadTasks.some((t) => t.state === 'blocked' || t.state === 'waiting')
+            ? 'blocked'
+            : threadTasks.some((t) => t.state === 'in_progress' || t.state === 'review')
+              ? 'active'
+              : 'queued'
+      groups.push({
+        id: threadId.startsWith('th-') ? threadId : `th-${threadId}`,
+        title: thread?.title ?? threadId,
+        threadId,
+        threadGoal: thread?.goal,
+        state,
+        doneCount,
+        totalCount: threadTasks.length,
+        members,
+        latestSeq: latestSeqForMembers(members, latestSeqByMember),
+        isSending: members.some((m) => m.isSending),
+      })
+    }
+  } else if (overview !== null && overview.workstreams.length > 0) {
     const assigned = new Set<string>()
     for (const ws of overview.workstreams) {
       const matched = matchWorkstreamOwners(ws, workers)
@@ -322,8 +381,11 @@ export function deriveHiveSummary({
   }
 
   const doneGroups = groups.filter((g) => g.state === 'done').length
-  const doneTasks = groups.reduce((sum, g) => sum + g.doneCount, 0)
-  const totalTasks = groups.reduce((sum, g) => sum + g.totalCount, 0)
+  const taskTotals = hasHostTasks ? computeTaskProgressSummary(tasks) : null
+  const doneTasks =
+    taskTotals !== null ? taskTotals.done : groups.reduce((sum, g) => sum + g.doneCount, 0)
+  const totalTasks =
+    taskTotals !== null ? taskTotals.total : groups.reduce((sum, g) => sum + g.totalCount, 0)
 
   return {
     coordinatorId,
@@ -333,5 +395,6 @@ export function deriveHiveSummary({
     totalGroups: groups.length,
     doneTasks,
     totalTasks,
+    hasHostTasks,
   }
 }

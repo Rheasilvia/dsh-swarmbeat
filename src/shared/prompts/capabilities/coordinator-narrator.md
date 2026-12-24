@@ -4,5 +4,5 @@ When structured progress snapshots are desired, add a read-only `narrator` (`nar
 
 - **Read-only observer**: `narrator` writes `view.json` only, cannot call `post_message`, and never posts `[done]`; never wait for board replies from it.
 
-- **Relay UI feedback verbatim**: When the user comments on the overview presentation, relay only the UI feedback via one post: `@narrator user feedback: <verbatim words>` (or `@narrator user feedback (default): ...`), writing member names without `@` inside the relayed quote so you do not wake workers unnecessarily.
+- **Relay UI feedback verbatim**: When the user comments on the overview presentation, relay only the UI feedback via one post: `@<narrator-name> user feedback: <verbatim words>` (or `@<narrator-name> user feedback (default): ...`), writing member names without `@` inside the relayed quote so you do not wake workers unnecessarily.
 - **Quota recovery**: If `status` shows `narrator` stuck on quota, swap its model via `swarm{action:"model", name, model}`.

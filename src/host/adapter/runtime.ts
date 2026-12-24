@@ -1,4 +1,4 @@
-import type { SwarmMemberRecord } from '@shared'
+import type { MemberConfinementState, SwarmMemberRecord } from '@shared'
 import type {
   PreStepContext,
   PreStepOutcome,
@@ -15,15 +15,24 @@ export interface DshAdapterRuntime {
   readonly resolveMemberBySessionId?: (sessionId: string) => SwarmMemberRecord | null
   readonly assembleMemberPrompt: (target: SwarmPromptTarget) => SwarmMemberPrompt
   readonly recordLastTurnEnd: (memberName: string, lastTurnEnd: number) => void
+  readonly onConfinementResolved?: (memberName: string, state: MemberConfinementState) => void
   readonly onTurnStart: (memberName: string) => void
   readonly onTurnEnd?: (memberName: string) => void
   readonly onAssistantText?: (memberName: string, hasVisibleText: boolean) => void
   readonly onUserInput?: (id: string, text: string) => void
-  readonly onMentionsAdmitted?: (memberName: string, seqs: readonly number[]) => void
+  readonly onMentionsAdmitted?: (
+    memberName: string,
+    seqs: readonly number[],
+    inTurn: boolean,
+  ) => void
   readonly onPreStep?: (memberName: string, context: PreStepContext) => PreStepOutcome | null
   readonly onTurnStopping: (
     memberName: string,
-    onBlocked: (note: string, reason?: StopBlockReason) => void,
+    onBlocked: (
+      note: string,
+      reason?: StopBlockReason,
+      read?: { seq: number; text: string; confirm: () => void },
+    ) => void,
   ) => Promise<void>
   readonly onTurnError: (memberName: string, error: unknown) => Promise<void>
   readonly onTurnAborted: (memberName: string) => void

@@ -10,7 +10,11 @@ import {
   type MemberLifecycleTransition,
   type SwarmMemberRole,
 } from '@shared'
-import { nowIso, readJson } from './fs-store.ts'
+import { TaskBoardSnapshotSchema, type TaskBoardSnapshot } from '@shared'
+import { readJsonStrict } from './fs-store.ts'
+import { nowIso } from './fs-store.ts'
+import { isBoardStorageError, type BoardDiagnostic } from './diagnostics.ts'
+import { loadValidatedBoardMetadata } from './metadata-validation.ts'
 import type { MutableMemberRecord, PersistedSwarmStatus } from './types.ts'
 
 export interface MountRecoveryReport {
@@ -38,6 +42,7 @@ export interface PersistedSwarmMemberLookup {
   readonly name: string
   readonly role: SwarmMemberRole
   readonly killed: boolean
+  readonly retired: boolean
   readonly finished: boolean
   readonly wakeableAfterFinish: boolean
 }
@@ -60,6 +65,11 @@ function safeNormalizeRole(raw: unknown): SwarmMemberRole {
   }
 }
 
+export interface PersistedSwarmStatusReport {
+  readonly status: PersistedSwarmStatus
+  readonly diagnostic?: BoardDiagnostic
+}
+
 export function inspectPersistedSwarmMemberBySession(
   dir: string,
   sessionId: string,
@@ -68,19 +78,30 @@ export function inspectPersistedSwarmMemberBySession(
   if (trimmedSessionId.length === 0) return null
   const membersPath = join(dir, 'members.json')
   const runtimePath = join(dir, 'runtime.json')
-  if (!existsSync(membersPath) && !existsSync(runtimePath)) return null
-  const rawRoster = readJson<unknown>(membersPath, {})
-  const rawRuntime = readJson<unknown>(runtimePath, {})
+  if (
+    !existsSync(membersPath) &&
+    !existsSync(runtimePath) &&
+    !existsSync(join(dir, 'board.jsonl'))
+  ) {
+    return null
+  }
+  const metadata = loadValidatedBoardMetadata({
+    dir,
+    membersFile: membersPath,
+    runtimeFile: runtimePath,
+    swarmId: 'lookup',
+    defaultCreatedAt: nowIso(),
+  })
   const rosterByLower = new Map<string, Readonly<Record<string, unknown>>>()
-  for (const [key, value] of Object.entries(readMemberMap(rawRoster))) {
+  for (const [key, value] of Object.entries(readMemberMap(metadata.roster))) {
     if (isPlainObject(value)) rosterByLower.set(key.toLowerCase(), value)
   }
   const runtimeByLower = new Map<string, Readonly<Record<string, unknown>>>()
-  for (const [key, value] of Object.entries(readMemberMap(rawRuntime))) {
+  for (const [key, value] of Object.entries(readMemberMap(metadata.runtime))) {
     if (isPlainObject(value)) runtimeByLower.set(key.toLowerCase(), value)
   }
   const allNames = new Set<string>([...rosterByLower.keys(), ...runtimeByLower.keys()])
-  const finished = isPlainObject(rawRuntime) && rawRuntime['finished'] === true
+  const finished = metadata.runtime.finished === true
   for (const name of allNames) {
     const nat = rosterByLower.get(name)
     const rt = runtimeByLower.get(name)
@@ -92,6 +113,7 @@ export function inspectPersistedSwarmMemberBySession(
       name,
       role,
       killed: nat?.['killed'] === true,
+      retired: rt?.['retired'] === true,
       finished,
       wakeableAfterFinish: getRoleCapabilities({ name, role }).wakeableAfterFinish,
     }
@@ -99,12 +121,39 @@ export function inspectPersistedSwarmMemberBySession(
   return null
 }
 
-export function readPersistedSwarmStatus(dir: string): PersistedSwarmStatus {
-  if (!existsSync(join(dir, 'members.json')) && !existsSync(join(dir, 'board.jsonl'))) {
-    return 'missing'
+export function inspectPersistedSwarmStatus(dir: string): PersistedSwarmStatusReport {
+  const membersPath = join(dir, 'members.json')
+  const runtimePath = join(dir, 'runtime.json')
+  const boardPath = join(dir, 'board.jsonl')
+  if (!existsSync(membersPath) && !existsSync(runtimePath) && !existsSync(boardPath)) {
+    return { status: 'missing' }
   }
-  const raw = readJson<{ readonly finished?: unknown }>(join(dir, 'runtime.json'), {})
-  return raw.finished === true ? 'finished' : 'unfinished'
+  try {
+    const metadata = loadValidatedBoardMetadata({
+      dir,
+      membersFile: membersPath,
+      runtimeFile: runtimePath,
+      swarmId: 'status',
+      defaultCreatedAt: nowIso(),
+    })
+    const tasksPath = join(dir, 'tasks.json')
+    if (existsSync(tasksPath)) {
+      readJsonStrict<TaskBoardSnapshot>(tasksPath, 'tasks', (raw) => {
+        const parsed = TaskBoardSnapshotSchema.safeParse(raw)
+        return parsed.success ? parsed.data : null
+      })
+    }
+    return { status: metadata.runtime.finished === true ? 'finished' : 'unfinished' }
+  } catch (error) {
+    if (isBoardStorageError(error)) {
+      return { status: 'corrupt', diagnostic: error.diagnostic }
+    }
+    throw error
+  }
+}
+
+export function readPersistedSwarmStatus(dir: string): PersistedSwarmStatus {
+  return inspectPersistedSwarmStatus(dir).status
 }
 
 function applyTransitionIfChanged(
@@ -166,7 +215,7 @@ export function recoverRosterOnMount(
   for (const member of membersMap.values()) {
     if (!isCoordinatorMember(member)) {
       hasWorkerRecord = true
-      if (!member.killed) {
+      if (!member.killed && member.retired !== true) {
         if (member.manual_pause) {
           manual.push(member.name)
           const pause =

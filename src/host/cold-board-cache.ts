@@ -3,7 +3,13 @@ import { join } from 'node:path'
 import { Board } from '@host/board'
 
 const MAX_COLD_BOARD_CACHE_ENTRIES = 4
-const STAMP_FILES = ['board.jsonl', 'members.json', 'runtime.json', 'stage.json'] as const
+const STAMP_FILES = [
+  'board.jsonl',
+  'members.json',
+  'runtime.json',
+  'stage.json',
+  'tasks.json',
+] as const
 
 interface ColdBoardCacheEntry {
   readonly swarmId: string
@@ -55,6 +61,7 @@ export class ColdBoardCache {
         existing.fallbackWorkspaceRoot === fallbackKey &&
         stampsEqual(existing.stamp, stamp)
       ) {
+        existing.board.refreshAcceptance()
         this.entries.delete(input.dir)
         this.entries.set(input.dir, existing)
         return existing.board

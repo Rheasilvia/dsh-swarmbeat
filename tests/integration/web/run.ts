@@ -12,6 +12,7 @@ import { checkArchiveSource, createProfileHome, isolatedEnvironment } from '../e
 import { reportError } from '../reports.ts'
 import { verifyFeedback } from './feedback.ts'
 import { listen } from './provider.ts'
+import { verifyRolesAndVerdicts } from './role-verdict.ts'
 import { history, toggle, uninstalled, review, startReview, view } from './scenario.ts'
 
 const [cliArg, tarArg, outArg, revision] = process.argv.slice(2)
@@ -172,6 +173,7 @@ async function run() {
   await history(tab, provider, record)
   await record('second-round')
   report['feedback'] = await verifyFeedback(tab, provider, workspace, output)
+  await verifyRolesAndVerdicts(tab, provider, workspace, output, report)
   await tab.goto('about:blank')
   await stopHost()
   plugin('remove', 'dsh-swarmbeat')

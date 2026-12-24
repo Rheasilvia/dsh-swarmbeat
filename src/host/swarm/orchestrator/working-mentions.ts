@@ -13,7 +13,6 @@ export function collectPendingMentions(
   member: SwarmMemberRecord,
   incoming: readonly number[] = [],
 ): WorkingMentions | undefined {
-  if (member.last_read_seq >= wake.board.head) return undefined
   const covered = new Set([...(member.notified_seqs ?? []), ...incoming])
   const pending = wake.unreadMentions(member).filter((post) => !covered.has(post.seq))
   if (!pending.length) return undefined
@@ -47,7 +46,7 @@ export function collectPendingMentions(
   }
   lines.push(
     'Before waiting, use read_board with since=' +
-      String(member.last_read_seq) +
+      String(Math.min(member.last_read_seq, pending[0]!.seq - 1)) +
       ' through the board head.',
   )
   return { seqs, text: lines.join('\n') }
@@ -62,14 +61,31 @@ export function pendingMentions(
   return collectPendingMentions(wake, member, incoming)
 }
 
-export function recordAdmittedMentions(board: Board, name: string, seqs: readonly number[]): void {
+export function recordAdmittedMentions(
+  board: Board,
+  name: string,
+  seqs: readonly number[],
+  inTurn: boolean,
+): void {
   const member = board.member(name)
   if (!member || member.killed || member.finished || !seqs.length) return
   const covered = new Set(member.notified_seqs)
   const before = covered.size
   for (const seq of seqs) {
-    if (seq > member.last_read_seq && seq <= board.head && Number.isSafeInteger(seq))
+    if (
+      board.isUnread(seq, name, member.last_read_seq) &&
+      seq <= board.head &&
+      Number.isSafeInteger(seq)
+    ) {
       covered.add(seq)
+      if (!inTurn) continue
+      board.recordDeliveryOutcome({
+        seq,
+        recipient: name,
+        status: 'admitted',
+        path: 'in_turn',
+      })
+    }
   }
   if (covered.size !== before) board.updateMemberMetadata(name, { notified_seqs: [...covered] })
 }

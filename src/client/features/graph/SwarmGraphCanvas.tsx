@@ -47,7 +47,10 @@ const arrowFills = {
 
 function dotClassForNode(node: GraphTimelineNode): string | undefined {
   const displayState = resolveMemberDisplayState(node)
-  if (displayState === 'killed' || displayState === 'stopped') return css['nodeDotKilled']
+  if (displayState === 'failed') return css['nodeDotFailed']
+  if (displayState === 'killed' || displayState === 'retired' || displayState === 'stopped') {
+    return css['nodeDotKilled']
+  }
   if (displayState === 'done') return css['nodeDotDone']
   if (isHeldOrPausedDisplayState(displayState)) return css['nodeDotPaused']
   if (displayState === 'working') return css['nodeDotWorking']
@@ -307,7 +310,12 @@ export const SwarmGraphCanvas = memo(function SwarmGraphCanvas({
                 : false
           const dimmed = (focusNodeId !== null && !active) || (selectedEdge !== null && !active)
           const isSelected = selectedNodeId === node.id
-          const displayRole = resolveMemberDisplayRole({ name: node.displayName, role: node.role })
+          const displayRole = resolveMemberDisplayRole({
+            name: node.displayName,
+            role: node.role,
+            duty: node.duty,
+            public_role: node.public_role,
+          })
           const displayState = resolveMemberDisplayState(node)
           const dotClass = dotClassForNode(node)
           const rx = pos.x - pos.width / 2
@@ -332,6 +340,7 @@ export const SwarmGraphCanvas = memo(function SwarmGraphCanvas({
               data-selected={isSelected ? 'true' : undefined}
               data-dimmed={dimmed ? 'true' : undefined}
               data-killed={node.killed ? 'true' : undefined}
+              data-retired={node.retired === true ? 'true' : undefined}
               data-no-mention={node.postedWithoutMention ? 'true' : undefined}
               data-dragging={draggingNodeId === node.id ? 'true' : undefined}
               className={css['nodeGroup']}
@@ -358,7 +367,9 @@ export const SwarmGraphCanvas = memo(function SwarmGraphCanvas({
                 rx={pos.height / 2}
                 ry={pos.height / 2}
                 className={css['nodePill']}
-                strokeDasharray={node.postedWithoutMention ? '4 3' : undefined}
+                strokeDasharray={
+                  node.retired === true || node.postedWithoutMention ? '4 3' : undefined
+                }
               />
               <MemberAvatarSvg
                 memberRole={displayRole}

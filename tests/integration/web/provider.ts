@@ -79,8 +79,9 @@ function turn(response: ServerResponse, data: unknown) {
   )
   const result = last.flatMap((c) => c.content?.map((v) => v.text) ?? []).join('')
   const actor =
-    Object.entries(prompts).find(([name, brief]) => text.includes('@' + name + ' ' + brief))?.[0] ??
-    'coordinator'
+    Object.entries(prompts).find(([name, brief]) =>
+      text.some((line) => line.split('\n\n', 1)[0] === '@' + name + ' ' + brief),
+    )?.[0] ?? 'coordinator'
   return {
     actor,
     isError,
@@ -90,6 +91,15 @@ function turn(response: ServerResponse, data: unknown) {
     tools,
     result,
     say: (message: string) => respond(response, message),
+    interruptMeter: () => {
+      response.writeHead(400, { 'content-type': 'application/json' })
+      response.end(
+        JSON.stringify({
+          type: 'error',
+          error: { type: 'invalid_request_error', message: 'Meter interrupted' },
+        }),
+      )
+    },
     call: (name: string, input: Input) => {
       assert(tools.includes(name), actor + ' missing ' + name)
       respond(response, name, input)
@@ -138,23 +148,36 @@ export async function listen() {
     },
     idle() {
       if (failure) throw failure
-      assert.deepEqual(
-        queue.map((t) => t.actor),
-        [],
+      assert.equal(
+        queue.length,
+        0,
+        'Unexpected model requests: ' +
+          queue
+            .map(
+              (t) =>
+                t.actor +
+                ' ' +
+                JSON.stringify(t.fresh).slice(0, 150) +
+                ' ' +
+                t.result.slice(0, 130),
+            )
+            .join(' | '),
       )
     },
-    async next(actor: Actor, expectError = false) {
+    async next(actor: Actor, expectError: boolean | null = false) {
       const deadline = Date.now() + 15000
       while (Date.now() < deadline) {
         if (failure) throw failure
         const index = queue.findIndex((t) => t.actor === actor)
         if (index >= 0) {
           const current = queue.splice(index, 1)[0]!
-          assert.equal(
-            current.isError,
-            expectError,
-            expectError ? 'Historical worker resumed' : 'DSH rejected the previous tool call',
-          )
+          if (expectError !== null) {
+            assert.equal(
+              current.isError,
+              expectError,
+              expectError ? 'Historical worker resumed' : 'DSH rejected the previous tool call',
+            )
+          }
           return current
         }
         await sleep(25)

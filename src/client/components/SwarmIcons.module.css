@@ -1,9 +1,7 @@
 .chevron {
   flex: none;
   opacity: 0.72;
-  transition-property: transform;
-  transition-duration: 140ms;
-  transition-timing-function: ease-out;
+  transition: transform 140ms ease-out;
 }
 
 .chevronDownOpen {

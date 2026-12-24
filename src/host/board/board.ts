@@ -1,53 +1,34 @@
 import { EventEmitter } from 'node:events'
 import { join, resolve } from 'node:path'
 import { canonicalizePath, pathBasename } from '@host/platform'
-import type {
-  BoardPostRecord,
-  BoardRecord,
-  DecoratedBoardMessage,
-  MemberLifecycleTransition,
-  StageArtifactView,
-  StageSnapshot,
-  SwarmChannelInfo,
-  SwarmGraphSnapshot,
-  SwarmMemberRecord,
-  SwarmOverviewView,
-  SwarmProjectionSnapshot,
-  SwarmPromptSuggestionView,
-  SwarmStatusSnapshot,
-} from '@shared'
+import type * as S from '@shared'
 import * as fsStore from './fs-store.ts'
-import { ChannelRegistry } from './channels.ts'
-import { BoardLog } from './log.ts'
-import * as queries from './queries.ts'
-import { sharedRateLimiter, type BoardRateLimiter } from './rate-limiter.ts'
-import type { MountRecoveryReport } from './recovery.ts'
-import { BoardRoster } from './roster.ts'
-import { resolveBoardWorkspaceRoot } from './roster-hydration.ts'
-import * as snapshots from './snapshots.ts'
 import {
-  BoardStageStore,
-  type UpsertStageArtifactInput,
-  type UpsertStageArtifactResult,
-} from './stage.ts'
-import type {
-  AddMemberInput,
-  AppendPostInput,
-  AppendPostResult,
-  BoardOptions,
-  BoardReadView,
-  BoardSnapshot,
-  ChannelArchiveInput,
-  ChannelCreateInput,
-  ChannelSubscriptionInput,
-  DetailedMemberTransition,
-  MemberMetadataPatch,
-  ReadBoardOptions,
-  ReadBoardResult,
-  ValidatePostInput,
-  ValidatedPostOutput,
-} from './types.ts'
-import { prepareBoardPost, validatePostPreflight } from './validation.ts'
+  addBoardMemberWithEvent,
+  appendBoardPostWithParts,
+  applyBoardTransition,
+  buildBoardReadView,
+  buildPostExecutionDeps,
+  mountBoardParts,
+  reconcileAcceptedTaskEvidence,
+  setBoardFinishedWithEvent,
+  type MountedBoardParts,
+} from './mount.ts'
+import {
+  findCurrentRoundStartSeq,
+  flushPendingPostBroadcast,
+  hasFinishedDoneSeq,
+  lookupDuplicatePost,
+  type PostExecutionDeps,
+} from './posting.ts'
+import * as queries from './queries.ts'
+import { lastPostOfMember, type BoardLogDiagnostics } from './log.ts'
+import type { MountRecoveryReport } from './recovery.ts'
+import * as snapshots from './snapshots.ts'
+import type { UpsertStageArtifactInput } from './stage.ts'
+import { postsFromMessages } from './types.ts'
+import type * as T from './types.ts'
+import { validatePostPreflight } from './validation.ts'
 
 export class Board {
   readonly dir: string
@@ -58,17 +39,14 @@ export class Board {
   readonly runtimeFile: string
   readonly viewFile: string
   readonly stageFile: string
-
-  private readonly emitter = new EventEmitter()
-  private readonly mountKey: string
-  private readonly log: BoardLog
-  private readonly roster: BoardRoster
-  private readonly channelRegistry: ChannelRegistry
-  private readonly stageStore: BoardStageStore
-  private readonly rateLimiter: BoardRateLimiter
-
-  constructor(options: BoardOptions) {
-    this.emitter.setMaxListeners(0)
+  readonly #emitter = new EventEmitter()
+  readonly #key: string
+  readonly #p: MountedBoardParts
+  #ro: boolean
+  #closed = false
+  #epoch = 0
+  constructor(options: T.BoardOptions) {
+    this.#emitter.setMaxListeners(0)
     this.dir = resolve(options.dir)
     this.swarmId = options.swarmId ?? (pathBasename(this.dir) || 'swarm')
     this.boardFile = join(this.dir, 'board.jsonl')
@@ -77,322 +55,346 @@ export class Board {
     this.viewFile = join(this.dir, 'swarm_view', 'view.json')
     this.stageFile = join(this.dir, 'stage.json')
     const readOnly = options.readOnly === true
-    this.workspaceRoot = resolveBoardWorkspaceRoot(
-      this.runtimeFile,
-      options.workspaceRoot,
-      options.fallbackWorkspaceRoot,
-      readOnly,
-    )
-    this.rateLimiter = options.rateLimiter ?? sharedRateLimiter()
-    if (!readOnly) fsStore.ensureDir(this.dir)
-    this.mountKey = canonicalizePath(this.dir)
-    const alreadyMounted = fsStore.isBoardKeyMounted(this.mountKey)
-    const recoverOnMount = !readOnly && !alreadyMounted && options.recoverOnMount !== false
-    const emitChange = (): void => {
-      this.emitter.emit('change')
-    }
-    this.log = new BoardLog(this.boardFile)
-    this.roster = new BoardRoster({
+    this.#ro = readOnly
+    this.#key = canonicalizePath(this.dir)
+    this.#p = mountBoardParts({
+      dir: this.dir,
       swarmId: this.swarmId,
-      workspaceRoot: this.workspaceRoot,
-      membersFile: this.membersFile,
-      runtimeFile: this.runtimeFile,
-      recoverOnMount,
-      ...(options.liveMemberStates !== undefined
-        ? { liveMemberStates: options.liveMemberStates }
-        : {}),
-      onChange: emitChange,
-    })
-    this.channelRegistry = new ChannelRegistry({
-      log: this.log,
-      roster: this.roster,
-      onChange: emitChange,
-    })
-    this.stageStore = new BoardStageStore({
-      swarmId: this.swarmId,
-      stageFile: this.stageFile,
-      workspaceRoot: this.workspaceRoot,
-      boardDir: this.dir,
+      options,
       readOnly,
-      getHead: () => this.log.head,
-      getMembersMap: () => this.roster.membersMap,
-      onStage: (snapshot) => this.emitter.emit('stage', snapshot),
+      isClosed: () => this.#closed,
+      emitChange: () => this.#emitter.emit('change'),
+      emitStage: (snapshot) => this.#emitter.emit('stage', snapshot),
     })
-    if (!readOnly && !alreadyMounted) fsStore.registerMountedBoard(this.mountKey, this)
+    this.workspaceRoot = this.#p.wsRoot
+    if (!readOnly) fsStore.registerMountedBoard(this.#key, this)
   }
 
-  get messages(): readonly BoardRecord[] {
-    return this.log.records
+  get messages(): readonly S.BoardRecord[] {
+    return this.#p.log.published(this.#p.events)
   }
   get head(): number {
-    return this.log.head
+    return this.#p.log.head
+  }
+  get reservedFloor(): number {
+    return this.#p.log.reservedFloor
+  }
+  get logDiagnostics(): BoardLogDiagnostics {
+    return this.#p.log.diagnostics()
   }
   get title(): string {
-    return this.roster.title
+    return this.#p.roster.title
   }
   get finished(): boolean {
-    return this.roster.finished
+    return this.#p.roster.finished
   }
-  get promptSuggestion(): SwarmPromptSuggestionView | null {
-    return this.roster.promptSuggestion
+  get isClosed(): boolean {
+    return this.#closed
+  }
+  get roundEpoch(): number {
+    return this.#epoch
+  }
+  assertWritable(): void {
+    this.#p.checkW()
+  }
+  get promptSuggestion(): S.SwarmPromptSuggestionView | null {
+    return this.#p.roster.promptSuggestion
+  }
+  get monitorMode(): S.SwarmMonitorMode | undefined {
+    return this.#p.roster.monitorMode
+  }
+  get monitorModeExplicit(): boolean {
+    return this.#p.roster.monitorModeExplicit
+  }
+  get monitorThresholdMs(): number | undefined {
+    return this.#p.roster.monitorThresholdMs
+  }
+  get stallAlert(): S.SwarmStallAlert | null {
+    return this.#p.roster.stallAlert
+  }
+  get monitorStatusNote(): string | null {
+    return this.#p.roster.monitorStatusNote
+  }
+  setMonitorConfig(mode: S.SwarmMonitorMode, thresholdMs?: number): void {
+    this.#p.roster.setMonitorConfig(mode, thresholdMs)
+  }
+  setStallAlert(alert: S.SwarmStallAlert | null): void {
+    this.#p.roster.setStallAlert(alert)
+  }
+  setMonitorStatusNote(note: string | null): void {
+    this.#p.roster.setMonitorStatusNote(note)
   }
   get mountRecovery(): MountRecoveryReport {
-    return this.roster.mountRecovery
+    return this.#p.roster.mountRecovery
   }
-
-  onPost(listener: (message: DecoratedBoardMessage) => void): () => void {
-    this.emitter.on('post', listener)
-    return () => this.emitter.off('post', listener)
+  get events() {
+    return this.#p.events
   }
-  onChange(listener: () => void): () => void {
-    this.emitter.on('change', listener)
-    return () => this.emitter.off('change', listener)
+  get tasks() {
+    return this.#p.tasks
   }
-  onStageChange(listener: (snapshot: StageSnapshot) => void): () => void {
-    this.emitter.on('stage', listener)
-    return () => this.emitter.off('stage', listener)
+  tasksSnapshot(): S.TaskBoardSnapshot {
+    return this.#p.tasks.snapshot()
   }
-  onClose(listener: () => void): () => void {
-    this.emitter.on('close', listener)
-    return () => this.emitter.off('close', listener)
+  #on<A extends unknown[]>(event: string, fn: (...args: A) => void): () => void {
+    this.#emitter.on(event, fn)
+    return () => this.#emitter.off(event, fn)
+  }
+  onPost(fn: (message: S.DecoratedBoardMessage) => void): () => void {
+    return this.#on('post', fn)
+  }
+  onWake(fn: PostExecutionDeps['onPost']) {
+    return this.#on('wake', fn)
+  }
+  onChange(fn: () => void): () => void {
+    return this.#on('change', fn)
+  }
+  onStageChange(fn: (snapshot: S.StageSnapshot) => void): () => void {
+    return this.#on('stage', fn)
+  }
+  onClose(fn: () => void): () => void {
+    return this.#on('close', fn)
   }
   setTitle(title: string): void {
-    this.roster.setTitle(title)
+    this.#p.roster.setTitle(title)
   }
-  setFinished(finished = true): void {
-    this.roster.setFinished(finished)
+  setFinished(finished = true, doneSeq?: number): void {
+    setBoardFinishedWithEvent(this.#p, this.swarmId, finished, doneSeq, () => {
+      this.#epoch += 1
+      this.#emitter.emit('change')
+    })
   }
-  setPromptSuggestion(s: SwarmPromptSuggestionView | null): void {
-    this.roster.setPromptSuggestion(s)
+  setPromptSuggestion(s: S.SwarmPromptSuggestionView | null): void {
+    this.#p.roster.setPromptSuggestion(s)
   }
-  coordinator(): SwarmMemberRecord | null {
+  coordinator() {
     return this.member('coordinator')
   }
-  member(name: string): SwarmMemberRecord | null {
-    return this.roster.member(name)
+  member(name: string) {
+    return this.#p.roster.member(name)
   }
-  allMembers(): readonly SwarmMemberRecord[] {
-    return this.roster.allMembers()
+  allMembers() {
+    return this.#p.roster.allMembers()
   }
-  memberNames(): readonly string[] {
-    return this.roster.memberNames()
+  memberNames() {
+    return this.#p.roster.memberNames()
   }
-  workers(options: { readonly includeKilled?: boolean } = {}): readonly SwarmMemberRecord[] {
-    return this.roster.workers(options)
+  workers(options: { readonly includeKilled?: boolean; readonly includeRetired?: boolean } = {}) {
+    return this.#p.roster.workers(options)
   }
-  liveWorkers(): readonly SwarmMemberRecord[] {
-    return this.roster.liveWorkers()
+  liveWorkers() {
+    return this.#p.roster.liveWorkers()
   }
-  liveWorkerCount(): number {
-    return this.roster.liveWorkerCount()
+  liveWorkerCount() {
+    return this.#p.roster.liveWorkerCount()
   }
-  homeChannelOf(memberOrName: SwarmMemberRecord | string): string {
-    return this.channelRegistry.homeChannelOf(memberOrName)
+  homeChannelOf(memberOrName: S.SwarmMemberRecord | string) {
+    return this.#p.ch.homeChannelOf(memberOrName)
   }
-  addMember(input: AddMemberInput): SwarmMemberRecord {
-    return this.roster.addMember(input)
+  addMember(input: T.AddMemberInput) {
+    return addBoardMemberWithEvent(this.#p, input)
   }
-  removePendingMember(name: string): void {
-    this.roster.removePendingMember(name)
+  removePendingMember(name: string) {
+    this.#p.roster.removePendingMember(name)
   }
-  transitionMember(name: string, transition: MemberLifecycleTransition): SwarmMemberRecord {
-    return this.roster.transitionMember(name, transition).member
+  transitionMember(name: string, transition: S.MemberLifecycleTransition) {
+    return applyBoardTransition(this.#p, name, transition)
   }
-  transitionMemberDetailed(
-    name: string,
-    transition: MemberLifecycleTransition,
-  ): DetailedMemberTransition {
-    return this.roster.transitionMember(name, transition)
+  transitionMemberDetailed(name: string, transition: S.MemberLifecycleTransition) {
+    return this.#p.roster.transitionMember(name, transition)
   }
   updateMemberMetadata(
     name: string,
-    patch: MemberMetadataPatch,
+    patch: T.MemberMetadataPatch,
     options: { readonly persist?: boolean } = {},
-  ): SwarmMemberRecord {
-    return this.roster.updateMemberMetadata(name, patch, options)
+  ) {
+    return this.#p.roster.updateMemberMetadata(name, patch, options)
   }
-  markRead(name: string, seq: number): void {
-    this.roster.markRead(name, seq)
+  markRead(name: string, seq: number) {
+    this.#p.roster.markRead(name, seq)
   }
-  markSeen(name: string, seq: number): void {
-    this.roster.markSeen(name, seq)
+  markSeen(name: string, seq: number) {
+    this.#p.roster.markSeen(name, seq)
   }
-  markParkBlocked(name: string, seq: number): void {
-    this.roster.markParkBlocked(name, seq)
-  }
-
-  private postArgs() {
-    return [
-      this.roster.membersMap,
-      this.channelRegistry.channelsMap,
-      (member: SwarmMemberRecord) => this.homeChannelOf(member),
-    ] as const
+  markParkBlocked(name: string, seq: number) {
+    this.#p.roster.markParkBlocked(name, seq)
   }
 
-  validatePost(input: ValidatePostInput): ValidatedPostOutput {
-    return validatePostPreflight(...this.postArgs(), input)
+  validatePost(input: T.ValidatePostInput): T.ValidatedPostOutput {
+    return validatePostPreflight(
+      this.#p.roster.membersMap,
+      this.#p.ch.channelsMap,
+      (member) => this.homeChannelOf(member),
+      input,
+    )
   }
 
-  posts(): readonly BoardPostRecord[] {
-    return this.log.posts()
+  posts(): readonly S.BoardPostRecord[] {
+    return postsFromMessages(this.messages)
   }
-
-  decorateMessage(msg: BoardPostRecord): DecoratedBoardMessage {
-    return queries.decorateBoardMessage(this.readView(), msg)
+  rawPostBySeq(seq: number): S.BoardPostRecord | undefined {
+    return this.#p.log.posts().find((p) => p.seq === seq)
   }
-
-  async append(input: AppendPostInput): Promise<AppendPostResult> {
-    return this.log.runSerialized(() => {
-      if (!input.system && this.roster.finished) {
-        throw new Error('the swarm is finished; reopen it with /swarmit before using swarm tools')
-      }
-      const prepared = prepareBoardPost(...this.postArgs(), input)
-      const limitDecision = this.rateLimiter.allow()
-      if (!limitDecision.allowed) throw limitDecision.error
-      const record = this.log.appendPost({
-        agent: prepared.agent,
-        text: prepared.text,
-        channel: prepared.channel,
-      })
-      const decorated = queries.decorateBoardMessage(this.readView(), record)
-      this.emitter.emit('post', decorated)
-      this.emitter.emit('change')
-      return { seq: record.seq, message: decorated, warnings: prepared.warnings }
+  decorateMessage(msg: S.BoardPostRecord): S.DecoratedBoardMessage {
+    return queries.decorateBoardMessage(this.#readView(), msg)
+  }
+  currentRoundStartSeq(): number {
+    return findCurrentRoundStartSeq(this.#p.log.records, this.#p.events)
+  }
+  hasFinishedPostSeq(seq: number): boolean {
+    return hasFinishedDoneSeq(this.#p.events, seq)
+  }
+  #postDeps() {
+    return buildPostExecutionDeps(this.swarmId, this.#p, this.#emitPost)
+  }
+  lookupRequestId(input: T.LookupRequestInput) {
+    return lookupDuplicatePost(this.#postDeps(), input)
+  }
+  flushPendingBroadcast(seq: number) {
+    flushPendingPostBroadcast(this.#postDeps(), seq)
+  }
+  refreshAcceptance(ids?: ReadonlySet<string>) {
+    if (!this.#ro) this.assertWritable()
+    reconcileAcceptedTaskEvidence(this.#p, this.#ro, ids)
+  }
+  recordDeliveryOutcome(input: T.RecordDeliveryInput) {
+    this.#p.receipts.recordOutcome({
+      ...input,
+      roundStartSeq: input.roundStartSeq ?? this.currentRoundStartSeq(),
     })
   }
-
-  async postSystem(text: string, channel = 'main'): Promise<AppendPostResult> {
+  isUnread(seq: number, name: string, cursor: number) {
+    return this.#p.receipts.isUnread(seq, name, cursor)
+  }
+  hasDeferredRead(seq: number, name: string) {
+    return this.#p.receipts.hasDeferredRead(seq, name)
+  }
+  deliveryDetail(seq: number) {
+    return this.#p.receipts.getDetail(seq, this.#p.roster.membersMap)
+  }
+  deliveryDetails(seqs: readonly number[]): Readonly<Record<string, S.PostDeliveryDetail>> {
+    return Object.fromEntries(seqs.map((s) => [String(s), this.deliveryDetail(s)]))
+  }
+  recordPostWarnings(seq: number, warnings: readonly string[]) {
+    this.#p.receipts.appendWarnings(seq, warnings)
+  }
+  append(input: T.AppendPostInput) {
+    return appendBoardPostWithParts(this.swarmId, this.#p, input, this.#emitPost)
+  }
+  postSystem(text: string, channel = 'main') {
     return this.append({ agent: 'system', text, channel, system: true })
   }
-
   visibleTo(
-    memberOrName: SwarmMemberRecord | string,
+    memberOrName: S.SwarmMemberRecord | string,
     options: { readonly channel?: string | null } = {},
-  ): readonly DecoratedBoardMessage[] {
-    return queries.visibleMessagesForMember(this.readView(), memberOrName, options)
+  ) {
+    return queries.visibleMessagesForMember(this.#readView(), memberOrName, options)
   }
-
   concerns(
-    member: SwarmMemberRecord | null | undefined,
-    msg: BoardPostRecord | DecoratedBoardMessage | null | undefined,
+    member: S.SwarmMemberRecord | null | undefined,
+    msg: S.BoardPostRecord | S.DecoratedBoardMessage | null | undefined,
     options: { readonly mentionsOnly?: boolean } = {},
-  ): boolean {
-    return queries.messageConcernsMember(this.readView(), member, msg, options)
+  ) {
+    return queries.messageConcernsMember(this.#readView(), member, msg, options)
   }
-
-  read(memberName: string, options: ReadBoardOptions = {}): ReadBoardResult {
-    return queries.readMemberBoard(this.readView(), memberName, options, (name, seq) => {
-      this.roster.markReadAndSeen(name, seq)
-    })
+  read(memberName: string, options: T.ReadBoardOptions = {}) {
+    return queries.readMemberBoard(
+      this.#readView(),
+      memberName,
+      options,
+      (name, seq) => this.#p.roster.markReadAndSeen(name, seq),
+      this.#p.receipts,
+    )
   }
-
-  lastPostOf(name: string): BoardPostRecord | null {
-    return this.log.lastPostOf(name)
+  lastPostOf(name: string) {
+    return lastPostOfMember(this.messages, name)
   }
-
-  status(): SwarmStatusSnapshot {
-    return snapshots.buildStatusSnapshot(this.readView())
+  hasPostSeq(seq: number) {
+    return this.posts().some((post) => post.seq === seq)
   }
-
-  statusMarkdown(
-    status: SwarmStatusSnapshot = this.status(),
-    options: { readonly channels?: boolean } = {},
-  ): string {
-    return snapshots.formatBoardStatus(this.readView(), status, options.channels !== false)
+  status() {
+    return snapshots.buildStatusSnapshot(this.#readView())
   }
-
-  formatMonitorStatus(
-    status: SwarmStatusSnapshot = this.status(),
-    options: { readonly channels?: boolean } = {},
-  ): string {
-    return snapshots.formatBoardMonitorStatus(this.readView(), status, options.channels !== false)
+  statusMarkdown(status = this.status(), options: { readonly channels?: boolean } = {}) {
+    return snapshots.formatBoardStatus(this.#readView(), status, options.channels !== false)
   }
-
-  getChannel(name: string): SwarmChannelInfo | null {
-    return this.channelRegistry.getChannel(name)
+  formatMonitorStatus(status = this.status(), options: { readonly channels?: boolean } = {}) {
+    return snapshots.formatBoardMonitorStatus(this.#readView(), status, options.channels !== false)
   }
-
-  async createChannel(input: ChannelCreateInput): Promise<SwarmChannelInfo> {
-    return this.channelRegistry.createChannel(input)
+  getChannel(name: string) {
+    return this.#p.ch.getChannel(name)
   }
-
-  async archiveChannel(input: ChannelArchiveInput): Promise<SwarmChannelInfo> {
-    return this.channelRegistry.archiveChannel(input)
+  createChannel(input: T.ChannelCreateInput) {
+    return this.#p.ch.createChannel(input)
   }
-
-  async subscribe(input: ChannelSubscriptionInput): Promise<SwarmMemberRecord> {
-    return this.channelRegistry.subscribe(input)
+  archiveChannel(input: T.ChannelArchiveInput) {
+    return this.#p.ch.archiveChannel(input)
   }
-
-  async unsubscribe(input: ChannelSubscriptionInput): Promise<SwarmMemberRecord> {
-    return this.channelRegistry.unsubscribe(input)
+  subscribe(input: T.ChannelSubscriptionInput) {
+    return this.#p.ch.subscribe(input)
   }
-
-  listChannels(): readonly SwarmChannelInfo[] {
-    return this.channelRegistry.listChannels()
+  unsubscribe(input: T.ChannelSubscriptionInput) {
+    return this.#p.ch.unsubscribe(input)
   }
-
-  graph(): SwarmGraphSnapshot {
-    return snapshots.buildGraphSnapshot(this.readView())
+  listChannels() {
+    return this.#p.ch.listChannels()
   }
-
-  snapshot(): BoardSnapshot {
-    return snapshots.buildBoardSnapshot(this.readView())
+  graph() {
+    return snapshots.buildGraphSnapshot(this.#readView())
   }
-
-  projectionSummary(): SwarmProjectionSnapshot {
-    return snapshots.buildProjectionSummary(this.readView())
+  snapshot() {
+    return snapshots.buildBoardSnapshot(this.#readView())
   }
-
-  readOverviewView(): SwarmOverviewView | null {
+  projectionSummary() {
+    return snapshots.buildProjectionSummary(this.#readView())
+  }
+  readOverviewView() {
     return snapshots.readOverviewViewFromDisk(this.viewFile)
   }
-
-  writeOverviewViewAtomic(view: SwarmOverviewView): void {
+  writeOverviewViewAtomic(view: S.SwarmOverviewView) {
     snapshots.writeOverviewViewToDisk(this.viewFile, view)
   }
-
-  stageArtifact(id: string): StageArtifactView | null {
-    return this.stageStore.artifact(id)
+  stageArtifact(id: string) {
+    return this.#p.stage.artifact(id)
   }
-
-  stageSnapshot(): StageSnapshot {
-    return this.stageStore.snapshot()
+  verifyStageEvidence(ref: S.TaskEvidenceRef) {
+    return this.#p.stage.verifyEvidence(ref)
   }
-
-  upsertStageArtifact(input: UpsertStageArtifactInput): UpsertStageArtifactResult {
-    return this.stageStore.upsert(input)
+  stageArtifactFingerprint(id: string) {
+    return this.#p.stage.artifactFingerprint(id)
   }
-
-  refreshStageReleaseState(): boolean {
-    return this.stageStore.refreshReleaseState()
+  stageSnapshot() {
+    return this.#p.stage.snapshot()
   }
-
-  handleStageTargetMissing(dedupeKey: string): boolean {
-    return this.stageStore.handleTargetMissing(dedupeKey)
+  upsertStageArtifact(input: UpsertStageArtifactInput) {
+    return this.#p.stage.upsert(input)
   }
-
-  promoteStageArtifactExplicit(dedupeKey: string): boolean {
-    return this.stageStore.promoteExplicit(dedupeKey)
+  refreshStageReleaseState() {
+    return this.#p.stage.refreshReleaseState()
+  }
+  handleStageTargetMissing(dedupeKey: string) {
+    return this.#p.stage.handleTargetMissing(dedupeKey)
+  }
+  promoteStageArtifactExplicit(dedupeKey: string) {
+    return this.#p.stage.promoteExplicit(dedupeKey)
   }
 
   close(): void {
-    fsStore.releaseMountedBoard(this.mountKey, this)
-    this.emitter.emit('close')
-    this.emitter.removeAllListeners()
+    this.#closed = true
+    this.#epoch += 1
+    fsStore.releaseMountedBoard(this.#key, this)
+    this.#p.lease?.release()
+    this.#emitter.emit('close')
+    this.#emitter.removeAllListeners()
   }
 
-  private readView(): BoardReadView {
-    return {
-      swarmId: this.swarmId,
-      title: this.roster.title,
-      finished: this.roster.finished,
-      promptSuggestion: this.roster.promptSuggestion,
-      createdAt: this.roster.createdAt,
-      head: this.log.head,
-      records: this.log.records,
-      membersMap: this.roster.membersMap,
-      channelsMap: this.channelRegistry.channelsMap,
-    }
+  readonly #emitPost: PostExecutionDeps['onPost'] = (decorated, retry) => {
+    this.#emitter.emit('wake', decorated, retry)
+    if (retry) return
+    this.#emitter.emit('post', decorated)
+    this.#emitter.emit('change')
+  }
+  #readView(): T.BoardReadView {
+    return buildBoardReadView(this.swarmId, this.#p)
   }
 }

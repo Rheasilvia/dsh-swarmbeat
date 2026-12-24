@@ -74,8 +74,8 @@ jobs:
           hosts="$(node -e '
             const raw = `
               - key: rc3
-                version: 0.3.0-rc.4
-                revision: 22a53e17f6b4c38096bfa655da76c46f2f9887b3
+                version: 0.3.0-rc.5
+                revision: 42235f1263a2e7bd2e07617d27f498dcbb77a261
             `;
             const hosts = [...raw.matchAll(/- key: (\S+)\n\s+version: (\S+)\n\s+revision: ([0-9a-f]{40})/g)]
               .map((m) => ({ key: m[1], version: m[2], revision: m[3] }));
@@ -314,6 +314,13 @@ jobs:
             prep_args+=("install-cli" 'npm install --ignore-scripts --prefix ../cli "@deepseek-ai/dsh@${VERSION}"')
           fi
           bash .github/scripts/run-parallel.sh "${prep_args[@]}"
+
+          landlock_src="$(find ../cli/node_modules -path '*/@deepseek-ai/node-addon-system-linux-x64/bin/landlock-run' -type f | head -n 1)"
+          test -n "$landlock_src"
+          landlock_dst="../host/native/system/packages/linux-x64/bin/landlock-run"
+          mkdir -p "$(dirname "$landlock_dst")"
+          install -m 0755 "$landlock_src" "$landlock_dst"
+          "$landlock_dst" --probe
 
           export DSH_BIN="$(realpath ../cli/node_modules/.bin/dsh)"
           export DSH_REPO_DIR="$(realpath ../host)"

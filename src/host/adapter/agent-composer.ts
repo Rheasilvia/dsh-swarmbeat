@@ -4,19 +4,33 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import {
   getRoleCapabilities,
+  isMonitorMember,
   isNarratorMember,
+  isVerifierMember,
   memberWorkspacesOf,
+  type MemberConfinementState,
+  type SwarmMemberDuty,
   type SwarmMemberRole,
+  type SwarmPublicRole,
   type WorkspaceDescriptor,
 } from '@shared'
 import type { AssembledPromptSection } from '@shared/prompts'
 import { SwarmAddCodedError } from '@host/swarm'
-import { canonicalizePath, isSamePath } from '@host/platform'
+import { isSamePath } from '@host/platform'
 import {
   buildSwarmToolsForMember,
-  SWARM_DENIED_BUILTIN_TOOLS,
+  MONITOR_DENIED_TOOLS,
+  NARRATOR_EXTRA_DENIED_TOOLS,
+  VERIFIER_SHELL_DENIED_TOOLS,
+  VERIFIER_WRITE_DENIED_TOOLS,
 } from '../plugins/tool-definitions.ts'
 import { lookupOptionalService, readAgentWorkingDirectory } from '../dsh-compat.ts'
+import {
+  grantSessionWritableRoot,
+  resolveVerifierSandboxConfinement,
+  restrictBuiltinTools,
+  type WritableRootGrantContext,
+} from './confinement.ts'
 import type { DshAdapterRuntime } from './runtime.ts'
 import type { DshSessionRegistry } from './session-registry.ts'
 import { wireDshAgentLifecycle, type DshAgentLifecycleOptions } from './turn-hooks.ts'
@@ -33,39 +47,6 @@ function safeSectionOrder(agentCtx: Context): number {
   return 610
 }
 
-interface WritableRootGrantContext {
-  readonly ctx: Context
-  readonly session: Agent['session']
-  readonly activeWorkingDirectory: string | undefined
-  readonly registeredDirs: string[]
-  readonly disposers: Array<() => void>
-}
-
-function grantSessionWritableRoot(grantCtx: WritableRootGrantContext, directory: string): void {
-  mkdirSync(directory, { recursive: true })
-  const physicalDirectory = canonicalizePath(directory)
-  if (
-    grantCtx.activeWorkingDirectory !== undefined &&
-    isSamePath(grantCtx.activeWorkingDirectory, physicalDirectory)
-  ) {
-    return
-  }
-  if (grantCtx.registeredDirs.some((existing) => isSamePath(existing, physicalDirectory))) {
-    return
-  }
-  const sandboxPolicy = lookupOptionalService(grantCtx.ctx, 'sandboxPolicy')
-  if (sandboxPolicy === undefined || typeof sandboxPolicy.registerWritableRoot !== 'function') {
-    return
-  }
-  grantCtx.registeredDirs.push(physicalDirectory)
-  const dispose = sandboxPolicy.registerWritableRoot(grantCtx.session, physicalDirectory)
-  grantCtx.disposers.push(dispose)
-}
-
-function restrictBuiltinTools(agent: Agent): () => void {
-  return agent.ctx.tools.restrict({ deny: [...SWARM_DENIED_BUILTIN_TOOLS] })
-}
-
 export interface DshAgentComposerDeps {
   readonly ctx: Context
   readonly registry: DshSessionRegistry
@@ -73,26 +54,32 @@ export interface DshAgentComposerDeps {
   readonly channels?: boolean
 }
 
-export class DshAgentComposer {
-  private readonly ctx: Context
-  private readonly registry: DshSessionRegistry
-  private readonly requireRuntime: () => DshAdapterRuntime
-  private readonly channelsOption: boolean | undefined
+function safeDispose(dispose: () => void): void {
+  try {
+    dispose()
+  } catch {
+    return
+  }
+}
 
-  private coordinatorInitialized = false
-  private coordinatorBoardToolsRegistered = false
-  private coordinatorRestrictionDisposer: (() => void) | null = null
-  private readonly coordinatorSurfaceDisposers: Array<() => void> = []
+export class DshAgentComposer {
+  readonly #deps: DshAgentComposerDeps
+  #init = false
+  #unlocked = false
+  #restrict: (() => void) | null = null
+  readonly #cDisposers: Array<() => void> = []
+  readonly #conf = new Map<string, MemberConfinementState>()
 
   constructor(deps: DshAgentComposerDeps) {
-    this.ctx = deps.ctx
-    this.registry = deps.registry
-    this.requireRuntime = deps.requireRuntime
-    this.channelsOption = deps.channels
+    this.#deps = deps
   }
 
-  private isChannelsEnabled(): boolean {
-    return this.channelsOption ?? this.requireRuntime().channelsEnabled ?? true
+  lastConfinementOf(name: string): MemberConfinementState | undefined {
+    return this.#conf.get(name.toLowerCase())
+  }
+
+  #chOn(): boolean {
+    return this.#deps.channels ?? this.#deps.requireRuntime().channelsEnabled ?? true
   }
 
   composeCoordinator(
@@ -102,17 +89,16 @@ export class DshAgentComposer {
       readonly promptSections?: readonly AssembledPromptSection[]
     },
   ): void {
-    if (this.coordinatorInitialized) return
-    const runtime = this.requireRuntime()
-    const tools = buildSwarmToolsForMember(runtime.executeTool, 'coordinator', {
-      channels: this.isChannelsEnabled(),
+    if (this.#init) return
+    const tools = buildSwarmToolsForMember(this.#deps.requireRuntime().executeTool, 'coordinator', {
+      channels: this.#chOn(),
       role: 'coordinator',
     })
     try {
-      this.coordinatorSurfaceDisposers.push(rootAgent.ctx.tools.register(tools.swarm))
+      this.#cDisposers.push(rootAgent.ctx.tools.register(tools.swarm))
       this.applyCoordinatorRestriction(rootAgent)
-      this.registerPromptSections(rootAgent, spec.baseSystemPrompt, spec.promptSections)
-      this.coordinatorInitialized = true
+      this.#regPrompts(rootAgent, spec.baseSystemPrompt, spec.promptSections)
+      this.#init = true
     } catch (error) {
       this.detachCoordinatorSurface()
       throw error
@@ -120,10 +106,9 @@ export class DshAgentComposer {
   }
 
   unlockCoordinatorBoardTools(rootAgent: Agent): void {
-    if (this.coordinatorBoardToolsRegistered) return
-    const runtime = this.requireRuntime()
-    const tools = buildSwarmToolsForMember(runtime.executeTool, 'coordinator', {
-      channels: this.isChannelsEnabled(),
+    if (this.#unlocked) return
+    const tools = buildSwarmToolsForMember(this.#deps.requireRuntime().executeTool, 'coordinator', {
+      channels: this.#chOn(),
       role: 'coordinator',
     })
     const added: Array<() => void> = []
@@ -136,18 +121,14 @@ export class DshAgentComposer {
       ]) {
         const dispose = rootAgent.ctx.tools.register(tool)
         added.push(dispose)
-        this.coordinatorSurfaceDisposers.push(dispose)
+        this.#cDisposers.push(dispose)
       }
-      this.coordinatorBoardToolsRegistered = true
+      this.#unlocked = true
     } catch (error) {
       for (const dispose of added) {
-        const idx = this.coordinatorSurfaceDisposers.indexOf(dispose)
-        if (idx >= 0) this.coordinatorSurfaceDisposers.splice(idx, 1)
-        try {
-          dispose()
-        } catch {
-          continue
-        }
+        const idx = this.#cDisposers.indexOf(dispose)
+        if (idx >= 0) this.#cDisposers.splice(idx, 1)
+        safeDispose(dispose)
       }
       throw error
     }
@@ -155,35 +136,32 @@ export class DshAgentComposer {
 
   detachCoordinatorSurface(): void {
     this.releaseCoordinatorRestriction()
-    for (const dispose of this.coordinatorSurfaceDisposers.splice(0)) {
-      try {
-        dispose()
-      } catch {
-        continue
-      }
-    }
-    this.coordinatorInitialized = false
-    this.coordinatorBoardToolsRegistered = false
+    for (const dispose of this.#cDisposers.splice(0)) safeDispose(dispose)
+    this.#init = false
+    this.#unlocked = false
   }
 
   applyCoordinatorRestriction(rootAgent: Agent): void {
-    if (this.coordinatorRestrictionDisposer !== null) return
-    this.coordinatorRestrictionDisposer = restrictBuiltinTools(rootAgent)
+    if (this.#restrict !== null) return
+    const disposers = restrictBuiltinTools(rootAgent, () => this.#conf.size > 0)
+    this.#restrict = () => disposers.forEach(safeDispose)
   }
 
   releaseCoordinatorRestriction(): void {
-    const dispose = this.coordinatorRestrictionDisposer
+    const dispose = this.#restrict
     if (dispose === null) return
-    this.coordinatorRestrictionDisposer = null
-    try {
-      dispose()
-    } catch {
-      return
-    }
+    this.#restrict = null
+    safeDispose(dispose)
   }
 
   wireAgentLifecycle(agent: Agent, memberName: string, options?: DshAgentLifecycleOptions): void {
-    wireDshAgentLifecycle(this.registry, this.requireRuntime(), agent, memberName, options)
+    wireDshAgentLifecycle(
+      this.#deps.registry,
+      this.#deps.requireRuntime(),
+      agent,
+      memberName,
+      options,
+    )
   }
 
   async composeMember(
@@ -193,45 +171,71 @@ export class DshAgentComposer {
       readonly forked?: boolean
       readonly initialTurnViaSubagent?: boolean
       readonly role: SwarmMemberRole
+      readonly duty?: SwarmMemberDuty
+      readonly publicRole?: SwarmPublicRole
       readonly baseSystemPrompt: string
       readonly promptSections?: readonly AssembledPromptSection[]
       readonly overviewFile?: string
       readonly workspace: WorkspaceDescriptor | null
       readonly workspaces?: readonly WorkspaceDescriptor[]
+      readonly onConfinementResolved?: (state: MemberConfinementState) => void
     },
   ): Promise<void> {
-    if (this.registry.hasComposed(agent)) return
-    this.registry.markComposed(agent)
-    const runtime = this.requireRuntime()
-    const tools = buildSwarmToolsForMember(runtime.executeTool, spec.memberName, {
-      channels: this.isChannelsEnabled(),
+    const { ctx, registry } = this.#deps
+    if (registry.hasComposed(agent)) return
+    registry.markComposed(agent)
+    const runtime = this.#deps.requireRuntime()
+    const roleFields = {
       role: spec.role,
-    })
-    const capabilities = getRoleCapabilities({ name: spec.memberName, role: spec.role })
-    const narrator = isNarratorMember({ name: spec.memberName, role: spec.role })
-
-    this.registry.registerMemberDisposer(spec.memberName, agent.ctx.tools.register(tools.swarm))
-    if (capabilities.canPostMessage) {
-      this.registry.registerMemberDisposer(
-        spec.memberName,
-        agent.ctx.tools.register(tools.post_message),
-      )
+      ...(spec.duty !== undefined ? { duty: spec.duty } : {}),
+      ...(spec.publicRole !== undefined ? { public_role: spec.publicRole } : {}),
     }
-    this.registry.registerMemberDisposer(
+    const memberRef = { name: spec.memberName, ...roleFields }
+    const tools = buildSwarmToolsForMember(runtime.executeTool, spec.memberName, {
+      channels: this.#chOn(),
+      role: spec.role,
+      ...(spec.duty !== undefined ? { duty: spec.duty } : {}),
+      ...(spec.publicRole !== undefined ? { publicRole: spec.publicRole } : {}),
+    })
+    const capabilities = getRoleCapabilities(memberRef)
+    const narrator = isNarratorMember(memberRef)
+    const monitor = isMonitorMember(memberRef)
+    const verifier = isVerifierMember(memberRef)
+
+    let extraDenied: readonly string[] = []
+    if (verifier) {
+      const confinement = resolveVerifierSandboxConfinement(ctx, agent.session)
+      const name = spec.memberName.toLowerCase()
+      this.#conf.set(name, confinement)
+      registry.registerMemberDisposer(name, () => this.#conf.delete(name))
+      spec.onConfinementResolved?.(confinement)
+      extraDenied =
+        confinement === 'verified'
+          ? VERIFIER_WRITE_DENIED_TOOLS
+          : [...VERIFIER_WRITE_DENIED_TOOLS, ...VERIFIER_SHELL_DENIED_TOOLS]
+    } else if (monitor) {
+      extraDenied = MONITOR_DENIED_TOOLS
+    } else if (narrator) {
+      extraDenied = NARRATOR_EXTRA_DENIED_TOOLS
+    }
+
+    registry.registerMemberDisposer(
       spec.memberName,
+      agent.ctx.tools.register(tools.swarm),
+      ...(capabilities.canPostMessage ? [agent.ctx.tools.register(tools.post_message)] : []),
       agent.ctx.tools.register(tools.read_board),
       agent.ctx.tools.register(tools.swarm_wait),
       ...(capabilities.canStageArtifact && tools.stage_artifact !== undefined
         ? [agent.ctx.tools.register(tools.stage_artifact)]
         : []),
-      restrictBuiltinTools(agent),
+      ...restrictBuiltinTools(agent, () => this.#conf.size > 0, extraDenied, verifier),
     )
 
-    this.registerPromptSections(agent, spec.baseSystemPrompt, spec.promptSections, spec.memberName)
+    this.#regPrompts(agent, spec.baseSystemPrompt, spec.promptSections, spec.memberName)
 
     if (spec.workspace !== null && (spec.forked || spec.workspace.kind !== 'inherit')) {
       const workspace = spec.workspace
-      const wd = lookupOptionalService(this.ctx, 'workingDirectory')
+      const wd = lookupOptionalService(ctx, 'workingDirectory')
       try {
         const matches = () => {
           if (typeof wd?.get !== 'function') return false
@@ -259,26 +263,28 @@ export class DshAgentComposer {
       }
     }
 
-    const activeWorkingDirectory = readAgentWorkingDirectory(this.ctx, agent)
+    const activeWorkingDirectory = readAgentWorkingDirectory(ctx, agent)
     const writableDisposers: Array<() => void> = []
     const grantCtx: WritableRootGrantContext = {
-      ctx: this.ctx,
+      ctx,
       session: agent.session,
       activeWorkingDirectory,
       registeredDirs: [],
       disposers: writableDisposers,
     }
     try {
-      for (const ws of memberWorkspacesOf(spec)) {
-        if (ws.owned && ws.path.length > 0) {
-          grantSessionWritableRoot(grantCtx, ws.path)
+      if (!verifier) {
+        for (const ws of memberWorkspacesOf(spec)) {
+          if (ws.owned && ws.path.length > 0) {
+            grantSessionWritableRoot(grantCtx, ws.path)
+          }
         }
       }
       if (narrator && spec.overviewFile !== undefined && spec.overviewFile.length > 0) {
         grantSessionWritableRoot(grantCtx, dirname(spec.overviewFile))
       }
     } finally {
-      this.registry.registerMemberDisposer(spec.memberName, ...writableDisposers)
+      registry.registerMemberDisposer(spec.memberName, ...writableDisposers)
     }
     this.wireAgentLifecycle(
       agent,
@@ -287,7 +293,7 @@ export class DshAgentComposer {
     )
   }
 
-  private registerPromptSections(
+  #regPrompts(
     agent: Agent,
     baseSystemPrompt: string,
     promptSections?: readonly AssembledPromptSection[],
@@ -315,9 +321,9 @@ export class DshAgentComposer {
       }),
     )
     if (memberName !== undefined) {
-      this.registry.registerMemberDisposer(memberName, ...disposers)
+      this.#deps.registry.registerMemberDisposer(memberName, ...disposers)
     } else {
-      this.coordinatorSurfaceDisposers.push(...disposers)
+      this.#cDisposers.push(...disposers)
     }
   }
 }

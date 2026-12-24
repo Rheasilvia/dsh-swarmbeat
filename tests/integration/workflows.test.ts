@@ -247,8 +247,8 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
     expect(hosts).toEqual([
       {
         key: 'rc3',
-        version: '0.3.0-rc.4',
-        revision: '22a53e17f6b4c38096bfa655da76c46f2f9887b3',
+        version: '0.3.0-rc.5',
+        revision: '42235f1263a2e7bd2e07617d27f498dcbb77a261',
       },
     ])
     for (const host of hosts) {
@@ -284,6 +284,8 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
     expect(desktop).toContain('if: inputs.bypass_host_cache != true')
     expect(desktop).toContain('--diff-filter=d')
     expect(desktop).toContain('pnpm run test:desktop')
+    expect(desktop).toContain('landlock-run')
+    expect(desktop).toContain('--probe')
     expect(desktop).not.toContain('@deepseek-ai/dsh@0.2.2-rc.5')
     expect(desktop).toContain(
       'pnpm exec tsx tests/integration/dsh-compatibility.ts ../candidate/*.tgz 0.2.2-rc.5,0.4.0-rc.1 ../cli/node_modules > ../reports/compatibility.json',

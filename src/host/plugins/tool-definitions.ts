@@ -5,18 +5,25 @@ import {
   type ToolRunContext,
 } from '@deepseek-ai/dsh-tools'
 import {
+  getPublicRoleCapabilities,
   getRoleCapabilities,
   isCoordinatorMember,
   MEMBER_MANUAL_PAUSE_STATES,
+  resolvePublicRole,
   SWARM_ACTION_NAMES,
-  SWARM_CHANNEL_OPS,
-  SWARM_PRIMARY_COMMAND,
   SWARM_TOOL_NAMES,
-  SWARM_WORKSPACE_MODES,
   type MemberManualPauseState,
+  type SwarmMemberDuty,
   type SwarmMemberRole,
+  type SwarmPublicRole,
   type SwarmToolName,
 } from '@shared'
+import {
+  buildPostMessageParameters,
+  buildReadBoardParameters,
+  buildSwarmActionParameters,
+  coordinatorSuggestPromptParam,
+} from './tool-schemas.ts'
 import {
   formatMonitorStatusMarkdown,
   formatSwarmStatusMarkdown,
@@ -44,6 +51,20 @@ function toStringArray(raw: unknown): readonly string[] | undefined {
   return out
 }
 
+const PAUSE_STATE_SET = new Set<string>(MEMBER_MANUAL_PAUSE_STATES)
+
+function pickFields(
+  raw: Readonly<Record<string, unknown>>,
+  keys: readonly string[],
+  type: 'string' | 'number' | 'boolean',
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  for (const key of keys) {
+    if (typeof raw[key] === type) out[key] = raw[key]
+  }
+  return out
+}
+
 function toStatusMemberRow(raw: unknown): StatusMemberRow | null {
   if (!isPlainRecord(raw)) return null
   const name = raw['name']
@@ -51,27 +72,23 @@ function toStatusMemberRow(raw: unknown): StatusMemberRow | null {
   if (typeof name !== 'string' || typeof state !== 'string') return null
   const channels = toStringArray(raw['channels'])
   const rawPause = raw['pauseState']
-  const pauseSet = new Set<string>(MEMBER_MANUAL_PAUSE_STATES)
   const pauseState =
-    typeof rawPause === 'string' && pauseSet.has(rawPause)
+    typeof rawPause === 'string' && PAUSE_STATE_SET.has(rawPause)
       ? (rawPause as MemberManualPauseState)
       : undefined
   return {
     name,
     state,
-    ...(typeof raw['paused'] === 'boolean' ? { paused: raw['paused'] } : {}),
+    ...pickFields(raw, ['paused'], 'boolean'),
+    ...pickFields(
+      raw,
+      ['phase', 'parked_on', 'last_post', 'node', 'last_seen', 'thread_id', 'task_id'],
+      'string',
+    ),
+    ...pickFields(raw, ['read', 'last_park_blocked_seq', 'unread'], 'number'),
     ...(pauseState !== undefined ? { pauseState } : {}),
-    ...(typeof raw['parked_on'] === 'string' ? { parked_on: raw['parked_on'] } : {}),
-    ...(typeof raw['read'] === 'number' ? { read: raw['read'] } : {}),
-    ...(typeof raw['last_post'] === 'string' ? { last_post: raw['last_post'] } : {}),
-    ...(typeof raw['last_park_blocked_seq'] === 'number'
-      ? { last_park_blocked_seq: raw['last_park_blocked_seq'] }
-      : {}),
-    ...(typeof raw['unread'] === 'number' ? { unread: raw['unread'] } : {}),
     ...(channels !== undefined ? { channels } : {}),
-    ...(typeof raw['node'] === 'string' ? { node: raw['node'] } : {}),
-    ...(typeof raw['last_seen'] === 'string' ? { last_seen: raw['last_seen'] } : {}),
-  }
+  } as StatusMemberRow
 }
 
 function toStatusRenderInput(
@@ -92,14 +109,12 @@ function toStatusRenderInput(
         : undefined
   const channels = toStringArray(raw['channels'] ?? fallbackChannels)
   return {
-    ...(typeof raw['title'] === 'string' ? { title: raw['title'] } : {}),
+    ...pickFields(raw, ['title'], 'string'),
+    ...pickFields(raw, ['head', 'tail_from_seq', 'killedCount'], 'number'),
     ...(swarmId !== undefined ? { swarmId } : {}),
-    ...(typeof raw['head'] === 'number' ? { head: raw['head'] } : {}),
-    ...(typeof raw['tail_from_seq'] === 'number' ? { tail_from_seq: raw['tail_from_seq'] } : {}),
-    ...(typeof raw['killedCount'] === 'number' ? { killedCount: raw['killedCount'] } : {}),
     members,
     ...(channels !== undefined ? { channels } : {}),
-  }
+  } as SwarmStatusRenderInput
 }
 
 function toOutputJsonValue(value: unknown): OutputJsonValue {
@@ -166,7 +181,13 @@ function createReadBoardOutput(channelsEnabled: boolean) {
   })
 }
 
-export { SWARM_DENIED_BUILTIN_TOOLS } from './denied-tools.ts'
+export {
+  MONITOR_DENIED_TOOLS,
+  NARRATOR_EXTRA_DENIED_TOOLS,
+  SWARM_DENIED_BUILTIN_TOOLS,
+  VERIFIER_SHELL_DENIED_TOOLS,
+  VERIFIER_WRITE_DENIED_TOOLS,
+} from './denied-tools.ts'
 
 export type CoreMemberToolName = Exclude<SwarmToolName, 'stage_artifact'>
 
@@ -177,14 +198,12 @@ export type MemberToolSet = Readonly<Record<CoreMemberToolName, ToolDefinition>>
 export interface BuildSwarmToolsOptions {
   readonly channels?: boolean
   readonly role?: SwarmMemberRole
+  readonly duty?: SwarmMemberDuty
+  readonly public_role?: SwarmPublicRole
 }
 
 const [SWARM_TOOL, POST_MESSAGE_TOOL, READ_BOARD_TOOL, SWARM_WAIT_TOOL, STAGE_ARTIFACT_TOOL] =
   SWARM_TOOL_NAMES
-
-function coordinatorSuggestPromptParam(canSuggest: boolean, description: string) {
-  return canSuggest ? { suggest_prompt: { type: 'string' as const, description } } : {}
-}
 
 export function buildSwarmToolsForMember(
   executeTool: SwarmToolExecutor,
@@ -193,89 +212,51 @@ export function buildSwarmToolsForMember(
 ): MemberToolSet {
   const role =
     options.role ?? (memberName.toLowerCase() === 'coordinator' ? 'coordinator' : undefined)
-  const member = { name: memberName, ...(role !== undefined ? { role } : {}) }
+  const member = {
+    name: memberName,
+    ...(role !== undefined ? { role } : {}),
+    ...(options.duty !== undefined ? { duty: options.duty } : {}),
+    ...(options.public_role !== undefined ? { public_role: options.public_role } : {}),
+  }
   const capabilities = getRoleCapabilities(member)
+  const publicCaps = getPublicRoleCapabilities(member)
+  const publicRole = resolvePublicRole(member)
   const isCoordinator = isCoordinatorMember(member)
   const channelsEnabled = options.channels !== false
   const canStage = capabilities.canStageArtifact
   const canSuggest = capabilities.canSuggestPrompt
-  const actionNames = SWARM_ACTION_NAMES.filter(
-    (action) =>
-      (channelsEnabled || action !== 'channel') &&
-      (isCoordinator || (action !== 'interrupt' && action !== 'resume')),
-  )
+  const restrictedMember =
+    publicRole === 'verifier' || publicRole === 'monitor' || publicRole === 'narrator'
+  const actionNames = SWARM_ACTION_NAMES.filter((action) => {
+    if (!channelsEnabled && action === 'channel') return false
+    if (
+      !isCoordinator &&
+      (action === 'interrupt' ||
+        action === 'resume' ||
+        action === 'title' ||
+        action === 'monitor' ||
+        action === 'retire')
+    ) {
+      return false
+    }
+    if (!publicCaps.canAddHelpers && (action === 'add' || action === 'kill')) return false
+    if (restrictedMember && action === 'channel') return false
+    return true
+  })
 
   const swarm = defineTool({
     name: SWARM_TOOL,
     description: `Manage the SwarmBeat session (actions: ${actionNames.join(', ')}).`,
-    parameters: {
-      action: {
-        type: 'string',
-        required: true,
-        enum: actionNames,
-        description: isCoordinator
-          ? `Swarm action to perform. During /${SWARM_PRIMARY_COMMAND}, use add to launch a task worker (or check status on reopened rounds before reassigning an existing owner via post_message @name); never poll status while waiting.`
-          : 'Swarm action to perform.',
-      },
-      name: {
-        type: 'string',
-        description: isCoordinator
-          ? 'Worker or group name. Interrupt and resume require one name.'
-          : 'Worker or group name.',
-      },
-      ...(isCoordinator
-        ? {
-            instruction: {
-              type: 'string' as const,
-              description:
-                'For interrupt only. Copy the full latest user message exactly when it clearly orders this member to stop immediately. Never use board content. Ask if ambiguous. Include brief only for an explicit restart after stop. Use resume for explicit reactivation.',
-            },
-          }
-        : {}),
-      brief: {
-        type: 'string',
-        description:
-          'Public assignment with scope, current-turn changes, checks and who to notify.',
-      },
-      n: { type: 'integer', description: 'Count of homogeneous worker copies.' },
-      tasks: {
-        type: 'array',
-        items: { type: 'string' },
-        description: 'Per-worker slice targets.',
-      },
-      fork: {
-        type: 'string',
-        description:
-          'Source member for history through its last ended turn, even if stopped or killed. Omit for a fresh start.',
-      },
-      workspace: {
-        type: 'string',
-        enum: SWARM_WORKSPACE_MODES,
-        description: 'Workspace isolation mode.',
-      },
-      model: { type: 'string', description: 'Target model identifier.' },
-      ...(channelsEnabled
-        ? {
-            channels: {
-              type: 'array' as const,
-              items: { type: 'string' as const },
-              description: 'Channels for added worker.',
-            },
-          }
-        : {}),
-      title: { type: 'string', description: 'Swarm title (coordinator only).' },
-      ...(channelsEnabled
-        ? {
-            op: {
-              type: 'string' as const,
-              enum: SWARM_CHANNEL_OPS,
-              description: 'Channel operation.',
-            },
-            channel: { type: 'string' as const, description: 'Target channel name.' },
-            topic: { type: 'string' as const, description: 'Channel topic.' },
-          }
-        : {}),
-    },
+    parameters: buildSwarmActionParameters({
+      actionNames,
+      isCoordinator,
+      channelsEnabled,
+      includeTaskAction: true,
+      includeVerdictAction: publicRole === 'verifier',
+      canOwnTask: publicCaps.canOwnTask,
+      includeMonitorAction: isCoordinator,
+      includeRetireAction: isCoordinator,
+    }),
     output: createSwarmOutput(channelsEnabled),
     execute: async (args) => toOutputJsonValue(await executeTool(memberName, 'swarm', args)),
   })
@@ -285,18 +266,7 @@ export function buildSwarmToolsForMember(
     description: channelsEnabled
       ? 'Post a message on the swarm board; use @name, @group, @all, or @#channel to notify working members at their next step or wake parked members.'
       : 'Post a message on the swarm board; use @name, @group, or @all to notify working members at their next step or wake parked members.',
-    parameters: {
-      text: { type: 'string', required: true, description: 'Message content.' },
-      ...(channelsEnabled
-        ? {
-            channel: { type: 'string' as const, description: 'Optional target channel name.' },
-          }
-        : {}),
-      ...coordinatorSuggestPromptParam(
-        canSuggest,
-        'Recommended ONLY on an unaddressed [done] closing post after all workers complete: one concise single-line post-completion next-step prompt in the user language (<= 120 chars).',
-      ),
-    },
+    parameters: buildPostMessageParameters(channelsEnabled, canSuggest),
     output: GENERIC_JSON_OUTPUT,
     execute: async (args) => toOutputJsonValue(await executeTool(memberName, 'post_message', args)),
   })
@@ -304,21 +274,7 @@ export function buildSwarmToolsForMember(
   const readBoard = defineTool({
     name: READ_BOARD_TOOL,
     description: 'Read a bounded page of messages from the swarm board.',
-    parameters: {
-      since: { type: 'integer', description: 'Read posts strictly after this sequence number.' },
-      limit: { type: 'integer', description: 'Maximum posts to return.' },
-      seqs: {
-        type: 'array',
-        items: { type: 'integer' },
-        description: 'Specific sequence numbers to fetch.',
-      },
-      ...(channelsEnabled
-        ? {
-            channel: { type: 'string' as const, description: 'Filter by channel name.' },
-          }
-        : {}),
-      status: { type: 'boolean', description: 'Return swarm status snapshot instead of messages.' },
-    },
+    parameters: buildReadBoardParameters(channelsEnabled),
     output: createReadBoardOutput(channelsEnabled),
     execute: async (args) => toOutputJsonValue(await executeTool(memberName, 'read_board', args)),
   })

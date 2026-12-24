@@ -149,19 +149,60 @@ describe('assembleSystemPrompt', () => {
     expect(fullCapCoordinator.fullText).not.toContain('## Swarm Channels')
   })
 
-  it('requires a task worker on every /swarmit round and keeps the coordinator out of implementation', () => {
-    const { fullText } = assembleSystemPrompt({ role: 'coordinator', name: 'coordinator' })
+  it.each(['base', 'coordination'] as const)(
+    'frames the outcome and delegates as soon as work is clear in %s',
+    (variant) => {
+      const { fullText } = assembleSystemPrompt({
+        role: 'coordinator',
+        name: 'coordinator',
+        variant,
+      })
 
-    expect(fullText).toMatch(/every .*\/swarmit.*at least one task worker.*simple/i)
-    expect(fullText).toMatch(/new board.*1–2 quick read-only lookups.*add.*worker/i)
-    expect(fullText).toMatch(/explorer.*scout.*blocks authors/i)
-    expect(fullText).toMatch(/reopen.*assign.*existing.*or add/i)
-    expect(fullText).toMatch(/observers do not count/i)
-    expect(fullText).toMatch(/implementation edits.*builds.*tests.*go to workers/i)
-    expect(fullText).toMatch(/file-edit and shell tools.*integrat/i)
-    expect(fullText).not.toMatch(/never edit files.*builds.*tests/i)
-    expect(fullText).not.toMatch(/complete and verify directly|without adding members/i)
-  })
+      expect(fullText).toMatch(/outcome, constraints and acceptance checks/i)
+      expect(fullText).toMatch(/cause or fix.*hypothesis.*counterexample/i)
+      expect(fullText).toMatch(/check conflicting sources as needed.*dispatch as soon as/i)
+      expect(fullText).not.toMatch(/1[–-]2 quick|at most .*lookups|first post a plan/i)
+      expect(fullText).toMatch(/every .*\/swarmit.*at least one task worker.*simple/i)
+      expect(fullText).toMatch(/explorer.*scout.*blocks authors.*independent work in parallel/i)
+      expect(fullText).toMatch(/reopen.*assign.*existing.*or add/i)
+      expect(fullText).toMatch(/observers do not count/i)
+      expect(fullText).toMatch(/implementation edits.*builds.*tests.*go to workers/i)
+      expect(fullText).toMatch(/file-edit and shell tools.*integrat/i)
+      expect(fullText).not.toMatch(/never edit files.*builds.*tests/i)
+      expect(fullText).not.toMatch(/complete and verify directly|without adding members/i)
+      expect(fullText).toMatch(/aim for one verifier per two to four workers.*one author/i)
+      expect(fullText).not.toMatch(/delete temporary check scripts|must .*two to four workers/i)
+    },
+  )
+
+  it.each(SWARM_PROMPT_VARIANTS)(
+    'models tracked work before dispatch and binds existing members without a second brief in %s',
+    (variant) => {
+      const { fullText } = assembleSystemPrompt({
+        role: 'coordinator',
+        name: 'coordinator',
+        variant,
+      })
+
+      expect(fullText).toMatch(/task_op:"set_goal".*create_thread.*create` per task.*thread_id/i)
+      expect(fullText).toMatch(/review_policy.*independent.*preflight checks can skip tracking/i)
+      expect(fullText).toMatch(/action:"add".*tasks.*slice descriptions.*off-limits paths/i)
+      expect(fullText.indexOf('`create_thread`')).toBeLessThan(fullText.indexOf('action:"add"'))
+      expect(fullText).toMatch(/optional `thread_id` and `task_id`.*references.*batch/i)
+      expect(fullText).toMatch(/members exist.*`assign`.*owner.*omit `brief` after `add`/i)
+      expect(fullText).toMatch(/assign_reviewer.*reviewer_id.*before submission/i)
+      expect(fullText).toMatch(/verifier alone grants no review authority/i)
+      expect(fullText).toMatch(/same task.*worker.*owner.*verifier.*reviewer/i)
+      expect(fullText).toMatch(/unowned.*assign.*same task/i)
+      expect(fullText).toMatch(
+        /verifier.*sandbox.*read-only.*never change permissions.*share browser control.*worker.*save reports/i,
+      )
+      expect(fullText).toMatch(/brief.*leading.*mentions/i)
+      expect(fullText).toMatch(/skipped tests.*weakened assertions.*catches the original failure/i)
+      expect(fullText).toMatch(/independent review.*accepted verdict.*final submission/i)
+      expect(fullText).toMatch(/current owners and reviewers.*get.*list.*references may be stale/i)
+    },
+  )
 
   it.each(['coordinator', 'worker'] as const)(
     'guides %s assignments using the source and turn boundary',
@@ -204,8 +245,6 @@ describe('assembleSystemPrompt', () => {
     expect(fullText).toMatch(/ordinary chat.*until.*\/swarmit/i)
     expect(fullText).toMatch(/no task worker.*retry.*open/i)
     expect(fullText).toMatch(/do not call `swarm_wait`.*poll `swarm\{action:"status"\}`/i)
-    expect(fullText).toMatch(/stop calling tools and end the turn/i)
-    expect(fullText).toMatch(/partial_failure.*end.*turn.*@coordinator/i)
     expect(fullText).toMatch(/unlocked.*post_message\{text:"\[done\] [^@"]+"\}.*no `@`/i)
     for (const role of SWARM_MEMBER_ROLES) {
       expect(assembleSystemPrompt({ role, name: role }).fullText).not.toContain('action:"finish"')

@@ -6,6 +6,29 @@
 
 Release notes, ADRs, and screenshots for SwarmBeat versions. See [README](../README.md) for setup and usage.
 
+## v0.3.0
+
+[GitHub Release `v0.3.0`](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.3.0) · [ADR-0032](adr/0032-plan-c-reliability-tasks-and-explicit-roles.md)
+
+- Added Host-authoritative tasks and threads (`GET /api/agy-swarm/tasks`) driving both **Overview** and live **Hive**, with unified top-level/`payload` verdict arguments (`task_id`, `thread_id`, `submission_id`, `decision`), generation-bound single terminal verdicts invalidated when accepted Stage artifacts change, and strict evidence checks.
+- Redesigned the Plan C board UI across all five tabs: **Overview** adds Thread accordions (active expanded, 100%-done auto-collapsed), multi-segment progress bars, **Posts (N)** jump-to-Board links, collapsed **Narrator commentary** disclosure, and a compact header **Stall alert** capsule; **Board** adds inline Thread pills, active Thread focus bar with **Exit**, row-2 member direction switcher (`From / To / All`), and expandable per-recipient **Receipts** (`GET /api/agy-swarm/messages/delivery`); **Graph** adds Thread-grouped **Mentions** sectors with Verifier badges and dimmed retired nodes, **Hive** Thread hexes with **Filter thread**, and a single merged replay transport bar (`#N/M` + **Return to Live**, `GET /api/agy-swarm/history`); **Members** groups **Active / Retired / Terminated** with localized 5-role badges and unverified confinement warnings; **Stage** adds `generationId` revision tooltips and amber `Preview unavailable` badges.
+- Hardened board reliability and lifecycle: strict metadata validation preserving damaged originals with HTTP `503` diagnostics, torn-log quarantine and missing-seq cursor caps, canonical single-writer lease, scoped `request_id` post idempotency preserving retry warnings, post-time directional `read_board` filtering, 5 explicit public roles on 4 native wire roles with Verifier read-only confinement, custom narrator feedback prefixes (`@<narrator-name> user feedback:`), and 3-mode stall monitoring (`off` / `passive` default / single-target `active`).
+- Fixed `swarm{action:"retire"}` stop confirmation discovered in real DSH Desktop `0.3.0-rc.5` verification: replaced the hardcoded `turn: 0` synthetic pause with pause-free confirmation for idle and detached members while still checking running turns and active background jobs.
+
+[![SwarmBeat v0.3.0 dark-theme DSH Desktop showcase: Overview Threads, Board Receipts, Hive replay, Mentions sectors, and Members roles](images/releases/v0.3.0/plan-c-showcase.webp)](images/releases/v0.3.0/plan-c-showcase.webp)
+
+<p align="center">
+  <a href="images/releases/v0.3.0/overview-threads.png"><img src="images/releases/v0.3.0/overview-threads.png" width="48%" alt="Overview tab with Host-tracked goal, multi-segment progress bar, collapsed done Thread, and expanded active Thread"></a>
+  <a href="images/releases/v0.3.0/board-thread-receipts.png"><img src="images/releases/v0.3.0/board-thread-receipts.png" width="48%" alt="Board tab with row-2 direction switcher, Thread focus bar, inline Thread pills, and open delivery Receipts drawer"></a>
+</p>
+<p align="center">
+  <a href="images/releases/v0.3.0/graph-hive-replay.png"><img src="images/releases/v0.3.0/graph-hive-replay.png" width="48%" alt="Hive Graph scrubbed to historical cut #8/9 with Return to Live and Filter thread inspector"></a>
+  <a href="images/releases/v0.3.0/graph-mentions-sectors.png"><img src="images/releases/v0.3.0/graph-mentions-sectors.png" width="48%" alt="Mentions Graph with Thread-grouped sectors, Verifier badge, dimmed retired node, and Jump to #9"></a>
+</p>
+<p align="center">
+  <a href="images/releases/v0.3.0/members-roles-retired.png"><img src="images/releases/v0.3.0/members-roles-retired.png" width="72%" alt="Members tab with Active localized role pills and dimmed Retired section"></a>
+</p>
+
 ## v0.2.3
 
 [GitHub Release `v0.2.3`](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.2.3) · [Spec](specs/resilient-board-stream.md) · [ADR-0031](adr/0031-resilient-multiplexed-board-stream-and-host-nonblocking-io.md)

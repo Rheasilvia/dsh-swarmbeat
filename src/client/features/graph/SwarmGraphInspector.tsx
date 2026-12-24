@@ -9,6 +9,8 @@ import css from './SwarmGraphInspector.module.css'
 export interface SwarmGraphInspectorProps {
   readonly viewMode: GraphViewMode
   readonly selectedGroupTitle: string | null
+  readonly selectedGroupThreadId?: string | null | undefined
+  readonly selectedGroupSubtitle?: string | null | undefined
   readonly previewPost: DecoratedBoardMessage | null
   readonly targetAgent: string | null
   readonly allBroadcastCount: number
@@ -17,6 +19,7 @@ export interface SwarmGraphInspectorProps {
   readonly onToggleExpandAll: () => void
   readonly onJumpToBoardSeq?: (seq: number) => void
   readonly onFilterBoardAgent?: (agent: string) => void
+  readonly onFilterBoardThread?: (threadId: string) => void
 }
 
 function summarizeInlineText(text: string, maxLen = 96): string {
@@ -28,6 +31,8 @@ function summarizeInlineText(text: string, maxLen = 96): string {
 export function SwarmGraphInspector({
   viewMode,
   selectedGroupTitle,
+  selectedGroupThreadId = null,
+  selectedGroupSubtitle = null,
   previewPost,
   targetAgent,
   allBroadcastCount,
@@ -36,7 +41,25 @@ export function SwarmGraphInspector({
   onToggleExpandAll,
   onJumpToBoardSeq,
   onFilterBoardAgent,
+  onFilterBoardThread,
 }: SwarmGraphInspectorProps) {
+  const threadBtn =
+    onFilterBoardThread !== undefined && selectedGroupThreadId !== null ? (
+      <button
+        type="button"
+        data-testid="swarm-graph-filter-thread"
+        className={cx(
+          primitives['inlineRow'],
+          primitives['shrink0'],
+          primitives['focusRing'],
+          css['filterAgentButton'],
+        )}
+        onClick={() => onFilterBoardThread(selectedGroupThreadId)}
+      >
+        {t('graph.filterThread')}
+      </button>
+    ) : null
+
   return (
     <>
       <div
@@ -53,6 +76,7 @@ export function SwarmGraphInspector({
             <span className={cx(primitives['grow'], primitives['ellipsis'], css['previewText'])}>
               {summarizeInlineText(previewPost.text)}
             </span>
+            {threadBtn}
             {onFilterBoardAgent !== undefined && targetAgent !== null ? (
               <button
                 type="button"
@@ -88,7 +112,10 @@ export function SwarmGraphInspector({
             <span className={cx(primitives['shrink0'], css['previewMeta'])}>
               {selectedGroupTitle}
             </span>
-            <span className={css['previewEmpty']}>{t('graph.noPreview')}</span>
+            <span className={cx(primitives['grow'], primitives['ellipsis'], css['previewEmpty'])}>
+              {selectedGroupSubtitle ?? t('graph.noPreview')}
+            </span>
+            {threadBtn}
           </>
         ) : (
           <span className={css['previewEmpty']}>{t('graph.noPreview')}</span>

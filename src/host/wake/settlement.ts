@@ -32,7 +32,7 @@ export interface WakeSettlementDeps {
 }
 
 function parkGuardNote(member: SwarmMemberRecord, firstUnread: DecoratedBoardMessage): string {
-  return `Unread #${String(firstUnread.seq)} calls on you. Call read_board with since=${String(member.last_read_seq)} and continue to the head before you swarm_wait.`
+  return `Unread #${String(firstUnread.seq)} calls on you. Read it with read_board{seqs:[${String(firstUnread.seq)}]} or page with since=${String(Math.min(member.last_read_seq, firstUnread.seq - 1))} before you swarm_wait.`
 }
 
 export function parkMember(

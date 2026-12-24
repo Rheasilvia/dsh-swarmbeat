@@ -1,8 +1,12 @@
 import type { AddMemberInput, AppendPostResult, Board } from '@host/board'
 import {
   getRoleCapabilities,
+  isVerifierMember,
+  type MemberTaskReference,
+  type SwarmMemberDuty,
   type SwarmMemberRecord,
   type SwarmMemberRole,
+  type SwarmPublicRole,
   type SwarmWorkspaceMode,
   type WorkspaceDescriptor,
 } from '@shared'
@@ -25,7 +29,10 @@ import { buildForkSourceSpec, refreshForkSourceSpec } from './fork-spec.ts'
 import type { PlannedMemberRequest } from './helpers.ts'
 import { allocateMemberWorkspaces, cleanupMemberWorkspaces } from './member-workspaces.ts'
 
-export type AddedMemberSummary = {
+export const VERIFIER_SCOPE_NOTE =
+  'Verifier access is read-only even in a new directory. Never change permissions or share browser control. Run checks in memory. Post concise evidence without encoded files. Have a Worker run one-shot browser checks and save reports.'
+
+export type AddedMemberSummary = MemberTaskReference & {
   readonly name: string
   readonly conversation_id: string
   readonly fork_of: string | null
@@ -59,6 +66,8 @@ export interface SpawnWorkerInput {
   readonly assembleMemberPrompt: (target: SwarmPromptTarget) => SwarmMemberPrompt
   readonly adder: SwarmMemberRecord
   readonly role: SwarmMemberRole
+  readonly duty?: SwarmMemberDuty
+  readonly publicRole?: SwarmPublicRole
   readonly requestedWorkspace: SwarmWorkspaceMode | undefined
   readonly workspaceKind: SwarmWorkspaceMode
   readonly plan: ValidatedAddPlan
@@ -183,6 +192,12 @@ function initialAssignment(
   const notes = updates.map(
     (msg) => `[board] #${String(msg.seq)} @${msg.agent} in #${msg.channel}: ${msg.text}`,
   )
+  if (isVerifierMember(member)) notes.push(VERIFIER_SCOPE_NOTE)
+  const { task_id, thread_id } = posted.message
+  if (task_id || thread_id)
+    notes.unshift(
+      `[board] Initial references ${JSON.stringify({ thread_id, task_id })}. Check current assignment with task get or list.`,
+    )
   return {
     kind: 'assignment',
     reason: 'assignment',
@@ -223,14 +238,19 @@ export async function spawnWorkerMember(input: SpawnWorkerInput): Promise<AddedM
     const extraWorkspaces = allocatedWorkspaces.length > 1 ? allocatedWorkspaces : undefined
     const assembled = input.assembleMemberPrompt({
       role,
+      ...(input.duty !== undefined ? { duty: input.duty } : {}),
+      ...(input.publicRole !== undefined ? { publicRole: input.publicRole } : {}),
       name: request.name,
       workspace,
       channels: plan.effectiveChannels,
       homeChannel: plan.homeChannel,
     })
     const pendingInput: AddMemberInput = {
+      ...plan.references,
       name: request.name,
       role,
+      ...(input.duty !== undefined ? { duty: input.duty } : {}),
+      ...(input.publicRole !== undefined ? { public_role: input.publicRole } : {}),
       conversation_id: null,
       model: plan.model,
       desired_model: plan.model,
@@ -264,6 +284,8 @@ export async function spawnWorkerMember(input: SpawnWorkerInput): Promise<AddedM
         const entry = await board.append({
           agent: adder.name,
           text: briefText,
+          directed_brief: true,
+          ...plan.references,
           channel: plan.homeChannel,
           validateMentions: false,
         })
@@ -276,6 +298,8 @@ export async function spawnWorkerMember(input: SpawnWorkerInput): Promise<AddedM
     binding = await adapter.createMember({
       name: request.name,
       role,
+      ...(input.duty !== undefined ? { duty: input.duty } : {}),
+      ...(input.publicRole !== undefined ? { publicRole: input.publicRole } : {}),
       model: plan.model,
       brief: request.brief,
       beforeActivate: async () =>
@@ -304,6 +328,7 @@ export async function spawnWorkerMember(input: SpawnWorkerInput): Promise<AddedM
         ? { dsh_subagent_name: binding.dshSubagentName }
         : {}),
       ...(binding.dshSessionId !== undefined ? { dsh_session_id: binding.dshSessionId } : {}),
+      ...(binding.confinement !== undefined ? { confinement: binding.confinement } : {}),
     })
 
     posted = await appendBrief()
@@ -317,8 +342,26 @@ export async function spawnWorkerMember(input: SpawnWorkerInput): Promise<AddedM
         request.brief,
         refreshForkSourceSpec(board, forkFrom, request.name),
       )
-      await adapter.deliverTurn(member, assignment)
+      try {
+        await adapter.deliverTurn(member, assignment)
+      } catch (deliverError) {
+        board.recordDeliveryOutcome({
+          seq: posted.seq,
+          recipient: request.name,
+          status: 'failed',
+          path: 'brief',
+          reason:
+            deliverError instanceof Error ? deliverError.message.slice(0, 120) : 'brief_failed',
+        })
+        throw deliverError
+      }
     }
+    board.recordDeliveryOutcome({
+      seq: posted.seq,
+      recipient: request.name,
+      status: 'admitted',
+      path: 'brief',
+    })
     board.markRead(request.name, posted.seq)
     board.transitionMember(request.name, {
       type: 'complete_assignment',
@@ -330,6 +373,7 @@ export async function spawnWorkerMember(input: SpawnWorkerInput): Promise<AddedM
       conversation_id: binding.conversationId,
       fork_of: plan.forkSource !== null ? plan.forkSource.name : null,
       brief_seq: posted.seq,
+      ...plan.references,
       workspace,
       ...(extraWorkspaces !== undefined ? { workspaces: extraWorkspaces } : {}),
     }

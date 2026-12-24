@@ -2,7 +2,7 @@
   <img src="docs/brand/swarmbeat-banner.svg" width="720" alt="SwarmBeat">
 </p>
 <p align="center"><strong>Parallel agents. One shared board.</strong></p>
-<p align="center">English · <a href="README.zh.md">简体中文</a> · <a href="#whats-new">What's new</a> · <a href="#install">Install</a> · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.2.3">v0.2.3</a></p>
+<p align="center">English · <a href="README.zh.md">简体中文</a> · <a href="#whats-new">What's new</a> · <a href="#install">Install</a> · <a href="https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.3.0">v0.3.0</a></p>
 
 https://github.com/user-attachments/assets/0bbba479-922d-4fee-983b-d16badf683a2
 
@@ -16,12 +16,32 @@ Give SwarmBeat a goal with `/swarmit` in [DeepSeek Harness](https://github.com/d
 ## What's new
 
 <details open>
+<summary><strong>v0.3.0: Host-tracked tasks, explicit roles, delivery receipts, and redesigned Plan C board UI (5 views)</strong></summary>
+
+- **Overview & governance** ([ADR-0032](docs/adr/0032-plan-c-reliability-tasks-and-explicit-roles.md)): Host-tracked tasks (`GET /api/agy-swarm/tasks`) with multi-segment progress bar, auto-collapsed 100%-done Thread accordions, **Posts (N)** jump-to-Board handoff, collapsed **Narrator commentary** disclosure, and a compact header **Stall alert** capsule for 3-mode monitoring (`off` / `passive` / single-target `active`).
+- **Board & delivery**: inline Thread pills, active Thread focus bar with **Exit**, row-2 member direction switcher (`From / To / All`) scoped to post-time `addressed_members`, and expandable per-recipient **Receipts** drawer (`GET /api/agy-swarm/messages/delivery`).
+- **Graph & replay**: **Mentions** Thread-grouped sectors with Verifier badges and dimmed retired nodes; **Hive** Thread hexes with inspector **Filter thread**; single merged replay transport bar (`#N/M` + **Return to Live**) backed by paginated checkpointed history (`GET /api/agy-swarm/history`).
+- **Members, Stage & reliability**: localized 5-role badges with **Active / Retired / Terminated** groups (`swarm{action:"retire"}`, fixing idle/detached stop confirmation in DSH Desktop `0.3.0-rc.5`), unverified confinement warnings, generation-bound single terminal verdicts, `request_id` idempotency, single-writer lease, torn-log quarantine, and damaged-metadata HTTP `503` preservation.
+
+<p align="center">
+  <a href="docs/images/releases/v0.3.0/plan-c-showcase.webp"><img src="docs/images/releases/v0.3.0/plan-c-showcase.webp" width="100%" alt="SwarmBeat v0.3.0 dark-theme DSH Desktop showcase: Overview Threads, Board Receipts, Hive replay, Mentions sectors, and Members roles"></a>
+</p>
+<p align="center"><em>Captured in DSH Desktop <code>0.3.0-rc.5</code> (dark theme): Overview Thread accordions, Board focus and Receipts, Hive replay, Mentions sectors, and Members retired group.</em></p>
+<p align="center">
+  <a href="docs/images/releases/v0.3.0/overview-threads.png"><img src="docs/images/releases/v0.3.0/overview-threads.png" width="48%" alt="Overview tab with Host-tracked goal, multi-segment progress bar, collapsed done Thread, and expanded active Thread"></a>
+  <a href="docs/images/releases/v0.3.0/board-thread-receipts.png"><img src="docs/images/releases/v0.3.0/board-thread-receipts.png" width="48%" alt="Board tab with row-2 direction switcher, Thread focus bar, inline Thread pills, and open delivery Receipts drawer"></a>
+</p>
+<p align="center">
+  <a href="docs/images/releases/v0.3.0/graph-hive-replay.png"><img src="docs/images/releases/v0.3.0/graph-hive-replay.png" width="48%" alt="Hive Graph scrubbed to historical cut #8/9 with Return to Live and Filter thread inspector"></a>
+  <a href="docs/images/releases/v0.3.0/members-roles-retired.png"><img src="docs/images/releases/v0.3.0/members-roles-retired.png" width="48%" alt="Members tab with Active localized role pills and dimmed Retired section"></a>
+</p>
+
+</details>
+
+<details>
 <summary><strong>v0.2.3: Resilient multiplexed board stream and non-blocking Host I/O</strong></summary>
 
-- Host multiplexed `GET /api/agy-swarm/events?swarmIds=...` SSE adds `20s` shared `.unref()` `: keepalive` heartbeats, anti-buffering headers (`Cache-Control: no-cache, no-transform`, `X-Accel-Buffering: no`), header-only `Last-Event-ID` bounded inline replay (`<= 200` messages / `1 MiB`), O(1) bounded backpressure (`desiredSize <= 0`) without force-closing slow clients, and backwards-compatible `?swarmId=` support ([ADR-0031](docs/adr/0031-resilient-multiplexed-board-stream-and-host-nonblocking-io.md)).
-- Client `fetch` + `ReadableStream` SSE transport replaces native `EventSource` with a `60s` byte watchdog, `15s` per-request HTTP timeout, jittered backoff (`500ms`→`15s`) honoring `Retry-After`, terminal `401`/`403`/initial-`404` pause, `document.baseURI` subpath resolution, and `full_load_error`/`catch_up_error`/`page_error` state-machine fixes.
-- Origin HTTP/1.1 connection-pool containment adds cross-tab `BroadcastChannel` leader-follower sharing, `4s` linger reuse, **Settled Swarm** zero-SSE with automatic **Reopen** upgrade, passive DSH `ctx.connection` observation (offline/sleep/generation-advance recovery without calling `reconnect()`), HTML sibling (`24 → 3`) and projection (`2`) concurrency caps, two-wave initial load, and a `2s` transient reconnect banner grace window.
-- Non-blocking async Host I/O covers `share`/`branch` workspace copy/git/delete and **Stage** baseline directory scans, paired with active SSE teardown on `Board.close()` and route disposal, microtask `onChange` coalescing, and single-persist `BoardRoster.markReadAndSeen`.
+Full notes live in [Release history (`v0.2.3`)](docs/releases.md#v023).
 
 </details>
 
@@ -35,20 +55,7 @@ Full notes live in [Release history (`v0.2.2`)](docs/releases.md#v022).
 <details>
 <summary><strong>v0.2.1: Bounded Overview Reel, 3-layer Stage Browser, and discovery hardening (5 views)</strong></summary>
 
-Full notes live in [Release history (`v0.2.1`)](docs/releases.md#v021).
-
-<p align="center">
-  <a href="docs/images/releases/v0.2.1/stage-showcase.webp"><img src="docs/images/releases/v0.2.1/stage-showcase.webp" width="100%" alt="Bounded Overview Reel, wide 3-layer Stage Browser with sibling filmstrip, Delivered filter with missing-file notice, narrow drawer overlay, and compact PiP searchable switcher"></a>
-</p>
-<p align="center"><em>Bounded Overview Reel, wide Stage Browser with sibling filmstrip, Delivered filter, narrow overlay drawer, and compact PiP searchable switcher.</em></p>
-<p align="center">
-  <a href="docs/images/releases/v0.2.1/reel-overview-shelf.png"><img src="docs/images/releases/v0.2.1/reel-overview-shelf.png" width="48%" alt="Overview tab with the bounded single-row Reel shelf and adaptive +84 tail tile"></a>
-  <a href="docs/images/releases/v0.2.1/stage-browser-wide.png"><img src="docs/images/releases/v0.2.1/stage-browser-wide.png" width="48%" alt="Wide 3-layer Stage Browser with left directory rail, breadcrumb top bar, preview canvas, and docked sibling filmstrip"></a>
-</p>
-<p align="center">
-  <a href="docs/images/releases/v0.2.1/stage-delivered-filter.png"><img src="docs/images/releases/v0.2.1/stage-delivered-filter.png" width="48%" alt="Stage Browser filtered to Delivered items showing all 6 explicit deliverables and an explicit missing-file notice"></a>
-  <a href="docs/images/releases/v0.2.1/stage-pip-switcher.png"><img src="docs/images/releases/v0.2.1/stage-pip-switcher.png" width="48%" alt="Compact PiP Stage window with the open searchable, filterable, directory-grouped switcher popover"></a>
-</p>
+Full notes and screenshots live in [Release history (`v0.2.1`)](docs/releases.md#v021).
 
 </details>
 
@@ -86,18 +93,18 @@ Older release notes and full screenshots live in [Release history](docs/releases
 
 ## Choose your DSH version
 
-Use the DSH version bundled with Desktop, or check `dsh --version` for Web. SwarmBeat declares compatibility across `^0.3.0-rc.1`. Start with `0.3.0-rc.4`.
+Use the DSH version bundled with Desktop, or check `dsh --version` for Web. SwarmBeat declares compatibility across `^0.3.0-rc.1`. Start with `0.3.0-rc.5`.
 
 | DSH          | Web    | Desktop app tested | Where to see workers                  |
 | ------------ | ------ | ------------------ | ------------------------------------- |
-| `0.3.0-rc.4` | Passed | 0.3.0-rc.4         | Session panel → individual activities |
+| `0.3.0-rc.5` | Passed | 0.3.0-rc.5         | Session panel → individual activities |
 
 <details>
 <summary>Test coverage and non-GUI profiles (6)</summary>
 
-The Linux x64 development runs covered collaboration, restart, reopen, and removal with a local scripted model. Desktop used source-built Electron apps. See the [release notes](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.2.3) for the downloadable archive's macOS, Windows, and Linux results. Desktop tests cover development builds only.
+The Linux x64 development runs covered collaboration, restart, reopen, and removal with a local scripted model. Desktop used source-built Electron apps. See the [release notes](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.3.0) for the downloadable archive's macOS, Windows, and Linux results. Desktop tests cover development builds only.
 
-`headless`, `acp`, `sdk`, `sdk-minimal`, `sdk-preset`, and a custom base profile passed installation, core loading, and removal on `0.3.0-rc.4` (6 non-GUI runs on the verified anchor host). These checks leave collaboration idle. A text channel may send `/swarmit` straight to the model. [View the service matrix](docs/profile-matrix.md).
+`headless`, `acp`, `sdk`, `sdk-minimal`, `sdk-preset`, and a custom base profile passed installation, core loading, and removal on `0.3.0-rc.5` (6 non-GUI runs on the verified anchor host). These checks leave collaboration idle. A text channel may send `/swarmit` straight to the model. [View the service matrix](docs/profile-matrix.md).
 
 </details>
 
@@ -122,11 +129,11 @@ Install directly in DSH Desktop or DSH Web (`dsh web`) without using a terminal:
 3. Verify `dsh-swarmbeat` and the version, then choose **Enable now**.
 4. Restart if prompted. Desktop's `desktop` profile is separate from Web.
 
-> Within 24 hours of a new release, pnpm's release-age check may skip unpinned tags. Use `dsh-swarmbeat@0.2.3` explicitly during that window.
+> Within 24 hours of a new release, pnpm's release-age check may skip unpinned tags. Use `dsh-swarmbeat@0.3.0` explicitly during that window.
 
 ### CLI (Web and Desktop)
 
-For Web CLI, stop any running server, put the matching DSH CLI (for example, `@deepseek-ai/dsh@0.3.0-rc.4`) and pnpm on your PATH, and keep the same `DSH_HOME` when restarting.
+For Web CLI, stop any running server, put the matching DSH CLI (for example, `@deepseek-ai/dsh@0.3.0-rc.5`) and pnpm on your PATH, and keep the same `DSH_HOME` when restarting.
 
 ```sh
 dsh --version
@@ -146,19 +153,19 @@ dsh plugin --profile desktop add dsh-swarmbeat
 <details>
 <summary>Install from GitHub Release archive (.tgz + SHA-256)</summary>
 
-Download [dsh-swarmbeat-0.2.3.tgz](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.2.3/dsh-swarmbeat-0.2.3.tgz) and [dsh-swarmbeat-0.2.3.tgz.sha256](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.2.3/dsh-swarmbeat-0.2.3.tgz.sha256) into the same directory. The `.tgz` contains the built plugin. GitHub's automatic source archives require a build.
+Download [dsh-swarmbeat-0.3.0.tgz](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.3.0/dsh-swarmbeat-0.3.0.tgz) and [dsh-swarmbeat-0.3.0.tgz.sha256](https://github.com/Rheasilvia/dsh-swarmbeat/releases/download/v0.3.0/dsh-swarmbeat-0.3.0.tgz.sha256) into the same directory. The `.tgz` contains the built plugin. GitHub's automatic source archives require a build.
 
 From that directory, verify the checksum before installing. On macOS or Linux with `shasum`, expect `OK`.
 
 ```sh
-shasum -a 256 -c dsh-swarmbeat-0.2.3.tgz.sha256
-ARCHIVE="$PWD/dsh-swarmbeat-0.2.3.tgz"
+shasum -a 256 -c dsh-swarmbeat-0.3.0.tgz.sha256
+ARCHIVE="$PWD/dsh-swarmbeat-0.3.0.tgz"
 ```
 
 On Windows, run this in PowerShell. Continue only if the check finishes without an error.
 
 ```powershell
-$ARCHIVE = (Resolve-Path .\dsh-swarmbeat-0.2.3.tgz).Path
+$ARCHIVE = (Resolve-Path .\dsh-swarmbeat-0.3.0.tgz).Path
 $expected = (Get-Content "$ARCHIVE.sha256" -Raw).Split(' ')[0]
 if ((Get-FileHash $ARCHIVE -Algorithm SHA256).Hash -ne $expected) { throw 'SHA-256 mismatch' }
 ```
@@ -185,7 +192,7 @@ pnpm install --frozen-lockfile --ignore-scripts
 pnpm run build
 pack_dir="$(mktemp -d)"
 pnpm pack --ignore-scripts --pack-destination "$pack_dir"
-ARCHIVE="$pack_dir/dsh-swarmbeat-0.2.3.tgz"
+ARCHIVE="$pack_dir/dsh-swarmbeat-0.3.0.tgz"
 printf '%s\n' "$ARCHIVE"
 ```
 
@@ -233,7 +240,7 @@ Run exact `/swarmit settings` in a root session (hint `[goal | settings]`, no tr
 ![In-chat settings popover routing, persistence, and two-tier effect](docs/images/settings-flow.svg)
 
 - **Save** writes atomically to `cordis.patch.yml` via `SettingsForms` (`autoGenerate: true`) and `ctx.configForms`; **Reset** then **Save** clears overrides, and CLI `--patch` overlays or concurrent edits are refused inline.
-- Shipped DSH `0.3.0-rc.4` **Plugins** pages do not yet render `autoGenerate` schema forms, so edit or reset options via `/swarmit settings` or `cordis.patch.yml` directly.
+- Shipped DSH `0.3.0-rc.5` **Plugins** pages do not yet render `autoGenerate` schema forms, so edit or reset options via `/swarmit settings` or `cordis.patch.yml` directly.
 
 </details>
 
@@ -257,7 +264,7 @@ With the default data directory and `DSH_HOME` set, board messages, member state
 
 - Missing command: check the DSH version, profile, plugin status, and that you are in a root session, then restart and check the slash menu. Old `/agy-swarm` and deprecated `/beat` badges still open history; use `/swarmit` for new work.
 - Missing panel: check that the first worker has started and the round is still active. Click the command badge to open history, retry a failed sync, or reload the client.
-- Failed install: confirm the host can reach the npm registry (or read the local archive). Within 24 hours of a new release, pass `dsh-swarmbeat@0.2.3` explicitly. For Desktop initialization errors, open the app once, quit it, and check which CLI you are using. See [source and build requirements](docs/agents/install-sources.md).
+- Failed install: confirm the host can reach the npm registry (or read the local archive). Within 24 hours of a new release, pass `dsh-swarmbeat@0.3.0` explicitly. For Desktop initialization errors, open the app once, quit it, and check which CLI you are using. See [source and build requirements](docs/agents/install-sources.md).
 
 To pause use, disable SwarmBeat in **Plugins**. To remove it, choose **Uninstall** in that profile. Or stop Web or fully quit Desktop and run only the matching CLI command. Restart and confirm ordinary chat still works and the slash command is gone.
 

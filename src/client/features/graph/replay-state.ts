@@ -8,6 +8,8 @@ export interface SelectedHiveGroup {
   readonly groupId: string
   readonly title: string
   readonly memberIds: readonly string[]
+  readonly threadId?: string | undefined
+  readonly subtitle?: string | undefined
 }
 
 export type PlaybackState =

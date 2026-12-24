@@ -1,5 +1,6 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { memo } from 'react'
+import type { BoardSearchDirection } from '@shared'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import { cx } from '@client/components/class-names'
 import primitives from '@client/components/primitives.module.css'
@@ -19,6 +20,15 @@ const QUICK_FILTER_PRESETS: ReadonlyArray<{
   { key: 'done', filter: { kind: 'done' }, labelKey: 'board.filterDone' },
 ]
 
+const DIRECTION_OPTIONS: ReadonlyArray<{
+  readonly value: BoardSearchDirection
+  readonly labelKey: SwarmLocaleKey
+}> = [
+  { value: 'authored', labelKey: 'board.dir.authored' },
+  { value: 'addressed', labelKey: 'board.dir.addressed' },
+  { value: 'either', labelKey: 'board.dir.either' },
+]
+
 export interface SwarmBoardControlsProps {
   readonly channels: readonly string[]
   readonly authors: readonly string[]
@@ -26,6 +36,7 @@ export interface SwarmBoardControlsProps {
   readonly hasCheckpointPosts: boolean
   readonly channelFilter: BoardChannelFilter
   readonly quickFilter: BoardQuickFilter
+  readonly memberDirection: BoardSearchDirection
   readonly searchQuery: string
   readonly follow: boolean
   readonly t: Translate<SwarmLocaleKey>
@@ -33,6 +44,7 @@ export interface SwarmBoardControlsProps {
   readonly onSearchQueryChange: (next: string) => void
   readonly onToggleFollow: () => void
   readonly onToggleQuickFilter: (next: BoardQuickFilter) => void
+  readonly onMemberDirectionChange: (next: BoardSearchDirection) => void
 }
 
 export const SwarmBoardControls = memo(function SwarmBoardControls({
@@ -42,6 +54,7 @@ export const SwarmBoardControls = memo(function SwarmBoardControls({
   hasCheckpointPosts,
   channelFilter,
   quickFilter,
+  memberDirection,
   searchQuery,
   follow,
   t,
@@ -49,10 +62,17 @@ export const SwarmBoardControls = memo(function SwarmBoardControls({
   onSearchQueryChange,
   onToggleFollow,
   onToggleQuickFilter,
+  onMemberDirectionChange,
 }: SwarmBoardControlsProps) {
   const visibleQuickFilterPresets = hasCheckpointPosts
     ? QUICK_FILTER_PRESETS
     : QUICK_FILTER_PRESETS.filter((preset) => preset.key !== 'checkpoint')
+  const chipCls = cx(
+    primitives['pill'],
+    primitives['shrink0'],
+    primitives['focusRingInset'],
+    css['filterChip'],
+  )
 
   return (
     <div
@@ -113,42 +133,72 @@ export const SwarmBoardControls = memo(function SwarmBoardControls({
       </div>
 
       {hasMessages ? (
-        <div className={cx(primitives['minW0'], css['filterStrip'])}>
-          {visibleQuickFilterPresets.map((preset) => (
-            <button
-              key={preset.key}
-              type="button"
-              className={cx(
-                primitives['pill'],
-                primitives['shrink0'],
-                primitives['focusRingInset'],
-                css['filterChip'],
-              )}
-              aria-pressed={isQuickFilterEqual(quickFilter, preset.filter)}
-              onClick={() => onToggleQuickFilter(preset.filter)}
-            >
-              {t(preset.labelKey)}
-            </button>
-          ))}
-          {authors.map((author) => {
-            const agentFilter: BoardQuickFilter = { kind: 'agent', agent: author }
-            return (
+        <div
+          className={cx(
+            primitives['minW0'],
+            quickFilter.kind === 'agent' ? css['filterStripActive'] : css['filterStrip'],
+          )}
+        >
+          {quickFilter.kind === 'agent' ? (
+            <>
               <button
-                key={author}
                 type="button"
-                className={cx(
-                  primitives['pill'],
-                  primitives['shrink0'],
-                  primitives['focusRingInset'],
-                  css['filterChip'],
-                )}
-                aria-pressed={isQuickFilterEqual(quickFilter, agentFilter)}
-                onClick={() => onToggleQuickFilter(agentFilter)}
+                className={chipCls}
+                onClick={() => onToggleQuickFilter({ kind: 'all' })}
               >
-                {`@${author}`}
+                {`← ${t('board.filterAll')}`}
               </button>
-            )
-          })}
+              <button
+                type="button"
+                aria-pressed="true"
+                className={chipCls}
+                onClick={() => onToggleQuickFilter({ kind: 'all' })}
+              >
+                {`@${quickFilter.agent}`}
+              </button>
+              <fieldset aria-label={t('board.dir.label')} className={css['directionGroup']}>
+                {DIRECTION_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    aria-pressed={memberDirection === opt.value}
+                    className={chipCls}
+                    onClick={() => onMemberDirectionChange(opt.value)}
+                  >
+                    {t(opt.labelKey)}
+                  </button>
+                ))}
+              </fieldset>
+            </>
+          ) : (
+            <>
+              {visibleQuickFilterPresets.map((preset) => (
+                <button
+                  key={preset.key}
+                  type="button"
+                  className={chipCls}
+                  aria-pressed={isQuickFilterEqual(quickFilter, preset.filter)}
+                  onClick={() => onToggleQuickFilter(preset.filter)}
+                >
+                  {t(preset.labelKey)}
+                </button>
+              ))}
+              {authors.map((author) => {
+                const agentFilter: BoardQuickFilter = { kind: 'agent', agent: author }
+                return (
+                  <button
+                    key={author}
+                    type="button"
+                    className={chipCls}
+                    aria-pressed={isQuickFilterEqual(quickFilter, agentFilter)}
+                    onClick={() => onToggleQuickFilter(agentFilter)}
+                  >
+                    {`@${author}`}
+                  </button>
+                )
+              })}
+            </>
+          )}
         </div>
       ) : null}
     </div>

@@ -45,6 +45,14 @@ describe('prompt hardening and role-scoped stage isolation', () => {
         /do not call `swarm_wait`, `read_board`, `stage_artifact`, or poll `swarm\{action:"status"\}`/i,
       )
 
+      expect(coord.fullText, variant).toMatch(
+        /planned assignments.*batch or separate `add` calls.*task bindings.*end the turn/i,
+      )
+      expect(coord.fullText, variant).toMatch(
+        /partial_failure.*started.*retry only missing work.*end the turn.*@coordinator/i,
+      )
+      expect(coord.fullText, variant).not.toMatch(/after (?:your |the )?first `add`.*stop calling/i)
+
       const worker = assembleSystemPrompt({
         role: 'worker',
         name: 'builder',

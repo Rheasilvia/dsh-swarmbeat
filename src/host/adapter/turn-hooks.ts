@@ -52,6 +52,8 @@ export function wireDshAgentLifecycle(
   let pendingAttemptVisibleText = false
   let pendingInitialActivation = options.initialTurnViaSubagent === true
   let awaitingInitialTurnStart = options.awaitInitialTurnStart === true
+  let warnedSeq: number | undefined
+  let pendingRead: { id: UserMessage['id']; text: string; confirm: () => void } | undefined
 
   if (memberName !== 'coordinator' && !pendingInitialActivation) void restoreTurnBoundary(agent)
 
@@ -66,7 +68,11 @@ export function wireDshAgentLifecycle(
 
   const unsubSessionEvent = agent.ctx.on('session/event', (subject, event) => {
     if (subject !== agent.session) return
-    if (event.type === 'turn/start' || event.type === 'turn/end') recordTurnBoundary(agent, event)
+    if (event.type === 'turn/start' || event.type === 'turn/end') {
+      recordTurnBoundary(agent, event)
+      warnedSeq = undefined
+      pendingRead = undefined
+    }
     if (event.type === 'turn/start') {
       awaitingInitialTurnStart = false
       quotaHandledTurn = null
@@ -84,8 +90,26 @@ export function wireDshAgentLifecycle(
             .flatMap((block) => (block.type === 'text' ? [block.text] : []))
             .join('\n'),
         )
-      if (source.kind === 'agy-swarm/board-wake' && source.seqs?.length)
-        runtime.onMentionsAdmitted?.(memberName, source.seqs)
+      if (source.kind === 'agy-swarm/board-wake' && source.seqs?.length) {
+        if (source.reason === 'park_guard_read') {
+          const first = event.data.content[0]
+          if (
+            pendingRead &&
+            event.data.id === pendingRead.id &&
+            event.data.content.length === 1 &&
+            first?.type === 'text' &&
+            first.text === pendingRead.text
+          ) {
+            pendingRead.confirm()
+            pendingRead = undefined
+          }
+        } else
+          runtime.onMentionsAdmitted?.(
+            memberName,
+            source.seqs,
+            source.reason === 'working_mentions',
+          )
+      }
       return
     }
     if (event.type === 'assistant/message') {
@@ -209,9 +233,23 @@ export function wireDshAgentLifecycle(
     },
   )
 
-  const unsubStop = agent.ctx.on('agent/turn-stopping', () => {
-    if (awaitingInitialTurnStart) return undefined
-    return runtime.onTurnStopping(memberName, (note, reason) => {
+  const unsubStop = agent.ctx.on('agent/turn-stopping', ({ signal }) => {
+    if (awaitingInitialTurnStart || signal.aborted) return undefined
+    return runtime.onTurnStopping(memberName, (note, reason, read) => {
+      if (read && warnedSeq === read.seq) {
+        const message = makeBoardWakeMessage(read.text, {
+          reason: 'park_guard_read',
+          seqs: [read.seq],
+        })
+        pendingRead = { id: message.id, text: read.text, confirm: read.confirm }
+        try {
+          agent.steer(message)
+        } catch (error) {
+          pendingRead = undefined
+          throw error
+        }
+        return
+      }
       const wakeReason = reason ?? 'park_guard'
       agent.steer(
         makeBoardWakeMessage(note, {
@@ -222,6 +260,7 @@ export function wireDshAgentLifecycle(
           reason: wakeReason,
         }),
       )
+      warnedSeq = read?.seq
     })
   })
 

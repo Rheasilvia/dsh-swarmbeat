@@ -52,12 +52,14 @@ function buildSwarmActivityItems(
 
   const stopping: SwarmMemberView[] = []
   const unconfirmed: SwarmMemberView[] = []
+  const failed: SwarmMemberView[] = []
   const paused: SwarmMemberView[] = []
   const working: SwarmMemberView[] = []
   const waiting: SwarmMemberView[] = []
   for (const member of summary.liveWorkers) {
     const state = resolveMemberDisplayState(member)
-    if (state === 'paused') paused.push(member)
+    if (state === 'failed') failed.push(member)
+    else if (state === 'paused') paused.push(member)
     else if (state === 'stopping') stopping.push(member)
     else if (state === 'unconfirmed') unconfirmed.push(member)
     else if (state === 'working') working.push(member)
@@ -66,7 +68,7 @@ function buildSwarmActivityItems(
 
   const status: SwarmActivityStatus = projection.finished
     ? 'done'
-    : paused.length + stopping.length + unconfirmed.length > 0
+    : failed.length + paused.length + stopping.length + unconfirmed.length > 0
       ? 'attention'
       : working.length > 0
         ? 'running'
@@ -77,6 +79,7 @@ function buildSwarmActivityItems(
   const countParts: string[] = []
   if (!projection.finished) {
     for (const [count, key] of [
+      [failed.length, 'state.failed'],
       [unconfirmed.length, 'state.unconfirmed'],
       [stopping.length, 'state.stopping'],
       [paused.length, 'state.paused'],

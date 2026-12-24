@@ -6,13 +6,17 @@ import {
   normalizeMemberPhase,
   normalizeMemberStatus,
   parseCanonicalMemberRole,
+  resolvePublicRole,
   type NativeMemberRecord,
   type NativeMembersFile,
   type RuntimeMemberRecord,
   type RuntimeStateFile,
+  type SwarmMonitorMode,
+  type SwarmPromptSuggestionView,
+  type SwarmStallAlert,
 } from '@shared'
 import { nowIso, readJson } from './fs-store.ts'
-import { parseRuntimeWorkspaces, type MutableMemberRecord } from './types.ts'
+import { parseRuntimeWorkspaces, type AddMemberInput, type MutableMemberRecord } from './types.ts'
 
 function readNonEmptyPath(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined
@@ -86,6 +90,36 @@ export function pickNativeMember(member: MutableMemberRecord): NativeMemberRecor
   }
 }
 
+export function copyDefined<T extends object, K extends keyof T>(
+  src: T,
+  keys: readonly K[],
+): { [P in K]?: Exclude<T[P], undefined> } {
+  const out: { [P in K]?: Exclude<T[P], undefined> } = {}
+  for (const key of keys) {
+    const val = src[key]
+    if (val !== undefined) out[key] = val as Exclude<T[typeof key], undefined>
+  }
+  return out
+}
+
+const CREATED_OPT_KEYS = [
+  'thread_id',
+  'task_id',
+  'dsh_subagent_name',
+  'dsh_session_id',
+  'duty',
+  'public_role',
+  'confinement',
+  'legacy_role_origin',
+] as const
+
+const RUNTIME_OPT_KEYS = [
+  ...CREATED_OPT_KEYS,
+  'dsh_last_turn_end',
+  'retired_at',
+  'retired_seq',
+] as const
+
 export function pickRuntimeMember(member: MutableMemberRecord): RuntimeMemberRecord {
   return {
     status: member.status,
@@ -100,14 +134,103 @@ export function pickRuntimeMember(member: MutableMemberRecord): RuntimeMemberRec
     step_count: Number(member.step_count) || 0,
     created_at: member.created_at,
     updated_at: member.updated_at,
-    ...(member.dsh_subagent_name !== undefined
-      ? { dsh_subagent_name: member.dsh_subagent_name }
-      : {}),
-    ...(member.dsh_session_id !== undefined ? { dsh_session_id: member.dsh_session_id } : {}),
-    ...(member.dsh_last_turn_end !== undefined
-      ? { dsh_last_turn_end: member.dsh_last_turn_end }
-      : {}),
     ...(member.board_tools_unlock_pending === true ? { board_tools_unlock_pending: true } : {}),
+    ...(member.retired === true ? { retired: true } : {}),
+    ...copyDefined(member, RUNTIME_OPT_KEYS),
+  }
+}
+
+export function buildRuntimeStatePayload(params: {
+  readonly swarmId: string
+  readonly workspaceRoot: string
+  readonly createdAt: string
+  readonly finished: boolean
+  readonly membersMap: ReadonlyMap<string, MutableMemberRecord>
+  readonly promptSuggestion: SwarmPromptSuggestionView | null
+  readonly monitorMode?: SwarmMonitorMode | undefined
+  readonly monitorModeExplicit: boolean
+  readonly monitorThresholdMs?: number | undefined
+  readonly stallAlert: SwarmStallAlert | null
+}): RuntimeStateFile {
+  const members: Record<string, RuntimeMemberRecord> = {}
+  let hasV2 =
+    params.monitorModeExplicit ||
+    params.monitorMode !== undefined ||
+    params.monitorThresholdMs !== undefined ||
+    params.stallAlert !== null
+  for (const [name, member] of params.membersMap.entries()) {
+    members[name] = pickRuntimeMember(member)
+    if (
+      member.duty !== undefined ||
+      member.public_role !== undefined ||
+      member.confinement !== undefined ||
+      member.legacy_role_origin !== undefined ||
+      member.retired === true
+    ) {
+      hasV2 = true
+    }
+  }
+  if (hasV2) {
+    for (const [name, member] of params.membersMap.entries()) {
+      const publicRole = member.public_role ?? resolvePublicRole(member)
+      members[name] = {
+        ...members[name]!,
+        public_role: publicRole,
+        ...(publicRole === 'verifier' ? { duty: 'verifier' as const } : {}),
+      }
+    }
+  }
+  return {
+    ...(hasV2 ? { format_version: 2 } : {}),
+    swarm_id: params.swarmId,
+    workspace_root: params.workspaceRoot,
+    created_at: params.createdAt,
+    finished: params.finished,
+    members,
+    ...(params.promptSuggestion !== null ? { prompt_suggestion: params.promptSuggestion } : {}),
+    ...(params.monitorMode !== undefined ? { monitor_mode: params.monitorMode } : {}),
+    ...(params.monitorModeExplicit ? { monitor_mode_explicit: true } : {}),
+    ...(params.monitorThresholdMs !== undefined
+      ? { monitor_threshold_ms: params.monitorThresholdMs }
+      : {}),
+    ...(params.stallAlert !== null ? { stall_alert: params.stallAlert } : {}),
+  }
+}
+
+export function buildCreatedMemberRecord(
+  input: AddMemberInput,
+  workspaceRoot: string,
+): MutableMemberRecord {
+  const lower = input.name.toLowerCase()
+  const now = nowIso()
+  return {
+    name: lower,
+    role: input.role !== undefined ? parseCanonicalMemberRole(input.role) : 'worker',
+    conversation_id: input.conversation_id ?? null,
+    model: input.model ?? '',
+    desired_state: input.desired_state ?? '',
+    desired_model: input.desired_model ?? '',
+    applied_model: input.applied_model ?? input.model ?? '',
+    phase: input.phase ?? 'starting',
+    wake_mode: input.wake_mode ?? 'mentions',
+    wait_since: input.wait_since ?? 0,
+    last_read_seq: input.last_read_seq ?? 0,
+    last_nudged_seq: input.last_nudged_seq ?? 0,
+    last_park_blocked_seq: input.last_park_blocked_seq ?? 0,
+    killed: input.killed ?? false,
+    channels: input.channels !== undefined ? [...input.channels] : [],
+    added_by: input.added_by ?? null,
+    status: input.status ?? 'starting',
+    paused: input.paused ?? false,
+    finished: input.finished ?? false,
+    workspace: input.workspace ?? { kind: 'inherit', path: workspaceRoot, owned: false },
+    ...(input.workspaces !== undefined ? { workspaces: [...input.workspaces] } : {}),
+    fork_of: input.fork_of ?? null,
+    boardToolsUnlocked: input.boardToolsUnlocked ?? false,
+    step_count: input.step_count ?? 0,
+    created_at: now,
+    updated_at: now,
+    ...copyDefined(input, CREATED_OPT_KEYS),
   }
 }
 
@@ -116,6 +239,7 @@ export function hydrateMembersMap(
   diskRoster: NativeMembersFile,
   diskRuntime: RuntimeStateFile,
   workspaceRoot: string,
+  legacyVerifierNames?: ReadonlySet<string>,
 ): void {
   const allNames = new Set<string>([
     ...Object.keys(diskRoster.members),
@@ -128,6 +252,8 @@ export function hydrateMembersMap(
     const turnEnd = rt?.dsh_last_turn_end
     const pause = MemberManualPauseSchema.safeParse(rt?.manual_pause)
     const runtimeWorkspaces = parseRuntimeWorkspaces(rt?.workspaces)
+    const legacyVerifier =
+      rt?.legacy_role_origin === 'verifier' || legacyVerifierNames?.has(lower) === true
     const now = nowIso()
     target.set(lower, {
       name: lower,
@@ -170,12 +296,15 @@ export function hydrateMembersMap(
       step_count: Number(rt?.step_count) || 0,
       created_at: rt?.created_at ?? now,
       updated_at: rt?.updated_at ?? now,
-      ...(rt?.dsh_subagent_name !== undefined ? { dsh_subagent_name: rt.dsh_subagent_name } : {}),
-      ...(rt?.dsh_session_id !== undefined ? { dsh_session_id: rt.dsh_session_id } : {}),
+      ...(rt !== undefined ? copyDefined(rt, RUNTIME_OPT_KEYS) : {}),
       ...(turnEnd !== undefined
         ? { dsh_last_turn_end: Number.isSafeInteger(turnEnd) && turnEnd >= 0 ? turnEnd : -1 }
         : {}),
       ...(rt?.board_tools_unlock_pending === true ? { board_tools_unlock_pending: true } : {}),
+      ...(rt?.legacy_role_origin === undefined && legacyVerifier
+        ? { legacy_role_origin: 'verifier' as const }
+        : {}),
+      ...(rt?.retired === true ? { retired: true } : {}),
     })
   }
 }

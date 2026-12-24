@@ -80,6 +80,16 @@ describe('SwarmPlaygroundWorkbench and playground preferences', () => {
       /^\d+s$/,
     )
 
+    await user.click(screen.getByRole('button', { name: /Plan C/i }))
+    expect(
+      screen.getByRole('heading', {
+        name: SWARM_SCENARIO_FIXTURES['plan-c'].snapshot.title,
+        level: 2,
+      }),
+    ).toBeInTheDocument()
+    expect(screen.getByTestId('swarm-stall-banner')).toBeVisible()
+    expect(await screen.findByTestId('host-task-overview')).toHaveTextContent('37.5%')
+
     cleanup()
     const storage = createMemoryStorageAdapter()
     const pgPrefsStore = createPlaygroundPreferencesStore({ storage })
@@ -540,6 +550,17 @@ describe('SwarmPlaygroundWorkbench and playground preferences', () => {
     expect(await canvasRes.text()).toContain('Live Canvas v2')
     const reportRes = await stageFetch('/api/agy-swarm/stage/content?artifactId=art-demo-report')
     expect(await reportRes.text()).toContain('Telemetry Report v1')
+    const tasksRes = await stageFetch('/api/agy-swarm/tasks?swarmId=fixture-plan-c')
+    expect(tasksRes.status).toBe(200)
+    expect(await tasksRes.json()).toMatchObject({ swarmId: 'fixture-plan-c' })
+    const deliveryRes = await stageFetch(
+      '/api/agy-swarm/messages/delivery?swarmId=fixture-plan-c&seq=3',
+    )
+    expect(await deliveryRes.json()).toMatchObject({ seq: 3, legacy: false })
+    const historyRes = await stageFetch(
+      '/api/agy-swarm/history?swarmId=fixture-plan-c&beforeBoardSeq=4',
+    )
+    expect(await historyRes.json()).toMatchObject({ hasMore: false, incomplete: false })
 
     const playgroundSrcDir = resolve(process.cwd(), 'playground/src')
     for (const file of readdirSync(playgroundSrcDir).filter((name) => name.endsWith('.ts'))) {

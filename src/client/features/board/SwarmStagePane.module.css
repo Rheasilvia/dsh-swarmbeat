@@ -5,6 +5,10 @@
   gap: 8px;
 }
 
+.notice {
+  text-wrap: pretty;
+}
+
 .root {
   position: relative;
 }

@@ -1,0 +1,146 @@
+.title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--swarm-label-1);
+  text-wrap: balance;
+}
+
+.metrics {
+  gap: 6px;
+  font-size: 12px;
+  color: var(--swarm-label-2);
+}
+
+.percent {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--swarm-label-1);
+}
+
+.barTrack,
+.miniBar {
+  display: flex;
+  gap: 1px;
+  border-radius: 999px;
+  background: var(--swarm-surface-platform);
+  overflow: hidden;
+}
+
+.barTrack {
+  height: 6px;
+  width: 100%;
+}
+
+.miniBar {
+  width: 48px;
+  height: 4px;
+  flex-shrink: 0;
+}
+
+.barSeg {
+  display: block;
+  height: 100%;
+  transition: width 200ms ease-out;
+}
+
+.barSeg[data-seg='done'] {
+  background: var(--swarm-success);
+}
+
+.barSeg[data-seg='review'] {
+  background: var(--swarm-accent);
+}
+
+.barSeg[data-seg='in_progress'] {
+  background: color-mix(in srgb, var(--swarm-accent) 55%, transparent);
+}
+
+.barSeg[data-seg='waiting'] {
+  background: var(--swarm-warn);
+}
+
+.barSeg[data-seg='blocked'] {
+  background: var(--swarm-error);
+}
+
+.threadCard {
+  border-radius: var(--swarm-radius-md);
+  border: 0.5px solid var(--swarm-border-1);
+  background: var(--swarm-surface-platform);
+  overflow: hidden;
+}
+
+.threadHead {
+  gap: 6px;
+  padding: 6px 8px;
+}
+
+.threadToggle {
+  gap: 7px;
+  padding: 2px;
+  border: 0;
+  border-radius: var(--swarm-radius-sm);
+  background: transparent;
+  color: var(--swarm-label-1);
+  text-align: left;
+  cursor: pointer;
+}
+
+.chev {
+  width: 12px;
+  flex-shrink: 0;
+  color: var(--swarm-label-3);
+  font-size: 11px;
+}
+
+.threadTitle {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.threadGoal,
+.meta {
+  font-size: 11px;
+  color: var(--swarm-label-3);
+}
+
+.threadCount {
+  font-size: 11px;
+  color: var(--swarm-label-2);
+  flex-shrink: 0;
+}
+
+.row {
+  gap: 4px;
+  padding: 7px 9px;
+  border-radius: var(--swarm-radius-sm);
+  border: 0.5px solid var(--swarm-border-1);
+  background: var(--swarm-surface-1);
+}
+
+.rowTop {
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.taskTitle {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--swarm-label-1);
+}
+
+.meta {
+  gap: 8px;
+}
+
+.pad {
+  gap: 5px;
+  padding: 0 8px 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .barSeg {
+    transition: none;
+  }
+}

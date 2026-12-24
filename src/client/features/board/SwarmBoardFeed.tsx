@@ -5,6 +5,7 @@ import {
   useVirtualizer,
 } from '@tanstack/react-virtual'
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef } from 'react'
+import type { TaskThread } from '@shared'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import { cx } from '@client/components/class-names'
 import primitives from '@client/components/primitives.module.css'
@@ -17,14 +18,22 @@ import { filterBoardMessages } from './filter.ts'
 export interface SwarmBoardFeedProps {
   readonly t: Translate<SwarmLocaleKey>
   readonly initialScrollOffset?: number
+  readonly threads?: readonly TaskThread[] | undefined
+  readonly fetchImpl?: typeof fetch | undefined
 }
 
 const INITIAL_FEED_RECT = { width: 480, height: 640 } as const
 const ESTIMATED_POST_HEIGHT = 132
 const VIRTUAL_OVERSCAN = 6
 
-export function SwarmBoardFeed({ t, initialScrollOffset }: SwarmBoardFeedProps) {
+export function SwarmBoardFeed({
+  t,
+  initialScrollOffset,
+  threads,
+  fetchImpl,
+}: SwarmBoardFeedProps) {
   const {
+    snapshot,
     annotatedMessages,
     messages,
     channels,
@@ -32,6 +41,8 @@ export function SwarmBoardFeed({ t, initialScrollOffset }: SwarmBoardFeedProps) 
     knownSeqs,
     channelFilter,
     quickFilter,
+    threadFilter,
+    memberDirection,
     searchQuery,
     follow,
     highlightedSeq,
@@ -41,6 +52,8 @@ export function SwarmBoardFeed({ t, initialScrollOffset }: SwarmBoardFeedProps) 
     setScrollOffset,
     setChannelFilter,
     toggleQuickFilter,
+    setMemberDirection,
+    setThreadFilter,
     setSearchQuery,
     toggleFollow,
     toggleExpandedSeq,
@@ -57,14 +70,35 @@ export function SwarmBoardFeed({ t, initialScrollOffset }: SwarmBoardFeedProps) 
     [annotatedMessages],
   )
 
+  const rosterNames = useMemo(
+    () => snapshot.members.map((member) => member.name),
+    [snapshot.members],
+  )
+
+  const threadTitlesById = useMemo(
+    () => new Map((threads ?? []).map((th) => [th.id, th.title])),
+    [threads],
+  )
+
   const filteredMessages = useMemo(
     () =>
       filterBoardMessages(annotatedMessages, {
         channel: channelFilter,
         quick: quickFilter,
         query: deferredQuery,
+        threadId: threadFilter,
+        memberDirection,
+        rosterNames,
       }),
-    [annotatedMessages, channelFilter, deferredQuery, quickFilter],
+    [
+      annotatedMessages,
+      channelFilter,
+      deferredQuery,
+      memberDirection,
+      quickFilter,
+      rosterNames,
+      threadFilter,
+    ],
   )
 
   const virtualizer = useVirtualizer<HTMLDivElement, HTMLDivElement>({
@@ -153,6 +187,7 @@ export function SwarmBoardFeed({ t, initialScrollOffset }: SwarmBoardFeedProps) 
         hasCheckpointPosts={hasCheckpointPosts}
         channelFilter={channelFilter}
         quickFilter={quickFilter}
+        memberDirection={memberDirection}
         searchQuery={searchQuery}
         follow={follow}
         t={t}
@@ -160,7 +195,33 @@ export function SwarmBoardFeed({ t, initialScrollOffset }: SwarmBoardFeedProps) 
         onSearchQueryChange={setSearchQuery}
         onToggleFollow={toggleFollow}
         onToggleQuickFilter={toggleQuickFilter}
+        onMemberDirectionChange={setMemberDirection}
       />
+
+      {threadFilter !== null ? (
+        <div
+          className={cx(primitives['row'], primitives['shrink0'], css['threadFocusBar'])}
+          data-testid="swarm-board-thread-focus"
+        >
+          <span
+            className={cx(primitives['ellipsis'], primitives['tabular'], css['threadFocusText'])}
+          >
+            {`${t('board.threadFocus')} · ${threadTitlesById.get(threadFilter) ?? threadFilter} (${String(filteredMessages.length)})`}
+          </span>
+          <button
+            type="button"
+            className={cx(
+              primitives['pill'],
+              primitives['shrink0'],
+              primitives['focusRingInset'],
+              css['exitThreadBtn'],
+            )}
+            onClick={() => setThreadFilter(null)}
+          >
+            {t('board.exitThread')}
+          </button>
+        </div>
+      ) : null}
 
       {filteredMessages.length === 0 ? (
         <div className={cx(primitives['minW0'], css['emptyScroll'])}>
@@ -192,6 +253,8 @@ export function SwarmBoardFeed({ t, initialScrollOffset }: SwarmBoardFeedProps) 
                 >
                   <BoardPostRow
                     item={item}
+                    swarmId={snapshot.swarmId}
+                    t={t}
                     isHighlighted={isHighlighted}
                     expanded={expanded}
                     knownSeqs={knownSeqs}
@@ -200,6 +263,13 @@ export function SwarmBoardFeed({ t, initialScrollOffset }: SwarmBoardFeedProps) 
                     showLessLabel={showLessLabel}
                     onJumpSeq={jumpSeq}
                     onToggleExpandedSeq={toggleExpandedSeq}
+                    fetchImpl={fetchImpl}
+                    threadTitle={
+                      item.message.thread_id !== undefined
+                        ? (threadTitlesById.get(item.message.thread_id) ?? item.message.thread_id)
+                        : undefined
+                    }
+                    onFocusThread={setThreadFilter}
                   />
                 </div>
               )

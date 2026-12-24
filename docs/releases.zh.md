@@ -6,6 +6,29 @@
 
 按版本倒序记录 SwarmBeat 的主要改动、ADR 和界面截图。安装与用法见 [中文指南](../README.zh.md)。
 
+## v0.3.0
+
+[GitHub Release `v0.3.0`](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.3.0) · [ADR-0032](adr/0032-plan-c-reliability-tasks-and-explicit-roles.md)
+
+- 新增宿主权威任务与议题（`GET /api/agy-swarm/tasks`），统一驱动**概览**与实时**蜂巢**，支持统一顶层/`payload` 的裁决参数（`task_id`、`thread_id`、`submission_id`、`decision`）、绑定生成 ID 的单次终局裁决（关联舞台产物被替换或移除时自动失效）以及严格证据校验。
+- 重构全部五个标签页的方案 C 交互体验：**概览**新增议题手风琴（进行中展开、100% 完成自动折叠）、分段进度条、「看讨论 (N)」跳转消息板聚焦、默认折叠的「叙述者解读」以及紧凑页眉「停滞提示」胶囊；**消息板**新增内联议题胶囊、带「退出聚焦」的议题聚焦条、同行方向切换（`发出的 / 收到的 / 往来`）以及逐收件人「回执」抽屉（`GET /api/agy-swarm/messages/delivery`）；**关系图**新增按议题分组的「提及」扇区（含审阅员角标与弱化已退场节点）、「蜂巢」议题六边形与「按议题筛选」、融合历史回看（`#N/M` 与「返回实时」，`GET /api/agy-swarm/history`）的单行传输栏；**成员**按「活跃 / 已退场 / 已终止」分组并展示五种角色标签与隔离未验证警示；**舞台**新增 `generationId` 版本提示与琥珀色「预览不可用」角标。
+- 加固消息板可靠性与生命周期：严格校验元数据并保留损坏原件返回 HTTP `503`、隔离断写尾部并拦截缺失序号游标前推、规范化路径单写租约、按板与发送者作用域的 `request_id` 幂等（保留完整首次警告）、按发帖时 `addressed_members` 精确判定的方向化 `read_board` 检索、四原生角色承载五种公开身份与验证者只读隔离、自定义叙述者反馈前缀（`@<narrator-name> user feedback:`），以及三模式停滞监控（`off` / 默认 `passive` / 单一目标 `active`）。
+- 修复在真实 DSH Desktop `0.3.0-rc.5` 验收中发现的 `swarm{action:"retire"}` 停机确认缺陷：移除硬编码 `turn: 0` 的合成暂停对象，改为对空闲与离线成员执行无暂停状态确认，同时继续拦截运行中轮次与未完成后台任务。
+
+[![SwarmBeat v0.3.0 DSH Desktop 深色实拍演示：概览议题、消息板回执、蜂巢回放、提及扇区与成员角色](images/releases/v0.3.0/plan-c-showcase.webp)](images/releases/v0.3.0/plan-c-showcase.webp)
+
+<p align="center">
+  <a href="images/releases/v0.3.0/overview-threads.png"><img src="images/releases/v0.3.0/overview-threads.png" width="48%" alt="概览页：宿主权威目标、分段进度条、折叠的已完成议题与展开的进行中议题"></a>
+  <a href="images/releases/v0.3.0/board-thread-receipts.png"><img src="images/releases/v0.3.0/board-thread-receipts.png" width="48%" alt="消息板：同行方向切换、议题聚焦条、内联议题胶囊与展开的投递回执抽屉"></a>
+</p>
+<p align="center">
+  <a href="images/releases/v0.3.0/graph-hive-replay.png"><img src="images/releases/v0.3.0/graph-hive-replay.png" width="48%" alt="蜂巢图回看历史截点 #8/9，显示返回实时按钮与按议题筛选检查器"></a>
+  <a href="images/releases/v0.3.0/graph-mentions-sectors.png"><img src="images/releases/v0.3.0/graph-mentions-sectors.png" width="48%" alt="提及关系图：按议题分组扇区、审阅员角标、弱化的已退场节点与跳转至 #9"></a>
+</p>
+<p align="center">
+  <a href="images/releases/v0.3.0/members-roles-retired.png"><img src="images/releases/v0.3.0/members-roles-retired.png" width="72%" alt="成员页：活跃成员角色标签与弱化展示的已退场分组"></a>
+</p>
+
 ## v0.2.3
 
 [GitHub Release `v0.2.3`](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.2.3) · [规格说明](specs/resilient-board-stream.md) · [ADR-0031](adr/0031-resilient-multiplexed-board-stream-and-host-nonblocking-io.md)

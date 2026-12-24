@@ -42,7 +42,7 @@ function gridSlotOffset(
   const col = slotIndex % cols
   const rowCount = Math.min(cols, slotCount - row * cols)
   return {
-    dx: (col - (rowCount - 1) / 2) * 50,
+    dx: (col - (rowCount - 1) / 2) * 58,
     dy: slotCount <= 2 ? 12 : 2 + row * 36,
   }
 }
@@ -76,7 +76,9 @@ export const SwarmHiveCanvas = memo(function SwarmHiveCanvas({
   const coordState = finished ? 'done' : 'active'
   const coordId = summary.coordinatorId
   const coordSelected = coordId !== null && selectedNodeId === coordId
-  const coordSummaryText = `${String(summary.doneGroups)}${t('graph.hiveDoneOf')}${String(summary.totalGroups)} ${t('graph.hiveDoneSummary')}`
+  const coordSummaryText = summary.hasHostTasks
+    ? `${String(summary.doneTasks)}${t('graph.hiveDoneOf')}${String(summary.totalTasks)} ${t('graph.hiveDoneSummary')}`
+    : `${String(summary.doneGroups)}${t('graph.hiveDoneOf')}${String(summary.totalGroups)} ${t('graph.hiveDoneSummary')}`
   const canvasLabel = t('graph.hiveCanvasLabel')
 
   return (
@@ -261,7 +263,7 @@ export const SwarmHiveCanvas = memo(function SwarmHiveCanvas({
                       textAnchor="middle"
                       className={css['memberName']}
                     >
-                      {truncateLabel(member.displayName, 9)}
+                      {truncateLabel(member.displayName, slotCount <= 1 ? 11 : 8)}
                     </text>
                   </g>
                 )

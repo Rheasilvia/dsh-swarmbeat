@@ -1,6 +1,11 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { buildRestartRecoveryNotice } from '@shared'
+import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import {
+  buildRestartRecoveryNotice,
+  isMemberWakeBlocked,
+  type SwarmRegisteredCommand,
+} from '@shared'
 import {
   createBlockedSwarmMemberResumeError,
   DshAgentAdapter,
@@ -155,6 +160,9 @@ function checkPersistedMemberResume(
   if (found.killed) {
     throw createBlockedSwarmMemberResumeError(found.name, 'killed')
   }
+  if (found.retired) {
+    throw createBlockedSwarmMemberResumeError(found.name, 'retired')
+  }
   if (found.finished) {
     throw createBlockedSwarmMemberResumeError(found.name, 'finished')
   }
@@ -186,6 +194,11 @@ function createSwarmRuntimeBridge(orchestrator: SwarmOrchestrator): DshAdapterRu
     recordLastTurnEnd: (memberName, lastTurnEnd) => {
       orchestrator.recordLastTurnEnd(memberName, lastTurnEnd)
     },
+    onConfinementResolved: (memberName, state) => {
+      if (orchestrator.board.member(memberName) !== null) {
+        orchestrator.board.updateMemberMetadata(memberName, { confinement: state })
+      }
+    },
     onTurnStart: (memberName) => {
       orchestrator.onTurnStart(memberName)
     },
@@ -196,12 +209,37 @@ function createSwarmRuntimeBridge(orchestrator: SwarmOrchestrator): DshAdapterRu
       orchestrator.onAssistantText(memberName, hasVisibleText)
     },
     onUserInput: (id, text) => orchestrator.acceptUserInput(id, text),
-    onMentionsAdmitted: (name, seqs) => orchestrator.recordAdmittedMentions(name, seqs),
+    onMentionsAdmitted: (name, seqs, inTurn) =>
+      orchestrator.recordAdmittedMentions(name, seqs, inTurn),
     onPreStep: (memberName, context) => orchestrator.onPreStep(memberName, context),
     onTurnStopping: (memberName, onBlocked) => {
       const guard = orchestrator.checkStop(memberName)
       if (!guard.allow) {
-        onBlocked(guard.note, guard.reason)
+        const post = guard.unread[0]
+        const { board } = orchestrator
+        const epoch = board.roundEpoch
+        const member = board.member(memberName)
+        onBlocked(
+          guard.note,
+          guard.reason,
+          post && {
+            seq: post.seq,
+            text: `[board] Full post #${String(post.seq)} from @${post.agent} in #${post.channel}. Apply relevant updates before waiting.\n${post.text}`,
+            confirm: () => {
+              if (
+                board.isClosed ||
+                board.roundEpoch !== epoch ||
+                !member ||
+                member !== board.member(memberName) ||
+                member.paused ||
+                member.phase === 'failed' ||
+                isMemberWakeBlocked(member, board.finished)
+              )
+                return
+              board.read(memberName, { seqs: [post.seq], acknowledgeMentions: 'park_guard' })
+            },
+          },
+        )
         return Promise.resolve()
       }
       return orchestrator.settleAfterTurn(memberName).then(() => undefined)
@@ -213,6 +251,40 @@ function createSwarmRuntimeBridge(orchestrator: SwarmOrchestrator): DshAdapterRu
     executeTool: (memberName, toolName, rawArgs) =>
       orchestrator.executeTool(memberName, toolName, rawArgs),
   }
+}
+
+export function findLiveAgentWorkspaceRoot(ctx: Context, swarmId: string): string | undefined {
+  const agents = lookupOptionalService(ctx, 'agents')
+  const agent =
+    agents !== undefined && typeof agents.list === 'function'
+      ? agents.list().find((candidate) => candidate.id === swarmId)
+      : undefined
+  if (agent === undefined) return undefined
+  return readAgentWorkingDirectory(ctx, agent, { fallbackToHeaderCwd: true })
+}
+
+export function isRootAgentSession(knownChildSessions: ReadonlySet<string>, agent: Agent): boolean {
+  if (knownChildSessions.has(agent.id)) return false
+  const header = agent.session.header as {
+    readonly origin?: string
+    readonly parentSession?: string
+  }
+  return header.origin === undefined && header.parentSession === undefined
+}
+
+export function enqueueCoordinatorGoal(
+  rootAgent: Agent,
+  rawGoal: string,
+  commandName: SwarmRegisteredCommand,
+): void {
+  const trimmed = rawGoal.trim()
+  if (trimmed.length === 0) return
+  rootAgent.followup(
+    createUserMessage({
+      content: [{ type: 'text', text: `/${commandName} ${trimmed}` }],
+      source: { kind: 'user' },
+    }),
+  )
 }
 
 function resolveWorkspaceRoot(ctx: Context, agent: Agent): string {

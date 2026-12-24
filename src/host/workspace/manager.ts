@@ -84,9 +84,9 @@ export class WorkspaceManager {
   readonly baseDir: string
   readonly worktreeRoot: string
   private readonly git: WorkspaceGitClient
-  private readonly platform: NodeJS.Platform
-  private readonly removeTreeImpl: (targetPath: string) => void | Promise<void>
-  private readonly copyTreeImpl:
+  private readonly plat: NodeJS.Platform
+  private readonly rmTree: (targetPath: string) => void | Promise<void>
+  private readonly cpTree:
     | ((from: string, to: string, excludedNames: readonly string[]) => void | Promise<void>)
     | undefined
 
@@ -95,9 +95,9 @@ export class WorkspaceManager {
     this.baseDir = resolve(options.baseDir)
     this.worktreeRoot = join(this.baseDir, 'workspaces')
     this.git = new WorkspaceGitClient(options.hooks?.spawn ?? options.hooks?.spawnSync)
-    this.platform = options.hooks?.platform ?? process.platform
-    this.removeTreeImpl = options.hooks?.removeTree ?? ((targetPath) => removeTreeAsync(targetPath))
-    this.copyTreeImpl = options.hooks?.copyTree
+    this.plat = options.hooks?.platform ?? process.platform
+    this.rmTree = options.hooks?.removeTree ?? ((targetPath) => removeTreeAsync(targetPath))
+    this.cpTree = options.hooks?.copyTree
   }
 
   isGitRepo(): boolean {
@@ -113,9 +113,9 @@ export class WorkspaceManager {
       case 'inherit':
         return { kind: 'inherit', path: this.root, owned: false }
       case 'share':
-        return this.createShareWorkspace(options.memberName)
+        return this.mkShare(options.memberName)
       case 'branch':
-        return this.createBranchWorkspace(options.memberName)
+        return this.mkBranch(options.memberName)
       default:
         return assertNeverMode(kind)
     }
@@ -142,17 +142,17 @@ export class WorkspaceManager {
       throw new Error(`source workspace does not exist: ${sourcePath}`)
     }
 
-    const dest = await this.prepareDestination(options.memberName)
+    const dest = await this.prepDest(options.memberName)
 
     if (sourceWorkspace.kind === 'branch' && sourceWorkspace.worktree !== false) {
       const requireWorktree = sourceWorkspace.worktree === true
-      const forkedWorktree = await this.forkGitWorktree(sourcePath, dest, requireWorktree)
+      const forkedWorktree = await this.forkWt(sourcePath, dest, requireWorktree)
       if (forkedWorktree !== null) {
         return forkedWorktree
       }
     }
 
-    await this.copyOrRollback(sourcePath, dest, ['.git'])
+    await this.cpSafe(sourcePath, dest, ['.git'])
     return {
       kind: sourceWorkspace.kind,
       path: dest,
@@ -175,38 +175,38 @@ export class WorkspaceManager {
       return
     }
     if (workspace.kind === 'branch' && workspace.worktree === true) {
-      await this.cleanupWorktreeDest(workspace.path)
+      await this.cleanDest(workspace.path)
       return
     }
-    await this.removeTreeImpl(workspace.path)
+    await this.rmTree(workspace.path)
   }
 
-  private rootExcludedNames(): readonly string[] {
+  private rootExcl(): readonly string[] {
     return ['.git', 'node_modules', '.agy-swarm', basename(this.baseDir)]
   }
 
-  private async prepareDestination(memberName: string): Promise<string> {
+  private async prepDest(memberName: string): Promise<string> {
     await mkdir(this.worktreeRoot, { recursive: true })
     const dest = join(this.worktreeRoot, sanitizeMemberDirName(memberName))
     if (await pathExists(dest)) {
-      await this.cleanupWorktreeDest(dest)
+      await this.cleanDest(dest)
     }
     return dest
   }
 
-  private async createShareWorkspace(memberName: string): Promise<WorkspaceDescriptor> {
-    const dest = await this.prepareDestination(memberName)
-    await this.copyOrRollback(this.root, dest, this.rootExcludedNames())
+  private async mkShare(memberName: string): Promise<WorkspaceDescriptor> {
+    const dest = await this.prepDest(memberName)
+    await this.cpSafe(this.root, dest, this.rootExcl())
     return { kind: 'share', path: dest, owned: true, worktree: false }
   }
 
-  private async createBranchWorkspace(memberName: string): Promise<WorkspaceDescriptor> {
-    const dest = await this.prepareDestination(memberName)
-    const attempt = await this.tryCreateGitWorktree(dest)
+  private async mkBranch(memberName: string): Promise<WorkspaceDescriptor> {
+    const dest = await this.prepDest(memberName)
+    const attempt = await this.tryWt(dest)
     if (attempt.ok) {
       return { kind: 'branch', path: dest, owned: true, worktree: true }
     }
-    await this.copyOrRollback(this.root, dest, this.rootExcludedNames())
+    await this.cpSafe(this.root, dest, this.rootExcl())
     return {
       kind: 'branch',
       path: dest,
@@ -216,7 +216,7 @@ export class WorkspaceManager {
     }
   }
 
-  private checkWorktreePrecondition(): {
+  private precond(): {
     readonly reason: Extract<BranchFallbackReason, 'not-git-repo' | 'git-missing'>
     readonly detail: string
     readonly forkMessage: string
@@ -238,8 +238,8 @@ export class WorkspaceManager {
     return null
   }
 
-  private async tryCreateGitWorktree(dest: string): Promise<WorktreeAttempt> {
-    const precondition = this.checkWorktreePrecondition()
+  private async tryWt(dest: string): Promise<WorktreeAttempt> {
+    const precondition = this.precond()
     if (precondition !== null) {
       return { ok: false, reason: precondition.reason, detail: precondition.detail }
     }
@@ -252,13 +252,13 @@ export class WorkspaceManager {
       this.root,
     )
     if (isGitFailure(addResult)) {
-      await this.cleanupWorktreeDest(dest)
+      await this.cleanDest(dest)
       return { ok: false, ...classifyBranchGitFailure(addResult, 'worktree') }
     }
     return { ok: true }
   }
 
-  private async copyOrRollback(
+  private async cpSafe(
     from: string,
     dest: string,
     excludedNames: readonly string[],
@@ -266,29 +266,29 @@ export class WorkspaceManager {
     try {
       await this.copyTree(from, dest, excludedNames)
     } catch (error) {
-      await this.removeTreeImpl(dest)
+      await this.rmTree(dest)
       throw error
     }
   }
 
-  private async cleanupWorktreeDest(dest: string): Promise<void> {
+  private async cleanDest(dest: string): Promise<void> {
     if (this.isGitRepo() && !this.git.isMissing()) {
       await this.git.runText(['worktree', 'remove', '--force', dest], this.root)
     }
     if (await pathExists(dest)) {
-      await this.removeTreeImpl(dest)
+      await this.rmTree(dest)
     }
     if (this.isGitRepo() && !this.git.isMissing()) {
       await this.git.runText(['worktree', 'prune'], this.root)
     }
   }
 
-  private async forkGitWorktree(
+  private async forkWt(
     sourcePath: string,
     dest: string,
     requireWorktree: boolean,
   ): Promise<WorkspaceDescriptor | null> {
-    const precondition = this.checkWorktreePrecondition()
+    const precondition = this.precond()
     if (precondition !== null) {
       if (requireWorktree) {
         throw new Error(precondition.forkMessage)
@@ -314,7 +314,7 @@ export class WorkspaceManager {
       this.root,
     )
     if (isGitFailure(addResult)) {
-      await this.cleanupWorktreeDest(dest)
+      await this.cleanDest(dest)
       if (requireWorktree) {
         throw formatGitStepError(
           `git worktree add failed for ${dest}`,
@@ -326,10 +326,10 @@ export class WorkspaceManager {
     }
 
     try {
-      await this.syncStagedDiff(sourcePath, dest)
+      await this.syncDiff(sourcePath, dest)
       for (const entry of await readdir(dest)) {
         if (entry === '.git') continue
-        await this.removeTreeImpl(join(dest, entry))
+        await this.rmTree(join(dest, entry))
       }
       await this.copyTree(sourcePath, dest, ['.git'])
       return {
@@ -340,12 +340,12 @@ export class WorkspaceManager {
         forked_from: sourcePath,
       }
     } catch (error) {
-      await this.cleanupWorktreeDest(dest)
+      await this.cleanDest(dest)
       throw error
     }
   }
 
-  private async syncStagedDiff(sourcePath: string, dest: string): Promise<void> {
+  private async syncDiff(sourcePath: string, dest: string): Promise<void> {
     if (!(await pathExists(join(sourcePath, '.git')))) {
       return
     }
@@ -383,10 +383,10 @@ export class WorkspaceManager {
     to: string,
     excludedNames: readonly string[],
   ): Promise<void> {
-    if (this.copyTreeImpl !== undefined) {
-      await this.copyTreeImpl(from, to, excludedNames)
+    if (this.cpTree !== undefined) {
+      await this.cpTree(from, to, excludedNames)
       return
     }
-    await copyWorkspaceTree(from, to, excludedNames, this.platform)
+    await copyWorkspaceTree(from, to, excludedNames, this.plat)
   }
 }

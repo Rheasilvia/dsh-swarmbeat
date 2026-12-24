@@ -22,9 +22,9 @@
   background: transparent;
   color: var(--swarm-label-2);
   cursor: pointer;
-  transition-property: background-color, color;
-  transition-duration: 120ms;
-  transition-timing-function: ease-out;
+  transition:
+    background-color 120ms ease-out,
+    color 120ms ease-out;
 }
 
 .sectionToggle:hover {
@@ -50,9 +50,9 @@
   font-size: 11px;
   font-weight: 600;
   cursor: pointer;
-  transition-property: background-color, border-color;
-  transition-duration: 120ms;
-  transition-timing-function: ease-out;
+  transition:
+    background-color 120ms ease-out,
+    border-color 120ms ease-out;
 }
 
 .toggleButton:hover {
@@ -129,9 +129,7 @@
   font-weight: 600;
   line-height: 1.45;
   cursor: pointer;
-  transition-property: background-color;
-  transition-duration: 120ms;
-  transition-timing-function: ease-out;
+  transition: background-color 120ms ease-out;
 }
 
 .seqJumpBtn:hover {
@@ -172,9 +170,9 @@
   background: transparent;
   color: var(--swarm-label-3);
   cursor: pointer;
-  transition-property: background-color, color;
-  transition-duration: 120ms;
-  transition-timing-function: ease-out;
+  transition:
+    background-color 120ms ease-out,
+    color 120ms ease-out;
 }
 
 .itemToggleBtn:hover {
@@ -196,9 +194,7 @@
   line-height: 1.5;
   text-align: left;
   cursor: pointer;
-  transition-property: color;
-  transition-duration: 120ms;
-  transition-timing-function: ease-out;
+  transition: color 120ms ease-out;
 }
 
 .previewButton:hover {

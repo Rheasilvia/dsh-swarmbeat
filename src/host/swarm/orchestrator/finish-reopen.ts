@@ -6,6 +6,7 @@ import {
   type WorkspaceDescriptor,
 } from '@shared'
 import type { CreatedMemberBinding, SwarmAgentAdapter } from '../adapter.ts'
+import { assertIndependentReviewsAccepted } from './independent-review.ts'
 import type { EnsureCoordinatorOptions } from './helpers.ts'
 
 interface MemberStopFailure {
@@ -84,35 +85,46 @@ export async function stopMembersOnFinish(
   const stopFailures: MemberStopFailure[] = []
   try {
     for (const name of board.memberNames()) {
+      if (board.isClosed) return
       const entry = board.member(name)
-      if (entry === null || entry.killed || !getRoleCapabilities(entry).stoppedOnFinish) continue
+      if (
+        entry === null ||
+        entry.killed ||
+        entry.retired === true ||
+        !getRoleCapabilities(entry).stoppedOnFinish
+      )
+        continue
       try {
         await adapter.stopMember(entry)
+        if (board.isClosed) return
         board.transitionMember(entry.name, {
           type: 'stop',
           waitSince: doneSeq,
           clearManualPause: true,
         })
       } catch (error) {
+        if (board.isClosed) return
         stopFailures.push({ name: entry.name, error })
       }
     }
   } finally {
-    try {
-      await adapter.onSwarmFinished?.()
-    } finally {
-      emitStateChanged()
+    if (!board.isClosed) {
+      try {
+        await adapter.onSwarmFinished?.()
+      } finally {
+        if (!board.isClosed) emitStateChanged()
+      }
     }
   }
-  rethrowStopFailures(stopFailures)
+  if (!board.isClosed) rethrowStopFailures(stopFailures)
 }
 
 export interface FinishRoundDeps {
   readonly board: Board
   readonly adapter: SwarmAgentAdapter
-  readonly clearRecoveryNotices: (() => void) | undefined
+  readonly clearRecoveryNotices?: (() => void) | undefined
   readonly stopAllMonitorTimers: () => void
-  readonly onSwarmFinished: (() => void) | undefined
+  readonly onSwarmFinished?: (() => void) | undefined
   readonly emitStateChanged: () => void
 }
 
@@ -122,7 +134,9 @@ export async function finishRound(
   postMessage: () => Promise<AppendPostResult>,
 ): Promise<AppendPostResult> {
   const posted = await postMessage()
-  deps.board.setFinished(true)
+  deps.board.assertWritable()
+  assertIndependentReviewsAccepted(deps.board)
+  deps.board.setFinished(true, posted.seq)
   deps.clearRecoveryNotices?.()
   deps.board.transitionMember(coordinator.name, {
     type: 'finish',
@@ -138,7 +152,13 @@ export function reconcileMembersOnReopen(board: Board, adapter: SwarmAgentAdapte
   const liveStates = adapter.snapshotLiveMemberStates?.()
   for (const name of board.memberNames()) {
     const member = board.member(name)
-    if (member === null || member.role === 'coordinator' || member.killed || member.manual_pause) {
+    if (
+      member === null ||
+      member.role === 'coordinator' ||
+      member.killed ||
+      member.retired === true ||
+      member.manual_pause
+    ) {
       continue
     }
     const sessionId = member.dsh_session_id ?? member.conversation_id ?? undefined
@@ -176,9 +196,9 @@ export interface ReopenRoundDeps {
   readonly board: Board
   readonly adapter: SwarmAgentAdapter
   readonly ensureCoordinator: (options: { readonly model?: string }) => SwarmMemberRecord
-  readonly clearRecoveryNotices: (() => void) | undefined
+  readonly clearRecoveryNotices?: (() => void) | undefined
   readonly resumeLiveMonitorTimers: () => void
-  readonly onActivated: (() => void) | undefined
+  readonly onActivated?: (() => void) | undefined
   readonly emitStateChanged: () => void
 }
 
