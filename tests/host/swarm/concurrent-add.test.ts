@@ -588,19 +588,15 @@ it('serializes overlapping name reservations and quota across async listModels b
   const { swarm, add } = setup(3)
   const gate = Promise.withResolvers<void>()
   let listCalls = 0
+  const catalog = swarm.adapter.listModels()
   vi.spyOn(swarm.adapter, 'listModels').mockImplementation(async () => {
     listCalls += 1
     await gate.promise
-    return ['mock-fast'].map((id) => ({
-      id,
-      display_name: id,
-      quota_remaining: 92,
-      quota_resets: 'on the user plan cycle',
-    }))
+    return catalog
   })
 
-  const first = add('coordinator', 'team', { n: 2 })
-  const second = add('coordinator', 'team-2')
+  const first = add('coordinator', 'team', { n: 2, model: 'mock/mock-fast' })
+  const second = add('coordinator', 'team-2', { model: 'mock/mock-fast' })
   await vi.waitFor(() => expect(listCalls).toBe(2))
   gate.resolve()
 

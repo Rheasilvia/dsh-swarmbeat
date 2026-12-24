@@ -5,7 +5,6 @@ import type {
   PostDeliveryDetail,
   SWARM_SILENT_USER_WAIT_REMINDER_MARKER,
   SwarmChannelInfo,
-  SwarmModelDescriptor,
   SwarmStatusSnapshot,
   SwarmToolName,
   TaskGoal,
@@ -14,6 +13,7 @@ import type {
   TaskThread,
   TaskVerdict,
 } from '@shared'
+import type { SwarmModelCatalog } from '../adapter.ts'
 import type { SwarmMonitorToolOutcome } from './stall-controller.ts'
 import type { SwarmRetireToolOutcome } from './member-retire.ts'
 import type { SwarmAddFailure, SwarmAddPreflightErrorCode } from './add-preflight.ts'
@@ -47,9 +47,8 @@ export type SwarmStatusToolOutcome = {
   readonly open_board: string
 } & SwarmStatusSnapshot
 
-export type SwarmModelsToolOutcome = {
+export type SwarmModelsToolOutcome = SwarmModelCatalog & {
   readonly ok: true
-  readonly models: readonly SwarmModelDescriptor[]
   readonly note: string
 }
 

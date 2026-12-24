@@ -25,11 +25,20 @@ function createStubAdapter(snapshots: SwarmProjectionSnapshot[]): SwarmAgentAdap
     },
     async deliverTurn() {},
     async stopMember() {},
-    async switchModel() {},
+    prepareModelSwitch: () => ({ select: () => undefined, notify: () => undefined }),
+    currentModel: () => ({ provider: 'mock', model: 'mock-fast' }),
     async listModels() {
-      return [
-        { id: 'mock-fast', display_name: 'Mock Fast', quota_remaining: 1, quota_resets: null },
-      ]
+      return {
+        models: [
+          {
+            provider: 'mock',
+            id: 'mock-fast',
+            display_name: 'Mock Fast',
+            quota_remaining: 1,
+            quota_resets: null,
+          },
+        ],
+      }
     },
     startMonitorTimer() {},
     stopMonitorTimer() {},

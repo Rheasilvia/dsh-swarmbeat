@@ -310,8 +310,8 @@ it('documents variant, channels, and calibrated protocol behavior in both guides
 })
 
 it('documents /swarmit settings, two-tier config semantics, --patch refusal, and uninstall cleanup in bilingual guides and command locales', () => {
-  const pkg = z.object({ version: z.literal('0.3.0') }).parse(JSON.parse(read('package.json')))
-  expect(pkg.version).toBe('0.3.0')
+  const pkg = z.object({ version: z.literal('0.3.1') }).parse(JSON.parse(read('package.json')))
+  expect(pkg.version).toBe('0.3.1')
 
   for (const file of readmes) {
     const guide = read(file)
@@ -475,7 +475,7 @@ it('documents /swarmit settings, two-tier config semantics, --patch refusal, and
   }
 })
 
-it('shows an expanded release showcase for the current version with verified screenshots in both guides', () => {
+it('shows the latest visual showcase in both guides and lists the current patch first in both archives', () => {
   const pkg = z.object({ version: z.string().min(1) }).parse(JSON.parse(read('package.json')))
   const visualShowcaseVersion = '0.3.0'
   const releasePrefix = `docs/images/releases/v${visualShowcaseVersion}/`
@@ -496,10 +496,11 @@ it('shows an expanded release showcase for the current version with verified scr
 
     const releaseSection = guide.slice(whatsNewIdx, compatibilityIdx)
     const expandedMatch = releaseSection.match(/<details open>[\s\S]*?<\/details>/)
-    expect(expandedMatch, `${file} missing expanded current release`).toBeTruthy()
-    expect(expandedMatch?.[0], `${file} expanded section missing v${pkg.version}`).toContain(
-      `v${pkg.version}`,
-    )
+    expect(expandedMatch, `${file} missing expanded showcase`).toBeTruthy()
+    expect(
+      expandedMatch?.[0],
+      `${file} expanded section missing v${visualShowcaseVersion}`,
+    ).toContain(`v${visualShowcaseVersion}`)
     expect(releaseSection, `${file} missing v0.1.x milestones summary`).toContain('v0.1.x')
     expect(releaseSection, `${file} missing archive link`).toContain(`](${archivePath})`)
 
@@ -530,7 +531,8 @@ it('shows an expanded release showcase for the current version with verified scr
     }
 
     const archiveContent = read(archivePath)
-    expect(archiveContent, `${archivePath} heading`).toContain(`## v${pkg.version}`)
+    expect(archiveContent.match(/^## v.+$/m)?.[0], archivePath).toBe(`## v${pkg.version}`)
+    expect(archiveContent, `${archivePath} showcase`).toContain(`## v${visualShowcaseVersion}`)
     expect(archiveContent, `${archivePath} v0.1.9`).toContain('## v0.1.9')
     expect(archiveContent, `${archivePath} WebP`).toContain(
       `${archiveImgPrefix}plan-c-showcase.webp`,

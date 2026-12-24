@@ -53,11 +53,10 @@ function createMockAdapter() {
     deliverTurn: (member, delivery) => {
       deliveries.push({ member: member.name, delivery })
     },
-    switchModel: () => undefined,
+    prepareModelSwitch: () => ({ select: () => undefined, notify: () => undefined }),
     stopMember: () => undefined,
-    listModels: () => [
-      { id: 'mock-fast', display_name: 'Mock Fast', quota_remaining: null, quota_resets: null },
-    ],
+    currentModel: () => ({ provider: 'mock', model: 'mock-fast' }),
+    listModels: () => ({ models: [] }),
     startMonitorTimer: () => undefined,
     stopMonitorTimer: () => undefined,
     onStateChanged: (snapshot) => {

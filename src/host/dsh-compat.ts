@@ -62,16 +62,13 @@ export interface DshSessionPersistenceService {
   flush?(): Promise<void>
 }
 
-export interface DshLlmService {
-  listProviders?: () => readonly {
-    readonly id: string
-    readonly name: string
-    readonly models?: readonly string[]
-  }[]
-  listConfigurableProviders?: () => readonly {
-    readonly id?: string
-    readonly models?: readonly { readonly id: string; readonly name?: string }[]
-  }[]
+export type DshLlmService = Pick<
+  Context['llm'],
+  'listProviders' | 'listModels' | 'resolveCallConfig'
+>
+
+interface DshSubagentModelSelection {
+  allowedRoutes(): readonly { readonly provider: string; readonly model: string }[] | undefined
 }
 
 export interface DshSystemPromptService {
@@ -89,6 +86,7 @@ export interface DshOptionalServiceMap {
   readonly sessionPersistence: DshSessionPersistenceService
   readonly workingDirectory: DshWorkingDirectoryService
   readonly llm: DshLlmService
+  readonly subagentModelSelection: DshSubagentModelSelection
   readonly sandboxPolicy: DshSandboxPolicyService
   readonly permissionPresets: DshPermissionPresetsService
   readonly approval: DshApprovalService
@@ -156,6 +154,12 @@ export function readAgentWorkingDirectory(
     }
   }
   return options?.fallbackToHeaderCwd === true ? agent.session.header.cwd : undefined
+}
+
+export function requireDshLlm(ctx: Context): DshLlmService {
+  const llm = lookupOptionalService(ctx, 'llm')
+  if (llm === undefined) throw new Error('LLM service is unavailable for model selection')
+  return llm
 }
 
 export function requireDshSubagents(ctx: Context): NonNullable<Context['subagents']> {

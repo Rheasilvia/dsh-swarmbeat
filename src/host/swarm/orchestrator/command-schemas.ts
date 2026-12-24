@@ -117,8 +117,16 @@ export function validateBatchAddArgs(
 
 const memberReference = str.max(128).optional()
 
-export const SwarmAddArgsSchema = z
-  .object({
+const modelField = str.trim().min(1).optional()
+const modelChoice = z
+  .object({ provider: modelField, model: modelField })
+  .refine(
+    ({ provider, model }) => provider === undefined || model !== undefined,
+    'provider requires model',
+  )
+
+export const SwarmAddArgsSchema = modelChoice
+  .safeExtend({
     name: str,
     brief: str,
     role: z.enum(SWARM_ADDABLE_ROLES).optional(),
@@ -131,7 +139,6 @@ export const SwarmAddArgsSchema = z
       z.enum(SWARM_WORKSPACE_MODES).optional(),
     ),
     fork: optStr,
-    model: optStr,
     channels: z.array(z.coerce.string()).optional(),
   })
   .superRefine((value, ctx) => {
@@ -145,9 +152,8 @@ export const SwarmKillArgsSchema = z.object({ name: str })
 
 export type SwarmKillArgs = z.infer<typeof SwarmKillArgsSchema>
 
-export const SwarmModelArgsSchema = z.object({
+export const SwarmModelArgsSchema = modelChoice.safeExtend({
   name: z.preprocess((value) => (value === null ? undefined : value), optionalNonEmptyString),
-  model: optionalNonEmptyString,
 })
 
 export type SwarmModelArgs = z.infer<typeof SwarmModelArgsSchema>

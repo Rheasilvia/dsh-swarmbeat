@@ -106,7 +106,7 @@ export class WorkerSpawner {
         identities: confirmed.identities,
         homeChannel: confirmed.homeChannel,
         effectiveChannels: confirmed.effectiveChannels,
-        model: prepared.model,
+        selection: prepared.selection,
         forkSource: confirmed.forkSource,
         forkSnapshot: prepared.forkSnapshot,
       }

@@ -1,24 +1,23 @@
 import type { Context } from '@deepseek-ai/cordis'
-import { installModelSelection, type Agent } from '@deepseek-ai/dsh-agent'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionId } from '@deepseek-ai/dsh-session'
-import {
-  isCoordinatorMember,
-  type SwarmMemberRecord,
-  type SwarmModelDescriptor,
-  type SwarmProjectionSnapshot,
-} from '@shared'
+import { isCoordinatorMember, type SwarmMemberRecord, type SwarmProjectionSnapshot } from '@shared'
 import type {
   CapturedForkCursor,
   CreateCoordinatorSpec,
   CreatedMemberBinding,
   CreateMemberSpec,
   ForkBoundaryResult,
+  ModelCatalogQuery,
   PreparedForkSnapshot,
+  PreparedModelSwitch,
   SwarmAgentAdapter,
+  SwarmModelCatalog,
+  SwarmModelSelection,
   SwarmTurnDelivery,
   SwitchModelOptions,
 } from '@host/swarm'
-import { lookupOptionalService, requireDshAgents } from '../dsh-compat.ts'
+import { requireDshAgents, requireDshLlm } from '../dsh-compat.ts'
 import { publishSwarmProjection } from '../projection.ts'
 import { DshAgentComposer } from './agent-composer.ts'
 import { captureDshForkCursor, prepareDshForkSnapshot, type ForkCompat } from './fork/capture.ts'
@@ -32,7 +31,7 @@ import {
 } from './member-resume.ts'
 import { currentMemberTurn, confirmMemberStopped, interruptMemberTurn } from './member-interrupt.ts'
 import { stopDshMemberSession } from './member-stop.ts'
-import { listDshModels, resolveDshModelSelection } from './model-catalog.ts'
+import { applyDshModelSelection, listDshModels, toDshSelection } from './model-catalog.ts'
 import type { DshAdapterRuntime } from './runtime.ts'
 import { DshSessionRegistry } from './session-registry.ts'
 import { createDshForkCompat, spawnDshMember } from './spawn-strategies.ts'
@@ -115,7 +114,6 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
         registry: this.#reg,
         onChildRegistered: this.#opts.onChildRegistered,
         onChildUnregistered: this.#opts.onChildUnregistered,
-        resolveModelSelection: (model, ref) => resolveDshModelSelection(model, ref, this.#root),
         forkCompat: this.#fork,
       },
       spec,
@@ -186,30 +184,28 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
     )
   }
 
-  async switchModel(
+  async prepareModelSwitch(
     member: SwarmMemberRecord,
-    model: string,
+    selection: SwarmModelSelection,
     notice: string,
     options?: SwitchModelOptions,
-  ): Promise<void> {
+  ): Promise<PreparedModelSwitch> {
     const agent = await this.#ensureLive(member)
-    if (agent === null) return
-    if (member.manual_pause) throw new Error('Resume the paused member before switching its model.')
-    const next = resolveDshModelSelection(model, agent, this.#root)
-    try {
-      agent.model.select(next)
-    } catch {
-      if (lookupOptionalService(agent.ctx, 'tools') !== undefined) {
-        installModelSelection(agent.ctx)
-        agent.model.select(next)
-      }
-    }
+    if (agent === null) throw new Error(`cannot switch unavailable member @${member.name}`)
     const message = makeBoardWakeMessage(notice, {
-      summary: `Switched model to ${model}`,
+      summary: `Switched model to ${selection.model}`,
       reason: 'model_switch',
     })
-    if (options?.isSelf === true) agent.inject(message)
-    else agent.followup(message)
+    return {
+      select: () => {
+        if (this.#disposed) throw new Error('cannot switch after swarm disposal')
+        applyDshModelSelection(agent, toDshSelection(selection))
+      },
+      notify: () => {
+        if (options?.isSelf === true) agent.inject(message)
+        else agent.followup(message)
+      },
+    }
   }
 
   stopMember(member: SwarmMemberRecord): Promise<void> {
@@ -239,8 +235,17 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
     })
   }
 
-  async listModels(): Promise<readonly SwarmModelDescriptor[]> {
-    return listDshModels(this.#ctx, this.#root)
+  currentModel(member: SwarmMemberRecord): SwarmModelSelection | undefined {
+    const agent = isCoordinatorMember(member) ? this.#root : this.#liveMember(member)
+    return agent?.model.current()
+  }
+
+  async validateModel(selection: SwarmModelSelection): Promise<void> {
+    await requireDshLlm(this.#ctx).resolveCallConfig(toDshSelection(selection))
+  }
+
+  listModels(query?: ModelCatalogQuery): Promise<SwarmModelCatalog> {
+    return listDshModels(this.#ctx, query)
   }
 
   startMonitorTimer(name: string, intervalMs: number, onTick: () => void): void {

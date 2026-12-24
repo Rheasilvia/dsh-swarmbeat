@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
-import type { Agent, ModelSelection } from '@deepseek-ai/dsh-agent'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionEvent, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-subagent'
 import { SwarmAddCodedError, type CreatedMemberBinding, type CreateMemberSpec } from '@host/swarm'
@@ -18,6 +18,7 @@ import {
   type ForkCompat,
 } from './fork/capture.ts'
 import { isForkBoundaryRejection } from './fork/validation.ts'
+import { applyDshModelSelection, toDshSelection } from './model-catalog.ts'
 import type { DshSessionRegistry } from './session-registry.ts'
 
 export function createDshForkCompat(ctx: Context, rootAgent: Agent): ForkCompat {
@@ -40,7 +41,6 @@ export interface DshSpawnContext {
   readonly registry: DshSessionRegistry
   readonly onChildRegistered: ((sessionId: string) => void) | undefined
   readonly onChildUnregistered?: ((sessionId: string) => void) | undefined
-  readonly resolveModelSelection: (model: string, referenceAgent: Agent) => ModelSelection
   readonly forkCompat: ForkCompat
 }
 
@@ -60,7 +60,7 @@ async function spawnSubagentActivation(
     spawnCtx.registry.resolveAgentByName(spawnCtx.ctx, spec.addedBy) ?? spawnCtx.rootAgent
   const provider = 'spawn'
   const controller = new AbortController()
-  const selection = spawnCtx.resolveModelSelection(spec.model, parentAgent)
+  const selection = toDshSelection(spec.selection)
   const initialPrompt = await spec.beforeActivate?.()
   const activation = await subagentRuntime.startActivation({
     provider,
@@ -71,7 +71,7 @@ async function spawnSubagentActivation(
     cwd: spec.workspace.path,
     parent: parentAgent,
     prompt: [{ type: 'text', text: initialPrompt ?? `@${spec.name} ${spec.brief}` }],
-    agentOptions: selection,
+    agentOptions: { ...selection, reasoningEffort: selection.reasoningEffort },
     signal: controller.signal,
   })
   activation.result.catch(() => undefined)
@@ -146,7 +146,7 @@ async function spawnSeededAgent(
       parentEndSeq = livePrepared.value.parentEndSeq
     }
   }
-  const selection = spawnCtx.resolveModelSelection(spec.model, delegatingParent)
+  const selection = toDshSelection(spec.selection)
   const inheritedCount = rawSeed.length
   let handle: Awaited<ReturnType<typeof agentRegistry.create>>
   try {
@@ -177,7 +177,10 @@ async function spawnSeededAgent(
               },
             }
           : {}),
-        setup,
+        setup: (childCtx, child) => {
+          setup(childCtx, child)
+          if (spec.forkFrom !== null) applyDshModelSelection(child, selection)
+        },
       }),
     )
   } catch (error) {

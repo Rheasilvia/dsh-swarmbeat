@@ -131,10 +131,11 @@ function wrapScriptedAdapter(
     prepareForkSnapshot: (cursor) => base.prepareForkSnapshot(cursor),
     deliverTurn: (member, delivery) => base.deliverTurn(member, delivery),
     injectNotice: (member, notice, options) => base.injectNotice(member, notice, options),
-    switchModel: (member, model, notice, options) =>
-      base.switchModel(member, model, notice, options),
+    prepareModelSwitch: (member, model, notice, options) =>
+      base.prepareModelSwitch(member, model, notice, options),
     stopMember: (member) => base.stopMember(member),
     cleanupFailedMember: (memberName) => base.cleanupFailedMember(memberName),
+    currentModel: (member) => base.currentModel(member),
     listModels: () => base.listModels(),
     startMonitorTimer: (name, intervalMs, onTick) =>
       base.startMonitorTimer(name, intervalMs, onTick),
@@ -1842,6 +1843,7 @@ describe('swarm package', () => {
       action: 'add',
       name: 'child-open-first-turn',
       fork: 'alpha',
+      model: 'mock/mock-fast',
       brief: 'fork while first turn is open',
     })
     expectAddError(openFirstTurnRes, 'no_ended_turn', /cold start|fresh/i)
@@ -1927,6 +1929,7 @@ describe('swarm package', () => {
       name: 'batch',
       n: 2,
       fork: 'alpha',
+      model: 'mock/mock-fast',
       brief: 'continue from turn 1',
     })
     expect(batchNRes).toMatchObject({ ok: true })
@@ -1961,6 +1964,7 @@ describe('swarm package', () => {
       name: 'taskfork',
       tasks: ['part a', 'part b'],
       fork: 'alpha',
+      model: 'mock/mock-fast',
       brief: 'parallel task fork',
     })
     expect(batchTasksRes).toMatchObject({ ok: true })
@@ -2846,10 +2850,11 @@ describe('swarm package', () => {
       createMember: (spec) => base.createMember(spec),
       deliverTurn: (member, delivery) => base.deliverTurn(member, delivery),
       injectNotice: (member, notice, options) => base.injectNotice(member, notice, options),
-      switchModel: (member, model, notice, options) =>
-        base.switchModel(member, model, notice, options),
+      prepareModelSwitch: (member, model, notice, options) =>
+        base.prepareModelSwitch(member, model, notice, options),
       stopMember: (member) => base.stopMember(member),
       cleanupFailedMember: (memberName) => base.cleanupFailedMember(memberName),
+      currentModel: (member) => base.currentModel(member),
       listModels: () => base.listModels(),
       startMonitorTimer: (name, intervalMs, onTick) =>
         base.startMonitorTimer(name, intervalMs, onTick),
@@ -4741,9 +4746,9 @@ describe('swarm package', () => {
       models: ['mock-fast', 'mock-backup'],
     })
     const adapter = wrapScriptedAdapter(base, {
-      switchModel: (member, model, notice, options) => {
-        switchCalls.push({ name: member.name, model, notice, isSelf: options?.isSelf })
-        return base.switchModel(member, model, notice, options)
+      prepareModelSwitch: (member, model, notice, options) => {
+        switchCalls.push({ name: member.name, model: model.model, notice, isSelf: options?.isSelf })
+        return base.prepareModelSwitch(member, model, notice, options)
       },
     })
     const orchestrator = new SwarmOrchestrator({

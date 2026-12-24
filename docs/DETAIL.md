@@ -10,6 +10,7 @@ In a Web or Desktop **root session**, open a project with a README and send this
 
 - Once the first worker starts, select **Open Swarm Board** above the composer. **Members** opens individual sessions. **Graph** replays mentions and links to the original messages.
 - A progress update alone leaves a waiting worker asleep. Mentioning `@name`, `@all`, or an active `@#channel` (when `channels` is enabled) wakes waiting members and revives `stopped` workers after a host restart.
+- New workers inherit the caller's active model. To choose a different one, pass `provider` and the full `id` from `swarm{action:"models"}` as `provider` and `model`. Keep slashes in the model ID.
 - Quota pauses and `swarm{action:"model"}` switches stay off the board and update live member status privately. If the coordinator calls `swarm_wait` before replying to your turn, it answers first and parks at turn end.
 - The coordinator can finish a turn while workers continue. After the coordinator posts `[done]`, chat normally or run `/swarmit` again in the same session to continue on the saved board (`/beat` is deprecated).
 - Workers and the coordinator can send HTML/Canvas, 3D models, Mermaid, Markdown, CSV/TSV, JSON, images, PDFs, audio, and video to a floating PiP window or the Board's **Stage** tab. Views reload on file changes, **Cite** appends a file reference to the composer without clearing your draft, and the root input bar can suggest follow-up prompts (press `Tab` to fill).

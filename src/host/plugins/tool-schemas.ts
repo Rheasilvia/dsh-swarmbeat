@@ -72,7 +72,8 @@ export function buildSwarmActionParameters(options: {
       'Source member for history through its last ended turn, even if stopped or killed. Omit for a fresh start.',
     ),
     workspace: strParam('Workspace isolation mode.', { enum: SWARM_WORKSPACE_MODES }),
-    model: strParam('Target model identifier.'),
+    model: strParam('Full model id including slashes. Omit to inherit when adding a worker.'),
+    provider: strParam('Provider id from models. Requires model.'),
     ...(options.channelsEnabled ? { channels: strListParam('Channels for added worker.') } : {}),
     title: strParam('Swarm title (coordinator only).'),
     ...(options.channelsEnabled

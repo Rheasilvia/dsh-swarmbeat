@@ -1,3 +1,4 @@
+import { mockLlm } from '@fixtures/llm'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent, CreateAgentOptions, ModelSelection } from '@deepseek-ai/dsh-agent'
 import type { CommandDefinition, CommandInvocation } from '@deepseek-ai/dsh-commands'
@@ -115,10 +116,7 @@ function createHarness(ctx: Context, workspaceDir: string) {
       },
     },
     systemPrompt: { getSectionOrder: () => 600, section: () => () => undefined },
-    llm: {
-      listProviders: () => [{ id: 'mock', name: 'Mock', models: ['mock-fast'] }],
-      listConfigurableProviders: () => [],
-    },
+    llm: mockLlm(),
     workingDirectory: {
       get: (session: Session) => session.header.cwd ?? workspaceDir,
       set: async () => workspaceDir,
@@ -223,11 +221,10 @@ function createOrchAdapter(overrides: Partial<SwarmAgentAdapter> = {}): {
     deliverTurn: (member, delivery) => {
       deliveries.push({ member: member.name, delivery })
     },
-    switchModel: () => undefined,
+    prepareModelSwitch: () => ({ select: () => undefined, notify: () => undefined }),
     stopMember: () => undefined,
-    listModels: () => [
-      { id: 'mock-fast', display_name: 'Mock Fast', quota_remaining: null, quota_resets: null },
-    ],
+    currentModel: () => ({ provider: 'mock', model: 'mock-fast' }),
+    listModels: () => ({ models: [] }),
     startMonitorTimer: (name, _intervalMs, onTick) => {
       timers.set(name, onTick)
     },

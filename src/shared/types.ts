@@ -341,6 +341,7 @@ export interface SwarmProjectionSnapshot {
 }
 
 export interface SwarmModelDescriptor {
+  readonly provider: string
   readonly id: string
   readonly display_name: string
   readonly quota_remaining: number | null

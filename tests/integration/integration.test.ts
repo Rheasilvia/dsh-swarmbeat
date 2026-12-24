@@ -1,3 +1,4 @@
+import { mockLlm } from '@fixtures/llm'
 import { Context } from '@deepseek-ai/cordis'
 import type {
   Agent,
@@ -227,10 +228,7 @@ function setupE2EHarness(ctx: Context, wsDir: string) {
       },
     },
     systemPrompt: { getSectionOrder: () => 600, section: () => () => {} },
-    llm: {
-      listProviders: () => [{ id: 'mock', name: 'Mock', models: ['mock-fast', 'mock-backup'] }],
-      listConfigurableProviders: () => [],
-    },
+    llm: mockLlm(),
     workingDirectory: {
       get: (session: Session) => sessionCwds.get(session.id) ?? session.header.cwd ?? wsDir,
       set: async (agent: Agent, path: string) => {

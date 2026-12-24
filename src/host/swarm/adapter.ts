@@ -92,12 +92,28 @@ export interface ForkSourceSpec {
   readonly sourceState?: ForkSourceState
 }
 
+export interface SwarmModelSelection {
+  readonly provider: string
+  readonly model: string
+  readonly reasoningEffort?: string
+}
+
+export interface SwarmModelCatalog {
+  readonly models: readonly SwarmModelDescriptor[]
+  readonly unavailable_providers?: readonly string[]
+}
+
+export interface ModelCatalogQuery {
+  readonly provider?: string | undefined
+  readonly forCoordinator?: boolean
+}
+
 export interface CreateMemberSpec {
   readonly name: string
   readonly role: SwarmMemberRole
   readonly duty?: SwarmMemberDuty
   readonly publicRole?: SwarmPublicRole
-  readonly model: string
+  readonly selection: SwarmModelSelection
   readonly brief: string
   readonly beforeActivate?: () => Promise<string>
   readonly systemPrompt: string
@@ -111,6 +127,11 @@ export interface CreateMemberSpec {
 
 export interface SwitchModelOptions {
   readonly isSelf?: boolean
+}
+
+export interface PreparedModelSwitch {
+  select(): void
+  notify(): void
 }
 
 export interface SwarmAgentAdapter {
@@ -129,15 +150,17 @@ export interface SwarmAgentAdapter {
     notice: string,
     options?: { readonly summary?: string; readonly reason?: string },
   ): Promise<void> | void
-  switchModel(
+  prepareModelSwitch(
     member: SwarmMemberRecord,
-    model: string,
+    selection: SwarmModelSelection,
     notice: string,
     options?: SwitchModelOptions,
-  ): Promise<void> | void
+  ): Promise<PreparedModelSwitch> | PreparedModelSwitch
   stopMember(member: SwarmMemberRecord): Promise<void> | void
   cleanupFailedMember?(memberName: string): Promise<void> | void
-  listModels(): Promise<readonly SwarmModelDescriptor[]> | readonly SwarmModelDescriptor[]
+  currentModel(member: SwarmMemberRecord): SwarmModelSelection | undefined
+  listModels(query?: ModelCatalogQuery): Promise<SwarmModelCatalog> | SwarmModelCatalog
+  validateModel?(selection: SwarmModelSelection): Promise<void> | void
   startMonitorTimer(name: string, intervalMs: number, onTick: () => void): void
   stopMonitorTimer(name: string): void
   snapshotLiveMemberStates?(): ReadonlyMap<string, 'idle' | 'running'>

@@ -13,7 +13,6 @@ import {
   type SwarmMemberDuty,
   type SwarmMemberRecord,
   type SwarmMemberRole,
-  type SwarmModelDescriptor,
   type SwarmPromptVariant,
   type SwarmPublicRole,
   type SwarmToolName,
@@ -105,29 +104,6 @@ export function resolveMemberWorkspaceMode(
   if (requested !== undefined) return requested
   if (getPublicRoleCapabilities(member).readOnlyWorkspace) return 'inherit'
   return defaultMode
-}
-
-export function resolveRequestedModel(
-  requested: string | undefined,
-  fallback: string,
-  models: readonly SwarmModelDescriptor[],
-): string {
-  if (requested !== undefined && requested.trim().length === 0) {
-    throw new Error('model cannot be empty')
-  }
-  const key = requested ?? fallback
-  if (models.length === 0) return key
-  if (requested === undefined && (key === 'default' || key.length === 0)) {
-    const first = models[0]
-    if (first !== undefined) return first.id
-  }
-  const exact = models.find((entry) => entry.id === key)
-  if (exact !== undefined) return exact.id
-  const matched = models.find((entry) => entry.id.startsWith(key) || entry.id.includes(key))
-  if (matched !== undefined) return matched.id
-  throw new Error(
-    `model ${JSON.stringify(key)} is not one of ${models.map((m) => m.id).join(', ')}`,
-  )
 }
 
 export function expandKillMemberTargets(board: Board, rawName: string): readonly string[] {
