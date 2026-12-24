@@ -303,6 +303,7 @@ export async function verifyRolesAndVerdicts(
     }),
   })
   author = await provider.next('defaults', true)
+  const missingPostError = author.result.slice(0, 200)
   assert.match(author.result, /12345|does not exist/i)
   const afterPhantom = await runTask('api-reviewer', reviewer, 'list', {})
   reviewer = afterPhantom
@@ -335,7 +336,7 @@ export async function verifyRolesAndVerdicts(
   assert.equal(validPostOutcome.task.state, 'done')
   round2['b07'] = {
     missingPostRejected: true,
-    missingPostError: author.result.slice(0, 120),
+    missingPostError,
     verdictsWrittenForMissingPost: phantomVerdicts.length,
     approvedWithoutPost: false,
     validPostSubId,
