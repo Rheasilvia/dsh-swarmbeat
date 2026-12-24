@@ -79,8 +79,9 @@ function turn(response: ServerResponse, data: unknown) {
   )
   const result = last.flatMap((c) => c.content?.map((v) => v.text) ?? []).join('')
   const actor =
-    Object.entries(prompts).find(([name, brief]) => text.includes('@' + name + ' ' + brief))?.[0] ??
-    'coordinator'
+    Object.entries(prompts).find(([name, brief]) =>
+      text.some((line) => line.split('\n\n', 1)[0] === '@' + name + ' ' + brief),
+    )?.[0] ?? 'coordinator'
   return {
     actor,
     isError,

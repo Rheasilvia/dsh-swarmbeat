@@ -11,6 +11,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { ScriptedSwarmAdapter } from './swarm/scripted/adapter.ts'
 
 const tempDirs: string[] = []
+type GuardCall = { readonly name?: string; readonly tool?: string; readonly arguments?: unknown }
 
 function makeHarness(prefix = 'swarmbeat-t13-', maxLiveWorkers = 12) {
   const root = mkdtempSync(join(tmpdir(), prefix))
@@ -40,7 +41,7 @@ function makeFakeComposerAgent(options: {
 }) {
   const registeredTools: string[] = []
   const deniedSets: Array<readonly string[]> = []
-  const guards: Array<(exec: { readonly tool?: string; readonly name?: string }) => unknown> = []
+  const guards: Array<(exec: GuardCall) => unknown> = []
   const sections: Array<{ readonly name: string; readonly order: number; readonly text: string }> =
     []
   const writableRoots: string[] = []
@@ -68,9 +69,12 @@ function makeFakeComposerAgent(options: {
       deniedSets.push(spec.deny ?? [])
       return () => undefined
     },
-    guard(fn: (exec: { readonly tool?: string; readonly name?: string }) => unknown) {
+    guard(fn: (exec: GuardCall) => unknown) {
       guards.push(fn)
-      return () => undefined
+      return () => {
+        const index = guards.indexOf(fn)
+        if (index >= 0) guards.splice(index, 1)
+      }
     },
   }
 
@@ -550,6 +554,18 @@ describe('Ticket 13 explicit roles, persistence parity, and Verifier confinement
         executeTool: () => Promise.resolve({ ok: true } as never),
       }),
     })
+    const lead = makeFakeComposerAgent({ id: 'lead', cwd: root })
+    const author = makeFakeComposerAgent({ id: 'author', cwd: root })
+    verifiedComposer.applyCoordinatorRestriction(lead.agent)
+    await verifiedComposer.composeMember(author.agent, {
+      memberName: 'author',
+      role: 'worker',
+      baseSystemPrompt: 'worker prompt',
+      workspace: null,
+    })
+    const direct = (command: string) => ({ name: 'bash', arguments: { command } })
+    const unsafe = direct('node -e "chromium.launchServer({port:9333,headless:true})"')
+    expect(lead.guards[0]?.(unsafe)).toBeUndefined()
     await verifiedComposer.composeMember(verifiedFake.agent, {
       memberName: 'api-reviewer',
       role: 'worker',
@@ -567,6 +583,54 @@ describe('Ticket 13 explicit roles, persistence parity, and Verifier confinement
     expect(verifiedFake.guards.length).toBeGreaterThanOrEqual(1)
     expect(verifiedFake.guards[0]?.({ tool: 'write' })).toBeTruthy()
     expect(verifiedComposer.lastConfinementOf?.('api-reviewer')).toBe('verified')
+
+    for (const { guards } of [lead, author, verifiedFake]) {
+      const guard = guards[0]
+      expect(guard?.(unsafe)).toMatch(/one-shot/i)
+      expect(
+        guard?.({
+          name: 'cua_run_code',
+          arguments: { code: 'await pw.chromium.launchServer({port:9445})' },
+        }),
+      ).toMatch(/one-shot/i)
+      expect(
+        guard?.({ name: 'cua_run_code', arguments: { code: 'inspect(await page.title())' } }),
+      ).toBeUndefined()
+      expect(guard?.(direct('mkdir -p qa && chmod 777 qa && ls -ld qa'))).toMatch(/permissions/i)
+      expect(guard?.(direct("chrome --remote-allow-origins='*'"))).toMatch(/one-shot/i)
+      expect(guard?.({ name: 'terminal_send', arguments: { text: 'chmod 0777 qa' } })).toBeTruthy()
+      expect(guard?.(direct('chmod 700 qa && node smoke.mjs'))).toBeUndefined()
+      expect(guard?.(direct('node -e "chromium.launch({headless:true})"'))).toBeUndefined()
+      expect(guard?.(direct('rg "launchServer" qa'))).toBeUndefined()
+      expect(guard?.(direct('echo "chmod 777 qa"'))).toBeUndefined()
+      expect(guard?.({ name: 'post_message', arguments: { text: 'chmod 777 qa' } })).toBeUndefined()
+    }
+    const connect = direct('node -e "chromium.connect(endpoint)"')
+    expect(verifiedFake.guards[0]?.(connect)).toMatch(/read-only/i)
+    expect(lead.guards[0]?.(connect)).toBeUndefined()
+    const local = direct(`node -e "chromium.launchServer({host:'127.0.0.1',port:0})"`)
+    expect(lead.guards[0]?.(local)).toBeUndefined()
+    expect(
+      lead.guards[0]?.(direct(`node -e "chromium.launchServer({host:'0.0.0.0'})"`)),
+    ).toBeTruthy()
+    expect(
+      lead.guards[0]?.(direct(`node -e "chromium.launchServer();f({host:'127.0.0.1'})"`)),
+    ).toBeTruthy()
+    expect(
+      lead.guards[0]?.(
+        direct(`node -e "chromium.launchServer({host:'localhost'});chromium.launchServer()"`),
+      ),
+    ).toBeTruthy()
+    expect(verifiedFake.guards[0]?.(local)).toMatch(/read-only/i)
+    verifiedComposer.releaseCoordinatorRestriction()
+    expect(lead.guards).toHaveLength(0)
+    verifiedComposer.applyCoordinatorRestriction(lead.agent)
+    expect(lead.guards[0]?.(unsafe)).toBeTruthy()
+    verifiedRegistry.disposeMemberDisposers('api-reviewer')
+    expect(lead.guards[0]?.(unsafe)).toBeUndefined()
+    expect(verifiedFake.guards).toHaveLength(0)
+    verifiedComposer.detachCoordinatorSurface()
+    expect(lead.guards).toHaveLength(0)
 
     const unverifiedFake = makeFakeComposerAgent({
       id: 'v-unverified',
@@ -602,6 +666,7 @@ describe('Ticket 13 explicit roles, persistence parity, and Verifier confinement
       workspace: { kind: 'inherit', path: root, owned: false },
     })
     const unverifiedDenied = unverifiedFake.deniedSets.flat()
+    expect(unverifiedDenied).toContain('cua_run_code')
     expect(unverifiedDenied).toContain('write')
     expect(unverifiedDenied).toContain('bash')
     expect(unverifiedDenied).toContain('terminal_open')

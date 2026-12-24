@@ -143,8 +143,8 @@ export class DshAgentComposer {
 
   applyCoordinatorRestriction(rootAgent: Agent): void {
     if (this.#restrict !== null) return
-    const [dispose] = restrictBuiltinTools(rootAgent)
-    this.#restrict = dispose ?? null
+    const disposers = restrictBuiltinTools(rootAgent, () => this.#conf.size > 0)
+    this.#restrict = () => disposers.forEach(safeDispose)
   }
 
   releaseCoordinatorRestriction(): void {
@@ -205,7 +205,9 @@ export class DshAgentComposer {
     let extraDenied: readonly string[] = []
     if (verifier) {
       const confinement = resolveVerifierSandboxConfinement(ctx, agent.session)
-      this.#conf.set(spec.memberName.toLowerCase(), confinement)
+      const name = spec.memberName.toLowerCase()
+      this.#conf.set(name, confinement)
+      registry.registerMemberDisposer(name, () => this.#conf.delete(name))
       spec.onConfinementResolved?.(confinement)
       extraDenied =
         confinement === 'verified'
@@ -226,7 +228,7 @@ export class DshAgentComposer {
       ...(capabilities.canStageArtifact && tools.stage_artifact !== undefined
         ? [agent.ctx.tools.register(tools.stage_artifact)]
         : []),
-      ...restrictBuiltinTools(agent, extraDenied),
+      ...restrictBuiltinTools(agent, () => this.#conf.size > 0, extraDenied, verifier),
     )
 
     this.#regPrompts(agent, spec.baseSystemPrompt, spec.promptSections, spec.memberName)

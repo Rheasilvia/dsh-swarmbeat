@@ -30,7 +30,7 @@ import type { PlannedMemberRequest } from './helpers.ts'
 import { allocateMemberWorkspaces, cleanupMemberWorkspaces } from './member-workspaces.ts'
 
 export const VERIFIER_SCOPE_NOTE =
-  'Verifier access is read-only even in a new directory. Never change permissions. Run checks in memory. Post concise evidence, avoid encoded files and have a Worker save reports.'
+  'Verifier access is read-only even in a new directory. Never change permissions or share browser control. Run checks in memory. Post concise evidence without encoded files. Have a Worker run one-shot browser checks and save reports.'
 
 export type AddedMemberSummary = MemberTaskReference & {
   readonly name: string

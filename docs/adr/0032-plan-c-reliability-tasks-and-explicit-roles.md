@@ -33,7 +33,8 @@ Comparative auditing against the Antigravity Native Swarm runtime identified thi
 
 - Keep the four canonical wire roles (`coordinator`, `worker`, `monitor`, `narrator`). Represent **Verifier** as `role: "worker"` plus `duty: "verifier"` and `public_role: "verifier"` in `runtime.json`.
 - Allow explicit `add.role` (`worker | verifier | monitor | narrator`), enforce reserved alias conflict checks, forbid adding `coordinator`, and align system prompts, action enums, and tool denials across all five public identities × three prompt variants (`base`, `coordination`, `sizing`).
-- Apply monotonic tool guards and read-only sandbox verification (`confinement: 'verified' | 'unverified'`) for Verifiers; unverified confinement disables shell/terminal tools and blocks independent acceptance approval.
+- Apply monotonic tool guards and read-only sandbox verification (`confinement: 'verified' | 'unverified'`) for Verifiers; unverified confinement disables shell, terminal and code execution tools and blocks independent acceptance approval.
+- During independent review, keep browser checks local. A Worker can run a one-shot check and save observations. The Verifier independently checks the results under the read-only sandbox. A Desktop trial exposed world-writable permissions, wildcard browser listeners and an attempted shared browser connection. While a Verifier is attached, use the available DSH tool guard to reject these observed direct command patterns in shell and program tools. This narrow guard cannot inspect scripts loaded from disk or enforce network isolation. The DSH sandbox remains the authority for confinement.
 
 ### 4. Structured tasks, Host progress, and independent Verifier acceptance
 

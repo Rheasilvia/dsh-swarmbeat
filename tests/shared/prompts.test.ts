@@ -195,7 +195,7 @@ describe('assembleSystemPrompt', () => {
       expect(fullText).toMatch(/same task.*worker.*owner.*verifier.*reviewer/i)
       expect(fullText).toMatch(/unowned.*assign.*same task/i)
       expect(fullText).toMatch(
-        /verifier.*sandbox.*read-only.*never change permissions.*worker.*save reports/i,
+        /verifier.*sandbox.*read-only.*never change permissions.*share browser control.*worker.*save reports/i,
       )
       expect(fullText).toMatch(/brief.*leading.*mentions/i)
       expect(fullText).toMatch(/skipped tests.*weakened assertions.*catches the original failure/i)

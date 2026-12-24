@@ -28,6 +28,8 @@ export const VERIFIER_WRITE_DENIED_TOOLS = [
 ] as const
 
 export const VERIFIER_SHELL_DENIED_TOOLS = [
+  'cua_run_code',
+  'run_code',
   'bash',
   'pwsh',
   'terminal_open',

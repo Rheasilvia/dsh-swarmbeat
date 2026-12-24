@@ -37,7 +37,34 @@ export async function verifyRolesAndVerdicts(
   evidence['tools'] = reviewer.tools.slice().sort()
   assert(!reviewer.tools.includes('stage_artifact'), 'Unexpected Stage permission on verifier')
 
+  if (lead.tools.includes('bash')) {
+    lead.call('bash', {
+      command: `node -e "const chromium={launchServer(){}};chromium.launchServer({port:9333})"`,
+      description: 'Simulate the unsafe review workaround with no real socket',
+    })
+    lead = await provider.next('coordinator', null)
+    assert.match(lead.result, /one-shot local browser/i)
+    evidence['browserHandoffGuard'] = true
+  }
+
+  if (reviewer.tools.includes('cua_run_code')) {
+    reviewer.call('cua_run_code', {
+      code: 'const pw={chromium:{launchServer(){}}}; pw.chromium.launchServer({port:9445})',
+      description: 'Check the same guard on a harmless in-memory browser stub',
+    })
+    reviewer = await provider.next('api-reviewer', null)
+    assert.match(reviewer.result, /one-shot local browser/i)
+    evidence['verifierCodeGuard'] = true
+  }
+
   if (reviewer.tools.includes('bash')) {
+    reviewer.call('bash', {
+      command: `node -e "const chromium={connect(){}};chromium.connect('test')"`,
+      description: 'Simulate a shared control endpoint with no real connection',
+    })
+    reviewer = await provider.next('api-reviewer', null)
+    assert.match(reviewer.result, /read-only.*one-shot local browser/i)
+    evidence['verifierControlGuard'] = true
     reviewer.call('bash', {
       command: 'cat check-role.txt',
       description: 'Read throwaway marker under read-only sandbox',
