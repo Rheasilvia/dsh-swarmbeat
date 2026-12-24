@@ -15,6 +15,8 @@ import type { SwarmTaskToolOutcome } from './tool-outcomes.ts'
 
 export const SwarmTaskArgsSchema = z.object({
   task_op: z.string(),
+  owner: z.string().optional(),
+  reviewer_id: z.string().optional(),
   task_id: z.string().optional(),
   thread_id: z.string().optional(),
   submission_id: z.string().optional(),
@@ -33,7 +35,25 @@ function mergeTaskPayload(raw: string | undefined, input: SwarmTaskArgs): Record
     }
     base = { ...(parsed as Record<string, unknown>) }
   }
-  for (const key of ['task_id', 'thread_id', 'submission_id', 'decision'] as const) {
+  const op = input.task_op.trim().toLowerCase()
+  const alias = op === 'assign' ? 'worker' : op === 'assign_reviewer' ? 'reviewer' : null
+  if (alias && base[alias] !== undefined) {
+    const key = alias === 'worker' ? 'owner' : 'reviewer_id'
+    const name = base[alias]
+    if (typeof name !== 'string' || !name.trim())
+      throw new Error(`Expected a member name in ${key}`)
+    if (base[key] !== undefined && base[key] !== name) throw new Error(`conflicting ${key}`)
+    base[key] = name
+    delete base[alias]
+  }
+  for (const key of [
+    'task_id',
+    'thread_id',
+    'submission_id',
+    'decision',
+    'owner',
+    'reviewer_id',
+  ] as const) {
     const top = input[key]
     if (top === undefined) continue
     const inPayload = base[key]

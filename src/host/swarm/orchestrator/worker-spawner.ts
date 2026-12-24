@@ -25,6 +25,7 @@ import {
   buildRuntimeAddFailure,
   maybeMarkCoordinatorUnlockPending,
   spawnWorkerMember,
+  VERIFIER_SCOPE_NOTE,
   type AddedMemberSummary,
   type SwarmAddOutcome,
 } from './worker-spawn.ts'
@@ -215,7 +216,16 @@ export class WorkerSpawner {
       narratorNames.length > 0
         ? ` Read-only observer (${narratorNames.join(', ')}): updates view.json only and cannot call post_message or post [done]; never wait for board posts from it.`
         : ''
+    const verifierNote = added.some(
+      (entry) => plan.identities.get(entry.name)?.publicRole === 'verifier',
+    )
+      ? ' ' + VERIFIER_SCOPE_NOTE
+      : ''
     const unlockNote = unlockPendingNote ? ` ${DISPATCH_TURN_NOTE}` : ''
-    return { ok: true, members: added, note: `${baseNote}${narratorNote}${unlockNote}` }
+    return {
+      ok: true,
+      members: added,
+      note: `${baseNote}${narratorNote}${verifierNote}${unlockNote}`,
+    }
   }
 }

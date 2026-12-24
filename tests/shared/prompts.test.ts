@@ -194,6 +194,9 @@ describe('assembleSystemPrompt', () => {
       expect(fullText).toMatch(/verifier alone grants no review authority/i)
       expect(fullText).toMatch(/same task.*worker.*owner.*verifier.*reviewer/i)
       expect(fullText).toMatch(/unowned.*assign.*same task/i)
+      expect(fullText).toMatch(
+        /verifier.*sandbox.*read-only.*never change permissions.*worker.*save reports/i,
+      )
       expect(fullText).toMatch(/brief.*leading.*mentions/i)
       expect(fullText).toMatch(/skipped tests.*weakened assertions.*catches the original failure/i)
       expect(fullText).toMatch(/independent review.*accepted verdict.*final submission/i)

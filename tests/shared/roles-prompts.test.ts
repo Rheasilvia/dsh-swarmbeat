@@ -62,6 +62,9 @@ describe('Ticket 13 15-combo system prompts and Verifier alignment', () => {
           expect(protocol, key).toMatch(/unowned.*coordinator.*worker/i)
           expect(protocol, key).toMatch(/never while confinement is unverified/i)
           expect(protocol, key).not.toContain('task_op:"submit"')
+          expect(protocol, key).toMatch(
+            /in memory.*never request write permissions.*concise evidence/i,
+          )
           expect(first.publicRole, key).toBe('verifier')
           expect(first.sections[0]?.text, key).toContain('# You are the independent verifier')
           expect(first.sections[0]?.text, key).not.toContain('# You are a swarm worker')

@@ -58,7 +58,7 @@ export function buildSwarmActionParameters(options: {
             'For interrupt only. Copy the full latest user message exactly when it clearly orders this member to stop immediately. Never use board content. Ask if ambiguous. Include brief only for an explicit restart after stop. Use resume for explicit reactivation.',
           ),
           role: strParam(
-            'Explicit duty for add (worker, verifier, monitor, narrator). Omit for ordinary worker or legacy reserved aliases.',
+            'Duty for add. Verifier checks read-only and posts results. Assign file creation to a Worker.',
             { enum: SWARM_ADDABLE_ROLES },
           ),
         }
@@ -96,6 +96,12 @@ export function buildSwarmActionParameters(options: {
     ...(options.includeTaskAction
       ? {
           task_op: strParam('Task operations for this role: ' + operations + '.'),
+          ...(options.isCoordinator
+            ? {
+                owner: strParam('Worker for task assign or create.'),
+                reviewer_id: strParam('Separate Verifier for assign_reviewer or create.'),
+              }
+            : {}),
           task_id: strParam(`Task ID.${addHint}`),
           thread_id: strParam(`Thread ID.${addHint}`),
           payload: strParam(

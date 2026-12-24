@@ -323,3 +323,99 @@ it('guides reassignment after loss of a role without revoking a completed approv
   await expect(finish()).rejects.toThrow(/more:.*assign.*worker/i)
   expect(board.tasks.getTask('qa')?.state).toBe('done')
 })
+
+it.each(['payload', 'outer'] as const)(
+  'accepts observed %s assignment fields while preserving role and revision checks',
+  async (form) => {
+    const { board, swarm, task, get } = await market()
+    await task('create', {
+      id: 'extra',
+      thread_id: 'report',
+      title: 'Verify',
+      review_policy: 'independent',
+    })
+    const apply = (task_op: string, fields: Record<string, string>, actor = 'coordinator') =>
+      swarm.executeTool(actor, 'swarm', {
+        action: 'task',
+        task_op,
+        task_id: 'extra',
+        ...(form === 'payload' ? { payload: JSON.stringify(fields) } : fields),
+      })
+    const owner = (name: string): Record<string, string> =>
+      form === 'payload' ? { worker: name } : { owner: name }
+    const reviewer = (name: string): Record<string, string> =>
+      form === 'payload' ? { reviewer: name } : { reviewer_id: name }
+    const before = board.tasksSnapshot()
+    await expect(apply('assign', owner('inspector'))).rejects.toThrow(/cannot own/i)
+    await expect(apply('assign_reviewer', reviewer('builder'))).rejects.toThrow(/verifier/i)
+    await expect(apply('assign', owner('builder'), 'builder')).rejects.toThrow(/coordinator/i)
+    expect(board.tasksSnapshot()).toEqual(before)
+    await apply('assign', owner('builder'))
+    await apply('assign_reviewer', reviewer('inspector'))
+    const signed = get('extra')
+    expect(signed).toMatchObject({ owner: 'builder', reviewer_id: 'inspector', revision: 3 })
+    await expect(
+      task('assign_reviewer', { task_id: 'extra', reviewer_id: 'inspector', expected_revision: 1 }),
+    ).rejects.toThrow(/revision conflict/)
+    expect(get('extra')).toEqual(signed)
+  },
+)
+
+it('rejects conflicting names before assignment and preserves the original retry identity', async () => {
+  const { swarm, board, task } = await market()
+  const attempt = (
+    top: Record<string, string>,
+    fields: Record<string, unknown>,
+    task_op = 'assign',
+  ) =>
+    swarm.executeTool('coordinator', 'swarm', {
+      action: 'task',
+      task_op,
+      task_id: 'qa',
+      ...top,
+      payload: JSON.stringify(fields),
+    })
+  const before = board.tasksSnapshot()
+  await expect(attempt({ owner: 'builder' }, { worker: 'inspector' })).rejects.toThrow(
+    /conflicting owner/,
+  )
+  await expect(attempt({}, { owner: 'builder', worker: 'inspector' })).rejects.toThrow(
+    /conflicting owner/,
+  )
+  await expect(
+    attempt({ reviewer_id: 'inspector' }, { reviewer_id: null }, 'assign_reviewer'),
+  ).rejects.toThrow(/conflicting reviewer_id/)
+  await expect(
+    attempt({}, { reviewer_id: 'inspector', reviewer: 'builder' }, 'assign_reviewer'),
+  ).rejects.toThrow(/conflicting reviewer_id/)
+  await expect(attempt({ owner: 'builder' }, { state: 'in_progress' }, 'update')).rejects.toThrow(
+    /assign/,
+  )
+  await expect(attempt({}, { reviewer: null }, 'assign_reviewer')).rejects.toThrow()
+  expect(board.tasksSnapshot()).toEqual(before)
+  const common = { task_id: 'qa', request_id: 'first-owner', brief: 'check totals' }
+  await task('assign', { ...common, worker: 'builder' })
+  const after = board.tasksSnapshot()
+  const head = board.head
+  await attempt({ owner: 'builder' }, common)
+  expect(board.tasksSnapshot()).toEqual(after)
+  expect(board.head).toBe(head)
+})
+
+it('tells both participants how to handle a request for a verifier to write files', async () => {
+  const { swarm, board, adapter } = await market()
+  const brief = 'Create qa/check.py and save the report to qa/.'
+  const added = await swarm.executeTool('coordinator', 'swarm', {
+    action: 'add',
+    name: 'numbers-check',
+    role: 'verifier',
+    brief,
+  })
+  expect(added).toHaveProperty('note', expect.stringMatching(/read.only.*permissions.*worker/i))
+  const actual = adapter
+    .getConversationsSnapshot()
+    ['numbers-check']!.messages.find((m) => m.role === 'user')?.content
+  expect(actual).toContain(brief)
+  expect(actual).toMatch(/read.only.*permissions.*worker/i)
+  expect(board.posts().at(-1)?.text).toBe('@numbers-check ' + brief)
+})

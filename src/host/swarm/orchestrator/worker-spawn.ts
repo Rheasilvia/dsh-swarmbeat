@@ -1,6 +1,7 @@
 import type { AddMemberInput, AppendPostResult, Board } from '@host/board'
 import {
   getRoleCapabilities,
+  isVerifierMember,
   type MemberTaskReference,
   type SwarmMemberDuty,
   type SwarmMemberRecord,
@@ -27,6 +28,9 @@ import {
 import { buildForkSourceSpec, refreshForkSourceSpec } from './fork-spec.ts'
 import type { PlannedMemberRequest } from './helpers.ts'
 import { allocateMemberWorkspaces, cleanupMemberWorkspaces } from './member-workspaces.ts'
+
+export const VERIFIER_SCOPE_NOTE =
+  'Verifier access is read-only even in a new directory. Never change permissions. Run checks in memory. Post concise evidence, avoid encoded files and have a Worker save reports.'
 
 export type AddedMemberSummary = MemberTaskReference & {
   readonly name: string
@@ -188,6 +192,7 @@ function initialAssignment(
   const notes = updates.map(
     (msg) => `[board] #${String(msg.seq)} @${msg.agent} in #${msg.channel}: ${msg.text}`,
   )
+  if (isVerifierMember(member)) notes.push(VERIFIER_SCOPE_NOTE)
   const { task_id, thread_id } = posted.message
   if (task_id || thread_id)
     notes.unshift(

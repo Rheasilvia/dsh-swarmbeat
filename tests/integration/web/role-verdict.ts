@@ -31,6 +31,9 @@ export async function verifyRolesAndVerdicts(
   })
   lead = await provider.next('coordinator')
   let reviewer = await provider.next('api-reviewer')
+  assert.match(lead.result, /read-only.*never change permissions.*worker/i)
+  assert(reviewer.text.some((line) => line.includes('Never change permissions')))
+  evidence['readOnlyHandoff'] = true
   evidence['tools'] = reviewer.tools.slice().sort()
   assert(!reviewer.tools.includes('stage_artifact'), 'Unexpected Stage permission on verifier')
 
@@ -552,7 +555,20 @@ export async function verifyRolesAndVerdicts(
   lead = await provider.next('coordinator', true)
   for (const taskId of ['task-rv', 'task-r3-ev', 'task-orphan'])
     assert(lead.result.includes(taskId))
-  lead = await runTask('coordinator', lead, 'assign', { task_id: 'task-orphan', owner: 'defaults' })
+  lead = await runTask(
+    'coordinator',
+    lead,
+    'assign',
+    { task_id: 'task-orphan' },
+    { owner: 'defaults' },
+  )
+  assert.match(lead.result, /"owner":"defaults"/)
+  lead = await runTask('coordinator', lead, 'assign_reviewer', {
+    task_id: 'task-orphan',
+    reviewer: 'api-reviewer',
+  })
+  assert.match(lead.result, /"duplicate":true/)
+  evidence['assignmentInputs'] = true
   for (const task_id of ['task-rv', 'task-r3-ev', 'task-orphan']) {
     author = await runTask('defaults', author, 'get', { task_id })
     const current = JSON.parse(author.result) as { task: { revision: number } }
