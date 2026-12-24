@@ -71,6 +71,10 @@ export async function verifyRolesAndVerdicts(
     })
     reviewer = await provider.next('api-reviewer', null)
     evidence['readOK'] = !reviewer.isError && reviewer.result.includes('review-fixture-only')
+    if (!evidence['readOK']) {
+      evidence['readIsError'] = reviewer.isError
+      evidence['readResult'] = reviewer.result.slice(0, 200)
+    }
     if (evidence['readOK']) {
       reviewer.call('bash', {
         command: 'printf changed > check-role.txt',

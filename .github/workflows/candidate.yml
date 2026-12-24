@@ -315,6 +315,13 @@ jobs:
           fi
           bash .github/scripts/run-parallel.sh "${prep_args[@]}"
 
+          landlock_src="$(find ../cli/node_modules -path '*/@deepseek-ai/node-addon-system-linux-x64/bin/landlock-run' -type f | head -n 1)"
+          test -n "$landlock_src"
+          landlock_dst="../host/native/system/packages/linux-x64/bin/landlock-run"
+          mkdir -p "$(dirname "$landlock_dst")"
+          install -m 0755 "$landlock_src" "$landlock_dst"
+          "$landlock_dst" --probe
+
           export DSH_BIN="$(realpath ../cli/node_modules/.bin/dsh)"
           export DSH_REPO_DIR="$(realpath ../host)"
           export PNPM11_BIN="$(realpath ../pnpm11/node_modules/.bin)"

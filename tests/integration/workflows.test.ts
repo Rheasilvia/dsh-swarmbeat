@@ -284,6 +284,8 @@ describe('GitHub Actions candidate and release workflow contracts', () => {
     expect(desktop).toContain('if: inputs.bypass_host_cache != true')
     expect(desktop).toContain('--diff-filter=d')
     expect(desktop).toContain('pnpm run test:desktop')
+    expect(desktop).toContain('landlock-run')
+    expect(desktop).toContain('--probe')
     expect(desktop).not.toContain('@deepseek-ai/dsh@0.2.2-rc.5')
     expect(desktop).toContain(
       'pnpm exec tsx tests/integration/dsh-compatibility.ts ../candidate/*.tgz 0.2.2-rc.5,0.4.0-rc.1 ../cli/node_modules > ../reports/compatibility.json',
