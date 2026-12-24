@@ -30,12 +30,20 @@ export function buildSwarmActionParameters(options: {
   readonly channelsEnabled: boolean
   readonly includeTaskAction?: boolean
   readonly includeVerdictAction?: boolean
+  readonly canOwnTask?: boolean
   readonly includeRetireAction?: boolean
   readonly includeMonitorAction?: boolean
 }) {
   const addHint = options.actionNames.includes('add')
     ? ' Optional add reference for the batch, no assignment.'
     : ''
+  const operations = options.isCoordinator
+    ? 'list, get, set_goal, create_thread, update_thread, create, assign (Worker owner), assign_reviewer (Verifier), move, reopen, update'
+    : options.includeVerdictAction
+      ? 'list, get, verdict on the assigned active submission'
+      : options.canOwnTask
+        ? 'list, get, update or submit owned tasks'
+        : 'list, get'
   return {
     action: strParam(
       options.isCoordinator
@@ -56,7 +64,7 @@ export function buildSwarmActionParameters(options: {
         }
       : {}),
     brief: strParam(
-      'Public assignment with ownership, exclusions, context, checks and who to notify.',
+      'Public assignment. Only leading @mentions add recipients. Put future contacts in the body.',
     ),
     n: intParam('Count of homogeneous worker copies.'),
     tasks: strListParam('Per-worker slice targets.'),
@@ -87,19 +95,17 @@ export function buildSwarmActionParameters(options: {
       : {}),
     ...(options.includeTaskAction
       ? {
-          task_op: strParam(
-            'Structured task operation (list, get, set_goal, create_thread, update_thread, create, assign, assign_reviewer, move, reopen, update, submit, verdict).',
-          ),
+          task_op: strParam('Task operations for this role: ' + operations + '.'),
           task_id: strParam(`Task ID.${addHint}`),
           thread_id: strParam(`Thread ID.${addHint}`),
           payload: strParam(
-            'JSON object for task fields; top-level task_id, thread_id, submission_id, decision are merged and must not conflict.',
+            'JSON object for task fields. Any repeated top-level fields must agree.',
           ),
         }
       : {}),
     ...(options.includeVerdictAction
       ? {
-          submission_id: strParam('Submission identifier (merged with payload.submission_id).'),
+          submission_id: strParam('Required for verdict. Use active_submission_id from get.'),
           decision: strParam('Review verdict decision (merged with payload.decision).', {
             enum: ['accepted', 'returned'],
           }),
@@ -130,7 +136,7 @@ export function buildReadBoardParameters(channelsEnabled: boolean) {
     seqs: {
       type: 'array' as const,
       items: { type: 'integer' as const },
-      description: 'Specific sequence numbers to fetch.',
+      description: 'Read exact posts without advancing the paging cursor.',
     },
     member: strParam('Filter by member name (with direction).'),
     direction: strParam('Direction relative to member (default either).', {

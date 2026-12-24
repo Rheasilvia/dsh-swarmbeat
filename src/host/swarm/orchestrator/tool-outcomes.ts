@@ -84,6 +84,7 @@ export type SwarmTaskToolOutcome = {
   readonly ok: true
   readonly open_board: string
   readonly task?: TaskRecord
+  readonly next_action?: string
   readonly tasks?: readonly TaskRecord[]
   readonly thread?: TaskThread
   readonly threads?: readonly TaskThread[]

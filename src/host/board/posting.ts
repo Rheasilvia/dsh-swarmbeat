@@ -22,7 +22,7 @@ import type {
   InternalChannelState,
   MutableMemberRecord,
 } from './types.ts'
-import { prepareBoardPost } from './validation.ts'
+import { addressText, prepareBoardPost } from './validation.ts'
 
 export interface PostExecutionDeps {
   readonly log: BoardLog
@@ -112,6 +112,30 @@ export function lookupDuplicatePost(
   }
 }
 
+function resolvePostLinks(tasks: BoardTaskStore | undefined, input: AppendPostInput) {
+  const { task_id, thread_id } = input
+  const initial = input.directed_brief && input.assign_ver === undefined
+  if (tasks && !input.system) {
+    if (task_id != null) {
+      const task = tasks.getTask(task_id)
+      if (task === null) {
+        if (initial) return {}
+        throw new Error(`unknown task_id: ${JSON.stringify(task_id)}`)
+      }
+      if (thread_id != null && task.thread_id !== thread_id) {
+        if (initial) return {}
+        throw new Error(`task ${task_id} does not belong to thread ${thread_id}`)
+      }
+      if (initial) return { task_id, thread_id: task.thread_id }
+    }
+    if (thread_id != null && !tasks.snapshot().threads.some((th) => th.id === thread_id)) {
+      if (initial) return {}
+      throw new Error(`unknown thread_id: ${JSON.stringify(thread_id)}`)
+    }
+  }
+  return { ...(task_id != null ? { task_id } : {}), ...(thread_id != null ? { thread_id } : {}) }
+}
+
 export async function executeAppendPost(
   deps: PostExecutionDeps,
   input: AppendPostInput,
@@ -137,7 +161,7 @@ export async function executeAppendPost(
         failUncertain('channel history uncertain; non-main blocked')
       }
       if (
-        parseMentions(prepared.text, {
+        parseMentions(addressText(input), {
           roster: [...deps.membersMap.keys()],
           channels: deps.channelsMap.keys(),
           acceptUnknownChannels: true,
@@ -146,23 +170,7 @@ export async function executeAppendPost(
         failUncertain('channel history uncertain; @#channel blocked')
       }
     }
-    if (!input.system && deps.tasks !== undefined) {
-      if (input.task_id != null) {
-        const task = deps.tasks.getTask(input.task_id)
-        if (task === null) {
-          throw new Error(`unknown task_id: ${JSON.stringify(input.task_id)}`)
-        }
-        if (input.thread_id != null && task.thread_id !== input.thread_id) {
-          throw new Error(`task ${input.task_id} does not belong to thread ${input.thread_id}`)
-        }
-      }
-      if (input.thread_id != null) {
-        const hasThread = deps.tasks.snapshot().threads.some((th) => th.id === input.thread_id)
-        if (!hasThread) {
-          throw new Error(`unknown thread_id: ${JSON.stringify(input.thread_id)}`)
-        }
-      }
-    }
+    const links = resolvePostLinks(deps.tasks, input)
     const limitDecision = deps.rateLimiter.allow()
     if (!limitDecision.allowed) throw limitDecision.error
     input.beforeCommit?.()
@@ -174,8 +182,8 @@ export async function executeAppendPost(
         channel: prepared.channel,
         ...(fp !== null ? { request_id: fp.requestId, request_hash: fp.requestHash } : {}),
         ...(input.kind != null ? { kind: input.kind } : {}),
-        ...(input.task_id != null ? { task_id: input.task_id } : {}),
-        ...(input.thread_id != null ? { thread_id: input.thread_id } : {}),
+        ...links,
+        ...(input.directed_brief ? { directed_brief: true } : {}),
         ...(input.assign_ver !== undefined ? { assign_ver: input.assign_ver } : {}),
       },
       (durableRecord) => {
@@ -239,7 +247,7 @@ function initTargets(
   warnings: readonly string[],
 ): void {
   const boardFinished = isFinished()
-  const parsed = parseMentions(record.text, {
+  const parsed = parseMentions(addressText(record), {
     roster: [...membersMap.keys()],
     channels: channelsMap.keys(),
     acceptUnknownChannels: true,

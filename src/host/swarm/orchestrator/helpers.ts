@@ -169,11 +169,14 @@ export function hasTaskAssignmentThisRound(
         post.agent === 'coordinator' &&
         workers.some(
           (member) =>
-            Math.max(member.last_read_seq, member.last_nudged_seq) >= post.seq &&
-            (!board.hasDeferredRead(post.seq, member.name) ||
-              board
-                .deliveryDetail(post.seq)
-                .recipients.some((r) => r.recipient === member.name && r.status === 'admitted')) &&
+            (!board.isUnread(post.seq, member.name, member.last_read_seq) ||
+              (Math.max(member.last_read_seq, member.last_nudged_seq) >= post.seq &&
+                (!board.hasDeferredRead(post.seq, member.name) ||
+                  board
+                    .deliveryDetail(post.seq)
+                    .recipients.some(
+                      (r) => r.recipient === member.name && r.status === 'admitted',
+                    )))) &&
             board.concerns(member, post, { mentionsOnly: true }),
         ),
     )

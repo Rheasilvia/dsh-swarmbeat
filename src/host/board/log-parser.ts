@@ -59,6 +59,7 @@ function isValidBoardRecord(raw: unknown): raw is BoardRecord {
   return (
     typeof raw['text'] === 'string' &&
     (raw['broadcast'] === undefined || raw['broadcast'] === true) &&
+    (raw['directed_brief'] === undefined || raw['directed_brief'] === true) &&
     (raw['assign_ver'] === undefined || isPositiveSafeInt(raw['assign_ver'])) &&
     ['channel', 'request_id', 'request_hash', 'kind', 'task_id', 'thread_id'].every(
       (k) => raw[k] === undefined || typeof raw[k] === 'string',

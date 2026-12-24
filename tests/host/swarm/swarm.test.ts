@@ -4606,6 +4606,12 @@ describe('swarm package', () => {
       channel: 'parser',
     })
 
+    const blockedBeforeReading = await orchestrator.executeTool('alpha', 'swarm_wait', {
+      since: orchestrator.board.head,
+      mentions_only: true,
+    })
+    expect(blockedBeforeReading).toMatchObject({ ok: true, parked: false, blocked: true })
+
     const wildcardPage = await orchestrator.executeTool('alpha', 'read_board', {
       since: initialRead,
       channel: '*',
@@ -4621,11 +4627,7 @@ describe('swarm package', () => {
     expect(orchestrator.board.member('alpha')?.last_read_seq).toBe(initialRead)
     expect(orchestrator.board.member('alpha')?.last_nudged_seq).toBe(initialNudged)
 
-    const blockedWait = await orchestrator.executeTool('alpha', 'swarm_wait', {
-      since: orchestrator.board.head,
-      mentions_only: true,
-    })
-    expect(blockedWait).toMatchObject({ ok: true, parked: false, blocked: true })
+    expect(orchestrator.checkStop('alpha').allow).toBe(true)
 
     const seqsPage = await orchestrator.executeTool('alpha', 'read_board', {
       seqs: [mentionPost.seq, parserPost.seq],
@@ -4691,7 +4693,9 @@ describe('swarm package', () => {
       limit: 2,
     })
     const expectedChannelCut = `Only the oldest 1 of 2 messages fit in the output; read on with since=${String(bulk1.seq)}. Pass channel "parser" again.`
-    const expectedMissedBulk1 = `Unread #${String(bulk1.seq)} calls on you and is not on this page; more after it may too. Read on from it with since=${String(bulk1.seq - 1)} until you reach the head before you swarm_wait.`
+    expect(
+      orchestrator.wake.unreadMentions(orchestrator.board.member('alpha')!).map((m) => m.seq),
+    ).toEqual([bulk2.seq])
     const expectedMissedBulk2 = `Unread #${String(bulk2.seq)} calls on you and is not on this page; more after it may too. Read on from it with since=${String(bulk2.seq - 1)} until you reach the head before you swarm_wait.`
     expect(channelTrimmed).toMatchObject({
       ok: true,
@@ -4715,8 +4719,8 @@ describe('swarm package', () => {
       trimmed: true,
       tail_from_seq: bulk2.seq,
       cut_note: expectedNewestCut,
-      missed_note: expectedMissedBulk1,
-      note: `${expectedNewestCut}\n${expectedMissedBulk1}`,
+      missed_note: null,
+      note: expectedNewestCut,
     })
     expect(orchestrator.board.member('alpha')?.last_read_seq).toBe(parserPost.seq)
   })

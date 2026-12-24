@@ -61,7 +61,7 @@ export class ColdBoardCache {
         existing.fallbackWorkspaceRoot === fallbackKey &&
         stampsEqual(existing.stamp, stamp)
       ) {
-        existing.board.refreshReadOnlyAcceptance()
+        existing.board.refreshAcceptance()
         this.entries.delete(input.dir)
         this.entries.set(input.dir, existing)
         return existing.board

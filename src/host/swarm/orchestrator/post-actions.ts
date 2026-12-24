@@ -10,6 +10,7 @@ import {
   shouldTrackUnaddressedWorkerPost,
   shouldWarnUnaddressedPost,
 } from './helpers.ts'
+import { assertIndependentReviewsAccepted } from './independent-review.ts'
 import type { SwarmLifecycle } from './lifecycle.ts'
 import { collectReadOnlyMentionWarning } from './narrator-guards.ts'
 import {
@@ -17,7 +18,6 @@ import {
   resolveCoordinatorSuggestPrompt,
 } from './prompt-suggestion.ts'
 import type { SwarmReadBoardResult } from './tool-outcomes.ts'
-import { recordAdmittedMentions } from './working-mentions.ts'
 
 export interface ExecuteBoardPostOutcome {
   readonly ok: true
@@ -126,6 +126,7 @@ export async function executeBoardPost(
           (await deps.board.append({
             agent: actor.name,
             ...postFields,
+            beforeCommit: () => assertIndependentReviewsAccepted(deps.board),
           }))
         if (!entry.duplicate || resumeUnfinishedDone) {
           applyCoordinatorSuggestPrompt(deps.board, actor, suggestedPrompt, entry.seq, {
@@ -205,6 +206,7 @@ export function executeReadBoard(
   const beforeNudged = actor.last_nudged_seq
   const page: ReadBoardResult = deps.board.read(actor.name, {
     since: input.since ?? null,
+    acknowledgeMentions: 'tool',
     limit: input.limit ?? 20,
     seqs: input.seqs ?? null,
     channel: input.channel ?? null,
@@ -222,15 +224,12 @@ export function executeReadBoard(
     input.include_delivery === true
       ? deps.board.deliveryDetails(page.messages.map((m) => m.seq))
       : undefined
-  recordAdmittedMentions(
-    deps.board,
-    actor.name,
-    page.messages.map((m) => m.seq),
-  )
   const after = deps.board.member(actor.name)
   if (
     after !== null &&
-    (after.last_read_seq !== beforeRead || after.last_nudged_seq !== beforeNudged)
+    (after.last_read_seq !== beforeRead ||
+      after.last_nudged_seq !== beforeNudged ||
+      page.messages.some((m) => m.addressed_members?.includes(actor.name)))
   ) {
     deps.emitStateChanged()
   }

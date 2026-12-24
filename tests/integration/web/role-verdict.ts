@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import type { Page } from 'playwright-core'
 import type { Provider } from './provider.ts'
 import { view } from './scenario.ts'
@@ -241,6 +242,9 @@ export async function verifyRolesAndVerdicts(
   writeFileSync(sample, 'v2 replaced content')
   author.call('stage_artifact', { path: 'verdict-sample.md', title: 'Sample' })
   author = await provider.next('defaults')
+  const replacement = JSON.parse(author.result) as { artifactId: string; revision: number }
+  assert.equal(replacement.artifactId, artId)
+  assert(replacement.revision > rev)
   reviewer.call('swarm', {
     action: 'task',
     task_op: 'get',
@@ -527,11 +531,147 @@ export async function verifyRolesAndVerdicts(
     reapprovedAcceptedId: c05Final.task.accepted_submission_id,
   }
 
+  lead = await runTask('coordinator', lead, 'create', {
+    id: 'task-orphan',
+    thread_id: 'th-rv',
+    title: 'Check final version',
+    review_policy: 'independent',
+    reviewer_id: 'api-reviewer',
+  })
+  assert.match(lead.result, /assign.*worker.*submit/i)
+  reviewer.call('swarm', {
+    action: 'task',
+    task_op: 'verdict',
+    task_id: 'task-orphan',
+    decision: 'accepted',
+    payload: JSON.stringify({ reason: 'Premature approval' }),
+  })
+  reviewer = await provider.next('api-reviewer', true)
+  assert.match(reviewer.result, /submission_id.*assign.*worker/i)
+  lead.call('post_message', { text: '[done] Premature closure' })
+  lead = await provider.next('coordinator', true)
+  for (const taskId of ['task-rv', 'task-r3-ev', 'task-orphan'])
+    assert(lead.result.includes(taskId))
+  lead = await runTask('coordinator', lead, 'assign', { task_id: 'task-orphan', owner: 'defaults' })
+  for (const task_id of ['task-rv', 'task-r3-ev', 'task-orphan']) {
+    author = await runTask('defaults', author, 'get', { task_id })
+    const current = JSON.parse(author.result) as { task: { revision: number } }
+    author = await runTask('defaults', author, 'submit', {
+      task_id,
+      expected_revision: current.task.revision,
+      evidence: [{ artifact_id: replacement.artifactId, revision: replacement.revision }],
+    })
+    reviewer = await runTask('api-reviewer', reviewer, 'get', { task_id })
+    const { task } = JSON.parse(reviewer.result) as {
+      task: {
+        owner: string
+        reviewer_id: string
+        revision: number
+        active_submission_id: string
+        assignment_version: number
+      }
+    }
+    assert.equal(task.owner, 'defaults')
+    assert.equal(task.reviewer_id, 'api-reviewer')
+    assert(task.active_submission_id)
+    reviewer = await runTask(
+      'api-reviewer',
+      reviewer,
+      'verdict',
+      {
+        task_id,
+        expected_revision: task.revision,
+        assignment_version: task.assignment_version,
+        reason: 'Verified replacement content',
+      },
+      { submission_id: task.active_submission_id, decision: 'accepted' },
+    )
+    assert.equal((JSON.parse(reviewer.result) as { task: { state: string } }).task.state, 'done')
+  }
+  author.call('read_board', { since: 0, limit: 100 })
+  author = await provider.next('defaults')
+  lead.call('post_message', { text: '@defaults Review amended instructions before waiting.' })
+  lead = await provider.next('coordinator')
+  const targeted = (JSON.parse(lead.result) as { seq: number }).seq
+  author.say('Preparing to stop.')
+  const reminder = await provider.next('defaults')
+  assert(
+    reminder.text.some(
+      (line) => line.includes('Unread #' + String(targeted)) && line.includes('seqs'),
+    ),
+  )
+  reminder.say('Second stop attempt.')
+  author = await provider.next('defaults')
+  assert(
+    author.text.some(
+      (line) =>
+        line.includes('Full post #' + String(targeted)) &&
+        line.includes('Review amended instructions'),
+    ),
+  )
+  const checkReceipt = async (seq: number) => {
+    lead.call('read_board', { since: seq - 1, include_delivery: true })
+    lead = await provider.next('coordinator')
+    const page = JSON.parse(lead.result) as {
+      delivery: Record<string, { recipients: { recipient: string; read_status: string }[] }>
+    }
+    assert.equal(
+      page.delivery[String(seq)]?.recipients.find((r) => r.recipient === 'defaults')?.read_status,
+      'read',
+    )
+  }
+  await checkReceipt(targeted)
+  lead.call('post_message', { text: '@defaults Check the final totals now.' })
+  lead = await provider.next('coordinator')
+  const filtered = (JSON.parse(lead.result) as { seq: number }).seq
+  author.call('read_board', { channel: 'main', since: targeted })
+  author = await provider.next('defaults')
+  assert(author.result.includes('Check the final totals now.'))
+  await checkReceipt(filtered)
+  report['liveRegression'] = {
+    prematureCloseBlocked: true,
+    reassignedOrphan: true,
+    currentApprovals: 3,
+    fullGuardRead: targeted,
+    filteredRead: filtered,
+  }
+
+  lead.interruptMeter()
+  const deadline = Date.now() + 10000
+  while (true) {
+    author.call('read_board', { status: true })
+    author = await provider.next('defaults')
+    if (author.result.includes('last turn failed')) break
+    assert(
+      Date.now() < deadline,
+      'Missing failed turn in swarm status: ' + author.result.slice(0, 400),
+    )
+    await sleep(150)
+  }
+  author.call('read_board', { since: filtered })
+  author = await provider.next('defaults')
+  assert.match(author.result, /coordinator failed its turn.*Meter interrupted/i)
+  provider.idle()
   author.call('post_message', { text: '@coordinator [done] Role verdict checks done.' })
   ;(await provider.next('defaults')).say('Role checks finished.')
+  reviewer.call('read_board', { since: 0, limit: 100 })
+  reviewer = await provider.next('api-reviewer')
+  assert(reviewer.result.includes('Role verdict checks done.'))
   reviewer.say('Verifier checks finished.')
+  lead = await provider.next('coordinator')
+  assert(lead.text.some((line) => line.includes('Role verdict checks done.')))
+  lead.call('read_board', { status: true })
+  lead = await provider.next('coordinator')
+  assert(!lead.result.includes('last turn failed'))
+  report['turnRecovery'] = {
+    error: 'Meter interrupted',
+    failedVisible: true,
+    resumedBy: 'defaults',
+    recovered: true,
+  }
   lead.call('post_message', { text: '[done] Role and verdict verification complete.' })
   const closed = await provider.next('coordinator')
+  assert.match(closed.result, /"ok":true/)
   closed.say('Role and verdict verification complete.')
   await text('Role and verdict verification complete.').first().waitFor()
   await bar.waitFor({ state: 'hidden' })

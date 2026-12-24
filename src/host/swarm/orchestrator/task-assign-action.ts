@@ -85,7 +85,9 @@ export async function executeAssignTask(
         throw new Error(`@${owner.name} is retiring`)
       }
       if (!getPublicRoleCapabilities(owner).canOwnTask) {
-        throw new Error(`${resolvePublicRole(owner)} @${owner.name} cannot own tasks`)
+        throw new Error(
+          `${resolvePublicRole(owner)} @${owner.name} cannot own tasks. Assign the implementing Worker as owner and use assign_reviewer for the Verifier.`,
+        )
       }
       const current = board.tasks.getTask(parsed.task_id)
       if (current === null) throw new Error(`task ${JSON.stringify(parsed.task_id)} not found`)
@@ -174,6 +176,7 @@ export async function executeAssignTask(
         agent: actor.name,
         text: briefText,
         kind: 'brief' as const,
+        directed_brief: true as const,
         task_id: current.id,
         thread_id: current.thread_id,
         assign_ver: current.assignment_version,

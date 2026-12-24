@@ -3,6 +3,7 @@ import type { MemberManualPauseState, MemberTaskReference, SwarmStatusSnapshot }
 export interface StatusMemberRow extends MemberTaskReference {
   readonly name: string
   readonly state: string
+  readonly phase?: string
   readonly paused?: boolean
   readonly pauseState?: MemberManualPauseState
   readonly parked_on?: string
@@ -72,12 +73,13 @@ export function formatSwarmStatusMarkdown(
         : row.paused === true
           ? `${row.state}, paused`
           : row.state
+    const phase = row.phase === 'failed' ? ', last turn failed' : ''
     const { thread_id, task_id } = row
     const refs =
       thread_id !== undefined || task_id !== undefined
         ? `, add refs ${JSON.stringify({ thread_id, task_id })}`
         : ''
-    lines.push(`- **@${row.name}** (${stateText}), last seen ${lastPost}${refs}`)
+    lines.push(`- **@${row.name}** (${stateText}${phase}), last seen ${lastPost}${refs}`)
   }
   if (options.channelsEnabled !== false) {
     const statusChannels = 'channels' in status ? status.channels : undefined
@@ -134,7 +136,7 @@ export function formatMonitorStatusMarkdown(
     const readSeq = Number(row.read) || 0
     const cells = [
       `@${row.name}`,
-      row.state,
+      row.phase === 'failed' ? row.state + ', last turn failed' : row.state,
       row.parked_on || '—',
       `#${String(readSeq)}`,
       row.last_post || '—',

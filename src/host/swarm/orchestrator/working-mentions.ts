@@ -61,18 +61,24 @@ export function pendingMentions(
   return collectPendingMentions(wake, member, incoming)
 }
 
-export function recordAdmittedMentions(board: Board, name: string, seqs: readonly number[]): void {
+export function recordAdmittedMentions(
+  board: Board,
+  name: string,
+  seqs: readonly number[],
+  inTurn: boolean,
+): void {
   const member = board.member(name)
   if (!member || member.killed || member.finished || !seqs.length) return
   const covered = new Set(member.notified_seqs)
   const before = covered.size
   for (const seq of seqs) {
     if (
-      (seq > member.last_read_seq || board.hasDeferredRead(seq, name)) &&
+      board.isUnread(seq, name, member.last_read_seq) &&
       seq <= board.head &&
       Number.isSafeInteger(seq)
     ) {
       covered.add(seq)
+      if (!inTurn) continue
       board.recordDeliveryOutcome({
         seq,
         recipient: name,

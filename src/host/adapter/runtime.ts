@@ -20,11 +20,19 @@ export interface DshAdapterRuntime {
   readonly onTurnEnd?: (memberName: string) => void
   readonly onAssistantText?: (memberName: string, hasVisibleText: boolean) => void
   readonly onUserInput?: (id: string, text: string) => void
-  readonly onMentionsAdmitted?: (memberName: string, seqs: readonly number[]) => void
+  readonly onMentionsAdmitted?: (
+    memberName: string,
+    seqs: readonly number[],
+    inTurn: boolean,
+  ) => void
   readonly onPreStep?: (memberName: string, context: PreStepContext) => PreStepOutcome | null
   readonly onTurnStopping: (
     memberName: string,
-    onBlocked: (note: string, reason?: StopBlockReason) => void,
+    onBlocked: (
+      note: string,
+      reason?: StopBlockReason,
+      read?: { seq: number; text: string; confirm: () => void },
+    ) => void,
   ) => Promise<void>
   readonly onTurnError: (memberName: string, error: unknown) => Promise<void>
   readonly onTurnAborted: (memberName: string) => void

@@ -160,6 +160,7 @@ export interface AppendPostInput {
   readonly task_id?: string | null
   readonly thread_id?: string | null
   readonly assign_ver?: number
+  readonly directed_brief?: true
   readonly deferBroadcast?: boolean
   readonly beforeCommit?: () => void
   readonly onCommitted?: (record: BoardPostRecord) => void
@@ -179,6 +180,7 @@ export interface ReadBoardOptions {
   readonly channel?: string | null
   readonly maxBytes?: number
   readonly advance?: boolean
+  readonly acknowledgeMentions?: 'tool' | 'park_guard'
   readonly member?: string | null
   readonly direction?: BoardSearchDirection
   readonly kind?: BoardPostKind | null
@@ -270,7 +272,7 @@ export interface BoardReadView {
   readonly firstMissingSeq?: number | null
   readonly getRecordedTargets?: (seq: number) => readonly string[] | null
   readonly roundStartSeq?: number
-  readonly hasDeferredRead?: (seq: number, name: string) => boolean
+  readonly isUnread: (seq: number, name: string, cursor: number) => boolean
   readonly monitorMode?: SwarmMonitorMode
   readonly monitorThresholdMs?: number
   readonly stallAlert?: SwarmStallAlert | null

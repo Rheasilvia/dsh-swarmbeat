@@ -53,7 +53,12 @@ type ReceiptEvent =
   | ReceiptOutcomeEvent
   | ReceiptWarningsEvent
   | ReceiptBroadcastEvent
-  | { readonly type: 'read'; readonly seq: number; readonly recipient: string }
+  | {
+      readonly type: 'read'
+      readonly seq: number
+      readonly recipient: string
+      readonly via?: 'tool' | 'park_guard'
+    }
 
 interface MutableTargetState {
   readonly late: Set<string>
@@ -102,6 +107,7 @@ export class BoardReceiptStore {
   readonly filePath: string
   readonly #readOnly: boolean
   readonly #targets = new Map<number, MutableTargetState>()
+  readonly #read = new Map<number, Set<string>>()
   readonly #broadcast = {
     pending: new Set<number>(),
     dispatched: new Set<number>(),
@@ -122,6 +128,9 @@ export class BoardReceiptStore {
   #applyEvent(event: ReceiptEvent): void {
     if (event.type === 'read') {
       this.#targets.get(event.seq)?.late.delete(event.recipient)
+      const recipients = this.#read.get(event.seq) ?? new Set<string>()
+      recipients.add(event.recipient)
+      this.#read.set(event.seq, recipients)
       return
     }
     if (event.type === 'pending' || event.type === 'dispatched' || event.type === 'notified') {
@@ -158,6 +167,7 @@ export class BoardReceiptStore {
     const key = event.recipient.toLowerCase()
     const prev = target.outcomes.get(key)
     if (prev !== undefined && OUTCOME_RANK[event.status] < OUTCOME_RANK[prev.status]) return
+    if (prev?.status === 'admitted' && event.path === 'in_turn') return
     target.outcomes.set(key, event)
   }
 
@@ -183,6 +193,11 @@ export class BoardReceiptStore {
     readonly roundStartSeq: number
   }): void {
     const target = this.#targets.get(outcome.seq)
+    if (
+      outcome.path === 'in_turn' &&
+      target?.outcomes.get(outcome.recipient)?.status === 'admitted'
+    )
+      return
     if (target && roundStartSeq >= target.roundStartSeq)
       this.#append({ ...outcome, type: 'outcome', round_start_seq: roundStartSeq, time: nowIso() })
   }
@@ -240,9 +255,16 @@ export class BoardReceiptStore {
     return seq > this.roundStart && this.#targets.get(seq)?.late.has(name) === true
   }
 
-  acknowledgeDeferredRead(seq: number, recipient: string) {
-    if (this.#readOnly || !this.hasDeferredRead(seq, recipient)) return
-    this.#append({ type: 'read', seq, recipient })
+  isUnread(seq: number, recipient: string, cursor: number): boolean {
+    if (seq <= this.roundStart) return false
+    return seq <= cursor
+      ? this.hasDeferredRead(seq, recipient)
+      : !this.#read.get(seq)?.has(recipient)
+  }
+
+  acknowledgeRead(seq: number, recipient: string, cursor: number, via?: 'tool' | 'park_guard') {
+    if (via ? !this.isUnread(seq, recipient, cursor) : !this.hasDeferredRead(seq, recipient)) return
+    this.#append({ type: 'read', seq, recipient, ...(via && { via }) })
   }
 
   hasTargetsFor(seq: number): boolean {
@@ -272,7 +294,8 @@ export class BoardReceiptStore {
       const readStatus: RecipientReadStatus =
         member === undefined || member.killed
           ? 'unknown'
-          : member.last_read_seq >= seq && !target.late.has(name)
+          : this.#read.get(seq)?.has(name) ||
+              (member.last_read_seq >= seq && !target.late.has(name))
             ? 'read'
             : 'unread'
       return {

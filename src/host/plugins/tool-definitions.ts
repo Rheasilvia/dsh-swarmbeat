@@ -82,7 +82,7 @@ function toStatusMemberRow(raw: unknown): StatusMemberRow | null {
     ...pickFields(raw, ['paused'], 'boolean'),
     ...pickFields(
       raw,
-      ['parked_on', 'last_post', 'node', 'last_seen', 'thread_id', 'task_id'],
+      ['phase', 'parked_on', 'last_post', 'node', 'last_seen', 'thread_id', 'task_id'],
       'string',
     ),
     ...pickFields(raw, ['read', 'last_park_blocked_seq', 'unread'], 'number'),
@@ -253,6 +253,7 @@ export function buildSwarmToolsForMember(
       channelsEnabled,
       includeTaskAction: true,
       includeVerdictAction: publicRole === 'verifier',
+      canOwnTask: publicCaps.canOwnTask,
       includeMonitorAction: isCoordinator,
       includeRetireAction: isCoordinator,
     }),

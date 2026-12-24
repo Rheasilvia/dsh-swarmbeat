@@ -188,6 +188,11 @@ function initialAssignment(
   const notes = updates.map(
     (msg) => `[board] #${String(msg.seq)} @${msg.agent} in #${msg.channel}: ${msg.text}`,
   )
+  const { task_id, thread_id } = posted.message
+  if (task_id || thread_id)
+    notes.unshift(
+      `[board] Initial references ${JSON.stringify({ thread_id, task_id })}. Check current assignment with task get or list.`,
+    )
   return {
     kind: 'assignment',
     reason: 'assignment',
@@ -274,6 +279,8 @@ export async function spawnWorkerMember(input: SpawnWorkerInput): Promise<AddedM
         const entry = await board.append({
           agent: adder.name,
           text: briefText,
+          directed_brief: true,
+          ...plan.references,
           channel: plan.homeChannel,
           validateMentions: false,
         })

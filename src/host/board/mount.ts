@@ -183,6 +183,7 @@ export function mountBoardParts(params: {
 export function reconcileAcceptedTaskEvidence(
   parts: Pick<MountedBoardParts, 'log' | 'tasks' | 'stage' | 'events'>,
   readOnly: boolean,
+  ids?: ReadonlySet<string>,
 ): void {
   const postSeqs = new Set(
     parts.log
@@ -194,7 +195,7 @@ export function reconcileAcceptedTaskEvidence(
   const snap = readOnly ? parts.tasks.baseSnapshot() : parts.tasks.snapshot()
   for (const task of snap.tasks) {
     const subId = task.accepted_submission_id
-    if (subId === null) continue
+    if (subId === null || (ids && !ids.has(task.id))) continue
     const sub = snap.submissions.find((e) => e.id === subId)
     const vrd = snap.verdicts.find((e) => e.submission_id === subId && e.decision === 'accepted')
     const refs = [...(sub?.evidence ?? []), ...(vrd?.evidence ?? [])]
@@ -250,7 +251,7 @@ export function buildBoardReadView(swarmId: string, parts: MountedBoardParts): B
     eventHead: parts.events.eventHead,
     firstMissingSeq: parts.log.firstMissingSeq,
     getRecordedTargets: (seq) => parts.receipts.getResolvedTargets(seq),
-    hasDeferredRead: (seq, name) => parts.receipts.hasDeferredRead(seq, name),
+    isUnread: (seq, name, cursor) => parts.receipts.isUnread(seq, name, cursor),
     get roundStartSeq() {
       return findCurrentRoundStartSeq(log.records, parts.events)
     },

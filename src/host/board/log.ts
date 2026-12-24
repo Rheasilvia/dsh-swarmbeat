@@ -211,6 +211,7 @@ export class BoardLog {
       readonly task_id?: string
       readonly thread_id?: string
       readonly assign_ver?: number
+      readonly directed_brief?: true
     },
     onDurable?: (record: BoardPostRecord) => void,
   ): BoardPostRecord {
@@ -229,6 +230,7 @@ export class BoardLog {
         'task_id',
         'thread_id',
         'assign_ver',
+        'directed_brief',
       ]),
     }
     appendJsonLine(this.boardFile, record)

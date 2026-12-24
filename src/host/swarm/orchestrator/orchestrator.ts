@@ -264,8 +264,8 @@ export class SwarmOrchestrator {
     if (!this.#closed && !this.board.finished) this.#ctrl.acceptUserMessage(id, text)
   }
 
-  recordAdmittedMentions(name: string, seqs: readonly number[]): void {
-    if (!this.#isBlocked(name)) recordAdmittedMentions(this.board, name, seqs)
+  recordAdmittedMentions(name: string, seqs: readonly number[], inTurn = true): void {
+    if (!this.#isBlocked(name)) recordAdmittedMentions(this.board, name, seqs, inTurn)
   }
 
   queueRecoveryNotice(memberName: string, notice: string): void {

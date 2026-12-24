@@ -1,7 +1,6 @@
 import {
   addressesMember,
   matchGroupMembers,
-  parseMentions,
   type BoardPostKind,
   type BoardSearchDirection,
   type DecoratedBoardMessage,
@@ -99,12 +98,7 @@ export function matchesBoardSearchFilter(
     if (!isAddressed && expanded.targetingIncomplete) {
       const targetMember: SwarmMemberRecord | undefined = state.membersMap.get(target)
       if (targetMember !== undefined && targetMember.name !== msg.agent) {
-        const parsed = parseMentions(msg.text, {
-          roster: state.membersMap.keys(),
-          channels: state.channelsMap.keys(),
-          acceptUnknownChannels: true,
-        })
-        isAddressed = addressesMember(parsed, targetMember)
+        isAddressed = addressesMember({ names: msg.mentions, all: msg.all === true }, targetMember)
       }
     }
     if (filter.direction === 'addressed') return isAddressed

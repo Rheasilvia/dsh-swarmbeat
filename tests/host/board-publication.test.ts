@@ -117,7 +117,28 @@ async function setup() {
     expect(fault.file).toBe('')
     return state.b.head
   }
-  return { ...state, boot, read, write, mounted, failAssign }
+  const completeReview = async () => {
+    const owner = state.b.tasks.getTask('t')!.owner!
+    const proof = await state.swarm.executeTool(owner, 'post_message', {
+      text: '@reviewer Report ready',
+      task_id: 't',
+    })
+    await state.task('submit', { task_id: 't', evidence: [{ seq: proof.seq }] }, owner)
+    const current = state.b.tasks.getTask('t')!
+    await state.task(
+      'verdict',
+      {
+        task_id: 't',
+        submission_id: current.active_submission_id,
+        expected_revision: current.revision,
+        assignment_version: current.assignment_version,
+        decision: 'accepted',
+        reason: 'Verified report',
+      },
+      'reviewer',
+    )
+  }
+  return { ...state, boot, read, write, mounted, failAssign, completeReview }
 }
 
 it.each(['partial', 'unterminated'])(
@@ -262,7 +283,8 @@ it.each(['pending', 'dispatched'])(
 )
 
 it('reconstructs the unique finish event after an interrupted runtime commit', async () => {
-  const { b, swarm, post, read, write, mounted } = await setup()
+  const { b, swarm, post, read, write, mounted, completeReview } = await setup()
+  await completeReview()
   const before = read('events.jsonl')
   await post(close)
   const seq = b.head
@@ -284,7 +306,8 @@ it('reconstructs the unique finish event after an interrupted runtime commit', a
 })
 
 it('rejects finish recovery if the original closing post was lost', async () => {
-  const { swarm, post, read, write, mounted } = await setup()
+  const { swarm, post, read, write, mounted, completeReview } = await setup()
+  await completeReview()
   const events = read('events.jsonl')
   const posts = read('board.jsonl')
   await post(close)
@@ -360,13 +383,14 @@ it('persists late delivery separately from reading and keeps since paging strict
 })
 
 it('does not wake a reader with a deferred instruction from a previous round', async () => {
-  const { b, swarm, post, failAssign, assign, deliveries, boot } = await setup()
+  const { b, swarm, post, failAssign, assign, deliveries, boot, completeReview } = await setup()
   const seq = await failAssign()
   await post({ text: 'unrelated' })
   b.read('beta', { since: seq - 1 })
   b.transitionMember('beta', { type: 'park', since: b.head, mentionsOnly: true })
   await assign()
   await vi.waitFor(() => expect(deliveries).toHaveLength(1))
+  await completeReview()
   await post(close)
   await swarm.reopen()
   expect(swarm.wake.unreadMentions(b.member('beta')!).map((m) => m.seq)).not.toContain(seq)
@@ -380,7 +404,8 @@ it('does not wake a reader with a deferred instruction from a previous round', a
 it.each(['lost marker', 'failed assignment'])(
   'requires effective delegation after reopen with a %s',
   async (reason) => {
-    const { swarm, post, read, write, boot, b, failAssign } = await setup()
+    const { swarm, post, read, write, boot, b, failAssign, completeReview } = await setup()
+    await completeReview()
     await post(close)
     await swarm.reopen()
     const marker = b.head

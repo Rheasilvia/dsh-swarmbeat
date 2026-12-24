@@ -159,6 +159,7 @@ export interface BoardPostRecord {
   readonly task_id?: string
   readonly thread_id?: string
   readonly assign_ver?: number
+  readonly directed_brief?: true
   readonly broadcast?: true
 }
 
@@ -243,6 +244,7 @@ export interface SwarmMemberView extends MemberTaskReference {
   readonly name: string
   readonly role: SwarmMemberRole
   readonly state: SwarmMemberState
+  readonly phase?: SwarmMemberPhase
   readonly pauseState?: MemberManualPauseState
   readonly status: RuntimeMemberRecord['status']
   readonly paused: boolean

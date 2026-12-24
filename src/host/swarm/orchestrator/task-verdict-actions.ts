@@ -11,6 +11,7 @@ import {
 } from '@shared'
 
 import type { TaskActionResult } from './task-actions.ts'
+import { reviewAction } from './independent-review.ts'
 
 function assertEvidencePostExists(board: Board, seq: number): void {
   if (!board.hasPostSeq(seq)) {
@@ -58,7 +59,9 @@ export function executeSubmitTask(
   const current = board.tasks.getTask(parsed.task_id)
   if (current === null) throw new Error(`task ${JSON.stringify(parsed.task_id)} not found`)
   if (resolvePublicRole(actor) !== 'worker' || current.owner !== actor.name) {
-    throw new Error(`only task owner @${current.owner ?? 'unassigned'} can submit ${current.id}`)
+    const owner = current.owner ? ' @' + current.owner : ''
+    const hint = reviewAction(board, current)
+    throw new Error(`only task owner${owner} can submit ${current.id}${hint ? '. ' + hint : ''}`)
   }
   if (parsed.seq !== undefined) assertEvidencePostExists(board, parsed.seq)
   const pinnedEvidence = parsed.evidence.map((ref) => pinEvidenceRef(board, ref))
@@ -95,6 +98,13 @@ export function executeVerdictTask(
   payload: Readonly<Record<string, unknown>>,
 ): TaskActionResult {
   const { board } = deps
+  if (typeof payload['task_id'] === 'string' && !payload['submission_id']) {
+    const requested = board.tasks.getTask(payload['task_id'])
+    if (requested && requested.reviewer_id === actor.name) {
+      const hint = reviewAction(board, requested) ?? 'Use get to inspect the active submission.'
+      throw new Error(`verdict requires submission_id for ${requested.id}. ${hint}`)
+    }
+  }
   const parsed = z
     .object({
       task_id: z.string().min(1),

@@ -65,6 +65,17 @@ To absorb all thirteen tickets without inflating client bundle size or prompt co
 
 - **Rejected alternative**: Splitting host orchestration into external runtime dependencies would add install/resolution risk inside DSH profiles and violate the single-bundle plugin contract. Updating `lib/index.js` and `.tgz` caps explicitly preserves ~5% headroom while keeping `lib/client.js` and `lib/prompts.br` strictly below their original limits.
 
+### 7. Checks following the winter market Desktop trial
+
+A Worker read a long mention twice through a channel view and still received 39 stop reminders. The team also reported acceptance of a task with a reviewer but no author or submission. The following changes apply to those specific paths.
+
+- Record an exact read for each addressed post actually returned by a board tool. Keep the sequential cursor conservative across omitted mentions. On a repeated stop, deliver the full post and record the read only after the host admits the exact message in the same turn.
+- Route generated briefs to the owner and leading mentions. Preserve contacts in the body, ordinary board mentions and valid task and thread references. A reference alone grants no assignment.
+- Check current independent tasks before closing. After reopening, check tasks acted on in the new round. A Worker submits evidence and a different Verifier accepts the current submission. Recheck the underlying evidence before finishing. Leave untracked work and ordinary tasks under Coordinator judgment.
+- Expose a failed turn separately from normal waiting. A fresh message may resume work. Failure does not automatically repeat a model request or close the swarm.
+
+The host bundle measured 354,500 bytes raw and 106,386 bytes at gzip level 9 on Node 24.24.0. The previous bundle at `6e69171` used 104,463 of 104,500 compressed bytes. Raise the host gzip limit to 108,000 bytes for persisted read receipts, recovery and independent acceptance checks. Keep all other limits, including prompts, client and tarball, unchanged.
+
 ## Consequences
 
 - Existing v1 boards and 15-field `members.json` files continue loading read-only without rewriting legacy files; corrupted metadata fails loudly with preserved originals.

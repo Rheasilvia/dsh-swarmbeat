@@ -39,14 +39,12 @@ export class Board {
   readonly runtimeFile: string
   readonly viewFile: string
   readonly stageFile: string
-
   readonly #emitter = new EventEmitter()
   readonly #key: string
   readonly #p: MountedBoardParts
   #ro: boolean
   #closed = false
   #epoch = 0
-
   constructor(options: T.BoardOptions) {
     this.#emitter.setMaxListeners(0)
     this.dir = resolve(options.dir)
@@ -138,7 +136,6 @@ export class Board {
   tasksSnapshot(): S.TaskBoardSnapshot {
     return this.#p.tasks.snapshot()
   }
-
   #on<A extends unknown[]>(event: string, fn: (...args: A) => void): () => void {
     this.#emitter.on(event, fn)
     return () => this.#emitter.off(event, fn)
@@ -256,14 +253,18 @@ export class Board {
   flushPendingBroadcast(seq: number) {
     flushPendingPostBroadcast(this.#postDeps(), seq)
   }
-  refreshReadOnlyAcceptance() {
-    if (this.#ro) reconcileAcceptedTaskEvidence(this.#p, true)
+  refreshAcceptance(ids?: ReadonlySet<string>) {
+    if (!this.#ro) this.assertWritable()
+    reconcileAcceptedTaskEvidence(this.#p, this.#ro, ids)
   }
   recordDeliveryOutcome(input: T.RecordDeliveryInput) {
     this.#p.receipts.recordOutcome({
       ...input,
       roundStartSeq: input.roundStartSeq ?? this.currentRoundStartSeq(),
     })
+  }
+  isUnread(seq: number, name: string, cursor: number) {
+    return this.#p.receipts.isUnread(seq, name, cursor)
   }
   hasDeferredRead(seq: number, name: string) {
     return this.#p.receipts.hasDeferredRead(seq, name)

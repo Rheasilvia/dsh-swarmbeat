@@ -8,6 +8,11 @@ import {
 import { byteLength } from './fs-store.ts'
 import type { AppendPostInput, InternalChannelState, MutableMemberRecord } from './types.ts'
 
+export function addressText(post: { text: string; directed_brief?: true }): string {
+  if (!post.directed_brief) return post.text
+  return /^@#?[a-z0-9_-]+(?:[ \t,，、]+@#?[a-z0-9_-]+)*/iu.exec(post.text)?.[0] ?? ''
+}
+
 export function validateChannelNameInput(channel: string): string {
   const lower = channel.toLowerCase()
   if (!isValidChannelName(lower)) {
@@ -54,10 +59,6 @@ export function validatePostInput(
     throw new Error(`channel ${JSON.stringify(chName)} is archived`)
   }
   return { body, channel: chName }
-}
-
-function isInactiveMember(member: MutableMemberRecord): boolean {
-  return member.phase === 'failed'
 }
 
 function formatPlaceholderMentionError(placeholder: string): string {
@@ -123,12 +124,8 @@ function checkPostMentions(
       }
       continue
     }
-    if (!candidates.some((member) => !member.killed && !isInactiveMember(member))) {
-      if (candidates.some((member) => member.killed)) {
-        warnings.push(`\`@${token}\` addressed nobody (killed member)`)
-      } else {
-        warnings.push(`\`@${token}\` addressed nobody (inactive member)`)
-      }
+    if (candidates.every((member) => member.killed)) {
+      warnings.push(`\`@${token}\` addressed nobody (killed member)`)
     }
   }
   return [...new Set(warnings)]
@@ -203,7 +200,12 @@ export function prepareBoardPost(
     }
   }
 
-  const warnings = checkPostMentions(membersMap, channelsMap, body, options.additionalRosterNames)
+  const warnings = checkPostMentions(
+    membersMap,
+    channelsMap,
+    addressText(input),
+    options.additionalRosterNames,
+  )
 
   return {
     agent: input.system === true ? 'system' : input.agent.toLowerCase(),

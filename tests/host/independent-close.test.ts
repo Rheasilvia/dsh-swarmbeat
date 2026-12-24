@@ -1,0 +1,325 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, expect, it, vi } from 'vitest'
+import { SwarmOrchestrator } from '@host/swarm'
+import { ScriptedSwarmAdapter } from './swarm/scripted/adapter.ts'
+
+const cleanup: (() => void)[] = []
+afterEach(() => {
+  for (const close of cleanup.splice(0).reverse()) close()
+})
+
+async function market() {
+  const workspaceRoot = mkdtempSync(join(tmpdir(), 'swarmbeat-market-'))
+  const dir = join(workspaceRoot, 'board')
+  cleanup.push(() => rmSync(workspaceRoot, { recursive: true, force: true }))
+  const mount = () => {
+    const adapter = new ScriptedSwarmAdapter({
+      workspaceRoot,
+      swarmDir: dir,
+      models: ['mock-fast'],
+    })
+    const swarm = new SwarmOrchestrator({ dir, swarmId: 'market', workspaceRoot, adapter })
+    cleanup.push(() => swarm.close())
+    swarm.ensureCoordinator({ model: 'mock-fast' })
+    const task = (op: string, payload: Record<string, unknown>, actor = 'coordinator') =>
+      swarm.executeTool(actor, 'swarm', {
+        action: 'task',
+        task_op: op,
+        payload: JSON.stringify(payload),
+      })
+    const post = (text: string, request_id?: string) =>
+      swarm.executeTool('coordinator', 'post_message', {
+        text,
+        ...(request_id ? { request_id } : {}),
+      })
+    const finish = () => post('[done] Report delivered', 'close-market')
+    const get = (id = 'qa') => swarm.board.tasks.getTask(id)!
+    const submit = (evidence: object[], task_id = 'qa') =>
+      task('submit', { task_id, evidence, expected_revision: get(task_id).revision }, 'builder')
+    const decide = (decision: 'accepted' | 'returned' = 'accepted', task_id = 'qa') => {
+      const current = get(task_id)
+      return task(
+        'verdict',
+        {
+          task_id,
+          decision,
+          reason: 'Checked the source data',
+          submission_id: current.active_submission_id,
+          expected_revision: current.revision,
+          assignment_version: current.assignment_version,
+        },
+        'inspector',
+      )
+    }
+    const publish = async (body: string) => {
+      writeFileSync(join(workspaceRoot, 'report.html'), body)
+      const staged = await swarm.executeTool('builder', 'stage_artifact', {
+        path: 'report.html',
+        title: 'Report',
+      })
+      return { artifact_id: staged.artifactId, revision: staged.revision }
+    }
+    return { adapter, swarm, task, post, finish, get, submit, decide, publish, board: swarm.board }
+  }
+  const m = mount()
+  const { swarm, task, board } = m
+  await task('create_thread', { id: 'report', title: 'Winter market' })
+  await task('create', {
+    id: 'qa',
+    title: 'Check the report',
+    thread_id: 'report',
+    review_policy: 'independent',
+  })
+  for (const [name, role] of [
+    ['builder', 'worker'],
+    ['inspector', 'verifier'],
+  ] as const) {
+    await swarm.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name,
+      role,
+      workspace: 'inherit',
+      brief: 'Review the data',
+      task_id: 'qa',
+      thread_id: 'report',
+    })
+  }
+  swarm.onTurnStart('coordinator')
+  board.updateMemberMetadata('inspector', { confinement: 'verified' })
+  const reviewer = await task('assign_reviewer', { task_id: 'qa', reviewer_id: 'inspector' })
+  const assign = () => task('assign', { task_id: 'qa', owner: 'builder' })
+  return { ...m, reviewer, assign, mount, workspaceRoot }
+}
+
+it('guides reviewer-first setup without granting the verifier or coordinator submission rights', async () => {
+  const { board, task, assign, reviewer, get } = await market()
+  expect(reviewer).toHaveProperty('next_action', expect.stringMatching(/assign.*worker.*submit/i))
+  const before = board.tasksSnapshot()
+  for (const owner of ['coordinator', 'inspector']) {
+    await expect(task('assign', { task_id: 'qa', owner })).rejects.toThrow(/cannot own.*worker/i)
+    await expect(task('submit', { task_id: 'qa' }, owner)).rejects.toThrow(
+      /only task owner.*assign.*worker/i,
+    )
+  }
+  await expect(
+    task('verdict', { task_id: 'qa', decision: 'accepted' }, 'inspector'),
+  ).rejects.toThrow(/submission_id.*assign.*worker.*submit/i)
+  expect(board.tasksSnapshot()).toEqual(before)
+  await assign()
+  expect(get()).toMatchObject({ owner: 'builder', reviewer_id: 'inspector' })
+  await expect(
+    task('verdict', { task_id: 'qa', decision: 'accepted' }, 'inspector'),
+  ).rejects.toThrow(/submission_id.*builder.*submit/i)
+})
+
+it('rejects ignored owner and reviewer changes via update with no partial mutation', async () => {
+  const { task, board } = await market()
+  const before = board.tasksSnapshot()
+  await expect(
+    task('update', { task_id: 'qa', owner: 'builder', state: 'in_progress' }),
+  ).rejects.toThrow(/assign/)
+  await expect(task('update', { task_id: 'qa', reviewer_id: null })).rejects.toThrow(
+    /assign_reviewer/,
+  )
+  expect(board.tasksSnapshot()).toEqual(before)
+})
+
+it('blocks closure of an orphaned independent task despite other done tasks and textual approval', async () => {
+  const { task, board, swarm, adapter, finish, mount } = await market()
+  await task('create', { id: 'page', thread_id: 'report', title: 'Build page', owner: 'builder' })
+  await task('update', { task_id: 'page', state: 'done' }, 'builder')
+  const stop = vi.spyOn(adapter, 'stopMember')
+  await swarm.executeTool('inspector', 'post_message', { text: '@coordinator ACCEPT' })
+  const head = board.head
+  await expect(finish()).rejects.toThrow(/qa.*assign.*worker/i)
+  expect(board.head).toBe(head)
+  expect(board.finished).toBe(false)
+  expect(stop).not.toHaveBeenCalled()
+  swarm.close()
+  const reloaded = mount()
+  await expect(reloaded.finish()).rejects.toThrow(/qa.*assign/i)
+  expect(reloaded.board.posts().some((p) => p.text.startsWith('[done]'))).toBe(false)
+})
+
+it('requires current independent acceptance and rechecks disk content at the closing post', async () => {
+  const { board, finish, get, task, assign, publish, submit, decide, workspaceRoot } =
+    await market()
+  await assign()
+  await expect(finish()).rejects.toThrow(/qa.*builder.*submit/i)
+  const original = await publish('v1')
+  await submit([original])
+  await expect(finish()).rejects.toThrow(/qa.*inspector.*verdict/i)
+  await decide('returned')
+  await expect(finish()).rejects.toThrow(/qa.*submit/i)
+  await submit([original])
+  await decide()
+  const accepted = get()
+  await task('assign_reviewer', { task_id: 'qa', reviewer_id: 'inspector' })
+  expect(get()).toEqual(accepted)
+  writeFileSync(join(workspaceRoot, 'report.html'), 'changed without republication')
+  await expect(finish()).rejects.toThrow(/qa.*submit/i)
+  expect(get()).toMatchObject({ state: 'in_progress', accepted_submission_id: null })
+  const final = await publish('v2')
+  await submit([final])
+  await decide()
+  await publish('v2')
+  await expect(finish()).rejects.toThrow(/qa.*submit/i)
+  await submit([await publish('v3')])
+  await decide()
+  await expect(finish()).resolves.toMatchObject({ ok: true })
+  expect(board.finished).toBe(true)
+  expect(board.events.all().filter((e) => e.type === 'swarm_finished')).toHaveLength(1)
+  expect(board.posts().filter((p) => p.text.startsWith('[done]'))).toHaveLength(1)
+})
+
+it('distinguishes dispatch recipients from contacts without rewriting a brief or changing board mentions', async () => {
+  const { board, swarm, task, get, mount } = await market()
+  const brief =
+    '@builder check daily totals. ' + '项'.repeat(910) + ' If needed ask @inspector or @all.'
+  await swarm.executeTool('coordinator', 'swarm', {
+    action: 'add',
+    name: 'accountant',
+    brief,
+    task_id: 'qa',
+    thread_id: 'report',
+  })
+  const seq = board.head
+  expect(board.rawPostBySeq(seq)).toMatchObject({
+    directed_brief: true,
+    text: '@accountant ' + brief,
+    task_id: 'qa',
+    thread_id: 'report',
+  })
+  expect(board.deliveryDetail(seq).recipients.map((r) => r.recipient)).toEqual([
+    'accountant',
+    'builder',
+  ])
+  expect(
+    board.read('coordinator', { member: 'inspector', direction: 'addressed', since: seq - 1 })
+      .messages,
+  ).toHaveLength(0)
+  expect(swarm.wake.unreadMentions(board.member('inspector')!).map((m) => m.seq)).not.toContain(seq)
+  expect(get().owner).toBeNull()
+  await task('assign', {
+    task_id: 'qa',
+    owner: 'builder',
+    brief: 'Check and later tell @inspector.',
+  })
+  const assigned = board.head
+  expect(board.deliveryDetail(assigned).recipients.map((r) => r.recipient)).toEqual(['builder'])
+  const authored = await swarm.executeTool('coordinator', 'post_message', {
+    kind: 'brief',
+    text: 'Question for @builder and also @inspector',
+    task_id: 'qa',
+  })
+  expect(board.deliveryDetail(authored.seq).recipients.map((r) => r.recipient)).toEqual([
+    'builder',
+    'inspector',
+  ])
+  swarm.close()
+  const again = mount()
+  expect(
+    again.board
+      .read('coordinator', { member: 'inspector', direction: 'addressed', since: seq - 1 })
+      .messages.map((m) => m.seq),
+  ).toEqual([authored.seq])
+  expect(
+    again.swarm.wake.unreadMentions(again.board.member('inspector')!).map((m) => m.seq),
+  ).toEqual([authored.seq])
+})
+
+it('does not let one approval sign another task or count addressed done as a close', async () => {
+  const { task, post, assign, submit, decide, publish, finish, board } = await market()
+  await assign()
+  await task('create', {
+    id: 'data',
+    thread_id: 'report',
+    title: 'Verify data',
+    owner: 'builder',
+    reviewer_id: 'inspector',
+    review_policy: 'independent',
+  })
+  const proof = await publish('one')
+  await submit([proof])
+  await decide()
+  await expect(post('[done] @inspector one item remains')).resolves.toMatchObject({ ok: true })
+  expect(board.finished).toBe(false)
+  await expect(finish()).rejects.toThrow(/data:.*submit/i)
+  await submit([proof], 'data')
+  await expect(finish()).rejects.toThrow(/data:.*verdict/i)
+  await decide('accepted', 'data')
+  await finish()
+  expect(board.finished).toBe(true)
+})
+
+it.each([false, true])(
+  'scopes a stale file to touched tasks after reopen, retasked=%s',
+  async (retasked) => {
+    const { board, swarm, task, assign, submit, decide, publish, finish, post, workspaceRoot } =
+      await market()
+    await assign()
+    await submit([await publish('v1')])
+    await decide()
+    await finish()
+    await swarm.reopen()
+    swarm.onTurnStart('coordinator')
+    writeFileSync(join(workspaceRoot, 'report.html'), 'external change')
+    if (retasked) await task('reopen', { task_id: 'qa' })
+    board.transitionMember('builder', { type: 'resume_working' })
+    const work = await post('@builder second round')
+    expect(board.member('builder')!.last_nudged_seq).toBeLessThan(work.seq)
+    await swarm.executeTool('builder', 'read_board', { seqs: [work.seq] })
+    expect(board.member('builder')!.last_read_seq).toBeLessThan(work.seq)
+    if (retasked) {
+      await expect(post('[done] second', 'close-two')).rejects.toThrow(/qa:.*submit/i)
+      expect(board.finished).toBe(false)
+    } else {
+      await expect(post('[done] second', 'close-two')).resolves.toMatchObject({ ok: true })
+      expect(board.finished).toBe(true)
+    }
+  },
+)
+
+it('checks evidence again before finalizing a durable done post and validates a duplicate retry', async () => {
+  const { board, assign, submit, decide, publish, finish, workspaceRoot } = await market()
+  await assign()
+  await submit([await publish('v1')])
+  await decide()
+  const off = board.onPost((post) => {
+    if (post.text.startsWith('[done]'))
+      writeFileSync(join(workspaceRoot, 'report.html'), 'changed on append')
+  })
+  await expect(finish()).rejects.toThrow(/qa:.*submit/i)
+  off()
+  expect(board.finished).toBe(false)
+  await expect(finish()).rejects.toThrow(/qa:.*submit/i)
+  await submit([await publish('v2')])
+  await decide()
+  await expect(finish()).resolves.toMatchObject({ ok: true, duplicate: true })
+  expect(board.finished).toBe(true)
+  expect(board.posts().filter((p) => p.text.startsWith('[done]'))).toHaveLength(1)
+  expect(board.events.all().filter((e) => e.type === 'swarm_finished')).toHaveLength(1)
+})
+
+it('guides reassignment after loss of a role without revoking a completed approval', async () => {
+  const { board, assign, submit, publish, decide, task, finish } = await market()
+  await assign()
+  const proof = await publish('v1')
+  await submit([proof])
+  await decide()
+  await task('create', {
+    id: 'more',
+    thread_id: 'report',
+    title: 'More checks',
+    owner: 'builder',
+    reviewer_id: 'inspector',
+    review_policy: 'independent',
+  })
+  board.transitionMember('inspector', { type: 'kill' })
+  await expect(finish()).rejects.toThrow(/more:.*assign_reviewer/i)
+  board.transitionMember('builder', { type: 'kill' })
+  await expect(finish()).rejects.toThrow(/more:.*assign.*worker/i)
+  expect(board.tasks.getTask('qa')?.state).toBe('done')
+})

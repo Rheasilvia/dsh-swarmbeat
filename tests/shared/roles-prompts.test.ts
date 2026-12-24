@@ -45,6 +45,7 @@ describe('Ticket 13 15-combo system prompts and Verifier alignment', () => {
           expect(protocol, key).toMatch(/simpler approach.*risks before.*costly change/i)
           expect(protocol, key).toMatch(/ordinary work.*done.*independent review.*submit/i)
           expect(protocol, key).toMatch(/mention the reviewer.*submission ID/i)
+          expect(protocol, key).toMatch(/artifact_id.*revision.*republish/i)
           expect(protocol, key).not.toContain('task_op:"verdict"')
         }
         if (identity.publicRole === 'monitor' || identity.publicRole === 'narrator') {
@@ -57,6 +58,8 @@ describe('Ticket 13 15-combo system prompts and Verifier alignment', () => {
           expect(protocol, key).toMatch(/actually ran.*expected and observed.*untested risks/i)
           expect(protocol, key).toMatch(/mention the author by `@name`.*defects/i)
           expect(protocol, key).toMatch(/recheck after fixes.*assigned to you as reviewer/i)
+          expect(protocol, key).toMatch(/no active submission.*owner.*submit/i)
+          expect(protocol, key).toMatch(/unowned.*coordinator.*worker/i)
           expect(protocol, key).toMatch(/never while confinement is unverified/i)
           expect(protocol, key).not.toContain('task_op:"submit"')
           expect(first.publicRole, key).toBe('verifier')

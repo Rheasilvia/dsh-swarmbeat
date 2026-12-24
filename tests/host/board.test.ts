@@ -225,11 +225,8 @@ describe('board package', () => {
     expect(categorized.warnings).toEqual([
       '`@ghost` addressed nobody (unknown member)',
       '`@beta` addressed nobody (killed member)',
-      '`@failed` addressed nobody (inactive member)',
       '`@#ghost` addressed nobody (unknown channel)',
       '`@#old` addressed nobody (archived channel)',
-      '`@deadgrp` addressed nobody (killed member)',
-      '`@failgrp` addressed nobody (inactive member)',
       '`@zerogrp` addressed nobody (unknown member)',
     ])
 
@@ -1655,10 +1652,7 @@ describe('board package', () => {
       agent: 'coordinator',
       text: '@legacy-inactive @legacy-failed check',
     })
-    expect(posted.warnings).toEqual([
-      '`@legacy-inactive` addressed nobody (inactive member)',
-      '`@legacy-failed` addressed nobody (inactive member)',
-    ])
+    expect(posted.warnings).toEqual([])
     board.close()
   })
 

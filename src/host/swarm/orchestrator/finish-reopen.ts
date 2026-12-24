@@ -6,6 +6,7 @@ import {
   type WorkspaceDescriptor,
 } from '@shared'
 import type { CreatedMemberBinding, SwarmAgentAdapter } from '../adapter.ts'
+import { assertIndependentReviewsAccepted } from './independent-review.ts'
 import type { EnsureCoordinatorOptions } from './helpers.ts'
 
 interface MemberStopFailure {
@@ -134,6 +135,7 @@ export async function finishRound(
 ): Promise<AppendPostResult> {
   const posted = await postMessage()
   deps.board.assertWritable()
+  assertIndependentReviewsAccepted(deps.board)
   deps.board.setFinished(true, posted.seq)
   deps.clearRecoveryNotices?.()
   deps.board.transitionMember(coordinator.name, {

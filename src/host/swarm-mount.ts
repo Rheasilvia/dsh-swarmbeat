@@ -1,7 +1,11 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import { buildRestartRecoveryNotice, type SwarmRegisteredCommand } from '@shared'
+import {
+  buildRestartRecoveryNotice,
+  isMemberWakeBlocked,
+  type SwarmRegisteredCommand,
+} from '@shared'
 import {
   createBlockedSwarmMemberResumeError,
   DshAgentAdapter,
@@ -205,12 +209,37 @@ function createSwarmRuntimeBridge(orchestrator: SwarmOrchestrator): DshAdapterRu
       orchestrator.onAssistantText(memberName, hasVisibleText)
     },
     onUserInput: (id, text) => orchestrator.acceptUserInput(id, text),
-    onMentionsAdmitted: (name, seqs) => orchestrator.recordAdmittedMentions(name, seqs),
+    onMentionsAdmitted: (name, seqs, inTurn) =>
+      orchestrator.recordAdmittedMentions(name, seqs, inTurn),
     onPreStep: (memberName, context) => orchestrator.onPreStep(memberName, context),
     onTurnStopping: (memberName, onBlocked) => {
       const guard = orchestrator.checkStop(memberName)
       if (!guard.allow) {
-        onBlocked(guard.note, guard.reason)
+        const post = guard.unread[0]
+        const { board } = orchestrator
+        const epoch = board.roundEpoch
+        const member = board.member(memberName)
+        onBlocked(
+          guard.note,
+          guard.reason,
+          post && {
+            seq: post.seq,
+            text: `[board] Full post #${String(post.seq)} from @${post.agent} in #${post.channel}. Apply relevant updates before waiting.\n${post.text}`,
+            confirm: () => {
+              if (
+                board.isClosed ||
+                board.roundEpoch !== epoch ||
+                !member ||
+                member !== board.member(memberName) ||
+                member.paused ||
+                member.phase === 'failed' ||
+                isMemberWakeBlocked(member, board.finished)
+              )
+                return
+              board.read(memberName, { seqs: [post.seq], acknowledgeMentions: 'park_guard' })
+            },
+          },
+        )
         return Promise.resolve()
       }
       return orchestrator.settleAfterTurn(memberName).then(() => undefined)

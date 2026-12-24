@@ -42,6 +42,7 @@ import {
   type StallController,
   type SwarmMonitorToolOutcome,
 } from './stall-controller.ts'
+import { reviewAction } from './independent-review.ts'
 import { executeTaskAction, SwarmTaskArgsSchema } from './task-actions.ts'
 import type {
   SwarmActionToolOutcome,
@@ -284,7 +285,8 @@ const SWARM_ACTION_COMMANDS: {
       }
       const res = await executeTaskAction(deps, actor, input)
       if (input.task_op !== 'list' && input.task_op !== 'get') ctx.stallController.recordProgress()
-      return res
+      const action = res.task && reviewAction(ctx.board, res.task)
+      return action ? { ...res, next_action: action } : res
     },
   }) satisfies AnyCommandSpec<SwarmTaskToolOutcome>,
 

@@ -2,6 +2,7 @@ import { z } from 'zod'
 import {
   MEMBER_MANUAL_PAUSE_STATES,
   SWARM_MEMBER_ROLES,
+  SWARM_MEMBER_PHASES,
   SWARM_MEMBER_STATES,
   SWARM_MONITOR_MODES,
   SWARM_PROMPT_SUGGESTION_MAX_CHARS,
@@ -31,6 +32,7 @@ export const SwarmMemberViewSchema: z.ZodType<SwarmMemberView> = z
     name: str,
     role: z.enum(SWARM_MEMBER_ROLES),
     state: z.enum(SWARM_MEMBER_STATES),
+    phase: z.enum(SWARM_MEMBER_PHASES).optional(),
     status: z.enum(['starting', 'working', 'waiting', 'stopped']),
     paused: bool,
     pauseState: z.enum(MEMBER_MANUAL_PAUSE_STATES).optional(),

@@ -319,10 +319,13 @@ export class SwarmLifecycle {
       type: 'fail_turn',
       waitSince: board.head,
     })
-    const prefix = member.role === 'coordinator' ? '' : '@coordinator '
-    await board.postSystem(
-      `${prefix}[error] ${member.name} failed its turn: ${message.slice(0, 300)}`,
-    )
+    const isCoordinator = member.role === 'coordinator'
+    const prefix = isCoordinator ? '' : '@coordinator '
+    const detail = message.slice(0, 300).replaceAll('@', '＠')
+    const recovery = isCoordinator
+      ? ' Send a new message or mention the coordinator to continue.'
+      : ''
+    await board.postSystem(`${prefix}[error] ${member.name} failed its turn: ${detail}${recovery}`)
     this.markFirstTurnUnlockPending(member.name)
     this.#deps.emitStateChanged()
   }

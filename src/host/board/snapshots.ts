@@ -49,11 +49,7 @@ function countUnreadForMember(
   const lastReadSeq = Number(member.last_read_seq) || 0
   let count = 0
   for (const post of posts) {
-    if (
-      (post.seq <= lastReadSeq && !state.hasDeferredRead?.(post.seq, member.name)) ||
-      post.agent === member.name
-    )
-      continue
+    if (!state.isUnread(post.seq, member.name, lastReadSeq) || post.agent === member.name) continue
     let decorated = decoratedCache.get(post.seq)
     if (decorated === undefined) {
       decorated = decorateBoardMessage(state, post)
@@ -107,13 +103,16 @@ function buildMemberView(
     role: m.role,
     state: deriveMemberState(m),
     status: m.status,
+    phase: m.phase,
     paused: m.manual_pause ? m.manual_pause.state === 'paused' : m.paused,
     ...(m.manual_pause ? { pauseState: m.manual_pause.state } : {}),
     finished: m.finished,
     parked_on: formatMemberParkedOn(m),
     read: m.last_read_seq,
     last_post: last !== null ? `#${String(last.seq)} ${last.time}` : '—',
-    last_park_blocked_seq: Number(m.last_park_blocked_seq) || 0,
+    last_park_blocked_seq: state.isUnread(m.last_park_blocked_seq, m.name, m.last_read_seq)
+      ? m.last_park_blocked_seq
+      : 0,
     unread: countUnreadForMember(state, m, posts, decoratedCache),
     model: m.model,
     channels: [...m.channels],

@@ -117,7 +117,11 @@ export class WakeEngine {
     if (this.#closed) return
     for (const member of this.board.allMembers()) {
       const late = this.board.hasDeferredRead(msg.seq, member.name)
-      if (retry && (!retry.includes(member.name) || (!late && member.last_read_seq >= msg.seq)))
+      if (
+        retry &&
+        (!retry.includes(member.name) ||
+          !this.board.isUnread(msg.seq, member.name, member.last_read_seq))
+      )
         continue
       const decision = evaluateMemberPostWake(
         late ? { ...member, wait_since: msg.seq - 1 } : member,

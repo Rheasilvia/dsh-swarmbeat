@@ -387,15 +387,15 @@ it('points a sparse board read back to the first omitted mention without blockin
   expect(page.note).toBe(page.missed_note)
   expect(swarm.checkStop('alpha')).toMatchObject({
     allow: false,
-    unread: [{ seq: 3 }, { seq: 5 }],
+    unread: [{ seq: 5 }],
   })
 
   const jumpBlocked = await swarm.executeTool('alpha', 'read_board', { since: 4 })
   expect(jumpBlocked).toMatchObject({
     messages: [{ seq: 5 }, { seq: 6 }],
-    missed_note:
-      'Unread #3 calls on you and is not on this page; more after it may too. Read on from it with since=2 until you reach the head before you swarm_wait.',
+    missed_note: null,
   })
+  expect(swarm.checkStop('alpha')).toEqual({ allow: true })
   expect(swarm.board.member('alpha')?.last_read_seq).toBe(1)
 
   const rest = await swarm.executeTool('alpha', 'read_board', { since: 2 })

@@ -9,6 +9,7 @@ import {
   type ParsedMentions,
   type SwarmMemberRecord,
 } from '@shared'
+import { addressText } from './validation.ts'
 import { fitMessages, fitMessagesNewest } from './fs-store.ts'
 import {
   postsFromMessages,
@@ -27,7 +28,7 @@ export function decorateBoardMessage(
 ): DecoratedBoardMessage {
   const { records, membersMap, channelsMap } = state
   const seq = Number(msg.seq) || 0
-  const parsed = parseMentions(msg.text, {
+  const parsed = parseMentions(addressText(msg), {
     roster: [...membersMap.keys()],
     channels: channelsMap.keys(),
     acceptUnknownChannels: true,
@@ -108,7 +109,7 @@ export function visibleMessagesForMember(
       if (subscribed.has('*') || subscribed.has(ch)) return true
       let parsed = parsedCache.get(seq)
       if (parsed === undefined) {
-        parsed = parseMentions(msg.text, {
+        parsed = parseMentions(addressText(msg), {
           roster: memberNames,
           channels: channelsMap.keys(),
           acceptUnknownChannels: true,
@@ -165,7 +166,7 @@ function canAdvanceReadCursor(
   }
   return !allPosts.some(
     (msg) =>
-      msg.seq > oldCursor &&
+      msg.seq > Math.max(oldCursor, state.roundStartSeq ?? 0) &&
       msg.seq <= tailFromSeq &&
       !returnedSeqs.has(msg.seq) &&
       msg.agent !== member.name &&
@@ -182,7 +183,7 @@ function findFirstMissedMention(
 ): number | null {
   for (const msg of allPosts) {
     if (
-      (msg.seq <= afterCursor && !state.hasDeferredRead?.(msg.seq, member.name)) ||
+      !state.isUnread(msg.seq, member.name, afterCursor) ||
       msg.agent === member.name ||
       returnedSeqs.has(msg.seq)
     ) {
@@ -281,8 +282,6 @@ export function readMemberBoard(
   const returned = fit.messages
   const lastReturned = returned[returned.length - 1]
   const tailFromSeq = lastReturned?.seq ?? (hasSince ? sinceSeq : 0)
-  if (advance)
-    for (const post of returned) receiptStore?.acknowledgeDeferredRead(post.seq, member.name)
   if (filter.active && hasSince && fit.trimmed && lastReturned !== undefined) {
     nextSince = lastReturned.seq
   }
@@ -306,6 +305,17 @@ export function readMemberBoard(
     resultingReadSeq = Math.max(priorReadSeq, safeCursorSeq)
   }
 
+  if (advance || (options.acknowledgeMentions && options.advance !== false)) {
+    for (const post of returned) {
+      if (!messageConcernsMember(state, member, post)) continue
+      receiptStore?.acknowledgeRead(
+        post.seq,
+        member.name,
+        resultingReadSeq,
+        options.acknowledgeMentions,
+      )
+    }
+  }
   const cutNote = fit.trimmed
     ? formatCutNote(mode, returned.length, chosen.length, tailFromSeq, channelView)
     : null

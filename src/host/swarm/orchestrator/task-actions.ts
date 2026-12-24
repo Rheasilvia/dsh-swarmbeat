@@ -173,7 +173,7 @@ export async function executeTaskAction(
         const owner = requireTaskMember(board, parsed.owner)
         if (!getPublicRoleCapabilities(owner).canOwnTask) {
           throw new Error(
-            `${resolvePublicRole(owner)} @${owner.name} cannot own implementation tasks`,
+            `${resolvePublicRole(owner)} @${owner.name} cannot own implementation tasks. Use a Worker owner and a separate Verifier as reviewer_id.`,
           )
         }
         ownerName = owner.name
@@ -200,6 +200,12 @@ export async function executeTaskAction(
         const current = board.tasks.getTask(parsed.task_id)
         if (current === null) throw new Error(`task ${JSON.stringify(parsed.task_id)} not found`)
         const reviewerName = resolveReviewerName(board, parsed.reviewer_id, current.owner)
+        if (
+          reviewerName === current.reviewer_id &&
+          (parsed.expected_revision === undefined || parsed.expected_revision === current.revision)
+        ) {
+          return { ok: true, task: current, duplicate: true }
+        }
         return commit({
           task: board.tasks.updateTask(
             liveActor.name,
@@ -227,6 +233,11 @@ export async function executeTaskAction(
       return updateSerialized(p.task_id, { ...p, state: 'in_progress' }, 'task_reopened')
     }
     case 'update': {
+      if ('owner' in payload || 'reviewer_id' in payload) {
+        throw new Error(
+          'Use assign to change owner and assign_reviewer to change reviewer_id. No update applied.',
+        )
+      }
       const parsed = z
         .object({
           task_id: idStr,
