@@ -89,16 +89,15 @@ export async function verifyRolesAndVerdicts(
   lead = await provider.next('coordinator')
   stageTurn.call('stage_artifact', { path: 'verdict-sample.md', title: 'Sample' })
   let author = await provider.next('defaults')
-  const artId = /"id":"(art-[a-z0-9]+)"/u.exec(author.result)?.[1]
-  const genId = /"generationId":"([^"]+)"/u.exec(author.result)?.[1]
+  const artId = /"artifactId":"(art-[a-z0-9]+)"/u.exec(author.result)?.[1]
   const rev = Number(/"revision":(\d+)/u.exec(author.result)?.[1] ?? '0')
-  assert(artId && genId && rev >= 1)
+  assert(artId && rev >= 1)
 
   author = await runTask('defaults', author, 'submit', {
     task_id: 'task-rv',
     expected_revision: 1,
     summary: 'Verify sample',
-    evidence: [{ artifact_id: artId, generation_id: genId, revision: rev }],
+    evidence: [{ artifact_id: artId, revision: rev }],
   })
   reviewer = await runTask('api-reviewer', reviewer, 'get', { task_id: 'task-rv' })
   const subId = reviewer.result.match(/sub-[a-z0-9]+/u)?.[0]
@@ -181,6 +180,8 @@ export async function verifyRolesAndVerdicts(
     doneCount: false,
   }
 
+  const invalidatedRev = Number(/"revision":(\d+)/u.exec(reviewer.result)?.[1] ?? '0')
+  assert(invalidatedRev >= 4)
   reviewer.call('swarm', {
     action: 'task',
     task_op: 'verdict',
@@ -188,7 +189,7 @@ export async function verifyRolesAndVerdicts(
     decision: 'accepted',
     payload: JSON.stringify({
       task_id: 'task-rv',
-      expected_revision: 4,
+      expected_revision: invalidatedRev,
       assignment_version: 1,
       reason: 'stale approval',
       request_id: 'rv-stale',
