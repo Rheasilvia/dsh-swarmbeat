@@ -220,6 +220,7 @@ export {
   AssignRequestRecordSchema,
   BOARD_EVENT_CUT_PHASES,
   INPUT_PROVIDER_TYPES,
+  isVerifiableEvidenceRef,
   REVIEW_POLICIES,
   TASK_OPS,
   TASK_STATES,

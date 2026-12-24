@@ -244,7 +244,7 @@ describe('Ticket 01 metadata corruption protection', () => {
     expect(() => new Board({ dir, swarmId: 'probe', workspaceRoot: dir })).toThrow(/runtime/i)
   })
 
-  it('rejects missing tasks.json with committed events, foreign swarmId snapshots, and rolled-back snapshots (B02/B09/B16)', () => {
+  it('rejects missing tasks.json with committed events, foreign swarmId snapshots, and rolled-back snapshots (B02/B09/B16)', async () => {
     const dir = makeTempDir('swarmbeat-r2-tasks-rec-')
     const board = seedFixtureBoard(dir)
     board.addMember({
@@ -261,7 +261,12 @@ describe('Ticket 01 metadata corruption protection', () => {
       owner: 'author',
       review_policy: 'independent',
     })
-    const sub = board.tasks.recordSubmission('author', { task_id: 't1', evidence: [] })
+    const post = await board.append({ agent: 'coordinator', text: 'evidence post' })
+    const sub = board.tasks.recordSubmission('author', {
+      task_id: 't1',
+      seq: post.seq,
+      evidence: [{ seq: post.seq }],
+    })
     const tasksPath = join(dir, 'tasks.json')
     const beforeVerdict = readFileSync(tasksPath, 'utf8')
     const valid = board.tasks.recordVerdict('coordinator', {
@@ -271,7 +276,7 @@ describe('Ticket 01 metadata corruption protection', () => {
       assignment_version: sub.task.assignment_version,
       decision: 'accepted',
       reason: 'verified',
-      evidence: [],
+      evidence: [{ seq: post.seq }],
     })
     expect(valid.task.state).toBe('done')
     const afterVerdict = readFileSync(tasksPath, 'utf8')

@@ -7,7 +7,7 @@ import type { BoardRateLimiter } from './rate-limiter.ts'
 import { sharedRateLimiter } from './rate-limiter.ts'
 import { BoardReceiptStore } from './receipts.ts'
 import { BoardRoster } from './roster.ts'
-import { resolveBoardWorkspaceRoot } from './roster-hydration.ts'
+import { copyDefined, resolveBoardWorkspaceRoot } from './roster-hydration.ts'
 import { BoardStageStore } from './stage.ts'
 import { BoardTaskStore } from './tasks.ts'
 import type { AddMemberInput, BoardOptions, BoardReadView } from './types.ts'
@@ -24,6 +24,7 @@ import type {
 export interface MountedBoardParts {
   readonly workspaceRoot: string
   readonly writerLease: BoardWriterLease | null
+  readonly assertWritable: () => void
   readonly rateLimiter: BoardRateLimiter
   readonly log: BoardLog
   readonly requestIds: RequestIdIndex
@@ -35,20 +36,53 @@ export interface MountedBoardParts {
   readonly tasks: BoardTaskStore
 }
 
+const CHECKPOINT_MEMBER_KEYS = ['duty', 'public_role', 'retired_at', 'retired_seq'] as const
+
+function buildMemberCheckpoint(
+  roster: BoardRoster,
+  taskSnap: TaskBoardSnapshot,
+): Readonly<Record<string, unknown>> {
+  const members: Record<string, Record<string, unknown>> = {}
+  for (const [name, m] of roster.membersMap.entries()) {
+    members[name] = {
+      name: m.name,
+      role: m.role,
+      killed: m.killed,
+      ...(m.retired === true ? { retired: true } : {}),
+      ...copyDefined(m, CHECKPOINT_MEMBER_KEYS),
+    }
+  }
+  return {
+    goal: taskSnap.goal,
+    threads: taskSnap.threads,
+    tasks: taskSnap.tasks,
+    submissions: taskSnap.submissions,
+    verdicts: taskSnap.verdicts,
+    members,
+    finished: roster.finished,
+  }
+}
+
 export function mountBoardParts(params: {
   readonly dir: string
   readonly swarmId: string
   readonly options: BoardOptions
   readonly readOnly: boolean
+  readonly isClosed: () => boolean
   readonly emitChange: () => void
   readonly emitStage: (snapshot: StageSnapshot) => void
 }): MountedBoardParts {
-  const { dir, swarmId, options, readOnly, emitChange, emitStage } = params
+  const { dir, swarmId, options, readOnly, isClosed, emitChange, emitStage } = params
   const boardFile = join(dir, 'board.jsonl')
   const membersFile = join(dir, 'members.json')
   const runtimeFile = join(dir, 'runtime.json')
   const stageFile = join(dir, 'stage.json')
   const writerLease = readOnly ? null : BoardWriterLease.acquire(dir)
+  const assertWritable = (): void => {
+    if (readOnly) throw new Error('read-only board')
+    if (isClosed()) throw new Error('board is closed')
+    writerLease?.assertHeld()
+  }
   try {
     const workspaceRoot = resolveBoardWorkspaceRoot(
       runtimeFile,
@@ -58,7 +92,7 @@ export function mountBoardParts(params: {
     )
     const rateLimiter = options.rateLimiter ?? sharedRateLimiter()
     const recoverOnMount = !readOnly && options.recoverOnMount !== false
-    const log = new BoardLog(boardFile, { readOnly, writerLease })
+    const log = new BoardLog(boardFile, { readOnly, writerLease, assertWritable })
     const requestIds = new RequestIdIndex(log.records)
     const receipts = new BoardReceiptStore(dir, { readOnly })
     const roster = new BoardRoster({
@@ -73,38 +107,15 @@ export function mountBoardParts(params: {
       onChange: emitChange,
     })
     const channelRegistry = new ChannelRegistry({ log, roster, onChange: emitChange })
-    const events = new BoardEventsLog(dir, { readOnly })
-    const buildCheckpointForMembers = (taskSnap: TaskBoardSnapshot) => {
-      const members: Record<string, Record<string, unknown>> = {}
-      for (const [name, m] of roster.membersMap.entries()) {
-        members[name] = {
-          name: m.name,
-          role: m.role,
-          ...(m.duty !== undefined ? { duty: m.duty } : {}),
-          ...(m.public_role !== undefined ? { public_role: m.public_role } : {}),
-          killed: m.killed,
-          ...(m.retired === true ? { retired: true } : {}),
-          ...(m.retired_at !== undefined ? { retired_at: m.retired_at } : {}),
-          ...(m.retired_seq !== undefined ? { retired_seq: m.retired_seq } : {}),
-        }
-      }
-      return {
-        goal: taskSnap.goal,
-        threads: taskSnap.threads,
-        tasks: taskSnap.tasks,
-        submissions: taskSnap.submissions,
-        verdicts: taskSnap.verdicts,
-        members,
-        finished: roster.finished,
-      }
-    }
+    const events = new BoardEventsLog(dir, { readOnly, assertWritable })
     const tasks = new BoardTaskStore({
       swarmId,
       dir,
       readOnly,
+      assertWritable,
       events,
       getHead: () => log.head,
-      getCheckpoint: buildCheckpointForMembers,
+      getCheckpoint: (taskSnap) => buildMemberCheckpoint(roster, taskSnap),
       onChange: emitChange,
     })
     const stageStore = new BoardStageStore({
@@ -113,34 +124,44 @@ export function mountBoardParts(params: {
       workspaceRoot,
       boardDir: dir,
       readOnly,
+      assertWritable,
       getHead: () => log.head,
       getMembersMap: () => roster.membersMap,
       onStage: emitStage,
       onArtifactMutated: (event) => tasks.invalidateAcceptanceForArtifact(event),
-      getCheckpoint: () => buildCheckpointForMembers(tasks.snapshot()),
+      getCheckpoint: () => buildMemberCheckpoint(roster, tasks.snapshot()),
       events,
     })
-    if (!readOnly) {
-      const snap = tasks.snapshot()
-      for (const task of snap.tasks) {
-        const subId = task.accepted_submission_id
-        if (subId === null) continue
-        const sub = snap.submissions.find((e) => e.id === subId)
-        const vrd = snap.verdicts.find(
-          (e) => e.submission_id === subId && e.decision === 'accepted',
-        )
-        const stale = [...(sub?.evidence ?? []), ...(vrd?.evidence ?? [])].find((ref) => {
-          if (ref.artifact_id === undefined) return false
-          const live = stageStore.artifact(ref.artifact_id)
-          return (
-            live === null ||
-            live.fileMissing === true ||
-            live.workspaceReleased ||
-            (ref.content_sha256 !== undefined &&
-              stageStore.artifactContentSha256(ref.artifact_id) !== ref.content_sha256)
-          )
-        })
-        if (stale?.artifact_id !== undefined) {
+    const postSeqs = new Set(log.posts().map((p) => p.seq))
+    const staleReadOnlyIds = new Set<string>()
+    const snap = tasks.snapshot()
+    for (const task of snap.tasks) {
+      const subId = task.accepted_submission_id
+      if (subId === null) continue
+      const sub = snap.submissions.find((e) => e.id === subId)
+      const vrd = snap.verdicts.find((e) => e.submission_id === subId && e.decision === 'accepted')
+      const refs = [...(sub?.evidence ?? []), ...(vrd?.evidence ?? [])]
+      const missingSeq =
+        sub?.seq !== undefined && !postSeqs.has(sub.seq)
+          ? sub.seq
+          : refs.find((r) => r.seq !== undefined && !postSeqs.has(r.seq))?.seq
+      if (missingSeq !== undefined) {
+        if (readOnly) staleReadOnlyIds.add(task.id)
+        else tasks.invalidateAcceptanceForMissingPost(task.id, missingSeq)
+        continue
+      }
+      const stale = refs.find((ref) => {
+        if (ref.artifact_id === undefined) return false
+        try {
+          stageStore.verifyEvidence(ref)
+          return false
+        } catch {
+          return true
+        }
+      })
+      if (stale?.artifact_id !== undefined) {
+        if (readOnly) staleReadOnlyIds.add(task.id)
+        else {
           tasks.invalidateAcceptanceForArtifact({
             kind: 'removed',
             artifactId: stale.artifact_id,
@@ -149,9 +170,11 @@ export function mountBoardParts(params: {
         }
       }
     }
+    if (readOnly) tasks.applyReadOnlyInvalidations(staleReadOnlyIds)
     return {
       workspaceRoot,
       writerLease,
+      assertWritable,
       rateLimiter,
       log,
       requestIds,
@@ -194,29 +217,7 @@ export function buildBoardReadView(swarmId: string, parts: MountedBoardParts): B
 }
 
 export function buildReplayCheckpoint(parts: MountedBoardParts): Readonly<Record<string, unknown>> {
-  const tasks = parts.tasks.snapshot()
-  const members: Record<string, Record<string, unknown>> = {}
-  for (const [name, m] of parts.roster.membersMap.entries()) {
-    members[name] = {
-      name: m.name,
-      role: m.role,
-      ...(m.duty !== undefined ? { duty: m.duty } : {}),
-      ...(m.public_role !== undefined ? { public_role: m.public_role } : {}),
-      killed: m.killed,
-      ...(m.retired === true ? { retired: true } : {}),
-      ...(m.retired_at !== undefined ? { retired_at: m.retired_at } : {}),
-      ...(m.retired_seq !== undefined ? { retired_seq: m.retired_seq } : {}),
-    }
-  }
-  return {
-    goal: tasks.goal,
-    threads: tasks.threads,
-    tasks: tasks.tasks,
-    submissions: tasks.submissions,
-    verdicts: tasks.verdicts,
-    members,
-    finished: parts.roster.finished,
-  }
+  return buildMemberCheckpoint(parts.roster, parts.tasks.snapshot())
 }
 
 export function recordLifecycleEvent(

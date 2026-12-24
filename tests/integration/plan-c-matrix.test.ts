@@ -357,9 +357,10 @@ describe('Plan C V1-V10 integration matrix', () => {
         task_id: 't-fileless',
         reviewer_id: 'api-reviewer',
       })
+      const fPost = await swarm.board.append({ agent: 'author', text: 'verbal verification note' })
       const fSub = (await callTask(swarm, 'author', 'submit', {
         task_id: 't-fileless',
-        evidence: [{ label: 'verbal verification note' }],
+        evidence: [{ seq: fPost.seq, label: 'verbal verification note' }],
       })) as { submission: { id: string }; task: { revision: number; assignment_version: number } }
       const fVerdict = await callTask(swarm, 'api-reviewer', 'verdict', {
         task_id: 't-fileless',
@@ -368,7 +369,7 @@ describe('Plan C V1-V10 integration matrix', () => {
         assignment_version: fSub.task.assignment_version,
         decision: 'accepted',
         reason: 'checked fileless evidence',
-        evidence: [{ label: 'verbal verification note' }],
+        evidence: [{ seq: fPost.seq, label: 'verbal verification note' }],
       })
       expect(fVerdict.ok).toBe(true)
     } finally {

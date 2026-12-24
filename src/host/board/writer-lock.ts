@@ -194,22 +194,23 @@ export interface SeqFloorState {
   readonly floor: number
   readonly skipped: readonly number[]
   readonly committed: number
+  readonly hasCommitted: boolean
 }
 
 export function readSeqFloorState(dir: string): SeqFloorState {
   const floorPath = join(dir, 'seq-floor.json')
-  if (!existsSync(floorPath)) return { floor: 0, skipped: [], committed: 0 }
+  if (!existsSync(floorPath)) return { floor: 0, skipped: [], committed: 0, hasCommitted: false }
   let raw: string
   try {
     raw = readFileSync(floorPath, 'utf8')
   } catch {
-    throw new BoardStorageError('unreadable_file', 'seq_floor', 'Cannot read sequence floor file.')
+    throw new BoardStorageError('unreadable_file', 'seq_floor', 'Cannot read seq_floor')
   }
   let parsed: unknown
   try {
     parsed = JSON.parse(raw)
   } catch {
-    throw new BoardStorageError('corrupt_json', 'seq_floor', 'Sequence floor file is corrupt JSON.')
+    throw new BoardStorageError('corrupt_json', 'seq_floor', 'Corrupt seq_floor JSON')
   }
   const failSchema: (msg: string) => never = (msg) => {
     throw new BoardStorageError('invalid_schema', 'seq_floor', msg)
@@ -219,20 +220,25 @@ export function readSeqFloorState(dir: string): SeqFloorState {
   const isPosIntArray = (v: unknown): v is number[] =>
     Array.isArray(v) && v.every((entry): entry is number => isNonNegInt(entry) && entry > 0)
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-    failSchema('Sequence floor file has invalid shape.')
+    failSchema('seq_floor invalid shape')
   }
   const obj = parsed as Record<string, unknown>
   const floor = obj['floor']
-  if (!isNonNegInt(floor)) failSchema('Sequence floor value must be a non-negative integer.')
+  if (!isNonNegInt(floor)) failSchema('seq_floor.floor invalid')
   const rawCommitted = obj['committed']
   if (rawCommitted !== undefined && !isNonNegInt(rawCommitted)) {
-    failSchema('Sequence floor committed value must be a non-negative integer.')
+    failSchema('seq_floor.committed invalid')
   }
   const rawSkipped = obj['skipped']
   if (rawSkipped !== undefined && !isPosIntArray(rawSkipped)) {
-    failSchema('Sequence floor skipped list must contain positive integers.')
+    failSchema('seq_floor.skipped invalid')
   }
-  return { floor, skipped: rawSkipped ?? [], committed: rawCommitted ?? 0 }
+  return {
+    floor,
+    skipped: rawSkipped ?? [],
+    committed: rawCommitted ?? 0,
+    hasCommitted: rawCommitted !== undefined,
+  }
 }
 
 export function readSeqFloor(dir: string): number {

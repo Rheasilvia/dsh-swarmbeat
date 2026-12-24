@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import {
   ALLOWED_TASK_TRANSITIONS,
+  isVerifiableEvidenceRef,
   type ReviewPolicy,
   type TaskBoardSnapshot,
   type TaskEvidenceRef,
@@ -12,6 +13,17 @@ import {
   type VerdictDecision,
 } from '@shared'
 import { nowIso } from './fs-store.ts'
+import { copyDefined } from './roster-hydration.ts'
+
+const TASK_UPDATE_COPY_KEYS = [
+  'owner',
+  'thread_id',
+  'review_policy',
+  'reviewer_id',
+  'waiting',
+  'brief_seq',
+  'progress',
+] as const
 
 export interface ArtifactMutationEvent {
   readonly kind: 'upserted' | 'removed'
@@ -45,69 +57,48 @@ export function applyValidatedTaskUpdate(
   input: TaskUpdateInput,
 ): TaskRecord {
   if (input.title !== undefined && input.title.trim().length === 0) {
-    throw new Error('task title must not be empty')
+    throw new Error('task title empty')
   }
   if (input.thread_id !== undefined && !threads.some((th) => th.id === input.thread_id)) {
     throw new Error(`thread ${JSON.stringify(input.thread_id)} not found`)
   }
-  const acceptanceChanged =
-    input.acceptance !== undefined && input.acceptance.trim() !== (existing.acceptance ?? '')
-  const ownerChanged = input.owner !== undefined && input.owner !== existing.owner
-  const reviewerChanged =
-    input.reviewer_id !== undefined && input.reviewer_id !== existing.reviewer_id
-  const upgradedToIndependent =
-    input.review_policy === 'independent' && existing.review_policy !== 'independent'
-  const substantiveReopen =
-    existing.state === 'done' &&
-    (acceptanceChanged || ownerChanged || reviewerChanged || upgradedToIndependent)
+  const substantiveChange =
+    (input.acceptance !== undefined && input.acceptance.trim() !== (existing.acceptance ?? '')) ||
+    (input.owner !== undefined && input.owner !== existing.owner) ||
+    (input.reviewer_id !== undefined && input.reviewer_id !== existing.reviewer_id) ||
+    (input.review_policy === 'independent' && existing.review_policy !== 'independent')
+  const substantiveReopen = existing.state === 'done' && substantiveChange
   if (substantiveReopen && input.state === 'done') {
-    throw new Error(
-      'cannot keep task done when changing acceptance, owner, reviewer, or review_policy',
-    )
+    throw new Error('cannot keep done on acceptance, owner, reviewer, or review_policy change')
   }
   const effectivePolicy = input.review_policy ?? existing.review_policy
   const nextState = input.state ?? (substantiveReopen ? 'in_progress' : existing.state)
   if (nextState !== existing.state) {
     if (!ALLOWED_TASK_TRANSITIONS[existing.state].includes(nextState)) {
-      throw new Error(`invalid task state transition: ${existing.state} -> ${nextState}`)
+      throw new Error(`invalid transition: ${existing.state} -> ${nextState}`)
     }
     if (nextState === 'done' && effectivePolicy === 'independent' && !input.allow_done_bypass) {
-      throw new Error('independent review policy requires an accepted verdict before marking done')
+      throw new Error('independent review requires accepted verdict before done')
     }
   }
   if (input.review_policy === 'ordinary' && existing.review_policy === 'independent') {
-    throw new Error('cannot downgrade review_policy from independent to ordinary')
+    throw new Error('cannot downgrade review_policy')
   }
-  if (
-    input.progress !== undefined &&
-    input.progress !== null &&
-    input.progress.done > input.progress.total
-  ) {
-    throw new Error('task progress done cannot exceed total')
+  if (input.progress != null && input.progress.done > input.progress.total) {
+    throw new Error('progress done exceeds total')
   }
   const nextRefs =
     input.ref_seq !== undefined && !existing.refs.includes(input.ref_seq)
       ? [...existing.refs, input.ref_seq]
       : existing.refs
   const leavingDone = existing.state === 'done' && nextState !== 'done'
-  const bumpAssignment =
-    input.bump_assignment === true ||
-    acceptanceChanged ||
-    ownerChanged ||
-    reviewerChanged ||
-    upgradedToIndependent
+  const bumpAssignment = input.bump_assignment === true || substantiveChange
   return {
     ...existing,
+    ...copyDefined(input, TASK_UPDATE_COPY_KEYS),
     ...(input.title !== undefined ? { title: input.title.trim() } : {}),
     ...(input.acceptance !== undefined ? { acceptance: input.acceptance.trim() } : {}),
     state: nextState,
-    ...(input.owner !== undefined ? { owner: input.owner } : {}),
-    ...(input.thread_id !== undefined ? { thread_id: input.thread_id } : {}),
-    ...(input.review_policy !== undefined ? { review_policy: input.review_policy } : {}),
-    ...(input.reviewer_id !== undefined ? { reviewer_id: input.reviewer_id } : {}),
-    ...(input.waiting !== undefined ? { waiting: input.waiting } : {}),
-    ...(input.brief_seq !== undefined ? { brief_seq: input.brief_seq } : {}),
-    ...(input.progress !== undefined ? { progress: input.progress } : {}),
     ...(leavingDone ? { accepted_submission_id: null, active_submission_id: null } : {}),
     refs: nextRefs,
     assignment_version: bumpAssignment
@@ -127,6 +118,15 @@ export function buildTaskSubmission(
     readonly seq?: number | undefined
   },
 ): { readonly submission: TaskSubmission; readonly task: TaskRecord } {
+  if (
+    existing.state === 'done' ||
+    (existing.state !== 'review' && !ALLOWED_TASK_TRANSITIONS[existing.state].includes('review'))
+  ) {
+    throw new Error(`cannot submit ${existing.id} in state ${existing.state}; reopen required`)
+  }
+  if (input.evidence.some((ref) => !isVerifiableEvidenceRef(ref))) {
+    throw new Error('evidence requires artifact_id or seq')
+  }
   const submission: TaskSubmission = {
     id: `sub-${randomUUID().slice(0, 8)}`,
     task_id: existing.id,
@@ -190,14 +190,10 @@ export function buildTaskVerdict(
   },
 ): { readonly verdict: TaskVerdict; readonly task: TaskRecord } {
   if (existing.state !== 'review') {
-    throw new Error(
-      `task ${existing.id} is in state ${JSON.stringify(existing.state)}, expected "review"`,
-    )
+    throw new Error(`task ${existing.id} state ${existing.state}, expected review`)
   }
   if (existingVerdicts.some((v) => v.submission_id === input.submission_id)) {
-    throw new Error(
-      `submission ${JSON.stringify(input.submission_id)} already has a terminal verdict`,
-    )
+    throw new Error(`submission ${input.submission_id} already has terminal verdict`)
   }
   if (existing.assignment_version !== input.assignment_version) {
     throw new Error(
@@ -205,39 +201,39 @@ export function buildTaskVerdict(
     )
   }
   if (existing.active_submission_id !== input.submission_id) {
-    throw new Error(
-      `submission ${JSON.stringify(input.submission_id)} is not the active submission for task ${existing.id}`,
-    )
+    throw new Error(`submission ${input.submission_id} is not active for ${existing.id}`)
   }
   const submission = submissions.find(
     (s) => s.id === input.submission_id && s.task_id === existing.id,
   )
   if (submission === undefined) {
-    throw new Error(
-      `submission ${JSON.stringify(input.submission_id)} not found for task ${existing.id}`,
-    )
+    throw new Error(`submission ${input.submission_id} not found for ${existing.id}`)
   }
   if (
     submission.assignment_version !== undefined &&
     submission.assignment_version !== existing.assignment_version
   ) {
-    throw new Error(
-      `submission ${input.submission_id} was submitted under assignment_version ${String(submission.assignment_version)}, current is ${String(existing.assignment_version)}`,
-    )
+    throw new Error(`stale submission assignment_version for ${input.submission_id}`)
   }
   if (
     submission.acceptance !== undefined &&
     submission.acceptance !== (existing.acceptance ?? '')
   ) {
-    throw new Error(
-      `submission ${input.submission_id} acceptance criteria no longer match task ${existing.id}`,
-    )
+    throw new Error(`submission ${input.submission_id} acceptance mismatch`)
   }
   const trimmedReason = input.reason.trim()
-  if (trimmedReason.length === 0) {
-    throw new Error('verdict reason must not be empty')
+  if (trimmedReason.length === 0) throw new Error('verdict reason empty')
+  if (input.evidence.some((ref) => !isVerifiableEvidenceRef(ref))) {
+    throw new Error('evidence requires artifact_id or seq')
   }
   const effectiveEvidence = input.evidence.length > 0 ? input.evidence : submission.evidence
+  if (
+    input.decision === 'accepted' &&
+    submission.seq === undefined &&
+    ![...submission.evidence, ...input.evidence].some(isVerifiableEvidenceRef)
+  ) {
+    throw new Error('accepted verdict requires verifiable evidence')
+  }
   const verdict: TaskVerdict = {
     id: `vrd-${randomUUID().slice(0, 8)}`,
     task_id: existing.id,
@@ -264,6 +260,7 @@ export function buildTaskVerdict(
 function refMatchesMutation(ref: TaskEvidenceRef, event: ArtifactMutationEvent): boolean {
   if (ref.artifact_id !== event.artifactId) return false
   if (event.kind === 'removed') return true
+  if (ref.generation_id === undefined && ref.revision === undefined) return true
   if (ref.generation_id !== undefined && event.generationId !== ref.generation_id) return true
   if (ref.revision !== undefined && event.revision !== ref.revision) return true
   return false

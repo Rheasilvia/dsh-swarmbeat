@@ -343,6 +343,190 @@ export async function verifyRolesAndVerdicts(
     validPostApproved: validPostOutcome.task.state === 'done',
   }
 
+  const round3: Record<string, unknown> = {}
+  report['round3'] = round3
+
+  lead = await runTask('coordinator', lead, 'create', {
+    id: 'task-r3-ev',
+    thread_id: 'th-rv',
+    title: 'R3 Evidence enforcement',
+    owner: 'defaults',
+    reviewer_id: 'api-reviewer',
+    acceptance: 'must cite verifiable evidence',
+    review_policy: 'independent',
+  })
+  author.call('swarm', {
+    action: 'task',
+    task_op: 'submit',
+    payload: JSON.stringify({
+      task_id: 'task-r3-ev',
+      expected_revision: 1,
+      evidence: [{}],
+    }),
+  })
+  author = await provider.next('defaults', true)
+  const c02EmptySubmitError = author.result.slice(0, 200)
+  assert.match(author.result, /evidence|empty|verifiable|artifact|seq/i)
+
+  author.call('swarm', {
+    action: 'task',
+    task_op: 'submit',
+    payload: JSON.stringify({
+      task_id: 'task-r3-ev',
+      expected_revision: 1,
+      evidence: [{ label: 'label only' }],
+    }),
+  })
+  author = await provider.next('defaults', true)
+  const c02LabelSubmitError = author.result.slice(0, 200)
+  assert.match(author.result, /evidence|verifiable|artifact|seq/i)
+
+  author = await runTask('defaults', author, 'submit', {
+    task_id: 'task-r3-ev',
+    expected_revision: 1,
+    summary: 'no evidence yet',
+  })
+  const r3NoEvSubId = (JSON.parse(author.result) as { submission: { id: string } }).submission.id
+
+  reviewer.call('swarm', {
+    action: 'task',
+    task_op: 'verdict',
+    submission_id: r3NoEvSubId,
+    decision: 'accepted',
+    payload: JSON.stringify({
+      task_id: 'task-r3-ev',
+      expected_revision: 2,
+      assignment_version: 1,
+      reason: 'approve without evidence',
+      request_id: 'rv-r3-c01',
+    }),
+  })
+  reviewer = await provider.next('api-reviewer', true)
+  const c01Error = reviewer.result.slice(0, 200)
+  assert.match(reviewer.result, /evidence/i)
+
+  reviewer.call('swarm', {
+    action: 'task',
+    task_op: 'verdict',
+    submission_id: r3NoEvSubId,
+    decision: 'accepted',
+    payload: JSON.stringify({
+      task_id: 'task-r3-ev',
+      expected_revision: 2,
+      assignment_version: 1,
+      reason: 'approve with empty object',
+      evidence: [{}],
+      request_id: 'rv-r3-c02',
+    }),
+  })
+  reviewer = await provider.next('api-reviewer', true)
+  const c02VerdictError = reviewer.result.slice(0, 200)
+  assert.match(reviewer.result, /evidence/i)
+
+  const afterR3Ev = await runTask('api-reviewer', reviewer, 'list', {})
+  reviewer = afterR3Ev
+  const r3EvState = JSON.parse(afterR3Ev.result) as {
+    tasks: Array<{ id: string; state: string; accepted_submission_id: string | null }>
+    verdicts: Array<{ task_id: string }>
+  }
+  const r3EvTask = r3EvState.tasks.find((t) => t.id === 'task-r3-ev')
+  const r3EvVerdicts = r3EvState.verdicts.filter((v) => v.task_id === 'task-r3-ev')
+  assert.equal(r3EvTask?.state, 'review')
+  assert.equal(r3EvTask?.accepted_submission_id, null)
+  assert.equal(r3EvVerdicts.length, 0)
+  round3['c01'] = {
+    noEvidenceRejected: true,
+    error: c01Error,
+    stateAfter: r3EvTask?.state,
+    verdictsWritten: r3EvVerdicts.length,
+  }
+  round3['c02'] = {
+    emptyObjectSubmitRejected: true,
+    emptySubmitError: c02EmptySubmitError,
+    labelOnlySubmitRejected: true,
+    labelSubmitError: c02LabelSubmitError,
+    emptyObjectVerdictRejected: true,
+    emptyVerdictError: c02VerdictError,
+    verdictsWritten: r3EvVerdicts.length,
+  }
+
+  author.call('swarm', {
+    action: 'task',
+    task_op: 'submit',
+    payload: JSON.stringify({
+      task_id: 'task-phantom',
+      expected_revision: 3,
+      seq: 1,
+      evidence: [{ seq: 1 }],
+    }),
+  })
+  author = await provider.next('defaults', true)
+  const c05Error = author.result.slice(0, 200)
+  assert.match(author.result, /done|reopen/i)
+
+  const afterC05Reject = await runTask('api-reviewer', reviewer, 'get', {
+    task_id: 'task-phantom',
+  })
+  reviewer = afterC05Reject
+  const phantomStillDone = JSON.parse(afterC05Reject.result) as {
+    task: { state: string; accepted_submission_id: string | null; revision: number }
+  }
+  assert.equal(phantomStillDone.task.state, 'done')
+  assert.equal(phantomStillDone.task.accepted_submission_id, validPostSubId)
+
+  lead = await runTask('coordinator', lead, 'update', {
+    task_id: 'task-phantom',
+    expected_revision: phantomStillDone.task.revision,
+    state: 'in_progress',
+  })
+  const phantomReopened = JSON.parse(lead.result) as {
+    task: {
+      state: string
+      accepted_submission_id: string | null
+      revision: number
+      assignment_version: number
+    }
+  }
+  assert.equal(phantomReopened.task.state, 'in_progress')
+  assert.equal(phantomReopened.task.accepted_submission_id, null)
+
+  author = await runTask('defaults', author, 'submit', {
+    task_id: 'task-phantom',
+    expected_revision: phantomReopened.task.revision,
+    seq: 1,
+    evidence: [{ seq: 1 }],
+  })
+  const c05ReopenedSubId = (JSON.parse(author.result) as { submission: { id: string } }).submission
+    .id
+  reviewer = await runTask(
+    'api-reviewer',
+    reviewer,
+    'verdict',
+    {
+      task_id: 'task-phantom',
+      expected_revision: phantomReopened.task.revision + 1,
+      assignment_version: phantomReopened.task.assignment_version,
+      reason: 'verified after coordinator reopen',
+      request_id: 'rv-r3-c05',
+    },
+    { submission_id: c05ReopenedSubId, decision: 'accepted' },
+  )
+  const c05Final = JSON.parse(reviewer.result) as {
+    task: { state: string; accepted_submission_id: string | null }
+  }
+  assert.equal(c05Final.task.state, 'done')
+  assert.equal(c05Final.task.accepted_submission_id, c05ReopenedSubId)
+  round3['c05'] = {
+    workerSubmitOnDoneRejected: true,
+    error: c05Error,
+    stateRemainedDone: phantomStillDone.task.state === 'done',
+    acceptedSubmissionPreserved: phantomStillDone.task.accepted_submission_id === validPostSubId,
+    coordinatorReopenedState: phantomReopened.task.state,
+    resubmittedId: c05ReopenedSubId,
+    reapprovedState: c05Final.task.state,
+    reapprovedAcceptedId: c05Final.task.accepted_submission_id,
+  }
+
   author.call('post_message', { text: '@coordinator [done] Role verdict checks done.' })
   ;(await provider.next('defaults')).say('Role checks finished.')
   reviewer.say('Verifier checks finished.')

@@ -90,6 +90,39 @@ export function pickNativeMember(member: MutableMemberRecord): NativeMemberRecor
   }
 }
 
+export function copyDefined<T extends object, K extends keyof T>(
+  src: T,
+  keys: readonly K[],
+): { [P in K]?: Exclude<T[P], undefined> } {
+  const out: { [P in K]?: Exclude<T[P], undefined> } = {}
+  for (const key of keys) {
+    const val = src[key]
+    if (val !== undefined) out[key] = val as Exclude<T[typeof key], undefined>
+  }
+  return out
+}
+
+const RUNTIME_OPT_KEYS = [
+  'dsh_subagent_name',
+  'dsh_session_id',
+  'dsh_last_turn_end',
+  'duty',
+  'public_role',
+  'confinement',
+  'legacy_role_origin',
+  'retired_at',
+  'retired_seq',
+] as const
+
+const CREATED_OPT_KEYS = [
+  'dsh_subagent_name',
+  'dsh_session_id',
+  'duty',
+  'public_role',
+  'confinement',
+  'legacy_role_origin',
+] as const
+
 export function pickRuntimeMember(member: MutableMemberRecord): RuntimeMemberRecord {
   return {
     status: member.status,
@@ -104,23 +137,9 @@ export function pickRuntimeMember(member: MutableMemberRecord): RuntimeMemberRec
     step_count: Number(member.step_count) || 0,
     created_at: member.created_at,
     updated_at: member.updated_at,
-    ...(member.dsh_subagent_name !== undefined
-      ? { dsh_subagent_name: member.dsh_subagent_name }
-      : {}),
-    ...(member.dsh_session_id !== undefined ? { dsh_session_id: member.dsh_session_id } : {}),
-    ...(member.dsh_last_turn_end !== undefined
-      ? { dsh_last_turn_end: member.dsh_last_turn_end }
-      : {}),
     ...(member.board_tools_unlock_pending === true ? { board_tools_unlock_pending: true } : {}),
-    ...(member.duty !== undefined ? { duty: member.duty } : {}),
-    ...(member.public_role !== undefined ? { public_role: member.public_role } : {}),
-    ...(member.confinement !== undefined ? { confinement: member.confinement } : {}),
-    ...(member.legacy_role_origin !== undefined
-      ? { legacy_role_origin: member.legacy_role_origin }
-      : {}),
     ...(member.retired === true ? { retired: true } : {}),
-    ...(member.retired_at !== undefined ? { retired_at: member.retired_at } : {}),
-    ...(member.retired_seq !== undefined ? { retired_seq: member.retired_seq } : {}),
+    ...copyDefined(member, RUNTIME_OPT_KEYS),
   }
 }
 
@@ -214,16 +233,7 @@ export function buildCreatedMemberRecord(
     step_count: input.step_count ?? 0,
     created_at: now,
     updated_at: now,
-    ...(input.dsh_subagent_name !== undefined
-      ? { dsh_subagent_name: input.dsh_subagent_name }
-      : {}),
-    ...(input.dsh_session_id !== undefined ? { dsh_session_id: input.dsh_session_id } : {}),
-    ...(input.duty !== undefined ? { duty: input.duty } : {}),
-    ...(input.public_role !== undefined ? { public_role: input.public_role } : {}),
-    ...(input.confinement !== undefined ? { confinement: input.confinement } : {}),
-    ...(input.legacy_role_origin !== undefined
-      ? { legacy_role_origin: input.legacy_role_origin }
-      : {}),
+    ...copyDefined(input, CREATED_OPT_KEYS),
   }
 }
 
@@ -289,23 +299,15 @@ export function hydrateMembersMap(
       step_count: Number(rt?.step_count) || 0,
       created_at: rt?.created_at ?? now,
       updated_at: rt?.updated_at ?? now,
-      ...(rt?.dsh_subagent_name !== undefined ? { dsh_subagent_name: rt.dsh_subagent_name } : {}),
-      ...(rt?.dsh_session_id !== undefined ? { dsh_session_id: rt.dsh_session_id } : {}),
+      ...(rt !== undefined ? copyDefined(rt, RUNTIME_OPT_KEYS) : {}),
       ...(turnEnd !== undefined
         ? { dsh_last_turn_end: Number.isSafeInteger(turnEnd) && turnEnd >= 0 ? turnEnd : -1 }
         : {}),
       ...(rt?.board_tools_unlock_pending === true ? { board_tools_unlock_pending: true } : {}),
-      ...(rt?.duty !== undefined ? { duty: rt.duty } : {}),
-      ...(rt?.public_role !== undefined ? { public_role: rt.public_role } : {}),
-      ...(rt?.confinement !== undefined ? { confinement: rt.confinement } : {}),
-      ...(rt?.legacy_role_origin !== undefined
-        ? { legacy_role_origin: rt.legacy_role_origin }
-        : legacyVerifier
-          ? { legacy_role_origin: 'verifier' as const }
-          : {}),
+      ...(rt?.legacy_role_origin === undefined && legacyVerifier
+        ? { legacy_role_origin: 'verifier' as const }
+        : {}),
       ...(rt?.retired === true ? { retired: true } : {}),
-      ...(rt?.retired_at !== undefined ? { retired_at: rt.retired_at } : {}),
-      ...(rt?.retired_seq !== undefined ? { retired_seq: rt.retired_seq } : {}),
     })
   }
 }

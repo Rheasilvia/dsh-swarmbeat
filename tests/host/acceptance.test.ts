@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -576,6 +576,371 @@ describe('Ticket 09 independent Verifier acceptance and Stage generationId', () 
         expect(reopened.tasksSnapshot().verdicts).toHaveLength(1)
       } finally {
         reopened.close()
+      }
+    } finally {
+      swarm.close()
+    }
+  })
+
+  it('requires verifiable evidence on submit and verdict and detects same-byte file replacement (C01, C02, C03)', async () => {
+    const { root, swarm } = makeHarness('swarmbeat-r3-ev-')
+    try {
+      await swarm.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'author',
+        role: 'worker',
+        brief: 'Author',
+      })
+      await swarm.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'rev',
+        role: 'verifier',
+        brief: 'Verifier',
+      })
+      swarm.board.updateMemberMetadata('rev', { confinement: 'verified' })
+      await callTask(swarm, 'coordinator', 'create_thread', { id: 'th', title: 'Core' })
+      await callTask(swarm, 'coordinator', 'create', {
+        id: 't1',
+        thread_id: 'th',
+        title: 'Evidence check',
+        owner: 'author',
+        reviewer_id: 'rev',
+        review_policy: 'independent',
+      })
+
+      await expect(
+        callTask(swarm, 'author', 'submit', { task_id: 't1', evidence: [{}] }),
+      ).rejects.toThrow(/evidence/i)
+      await expect(
+        callTask(swarm, 'author', 'submit', {
+          task_id: 't1',
+          evidence: [{ label: 'label only' }],
+        }),
+      ).rejects.toThrow(/evidence/i)
+      await expect(
+        callTask(swarm, 'author', 'submit', {
+          task_id: 't1',
+          evidence: [{ artifact_id: '   ' }],
+        }),
+      ).rejects.toThrow(/evidence|artifact/i)
+
+      const noEvSub = (await callTask(swarm, 'author', 'submit', {
+        task_id: 't1',
+        summary: 'no evidence attached',
+      })) as { submission: { id: string }; task: { revision: number; assignment_version: number } }
+
+      await expect(
+        callTask(swarm, 'rev', 'verdict', {
+          task_id: 't1',
+          submission_id: noEvSub.submission.id,
+          expected_revision: noEvSub.task.revision,
+          assignment_version: noEvSub.task.assignment_version,
+          decision: 'accepted',
+          reason: 'no evidence',
+        }),
+      ).rejects.toThrow(/evidence/i)
+      await expect(
+        callTask(swarm, 'rev', 'verdict', {
+          task_id: 't1',
+          submission_id: noEvSub.submission.id,
+          expected_revision: noEvSub.task.revision,
+          assignment_version: noEvSub.task.assignment_version,
+          decision: 'accepted',
+          reason: 'empty evidence object',
+          evidence: [{}],
+        }),
+      ).rejects.toThrow(/evidence/i)
+      expect(swarm.board.tasks.getTask('t1')?.state).toBe('review')
+      expect(swarm.board.tasksSnapshot().verdicts).toHaveLength(0)
+
+      const filePath = join(root, 'same-bytes.md')
+      const backupPath = join(root, 'same-bytes.bak')
+      writeFileSync(filePath, 'identical payload', 'utf8')
+      const art = swarm.board.upsertStageArtifact({
+        member: 'author',
+        workspaceMode: 'inherit',
+        dedupeKey: 'art:c03',
+        target: 'same-bytes.md',
+        kind: 'markdown',
+      }).artifact
+      const sameByteSub = (await callTask(swarm, 'author', 'submit', {
+        task_id: 't1',
+        evidence: [
+          { artifact_id: art.id, generation_id: art.generationId, revision: art.revision },
+        ],
+      })) as { submission: { id: string }; task: { revision: number; assignment_version: number } }
+
+      renameSync(filePath, backupPath)
+      writeFileSync(filePath, 'identical payload', 'utf8')
+      await expect(
+        callTask(swarm, 'rev', 'verdict', {
+          task_id: 't1',
+          submission_id: sameByteSub.submission.id,
+          expected_revision: sameByteSub.task.revision,
+          assignment_version: sameByteSub.task.assignment_version,
+          decision: 'accepted',
+          reason: 'same bytes new inode',
+        }),
+      ).rejects.toThrow(/identity|replaced|changed|stale/i)
+      expect(swarm.board.tasksSnapshot().verdicts).toHaveLength(0)
+
+      const refreshed = swarm.board.upsertStageArtifact({
+        member: 'author',
+        workspaceMode: 'inherit',
+        dedupeKey: 'art:c03',
+        target: 'same-bytes.md',
+        kind: 'markdown',
+      }).artifact
+      const goodSub = (await callTask(swarm, 'author', 'submit', {
+        task_id: 't1',
+        evidence: [
+          {
+            artifact_id: refreshed.id,
+            generation_id: refreshed.generationId,
+            revision: refreshed.revision,
+          },
+        ],
+      })) as { submission: { id: string }; task: { revision: number; assignment_version: number } }
+      await callTask(swarm, 'rev', 'verdict', {
+        task_id: 't1',
+        submission_id: goodSub.submission.id,
+        expected_revision: goodSub.task.revision,
+        assignment_version: goodSub.task.assignment_version,
+        decision: 'accepted',
+        reason: 'verified untouched file',
+      })
+      expect(swarm.board.tasks.getTask('t1')?.state).toBe('done')
+    } finally {
+      swarm.close()
+    }
+  })
+
+  it('pins verifier-introduced artifact evidence against online republication and offline edits while ignoring unrelated artifacts (C07, C12, C18)', async () => {
+    const { root, dir, swarm } = makeHarness('swarmbeat-r3-pin-')
+    try {
+      await swarm.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'author',
+        role: 'worker',
+        brief: 'Author',
+      })
+      await swarm.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'rev',
+        role: 'verifier',
+        brief: 'Verifier',
+      })
+      swarm.board.updateMemberMetadata('rev', { confinement: 'verified' })
+      await callTask(swarm, 'coordinator', 'create_thread', { id: 'th', title: 'Core' })
+      await callTask(swarm, 'coordinator', 'create', {
+        id: 't1',
+        thread_id: 'th',
+        title: 'Verifier artifact pin',
+        owner: 'author',
+        reviewer_id: 'rev',
+        review_policy: 'independent',
+      })
+      const targetPath = join(root, 'target.md')
+      const unrelatedPath = join(root, 'other.md')
+      writeFileSync(targetPath, 'target v1', 'utf8')
+      writeFileSync(unrelatedPath, 'other v1', 'utf8')
+      const stagedTarget = (await swarm.executeTool('author', 'stage_artifact', {
+        path: 'target.md',
+        title: 'Target v1',
+      })) as { artifactId: string; revision: number }
+      await swarm.executeTool('author', 'stage_artifact', {
+        path: 'other.md',
+        title: 'Other v1',
+      })
+      const targetArt = { id: stagedTarget.artifactId, revision: stagedTarget.revision }
+
+      const sub1 = (await callTask(swarm, 'author', 'submit', {
+        task_id: 't1',
+        summary: 'ready for verifier artifact citation',
+      })) as { submission: { id: string }; task: { revision: number; assignment_version: number } }
+      await callTask(swarm, 'rev', 'verdict', {
+        task_id: 't1',
+        submission_id: sub1.submission.id,
+        expected_revision: sub1.task.revision,
+        assignment_version: sub1.task.assignment_version,
+        decision: 'accepted',
+        reason: 'verified target artifact',
+        evidence: [{ artifact_id: targetArt.id }],
+      })
+      const pinnedRef = swarm.board
+        .tasksSnapshot()
+        .verdicts.find((v) => v.submission_id === sub1.submission.id)?.evidence[0]
+      expect(pinnedRef?.content_sha256).toBeTruthy()
+      expect(pinnedRef?.file_identity).toBeTruthy()
+      expect(pinnedRef?.revision).toBe(targetArt.revision)
+
+      writeFileSync(unrelatedPath, 'other v2', 'utf8')
+      await swarm.executeTool('author', 'stage_artifact', { path: 'other.md', title: 'Other v2' })
+      expect(swarm.board.tasks.getTask('t1')?.state).toBe('done')
+
+      writeFileSync(targetPath, 'target v2', 'utf8')
+      await swarm.executeTool('author', 'stage_artifact', { path: 'target.md', title: 'Target v2' })
+      expect(swarm.board.tasks.getTask('t1')?.state).toBe('in_progress')
+      expect(swarm.board.tasks.getTask('t1')?.accepted_submission_id).toBeNull()
+
+      const sub2 = (await callTask(swarm, 'author', 'submit', {
+        task_id: 't1',
+        summary: 'resubmit for offline edit check',
+      })) as { submission: { id: string }; task: { revision: number; assignment_version: number } }
+      await callTask(swarm, 'rev', 'verdict', {
+        task_id: 't1',
+        submission_id: sub2.submission.id,
+        expected_revision: sub2.task.revision,
+        assignment_version: sub2.task.assignment_version,
+        decision: 'accepted',
+        reason: 'verified target v2',
+        evidence: [{ artifact_id: targetArt.id }],
+      })
+      swarm.close()
+
+      writeFileSync(targetPath, 'offline tampered content', 'utf8')
+      const reopened = new Board({ dir, swarmId: 'accept-test', workspaceRoot: root })
+      try {
+        expect(reopened.tasks.getTask('t1')?.state).toBe('in_progress')
+        expect(reopened.tasks.getTask('t1')?.accepted_submission_id).toBeNull()
+      } finally {
+        reopened.close()
+      }
+    } finally {
+      swarm.close()
+    }
+  })
+
+  it('invalidates offline deleted artifacts on first read-only load without disk writes (C06) and revokes tasks whose sole evidence post disappears (C15)', async () => {
+    const { root, dir, swarm } = makeHarness('swarmbeat-r3-offline-')
+    try {
+      await swarm.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'author',
+        role: 'worker',
+        brief: 'Author',
+      })
+      await swarm.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'rev',
+        role: 'verifier',
+        brief: 'Verifier',
+      })
+      swarm.board.updateMemberMetadata('rev', { confinement: 'verified' })
+      await callTask(swarm, 'coordinator', 'create_thread', { id: 'th', title: 'Core' })
+      await callTask(swarm, 'coordinator', 'create', {
+        id: 't-art',
+        thread_id: 'th',
+        title: 'Artifact task',
+        owner: 'author',
+        reviewer_id: 'rev',
+        review_policy: 'independent',
+      })
+      await callTask(swarm, 'coordinator', 'create', {
+        id: 't-post',
+        thread_id: 'th',
+        title: 'Post evidence task',
+        owner: 'author',
+        reviewer_id: 'rev',
+        review_policy: 'independent',
+      })
+      await callTask(swarm, 'coordinator', 'create', {
+        id: 't-keep',
+        thread_id: 'th',
+        title: 'Unrelated task',
+        owner: 'author',
+        reviewer_id: 'rev',
+        review_policy: 'independent',
+      })
+
+      const artPath = join(root, 'drop.md')
+      writeFileSync(artPath, 'artifact bytes', 'utf8')
+      const art = swarm.board.upsertStageArtifact({
+        member: 'author',
+        workspaceMode: 'inherit',
+        dedupeKey: 'art:drop',
+        target: 'drop.md',
+        kind: 'markdown',
+      }).artifact
+      const artSub = (await callTask(swarm, 'author', 'submit', {
+        task_id: 't-art',
+        evidence: [
+          { artifact_id: art.id, generation_id: art.generationId, revision: art.revision },
+        ],
+      })) as { submission: { id: string }; task: { revision: number; assignment_version: number } }
+      await callTask(swarm, 'rev', 'verdict', {
+        task_id: 't-art',
+        submission_id: artSub.submission.id,
+        expected_revision: artSub.task.revision,
+        assignment_version: artSub.task.assignment_version,
+        decision: 'accepted',
+        reason: 'art verified',
+      })
+
+      const dropPost = await swarm.board.append({ agent: 'author', text: 'sole post evidence' })
+      const keepPost = await swarm.board.append({
+        agent: 'author',
+        text: 'unrelated post evidence',
+      })
+      const postSub = (await callTask(swarm, 'author', 'submit', {
+        task_id: 't-post',
+        evidence: [{ seq: dropPost.seq }],
+      })) as { submission: { id: string }; task: { revision: number; assignment_version: number } }
+      await callTask(swarm, 'rev', 'verdict', {
+        task_id: 't-post',
+        submission_id: postSub.submission.id,
+        expected_revision: postSub.task.revision,
+        assignment_version: postSub.task.assignment_version,
+        decision: 'accepted',
+        reason: 'post verified',
+      })
+      const keepSub = (await callTask(swarm, 'author', 'submit', {
+        task_id: 't-keep',
+        evidence: [{ seq: keepPost.seq }],
+      })) as { submission: { id: string }; task: { revision: number; assignment_version: number } }
+      await callTask(swarm, 'rev', 'verdict', {
+        task_id: 't-keep',
+        submission_id: keepSub.submission.id,
+        expected_revision: keepSub.task.revision,
+        assignment_version: keepSub.task.assignment_version,
+        decision: 'accepted',
+        reason: 'unrelated post verified',
+      })
+
+      swarm.close()
+      unlinkSync(artPath)
+      const tasksBytesBefore = readFileSync(join(dir, 'tasks.json'))
+      const readOnlyBoard = new Board({
+        dir,
+        swarmId: 'accept-test',
+        workspaceRoot: root,
+        readOnly: true,
+      })
+      try {
+        expect(readOnlyBoard.tasks.getTask('t-art')?.state).toBe('in_progress')
+        expect(readOnlyBoard.tasks.getTask('t-art')?.accepted_submission_id).toBeNull()
+        expect(readFileSync(join(dir, 'tasks.json')).equals(tasksBytesBefore)).toBe(true)
+      } finally {
+        readOnlyBoard.close()
+      }
+
+      const boardPath = join(dir, 'board.jsonl')
+      const boardLines = readFileSync(boardPath, 'utf8').split('\n')
+      writeFileSync(
+        boardPath,
+        boardLines
+          .filter((line) => !line || (JSON.parse(line) as { seq?: number }).seq !== dropPost.seq)
+          .join('\n'),
+        'utf8',
+      )
+      const rwBoard = new Board({ dir, swarmId: 'accept-test', workspaceRoot: root })
+      try {
+        expect(rwBoard.tasks.getTask('t-post')?.state).toBe('in_progress')
+        expect(rwBoard.tasks.getTask('t-post')?.accepted_submission_id).toBeNull()
+        expect(rwBoard.tasks.getTask('t-keep')?.state).toBe('done')
+        expect(rwBoard.tasks.getTask('t-keep')?.accepted_submission_id).toBe(keepSub.submission.id)
+      } finally {
+        rwBoard.close()
       }
     } finally {
       swarm.close()

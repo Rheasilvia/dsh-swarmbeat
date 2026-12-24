@@ -26,13 +26,18 @@ export interface BoardEventsPage {
 export class BoardEventsLog {
   readonly filePath: string
   private readonly readOnly: boolean
+  private readonly assertWritable: (() => void) | undefined
   private readonly records: BoardEventRecord[] = []
   private headSeq = 0
   private incompleteFlag = false
 
-  constructor(dir: string, options: { readonly readOnly?: boolean } = {}) {
+  constructor(
+    dir: string,
+    options: { readonly readOnly?: boolean; readonly assertWritable?: () => void } = {},
+  ) {
     this.filePath = join(dir, 'events.jsonl')
     this.readOnly = options.readOnly === true
+    this.assertWritable = options.assertWritable
     this.load()
   }
 
@@ -70,9 +75,8 @@ export class BoardEventsLog {
   }
 
   append(input: AppendBoardEventInput): BoardEventRecord {
-    if (this.readOnly) {
-      throw new Error('cannot append events on a read-only board')
-    }
+    if (this.readOnly) throw new Error('read-only board')
+    this.assertWritable?.()
     const nextSeq = this.headSeq + 1
     const includeCheckpoint =
       input.checkpoint !== undefined &&

@@ -86,10 +86,18 @@ export const TaskEvidenceRefSchema = z.object({
   revision: z.number().int().positive().optional(),
   generation_id: z.string().optional(),
   content_sha256: z.string().optional(),
+  file_identity: z.string().optional(),
   seq: z.number().int().positive().optional(),
   label: z.string().optional(),
 })
 export type TaskEvidenceRef = z.infer<typeof TaskEvidenceRefSchema>
+
+export function isVerifiableEvidenceRef(ref: TaskEvidenceRef): boolean {
+  return (
+    (typeof ref.artifact_id === 'string' && ref.artifact_id.trim().length > 0) ||
+    (typeof ref.seq === 'number' && Number.isSafeInteger(ref.seq) && ref.seq > 0)
+  )
+}
 
 export const AssignRequestRecordSchema = z.object({
   actor: z.string().min(1),

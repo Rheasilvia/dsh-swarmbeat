@@ -14,7 +14,7 @@ import {
   type VerdictDecision,
 } from '@shared'
 import type { BoardEventsLog } from './events-log.ts'
-import { readJsonStrict } from './fs-store.ts'
+import { nowIso, readJsonStrict } from './fs-store.ts'
 import {
   buildCreatedTaskRecord,
   buildGoalRecord,
@@ -37,6 +37,7 @@ export interface BoardTaskStoreOptions {
   readonly swarmId: string
   readonly dir: string
   readonly readOnly?: boolean
+  readonly assertWritable?: () => void
   readonly events: BoardEventsLog
   readonly getHead: () => number
   readonly getCheckpoint?: (nextTasks: TaskBoardSnapshot) => Readonly<Record<string, unknown>>
@@ -47,6 +48,7 @@ export class BoardTaskStore {
   readonly filePath: string
   private readonly swarmId: string
   private readonly readOnly: boolean
+  private readonly assertWritable: (() => void) | undefined
   private readonly events: BoardEventsLog
   private readonly getHead: () => number
   private readonly getCheckpoint:
@@ -58,6 +60,7 @@ export class BoardTaskStore {
     this.swarmId = options.swarmId
     this.filePath = join(options.dir, 'tasks.json')
     this.readOnly = options.readOnly === true
+    this.assertWritable = options.assertWritable
     this.events = options.events
     this.getHead = options.getHead
     this.getCheckpoint = options.getCheckpoint
@@ -115,9 +118,8 @@ export class BoardTaskStore {
     data: Readonly<Record<string, unknown>>,
     next: Omit<TaskBoardSnapshot, 'swarmId' | 'version' | 'eventHead'>,
   ): void {
-    if (this.readOnly) {
-      throw new Error('cannot mutate tasks on a read-only board')
-    }
+    if (this.readOnly) throw new Error('read-only board')
+    this.assertWritable?.()
     const nextVersion = this.state.version + 1
     const baseState: TaskBoardSnapshot = {
       ...next,
@@ -225,30 +227,33 @@ export class BoardTaskStore {
 
   private requireTaskForUpdate(taskId: string, expectedRevision?: number): TaskRecord {
     const existing = this.getTask(taskId)
-    if (existing === undefined || existing === null) {
-      throw new Error(`task ${JSON.stringify(taskId)} not found`)
-    }
+    if (existing === null) throw new Error(`task ${JSON.stringify(taskId)} not found`)
     if (expectedRevision !== undefined && existing.revision !== expectedRevision) {
       throw new Error(
-        `revision conflict on task ${taskId}: expected ${String(expectedRevision)}, current ${String(existing.revision)}`,
+        `revision conflict on ${taskId}: expected ${String(expectedRevision)}, current ${String(existing.revision)}`,
       )
     }
     return existing
   }
 
+  private commitTaskUpdate(
+    actor: string,
+    type: string,
+    data: Readonly<Record<string, unknown>>,
+    nextTask: TaskRecord,
+    extra: Partial<Pick<TaskBoardSnapshot, 'submissions' | 'verdicts' | 'assign_requests'>> = {},
+  ): void {
+    this.commit(actor, type, nextTask.id, data, {
+      ...this.state,
+      ...extra,
+      tasks: this.state.tasks.map((t) => (t.id === nextTask.id ? nextTask : t)),
+    })
+  }
+
   updateTask(actor: string, input: TaskUpdateInput, eventType = 'task_updated'): TaskRecord {
     const existing = this.requireTaskForUpdate(input.task_id, input.expected_revision)
     const updated = applyValidatedTaskUpdate(existing, this.state.threads, input)
-    this.commit(
-      actor,
-      eventType,
-      updated.id,
-      { before: existing, task: updated },
-      {
-        ...this.state,
-        tasks: this.state.tasks.map((t) => (t.id === updated.id ? updated : t)),
-      },
-    )
+    this.commitTaskUpdate(actor, eventType, { before: existing, task: updated }, updated)
     return updated
   }
 
@@ -279,34 +284,57 @@ export class BoardTaskStore {
             },
           }
         : this.state.assign_requests
-    this.commit(
+    this.commitTaskUpdate(
       actor,
       'task_assigned',
-      updated.id,
       { before: existing, task: updated },
-      {
-        ...this.state,
-        tasks: this.state.tasks.map((t) => (t.id === updated.id ? updated : t)),
-        ...(nextRequests !== undefined ? { assign_requests: nextRequests } : {}),
-      },
+      updated,
+      nextRequests !== undefined ? { assign_requests: nextRequests } : {},
     )
     return updated
   }
 
   invalidateAcceptanceForArtifact(event: ArtifactMutationEvent): void {
     if (this.readOnly) return
-    const invalidated = findTasksInvalidatedByArtifact(this.state, event)
-    for (const nextTask of invalidated) {
-      this.commit(
+    for (const nextTask of findTasksInvalidatedByArtifact(this.state, event)) {
+      this.commitTaskUpdate(
         event.actor,
         'task_acceptance_invalidated',
-        nextTask.id,
         { artifact_id: event.artifactId, kind: event.kind, task: nextTask },
-        {
-          ...this.state,
-          tasks: this.state.tasks.map((t) => (t.id === nextTask.id ? nextTask : t)),
-        },
+        nextTask,
       )
+    }
+  }
+
+  invalidateAcceptanceForMissingPost(taskId: string, seq: number, actor = 'system'): void {
+    if (this.readOnly) return
+    const existing = this.getTask(taskId)
+    if (existing === null || existing.accepted_submission_id === null) return
+    const nextTask: TaskRecord = {
+      ...existing,
+      state: 'in_progress',
+      accepted_submission_id: null,
+      active_submission_id: null,
+      revision: existing.revision + 1,
+      updated_at: nowIso(),
+    }
+    this.commitTaskUpdate(
+      actor,
+      'task_acceptance_invalidated',
+      { seq, kind: 'missing_post', task: nextTask },
+      nextTask,
+    )
+  }
+
+  applyReadOnlyInvalidations(taskIds: ReadonlySet<string>): void {
+    if (!this.readOnly || taskIds.size === 0) return
+    this.state = {
+      ...this.state,
+      tasks: this.state.tasks.map((t) =>
+        taskIds.has(t.id) && t.accepted_submission_id !== null
+          ? { ...t, state: 'in_progress', accepted_submission_id: null, active_submission_id: null }
+          : t,
+      ),
     }
   }
 
@@ -322,17 +350,9 @@ export class BoardTaskStore {
   ): { readonly submission: TaskSubmission; readonly task: TaskRecord } {
     const existing = this.requireTaskForUpdate(input.task_id, input.expected_revision)
     const { submission, task: nextTask } = buildTaskSubmission(existing, actor, input)
-    this.commit(
-      actor,
-      'task_submitted',
-      nextTask.id,
-      { submission, task: nextTask },
-      {
-        ...this.state,
-        tasks: this.state.tasks.map((t) => (t.id === nextTask.id ? nextTask : t)),
-        submissions: [...this.state.submissions, submission],
-      },
-    )
+    this.commitTaskUpdate(actor, 'task_submitted', { submission, task: nextTask }, nextTask, {
+      submissions: [...this.state.submissions, submission],
+    })
     return { submission, task: nextTask }
   }
 
@@ -361,17 +381,9 @@ export class BoardTaskStore {
       this.state.verdicts,
       input,
     )
-    this.commit(
-      actor,
-      'task_verdict',
-      nextTask.id,
-      { verdict, task: nextTask },
-      {
-        ...this.state,
-        tasks: this.state.tasks.map((t) => (t.id === nextTask.id ? nextTask : t)),
-        verdicts: [...this.state.verdicts, verdict],
-      },
-    )
+    this.commitTaskUpdate(actor, 'task_verdict', { verdict, task: nextTask }, nextTask, {
+      verdicts: [...this.state.verdicts, verdict],
+    })
     return { verdict, task: nextTask }
   }
 }

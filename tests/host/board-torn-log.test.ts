@@ -214,4 +214,74 @@ describe('Ticket 02 torn message log recovery', () => {
       again.close()
     }
   })
+
+  it('blocks channel routing when a legacy seq-floor file loses a tail archive record (C08) while preserving healthy main-only reservations (C11)', async () => {
+    const dir = makeTempDir()
+    const first = createFixture(dir)
+    await first.createChannel({ name: 'backend', by: 'coordinator', topic: 'API' })
+    await first.subscribe({ name: 'alpha', channel: 'backend', by: 'coordinator' })
+    await first.archiveChannel({ name: 'backend', by: 'coordinator' })
+    const lost = first.head
+    first.close()
+
+    const boardPath = join(dir, 'board.jsonl')
+    const lines = readFileSync(boardPath, 'utf8').split('\n')
+    writeFileSync(
+      boardPath,
+      lines
+        .filter((line) => !line || (JSON.parse(line) as { seq: number }).seq !== lost)
+        .join('\n'),
+      'utf8',
+    )
+    writeFileSync(join(dir, 'seq-floor.json'), JSON.stringify({ floor: lost }), 'utf8')
+
+    const reopened = new Board({ dir, swarmId: 'torn', workspaceRoot: dir })
+    try {
+      expect(reopened.logDiagnostics.incompleteHistory).toBe(true)
+      expect(reopened.logDiagnostics.channelHistoryUncertain).toBe(true)
+      expect(reopened.logDiagnostics.missingSeqs).toContain(lost)
+      await expect(
+        reopened.append({ agent: 'coordinator', channel: 'backend', text: '@alpha blocked' }),
+      ).rejects.toThrow(/uncertain|channel/i)
+      await expect(
+        reopened.append({ agent: 'coordinator', channel: 'main', text: '@#backend blocked' }),
+      ).rejects.toThrow(/uncertain|channel/i)
+      const direct = await reopened.append({
+        agent: 'coordinator',
+        channel: 'main',
+        text: '@alpha direct ok',
+      })
+      expect(direct.seq).toBeGreaterThan(lost)
+    } finally {
+      reopened.close()
+    }
+
+    const healthyDir = makeTempDir()
+    const mainOnly = createFixture(healthyDir)
+    const p1 = await mainOnly.append({ agent: 'coordinator', text: 'first' })
+    const p2 = await mainOnly.append({ agent: 'coordinator', text: 'second' })
+    const unusedReservation = p2.seq + 1
+    mainOnly.close()
+
+    writeFileSync(
+      join(healthyDir, 'seq-floor.json'),
+      JSON.stringify({ floor: unusedReservation }),
+      'utf8',
+    )
+
+    const reopenedHealthy = new Board({
+      dir: healthyDir,
+      swarmId: 'torn',
+      workspaceRoot: healthyDir,
+    })
+    try {
+      expect(p1.seq).toBe(1)
+      expect(reopenedHealthy.logDiagnostics.incompleteHistory).toBe(false)
+      expect(reopenedHealthy.logDiagnostics.channelHistoryUncertain).toBe(false)
+      const next = await reopenedHealthy.append({ agent: 'coordinator', text: 'after gap' })
+      expect(next.seq).toBe(unusedReservation + 1)
+    } finally {
+      reopenedHealthy.close()
+    }
+  })
 })

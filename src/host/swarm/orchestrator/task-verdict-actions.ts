@@ -2,6 +2,7 @@ import { z } from 'zod'
 import type { Board } from '@host/board'
 import {
   getPublicRoleCapabilities,
+  isVerifiableEvidenceRef,
   resolvePublicRole,
   TaskEvidenceRefSchema,
   VERDICT_DECISIONS,
@@ -17,14 +18,19 @@ function assertEvidencePostExists(board: Board, seq: number): void {
   }
 }
 
+function assertVerifiableRef(ref: TaskEvidenceRef): void {
+  if (!isVerifiableEvidenceRef(ref)) throw new Error('evidence requires artifact_id or seq')
+}
+
 function pinEvidenceRef(board: Board, ref: TaskEvidenceRef): TaskEvidenceRef {
+  assertVerifiableRef(ref)
   if (ref.seq !== undefined) {
     assertEvidencePostExists(board, ref.seq)
   }
   if (ref.artifact_id === undefined) return ref
   const live = board.verifyStageEvidence(ref)
   if (live === null) return ref
-  const contentHash = board.stageArtifactContentSha256(live.id)
+  const fp = board.stageArtifactFingerprint(live.id)
   return {
     ...ref,
     revision: ref.revision ?? live.revision,
@@ -35,8 +41,13 @@ function pinEvidenceRef(board: Board, ref: TaskEvidenceRef): TaskEvidenceRef {
         : {}),
     ...(ref.content_sha256 !== undefined
       ? { content_sha256: ref.content_sha256 }
-      : contentHash !== null
-        ? { content_sha256: contentHash }
+      : fp !== null
+        ? { content_sha256: fp.sha256 }
+        : {}),
+    ...(ref.file_identity !== undefined
+      ? { file_identity: ref.file_identity }
+      : fp !== null
+        ? { file_identity: fp.identity }
         : {}),
   }
 }
@@ -61,9 +72,7 @@ export function executeSubmitTask(
   if (resolvePublicRole(actor) !== 'worker' || current.owner !== actor.name) {
     throw new Error(`only task owner @${current.owner ?? 'unassigned'} can submit ${current.id}`)
   }
-  if (parsed.seq !== undefined) {
-    assertEvidencePostExists(board, parsed.seq)
-  }
+  if (parsed.seq !== undefined) assertEvidencePostExists(board, parsed.seq)
   const pinnedEvidence = parsed.evidence.map((ref) => pinEvidenceRef(board, ref))
   const result = board.tasks.recordSubmission(actor.name, {
     ...parsed,
@@ -79,34 +88,14 @@ function assertVerdictEvidenceMatchesSubmission(
 ): void {
   for (const vRef of verdictEvidence) {
     if (vRef.artifact_id === undefined) continue
-    const matching = submissionEvidence.filter((sRef) => sRef.artifact_id === vRef.artifact_id)
-    for (const sRef of matching) {
-      if (
-        sRef.generation_id !== undefined &&
-        vRef.generation_id !== undefined &&
-        sRef.generation_id !== vRef.generation_id
-      ) {
-        throw new Error(
-          `verdict evidence generation_id conflicts with submission for ${vRef.artifact_id}`,
-        )
-      }
-      if (
-        sRef.revision !== undefined &&
-        vRef.revision !== undefined &&
-        sRef.revision !== vRef.revision
-      ) {
-        throw new Error(
-          `verdict evidence revision conflicts with submission for ${vRef.artifact_id}`,
-        )
-      }
-      if (
-        sRef.content_sha256 !== undefined &&
-        vRef.content_sha256 !== undefined &&
-        sRef.content_sha256 !== vRef.content_sha256
-      ) {
-        throw new Error(
-          `verdict evidence content_sha256 conflicts with submission for ${vRef.artifact_id}`,
-        )
+    for (const sRef of submissionEvidence) {
+      if (sRef.artifact_id !== vRef.artifact_id) continue
+      for (const key of ['generation_id', 'revision', 'content_sha256', 'file_identity'] as const) {
+        if (sRef[key] !== undefined && vRef[key] !== undefined && sRef[key] !== vRef[key]) {
+          throw new Error(
+            `verdict evidence ${key} conflicts with submission for ${vRef.artifact_id}`,
+          )
+        }
       }
     }
   }
@@ -131,7 +120,7 @@ export function executeVerdictTask(
     })
     .parse(payload)
   if (!getPublicRoleCapabilities(actor).canVerifyTask) {
-    throw new Error(`${resolvePublicRole(actor)} members cannot issue independent verdicts`)
+    throw new Error(`${resolvePublicRole(actor)} cannot issue verdicts`)
   }
   const current = board.tasks.getTask(parsed.task_id)
   if (current === null) throw new Error(`task ${JSON.stringify(parsed.task_id)} not found`)
@@ -139,12 +128,10 @@ export function executeVerdictTask(
     throw new Error('self-review is forbidden')
   }
   if (current.reviewer_id !== actor.name) {
-    throw new Error(
-      `@${actor.name} is not the assigned verifier for ${current.id} (assigned: @${current.reviewer_id ?? 'none'})`,
-    )
+    throw new Error(`@${actor.name} is not assigned verifier for ${current.id}`)
   }
   if (parsed.decision === 'accepted' && actor.confinement !== 'verified') {
-    throw new Error('cannot record accepted verdict while verifier confinement is unverified')
+    throw new Error('accepted verdict blocked: verifier confinement unverified')
   }
   const duplicate = board.tasks.findDuplicateVerdict(actor.name, parsed)
   if (duplicate !== null) {
@@ -152,23 +139,20 @@ export function executeVerdictTask(
   }
   const submission = board.tasks.getSubmission(parsed.submission_id)
   if (submission === null || submission.task_id !== current.id) {
-    throw new Error(
-      `submission ${JSON.stringify(parsed.submission_id)} not found for task ${current.id}`,
-    )
+    throw new Error(`submission ${parsed.submission_id} not found for ${current.id}`)
   }
+  for (const ref of parsed.evidence) assertVerifiableRef(ref)
   assertVerdictEvidenceMatchesSubmission(submission.evidence, parsed.evidence)
+  let finalEvidence = parsed.evidence
   if (parsed.decision === 'accepted') {
-    if (submission.seq !== undefined) {
-      assertEvidencePostExists(board, submission.seq)
-    }
-    for (const ref of [...submission.evidence, ...parsed.evidence]) {
-      if (ref.seq !== undefined) {
-        assertEvidencePostExists(board, ref.seq)
-      }
+    finalEvidence = parsed.evidence.map((ref) => pinEvidenceRef(board, ref))
+    if (submission.seq !== undefined) assertEvidencePostExists(board, submission.seq)
+    for (const ref of [...submission.evidence, ...finalEvidence]) {
+      if (ref.seq !== undefined) assertEvidencePostExists(board, ref.seq)
       board.verifyStageEvidence(ref)
     }
   }
-  const result = board.tasks.recordVerdict(actor.name, parsed)
+  const result = board.tasks.recordVerdict(actor.name, { ...parsed, evidence: finalEvidence })
   deps.emitStateChanged()
   return { ok: true, ...result }
 }

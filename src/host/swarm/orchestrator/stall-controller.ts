@@ -276,17 +276,13 @@ export class StallController {
     const citedSeqs: number[] = []
     for (const match of text.matchAll(/(?:^|[^\w@#])#(\d+)\b/gu)) {
       const parsedSeq = Number(match[1])
-      if (Number.isSafeInteger(parsedSeq) && parsedSeq > 0) {
-        citedSeqs.push(parsedSeq)
-      }
+      if (Number.isSafeInteger(parsedSeq) && parsedSeq > 0) citedSeqs.push(parsedSeq)
     }
     if (board.posts().length > 0 && citedSeqs.length === 0) {
-      throw new Error('active monitor report must cite at least one existing board post (#seq)')
+      throw new Error('monitor report must cite at least one existing #seq')
     }
     for (const seq of citedSeqs) {
-      if (!board.hasPostSeq(seq)) {
-        throw new Error(`monitor report cites non-existent board post #${String(seq)}`)
-      }
+      if (!board.hasPostSeq(seq)) throw new Error(`unknown #${String(seq)} in monitor report`)
     }
   }
 

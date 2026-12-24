@@ -14,8 +14,8 @@ import type { BoardEventsLog } from './events-log.ts'
 import { nowIso } from './fs-store.ts'
 import type { ArtifactMutationEvent } from './task-verdicts.ts'
 import {
-  computeArtifactContentSha256,
   hasLiveArtifactTarget,
+  inspectArtifactFingerprint,
   isArtifactReleased,
   loadStageManifestFromDisk,
   normalizeLiveArtifact,
@@ -23,6 +23,7 @@ import {
   omitArtifactFlags,
   projectLiveArtifacts,
   reconcileArtifactDiskState,
+  type ArtifactFileFingerprint,
 } from './stage-paths.ts'
 import type { MutableMemberRecord } from './types.ts'
 
@@ -50,6 +51,7 @@ export interface BoardStageStoreOptions {
   readonly workspaceRoot: string
   readonly boardDir?: string
   readonly readOnly?: boolean
+  readonly assertWritable?: () => void
   readonly getHead: () => number
   readonly getMembersMap: () => ReadonlyMap<string, MutableMemberRecord>
   readonly onStage: (snapshot: StageSnapshot) => void
@@ -64,6 +66,7 @@ export class BoardStageStore {
   private readonly workspaceRoot: string
   private readonly boardDir: string | undefined
   private readonly readOnly: boolean
+  private readonly assertWritable: (() => void) | undefined
   private readonly getHead: () => number
   private readonly getMembersMap: () => ReadonlyMap<string, MutableMemberRecord>
   private readonly onStage: (snapshot: StageSnapshot) => void
@@ -71,7 +74,7 @@ export class BoardStageStore {
   private readonly getCheckpoint: (() => Readonly<Record<string, unknown>>) | undefined
   private readonly events: BoardEventsLog | undefined
   private readonly diskBackedArtifactIds = new Set<string>()
-  private readonly artifactContentHashes = new Map<string, string>()
+  private readonly artifactFingerprints = new Map<string, ArtifactFileFingerprint>()
   private artifacts: StageArtifactView[]
   private stageVersion: number
 
@@ -81,6 +84,7 @@ export class BoardStageStore {
     this.workspaceRoot = options.workspaceRoot
     this.boardDir = options.boardDir
     this.readOnly = options.readOnly === true
+    this.assertWritable = options.assertWritable
     this.getHead = options.getHead
     this.getMembersMap = options.getMembersMap
     this.onStage = options.onStage
@@ -109,10 +113,10 @@ export class BoardStageStore {
     }
   }
 
-  private diskHash(item: StageArtifactView): string | null {
+  private diskFingerprint(item: StageArtifactView): ArtifactFileFingerprint | null {
     return item.kind === 'localhost'
       ? null
-      : computeArtifactContentSha256(item, this.workspaceRoot, this.getMembersMap(), this.boardDir)
+      : inspectArtifactFingerprint(item, this.workspaceRoot, this.getMembersMap(), this.boardDir)
   }
 
   private hasTarget(item: StageArtifactView): boolean {
@@ -122,16 +126,16 @@ export class BoardStageStore {
   private syncArtifactDiskHash(item: StageArtifactView): void {
     const hasTarget = item.kind !== 'localhost' && this.hasTarget(item)
     if (hasTarget) this.diskBackedArtifactIds.add(item.id)
-    const hash = hasTarget ? this.diskHash(item) : null
-    if (hash !== null) this.artifactContentHashes.set(item.id, hash)
-    else this.artifactContentHashes.delete(item.id)
+    const fp = hasTarget ? this.diskFingerprint(item) : null
+    if (fp !== null) this.artifactFingerprints.set(item.id, fp)
+    else this.artifactFingerprints.delete(item.id)
   }
 
-  artifactContentSha256(id: string): string | null {
+  artifactFingerprint(id: string): ArtifactFileFingerprint | null {
     const live = this.artifact(id)
     return live === null || live.fileMissing === true || live.workspaceReleased
       ? null
-      : this.diskHash(live)
+      : this.diskFingerprint(live)
   }
 
   verifyEvidence(ref: TaskEvidenceRef): StageArtifactView | null {
@@ -146,27 +150,33 @@ export class BoardStageStore {
       live.kind !== 'localhost' &&
       !this.hasTarget(live)
     ) {
-      throw new Error(`evidence artifact ${id} file missing on disk`)
+      throw new Error(`evidence artifact ${id} file missing`)
     }
     if (
       ref.generation_id !== undefined &&
       live.generationId !== undefined &&
       live.generationId !== ref.generation_id
     ) {
-      throw new Error(
-        `stale evidence generation_id for ${id}: expected ${live.generationId}, got ${ref.generation_id}`,
-      )
+      throw new Error(`stale evidence generation_id for ${id}`)
     }
     if (ref.revision !== undefined && live.revision !== ref.revision) {
-      throw new Error(
-        `stale evidence revision for ${id}: expected ${String(live.revision)}, got ${String(ref.revision)}`,
-      )
+      throw new Error(`stale evidence revision for ${id}`)
     }
-    const expectedHash = ref.content_sha256 ?? this.artifactContentHashes.get(live.id)
-    if (expectedHash !== undefined && live.kind !== 'localhost') {
-      const liveHash = this.diskHash(live)
-      if (liveHash === null) throw new Error(`evidence artifact ${id} file missing on disk`)
-      if (liveHash !== expectedHash) throw new Error(`stale evidence content hash for ${id}`)
+    const cached = this.artifactFingerprints.get(live.id)
+    const expectedHash = ref.content_sha256 ?? cached?.sha256
+    const expectedIdentity = ref.file_identity ?? cached?.identity
+    if (
+      (expectedHash !== undefined || expectedIdentity !== undefined) &&
+      live.kind !== 'localhost'
+    ) {
+      const liveFp = this.diskFingerprint(live)
+      if (liveFp === null) throw new Error(`evidence artifact ${id} file missing`)
+      if (
+        (expectedHash !== undefined && liveFp.sha256 !== expectedHash) ||
+        (expectedIdentity !== undefined && liveFp.identity !== expectedIdentity)
+      ) {
+        throw new Error(`stale evidence file for ${id}`)
+      }
     }
     return live
   }
@@ -204,61 +214,49 @@ export class BoardStageStore {
   }
 
   upsert(input: UpsertStageArtifactInput): UpsertStageArtifactResult {
-    if (this.readOnly) {
-      throw new Error('cannot modify stage artifacts on a read-only board')
-    }
+    if (this.readOnly) throw new Error('read-only board')
     const seq = input.seq ?? this.getHead()
     const updatedAt = input.updatedAt ?? nowIso()
     const source = input.source ?? 'publish'
     const normalizedTitle = normalizeStageTitle(input.title)
     const existingIndex = this.artifacts.findIndex((item) => item.dedupeKey === input.dedupeKey)
-    let saved: StageArtifactView
-
-    if (existingIndex >= 0) {
-      const prev = this.artifacts[existingIndex]!
-      const nextExplicit =
-        input.explicit === true || source === 'publish' || isExplicitStageArtifact(prev)
-      saved = {
-        ...omitArtifactFlags(prev, true),
-        source,
-        member: source === 'publish' ? input.member : prev.member,
-        workspaceMode: input.workspaceMode,
-        target: input.target,
-        title: source === 'publish' && normalizedTitle.length > 0 ? normalizedTitle : prev.title,
-        kind: input.kind,
-        revision: prev.revision + 1,
-        generationId: randomUUID(),
-        seq,
-        updatedAt,
-        workspaceReleased: false,
-        ...(nextExplicit ? { explicit: true } : {}),
-      }
-      this.artifacts = this.artifacts.map((item, idx) => (idx === existingIndex ? saved : item))
-    } else {
-      const id = `art-${randomUUID().slice(0, 8)}`
-      const resolvedSource = source === 'refresh' ? 'discovery' : source
-      const nextExplicit = input.explicit === true || resolvedSource === 'publish'
-      const fallbackTitle = normalizeStageTitle(
-        defaultStageArtifactTitle(input.target, input.kind === 'localhost'),
-      )
-      saved = {
-        id,
-        source: resolvedSource,
-        ...(nextExplicit ? { explicit: true } : {}),
-        dedupeKey: input.dedupeKey,
-        member: input.member,
-        workspaceMode: input.workspaceMode,
-        target: input.target,
-        title: normalizedTitle.length > 0 ? normalizedTitle : fallbackTitle || input.kind,
-        kind: input.kind,
-        revision: 1,
-        generationId: randomUUID(),
-        seq,
-        updatedAt,
-        workspaceReleased: false,
-      }
-      this.artifacts = [...this.artifacts, saved]
+    const prev = existingIndex >= 0 ? this.artifacts[existingIndex]! : undefined
+    const resolvedSource = prev === undefined && source === 'refresh' ? 'discovery' : source
+    const nextExplicit =
+      input.explicit === true ||
+      resolvedSource === 'publish' ||
+      (prev !== undefined && isExplicitStageArtifact(prev))
+    const title =
+      prev !== undefined
+        ? source === 'publish' && normalizedTitle.length > 0
+          ? normalizedTitle
+          : prev.title
+        : normalizedTitle.length > 0
+          ? normalizedTitle
+          : normalizeStageTitle(
+              defaultStageArtifactTitle(input.target, input.kind === 'localhost'),
+            ) || input.kind
+    const saved: StageArtifactView = {
+      ...(prev !== undefined
+        ? omitArtifactFlags(prev, true)
+        : { id: `art-${randomUUID().slice(0, 8)}`, dedupeKey: input.dedupeKey }),
+      source: resolvedSource,
+      member: prev !== undefined && source !== 'publish' ? prev.member : input.member,
+      workspaceMode: input.workspaceMode,
+      target: input.target,
+      title,
+      kind: input.kind,
+      revision: (prev?.revision ?? 0) + 1,
+      generationId: randomUUID(),
+      seq,
+      updatedAt,
+      workspaceReleased: false,
+      ...(nextExplicit ? { explicit: true } : {}),
     }
+    this.artifacts =
+      existingIndex >= 0
+        ? this.artifacts.map((item, idx) => (idx === existingIndex ? saved : item))
+        : [...this.artifacts, saved]
 
     this.syncArtifactDiskHash(saved)
     this.stageVersion += 1
@@ -349,6 +347,7 @@ export class BoardStageStore {
   }
 
   private persist(): void {
+    this.assertWritable?.()
     writeJsonAtomic(this.stageFile, {
       version: 1,
       stageVersion: this.stageVersion,

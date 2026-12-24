@@ -21,18 +21,14 @@ const TASK_EVENT_TYPES = new Set([
 
 function requireNonEmptyTitle(raw: string, label: string): string {
   const trimmed = raw.trim()
-  if (trimmed.length === 0) {
-    throw new Error(`${label} title must not be empty`)
-  }
+  if (trimmed.length === 0) throw new Error(`${label} title empty`)
   return trimmed
 }
 
 function normalizeOptionalMemberId(raw: string | null | undefined, label: string): string | null {
   if (raw == null) return null
   const normalized = raw.trim().replace(/^@/u, '').toLowerCase()
-  if (normalized.length === 0) {
-    throw new Error(`${label} must not be empty`)
-  }
+  if (normalized.length === 0) throw new Error(`${label} empty`)
   return normalized
 }
 
@@ -164,7 +160,7 @@ export function buildUpdatedThreadRecord(
   if (existing === undefined) throw new Error(`thread ${JSON.stringify(input.id)} not found`)
   if (input.expected_revision !== undefined && existing.revision !== input.expected_revision) {
     throw new Error(
-      `revision conflict on thread ${input.id}: expected ${String(input.expected_revision)}, current ${String(existing.revision)}`,
+      `revision conflict on ${input.id}: expected ${String(input.expected_revision)}, current ${String(existing.revision)}`,
     )
   }
   return {

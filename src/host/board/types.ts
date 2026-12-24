@@ -157,6 +157,8 @@ export interface AppendPostInput {
   readonly kind?: BoardPostKind | null
   readonly task_id?: string | null
   readonly thread_id?: string | null
+  readonly beforeCommit?: () => void
+  readonly onCommitted?: (record: BoardPostRecord) => void
 }
 
 export interface AppendPostResult {

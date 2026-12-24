@@ -165,7 +165,7 @@ describe('Ticket 10 graceful member retirement', () => {
       await swarm.executeTool('worker-a', 'swarm', {
         action: 'task',
         task_op: 'submit',
-        payload: JSON.stringify({ task_id: 't1', evidence: [{ label: 'note' }] }),
+        payload: JSON.stringify({ task_id: 't1', evidence: [{ seq: 1, label: 'note' }] }),
       })
       swarm.board.transitionMember('rev-a', {
         type: 'park',

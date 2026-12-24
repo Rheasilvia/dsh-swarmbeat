@@ -18,6 +18,7 @@ import type { BoardLogDiagnostics } from './log.ts'
 import type { MountRecoveryReport } from './recovery.ts'
 import * as snapshots from './snapshots.ts'
 import type { UpsertStageArtifactInput, UpsertStageArtifactResult } from './stage.ts'
+import type { ArtifactFileFingerprint } from './stage-paths.ts'
 import type * as T from './types.ts'
 import { validatePostPreflight } from './validation.ts'
 
@@ -34,6 +35,8 @@ export class Board {
   private readonly emitter = new EventEmitter()
   private readonly mountKey: string
   private readonly parts: MountedBoardParts
+  private closedFlag = false
+  private roundEpochValue = 0
 
   constructor(options: T.BoardOptions) {
     this.emitter.setMaxListeners(0)
@@ -51,6 +54,7 @@ export class Board {
       swarmId: this.swarmId,
       options,
       readOnly,
+      isClosed: () => this.closedFlag,
       emitChange: () => {
         this.emitter.emit('change')
       },
@@ -79,6 +83,15 @@ export class Board {
   }
   get finished(): boolean {
     return this.parts.roster.finished
+  }
+  get isClosed(): boolean {
+    return this.closedFlag
+  }
+  get roundEpoch(): number {
+    return this.roundEpochValue
+  }
+  assertWritable(): void {
+    this.parts.assertWritable()
   }
   get promptSuggestion(): S.SwarmPromptSuggestionView | null {
     return this.parts.roster.promptSuggestion
@@ -141,6 +154,9 @@ export class Board {
   }
   setFinished(finished = true): void {
     const prev = this.parts.roster.finished
+    if (prev !== finished) {
+      this.roundEpochValue += 1
+    }
     this.parts.roster.setFinished(finished)
     if (prev !== finished) {
       recordLifecycleEvent(
@@ -225,59 +241,48 @@ export class Board {
   posts(): readonly S.BoardPostRecord[] {
     return this.parts.log.posts()
   }
-
   decorateMessage(msg: S.BoardPostRecord): S.DecoratedBoardMessage {
     return queries.decorateBoardMessage(this.readView(), msg)
   }
-
   currentRoundStartSeq(): number {
     return findRoundStartSeq(this.parts.log.records)
   }
-
   lookupRequestId(input: T.LookupRequestInput): T.AppendPostResult | null {
-    const { requestIds, receipts } = this.parts
-    return lookupDuplicatePost({ requestIds, receipts, readView: () => this.readView() }, input)
+    const { log, requestIds, receipts } = this.parts
+    return lookupDuplicatePost(
+      { log, requestIds, receipts, readView: () => this.readView(), onPost: this.emitPost },
+      input,
+    )
   }
-
   recordDeliveryOutcome(input: T.RecordDeliveryInput): void {
     this.parts.receipts.recordOutcome({
       ...input,
       roundStartSeq: input.roundStartSeq ?? this.currentRoundStartSeq(),
     })
   }
-
   deliveryDetail(seq: number): S.PostDeliveryDetail {
     return this.parts.receipts.getDetail(seq, this.parts.roster.membersMap)
   }
-
   deliveryDetails(seqs: readonly number[]): Readonly<Record<string, S.PostDeliveryDetail>> {
     const out: Record<string, S.PostDeliveryDetail> = {}
     for (const seq of seqs) out[String(seq)] = this.deliveryDetail(seq)
     return out
   }
-
   recordPostWarnings(seq: number, warnings: readonly string[]): void {
     this.parts.receipts.appendWarnings(seq, warnings)
   }
-
   async append(input: T.AppendPostInput): Promise<T.AppendPostResult> {
-    return appendBoardPostWithParts(this.swarmId, this.parts, input, (decorated) => {
-      this.emitter.emit('post', decorated)
-      this.emitter.emit('change')
-    })
+    return appendBoardPostWithParts(this.swarmId, this.parts, input, this.emitPost)
   }
-
   async postSystem(text: string, channel = 'main'): Promise<T.AppendPostResult> {
     return this.append({ agent: 'system', text, channel, system: true })
   }
-
   visibleTo(
     memberOrName: S.SwarmMemberRecord | string,
     options: { readonly channel?: string | null } = {},
   ): readonly S.DecoratedBoardMessage[] {
     return queries.visibleMessagesForMember(this.readView(), memberOrName, options)
   }
-
   concerns(
     member: S.SwarmMemberRecord | null | undefined,
     msg: S.BoardPostRecord | S.DecoratedBoardMessage | null | undefined,
@@ -285,7 +290,6 @@ export class Board {
   ): boolean {
     return queries.messageConcernsMember(this.readView(), member, msg, options)
   }
-
   read(memberName: string, options: T.ReadBoardOptions = {}): T.ReadBoardResult {
     return queries.readMemberBoard(
       this.readView(),
@@ -295,26 +299,21 @@ export class Board {
       this.parts.receipts,
     )
   }
-
   lastPostOf(name: string): S.BoardPostRecord | null {
     return this.parts.log.lastPostOf(name)
   }
-
   hasPostSeq(seq: number): boolean {
     return this.parts.log.posts().some((post) => post.seq === seq)
   }
-
   status(): S.SwarmStatusSnapshot {
     return snapshots.buildStatusSnapshot(this.readView())
   }
-
   statusMarkdown(
     status: S.SwarmStatusSnapshot = this.status(),
     options: { readonly channels?: boolean } = {},
   ): string {
     return snapshots.formatBoardStatus(this.readView(), status, options.channels !== false)
   }
-
   formatMonitorStatus(
     status: S.SwarmStatusSnapshot = this.status(),
     options: { readonly channels?: boolean } = {},
@@ -362,8 +361,8 @@ export class Board {
   verifyStageEvidence(ref: S.TaskEvidenceRef): S.StageArtifactView | null {
     return this.parts.stageStore.verifyEvidence(ref)
   }
-  stageArtifactContentSha256(id: string): string | null {
-    return this.parts.stageStore.artifactContentSha256(id)
+  stageArtifactFingerprint(id: string): ArtifactFileFingerprint | null {
+    return this.parts.stageStore.artifactFingerprint(id)
   }
   stageSnapshot(): S.StageSnapshot {
     return this.parts.stageStore.snapshot()
@@ -382,12 +381,18 @@ export class Board {
   }
 
   close(): void {
+    this.closedFlag = true
+    this.roundEpochValue += 1
     fsStore.releaseMountedBoard(this.mountKey, this)
     this.parts.writerLease?.release()
     this.emitter.emit('close')
     this.emitter.removeAllListeners()
   }
 
+  private readonly emitPost = (decorated: S.DecoratedBoardMessage): void => {
+    this.emitter.emit('post', decorated)
+    this.emitter.emit('change')
+  }
   private readView(): T.BoardReadView {
     return buildBoardReadView(this.swarmId, this.parts)
   }

@@ -116,20 +116,33 @@ export function hasLiveArtifactTarget(
   return roots.length > 0 && hasRegularArtifactFile(item.target, roots, boardDir)
 }
 
-export function computeArtifactContentSha256(
+export interface ArtifactFileFingerprint {
+  readonly sha256: string
+  readonly identity: string
+}
+
+export function inspectArtifactFingerprint(
   item: StageArtifactView,
   workspaceRoot: string,
   membersMap: ReadonlyMap<string, MutableMemberRecord>,
   boardDir: string | undefined,
-): string | null {
+): ArtifactFileFingerprint | null {
   if (item.kind === 'localhost') return null
   for (const root of liveArtifactRoots(item, workspaceRoot, membersMap)) {
-    const excludeDirs = excludeDirsForRoot(root, boardDir)
-    if (inspectWorkspaceFile(root, item.target, { excludeDirs }).kind !== 'file') continue
+    if (
+      inspectWorkspaceFile(root, item.target, {
+        excludeDirs: excludeDirsForRoot(root, boardDir),
+      }).kind !== 'file'
+    ) {
+      continue
+    }
     try {
-      return createHash('sha256')
-        .update(readFileSync(resolve(root, item.target)))
-        .digest('hex')
+      const p = resolve(root, item.target)
+      const s = statSync(p, { bigint: true })
+      return {
+        sha256: createHash('sha256').update(readFileSync(p)).digest('hex'),
+        identity: `${String(s.dev)}:${String(s.ino)}:${String(s.birthtimeNs)}`,
+      }
     } catch {
       return null
     }

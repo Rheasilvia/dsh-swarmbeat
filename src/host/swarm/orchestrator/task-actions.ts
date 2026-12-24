@@ -29,7 +29,7 @@ function mergeTaskPayload(raw: string | undefined, input: SwarmTaskArgs): Record
   if (raw !== undefined && raw.trim().length > 0) {
     const parsed: unknown = JSON.parse(raw)
     if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-      throw new Error('task payload must be a JSON object')
+      throw new Error('task payload must be JSON object')
     }
     base = { ...(parsed as Record<string, unknown>) }
   }
@@ -38,9 +38,7 @@ function mergeTaskPayload(raw: string | undefined, input: SwarmTaskArgs): Record
     if (top === undefined) continue
     const inPayload = base[key]
     if (inPayload !== undefined && inPayload !== top) {
-      throw new Error(
-        `conflicting ${key}: top-level ${JSON.stringify(top)} vs payload ${JSON.stringify(inPayload)}`,
-      )
+      throw new Error(`conflicting ${key}`)
     }
     base[key] = top
   }
@@ -49,7 +47,7 @@ function mergeTaskPayload(raw: string | undefined, input: SwarmTaskArgs): Record
 
 function requireCoordinator(actor: SwarmMemberRecord, op: string): void {
   if (resolvePublicRole(actor) !== 'coordinator') {
-    throw new Error(`only the coordinator can execute task op "${op}"`)
+    throw new Error(`coordinator required for task op "${op}"`)
   }
 }
 
@@ -57,7 +55,7 @@ function requireTaskMember(board: Board, rawName: string): SwarmMemberRecord {
   const name = rawName.trim().replace(/^@/u, '').toLowerCase()
   const member = board.member(name)
   if (member === null || member.killed || member.retired === true) {
-    throw new Error(`member ${JSON.stringify(name)} is not an active swarm member`)
+    throw new Error(`member ${JSON.stringify(name)} not active`)
   }
   return member
 }
@@ -70,10 +68,10 @@ function resolveReviewerName(
   if (rawName == null) return null
   const rev = requireTaskMember(board, rawName)
   if (!getPublicRoleCapabilities(rev).canVerifyTask) {
-    throw new Error(`@${rev.name} does not hold verifier duty`)
+    throw new Error(`@${rev.name} lacks verifier duty`)
   }
   if (ownerName !== null && ownerName.toLowerCase() === rev.name) {
-    throw new Error('reviewer must be separate from task owner')
+    throw new Error('reviewer must differ from owner')
   }
   return rev.name
 }
@@ -244,19 +242,17 @@ export async function executeTaskAction(
       return runTaskSerialized(board, parsed.task_id, async () => {
         const current = board.tasks.getTask(parsed.task_id)
         if (current === null) throw new Error(`task ${JSON.stringify(parsed.task_id)} not found`)
-        if (actorRole === 'verifier') {
-          throw new Error('verifier members cannot update task execution fields')
-        }
+        if (actorRole === 'verifier') throw new Error('verifier cannot update task')
         if (actorRole === 'worker' && current.owner !== actor.name) {
           throw new Error(
-            `only task owner @${current.owner ?? 'unassigned'} or coordinator can update ${current.id}`,
+            `only owner @${current.owner ?? 'none'} or coordinator can update ${current.id}`,
           )
         }
         if (
           actorRole !== 'coordinator' &&
           (parsed.review_policy !== undefined || parsed.acceptance !== undefined)
         ) {
-          throw new Error('only the coordinator can change acceptance criteria or review_policy')
+          throw new Error('only coordinator can change acceptance or review_policy')
         }
         return commit({ task: board.tasks.updateTask(actor.name, parsed) })
       })
@@ -265,7 +261,10 @@ export async function executeTaskAction(
     case 'verdict': {
       const taskId = typeof payload['task_id'] === 'string' ? payload['task_id'] : ''
       const fn = op === 'submit' ? executeSubmitTask : executeVerdictTask
-      return runTaskSerialized(board, taskId, async () => fn(deps, actor, payload))
+      return runTaskSerialized(board, taskId, async () => {
+        const liveActor = requireTaskMember(board, actor.name)
+        return fn(deps, liveActor, payload)
+      })
     }
     default:
       throw new Error(`unknown task op ${JSON.stringify(op)}`)

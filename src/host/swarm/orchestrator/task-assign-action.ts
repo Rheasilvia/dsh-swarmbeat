@@ -11,18 +11,31 @@ import type { TaskActionResult } from './task-actions.ts'
 
 const taskQueues = new WeakMap<Board, Map<string, Promise<void>>>()
 
+export function assertTaskMutationActive(board: Board, startEpoch: number): void {
+  if (board.isClosed) throw new Error('board is closed')
+  if (board.finished) throw new Error('swarm is finished')
+  if (board.roundEpoch !== startEpoch) throw new Error('swarm round changed')
+  board.assertWritable()
+}
+
 export async function runTaskSerialized<T>(
   board: Board,
   taskKey: string,
-  work: () => Promise<T>,
+  work: (assertActive: () => void) => Promise<T>,
 ): Promise<T> {
+  const startEpoch = board.roundEpoch
+  const assertActive = () => assertTaskMutationActive(board, startEpoch)
   let map = taskQueues.get(board)
   if (map === undefined) {
     map = new Map()
     taskQueues.set(board, map)
   }
   const prev = map.get(taskKey) ?? Promise.resolve()
-  const run = prev.then(work, work)
+  const exec = () => {
+    assertActive()
+    return work(assertActive)
+  }
+  const run = prev.then(exec, exec)
   const tail = run.then(
     () => undefined,
     () => undefined,
@@ -62,122 +75,139 @@ export async function executeAssignTask(
     })
     .parse(payload)
 
-  return runTaskSerialized(board, parsed.task_id, async () => {
-    const owner = requireTaskMember(board, parsed.owner)
-    if (deps.isRetiring?.(owner.name)) {
-      throw new Error(`member @${owner.name} is currently retiring and cannot accept new tasks`)
-    }
-    if (!getPublicRoleCapabilities(owner).canOwnTask) {
-      throw new Error(`${resolvePublicRole(owner)} @${owner.name} cannot own implementation tasks`)
-    }
-    const current = board.tasks.getTask(parsed.task_id)
-    if (current === null) throw new Error(`task ${JSON.stringify(parsed.task_id)} not found`)
-    if (current.reviewer_id !== null && current.reviewer_id === owner.name) {
-      throw new Error('task owner cannot match its assigned verifier')
-    }
-    const requestHash =
-      parsed.request_id !== undefined
-        ? hashAssignRequest(current.id, owner.name, parsed.brief)
-        : undefined
-    if (parsed.request_id !== undefined && requestHash !== undefined) {
-      const prior = board.tasks.lookupAssignRequest(actor.name, parsed.request_id)
-      if (prior !== null) {
-        if (prior.request_hash !== requestHash) {
-          throw new Error(`assign request_id ${JSON.stringify(parsed.request_id)} conflict`)
-        }
-        if (
-          current.owner === prior.owner &&
-          current.assignment_version === prior.assignment_version
-        ) {
-          return {
-            ok: true as const,
-            task: current,
-            ...(prior.brief_seq !== null ? { brief_seq: prior.brief_seq } : {}),
-            duplicate: true as const,
+  return runTaskSerialized(board, parsed.task_id, async (assertActive) => {
+    const validate = () => {
+      assertActive()
+      const owner = requireTaskMember(board, parsed.owner)
+      if (deps.isRetiring?.(owner.name)) {
+        throw new Error(`@${owner.name} is retiring`)
+      }
+      if (!getPublicRoleCapabilities(owner).canOwnTask) {
+        throw new Error(`${resolvePublicRole(owner)} @${owner.name} cannot own tasks`)
+      }
+      const current = board.tasks.getTask(parsed.task_id)
+      if (current === null) throw new Error(`task ${JSON.stringify(parsed.task_id)} not found`)
+      if (current.reviewer_id !== null && current.reviewer_id === owner.name) {
+        throw new Error('owner cannot match verifier')
+      }
+      const requestHash =
+        parsed.request_id !== undefined
+          ? hashAssignRequest(current.id, owner.name, parsed.brief)
+          : undefined
+      if (parsed.request_id !== undefined && requestHash !== undefined) {
+        const prior = board.tasks.lookupAssignRequest(actor.name, parsed.request_id)
+        if (prior !== null) {
+          if (prior.request_hash !== requestHash) {
+            throw new Error(`assign request_id ${JSON.stringify(parsed.request_id)} conflict`)
           }
+          if (
+            current.owner === prior.owner &&
+            current.assignment_version === prior.assignment_version
+          ) {
+            return {
+              kind: 'duplicate' as const,
+              result: {
+                ok: true as const,
+                task: current,
+                ...(prior.brief_seq !== null ? { brief_seq: prior.brief_seq } : {}),
+                duplicate: true as const,
+              },
+            }
+          }
+          throw new Error(`stale assign request_id ${JSON.stringify(parsed.request_id)}`)
         }
+      }
+      if (parsed.expected_revision !== undefined && current.revision !== parsed.expected_revision) {
         throw new Error(
-          `stale assign request_id ${JSON.stringify(parsed.request_id)}: task ${current.id} was already reassigned to @${current.owner ?? 'unassigned'}`,
+          `revision conflict on ${current.id}: expected ${String(parsed.expected_revision)}, current ${String(current.revision)}`,
         )
       }
-    }
-    if (parsed.expected_revision !== undefined && current.revision !== parsed.expected_revision) {
-      throw new Error(
-        `revision conflict on task ${current.id}: expected ${String(parsed.expected_revision)}, current ${String(current.revision)}`,
-      )
-    }
-    const nextState =
-      current.state === 'todo' || current.state === 'done' ? 'in_progress' : current.state
-    if (
-      nextState !== current.state &&
-      !ALLOWED_TASK_TRANSITIONS[current.state].includes(nextState)
-    ) {
-      throw new Error(`invalid task state transition: ${current.state} -> ${nextState}`)
-    }
-    if (parsed.brief !== undefined) {
-      if (board.finished) {
-        throw new Error('the swarm is finished; reopen it with /swarmit before using swarm tools')
+      const nextState =
+        current.state === 'todo' || current.state === 'done' ? 'in_progress' : current.state
+      if (
+        nextState !== current.state &&
+        !ALLOWED_TASK_TRANSITIONS[current.state].includes(nextState)
+      ) {
+        throw new Error(`invalid transition: ${current.state} -> ${nextState}`)
       }
-      const dupPost =
-        parsed.request_id !== undefined
-          ? board.lookupRequestId({
-              agent: actor.name,
-              text: `@${owner.name} ${parsed.brief}`,
-              kind: 'brief',
-              task_id: current.id,
-              thread_id: current.thread_id,
+      return { kind: 'ready' as const, owner, current, nextState, requestHash }
+    }
+
+    const firstCheck = validate()
+    if (firstCheck.kind === 'duplicate') return firstCheck.result
+    const { owner, current, nextState, requestHash } = firstCheck
+
+    const commitAssignment = (briefSeq: number | null) =>
+      board.tasks.recordTaskAssignment(
+        actor.name,
+        {
+          task_id: current.id,
+          ...(parsed.expected_revision !== undefined
+            ? { expected_revision: parsed.expected_revision }
+            : {}),
+          owner: owner.name,
+          state: nextState,
+          brief_seq: briefSeq,
+          ...(briefSeq !== null ? { ref_seq: briefSeq } : {}),
+          bump_assignment: true,
+        },
+        parsed.request_id !== undefined && requestHash !== undefined
+          ? {
               request_id: parsed.request_id,
-            })
-          : null
+              request_hash: requestHash,
+              owner: owner.name,
+              brief_seq: briefSeq,
+            }
+          : undefined,
+      )
+
+    if (parsed.brief !== undefined) {
+      const briefText = `@${owner.name} ${parsed.brief}`
+      const postReq = {
+        agent: actor.name,
+        text: briefText,
+        kind: 'brief' as const,
+        task_id: current.id,
+        thread_id: current.thread_id,
+        ...(parsed.request_id !== undefined ? { request_id: parsed.request_id } : {}),
+      }
+      const dupPost = parsed.request_id !== undefined ? board.lookupRequestId(postReq) : null
       if (
         dupPost !== null &&
         current.brief_seq !== null &&
         current.brief_seq > dupPost.seq &&
         current.owner !== owner.name
       ) {
-        throw new Error(
-          `stale assign request_id ${JSON.stringify(parsed.request_id)}: task ${current.id} was already reassigned`,
-        )
+        throw new Error(`stale assign request_id ${JSON.stringify(parsed.request_id)}`)
       }
-      if (dupPost === null) {
-        board.validatePost({ agent: actor.name, text: `@${owner.name} ${parsed.brief}` })
-      }
-    }
-    let briefSeq = current.brief_seq
-    if (parsed.brief !== undefined) {
+      if (dupPost === null) board.validatePost({ agent: actor.name, text: briefText })
+      let committedTask: ReturnType<typeof commitAssignment> | undefined
       const posted = await board.append({
-        agent: actor.name,
-        text: `@${owner.name} ${parsed.brief}`,
-        kind: 'brief',
-        task_id: current.id,
-        thread_id: current.thread_id,
-        ...(parsed.request_id !== undefined ? { request_id: parsed.request_id } : {}),
-      })
-      briefSeq = posted.seq
-    }
-    const task = board.tasks.recordTaskAssignment(
-      actor.name,
-      {
-        task_id: current.id,
-        ...(parsed.expected_revision !== undefined
-          ? { expected_revision: parsed.expected_revision }
-          : {}),
-        owner: owner.name,
-        state: nextState,
-        brief_seq: briefSeq,
-        ...(briefSeq !== null ? { ref_seq: briefSeq } : {}),
-        bump_assignment: true,
-      },
-      parsed.request_id !== undefined && requestHash !== undefined
-        ? {
-            request_id: parsed.request_id,
-            request_hash: requestHash,
-            owner: owner.name,
-            brief_seq: briefSeq,
+        ...postReq,
+        beforeCommit: () => {
+          if (validate().kind === 'duplicate') {
+            throw new Error(`assign request_id ${JSON.stringify(parsed.request_id)} conflict`)
           }
-        : undefined,
-    )
+        },
+        onCommitted: (rec) => {
+          committedTask = commitAssignment(rec.seq)
+        },
+      })
+      if (committedTask === undefined) {
+        const recheck = validate()
+        if (recheck.kind === 'duplicate') return recheck.result
+        committedTask = commitAssignment(posted.seq)
+      }
+      deps.emitStateChanged()
+      return { ok: true as const, task: committedTask, brief_seq: posted.seq }
+    }
+
+    const task = commitAssignment(current.brief_seq)
     deps.emitStateChanged()
-    return { ok: true as const, task, ...(briefSeq !== null ? { brief_seq: briefSeq } : {}) }
+    return {
+      ok: true as const,
+      task,
+      ...(current.brief_seq !== null ? { brief_seq: current.brief_seq } : {}),
+    }
   })
 }

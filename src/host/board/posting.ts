@@ -38,7 +38,7 @@ export interface PostExecutionDeps {
 }
 
 export function lookupDuplicatePost(
-  deps: Pick<PostExecutionDeps, 'requestIds' | 'receipts' | 'readView'>,
+  deps: Pick<PostExecutionDeps, 'log' | 'requestIds' | 'receipts' | 'readView' | 'onPost'>,
   input: {
     readonly agent: string
     readonly request_id?: string | null
@@ -50,13 +50,18 @@ export function lookupDuplicatePost(
     readonly thread_id?: string | null
   },
 ): AppendPostResult | null {
+  deps.log.syncCommittedFloor()
   const fp = resolveRequestFingerprint(input)
   if (fp === null) return null
   const existing = deps.requestIds.lookup(input.agent, fp.requestId, fp.requestHash)
   if (existing === null) return null
+  const decorated = queries.decorateBoardMessage(deps.readView(), existing.record)
+  if (deps.log.pendingBroadcasts.delete(existing.seq)) {
+    deps.onPost(decorated)
+  }
   return {
     seq: existing.seq,
-    message: queries.decorateBoardMessage(deps.readView(), existing.record),
+    message: decorated,
     warnings: deps.receipts.getWarnings(existing.seq),
     duplicate: true,
   }
@@ -67,20 +72,11 @@ export async function executeAppendPost(
   input: AppendPostInput,
 ): Promise<AppendPostResult> {
   return deps.log.runSerialized(() => {
+    const dup = lookupDuplicatePost(deps, input)
+    if (dup !== null) return dup
     const fp = resolveRequestFingerprint(input)
-    if (fp !== null) {
-      const existing = deps.requestIds.lookup(input.agent, fp.requestId, fp.requestHash)
-      if (existing !== null) {
-        return {
-          seq: existing.seq,
-          message: queries.decorateBoardMessage(deps.readView(), existing.record),
-          warnings: deps.receipts.getWarnings(existing.seq),
-          duplicate: true,
-        }
-      }
-    }
     if (!input.system && deps.isFinished()) {
-      throw new Error('the swarm is finished; reopen it with /swarmit before using swarm tools')
+      throw new Error('swarm is finished; reopen with /swarmit first')
     }
     const prepared = prepareBoardPost(deps.membersMap, deps.channelsMap, deps.homeChannelOf, input)
     if (!input.system && deps.log.diagnostics().channelHistoryUncertain) {
@@ -93,15 +89,16 @@ export async function executeAppendPost(
           input.channel.trim().length > 0 &&
           input.channel.trim().toLowerCase() !== 'main')
       ) {
-        failUncertain('channel history uncertain; non-main channel posts are blocked')
+        failUncertain('channel history uncertain; non-main blocked')
       }
-      const parsedMentions = parseMentions(prepared.text, {
-        roster: [...deps.membersMap.keys()],
-        channels: deps.channelsMap.keys(),
-        acceptUnknownChannels: true,
-      })
-      if (parsedMentions.channels.length > 0) {
-        failUncertain('channel history uncertain; @#channel routing is blocked')
+      if (
+        parseMentions(prepared.text, {
+          roster: [...deps.membersMap.keys()],
+          channels: deps.channelsMap.keys(),
+          acceptUnknownChannels: true,
+        }).channels.length > 0
+      ) {
+        failUncertain('channel history uncertain; @#channel blocked')
       }
     }
     if (!input.system && deps.tasks !== undefined) {
@@ -123,27 +120,36 @@ export async function executeAppendPost(
     }
     const limitDecision = deps.rateLimiter.allow()
     if (!limitDecision.allowed) throw limitDecision.error
-    const record = deps.log.appendPost({
-      agent: prepared.agent,
-      text: prepared.text,
-      channel: prepared.channel,
-      ...(fp !== null ? { request_id: fp.requestId, request_hash: fp.requestHash } : {}),
-      ...(input.kind != null ? { kind: input.kind } : {}),
-      ...(input.task_id != null ? { task_id: input.task_id } : {}),
-      ...(input.thread_id != null ? { thread_id: input.thread_id } : {}),
-    })
-    if (fp !== null) deps.requestIds.record(record.agent, fp.requestId, fp.requestHash, record)
-    const initialDecorated = queries.decorateBoardMessage(deps.readView(), record)
-    recordInitialPostTargets(
-      deps.receipts,
-      deps.membersMap,
-      deps.channelsMap,
-      deps.isFinished(),
-      findRoundStartSeq(deps.log.records),
-      record,
-      initialDecorated,
-      prepared.warnings,
+    input.beforeCommit?.()
+    const record = deps.log.appendPost(
+      {
+        agent: prepared.agent,
+        text: prepared.text,
+        channel: prepared.channel,
+        ...(fp !== null ? { request_id: fp.requestId, request_hash: fp.requestHash } : {}),
+        ...(input.kind != null ? { kind: input.kind } : {}),
+        ...(input.task_id != null ? { task_id: input.task_id } : {}),
+        ...(input.thread_id != null ? { thread_id: input.thread_id } : {}),
+      },
+      (durableRecord) => {
+        if (fp !== null) {
+          deps.requestIds.record(durableRecord.agent, fp.requestId, fp.requestHash, durableRecord)
+        }
+        recordInitialPostTargets(
+          deps.receipts,
+          deps.membersMap,
+          deps.channelsMap,
+          deps.isFinished(),
+          findRoundStartSeq(deps.log.records),
+          durableRecord,
+          queries.decorateBoardMessage(deps.readView(), durableRecord),
+          prepared.warnings,
+        )
+        deps.log.pendingBroadcasts.add(durableRecord.seq)
+      },
     )
+    deps.log.pendingBroadcasts.delete(record.seq)
+    input.onCommitted?.(record)
     const decorated = queries.decorateBoardMessage(deps.readView(), record)
     deps.onPost(decorated)
     return { seq: record.seq, message: decorated, warnings: prepared.warnings }

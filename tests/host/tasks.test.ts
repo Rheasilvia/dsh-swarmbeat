@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -448,10 +448,330 @@ describe('Ticket 07 structured tasks, events log, and reviewer assignment', () =
       try {
         expect(reloaded.tasksSnapshot().tasks.find((t) => t.id === 't1')?.owner).toBe(nextOwner)
       } finally {
-        reloaded.close()
+        reopenedCheck(reloaded)
       }
     } finally {
       swarm.close()
     }
   })
+
+  it('prevents queued writes from a closed instance from overwriting a new owner or duplicating event_seq (C16)', async () => {
+    const { root, dir, swarm } = makeHarness('swarmbeat-c16-')
+    let nextOwner: SwarmOrchestrator | undefined
+    try {
+      await callTask(swarm, 'coordinator', 'create_thread', { id: 'th', title: 'Core' })
+      await callTask(swarm, 'coordinator', 'create', {
+        id: 't1',
+        thread_id: 'th',
+        title: 'Initial',
+      })
+
+      const queuedWrite = callTask(swarm, 'coordinator', 'update', {
+        task_id: 't1',
+        title: 'stale queued write',
+      })
+      swarm.close()
+
+      nextOwner = new SwarmOrchestrator({
+        dir,
+        swarmId: 'tasks-test',
+        workspaceRoot: root,
+        maxLiveWorkers: 8,
+        adapter: new ScriptedSwarmAdapter({
+          swarmDir: dir,
+          workspaceRoot: root,
+          models: ['mock-fast'],
+        }),
+      })
+      await callTask(nextOwner, 'coordinator', 'update', {
+        task_id: 't1',
+        title: 'new owner write',
+      })
+
+      await expect(queuedWrite).rejects.toThrow(/closed|lock|stale|writable/i)
+      expect(nextOwner.board.tasks.getTask('t1')?.title).toBe('new owner write')
+      const diskTasks = JSON.parse(readFileSync(join(dir, 'tasks.json'), 'utf8')) as {
+        tasks: Array<{ id: string; title: string }>
+      }
+      expect(diskTasks.tasks.find((t) => t.id === 't1')?.title).toBe('new owner write')
+
+      const eventSeqs = readFileSync(join(dir, 'events.jsonl'), 'utf8')
+        .trim()
+        .split('\n')
+        .map((line) => (JSON.parse(line) as { event_seq: number }).event_seq)
+      expect(new Set(eventSeqs).size).toBe(eventSeqs.length)
+      nextOwner.close()
+      nextOwner = undefined
+
+      const reloaded = new Board({ dir, swarmId: 'tasks-test', readOnly: true })
+      try {
+        expect(reloaded.tasks.getTask('t1')?.title).toBe('new owner write')
+      } finally {
+        reloaded.close()
+      }
+    } finally {
+      nextOwner?.close()
+      swarm.close()
+    }
+  })
+
+  it('aborts queued task mutations once finished and invalidates stale-round callbacks after reopen (C13)', async () => {
+    const { swarm } = makeHarness('swarmbeat-c13-')
+    try {
+      await callTask(swarm, 'coordinator', 'create_thread', { id: 'th', title: 'Core' })
+      await callTask(swarm, 'coordinator', 'create', {
+        id: 't1',
+        thread_id: 'th',
+        title: 'Before finish',
+      })
+
+      const queuedBeforeFinish = callTask(swarm, 'coordinator', 'update', {
+        task_id: 't1',
+        title: 'Should fail after finish',
+      })
+      swarm.board.setFinished(true)
+      await expect(queuedBeforeFinish).rejects.toThrow(/finished|reopen|closed/i)
+      expect(swarm.board.tasks.getTask('t1')?.revision).toBe(1)
+
+      swarm.board.setFinished(false)
+      const first = callTask(swarm, 'coordinator', 'update', {
+        task_id: 't1',
+        title: 'Round 2 legitimate write',
+      })
+      const staleAcrossReopen = callTask(swarm, 'coordinator', 'update', {
+        task_id: 't1',
+        title: 'Stale across reopen',
+      })
+      swarm.board.setFinished(true)
+      swarm.board.setFinished(false)
+      await Promise.allSettled([first, staleAcrossReopen])
+      await expect(staleAcrossReopen).rejects.toThrow(/finished|reopen|stale|round|closed/i)
+
+      const freshRound = (await callTask(swarm, 'coordinator', 'update', {
+        task_id: 't1',
+        title: 'Fresh round 3 write',
+      })) as { task: { title: string } }
+      expect(freshRound.task.title).toBe('Fresh round 3 write')
+    } finally {
+      swarm.close()
+    }
+  })
+
+  it('produces zero late task_updated events after real coordinator [done] finish (C17)', async () => {
+    const { dir, swarm } = makeHarness('swarmbeat-c17-')
+    try {
+      await swarm.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'author',
+        role: 'worker',
+        brief: 'Author worker',
+      })
+      swarm.onTurnStart('coordinator')
+      await callTask(swarm, 'coordinator', 'create_thread', { id: 'th', title: 'Core' })
+      await callTask(swarm, 'coordinator', 'create', {
+        id: 't1',
+        thread_id: 'th',
+        title: 'Initial',
+      })
+
+      const updates = Array.from({ length: 8 }, (_, idx) =>
+        callTask(swarm, 'coordinator', 'update', {
+          task_id: 't1',
+          title: `Update ${idx + 1}`,
+        }),
+      )
+      const finish = swarm.executeTool('coordinator', 'post_message', {
+        text: '[done] All work wrapped up',
+      })
+
+      const settled = await Promise.allSettled([...updates, finish])
+      expect(settled[settled.length - 1]?.status).toBe('fulfilled')
+      expect(swarm.board.finished).toBe(true)
+
+      const events = readFileSync(join(dir, 'events.jsonl'), 'utf8')
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line) as { type: string; event_seq: number })
+      const finishedIndex = events.findIndex((event) => event.type === 'swarm_finished')
+      expect(finishedIndex).toBeGreaterThanOrEqual(0)
+      const lateTaskUpdates = events
+        .slice(finishedIndex + 1)
+        .filter((event) => event.type === 'task_updated')
+      expect(lateTaskUpdates).toEqual([])
+    } finally {
+      swarm.close()
+    }
+  })
+
+  it('prevents leaked Brief posts when Stage republication races task assign (C04)', async () => {
+    const { root, swarm } = makeHarness('swarmbeat-c04-')
+    try {
+      await swarm.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'author',
+        role: 'worker',
+        brief: 'Author worker',
+      })
+      await swarm.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'beta',
+        role: 'worker',
+        brief: 'Beta worker',
+      })
+      await swarm.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'rev',
+        role: 'verifier',
+        brief: 'Verifier',
+      })
+      swarm.board.updateMemberMetadata('rev', { confinement: 'verified' })
+      await callTask(swarm, 'coordinator', 'create_thread', { id: 'th', title: 'Core' })
+      await callTask(swarm, 'coordinator', 'create', {
+        id: 't1',
+        thread_id: 'th',
+        title: 'Parser',
+        owner: 'author',
+        reviewer_id: 'rev',
+        review_policy: 'independent',
+      })
+      const filePath = join(root, 'artifact.md')
+      writeFileSync(filePath, 'v1', 'utf8')
+      const art1 = swarm.board.upsertStageArtifact({
+        member: 'author',
+        workspaceMode: 'inherit',
+        dedupeKey: 'art:c04',
+        target: 'artifact.md',
+        kind: 'markdown',
+      }).artifact
+      const sub = (await callTask(swarm, 'author', 'submit', {
+        task_id: 't1',
+        evidence: [
+          { artifact_id: art1.id, generation_id: art1.generationId, revision: art1.revision },
+        ],
+      })) as { submission: { id: string }; task: { revision: number; assignment_version: number } }
+      await callTask(swarm, 'rev', 'verdict', {
+        task_id: 't1',
+        submission_id: sub.submission.id,
+        expected_revision: sub.task.revision,
+        assignment_version: sub.task.assignment_version,
+        decision: 'accepted',
+        reason: 'verified v1',
+      })
+      const doneRevision = swarm.board.tasks.getTask('t1')!.revision
+
+      writeFileSync(filePath, 'v2', 'utf8')
+      const [stageRes, assignRes] = await Promise.allSettled([
+        swarm.executeTool('author', 'stage_artifact', { path: 'artifact.md', title: 'Art v2' }),
+        callTask(swarm, 'coordinator', 'assign', {
+          task_id: 't1',
+          owner: 'beta',
+          brief: 'Race brief to beta',
+          expected_revision: doneRevision,
+        }),
+      ])
+      expect(stageRes.status).toBe('fulfilled')
+      const betaBriefs = swarm.board
+        .posts()
+        .filter((post) => post.text.includes('Race brief to beta'))
+      if (assignRes.status === 'rejected') {
+        expect(betaBriefs).toHaveLength(0)
+        expect(swarm.board.tasks.getTask('t1')?.owner).toBe('author')
+      } else {
+        expect(betaBriefs).toHaveLength(1)
+        expect(swarm.board.tasks.getTask('t1')?.owner).toBe('beta')
+      }
+
+      const cleanAssign = (await callTask(swarm, 'coordinator', 'assign', {
+        task_id: 't1',
+        owner: 'beta',
+        brief: 'Clean assign brief',
+        expected_revision: swarm.board.tasks.getTask('t1')!.revision,
+      })) as { task: { owner: string }; brief_seq: number }
+      expect(cleanAssign.task.owner).toBe('beta')
+      expect(cleanAssign.brief_seq).toBeGreaterThan(0)
+    } finally {
+      swarm.close()
+    }
+  })
+
+  it('blocks direct worker resubmit on already-done tasks until coordinator reopens them (C05)', async () => {
+    const { swarm } = makeHarness('swarmbeat-c05-')
+    try {
+      await swarm.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'author',
+        role: 'worker',
+        brief: 'Author worker',
+      })
+      await swarm.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'rev',
+        role: 'verifier',
+        brief: 'Verifier',
+      })
+      swarm.board.updateMemberMetadata('rev', { confinement: 'verified' })
+      await callTask(swarm, 'coordinator', 'create_thread', { id: 'th', title: 'Core' })
+      await callTask(swarm, 'coordinator', 'create', {
+        id: 't1',
+        thread_id: 'th',
+        title: 'Parser',
+        owner: 'author',
+        reviewer_id: 'rev',
+        review_policy: 'independent',
+      })
+      const post = await swarm.board.append({ agent: 'author', text: 'evidence post' })
+      const sub1 = (await callTask(swarm, 'author', 'submit', {
+        task_id: 't1',
+        evidence: [{ seq: post.seq }],
+      })) as { submission: { id: string }; task: { revision: number; assignment_version: number } }
+      await callTask(swarm, 'rev', 'verdict', {
+        task_id: 't1',
+        submission_id: sub1.submission.id,
+        expected_revision: sub1.task.revision,
+        assignment_version: sub1.task.assignment_version,
+        decision: 'accepted',
+        reason: 'verified',
+      })
+
+      await expect(
+        callTask(swarm, 'author', 'submit', {
+          task_id: 't1',
+          evidence: [{ seq: post.seq }],
+        }),
+      ).rejects.toThrow(/done|reopen/i)
+      const stillDone = swarm.board.tasks.getTask('t1')!
+      expect(stillDone.state).toBe('done')
+      expect(stillDone.accepted_submission_id).toBe(sub1.submission.id)
+
+      await callTask(swarm, 'coordinator', 'update', {
+        task_id: 't1',
+        expected_revision: stillDone.revision,
+        state: 'in_progress',
+      })
+      const reopenedTask = swarm.board.tasks.getTask('t1')!
+      expect(reopenedTask.state).toBe('in_progress')
+      expect(reopenedTask.accepted_submission_id).toBeNull()
+
+      const sub2 = (await callTask(swarm, 'author', 'submit', {
+        task_id: 't1',
+        expected_revision: reopenedTask.revision,
+        evidence: [{ seq: post.seq }],
+      })) as { submission: { id: string }; task: { revision: number; assignment_version: number } }
+      await callTask(swarm, 'rev', 'verdict', {
+        task_id: 't1',
+        submission_id: sub2.submission.id,
+        expected_revision: sub2.task.revision,
+        assignment_version: sub2.task.assignment_version,
+        decision: 'accepted',
+        reason: 're-verified after reopen',
+      })
+      expect(swarm.board.tasks.getTask('t1')?.accepted_submission_id).toBe(sub2.submission.id)
+    } finally {
+      swarm.close()
+    }
+  })
 })
+
+function reopenedCheck(board: Board): void {
+  board.close()
+}

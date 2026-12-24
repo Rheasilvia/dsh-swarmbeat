@@ -52,21 +52,16 @@ function isValidControlOperation(value: unknown): value is BoardControlOperation
 }
 
 function isValidBoardRecord(raw: unknown): raw is BoardRecord {
-  if (!isPlainObject(raw)) return false
-  if (!isPositiveSafeInt(raw['seq'])) return false
+  if (!isPlainObject(raw) || !isPositiveSafeInt(raw['seq'])) return false
   if (typeof raw['agent'] !== 'string' || raw['agent'].length === 0) return false
   if (typeof raw['time'] !== 'string' || raw['time'].length === 0) return false
-  if ('control' in raw) {
-    return isValidControlOperation(raw['control'])
-  }
-  if (typeof raw['text'] !== 'string') return false
-  if (raw['channel'] !== undefined && typeof raw['channel'] !== 'string') return false
-  if (raw['request_id'] !== undefined && typeof raw['request_id'] !== 'string') return false
-  if (raw['request_hash'] !== undefined && typeof raw['request_hash'] !== 'string') return false
-  if (raw['kind'] !== undefined && typeof raw['kind'] !== 'string') return false
-  if (raw['task_id'] !== undefined && typeof raw['task_id'] !== 'string') return false
-  if (raw['thread_id'] !== undefined && typeof raw['thread_id'] !== 'string') return false
-  return true
+  if ('control' in raw) return isValidControlOperation(raw['control'])
+  return (
+    typeof raw['text'] === 'string' &&
+    ['channel', 'request_id', 'request_hash', 'kind', 'task_id', 'thread_id'].every(
+      (k) => raw[k] === undefined || typeof raw[k] === 'string',
+    )
+  )
 }
 
 function decodeUtf8Strict(slice: Buffer): string | null {
@@ -78,28 +73,17 @@ function decodeUtf8Strict(slice: Buffer): string | null {
 }
 
 export function parseBoardLogFile(filePath: string): ParsedBoardLog {
-  if (!existsSync(filePath)) {
-    return {
-      records: [],
-      headSeq: 0,
-      corruptSegments: [],
-      hasUnterminatedTail: false,
-      endsWithNewline: true,
-      hasCorruptChannelHint: false,
-    }
+  const empty: ParsedBoardLog = {
+    records: [],
+    headSeq: 0,
+    corruptSegments: [],
+    hasUnterminatedTail: false,
+    endsWithNewline: true,
+    hasCorruptChannelHint: false,
   }
-
+  if (!existsSync(filePath)) return empty
   const buffer = readFileSync(filePath)
-  if (buffer.length === 0) {
-    return {
-      records: [],
-      headSeq: 0,
-      corruptSegments: [],
-      hasUnterminatedTail: false,
-      endsWithNewline: true,
-      hasCorruptChannelHint: false,
-    }
-  }
+  if (buffer.length === 0) return empty
 
   const endsWithNewline = buffer[buffer.length - 1] === 0x0a
   const records: BoardRecord[] = []
@@ -118,19 +102,21 @@ export function parseBoardLogFile(filePath: string): ParsedBoardLog {
     const lineEnd =
       rawLineEnd > lineStart && buffer[rawLineEnd - 1] === 0x0d ? rawLineEnd - 1 : rawLineEnd
     lineNumber += 1
-    const slice = buffer.subarray(lineStart, lineEnd)
     const nextStart = isLastWithoutNewline ? buffer.length : nlIndex + 1
-
-    const decoded = decodeUtf8Strict(slice)
-    if (decoded === null) {
+    const markCorrupt = (reason: BoardLogCorruptReason, trackTail = false): void => {
       corruptSegments.push({
         lineNumber,
         byteOffset: lineStart,
         byteLength: rawLineEnd - lineStart,
-        reason: 'invalid_utf8',
+        reason,
       })
-      if (isLastWithoutNewline) hasUnterminatedTail = true
+      if (trackTail && isLastWithoutNewline) hasUnterminatedTail = true
       lineStart = nextStart
+    }
+
+    const decoded = decodeUtf8Strict(buffer.subarray(lineStart, lineEnd))
+    if (decoded === null) {
+      markCorrupt('invalid_utf8', true)
       continue
     }
 
@@ -145,49 +131,23 @@ export function parseBoardLogFile(filePath: string): ParsedBoardLog {
       parsed = JSON.parse(trimmed)
     } catch {
       if (/"(control|channel)"/u.test(trimmed)) hasCorruptChannelHint = true
-      corruptSegments.push({
-        lineNumber,
-        byteOffset: lineStart,
-        byteLength: rawLineEnd - lineStart,
-        reason: 'invalid_json',
-      })
-      if (isLastWithoutNewline) hasUnterminatedTail = true
-      lineStart = nextStart
+      markCorrupt('invalid_json', true)
       continue
     }
 
     if (!isValidBoardRecord(parsed)) {
       if (/"(control|channel)"/u.test(trimmed)) hasCorruptChannelHint = true
-      corruptSegments.push({
-        lineNumber,
-        byteOffset: lineStart,
-        byteLength: rawLineEnd - lineStart,
-        reason: 'invalid_shape',
-      })
-      if (isLastWithoutNewline) hasUnterminatedTail = true
-      lineStart = nextStart
+      markCorrupt('invalid_shape', true)
       continue
     }
 
     if (seenSeqs.has(parsed.seq)) {
-      corruptSegments.push({
-        lineNumber,
-        byteOffset: lineStart,
-        byteLength: rawLineEnd - lineStart,
-        reason: 'duplicate_seq',
-      })
-      lineStart = nextStart
+      markCorrupt('duplicate_seq')
       continue
     }
 
     if (parsed.seq <= headSeq) {
-      corruptSegments.push({
-        lineNumber,
-        byteOffset: lineStart,
-        byteLength: rawLineEnd - lineStart,
-        reason: 'decreasing_seq',
-      })
-      lineStart = nextStart
+      markCorrupt('decreasing_seq')
       continue
     }
 
