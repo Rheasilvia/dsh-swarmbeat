@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, expectTypeOf, it } from 'vitest'
+import { afterEach, describe, expect, expectTypeOf, it, onTestFinished, vi } from 'vitest'
 import { Board } from '@host/board'
 import { resolveWakeReason, WakeEngine, type WakeDelivery } from '@host/wake'
 
@@ -313,22 +313,30 @@ describe('wake package', () => {
   })
 
   it('coalesces rapid coordinator wakes while keeping worker wakes immediate and cancelling safely on close/finish', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    onTestFinished(() => {
+      vi.useRealTimers()
+    })
     const { board, engine, woke } = await setupWake(['art', 'ai', 'core'], {
       coordinatorCoalesceMs: 45,
     })
     board.transitionMember('coordinator', { type: 'park', since: 0, mentionsOnly: true })
 
     await board.append({ agent: 'art', text: '@coordinator first update' })
+    await vi.advanceTimersByTimeAsync(20)
     await board.append({ agent: 'ai', text: '@coordinator second update' })
+    await vi.advanceTimersByTimeAsync(20)
     await board.append({ agent: 'core', text: '@coordinator third update' })
     expect(woke).toHaveLength(0)
 
     await board.append({ agent: 'art', text: '@ai quick peer ping' })
-    await tick(10)
+    await vi.advanceTimersByTimeAsync(0)
     expect(woke.filter((entry) => entry.name === 'ai')).toHaveLength(1)
     expect(woke.filter((entry) => entry.name === 'coordinator')).toHaveLength(0)
 
-    await tick(60)
+    await vi.advanceTimersByTimeAsync(4)
+    expect(woke.filter((entry) => entry.name === 'coordinator')).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(1)
     const coordWakes = woke.filter((entry) => entry.name === 'coordinator')
     expect(coordWakes).toHaveLength(1)
     expect(coordWakes[0]?.delivery.seqs).toEqual([1, 2, 3, 4])
@@ -337,7 +345,7 @@ describe('wake package', () => {
     board.transitionMember('coordinator', { type: 'park', since: 4, mentionsOnly: true })
     await board.append({ agent: 'art', text: '@coordinator before close' })
     engine.close()
-    await tick(60)
+    await vi.advanceTimersByTimeAsync(60)
     expect(woke.filter((entry) => entry.name === 'coordinator')).toHaveLength(1)
     board.close()
 
@@ -349,7 +357,7 @@ describe('wake package', () => {
     })
     await finishedCase.board.append({ agent: 'worker', text: '@coordinator right before finish' })
     finishedCase.board.setFinished(true)
-    await tick(55)
+    await vi.advanceTimersByTimeAsync(55)
     expect(finishedCase.woke).toHaveLength(0)
     finishedCase.engine.close()
     finishedCase.board.close()
