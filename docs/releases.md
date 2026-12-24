@@ -6,6 +6,13 @@
 
 Release notes, ADRs, and screenshots for SwarmBeat versions. See [README](../README.md) for setup and usage.
 
+## v0.3.1
+
+[GitHub Release `v0.3.1`](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.3.1) · [#21](https://github.com/Rheasilvia/dsh-swarmbeat/issues/21)
+
+- Fixed worker startup with model IDs containing slashes. A caller using `magpie-gateway` with `group/cli-pool` can omit `model` or pass the full ID. Workers inherit the caller's provider and explicit reasoning effort, including on forks.
+- `swarm{action:"models"}` now lists the provider for each model. Pass `provider` and `model` separately to choose between identical IDs. SwarmBeat checks the selection before posting an assignment and confirms a model switch before updating the board.
+
 ## v0.3.0
 
 [GitHub Release `v0.3.0`](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.3.0) · [ADR-0032](adr/0032-plan-c-reliability-tasks-and-explicit-roles.md)

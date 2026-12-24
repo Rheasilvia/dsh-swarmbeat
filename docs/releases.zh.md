@@ -6,6 +6,13 @@
 
 按版本倒序记录 SwarmBeat 的主要改动、ADR 和界面截图。安装与用法见 [中文指南](../README.zh.md)。
 
+## v0.3.1
+
+[GitHub Release `v0.3.1`](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.3.1) · [#21](https://github.com/Rheasilvia/dsh-swarmbeat/issues/21)
+
+- 修复模型 ID 含斜杠时工作者启动失败或请求发往错误提供方的问题。调用者使用 `magpie-gateway` 的 `group/cli-pool` 时，可省略 `model` 或传入完整 ID。新工作者会继承调用者的提供方和显式设置的推理强度，使用 `fork` 时也一样。
+- `swarm{action:"models"}` 现在会列出每个模型的提供方。遇到同名模型时，分别指定 `provider` 和 `model` 即可。SwarmBeat 在发布任务前校验模型选择，切换模型时也会先确认生效，再更新看板。
+
 ## v0.3.0
 
 [GitHub Release `v0.3.0`](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.3.0) · [ADR-0032](adr/0032-plan-c-reliability-tasks-and-explicit-roles.md)
