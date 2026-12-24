@@ -218,4 +218,80 @@ describe('Ticket 07 structured tasks, events log, and reviewer assignment', () =
       swarm.close()
     }
   })
+
+  it('rejects stale assign without side effects, blocks old request_id hijack after reassignment, and rejects unknown task_id/thread_id posts', async () => {
+    const { swarm } = makeHarness('swarmbeat-a04-a12-a17-')
+    try {
+      await swarm.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'alpha',
+        role: 'worker',
+        brief: 'Worker A',
+      })
+      await swarm.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'beta',
+        role: 'worker',
+        brief: 'Worker B',
+      })
+      swarm.onTurnStart('coordinator')
+      await callTask(swarm, 'coordinator', 'create_thread', { id: 'th', title: 'Core' })
+      await callTask(swarm, 'coordinator', 'create', { id: 't1', thread_id: 'th', title: 'Work' })
+
+      const rev1 = swarm.board.tasks.getTask('t1')!.revision
+      await callTask(swarm, 'coordinator', 'update', {
+        task_id: 't1',
+        title: 'Updated',
+        expected_revision: rev1,
+      })
+      const headBeforeStale = swarm.board.head
+      await expect(
+        callTask(swarm, 'coordinator', 'assign', {
+          task_id: 't1',
+          owner: 'beta',
+          brief: 'stale brief must not post',
+          request_id: 'stale-1',
+          expected_revision: rev1,
+        }),
+      ).rejects.toThrow(/revision conflict/i)
+      expect(swarm.board.head).toBe(headBeforeStale)
+      expect(swarm.board.tasks.getTask('t1')?.owner).toBeNull()
+
+      const firstAssign = {
+        task_id: 't1',
+        owner: 'alpha',
+        brief: 'initial assign',
+        request_id: 'assign-key-1',
+      }
+      await callTask(swarm, 'coordinator', 'assign', firstAssign)
+      await callTask(swarm, 'coordinator', 'assign', {
+        task_id: 't1',
+        owner: 'beta',
+        brief: 'reassigned',
+        request_id: 'assign-key-2',
+      })
+      const headBeforeReplay = swarm.board.head
+      await expect(callTask(swarm, 'coordinator', 'assign', firstAssign)).rejects.toThrow(
+        /stale assign request_id/i,
+      )
+      expect(swarm.board.tasks.getTask('t1')?.owner).toBe('beta')
+      expect(swarm.board.head).toBe(headBeforeReplay)
+
+      await expect(
+        swarm.executeTool('coordinator', 'post_message', {
+          text: '@alpha bad refs',
+          task_id: 'missing-task',
+          thread_id: 'missing-thread',
+        }),
+      ).rejects.toThrow(/unknown task_id/i)
+      expect(swarm.board.head).toBe(headBeforeReplay)
+
+      const unlinked = await swarm.executeTool('coordinator', 'post_message', {
+        text: '@alpha unlinked ordinary note',
+      })
+      expect(unlinked.ok).toBe(true)
+    } finally {
+      swarm.close()
+    }
+  })
 })

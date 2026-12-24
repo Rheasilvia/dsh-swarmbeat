@@ -45,7 +45,11 @@ describe('Ticket 13 15-combo system prompts and Verifier alignment', () => {
           expect(first.sections[0]?.text, key).not.toContain('# You are a swarm worker')
           expect(first.sections[0]?.text, key).not.toContain('stage_artifact')
           expect(first.sections[0]?.text, key).not.toContain('spawn helpers')
-          expect(first.sections[0]?.text, key).not.toContain('submission_id')
+          expect(first.sections[0]?.text, key).toContain('task_op:"verdict"')
+          expect(first.sections[0]?.text, key).toContain('submission_id')
+          expect(first.sections[0]?.text, key).toContain('decision')
+          expect(first.sections[0]?.text, key).not.toContain('api-reviewer')
+          expect(first.sections[0]?.text, key).not.toContain('/tmp/ws-a')
           expect(first.sections[1]?.name, key).toBe('agy-swarm:runtime')
           expect(first.sections[1]?.orderOffset, key).toBe(1)
           expect(first.sections[1]?.text, key).toContain('@api-reviewer')
@@ -73,5 +77,22 @@ describe('Ticket 13 15-combo system prompts and Verifier alignment', () => {
     expect(verified.sections[0]?.text).toBe(unverified.sections[0]?.text)
     expect(unverified.sections[1]?.text).toMatch(/unverified/i)
     expect(verified.sections[1]?.text ?? '').not.toMatch(/unverified/i)
+  })
+
+  it('injects custom narrator feedback handle into runtime section without mutating static cache prefix', () => {
+    const first = assembleSystemPrompt({
+      role: 'narrator',
+      name: 'progress-reporter',
+      overviewFile: '/tmp/ws/view.json',
+    })
+    const second = assembleSystemPrompt({
+      role: 'narrator',
+      name: 'summary-bot',
+      overviewFile: '/tmp/ws-2/view.json',
+    })
+    expect(first.sections[0]?.text).toBe(second.sections[0]?.text)
+    expect(first.fullText).not.toContain('@narrator user feedback:')
+    expect(first.sections[1]?.text).toContain('@progress-reporter user feedback:')
+    expect(second.sections[1]?.text).toContain('@summary-bot user feedback:')
   })
 })

@@ -68,6 +68,10 @@ export function decorateBoardMessage(
     ...(msg.kind !== undefined ? { kind: msg.kind } : {}),
     ...(msg.task_id !== undefined ? { task_id: msg.task_id } : {}),
     ...(msg.thread_id !== undefined ? { thread_id: msg.thread_id } : {}),
+    ...(() => {
+      const recorded = state.getRecordedTargets?.(msg.seq)
+      return recorded !== undefined && recorded !== null ? { addressed_members: recorded } : {}
+    })(),
   }
 }
 
@@ -291,18 +295,24 @@ export function readMemberBoard(
   const returnedSeqs = new Set(returned.map((msg) => msg.seq))
   const priorReadSeq = Number(member.last_read_seq) || 0
   let resultingReadSeq = priorReadSeq
+  const firstMissing = state.firstMissingSeq ?? null
+  const safeCursorSeq =
+    firstMissing !== null && tailFromSeq >= firstMissing
+      ? returned.reduce((max, msg) => (msg.seq < firstMissing && msg.seq > max ? msg.seq : max), 0)
+      : tailFromSeq
   if (
     options.advance !== false &&
     !filter.active &&
     returned.length > 0 &&
-    canAdvanceReadCursor(state, member, allPosts, returnedSeqs, tailFromSeq, {
+    safeCursorSeq > priorReadSeq &&
+    canAdvanceReadCursor(state, member, allPosts, returnedSeqs, safeCursorSeq, {
       hasSeqs,
       hasSince,
       channelView,
     })
   ) {
-    markCursor(member.name, tailFromSeq)
-    resultingReadSeq = Math.max(priorReadSeq, tailFromSeq)
+    markCursor(member.name, safeCursorSeq)
+    resultingReadSeq = Math.max(priorReadSeq, safeCursorSeq)
   }
 
   const cutNote = fit.trimmed

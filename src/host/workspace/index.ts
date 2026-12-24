@@ -1,4 +1,5 @@
 import type { WorkspaceDescriptor } from '@shared'
+import { cleanGitEnv } from './git.ts'
 import {
   WorkspaceManager,
   type CreateWorkspaceOptions,
@@ -10,7 +11,7 @@ import {
   type WorkspaceManagerOptions,
 } from './manager.ts'
 
-export { WorkspaceManager }
+export { cleanGitEnv, WorkspaceManager }
 export type {
   CreateWorkspaceOptions,
   ForkWorkspaceOptions,

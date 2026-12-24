@@ -7,11 +7,13 @@ import {
   type DecoratedBoardMessage,
   type SwarmMemberRecord,
 } from '@shared'
+import { BoardStorageError } from './diagnostics.ts'
 import { computePostIntentHash, validateRequestId, type RequestIdIndex } from './idempotency.ts'
 import type { BoardLog } from './log.ts'
 import type { BoardRateLimiter } from './rate-limiter.ts'
 import type { BoardReceiptStore } from './receipts.ts'
 import * as queries from './queries.ts'
+import type { BoardTaskStore } from './tasks.ts'
 import type {
   AppendPostInput,
   AppendPostResult,
@@ -28,6 +30,7 @@ export interface PostExecutionDeps {
   readonly rateLimiter: BoardRateLimiter
   readonly membersMap: ReadonlyMap<string, MutableMemberRecord>
   readonly channelsMap: ReadonlyMap<string, InternalChannelState>
+  readonly tasks?: BoardTaskStore
   readonly homeChannelOf: (member: SwarmMemberRecord) => string
   readonly isFinished: () => boolean
   readonly readView: () => BoardReadView
@@ -80,6 +83,37 @@ export async function executeAppendPost(
       throw new Error('the swarm is finished; reopen it with /swarmit before using swarm tools')
     }
     const prepared = prepareBoardPost(deps.membersMap, deps.channelsMap, deps.homeChannelOf, input)
+    if (!input.system && deps.log.diagnostics().channelHistoryUncertain) {
+      if (
+        prepared.channel !== 'main' ||
+        (input.channel != null &&
+          input.channel.trim().length > 0 &&
+          input.channel.trim().toLowerCase() !== 'main')
+      ) {
+        throw new BoardStorageError(
+          'channel_history_uncertain',
+          'board',
+          'Channel history is uncertain due to corrupt log entries; posting to non-main channels is blocked.',
+        )
+      }
+    }
+    if (!input.system && deps.tasks !== undefined) {
+      if (input.task_id != null) {
+        const task = deps.tasks.getTask(input.task_id)
+        if (task === null) {
+          throw new Error(`unknown task_id: ${JSON.stringify(input.task_id)}`)
+        }
+        if (input.thread_id != null && task.thread_id !== input.thread_id) {
+          throw new Error(`task ${input.task_id} does not belong to thread ${input.thread_id}`)
+        }
+      }
+      if (input.thread_id != null) {
+        const hasThread = deps.tasks.snapshot().threads.some((th) => th.id === input.thread_id)
+        if (!hasThread) {
+          throw new Error(`unknown thread_id: ${JSON.stringify(input.thread_id)}`)
+        }
+      }
+    }
     const limitDecision = deps.rateLimiter.allow()
     if (!limitDecision.allowed) throw limitDecision.error
     const record = deps.log.appendPost({
@@ -92,7 +126,7 @@ export async function executeAppendPost(
       ...(input.thread_id != null ? { thread_id: input.thread_id } : {}),
     })
     if (fp !== null) deps.requestIds.record(record.agent, fp.requestId, fp.requestHash, record)
-    const decorated = queries.decorateBoardMessage(deps.readView(), record)
+    const initialDecorated = queries.decorateBoardMessage(deps.readView(), record)
     recordInitialPostTargets(
       deps.receipts,
       deps.membersMap,
@@ -100,9 +134,10 @@ export async function executeAppendPost(
       deps.isFinished(),
       findRoundStartSeq(deps.log.records),
       record,
-      decorated,
+      initialDecorated,
       prepared.warnings,
     )
+    const decorated = queries.decorateBoardMessage(deps.readView(), record)
     deps.onPost(decorated)
     return { seq: record.seq, message: decorated, warnings: prepared.warnings }
   })

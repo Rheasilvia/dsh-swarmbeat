@@ -64,10 +64,23 @@ export const TaskEvidenceRefSchema = z.object({
 })
 export type TaskEvidenceRef = z.infer<typeof TaskEvidenceRefSchema>
 
+export const AssignRequestRecordSchema = z.object({
+  actor: z.string().min(1),
+  task_id: z.string().min(1),
+  owner: z.string().min(1),
+  brief_seq: z.number().int().positive().nullable(),
+  task_revision: z.number().int().min(1),
+  assignment_version: z.number().int().min(1),
+  request_hash: z.string().min(1),
+})
+export type AssignRequestRecord = z.infer<typeof AssignRequestRecordSchema>
+
 export const TaskSubmissionSchema = z.object({
   id: z.string().min(1),
   task_id: z.string().min(1),
   task_revision: z.number().int().min(1),
+  assignment_version: z.number().int().min(1).optional(),
+  acceptance: z.string().optional(),
   submitted_by: z.string().min(1),
   summary: z.string().optional(),
   evidence: z.array(TaskEvidenceRefSchema),
@@ -126,6 +139,7 @@ export const TaskBoardSnapshotSchema = z.object({
   tasks: z.array(TaskRecordSchema),
   submissions: z.array(TaskSubmissionSchema),
   verdicts: z.array(TaskVerdictSchema),
+  assign_requests: z.record(z.string(), AssignRequestRecordSchema).optional(),
 })
 export type TaskBoardSnapshot = z.infer<typeof TaskBoardSnapshotSchema>
 

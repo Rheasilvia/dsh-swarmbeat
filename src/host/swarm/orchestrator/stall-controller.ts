@@ -5,6 +5,8 @@ import {
   isAuxiliaryMember,
   isCoordinatorMember,
   isMonitorMember,
+  matchGroupMembers,
+  parseMentions,
   SWARM_MONITOR_MODES,
   type SwarmMemberRecord,
   type SwarmMonitorMode,
@@ -219,6 +221,58 @@ export class StallController {
     if (this.effectiveMode() !== 'active') return false
     const executor = resolveActiveMonitorExecutor(this.deps.board)
     return executor !== null && executor.name === actor.name
+  }
+
+  assertMonitorCanPost(actor: SwarmMemberRecord, text: string): void {
+    if (!isMonitorMember(actor)) return
+    if (this.deps.isClosed() || this.deps.board.finished) {
+      throw new Error('monitor cannot post on a closed or finished swarm')
+    }
+    const mode = this.effectiveMode()
+    if (mode !== 'active') {
+      throw new Error(`monitor cannot post while monitor mode is "${mode}"`)
+    }
+    const executor = resolveActiveMonitorExecutor(this.deps.board)
+    if (executor === null || executor.name !== actor.name) {
+      throw new Error('only the single active monitor executor can post')
+    }
+    const board = this.deps.board
+    const parsed = parseMentions(text, {
+      roster: board.memberNames(),
+      channels: board.listChannels().map((ch) => ch.name),
+      acceptUnknownChannels: true,
+    })
+    if (parsed.all) {
+      throw new Error('monitor cannot broadcast @all; address one actionable member')
+    }
+    if (parsed.channels.length > 0) {
+      throw new Error('monitor cannot broadcast to channels; address one actionable member')
+    }
+    const targets = new Set<string>()
+    for (const rawName of parsed.names) {
+      const lower = rawName.toLowerCase()
+      if (board.member(lower) !== null) {
+        targets.add(lower)
+      } else {
+        for (const matched of matchGroupMembers(lower, board.memberNames())) {
+          targets.add(matched.toLowerCase())
+        }
+      }
+    }
+    targets.delete(actor.name.toLowerCase())
+    if (targets.size !== 1) {
+      throw new Error('monitor must address exactly one actionable member')
+    }
+    const [onlyTarget] = [...targets]
+    const targetMember = onlyTarget !== undefined ? board.member(onlyTarget) : null
+    if (
+      targetMember === null ||
+      targetMember.killed ||
+      targetMember.retired === true ||
+      isAuxiliaryMember(targetMember)
+    ) {
+      throw new Error('monitor can only address one live non-auxiliary member')
+    }
   }
 
   evaluatePassiveNow(): void {

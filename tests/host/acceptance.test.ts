@@ -276,4 +276,164 @@ describe('Ticket 09 independent Verifier acceptance and Stage generationId', () 
       swarm.close()
     }
   })
+
+  it('enforces A01/A02/A03/A09/A10/A18 verdict binding, immutability, top-level params, and artifact replacement invalidation', async () => {
+    const { swarm, dir } = makeHarness('swarmbeat-accept-reg-')
+    try {
+      await swarm.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'author',
+        role: 'worker',
+        brief: 'Build module',
+      })
+      await swarm.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'rev',
+        role: 'verifier',
+        brief: 'Verify module',
+      })
+      swarm.onTurnStart('coordinator')
+      swarm.board.updateMemberMetadata('rev', { confinement: 'verified' })
+
+      await callTask(swarm, 'coordinator', 'create_thread', { id: 'th', title: 'Main' })
+      await callTask(swarm, 'coordinator', 'create', {
+        id: 't',
+        thread_id: 'th',
+        title: 'Module',
+        owner: 'author',
+        reviewer_id: 'rev',
+        review_policy: 'independent',
+        acceptance: 'r1',
+      })
+
+      const stage = () =>
+        swarm.board.upsertStageArtifact({
+          member: 'author',
+          workspaceMode: 'inherit',
+          dedupeKey: 'art:mod',
+          target: 'mod.md',
+          kind: 'markdown',
+        }).artifact
+
+      await expect(
+        callTask(swarm, 'coordinator', 'update', { task_id: 't', review_policy: 'ordinary' }),
+      ).rejects.toThrow(/downgrade|independent/i)
+
+      const a1 = stage()
+      const s1 = (await callTask(swarm, 'author', 'submit', {
+        task_id: 't',
+        evidence: [{ artifact_id: a1.id, generation_id: a1.generationId, revision: a1.revision }],
+      })) as {
+        ok: true
+        submission: { id: string }
+        task: { revision: number; assignment_version: number }
+      }
+      stage()
+      await expect(
+        callTask(swarm, 'rev', 'verdict', {
+          task_id: 't',
+          submission_id: s1.submission.id,
+          expected_revision: s1.task.revision,
+          assignment_version: s1.task.assignment_version,
+          decision: 'accepted',
+          reason: 'omit evidence check',
+        }),
+      ).rejects.toThrow(/stale|generation/i)
+
+      const a2 = stage()
+      const s2 = (await callTask(swarm, 'author', 'submit', {
+        task_id: 't',
+        evidence: [{ artifact_id: a2.id, generation_id: a2.generationId, revision: a2.revision }],
+      })) as {
+        ok: true
+        submission: { id: string }
+        task: { revision: number; assignment_version: number }
+      }
+      await callTask(swarm, 'coordinator', 'update', {
+        task_id: 't',
+        acceptance: 'r2',
+        expected_revision: s2.task.revision,
+      })
+      const afterCrit = swarm.board.tasks.getTask('t')!
+      await expect(
+        callTask(swarm, 'rev', 'verdict', {
+          task_id: 't',
+          submission_id: s2.submission.id,
+          expected_revision: afterCrit.revision,
+          assignment_version: afterCrit.assignment_version,
+          decision: 'accepted',
+          reason: 'criteria shifted',
+        }),
+      ).rejects.toThrow(/assignment_version|acceptance/i)
+
+      const a3 = stage()
+      const s3 = (await callTask(swarm, 'author', 'submit', {
+        task_id: 't',
+        evidence: [{ artifact_id: a3.id, generation_id: a3.generationId, revision: a3.revision }],
+      })) as {
+        ok: true
+        submission: { id: string }
+        task: { revision: number; assignment_version: number }
+      }
+
+      const topLevelRes = await swarm.executeTool('rev', 'swarm', {
+        action: 'task',
+        task_op: 'verdict',
+        task_id: 't',
+        submission_id: s3.submission.id,
+        decision: 'accepted',
+        payload: JSON.stringify({
+          expected_revision: s3.task.revision,
+          assignment_version: s3.task.assignment_version,
+          reason: 'top-level args accepted',
+          request_id: 'v-final',
+        }),
+      })
+      expect(topLevelRes.ok).toBe(true)
+
+      await expect(
+        swarm.executeTool('rev', 'swarm', {
+          action: 'task',
+          task_op: 'verdict',
+          task_id: 't',
+          submission_id: s3.submission.id,
+          decision: 'returned',
+          payload: JSON.stringify({
+            expected_revision: s3.task.revision + 1,
+            assignment_version: s3.task.assignment_version,
+            reason: 'conflicting second decision',
+            request_id: 'v-other',
+          }),
+        }),
+      ).rejects.toThrow(/review|terminal/i)
+
+      await expect(
+        swarm.executeTool('rev', 'swarm', {
+          action: 'task',
+          task_op: 'verdict',
+          task_id: 't',
+          submission_id: s3.submission.id,
+          decision: 'returned',
+          payload: JSON.stringify({
+            decision: 'accepted',
+            expected_revision: s3.task.revision + 1,
+            assignment_version: s3.task.assignment_version,
+            reason: 'mismatch top-level vs payload',
+          }),
+        }),
+      ).rejects.toThrow(/conflicting decision/i)
+
+      expect(swarm.board.tasks.getTask('t')?.state).toBe('done')
+      expect(swarm.board.tasks.getTask('t')?.accepted_submission_id).toBe(s3.submission.id)
+
+      stage()
+      const invalidated = swarm.board.tasks.getTask('t')!
+      expect(invalidated.state).toBe('in_progress')
+      expect(invalidated.accepted_submission_id).toBeNull()
+      expect(swarm.board.tasksSnapshot().verdicts).toHaveLength(1)
+      expect(dir.length).toBeGreaterThan(0)
+    } finally {
+      swarm.close()
+    }
+  })
 })

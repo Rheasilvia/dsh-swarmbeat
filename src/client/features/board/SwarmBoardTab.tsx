@@ -89,6 +89,7 @@ function SwarmBoardReadyView({
   const tasks = useBoardTasks({
     swarmId: snapshot.swarmId,
     taskVersion: snapshot.task_version,
+    streamStatus: syncState.stream.status,
     tasksOverride,
     fetchImpl,
   })
@@ -336,6 +337,7 @@ function SwarmBoardReadyView({
                 snapshot={snapshot}
                 messages={messages}
                 graph={graph}
+                tasks={tasks}
                 overview={
                   syncState.data.overview.status === 'ready' ? syncState.data.overview.view : null
                 }

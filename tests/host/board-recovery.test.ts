@@ -204,4 +204,43 @@ describe('Ticket 01 metadata corruption protection', () => {
     )
     expect(rewritten.members['reviewer']!['role']).toBe('worker')
   })
+
+  it('rejects corrupt tasks.json preserving bytes, missing runtime.json on existing boards, and stripped v2 public_role', async () => {
+    const dir = makeTempDir('swarmbeat-a05-a07-')
+    const board = seedFixtureBoard(dir)
+    board.addMember({
+      name: 'api-reviewer',
+      role: 'worker',
+      duty: 'verifier',
+      public_role: 'verifier',
+      conversation_id: 'c2',
+      status: 'waiting',
+    })
+    board.tasks.createThread('coordinator', { id: 'th', title: 'Main' })
+    board.tasks.createTask('coordinator', { id: 't1', thread_id: 'th', title: 'Check' })
+    await board.append({ agent: 'coordinator', text: '[done] closed' })
+    board.setFinished(true)
+    board.close()
+
+    const tasksPath = join(dir, 'tasks.json')
+    const validTasks = readFileSync(tasksPath, 'utf8')
+    writeFileSync(tasksPath, '{"tasks":', 'utf8')
+    expect(readPersistedSwarmStatus(dir)).toBe('corrupt')
+    expect(() => new Board({ dir, swarmId: 'probe', workspaceRoot: dir })).toThrow(/tasks/i)
+    expect(readFileSync(tasksPath, 'utf8')).toBe('{"tasks":')
+    writeFileSync(tasksPath, validTasks, 'utf8')
+
+    const runtimePath = join(dir, 'runtime.json')
+    const validRuntime = readFileSync(runtimePath, 'utf8')
+    const stripped = JSON.parse(validRuntime) as {
+      members: Record<string, { duty?: string; public_role?: string }>
+    }
+    delete stripped.members['api-reviewer']?.duty
+    delete stripped.members['api-reviewer']?.public_role
+    writeFileSync(runtimePath, JSON.stringify(stripped), 'utf8')
+    expect(() => new Board({ dir, swarmId: 'probe', workspaceRoot: dir })).toThrow(/public_role/i)
+
+    rmSync(runtimePath)
+    expect(() => new Board({ dir, swarmId: 'probe', workspaceRoot: dir })).toThrow(/runtime/i)
+  })
 })

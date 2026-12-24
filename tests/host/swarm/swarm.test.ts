@@ -1236,8 +1236,13 @@ describe('swarm package', () => {
     expect(addressedDone['warnings']).toEqual([])
 
     orchestrator.onTurnStart('monitor')
+    await expect(
+      orchestrator.executeTool('monitor', 'post_message', {
+        text: '[stall] auxiliary alert without mention',
+      }),
+    ).rejects.toThrow(/address exactly one actionable member/i)
     const monitorStall = await orchestrator.executeTool('monitor', 'post_message', {
-      text: '[stall] auxiliary alert without mention',
+      text: '@coordinator [stall] auxiliary alert directed to coordinator',
     })
     expect(monitorStall['warnings']).toEqual([])
 

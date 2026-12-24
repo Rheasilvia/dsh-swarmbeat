@@ -113,19 +113,36 @@ export function buildSwarmActionParameters(options: {
       : {}),
     ...(options.includeTaskAction
       ? {
-          task_op: { type: 'string' as const, description: 'Structured task operation.' },
-          task_id: { type: 'string' as const, description: 'Task identifier.' },
-          thread_id: { type: 'string' as const, description: 'Thread identifier.' },
-          payload: { type: 'string' as const, description: 'JSON payload for task operation.' },
+          task_op: {
+            type: 'string' as const,
+            description:
+              'Structured task operation (list, get, set_goal, create_thread, update_thread, create, assign, assign_reviewer, move, reopen, update, submit, verdict).',
+          },
+          task_id: {
+            type: 'string' as const,
+            description: 'Task identifier (merged with payload.task_id if both given).',
+          },
+          thread_id: {
+            type: 'string' as const,
+            description: 'Thread identifier (merged with payload.thread_id if both given).',
+          },
+          payload: {
+            type: 'string' as const,
+            description:
+              'JSON object for task fields; top-level task_id, thread_id, submission_id, decision are merged and must not conflict.',
+          },
         }
       : {}),
     ...(options.includeVerdictAction
       ? {
-          submission_id: { type: 'string' as const, description: 'Fixed submission identifier.' },
+          submission_id: {
+            type: 'string' as const,
+            description: 'Submission identifier (merged with payload.submission_id).',
+          },
           decision: {
             type: 'string' as const,
             enum: ['accepted', 'returned'],
-            description: 'Review verdict decision.',
+            description: 'Review verdict decision (merged with payload.decision).',
           },
         }
       : {}),

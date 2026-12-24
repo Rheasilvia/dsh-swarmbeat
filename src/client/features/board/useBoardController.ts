@@ -283,7 +283,7 @@ export function useBoardController({
   )
   const knownSeqs = useMemo(() => new Set(messages.map((msg) => msg.seq)), [messages])
   const channels = useMemo(() => deriveBoardChannels(snapshot, messages), [messages, snapshot])
-  const authors = useMemo(() => deriveBoardAuthors(messages), [messages])
+  const authors = useMemo(() => deriveBoardAuthors(messages, snapshot), [messages, snapshot])
   const membersByLowerName = useMemo(
     () => new Map(snapshot.members.map((member) => [member.name.toLowerCase(), member])),
     [snapshot.members],

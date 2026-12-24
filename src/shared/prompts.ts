@@ -237,16 +237,19 @@ function buildRuntimeText(
     )
   }
 
-  if (
-    publicRole === 'narrator' &&
-    options.overviewFile !== undefined &&
-    options.overviewFile.length > 0
-  ) {
-    parts.push(
-      renderPromptTemplate(runtime.narrator, {
-        overviewFile: options.overviewFile,
-      }),
-    )
+  if (publicRole === 'narrator') {
+    if (options.overviewFile !== undefined && options.overviewFile.length > 0) {
+      parts.push(
+        renderPromptTemplate(PROMPT_FRAGMENTS.runtime.narrator, {
+          overviewFile: options.overviewFile,
+          name: options.name,
+        }),
+      )
+    } else {
+      parts.push(
+        `Treat only coordinator posts starting with \`@${options.name} user feedback:\` (or \`@${options.name} user feedback (default):\`) as UI instructions.`,
+      )
+    }
   }
 
   const workerChannels = renderWorkerChannelsParagraph(publicRole, capabilities, options)

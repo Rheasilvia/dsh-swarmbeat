@@ -76,7 +76,9 @@ export const SwarmHiveCanvas = memo(function SwarmHiveCanvas({
   const coordState = finished ? 'done' : 'active'
   const coordId = summary.coordinatorId
   const coordSelected = coordId !== null && selectedNodeId === coordId
-  const coordSummaryText = `${String(summary.doneGroups)}${t('graph.hiveDoneOf')}${String(summary.totalGroups)} ${t('graph.hiveDoneSummary')}`
+  const coordSummaryText = summary.hasHostTasks
+    ? `${String(summary.doneTasks)}${t('graph.hiveDoneOf')}${String(summary.totalTasks)} ${t('graph.hiveDoneSummary')}`
+    : `${String(summary.doneGroups)}${t('graph.hiveDoneOf')}${String(summary.totalGroups)} ${t('graph.hiveDoneSummary')}`
   const canvasLabel = t('graph.hiveCanvasLabel')
 
   return (

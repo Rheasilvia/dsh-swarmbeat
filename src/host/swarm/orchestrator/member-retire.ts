@@ -1,8 +1,9 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { z } from 'zod'
 import type { Board } from '@host/board'
+import { cleanGitEnv } from '@host/workspace'
 import {
   deriveMemberState,
   isCoordinatorMember,
@@ -65,14 +66,50 @@ function hasDirtyOwnedWorkspace(member: SwarmMemberRecord, board: Board): string
     if (!ws.owned || ws.kind === 'inherit') continue
     if (!existsSync(ws.path)) continue
     if (existsSync(join(ws.path, '.git'))) {
+      const env = cleanGitEnv()
       try {
         const status = execFileSync('git', ['status', '--porcelain'], {
           cwd: ws.path,
+          env,
           encoding: 'utf8',
           stdio: ['ignore', 'pipe', 'pipe'],
         }).trim()
         if (status.length > 0) {
           return `member @${member.name} has uncommitted or unmerged changes in owned ${ws.kind} workspace (${ws.path}); hand off or merge before retiring`
+        }
+        const stash = execFileSync('git', ['stash', 'list'], {
+          cwd: ws.path,
+          env,
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'pipe'],
+        }).trim()
+        if (stash.length > 0) {
+          return `member @${member.name} has stashed changes in owned ${ws.kind} workspace (${ws.path}); hand off or merge before retiring`
+        }
+        const wsHead = execFileSync('git', ['rev-parse', 'HEAD'], {
+          cwd: ws.path,
+          env,
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'pipe'],
+        }).trim()
+        if (board.workspaceRoot.length > 0 && existsSync(join(board.workspaceRoot, '.git'))) {
+          const anc = spawnSync('git', ['merge-base', '--is-ancestor', wsHead, 'HEAD'], {
+            cwd: board.workspaceRoot,
+            env,
+            stdio: 'ignore',
+          })
+          if (anc.status !== 0) {
+            return `member @${member.name} has unmerged local commits in owned ${ws.kind} workspace (${ws.path}); merge or hand off before retiring`
+          }
+        } else {
+          const ahead = spawnSync('git', ['rev-list', '--count', '@{u}..HEAD'], {
+            cwd: ws.path,
+            env,
+            encoding: 'utf8',
+          })
+          if (ahead.status !== 0 || Number(ahead.stdout.trim()) > 0) {
+            return `member @${member.name} has unmerged local commits in owned ${ws.kind} workspace (${ws.path}); merge or hand off before retiring`
+          }
         }
       } catch {
         return `cannot confirm owned workspace ${ws.path} for @${member.name} is clean before retiring`
@@ -163,7 +200,17 @@ export class MemberRetireCoordinator {
           )
         }
       }
-      const obligations = deps.board.tasks.hasOpenObligationsForMember(target.name)
+      if (deps.isClosed() || deps.board.finished) {
+        throw new Error('cannot retire members on a closed or finished swarm')
+      }
+      const latest = deps.board.member(target.name)
+      if (latest === null || latest.killed || latest.retired === true) {
+        throw new Error(`member @${target.name} state changed during retirement`)
+      }
+      if (deriveMemberState(latest) === 'working' || latest.manual_pause) {
+        throw new Error(`member @${target.name} became active or paused during retirement`)
+      }
+      const obligations = deps.board.tasks.hasOpenObligationsForMember(latest.name)
       if (obligations.ownedTasks.length > 0) {
         throw new Error(
           `member @${target.name} still owns unfinished tasks: ${obligations.ownedTasks.join(', ')}`,

@@ -3,6 +3,8 @@ import { reconstructBoardCut, type BoardEventRecord, type ReconstructedBoardCut 
 
 interface HistoryPagePayload {
   readonly events?: readonly BoardEventRecord[]
+  readonly hasMore?: boolean
+  readonly nextAfterEventSeq?: number
   readonly incomplete?: boolean
 }
 
@@ -30,30 +32,43 @@ export function useHistoricalReplay({
     const fetcher = fetchImpl ?? (typeof globalThis.fetch === 'function' ? globalThis.fetch : null)
     if (fetcher === null) return
     const controller = new AbortController()
-    const url = `/api/agy-swarm/history?swarmId=${encodeURIComponent(swarmId)}&beforeBoardSeq=${String(Math.max(1, targetBoardSeq))}&limit=500&checkpoint=1`
-    fetcher(url, { signal: controller.signal })
-      .then(async (res) => {
-        if (!res.ok) throw new Error(`HTTP ${String(res.status)}`)
-        return (await res.json()) as HistoryPagePayload
-      })
-      .then((payload) => {
-        if (controller.signal.aborted) return
-        const next: readonly BoardEventRecord[] = Array.isArray(payload.events)
-          ? (payload.events as readonly BoardEventRecord[])
-          : []
-        setIncomplete(payload.incomplete === true)
+    const base = `/api/agy-swarm/history?swarmId=${encodeURIComponent(swarmId)}&beforeBoardSeq=${String(Math.max(1, targetBoardSeq))}&limit=500`
+    void (async () => {
+      try {
+        const collected: BoardEventRecord[] = []
+        let after = 0
+        let cutIncomplete = false
+        for (let page = 0; page < 25; page += 1) {
+          const url = page === 0 ? `${base}&checkpoint=1` : `${base}&afterEventSeq=${String(after)}`
+          const res = await fetcher(url, { signal: controller.signal })
+          if (!res.ok) throw new Error(`HTTP ${String(res.status)}`)
+          const payload = (await res.json()) as HistoryPagePayload
+          if (controller.signal.aborted) return
+          if (Array.isArray(payload.events)) collected.push(...payload.events)
+          const next = typeof payload.nextAfterEventSeq === 'number' ? payload.nextAfterEventSeq : 0
+          if (payload.hasMore !== true) {
+            cutIncomplete = payload.incomplete === true
+            break
+          }
+          if (next <= after || page === 24) {
+            cutIncomplete = true
+            break
+          }
+          after = next
+        }
+        setIncomplete(cutIncomplete)
         setCachedEvents((prev) => {
-          const base = fetchedSwarmRef.current === swarmId ? prev : []
+          const baseList = fetchedSwarmRef.current === swarmId ? prev : []
           fetchedSwarmRef.current = swarmId
           const bySeq = new Map<number, BoardEventRecord>()
-          for (const ev of base) bySeq.set(ev.event_seq, ev)
-          for (const ev of next) bySeq.set(ev.event_seq, ev)
+          for (const ev of baseList) bySeq.set(ev.event_seq, ev)
+          for (const ev of collected) bySeq.set(ev.event_seq, ev)
           return [...bySeq.values()].sort((a, b) => a.event_seq - b.event_seq)
         })
-      })
-      .catch(() => {
+      } catch {
         if (!controller.signal.aborted) setIncomplete(true)
-      })
+      }
+    })()
     return () => controller.abort()
   }, [eventsOverride, fetchImpl, isLive, swarmId, targetBoardSeq])
 

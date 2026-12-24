@@ -11,9 +11,11 @@ import {
   type StageArtifactView,
   type StageSnapshot,
   type SwarmWorkspaceMode,
+  type TaskEvidenceRef,
 } from '@shared'
 import type { BoardEventsLog } from './events-log.ts'
 import { nowIso, readJson } from './fs-store.ts'
+import type { ArtifactMutationEvent } from './task-verdicts.ts'
 import {
   hasLiveArtifactTarget,
   isArtifactReleased,
@@ -62,6 +64,8 @@ export interface BoardStageStoreOptions {
   readonly getHead: () => number
   readonly getMembersMap: () => ReadonlyMap<string, MutableMemberRecord>
   readonly onStage: (snapshot: StageSnapshot) => void
+  readonly onArtifactMutated?: (event: ArtifactMutationEvent) => void
+  readonly getCheckpoint?: () => Readonly<Record<string, unknown>>
   readonly events?: BoardEventsLog
 }
 
@@ -97,7 +101,10 @@ export class BoardStageStore {
   private readonly getHead: () => number
   private readonly getMembersMap: () => ReadonlyMap<string, MutableMemberRecord>
   private readonly onStage: (snapshot: StageSnapshot) => void
+  private readonly onArtifactMutated: ((event: ArtifactMutationEvent) => void) | undefined
+  private readonly getCheckpoint: (() => Readonly<Record<string, unknown>>) | undefined
   private readonly events: BoardEventsLog | undefined
+  private readonly diskBackedArtifactIds = new Set<string>()
   private artifacts: StageArtifactView[]
   private stageVersion: number
 
@@ -110,6 +117,8 @@ export class BoardStageStore {
     this.getHead = options.getHead
     this.getMembersMap = options.getMembersMap
     this.onStage = options.onStage
+    this.onArtifactMutated = options.onArtifactMutated
+    this.getCheckpoint = options.getCheckpoint
     this.events = options.events
     const loaded = loadManifestFromDisk(this.stageFile)
     this.stageVersion = loaded.stageVersion
@@ -120,10 +129,48 @@ export class BoardStageStore {
       this.boardDir,
     )
     this.artifacts = reconciled.artifacts
+    for (const item of this.artifacts) {
+      if (
+        item.kind !== 'localhost' &&
+        hasLiveArtifactTarget(item, this.workspaceRoot, this.getMembersMap(), this.boardDir)
+      ) {
+        this.diskBackedArtifactIds.add(item.id)
+      }
+    }
     if (!this.readOnly && reconciled.changed) {
       this.stageVersion += 1
       this.persist()
     }
+  }
+
+  verifyEvidence(ref: TaskEvidenceRef): StageArtifactView | null {
+    if (ref.artifact_id === undefined) return null
+    const live = this.artifact(ref.artifact_id)
+    if (live === null || live.fileMissing === true || live.workspaceReleased) {
+      throw new Error(`evidence artifact ${ref.artifact_id} is missing or no longer live`)
+    }
+    if (
+      this.diskBackedArtifactIds.has(live.id) &&
+      live.kind !== 'localhost' &&
+      !hasLiveArtifactTarget(live, this.workspaceRoot, this.getMembersMap(), this.boardDir)
+    ) {
+      throw new Error(`evidence artifact ${ref.artifact_id} file is missing or unreadable on disk`)
+    }
+    if (
+      ref.generation_id !== undefined &&
+      live.generationId !== undefined &&
+      live.generationId !== ref.generation_id
+    ) {
+      throw new Error(
+        `stale evidence generation_id for artifact ${ref.artifact_id}: expected ${live.generationId}, got ${ref.generation_id}`,
+      )
+    }
+    if (ref.revision !== undefined && live.revision !== ref.revision) {
+      throw new Error(
+        `stale evidence revision for artifact ${ref.artifact_id}: expected ${String(live.revision)}, got ${String(ref.revision)}`,
+      )
+    }
+    return live
   }
 
   artifact(id: string): StageArtifactView | null {
@@ -215,8 +262,15 @@ export class BoardStageStore {
       this.artifacts = [...this.artifacts, saved]
     }
 
+    if (
+      saved.kind !== 'localhost' &&
+      hasLiveArtifactTarget(saved, this.workspaceRoot, this.getMembersMap(), this.boardDir)
+    ) {
+      this.diskBackedArtifactIds.add(saved.id)
+    }
     this.stageVersion += 1
     this.persist()
+    const checkpoint = this.getCheckpoint?.()
     this.events?.append({
       boardSeq: this.getHead(),
       cutPhase: 'between_posts',
@@ -229,7 +283,17 @@ export class BoardStageStore {
         generation_id: saved.generationId,
         target: saved.target,
       },
+      ...(checkpoint !== undefined ? { checkpoint } : {}),
     })
+    if (existingIndex >= 0) {
+      this.onArtifactMutated?.({
+        kind: 'upserted',
+        artifactId: saved.id,
+        generationId: saved.generationId,
+        revision: saved.revision,
+        actor: input.member,
+      })
+    }
     const snapshot = this.snapshot()
     this.onStage(snapshot)
     return { artifact: saved, snapshot }
@@ -262,13 +326,15 @@ export class BoardStageStore {
     this.artifacts = this.artifacts.filter((_, idx) => idx !== index)
     this.stageVersion += 1
     this.persist()
+    this.onArtifactMutated?.({ kind: 'removed', artifactId: item.id, actor: 'system' })
     this.onStage(this.snapshot())
     return true
   }
 
   refreshReleaseState(): boolean {
+    const prev = this.artifacts
     const { artifacts, changed } = reconcileArtifactDiskState(
-      this.artifacts,
+      prev,
       this.workspaceRoot,
       this.getMembersMap(),
       this.boardDir,
@@ -276,6 +342,12 @@ export class BoardStageStore {
     if (!changed) return false
     this.artifacts = artifacts
     if (!this.readOnly) {
+      const nextIds = new Set(artifacts.map((entry) => entry.id))
+      for (const old of prev) {
+        if (!nextIds.has(old.id)) {
+          this.onArtifactMutated?.({ kind: 'removed', artifactId: old.id, actor: 'system' })
+        }
+      }
       this.stageVersion += 1
       this.persist()
       this.onStage(this.snapshot())

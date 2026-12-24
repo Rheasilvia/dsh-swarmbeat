@@ -1,9 +1,11 @@
-import { fireEvent, render, screen } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it } from 'vitest'
 import { SwarmGraphPanel } from '@client/ui'
 import type { BoardEventRecord, DecoratedBoardMessage, SwarmProjectionSnapshot } from '@shared'
 import { expectNoA11yViolations } from './helpers/a11y-helper.ts'
 import { createClientTranslator } from './helpers/translator.ts'
+
+afterEach(() => cleanup())
 
 describe('Ticket 11 historical cut bar and graph replay UI', () => {
   it('shows Viewing #N of M, Return to Live, Incomplete history, preserves cursor on live append, and passes axe', async () => {
@@ -166,5 +168,82 @@ describe('Ticket 11 historical cut bar and graph replay UI', () => {
     )
     fireEvent.change(screen.getByTestId('swarm-graph-scrubber'), { target: { value: '1' } })
     expect(screen.getByTestId('swarm-historical-cut-bar').textContent).toMatch(/incomplete/i)
+  })
+
+  it('paginates across hasMore history responses and flags incomplete if truncation persists', async () => {
+    const t = createClientTranslator('en')
+    const ts = '2026-12-23T12:00:00.000Z'
+    const calls: string[] = []
+    const fetchMock: typeof fetch = async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      calls.push(url)
+      if (!url.includes('afterEventSeq=')) {
+        return new Response(
+          JSON.stringify({
+            events: [
+              {
+                event_seq: 1,
+                board_seq: 0,
+                cut_phase: 'between_posts',
+                time: ts,
+                actor: 'coordinator',
+                type: 'member_added',
+                data: { member: { name: 'alpha', role: 'worker', killed: false } },
+                checkpoint: { goal: null, threads: [], tasks: [], members: {}, finished: false },
+              },
+            ],
+            hasMore: true,
+            nextAfterEventSeq: 1,
+            incomplete: true,
+          }),
+        )
+      }
+      return new Response(
+        JSON.stringify({
+          events: [
+            {
+              event_seq: 2,
+              board_seq: 1,
+              cut_phase: 'between_posts',
+              time: ts,
+              actor: 'coordinator',
+              type: 'goal_updated',
+              data: { goal: { title: 'Paginated Goal', revision: 1, updated_at: ts } },
+            },
+          ],
+          hasMore: false,
+          nextAfterEventSeq: 2,
+          incomplete: false,
+        }),
+      )
+    }
+    render(
+      <SwarmGraphPanel
+        snapshot={{
+          swarmId: 'page-ui',
+          title: 'Page Swarm',
+          head: 2,
+          finished: false,
+          counts: { members: 1, live: 1, waiting: 1, working: 0, killed: 0 },
+          members: [],
+          channels: [
+            { name: 'main', topic: '', created_by: 'coordinator', archived: false, default: true },
+          ],
+        }}
+        messages={[
+          { seq: 1, agent: 'coordinator', text: 'p1', time: ts, channel: 'main', mentions: [] },
+          { seq: 2, agent: 'coordinator', text: 'p2', time: ts, channel: 'main', mentions: [] },
+        ]}
+        graph={{ nodes: [], edges: [] }}
+        fetchImpl={fetchMock}
+        t={t}
+      />,
+    )
+    fireEvent.change(screen.getByTestId('swarm-graph-scrubber'), { target: { value: '1' } })
+    await screen.findByTestId('swarm-historical-cut-bar')
+    await waitFor(() => {
+      expect(calls.some((u) => u.includes('afterEventSeq=1'))).toBe(true)
+      expect(screen.getByTestId('swarm-historical-cut-bar').textContent).not.toMatch(/incomplete/i)
+    })
   })
 })

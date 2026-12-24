@@ -5,13 +5,14 @@ import type * as S from '@shared'
 import * as fsStore from './fs-store.ts'
 import {
   addBoardMemberWithEvent,
+  appendBoardPostWithParts,
   applyBoardTransition,
   buildBoardReadView,
   mountBoardParts,
   recordLifecycleEvent,
   type MountedBoardParts,
 } from './mount.ts'
-import { executeAppendPost, findRoundStartSeq, lookupDuplicatePost } from './posting.ts'
+import { findRoundStartSeq, lookupDuplicatePost } from './posting.ts'
 import * as queries from './queries.ts'
 import type { BoardLogDiagnostics } from './log.ts'
 import type { MountRecoveryReport } from './recovery.ts'
@@ -212,16 +213,13 @@ export class Board {
     this.parts.roster.markParkBlocked(name, seq)
   }
 
-  private postArgs() {
-    return [
+  validatePost(input: T.ValidatePostInput): T.ValidatedPostOutput {
+    return validatePostPreflight(
       this.parts.roster.membersMap,
       this.parts.channelRegistry.channelsMap,
-      (member: S.SwarmMemberRecord) => this.homeChannelOf(member),
-    ] as const
-  }
-
-  validatePost(input: T.ValidatePostInput): T.ValidatedPostOutput {
-    return validatePostPreflight(...this.postArgs(), input)
+      (member) => this.homeChannelOf(member),
+      input,
+    )
   }
 
   posts(): readonly S.BoardPostRecord[] {
@@ -258,26 +256,15 @@ export class Board {
     return out
   }
 
+  recordPostWarnings(seq: number, warnings: readonly string[]): void {
+    this.parts.receipts.appendWarnings(seq, warnings)
+  }
+
   async append(input: T.AppendPostInput): Promise<T.AppendPostResult> {
-    const { log, requestIds, receipts, rateLimiter, roster, channelRegistry } = this.parts
-    return executeAppendPost(
-      {
-        log,
-        requestIds,
-        receipts,
-        rateLimiter,
-        membersMap: roster.membersMap,
-        channelsMap: channelRegistry.channelsMap,
-        homeChannelOf: (member) => this.homeChannelOf(member),
-        isFinished: () => roster.finished,
-        readView: () => this.readView(),
-        onPost: (decorated) => {
-          this.emitter.emit('post', decorated)
-          this.emitter.emit('change')
-        },
-      },
-      input,
-    )
+    return appendBoardPostWithParts(this.swarmId, this.parts, input, (decorated) => {
+      this.emitter.emit('post', decorated)
+      this.emitter.emit('change')
+    })
   }
 
   async postSystem(text: string, channel = 'main'): Promise<T.AppendPostResult> {
@@ -367,6 +354,9 @@ export class Board {
   }
   stageArtifact(id: string): S.StageArtifactView | null {
     return this.parts.stageStore.artifact(id)
+  }
+  verifyStageEvidence(ref: S.TaskEvidenceRef): S.StageArtifactView | null {
+    return this.parts.stageStore.verifyEvidence(ref)
   }
   stageSnapshot(): S.StageSnapshot {
     return this.parts.stageStore.snapshot()

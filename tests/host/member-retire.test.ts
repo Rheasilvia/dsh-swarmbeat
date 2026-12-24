@@ -185,14 +185,20 @@ describe('Ticket 10 graceful member retirement', () => {
   })
 
   it('rejects retiring a member with uncommitted changes in an owned share workspace without deleting files', async () => {
+    const cleanEnv: NodeJS.ProcessEnv = Object.fromEntries(
+      Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')),
+    )
+    const runGit = (cwd: string, args: readonly string[]) => {
+      execFileSync('git', args, { cwd, env: cleanEnv })
+    }
     const repo = mkdtempSync(join(tmpdir(), 'swarmbeat-t10-git-'))
     tempDirs.push(repo)
-    execFileSync('git', ['init'], { cwd: repo })
-    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: repo })
-    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: repo })
+    runGit(repo, ['init'])
+    runGit(repo, ['config', 'user.email', 'test@example.com'])
+    runGit(repo, ['config', 'user.name', 'Test'])
     writeFileSync(join(repo, 'README.md'), 'init\n', 'utf8')
-    execFileSync('git', ['add', '.'], { cwd: repo })
-    execFileSync('git', ['commit', '-m', 'init'], { cwd: repo })
+    runGit(repo, ['add', '.'])
+    runGit(repo, ['commit', '-m', 'init'])
 
     const { swarm } = makeHarness({ root: repo, maxLiveWorkers: 2 })
     try {
@@ -217,6 +223,30 @@ describe('Ticket 10 graceful member retirement', () => {
       ).rejects.toThrow(/workspace|unmerged|uncommitted|dirty/i)
       expect(existsSync(join(wsPath, 'unmerged.txt'))).toBe(true)
       expect(swarm.board.member('worker-ws')?.retired).not.toBe(true)
+
+      await swarm.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'worker-br',
+        role: 'worker',
+        workspace: 'branch',
+        brief: 'Commit files in worktree',
+      })
+      swarm.onTurnStart('coordinator')
+      const brPath = swarm.board.member('worker-br')!.workspace!.path
+      writeFileSync(join(brPath, 'branch-commit.txt'), 'draft\n', 'utf8')
+      swarm.board.transitionMember('worker-br', {
+        type: 'park',
+        since: swarm.board.head,
+        mentionsOnly: true,
+      })
+      runGit(brPath, ['add', '.'])
+      runGit(brPath, ['config', 'user.email', 'test@example.com'])
+      runGit(brPath, ['config', 'user.name', 'Test'])
+      runGit(brPath, ['commit', '-m', 'local unmerged'])
+      await expect(
+        swarm.executeTool('coordinator', 'swarm', { action: 'retire', name: 'worker-br' }),
+      ).rejects.toThrow(/unmerged local commits/i)
+      expect(swarm.board.member('worker-br')?.retired).not.toBe(true)
     } finally {
       swarm.close()
     }

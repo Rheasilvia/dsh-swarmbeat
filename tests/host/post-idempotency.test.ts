@@ -160,4 +160,27 @@ describe('Ticket 04 post_message idempotency', () => {
       restarted.close()
     }
   })
+
+  it('preserves full first-attempt warnings on keyed retry of a directed [done] post without side effects', async () => {
+    const { swarm } = makeHarness('swarmbeat-a13-')
+    try {
+      await swarm.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'author',
+        brief: 'work',
+        workspace: 'inherit',
+      })
+      swarm.onTurnStart('coordinator')
+      const input = { request_id: 'warn-done', text: '[done] @author confirm' }
+      const first = await swarm.executeTool('coordinator', 'post_message', input)
+      const retry = await swarm.executeTool('coordinator', 'post_message', input)
+      expect(first.warnings?.length).toBeGreaterThan(0)
+      expect(retry.duplicate).toBe(true)
+      expect(retry.seq).toBe(first.seq)
+      expect(retry.warnings).toEqual(first.warnings)
+      expect(swarm.board.finished).toBe(false)
+    } finally {
+      swarm.close()
+    }
+  })
 })

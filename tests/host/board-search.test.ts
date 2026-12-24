@@ -88,4 +88,24 @@ describe('Ticket 06 bidirectional member search', () => {
       board.close()
     }
   })
+
+  it('excludes late joiners from historical @all broadcasts via recorded addressed_members', async () => {
+    const board = makeBoard()
+    try {
+      const posted = await board.append({ agent: 'coordinator', text: '@all original broadcast' })
+      expect(posted.message.addressed_members).toContain('alpha')
+      board.addMember({ name: 'late', role: 'worker', conversation_id: 'c4', status: 'waiting' })
+      const hostRes = board.read('coordinator', {
+        member: 'late',
+        direction: 'addressed',
+        since: 0,
+      })
+      expect(hostRes.messages).toEqual([])
+      const reloadedMsg = board.read('coordinator', { seqs: [posted.seq], advance: false })
+        .messages[0]!
+      expect(reloadedMsg.addressed_members).not.toContain('late')
+    } finally {
+      board.close()
+    }
+  })
 })

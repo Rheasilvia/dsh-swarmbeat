@@ -1,8 +1,8 @@
-import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { writeJsonAtomic } from '@host/platform'
 import {
   TaskBoardSnapshotSchema,
+  type AssignRequestRecord,
   type ReviewPolicy,
   type TaskBoardSnapshot,
   type TaskEvidenceRef,
@@ -14,12 +14,22 @@ import {
   type VerdictDecision,
 } from '@shared'
 import type { BoardEventsLog } from './events-log.ts'
-import { nowIso, readJson } from './fs-store.ts'
+import { readJsonStrict } from './fs-store.ts'
+import {
+  buildCreatedTaskRecord,
+  buildGoalRecord,
+  buildThreadRecord,
+  buildUpdatedThreadRecord,
+  emptyTaskSnapshot,
+  findMemberOpenObligations,
+} from './task-records.ts'
 import {
   applyValidatedTaskUpdate,
   buildTaskSubmission,
   buildTaskVerdict,
   findDuplicateVerdict,
+  findTasksInvalidatedByArtifact,
+  type ArtifactMutationEvent,
   type TaskUpdateInput,
 } from './task-verdicts.ts'
 
@@ -29,20 +39,8 @@ export interface BoardTaskStoreOptions {
   readonly readOnly?: boolean
   readonly events: BoardEventsLog
   readonly getHead: () => number
+  readonly getCheckpoint?: (nextTasks: TaskBoardSnapshot) => Readonly<Record<string, unknown>>
   readonly onChange: () => void
-}
-
-function emptyTaskSnapshot(swarmId: string, eventHead: number): TaskBoardSnapshot {
-  return {
-    swarmId,
-    version: 0,
-    eventHead,
-    goal: null,
-    threads: [],
-    tasks: [],
-    submissions: [],
-    verdicts: [],
-  }
 }
 
 export class BoardTaskStore {
@@ -51,6 +49,8 @@ export class BoardTaskStore {
   private readonly readOnly: boolean
   private readonly events: BoardEventsLog
   private readonly getHead: () => number
+  private readonly getCheckpoint:
+    ((nextTasks: TaskBoardSnapshot) => Readonly<Record<string, unknown>>) | undefined
   private readonly onChange: () => void
   private state: TaskBoardSnapshot
 
@@ -60,11 +60,14 @@ export class BoardTaskStore {
     this.readOnly = options.readOnly === true
     this.events = options.events
     this.getHead = options.getHead
+    this.getCheckpoint = options.getCheckpoint
     this.onChange = options.onChange
-    const raw = readJson<unknown>(this.filePath, null)
-    const parsed = raw !== null ? TaskBoardSnapshotSchema.safeParse(raw) : null
-    this.state = parsed?.success
-      ? { ...parsed.data, eventHead: this.events.eventHead }
+    const loaded = readJsonStrict(this.filePath, 'tasks', (raw) => {
+      const parsed = TaskBoardSnapshotSchema.safeParse(raw)
+      return parsed.success ? parsed.data : null
+    })
+    this.state = loaded.found
+      ? { ...loaded.value, eventHead: this.events.eventHead }
       : emptyTaskSnapshot(this.swarmId, this.events.eventHead)
   }
 
@@ -80,23 +83,31 @@ export class BoardTaskStore {
     return this.state.tasks.find((t) => t.id === taskId) ?? null
   }
 
+  getSubmission(submissionId: string): TaskSubmission | null {
+    return this.state.submissions.find((s) => s.id === submissionId) ?? null
+  }
+
+  lookupAssignRequest(actor: string, requestId: string): AssignRequestRecord | null {
+    return this.state.assign_requests?.[`${actor.toLowerCase()}:${requestId}`] ?? null
+  }
+
+  findDuplicateVerdict(
+    actor: string,
+    input: {
+      readonly task_id: string
+      readonly submission_id: string
+      readonly decision: VerdictDecision
+      readonly request_id?: string | undefined
+    },
+  ): TaskVerdict | null {
+    return findDuplicateVerdict(this.state, actor, input)
+  }
+
   hasOpenObligationsForMember(name: string): {
     readonly ownedTasks: readonly string[]
     readonly pendingReviews: readonly string[]
   } {
-    const lower = name.toLowerCase()
-    const ownedTasks = this.state.tasks
-      .filter((t) => t.owner?.toLowerCase() === lower && t.state !== 'done')
-      .map((t) => t.id)
-    const pendingReviews = this.state.tasks
-      .filter(
-        (t) =>
-          t.reviewer_id?.toLowerCase() === lower &&
-          t.review_policy === 'independent' &&
-          t.state === 'review',
-      )
-      .map((t) => t.id)
-    return { ownedTasks, pendingReviews }
+    return findMemberOpenObligations(this.state.tasks, name)
   }
 
   private commit(
@@ -123,11 +134,16 @@ export class BoardTaskStore {
       type,
       ...(objectId !== undefined ? { objectId } : {}),
       data,
-      checkpoint: {
-        goal: baseState.goal,
-        threads: baseState.threads,
-        tasks: baseState.tasks,
-      },
+      checkpoint:
+        this.getCheckpoint !== undefined
+          ? this.getCheckpoint(baseState)
+          : {
+              goal: baseState.goal,
+              threads: baseState.threads,
+              tasks: baseState.tasks,
+              submissions: baseState.submissions,
+              verdicts: baseState.verdicts,
+            },
     })
     this.state = { ...baseState, eventHead: event.event_seq }
     writeJsonAtomic(this.filePath, this.state)
@@ -138,13 +154,7 @@ export class BoardTaskStore {
     actor: string,
     input: { readonly title: string; readonly line?: string | undefined },
   ): TaskGoal {
-    const prev = this.state.goal
-    const goal: TaskGoal = {
-      title: input.title.trim(),
-      ...(input.line !== undefined ? { line: input.line.trim() } : {}),
-      revision: (prev?.revision ?? 0) + 1,
-      updated_at: nowIso(),
-    }
+    const goal = buildGoalRecord(this.state.goal, input)
     this.commit(actor, 'goal_updated', 'goal', { goal }, { ...this.state, goal })
     return goal
   }
@@ -157,21 +167,11 @@ export class BoardTaskStore {
       readonly goal?: string | undefined
     },
   ): TaskThread {
-    const id = input.id?.trim() || `th-${randomUUID().slice(0, 8)}`
-    if (this.state.threads.some((th) => th.id === id)) {
-      throw new Error(`thread ${JSON.stringify(id)} already exists`)
-    }
-    const thread: TaskThread = {
-      id,
-      title: input.title.trim(),
-      ...(input.goal !== undefined ? { goal: input.goal.trim() } : {}),
-      revision: 1,
-      updated_at: nowIso(),
-    }
+    const thread = buildThreadRecord(this.state.threads, input)
     this.commit(
       actor,
       'thread_created',
-      id,
+      thread.id,
       { thread },
       { ...this.state, threads: [...this.state.threads, thread] },
     )
@@ -187,20 +187,7 @@ export class BoardTaskStore {
       readonly expected_revision?: number | undefined
     },
   ): TaskThread {
-    const existing = this.state.threads.find((th) => th.id === input.id)
-    if (existing === undefined) throw new Error(`thread ${JSON.stringify(input.id)} not found`)
-    if (input.expected_revision !== undefined && existing.revision !== input.expected_revision) {
-      throw new Error(
-        `revision conflict on thread ${input.id}: expected ${String(input.expected_revision)}, current ${String(existing.revision)}`,
-      )
-    }
-    const updated: TaskThread = {
-      ...existing,
-      ...(input.title !== undefined ? { title: input.title.trim() } : {}),
-      ...(input.goal !== undefined ? { goal: input.goal.trim() } : {}),
-      revision: existing.revision + 1,
-      updated_at: nowIso(),
-    }
+    const updated = buildUpdatedThreadRecord(this.state.threads, input)
     this.commit(
       actor,
       'thread_updated',
@@ -227,38 +214,11 @@ export class BoardTaskStore {
       readonly brief_seq?: number | null | undefined
     },
   ): TaskRecord {
-    if (!this.state.threads.some((th) => th.id === input.thread_id)) {
-      throw new Error(`thread ${JSON.stringify(input.thread_id)} not found`)
-    }
-    const id = input.id?.trim() || `task-${randomUUID().slice(0, 8)}`
-    if (this.state.tasks.some((t) => t.id === id)) {
-      throw new Error(`task ${JSON.stringify(id)} already exists`)
-    }
-    const now = nowIso()
-    const task: TaskRecord = {
-      id,
-      thread_id: input.thread_id,
-      title: input.title.trim(),
-      ...(input.acceptance !== undefined ? { acceptance: input.acceptance.trim() } : {}),
-      state: 'todo',
-      owner: input.owner ?? null,
-      review_policy: input.review_policy ?? 'ordinary',
-      reviewer_id: input.reviewer_id ?? null,
-      assignment_version: 1,
-      revision: 1,
-      waiting: null,
-      brief_seq: input.brief_seq ?? null,
-      refs: input.brief_seq != null ? [input.brief_seq] : [],
-      progress: null,
-      active_submission_id: null,
-      accepted_submission_id: null,
-      created_at: now,
-      updated_at: now,
-    }
+    const task = buildCreatedTaskRecord(this.state, input)
     this.commit(
       actor,
       'task_created',
-      id,
+      task.id,
       { task },
       { ...this.state, tasks: [...this.state.tasks, task] },
     )
@@ -292,6 +252,64 @@ export class BoardTaskStore {
       },
     )
     return updated
+  }
+
+  recordTaskAssignment(
+    actor: string,
+    input: TaskUpdateInput,
+    assignRequest?: {
+      readonly request_id: string
+      readonly request_hash: string
+      readonly owner: string
+      readonly brief_seq: number | null
+    },
+  ): TaskRecord {
+    const existing = this.requireTaskForUpdate(input.task_id, input.expected_revision)
+    const updated = applyValidatedTaskUpdate(existing, this.state.threads, input)
+    const nextRequests =
+      assignRequest !== undefined
+        ? {
+            ...this.state.assign_requests,
+            [`${actor.toLowerCase()}:${assignRequest.request_id}`]: {
+              actor: actor.toLowerCase(),
+              task_id: updated.id,
+              owner: assignRequest.owner,
+              brief_seq: assignRequest.brief_seq,
+              task_revision: updated.revision,
+              assignment_version: updated.assignment_version,
+              request_hash: assignRequest.request_hash,
+            },
+          }
+        : this.state.assign_requests
+    this.commit(
+      actor,
+      'task_assigned',
+      updated.id,
+      { before: existing, task: updated },
+      {
+        ...this.state,
+        tasks: this.state.tasks.map((t) => (t.id === updated.id ? updated : t)),
+        ...(nextRequests !== undefined ? { assign_requests: nextRequests } : {}),
+      },
+    )
+    return updated
+  }
+
+  invalidateAcceptanceForArtifact(event: ArtifactMutationEvent): void {
+    if (this.readOnly) return
+    const invalidated = findTasksInvalidatedByArtifact(this.state, event)
+    for (const nextTask of invalidated) {
+      this.commit(
+        event.actor,
+        'task_acceptance_invalidated',
+        nextTask.id,
+        { artifact_id: event.artifactId, kind: event.kind, task: nextTask },
+        {
+          ...this.state,
+          tasks: this.state.tasks.map((t) => (t.id === nextTask.id ? nextTask : t)),
+        },
+      )
+    }
   }
 
   recordSubmission(
@@ -338,7 +356,13 @@ export class BoardTaskStore {
       return { verdict: prior, task: this.getTask(input.task_id)!, duplicate: true }
     }
     const existing = this.requireTaskForUpdate(input.task_id, input.expected_revision)
-    const { verdict, task: nextTask } = buildTaskVerdict(existing, actor, input)
+    const { verdict, task: nextTask } = buildTaskVerdict(
+      existing,
+      actor,
+      this.state.submissions,
+      this.state.verdicts,
+      input,
+    )
     this.commit(
       actor,
       'task_verdict',

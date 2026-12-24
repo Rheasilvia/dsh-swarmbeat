@@ -209,13 +209,25 @@ export function loadValidatedBoardMetadata(options: {
   const hasMembers = existsSync(options.membersFile)
   const hasRuntime = existsSync(options.runtimeFile)
   const hasBoard = existsSync(join(options.dir, 'board.jsonl'))
-  const existed = hasMembers || hasRuntime || hasBoard
+  const hasTasks = existsSync(join(options.dir, 'tasks.json'))
+  const hasSwarmLogs =
+    existsSync(join(options.dir, 'events.jsonl')) ||
+    existsSync(join(options.dir, 'receipts.jsonl')) ||
+    existsSync(join(options.dir, 'seq-floor.json'))
+  const existed = hasMembers || hasRuntime || hasBoard || hasTasks
 
-  if (existed && !hasMembers && (hasRuntime || hasBoard)) {
+  if (!hasMembers && (hasRuntime || hasBoard || hasTasks)) {
     throw new BoardStorageError(
       'missing_required_file',
       'members',
       'Swarm board members metadata is missing on an existing board.',
+    )
+  }
+  if (!hasRuntime && (hasBoard || hasTasks || (hasMembers && hasSwarmLogs))) {
+    throw new BoardStorageError(
+      'missing_required_file',
+      'runtime',
+      'Swarm board runtime metadata is missing on an existing board; refusing to reopen or downgrade member roles.',
     )
   }
 
@@ -254,6 +266,26 @@ export function loadValidatedBoardMetadata(options: {
           'corrupt_extension',
           'extensions',
           'Version-2 board is missing runtime identity extension for an existing member.',
+        )
+      }
+      if (rt.public_role === undefined) {
+        throw new BoardStorageError(
+          'corrupt_extension',
+          'extensions',
+          'Version-2 board member is missing required public_role identity metadata.',
+        )
+      }
+      const roleMismatch =
+        (rt.public_role === 'verifier' && (rt.duty !== 'verifier' || nat.role !== 'worker')) ||
+        (rt.duty === 'verifier' && rt.public_role !== 'verifier') ||
+        (rt.public_role === 'worker' && nat.role !== 'worker') ||
+        (rt.public_role === 'monitor' && nat.role !== 'monitor') ||
+        (rt.public_role === 'narrator' && nat.role !== 'narrator')
+      if (roleMismatch) {
+        throw new BoardStorageError(
+          'corrupt_extension',
+          'extensions',
+          'Version-2 board member role and runtime identity extension disagree.',
         )
       }
     }

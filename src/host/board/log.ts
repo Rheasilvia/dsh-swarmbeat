@@ -8,15 +8,17 @@ import type {
 import { appendJsonLine, nowIso } from './fs-store.ts'
 import { parseBoardLogFile, type BoardLogCorruptSegment } from './log-parser.ts'
 import { isControlRecord, postsFromMessages } from './types.ts'
-import { readSeqFloor, writeSeqFloor, type BoardWriterLease } from './writer-lock.ts'
+import { readSeqFloorState, writeSeqFloorState, type BoardWriterLease } from './writer-lock.ts'
 
 export interface BoardLogDiagnostics {
   readonly incompleteHistory: boolean
   readonly hasUnterminatedTail: boolean
   readonly corruptSegments: readonly BoardLogCorruptSegment[]
   readonly channelHistoryUncertain: boolean
+  readonly hasMidLogCorruption: boolean
   readonly reservedFloor: number
   readonly unusedReservedCount: number
+  readonly missingSeqs: readonly number[]
 }
 
 export function lastPostOfMember(
@@ -42,6 +44,9 @@ export class BoardLog {
   private readonly readOnly: boolean
   private readonly writerLease: BoardWriterLease | null
   private readonly recordsList: BoardRecord[]
+  private readonly hasCorruptChannelHint: boolean
+  private readonly skippedReservedSeqs: Set<number>
+  private readonly missingSeqsList: number[]
   private headSeq: number
   private reservedFloorValue: number
   private lock: Promise<void> = Promise.resolve()
@@ -59,8 +64,22 @@ export class BoardLog {
     this.headSeq = parsed.headSeq
     this.corruptSegments = parsed.corruptSegments
     this.hasUnterminatedTail = parsed.hasUnterminatedTail
-    const diskFloor = readSeqFloor(this.dir)
-    this.reservedFloorValue = Math.max(this.headSeq, diskFloor)
+    this.hasCorruptChannelHint = parsed.hasCorruptChannelHint
+    const floorState = readSeqFloorState(this.dir)
+    this.reservedFloorValue = Math.max(this.headSeq, floorState.floor)
+    this.skippedReservedSeqs = new Set(floorState.skipped)
+    const seen = new Set(this.recordsList.map((r) => r.seq))
+    const missing: number[] = []
+    for (let s = 1; s < this.headSeq; s += 1) {
+      if (!seen.has(s) && !this.skippedReservedSeqs.has(s)) {
+        missing.push(s)
+      }
+    }
+    this.missingSeqsList = missing
+  }
+
+  get firstMissingSeq(): number | null {
+    return this.missingSeqsList[0] ?? null
   }
 
   get records(): readonly BoardRecord[] {
@@ -76,18 +95,25 @@ export class BoardLog {
   }
 
   diagnostics(): BoardLogDiagnostics {
-    const hasControlOrChannel = this.recordsList.some(
-      (record) =>
-        isControlRecord(record) || (record.channel !== undefined && record.channel !== 'main'),
-    )
-    const incompleteHistory = this.corruptSegments.length > 0
+    const hasControlOrChannel =
+      this.hasCorruptChannelHint ||
+      this.recordsList.some(
+        (record) =>
+          isControlRecord(record) || (record.channel !== undefined && record.channel !== 'main'),
+      )
+    const incompleteHistory = this.corruptSegments.length > 0 || this.missingSeqsList.length > 0
+    const hasMidLogCorruption =
+      this.corruptSegments.length > (this.hasUnterminatedTail ? 1 : 0) ||
+      this.missingSeqsList.length > 0
     return {
       incompleteHistory,
       hasUnterminatedTail: this.hasUnterminatedTail,
       corruptSegments: this.corruptSegments,
       channelHistoryUncertain: incompleteHistory && hasControlOrChannel,
+      hasMidLogCorruption,
       reservedFloor: this.reservedFloorValue,
       unusedReservedCount: Math.max(0, this.reservedFloorValue - this.headSeq),
+      missingSeqs: this.missingSeqsList,
     }
   }
 
@@ -113,8 +139,13 @@ export class BoardLog {
       throw new Error('cannot append to a read-only board log')
     }
     this.writerLease?.assertHeld()
+    if (this.reservedFloorValue > this.headSeq) {
+      for (let s = this.headSeq + 1; s <= this.reservedFloorValue; s += 1) {
+        this.skippedReservedSeqs.add(s)
+      }
+    }
     const seq = Math.max(this.headSeq, this.reservedFloorValue) + 1
-    writeSeqFloor(this.dir, seq)
+    writeSeqFloorState(this.dir, seq, [...this.skippedReservedSeqs])
     this.reservedFloorValue = seq
     return seq
   }

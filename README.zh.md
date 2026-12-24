@@ -22,7 +22,7 @@ https://github.com/user-attachments/assets/0bbba479-922d-4fee-983b-d16badf683a2
 - 客户端以 `fetch` + `ReadableStream` SSE 传输替换原生 `EventSource`，支持 `60s` 字节看门狗、`15s` 单请求超时、遵循 `Retry-After` 的抖动退避（`500ms`→`15s`）、`401`/`403`/初始 `404` 终态暂停、`document.baseURI` 子路径解析，并修复 `full_load_error`/`catch_up_error`/`page_error` 状态机缺陷。
 - 同源 HTTP/1.1 连接池收敛：新增跨标签页 `BroadcastChannel` 领主-跟随共享、`4s` linger 复用、**已结算协作**零 SSE 并在重开时自动升级、被动监听 DSH `ctx.connection`（离线/休眠/代际推进时立即恢复且不调用 `reconnect()`）、HTML 子资源（`24 → 3`）与投影刷新（`2`）并发限流、双波次首屏加载以及 `2s` 瞬时重连横幅缓冲窗口。
 - 宿主重 I/O 非阻塞化：将 `share`/`branch` 工作区复制/Git/删除与 **舞台** 基线目录扫描改为异步非阻塞操作；在 `Board.close()` 与路由销毁时主动关闭 SSE 流，合并微任务 `onChange` 广播，并将 `BoardRoster.markReadAndSeen` 收敛为单次持久化。
-- 可靠性与治理升级（方案 C，[ADR-0032](docs/adr/0032-plan-c-reliability-tasks-and-explicit-roles.md)）：严格校验元数据并保留损坏原件返回 HTTP `503`、隔离断写尾部、规范化路径单写租约、按板与发送者作用域的 `request_id` 发帖幂等、按收件人投递回执（`GET /api/agy-swarm/messages/delivery`）、方向化 `read_board` 检索、四原生角色承载五种公开身份与验证者只读隔离、宿主权威任务追踪（`GET /api/agy-swarm/tasks`）及绑定产物生成 ID 的独立裁决、三模式停滞监控（`off` / 默认 `passive` / `active`）、成员优雅退场（`swarm{action:"retire"}`），以及基于检查点的历史截点回放（`GET /api/agy-swarm/history`）。
+- 可靠性与治理升级（方案 C，[ADR-0032](docs/adr/0032-plan-c-reliability-tasks-and-explicit-roles.md)）：严格校验元数据并保留损坏原件返回 HTTP `503`、隔离断写尾部并拦截缺失序号游标前推、规范化路径单写租约、按板与发送者作用域的 `request_id` 发帖幂等（保留完整首次警告）、按收件人投递回执（`GET /api/agy-swarm/messages/delivery`）、按发帖时目标判定的方向化 `read_board` 检索、四原生角色承载五种公开身份与验证者只读隔离及自定义叙述者反馈前缀（`@<narrator-name> user feedback:`）、宿主权威任务追踪（`GET /api/agy-swarm/tasks`，驱动**概览**与实时**蜂巢**）及统一顶层/`payload` 的绑定生成 ID 单次终局裁决、三模式停滞监控（`off` / 默认 `passive` / 单一目标 `active`）、成员优雅退场（`swarm{action:"retire"}`，拦截未合并提交与 stash），以及支持 `hasMore` 分页的检查点历史截点回放（`GET /api/agy-swarm/history`）。
 
 </details>
 

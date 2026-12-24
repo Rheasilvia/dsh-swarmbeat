@@ -238,4 +238,61 @@ describe('Ticket 11 historical cut replay', () => {
       state: 'in_progress',
     })
   })
+
+  it('flags missing submissions or verdicts on independent-review checkpoints and replays task_assigned/task_reopened events', () => {
+    const ts = '2026-12-23T12:00:00.000Z'
+    const baseTask = {
+      id: 't-rev',
+      thread_id: 'th-1',
+      title: 'Review task',
+      state: 'review' as const,
+      owner: 'alpha',
+      review_policy: 'independent' as const,
+      reviewer_id: 'api-reviewer',
+      assignment_version: 2,
+      revision: 3,
+      waiting: null,
+      brief_seq: 1,
+      refs: [1],
+      progress: null,
+      active_submission_id: 'sub-1',
+      accepted_submission_id: null,
+      created_at: ts,
+      updated_at: ts,
+    }
+    const partial = reconstructBoardCut(
+      [
+        {
+          event_seq: 250,
+          board_seq: 10,
+          cut_phase: 'between_posts',
+          time: ts,
+          actor: 'coordinator',
+          type: 'task_updated',
+          data: { task: baseTask },
+          checkpoint: { goal: null, threads: [], tasks: [baseTask], members: {}, finished: false },
+        },
+      ],
+      { targetBoardSeq: 11 },
+    )
+    expect(partial.historyIncomplete).toBe(true)
+    expect(partial.missingFields).toEqual(expect.arrayContaining(['submissions', 'verdicts']))
+
+    const assigned = reconstructBoardCut(
+      [
+        {
+          event_seq: 1,
+          board_seq: 1,
+          cut_phase: 'between_posts',
+          time: ts,
+          actor: 'coordinator',
+          type: 'task_assigned',
+          data: { task: { ...baseTask, owner: 'beta', state: 'in_progress' } },
+        },
+      ],
+      { targetBoardSeq: 2 },
+    )
+    expect(assigned.tasks[0]?.owner).toBe('beta')
+    expect(assigned.tasks[0]?.state).toBe('in_progress')
+  })
 })

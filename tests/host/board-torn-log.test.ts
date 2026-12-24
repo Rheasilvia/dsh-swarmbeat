@@ -127,4 +127,42 @@ describe('Ticket 02 torn message log recovery', () => {
     expect(second.logDiagnostics.channelHistoryUncertain).toBe(true)
     second.close()
   })
+
+  it('caps read cursor before unexplained deleted committed lines and blocks non-main writes on corrupt archive records', async () => {
+    const dir = makeTempDir()
+    const first = createFixture(dir)
+    await first.createChannel({ name: 'backend', by: 'coordinator', topic: 'API' })
+    await first.subscribe({ name: 'alpha', channel: 'backend', by: 'coordinator' })
+    const pGap = await first.append({ agent: 'coordinator', text: '@alpha important gap' })
+    await first.archiveChannel({ name: 'backend', by: 'coordinator' })
+    const archiveSeq = first.head
+    await first.append({ agent: 'coordinator', text: 'after archive' })
+    first.close()
+
+    const boardPath = join(dir, 'board.jsonl')
+    const lines = readFileSync(boardPath, 'utf8').split('\n')
+    const tampered = lines
+      .filter((line) => !line || (JSON.parse(line) as { seq: number }).seq !== pGap.seq)
+      .map((line) =>
+        line && (JSON.parse(line) as { seq: number }).seq === archiveSeq ? '{"control":' : line,
+      )
+    writeFileSync(boardPath, tampered.join('\n'), 'utf8')
+
+    const reopened = new Board({ dir, swarmId: 'torn', workspaceRoot: dir })
+    try {
+      expect(reopened.logDiagnostics.incompleteHistory).toBe(true)
+      expect(reopened.logDiagnostics.channelHistoryUncertain).toBe(true)
+      expect(reopened.logDiagnostics.missingSeqs).toContain(pGap.seq)
+      reopened.read('alpha', { since: 0 })
+      expect(reopened.member('alpha')!.last_read_seq).toBeLessThan(pGap.seq)
+      await expect(
+        reopened.append({ agent: 'coordinator', channel: 'backend', text: 'blocked' }),
+      ).rejects.toThrow(/uncertain|channel/i)
+      await expect(
+        reopened.createChannel({ name: 'ops', by: 'coordinator', topic: 'blocked' }),
+      ).rejects.toThrow(/uncertain|channel/i)
+    } finally {
+      reopened.close()
+    }
+  })
 })

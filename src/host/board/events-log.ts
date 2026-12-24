@@ -120,8 +120,7 @@ export class BoardEventsLog {
         }
       }
     } else if (options.includeCheckpoint && options.beforeBoardSeq !== undefined) {
-      const windowStart = Math.max(0, endIdx - limit)
-      for (let i = windowStart; i >= 0; i -= 1) {
+      for (let i = endIdx - 1; i >= 0; i -= 1) {
         const rec = this.records[i]!
         if (rec.checkpoint !== undefined) {
           startIdx = i
@@ -135,13 +134,15 @@ export class BoardEventsLog {
     const boundedEnd = Math.min(endIdx, startIdx + limit)
     const slice = this.records.slice(startIdx, boundedEnd)
     const last = slice[slice.length - 1]
-    const hasMore = boundedEnd < this.records.length
+    const cutTruncated = boundedEnd < endIdx
+    const hasMore =
+      options.beforeBoardSeq !== undefined ? cutTruncated : boundedEnd < this.records.length
     return {
       events: slice,
       eventHead: this.headSeq,
       hasMore,
       nextAfterEventSeq: last !== undefined ? last.event_seq : after,
-      incomplete: this.incompleteFlag,
+      incomplete: this.incompleteFlag || cutTruncated,
     }
   }
 }

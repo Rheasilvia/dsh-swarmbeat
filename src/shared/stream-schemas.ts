@@ -13,6 +13,10 @@ import type {
   WorkspaceDescriptor,
 } from './types.ts'
 
+export function omitUndefined<T>(value: Record<string, unknown>): T {
+  return Object.fromEntries(Object.entries(value).filter(([, entry]) => entry !== undefined)) as T
+}
+
 export const WorkspaceDescriptorSchema: z.ZodType<WorkspaceDescriptor> = z
   .object({
     kind: z.enum(SWARM_WORKSPACE_MODES),
@@ -22,14 +26,7 @@ export const WorkspaceDescriptorSchema: z.ZodType<WorkspaceDescriptor> = z
     note: z.string().optional(),
     forked_from: z.string().optional(),
   })
-  .transform((value): WorkspaceDescriptor => ({
-    kind: value.kind,
-    path: value.path,
-    owned: value.owned,
-    ...(value.worktree !== undefined ? { worktree: value.worktree } : {}),
-    ...(value.note !== undefined ? { note: value.note } : {}),
-    ...(value.forked_from !== undefined ? { forked_from: value.forked_from } : {}),
-  }))
+  .transform((value) => omitUndefined<WorkspaceDescriptor>(value))
 
 export const MemberManualPauseSchema: z.ZodType<MemberManualPause> = z.object({
   id: z.string().min(1),
@@ -48,14 +45,7 @@ export const SwarmChannelInfoSchema: z.ZodType<SwarmChannelInfo> = z
     default: z.boolean(),
     subscribers: z.array(z.string()).optional(),
   })
-  .transform((value): SwarmChannelInfo => ({
-    name: value.name,
-    topic: value.topic,
-    created_by: value.created_by,
-    archived: value.archived,
-    default: value.default,
-    ...(value.subscribers !== undefined ? { subscribers: value.subscribers } : {}),
-  }))
+  .transform((value) => omitUndefined<SwarmChannelInfo>(value))
 
 export const StageArtifactKindSchema = z.enum(STAGE_ARTIFACT_KINDS)
 

@@ -332,4 +332,51 @@ describe('Ticket 12 monitor modes (off / passive / active) and stall alerting', 
       swarm.close()
     }
   })
+
+  it('blocks untagged off/passive Monitor posts and @all/multi-target/narrator active Monitor posts', async () => {
+    const { swarm } = makeHarness()
+    try {
+      await swarm.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'team-watch',
+        role: 'monitor',
+        brief: 'Watch stalls',
+      })
+      await swarm.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'alpha',
+        role: 'worker',
+        brief: 'Work',
+      })
+      await swarm.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'reporter',
+        role: 'narrator',
+        brief: 'Summarize',
+      })
+      swarm.onTurnStart('coordinator')
+      await swarm.executeTool('coordinator', 'swarm', { action: 'monitor', mode: 'active' })
+      await expect(
+        swarm.executeTool('team-watch', 'post_message', { text: '[stall] @all check board' }),
+      ).rejects.toThrow(/@all/i)
+      await expect(
+        swarm.executeTool('team-watch', 'post_message', {
+          text: '[stall] @alpha @coordinator check',
+        }),
+      ).rejects.toThrow(/exactly one/i)
+      await expect(
+        swarm.executeTool('team-watch', 'post_message', { text: '[stall] @reporter check' }),
+      ).rejects.toThrow(/non-auxiliary/i)
+      await swarm.executeTool('coordinator', 'swarm', { action: 'monitor', mode: 'off' })
+      await expect(
+        swarm.executeTool('team-watch', 'post_message', { text: '@all untagged ping' }),
+      ).rejects.toThrow(/off/i)
+      await swarm.executeTool('coordinator', 'swarm', { action: 'monitor', mode: 'passive' })
+      await expect(
+        swarm.executeTool('team-watch', 'post_message', { text: '@alpha untagged ping' }),
+      ).rejects.toThrow(/passive/i)
+    } finally {
+      swarm.close()
+    }
+  })
 })

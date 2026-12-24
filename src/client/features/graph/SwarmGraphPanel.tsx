@@ -7,6 +7,7 @@ import {
   type SwarmGraphSnapshot,
   type SwarmOverviewView,
   type SwarmProjectionSnapshot,
+  type TaskBoardSnapshot,
 } from '@shared'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import { reconcileOverviewWithSnapshot } from '@client/domain/workstream-state'
@@ -30,6 +31,7 @@ export interface SwarmGraphPanelProps {
   readonly messages: readonly DecoratedBoardMessage[]
   readonly graph: SwarmGraphSnapshot
   readonly overview?: SwarmOverviewView | null
+  readonly tasks?: TaskBoardSnapshot | null | undefined
   readonly prefsStore?: UiPreferencesStore
   readonly eventsOverride?: readonly BoardEventRecord[] | undefined
   readonly fetchImpl?: typeof fetch | undefined
@@ -43,6 +45,7 @@ export function SwarmGraphPanel({
   messages,
   graph,
   overview = null,
+  tasks = null,
   prefsStore,
   eventsOverride,
   fetchImpl,
@@ -131,9 +134,9 @@ export function SwarmGraphPanel({
         fallbackGraph: graph,
         overview: effectiveOverview,
         cursorIndex: effectiveCursor,
-        tasks: historicalTasks,
+        tasks: isLive ? tasks : historicalTasks,
       }),
-    [effectiveCursor, effectiveOverview, graph, historicalTasks, messages, snapshot],
+    [effectiveCursor, effectiveOverview, graph, historicalTasks, isLive, messages, snapshot, tasks],
   )
   const handleSelectHiveGroup = useCallback(
     (group: HiveGroup) =>

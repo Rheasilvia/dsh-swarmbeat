@@ -32,14 +32,21 @@ interface ReceiptOutcomeEvent {
   readonly time: string
 }
 
-type ReceiptEvent = ReceiptTargetsEvent | ReceiptOutcomeEvent
+interface ReceiptWarningsEvent {
+  readonly type: 'warnings'
+  readonly seq: number
+  readonly warnings: readonly string[]
+  readonly time: string
+}
+
+type ReceiptEvent = ReceiptTargetsEvent | ReceiptOutcomeEvent | ReceiptWarningsEvent
 
 interface MutableTargetState {
   readonly seq: number
   readonly agent: string
   readonly resolved: readonly string[]
   readonly unresolved: readonly string[]
-  readonly warnings: readonly string[]
+  warnings: string[]
   readonly roundStartSeq: number
   readonly outcomes: Map<
     string,
@@ -75,7 +82,7 @@ function readReceiptEvents(filePath: string): ReceiptEvent[] {
       const obj = parsed as Record<string, unknown>
       if (
         typeof obj['seq'] !== 'number' ||
-        (obj['type'] !== 'targets' && obj['type'] !== 'outcome')
+        (obj['type'] !== 'targets' && obj['type'] !== 'outcome' && obj['type'] !== 'warnings')
       ) {
         continue
       }
@@ -113,6 +120,12 @@ export class BoardReceiptStore {
           outcomes: new Map(),
         })
       }
+      return
+    }
+    if (event.type === 'warnings') {
+      const target = this.targetsBySeq.get(event.seq)
+      if (target === undefined) return
+      target.warnings = [...new Set([...target.warnings, ...event.warnings])]
       return
     }
     const target = this.targetsBySeq.get(event.seq)
@@ -173,6 +186,20 @@ export class BoardReceiptStore {
       ...(input.path !== undefined ? { path: input.path } : {}),
       ...(input.reason !== undefined ? { reason: input.reason } : {}),
       round_start_seq: input.roundStartSeq,
+      time: nowIso(),
+    }
+    appendJsonLine(this.filePath, event)
+    this.applyEvent(event)
+  }
+
+  appendWarnings(seq: number, warnings: readonly string[]): void {
+    if (this.readOnly || warnings.length === 0) return
+    const target = this.targetsBySeq.get(seq)
+    if (target === undefined) return
+    const event: ReceiptWarningsEvent = {
+      type: 'warnings',
+      seq,
+      warnings: [...new Set(warnings)],
       time: nowIso(),
     }
     appendJsonLine(this.filePath, event)

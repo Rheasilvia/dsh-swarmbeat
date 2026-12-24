@@ -215,6 +215,7 @@ export interface DecoratedBoardMessage {
   readonly task_id?: string
   readonly thread_id?: string
   readonly targeting_incomplete?: boolean
+  readonly addressed_members?: readonly string[]
 }
 
 export interface SwarmChannelInfo {

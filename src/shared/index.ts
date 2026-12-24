@@ -217,6 +217,7 @@ export {
 } from './wire-schemas.ts'
 export {
   ALLOWED_TASK_TRANSITIONS,
+  AssignRequestRecordSchema,
   BOARD_EVENT_CUT_PHASES,
   INPUT_PROVIDER_TYPES,
   REVIEW_POLICIES,
@@ -231,6 +232,7 @@ export {
   TaskVerdictSchema,
   TaskWaitingSchema,
   VERDICT_DECISIONS,
+  type AssignRequestRecord,
   type BoardEventCutPhase,
   type BoardEventRecord,
   type InputProviderType,

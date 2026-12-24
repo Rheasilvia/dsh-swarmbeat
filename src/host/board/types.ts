@@ -261,6 +261,8 @@ export interface BoardReadView {
   readonly channelsMap: ReadonlyMap<string, InternalChannelState>
   readonly taskVersion?: number
   readonly eventHead?: number
+  readonly firstMissingSeq?: number | null
+  readonly getRecordedTargets?: (seq: number) => readonly string[] | null
   readonly monitorMode?: SwarmMonitorMode
   readonly monitorThresholdMs?: number
   readonly stallAlert?: SwarmStallAlert | null

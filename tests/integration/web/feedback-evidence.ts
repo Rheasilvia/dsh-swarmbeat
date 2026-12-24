@@ -27,17 +27,25 @@ const eventSchema = z.discriminatedUnion('type', [
   }),
 ])
 
-export function feedbackEvidence(workspace: string) {
+export function feedbackEvidence(
+  workspace: string,
+  seqs: {
+    readonly start: number
+    readonly f41: number
+    readonly f42: number
+    readonly f43: number
+  },
+) {
   const cwd = join(dirname(workspace), '.dsh')
   const manifests = globSync('agy-swarm/*/runtime.json', { cwd })
   assert.equal(manifests.length, 1)
   const runtime = z
     .object({
-      members: z.object({ verifier: z.object({ dsh_session_id: z.string().regex(/^[\w-]+$/u) }) }),
+      members: z.object({ defaults: z.object({ dsh_session_id: z.string().regex(/^[\w-]+$/u) }) }),
     })
     .parse(JSON.parse(readFileSync(join(cwd, manifests[0]!), 'utf8')))
   const files = globSync(
-    'sessions/*/' + runtime.members.verifier.dsh_session_id + '/session.v4.jsonl.zstd',
+    'sessions/*/' + runtime.members.defaults.dsh_session_id + '/session.v4.jsonl.zstd',
     { cwd },
   )
   assert.equal(files.length, 1)
@@ -61,7 +69,7 @@ export function feedbackEvidence(workspace: string) {
     if (e.type === 'step/start') position = e.data
     else if (e.type === 'turn/end')
       ends.set(e.data.turn, { sessionSeq: e.seq, reason: e.data.reason.kind })
-    else if (position && e.data.source.seqs.some((seq) => seq >= 14))
+    else if (position && e.data.source.seqs.some((seq) => seq >= seqs.start))
       notices.push({
         ...position,
         sessionSeq: e.seq,
@@ -71,15 +79,15 @@ export function feedbackEvidence(workspace: string) {
   }
   const [start, update, resume] = notices
   assert(start && update && resume && notices.length === 3, JSON.stringify(notices))
-  assert(start.boardSeqs.includes(14))
+  assert(start.boardSeqs.includes(seqs.start))
   assert.equal(update.reason, 'working_mentions')
-  assert.deepEqual(update.boardSeqs, [15, 16])
+  assert.deepEqual(update.boardSeqs, [seqs.f41, seqs.f42])
   assert.equal(update.turn, start.turn)
   assert.equal(update.step, start.step + 1)
   const stopped = ends.get(update.turn)
   assert(stopped && stopped.reason === 'aborted' && stopped.sessionSeq > update.sessionSeq)
   assert(resume.sessionSeq > stopped.sessionSeq && resume.turn > update.turn)
   assert.equal(resume.reason, 'manual_resume')
-  assert.deepEqual(resume.boardSeqs, [17])
+  assert.deepEqual(resume.boardSeqs, [seqs.f43])
   return { notices, stopped }
 }

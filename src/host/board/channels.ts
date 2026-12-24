@@ -5,6 +5,7 @@ import {
   type SwarmMemberRecord,
 } from '@shared'
 import { byteLength } from './fs-store.ts'
+import { BoardStorageError } from './diagnostics.ts'
 import type { BoardLog } from './log.ts'
 import type { BoardRoster } from './roster.ts'
 import {
@@ -144,6 +145,10 @@ export class ChannelRegistry {
 
   async createChannel(input: ChannelCreateInput): Promise<SwarmChannelInfo> {
     return this.log.runSerialized(() => {
+      const diag = this.log.diagnostics()
+      if (diag.channelHistoryUncertain && diag.hasMidLogCorruption) {
+        throw new BoardStorageError('channel_history_uncertain', 'board')
+      }
       const chName = validateChannelNameInput(input.name)
       const rawTopic = input.topic ?? ''
       if (byteLength(rawTopic) > SWARM_TOPIC_MAX_BYTES) {
@@ -185,6 +190,10 @@ export class ChannelRegistry {
     readonly by?: string
   }): Promise<SwarmChannelInfo> {
     return this.log.runSerialized(() => {
+      const diag = this.log.diagnostics()
+      if (diag.channelHistoryUncertain && diag.hasMidLogCorruption) {
+        throw new BoardStorageError('channel_history_uncertain', 'board')
+      }
       const chName = input.name.toLowerCase()
       const ch = this.channelsMap.get(chName)
       if (ch === undefined) {
@@ -220,6 +229,10 @@ export class ChannelRegistry {
     input: ChannelSubscriptionInput,
   ): Promise<SwarmMemberRecord> {
     return this.log.runSerialized(() => {
+      const diag = this.log.diagnostics()
+      if (diag.channelHistoryUncertain && diag.hasMidLogCorruption) {
+        throw new BoardStorageError('channel_history_uncertain', 'board')
+      }
       const actor = (input.by ?? 'coordinator').toLowerCase()
       const rawTarget = input.name ?? actor
       const member = this.roster.mutableMember(rawTarget)

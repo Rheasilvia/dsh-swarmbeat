@@ -10,6 +10,7 @@ export const prompts = {
   commands: 'Check the activation command in README.',
   defaults: 'Check the default workspace mode.',
   verifier: 'Review both findings independently.',
+  'api-reviewer': 'Verify the independent role probe read-only.',
 }
 let commandsTurn1Tools: readonly string[] | undefined
 export type Evidence = (step: string) => Promise<void>
@@ -486,11 +487,29 @@ export async function history(page: Page, model: Provider, record: Evidence) {
   confirmed.call('read_board', { since: 10 })
   const rechecked = await model.next('coordinator')
   assert(rechecked.result.includes('Recheck confirmed.'))
-  rechecked.call('post_message', { text: '[done] Review confirmed.' })
+  rechecked.call('post_message', { text: '[done] Verifier only attempt.' })
+  const verifierOnlyRejected = await model.next('coordinator', true)
+  assert.match(verifierOnlyRejected.result, /Delegate this round to a task worker/i)
+  verifierOnlyRejected.call('post_message', { text: '@defaults Complete the recheck.' })
+  const workerDelegated = await model.next('coordinator')
+  assert.match(workerDelegated.result, /"seq":12/)
+  workerDelegated.say('Defaults worker is completing the recheck.')
+  const workerRecheck = await model.next('defaults')
+  workerRecheck.call('read_board', { since: 8 })
+  const workerBoard = await model.next('defaults')
+  assert(workerBoard.result.includes('Complete the recheck.'))
+  workerBoard.call('post_message', { text: '@coordinator [done] Worker recheck confirmed.' })
+  ;(await model.next('defaults')).say('Worker recheck complete.')
+  const workerConfirmed = await model.next('coordinator')
+  assert(workerConfirmed.text.some((t) => t.includes('Worker recheck confirmed.')))
+  workerConfirmed.call('read_board', { since: 12 })
+  const readyToClose = await model.next('coordinator')
+  assert(readyToClose.result.includes('Worker recheck confirmed.'))
+  readyToClose.call('post_message', { text: '[done] Review confirmed.' })
   const closed = await model.next('coordinator')
-  assert.match(closed.result, /"seq":12/)
+  assert.match(closed.result, /"seq":14/)
   closed.say('The second review is complete.')
-  await board.locator('article[data-seq="12"]').getByText('Review confirmed.').waitFor()
+  await board.locator('article[data-seq="14"]').getByText('Review confirmed.').waitFor()
   await text('The second review is complete.').waitFor()
   await bar.waitFor({ state: 'hidden' })
   model.idle()

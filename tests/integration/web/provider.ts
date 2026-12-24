@@ -143,18 +143,20 @@ export async function listen() {
         [],
       )
     },
-    async next(actor: Actor, expectError = false) {
+    async next(actor: Actor, expectError: boolean | null = false) {
       const deadline = Date.now() + 15000
       while (Date.now() < deadline) {
         if (failure) throw failure
         const index = queue.findIndex((t) => t.actor === actor)
         if (index >= 0) {
           const current = queue.splice(index, 1)[0]!
-          assert.equal(
-            current.isError,
-            expectError,
-            expectError ? 'Historical worker resumed' : 'DSH rejected the previous tool call',
-          )
+          if (expectError !== null) {
+            assert.equal(
+              current.isError,
+              expectError,
+              expectError ? 'Historical worker resumed' : 'DSH rejected the previous tool call',
+            )
+          }
           return current
         }
         await sleep(25)

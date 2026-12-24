@@ -36,6 +36,7 @@ export async function executeBoardPost(
     readonly hasPendingAdds: () => boolean
     readonly coordinatorDeferredPark?: boolean
     readonly canMonitorPostStall?: (actor: SwarmMemberRecord) => boolean
+    readonly assertMonitorCanPost?: (actor: SwarmMemberRecord, text: string) => void
     readonly onBoardProgress?: () => void
     readonly onWorkerPost?: (
       memberName: string,
@@ -51,6 +52,7 @@ export async function executeBoardPost(
   input: z.infer<typeof PostMessageArgsSchema>,
 ): Promise<ExecuteBoardPostOutcome> {
   const suggestedPrompt = resolveCoordinatorSuggestPrompt(actor, input.suggest_prompt)
+  deps.assertMonitorCanPost?.(actor, input.text)
   if (
     /\[stall\]/i.test(input.text) &&
     deps.canMonitorPostStall !== undefined &&
@@ -129,14 +131,14 @@ export async function executeBoardPost(
     }
   }
   deps.onBoardProgress?.()
-  const warnings = [...posted.warnings]
+  const extraWarnings: string[] = []
   if (isCoordinatorLeadingDone) {
-    warnings.push(
+    extraWarnings.push(
       '[done] line was not treated as completion because it contains a mention or channel mention; remove @ mentions to finish the swarm',
     )
   }
   if (suggestedPrompt !== undefined) {
-    warnings.push(
+    extraWarnings.push(
       isCoordinatorLeadingDone
         ? 'suggest_prompt on post_message was ignored because this [done] post has @ mentions; remove @ mentions to close, or pass suggest_prompt on swarm_wait while active.'
         : 'suggest_prompt on post_message applies only to an unaddressed [done] closing post and was ignored; pass suggest_prompt on swarm_wait while active.',
@@ -151,16 +153,20 @@ export async function executeBoardPost(
         coordinatorDeferredPark: deps.coordinatorDeferredPark === true,
       })
     if (warned) {
-      warnings.push(
+      extraWarnings.push(
         'No member was @mentioned; @coordinator is parked in mentions mode and will not wake from this post. Post a follow-up mentioning @coordinator (or the next @peer) if someone should act now.',
       )
     }
     deps.onWorkerPost?.(actor.name, posted.seq, { addressed, checkpoint, warned })
   }
   const unreadWarning = collectUnreadMentionWarning(deps.board, deps.wake, actor, posted.seq)
-  if (unreadWarning !== null) warnings.push(unreadWarning)
+  if (unreadWarning !== null) extraWarnings.push(unreadWarning)
   const readOnlyWarning = collectReadOnlyMentionWarning(deps.board, actor, input.text)
-  if (readOnlyWarning !== null) warnings.push(readOnlyWarning)
+  if (readOnlyWarning !== null) extraWarnings.push(readOnlyWarning)
+  if (extraWarnings.length > 0) {
+    deps.board.recordPostWarnings(posted.seq, extraWarnings)
+  }
+  const warnings = [...new Set([...posted.warnings, ...extraWarnings])]
   return { ok: true, seq: posted.seq, warnings, head: deps.board.head, delivery_seq: posted.seq }
 }
 

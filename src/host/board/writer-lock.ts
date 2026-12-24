@@ -190,9 +190,14 @@ export function isDirWritableLocked(dir: string): boolean {
   return ACTIVE_WRITABLE_OWNERS.has(canonicalizePath(dir))
 }
 
-export function readSeqFloor(dir: string): number {
+export interface SeqFloorState {
+  readonly floor: number
+  readonly skipped: readonly number[]
+}
+
+export function readSeqFloorState(dir: string): SeqFloorState {
   const floorPath = join(dir, 'seq-floor.json')
-  if (!existsSync(floorPath)) return 0
+  if (!existsSync(floorPath)) return { floor: 0, skipped: [] }
   let raw: string
   try {
     raw = readFileSync(floorPath, 'utf8')
@@ -212,7 +217,8 @@ export function readSeqFloor(dir: string): number {
       'Sequence floor file has invalid shape.',
     )
   }
-  const floor = (parsed as Record<string, unknown>)['floor']
+  const obj = parsed as Record<string, unknown>
+  const floor = obj['floor']
   if (typeof floor !== 'number' || !Number.isSafeInteger(floor) || floor < 0) {
     throw new BoardStorageError(
       'invalid_schema',
@@ -220,9 +226,34 @@ export function readSeqFloor(dir: string): number {
       'Sequence floor value must be a non-negative integer.',
     )
   }
-  return floor
+  const rawSkipped = obj['skipped']
+  const skipped: number[] = []
+  if (rawSkipped !== undefined) {
+    if (
+      !Array.isArray(rawSkipped) ||
+      !rawSkipped.every((v) => typeof v === 'number' && Number.isSafeInteger(v) && v > 0)
+    ) {
+      throw new BoardStorageError(
+        'invalid_schema',
+        'seq_floor',
+        'Sequence floor skipped list must contain positive integers.',
+      )
+    }
+    for (const v of rawSkipped) skipped.push(v)
+  }
+  return { floor, skipped }
+}
+
+export function readSeqFloor(dir: string): number {
+  return readSeqFloorState(dir).floor
+}
+
+export function writeSeqFloorState(dir: string, floor: number, skipped: readonly number[]): void {
+  const payload =
+    skipped.length > 0 ? { floor, skipped: [...new Set(skipped)].sort((a, b) => a - b) } : { floor }
+  writeJsonAtomic(join(dir, 'seq-floor.json'), payload)
 }
 
 export function writeSeqFloor(dir: string, floor: number): void {
-  writeJsonAtomic(join(dir, 'seq-floor.json'), { floor })
+  writeSeqFloorState(dir, floor, [])
 }

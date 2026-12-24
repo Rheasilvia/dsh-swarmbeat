@@ -10,6 +10,8 @@ import {
   type MemberLifecycleTransition,
   type SwarmMemberRole,
 } from '@shared'
+import { TaskBoardSnapshotSchema, type TaskBoardSnapshot } from '@shared'
+import { readJsonStrict } from './fs-store.ts'
 import { nowIso } from './fs-store.ts'
 import { isBoardStorageError, type BoardDiagnostic } from './diagnostics.ts'
 import { loadValidatedBoardMetadata } from './metadata-validation.ts'
@@ -134,6 +136,13 @@ export function inspectPersistedSwarmStatus(dir: string): PersistedSwarmStatusRe
       swarmId: 'status',
       defaultCreatedAt: nowIso(),
     })
+    const tasksPath = join(dir, 'tasks.json')
+    if (existsSync(tasksPath)) {
+      readJsonStrict<TaskBoardSnapshot>(tasksPath, 'tasks', (raw) => {
+        const parsed = TaskBoardSnapshotSchema.safeParse(raw)
+        return parsed.success ? parsed.data : null
+      })
+    }
     return { status: metadata.runtime.finished === true ? 'finished' : 'unfinished' }
   } catch (error) {
     if (isBoardStorageError(error)) {

@@ -44,7 +44,7 @@ function renderTaskRow(
         {providerLabel !== null ? (
           <span>{`${t('tasks.waitingOn')}: ${providerLabel} (${task.waiting!.reason})`}</span>
         ) : null}
-        {task.accepted_submission_id !== null ? (
+        {task.state === 'done' && task.accepted_submission_id !== null ? (
           <span>{`${t('tasks.verified')}: ${task.accepted_submission_id}`}</span>
         ) : null}
         {jumpTarget !== null ? (

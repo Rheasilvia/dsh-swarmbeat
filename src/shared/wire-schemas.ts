@@ -4,10 +4,12 @@ import {
   SWARM_MEMBER_ROLES,
   SWARM_MEMBER_STATES,
   SWARM_MONITOR_MODES,
+  SWARM_POST_KINDS,
   SWARM_PROMPT_SUGGESTION_MAX_CHARS,
 } from './constants.ts'
 import {
   MemberManualPauseSchema,
+  omitUndefined,
   StageArtifactKindSchema,
   StageArtifactViewSchema,
   StageSnapshotSchema,
@@ -107,42 +109,7 @@ export const SwarmMemberViewSchema: z.ZodType<SwarmMemberView> = z
     legacy_role_origin: z.literal('verifier').optional(),
     retired: z.boolean().optional(),
   })
-  .transform((value): SwarmMemberView => {
-    return {
-      name: value.name,
-      role: value.role,
-      state: value.state,
-      status: value.status,
-      paused: value.paused,
-      ...(value.pauseState ? { pauseState: value.pauseState } : {}),
-      finished: value.finished,
-      parked_on: value.parked_on,
-      read: value.read,
-      last_post: value.last_post,
-      ...(value.last_park_blocked_seq !== undefined
-        ? { last_park_blocked_seq: value.last_park_blocked_seq }
-        : {}),
-      ...(value.unread !== undefined ? { unread: value.unread } : {}),
-      ...(value.node !== undefined ? { node: value.node } : {}),
-      ...(value.last_seen !== undefined ? { last_seen: value.last_seen } : {}),
-      model: value.model,
-      channels: value.channels,
-      home_channel: value.home_channel,
-      workspace: value.workspace,
-      ...(value.workspaces !== undefined ? { workspaces: value.workspaces } : {}),
-      fork_of: value.fork_of,
-      killed: value.killed,
-      conversation_id: value.conversation_id,
-      ...(value.dsh_session_id !== undefined ? { dsh_session_id: value.dsh_session_id } : {}),
-      ...(value.duty !== undefined ? { duty: value.duty } : {}),
-      ...(value.public_role !== undefined ? { public_role: value.public_role } : {}),
-      ...(value.confinement !== undefined ? { confinement: value.confinement } : {}),
-      ...(value.legacy_role_origin !== undefined
-        ? { legacy_role_origin: value.legacy_role_origin }
-        : {}),
-      ...(value.retired !== undefined ? { retired: value.retired } : {}),
-    }
-  })
+  .transform((value) => omitUndefined<SwarmMemberView>(value))
 
 export const SwarmLatestPostSummarySchema: z.ZodType<SwarmLatestPostSummary> = z.object({
   seq: z.number(),
@@ -161,11 +128,7 @@ export const SwarmPromptSuggestionViewSchema: z.ZodType<SwarmPromptSuggestionVie
     seq: z.number().int().min(0),
     updatedAt: z.string().min(1).optional(),
   })
-  .transform((value): SwarmPromptSuggestionView => ({
-    text: value.text,
-    seq: value.seq,
-    ...(value.updatedAt !== undefined ? { updatedAt: value.updatedAt } : {}),
-  }))
+  .transform((value) => omitUndefined<SwarmPromptSuggestionView>(value))
 
 export const SwarmStallAlertSchema: z.ZodType<SwarmStallAlert> = z
   .object({
@@ -175,13 +138,7 @@ export const SwarmStallAlertSchema: z.ZodType<SwarmStallAlert> = z
     reason: z.string().min(1),
     idle_ms: z.number().int().nonnegative().optional(),
   })
-  .transform((value): SwarmStallAlert => ({
-    incident_key: value.incident_key,
-    since_iso: value.since_iso,
-    board_seq: value.board_seq,
-    reason: value.reason,
-    ...(value.idle_ms !== undefined ? { idle_ms: value.idle_ms } : {}),
-  }))
+  .transform((value) => omitUndefined<SwarmStallAlert>(value))
 
 export const SwarmProjectionSnapshotSchema: z.ZodType<SwarmProjectionSnapshot> = z
   .object({
@@ -208,30 +165,7 @@ export const SwarmProjectionSnapshotSchema: z.ZodType<SwarmProjectionSnapshot> =
     stall_alert: SwarmStallAlertSchema.nullable().optional(),
     monitor_status_note: z.string().nullable().optional(),
   })
-  .transform((value): SwarmProjectionSnapshot => ({
-    swarmId: value.swarmId,
-    title: value.title,
-    head: value.head,
-    ...(value.round_start_seq !== undefined ? { round_start_seq: value.round_start_seq } : {}),
-    finished: value.finished,
-    counts: value.counts,
-    members: value.members,
-    channels: value.channels,
-    ...(value.latest_post !== undefined ? { latest_post: value.latest_post } : {}),
-    ...(value.prompt_suggestion !== undefined
-      ? { prompt_suggestion: value.prompt_suggestion }
-      : {}),
-    ...(value.task_version !== undefined ? { task_version: value.task_version } : {}),
-    ...(value.event_head !== undefined ? { event_head: value.event_head } : {}),
-    ...(value.monitor_mode !== undefined ? { monitor_mode: value.monitor_mode } : {}),
-    ...(value.monitor_threshold_ms !== undefined
-      ? { monitor_threshold_ms: value.monitor_threshold_ms }
-      : {}),
-    ...(value.stall_alert !== undefined ? { stall_alert: value.stall_alert } : {}),
-    ...(value.monitor_status_note !== undefined
-      ? { monitor_status_note: value.monitor_status_note }
-      : {}),
-  }))
+  .transform((value) => omitUndefined<SwarmProjectionSnapshot>(value))
 
 export const NullableSwarmProjectionSnapshotSchema: z.ZodType<SwarmProjectionSnapshot | null> =
   SwarmProjectionSnapshotSchema.nullable()
@@ -247,18 +181,13 @@ export const DecoratedBoardMessageSchema: z.ZodType<DecoratedBoardMessage> = z
     all: z.literal(true).optional(),
     channel_mentions: z.array(z.string()).optional(),
     via_channel: z.array(z.string()).optional(),
+    kind: z.enum(SWARM_POST_KINDS).optional(),
+    task_id: z.string().optional(),
+    thread_id: z.string().optional(),
+    targeting_incomplete: z.boolean().optional(),
+    addressed_members: z.array(z.string()).optional(),
   })
-  .transform((value): DecoratedBoardMessage => ({
-    seq: value.seq,
-    agent: value.agent,
-    text: value.text,
-    time: value.time,
-    channel: value.channel,
-    mentions: value.mentions,
-    ...(value.all !== undefined ? { all: value.all } : {}),
-    ...(value.channel_mentions !== undefined ? { channel_mentions: value.channel_mentions } : {}),
-    ...(value.via_channel !== undefined ? { via_channel: value.via_channel } : {}),
-  }))
+  .transform((value) => omitUndefined<DecoratedBoardMessage>(value))
 
 export const SwarmGraphNodeSchema: z.ZodType<SwarmGraphNode> = z.object({
   id: z.string(),
@@ -286,16 +215,7 @@ export const BoardMessagesResponseSchema: z.ZodType<BoardMessagesResponse> = z
     note: z.string().nullable().optional(),
     incomplete_history: z.boolean().optional(),
   })
-  .transform((value): BoardMessagesResponse => ({
-    messages: value.messages,
-    head: value.head,
-    tail_from_seq: value.tail_from_seq,
-    trimmed: value.trimmed,
-    ...(value.note !== undefined ? { note: value.note } : {}),
-    ...(value.incomplete_history !== undefined
-      ? { incomplete_history: value.incomplete_history }
-      : {}),
-  }))
+  .transform((value) => omitUndefined<BoardMessagesResponse>(value))
 
 export const BoardOverviewResponseSchema: z.ZodType<BoardOverviewResponse> = z.discriminatedUnion(
   'ok',

@@ -60,10 +60,14 @@ function seedFromCheckpoint(
     goal: TaskGoal | null
     threads: Map<string, TaskThread>
     tasks: Map<string, TaskRecord>
+    submissions: Map<string, TaskSubmission>
+    verdicts: Map<string, TaskVerdict>
     members: Map<string, ReplayedMemberSummary>
     finished: boolean
   },
-): void {
+  missingFields: string[],
+): boolean {
+  let incomplete = false
   if ('goal' in cp) state.goal = (cp['goal'] as TaskGoal | null) ?? null
   if (Array.isArray(cp['threads'])) {
     state.threads.clear()
@@ -72,6 +76,26 @@ function seedFromCheckpoint(
   if (Array.isArray(cp['tasks'])) {
     state.tasks.clear()
     for (const item of cp['tasks']) upsertById(state.tasks, item)
+  }
+  const needsReviewRecords = [...state.tasks.values()].some(
+    (task) =>
+      task.active_submission_id !== null ||
+      task.accepted_submission_id !== null ||
+      task.review_policy === 'independent',
+  )
+  if (Array.isArray(cp['submissions'])) {
+    state.submissions.clear()
+    for (const item of cp['submissions']) upsertById(state.submissions, item)
+  } else if (needsReviewRecords) {
+    incomplete = true
+    missingFields.push('submissions')
+  }
+  if (Array.isArray(cp['verdicts'])) {
+    state.verdicts.clear()
+    for (const item of cp['verdicts']) upsertById(state.verdicts, item)
+  } else if (needsReviewRecords) {
+    incomplete = true
+    missingFields.push('verdicts')
   }
   if (
     typeof cp['members'] === 'object' &&
@@ -85,8 +109,12 @@ function seedFromCheckpoint(
         state.members.set(m.name.toLowerCase(), m)
       }
     }
+  } else {
+    incomplete = true
+    missingFields.push('members')
   }
   if (typeof cp['finished'] === 'boolean') state.finished = cp['finished']
+  return incomplete
 }
 
 export function reconstructBoardCut(
@@ -142,7 +170,9 @@ export function reconstructBoardCut(
   }
 
   if (startEvent.checkpoint !== undefined) {
-    seedFromCheckpoint(startEvent.checkpoint, state)
+    if (seedFromCheckpoint(startEvent.checkpoint, state, missingFields)) {
+      historyIncomplete = true
+    }
     startIndex += 1
   } else if (startEvent.event_seq > 1) {
     historyIncomplete = true
@@ -162,6 +192,11 @@ export function reconstructBoardCut(
         break
       case 'task_created':
       case 'task_updated':
+      case 'task_assigned':
+      case 'task_reviewer_assigned':
+      case 'task_moved':
+      case 'task_reopened':
+      case 'task_acceptance_invalidated':
         upsertById(state.tasks, d['task'])
         break
       case 'task_submitted':

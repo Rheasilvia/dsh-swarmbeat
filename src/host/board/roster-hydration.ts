@@ -6,6 +6,7 @@ import {
   normalizeMemberPhase,
   normalizeMemberStatus,
   parseCanonicalMemberRole,
+  resolvePublicRole,
   type NativeMemberRecord,
   type NativeMembersFile,
   type RuntimeMemberRecord,
@@ -151,6 +152,16 @@ export function buildRuntimeStatePayload(params: {
       member.retired === true
     ) {
       hasV2 = true
+    }
+  }
+  if (hasV2) {
+    for (const [name, member] of params.membersMap.entries()) {
+      const publicRole = member.public_role ?? resolvePublicRole(member)
+      members[name] = {
+        ...members[name]!,
+        public_role: publicRole,
+        ...(publicRole === 'verifier' ? { duty: 'verifier' as const } : {}),
+      }
     }
   }
   return {

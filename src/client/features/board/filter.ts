@@ -82,13 +82,18 @@ export function deriveBoardChannels(
   return [...names]
 }
 
-export function deriveBoardAuthors(messages: readonly DecoratedBoardMessage[]): readonly string[] {
+export function deriveBoardAuthors(
+  messages: readonly DecoratedBoardMessage[],
+  snapshot?: SwarmProjectionSnapshot | null,
+): readonly string[] {
   const namesByLower = new Map<string, string>()
   for (const msg of messages) {
     const key = msg.agent.toLowerCase()
-    if (!namesByLower.has(key)) {
-      namesByLower.set(key, msg.agent)
-    }
+    if (!namesByLower.has(key)) namesByLower.set(key, msg.agent)
+  }
+  for (const m of snapshot?.members ?? []) {
+    const key = m.name.toLowerCase()
+    if (!namesByLower.has(key)) namesByLower.set(key, m.name)
   }
   return [...namesByLower.values()]
 }
@@ -161,16 +166,18 @@ export function filterBoardMessages(
       } else {
         const msg = item.message
         const direct =
-          msg.mentions.some((m) => {
-            const lm = m.toLowerCase()
-            if (lm === targetAgentLower) return true
-            return (
-              roster.length > 0 &&
-              matchGroupMembers(lm, roster).some((g) => g.toLowerCase() === targetAgentLower)
-            )
-          }) ||
-          (msg.via_channel?.some((m) => m.toLowerCase() === targetAgentLower) ?? false) ||
-          (msg.all === true && !isAuthor)
+          msg.addressed_members !== undefined
+            ? msg.addressed_members.some((m) => m.toLowerCase() === targetAgentLower)
+            : msg.mentions.some((m) => {
+                const lm = m.toLowerCase()
+                if (lm === targetAgentLower) return true
+                return (
+                  roster.length > 0 &&
+                  matchGroupMembers(lm, roster).some((g) => g.toLowerCase() === targetAgentLower)
+                )
+              }) ||
+              (msg.via_channel?.some((m) => m.toLowerCase() === targetAgentLower) ?? false) ||
+              (msg.all === true && !isAuthor)
         if (direction === 'addressed' && !direct) return false
         if (direction === 'either' && !isAuthor && !direct) return false
       }

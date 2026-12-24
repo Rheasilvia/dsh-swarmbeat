@@ -53,6 +53,7 @@ export interface HiveSummary {
   readonly totalGroups: number
   readonly doneTasks: number
   readonly totalTasks: number
+  readonly hasHostTasks?: boolean
 }
 
 export interface DeriveHiveSummaryInput {
@@ -252,8 +253,45 @@ export function deriveHiveSummary({
   }
 
   const groups: HiveGroup[] = []
+  const hasHostTasks = tasks !== undefined && tasks !== null && tasks.tasks.length > 0
 
-  if (overview !== null && overview.workstreams.length > 0) {
+  if (hasHostTasks) {
+    const byThread = new Map<string, typeof tasks.tasks>()
+    for (const task of tasks.tasks) {
+      const list = byThread.get(task.thread_id)
+      if (list !== undefined) list.push(task)
+      else byThread.set(task.thread_id, [task])
+    }
+    for (const [threadId, threadTasks] of byThread) {
+      const thread = tasks.threads.find((th) => th.id === threadId)
+      const memberIds = new Set<string>()
+      for (const task of threadTasks) {
+        if (task.owner !== null) memberIds.add(task.owner.toLowerCase())
+      }
+      const members = [...memberIds]
+        .map((id) => workerMap.get(id))
+        .filter((item): item is HiveMemberItem => item !== undefined)
+      const doneCount = threadTasks.filter((t) => t.state === 'done').length
+      const state: HiveGroupState =
+        doneCount === threadTasks.length
+          ? 'done'
+          : threadTasks.some((t) => t.state === 'blocked' || t.state === 'waiting')
+            ? 'blocked'
+            : threadTasks.some((t) => t.state === 'in_progress' || t.state === 'review')
+              ? 'active'
+              : 'queued'
+      groups.push({
+        id: `th-${threadId}`,
+        title: thread?.title ?? threadId,
+        state,
+        doneCount,
+        totalCount: threadTasks.length,
+        members,
+        latestSeq: latestSeqForMembers(members, latestSeqByMember),
+        isSending: members.some((m) => m.isSending),
+      })
+    }
+  } else if (overview !== null && overview.workstreams.length > 0) {
     const assigned = new Set<string>()
     for (const ws of overview.workstreams) {
       const matched = matchWorkstreamOwners(ws, workers)
@@ -326,10 +364,7 @@ export function deriveHiveSummary({
   }
 
   const doneGroups = groups.filter((g) => g.state === 'done').length
-  const taskTotals =
-    tasks !== undefined && tasks !== null && tasks.tasks.length > 0
-      ? computeTaskProgressSummary(tasks)
-      : null
+  const taskTotals = hasHostTasks ? computeTaskProgressSummary(tasks) : null
   const doneTasks =
     taskTotals !== null ? taskTotals.done : groups.reduce((sum, g) => sum + g.doneCount, 0)
   const totalTasks =
@@ -343,5 +378,6 @@ export function deriveHiveSummary({
     totalGroups: groups.length,
     doneTasks,
     totalTasks,
+    hasHostTasks,
   }
 }

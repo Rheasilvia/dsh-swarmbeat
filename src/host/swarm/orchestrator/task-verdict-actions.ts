@@ -6,15 +6,30 @@ import {
   TaskEvidenceRefSchema,
   VERDICT_DECISIONS,
   type SwarmMemberRecord,
+  type TaskEvidenceRef,
 } from '@shared'
 
 import type { TaskActionResult } from './task-actions.ts'
+
+function pinEvidenceRef(board: Board, ref: TaskEvidenceRef): TaskEvidenceRef {
+  if (ref.artifact_id === undefined) return ref
+  const live = board.verifyStageEvidence(ref)
+  if (live === null) return ref
+  return {
+    ...ref,
+    revision: ref.revision ?? live.revision,
+    ...(ref.generation_id !== undefined
+      ? { generation_id: ref.generation_id }
+      : live.generationId !== undefined
+        ? { generation_id: live.generationId }
+        : {}),
+  }
+}
 
 export function executeSubmitTask(
   deps: { readonly board: Board; readonly emitStateChanged: () => void },
   actor: SwarmMemberRecord,
   payload: Readonly<Record<string, unknown>>,
-  fallbackTaskId?: string,
 ): TaskActionResult {
   const { board } = deps
   const parsed = z
@@ -25,22 +40,55 @@ export function executeSubmitTask(
       evidence: z.array(TaskEvidenceRefSchema).default([]),
       seq: z.number().int().positive().optional(),
     })
-    .parse({ ...payload, ...(fallbackTaskId ? { task_id: fallbackTaskId } : {}) })
+    .parse(payload)
   const current = board.tasks.getTask(parsed.task_id)
   if (current === null) throw new Error(`task ${JSON.stringify(parsed.task_id)} not found`)
   if (resolvePublicRole(actor) !== 'worker' || current.owner !== actor.name) {
     throw new Error(`only task owner @${current.owner ?? 'unassigned'} can submit ${current.id}`)
   }
-  const result = board.tasks.recordSubmission(actor.name, parsed)
+  const pinnedEvidence = parsed.evidence.map((ref) => pinEvidenceRef(board, ref))
+  const result = board.tasks.recordSubmission(actor.name, {
+    ...parsed,
+    evidence: pinnedEvidence,
+  })
   deps.emitStateChanged()
   return { ok: true, ...result }
+}
+
+function assertVerdictEvidenceMatchesSubmission(
+  submissionEvidence: readonly TaskEvidenceRef[],
+  verdictEvidence: readonly TaskEvidenceRef[],
+): void {
+  for (const vRef of verdictEvidence) {
+    if (vRef.artifact_id === undefined) continue
+    const matching = submissionEvidence.filter((sRef) => sRef.artifact_id === vRef.artifact_id)
+    for (const sRef of matching) {
+      if (
+        sRef.generation_id !== undefined &&
+        vRef.generation_id !== undefined &&
+        sRef.generation_id !== vRef.generation_id
+      ) {
+        throw new Error(
+          `verdict evidence generation_id conflicts with submission for ${vRef.artifact_id}`,
+        )
+      }
+      if (
+        sRef.revision !== undefined &&
+        vRef.revision !== undefined &&
+        sRef.revision !== vRef.revision
+      ) {
+        throw new Error(
+          `verdict evidence revision conflicts with submission for ${vRef.artifact_id}`,
+        )
+      }
+    }
+  }
 }
 
 export function executeVerdictTask(
   deps: { readonly board: Board; readonly emitStateChanged: () => void },
   actor: SwarmMemberRecord,
   payload: Readonly<Record<string, unknown>>,
-  fallbackTaskId?: string,
 ): TaskActionResult {
   const { board } = deps
   const parsed = z
@@ -54,7 +102,7 @@ export function executeVerdictTask(
       evidence: z.array(TaskEvidenceRefSchema).default([]),
       request_id: z.string().min(1).optional(),
     })
-    .parse({ ...payload, ...(fallbackTaskId ? { task_id: fallbackTaskId } : {}) })
+    .parse(payload)
   if (!getPublicRoleCapabilities(actor).canVerifyTask) {
     throw new Error(`${resolvePublicRole(actor)} members cannot issue independent verdicts`)
   }
@@ -68,21 +116,23 @@ export function executeVerdictTask(
       `@${actor.name} is not the assigned verifier for ${current.id} (assigned: @${current.reviewer_id ?? 'none'})`,
     )
   }
+  const duplicate = board.tasks.findDuplicateVerdict(actor.name, parsed)
+  if (duplicate !== null) {
+    return { ok: true, verdict: duplicate, task: current, duplicate: true }
+  }
   if (parsed.decision === 'accepted' && actor.confinement !== 'verified') {
     throw new Error('cannot record accepted verdict while verifier confinement is unverified')
   }
-  for (const ref of parsed.evidence) {
-    if (ref.artifact_id !== undefined && ref.generation_id !== undefined) {
-      const live = board.stageArtifact(ref.artifact_id)
-      if (
-        live !== null &&
-        live.generationId !== undefined &&
-        live.generationId !== ref.generation_id
-      ) {
-        throw new Error(
-          `stale evidence generation_id for artifact ${ref.artifact_id}: expected ${live.generationId}, got ${ref.generation_id}`,
-        )
-      }
+  const submission = board.tasks.getSubmission(parsed.submission_id)
+  if (submission === null || submission.task_id !== current.id) {
+    throw new Error(
+      `submission ${JSON.stringify(parsed.submission_id)} not found for task ${current.id}`,
+    )
+  }
+  assertVerdictEvidenceMatchesSubmission(submission.evidence, parsed.evidence)
+  if (parsed.decision === 'accepted') {
+    for (const ref of [...submission.evidence, ...parsed.evidence]) {
+      board.verifyStageEvidence(ref)
     }
   }
   const result = board.tasks.recordVerdict(actor.name, parsed)

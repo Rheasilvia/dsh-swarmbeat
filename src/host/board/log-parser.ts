@@ -22,6 +22,7 @@ export interface ParsedBoardLog {
   readonly corruptSegments: readonly BoardLogCorruptSegment[]
   readonly hasUnterminatedTail: boolean
   readonly endsWithNewline: boolean
+  readonly hasCorruptChannelHint: boolean
 }
 
 const VALID_CONTROL_OPS = new Set<string>(['create', 'archive', 'subscribe', 'unsubscribe'])
@@ -84,6 +85,7 @@ export function parseBoardLogFile(filePath: string): ParsedBoardLog {
       corruptSegments: [],
       hasUnterminatedTail: false,
       endsWithNewline: true,
+      hasCorruptChannelHint: false,
     }
   }
 
@@ -95,6 +97,7 @@ export function parseBoardLogFile(filePath: string): ParsedBoardLog {
       corruptSegments: [],
       hasUnterminatedTail: false,
       endsWithNewline: true,
+      hasCorruptChannelHint: false,
     }
   }
 
@@ -106,6 +109,7 @@ export function parseBoardLogFile(filePath: string): ParsedBoardLog {
   let lineStart = 0
   let lineNumber = 0
   let hasUnterminatedTail = false
+  let hasCorruptChannelHint = false
 
   while (lineStart < buffer.length) {
     const nlIndex = buffer.indexOf(0x0a, lineStart)
@@ -140,6 +144,7 @@ export function parseBoardLogFile(filePath: string): ParsedBoardLog {
     try {
       parsed = JSON.parse(trimmed)
     } catch {
+      if (/"(control|channel)"/u.test(trimmed)) hasCorruptChannelHint = true
       corruptSegments.push({
         lineNumber,
         byteOffset: lineStart,
@@ -152,6 +157,7 @@ export function parseBoardLogFile(filePath: string): ParsedBoardLog {
     }
 
     if (!isValidBoardRecord(parsed)) {
+      if (/"(control|channel)"/u.test(trimmed)) hasCorruptChannelHint = true
       corruptSegments.push({
         lineNumber,
         byteOffset: lineStart,
@@ -197,5 +203,6 @@ export function parseBoardLogFile(filePath: string): ParsedBoardLog {
     corruptSegments,
     hasUnterminatedTail,
     endsWithNewline,
+    hasCorruptChannelHint,
   }
 }

@@ -12,7 +12,14 @@ import { BoardStageStore } from './stage.ts'
 import { BoardTaskStore } from './tasks.ts'
 import type { AddMemberInput, BoardOptions, BoardReadView } from './types.ts'
 import { BoardWriterLease } from './writer-lock.ts'
-import type { MemberLifecycleTransition, StageSnapshot, SwarmMemberRecord } from '@shared'
+import { executeAppendPost } from './posting.ts'
+import type {
+  DecoratedBoardMessage,
+  MemberLifecycleTransition,
+  StageSnapshot,
+  SwarmMemberRecord,
+  TaskBoardSnapshot,
+} from '@shared'
 
 export interface MountedBoardParts {
   readonly workspaceRoot: string
@@ -67,12 +74,37 @@ export function mountBoardParts(params: {
     })
     const channelRegistry = new ChannelRegistry({ log, roster, onChange: emitChange })
     const events = new BoardEventsLog(dir, { readOnly })
+    const buildCheckpointForMembers = (taskSnap: TaskBoardSnapshot) => {
+      const members: Record<string, Record<string, unknown>> = {}
+      for (const [name, m] of roster.membersMap.entries()) {
+        members[name] = {
+          name: m.name,
+          role: m.role,
+          ...(m.duty !== undefined ? { duty: m.duty } : {}),
+          ...(m.public_role !== undefined ? { public_role: m.public_role } : {}),
+          killed: m.killed,
+          ...(m.retired === true ? { retired: true } : {}),
+          ...(m.retired_at !== undefined ? { retired_at: m.retired_at } : {}),
+          ...(m.retired_seq !== undefined ? { retired_seq: m.retired_seq } : {}),
+        }
+      }
+      return {
+        goal: taskSnap.goal,
+        threads: taskSnap.threads,
+        tasks: taskSnap.tasks,
+        submissions: taskSnap.submissions,
+        verdicts: taskSnap.verdicts,
+        members,
+        finished: roster.finished,
+      }
+    }
     const tasks = new BoardTaskStore({
       swarmId,
       dir,
       readOnly,
       events,
       getHead: () => log.head,
+      getCheckpoint: buildCheckpointForMembers,
       onChange: emitChange,
     })
     const stageStore = new BoardStageStore({
@@ -84,6 +116,8 @@ export function mountBoardParts(params: {
       getHead: () => log.head,
       getMembersMap: () => roster.membersMap,
       onStage: emitStage,
+      onArtifactMutated: (event) => tasks.invalidateAcceptanceForArtifact(event),
+      getCheckpoint: () => buildCheckpointForMembers(tasks.snapshot()),
       events,
     })
     return {
@@ -119,6 +153,8 @@ export function buildBoardReadView(swarmId: string, parts: MountedBoardParts): B
     channelsMap: channelRegistry.channelsMap,
     taskVersion: parts.tasks.version,
     eventHead: parts.events.eventHead,
+    firstMissingSeq: parts.log.firstMissingSeq,
+    getRecordedTargets: (seq) => parts.receipts.getResolvedTargets(seq),
     ...(roster.monitorMode !== undefined ? { monitorMode: roster.monitorMode } : {}),
     ...(roster.monitorThresholdMs !== undefined
       ? { monitorThresholdMs: roster.monitorThresholdMs }
@@ -147,6 +183,8 @@ export function buildReplayCheckpoint(parts: MountedBoardParts): Readonly<Record
     goal: tasks.goal,
     threads: tasks.threads,
     tasks: tasks.tasks,
+    submissions: tasks.submissions,
+    verdicts: tasks.verdicts,
     members,
     finished: parts.roster.finished,
   }
@@ -206,4 +244,28 @@ export function addBoardMemberWithEvent(
     },
   })
   return added
+}
+
+export function appendBoardPostWithParts(
+  swarmId: string,
+  parts: MountedBoardParts,
+  input: Parameters<typeof executeAppendPost>[1],
+  onPost: (message: DecoratedBoardMessage) => void,
+) {
+  return executeAppendPost(
+    {
+      log: parts.log,
+      requestIds: parts.requestIds,
+      receipts: parts.receipts,
+      rateLimiter: parts.rateLimiter,
+      membersMap: parts.roster.membersMap,
+      channelsMap: parts.channelRegistry.channelsMap,
+      tasks: parts.tasks,
+      homeChannelOf: (member) => parts.channelRegistry.homeChannelOf(member),
+      isFinished: () => parts.roster.finished,
+      readView: () => buildBoardReadView(swarmId, parts),
+      onPost,
+    },
+    input,
+  )
 }

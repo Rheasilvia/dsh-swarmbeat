@@ -176,8 +176,41 @@ describe('Ticket 08 authoritative Host progress & Narrator commentary', () => {
     })
     expect(hive.doneTasks).toBe(3)
     expect(hive.totalTasks).toBe(8)
+    expect(hive.hasHostTasks).toBe(true)
+    expect(hive.groups).toHaveLength(1)
+    expect(hive.groups[0]).toMatchObject({ title: 'Core', doneCount: 3, totalCount: 8 })
 
     await expectNoA11yViolations(container)
+  })
+
+  it('never shows contradictory In progress and Accepted badges simultaneously', () => {
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const contradictoryTask: TaskBoardSnapshot = {
+      ...TASK_FIXTURE,
+      tasks: [
+        {
+          ...TASK_FIXTURE.tasks[4]!,
+          state: 'in_progress',
+          accepted_submission_id: 'sub-stale',
+        },
+      ],
+    }
+    render(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: { ...base.snapshot, head: 10, task_version: 5 },
+          messages: base.messages,
+          graph: base.graph,
+          overview: base.overview,
+        })}
+        tasksOverride={contradictoryTask}
+        initialTab="overview"
+        t={createClientTranslator('en')}
+      />,
+    )
+    const hostSection = screen.getByTestId('host-task-overview')
+    expect(within(hostSection).getByText('In progress')).toBeTruthy()
+    expect(within(hostSection).queryByText(/sub-stale/)).toBeNull()
   })
 
   it('renders StallBanner, Retired member group, and ZH locale parity with zero axe violations', async () => {
@@ -215,5 +248,49 @@ describe('Ticket 08 authoritative Host progress & Narrator commentary', () => {
     expect(screen.getByTestId('swarm-stall-banner')).toHaveTextContent('停滞提示')
     expect(screen.getByRole('region', { name: '已退场' })).toBeInTheDocument()
     await expectNoA11yViolations(container)
+  })
+
+  it('excludes late joiners from historical @all in client filter via addressed_members and shows unposted members', async () => {
+    const user = userEvent.setup()
+    const base = SWARM_SCENARIO_FIXTURES.default
+    const members = [
+      ...base.snapshot.members,
+      {
+        ...base.snapshot.members[0]!,
+        name: 'late-member',
+        role: 'worker' as const,
+        state: 'waiting' as const,
+        status: 'waiting' as const,
+        last_post: '—',
+      },
+    ]
+    const msgs = [
+      {
+        seq: 1,
+        agent: 'coordinator',
+        text: '@all initial announcement',
+        time: '2026-12-23T00:00:00Z',
+        channel: 'main',
+        mentions: [],
+        all: true as const,
+        addressed_members: [base.snapshot.members[0]!.name],
+      },
+    ]
+    render(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: { ...base.snapshot, head: 1, members },
+          messages: msgs,
+          graph: base.graph,
+          overview: base.overview,
+        })}
+        initialTab="board"
+        t={createClientTranslator('en')}
+      />,
+    )
+    const lateChip = screen.getByRole('button', { name: '@late-member' })
+    await user.click(lateChip)
+    await user.click(screen.getByRole('button', { name: 'To' }))
+    expect(screen.queryByText('@all initial announcement')).toBeNull()
   })
 })

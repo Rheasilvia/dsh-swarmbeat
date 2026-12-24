@@ -279,16 +279,15 @@ const SWARM_ACTION_COMMANDS: {
   task: defineOpenBoardCommand({
     schema: SwarmTaskArgsSchema,
     mutatesState: false,
-    execute: (ctx, actor, input) => {
-      const result = executeTaskAction(
-        { board: ctx.board, emitStateChanged: ctx.emitStateChanged },
-        actor,
-        input,
-      )
-      if (input.task_op !== 'list' && input.task_op !== 'get') {
-        ctx.stallController.recordProgress()
+    execute: async (ctx, actor, input) => {
+      const deps = {
+        board: ctx.board,
+        emitStateChanged: ctx.emitStateChanged,
+        isRetiring: (n: string) => ctx.retireCoordinator.isRetiring(n),
       }
-      return result
+      const res = await executeTaskAction(deps, actor, input)
+      if (input.task_op !== 'list' && input.task_op !== 'get') ctx.stallController.recordProgress()
+      return res
     },
   }) satisfies AnyCommandSpec<SwarmTaskToolOutcome>,
 
