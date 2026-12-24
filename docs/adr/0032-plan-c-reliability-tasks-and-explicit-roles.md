@@ -77,6 +77,12 @@ A Worker read a long mention twice through a channel view and still received 39 
 
 The host bundle measured 354,500 bytes raw and 106,386 bytes at gzip level 9 on Node 24.24.0. The previous bundle at `6e69171` used 104,463 of 104,500 compressed bytes. Raise the host gzip limit to 108,000 bytes for persisted read receipts, recovery and independent acceptance checks. Keep all other limits, including prompts, client and tarball, unchanged.
 
+### 8. Plan C UI polish and client bundle cap alignment
+
+The All-A board refactor replaces flat task lists, permanent banners and split replay controls with Thread accordions, a multi-segment stacked progress bar, a collapsed Narrator disclosure, inline Thread pills and focus bar on the Board, inline row-2 member direction controls, a header Stall capsule disclosure, a merged Graph replay transport bar, Thread sectors and reviewer inclusion across Mentions and Hive, amber unverified-confinement warnings, `phase === 'failed'` member states and revision-tooltip `generationId` handling in Stage.
+
+Before adjusting any budget, we deleted `HistoricalCutBar.tsx`, `.postTargets`, `.directionBar`, `.clearButton` and the unused `board.clearFilters` key, reused overview pill/button classes in `HostTaskOverview`, unified `--swarm-warn-bg` and `--swarm-error-bg` tokens, converted longhand CSS transitions to explicit shorthands, and deduplicated repeated Zod primitives in `src/shared/{stream,wire,view}-schema*.ts`. That reclaimed 4,432 bytes raw in `lib/client.js` (509,396 B -> 505,008 B raw, 140,812 B at gzip level 9) and ~1.05 KB raw in `lib/index.js`. Raise the `lib/client.js` budget to `515,000 B` raw and `144,000 B` at gzip level 9 and align the packed tarball cap to `310,000 B` (measured `303,307 B` via `pnpm pack`, matching the §6 proportionality rule), while keeping host (`368,000 / 108,000 B`), prompts (`11,500 B`), commands and tools limits unchanged.
+
 ## Consequences
 
 - Existing v1 boards and 15-field `members.json` files continue loading read-only without rewriting legacy files; corrupted metadata fails loudly with preserved originals.

@@ -42,9 +42,10 @@
   font-weight: 600;
   line-height: 1.2;
   cursor: pointer;
-  transition-property: background-color, border-color, color;
-  transition-duration: 120ms;
-  transition-timing-function: ease-out;
+  transition:
+    background-color 120ms ease-out,
+    border-color 120ms ease-out,
+    color 120ms ease-out;
 }
 
 .btn:hover:not(:disabled) {

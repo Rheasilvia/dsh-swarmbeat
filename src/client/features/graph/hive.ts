@@ -43,6 +43,8 @@ export interface HiveGroup {
   readonly members: readonly HiveMemberItem[]
   readonly latestSeq: number | null
   readonly isSending: boolean
+  readonly threadId?: string | undefined
+  readonly threadGoal?: string | undefined
 }
 
 export interface HiveSummary {
@@ -86,7 +88,11 @@ function groupStateFromMembers(
   if (members.length > 0 && members.every((m) => m.displayState === 'done' || m.killed)) {
     return 'done'
   }
-  if (members.some((m) => isHeldOrPausedDisplayState(m.displayState))) return 'blocked'
+  if (
+    members.some((m) => m.displayState === 'failed' || isHeldOrPausedDisplayState(m.displayState))
+  ) {
+    return 'blocked'
+  }
   if (members.some((m) => m.displayState === 'working')) return 'active'
   if (members.length > 0 && (members.some((m) => m.displayState === 'stopped') || boardFinished)) {
     return 'stopped'
@@ -190,11 +196,16 @@ export function deriveHiveSummary({
     SwarmMemberView,
     | 'name'
     | 'role'
+    | 'duty'
+    | 'public_role'
     | 'state'
+    | 'phase'
     | 'finished'
     | 'paused'
     | 'pauseState'
+    | 'retired'
     | 'killed'
+    | 'thread_id'
     | 'channels'
     | 'home_channel'
   >[] =
@@ -267,6 +278,10 @@ export function deriveHiveSummary({
       const memberIds = new Set<string>()
       for (const task of threadTasks) {
         if (task.owner !== null) memberIds.add(task.owner.toLowerCase())
+        if (task.reviewer_id !== null) memberIds.add(task.reviewer_id.toLowerCase())
+      }
+      for (const member of sourceMembers) {
+        if (member.thread_id === threadId) memberIds.add(member.name.toLowerCase())
       }
       const members = [...memberIds]
         .map((id) => workerMap.get(id))
@@ -281,8 +296,10 @@ export function deriveHiveSummary({
               ? 'active'
               : 'queued'
       groups.push({
-        id: `th-${threadId}`,
+        id: threadId.startsWith('th-') ? threadId : `th-${threadId}`,
         title: thread?.title ?? threadId,
+        threadId,
+        threadGoal: thread?.goal,
         state,
         doneCount,
         totalCount: threadTasks.length,

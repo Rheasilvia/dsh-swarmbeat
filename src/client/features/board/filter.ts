@@ -42,6 +42,7 @@ export interface BoardMessageFilterCriteria {
   readonly channel: BoardChannelFilter
   readonly quick: BoardQuickFilter
   readonly query: string
+  readonly threadId?: string | null
   readonly memberDirection?: BoardSearchDirection
   readonly rosterNames?: readonly string[]
 }
@@ -143,6 +144,9 @@ export function filterBoardMessages(
   const roster = criteria.rosterNames ?? []
 
   return annotated.filter((item) => {
+    if (criteria.threadId != null && item.message.thread_id !== criteria.threadId) {
+      return false
+    }
     if (criteria.channel.kind === 'channel' && item.message.channel !== criteria.channel.channel) {
       return false
     }

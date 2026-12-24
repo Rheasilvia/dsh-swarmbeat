@@ -12,8 +12,10 @@
   --swarm-success: var(--dsw-alias-state-success-primary, #16a34a);
   --swarm-success-bg: var(--dsw-alias-state-success-tertiary, rgba(22, 163, 74, 0.14));
   --swarm-warn: var(--dsw-alias-state-warn-primary, #f59e0b);
+  --swarm-warn-bg: color-mix(in srgb, var(--swarm-warn) 14%, transparent);
   --swarm-warn-label: var(--dsw-alias-state-warn-label, #d97706);
   --swarm-error: var(--dsw-alias-state-error-primary, #dc2626);
+  --swarm-error-bg: color-mix(in srgb, var(--swarm-error) 14%, transparent);
   --swarm-idle: var(--dsw-alias-state-idle-primary, #9ca3af);
   --swarm-on-color: var(--dsw-alias-label-on-color, #ffffff);
   --swarm-surface-base: var(--dsw-alias-bg-base, light-dark(#f5f6f8, #0f1117));

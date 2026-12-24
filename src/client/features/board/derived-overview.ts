@@ -140,21 +140,23 @@ export function deriveOverviewFromBoard(
   for (const member of snapshot.members) {
     const displayState = resolveMemberDisplayState(member)
     nowMap[member.name] =
-      displayState === 'killed'
+      displayState === 'killed' || displayState === 'retired'
         ? 'Retired'
-        : displayState === 'done'
-          ? 'Done'
-          : displayState === 'stopped'
-            ? 'Stopped'
-            : displayState === 'unconfirmed'
-              ? 'Stop unconfirmed'
-              : displayState === 'stopping'
-                ? 'Stopping'
-                : displayState === 'paused'
-                  ? 'Paused'
-                  : displayState === 'working'
-                    ? 'Working'
-                    : 'Waiting'
+        : displayState === 'failed'
+          ? 'Failed'
+          : displayState === 'done'
+            ? 'Done'
+            : displayState === 'stopped'
+              ? 'Stopped'
+              : displayState === 'unconfirmed'
+                ? 'Stop unconfirmed'
+                : displayState === 'stopping'
+                  ? 'Stopping'
+                  : displayState === 'paused'
+                    ? 'Paused'
+                    : displayState === 'working'
+                      ? 'Working'
+                      : 'Waiting'
   }
 
   const latestMessage = messages[messages.length - 1] ?? snapshot.latest_post ?? null

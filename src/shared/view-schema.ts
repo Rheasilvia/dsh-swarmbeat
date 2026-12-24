@@ -92,15 +92,23 @@ export interface SwarmOverviewView {
   readonly suggested_prompt?: string
 }
 
+const str = z.string()
+const nonEmpty = str.min(1)
+const idStr = str.regex(ID_PATTERN)
+const int0 = z.number().int().min(0)
+const int1 = z.number().int().min(1)
+const urlStr = str.url()
+const severity = z.enum(['high', 'med', 'low'])
+
 const ViewRefSchema = z.union([
-  z.string().min(1),
-  z.object({ seq: z.number().int().min(1) }).transform((value) => `#${String(value.seq)}`),
-  z.object({ member: z.string().min(1) }).transform((value) => `@${value.member}`),
+  nonEmpty,
+  z.object({ seq: int1 }).transform((value) => `#${String(value.seq)}`),
+  z.object({ member: nonEmpty }).transform((value) => `@${value.member}`),
 ])
 
 const ShortSummarySchema = z.object({
-  title: z.string().min(1),
-  line: z.string(),
+  title: nonEmpty,
+  line: str,
 })
 
 function normalizeWorkstreamOwners(
@@ -122,18 +130,18 @@ function normalizeWorkstreamOwners(
 
 const WorkstreamSchema = z
   .object({
-    id: z.string().regex(ID_PATTERN),
+    id: idStr,
     state: z.enum(['queued', 'active', 'blocked', 'review', 'done', 'stopped', 'failed']),
     progress: z
       .object({
-        done: z.number().int().min(0),
-        total: z.number().int().min(0),
+        done: int0,
+        total: int0,
       })
       .optional(),
     short: ShortSummarySchema.optional(),
-    title: z.string().min(1).optional(),
-    owners: z.array(z.string()).optional(),
-    note: z.string().optional(),
+    title: nonEmpty.optional(),
+    owners: z.array(str).optional(),
+    note: str.optional(),
     refs: z.array(ViewRefSchema).min(1),
   })
   .refine((value) => value.short !== undefined || value.title !== undefined, {
@@ -156,9 +164,9 @@ const WorkstreamSchema = z
   })
 
 const AttentionActionSchema = z.union([
-  z.object({ kind: z.literal('open_conv'), label: z.string().min(1), target: z.string().min(1) }),
+  z.object({ kind: z.literal('open_conv'), label: nonEmpty, target: nonEmpty }),
   z
-    .object({ type: z.literal('open_conv'), label: z.string().min(1), target: z.string().min(1) })
+    .object({ type: z.literal('open_conv'), label: nonEmpty, target: nonEmpty })
     .transform((value): AttentionActionView => ({
       kind: 'open_conv',
       label: value.label,
@@ -166,31 +174,31 @@ const AttentionActionSchema = z.union([
     })),
   z.object({
     kind: z.literal('board_post'),
-    label: z.string().min(1),
-    seq: z.number().int().min(1),
+    label: nonEmpty,
+    seq: int1,
   }),
   z
     .object({
       type: z.literal('board_post'),
-      label: z.string().min(1),
-      target: z.number().int().min(1),
+      label: nonEmpty,
+      target: int1,
     })
     .transform((value): AttentionActionView => ({
       kind: 'board_post',
       label: value.label,
       seq: value.target,
     })),
-  z.object({ kind: z.literal('url'), label: z.string().min(1), url: z.string().url() }),
+  z.object({ kind: z.literal('url'), label: nonEmpty, url: urlStr }),
   z
-    .object({ type: z.literal('url'), label: z.string().min(1), target: z.string().url() })
+    .object({ type: z.literal('url'), label: nonEmpty, target: urlStr })
     .transform((value): AttentionActionView => ({
       kind: 'url',
       label: value.label,
       url: value.target,
     })),
-  z.object({ kind: z.literal('file'), label: z.string().min(1), path: z.string().min(1) }),
+  z.object({ kind: z.literal('file'), label: nonEmpty, path: nonEmpty }),
   z
-    .object({ type: z.literal('file'), label: z.string().min(1), target: z.string().min(1) })
+    .object({ type: z.literal('file'), label: nonEmpty, target: nonEmpty })
     .transform((value): AttentionActionView => ({
       kind: 'file',
       label: value.label,
@@ -200,12 +208,12 @@ const AttentionActionSchema = z.union([
 
 const AttentionItemSchema = z
   .object({
-    id: z.string().regex(ID_PATTERN),
+    id: idStr,
     kind: z.enum(['decision', 'failure', 'review', 'stuck', 'quota', 'error', 'fyi']),
-    severity: z.enum(['high', 'med', 'low']),
+    severity,
     short: ShortSummarySchema.optional(),
-    title: z.string().min(1).optional(),
-    why: z.string().optional(),
+    title: nonEmpty.optional(),
+    why: str.optional(),
     refs: z.array(ViewRefSchema).min(1),
     actions: z.array(AttentionActionSchema).optional(),
   })
@@ -228,20 +236,20 @@ const AttentionItemSchema = z
   })
 
 const ThreadSchema = z.object({
-  id: z.string().regex(ID_PATTERN),
-  title: z.string().min(1),
-  goal: z.string(),
-  now: z.string(),
-  workstreams: z.array(z.string().regex(ID_PATTERN)),
-  attention: z.array(z.string().regex(ID_PATTERN)),
+  id: idStr,
+  title: nonEmpty,
+  goal: str,
+  now: str,
+  workstreams: z.array(idStr),
+  attention: z.array(idStr),
 })
 
 const MilestoneSchema = z
   .object({
-    id: z.string().regex(ID_PATTERN),
-    title: z.string().min(1).optional(),
-    text: z.string().min(1).optional(),
-    seq: z.number().int().min(1).optional(),
+    id: idStr,
+    title: nonEmpty.optional(),
+    text: nonEmpty.optional(),
+    seq: int1.optional(),
     refs: z.array(ViewRefSchema).optional(),
   })
   .refine((value) => value.title !== undefined || value.text !== undefined, {
@@ -256,10 +264,10 @@ const MilestoneSchema = z
 
 const RiskSchema = z
   .object({
-    id: z.string().regex(ID_PATTERN),
-    title: z.string().min(1).optional(),
-    text: z.string().min(1).optional(),
-    severity: z.enum(['high', 'med', 'low']).optional(),
+    id: idStr,
+    title: nonEmpty.optional(),
+    text: nonEmpty.optional(),
+    severity: severity.optional(),
     refs: z.array(ViewRefSchema).optional(),
   })
   .refine((value) => value.title !== undefined || value.text !== undefined, {
@@ -273,29 +281,29 @@ const RiskSchema = z
   }))
 
 const ReelFrameSchema = z.object({
-  path: z.string().min(1),
-  seq: z.number().int().min(1),
-  caption: z.string().min(1),
+  path: nonEmpty,
+  seq: int1,
+  caption: nonEmpty,
 })
 
 export const SwarmOverviewViewSchema = z
   .object({
     version: z.literal(1),
-    as_of_seq: z.number().int().min(0),
-    updated_at: z.string().min(1),
-    headline: z.string().min(1),
+    as_of_seq: int0,
+    updated_at: nonEmpty,
+    headline: nonEmpty,
     phase: z.object({
-      label: z.string().min(1),
-      index: z.number().int().min(0),
-      total: z.number().int().min(1),
+      label: nonEmpty,
+      index: int0,
+      total: int1,
     }),
     goal: z
       .object({
-        title: z.string().min(1),
-        line: z.string(),
+        title: nonEmpty,
+        line: str,
       })
       .optional(),
-    running_summary: z.string().default(''),
+    running_summary: str.default(''),
     threads: z.array(ThreadSchema).default([]),
     workstreams: z.array(WorkstreamSchema).default([]),
     attention: z.array(AttentionItemSchema).default([]),
@@ -306,14 +314,14 @@ export const SwarmOverviewViewSchema = z
         frames: z.array(ReelFrameSchema),
       })
       .optional(),
-    now: z.record(z.string(), z.string()).default({}),
+    now: z.record(str, str).default({}),
     feedback_ack: z
       .object({
-        through_seq: z.number().int().min(0),
-        text: z.string(),
+        through_seq: int0,
+        text: str,
       })
       .optional(),
-    suggested_prompt: z.string().nullable().optional(),
+    suggested_prompt: str.nullable().optional(),
   })
   .transform((value): SwarmOverviewView => {
     const suggestedPrompt = normalizePromptSuggestionText(value.suggested_prompt)

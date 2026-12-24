@@ -82,10 +82,17 @@ function computeDynamicViewBox(
   }
   const sectorMargin = 18
   for (const sector of sectors) {
-    minX = Math.min(minX, -sector.outerR - sectorMargin)
-    maxX = Math.max(maxX, sector.outerR + sectorMargin)
-    minY = Math.min(minY, -sector.outerR - sectorMargin)
-    maxY = Math.max(maxY, sector.outerR + sectorMargin)
+    const labelAngle = sector.isFullCircle
+      ? -Math.PI / 2
+      : (sector.startAngle + sector.endAngle) / 2
+    const labelR = sector.outerR - 11
+    const lx = Math.cos(labelAngle) * labelR
+    const ly = Math.sin(labelAngle) * labelR
+    const halfLabelW = sector.label.length * 3.8 + 8
+    minX = Math.min(minX, -sector.outerR - sectorMargin, lx - halfLabelW)
+    maxX = Math.max(maxX, sector.outerR + sectorMargin, lx + halfLabelW)
+    minY = Math.min(minY, -sector.outerR - sectorMargin, ly - 14)
+    maxY = Math.max(maxY, sector.outerR + sectorMargin, ly + 10)
   }
   return {
     x: minX,

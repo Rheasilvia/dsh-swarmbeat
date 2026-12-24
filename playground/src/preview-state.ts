@@ -10,7 +10,11 @@ import {
   type SessionTokenUsageSnapshot,
   type TokenUsageBuckets,
 } from '@client/ui'
-import type { PreviewScenarioId, SwarmScenarioFixture } from '@fixtures/swarm-scenarios'
+import {
+  SWARM_SCENARIO_FIXTURES,
+  type PreviewScenarioId,
+  type SwarmScenarioFixture,
+} from '@fixtures/swarm-scenarios'
 import previewCanvasHtml from './assets/preview-canvas.html?raw'
 import previewReportHtml from './assets/preview-report.html?raw'
 import { resolveAtelierMockAsset } from './atelier-assets.ts'
@@ -115,6 +119,7 @@ export function buildPreviewStageSnapshot(fixture: SwarmScenarioFixture): StageS
   const secondWorker =
     fixture.snapshot.members.filter((member) => member.role === 'worker')[1]?.name ?? firstWorker
 
+  const isPlanC = fixture.id === 'plan-c'
   const artifacts: readonly StageArtifactView[] = [
     {
       id: `art-${fixture.id}-report`,
@@ -125,6 +130,7 @@ export function buildPreviewStageSnapshot(fixture: SwarmScenarioFixture): StageS
       title: 'Telemetry Report',
       kind: 'html',
       revision: 1,
+      ...(isPlanC ? { generationId: 'gen-planc-r1a9f3e2' } : {}),
       seq: firstSeq,
       updatedAt: '2026-12-10T12:01:00.000Z',
       workspaceReleased: false,
@@ -138,20 +144,92 @@ export function buildPreviewStageSnapshot(fixture: SwarmScenarioFixture): StageS
       title: 'Live Canvas',
       kind: 'html',
       revision: 2,
+      ...(isPlanC ? { generationId: 'gen-planc-c2f4b801' } : {}),
       seq: lastSeq,
       updatedAt: '2026-12-10T12:04:00.000Z',
       workspaceReleased: false,
     },
+    ...(isPlanC
+      ? [
+          {
+            id: 'art-plan-c-missing',
+            dedupeKey: `inherit:@${firstWorker}::artifacts/stale-evidence.png`,
+            member: firstWorker,
+            workspaceMode: 'inherit' as const,
+            target: 'artifacts/stale-evidence.png',
+            title: 'Stale Evidence Snapshot',
+            kind: 'image' as const,
+            fileMissing: true,
+            generationId: 'gen-missing-001',
+            revision: 1,
+            seq: firstSeq,
+            updatedAt: '2026-12-23T12:03:00.000Z',
+            workspaceReleased: false,
+          },
+        ]
+      : []),
   ]
 
   return { swarmId, head, artifacts }
+}
+
+function findFixtureBySwarmId(swarmId: string | null): SwarmScenarioFixture | null {
+  if (swarmId === null) return null
+  return (
+    Object.values(SWARM_SCENARIO_FIXTURES).find((item) => item.snapshot.swarmId === swarmId) ?? null
+  )
+}
+
+function jsonMockResponse(payload: unknown, status = 200): Promise<Response> {
+  return Promise.resolve(
+    new Response(JSON.stringify(payload), {
+      status,
+      headers: { 'Content-Type': 'application/json; charset=utf-8' },
+    }),
+  )
 }
 
 export function createPlaygroundStageFetch(): typeof fetch {
   return (input) => {
     const rawUrl = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
     const parsed = new URL(rawUrl, 'http://localhost')
+    const fixture = findFixtureBySwarmId(parsed.searchParams.get('swarmId'))
+    if (parsed.pathname === '/api/agy-swarm/tasks') {
+      return fixture?.tasks !== undefined
+        ? jsonMockResponse(fixture.tasks)
+        : jsonMockResponse({ error: 'no tasks' }, 404)
+    }
+    if (parsed.pathname === '/api/agy-swarm/messages/delivery') {
+      const seq = Number(parsed.searchParams.get('seq') ?? '0')
+      const detail = fixture?.deliveryBySeq?.[seq] ?? {
+        seq,
+        legacy: false,
+        recipients: [],
+        unresolved: [],
+        warnings: [],
+      }
+      return jsonMockResponse(detail)
+    }
+    if (parsed.pathname === '/api/agy-swarm/history') {
+      const after = Number(parsed.searchParams.get('afterEventSeq') ?? '0')
+      const before = Number(
+        parsed.searchParams.get('beforeBoardSeq') ?? String(Number.MAX_SAFE_INTEGER),
+      )
+      const events = (fixture?.events ?? []).filter(
+        (ev) => ev.event_seq > after && ev.board_seq <= before,
+      )
+      const lastSeq = events[events.length - 1]?.event_seq ?? after
+      return jsonMockResponse({
+        events,
+        hasMore: false,
+        nextAfterEventSeq: lastSeq,
+        incomplete: fixture?.events === undefined,
+      })
+    }
     const artifactId = parsed.searchParams.get('artifactId') ?? ''
+    if (artifactId.endsWith('-missing')) {
+      return Promise.resolve(new Response('not found', { status: 404 }))
+    }
     const atelierAsset = resolveAtelierMockAsset(artifactId)
     if (atelierAsset !== null) {
       return Promise.resolve(
@@ -275,6 +353,7 @@ const PREVIEW_USAGE_BY_SCENARIO: Readonly<
     'conv-coord-planc': { status: 'ready', usage: makeBuckets(1_800, 10_200, 600, 1_100) },
     'sess-api-owner': { status: 'ready', usage: makeBuckets(2_600, 15_400, 800, 2_100) },
     'sess-api-reviewer': { status: 'cached', usage: makeBuckets(1_200, 7_600, 400, 900) },
+    'sess-audit-check': { status: 'cached', usage: makeBuckets(500, 2_100, 100, 300) },
     'sess-reporter': { status: 'cached', usage: makeBuckets(900, 4_100, 200, 500) },
     'sess-worker-retired': { status: 'cached', usage: makeBuckets(700, 3_300, 100, 400) },
   },

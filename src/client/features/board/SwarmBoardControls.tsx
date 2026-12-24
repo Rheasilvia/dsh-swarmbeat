@@ -45,7 +45,6 @@ export interface SwarmBoardControlsProps {
   readonly onToggleFollow: () => void
   readonly onToggleQuickFilter: (next: BoardQuickFilter) => void
   readonly onMemberDirectionChange: (next: BoardSearchDirection) => void
-  readonly onClearFilters: () => void
 }
 
 export const SwarmBoardControls = memo(function SwarmBoardControls({
@@ -64,13 +63,16 @@ export const SwarmBoardControls = memo(function SwarmBoardControls({
   onToggleFollow,
   onToggleQuickFilter,
   onMemberDirectionChange,
-  onClearFilters,
 }: SwarmBoardControlsProps) {
   const visibleQuickFilterPresets = hasCheckpointPosts
     ? QUICK_FILTER_PRESETS
     : QUICK_FILTER_PRESETS.filter((preset) => preset.key !== 'checkpoint')
-  const hasActiveFilter =
-    channelFilter.kind !== 'all' || quickFilter.kind !== 'all' || searchQuery.trim().length > 0
+  const chipCls = cx(
+    primitives['pill'],
+    primitives['shrink0'],
+    primitives['focusRingInset'],
+    css['filterChip'],
+  )
 
   return (
     <div
@@ -131,75 +133,72 @@ export const SwarmBoardControls = memo(function SwarmBoardControls({
       </div>
 
       {hasMessages ? (
-        <div className={cx(primitives['minW0'], css['filterStrip'])}>
-          {visibleQuickFilterPresets.map((preset) => (
-            <button
-              key={preset.key}
-              type="button"
-              className={cx(
-                primitives['pill'],
-                primitives['shrink0'],
-                primitives['focusRingInset'],
-                css['filterChip'],
-              )}
-              aria-pressed={isQuickFilterEqual(quickFilter, preset.filter)}
-              onClick={() => onToggleQuickFilter(preset.filter)}
-            >
-              {t(preset.labelKey)}
-            </button>
-          ))}
-          {authors.map((author) => {
-            const agentFilter: BoardQuickFilter = { kind: 'agent', agent: author }
-            return (
-              <button
-                key={author}
-                type="button"
-                className={cx(
-                  primitives['pill'],
-                  primitives['shrink0'],
-                  primitives['focusRingInset'],
-                  css['filterChip'],
-                )}
-                aria-pressed={isQuickFilterEqual(quickFilter, agentFilter)}
-                onClick={() => onToggleQuickFilter(agentFilter)}
-              >
-                {`@${author}`}
-              </button>
-            )
-          })}
-        </div>
-      ) : null}
-
-      {quickFilter.kind === 'agent' || hasActiveFilter ? (
-        <div className={cx(primitives['rowWrap'], css['directionBar'])}>
+        <div
+          className={cx(
+            primitives['minW0'],
+            quickFilter.kind === 'agent' ? css['filterStripActive'] : css['filterStrip'],
+          )}
+        >
           {quickFilter.kind === 'agent' ? (
-            <fieldset aria-label={t('board.dir.label')} className={css['directionGroup']}>
-              {DIRECTION_OPTIONS.map((opt) => (
+            <>
+              <button
+                type="button"
+                className={chipCls}
+                onClick={() => onToggleQuickFilter({ kind: 'all' })}
+              >
+                {`← ${t('board.filterAll')}`}
+              </button>
+              <button
+                type="button"
+                aria-pressed="true"
+                className={chipCls}
+                onClick={() => onToggleQuickFilter({ kind: 'all' })}
+              >
+                {`@${quickFilter.agent}`}
+              </button>
+              <fieldset aria-label={t('board.dir.label')} className={css['directionGroup']}>
+                {DIRECTION_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    aria-pressed={memberDirection === opt.value}
+                    className={chipCls}
+                    onClick={() => onMemberDirectionChange(opt.value)}
+                  >
+                    {t(opt.labelKey)}
+                  </button>
+                ))}
+              </fieldset>
+            </>
+          ) : (
+            <>
+              {visibleQuickFilterPresets.map((preset) => (
                 <button
-                  key={opt.value}
+                  key={preset.key}
                   type="button"
-                  aria-pressed={memberDirection === opt.value}
-                  className={cx(
-                    primitives['pill'],
-                    primitives['focusRingInset'],
-                    css['filterChip'],
-                  )}
-                  onClick={() => onMemberDirectionChange(opt.value)}
+                  className={chipCls}
+                  aria-pressed={isQuickFilterEqual(quickFilter, preset.filter)}
+                  onClick={() => onToggleQuickFilter(preset.filter)}
                 >
-                  {t(opt.labelKey)}
+                  {t(preset.labelKey)}
                 </button>
               ))}
-            </fieldset>
-          ) : null}
-          {hasActiveFilter ? (
-            <button
-              type="button"
-              className={cx(primitives['pill'], primitives['focusRingInset'], css['clearButton'])}
-              onClick={onClearFilters}
-            >
-              {t('board.clearFilters')}
-            </button>
-          ) : null}
+              {authors.map((author) => {
+                const agentFilter: BoardQuickFilter = { kind: 'agent', agent: author }
+                return (
+                  <button
+                    key={author}
+                    type="button"
+                    className={chipCls}
+                    aria-pressed={isQuickFilterEqual(quickFilter, agentFilter)}
+                    onClick={() => onToggleQuickFilter(agentFilter)}
+                  >
+                    {`@${author}`}
+                  </button>
+                )
+              })}
+            </>
+          )}
         </div>
       ) : null}
     </div>

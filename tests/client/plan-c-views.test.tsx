@@ -153,7 +153,7 @@ describe('Ticket 08 authoritative Host progress & Narrator commentary', () => {
 
     const hostSection = screen.getByTestId('host-task-overview')
     expect(within(hostSection).getByText(/37\.5%/)).toBeTruthy()
-    expect(within(hostSection).getByText(/3\/8/)).toBeTruthy()
+    expect(within(hostSection).getAllByText(/3\/8/).length).toBeGreaterThanOrEqual(1)
     expect(within(hostSection).getByText(/beta/)).toBeTruthy()
     expect(within(hostSection).getByText(/api-reviewer/)).toBeTruthy()
 
@@ -164,7 +164,11 @@ describe('Ticket 08 authoritative Host progress & Narrator commentary', () => {
     expect(within(hostSection).getByText('Completed d1')).toBeTruthy()
 
     const commentary = screen.getByTestId('narrator-commentary-section')
-    expect(within(commentary).getByText(/Narrator commentary/i)).toBeTruthy()
+    const narratorToggle = within(commentary).getByRole('button', { name: /Narrator commentary/i })
+    expect(narratorToggle).toHaveAttribute('aria-expanded', 'false')
+    expect(within(commentary).queryByText(/ALL 8 TASKS 100% DONE!/)).toBeNull()
+    await user.click(narratorToggle)
+    expect(narratorToggle).toHaveAttribute('aria-expanded', 'true')
     expect(within(commentary).getByText(/ALL 8 TASKS 100% DONE!/)).toBeTruthy()
 
     const hive = deriveHiveSummary({
@@ -209,7 +213,7 @@ describe('Ticket 08 authoritative Host progress & Narrator commentary', () => {
       />,
     )
     const hostSection = screen.getByTestId('host-task-overview')
-    expect(within(hostSection).getByText('In progress')).toBeTruthy()
+    expect(within(hostSection).getAllByText('In progress').length).toBeGreaterThanOrEqual(1)
     expect(within(hostSection).queryByText(/sub-stale/)).toBeNull()
   })
 
@@ -292,5 +296,119 @@ describe('Ticket 08 authoritative Host progress & Narrator commentary', () => {
     await user.click(lateChip)
     await user.click(screen.getByRole('button', { name: 'To' }))
     expect(screen.queryByText('@all initial announcement')).toBeNull()
+  })
+
+  it('auto-collapses 100%-done threads, focuses threads across Overview/Board/Graph, shows unverified warning and receipts, and keeps usage outside Narrator', async () => {
+    const user = userEvent.setup()
+    const planC = SWARM_SCENARIO_FIXTURES['plan-c']
+    const fetchMock: typeof fetch = async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url.includes('/api/agy-swarm/messages/delivery')) {
+        const seq = Number(new URL(url, 'http://localhost').searchParams.get('seq'))
+        return new Response(
+          JSON.stringify(
+            planC.deliveryBySeq?.[seq] ?? { seq, legacy: false, recipients: [], unresolved: [] },
+          ),
+        )
+      }
+      return new Response('{}', { status: 404 })
+    }
+    const { container } = render(
+      <SwarmBoardTab
+        syncState={createStaticBoardSyncState({
+          snapshot: {
+            ...planC.snapshot,
+            members: planC.snapshot.members.map((m) =>
+              m.name === 'api-owner' ? { ...m, phase: 'failed' as const } : m,
+            ),
+          },
+          messages: planC.messages,
+          graph: planC.graph,
+          overview: planC.overview,
+        })}
+        tasksOverride={planC.tasks!}
+        sessionUsage={{
+          available: true,
+          entries: {
+            'conv-coord-planc': {
+              status: 'ready',
+              usage: {
+                uncachedInputTokens: 1000,
+                cacheReadTokens: 2000,
+                cacheWriteTokens: 0,
+                outputTokens: 500,
+              },
+            },
+          },
+        }}
+        fetchImpl={fetchMock}
+        initialTab="overview"
+        t={createClientTranslator('en')}
+      />,
+    )
+
+    const hostSection = screen.getByTestId('host-task-overview')
+    expect(within(hostSection).getByRole('button', { name: /Seed Fixtures/i })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    )
+    expect(within(hostSection).getByRole('button', { name: /Parser Contract/i })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    )
+    const commentary = screen.getByTestId('narrator-commentary-section')
+    const usage = screen.getByTestId('swarm-overview-overall-usage')
+    expect(commentary.contains(usage)).toBe(false)
+
+    await user.click(screen.getByTestId('swarm-stall-banner'))
+    const disclosure = screen.getByTestId('swarm-stall-disclosure')
+    expect(disclosure).toHaveTextContent('All active members have waited for 20m')
+    expect(disclosure).not.toHaveTextContent('(20m)')
+
+    await user.click(within(hostSection).getByRole('button', { name: 'Posts (3)' }))
+    expect(screen.getByTestId('swarm-board-thread-focus')).toHaveTextContent('Parser Contract (3)')
+    const receiptsBtn = within(screen.getAllByTestId('swarm-board-post')[1]!).getByRole('button', {
+      name: 'Receipts',
+    })
+    await user.click(receiptsBtn)
+    expect(await screen.findByTestId('board-delivery-drawer')).toHaveTextContent('failed')
+    await user.click(screen.getByRole('button', { name: 'Exit' }))
+    expect(screen.queryByTestId('swarm-board-thread-focus')).toBeNull()
+
+    await user.click(screen.getByRole('button', { name: '@api-owner' }))
+    expect(screen.getByRole('button', { name: '← All' })).toBeInTheDocument()
+    expect(screen.getByRole('group', { name: 'Member direction' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '← All' }))
+
+    await user.click(screen.getByRole('tab', { name: 'Graph' }))
+    expect(screen.getByTestId('swarm-graph-sector-th-parser')).toBeInTheDocument()
+    expect(screen.getByTestId('swarm-graph-node-api-reviewer')).toHaveAttribute(
+      'aria-label',
+      expect.stringContaining('verifier'),
+    )
+    expect(screen.getByTestId('swarm-graph-node-worker-retired')).toHaveAttribute(
+      'data-retired',
+      'true',
+    )
+    const hive = deriveHiveSummary({
+      snapshot: planC.snapshot,
+      messages: planC.messages,
+      overview: planC.overview,
+      cursorIndex: planC.messages.length,
+      tasks: planC.tasks,
+    })
+    const stageGroup = hive.groups.find((g) => g.threadId === 'th-stage')
+    expect(stageGroup?.members.some((m) => m.id === 'audit-check')).toBe(true)
+    await user.click(screen.getByTestId('swarm-graph-mode-hive'))
+    await user.click(screen.getByTestId('swarm-hive-hex-th-stage'))
+    await user.click(screen.getByTestId('swarm-graph-filter-thread'))
+    expect(screen.getByTestId('swarm-board-thread-focus')).toHaveTextContent(
+      'Stage Evidence & Replay (2)',
+    )
+
+    await user.click(screen.getByRole('tab', { name: 'Members' }))
+    expect(screen.getByText(/independent acceptance is blocked/i)).toBeInTheDocument()
+    expect(screen.getByText('failed')).toBeInTheDocument()
+    await expectNoA11yViolations(container)
   })
 })

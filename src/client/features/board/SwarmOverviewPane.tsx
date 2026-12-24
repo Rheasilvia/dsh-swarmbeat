@@ -1,5 +1,5 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import type { TaskBoardSnapshot } from '@shared'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import {
@@ -43,7 +43,8 @@ export function SwarmOverviewPane({ t, fetchImpl, tasks }: SwarmOverviewPaneProp
     latestPostByAgent,
     sessionUsage,
   } = useBoardState()
-  const { jumpSeq, onOpenWorkerChat } = useBoardActions()
+  const { jumpSeq, focusThread, onOpenWorkerChat } = useBoardActions()
+  const [narratorOpen, setNarratorOpen] = useState(false)
   const headSeq = snapshot.head
   const isDerived = overview.status === 'empty'
   const headlineText = snapshot.finished
@@ -102,7 +103,21 @@ export function SwarmOverviewPane({ t, fetchImpl, tasks }: SwarmOverviewPaneProp
   return (
     <div className={cx(primitives['col'], primitives['minW0'], css['overviewStack'])}>
       {hasHostTasks ? (
-        <HostTaskOverview tasks={tasks} t={t} knownSeqs={knownSeqs} onJumpSeq={jumpSeq} />
+        <>
+          <HostTaskOverview
+            tasks={tasks}
+            t={t}
+            knownSeqs={knownSeqs}
+            onJumpSeq={jumpSeq}
+            members={snapshot.members}
+            messages={messages}
+            onFocusThread={focusThread}
+          />
+          {overallUsage !== null ? (
+            <OverviewUsageSummary variant="overall" summary={overallUsage} t={t} />
+          ) : null}
+          <SwarmReelGallery t={t} {...(fetchImpl !== undefined ? { fetchImpl } : {})} />
+        </>
       ) : null}
 
       <section
@@ -111,9 +126,28 @@ export function SwarmOverviewPane({ t, fetchImpl, tasks }: SwarmOverviewPaneProp
         aria-label={hasHostTasks ? t('tasks.narratorTitle') : undefined}
       >
         {hasHostTasks ? (
-          <h4 className={css['sectionHeading']}>{t('tasks.narratorTitle')}</h4>
+          <button
+            type="button"
+            aria-expanded={narratorOpen}
+            className={cx(primitives['row'], primitives['focusRing'], css['narratorToggle'])}
+            onClick={() => setNarratorOpen((prev) => !prev)}
+          >
+            <span aria-hidden="true">{narratorOpen ? '▾' : '▸'}</span>
+            <span className={css['sectionHeading']}>{t('tasks.narratorTitle')}</span>
+            {overview.status === 'ready' ? (
+              <span
+                className={cx(
+                  primitives['pill'],
+                  primitives['tabular'],
+                  effectiveOverview.as_of_seq < headSeq ? css['narratorStale'] : css['metaTag'],
+                )}
+              >
+                {`#${String(effectiveOverview.as_of_seq)}`}
+              </span>
+            ) : null}
+          </button>
         ) : null}
-        {overview.status === 'error' ? (
+        {hasHostTasks && !narratorOpen ? null : overview.status === 'error' ? (
           <div className={css['errorBox']} data-testid="swarm-overview-error" role="alert">
             <strong>{t('overview.error')}</strong>
             {overview.error.length > 0 ? <span>{`: ${overview.error}`}</span> : null}
@@ -139,7 +173,7 @@ export function SwarmOverviewPane({ t, fetchImpl, tasks }: SwarmOverviewPaneProp
               </div>
               <p className={css['overviewHeadline']}>{effectiveOverview.headline}</p>
               <p className={css['overviewSummary']}>{effectiveOverview.running_summary}</p>
-              {overallUsage !== null ? (
+              {!hasHostTasks && overallUsage !== null ? (
                 <OverviewUsageSummary variant="overall" summary={overallUsage} t={t} />
               ) : null}
               <div className={cx(primitives['tabular'], css['overviewAsOf'])}>
@@ -147,7 +181,9 @@ export function SwarmOverviewPane({ t, fetchImpl, tasks }: SwarmOverviewPaneProp
               </div>
             </article>
 
-            <SwarmReelGallery t={t} {...(fetchImpl !== undefined ? { fetchImpl } : {})} />
+            {!hasHostTasks ? (
+              <SwarmReelGallery t={t} {...(fetchImpl !== undefined ? { fetchImpl } : {})} />
+            ) : null}
 
             {effectiveOverview.workstreams.length > 0 ? (
               <section

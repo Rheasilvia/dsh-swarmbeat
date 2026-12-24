@@ -17,7 +17,6 @@ import tokensCss from '@client/components/tokens.module.css'
 import { useCanvasLayoutState } from '@client/hooks/useCanvasViewport'
 import type { UiPreferencesStore } from '@client/state/preferences'
 import { GraphTransportBar } from './GraphTransportBar.tsx'
-import { HistoricalCutBar } from './HistoricalCutBar.tsx'
 import { SwarmGraphCanvas } from './SwarmGraphCanvas.tsx'
 import { SwarmGraphInspector } from './SwarmGraphInspector.tsx'
 import css from './SwarmGraphPanel.module.css'
@@ -38,6 +37,7 @@ export interface SwarmGraphPanelProps {
   readonly t: Translate<SwarmLocaleKey>
   readonly onJumpToBoardSeq?: (seq: number) => void
   readonly onFilterBoardAgent?: (agent: string) => void
+  readonly onFilterBoardThread?: (threadId: string) => void
 }
 
 export function SwarmGraphPanel({
@@ -52,6 +52,7 @@ export function SwarmGraphPanel({
   t,
   onJumpToBoardSeq,
   onFilterBoardAgent,
+  onFilterBoardThread,
 }: SwarmGraphPanelProps) {
   const swarmId = snapshot?.swarmId ?? null
   const effectiveOverview = useMemo(
@@ -75,6 +76,8 @@ export function SwarmGraphPanel({
     selectedEdge,
     selectedGroupId,
     selectedGroupTitle,
+    selectedGroupThreadId,
+    selectedGroupSubtitle,
     previewPost,
     targetAgent,
     durationText,
@@ -93,6 +96,7 @@ export function SwarmGraphPanel({
     messages,
     graph,
     overview: effectiveOverview,
+    tasks,
     ...(prefsStore !== undefined ? { prefsStore } : {}),
   })
 
@@ -144,6 +148,8 @@ export function SwarmGraphPanel({
         groupId: group.id,
         title: group.title,
         memberIds: group.members.map((member) => member.id),
+        threadId: group.threadId,
+        subtitle: group.threadGoal,
       }),
     [selectGroup],
   )
@@ -170,6 +176,9 @@ export function SwarmGraphPanel({
         maxCursor={messages.length}
         isPlaying={isPlaying}
         isLive={isLive}
+        cursorSeq={cursorSeq}
+        totalSeq={totalSeq}
+        cut={historicalCut}
         t={t}
         onToStart={toStart}
         onPrevStep={prevStep}
@@ -178,16 +187,6 @@ export function SwarmGraphPanel({
         onScrub={scrub}
         onGoLive={goLive}
       />
-
-      {!isLive ? (
-        <HistoricalCutBar
-          cursorSeq={cursorSeq}
-          totalSeq={totalSeq}
-          cut={historicalCut}
-          t={t}
-          onGoLive={goLive}
-        />
-      ) : null}
 
       <div className={cx(primitives['rowWrap'], css['controlsRow'])}>
         <span
@@ -337,6 +336,8 @@ export function SwarmGraphPanel({
       <SwarmGraphInspector
         viewMode={graphPrefs.viewMode}
         selectedGroupTitle={isHiveMode ? selectedGroupTitle : null}
+        selectedGroupThreadId={isHiveMode ? selectedGroupThreadId : null}
+        selectedGroupSubtitle={isHiveMode ? selectedGroupSubtitle : null}
         previewPost={previewPost}
         targetAgent={targetAgent}
         allBroadcastCount={timeline.allBroadcastCount}
@@ -345,6 +346,7 @@ export function SwarmGraphPanel({
         onToggleExpandAll={() => updateGraphPrefs({ expandAll: !graphPrefs.expandAll })}
         {...(onJumpToBoardSeq !== undefined ? { onJumpToBoardSeq } : {})}
         {...(onFilterBoardAgent !== undefined ? { onFilterBoardAgent } : {})}
+        {...(onFilterBoardThread !== undefined ? { onFilterBoardThread } : {})}
       />
     </div>
   )

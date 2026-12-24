@@ -1,5 +1,5 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { useEffect, useId, useRef, type KeyboardEvent } from 'react'
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import type { StageArtifactView, SwarmMemberView, TaskBoardSnapshot } from '@shared'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import { resolveSwarmDisplayTitle } from '@client/domain/swarm-surface-state'
@@ -17,7 +17,7 @@ import type { UiPreferencesStore } from '@client/state/preferences'
 import { SwarmGraphPanel } from '@client/features/graph/SwarmGraphPanel'
 import { renderSyncFallback } from './BoardSyncFallback.tsx'
 import { BoardViewProvider } from './BoardViewContext.tsx'
-import { StallBanner } from './StallBanner.tsx'
+import { StallDisclosurePanel, StallHeaderTrigger } from './StallBanner.tsx'
 import { SwarmBoardFeed } from './SwarmBoardFeed.tsx'
 import css from './SwarmBoardTab.module.css'
 import { SwarmMembersPane } from './SwarmMembersPane.tsx'
@@ -94,15 +94,26 @@ function SwarmBoardReadyView({
     fetchImpl,
   })
   const baseId = useId()
+  const [openStallKey, setOpenStallKey] = useState<string | null>(null)
   const tabRefs = useRef<Partial<Record<SwarmBoardViewTab, HTMLButtonElement | null>>>({})
 
-  const { activeTab, stageHost, selectTab, filterAgent, state, actions } = useBoardController({
-    syncState,
-    initialTab,
-    ...(prefsStore !== undefined ? { prefsStore } : {}),
-    ...(sessionUsage !== undefined ? { sessionUsage } : {}),
-    ...(onOpenWorkerChat !== undefined ? { onOpenWorkerChat } : {}),
-  })
+  const { activeTab, stageHost, selectTab, filterAgent, focusThread, state, actions } =
+    useBoardController({
+      syncState,
+      initialTab,
+      ...(prefsStore !== undefined ? { prefsStore } : {}),
+      ...(sessionUsage !== undefined ? { sessionUsage } : {}),
+      ...(onOpenWorkerChat !== undefined ? { onOpenWorkerChat } : {}),
+    })
+
+  const stallKey =
+    snapshot.stall_alert != null
+      ? `${snapshot.swarmId}:a:${snapshot.stall_alert.incident_key}`
+      : snapshot.monitor_status_note
+        ? `${snapshot.swarmId}:n:${snapshot.monitor_status_note}`
+        : null
+  const stallOpen = stallKey !== null && openStallKey === stallKey
+  const toggleStall = () => setOpenStallKey((prev) => (prev === stallKey ? null : stallKey))
 
   useEffect(() => {
     onOverviewActiveChange?.(activeTab === 'overview')
@@ -171,6 +182,14 @@ function SwarmBoardReadyView({
             </h2>
           </div>
           <div className={cx(primitives['row'], primitives['shrink0'], css['headerMeta'])}>
+            <StallHeaderTrigger
+              mode={snapshot.monitor_mode}
+              alert={snapshot.stall_alert}
+              statusNote={snapshot.monitor_status_note}
+              open={stallOpen}
+              t={t}
+              onToggle={toggleStall}
+            />
             <output
               className={cx(primitives['pill'], primitives['tabular'], css['statusBadge'])}
               data-finished={snapshot.finished ? 'true' : 'false'}
@@ -183,6 +202,15 @@ function SwarmBoardReadyView({
             </span>
           </div>
         </header>
+
+        <StallDisclosurePanel
+          mode={snapshot.monitor_mode}
+          alert={snapshot.stall_alert}
+          statusNote={snapshot.monitor_status_note}
+          open={stallOpen}
+          knownSeqs={state.knownSeqs}
+          onJumpSeq={actions.jumpSeq}
+        />
 
         {syncBannerText !== null ? (
           <output
@@ -203,13 +231,6 @@ function SwarmBoardReadyView({
             ) : null}
           </output>
         ) : null}
-
-        <StallBanner
-          mode={snapshot.monitor_mode}
-          alert={snapshot.stall_alert}
-          statusNote={snapshot.monitor_status_note}
-          t={t}
-        />
 
         <div
           className={cx(
@@ -290,7 +311,13 @@ function SwarmBoardReadyView({
           hidden={activeTab !== 'board'}
           className={panelClass}
         >
-          {activeTab === 'board' ? <SwarmBoardFeed t={t} /> : null}
+          {activeTab === 'board' ? (
+            <SwarmBoardFeed
+              t={t}
+              threads={tasks?.threads}
+              {...(fetchImpl !== undefined ? { fetchImpl } : {})}
+            />
+          ) : null}
         </div>
 
         <div
@@ -346,6 +373,7 @@ function SwarmBoardReadyView({
                 t={t}
                 onJumpToBoardSeq={actions.jumpSeq}
                 onFilterBoardAgent={filterAgent}
+                onFilterBoardThread={focusThread}
               />
             </div>
           ) : null}

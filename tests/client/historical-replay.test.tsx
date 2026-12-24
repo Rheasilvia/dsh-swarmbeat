@@ -128,6 +128,9 @@ describe('Ticket 11 historical cut bar and graph replay UI', () => {
     const cutBar = screen.getByTestId('swarm-historical-cut-bar')
     expect(cutBar.textContent).toContain('#1')
     expect(cutBar.textContent).toContain('2')
+    expect(screen.getAllByTestId('swarm-graph-live')).toHaveLength(1)
+    expect(screen.getByTestId('swarm-graph-live')).toHaveTextContent(/return to live/i)
+    expect(screen.getByTestId('swarm-graph-live')).not.toHaveTextContent(/^live$/i)
 
     const appendedMessages: DecoratedBoardMessage[] = [
       ...messages,

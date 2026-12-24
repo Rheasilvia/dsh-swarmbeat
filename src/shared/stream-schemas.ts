@@ -16,33 +16,37 @@ export function omitUndefined<T>(value: Record<string, unknown>): T {
   return Object.fromEntries(Object.entries(value).filter(([, entry]) => entry !== undefined)) as T
 }
 
+const str = z.string()
+const nonEmpty = str.min(1)
+const bool = z.boolean()
+
 export const WorkspaceDescriptorSchema: z.ZodType<WorkspaceDescriptor> = z
   .object({
     kind: z.enum(SWARM_WORKSPACE_MODES),
-    path: z.string(),
-    owned: z.boolean(),
-    worktree: z.boolean().optional(),
-    note: z.string().optional(),
-    forked_from: z.string().optional(),
+    path: str,
+    owned: bool,
+    worktree: bool.optional(),
+    note: str.optional(),
+    forked_from: str.optional(),
   })
   .transform((value) => omitUndefined<WorkspaceDescriptor>(value))
 
 export const MemberManualPauseSchema: z.ZodType<MemberManualPause> = z.object({
-  id: z.string().min(1),
-  session: z.string().min(1),
+  id: nonEmpty,
+  session: nonEmpty,
   turn: z.number().int().nonnegative(),
   state: z.enum(MEMBER_MANUAL_PAUSE_STATES),
-  brief: z.string(),
+  brief: str,
 })
 
 export const SwarmChannelInfoSchema: z.ZodType<SwarmChannelInfo> = z
   .object({
-    name: z.string(),
-    topic: z.string(),
-    created_by: z.string(),
-    archived: z.boolean(),
-    default: z.boolean(),
-    subscribers: z.array(z.string()).optional(),
+    name: str,
+    topic: str,
+    created_by: str,
+    archived: bool,
+    default: bool,
+    subscribers: z.array(str).optional(),
   })
   .transform((value) => omitUndefined<SwarmChannelInfo>(value))
 
@@ -50,18 +54,18 @@ export const StageArtifactKindSchema = z.enum(STAGE_ARTIFACT_KINDS)
 
 export const StageArtifactViewSchema: z.ZodType<StageArtifactView> = z.object({
   source: z.enum(STAGE_ARTIFACT_SOURCES).optional(),
-  explicit: z.boolean().optional(),
-  fileMissing: z.boolean().optional(),
-  id: z.string().min(1),
-  dedupeKey: z.string().min(1),
-  member: z.string().min(1),
+  explicit: bool.optional(),
+  fileMissing: bool.optional(),
+  id: nonEmpty,
+  dedupeKey: nonEmpty,
+  member: nonEmpty,
   workspaceMode: z.enum(SWARM_WORKSPACE_MODES),
-  target: z.string().min(1),
-  title: z.string().min(1),
+  target: nonEmpty,
+  title: nonEmpty,
   kind: StageArtifactKindSchema,
   revision: z.number().int().min(1),
   seq: z.number().int().min(0),
-  updatedAt: z.string().min(1),
-  workspaceReleased: z.boolean(),
-  generationId: z.string().min(1).optional(),
+  updatedAt: nonEmpty,
+  workspaceReleased: bool,
+  generationId: nonEmpty.optional(),
 })

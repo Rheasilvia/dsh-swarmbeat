@@ -121,6 +121,14 @@
   opacity: 0.75;
 }
 
+.nodeGroup[data-retired='true'] .nodePill {
+  opacity: 0.58;
+}
+
+.nodeDotFailed {
+  fill: var(--swarm-error);
+}
+
 .nodeDotWorking {
   fill: var(--swarm-accent);
 }

@@ -57,6 +57,7 @@ export interface BoardControllerResult {
   readonly stageHost: StageHostMode
   readonly selectTab: (tab: SwarmBoardViewTab) => void
   readonly filterAgent: (agent: string) => void
+  readonly focusThread: (threadId: string) => void
   readonly state: BoardViewState
   readonly actions: BoardViewActions
 }
@@ -219,7 +220,7 @@ export function useBoardController({
         dispatch({ type: 'toggleQuickFilter', quick }),
       setMemberDirection: (direction: BoardSearchDirection) =>
         dispatch({ type: 'setMemberDirection', direction }),
-      clearFilters: () => dispatch({ type: 'clearFilters' }),
+      setThreadFilter: (threadId: string | null) => dispatch({ type: 'setThreadFilter', threadId }),
       setSearchQuery: (query: string) => dispatch({ type: 'setSearchQuery', query }),
       toggleExpandedSeq: (seq: number) => dispatch({ type: 'toggleExpandedSeq', seq }),
       toggleMilestonesSection: () =>
@@ -250,6 +251,13 @@ export function useBoardController({
   const filterAgent = useCallback(
     (agent: string): void => {
       dispatch({ type: 'filterAgent', agent })
+      selectTab('board')
+    },
+    [selectTab],
+  )
+  const focusThread = useCallback(
+    (threadId: string): void => {
+      dispatch({ type: 'focusThread', threadId })
       selectTab('board')
     },
     [selectTab],
@@ -309,8 +317,6 @@ export function useBoardController({
   }, [hasCheckpointPosts, viewState.quickFilter.kind])
 
   const resolvedMilestones = resolveMilestonesForSwarm(viewState, syncState.swarmId)
-  const follow = prefs.board.follow
-
   const state = useMemo<BoardViewState>(
     () => ({
       snapshot,
@@ -325,9 +331,10 @@ export function useBoardController({
       latestPostByAgent,
       channelFilter: viewState.channelFilter,
       quickFilter: effectiveQuickFilter,
+      threadFilter: viewState.threadFilter,
       memberDirection: viewState.memberDirection,
       searchQuery: viewState.searchQuery,
-      follow,
+      follow: prefs.board.follow,
       highlightedSeq: viewState.highlightedSeq,
       expandedSeqs: viewState.expandedSeqs,
       milestonesSectionCollapsed: resolvedMilestones.sectionCollapsed,
@@ -341,24 +348,17 @@ export function useBoardController({
       authors,
       channels,
       effectiveQuickFilter,
-      follow,
       knownSeqs,
       latestPostByAgent,
       messages,
       overview,
-      resolvedMilestones.expandedIds,
-      resolvedMilestones.sectionCollapsed,
+      prefs.board.follow,
+      resolvedMilestones,
       sessionUsage,
       snapshot,
       stage,
       stageSelection,
-      viewState.channelFilter,
-      viewState.expandedSeqs,
-      viewState.highlightedSeq,
-      viewState.memberDirection,
-      viewState.searchQuery,
-      viewState.stageBrowserOpenRequestNonce,
-      viewState.stageBrowserOverride,
+      viewState,
     ],
   )
 
@@ -366,6 +366,7 @@ export function useBoardController({
     () => ({
       ...boardFilters,
       toggleFollow,
+      focusThread,
       jumpSeq,
       getInitialScrollOffset,
       setScrollOffset,
@@ -379,6 +380,7 @@ export function useBoardController({
     }),
     [
       boardFilters,
+      focusThread,
       getInitialScrollOffset,
       jumpSeq,
       onOpenWorkerChat,
@@ -393,5 +395,5 @@ export function useBoardController({
     ],
   )
 
-  return { activeTab, stageHost, selectTab, filterAgent, state, actions }
+  return { activeTab, stageHost, selectTab, filterAgent, focusThread, state, actions }
 }

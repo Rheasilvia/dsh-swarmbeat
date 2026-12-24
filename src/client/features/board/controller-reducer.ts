@@ -10,6 +10,7 @@ export interface MilestonesLocalState {
 export interface BoardViewLocalState {
   readonly channelFilter: BoardChannelFilter
   readonly quickFilter: BoardQuickFilter
+  readonly threadFilter: string | null
   readonly memberDirection: BoardSearchDirection
   readonly searchQuery: string
   readonly highlightedSeq: number | null
@@ -23,7 +24,8 @@ export type BoardViewCommand =
   | { readonly type: 'setChannelFilter'; readonly channel: BoardChannelFilter }
   | { readonly type: 'toggleQuickFilter'; readonly quick: BoardQuickFilter }
   | { readonly type: 'setMemberDirection'; readonly direction: BoardSearchDirection }
-  | { readonly type: 'clearFilters' }
+  | { readonly type: 'setThreadFilter'; readonly threadId: string | null }
+  | { readonly type: 'focusThread'; readonly threadId: string }
   | { readonly type: 'setSearchQuery'; readonly query: string }
   | { readonly type: 'clearHighlight' }
   | { readonly type: 'toggleExpandedSeq'; readonly seq: number }
@@ -41,6 +43,7 @@ const EMPTY_MILESTONE_IDS: ReadonlySet<string> = new Set<string>()
 export const INITIAL_BOARD_VIEW_STATE: BoardViewLocalState = {
   channelFilter: { kind: 'all' },
   quickFilter: ALL_QUICK_FILTER,
+  threadFilter: null,
   memberDirection: 'authored',
   searchQuery: '',
   highlightedSeq: null,
@@ -77,12 +80,14 @@ export function boardViewReducer(
       return { ...state, channelFilter: command.channel }
     case 'setMemberDirection':
       return { ...state, memberDirection: command.direction }
-    case 'clearFilters':
+    case 'setThreadFilter':
+      return { ...state, threadFilter: command.threadId, highlightedSeq: null }
+    case 'focusThread':
       return {
         ...state,
         channelFilter: { kind: 'all' },
         quickFilter: { kind: 'all' },
-        memberDirection: 'authored',
+        threadFilter: command.threadId,
         searchQuery: '',
         highlightedSeq: null,
       }
@@ -133,12 +138,17 @@ export function boardViewReducer(
     case 'resetMilestonesForSwarm':
       return state.milestones.swarmId === command.swarmId
         ? state
-        : { ...state, milestones: resolveMilestonesForSwarm(state, command.swarmId) }
+        : {
+            ...state,
+            threadFilter: null,
+            milestones: resolveMilestonesForSwarm(state, command.swarmId),
+          }
     case 'jumpSeq':
       return {
         ...state,
         channelFilter: { kind: 'all' },
         quickFilter: { kind: 'all' },
+        threadFilter: null,
         searchQuery: '',
         highlightedSeq: command.seq,
       }
@@ -147,6 +157,7 @@ export function boardViewReducer(
         ...state,
         channelFilter: { kind: 'all' },
         quickFilter: { kind: 'agent', agent: command.agent },
+        threadFilter: null,
         searchQuery: '',
         highlightedSeq: null,
       }

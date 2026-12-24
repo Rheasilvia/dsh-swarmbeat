@@ -1,4 +1,5 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { ReconstructedBoardCut } from '@shared'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import {
   NextStepIcon,
@@ -16,6 +17,9 @@ export interface GraphTransportBarProps {
   readonly maxCursor: number
   readonly isPlaying: boolean
   readonly isLive: boolean
+  readonly cursorSeq?: number | undefined
+  readonly totalSeq?: number | undefined
+  readonly cut?: ReconstructedBoardCut | null | undefined
   readonly t: Translate<SwarmLocaleKey>
   readonly onToStart: () => void
   readonly onPrevStep: () => void
@@ -30,6 +34,9 @@ export function GraphTransportBar({
   maxCursor,
   isPlaying,
   isLive,
+  cursorSeq,
+  totalSeq,
+  cut,
   t,
   onToStart,
   onPrevStep,
@@ -44,6 +51,8 @@ export function GraphTransportBar({
     primitives['focusRing'],
     css['transportBtn'],
   )
+  const seqVal = cursorSeq ?? effectiveCursor
+  const totalVal = totalSeq ?? maxCursor
   return (
     <div className={cx(primitives['row'], css['transportBar'])}>
       <button
@@ -96,6 +105,24 @@ export function GraphTransportBar({
         value={effectiveCursor}
         onChange={(event) => onScrub(Number(event.target.value))}
       />
+      {!isLive ? (
+        <output
+          data-testid="swarm-historical-cut-bar"
+          className={cx(primitives['inlineRow'], primitives['shrink0'], css['cutInline'])}
+          title={t('graph.viewingCut')
+            .replace('{seq}', String(seqVal))
+            .replace('{total}', String(totalVal))}
+        >
+          <span className={cx(primitives['tabular'], css['cutSeq'])}>
+            {`#${String(seqVal)}/${String(totalVal)}`}
+          </span>
+          {cut?.historyIncomplete ? (
+            <span className={cx(primitives['pill'], css['cutWarn'])}>
+              {t('graph.incompleteHistory')}
+            </span>
+          ) : null}
+        </output>
+      ) : null}
       <button
         type="button"
         data-testid="swarm-graph-live"
@@ -108,8 +135,14 @@ export function GraphTransportBar({
         aria-pressed={isLive}
         onClick={onGoLive}
       >
-        <span className={cx(primitives['dot'], css['liveDot'])} aria-hidden="true" />
-        <span>{t('graph.live')}</span>
+        {isLive ? (
+          <>
+            <span className={cx(primitives['dot'], css['liveDot'])} aria-hidden="true" />
+            <span>{t('graph.live')}</span>
+          </>
+        ) : (
+          <span>{t('graph.returnToLive')}</span>
+        )}
       </button>
     </div>
   )

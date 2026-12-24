@@ -42,10 +42,17 @@ export {
   WorkspaceDescriptorSchema,
 }
 
+const str = z.string()
+const nonEmpty = str.min(1)
+const num = z.number()
+const int0 = num.int().min(0)
+const bool = z.boolean()
+const strArr = z.array(str)
+
 export const StageSnapshotSchema: z.ZodType<StageSnapshot> = z.object({
-  swarmId: z.string(),
-  head: z.number().int().min(0),
-  stageVersion: z.number().int().min(0).optional(),
+  swarmId: str,
+  head: int0,
+  stageVersion: int0.optional(),
   artifacts: z.array(StageArtifactViewSchema),
 })
 
@@ -88,33 +95,33 @@ export interface SwarmStateEventRecord {
 
 export const DecoratedBoardMessageSchema: z.ZodType<DecoratedBoardMessage> = z
   .object({
-    seq: z.number().int().min(0),
-    agent: z.string(),
-    text: z.string(),
-    time: z.string(),
-    channel: z.string(),
-    mentions: z.array(z.string()),
+    seq: int0,
+    agent: str,
+    text: str,
+    time: str,
+    channel: str,
+    mentions: strArr,
     all: z.literal(true).optional(),
-    channel_mentions: z.array(z.string()).optional(),
-    via_channel: z.array(z.string()).optional(),
+    channel_mentions: strArr.optional(),
+    via_channel: strArr.optional(),
     kind: z.enum(SWARM_POST_KINDS).optional(),
-    task_id: z.string().optional(),
-    thread_id: z.string().optional(),
-    targeting_incomplete: z.boolean().optional(),
-    addressed_members: z.array(z.string()).optional(),
+    task_id: str.optional(),
+    thread_id: str.optional(),
+    targeting_incomplete: bool.optional(),
+    addressed_members: strArr.optional(),
   })
   .transform((value) => omitUndefined<DecoratedBoardMessage>(value))
 
 export const SwarmGraphNodeSchema: z.ZodType<SwarmGraphNode> = z.object({
-  id: z.string(),
+  id: str,
   role: z.enum(SWARM_MEMBER_ROLES),
   state: z.enum(SWARM_MEMBER_STATES),
 })
 
 export const SwarmGraphEdgeSchema: z.ZodType<SwarmGraphEdge> = z.object({
-  from: z.string(),
-  to: z.string(),
-  weight: z.number(),
+  from: str,
+  to: str,
+  weight: num,
 })
 
 export const SwarmGraphSnapshotSchema: z.ZodType<SwarmGraphSnapshot> = z.object({
@@ -125,11 +132,11 @@ export const SwarmGraphSnapshotSchema: z.ZodType<SwarmGraphSnapshot> = z.object(
 export const BoardMessagesResponseSchema: z.ZodType<BoardMessagesResponse> = z
   .object({
     messages: z.array(DecoratedBoardMessageSchema),
-    head: z.number(),
-    tail_from_seq: z.number(),
-    trimmed: z.boolean(),
-    note: z.string().nullable().optional(),
-    incomplete_history: z.boolean().optional(),
+    head: num,
+    tail_from_seq: num,
+    trimmed: bool,
+    note: str.nullable().optional(),
+    incomplete_history: bool.optional(),
   })
   .transform((value) => omitUndefined<BoardMessagesResponse>(value))
 
@@ -139,13 +146,13 @@ export const BoardOverviewResponseSchema: z.ZodType<BoardOverviewResponse> = z.d
     z.object({
       ok: z.literal(true),
       view: SwarmOverviewViewSchema.nullable(),
-      head: z.number(),
+      head: num,
     }),
     z.object({
       ok: z.literal(false),
-      error: z.string(),
+      error: str,
       view: z.null(),
-      head: z.number(),
+      head: num,
     }),
   ],
 )
@@ -169,17 +176,17 @@ export const SwarmMultiplexedSseFrameSchema: z.ZodType<SwarmMultiplexedSseFrame>
   z.discriminatedUnion('event', [
     z.object({
       event: z.literal('snapshot'),
-      swarmId: z.string().min(1),
+      swarmId: nonEmpty,
       data: SwarmProjectionSnapshotSchema,
     }),
     z.object({
       event: z.literal('message'),
-      swarmId: z.string().min(1),
+      swarmId: nonEmpty,
       data: DecoratedBoardMessageSchema,
     }),
     z.object({
       event: z.literal('stage'),
-      swarmId: z.string().min(1),
+      swarmId: nonEmpty,
       data: StageSnapshotSchema,
     }),
   ])

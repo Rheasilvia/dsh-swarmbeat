@@ -31,13 +31,32 @@
 }
 
 .statusBadge,
-.headPill {
+.headPill,
+.stallCapsule,
+.noteCapsule {
   gap: 5px;
   padding: 2px 8px;
   font-size: 11px;
   font-weight: 600;
   background: var(--swarm-surface-platform);
   color: var(--swarm-label-2);
+}
+
+.stallCapsule,
+.noteCapsule {
+  min-height: 24px;
+  border: 0.5px solid transparent;
+  cursor: pointer;
+}
+
+.stallCapsule {
+  border-color: color-mix(in srgb, var(--swarm-warn) 45%, transparent);
+  background: var(--swarm-warn-bg);
+  color: var(--swarm-warn-label);
+}
+
+.noteCapsule {
+  border-color: var(--swarm-border-1);
 }
 
 .statusDot {
@@ -76,9 +95,7 @@
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
-  transition-property: color;
-  transition-duration: 150ms;
-  transition-timing-function: ease-out;
+  transition: color 150ms ease-out;
 }
 
 .tabCount {
@@ -140,7 +157,7 @@
   padding: 14px;
   border-radius: var(--swarm-radius-md);
   border: 0.5px solid var(--swarm-error);
-  background: color-mix(in srgb, var(--swarm-error) 10%, transparent);
+  background: var(--swarm-error-bg);
   align-items: flex-start;
   gap: 8px;
   font-size: 12px;
@@ -158,9 +175,7 @@
   font-size: 11px;
   font-weight: 600;
   cursor: pointer;
-  transition-property: background-color;
-  transition-duration: 120ms;
-  transition-timing-function: ease-out;
+  transition: background-color 120ms ease-out;
 }
 
 .syncRetryButton:hover,
@@ -168,16 +183,23 @@
   background: var(--swarm-hover-accent);
 }
 
-.syncBanner {
+.syncBanner,
+.noteBanner {
   margin: 0 16px 6px;
   padding: 6px 10px;
   border-radius: var(--swarm-radius-md);
   border: 0.5px solid var(--swarm-warn);
-  background: color-mix(in srgb, var(--swarm-warn) 10%, transparent);
+  background: var(--swarm-warn-bg);
   justify-content: space-between;
   gap: 8px;
   font-size: 11px;
   color: var(--swarm-label-1);
+}
+
+.noteBanner {
+  border-color: var(--swarm-border-1);
+  background: var(--swarm-surface-platform);
+  color: var(--swarm-label-2);
 }
 
 @container (max-width: 360px) {
