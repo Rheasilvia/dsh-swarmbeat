@@ -7,6 +7,7 @@ import type {
 } from '@shared'
 import { appendJsonLine, nowIso } from './fs-store.ts'
 import { parseBoardLogFile, type BoardLogCorruptSegment } from './log-parser.ts'
+import { copyDefined } from './roster-hydration.ts'
 import { isControlRecord, postsFromMessages } from './types.ts'
 import { readSeqFloorState, writeSeqFloorState, type BoardWriterLease } from './writer-lock.ts'
 
@@ -39,21 +40,20 @@ export class BoardLog {
   readonly boardFile: string
   readonly corruptSegments: readonly BoardLogCorruptSegment[]
   readonly hasUnterminatedTail: boolean
-  readonly pendingBroadcasts = new Set<number>()
 
   private readonly dir: string
-  private readonly readOnly: boolean
-  private readonly writerLease: BoardWriterLease | null
-  private readonly assertWritable: (() => void) | undefined
-  private readonly recordsList: BoardRecord[]
-  private readonly hasCorruptChannelHint: boolean
-  private readonly legacyGapSeqs: number[]
-  private readonly skippedReservedSeqs: Set<number>
-  private readonly missingSeqsList: number[]
+  private readonly ro: boolean
+  private readonly lease: BoardWriterLease | null
+  private readonly checkW: (() => void) | undefined
+  private readonly recs: BoardRecord[]
+  private readonly chHint: boolean
+  private readonly gaps: number[]
+  private readonly skipped: Set<number>
+  private readonly missing: number[]
   private headSeq: number
-  private reservedFloorValue: number
-  private committedFloorValue: number
-  private pendingFloorSync = false
+  private resFloor: number
+  private comFloor: number
+  private dirty = false
   private lock: Promise<void> = Promise.resolve()
 
   constructor(
@@ -66,97 +66,85 @@ export class BoardLog {
   ) {
     this.boardFile = boardFile
     this.dir = dirname(boardFile)
-    this.readOnly = options.readOnly === true
-    this.writerLease = options.writerLease ?? null
-    this.assertWritable = options.assertWritable
+    this.ro = options.readOnly === true
+    this.lease = options.writerLease ?? null
+    this.checkW = options.assertWritable
     const parsed = parseBoardLogFile(boardFile)
-    this.recordsList = parsed.records
+    this.recs = parsed.records
     this.headSeq = parsed.headSeq
     this.corruptSegments = parsed.corruptSegments
     this.hasUnterminatedTail = parsed.hasUnterminatedTail
-    this.hasCorruptChannelHint = parsed.hasCorruptChannelHint
-    const floorState = readSeqFloorState(this.dir)
-    this.reservedFloorValue = Math.max(this.headSeq, floorState.floor)
-    this.committedFloorValue = Math.max(this.headSeq, floorState.committed)
-    this.skippedReservedSeqs = new Set(floorState.skipped)
-    const seen = new Set(this.recordsList.map((r) => r.seq))
+    this.chHint = parsed.hasCorruptChannelHint
+    const fs = readSeqFloorState(this.dir)
+    this.resFloor = Math.max(this.headSeq, fs.floor)
+    this.comFloor = Math.max(this.headSeq, fs.committed)
+    this.skipped = new Set(fs.skipped)
+    const seen = new Set(this.recs.map((r) => r.seq))
     const missing: number[] = []
-    for (let s = 1; s <= this.committedFloorValue; s += 1) {
-      if (!seen.has(s) && !this.skippedReservedSeqs.has(s)) {
-        missing.push(s)
+    for (let s = 1; s <= this.comFloor; s += 1) {
+      if (!seen.has(s) && !this.skipped.has(s)) missing.push(s)
+    }
+    this.missing = missing
+    const gaps: number[] = []
+    if (!fs.hasCommitted && fs.floor > this.headSeq) {
+      for (let s = this.headSeq + 1; s <= fs.floor; s += 1) {
+        if (!this.skipped.has(s)) gaps.push(s)
       }
     }
-    this.missingSeqsList = missing
-    const legacyGaps: number[] = []
-    if (!floorState.hasCommitted && floorState.floor > this.headSeq) {
-      for (let s = this.headSeq + 1; s <= floorState.floor; s += 1) {
-        if (!this.skippedReservedSeqs.has(s)) legacyGaps.push(s)
-      }
-    }
-    this.legacyGapSeqs = legacyGaps
+    this.gaps = gaps
   }
 
   get firstMissingSeq(): number | null {
-    return this.missingSeqsList[0] ?? null
+    return this.missing[0] ?? null
   }
-
   get records(): readonly BoardRecord[] {
-    return this.recordsList
+    return this.recs
   }
-
   get head(): number {
     return this.headSeq
   }
-
   get reservedFloor(): number {
-    return this.reservedFloorValue
+    return this.resFloor
   }
 
-  private hasControlOrChannel(): boolean {
+  private hasChannel(): boolean {
     return (
-      this.hasCorruptChannelHint ||
-      this.recordsList.some(
-        (record) =>
-          isControlRecord(record) || (record.channel !== undefined && record.channel !== 'main'),
-      )
+      this.chHint ||
+      this.recs.some((r) => isControlRecord(r) || (r.channel !== undefined && r.channel !== 'main'))
     )
   }
 
-  private unresolvedLegacyGaps(): number[] {
-    return this.legacyGapSeqs.filter((s) => !this.skippedReservedSeqs.has(s))
+  private openGaps(): number[] {
+    return this.gaps.filter((s) => !this.skipped.has(s))
   }
 
   diagnostics(): BoardLogDiagnostics {
-    const hasChannel = this.hasControlOrChannel()
-    const legacyGaps = this.unresolvedLegacyGaps()
-    const uncertainLegacyChannel = legacyGaps.length > 0 && hasChannel
+    const hasCh = this.hasChannel()
+    const gaps = this.openGaps()
+    const uncertainCh = gaps.length > 0 && hasCh
     const incompleteHistory =
-      this.corruptSegments.length > 0 || this.missingSeqsList.length > 0 || uncertainLegacyChannel
-    const hasMidLogCorruption =
-      this.corruptSegments.length > (this.hasUnterminatedTail ? 1 : 0) ||
-      this.missingSeqsList.length > 0 ||
-      uncertainLegacyChannel
-    const missingSeqs = uncertainLegacyChannel
-      ? [...this.missingSeqsList, ...legacyGaps]
-      : this.missingSeqsList
+      this.corruptSegments.length > 0 || this.missing.length > 0 || uncertainCh
     return {
       incompleteHistory,
       hasUnterminatedTail: this.hasUnterminatedTail,
       corruptSegments: this.corruptSegments,
-      channelHistoryUncertain: incompleteHistory && hasChannel,
-      hasMidLogCorruption,
-      reservedFloor: this.reservedFloorValue,
-      unusedReservedCount: Math.max(0, this.reservedFloorValue - this.headSeq),
-      missingSeqs,
+      channelHistoryUncertain: incompleteHistory && hasCh,
+      hasMidLogCorruption:
+        this.corruptSegments.length > (this.hasUnterminatedTail ? 1 : 0) ||
+        this.missing.length > 0 ||
+        uncertainCh,
+      reservedFloor: this.resFloor,
+      unusedReservedCount: Math.max(0, this.resFloor - this.headSeq),
+      missingSeqs: uncertainCh ? [...this.missing, ...gaps] : this.missing,
     }
   }
 
   posts(): readonly BoardPostRecord[] {
-    return postsFromMessages(this.recordsList)
+    return postsFromMessages(this.recs)
   }
 
   lastPostOf(name: string): BoardPostRecord | null {
-    return lastPostOfMember(this.recordsList, name)
+    return lastPostOfMember(this.recs, name)
   }
 
   async runSerialized<T>(task: () => T | Promise<T>): Promise<T> {
@@ -169,44 +157,39 @@ export class BoardLog {
   }
 
   private ensureWritable(): void {
-    if (this.readOnly) throw new Error('read-only board log')
-    this.assertWritable?.()
-    this.writerLease?.assertHeld()
+    if (this.ro) throw new Error('read-only board log')
+    this.checkW?.()
+    this.lease?.assertHeld()
   }
 
-  private persistFloor(floor = this.reservedFloorValue): void {
-    writeSeqFloorState(this.dir, floor, [...this.skippedReservedSeqs], this.committedFloorValue)
+  private persistFloor(floor = this.resFloor): void {
+    writeSeqFloorState(this.dir, floor, [...this.skipped], this.comFloor)
   }
 
   syncCommittedFloor(): void {
-    if (!this.pendingFloorSync) return
+    if (!this.dirty) return
     this.ensureWritable()
     this.persistFloor()
-    this.pendingFloorSync = false
+    this.dirty = false
   }
 
   private reserveNextSeq(): number {
     this.ensureWritable()
     this.syncCommittedFloor()
-    if (
-      this.reservedFloorValue > this.committedFloorValue &&
-      !(this.unresolvedLegacyGaps().length > 0 && this.hasControlOrChannel())
-    ) {
-      for (let s = this.committedFloorValue + 1; s <= this.reservedFloorValue; s += 1) {
-        this.skippedReservedSeqs.add(s)
-      }
+    if (this.resFloor > this.comFloor && !(this.openGaps().length > 0 && this.hasChannel())) {
+      for (let s = this.comFloor + 1; s <= this.resFloor; s += 1) this.skipped.add(s)
     }
-    const seq = Math.max(this.headSeq, this.reservedFloorValue, this.committedFloorValue) + 1
+    const seq = Math.max(this.headSeq, this.resFloor, this.comFloor) + 1
     this.persistFloor(seq)
-    this.reservedFloorValue = seq
+    this.resFloor = seq
     return seq
   }
 
-  private markSeqCommitted(seq: number): void {
-    this.committedFloorValue = Math.max(this.committedFloorValue, seq)
-    this.pendingFloorSync = true
+  private markCommitted(seq: number): void {
+    this.comFloor = Math.max(this.comFloor, seq)
+    this.dirty = true
     this.persistFloor()
-    this.pendingFloorSync = false
+    this.dirty = false
   }
 
   appendPost(
@@ -219,6 +202,7 @@ export class BoardLog {
       readonly kind?: BoardPostRecord['kind']
       readonly task_id?: string
       readonly thread_id?: string
+      readonly assign_ver?: number
     },
     onDurable?: (record: BoardPostRecord) => void,
   ): BoardPostRecord {
@@ -229,17 +213,20 @@ export class BoardLog {
       text: entry.text,
       time: nowIso(),
       ...(entry.channel !== 'main' ? { channel: entry.channel } : {}),
-      ...(entry.request_id !== undefined ? { request_id: entry.request_id } : {}),
-      ...(entry.request_hash !== undefined ? { request_hash: entry.request_hash } : {}),
-      ...(entry.kind !== undefined ? { kind: entry.kind } : {}),
-      ...(entry.task_id !== undefined ? { task_id: entry.task_id } : {}),
-      ...(entry.thread_id !== undefined ? { thread_id: entry.thread_id } : {}),
+      ...copyDefined(entry, [
+        'request_id',
+        'request_hash',
+        'kind',
+        'task_id',
+        'thread_id',
+        'assign_ver',
+      ]),
     }
     appendJsonLine(this.boardFile, record)
-    this.recordsList.push(record)
+    this.recs.push(record)
     this.headSeq = seq
     onDurable?.(record)
-    this.markSeqCommitted(seq)
+    this.markCommitted(seq)
     return record
   }
 
@@ -255,9 +242,9 @@ export class BoardLog {
       control: entry.control,
     }
     appendJsonLine(this.boardFile, record)
-    this.recordsList.push(record)
+    this.recs.push(record)
     this.headSeq = seq
-    this.markSeqCommitted(seq)
+    this.markCommitted(seq)
     return record
   }
 }

@@ -3,6 +3,8 @@ import { join } from 'node:path'
 import {
   isSwarmMemberRole,
   SWARM_MEMBER_PHASES,
+  SWARM_MONITOR_MODES,
+  SWARM_PUBLIC_ROLES,
   SWARM_WAKE_MODES,
   type NativeMemberRecord,
   type NativeMembersFile,
@@ -14,23 +16,9 @@ import { readJsonStrict } from './fs-store.ts'
 
 const PHASE_SET = new Set<string>(SWARM_MEMBER_PHASES)
 const WAKE_SET = new Set<string>(SWARM_WAKE_MODES)
-const STATUS_SET = new Set<string>([
-  'starting',
-  'working',
-  'waiting',
-  'stopped',
-  'inactive',
-  'failed',
-])
-
-const PUBLIC_ROLE_SET = new Set<string>([
-  'coordinator',
-  'worker',
-  'verifier',
-  'monitor',
-  'narrator',
-])
-const MONITOR_MODE_SET = new Set<string>(['off', 'passive', 'active'])
+const STATUS_SET = new Set('starting working waiting stopped inactive failed'.split(' '))
+const PUBLIC_ROLE_SET = new Set<string>(SWARM_PUBLIC_ROLES)
+const MONITOR_MODE_SET = new Set<string>(SWARM_MONITOR_MODES)
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -201,22 +189,17 @@ export function loadValidatedBoardMetadata(options: {
       ? runtime.format_version
       : 1
   if (formatVersion >= 2) {
+    function extErr(msg: string): never {
+      throw new BoardStorageError('corrupt_extension', 'extensions', msg)
+    }
     for (const [name, nat] of Object.entries(roster.members)) {
       if (nat.role === 'coordinator') continue
       const rt = runtime.members[name] ?? runtime.members[name.toLowerCase()]
       if (rt === undefined) {
-        throw new BoardStorageError(
-          'corrupt_extension',
-          'extensions',
-          'Version-2 board is missing runtime identity extension for an existing member.',
-        )
+        extErr('Version-2 board is missing runtime identity extension for an existing member.')
       }
       if (rt.public_role === undefined) {
-        throw new BoardStorageError(
-          'corrupt_extension',
-          'extensions',
-          'Version-2 board member is missing required public_role identity metadata.',
-        )
+        extErr('Version-2 board member is missing required public_role identity metadata.')
       }
       const roleMismatch =
         (rt.public_role === 'verifier' && (rt.duty !== 'verifier' || nat.role !== 'worker')) ||
@@ -225,11 +208,7 @@ export function loadValidatedBoardMetadata(options: {
         (rt.public_role === 'monitor' && nat.role !== 'monitor') ||
         (rt.public_role === 'narrator' && nat.role !== 'narrator')
       if (roleMismatch) {
-        throw new BoardStorageError(
-          'corrupt_extension',
-          'extensions',
-          'Version-2 board member role and runtime identity extension disagree.',
-        )
+        extErr('Version-2 board member role and runtime identity extension disagree.')
       }
     }
   }

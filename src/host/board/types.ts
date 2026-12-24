@@ -158,6 +158,7 @@ export interface AppendPostInput {
   readonly kind?: BoardPostKind | null
   readonly task_id?: string | null
   readonly thread_id?: string | null
+  readonly assign_ver?: number
   readonly deferBroadcast?: boolean
   readonly beforeCommit?: () => void
   readonly onCommitted?: (record: BoardPostRecord) => void
@@ -267,6 +268,7 @@ export interface BoardReadView {
   readonly eventHead?: number
   readonly firstMissingSeq?: number | null
   readonly getRecordedTargets?: (seq: number) => readonly string[] | null
+  readonly isPostVisible?: (post: BoardPostRecord) => boolean
   readonly monitorMode?: SwarmMonitorMode
   readonly monitorThresholdMs?: number
   readonly stallAlert?: SwarmStallAlert | null
@@ -302,6 +304,7 @@ export interface LookupRequestInput {
   readonly kind?: AppendPostInput['kind']
   readonly task_id?: string | null
   readonly thread_id?: string | null
+  readonly assign_ver?: number
   readonly deferBroadcast?: boolean
 }
 

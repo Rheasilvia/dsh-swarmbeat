@@ -61,81 +61,61 @@ export interface BoardStageStoreOptions {
 }
 
 export class BoardStageStore {
-  private readonly swarmId: string
-  private readonly stageFile: string
-  private readonly workspaceRoot: string
-  private readonly boardDir: string | undefined
-  private readonly readOnly: boolean
-  private readonly assertWritable: (() => void) | undefined
-  private readonly getHead: () => number
-  private readonly getMembersMap: () => ReadonlyMap<string, MutableMemberRecord>
-  private readonly onStage: (snapshot: StageSnapshot) => void
-  private readonly onArtifactMutated: ((event: ArtifactMutationEvent) => void) | undefined
-  private readonly getCheckpoint: (() => Readonly<Record<string, unknown>>) | undefined
-  private readonly events: BoardEventsLog | undefined
-  private readonly diskBackedArtifactIds = new Set<string>()
-  private readonly artifactFingerprints = new Map<string, ArtifactFileFingerprint>()
+  private readonly opts: BoardStageStoreOptions
+  private readonly diskIds = new Set<string>()
+  private readonly fps = new Map<string, ArtifactFileFingerprint>()
   private artifacts: StageArtifactView[]
-  private stageVersion: number
+  private ver: number
 
   constructor(options: BoardStageStoreOptions) {
-    this.swarmId = options.swarmId
-    this.stageFile = options.stageFile
-    this.workspaceRoot = options.workspaceRoot
-    this.boardDir = options.boardDir
-    this.readOnly = options.readOnly === true
-    this.assertWritable = options.assertWritable
-    this.getHead = options.getHead
-    this.getMembersMap = options.getMembersMap
-    this.onStage = options.onStage
-    this.onArtifactMutated = options.onArtifactMutated
-    this.getCheckpoint = options.getCheckpoint
-    this.events = options.events
-    const loaded = loadStageManifestFromDisk(this.stageFile)
-    this.stageVersion = loaded.stageVersion
+    this.opts = options
+    const loaded = loadStageManifestFromDisk(options.stageFile)
+    this.ver = loaded.stageVersion
     const reconciled = reconcileArtifactDiskState(
       loaded.artifacts,
-      this.workspaceRoot,
-      this.getMembersMap(),
-      this.boardDir,
+      options.workspaceRoot,
+      options.getMembersMap(),
+      options.boardDir,
     )
     this.artifacts = reconciled.artifacts
-    for (const item of this.artifacts) this.syncArtifactDiskHash(item)
-    if (!this.readOnly && reconciled.changed) {
-      this.stageVersion += 1
+    for (const item of this.artifacts) this.syncHash(item)
+    if (options.readOnly !== true && reconciled.changed) {
+      this.ver += 1
       this.persist()
       const survivingIds = new Set(reconciled.artifacts.map((entry) => entry.id))
       for (const old of loaded.artifacts) {
         if (!survivingIds.has(old.id)) {
-          this.onArtifactMutated?.({ kind: 'removed', artifactId: old.id, actor: 'system' })
+          this.opts.onArtifactMutated?.({ kind: 'removed', artifactId: old.id, actor: 'system' })
         }
       }
     }
   }
 
-  private diskFingerprint(item: StageArtifactView): ArtifactFileFingerprint | null {
+  private diskFp(item: StageArtifactView): ArtifactFileFingerprint | null {
+    const o = this.opts
     return item.kind === 'localhost'
       ? null
-      : inspectArtifactFingerprint(item, this.workspaceRoot, this.getMembersMap(), this.boardDir)
+      : inspectArtifactFingerprint(item, o.workspaceRoot, o.getMembersMap(), o.boardDir)
   }
 
   private hasTarget(item: StageArtifactView): boolean {
-    return hasLiveArtifactTarget(item, this.workspaceRoot, this.getMembersMap(), this.boardDir)
+    const o = this.opts
+    return hasLiveArtifactTarget(item, o.workspaceRoot, o.getMembersMap(), o.boardDir)
   }
 
-  private syncArtifactDiskHash(item: StageArtifactView): void {
+  private syncHash(item: StageArtifactView): void {
     const hasTarget = item.kind !== 'localhost' && this.hasTarget(item)
-    if (hasTarget) this.diskBackedArtifactIds.add(item.id)
-    const fp = hasTarget ? this.diskFingerprint(item) : null
-    if (fp !== null) this.artifactFingerprints.set(item.id, fp)
-    else this.artifactFingerprints.delete(item.id)
+    if (hasTarget) this.diskIds.add(item.id)
+    const fp = hasTarget ? this.diskFp(item) : null
+    if (fp !== null) this.fps.set(item.id, fp)
+    else this.fps.delete(item.id)
   }
 
   artifactFingerprint(id: string): ArtifactFileFingerprint | null {
     const live = this.artifact(id)
     return live === null || live.fileMissing === true || live.workspaceReleased
       ? null
-      : this.diskFingerprint(live)
+      : this.diskFp(live)
   }
 
   verifyEvidence(ref: TaskEvidenceRef): StageArtifactView | null {
@@ -145,11 +125,7 @@ export class BoardStageStore {
     if (live === null || live.fileMissing === true || live.workspaceReleased) {
       throw new Error(`evidence artifact ${id} missing or stale`)
     }
-    if (
-      this.diskBackedArtifactIds.has(live.id) &&
-      live.kind !== 'localhost' &&
-      !this.hasTarget(live)
-    ) {
+    if (this.diskIds.has(live.id) && live.kind !== 'localhost' && !this.hasTarget(live)) {
       throw new Error(`evidence artifact ${id} file missing`)
     }
     if (
@@ -162,14 +138,14 @@ export class BoardStageStore {
     if (ref.revision !== undefined && live.revision !== ref.revision) {
       throw new Error(`stale evidence revision for ${id}`)
     }
-    const cached = this.artifactFingerprints.get(live.id)
+    const cached = this.fps.get(live.id)
     const expectedHash = ref.content_sha256 ?? cached?.sha256
     const expectedIdentity = ref.file_identity ?? cached?.identity
     if (
       (expectedHash !== undefined || expectedIdentity !== undefined) &&
       live.kind !== 'localhost'
     ) {
-      const liveFp = this.diskFingerprint(live)
+      const liveFp = this.diskFp(live)
       if (liveFp === null) throw new Error(`evidence artifact ${id} file missing`)
       if (
         (expectedHash !== undefined && liveFp.sha256 !== expectedHash) ||
@@ -182,40 +158,41 @@ export class BoardStageStore {
   }
 
   artifact(id: string): StageArtifactView | null {
+    const o = this.opts
     const item = this.artifacts.find((entry) => entry.id === id)
     if (item === undefined) return null
-    if (this.readOnly) {
-      const reconciled = reconcileArtifactDiskState(
-        [item],
-        this.workspaceRoot,
-        this.getMembersMap(),
-        this.boardDir,
+    if (o.readOnly === true) {
+      return (
+        reconcileArtifactDiskState([item], o.workspaceRoot, o.getMembersMap(), o.boardDir)
+          .artifacts[0] ?? null
       )
-      return reconciled.artifacts[0] ?? null
     }
-    if (isArtifactReleased(item, this.workspaceRoot, this.getMembersMap(), this.boardDir)) {
+    if (isArtifactReleased(item, o.workspaceRoot, o.getMembersMap(), o.boardDir)) {
       return null
     }
     return normalizeLiveArtifact(item).artifact
   }
 
   snapshot(): StageSnapshot {
-    const membersMap = this.getMembersMap()
-    const artifacts = this.readOnly
-      ? reconcileArtifactDiskState(this.artifacts, this.workspaceRoot, membersMap, this.boardDir)
-          .artifacts
-      : projectLiveArtifacts(this.artifacts, this.workspaceRoot, membersMap, this.boardDir)
+    const o = this.opts
+    const membersMap = o.getMembersMap()
+    const artifacts =
+      o.readOnly === true
+        ? reconcileArtifactDiskState(this.artifacts, o.workspaceRoot, membersMap, o.boardDir)
+            .artifacts
+        : projectLiveArtifacts(this.artifacts, o.workspaceRoot, membersMap, o.boardDir)
     return {
-      swarmId: this.swarmId,
-      head: this.getHead(),
-      stageVersion: this.stageVersion,
+      swarmId: o.swarmId,
+      head: o.getHead(),
+      stageVersion: this.ver,
       artifacts,
     }
   }
 
   upsert(input: UpsertStageArtifactInput): UpsertStageArtifactResult {
-    if (this.readOnly) throw new Error('read-only board')
-    const seq = input.seq ?? this.getHead()
+    const o = this.opts
+    if (o.readOnly === true) throw new Error('read-only board')
+    const seq = input.seq ?? o.getHead()
     const updatedAt = input.updatedAt ?? nowIso()
     const source = input.source ?? 'publish'
     const normalizedTitle = normalizeStageTitle(input.title)
@@ -258,12 +235,12 @@ export class BoardStageStore {
         ? this.artifacts.map((item, idx) => (idx === existingIndex ? saved : item))
         : [...this.artifacts, saved]
 
-    this.syncArtifactDiskHash(saved)
-    this.stageVersion += 1
+    this.syncHash(saved)
+    this.ver += 1
     this.persist()
-    const checkpoint = this.getCheckpoint?.()
-    this.events?.append({
-      boardSeq: this.getHead(),
+    const checkpoint = o.getCheckpoint?.()
+    o.events?.append({
+      boardSeq: o.getHead(),
       cutPhase: 'between_posts',
       actor: input.member,
       type: 'stage_artifact',
@@ -277,7 +254,7 @@ export class BoardStageStore {
       ...(checkpoint !== undefined ? { checkpoint } : {}),
     })
     if (existingIndex >= 0) {
-      this.onArtifactMutated?.({
+      o.onArtifactMutated?.({
         kind: 'upserted',
         artifactId: saved.id,
         generationId: saved.generationId,
@@ -286,12 +263,12 @@ export class BoardStageStore {
       })
     }
     const snapshot = this.snapshot()
-    this.onStage(snapshot)
+    o.onStage(snapshot)
     return { artifact: saved, snapshot }
   }
 
   promoteExplicit(dedupeKey: string): boolean {
-    if (this.readOnly) return false
+    if (this.opts.readOnly === true) return false
     const index = this.artifacts.findIndex((item) => item.dedupeKey === dedupeKey)
     if (index < 0 || isExplicitStageArtifact(this.artifacts[index]!)) return false
     const updated: StageArtifactView = {
@@ -299,58 +276,56 @@ export class BoardStageStore {
       explicit: true,
     }
     this.artifacts = this.artifacts.map((entry, idx) => (idx === index ? updated : entry))
-    this.stageVersion += 1
+    this.ver += 1
     this.persist()
-    this.onStage(this.snapshot())
+    this.opts.onStage(this.snapshot())
     return true
   }
 
   handleTargetMissing(dedupeKey: string): boolean {
-    if (this.readOnly) return false
+    if (this.opts.readOnly === true) return false
     const index = this.artifacts.findIndex((item) => item.dedupeKey === dedupeKey)
     if (index < 0) return false
     const item = this.artifacts[index]!
-    if (item.kind === 'localhost') return false
-    if (hasLiveArtifactTarget(item, this.workspaceRoot, this.getMembersMap(), this.boardDir)) {
-      return false
-    }
+    if (item.kind === 'localhost' || this.hasTarget(item)) return false
     this.artifacts = this.artifacts.filter((_, idx) => idx !== index)
-    this.stageVersion += 1
+    this.ver += 1
     this.persist()
-    this.onArtifactMutated?.({ kind: 'removed', artifactId: item.id, actor: 'system' })
-    this.onStage(this.snapshot())
+    this.opts.onArtifactMutated?.({ kind: 'removed', artifactId: item.id, actor: 'system' })
+    this.opts.onStage(this.snapshot())
     return true
   }
 
   refreshReleaseState(): boolean {
+    const o = this.opts
     const prev = this.artifacts
     const { artifacts, changed } = reconcileArtifactDiskState(
       prev,
-      this.workspaceRoot,
-      this.getMembersMap(),
-      this.boardDir,
+      o.workspaceRoot,
+      o.getMembersMap(),
+      o.boardDir,
     )
     if (!changed) return false
     this.artifacts = artifacts
-    if (!this.readOnly) {
+    if (o.readOnly !== true) {
       const nextIds = new Set(artifacts.map((entry) => entry.id))
       for (const old of prev) {
         if (!nextIds.has(old.id)) {
-          this.onArtifactMutated?.({ kind: 'removed', artifactId: old.id, actor: 'system' })
+          o.onArtifactMutated?.({ kind: 'removed', artifactId: old.id, actor: 'system' })
         }
       }
-      this.stageVersion += 1
+      this.ver += 1
       this.persist()
-      this.onStage(this.snapshot())
+      o.onStage(this.snapshot())
     }
     return true
   }
 
   private persist(): void {
-    this.assertWritable?.()
-    writeJsonAtomic(this.stageFile, {
+    this.opts.assertWritable?.()
+    writeJsonAtomic(this.opts.stageFile, {
       version: 1,
-      stageVersion: this.stageVersion,
+      stageVersion: this.ver,
       artifacts: this.artifacts,
     })
   }

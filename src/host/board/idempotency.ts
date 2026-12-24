@@ -15,26 +15,17 @@ export interface PostIntentInput {
   readonly threadId?: string | null
 }
 
-function hasControlCharacter(value: string): boolean {
-  for (let index = 0; index < value.length; index += 1) {
-    const code = value.charCodeAt(index)
-    if (code <= 0x1f || code === 0x7f) return true
-  }
-  return false
-}
-
 export function validateRequestId(raw: unknown): string | undefined {
   if (raw === undefined || raw === null) return undefined
-  if (typeof raw !== 'string') {
-    throw new Error('request_id must be a string')
-  }
+  if (typeof raw !== 'string') throw new Error('request_id must be a string')
   const trimmed = raw.trim()
   if (trimmed.length === 0) return undefined
   if (trimmed.length > MAX_REQUEST_ID_LENGTH) {
     throw new Error(`request_id exceeds ${String(MAX_REQUEST_ID_LENGTH)} characters`)
   }
-  if (hasControlCharacter(trimmed)) {
-    throw new Error('request_id may not contain control characters')
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const c = trimmed.charCodeAt(i)
+    if (c <= 31 || c === 127) throw new Error('request_id may not contain control characters')
   }
   return trimmed
 }

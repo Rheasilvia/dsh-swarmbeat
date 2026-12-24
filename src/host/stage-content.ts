@@ -11,61 +11,49 @@ import {
 } from '@host/platform'
 import { memberWorkspacesOf, normalizeStageRelativePath, type StageArtifactView } from '@shared'
 
-const ASSET_MIME_ENTRIES: ReadonlyArray<readonly [string, string]> = [
-  ['.css', 'text/css; charset=utf-8'],
-  ['.js', 'text/javascript; charset=utf-8'],
-  ['.mjs', 'text/javascript; charset=utf-8'],
-  ['.wasm', 'application/wasm'],
-  ['.png', 'image/png'],
-  ['.jpg', 'image/jpeg'],
-  ['.jpeg', 'image/jpeg'],
-  ['.webp', 'image/webp'],
-  ['.gif', 'image/gif'],
-  ['.bmp', 'image/bmp'],
-  ['.avif', 'image/avif'],
-  ['.ico', 'image/x-icon'],
-  ['.svg', 'image/svg+xml; charset=utf-8'],
-  ['.woff', 'font/woff'],
-  ['.woff2', 'font/woff2'],
-  ['.ttf', 'font/ttf'],
-  ['.otf', 'font/otf'],
-  ['.eot', 'application/vnd.ms-fontobject'],
-  ['.mp3', 'audio/mpeg'],
-  ['.wav', 'audio/wav'],
-  ['.ogg', 'audio/ogg'],
-  ['.flac', 'audio/flac'],
-  ['.m4a', 'audio/mp4'],
-  ['.aac', 'audio/aac'],
-  ['.mp4', 'video/mp4'],
-  ['.webm', 'video/webm'],
-  ['.mov', 'video/quicktime'],
-  ['.m4v', 'video/x-m4v'],
-  ['.glb', 'model/gltf-binary'],
-  ['.gltf', 'model/gltf+json; charset=utf-8'],
-  ['.obj', 'text/plain; charset=utf-8'],
-  ['.stl', 'model/stl'],
-  ['.bin', 'application/octet-stream'],
-  ['.ktx2', 'image/ktx2'],
-  ['.glsl', 'text/plain; charset=utf-8'],
-  ['.vert', 'text/plain; charset=utf-8'],
-  ['.frag', 'text/plain; charset=utf-8'],
-  ['.wgsl', 'text/plain; charset=utf-8'],
-  ['.json', 'application/json; charset=utf-8'],
-  ['.vtt', 'text/vtt; charset=utf-8'],
+const U8 = '; charset=utf-8'
+const buildMimeMap = (groups: ReadonlyArray<readonly [string, string]>): Map<string, string> => {
+  const map = new Map<string, string>()
+  for (const [exts, mime] of groups) {
+    for (const ext of exts.split(' '))
+      map.set(`.${ext}`, mime.endsWith('/') ? `${mime}${ext}` : mime)
+  }
+  return map
+}
+const ASSET_MIME_GROUPS: ReadonlyArray<readonly [string, string]> = [
+  ['png webp gif bmp avif ktx2', 'image/'],
+  ['woff woff2 ttf otf', 'font/'],
+  ['wav ogg flac aac', 'audio/'],
+  ['mp4 webm', 'video/'],
+  ['css', `text/css${U8}`],
+  ['js mjs', `text/javascript${U8}`],
+  ['wasm', 'application/wasm'],
+  ['jpg jpeg', 'image/jpeg'],
+  ['ico', 'image/x-icon'],
+  ['svg', `image/svg+xml${U8}`],
+  ['eot', 'application/vnd.ms-fontobject'],
+  ['mp3', 'audio/mpeg'],
+  ['m4a', 'audio/mp4'],
+  ['mov', 'video/quicktime'],
+  ['m4v', 'video/x-m4v'],
+  ['glb', 'model/gltf-binary'],
+  ['gltf', `model/gltf+json${U8}`],
+  ['stl', 'model/stl'],
+  ['bin', 'application/octet-stream'],
+  ['obj glsl vert frag wgsl', `text/plain${U8}`],
+  ['json', `application/json${U8}`],
+  ['vtt', `text/vtt${U8}`],
 ]
 
-const STAGE_ASSET_MIME_TYPES = new Map<string, string>(ASSET_MIME_ENTRIES)
-const STAGE_PRIMARY_MIME_TYPES = new Map<string, string>([
-  ...ASSET_MIME_ENTRIES,
-  ['.html', 'text/html; charset=utf-8'],
-  ['.htm', 'text/html; charset=utf-8'],
-  ['.pdf', 'application/pdf'],
-  ['.md', 'text/markdown; charset=utf-8'],
-  ['.markdown', 'text/markdown; charset=utf-8'],
-  ['.csv', 'text/csv; charset=utf-8'],
-  ['.tsv', 'text/tab-separated-values; charset=utf-8'],
-  ['.mmd', 'text/plain; charset=utf-8'],
-  ['.mermaid', 'text/plain; charset=utf-8'],
+const STAGE_ASSET_MIME_TYPES = buildMimeMap(ASSET_MIME_GROUPS)
+const STAGE_PRIMARY_MIME_TYPES = buildMimeMap([
+  ...ASSET_MIME_GROUPS,
+  ['html htm', `text/html${U8}`],
+  ['pdf', 'application/pdf'],
+  ['md markdown', `text/markdown${U8}`],
+  ['csv', `text/csv${U8}`],
+  ['tsv', `text/tab-separated-values${U8}`],
+  ['mmd mermaid', `text/plain${U8}`],
 ])
 
 const PDF_CSP_POLICY = "default-src 'none'; object-src 'self'; frame-ancestors 'self'"

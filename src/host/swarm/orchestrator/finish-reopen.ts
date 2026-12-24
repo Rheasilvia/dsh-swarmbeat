@@ -84,6 +84,7 @@ export async function stopMembersOnFinish(
   const stopFailures: MemberStopFailure[] = []
   try {
     for (const name of board.memberNames()) {
+      if (board.isClosed) return
       const entry = board.member(name)
       if (
         entry === null ||
@@ -101,17 +102,20 @@ export async function stopMembersOnFinish(
           clearManualPause: true,
         })
       } catch (error) {
+        if (board.isClosed) return
         stopFailures.push({ name: entry.name, error })
       }
     }
   } finally {
-    try {
-      await adapter.onSwarmFinished?.()
-    } finally {
-      emitStateChanged()
+    if (!board.isClosed) {
+      try {
+        await adapter.onSwarmFinished?.()
+      } finally {
+        if (!board.isClosed) emitStateChanged()
+      }
     }
   }
-  rethrowStopFailures(stopFailures)
+  if (!board.isClosed) rethrowStopFailures(stopFailures)
 }
 
 export interface FinishRoundDeps {
@@ -130,7 +134,7 @@ export async function finishRound(
 ): Promise<AppendPostResult> {
   const posted = await postMessage()
   deps.board.assertWritable()
-  deps.board.setFinished(true)
+  deps.board.setFinished(true, posted.seq)
   deps.clearRecoveryNotices?.()
   deps.board.transitionMember(coordinator.name, {
     type: 'finish',

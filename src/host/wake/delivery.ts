@@ -15,7 +15,7 @@ export function collectUnreadMessages(
   const out: DecoratedBoardMessage[] = []
   const concernOptions =
     options.mentionsOnly !== undefined ? { mentionsOnly: options.mentionsOnly } : {}
-  for (const post of board.posts()) {
+  for (const post of board.visiblePosts()) {
     if (post.seq <= afterSeq || post.agent === member.name) continue
     if (options.maxSeq !== undefined && post.seq > options.maxSeq) continue
     const decorated = board.decorateMessage(post)

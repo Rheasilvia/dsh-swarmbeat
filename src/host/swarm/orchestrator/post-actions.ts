@@ -28,6 +28,14 @@ export interface ExecuteBoardPostOutcome {
   readonly delivery_seq?: number
 }
 
+function pickDefined<T extends Record<string, unknown>>(
+  obj: T,
+): { [K in keyof T]?: Exclude<T[K], undefined> } {
+  const out: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(obj)) if (v !== undefined) out[k] = v
+  return out as { [K in keyof T]?: Exclude<T[K], undefined> }
+}
+
 export async function executeBoardPost(
   deps: {
     readonly board: Board
@@ -62,12 +70,14 @@ export async function executeBoardPost(
   }
   const postFields = {
     text: input.text,
-    ...(input.channel !== undefined ? { channel: input.channel } : {}),
-    ...(input.request_id !== undefined ? { request_id: input.request_id } : {}),
-    ...(input.suggest_prompt !== undefined ? { suggest_prompt: input.suggest_prompt } : {}),
-    ...(input.kind !== undefined ? { kind: input.kind } : {}),
-    ...(input.task_id !== undefined ? { task_id: input.task_id } : {}),
-    ...(input.thread_id !== undefined ? { thread_id: input.thread_id } : {}),
+    ...pickDefined({
+      channel: input.channel,
+      request_id: input.request_id,
+      suggest_prompt: input.suggest_prompt,
+      kind: input.kind,
+      task_id: input.task_id,
+      thread_id: input.thread_id,
+    }),
   }
   const formatOutcome = (
     res: {
@@ -102,7 +112,8 @@ export async function executeBoardPost(
     isCoordinatorLeadingDone &&
     !hasMention &&
     !deps.board.finished &&
-    existingDuplicate.seq >= deps.board.currentRoundStartSeq()
+    existingDuplicate.seq >= deps.board.currentRoundStartSeq() &&
+    !deps.board.hasFinishedPostSeq(existingDuplicate.seq)
   if (existingDuplicate !== null && !resumeUnfinishedDone) {
     return formatOutcome(existingDuplicate, existingDuplicate.warnings, true)
   }
@@ -197,13 +208,15 @@ export function executeReadBoard(
     limit: input.limit ?? 20,
     seqs: input.seqs ?? null,
     channel: input.channel ?? null,
-    ...(input.member !== undefined ? { member: input.member } : {}),
-    ...(input.direction !== undefined ? { direction: input.direction } : {}),
-    ...(input.kind !== undefined ? { kind: input.kind } : {}),
-    ...(input.task_id !== undefined ? { task_id: input.task_id } : {}),
-    ...(input.thread_id !== undefined ? { thread_id: input.thread_id } : {}),
-    ...(input.query !== undefined ? { query: input.query } : {}),
-    ...(input.include_delivery !== undefined ? { include_delivery: input.include_delivery } : {}),
+    ...pickDefined({
+      member: input.member,
+      direction: input.direction,
+      kind: input.kind,
+      task_id: input.task_id,
+      thread_id: input.thread_id,
+      query: input.query,
+      include_delivery: input.include_delivery,
+    }),
   })
   const delivery =
     input.include_delivery === true

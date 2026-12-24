@@ -148,6 +148,7 @@ export interface BoardPostRecord {
   readonly kind?: BoardPostKind
   readonly task_id?: string
   readonly thread_id?: string
+  readonly assign_ver?: number
 }
 
 export type BoardControlOperation =

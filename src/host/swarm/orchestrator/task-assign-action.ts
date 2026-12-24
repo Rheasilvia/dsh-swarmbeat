@@ -136,7 +136,12 @@ export async function executeAssignTask(
     }
 
     const firstCheck = validate()
-    if (firstCheck.kind === 'duplicate') return firstCheck.result
+    if (firstCheck.kind === 'duplicate') {
+      if (firstCheck.result.brief_seq !== undefined) {
+        board.flushPendingBroadcast(firstCheck.result.brief_seq)
+      }
+      return firstCheck.result
+    }
     const { owner, current, nextState, requestHash } = firstCheck
 
     const commitAssignment = (briefSeq: number | null) =>
@@ -171,19 +176,24 @@ export async function executeAssignTask(
         kind: 'brief' as const,
         task_id: current.id,
         thread_id: current.thread_id,
+        assign_ver: current.assignment_version,
         ...(parsed.request_id !== undefined ? { request_id: parsed.request_id } : {}),
       }
       const dupPost =
         parsed.request_id !== undefined
           ? board.lookupRequestId({ ...postReq, deferBroadcast: true })
           : null
-      if (
-        dupPost !== null &&
-        current.brief_seq !== null &&
-        current.brief_seq > dupPost.seq &&
-        current.owner !== owner.name
-      ) {
-        throw new Error(`stale assign request_id ${JSON.stringify(parsed.request_id)}`)
+      if (dupPost !== null) {
+        const rawRec = board.rawPostBySeq(dupPost.seq)
+        if (
+          dupPost.seq < board.currentRoundStartSeq() ||
+          (rawRec?.assign_ver !== undefined && current.assignment_version !== rawRec.assign_ver) ||
+          (current.brief_seq !== null &&
+            current.brief_seq > dupPost.seq &&
+            current.owner !== owner.name)
+        ) {
+          throw new Error(`stale assign request_id ${JSON.stringify(parsed.request_id)}`)
+        }
       }
       if (dupPost === null) board.validatePost({ agent: actor.name, text: briefText })
       let committedTask: ReturnType<typeof commitAssignment> | undefined

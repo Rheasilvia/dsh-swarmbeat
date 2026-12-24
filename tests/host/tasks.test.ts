@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Board } from '@host/board'
-import { SwarmOrchestrator } from '@host/swarm'
+import { SwarmOrchestrator, type SwarmAgentAdapter } from '@host/swarm'
 import { ScriptedSwarmAdapter } from './swarm/scripted/adapter.ts'
 
 const tempDirs: string[] = []
@@ -1037,6 +1037,263 @@ describe('Ticket 07 structured tasks, events log, and reviewer assignment', () =
       expect(remount.monitorMode).toBe('off')
     } finally {
       remount.close()
+    }
+  })
+
+  it('reconciles tasks.json crash gap before events.jsonl append on read-only vs writable mount and rejects unmatched gaps (E01)', async () => {
+    const { swarm, dir, root } = makeHarness('swarmbeat-e01-')
+    await swarm.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'author',
+      role: 'worker',
+      brief: 'Author',
+    })
+    await swarm.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'rev',
+      role: 'verifier',
+      brief: 'Verifier',
+    })
+    swarm.board.updateMemberMetadata('rev', { confinement: 'verified' })
+    swarm.onTurnStart('coordinator')
+    await callTask(swarm, 'coordinator', 'create_thread', { id: 'th', title: 'Core' })
+    await callTask(swarm, 'coordinator', 'create', {
+      id: 't1',
+      thread_id: 'th',
+      title: 'Feature',
+      owner: 'author',
+      reviewer_id: 'rev',
+      review_policy: 'independent',
+    })
+    const post = await swarm.board.append({ agent: 'author', text: 'evidence' })
+    const sub = (await callTask(swarm, 'author', 'submit', {
+      task_id: 't1',
+      evidence: [{ seq: post.seq }],
+    })) as { submission: { id: string }; task: { revision: number; assignment_version: number } }
+
+    const eventsBefore = readFileSync(join(dir, 'events.jsonl'), 'utf8')
+    const headBefore = swarm.board.events.eventHead
+    await callTask(swarm, 'rev', 'verdict', {
+      task_id: 't1',
+      submission_id: sub.submission.id,
+      expected_revision: sub.task.revision,
+      assignment_version: sub.task.assignment_version,
+      decision: 'accepted',
+      reason: 'verified',
+      request_id: 'v-e01',
+    })
+    const tasksAfter = readFileSync(join(dir, 'tasks.json'), 'utf8')
+    swarm.close()
+
+    writeFileSync(join(dir, 'events.jsonl'), eventsBefore, 'utf8')
+
+    const ro = new Board({ dir, swarmId: 'tasks-test', workspaceRoot: root, readOnly: true })
+    try {
+      expect(ro.tasks.getTask('t1')?.state).toBe('review')
+      expect(ro.tasksSnapshot().verdicts).toHaveLength(0)
+      expect(readFileSync(join(dir, 'events.jsonl'), 'utf8')).toBe(eventsBefore)
+    } finally {
+      ro.close()
+    }
+
+    const recovered = new SwarmOrchestrator({
+      dir,
+      swarmId: 'tasks-test',
+      workspaceRoot: root,
+      maxLiveWorkers: 8,
+      adapter: new ScriptedSwarmAdapter({
+        swarmDir: dir,
+        workspaceRoot: root,
+        models: ['mock-fast'],
+      }),
+    })
+    try {
+      expect(recovered.board.tasks.getTask('t1')?.state).toBe('done')
+      expect(recovered.board.events.eventHead).toBe(headBefore + 1)
+      expect(recovered.board.events.all().filter((e) => e.type === 'task_verdict')).toHaveLength(1)
+      const retry = (await callTask(recovered, 'rev', 'verdict', {
+        task_id: 't1',
+        submission_id: sub.submission.id,
+        expected_revision: sub.task.revision,
+        assignment_version: sub.task.assignment_version,
+        decision: 'accepted',
+        reason: 'verified',
+        request_id: 'v-e01',
+      })) as { duplicate?: boolean }
+      expect(retry.duplicate).toBe(true)
+      await callTask(recovered, 'coordinator', 'update', { task_id: 't1', title: 'Next' })
+      expect(recovered.board.events.eventHead).toBe(headBefore + 2)
+    } finally {
+      recovered.close()
+    }
+
+    const badTasks = JSON.parse(tasksAfter) as Record<string, unknown>
+    delete badTasks['pending_event']
+    badTasks['eventHead'] = headBefore + 5
+    writeFileSync(join(dir, 'tasks.json'), JSON.stringify(badTasks), 'utf8')
+    expect(() => new Board({ dir, swarmId: 'tasks-test', workspaceRoot: root })).toThrow(
+      /eventHead/i,
+    )
+  })
+
+  it('prevents historical completed [done] key from closing a reopened round even when [reopened] board marker is missing (E04)', async () => {
+    const { swarm, dir, root } = makeHarness('swarmbeat-e04-')
+    await swarm.executeTool('coordinator', 'swarm', {
+      action: 'add',
+      name: 'alpha',
+      role: 'worker',
+      brief: 'Work',
+    })
+    swarm.onTurnStart('coordinator')
+    await swarm.executeTool('alpha', 'read_board', { since: 0 })
+    await swarm.executeTool('alpha', 'post_message', { text: '@coordinator r1 done' })
+    await swarm.executeTool('coordinator', 'post_message', {
+      text: '[done] round 1',
+      request_id: 'done-r1',
+    })
+    await swarm.reopen()
+    await swarm.executeTool('coordinator', 'post_message', { text: '@alpha round 2 work' })
+    swarm.close()
+
+    const boardPath = join(dir, 'board.jsonl')
+    const filtered = readFileSync(boardPath, 'utf8')
+      .split('\n')
+      .filter((line) => !line.includes('[reopened]'))
+      .join('\n')
+    writeFileSync(boardPath, filtered, 'utf8')
+
+    const remount = new SwarmOrchestrator({
+      dir,
+      swarmId: 'tasks-test',
+      workspaceRoot: root,
+      maxLiveWorkers: 8,
+      adapter: new ScriptedSwarmAdapter({
+        swarmDir: dir,
+        workspaceRoot: root,
+        models: ['mock-fast'],
+      }),
+    })
+    try {
+      expect(remount.board.finished).toBe(false)
+      const dup = (await remount.executeTool('coordinator', 'post_message', {
+        text: '[done] round 1',
+        request_id: 'done-r1',
+      })) as { ok: true; duplicate?: boolean }
+      expect(dup.duplicate).toBe(true)
+      expect(remount.board.finished).toBe(false)
+      expect(remount.board.events.all().filter((e) => e.type === 'swarm_finished')).toHaveLength(1)
+    } finally {
+      remount.close()
+    }
+  })
+
+  it('stops late finish callbacks from publishing finished state or stopping further members after close on both resolve and reject (E11, E13)', async () => {
+    for (const mode of ['resolve', 'reject'] as const) {
+      const root = mkdtempSync(join(tmpdir(), `swarmbeat-e11-${mode}-`))
+      tempDirs.push(root)
+      const dir = join(root, 'board')
+      const stopped: string[] = []
+      let lateStateChanges = 0
+      let lateFinishHooks = 0
+      let trackingLate = false
+      let releaseStop!: () => void
+      let rejectStop!: (err: Error) => void
+      const stopGate = new Promise<void>((res, rej) => {
+        releaseStop = res
+        rejectStop = rej
+      })
+      let stopStarted!: () => void
+      const waitStopStarted = new Promise<void>((r) => {
+        stopStarted = r
+      })
+
+      const adapter = new ScriptedSwarmAdapter({
+        swarmDir: dir,
+        workspaceRoot: root,
+        models: ['mock-fast'],
+      })
+      const origStop = adapter.stopMember.bind(adapter)
+      adapter.stopMember = async (member) => {
+        stopped.push(member.name)
+        if (member.name === 'author') {
+          stopStarted()
+          await stopGate
+        }
+        return origStop(member)
+      }
+      const hookedAdapter: SwarmAgentAdapter = Object.assign(adapter, {
+        onStateChanged: () => {
+          if (trackingLate) lateStateChanges += 1
+        },
+        onSwarmFinished: () => {
+          if (trackingLate) lateFinishHooks += 1
+        },
+      })
+
+      const oldSwarm = new SwarmOrchestrator({
+        dir,
+        swarmId: `e11-${mode}`,
+        workspaceRoot: root,
+        maxLiveWorkers: 8,
+        adapter: hookedAdapter,
+      })
+      oldSwarm.ensureCoordinator({ model: 'mock-fast' })
+      await oldSwarm.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'author',
+        role: 'worker',
+        brief: 'Author',
+      })
+      await oldSwarm.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'beta',
+        role: 'worker',
+        brief: 'Beta',
+      })
+      oldSwarm.onTurnStart('coordinator')
+      await oldSwarm.executeTool('author', 'read_board', { since: 0 })
+      await oldSwarm.executeTool('author', 'post_message', { text: '@coordinator done' })
+
+      const finishPromise = oldSwarm.executeTool('coordinator', 'post_message', {
+        text: '[done] closing',
+      })
+      await waitStopStarted
+      oldSwarm.close()
+      trackingLate = true
+
+      const newSwarm = new SwarmOrchestrator({
+        dir,
+        swarmId: `e11-${mode}`,
+        workspaceRoot: root,
+        maxLiveWorkers: 8,
+        adapter: new ScriptedSwarmAdapter({
+          swarmDir: dir,
+          workspaceRoot: root,
+          models: ['mock-fast'],
+        }),
+      })
+      try {
+        await newSwarm.reopen()
+        newSwarm.board.setMonitorConfig('off')
+        const beforeDisk = ['runtime.json', 'members.json', 'events.jsonl']
+          .map((f) => readFileSync(join(dir, f), 'utf8'))
+          .join('|')
+        if (mode === 'resolve') releaseStop()
+        else rejectStop(new Error('stopMember interrupted'))
+
+        await finishPromise
+        const afterDisk = ['runtime.json', 'members.json', 'events.jsonl']
+          .map((f) => readFileSync(join(dir, f), 'utf8'))
+          .join('|')
+        expect(afterDisk).toBe(beforeDisk)
+        expect(stopped).toEqual(['author'])
+        expect(lateStateChanges).toBe(0)
+        expect(lateFinishHooks).toBe(0)
+        expect(newSwarm.board.finished).toBe(false)
+        expect(newSwarm.board.monitorMode).toBe('off')
+      } finally {
+        newSwarm.close()
+      }
     }
   })
 })

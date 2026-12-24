@@ -126,27 +126,22 @@ export function registerSwarmHttpRoutes(
         jsonResponse(board.projectionSummary(), request.method),
       ),
       createReadOnlyRoute('/api/agy-swarm/messages', provider, (board, request, url) => {
-        const since = parseIntParam(url.searchParams.get('since'))
-        const limit = parseIntParam(url.searchParams.get('limit'))
-        const channel = url.searchParams.get('channel')
-        const member = url.searchParams.get('member')
-        const direction = url.searchParams.get('direction')
-        const kind = url.searchParams.get('kind')
-        const taskId = url.searchParams.get('task_id')
-        const threadId = url.searchParams.get('thread_id')
-        const query = url.searchParams.get('query')
+        const sp = url.searchParams
+        const optStr = (k: string) => sp.get(k) || undefined
+        const limit = parseIntParam(sp.get('limit'))
+        const dir = sp.get('direction')
         const options: ReadBoardOptions = {
-          since,
+          since: parseIntParam(sp.get('since')),
           ...(limit !== null ? { limit } : {}),
-          ...(channel !== null && channel.length > 0 ? { channel } : {}),
-          ...(member !== null && member.length > 0 ? { member } : {}),
-          ...(direction === 'authored' || direction === 'addressed' || direction === 'either'
-            ? { direction: direction as BoardSearchDirection }
+          ...(optStr('channel') ? { channel: optStr('channel')! } : {}),
+          ...(optStr('member') ? { member: optStr('member')! } : {}),
+          ...(dir === 'authored' || dir === 'addressed' || dir === 'either'
+            ? { direction: dir as BoardSearchDirection }
             : {}),
-          ...(kind !== null && kind.length > 0 ? { kind: kind as BoardPostKind } : {}),
-          ...(taskId !== null && taskId.length > 0 ? { task_id: taskId } : {}),
-          ...(threadId !== null && threadId.length > 0 ? { thread_id: threadId } : {}),
-          ...(query !== null && query.length > 0 ? { query } : {}),
+          ...(optStr('kind') ? { kind: optStr('kind') as BoardPostKind } : {}),
+          ...(optStr('task_id') ? { task_id: optStr('task_id')! } : {}),
+          ...(optStr('thread_id') ? { thread_id: optStr('thread_id')! } : {}),
+          ...(optStr('query') ? { query: optStr('query')! } : {}),
           maxBytes: UI_MESSAGES_MAX_BYTES,
           advance: false,
         }

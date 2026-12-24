@@ -188,9 +188,7 @@ export class DelegatedBoundary {
     }
   }
 
-  private resolveExpectedSandboxMode(
-    seedEvents: readonly SessionEvent[],
-  ): SandboxModeValue | undefined {
+  private expectedSandbox(seedEvents: readonly SessionEvent[]): SandboxModeValue | undefined {
     if (this.state.explicitSandboxMode !== undefined) return this.state.explicitSandboxMode
     if (!hasSeedEventType(seedEvents, 'sandbox/mode')) return undefined
     if (this.state.effectiveSandboxMode !== undefined) return this.state.effectiveSandboxMode
@@ -208,7 +206,7 @@ export class DelegatedBoundary {
 
     applyAgentPreset(childCtx, this.state.delegatingParent, this.agentPreset, agentPresets)
 
-    const expectedSandboxMode = this.resolveExpectedSandboxMode(seedEvents)
+    const expectedSandboxMode = this.expectedSandbox(seedEvents)
     if (expectedSandboxMode !== undefined) {
       const verifySandbox =
         typeof sandboxPolicy?.overrideOf === 'function'
@@ -283,7 +281,7 @@ export class DelegatedBoundary {
       'sandbox/mode',
       sandboxPolicy,
       childSession,
-      this.resolveExpectedSandboxMode(seedEvents),
+      this.expectedSandbox(seedEvents),
       this.state.effectiveSandboxMode,
     )
     verifyOverrideMatch('approval/policy', approval, childSession, this.state.approvalPolicy)

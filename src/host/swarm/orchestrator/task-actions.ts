@@ -112,9 +112,12 @@ export async function executeTaskAction(
       const liveActor = requireLiveTaskActor(board, actor.name)
       return commit({ task: board.tasks.updateTask(liveActor.name, patch, event) })
     })
+  const s = z.string()
+  const sOpt = s.optional()
+  const idStr = s.min(1)
+  const titleStr = s.trim().min(1)
+  const min0 = z.number().int().min(0)
   const revField = { expected_revision: z.number().int().min(1).optional() }
-  const idStr = z.string().min(1)
-  const titleStr = z.string().trim().min(1)
 
   if (op === 'list') return { ok: true, ...board.tasksSnapshot() }
   if (op === 'get') {
@@ -132,7 +135,7 @@ export async function executeTaskAction(
       requireCoordinator(actor, op)
       const goal = board.tasks.setGoal(
         actor.name,
-        z.object({ title: titleStr, line: z.string().optional() }).parse(payload),
+        z.object({ title: titleStr, line: sOpt }).parse(payload),
       )
       return commit({ goal, version: board.tasks.version })
     }
@@ -140,9 +143,7 @@ export async function executeTaskAction(
       requireCoordinator(actor, op)
       const thread = board.tasks.createThread(
         actor.name,
-        z
-          .object({ id: idStr.optional(), title: titleStr, goal: z.string().optional() })
-          .parse(payload),
+        z.object({ id: idStr.optional(), title: titleStr, goal: sOpt }).parse(payload),
       )
       return commit({ thread, version: board.tasks.version })
     }
@@ -150,14 +151,7 @@ export async function executeTaskAction(
       requireCoordinator(actor, op)
       const thread = board.tasks.updateThread(
         actor.name,
-        z
-          .object({
-            id: idStr,
-            title: titleStr.optional(),
-            goal: z.string().optional(),
-            ...revField,
-          })
-          .parse(payload),
+        z.object({ id: idStr, title: titleStr.optional(), goal: sOpt, ...revField }).parse(payload),
       )
       return commit({ thread, version: board.tasks.version })
     }
@@ -168,7 +162,7 @@ export async function executeTaskAction(
           id: idStr.optional(),
           thread_id: idStr,
           title: titleStr,
-          acceptance: z.string().optional(),
+          acceptance: sOpt,
           review_policy: z.enum(REVIEW_POLICIES).optional(),
           owner: idStr.nullable().optional(),
           reviewer_id: idStr.nullable().optional(),
@@ -238,14 +232,11 @@ export async function executeTaskAction(
           task_id: idStr,
           ...revField,
           title: titleStr.optional(),
-          acceptance: z.string().optional(),
+          acceptance: sOpt,
           state: z.enum(TASK_STATES).optional(),
           review_policy: z.enum(REVIEW_POLICIES).optional(),
           waiting: TaskWaitingSchema.nullable().optional(),
-          progress: z
-            .object({ done: z.number().int().min(0), total: z.number().int().min(0) })
-            .nullable()
-            .optional(),
+          progress: z.object({ done: min0, total: min0 }).nullable().optional(),
           ref_seq: z.number().int().positive().optional(),
         })
         .parse(payload)

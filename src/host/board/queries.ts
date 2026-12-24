@@ -18,6 +18,7 @@ import {
 } from './types.ts'
 import { channelsForMemberAt, isChannelActiveAt } from './channels.ts'
 import type { BoardReceiptStore } from './receipts.ts'
+import { copyDefined } from './roster-hydration.ts'
 import { matchesBoardSearchFilter, validateReadBoardFilters } from './search.ts'
 
 export function decorateBoardMessage(
@@ -51,6 +52,7 @@ export function decorateBoardMessage(
       }
     }
   }
+  const recorded = state.getRecordedTargets?.(msg.seq)
   return {
     seq: msg.seq,
     agent: msg.agent,
@@ -65,13 +67,8 @@ export function decorateBoardMessage(
           via_channel: [...viaSet],
         }
       : {}),
-    ...(msg.kind !== undefined ? { kind: msg.kind } : {}),
-    ...(msg.task_id !== undefined ? { task_id: msg.task_id } : {}),
-    ...(msg.thread_id !== undefined ? { thread_id: msg.thread_id } : {}),
-    ...(() => {
-      const recorded = state.getRecordedTargets?.(msg.seq)
-      return recorded !== undefined && recorded !== null ? { addressed_members: recorded } : {}
-    })(),
+    ...copyDefined(msg, ['kind', 'task_id', 'thread_id']),
+    ...(recorded != null ? { addressed_members: recorded } : {}),
   }
 }
 
@@ -80,9 +77,10 @@ export function visibleMessagesForMember(
   memberOrName: SwarmMemberRecord | string,
   options: { readonly channel?: string | null } = {},
 ): readonly DecoratedBoardMessage[] {
-  const { records, membersMap, channelsMap } = state
+  const { records, membersMap, channelsMap, isPostVisible } = state
   const view = options.channel ?? ''
-  const allPosts = postsFromMessages(records)
+  const rawPosts = postsFromMessages(records)
+  const allPosts = isPostVisible !== undefined ? rawPosts.filter(isPostVisible) : rawPosts
   if (view === '*') {
     return allPosts.map((msg) => decorateBoardMessage(state, msg))
   }
@@ -291,7 +289,9 @@ export function readMemberBoard(
     nextSince = lastReturned.seq
   }
 
-  const allPosts = postsFromMessages(state.records)
+  const rawAllPosts = postsFromMessages(state.records)
+  const allPosts =
+    state.isPostVisible !== undefined ? rawAllPosts.filter(state.isPostVisible) : rawAllPosts
   const returnedSeqs = new Set(returned.map((msg) => msg.seq))
   const priorReadSeq = Number(member.last_read_seq) || 0
   let resultingReadSeq = priorReadSeq

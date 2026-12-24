@@ -6,8 +6,10 @@ import type * as PlatformModule from '@host/platform'
 
 let failCommitTarget: number | null = null
 let failTasksOnce = false
+let failFinishedRuntimeOnce = false
 let trippedCount = 0
 let tasksTrippedCount = 0
+let runtimeTrippedCount = 0
 
 vi.mock('@host/platform', async (importOriginal) => {
   const actual = await importOriginal<typeof PlatformModule>()
@@ -33,6 +35,19 @@ vi.mock('@host/platform', async (importOriginal) => {
         err.code = 'EIO'
         throw err
       }
+      if (
+        failFinishedRuntimeOnce &&
+        path.endsWith('runtime.json') &&
+        typeof data === 'object' &&
+        data !== null &&
+        (data as { finished?: boolean }).finished === true
+      ) {
+        failFinishedRuntimeOnce = false
+        runtimeTrippedCount += 1
+        const err = new Error('injected EIO on runtime.json write') as NodeJS.ErrnoException
+        err.code = 'EIO'
+        throw err
+      }
       actual.writeJsonAtomic(path, data)
     },
   }
@@ -47,8 +62,10 @@ const tempDirs: string[] = []
 afterEach(() => {
   failCommitTarget = null
   failTasksOnce = false
+  failFinishedRuntimeOnce = false
   trippedCount = 0
   tasksTrippedCount = 0
+  runtimeTrippedCount = 0
   while (tempDirs.length > 0) {
     rmSync(tempDirs.pop()!, { recursive: true, force: true })
   }
@@ -348,7 +365,21 @@ describe('Committed seq-floor I/O failure recovery (C09, C10)', () => {
           expect(retry.task.owner).toBe('beta')
           expect(retry.brief_seq).toBeGreaterThan(0)
           expect(active.board.posts().filter((p) => p.kind === 'brief')).toHaveLength(1)
-          if (!restartBeforeRetry) expect(observedOwners).toEqual(['beta'])
+          expect(observedOwners).toEqual(['beta'])
+
+          const dupRetry = (await active.executeTool('coordinator', 'swarm', {
+            action: 'task',
+            task_op: 'assign',
+            payload: JSON.stringify({
+              task_id: 't1',
+              owner: 'beta',
+              brief: 'take over',
+              request_id: 'assign-d07',
+              expected_revision: revBefore,
+            }),
+          })) as { ok: true; duplicate?: boolean }
+          expect(dupRetry.duplicate).toBe(true)
+          expect(observedOwners).toEqual(['beta'])
 
           await active.executeTool('beta', 'swarm', {
             action: 'task',
@@ -482,5 +513,455 @@ describe('Committed seq-floor I/O failure recovery (C09, C10)', () => {
     } finally {
       swarm.close()
     }
+  })
+
+  it('delivers persisted pending broadcasts exactly once after restart for assign and ordinary post floor EIO (E02, E03, E20)', async () => {
+    const flushMicrotasks = async () => {
+      for (let i = 0; i < 6; i += 1) await Promise.resolve()
+    }
+    const runRestartDelivery = async (mode: 'assign-floor' | 'post-floor') => {
+      const root = mkdtempSync(join(tmpdir(), `swarmbeat-${mode}-`))
+      tempDirs.push(root)
+      const dir = join(root, 'board')
+      const makeSwarm = () => {
+        const deliveries: number[][] = []
+        const adapter = new ScriptedSwarmAdapter({
+          swarmDir: dir,
+          workspaceRoot: root,
+          models: ['mock-fast'],
+        })
+        const origDeliver = adapter.deliverTurn.bind(adapter)
+        adapter.deliverTurn = async (member, delivery) => {
+          if (member.name === 'beta') deliveries.push([...delivery.seqs])
+          return origDeliver(member, delivery)
+        }
+        const swarm = new SwarmOrchestrator({
+          dir,
+          swarmId: `id-${mode}`,
+          workspaceRoot: root,
+          maxLiveWorkers: 4,
+          adapter,
+        })
+        return { swarm, deliveries }
+      }
+
+      const first = makeSwarm()
+      try {
+        first.swarm.ensureCoordinator({ model: 'mock-fast' })
+        await first.swarm.executeTool('coordinator', 'swarm', {
+          action: 'add',
+          name: 'author',
+          role: 'worker',
+          brief: 'Author',
+        })
+        await first.swarm.executeTool('coordinator', 'swarm', {
+          action: 'add',
+          name: 'beta',
+          role: 'worker',
+          brief: 'Beta',
+        })
+        first.swarm.onTurnStart('coordinator')
+        first.swarm.board.transitionMember('beta', {
+          type: 'park',
+          since: first.swarm.board.head,
+          mentionsOnly: true,
+        })
+        await first.swarm.executeTool('coordinator', 'swarm', {
+          action: 'task',
+          task_op: 'create_thread',
+          payload: JSON.stringify({ id: 'th', title: 'Core' }),
+        })
+        await first.swarm.executeTool('coordinator', 'swarm', {
+          action: 'task',
+          task_op: 'create',
+          payload: JSON.stringify({ id: 't1', thread_id: 'th', title: 'Task', owner: 'author' }),
+        })
+        const targetSeq = first.swarm.board.head + 1
+        failCommitTarget = targetSeq
+        if (mode === 'assign-floor') {
+          await expect(
+            first.swarm.executeTool('coordinator', 'swarm', {
+              action: 'task',
+              task_op: 'assign',
+              payload: JSON.stringify({
+                task_id: 't1',
+                owner: 'beta',
+                brief: 'take over',
+                request_id: 'req-e03',
+              }),
+            }),
+          ).rejects.toThrow(/EIO/i)
+        } else {
+          await expect(
+            first.swarm.executeTool('coordinator', 'post_message', {
+              text: '@beta check this',
+              request_id: 'req-e20',
+            }),
+          ).rejects.toThrow(/EIO/i)
+        }
+        expect(trippedCount).toBe(1)
+        failCommitTarget = null
+        first.swarm.close()
+
+        const second = makeSwarm()
+        const seenPosts: number[] = []
+        second.swarm.board.onPost((msg) => {
+          seenPosts.push(msg.seq)
+        })
+        try {
+          const callOnce = () =>
+            mode === 'assign-floor'
+              ? second.swarm.executeTool('coordinator', 'swarm', {
+                  action: 'task',
+                  task_op: 'assign',
+                  payload: JSON.stringify({
+                    task_id: 't1',
+                    owner: 'beta',
+                    brief: 'take over',
+                    request_id: 'req-e03',
+                  }),
+                })
+              : second.swarm.executeTool('coordinator', 'post_message', {
+                  text: '@beta check this',
+                  request_id: 'req-e20',
+                })
+          await callOnce()
+          await flushMicrotasks()
+          await callOnce()
+          await flushMicrotasks()
+          expect(seenPosts).toEqual([targetSeq])
+          expect(second.deliveries).toHaveLength(1)
+          expect(second.deliveries[0]).toContain(targetSeq)
+          const detail = second.swarm.board.deliveryDetail(targetSeq)
+          expect(detail.recipients.find((r) => r.recipient === 'beta')?.status).toBe('admitted')
+          if (mode === 'assign-floor') {
+            expect(second.swarm.board.tasks.getTask('t1')?.owner).toBe('beta')
+          }
+        } finally {
+          second.swarm.close()
+        }
+      } finally {
+        first.swarm.close()
+      }
+      trippedCount = 0
+    }
+
+    await runRestartDelivery('assign-floor')
+    await runRestartDelivery('post-floor')
+  })
+
+  it('hides uncommitted assign Brief from read_board and unrelated wake deliveries, and rejects premature post_message retries (E08, E09, E14)', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'swarmbeat-e08-e09-e14-'))
+    tempDirs.push(root)
+    const dir = join(root, 'board')
+    const betaDeliveries: number[][] = []
+    const adapter = new ScriptedSwarmAdapter({
+      swarmDir: dir,
+      workspaceRoot: root,
+      models: ['mock-fast'],
+    })
+    const origDeliver = adapter.deliverTurn.bind(adapter)
+    adapter.deliverTurn = async (member, delivery) => {
+      if (member.name === 'beta') betaDeliveries.push([...delivery.seqs])
+      return origDeliver(member, delivery)
+    }
+    const swarm = new SwarmOrchestrator({
+      dir,
+      swarmId: 'e08-e09-e14',
+      workspaceRoot: root,
+      maxLiveWorkers: 4,
+      adapter,
+    })
+    const briefOwners: Array<string | null> = []
+    swarm.board.onPost((msg) => {
+      if (msg.kind === 'brief') briefOwners.push(swarm.board.tasks.getTask('t1')?.owner ?? null)
+    })
+    try {
+      swarm.ensureCoordinator({ model: 'mock-fast' })
+      await swarm.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'author',
+        role: 'worker',
+        brief: 'Author',
+      })
+      await swarm.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'beta',
+        role: 'worker',
+        brief: 'Beta',
+      })
+      swarm.onTurnStart('coordinator')
+      swarm.board.transitionMember('beta', {
+        type: 'park',
+        since: swarm.board.head,
+        mentionsOnly: true,
+      })
+      await swarm.executeTool('coordinator', 'swarm', {
+        action: 'task',
+        task_op: 'create_thread',
+        payload: JSON.stringify({ id: 'th', title: 'Core' }),
+      })
+      await swarm.executeTool('coordinator', 'swarm', {
+        action: 'task',
+        task_op: 'create',
+        payload: JSON.stringify({ id: 't1', thread_id: 'th', title: 'Task', owner: 'author' }),
+      })
+      const rev1 = swarm.board.tasks.getTask('t1')!.revision
+      const briefSeq = swarm.board.head + 1
+      failTasksOnce = true
+      await expect(
+        swarm.executeTool('coordinator', 'swarm', {
+          action: 'task',
+          task_op: 'assign',
+          payload: JSON.stringify({
+            task_id: 't1',
+            owner: 'beta',
+            brief: 'take over',
+            request_id: 'req-uncommitted',
+            expected_revision: rev1,
+          }),
+        }),
+      ).rejects.toThrow(/EIO/i)
+      expect(tasksTrippedCount).toBe(1)
+
+      await expect(
+        swarm.executeTool('coordinator', 'post_message', {
+          text: '@beta take over',
+          kind: 'brief',
+          task_id: 't1',
+          thread_id: 'th',
+          request_id: 'req-uncommitted',
+        }),
+      ).rejects.toThrow(/assignment brief not committed; retry via swarm task assign/i)
+      expect(briefOwners).toEqual([])
+
+      const readRes = (await swarm.executeTool('beta', 'read_board', { since: 0 })) as {
+        readonly messages: ReadonlyArray<{ readonly seq: number }>
+      }
+      expect(readRes.messages.some((m) => m.seq === briefSeq)).toBe(false)
+
+      betaDeliveries.length = 0
+      const ping = (await swarm.executeTool('coordinator', 'post_message', {
+        text: '@beta unrelated ping',
+      })) as { seq: number }
+      for (let i = 0; i < 6; i += 1) await Promise.resolve()
+      expect(betaDeliveries).toHaveLength(1)
+      expect(betaDeliveries[0]).toContain(ping.seq)
+      expect(betaDeliveries[0]).not.toContain(briefSeq)
+      expect(
+        swarm.board.deliveryDetail(briefSeq).recipients.find((r) => r.recipient === 'beta')?.status,
+      ).toBeUndefined()
+
+      await swarm.executeTool('coordinator', 'swarm', {
+        action: 'task',
+        task_op: 'assign',
+        payload: JSON.stringify({
+          task_id: 't1',
+          owner: 'beta',
+          brief: 'take over',
+          request_id: 'req-uncommitted',
+          expected_revision: rev1,
+        }),
+      })
+      expect(briefOwners).toEqual(['beta'])
+      expect(swarm.board.tasks.getTask('t1')?.owner).toBe('beta')
+    } finally {
+      swarm.close()
+    }
+  })
+
+  it('rejects stale uncommitted assign retries across reopen and after brief-less reassignment (E05, E06)', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'swarmbeat-e05-e06-'))
+    tempDirs.push(root)
+    const dir = join(root, 'board')
+    const swarm = new SwarmOrchestrator({
+      dir,
+      swarmId: 'e05-e06',
+      workspaceRoot: root,
+      maxLiveWorkers: 4,
+      adapter: new ScriptedSwarmAdapter({
+        swarmDir: dir,
+        workspaceRoot: root,
+        models: ['mock-fast'],
+      }),
+    })
+    try {
+      swarm.ensureCoordinator({ model: 'mock-fast' })
+      for (const name of ['author', 'beta', 'gamma']) {
+        await swarm.executeTool('coordinator', 'swarm', {
+          action: 'add',
+          name,
+          role: 'worker',
+          brief: `Worker ${name}`,
+        })
+      }
+      swarm.onTurnStart('coordinator')
+      await swarm.executeTool('coordinator', 'swarm', {
+        action: 'task',
+        task_op: 'create_thread',
+        payload: JSON.stringify({ id: 'th', title: 'Core' }),
+      })
+      await swarm.executeTool('coordinator', 'swarm', {
+        action: 'task',
+        task_op: 'create',
+        payload: JSON.stringify({ id: 't1', thread_id: 'th', title: 'T1', owner: 'author' }),
+      })
+      await swarm.executeTool('coordinator', 'swarm', {
+        action: 'task',
+        task_op: 'create',
+        payload: JSON.stringify({ id: 't2', thread_id: 'th', title: 'T2', owner: 'author' }),
+      })
+
+      failCommitTarget = swarm.board.head + 1
+      await expect(
+        swarm.executeTool('coordinator', 'swarm', {
+          action: 'task',
+          task_op: 'assign',
+          payload: JSON.stringify({
+            task_id: 't1',
+            owner: 'beta',
+            brief: 'round 1 handoff',
+            request_id: 'req-e05',
+          }),
+        }),
+      ).rejects.toThrow(/EIO/i)
+      failCommitTarget = null
+
+      await swarm.executeTool('author', 'read_board', { since: 0 })
+      await swarm.executeTool('author', 'post_message', { text: '@coordinator done' })
+      await swarm.executeTool('coordinator', 'post_message', { text: '[done] close round 1' })
+      await swarm.reopen()
+
+      await expect(
+        swarm.executeTool('coordinator', 'swarm', {
+          action: 'task',
+          task_op: 'assign',
+          payload: JSON.stringify({
+            task_id: 't1',
+            owner: 'beta',
+            brief: 'round 1 handoff',
+            request_id: 'req-e05',
+          }),
+        }),
+      ).rejects.toThrow(/stale assign request_id/i)
+      expect(swarm.board.tasks.getTask('t1')?.owner).toBe('author')
+
+      failCommitTarget = swarm.board.head + 1
+      await expect(
+        swarm.executeTool('coordinator', 'swarm', {
+          action: 'task',
+          task_op: 'assign',
+          payload: JSON.stringify({
+            task_id: 't2',
+            owner: 'beta',
+            brief: 'no expected_revision',
+            request_id: 'req-e06',
+          }),
+        }),
+      ).rejects.toThrow(/EIO/i)
+      failCommitTarget = null
+
+      await swarm.executeTool('coordinator', 'swarm', {
+        action: 'task',
+        task_op: 'assign',
+        payload: JSON.stringify({ task_id: 't2', owner: 'gamma' }),
+      })
+      expect(swarm.board.tasks.getTask('t2')?.owner).toBe('gamma')
+
+      await expect(
+        swarm.executeTool('coordinator', 'swarm', {
+          action: 'task',
+          task_op: 'assign',
+          payload: JSON.stringify({
+            task_id: 't2',
+            owner: 'beta',
+            brief: 'no expected_revision',
+            request_id: 'req-e06',
+          }),
+        }),
+      ).rejects.toThrow(/stale assign request_id/i)
+      expect(swarm.board.tasks.getTask('t2')?.owner).toBe('gamma')
+    } finally {
+      swarm.close()
+    }
+  })
+
+  it('rolls back finished flag when runtime.json write fails on [done] and recovers cleanly on same-instance and restart retries (E10)', async () => {
+    const runE10 = async (restartBeforeRetry: boolean) => {
+      const root = mkdtempSync(join(tmpdir(), 'swarmbeat-e10-'))
+      tempDirs.push(root)
+      const dir = join(root, 'board')
+      const makeSwarm = () =>
+        new SwarmOrchestrator({
+          dir,
+          swarmId: 'e10-test',
+          workspaceRoot: root,
+          maxLiveWorkers: 4,
+          adapter: new ScriptedSwarmAdapter({
+            swarmDir: dir,
+            workspaceRoot: root,
+            models: ['mock-fast'],
+          }),
+        })
+      const swarm = makeSwarm()
+      try {
+        swarm.ensureCoordinator({ model: 'mock-fast' })
+        await swarm.executeTool('coordinator', 'swarm', {
+          action: 'add',
+          name: 'alpha',
+          role: 'worker',
+          brief: 'Work',
+        })
+        swarm.onTurnStart('coordinator')
+        await swarm.executeTool('alpha', 'read_board', { since: 0 })
+        await swarm.executeTool('alpha', 'post_message', { text: '@coordinator done' })
+
+        failFinishedRuntimeOnce = true
+        await expect(
+          swarm.executeTool('coordinator', 'post_message', {
+            text: '[done] complete',
+            request_id: 'done-e10',
+          }),
+        ).rejects.toThrow(/EIO/i)
+        expect(runtimeTrippedCount).toBe(1)
+        expect(swarm.board.finished).toBe(false)
+        const rtBefore = JSON.parse(readFileSync(join(dir, 'runtime.json'), 'utf8')) as {
+          finished: boolean
+        }
+        expect(rtBefore.finished).toBe(false)
+        expect(swarm.board.events.all().filter((e) => e.type === 'swarm_finished')).toHaveLength(0)
+
+        let active = swarm
+        if (restartBeforeRetry) {
+          swarm.close()
+          active = makeSwarm()
+        }
+        try {
+          const retry = (await active.executeTool('coordinator', 'post_message', {
+            text: '[done] complete',
+            request_id: 'done-e10',
+          })) as { ok: true; duplicate?: boolean }
+          expect(retry.ok).toBe(true)
+          expect(retry.duplicate).toBe(true)
+          expect(active.board.finished).toBe(true)
+          const rtAfter = JSON.parse(readFileSync(join(dir, 'runtime.json'), 'utf8')) as {
+            finished: boolean
+          }
+          expect(rtAfter.finished).toBe(true)
+          expect(active.board.events.all().filter((e) => e.type === 'swarm_finished')).toHaveLength(
+            1,
+          )
+          expect(active.board.posts().filter((p) => p.text === '[done] complete')).toHaveLength(1)
+        } finally {
+          active.close()
+        }
+      } finally {
+        swarm.close()
+      }
+      runtimeTrippedCount = 0
+    }
+
+    await runE10(false)
+    await runE10(true)
   })
 })

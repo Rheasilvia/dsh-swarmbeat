@@ -36,9 +36,9 @@ export interface FileFingerprint {
 export interface WatchScanTarget {
   readonly path: string
   readonly boardDir: string
-  readonly ignoreBoardDir: boolean
-  readonly explicitTargets: ReadonlySet<string>
-  readonly knownStats: Map<string, FileFingerprint>
+  readonly ignDir: boolean
+  readonly explicit: ReadonlySet<string>
+  readonly stats: Map<string, FileFingerprint>
 }
 
 export interface WatchedWorkspaceEntry extends WatchScanTarget {
@@ -47,14 +47,14 @@ export interface WatchedWorkspaceEntry extends WatchScanTarget {
   readonly workspaceMode: SwarmWorkspaceMode
   readonly ownerLower: string | null
   readonly memberName: string | null
-  readonly explicitTargets: Set<string>
+  readonly explicit: Set<string>
   readonly timers: Map<string, ReturnType<typeof setTimeout>>
-  readonly scanTimers: Map<string, ReturnType<typeof setTimeout>>
-  readonly inFlightScans: Set<string>
-  readonly pendingRescans: Set<string>
+  readonly sTimers: Map<string, ReturnType<typeof setTimeout>>
+  readonly inFlight: Set<string>
+  readonly rescans: Set<string>
   watcher: FSWatcher
-  baselineDone: boolean
-  baselinePromise: Promise<void>
+  baseDone: boolean
+  baseP: Promise<void>
   closed: boolean
 }
 
@@ -66,28 +66,28 @@ export function createWatchedWorkspaceEntry(options: {
   readonly memberName: string | null
   readonly path: string
   readonly boardDir: string
-  readonly explicitTargets: Set<string>
+  readonly explicit: Set<string>
   readonly watcher: FSWatcher
 }): WatchedWorkspaceEntry {
   return {
     ...options,
-    ignoreBoardDir: isPathWithin(options.path, options.boardDir),
-    knownStats: new Map<string, FileFingerprint>(),
+    ignDir: isPathWithin(options.path, options.boardDir),
+    stats: new Map<string, FileFingerprint>(),
     timers: new Map<string, ReturnType<typeof setTimeout>>(),
-    scanTimers: new Map<string, ReturnType<typeof setTimeout>>(),
-    inFlightScans: new Set<string>(),
-    pendingRescans: new Set<string>(),
-    baselineDone: false,
-    baselinePromise: Promise.resolve(),
+    sTimers: new Map<string, ReturnType<typeof setTimeout>>(),
+    inFlight: new Set<string>(),
+    rescans: new Set<string>(),
+    baseDone: false,
+    baseP: Promise.resolve(),
     closed: false,
   }
 }
 
 export function disposeWatchedEntry(entry: WatchedWorkspaceEntry): void {
   entry.closed = true
-  for (const timer of entry.scanTimers.values()) clearTimeout(timer)
-  entry.scanTimers.clear()
-  entry.pendingRescans.clear()
+  for (const timer of entry.sTimers.values()) clearTimeout(timer)
+  entry.sTimers.clear()
+  entry.rescans.clear()
   for (const timer of entry.timers.values()) clearTimeout(timer)
   entry.timers.clear()
   try {
@@ -137,12 +137,9 @@ export function hasPassiveIgnoredStageWatchPath(relPosix: string, isDirectory = 
   return isPassiveIgnoredStageTarget(relPosix, isDirectory)
 }
 
-function hasExplicitTargetAtOrUnder(
-  relPosix: string,
-  explicitTargets: ReadonlySet<string>,
-): boolean {
+function hasExplicitTargetAtOrUnder(relPosix: string, explicit: ReadonlySet<string>): boolean {
   const prefix = `${relPosix}/`
-  for (const target of explicitTargets) {
+  for (const target of explicit) {
     if (target === relPosix || target.startsWith(prefix)) return true
   }
   return false
@@ -155,21 +152,21 @@ export function directoryDepthOf(relPosix: string, isDirectory: boolean): number
 }
 
 export function isIgnoredWatchPath(
-  target: Pick<WatchScanTarget, 'boardDir' | 'ignoreBoardDir' | 'explicitTargets'>,
+  target: Pick<WatchScanTarget, 'boardDir' | 'ignDir' | 'explicit'>,
   relPosix: string,
   fullPath: string,
   isDirectory = false,
 ): boolean {
   if (hasIgnoredStageWatchSegment(relPosix)) return true
   if (
-    target.ignoreBoardDir &&
+    target.ignDir &&
     (isSamePath(fullPath, target.boardDir) || isPathWithin(target.boardDir, fullPath))
   ) {
     return true
   }
   return (
     hasPassiveIgnoredStageWatchPath(relPosix, isDirectory) &&
-    !hasExplicitTargetAtOrUnder(relPosix, target.explicitTargets)
+    !hasExplicitTargetAtOrUnder(relPosix, target.explicit)
   )
 }
 
@@ -186,10 +183,10 @@ export function hasActiveStageMember(board: Board): boolean {
 
 export function isAllowedWatchTarget(
   normalizedRel: string,
-  explicitTargets: ReadonlySet<string>,
+  explicit: ReadonlySet<string>,
 ): boolean {
   const kind = inferStageArtifactKind(normalizedRel, false)
-  return kind !== null && (isPassiveWatchStageKind(kind) || explicitTargets.has(normalizedRel))
+  return kind !== null && (isPassiveWatchStageKind(kind) || explicit.has(normalizedRel))
 }
 
 export function resolveInheritMemberName(board: Board): string {
@@ -207,7 +204,7 @@ export function resolveInheritMemberName(board: Board): string {
 }
 
 export function seedExplicitTargets(board: Board, workspaceId: string): Set<string> {
-  const explicitTargets = new Set<string>()
+  const explicit = new Set<string>()
   for (const artifact of board.stageSnapshot().artifacts) {
     if (
       artifact.kind === 'localhost' ||
@@ -217,10 +214,10 @@ export function seedExplicitTargets(board: Board, workspaceId: string): Set<stri
       continue
     }
     if (memberWorkspaceIdOf(artifact.member, artifact.workspaceMode) === workspaceId) {
-      explicitTargets.add(artifact.target)
+      explicit.add(artifact.target)
     }
   }
-  return explicitTargets
+  return explicit
 }
 
 export function openWorkspaceFsWatcher(
@@ -282,7 +279,7 @@ export async function walkWorkspaceBaselineAsync(
     } catch {
       continue
     }
-    if (!isAllowedWatchTarget(normalizedRel, target.explicitTargets)) continue
+    if (!isAllowedWatchTarget(normalizedRel, target.explicit)) continue
     let fileStat: Stats
     try {
       fileStat = await stat(fullPath)
@@ -290,8 +287,8 @@ export async function walkWorkspaceBaselineAsync(
       continue
     }
     if (isAborted() || !fileStat.isFile() || !isPathWithin(target.path, fullPath)) continue
-    if (!target.knownStats.has(normalizedRel)) {
-      target.knownStats.set(normalizedRel, toFingerprint(fileStat))
+    if (!target.stats.has(normalizedRel)) {
+      target.stats.set(normalizedRel, toFingerprint(fileStat))
     }
   }
 }
@@ -352,7 +349,7 @@ export async function scanWorkspaceDirectoryAsync(
       } catch {
         continue
       }
-      if (!isAllowedWatchTarget(normalizedRel, target.explicitTargets)) continue
+      if (!isAllowedWatchTarget(normalizedRel, target.explicit)) continue
       let fileStat: Stats
       try {
         fileStat = await stat(fullPath)
@@ -362,7 +359,7 @@ export async function scanWorkspaceDirectoryAsync(
       if (isAborted() || !fileStat.isFile() || !isPathWithin(target.path, fullPath)) continue
       seenRelPaths.add(normalizedRel)
       if (fileStat.size <= 0) continue
-      const prev = target.knownStats.get(normalizedRel)
+      const prev = target.stats.get(normalizedRel)
       if (prev === undefined || !fingerprintsEqual(prev, toFingerprint(fileStat))) {
         onChangedFile(normalizedRel)
       }
@@ -371,12 +368,12 @@ export async function scanWorkspaceDirectoryAsync(
 
   await visit(dirPath, initialDepth)
   if (isAborted() || budget.exhausted) return
-  for (const existingKey of [...target.knownStats.keys()]) {
+  for (const existingKey of [...target.stats.keys()]) {
     if (
       (prunePrefix.length === 0 || existingKey === relDir || existingKey.startsWith(prunePrefix)) &&
       !seenRelPaths.has(existingKey)
     ) {
-      target.knownStats.delete(existingKey)
+      target.stats.delete(existingKey)
       onMissingFile?.(existingKey)
     }
   }

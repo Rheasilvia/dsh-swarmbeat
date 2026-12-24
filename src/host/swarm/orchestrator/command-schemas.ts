@@ -153,8 +153,8 @@ export const SwarmChannelOpSchema = z.enum(SWARM_CHANNEL_OPS)
 const CHANNEL_OP_SCHEMAS = {
   create: z.object({
     op: z.literal('create'),
-    channel: z.string(),
-    topic: z.string().optional().default(''),
+    channel: str,
+    topic: optStr.default(''),
   }),
   archive: z.object({
     op: z.literal('archive'),

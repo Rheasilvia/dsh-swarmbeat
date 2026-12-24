@@ -12,7 +12,7 @@ import { BoardStageStore } from './stage.ts'
 import { BoardTaskStore } from './tasks.ts'
 import type { AddMemberInput, BoardOptions, BoardReadView } from './types.ts'
 import { BoardWriterLease } from './writer-lock.ts'
-import { executeAppendPost } from './posting.ts'
+import { executeAppendPost, isUncommittedAssignBrief } from './posting.ts'
 import type {
   DecoratedBoardMessage,
   MemberLifecycleTransition,
@@ -22,16 +22,16 @@ import type {
 } from '@shared'
 
 export interface MountedBoardParts {
-  readonly workspaceRoot: string
-  readonly writerLease: BoardWriterLease | null
-  readonly assertWritable: () => void
-  readonly rateLimiter: BoardRateLimiter
+  readonly wsRoot: string
+  readonly lease: BoardWriterLease | null
+  readonly checkW: () => void
+  readonly lim: BoardRateLimiter
   readonly log: BoardLog
-  readonly requestIds: RequestIdIndex
+  readonly reqs: RequestIdIndex
   readonly receipts: BoardReceiptStore
   readonly roster: BoardRoster
-  readonly channelRegistry: ChannelRegistry
-  readonly stageStore: BoardStageStore
+  readonly ch: ChannelRegistry
+  readonly stage: BoardStageStore
   readonly events: BoardEventsLog
   readonly tasks: BoardTaskStore
 }
@@ -133,18 +133,18 @@ export function mountBoardParts(params: {
       getCheckpoint: () => buildMemberCheckpoint(roster, tasks.snapshot()),
       events,
     })
-    reconcileAcceptedTaskEvidence({ log, tasks, stageStore }, readOnly)
+    reconcileAcceptedTaskEvidence({ log, tasks, stage: stageStore }, readOnly)
     return {
-      workspaceRoot,
-      writerLease,
-      assertWritable,
-      rateLimiter,
+      wsRoot: workspaceRoot,
+      lease: writerLease,
+      checkW: assertWritable,
+      lim: rateLimiter,
       log,
-      requestIds,
+      reqs: requestIds,
       receipts,
       roster,
-      channelRegistry,
-      stageStore,
+      ch: channelRegistry,
+      stage: stageStore,
       events,
       tasks,
     }
@@ -155,12 +155,12 @@ export function mountBoardParts(params: {
 }
 
 export function reconcileAcceptedTaskEvidence(
-  parts: Pick<MountedBoardParts, 'log' | 'tasks' | 'stageStore'>,
+  parts: Pick<MountedBoardParts, 'log' | 'tasks' | 'stage'>,
   readOnly: boolean,
 ): void {
   const postSeqs = new Set(parts.log.posts().map((p) => p.seq))
   const staleIds = new Set<string>()
-  const snap = parts.tasks.snapshot()
+  const snap = readOnly ? parts.tasks.baseSnapshot() : parts.tasks.snapshot()
   for (const task of snap.tasks) {
     const subId = task.accepted_submission_id
     if (subId === null) continue
@@ -181,7 +181,7 @@ export function reconcileAcceptedTaskEvidence(
     for (const ref of refs) {
       if (ref.artifact_id === undefined) continue
       try {
-        if (parts.stageStore.verifyEvidence(ref)?.kind !== 'localhost') hasDurable = true
+        if (parts.stage.verifyEvidence(ref)?.kind !== 'localhost') hasDurable = true
       } catch {
         staleArtifactId = ref.artifact_id
         break
@@ -204,7 +204,7 @@ export function reconcileAcceptedTaskEvidence(
 }
 
 export function buildBoardReadView(swarmId: string, parts: MountedBoardParts): BoardReadView {
-  const { roster, log, channelRegistry } = parts
+  const { roster, log, ch } = parts
   return {
     swarmId,
     title: roster.title,
@@ -214,11 +214,12 @@ export function buildBoardReadView(swarmId: string, parts: MountedBoardParts): B
     head: log.head,
     records: log.records,
     membersMap: roster.membersMap,
-    channelsMap: channelRegistry.channelsMap,
+    channelsMap: ch.channelsMap,
     taskVersion: parts.tasks.version,
     eventHead: parts.events.eventHead,
     firstMissingSeq: parts.log.firstMissingSeq,
     getRecordedTargets: (seq) => parts.receipts.getResolvedTargets(seq),
+    isPostVisible: (post) => !isUncommittedAssignBrief(parts.tasks, post),
     ...(roster.monitorMode !== undefined ? { monitorMode: roster.monitorMode } : {}),
     ...(roster.monitorThresholdMs !== undefined
       ? { monitorThresholdMs: roster.monitorThresholdMs }
@@ -295,16 +296,47 @@ export function buildPostExecutionDeps(
 ) {
   return {
     log: parts.log,
-    requestIds: parts.requestIds,
+    requestIds: parts.reqs,
     receipts: parts.receipts,
-    rateLimiter: parts.rateLimiter,
+    rateLimiter: parts.lim,
     membersMap: parts.roster.membersMap,
-    channelsMap: parts.channelRegistry.channelsMap,
+    channelsMap: parts.ch.channelsMap,
     tasks: parts.tasks,
-    homeChannelOf: (member: SwarmMemberRecord) => parts.channelRegistry.homeChannelOf(member),
+    events: parts.events,
+    homeChannelOf: (member: SwarmMemberRecord) => parts.ch.homeChannelOf(member),
     isFinished: () => parts.roster.finished,
     readView: () => buildBoardReadView(swarmId, parts),
     onPost,
+  }
+}
+
+export function setBoardFinishedWithEvent(
+  parts: MountedBoardParts,
+  swarmId: string,
+  finished: boolean,
+  doneSeq: number | undefined,
+  bumpEpoch: () => void,
+): void {
+  parts.checkW()
+  const prev = parts.roster.finished
+  parts.roster.setFinished(finished)
+  if (prev === finished) return
+  bumpEpoch()
+  try {
+    recordLifecycleEvent(
+      parts,
+      'coordinator',
+      finished ? 'swarm_finished' : 'swarm_reopened',
+      swarmId,
+      { finished, ...(doneSeq !== undefined ? { done_seq: doneSeq } : {}) },
+    )
+  } catch (error) {
+    try {
+      parts.roster.setFinished(prev)
+    } catch {
+      throw error
+    }
+    throw error
   }
 }
 

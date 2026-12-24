@@ -11,10 +11,16 @@ import {
   buildPostExecutionDeps,
   mountBoardParts,
   reconcileAcceptedTaskEvidence,
-  recordLifecycleEvent,
+  setBoardFinishedWithEvent,
   type MountedBoardParts,
 } from './mount.ts'
-import { findRoundStartSeq, flushPendingPostBroadcast, lookupDuplicatePost } from './posting.ts'
+import {
+  findCurrentRoundStartSeq,
+  flushPendingPostBroadcast,
+  hasFinishedDoneSeq,
+  isUncommittedAssignBrief,
+  lookupDuplicatePost,
+} from './posting.ts'
 import * as queries from './queries.ts'
 import type { BoardLogDiagnostics } from './log.ts'
 import type { MountRecoveryReport } from './recovery.ts'
@@ -34,11 +40,11 @@ export class Board {
   readonly stageFile: string
 
   private readonly emitter = new EventEmitter()
-  private readonly mountKey: string
-  private readonly parts: MountedBoardParts
-  private readOnlyFlag: boolean
-  private closedFlag = false
-  private roundEpochValue = 0
+  private readonly key: string
+  private readonly p: MountedBoardParts
+  private ro: boolean
+  private closed = false
+  private epoch = 0
 
   constructor(options: T.BoardOptions) {
     this.emitter.setMaxListeners(0)
@@ -50,86 +56,86 @@ export class Board {
     this.viewFile = join(this.dir, 'swarm_view', 'view.json')
     this.stageFile = join(this.dir, 'stage.json')
     const readOnly = options.readOnly === true
-    this.readOnlyFlag = readOnly
-    this.mountKey = canonicalizePath(this.dir)
-    this.parts = mountBoardParts({
+    this.ro = readOnly
+    this.key = canonicalizePath(this.dir)
+    this.p = mountBoardParts({
       dir: this.dir,
       swarmId: this.swarmId,
       options,
       readOnly,
-      isClosed: () => this.closedFlag,
+      isClosed: () => this.closed,
       emitChange: () => this.emitter.emit('change'),
       emitStage: (snapshot) => this.emitter.emit('stage', snapshot),
     })
-    this.workspaceRoot = this.parts.workspaceRoot
-    if (!readOnly) fsStore.registerMountedBoard(this.mountKey, this)
+    this.workspaceRoot = this.p.wsRoot
+    if (!readOnly) fsStore.registerMountedBoard(this.key, this)
   }
 
   get messages(): readonly S.BoardRecord[] {
-    return this.parts.log.records
+    return this.p.log.records
   }
   get head(): number {
-    return this.parts.log.head
+    return this.p.log.head
   }
   get reservedFloor(): number {
-    return this.parts.log.reservedFloor
+    return this.p.log.reservedFloor
   }
   get logDiagnostics(): BoardLogDiagnostics {
-    return this.parts.log.diagnostics()
+    return this.p.log.diagnostics()
   }
   get title(): string {
-    return this.parts.roster.title
+    return this.p.roster.title
   }
   get finished(): boolean {
-    return this.parts.roster.finished
+    return this.p.roster.finished
   }
   get isClosed(): boolean {
-    return this.closedFlag
+    return this.closed
   }
   get roundEpoch(): number {
-    return this.roundEpochValue
+    return this.epoch
   }
   assertWritable(): void {
-    this.parts.assertWritable()
+    this.p.checkW()
   }
   get promptSuggestion(): S.SwarmPromptSuggestionView | null {
-    return this.parts.roster.promptSuggestion
+    return this.p.roster.promptSuggestion
   }
   get monitorMode(): S.SwarmMonitorMode | undefined {
-    return this.parts.roster.monitorMode
+    return this.p.roster.monitorMode
   }
   get monitorModeExplicit(): boolean {
-    return this.parts.roster.monitorModeExplicit
+    return this.p.roster.monitorModeExplicit
   }
   get monitorThresholdMs(): number | undefined {
-    return this.parts.roster.monitorThresholdMs
+    return this.p.roster.monitorThresholdMs
   }
   get stallAlert(): S.SwarmStallAlert | null {
-    return this.parts.roster.stallAlert
+    return this.p.roster.stallAlert
   }
   get monitorStatusNote(): string | null {
-    return this.parts.roster.monitorStatusNote
+    return this.p.roster.monitorStatusNote
   }
   setMonitorConfig(mode: S.SwarmMonitorMode, thresholdMs?: number): void {
-    this.parts.roster.setMonitorConfig(mode, thresholdMs)
+    this.p.roster.setMonitorConfig(mode, thresholdMs)
   }
   setStallAlert(alert: S.SwarmStallAlert | null): void {
-    this.parts.roster.setStallAlert(alert)
+    this.p.roster.setStallAlert(alert)
   }
   setMonitorStatusNote(note: string | null): void {
-    this.parts.roster.setMonitorStatusNote(note)
+    this.p.roster.setMonitorStatusNote(note)
   }
   get mountRecovery(): MountRecoveryReport {
-    return this.parts.roster.mountRecovery
+    return this.p.roster.mountRecovery
   }
   get events() {
-    return this.parts.events
+    return this.p.events
   }
   get tasks() {
-    return this.parts.tasks
+    return this.p.tasks
   }
   tasksSnapshot(): S.TaskBoardSnapshot {
-    return this.parts.tasks.snapshot()
+    return this.p.tasks.snapshot()
   }
 
   private on<A extends unknown[]>(event: string, fn: (...args: A) => void): () => void {
@@ -149,129 +155,125 @@ export class Board {
     return this.on('close', fn)
   }
   setTitle(title: string): void {
-    this.parts.roster.setTitle(title)
+    this.p.roster.setTitle(title)
   }
-  setFinished(finished = true): void {
-    this.parts.assertWritable()
-    const prev = this.parts.roster.finished
-    if (prev !== finished) {
-      this.roundEpochValue += 1
-      this.parts.log.pendingBroadcasts.clear()
-    }
-    this.parts.roster.setFinished(finished)
-    if (prev !== finished) {
-      recordLifecycleEvent(
-        this.parts,
-        'coordinator',
-        finished ? 'swarm_finished' : 'swarm_reopened',
-        this.swarmId,
-        { finished },
-      )
-    }
+  setFinished(finished = true, doneSeq?: number): void {
+    setBoardFinishedWithEvent(this.p, this.swarmId, finished, doneSeq, () => {
+      this.epoch += 1
+    })
   }
   setPromptSuggestion(s: S.SwarmPromptSuggestionView | null): void {
-    this.parts.roster.setPromptSuggestion(s)
+    this.p.roster.setPromptSuggestion(s)
   }
   coordinator() {
     return this.member('coordinator')
   }
   member(name: string) {
-    return this.parts.roster.member(name)
+    return this.p.roster.member(name)
   }
   allMembers() {
-    return this.parts.roster.allMembers()
+    return this.p.roster.allMembers()
   }
   memberNames() {
-    return this.parts.roster.memberNames()
+    return this.p.roster.memberNames()
   }
   workers(options: { readonly includeKilled?: boolean; readonly includeRetired?: boolean } = {}) {
-    return this.parts.roster.workers(options)
+    return this.p.roster.workers(options)
   }
   liveWorkers() {
-    return this.parts.roster.liveWorkers()
+    return this.p.roster.liveWorkers()
   }
   liveWorkerCount() {
-    return this.parts.roster.liveWorkerCount()
+    return this.p.roster.liveWorkerCount()
   }
   homeChannelOf(memberOrName: S.SwarmMemberRecord | string) {
-    return this.parts.channelRegistry.homeChannelOf(memberOrName)
+    return this.p.ch.homeChannelOf(memberOrName)
   }
   addMember(input: T.AddMemberInput) {
-    return addBoardMemberWithEvent(this.parts, input)
+    return addBoardMemberWithEvent(this.p, input)
   }
   removePendingMember(name: string) {
-    this.parts.roster.removePendingMember(name)
+    this.p.roster.removePendingMember(name)
   }
   transitionMember(name: string, transition: S.MemberLifecycleTransition) {
-    return applyBoardTransition(this.parts, name, transition)
+    return applyBoardTransition(this.p, name, transition)
   }
   transitionMemberDetailed(name: string, transition: S.MemberLifecycleTransition) {
-    return this.parts.roster.transitionMember(name, transition)
+    return this.p.roster.transitionMember(name, transition)
   }
   updateMemberMetadata(
     name: string,
     patch: T.MemberMetadataPatch,
     options: { readonly persist?: boolean } = {},
   ) {
-    return this.parts.roster.updateMemberMetadata(name, patch, options)
+    return this.p.roster.updateMemberMetadata(name, patch, options)
   }
   markRead(name: string, seq: number) {
-    this.parts.roster.markRead(name, seq)
+    this.p.roster.markRead(name, seq)
   }
   markSeen(name: string, seq: number) {
-    this.parts.roster.markSeen(name, seq)
+    this.p.roster.markSeen(name, seq)
   }
   markParkBlocked(name: string, seq: number) {
-    this.parts.roster.markParkBlocked(name, seq)
+    this.p.roster.markParkBlocked(name, seq)
   }
 
   validatePost(input: T.ValidatePostInput): T.ValidatedPostOutput {
     return validatePostPreflight(
-      this.parts.roster.membersMap,
-      this.parts.channelRegistry.channelsMap,
+      this.p.roster.membersMap,
+      this.p.ch.channelsMap,
       (member) => this.homeChannelOf(member),
       input,
     )
   }
 
   posts(): readonly S.BoardPostRecord[] {
-    return this.parts.log.posts()
+    return this.p.log.posts()
+  }
+  visiblePosts(): readonly S.BoardPostRecord[] {
+    return this.p.log.posts().filter((p) => !isUncommittedAssignBrief(this.p.tasks, p))
+  }
+  rawPostBySeq(seq: number): S.BoardPostRecord | undefined {
+    return this.p.log.posts().find((p) => p.seq === seq)
   }
   decorateMessage(msg: S.BoardPostRecord): S.DecoratedBoardMessage {
     return queries.decorateBoardMessage(this.readView(), msg)
   }
   currentRoundStartSeq(): number {
-    return findRoundStartSeq(this.parts.log.records)
+    return findCurrentRoundStartSeq(this.p.log.records, this.p.events)
+  }
+  hasFinishedPostSeq(seq: number): boolean {
+    return hasFinishedDoneSeq(this.p.events, seq)
+  }
+  private postDeps() {
+    return buildPostExecutionDeps(this.swarmId, this.p, this.emitPost)
   }
   lookupRequestId(input: T.LookupRequestInput) {
-    return lookupDuplicatePost(
-      buildPostExecutionDeps(this.swarmId, this.parts, this.emitPost),
-      input,
-    )
+    return lookupDuplicatePost(this.postDeps(), input)
   }
   flushPendingBroadcast(seq: number) {
-    flushPendingPostBroadcast(buildPostExecutionDeps(this.swarmId, this.parts, this.emitPost), seq)
+    flushPendingPostBroadcast(this.postDeps(), seq)
   }
   refreshReadOnlyAcceptance() {
-    if (this.readOnlyFlag) reconcileAcceptedTaskEvidence(this.parts, true)
+    if (this.ro) reconcileAcceptedTaskEvidence(this.p, true)
   }
   recordDeliveryOutcome(input: T.RecordDeliveryInput) {
-    this.parts.receipts.recordOutcome({
+    this.p.receipts.recordOutcome({
       ...input,
       roundStartSeq: input.roundStartSeq ?? this.currentRoundStartSeq(),
     })
   }
   deliveryDetail(seq: number) {
-    return this.parts.receipts.getDetail(seq, this.parts.roster.membersMap)
+    return this.p.receipts.getDetail(seq, this.p.roster.membersMap)
   }
   deliveryDetails(seqs: readonly number[]): Readonly<Record<string, S.PostDeliveryDetail>> {
     return Object.fromEntries(seqs.map((s) => [String(s), this.deliveryDetail(s)]))
   }
   recordPostWarnings(seq: number, warnings: readonly string[]) {
-    this.parts.receipts.appendWarnings(seq, warnings)
+    this.p.receipts.appendWarnings(seq, warnings)
   }
   append(input: T.AppendPostInput) {
-    return appendBoardPostWithParts(this.swarmId, this.parts, input, this.emitPost)
+    return appendBoardPostWithParts(this.swarmId, this.p, input, this.emitPost)
   }
   postSystem(text: string, channel = 'main') {
     return this.append({ agent: 'system', text, channel, system: true })
@@ -294,15 +296,15 @@ export class Board {
       this.readView(),
       memberName,
       options,
-      (name, seq) => this.parts.roster.markReadAndSeen(name, seq),
-      this.parts.receipts,
+      (name, seq) => this.p.roster.markReadAndSeen(name, seq),
+      this.p.receipts,
     )
   }
   lastPostOf(name: string) {
-    return this.parts.log.lastPostOf(name)
+    return this.p.log.lastPostOf(name)
   }
   hasPostSeq(seq: number) {
-    return this.parts.log.posts().some((post) => post.seq === seq)
+    return this.p.log.posts().some((post) => post.seq === seq)
   }
   status() {
     return snapshots.buildStatusSnapshot(this.readView())
@@ -314,22 +316,22 @@ export class Board {
     return snapshots.formatBoardMonitorStatus(this.readView(), status, options.channels !== false)
   }
   getChannel(name: string) {
-    return this.parts.channelRegistry.getChannel(name)
+    return this.p.ch.getChannel(name)
   }
   createChannel(input: T.ChannelCreateInput) {
-    return this.parts.channelRegistry.createChannel(input)
+    return this.p.ch.createChannel(input)
   }
   archiveChannel(input: T.ChannelArchiveInput) {
-    return this.parts.channelRegistry.archiveChannel(input)
+    return this.p.ch.archiveChannel(input)
   }
   subscribe(input: T.ChannelSubscriptionInput) {
-    return this.parts.channelRegistry.subscribe(input)
+    return this.p.ch.subscribe(input)
   }
   unsubscribe(input: T.ChannelSubscriptionInput) {
-    return this.parts.channelRegistry.unsubscribe(input)
+    return this.p.ch.unsubscribe(input)
   }
   listChannels() {
-    return this.parts.channelRegistry.listChannels()
+    return this.p.ch.listChannels()
   }
   graph() {
     return snapshots.buildGraphSnapshot(this.readView())
@@ -347,35 +349,35 @@ export class Board {
     snapshots.writeOverviewViewToDisk(this.viewFile, view)
   }
   stageArtifact(id: string) {
-    return this.parts.stageStore.artifact(id)
+    return this.p.stage.artifact(id)
   }
   verifyStageEvidence(ref: S.TaskEvidenceRef) {
-    return this.parts.stageStore.verifyEvidence(ref)
+    return this.p.stage.verifyEvidence(ref)
   }
   stageArtifactFingerprint(id: string) {
-    return this.parts.stageStore.artifactFingerprint(id)
+    return this.p.stage.artifactFingerprint(id)
   }
   stageSnapshot() {
-    return this.parts.stageStore.snapshot()
+    return this.p.stage.snapshot()
   }
   upsertStageArtifact(input: UpsertStageArtifactInput) {
-    return this.parts.stageStore.upsert(input)
+    return this.p.stage.upsert(input)
   }
   refreshStageReleaseState() {
-    return this.parts.stageStore.refreshReleaseState()
+    return this.p.stage.refreshReleaseState()
   }
   handleStageTargetMissing(dedupeKey: string) {
-    return this.parts.stageStore.handleTargetMissing(dedupeKey)
+    return this.p.stage.handleTargetMissing(dedupeKey)
   }
   promoteStageArtifactExplicit(dedupeKey: string) {
-    return this.parts.stageStore.promoteExplicit(dedupeKey)
+    return this.p.stage.promoteExplicit(dedupeKey)
   }
 
   close(): void {
-    this.closedFlag = true
-    this.roundEpochValue += 1
-    fsStore.releaseMountedBoard(this.mountKey, this)
-    this.parts.writerLease?.release()
+    this.closed = true
+    this.epoch += 1
+    fsStore.releaseMountedBoard(this.key, this)
+    this.p.lease?.release()
     this.emitter.emit('close')
     this.emitter.removeAllListeners()
   }
@@ -385,6 +387,6 @@ export class Board {
     this.emitter.emit('change')
   }
   private readView(): T.BoardReadView {
-    return buildBoardReadView(this.swarmId, this.parts)
+    return buildBoardReadView(this.swarmId, this.p)
   }
 }

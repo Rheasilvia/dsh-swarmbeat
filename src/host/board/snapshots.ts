@@ -9,7 +9,6 @@ import {
   type BoardPostRecord,
   type DecoratedBoardMessage,
   type SwarmGraphSnapshot,
-  type SwarmLatestPostSummary,
   type SwarmMemberView,
   type SwarmOverviewView,
   type SwarmProjectionSnapshot,
@@ -212,42 +211,46 @@ export function buildBoardSnapshot(state: BoardReadView): BoardSnapshot {
 }
 
 export function buildProjectionSummary(state: BoardReadView): SwarmProjectionSnapshot {
-  const st = buildStatusSnapshot(state)
+  const allMembers = [...state.membersMap.values()]
   const allPosts = postsFromMessages(state.records)
-  const latest = allPosts[allPosts.length - 1]
-  const latestPost: SwarmLatestPostSummary | null =
-    latest !== undefined
-      ? {
-          seq: latest.seq,
-          agent: latest.agent,
-          channel: latest.channel ?? 'main',
-          time: latest.time,
-          preview: summarizePostText(latest.text),
-        }
-      : null
-  const roundStartSeq = findRoundStartSeq(state.records)
+  const visible = allPosts.filter((p) => state.isPostVisible?.(p) !== false)
+  const latest = visible[visible.length - 1]
   const decoratedCache = new Map<number, DecoratedBoardMessage>()
-  const projectionMembers = [...state.membersMap.values()].map((m) =>
-    buildMemberView(state, m, allPosts, decoratedCache),
+  const members = allMembers.map((m) => buildMemberView(state, m, visible, decoratedCache))
+  const live = members.filter((m) => !m.killed)
+  const roundStartSeq = findRoundStartSeq(state.records)
+  const hasLiveMonitor = allMembers.some(
+    (m) => !m.killed && m.retired !== true && isMonitorMember(m),
   )
-  const hasLiveMonitor = [...state.membersMap.values()].some(
-    (member) => !member.killed && member.retired !== true && isMonitorMember(member),
-  )
-  const effectiveMonitorMode = state.monitorMode ?? (hasLiveMonitor ? 'active' : 'passive')
   return {
     swarmId: state.swarmId,
     title: state.title,
     head: state.head,
     ...(roundStartSeq > 0 ? { round_start_seq: roundStartSeq } : {}),
     finished: state.finished,
-    counts: st.counts,
-    members: projectionMembers,
+    counts: {
+      members: allMembers.length,
+      live: live.length,
+      waiting: live.filter((r) => r.state === 'waiting').length,
+      working: live.filter((r) => r.state === 'working').length,
+      killed: allMembers.length - live.length,
+    },
+    members,
     channels: listChannelInfos(state.channelsMap, state.membersMap),
-    latest_post: latestPost,
+    latest_post:
+      latest !== undefined
+        ? {
+            seq: latest.seq,
+            agent: latest.agent,
+            channel: latest.channel ?? 'main',
+            time: latest.time,
+            preview: summarizePostText(latest.text),
+          }
+        : null,
     ...(state.promptSuggestion !== null ? { prompt_suggestion: state.promptSuggestion } : {}),
     ...(state.taskVersion !== undefined ? { task_version: state.taskVersion } : {}),
     ...(state.eventHead !== undefined ? { event_head: state.eventHead } : {}),
-    monitor_mode: effectiveMonitorMode,
+    monitor_mode: state.monitorMode ?? (hasLiveMonitor ? 'active' : 'passive'),
     monitor_threshold_ms: state.monitorThresholdMs ?? 1_200_000,
     ...(state.stallAlert !== undefined ? { stall_alert: state.stallAlert } : {}),
     ...(state.monitorStatusNote !== undefined

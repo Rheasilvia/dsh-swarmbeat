@@ -51,6 +51,10 @@ function isProcessAlive(pid: number): boolean {
   }
 }
 
+function lockErr(code: 'board_locked' | 'unreadable_file', msg: string): never {
+  throw new BoardStorageError(code, 'lock', msg)
+}
+
 function readExistingLock(
   lockPath: string,
 ): { readonly raw: string; readonly payload: LockPayload | null } | null {
@@ -59,7 +63,7 @@ function readExistingLock(
     return { raw, payload: parseLockPayload(raw) }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
-    throw new BoardStorageError('unreadable_file', 'lock', 'Cannot read board writer lock file.')
+    lockErr('unreadable_file', 'Cannot read board writer lock file.')
   }
 }
 
@@ -87,9 +91,8 @@ export class BoardWriterLease {
   static acquire(dir: string): BoardWriterLease {
     const canonicalDir = canonicalizePath(dir)
     if (ACTIVE_WRITABLE_OWNERS.has(canonicalDir)) {
-      throw new BoardStorageError(
+      lockErr(
         'board_locked',
-        'lock',
         'Board is already locked by an active writable instance in this process.',
       )
     }
@@ -112,11 +115,7 @@ export class BoardWriterLease {
         return lease
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
-          throw new BoardStorageError(
-            'unreadable_file',
-            'lock',
-            'Cannot acquire board writer lock file.',
-          )
+          lockErr('unreadable_file', 'Cannot acquire board writer lock file.')
         }
         const existing = readExistingLock(lockPath)
         if (existing === null) continue
@@ -124,11 +123,7 @@ export class BoardWriterLease {
         const sameHost = lockHost === undefined || lockHost === LOCAL_HOSTNAME
         const alive = existing.payload === null || !sameHost || isProcessAlive(existing.payload.pid)
         if (alive) {
-          throw new BoardStorageError(
-            'board_locked',
-            'lock',
-            'Board is currently locked by another active writable process.',
-          )
+          lockErr('board_locked', 'Board is currently locked by another active writable process.')
         }
         const recheck = readExistingLock(lockPath)
         if (recheck !== null && recheck.raw === existing.raw) {
@@ -136,35 +131,21 @@ export class BoardWriterLease {
             unlinkSync(lockPath)
           } catch (unlinkError) {
             if ((unlinkError as NodeJS.ErrnoException).code !== 'ENOENT') {
-              throw new BoardStorageError(
-                'board_locked',
-                'lock',
-                'Failed to clear stale board writer lock.',
-              )
+              lockErr('board_locked', 'Failed to clear stale board writer lock.')
             }
           }
         }
       }
     }
 
-    throw new BoardStorageError(
-      'board_locked',
-      'lock',
-      'Board is currently locked by another active writable instance.',
-    )
+    lockErr('board_locked', 'Board is currently locked by another active writable instance.')
   }
 
   assertHeld(): void {
-    if (this.released) {
-      throw new BoardStorageError(
-        'board_locked',
-        'lock',
-        'Board writer lease has already been released.',
-      )
-    }
+    if (this.released) lockErr('board_locked', 'Board writer lease has already been released.')
     const existing = readExistingLock(this.lockPath)
     if (existing?.payload?.ownerId !== this.ownerId) {
-      throw new BoardStorageError('board_locked', 'lock', 'Board writer lease ownership was lost.')
+      lockErr('board_locked', 'Board writer lease ownership was lost.')
     }
   }
 

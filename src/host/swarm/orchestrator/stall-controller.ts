@@ -87,17 +87,17 @@ export interface StallControllerDeps {
 
 export class StallController {
   private readonly deps: StallControllerDeps
-  private generation = 0
-  private passiveTimer: ReturnType<typeof setInterval> | null = null
-  private passiveIntervalMs = 0
-  private idleSinceMs: number | null = null
+  private gen = 0
+  private timer: ReturnType<typeof setInterval> | null = null
+  private pollMs = 0
+  private idleAt: number | null = null
 
   constructor(deps: StallControllerDeps) {
     this.deps = deps
   }
 
   currentGeneration(): number {
-    return this.generation
+    return this.gen
   }
 
   effectiveMode(): SwarmMonitorMode {
@@ -108,7 +108,7 @@ export class StallController {
     return this.deps.board.monitorThresholdMs ?? DEFAULT_PASSIVE_STALL_THRESHOLD_MS
   }
 
-  buildActiveStatusNote(): string | null {
+  activeNote(): string | null {
     if (this.effectiveMode() !== 'active') return null
     const executor = resolveActiveMonitorExecutor(this.deps.board)
     if (executor === null) {
@@ -124,17 +124,17 @@ export class StallController {
 
   syncRuntimeState(): void {
     const mode = this.effectiveMode()
-    const note = this.buildActiveStatusNote()
+    const note = this.activeNote()
     this.deps.board.setMonitorStatusNote(note)
     if (this.deps.isClosed() || this.deps.board.finished) {
-      this.stopPassiveTimer()
+      this.stopTimer()
       this.deps.stopActiveTimers()
       return
     }
     if (mode === 'off') {
-      this.stopPassiveTimer()
+      this.stopTimer()
       this.deps.stopActiveTimers()
-      this.idleSinceMs = null
+      this.idleAt = null
       this.deps.board.setStallAlert(null)
       return
     }
@@ -143,16 +143,16 @@ export class StallController {
       this.startPassiveTimer()
       return
     }
-    this.stopPassiveTimer()
-    this.idleSinceMs = null
+    this.stopTimer()
+    this.idleAt = null
     this.deps.board.setStallAlert(null)
     const executor = resolveActiveMonitorExecutor(this.deps.board)
     this.deps.syncActiveTimer(executor?.name ?? null)
   }
 
-  bumpGeneration(): number {
-    this.generation += 1
-    return this.generation
+  bumpGen(): number {
+    this.gen += 1
+    return this.gen
   }
 
   setMode(
@@ -165,15 +165,15 @@ export class StallController {
     readonly stall_alert: SwarmStallAlert | null
     readonly note: string
   } {
-    this.bumpGeneration()
-    this.idleSinceMs = null
+    this.bumpGen()
+    this.idleAt = null
     this.deps.board.setMonitorConfig(mode, thresholdMs)
     if (mode !== 'passive') {
       this.deps.board.setStallAlert(null)
     }
     this.syncRuntimeState()
     const executor = mode === 'active' ? resolveActiveMonitorExecutor(this.deps.board) : null
-    const statusNote = this.buildActiveStatusNote()
+    const statusNote = this.activeNote()
     const note =
       mode === 'off'
         ? 'Monitor disabled. Pending ticks and passive alerts were cleared without killing any member.'
@@ -191,22 +191,22 @@ export class StallController {
   }
 
   recordProgress(): void {
-    this.idleSinceMs = null
+    this.idleAt = null
     if (this.deps.board.stallAlert !== null) {
       this.deps.board.setStallAlert(null)
     }
   }
 
   onFinishOrClose(): void {
-    this.bumpGeneration()
-    this.idleSinceMs = null
-    this.stopPassiveTimer()
+    this.bumpGen()
+    this.idleAt = null
+    this.stopTimer()
     this.deps.stopActiveTimers()
   }
 
   prepareReopen(): void {
-    this.bumpGeneration()
-    this.idleSinceMs = null
+    this.bumpGen()
+    this.idleAt = null
     this.deps.board.setStallAlert(null)
   }
 
@@ -292,17 +292,17 @@ export class StallController {
     }
     const board = this.deps.board
     if (!this.isPassiveStallEligible()) {
-      this.idleSinceMs = null
+      this.idleAt = null
       if (board.stallAlert !== null) {
         board.setStallAlert(null)
       }
       return
     }
     const now = Date.now()
-    if (this.idleSinceMs === null) {
-      this.idleSinceMs = now
+    if (this.idleAt === null) {
+      this.idleAt = now
     }
-    const elapsed = now - this.idleSinceMs
+    const elapsed = now - this.idleAt
     const threshold = this.thresholdMs()
     const incidentKey = buildIncidentKey(board)
     if (board.stallAlert?.incident_key === incidentKey) {
@@ -311,7 +311,7 @@ export class StallController {
     if (elapsed < threshold) return
     const alert: SwarmStallAlert = {
       incident_key: incidentKey,
-      since_iso: new Date(this.idleSinceMs).toISOString(),
+      since_iso: new Date(this.idleAt).toISOString(),
       board_seq: board.head,
       reason: `All active members have waited for ${String(Math.round(elapsed / 60_000))}m with unfinished work.`,
       idle_ms: elapsed,
@@ -351,20 +351,20 @@ export class StallController {
       MAX_PASSIVE_CHECK_INTERVAL_MS,
       Math.max(MIN_PASSIVE_CHECK_INTERVAL_MS, Math.floor(threshold / 2)),
     )
-    if (this.passiveTimer !== null && this.passiveIntervalMs === desiredInterval) return
-    this.stopPassiveTimer()
-    this.passiveIntervalMs = desiredInterval
-    this.passiveTimer = setInterval(() => {
+    if (this.timer !== null && this.pollMs === desiredInterval) return
+    this.stopTimer()
+    this.pollMs = desiredInterval
+    this.timer = setInterval(() => {
       this.evaluatePassiveNow()
     }, desiredInterval)
-    if (typeof this.passiveTimer.unref === 'function') this.passiveTimer.unref()
+    if (typeof this.timer.unref === 'function') this.timer.unref()
   }
 
-  private stopPassiveTimer(): void {
-    if (this.passiveTimer !== null) {
-      clearInterval(this.passiveTimer)
-      this.passiveTimer = null
+  private stopTimer(): void {
+    if (this.timer !== null) {
+      clearInterval(this.timer)
+      this.timer = null
     }
-    this.passiveIntervalMs = 0
+    this.pollMs = 0
   }
 }

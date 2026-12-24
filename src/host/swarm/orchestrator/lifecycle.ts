@@ -84,9 +84,9 @@ export interface SwarmLifecycleDeps {
 export class SwarmLifecycle {
   private readonly deps: SwarmLifecycleDeps
   private readonly variant: SwarmPromptVariant
-  private finishPending = false
-  private finishInFlight: Promise<void> | null = null
-  private reopenInFlight: Promise<SwarmMemberRecord> | null = null
+  private finishing = false
+  private finishP: Promise<void> | null = null
+  private reopenP: Promise<SwarmMemberRecord> | null = null
 
   constructor(deps: SwarmLifecycleDeps) {
     this.deps = deps
@@ -150,7 +150,7 @@ export class SwarmLifecycle {
   }
 
   isFinishing(): boolean {
-    return this.finishPending || this.finishInFlight !== null
+    return this.finishing || this.finishP !== null
   }
 
   isClosingOrFinished(): boolean {
@@ -175,40 +175,38 @@ export class SwarmLifecycle {
         'Delegate this round to a task worker before closing. Add a worker or mention an existing owner and wait for results.',
       )
     }
-    this.finishPending = true
+    this.finishing = true
     let settled: Promise<void> | null = null
     const finishTask = finishRound(this.deps, coordinator, options.postMessage).finally(() => {
-      this.finishPending = false
-      if (settled !== null && this.finishInFlight === settled) {
-        this.finishInFlight = null
+      this.finishing = false
+      if (settled !== null && this.finishP === settled) {
+        this.finishP = null
       }
     })
     settled = finishTask.then(
       () => undefined,
       () => undefined,
     )
-    this.finishInFlight = settled
+    this.finishP = settled
     return finishTask
   }
 
   reopenSwarm(options: { readonly model?: string } = {}): Promise<SwarmMemberRecord> {
-    if (this.reopenInFlight !== null) {
-      return this.reopenInFlight
+    if (this.reopenP !== null) {
+      return this.reopenP
     }
-    const reopenTask = this.executeReopenSwarm(options).finally(() => {
-      if (this.reopenInFlight === reopenTask) {
-        this.reopenInFlight = null
+    const reopenTask = this.doReopen(options).finally(() => {
+      if (this.reopenP === reopenTask) {
+        this.reopenP = null
       }
     })
-    this.reopenInFlight = reopenTask
+    this.reopenP = reopenTask
     return reopenTask
   }
 
-  private async executeReopenSwarm(
-    options: { readonly model?: string } = {},
-  ): Promise<SwarmMemberRecord> {
-    while (this.finishInFlight !== null) {
-      await this.finishInFlight.catch(() => undefined)
+  private async doReopen(options: { readonly model?: string } = {}): Promise<SwarmMemberRecord> {
+    while (this.finishP !== null) {
+      await this.finishP.catch(() => undefined)
     }
     if (this.deps.isClosed()) {
       throw new Error('the swarm is already closed')

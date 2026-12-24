@@ -8,6 +8,7 @@ import {
   type SwarmMemberRecord,
 } from '@shared'
 import { BoardStorageError } from './diagnostics.ts'
+import type { BoardEventsLog } from './events-log.ts'
 import { computePostIntentHash, validateRequestId, type RequestIdIndex } from './idempotency.ts'
 import type { BoardLog } from './log.ts'
 import type { BoardRateLimiter } from './rate-limiter.ts'
@@ -31,35 +32,109 @@ export interface PostExecutionDeps {
   readonly membersMap: ReadonlyMap<string, MutableMemberRecord>
   readonly channelsMap: ReadonlyMap<string, InternalChannelState>
   readonly tasks?: BoardTaskStore
+  readonly events?: BoardEventsLog
   readonly homeChannelOf: (member: SwarmMemberRecord) => string
   readonly isFinished: () => boolean
   readonly readView: () => BoardReadView
   readonly onPost: (message: DecoratedBoardMessage) => void
 }
 
+export function isUncommittedAssignBrief(
+  tasks: BoardTaskStore | undefined,
+  record: BoardPostRecord,
+): boolean {
+  return (
+    record.assign_ver !== undefined &&
+    record.task_id !== undefined &&
+    tasks !== undefined &&
+    !tasks.isCommittedAssignBrief(record.task_id, record.seq)
+  )
+}
+
+export function findCurrentRoundStartSeq(
+  records: readonly BoardRecord[],
+  events?: BoardEventsLog,
+): number {
+  let seq = findRoundStartSeq(records)
+  if (events !== undefined) {
+    const all = events.all()
+    for (let i = all.length - 1; i >= 0; i -= 1) {
+      const ev = all[i]
+      if (ev?.type === 'swarm_reopened' && ev.board_seq > seq) {
+        seq = ev.board_seq
+        break
+      }
+    }
+  }
+  return seq
+}
+
+export function hasFinishedDoneSeq(events: BoardEventsLog, seq: number): boolean {
+  return events
+    .all()
+    .some(
+      (ev) => ev.type === 'swarm_finished' && (ev.data['done_seq'] === seq || ev.board_seq === seq),
+    )
+}
+
+function initTargets(
+  deps: Pick<PostExecutionDeps, 'receipts' | 'membersMap' | 'channelsMap' | 'isFinished'>,
+  roundStartSeq: number,
+  rec: BoardPostRecord,
+  msg: DecoratedBoardMessage,
+  warnings: readonly string[],
+): void {
+  recordInitialPostTargets(
+    deps.receipts,
+    deps.membersMap,
+    deps.channelsMap,
+    deps.isFinished(),
+    roundStartSeq,
+    rec,
+    msg,
+    warnings,
+  )
+}
+
 export function flushPendingPostBroadcast(
-  deps: Pick<PostExecutionDeps, 'log' | 'isFinished' | 'readView' | 'onPost'>,
+  deps: Pick<
+    PostExecutionDeps,
+    | 'log'
+    | 'receipts'
+    | 'membersMap'
+    | 'channelsMap'
+    | 'tasks'
+    | 'events'
+    | 'isFinished'
+    | 'readView'
+    | 'onPost'
+  >,
   seq: number,
   decorated?: DecoratedBoardMessage,
 ): void {
-  if (
-    !deps.log.pendingBroadcasts.delete(seq) ||
-    deps.isFinished() ||
-    seq < findRoundStartSeq(deps.log.records)
-  ) {
-    return
-  }
-  const rec = decorated === undefined ? deps.log.posts().find((p) => p.seq === seq) : undefined
-  const msg =
-    decorated ??
-    (rec !== undefined ? queries.decorateBoardMessage(deps.readView(), rec) : undefined)
-  if (msg !== undefined) deps.onPost(msg)
+  const roundStartSeq = findCurrentRoundStartSeq(deps.log.records, deps.events)
+  if (!deps.receipts.isPendingBroadcast(seq) || deps.isFinished() || seq < roundStartSeq) return
+  const rec = deps.log.posts().find((p) => p.seq === seq)
+  if (rec === undefined || isUncommittedAssignBrief(deps.tasks, rec)) return
+  const msg = decorated ?? queries.decorateBoardMessage(deps.readView(), rec)
+  if (!deps.receipts.hasTargetsFor(seq)) initTargets(deps, roundStartSeq, rec, msg, [])
+  deps.receipts.markBroadcastDispatched(seq, roundStartSeq)
+  deps.onPost(msg)
 }
 
 export function lookupDuplicatePost(
   deps: Pick<
     PostExecutionDeps,
-    'log' | 'requestIds' | 'receipts' | 'isFinished' | 'readView' | 'onPost'
+    | 'log'
+    | 'requestIds'
+    | 'receipts'
+    | 'membersMap'
+    | 'channelsMap'
+    | 'tasks'
+    | 'events'
+    | 'isFinished'
+    | 'readView'
+    | 'onPost'
   >,
   input: {
     readonly agent: string
@@ -78,6 +153,9 @@ export function lookupDuplicatePost(
   if (fp === null) return null
   const existing = deps.requestIds.lookup(input.agent, fp.requestId, fp.requestHash)
   if (existing === null) return null
+  if (isUncommittedAssignBrief(deps.tasks, existing.record) && input.deferBroadcast !== true) {
+    throw new Error('assignment brief not committed; retry via swarm task assign')
+  }
   const decorated = queries.decorateBoardMessage(deps.readView(), existing.record)
   if (input.deferBroadcast !== true) {
     flushPendingPostBroadcast(deps, existing.seq, decorated)
@@ -144,6 +222,7 @@ export async function executeAppendPost(
     const limitDecision = deps.rateLimiter.allow()
     if (!limitDecision.allowed) throw limitDecision.error
     input.beforeCommit?.()
+    const roundStartSeq = findCurrentRoundStartSeq(deps.log.records, deps.events)
     const record = deps.log.appendPost(
       {
         agent: prepared.agent,
@@ -153,28 +232,28 @@ export async function executeAppendPost(
         ...(input.kind != null ? { kind: input.kind } : {}),
         ...(input.task_id != null ? { task_id: input.task_id } : {}),
         ...(input.thread_id != null ? { thread_id: input.thread_id } : {}),
+        ...(input.assign_ver !== undefined ? { assign_ver: input.assign_ver } : {}),
       },
       (durableRecord) => {
         if (fp !== null) {
           deps.requestIds.record(durableRecord.agent, fp.requestId, fp.requestHash, durableRecord)
         }
-        recordInitialPostTargets(
-          deps.receipts,
-          deps.membersMap,
-          deps.channelsMap,
-          deps.isFinished(),
-          findRoundStartSeq(deps.log.records),
-          durableRecord,
-          queries.decorateBoardMessage(deps.readView(), durableRecord),
-          prepared.warnings,
-        )
-        deps.log.pendingBroadcasts.add(durableRecord.seq)
+        deps.receipts.markPendingBroadcast(durableRecord.seq, roundStartSeq)
+        if (input.assign_ver === undefined) {
+          initTargets(
+            deps,
+            roundStartSeq,
+            durableRecord,
+            queries.decorateBoardMessage(deps.readView(), durableRecord),
+            prepared.warnings,
+          )
+        }
       },
     )
     input.onCommitted?.(record)
     const decorated = queries.decorateBoardMessage(deps.readView(), record)
     if (input.deferBroadcast !== true) {
-      deps.log.pendingBroadcasts.delete(record.seq)
+      deps.receipts.markBroadcastDispatched(record.seq, roundStartSeq)
       deps.onPost(decorated)
     }
     return { seq: record.seq, message: decorated, warnings: prepared.warnings }
