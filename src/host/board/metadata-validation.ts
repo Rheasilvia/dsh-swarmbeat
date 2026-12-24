@@ -35,6 +35,8 @@ function checkOpt(
 const isStr = (v: unknown) => typeof v === 'string'
 const isBool = (v: unknown) => typeof v === 'boolean'
 const isOptNullStr = (v: unknown) => v === null || isStr(v)
+const isSeq = (n: unknown): n is number =>
+  typeof n === 'number' && Number.isSafeInteger(n) && n >= 0
 const isFinNum = (v: unknown) => typeof v === 'number' && Number.isFinite(v)
 const inSet = (set: ReadonlySet<string>) => (v: unknown) => isStr(v) && set.has(v)
 
@@ -91,6 +93,20 @@ export function validateRuntimeFileShape(raw: unknown): RuntimeStateFile | null 
   if (
     !isPlainObject(raw) ||
     !checkOpt(raw, ['finished', 'monitor_mode_explicit'], isBool) ||
+    !checkOpt(
+      raw,
+      ['lifecycle'],
+      (v) =>
+        isPlainObject(v) &&
+        isSeq(v['event_seq']) &&
+        v['event_seq'] > 0 &&
+        isSeq(v['board_seq']) &&
+        checkOpt(
+          v,
+          ['done_seq'],
+          (n) => raw['finished'] === true && isSeq(n) && n > 0 && n <= Number(v['board_seq']),
+        ),
+    ) ||
     !checkOpt(raw, ['created_at', 'swarm_id'], isStr) ||
     !checkOpt(
       raw,

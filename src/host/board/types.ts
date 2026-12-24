@@ -268,7 +268,8 @@ export interface BoardReadView {
   readonly eventHead?: number
   readonly firstMissingSeq?: number | null
   readonly getRecordedTargets?: (seq: number) => readonly string[] | null
-  readonly isPostVisible?: (post: BoardPostRecord) => boolean
+  readonly roundStartSeq?: number
+  readonly hasDeferredRead?: (seq: number, name: string) => boolean
   readonly monitorMode?: SwarmMonitorMode
   readonly monitorThresholdMs?: number
   readonly stallAlert?: SwarmStallAlert | null

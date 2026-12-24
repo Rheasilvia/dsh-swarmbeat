@@ -32,41 +32,23 @@ export interface PostExecutionDeps {
   readonly membersMap: ReadonlyMap<string, MutableMemberRecord>
   readonly channelsMap: ReadonlyMap<string, InternalChannelState>
   readonly tasks?: BoardTaskStore
-  readonly events?: BoardEventsLog
+  readonly events: BoardEventsLog
   readonly homeChannelOf: (member: SwarmMemberRecord) => string
   readonly isFinished: () => boolean
   readonly readView: () => BoardReadView
-  readonly onPost: (message: DecoratedBoardMessage) => void
-}
-
-export function isUncommittedAssignBrief(
-  tasks: BoardTaskStore | undefined,
-  record: BoardPostRecord,
-): boolean {
-  return (
-    record.assign_ver !== undefined &&
-    record.task_id !== undefined &&
-    tasks !== undefined &&
-    !tasks.isCommittedAssignBrief(record.task_id, record.seq)
-  )
+  readonly onPost: (message: DecoratedBoardMessage, retry?: readonly string[]) => void
 }
 
 export function findCurrentRoundStartSeq(
   records: readonly BoardRecord[],
-  events?: BoardEventsLog,
+  events: BoardEventsLog,
 ): number {
-  let seq = findRoundStartSeq(records)
-  if (events !== undefined) {
-    const all = events.all()
-    for (let i = all.length - 1; i >= 0; i -= 1) {
-      const ev = all[i]
-      if (ev?.type === 'swarm_reopened' && ev.board_seq > seq) {
-        seq = ev.board_seq
-        break
-      }
-    }
-  }
-  return seq
+  const marker = records.findLast(
+    (r) =>
+      !('control' in r) && r.agent.toLowerCase() === 'system' && /^\s*\[reopened\]/i.test(r.text),
+  )
+  const event = events.all().findLast((e) => e.type === 'swarm_reopened')
+  return Math.max(marker?.seq ?? 0, event?.board_seq ?? 0)
 }
 
 export function hasFinishedDoneSeq(events: BoardEventsLog, seq: number): boolean {
@@ -77,65 +59,27 @@ export function hasFinishedDoneSeq(events: BoardEventsLog, seq: number): boolean
     )
 }
 
-function initTargets(
-  deps: Pick<PostExecutionDeps, 'receipts' | 'membersMap' | 'channelsMap' | 'isFinished'>,
-  roundStartSeq: number,
-  rec: BoardPostRecord,
-  msg: DecoratedBoardMessage,
-  warnings: readonly string[],
-): void {
-  recordInitialPostTargets(
-    deps.receipts,
-    deps.membersMap,
-    deps.channelsMap,
-    deps.isFinished(),
-    roundStartSeq,
-    rec,
-    msg,
-    warnings,
-  )
-}
-
 export function flushPendingPostBroadcast(
-  deps: Pick<
-    PostExecutionDeps,
-    | 'log'
-    | 'receipts'
-    | 'membersMap'
-    | 'channelsMap'
-    | 'tasks'
-    | 'events'
-    | 'isFinished'
-    | 'readView'
-    | 'onPost'
-  >,
+  deps: PostExecutionDeps,
   seq: number,
   decorated?: DecoratedBoardMessage,
 ): void {
   const roundStartSeq = findCurrentRoundStartSeq(deps.log.records, deps.events)
-  if (!deps.receipts.isPendingBroadcast(seq) || deps.isFinished() || seq < roundStartSeq) return
+  if (deps.isFinished() || seq < roundStartSeq) return
   const rec = deps.log.posts().find((p) => p.seq === seq)
-  if (rec === undefined || isUncommittedAssignBrief(deps.tasks, rec)) return
+  if (rec === undefined || !deps.events.isPublished(rec)) return
   const msg = decorated ?? queries.decorateBoardMessage(deps.readView(), rec)
+  if (!deps.receipts.isPendingBroadcast(rec)) {
+    const retry = deps.receipts.pendingWakes(seq)
+    if (retry.length) deps.onPost(msg, retry)
+    return
+  }
   if (!deps.receipts.hasTargetsFor(seq)) initTargets(deps, roundStartSeq, rec, msg, [])
-  deps.receipts.markBroadcastDispatched(seq, roundStartSeq)
-  deps.onPost(msg)
+  deps.receipts.dispatch(rec, roundStartSeq, () => deps.onPost(msg))
 }
 
 export function lookupDuplicatePost(
-  deps: Pick<
-    PostExecutionDeps,
-    | 'log'
-    | 'requestIds'
-    | 'receipts'
-    | 'membersMap'
-    | 'channelsMap'
-    | 'tasks'
-    | 'events'
-    | 'isFinished'
-    | 'readView'
-    | 'onPost'
-  >,
+  deps: PostExecutionDeps,
   input: {
     readonly agent: string
     readonly request_id?: string | null
@@ -153,7 +97,7 @@ export function lookupDuplicatePost(
   if (fp === null) return null
   const existing = deps.requestIds.lookup(input.agent, fp.requestId, fp.requestHash)
   if (existing === null) return null
-  if (isUncommittedAssignBrief(deps.tasks, existing.record) && input.deferBroadcast !== true) {
+  if (!deps.events.isPublished(existing.record) && input.deferBroadcast !== true) {
     throw new Error('assignment brief not committed; retry via swarm task assign')
   }
   const decorated = queries.decorateBoardMessage(deps.readView(), existing.record)
@@ -253,26 +197,10 @@ export async function executeAppendPost(
     input.onCommitted?.(record)
     const decorated = queries.decorateBoardMessage(deps.readView(), record)
     if (input.deferBroadcast !== true) {
-      deps.receipts.markBroadcastDispatched(record.seq, roundStartSeq)
-      deps.onPost(decorated)
+      deps.receipts.dispatch(record, roundStartSeq, () => deps.onPost(decorated))
     }
     return { seq: record.seq, message: decorated, warnings: prepared.warnings }
   })
-}
-
-export function findRoundStartSeq(records: readonly BoardRecord[]): number {
-  for (let i = records.length - 1; i >= 0; i -= 1) {
-    const rec = records[i]
-    if (
-      rec !== undefined &&
-      !('control' in rec) &&
-      rec.agent.toLowerCase() === 'system' &&
-      /^\s*\[reopened\]/i.test(rec.text)
-    ) {
-      return rec.seq
-    }
-  }
-  return 0
 }
 
 export function resolveRequestFingerprint(input: {
@@ -303,16 +231,14 @@ export function resolveRequestFingerprint(input: {
   return { requestId, requestHash }
 }
 
-export function recordInitialPostTargets(
-  receipts: BoardReceiptStore,
-  membersMap: ReadonlyMap<string, MutableMemberRecord>,
-  channelsMap: ReadonlyMap<string, InternalChannelState>,
-  boardFinished: boolean,
+function initTargets(
+  { receipts, membersMap, channelsMap, isFinished }: PostExecutionDeps,
   roundStartSeq: number,
   record: BoardPostRecord,
   decorated: DecoratedBoardMessage,
   warnings: readonly string[],
 ): void {
+  const boardFinished = isFinished()
   const parsed = parseMentions(record.text, {
     roster: [...membersMap.keys()],
     channels: channelsMap.keys(),
@@ -340,6 +266,13 @@ export function recordInitialPostTargets(
     seq: record.seq,
     agent: record.agent,
     resolved: [...resolved],
+    late:
+      record.assign_ver === undefined
+        ? []
+        : [...resolved].filter((name) => {
+            const m = membersMap.get(name)
+            return m && Math.max(m.last_read_seq, m.last_nudged_seq, m.wait_since) >= record.seq
+          }),
     unresolved: parsed.unknown,
     warnings,
     roundStartSeq,

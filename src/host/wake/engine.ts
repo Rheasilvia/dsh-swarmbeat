@@ -51,7 +51,7 @@ export class WakeEngine {
       error: (message: string) => process.stderr.write(`${message}\n`),
     }
     this.#onWake = options.onWake
-    this.#unsub = this.board.onPost((msg) => this.#evaluatePost(msg))
+    this.#unsub = this.board.onWake((msg, retry) => this.#evaluatePost(msg, retry))
   }
 
   hasPendingWakes(): boolean {
@@ -113,11 +113,14 @@ export class WakeEngine {
     return parkMember(this.#settlementDeps(), name, options)
   }
 
-  #evaluatePost(msg: DecoratedBoardMessage): void {
+  #evaluatePost(msg: DecoratedBoardMessage, retry?: readonly string[]): void {
     if (this.#closed) return
     for (const member of this.board.allMembers()) {
+      const late = this.board.hasDeferredRead(msg.seq, member.name)
+      if (retry && (!retry.includes(member.name) || (!late && member.last_read_seq >= msg.seq)))
+        continue
       const decision = evaluateMemberPostWake(
-        member,
+        late ? { ...member, wait_since: msg.seq - 1 } : member,
         this.board.finished,
         { seq: msg.seq, agent: msg.agent, text: msg.text },
         { concernsMember: (mentionsOnly) => this.board.concerns(member, msg, { mentionsOnly }) },
@@ -240,7 +243,9 @@ export class WakeEngine {
           mentionsOnly: before.wake_mode !== 'anything',
         })
       }
-      const next = this.#unreadFor(member, head, { mentionsOnly: member.wake_mode !== 'anything' })
+      const next = this.#unreadFor(member, head, {
+        mentionsOnly: member.wake_mode !== 'anything',
+      }).filter((m) => m.seq > head)
       if (next.length > 0)
         this.#scheduleWake(name, { reason: 'board_moved', triggerSeq: next.at(-1)?.seq ?? null })
       return null

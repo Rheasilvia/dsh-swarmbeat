@@ -77,10 +77,9 @@ export function visibleMessagesForMember(
   memberOrName: SwarmMemberRecord | string,
   options: { readonly channel?: string | null } = {},
 ): readonly DecoratedBoardMessage[] {
-  const { records, membersMap, channelsMap, isPostVisible } = state
+  const { records, membersMap, channelsMap } = state
   const view = options.channel ?? ''
-  const rawPosts = postsFromMessages(records)
-  const allPosts = isPostVisible !== undefined ? rawPosts.filter(isPostVisible) : rawPosts
+  const allPosts = postsFromMessages(records)
   if (view === '*') {
     return allPosts.map((msg) => decorateBoardMessage(state, msg))
   }
@@ -159,15 +158,7 @@ function canAdvanceReadCursor(
   allPosts: readonly BoardPostRecord[],
   returnedSeqs: ReadonlySet<number>,
   tailFromSeq: number,
-  context: {
-    readonly hasSeqs: boolean
-    readonly hasSince: boolean
-    readonly channelView: string
-  },
 ): boolean {
-  if (context.hasSeqs || context.channelView.length > 0 || !context.hasSince) {
-    return false
-  }
   const oldCursor = Number(member.last_read_seq) || 0
   if (tailFromSeq <= oldCursor) {
     return false
@@ -190,7 +181,11 @@ function findFirstMissedMention(
   afterCursor: number,
 ): number | null {
   for (const msg of allPosts) {
-    if (msg.seq <= afterCursor || msg.agent === member.name || returnedSeqs.has(msg.seq)) {
+    if (
+      (msg.seq <= afterCursor && !state.hasDeferredRead?.(msg.seq, member.name)) ||
+      msg.agent === member.name ||
+      returnedSeqs.has(msg.seq)
+    ) {
       continue
     }
     if (messageConcernsMember(state, member, msg, { mentionsOnly: true })) {
@@ -246,6 +241,8 @@ export function readMemberBoard(
 
   const wantedSet = hasSeqs ? new Set((options.seqs ?? []).map(Number)) : null
   const sinceSeq = hasSince ? Number(options.since) : -1
+  const advance =
+    options.advance !== false && hasSince && !hasSeqs && !filter.active && !channelView
   let pool = visible
   if (wantedSet !== null) {
     pool = pool.filter((msg) => wantedSet.has(msg.seq))
@@ -283,15 +280,14 @@ export function readMemberBoard(
     mode === 'newest' ? fitMessagesNewest(chosen, maxBytes) : fitMessages(chosen, maxBytes)
   const returned = fit.messages
   const lastReturned = returned[returned.length - 1]
-  const tailFromSeq =
-    lastReturned !== undefined ? lastReturned.seq : hasSince ? Number(options.since) || 0 : 0
+  const tailFromSeq = lastReturned?.seq ?? (hasSince ? sinceSeq : 0)
+  if (advance)
+    for (const post of returned) receiptStore?.acknowledgeDeferredRead(post.seq, member.name)
   if (filter.active && hasSince && fit.trimmed && lastReturned !== undefined) {
     nextSince = lastReturned.seq
   }
 
-  const rawAllPosts = postsFromMessages(state.records)
-  const allPosts =
-    state.isPostVisible !== undefined ? rawAllPosts.filter(state.isPostVisible) : rawAllPosts
+  const allPosts = postsFromMessages(state.records)
   const returnedSeqs = new Set(returned.map((msg) => msg.seq))
   const priorReadSeq = Number(member.last_read_seq) || 0
   let resultingReadSeq = priorReadSeq
@@ -301,15 +297,10 @@ export function readMemberBoard(
       ? returned.reduce((max, msg) => (msg.seq < firstMissing && msg.seq > max ? msg.seq : max), 0)
       : tailFromSeq
   if (
-    options.advance !== false &&
-    !filter.active &&
+    advance &&
     returned.length > 0 &&
     safeCursorSeq > priorReadSeq &&
-    canAdvanceReadCursor(state, member, allPosts, returnedSeqs, safeCursorSeq, {
-      hasSeqs,
-      hasSince,
-      channelView,
-    })
+    canAdvanceReadCursor(state, member, allPosts, returnedSeqs, safeCursorSeq)
   ) {
     markCursor(member.name, safeCursorSeq)
     resultingReadSeq = Math.max(priorReadSeq, safeCursorSeq)

@@ -1,7 +1,7 @@
-import { appendFileSync, existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { BoardEventCutPhase, BoardEventRecord } from '@shared'
-import { nowIso } from './fs-store.ts'
+import type { BoardEventCutPhase, BoardEventRecord, BoardPostRecord } from '@shared'
+import { appendJsonLine, nowIso } from './fs-store.ts'
 
 export const EVENTS_CHECKPOINT_INTERVAL = 250
 
@@ -28,6 +28,7 @@ export class BoardEventsLog {
   readonly #ro: boolean
   readonly #checkW: (() => void) | undefined
   readonly #recs: BoardEventRecord[] = []
+  readonly #assignments = new Map<number, string>()
   #headSeq = 0
   #inc = false
 
@@ -51,8 +52,7 @@ export class BoardEventsLog {
       try {
         const parsed = JSON.parse(trimmed) as BoardEventRecord
         if (typeof parsed.event_seq === 'number' && Number.isSafeInteger(parsed.event_seq)) {
-          this.#recs.push(parsed)
-          if (parsed.event_seq > this.#headSeq) this.#headSeq = parsed.event_seq
+          this.#track(parsed)
         } else {
           this.#inc = true
         }
@@ -60,6 +60,23 @@ export class BoardEventsLog {
         this.#inc = true
       }
     }
+  }
+
+  #track(event: BoardEventRecord) {
+    this.#recs.push(event)
+    this.#headSeq = Math.max(this.#headSeq, event.event_seq)
+    if (event.type === 'task_assigned') {
+      const task = event.data?.['task'] as { brief_seq?: number } | undefined
+      if (event.object_id && typeof task?.brief_seq === 'number')
+        this.#assignments.set(task.brief_seq, event.object_id)
+    }
+  }
+
+  isPublished(post: BoardPostRecord) {
+    return (
+      post.assign_ver === undefined ||
+      (post.task_id !== undefined && this.#assignments.get(post.seq) === post.task_id)
+    )
   }
 
   get eventHead(): number {
@@ -109,9 +126,8 @@ export class BoardEventsLog {
       ...base,
       ...(includeCheckpoint ? { checkpoint } : {}),
     }
-    appendFileSync(this.filePath, `${JSON.stringify(entry)}\n`, 'utf8')
-    this.#recs.push(entry)
-    this.#headSeq = nextSeq
+    appendJsonLine(this.filePath, entry)
+    this.#track(entry)
     return entry
   }
 

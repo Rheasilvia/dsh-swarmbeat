@@ -3,6 +3,8 @@ import { z } from 'zod'
 import {
   TaskBoardSnapshotSchema,
   TaskRecordSchema,
+  TaskGoalSchema,
+  TaskThreadSchema,
   type BoardEventRecord,
   type ReviewPolicy,
   type TaskBoardSnapshot,
@@ -67,14 +69,41 @@ function revertPendingEventReadOnly(
   clean: TaskBoardSnapshot,
   pe: PendingTaskEvent,
   eventHead: number,
+  history: readonly BoardEventRecord[],
 ): TaskBoardSnapshot {
   const drop = <T extends { readonly id: string }>(arr: T[], k: string, fb?: string): T[] => {
     const id = fb ?? (pe.data[k] as { readonly id?: string } | undefined)?.id
     return id !== undefined ? arr.filter((x) => x.id !== id) : arr
   }
   const t = pe.type
+  const thread =
+    t === 'thread_updated'
+      ? TaskThreadSchema.parse(
+          history.findLast(
+            (e) =>
+              e.object_id === pe.object_id &&
+              (e.type === 'thread_updated' || e.type === 'thread_created'),
+          )?.data['thread'],
+        )
+      : null
+  const requests = clean.assign_requests
   return {
     ...clean,
+    ...(t === 'task_assigned' && requests && pe.prev_task
+      ? {
+          assign_requests: Object.fromEntries(
+            Object.entries(requests).filter(
+              ([, r]) => r.task_id !== pe.object_id || r.task_revision <= pe.prev_task!.revision,
+            ),
+          ),
+        }
+      : {}),
+    goal:
+      t === 'goal_updated'
+        ? TaskGoalSchema.nullable().parse(
+            history.findLast((e) => e.type === 'goal_updated')?.data['goal'] ?? null,
+          )
+        : clean.goal,
     version: Math.max(0, clean.version - 1),
     eventHead,
     tasks:
@@ -85,7 +114,11 @@ function revertPendingEventReadOnly(
           : clean.tasks,
     verdicts: t === 'task_verdict' ? drop(clean.verdicts, 'verdict') : clean.verdicts,
     submissions: t === 'task_submitted' ? drop(clean.submissions, 'submission') : clean.submissions,
-    threads: t === 'thread_created' ? drop(clean.threads, 'thread') : clean.threads,
+    threads: thread
+      ? clean.threads.map((th) => (th.id === thread.id ? thread : th))
+      : t === 'thread_created'
+        ? drop(clean.threads, 'thread')
+        : clean.threads,
   }
 }
 
@@ -137,7 +170,7 @@ export function validateTaskSnapshotAgainstEvents(
       )
     }
     if (options.readOnly === true) {
-      return revertPendingEventReadOnly(cleanSnap, pe!, events.eventHead)
+      return revertPendingEventReadOnly(cleanSnap, pe!, events.eventHead, taskEvents)
     }
     const { prev_task: _pt, ...baseEvent } = pe!
     events.appendPrepared(baseEvent as BoardEventRecord, options.getCheckpoint?.(cleanSnap))
@@ -154,7 +187,9 @@ export function validateTaskSnapshotAgainstEvents(
     if (typeof id === 'string' && !ids[k].has(id)) {
       fail(`tasks.json missing committed ${k} ${JSON.stringify(id)}`)
     }
+    if (k === 'verdict' && typeof id === 'string') ids.verdict.delete(id)
   }
+  if (ids.verdict.size) fail('tasks.json verdict missing from events.jsonl')
   return { ...cleanSnap, eventHead: events.eventHead }
 }
 

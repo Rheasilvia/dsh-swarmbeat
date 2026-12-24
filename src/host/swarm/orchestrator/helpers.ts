@@ -157,18 +157,20 @@ export function hasTaskAssignmentThisRound(
       (member) =>
         getPublicRoleCapabilities(member).countsAsTaskWorker && member.conversation_id !== null,
     )
-  const posts = board.posts()
-  const start = posts.findLastIndex(
-    (post) => post.agent === 'system' && post.text.startsWith('[reopened]'),
-  )
-  return posts
-    .slice(start + 1)
+  const start = board.currentRoundStartSeq()
+  return board
+    .posts()
     .some(
       (post) =>
+        post.seq > start &&
         post.agent === 'coordinator' &&
         workers.some(
           (member) =>
             Math.max(member.last_read_seq, member.last_nudged_seq) >= post.seq &&
+            (!board.hasDeferredRead(post.seq, member.name) ||
+              board
+                .deliveryDetail(post.seq)
+                .recipients.some((r) => r.recipient === member.name && r.status === 'admitted')) &&
             board.concerns(member, post, { mentionsOnly: true }),
         ),
     )

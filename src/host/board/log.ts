@@ -5,6 +5,7 @@ import type {
   BoardPostRecord,
   BoardRecord,
 } from '@shared'
+import type { BoardEventsLog } from './events-log.ts'
 import { appendJsonLine, nowIso } from './fs-store.ts'
 import { parseBoardLogFile, type BoardLogCorruptSegment } from './log-parser.ts'
 import { copyDefined } from './roster-hydration.ts'
@@ -53,6 +54,7 @@ export class BoardLog {
   #headSeq: number
   #resFloor: number
   #comFloor: number
+  #visible: { head: number; event: number; rows: readonly BoardRecord[] } | undefined
   #dirty = false
   #lock: Promise<void> = Promise.resolve()
 
@@ -145,8 +147,12 @@ export class BoardLog {
     return postsFromMessages(this.#recs)
   }
 
-  lastPostOf(name: string): BoardPostRecord | null {
-    return lastPostOfMember(this.#recs, name)
+  published(events: BoardEventsLog): readonly BoardRecord[] {
+    if (this.#visible?.head !== this.#headSeq || this.#visible.event !== events.eventHead) {
+      const rows = this.#recs.filter((r) => isControlRecord(r) || events.isPublished(r))
+      this.#visible = { head: this.#headSeq, event: events.eventHead, rows }
+    }
+    return this.#visible.rows
   }
 
   async runSerialized<T>(task: () => T | Promise<T>): Promise<T> {
@@ -215,6 +221,7 @@ export class BoardLog {
       text: entry.text,
       time: nowIso(),
       ...(entry.channel !== 'main' ? { channel: entry.channel } : {}),
+      ...(entry.request_id !== undefined ? { broadcast: true as const } : {}),
       ...copyDefined(entry, [
         'request_id',
         'request_hash',

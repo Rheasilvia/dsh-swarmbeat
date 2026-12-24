@@ -7,6 +7,7 @@ import {
   type MemberTransitionResult,
   type NativeMemberRecord,
   type NativeMembersFile,
+  type RuntimeStateFile,
   type SwarmMemberRecord,
   type SwarmMonitorMode,
   type SwarmPromptSuggestionView,
@@ -41,6 +42,7 @@ export class BoardRoster {
 
   #titleVal: string
   #done: boolean
+  #transition: RuntimeStateFile['lifecycle']
   #suggestion: SwarmPromptSuggestionView | null
   #monMode: SwarmMonitorMode | undefined
   #monExplicit: boolean
@@ -69,6 +71,7 @@ export class BoardRoster {
     this.#titleVal = diskRoster.title
     this.createdAt = diskRuntime.created_at
     this.#done = Boolean(diskRuntime.finished)
+    this.#transition = diskRuntime.lifecycle
     const parsedSuggestion =
       diskRuntime.prompt_suggestion != null
         ? SwarmPromptSuggestionViewSchema.safeParse(diskRuntime.prompt_suggestion)
@@ -156,14 +159,21 @@ export class BoardRoster {
     this.#save(true, false)
   }
 
-  setFinished(finished = true): void {
+  get lifecycle() {
+    return this.#transition
+  }
+
+  setFinished(finished: boolean, lifecycle: RuntimeStateFile['lifecycle']): void {
     this.#opts.assertWritable?.()
     const prev = this.#done
+    const previous = this.#transition
     this.#done = finished
+    this.#transition = lifecycle
     try {
-      this.#save(false, true)
+      this.#saveRuntime()
     } catch (error) {
       this.#done = prev
+      this.#transition = previous
       throw error
     }
   }
@@ -187,9 +197,9 @@ export class BoardRoster {
 
   #saveRuntime(): void {
     this.#opts.assertWritable?.()
-    writeJsonAtomic(
-      this.runtimeFile,
-      buildRuntimeStatePayload({
+    writeJsonAtomic(this.runtimeFile, {
+      lifecycle: this.#transition,
+      ...buildRuntimeStatePayload({
         swarmId: this.swarmId,
         workspaceRoot: this.workspaceRoot,
         createdAt: this.createdAt,
@@ -201,7 +211,7 @@ export class BoardRoster {
         monitorThresholdMs: this.#monMs,
         stallAlert: this.#stall,
       }),
-    )
+    })
   }
 
   #saveAll(): void {

@@ -265,6 +265,8 @@ export async function executeTaskAction(
         ) {
           throw new Error('only coordinator can reopen a done task')
         }
+        if (parsed.ref_seq !== undefined && !board.hasPostSeq(parsed.ref_seq))
+          throw new Error('unknown task reference')
         return commit({ task: board.tasks.updateTask(liveActor.name, parsed) })
       })
     }

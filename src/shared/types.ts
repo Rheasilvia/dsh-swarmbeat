@@ -119,6 +119,11 @@ export interface SwarmStallAlert {
 }
 
 export interface RuntimeStateFile {
+  readonly lifecycle?: {
+    readonly event_seq: number
+    readonly board_seq: number
+    readonly done_seq?: number
+  }
   readonly format_version?: number
   readonly swarm_id: string
   readonly workspace_root?: string
@@ -149,6 +154,7 @@ export interface BoardPostRecord {
   readonly task_id?: string
   readonly thread_id?: string
   readonly assign_ver?: number
+  readonly broadcast?: true
 }
 
 export type BoardControlOperation =

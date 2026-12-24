@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type {
   DeliveryOutcomeStatus,
+  BoardPostRecord,
   PostDeliveryDetail,
   RecipientDeliveryReceipt,
   RecipientReadStatus,
@@ -12,6 +13,7 @@ import type { MutableMemberRecord } from './types.ts'
 
 interface ReceiptTargetsEvent {
   readonly type: 'targets'
+  readonly late?: readonly string[]
   readonly seq: number
   readonly agent: string
   readonly resolved: readonly string[]
@@ -40,35 +42,33 @@ interface ReceiptWarningsEvent {
 }
 
 interface ReceiptBroadcastEvent {
-  readonly type: 'pending' | 'dispatched'
+  readonly type: 'pending' | 'dispatched' | 'notified'
   readonly seq: number
   readonly round_start_seq: number
   readonly time: string
 }
 
 type ReceiptEvent =
-  ReceiptTargetsEvent | ReceiptOutcomeEvent | ReceiptWarningsEvent | ReceiptBroadcastEvent
+  | ReceiptTargetsEvent
+  | ReceiptOutcomeEvent
+  | ReceiptWarningsEvent
+  | ReceiptBroadcastEvent
+  | { readonly type: 'read'; readonly seq: number; readonly recipient: string }
 
 interface MutableTargetState {
+  readonly late: Set<string>
   readonly seq: number
   readonly agent: string
   readonly resolved: readonly string[]
   readonly unresolved: readonly string[]
   warnings: string[]
   readonly roundStartSeq: number
-  readonly outcomes: Map<
-    string,
-    {
-      status: DeliveryOutcomeStatus
-      path?: 'wake' | 'in_turn' | 'brief'
-      reason?: string
-      updatedAt: string
-      roundStartSeq: number
-    }
-  >
+  readonly outcomes: Map<string, ReceiptOutcomeEvent>
 }
 
-const RECEIPT_TYPES = new Set('targets outcome warnings pending dispatched'.split(' '))
+const RECEIPT_TYPES = new Set(
+  'targets outcome warnings pending dispatched notified read'.split(' '),
+)
 const OUTCOME_RANK: Readonly<Record<DeliveryOutcomeStatus, number>> = {
   unknown: 0,
   unknown_target: 1,
@@ -102,8 +102,13 @@ export class BoardReceiptStore {
   readonly filePath: string
   readonly #readOnly: boolean
   readonly #targets = new Map<number, MutableTargetState>()
-  private readonly pending = new Set<number>()
-  readonly #sent = new Set<number>()
+  readonly #broadcast = {
+    pending: new Set<number>(),
+    dispatched: new Set<number>(),
+    notified: new Set<number>(),
+  }
+  readonly #recovered: Set<number>
+  roundStart = 0
 
   constructor(dir: string, options: { readonly readOnly?: boolean } = {}) {
     this.filePath = join(dir, 'receipts.jsonl')
@@ -111,17 +116,27 @@ export class BoardReceiptStore {
     for (const event of readReceiptEvents(this.filePath)) {
       this.#applyEvent(event)
     }
+    this.#recovered = new Set(this.#broadcast.notified)
   }
 
   #applyEvent(event: ReceiptEvent): void {
-    if (event.type === 'pending' || event.type === 'dispatched') {
-      ;(event.type === 'pending' ? this.pending : this.#sent).add(event.seq)
+    if (event.type === 'read') {
+      this.#targets.get(event.seq)?.late.delete(event.recipient)
+      return
+    }
+    if (event.type === 'pending' || event.type === 'dispatched' || event.type === 'notified') {
+      this.#broadcast[event.type].add(event.seq)
       return
     }
     if (event.type === 'targets') {
       if (!this.#targets.has(event.seq)) {
         this.#targets.set(event.seq, {
           seq: event.seq,
+          late: new Set(
+            Array.isArray(event.late)
+              ? event.late.filter((name: unknown): name is string => typeof name === 'string')
+              : [],
+          ),
           agent: event.agent,
           resolved: [...new Set(event.resolved.map((name) => name.toLowerCase()))],
           unresolved: [...new Set(event.unresolved)],
@@ -132,114 +147,102 @@ export class BoardReceiptStore {
       }
       return
     }
+    const target = this.#targets.get(event.seq)
+    if (!target) return
     if (event.type === 'warnings') {
-      const target = this.#targets.get(event.seq)
-      if (target === undefined) return
       target.warnings = [...new Set([...target.warnings, ...event.warnings])]
       return
     }
     if (event.type !== 'outcome') return
-    const target = this.#targets.get(event.seq)
-    if (target === undefined) return
     if (event.round_start_seq < target.roundStartSeq) return
     const key = event.recipient.toLowerCase()
     const prev = target.outcomes.get(key)
     if (prev !== undefined && OUTCOME_RANK[event.status] < OUTCOME_RANK[prev.status]) return
-    target.outcomes.set(key, {
-      status: event.status,
-      ...(event.path !== undefined ? { path: event.path } : {}),
-      ...(event.reason !== undefined ? { reason: event.reason } : {}),
-      updatedAt: event.time,
-      roundStartSeq: event.round_start_seq,
-    })
+    target.outcomes.set(key, event)
   }
 
-  recordTargets(input: {
-    readonly seq: number
-    readonly agent: string
-    readonly resolved: readonly string[]
-    readonly unresolved: readonly string[]
-    readonly warnings: readonly string[]
-    readonly roundStartSeq: number
-  }): void {
+  #append(event: ReceiptEvent) {
     if (this.#readOnly) return
-    const event: ReceiptTargetsEvent = {
-      type: 'targets',
-      seq: input.seq,
-      agent: input.agent.toLowerCase(),
-      resolved: [...new Set(input.resolved.map((name) => name.toLowerCase()))],
-      unresolved: [...new Set(input.unresolved)],
-      warnings: [...input.warnings],
-      round_start_seq: input.roundStartSeq,
-      time: nowIso(),
-    }
     appendJsonLine(this.filePath, event)
     this.#applyEvent(event)
   }
 
-  recordOutcome(input: {
-    readonly seq: number
-    readonly recipient: string
-    readonly status: DeliveryOutcomeStatus
-    readonly path?: 'wake' | 'in_turn' | 'brief'
-    readonly reason?: string
+  recordTargets({
+    roundStartSeq,
+    ...target
+  }: Omit<ReceiptTargetsEvent, 'type' | 'time' | 'round_start_seq'> & {
     readonly roundStartSeq: number
   }): void {
-    if (this.#readOnly) return
-    const target = this.#targets.get(input.seq)
-    if (target === undefined) return
-    if (input.roundStartSeq < target.roundStartSeq) return
-    const event: ReceiptOutcomeEvent = {
-      type: 'outcome',
-      seq: input.seq,
-      recipient: input.recipient.toLowerCase(),
-      status: input.status,
-      ...(input.path !== undefined ? { path: input.path } : {}),
-      ...(input.reason !== undefined ? { reason: input.reason } : {}),
-      round_start_seq: input.roundStartSeq,
-      time: nowIso(),
-    }
-    appendJsonLine(this.filePath, event)
-    this.#applyEvent(event)
+    this.#append({ ...target, type: 'targets', round_start_seq: roundStartSeq, time: nowIso() })
+  }
+
+  recordOutcome({
+    roundStartSeq,
+    ...outcome
+  }: Omit<ReceiptOutcomeEvent, 'type' | 'time' | 'round_start_seq'> & {
+    readonly roundStartSeq: number
+  }): void {
+    const target = this.#targets.get(outcome.seq)
+    if (target && roundStartSeq >= target.roundStartSeq)
+      this.#append({ ...outcome, type: 'outcome', round_start_seq: roundStartSeq, time: nowIso() })
   }
 
   appendWarnings(seq: number, warnings: readonly string[]): void {
-    if (this.#readOnly || warnings.length === 0) return
-    const target = this.#targets.get(seq)
-    if (target === undefined) return
-    const event: ReceiptWarningsEvent = {
-      type: 'warnings',
-      seq,
-      warnings: [...new Set(warnings)],
-      time: nowIso(),
-    }
-    appendJsonLine(this.filePath, event)
-    this.#applyEvent(event)
+    if (warnings.length && this.#targets.has(seq))
+      this.#append({ type: 'warnings', seq, warnings: [...new Set(warnings)], time: nowIso() })
   }
 
-  #markBroadcast(type: 'pending' | 'dispatched', seq: number, roundStartSeq: number): void {
-    if (this.#readOnly || this.#sent.has(seq) || (type === 'pending' && this.pending.has(seq)))
-      return
-    const event: ReceiptBroadcastEvent = {
-      type,
-      seq,
-      round_start_seq: roundStartSeq,
-      time: nowIso(),
-    }
-    appendJsonLine(this.filePath, event)
-    this.#applyEvent(event)
+  #markBroadcast(type: ReceiptBroadcastEvent['type'], seq: number, round_start_seq: number) {
+    if (!this.#broadcast[type].has(seq))
+      this.#append({ type, seq, round_start_seq, time: nowIso() })
   }
 
   markPendingBroadcast(seq: number, roundStartSeq: number): void {
     this.#markBroadcast('pending', seq, roundStartSeq)
   }
 
-  markBroadcastDispatched(seq: number, roundStartSeq: number): void {
-    this.#markBroadcast('dispatched', seq, roundStartSeq)
+  isPendingBroadcast({ seq, broadcast }: BoardPostRecord): boolean {
+    if (this.#broadcast.notified.has(seq)) return false
+    if (!broadcast) return this.#broadcast.pending.has(seq) && !this.#broadcast.dispatched.has(seq)
+    const target = this.#targets.get(seq)
+    return (
+      !target?.resolved.length ||
+      !target.resolved.every((name) => target.outcomes.get(name)?.status === 'admitted')
+    )
   }
 
-  isPendingBroadcast(seq: number): boolean {
-    return this.pending.has(seq) && !this.#sent.has(seq)
+  pendingWakes(seq: number) {
+    if (!this.#recovered.delete(seq)) return []
+    const target = this.#targets.get(seq)
+    return (
+      target?.resolved.filter((name) => {
+        const o = target.outcomes.get(name)
+        return o?.path === 'wake' && o.status === 'queued'
+      }) ?? []
+    )
+  }
+
+  dispatch(post: BoardPostRecord, round: number, notify: () => void) {
+    const { seq } = post
+    this.#markBroadcast('dispatched', seq, round)
+    this.#broadcast.notified.add(seq)
+    try {
+      notify()
+    } catch (error) {
+      this.#broadcast.notified.delete(seq)
+      throw error
+    }
+    if (post.broadcast)
+      this.#append({ type: 'notified', seq, round_start_seq: round, time: nowIso() })
+  }
+
+  hasDeferredRead(seq: number, name: string): boolean {
+    return seq > this.roundStart && this.#targets.get(seq)?.late.has(name) === true
+  }
+
+  acknowledgeDeferredRead(seq: number, recipient: string) {
+    if (this.#readOnly || !this.hasDeferredRead(seq, recipient)) return
+    this.#append({ type: 'read', seq, recipient })
   }
 
   hasTargetsFor(seq: number): boolean {
@@ -269,7 +272,7 @@ export class BoardReceiptStore {
       const readStatus: RecipientReadStatus =
         member === undefined || member.killed
           ? 'unknown'
-          : member.last_read_seq >= seq
+          : member.last_read_seq >= seq && !target.late.has(name)
             ? 'read'
             : 'unread'
       return {
@@ -278,7 +281,7 @@ export class BoardReceiptStore {
         read_status: readStatus,
         ...(outcome?.path !== undefined ? { path: outcome.path } : {}),
         ...(outcome?.reason !== undefined ? { reason: outcome.reason } : {}),
-        ...(outcome?.updatedAt !== undefined ? { updated_at: outcome.updatedAt } : {}),
+        ...(outcome?.time !== undefined ? { updated_at: outcome.time } : {}),
       }
     })
     return {

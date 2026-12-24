@@ -73,14 +73,6 @@ export class BoardTaskStore {
       : this.snapshot()
   }
 
-  isCommittedAssignBrief(taskId: string, seq: number): boolean {
-    const task = this.getTask(taskId)
-    if (task !== null && (task.brief_seq === seq || task.refs.includes(seq))) return true
-    return Object.values(this.#state.assign_requests ?? {}).some(
-      (r) => r.task_id === taskId && r.brief_seq === seq,
-    )
-  }
-
   getTask(taskId: string): TaskRecord | null {
     return this.#state.tasks.find((t) => t.id === taskId) ?? null
   }

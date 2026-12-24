@@ -187,7 +187,7 @@ export async function executeAssignTask(
         const rawRec = board.rawPostBySeq(dupPost.seq)
         if (
           dupPost.seq < board.currentRoundStartSeq() ||
-          (rawRec?.assign_ver !== undefined && current.assignment_version !== rawRec.assign_ver) ||
+          current.assignment_version !== rawRec?.assign_ver ||
           (current.brief_seq !== null &&
             current.brief_seq > dupPost.seq &&
             current.owner !== owner.name)

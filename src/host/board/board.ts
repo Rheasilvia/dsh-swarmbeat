@@ -18,14 +18,15 @@ import {
   findCurrentRoundStartSeq,
   flushPendingPostBroadcast,
   hasFinishedDoneSeq,
-  isUncommittedAssignBrief,
   lookupDuplicatePost,
+  type PostExecutionDeps,
 } from './posting.ts'
 import * as queries from './queries.ts'
-import type { BoardLogDiagnostics } from './log.ts'
+import { lastPostOfMember, type BoardLogDiagnostics } from './log.ts'
 import type { MountRecoveryReport } from './recovery.ts'
 import * as snapshots from './snapshots.ts'
 import type { UpsertStageArtifactInput } from './stage.ts'
+import { postsFromMessages } from './types.ts'
 import type * as T from './types.ts'
 import { validatePostPreflight } from './validation.ts'
 
@@ -72,7 +73,7 @@ export class Board {
   }
 
   get messages(): readonly S.BoardRecord[] {
-    return this.#p.log.records
+    return this.#p.log.published(this.#p.events)
   }
   get head(): number {
     return this.#p.log.head
@@ -145,6 +146,9 @@ export class Board {
   onPost(fn: (message: S.DecoratedBoardMessage) => void): () => void {
     return this.#on('post', fn)
   }
+  onWake(fn: PostExecutionDeps['onPost']) {
+    return this.#on('wake', fn)
+  }
   onChange(fn: () => void): () => void {
     return this.#on('change', fn)
   }
@@ -160,6 +164,7 @@ export class Board {
   setFinished(finished = true, doneSeq?: number): void {
     setBoardFinishedWithEvent(this.#p, this.swarmId, finished, doneSeq, () => {
       this.#epoch += 1
+      this.#emitter.emit('change')
     })
   }
   setPromptSuggestion(s: S.SwarmPromptSuggestionView | null): void {
@@ -228,10 +233,7 @@ export class Board {
   }
 
   posts(): readonly S.BoardPostRecord[] {
-    return this.#p.log.posts()
-  }
-  visiblePosts(): readonly S.BoardPostRecord[] {
-    return this.#p.log.posts().filter((p) => !isUncommittedAssignBrief(this.#p.tasks, p))
+    return postsFromMessages(this.messages)
   }
   rawPostBySeq(seq: number): S.BoardPostRecord | undefined {
     return this.#p.log.posts().find((p) => p.seq === seq)
@@ -262,6 +264,9 @@ export class Board {
       ...input,
       roundStartSeq: input.roundStartSeq ?? this.currentRoundStartSeq(),
     })
+  }
+  hasDeferredRead(seq: number, name: string) {
+    return this.#p.receipts.hasDeferredRead(seq, name)
   }
   deliveryDetail(seq: number) {
     return this.#p.receipts.getDetail(seq, this.#p.roster.membersMap)
@@ -301,10 +306,10 @@ export class Board {
     )
   }
   lastPostOf(name: string) {
-    return this.#p.log.lastPostOf(name)
+    return lastPostOfMember(this.messages, name)
   }
   hasPostSeq(seq: number) {
-    return this.#p.log.posts().some((post) => post.seq === seq)
+    return this.posts().some((post) => post.seq === seq)
   }
   status() {
     return snapshots.buildStatusSnapshot(this.#readView())
@@ -382,7 +387,9 @@ export class Board {
     this.#emitter.removeAllListeners()
   }
 
-  readonly #emitPost = (decorated: S.DecoratedBoardMessage): void => {
+  readonly #emitPost: PostExecutionDeps['onPost'] = (decorated, retry) => {
+    this.#emitter.emit('wake', decorated, retry)
+    if (retry) return
     this.#emitter.emit('post', decorated)
     this.#emitter.emit('change')
   }

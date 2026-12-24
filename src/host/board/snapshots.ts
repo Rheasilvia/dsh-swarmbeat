@@ -26,7 +26,6 @@ import {
 } from './types.ts'
 import { homeChannelOfMember, listChannelInfos } from './channels.ts'
 import { lastPostOfMember } from './log.ts'
-import { findRoundStartSeq } from './posting.ts'
 import { decorateBoardMessage, messageConcernsMember } from './queries.ts'
 import { copyDefined } from './roster-hydration.ts'
 
@@ -48,7 +47,11 @@ function countUnreadForMember(
   const lastReadSeq = Number(member.last_read_seq) || 0
   let count = 0
   for (const post of posts) {
-    if (post.seq <= lastReadSeq || post.agent === member.name) continue
+    if (
+      (post.seq <= lastReadSeq && !state.hasDeferredRead?.(post.seq, member.name)) ||
+      post.agent === member.name
+    )
+      continue
     let decorated = decoratedCache.get(post.seq)
     if (decorated === undefined) {
       decorated = decorateBoardMessage(state, post)
@@ -212,13 +215,12 @@ export function buildBoardSnapshot(state: BoardReadView): BoardSnapshot {
 
 export function buildProjectionSummary(state: BoardReadView): SwarmProjectionSnapshot {
   const allMembers = [...state.membersMap.values()]
-  const allPosts = postsFromMessages(state.records)
-  const visible = allPosts.filter((p) => state.isPostVisible?.(p) !== false)
+  const visible = postsFromMessages(state.records)
   const latest = visible[visible.length - 1]
   const decoratedCache = new Map<number, DecoratedBoardMessage>()
   const members = allMembers.map((m) => buildMemberView(state, m, visible, decoratedCache))
   const live = members.filter((m) => !m.killed)
-  const roundStartSeq = findRoundStartSeq(state.records)
+  const roundStartSeq = state.roundStartSeq ?? 0
   const hasLiveMonitor = allMembers.some(
     (m) => !m.killed && m.retired !== true && isMonitorMember(m),
   )

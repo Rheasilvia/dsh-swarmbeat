@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 import { ChannelRegistry } from './channels.ts'
+import { BoardStorageError } from './diagnostics.ts'
 import { BoardEventsLog } from './events-log.ts'
 import { RequestIdIndex } from './idempotency.ts'
 import { BoardLog } from './log.ts'
@@ -12,9 +13,8 @@ import { BoardStageStore } from './stage.ts'
 import { BoardTaskStore } from './tasks.ts'
 import type { AddMemberInput, BoardOptions, BoardReadView } from './types.ts'
 import { BoardWriterLease } from './writer-lock.ts'
-import { executeAppendPost, isUncommittedAssignBrief } from './posting.ts'
+import { executeAppendPost, findCurrentRoundStartSeq, type PostExecutionDeps } from './posting.ts'
 import type {
-  DecoratedBoardMessage,
   MemberLifecycleTransition,
   StageSnapshot,
   SwarmMemberRecord,
@@ -119,6 +119,32 @@ export function mountBoardParts(params: {
       getCheckpoint: (taskSnap) => buildMemberCheckpoint(roster, taskSnap),
       onChange: emitChange,
     })
+    const pending = roster.lifecycle
+    if (pending && pending.event_seq > events.eventHead) {
+      const done = pending.done_seq
+      if (
+        readOnly ||
+        pending.event_seq !== events.eventHead + 1 ||
+        (done !== undefined &&
+          (done <= findCurrentRoundStartSeq(log.records, events) ||
+            !log
+              .published(events)
+              .some(
+                (m) =>
+                  !('control' in m) &&
+                  m.seq === done &&
+                  m.agent === 'coordinator' &&
+                  /^\s*\[done\]/.test(m.text),
+              )))
+      )
+        throw new BoardStorageError(
+          'invalid_schema',
+          'runtime',
+          'Incomplete lifecycle event. Check the closing post and reopen the board with write access.',
+        )
+      appendRoundEvent({ roster, tasks, events }, swarmId)
+    }
+    receipts.roundStart = findCurrentRoundStartSeq(log.records, events)
     const stageStore = new BoardStageStore({
       swarmId,
       stageFile,
@@ -133,7 +159,7 @@ export function mountBoardParts(params: {
       getCheckpoint: () => buildMemberCheckpoint(roster, tasks.snapshot()),
       events,
     })
-    reconcileAcceptedTaskEvidence({ log, tasks, stage: stageStore }, readOnly)
+    reconcileAcceptedTaskEvidence({ log, tasks, events, stage: stageStore }, readOnly)
     return {
       wsRoot: workspaceRoot,
       lease: writerLease,
@@ -155,10 +181,15 @@ export function mountBoardParts(params: {
 }
 
 export function reconcileAcceptedTaskEvidence(
-  parts: Pick<MountedBoardParts, 'log' | 'tasks' | 'stage'>,
+  parts: Pick<MountedBoardParts, 'log' | 'tasks' | 'stage' | 'events'>,
   readOnly: boolean,
 ): void {
-  const postSeqs = new Set(parts.log.posts().map((p) => p.seq))
+  const postSeqs = new Set(
+    parts.log
+      .posts()
+      .filter((p) => parts.events.isPublished(p))
+      .map((p) => p.seq),
+  )
   const staleIds = new Set<string>()
   const snap = readOnly ? parts.tasks.baseSnapshot() : parts.tasks.snapshot()
   for (const task of snap.tasks) {
@@ -212,14 +243,17 @@ export function buildBoardReadView(swarmId: string, parts: MountedBoardParts): B
     promptSuggestion: roster.promptSuggestion,
     createdAt: roster.createdAt,
     head: log.head,
-    records: log.records,
+    records: log.published(parts.events),
     membersMap: roster.membersMap,
     channelsMap: ch.channelsMap,
     taskVersion: parts.tasks.version,
     eventHead: parts.events.eventHead,
     firstMissingSeq: parts.log.firstMissingSeq,
     getRecordedTargets: (seq) => parts.receipts.getResolvedTargets(seq),
-    isPostVisible: (post) => !isUncommittedAssignBrief(parts.tasks, post),
+    hasDeferredRead: (seq, name) => parts.receipts.hasDeferredRead(seq, name),
+    get roundStartSeq() {
+      return findCurrentRoundStartSeq(log.records, parts.events)
+    },
     ...(roster.monitorMode !== undefined ? { monitorMode: roster.monitorMode } : {}),
     ...(roster.monitorThresholdMs !== undefined
       ? { monitorThresholdMs: roster.monitorThresholdMs }
@@ -292,7 +326,7 @@ export function addBoardMemberWithEvent(
 export function buildPostExecutionDeps(
   swarmId: string,
   parts: MountedBoardParts,
-  onPost: (message: DecoratedBoardMessage) => void,
+  onPost: PostExecutionDeps['onPost'],
 ) {
   return {
     log: parts.log,
@@ -310,6 +344,23 @@ export function buildPostExecutionDeps(
   }
 }
 
+function appendRoundEvent(
+  { roster, tasks, events }: Pick<MountedBoardParts, 'roster' | 'tasks' | 'events'>,
+  swarmId: string,
+) {
+  const { finished, lifecycle } = roster
+  if (!lifecycle) throw new Error('missing lifecycle')
+  events.append({
+    boardSeq: lifecycle.board_seq,
+    cutPhase: 'between_posts',
+    actor: 'coordinator',
+    type: finished ? 'swarm_finished' : 'swarm_reopened',
+    objectId: swarmId,
+    data: { finished, done_seq: lifecycle.done_seq },
+    checkpoint: buildMemberCheckpoint(roster, tasks.snapshot()),
+  })
+}
+
 export function setBoardFinishedWithEvent(
   parts: MountedBoardParts,
   swarmId: string,
@@ -318,33 +369,30 @@ export function setBoardFinishedWithEvent(
   bumpEpoch: () => void,
 ): void {
   parts.checkW()
-  const prev = parts.roster.finished
-  parts.roster.setFinished(finished)
+  const { roster, events, log } = parts
+  const prev = roster.finished
   if (prev === finished) return
-  bumpEpoch()
+  const last = roster.lifecycle
+  roster.setFinished(finished, {
+    event_seq: events.eventHead + 1,
+    board_seq: log.head,
+    ...(doneSeq === undefined ? {} : { done_seq: doneSeq }),
+  })
   try {
-    recordLifecycleEvent(
-      parts,
-      'coordinator',
-      finished ? 'swarm_finished' : 'swarm_reopened',
-      swarmId,
-      { finished, ...(doneSeq !== undefined ? { done_seq: doneSeq } : {}) },
-    )
+    appendRoundEvent(parts, swarmId)
   } catch (error) {
-    try {
-      parts.roster.setFinished(prev)
-    } catch {
-      throw error
-    }
+    roster.setFinished(prev, last)
     throw error
   }
+  if (!finished) parts.receipts.roundStart = log.head
+  bumpEpoch()
 }
 
 export function appendBoardPostWithParts(
   swarmId: string,
   parts: MountedBoardParts,
   input: Parameters<typeof executeAppendPost>[1],
-  onPost: (message: DecoratedBoardMessage) => void,
+  onPost: PostExecutionDeps['onPost'],
 ) {
   return executeAppendPost(buildPostExecutionDeps(swarmId, parts, onPost), input)
 }
