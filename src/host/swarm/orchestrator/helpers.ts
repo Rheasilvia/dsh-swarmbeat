@@ -30,6 +30,9 @@ export {
   type SwarmOrchestratorOptions,
 } from './options.ts'
 
+export const DISPATCH_TURN_NOTE =
+  'Board tools (read_board, post_message, swarm_wait, stage_artifact) remain locked until your next turn. Finish planned swarm calls (add, task assign or assign_reviewer), then end this turn with a brief reply. A post naming @coordinator wakes you.'
+
 export interface PlannedMemberRequest {
   readonly name: string
   readonly brief: string

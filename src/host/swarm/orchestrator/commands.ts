@@ -28,7 +28,7 @@ import {
   SwarmTitleArgsSchema,
 } from './command-schemas.ts'
 import { buildBoardToolCommands } from './board-tool-commands.ts'
-import { assertSwarmToolAllowedWhenFinished } from './helpers.ts'
+import { assertSwarmToolAllowedWhenFinished, DISPATCH_TURN_NOTE } from './helpers.ts'
 import {
   SwarmRetireArgsSchema,
   type MemberRetireCoordinator,
@@ -197,14 +197,11 @@ const SWARM_ACTION_COMMANDS: {
       return {
         ok: true as const,
         ...status,
-        text,
         ...(getRoleCapabilities(actor).requiresBoardToolUnlock &&
         !actor.boardToolsUnlocked &&
         actor.board_tools_unlock_pending === true
-          ? {
-              note: 'Board tools (read_board, post_message, swarm_wait, stage_artifact) remain locked until you end this turn. Stop calling tools and send a brief message to the user now so your next turn wakes with board tools unlocked.',
-            }
-          : {}),
+          ? { text: `${text}\n${DISPATCH_TURN_NOTE}`, note: DISPATCH_TURN_NOTE }
+          : { text }),
       }
     },
   }) satisfies AnyCommandSpec<SwarmStatusToolOutcome>,
@@ -374,7 +371,7 @@ export async function dispatchToolCommand(
     !member.boardToolsUnlocked
   ) {
     throw new Error(
-      'post_message, read_board, swarm_wait and stage_artifact are not available until your next turn; end your turn, and a post that names @coordinator wakes you.',
+      'post_message, read_board, swarm_wait and stage_artifact are not available until your next turn. Finish planned dispatches before ending this turn.',
     )
   }
   if (toolName === 'swarm') {

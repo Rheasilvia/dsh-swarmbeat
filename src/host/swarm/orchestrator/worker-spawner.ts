@@ -16,7 +16,11 @@ import {
   type ValidatedAddPlan,
 } from './add-preflight.ts'
 import type { SwarmAddArgs } from './command-schemas.ts'
-import { resolveMemberWorkspaceMode, type PlannedMemberRequest } from './helpers.ts'
+import {
+  DISPATCH_TURN_NOTE,
+  resolveMemberWorkspaceMode,
+  type PlannedMemberRequest,
+} from './helpers.ts'
 import {
   buildRuntimeAddFailure,
   maybeMarkCoordinatorUnlockPending,
@@ -207,9 +211,7 @@ export class WorkerSpawner {
       narratorNames.length > 0
         ? ` Read-only observer (${narratorNames.join(', ')}): updates view.json only and cannot call post_message or post [done]; never wait for board posts from it.`
         : ''
-    const unlockNote = unlockPendingNote
-      ? ' Board tools (read_board, post_message, swarm_wait, stage_artifact) are not available until your next turn: stop calling tools and end this turn with a brief reply to the user—workers must @coordinator to wake you.'
-      : ''
+    const unlockNote = unlockPendingNote ? ` ${DISPATCH_TURN_NOTE}` : ''
     return { ok: true, members: added, note: `${baseNote}${narratorNote}${unlockNote}` }
   }
 }

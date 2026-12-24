@@ -36,7 +36,7 @@ export function buildSwarmActionParameters(options: {
   return {
     action: strParam(
       options.isCoordinator
-        ? `Swarm action to perform. During /${SWARM_PRIMARY_COMMAND}, use add to launch a task worker (or check status on reopened rounds before reassigning an existing owner via post_message @name); never poll status while waiting.`
+        ? `During /${SWARM_PRIMARY_COMMAND}, plan with task (set_goal, create_thread, create), then add members with briefs. On reopen check status and reuse owners via post_message @name. Never poll status.`
         : 'Swarm action to perform.',
       { required: true as const, enum: options.actionNames },
     ),
@@ -53,7 +53,7 @@ export function buildSwarmActionParameters(options: {
         }
       : {}),
     brief: strParam(
-      'Public assignment with scope, current-turn changes, checks and who to notify.',
+      'Public assignment with ownership, exclusions, context, checks and who to notify.',
     ),
     n: intParam('Count of homogeneous worker copies.'),
     tasks: strListParam('Per-worker slice targets.'),

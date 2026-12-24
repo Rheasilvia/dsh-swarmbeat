@@ -48,6 +48,66 @@ afterEach(() => {
 })
 
 describe('Ticket 07 structured tasks, events log, and reviewer assignment', () => {
+  it('plans and delegates to two authors and a verifier before the board unlocks, without repeating briefs', async () => {
+    const { swarm } = makeHarness()
+    try {
+      const plan = (op: string, payload: Record<string, unknown>) =>
+        callTask(swarm, 'coordinator', op, payload)
+      await plan('set_goal', {
+        title: 'Market report',
+        line: 'Reconcile and verify the mobile layout',
+      })
+      await plan('create_thread', { id: 'report', title: 'Market report' })
+      for (const id of ['totals', 'page']) {
+        await plan('create', {
+          id,
+          thread_id: 'report',
+          title: id,
+          review_policy: id === 'page' ? 'independent' : 'ordinary',
+        })
+      }
+      for (const [name, id] of [
+        ['ledger', 'totals'],
+        ['author', 'page'],
+        ['review', 'page'],
+      ] as const) {
+        const reviewer = name === 'review'
+        const result = await swarm.executeTool('coordinator', 'swarm', {
+          action: 'add',
+          name,
+          brief: `${name} on ${id}`,
+          role: reviewer ? 'verifier' : 'worker',
+        })
+        expect(result).toMatchObject({ ok: true, note: expect.stringContaining('planned') })
+        if (reviewer) await plan('assign_reviewer', { task_id: id, reviewer_id: name })
+        else await plan('assign', { task_id: id, owner: name })
+      }
+      expect(swarm.board.posts().map((p) => p.text)).toEqual([
+        '@ledger ledger on totals',
+        '@author author on page',
+        '@review review on page',
+      ])
+      expect(swarm.board.tasks.getTask('totals')).toMatchObject({
+        owner: 'ledger',
+        brief_seq: null,
+      })
+      expect(swarm.board.tasks.getTask('page')).toMatchObject({
+        owner: 'author',
+        reviewer_id: 'review',
+        brief_seq: null,
+      })
+      for (const tool of ['post_message', 'read_board', 'swarm_wait', 'stage_artifact'] as const) {
+        await expect(swarm.executeTool('coordinator', tool, {})).rejects.toThrow(/next turn/)
+      }
+      swarm.onTurnStart('coordinator')
+      await expect(
+        swarm.executeTool('coordinator', 'read_board', { since: 0 }),
+      ).resolves.toMatchObject({ messages: expect.any(Array) })
+    } finally {
+      swarm.close()
+    }
+  })
+
   it('supports goal/thread/task CRUD, multi-task owner, optimistic revision conflict, and cross-thread move', async () => {
     const { swarm, dir } = makeHarness()
     try {

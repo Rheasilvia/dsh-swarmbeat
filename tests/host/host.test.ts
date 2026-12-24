@@ -956,9 +956,11 @@ describe('host package', () => {
       unknown
     >
     expect(lockedStatusPayload['note']).toEqual(
-      expect.stringMatching(/remain locked until you end this turn.*Stop calling tools/i),
+      expect.stringMatching(/remain locked.*planned.*add.*assign.*end this turn/i),
     )
 
+    expect(addPayload['note']).toContain(lockedStatusPayload['note'])
+    expect(lockedStatusPayload['text']).toContain(lockedStatusPayload['note'])
     expect(mock.activations).toHaveLength(1)
     expect(mock.activations[0]?.provider).toBe('spawn')
     expect(mock.activations[0]?.delivery).toBe('caller')
@@ -977,7 +979,9 @@ describe('host package', () => {
     expect(swarmTool.parameters).toHaveProperty('properties.instruction')
     expect(swarmTool.parameters).toHaveProperty(
       'properties.action.description',
-      expect.stringMatching(/add.*status.*post_message @name.*never poll status/i),
+      expect.stringMatching(
+        /set_goal.*create_thread.*create.*add.*status.*post_message @name.*never poll status/i,
+      ),
     )
     expect(swarmTool.parameters).toHaveProperty(
       'properties.action.description',

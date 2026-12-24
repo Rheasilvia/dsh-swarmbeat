@@ -39,7 +39,26 @@ describe('Ticket 13 15-combo system prompts and Verifier alignment', () => {
         expect(first.sections[0]?.text, `${key} static prefix`).toBe(second.sections[0]?.text)
         expect(first.fullText, `${key} unresolved placeholder`).not.toMatch(/\{\{[^}]+\}\}/)
 
+        const protocol = first.sections[0]?.text
+        if (identity.publicRole === 'worker') {
+          expect(protocol, key).toMatch(/downstream callers.*user-visible.*maintenance costs/i)
+          expect(protocol, key).toMatch(/simpler approach.*risks before.*costly change/i)
+          expect(protocol, key).toMatch(/ordinary work.*done.*independent review.*submit/i)
+          expect(protocol, key).toMatch(/mention the reviewer.*submission ID/i)
+          expect(protocol, key).not.toContain('task_op:"verdict"')
+        }
+        if (identity.publicRole === 'monitor' || identity.publicRole === 'narrator') {
+          expect(protocol, key).not.toMatch(/task_op:"(?:submit|verdict|assign_reviewer)"/)
+        }
         if (identity.publicRole === 'verifier') {
+          expect(protocol, key).toMatch(/disprove.*counterexample.*affected callers/i)
+          expect(protocol, key).toMatch(/read-only.*do not write scripts or export files/i)
+          expect(protocol, key).toMatch(/author.*missing tests.*rerun them yourself/i)
+          expect(protocol, key).toMatch(/actually ran.*expected and observed.*untested risks/i)
+          expect(protocol, key).toMatch(/mention the author by `@name`.*defects/i)
+          expect(protocol, key).toMatch(/recheck after fixes.*assigned to you as reviewer/i)
+          expect(protocol, key).toMatch(/never while confinement is unverified/i)
+          expect(protocol, key).not.toContain('task_op:"submit"')
           expect(first.publicRole, key).toBe('verifier')
           expect(first.sections[0]?.text, key).toContain('# You are the independent verifier')
           expect(first.sections[0]?.text, key).not.toContain('# You are a swarm worker')
