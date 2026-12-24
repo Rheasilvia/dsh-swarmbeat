@@ -7,6 +7,7 @@ import {
   resolvePublicRole,
   type SwarmMemberRecord,
 } from '@shared'
+import { currentRoundTaskIds } from './independent-review.ts'
 import type { TaskActionResult } from './task-actions.ts'
 
 const taskQueues = new WeakMap<Board, Map<string, Promise<void>>>()
@@ -145,6 +146,21 @@ export async function executeAssignTask(
       return firstCheck.result
     }
     const { owner, current, nextState, requestHash } = firstCheck
+
+    if (
+      parsed.brief === undefined &&
+      parsed.request_id === undefined &&
+      current.owner === owner.name &&
+      current.state !== 'todo' &&
+      currentRoundTaskIds(board, [current]).has(current.id)
+    ) {
+      return {
+        ok: true as const,
+        task: current,
+        duplicate: true as const,
+        ...(current.brief_seq !== null ? { brief_seq: current.brief_seq } : {}),
+      }
+    }
 
     const commitAssignment = (briefSeq: number | null) =>
       board.tasks.recordTaskAssignment(

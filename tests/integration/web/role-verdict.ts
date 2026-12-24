@@ -603,6 +603,12 @@ export async function verifyRolesAndVerdicts(
     reviewer: 'api-reviewer',
   })
   assert.match(lead.result, /"duplicate":true/)
+  lead = await runTask('coordinator', lead, 'assign', {
+    task_id: 'task-orphan',
+    worker: 'defaults',
+  })
+  assert.match(lead.result, /"duplicate":true/)
+  evidence['ownerRetry'] = true
   evidence['assignmentInputs'] = true
   for (const task_id of ['task-rv', 'task-r3-ev', 'task-orphan']) {
     author = await runTask('defaults', author, 'get', { task_id })

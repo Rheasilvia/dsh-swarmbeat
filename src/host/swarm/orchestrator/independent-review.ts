@@ -46,8 +46,7 @@ export function reviewAction(board: Board, task: TaskRecord): string | undefined
   return `${reopen}@${owner.name} must submit current evidence (for files use artifact_id and revision), then notify @${reviewer.name}.`
 }
 
-function currentIndependentIds(board: Board): Set<string> {
-  const tasks = board.tasksSnapshot().tasks.filter((t) => t.review_policy === 'independent')
+export function currentRoundTaskIds(board: Board, tasks: readonly TaskRecord[]): Set<string> {
   if (!tasks.length) return new Set()
   const start = board.currentRoundStartSeq()
   if (start === 0) return new Set(tasks.map((t) => t.id))
@@ -68,7 +67,10 @@ function currentIndependentIds(board: Board): Set<string> {
 }
 
 export function assertIndependentReviewsAccepted(board: Board): void {
-  const ids = currentIndependentIds(board)
+  const ids = currentRoundTaskIds(
+    board,
+    board.tasksSnapshot().tasks.filter((t) => t.review_policy === 'independent'),
+  )
   if (!ids.size) return
   board.refreshAcceptance(ids)
   const pending: string[] = []

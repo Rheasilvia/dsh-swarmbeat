@@ -410,6 +410,63 @@ it.each(['payload', 'outer'] as const)(
   },
 )
 
+it.each(['assigned', 'submitted', 'approved'] as const)(
+  'preserves the %s version when a bare owner assignment is repeated across input forms',
+  async (phase) => {
+    const { assign, board, decide, get, submit, swarm, task } = await market()
+    await task('assign', { task_id: 'qa', worker: 'builder' })
+    if (phase !== 'assigned') await submit([{ seq: 1 }])
+    if (phase === 'approved') await decide()
+    const before = board.tasksSnapshot()
+    const head = board.head
+    const repeat = () =>
+      swarm.executeTool('coordinator', 'swarm', {
+        action: 'task',
+        task_op: 'assign',
+        task_id: 'qa',
+        owner: 'builder',
+      })
+    const results = await Promise.all([repeat(), assign()])
+    expect(board.tasksSnapshot()).toEqual(before)
+    expect(board.head).toBe(head)
+    for (const result of results) expect(result).toMatchObject({ duplicate: true, task: get() })
+    const owner = { task_id: 'qa', owner: 'builder' }
+    await expect(
+      task('assign', { ...owner, expected_revision: get().revision - 1 }),
+    ).rejects.toThrow(/revision conflict/)
+    if (phase === 'submitted') await decide()
+    if (phase !== 'assigned') expect(get().accepted_submission_id).not.toBeNull()
+    await task('assign', { ...owner, brief: 'Check the corrected inputs' })
+    expect(board.head).toBe(head + 1)
+    expect(get()).toMatchObject({ state: 'in_progress', accepted_submission_id: null })
+  },
+)
+
+it('treats assigning the same owner in a new round as fresh work needing approval', async () => {
+  const { assign, submit, decide, finish, swarm, board, post, get } = await market()
+  await assign()
+  await submit([{ seq: 1 }])
+  await decide()
+  await finish()
+  await swarm.reopen()
+  swarm.onTurnStart('coordinator')
+  board.transitionMember('builder', { type: 'resume_working' })
+  await assign()
+  expect(get()).toMatchObject({ state: 'in_progress', accepted_submission_id: null })
+  await expect(assign()).resolves.toMatchObject({ duplicate: true })
+  const work = await post('@builder Check the revised data')
+  await swarm.executeTool('builder', 'read_board', { seqs: [work.seq] })
+  await expect(post('[done] next round')).rejects.toThrow(/qa:.*submit/i)
+})
+
+it('activates a preselected owner on a new todo task', async () => {
+  const { task, get } = await market()
+  await task('create', { id: 'new', title: 'Page', thread_id: 'report', owner: 'builder' })
+  expect(get('new').state).toBe('todo')
+  await task('assign', { task_id: 'new', owner: 'builder' })
+  expect(get('new').state).toBe('in_progress')
+})
+
 it('rejects conflicting names before assignment and preserves the original retry identity', async () => {
   const { swarm, board, task } = await market()
   const attempt = (
