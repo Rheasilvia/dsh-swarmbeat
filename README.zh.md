@@ -248,6 +248,8 @@ printf '%s\n' "$ARCHIVE"
 
 工作者会额外调用 DSH 已配置的模型，可能增加费用。成员能看到任务简报和消息板内容，这些信息可能随请求发给模型。请勿写入密钥。「只读」是给模型的指令，开始前请在 DSH 中限制工具和文件权限。
 
+`swarm{action:"add"}` 默认继承调用者当前的提供方、完整模型 ID 和显式设置的推理强度，使用 `fork` 时也一样。要在 `add` 或 `model` 中选择其他模型，请把 `swarm{action:"models"}` 返回的 `provider` 和完整 `id` 分别填入两个字段，例如 `provider: "magpie-gateway", model: "group/cli-pool"`。保留 ID 里的所有斜杠。多个提供方有同名模型或部分目录不可用时，分别指定这两个字段可以避免歧义。
+
 协调者创建工作者时，`workspace` 参数决定工作目录（新建时若省略则回退到 `defaultWorkspaceMode`）。当使用 `fork` 且未显式指定 `workspace` 时，如果源成员拥有 `share` 或 `branch` 隔离工作区，SwarmBeat 会默认克隆源成员的每个 `share`/`branch` 工作区并保留未提交修改；若克隆途中失败，系统会原子回滚已新建的工作区。如需直接沿用根项目目录而不克隆，请显式传入 `workspace: "inherit"`。
 
 | 模式                        | 实际行为                                                                                                                                                            |

@@ -248,6 +248,8 @@ Run exact `/swarmit settings` in a root session (hint `[goal | settings]`, no tr
 
 Workers make additional calls through your configured DSH model. Briefs and board messages are visible to other members and may enter model requests. Keep secrets out. A read-only prompt is a request, so restrict tool and file permissions in DSH before starting.
 
+By default, `swarm{action:"add"}` inherits the caller's active provider, full model ID and explicit reasoning effort, including on a fork. To choose a different model for `add` or `model`, copy `provider` and the full `id` from `swarm{action:"models"}` into separate fields, for example `provider: "magpie-gateway", model: "group/cli-pool"`. Keep every slash in the ID. If several providers offer the same ID or a catalog is unavailable, supplying both fields avoids guessing.
+
 When the coordinator creates a worker, the `workspace` option (falling back to `defaultWorkspaceMode` for fresh starts) determines where it works. When `fork` is passed without `workspace` and the source owns `share` or `branch` workspaces, SwarmBeat clones every source `share`/`branch` workspace for the child preserving uncommitted changes. If any clone fails, SwarmBeat rolls back the newly cloned workspaces atomically. Pass `workspace: "inherit"` explicitly to keep the root project directory on a fork.
 
 | Mode                | Effect                                                                                                                                                                                                                               |

@@ -11,13 +11,15 @@ import {
   type SwarmAddErrorCode,
   type SwarmMemberRecord,
 } from '@shared'
-import type { CapturedForkCursor, PreparedForkSnapshot, SwarmAgentAdapter } from '../adapter.ts'
+import type {
+  CapturedForkCursor,
+  PreparedForkSnapshot,
+  SwarmAgentAdapter,
+  SwarmModelSelection,
+} from '../adapter.ts'
 import { validateBatchAddArgs, type SwarmAddArgs } from './command-schemas.ts'
-import {
-  buildPlannedRequests,
-  resolveRequestedModel,
-  type PlannedMemberRequest,
-} from './helpers.ts'
+import { buildPlannedRequests, type PlannedMemberRequest } from './helpers.ts'
+import { resolveRequestedModel } from './model-selection.ts'
 
 export type SwarmAddPreflightErrorCode = Exclude<SwarmAddErrorCode, 'partial_failure'>
 
@@ -33,7 +35,7 @@ export interface ValidatedAddPlan {
   readonly identities: ReadonlyMap<string, ResolvedAddIdentity>
   readonly homeChannel: string
   readonly effectiveChannels: readonly string[]
-  readonly model: string
+  readonly selection: SwarmModelSelection
   readonly forkSource: SwarmMemberRecord | null
   readonly forkSnapshot: PreparedForkSnapshot | null
 }
@@ -42,7 +44,7 @@ export type AddPreflightPrepared =
   | {
       readonly ok: true
       readonly requests: readonly PlannedMemberRequest[]
-      readonly model: string
+      readonly selection: SwarmModelSelection
       readonly forkSnapshot: PreparedForkSnapshot | null
     }
   | SwarmAddFailure
@@ -361,10 +363,9 @@ export async function preflightAddWorkers(
     forkCursor = captured.value
   }
 
-  const availableModels = await adapter.listModels()
-  let model: string
+  let selection: SwarmModelSelection
   try {
-    model = resolveRequestedModel(args.model, initial.adder.model, availableModels)
+    selection = await resolveRequestedModel(adapter, initial.adder, args)
   } catch (error) {
     return createAddFailure('invalid_request', errorMessageOf(error))
   }
@@ -381,7 +382,7 @@ export async function preflightAddWorkers(
   return {
     ok: true,
     requests,
-    model,
+    selection,
     forkSnapshot,
   }
 }

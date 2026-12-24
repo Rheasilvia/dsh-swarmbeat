@@ -1,70 +1,65 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent, ModelSelection } from '@deepseek-ai/dsh-agent'
+import { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import type { SwarmModelDescriptor } from '@shared'
-import { lookupOptionalService } from '../dsh-compat.ts'
+import type { ModelCatalogQuery, SwarmModelCatalog, SwarmModelSelection } from '@host/swarm'
+import { lookupOptionalService, requireDshLlm } from '../dsh-compat.ts'
 
-export function resolveDshModelSelection(
-  model: string,
-  referenceAgent: Agent,
-  rootAgent: Agent,
-): ModelSelection {
-  const current = referenceAgent.model.current() ?? rootAgent.model.current()
-  const slashIdx = model.indexOf('/')
-  if (slashIdx > 0 && slashIdx < model.length - 1) {
-    return {
-      provider: model.slice(0, slashIdx),
-      model: model.slice(slashIdx + 1),
-    }
-  }
-  return {
-    provider: current?.provider ?? 'default',
-    model,
+export function toDshSelection(selection: SwarmModelSelection): ModelSelection {
+  const { provider, model, reasoningEffort } = selection
+  return reasoningEffort === undefined
+    ? { provider, model }
+    : { provider, model, reasoningEffort: ReasoningEffortId(reasoningEffort) }
+}
+
+export function applyDshModelSelection(agent: Agent, selection: ModelSelection): void {
+  agent.model.select(selection)
+  const applied = agent.model.current()
+  if (
+    applied?.provider !== selection.provider ||
+    applied.model !== selection.model ||
+    applied.reasoningEffort !== selection.reasoningEffort
+  ) {
+    throw new Error('Model selection was not applied')
   }
 }
 
-export function listDshModels(ctx: Context, rootAgent: Agent): readonly SwarmModelDescriptor[] {
-  const out = new Map<string, SwarmModelDescriptor>()
-  const llm = lookupOptionalService(ctx, 'llm')
-
-  if (llm !== undefined && typeof llm.listProviders === 'function') {
-    for (const provider of llm.listProviders()) {
-      if (provider.models !== undefined) {
-        for (const modelId of provider.models) {
-          out.set(modelId, {
-            id: modelId,
-            display_name: modelId,
-            quota_remaining: null,
-            quota_resets: null,
-          })
-        }
-      }
+export async function listDshModels(
+  ctx: Context,
+  query: ModelCatalogQuery = {},
+): Promise<SwarmModelCatalog> {
+  const llm = requireDshLlm(ctx)
+  const policy = query.forCoordinator
+    ? undefined
+    : lookupOptionalService(ctx, 'subagentModelSelection')
+  const allowed = policy === undefined ? undefined : (policy.allowedRoutes() ?? [])
+  const providers = llm
+    .listProviders()
+    .filter(
+      ({ id }) =>
+        (query.provider === undefined || query.provider === id) &&
+        (allowed === undefined || allowed.some((route) => route.provider === id)),
+    )
+  const catalogs = await Promise.allSettled(providers.map(async ({ id }) => llm.listModels(id)))
+  const models: SwarmModelDescriptor[] = []
+  const unavailable: string[] = []
+  for (const [index, catalog] of catalogs.entries()) {
+    const provider = providers[index]!.id
+    if (catalog.status === 'rejected') {
+      unavailable.push(provider)
+      continue
+    }
+    for (const { id, name } of catalog.value) {
+      if (allowed && !allowed.some((route) => route.provider === provider && route.model === id))
+        continue
+      models.push({
+        provider,
+        id,
+        display_name: name,
+        quota_remaining: null,
+        quota_resets: null,
+      })
     }
   }
-
-  if (llm !== undefined && typeof llm.listConfigurableProviders === 'function') {
-    for (const provider of llm.listConfigurableProviders()) {
-      if (provider.models !== undefined) {
-        for (const model of provider.models) {
-          out.set(model.id, {
-            id: model.id,
-            display_name: model.name ?? model.id,
-            quota_remaining: null,
-            quota_resets: null,
-          })
-        }
-      }
-    }
-  }
-
-  const coordSelection = rootAgent.model.current()
-  if (coordSelection !== undefined && !out.has(coordSelection.model)) {
-    out.set(coordSelection.model, {
-      id: coordSelection.model,
-      display_name: coordSelection.model,
-      quota_remaining: null,
-      quota_resets: null,
-    })
-  }
-
-  return [...out.values()]
+  return { models, ...(unavailable.length > 0 ? { unavailable_providers: unavailable } : {}) }
 }

@@ -4,7 +4,6 @@ import {
   isNarratorMember,
   type ForkSourceState,
   type SwarmMemberRecord,
-  type SwarmModelDescriptor,
 } from '@shared'
 import type {
   CapturedForkCursor,
@@ -13,7 +12,10 @@ import type {
   CreateMemberSpec,
   ForkBoundaryResult,
   PreparedForkSnapshot,
+  PreparedModelSwitch,
   SwarmAgentAdapter,
+  SwarmModelCatalog,
+  SwarmModelSelection,
   SwarmOrchestrator,
   SwarmTurnDelivery,
   SwitchModelOptions,
@@ -296,32 +298,37 @@ export class ScriptedSwarmAdapter implements SwarmAgentAdapter {
     }
   }
 
-  switchModel(
+  prepareModelSwitch(
     member: SwarmMemberRecord,
-    _model: string,
+    _selection: SwarmModelSelection,
     notice: string,
     options?: SwitchModelOptions,
-  ): void {
-    const conv = this.conversationsMap.get(member.name)
-    if (conv !== undefined) {
-      conv.mutableMessages.push({
-        role: 'system',
-        content: notice,
-        meta: { kind: 'model_switch', isSelf: options?.isSelf === true },
-      })
-    }
-    if (this.scripted && this.orchestrator !== null && options?.isSelf !== true) {
-      const delivery: SwarmTurnDelivery = {
-        kind: 'wake',
-        reason: 'model_switch',
-        text: notice,
-        messages: [],
-        triggerSeq: null,
-        seqs: [],
-      }
-      setImmediate(() => {
-        void this.runTurn(member.name, delivery)
-      })
+  ): PreparedModelSwitch {
+    return {
+      select: () => undefined,
+      notify: () => {
+        const conv = this.conversationsMap.get(member.name)
+        if (conv !== undefined) {
+          conv.mutableMessages.push({
+            role: 'system',
+            content: notice,
+            meta: { kind: 'model_switch', isSelf: options?.isSelf === true },
+          })
+        }
+        if (this.scripted && this.orchestrator !== null && options?.isSelf !== true) {
+          const delivery: SwarmTurnDelivery = {
+            kind: 'wake',
+            reason: 'model_switch',
+            text: notice,
+            messages: [],
+            triggerSeq: null,
+            seqs: [],
+          }
+          setImmediate(() => {
+            void this.runTurn(member.name, delivery)
+          })
+        }
+      },
     }
   }
 
@@ -336,13 +343,20 @@ export class ScriptedSwarmAdapter implements SwarmAgentAdapter {
     this.conversationsMap.delete(lower)
   }
 
-  listModels(): readonly SwarmModelDescriptor[] {
-    return this.models.map((id, index) => ({
-      id,
-      display_name: id,
-      quota_remaining: index === 0 && this.quotaReportedToModels ? 0 : 92,
-      quota_resets: 'on the user plan cycle',
-    }))
+  currentModel(member: SwarmMemberRecord): SwarmModelSelection {
+    return { provider: 'mock', model: member.model }
+  }
+
+  listModels(): SwarmModelCatalog {
+    return {
+      models: this.models.map((id, index) => ({
+        provider: 'mock',
+        id,
+        display_name: id,
+        quota_remaining: index === 0 && this.quotaReportedToModels ? 0 : 92,
+        quota_resets: 'on the user plan cycle',
+      })),
+    }
   }
 
   startMonitorTimer(name: string, intervalMs: number, onTick: () => void): void {

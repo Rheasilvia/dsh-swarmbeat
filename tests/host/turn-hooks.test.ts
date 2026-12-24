@@ -1,3 +1,4 @@
+import { mockLlm } from '@fixtures/llm'
 import { Context } from '@deepseek-ai/cordis'
 import type {
   Agent,
@@ -276,10 +277,7 @@ function setupHookHarness(ctx: Context, workspaceDir: string) {
       },
     },
     systemPrompt: { getSectionOrder: () => 600, section: () => () => {} },
-    llm: {
-      listProviders: () => [{ id: 'mock', name: 'Mock', models: ['mock-fast', 'mock-backup'] }],
-      listConfigurableProviders: () => [],
-    },
+    llm: mockLlm(),
     workingDirectory: {
       get: (session: Session) => session.header.cwd ?? workspaceDir,
       set: async (_agent: Agent, path: string) => path,

@@ -35,6 +35,7 @@ import {
   type SwarmRetireToolOutcome,
 } from './member-retire.ts'
 import { MemberControlSchema, type MemberControl } from './member-control.ts'
+import { availableModels } from './model-selection.ts'
 import type { SwarmLifecycle } from './lifecycle.ts'
 import { executeKillMembers, executeSwitchModel, executeChannelAction } from './swarm-actions.ts'
 import {
@@ -210,12 +211,12 @@ const SWARM_ACTION_COMMANDS: {
   models: defineDirectCommand({
     schema: SwarmModelsArgsSchema,
     mutatesState: false,
-    execute: async (ctx) => {
-      const models = await ctx.adapter.listModels()
+    execute: async (ctx, actor) => {
+      const catalog = await availableModels(ctx.adapter, ctx.adapter.currentModel(actor))
       return {
         ok: true as const,
-        models,
-        note: 'Leave model unset to use your own model.',
+        ...catalog,
+        note: 'Pass provider and full id as model, or omit both to inherit.',
       }
     },
   }) satisfies AnyCommandSpec<SwarmModelsToolOutcome>,

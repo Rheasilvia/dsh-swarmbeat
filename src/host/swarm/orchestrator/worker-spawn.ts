@@ -252,9 +252,9 @@ export async function spawnWorkerMember(input: SpawnWorkerInput): Promise<AddedM
       ...(input.duty !== undefined ? { duty: input.duty } : {}),
       ...(input.publicRole !== undefined ? { public_role: input.publicRole } : {}),
       conversation_id: null,
-      model: plan.model,
-      desired_model: plan.model,
-      applied_model: plan.model,
+      model: plan.selection.model,
+      desired_model: plan.selection.model,
+      applied_model: plan.selection.model,
       status: 'starting',
       phase: 'starting',
       wake_mode: 'working',
@@ -300,7 +300,7 @@ export async function spawnWorkerMember(input: SpawnWorkerInput): Promise<AddedM
       role,
       ...(input.duty !== undefined ? { duty: input.duty } : {}),
       ...(input.publicRole !== undefined ? { publicRole: input.publicRole } : {}),
-      model: plan.model,
+      selection: plan.selection,
       brief: request.brief,
       beforeActivate: async () =>
         initialAssignment(

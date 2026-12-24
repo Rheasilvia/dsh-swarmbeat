@@ -1,3 +1,4 @@
+import { mockLlm } from '@fixtures/llm'
 import { Context } from '@deepseek-ai/cordis'
 import type {
   Agent,
@@ -501,13 +502,7 @@ async function createDualHostHarness(
     },
   })
   ctx.provide('systemPrompt', { getSectionOrder: () => 600, section: () => () => {} })
-  ctx.provide('llm', {
-    listProviders: () => {
-      hooks.onListProviders?.()
-      return [{ id: 'mock', name: 'Mock', models: ['mock-fast', 'mock-backup'] }]
-    },
-    listConfigurableProviders: () => [],
-  })
+  ctx.provide('llm', mockLlm(hooks.onListProviders))
   const changeEvent = 'workspace-root/change'
   const workingDirectory = {
     get: (session: SessionInterface) => {
@@ -1542,6 +1537,7 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
         name: 'batch',
         tasks: ['slice A', 'slice B', 'slice C'],
         fork: 'racer',
+        model: 'mock-backup',
         brief: 'parallel hypothesis test',
       },
       rootExec,

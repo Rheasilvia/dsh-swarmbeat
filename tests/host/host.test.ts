@@ -12,9 +12,11 @@ import {
   type CommandInvocation,
 } from '@deepseek-ai/dsh-commands'
 import type { ConnectionFetchRoute } from '@deepseek-ai/dsh-client-connection'
-import {
+import LlmRuntime, {
   createAssistantMessage,
   createUserMessage,
+  LlmAdapter,
+  ReasoningEffortId,
   type LlmFailure,
   type ToolCallId,
   type UserMessage,
@@ -50,6 +52,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 import legacySession from '@fixtures/legacy-swarm/session.json'
+import { mockLlm } from '@fixtures/llm'
 import {
   SWARM_ACTION_NAMES,
   SWARM_CHANNEL_OPS,
@@ -311,6 +314,9 @@ function createMockHarness(
     let currentSelection: ModelSelection = {
       provider: options.provider ?? 'mock',
       model: options.model ?? 'mock-fast',
+      ...(options.reasoningEffort !== undefined
+        ? { reasoningEffort: options.reasoningEffort }
+        : {}),
     }
 
     const agentCtx = {
@@ -432,13 +438,7 @@ function createMockHarness(
       getSectionOrder: () => 600,
       section: vi.fn(() => () => {}),
     },
-    llm: {
-      listProviders: () => {
-        hooks.onListProviders?.()
-        return [{ id: 'mock', name: 'Mock', models: ['mock-fast', 'mock-backup'] }]
-      },
-      listConfigurableProviders: () => [],
-    },
+    ...(ctx.get('llm') === undefined ? { llm: mockLlm(hooks.onListProviders) } : {}),
     workingDirectory: {
       get: (session: Session) => session.header.cwd ?? workspaceDir,
       set: async (agent: Agent, path: string) => {
@@ -669,6 +669,328 @@ describe('host package', () => {
     for (const dir of dirs.splice(0)) {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+
+  describe('provider-scoped model selection', () => {
+    const gateway = 'magpie-gateway'
+    const responses = 'magpie-responses'
+    const active = {
+      provider: gateway,
+      model: 'group/cli-pool',
+      reasoningEffort: ReasoningEffortId('high'),
+    }
+    const other = { provider: responses, model: 'opencode-go/muse-ember-1.1' }
+    const shared = 'shared/alpha'
+
+    async function setupRoutes(
+      options: { collision?: boolean; allowed?: () => readonly ModelSelection[] | undefined } = {},
+    ) {
+      const root = mkdtempSync(join(tmpdir(), 'swarmbeat-routes-'))
+      dirs.push(root)
+      const ctx = new Context()
+      contexts.push(ctx)
+      await ctx.plugin(LlmRuntime)
+      const catalog = new Map([
+        [
+          gateway,
+          [active.model, 'workbuddy/glm-5.4', 'vendor/team/large', 'group/special', shared],
+        ],
+        [responses, [other.model, shared]],
+      ])
+      if (options.collision) catalog.set('group', ['cli-pool', 'special'])
+      const list = vi.fn(async (provider: string) =>
+        (catalog.get(provider) ?? []).map((id) => ({ provider, id, name: id })),
+      )
+      const resolve = vi.fn(async (provider: string, id: string) => {
+        if (!catalog.get(provider)?.includes(id)) throw new Error('unavailable route')
+        return {
+          provider,
+          id,
+          name: id,
+          reasoning: { efforts: [{ id: active.reasoningEffort, name: 'High' }] },
+        }
+      })
+      class TestAdapter extends LlmAdapter {
+        override listModels = list
+        override resolveModel = resolve
+        override stream(): never {
+          throw new Error('model discovery must not start a request')
+        }
+      }
+      ctx.llm.registerAdapter([...catalog.keys()], new TestAdapter())
+      if (options.allowed) ctx.provide('subagentModelSelection', { allowedRoutes: options.allowed })
+      const mock = createMockHarness(ctx, root)
+      await ctx.plugin(hostPlugin, {
+        enabled: true,
+        dataDir: join(root, 'data'),
+        defaultWorkspaceMode: 'inherit',
+        maxLiveWorkers: 12,
+      })
+      await ctx.plugin(toolsPlugin)
+      await ctx.plugin(commandsPlugin)
+      const caller = mock.createMockAgent('route-root', active)
+      const signal = new AbortController().signal
+      const start = await mock.commands.get('swarmit')!.handler({
+        commandId: CommandId('route-start'),
+        agent: caller.agent,
+        rawInput: 'check model routing',
+        signal,
+        attachments: [],
+      } as CommandInvocation)
+      expect(start.kind).toBe('success')
+      const board = ctx.agySwarm.getSwarm(caller.agent.id)!.board
+      const run = (input: Record<string, unknown>, handle = caller) =>
+        handle.tools.get('swarm')!.execute(input, {
+          agent: handle.agent,
+          signal,
+          concludeTurn: vi.fn(),
+        } as unknown as ToolRunContext)
+      const add = (name: string, input: Record<string, unknown> = {}, handle = caller) =>
+        run({ action: 'add', name, brief: 'check the route', ...input }, handle)
+      return { caller, mock, board, list, resolve, run, add }
+    }
+
+    it('passes raw IDs and effort intact for implicit, exact and qualified adds', async () => {
+      const { add, mock, list, board, caller } = await setupRoutes()
+      for (const [name, input] of [
+        ['inherit', {}],
+        ['raw', { model: active.model }],
+        ['current', { provider: gateway, model: active.model }],
+      ] as const) {
+        expect(await add(name, input)).toMatchObject({ ok: true })
+        expect(mock.activations.at(-1)).toMatchObject({ provider: 'spawn', agentOptions: active })
+        expect(board.member(name)?.model).toBe(active.model)
+      }
+      expect(list).not.toHaveBeenCalled()
+      expect(await add('qualified', { model: gateway + '/' + active.model })).toMatchObject({
+        ok: true,
+      })
+      expect(mock.activations.at(-1)?.agentOptions).toEqual(active)
+      expect(caller.tools.get('swarm')?.parameters).toHaveProperty('properties.provider')
+    })
+
+    it('preserves same-ID providers and rejects ambiguous, partial and invalid input before posting', async () => {
+      const { run, add, mock, board } = await setupRoutes({ collision: true })
+      expect(await run({ action: 'models' })).toHaveProperty(
+        'models',
+        expect.arrayContaining([
+          expect.objectContaining({ id: shared, provider: gateway }),
+          expect.objectContaining({ id: shared, provider: responses }),
+          expect.objectContaining({ id: other.model, provider: responses }),
+        ]),
+      )
+      for (const input of [
+        { model: shared },
+        { model: 'group/special' },
+        { model: 'workbuddy' },
+        { model: 'cli-pool-suffix' },
+        { model: 'team/large' },
+        { provider: gateway },
+        { provider: ' ', model: active.model },
+        { provider: 'absent', model: active.model },
+        { provider: gateway, model: other.model },
+      ]) {
+        expect(await add('invalid', input)).toMatchObject({ ok: false, code: 'invalid_request' })
+      }
+      expect(mock.activations).toHaveLength(0)
+      expect(board.head).toBe(0)
+      expect(board.memberNames()).toEqual(['coordinator'])
+      expect(await add('current', { model: active.model })).toMatchObject({ ok: true })
+      expect(mock.activations.at(-1)?.agentOptions).toEqual(active)
+      for (const [name, input, selection] of [
+        ['same', { provider: responses, model: shared }, { provider: responses, model: shared }],
+        [
+          'segments',
+          { model: 'vendor/team/large' },
+          { provider: gateway, model: 'vendor/team/large' },
+        ],
+        ['cross', { model: responses + '/' + other.model }, other],
+        [
+          'group',
+          { provider: 'group', model: 'cli-pool' },
+          { provider: 'group', model: 'cli-pool' },
+        ],
+      ] as const) {
+        expect(await add(name, input)).toMatchObject({ ok: true })
+        expect(mock.activations.at(-1)?.agentOptions).toEqual(selection)
+      }
+    })
+
+    it('inherits the live caller across stale Board values and snapshots a batch before the first await', async () => {
+      const { caller, add, mock, board, resolve } = await setupRoutes()
+      caller.agent.model.select(other)
+      expect(board.member('coordinator')?.model).toBe(active.model)
+      resolve.mockImplementationOnce(async (provider, id) => {
+        caller.agent.model.select({ ...other, reasoningEffort: active.reasoningEffort })
+        return {
+          provider,
+          id,
+          name: id,
+          reasoning: { efforts: [{ id: active.reasoningEffort, name: 'High' }] },
+        }
+      })
+      expect(await add('pool', { n: 2 })).toMatchObject({ ok: true })
+      expect(mock.activations.map((entry) => entry.agentOptions)).toStrictEqual([
+        { ...other, reasoningEffort: undefined },
+        { ...other, reasoningEffort: undefined },
+      ])
+      const member = mock.agents.get(mock.activations[0]!.childId!)!
+      caller.agent.model.select(active)
+      expect(await add('helper', {}, member)).toMatchObject({ ok: true })
+      expect(mock.activations.at(-1)?.agentOptions).toEqual(other)
+    })
+
+    it('selects the caller or an explicit provider on a fork without rewriting the inherited header', async () => {
+      const { add, mock, caller, board } = await setupRoutes()
+      const source = caller.agent.session
+      source.append('request/header', { header: { config: active }, reason: 'initial' })
+      source.append('turn/start', { turn: 1 })
+      source.append(
+        'user/message',
+        createUserMessage({ content: [{ type: 'text', text: 'check' }], source: { kind: 'user' } }),
+        { surfaceOp: 'append' },
+      )
+      source.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+      const history = source.snapshotEvents()
+      for (const [name, request, expected] of [
+        ['inherited', {}, active],
+        ['alternate', other, other],
+      ] as const) {
+        expect(await add(name, { fork: 'coordinator', ...request })).toMatchObject({ ok: true })
+        const create = mock.agentCreates.at(-1)!
+        const child = mock.agents.get(create.sessionId)!
+        expect(create.agentOptions).toMatchObject(expected)
+        expect(create.seed).toEqual(history)
+        expect(child.modelSelections).toEqual([expected])
+        expect(child.agent.model.current()).toEqual(expected)
+        expect(board.member(name)?.model).toBe(expected.model)
+      }
+      expect(mock.activations).toHaveLength(0)
+      expect(caller.agent.model.current()).toEqual(active)
+      expect(caller.modelSelections).toHaveLength(0)
+      expect(source.snapshotEvents().slice(0, history.length)).toEqual(history)
+    })
+
+    it('isolates discovery errors, validates routes before posting and never invents a provider', async () => {
+      const { add, run, mock, board, caller, list, resolve } = await setupRoutes()
+      list.mockImplementation(async (provider) => {
+        if (provider === responses) throw new Error('catalog offline')
+        return [{ provider, id: 'workbuddy/glm-5.4', name: 'Work' }]
+      })
+      expect(await run({ action: 'models' })).toMatchObject({
+        models: [
+          { id: 'workbuddy/glm-5.4', provider: gateway, display_name: 'Work' },
+          { id: active.model, provider: gateway },
+        ],
+        unavailable_providers: [responses],
+      })
+      expect(await add('ambiguous', { model: 'workbuddy/glm-5.4' })).toMatchObject({
+        ok: false,
+        code: 'invalid_request',
+      })
+      resolve.mockRejectedValueOnce(new Error('route offline'))
+      expect(await add('invalid')).toMatchObject({ ok: false, code: 'invalid_request' })
+      const missing = vi.spyOn(caller.agent.model, 'current').mockReturnValue(undefined)
+      expect(await add('missing')).toMatchObject({ ok: false, code: 'invalid_request' })
+      missing.mockRestore()
+      expect(mock.activations).toHaveLength(0)
+      expect(board.head).toBe(0)
+      list.mockClear()
+      expect(
+        await add('available', { provider: gateway, model: 'workbuddy/glm-5.4' }),
+      ).toMatchObject({ ok: true })
+      expect(list.mock.calls).toEqual([[gateway]])
+      expect(await add('inherited')).toMatchObject({ ok: true })
+      expect(mock.activations.at(-1)?.agentOptions).toEqual(active)
+    })
+
+    it('honours live host restrictions for explicit child routes without blocking inheritance', async () => {
+      const allowed = vi.fn<() => ModelSelection[] | undefined>(() => [other])
+      const { run, add, mock } = await setupRoutes({ allowed })
+      expect(await run({ action: 'models' })).toMatchObject({
+        models: [
+          { provider: responses, id: other.model },
+          { provider: gateway, id: active.model },
+        ],
+      })
+      expect(await add('allowed', other)).toMatchObject({ ok: true })
+      allowed.mockReturnValue(undefined)
+      expect(await add('denied', other)).toMatchObject({ ok: false, code: 'invalid_request' })
+      expect(await add('inherited')).toMatchObject({ ok: true })
+      expect(mock.activations.at(-1)?.agentOptions).toEqual(active)
+      expect(await run({ action: 'models' })).toMatchObject({
+        models: [{ provider: gateway, id: active.model }],
+      })
+    })
+
+    it('fails closed on unreadable child settings while allowing inheritance and coordinator self-selection', async () => {
+      const { run, add, list, mock, caller, board } = await setupRoutes({
+        allowed: () => {
+          throw new Error('invalid settings')
+        },
+      })
+      expect(await add('blocked', other)).toMatchObject({ ok: false, code: 'invalid_request' })
+      expect(board.head).toBe(0)
+      expect(await add('peer')).toMatchObject({ ok: true })
+      const peer = mock.agents.get(mock.activations[0]!.childId!)!
+      await runMockTurn(peer)
+      await expect(run({ action: 'model', name: 'peer', ...other })).rejects.toThrow(
+        'invalid settings',
+      )
+      expect(peer.agent.model.current()).toEqual(active)
+      expect(list).not.toHaveBeenCalled()
+      expect(await run({ action: 'model', ...other })).toMatchObject({ ok: true })
+      expect(caller.agent.model.current()).toEqual(other)
+      expect(list.mock.calls).toEqual([[responses]])
+    })
+
+    it('keeps a worker on its original model if it starts a turn during discovery', async () => {
+      const { run, add, mock, board, list } = await setupRoutes()
+      expect(await add('peer')).toMatchObject({ ok: true })
+      const peer = mock.agents.get(mock.activations[0]!.childId!)!
+      await runMockTurn(peer)
+      const notices = peer.followups.length
+      list.mockImplementationOnce(async (provider) => {
+        board.transitionMember('peer', { type: 'start_turn' })
+        return [{ provider, id: other.model, name: 'Other' }]
+      })
+      await expect(run({ action: 'model', name: 'peer', ...other })).rejects.toThrow(/mid-turn/)
+      expect(peer.agent.model.current()).toEqual(active)
+      expect(board.member('peer')).toMatchObject({ model: active.model, status: 'working' })
+      expect(peer.followups).toHaveLength(notices)
+    })
+
+    it('switches the target to the caller route, retaining the caller effort and publishing only applied choices', async () => {
+      const { run, add, mock, caller, board } = await setupRoutes()
+      expect(await add('peer', other)).toMatchObject({ ok: true })
+      const peer = mock.agents.get(mock.activations[0]!.childId!)!
+      await runMockTurn(peer)
+      expect(await run({ action: 'model', name: 'peer' })).toMatchObject({
+        ok: true,
+        model: active.model,
+      })
+      expect(peer.agent.model.current()).toEqual(active)
+      expect(await run({ action: 'model', ...other })).toMatchObject({
+        ok: true,
+        model: other.model,
+      })
+      expect(caller.agent.model.current()).toEqual(other)
+      const notices = caller.injected.length
+      const fail = vi.spyOn(caller.agent.model, 'select')
+      fail.mockImplementation(() => {
+        throw new Error('write failed')
+      })
+      await expect(run({ action: 'model', model: active.model })).rejects.toThrow('write failed')
+      fail.mockImplementation(() => {})
+      await expect(run({ action: 'model', model: active.model })).rejects.toThrow(/not applied/)
+      expect(board.member('coordinator')).toMatchObject({
+        model: other.model,
+        desired_model: other.model,
+        applied_model: other.model,
+      })
+      expect(caller.injected).toHaveLength(notices)
+      fail.mockRestore()
+    })
   })
 
   it('validates volatile plugin config through Schemastery, unwraps volatile and plain configs, and mounts cleanly on Cordis', async () => {
@@ -4241,7 +4563,13 @@ describe('host package', () => {
       alphaHandle.agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
     }
     const openFirstTurnRes = (await swarmTool.execute(
-      { action: 'add', name: 'beta', fork: 'alpha', brief: 'fork open first turn' },
+      {
+        action: 'add',
+        name: 'beta',
+        fork: 'alpha',
+        model: 'mock-backup',
+        brief: 'fork open first turn',
+      },
       rootExec,
     )) as Record<string, unknown>
     expect(openFirstTurnRes['ok']).toBe(false)
@@ -4296,7 +4624,14 @@ describe('host package', () => {
 
     const headBeforeBatch = orchestrator.board.head
     const batchRes = (await swarmTool.execute(
-      { action: 'add', name: 'peer', n: 2, fork: 'alpha', brief: 'inherit turn 1 only' },
+      {
+        action: 'add',
+        name: 'peer',
+        n: 2,
+        fork: 'alpha',
+        model: 'mock-backup',
+        brief: 'inherit turn 1 only',
+      },
       rootExec,
     )) as Record<string, unknown>
     expect(batchRes).toMatchObject({ ok: true })
@@ -4305,6 +4640,9 @@ describe('host package', () => {
 
     for (const createCall of mock.agentCreates) {
       expect(createCall.meta?.isSeeded).toBe(true)
+      expect(mock.agents.get(createCall.sessionId)?.modelSelections).toEqual([
+        { provider: 'mock', model: 'mock-backup' },
+      ])
       expect(createCall.inheritedEventCount).toBe(turn1EndSeq)
       expect(createCall.parentSource).toEqual({
         sessionId: alphaId,
@@ -5133,7 +5471,7 @@ describe('host package', () => {
     const binding = await adapter.createMember({
       name: 'child-from-invalid-payload',
       role: 'worker',
-      model: 'mock-fast',
+      selection: { provider: 'mock', model: 'mock-fast' },
       brief: 'fallback to live session events',
       systemPrompt: 'worker prompt',
       workspace: { kind: 'inherit', path: ws, owned: false },
@@ -5161,7 +5499,7 @@ describe('host package', () => {
     const nonContiguousBinding = await adapter.createMember({
       name: 'child-from-non-contiguous-payload',
       role: 'worker',
-      model: 'mock-fast',
+      selection: { provider: 'mock', model: 'mock-fast' },
       brief: 'fallback on non-contiguous snapshot payload',
       systemPrompt: 'worker prompt',
       workspace: { kind: 'inherit', path: ws, owned: false },
@@ -5266,7 +5604,7 @@ describe('host package', () => {
     const fromPrepared = await adapter.createMember({
       name: 'child-reused',
       role: 'worker',
-      model: 'mock-fast',
+      selection: { provider: 'mock', model: 'mock-fast' },
       brief: 'reuse prepared snapshot',
       systemPrompt: 'worker prompt',
       workspace: { kind: 'inherit', path: ws, owned: false },
@@ -5290,7 +5628,7 @@ describe('host package', () => {
     const fromFallback = await adapter.createMember({
       name: 'child-fallback',
       role: 'worker',
-      model: 'mock-fast',
+      selection: { provider: 'mock', model: 'mock-fast' },
       brief: 'fallback without prepared snapshot',
       systemPrompt: 'worker prompt',
       workspace: { kind: 'inherit', path: ws, owned: false },
@@ -8076,13 +8414,13 @@ describe('host package', () => {
     })
 
     const adapter = new DshAgentAdapter(getOnlyCtx, rootSession.agent)
-    const models = await adapter.listModels()
+    const { models } = await adapter.listModels()
     expect(models.map((m) => m.id)).toContain('mock-fast')
 
     const created = await adapter.createMember({
       name: 'get-only-worker',
       role: 'worker',
-      model: 'mock-fast',
+      selection: { provider: 'mock', model: 'mock-fast' },
       brief: 'check get-only adapter path',
       systemPrompt: 'system',
       workspace: { kind: 'inherit', path: ws, owned: false },
@@ -8176,11 +8514,13 @@ describe('host package', () => {
       prepareForkSnapshot: (cursor) => baseAdapter.prepareForkSnapshot(cursor),
       deliverTurn: (member, delivery) => baseAdapter.deliverTurn(member, delivery),
       injectNotice: (member, notice, options) => baseAdapter.injectNotice(member, notice, options),
-      switchModel: (member, model, notice, options) =>
-        baseAdapter.switchModel(member, model, notice, options),
+      prepareModelSwitch: (member, model, notice, options) =>
+        baseAdapter.prepareModelSwitch(member, model, notice, options),
       stopMember: (member) => baseAdapter.stopMember(member),
       cleanupFailedMember: (memberName) => baseAdapter.cleanupFailedMember(memberName),
-      listModels: () => baseAdapter.listModels(),
+      currentModel: (member) => baseAdapter.currentModel(member),
+      listModels: (query) => baseAdapter.listModels(query),
+      validateModel: (selection) => baseAdapter.validateModel(selection),
       startMonitorTimer: (name, intervalMs, onTick) =>
         baseAdapter.startMonitorTimer(name, intervalMs, onTick),
       stopMonitorTimer: (name) => baseAdapter.stopMonitorTimer(name),
@@ -10629,7 +10969,7 @@ describe('host package', () => {
     const dupBinding = await orchestrator.adapter.createMember({
       name: 'dup-worker',
       role: 'worker',
-      model: 'mock-fast',
+      selection: { provider: 'mock', model: 'mock-fast' },
       brief: 'dedup symlinked workspaces',
       systemPrompt: 'dup worker prompt',
       workspace: { kind: 'share', path: extraLink, owned: true },
@@ -10730,7 +11070,7 @@ describe('host package', () => {
       orchestrator.adapter.createMember({
         name: 'rollback-worker',
         role: 'worker',
-        model: 'mock-fast',
+        selection: { provider: 'mock', model: 'mock-fast' },
         brief: 'rollback on writable root error',
         systemPrompt: 'rollback worker prompt',
         workspace: { kind: 'share', path: extraLink, owned: true },
