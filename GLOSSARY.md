@@ -62,9 +62,6 @@ Use these terms consistently in design decisions, specifications, code, and test
 - **Task / Submission / Verdict** — Host-tracked work records (`tasks.json` + checkpointed `events.jsonl`) separating task `owner`, `waiting` input provider, and `reviewer_id`, with immutable **Submissions** and generation-bound **Verdicts**.
 - **Delivery Receipt** — Per-recipient outcome (`unknown_target`, `suppressed`, `queued`, `admitted`, `failed`, or `unknown`) and read status attached to a **Board** post without advancing unrelated read cursors.
 - **Historical Cut** — A deterministic replay snapshot reconstructed at a specific **Board** sequence (`pre_post`, `post_commit`, or `between_posts`) from checkpointed `events.jsonl`, flagging `historyIncomplete` rather than borrowing live state.
-- **Stalled Without Done** — A trial exit state in which the swarm never became **Finished**, yet the **Coordinator** and all non-auxiliary live **Workers** remain idle with no pending wake timers past a quiescence grace window; evaluated independently from **Task Acceptance**.
-- **Symmetric History Fixture** — A deterministic scripted setup for historical evaluation tasks that writes identical prior events without calling a live model and mounts each policy arm's wording from startup so prefix caching and instructions stay symmetric.
-- **Held-out Suite** — Frozen evaluation tasks kept separate from prompt tuning and used only to qualify a frozen candidate **Scheduling Policy**, spanning both SwarmBeat stateful tasks (Track A) and pinned Harbor Hub external benchmark tasks (Track B).
 
 ## DeepSeek Harness integration
 

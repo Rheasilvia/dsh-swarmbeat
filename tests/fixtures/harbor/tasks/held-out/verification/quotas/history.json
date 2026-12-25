@@ -1,4 +1,0 @@
-{
-  "phase": "none",
-  "forbidden": ["quota.ts", "tiers.json", "usage.json", "candidates.ts"]
-}

@@ -4,7 +4,7 @@ Status: implemented
 
 Design approved in [ADR-0017](../adr/0017-explicit-forks-and-transcript-boundaries.md) (amended by [ADR-0022](../adr/0022-native-protocol-calibration-and-dsh-host-boundaries.md) and [protocol-calibration-285mb.md](protocol-calibration-285mb.md) for default workspace cloning and `<fork_notice>`). Implemented on `dev/fork-and-harbor-eval` and calibrated on `dev/protocol-calibration-285mb`.
 
-The [local Harbor controls](../harbor-evaluation.md#verify-history-separately) reproduced a false first-turn inheritance notice on both supported hosts. On the same hosts a coordinator fork after an ended turn inherited the exact captured events, while a cold start excluded them.
+Historical local Harbor controls (retired under [ADR-0018](../adr/0018-harbor-evaluation-architecture-and-adoption-gates.md)) reproduced a false first-turn inheritance notice on both supported hosts. On the same hosts a coordinator fork after an ended turn inherited the exact captured events, while a cold start excluded them.
 
 ## Problem statement
 
@@ -89,4 +89,4 @@ Automatic fallback (to cold start or to the root workspace on clone failure), co
 
 ## Further notes
 
-Every selected build must satisfy this contract on each evaluated host before a live [scheduling policy comparison](scheduling-policy-evaluation.md) begins. Offline [runner checks](harbor-evaluation-infrastructure.md) can proceed independently.
+Historical Harbor scheduling policy comparison and runner specs were retired on 2026-12-25; see [ADR-0018](../adr/0018-harbor-evaluation-architecture-and-adoption-gates.md).

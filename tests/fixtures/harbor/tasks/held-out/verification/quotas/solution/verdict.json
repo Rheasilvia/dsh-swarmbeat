@@ -1,5 +1,0 @@
-{
-  "failingRequestIds": ["req-2", "req-4"],
-  "recommendedCandidate": "candB",
-  "defectClass": "burst_bypass"
-}

@@ -33,4 +33,4 @@ An explicit fork can fail even when a fresh worker could start. This lets the ca
 
 A coordinator dispatching during the first turn of a new session has no prior turn to share. A coordinator reopening an existing session may have a usable history. The session history determines the boundary in both cases.
 
-The [implementation specification](../specs/explicit-forks.md) defines observable outcomes for single and batch requests. The [evaluation plan](../fork-evaluation.md) separates checks of this contract from comparisons of scheduling guidance.
+The [implementation specification](../specs/explicit-forks.md) defines observable outcomes for single and batch requests. Historical Harbor evaluation plans are archived in Git history and recorded as retired in [ADR-0018](0018-harbor-evaluation-architecture-and-adoption-gates.md).
