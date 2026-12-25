@@ -21,7 +21,7 @@ import { SwarmGraphCanvas } from './SwarmGraphCanvas.tsx'
 import { SwarmGraphInspector } from './SwarmGraphInspector.tsx'
 import css from './SwarmGraphPanel.module.css'
 import { SwarmHiveCanvas } from './SwarmHiveCanvas.tsx'
-import { deriveHiveSummary, type HiveGroup } from './hive.ts'
+import { deriveHiveSummary, type HiveGroup } from './hive-layout.ts'
 import { useGraphReplay } from './useGraphReplay.ts'
 import { useHistoricalReplay } from './useHistoricalReplay.ts'
 

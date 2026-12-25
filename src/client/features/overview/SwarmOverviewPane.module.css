@@ -1,0 +1,196 @@
+.overviewStack {
+  gap: 10px;
+}
+
+.staleBanner {
+  display: block;
+  padding: 8px 12px;
+  border-radius: var(--swarm-radius-md);
+  border: 0.5px solid var(--swarm-warn);
+  background: var(--swarm-warn-bg);
+  color: inherit;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.derivedBanner {
+  display: block;
+  padding: 7px 11px;
+  border-radius: var(--swarm-radius-md);
+  border: 0.5px solid var(--swarm-border-1);
+  background: var(--swarm-surface-platform);
+  color: var(--swarm-label-2);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.errorBox {
+  padding: 12px;
+  border-radius: var(--swarm-radius-md);
+  border: 0.5px solid var(--swarm-error);
+  background: var(--swarm-error-bg);
+  font-size: 12px;
+}
+
+.overviewCard {
+  padding: 11px 14px;
+  border-radius: var(--swarm-radius-md);
+  border: 0.5px solid var(--swarm-border-1);
+  background: var(--swarm-surface-1);
+}
+
+.overviewHeader {
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.overviewGoal {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  text-wrap: balance;
+}
+
+.phasePill,
+.statePill {
+  padding: 2px 7px;
+  font-size: 10.5px;
+  font-weight: 600;
+  background: var(--swarm-surface-platform);
+  color: var(--swarm-label-2);
+}
+
+.statePill[data-state='done'] {
+  background: var(--swarm-success-bg);
+  color: var(--swarm-success-label);
+}
+
+.statePill[data-state='active'],
+.statePill[data-state='review'],
+.statePill[data-state='in_progress'] {
+  background: var(--swarm-accent-bg);
+  color: var(--swarm-accent-label);
+}
+
+.statePill[data-state='waiting'] {
+  background: var(--swarm-warn-bg);
+  color: var(--swarm-warn-label);
+}
+
+.statePill[data-state='blocked'],
+.statePill[data-state='failed'] {
+  background: var(--swarm-error-bg);
+  color: var(--swarm-error-label);
+}
+
+.statePill[data-state='queued'] {
+  background: var(--swarm-surface-platform);
+  color: var(--swarm-label-2);
+}
+
+.statePill[data-state='stopped'] {
+  background: var(--swarm-surface-platform);
+  color: var(--swarm-label-3);
+}
+
+.overviewHeadline {
+  margin: 4px 0 2px;
+  font-size: 13px;
+  font-weight: 500;
+  text-wrap: pretty;
+}
+
+.overviewSummary {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--swarm-label-2);
+  text-wrap: pretty;
+}
+
+.overviewAsOf {
+  margin-top: 5px;
+  font-size: 11px;
+  color: var(--swarm-label-3);
+}
+
+.overviewSection {
+  gap: 6px;
+}
+
+.sectionHeading {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--swarm-label-2);
+}
+
+.narratorToggle {
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: var(--swarm-radius-md);
+  border: 0.5px solid var(--swarm-border-1);
+  background: var(--swarm-surface-1);
+  color: var(--swarm-label-2);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.narratorStale {
+  padding: 1px 6px;
+  font-size: 10.5px;
+  font-weight: 600;
+  background: var(--swarm-warn-bg);
+  color: var(--swarm-warn-label);
+}
+
+.overviewGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
+  gap: 8px;
+}
+
+.subCardHead {
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.subCardIdentity {
+  gap: 6px;
+}
+
+.subCardTitle {
+  font-size: 12px;
+}
+
+.subCardBody {
+  margin: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--swarm-label-2);
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+
+.subCardActions {
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 8px;
+}
+
+.subCardOwners {
+  gap: 5px;
+  margin-top: 7px;
+}
+
+.simpleList {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12px;
+  line-height: 1.55;
+}

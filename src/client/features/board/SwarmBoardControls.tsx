@@ -5,7 +5,11 @@ import type { SwarmLocaleKey } from '@client/domain/locales'
 import { cx } from '@client/components/class-names'
 import primitives from '@client/components/primitives.module.css'
 import css from './SwarmBoardFeed.module.css'
-import { isQuickFilterEqual, type BoardChannelFilter, type BoardQuickFilter } from './filter.ts'
+import {
+  isQuickFilterEqual,
+  type BoardChannelFilter,
+  type BoardQuickFilter,
+} from './feed-filter.ts'
 
 const ALL_CHANNELS_VALUE = '__all__'
 

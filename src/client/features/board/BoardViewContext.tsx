@@ -6,10 +6,12 @@ import type {
   SwarmMemberView,
   SwarmProjectionSnapshot,
 } from '@shared'
+import type { AnnotatedBoardMessage } from '@client/domain/board-message-format'
 import type { SessionTokenUsageSnapshot } from '@client/domain/token-usage'
 import type { BoardOverviewState } from '@client/state/board-sync'
-import type { AnnotatedBoardMessage, BoardChannelFilter, BoardQuickFilter } from './filter.ts'
-import type { StageSelectionState } from './stage-state.ts'
+import type { SwarmStagePaneModel } from '@client/features/stage/SwarmStagePane'
+import type { BoardChannelFilter, BoardQuickFilter } from './feed-filter.ts'
+import type { StageSelectionState } from '@client/features/stage/selection-state'
 
 export interface BoardViewState {
   readonly snapshot: SwarmProjectionSnapshot
@@ -78,20 +80,30 @@ export function BoardViewProvider({ state, actions, children }: BoardViewProvide
   )
 }
 
-export function useOptionalBoardState(): BoardViewState | null {
-  return useContext(BoardStateContext)
-}
-
-export function useOptionalBoardActions(): BoardViewActions | null {
-  return useContext(BoardActionsContext)
-}
-
 export function useBoardState(): BoardViewState {
   const value = useContext(BoardStateContext)
   if (value === null) {
     throw new Error('useBoardState must be used within BoardViewProvider')
   }
   return value
+}
+
+export function toStagePaneModel(
+  state: BoardViewState,
+  actions: BoardViewActions,
+): SwarmStagePaneModel {
+  return {
+    snapshot: state.snapshot,
+    stage: state.stage,
+    stageSelection: state.stageSelection,
+    knownSeqs: state.knownSeqs,
+    stageBrowserOverride: state.stageBrowserOverride,
+    selectStageArtifact: actions.selectStageArtifact,
+    toggleStageLive: actions.toggleStageLive,
+    setStageMediaPlaying: actions.setStageMediaPlaying,
+    jumpSeq: actions.jumpSeq,
+    setStageBrowserOpen: actions.setStageBrowserOpen,
+  }
 }
 
 export function useBoardActions(): BoardViewActions {

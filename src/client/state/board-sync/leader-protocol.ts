@@ -1,4 +1,4 @@
-import type { BoardStreamErrorInfo } from './types.ts'
+import type { BoardStreamErrorInfo } from './sync-types.ts'
 
 export type LeaderRelayMessage =
   | { readonly t: 'o' }

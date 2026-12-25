@@ -5,7 +5,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type RefObject,
 } from 'react'
-import type { Point2D, ViewBoxRect } from './layout.ts'
+import type { Point2D, ViewBoxRect } from './topology-layout.ts'
 import { capturePointer, clientDeltaToSvgDelta } from './svg-coords.ts'
 
 const DRAG_THRESHOLD_PX = 4

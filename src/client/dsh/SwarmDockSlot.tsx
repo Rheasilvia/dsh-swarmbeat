@@ -1,14 +1,14 @@
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { createElement } from 'react'
 import type { SWARM_LOCALE_NAMESPACE } from '@client/domain/locales'
-import { activateStageHost } from '@client/features/board/stage-state'
+import { activateStageHost } from '@client/features/stage/selection-state'
 import { SwarmStatusBar } from '@client/features/session/SwarmStatusBar'
 import { useBoardSync } from '@client/hooks/useBoardSync'
 import { useStageSwarmRuntime, useUiPreferences } from '@client/hooks/useUiPreferences'
 import type { BoardSyncStore } from '@client/state/board-sync'
 import { resolveStageHost, type UiPreferencesStore } from '@client/state/preferences'
-import { useSessionSwarmProjection } from './host-state.ts'
-import { withSlotErrorBoundary, type OpenSwarmSurfaceHandlers } from './slots.ts'
+import { useSessionSwarmProjection } from './host-projection-adapter.ts'
+import { withSlotErrorBoundary, type OpenSwarmSurfaceHandlers } from './register-all-slots.ts'
 import type { InjectFace } from '@deepseek-ai/dsh-client-ui-slots/client'
 
 type SwarmDockSlotProps = PropsRuntime<'conversation.input.dock'> &

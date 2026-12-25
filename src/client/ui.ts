@@ -13,7 +13,7 @@ export { SwarmBoardTab } from './features/board/SwarmBoardTab.tsx'
 export {
   SwarmStagePipWindow,
   type SwarmStagePipWindowProps,
-} from './features/board/SwarmStagePipWindow.tsx'
+} from '@client/features/stage/SwarmStagePipWindow'
 export {
   clampPipGeometry,
   computePipAnchorInset,
@@ -21,7 +21,7 @@ export {
   NARROW_PANE_BREAKPOINT,
   type PipAnchorInset,
   type PipHostLayout,
-} from './features/board/pip-geometry.ts'
+} from '@client/features/stage/pip-geometry'
 export {
   resolveMemberSessionId,
   type SessionTokenUsageEntry,
@@ -29,7 +29,7 @@ export {
   type TokenUsageBuckets,
 } from './domain/token-usage.ts'
 export { SwarmGraphPanel } from './features/graph/SwarmGraphPanel.tsx'
-export { deriveHiveSummary } from './features/graph/hive.ts'
+export { deriveHiveSummary } from '@client/features/graph/hive-layout'
 export { SwarmCommandCard, SwarmToolCard } from './features/chat/SwarmChatCards.tsx'
 export { SwarmCommandPill } from './features/chat/SwarmCommandPill.tsx'
 export { SwarmLegacyWakeBubble } from './features/chat/SwarmLegacyWakeBubble.tsx'

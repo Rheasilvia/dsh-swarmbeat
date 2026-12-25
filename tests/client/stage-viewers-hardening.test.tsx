@@ -690,7 +690,7 @@ describe('stage viewers, sandbox CSP/caps, PiP layout/perf, and WCAG 2.2 AA hard
       .map((row) => within(row).getAllByRole('cell')[0]!.textContent)
     expect(descNames).toEqual(['Beta', 'Alpha', 'Empty'])
 
-    const csvCss = readSrcFile('src/client/features/board/StageCsvTable.module.css')
+    const csvCss = readSrcFile('src/client/features/stage/StageCsvTable.module.css')
     expect(csvCss).toContain('content-visibility: auto')
     expect(csvCss).toContain('font-variant-numeric: tabular-nums')
     expect(csvCss).not.toMatch(/\.summary\s*\{[^}]*white-space:\s*nowrap/u)
@@ -1160,7 +1160,7 @@ describe('stage viewers, sandbox CSP/caps, PiP layout/perf, and WCAG 2.2 AA hard
     expect(fillBtn).toHaveAccessibleName('Fill suggestion: Review staged patch')
     expect(fillBtn.getAttribute('aria-label')).toContain(en['input.placeholder.fillAction'])
 
-    const imgCss = readSrcFile('src/client/features/board/StageImageViewport.module.css')
+    const imgCss = readSrcFile('src/client/features/stage/StageImageViewport.module.css')
     expect(imgCss).not.toContain('--swarm-radius-full')
     expect(imgCss).toContain('999px')
     expect(imgCss).toContain('var(--swarm-image-outline)')
@@ -1169,11 +1169,11 @@ describe('stage viewers, sandbox CSP/caps, PiP layout/perf, and WCAG 2.2 AA hard
       '--swarm-image-outline: light-dark(rgba(0, 0, 0, 0.1), rgba(255, 255, 255, 0.1))',
     )
 
-    const metaCss = readSrcFile('src/client/features/board/StageMetaBar.module.css')
+    const metaCss = readSrcFile('src/client/features/stage/StageMetaBar.module.css')
     expect(metaCss).toMatch(/\.compactBtn\s*\{[^}]*min-height:\s*24px/u)
     expect(metaCss).toMatch(/\.compactBtn\s*\{[^}]*min-width:\s*24px/u)
 
-    const tabCss = readSrcFile('src/client/features/board/StageTabBar.module.css')
+    const tabCss = readSrcFile('src/client/features/stage/StageTabBar.module.css')
     expect(tabCss).toMatch(/\.tabScrollBtn\s*\{[^}]*width:\s*24px/u)
     expect(tabCss).toContain('prefers-reduced-motion: reduce')
 

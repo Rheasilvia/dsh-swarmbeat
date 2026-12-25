@@ -21,7 +21,7 @@ import {
   formatDurationSpan,
   type GraphTimelineEdge,
   type GraphTimelineSnapshot,
-} from './timeline.ts'
+} from './replay-timeline.ts'
 
 export type { SelectedGraphEdgeKey, SelectedHiveGroup }
 

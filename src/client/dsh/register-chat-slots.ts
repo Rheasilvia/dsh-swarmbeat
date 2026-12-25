@@ -24,14 +24,14 @@ import type { ComposerBridge } from './composer-bridge.ts'
 import { SwarmCommandMenuIconSlot } from './SwarmCommandMenuIcon.tsx'
 import { createStagePipSlot } from './StagePipSlot.tsx'
 import { createDockSlot } from './SwarmDockSlot.tsx'
-import { isRecord, useSessionSwarmProjection } from './host-state.ts'
+import { isRecord, useSessionSwarmProjection } from './host-projection-adapter.ts'
 import type { SwarmSettingsController } from './settings-controller.ts'
 import {
   readOptionalLocaleString,
   withSlotErrorBoundary,
   type OpenSwarmBoardHandler,
   type OpenSwarmSurfaceHandlers,
-} from './slots.ts'
+} from './register-all-slots.ts'
 
 const SWARM_COMMAND_RULE_ID = 'agy-swarm-command' as const
 const SWARM_LEGACY_WAKE_RULE_ID = 'agy-swarm-board-wake' as const

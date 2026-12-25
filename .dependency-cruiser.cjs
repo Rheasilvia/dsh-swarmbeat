@@ -295,6 +295,50 @@ module.exports = {
       },
     },
     {
+      name: 'client-feature-stage-isolated',
+      comment: 'Client stage feature is a leaf feature and may not import sibling features.',
+      severity: 'error',
+      from: { path: '^src/client/features/stage/' },
+      to: { path: '^src/client/features/(?!stage/)' },
+    },
+    {
+      name: 'client-feature-graph-isolated',
+      comment: 'Client graph feature is a leaf feature and may not import sibling features.',
+      severity: 'error',
+      from: { path: '^src/client/features/graph/' },
+      to: { path: '^src/client/features/(?!graph/)' },
+    },
+    {
+      name: 'client-feature-chat-isolated',
+      comment: 'Client chat feature is a leaf feature and may not import sibling features.',
+      severity: 'error',
+      from: { path: '^src/client/features/chat/' },
+      to: { path: '^src/client/features/(?!chat/)' },
+    },
+    {
+      name: 'client-feature-session-isolated',
+      comment: 'Client session feature is a leaf feature and may not import sibling features.',
+      severity: 'error',
+      from: { path: '^src/client/features/session/' },
+      to: { path: '^src/client/features/(?!session/)' },
+    },
+    {
+      name: 'client-feature-overview-dag',
+      comment:
+        'Client overview feature may depend only on stage (thumb and curation), never board, graph, chat, or session.',
+      severity: 'error',
+      from: { path: '^src/client/features/overview/' },
+      to: { path: '^src/client/features/(?!overview/|stage/)' },
+    },
+    {
+      name: 'client-feature-board-dag',
+      comment:
+        'Client board workspace shell may compose overview, stage, and graph, never chat or session.',
+      severity: 'error',
+      from: { path: '^src/client/features/board/' },
+      to: { path: '^src/client/features/(chat|session)/' },
+    },
+    {
       name: 'client-dsh-layer',
       comment: 'Client dsh layer must not import public client entrypoints or playground.',
       severity: 'error',

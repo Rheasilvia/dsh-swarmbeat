@@ -11,8 +11,13 @@ import {
   resolveSwarmDisplayTitle,
 } from '@client/domain/swarm-surface-state'
 import { SwarmGlyph } from '@client/components/SwarmIcons'
-import { isRecord, readSessionList, readSwarmProjection, sessionProjections } from './host-state.ts'
-import { withSlotErrorBoundary } from './slots.ts'
+import {
+  isRecord,
+  readSessionList,
+  readSwarmProjection,
+  sessionProjections,
+} from './host-projection-adapter.ts'
+import { withSlotErrorBoundary } from './register-all-slots.ts'
 
 export interface RegisterActivitySourceOptions {
   readonly ctx: ClientContext

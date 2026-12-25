@@ -1,5 +1,5 @@
-import type { HiveGroup } from './hive.ts'
-import type { Point2D, ViewBoxRect } from './layout.ts'
+import type { HiveGroup } from './hive-layout.ts'
+import type { Point2D, ViewBoxRect } from './topology-layout.ts'
 
 export interface HexTile {
   readonly group: HiveGroup

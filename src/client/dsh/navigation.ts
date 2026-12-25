@@ -2,7 +2,7 @@ import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type { SwarmMemberView } from '@shared'
 import { canOpenWorkerChat } from '@client/domain/member-display'
-import { activateStageHost } from '@client/features/board/stage-state'
+import { activateStageHost } from '@client/features/stage/selection-state'
 import type { BoardSyncStore } from '@client/state/board-sync'
 import type { UiPreferencesStore } from '@client/state/preferences'
 import {
@@ -11,12 +11,12 @@ import {
   sessionProjections,
   type SessionList,
   type SidebarTabView,
-} from './host-state.ts'
+} from './host-projection-adapter.ts'
 import {
   SWARM_RESOURCE_PREFIX,
   type OpenSwarmBoardHandler,
   type OpenSwarmSurfaceHandlers,
-} from './slots.ts'
+} from './register-all-slots.ts'
 
 export interface SwarmNavigation {
   readonly openBoard: (swarmId: string) => void

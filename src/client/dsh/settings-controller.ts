@@ -22,7 +22,7 @@ import {
   type SwarmSettingsMutationOp,
 } from '@client/features/session/settings-draft'
 import { createAbortSlot, createExecutorClient, fetchJson } from './executor-client.ts'
-import { disposeOptionalHandle, isRecord, readOptionalService } from './host-state.ts'
+import { disposeOptionalHandle, isRecord, readOptionalService } from './host-projection-adapter.ts'
 
 const SWARM_SETTINGS_ENTRY_ID = 'swarmbeat'
 const MODELS_ENDPOINT = '/api/agy-swarm/models'

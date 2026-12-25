@@ -15,10 +15,14 @@ import { useCanvasViewport, type CanvasViewport } from '@client/hooks/useCanvasV
 import { EdgeSignal, NodeSignal } from './GraphMessageSignal.tsx'
 import signal from './GraphMessageSignal.module.css'
 import css from './SwarmGraphCanvas.module.css'
-import { describeFullAnnulusPath, describeSectorPath, layoutNodes } from './layout.ts'
-import { routeEdges } from './routing.ts'
+import { describeFullAnnulusPath, describeSectorPath, layoutNodes } from './topology-layout.ts'
+import { routeEdges } from './edge-routing.ts'
 import { chainPointerHandler } from './svg-coords.ts'
-import type { GraphTimelineEdge, GraphTimelineNode, GraphTimelineSnapshot } from './timeline.ts'
+import type {
+  GraphTimelineEdge,
+  GraphTimelineNode,
+  GraphTimelineSnapshot,
+} from './replay-timeline.ts'
 import type { SelectedGraphEdgeKey } from './useGraphReplay.ts'
 import { useNodeDrag } from './useNodeDrag.ts'
 

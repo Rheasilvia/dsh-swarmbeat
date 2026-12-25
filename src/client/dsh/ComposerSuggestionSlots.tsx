@@ -21,14 +21,14 @@ import {
 import { SwarmPromptFillButton } from '@client/features/session/SwarmPromptFillButton'
 import { useBoardSync } from '@client/hooks/useBoardSync'
 import type { BoardSyncState, BoardSyncStore } from '@client/state/board-sync'
-import { useSessionSwarmProjection } from './host-state.ts'
+import { useSessionSwarmProjection } from './host-projection-adapter.ts'
 import {
   findComposerCardFromAnchor,
   focusComposerInputFromAnchor,
   hasFocusInsideComposer,
   type MountedComposerRegistry,
 } from './composer-bridge.ts'
-import { withSlotErrorBoundary } from './slots.ts'
+import { withSlotErrorBoundary } from './register-all-slots.ts'
 
 type SessionsHook = PropsRuntime<'conversation.input.overlay'>['useSessions']
 type InputHook = PropsRuntime<'conversation.input.overlay'>['useInput']

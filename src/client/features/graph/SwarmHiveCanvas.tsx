@@ -7,7 +7,7 @@ import type { SwarmLocaleKey } from '@client/domain/locales'
 import { useCanvasViewport, type CanvasViewport } from '@client/hooks/useCanvasViewport'
 import css from './SwarmHiveCanvas.module.css'
 import { hexPoints, layoutHexGrid } from './hex-grid.ts'
-import type { HiveGroup, HiveSummary } from './hive.ts'
+import type { HiveGroup, HiveSummary } from './hive-layout.ts'
 
 export interface SwarmHiveCanvasProps {
   readonly swarmId: string | null

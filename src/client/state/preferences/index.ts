@@ -13,7 +13,7 @@ export {
   type StageSwarmRuntime,
   type StageUiPreferences,
   type SwarmUiPreference,
-} from './stage.ts'
+} from './stage-viewport-prefs.ts'
 export {
   createUiPreferencesStore,
   UI_PREFS_STORAGE_KEY,
@@ -23,7 +23,7 @@ export {
   type GraphViewMode,
   type UiPreferences,
   type UiPreferencesStore,
-} from './store.ts'
+} from './ui-prefs-store.ts'
 export {
   createMemoryStorageAdapter,
   createVersionedStorageStore,

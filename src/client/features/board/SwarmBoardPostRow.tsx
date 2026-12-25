@@ -4,16 +4,12 @@ import { BoardStatusTag, renderBoardMarkdown } from '@client/components/BoardMar
 import { MemberAvatar } from '@client/components/MemberAvatar'
 import { cx } from '@client/components/class-names'
 import primitives from '@client/components/primitives.module.css'
+import { formatClock, type AnnotatedBoardMessage } from '@client/domain/board-message-format'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import { BoardDeliveryDrawer } from './BoardDeliveryDrawer.tsx'
 import css from './SwarmBoardPostRow.module.css'
-import type { AnnotatedBoardMessage } from './filter.ts'
 
-export function formatClock(iso: string): string {
-  const date = new Date(iso)
-  if (Number.isNaN(date.getTime())) return iso
-  return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-}
+export { formatClock }
 
 export interface BoardPostRowProps {
   readonly item: AnnotatedBoardMessage

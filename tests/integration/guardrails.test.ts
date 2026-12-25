@@ -85,7 +85,7 @@ describe('client style engineering guardrails', () => {
       '}',
     ].join('\n')
     const dupViolations = auditClientCssSource(
-      'src/client/features/board/StageTabBar.module.css',
+      'src/client/features/stage/StageTabBar.module.css',
       duplicateEllipsisCss,
     )
     expect(dupViolations.map((v) => v.rule)).toEqual([

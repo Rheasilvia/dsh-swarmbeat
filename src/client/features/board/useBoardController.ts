@@ -21,7 +21,7 @@ import {
   boardViewReducer,
   INITIAL_BOARD_VIEW_STATE,
   resolveMilestonesForSwarm,
-} from './controller-reducer.ts'
+} from './view-reducer.ts'
 import {
   annotateBoardMessages,
   buildLatestPostByAgentMap,
@@ -29,18 +29,18 @@ import {
   deriveBoardChannels,
   type BoardChannelFilter,
   type BoardQuickFilter,
-} from './filter.ts'
+} from './feed-filter.ts'
 import {
   activateStageHost,
   clearStagePlayingArtifact,
   runtimeToStageSelection,
-} from './stage-state.ts'
+} from '@client/features/stage/selection-state'
 import {
   resolveBoardTabContext,
   resolveNonStagePriorTab,
   syncBoardStageTabState,
   useStageRuntime,
-} from './useStageRuntime.ts'
+} from '@client/features/stage/useStageRuntime'
 
 export type ReadyBoardSyncState = Extract<BoardSyncState, { readonly status: 'ready' }>
 

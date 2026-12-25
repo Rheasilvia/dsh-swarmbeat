@@ -15,9 +15,13 @@ import {
   readSwarmProjection,
   sessionProjections,
   type SidebarTabView,
-} from './host-state.ts'
+} from './host-projection-adapter.ts'
 import { createSessionsHolder, useSessionTokenUsage, type SessionsHolder } from './session-usage.ts'
-import { SWARM_RESOURCE_PREFIX, SWARM_TAB_PROVIDER_ID, withSlotErrorBoundary } from './slots.ts'
+import {
+  SWARM_RESOURCE_PREFIX,
+  SWARM_TAB_PROVIDER_ID,
+  withSlotErrorBoundary,
+} from './register-all-slots.ts'
 import { createDshStageDocumentRenderers } from './stage-renderers.ts'
 
 type SwarmSidebarTabSlotProps = PropsRuntime<'sidebar.right.pane.tab'> &

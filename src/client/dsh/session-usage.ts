@@ -9,7 +9,7 @@ import {
   readSessionTokenUsageEntry,
   shouldRefreshSessionProjection,
   type SessionList,
-} from './host-state.ts'
+} from './host-projection-adapter.ts'
 
 export interface SessionsHandle {
   readonly token: object

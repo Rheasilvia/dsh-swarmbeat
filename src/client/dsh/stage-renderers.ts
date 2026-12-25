@@ -7,7 +7,7 @@ import {
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { createElement } from 'react'
 import type { SwarmLocaleKey } from '@client/domain/locales'
-import type { StageDocumentRenderers } from '@client/features/board/StageDocumentViewer'
+import type { StageDocumentRenderers } from '@client/features/stage/StageDocumentViewer'
 
 function isRenderableComponent(value: unknown): boolean {
   return typeof value === 'function' || (typeof value === 'object' && value !== null)

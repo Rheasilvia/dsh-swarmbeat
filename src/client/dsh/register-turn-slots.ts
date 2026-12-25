@@ -35,8 +35,8 @@ import {
   readSwarmProjection,
   sessionProjections,
   useSessionSwarmProjection,
-} from './host-state.ts'
-import { withSlotErrorBoundary } from './slots.ts'
+} from './host-projection-adapter.ts'
+import { withSlotErrorBoundary } from './register-all-slots.ts'
 
 const SWARM_TURN_STATE_NODE_KIND = 'agy-swarm-turn-state' as const
 

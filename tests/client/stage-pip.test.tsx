@@ -767,7 +767,7 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
 
   it('syncs open: true when mounting on persisted host=board-tab activeTab=stage and resets compact PiP transform', async () => {
     const pipCss = readFileSync(
-      resolve(process.cwd(), 'src/client/features/board/SwarmStagePipWindow.module.css'),
+      resolve(process.cwd(), 'src/client/features/stage/SwarmStagePipWindow.module.css'),
       'utf8',
     )
     expect(pipCss).toMatch(/\.pipAnchored\[data-compact='true'\]\s*\{[^}]*max-height:/u)
@@ -878,16 +878,16 @@ describe('SwarmStagePipWindow, single-mount teleportation, DSH slot, and Status 
     expect(boardRender.getByLabelText('Canvas zoom controls')).toBeInTheDocument()
 
     const imageCss = readFileSync(
-      resolve(process.cwd(), 'src/client/features/board/StageImageViewport.module.css'),
+      resolve(process.cwd(), 'src/client/features/stage/StageImageViewport.module.css'),
       'utf8',
     )
     expect(imageCss).toMatch(/\.wrap\[data-compact='true'\]/u)
     const stagePaneCss = readFileSync(
-      resolve(process.cwd(), 'src/client/features/board/SwarmStagePane.module.css'),
+      resolve(process.cwd(), 'src/client/features/stage/SwarmStagePane.module.css'),
       'utf8',
     )
     const stageTabCss = readFileSync(
-      resolve(process.cwd(), 'src/client/features/board/StageTabBar.module.css'),
+      resolve(process.cwd(), 'src/client/features/stage/StageTabBar.module.css'),
       'utf8',
     )
     expect(stagePaneCss).toMatch(/\.panel\s*\{[^}]*min-height:\s*0/u)

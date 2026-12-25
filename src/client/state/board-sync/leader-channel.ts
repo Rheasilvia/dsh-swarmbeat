@@ -3,7 +3,7 @@ import {
   type LeaderBroadcastMessage,
   type LeaderRelayMessage,
 } from './leader-protocol.ts'
-import type { BoardStreamErrorInfo } from './types.ts'
+import type { BoardStreamErrorInfo } from './sync-types.ts'
 
 export type { LeaderRelayMessage }
 

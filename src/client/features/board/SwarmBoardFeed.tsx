@@ -13,7 +13,7 @@ import { useBoardActions, useBoardState } from './BoardViewContext.tsx'
 import { SwarmBoardControls } from './SwarmBoardControls.tsx'
 import css from './SwarmBoardFeed.module.css'
 import { BoardPostRow } from './SwarmBoardPostRow.tsx'
-import { filterBoardMessages } from './filter.ts'
+import { filterBoardMessages } from './feed-filter.ts'
 
 export interface SwarmBoardFeedProps {
   readonly t: Translate<SwarmLocaleKey>
