@@ -1,6 +1,6 @@
 # Coding Standards
 
-Judgement-call conventions enforced during `/code-review` (mechanical rules live in `oxlint`, `tsconfig.json`, `.dependency-cruiser.cjs`, and `pnpm run verify:no-comments`).
+Judgement-call conventions enforced during `/code-review` (mechanical rules live in `oxlint`, `tsconfig.json`, `.dependency-cruiser.cjs`, and `pnpm run verify:*`).
 
 ## Wake & Lifecycle Atomicity
 
@@ -34,6 +34,14 @@ Judgement-call conventions enforced during `/code-review` (mechanical rules live
 ## Client Seams & Feature Locality (ADR-0021)
 
 - Drive all `src/client/` tests strictly through `@client` and `@client/{sync,prefs,ui}` with zero client test allowlists in `.dependency-cruiser.cjs`.
-- Reserve `src/client/domain/` for genuinely cross-feature pure modules (`locales/`, `member-display.ts`, `board-wake-parser.ts`, `swarm-surface-state.ts`); keep single-feature pure `.ts` modules inside their owning `src/client/features/{board,graph,chat}/` directory.
+- Reserve `src/client/domain/` for genuinely cross-feature pure modules (`locales/`, `board-message-format.ts`, `board-wake-parser.ts`, `member-display.ts`, `swarm-surface-state.ts`); keep single-feature pure `.ts` modules inside their owning `src/client/features/{board,overview,stage,graph,chat,session}/` directory.
+- Respect the cross-feature unidirectional DAG enforced in `.dependency-cruiser.cjs`: `stage/`, `graph/`, `chat/`, and `session/` are isolated leaf features; `overview/` may import only `stage/`; `board/` composes `overview/`, `stage/`, and `graph/` and passes explicit state/action props rather than leaking `BoardViewContext` into leaf features.
 - Route all cross-layer imports of `state/board-sync/` and `state/preferences/` through their `index.ts` boundaries, and keep DSH projection reading and sidebar navigation encapsulated inside `src/client/dsh/`.
-- Omit parent-directory prefixes or suffixes on `.ts`/`.md` files across `src/client/` and `playground/` (including `playground/src/`).
+- Name modules after their concrete subdomain responsibility (for example, `sync-state-machine.ts`, `topology-layout.ts`, `apply-client-plugin.ts`) instead of opaque one-word names (`machine.ts`, `layout.ts`, `mount.ts`), and omit parent-directory prefixes or suffixes across `src/client/` and `playground/`.
+
+## Frontend Engineering Standards
+
+- **React 19 Hooks, Effects & I/O Boundaries**: Never derive render state in `useEffect`, construct inline context values, use object literals as default props, or key dynamic lists by array index (all enforced as `error` by `.oxlintrc.json`). Guard polling/visibility hooks against hidden tabs (`document.visibilityState === 'visible'`) and unchanged stream status transitions (`useHostTasks`). Validate every untrusted `fetch().json()` response with explicit runtime guards before casting (`useHistoricalReplay`).
+- **CSS Token Single-Source & Dark-Mode Parity**: Map all host `--dsw-*` CSS variables and `light-dark(...)` fallback colors once inside `src/client/components/tokens.module.css`. Component stylesheets under `src/client/` must consume semantic `--swarm-*` tokens only (with `#000`/`#000000` permitted strictly for `mask-image` alpha stops), import `tokens.module.css` / `primitives.module.css` before local `*.module.css`, and compose primitives via `cx()` (enforced by `verify:client-styles`).
+- **WCAG 2.2 Level AA & Hit Areas**: Maintain >= 4.5:1 text contrast across both light and dark modes (avoid fading interactive labels via low `opacity`). Keep visible text inside every control's accessible name (SC 2.5.3 Label in Name; mark decorative count badges `aria-hidden="true"` instead of overriding `aria-label`). Keep standalone interactive controls >= 24×24px (SC 2.5.8) using transparent `::after` hit-area expansion or `min-height: 24px` when compact visuals are required; inline prose links (such as `#seq` jumps) use the WCAG inline exemption. `StageDocumentViewer` intentionally renders PDF `<iframe src={blobUrl}>` without `sandbox` so Chromium's built-in PDF viewer plugin remains functional on local blob artifacts, while HTML artifacts strictly use `StageHtmlSandboxFrame` with an explicit sandbox attribute.
+- **Semantic Testing & Zero `data-testid`**: Keep `src/client/`, `playground/`, and all client/Playground/E2E tests free of `data-testid` attributes, `[data-testid]` CSS selectors, and `*ByTestId` queries (enforced by `verify:client-styles` and `verify:client-tests`). Query UI by accessible role, label, or visible text (`getByRole`, `getByLabelText`, `getByText`), drive interactions with `userEvent` (reserving `fireEvent` for low-level pointer drags, wheel/scroll/media events, and `<input type="range">` changes), and verify interactive views with `expectNoA11yViolations` (`axe-core`).

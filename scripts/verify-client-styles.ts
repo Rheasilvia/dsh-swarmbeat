@@ -6,14 +6,28 @@ import ts from 'typescript'
 export interface ClientStyleViolation {
   readonly file: string
   readonly line: number
-  readonly rule: 'shared-css-before-local' | 'no-css-composes' | 'duplicate-primitive-rule'
+  readonly rule:
+    | 'shared-css-before-local'
+    | 'no-css-composes'
+    | 'duplicate-primitive-rule'
+    | 'no-direct-dsw-var'
+    | 'no-raw-color-outside-tokens'
+    | 'no-css-testid-selector'
   readonly detail: string
+}
+
+interface CssDeclaration {
+  readonly prop: string
+  readonly value: string
+  readonly valueOffset: number
 }
 
 const TS_SCAN_ROOTS = ['src/client'] as const
 const CSS_SCAN_ROOTS = ['src/client', 'playground'] as const
 const SKIP_DIRS = new Set(['node_modules', 'lib', 'dist', 'coverage', '.git', '.venv'])
 const SHARED_CSS_FILES = new Set(['tokens.module.css', 'primitives.module.css'])
+const MASK_IMAGE_PROPS = new Set(['mask-image', '-webkit-mask-image'])
+const ALLOWED_MASK_HEX = new Set(['#000', '#000000'])
 
 const PRIMITIVE_SIGNATURES: ReadonlyMap<
   string,
@@ -127,6 +141,85 @@ function normalizeDeclarations(body: string): string {
     .join('; ')
 }
 
+function scanCssDeclarations(source: string): CssDeclaration[] {
+  const declarations: CssDeclaration[] = []
+  let braceDepth = 0
+  let parenDepth = 0
+  let quote: string | null = null
+  let stmtStart = 0
+  let colonOffset = -1
+
+  const flush = (endOffset: number): void => {
+    if (braceDepth > 0 && colonOffset > stmtStart) {
+      const prop = source.slice(stmtStart, colonOffset).trim().toLowerCase()
+      if (/^(?:--|-?[a-z])[a-z0-9-]*$/u.test(prop)) {
+        declarations.push({
+          prop,
+          value: source.slice(colonOffset + 1, endOffset),
+          valueOffset: colonOffset + 1,
+        })
+      }
+    }
+    stmtStart = endOffset + 1
+    colonOffset = -1
+  }
+
+  for (let index = 0; index < source.length; index++) {
+    const ch = source[index]
+    if (quote !== null) {
+      if (ch === '\\') {
+        index++
+        continue
+      }
+      if (ch === quote) quote = null
+      continue
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch
+      continue
+    }
+    if (ch === '(') {
+      parenDepth++
+      continue
+    }
+    if (ch === ')') {
+      if (parenDepth > 0) parenDepth--
+      continue
+    }
+    if (parenDepth > 0) continue
+
+    if (ch === '{') {
+      braceDepth++
+      stmtStart = index + 1
+      colonOffset = -1
+      continue
+    }
+    if (ch === '}') {
+      flush(index)
+      if (braceDepth > 0) braceDepth--
+      stmtStart = index + 1
+      colonOffset = -1
+      continue
+    }
+    if (ch === ';') {
+      flush(index)
+      continue
+    }
+    if (ch === ':' && braceDepth > 0 && colonOffset === -1) {
+      colonOffset = index
+    }
+  }
+
+  return declarations
+}
+
+function maskStringsAndUrls(value: string): string {
+  const withoutStrings = value.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/gu, (match) =>
+    match.replace(/[^\n]/gu, ' '),
+  )
+  return withoutStrings.replace(/\burl\s*\([^)]*\)/giu, (match) => match.replace(/[^\n]/gu, ' '))
+}
+
 export function auditClientCssSource(relPosix: string, source: string): ClientStyleViolation[] {
   const violations: ClientStyleViolation[] = []
   const composesPattern = /(^|[;{\s])composes\s*:/gu
@@ -141,12 +234,57 @@ export function auditClientCssSource(relPosix: string, source: string): ClientSt
     })
   }
 
-  if (
-    !relPosix.startsWith('src/client/') ||
-    !relPosix.endsWith('.module.css') ||
-    relPosix.endsWith('/primitives.module.css') ||
-    relPosix.endsWith('/tokens.module.css')
-  ) {
+  for (const match of source.matchAll(/\[\s*data-testid\b/gu)) {
+    violations.push({
+      file: relPosix,
+      line: lineNumberAt(source, match.index),
+      rule: 'no-css-testid-selector',
+      detail:
+        'Do not target [data-testid] in stylesheets. Use CSS Module classes or semantic data-* state attributes.',
+    })
+  }
+
+  if (!relPosix.startsWith('src/client/') || relPosix.endsWith('/tokens.module.css')) {
+    return violations
+  }
+
+  for (const decl of scanCssDeclarations(source)) {
+    for (const match of decl.value.matchAll(/--dsw-[a-z0-9-]+/gu)) {
+      violations.push({
+        file: relPosix,
+        line: lineNumberAt(source, decl.valueOffset + match.index),
+        rule: 'no-direct-dsw-var',
+        detail: `Map host token ${JSON.stringify(match[0])} once in "src/client/components/tokens.module.css" and consume a "--swarm-*" token in component stylesheets.`,
+      })
+    }
+
+    const sanitizedValue = maskStringsAndUrls(decl.value)
+    const isMaskImage = MASK_IMAGE_PROPS.has(decl.prop)
+    for (const match of sanitizedValue.matchAll(
+      /(?<![A-Za-z0-9_-])#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b/gu,
+    )) {
+      const hex = match[0].toLowerCase()
+      if (isMaskImage && ALLOWED_MASK_HEX.has(hex)) continue
+      violations.push({
+        file: relPosix,
+        line: lineNumberAt(source, decl.valueOffset + match.index),
+        rule: 'no-raw-color-outside-tokens',
+        detail: `Raw color ${JSON.stringify(match[0])} in "${decl.prop}" belongs in "src/client/components/tokens.module.css" as a semantic "--swarm-*" token.`,
+      })
+    }
+    for (const match of sanitizedValue.matchAll(
+      /(?<![A-Za-z0-9_-])(?:rgba?|hsla?|oklch|oklab|hwb)\s*\(/giu,
+    )) {
+      violations.push({
+        file: relPosix,
+        line: lineNumberAt(source, decl.valueOffset + match.index),
+        rule: 'no-raw-color-outside-tokens',
+        detail: `Raw color function "${match[0]}...)" in "${decl.prop}" belongs in "src/client/components/tokens.module.css" as a semantic "--swarm-*" token.`,
+      })
+    }
+  }
+
+  if (!relPosix.endsWith('.module.css') || relPosix.endsWith('/primitives.module.css')) {
     return violations
   }
 

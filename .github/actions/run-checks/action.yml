@@ -12,6 +12,7 @@ runs:
           "verify:naming" "pnpm run verify:naming" \
           "verify:css-lines" "pnpm run verify:css-lines" \
           "verify:client-styles" "pnpm run verify:client-styles" \
+          "verify:client-tests" "pnpm run verify:client-tests" \
           "verify:import-paths" "pnpm run verify:import-paths" \
           "format:check" "pnpm run format:check" \
           "lint:boundaries" "pnpm run lint:boundaries" \

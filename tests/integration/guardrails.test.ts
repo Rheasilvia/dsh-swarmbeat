@@ -5,6 +5,11 @@ import {
   auditClientStyles,
 } from '@scripts/verify-client-styles'
 import {
+  auditClientTests,
+  auditClientTestSource,
+  auditDataTestIdAttributes,
+} from '@scripts/verify-client-tests'
+import {
   auditCssImportPaths,
   auditImportPaths,
   auditTsImportPaths,
@@ -98,10 +103,156 @@ describe('client style engineering guardrails', () => {
     expect(dupViolations[2]?.detail).toContain('primitives["focusRing"]')
   })
 
+  it('blocks direct --dsw-* tokens, raw visual colors outside tokens.module.css, and [data-testid] CSS selectors', () => {
+    const violatingCss = [
+      '.card[data-testid="panel"] {',
+      '  background: var(--dsw-bg-primary);',
+      '  color: #1f2937;',
+      '  border-color: rgba(15, 23, 42, 0.2);',
+      '  outline-color: oklch(0.62 0.14 250);',
+      '}',
+    ].join('\n')
+    const violations = auditClientCssSource(
+      'src/client/features/overview/ExampleCard.module.css',
+      violatingCss,
+    )
+    expect(violations.map((v) => v.rule)).toEqual([
+      'no-css-testid-selector',
+      'no-direct-dsw-var',
+      'no-raw-color-outside-tokens',
+      'no-raw-color-outside-tokens',
+      'no-raw-color-outside-tokens',
+    ])
+
+    const allowedMaskAndTokensCss = [
+      '.fadeTrack {',
+      '  color: var(--swarm-text);',
+      '  background: color-mix(in srgb, var(--swarm-accent) 12%, transparent);',
+      '  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);',
+      '  mask-image: linear-gradient(',
+      '    to right,',
+      '    transparent,',
+      '    #000 18px,',
+      '    #000000 calc(100% - 18px),',
+      '    transparent',
+      '  );',
+      '}',
+    ].join('\n')
+    expect(
+      auditClientCssSource('src/client/features/stage/Example.module.css', allowedMaskAndTokensCss),
+    ).toEqual([])
+
+    const tokensFileCss = [
+      '.swarmTokens {',
+      '  --swarm-surface: var(--dsw-bg-primary, light-dark(#ffffff, #14171c));',
+      '  --swarm-shadow: 0 2px 6px rgba(0, 0, 0, 0.14);',
+      '}',
+    ].join('\n')
+    expect(auditClientCssSource('src/client/components/tokens.module.css', tokensFileCss)).toEqual(
+      [],
+    )
+
+    const playgroundTestIdCss = `.shell [data-testid='demo'] { display: block; }\n`
+    expect(
+      auditClientCssSource('playground/src/Example.module.css', playgroundTestIdCss).map(
+        (v) => v.rule,
+      ),
+    ).toEqual(['no-css-testid-selector'])
+  })
+
   it('passes cleanly across the live repository', () => {
     const result = auditClientStyles(process.cwd())
     expect(result.tsChecked).toBeGreaterThan(0)
     expect(result.cssChecked).toBeGreaterThan(0)
+    expect(result.violations).toEqual([])
+  })
+})
+
+describe('client semantic testing and zero-testid guardrails', () => {
+  it('blocks data-testid attributes, object keys, setAttribute, and dataset.testid in client and playground code', () => {
+    const badTsx = [
+      'export function Demo() {',
+      '  const props = { "data-testid": "card" }',
+      '  const bind = (el: HTMLElement) => {',
+      '    el.setAttribute("data-testid", "node")',
+      '    el.dataset.testid = "leaf"',
+      '  }',
+      '  return <div data-testid="root" {...props} ref={bind} />',
+      '}',
+    ].join('\n')
+    const violations = auditDataTestIdAttributes('src/client/features/board/Demo.tsx', badTsx)
+    expect(violations.map((v) => v.rule)).toEqual([
+      'no-data-testid-attr',
+      'no-data-testid-attr',
+      'no-data-testid-attr',
+      'no-data-testid-attr',
+    ])
+
+    const cleanTsx = [
+      'export function Demo() {',
+      '  return <section aria-label="Swarm board" data-stage-host="true" />',
+      '}',
+    ].join('\n')
+    expect(auditDataTestIdAttributes('src/client/features/board/Demo.tsx', cleanTsx)).toEqual([])
+  })
+
+  it('blocks *ByTestId queries, data-testid strings, fireEvent keyboard/input, and interactive querySelector in tests', () => {
+    const badRtlTest = [
+      'const a = screen.getByTestId("board")',
+      'const b = within(a).queryAllByTestId("row")',
+      'const c = container.querySelector("[data-testid=\\"tab\\"]")',
+      'const d = container.querySelector("button")',
+      'const e = container.querySelectorAll("[role=\\"tab\\"]")',
+      'fireEvent.keyDown(a, { key: "Enter" })',
+      'fireEvent.input(a, { target: { value: "hi" } })',
+      'export { a, b, c, d, e }',
+    ].join('\n')
+    const rtlViolations = auditClientTestSource('tests/client/example.test.tsx', badRtlTest, {
+      enforceRtlDiscipline: true,
+    })
+    expect(rtlViolations.map((v) => v.rule)).toEqual([
+      'no-testid-query',
+      'no-testid-query',
+      'no-interactive-query-selector',
+      'no-testid-query',
+      'no-interactive-query-selector',
+      'no-interactive-query-selector',
+      'no-fire-event-keyboard-or-input',
+      'no-fire-event-keyboard-or-input',
+    ])
+
+    const badE2eTest = [
+      'const panel = page.getByTestId("swarm-board")',
+      'const tab = page.locator("[data-testid=\'stage-tab\']")',
+      'export { panel, tab }',
+    ].join('\n')
+    expect(
+      auditClientTestSource('tests/integration/web/run.ts', badE2eTest, {
+        enforceRtlDiscipline: false,
+      }).map((v) => v.rule),
+    ).toEqual(['no-testid-query', 'no-testid-query'])
+
+    const cleanRtlTest = [
+      'const tab = screen.getByRole("tab", { name: "Stage" })',
+      'const svg = container.querySelector("svg")',
+      'const audio = container.querySelector("audio[data-artifact-id=\\"art-audio-a\\"]")',
+      'const avatar = container.querySelector("[data-member-role]")',
+      'expect(tab.closest("button")).toBeNull()',
+      'fireEvent.pointerDown(svg, { button: 0, clientX: 10, clientY: 10 })',
+      'fireEvent.change(screen.getByRole("slider", { name: "Timeline" }), { target: { value: "2" } })',
+      'export { audio, avatar }',
+    ].join('\n')
+    expect(
+      auditClientTestSource('tests/client/example.test.tsx', cleanRtlTest, {
+        enforceRtlDiscipline: true,
+      }),
+    ).toEqual([])
+  })
+
+  it('passes cleanly across the live repository', () => {
+    const result = auditClientTests(process.cwd())
+    expect(result.sourceChecked).toBeGreaterThan(0)
+    expect(result.testsChecked).toBeGreaterThan(0)
     expect(result.violations).toEqual([])
   })
 })

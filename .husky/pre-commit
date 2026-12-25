@@ -3,6 +3,7 @@ pnpm run verify:no-comments
 pnpm run verify:naming
 pnpm run verify:css-lines
 pnpm run verify:client-styles
+pnpm run verify:client-tests
 pnpm run verify:import-paths
 pnpm run lint:boundaries
 pnpm run lint
