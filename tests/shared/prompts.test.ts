@@ -227,16 +227,44 @@ describe('assembleSystemPrompt', () => {
     expect(fullText).not.toMatch(/kill idle workers|kill all helpers/i)
   })
 
-  it('keeps integration checks and evidence review with the coordinator', () => {
-    const { fullText } = assembleSystemPrompt({ role: 'coordinator', name: 'coordinator' })
+  it('delegates final workspace integration checks to a named worker and keeps evidence review with the coordinator', () => {
+    for (const variant of ['base', 'coordination'] as const) {
+      const { fullText } = assembleSystemPrompt({
+        role: 'coordinator',
+        name: 'coordinator',
+        variant,
+      })
 
-    expect(fullText).toMatch(/review.*evidence.*applied/i)
-    expect(fullText).toMatch(/integrate.*smoke check/i)
-    expect(fullText).toMatch(/two (?:task )?workers.*cross-slice.*yourself/i)
-    expect(fullText).toMatch(/failures.*owner.*rerun/i)
-    expect(fullText).not.toMatch(
-      /answer immediately|resolve the blocker yourself|yourself or through a verifier/i,
+      expect(fullText, variant).toMatch(/review.*evidence.*applied/i)
+      expect(fullText, variant).toMatch(
+        /integrate.*named worker.*final-workspace access.*smoke checks/i,
+      )
+      expect(fullText, variant).toMatch(
+        /count actual task authors.*reused workers.*excluding observers.*read-only verifiers/i,
+      )
+      expect(fullText, variant).toMatch(
+        /named worker.*final-workspace access.*builds, tests, browser checks.*cross-slice regressions/i,
+      )
+      expect(fullText, variant).toMatch(/do not assign side-effecting checks.*read-only verifier/i)
+      expect(fullText, variant).toMatch(/failures.*owner.*rerun/i)
+      expect(fullText, variant).not.toMatch(/two (?:task )?workers.*cross-slice.*yourself/i)
+      expect(fullText, variant).not.toMatch(
+        /answer immediately|resolve the blocker yourself|yourself or through a verifier/i,
+      )
+    }
+
+    const sizing = assembleSystemPrompt({
+      role: 'coordinator',
+      name: 'coordinator',
+      variant: 'sizing',
+    })
+    expect(sizing.fullText).toMatch(
+      /eligible zero-author change handled directly, run the final check yourself/i,
     )
+    expect(sizing.fullText).toMatch(
+      /when task authors ran.*named worker.*final-workspace access.*cross-slice regressions/i,
+    )
+    expect(sizing.fullText).toMatch(/do not assign side-effecting checks.*read-only verifier/i)
   })
 
   it('allows closure only after delegation by a single unaddressed coordinator post', () => {
