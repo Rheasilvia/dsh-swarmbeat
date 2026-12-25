@@ -11,8 +11,7 @@ import {
   type SwarmMemberRole,
 } from '@shared'
 import { TaskBoardSnapshotSchema, type TaskBoardSnapshot } from '@shared'
-import { readJsonStrict } from './fs-store.ts'
-import { nowIso } from './fs-store.ts'
+import { isPlainObject, nowIso, readJsonStrict } from './fs-store.ts'
 import { isBoardStorageError, type BoardDiagnostic } from './diagnostics.ts'
 import { loadValidatedBoardMetadata } from './metadata-validation.ts'
 import type { MutableMemberRecord, PersistedSwarmStatus } from './types.ts'
@@ -45,10 +44,6 @@ export interface PersistedSwarmMemberLookup {
   readonly retired: boolean
   readonly finished: boolean
   readonly wakeableAfterFinish: boolean
-}
-
-function isPlainObject(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function readMemberMap(raw: unknown): Readonly<Record<string, unknown>> {

@@ -1,6 +1,8 @@
 export {
   canonicalizeExistingAncestor,
+  excludeDirsForRoot,
   inspectWorkspaceFile,
+  isExistingDirectory,
   openContainedFile,
   type WorkspaceFileInspection,
   type WorkspaceFileOpenResult,

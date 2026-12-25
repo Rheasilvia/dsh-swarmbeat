@@ -12,17 +12,13 @@ import {
   type RuntimeStateFile,
 } from '@shared'
 import { BoardStorageError } from './diagnostics.ts'
-import { readJsonStrict } from './fs-store.ts'
+import { isPlainObject, readJsonStrict } from './fs-store.ts'
 
 const PHASE_SET = new Set<string>(SWARM_MEMBER_PHASES)
 const WAKE_SET = new Set<string>(SWARM_WAKE_MODES)
 const STATUS_SET = new Set('starting working waiting stopped inactive failed'.split(' '))
 const PUBLIC_ROLE_SET = new Set<string>(SWARM_PUBLIC_ROLES)
 const MONITOR_MODE_SET = new Set<string>(SWARM_MONITOR_MODES)
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 
 function checkOpt(
   obj: Record<string, unknown>,

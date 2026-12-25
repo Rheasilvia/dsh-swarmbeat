@@ -3,24 +3,10 @@ import { join, resolve } from 'node:path'
 import { canonicalizePath, pathBasename } from '@host/platform'
 import type * as S from '@shared'
 import * as fsStore from './fs-store.ts'
-import {
-  addBoardMemberWithEvent,
-  appendBoardPostWithParts,
-  applyBoardTransition,
-  buildBoardReadView,
-  buildPostExecutionDeps,
-  mountBoardParts,
-  reconcileAcceptedTaskEvidence,
-  setBoardFinishedWithEvent,
-  type MountedBoardParts,
-} from './mount.ts'
-import {
-  findCurrentRoundStartSeq,
-  flushPendingPostBroadcast,
-  hasFinishedDoneSeq,
-  lookupDuplicatePost,
-  type PostExecutionDeps,
-} from './posting.ts'
+import * as mount from './mount.ts'
+import type { MountedBoardParts } from './mount.ts'
+import * as posting from './posting.ts'
+import type { PostExecutionDeps } from './posting.ts'
 import * as queries from './queries.ts'
 import { lastPostOfMember, type BoardLogDiagnostics } from './log.ts'
 import type { MountRecoveryReport } from './recovery.ts'
@@ -57,7 +43,7 @@ export class Board {
     const readOnly = options.readOnly === true
     this.#ro = readOnly
     this.#key = canonicalizePath(this.dir)
-    this.#p = mountBoardParts({
+    this.#p = mount.mountBoardParts({
       dir: this.dir,
       swarmId: this.swarmId,
       options,
@@ -159,7 +145,7 @@ export class Board {
     this.#p.roster.setTitle(title)
   }
   setFinished(finished = true, doneSeq?: number): void {
-    setBoardFinishedWithEvent(this.#p, this.swarmId, finished, doneSeq, () => {
+    mount.setBoardFinishedWithEvent(this.#p, this.swarmId, finished, doneSeq, () => {
       this.#epoch += 1
       this.#emitter.emit('change')
     })
@@ -192,13 +178,13 @@ export class Board {
     return this.#p.ch.homeChannelOf(memberOrName)
   }
   addMember(input: T.AddMemberInput) {
-    return addBoardMemberWithEvent(this.#p, input)
+    return mount.addBoardMemberWithEvent(this.#p, input)
   }
   removePendingMember(name: string) {
     this.#p.roster.removePendingMember(name)
   }
   transitionMember(name: string, transition: S.MemberLifecycleTransition) {
-    return applyBoardTransition(this.#p, name, transition)
+    return mount.applyBoardTransition(this.#p, name, transition)
   }
   transitionMemberDetailed(name: string, transition: S.MemberLifecycleTransition) {
     return this.#p.roster.transitionMember(name, transition)
@@ -239,23 +225,23 @@ export class Board {
     return queries.decorateBoardMessage(this.#readView(), msg)
   }
   currentRoundStartSeq(): number {
-    return findCurrentRoundStartSeq(this.#p.log.records, this.#p.events)
+    return posting.findCurrentRoundStartSeq(this.#p.log.records, this.#p.events)
   }
   hasFinishedPostSeq(seq: number): boolean {
-    return hasFinishedDoneSeq(this.#p.events, seq)
+    return posting.hasFinishedDoneSeq(this.#p.events, seq)
   }
   #postDeps() {
-    return buildPostExecutionDeps(this.swarmId, this.#p, this.#emitPost)
+    return mount.buildPostExecutionDeps(this.swarmId, this.#p, this.#emitPost)
   }
   lookupRequestId(input: T.LookupRequestInput) {
-    return lookupDuplicatePost(this.#postDeps(), input)
+    return posting.lookupDuplicatePost(this.#postDeps(), input)
   }
   flushPendingBroadcast(seq: number) {
-    flushPendingPostBroadcast(this.#postDeps(), seq)
+    posting.flushPendingPostBroadcast(this.#postDeps(), seq)
   }
   refreshAcceptance(ids?: ReadonlySet<string>) {
     if (!this.#ro) this.assertWritable()
-    reconcileAcceptedTaskEvidence(this.#p, this.#ro, ids)
+    mount.reconcileAcceptedTaskEvidence(this.#p, this.#ro, ids)
   }
   recordDeliveryOutcome(input: T.RecordDeliveryInput) {
     this.#p.receipts.recordOutcome({
@@ -265,6 +251,12 @@ export class Board {
   }
   isUnread(seq: number, name: string, cursor: number) {
     return this.#p.receipts.isUnread(seq, name, cursor)
+  }
+  markOmittedNotice(seq: number, name: string) {
+    this.#p.receipts.markOmitted(seq, name, this.currentRoundStartSeq())
+  }
+  isOmittedNotice(seq: number, name: string) {
+    return this.#p.receipts.isOmitted(seq, name)
   }
   hasDeferredRead(seq: number, name: string) {
     return this.#p.receipts.hasDeferredRead(seq, name)
@@ -279,7 +271,7 @@ export class Board {
     this.#p.receipts.appendWarnings(seq, warnings)
   }
   append(input: T.AppendPostInput) {
-    return appendBoardPostWithParts(this.swarmId, this.#p, input, this.#emitPost)
+    return mount.appendBoardPostWithParts(this.swarmId, this.#p, input, this.#emitPost)
   }
   postSystem(text: string, channel = 'main') {
     return this.append({ agent: 'system', text, channel, system: true })
@@ -395,6 +387,6 @@ export class Board {
     this.#emitter.emit('change')
   }
   #readView(): T.BoardReadView {
-    return buildBoardReadView(this.swarmId, this.#p)
+    return mount.buildBoardReadView(this.swarmId, this.#p)
   }
 }

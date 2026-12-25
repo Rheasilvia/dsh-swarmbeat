@@ -548,6 +548,10 @@ describe('wake package', () => {
       | 'nudge'
       | 'hasPendingWakes'
       | 'close'
+      | 'clearHandoffs'
+      | 'handedOffSeqs'
+      | 'confirmHandoffAdmitted'
+      | 'handleHandoff'
     >()
 
     engine.close()

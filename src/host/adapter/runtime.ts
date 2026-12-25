@@ -17,13 +17,20 @@ export interface DshAdapterRuntime {
   readonly recordLastTurnEnd: (memberName: string, lastTurnEnd: number) => void
   readonly onConfinementResolved?: (memberName: string, state: MemberConfinementState) => void
   readonly onTurnStart: (memberName: string) => void
-  readonly onTurnEnd?: (memberName: string) => void
+  readonly onTurnEnd?: (memberName: string, turn?: number, aborted?: boolean) => void
+  readonly onHandoff?: (
+    memberName: string,
+    kind: 'claimed' | 'discarded' | 'idle',
+    deliveryId?: string,
+    detail?: number | boolean,
+  ) => void
   readonly onAssistantText?: (memberName: string, hasVisibleText: boolean) => void
   readonly onUserInput?: (id: string, text: string) => void
   readonly onMentionsAdmitted?: (
     memberName: string,
     seqs: readonly number[],
     inTurn: boolean,
+    deliveryId?: string,
   ) => void
   readonly onPreStep?: (memberName: string, context: PreStepContext) => PreStepOutcome | null
   readonly onTurnStopping: (

@@ -5,6 +5,7 @@ import type {
   BoardPostRecord,
   BoardRecord,
 } from '@shared'
+import { isPlainObject } from './fs-store.ts'
 
 export type BoardLogCorruptReason =
   'invalid_utf8' | 'invalid_json' | 'invalid_shape' | 'duplicate_seq' | 'decreasing_seq'
@@ -26,10 +27,6 @@ export interface ParsedBoardLog {
 }
 
 const VALID_CONTROL_OPS = new Set<string>(['create', 'archive', 'subscribe', 'unsubscribe'])
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 
 function isPositiveSafeInt(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0

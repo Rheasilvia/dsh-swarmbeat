@@ -116,6 +116,10 @@ export type SwarmPostMessageToolOutcome = {
   readonly seq: number
   readonly warnings: readonly string[]
   readonly head: number
+  readonly read_seq: number
+  readonly queued?: readonly string[]
+  readonly suppressed?: readonly string[]
+  readonly unresolved?: readonly string[]
   readonly duplicate?: true
   readonly delivery_seq?: number
   readonly open_board: string
@@ -155,6 +159,7 @@ export type SwarmWaitToolOutcome = SwarmWaitResult & { readonly open_board: stri
 
 export type SwarmStageArtifactToolOutcome = {
   readonly ok: true
+  readonly unchanged?: true
   readonly artifactId: string
   readonly revision: number
   readonly hotReload: boolean

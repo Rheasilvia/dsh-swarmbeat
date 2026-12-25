@@ -15,6 +15,10 @@ export function ensureDir(dir: string): void {
   mkdirSync(dir, { recursive: true })
 }
 
+export function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
 export function nowIso(): string {
   return new Date().toISOString()
 }
@@ -82,24 +86,6 @@ export function appendJsonLine(filePath: string, value: unknown): void {
   appendFileSync(filePath, `${prefix}${JSON.stringify(value)}\n`, 'utf8')
 }
 
-export function readJsonLines<T>(filePath: string): T[] {
-  if (!existsSync(filePath)) return []
-  const raw = readFileSync(filePath, 'utf8')
-  const lines = raw.split('\n')
-  const records: T[] = []
-  for (const line of lines) {
-    const trimmed = line.trim()
-    if (trimmed.length === 0) continue
-    try {
-      records.push(JSON.parse(trimmed) as T)
-    } catch (error) {
-      void error
-      break
-    }
-  }
-  return records
-}
-
 export interface FitMessagesResult<T> {
   readonly messages: readonly T[]
   readonly trimmed: boolean
@@ -145,10 +131,6 @@ export function fitMessagesNewest<T>(
 }
 
 const ACTIVE_MOUNT_KEYS = new Map<string, object>()
-
-export function isBoardKeyMounted(mountKey: string): boolean {
-  return ACTIVE_MOUNT_KEYS.has(mountKey)
-}
 
 export function registerMountedBoard(mountKey: string, board: object): void {
   ACTIVE_MOUNT_KEYS.set(mountKey, board)

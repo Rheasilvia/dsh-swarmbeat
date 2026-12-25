@@ -1,8 +1,12 @@
 import { createHash } from 'node:crypto'
-import { readFileSync, statSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { closeSync, fstatSync, readFileSync } from 'node:fs'
 import { z } from 'zod'
-import { inspectWorkspaceFile, isPathWithin, isSamePath } from '@host/platform'
+import {
+  excludeDirsForRoot,
+  inspectWorkspaceFile,
+  isExistingDirectory,
+  openContainedFile,
+} from '@host/platform'
 import {
   isExplicitStageArtifact,
   isPassiveIgnoredStageTarget,
@@ -11,18 +15,32 @@ import {
   SWARM_TITLE_MAX_CHARS,
   type StageArtifactView,
 } from '@shared'
-import { readJson } from './fs-store.ts'
+import { isPlainObject, readJson } from './fs-store.ts'
 import type { MutableMemberRecord } from './types.ts'
+
+export interface PersistedArtifactFingerprint {
+  readonly generationId: string
+  readonly sha256: string
+  readonly identity: string
+}
+
+const PersistedArtifactFingerprintSchema = z.object({
+  generationId: z.string().min(1),
+  sha256: z.string().regex(/^[0-9a-f]{64}$/iu),
+  identity: z.string().min(1),
+})
 
 const StageManifestSchema = z.object({
   version: z.literal(1),
   stageVersion: z.number().int().min(0).optional(),
   artifacts: z.array(StageArtifactViewSchema),
+  fingerprints: z.record(z.string().min(1), PersistedArtifactFingerprintSchema).optional(),
 })
 
 export interface LoadedStageManifest {
   readonly stageVersion: number
   readonly artifacts: StageArtifactView[]
+  readonly fingerprints: Readonly<Record<string, PersistedArtifactFingerprint>>
 }
 
 export function normalizeStageTitle(raw: string | undefined): string {
@@ -39,32 +57,21 @@ export function normalizeStageTitle(raw: string | undefined): string {
 
 export function loadStageManifestFromDisk(stageFile: string): LoadedStageManifest {
   const raw = readJson<unknown>(stageFile, null)
-  if (raw === null) return { stageVersion: 0, artifacts: [] }
+  if (raw === null) return { stageVersion: 0, artifacts: [], fingerprints: {} }
   const parsed = StageManifestSchema.safeParse(raw)
   if (parsed.success) {
-    return { stageVersion: parsed.data.stageVersion ?? 0, artifacts: [...parsed.data.artifacts] }
+    return {
+      stageVersion: parsed.data.stageVersion ?? 0,
+      artifacts: [...parsed.data.artifacts],
+      fingerprints: parsed.data.fingerprints ?? {},
+    }
   }
-  const versionOnly = z.object({ stageVersion: z.number().int().min(0) }).safeParse(raw)
-  return { stageVersion: versionOnly.success ? versionOnly.data.stageVersion : 0, artifacts: [] }
-}
-
-export function isExistingDirectory(dirPath: string): boolean {
-  try {
-    return dirPath.trim().length > 0 && statSync(dirPath).isDirectory()
-  } catch {
-    return false
+  const sv = isPlainObject(raw) ? raw['stageVersion'] : undefined
+  return {
+    stageVersion: typeof sv === 'number' && Number.isInteger(sv) && sv >= 0 ? sv : 0,
+    artifacts: [],
+    fingerprints: {},
   }
-}
-
-export function excludeDirsForRoot(
-  workspaceRoot: string,
-  boardDir: string | undefined,
-): readonly string[] {
-  return boardDir !== undefined &&
-    !isSamePath(workspaceRoot, boardDir) &&
-    !isPathWithin(boardDir, workspaceRoot)
-    ? [boardDir]
-    : []
 }
 
 export function hasRegularArtifactFile(
@@ -129,22 +136,25 @@ export function inspectArtifactFingerprint(
 ): ArtifactFileFingerprint | null {
   if (item.kind === 'localhost') return null
   for (const root of liveArtifactRoots(item, workspaceRoot, membersMap)) {
-    if (
-      inspectWorkspaceFile(root, item.target, {
-        excludeDirs: excludeDirsForRoot(root, boardDir),
-      }).kind !== 'file'
-    ) {
-      continue
-    }
+    const opened = openContainedFile(root, item.target, {
+      excludeDirs: excludeDirsForRoot(root, boardDir),
+    })
+    if (opened.kind !== 'open') continue
     try {
-      const p = resolve(root, item.target)
-      const s = statSync(p, { bigint: true })
+      const s = fstatSync(opened.fd, { bigint: true })
+      if (!s.isFile()) return null
       return {
-        sha256: createHash('sha256').update(readFileSync(p)).digest('hex'),
+        sha256: createHash('sha256').update(readFileSync(opened.fd)).digest('hex'),
         identity: `${String(s.dev)}:${String(s.ino)}:${String(s.birthtimeNs)}`,
       }
     } catch {
       return null
+    } finally {
+      try {
+        closeSync(opened.fd)
+      } catch {
+        void 0
+      }
     }
   }
   return null

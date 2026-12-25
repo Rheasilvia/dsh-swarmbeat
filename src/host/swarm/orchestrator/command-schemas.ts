@@ -2,7 +2,6 @@ import { z } from 'zod'
 import {
   SWARM_ACTION_NAMES,
   SWARM_ADDABLE_ROLES,
-  SWARM_CHANNEL_OPS,
   SWARM_POST_KINDS,
   SWARM_WORKSPACE_MODES,
   type SwarmChannelOp,
@@ -157,8 +156,6 @@ export const SwarmModelArgsSchema = modelChoice.safeExtend({
 })
 
 export type SwarmModelArgs = z.infer<typeof SwarmModelArgsSchema>
-
-export const SwarmChannelOpSchema = z.enum(SWARM_CHANNEL_OPS)
 
 const CHANNEL_OP_SCHEMAS = {
   create: z.object({

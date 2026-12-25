@@ -1432,6 +1432,9 @@ describe('host package', () => {
       (h) => h.agent.id !== 'sess-api' && h.agent.id !== seedId,
     )!
     expect(peerForkHandle).toBeDefined()
+    for (const listener of peerForkHandle.statusListeners) {
+      listener({ agent: peerForkHandle.agent, status: 'running' })
+    }
 
     await rootSession.tools.get('swarm')!.execute(
       {

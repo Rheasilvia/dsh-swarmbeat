@@ -285,7 +285,8 @@ const SWARM_ACTION_COMMANDS: {
         isRetiring: (n: string) => ctx.retireCoordinator.isRetiring(n),
       }
       const res = await executeTaskAction(deps, actor, input)
-      if (input.task_op !== 'list' && input.task_op !== 'get') ctx.stallController.recordProgress()
+      const taskOp = input.task_op.trim().toLowerCase()
+      if (taskOp !== 'list' && taskOp !== 'get') ctx.stallController.recordProgress()
       const action = res.task && reviewAction(ctx.board, res.task)
       return action ? { ...res, next_action: action } : res
     },

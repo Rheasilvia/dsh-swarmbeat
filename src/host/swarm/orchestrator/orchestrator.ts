@@ -104,6 +104,8 @@ export class SwarmOrchestrator {
         ? { coordinatorCoalesceMs: options.coordinatorCoalesceMs }
         : {}),
       logger: this.#logger,
+      getCurrentTurn: (m) => this.adapter.memberTurn?.(m) ?? null,
+      tracksHandoffAdmission: this.adapter.tracksHandoffAdmission === true,
       onWake: (m, d) => this.#forwardWake(m, d),
     })
     const isClosed = () => this.isClosed()
@@ -223,6 +225,7 @@ export class SwarmOrchestrator {
     return this.#life.ensureCoordinator(options)
   }
   async reopen(options: { readonly model?: string } = {}): Promise<SwarmMemberRecord> {
+    this.wake.clearHandoffs()
     this.#stall.prepareReopen()
     return this.#life.reopenSwarm(options)
   }
@@ -240,7 +243,8 @@ export class SwarmOrchestrator {
     return this.#life.onTurnStart(memberName)
   }
 
-  onTurnEnd(memberName: string): SwarmMemberRecord | null {
+  onTurnEnd(memberName: string, turn?: number, aborted = false): SwarmMemberRecord | null {
+    this.wake.handleHandoff(memberName, 'turn_end', undefined, aborted ? true : turn)
     if (this.#isBlocked(memberName)) return this.board.member(memberName)
     if (memberName === 'coordinator') this.#ctrl.clear()
     this.#turns.clear(memberName)
@@ -264,8 +268,9 @@ export class SwarmOrchestrator {
     if (!this.#closed && !this.board.finished) this.#ctrl.acceptUserMessage(id, text)
   }
 
-  recordAdmittedMentions(name: string, seqs: readonly number[], inTurn = true): void {
-    if (!this.#isBlocked(name)) recordAdmittedMentions(this.board, name, seqs, inTurn)
+  recordAdmittedMentions(n: string, s: readonly number[], inTurn = true, id?: string): void {
+    if (!inTurn) this.wake.confirmHandoffAdmitted(n, id, s)
+    if (!this.#isBlocked(n)) recordAdmittedMentions(this.board, n, s, inTurn)
   }
 
   queueRecoveryNotice(memberName: string, notice: string): void {
@@ -378,6 +383,7 @@ export class SwarmOrchestrator {
       messages: delivery.messages,
       triggerSeq: delivery.triggerSeq,
       seqs: delivery.seqs,
+      ...(delivery.deliveryId !== undefined ? { deliveryId: delivery.deliveryId } : {}),
     }
     this.#emitStateChanged()
     await this.adapter.deliverTurn(latest, turnDelivery)

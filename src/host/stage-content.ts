@@ -1,11 +1,11 @@
-import { closeSync, createReadStream, existsSync, statSync } from 'node:fs'
+import { closeSync, createReadStream } from 'node:fs'
 import { extname, posix, resolve } from 'node:path'
 import { Readable } from 'node:stream'
 import type { Board } from '@host/board'
 import {
+  excludeDirsForRoot,
   inspectWorkspaceFile,
-  isPathWithin,
-  isSamePath,
+  isExistingDirectory,
   openContainedFile,
   type WorkspaceFileOpenResult,
 } from '@host/platform'
@@ -82,12 +82,6 @@ function closeFdQuietly(fd: number): void {
   }
 }
 
-function excludeDirsForRoot(root: string, boardDir: string): readonly string[] {
-  if (root.trim().length === 0) return []
-  if (isSamePath(root, boardDir) || isPathWithin(boardDir, root)) return []
-  return [boardDir]
-}
-
 function resolveRequestedRelativePath(
   artifact: StageArtifactView,
   rawAsset: string | null,
@@ -101,15 +95,6 @@ function resolveRequestedRelativePath(
     return normalizeStageRelativePath(combined)
   } catch {
     return null
-  }
-}
-
-function isExistingDirectory(dirPath: string): boolean {
-  if (dirPath.trim().length === 0 || !existsSync(dirPath)) return false
-  try {
-    return statSync(dirPath).isDirectory()
-  } catch {
-    return false
   }
 }
 

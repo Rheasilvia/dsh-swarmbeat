@@ -1,10 +1,12 @@
 import {
+  REVIEW_POLICIES,
   SWARM_ADDABLE_ROLES,
   SWARM_CHANNEL_OPS,
   SWARM_MONITOR_MODES,
   SWARM_POST_KINDS,
   SWARM_PRIMARY_COMMAND,
   SWARM_WORKSPACE_MODES,
+  TASK_STATES,
 } from '@shared'
 
 const strParam = <T extends Record<string, unknown> = Record<string, never>>(
@@ -37,13 +39,27 @@ export function buildSwarmActionParameters(options: {
   const addHint = options.actionNames.includes('add')
     ? ' Optional add reference for the batch, no assignment.'
     : ''
-  const operations = options.isCoordinator
-    ? 'list, get, set_goal, create_thread, update_thread, create, assign (Worker owner), assign_reviewer (Verifier), move, reopen, update'
-    : options.includeVerdictAction
-      ? 'list, get, verdict on the assigned active submission'
-      : options.canOwnTask
-        ? 'list, get, update or submit owned tasks'
-        : 'list, get'
+  const taskOps = [
+    'list',
+    'get',
+    ...(options.isCoordinator
+      ? [
+          'set_goal',
+          'create_thread',
+          'update_thread',
+          'create',
+          'assign',
+          'assign_reviewer',
+          'move',
+          'reopen',
+          'update',
+        ]
+      : options.includeVerdictAction
+        ? ['verdict']
+        : options.canOwnTask
+          ? ['update', 'submit']
+          : []),
+  ]
   return {
     action: strParam(
       options.isCoordinator
@@ -75,7 +91,11 @@ export function buildSwarmActionParameters(options: {
     model: strParam('Full model id including slashes. Omit to inherit when adding a worker.'),
     provider: strParam('Provider id from models. Requires model.'),
     ...(options.channelsEnabled ? { channels: strListParam('Channels for added worker.') } : {}),
-    title: strParam('Swarm title (coordinator only).'),
+    title: strParam(
+      options.includeTaskAction
+        ? 'Swarm title (coordinator only) or task, thread, or goal title.'
+        : 'Swarm title (coordinator only).',
+    ),
     ...(options.channelsEnabled
       ? {
           op: strParam('Channel operation.', { enum: SWARM_CHANNEL_OPS }),
@@ -96,17 +116,30 @@ export function buildSwarmActionParameters(options: {
       : {}),
     ...(options.includeTaskAction
       ? {
-          task_op: strParam('Task operations for this role: ' + operations + '.'),
+          task_op: strParam(
+            'Task operation. get returns the task, latest verdict and referenced submissions; list returns history with optional thread_id, state, owner filters.',
+            { enum: taskOps },
+          ),
+          owner: strParam('Worker owner for assign/create, or list filter.'),
+          state: strParam('Task state or list filter.', { enum: TASK_STATES }),
           ...(options.isCoordinator
             ? {
-                owner: strParam('Worker for task assign or create.'),
                 reviewer_id: strParam('Separate Verifier for assign_reviewer or create.'),
+                acceptance: strParam('Acceptance criteria for create or update.'),
+                review_policy: strParam('Review policy for create or update.', {
+                  enum: REVIEW_POLICIES,
+                }),
+              }
+            : {}),
+          ...(options.isCoordinator || options.canOwnTask || options.includeVerdictAction
+            ? {
+                expected_revision: intParam('Optimistic concurrency guard for task updates.'),
               }
             : {}),
           task_id: strParam(`Task ID.${addHint}`),
           thread_id: strParam(`Thread ID.${addHint}`),
           payload: strParam(
-            'JSON object for task fields. Any repeated top-level fields must agree.',
+            'JSON object for task fields (assign supports brief and request_id). Repeated top-level fields must agree.',
           ),
         }
       : {}),

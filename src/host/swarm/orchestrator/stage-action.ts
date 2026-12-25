@@ -185,7 +185,7 @@ export function executeStageArtifact(
     memberWorkspaceIdOf(actor.name, workspace.kind),
     target,
   )
-  const { artifact, invalidatedTaskIds } = deps.board.upsertStageArtifact({
+  const { artifact, invalidatedTaskIds, unchanged } = deps.board.upsertStageArtifact({
     source: 'publish',
     member: actor.name,
     workspaceMode: workspace.kind,
@@ -196,6 +196,16 @@ export function executeStageArtifact(
   })
 
   const hotReload = kind !== 'localhost'
+  if (unchanged) {
+    return {
+      ok: true,
+      unchanged: true,
+      artifactId: artifact.id,
+      revision: artifact.revision,
+      hotReload,
+      note: `${target} is unchanged (rev ${String(artifact.revision)}); existing approvals preserved.`,
+    }
+  }
   let note = hotReload
     ? `Staged ${target} (rev ${String(artifact.revision)}). Disk edits hot-reload automatically without re-calling stage_artifact.`
     : `Loopback preview ${target} is live on Swarm Stage.`

@@ -271,6 +271,9 @@ function createHostEntryConfig(entryName: string, entryPath: string): UserConfig
     dts: false,
     sourcemap: emitSourcemap,
     minify: !isDev,
+    outputOptions: {
+      ...(!isDev ? { comments: false } : {}),
+    },
     clean: false,
     fixedExtension: false,
     plugins: [

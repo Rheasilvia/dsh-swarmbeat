@@ -210,11 +210,6 @@ export class StallController {
     this.#deps.board.setStallAlert(null)
   }
 
-  onReopen(): void {
-    this.prepareReopen()
-    this.syncRuntimeState()
-  }
-
   canMonitorPostStall(actor: SwarmMemberRecord): boolean {
     if (!isMonitorMember(actor)) return true
     if (this.#deps.isClosed() || this.#deps.board.finished) return false
