@@ -15,6 +15,7 @@ import {
   buildSystemPrompt,
   DEFAULT_PROMPT_CAPABILITIES,
   DEFAULT_PROMPT_VARIANT,
+  skillsForPublicRole,
 } from '@shared/prompts'
 
 const FORBIDDEN_DRIFT_PATTERNS = [
@@ -51,42 +52,42 @@ const PROMPT_CHAR_BUDGETS: readonly RoleBudgetCase[] = [
     role: 'coordinator',
     name: 'coordinator',
     variant: 'base',
-    maxChars: 9_200,
+    maxChars: 5_200,
   },
   {
     label: 'coordinator:coordination',
     role: 'coordinator',
     name: 'coordinator',
     variant: 'coordination',
-    maxChars: 9_400,
+    maxChars: 5_400,
   },
   {
     label: 'coordinator:sizing',
     role: 'coordinator',
     name: 'coordinator',
     variant: 'sizing',
-    maxChars: 8_900,
+    maxChars: 4_900,
   },
   {
     label: 'worker:base',
     role: 'worker',
     name: 'api-owner',
     variant: 'base',
-    maxChars: 5_500,
+    maxChars: 2_600,
   },
   {
     label: 'worker:coordination',
     role: 'worker',
     name: 'api-owner',
     variant: 'coordination',
-    maxChars: 5_700,
+    maxChars: 2_700,
   },
   {
     label: 'worker:sizing',
     role: 'worker',
     name: 'api-owner',
     variant: 'sizing',
-    maxChars: 5_700,
+    maxChars: 2_700,
   },
   {
     label: 'verifier:base',
@@ -94,14 +95,14 @@ const PROMPT_CHAR_BUDGETS: readonly RoleBudgetCase[] = [
     duty: 'verifier',
     name: 'verifier',
     variant: 'base',
-    maxChars: 3_800,
+    maxChars: 2_500,
   },
   {
     label: 'monitor:base',
     role: 'monitor',
     name: 'monitor',
     variant: 'base',
-    maxChars: 3_600,
+    maxChars: 2_700,
   },
   {
     label: 'narrator:base',
@@ -109,7 +110,7 @@ const PROMPT_CHAR_BUDGETS: readonly RoleBudgetCase[] = [
     name: 'narrator',
     variant: 'base',
     overviewFile: '/tmp/swarm/view.json',
-    maxChars: 5_000,
+    maxChars: 1_900,
   },
 ] as const
 
@@ -155,7 +156,9 @@ describe('assembleSystemPrompt', () => {
     expect(runtimeText).toContain('`narrator`')
     expect(runtimeText).toContain('/tmp/swarm/$view.json')
     expect(runtimeText).not.toMatch(/\{\{[^}]+\}\}/)
-    const jsonMatch = narrator.sections[0]?.text.match(/```json\n([\s\S]*?)\n```/)
+    expect(narrator.sections[0]?.text).toContain('swarm-narrator-schema')
+    const skillText = skillsForPublicRole('narrator')[0]?.content ?? ''
+    const jsonMatch = skillText.match(/```json\n([\s\S]*?)\n```/)
     expect(jsonMatch).not.toBeNull()
     expect(SwarmOverviewViewSchema.parse(JSON.parse(jsonMatch![1]!)).version).toBe(1)
   })
@@ -195,7 +198,8 @@ describe('assembleSystemPrompt', () => {
     expect(alphaProtocol?.text).toContain('post_message')
     expect(alphaProtocol?.text).toContain('read_board')
     expect(alphaProtocol?.text).toContain('swarm_wait')
-    expect(alphaProtocol?.text).toContain('swarm{action:"channel"')
+    expect(alphaProtocol?.text).toContain('swarm-worker-ops')
+    expect(skillsForPublicRole('worker')[0]?.content).toContain('swarm{action:"channel"}')
     expect(alphaProtocol?.text).not.toContain('replying directly to the user')
     expect(alphaProtocol?.text).toMatch(/unseen|not delivered/i)
     expect(alphaProtocol?.text).not.toContain('alpha')
@@ -231,16 +235,30 @@ describe('assembleSystemPrompt', () => {
     expect(dshCoordinator.fullText).toContain('[done]')
     expect(dshCoordinator.fullText).toContain('mentions')
     expect(dshCoordinator.fullText).toContain('@coordinator')
-    expect(dshCoordinator.fullText).toContain('## Swarm Monitor (Active Mode)')
-    expect(dshCoordinator.fullText).toContain('## Swarm Channels')
+    expect(dshCoordinator.fullText).toContain('swarm-ops')
     expect(dshCoordinator.fullText).not.toContain('Showing the Board')
     expect(dshCoordinator.fullText).not.toContain('open_board')
     expect(dshCoordinator.fullText).not.toContain('Swarm Narrator')
 
+    const dshCoordSkill = skillsForPublicRole('coordinator', {
+      monitor: true,
+      narrator: false,
+      channels: true,
+    })[0]?.content
+    expect(dshCoordSkill).toContain('## Swarm Monitor (Active Mode)')
+    expect(dshCoordSkill).toContain('## Swarm Channels')
+    expect(dshCoordSkill).not.toContain('Swarm Narrator')
+
     const fullCapCoordinator = assembleSystemPrompt({
       role: 'coordinator',
       name: 'coordinator',
-      capabilities: { openBoard: true, narrator: true, monitor: true, channels: false },
+      capabilities: {
+        openBoard: true,
+        narrator: true,
+        monitor: true,
+        channels: false,
+        skills: false,
+      },
     })
 
     expect(fullCapCoordinator.fullText).toContain('Showing the Board')
@@ -286,12 +304,13 @@ describe('assembleSystemPrompt', () => {
       })
 
       expect(fullText).toContain('set_goal')
-      expect(fullText).toContain('create_thread')
+      expect(fullText).toContain('swarm_thread')
+      expect(fullText).toContain('swarm_task')
       expect(fullText).toContain('review_policy')
       expect(fullText).toContain('independent')
       expect(fullText).toContain('assign_reviewer')
       expect(fullText).toContain('reviewer_id')
-      expect(fullText.indexOf('create_thread')).toBeLessThan(fullText.indexOf('action:"add"'))
+      expect(fullText.indexOf('swarm_thread')).toBeLessThan(fullText.indexOf('action:"add"'))
       expect(fullText).toMatch(/omit `brief` after `add`/i)
       expect(fullText).toMatch(/verifier[\s\S]{0,60}no review authority/i)
       expect(fullText).toMatch(/read-only[\s\S]{0,120}browser/i)
@@ -304,7 +323,15 @@ describe('assembleSystemPrompt', () => {
   it.each(['coordinator', 'worker'] as const)(
     'preserves %s fork turn boundaries, workspace rules, and quota recovery',
     (role) => {
-      const { fullText } = assembleSystemPrompt({ role, name: role })
+      const eager = assembleSystemPrompt({ role, name: role }).fullText
+      const expectedSkill = role === 'coordinator' ? 'swarm-ops' : 'swarm-worker-ops'
+      expect(eager).toContain(expectedSkill)
+
+      const { fullText } = assembleSystemPrompt({
+        role,
+        name: role,
+        capabilities: { skills: false },
+      })
 
       expect(fullText).toMatch(/waiting[\s\S]{0,60}@name/i)
       expect(fullText).toMatch(/cold[\s\S]{0,100}`fork`/i)
@@ -318,7 +345,7 @@ describe('assembleSystemPrompt', () => {
       expect(fullText).toMatch(/`share`/)
       expect(fullText).toMatch(/`branch`/)
       expect(fullText).toMatch(/`inherit`/)
-      expect(fullText).toMatch(/integrate[\s\S]{0,80}verify[\s\S]{0,80}kill/i)
+      expect(fullText).toMatch(/integrate[\s\S]{0,80}(?:verify[\s\S]{0,80})?`?kill`?/i)
       expect(fullText).not.toMatch(/kill idle workers|kill all helpers/i)
     },
   )
@@ -419,10 +446,12 @@ describe('assembleSystemPrompt', () => {
     expect(narrator.sections[1]?.text).toContain('@narrator')
     expect(narrator.sections[1]?.text).toContain('/tmp/swarm/view.json')
 
-    const jsonMatch = protocolText.match(/```json\n([\s\S]*?)\n```/)
+    expect(protocolText).toContain('swarm-narrator-schema')
+    const narratorSkillText = skillsForPublicRole('narrator')[0]?.content ?? ''
+    const jsonMatch = narratorSkillText.match(/```json\n([\s\S]*?)\n```/)
     expect(jsonMatch).not.toBeNull()
-    expect(protocolText).toContain('owners')
-    expect(protocolText).toContain('suggested_prompt')
+    expect(narratorSkillText).toContain('owners')
+    expect(narratorSkillText).toContain('suggested_prompt')
     const parsedExample = SwarmOverviewViewSchema.parse(JSON.parse(jsonMatch![1]!))
     expect(parsedExample.version).toBe(1)
     expect(parsedExample.threads.length).toBeGreaterThan(0)
@@ -762,9 +791,9 @@ describe('assembleSystemPrompt', () => {
       const coord = assembleSystemPrompt({ role: 'coordinator', name: 'coordinator', variant })
       expect(coord.fullText, variant).toContain('suggest_prompt')
       expect(coord.fullText, variant).toMatch(
-        /swarm_wait[\s\S]{0,160}post_message[\s\S]{0,160}suggest_prompt/i,
+        /suggest_prompt[\s\S]{0,160}swarm_wait[\s\S]{0,40}\[done\]/i,
       )
-      expect(coord.fullText, variant).toMatch(/never suggest post-completion/i)
+      expect(coord.fullText, variant).toMatch(/never (?:suggest )?post-completion/i)
       expect(coord.fullText, variant).toContain('.pdf')
       expect(coord.fullText, variant).toContain('.md')
       expect(coord.fullText, variant).toContain('.csv')

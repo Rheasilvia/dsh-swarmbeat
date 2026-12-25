@@ -1401,18 +1401,12 @@ describe('host package', () => {
     for (const field of ['thread_id', 'task_id']) {
       expect(swarmTool.parameters).toHaveProperty(
         `properties.${field}.description`,
-        expect.stringMatching(/add.*reference/i),
+        expect.stringMatching(/add.*ref/i),
       )
     }
     expect(swarmTool.parameters).toHaveProperty(
       'properties.action.description',
-      expect.stringMatching(
-        /set_goal.*create_thread.*create.*add.*status.*post_message @name.*never poll status/i,
-      ),
-    )
-    expect(swarmTool.parameters).toHaveProperty(
-      'properties.action.description',
-      expect.stringContaining('/swarmit'),
+      expect.stringMatching(/swarm_thread.*swarm_task.*add.*status.*@name.*never poll status/i),
     )
     expect(swarmTool.parameters).toHaveProperty(
       'properties.action.description',
@@ -9106,7 +9100,10 @@ describe('host package', () => {
     } as CommandInvocation)
 
     const swarmTool = rootSession.tools.get('swarm')!
-    expect(swarmTool.parameters).toHaveProperty('properties.action.enum', [...SWARM_ACTION_NAMES])
+    expect(swarmTool.parameters).toHaveProperty(
+      'properties.action.enum',
+      SWARM_ACTION_NAMES.filter((action) => action !== 'task'),
+    )
     expect(swarmTool.parameters).toHaveProperty('properties.op.enum', [...SWARM_CHANNEL_OPS])
     expect(swarmTool.parameters).toHaveProperty('properties.workspace.enum', [
       ...SWARM_WORKSPACE_MODES,
@@ -9128,7 +9125,12 @@ describe('host package', () => {
 
     const alphaId = mock.activations[0]!.childId!
     const alphaHandle = mock.agents.get(alphaId)!
-    expect([...SWARM_TOOL_NAMES].every((tool) => alphaHandle.tools.has(tool))).toBe(true)
+    expect(
+      SWARM_TOOL_NAMES.filter((tool) => tool !== 'swarm_thread').every((tool) =>
+        alphaHandle.tools.has(tool),
+      ),
+    ).toBe(true)
+    expect(alphaHandle.tools.has('swarm_thread')).toBe(false)
 
     await rootSession.tools
       .get('post_message')!
@@ -9501,7 +9503,7 @@ describe('host package', () => {
     const swarmTool = rootSession.tools.get('swarm')!
     expect(swarmTool.parameters).toHaveProperty(
       'properties.action.enum',
-      SWARM_ACTION_NAMES.filter((action) => action !== 'channel'),
+      SWARM_ACTION_NAMES.filter((action) => action !== 'task' && action !== 'channel'),
     )
     expect(swarmTool.description).not.toContain('channel')
     expect(swarmTool.parameters).not.toHaveProperty('properties.channels')
@@ -9554,6 +9556,7 @@ describe('host package', () => {
         'properties.action.enum',
         SWARM_ACTION_NAMES.filter(
           (action) =>
+            action !== 'task' &&
             action !== 'channel' &&
             (handle === rootSession ||
               !['interrupt', 'resume', 'title', 'monitor', 'retire'].includes(action)),
@@ -10668,7 +10671,7 @@ describe('host package', () => {
     expect(existsSync(join(dirA, 'sess-scope-b'))).toBe(false)
     expect(sessionB.tools.get('swarm')!.parameters).toHaveProperty(
       'properties.action.enum',
-      SWARM_ACTION_NAMES.filter((action) => action !== 'channel'),
+      SWARM_ACTION_NAMES.filter((action) => action !== 'task' && action !== 'channel'),
     )
     const execB = {
       agent: sessionB.agent,
@@ -11981,14 +11984,22 @@ describe('host package', () => {
 
     const locked = await setupFinishLifecycleHarness({ unlockCoordinator: false })
     expect(locked.orch.board.coordinator()?.boardToolsUnlocked).toBe(false)
-    expect(locked.surface()).toEqual({ tools: ['swarm'], restrictions: 1, protocol: true })
+    expect(locked.surface()).toEqual({
+      tools: ['swarm', 'swarm_task', 'swarm_thread'],
+      restrictions: 1,
+      protocol: true,
+    })
     locked.orch.board.setFinished(true)
     await locked.orch.adapter.onSwarmFinished?.()
     expect(locked.surface()).toEqual(locked.closedSurface)
     await locked.orch.reopen()
     expect(locked.orch.board.finished).toBe(false)
     expect(locked.orch.board.coordinator()?.boardToolsUnlocked).toBe(false)
-    expect(locked.surface()).toEqual({ tools: ['swarm'], restrictions: 1, protocol: true })
+    expect(locked.surface()).toEqual({
+      tools: ['swarm', 'swarm_task', 'swarm_thread'],
+      restrictions: 1,
+      protocol: true,
+    })
   })
 
   it('attempts stopping all remaining members when the first member stop fails', async () => {
@@ -12337,6 +12348,8 @@ describe('host package', () => {
       'read_board',
       'stage_artifact',
       'swarm',
+      'swarm_task',
+      'swarm_thread',
       'swarm_wait',
     ]
     const execA = makeExec(rootA)

@@ -62,12 +62,12 @@ interface TaskOutcome {
   readonly duplicate?: boolean
 }
 
-async function captureRoleSwarmTool(spec: {
+async function captureRoleTools(spec: {
   readonly name: string
   readonly role: SwarmMemberRole
   readonly duty?: SwarmMemberDuty
   readonly publicRole?: SwarmPublicRole
-}): Promise<ToolDefinition> {
+}): Promise<ReadonlyMap<string, ToolDefinition>> {
   const tools = new Map<string, ToolDefinition>()
   const fakeAgent = {
     id: `agent-${spec.name}`,
@@ -119,9 +119,8 @@ async function captureRoleSwarmTool(spec: {
       workspace: null,
     })
   }
-  const swarmTool = tools.get('swarm')
-  if (swarmTool === undefined) throw new Error(`missing swarm tool for ${spec.name}`)
-  return swarmTool
+  if (!tools.has('swarm')) throw new Error(`missing swarm tool for ${spec.name}`)
+  return tools
 }
 
 async function callTask(
@@ -612,29 +611,46 @@ describe('Ticket 01 bounded task read model and flat args', () => {
         }),
       ).rejects.toThrow(/revision conflict/)
 
-      const coordTool = await captureRoleSwarmTool({ name: 'coordinator', role: 'coordinator' })
-      const workerTool = await captureRoleSwarmTool({ name: 'alpha', role: 'worker' })
-      const verifierTool = await captureRoleSwarmTool({
+      const coordTools = await captureRoleTools({ name: 'coordinator', role: 'coordinator' })
+      const workerTools = await captureRoleTools({ name: 'alpha', role: 'worker' })
+      const verifierTools = await captureRoleTools({
         name: 'checker',
         role: 'worker',
         duty: 'verifier',
         publicRole: 'verifier',
       })
-      const monitorTool = await captureRoleSwarmTool({ name: 'watcher', role: 'monitor' })
-      const narratorTool = await captureRoleSwarmTool({ name: 'scribe', role: 'narrator' })
-      const taskOpEnum = (tool: ToolDefinition) => {
+      const monitorTools = await captureRoleTools({ name: 'watcher', role: 'monitor' })
+      const narratorTools = await captureRoleTools({ name: 'scribe', role: 'narrator' })
+      const actionEnum = (tool: ToolDefinition | undefined) => {
+        if (!tool) return undefined
         const params = tool.parameters as {
-          properties?: { task_op?: { enum?: readonly string[] } }
-          task_op?: { enum?: readonly string[] }
+          properties?: { action?: { enum?: readonly string[] } }
+          action?: { enum?: readonly string[] }
         }
-        return params.properties?.task_op?.enum ?? params.task_op?.enum
+        return params.properties?.action?.enum ?? params.action?.enum
       }
-      expect(taskOpEnum(coordTool)).toContain('create')
-      expect(taskOpEnum(coordTool)).not.toContain('verdict')
-      expect(taskOpEnum(workerTool)).toEqual(['list', 'get', 'update', 'submit'])
-      expect(taskOpEnum(verifierTool)).toEqual(['list', 'get', 'verdict'])
-      expect(taskOpEnum(monitorTool)).toEqual(['list', 'get'])
-      expect(taskOpEnum(narratorTool)).toEqual(['list', 'get'])
+      expect(actionEnum(coordTools.get('swarm'))).not.toContain('task')
+      expect(actionEnum(coordTools.get('swarm_thread'))).toEqual([
+        'set_goal',
+        'create',
+        'update',
+        'list',
+      ])
+      expect(actionEnum(coordTools.get('swarm_task'))).toEqual([
+        'list',
+        'get',
+        'create',
+        'assign',
+        'assign_reviewer',
+        'update',
+        'move',
+        'reopen',
+      ])
+      expect(workerTools.get('swarm_thread')).toBeUndefined()
+      expect(actionEnum(workerTools.get('swarm_task'))).toEqual(['list', 'get', 'update', 'submit'])
+      expect(actionEnum(verifierTools.get('swarm_task'))).toEqual(['list', 'get', 'verdict'])
+      expect(monitorTools.get('swarm_task')).toBeUndefined()
+      expect(actionEnum(narratorTools.get('swarm_task'))).toEqual(['list', 'get'])
     } finally {
       swarm.close()
     }

@@ -15,11 +15,17 @@ import {
   type SwarmHttpRouteOptions,
   type SwarmLookupProvider,
 } from './http-api.ts'
+import {
+  buildSwarmToolsForMember,
+  type BuildSwarmToolsOptions,
+  type MemberToolSet,
+} from './plugins/tool-definitions.ts'
 import { HostIoService } from './io-service.ts'
 import { AgySwarmService } from './service.ts'
 
 export {
   AgySwarmService,
+  buildSwarmToolsForMember,
   DshAgentAdapter,
   HostIoService,
   readSwarmPluginConfig,
@@ -27,8 +33,10 @@ export {
   resolveSwarmRootDir,
 }
 export type {
+  BuildSwarmToolsOptions,
   DshAdapterRuntime,
   DshAgentAdapterOptions,
+  MemberToolSet,
   SwarmHttpRouteOptions,
   SwarmLookupProvider,
   SwarmPluginConfig,

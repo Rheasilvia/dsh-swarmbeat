@@ -4,7 +4,9 @@ import {
   getPublicRoleCapabilities,
   resolvePublicRole,
   REVIEW_POLICIES,
+  SWARM_THREAD_OPS,
   TASK_STATES,
+  TaskEvidenceRefSchema,
   TaskWaitingSchema,
   VERDICT_DECISIONS,
   type SwarmMemberRecord,
@@ -27,8 +29,8 @@ const stateOpt = z.enum(TASK_STATES).optional()
 const policyOpt = z.enum(REVIEW_POLICIES).optional()
 const revField = { expected_revision: min1.optional() }
 
-export const SwarmTaskArgsSchema = z.object({
-  task_op: s,
+const TASK_FLAT_FIELDS = {
+  id: sOpt,
   owner: sOpt,
   reviewer_id: sOpt,
   task_id: sOpt,
@@ -36,12 +38,30 @@ export const SwarmTaskArgsSchema = z.object({
   submission_id: sOpt,
   decision: z.enum(VERDICT_DECISIONS).optional(),
   title: sOpt,
+  goal: sOpt,
+  line: sOpt,
   acceptance: sOpt,
   review_policy: policyOpt,
   state: stateOpt,
+  brief: sOpt,
+  request_id: sOpt,
+  summary: sOpt,
+  assignment_version: min1.optional(),
+  reason: sOpt,
+  seq: min1.optional(),
+  evidence: z.array(TaskEvidenceRefSchema).optional(),
   ...revField,
   payload: sOpt,
+}
+
+export const SwarmTaskArgsSchema = z.object({
+  task_op: s,
+  ...TASK_FLAT_FIELDS,
 })
+
+export const SwarmThreadToolArgsSchema = z.object({ action: z.enum(SWARM_THREAD_OPS) }).loose()
+
+export const SwarmTaskToolArgsSchema = z.object({ action: s }).loose()
 
 const optTitle = titleStr.optional()
 const optId = idStr.optional()
@@ -100,6 +120,7 @@ function mergeTaskPayload(raw: string | undefined, input: SwarmTaskArgs): Record
     delete base[alias]
   }
   for (const key of [
+    'id',
     'task_id',
     'thread_id',
     'submission_id',
@@ -107,18 +128,33 @@ function mergeTaskPayload(raw: string | undefined, input: SwarmTaskArgs): Record
     'owner',
     'reviewer_id',
     'title',
+    'goal',
+    'line',
     'acceptance',
     'review_policy',
     'state',
+    'brief',
+    'request_id',
+    'summary',
+    'assignment_version',
+    'reason',
+    'seq',
+    'evidence',
     'expected_revision',
   ] as const) {
     const top = input[key]
     if (top === undefined) continue
     const inPayload = base[key]
-    if (inPayload !== undefined && inPayload !== top) {
+    if (inPayload !== undefined && JSON.stringify(inPayload) !== JSON.stringify(top)) {
       throw new Error(`conflicting ${key}`)
     }
     base[key] = top
+  }
+  if (op === 'set_goal' && base['line'] === undefined && typeof base['goal'] === 'string') {
+    base['line'] = base['goal']
+  }
+  if (op === 'create' && base['id'] === undefined && typeof base['task_id'] === 'string') {
+    base['id'] = base['task_id']
   }
   return base
 }

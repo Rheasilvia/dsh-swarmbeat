@@ -343,8 +343,10 @@ export async function dispatchToolCommand(
   const closing = ctx.lifecycle.isClosingOrFinished()
   assertSwarmToolAllowedWhenFinished(ctx.board, member, toolName, rawArgs, closing)
   if (member.manual_pause) throw new Error('Manually paused member cannot execute swarm tools.')
+  const isPlanningTool =
+    toolName === 'swarm' || toolName === 'swarm_thread' || toolName === 'swarm_task'
   if (
-    toolName !== 'swarm' &&
+    !isPlanningTool &&
     getRoleCapabilities(member).requiresBoardToolUnlock &&
     !member.boardToolsUnlocked
   ) {

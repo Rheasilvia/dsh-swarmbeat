@@ -270,5 +270,7 @@ export function assertSwarmToolAllowedWhenFinished(
   const action = rawArgs['action']
   if (toolName === 'read_board' || toolName === 'swarm_wait') return
   if (toolName === 'swarm' && (action === 'status' || action === 'models')) return
+  if (toolName === 'swarm_task' && (action === 'list' || action === 'get')) return
+  if (toolName === 'swarm_thread' && action === 'list') return
   throw new Error('the swarm is finished; reopen it with /swarmit before mutating swarm state')
 }

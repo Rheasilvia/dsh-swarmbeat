@@ -1,0 +1,57 @@
+{
+  "name": "read_board",
+  "description": "Read messages from swarm board.",
+  "parameters": {
+    "since": {
+      "type": "integer",
+      "description": "Read strictly after seq."
+    },
+    "limit": {
+      "type": "integer",
+      "description": "Max posts."
+    },
+    "seqs": {
+      "type": "array",
+      "items": { "type": "integer" },
+      "description": "Read exact seqs without advancing cursor."
+    },
+    "member": {
+      "type": "string",
+      "description": "Filter by member."
+    },
+    "direction": {
+      "type": "string",
+      "enum": ["authored", "addressed", "either"],
+      "description": "Member direction."
+    },
+    "kind": {
+      "type": "string",
+      "enum": ["update", "brief", "decision", "review", "blocker", "done", "stall"],
+      "description": "Filter by post kind."
+    },
+    "task_id": {
+      "type": "string",
+      "description": "Filter by task ID."
+    },
+    "thread_id": {
+      "type": "string",
+      "description": "Filter by thread ID."
+    },
+    "query": {
+      "type": "string",
+      "description": "Substring filter."
+    },
+    "include_delivery": {
+      "type": "boolean",
+      "description": "Include delivery receipts."
+    },
+    "channel": {
+      "type": "string",
+      "description": "Filter by channel."
+    },
+    "status": {
+      "type": "boolean",
+      "description": "Return status snapshot."
+    }
+  }
+}

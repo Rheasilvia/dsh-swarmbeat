@@ -127,6 +127,8 @@ export const EXTENDED_LOCALE_ENTRIES = [
   ['chat.commandHint', '输入 /swarmit [目标] 开始分工。', 'Send /swarmit [goal] to start work.'],
   ['chat.commandFailed', 'Swarm 启动失败', 'Swarm launch failed'],
   ['chat.tool.swarm', 'Swarm 管理', 'Swarm control'],
+  ['chat.tool.swarmThread', '目标与线程', 'Swarm thread'],
+  ['chat.tool.swarmTask', '任务跟踪', 'Swarm task'],
   ['chat.tool.postMessage', '消息板发布', 'Board post'],
   ['chat.tool.readBoard', '读取消息板', 'Read board'],
   ['chat.tool.swarmWait', '挂起等待', 'Swarm wait'],

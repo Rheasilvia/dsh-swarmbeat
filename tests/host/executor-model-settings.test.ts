@@ -1022,47 +1022,45 @@ describe('Ticket 05 executor model cascade, catalog API, startup and confinement
       } as unknown as ToolDefinition),
     ).toThrow(/reserved/)
 
-    await exec(lead, {
-      action: 'task',
-      task_op: 'create_thread',
-      payload: JSON.stringify({ id: 'th-conf', title: 'Conf' }),
+    const execTool = (handle: FakeAgentHandle, toolName: string, input: Record<string, unknown>) =>
+      handle.tools.get(toolName)!.execute(input, {
+        agent: handle.agent,
+        signal,
+        concludeTurn: () => undefined,
+      } as unknown as ToolRunContext)
+
+    await execTool(lead, 'swarm_thread', {
+      action: 'create',
+      id: 'th-conf',
+      title: 'Conf',
     })
-    await exec(lead, {
-      action: 'task',
-      task_op: 'create',
-      payload: JSON.stringify({
-        id: 't-conf',
-        thread_id: 'th-conf',
-        title: 'Review',
-        owner: 'fresh-helper',
-        reviewer_id: 'qa-verifier',
-        acceptance: 'check',
-        review_policy: 'independent',
-      }),
+    await execTool(lead, 'swarm_task', {
+      action: 'create',
+      task_id: 't-conf',
+      thread_id: 'th-conf',
+      title: 'Review',
+      owner: 'fresh-helper',
+      reviewer_id: 'qa-verifier',
+      acceptance: 'check',
+      review_policy: 'independent',
     })
     const helperAgent = mock.agents.get(helperCreate.sessionId)!
-    const subRes = (await exec(helperAgent, {
-      action: 'task',
-      task_op: 'submit',
-      payload: JSON.stringify({
-        task_id: 't-conf',
-        expected_revision: 1,
-        summary: 'done',
-        evidence: [{ seq: verifierBoard.head, label: 'echo ok' }],
-      }),
+    const subRes = (await execTool(helperAgent, 'swarm_task', {
+      action: 'submit',
+      task_id: 't-conf',
+      expected_revision: 1,
+      summary: 'done',
+      evidence: [{ seq: verifierBoard.head, label: 'echo ok' }],
     })) as { readonly submission?: { readonly id: string } }
     await expect(
-      exec(verifierAgent, {
-        action: 'task',
-        task_op: 'verdict',
+      execTool(verifierAgent, 'swarm_task', {
+        action: 'verdict',
+        task_id: 't-conf',
         submission_id: subRes.submission!.id,
         decision: 'accepted',
-        payload: JSON.stringify({
-          task_id: 't-conf',
-          expected_revision: 2,
-          assignment_version: 1,
-          reason: 'ok',
-        }),
+        expected_revision: 2,
+        assignment_version: 1,
+        reason: 'ok',
       }),
     ).rejects.toThrow(/verifier confinement unverified/)
   })

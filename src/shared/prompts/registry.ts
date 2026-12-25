@@ -1,5 +1,3 @@
-import coordinatorMonitorCapability from './capabilities/coordinator-monitor.md'
-import coordinatorNarratorCapability from './capabilities/coordinator-narrator.md'
 import coordinatorOpenBoardCapability from './capabilities/coordinator-open-board.md'
 import channelsObserverCapability from './capabilities/channels-observer.md'
 import channelsCapability from './capabilities/channels.md'
@@ -14,25 +12,20 @@ import monitorCoreRole from './roles/monitor-core.md'
 import narratorCoreRole from './roles/narrator-core.md'
 import verifierCoreRole from './roles/verifier-core.md'
 import workerStageRole from './roles/worker-stage.md'
+import workerCoreCoordinationRole from './roles/worker-core-coordination.md'
 import workerCoreSizingRole from './roles/worker-core-sizing.md'
 import workerCoreRole from './roles/worker-core.md'
-import workerHelpersCoordinationRole from './roles/worker-helpers-coordination.md'
-import workerHelpersRole from './roles/worker-helpers.md'
 import memberRuntimeTemplate from './runtime/member.md'
 import narratorRuntimeTemplate from './runtime/narrator.md'
 import workerChannelsRuntimeTemplate from './runtime/worker-channels.md'
 import workspaceRuntimeTemplate from './runtime/workspace.md'
 import addressingShared from './shared/addressing.md'
 import boardToolsShared from './shared/board-tools.md'
-import workspacesAndQuotaCoordinationShared from './shared/workspaces-and-quota-coordination.md'
-import workspacesAndQuotaShared from './shared/workspaces-and-quota.md'
 
 export const PROMPT_FRAGMENTS = {
   shared: {
     boardTools: boardToolsShared,
     addressing: addressingShared,
-    workspacesAndQuota: workspacesAndQuotaShared,
-    workspacesAndQuotaCoordination: workspacesAndQuotaCoordinationShared,
   },
   roles: {
     coordinatorCore: coordinatorCoreRole,
@@ -42,9 +35,8 @@ export const PROMPT_FRAGMENTS = {
     coordinatorLifecycle: coordinatorLifecycleRole,
     coordinatorLifecycleSizing: coordinatorLifecycleSizingRole,
     workerCore: workerCoreRole,
+    workerCoreCoordination: workerCoreCoordinationRole,
     workerCoreSizing: workerCoreSizingRole,
-    workerHelpers: workerHelpersRole,
-    workerHelpersCoordination: workerHelpersCoordinationRole,
     monitorCore: monitorCoreRole,
     narratorCore: narratorCoreRole,
     verifierCore: verifierCoreRole,
@@ -54,8 +46,6 @@ export const PROMPT_FRAGMENTS = {
   capabilities: {
     channels: channelsCapability,
     channelsObserver: channelsObserverCapability,
-    coordinatorMonitor: coordinatorMonitorCapability,
-    coordinatorNarrator: coordinatorNarratorCapability,
     coordinatorOpenBoard: coordinatorOpenBoardCapability,
   },
   runtime: {

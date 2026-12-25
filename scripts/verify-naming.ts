@@ -54,7 +54,9 @@ function collectTargetFiles(rootDir: string, currentDir: string, out: string[]):
       entry.name.endsWith('.ts') ||
       entry.name.endsWith('.tsx') ||
       entry.name.endsWith('.css') ||
-      (relPosix.startsWith('src/shared/prompts/') && entry.name.endsWith('.md'))
+      (relPosix.startsWith('src/shared/prompts/') && entry.name.endsWith('.md')) ||
+      (relPosix.startsWith('src/shared/skills/') && entry.name.endsWith('.md')) ||
+      (relPosix.startsWith('src/shared/tool-schemas/') && entry.name.endsWith('.json'))
     ) {
       out.push(fullPath)
     }
@@ -123,7 +125,10 @@ function checkFilenameCase(fullPath: string, relPosix: string): NamingViolation 
     }
   }
 
-  if (suffix === '.css' || suffix === '.md') {
+  if (suffix === '.css' || suffix === '.md' || suffix === '.json') {
+    if (suffix === '.md' && relPosix.startsWith('src/shared/skills/') && fileName === 'SKILL.md') {
+      return null
+    }
     return KEBAB_CASE.test(stem)
       ? null
       : {

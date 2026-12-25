@@ -79,6 +79,21 @@ export interface DshProfileContextService {
   readonly dir?: string
 }
 
+export interface DshSkillRegistration {
+  readonly name: string
+  readonly description: string
+  readonly content: string
+  readonly source?: string
+  readonly invocation?: {
+    readonly modelInvocable: boolean
+    readonly userInvocable: boolean
+  }
+}
+
+export interface DshSkillsService {
+  readonly register?: (skill: DshSkillRegistration) => () => void
+}
+
 export interface DshOptionalServiceMap {
   readonly agents: NonNullable<Context['agents']>
   readonly subagents: NonNullable<Context['subagents']>
@@ -94,6 +109,7 @@ export interface DshOptionalServiceMap {
   readonly systemPrompt: DshSystemPromptService
   readonly jobs: DshJobsService
   readonly profileContext: DshProfileContextService
+  readonly skills: DshSkillsService
   readonly tools: unknown
 }
 

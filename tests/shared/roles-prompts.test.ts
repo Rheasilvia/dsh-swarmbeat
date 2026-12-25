@@ -48,10 +48,10 @@ describe('Ticket 13 15-combo system prompts and Verifier alignment', () => {
           )
           expect(protocol, key).toMatch(/reviewer[\s\S]{0,40}submission ID/i)
           expect(protocol, key).toMatch(/artifact_id.*revision/i)
-          expect(protocol, key).not.toContain('task_op:"verdict"')
+          expect(protocol, key).not.toContain('action:"verdict"')
         }
         if (identity.publicRole === 'monitor' || identity.publicRole === 'narrator') {
-          expect(protocol, key).not.toMatch(/task_op:"(?:submit|verdict|assign_reviewer)"/)
+          expect(protocol, key).not.toMatch(/action:"(?:submit|verdict|assign_reviewer)"/)
         }
         if (identity.publicRole === 'verifier') {
           expect(protocol, key).toMatch(/disprove.*counterexamples?.*affected callers/i)
@@ -66,7 +66,7 @@ describe('Ticket 13 15-combo system prompts and Verifier alignment', () => {
             /unowned[\s\S]{0,40}@coordinator|@coordinator[\s\S]{0,40}unowned/i,
           )
           expect(protocol, key).toMatch(/never while confinement is unverified/i)
-          expect(protocol, key).not.toContain('task_op:"submit"')
+          expect(protocol, key).not.toContain('action:"submit"')
           expect(protocol, key).toMatch(/in memory/i)
           expect(protocol, key).toMatch(/browser/i)
           expect(first.publicRole, key).toBe('verifier')
@@ -74,7 +74,7 @@ describe('Ticket 13 15-combo system prompts and Verifier alignment', () => {
           expect(first.sections[0]?.text, key).not.toContain('# You are a swarm worker')
           expect(first.sections[0]?.text, key).not.toContain('stage_artifact')
           expect(first.sections[0]?.text, key).not.toContain('spawn helpers')
-          expect(first.sections[0]?.text, key).toContain('task_op:"verdict"')
+          expect(first.sections[0]?.text, key).toContain('swarm_task{action:"verdict"')
           expect(first.sections[0]?.text, key).toContain('submission_id')
           expect(first.sections[0]?.text, key).toContain('decision')
           expect(first.sections[0]?.text, key).not.toContain('api-reviewer')

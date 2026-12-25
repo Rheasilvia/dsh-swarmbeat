@@ -1,0 +1,39 @@
+{
+  "name": "post_message",
+  "description": "Post on board; mention @name, @group, @all, or @#channel.",
+  "variants": {
+    "descriptionWithoutChannels": "Post on board; mention @name, @group, or @all."
+  },
+  "parameters": {
+    "text": {
+      "type": "string",
+      "required": true,
+      "description": "Message text."
+    },
+    "request_id": {
+      "type": "string",
+      "description": "Idempotency key."
+    },
+    "kind": {
+      "type": "string",
+      "enum": ["update", "brief", "decision", "review", "blocker", "done", "stall"],
+      "description": "Post kind."
+    },
+    "task_id": {
+      "type": "string",
+      "description": "Task ID."
+    },
+    "thread_id": {
+      "type": "string",
+      "description": "Thread ID."
+    },
+    "channel": {
+      "type": "string",
+      "description": "Target channel."
+    },
+    "suggest_prompt": {
+      "type": "string",
+      "description": "Unaddressed [done] only: next-step user prompt (<=120 chars)."
+    }
+  }
+}

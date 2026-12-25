@@ -8,6 +8,7 @@ import {
   isNarratorMember,
   isVerifierMember,
   memberWorkspacesOf,
+  resolvePublicRole,
   type MemberConfinementState,
   type SwarmMemberDuty,
   type SwarmMemberRole,
@@ -15,6 +16,7 @@ import {
   type WorkspaceDescriptor,
 } from '@shared'
 import type { AssembledPromptSection } from '@shared/prompts'
+import { skillsForPublicRole } from '@shared/skills'
 import { SwarmAddCodedError } from '@host/swarm'
 import { isSamePath } from '@host/platform'
 import {
@@ -91,7 +93,14 @@ export class DshAgentComposer {
     if (this.#init) return
     const tools = this.#coordTools()
     try {
-      this.#cDisposers.push(rootAgent.ctx.tools.register(tools.swarm))
+      this.#cDisposers.push(
+        rootAgent.ctx.tools.register(tools.swarm),
+        ...(tools.swarm_thread !== undefined
+          ? [rootAgent.ctx.tools.register(tools.swarm_thread)]
+          : []),
+        ...(tools.swarm_task !== undefined ? [rootAgent.ctx.tools.register(tools.swarm_task)] : []),
+        ...this.#regSkills(rootAgent, 'coordinator'),
+      )
       this.applyCoordinatorRestriction(rootAgent)
       this.#regPrompts(rootAgent, spec.baseSystemPrompt, spec.promptSections)
       this.#init = true
@@ -112,16 +121,11 @@ export class DshAgentComposer {
         tools.swarm_wait,
         ...(tools.stage_artifact !== undefined ? [tools.stage_artifact] : []),
       ]) {
-        const dispose = rootAgent.ctx.tools.register(tool)
-        added.push(dispose)
-        this.#cDisposers.push(dispose)
+        added.push(rootAgent.ctx.tools.register(tool))
       }
+      this.#cDisposers.push(...added)
       this.#unlocked = true
     } catch (error) {
-      for (const dispose of added) {
-        const idx = this.#cDisposers.indexOf(dispose)
-        if (idx >= 0) this.#cDisposers.splice(idx, 1)
-      }
       drainDisposers(added)
       throw error
     }
@@ -188,7 +192,7 @@ export class DshAgentComposer {
       channels: this.#chOn(),
       role: spec.role,
       ...(spec.duty !== undefined ? { duty: spec.duty } : {}),
-      ...(spec.publicRole !== undefined ? { publicRole: spec.publicRole } : {}),
+      ...(spec.publicRole !== undefined ? { public_role: spec.publicRole } : {}),
     })
     const capabilities = getRoleCapabilities(memberRef)
     const narrator = isNarratorMember(memberRef)
@@ -215,12 +219,14 @@ export class DshAgentComposer {
     registry.registerMemberDisposer(
       spec.memberName,
       agent.ctx.tools.register(tools.swarm),
+      ...(tools.swarm_task !== undefined ? [agent.ctx.tools.register(tools.swarm_task)] : []),
       ...(capabilities.canPostMessage ? [agent.ctx.tools.register(tools.post_message)] : []),
       agent.ctx.tools.register(tools.read_board),
       agent.ctx.tools.register(tools.swarm_wait),
       ...(capabilities.canStageArtifact && tools.stage_artifact !== undefined
         ? [agent.ctx.tools.register(tools.stage_artifact)]
         : []),
+      ...this.#regSkills(agent, resolvePublicRole(memberRef)),
       ...restrictBuiltinTools(agent, () => this.#conf.size > 0, extraDenied, verifier),
     )
 
@@ -283,6 +289,15 @@ export class DshAgentComposer {
       agent,
       spec.memberName,
       spec.initialTurnViaSubagent ? { initialTurnViaSubagent: true } : undefined,
+    )
+  }
+
+  #regSkills(agent: Agent, publicRole: SwarmPublicRole): Array<() => void> {
+    const skillsSvc = lookupOptionalService(agent.ctx, 'skills')
+    if (typeof skillsSvc?.register !== 'function') return []
+    const register = skillsSvc.register.bind(skillsSvc)
+    return skillsForPublicRole(publicRole, { channels: this.#chOn() }).map((skill) =>
+      register(skill),
     )
   }
 

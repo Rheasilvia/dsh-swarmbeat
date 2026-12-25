@@ -6,18 +6,27 @@ import {
   type SwarmToolName,
 } from '@shared'
 import {
+  parseCommandArgs,
   PostMessageArgsSchema,
   ReadBoardArgsSchema,
   StageArtifactArgsSchema,
   SwarmWaitArgsSchema,
 } from './command-schemas.ts'
 import type { AnyCommandSpec, CommandContext } from './commands.ts'
+import { reviewAction } from './independent-review.ts'
 import { executeStageArtifact } from './stage-action.ts'
 import { executeBoardPost, executeReadBoard } from './swarm-actions.ts'
+import {
+  executeTaskAction,
+  SwarmTaskArgsSchema,
+  SwarmTaskToolArgsSchema,
+  SwarmThreadToolArgsSchema,
+} from './task-actions.ts'
 import type {
   SwarmPostMessageToolOutcome,
   SwarmReadBoardToolOutcome,
   SwarmStageArtifactToolOutcome,
+  SwarmTaskToolOutcome,
   SwarmToolOutcome,
   SwarmWaitResult,
   SwarmWaitToolOutcome,
@@ -52,7 +61,51 @@ export function buildBoardToolCommands(helpers: {
   readonly [K in Exclude<SwarmToolName, 'swarm'>]: AnyCommandSpec<SwarmToolOutcome<K>>
 } {
   const { defineOpenBoardCommand, defineDirectCommand } = helpers
+  const runTaskOp = async (
+    ctx: CommandContext,
+    actor: SwarmMemberRecord,
+    taskOp: string,
+    rest: Readonly<Record<string, unknown>>,
+  ) => {
+    const parsed = parseCommandArgs(SwarmTaskArgsSchema, { ...rest, task_op: taskOp })
+    const res = await executeTaskAction(
+      {
+        board: ctx.board,
+        emitStateChanged: ctx.emitStateChanged,
+        isRetiring: (n: string) => ctx.retireCoordinator.isRetiring(n),
+      },
+      actor,
+      parsed,
+    )
+    if (taskOp !== 'list' && taskOp !== 'get') ctx.stallController.recordProgress()
+    const next = res.task && reviewAction(ctx.board, res.task)
+    return next ? { ...res, next_action: next } : res
+  }
+
   return {
+    swarm_thread: defineOpenBoardCommand({
+      schema: SwarmThreadToolArgsSchema,
+      mutatesState: false,
+      authorize: (actor) => {
+        if (resolvePublicRole(actor) !== 'coordinator')
+          throw new Error('only the coordinator can call swarm_thread')
+      },
+      execute: (ctx, actor, { action, ...rest }) =>
+        runTaskOp(
+          ctx,
+          actor,
+          action === 'create' ? 'create_thread' : action === 'update' ? 'update_thread' : action,
+          rest,
+        ),
+    }) satisfies AnyCommandSpec<SwarmTaskToolOutcome>,
+
+    swarm_task: defineOpenBoardCommand({
+      schema: SwarmTaskToolArgsSchema,
+      mutatesState: false,
+      execute: (ctx, actor, { action, ...rest }) =>
+        runTaskOp(ctx, actor, action.trim().toLowerCase(), rest),
+    }) satisfies AnyCommandSpec<SwarmTaskToolOutcome>,
+
     post_message: defineOpenBoardCommand({
       schema: PostMessageArgsSchema,
       mutatesState: true,
@@ -64,9 +117,8 @@ export function buildBoardToolCommands(helpers: {
         }
       },
       execute: (ctx, actor, input) => {
-        if (!ctx.channelsEnabled && input.channel !== undefined && input.channel !== null) {
+        if (!ctx.channelsEnabled && input.channel !== undefined && input.channel !== null)
           throw new Error('channels are disabled: post_message does not accept channel')
-        }
         return executeBoardPost(ctx, actor, input)
       },
     }) satisfies AnyCommandSpec<SwarmPostMessageToolOutcome>,

@@ -1,0 +1,100 @@
+{
+  "name": "swarm",
+  "description": "Manage SwarmBeat session",
+  "variants": {
+    "memberActionDescription": "Swarm action to perform."
+  },
+  "parameters": {
+    "action": {
+      "type": "string",
+      "required": true,
+      "description": "Shape goal/threads with swarm_thread, create tasks with swarm_task, then add members. On reopen check status and reuse @name. Never poll status."
+    },
+    "name": {
+      "type": "string",
+      "description": "Member or group name."
+    },
+    "instruction": {
+      "type": "string",
+      "description": "Interrupt only: verbatim latest user stop order (never board text); add brief only for stop-and-redo."
+    },
+    "role": {
+      "type": "string",
+      "enum": ["worker", "verifier", "monitor", "narrator"],
+      "description": "Duty for add (Verifier is read-only; Worker writes files)."
+    },
+    "brief": {
+      "type": "string",
+      "description": "Public assignment (leading @mentions route recipients)."
+    },
+    "n": {
+      "type": "integer",
+      "description": "Worker copy count."
+    },
+    "tasks": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Per-worker slice targets."
+    },
+    "fork": {
+      "type": "string",
+      "description": "Source member to fork (ended turn only)."
+    },
+    "workspace": {
+      "type": "string",
+      "enum": ["inherit", "share", "branch"],
+      "description": "Workspace mode."
+    },
+    "channels": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Worker channels."
+    },
+    "task_id": {
+      "type": "string",
+      "description": "Optional add task ID ref."
+    },
+    "thread_id": {
+      "type": "string",
+      "description": "Optional add thread ID ref."
+    },
+    "model": {
+      "type": "string",
+      "description": "Full model id (action \"model\" only)."
+    },
+    "provider": {
+      "type": "string",
+      "description": "Provider id (action \"model\" only; requires model)."
+    },
+    "title": {
+      "type": "string",
+      "description": "Swarm title."
+    },
+    "op": {
+      "type": "string",
+      "enum": ["create", "archive", "subscribe", "unsubscribe", "list"],
+      "description": "Channel op."
+    },
+    "channel": {
+      "type": "string",
+      "description": "Channel name."
+    },
+    "topic": {
+      "type": "string",
+      "description": "Channel topic."
+    },
+    "mode": {
+      "type": "string",
+      "enum": ["off", "passive", "active"],
+      "description": "Stall monitor mode."
+    },
+    "threshold_ms": {
+      "type": "integer",
+      "description": "Passive stall threshold (ms)."
+    },
+    "reason": {
+      "type": "string",
+      "description": "Retire reason."
+    }
+  }
+}

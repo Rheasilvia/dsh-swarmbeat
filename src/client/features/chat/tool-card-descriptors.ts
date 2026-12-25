@@ -35,6 +35,26 @@ const TOOL_CARD_DESCRIPTORS: Readonly<Record<SwarmToolName, ToolCardDescriptor>>
       return action
     },
   },
+  swarm_thread: {
+    titleKey: 'chat.tool.swarmThread',
+    summarizeArgs: (args) => {
+      const action = typeof args['action'] === 'string' ? args['action'] : ''
+      const title = typeof args['title'] === 'string' ? args['title'] : ''
+      const id = typeof args['id'] === 'string' ? args['id'] : ''
+      const target = title.length > 0 ? title : id
+      return target.length > 0 ? `${action} · ${target}` : action
+    },
+  },
+  swarm_task: {
+    titleKey: 'chat.tool.swarmTask',
+    summarizeArgs: (args) => {
+      const action = typeof args['action'] === 'string' ? args['action'] : ''
+      const title = typeof args['title'] === 'string' ? args['title'] : ''
+      const taskId = typeof args['task_id'] === 'string' ? args['task_id'] : ''
+      const target = title.length > 0 ? title : taskId
+      return target.length > 0 ? `${action} · ${target}` : action
+    },
+  },
   post_message: {
     titleKey: 'chat.tool.postMessage',
     summarizeArgs: (args) => {

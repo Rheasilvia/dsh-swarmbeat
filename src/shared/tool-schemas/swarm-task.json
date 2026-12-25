@@ -1,0 +1,87 @@
+{
+  "name": "swarm_task",
+  "description": "Track, assign, submit, and review swarm tasks.",
+  "parameters": {
+    "action": {
+      "type": "string",
+      "required": true,
+      "description": "Task op (get returns task, submission, verdict; list filters history)."
+    },
+    "task_id": {
+      "type": "string",
+      "description": "Task ID."
+    },
+    "thread_id": {
+      "type": "string",
+      "description": "Thread ID or filter."
+    },
+    "owner": {
+      "type": "string",
+      "description": "Worker owner or filter."
+    },
+    "state": {
+      "type": "string",
+      "enum": ["todo", "in_progress", "waiting", "review", "done", "blocked"],
+      "description": "Task state or filter."
+    },
+    "title": {
+      "type": "string",
+      "description": "Task title."
+    },
+    "acceptance": {
+      "type": "string",
+      "description": "Acceptance criteria."
+    },
+    "review_policy": {
+      "type": "string",
+      "enum": ["ordinary", "independent"],
+      "description": "Set independent for Verifier review."
+    },
+    "reviewer_id": {
+      "type": "string",
+      "description": "Separate Verifier reviewer."
+    },
+    "brief": {
+      "type": "string",
+      "description": "Optional assign brief (omit after add)."
+    },
+    "expected_revision": {
+      "type": "integer",
+      "description": "Expected revision."
+    },
+    "summary": {
+      "type": "string",
+      "description": "Submission summary."
+    },
+    "evidence": {
+      "type": "array",
+      "description": "Submitted/verified Stage artifacts or board seq refs.",
+      "items": {
+        "type": "object",
+        "additionalProperties": true,
+        "properties": {
+          "artifact_id": { "type": "string" },
+          "revision": { "type": "integer" },
+          "seq": { "type": "integer" }
+        }
+      }
+    },
+    "submission_id": {
+      "type": "string",
+      "description": "Active submission ID."
+    },
+    "decision": {
+      "type": "string",
+      "enum": ["accepted", "returned"],
+      "description": "Verdict decision."
+    },
+    "assignment_version": {
+      "type": "integer",
+      "description": "Reviewer assignment_version from get."
+    },
+    "reason": {
+      "type": "string",
+      "description": "Verdict rationale."
+    }
+  }
+}

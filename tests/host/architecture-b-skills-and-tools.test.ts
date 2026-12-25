@@ -1,0 +1,465 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import {
+  REVIEW_POLICIES,
+  SWARM_ADDABLE_ROLES,
+  SWARM_CHANNEL_OPS,
+  SWARM_MONITOR_MODES,
+  SWARM_POST_KINDS,
+  SWARM_THREAD_OPS,
+  SWARM_TOOL_NAMES,
+  SWARM_WORKSPACE_MODES,
+  SwarmOverviewViewSchema,
+  TASK_STATES,
+  VERDICT_DECISIONS,
+  type SwarmMemberDuty,
+  type SwarmMemberRole,
+  type SwarmPublicRole,
+} from '@shared'
+import { assembleSystemPrompt } from '@shared/prompts'
+import { skillsForPublicRole } from '@shared/skills'
+import { TOOL_JSON_SCHEMAS } from '@shared/tool-schemas'
+import { buildSwarmToolsForMember } from '@host'
+import { DshAgentComposer, DshSessionRegistry } from '@host/adapter'
+import { SwarmOrchestrator } from '@host/swarm'
+import { ScriptedSwarmAdapter } from './swarm/scripted/adapter.ts'
+
+interface SkillDefLike {
+  readonly name: string
+  readonly description: string
+  readonly content: string
+  readonly invocation: {
+    readonly modelInvocable: boolean
+    readonly userInvocable: boolean
+  }
+}
+
+function propsOf(tool: { readonly parameters: unknown }): Record<string, { enum?: string[] }> {
+  return (tool.parameters as { properties: Record<string, { enum?: string[] }> }).properties
+}
+
+describe('Architecture B tools, scoped DSH skills, and full-stack eager context budgets', () => {
+  const tempDirs: string[] = []
+
+  afterEach(() => {
+    for (const dir of tempDirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('exposes capped 7-tool SWARM_TOOL_NAMES with role-pruned swarm_thread and swarm_task schemas', () => {
+    expect(SWARM_TOOL_NAMES).toEqual([
+      'swarm',
+      'swarm_thread',
+      'swarm_task',
+      'post_message',
+      'read_board',
+      'swarm_wait',
+      'stage_artifact',
+    ])
+
+    const noopExec = (async () => ({ ok: true })) as unknown as SwarmOrchestrator['executeTool']
+
+    const coordTools = buildSwarmToolsForMember(noopExec, 'coordinator', {
+      role: 'coordinator',
+      channels: true,
+    })
+    expect(Object.keys(coordTools).sort()).toEqual([...SWARM_TOOL_NAMES].sort())
+    const coordSwarmProps = propsOf(coordTools.swarm)
+    expect(coordSwarmProps['action']?.enum).not.toContain('task')
+    expect(coordSwarmProps['task_op']).toBeUndefined()
+    const threadProps = propsOf(coordTools.swarm_thread!)
+    expect(threadProps['action']?.enum).toEqual(['set_goal', 'create', 'update', 'list'])
+    const coordTaskProps = propsOf(coordTools.swarm_task!)
+    expect(coordTaskProps['action']?.enum).toEqual([
+      'list',
+      'get',
+      'create',
+      'assign',
+      'assign_reviewer',
+      'update',
+      'move',
+      'reopen',
+    ])
+
+    const workerTools = buildSwarmToolsForMember(noopExec, 'api-owner', {
+      role: 'worker',
+      channels: true,
+    })
+    expect(workerTools.swarm_thread).toBeUndefined()
+    expect(workerTools.stage_artifact).toBeDefined()
+    const workerTaskProps = propsOf(workerTools.swarm_task!)
+    expect(workerTaskProps['action']?.enum).toEqual(['list', 'get', 'update', 'submit'])
+    expect(workerTaskProps['evidence']).toBeDefined()
+    expect(workerTaskProps['decision']).toBeUndefined()
+    expect(workerTaskProps['reviewer_id']).toBeUndefined()
+
+    const verifierTools = buildSwarmToolsForMember(noopExec, 'qa-rev', {
+      role: 'worker',
+      duty: 'verifier',
+      channels: true,
+    })
+    expect(verifierTools.swarm_thread).toBeUndefined()
+    expect(verifierTools.stage_artifact).toBeUndefined()
+    const verifierTaskProps = propsOf(verifierTools.swarm_task!)
+    expect(verifierTaskProps['action']?.enum).toEqual(['list', 'get', 'verdict'])
+    expect(verifierTaskProps['submission_id']).toBeDefined()
+    expect(verifierTaskProps['decision']).toBeDefined()
+    expect(verifierTaskProps['assignment_version']).toBeDefined()
+    expect(verifierTaskProps['reason']).toBeDefined()
+
+    const monitorTools = buildSwarmToolsForMember(noopExec, 'monitor', {
+      role: 'monitor',
+      channels: true,
+    })
+    expect(monitorTools.swarm_thread).toBeUndefined()
+    expect(monitorTools.swarm_task).toBeUndefined()
+    expect(monitorTools.stage_artifact).toBeUndefined()
+
+    const narratorTools = buildSwarmToolsForMember(noopExec, 'narrator', {
+      role: 'narrator',
+      channels: true,
+    })
+    expect(narratorTools.swarm_thread).toBeUndefined()
+    expect(narratorTools.stage_artifact).toBeUndefined()
+    const narratorTaskProps = propsOf(narratorTools.swarm_task!)
+    expect(narratorTaskProps['action']?.enum).toEqual(['list', 'get'])
+  })
+
+  it('executes Turn-1 planning, flat-arg worker submit, and flat-arg verifier verdict end to end', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-archb-e2e-'))
+    tempDirs.push(dir)
+    const ws = join(dir, 'ws')
+    const boardDir = join(dir, 'board')
+    mkdirSync(ws, { recursive: true })
+
+    const adapter = new ScriptedSwarmAdapter({
+      swarmDir: boardDir,
+      workspaceRoot: ws,
+      models: ['mock-fast'],
+    })
+    const orch = new SwarmOrchestrator({
+      dir: boardDir,
+      swarmId: 'arch-b-e2e',
+      workspaceRoot: ws,
+      adapter,
+      channels: true,
+    })
+    adapter.attachOrchestrator(orch)
+    orch.ensureCoordinator({ model: 'mock-fast' })
+    writeFileSync(join(ws, 'report.md'), '# CSV Report\nAll 14 tests pass.\n')
+
+    try {
+      await expect(
+        orch.executeTool('coordinator', 'post_message', { text: 'early post' }),
+      ).rejects.toThrow(/not available until your next turn/i)
+
+      const goalRes = await orch.executeTool('coordinator', 'swarm_thread' as never, {
+        action: 'set_goal',
+        title: 'Ship CSV exporter',
+        goal: 'Export CSV cleanly with unit tests and formal review.',
+      })
+      expect(goalRes).toMatchObject({ ok: true })
+
+      const threadRes = (await orch.executeTool('coordinator', 'swarm_thread' as never, {
+        action: 'create',
+        id: 'th-csv',
+        title: 'CSV export pipeline',
+        goal: 'Core implementation and test coverage',
+      })) as unknown as { ok: boolean; thread: { id: string } }
+      expect(threadRes.ok).toBe(true)
+      expect(threadRes.thread.id).toBe('th-csv')
+
+      const taskRes = (await orch.executeTool('coordinator', 'swarm_task' as never, {
+        action: 'create',
+        task_id: 't-csv',
+        thread_id: 'th-csv',
+        title: 'Implement CSV helper',
+        acceptance: '14/14 unit tests pass',
+        review_policy: 'independent',
+      })) as unknown as { ok: boolean; task: { id: string; revision: number } }
+      expect(taskRes.ok).toBe(true)
+      expect(taskRes.task.id).toBe('t-csv')
+
+      await orch.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'api-owner',
+        brief: 'Implement CSV helper and stage report.md',
+      })
+      await orch.executeTool('coordinator', 'swarm', {
+        action: 'add',
+        name: 'qa-rev',
+        role: 'verifier',
+        brief: 'Verify t-csv read-only',
+      })
+      orch.board.updateMemberMetadata('qa-rev', { confinement: 'verified' })
+
+      await orch.executeTool('coordinator', 'swarm_task' as never, {
+        action: 'assign',
+        task_id: 't-csv',
+        owner: 'api-owner',
+      })
+      await orch.executeTool('coordinator', 'swarm_task' as never, {
+        action: 'assign_reviewer',
+        task_id: 't-csv',
+        reviewer_id: 'qa-rev',
+      })
+
+      await expect(
+        orch.executeTool('api-owner', 'swarm_thread' as never, {
+          action: 'create',
+          title: 'illegal',
+        }),
+      ).rejects.toThrow(/coordinator/i)
+
+      const staged = await orch.executeTool('api-owner', 'stage_artifact', {
+        path: 'report.md',
+        title: 'CSV Report',
+      })
+
+      const refreshedWorker = (await orch.executeTool('api-owner', 'swarm_task' as never, {
+        action: 'get',
+        task_id: 't-csv',
+      })) as unknown as { task: { revision: number } }
+
+      const submitted = (await orch.executeTool('api-owner', 'swarm_task' as never, {
+        action: 'submit',
+        task_id: 't-csv',
+        expected_revision: refreshedWorker.task.revision,
+        summary: '14/14 unit tests pass',
+        evidence: [{ artifact_id: staged.artifactId, revision: staged.revision }],
+      })) as unknown as { ok: boolean; submission: { id: string } }
+      expect(submitted.ok).toBe(true)
+
+      const refreshedVerifier = (await orch.executeTool('qa-rev', 'swarm_task' as never, {
+        action: 'get',
+        task_id: 't-csv',
+      })) as unknown as {
+        task: { revision: number; assignment_version: number; active_submission_id: string }
+      }
+
+      const verdict = (await orch.executeTool('qa-rev', 'swarm_task' as never, {
+        action: 'verdict',
+        task_id: 't-csv',
+        submission_id: refreshedVerifier.task.active_submission_id,
+        decision: 'accepted',
+        expected_revision: refreshedVerifier.task.revision,
+        assignment_version: refreshedVerifier.task.assignment_version,
+        reason: 'Verified report.md revision 1 and reran all 14 tests read-only.',
+      })) as unknown as { ok: boolean; task: { state: string } }
+      expect(verdict.ok).toBe(true)
+      expect(verdict.task.state).toBe('done')
+
+      const legacyList = await orch.executeTool('coordinator', 'swarm', {
+        action: 'task',
+        task_op: 'list',
+      })
+      expect(legacyList).toMatchObject({ ok: true })
+    } finally {
+      orch.close()
+    }
+  })
+
+  it('defines role-scoped non-user-invocable DSH skills and preserves skills:false fallback', () => {
+    const coordSkills = skillsForPublicRole('coordinator')
+    expect(coordSkills.map((s) => s.name)).toEqual(['swarm-ops'])
+    expect(coordSkills[0]?.invocation).toEqual({ modelInvocable: true, userInvocable: false })
+
+    const workerSkills = skillsForPublicRole('worker')
+    expect(workerSkills.map((s) => s.name)).toEqual(['swarm-worker-ops'])
+    expect(workerSkills[0]?.invocation).toEqual({ modelInvocable: true, userInvocable: false })
+
+    expect(skillsForPublicRole('verifier')).toEqual([])
+    expect(skillsForPublicRole('monitor')).toEqual([])
+
+    const narratorSkills = skillsForPublicRole('narrator')
+    expect(narratorSkills.map((s) => s.name)).toEqual(['swarm-narrator-schema'])
+    const jsonMatch = narratorSkills[0]?.content.match(/```json\n([\s\S]*?)\n```/)
+    expect(jsonMatch).not.toBeNull()
+    const parsed = SwarmOverviewViewSchema.parse(JSON.parse(jsonMatch![1]!))
+    expect(parsed.workstreams[0]?.owners).toEqual(['parser'])
+
+    for (const skill of [...coordSkills, ...workerSkills, ...narratorSkills]) {
+      const skillFile = resolve(process.cwd(), 'src/shared/skills', skill.name, 'SKILL.md')
+      expect(existsSync(skillFile), skillFile).toBe(true)
+      expect(readFileSync(skillFile, 'utf8')).toContain(`name: ${skill.name}`)
+    }
+    expect(existsSync(resolve(process.cwd(), 'src/shared/tool-schemas/descriptions.md'))).toBe(
+      false,
+    )
+    expect(existsSync(resolve(process.cwd(), 'src/shared/tool-schemas/parameters.ts'))).toBe(false)
+    for (const fileName of [
+      'swarm.json',
+      'swarm-thread.json',
+      'swarm-task.json',
+      'post-message.json',
+      'read-board.json',
+      'swarm-wait.json',
+      'stage-artifact.json',
+    ]) {
+      const schemaFile = resolve(process.cwd(), 'src/shared/tool-schemas', fileName)
+      expect(existsSync(schemaFile), schemaFile).toBe(true)
+    }
+    expect(Object.keys(TOOL_JSON_SCHEMAS).sort()).toEqual([...SWARM_TOOL_NAMES].sort())
+    expect(TOOL_JSON_SCHEMAS.swarm.parameters['role']?.['enum']).toEqual(SWARM_ADDABLE_ROLES)
+    expect(TOOL_JSON_SCHEMAS.swarm.parameters['workspace']?.['enum']).toEqual(SWARM_WORKSPACE_MODES)
+    expect(TOOL_JSON_SCHEMAS.swarm.parameters['op']?.['enum']).toEqual(SWARM_CHANNEL_OPS)
+    expect(TOOL_JSON_SCHEMAS.swarm.parameters['mode']?.['enum']).toEqual(SWARM_MONITOR_MODES)
+    expect(TOOL_JSON_SCHEMAS.swarm_thread.parameters['action']?.['enum']).toEqual(SWARM_THREAD_OPS)
+    expect(TOOL_JSON_SCHEMAS.swarm_task.parameters['state']?.['enum']).toEqual(TASK_STATES)
+    expect(TOOL_JSON_SCHEMAS.swarm_task.parameters['review_policy']?.['enum']).toEqual(
+      REVIEW_POLICIES,
+    )
+    expect(TOOL_JSON_SCHEMAS.swarm_task.parameters['decision']?.['enum']).toEqual(VERDICT_DECISIONS)
+    expect(TOOL_JSON_SCHEMAS.post_message.parameters['kind']?.['enum']).toEqual(SWARM_POST_KINDS)
+    expect(TOOL_JSON_SCHEMAS.read_board.parameters['kind']?.['enum']).toEqual(SWARM_POST_KINDS)
+
+    const registeredSkills: Array<{ who: string; skill: SkillDefLike; disposed: boolean }> = []
+    const makeFakeAgent = (who: string) => ({
+      session: { id: `sess-${who}` },
+      ctx: {
+        tools: {
+          register: () => () => undefined,
+          restrict: () => () => undefined,
+          list: () => [],
+        },
+        systemPrompt: { section: () => () => undefined },
+        skills: {
+          register: (skill: SkillDefLike) => {
+            const entry = { who, skill, disposed: false }
+            registeredSkills.push(entry)
+            return () => {
+              entry.disposed = true
+            }
+          },
+        },
+        on: () => () => undefined,
+      },
+    })
+    const registry = new DshSessionRegistry()
+    const composer = new DshAgentComposer({
+      ctx: {} as never,
+      registry,
+      channels: true,
+      requireRuntime: () =>
+        ({
+          channelsEnabled: true,
+          executeTool: async () => ({ ok: true }),
+          orchestrator: null,
+        }) as never,
+    })
+    composer.composeCoordinator(makeFakeAgent('coordinator') as never, {
+      baseSystemPrompt: 'coord',
+    })
+    expect(registeredSkills.map((r) => `${r.who}:${r.skill.name}`)).toEqual([
+      'coordinator:swarm-ops',
+    ])
+    composer.detachCoordinatorSurface()
+    expect(registeredSkills[0]?.disposed).toBe(true)
+
+    const narratorWithSkills = assembleSystemPrompt({
+      role: 'narrator',
+      name: 'narrator',
+      overviewFile: '/tmp/view.json',
+    })
+    const narratorWithoutSkills = assembleSystemPrompt({
+      role: 'narrator',
+      name: 'narrator',
+      overviewFile: '/tmp/view.json',
+      capabilities: { skills: false } as never,
+    })
+    expect(narratorWithSkills.fullText).toContain('swarm-narrator-schema')
+    expect(narratorWithoutSkills.fullText.length).toBeGreaterThan(
+      narratorWithSkills.fullText.length + 1_000,
+    )
+    expect(narratorWithoutSkills.fullText).toContain('feedback_ack')
+  })
+
+  it('enforces full-stack eager context budgets (System Prompt + Role Tool Schemas + Skill Catalog Entry)', () => {
+    const noopExec = (async () => ({ ok: true })) as unknown as SwarmOrchestrator['executeTool']
+    const budgets: ReadonlyArray<{
+      readonly publicRole: SwarmPublicRole
+      readonly role: SwarmMemberRole
+      readonly duty?: SwarmMemberDuty
+      readonly name: string
+      readonly overviewFile?: string
+      readonly maxSysChars: number
+      readonly maxFullEagerChars: number
+    }> = [
+      {
+        publicRole: 'coordinator',
+        role: 'coordinator',
+        name: 'coordinator',
+        maxSysChars: 5_200,
+        maxFullEagerChars: 12_200,
+      },
+      {
+        publicRole: 'worker',
+        role: 'worker',
+        name: 'api-owner',
+        maxSysChars: 2_600,
+        maxFullEagerChars: 7_700,
+      },
+      {
+        publicRole: 'verifier',
+        role: 'worker',
+        duty: 'verifier',
+        name: 'qa-rev',
+        maxSysChars: 2_500,
+        maxFullEagerChars: 6_100,
+      },
+      {
+        publicRole: 'monitor',
+        role: 'monitor',
+        name: 'monitor',
+        maxSysChars: 2_700,
+        maxFullEagerChars: 5_300,
+      },
+      {
+        publicRole: 'narrator',
+        role: 'narrator',
+        name: 'narrator',
+        overviewFile: '/tmp/swarm/view.json',
+        maxSysChars: 1_900,
+        maxFullEagerChars: 4_700,
+      },
+    ]
+
+    const violations: string[] = []
+    for (const b of budgets) {
+      const sys = assembleSystemPrompt({
+        role: b.role,
+        ...(b.duty ? { duty: b.duty } : {}),
+        name: b.name,
+        ...(b.overviewFile ? { overviewFile: b.overviewFile } : {}),
+      }).fullText
+      const toolMap = buildSwarmToolsForMember(noopExec, b.name, {
+        role: b.role,
+        ...(b.duty ? { duty: b.duty } : {}),
+        channels: true,
+      })
+      const activeTools = Object.entries(toolMap)
+        .filter(
+          ([k, t]) => t !== undefined && !(b.publicRole === 'narrator' && k === 'post_message'),
+        )
+        .map(([, t]) => ({
+          type: 'function',
+          function: { name: t.name, description: t.description, parameters: t.parameters },
+        }))
+      const toolsJson = JSON.stringify(activeTools)
+      const catalogChars = skillsForPublicRole(b.publicRole)
+        .map((s) => `- \`${s.name}\`: ${s.description}`.length)
+        .reduce((acc, n) => acc + n, 0)
+      const fullEager = sys.length + toolsJson.length + catalogChars
+      if (sys.length > b.maxSysChars) {
+        violations.push(`${b.publicRole} sys: ${sys.length} > ${b.maxSysChars}`)
+      }
+      if (fullEager > b.maxFullEagerChars) {
+        violations.push(`${b.publicRole} fullEager: ${fullEager} > ${b.maxFullEagerChars}`)
+      }
+    }
+    expect(violations).toEqual([])
+  })
+})

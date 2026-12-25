@@ -7,6 +7,8 @@
     "paths": {
       "@shared": ["./src/shared/index.ts"],
       "@shared/prompts": ["./src/shared/prompts.ts"],
+      "@shared/skills": ["./src/shared/skills/index.ts"],
+      "@shared/tool-schemas": ["./src/shared/tool-schemas/index.ts"],
       "@host": ["./src/host/index.ts"],
       "@host/tools": ["./src/host/tools.ts"],
       "@host/commands": ["./src/host/commands.ts"],

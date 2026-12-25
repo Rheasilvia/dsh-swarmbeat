@@ -1,5 +1,6 @@
 import {
   defineTool,
+  type ParameterSchemaSpec,
   type ToolDefinition,
   type ToolOutputDefinition,
   type ToolRunContext,
@@ -19,11 +20,15 @@ import {
   type SwarmToolName,
 } from '@shared'
 import {
-  buildPostMessageParameters,
-  buildReadBoardParameters,
-  buildSwarmActionParameters,
-  coordinatorSuggestPromptParam,
-} from './tool-schemas.ts'
+  projectPostMessageToolSchema,
+  projectReadBoardToolSchema,
+  projectStageArtifactToolSchema,
+  projectSwarmTaskToolSchema,
+  projectSwarmThreadToolSchema,
+  projectSwarmToolSchema,
+  projectSwarmWaitToolSchema,
+  type ProjectedToolSchema,
+} from '@shared/tool-schemas'
 import {
   formatMonitorStatusMarkdown,
   formatSwarmStatusMarkdown,
@@ -34,9 +39,8 @@ import type { SwarmToolExecutor } from '@host/swarm'
 
 type OutputJsonValue = Parameters<ToolOutputDefinition['render']>[1]
 
-function isPlainRecord(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
+const isPlainRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v)
 
 function toStringArray(raw: unknown): readonly string[] | undefined {
   if (!Array.isArray(raw)) return undefined
@@ -62,9 +66,8 @@ function toStatusRenderInput(
       !isPlainRecord(entry) ||
       typeof entry['name'] !== 'string' ||
       typeof entry['state'] !== 'string'
-    ) {
+    )
       continue
-    }
     const { pauseState: rawPause, channels: rawChannels, ...rest } = entry
     const pauseState =
       typeof rawPause === 'string' && PAUSE_STATE_SET.has(rawPause)
@@ -95,8 +98,8 @@ function toStatusRenderInput(
   }
 }
 
-function toOutputJsonValue(value: unknown): OutputJsonValue {
-  return JSON.parse(
+const toOutputJsonValue = (value: unknown): OutputJsonValue =>
+  JSON.parse(
     JSON.stringify(value, (_k, v: unknown) =>
       typeof v === 'bigint'
         ? v.toString()
@@ -105,7 +108,6 @@ function toOutputJsonValue(value: unknown): OutputJsonValue {
           : v,
     ) ?? 'null',
   ) as OutputJsonValue
-}
 
 const GENERIC_JSON_OUTPUT = {
   schema: { type: 'json' as const },
@@ -114,47 +116,24 @@ const GENERIC_JSON_OUTPUT = {
   ],
 }
 
-function createStatusMarkdownOutput(options: {
-  readonly isStatusCall: (args: Readonly<Record<string, unknown>>) => boolean
-  readonly extractStatusInput: (
-    value: Readonly<Record<string, unknown>>,
-  ) => SwarmStatusRenderInput | null
-  readonly formatStatus: (input: SwarmStatusRenderInput) => string
-}) {
+function createStatusMarkdownOutput(
+  isStatusCall: (args: Readonly<Record<string, unknown>>) => boolean,
+  extractStatusInput: (value: Readonly<Record<string, unknown>>) => SwarmStatusRenderInput | null,
+  formatStatus: (input: SwarmStatusRenderInput) => string,
+) {
   return {
     schema: { type: 'json' as const },
     render: (args: unknown, value: OutputJsonValue) => {
-      if (isPlainRecord(args) && options.isStatusCall(args) && isPlainRecord(value)) {
-        if (typeof value['text'] === 'string') {
+      if (isPlainRecord(args) && isStatusCall(args) && isPlainRecord(value)) {
+        if (typeof value['text'] === 'string')
           return [{ type: 'text' as const, text: value['text'] }]
-        }
-        const statusInput = options.extractStatusInput(value)
-        if (statusInput !== null) {
-          return [{ type: 'text' as const, text: options.formatStatus(statusInput) }]
-        }
+        const statusInput = extractStatusInput(value)
+        if (statusInput !== null)
+          return [{ type: 'text' as const, text: formatStatus(statusInput) }]
       }
       return [{ type: 'text' as const, text: JSON.stringify(value) }]
     },
   }
-}
-
-function createSwarmOutput(channelsEnabled: boolean) {
-  return createStatusMarkdownOutput({
-    isStatusCall: (args) => args['action'] === 'status',
-    extractStatusInput: (value) => toStatusRenderInput(value),
-    formatStatus: (input) => formatSwarmStatusMarkdown(input, { channelsEnabled }),
-  })
-}
-
-function createReadBoardOutput(channelsEnabled: boolean) {
-  return createStatusMarkdownOutput({
-    isStatusCall: (args) => args['status'] === true,
-    extractStatusInput: (value) => {
-      const statusTarget = isPlainRecord(value['status']) ? value['status'] : value
-      return toStatusRenderInput(statusTarget, value['channels'])
-    },
-    formatStatus: (input) => formatMonitorStatusMarkdown(input, { channelsEnabled }),
-  })
 }
 
 export {
@@ -165,9 +144,11 @@ export {
   VERIFIER_WRITE_DENIED_TOOLS,
 } from './denied-tools.ts'
 
-export type CoreMemberToolName = Exclude<SwarmToolName, 'stage_artifact'>
+export type CoreMemberToolName = 'swarm' | 'post_message' | 'read_board' | 'swarm_wait'
 
 export type MemberToolSet = Readonly<Record<CoreMemberToolName, ToolDefinition>> & {
+  readonly swarm_thread?: ToolDefinition
+  readonly swarm_task?: ToolDefinition
   readonly stage_artifact?: ToolDefinition
 }
 
@@ -178,8 +159,15 @@ export interface BuildSwarmToolsOptions {
   readonly public_role?: SwarmPublicRole
 }
 
-const [SWARM_TOOL, POST_MESSAGE_TOOL, READ_BOARD_TOOL, SWARM_WAIT_TOOL, STAGE_ARTIFACT_TOOL] =
-  SWARM_TOOL_NAMES
+const [
+  SWARM_TOOL,
+  SWARM_THREAD_TOOL,
+  SWARM_TASK_TOOL,
+  POST_MESSAGE_TOOL,
+  READ_BOARD_TOOL,
+  SWARM_WAIT_TOOL,
+  STAGE_ARTIFACT_TOOL,
+] = SWARM_TOOL_NAMES
 
 export function buildSwarmToolsForMember(
   executeTool: SwarmToolExecutor,
@@ -201,98 +189,85 @@ export function buildSwarmToolsForMember(
   const channelsEnabled = options.channels !== false
   const canStage = capabilities.canStageArtifact
   const canSuggest = capabilities.canSuggestPrompt
-  const restrictedMember =
+  const restricted =
     publicRole === 'verifier' || publicRole === 'monitor' || publicRole === 'narrator'
-  const actionNames = SWARM_ACTION_NAMES.filter((action) => {
-    if (!channelsEnabled && action === 'channel') return false
-    if (
-      !isCoordinator &&
-      (action === 'interrupt' ||
-        action === 'resume' ||
-        action === 'title' ||
-        action === 'monitor' ||
-        action === 'retire')
-    ) {
-      return false
-    }
-    if (!publicCaps.canAddHelpers && (action === 'add' || action === 'kill')) return false
-    if (restrictedMember && action === 'channel') return false
-    return true
-  })
+  const actionNames = SWARM_ACTION_NAMES.filter(
+    (a) =>
+      a !== 'task' &&
+      (channelsEnabled || a !== 'channel') &&
+      (isCoordinator || !['interrupt', 'resume', 'title', 'monitor', 'retire'].includes(a)) &&
+      (publicCaps.canAddHelpers || (a !== 'add' && a !== 'kill')) &&
+      (!restricted || a !== 'channel'),
+  )
 
-  const swarm = defineTool({
-    name: SWARM_TOOL,
-    description: `Manage the SwarmBeat session (actions: ${actionNames.join(', ')}).`,
-    parameters: buildSwarmActionParameters({
-      actionNames,
-      isCoordinator,
-      channelsEnabled,
-      includeVerdictAction: publicRole === 'verifier',
-      canOwnTask: publicCaps.canOwnTask,
-    }),
-    output: createSwarmOutput(channelsEnabled),
-    execute: async (args) => toOutputJsonValue(await executeTool(memberName, 'swarm', args)),
-  })
+  const makeTool = (
+    name: SwarmToolName,
+    schema: ProjectedToolSchema,
+    output: typeof GENERIC_JSON_OUTPUT = GENERIC_JSON_OUTPUT,
+  ) =>
+    defineTool({
+      name,
+      description: schema.description,
+      parameters: schema.parameters as unknown as ParameterSchemaSpec,
+      output,
+      execute: async (args) => toOutputJsonValue(await executeTool(memberName, name, args)),
+    })
 
-  const postMessage = defineTool({
-    name: POST_MESSAGE_TOOL,
-    description: `Post on the swarm board; mention @name, @group${channelsEnabled ? ', @all, or @#channel' : ', or @all'}.`,
-    parameters: buildPostMessageParameters(channelsEnabled, canSuggest),
-    output: GENERIC_JSON_OUTPUT,
-    execute: async (args) => toOutputJsonValue(await executeTool(memberName, 'post_message', args)),
-  })
+  const swarm = makeTool(
+    SWARM_TOOL,
+    projectSwarmToolSchema({ actionNames, isCoordinator, channelsEnabled }),
+    createStatusMarkdownOutput(
+      (a) => a['action'] === 'status',
+      (v) => toStatusRenderInput(v),
+      (i) => formatSwarmStatusMarkdown(i, { channelsEnabled }),
+    ),
+  )
 
-  const readBoard = defineTool({
-    name: READ_BOARD_TOOL,
-    description: 'Read messages from the swarm board.',
-    parameters: buildReadBoardParameters(channelsEnabled),
-    output: createReadBoardOutput(channelsEnabled),
-    execute: async (args) => toOutputJsonValue(await executeTool(memberName, 'read_board', args)),
-  })
+  const swarmThread = isCoordinator
+    ? makeTool(SWARM_THREAD_TOOL, projectSwarmThreadToolSchema())
+    : undefined
 
+  const swarmTask =
+    publicRole !== 'monitor'
+      ? makeTool(SWARM_TASK_TOOL, projectSwarmTaskToolSchema(publicRole))
+      : undefined
+
+  const postMessage = makeTool(
+    POST_MESSAGE_TOOL,
+    projectPostMessageToolSchema(channelsEnabled, canSuggest),
+  )
+
+  const readBoard = makeTool(
+    READ_BOARD_TOOL,
+    projectReadBoardToolSchema(channelsEnabled),
+    createStatusMarkdownOutput(
+      (a) => a['status'] === true,
+      (v) => toStatusRenderInput(isPlainRecord(v['status']) ? v['status'] : v, v['channels']),
+      (i) => formatMonitorStatusMarkdown(i, { channelsEnabled }),
+    ),
+  )
+
+  const waitSchema = projectSwarmWaitToolSchema(channelsEnabled, canSuggest)
   const swarmWait = defineTool({
     name: SWARM_WAIT_TOOL,
-    description: 'Park until a matching board post arrives; blocks if unread mentions exist.',
-    parameters: {
-      since: { type: 'integer', required: true, description: 'Highest board seq read.' },
-      mentions_only: {
-        type: 'boolean',
-        description: channelsEnabled
-          ? 'Wake only on mentions/channel posts.'
-          : 'Wake only on mentions.',
-      },
-      ...coordinatorSuggestPromptParam(
-        canSuggest,
-        'Concise current-phase user prompt while workers progress (<= 120 chars).',
-      ),
-    },
+    description: waitSchema.description,
+    parameters: waitSchema.parameters as unknown as ParameterSchemaSpec,
     output: GENERIC_JSON_OUTPUT,
     execute: async (args, exec: ToolRunContext) => {
       const result = await executeTool(memberName, 'swarm_wait', args)
-      if (result.parked && !('deferred' in result && result.deferred === true)) {
-        exec.concludeTurn()
-      }
+      if (result.parked && !('deferred' in result && result.deferred === true)) exec.concludeTurn()
       return toOutputJsonValue(result)
     },
   })
 
   const stageArtifact = canStage
-    ? defineTool({
-        name: STAGE_ARTIFACT_TOOL,
-        description: 'Stage a workspace deliverable or loopback URL live on Swarm Stage.',
-        parameters: {
-          path: { type: 'string', description: 'Workspace-contained deliverable path.' },
-          url: { type: 'string', description: 'Local loopback preview URL.' },
-          title: { type: 'string', description: 'Optional display title.' },
-        },
-        output: GENERIC_JSON_OUTPUT,
-        execute: async (args) =>
-          toOutputJsonValue(await executeTool(memberName, 'stage_artifact', args)),
-      })
+    ? makeTool(STAGE_ARTIFACT_TOOL, projectStageArtifactToolSchema())
     : undefined
 
   return {
     swarm,
+    ...(swarmThread !== undefined ? { swarm_thread: swarmThread } : {}),
+    ...(swarmTask !== undefined ? { swarm_task: swarmTask } : {}),
     post_message: postMessage,
     read_board: readBoard,
     swarm_wait: swarmWait,

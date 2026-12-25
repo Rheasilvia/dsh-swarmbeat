@@ -169,6 +169,8 @@ export type SwarmStageArtifactToolOutcome = {
 
 export interface SwarmToolOutcomeMap {
   readonly swarm: SwarmActionToolOutcome
+  readonly swarm_thread: SwarmTaskToolOutcome
+  readonly swarm_task: SwarmTaskToolOutcome
   readonly post_message: SwarmPostMessageToolOutcome
   readonly read_board: SwarmReadBoardToolOutcome
   readonly swarm_wait: SwarmWaitToolOutcome

@@ -13,12 +13,12 @@ module.exports = {
     {
       name: 'shared-entrypoint-boundary',
       comment:
-        'Files outside src/shared/ may import src/shared/index.ts or src/shared/prompts.ts, never internal modules.',
+        'Files outside src/shared/ may import explicit src/shared/ entrypoints, never internal modules.',
       severity: 'error',
       from: { pathNot: '^src/shared/' },
       to: {
         path: '^src/shared/',
-        pathNot: '^src/shared/(index|prompts)\\.ts$',
+        pathNot: '^src/shared/(index|prompts)\\.ts$|^src/shared/(skills|tool-schemas)/index\\.ts$',
       },
     },
     {

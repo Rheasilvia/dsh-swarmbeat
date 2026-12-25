@@ -1,5 +1,10 @@
 import { PROMPT_FRAGMENTS } from './prompts/registry.ts'
 import { resolveEffectiveRole, resolvePublicRole } from './role-policy.ts'
+import {
+  BUILTIN_SWARM_SKILL_NAMES,
+  skillsForPublicRole,
+  type SwarmScopedSkillDefinition,
+} from './skills/index.ts'
 import type {
   MemberConfinementState,
   SwarmMemberDuty,
@@ -9,6 +14,8 @@ import type {
   SwarmPublicRole,
   SwarmWorkspaceMode,
 } from './types.ts'
+
+export { BUILTIN_SWARM_SKILL_NAMES, skillsForPublicRole, type SwarmScopedSkillDefinition }
 
 export type PromptVariant = SwarmPromptVariant
 
@@ -20,6 +27,7 @@ export interface PromptCapabilities {
   readonly monitorMode?: SwarmMonitorMode | undefined
   readonly narrator: boolean
   readonly openBoard: boolean
+  readonly skills?: boolean | undefined
 }
 
 export const DEFAULT_PROMPT_CAPABILITIES: PromptCapabilities = {
@@ -92,6 +100,7 @@ function resolveCapabilities(overrides?: Partial<PromptCapabilities>): PromptCap
     ...(overrides?.monitorMode !== undefined ? { monitorMode: overrides.monitorMode } : {}),
     narrator: overrides?.narrator ?? DEFAULT_PROMPT_CAPABILITIES.narrator,
     openBoard: overrides?.openBoard ?? DEFAULT_PROMPT_CAPABILITIES.openBoard,
+    ...(overrides?.skills !== undefined ? { skills: overrides.skills } : {}),
   }
 }
 
@@ -108,8 +117,17 @@ function selectProtocolFragments(
   capabilities: PromptCapabilities,
 ): readonly string[] {
   const { shared, roles, capabilities: capFragments } = PROMPT_FRAGMENTS
-  const workspacesAndQuota =
-    variant === 'coordination' ? shared.workspacesAndQuotaCoordination : shared.workspacesAndQuota
+  const inlineSkillBodies =
+    capabilities.skills === false
+      ? skillsForPublicRole(publicRole, {
+          variant,
+          channels: capabilities.channels,
+          monitor: capabilities.monitor,
+          monitorMode: capabilities.monitorMode,
+          narrator: capabilities.narrator,
+        }).map((skill) => skill.content)
+      : []
+
   if (publicRole === 'coordinator') {
     const core =
       variant === 'coordination'
@@ -126,33 +144,29 @@ function selectProtocolFragments(
       shared.boardTools,
       roles.coordinatorStage,
       shared.addressing,
-      workspacesAndQuota,
-      ...(capabilities.channels ? [capFragments.channels] : []),
-      ...(capabilities.monitor &&
-      (capabilities.monitorMode === undefined || capabilities.monitorMode === 'active')
-        ? [capFragments.coordinatorMonitor]
-        : []),
-      ...(capabilities.narrator ? [capFragments.coordinatorNarrator] : []),
+      ...inlineSkillBodies,
       ...(capabilities.openBoard ? [capFragments.coordinatorOpenBoard] : []),
     ]
   }
   if (publicRole === 'worker') {
+    const workerCore =
+      variant === 'coordination'
+        ? roles.workerCoreCoordination
+        : variant === 'sizing'
+          ? roles.workerCoreSizing
+          : roles.workerCore
     return [
-      variant === 'sizing' ? roles.workerCoreSizing : roles.workerCore,
+      workerCore,
       shared.boardTools,
       roles.workerStage,
       shared.addressing,
-      workspacesAndQuota,
-      ...(capabilities.channels ? [capFragments.channels] : []),
-      variant === 'coordination' ? roles.workerHelpersCoordination : roles.workerHelpers,
+      ...inlineSkillBodies,
     ]
   }
-  const core =
-    publicRole === 'verifier'
-      ? roles.verifierCore
-      : publicRole === 'monitor'
-        ? roles.monitorCore
-        : roles.narratorCore
+  if (publicRole === 'narrator') {
+    return [roles.narratorCore, ...inlineSkillBodies, shared.boardTools, shared.addressing]
+  }
+  const core = publicRole === 'verifier' ? roles.verifierCore : roles.monitorCore
   return [
     core,
     shared.boardTools,

@@ -886,6 +886,8 @@ describe('protocol package', () => {
   it('derives role capabilities and effective role consistently across name and role', () => {
     expect(SWARM_TOOL_NAMES).toEqual([
       'swarm',
+      'swarm_thread',
+      'swarm_task',
       'post_message',
       'read_board',
       'swarm_wait',
