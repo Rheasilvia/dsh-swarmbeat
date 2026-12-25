@@ -215,7 +215,6 @@ function SwarmBoardReadyView({
         {syncBannerText !== null ? (
           <output
             className={cx(primitives['row'], primitives['shrink0'], css['syncBanner'])}
-            data-testid="swarm-board-sync-banner"
             data-stream={syncState.stream.status}
             data-degraded={syncState.stream.degraded ? 'true' : 'false'}
           >
@@ -262,7 +261,6 @@ function SwarmBoardReadyView({
                 id={`${baseId}-tab-${tabId}`}
                 type="button"
                 role="tab"
-                aria-label={label}
                 aria-selected={selected}
                 aria-controls={`${baseId}-panel-${tabId}`}
                 tabIndex={selected ? 0 : -1}
@@ -277,7 +275,7 @@ function SwarmBoardReadyView({
               >
                 <span>{label}</span>
                 {count !== null ? (
-                  <span className={cx(primitives['tabular'], css['tabCount'])}>
+                  <span aria-hidden="true" className={cx(primitives['tabular'], css['tabCount'])}>
                     {String(count)}
                   </span>
                 ) : null}

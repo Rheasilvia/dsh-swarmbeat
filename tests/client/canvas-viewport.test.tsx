@@ -48,7 +48,6 @@ function SvgViewportHarness({
       <svg
         ref={svgRef}
         aria-label="Test canvas"
-        data-testid="test-svg-canvas"
         viewBox={formatViewBox(viewBox)}
         data-panning={isPanning ? 'true' : undefined}
         {...svgHandlers}
@@ -57,7 +56,6 @@ function SvgViewportHarness({
           role="graphics-symbol"
           tabIndex={0}
           aria-label="Test symbol"
-          data-testid="test-symbol"
           onClick={onSymbolClick}
           onKeyDown={(event) => {
             if (event.key === 'Enter' || event.key === ' ') {
@@ -83,11 +81,11 @@ function DivLayoutHarness({
   readonly mode: string
   readonly disabled?: boolean
 }) {
-  const divRef = useRef<HTMLDivElement | null>(null)
+  const sectionRef = useRef<HTMLElement | null>(null)
   const { dragOffsets, viewport, canResetLayout, moveNode, setViewport, resetLayout } =
     useCanvasLayoutState(swarmId, mode)
   const { viewBox, isPanning, zoomControls, svgHandlers } = useCanvasViewport({
-    svgRef: divRef,
+    svgRef: sectionRef,
     baseViewBox: { x: 0, y: 0, width: 200, height: 100 },
     viewport,
     onViewportChange: setViewport,
@@ -97,23 +95,19 @@ function DivLayoutHarness({
 
   return (
     <div>
-      <div
-        ref={divRef}
-        data-testid="test-div-canvas"
+      <section
+        ref={sectionRef}
+        aria-label="Test div canvas"
         data-viewbox={formatViewBox(viewBox)}
         data-panning={isPanning ? 'true' : undefined}
         data-can-reset={canResetLayout ? 'true' : 'false'}
         data-offsets={JSON.stringify(dragOffsets)}
         {...svgHandlers}
       />
-      <button
-        type="button"
-        data-testid="move-node"
-        onClick={() => moveNode('n1', { x: 12, y: -4 })}
-      >
+      <button type="button" onClick={() => moveNode('n1', { x: 12, y: -4 })}>
         Move
       </button>
-      <button type="button" data-testid="reset-layout" onClick={resetLayout}>
+      <button type="button" onClick={resetLayout}>
         Reset
       </button>
       <CanvasZoomControls controls={zoomControls} t={createClientTranslator('en')} />
@@ -147,18 +141,17 @@ describe('shared CanvasZoomControls and canvas viewport primitives', () => {
     )
 
     const group = screen.getByRole('group', { name: 'Canvas zoom controls' })
-    expect(group).toBe(screen.getByTestId('swarm-graph-zoom-controls'))
     expect(group.className).toMatch(/swarmTokens/)
     expect(group.className).toMatch(/inlineRow/)
 
-    const outBtn = screen.getByTestId('swarm-graph-zoom-out')
-    const resetBtn = screen.getByTestId('swarm-graph-zoom-reset')
-    const inBtn = screen.getByTestId('swarm-graph-zoom-in')
+    const outBtn = screen.getByRole('button', { name: 'Zoom out' })
+    const resetBtn = screen.getByRole('button', { name: '100% Reset view' })
+    const inBtn = screen.getByRole('button', { name: 'Zoom in' })
 
     expect(outBtn).toHaveAccessibleName('Zoom out')
     expect(outBtn).toBeEnabled()
     expect(resetBtn).toHaveTextContent('100%')
-    expect(resetBtn).toHaveAccessibleName('Reset view (100%)')
+    expect(resetBtn).toHaveAccessibleName('100% Reset view')
     expect(resetBtn).toBeDisabled()
     expect(inBtn).toHaveAccessibleName('Zoom in')
     expect(inBtn).toBeEnabled()
@@ -186,6 +179,7 @@ describe('shared CanvasZoomControls and canvas viewport primitives', () => {
     expect(outBtn).toBeDisabled()
     expect(resetBtn).toBeEnabled()
     expect(resetBtn).toHaveTextContent('50%')
+    expect(resetBtn).toHaveAccessibleName('50% Reset view')
     await user.click(resetBtn)
     expect(reset).toHaveBeenCalledTimes(1)
 
@@ -206,7 +200,7 @@ describe('shared CanvasZoomControls and canvas viewport primitives', () => {
     expect(screen.getByRole('group', { name: '画布缩放控制' })).toBe(group)
     expect(inBtn).toHaveAccessibleName('放大')
     expect(outBtn).toHaveAccessibleName('缩小')
-    expect(resetBtn).toHaveAccessibleName('重置视图 (300%)')
+    expect(resetBtn).toHaveAccessibleName('300% 重置视图')
   })
 
   it('drives SVG pointer-centered wheel/pinch zoom, >4px drag pan with click suppression, and resets via useCanvasViewport', async () => {
@@ -216,8 +210,8 @@ describe('shared CanvasZoomControls and canvas viewport primitives', () => {
 
     render(<SvgViewportHarness baseViewBox={baseViewBox} onSymbolClick={onSymbolClick} />)
 
-    const svg = screen.getByTestId('test-svg-canvas')
-    const symbol = screen.getByTestId('test-symbol')
+    const svg = screen.getByLabelText('Test canvas')
+    const symbol = screen.getByRole('graphics-symbol', { name: 'Test symbol' })
     expect(svg).toHaveAttribute('viewBox', '-100.0 -50.0 400.0 200.0')
     vi.spyOn(svg, 'getBoundingClientRect').mockReturnValue({
       x: 0,
@@ -273,7 +267,7 @@ describe('shared CanvasZoomControls and canvas viewport primitives', () => {
       )
     }
     expect(parseSvgViewBox(svg)[2]).toBeCloseTo(400 / 3, 1)
-    expect(screen.getByTestId('swarm-graph-zoom-reset')).toHaveTextContent('300%')
+    expect(screen.getByRole('button', { name: /Reset view/ })).toHaveTextContent('300%')
 
     for (let i = 0; i < 40; i += 1) {
       fireEvent(
@@ -288,9 +282,10 @@ describe('shared CanvasZoomControls and canvas viewport primitives', () => {
       )
     }
     expect(parseSvgViewBox(svg)[2]).toBeCloseTo(800, 1)
-    expect(screen.getByTestId('swarm-graph-zoom-reset')).toHaveTextContent('50%')
+    const resetZoomBtn = screen.getByRole('button', { name: /Reset view/ })
+    expect(resetZoomBtn).toHaveTextContent('50%')
 
-    await user.click(screen.getByTestId('swarm-graph-zoom-reset'))
+    await user.click(resetZoomBtn)
     expect(svg).toHaveAttribute('viewBox', '-100.0 -50.0 400.0 200.0')
 
     fireEvent.pointerDown(symbol, { button: 0, clientX: 50, clientY: 50, pointerId: 1 })
@@ -312,10 +307,10 @@ describe('shared CanvasZoomControls and canvas viewport primitives', () => {
     fireEvent.click(symbol)
     expect(onSymbolClick).toHaveBeenCalledTimes(1)
 
-    fireEvent.dblClick(symbol)
+    await user.dblClick(symbol)
     expect(parseSvgViewBox(svg)[0]).toBeCloseTo(-140, 1)
 
-    fireEvent.dblClick(svg)
+    await user.dblClick(svg)
     expect(svg).toHaveAttribute('viewBox', '-100.0 -50.0 400.0 200.0')
   })
 
@@ -323,7 +318,7 @@ describe('shared CanvasZoomControls and canvas viewport primitives', () => {
     const user = userEvent.setup()
     const { rerender } = render(<DivLayoutHarness swarmId="s-1" mode="preview" />)
 
-    const surface = screen.getByTestId('test-div-canvas')
+    const surface = screen.getByRole('region', { name: 'Test div canvas' })
     expect(surface).toHaveAttribute('data-viewbox', '0.0 0.0 200.0 100.0')
     expect(surface).toHaveAttribute('data-can-reset', 'false')
 
@@ -352,7 +347,7 @@ describe('shared CanvasZoomControls and canvas viewport primitives', () => {
     expect(surface.getAttribute('data-viewbox')).not.toBe('0.0 0.0 200.0 100.0')
     expect(surface).toHaveAttribute('data-can-reset', 'true')
 
-    await user.click(screen.getByTestId('move-node'))
+    await user.click(screen.getByRole('button', { name: 'Move' }))
     expect(surface).toHaveAttribute('data-offsets', '{"n1":{"x":12,"y":-4}}')
 
     rerender(<DivLayoutHarness swarmId="s-1" mode="compare" />)
@@ -390,9 +385,9 @@ describe('shared CanvasZoomControls and canvas viewport primitives', () => {
 
   it('re-attaches wheel zoom listener when target canvas element unmounts and remounts', () => {
     function RemountableHarness({ hidden }: { readonly hidden: boolean }) {
-      const ref = useRef<HTMLDivElement | null>(null)
+      const ref = useRef<HTMLElement | null>(null)
       const [viewport, setViewport] = useState<CanvasViewport>(IDENTITY_VIEWPORT)
-      const { zoomControls, svgHandlers, canvasRef } = useCanvasViewport<HTMLDivElement>({
+      const { zoomControls, svgHandlers, canvasRef } = useCanvasViewport<HTMLElement>({
         svgRef: ref,
         baseViewBox: { x: 0, y: 0, width: 200, height: 100 },
         viewport,
@@ -401,16 +396,16 @@ describe('shared CanvasZoomControls and canvas viewport primitives', () => {
       })
 
       if (hidden) {
-        return <div data-testid="placeholder-error" />
+        return <div role="alert">Canvas unavailable</div>
       }
       return (
         <div>
-          <div
+          <section
             ref={(node) => {
               ref.current = node
               canvasRef(node)
             }}
-            data-testid="remount-canvas"
+            aria-label="Remount canvas"
             {...svgHandlers}
           />
           <CanvasZoomControls controls={zoomControls} t={createClientTranslator('en')} />
@@ -419,10 +414,10 @@ describe('shared CanvasZoomControls and canvas viewport primitives', () => {
     }
 
     const { rerender } = render(<RemountableHarness hidden />)
-    expect(screen.getByTestId('placeholder-error')).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toBeInTheDocument()
 
     rerender(<RemountableHarness hidden={false} />)
-    const canvas = screen.getByTestId('remount-canvas')
+    const canvas = screen.getByRole('region', { name: 'Remount canvas' })
     vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({
       x: 0,
       y: 0,
@@ -444,6 +439,6 @@ describe('shared CanvasZoomControls and canvas viewport primitives', () => {
     })
     fireEvent(canvas, wheelIn)
     expect(wheelIn.defaultPrevented).toBe(true)
-    expect(screen.getByTestId('swarm-graph-zoom-reset')).not.toHaveTextContent('100%')
+    expect(screen.getByRole('button', { name: /Reset view/ })).not.toHaveTextContent('100%')
   })
 })

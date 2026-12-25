@@ -61,11 +61,10 @@ function MarkdownPreviewBody({
 
   return (
     <div className={cx(primitives['col'], css['docScroll'])}>
-      <div data-testid="swarm-stage-md-toolbar" className={css['mdToolbar']}>
+      <div className={css['mdToolbar']}>
         <div className={css['mdToolbarGroup']}>
           <button
             type="button"
-            data-testid="swarm-stage-md-mode-preview"
             aria-pressed={!isRaw}
             className={cx(primitives['focusRing'], css['mdToolBtn'])}
             onClick={() => setRawArtifactId(null)}
@@ -74,7 +73,6 @@ function MarkdownPreviewBody({
           </button>
           <button
             type="button"
-            data-testid="swarm-stage-md-mode-raw"
             aria-pressed={isRaw}
             className={cx(primitives['focusRing'], css['mdToolBtn'])}
             onClick={() => setRawArtifactId(artifactId)}
@@ -83,7 +81,6 @@ function MarkdownPreviewBody({
           </button>
         </div>
         <StageCopyButton
-          dataTestId="swarm-stage-md-copy"
           idleKey="stage.copy"
           getText={() => previewText}
           t={t}
@@ -94,13 +91,9 @@ function MarkdownPreviewBody({
         <output className={css['metaBanner']}>{t('stage.truncatedNotice')}</output>
       ) : null}
       {isRaw ? (
-        <pre data-testid="swarm-stage-md-raw" className={cx(primitives['mono'], css['rawPre'])}>
-          {previewText}
-        </pre>
+        <pre className={cx(primitives['mono'], css['rawPre'])}>{previewText}</pre>
       ) : (
-        <article data-testid="swarm-stage-markdown" className={css['markdownDoc']}>
-          {renderedMarkdown}
-        </article>
+        <article className={css['markdownDoc']}>{renderedMarkdown}</article>
       )}
     </div>
   )
@@ -171,9 +164,7 @@ function DataDocumentPreview({
   if (prepared.mode === 'json-tree') {
     return (
       <div className={cx(primitives['col'], css['docScroll'])}>
-        <div data-testid="swarm-stage-json-tree" className={css['jsonTreeHost']}>
-          {prepared.treeNode}
-        </div>
+        <div className={css['jsonTreeHost']}>{prepared.treeNode}</div>
       </div>
     )
   }
@@ -192,9 +183,7 @@ function DataDocumentPreview({
     return (
       <div className={cx(primitives['col'], css['docScroll'])}>
         {banner !== null ? <output className={css['metaBanner']}>{banner}</output> : null}
-        <pre data-testid="swarm-stage-json-raw" className={cx(primitives['mono'], css['rawPre'])}>
-          {text}
-        </pre>
+        <pre className={cx(primitives['mono'], css['rawPre'])}>{text}</pre>
       </div>
     )
   }
@@ -282,7 +271,6 @@ export function StageDocumentViewer({
         title={artifact.title}
         src={contentUrl}
         referrerPolicy="no-referrer"
-        data-testid="swarm-stage-pdf-frame"
         className={css['pdfFrame']}
       />
     )

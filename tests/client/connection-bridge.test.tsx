@@ -2,7 +2,7 @@ import type {
   ConnectionGeneration,
   ConnectionState,
 } from '@deepseek-ai/dsh-client-connection/client'
-import { act, cleanup, render } from '@testing-library/react'
+import { act, cleanup, render, screen } from '@testing-library/react'
 import { createElement } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SWARM_SCENARIO_FIXTURES } from '@fixtures/swarm-scenarios'
@@ -433,7 +433,7 @@ describe('passive DSH connection bridge', () => {
         releaseSnapshot?.()
         await flush(12)
       })
-      expect(document.querySelector('[data-testid="swarm-board-error"]')).not.toBeNull()
+      expect(screen.getByRole('alert')).toHaveTextContent('Failed to sync swarm board')
 
       snapshotStatus = 200
       await act(async () => {
@@ -441,8 +441,8 @@ describe('passive DSH connection bridge', () => {
         await flush(12)
       })
       expect(eventOpens).toHaveLength(2)
-      expect(document.querySelector('[data-testid="swarm-board-error"]')).toBeNull()
-      expect(document.querySelector('[role="tablist"]')).not.toBeNull()
+      expect(screen.queryByRole('alert')).toBeNull()
+      expect(screen.getByRole('tablist', { name: 'Swarm Board' })).toBeInTheDocument()
     } finally {
       unmount()
       harness.disposeEffects()

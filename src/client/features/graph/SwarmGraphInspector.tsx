@@ -47,7 +47,6 @@ export function SwarmGraphInspector({
     onFilterBoardThread !== undefined && selectedGroupThreadId !== null ? (
       <button
         type="button"
-        data-testid="swarm-graph-filter-thread"
         className={cx(
           primitives['inlineRow'],
           primitives['shrink0'],
@@ -62,10 +61,7 @@ export function SwarmGraphInspector({
 
   return (
     <>
-      <div
-        className={cx(primitives['row'], primitives['minW0'], css['previewBar'])}
-        data-testid="swarm-graph-preview"
-      >
+      <div className={cx(primitives['row'], primitives['minW0'], css['previewBar'])}>
         {previewPost !== null ? (
           <>
             <span className={cx(primitives['shrink0'], primitives['tabular'], css['previewMeta'])}>
@@ -80,7 +76,6 @@ export function SwarmGraphInspector({
             {onFilterBoardAgent !== undefined && targetAgent !== null ? (
               <button
                 type="button"
-                data-testid="swarm-graph-filter-agent"
                 className={cx(
                   primitives['inlineRow'],
                   primitives['shrink0'],
@@ -154,7 +149,6 @@ export function SwarmGraphInspector({
               <div className={cx(primitives['rowWrap'], css['allSummaryRow'])}>
                 <button
                   type="button"
-                  data-testid="swarm-graph-all-badge"
                   className={cx(
                     primitives['pill'],
                     primitives['tabular'],

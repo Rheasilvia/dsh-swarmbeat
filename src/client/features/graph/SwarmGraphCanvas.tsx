@@ -84,14 +84,14 @@ export const SwarmGraphCanvas = memo(function SwarmGraphCanvas({
 
   const sender = currentPost?.agent.toLowerCase()
   const { currentEdges, recipients } = useMemo(() => {
-    const currentEdges = new Set<GraphTimelineEdge>()
-    const recipients = new Set<string>()
+    const activeEdges = new Set<GraphTimelineEdge>()
+    const activeRecipients = new Set<string>()
     for (const edge of edges) {
       if (edge.latestSeq !== currentPost?.seq || edge.from !== sender) continue
-      currentEdges.add(edge)
-      recipients.add(edge.to)
+      activeEdges.add(edge)
+      activeRecipients.add(edge.to)
     }
-    return { currentEdges, recipients }
+    return { currentEdges: activeEdges, recipients: activeRecipients }
   }, [edges, currentPost?.seq, sender])
   const layout = useMemo(() => layoutNodes(nodes, dragOffsets), [dragOffsets, nodes])
   const { positions, viewBox: computedViewBox, sectors, outerRingR } = layout
@@ -187,7 +187,7 @@ export const SwarmGraphCanvas = memo(function SwarmGraphCanvas({
             : (sector.startAngle + sector.endAngle) / 2
           const labelR = sector.outerR - 11
           return (
-            <g key={sector.id} data-testid={`swarm-graph-sector-${sector.id}`} pointerEvents="none">
+            <g key={sector.id} pointerEvents="none">
               <path
                 d={
                   sector.isFullCircle
@@ -246,7 +246,6 @@ export const SwarmGraphCanvas = memo(function SwarmGraphCanvas({
               data-active={isFocusActive ? 'true' : undefined}
               data-selected={isSelectedEdge ? 'true' : undefined}
               data-dimmed={dimmed ? 'true' : undefined}
-              data-testid={`swarm-graph-edge-${edge.from}-${edge.to}`}
               onMouseEnter={() => setHoveredEdgeId(edgeId)}
               onMouseLeave={() => setHoveredEdgeId((prev) => (prev === edgeId ? null : prev))}
               onFocus={() => setFocusedEdgeId(edgeId)}
@@ -333,7 +332,6 @@ export const SwarmGraphCanvas = memo(function SwarmGraphCanvas({
               role="graphics-symbol"
               aria-current={isSelected ? 'true' : undefined}
               aria-label={`@${node.displayName} (${displayRole}, ${displayState})`}
-              data-testid={`swarm-graph-node-${node.id}`}
               data-coord={isCoordinator ? 'true' : undefined}
               data-sending={node.id === sender ? 'true' : undefined}
               data-active={active ? 'true' : undefined}

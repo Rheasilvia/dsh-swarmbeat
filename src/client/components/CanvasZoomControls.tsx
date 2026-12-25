@@ -23,12 +23,11 @@ export function CanvasZoomControls({ controls, t }: CanvasZoomControlsProps) {
   return (
     <fieldset
       aria-label={t('graph.zoomControlsLabel')}
-      data-testid="swarm-graph-zoom-controls"
+      data-pip-hide-narrow=""
       className={cx(tokensCss['swarmTokens'], primitives['inlineRow'], css['controls'])}
     >
       <button
         type="button"
-        data-testid="swarm-graph-zoom-out"
         aria-label={t('graph.zoomOut')}
         title={t('graph.zoomOut')}
         disabled={zoom <= CANVAS_ZOOM_MIN}
@@ -39,8 +38,7 @@ export function CanvasZoomControls({ controls, t }: CanvasZoomControlsProps) {
       </button>
       <button
         type="button"
-        data-testid="swarm-graph-zoom-reset"
-        aria-label={`${resetLabel} (${pct})`}
+        aria-label={`${pct} ${resetLabel}`}
         title={resetLabel}
         disabled={!isTransformed}
         className={cx(
@@ -55,7 +53,6 @@ export function CanvasZoomControls({ controls, t }: CanvasZoomControlsProps) {
       </button>
       <button
         type="button"
-        data-testid="swarm-graph-zoom-in"
         aria-label={t('graph.zoomIn')}
         title={t('graph.zoomIn')}
         disabled={zoom >= CANVAS_ZOOM_MAX}

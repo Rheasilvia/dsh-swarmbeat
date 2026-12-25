@@ -11,11 +11,11 @@
   max-width: 100%;
   max-height: min(400px, 60vh);
   overflow: hidden;
-  border-radius: var(--dsw-radius-panel, 14px);
-  border: 1px solid var(--dsw-alias-border-l1, var(--swarm-border-1));
-  background: var(--dsw-specific-menu, var(--swarm-surface-2));
-  backdrop-filter: var(--dsw-menu-backdrop-filter, none);
-  box-shadow: var(--dsw-elevation-prominent, 0 8px 28px rgba(0, 0, 0, 0.14));
+  border-radius: var(--swarm-radius-panel);
+  border: 1px solid var(--swarm-border-1);
+  background: var(--swarm-surface-menu);
+  backdrop-filter: var(--swarm-menu-backdrop);
+  box-shadow: var(--swarm-elevation-prominent);
   color: var(--swarm-label-1);
   outline: none;
 }
@@ -23,7 +23,7 @@
 .header {
   gap: 2px;
   padding: 9px 12px 8px;
-  border-bottom: 1px solid var(--dsw-alias-border-l1, var(--swarm-border-1));
+  border-bottom: 1px solid var(--swarm-border-1);
 }
 
 .title {
@@ -65,14 +65,14 @@
 .errorBanner {
   border: 1px solid var(--swarm-error);
   background: var(--swarm-error-bg);
-  color: var(--swarm-error);
+  color: var(--swarm-error-label);
 }
 
 .footer {
   justify-content: space-between;
   gap: 8px;
   padding: 8px 12px;
-  border-top: 1px solid var(--dsw-alias-border-l1, var(--swarm-border-1));
+  border-top: 1px solid var(--swarm-border-1);
 }
 
 .footerActions {
@@ -94,13 +94,13 @@
 .resetButton,
 .cancelButton {
   border: 1px solid var(--swarm-border-2);
-  background: var(--dsw-alias-bg-layer-1, transparent);
+  background: var(--swarm-surface-layer-1);
   color: var(--swarm-label-1);
 }
 
 .saveButton {
-  border: 1px solid var(--swarm-accent);
-  background: var(--swarm-accent);
+  border: 1px solid var(--swarm-accent-solid);
+  background: var(--swarm-accent-solid);
   color: var(--swarm-on-color);
 }
 

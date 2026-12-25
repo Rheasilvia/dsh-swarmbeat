@@ -74,7 +74,6 @@ export function StageBrowserRail({
   return (
     <aside
       id={id}
-      data-testid="swarm-stage-browser-rail"
       data-narrow={narrow ? 'true' : undefined}
       aria-label={t('stage.browserLabel')}
       className={cx(
@@ -89,7 +88,6 @@ export function StageBrowserRail({
           <span className={primitives['ellipsis']}>{t('stage.browserLabel')}</span>
           <button
             type="button"
-            data-testid="swarm-stage-browser-close"
             aria-label={t('stage.browserClose')}
             title={t('stage.browserClose')}
             className={cx(primitives['inlineRow'], primitives['focusRing'], css['closeBtn'])}
@@ -120,7 +118,6 @@ export function StageBrowserRail({
             <div key={group.dirPath} className={primitives['col']}>
               <button
                 type="button"
-                data-testid="swarm-stage-folder-toggle"
                 aria-expanded={isExpanded}
                 aria-controls={isExpanded ? listId : undefined}
                 className={cx(primitives['focusRingInset'], filterCss['folderBtn'])}
@@ -150,7 +147,6 @@ export function StageBrowserRail({
                       <button
                         key={item.id}
                         type="button"
-                        data-testid="swarm-stage-browser-item"
                         data-artifact-id={item.id}
                         data-active={selected ? 'true' : 'false'}
                         data-unread={unread ? 'true' : 'false'}
@@ -205,7 +201,6 @@ export function StageBrowserRail({
                   {remaining > 0 ? (
                     <button
                       type="button"
-                      data-testid="swarm-stage-folder-more"
                       className={cx(
                         primitives['tabular'],
                         primitives['focusRingInset'],

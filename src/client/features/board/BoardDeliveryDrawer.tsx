@@ -59,10 +59,7 @@ export function BoardDeliveryDrawer({ swarmId, seq, t, fetchImpl }: BoardDeliver
     return <div className={css['deliveryDrawer']}>{t('board.delivery.legacy')}</div>
   }
   return (
-    <div
-      className={cx(primitives['col'], css['deliveryDrawer'])}
-      data-testid="board-delivery-drawer"
-    >
+    <div className={cx(primitives['col'], css['deliveryDrawer'])}>
       {detail.unresolved.length > 0 ? (
         <div className={primitives['rowWrap']}>
           <span className={css['deliveryLabel']}>{t('board.delivery.unresolved')}</span>

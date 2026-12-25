@@ -140,7 +140,7 @@ function renderTurnTriggerPlainFallback(props: unknown): ReactNode {
 
   return createElement(
     'section',
-    { 'data-testid': 'swarm-turn-trigger-fallback' },
+    { 'aria-label': fallbackTitle },
     createElement('div', null, fallbackTitle),
     plainText.length > 0 ? createElement('pre', null, plainText) : null,
   )

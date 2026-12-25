@@ -339,7 +339,6 @@ export function StageHtmlSandboxFrame({
       srcDoc={state.srcDoc}
       sandbox="allow-scripts"
       referrerPolicy="no-referrer"
-      data-testid="swarm-stage-iframe"
       className={css['frame']}
     />
   )

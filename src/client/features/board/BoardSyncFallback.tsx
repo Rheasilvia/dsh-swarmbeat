@@ -20,10 +20,7 @@ export function renderSyncFallback(
         aria-label={t('board.title')}
         aria-busy={isLoading || undefined}
       >
-        <output
-          className={cx(primitives['emptyBox'], css['syncStateBox'])}
-          data-testid={isLoading ? 'swarm-board-loading' : 'swarm-board-idle'}
-        >
+        <output className={cx(primitives['emptyBox'], css['syncStateBox'])}>
           {t(isLoading ? 'board.sync.loading' : 'board.empty')}
         </output>
       </section>
@@ -31,11 +28,7 @@ export function renderSyncFallback(
   }
   return (
     <section className={rootClass} aria-label={t('board.title')}>
-      <div
-        className={cx(primitives['col'], css['syncErrorBox'])}
-        role="alert"
-        data-testid="swarm-board-error"
-      >
+      <div className={cx(primitives['col'], css['syncErrorBox'])} role="alert">
         <strong>{t('board.sync.errorTitle')}</strong>
         <span>{syncState.error.message}</span>
         {onRetry !== undefined ? (

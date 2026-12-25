@@ -32,12 +32,12 @@
   object-fit: contain;
   transform-origin: center center;
   pointer-events: none;
-  outline: 1px solid light-dark(rgba(0, 0, 0, 0.1), rgba(255, 255, 255, 0.1));
+  outline: 1px solid var(--swarm-image-outline);
   outline-offset: -1px;
   background-image: conic-gradient(
-    rgba(128, 128, 128, 0.14) 90deg,
+    var(--swarm-border-1) 90deg,
     transparent 90deg 180deg,
-    rgba(128, 128, 128, 0.14) 180deg 270deg,
+    var(--swarm-border-1) 180deg 270deg,
     transparent 270deg
   );
   background-size: 16px 16px;

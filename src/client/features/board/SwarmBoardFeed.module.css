@@ -64,13 +64,13 @@
 }
 
 .followDot {
-  background: var(--dsw-alias-label-caption, currentColor);
+  background: var(--swarm-label-caption);
 }
 
 .followButton[aria-pressed='true'],
 .filterChip[aria-pressed='true'] {
   background: var(--swarm-accent-bg);
-  color: var(--swarm-accent);
+  color: var(--swarm-accent-label);
   font-weight: 600;
 }
 

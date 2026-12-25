@@ -73,10 +73,9 @@ export function StageCsvTable({ artifact, table, textTruncated, t }: StageCsvTab
 
   return (
     <div className={cx(primitives['col'], docCss['docScroll'])}>
-      <div data-testid="swarm-stage-csv-controls" className={css['toolbar']}>
+      <div className={css['toolbar']}>
         <input
           type="search"
-          data-testid="swarm-stage-csv-filter"
           aria-label={t('stage.filterRows')}
           placeholder={t('stage.filterRows')}
           value={activeState.query}
@@ -96,7 +95,6 @@ export function StageCsvTable({ artifact, table, textTruncated, t }: StageCsvTab
             : baseSummary}
         </output>
         <StageCopyButton
-          dataTestId="swarm-stage-csv-copy"
           idleKey="stage.copyTable"
           getText={() =>
             formatTableAsTsv(
@@ -109,11 +107,7 @@ export function StageCsvTable({ artifact, table, textTruncated, t }: StageCsvTab
         />
       </div>
       <div className={css['tableWrap']}>
-        <table
-          data-testid="swarm-stage-data-table"
-          className={css['dataTable']}
-          aria-label={artifact.target}
-        >
+        <table className={css['dataTable']} aria-label={artifact.target}>
           <thead>
             <tr>
               {table.headers.map((header, idx) => {
@@ -125,10 +119,9 @@ export function StageCsvTable({ artifact, table, textTruncated, t }: StageCsvTab
                   : 'none'
                 const glyph = !isSorted ? '↕' : activeState.sortDir === 'asc' ? '▲' : '▼'
                 return (
-                  <th key={idx} scope="col" aria-sort={ariaSort}>
+                  <th key={`${String(idx)}-${header}`} scope="col" aria-sort={ariaSort}>
                     <button
                       type="button"
-                      data-testid="swarm-stage-csv-sort"
                       data-sorted={isSorted ? 'true' : 'false'}
                       aria-label={t('stage.sortColumn').replace('{column}', header)}
                       className={cx(primitives['focusRingInset'], css['sortBtn'])}
@@ -148,7 +141,7 @@ export function StageCsvTable({ artifact, table, textTruncated, t }: StageCsvTab
             {visibleRows.map((item) => (
               <tr key={item.originalIndex}>
                 {item.row.map((cell, cIdx) => (
-                  <td key={cIdx}>{cell}</td>
+                  <td key={`${String(item.originalIndex)}-${String(cIdx)}`}>{cell}</td>
                 ))}
               </tr>
             ))}

@@ -8,7 +8,7 @@
   border: 1px solid var(--swarm-border-3);
   background: var(--swarm-surface-2);
   color: var(--swarm-label-1);
-  box-shadow: var(--dsw-elevation-panel, 0 12px 32px #0004);
+  box-shadow: var(--swarm-elevation-panel);
   box-sizing: border-box;
 }
 
@@ -85,7 +85,7 @@
   gap: 3px;
 }
 
-.pipAnchored[data-narrow-pip='true'] :is([data-testid$='reset'], [data-testid*='zoom']) {
+.pipAnchored[data-narrow-pip='true'] [data-pip-hide-narrow] {
   display: none;
 }
 
@@ -120,7 +120,7 @@
 .pipDockBtn {
   border: 1px solid var(--swarm-accent);
   background: var(--swarm-accent-bg);
-  color: var(--swarm-accent);
+  color: var(--swarm-accent-label);
 }
 
 .pipDockBtn:hover {

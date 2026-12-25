@@ -253,6 +253,9 @@ export function SwarmStagePipWindow({
             t('stage.pipReset'),
             t('stage.pipReset'),
             () => resolvedPrefsStore.setStagePipGeometry({ offsetX: 0, offsetY: 0 }),
+            false,
+            undefined,
+            true,
           ],
         ] satisfies readonly PipButtonSpec[])
       : []),
@@ -263,12 +266,18 @@ export function SwarmStagePipWindow({
             t('stage.pipZoomOut'),
             '−',
             () => stepZoom(-PIP_ZOOM_STEP_SCALE),
+            false,
+            undefined,
+            true,
           ],
           [
             'swarm-stage-pip-zoom-in',
             t('stage.pipZoomIn'),
             '+',
             () => stepZoom(PIP_ZOOM_STEP_SCALE),
+            false,
+            undefined,
+            true,
           ],
         ] satisfies readonly PipButtonSpec[])
       : []),
@@ -279,9 +288,20 @@ export function SwarmStagePipWindow({
       () => setMaximized((prev) => !prev),
       false,
       maximized,
+      undefined,
+      'expand',
     ],
     ['swarm-stage-pip-dock', t('stage.pipDock'), t('stage.pipDock'), handleDock, true],
-    ['swarm-stage-pip-minimize', t('stage.pipMinimize'), '—', handleMinimize],
+    [
+      'swarm-stage-pip-minimize',
+      t('stage.pipMinimize'),
+      '—',
+      handleMinimize,
+      undefined,
+      undefined,
+      undefined,
+      'minimize',
+    ],
     ['swarm-stage-pip-close', t('stage.pipClose'), '×', handleClose],
   ]
 
@@ -304,7 +324,7 @@ export function SwarmStagePipWindow({
     <section
       ref={attachWindowRef}
       aria-label={pipTitleLabel}
-      data-testid="swarm-stage-pip-window"
+      data-stage-host="pip"
       data-compact={isNarrow ? 'true' : 'false'}
       data-narrow-pip={narrowPip ? 'true' : undefined}
       data-maximized={maximized ? 'true' : undefined}
@@ -313,7 +333,6 @@ export function SwarmStagePipWindow({
       className={cx(tokensCss['swarmTokens'], primitives['col'], css['pipAnchored'])}
     >
       <div
-        data-testid="swarm-stage-pip-header"
         className={cx(primitives['row'], css['dragHandleBar'])}
         onPointerDown={maximized ? undefined : beginDrag}
         {...manipulationHandlers}
@@ -360,7 +379,6 @@ export function SwarmStagePipWindow({
             <div
               key={dir}
               aria-hidden="true"
-              data-testid={`swarm-stage-pip-resize-${dir}`}
               title={t('stage.pipResize')}
               className={css[dir === 'bl' ? 'resizeGripBL' : 'resizeGripBR']}
               onPointerDown={(event) => beginResize(dir, event)}

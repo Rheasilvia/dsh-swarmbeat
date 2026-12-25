@@ -54,7 +54,6 @@ export function SwarmCommandCard({ node, t }: SwarmCommandCardProps) {
   return (
     <div
       className={cx(tokensCss['swarmTokens'], primitives['col'], css['cardRow'])}
-      data-testid="swarm-command-card"
       data-state={state}
     >
       <button
@@ -121,7 +120,6 @@ export function SwarmToolCard({ phase, toolName, block, t }: SwarmToolCardProps)
   return (
     <div
       className={cx(tokensCss['swarmTokens'], primitives['col'], css['cardRow'])}
-      data-testid={`swarm-tool-card-${toolName}`}
       data-state={state}
     >
       <button

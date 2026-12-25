@@ -13,7 +13,6 @@ export interface BoardWakeNoticeProps {
   readonly rawBodyText: string
   readonly summary: string
   readonly surface: 'block' | 'phrasing'
-  readonly testIdPrefix: 'swarm-board-wake' | 'swarm-legacy-wake'
   readonly clock?: string
   readonly iso?: string
   readonly boardLabel: string
@@ -27,7 +26,6 @@ export function BoardWakeNotice({
   rawBodyText,
   summary,
   surface,
-  testIdPrefix,
   clock,
   iso,
   boardLabel,
@@ -97,7 +95,6 @@ export function BoardWakeNotice({
           <button
             type="button"
             className={cx(primitives['focusRing'], css['rawToggle'])}
-            data-testid={`${testIdPrefix}-raw-toggle`}
             aria-expanded={showRaw}
             onClick={() => setShowRaw((prev) => !prev)}
           >
@@ -162,7 +159,6 @@ export function BoardWakeNotice({
   if (isPhrasing) {
     return (
       <span
-        data-testid={`${testIdPrefix}-card`}
         data-surface="phrasing"
         data-open={open ? 'true' : 'false'}
         className={cx(
@@ -179,7 +175,6 @@ export function BoardWakeNotice({
           <span
             id={bodyId}
             className={cx(primitives['col'], primitives['minW0'], css['parsedPanel'])}
-            data-testid={`${testIdPrefix}-parsed`}
           >
             {itemsBody}
           </span>
@@ -191,7 +186,6 @@ export function BoardWakeNotice({
   return (
     <section
       className={cx(tokensCss['swarmTokens'], primitives['col'], primitives['minW0'], css['wrap'])}
-      data-testid={`${testIdPrefix}-row`}
       data-surface="block"
       data-open={open ? 'true' : 'false'}
     >
@@ -199,11 +193,7 @@ export function BoardWakeNotice({
         {headerControls}
       </div>
       {open && parsed !== null ? (
-        <div
-          id={bodyId}
-          className={cx(primitives['col'], primitives['minW0'], css['parsedPanel'])}
-          data-testid={`${testIdPrefix}-parsed`}
-        >
+        <div id={bodyId} className={cx(primitives['col'], primitives['minW0'], css['parsedPanel'])}>
           {itemsBody}
         </div>
       ) : open && rawBodyText.length > 0 ? (

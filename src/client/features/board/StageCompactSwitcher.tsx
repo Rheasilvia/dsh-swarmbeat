@@ -114,7 +114,6 @@ export function StageCompactSwitcher({
       <button
         ref={triggerRef}
         type="button"
-        data-testid="swarm-stage-switcher-trigger"
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
@@ -143,7 +142,6 @@ export function StageCompactSwitcher({
           open
           id={menuId}
           aria-label={t('stage.switcherLabel')}
-          data-testid="swarm-stage-switcher-menu"
           className={css['switcherMenu']}
         >
           <StageFilterControls
@@ -176,7 +174,6 @@ export function StageCompactSwitcher({
                         itemRefs.current[artifact.id] = el
                       }}
                       type="button"
-                      data-testid="swarm-stage-switcher-item"
                       data-artifact-id={artifact.id}
                       data-selected={selected ? 'true' : 'false'}
                       aria-current={selected ? 'true' : undefined}

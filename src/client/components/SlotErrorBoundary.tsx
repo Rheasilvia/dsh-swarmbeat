@@ -79,14 +79,12 @@ export class SlotErrorBoundary extends Component<SlotErrorBoundaryProps, SlotErr
       return (
         <div
           role="alert"
-          data-testid="swarm-slot-error-fallback"
           className={cx(tokensCss['swarmTokens'], primitives['inlineRow'], css['fallback'])}
         >
           <span>{this.props.fallbackText ?? 'Swarm view failed to render'}</span>
           <button
             type="button"
             className={cx(primitives['pill'], primitives['focusRing'], css['retryButton'])}
-            data-testid="swarm-slot-error-retry"
             onClick={this.handleReset}
           >
             {this.props.retryLabel ?? 'Retry'}

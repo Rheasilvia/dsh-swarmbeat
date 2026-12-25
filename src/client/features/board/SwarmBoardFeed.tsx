@@ -199,10 +199,7 @@ export function SwarmBoardFeed({
       />
 
       {threadFilter !== null ? (
-        <div
-          className={cx(primitives['row'], primitives['shrink0'], css['threadFocusBar'])}
-          data-testid="swarm-board-thread-focus"
-        >
+        <div className={cx(primitives['row'], primitives['shrink0'], css['threadFocusBar'])}>
           <span
             className={cx(primitives['ellipsis'], primitives['tabular'], css['threadFocusText'])}
           >
@@ -230,7 +227,6 @@ export function SwarmBoardFeed({
       ) : (
         <div
           ref={feedRef}
-          data-testid="swarm-board-feed"
           className={cx(primitives['minW0'], css['feed'])}
           onScroll={(event) => setScrollOffset(event.currentTarget.scrollTop)}
         >

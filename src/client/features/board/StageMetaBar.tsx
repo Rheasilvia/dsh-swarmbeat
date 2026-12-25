@@ -56,7 +56,7 @@ export function StageMetaBar({
 
   if (compact) {
     return (
-      <div data-testid="swarm-stage-compact-bar" className={css['compactBar']}>
+      <div className={css['compactBar']}>
         <div className={css['compactInfo']}>
           <span className={css['compactMember']}>{`@${active.member}`}</span>
           <span
@@ -70,7 +70,7 @@ export function StageMetaBar({
               {t('stage.updated')}
             </span>
           ) : null}
-          <span data-testid="swarm-stage-path" title={active.target} className={css['compactPath']}>
+          <span title={active.target} className={css['compactPath']}>
             {active.target}
           </span>
         </div>
@@ -78,7 +78,6 @@ export function StageMetaBar({
           {canCite ? (
             <button
               type="button"
-              data-testid="swarm-stage-cite"
               aria-label={t('stage.citeToComposer')}
               title={t('stage.citeToComposer')}
               className={cx(primitives['focusRing'], css['compactBtn'])}
@@ -88,7 +87,6 @@ export function StageMetaBar({
             </button>
           ) : null}
           <StageCopyButton
-            dataTestId="swarm-stage-copy-path"
             idleKey="stage.copyPath"
             getText={() => active.target}
             t={t}
@@ -98,7 +96,6 @@ export function StageMetaBar({
           {canRefresh ? (
             <button
               type="button"
-              data-testid="swarm-stage-refresh"
               aria-label={t('stage.refresh')}
               title={t('stage.refresh')}
               className={cx(primitives['focusRing'], css['compactBtn'])}
@@ -144,7 +141,6 @@ export function StageMetaBar({
 
   return (
     <div
-      data-testid="swarm-stage-meta-bar"
       className={cx(
         primitives['rowWrap'],
         primitives['shrink0'],
@@ -181,7 +177,7 @@ export function StageMetaBar({
           </span>
         ) : null}
         {active.target.length > 0 ? (
-          <code data-testid="swarm-stage-path" title={active.target} className={css['pathCode']}>
+          <code title={active.target} className={css['pathCode']}>
             {active.target}
           </code>
         ) : null}
@@ -194,18 +190,12 @@ export function StageMetaBar({
           </button>
         ) : null}
         {canCite ? (
-          <button
-            type="button"
-            data-testid="swarm-stage-cite"
-            className={pillBtn}
-            onClick={() => onReferenceArtifact(active)}
-          >
+          <button type="button" className={pillBtn} onClick={() => onReferenceArtifact(active)}>
             {t('stage.citeToComposer')}
           </button>
         ) : null}
         {active.target.length > 0 ? (
           <StageCopyButton
-            dataTestId="swarm-stage-copy-path"
             idleKey="stage.copyPath"
             getText={() => active.target}
             t={t}
@@ -213,12 +203,7 @@ export function StageMetaBar({
           />
         ) : null}
         {canRefresh ? (
-          <button
-            type="button"
-            data-testid="swarm-stage-refresh"
-            className={pillBtn}
-            onClick={onRefresh}
-          >
+          <button type="button" className={pillBtn} onClick={onRefresh}>
             {t('stage.refresh')}
           </button>
         ) : null}

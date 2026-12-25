@@ -100,7 +100,6 @@ export function StageTabBar({
       <button
         ref={isPrev ? prevScrollBtnRef : nextScrollBtnRef}
         type="button"
-        data-testid={`swarm-stage-tabs-${kind}`}
         aria-label={label}
         title={label}
         disabled={!(isPrev ? canScrollLeft : canScrollRight)}
@@ -156,7 +155,6 @@ export function StageTabBar({
                 aria-controls={`${baseId}-panel`}
                 tabIndex={selected ? 0 : -1}
                 title={`${artifact.title} · ${formatStageRevision(artifact.revision)}`}
-                data-testid="swarm-stage-artifact-tab"
                 data-artifact-id={artifact.id}
                 data-unread={unread ? 'true' : 'false'}
                 className={cx(
@@ -199,17 +197,13 @@ export function StageTabBar({
 
       <div className={cx(primitives['row'], primitives['shrink0'], css['actions'])}>
         {playingArtifactId !== null ? (
-          <span
-            data-testid="swarm-stage-playing-locked"
-            className={cx(primitives['pill'], overviewCss['metaTag'], css['playingBadge'])}
-          >
+          <span className={cx(primitives['pill'], overviewCss['metaTag'], css['playingBadge'])}>
             {t('stage.playingLocked')}
           </span>
         ) : null}
         <button
           type="button"
           aria-pressed={followLive}
-          data-testid="swarm-stage-live-toggle"
           className={cx(pillBtn, css['liveBtn'])}
           onClick={toggleStageLive}
         >
@@ -218,7 +212,7 @@ export function StageTabBar({
         {onPopOutToPip !== undefined ? (
           <button
             type="button"
-            data-testid="swarm-stage-pop-out"
+            data-stage-pip-trigger="board"
             className={pillBtn}
             onClick={onPopOutToPip}
           >

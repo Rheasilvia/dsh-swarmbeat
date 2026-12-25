@@ -79,7 +79,7 @@ export function SwarmOverviewPane({ t, fetchImpl, tasks }: SwarmOverviewPaneProp
 
   if (overview.status === 'error' && !hasHostTasks) {
     return (
-      <div className={css['errorBox']} data-testid="swarm-overview-error" role="alert">
+      <div className={css['errorBox']} role="alert">
         <strong>{t('overview.error')}</strong>
         {overview.error.length > 0 ? <span>{`: ${overview.error}`}</span> : null}
       </div>
@@ -93,11 +93,7 @@ export function SwarmOverviewPane({ t, fetchImpl, tasks }: SwarmOverviewPaneProp
     messages.length === 0 &&
     stage.artifacts.length === 0
   ) {
-    return (
-      <div className={primitives['emptyBox']} data-testid="swarm-overview-empty">
-        {t('overview.empty')}
-      </div>
-    )
+    return <div className={primitives['emptyBox']}>{t('overview.empty')}</div>
   }
 
   return (
@@ -122,7 +118,6 @@ export function SwarmOverviewPane({ t, fetchImpl, tasks }: SwarmOverviewPaneProp
 
       <section
         className={cx(primitives['col'], primitives['minW0'], css['overviewStack'])}
-        data-testid="narrator-commentary-section"
         aria-label={hasHostTasks ? t('tasks.narratorTitle') : undefined}
       >
         {hasHostTasks ? (
@@ -148,18 +143,16 @@ export function SwarmOverviewPane({ t, fetchImpl, tasks }: SwarmOverviewPaneProp
           </button>
         ) : null}
         {hasHostTasks && !narratorOpen ? null : overview.status === 'error' ? (
-          <div className={css['errorBox']} data-testid="swarm-overview-error" role="alert">
+          <div className={css['errorBox']} role="alert">
             <strong>{t('overview.error')}</strong>
             {overview.error.length > 0 ? <span>{`: ${overview.error}`}</span> : null}
           </div>
         ) : (
           <>
             {isDerived ? (
-              <output className={css['derivedBanner']} data-testid="swarm-overview-derived">
-                {t('overview.derivedBadge')}
-              </output>
+              <output className={css['derivedBanner']}>{t('overview.derivedBadge')}</output>
             ) : effectiveOverview.as_of_seq < headSeq ? (
-              <output className={css['staleBanner']} data-testid="swarm-overview-stale">
+              <output className={css['staleBanner']}>
                 {`${t('overview.stale')} (#${String(effectiveOverview.as_of_seq)} < #${String(headSeq)})`}
               </output>
             ) : null}

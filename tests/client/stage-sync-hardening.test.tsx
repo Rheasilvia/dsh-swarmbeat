@@ -16,6 +16,10 @@ import { applyClientPlugin, type SessionListSnapshot } from './helpers/client-sl
 import { createMemoryBoardTransport } from './helpers/memory-board-transport.ts'
 import { createClientTranslator } from './helpers/translator.ts'
 
+function getStagePanes(root: ParentNode = document): Element[] {
+  return Array.from(root.querySelectorAll('[data-stage-host="pane"]'))
+}
+
 function makeActiveSnapshot(
   swarmId: string,
   overrides: Partial<SwarmProjectionSnapshot> = {},
@@ -278,9 +282,9 @@ describe('v0.2.0 Client Hardening: SSE pool, single-mount Stage, keystroke perf,
 
     const view = render(<Harness />)
     await waitFor(() => {
-      expect(screen.getByTestId('swarm-stage-pip-window')).toBeInTheDocument()
+      expect(screen.getByRole('region', { name: 'PiP' })).toHaveAttribute('data-stage-host', 'pip')
     })
-    expect(screen.getAllByTestId('swarm-stage-pane')).toHaveLength(1)
+    expect(getStagePanes()).toHaveLength(1)
     expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true')
 
     act(() => {
@@ -288,10 +292,10 @@ describe('v0.2.0 Client Hardening: SSE pool, single-mount Stage, keystroke perf,
     })
 
     await waitFor(() => {
-      expect(screen.queryByTestId('swarm-stage-pip-window')).toBeNull()
+      expect(screen.queryByRole('region', { name: 'PiP' })).toBeNull()
       expect(screen.getByRole('tab', { name: /Stage/ })).toHaveAttribute('aria-selected', 'true')
     })
-    expect(screen.getAllByTestId('swarm-stage-pane')).toHaveLength(1)
+    expect(getStagePanes()).toHaveLength(1)
     expect(prefsStore.getStageRuntime('swarm-remount').lastTabRequestNonce).toBe(1)
     expect(prefsStore.getStageRuntime('swarm-remount').lastArtifactFocusNonce).toBeNull()
 
@@ -304,8 +308,9 @@ describe('v0.2.0 Client Hardening: SSE pool, single-mount Stage, keystroke perf,
     })
 
     await waitFor(() => {
-      const activeTab = screen.getByTestId('swarm-stage-artifact-tab')
-      expect(activeTab).toHaveAttribute('data-artifact-id', 'art-slow')
+      const stagePanel = screen.getByRole('region', { name: 'dist/slow.html' })
+      const activeTitle = document.getElementById(stagePanel.getAttribute('aria-labelledby') ?? '')
+      expect(activeTitle).toHaveAttribute('data-artifact-id', 'art-slow')
     })
     expect(prefsStore.getStageRuntime('swarm-remount').lastArtifactFocusNonce).toBe(1)
     const refresh = { ...artSlow, source: 'refresh' as const, revision: 12, title: 'HEAD v6' }
@@ -319,27 +324,28 @@ describe('v0.2.0 Client Hardening: SSE pool, single-mount Stage, keystroke perf,
       }
     })
     expect(await screen.findByText('Updated')).toBeInTheDocument()
-    expect(screen.getByTestId('swarm-stage-meta-bar')).toHaveTextContent('r12')
-    expect(screen.getByTestId('swarm-stage-meta-bar')).toHaveTextContent('@' + artSlow.member)
+    const metaGroup = screen.getByTitle('dist/slow.html').parentElement!
+    expect(metaGroup).toHaveTextContent('r12')
+    expect(metaGroup).toHaveTextContent('@' + artSlow.member)
 
     const user = userEvent.setup()
-    await user.click(screen.getByTestId('swarm-stage-pop-out'))
+    await user.click(screen.getByRole('button', { name: 'Pop out to PiP' }))
     await waitFor(() => {
-      expect(screen.getByTestId('swarm-stage-pip-window')).toBeInTheDocument()
+      expect(screen.getByRole('region', { name: 'PiP' })).toHaveAttribute('data-stage-host', 'pip')
     })
     expect(resolveStageHost(prefsStore.getSnapshot(), 'swarm-remount')).toBe('pip')
-    expect(screen.getAllByTestId('swarm-stage-pane')).toHaveLength(1)
-    expect(screen.getByTestId('swarm-stage-pip-window')).toHaveTextContent('r12')
+    expect(getStagePanes()).toHaveLength(1)
+    expect(screen.getByRole('region', { name: 'PiP' })).toHaveTextContent('r12')
     expect(screen.getAllByText('Updated')).toHaveLength(1)
 
     view.unmount()
 
     const remounted = render(<Harness />)
     await waitFor(() => {
-      expect(screen.getByTestId('swarm-stage-pip-window')).toBeInTheDocument()
+      expect(screen.getByRole('region', { name: 'PiP' })).toHaveAttribute('data-stage-host', 'pip')
     })
     expect(resolveStageHost(prefsStore.getSnapshot(), 'swarm-remount')).toBe('pip')
-    expect(screen.getAllByTestId('swarm-stage-pane')).toHaveLength(1)
+    expect(getStagePanes()).toHaveLength(1)
     expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true')
 
     remounted.unmount()
@@ -477,10 +483,10 @@ describe('v0.2.0 Client Hardening: SSE pool, single-mount Stage, keystroke perf,
       await waitFor(() => {
         expect(openedStreams).toEqual(['/api/agy-swarm/events?swarmIds=swarm-active-board'])
       })
-      expect(screen.queryByTestId('swarm-stage-pip-window')).toBeNull()
+      expect(screen.queryByRole('region', { name: 'PiP' })).toBeNull()
 
       const setItemSpy = vi.spyOn(Storage.prototype, 'setItem')
-      await userEvent.setup().click(screen.getByTestId('swarm-status-stage-board'))
+      await userEvent.setup().click(screen.getByRole('button', { name: 'Board Stage' }))
       expect(setItemSpy.mock.calls.length).toBeLessThanOrEqual(1)
     } finally {
       localStorage.clear()
@@ -638,7 +644,10 @@ describe('v0.2.0 Client Hardening: SSE pool, single-mount Stage, keystroke perf,
 
       const view = render(renderTree('sess-perf'))
       await waitFor(() => {
-        expect(screen.getByTestId('swarm-stage-pip-window')).toBeInTheDocument()
+        expect(screen.getByRole('region', { name: 'PiP' })).toHaveAttribute(
+          'data-stage-host',
+          'pip',
+        )
       })
 
       overlayRenders.mockClear()
@@ -666,7 +675,7 @@ describe('v0.2.0 Client Hardening: SSE pool, single-mount Stage, keystroke perf,
         currentInput = { ...currentInput, draft: '', queue: [{ id: 'q1' }] }
         for (const l of [...inputListeners]) l()
       })
-      expect(screen.queryByTestId('swarm-prompt-fill')).toBeNull()
+      expect(screen.queryByRole('button', { name: /^Fill suggestion:/ })).toBeNull()
       const textbox = screen.getByRole('textbox')
       act(() => {
         textbox.focus()
@@ -683,7 +692,7 @@ describe('v0.2.0 Client Hardening: SSE pool, single-mount Stage, keystroke perf,
         currentInput = { ...currentInput, draft: '', queue: [] }
         for (const l of [...inputListeners]) l()
       })
-      expect(screen.getByTestId('swarm-prompt-fill')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /^Fill suggestion:/ })).toBeInTheDocument()
 
       textbox.setAttribute('aria-disabled', 'true')
       const disabledTab = new KeyboardEvent('keydown', {
@@ -706,17 +715,12 @@ describe('v0.2.0 Client Hardening: SSE pool, single-mount Stage, keystroke perf,
       textbox.removeAttribute('data-composer-composing')
 
       const user = userEvent.setup()
-      const srcTab = screen
-        .getAllByTestId('swarm-stage-artifact-tab')
-        .find((el) => el.dataset['artifactId'] === 'art-src')!
-      await user.click(srcTab)
-      await user.click(screen.getByTestId('swarm-stage-cite'))
+      const stageTabs = screen.getByRole('tablist', { name: 'Staged artifacts' })
+      await user.click(within(stageTabs).getByRole('tab', { name: 'src/app.js' }))
+      await user.click(screen.getByRole('button', { name: 'Cite' }))
       expect(setDraft).toHaveBeenLastCalledWith('Regarding src/app.js (r1, @api): ')
 
-      const rootTab = screen
-        .getAllByTestId('swarm-stage-artifact-tab')
-        .find((el) => el.dataset['artifactId'] === 'art-root')!
-      await user.click(rootTab)
+      await user.click(within(stageTabs).getByRole('tab', { name: 'app.js' }))
       act(() => {
         currentInput = {
           ...currentInput,
@@ -724,20 +728,20 @@ describe('v0.2.0 Client Hardening: SSE pool, single-mount Stage, keystroke perf,
         }
         for (const l of [...inputListeners]) l()
       })
-      await user.click(screen.getByTestId('swarm-stage-cite'))
+      await user.click(screen.getByRole('button', { name: 'Cite' }))
       expect(setDraft).toHaveBeenLastCalledWith(
         'Regarding src/app.js (r1, @api): My notes. `app.js` (r0, @api) `app.js` (r1, @api) ',
       )
 
       const callsBeforeDuplicate = setDraft.mock.calls.length
-      await user.click(screen.getByTestId('swarm-stage-cite'))
+      await user.click(screen.getByRole('button', { name: 'Cite' }))
       expect(setDraft.mock.calls.length).toBe(callsBeforeDuplicate)
 
       act(() => {
         currentInput = { ...currentInput, phase: 'sending' }
         for (const l of [...inputListeners]) l()
       })
-      await user.click(screen.getByTestId('swarm-stage-cite'))
+      await user.click(screen.getByRole('button', { name: 'Cite' }))
       expect(setDraft.mock.calls.length).toBe(callsBeforeDuplicate)
 
       act(() => {
@@ -746,7 +750,7 @@ describe('v0.2.0 Client Hardening: SSE pool, single-mount Stage, keystroke perf,
       })
       view.rerender(renderTree('sess-b'))
       await waitFor(() => {
-        expect(screen.getByTestId('swarm-prompt-fill')).toBeInTheDocument()
+        expect(screen.getByRole('button', { name: /^Fill suggestion:/ })).toBeInTheDocument()
       })
       act(() => {
         currentInput = { ...currentInput, phase: 'sending' }
@@ -757,11 +761,11 @@ describe('v0.2.0 Client Hardening: SSE pool, single-mount Stage, keystroke perf,
         for (const l of [...inputListeners]) l()
       })
       await waitFor(() => {
-        expect(screen.queryByTestId('swarm-prompt-fill')).toBeNull()
+        expect(screen.queryByRole('button', { name: /^Fill suggestion:/ })).toBeNull()
       })
 
       view.rerender(renderTree('non-swarm'))
-      expect(screen.queryByTestId('swarm-stage-pip-window')).toBeNull()
+      expect(screen.queryByRole('region', { name: 'PiP' })).toBeNull()
     } finally {
       harness.disposeEffects()
     }
@@ -897,7 +901,7 @@ describe('v0.2.0 Client Hardening: SSE pool, single-mount Stage, keystroke perf,
 
       const view = render(
         <div data-conversation-content="true">
-          <div data-composer-card="" data-testid="zh-composer-card">
+          <div data-composer-card="">
             <div data-composer-overlay="">
               {createElement(overlaySlot.component, {
                 sessionId: 'sess-zh-sync',
@@ -907,7 +911,7 @@ describe('v0.2.0 Client Hardening: SSE pool, single-mount Stage, keystroke perf,
                 t: zhT,
               })}
             </div>
-            <div data-input-scroll="" data-testid="zh-scroll">
+            <div data-input-scroll="">
               <textarea data-composer-input="" aria-label="输入消息" />
             </div>
           </div>
@@ -919,9 +923,9 @@ describe('v0.2.0 Client Hardening: SSE pool, single-mount Stage, keystroke perf,
       )
       expect(placeholderSlot).toBeDefined()
 
-      const card = screen.getByTestId('zh-composer-card')
+      const scrollEl = screen.getByRole('textbox', { name: '输入消息' }).parentElement!
+      const card = scrollEl.parentElement!
       const querySpy = vi.spyOn(card, 'querySelector')
-      const scrollEl = screen.getByTestId('zh-scroll')
       const dummyNode = document.createElement('span')
       act(() => {
         scrollEl.appendChild(dummyNode)

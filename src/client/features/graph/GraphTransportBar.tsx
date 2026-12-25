@@ -97,7 +97,6 @@ export function GraphTransportBar({
       </button>
       <input
         type="range"
-        data-testid="swarm-graph-scrubber"
         className={cx(primitives['focusRing'], css['scrubber'])}
         aria-label={t('graph.scrubberLabel')}
         min={0}
@@ -107,7 +106,6 @@ export function GraphTransportBar({
       />
       {!isLive ? (
         <output
-          data-testid="swarm-historical-cut-bar"
           className={cx(primitives['inlineRow'], primitives['shrink0'], css['cutInline'])}
           title={t('graph.viewingCut')
             .replace('{seq}', String(seqVal))
@@ -125,7 +123,6 @@ export function GraphTransportBar({
       ) : null}
       <button
         type="button"
-        data-testid="swarm-graph-live"
         className={cx(
           primitives['pill'],
           primitives['shrink0'],

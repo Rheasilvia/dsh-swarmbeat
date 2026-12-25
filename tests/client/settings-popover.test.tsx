@@ -215,9 +215,10 @@ describe('Settings Popover command correlation, slot, and lifecycle', () => {
           />
         </div>,
       )
-      const cards = screen.getAllByTestId('swarm-command-card')
-      expect(cards).toHaveLength(1)
-      expect(cards[0]).toHaveAttribute('data-state', 'error')
+      const cardButtons = screen.getAllByRole('button', { name: /^Swarm Launch/ })
+      expect(cardButtons).toHaveLength(1)
+      expect(cardButtons[0]).toHaveTextContent('Swarm launch failed')
+      expect(cardButtons[0]!.parentElement).toHaveAttribute('data-state', 'error')
 
       const overlayRender = render(
         <div>
@@ -249,10 +250,11 @@ describe('Settings Popover command correlation, slot, and lifecycle', () => {
       })
 
       const dialog = within(overlay).getByRole('dialog')
-      expect(dialog.querySelector('[data-trigger-menu]')).toBeNull()
-      expect(dialog.querySelector('[role="option"][id^="dsh-slash-option-command-"]')).toBeNull()
+      expect(within(dialog).queryByRole('listbox')).toBeNull()
+      expect(within(dialog).queryByRole('option', { name: /swarmit|beat/i })).toBeNull()
+      const menu = within(overlay).getByRole('listbox', { name: 'Suggestions' })
       await waitFor(() => {
-        expect(overlay.querySelectorAll('[data-trigger-menu] svg')).toHaveLength(2)
+        expect(menu.querySelectorAll('svg')).toHaveLength(2)
       })
 
       overlayRender.unmount()
@@ -373,8 +375,8 @@ describe('Settings Popover command correlation, slot, and lifecycle', () => {
     })
     fake.mutate.mockImplementationOnce(
       () =>
-        new Promise<boolean>((resolve) => {
-          resolveMutate = resolve
+        new Promise<boolean>((finish) => {
+          resolveMutate = finish
         }),
     )
 
@@ -734,7 +736,7 @@ describe('Settings Popover command correlation, slot, and lifecycle', () => {
       })
       composerInput.setAttribute('contenteditable', 'true')
 
-      fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+      await user.keyboard('{Escape}')
       expect(screen.queryByRole('dialog')).toBeNull()
       expect(document.activeElement).toBe(composerInput)
 
@@ -1146,8 +1148,8 @@ describe('Settings Popover command correlation, slot, and lifecycle', () => {
     const fake = createFakeConfigForms()
     fake.mutate.mockImplementationOnce(
       () =>
-        new Promise<boolean>((resolve) => {
-          resolveMutate = resolve
+        new Promise<boolean>((finish) => {
+          resolveMutate = finish
         }),
     )
     const harness = applyClientPlugin({ configForms: fake.service })
@@ -1183,8 +1185,7 @@ describe('Settings Popover command correlation, slot, and lifecycle', () => {
       expect(saveButton).toBeEnabled()
       expect(resetButton).toBeEnabled()
 
-      fireEvent.click(saveButton)
-      fireEvent.click(saveButton)
+      await user.dblClick(saveButton)
       expect(fake.mutate).toHaveBeenCalledTimes(1)
       expect(screen.getByRole('button', { name: /Saving/ })).toBeDisabled()
       expect(resetButton).toBeDisabled()
@@ -1669,7 +1670,7 @@ describe('Settings Popover command correlation, slot, and lifecycle', () => {
           text: SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE,
         })
       })
-      const dialog = screen.getByTestId('swarm-settings-popover')
+      const dialog = screen.getByRole('dialog', { name: 'SwarmBeat Settings' })
       expect(dialog.style.maxHeight).toBe('349px')
 
       mockBottom = 350
@@ -2007,6 +2008,7 @@ describe('Settings Popover command correlation, slot, and lifecycle', () => {
   })
 
   it('aborts in-flight catalog fetches on close and ignores stale responses', async () => {
+    const user = userEvent.setup()
     let abortSignal: AbortSignal | undefined
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(
       (_input, init) =>
@@ -2028,7 +2030,7 @@ describe('Settings Popover command correlation, slot, and lifecycle', () => {
         })
       })
       expect(abortSignal?.aborted).toBe(false)
-      fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+      await user.keyboard('{Escape}')
       expect(abortSignal?.aborted).toBe(true)
     } finally {
       fetchSpy.mockRestore()

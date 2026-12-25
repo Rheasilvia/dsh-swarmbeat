@@ -105,7 +105,6 @@ function SwarmSettingsPopoverDialog({
       aria-modal="false"
       aria-labelledby={headingId}
       tabIndex={-1}
-      data-testid="swarm-settings-popover"
       className={cx(tokensCss['swarmTokens'], primitives['col'], css['popover'])}
       style={maxHeight !== undefined ? { maxHeight } : undefined}
       onKeyDown={handleKeyDown}

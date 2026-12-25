@@ -48,12 +48,9 @@ export function OverviewUsageSummary(props: OverviewUsageSummaryProps) {
     css['usageWrap'],
     variant === 'overall' ? css['overallRow'] : css['workstreamRow'],
   )
-  const testId =
-    variant === 'overall' ? 'swarm-overview-overall-usage' : 'swarm-overview-workstream-usage'
-
   if (summary.available && summary.countedSessions === 0 && summary.loadingSessions > 0) {
     return (
-      <div className={rowClass} data-testid={testId}>
+      <div className={rowClass}>
         <output
           className={cx(primitives['tabular'], css['loadingText'])}
           aria-label={t('overview.usage.loading')}
@@ -107,12 +104,7 @@ export function OverviewUsageSummary(props: OverviewUsageSummaryProps) {
     summary.unavailableSessions + summary.migrationRequiredSessions + summary.loadingSessions
 
   return (
-    <div
-      className={rowClass}
-      data-testid={testId}
-      onMouseEnter={handleMouseEnter}
-      onMouseLeave={handleMouseLeave}
-    >
+    <div className={rowClass} onMouseEnter={handleMouseEnter} onMouseLeave={handleMouseLeave}>
       <button
         type="button"
         className={cx(

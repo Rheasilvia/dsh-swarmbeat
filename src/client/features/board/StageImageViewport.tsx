@@ -153,14 +153,12 @@ export function StageImageViewport({
 
   return (
     <div
-      data-testid="swarm-stage-image-viewport"
       data-compact={compact ? 'true' : undefined}
       className={cx(primitives['col'], primitives['grow'], primitives['minW0'], css['wrap'])}
     >
       <section
         ref={attachSurfaceRef}
         aria-label={t('stage.imageCanvasLabel')}
-        data-testid="swarm-stage-image-surface"
         data-panning={isPanning ? 'true' : undefined}
         className={css['surface']}
         {...svgHandlers}
@@ -169,7 +167,6 @@ export function StageImageViewport({
           src={imgSrc}
           alt={artifact.title}
           draggable={false}
-          data-testid="swarm-stage-image"
           className={css['image']}
           style={
             isTransformed
@@ -203,10 +200,7 @@ export function StageImageViewport({
         />
       </section>
       {meta.loaded && meta.width > 0 && meta.height > 0 ? (
-        <span
-          data-testid="swarm-stage-image-dims"
-          className={cx(primitives['tabular'], css['dimsBadge'])}
-        >
+        <span className={cx(primitives['tabular'], css['dimsBadge'])}>
           {`${String(meta.width)} × ${String(meta.height)}`}
         </span>
       ) : null}

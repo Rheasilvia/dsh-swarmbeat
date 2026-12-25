@@ -28,7 +28,7 @@ async function textMetrics(run: Locator) {
 }
 
 async function checkCommandPill(page: Page) {
-  const pill = page.getByTestId('swarm-command-pill')
+  const pill = page.getByRole('button', { name: '/swarmit', exact: true })
   const command = await textMetrics(pill.getByText('/swarmit', { exact: true }))
   const body = await textMetrics(page.getByText(goal.slice('/swarmit '.length), { exact: true }))
   const bee = await pill.locator('svg').boundingBox()
@@ -119,11 +119,13 @@ export async function startReview(
   first.say('Ready.')
   await text('Ready.').waitFor()
   await activate(goal)
-  const failed = page.getByTestId('swarm-command-card').and(page.locator('[data-state="error"]'))
+  const failed = page.getByRole('button', {
+    name: /Swarm Launch.*Swarm launch failed|Swarm 协作启动.*Swarm 启动失败/,
+  })
   await button('/swarmit').or(failed).waitFor()
   if (await failed.isVisible()) {
-    await failed.getByRole('button').click()
-    throw new Error(await failed.locator('pre').innerText())
+    await failed.click()
+    throw new Error(await failed.locator('xpath=..').locator('pre').innerText())
   }
   const root = await model.next('coordinator')
   assert.equal(root.text.filter((t) => t === goal).length, 1)
@@ -221,9 +223,9 @@ export async function review(page: Page, model: Provider, record: Evidence) {
   const defaults = await model.next('defaults')
   const verifier = await model.next('verifier')
   await bar.getByText(/Coordinator waiting/).waitFor()
-  const waitingRow = page.getByTestId('swarm-turn-tail-waiting')
+  const waitingRow = page.getByRole('status').filter({ hasText: /Workers running:|工作者执行中：/ })
   await waitingRow.waitFor()
-  const waitingElapsed = waitingRow.getByTestId('swarm-turn-tail-elapsed')
+  const waitingElapsed = waitingRow.getByText(/^(?:\d+h )?(?:\d+m )?\d+s$/)
   await waitingElapsed.waitFor()
   assert.equal(await waitingElapsed.getAttribute('aria-hidden'), 'true')
   assert.match((await waitingElapsed.innerText()).trim(), /^(?:\d+h )?(?:\d+m )?\d+s$/)
@@ -285,11 +287,16 @@ export async function review(page: Page, model: Provider, record: Evidence) {
   assert(await waitingElapsed.isVisible())
   await record('board')
   await tab('Graph').click()
-  await page.getByRole('img', { name: 'Swarm mention topology graph' }).waitFor()
+  const graphCanvas = board.getByRole('img', {
+    name: /^(Swarm mention topology graph|Swarm 协同提及拓扑图)$/,
+  })
+  await graphCanvas.waitFor()
   await button('Jump to #5').waitFor()
-  const signals = page.getByTestId('swarm-graph-panel').locator('[data-signal="edge"]')
+  const signals = graphCanvas.locator('[data-signal="edge"]')
   assert.equal(await signals.count(), 1)
-  const delivery = page.getByTestId('swarm-graph-edge-defaults-commands')
+  const delivery = graphCanvas.locator(
+    '[role="graphics-symbol"][aria-label*="@defaults -> @commands ("]',
+  )
   const head = delivery.locator('[data-signal="head"]')
   assert(
     await head.evaluate((node) => {
@@ -327,7 +334,9 @@ export async function review(page: Page, model: Provider, record: Evidence) {
   await beatOption.click()
   await input.press('End')
   await input.press('Enter')
-  const aliasCard = page.getByTestId('swarm-command-card').and(page.locator('[data-state="ok"]'))
+  const aliasCard = page.getByRole('button', {
+    name: /Swarm Launch.*Swarm activated|Swarm 协作启动.*已激活 Swarm 协作/,
+  })
   await aliasCard.waitFor()
   assert.match(await aliasCard.innerText(), /\/swarmit \[goal\]/)
   sent.say('Defaults checked.')

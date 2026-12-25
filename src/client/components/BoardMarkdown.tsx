@@ -79,7 +79,7 @@ function renderInlineTokens(text: string, options: BoardMarkdownRenderOptions): 
   }
 
   if (lastIndex < text.length) parts.push(text.slice(lastIndex))
-  return parts.map((node, index) => <Fragment key={index}>{node}</Fragment>)
+  return parts
 }
 
 const isBlockBoundary = (trimmed: string): boolean =>
@@ -144,11 +144,11 @@ export function renderBoardMarkdown(
     const ordered = /^\d+[.)]\s+/u.test(trimmed)
     if (ordered || /^[-*]\s+/u.test(trimmed)) {
       const itemRe = ordered ? /^\d+[.)]\s+(.+)$/u : /^[-*]\s+(.+)$/u
-      const items: string[] = []
+      const items: Array<{ readonly lineNo: number; readonly text: string }> = []
       while (idx < lines.length) {
         const match = itemRe.exec((lines[idx] ?? '').trim())
         if (match?.[1] === undefined) break
-        items.push(match[1])
+        items.push({ lineNo: idx, text: match[1] })
         idx += 1
       }
       const Tag = asPhrasing ? 'span' : ordered ? 'ol' : 'ul'
@@ -157,9 +157,12 @@ export function renderBoardMarkdown(
           key={`${ordered ? 'ol' : 'ul'}-${String(blocks.length)}`}
           className={ordered ? css['mdOrderedList'] : css['mdList']}
         >
-          {items.map((item, itemIdx) => (
-            <ListItemTag key={itemIdx} className={asPhrasing ? css['mdListItem'] : undefined}>
-              {renderInlineTokens(item, options)}
+          {items.map((item) => (
+            <ListItemTag
+              key={`li-${String(item.lineNo)}`}
+              className={asPhrasing ? css['mdListItem'] : undefined}
+            >
+              {renderInlineTokens(item.text, options)}
             </ListItemTag>
           ))}
         </Tag>,
@@ -167,20 +170,21 @@ export function renderBoardMarkdown(
       continue
     }
 
-    const paragraphLines: string[] = []
+    const paragraphLines: Array<{ readonly lineNo: number; readonly text: string }> = []
     while (idx < lines.length) {
       const current = lines[idx] ?? ''
       if (isBlockBoundary(current.trim())) break
-      paragraphLines.push(current)
+      paragraphLines.push({ lineNo: idx, text: current })
       idx += 1
     }
     const Tag = asPhrasing ? 'span' : 'p'
+    const firstLineNo = paragraphLines[0]?.lineNo ?? idx
     blocks.push(
       <Tag key={`p-${String(blocks.length)}`} className={css['mdParagraph']}>
-        {paragraphLines.map((pLine, pIdx) => (
-          <Fragment key={pIdx}>
-            {pIdx > 0 ? <br /> : null}
-            {renderInlineTokens(pLine, options)}
+        {paragraphLines.map((pLine) => (
+          <Fragment key={`pl-${String(pLine.lineNo)}`}>
+            {pLine.lineNo > firstLineNo ? <br /> : null}
+            {renderInlineTokens(pLine.text, options)}
           </Fragment>
         ))}
       </Tag>,

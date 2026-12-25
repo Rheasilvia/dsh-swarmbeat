@@ -39,7 +39,6 @@ export function SwarmTurnTailWaiting({
   return (
     <output
       className={cx(tokensCss['swarmTokens'], primitives['row'], primitives['minW0'], css['root'])}
-      data-testid="swarm-turn-tail-waiting"
       aria-live="polite"
     >
       <span className={cx(primitives['inlineRow'], primitives['shrink0'], css['glyph'])}>
@@ -51,7 +50,6 @@ export function SwarmTurnTailWaiting({
       {elapsed !== null ? (
         <span
           className={cx(primitives['shrink0'], primitives['mono'], primitives['tabular'])}
-          data-testid="swarm-turn-tail-elapsed"
           aria-hidden="true"
         >
           {elapsed}

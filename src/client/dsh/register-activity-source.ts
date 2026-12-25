@@ -134,7 +134,6 @@ const SwarmActivityIcon = withSlotErrorBoundary(
   {
     fallback: () =>
       createElement('span', {
-        'data-testid': 'swarm-slot-error-fallback',
         'aria-hidden': 'true',
       }),
   },

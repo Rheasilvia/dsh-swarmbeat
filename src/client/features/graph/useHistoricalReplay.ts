@@ -1,11 +1,24 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { reconstructBoardCut, type BoardEventRecord, type ReconstructedBoardCut } from '@shared'
 
-interface HistoryPagePayload {
-  readonly events?: readonly BoardEventRecord[]
-  readonly hasMore?: boolean
-  readonly nextAfterEventSeq?: number
-  readonly incomplete?: boolean
+function isBoardEventRecord(value: unknown): value is BoardEventRecord {
+  if (typeof value !== 'object' || value === null) return false
+  const r = value as Record<string, unknown>
+  return (
+    typeof r['event_seq'] === 'number' &&
+    typeof r['board_seq'] === 'number' &&
+    typeof r['type'] === 'string'
+  )
+}
+
+function parseHistoryPagePayload(raw: unknown) {
+  const r = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : null
+  return {
+    events: r && Array.isArray(r['events']) ? r['events'].filter(isBoardEventRecord) : [],
+    hasMore: r?.['hasMore'] === true,
+    nextAfterEventSeq: typeof r?.['nextAfterEventSeq'] === 'number' ? r['nextAfterEventSeq'] : 0,
+    incomplete: r === null || r['incomplete'] === true,
+  }
 }
 
 export interface UseHistoricalReplayOptions {
@@ -42,12 +55,13 @@ export function useHistoricalReplay({
           const url = page === 0 ? `${base}&checkpoint=1` : `${base}&afterEventSeq=${String(after)}`
           const res = await fetcher(url, { signal: controller.signal })
           if (!res.ok) throw new Error(`HTTP ${String(res.status)}`)
-          const payload = (await res.json()) as HistoryPagePayload
+          const raw: unknown = await res.json()
           if (controller.signal.aborted) return
-          if (Array.isArray(payload.events)) collected.push(...payload.events)
-          const next = typeof payload.nextAfterEventSeq === 'number' ? payload.nextAfterEventSeq : 0
-          if (payload.hasMore !== true) {
-            cutIncomplete = payload.incomplete === true
+          const payload = parseHistoryPagePayload(raw)
+          collected.push(...payload.events)
+          const next = payload.nextAfterEventSeq
+          if (!payload.hasMore) {
+            cutIncomplete = payload.incomplete
             break
           }
           if (next <= after || page === 24) {

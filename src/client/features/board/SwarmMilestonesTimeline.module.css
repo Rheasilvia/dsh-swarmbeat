@@ -124,8 +124,8 @@
   padding: 0 6px;
   border: 0.5px solid var(--swarm-border-2);
   border-radius: 4px;
-  background: var(--dsw-alias-bg-module-platform, transparent);
-  color: var(--swarm-accent);
+  background: var(--swarm-surface-platform);
+  color: var(--swarm-accent-label);
   font-size: 11px;
   font-weight: 600;
   line-height: 1.45;

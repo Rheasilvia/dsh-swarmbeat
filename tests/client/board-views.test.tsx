@@ -15,6 +15,35 @@ import { expectNoA11yViolations } from './helpers/a11y-helper.ts'
 import { findBoardStageItem, selectBoardStageItem } from './helpers/stage-nav.ts'
 import { createClientTranslator } from './helpers/translator.ts'
 
+function getBoardFeedElement(): HTMLElement {
+  const panel = screen.getByRole('tabpanel', { name: 'Board' })
+  const firstPost = within(panel).getAllByRole('article')[0]
+  let node: HTMLElement | null = firstPost ?? null
+  while (node !== null && node.parentElement !== panel) {
+    node = node.parentElement
+  }
+  if (node === null) {
+    throw new Error('Expected board feed container inside Board tabpanel')
+  }
+  return node
+}
+
+function getStageIframe(title: string): HTMLIFrameElement {
+  return within(screen.getByRole('region', { name: title })).getByTitle(title) as HTMLIFrameElement
+}
+
+function findStageIframe(title: string): Promise<HTMLIFrameElement> {
+  return within(screen.getByRole('region', { name: title })).findByTitle(
+    title,
+  ) as Promise<HTMLIFrameElement>
+}
+
+function queryStageIframe(title: string): HTMLIFrameElement | null {
+  return within(screen.getByRole('region', { name: title })).queryByTitle(
+    title,
+  ) as HTMLIFrameElement | null
+}
+
 describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () => {
   afterEach(() => {
     cleanup()
@@ -64,9 +93,7 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
 
     const jumpBtn = screen.getByRole('button', { name: 'Jump to #1' })
     await user.click(jumpBtn)
-    const seq1Card = screen
-      .getAllByTestId('swarm-board-post')
-      .find((el) => el.dataset['seq'] === '1')
+    const seq1Card = screen.getAllByRole('article').find((el) => el.dataset['seq'] === '1')
     expect(seq1Card?.dataset['highlighted']).toBe('true')
 
     const followBtn = screen.getByRole('button', { name: 'Follow paused' })
@@ -76,15 +103,15 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
       'aria-pressed',
       'true',
     )
-    expect(
-      screen.getAllByTestId('swarm-board-post').some((el) => el.dataset['highlighted'] === 'true'),
-    ).toBe(false)
+    expect(screen.getAllByRole('article').some((el) => el.dataset['highlighted'] === 'true')).toBe(
+      false,
+    )
 
     await user.click(screen.getByRole('tab', { name: 'Graph' }))
-    await user.click(screen.getByTestId('swarm-graph-node-alice'))
-    await user.click(screen.getByTestId('swarm-graph-filter-agent'))
+    await user.click(screen.getByRole('graphics-symbol', { name: /^@Alice / }))
+    await user.click(screen.getByRole('button', { name: 'Filter @Alice' }))
     expect(screen.getByRole('tab', { name: 'Board' })).toHaveAttribute('aria-selected', 'true')
-    const filtered = screen.getAllByTestId('swarm-board-post')
+    const filtered = screen.getAllByRole('article')
     expect(filtered).toHaveLength(1)
     expect(filtered[0]).toHaveTextContent('@Alice')
   })
@@ -120,8 +147,8 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
       />,
     )
 
-    const feed = screen.getByTestId('swarm-board-feed')
-    const initialPosts = screen.getAllByTestId('swarm-board-post')
+    const feed = getBoardFeedElement()
+    const initialPosts = screen.getAllByRole('article')
     expect(initialPosts.length).toBeGreaterThan(0)
     expect(initialPosts.length).toBeLessThan(40)
 
@@ -130,13 +157,13 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
     await user.click(screen.getByRole('button', { name: 'Following' }))
     await user.click(screen.getByRole('button', { name: 'Follow paused' }))
     fireEvent.scroll(feed)
-    const afterFollowEnd = screen.getAllByTestId('swarm-board-post')
+    const afterFollowEnd = screen.getAllByRole('article')
     expect(afterFollowEnd.length).toBeLessThan(40)
     expect(afterFollowEnd.some((el) => el.dataset['seq'] === '150')).toBe(true)
 
     await user.click(screen.getByRole('button', { name: 'Jump to #1' }))
     fireEvent.scroll(feed)
-    const post1 = screen.getAllByTestId('swarm-board-post').find((el) => el.dataset['seq'] === '1')
+    const post1 = screen.getAllByRole('article').find((el) => el.dataset['seq'] === '1')
     expect(post1).toBeDefined()
     expect(post1?.dataset['highlighted']).toBe('true')
   })
@@ -271,17 +298,17 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
     const milestonesBtn = screen.getByRole('button', { name: 'Milestones' })
     await user.click(milestonesBtn)
     expect(milestonesBtn).toHaveAttribute('aria-pressed', 'true')
-    const milestoneCount = screen.getAllByTestId('swarm-board-post').length
+    const milestoneCount = screen.getAllByRole('article').length
     expect(milestoneCount).toBeLessThan(messages.length)
 
     await user.click(milestonesBtn)
     expect(milestonesBtn).toHaveAttribute('aria-pressed', 'false')
-    expect(screen.getAllByTestId('swarm-board-post')).toHaveLength(messages.length)
+    expect(screen.getAllByRole('article')).toHaveLength(messages.length)
 
     await user.selectOptions(screen.getByRole('combobox', { name: 'Channel filter' }), 'review')
     await user.click(screen.getByRole('button', { name: '[checkpoint]' }))
     await user.type(screen.getByRole('searchbox'), 'contract')
-    expect(screen.getAllByTestId('swarm-board-post')).toHaveLength(1)
+    expect(screen.getAllByRole('article')).toHaveLength(1)
 
     await user.click(screen.getByRole('tab', { name: 'Overview' }))
     await user.click(screen.getByRole('button', { name: '#4' }))
@@ -291,12 +318,12 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
       'aria-pressed',
       'false',
     )
-    expect(
-      screen.getAllByTestId('swarm-board-post').some((el) => el.dataset['highlighted'] === 'true'),
-    ).toBe(true)
+    expect(screen.getAllByRole('article').some((el) => el.dataset['highlighted'] === 'true')).toBe(
+      true,
+    )
 
     await user.type(screen.getByRole('searchbox'), 'Board')
-    const searchedPosts = screen.getAllByTestId('swarm-board-post')
+    const searchedPosts = screen.getAllByRole('article')
     expect(searchedPosts.length).toBeGreaterThan(0)
     expect(searchedPosts.some((el) => el.dataset['highlighted'] === 'true')).toBe(false)
   })
@@ -415,8 +442,8 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
     expect(within(terminatedGroup).getByText('@charlie').closest('div')).toHaveTextContent('killed')
 
     await user.click(screen.getByRole('tab', { name: 'Graph' }))
-    expect(screen.queryByTestId('swarm-graph-all-badge')).toBeNull()
-    const aliceNode = screen.getByTestId('swarm-graph-node-alice')
+    expect(screen.queryByRole('button', { name: /^@all \d+$/ })).toBeNull()
+    const aliceNode = screen.getByRole('graphics-symbol', { name: /^@Alice / })
     expect(aliceNode).toHaveAttribute('data-no-mention', 'true')
     expect(aliceNode).toHaveAttribute('aria-label', expect.stringContaining('@Alice '))
   })
@@ -554,7 +581,7 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
     expect(checkpointChip).toBeInTheDocument()
     await user.click(checkpointChip)
     expect(checkpointChip).toHaveAttribute('aria-pressed', 'true')
-    const filteredPosts = screen.getAllByTestId('swarm-board-post')
+    const filteredPosts = screen.getAllByRole('article')
     expect(filteredPosts).toHaveLength(1)
     expect(filteredPosts[0]).toHaveAttribute('data-seq', '8')
     await expectNoA11yViolations(container)
@@ -574,7 +601,7 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
 
     expect(screen.queryByRole('button', { name: '[checkpoint]' })).toBeNull()
     expect(screen.getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getAllByTestId('swarm-board-post')).toHaveLength(base.messages.length)
+    expect(screen.getAllByRole('article')).toHaveLength(base.messages.length)
   })
 
   it('renders Role Avatars for all five roles on Board posts, preserves system dot, marks killed, and ref-counts the sprite host across concurrent mounts', async () => {
@@ -687,7 +714,7 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
       expect(symbol.querySelector('style')).toBeNull()
     }
 
-    const posts = within(first.container).getAllByTestId('swarm-board-post')
+    const posts = within(first.container).getAllByRole('article')
     expect(posts).toHaveLength(8)
 
     const expectedRolesBySeq: ReadonlyArray<readonly [string, string]> = [
@@ -1105,8 +1132,8 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
     const latestItem = initialItems[4]!
     expect(latestItem.querySelector('[data-member-role="worker"]')).not.toBeNull()
     expect(within(latestItem).getByText('[done]')).toBeInTheDocument()
-    expect(latestItem.querySelector('strong')).toHaveTextContent('item 14')
-    expect(latestItem.querySelector('code')).toHaveTextContent('mod-14.ts')
+    expect(within(latestItem).getByText('item 14').tagName).toBe('STRONG')
+    expect(within(latestItem).getByText('mod-14.ts').tagName).toBe('CODE')
     expect(latestItem.querySelector('time')).not.toBeNull()
     expect(latestItem.textContent).not.toContain('#14 @api: [done]')
 
@@ -1127,10 +1154,8 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
 
     await user.click(within(milestonesRegion).getByRole('button', { name: 'Jump to #10' }))
     expect(screen.getByRole('tab', { name: 'Board' })).toHaveAttribute('aria-selected', 'true')
-    fireEvent.scroll(screen.getByTestId('swarm-board-feed'))
-    const jumpedPost = screen
-      .getAllByTestId('swarm-board-post')
-      .find((el) => el.dataset['seq'] === '10')
+    fireEvent.scroll(getBoardFeedElement())
+    const jumpedPost = screen.getAllByRole('article').find((el) => el.dataset['seq'] === '10')
     expect(jumpedPost?.dataset['highlighted']).toBe('true')
     expect(scrollIntoViewSpy).not.toHaveBeenCalled()
   })
@@ -1205,8 +1230,8 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
     expect(within(first).getByRole('button', { name: '跳转至 #1' })).toBeInTheDocument()
     expect(first.querySelector('[data-member-role="worker"]')).not.toBeNull()
     expect(within(first).getByText('[checkpoint]')).toBeInTheDocument()
-    expect(first.querySelector('strong')).toHaveTextContent('schema')
-    expect(first.querySelector('code')).toHaveTextContent('zod')
+    expect(within(first).getByText('schema').tagName).toBe('STRONG')
+    expect(within(first).getByText('zod').tagName).toBe('CODE')
 
     const second = items[1]!
     expect(within(second).getByRole('button', { name: '跳转至 #2' })).toBeInTheDocument()
@@ -1218,7 +1243,7 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
     expect(within(third).queryByRole('button', { name: /#999/ })).toBeNull()
     expect(within(third).getByText('#999')).toBeInTheDocument()
     expect(third.querySelector('[data-member-role="worker"]')).not.toBeNull()
-    expect(third.querySelector('strong')).toHaveTextContent('legacy')
+    expect(within(third).getByText('legacy').tagName).toBe('STRONG')
 
     await expectNoA11yViolations(container)
   })
@@ -1332,7 +1357,7 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
       />,
     )
 
-    const posts = screen.getAllByTestId('swarm-board-post')
+    const posts = screen.getAllByRole('article')
     const apiPost = posts.find((el) => el.dataset['seq'] === '1')!
     const boardAvatar = apiPost.querySelector('[data-member-role="worker"]')!
     expect(boardAvatar).toHaveStyle({ '--avatar-tag-h': '14px' })
@@ -1350,7 +1375,11 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
     expect(apiPost.className).toMatch(/col/)
     expect(apiPost.className).toMatch(/minW0/)
     expect(apiPost.className).toMatch(/postCard/)
-    expect(apiPost.querySelector('[data-clamped="true"]')?.className).toMatch(/postBody/)
+    const clampedBody = within(apiPost)
+      .getByText(/Line 1 detail/)
+      .closest('[data-clamped]')
+    expect(clampedBody).toHaveAttribute('data-clamped', 'true')
+    expect(clampedBody?.className).toMatch(/postBody/)
     expect(expandToggle.className).toMatch(/inlineRow/)
     expect(expandToggle.className).toMatch(/expandToggle/)
     const inlineJump = within(apiPost).getByRole('button', { name: 'Jump to #2' })
@@ -1364,7 +1393,7 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
     expect(screen.getByRole('button', { name: 'All' }).className).toMatch(/filterChip/)
     await user.click(expandToggle)
     expect(expandToggle).toHaveAttribute('aria-expanded', 'true')
-    expect(apiPost.querySelector('[data-clamped="false"]')).not.toBeNull()
+    expect(clampedBody).toHaveAttribute('data-clamped', 'false')
     await expectNoA11yViolations(container)
 
     await user.click(screen.getByRole('tab', { name: 'Members' }))
@@ -1480,24 +1509,20 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
     const apiCard = within(workstreams).getByText('@api').closest('article')!
     expect(apiCard.textContent).not.toContain('#1 ·')
     expect(within(apiCard).queryByText('[done]')).toBeNull()
-    expect(apiCard.querySelector('code')).toHaveTextContent('schema.ts')
-    expect(apiCard.querySelectorAll('strong')).toHaveLength(2)
-    expect(apiCard.querySelectorAll('strong')[1]).toHaveTextContent('contracts')
+    expect(within(apiCard).getByText('schema.ts').tagName).toBe('CODE')
+    expect(within(apiCard).getByText('contracts').tagName).toBe('STRONG')
     expect(within(apiCard).getAllByRole('button', { name: '#1' })).toHaveLength(1)
 
     const webCard = within(workstreams).getByText('@web').closest('article')!
     expect(webCard.textContent).not.toContain('#2 ·')
     expect(within(webCard).queryByText('[checkpoint]')).toBeNull()
-    const webCodes = webCard.querySelectorAll('code')
-    expect(webCodes).toHaveLength(2)
-    expect(webCodes[1]!.textContent).toContain('SwarmOverviewPane')
+    expect(within(webCard).getByText('orders').tagName).toBe('CODE')
+    expect(within(webCard).getByText(/SwarmOverviewPane/).tagName).toBe('CODE')
     expect(webCard.textContent).toContain('…')
     expect(webCard.textContent).not.toMatch(/`[^`]*…/u)
 
     const cliCard = within(workstreams).getByText('@cli').closest('article')!
-    const cliStrongs = cliCard.querySelectorAll('strong')
-    expect(cliStrongs).toHaveLength(2)
-    expect(cliStrongs[1]!.textContent).toContain('every single edge case')
+    expect(within(cliCard).getByText(/every single edge case/).tagName).toBe('STRONG')
     expect(cliCard.textContent).toContain('…')
     expect(cliCard.textContent).not.toContain('**')
 
@@ -1539,14 +1564,18 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
       />,
     )
 
-    expect(screen.getByTestId('swarm-overview-stale')).toHaveTextContent('(#3 < #4)')
+    expect(
+      screen
+        .getAllByRole('status')
+        .find((el) => el.textContent?.includes('Overview lags behind current board head')),
+    ).toHaveTextContent('(#3 < #4)')
     expect(screen.getByText('As of #3')).toBeInTheDocument()
     expect(screen.getByText('Narrator summary with #3 preserved.')).toBeInTheDocument()
     const narratorCard = within(screen.getByRole('region', { name: 'Workstreams' }))
       .getByText('Narrator Stream')
       .closest('article')!
     expect(within(narratorCard).getByText('[done]')).toBeInTheDocument()
-    expect(narratorCard.querySelector('code')).toHaveTextContent('view.json')
+    expect(within(narratorCard).getByText('view.json').tagName).toBe('CODE')
     expect(within(narratorCard).getAllByRole('button', { name: '#1' })).toHaveLength(1)
   })
 
@@ -1661,9 +1690,9 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
     expect(singleCard.className).toMatch(/col/)
     expect(singleCard.className).toMatch(/minW0/)
     expect(singleCard.className).toMatch(/subCard/)
-    expect(singleCard.querySelector('[class*="subCardBody"]')).toHaveTextContent(
-      'Single owner handle title',
-    )
+    expect(
+      within(singleCard).getByText('Single owner handle title').closest('div')?.className,
+    ).toMatch(/subCardBody/)
     const singleJumpBtn = within(singleCard).getByRole('button', { name: '#1' })
     const singleChatBtn = within(singleCard).getByRole('button', { name: 'Chat' })
     expect(singleJumpBtn.className).toMatch(/inlineRow/)
@@ -1848,7 +1877,7 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
       name: /First summary mentioning #2/,
     })
     expect(multiPreviewBtn.id).toBe(multiControlsId)
-    expect(multiPreviewBtn.querySelector('button')).toBeNull()
+    expect(within(multiPreviewBtn).queryAllByRole('button')).toHaveLength(0)
     expect(within(multiItem).queryByRole('button', { name: 'Jump to #2' })).toBeNull()
     expect(within(multiItem).queryByText(/Second detail line/)).toBeNull()
 
@@ -1943,7 +1972,8 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
     const zhJumpBtn = within(zhItems[0]!).getByRole('button', { name: '跳转至 #1' })
     expect(zhJumpBtn.className).toMatch(/inlineRow/)
     expect(zhJumpBtn.className).toMatch(/seqJumpBtn/)
-    expect(zhItems[0]!.querySelector('[data-status]')?.className).toMatch(/timelineMarker/)
+    expect(zhItems[0]!.firstElementChild).toHaveAttribute('data-status')
+    expect(zhItems[0]!.firstElementChild?.className).toMatch(/timelineMarker/)
     await user.click(zhMultiChevron)
     expect(within(zhItems[0]!).getByRole('button', { name: '收起里程碑详情' })).toHaveAttribute(
       'aria-expanded',
@@ -2164,15 +2194,15 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
     expect(stageTab).toHaveAttribute('aria-selected', 'true')
     expect(stageTab).toHaveTextContent('2')
 
-    const browserToggle = screen.getByTestId('swarm-stage-browser-toggle')
+    const browserToggle = screen.getByRole('button', { name: 'Rail' })
     expect(screen.queryByRole('tablist', { name: 'Staged artifacts' })).toBeNull()
-    expect(browserToggle.closest('[data-testid="swarm-stage-pane"]')?.className ?? '').toMatch(
+    expect(browserToggle.closest('[data-stage-host="pane"]')?.className ?? '').toMatch(
       /swarmTokens/,
     )
 
-    const liveToggle = screen.getByTestId('swarm-stage-live-toggle')
+    const liveToggle = screen.getByRole('button', { name: 'Live' })
     expect(liveToggle).toHaveAttribute('aria-pressed', 'true')
-    const htmlFrame = await screen.findByTestId('swarm-stage-iframe')
+    const htmlFrame = await findStageIframe('Bundle Report')
     expect(htmlFrame).toHaveAttribute('sandbox', 'allow-scripts')
     expect(htmlFrame.getAttribute('sandbox')).not.toContain('allow-same-origin')
     expect(htmlFrame.getAttribute('srcdoc')).toContain('Bundle Report')
@@ -2181,7 +2211,7 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
     expect(liveToggle).toHaveAttribute('aria-pressed', 'false')
     expect(appTab).toHaveAttribute('aria-current', 'true')
 
-    const iframe = screen.getByTestId('swarm-stage-iframe')
+    const iframe = getStageIframe('Web App')
     expect(iframe).toHaveAttribute('src', 'http://localhost:4173')
     expect(iframe).toHaveAttribute('sandbox', 'allow-scripts')
 
@@ -2204,14 +2234,14 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
       />,
     )
 
-    expect(screen.getByTestId('swarm-stage-iframe')).toBeInTheDocument()
+    expect(getStageIframe('Web App')).toBeInTheDocument()
     const reportTab = await findBoardStageItem(user, 'art-report')
     expect(reportTab.dataset['unread']).toBe('true')
     expect(reportTab).toHaveTextContent('r2')
 
     await user.click(reportTab)
     expect(reportTab.dataset['unread']).toBe('false')
-    expect(await screen.findByTestId('swarm-stage-iframe')).toHaveAttribute('srcdoc')
+    expect(await findStageIframe('Bundle Report')).toHaveAttribute('srcdoc')
 
     rerender(
       <SwarmBoardTab
@@ -2232,9 +2262,9 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
       />,
     )
 
-    await user.click(screen.getByTestId('swarm-stage-live-toggle'))
-    expect(screen.getByTestId('swarm-stage-live-toggle')).toHaveAttribute('aria-pressed', 'true')
-    expect(await screen.findByTestId('swarm-stage-iframe')).toHaveAttribute('srcdoc')
+    await user.click(screen.getByRole('button', { name: '已固定' }))
+    expect(screen.getByRole('button', { name: '跟随最新' })).toHaveAttribute('aria-pressed', 'true')
+    expect(await findStageIframe('Bundle Report')).toHaveAttribute('srcdoc')
     await expectNoA11yViolations(container)
 
     rerender(
@@ -2260,8 +2290,8 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
         t={createClientTranslator('en')}
       />,
     )
-    expect(screen.queryByTestId('swarm-stage-iframe')).toBeNull()
-    expect(screen.getByTestId('swarm-stage-blocked')).toHaveTextContent('Loopback URLs only')
+    expect(queryStageIframe('Web App')).toBeNull()
+    expect(screen.getByRole('alert')).toHaveTextContent('Loopback URLs only')
   })
 
   it('renders SwarmReelGallery in Overview, navigates to focused Stage artifact on click, and jumps to Board on #seq', async () => {
@@ -2334,7 +2364,7 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
 
     await user.click(within(reelSection).getByRole('button', { name: /Dashboard UI/ }))
     expect(screen.getByRole('tab', { name: 'Stage' })).toHaveAttribute('aria-selected', 'true')
-    expect(screen.getByTestId('swarm-stage-iframe')).toHaveAttribute('src', 'http://localhost:5174')
+    expect(getStageIframe('Dashboard UI')).toHaveAttribute('src', 'http://localhost:5174')
 
     await user.click(screen.getByRole('tab', { name: 'Overview' }))
     const seqBtn = within(screen.getByRole('region', { name: 'Reel' })).getAllByRole('button', {
@@ -2392,21 +2422,20 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
       />,
     )
 
-    const viewport = screen.getByTestId('swarm-stage-image-viewport')
-    expect(viewport).toBeInTheDocument()
-    const img = screen.getByTestId('swarm-stage-image')
+    const surface = screen.getByRole('region', { name: 'Zoomable artifact image' })
+    expect(surface).toBeInTheDocument()
+    const img = screen.getByRole('img', { name: 'Architecture SVG' })
     expect(img).toHaveAttribute('draggable', 'false')
     expect(img.getAttribute('src')).toContain('/api/agy-swarm/stage/content')
     expect(img.getAttribute('src')).toContain('artifactId=art-svg')
 
-    const resetBtn = screen.getByTestId('swarm-graph-zoom-reset')
+    const resetBtn = screen.getByRole('button', { name: /Reset view/ })
     expect(resetBtn).toHaveTextContent('100%')
-    await user.click(screen.getByTestId('swarm-graph-zoom-in'))
+    await user.click(screen.getByRole('button', { name: 'Zoom in' }))
     expect(resetBtn).toHaveTextContent('125%')
-    await user.click(screen.getByTestId('swarm-graph-zoom-out'))
+    await user.click(screen.getByRole('button', { name: 'Zoom out' }))
     expect(resetBtn).toHaveTextContent('100%')
 
-    const surface = screen.getByTestId('swarm-stage-image-surface')
     fireEvent.wheel(surface, { deltaY: -120, clientX: 100, clientY: 100 })
     expect(resetBtn).not.toHaveTextContent('100%')
     fireEvent.pointerDown(surface, { button: 0, pointerId: 1, clientX: 100, clientY: 100 })
@@ -2421,10 +2450,10 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
     await expectNoA11yViolations(container)
 
     await selectBoardStageItem(user, 'art-img')
-    const pngImg = screen.getByTestId('swarm-stage-image')
+    const pngImg = screen.getByRole('img', { name: 'Loss Curve' })
     expect(pngImg.getAttribute('src')).toContain('artifactId=art-img')
     fireEvent.error(pngImg)
-    expect(screen.getByTestId('swarm-stage-error')).toHaveTextContent('Failed to load artifact')
+    expect(screen.getByRole('alert')).toHaveTextContent('Failed to load artifact')
   })
 
   it('locks Live on audio/video play, retains at most one hidden background playing media element, and unmounts inactive heavy renderers', async () => {
@@ -2488,11 +2517,12 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
       />,
     )
 
-    const liveToggle = screen.getByTestId('swarm-stage-live-toggle')
+    const stagePanel = () => screen.getByRole('tabpanel', { name: 'Stage' })
+    const liveToggle = screen.getByRole('button', { name: 'Live' })
     expect(liveToggle).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByTestId('swarm-stage-image')).toBeInTheDocument()
-    expect(screen.queryByTestId('swarm-stage-audio')).toBeNull()
-    expect(screen.queryByTestId('swarm-stage-video')).toBeNull()
+    expect(screen.getByRole('img', { name: 'Still Frame' })).toBeInTheDocument()
+    expect(stagePanel().querySelector('audio')).toBeNull()
+    expect(stagePanel().querySelector('video')).toBeNull()
 
     rerender(
       <SwarmBoardTab
@@ -2516,44 +2546,42 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
       />,
     )
     expect(liveToggle).toHaveAttribute('aria-pressed', 'true')
-    const activeAudio = screen.getByTestId('swarm-stage-audio')
+    const activeAudio = stagePanel().querySelector('audio')!
     expect(activeAudio).toHaveAttribute('controls')
     expect(activeAudio).toBeVisible()
-    expect(screen.queryByTestId('swarm-stage-image')).toBeNull()
+    expect(screen.queryByRole('img', { name: 'Still Frame' })).toBeNull()
 
     fireEvent.play(activeAudio)
     expect(liveToggle).toHaveAttribute('aria-pressed', 'false')
-    expect(screen.getByTestId('swarm-stage-playing-locked')).toHaveTextContent(
-      'Playing · Live locked',
-    )
+    expect(screen.getByText('Playing · Live locked')).toBeInTheDocument()
 
     await selectBoardStageItem(user, 'art-pic')
-    expect(screen.getByTestId('swarm-stage-image')).toBeInTheDocument()
-    const bgAudio = screen.getByTestId('swarm-stage-audio')
+    expect(screen.getByRole('img', { name: 'Still Frame' })).toBeInTheDocument()
+    const bgAudio = stagePanel().querySelector('audio')!
     expect(bgAudio).toHaveAttribute('hidden')
     expect(bgAudio.dataset['background']).toBe('true')
 
     await selectBoardStageItem(user, 'art-video')
-    const videoEl = screen.getByTestId('swarm-stage-video')
+    const videoEl = stagePanel().querySelector('video')!
     expect(videoEl).toBeVisible()
-    expect(screen.getByTestId('swarm-stage-audio')).toHaveAttribute('hidden')
+    expect(stagePanel().querySelector('audio')).toHaveAttribute('hidden')
 
     fireEvent.play(videoEl)
-    expect(screen.queryByTestId('swarm-stage-audio')).toBeNull()
+    expect(stagePanel().querySelector('audio')).toBeNull()
     expect(videoEl).toBeVisible()
 
     await selectBoardStageItem(user, 'art-pic')
-    expect(screen.getByTestId('swarm-stage-video')).toHaveAttribute('hidden')
+    expect(stagePanel().querySelector('video')).toHaveAttribute('hidden')
 
-    fireEvent.pause(screen.getByTestId('swarm-stage-video'))
-    expect(screen.queryByTestId('swarm-stage-video')).toBeNull()
-    expect(screen.queryByTestId('swarm-stage-playing-locked')).toBeNull()
+    fireEvent.pause(stagePanel().querySelector('video')!)
+    expect(stagePanel().querySelector('video')).toBeNull()
+    expect(screen.queryByText('Playing · Live locked')).toBeNull()
 
     await selectBoardStageItem(user, 'art-audio')
-    fireEvent.play(screen.getByTestId('swarm-stage-audio'))
-    expect(screen.getByTestId('swarm-stage-playing-locked')).toBeInTheDocument()
-    fireEvent.ended(screen.getByTestId('swarm-stage-audio'))
-    expect(screen.queryByTestId('swarm-stage-playing-locked')).toBeNull()
+    fireEvent.play(stagePanel().querySelector('audio')!)
+    expect(screen.getByText('Playing · Live locked')).toBeInTheDocument()
+    fireEvent.ended(stagePanel().querySelector('audio')!)
+    expect(screen.queryByText('Playing · Live locked')).toBeNull()
 
     await expectNoA11yViolations(container)
   })
@@ -2655,7 +2683,7 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
       />,
     )
 
-    const htmlIframe = (await screen.findByTestId('swarm-stage-iframe')) as HTMLIFrameElement
+    const htmlIframe = await findStageIframe('Canvas Demo')
     expect(htmlIframe).toHaveAttribute('sandbox', 'allow-scripts')
     expect(htmlIframe.getAttribute('sandbox')).not.toContain('allow-same-origin')
     expect(htmlIframe).toHaveAttribute('referrerpolicy', 'no-referrer')
@@ -2723,7 +2751,7 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
 
     await selectBoardStageItem(user, 'art-3d')
 
-    const modelIframe = (await screen.findByTestId('swarm-stage-iframe')) as HTMLIFrameElement
+    const modelIframe = await findStageIframe('Robot Mesh')
     expect(modelIframe).toHaveAttribute('sandbox', 'allow-scripts')
     expect(modelIframe.getAttribute('sandbox')).not.toContain('allow-same-origin')
     const modelSrcDoc = modelIframe.getAttribute('srcdoc') ?? ''
@@ -2761,10 +2789,13 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
         }),
       )
     })
-    expect(screen.getByTestId('swarm-stage-3d-offline')).toHaveTextContent(
+    const offlineNotice = within(screen.getByRole('region', { name: 'Robot Mesh' })).getByRole(
+      'status',
+    )
+    expect(offlineNotice).toHaveTextContent(
       '3D preview requires network access for the viewer module.',
     )
-    const downloadLink = screen.getByTestId('swarm-stage-download')
+    const downloadLink = within(offlineNotice).getByRole('link', { name: 'Download' })
     expect(downloadLink).toHaveTextContent('Download')
     expect(downloadLink).toHaveAttribute('download', 'mesh.glb')
     expect(downloadLink.getAttribute('href')).toContain('/api/agy-swarm/stage/content')
@@ -2789,9 +2820,9 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
         fetchImpl={goneFetch}
       />,
     )
-    expect(await screen.findByTestId('swarm-stage-released')).toHaveTextContent(
-      'Workspace released',
-    )
+    expect(
+      await within(screen.getByRole('region', { name: 'Robot Mesh' })).findByRole('status'),
+    ).toHaveTextContent('Workspace released')
   })
 
   it('distinguishes 404 missing, 410 released, and localhost offline states with functional Retry recovery across HTML, image, and localhost viewers', async () => {
@@ -2900,37 +2931,31 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
     )
 
     await selectBoardStageItem(user, 'art-miss-html')
-    expect(await screen.findByTestId('swarm-stage-missing')).toHaveTextContent(
-      'Artifact file not found',
-    )
+    expect(await screen.findByRole('alert')).toHaveTextContent('Artifact file not found')
     htmlMissing = false
-    await user.click(screen.getByTestId('swarm-stage-retry'))
-    const recoveredHtml = await screen.findByTestId('swarm-stage-iframe')
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    const recoveredHtml = await findStageIframe('App Preview')
     expect(recoveredHtml.getAttribute('srcdoc')).toContain('Recovered HTML')
 
     await selectBoardStageItem(user, 'art-miss-img')
-    fireEvent.error(screen.getByTestId('swarm-stage-image'))
-    expect(await screen.findByTestId('swarm-stage-missing')).toHaveTextContent(
-      'Artifact file not found',
-    )
+    fireEvent.error(screen.getByRole('img', { name: 'Shot PNG' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Artifact file not found')
     imgMissing = false
-    await user.click(screen.getByTestId('swarm-stage-retry'))
-    const retriedImg = screen.getByTestId('swarm-stage-image')
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    const retriedImg = screen.getByRole('img', { name: 'Shot PNG' })
     expect(retriedImg.getAttribute('src')).toContain('&r=1')
 
     await selectBoardStageItem(user, 'art-gone-img')
-    fireEvent.error(screen.getByTestId('swarm-stage-image'))
-    expect(await screen.findByTestId('swarm-stage-released')).toHaveTextContent(
-      'Workspace released',
-    )
+    fireEvent.error(screen.getByRole('img', { name: 'Gone PNG' }))
+    expect(
+      await within(screen.getByRole('region', { name: 'Gone PNG' })).findByRole('status'),
+    ).toHaveTextContent('Workspace released')
 
     await selectBoardStageItem(user, 'art-offline-local')
-    expect(await screen.findByTestId('swarm-stage-localhost-offline')).toHaveTextContent(
-      'Local preview server offline',
-    )
+    expect(await screen.findByRole('alert')).toHaveTextContent('Local preview server offline')
     localOffline = false
-    await user.click(screen.getByTestId('swarm-stage-retry'))
-    const localIframe = await screen.findByTestId('swarm-stage-iframe')
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    const localIframe = await findStageIframe('Local App')
     expect(localIframe).toHaveAttribute('src', 'http://localhost:4199')
     await expectNoA11yViolations(container)
   })
@@ -2975,7 +3000,7 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
       />,
     )
 
-    const iframe = await screen.findByTestId('swarm-stage-iframe')
+    const iframe = await findStageIframe('Cube 3D')
     const srcdoc = iframe.getAttribute('srcdoc') ?? ''
     expect(srcdoc).toContain('var show=function(r,clips){if(!r)return;')
     expect(srcdoc).toContain('S.add(r)')
@@ -3110,46 +3135,47 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
       }
 
       await selectTab(mdArt.id)
-      expect(await screen.findByTestId('swarm-stage-markdown')).toHaveTextContent('Reload count: 1')
-      expect(screen.getByTestId('swarm-stage-path')).toHaveTextContent('docs/arch.md')
+      const mdRegion = screen.getByRole('region', { name: 'Arch Doc' })
+      expect(await within(mdRegion).findByRole('article')).toHaveTextContent('Reload count: 1')
+      expect(screen.getByText('docs/arch.md')).toBeInTheDocument()
 
-      await user.click(screen.getByTestId('swarm-stage-copy-path'))
+      await user.click(screen.getByRole('button', { name: 'Copy path' }))
       expect(writeTextSpy).toHaveBeenCalledWith('docs/arch.md')
-      await user.click(screen.getByTestId('swarm-stage-cite'))
+      await user.click(screen.getByRole('button', { name: 'Cite' }))
       expect(onReferenceArtifact).toHaveBeenCalledWith(mdArt)
 
-      await user.click(screen.getByTestId('swarm-stage-refresh'))
-      expect(await screen.findByTestId('swarm-stage-markdown')).toHaveTextContent('Reload count: 2')
+      await user.click(screen.getByRole('button', { name: 'Refresh' }))
+      expect(await within(mdRegion).findByRole('article')).toHaveTextContent('Reload count: 2')
 
-      await user.click(screen.getByTestId('swarm-stage-md-mode-raw'))
-      expect(screen.getByTestId('swarm-stage-md-raw')).toHaveTextContent('# Architecture')
-      await user.click(screen.getByTestId('swarm-stage-md-copy'))
+      await user.click(screen.getByRole('button', { name: 'Source' }))
+      expect(within(mdRegion).getByText(/# Architecture/)).toBeInTheDocument()
+      await user.click(screen.getByRole('button', { name: 'Copy' }))
       expect(writeTextSpy).toHaveBeenCalledWith('# Architecture\n\nReload count: 2')
-      await user.click(screen.getByTestId('swarm-stage-md-mode-preview'))
+      await user.click(screen.getByRole('button', { name: 'Preview' }))
 
       await selectTab(csvArt.id)
-      const table = await screen.findByTestId('swarm-stage-data-table')
-      const sortButtons = within(table).getAllByTestId('swarm-stage-csv-sort')
-      await user.click(sortButtons[1]!)
+      const table = await screen.findByRole('table', { name: 'data/stats.csv' })
+      const sortScoreBtn = within(table).getByRole('button', { name: 'Sort by Score' })
+      await user.click(sortScoreBtn)
       const ascRows = within(table)
         .getAllByRole('row')
         .slice(1)
         .map((row) => within(row).getAllByRole('cell')[0]!.textContent)
       expect(ascRows).toEqual(['Gamma', 'Beta', 'Alpha'])
-      await user.click(sortButtons[1]!)
+      await user.click(sortScoreBtn)
       const descRows = within(table)
         .getAllByRole('row')
         .slice(1)
         .map((row) => within(row).getAllByRole('cell')[0]!.textContent)
       expect(descRows).toEqual(['Alpha', 'Beta', 'Gamma'])
 
-      await user.type(screen.getByTestId('swarm-stage-csv-filter'), 'alpha')
+      await user.type(screen.getByRole('searchbox', { name: 'Filter rows…' }), 'alpha')
       expect(screen.getByText('1 / 3 rows')).toBeInTheDocument()
-      await user.click(screen.getByTestId('swarm-stage-csv-copy'))
+      await user.click(screen.getByRole('button', { name: 'Copy table' }))
       expect(writeTextSpy).toHaveBeenCalledWith('Name\tScore\nAlpha\t100')
 
       await selectTab(mmdArt.id)
-      const mmdIframe = (await screen.findByTestId('swarm-stage-iframe')) as HTMLIFrameElement
+      const mmdIframe = await findStageIframe('Flow Chart')
       expect(mmdIframe).toHaveAttribute('sandbox', 'allow-scripts')
       expect(mmdIframe.getAttribute('srcdoc') ?? '').toContain(
         'https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.esm.min.mjs',
@@ -3173,26 +3199,29 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
           data: { type: 'swarm-stage-mermaid-rendered', svg: '<svg></svg>', zoom: 1 },
         }),
       )
-      expect(screen.getByTestId('swarm-stage-mermaid-export-svg')).toBeEnabled()
-      await user.click(screen.getByTestId('swarm-graph-zoom-in'))
+      const exportSvgBtn = screen.getByRole('button', { name: 'Export SVG' })
+      expect(exportSvgBtn).toBeEnabled()
+      await user.click(screen.getByRole('button', { name: 'Zoom in' }))
       expect(mmdPostSpy).toHaveBeenCalledWith(
         { type: 'swarm-stage-mermaid-viewport', action: 'in' },
         '*',
       )
-      await user.click(screen.getByTestId('swarm-stage-mermaid-export-svg'))
+      await user.click(exportSvgBtn)
       expect(createObjectUrlSpy).toHaveBeenCalled()
-      await user.click(screen.getByTestId('swarm-stage-mermaid-mode-source'))
-      expect(screen.getByTestId('swarm-stage-mermaid-source')).toHaveTextContent('graph LR')
-      await user.click(screen.getByTestId('swarm-stage-mermaid-mode-diagram'))
+      await user.click(screen.getByRole('button', { name: 'Source' }))
+      expect(
+        within(screen.getByRole('region', { name: 'Flow Chart' })).getByText(/graph LR/),
+      ).toBeInTheDocument()
+      await user.click(screen.getByRole('button', { name: 'Diagram' }))
 
       await selectTab(imgArt.id)
-      const imgEl = (await screen.findByTestId('swarm-stage-image')) as HTMLImageElement
+      const imgEl = (await screen.findByRole('img', { name: 'Hero Image' })) as HTMLImageElement
       Object.defineProperty(imgEl, 'naturalWidth', { configurable: true, value: 640 })
       Object.defineProperty(imgEl, 'naturalHeight', { configurable: true, value: 480 })
       fireEvent.load(imgEl)
-      expect(await screen.findByTestId('swarm-stage-image-dims')).toHaveTextContent('640 × 480')
-      await user.click(screen.getByTestId('swarm-stage-refresh'))
-      expect(screen.getByTestId('swarm-stage-image').getAttribute('src')).toContain('&r=1')
+      expect(await screen.findByText('640 × 480')).toBeInTheDocument()
+      await user.click(screen.getByRole('button', { name: 'Refresh' }))
+      expect(screen.getByRole('img', { name: 'Hero Image' }).getAttribute('src')).toContain('&r=1')
       await expectNoA11yViolations(container)
       await waitFor(
         () => {
@@ -3255,7 +3284,11 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
       />,
     )
 
-    expect(screen.getByTestId('swarm-overview-stale')).toHaveTextContent('(#3 < #7)')
+    expect(
+      screen
+        .getAllByRole('status')
+        .find((el) => el.textContent?.includes('Overview lags behind current board head')),
+    ).toHaveTextContent('(#3 < #7)')
     expect(screen.getByText('Phase: Done (3/3)')).toBeInTheDocument()
     const wsRegion = screen.getByRole('region', { name: 'Workstreams' })
     expect(within(wsRegion).getAllByText('done')).toHaveLength(2)
@@ -3353,15 +3386,13 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
     )
 
     const wsEn = screen.getByRole('region', { name: 'Workstreams' })
-    const pillFor = (region: HTMLElement, worker: string) =>
-      within(region)
-        .getByText(`@${worker}`, { selector: 'strong' })
-        .closest('article')!
-        .querySelector('[data-state]')
+    const cardFor = (region: HTMLElement, worker: string) =>
+      within(region).getByText(`@${worker}`, { selector: 'strong' }).closest('article')!
     for (const worker of ['finisher', 'stage-maker', 'verifier']) {
-      const pill = pillFor(wsEn, worker)
-      expect(pill).toHaveAttribute('data-state', 'stopped')
-      expect(pill).toHaveTextContent('stopped')
+      expect(within(cardFor(wsEn, worker)).getByText('stopped')).toHaveAttribute(
+        'data-state',
+        'stopped',
+      )
     }
     expect(within(wsEn).queryByText('queued')).toBeNull()
     expect(within(wsEn).queryByText('done')).toBeNull()
@@ -3403,7 +3434,10 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
     )
     const wsRound1 = screen.getByRole('region', { name: 'Workstreams' })
     for (const worker of ['finisher', 'stage-maker', 'verifier']) {
-      expect(pillFor(wsRound1, worker)).toHaveAttribute('data-state', 'done')
+      expect(within(cardFor(wsRound1, worker)).getByText('done')).toHaveAttribute(
+        'data-state',
+        'done',
+      )
     }
 
     const midRound2Members: readonly SwarmMemberView[] = [
@@ -3438,8 +3472,14 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
       />,
     )
     const wsMid = screen.getByRole('region', { name: 'Workstreams' })
-    expect(pillFor(wsMid, 'finisher')).toHaveAttribute('data-state', 'queued')
-    expect(pillFor(wsMid, 'stage-maker')).toHaveAttribute('data-state', 'stopped')
+    expect(within(cardFor(wsMid, 'finisher')).getByText('queued')).toHaveAttribute(
+      'data-state',
+      'queued',
+    )
+    expect(within(cardFor(wsMid, 'stage-maker')).getByText('stopped')).toHaveAttribute(
+      'data-state',
+      'stopped',
+    )
 
     rerender(
       <SwarmBoardTab
@@ -3460,8 +3500,14 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
       />,
     )
     const wsInferred = screen.getByRole('region', { name: 'Workstreams' })
-    expect(pillFor(wsInferred, 'finisher')).toHaveAttribute('data-state', 'queued')
-    expect(pillFor(wsInferred, 'stage-maker')).toHaveAttribute('data-state', 'stopped')
+    expect(within(cardFor(wsInferred, 'finisher')).getByText('queued')).toHaveAttribute(
+      'data-state',
+      'queued',
+    )
+    expect(within(cardFor(wsInferred, 'stage-maker')).getByText('stopped')).toHaveAttribute(
+      'data-state',
+      'stopped',
+    )
   })
 
   it('reconciles lagging and prior-round Narrator workstreams to stopped for unfinished stopped owners', () => {
@@ -3575,11 +3621,20 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
     )
 
     const wsRegion = screen.getByRole('region', { name: 'Workstreams' })
-    const stateForTitle = (region: HTMLElement, title: string) =>
-      within(region).getByText(title).closest('article')!.querySelector('[data-state]')
-    expect(stateForTitle(wsRegion, 'API Slice')).toHaveAttribute('data-state', 'done')
-    expect(stateForTitle(wsRegion, 'Verifier Slice')).toHaveAttribute('data-state', 'stopped')
-    expect(stateForTitle(wsRegion, 'QA Slice')).toHaveAttribute('data-state', 'failed')
+    const cardForTitle = (region: HTMLElement, title: string) =>
+      within(region).getByText(title).closest('article')!
+    expect(within(cardForTitle(wsRegion, 'API Slice')).getByText('done')).toHaveAttribute(
+      'data-state',
+      'done',
+    )
+    expect(within(cardForTitle(wsRegion, 'Verifier Slice')).getByText('stopped')).toHaveAttribute(
+      'data-state',
+      'stopped',
+    )
+    expect(within(cardForTitle(wsRegion, 'QA Slice')).getByText('failed')).toHaveAttribute(
+      'data-state',
+      'failed',
+    )
 
     const priorRoundView = {
       ...base.overview!,
@@ -3610,7 +3665,9 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
     )
 
     const priorRegion = screen.getByRole('region', { name: 'Workstreams' })
-    expect(stateForTitle(priorRegion, 'Finisher Slice')).toHaveAttribute('data-state', 'stopped')
+    expect(
+      within(cardForTitle(priorRegion, 'Finisher Slice')).getByText('stopped'),
+    ).toHaveAttribute('data-state', 'stopped')
   })
 
   it('bounds Overview Reel to 5 desktop slots and 2 narrow slots, prioritizes explicit deliverables, omits tail tile when total fits, and shows accurate tail counts', async () => {
@@ -3679,13 +3736,15 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
       )
 
       const fitRegion = screen.getByRole('region', { name: 'Reel' })
-      expect(within(fitRegion).getAllByTestId('swarm-reel-card')).toHaveLength(3)
-      expect(within(fitRegion).queryByTestId('swarm-reel-tail-tile')).toBeNull()
+      expect(within(fitRegion).getAllByRole('article')).toHaveLength(3)
+      expect(within(fitRegion).queryByRole('button', { name: /Open Stage/ })).toBeNull()
       expect(within(fitRegion).getByText('localhost:5174')).toBeInTheDocument()
       expect(within(fitRegion).getByText('r3')).toBeInTheDocument()
       expect(within(fitRegion).queryByText('r1')).toBeNull()
-      expect(within(fitRegion).getAllByTestId('swarm-reel-delivered-dot')).toHaveLength(3)
-      expect(fitRegion.querySelectorAll('button button')).toHaveLength(0)
+      expect(within(fitRegion).getAllByTitle('Delivered')).toHaveLength(3)
+      for (const btn of within(fitRegion).getAllByRole('button')) {
+        expect(within(btn).queryAllByRole('button')).toHaveLength(0)
+      }
       await expectNoA11yViolations(container)
 
       const overflowItems: StageArtifactView[] = [
@@ -3751,8 +3810,12 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
       )
 
       const region = screen.getByRole('region', { name: 'Reel' })
-      expect(within(region).getByTestId('swarm-reel-grid')).toHaveAttribute('data-slots', '5')
-      const desktopCards = within(region).getAllByTestId('swarm-reel-card')
+      const reelGrid = () =>
+        document.getElementById(
+          within(region).getByRole('button', { name: 'Reel' }).getAttribute('aria-controls')!,
+        )
+      expect(reelGrid()).toHaveAttribute('data-slots', '5')
+      const desktopCards = within(region).getAllByRole('article')
       expect(desktopCards).toHaveLength(4)
       expect(desktopCards[0]).toHaveTextContent('Explicit Newest')
       expect(desktopCards[1]).toHaveTextContent('Explicit Refreshed')
@@ -3761,7 +3824,7 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
       expect(desktopCards[3]).toHaveTextContent('Explicit Mid')
       expect(within(region).queryByText('Discovery Three')).toBeNull()
 
-      const tailTile = within(region).getByTestId('swarm-reel-tail-tile')
+      const tailTile = within(region).getByRole('button', { name: /Open Stage/ })
       expect(tailTile).toHaveTextContent('+4')
       expect(tailTile).toHaveTextContent('5 folders')
       expect(tailTile).toHaveTextContent('1 more delivered')
@@ -3776,12 +3839,11 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
         }
       })
 
-      expect(within(region).getByTestId('swarm-reel-grid')).toHaveAttribute('data-slots', '2')
-      expect(within(region).getAllByTestId('swarm-reel-card')).toHaveLength(1)
-      expect(within(region).getByTestId('swarm-reel-tail-tile')).toHaveTextContent('+7')
-      expect(within(region).getByTestId('swarm-reel-tail-tile')).toHaveTextContent(
-        '4 more delivered',
-      )
+      expect(reelGrid()).toHaveAttribute('data-slots', '2')
+      expect(within(region).getAllByRole('article')).toHaveLength(1)
+      const narrowTail = within(region).getByRole('button', { name: /Open Stage/ })
+      expect(narrowTail).toHaveTextContent('+7')
+      expect(narrowTail).toHaveTextContent('4 more delivered')
     } finally {
       vi.unstubAllGlobals()
     }
@@ -3861,15 +3923,15 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
 
     const region = screen.getByRole('region', { name: 'Reel' })
     expect(within(region).getByText('Representative')).toBeInTheDocument()
-    const cards = within(region).getAllByTestId('swarm-reel-card')
+    const cards = within(region).getAllByRole('article')
     expect(cards).toHaveLength(4)
     expect(cards[0]).toHaveTextContent('Turntable 05')
     expect(cards[1]).toHaveTextContent('Detail Zoom')
     expect(cards[2]).toHaveTextContent('Wireframe Topo')
     expect(cards[3]).toHaveTextContent('HUD Check')
-    expect(within(region).queryAllByTestId('swarm-reel-delivered-dot')).toHaveLength(0)
+    expect(within(region).queryAllByTitle('Delivered')).toHaveLength(0)
 
-    const tail = within(region).getByTestId('swarm-reel-tail-tile')
+    const tail = within(region).getByRole('button', { name: /Open Stage/ })
     expect(tail).toHaveTextContent('+4')
     expect(tail).toHaveTextContent('4 folders')
     expect(tail).not.toHaveTextContent('more delivered')
@@ -3922,13 +3984,13 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
     )
 
     const fitRegion = screen.getByRole('region', { name: 'Reel' })
-    const fitCards = within(fitRegion).getAllByTestId('swarm-reel-card')
+    const fitCards = within(fitRegion).getAllByRole('article')
     expect(fitCards).toHaveLength(4)
-    expect(within(fitRegion).queryByTestId('swarm-reel-tail-tile')).toBeNull()
+    expect(within(fitRegion).queryByRole('button', { name: /Open Stage/ })).toBeNull()
     expect(fitCards[0]).toHaveTextContent('Hero Deliverable')
-    expect(within(fitCards[0]!).getByTestId('swarm-reel-delivered-dot')).toBeInTheDocument()
+    expect(within(fitCards[0]!).getByTitle('Delivered')).toBeInTheDocument()
     for (const card of fitCards.slice(1)) {
-      expect(within(card).queryByTestId('swarm-reel-delivered-dot')).toBeNull()
+      expect(within(card).queryByTitle('Delivered')).toBeNull()
     }
 
     const overflowBackfill: StageArtifactView[] = [
@@ -3962,19 +4024,19 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
     )
 
     const region = screen.getByRole('region', { name: 'Reel' })
-    const cards = within(region).getAllByTestId('swarm-reel-card')
+    const cards = within(region).getAllByRole('article')
     expect(cards).toHaveLength(4)
     expect(cards[0]).toHaveTextContent('Final Detail')
     expect(cards[1]).toHaveTextContent('Final Hero')
     expect(cards[2]).toHaveTextContent('Turn 8')
     expect(cards[3]).toHaveTextContent('Wireframe')
-    expect(within(region).getAllByTestId('swarm-reel-delivered-dot')).toHaveLength(2)
-    expect(within(cards[0]!).getByTestId('swarm-reel-delivered-dot')).toBeInTheDocument()
-    expect(within(cards[1]!).getByTestId('swarm-reel-delivered-dot')).toBeInTheDocument()
-    expect(within(cards[2]!).queryByTestId('swarm-reel-delivered-dot')).toBeNull()
-    expect(within(cards[3]!).queryByTestId('swarm-reel-delivered-dot')).toBeNull()
+    expect(within(region).getAllByTitle('Delivered')).toHaveLength(2)
+    expect(within(cards[0]!).getByTitle('Delivered')).toBeInTheDocument()
+    expect(within(cards[1]!).getByTitle('Delivered')).toBeInTheDocument()
+    expect(within(cards[2]!).queryByTitle('Delivered')).toBeNull()
+    expect(within(cards[3]!).queryByTitle('Delivered')).toBeNull()
 
-    const tailTile = within(region).getByTestId('swarm-reel-tail-tile')
+    const tailTile = within(region).getByRole('button', { name: /Open Stage/ })
     expect(tailTile).toHaveTextContent('+8')
     expect(tailTile).toHaveTextContent('4 folders')
     expect(tailTile).not.toHaveTextContent('more delivered')
@@ -4025,7 +4087,9 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
 
     await user.click(screen.getByRole('tab', { name: 'Overview' }))
     await user.click(
-      within(screen.getByRole('region', { name: 'Reel' })).getByTestId('swarm-reel-tail-tile'),
+      within(screen.getByRole('region', { name: 'Reel' })).getByRole('button', {
+        name: /Open Stage/,
+      }),
     )
     expect(screen.getByRole('tab', { name: 'Stage' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('tabpanel', { name: 'Stage' })).toHaveAttribute(
@@ -4036,11 +4100,10 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
     await user.click(screen.getByRole('tab', { name: 'Overview' }))
     const reelRegion = screen.getByRole('region', { name: 'Reel' })
     await user.click(within(reelRegion).getByRole('button', { name: 'Reel' }))
-    expect(within(reelRegion).getByRole('button', { name: 'Reel' })).toHaveAttribute(
-      'aria-expanded',
-      'false',
-    )
-    expect(within(reelRegion).queryByTestId('swarm-reel-grid')).toBeNull()
+    const collapsedToggle = within(reelRegion).getByRole('button', { name: 'Reel' })
+    expect(collapsedToggle).toHaveAttribute('aria-expanded', 'false')
+    expect(collapsedToggle).not.toHaveAttribute('aria-controls')
+    expect(within(reelRegion).queryAllByRole('article')).toHaveLength(0)
     const viewAllBtn = within(reelRegion).getByRole('button', { name: 'View all 6' })
     await expectNoA11yViolations(container)
 
@@ -4196,33 +4259,19 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
         expect(createdUrls).toEqual(['blob:mock-1'])
       })
 
-      const cards = within(screen.getByRole('region', { name: 'Reel' })).getAllByTestId(
-        'swarm-reel-card',
-      )
+      const cards = within(screen.getByRole('region', { name: 'Reel' })).getAllByRole('article')
       expect(cards[0]!.querySelector('img')).toHaveAttribute('src', 'blob:mock-1')
       expect(cards[0]!.querySelector('img')).toHaveAttribute('loading', 'lazy')
       expect(cards[0]!.querySelector('img')).toHaveAttribute('decoding', 'async')
       expect(cards[1]!.querySelector('img')).toBeNull()
-      expect(within(cards[1]!).getByTestId('swarm-stage-thumb')).toHaveAttribute(
-        'data-state',
-        'fallback',
-      )
+      expect(cards[1]!.firstElementChild).toHaveAttribute('data-state', 'fallback')
       await waitFor(() => {
-        expect(within(cards[2]!).getByTestId('swarm-stage-thumb')).toHaveAttribute(
-          'data-state',
-          'missing',
-        )
-        expect(within(cards[3]!).getByTestId('swarm-stage-thumb')).toHaveAttribute(
-          'data-state',
-          'released',
-        )
+        expect(cards[2]!.firstElementChild).toHaveAttribute('data-state', 'missing')
+        expect(cards[3]!.firstElementChild).toHaveAttribute('data-state', 'released')
       })
       expect(within(cards[2]!).getByText('Missing')).toBeInTheDocument()
       expect(within(cards[3]!).getByText('Released')).toBeInTheDocument()
-      expect(within(cards[4]!).getByTestId('swarm-stage-thumb')).toHaveAttribute(
-        'data-state',
-        'fallback',
-      )
+      expect(cards[4]!.firstElementChild).toHaveAttribute('data-state', 'fallback')
       expect(within(cards[4]!).getByText('model3d')).toBeInTheDocument()
 
       unmount()
@@ -4241,12 +4290,16 @@ describe('SwarmBoardTab virtualized feed, bug fixes, and preference wiring', () 
           t={createClientTranslator('en')}
         />,
       )
-      const nativeImg = nativeView.container.querySelector('[data-testid="swarm-stage-thumb"] img')!
+      const nativeCard = within(nativeView.getByRole('region', { name: 'Reel' })).getByRole(
+        'article',
+      )
+      const nativeImg = nativeCard.querySelector('img')!
       expect(nativeImg.getAttribute('src')).toContain('/api/agy-swarm/stage/content?')
       expect(nativeImg).toHaveAttribute('loading', 'lazy')
       fireEvent.error(nativeImg)
-      expect(nativeView.container.querySelector('[data-testid="swarm-stage-thumb"] img')).toBeNull()
-      expect(nativeView.getByTestId('swarm-stage-thumb')).toHaveAttribute('data-state', 'fallback')
+      expect(nativeCard.querySelector('img')).toBeNull()
+      expect(nativeCard.firstElementChild).toHaveAttribute('data-state', 'fallback')
+      expect(within(nativeCard).getByText('svg')).toBeInTheDocument()
     } finally {
       createSpy.mockRestore()
       revokeSpy.mockRestore()

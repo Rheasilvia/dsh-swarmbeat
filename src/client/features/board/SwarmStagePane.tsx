@@ -161,7 +161,7 @@ export function SwarmStagePane({
     return (
       <div
         ref={setRootEl}
-        data-testid="swarm-stage-pane"
+        data-stage-host="pane"
         data-compact={compact ? 'true' : undefined}
         className={rootCls}
       >
@@ -169,7 +169,7 @@ export function SwarmStagePane({
           <div className={cx(primitives['rowWrap'], primitives['shrink0'], css['emptyActions'])}>
             <button
               type="button"
-              data-testid="swarm-stage-pop-out"
+              data-stage-pip-trigger="board"
               className={pillBtn}
               onClick={onPopOutToPip}
             >
@@ -177,10 +177,7 @@ export function SwarmStagePane({
             </button>
           </div>
         ) : null}
-        <output
-          className={cx(tokensCss['swarmTokens'], primitives['emptyBox'])}
-          data-testid="swarm-stage-empty"
-        >
+        <output className={cx(tokensCss['swarmTokens'], primitives['emptyBox'])}>
           <div>{t('stage.emptyTitle')}</div>
           <div>{t('stage.emptyHint')}</div>
         </output>
@@ -234,7 +231,7 @@ export function SwarmStagePane({
 
   if (compact) {
     return (
-      <div ref={setRootEl} data-testid="swarm-stage-pane" data-compact="true" className={rootCls}>
+      <div ref={setRootEl} data-stage-host="pane" data-compact="true" className={rootCls}>
         <StageTabBar
           artifacts={stage.artifacts}
           active={active}
@@ -275,7 +272,7 @@ export function SwarmStagePane({
   const stepState = resolveStageStepState(stage.artifacts, grouped.matchedItems, active.id)
 
   return (
-    <div ref={setRootEl} data-testid="swarm-stage-pane" className={rootCls}>
+    <div ref={setRootEl} data-stage-host="pane" className={rootCls}>
       <div className={cx(primitives['row'], primitives['minW0'], css['browserLayout'])}>
         {browserOpen ? (
           <StageBrowserRail

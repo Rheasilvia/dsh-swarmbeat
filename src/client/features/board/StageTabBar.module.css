@@ -135,7 +135,7 @@
   border: 1px solid var(--swarm-border-3);
   background: var(--swarm-surface-2);
   color: var(--swarm-label-1);
-  box-shadow: var(--dsw-elevation-panel, 0 12px 28px #0005);
+  box-shadow: var(--swarm-elevation-panel);
 }
 
 .switcherList {
@@ -199,12 +199,12 @@
 .liveBtn[aria-pressed='true'] {
   border-color: var(--swarm-success);
   background: var(--swarm-success-bg);
-  color: var(--swarm-success);
+  color: var(--swarm-success-label);
 }
 
 .playingBadge {
   border-color: var(--swarm-accent);
-  color: var(--swarm-accent);
+  color: var(--swarm-accent-label);
 }
 
 .compactBar {

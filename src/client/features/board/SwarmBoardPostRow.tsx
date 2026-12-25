@@ -57,7 +57,6 @@ export const BoardPostRow = memo(function BoardPostRow({
   return (
     <article
       data-seq={msg.seq}
-      data-testid="swarm-board-post"
       className={cx(primitives['col'], primitives['minW0'], css['postCard'])}
       data-highlighted={isHighlighted ? 'true' : undefined}
     >

@@ -79,8 +79,8 @@ export function focusPipRestoreFallback(opener: HTMLElement | null): void {
     return
   }
   const fallback =
-    document.querySelector<HTMLElement>('[data-testid="swarm-status-stage-pip"]') ??
-    document.querySelector<HTMLElement>('[data-testid="swarm-stage-pop-out"]') ??
+    document.querySelector<HTMLElement>('[data-stage-pip-trigger="status"]') ??
+    document.querySelector<HTMLElement>('[data-stage-pip-trigger="board"]') ??
     document.querySelector<HTMLElement>('[data-composer-input]')
   fallback?.focus()
 }
@@ -158,14 +158,14 @@ export function usePipManipulation({
     if (!visible || hostEl === null) return
     if (target === 'chip' && minimized) {
       pendingFocusRef.current = null
-      hostEl.querySelector<HTMLElement>('[data-testid="swarm-stage-pip-expand-chip"]')?.focus()
+      hostEl.querySelector<HTMLElement>('[data-pip-focus="expand-chip"]')?.focus()
       return
     }
     if (target === 'window' && !minimized) {
       pendingFocusRef.current = null
       const focusTarget =
-        hostEl.querySelector<HTMLElement>('[data-testid="swarm-stage-pip-minimize"]') ??
-        hostEl.querySelector<HTMLElement>('[data-testid="swarm-stage-pip-expand"]')
+        hostEl.querySelector<HTMLElement>('[data-pip-focus="minimize"]') ??
+        hostEl.querySelector<HTMLElement>('[data-pip-focus="expand"]')
       focusTarget?.focus()
     }
   }, [minimized, visible, windowElement])

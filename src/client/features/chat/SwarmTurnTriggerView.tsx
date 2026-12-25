@@ -29,7 +29,6 @@ export function SwarmTurnTriggerView({ node, t, onOpenBoard }: SwarmTurnTriggerV
         rawBodyText={model.bodyText}
         summary={model.summary}
         surface="block"
-        testIdPrefix="swarm-board-wake"
         clock={model.clock}
         {...(model.iso !== undefined ? { iso: model.iso } : {})}
         boardLabel={t('chat.wakeOpenBoard')}

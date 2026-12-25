@@ -33,7 +33,6 @@ export function SwarmCommandPill({
     return (
       <button
         type="button"
-        data-testid="swarm-command-pill"
         className={cx(
           tokensCss['swarmTokens'],
           primitives['pill'],
@@ -59,11 +58,7 @@ export function SwarmCommandPill({
   }
 
   return (
-    <span
-      data-testid="swarm-command-pill"
-      className={cx(tokensCss['swarmTokens'], primitives['pill'], css['pill'])}
-      title={raw}
-    >
+    <span className={cx(tokensCss['swarmTokens'], primitives['pill'], css['pill'])} title={raw}>
       {content}
     </span>
   )

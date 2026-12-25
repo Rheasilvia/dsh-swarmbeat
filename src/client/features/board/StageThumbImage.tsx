@@ -154,7 +154,6 @@ export function StageThumbImage({
     <div
       ref={setFrameEl}
       className={frameClass}
-      data-testid="swarm-stage-thumb"
       data-state={
         resolvedSrc !== null
           ? 'image'

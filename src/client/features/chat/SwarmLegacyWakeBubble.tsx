@@ -24,11 +24,7 @@ export function SwarmLegacyWakeBubble({
   }
 
   if (!interactive) {
-    return (
-      <span data-testid="swarm-legacy-wake-inline" className={css['inlineSummary']}>
-        {parsed.summary}
-      </span>
-    )
+    return <span className={css['inlineSummary']}>{parsed.summary}</span>
   }
 
   const boardLabel = t !== undefined ? t('chat.wakeOpenBoard') : 'Board'
@@ -41,7 +37,6 @@ export function SwarmLegacyWakeBubble({
       rawBodyText={raw}
       summary={parsed.summary}
       surface="phrasing"
-      testIdPrefix="swarm-legacy-wake"
       boardLabel={boardLabel}
       showRawLabel={showRawLabel}
       hideRawLabel={hideRawLabel}

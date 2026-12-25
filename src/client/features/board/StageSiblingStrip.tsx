@@ -51,7 +51,6 @@ export function StageSiblingStrip({
 
   return (
     <section
-      data-testid="swarm-stage-sibling-strip"
       aria-label={leafDirectoryLabel(active.target)}
       className={cx(primitives['col'], primitives['shrink0'], primitives['minW0'], css['wrap'])}
     >
@@ -66,7 +65,6 @@ export function StageSiblingStrip({
       <div className={cx(primitives['row'], primitives['minW0'], css['row'])}>
         <button
           type="button"
-          data-testid="swarm-stage-siblings-prev"
           aria-label={t('stage.scrollSiblingsLeft')}
           title={t('stage.scrollSiblingsLeft')}
           className={cx(
@@ -93,7 +91,6 @@ export function StageSiblingStrip({
                   else tileRefs.current.set(sibling.id, el)
                 }}
                 type="button"
-                data-testid="swarm-stage-sibling-item"
                 data-artifact-id={sibling.id}
                 data-active={selected ? 'true' : 'false'}
                 aria-current={selected ? 'true' : undefined}
@@ -116,7 +113,6 @@ export function StageSiblingStrip({
         </div>
         <button
           type="button"
-          data-testid="swarm-stage-siblings-next"
           aria-label={t('stage.scrollSiblingsRight')}
           title={t('stage.scrollSiblingsRight')}
           className={cx(

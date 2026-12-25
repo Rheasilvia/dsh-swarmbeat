@@ -195,7 +195,6 @@ export function HostTaskOverview({
   return (
     <section
       className={cx(p['col'], p['minW0'], oc['overviewCard'], oc['overviewStack'])}
-      data-testid="host-task-overview"
       aria-label={t('tasks.hostTitle')}
     >
       <div className={cx(p['rowWrap'], oc['overviewHeader'])}>

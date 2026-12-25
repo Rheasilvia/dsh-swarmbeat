@@ -110,7 +110,7 @@
 
 .card:hover {
   border-color: var(--swarm-border-3);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+  box-shadow: var(--swarm-elevation-subtle);
 }
 
 .line {
@@ -125,6 +125,7 @@
 }
 
 .title {
+  min-height: 24px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -154,11 +155,17 @@
   padding: 1px 6px;
   border: 0.5px solid var(--swarm-border-2);
   background: var(--swarm-surface-layer-2);
-  color: var(--swarm-accent);
+  color: var(--swarm-accent-label);
   font-size: 11px;
   font-weight: 600;
   line-height: 1.2;
   transition-property: background-color, border-color;
+}
+
+.seq::after {
+  content: '';
+  position: absolute;
+  inset: -2px 0;
 }
 
 .metaLine {
@@ -196,7 +203,7 @@
 .tail:hover {
   border-color: var(--swarm-accent);
   background: var(--swarm-accent-bg);
-  color: var(--swarm-accent);
+  color: var(--swarm-accent-label);
 }
 
 .tailN {
@@ -217,7 +224,7 @@
   font-size: 11px;
   font-weight: 600;
   line-height: 1.25;
-  color: var(--swarm-success);
+  color: var(--swarm-success-label);
 }
 
 @media (prefers-reduced-motion: reduce) {

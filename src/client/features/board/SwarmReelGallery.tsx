@@ -117,7 +117,6 @@ export function SwarmReelGallery({ t, fetchImpl }: SwarmReelGalleryProps) {
       {!collapsed ? (
         <div
           id={gridId}
-          data-testid="swarm-reel-grid"
           data-slots={String(slots)}
           className={cx(primitives['minW0'], css['row'], narrow ? css['narrow'] : undefined)}
         >
@@ -132,7 +131,6 @@ export function SwarmReelGallery({ t, fetchImpl }: SwarmReelGalleryProps) {
               <article
                 key={entry.key}
                 className={cx(primitives['col'], primitives['minW0'], css['card'])}
-                data-testid="swarm-reel-card"
               >
                 <StageThumbImage
                   artifact={artifact}
@@ -183,7 +181,6 @@ export function SwarmReelGallery({ t, fetchImpl }: SwarmReelGalleryProps) {
                     <span
                       className={cx(primitives['dot'], css['dot'])}
                       title={t('overview.reelDeliveredLabel')}
-                      data-testid="swarm-reel-delivered-dot"
                     >
                       <span className={primitives['srOnly']}>
                         {t('overview.reelDeliveredLabel')}
@@ -203,7 +200,6 @@ export function SwarmReelGallery({ t, fetchImpl }: SwarmReelGalleryProps) {
           {needsTail ? (
             <button
               type="button"
-              data-testid="swarm-reel-tail-tile"
               className={cx(primitives['col'], primitives['focusRing'], css['tail'])}
               onClick={openStageBrowser}
             >

@@ -18,7 +18,7 @@
   left: 0;
   z-index: 20;
   width: min(268px, calc(100% - 24px));
-  box-shadow: var(--dsw-elevation-panel, 0 12px 28px rgba(0, 0, 0, 0.28));
+  box-shadow: var(--swarm-elevation-panel);
   background: var(--swarm-surface-layer-2);
 }
 

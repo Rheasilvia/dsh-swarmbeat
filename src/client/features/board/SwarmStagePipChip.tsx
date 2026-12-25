@@ -8,27 +8,32 @@ import type { SwarmLocaleKey } from '@client/domain/locales'
 import css from './SwarmStagePipWindow.module.css'
 
 export type PipButtonSpec = readonly [
-  testId: string,
+  id: string,
   label: string,
   children: ReactNode,
   onClick: () => void,
-  dock?: boolean,
-  pressed?: boolean,
+  dock?: boolean | undefined,
+  pressed?: boolean | undefined,
+  hideNarrow?: boolean | undefined,
+  focusKey?: 'expand-chip' | 'minimize' | 'expand' | undefined,
 ]
 
 export function renderPipButton([
-  testId,
+  id,
   label,
   children,
   onClick,
   dock,
   pressed,
+  hideNarrow,
+  focusKey,
 ]: PipButtonSpec): ReactNode {
   return (
     <button
-      key={testId}
+      key={id}
       type="button"
-      data-testid={testId}
+      data-pip-hide-narrow={hideNarrow ? '' : undefined}
+      data-pip-focus={focusKey}
       aria-label={label}
       aria-pressed={pressed}
       title={label}
@@ -69,7 +74,16 @@ export function SwarmStagePipChip({
 }: SwarmStagePipChipProps) {
   const title = t('stage.pipTitle')
   const buttons: readonly PipButtonSpec[] = [
-    ['swarm-stage-pip-expand-chip', t('stage.pipRestore'), '⤢', onRestore],
+    [
+      'swarm-stage-pip-expand-chip',
+      t('stage.pipRestore'),
+      '⤢',
+      onRestore,
+      undefined,
+      undefined,
+      undefined,
+      'expand-chip',
+    ],
     ['swarm-stage-pip-dock', t('stage.pipDock'), t('stage.pipDock'), onDock, true],
     ['swarm-stage-pip-close', t('stage.pipClose'), '×', onClose],
   ]
@@ -77,7 +91,6 @@ export function SwarmStagePipChip({
     <section
       ref={chipRef}
       aria-label={title}
-      data-testid="swarm-stage-pip-chip"
       data-compact={compact ? 'true' : 'false'}
       style={style}
       className={cx(tokensCss['swarmTokens'], primitives['inlineRow'], css['pipChip'])}

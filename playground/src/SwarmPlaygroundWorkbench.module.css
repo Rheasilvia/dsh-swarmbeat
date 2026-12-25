@@ -67,8 +67,8 @@
 }
 
 .scenarioButton[aria-pressed='true'] {
-  border-color: var(--dsw-alias-state-business-primary, #4d6bfe);
-  background: var(--dsw-alias-state-business-primary, #4d6bfe);
+  border-color: #3b55e6;
+  background: #3b55e6;
   color: var(--dsw-alias-label-on-color, #ffffff);
 }
 

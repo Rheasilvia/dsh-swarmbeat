@@ -86,7 +86,6 @@ export const SwarmHiveCanvas = memo(function SwarmHiveCanvas({
       <svg
         ref={svgRef}
         aria-label={canvasLabel}
-        data-testid="swarm-hive-canvas"
         viewBox={formatViewBox(viewBox)}
         data-panning={isPanning ? 'true' : undefined}
         className={css['svg']}
@@ -97,7 +96,6 @@ export const SwarmHiveCanvas = memo(function SwarmHiveCanvas({
           tabIndex={0}
           aria-current={coordSelected ? 'true' : undefined}
           aria-label={`@${summary.coordinatorName} (${t('graph.hiveCoordinatorRole')}, ${coordSummaryText})`}
-          data-testid="swarm-hive-coordinator"
           data-state={coordState}
           data-sending={coordinatorSending ? 'true' : undefined}
           data-selected={coordSelected ? 'true' : undefined}
@@ -159,7 +157,6 @@ export const SwarmHiveCanvas = memo(function SwarmHiveCanvas({
                 tabIndex={0}
                 aria-current={isSelected ? 'true' : undefined}
                 aria-label={`${t('graph.hiveGroupPrefix')}: ${tile.group.title} (${String(tile.group.doneCount)}/${String(tile.group.totalCount)}, ${tile.group.state}, ${String(tile.group.members.length)} ${t('graph.hiveMembersUnit')})`}
-                data-testid={`swarm-hive-hex-${tile.group.id}`}
                 data-state={tile.group.state}
                 data-sending={tile.group.isSending ? 'true' : undefined}
                 data-selected={isSelected ? 'true' : undefined}
@@ -198,7 +195,7 @@ export const SwarmHiveCanvas = memo(function SwarmHiveCanvas({
                   {`${String(tile.group.doneCount)}/${String(tile.group.totalCount)}`}
                 </text>
                 {overflowSlot !== null ? (
-                  <g data-testid={`swarm-hive-overflow-${tile.group.id}`}>
+                  <g>
                     <rect
                       x={tile.cx + overflowSlot.dx - 13}
                       y={tile.cy + overflowSlot.dy - 9}
@@ -234,7 +231,6 @@ export const SwarmHiveCanvas = memo(function SwarmHiveCanvas({
                     tabIndex={0}
                     aria-current={memberSelected ? 'true' : undefined}
                     aria-label={`@${member.displayName} (${member.displayRole}, ${member.displayState})`}
-                    data-testid={`swarm-hive-member-${member.id}`}
                     data-selected={memberSelected ? 'true' : undefined}
                     className={css['memberHit']}
                     onClick={(event) => {

@@ -48,9 +48,7 @@ export function clampSwitcherMenuPosition(
   triggerEl: HTMLElement | null,
 ): void {
   if (menuEl === null || triggerEl === null) return
-  const host = menuEl.closest(
-    '[data-testid="swarm-stage-pip-window"], [data-testid="swarm-stage-pane"]',
-  )
+  const host = menuEl.closest('[data-stage-host]')
   if (host === null) return
   const hostRect = host.getBoundingClientRect()
   const triggerRect = triggerEl.getBoundingClientRect()

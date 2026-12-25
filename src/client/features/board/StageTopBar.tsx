@@ -55,7 +55,6 @@ export function StageTopBar({
       <button
         ref={toggleBtnRef}
         type="button"
-        data-testid="swarm-stage-browser-toggle"
         aria-expanded={browserOpen}
         aria-controls={browserOpen ? railId : undefined}
         className={cx(primitives['shrink0'], primitives['focusRing'], css['btn'], css['toggle'])}
@@ -72,7 +71,6 @@ export function StageTopBar({
         ) : null}
         <span
           id={titleId}
-          data-testid="swarm-stage-artifact-tab"
           data-artifact-id={active.id}
           data-active="true"
           title={displayTitle}
@@ -83,15 +81,11 @@ export function StageTopBar({
       </div>
 
       <div className={cx(primitives['rowWrap'], primitives['shrink0'], css['controls'])}>
-        <span
-          data-testid="swarm-stage-counter"
-          className={cx(primitives['shrink0'], primitives['tabular'], css['counter'])}
-        >
+        <span className={cx(primitives['shrink0'], primitives['tabular'], css['counter'])}>
           {total > 0 ? `${String(stepState.index + 1)} / ${String(total)}` : '0 / 0'}
         </span>
         <button
           type="button"
-          data-testid="swarm-stage-prev"
           aria-label={t('stage.prevArtifact')}
           title={t('stage.prevArtifact')}
           disabled={stepState.prevId === null}
@@ -104,7 +98,6 @@ export function StageTopBar({
         </button>
         <button
           type="button"
-          data-testid="swarm-stage-next"
           aria-label={t('stage.nextArtifact')}
           title={t('stage.nextArtifact')}
           disabled={stepState.nextId === null}
@@ -116,16 +109,12 @@ export function StageTopBar({
           ›
         </button>
         {playingArtifactId !== null ? (
-          <span
-            data-testid="swarm-stage-playing-locked"
-            className={cx(primitives['pill'], css['playingBadge'])}
-          >
+          <span className={cx(primitives['pill'], css['playingBadge'])}>
             {t('stage.playingLocked')}
           </span>
         ) : null}
         <button
           type="button"
-          data-testid="swarm-stage-live-toggle"
           aria-pressed={followLive}
           className={cx(primitives['focusRing'], css['btn'], css['liveBtn'])}
           onClick={onToggleLive}
@@ -135,7 +124,7 @@ export function StageTopBar({
         {onPopOutToPip !== undefined ? (
           <button
             type="button"
-            data-testid="swarm-stage-pop-out"
+            data-stage-pip-trigger="board"
             className={cx(primitives['focusRing'], css['btn'])}
             onClick={onPopOutToPip}
           >

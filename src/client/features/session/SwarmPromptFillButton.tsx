@@ -45,7 +45,6 @@ export function SwarmPromptFillButton({
   return (
     <button
       type="button"
-      data-testid="swarm-prompt-fill"
       aria-label={`${t('input.placeholder.fillActionLabel')}${suggestion.text}`}
       className={cx(
         tokensCss['swarmTokens'],

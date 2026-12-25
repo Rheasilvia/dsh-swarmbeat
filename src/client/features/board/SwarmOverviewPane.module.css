@@ -63,14 +63,14 @@
 
 .statePill[data-state='done'] {
   background: var(--swarm-success-bg);
-  color: var(--swarm-success);
+  color: var(--swarm-success-label);
 }
 
 .statePill[data-state='active'],
 .statePill[data-state='review'],
 .statePill[data-state='in_progress'] {
   background: var(--swarm-accent-bg);
-  color: var(--swarm-accent);
+  color: var(--swarm-accent-label);
 }
 
 .statePill[data-state='waiting'] {
@@ -81,7 +81,7 @@
 .statePill[data-state='blocked'],
 .statePill[data-state='failed'] {
   background: var(--swarm-error-bg);
-  color: var(--swarm-error);
+  color: var(--swarm-error-label);
 }
 
 .statePill[data-state='queued'] {
@@ -203,8 +203,8 @@
   min-width: 24px;
   padding: 2px 8px;
   border: 0.5px solid var(--swarm-border-2);
-  background: var(--dsw-alias-bg-layer-2, transparent);
-  color: var(--swarm-accent);
+  background: var(--swarm-surface-layer-2);
+  color: var(--swarm-accent-label);
   font-size: 11px;
   font-weight: 600;
   cursor: pointer;

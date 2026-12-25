@@ -78,7 +78,6 @@ function StageLoopbackFrame({
       src={safeLoopbackUrl}
       sandbox="allow-scripts"
       referrerPolicy="no-referrer"
-      data-testid="swarm-stage-iframe"
       className={css['frame']}
     />
   )
@@ -281,19 +280,11 @@ export function StageMediaSlot({
         }
         const mediaEl =
           media.kind === 'audio' ? (
-            <audio
-              data-testid="swarm-stage-audio"
-              className={isActive ? css['audio'] : css['hiddenMedia']}
-              {...sharedProps}
-            >
+            <audio className={isActive ? css['audio'] : css['hiddenMedia']} {...sharedProps}>
               <track kind="captions" />
             </audio>
           ) : (
-            <video
-              data-testid="swarm-stage-video"
-              className={isActive ? css['video'] : css['hiddenMedia']}
-              {...sharedProps}
-            >
+            <video className={isActive ? css['video'] : css['hiddenMedia']} {...sharedProps}>
               <track kind="captions" />
             </video>
           )

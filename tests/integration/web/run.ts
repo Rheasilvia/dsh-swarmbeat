@@ -146,7 +146,7 @@ async function run() {
   tab.on('pageerror', (e) => errors.push(e.name))
   async function record(step: string) {
     assert.deepEqual(errors, [])
-    assert.equal(await tab.getByTestId('swarm-slot-error-fallback').count(), 0)
+    assert.equal(await tab.getByText(/Swarm view failed to render|Swarm 视图渲染失败/).count(), 0)
     await tab.screenshot({ path: join(output, step + '.png'), animations: 'disabled' })
     steps.push(step)
     console.log('OK', step)

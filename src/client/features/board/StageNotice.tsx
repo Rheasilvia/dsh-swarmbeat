@@ -9,16 +9,16 @@ import css from './SwarmStagePane.module.css'
 import { buildStageContentUrl } from './stage-content-url.ts'
 
 const STAGE_STATUS_META = {
-  released: ['released', 'stage.released', 0],
-  missing: ['missing', 'stage.missing', 1],
-  error: ['error', 'stage.loadError', 1],
-  blocked: ['blocked', 'stage.blockedUrl', 1],
-  localhostOffline: ['localhost-offline', 'stage.localhostOffline', 1],
-  offline3d: ['3d-offline', 'stage.offline3d', 0],
-  error3d: ['3d-error', 'stage.error3d', 1],
-  offlineMermaid: ['mermaid-offline', 'stage.offlineMermaid', 0],
-  errorMermaid: ['mermaid-error', 'stage.errorMermaid', 1],
-} as const satisfies Record<string, readonly [string, SwarmLocaleKey, 0 | 1]>
+  released: ['stage.released', 0],
+  missing: ['stage.missing', 1],
+  error: ['stage.loadError', 1],
+  blocked: ['stage.blockedUrl', 1],
+  localhostOffline: ['stage.localhostOffline', 1],
+  offline3d: ['stage.offline3d', 0],
+  error3d: ['stage.error3d', 1],
+  offlineMermaid: ['stage.offlineMermaid', 0],
+  errorMermaid: ['stage.errorMermaid', 1],
+} as const satisfies Record<string, readonly [SwarmLocaleKey, 0 | 1]>
 
 export type StageNoticeKind = keyof typeof STAGE_STATUS_META
 
@@ -33,14 +33,12 @@ export function buildVersionedStageUrl(
 }
 
 export function StageCopyButton({
-  dataTestId,
   idleKey,
   getText,
   t,
   className,
   withTitle = false,
 }: {
-  readonly dataTestId: string
   readonly idleKey: SwarmLocaleKey
   readonly getText: () => string
   readonly t: Translate<SwarmLocaleKey>
@@ -55,7 +53,6 @@ export function StageCopyButton({
     <>
       <button
         type="button"
-        data-testid={dataTestId}
         aria-label={withTitle ? label : undefined}
         title={withTitle ? label : undefined}
         className={className}
@@ -93,7 +90,7 @@ export function resolveStageHttpErrorStatus(status: number): 'released' | 'missi
 
 export function StageLoadingNotice({ t }: { readonly t: Translate<SwarmLocaleKey> }) {
   return (
-    <output data-testid="swarm-stage-loading" aria-busy="true" className={primitives['emptyBox']}>
+    <output aria-busy="true" className={primitives['emptyBox']}>
       {t('stage.loading')}
     </output>
   )
@@ -116,7 +113,6 @@ export function StageDownloadLink({
     <a
       href={href}
       download={name}
-      data-testid="swarm-stage-download"
       className={cx(
         primitives['pill'],
         primitives['focusRing'],
@@ -149,11 +145,10 @@ export function StageStatusNotice({
   readonly onRetry?: (() => void) | undefined
   readonly children?: ReactNode | undefined
 }) {
-  const [suffix, titleKey, isAlert] = STAGE_STATUS_META[kind]
+  const [titleKey, isAlert] = STAGE_STATUS_META[kind]
   return (
     <div
       role={isAlert ? 'alert' : 'status'}
-      data-testid={`swarm-stage-${suffix}`}
       className={cx(primitives['col'], overviewCss['subCard'], css['notice'])}
     >
       <strong>{t(titleKey)}</strong>
@@ -161,7 +156,6 @@ export function StageStatusNotice({
       {onRetry !== undefined ? (
         <button
           type="button"
-          data-testid="swarm-stage-retry"
           className={cx(
             primitives['pill'],
             primitives['focusRing'],

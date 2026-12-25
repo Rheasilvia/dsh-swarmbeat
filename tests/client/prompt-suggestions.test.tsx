@@ -476,9 +476,7 @@ describe('A-02 zero-token parked priority overrides and overview suggestions', (
         <SwarmInputPlaceholder snapshot={waitingWorkersSnap} t={enT} />
       </main>,
     )
-    expect(screen.getByTestId('swarm-input-placeholder')).toHaveTextContent(
-      'Message coordinator on next step…',
-    )
+    expect(screen.getByText('Message coordinator on next step…')).toBeInTheDocument()
   })
 
   it('integrates live BoardSyncStore across root composer slots and SwarmBoardTab via single SSE stream and passes axe', async () => {
@@ -637,11 +635,12 @@ describe('A-02 zero-token parked priority overrides and overview suggestions', (
         </main>,
       )
 
+      const textbox = screen.getByRole('textbox')
+      const placeholderHost = document.getElementById('composer-ph-a2')!
       await waitFor(() => {
-        expect(screen.getByTestId('swarm-input-placeholder')).toHaveAttribute(
-          'data-origin',
-          'coordinator',
-        )
+        expect(
+          within(placeholderHost).getByText('Ask @api about latency').closest('[data-origin]'),
+        ).toHaveAttribute('data-origin', 'coordinator')
       })
       await waitFor(() => {
         expect(openedStreamUrls).toEqual(['/api/agy-swarm/events?swarmIds=sess-live-a2'])
@@ -673,16 +672,14 @@ describe('A-02 zero-token parked priority overrides and overview suggestions', (
       )
 
       await waitFor(() => {
-        expect(screen.getByTestId('swarm-input-placeholder')).toHaveAttribute(
-          'data-origin',
-          'artifact',
-        )
+        expect(
+          within(placeholderHost)
+            .getByText(/Shader Stage Preview/)
+            .closest('[data-origin]'),
+        ).toHaveAttribute('data-origin', 'artifact')
       })
-      expect(screen.getByTestId('swarm-input-suggestion-text')).toHaveTextContent(
-        'Shader Stage Preview',
-      )
+      expect(textbox).toHaveAccessibleName(/Shader Stage Preview.*Press Tab to fill suggestion/)
 
-      const textbox = screen.getByRole('textbox')
       act(() => {
         textbox.focus()
       })
@@ -703,7 +700,8 @@ describe('A-02 zero-token parked priority overrides and overview suggestions', (
       })
       expect(escEvent.defaultPrevented).toBe(true)
       await waitFor(() => {
-        expect(screen.queryByTestId('swarm-input-suggestion-text')).toBeNull()
+        expect(within(placeholderHost).queryByText(/Shader Stage Preview/)).toBeNull()
+        expect(screen.queryByRole('button', { name: /Fill suggestion:/ })).toBeNull()
       })
 
       emitSse(
@@ -724,10 +722,11 @@ describe('A-02 zero-token parked priority overrides and overview suggestions', (
         ),
       )
       await waitFor(() => {
-        expect(screen.getByTestId('swarm-input-placeholder')).toHaveAttribute(
-          'data-origin',
-          'artifact',
-        )
+        expect(
+          within(placeholderHost)
+            .getByText(/Shader Stage Preview/)
+            .closest('[data-origin]'),
+        ).toHaveAttribute('data-origin', 'artifact')
       })
 
       emitSse(
@@ -736,24 +735,27 @@ describe('A-02 zero-token parked priority overrides and overview suggestions', (
       )
 
       await waitFor(() => {
-        expect(screen.getByTestId('swarm-input-placeholder')).toHaveAttribute(
-          'data-origin',
-          'blocker',
-        )
+        expect(
+          within(placeholderHost)
+            .getByText(/Need staging bucket credentials/)
+            .closest('[data-origin]'),
+        ).toHaveAttribute('data-origin', 'blocker')
       })
-      expect(screen.getByTestId('swarm-input-suggestion-text')).toHaveTextContent(
-        'Need staging bucket credentials',
+      expect(textbox).toHaveAccessibleName(
+        /Need staging bucket credentials.*Press Tab to fill suggestion/,
       )
 
       const user = userEvent.setup()
-      await user.click(screen.getByTestId('swarm-prompt-fill'))
+      await user.click(screen.getByRole('button', { name: /Fill suggestion:/ }))
       expect(setDraft).toHaveBeenLastCalledWith(
         expect.stringContaining('Need staging bucket credentials'),
       )
 
       await expectNoA11yViolations(view.container)
 
-      const placeholderEl = within(view.container).getByTestId('swarm-input-placeholder')
+      const placeholderEl = within(placeholderHost)
+        .getByText(/Need staging bucket credentials/)
+        .closest('[data-seq]')
       expect(placeholderEl).toHaveAttribute('data-seq', '5')
 
       currentList = {
@@ -941,9 +943,9 @@ describe('A-02 zero-token parked priority overrides and overview suggestions', (
       )
       try {
         await waitFor(() => {
-          expect(within(container).getByTestId('swarm-input-suggestion-text')).toHaveTextContent(
-            'Ask @api to resume stopped slice',
-          )
+          expect(
+            within(container).getByText('Ask @api to resume stopped slice'),
+          ).toBeInTheDocument()
         })
       } finally {
         unmount()
@@ -971,11 +973,10 @@ describe('A-02 zero-token parked priority overrides and overview suggestions', (
       </main>,
     )
 
-    expect(screen.getByTestId('swarm-input-placeholder')).toHaveAttribute('data-origin', 'artifact')
-    expect(screen.getByTestId('swarm-input-suggestion-text')).toHaveTextContent('Audio Loop')
-    expect(screen.getByTestId('swarm-prompt-fill')).toHaveAccessibleName(
-      expect.stringContaining('Audio Loop'),
-    )
+    const suggestionText = screen.getByText(/Audio Loop/)
+    expect(suggestionText).toBeInTheDocument()
+    expect(suggestionText.closest('[data-origin]')).toHaveAttribute('data-origin', 'artifact')
+    expect(screen.getByRole('button', { name: /Fill suggestion:.*Audio Loop/ })).toBeInTheDocument()
     await expectNoA11yViolations(container)
   })
 

@@ -13,15 +13,23 @@ export function useBoardTasks(params: {
   const [syncTick, setSyncTick] = useState(0)
   const versionRef = useRef(-1)
   const swarmRef = useRef(swarmId)
+  const lastRunRef = useRef<{
+    swarmId: string
+    taskVersion: number | undefined
+    syncTick: number
+  } | null>(null)
 
   useEffect(() => {
     if (tasksOverride !== undefined || typeof window === 'undefined') return
     const bump = () => setSyncTick((n) => n + 1)
+    const onVis = () => {
+      if (document.visibilityState === 'visible') bump()
+    }
     window.addEventListener('focus', bump)
-    document.addEventListener('visibilitychange', bump)
+    document.addEventListener('visibilitychange', onVis)
     return () => {
       window.removeEventListener('focus', bump)
-      document.removeEventListener('visibilitychange', bump)
+      document.removeEventListener('visibilitychange', onVis)
     }
   }, [tasksOverride])
 
@@ -32,6 +40,14 @@ export function useBoardTasks(params: {
     }
     if (tasksOverride !== undefined) return
     if (taskVersion === undefined) return
+    const prev = lastRunRef.current
+    const sameInputs =
+      prev !== null &&
+      prev.swarmId === swarmId &&
+      prev.taskVersion === taskVersion &&
+      prev.syncTick === syncTick
+    if (sameInputs && streamStatus !== 'live') return
+    lastRunRef.current = { swarmId, taskVersion, syncTick }
     const fn = fetchImpl ?? (typeof fetch === 'function' ? fetch : undefined)
     if (fn === undefined) return
     const controller = new AbortController()

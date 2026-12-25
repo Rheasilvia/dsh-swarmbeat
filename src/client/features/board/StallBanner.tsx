@@ -44,7 +44,6 @@ export function StallHeaderTrigger({
         p['focusRing'],
         isAlert ? cx(p['tabular'], css['stallCapsule']) : css['noteCapsule'],
       )}
-      data-testid={isAlert ? 'swarm-stall-banner' : 'swarm-monitor-note'}
       data-mode={mode ?? (isAlert ? 'passive' : 'active')}
       onClick={onToggle}
     >
@@ -72,7 +71,6 @@ export function StallDisclosurePanel({
   return (
     <output
       className={cx(p['row'], p['shrink0'], css[isAlert ? 'syncBanner' : 'noteBanner'])}
-      data-testid={isAlert ? 'swarm-stall-disclosure' : 'swarm-monitor-note-disclosure'}
       data-mode={mode ?? (isAlert ? 'passive' : 'active')}
     >
       <span>{isAlert ? alert.reason : statusNote}</span>

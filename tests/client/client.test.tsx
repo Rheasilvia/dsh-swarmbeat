@@ -1,5 +1,5 @@
 import type { UserTextRule } from '@deepseek-ai/dsh-client-ui-conversation/client'
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createElement } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -23,6 +23,14 @@ import { expectNoA11yViolations } from './helpers/a11y-helper.ts'
 import { applyClientPlugin, type SessionListSnapshot } from './helpers/client-slot-harness.ts'
 import { createClientTranslator } from './helpers/translator.ts'
 
+function querySyncBanner(): HTMLElement | null {
+  return (
+    screen
+      .queryAllByRole('status')
+      .find((el) => within(el).queryByRole('button', { name: 'Retry' }) !== null) ?? null
+  )
+}
+
 function captureRegisteredUserTextRules(): {
   readonly commandRule: UserTextRule<'agy-swarm-command'>
   readonly legacyWakeRule: UserTextRule<'agy-swarm-board-wake'>
@@ -44,6 +52,7 @@ function captureRegisteredUserTextRules(): {
 describe('client package', () => {
   afterEach(() => {
     cleanup()
+    vi.useRealTimers()
     vi.restoreAllMocks()
   })
 
@@ -155,7 +164,7 @@ describe('client package', () => {
     expect(region).toHaveAttribute('data-expanded', 'false')
     expect(within(region).queryByText('session-secret-uuid')).toBeNull()
     expect(within(region).getByText('Swarm')).toBeInTheDocument()
-    expect(within(region).queryByTestId('swarm-session-details')).toBeNull()
+    expect(within(region).queryByRole('list', { name: 'Members' })).toBeNull()
 
     await user.click(within(region).getByRole('button', { name: 'Board' }))
     expect(onOpenBoard).toHaveBeenCalledTimes(1)
@@ -163,7 +172,7 @@ describe('client package', () => {
 
     await user.click(within(region).getByRole('button', { expanded: false }))
     expect(region).toHaveAttribute('data-expanded', 'true')
-    const details = within(region).getByTestId('swarm-session-details')
+    const details = within(region).getByRole('list', { name: 'Members' })
     expect(within(details).queryByText('@coordinator')).toBeNull()
     await user.click(within(details).getByRole('button', { name: '@api' }))
     expect(onOpenWorkerChat).toHaveBeenCalledTimes(1)
@@ -202,13 +211,15 @@ describe('client package', () => {
 
     const tabs = screen.getAllByRole('tab')
     expect(tabs).toHaveLength(5)
-    expect(tabs.map((el) => el.getAttribute('aria-label'))).toEqual([
+    for (const [index, expectedName] of [
       'Overview',
       'Board',
       'Stage',
       'Graph',
       'Members',
-    ])
+    ].entries()) {
+      expect(tabs[index]).toHaveAccessibleName(expectedName)
+    }
     expect(tabs[0]).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByText(fixture.overview!.headline)).toBeInTheDocument()
 
@@ -221,7 +232,7 @@ describe('client package', () => {
 
     const searchInput = screen.getByRole('searchbox')
     await user.type(searchInput, 'verifier')
-    const feedItemsAfterSearch = screen.getAllByTestId('swarm-board-post')
+    const feedItemsAfterSearch = screen.getAllByRole('article')
     expect(feedItemsAfterSearch.length).toBeGreaterThan(0)
     expect(feedItemsAfterSearch.every((el) => /verifier/i.test(el.textContent ?? ''))).toBe(true)
     await user.clear(searchInput)
@@ -229,9 +240,7 @@ describe('client package', () => {
     const channelSelect = screen.getByRole('combobox', { name: 'Channel filter' })
     await user.selectOptions(channelSelect, 'review')
     expect(
-      screen
-        .getAllByTestId('swarm-board-post')
-        .every((el) => (el.textContent ?? '').includes('#review')),
+      screen.getAllByRole('article').every((el) => (el.textContent ?? '').includes('#review')),
     ).toBe(true)
     await user.selectOptions(channelSelect, '__all__')
 
@@ -239,23 +248,22 @@ describe('client package', () => {
     if (jumpLink !== undefined) {
       await user.click(jumpLink)
       expect(
-        screen
-          .getAllByTestId('swarm-board-post')
-          .some((el) => el.dataset['highlighted'] === 'true'),
+        screen.getAllByRole('article').some((el) => el.dataset['highlighted'] === 'true'),
       ).toBe(true)
     }
 
     tabs[1]!.focus()
     await user.keyboard('{ArrowRight}')
     expect(tabs[2]).toHaveAttribute('aria-selected', 'true')
-    const emptyStage = screen.getByTestId('swarm-stage-empty')
-    expect(emptyStage).toBeInTheDocument()
+    const stagePanel = screen.getByRole('tabpanel', { name: 'Stage' })
+    const emptyStage = within(stagePanel).getByRole('status')
+    expect(emptyStage).toHaveTextContent('No staged artifacts yet')
     expect(emptyStage.className).toMatch(/swarmTokens/)
 
     tabs[2]!.focus()
     await user.keyboard('{ArrowRight}')
     expect(tabs[3]).toHaveAttribute('aria-selected', 'true')
-    const graphNode = screen.getByTestId('swarm-graph-node-coordinator')
+    const graphNode = screen.getByRole('graphics-symbol', { name: /^@coordinator\b/ })
     await user.hover(graphNode)
     expect(graphNode.dataset['active']).toBe('true')
     await user.unhover(graphNode)
@@ -295,7 +303,9 @@ describe('client package', () => {
         t={createClientTranslator('en')}
       />,
     )
-    expect(screen.getByTestId('swarm-overview-stale')).toBeInTheDocument()
+    expect(
+      within(screen.getByRole('tabpanel', { name: 'Overview' })).getByRole('status'),
+    ).toHaveTextContent('Overview lags behind current board head')
 
     rerender(
       <SwarmBoardTab
@@ -309,7 +319,9 @@ describe('client package', () => {
         t={createClientTranslator('en')}
       />,
     )
-    expect(screen.getByTestId('swarm-overview-derived')).toBeInTheDocument()
+    expect(
+      within(screen.getByRole('tabpanel', { name: 'Overview' })).getByRole('status'),
+    ).toHaveTextContent('Auto-derived from board & snapshot')
 
     rerender(
       <SwarmBoardTab
@@ -323,7 +335,7 @@ describe('client package', () => {
         t={createClientTranslator('en')}
       />,
     )
-    expect(screen.getByTestId('swarm-overview-empty')).toBeInTheDocument()
+    expect(screen.getByText(/No narrator overview yet/)).toBeInTheDocument()
 
     rerender(
       <SwarmBoardTab
@@ -337,7 +349,7 @@ describe('client package', () => {
         t={createClientTranslator('en')}
       />,
     )
-    expect(screen.getByTestId('swarm-overview-error')).toHaveTextContent('Schema mismatch')
+    expect(screen.getByRole('alert')).toHaveTextContent('Schema mismatch')
   })
 
   it('renders discriminated BoardSyncState variants', async () => {
@@ -366,13 +378,13 @@ describe('client package', () => {
     const { rerender } = render(
       <SwarmBoardTab syncState={{ status: 'idle', swarmId: null }} t={t} onRetry={onRetry} />,
     )
-    expect(screen.getByTestId('swarm-board-idle')).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('No posts yet.')
 
     rerender(<SwarmBoardTab syncState={loadingState} t={t} onRetry={onRetry} />)
-    expect(screen.getByTestId('swarm-board-loading')).toHaveTextContent('Loading swarm board…')
+    expect(screen.getByRole('status')).toHaveTextContent('Loading swarm board…')
 
     rerender(<SwarmBoardTab syncState={errorState} t={t} onRetry={onRetry} />)
-    expect(screen.getByTestId('swarm-board-error')).toHaveTextContent('HTTP 503 Unavailable')
+    expect(screen.getByRole('alert')).toHaveTextContent('HTTP 503 Unavailable')
     await user.click(screen.getByRole('button', { name: 'Retry' }))
     expect(onRetry).toHaveBeenCalledTimes(1)
 
@@ -389,7 +401,7 @@ describe('client package', () => {
         onRetry={onRetry}
       />,
     )
-    expect(screen.queryByTestId('swarm-board-sync-banner')).toBeNull()
+    expect(querySyncBanner()).toBeNull()
 
     rerender(
       <SwarmBoardTab
@@ -409,7 +421,7 @@ describe('client package', () => {
         onRetry={onRetry}
       />,
     )
-    expect(screen.getByTestId('swarm-board-sync-banner')).toHaveAttribute('data-degraded', 'true')
+    expect(querySyncBanner()).toHaveAttribute('data-degraded', 'true')
     await user.click(screen.getByRole('button', { name: 'Retry' }))
     expect(onRetry).toHaveBeenCalledTimes(2)
 
@@ -430,7 +442,7 @@ describe('client package', () => {
         onRetry={onRetry}
       />,
     )
-    expect(screen.getByTestId('swarm-board-sync-banner')).toHaveTextContent('Catch-up timeout')
+    expect(querySyncBanner()).toHaveTextContent('Catch-up timeout')
     await user.click(screen.getByRole('button', { name: 'Retry' }))
     expect(onRetry).toHaveBeenCalledTimes(3)
   })
@@ -456,7 +468,11 @@ describe('client package', () => {
     }
 
     vi.useFakeTimers()
+    vi.stubGlobal('jest', {
+      advanceTimersByTime: (ms: number) => vi.advanceTimersByTime(ms),
+    })
     try {
+      const user = userEvent.setup({ delay: null })
       const { rerender } = render(
         <SwarmBoardTab
           syncState={makeReadyWithStream('swarm-grace-a', {
@@ -469,11 +485,11 @@ describe('client package', () => {
         />,
       )
 
-      expect(screen.queryByTestId('swarm-board-sync-banner')).toBeNull()
+      expect(querySyncBanner()).toBeNull()
       await act(async () => {
         vi.advanceTimersByTime(1_999)
       })
-      expect(screen.queryByTestId('swarm-board-sync-banner')).toBeNull()
+      expect(querySyncBanner()).toBeNull()
 
       rerender(
         <SwarmBoardTab
@@ -489,7 +505,7 @@ describe('client package', () => {
       await act(async () => {
         vi.advanceTimersByTime(5_000)
       })
-      expect(screen.queryByTestId('swarm-board-sync-banner')).toBeNull()
+      expect(querySyncBanner()).toBeNull()
 
       rerender(
         <SwarmBoardTab
@@ -505,7 +521,7 @@ describe('client package', () => {
       await act(async () => {
         vi.advanceTimersByTime(1_500)
       })
-      expect(screen.queryByTestId('swarm-board-sync-banner')).toBeNull()
+      expect(querySyncBanner()).toBeNull()
 
       rerender(
         <SwarmBoardTab
@@ -521,14 +537,15 @@ describe('client package', () => {
       await act(async () => {
         vi.advanceTimersByTime(1_999)
       })
-      expect(screen.queryByTestId('swarm-board-sync-banner')).toBeNull()
+      expect(querySyncBanner()).toBeNull()
 
       await act(async () => {
         vi.advanceTimersByTime(1)
       })
-      const banner = screen.getByTestId('swarm-board-sync-banner')
+      const banner = querySyncBanner()
+      expect(banner).not.toBeNull()
       expect(banner).toHaveAttribute('data-stream', 'reconnecting')
-      fireEvent.click(within(banner).getByRole('button', { name: 'Retry' }))
+      await user.click(within(banner!).getByRole('button', { name: 'Retry' }))
       expect(onRetry).toHaveBeenCalledTimes(1)
 
       rerender(
@@ -543,10 +560,9 @@ describe('client package', () => {
           onRetry={onRetry}
         />,
       )
-      expect(screen.getByTestId('swarm-board-sync-banner')).toHaveAttribute('data-degraded', 'true')
-      expect(screen.getByTestId('swarm-board-sync-banner')).toHaveTextContent(
-        'Ignored a malformed live event',
-      )
+      const degradedBanner = querySyncBanner()
+      expect(degradedBanner).toHaveAttribute('data-degraded', 'true')
+      expect(degradedBanner).toHaveTextContent('Ignored a malformed live event')
 
       rerender(
         <SwarmBoardTab
@@ -560,9 +576,10 @@ describe('client package', () => {
           onRetry={onRetry}
         />,
       )
-      const terminalOnlyBanner = screen.getByTestId('swarm-board-sync-banner')
+      const terminalOnlyBanner = querySyncBanner()
+      expect(terminalOnlyBanner).not.toBeNull()
       expect(terminalOnlyBanner).toHaveTextContent('HTTP 403')
-      fireEvent.click(within(terminalOnlyBanner).getByRole('button', { name: 'Retry' }))
+      await user.click(within(terminalOnlyBanner!).getByRole('button', { name: 'Retry' }))
       expect(onRetry).toHaveBeenCalledTimes(2)
 
       rerender(
@@ -586,9 +603,7 @@ describe('client package', () => {
           onRetry={onRetry}
         />,
       )
-      expect(screen.getByTestId('swarm-board-sync-banner')).toHaveTextContent(
-        'Session expired (401)',
-      )
+      expect(querySyncBanner()).toHaveTextContent('Session expired (401)')
 
       rerender(
         <SwarmBoardTab
@@ -611,10 +626,9 @@ describe('client package', () => {
           onRetry={onRetry}
         />,
       )
-      expect(screen.getByTestId('swarm-board-sync-banner')).toHaveTextContent(
-        'Board not found (404)',
-      )
+      expect(querySyncBanner()).toHaveTextContent('Board not found (404)')
     } finally {
+      vi.unstubAllGlobals()
       vi.useRealTimers()
     }
 
@@ -970,7 +984,9 @@ describe('client package', () => {
         }),
       )
       expect(
-        within(triggerRender.container).getByTestId('swarm-turn-trigger-fallback'),
+        within(triggerRender.container).getByRole('region', {
+          name: 'Swarm view failed to render',
+        }),
       ).toHaveTextContent('Native trigger payload preserved')
       triggerRender.rerender(
         createElement(turnTriggerSlot!.component, {
@@ -988,7 +1004,9 @@ describe('client package', () => {
         }),
       )
       expect(
-        within(triggerRender.container).queryByTestId('swarm-turn-trigger-fallback'),
+        within(triggerRender.container).queryByRole('region', {
+          name: 'Swarm view failed to render',
+        }),
       ).toBeNull()
       expect(within(triggerRender.container).getByText('Continuing goal')).toBeInTheDocument()
       errorSpy.mockRestore()
@@ -1028,7 +1046,7 @@ describe('client package', () => {
       />,
     )
 
-    const bar = screen.getByTestId('swarm-status-bar')
+    const bar = screen.getByRole('region', { name: /\(Running\)/ })
     expect(within(bar).getByText('1/2 running')).toBeInTheDocument()
     expect(within(bar).getByText('Coordinator waiting')).toBeInTheDocument()
     expect(within(bar).getByText(/#4 @stuck/)).toBeInTheDocument()
@@ -1064,7 +1082,9 @@ describe('client package', () => {
       />,
     )
     expect(screen.queryByText('session-hidden-uuid')).toBeNull()
-    expect(within(screen.getByTestId('swarm-status-bar')).getByText('Swarm')).toBeInTheDocument()
+    expect(
+      within(screen.getByRole('region', { name: 'Swarm (Running)' })).getByText('Swarm'),
+    ).toBeInTheDocument()
 
     rerender(
       <SwarmStatusBar
@@ -1099,7 +1119,7 @@ describe('client package', () => {
         />
       </div>,
     )
-    expect(within(silentGoalRender.container).queryByTestId('swarm-command-card')).toBeNull()
+    expect(within(silentGoalRender.container).queryByRole('button')).toBeNull()
     silentGoalRender.unmount()
 
     const renderedCards = render(
@@ -1146,24 +1166,27 @@ describe('client package', () => {
       </div>,
     )
 
-    const cmd = screen.getByTestId('swarm-command-card')
-    await user.click(within(cmd).getByRole('button'))
-    expect(within(cmd).getByText(/swarm-1/)).toBeInTheDocument()
+    const cmdButton = screen.getByRole('button', { name: /^Swarm Launch/ })
+    await user.click(cmdButton)
+    expect(within(cmdButton.parentElement!).getByText(/swarm-1/)).toBeInTheDocument()
 
-    expect(screen.getByTestId('swarm-tool-card-swarm')).toHaveAttribute('data-state', 'preparing')
-    expect(screen.getByTestId('swarm-tool-card-post_message')).toHaveAttribute(
-      'data-state',
-      'running',
-    )
+    expect(
+      screen.getByRole('button', { name: /^Swarm control/ }).closest('[data-state]'),
+    ).toHaveAttribute('data-state', 'preparing')
+    expect(
+      screen.getByRole('button', { name: /^Board post/ }).closest('[data-state]'),
+    ).toHaveAttribute('data-state', 'running')
 
-    const readCard = screen.getByTestId('swarm-tool-card-read_board')
-    expect(readCard).toHaveAttribute('data-state', 'ok')
-    await user.click(within(readCard).getByRole('button'))
-    expect(within(readCard).getByText('#4 @api checkpoint ready')).toBeInTheDocument()
-    const stageCard = screen.getByTestId('swarm-tool-card-stage_artifact')
-    expect(stageCard).toHaveAttribute('data-state', 'ok')
-    expect(stageCard).toHaveTextContent('Stage artifact')
-    expect(stageCard).toHaveTextContent('App · http://localhost:4173')
+    const readButton = screen.getByRole('button', { name: /^Read board/ })
+    expect(readButton.closest('[data-state]')).toHaveAttribute('data-state', 'ok')
+    await user.click(readButton)
+    expect(
+      within(readButton.parentElement!).getByText('#4 @api checkpoint ready'),
+    ).toBeInTheDocument()
+    const stageButton = screen.getByRole('button', { name: /^Stage artifact/ })
+    expect(stageButton.closest('[data-state]')).toHaveAttribute('data-state', 'ok')
+    expect(stageButton).toHaveTextContent('Stage artifact')
+    expect(stageButton).toHaveTextContent('App · http://localhost:4173')
     await expectNoA11yViolations(renderedCards.container)
   })
 
@@ -1234,7 +1257,7 @@ describe('client package', () => {
     expect(screen.getByRole('combobox', { name: 'Channel filter' })).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'Milestones' }))
-    const milestonePosts = screen.getAllByTestId('swarm-board-post')
+    const milestonePosts = screen.getAllByRole('article')
     expect(milestonePosts.length).toBeGreaterThan(0)
     expect(
       milestonePosts.every((el) => /\[(done|checkpoint)\]|@system/i.test(el.textContent ?? '')),
@@ -1242,13 +1265,13 @@ describe('client package', () => {
     expect(milestonePosts.some((el) => el.dataset['seq'] === '8')).toBe(false)
 
     await user.click(screen.getByRole('button', { name: '[done]' }))
-    const donePosts = screen.getAllByTestId('swarm-board-post')
+    const donePosts = screen.getAllByRole('article')
     expect(donePosts.length).toBeGreaterThan(0)
     expect(donePosts.every((el) => /\[done\]/i.test(el.textContent ?? ''))).toBe(true)
     expect(donePosts.some((el) => el.dataset['seq'] === '8')).toBe(false)
 
     await user.click(screen.getByRole('button', { name: '@coordinator' }))
-    const coordPosts = screen.getAllByTestId('swarm-board-post')
+    const coordPosts = screen.getAllByRole('article')
     expect(coordPosts.every((el) => /@coordinator/.test(el.textContent ?? ''))).toBe(true)
 
     await user.click(screen.getByRole('tab', { name: 'Members' }))
@@ -1303,34 +1326,33 @@ describe('client package', () => {
       />,
     )
 
-    expect(screen.getByTestId('swarm-graph-panel')).toBeInTheDocument()
-    expect(screen.getByTestId('swarm-graph-all-badge')).toHaveTextContent('@all 1')
-    expect(screen.queryByTestId('swarm-graph-edge-coordinator-verifier')).toBeNull()
+    expect(screen.getByLabelText('Swarm mention topology graph')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '@all 1' })).toBeInTheDocument()
+    expect(screen.queryByRole('graphics-symbol', { name: /@coordinator -> @verifier/ })).toBeNull()
 
-    await user.click(screen.getByTestId('swarm-graph-expand-all'))
-    expect(screen.getByTestId('swarm-graph-edge-coordinator-verifier')).toBeInTheDocument()
+    await user.click(screen.getByRole('switch', { name: 'Expand @all' }))
+    expect(
+      screen.getByRole('graphics-symbol', { name: /@coordinator -> @verifier/ }),
+    ).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'Jump to start' }))
-    expect(screen.getByTestId('swarm-graph-stats')).toHaveTextContent('0/7 posts over 0s')
+    expect(screen.getByText('0/7 posts over 0s')).toBeInTheDocument()
 
-    await user.click(screen.getByTestId('swarm-graph-live'))
-    const preview = screen.getByTestId('swarm-graph-preview')
-    await user.click(within(preview).getByRole('button', { name: 'Jump to #7' }))
+    await user.click(screen.getByRole('button', { name: 'Return to Live' }))
+    await user.click(screen.getByRole('button', { name: 'Jump to #7' }))
     expect(screen.getByRole('tab', { name: 'Board' })).toHaveAttribute('aria-selected', 'true')
     expect(
-      screen.getAllByTestId('swarm-board-post').find((el) => el.dataset['seq'] === '7')?.dataset[
+      screen.getAllByRole('article').find((el) => el.dataset['seq'] === '7')?.dataset[
         'highlighted'
       ],
     ).toBe('true')
 
     await user.click(screen.getByRole('tab', { name: 'Graph' }))
-    await user.click(screen.getByTestId('swarm-graph-node-coordinator'))
-    await user.click(screen.getByTestId('swarm-graph-filter-agent'))
+    await user.click(screen.getByRole('graphics-symbol', { name: /^@coordinator\b/ }))
+    await user.click(screen.getByRole('button', { name: 'Filter @coordinator' }))
     expect(screen.getByRole('tab', { name: 'Board' })).toHaveAttribute('aria-selected', 'true')
     expect(
-      screen
-        .getAllByTestId('swarm-board-post')
-        .every((el) => (el.textContent ?? '').includes('@coordinator')),
+      screen.getAllByRole('article').every((el) => (el.textContent ?? '').includes('@coordinator')),
     ).toBe(true)
 
     await user.click(screen.getByRole('tab', { name: 'Overview' }))
@@ -1368,8 +1390,8 @@ describe('client package', () => {
         onJumpToBoardSeq={onStandaloneJump}
       />,
     )
-    await user.click(screen.getByTestId('swarm-graph-hide-inactive'))
-    expect(screen.getByTestId('swarm-graph-node-coordinator')).toBeInTheDocument()
+    await user.click(screen.getByRole('switch', { name: 'Hide inactive' }))
+    expect(screen.getByRole('graphics-symbol', { name: /^@coordinator\b/ })).toBeInTheDocument()
   })
 
   it.each([
@@ -1390,7 +1412,9 @@ describe('client package', () => {
       render(
         createElement(slot!.component, { node: { args: '', outcome: { kind: 'success' } }, t }),
       )
-      expect(screen.getByTestId('swarm-command-card')).toHaveTextContent(expectedHint)
+      expect(
+        screen.getByRole('button', { name: locale === 'zh' ? /^Swarm 协作启动/ : /^Swarm Launch/ }),
+      ).toHaveTextContent(expectedHint)
       expect(t('section.emptyHint')).toContain(expectedHint)
     } finally {
       harness.disposeEffects()
@@ -1487,7 +1511,7 @@ describe('client package', () => {
     const { rerender } = render(
       <SwarmCommandPill raw="/agy-swarm" interactive t={t} onOpenBoard={onOpenBoard} />,
     )
-    const buttonPill = screen.getByTestId('swarm-command-pill')
+    const buttonPill = screen.getByRole('button', { name: '/agy-swarm' })
     expect(buttonPill.tagName).toBe('BUTTON')
     await user.click(buttonPill)
     expect(onOpenBoard).toHaveBeenCalledTimes(1)
@@ -1495,7 +1519,8 @@ describe('client package', () => {
     rerender(
       <SwarmCommandPill raw="/agy-swarm" interactive={false} t={t} onOpenBoard={onOpenBoard} />,
     )
-    expect(screen.getByTestId('swarm-command-pill').tagName).toBe('SPAN')
+    expect(screen.queryByRole('button', { name: '/agy-swarm' })).toBeNull()
+    expect(screen.getByTitle('/agy-swarm').tagName).toBe('SPAN')
   })
 
   it('renders Swarm board-wake rows with parsed markdown and keeps DSH fallback for other triggers', async () => {
@@ -1553,19 +1578,20 @@ describe('client package', () => {
       </div>,
     )
 
-    const compactRow = screen.getByTestId('swarm-board-wake-row')
-    expect(compactRow).toHaveTextContent('#2 @echo: @coordinator [done]')
+    const toggle = screen.getByRole('button', { name: /#2 @echo: @coordinator \[done\]/ })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    const compactRow = toggle.closest('section')!
     await user.click(within(compactRow).getByRole('button', { name: 'Board' }))
     expect(onOpenBoard).toHaveBeenCalledTimes(1)
 
-    const toggle = within(compactRow).getByRole('button', { expanded: false })
     await user.click(toggle)
-    const parsedPanel = within(compactRow).getByTestId('swarm-board-wake-parsed')
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    const parsedPanel = document.getElementById(toggle.getAttribute('aria-controls') ?? '')!
     expect(within(parsedPanel).getByText(/verified pass/)).toBeInTheDocument()
     expect(within(parsedPanel).queryByText(/wake mode: mentions/)).toBeNull()
     expect(within(parsedPanel).queryByText(/Cursor: you have read up to/)).toBeNull()
 
-    await user.click(within(compactRow).getByTestId('swarm-board-wake-raw-toggle'))
+    await user.click(within(parsedPanel).getByRole('button', { name: 'Raw' }))
     expect(within(parsedPanel).getByText(/Cursor: you have read up to/)).toBeInTheDocument()
 
     expect(screen.getByText('Continuing goal')).toBeInTheDocument()
@@ -1604,19 +1630,20 @@ describe('client package', () => {
       </span>,
     )
 
-    const card = screen.getByTestId('swarm-legacy-wake-card')
-    expect(within(card).queryByTestId('swarm-legacy-wake-parsed')).toBeNull()
-    expect(within(card).queryByText(/wake mode: mentions/)).toBeNull()
+    const toggle = screen.getByRole('button', { expanded: false })
+    expect(document.getElementById(toggle.getAttribute('aria-controls') ?? '')).toBeNull()
+    expect(screen.queryByText(/wake mode: mentions/)).toBeNull()
 
-    await user.click(within(card).getByRole('button', { name: 'Board' }))
+    await user.click(screen.getByRole('button', { name: 'Board' }))
     expect(onOpenBoard).toHaveBeenCalledTimes(1)
 
-    await user.click(within(card).getByRole('button', { expanded: false }))
-    const body = within(card).getByTestId('swarm-legacy-wake-parsed')
+    await user.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    const body = document.getElementById(toggle.getAttribute('aria-controls') ?? '')!
     expect(within(body).getByText(/greet\.mjs created\./)).toBeInTheDocument()
     expect(within(body).queryByText(/Cursor: you have read up to/)).toBeNull()
 
-    await user.click(within(card).getByTestId('swarm-legacy-wake-raw-toggle'))
+    await user.click(within(body).getByRole('button', { name: 'Raw' }))
     expect(within(body).getByText(/Cursor: you have read up to/)).toBeInTheDocument()
 
     rerender(
@@ -1624,7 +1651,8 @@ describe('client package', () => {
         <SwarmLegacyWakeBubble raw={envelope} interactive={false} t={t} onOpenBoard={onOpenBoard} />
       </span>,
     )
-    expect(screen.getByTestId('swarm-legacy-wake-inline')).toHaveTextContent('#3 @greet:')
+    expect(screen.queryByRole('button')).toBeNull()
+    expect(screen.getByText(/#3 @greet:/)).toBeInTheDocument()
   })
 
   it('renders Stage tab 410 released fallback, zh media labels, and passes axe accessibility checks', async () => {
@@ -1665,8 +1693,10 @@ describe('client package', () => {
       />,
     )
 
-    expect(screen.getByTestId('swarm-stage-loading')).toHaveTextContent('正在加载产物…')
-    expect(await screen.findByTestId('swarm-stage-released')).toHaveTextContent('工作区已释放')
+    const stagePanel = screen.getByRole('tabpanel', { name: '舞台' })
+    expect(within(stagePanel).getByText('正在加载产物…')).toHaveAttribute('aria-busy', 'true')
+    const releasedLabel = await within(stagePanel).findByText('工作区已释放')
+    expect(releasedLabel.closest('[role="status"]')).not.toBeNull()
     await expectNoA11yViolations(container)
   })
 })

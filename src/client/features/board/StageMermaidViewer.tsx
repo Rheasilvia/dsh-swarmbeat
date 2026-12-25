@@ -237,7 +237,7 @@ export function StageMermaidViewer({
         t={t}
         onRetry={() => setRetryNonce((n) => n + 1)}
       >
-        <pre data-testid="swarm-stage-mermaid-fallback" className={frameCss['mermaidFallback']}>
+        <pre className={frameCss['mermaidFallback']}>
           <code>{state.source}</code>
         </pre>
         <StageDownloadLink
@@ -269,11 +269,10 @@ export function StageMermaidViewer({
 
   return (
     <div className={cx(primitives['col'], css['wrap'])}>
-      <div data-testid="swarm-stage-mermaid-controls" className={css['toolbar']}>
+      <div className={css['toolbar']}>
         <div className={css['group']}>
           <button
             type="button"
-            data-testid="swarm-stage-mermaid-mode-diagram"
             aria-pressed={!isSource}
             className={cx(primitives['focusRing'], css['btn'])}
             onClick={() => setSourceModeKey(null)}
@@ -282,7 +281,6 @@ export function StageMermaidViewer({
           </button>
           <button
             type="button"
-            data-testid="swarm-stage-mermaid-mode-source"
             aria-pressed={isSource}
             className={cx(primitives['focusRing'], css['btn'])}
             onClick={() => setSourceModeKey(artifactKey)}
@@ -292,7 +290,6 @@ export function StageMermaidViewer({
         </div>
         <div className={css['group']}>
           <StageCopyButton
-            dataTestId="swarm-stage-mermaid-copy"
             idleKey="stage.copy"
             getText={() => state.source}
             t={t}
@@ -300,7 +297,6 @@ export function StageMermaidViewer({
           />
           <button
             type="button"
-            data-testid="swarm-stage-mermaid-export-svg"
             disabled={currentSvg === null}
             className={cx(primitives['focusRing'], css['btn'])}
             onClick={exportSvg}
@@ -310,7 +306,7 @@ export function StageMermaidViewer({
         </div>
       </div>
       {isSource ? (
-        <pre data-testid="swarm-stage-mermaid-source" className={css['sourceBox']}>
+        <pre className={css['sourceBox']}>
           <code>{state.source}</code>
         </pre>
       ) : null}
@@ -329,7 +325,6 @@ export function StageMermaidViewer({
           sandbox="allow-scripts"
           referrerPolicy="no-referrer"
           hidden={isSource}
-          data-testid="swarm-stage-iframe"
           className={css['frame']}
         />
         {!isSource ? <CanvasZoomControls controls={zoomControls} t={t} /> : null}

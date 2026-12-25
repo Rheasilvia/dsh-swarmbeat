@@ -60,7 +60,7 @@
 
 .statusBadge[data-state='finished'] {
   background: var(--swarm-success-bg);
-  color: var(--swarm-success);
+  color: var(--swarm-success-label);
 }
 
 .statusBadge[data-state='attention'],
@@ -75,7 +75,7 @@
   padding: 2px 8px;
   border-radius: var(--swarm-radius-sm);
   border: 0.5px solid var(--swarm-border-2);
-  background: var(--dsw-alias-bg-layer-1, transparent);
+  background: var(--swarm-surface-layer-1);
   color: var(--swarm-label-2);
   font: inherit;
   font-size: 11px;
@@ -145,11 +145,11 @@
 }
 
 .workerRow[data-state='working'] .workerState {
-  color: var(--swarm-accent);
+  color: var(--swarm-accent-label);
 }
 
 .workerRow[data-state='done'] .workerState {
-  color: var(--swarm-success);
+  color: var(--swarm-success-label);
 }
 
 .counts {

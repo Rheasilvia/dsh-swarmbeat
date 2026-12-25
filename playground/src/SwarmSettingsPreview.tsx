@@ -203,7 +203,7 @@ export function SwarmSettingsPreview({ t, pt }: SwarmSettingsPreviewProps) {
         </select>
       </div>
 
-      <output className={css['snapshotSummary']} data-testid="playground-settings-snapshot">
+      <output className={css['snapshotSummary']}>
         {formatSnapshotSummary(formState, pt('playground.settingsOverridesNone'))}
       </output>
     </section>

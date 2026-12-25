@@ -97,7 +97,6 @@ export function SwarmTurnProcessView({
           primitives['focusRing'],
           css['root'],
         )}
-        data-testid="swarm-turn-process"
         data-mode={presentation.mode}
         data-open={open ? '' : undefined}
         data-turn-process={node.data.turn}
@@ -110,9 +109,9 @@ export function SwarmTurnProcessView({
       >
         <span className={cx(primitives['minW0'], primitives['ellipsis'], css['label'])}>
           {label}
-          {durationParts?.map((part, index) => (
+          {durationParts?.map((part, partOffset) => (
             <span
-              key={index}
+              key={`${part.numeric ? 'n' : 't'}-${part.text}-${String(partOffset)}`}
               className={part.numeric ? cx(primitives['mono'], primitives['tabular']) : undefined}
             >
               {part.text}
