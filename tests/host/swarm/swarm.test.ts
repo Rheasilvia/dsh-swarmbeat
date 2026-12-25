@@ -5356,7 +5356,7 @@ describe('swarm package', () => {
     const betaPrompt = snapshots['beta']!.messages[0]!.content
     const gammaPrompt = snapshots['gamma']!.messages[0]!.content
 
-    expect(coordPrompt).toContain('breadth-first suite across the full external contract')
+    expect(coordPrompt).toMatch(/breadth-first[\s\S]{0,20}contract/i)
     expect(alphaPrompt).toContain('You are in #api, #web and')
     expect(alphaPrompt).toContain("in #api (post_message's default)")
     expect(betaPrompt).toContain('You are in #docs and')

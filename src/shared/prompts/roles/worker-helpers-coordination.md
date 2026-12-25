@@ -1,9 +1,8 @@
-## Helper Workers (Sub-Delegation)
+## Helper Workers
 
-Complete your slice directly unless an independent part can run in parallel or needs a separate check.
+Complete your slice directly unless an independent piece benefits from parallelism or a separate check.
 
-- Inspect `swarm{action:"status"}` and reuse your `waiting` helper by `@name` for follow-ups.
-- Start independent helpers cold by omitting `fork` on `swarm{action:"add", name, brief}`. Specify disjoint paths, constraints and checks. Tell helpers to send blockers and `[done]` results to your actual `@name` from Instance Identity.
-- Pass `workspace:"share"` only for a helper running overlapping locked builds or VCS (fall back immediately to disjoint files on `inherit` without retrying if unsupported). Land its work before `kill` (upload or merge); push only if asked.
-- Set `fork: "<member>"` only for indispensable evidence from that member's last ended turn or earlier. A readable `killed` member can be a source. Give its successor a new name.
-- Integrate and verify helper results before reporting your slice complete. You may kill only helpers you added and switch only their models or yours. Killing a parent leaves its helpers active.
+- Check `swarm{action:"status"}` and reuse `waiting` helpers via `@name`.
+- Start independent helpers cold (omit `fork`) with disjoint paths, constraints, and checks; instruct them to report blockers and `[done]` to your actual `@name`. Use `fork` only for essential ended-turn evidence (readable `killed` sources work; new name required).
+- Use `workspace:"share"` only for overlapping locked builds/VCS (fall back immediately to disjoint files on `inherit` if unsupported). Land helper work before `kill`; push only if asked.
+- Integrate and verify helper results before reporting complete. You may `kill` or switch `model` only for helpers you added (or yourself); killing a parent leaves helpers active.

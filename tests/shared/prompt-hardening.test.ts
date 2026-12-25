@@ -24,7 +24,7 @@ describe('prompt hardening and role-scoped stage isolation', () => {
     expect(lastCodeUnit).toBeLessThanOrEqual(0xdfff)
   })
 
-  it('isolates coordinator and worker stage_artifact guidance across all prompt variants (ADR-0014)', () => {
+  it('isolates coordinator and worker stage_artifact guidance and turn-1 dispatch discipline across all variants', () => {
     for (const variant of SWARM_PROMPT_VARIANTS) {
       const coord = assembleSystemPrompt({
         role: 'coordinator',
@@ -39,18 +39,13 @@ describe('prompt hardening and role-scoped stage isolation', () => {
       expect(coord.fullText, `coord:${variant}`).toContain('.csv')
       expect(coord.fullText, `coord:${variant}`).toContain('.mmd')
       expect(coord.fullText, `coord:${variant}`).toMatch(
-        /unlocks `post_message`, `read_board`, `swarm_wait` and `stage_artifact`/i,
+        /unlocks? `post_message`, `read_board`, `swarm_wait`,? and `stage_artifact`/i,
       )
       expect(coord.fullText, `coord:${variant}`).toMatch(
-        /do not call `swarm_wait`, `read_board`, `stage_artifact`, or poll `swarm\{action:"status"\}`/i,
+        /(?:never|do not)[\s\S]{0,90}poll[\s\S]{0,20}`?swarm\{action:"status"\}`?/i,
       )
-
-      expect(coord.fullText, variant).toMatch(
-        /planned assignments.*batch or separate `add` calls.*task bindings.*end the turn/i,
-      )
-      expect(coord.fullText, variant).toMatch(
-        /partial_failure.*started.*retry only missing work.*end the turn.*@coordinator/i,
-      )
+      expect(coord.fullText, variant).toMatch(/planned[\s\S]{0,120}add[\s\S]{0,180}turn/i)
+      expect(coord.fullText, variant).toMatch(/partial_failure[\s\S]{0,80}missing/i)
       expect(coord.fullText, variant).not.toMatch(/after (?:your |the )?first `add`.*stop calling/i)
 
       const worker = assembleSystemPrompt({

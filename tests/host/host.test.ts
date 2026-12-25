@@ -10032,8 +10032,8 @@ describe('host package', () => {
       signal: new AbortController().signal,
     } as CommandInvocation)
 
-    expect(root1.promptSections.get('agy-swarm:protocol')?.text).toContain(
-      'breadth-first suite across the full external contract',
+    expect(root1.promptSections.get('agy-swarm:protocol')?.text).toMatch(
+      /breadth-first[\s\S]{0,20}contract/i,
     )
 
     const exec1 = {
@@ -10188,8 +10188,8 @@ describe('host package', () => {
     expect(coordAttempt.rootSession.restrictions).toHaveLength(1)
 
     const sizingAttempt = await runZeroWorkerClose('sizing')
-    expect(sizingAttempt.rootSession.promptSections.get('agy-swarm:protocol')?.text).toContain(
-      'small, sequential or tightly coupled work yourself',
+    expect(sizingAttempt.rootSession.promptSections.get('agy-swarm:protocol')?.text).toMatch(
+      /small, sequential,? or tightly coupled work yourself/i,
     )
     const closed = await sizingAttempt.rootSession.tools
       .get('post_message')!
