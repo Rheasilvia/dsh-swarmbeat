@@ -38,6 +38,7 @@ export interface SwarmTurnDelivery {
   readonly triggerSeq: number | null
   readonly seqs: readonly number[]
   readonly briefSeq?: number
+  readonly deliveryId?: string
 }
 
 export interface CreatedMemberBinding {
@@ -135,6 +136,7 @@ export interface PreparedModelSwitch {
 }
 
 export interface SwarmAgentAdapter {
+  readonly tracksHandoffAdmission?: boolean
   memberTurn?(member: SwarmMemberRecord): number | null
   interruptMember?(member: SwarmMemberRecord, pause: MemberManualPause): Promise<boolean>
   isMemberStopped?(member: SwarmMemberRecord, pause?: MemberManualPause): Promise<boolean> | boolean

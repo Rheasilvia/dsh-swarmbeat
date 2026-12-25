@@ -1,5 +1,5 @@
 import type { Board } from '@host/board'
-import { deriveMemberState, isMonitorMember, type SwarmMemberRecord } from '@shared'
+import { deriveMemberState, type SwarmMemberRecord } from '@shared'
 import { buildMonitorTickPrompt } from '@shared/prompts'
 import type { WakeLogger } from '@host/wake'
 import type { SwarmAgentAdapter, SwarmTurnDelivery } from '../adapter.ts'
@@ -76,15 +76,6 @@ export class MonitorTimerRegistry {
       if (active !== target) this.stop(active)
     }
     if (target !== null && !this.#active.has(target)) this.start(target)
-  }
-
-  resumeLive(): void {
-    if (!this.#canRun()) return
-    const primary = this.#deps.board
-      .allMembers()
-      .filter((member) => !member.killed && member.retired !== true && isMonitorMember(member))
-      .sort((a, b) => a.name.localeCompare(b.name))[0]
-    if (primary !== undefined) this.start(primary.name)
   }
 
   async #dispatchTick(lower: string, before: SwarmMemberRecord, tickGen: number): Promise<void> {

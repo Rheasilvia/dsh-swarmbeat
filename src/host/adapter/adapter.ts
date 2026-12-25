@@ -55,6 +55,7 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
   readonly #reg = new DshSessionRegistry()
   readonly #composer: DshAgentComposer
   readonly #fork: ForkCompat
+  readonly tracksHandoffAdmission = true
   #rt: DshAdapterRuntime | null = null
   #disposed = false
 
@@ -165,6 +166,7 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
         summary: summarizeDelivery(delivery),
         reason: delivery.reason,
         seqs: delivery.seqs,
+        ...(delivery.deliveryId !== undefined ? { deliveryId: delivery.deliveryId } : {}),
       }),
     )
   }

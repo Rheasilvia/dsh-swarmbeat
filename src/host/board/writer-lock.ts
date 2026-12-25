@@ -167,10 +167,6 @@ export class BoardWriterLease {
   }
 }
 
-export function isDirWritableLocked(dir: string): boolean {
-  return ACTIVE_WRITABLE_OWNERS.has(canonicalizePath(dir))
-}
-
 export interface SeqFloorState {
   readonly floor: number
   readonly skipped: readonly number[]
@@ -222,10 +218,6 @@ export function readSeqFloorState(dir: string): SeqFloorState {
   }
 }
 
-export function readSeqFloor(dir: string): number {
-  return readSeqFloorState(dir).floor
-}
-
 export function writeSeqFloorState(
   dir: string,
   floor: number,
@@ -238,8 +230,4 @@ export function writeSeqFloorState(
     ...(skipped.length > 0 ? { skipped: [...new Set(skipped)].sort((a, b) => a - b) } : {}),
   }
   writeJsonAtomic(join(dir, 'seq-floor.json'), payload)
-}
-
-export function writeSeqFloor(dir: string, floor: number): void {
-  writeSeqFloorState(dir, floor, [])
 }

@@ -7,7 +7,6 @@ import {
   isCoordinatorMember,
   matchGroupMembers,
   parseMentions,
-  resolveEffectiveRole,
   SWARM_SILENT_USER_WAIT_REMINDER,
   SWARM_SILENT_USER_WAIT_REMINDER_MARKER,
   type SwarmMemberDuty,
@@ -208,44 +207,6 @@ export function shouldWarnUnaddressedPost(
     return false
   }
   return isCoordinatorSilentOnUnaddressed(board, options)
-}
-
-export function resolveWorkerPromptChannels(
-  board: Board,
-  target: {
-    readonly name: string
-    readonly role: SwarmMemberRole
-    readonly channels?: readonly string[]
-    readonly homeChannel?: string
-  },
-): { readonly channels?: readonly string[]; readonly homeChannel?: string } {
-  if (resolveEffectiveRole({ name: target.name, role: target.role }) !== 'worker') {
-    return {}
-  }
-  const existing = board.member(target.name)
-  const rawChannels = target.channels ?? existing?.channels
-  if (rawChannels === undefined) return {}
-  const normalized = rawChannels.map((ch) => ch.trim().replace(/^#/, '').toLowerCase())
-  if (normalized.includes('*')) {
-    return { channels: ['*'] }
-  }
-  const hasExplicit = target.channels !== undefined
-  const active = normalized.filter((ch) => {
-    if (ch.length === 0 || ch === 'main') return false
-    const info = board.getChannel(ch)
-    return hasExplicit ? info?.archived !== true : info !== null && !info.archived
-  })
-  const requestedHome = target.homeChannel?.trim().replace(/^#/, '').toLowerCase()
-  if (requestedHome !== undefined && requestedHome !== 'main' && active.includes(requestedHome)) {
-    return { channels: active, homeChannel: requestedHome }
-  }
-  if (existing !== null) {
-    const boardHome = board.homeChannelOf(existing)
-    if (boardHome !== 'main' && active.includes(boardHome)) {
-      return { channels: active, homeChannel: boardHome }
-    }
-  }
-  return { channels: active }
 }
 
 export function collectUnreadMentionWarning(

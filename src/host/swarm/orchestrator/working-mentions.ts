@@ -1,5 +1,5 @@
 import type { Board } from '@host/board'
-import type { WakeEngine } from '@host/wake'
+import { sliceSafeUtf16, type WakeEngine } from '@host/wake'
 import { deriveMemberState, type SwarmMemberRecord } from '@shared'
 import type { PreStepContext } from './turn-state.ts'
 
@@ -13,16 +13,22 @@ export function collectPendingMentions(
   member: SwarmMemberRecord,
   incoming: readonly number[] = [],
 ): WorkingMentions | undefined {
-  const covered = new Set([...(member.notified_seqs ?? []), ...incoming])
+  const covered = new Set([
+    ...(member.notified_seqs ?? []),
+    ...incoming,
+    ...wake.handedOffSeqs(member),
+  ])
   const pending = wake.unreadMentions(member).filter((post) => !covered.has(post.seq))
   if (!pending.length) return undefined
   const seqs: number[] = []
   const lines = ['[board] New messages addressed to you. Apply relevant updates before continuing.']
   let remaining = 3500
-  for (const post of pending) {
+  for (let i = 0; i < pending.length; i += 1) {
+    const post = pending[i]!
     const prefix = '#' + String(post.seq) + ' @' + post.agent + ' '
     const limit = Math.min(900, remaining - prefix.length - 64)
     if (limit < 120) {
+      for (const omitted of pending.slice(i)) wake.board.markOmittedNotice(omitted.seq, member.name)
       lines.push(
         'Further mentions from #' +
           String(post.seq) +
@@ -32,13 +38,14 @@ export function collectPendingMentions(
       )
       break
     }
-    const excerpt =
-      post.text.length <= limit
-        ? post.text
-        : post.text.slice(0, limit).replace(/[\uD800-\uDBFF]$/u, '') +
-          '… [omitted, read_board with seqs=[' +
-          String(post.seq) +
-          ']]'
+    const truncated = post.text.length > limit
+    if (truncated) wake.board.markOmittedNotice(post.seq, member.name)
+    const excerpt = !truncated
+      ? post.text
+      : sliceSafeUtf16(post.text, limit) +
+        '… [omitted, read_board with seqs=[' +
+        String(post.seq) +
+        ']]'
     const line = prefix + excerpt
     lines.push(line)
     remaining -= line.length + 1

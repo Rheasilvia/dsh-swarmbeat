@@ -48,11 +48,20 @@ interface ReceiptBroadcastEvent {
   readonly time: string
 }
 
+interface ReceiptOmittedEvent {
+  readonly type: 'omitted'
+  readonly seq: number
+  readonly recipient: string
+  readonly round_start_seq: number
+  readonly time: string
+}
+
 type ReceiptEvent =
   | ReceiptTargetsEvent
   | ReceiptOutcomeEvent
   | ReceiptWarningsEvent
   | ReceiptBroadcastEvent
+  | ReceiptOmittedEvent
   | {
       readonly type: 'read'
       readonly seq: number
@@ -72,7 +81,7 @@ interface MutableTargetState {
 }
 
 const RECEIPT_TYPES = new Set(
-  'targets outcome warnings pending dispatched notified read'.split(' '),
+  'targets outcome warnings pending dispatched notified read omitted'.split(' '),
 )
 const OUTCOME_RANK: Readonly<Record<DeliveryOutcomeStatus, number>> = {
   unknown: 0,
@@ -108,6 +117,7 @@ export class BoardReceiptStore {
   readonly #readOnly: boolean
   readonly #targets = new Map<number, MutableTargetState>()
   readonly #read = new Map<number, Set<string>>()
+  readonly #omitted = new Map<number, Set<string>>()
   readonly #broadcast = {
     pending: new Set<number>(),
     dispatched: new Set<number>(),
@@ -127,10 +137,20 @@ export class BoardReceiptStore {
 
   #applyEvent(event: ReceiptEvent): void {
     if (event.type === 'read') {
+      const key = event.recipient.toLowerCase()
       this.#targets.get(event.seq)?.late.delete(event.recipient)
+      this.#omitted.get(event.seq)?.delete(key)
       const recipients = this.#read.get(event.seq) ?? new Set<string>()
       recipients.add(event.recipient)
       this.#read.set(event.seq, recipients)
+      return
+    }
+    if (event.type === 'omitted') {
+      const key = event.recipient.toLowerCase()
+      if (this.#read.get(event.seq)?.has(event.recipient)) return
+      const set = this.#omitted.get(event.seq) ?? new Set<string>()
+      set.add(key)
+      this.#omitted.set(event.seq, set)
       return
     }
     if (event.type === 'pending' || event.type === 'dispatched' || event.type === 'notified') {
@@ -166,7 +186,15 @@ export class BoardReceiptStore {
     if (event.round_start_seq < target.roundStartSeq) return
     const key = event.recipient.toLowerCase()
     const prev = target.outcomes.get(key)
-    if (prev !== undefined && OUTCOME_RANK[event.status] < OUTCOME_RANK[prev.status]) return
+    const retryQueued =
+      prev?.status === 'failed' && event.status === 'queued' && event.path === 'wake'
+    if (
+      prev !== undefined &&
+      !retryQueued &&
+      OUTCOME_RANK[event.status] < OUTCOME_RANK[prev.status]
+    ) {
+      return
+    }
     if (prev?.status === 'admitted' && event.path === 'in_turn') return
     target.outcomes.set(key, event)
   }
@@ -255,15 +283,43 @@ export class BoardReceiptStore {
     return seq > this.roundStart && this.#targets.get(seq)?.late.has(name) === true
   }
 
+  markOmitted(seq: number, recipient: string, roundStartSeq: number): void {
+    const key = recipient.toLowerCase()
+    if (
+      seq <= this.roundStart ||
+      this.#read.get(seq)?.has(recipient) ||
+      this.#omitted.get(seq)?.has(key)
+    ) {
+      return
+    }
+    this.#append({
+      type: 'omitted',
+      seq,
+      recipient,
+      round_start_seq: roundStartSeq,
+      time: nowIso(),
+    })
+  }
+
+  isOmitted(seq: number, recipient: string): boolean {
+    return seq > this.roundStart && this.#omitted.get(seq)?.has(recipient.toLowerCase()) === true
+  }
+
   isUnread(seq: number, recipient: string, cursor: number): boolean {
     if (seq <= this.roundStart) return false
     return seq <= cursor
-      ? this.hasDeferredRead(seq, recipient)
+      ? this.hasDeferredRead(seq, recipient) || this.isOmitted(seq, recipient)
       : !this.#read.get(seq)?.has(recipient)
   }
 
   acknowledgeRead(seq: number, recipient: string, cursor: number, via?: 'tool' | 'park_guard') {
-    if (via ? !this.isUnread(seq, recipient, cursor) : !this.hasDeferredRead(seq, recipient)) return
+    if (
+      via
+        ? !this.isUnread(seq, recipient, cursor)
+        : !this.hasDeferredRead(seq, recipient) && !this.isOmitted(seq, recipient)
+    ) {
+      return
+    }
     this.#append({ type: 'read', seq, recipient, ...(via && { via }) })
   }
 
@@ -295,7 +351,7 @@ export class BoardReceiptStore {
         member === undefined || member.killed
           ? 'unknown'
           : this.#read.get(seq)?.has(name) ||
-              (member.last_read_seq >= seq && !target.late.has(name))
+              (member.last_read_seq >= seq && !target.late.has(name) && !this.isOmitted(seq, name))
             ? 'read'
             : 'unread'
       return {

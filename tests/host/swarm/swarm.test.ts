@@ -5747,8 +5747,9 @@ describe('swarm package', () => {
     })
     expect(second).toMatchObject({
       ok: true,
+      unchanged: true,
       artifactId: first.artifactId,
-      revision: 2,
+      revision: 1,
       hotReload: true,
     })
     expect(typeof second.note).toBe('string')
@@ -5758,8 +5759,9 @@ describe('swarm package', () => {
     })
     expect(thirdAbsolute).toMatchObject({
       ok: true,
+      unchanged: true,
       artifactId: first.artifactId,
-      revision: 3,
+      revision: 1,
       hotReload: true,
     })
     expect(typeof thirdAbsolute.note).toBe('string')
@@ -5799,7 +5801,7 @@ describe('swarm package', () => {
     expect(deliveries).toHaveLength(deliveriesBeforeStage)
     expect(stateEvents).toHaveLength(stateEventsBeforeStage)
     expect(orch.board.coordinator()?.status).toBe('waiting')
-    expect(stageEvents).toHaveLength(6)
+    expect(stageEvents).toHaveLength(4)
 
     await expect(
       orch.executeTool('monitor', 'stage_artifact', { url: 'http://localhost:5173' }),

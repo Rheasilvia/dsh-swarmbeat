@@ -163,48 +163,29 @@ const WorkstreamSchema = z
     }
   })
 
+const actionPair = <
+  K extends AttentionActionView['kind'],
+  F extends 'target' | 'seq' | 'url' | 'path',
+>(
+  kind: K,
+  field: F,
+  val: z.ZodTypeAny,
+) => [
+  z.object({ kind: z.literal(kind), label: nonEmpty, [field]: val }),
+  z
+    .object({ type: z.literal(kind), label: nonEmpty, target: val })
+    .transform(
+      (v): AttentionActionView =>
+        ({ kind, label: v['label'] as string, [field]: v['target'] }) as AttentionActionView,
+    ),
+]
+
 const AttentionActionSchema = z.union([
-  z.object({ kind: z.literal('open_conv'), label: nonEmpty, target: nonEmpty }),
-  z
-    .object({ type: z.literal('open_conv'), label: nonEmpty, target: nonEmpty })
-    .transform((value): AttentionActionView => ({
-      kind: 'open_conv',
-      label: value.label,
-      target: value.target,
-    })),
-  z.object({
-    kind: z.literal('board_post'),
-    label: nonEmpty,
-    seq: int1,
-  }),
-  z
-    .object({
-      type: z.literal('board_post'),
-      label: nonEmpty,
-      target: int1,
-    })
-    .transform((value): AttentionActionView => ({
-      kind: 'board_post',
-      label: value.label,
-      seq: value.target,
-    })),
-  z.object({ kind: z.literal('url'), label: nonEmpty, url: urlStr }),
-  z
-    .object({ type: z.literal('url'), label: nonEmpty, target: urlStr })
-    .transform((value): AttentionActionView => ({
-      kind: 'url',
-      label: value.label,
-      url: value.target,
-    })),
-  z.object({ kind: z.literal('file'), label: nonEmpty, path: nonEmpty }),
-  z
-    .object({ type: z.literal('file'), label: nonEmpty, target: nonEmpty })
-    .transform((value): AttentionActionView => ({
-      kind: 'file',
-      label: value.label,
-      path: value.target,
-    })),
-])
+  ...actionPair('open_conv', 'target', nonEmpty),
+  ...actionPair('board_post', 'seq', int1),
+  ...actionPair('url', 'url', urlStr),
+  ...actionPair('file', 'path', nonEmpty),
+] as unknown as [z.ZodType<AttentionActionView>, z.ZodType<AttentionActionView>])
 
 const AttentionItemSchema = z
   .object({

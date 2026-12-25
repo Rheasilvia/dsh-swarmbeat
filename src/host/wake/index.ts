@@ -1,4 +1,4 @@
-import { resolveWakeReason } from './delivery.ts'
+import { fitUtf8JsonSlice, resolveWakeReason, sliceSafeUtf16 } from './delivery.ts'
 import { WakeEngine } from './engine.ts'
 import type {
   NudgeResult,
@@ -13,7 +13,7 @@ import type {
   WakeLogger,
 } from './types.ts'
 
-export { resolveWakeReason, WakeEngine }
+export { fitUtf8JsonSlice, resolveWakeReason, sliceSafeUtf16, WakeEngine }
 export type {
   NudgeResult,
   ParkOptions,

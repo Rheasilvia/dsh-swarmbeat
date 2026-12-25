@@ -1,10 +1,6 @@
 import type { Board } from '@host/board'
 import { getRoleCapabilities, normalizePromptSuggestionText, type SwarmMemberRecord } from '@shared'
 
-function nowIso(): string {
-  return new Date().toISOString()
-}
-
 export function resolveCoordinatorSuggestPrompt(
   actor: SwarmMemberRecord,
   suggestPrompt: string | null | undefined,
@@ -61,7 +57,7 @@ export function applyCoordinatorSuggestPrompt(
     return
   }
   if (suggestPrompt !== undefined && suggestPrompt !== null) {
-    board.setPromptSuggestion({ text: suggestPrompt, seq, updatedAt: nowIso() })
+    board.setPromptSuggestion({ text: suggestPrompt, seq, updatedAt: new Date().toISOString() })
     return
   }
   if (options?.clearWhenMissing === true) {

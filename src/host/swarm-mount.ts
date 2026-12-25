@@ -202,15 +202,16 @@ function createSwarmRuntimeBridge(orchestrator: SwarmOrchestrator): DshAdapterRu
     onTurnStart: (memberName) => {
       orchestrator.onTurnStart(memberName)
     },
-    onTurnEnd: (memberName) => {
-      orchestrator.onTurnEnd(memberName)
+    onTurnEnd: (name, turn, aborted) => {
+      orchestrator.onTurnEnd(name, turn, aborted)
     },
+    onHandoff: (name, kind, id, detail) => orchestrator.wake.handleHandoff(name, kind, id, detail),
     onAssistantText: (memberName, hasVisibleText) => {
       orchestrator.onAssistantText(memberName, hasVisibleText)
     },
     onUserInput: (id, text) => orchestrator.acceptUserInput(id, text),
-    onMentionsAdmitted: (name, seqs, inTurn) =>
-      orchestrator.recordAdmittedMentions(name, seqs, inTurn),
+    onMentionsAdmitted: (name, seqs, inTurn, deliveryId) =>
+      orchestrator.recordAdmittedMentions(name, seqs, inTurn, deliveryId),
     onPreStep: (memberName, context) => orchestrator.onPreStep(memberName, context),
     onTurnStopping: (memberName, onBlocked) => {
       const guard = orchestrator.checkStop(memberName)

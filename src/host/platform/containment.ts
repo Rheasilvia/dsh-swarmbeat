@@ -219,6 +219,23 @@ export function inspectWorkspaceFile(
   }
 }
 
+export function isExistingDirectory(dirPath: string): boolean {
+  try {
+    return dirPath.trim().length > 0 && statSync(dirPath).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+export function excludeDirsForRoot(root: string, boardDir: string | undefined): readonly string[] {
+  return root.trim().length > 0 &&
+    boardDir !== undefined &&
+    !isSamePath(root, boardDir) &&
+    !isPathWithin(boardDir, root)
+    ? [boardDir]
+    : []
+}
+
 export function openContainedFile(
   wsRoot: string,
   relPath: string,

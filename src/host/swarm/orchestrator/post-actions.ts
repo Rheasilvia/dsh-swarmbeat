@@ -24,6 +24,10 @@ export interface ExecuteBoardPostOutcome {
   readonly seq: number
   readonly warnings: readonly string[]
   readonly head: number
+  readonly read_seq: number
+  readonly queued?: readonly string[]
+  readonly suppressed?: readonly string[]
+  readonly unresolved?: readonly string[]
   readonly duplicate?: true
   readonly delivery_seq?: number
 }
@@ -87,14 +91,27 @@ export async function executeBoardPost(
     },
     warnings = res.warnings,
     dup = res.duplicate,
-  ): ExecuteBoardPostOutcome => ({
-    ok: true,
-    ...(dup ? { duplicate: true as const } : {}),
-    seq: res.seq,
-    warnings: [...warnings],
-    head: deps.board.head,
-    delivery_seq: res.seq,
-  })
+  ): ExecuteBoardPostOutcome => {
+    const currentActor = deps.board.member(actor.name) ?? actor
+    const detail = deps.board.deliveryDetail(res.seq)
+    const queued = detail.recipients.filter((r) => r.status === 'queued').map((r) => r.recipient)
+    const suppressed = detail.recipients
+      .filter((r) => r.status === 'suppressed')
+      .map((r) => r.recipient)
+    const unresolved = [...detail.unresolved]
+    return {
+      ok: true,
+      ...(dup ? { duplicate: true as const } : {}),
+      seq: res.seq,
+      warnings: [...warnings],
+      head: deps.board.head,
+      read_seq: currentActor.last_read_seq,
+      delivery_seq: res.seq,
+      ...(queued.length > 0 ? { queued } : {}),
+      ...(suppressed.length > 0 ? { suppressed } : {}),
+      ...(unresolved.length > 0 ? { unresolved } : {}),
+    }
+  }
   const isCoordinatorLeadingDone = actor.role === 'coordinator' && /^\s*\[done\]/.test(input.text)
   const hasMention =
     isCoordinatorLeadingDone &&
@@ -182,7 +199,7 @@ export async function executeBoardPost(
     deps.board.recordPostWarnings(posted.seq, extraWarnings)
   }
   const warnings = [...new Set([...posted.warnings, ...extraWarnings])]
-  return { ok: true, seq: posted.seq, warnings, head: deps.board.head, delivery_seq: posted.seq }
+  return formatOutcome(posted, warnings, false)
 }
 
 export function executeReadBoard(

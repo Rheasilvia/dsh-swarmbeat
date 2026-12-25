@@ -13,6 +13,13 @@ import { executeAssignTask, runTaskSerialized } from './task-assign-action.ts'
 import { executeSubmitTask, executeVerdictTask } from './task-verdict-actions.ts'
 import type { SwarmTaskToolOutcome } from './tool-outcomes.ts'
 
+const s = z.string()
+const sOpt = s.optional()
+const idStr = s.min(1)
+const titleStr = s.trim().min(1)
+const min0 = z.number().int().min(0)
+const revField = { expected_revision: z.number().int().min(1).optional() }
+
 export const SwarmTaskArgsSchema = z.object({
   task_op: z.string(),
   owner: z.string().optional(),
@@ -21,6 +28,11 @@ export const SwarmTaskArgsSchema = z.object({
   thread_id: z.string().optional(),
   submission_id: z.string().optional(),
   decision: z.enum(VERDICT_DECISIONS).optional(),
+  title: z.string().optional(),
+  acceptance: z.string().optional(),
+  review_policy: z.enum(REVIEW_POLICIES).optional(),
+  state: z.enum(TASK_STATES).optional(),
+  expected_revision: z.number().int().min(1).optional(),
   payload: z.string().optional(),
 })
 
@@ -53,6 +65,11 @@ function mergeTaskPayload(raw: string | undefined, input: SwarmTaskArgs): Record
     'decision',
     'owner',
     'reviewer_id',
+    'title',
+    'acceptance',
+    'review_policy',
+    'state',
+    'expected_revision',
   ] as const) {
     const top = input[key]
     if (top === undefined) continue
@@ -132,19 +149,51 @@ export async function executeTaskAction(
       const liveActor = requireLiveTaskActor(board, actor.name)
       return commit({ task: board.tasks.updateTask(liveActor.name, patch, event) })
     })
-  const s = z.string()
-  const sOpt = s.optional()
-  const idStr = s.min(1)
-  const titleStr = s.trim().min(1)
-  const min0 = z.number().int().min(0)
-  const revField = { expected_revision: z.number().int().min(1).optional() }
-
-  if (op === 'list') return { ok: true, ...board.tasksSnapshot() }
+  if (op === 'list') {
+    const filter = z
+      .object({
+        thread_id: titleStr.optional(),
+        state: z.enum(TASK_STATES).optional(),
+        owner: titleStr.optional(),
+      })
+      .parse(payload)
+    const { assign_requests: _omit, ...publicSnap } = board.tasksSnapshot()
+    const ownerFilter = filter.owner?.replace(/^@/u, '').toLowerCase()
+    if (filter.thread_id === undefined && filter.state === undefined && ownerFilter === undefined) {
+      return { ok: true, ...publicSnap }
+    }
+    const tasks = publicSnap.tasks.filter(
+      (t) =>
+        (filter.thread_id === undefined || t.thread_id === filter.thread_id) &&
+        (filter.state === undefined || t.state === filter.state) &&
+        (ownerFilter === undefined || t.owner?.toLowerCase() === ownerFilter),
+    )
+    const taskIds = new Set(tasks.map((t) => t.id))
+    const threadIds = new Set(tasks.map((t) => t.thread_id))
+    return {
+      ok: true,
+      ...publicSnap,
+      threads: publicSnap.threads.filter((th) => threadIds.has(th.id)),
+      tasks,
+      submissions: publicSnap.submissions.filter((sub) => taskIds.has(sub.task_id)),
+      verdicts: publicSnap.verdicts.filter((v) => taskIds.has(v.task_id)),
+    }
+  }
   if (op === 'get') {
     const taskId = typeof payload['task_id'] === 'string' ? payload['task_id'].trim() : ''
     const task = board.tasks.getTask(taskId)
     if (task === null) throw new Error(`task ${JSON.stringify(taskId)} not found`)
-    return { ok: true, task, ...board.tasksSnapshot() }
+    const snap = board.tasksSnapshot()
+    const latestVerdict = snap.verdicts.findLast((v) => v.task_id === task.id)
+    const keepIds = new Set<string>()
+    if (task.active_submission_id !== null) keepIds.add(task.active_submission_id)
+    if (latestVerdict !== undefined) keepIds.add(latestVerdict.submission_id)
+    return {
+      ok: true,
+      task,
+      submissions: snap.submissions.filter((sub) => keepIds.has(sub.id)),
+      verdicts: latestVerdict !== undefined ? [latestVerdict] : [],
+    }
   }
   if (actorRole === 'monitor' || actorRole === 'narrator') {
     throw new Error(`${actorRole} members cannot mutate tasks`)

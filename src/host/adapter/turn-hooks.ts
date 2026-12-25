@@ -63,6 +63,25 @@ export function wireDshAgentLifecycle(
       committedVisibleText = false
       pendingAttemptVisibleText = false
       runtime.onTurnStart(memberName)
+    } else {
+      runtime.onHandoff?.(memberName, 'idle')
+    }
+  })
+
+  const unsubClaimed = agent.ctx.on('agent/inbox/claimed', ({ message, turn }) => {
+    if (message.source.kind === 'agy-swarm/board-wake' && message.source.deliveryId) {
+      runtime.onHandoff?.(memberName, 'claimed', message.source.deliveryId, turn)
+    }
+  })
+
+  const unsubDiscarded = agent.ctx.on('agent/inbox/discarded', ({ message }) => {
+    if (message.source.kind === 'agy-swarm/board-wake' && message.source.deliveryId) {
+      runtime.onHandoff?.(
+        memberName,
+        'discarded',
+        message.source.deliveryId,
+        agent.status === 'idle',
+      )
     }
   })
 
@@ -108,6 +127,7 @@ export function wireDshAgentLifecycle(
             memberName,
             source.seqs,
             source.reason === 'working_mentions',
+            source.deliveryId,
           )
       }
       return
@@ -142,14 +162,15 @@ export function wireDshAgentLifecycle(
         if (!alreadyHandled) {
           void runtime.onTurnError(memberName, reason.error).catch(() => undefined)
         }
-        runtime.onTurnEnd?.(memberName)
+        runtime.onTurnEnd?.(memberName, turn, false)
         return
       }
       quotaHandledTurn = null
-      if (reason.kind === 'aborted' || reason.kind === 'interrupted') {
+      const aborted = reason.kind === 'aborted' || reason.kind === 'interrupted'
+      if (aborted) {
         runtime.onTurnAborted(memberName)
       }
-      runtime.onTurnEnd?.(memberName)
+      runtime.onTurnEnd?.(memberName, turn, aborted)
     }
   })
 
@@ -283,6 +304,8 @@ export function wireDshAgentLifecycle(
 
   const disposers = [
     unsubStatus,
+    unsubClaimed,
+    unsubDiscarded,
     unsubSessionEvent,
     unsubStream,
     unsubPreStep,
