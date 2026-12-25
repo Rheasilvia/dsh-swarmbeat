@@ -1712,4 +1712,257 @@ describe('Settings Popover command correlation, slot, and lifecycle', () => {
       harness.disposeEffects()
     }
   })
+
+  it('fetches /api/agy-swarm/models on open, handles group/cli-pool and duplicate IDs, clears unsupported effort, distinguishes empty vs unavailable metadata, refreshes on connection/reset without losing draft, and passes axe in en/zh', async () => {
+    const user = userEvent.setup()
+    const base = {
+      enabled: true,
+      dataDir: '.swarm-data',
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+      channels: true,
+      variant: 'base',
+      executorProvider: 'prov-b',
+      executorModel: 'group/cli-pool',
+      executorEffort: 'medium',
+    }
+    const fake = createFakeConfigForms({
+      ...base,
+      executorProvider: 'prov-a',
+      executorModel: 'shared/alpha',
+      executorEffort: 'high',
+    })
+    fake.setSnapshot({
+      status: 'ready',
+      value: {
+        ...base,
+        executorProvider: 'prov-a',
+        executorModel: 'shared/alpha',
+        executorEffort: 'high',
+      },
+      base,
+      user: {
+        executorProvider: 'prov-a',
+        executorModel: 'shared/alpha',
+        executorEffort: 'high',
+      },
+      revision: 3,
+      writable: true,
+    })
+
+    let fetchCount = 0
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url !== '/api/agy-swarm/models') throw new Error(`unexpected ${url}`)
+      fetchCount += 1
+      return new Response(
+        JSON.stringify({
+          models: [
+            {
+              provider: 'prov-a',
+              id: 'shared/alpha',
+              display_name: 'Alpha',
+              efforts: [
+                { id: 'low', name: 'Low' },
+                { id: 'high', name: 'High' },
+              ],
+              defaultEffort: 'low',
+              metadata_status: 'ready',
+            },
+            {
+              provider: 'prov-b',
+              id: 'shared/alpha',
+              display_name: 'Alpha',
+              efforts: [{ id: 'low', name: 'Low' }],
+              metadata_status: 'ready',
+            },
+            {
+              provider: 'prov-b',
+              id: 'group/cli-pool',
+              display_name: 'CLI Pool',
+              efforts: [{ id: 'medium', name: 'Medium' }],
+              metadata_status: 'ready',
+            },
+            {
+              provider: 'prov-a',
+              id: 'no-effort',
+              display_name: 'Plain',
+              efforts: [],
+              metadata_status: 'ready',
+            },
+            {
+              provider: 'prov-b',
+              id: 'meta-broken',
+              display_name: 'Broken Meta',
+              efforts: [],
+              metadata_status: 'unavailable',
+            },
+          ],
+          unavailable_providers: ['offline-p'],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )
+    })
+
+    const harness = applyClientPlugin({ configForms: fake.service })
+    try {
+      const slot = getSettingsOverlaySlot(harness)!
+      const { container, rerender } = render(
+        createElement(slot.component, { sessionId: 'blank-1', t: createClientTranslator('en') }),
+      )
+      act(() => {
+        harness.emitCommandExecuted('blank-1', 'swarmit', {
+          kind: 'success',
+          text: SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE,
+        })
+      })
+
+      await waitFor(() => {
+        expect(screen.getByText(/Unavailable providers: offline-p/)).toBeInTheDocument()
+      })
+      expect(fetchCount).toBe(1)
+
+      const modelSelect = screen.getByRole('combobox', { name: 'Executor model' })
+      const effortSelect = screen.getByRole('combobox', { name: 'Executor effort' })
+      expect(modelSelect).toHaveValue(JSON.stringify(['prov-a', 'shared/alpha']))
+      expect(effortSelect).toHaveValue('high')
+
+      await user.selectOptions(modelSelect, JSON.stringify(['prov-b', 'shared/alpha']))
+      expect(effortSelect).toHaveValue('')
+      expect(screen.getByText(/Cleared unsupported effort/)).toBeInTheDocument()
+
+      act(() => {
+        harness.emitConnectionReset()
+      })
+      await waitFor(() => {
+        expect(fetchCount).toBe(2)
+      })
+      expect(modelSelect).toHaveValue(JSON.stringify(['prov-b', 'shared/alpha']))
+
+      await user.selectOptions(modelSelect, JSON.stringify(['prov-a', 'no-effort']))
+      expect(screen.getByText(/No selectable efforts/)).toBeInTheDocument()
+
+      await user.selectOptions(modelSelect, JSON.stringify(['prov-b', 'meta-broken']))
+      expect(screen.getByText(/Effort metadata unavailable/)).toBeInTheDocument()
+
+      await expectNoA11yViolations(container)
+      rerender(
+        createElement(slot.component, { sessionId: 'blank-1', t: createClientTranslator('zh') }),
+      )
+      await expectNoA11yViolations(container)
+
+      await user.click(screen.getByRole('button', { name: '重置' }))
+      expect(modelSelect).toHaveValue(JSON.stringify(['prov-b', 'group/cli-pool']))
+      expect(effortSelect).toHaveValue('medium')
+      await user.click(screen.getByRole('button', { name: '保存' }))
+      expect(fake.mutate).toHaveBeenCalledWith(
+        [
+          { op: 'unset', path: ['executorProvider'] },
+          { op: 'unset', path: ['executorModel'] },
+          { op: 'unset', path: ['executorEffort'] },
+        ],
+        3,
+      )
+    } finally {
+      fetchSpy.mockRestore()
+      harness.disposeEffects()
+    }
+  })
+
+  it('keeps Reset usable on catalog failure and distinguishes explicit Inherit caller from Reset against a non-empty base', async () => {
+    const user = userEvent.setup()
+    const base = {
+      enabled: true,
+      dataDir: '.swarm-data',
+      maxLiveWorkers: 8,
+      defaultWorkspaceMode: 'inherit',
+      channels: true,
+      variant: 'base',
+      executorProvider: 'prov-b',
+      executorModel: 'group/cli-pool',
+      executorEffort: 'high',
+    }
+    const fake = createFakeConfigForms(base)
+    fake.setSnapshot({
+      status: 'ready',
+      value: {
+        ...base,
+        executorProvider: 'prov-missing',
+        executorModel: 'gone/model',
+        executorEffort: 'ultra',
+      },
+      base,
+      user: {
+        executorProvider: 'prov-missing',
+        executorModel: 'gone/model',
+        executorEffort: 'ultra',
+      },
+      revision: 5,
+      writable: true,
+    })
+
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response('error', { status: 503 }))
+    const harness = applyClientPlugin({ configForms: fake.service })
+    try {
+      const slot = getSettingsOverlaySlot(harness)!
+      render(
+        createElement(slot.component, { sessionId: 'sess-err', t: createClientTranslator('en') }),
+      )
+      act(() => {
+        harness.emitCommandExecuted('sess-err', 'swarmit', {
+          kind: 'success',
+          text: SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE,
+        })
+      })
+      await waitFor(() => {
+        expect(screen.getByText(/Model catalog unavailable/)).toBeInTheDocument()
+      })
+      expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled()
+      const modelSelect = screen.getByRole('combobox', { name: 'Executor model' })
+      await user.selectOptions(modelSelect, '')
+      await user.click(screen.getByRole('button', { name: 'Save' }))
+      expect(fake.mutate).toHaveBeenCalledWith(
+        [
+          { op: 'set', path: ['executorProvider'], value: '' },
+          { op: 'set', path: ['executorModel'], value: '' },
+        ],
+        5,
+      )
+    } finally {
+      fetchSpy.mockRestore()
+      harness.disposeEffects()
+    }
+  })
+
+  it('aborts in-flight catalog fetches on close and ignores stale responses', async () => {
+    let abortSignal: AbortSignal | undefined
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(
+      (_input, init) =>
+        new Promise<Response>(() => {
+          abortSignal = init?.signal ?? undefined
+        }),
+    )
+    const fake = createFakeConfigForms()
+    const harness = applyClientPlugin({ configForms: fake.service })
+    try {
+      const slot = getSettingsOverlaySlot(harness)!
+      render(
+        createElement(slot.component, { sessionId: 'sess-abort', t: createClientTranslator('en') }),
+      )
+      act(() => {
+        harness.emitCommandExecuted('sess-abort', 'swarmit', {
+          kind: 'success',
+          text: SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE,
+        })
+      })
+      expect(abortSignal?.aborted).toBe(false)
+      fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+      expect(abortSignal?.aborted).toBe(true)
+    } finally {
+      fetchSpy.mockRestore()
+      harness.disposeEffects()
+    }
+  })
 })

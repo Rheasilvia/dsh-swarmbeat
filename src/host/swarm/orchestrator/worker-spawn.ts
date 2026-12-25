@@ -1,4 +1,5 @@
 import type { AddMemberInput, AppendPostResult, Board } from '@host/board'
+import { errorMessage } from '@host/platform'
 import {
   getRoleCapabilities,
   isVerifierMember,
@@ -136,7 +137,7 @@ export function buildRuntimeAddFailure(
   failedName: string,
   unattempted: readonly string[],
 ): SwarmAddFailure | SwarmAddPartialFailure {
-  const reason = error instanceof Error ? error.message : String(error)
+  const reason = errorMessage(error)
   if (
     started.length === 0 &&
     error instanceof SwarmAddCodedError &&

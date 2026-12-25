@@ -14,7 +14,7 @@ import { join } from 'node:path'
 import { z } from 'zod'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 
-const MAX_TARBALL_BYTES = 310_000
+const MAX_TARBALL_BYTES = 312_000
 
 const dir = mkdtempSync(join(tmpdir(), 'swarmbeat-release-'))
 let archive: string

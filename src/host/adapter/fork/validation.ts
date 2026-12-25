@@ -12,6 +12,7 @@ import {
   type SessionSeq,
   type SurfaceTransitionValidator,
 } from '@deepseek-ai/dsh-session'
+import { errorMessage } from '@host/platform'
 import { SwarmAddCodedError } from '@host/swarm'
 
 export interface ForkValidationCompat {
@@ -381,6 +382,6 @@ export function isForkBoundaryRejection(error: unknown): boolean {
     }
   }
   return /seeded session|inherited event count|parentSource|fork parent|fork boundary|cannot restore preset/i.test(
-    error instanceof Error ? error.message : String(error),
+    errorMessage(error),
   )
 }

@@ -18,22 +18,25 @@ const sOpt = s.optional()
 const idStr = s.min(1)
 const titleStr = s.trim().min(1)
 const min0 = z.number().int().min(0)
-const revField = { expected_revision: z.number().int().min(1).optional() }
+const min1 = z.number().int().min(1)
+const stateOpt = z.enum(TASK_STATES).optional()
+const policyOpt = z.enum(REVIEW_POLICIES).optional()
+const revField = { expected_revision: min1.optional() }
 
 export const SwarmTaskArgsSchema = z.object({
-  task_op: z.string(),
-  owner: z.string().optional(),
-  reviewer_id: z.string().optional(),
-  task_id: z.string().optional(),
-  thread_id: z.string().optional(),
-  submission_id: z.string().optional(),
+  task_op: s,
+  owner: sOpt,
+  reviewer_id: sOpt,
+  task_id: sOpt,
+  thread_id: sOpt,
+  submission_id: sOpt,
   decision: z.enum(VERDICT_DECISIONS).optional(),
-  title: z.string().optional(),
-  acceptance: z.string().optional(),
-  review_policy: z.enum(REVIEW_POLICIES).optional(),
-  state: z.enum(TASK_STATES).optional(),
-  expected_revision: z.number().int().min(1).optional(),
-  payload: z.string().optional(),
+  title: sOpt,
+  acceptance: sOpt,
+  review_policy: policyOpt,
+  state: stateOpt,
+  ...revField,
+  payload: sOpt,
 })
 
 export type SwarmTaskArgs = z.infer<typeof SwarmTaskArgsSchema>
@@ -153,7 +156,7 @@ export async function executeTaskAction(
     const filter = z
       .object({
         thread_id: titleStr.optional(),
-        state: z.enum(TASK_STATES).optional(),
+        state: stateOpt,
         owner: titleStr.optional(),
       })
       .parse(payload)
@@ -232,7 +235,7 @@ export async function executeTaskAction(
           thread_id: idStr,
           title: titleStr,
           acceptance: sOpt,
-          review_policy: z.enum(REVIEW_POLICIES).optional(),
+          review_policy: policyOpt,
           owner: idStr.nullable().optional(),
           reviewer_id: idStr.nullable().optional(),
         })
@@ -313,11 +316,11 @@ export async function executeTaskAction(
           ...revField,
           title: titleStr.optional(),
           acceptance: sOpt,
-          state: z.enum(TASK_STATES).optional(),
-          review_policy: z.enum(REVIEW_POLICIES).optional(),
+          state: stateOpt,
+          review_policy: policyOpt,
           waiting: TaskWaitingSchema.nullable().optional(),
           progress: z.object({ done: min0, total: min0 }).nullable().optional(),
-          ref_seq: z.number().int().positive().optional(),
+          ref_seq: min1.optional(),
         })
         .parse(payload)
       return runTaskSerialized(board, parsed.task_id, async () => {

@@ -1,5 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import { errorMessage } from '@host/platform'
 import { SwarmAddCodedError } from '@host/swarm'
 import { lookupOptionalService, type DshAgentPresetsService } from '../dsh-compat.ts'
 
@@ -13,7 +14,7 @@ export function tryBoundary<T>(prefix: string, run: () => T): T {
   try {
     return run()
   } catch (error) {
-    failBoundary(`${prefix}: ${error instanceof Error ? error.message : String(error)}`, error)
+    failBoundary(`${prefix}: ${errorMessage(error)}`, error)
   }
 }
 
@@ -129,10 +130,8 @@ async function mountResumedPresetWithFallback(
   try {
     await mountDefaultPreset(agentPresets, childCtx)
   } catch (fallbackError) {
-    const recordedMsg =
-      recordedFailure instanceof Error ? recordedFailure.message : String(recordedFailure)
-    const fallbackMsg =
-      fallbackError instanceof Error ? fallbackError.message : String(fallbackError)
+    const recordedMsg = errorMessage(recordedFailure)
+    const fallbackMsg = errorMessage(fallbackError)
     throw new Error(
       `cannot bind recorded agent preset ${JSON.stringify(recordedPreset)} (${recordedMsg}) or fallback default preset (${fallbackMsg})`,
       { cause: fallbackError },

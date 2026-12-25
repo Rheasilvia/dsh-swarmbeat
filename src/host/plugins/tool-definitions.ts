@@ -263,9 +263,7 @@ export function buildSwarmToolsForMember(
 
   const postMessage = defineTool({
     name: POST_MESSAGE_TOOL,
-    description: channelsEnabled
-      ? 'Post a message on the swarm board; use @name, @group, @all, or @#channel to notify working members at their next step or wake parked members.'
-      : 'Post a message on the swarm board; use @name, @group, or @all to notify working members at their next step or wake parked members.',
+    description: `Post a message on the swarm board; use @name, @group${channelsEnabled ? ', @all, or @#channel' : ', or @all'} to notify working members at their next step or wake parked members.`,
     parameters: buildPostMessageParameters(channelsEnabled, canSuggest),
     output: GENERIC_JSON_OUTPUT,
     execute: async (args) => toOutputJsonValue(await executeTool(memberName, 'post_message', args)),

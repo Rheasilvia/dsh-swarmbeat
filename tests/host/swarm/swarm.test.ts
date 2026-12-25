@@ -1783,6 +1783,7 @@ describe('swarm package', () => {
       swarmId: 's-no-ended-turn',
       workspaceRoot: root,
       maxLiveWorkers: 6,
+      getExecutorModelConfig: () => ({ provider: 'mock', model: 'mock-fast', effort: '' }),
       adapter,
     })
     swarms.push(orchestrator)
@@ -1843,7 +1844,6 @@ describe('swarm package', () => {
       action: 'add',
       name: 'child-open-first-turn',
       fork: 'alpha',
-      model: 'mock/mock-fast',
       brief: 'fork while first turn is open',
     })
     expectAddError(openFirstTurnRes, 'no_ended_turn', /cold start|fresh/i)
@@ -1895,6 +1895,7 @@ describe('swarm package', () => {
       swarmId: 's-batch-fork-point',
       workspaceRoot: root,
       maxLiveWorkers: 8,
+      getExecutorModelConfig: () => ({ provider: 'mock', model: 'mock-fast', effort: '' }),
       adapter,
     })
     swarms.push(orchestrator)
@@ -1929,7 +1930,6 @@ describe('swarm package', () => {
       name: 'batch',
       n: 2,
       fork: 'alpha',
-      model: 'mock/mock-fast',
       brief: 'continue from turn 1',
     })
     expect(batchNRes).toMatchObject({ ok: true })
@@ -1964,7 +1964,6 @@ describe('swarm package', () => {
       name: 'taskfork',
       tasks: ['part a', 'part b'],
       fork: 'alpha',
-      model: 'mock/mock-fast',
       brief: 'parallel task fork',
     })
     expect(batchTasksRes).toMatchObject({ ok: true })

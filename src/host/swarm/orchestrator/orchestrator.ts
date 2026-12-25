@@ -162,6 +162,9 @@ export class SwarmOrchestrator {
       adapter: this.adapter,
       getDefaultWorkspaceMode: () => this.defaultWorkspaceMode,
       getMaxLiveWorkers: () => this.maxLiveWorkers,
+      ...(options.getExecutorModelConfig
+        ? { getExecutorModelConfig: options.getExecutorModelConfig }
+        : {}),
       channelsEnabled: this.channelsEnabled,
       isClosed,
       isClosingOrFinished: () => this.#life.isClosingOrFinished(),

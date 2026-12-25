@@ -1283,6 +1283,8 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
       dataDir: join(root, 'data'),
       maxLiveWorkers: 10,
       defaultWorkspaceMode: 'inherit',
+      executorProvider: 'mock',
+      executorModel: 'mock-backup',
     })
     await ctx.plugin(toolsEntry)
     await ctx.plugin(commandsEntry)
@@ -1537,7 +1539,6 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
         name: 'batch',
         tasks: ['slice A', 'slice B', 'slice C'],
         fork: 'racer',
-        model: 'mock-backup',
         brief: 'parallel hypothesis test',
       },
       rootExec,

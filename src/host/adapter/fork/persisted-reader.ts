@@ -1,4 +1,5 @@
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import { errorMessage } from '@host/platform'
 import type { ForkBoundaryResult } from '@host/swarm'
 import {
   findLatestRealTurnEndIndex,
@@ -21,33 +22,30 @@ export interface ForkPersistenceService {
   open?(id: string, access: 'read' | 'write'): Promise<ForkPersistedSessionHandle>
 }
 
-function errorMessageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}
-
 export async function readPersistedForkPrefix(
   persistence: ForkPersistenceService | undefined,
   sourceName: string,
   sessionId: string,
   requiredTurnEnd?: number,
 ): Promise<ForkBoundaryResult<readonly SessionEvent[]>> {
+  const fail = (
+    detail: string,
+    code: 'source_unavailable' | 'no_ended_turn' = 'source_unavailable',
+  ): ForkBoundaryResult<never> => ({
+    ok: false,
+    code,
+    reason: `cannot fork ${JSON.stringify(sourceName)}: ${detail}`,
+  })
+  const sid = JSON.stringify(sessionId)
   if (persistence === undefined || typeof persistence.open !== 'function') {
-    return {
-      ok: false,
-      code: 'source_unavailable',
-      reason: `cannot fork ${JSON.stringify(sourceName)}: session persistence is unavailable to read ${JSON.stringify(sessionId)}`,
-    }
+    return fail(`session persistence is unavailable to read ${sid}`)
   }
 
   let handle: ForkPersistedSessionHandle
   try {
     handle = await persistence.open(sessionId, 'read')
   } catch (error: unknown) {
-    return {
-      ok: false,
-      code: 'source_unavailable',
-      reason: `cannot fork ${JSON.stringify(sourceName)}: failed to open persisted session ${JSON.stringify(sessionId)}: ${errorMessageOf(error)}`,
-    }
+    return fail(`failed to open persisted session ${sid}: ${errorMessage(error)}`)
   }
 
   if (
@@ -55,66 +53,43 @@ export async function readPersistedForkPrefix(
     typeof handle.read !== 'function' ||
     typeof handle.close !== 'function'
   ) {
-    return {
-      ok: false,
-      code: 'source_unavailable',
-      reason: `cannot fork ${JSON.stringify(sourceName)}: invalid persistence read handle for ${JSON.stringify(sessionId)}`,
-    }
+    return fail(`invalid persistence read handle for ${sid}`)
   }
 
   try {
     if (handle.header?.id !== undefined && handle.header.id !== sessionId) {
-      return {
-        ok: false,
-        code: 'source_unavailable',
-        reason: `cannot fork ${JSON.stringify(sourceName)}: persisted session id mismatch for ${JSON.stringify(sessionId)}`,
-      }
+      return fail(`persisted session id mismatch for ${sid}`)
     }
     const readResult = await handle.read(0)
     if (!isRecord(readResult) || !Array.isArray(readResult['events'])) {
-      return {
-        ok: false,
-        code: 'source_unavailable',
-        reason: `cannot fork ${JSON.stringify(sourceName)}: persisted session ${JSON.stringify(sessionId)} returned unreadable event data`,
-      }
+      return fail(`persisted session ${sid} returned unreadable event data`)
     }
     const validated = validateContiguousSessionEvents(readResult['events'])
     if (!validated.ok) {
-      return {
-        ok: false,
-        code: 'source_unavailable',
-        reason: `cannot fork ${JSON.stringify(sourceName)}: persisted session ${JSON.stringify(sessionId)} log is corrupted or non-contiguous`,
-      }
+      return fail(`persisted session ${sid} log is corrupted or non-contiguous`)
     }
     const cleaned = stripTrailingSyntheticRepairs(validated.events)
     if (requiredTurnEnd !== undefined) {
       const boundary = cleaned[requiredTurnEnd]
       if (boundary === undefined || !isRecordedTurnEnd(boundary)) {
-        return {
-          ok: false,
-          code: 'source_unavailable',
-          reason: `cannot fork ${JSON.stringify(sourceName)}: persisted session is missing the recorded turn end at seq ${String(requiredTurnEnd)}`,
-        }
+        return fail(
+          `persisted session is missing the recorded turn end at seq ${String(requiredTurnEnd)}`,
+        )
       }
     }
     const lastTurnEndIndex = findLatestRealTurnEndIndex(cleaned)
     if (lastTurnEndIndex < 0) {
-      return {
-        ok: false,
-        code: 'no_ended_turn',
-        reason: `cannot fork ${JSON.stringify(sourceName)}: no turn has ended yet; issue a fresh cold-start request with a complete brief`,
-      }
+      return fail(
+        'no turn has ended yet; issue a fresh cold-start request with a complete brief',
+        'no_ended_turn',
+      )
     }
     return {
       ok: true,
       value: Object.freeze(cleaned.slice(0, lastTurnEndIndex + 1)),
     }
   } catch (error: unknown) {
-    return {
-      ok: false,
-      code: 'source_unavailable',
-      reason: `cannot fork ${JSON.stringify(sourceName)}: failed to read persisted session ${JSON.stringify(sessionId)}: ${errorMessageOf(error)}`,
-    }
+    return fail(`failed to read persisted session ${sid}: ${errorMessage(error)}`)
   } finally {
     await handle.close().catch(() => undefined)
   }

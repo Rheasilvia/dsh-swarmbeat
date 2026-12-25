@@ -230,6 +230,9 @@ printf '%s\n' "$ARCHIVE"
 | `enabled`              | 即时生效   | `boolean`（默认 `true`）                                | 立即允许或拦截新的 `/swarmit` 激活；已运行中的协作会继续推进直到完成或停止。                                                                                          |
 | `maxLiveWorkers`       | 即时生效   | `1`–`32`（默认 `8`）                                    | 在每次 `swarm add` 前置检查时生效的并行非协调者成员上限；调低上限不会终止已启动的成员，只会阻塞新增直到槽位释放。                                                     |
 | `defaultWorkspaceMode` | 即时生效   | `"inherit" \| "share" \| "branch"`（默认 `"inherit"`）  | 用于后续未显式指定 `workspace` 的新建任务工作者，不迁移已有工作区（`monitor` 与 `narrator` 仍固定保持 `inherit`）。                                                   |
+| `executorProvider`     | 即时生效   | `string`（默认 `""`）                                   | 与 `executorModel` 成对指定配置档案下下一批 `swarm add` 新成员的提供方；同时留空则继承调用者。                                                                        |
+| `executorModel`        | 即时生效   | `string`（默认 `""`）                                   | 完整原始模型 ID（保留如 `group/cli-pool` 中的斜杠），作用于同一档案下所有活跃消息板的下一批新增，不改动进行中批次或已有成员。                                         |
+| `executorEffort`       | 即时生效   | `string`（默认 `""`）                                   | 新建成员的可选推理强度。显式指定模型时留空为模型默认；继承调用者时仅在支持时应用，否则回退模型默认。                                                                  |
 | `dataDir`              | 激活时锁定 | `string`（默认 `".swarm-data"`）                        | 存储目录（保持默认且设置 `DSH_HOME` 时为 `$DSH_HOME/agy-swarm/<rootSessionId>/`）。仅对新激活协作生效，不会迁移磁盘上的已有消息板，并决定未缓存历史消息板的检索目录。 |
 | `channels`             | 激活时锁定 | `boolean`（默认 `true`）                                | 为新激活协作开启多频道参数、`swarm{action:"channel"}` 及频道提示词；设为 `false` 时回归单消息板。                                                                     |
 | `variant`              | 激活时锁定 | `"base" \| "coordination" \| "sizing"`（默认 `"base"`） | 为新激活协作选择协作策略档位（`base` 强制分派，`coordination` 强化验证者与构建隔离，`sizing` 允许小任务零工作者 `[done]`）。                                          |
@@ -239,7 +242,8 @@ printf '%s\n' "$ARCHIVE"
 
 ![对话内配置命令路由、持久化与两级生效流程](docs/images/settings-flow.zh.svg)
 
-- 点击**保存**会通过 `SettingsForms`（`autoGenerate: true`）与 `ctx.configForms` 原子写入 `cordis.patch.yml`；先点**重置**再点**保存**可清空覆盖项；若存在命令行 `--patch` 覆盖或并发修改，保存会被拒绝并内联提示。
+- **协调者**沿用 DSH 原生模型/强度选择器。空白根会话也可打开 `/swarmit settings`，经只读 `GET /api/agy-swarm/models` 拉取目录（不建板且隔离异常提供方/元数据）。
+- 点击**保存**会通过 `SettingsForms`（`autoGenerate: true`）与 `ctx.configForms` 原子写入 `cordis.patch.yml`；先点**重置**再点**保存**会移除用户覆盖并回到基础层（与显式保存「继承调用者」不同）；命令行 `--patch` 覆盖或并发修改会内联拒绝。
 - 已发布的 DSH `0.3.0-rc.5`「插件」页面尚未渲染 `autoGenerate` 模式表单，请通过 `/swarmit settings` 或直接编辑 `cordis.patch.yml` 修改或重置。
 
 </details>
@@ -248,7 +252,7 @@ printf '%s\n' "$ARCHIVE"
 
 工作者会额外调用 DSH 已配置的模型，可能增加费用。成员能看到任务简报和消息板内容，这些信息可能随请求发给模型。请勿写入密钥。「只读」是给模型的指令，开始前请在 DSH 中限制工具和文件权限。
 
-`swarm{action:"add"}` 默认继承调用者当前的提供方、完整模型 ID 和显式设置的推理强度，使用 `fork` 时也一样。要在 `add` 或 `model` 中选择其他模型，请把 `swarm{action:"models"}` 返回的 `provider` 和完整 `id` 分别填入两个字段，例如 `provider: "magpie-gateway", model: "group/cli-pool"`。保留 ID 里的所有斜杠。多个提供方有同名模型或部分目录不可用时，分别指定这两个字段可以避免歧义。
+协调者使用 DSH 原生选择器。`swarm{action:"add"}` 新建成员遵循 `/swarmit settings`（留空时继承调用者含工作者助手），并拒绝传入 `provider`/`model`（`invalid_request`）。后续有权限的 `swarm{action:"model"}` 切模与配额恢复仍需分别传入 `swarm{action:"models"}` 返回的 `provider` 与完整 `id`（如 `provider: "magpie-gateway", model: "group/cli-pool"`，保留斜杠），保持人工暂停、状态与归属检查。
 
 协调者创建工作者时，`workspace` 参数决定工作目录（新建时若省略则回退到 `defaultWorkspaceMode`）。当使用 `fork` 且未显式指定 `workspace` 时，如果源成员拥有 `share` 或 `branch` 隔离工作区，SwarmBeat 会默认克隆源成员的每个 `share`/`branch` 工作区并保留未提交修改；若克隆途中失败，系统会原子回滚已新建的工作区。如需直接沿用根项目目录而不克隆，请显式传入 `workspace: "inherit"`。
 

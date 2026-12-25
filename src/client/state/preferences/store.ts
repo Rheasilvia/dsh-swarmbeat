@@ -126,9 +126,6 @@ export function createUiPreferencesStoreSchema(
     .transform((value) => normalizeSwarmOrderAndTrim(value, maxSwarms))
 }
 
-export const UiPreferencesSchema: z.ZodType<UiPreferences, unknown> =
-  createUiPreferencesStoreSchema()
-
 export function createDefaultUiPreferences(): UiPreferences {
   return {
     graph: {

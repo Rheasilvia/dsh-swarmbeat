@@ -95,6 +95,7 @@ export async function startReview(
   workspace: string,
   model: Provider,
   record: Evidence,
+  onBlankSessionReady?: () => Promise<void>,
 ) {
   commandsTurn1Tools = undefined
   const { button, enabled, send, activate, text, bar } = view(page)
@@ -110,6 +111,7 @@ export async function startReview(
   await row.and(picker.locator('[aria-current="true"]')).waitFor()
   await picker.getByRole('button', { name: 'Open', exact: true }).click()
   await button('Choose workspace').getByText(folder, { exact: true }).waitFor()
+  if (onBlankSessionReady) await onBlankSessionReady()
   await send('Ready for a read-only review?')
   const first = await model.next('coordinator')
   assert(first.tools.includes('subagent'))

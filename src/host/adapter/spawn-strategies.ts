@@ -3,6 +3,8 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionEvent, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-subagent'
+import { errorMessage } from '@host/platform'
+import { isVerifierMember } from '@shared'
 import { SwarmAddCodedError, type CreatedMemberBinding, type CreateMemberSpec } from '@host/swarm'
 import {
   createForkValidationCompat,
@@ -44,20 +46,29 @@ export interface DshSpawnContext {
   readonly forkCompat: ForkCompat
 }
 
-function canSubagentActivate(ctx: Context, spec: CreateMemberSpec): boolean {
+function canSubagentActivate(ctx: Context, spec: CreateMemberSpec, parentAgent: Agent): boolean {
   if (spec.forkFrom !== null) return false
-  return lookupOptionalService(ctx, 'subagents') !== undefined
+  const subagents = lookupOptionalService(ctx, 'subagents')
+  if (subagents === undefined) return false
+  if (typeof subagents.rootOf === 'function') {
+    try {
+      subagents.rootOf(parentAgent)
+      return true
+    } catch {
+      return false
+    }
+  }
+  return parentAgent.session.header.isSeeded !== true
 }
 
 async function spawnSubagentActivation(
   spawnCtx: DshSpawnContext,
   spec: CreateMemberSpec,
+  parentAgent: Agent,
   childId: SessionId,
   dshSubagentName: string,
 ): Promise<CreatedMemberBinding> {
   const subagentRuntime = requireDshSubagents(spawnCtx.ctx)
-  const parentAgent =
-    spawnCtx.registry.resolveAgentByName(spawnCtx.ctx, spec.addedBy) ?? spawnCtx.rootAgent
   const provider = 'spawn'
   const controller = new AbortController()
   const selection = toDshSelection(spec.selection)
@@ -99,7 +110,16 @@ async function spawnSeededAgent(
   const agentRegistry = requireDshAgents(spawnCtx.ctx)
   const delegatingParent =
     spawnCtx.registry.resolveAgentByName(spawnCtx.ctx, spec.addedBy) ?? spawnCtx.rootAgent
-  const capturedBoundary = captureDelegatedBoundary(spawnCtx.ctx, delegatingParent, spec.name)
+  const capturedBoundary = captureDelegatedBoundary(
+    spawnCtx.ctx,
+    delegatingParent,
+    spec.name,
+    isVerifierMember({
+      role: spec.role,
+      ...(spec.duty !== undefined ? { duty: spec.duty } : {}),
+      ...(spec.publicRole !== undefined ? { public_role: spec.publicRole } : {}),
+    }),
+  )
   const snapshot = spec.forkFrom?.snapshot
   const sourceSessionId = snapshot?.sourceSessionId ?? spec.forkFrom?.dshSessionId
   const snapshotEvents = snapshot !== undefined ? extractForkSnapshotEvents(snapshot) : null
@@ -188,11 +208,9 @@ async function spawnSeededAgent(
       throw error
     }
     if (spec.forkFrom !== null && isForkBoundaryRejection(error)) {
-      throw new SwarmAddCodedError(
-        'fork_boundary_unsupported',
-        error instanceof Error ? error.message : String(error),
-        { cause: error },
-      )
+      throw new SwarmAddCodedError('fork_boundary_unsupported', errorMessage(error), {
+        cause: error,
+      })
     }
     throw error
   }
@@ -215,7 +233,9 @@ export async function spawnDshMember(
 ): Promise<CreatedMemberBinding> {
   const childId = randomUUID() as SessionId
   const dshSubagentName = spawnCtx.registry.allocateSubagentName(spec.name)
-  const initialTurnViaSubagent = canSubagentActivate(spawnCtx.ctx, spec)
+  const parentAgent =
+    spawnCtx.registry.resolveAgentByName(spawnCtx.ctx, spec.addedBy) ?? spawnCtx.rootAgent
+  const initialTurnViaSubagent = canSubagentActivate(spawnCtx.ctx, spec, parentAgent)
   spawnCtx.onChildRegistered?.(childId)
   spawnCtx.registry.setPendingSetup(childId, {
     spec,
@@ -225,7 +245,7 @@ export async function spawnDshMember(
 
   try {
     return initialTurnViaSubagent
-      ? await spawnSubagentActivation(spawnCtx, spec, childId, dshSubagentName)
+      ? await spawnSubagentActivation(spawnCtx, spec, parentAgent, childId, dshSubagentName)
       : await spawnSeededAgent(spawnCtx, spec, childId, dshSubagentName)
   } catch (error) {
     await spawnCtx.registry.rollbackMember(spawnCtx.ctx, spec.name, {

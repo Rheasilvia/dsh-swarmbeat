@@ -1,4 +1,5 @@
-import type { SwarmMemberRecord, SwarmModelDescriptor } from '@shared'
+import { errorMessage } from '@host/platform'
+import type { SwarmExecutorModelConfig, SwarmMemberRecord, SwarmModelDescriptor } from '@shared'
 import type {
   ModelCatalogQuery,
   SwarmAgentAdapter,
@@ -6,6 +7,12 @@ import type {
   SwarmModelSelection,
 } from '../adapter.ts'
 import type { SwarmModelArgs } from './command-schemas.ts'
+
+const SETTINGS_HINT = ' Update Executor settings in /swarmit settings.'
+
+function failSettings(message: string, cause?: unknown): never {
+  throw new Error(`${message}${SETTINGS_HINT}`, cause !== undefined ? { cause } : undefined)
+}
 
 function isCurrent(entry: SwarmModelDescriptor, current: SwarmModelSelection): boolean {
   return entry.provider === current.provider && entry.id === current.model
@@ -82,5 +89,68 @@ export async function resolveRequestedModel(
   }
   if (!selection) throw new Error('No active model. Specify provider and model.')
   await adapter.validateModel?.(selection)
+  return Object.freeze(selection)
+}
+
+async function hasSupportedEffort(
+  adapter: SwarmAgentAdapter,
+  provider: string,
+  model: string,
+  effort: string,
+): Promise<boolean | undefined> {
+  if (!adapter.resolveModelInfo) return undefined
+  const info = await adapter.resolveModelInfo(provider, model)
+  return info ? info.efforts.some((entry) => entry.id === effort) : undefined
+}
+
+export async function resolveAddModelSelection(
+  adapter: SwarmAgentAdapter,
+  live: SwarmModelSelection | undefined,
+  cfg: SwarmExecutorModelConfig | undefined,
+): Promise<SwarmModelSelection> {
+  const provider = cfg?.provider ?? ''
+  const model = cfg?.model ?? ''
+  const effort = cfg?.effort ?? ''
+  if (provider.length > 0 !== model.length > 0) {
+    failSettings('Incomplete Executor model setting.')
+  }
+  if (model.length === 0) {
+    if (!live) failSettings('No active model.')
+    let selection: SwarmModelSelection = { ...live }
+    if (effort.length > 0) {
+      const supported = await hasSupportedEffort(adapter, live.provider, live.model, effort).catch(
+        () => false,
+      )
+      selection = supported
+        ? { provider: live.provider, model: live.model, reasoningEffort: effort }
+        : { provider: live.provider, model: live.model }
+    }
+    await adapter.validateModel?.(selection)
+    return Object.freeze(selection)
+  }
+  const catalog = await adapter.listModels({ provider, forSettings: true })
+  if (catalog.unavailable_providers?.length) {
+    failSettings(`Configured provider ${JSON.stringify(provider)} is unavailable.`)
+  }
+  if (!catalog.models.some((entry) => entry.provider === provider && entry.id === model)) {
+    failSettings(`Configured Executor model ${provider}/${model} is unavailable or disallowed.`)
+  }
+  if (effort.length > 0) {
+    const supported = await hasSupportedEffort(adapter, provider, model, effort).catch(
+      () => undefined,
+    )
+    if (supported !== true) {
+      failSettings(
+        `Configured Executor effort ${JSON.stringify(effort)} is unsupported for ${provider}/${model}.`,
+      )
+    }
+  }
+  const selection: SwarmModelSelection =
+    effort.length > 0 ? { provider, model, reasoningEffort: effort } : { provider, model }
+  try {
+    await adapter.validateModel?.(selection)
+  } catch (error) {
+    failSettings(errorMessage(error), error)
+  }
   return Object.freeze(selection)
 }

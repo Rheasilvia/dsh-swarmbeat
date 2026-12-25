@@ -1,5 +1,13 @@
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
-import { SWARM_PRIMARY_COMMAND, SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE } from '@shared'
+import {
+  SWARM_PRIMARY_COMMAND,
+  SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE,
+  SwarmModelsApiResponseSchema,
+} from '@shared'
+import {
+  IDLE_SWARM_SETTINGS_CATALOG,
+  type SwarmSettingsCatalogState,
+} from '@client/features/session/executor-catalog'
 import {
   extractUserOverrides,
   normalizeSwarmSettingsValues,
@@ -11,6 +19,7 @@ import {
 import { disposeOptionalHandle, isRecord, readOptionalService } from './host-state.ts'
 
 const SWARM_SETTINGS_ENTRY_ID = 'swarmbeat'
+const MODELS_ENDPOINT = '/api/agy-swarm/models'
 
 interface DshSettingsPathOp {
   readonly op: 'set' | 'unset'
@@ -28,22 +37,21 @@ interface DshConfigFormsService {
   readonly get: (entryId: string) => unknown
 }
 
-interface CommandExecutedBus {
-  readonly on: (
-    event: 'command/executed',
-    listener: (sessionId: unknown, name: unknown, result: unknown) => void,
-  ) => unknown
+interface EventBus {
+  readonly on: (event: string, listener: (...args: unknown[]) => void) => unknown
 }
 
 export interface SwarmSettingsControllerSnapshot {
   readonly openSessionId: string | null
   readonly openSeq: number
   readonly form: SwarmSettingsFormSnapshot
+  readonly catalog: SwarmSettingsCatalogState
 }
 
 export interface SwarmSettingsController {
   readonly subscribe: (listener: () => void) => () => void
   readonly getSnapshot: () => SwarmSettingsControllerSnapshot
+  readonly reloadCatalog: () => void
   readonly close: (sessionId?: string) => void
   readonly mutate: (
     ops: readonly SwarmSettingsMutationOp[],
@@ -52,7 +60,7 @@ export interface SwarmSettingsController {
   readonly dispose: () => void
 }
 
-function isCommandExecutedBus(ctx: unknown): ctx is CommandExecutedBus {
+function isEventBus(ctx: unknown): ctx is EventBus {
   return isRecord(ctx) && typeof ctx['on'] === 'function'
 }
 
@@ -124,17 +132,77 @@ export function createSwarmSettingsController(ctx: ClientContext): SwarmSettings
   const listeners = new Set<() => void>()
   let activeForm: DshConfigFormHandle | null = null
   let unsubscribeForm: (() => void) | null = null
+  let catalogAbort: AbortController | null = null
+  let catalogSeq = 0
   let disposed = false
   let state: SwarmSettingsControllerSnapshot = {
     openSessionId: null,
     openSeq: 0,
     form: UNAVAILABLE_SWARM_SETTINGS_SNAPSHOT,
+    catalog: IDLE_SWARM_SETTINGS_CATALOG,
   }
 
   const notify = (): void => {
     for (const listener of [...listeners]) {
       listener()
     }
+  }
+
+  const abortCatalogFetch = (): void => {
+    catalogSeq += 1
+    catalogAbort?.abort()
+    catalogAbort = null
+  }
+
+  const fetchCatalog = (): void => {
+    if (disposed || typeof globalThis.fetch !== 'function') return
+    abortCatalogFetch()
+    const seq = catalogSeq
+    const controller = new AbortController()
+    catalogAbort = controller
+    state = {
+      ...state,
+      catalog: {
+        ...state.catalog,
+        status: 'loading',
+        error: false,
+      },
+    }
+    notify()
+    void globalThis
+      .fetch(MODELS_ENDPOINT, { method: 'GET', signal: controller.signal })
+      .then(async (response) => {
+        if (!response.ok) throw new Error(`HTTP ${String(response.status)}`)
+        return SwarmModelsApiResponseSchema.parse(await response.json())
+      })
+      .then((parsed) => {
+        if (disposed || seq !== catalogSeq || state.openSessionId === null) return
+        catalogAbort = null
+        state = {
+          ...state,
+          catalog: {
+            status: 'ready',
+            models: parsed.models,
+            unavailableProviders: parsed.unavailable_providers ?? [],
+            error: false,
+          },
+        }
+        notify()
+      })
+      .catch(() => {
+        if (disposed || seq !== catalogSeq || state.openSessionId === null) return
+        catalogAbort = null
+        state = {
+          ...state,
+          catalog: {
+            status: 'error',
+            models: [],
+            unavailableProviders: [],
+            error: true,
+          },
+        }
+        notify()
+      })
   }
 
   const updateFormSnapshot = (nextForm: SwarmSettingsFormSnapshot): void => {
@@ -152,7 +220,7 @@ export function createSwarmSettingsController(ctx: ClientContext): SwarmSettings
     }
   }
 
-  const commandListenerDisposer = isCommandExecutedBus(ctx)
+  const commandListenerDisposer = isEventBus(ctx)
     ? ctx.on('command/executed', (sessionId, name, result) => {
         if (disposed || !isMatchingSettingsCommandExecution(sessionId, name, result)) return
         state = {
@@ -160,15 +228,23 @@ export function createSwarmSettingsController(ctx: ClientContext): SwarmSettings
           openSessionId: sessionId,
           openSeq: state.openSeq + 1,
         }
-        notify()
+        fetchCatalog()
+      })
+    : undefined
+
+  const resetListenerDisposer = isEventBus(ctx)
+    ? ctx.on('connection/reset', () => {
+        if (disposed || state.openSessionId === null) return
+        fetchCatalog()
       })
     : undefined
 
   ctx.effect(
     () => () => {
       disposeOptionalHandle(commandListenerDisposer)
+      disposeOptionalHandle(resetListenerDisposer)
     },
-    'dsh-swarmbeat: command/executed listener',
+    'dsh-swarmbeat: settings listeners',
   )
 
   const injectHandle: unknown = ctx.inject(['configForms'], (scope) => {
@@ -200,9 +276,13 @@ export function createSwarmSettingsController(ctx: ClientContext): SwarmSettings
       }
     },
     getSnapshot: () => state,
+    reloadCatalog: () => {
+      if (state.openSessionId !== null) fetchCatalog()
+    },
     close: (sessionId) => {
       if (state.openSessionId === null) return
       if (sessionId !== undefined && state.openSessionId !== sessionId) return
+      abortCatalogFetch()
       state = { ...state, openSessionId: null }
       notify()
     },
@@ -214,13 +294,16 @@ export function createSwarmSettingsController(ctx: ClientContext): SwarmSettings
     dispose: () => {
       if (disposed) return
       disposed = true
+      abortCatalogFetch()
       disposeOptionalHandle(commandListenerDisposer)
+      disposeOptionalHandle(resetListenerDisposer)
       detachForm()
       disposeOptionalHandle(injectHandle)
       state = {
         ...state,
         openSessionId: null,
         form: UNAVAILABLE_SWARM_SETTINGS_SNAPSHOT,
+        catalog: IDLE_SWARM_SETTINGS_CATALOG,
       }
       listeners.clear()
     },

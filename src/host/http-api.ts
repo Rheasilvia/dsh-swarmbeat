@@ -1,10 +1,12 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { ConnectionFetchRoute } from '@deepseek-ai/dsh-client-connection'
+import { listDshSettingsModels } from '@host/adapter'
 import { isBoardStorageError, type Board, type ReadBoardOptions } from '@host/board'
+import { errorMessage } from '@host/platform'
 import type { BoardPostKind, BoardSearchDirection } from '@shared'
 import type { SwarmOrchestrator } from '@host/swarm'
 import { createSwarmSseHub, type SwarmSseHubOptions } from './sse-stream.ts'
-import { serveStageContent } from './stage-content.ts'
+import { jsonResponse, serveStageContent } from './stage-content.ts'
 
 export interface SwarmLookupProvider {
   getSwarm(swarmId?: string | null): SwarmOrchestrator | null
@@ -30,17 +32,6 @@ function methodNotAllowedResponse(): Response {
       },
     },
   )
-}
-
-function jsonResponse(payload: unknown, method: string, status = 200): Response {
-  return new Response(method === 'HEAD' ? null : JSON.stringify(payload), {
-    status,
-    headers: {
-      'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': 'no-store',
-      'X-Content-Type-Options': 'nosniff',
-    },
-  })
 }
 
 function notFoundResponse(swarmId: string | null, method: string): Response {
@@ -71,10 +62,9 @@ function resolveRequestedBoard(
   }
 }
 
-function createReadOnlyRoute(
+function createDirectReadOnlyRoute(
   path: string,
-  provider: SwarmLookupProvider,
-  handleGet: (board: Board, request: Request, url: URL) => Response | Promise<Response>,
+  handleGet: (request: Request, url: URL) => Response | Promise<Response>,
 ): ConnectionFetchRoute {
   return {
     path,
@@ -84,26 +74,36 @@ function createReadOnlyRoute(
       if (request.method !== 'GET' && request.method !== 'HEAD') {
         return methodNotAllowedResponse()
       }
-      let board: Board | null
-      try {
-        const resolved = resolveRequestedBoard(provider, request)
-        board = resolved.board
-        if (board === null) {
-          return notFoundResponse(resolved.swarmIdParam, request.method)
-        }
-      } catch (error) {
-        if (isBoardStorageError(error)) {
-          return jsonResponse(
-            { error: error.message, diagnostic: error.diagnostic },
-            request.method,
-            503,
-          )
-        }
-        throw error
-      }
-      return handleGet(board, request, new URL(request.url))
+      return handleGet(request, new URL(request.url))
     },
   }
+}
+
+function createReadOnlyRoute(
+  path: string,
+  provider: SwarmLookupProvider,
+  handleGet: (board: Board, request: Request, url: URL) => Response | Promise<Response>,
+): ConnectionFetchRoute {
+  return createDirectReadOnlyRoute(path, async (request, url) => {
+    let board: Board | null
+    try {
+      const resolved = resolveRequestedBoard(provider, request)
+      board = resolved.board
+      if (board === null) {
+        return notFoundResponse(resolved.swarmIdParam, request.method)
+      }
+    } catch (error) {
+      if (isBoardStorageError(error)) {
+        return jsonResponse(
+          { error: error.message, diagnostic: error.diagnostic },
+          request.method,
+          503,
+        )
+      }
+      throw error
+    }
+    return handleGet(board, request, url)
+  })
 }
 
 export function registerSwarmHttpRoutes(
@@ -155,11 +155,7 @@ export function registerSwarmHttpRoutes(
             request.method,
           )
         } catch (error) {
-          return jsonResponse(
-            { error: error instanceof Error ? error.message : String(error) },
-            request.method,
-            400,
-          )
+          return jsonResponse({ error: errorMessage(error) }, request.method, 400)
         }
       }),
       createReadOnlyRoute('/api/agy-swarm/messages/delivery', provider, (board, request, url) => {
@@ -212,24 +208,22 @@ export function registerSwarmHttpRoutes(
           const view = board.readOverviewView()
           return jsonResponse({ ok: true, view, head: board.head }, request.method)
         } catch (error) {
-          const message = error instanceof Error ? error.message : String(error)
           return jsonResponse(
-            { ok: false, error: message, view: null, head: board.head },
+            { ok: false, error: errorMessage(error), view: null, head: board.head },
             request.method,
           )
         }
       }),
-      {
-        path: '/api/agy-swarm/events',
-        methods: ['GET', 'HEAD', 'POST'],
-        requestBody: 'buffered',
-        fetch: async (request: Request) => {
-          if (request.method !== 'GET' && request.method !== 'HEAD') {
-            return methodNotAllowedResponse()
-          }
-          return sseHub.handleRequest(request, new URL(request.url))
-        },
-      },
+      createDirectReadOnlyRoute('/api/agy-swarm/models', async (request) => {
+        try {
+          return jsonResponse(await listDshSettingsModels(ctx), request.method)
+        } catch {
+          return jsonResponse({ error: 'Model catalog is unavailable.' }, request.method, 503)
+        }
+      }),
+      createDirectReadOnlyRoute('/api/agy-swarm/events', (request, url) =>
+        sseHub.handleRequest(request, url),
+      ),
     ]
 
     const disposers = routes.map((route) => scope.connection.fetch.register(route))

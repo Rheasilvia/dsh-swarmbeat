@@ -88,8 +88,10 @@ export function buildSwarmActionParameters(options: {
       'Source member for history through its last ended turn, even if stopped or killed. Omit for a fresh start.',
     ),
     workspace: strParam('Workspace isolation mode.', { enum: SWARM_WORKSPACE_MODES }),
-    model: strParam('Full model id including slashes. Omit to inherit when adding a worker.'),
-    provider: strParam('Provider id from models. Requires model.'),
+    model: strParam(
+      'Full model id including slashes. For action "model" only; new adds follow /swarmit settings or inherit caller.',
+    ),
+    provider: strParam('Provider id from models. For action "model" only; requires model.'),
     ...(options.channelsEnabled ? { channels: strListParam('Channels for added worker.') } : {}),
     title: strParam(
       options.includeTaskAction

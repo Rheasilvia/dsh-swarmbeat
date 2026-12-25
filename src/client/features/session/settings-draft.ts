@@ -15,6 +15,9 @@ export interface SwarmSettingsValues {
   readonly defaultWorkspaceMode: SwarmWorkspaceMode
   readonly channels: boolean
   readonly variant: SwarmPromptVariant
+  readonly executorProvider: string
+  readonly executorModel: string
+  readonly executorEffort: string
 }
 
 export type SwarmSettingsFieldKey = keyof SwarmSettingsValues
@@ -23,6 +26,9 @@ export const SWARM_SETTINGS_FIELDS: readonly SwarmSettingsFieldKey[] = [
   'enabled',
   'maxLiveWorkers',
   'defaultWorkspaceMode',
+  'executorProvider',
+  'executorModel',
+  'executorEffort',
   'dataDir',
   'channels',
   'variant',
@@ -68,11 +74,15 @@ export interface SwarmSettingsDraft {
   readonly defaultWorkspaceMode: SwarmWorkspaceMode
   readonly channels: boolean
   readonly variant: SwarmPromptVariant
+  readonly executorProvider: string
+  readonly executorModel: string
+  readonly executorEffort: string
 }
 
 export interface SwarmSettingsValidationErrors {
   readonly dataDir: boolean
   readonly maxLiveWorkers: boolean
+  readonly executorPair: boolean
   readonly valid: boolean
 }
 
@@ -112,7 +122,10 @@ export function assignSwarmSettingsField(
       target[key] = value
       return true
     }
-    case 'dataDir': {
+    case 'dataDir':
+    case 'executorProvider':
+    case 'executorModel':
+    case 'executorEffort': {
       if (typeof value !== 'string') return false
       target[key] = value
       return true
@@ -160,14 +173,8 @@ export function extractUserOverrides(
 export function createDraftFromValues(
   values: SwarmSettingsValues = DEFAULT_SWARM_SETTINGS_VALUES,
 ): SwarmSettingsDraft {
-  return {
-    enabled: values.enabled,
-    dataDir: values.dataDir,
-    maxLiveWorkersInput: String(values.maxLiveWorkers),
-    defaultWorkspaceMode: values.defaultWorkspaceMode,
-    channels: values.channels,
-    variant: values.variant,
-  }
+  const { maxLiveWorkers, ...rest } = values
+  return { ...rest, maxLiveWorkersInput: String(maxLiveWorkers) }
 }
 
 export function parseMaxLiveWorkersInput(raw: string): number | null {
@@ -180,17 +187,29 @@ export function parseMaxLiveWorkersInput(raw: string): number | null {
 export function validateSettingsDraft(draft: SwarmSettingsDraft): SwarmSettingsValidationErrors {
   const dataDirInvalid = draft.dataDir.trim().length === 0
   const maxLiveWorkersInvalid = parseMaxLiveWorkersInput(draft.maxLiveWorkersInput) === null
+  const executorPairInvalid =
+    draft.executorProvider.trim().length > 0 !== draft.executorModel.trim().length > 0
   return {
     dataDir: dataDirInvalid,
     maxLiveWorkers: maxLiveWorkersInvalid,
-    valid: !dataDirInvalid && !maxLiveWorkersInvalid,
+    executorPair: executorPairInvalid,
+    valid: !dataDirInvalid && !maxLiveWorkersInvalid && !executorPairInvalid,
   }
 }
 
 export function resolveDraftSettingsValues(draft: SwarmSettingsDraft): SwarmSettingsValues | null {
   const parsedMax = parseMaxLiveWorkersInput(draft.maxLiveWorkersInput)
   const trimmedDataDir = draft.dataDir.trim()
-  if (parsedMax === null || trimmedDataDir.length === 0) return null
+  const executorProvider = draft.executorProvider.trim()
+  const executorModel = draft.executorModel.trim()
+  const executorEffort = draft.executorEffort.trim()
+  if (
+    parsedMax === null ||
+    trimmedDataDir.length === 0 ||
+    executorProvider.length > 0 !== executorModel.length > 0
+  ) {
+    return null
+  }
   return {
     enabled: draft.enabled,
     dataDir: trimmedDataDir,
@@ -198,22 +217,18 @@ export function resolveDraftSettingsValues(draft: SwarmSettingsDraft): SwarmSett
     defaultWorkspaceMode: draft.defaultWorkspaceMode,
     channels: draft.channels,
     variant: draft.variant,
+    executorProvider,
+    executorModel,
+    executorEffort,
   }
 }
 
 export function resolveBaseSettingsValues(
   snapshot: SwarmSettingsFormSnapshot,
 ): SwarmSettingsValues {
-  const base = snapshot.base
-  if (base === undefined) return DEFAULT_SWARM_SETTINGS_VALUES
-  return normalizeSwarmSettingsValues({
-    enabled: base.enabled,
-    dataDir: base.dataDir,
-    maxLiveWorkers: base.maxLiveWorkers,
-    defaultWorkspaceMode: base.defaultWorkspaceMode,
-    channels: base.channels,
-    variant: base.variant,
-  })
+  return snapshot.base === undefined
+    ? DEFAULT_SWARM_SETTINGS_VALUES
+    : normalizeSwarmSettingsValues({ ...snapshot.base })
 }
 
 export function hasUserOverride(

@@ -13,6 +13,10 @@ import {
 import type { TaskActionResult } from './task-actions.ts'
 import { reviewAction } from './independent-review.ts'
 
+const idStr = z.string().min(1)
+const min1 = z.number().int().min(1)
+const evidenceList = z.array(TaskEvidenceRefSchema).default([])
+
 function assertEvidencePostExists(board: Board, seq: number): void {
   if (!board.hasPostSeq(seq)) {
     throw new Error(`evidence post #${String(seq)} does not exist on the board`)
@@ -49,11 +53,11 @@ export function executeSubmitTask(
   const { board } = deps
   const parsed = z
     .object({
-      task_id: z.string().min(1),
-      expected_revision: z.number().int().min(1).optional(),
+      task_id: idStr,
+      expected_revision: min1.optional(),
       summary: z.string().optional(),
-      evidence: z.array(TaskEvidenceRefSchema).default([]),
-      seq: z.number().int().positive().optional(),
+      evidence: evidenceList,
+      seq: min1.optional(),
     })
     .parse(payload)
   const current = board.tasks.getTask(parsed.task_id)
@@ -107,14 +111,14 @@ export function executeVerdictTask(
   }
   const parsed = z
     .object({
-      task_id: z.string().min(1),
-      submission_id: z.string().min(1),
-      expected_revision: z.number().int().min(1),
-      assignment_version: z.number().int().min(1),
+      task_id: idStr,
+      submission_id: idStr,
+      expected_revision: min1,
+      assignment_version: min1,
       decision: z.enum(VERDICT_DECISIONS),
       reason: z.string().trim().min(1),
-      evidence: z.array(TaskEvidenceRefSchema).default([]),
-      request_id: z.string().min(1).optional(),
+      evidence: evidenceList,
+      request_id: idStr.optional(),
     })
     .parse(payload)
   if (!getPublicRoleCapabilities(actor).canVerifyTask) {

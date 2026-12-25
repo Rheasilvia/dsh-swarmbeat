@@ -7,6 +7,7 @@ import type {
   SwarmMemberRecord,
   SwarmMemberRole,
   SwarmModelDescriptor,
+  SwarmModelEffortOption,
   SwarmProjectionSnapshot,
   SwarmPublicRole,
   WorkspaceDescriptor,
@@ -107,6 +108,7 @@ export interface SwarmModelCatalog {
 export interface ModelCatalogQuery {
   readonly provider?: string | undefined
   readonly forCoordinator?: boolean
+  readonly forSettings?: boolean
 }
 
 export interface CreateMemberSpec {
@@ -162,6 +164,13 @@ export interface SwarmAgentAdapter {
   cleanupFailedMember?(memberName: string): Promise<void> | void
   currentModel(member: SwarmMemberRecord): SwarmModelSelection | undefined
   listModels(query?: ModelCatalogQuery): Promise<SwarmModelCatalog> | SwarmModelCatalog
+  resolveModelInfo?(
+    provider: string,
+    model: string,
+  ): Promise<
+    | { readonly efforts: readonly SwarmModelEffortOption[]; readonly defaultEffort?: string }
+    | undefined
+  >
   validateModel?(selection: SwarmModelSelection): Promise<void> | void
   startMonitorTimer(name: string, intervalMs: number, onTick: () => void): void
   stopMonitorTimer(name: string): void

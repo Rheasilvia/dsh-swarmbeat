@@ -36,6 +36,9 @@ export const playgroundZh = {
   'playground.settingsPreset.unavailable': '不可用',
   'playground.settingsPreset.reset-to-base': '重置回默认',
   'playground.settingsPreset.save-refusal': '保存被拒绝',
+  'playground.settingsPreset.catalog-partial': '部分目录失败',
+  'playground.settingsPreset.catalog-empty': '空目录',
+  'playground.settingsPreset.catalog-unavailable': '目录不可用',
   'playground.settingsOverridesNone': '无',
   'playground.stagePreviewLabel': '主对话 PiP 舞台锚点区域',
 } as const satisfies Record<string, string>
@@ -78,6 +81,9 @@ export const playgroundEn: Record<PlaygroundLocaleKey, string> = {
   'playground.settingsPreset.unavailable': 'Unavailable',
   'playground.settingsPreset.reset-to-base': 'Reset to base',
   'playground.settingsPreset.save-refusal': 'Save refusal',
+  'playground.settingsPreset.catalog-partial': 'Partial catalog',
+  'playground.settingsPreset.catalog-empty': 'Empty catalog',
+  'playground.settingsPreset.catalog-unavailable': 'Catalog unavailable',
   'playground.settingsOverridesNone': 'none',
   'playground.stagePreviewLabel': 'Main conversation PiP stage anchor',
 }
@@ -94,14 +100,28 @@ const COMBINED_EN: Readonly<Record<CombinedPlaygroundLocaleKey, string>> = {
   ...playgroundEn,
 }
 
+function interpolateTemplate(template: string, params?: Record<string, unknown>): string {
+  if (!params) return template
+  return template.replace(/\{(\w+)\}/gu, (match, name: string) => {
+    if (!Object.prototype.hasOwnProperty.call(params, name)) return match
+    const value = params[name]
+    if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+      return String(value)
+    }
+    return match
+  })
+}
+
 export function createPlaygroundTranslator(
   locale: PlaygroundLocale,
 ): Translate<CombinedPlaygroundLocaleKey> {
   const dict = locale === 'en' ? COMBINED_EN : COMBINED_ZH
-  return ((key: CombinedPlaygroundLocaleKey) => dict[key]) as Translate<CombinedPlaygroundLocaleKey>
+  return ((key: CombinedPlaygroundLocaleKey, params?: Record<string, unknown>) =>
+    interpolateTemplate(dict[key], params)) as Translate<CombinedPlaygroundLocaleKey>
 }
 
 export function createClientTranslator(locale: PlaygroundLocale): Translate<SwarmLocaleKey> {
   const dict = locale === 'en' ? prodEn : prodZh
-  return ((key: SwarmLocaleKey) => dict[key]) as Translate<SwarmLocaleKey>
+  return ((key: SwarmLocaleKey, params?: Record<string, unknown>) =>
+    interpolateTemplate(dict[key], params)) as Translate<SwarmLocaleKey>
 }

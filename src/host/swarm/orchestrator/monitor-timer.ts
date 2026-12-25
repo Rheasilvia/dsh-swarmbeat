@@ -1,4 +1,5 @@
 import type { Board } from '@host/board'
+import { errorMessage } from '@host/platform'
 import { deriveMemberState, type SwarmMemberRecord } from '@shared'
 import { buildMonitorTickPrompt } from '@shared/prompts'
 import type { WakeLogger } from '@host/wake'
@@ -113,9 +114,7 @@ export class MonitorTimerRegistry {
       }
       await d.adapter.deliverTurn(woken, delivery)
     } catch (error: unknown) {
-      d.logger.error(
-        `monitor ${lower} tick failed: ${error instanceof Error ? error.message : String(error)}`,
-      )
+      d.logger.error(`monitor ${lower} tick failed: ${errorMessage(error)}`)
       if (transitioned && !d.isClosed() && !d.board.finished) this.#rollbackWake(lower, before)
     } finally {
       if (this.#ticks.get(lower) === token) this.#ticks.delete(lower)
@@ -146,9 +145,7 @@ export class MonitorTimerRegistry {
         })
       }
     } catch (rollbackError: unknown) {
-      d.logger.warn(
-        `monitor ${lower} wake rollback failed: ${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}`,
-      )
+      d.logger.warn(`monitor ${lower} wake rollback failed: ${errorMessage(rollbackError)}`)
     }
   }
 }

@@ -4,6 +4,7 @@ import type { SwarmLocaleKey } from '@client/domain/locales'
 import { cx } from '@client/components/class-names'
 import primitives from '@client/components/primitives.module.css'
 import tokensCss from '@client/components/tokens.module.css'
+import { IDLE_SWARM_SETTINGS_CATALOG, type SwarmSettingsCatalogState } from './executor-catalog.ts'
 import { SwarmSettingsFields } from './SwarmSettingsFields.tsx'
 import css from './SwarmSettingsPopover.module.css'
 import type { SwarmSettingsFormSnapshot, SwarmSettingsMutationOp } from './settings-draft.ts'
@@ -14,7 +15,9 @@ export interface SwarmSettingsPopoverProps {
   readonly open: boolean
   readonly openSeq?: number
   readonly form: SwarmSettingsFormSnapshot
+  readonly catalog?: SwarmSettingsCatalogState
   readonly t: Translate<SwarmLocaleKey>
+  readonly onReloadCatalog?: () => void
   readonly onSave: (
     ops: readonly SwarmSettingsMutationOp[],
     expectedRevision: number | undefined,
@@ -25,7 +28,9 @@ export interface SwarmSettingsPopoverProps {
 function SwarmSettingsPopoverDialog({
   openSeq = 1,
   form,
+  catalog = IDLE_SWARM_SETTINGS_CATALOG,
   t,
+  onReloadCatalog,
   onSave,
   onClose,
 }: Omit<SwarmSettingsPopoverProps, 'open'>) {
@@ -43,9 +48,11 @@ function SwarmSettingsPopoverDialog({
     fieldsDisabled,
     saving,
     saveNotice,
+    effortClearedNotice,
     canReset,
     canSave,
     handleFieldChange,
+    handleExecutorModelChange,
     handleReset,
     handleSave,
     handleKeyDown,
@@ -53,6 +60,7 @@ function SwarmSettingsPopoverDialog({
   } = useSettingsPopover({
     openSeq,
     form,
+    catalog,
     dialogRef,
     initialControlRef,
     cancelButtonRef,
@@ -106,9 +114,13 @@ function SwarmSettingsPopoverDialog({
           instanceId={instanceId}
           draft={draft}
           validation={validation}
+          catalog={catalog}
+          effortClearedNotice={effortClearedNotice}
           disabled={fieldsDisabled}
           t={t}
           initialControlRef={initialControlRef}
+          {...(onReloadCatalog ? { onReloadCatalog } : {})}
+          onExecutorModelChange={handleExecutorModelChange}
           onChange={handleFieldChange}
         />
       </div>

@@ -1,5 +1,6 @@
 import type { DecoratedBoardMessage, StageSnapshot, SwarmProjectionSnapshot } from '@shared'
 import type { Board } from '@host/board'
+import { errorMessage } from '@host/platform'
 import {
   collectReplayMessages,
   formatSseFrame,
@@ -129,8 +130,7 @@ export function createSwarmSseHub(
             controller.enqueue(chunk)
             return true
           } catch (error) {
-            const detail = error instanceof Error ? error.message : String(error)
-            warn?.(`Abnormal SSE stream teardown while enqueueing chunk: ${detail}`)
+            warn?.(`Abnormal SSE stream teardown while enqueueing chunk: ${errorMessage(error)}`)
             closeStream()
             return false
           }

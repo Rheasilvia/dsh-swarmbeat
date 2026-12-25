@@ -244,7 +244,9 @@ export function registerChatSlots({
         open: state.openSessionId === sessionId,
         openSeq: state.openSeq,
         form: state.form,
+        catalog: state.catalog,
         t: typeof t === 'function' ? t : fallbackT,
+        onReloadCatalog: settingsController.reloadCatalog,
         onSave: (ops, expectedRevision) => settingsController.mutate(ops, expectedRevision),
         onClose: () => settingsController.close(sessionId),
       })

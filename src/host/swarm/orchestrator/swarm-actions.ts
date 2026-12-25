@@ -111,18 +111,23 @@ export async function executeSwitchModel(
   readonly results: readonly SwarmModelSwitchResultItem[]
   readonly conversation_id: string | null
 }> {
-  const targets = resolveModelTargets(deps.board, actor, input.name)
-  if (targets.some((target) => target.name === actor.name) && input.model === undefined) {
+  const targetNames = resolveModelTargets(deps.board, actor, input.name).map((t) => t.name)
+  if (targetNames.includes(actor.name) && input.model === undefined) {
     throw new Error('model is required when switching your own model')
   }
-  const assertSwitchable = (target: SwarmMemberRecord) => {
-    if (target.killed) {
+  const assertSwitchable = (targetName: string): SwarmMemberRecord => {
+    const freshActor = deps.board.member(actor.name)
+    if (freshActor === null || freshActor.killed || freshActor.retired === true) {
+      throw new Error(`no active swarm member named ${JSON.stringify(actor.name)}`)
+    }
+    const target = deps.board.member(targetName)
+    if (target === null || target.killed) {
       throw new Error(
-        `${JSON.stringify(target.name)} was killed and cannot be revived; add a new worker instead`,
+        `${JSON.stringify(targetName)} was killed and cannot be revived; add a new worker instead`,
       )
     }
-    const isSelf = target.name === actor.name
-    if (!canSwitchMemberModel(actor, target)) {
+    const isSelf = target.name === freshActor.name
+    if (!canSwitchMemberModel(freshActor, target)) {
       throw new Error(
         `you cannot switch @${target.name}; you may switch only the workers you added`,
       )
@@ -140,19 +145,20 @@ export async function executeSwitchModel(
         `worker ${JSON.stringify(target.name)} is mid-turn; switch its model once status shows it waiting`,
       )
     }
+    return target
   }
 
-  targets.forEach(assertSwitchable)
+  const initialTargets = targetNames.map(assertSwitchable)
   const selection = await resolveRequestedModel(
     deps.adapter,
     actor,
     input,
-    targets.some(isCoordinatorMember),
+    initialTargets.some(isCoordinatorMember),
   )
   const nextModel = selection.model
   const prepared = []
-  for (const target of targets) {
-    assertSwitchable(target)
+  for (const targetName of targetNames) {
+    const target = assertSwitchable(targetName)
     const isSelf = target.name === actor.name
     const notice = buildModelSwitchNotice({
       actor: actor.name,
@@ -161,13 +167,13 @@ export async function executeSwitchModel(
       targetRole: target.role,
     })
     const change = await deps.adapter.prepareModelSwitch(target, selection, notice, { isSelf })
-    prepared.push({ target, isSelf, change })
+    prepared.push({ targetName: target.name, isSelf, change })
   }
-  targets.forEach(assertSwitchable)
+  targetNames.forEach(assertSwitchable)
   const results: SwarmModelSwitchResultItem[] = []
-  for (const { target, isSelf, change } of prepared) {
+  for (const { targetName, isSelf, change } of prepared) {
     change.select()
-    const updated = deps.board.transitionMember(target.name, {
+    const updated = deps.board.transitionMember(targetName, {
       type: 'switch_model',
       model: nextModel,
       isSelf,

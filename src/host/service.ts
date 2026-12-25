@@ -10,6 +10,7 @@ import {
   type SwarmRegisteredCommand,
 } from '@shared'
 import { isBoardStorageError, readPersistedSwarmStatus, type Board } from '@host/board'
+import { errorMessage } from '@host/platform'
 import type { SwarmOrchestrator } from '@host/swarm'
 import { ColdBoardCache } from './cold-board-cache.ts'
 import {
@@ -253,7 +254,7 @@ export class AgySwarmService extends Service implements SwarmLookupProvider {
   }
 
   private warnRehydrate(sessionId: string, error: unknown): void {
-    const message = `swarm auto-rehydrate failed for ${sessionId}: ${error instanceof Error ? error.message : String(error)}`
+    const message = `swarm auto-rehydrate failed for ${sessionId}: ${errorMessage(error)}`
     if (typeof this.ctx.logger?.warn === 'function') this.ctx.logger.warn(message)
     else process.stderr.write(`${message}\n`)
   }

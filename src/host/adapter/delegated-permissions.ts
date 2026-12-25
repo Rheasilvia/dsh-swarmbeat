@@ -152,6 +152,7 @@ interface DelegatedBoundaryInput {
   readonly callerPermissionPreset: string | undefined
   readonly explicitSandboxMode: SandboxModeValue | undefined
   readonly effectiveSandboxMode: SandboxModeValue | undefined
+  readonly forceReadOnlySandbox: boolean
   readonly approvalPolicy: 'never' | undefined
   readonly services: DelegatedServices
 }
@@ -189,6 +190,9 @@ export class DelegatedBoundary {
   }
 
   #expectedSandbox(seedEvents: readonly SessionEvent[]): SandboxModeValue | undefined {
+    if (this.#state.forceReadOnlySandbox && this.#state.services.sandboxPolicy !== undefined) {
+      return 'read-only'
+    }
     if (this.#state.explicitSandboxMode !== undefined) return this.#state.explicitSandboxMode
     if (!hasSeedEventType(seedEvents, 'sandbox/mode')) return undefined
     if (this.#state.effectiveSandboxMode !== undefined) return this.#state.effectiveSandboxMode
@@ -312,6 +316,7 @@ export function captureDelegatedBoundary(
   hostCtx: Context,
   delegatingParent: Agent,
   memberName: string,
+  forceReadOnlySandbox = false,
 ): DelegatedBoundary {
   const parentDepth = Math.max(
     delegatingParent.session.header.delegationDepth ?? 0,
@@ -349,6 +354,7 @@ export function captureDelegatedBoundary(
     callerPermissionPreset,
     explicitSandboxMode,
     effectiveSandboxMode,
+    forceReadOnlySandbox,
     approvalPolicy: services.approval !== undefined ? ('never' as const) : undefined,
     services,
   })

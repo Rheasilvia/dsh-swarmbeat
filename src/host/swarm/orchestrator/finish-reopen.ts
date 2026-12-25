@@ -1,4 +1,5 @@
 import type { AddMemberInput, AppendPostResult, Board, MemberMetadataPatch } from '@host/board'
+import { errorMessage } from '@host/platform'
 import {
   deriveMemberState,
   getRoleCapabilities,
@@ -21,8 +22,9 @@ function rethrowStopFailures(failures: readonly MemberStopFailure[]): void {
     if (only.error instanceof Error && only.error.message.includes(only.name)) {
       throw only.error
     }
-    const detail = only.error instanceof Error ? only.error.message : String(only.error)
-    throw new Error(`failed to stop @${only.name} on finish: ${detail}`, { cause: only.error })
+    throw new Error(`failed to stop @${only.name} on finish: ${errorMessage(only.error)}`, {
+      cause: only.error,
+    })
   }
   const names = failures.map((failure) => `@${failure.name}`).join(', ')
   throw new AggregateError(

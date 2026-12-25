@@ -6,6 +6,7 @@ import {
   type SessionId,
   type SessionMessageProjection,
 } from '@deepseek-ai/dsh-session'
+import { errorMessage } from '@host/platform'
 import type { ForkBoundaryResult } from '@host/swarm'
 import {
   assertStepBoundaryShape,
@@ -319,7 +320,7 @@ export function normalizeValidatedForkPrefix(
       },
     }
   } catch (error) {
-    return failUnsupported(input.sourceName, error instanceof Error ? error.message : String(error))
+    return failUnsupported(input.sourceName, errorMessage(error))
   }
 }
 
@@ -352,10 +353,7 @@ export function normalizeCompletedTurnForkPrefix(
         compat,
       )
     } catch (error) {
-      return failUnsupported(
-        input.sourceName,
-        error instanceof Error ? error.message : String(error),
-      )
+      return failUnsupported(input.sourceName, errorMessage(error))
     }
     return noEndedTurn(input.sourceName)
   }

@@ -124,8 +124,8 @@ const modelChoice = z
     'provider requires model',
   )
 
-export const SwarmAddArgsSchema = modelChoice
-  .safeExtend({
+export const SwarmAddArgsSchema = z
+  .object({
     name: str,
     brief: str,
     role: z.enum(SWARM_ADDABLE_ROLES).optional(),
@@ -139,8 +139,17 @@ export const SwarmAddArgsSchema = modelChoice
     ),
     fork: optStr,
     channels: z.array(z.coerce.string()).optional(),
+    provider: z.unknown().optional(),
+    model: z.unknown().optional(),
   })
   .superRefine((value, ctx) => {
+    if (value.provider !== undefined || value.model !== undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        message:
+          'add does not accept provider or model; configure Executor model in /swarmit settings or switch later with swarm model',
+      })
+    }
     const error = validateBatchAddArgs(value.n, value.tasks)
     if (error !== null) ctx.addIssue({ code: 'custom', message: error })
   })

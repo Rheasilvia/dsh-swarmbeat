@@ -7,6 +7,7 @@ import {
   applyMockSettingsMutation,
   createMockSettingsFormState,
   isPlaygroundSettingsPreset,
+  reloadMockSettingsCatalog,
   type MockSettingsFormState,
 } from './settings-mock.ts'
 import css from './SwarmSettingsPreview.module.css'
@@ -31,6 +32,8 @@ function formatSnapshotSummary(state: MockSettingsFormState, overridesNoneLabel:
     `enabled=${String(v.enabled)}`,
     `maxLiveWorkers=${String(v.maxLiveWorkers)}`,
     `defaultWorkspaceMode=${v.defaultWorkspaceMode}`,
+    `executor=${v.executorProvider && v.executorModel ? `${v.executorProvider}/${v.executorModel}` : 'inherit'}`,
+    `effort=${v.executorEffort || 'default'}`,
     `dataDir=${v.dataDir}`,
     `channels=${String(v.channels)}`,
     `variant=${v.variant}`,
@@ -126,10 +129,13 @@ export function SwarmSettingsPreview({ t, pt }: SwarmSettingsPreviewProps) {
       <div className={css['composerCard']} data-composer-card="">
         <div className={css['overlayAnchor']} data-composer-overlay="">
           <SwarmSettingsPopover
+            key={formState.preset}
             open={open}
             openSeq={openSeq}
             form={formState.snapshot}
+            catalog={formState.catalog}
             t={t}
+            onReloadCatalog={() => commitFormState(reloadMockSettingsCatalog(formStateRef.current))}
             onSave={handleSave}
             onClose={() => setOpen(false)}
           />

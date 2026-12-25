@@ -17,6 +17,9 @@ export interface SwarmPluginConfig {
   readonly defaultWorkspaceMode: SwarmWorkspaceMode
   readonly channels: boolean
   readonly variant: SwarmPromptVariant
+  readonly executorProvider: string
+  readonly executorModel: string
+  readonly executorEffort: string
 }
 
 export interface SwarmVolatileRef<T> {
@@ -27,12 +30,20 @@ export type SwarmVolatilePluginConfig = {
   readonly [K in keyof SwarmPluginConfig]: SwarmVolatileRef<SwarmPluginConfig[K]>
 }
 
+type RequiredConfigKey =
+  'enabled' | 'dataDir' | 'maxLiveWorkers' | 'defaultWorkspaceMode' | 'channels' | 'variant'
+
 export type SwarmPluginConfigSource = {
-  readonly [K in keyof SwarmPluginConfig]:
+  readonly [K in RequiredConfigKey]: SwarmPluginConfig[K] | SwarmVolatileRef<SwarmPluginConfig[K]>
+} & {
+  readonly [K in Exclude<keyof SwarmPluginConfig, RequiredConfigKey>]?:
     SwarmPluginConfig[K] | SwarmVolatileRef<SwarmPluginConfig[K]>
 }
 
 export type SwarmPluginConfigInput = Partial<SwarmPluginConfig>
+
+const volatileStr = (def: string, desc: string) =>
+  z.string().default(def).description(desc).volatile()
 
 export const SwarmPluginConfigSchema: z<SwarmPluginConfigInput, SwarmVolatilePluginConfig> =
   z.object({
@@ -41,11 +52,10 @@ export const SwarmPluginConfigSchema: z<SwarmPluginConfigInput, SwarmVolatilePlu
       .default(SWARM_PLUGIN_CONFIG_DEFAULTS.enabled)
       .description('Enable /swarmit and /beat activations in root sessions.')
       .volatile(),
-    dataDir: z
-      .string()
-      .default(SWARM_PLUGIN_CONFIG_DEFAULTS.dataDir)
-      .description('Directory for newly activated swarm boards and state.')
-      .volatile(),
+    dataDir: volatileStr(
+      SWARM_PLUGIN_CONFIG_DEFAULTS.dataDir,
+      'Directory for newly activated swarm boards and state.',
+    ),
     maxLiveWorkers: z
       .natural()
       .min(SWARM_MAX_LIVE_WORKERS_MIN)
@@ -68,6 +78,18 @@ export const SwarmPluginConfigSchema: z<SwarmPluginConfigInput, SwarmVolatilePlu
       .default(SWARM_PLUGIN_CONFIG_DEFAULTS.variant)
       .description('Coordinator prompt variant for newly activated swarms.')
       .volatile(),
+    executorProvider: volatileStr(
+      SWARM_PLUGIN_CONFIG_DEFAULTS.executorProvider,
+      'Default provider for new Executor add batches.',
+    ),
+    executorModel: volatileStr(
+      SWARM_PLUGIN_CONFIG_DEFAULTS.executorModel,
+      'Default full model id for new Executor add batches.',
+    ),
+    executorEffort: volatileStr(
+      SWARM_PLUGIN_CONFIG_DEFAULTS.executorEffort,
+      'Default reasoning effort for new Executor add batches.',
+    ),
   })
 
 function isVolatileConfigRef<T>(value: unknown): value is SwarmVolatileRef<T> {
@@ -85,19 +107,21 @@ function unwrapConfigField<T>(value: T | SwarmVolatileRef<T> | undefined, fallba
 }
 
 export function readSwarmPluginConfig(source: SwarmPluginConfigSource): SwarmPluginConfig {
+  const read = <K extends keyof SwarmPluginConfig>(key: K): SwarmPluginConfig[K] =>
+    unwrapConfigField(
+      source[key] as SwarmPluginConfig[K] | SwarmVolatileRef<SwarmPluginConfig[K]> | undefined,
+      SWARM_PLUGIN_CONFIG_DEFAULTS[key],
+    )
   return {
-    enabled: unwrapConfigField(source.enabled, SWARM_PLUGIN_CONFIG_DEFAULTS.enabled),
-    dataDir: unwrapConfigField(source.dataDir, SWARM_PLUGIN_CONFIG_DEFAULTS.dataDir),
-    maxLiveWorkers: unwrapConfigField(
-      source.maxLiveWorkers,
-      SWARM_PLUGIN_CONFIG_DEFAULTS.maxLiveWorkers,
-    ),
-    defaultWorkspaceMode: unwrapConfigField(
-      source.defaultWorkspaceMode,
-      SWARM_PLUGIN_CONFIG_DEFAULTS.defaultWorkspaceMode,
-    ),
-    channels: unwrapConfigField(source.channels, SWARM_PLUGIN_CONFIG_DEFAULTS.channels),
-    variant: unwrapConfigField(source.variant, SWARM_PLUGIN_CONFIG_DEFAULTS.variant),
+    enabled: read('enabled'),
+    dataDir: read('dataDir'),
+    maxLiveWorkers: read('maxLiveWorkers'),
+    defaultWorkspaceMode: read('defaultWorkspaceMode'),
+    channels: read('channels'),
+    variant: read('variant'),
+    executorProvider: read('executorProvider').trim(),
+    executorModel: read('executorModel').trim(),
+    executorEffort: read('executorEffort').trim(),
   }
 }
 

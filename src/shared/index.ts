@@ -204,6 +204,16 @@ export {
   SwarmStallAlertSchema,
 } from './projection-schemas.ts'
 export {
+  SwarmCatalogModelSchema,
+  SwarmModelEffortOptionSchema,
+  SwarmModelsApiResponseSchema,
+  type SwarmCatalogModel,
+  type SwarmExecutorModelConfig,
+  type SwarmModelEffortOption,
+  type SwarmModelMetadataStatus,
+  type SwarmModelsApiResponse,
+} from './models-schema.ts'
+export {
   BoardMessagesResponseSchema,
   BoardOverviewResponseSchema,
   DecoratedBoardMessageSchema,

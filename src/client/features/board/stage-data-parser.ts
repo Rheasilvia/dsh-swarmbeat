@@ -203,15 +203,6 @@ export function filterAndSortIndexedTableRows(
   })
 }
 
-export function filterAndSortTableRows(
-  rows: readonly (readonly string[])[],
-  query: string,
-  sortCol: number | null,
-  sortDir: TableSortDirection,
-): readonly (readonly string[])[] {
-  return filterAndSortIndexedTableRows(rows, query, sortCol, sortDir).map((item) => item.row)
-}
-
 export function formatTableAsTsv(
   headers: readonly string[],
   rows: readonly (readonly string[])[],

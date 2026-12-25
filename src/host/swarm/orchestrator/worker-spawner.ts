@@ -4,6 +4,7 @@ import {
   isNarratorMember,
   resolveEffectiveRole,
   type ResolvedAddIdentity,
+  type SwarmExecutorModelConfig,
   type SwarmMemberRecord,
   type SwarmWorkspaceMode,
 } from '@shared'
@@ -36,6 +37,7 @@ export interface WorkerSpawnerOptions {
   readonly adapter: SwarmAgentAdapter
   readonly getDefaultWorkspaceMode: () => SwarmWorkspaceMode
   readonly getMaxLiveWorkers: () => number
+  readonly getExecutorModelConfig?: () => SwarmExecutorModelConfig
   readonly channelsEnabled?: boolean
   readonly isClosed: () => boolean
   readonly isClosingOrFinished: () => boolean
@@ -79,6 +81,7 @@ export class WorkerSpawner {
         adder,
         args,
         this.#chOn,
+        o.getExecutorModelConfig?.(),
       )
       if (!prepared.ok) return prepared
       if (o.isClosingOrFinished()) {

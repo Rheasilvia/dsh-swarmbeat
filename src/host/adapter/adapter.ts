@@ -31,7 +31,12 @@ import {
 } from './member-resume.ts'
 import { currentMemberTurn, confirmMemberStopped, interruptMemberTurn } from './member-interrupt.ts'
 import { stopDshMemberSession } from './member-stop.ts'
-import { applyDshModelSelection, listDshModels, toDshSelection } from './model-catalog.ts'
+import {
+  applyDshModelSelection,
+  listDshModels,
+  resolveDshModelInfo,
+  toDshSelection,
+} from './model-catalog.ts'
 import type { DshAdapterRuntime } from './runtime.ts'
 import { DshSessionRegistry } from './session-registry.ts'
 import { createDshForkCompat, spawnDshMember } from './spawn-strategies.ts'
@@ -248,6 +253,10 @@ export class DshAgentAdapter implements SwarmAgentAdapter {
 
   listModels(query?: ModelCatalogQuery): Promise<SwarmModelCatalog> {
     return listDshModels(this.#ctx, query)
+  }
+
+  resolveModelInfo(provider: string, model: string) {
+    return resolveDshModelInfo(this.#ctx, provider, model)
   }
 
   startMonitorTimer(name: string, intervalMs: number, onTick: () => void): void {

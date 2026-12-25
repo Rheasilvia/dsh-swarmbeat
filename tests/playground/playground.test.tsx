@@ -268,6 +268,31 @@ describe('SwarmPlaygroundWorkbench and playground preferences', () => {
       '无法保存设置（可能被命令行 --patch 覆盖或已被并发修改）。',
     )
     await expectNoA11yViolations(rendered.container)
+
+    await user.selectOptions(presetSelect, 'catalog-partial')
+    expect(screen.getByText('部分提供方不可用：offline-provider')).toBeInTheDocument()
+    expect(screen.getByText('已保存模型不可用：offline-provider/retired-model')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'EN' }))
+    await user.click(screen.getByRole('button', { name: 'Open Settings Popover' }))
+    expect(screen.getByText('Unavailable providers: offline-provider')).toBeInTheDocument()
+    expect(
+      screen.getByText('Saved model unavailable: offline-provider/retired-model'),
+    ).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(screen.queryByText('Unavailable providers: offline-provider')).toBeNull()
+    expect(
+      screen.getByText('Saved model unavailable: offline-provider/retired-model'),
+    ).toBeInTheDocument()
+    expect(snapshotReadout).toHaveTextContent('rev 2')
+
+    await user.selectOptions(presetSelect, 'writable')
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Executor model' }), [
+      JSON.stringify(['prov-a', 'shared/alpha']),
+    ])
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(snapshotReadout).toHaveTextContent('rev 2')
+    expect(snapshotReadout).toHaveTextContent('executor=prov-a/shared/alpha')
   })
 
   it('rejects non-integer, out-of-range, and invalid enum ops in Playground mock settings mutations while accepting inclusive bounds', () => {

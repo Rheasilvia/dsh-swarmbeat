@@ -57,6 +57,10 @@ export {
   type SwarmSettingsPopoverProps,
 } from './features/session/SwarmSettingsPopover.tsx'
 export {
+  IDLE_SWARM_SETTINGS_CATALOG,
+  type SwarmSettingsCatalogState,
+} from './features/session/executor-catalog.ts'
+export {
   assignSwarmSettingsField,
   DEFAULT_SWARM_SETTINGS_VALUES,
   type SwarmSettingsFormSnapshot,

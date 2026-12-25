@@ -8,6 +8,9 @@ import { z } from 'zod'
 import { sessionTitle, prompts } from './scenario.ts'
 
 const requestSchema = z.object({
+  model: z.string().optional(),
+  thinking: z.object({ type: z.string() }).optional(),
+  output_config: z.object({ effort: z.string().optional() }).optional(),
   messages: z.array(
     z.object({
       role: z.string(),
@@ -23,7 +26,7 @@ const requestSchema = z.object({
   tools: z.array(z.object({ name: z.string() })).default([]),
 })
 
-type Actor = 'coordinator' | keyof typeof prompts
+type Actor = 'coordinator' | keyof typeof prompts | (string & {})
 type Input = Record<string, string | boolean | number>
 
 function respond(response: ServerResponse, name: string, input?: Input) {
@@ -61,8 +64,8 @@ function respond(response: ServerResponse, name: string, input?: Input) {
   response.end(events.map((event) => 'data: ' + JSON.stringify(event) + '\n\n').join(''))
 }
 
-function turn(response: ServerResponse, data: unknown) {
-  const { messages, tools: definitions } = requestSchema.parse(data)
+function turn(response: ServerResponse, data: unknown, extraPrompts: ReadonlyMap<string, string>) {
+  const { model, thinking, output_config, messages, tools: definitions } = requestSchema.parse(data)
   const tools = definitions.map((t) => t.name)
   const messagesFromUser = messages.filter((m) => m.role === 'user')
   const text = messagesFromUser.flatMap((m) => m.content.flatMap((c) => (c.text ? [c.text] : [])))
@@ -78,12 +81,24 @@ function turn(response: ServerResponse, data: unknown) {
       })),
   )
   const result = last.flatMap((c) => c.content?.map((v) => v.text) ?? []).join('')
+  const matchPrompt = (name: string, brief: string) =>
+    text.some((line) => line.split('\n\n', 1)[0] === '@' + name + ' ' + brief)
+  const matchExtraPrompt = (name: string, brief: string) =>
+    text.some(
+      (line) =>
+        line.split('\n\n', 1)[0] === '@' + name + ' ' + brief ||
+        line.split('\n\n', 1)[0] === brief ||
+        line.includes('\n\n@' + name + ' ' + brief),
+    )
   const actor =
-    Object.entries(prompts).find(([name, brief]) =>
-      text.some((line) => line.split('\n\n', 1)[0] === '@' + name + ' ' + brief),
-    )?.[0] ?? 'coordinator'
+    Object.entries(prompts).find(([name, brief]) => matchPrompt(name, brief))?.[0] ??
+    [...extraPrompts.entries()].find(([name, brief]) => matchExtraPrompt(name, brief))?.[0] ??
+    'coordinator'
   return {
     actor,
+    model,
+    effort: output_config?.effort,
+    thinkingType: thinking?.type,
     isError,
     retired,
     fresh: last.flatMap((block) => (block.text ? [block.text] : [])),
@@ -117,12 +132,13 @@ export interface BlockedObservation {
 export type Provider = Awaited<ReturnType<typeof listen>>
 export async function listen() {
   const queue: ReturnType<typeof turn>[] = []
+  const extraPrompts = new Map<string, string>()
   const blocked: BlockedObservation[] = []
   let failure: unknown
   const server = createServer((req, res) => {
     void json(req)
       .then((data) => {
-        const request = turn(res, data)
+        const request = turn(res, data, extraPrompts)
         if (
           !request.tools.length ||
           request.text.some((s) => s.startsWith('Generate the session title'))
@@ -142,6 +158,9 @@ export async function listen() {
   return {
     url: 'http://127.0.0.1:' + address.port,
     blocked,
+    registerPrompt(name: string, brief: string) {
+      extraPrompts.set(name, brief)
+    },
     close() {
       server.close()
       server.closeAllConnections()
@@ -162,6 +181,32 @@ export async function listen() {
                 t.result.slice(0, 130),
             )
             .join(' | '),
+      )
+    },
+    async nextMatching(
+      predicate: (candidate: ReturnType<typeof turn>) => boolean,
+      label: string,
+      expectError: boolean | null = false,
+    ) {
+      const deadline = Date.now() + 15000
+      while (Date.now() < deadline) {
+        if (failure) throw failure
+        const index = queue.findIndex(predicate)
+        if (index >= 0) {
+          const current = queue.splice(index, 1)[0]!
+          if (expectError !== null) {
+            assert.equal(
+              current.isError,
+              expectError,
+              expectError ? 'Historical worker resumed' : 'DSH rejected the previous tool call',
+            )
+          }
+          return current
+        }
+        await sleep(25)
+      }
+      throw new Error(
+        'No model turn for ' + label + ' (pending ' + queue.map((t) => t.actor).join(', ') + ')',
       )
     },
     async next(actor: Actor, expectError: boolean | null = false) {

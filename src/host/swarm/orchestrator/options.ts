@@ -3,6 +3,7 @@ import {
   isNarratorMember,
   resolveEffectiveRole,
   SWARM_PLUGIN_CONFIG_DEFAULTS,
+  type SwarmExecutorModelConfig,
   type SwarmPromptVariant,
   type SwarmWorkspaceMode,
 } from '@shared'
@@ -22,6 +23,7 @@ export interface SwarmOrchestratorOptions {
   readonly maxLiveWorkers?: number
   readonly getDefaultWorkspaceMode?: () => SwarmWorkspaceMode
   readonly getMaxLiveWorkers?: () => number
+  readonly getExecutorModelConfig?: () => SwarmExecutorModelConfig
   readonly monitorIntervalMs?: number
   readonly coordinatorCoalesceMs?: number
   readonly stageWatchDebounceMs?: number

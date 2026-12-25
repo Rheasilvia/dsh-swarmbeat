@@ -65,7 +65,9 @@ export interface DshSessionPersistenceService {
 export type DshLlmService = Pick<
   Context['llm'],
   'listProviders' | 'listModels' | 'resolveCallConfig'
->
+> & {
+  readonly resolveModelInfo?: Context['llm']['resolveModelInfo']
+}
 
 interface DshSubagentModelSelection {
   allowedRoutes(): readonly { readonly provider: string; readonly model: string }[] | undefined

@@ -76,7 +76,9 @@ export function restrictBuiltinTools(
   extraDenied: readonly string[] = [],
   verifier = false,
 ): readonly (() => void)[] {
-  const deny = [...new Set([...SWARM_DENIED_BUILTIN_TOOLS, ...extraDenied])]
+  const deny = [...new Set([...SWARM_DENIED_BUILTIN_TOOLS, ...extraDenied])].filter(
+    (name) => name !== 'run_code',
+  )
   const release = agent.ctx.tools.restrict({ deny })
   if (typeof agent.ctx.tools.guard !== 'function') return [release]
   try {

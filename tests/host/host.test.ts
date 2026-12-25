@@ -720,12 +720,24 @@ describe('host package', () => {
       ctx.llm.registerAdapter([...catalog.keys()], new TestAdapter())
       if (options.allowed) ctx.provide('subagentModelSelection', { allowedRoutes: options.allowed })
       const mock = createMockHarness(ctx, root)
-      await ctx.plugin(hostPlugin, {
+      const cfg = {
         enabled: true,
         dataDir: join(root, 'data'),
-        defaultWorkspaceMode: 'inherit',
+        defaultWorkspaceMode: 'inherit' as const,
         maxLiveWorkers: 12,
-      })
+        executorProvider: '',
+        executorModel: '',
+        executorEffort: '',
+      }
+      const hostFork = await ctx.plugin(hostPlugin, cfg)
+      const setExecutor = (patch: {
+        readonly executorProvider?: string
+        readonly executorModel?: string
+        readonly executorEffort?: string
+      }) => {
+        Object.assign(cfg, patch)
+        commitVolatileConfig(hostFork, { ...cfg })
+      }
       await ctx.plugin(toolsPlugin)
       await ctx.plugin(commandsPlugin)
       const caller = mock.createMockAgent('route-root', active)
@@ -747,30 +759,30 @@ describe('host package', () => {
         } as unknown as ToolRunContext)
       const add = (name: string, input: Record<string, unknown> = {}, handle = caller) =>
         run({ action: 'add', name, brief: 'check the route', ...input }, handle)
-      return { caller, mock, board, list, resolve, run, add }
+      return { caller, mock, board, list, resolve, run, add, setExecutor }
     }
 
-    it('passes raw IDs and effort intact for implicit, exact and qualified adds', async () => {
+    it('passes raw IDs and effort intact for implicit adds and rejects provider or model arguments on add', async () => {
       const { add, mock, list, board, caller } = await setupRoutes()
-      for (const [name, input] of [
-        ['inherit', {}],
-        ['raw', { model: active.model }],
-        ['current', { provider: gateway, model: active.model }],
-      ] as const) {
-        expect(await add(name, input)).toMatchObject({ ok: true })
-        expect(mock.activations.at(-1)).toMatchObject({ provider: 'spawn', agentOptions: active })
-        expect(board.member(name)?.model).toBe(active.model)
-      }
+      expect(await add('inherit')).toMatchObject({ ok: true })
+      expect(mock.activations.at(-1)).toMatchObject({ provider: 'spawn', agentOptions: active })
+      expect(board.member('inherit')?.model).toBe(active.model)
       expect(list).not.toHaveBeenCalled()
-      expect(await add('qualified', { model: gateway + '/' + active.model })).toMatchObject({
-        ok: true,
-      })
-      expect(mock.activations.at(-1)?.agentOptions).toEqual(active)
+      for (const input of [
+        { model: active.model },
+        { provider: gateway, model: active.model },
+        { model: gateway + '/' + active.model },
+        { provider: gateway },
+      ]) {
+        expect(await add('rejected', input)).toMatchObject({ ok: false, code: 'invalid_request' })
+      }
+      expect(mock.activations).toHaveLength(1)
+      expect(board.member('rejected')).toBeNull()
       expect(caller.tools.get('swarm')?.parameters).toHaveProperty('properties.provider')
     })
 
-    it('preserves same-ID providers and rejects ambiguous, partial and invalid input before posting', async () => {
-      const { run, add, mock, board } = await setupRoutes({ collision: true })
+    it('preserves same-ID providers and rejects ambiguous, partial and invalid model switch input', async () => {
+      const { run, add, mock, board, setExecutor } = await setupRoutes({ collision: true })
       expect(await run({ action: 'models' })).toHaveProperty(
         'models',
         expect.arrayContaining([
@@ -779,6 +791,9 @@ describe('host package', () => {
           expect.objectContaining({ id: other.model, provider: responses }),
         ]),
       )
+      expect(await add('peer')).toMatchObject({ ok: true })
+      const peer = mock.agents.get(mock.activations[0]!.childId!)!
+      await runMockTurn(peer)
       for (const input of [
         { model: shared },
         { model: 'group/special' },
@@ -790,30 +805,31 @@ describe('host package', () => {
         { provider: 'absent', model: active.model },
         { provider: gateway, model: other.model },
       ]) {
-        expect(await add('invalid', input)).toMatchObject({ ok: false, code: 'invalid_request' })
+        await expect(run({ action: 'model', name: 'peer', ...input })).rejects.toThrow()
       }
-      expect(mock.activations).toHaveLength(0)
-      expect(board.head).toBe(0)
-      expect(board.memberNames()).toEqual(['coordinator'])
-      expect(await add('current', { model: active.model })).toMatchObject({ ok: true })
-      expect(mock.activations.at(-1)?.agentOptions).toEqual(active)
-      for (const [name, input, selection] of [
-        ['same', { provider: responses, model: shared }, { provider: responses, model: shared }],
+      expect(peer.agent.model.current()).toEqual(active)
+      for (const [input, selection] of [
         [
-          'segments',
-          { model: 'vendor/team/large' },
-          { provider: gateway, model: 'vendor/team/large' },
+          { provider: responses, model: shared },
+          { provider: responses, model: shared },
         ],
-        ['cross', { model: responses + '/' + other.model }, other],
+        [{ model: 'vendor/team/large' }, { provider: gateway, model: 'vendor/team/large' }],
+        [{ model: responses + '/' + other.model }, other],
         [
-          'group',
           { provider: 'group', model: 'cli-pool' },
           { provider: 'group', model: 'cli-pool' },
         ],
       ] as const) {
-        expect(await add(name, input)).toMatchObject({ ok: true })
-        expect(mock.activations.at(-1)?.agentOptions).toEqual(selection)
+        expect(await run({ action: 'model', name: 'peer', ...input })).toMatchObject({ ok: true })
+        expect(peer.agent.model.current()).toEqual(selection)
       }
+      setExecutor({ executorProvider: 'group', executorModel: 'cli-pool' })
+      expect(await add('group-added')).toMatchObject({ ok: true })
+      expect(mock.activations.at(-1)?.agentOptions).toEqual({
+        provider: 'group',
+        model: 'cli-pool',
+      })
+      expect(board.member('group-added')?.model).toBe('cli-pool')
     })
 
     it('inherits the live caller across stale Board values and snapshots a batch before the first await', async () => {
@@ -840,8 +856,8 @@ describe('host package', () => {
       expect(mock.activations.at(-1)?.agentOptions).toEqual(other)
     })
 
-    it('selects the caller or an explicit provider on a fork without rewriting the inherited header', async () => {
-      const { add, mock, caller, board } = await setupRoutes()
+    it('selects the caller or configured Executor provider on a fork without rewriting the inherited header', async () => {
+      const { add, mock, caller, board, setExecutor } = await setupRoutes()
       const source = caller.agent.session
       source.append('request/header', { header: { config: active }, reason: 'initial' })
       source.append('turn/start', { turn: 1 })
@@ -852,11 +868,12 @@ describe('host package', () => {
       )
       source.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
       const history = source.snapshotEvents()
-      for (const [name, request, expected] of [
-        ['inherited', {}, active],
-        ['alternate', other, other],
+      for (const [name, cfgPatch, expected] of [
+        ['inherited', { executorProvider: '', executorModel: '' }, active],
+        ['alternate', { executorProvider: other.provider, executorModel: other.model }, other],
       ] as const) {
-        expect(await add(name, { fork: 'coordinator', ...request })).toMatchObject({ ok: true })
+        setExecutor(cfgPatch)
+        expect(await add(name, { fork: 'coordinator' })).toMatchObject({ ok: true })
         const create = mock.agentCreates.at(-1)!
         const child = mock.agents.get(create.sessionId)!
         expect(create.agentOptions).toMatchObject(expected)
@@ -872,7 +889,7 @@ describe('host package', () => {
     })
 
     it('isolates discovery errors, validates routes before posting and never invents a provider', async () => {
-      const { add, run, mock, board, caller, list, resolve } = await setupRoutes()
+      const { add, run, mock, board, caller, list, resolve, setExecutor } = await setupRoutes()
       list.mockImplementation(async (provider) => {
         if (provider === responses) throw new Error('catalog offline')
         return [{ provider, id: 'workbuddy/glm-5.4', name: 'Work' }]
@@ -884,10 +901,12 @@ describe('host package', () => {
         ],
         unavailable_providers: [responses],
       })
-      expect(await add('ambiguous', { model: 'workbuddy/glm-5.4' })).toMatchObject({
+      setExecutor({ executorProvider: responses, executorModel: other.model })
+      expect(await add('offline')).toMatchObject({
         ok: false,
         code: 'invalid_request',
       })
+      setExecutor({ executorProvider: '', executorModel: '' })
       resolve.mockRejectedValueOnce(new Error('route offline'))
       expect(await add('invalid')).toMatchObject({ ok: false, code: 'invalid_request' })
       const missing = vi.spyOn(caller.agent.model, 'current').mockReturnValue(undefined)
@@ -896,41 +915,52 @@ describe('host package', () => {
       expect(mock.activations).toHaveLength(0)
       expect(board.head).toBe(0)
       list.mockClear()
-      expect(
-        await add('available', { provider: gateway, model: 'workbuddy/glm-5.4' }),
-      ).toMatchObject({ ok: true })
+      setExecutor({ executorProvider: gateway, executorModel: 'workbuddy/glm-5.4' })
+      expect(await add('available')).toMatchObject({ ok: true })
       expect(list.mock.calls).toEqual([[gateway]])
+      setExecutor({ executorProvider: '', executorModel: '' })
       expect(await add('inherited')).toMatchObject({ ok: true })
       expect(mock.activations.at(-1)?.agentOptions).toEqual(active)
     })
 
-    it('honours live host restrictions for explicit child routes without blocking inheritance', async () => {
+    it('honours live host restrictions for model-facing routes and active allowlists without blocking inheritance or disabled-policy settings', async () => {
       const allowed = vi.fn<() => ModelSelection[] | undefined>(() => [other])
-      const { run, add, mock } = await setupRoutes({ allowed })
+      const { run, add, mock, setExecutor } = await setupRoutes({ allowed })
       expect(await run({ action: 'models' })).toMatchObject({
         models: [
           { provider: responses, id: other.model },
           { provider: gateway, id: active.model },
         ],
       })
-      expect(await add('allowed', other)).toMatchObject({ ok: true })
+      setExecutor({ executorProvider: other.provider, executorModel: other.model })
+      expect(await add('allowed')).toMatchObject({ ok: true })
+      allowed.mockReturnValue([])
+      expect(await add('denied-empty')).toMatchObject({ ok: false, code: 'invalid_request' })
       allowed.mockReturnValue(undefined)
-      expect(await add('denied', other)).toMatchObject({ ok: false, code: 'invalid_request' })
-      expect(await add('inherited')).toMatchObject({ ok: true })
-      expect(mock.activations.at(-1)?.agentOptions).toEqual(active)
       expect(await run({ action: 'models' })).toMatchObject({
         models: [{ provider: gateway, id: active.model }],
       })
+      expect(await add('settings-ok')).toMatchObject({ ok: true })
+      setExecutor({ executorProvider: '', executorModel: '' })
+      expect(await add('inherited')).toMatchObject({ ok: true })
+      expect(mock.activations.at(-1)?.agentOptions).toEqual(active)
+      const inherited = mock.agents.get(mock.activations.at(-1)!.childId!)!
+      await runMockTurn(inherited)
+      await expect(run({ action: 'model', name: 'inherited', ...other })).rejects.toThrow(
+        /Unknown model/,
+      )
     })
 
     it('fails closed on unreadable child settings while allowing inheritance and coordinator self-selection', async () => {
-      const { run, add, list, mock, caller, board } = await setupRoutes({
+      const { run, add, list, mock, caller, board, setExecutor } = await setupRoutes({
         allowed: () => {
           throw new Error('invalid settings')
         },
       })
-      expect(await add('blocked', other)).toMatchObject({ ok: false, code: 'invalid_request' })
+      setExecutor({ executorProvider: other.provider, executorModel: other.model })
+      expect(await add('blocked')).toMatchObject({ ok: false, code: 'invalid_request' })
       expect(board.head).toBe(0)
+      setExecutor({ executorProvider: '', executorModel: '' })
       expect(await add('peer')).toMatchObject({ ok: true })
       const peer = mock.agents.get(mock.activations[0]!.childId!)!
       await runMockTurn(peer)
@@ -961,8 +991,10 @@ describe('host package', () => {
     })
 
     it('switches the target to the caller route, retaining the caller effort and publishing only applied choices', async () => {
-      const { run, add, mock, caller, board } = await setupRoutes()
-      expect(await add('peer', other)).toMatchObject({ ok: true })
+      const { run, add, mock, caller, board, setExecutor } = await setupRoutes()
+      setExecutor({ executorProvider: other.provider, executorModel: other.model })
+      expect(await add('peer')).toMatchObject({ ok: true })
+      setExecutor({ executorProvider: '', executorModel: '' })
       const peer = mock.agents.get(mock.activations[0]!.childId!)!
       await runMockTurn(peer)
       expect(await run({ action: 'model', name: 'peer' })).toMatchObject({
@@ -1001,6 +1033,9 @@ describe('host package', () => {
       readonly defaultWorkspaceMode: SwarmWorkspaceMode
       readonly channels: boolean
       readonly variant: SwarmPromptVariant
+      readonly executorProvider: string
+      readonly executorModel: string
+      readonly executorEffort: string
     }>()
 
     const dict = hostPlugin.Config.dict ?? {}
@@ -1011,6 +1046,9 @@ describe('host package', () => {
       'defaultWorkspaceMode',
       'channels',
       'variant',
+      'executorProvider',
+      'executorModel',
+      'executorEffort',
     ] as const) {
       const field = dict[key]
       expect(field, `missing schema field ${key}`).toBeDefined()
@@ -1031,6 +1069,9 @@ describe('host package', () => {
     expect(resolved.defaultWorkspaceMode.get()).toBe('inherit')
     expect(resolved.channels.get()).toBe(true)
     expect(resolved.variant.get()).toBe('base')
+    expect(resolved.executorProvider.get()).toBe('')
+    expect(resolved.executorModel.get()).toBe('')
+    expect(resolved.executorEffort.get()).toBe('')
 
     const plainResolved = hostPlugin.readSwarmPluginConfig(resolved)
     expect(plainResolved).toEqual({
@@ -1040,8 +1081,21 @@ describe('host package', () => {
       defaultWorkspaceMode: 'inherit',
       channels: true,
       variant: 'base',
+      executorProvider: '',
+      executorModel: '',
+      executorEffort: '',
     })
     expect(hostPlugin.readSwarmPluginConfig(plainResolved)).toEqual(plainResolved)
+    expect(
+      hostPlugin.readSwarmPluginConfig({
+        enabled: true,
+        dataDir: '.swarm-data',
+        maxLiveWorkers: 8,
+        defaultWorkspaceMode: 'inherit',
+        channels: true,
+        variant: 'base',
+      }),
+    ).toEqual(plainResolved)
     expect(hostPlugin.Config({ channels: false }).channels.get()).toBe(false)
     expect(hostPlugin.Config({ variant: 'coordination' }).variant.get()).toBe('coordination')
     expect(hostPlugin.Config({ variant: 'sizing' }).variant.get()).toBe('sizing')
@@ -4461,12 +4515,16 @@ describe('host package', () => {
       },
     })
 
-    await ctx.plugin(hostPlugin, {
+    const forkCfg = {
       enabled: true,
       dataDir: join(root, 'data'),
       maxLiveWorkers: 8,
-      defaultWorkspaceMode: 'inherit',
-    })
+      defaultWorkspaceMode: 'inherit' as const,
+      executorProvider: '',
+      executorModel: '',
+      executorEffort: '',
+    }
+    const forkHost = await ctx.plugin(hostPlugin, forkCfg)
     await ctx.plugin(toolsPlugin)
     await ctx.plugin(commandsPlugin)
 
@@ -4562,6 +4620,11 @@ describe('host package', () => {
       { surfaceOp: 'append' },
     )
 
+    commitVolatileConfig(forkHost, {
+      ...forkCfg,
+      executorProvider: 'mock',
+      executorModel: 'mock-backup',
+    })
     onListProvidersHook = () => {
       alphaHandle.agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
     }
@@ -4570,7 +4633,6 @@ describe('host package', () => {
         action: 'add',
         name: 'beta',
         fork: 'alpha',
-        model: 'mock-backup',
         brief: 'fork open first turn',
       },
       rootExec,
@@ -4632,7 +4694,6 @@ describe('host package', () => {
         name: 'peer',
         n: 2,
         fork: 'alpha',
-        model: 'mock-backup',
         brief: 'inherit turn 1 only',
       },
       rootExec,
@@ -10688,6 +10749,7 @@ describe('host package', () => {
       '/api/agy-swarm/history',
       '/api/agy-swarm/messages',
       '/api/agy-swarm/messages/delivery',
+      '/api/agy-swarm/models',
       '/api/agy-swarm/snapshot',
       '/api/agy-swarm/stage',
       '/api/agy-swarm/stage/content',

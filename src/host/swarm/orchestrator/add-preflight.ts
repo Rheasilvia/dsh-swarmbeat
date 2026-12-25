@@ -1,4 +1,5 @@
 import type { Board } from '@host/board'
+import { errorMessage } from '@host/platform'
 import {
   deriveForkSourceState,
   getRoleCapabilities,
@@ -9,6 +10,7 @@ import {
   type MemberTaskReference,
   type ResolvedAddIdentity,
   type SwarmAddErrorCode,
+  type SwarmExecutorModelConfig,
   type SwarmMemberRecord,
 } from '@shared'
 import type {
@@ -19,7 +21,7 @@ import type {
 } from '../adapter.ts'
 import { validateBatchAddArgs, type SwarmAddArgs } from './command-schemas.ts'
 import { buildPlannedRequests, type PlannedMemberRequest } from './helpers.ts'
-import { resolveRequestedModel } from './model-selection.ts'
+import { resolveAddModelSelection } from './model-selection.ts'
 
 export type SwarmAddPreflightErrorCode = Exclude<SwarmAddErrorCode, 'partial_failure'>
 
@@ -75,10 +77,6 @@ export class SwarmAddCodedError extends Error {
     this.name = 'SwarmAddCodedError'
     this.code = code
   }
-}
-
-function errorMessageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }
 
 function validatePlannedNames(
@@ -172,7 +170,7 @@ function validateBriefPosts(
         additionalRosterNames: cumulativeRoster,
       })
     } catch (error) {
-      return createAddFailure('invalid_request', errorMessageOf(error))
+      return createAddFailure('invalid_request', errorMessage(error))
     }
   }
   return null
@@ -331,6 +329,7 @@ export async function preflightAddWorkers(
   adder: SwarmMemberRecord,
   args: SwarmAddArgs,
   channelsEnabled = true,
+  executorConfig?: SwarmExecutorModelConfig,
 ): Promise<AddPreflightPrepared> {
   const batchError = validateBatchAddArgs(args.n, args.tasks)
   if (batchError !== null) {
@@ -354,6 +353,14 @@ export async function preflightAddWorkers(
     return initial
   }
 
+  const caller = adapter.currentModel(initial.adder)
+  const callerSnap = caller && { ...caller }
+  const cfgSnap = executorConfig && {
+    provider: executorConfig.provider.trim(),
+    model: executorConfig.model.trim(),
+    effort: executorConfig.effort.trim(),
+  }
+
   let forkCursor: CapturedForkCursor | null = null
   if (initial.forkSource !== null) {
     const captured = captureInitialForkCursor(adapter, initial.forkSource)
@@ -365,9 +372,9 @@ export async function preflightAddWorkers(
 
   let selection: SwarmModelSelection
   try {
-    selection = await resolveRequestedModel(adapter, initial.adder, args)
+    selection = await resolveAddModelSelection(adapter, callerSnap, cfgSnap)
   } catch (error) {
-    return createAddFailure('invalid_request', errorMessageOf(error))
+    return createAddFailure('invalid_request', errorMessage(error))
   }
 
   let forkSnapshot: PreparedForkSnapshot | null = null

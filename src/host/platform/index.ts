@@ -9,6 +9,7 @@ export {
   type WorkspaceInspectOptions,
 } from './containment.ts'
 export {
+  errorMessage,
   readErrorCode,
   removeTree,
   removeTreeAsync,

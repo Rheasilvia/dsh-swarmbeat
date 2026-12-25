@@ -63,8 +63,8 @@ type ParsedByteRange =
   | { readonly kind: 'invalid' }
   | { readonly kind: 'range'; readonly start: number; readonly end: number }
 
-function jsonError(status: number, error: string, method: string): Response {
-  return new Response(method === 'HEAD' ? null : JSON.stringify({ error }), {
+export function jsonResponse(payload: unknown, method: string, status = 200): Response {
+  return new Response(method === 'HEAD' ? null : JSON.stringify(payload), {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
@@ -72,6 +72,10 @@ function jsonError(status: number, error: string, method: string): Response {
       'X-Content-Type-Options': 'nosniff',
     },
   })
+}
+
+function jsonError(status: number, error: string, method: string): Response {
+  return jsonResponse({ error }, method, status)
 }
 
 function closeFdQuietly(fd: number): void {

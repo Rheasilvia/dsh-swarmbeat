@@ -318,6 +318,14 @@ export async function mountSwarmEntry(deps: {
     maxLiveWorkers: currentConfig.maxLiveWorkers,
     getDefaultWorkspaceMode: () => readSwarmPluginConfig(deps.pluginConfig).defaultWorkspaceMode,
     getMaxLiveWorkers: () => readSwarmPluginConfig(deps.pluginConfig).maxLiveWorkers,
+    getExecutorModelConfig: () => {
+      const cfg = readSwarmPluginConfig(deps.pluginConfig)
+      return {
+        provider: cfg.executorProvider,
+        model: cfg.executorModel,
+        effort: cfg.executorEffort,
+      }
+    },
     channels: currentConfig.channels,
     variant: currentConfig.variant,
     coordinatorCoalesceMs: 1_200,
