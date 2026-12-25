@@ -89,12 +89,12 @@ function verifyResumedPresetBound(
   expected?: string,
 ): void {
   if (typeof agentPresets.composedPreset !== 'function') {
-    throw new Error('agentPresets service cannot verify composed preset on resumed member')
+    throw new Error('agentPresets cannot verify resumed preset')
   }
   const actual = agentPresets.composedPreset(childCtx)
   if (actual === undefined || (expected !== undefined && actual !== expected)) {
     throw new Error(
-      `resumed member agent preset verification failed: expected ${JSON.stringify(expected ?? 'default')}, got ${JSON.stringify(actual)}`,
+      `resumed preset mismatch: expected ${JSON.stringify(expected ?? 'default')}, got ${JSON.stringify(actual)}`,
     )
   }
 }
@@ -104,7 +104,7 @@ async function mountDefaultPreset(
   childCtx: Context,
 ): Promise<void> {
   if (typeof agentPresets.mount !== 'function') {
-    throw new Error('agentPresets service cannot mount fallback default preset on resumed member')
+    throw new Error('agentPresets cannot mount default preset')
   }
   await agentPresets.mount(childCtx, undefined)
   verifyResumedPresetBound(agentPresets, childCtx)
@@ -115,27 +115,19 @@ async function mountResumedPresetWithFallback(
   childCtx: Context,
   recordedPreset: string | undefined,
 ): Promise<void> {
-  if (recordedPreset === undefined) {
-    await mountDefaultPreset(agentPresets, childCtx)
-    return
-  }
-  let recordedFailure: unknown
+  if (recordedPreset === undefined) return mountDefaultPreset(agentPresets, childCtx)
   try {
     await agentPresets.mount!(childCtx, recordedPreset)
     verifyResumedPresetBound(agentPresets, childCtx, recordedPreset)
-    return
-  } catch (error) {
-    recordedFailure = error
-  }
-  try {
-    await mountDefaultPreset(agentPresets, childCtx)
-  } catch (fallbackError) {
-    const recordedMsg = errorMessage(recordedFailure)
-    const fallbackMsg = errorMessage(fallbackError)
-    throw new Error(
-      `cannot bind recorded agent preset ${JSON.stringify(recordedPreset)} (${recordedMsg}) or fallback default preset (${fallbackMsg})`,
-      { cause: fallbackError },
-    )
+  } catch (recordedFailure) {
+    try {
+      await mountDefaultPreset(agentPresets, childCtx)
+    } catch (fallbackError) {
+      throw new Error(
+        `cannot bind preset ${JSON.stringify(recordedPreset)} (${errorMessage(recordedFailure)}) or default (${errorMessage(fallbackError)})`,
+        { cause: fallbackError },
+      )
+    }
   }
 }
 

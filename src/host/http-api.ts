@@ -6,12 +6,14 @@ import { errorMessage } from '@host/platform'
 import type { BoardPostKind, BoardSearchDirection } from '@shared'
 import type { SwarmOrchestrator } from '@host/swarm'
 import { createSwarmSseHub, type SwarmSseHubOptions } from './sse-stream.ts'
+import { lookupBoard } from './sse-protocol.ts'
 import { jsonResponse, serveStageContent } from './stage-content.ts'
 
 export interface SwarmLookupProvider {
   getSwarm(swarmId?: string | null): SwarmOrchestrator | null
   getBoard?(swarmId?: string | null): Board | null
   onBoardActivation(swarmId: string, listener: (live: Board) => void): () => void
+  handleExecutorRequest?(request: Request): Promise<Response>
 }
 
 export interface SwarmHttpRouteOptions {
@@ -21,17 +23,9 @@ export interface SwarmHttpRouteOptions {
 const UI_MESSAGES_MAX_BYTES = 1024 * 1024
 
 function methodNotAllowedResponse(): Response {
-  return new Response(
-    JSON.stringify({ error: 'method not allowed; Swarm HTTP API is read-only' }),
-    {
-      status: 405,
-      headers: {
-        Allow: 'GET, HEAD',
-        'Content-Type': 'application/json; charset=utf-8',
-        'X-Content-Type-Options': 'nosniff',
-      },
-    },
-  )
+  return jsonResponse({ error: 'method not allowed; Swarm HTTP API is read-only' }, 'GET', 405, {
+    Allow: 'GET, HEAD',
+  })
 }
 
 function notFoundResponse(swarmId: string | null, method: string): Response {
@@ -52,14 +46,9 @@ function resolveRequestedBoard(
   provider: SwarmLookupProvider,
   request: Request,
 ): { readonly swarmIdParam: string | null; readonly board: Board | null } {
-  const url = new URL(request.url)
-  const rawId = url.searchParams.get('swarmId')
+  const rawId = new URL(request.url).searchParams.get('swarmId')
   const swarmIdParam = rawId !== null && rawId.trim().length > 0 ? rawId.trim() : null
-  const board = provider.getBoard?.(swarmIdParam) ?? provider.getSwarm(swarmIdParam)?.board ?? null
-  return {
-    swarmIdParam,
-    board,
-  }
+  return { swarmIdParam, board: lookupBoard(provider, swarmIdParam) }
 }
 
 function createDirectReadOnlyRoute(
@@ -121,32 +110,35 @@ export function registerSwarmHttpRoutes(
       },
     }
     const sseHub = createSwarmSseHub(provider, hubOptions)
+    const boardRoute = (name: string, pick: (board: Board) => unknown) =>
+      createReadOnlyRoute(`/api/agy-swarm/${name}`, provider, (board, request) =>
+        jsonResponse(pick(board), request.method),
+      )
     const routes: ConnectionFetchRoute[] = [
-      createReadOnlyRoute('/api/agy-swarm/snapshot', provider, (board, request) =>
-        jsonResponse(board.projectionSummary(), request.method),
-      ),
+      boardRoute('snapshot', (board) => board.projectionSummary()),
       createReadOnlyRoute('/api/agy-swarm/messages', provider, (board, request, url) => {
         const sp = url.searchParams
-        const optStr = (k: string) => sp.get(k) || undefined
         const limit = parseIntParam(sp.get('limit'))
         const dir = sp.get('direction')
-        const options: ReadBoardOptions = {
+        const extra: Partial<
+          Record<'channel' | 'member' | 'kind' | 'task_id' | 'thread_id' | 'query', string>
+        > = {}
+        for (const key of ['channel', 'member', 'kind', 'task_id', 'thread_id', 'query'] as const) {
+          const val = sp.get(key)
+          if (val) extra[key] = val
+        }
+        const readOpts: ReadBoardOptions = {
           since: parseIntParam(sp.get('since')),
           ...(limit !== null ? { limit } : {}),
-          ...(optStr('channel') ? { channel: optStr('channel')! } : {}),
-          ...(optStr('member') ? { member: optStr('member')! } : {}),
           ...(dir === 'authored' || dir === 'addressed' || dir === 'either'
             ? { direction: dir as BoardSearchDirection }
             : {}),
-          ...(optStr('kind') ? { kind: optStr('kind') as BoardPostKind } : {}),
-          ...(optStr('task_id') ? { task_id: optStr('task_id')! } : {}),
-          ...(optStr('thread_id') ? { thread_id: optStr('thread_id')! } : {}),
-          ...(optStr('query') ? { query: optStr('query')! } : {}),
+          ...(extra as Omit<typeof extra, 'kind'> & { readonly kind?: BoardPostKind }),
           maxBytes: UI_MESSAGES_MAX_BYTES,
           advance: false,
         }
         try {
-          const page = board.read('coordinator', options)
+          const page = board.read('coordinator', readOpts)
           return jsonResponse(
             {
               ...page,
@@ -178,12 +170,8 @@ export function registerSwarmHttpRoutes(
           400,
         )
       }),
-      createReadOnlyRoute('/api/agy-swarm/graph', provider, (board, request) =>
-        jsonResponse(board.graph(), request.method),
-      ),
-      createReadOnlyRoute('/api/agy-swarm/tasks', provider, (board, request) =>
-        jsonResponse(board.tasksSnapshot(), request.method),
-      ),
+      boardRoute('graph', (board) => board.graph()),
+      boardRoute('tasks', (board) => board.tasksSnapshot()),
       createReadOnlyRoute('/api/agy-swarm/history', provider, (board, request, url) => {
         const afterEventSeq = parseIntParam(url.searchParams.get('afterEventSeq'))
         const beforeBoardSeq = parseIntParam(url.searchParams.get('beforeBoardSeq'))
@@ -197,9 +185,7 @@ export function registerSwarmHttpRoutes(
         })
         return jsonResponse(page, request.method)
       }),
-      createReadOnlyRoute('/api/agy-swarm/stage', provider, (board, request) =>
-        jsonResponse(board.stageSnapshot(), request.method),
-      ),
+      boardRoute('stage', (board) => board.stageSnapshot()),
       createReadOnlyRoute('/api/agy-swarm/stage/content', provider, (board, request, url) =>
         serveStageContent(board, request, url),
       ),
@@ -221,6 +207,14 @@ export function registerSwarmHttpRoutes(
           return jsonResponse({ error: 'Model catalog is unavailable.' }, request.method, 503)
         }
       }),
+      {
+        path: '/api/agy-swarm/executor',
+        methods: ['GET', 'HEAD', 'POST'],
+        requestBody: 'buffered',
+        fetch: (request: Request) =>
+          provider.handleExecutorRequest?.(request) ??
+          Promise.resolve(jsonResponse({ error: 'Executor' }, 'GET', 503)),
+      },
       createDirectReadOnlyRoute('/api/agy-swarm/events', (request, url) =>
         sseHub.handleRequest(request, url),
       ),

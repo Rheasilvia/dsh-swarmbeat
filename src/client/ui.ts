@@ -57,7 +57,10 @@ export {
   type SwarmSettingsPopoverProps,
 } from './features/session/SwarmSettingsPopover.tsx'
 export {
+  IDLE_SWARM_SESSION_EXECUTOR,
   IDLE_SWARM_SETTINGS_CATALOG,
+  type SwarmExecutorSaveResult,
+  type SwarmSessionExecutorState,
   type SwarmSettingsCatalogState,
 } from './features/session/executor-catalog.ts'
 export {

@@ -79,13 +79,8 @@ function renderPromptTemplate(
 ): string {
   return template.replace(PLACEHOLDER_PATTERN, (_fullMatch, rawKey: string) => {
     const key = rawKey.trim()
-    if (!Object.hasOwn(variables, key)) {
-      throw new Error(`Unresolved prompt template placeholder: "{{${key}}}"`)
-    }
-    const value = variables[key]
-    if (value === undefined) {
-      throw new Error(`Unresolved prompt template placeholder: "{{${key}}}"`)
-    }
+    const value = Object.hasOwn(variables, key) ? variables[key] : undefined
+    if (value === undefined) throw new Error(`Unresolved prompt template placeholder: "{{${key}}}"`)
     return value
   })
 }
@@ -115,68 +110,57 @@ function selectProtocolFragments(
   const { shared, roles, capabilities: capFragments } = PROMPT_FRAGMENTS
   const workspacesAndQuota =
     variant === 'coordination' ? shared.workspacesAndQuotaCoordination : shared.workspacesAndQuota
-
-  switch (publicRole) {
-    case 'coordinator': {
-      const core =
-        variant === 'coordination'
-          ? roles.coordinatorCoreCoordination
-          : variant === 'sizing'
-            ? roles.coordinatorCoreSizing
-            : roles.coordinatorCore
-      const lifecycle =
-        variant === 'sizing' ? roles.coordinatorLifecycleSizing : roles.coordinatorLifecycle
-      const fragments: string[] = [
-        core,
-        lifecycle,
-        roles.coordinatorControl,
-        shared.boardTools,
-        roles.coordinatorStage,
-        shared.addressing,
-        workspacesAndQuota,
-      ]
-      if (capabilities.channels) fragments.push(capFragments.channels)
-      if (
-        capabilities.monitor &&
-        (capabilities.monitorMode === undefined || capabilities.monitorMode === 'active')
-      ) {
-        fragments.push(capFragments.coordinatorMonitor)
-      }
-      if (capabilities.narrator) fragments.push(capFragments.coordinatorNarrator)
-      if (capabilities.openBoard) fragments.push(capFragments.coordinatorOpenBoard)
-      return fragments
-    }
-    case 'worker': {
-      const core = variant === 'sizing' ? roles.workerCoreSizing : roles.workerCore
-      const helpers =
-        variant === 'coordination' ? roles.workerHelpersCoordination : roles.workerHelpers
-      const fragments: string[] = [
-        core,
-        shared.boardTools,
-        roles.workerStage,
-        shared.addressing,
-        workspacesAndQuota,
-      ]
-      if (capabilities.channels) fragments.push(capFragments.channels)
-      fragments.push(helpers)
-      return fragments
-    }
-    case 'verifier': {
-      const fragments: string[] = [roles.verifierCore, shared.boardTools, shared.addressing]
-      if (capabilities.channels) fragments.push(capFragments.channels)
-      return fragments
-    }
-    case 'monitor': {
-      const fragments: string[] = [roles.monitorCore, shared.boardTools, shared.addressing]
-      if (capabilities.channels) fragments.push(capFragments.channelsObserver)
-      return fragments
-    }
-    case 'narrator': {
-      const fragments: string[] = [roles.narratorCore, shared.boardTools, shared.addressing]
-      if (capabilities.channels) fragments.push(capFragments.channelsObserver)
-      return fragments
-    }
+  if (publicRole === 'coordinator') {
+    const core =
+      variant === 'coordination'
+        ? roles.coordinatorCoreCoordination
+        : variant === 'sizing'
+          ? roles.coordinatorCoreSizing
+          : roles.coordinatorCore
+    const lifecycle =
+      variant === 'sizing' ? roles.coordinatorLifecycleSizing : roles.coordinatorLifecycle
+    return [
+      core,
+      lifecycle,
+      roles.coordinatorControl,
+      shared.boardTools,
+      roles.coordinatorStage,
+      shared.addressing,
+      workspacesAndQuota,
+      ...(capabilities.channels ? [capFragments.channels] : []),
+      ...(capabilities.monitor &&
+      (capabilities.monitorMode === undefined || capabilities.monitorMode === 'active')
+        ? [capFragments.coordinatorMonitor]
+        : []),
+      ...(capabilities.narrator ? [capFragments.coordinatorNarrator] : []),
+      ...(capabilities.openBoard ? [capFragments.coordinatorOpenBoard] : []),
+    ]
   }
+  if (publicRole === 'worker') {
+    return [
+      variant === 'sizing' ? roles.workerCoreSizing : roles.workerCore,
+      shared.boardTools,
+      roles.workerStage,
+      shared.addressing,
+      workspacesAndQuota,
+      ...(capabilities.channels ? [capFragments.channels] : []),
+      variant === 'coordination' ? roles.workerHelpersCoordination : roles.workerHelpers,
+    ]
+  }
+  const core =
+    publicRole === 'verifier'
+      ? roles.verifierCore
+      : publicRole === 'monitor'
+        ? roles.monitorCore
+        : roles.narratorCore
+  return [
+    core,
+    shared.boardTools,
+    shared.addressing,
+    ...(capabilities.channels
+      ? [publicRole === 'verifier' ? capFragments.channels : capFragments.channelsObserver]
+      : []),
+  ]
 }
 
 function renderWorkerChannelsParagraph(

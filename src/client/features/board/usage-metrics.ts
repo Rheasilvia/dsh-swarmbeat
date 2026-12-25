@@ -90,12 +90,7 @@ export function formatCompactTokens(value: number): string {
 
 export function formatExactTokens(value: number, groupSeparator = ','): string {
   const safe = Number.isFinite(value) && value >= 0 ? Math.trunc(value) : 0
-  const digits = String(safe)
-  const groups: string[] = []
-  for (let end = digits.length; end > 0; end -= 3) {
-    groups.unshift(digits.slice(Math.max(0, end - 3), end))
-  }
-  return groups.join(groupSeparator)
+  return String(safe).replace(/\B(?=(\d{3})+(?!\d))/g, groupSeparator)
 }
 
 function roundedPercentUnits(cacheReadTokens: number, denominator: number): number {
@@ -272,21 +267,9 @@ export function aggregateWorkstreamTokenUsage(
   snapshot: SessionTokenUsageSnapshot,
   sharedOwnerNames: ReadonlySet<string>,
 ): WorkstreamTokenUsageSummary {
-  const base = aggregateOverallTokenUsage(matchedOwners, swarmId, snapshot)
+  const { roles: _, ...base } = aggregateOverallTokenUsage(matchedOwners, swarmId, snapshot)
   const sharedMembers = matchedOwners
     .filter((owner) => sharedOwnerNames.has(owner.name.toLowerCase()))
     .map((owner) => owner.name)
-  return {
-    available: base.available,
-    buckets: base.buckets,
-    totalTokens: base.totalTokens,
-    cacheHitPercent: base.cacheHitPercent,
-    countedSessions: base.countedSessions,
-    loadingSessions: base.loadingSessions,
-    migrationRequiredSessions: base.migrationRequiredSessions,
-    unavailableSessions: base.unavailableSessions,
-    isPartial: base.isPartial,
-    shared: sharedMembers.length > 0,
-    sharedMembers,
-  }
+  return { ...base, shared: sharedMembers.length > 0, sharedMembers }
 }

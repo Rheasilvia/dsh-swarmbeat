@@ -70,16 +70,22 @@ export function resolveBoardWorkspaceRoot(
   return readOnly ? '' : resolve(process.cwd())
 }
 
+function readMemberCursors(src?: Partial<NativeMemberRecord>) {
+  return {
+    wait_since: Number(src?.wait_since) || 0,
+    last_read_seq: Number(src?.last_read_seq) || 0,
+    last_nudged_seq: Number(src?.last_nudged_seq) || 0,
+    last_park_blocked_seq: Number(src?.last_park_blocked_seq) || 0,
+  }
+}
+
 export function pickNativeMember(member: MutableMemberRecord): NativeMemberRecord {
   return {
     conversation_id: member.conversation_id ?? null,
     model: member.model,
     role: parseCanonicalMemberRole(member.role),
     wake_mode: member.wake_mode,
-    wait_since: Number(member.wait_since) || 0,
-    last_read_seq: Number(member.last_read_seq) || 0,
-    last_nudged_seq: Number(member.last_nudged_seq) || 0,
-    last_park_blocked_seq: Number(member.last_park_blocked_seq) || 0,
+    ...readMemberCursors(member),
     killed: Boolean(member.killed),
     added_by: member.added_by ?? null,
     channels: [...member.channels],
@@ -213,10 +219,7 @@ export function buildCreatedMemberRecord(
     applied_model: input.applied_model ?? input.model ?? '',
     phase: input.phase ?? 'starting',
     wake_mode: input.wake_mode ?? 'mentions',
-    wait_since: input.wait_since ?? 0,
-    last_read_seq: input.last_read_seq ?? 0,
-    last_nudged_seq: input.last_nudged_seq ?? 0,
-    last_park_blocked_seq: input.last_park_blocked_seq ?? 0,
+    ...readMemberCursors(input),
     killed: input.killed ?? false,
     channels: input.channels !== undefined ? [...input.channels] : [],
     added_by: input.added_by ?? null,
@@ -261,10 +264,7 @@ export function hydrateMembersMap(
       model: nat?.model ?? '',
       role: normalizeLegacyMemberRole(nat?.role),
       wake_mode: nat?.wake_mode ?? 'mentions',
-      wait_since: Number(nat?.wait_since) || 0,
-      last_read_seq: Number(nat?.last_read_seq) || 0,
-      last_nudged_seq: Number(nat?.last_nudged_seq) || 0,
-      last_park_blocked_seq: Number(nat?.last_park_blocked_seq) || 0,
+      ...readMemberCursors(nat),
       killed: Boolean(nat?.killed),
       added_by: nat?.added_by ?? null,
       channels: Array.isArray(nat?.channels)

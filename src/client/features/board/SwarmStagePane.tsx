@@ -148,6 +148,8 @@ export function SwarmStagePane({
     toggleBtnRef.current?.focus()
   }, [setBrowserOpen])
 
+  const rootCls = cx(tokensCss['swarmTokens'], primitives['col'], primitives['minW0'], css['root'])
+  const panelCls = cx(primitives['col'], primitives['grow'], primitives['minW0'], css['panel'])
   const pillBtn = cx(
     primitives['pill'],
     primitives['tabular'],
@@ -161,12 +163,7 @@ export function SwarmStagePane({
         ref={setRootEl}
         data-testid="swarm-stage-pane"
         data-compact={compact ? 'true' : undefined}
-        className={cx(
-          tokensCss['swarmTokens'],
-          primitives['col'],
-          primitives['minW0'],
-          css['root'],
-        )}
+        className={rootCls}
       >
         {onPopOutToPip !== undefined ? (
           <div className={cx(primitives['rowWrap'], primitives['shrink0'], css['emptyActions'])}>
@@ -237,17 +234,7 @@ export function SwarmStagePane({
 
   if (compact) {
     return (
-      <div
-        ref={setRootEl}
-        data-testid="swarm-stage-pane"
-        data-compact="true"
-        className={cx(
-          tokensCss['swarmTokens'],
-          primitives['col'],
-          primitives['minW0'],
-          css['root'],
-        )}
-      >
+      <div ref={setRootEl} data-testid="swarm-stage-pane" data-compact="true" className={rootCls}>
         <StageTabBar
           artifacts={stage.artifacts}
           active={active}
@@ -266,7 +253,7 @@ export function SwarmStagePane({
           id={`${baseId}-panel`}
           role="tabpanel"
           aria-labelledby={`${baseId}-tab-${active.id}`}
-          className={cx(primitives['col'], primitives['grow'], primitives['minW0'], css['panel'])}
+          className={panelCls}
         >
           {mediaSlot}
         </div>
@@ -288,11 +275,7 @@ export function SwarmStagePane({
   const stepState = resolveStageStepState(stage.artifacts, grouped.matchedItems, active.id)
 
   return (
-    <div
-      ref={setRootEl}
-      data-testid="swarm-stage-pane"
-      className={cx(tokensCss['swarmTokens'], primitives['col'], primitives['minW0'], css['root'])}
-    >
+    <div ref={setRootEl} data-testid="swarm-stage-pane" className={rootCls}>
       <div className={cx(primitives['row'], primitives['minW0'], css['browserLayout'])}>
         {browserOpen ? (
           <StageBrowserRail
@@ -335,11 +318,7 @@ export function SwarmStagePane({
 
           {metaBar}
 
-          <section
-            id={`${baseId}-panel`}
-            aria-labelledby={titleId}
-            className={cx(primitives['col'], primitives['grow'], primitives['minW0'], css['panel'])}
-          >
+          <section id={`${baseId}-panel`} aria-labelledby={titleId} className={panelCls}>
             {mediaSlot}
           </section>
 

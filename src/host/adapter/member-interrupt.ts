@@ -63,42 +63,29 @@ export async function confirmMemberStopped(
   pause?: MemberManualPause,
   sessionId?: string | null,
 ): Promise<boolean> {
-  if (pause === undefined) {
-    if (!agent) {
-      if (!sessionId) return true
-      const jobs = lookupOptionalService(ctx, 'jobs')
-      if (jobs === undefined || typeof jobs.list !== 'function') return true
-      try {
-        return jobsStopped(ctx, sessionId as SessionId)
-      } catch {
-        return false
-      }
-    }
-    if (!boundaries.has(agent)) await restoreTurnBoundary(agent)
-    if (agent.status !== 'idle') return false
-    const event = boundaries.get(agent)
-    if (event !== undefined && event.type !== 'turn/end') return false
-    try {
-      return jobsStopped(agent.ctx, agent.id, ctx)
-    } catch {
-      return false
-    }
-  }
   if (!agent) {
-    if (pause.state === 'paused') return true
-    if (pause.state !== 'unconfirmed') return false
+    if (pause !== undefined) {
+      if (pause.state === 'paused') return true
+      if (pause.state !== 'unconfirmed') return false
+    }
+    const targetId = pause !== undefined ? pause.session : sessionId
+    if (!targetId) return true
     const jobs = lookupOptionalService(ctx, 'jobs')
     if (jobs === undefined || typeof jobs.list !== 'function') return true
     try {
-      return jobsStopped(ctx, pause.session as SessionId)
+      return jobsStopped(ctx, targetId as SessionId)
     } catch {
       return false
     }
   }
   if (!boundaries.has(agent)) await restoreTurnBoundary(agent)
-  if (agent.id !== pause.session || agent.status !== 'idle') return false
+  if (agent.status !== 'idle' || (pause !== undefined && agent.id !== pause.session)) return false
   const event = boundaries.get(agent)
-  if (event?.type !== 'turn/end' || event.data.turn !== pause.turn) return false
+  if (pause !== undefined) {
+    if (event?.type !== 'turn/end' || event.data.turn !== pause.turn) return false
+  } else if (event !== undefined && event.type !== 'turn/end') {
+    return false
+  }
   try {
     return jobsStopped(agent.ctx, agent.id, ctx)
   } catch {

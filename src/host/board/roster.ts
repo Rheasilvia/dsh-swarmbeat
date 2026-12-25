@@ -96,7 +96,10 @@ export class BoardRoster {
         ? { liveMemberStates: options.liveMemberStates }
         : {}),
     })
-    if (this.mountRecovery.mutated) this.#saveAll()
+    if (this.mountRecovery.mutated) {
+      this.#saveMembers()
+      this.#saveRuntime()
+    }
   }
 
   get title() {
@@ -214,13 +217,8 @@ export class BoardRoster {
     })
   }
 
-  #saveAll(): void {
-    this.#saveMembers()
-    this.#saveRuntime()
-  }
-
   member(name: string): SwarmMemberRecord | null {
-    return this.membersMap.get(name.toLowerCase()) ?? null
+    return this.mutableMember(name)
   }
 
   mutableMember(name: string): MutableMemberRecord | null {
@@ -308,24 +306,14 @@ export class BoardRoster {
     return current
   }
 
-  #stepCursors(
-    name: string,
-    seq: number,
-    options: {
-      readonly read: boolean
-      readonly seen: boolean
-      readonly alwaysPersistRuntime: boolean
-    },
-  ): void {
+  #stepCursors(name: string, seq: number, read: boolean, seen: boolean, persistRt: boolean): void {
     const member = this.membersMap.get(name.toLowerCase())
     if (member === undefined) return
     const target = Number(seq) || 0
-    const nextRead = options.read ? Math.max(member.last_read_seq, target) : member.last_read_seq
-    const nextSeen = options.seen
-      ? Math.max(member.last_nudged_seq, target)
-      : member.last_nudged_seq
-    const readChanged = options.read && nextRead !== member.last_read_seq
-    const seenChanged = options.seen && nextSeen !== member.last_nudged_seq
+    const nextRead = read ? Math.max(member.last_read_seq, target) : member.last_read_seq
+    const nextSeen = seen ? Math.max(member.last_nudged_seq, target) : member.last_nudged_seq
+    const readChanged = read && nextRead !== member.last_read_seq
+    const seenChanged = seen && nextSeen !== member.last_nudged_seq
     if (!readChanged && !seenChanged) return
     let runtimeChanged = false
     if (readChanged) {
@@ -338,30 +326,22 @@ export class BoardRoster {
         }
       }
     }
-    if (seenChanged) {
-      member.last_nudged_seq = nextSeen
-    }
-    const shouldPersistRuntime = options.alwaysPersistRuntime || runtimeChanged
-    if (shouldPersistRuntime) {
-      member.updated_at = nowIso()
-    }
-    this.#saveMembers()
-    if (shouldPersistRuntime) {
-      this.#saveRuntime()
-    }
-    this.#opts.onChange()
+    if (seenChanged) member.last_nudged_seq = nextSeen
+    const saveRt = persistRt || runtimeChanged
+    if (saveRt) member.updated_at = nowIso()
+    this.#save(true, saveRt)
   }
 
   markRead(name: string, seq: number): void {
-    this.#stepCursors(name, seq, { read: true, seen: false, alwaysPersistRuntime: true })
+    this.#stepCursors(name, seq, true, false, true)
   }
 
   markSeen(name: string, seq: number): void {
-    this.#stepCursors(name, seq, { read: false, seen: true, alwaysPersistRuntime: true })
+    this.#stepCursors(name, seq, false, true, true)
   }
 
   markReadAndSeen(name: string, seq: number): void {
-    this.#stepCursors(name, seq, { read: true, seen: true, alwaysPersistRuntime: false })
+    this.#stepCursors(name, seq, true, true, false)
   }
 
   markParkBlocked(name: string, seq: number): void {
@@ -371,8 +351,7 @@ export class BoardRoster {
     if (next !== member.last_park_blocked_seq) {
       member.last_park_blocked_seq = next
       member.updated_at = nowIso()
-      this.#saveAll()
-      this.#opts.onChange()
+      this.#save(true, true)
     }
   }
 

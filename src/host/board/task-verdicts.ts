@@ -299,6 +299,29 @@ function refMatchesMutation(ref: TaskEvidenceRef, event: ArtifactMutationEvent):
   return false
 }
 
+function invalidateTaskRecord(task: TaskRecord, now: string): TaskRecord {
+  return {
+    ...task,
+    state: 'in_progress',
+    accepted_submission_id: null,
+    active_submission_id: null,
+    revision: task.revision + 1,
+    updated_at: now,
+  }
+}
+
+export function collectAcceptedEvidence(
+  state: TaskBoardSnapshot,
+  subId: string,
+): { readonly submission: TaskSubmission | undefined; readonly refs: readonly TaskEvidenceRef[] } {
+  const submission = state.submissions.find((s) => s.id === subId)
+  const verdict = state.verdicts.find((v) => v.submission_id === subId && v.decision === 'accepted')
+  return {
+    submission,
+    refs: [...(submission?.evidence ?? []), ...(verdict?.evidence ?? [])],
+  }
+}
+
 export function findTasksInvalidatedByArtifact(
   state: TaskBoardSnapshot,
   event: ArtifactMutationEvent,
@@ -307,21 +330,15 @@ export function findTasksInvalidatedByArtifact(
   const now = nowIso()
   for (const task of state.tasks) {
     if (task.accepted_submission_id === null) continue
-    const submission = state.submissions.find((s) => s.id === task.accepted_submission_id)
-    const verdict = state.verdicts.find(
-      (v) => v.submission_id === task.accepted_submission_id && v.decision === 'accepted',
-    )
-    const refs = [...(submission?.evidence ?? []), ...(verdict?.evidence ?? [])]
-    if (refs.some((ref) => refMatchesMutation(ref, event))) {
-      updated.push({
-        ...task,
-        state: 'in_progress',
-        accepted_submission_id: null,
-        active_submission_id: null,
-        revision: task.revision + 1,
-        updated_at: now,
-      })
+    if (
+      collectAcceptedEvidence(state, task.accepted_submission_id).refs.some((ref) =>
+        refMatchesMutation(ref, event),
+      )
+    ) {
+      updated.push(invalidateTaskRecord(task, now))
     }
   }
   return updated
 }
+
+export { invalidateTaskRecord }

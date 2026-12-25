@@ -39,66 +39,52 @@ export interface RoleTargetMember {
   readonly sees_all_channels?: boolean
 }
 
+const BASE_ROLE_CAPABILITIES: RoleCapabilities = {
+  seesAllChannels: false,
+  isAuxiliary: false,
+  canPostMessage: true,
+  canStageArtifact: false,
+  wakeableAfterFinish: false,
+  stoppedOnFinish: true,
+  canBeKilled: true,
+  canSetTitle: false,
+  requiresBoardToolUnlock: false,
+  coalescesWakes: false,
+  canSwitchOwnModel: true,
+  canSwitchManagedModels: false,
+  canSuggestPrompt: false,
+}
+
 export const ROLE_CAPABILITIES: Readonly<Record<SwarmMemberRole, RoleCapabilities>> = {
   coordinator: {
+    ...BASE_ROLE_CAPABILITIES,
     seesAllChannels: true,
-    isAuxiliary: false,
-    canPostMessage: true,
     canStageArtifact: true,
-    wakeableAfterFinish: false,
     stoppedOnFinish: false,
     canBeKilled: false,
     canSetTitle: true,
     requiresBoardToolUnlock: true,
     coalescesWakes: true,
-    canSwitchOwnModel: true,
     canSwitchManagedModels: true,
     canSuggestPrompt: true,
   },
   worker: {
-    seesAllChannels: false,
-    isAuxiliary: false,
-    canPostMessage: true,
+    ...BASE_ROLE_CAPABILITIES,
     canStageArtifact: true,
-    wakeableAfterFinish: false,
-    stoppedOnFinish: true,
-    canBeKilled: true,
-    canSetTitle: false,
-    requiresBoardToolUnlock: false,
-    coalescesWakes: false,
-    canSwitchOwnModel: true,
     canSwitchManagedModels: true,
-    canSuggestPrompt: false,
   },
   monitor: {
+    ...BASE_ROLE_CAPABILITIES,
     seesAllChannels: true,
     isAuxiliary: true,
-    canPostMessage: true,
-    canStageArtifact: false,
-    wakeableAfterFinish: false,
-    stoppedOnFinish: true,
-    canBeKilled: true,
-    canSetTitle: false,
-    requiresBoardToolUnlock: false,
-    coalescesWakes: false,
-    canSwitchOwnModel: true,
-    canSwitchManagedModels: false,
-    canSuggestPrompt: false,
   },
   narrator: {
+    ...BASE_ROLE_CAPABILITIES,
     seesAllChannels: true,
     isAuxiliary: true,
     canPostMessage: false,
-    canStageArtifact: false,
     wakeableAfterFinish: true,
     stoppedOnFinish: false,
-    canBeKilled: true,
-    canSetTitle: false,
-    requiresBoardToolUnlock: false,
-    coalescesWakes: false,
-    canSwitchOwnModel: true,
-    canSwitchManagedModels: false,
-    canSuggestPrompt: false,
   },
 }
 
@@ -108,42 +94,26 @@ const VERIFIER_ROLE_CAPABILITIES: RoleCapabilities = {
   canSwitchManagedModels: false,
 }
 
+const BASE_PUBLIC_CAPABILITIES: PublicRoleCapabilities = {
+  countsAsTaskWorker: false,
+  canAddHelpers: false,
+  canVerifyTask: false,
+  canOwnTask: false,
+  readOnlyWorkspace: true,
+}
+
 export const PUBLIC_ROLE_CAPABILITIES: Readonly<Record<SwarmPublicRole, PublicRoleCapabilities>> = {
-  coordinator: {
-    countsAsTaskWorker: false,
-    canAddHelpers: true,
-    canVerifyTask: false,
-    canOwnTask: false,
-    readOnlyWorkspace: false,
-  },
+  coordinator: { ...BASE_PUBLIC_CAPABILITIES, canAddHelpers: true, readOnlyWorkspace: false },
   worker: {
+    ...BASE_PUBLIC_CAPABILITIES,
     countsAsTaskWorker: true,
     canAddHelpers: true,
-    canVerifyTask: false,
     canOwnTask: true,
     readOnlyWorkspace: false,
   },
-  verifier: {
-    countsAsTaskWorker: false,
-    canAddHelpers: false,
-    canVerifyTask: true,
-    canOwnTask: false,
-    readOnlyWorkspace: true,
-  },
-  monitor: {
-    countsAsTaskWorker: false,
-    canAddHelpers: false,
-    canVerifyTask: false,
-    canOwnTask: false,
-    readOnlyWorkspace: true,
-  },
-  narrator: {
-    countsAsTaskWorker: false,
-    canAddHelpers: false,
-    canVerifyTask: false,
-    canOwnTask: false,
-    readOnlyWorkspace: true,
-  },
+  verifier: { ...BASE_PUBLIC_CAPABILITIES, canVerifyTask: true },
+  monitor: BASE_PUBLIC_CAPABILITIES,
+  narrator: BASE_PUBLIC_CAPABILITIES,
 }
 
 export function isSwarmMemberRole(raw: unknown): raw is SwarmMemberRole {

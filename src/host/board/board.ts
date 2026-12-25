@@ -1,8 +1,7 @@
 import { EventEmitter } from 'node:events'
 import { join, resolve } from 'node:path'
-import { canonicalizePath, pathBasename } from '@host/platform'
+import { pathBasename } from '@host/platform'
 import type * as S from '@shared'
-import * as fsStore from './fs-store.ts'
 import * as mount from './mount.ts'
 import type { MountedBoardParts } from './mount.ts'
 import * as posting from './posting.ts'
@@ -26,8 +25,8 @@ export class Board {
   readonly viewFile: string
   readonly stageFile: string
   readonly #emitter = new EventEmitter()
-  readonly #key: string
   readonly #p: MountedBoardParts
+  readonly #postCtx: PostExecutionDeps
   #ro: boolean
   #closed = false
   #epoch = 0
@@ -42,7 +41,6 @@ export class Board {
     this.stageFile = join(this.dir, 'stage.json')
     const readOnly = options.readOnly === true
     this.#ro = readOnly
-    this.#key = canonicalizePath(this.dir)
     this.#p = mount.mountBoardParts({
       dir: this.dir,
       swarmId: this.swarmId,
@@ -53,7 +51,11 @@ export class Board {
       emitStage: (snapshot) => this.#emitter.emit('stage', snapshot),
     })
     this.workspaceRoot = this.#p.wsRoot
-    if (!readOnly) fsStore.registerMountedBoard(this.#key, this)
+    this.#postCtx = {
+      parts: this.#p,
+      readView: () => this.#readView(),
+      onPost: this.#emitPost,
+    }
   }
 
   get messages(): readonly S.BoardRecord[] {
@@ -129,7 +131,7 @@ export class Board {
   onPost(fn: (message: S.DecoratedBoardMessage) => void): () => void {
     return this.#on('post', fn)
   }
-  onWake(fn: PostExecutionDeps['onPost']) {
+  onWake(fn: (message: S.DecoratedBoardMessage, retry?: readonly string[]) => void) {
     return this.#on('wake', fn)
   }
   onChange(fn: () => void): () => void {
@@ -230,14 +232,11 @@ export class Board {
   hasFinishedPostSeq(seq: number): boolean {
     return posting.hasFinishedDoneSeq(this.#p.events, seq)
   }
-  #postDeps() {
-    return mount.buildPostExecutionDeps(this.swarmId, this.#p, this.#emitPost)
-  }
   lookupRequestId(input: T.LookupRequestInput) {
-    return posting.lookupDuplicatePost(this.#postDeps(), input)
+    return posting.lookupDuplicatePost(this.#postCtx, input)
   }
   flushPendingBroadcast(seq: number) {
-    posting.flushPendingPostBroadcast(this.#postDeps(), seq)
+    posting.flushPendingPostBroadcast(this.#postCtx, seq)
   }
   refreshAcceptance(ids?: ReadonlySet<string>) {
     if (!this.#ro) this.assertWritable()
@@ -271,7 +270,7 @@ export class Board {
     this.#p.receipts.appendWarnings(seq, warnings)
   }
   append(input: T.AppendPostInput) {
-    return mount.appendBoardPostWithParts(this.swarmId, this.#p, input, this.#emitPost)
+    return posting.executeAppendPost(this.#postCtx, input)
   }
   postSystem(text: string, channel = 'main') {
     return this.append({ agent: 'system', text, channel, system: true })
@@ -374,7 +373,6 @@ export class Board {
   close(): void {
     this.#closed = true
     this.#epoch += 1
-    fsStore.releaseMountedBoard(this.#key, this)
     this.#p.lease?.release()
     this.#emitter.emit('close')
     this.#emitter.removeAllListeners()

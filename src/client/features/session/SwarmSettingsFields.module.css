@@ -84,7 +84,9 @@
   border-color: var(--swarm-error);
 }
 
-.input:disabled {
+.input:disabled,
+.switch:disabled,
+.segment[data-disabled='true'] {
   opacity: 0.55;
   cursor: not-allowed;
 }
@@ -126,11 +128,6 @@
   text-align: center;
 }
 
-.switch:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-
 .segmentedGroup {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -161,11 +158,6 @@
   background: var(--swarm-accent-bg);
   color: var(--swarm-accent);
   font-weight: 600;
-}
-
-.segment[data-disabled='true'] {
-  opacity: 0.55;
-  cursor: not-allowed;
 }
 
 .segment:focus-within {

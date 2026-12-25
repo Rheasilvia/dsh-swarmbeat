@@ -19,23 +19,15 @@ export interface BoardDiagnostic {
 }
 
 const DEFAULT_HINTS: Readonly<Record<BoardDiagnosticCode, string>> = {
-  corrupt_json:
-    'Restore a valid backup copy of this board directory before reopening it for writes.',
-  invalid_schema:
-    'Inspect and repair the file structure from a backup copy before reopening this board.',
-  missing_required_file:
-    'Restore the missing board metadata file from a consistent backup before mutating this board.',
-  unreadable_file: 'Check directory permissions and disk health before retrying.',
-  corrupt_extension:
-    'Restore the version-2 runtime extension metadata before resuming affected members.',
-  board_locked:
-    'Close the other active writable instance holding this board, or open it read-only.',
-  incomplete_history:
-    'Earlier board log records contain corrupt or out-of-order entries; inspect the preserved log before relying on historical routing.',
-  channel_history_uncertain:
-    'Channel control history may be incomplete due to corrupt log entries; channel routing and mutations are conservatively paused.',
-  request_conflict:
-    'This request_id was already committed with different content; retry with a new request_id.',
+  corrupt_json: 'Restore board backup before writing.',
+  invalid_schema: 'Repair board file structure from backup.',
+  missing_required_file: 'Restore missing metadata file from backup.',
+  unreadable_file: 'Check directory permissions and disk health.',
+  corrupt_extension: 'Restore v2 runtime metadata before resuming.',
+  board_locked: 'Close other writer or open read-only.',
+  incomplete_history: 'Board log has corrupt or out-of-order entries.',
+  channel_history_uncertain: 'Channel history uncertain; channel writes paused.',
+  request_conflict: 'request_id already used with different content.',
 }
 
 export function buildBoardDiagnostic(

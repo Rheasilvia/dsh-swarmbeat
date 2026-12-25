@@ -1,40 +1,37 @@
 import {
   isMemberWakeBlocked,
-  matchGroupMembers,
   parseMentions,
   type BoardPostRecord,
   type BoardRecord,
   type DecoratedBoardMessage,
-  type SwarmMemberRecord,
 } from '@shared'
+import type { ChannelRegistry } from './channels.ts'
 import { BoardStorageError } from './diagnostics.ts'
 import type { BoardEventsLog } from './events-log.ts'
 import { computePostIntentHash, validateRequestId, type RequestIdIndex } from './idempotency.ts'
 import type { BoardLog } from './log.ts'
 import type { BoardRateLimiter } from './rate-limiter.ts'
 import type { BoardReceiptStore } from './receipts.ts'
+import type { BoardRoster } from './roster.ts'
 import * as queries from './queries.ts'
+import { collectAddressedMembers } from './search.ts'
 import type { BoardTaskStore } from './tasks.ts'
-import type {
-  AppendPostInput,
-  AppendPostResult,
-  BoardReadView,
-  InternalChannelState,
-  MutableMemberRecord,
-} from './types.ts'
+import type { AppendPostInput, AppendPostResult, BoardReadView } from './types.ts'
 import { addressText, prepareBoardPost } from './validation.ts'
 
-export interface PostExecutionDeps {
+export interface PostExecutionParts {
   readonly log: BoardLog
-  readonly requestIds: RequestIdIndex
+  readonly reqs: RequestIdIndex
   readonly receipts: BoardReceiptStore
-  readonly rateLimiter: BoardRateLimiter
-  readonly membersMap: ReadonlyMap<string, MutableMemberRecord>
-  readonly channelsMap: ReadonlyMap<string, InternalChannelState>
+  readonly lim: BoardRateLimiter
+  readonly roster: BoardRoster
+  readonly ch: ChannelRegistry
   readonly tasks?: BoardTaskStore
   readonly events: BoardEventsLog
-  readonly homeChannelOf: (member: SwarmMemberRecord) => string
-  readonly isFinished: () => boolean
+}
+
+export interface PostExecutionDeps {
+  readonly parts: PostExecutionParts
   readonly readView: () => BoardReadView
   readonly onPost: (message: DecoratedBoardMessage, retry?: readonly string[]) => void
 }
@@ -64,18 +61,19 @@ export function flushPendingPostBroadcast(
   seq: number,
   decorated?: DecoratedBoardMessage,
 ): void {
-  const roundStartSeq = findCurrentRoundStartSeq(deps.log.records, deps.events)
-  if (deps.isFinished() || seq < roundStartSeq) return
-  const rec = deps.log.posts().find((p) => p.seq === seq)
-  if (rec === undefined || !deps.events.isPublished(rec)) return
+  const { log, events, roster, receipts } = deps.parts
+  const roundStartSeq = findCurrentRoundStartSeq(log.records, events)
+  if (roster.finished || seq < roundStartSeq) return
+  const rec = log.posts().find((p) => p.seq === seq)
+  if (rec === undefined || !events.isPublished(rec)) return
   const msg = decorated ?? queries.decorateBoardMessage(deps.readView(), rec)
-  if (!deps.receipts.isPendingBroadcast(rec)) {
-    const retry = deps.receipts.pendingWakes(seq)
+  if (!receipts.isPendingBroadcast(rec)) {
+    const retry = receipts.pendingWakes(seq)
     if (retry.length) deps.onPost(msg, retry)
     return
   }
-  if (!deps.receipts.hasTargetsFor(seq)) initTargets(deps, roundStartSeq, rec, msg, [])
-  deps.receipts.dispatch(rec, roundStartSeq, () => deps.onPost(msg))
+  if (!receipts.hasTargetsFor(seq)) initTargets(deps.parts, roundStartSeq, rec, msg, [])
+  receipts.dispatch(rec, roundStartSeq, () => deps.onPost(msg))
 }
 
 export function lookupDuplicatePost(
@@ -92,12 +90,13 @@ export function lookupDuplicatePost(
     readonly deferBroadcast?: boolean
   },
 ): AppendPostResult | null {
-  deps.log.syncCommittedFloor()
+  const { log, reqs, events, receipts } = deps.parts
+  log.syncCommittedFloor()
   const fp = resolveRequestFingerprint(input)
   if (fp === null) return null
-  const existing = deps.requestIds.lookup(input.agent, fp.requestId, fp.requestHash)
+  const existing = reqs.lookup(input.agent, fp.requestId, fp.requestHash)
   if (existing === null) return null
-  if (!deps.events.isPublished(existing.record) && input.deferBroadcast !== true) {
+  if (!events.isPublished(existing.record) && input.deferBroadcast !== true) {
     throw new Error('assignment brief not committed; retry via swarm task assign')
   }
   const decorated = queries.decorateBoardMessage(deps.readView(), existing.record)
@@ -107,7 +106,7 @@ export function lookupDuplicatePost(
   return {
     seq: existing.seq,
     message: decorated,
-    warnings: deps.receipts.getWarnings(existing.seq),
+    warnings: receipts.getWarnings(existing.seq),
     duplicate: true,
   }
 }
@@ -140,15 +139,21 @@ export async function executeAppendPost(
   deps: PostExecutionDeps,
   input: AppendPostInput,
 ): Promise<AppendPostResult> {
-  return deps.log.runSerialized(() => {
+  const { log, reqs, receipts, lim, roster, ch, tasks, events } = deps.parts
+  return log.runSerialized(() => {
     const dup = lookupDuplicatePost(deps, input)
     if (dup !== null) return dup
     const fp = resolveRequestFingerprint(input)
-    if (!input.system && deps.isFinished()) {
+    if (!input.system && roster.finished) {
       throw new Error('swarm is finished; reopen with /swarmit first')
     }
-    const prepared = prepareBoardPost(deps.membersMap, deps.channelsMap, deps.homeChannelOf, input)
-    if (!input.system && deps.log.diagnostics().channelHistoryUncertain) {
+    const prepared = prepareBoardPost(
+      roster.membersMap,
+      ch.channelsMap,
+      (m) => ch.homeChannelOf(m),
+      input,
+    )
+    if (!input.system && log.diagnostics().channelHistoryUncertain) {
       const failUncertain = (msg: string): never => {
         throw new BoardStorageError('channel_history_uncertain', 'board', msg)
       }
@@ -162,20 +167,20 @@ export async function executeAppendPost(
       }
       if (
         parseMentions(addressText(input), {
-          roster: [...deps.membersMap.keys()],
-          channels: deps.channelsMap.keys(),
+          roster: [...roster.membersMap.keys()],
+          channels: ch.channelsMap.keys(),
           acceptUnknownChannels: true,
         }).channels.length > 0
       ) {
         failUncertain('channel history uncertain; @#channel blocked')
       }
     }
-    const links = resolvePostLinks(deps.tasks, input)
-    const limitDecision = deps.rateLimiter.allow()
+    const links = resolvePostLinks(tasks, input)
+    const limitDecision = lim.allow()
     if (!limitDecision.allowed) throw limitDecision.error
     input.beforeCommit?.()
-    const roundStartSeq = findCurrentRoundStartSeq(deps.log.records, deps.events)
-    const record = deps.log.appendPost(
+    const roundStartSeq = findCurrentRoundStartSeq(log.records, events)
+    const record = log.appendPost(
       {
         agent: prepared.agent,
         text: prepared.text,
@@ -188,12 +193,12 @@ export async function executeAppendPost(
       },
       (durableRecord) => {
         if (fp !== null) {
-          deps.requestIds.record(durableRecord.agent, fp.requestId, fp.requestHash, durableRecord)
+          reqs.record(durableRecord.agent, fp.requestId, fp.requestHash, durableRecord)
         }
-        deps.receipts.markPendingBroadcast(durableRecord.seq, roundStartSeq)
+        receipts.markPendingBroadcast(durableRecord.seq, roundStartSeq)
         if (input.assign_ver === undefined) {
           initTargets(
-            deps,
+            deps.parts,
             roundStartSeq,
             durableRecord,
             queries.decorateBoardMessage(deps.readView(), durableRecord),
@@ -205,7 +210,7 @@ export async function executeAppendPost(
     input.onCommitted?.(record)
     const decorated = queries.decorateBoardMessage(deps.readView(), record)
     if (input.deferBroadcast !== true) {
-      deps.receipts.dispatch(record, roundStartSeq, () => deps.onPost(decorated))
+      receipts.dispatch(record, roundStartSeq, () => deps.onPost(decorated))
     }
     return { seq: record.seq, message: decorated, warnings: prepared.warnings }
   })
@@ -240,36 +245,23 @@ export function resolveRequestFingerprint(input: {
 }
 
 function initTargets(
-  { receipts, membersMap, channelsMap, isFinished }: PostExecutionDeps,
+  { receipts, roster, ch }: PostExecutionParts,
   roundStartSeq: number,
   record: BoardPostRecord,
   decorated: DecoratedBoardMessage,
   warnings: readonly string[],
 ): void {
-  const boardFinished = isFinished()
+  const { membersMap, finished: boardFinished } = roster
+  const { channelsMap } = ch
   const parsed = parseMentions(addressText(record), {
     roster: [...membersMap.keys()],
     channels: channelsMap.keys(),
     acceptUnknownChannels: true,
   })
-  const resolved = new Set<string>()
-  for (const token of decorated.mentions) {
-    const lower = token.toLowerCase()
-    if (membersMap.has(lower)) {
-      resolved.add(lower)
-    } else {
-      for (const matched of matchGroupMembers(lower, membersMap.keys())) {
-        resolved.add(matched.toLowerCase())
-      }
-    }
-  }
-  for (const via of decorated.via_channel ?? []) resolved.add(via.toLowerCase())
-  if (decorated.all === true) {
-    for (const m of membersMap.values()) {
-      if (!m.killed && m.retired !== true && m.name !== record.agent) resolved.add(m.name)
-    }
-  }
-  resolved.delete(record.agent.toLowerCase())
+  const resolved = collectAddressedMembers(membersMap, decorated, {
+    excludeRetired: true,
+    excludeAuthor: true,
+  })
   receipts.recordTargets({
     seq: record.seq,
     agent: record.agent,
@@ -288,30 +280,25 @@ function initTargets(
   for (const name of resolved) {
     const target = membersMap.get(name)
     if (target === undefined) continue
-    if (isMemberWakeBlocked(target, boardFinished)) {
-      const reason = target.killed
-        ? 'killed'
-        : target.retired
-          ? 'retired'
-          : target.manual_pause
-            ? 'manual_pause'
-            : 'finished'
-      receipts.recordOutcome({
-        seq: record.seq,
-        recipient: name,
-        status: 'suppressed',
-        reason,
-        roundStartSeq,
-      })
-    } else {
-      const path = target.wake_mode === 'working' ? 'in_turn' : 'wake'
-      receipts.recordOutcome({
-        seq: record.seq,
-        recipient: name,
-        status: 'queued',
-        path,
-        roundStartSeq,
-      })
-    }
+    receipts.recordOutcome({
+      seq: record.seq,
+      recipient: name,
+      roundStartSeq,
+      ...(isMemberWakeBlocked(target, boardFinished)
+        ? {
+            status: 'suppressed' as const,
+            reason: target.killed
+              ? 'killed'
+              : target.retired
+                ? 'retired'
+                : target.manual_pause
+                  ? 'manual_pause'
+                  : 'finished',
+          }
+        : {
+            status: 'queued' as const,
+            path: target.wake_mode === 'working' ? ('in_turn' as const) : ('wake' as const),
+          }),
+    })
   }
 }

@@ -14,29 +14,19 @@ const STAMP_FILES = [
 interface ColdBoardCacheEntry {
   readonly swarmId: string
   readonly fallbackWorkspaceRoot: string
-  readonly stamp: readonly string[]
+  readonly stamp: string
   readonly board: Board
 }
 
-function statSignature(filePath: string): string {
-  try {
-    const st = statSync(filePath)
-    return `${String(st.mtimeMs)}:${String(st.size)}`
-  } catch {
-    return 'missing'
-  }
-}
-
-function readBoardFileStamp(dir: string): readonly string[] {
-  return STAMP_FILES.map((fileName) => statSignature(join(dir, fileName)))
-}
-
-function stampsEqual(left: readonly string[], right: readonly string[]): boolean {
-  if (left.length !== right.length) return false
-  for (let idx = 0; idx < left.length; idx += 1) {
-    if (left[idx] !== right[idx]) return false
-  }
-  return true
+function readBoardFileStamp(dir: string): string {
+  return STAMP_FILES.map((fileName) => {
+    try {
+      const st = statSync(join(dir, fileName))
+      return `${String(st.mtimeMs)}:${String(st.size)}`
+    } catch {
+      return 'm'
+    }
+  }).join('|')
 }
 
 export class ColdBoardCache {
@@ -59,7 +49,7 @@ export class ColdBoardCache {
       if (
         existing.swarmId === input.swarmId &&
         existing.fallbackWorkspaceRoot === fallbackKey &&
-        stampsEqual(existing.stamp, stamp)
+        existing.stamp === stamp
       ) {
         existing.board.refreshAcceptance()
         this.entries.delete(input.dir)

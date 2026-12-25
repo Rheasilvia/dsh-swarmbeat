@@ -237,20 +237,24 @@ export async function spawnWorkerMember(input: SpawnWorkerInput): Promise<AddedM
     }
     const workspace = allocatedWorkspaces[0]!
     const extraWorkspaces = allocatedWorkspaces.length > 1 ? allocatedWorkspaces : undefined
-    const assembled = input.assembleMemberPrompt({
-      role,
-      ...(input.duty !== undefined ? { duty: input.duty } : {}),
-      ...(input.publicRole !== undefined ? { publicRole: input.publicRole } : {}),
+    const commonMeta = {
       name: request.name,
+      role,
       workspace,
+      ...(input.duty !== undefined ? { duty: input.duty } : {}),
+    }
+    const promptMeta = {
+      ...commonMeta,
+      ...(input.publicRole !== undefined ? { publicRole: input.publicRole } : {}),
+    }
+    const assembled = input.assembleMemberPrompt({
+      ...promptMeta,
       channels: plan.effectiveChannels,
       homeChannel: plan.homeChannel,
     })
     const pendingInput: AddMemberInput = {
       ...plan.references,
-      name: request.name,
-      role,
-      ...(input.duty !== undefined ? { duty: input.duty } : {}),
+      ...commonMeta,
       ...(input.publicRole !== undefined ? { public_role: input.publicRole } : {}),
       conversation_id: null,
       model: plan.selection.model,
@@ -263,7 +267,6 @@ export async function spawnWorkerMember(input: SpawnWorkerInput): Promise<AddedM
       last_read_seq: board.head,
       channels: [],
       added_by: adder.name,
-      workspace,
       ...(extraWorkspaces !== undefined ? { workspaces: extraWorkspaces } : {}),
       fork_of: plan.forkSource !== null ? plan.forkSource.name : null,
       boardToolsUnlocked: true,
@@ -276,11 +279,7 @@ export async function spawnWorkerMember(input: SpawnWorkerInput): Promise<AddedM
       requireDispatchTarget(board, isClosed, request.name)
       return (briefPost ??= (async () => {
         for (const ch of plan.effectiveChannels) {
-          await board.subscribe({
-            name: request.name,
-            channel: ch,
-            by: adder.name,
-          })
+          await board.subscribe({ name: request.name, channel: ch, by: adder.name })
         }
         const entry = await board.append({
           agent: adder.name,
@@ -297,10 +296,7 @@ export async function spawnWorkerMember(input: SpawnWorkerInput): Promise<AddedM
 
     const forkFrom = buildForkSourceSpec(board, plan, request.name, workspace, allocatedWorkspaces)
     binding = await adapter.createMember({
-      name: request.name,
-      role,
-      ...(input.duty !== undefined ? { duty: input.duty } : {}),
-      ...(input.publicRole !== undefined ? { publicRole: input.publicRole } : {}),
+      ...promptMeta,
       selection: plan.selection,
       brief: request.brief,
       beforeActivate: async () =>
@@ -316,7 +312,6 @@ export async function spawnWorkerMember(input: SpawnWorkerInput): Promise<AddedM
       systemPrompt: assembled.fullText,
       promptSections: assembled.sections,
       ...(assembled.overviewFile !== undefined ? { overviewFile: assembled.overviewFile } : {}),
-      workspace,
       ...(extraWorkspaces !== undefined ? { workspaces: extraWorkspaces } : {}),
       addedBy: adder.name,
       forkFrom,

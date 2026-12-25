@@ -46,21 +46,13 @@ export function disposeOptionalHandle(handle: unknown): void {
   }
 }
 
-function isOpenResourceFn(value: unknown): value is (address: string) => void {
-  return typeof value === 'function'
-}
-
-function isSessionList(value: unknown): value is SessionList {
-  return (
-    isRecord(value) &&
-    typeof value['getSnapshot'] === 'function' &&
-    typeof value['subscribe'] === 'function'
-  )
-}
-
 export function readSessionList(service: unknown): SessionList | undefined {
-  if (!isRecord(service)) return undefined
-  return isSessionList(service['list']) ? service['list'] : undefined
+  const list = isRecord(service) ? service['list'] : undefined
+  return isRecord(list) &&
+    typeof list['getSnapshot'] === 'function' &&
+    typeof list['subscribe'] === 'function'
+    ? (list as unknown as SessionList)
+    : undefined
 }
 
 export function readSessionRefreshProjections(
@@ -94,32 +86,18 @@ function readSessionProjectionFields(
   const projEntry = isRecord(listSnapshot)
     ? readOwnRecordEntry(listSnapshot['projectionsBySession'], sessionId)
     : undefined
-  const projState =
-    projEntry !== undefined && typeof projEntry['state'] === 'string'
-      ? projEntry['state']
-      : undefined
-  const projValues =
-    projEntry !== undefined && isRecord(projEntry['values']) ? projEntry['values'] : undefined
-  const projUsage =
-    projValues !== undefined ? parseTokenUsageBuckets(projValues['tokenUsage']) : undefined
-
   const summaryEntry = isRecord(listSnapshot)
     ? readOwnRecordEntry(listSnapshot['byId'], sessionId)
     : undefined
-  const formatStatus =
-    summaryEntry !== undefined && typeof summaryEntry['formatStatus'] === 'string'
-      ? summaryEntry['formatStatus']
-      : undefined
-  const summaryProjValues =
-    summaryEntry !== undefined && isRecord(summaryEntry['projectionValues'])
-      ? summaryEntry['projectionValues']
-      : undefined
-  const cachedUsage =
-    summaryProjValues !== undefined
-      ? parseTokenUsageBuckets(summaryProjValues['tokenUsage'])
-      : undefined
-
-  return { projState, projUsage, formatStatus, cachedUsage }
+  const readUsage = (rec: Record<string, unknown> | undefined, field: string) =>
+    rec && isRecord(rec[field]) ? parseTokenUsageBuckets(rec[field]['tokenUsage']) : undefined
+  return {
+    projState: typeof projEntry?.['state'] === 'string' ? projEntry['state'] : undefined,
+    projUsage: readUsage(projEntry, 'values'),
+    formatStatus:
+      typeof summaryEntry?.['formatStatus'] === 'string' ? summaryEntry['formatStatus'] : undefined,
+    cachedUsage: readUsage(summaryEntry, 'projectionValues'),
+  }
 }
 
 export function readSessionTokenUsageEntry(
@@ -199,12 +177,12 @@ export function readSidebarTabView(tab: unknown): SidebarTabView | null {
   if (!isRecord(navigation) || !isRecord(actions)) return null
   const address = navigation['address']
   const openResource = actions['openResource']
-  if (typeof address !== 'string' || !isOpenResourceFn(openResource)) return null
+  if (typeof address !== 'string' || typeof openResource !== 'function') return null
   return {
     navigation: { address },
     actions: {
       openResource: (nextAddress: string) => {
-        openResource.call(actions, nextAddress)
+        ;(openResource as (a: string) => void).call(actions, nextAddress)
       },
     },
   }

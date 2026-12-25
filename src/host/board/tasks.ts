@@ -13,6 +13,7 @@ import type {
 import type { BoardEventsLog } from './events-log.ts'
 import { nowIso, readJsonStrict } from './fs-store.ts'
 import {
+  assertExpectedRevision,
   buildCreatedTaskRecord,
   buildGoalRecord,
   buildThreadRecord,
@@ -27,6 +28,7 @@ import {
   buildTaskVerdict,
   findDuplicateVerdict,
   findTasksInvalidatedByArtifact,
+  invalidateTaskRecord,
   type ArtifactMutationEvent,
   type TaskUpdateInput,
 } from './task-verdicts.ts'
@@ -217,11 +219,7 @@ export class BoardTaskStore {
   #reqTask(taskId: string, expectedRevision?: number): TaskRecord {
     const existing = this.getTask(taskId)
     if (existing === null) throw new Error(`task ${JSON.stringify(taskId)} not found`)
-    if (expectedRevision !== undefined && existing.revision !== expectedRevision) {
-      throw new Error(
-        `revision conflict on ${taskId}: expected ${String(expectedRevision)}, current ${String(existing.revision)}`,
-      )
-    }
+    assertExpectedRevision(taskId, existing.revision, expectedRevision)
     return existing
   }
 
@@ -309,14 +307,7 @@ export class BoardTaskStore {
     if (this.#opts.readOnly === true) return
     const existing = this.getTask(taskId)
     if (existing === null || existing.accepted_submission_id === null) return
-    const nextTask: TaskRecord = {
-      ...existing,
-      state: 'in_progress',
-      accepted_submission_id: null,
-      active_submission_id: null,
-      revision: existing.revision + 1,
-      updated_at: nowIso(),
-    }
+    const nextTask = invalidateTaskRecord(existing, nowIso())
     this.#commitTask(
       actor,
       'task_acceptance_invalidated',

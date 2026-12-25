@@ -267,7 +267,8 @@ export function usePipManipulation({
   const beginSession = useCallback(
     (
       event: ReactPointerEvent<HTMLDivElement>,
-      build: (bounds: PipContainerBounds | undefined, anchor: PipAnchorInset) => PointerSession,
+      mode: PointerSession['mode'],
+      start: PipDragStart | PipResizeStart,
     ): void => {
       if (event.button > 0) return
       const el = windowRef.current
@@ -275,29 +276,29 @@ export function usePipManipulation({
       capturePointer(event.currentTarget, event.pointerId)
       el.dataset['manipulating'] = 'true'
       const measured = measurePipHostLayout(el, containerWidth)
-      sessionRef.current = build(measured?.bounds ?? effectiveBounds, anchorInset)
+      sessionRef.current = {
+        mode,
+        pointerId: event.pointerId,
+        startClientX: event.clientX,
+        startClientY: event.clientY,
+        start,
+        bounds: measured?.bounds ?? effectiveBounds,
+        anchor: anchorInset,
+        latest: effectiveGeometry,
+      } as PointerSession
     },
-    [anchorInset, containerWidth, effectiveBounds],
+    [anchorInset, containerWidth, effectiveBounds, effectiveGeometry],
   )
 
   const beginDrag = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>): void => {
       if (event.target instanceof Element && event.target.closest('button') !== null) return
-      beginSession(event, (bounds, anchor) => ({
-        mode: 'drag',
-        pointerId: event.pointerId,
-        startClientX: event.clientX,
-        startClientY: event.clientY,
-        start: {
-          width: effectiveGeometry.width,
-          height: effectiveGeometry.height,
-          originX: effectiveGeometry.offsetX,
-          originY: effectiveGeometry.offsetY,
-        },
-        bounds,
-        anchor,
-        latest: effectiveGeometry,
-      }))
+      beginSession(event, 'drag', {
+        width: effectiveGeometry.width,
+        height: effectiveGeometry.height,
+        originX: effectiveGeometry.offsetX,
+        originY: effectiveGeometry.offsetY,
+      })
     },
     [beginSession, effectiveGeometry],
   )
@@ -305,22 +306,13 @@ export function usePipManipulation({
   const beginResize = useCallback(
     (dir: 'bl' | 'br', event: ReactPointerEvent<HTMLDivElement>): void => {
       event.stopPropagation()
-      beginSession(event, (bounds, anchor) => ({
-        mode: 'resize',
-        pointerId: event.pointerId,
-        startClientX: event.clientX,
-        startClientY: event.clientY,
-        start: {
-          dir,
-          startWidth: effectiveGeometry.width,
-          startHeight: effectiveGeometry.height,
-          startOffsetX: effectiveGeometry.offsetX,
-          startOffsetY: effectiveGeometry.offsetY,
-        },
-        bounds,
-        anchor,
-        latest: effectiveGeometry,
-      }))
+      beginSession(event, 'resize', {
+        dir,
+        startWidth: effectiveGeometry.width,
+        startHeight: effectiveGeometry.height,
+        startOffsetX: effectiveGeometry.offsetX,
+        startOffsetY: effectiveGeometry.offsetY,
+      })
     },
     [beginSession, effectiveGeometry],
   )

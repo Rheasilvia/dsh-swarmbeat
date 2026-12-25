@@ -2,13 +2,18 @@ import { join } from 'node:path'
 import { Board } from '@host/board'
 import {
   parseSwarmOverviewView,
+  SWARM_PLUGIN_CONFIG_DEFAULTS,
   type SwarmMemberRecord,
   type SwarmOverviewView,
   type SwarmPromptVariant,
   type SwarmToolName,
   type SwarmWorkspaceMode,
 } from '@shared'
-import { normalizePromptVariant, type PromptCapabilities } from '@shared/prompts'
+import {
+  DEFAULT_PROMPT_CAPABILITIES,
+  normalizePromptVariant,
+  type PromptCapabilities,
+} from '@shared/prompts'
 import {
   resolveWakeReason,
   WakeEngine,
@@ -27,10 +32,6 @@ import type {
 import { dispatchToolCommand, type CommandContext } from './commands.ts'
 import {
   buildMemberPromptAssembly,
-  buildOrchestratorBoardOptions,
-  buildOrchestratorPromptCapabilities,
-  createDefaultWakeLogger,
-  resolveOrchestratorLiveConfig,
   type EnsureCoordinatorOptions,
   type SwarmOrchestratorOptions,
 } from './options.ts'
@@ -67,7 +68,8 @@ export class SwarmOrchestrator {
 
   readonly #ctrl: MemberControl
   readonly #retire = new MemberRetireCoordinator()
-  readonly #liveCfg: ReturnType<typeof resolveOrchestratorLiveConfig>
+  readonly #getDefaultWs: () => SwarmWorkspaceMode
+  readonly #getMaxWorkers: () => number
   readonly #openCmd: string
   readonly #logger: WakeLogger
   readonly #timers: MonitorTimerRegistry
@@ -75,27 +77,39 @@ export class SwarmOrchestrator {
   readonly #stage: StageDiscoveryCoordinator
   readonly #life: SwarmLifecycle
   readonly #spawner: WorkerSpawner
-  readonly #turns = new TurnStateTracker()
+  readonly #turns: TurnStateTracker
   readonly #cmdCtx: CommandContext
   #closed = false
 
   constructor(options: SwarmOrchestratorOptions) {
     this.dir = options.dir
     this.workspaceRoot = options.workspaceRoot ?? process.cwd()
-    this.#liveCfg = resolveOrchestratorLiveConfig(options)
+    const defWs = options.defaultWorkspaceMode ?? SWARM_PLUGIN_CONFIG_DEFAULTS.defaultWorkspaceMode
+    const defMax = options.maxLiveWorkers ?? SWARM_PLUGIN_CONFIG_DEFAULTS.maxLiveWorkers
+    this.#getDefaultWs = options.getDefaultWorkspaceMode ?? (() => defWs)
+    this.#getMaxWorkers = options.getMaxLiveWorkers ?? (() => defMax)
     this.monitorIntervalMs = options.monitorIntervalMs ?? 30_000
     this.adapter = options.adapter
-    this.#logger = options.logger ?? createDefaultWakeLogger()
-    this.board = new Board(buildOrchestratorBoardOptions(options, this.workspaceRoot))
+    const writeErr = (message: string) => process.stderr.write(`${message}\n`)
+    this.#logger = options.logger ?? { warn: writeErr, error: writeErr }
+    this.board = new Board({
+      dir: options.dir,
+      workspaceRoot: this.workspaceRoot,
+      ...(options.swarmId !== undefined ? { swarmId: options.swarmId } : {}),
+      ...(options.liveMemberStates !== undefined
+        ? { liveMemberStates: options.liveMemberStates }
+        : {}),
+    })
     this.swarmId = this.board.swarmId
     this.#openCmd = options.openBoardCommand ?? `agy-swarm board --swarm ${this.swarmId}`
     this.channelsEnabled = options.channels ?? options.promptCapabilities?.channels ?? true
     this.variant = normalizePromptVariant(options.variant)
-    this.promptCapabilities = buildOrchestratorPromptCapabilities(
-      options,
-      this.channelsEnabled,
-      this.#openCmd,
-    )
+    this.promptCapabilities = {
+      ...DEFAULT_PROMPT_CAPABILITIES,
+      ...options.promptCapabilities,
+      channels: this.channelsEnabled,
+      openBoard: options.promptCapabilities?.openBoard ?? this.#openCmd.trim().length > 0,
+    }
     this.workspaces = new WorkspaceManager({ root: this.workspaceRoot, baseDir: this.board.dir })
     this.wake = new WakeEngine({
       board: this.board,
@@ -108,8 +122,9 @@ export class SwarmOrchestrator {
       tracksHandoffAdmission: this.adapter.tracksHandoffAdmission === true,
       onWake: (m, d) => this.#forwardWake(m, d),
     })
-    const isClosed = () => this.isClosed()
+    const isClosed = () => this.#closed
     const emit = () => this.#emitStateChanged()
+    this.#turns = new TurnStateTracker(this.board, this.wake, isClosed)
     this.#timers = new MonitorTimerRegistry({
       board: this.board,
       adapter: this.adapter,
@@ -170,7 +185,7 @@ export class SwarmOrchestrator {
       isClosingOrFinished: () => this.#life.isClosingOrFinished(),
       startMonitorTimer: () => this.#stall.syncRuntimeState(),
       onMemberWorkspaceReady: (n) => this.#stage.onMemberSpawned(n),
-      onMemberSpawnFailed: (n) => this.#stopStageMember(n),
+      onMemberSpawnFailed: (n) => this.#stage.onMemberKilled(n),
       assembleMemberPrompt: (t) => this.assembleMemberPrompt(t),
     })
     this.#ctrl = new MemberControl(
@@ -192,21 +207,21 @@ export class SwarmOrchestrator {
       spawner: this.#spawner,
       turnState: this.#turns,
       channelsEnabled: this.channelsEnabled,
-      openBoard: () => this.openBoard(),
+      openBoard: () => this.#openCmd,
       stopMonitorTimer: (n) => {
         this.#timers.stop(n)
         this.#stall.syncRuntimeState()
-        this.#stopStageMember(n)
+        this.#stage.onMemberKilled(n)
       },
       emitStateChanged: emit,
     }
   }
 
   get defaultWorkspaceMode(): SwarmWorkspaceMode {
-    return this.#liveCfg.getDefaultWorkspaceMode()
+    return this.#getDefaultWs()
   }
   get maxLiveWorkers(): number {
-    return this.#liveCfg.getMaxLiveWorkers()
+    return this.#getMaxWorkers()
   }
   get artifactDir(): string {
     return join(this.board.dir, 'artifacts')
@@ -260,11 +275,7 @@ export class SwarmOrchestrator {
   }
 
   onPreStep(memberName: string, context: PreStepContext): PreStepOutcome | null {
-    return this.#turns.handlePreStep(
-      { board: this.board, wake: this.wake, isClosed: () => this.isClosed() },
-      memberName,
-      context,
-    )
+    return this.#turns.handlePreStep(memberName, context)
   }
 
   acceptUserInput(id: string, text: string): void {
@@ -303,7 +314,7 @@ export class SwarmOrchestrator {
   }
 
   checkStop(memberName: string): StopCheckResult {
-    return this.#turns.checkStop({ board: this.board, wake: this.wake }, memberName)
+    return this.#turns.checkStop(memberName)
   }
 
   async settleAfterTurn(
@@ -311,13 +322,8 @@ export class SwarmOrchestrator {
     options: { readonly finished?: boolean; readonly bypassParkGuard?: boolean } = {},
   ): Promise<SettleTurnResult> {
     return this.#turns.settleTurn(
-      {
-        board: this.board,
-        wake: this.wake,
-        isClosed: () => this.isClosed(),
-        markFirstTurnUnlockPending: (n) => this.#life.markFirstTurnUnlockPending(n),
-        emitStateChanged: () => this.#emitStateChanged(),
-      },
+      (n) => this.#life.markFirstTurnUnlockPending(n),
+      () => this.#emitStateChanged(),
       memberName,
       options,
     )
@@ -345,13 +351,7 @@ export class SwarmOrchestrator {
     }
     const view = parseSwarmOverviewView(rawView)
     this.board.writeOverviewViewAtomic(view)
-    try {
-      this.#stage.reconcileOverview(view)
-    } catch (error: unknown) {
-      this.#logger.warn(
-        `stage overview reconciliation failed: ${error instanceof Error ? error.message : String(error)}`,
-      )
-    }
+    this.#stage.reconcileOverview(view)
     this.#emitStateChanged()
     return view
   }
@@ -363,16 +363,6 @@ export class SwarmOrchestrator {
     this.#turns.clearRecoveryNotices()
     this.wake.close()
     this.board.close()
-  }
-
-  #stopStageMember(name: string): void {
-    try {
-      this.#stage.onMemberKilled(name)
-    } catch (error: unknown) {
-      this.#logger.warn(
-        `stage watcher stop failed for ${name}: ${error instanceof Error ? error.message : String(error)}`,
-      )
-    }
   }
 
   async #forwardWake(memberBeforeWake: SwarmMemberRecord, delivery: WakeDelivery): Promise<void> {

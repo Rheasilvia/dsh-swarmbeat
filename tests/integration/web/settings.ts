@@ -319,14 +319,16 @@ export async function verifySettingsRuntime(
     const dlg1 = await openSettingsPopover(page)
     await dlg1.getByLabel('Executor model').selectOption(KEY_B)
     await dlg1.getByLabel('Executor effort').selectOption('low')
-    await dlg1.getByRole('button', { name: 'Save', exact: true }).click()
+    await dlg1.getByRole('button', { name: 'Save Executor', exact: true }).click()
+    await dlg1.getByText(/Saved\./).waitFor()
+    await dlg1.getByRole('button', { name: 'Cancel', exact: true }).click()
     await dlg1.waitFor({ state: 'hidden' })
 
     const patchAfterLow = readPatchText(dshHome)
-    assert(patchAfterLow.includes('executorProvider: ' + PROVIDER_ID), 'Missing executorProvider')
-    assert(patchAfterLow.includes('executorModel: ' + MODEL_B), 'Missing executorModel')
-    assert(patchAfterLow.includes('executorEffort: low'), 'Missing executorEffort low')
-    assert(await bar.isVisible(), 'Volatile save must not tear down running swarm')
+    assert(!patchAfterLow.includes('executorProvider'), 'Executor must not write cordis.patch.yml')
+    assert(!patchAfterLow.includes('executorModel'), 'Executor must not write cordis.patch.yml')
+    assert(!patchAfterLow.includes('executorEffort'), 'Executor must not write cordis.patch.yml')
+    assert(await bar.isVisible(), 'Executor save must not tear down running swarm')
 
     root1.call('swarm', {
       action: 'add',
@@ -366,10 +368,8 @@ export async function verifySettingsRuntime(
     root2.say('Root 2 delegated.')
     const r2Worker = await provider.next('set-r2')
     const r2Header = await readFirstNonInheritedRequestConfig(dshHome, r2Added.conversation_id)
-    assert.equal(r2Worker.model, MODEL_B)
-    assert.equal(r2Worker.effort, 'low')
-    assert.equal(r2Header.model, MODEL_B)
-    assert.equal(r2Header.reasoningEffort, 'low')
+    assert.equal(r2Worker.model, root1Model)
+    assert.equal(r2Header.model, root1Model)
     r2Worker.call('post_message', { text: '@coordinator [done] Root 2 worker done.' })
     ;(await provider.next('set-r2')).say('Root 2 worker done.')
     root2 = await nextRoot2()
@@ -385,9 +385,11 @@ export async function verifySettingsRuntime(
       animations: 'disabled',
       mask: [page.getByText(/token=|\/Users\/|\/tmp\/|\/home\//)],
     })
-    await dlg2.getByRole('button', { name: 'Save', exact: true }).click()
+    await dlg2.getByRole('button', { name: 'Save Executor', exact: true }).click()
+    await dlg2.getByText(/Saved\./).waitFor()
+    await dlg2.getByRole('button', { name: 'Cancel', exact: true }).click()
     await dlg2.waitFor({ state: 'hidden' })
-    assert(readPatchText(dshHome).includes('executorEffort: high'))
+    assert(!readPatchText(dshHome).includes('executorEffort'))
 
     root1.say('Ready to fork after one completed turn.')
     await view(page).text('Ready to fork after one completed turn.').waitFor()
@@ -527,9 +529,14 @@ export async function verifySettingsRuntime(
     await staleDlgA.waitFor({ state: 'hidden' })
 
     const patchAfterReset = readPatchText(dshHome)
-    assert(!patchAfterReset.includes('executorProvider'), 'executorProvider remained after Reset')
-    assert(!patchAfterReset.includes('executorModel'), 'executorModel remained after Reset')
-    assert(!patchAfterReset.includes('executorEffort'), 'executorEffort remained after Reset')
+    assert(!patchAfterReset.includes('maxLiveWorkers:'), 'maxLiveWorkers remained after Reset')
+
+    const followDlg = await openSettingsPopover(page)
+    await followDlg.getByLabel('Executor model').selectOption('')
+    await followDlg.getByRole('button', { name: 'Save Executor', exact: true }).click()
+    await followDlg.getByText(/Saved\./).waitFor()
+    await followDlg.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await followDlg.waitFor({ state: 'hidden' })
 
     root1.call('swarm', { action: 'add', name: 'set-reset', brief: briefs['set-reset'] })
     root1 = await nextRoot1()

@@ -7,7 +7,6 @@ import { errorMessage } from '@host/platform'
 import { isVerifierMember } from '@shared'
 import { SwarmAddCodedError, type CreatedMemberBinding, type CreateMemberSpec } from '@host/swarm'
 import {
-  createForkValidationCompat,
   flushLiveSession,
   lookupOptionalService,
   requireDshAgents,
@@ -33,7 +32,6 @@ export function createDshForkCompat(ctx: Context, rootAgent: Agent): ForkCompat 
     flushLiveSession: (agent) => flushLiveSession(ctx, agent),
     getSessionPersistence: () => lookupOptionalService(ctx, 'sessionPersistence'),
     getMessageProjections: () => lookupOptionalService(ctx, 'sessions')?.messageProjections,
-    validation: createForkValidationCompat(),
   }
 }
 
@@ -199,7 +197,7 @@ async function spawnSeededAgent(
           : {}),
         setup: (childCtx, child) => {
           setup(childCtx, child)
-          if (spec.forkFrom !== null) applyDshModelSelection(child, selection)
+          applyDshModelSelection(child, selection)
         },
       }),
     )

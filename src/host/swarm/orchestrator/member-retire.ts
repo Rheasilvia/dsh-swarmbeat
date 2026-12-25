@@ -63,54 +63,42 @@ function hasUnmergedCopyDiff(
 function hasDirtyOwnedWorkspace(member: SwarmMemberRecord, board: Board): string | null {
   const skipNames = new Set(['.git', 'node_modules', '.agy-swarm', basename(board.dir)])
   for (const ws of memberWorkspacesOf(member)) {
-    if (!ws.owned || ws.kind === 'inherit') continue
-    if (!existsSync(ws.path)) continue
+    if (!ws.owned || ws.kind === 'inherit' || !existsSync(ws.path)) continue
+    const dirtyMsg = (detail: string, action = 'hand off or merge') =>
+      `member @${member.name} has ${detail} in owned ${ws.kind} workspace (${ws.path}); ${action} before retiring`
     if (existsSync(join(ws.path, '.git'))) {
       const env = cleanGitEnv()
+      const gitOut = (...args: string[]) =>
+        execFileSync('git', args, {
+          cwd: ws.path,
+          env,
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'pipe'],
+        }).trim()
       try {
-        const status = execFileSync('git', ['status', '--porcelain'], {
-          cwd: ws.path,
-          env,
-          encoding: 'utf8',
-          stdio: ['ignore', 'pipe', 'pipe'],
-        }).trim()
-        if (status.length > 0) {
-          return `member @${member.name} has uncommitted or unmerged changes in owned ${ws.kind} workspace (${ws.path}); hand off or merge before retiring`
+        if (gitOut('status', '--porcelain').length > 0) {
+          return dirtyMsg('uncommitted or unmerged changes')
         }
-        const stash = execFileSync('git', ['stash', 'list'], {
-          cwd: ws.path,
-          env,
-          encoding: 'utf8',
-          stdio: ['ignore', 'pipe', 'pipe'],
-        }).trim()
-        if (stash.length > 0) {
-          return `member @${member.name} has stashed changes in owned ${ws.kind} workspace (${ws.path}); hand off or merge before retiring`
+        if (gitOut('stash', 'list').length > 0) {
+          return dirtyMsg('stashed changes')
         }
-        const wsHead = execFileSync('git', ['rev-parse', 'HEAD'], {
-          cwd: ws.path,
-          env,
-          encoding: 'utf8',
-          stdio: ['ignore', 'pipe', 'pipe'],
-        }).trim()
-        if (board.workspaceRoot.length > 0 && existsSync(join(board.workspaceRoot, '.git'))) {
-          const anc = spawnSync('git', ['merge-base', '--is-ancestor', wsHead, 'HEAD'], {
-            cwd: board.workspaceRoot,
-            env,
-            stdio: 'ignore',
-          })
-          if (anc.status !== 0) {
-            return `member @${member.name} has unmerged local commits in owned ${ws.kind} workspace (${ws.path}); merge or hand off before retiring`
-          }
-        } else {
-          const ahead = spawnSync('git', ['rev-list', '--count', '@{u}..HEAD'], {
-            cwd: ws.path,
-            env,
-            encoding: 'utf8',
-          })
-          if (ahead.status !== 0 || Number(ahead.stdout.trim()) > 0) {
-            return `member @${member.name} has unmerged local commits in owned ${ws.kind} workspace (${ws.path}); merge or hand off before retiring`
-          }
-        }
+        const wsHead = gitOut('rev-parse', 'HEAD')
+        const hasUnmerged =
+          board.workspaceRoot.length > 0 && existsSync(join(board.workspaceRoot, '.git'))
+            ? spawnSync('git', ['merge-base', '--is-ancestor', wsHead, 'HEAD'], {
+                cwd: board.workspaceRoot,
+                env,
+                stdio: 'ignore',
+              }).status !== 0
+            : (() => {
+                const ahead = spawnSync('git', ['rev-list', '--count', '@{u}..HEAD'], {
+                  cwd: ws.path,
+                  env,
+                  encoding: 'utf8',
+                })
+                return ahead.status !== 0 || Number(ahead.stdout.trim()) > 0
+              })()
+        if (hasUnmerged) return dirtyMsg('unmerged local commits', 'merge or hand off')
       } catch {
         return `cannot confirm owned workspace ${ws.path} for @${member.name} is clean before retiring`
       }
@@ -118,7 +106,7 @@ function hasDirtyOwnedWorkspace(member: SwarmMemberRecord, board: Board): string
       board.workspaceRoot.length > 0 &&
       hasUnmergedCopyDiff(ws.path, board.workspaceRoot, skipNames)
     ) {
-      return `member @${member.name} has uncommitted or unmerged changes in owned ${ws.kind} workspace (${ws.path}); hand off or merge before retiring`
+      return dirtyMsg('uncommitted or unmerged changes')
     }
   }
   return null

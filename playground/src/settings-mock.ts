@@ -1,7 +1,13 @@
-import type { SwarmCatalogModel } from '@shared'
+import type {
+  SwarmCatalogModel,
+  SwarmExecutorModelConfig,
+  SwarmSessionExecutorSnapshot,
+} from '@shared'
 import {
   assignSwarmSettingsField,
   DEFAULT_SWARM_SETTINGS_VALUES,
+  type SwarmExecutorSaveResult,
+  type SwarmSessionExecutorState,
   type SwarmSettingsCatalogState,
   type SwarmSettingsFormSnapshot,
   type SwarmSettingsMutationOp,
@@ -25,6 +31,7 @@ export interface MockSettingsFormState {
   readonly preset: PlaygroundSettingsPreset
   readonly snapshot: SwarmSettingsFormSnapshot
   readonly catalog: SwarmSettingsCatalogState
+  readonly executor: SwarmSessionExecutorState
 }
 
 const SAMPLE_CATALOG_MODELS: readonly SwarmCatalogModel[] = [
@@ -74,6 +81,23 @@ const READY_CATALOG: SwarmSettingsCatalogState = {
   error: false,
 }
 
+function readyExecutor(
+  choice: Partial<SwarmExecutorModelConfig> = {},
+  rev = 1,
+): SwarmSessionExecutorState {
+  return {
+    status: 'ready',
+    saving: false,
+    snapshot: {
+      provider: choice.provider ?? '',
+      model: choice.model ?? '',
+      effort: choice.effort ?? '',
+      createdAt: 1_700_000_000_000,
+      rev,
+    },
+  }
+}
+
 type MutableSwarmSettingsValues = {
   -readonly [K in keyof SwarmSettingsValues]: SwarmSettingsValues[K]
 }
@@ -94,9 +118,6 @@ function mergeUserOverrides(
     defaultWorkspaceMode: user.defaultWorkspaceMode ?? base.defaultWorkspaceMode,
     channels: user.channels ?? base.channels,
     variant: user.variant ?? base.variant,
-    executorProvider: user.executorProvider ?? base.executorProvider,
-    executorModel: user.executorModel ?? base.executorModel,
-    executorEffort: user.executorEffort ?? base.executorEffort,
   }
 }
 
@@ -109,6 +130,7 @@ export function createMockSettingsFormState(
       return {
         preset,
         catalog: READY_CATALOG,
+        executor: readyExecutor(),
         snapshot: {
           status: 'ready',
           value: base,
@@ -122,6 +144,7 @@ export function createMockSettingsFormState(
       return {
         preset,
         catalog: READY_CATALOG,
+        executor: readyExecutor(),
         snapshot: {
           status: 'ready',
           value: base,
@@ -135,6 +158,7 @@ export function createMockSettingsFormState(
       return {
         preset,
         catalog: READY_CATALOG,
+        executor: readyExecutor(),
         snapshot: {
           status: 'unavailable',
           value: undefined,
@@ -145,28 +169,20 @@ export function createMockSettingsFormState(
         },
       }
     case 'reset-to-base': {
-      const parentBase: SwarmSettingsValues = {
-        ...base,
-        executorProvider: 'prov-b',
-        executorModel: 'group/cli-pool',
-        executorEffort: 'medium',
-      }
       const user: Partial<SwarmSettingsValues> = {
         maxLiveWorkers: 12,
         defaultWorkspaceMode: 'share',
         channels: false,
         variant: 'sizing',
-        executorProvider: 'prov-a',
-        executorModel: 'shared/alpha',
-        executorEffort: 'high',
       }
       return {
         preset,
         catalog: READY_CATALOG,
+        executor: readyExecutor({ provider: 'prov-a', model: 'shared/alpha', effort: 'high' }, 1),
         snapshot: {
           status: 'ready',
-          value: mergeUserOverrides(parentBase, user),
-          base: parentBase,
+          value: mergeUserOverrides(base, user),
+          base,
           user,
           revision: 1,
           writable: true,
@@ -174,12 +190,11 @@ export function createMockSettingsFormState(
       }
     }
     case 'save-refusal': {
-      const user: Partial<SwarmSettingsValues> = {
-        maxLiveWorkers: 6,
-      }
+      const user: Partial<SwarmSettingsValues> = { maxLiveWorkers: 6 }
       return {
         preset,
         catalog: READY_CATALOG,
+        executor: readyExecutor(),
         snapshot: {
           status: 'ready',
           value: mergeUserOverrides(base, user),
@@ -208,20 +223,15 @@ export function createMockSettingsFormState(
           unavailableProviders: ['offline-provider'],
           error: false,
         },
+        executor: readyExecutor(
+          { provider: 'offline-provider', model: 'retired-model', effort: 'high' },
+          2,
+        ),
         snapshot: {
           status: 'ready',
-          value: {
-            ...base,
-            executorProvider: 'offline-provider',
-            executorModel: 'retired-model',
-            executorEffort: 'high',
-          },
+          value: base,
           base,
-          user: {
-            executorProvider: 'offline-provider',
-            executorModel: 'retired-model',
-            executorEffort: 'high',
-          },
+          user: undefined,
           revision: 2,
           writable: true,
         },
@@ -235,6 +245,7 @@ export function createMockSettingsFormState(
           unavailableProviders: [],
           error: false,
         },
+        executor: readyExecutor(),
         snapshot: {
           status: 'ready',
           value: base,
@@ -253,20 +264,12 @@ export function createMockSettingsFormState(
           unavailableProviders: [],
           error: true,
         },
+        executor: readyExecutor({ provider: 'prov-b', model: 'group/cli-pool', effort: 'high' }, 2),
         snapshot: {
           status: 'ready',
-          value: {
-            ...base,
-            executorProvider: 'prov-b',
-            executorModel: 'group/cli-pool',
-            executorEffort: 'high',
-          },
+          value: base,
           base,
-          user: {
-            executorProvider: 'prov-b',
-            executorModel: 'group/cli-pool',
-            executorEffort: 'high',
-          },
+          user: undefined,
           revision: 2,
           writable: true,
         },
@@ -287,9 +290,33 @@ function applyMutationOp(
 }
 
 export function reloadMockSettingsCatalog(state: MockSettingsFormState): MockSettingsFormState {
+  return { ...state, catalog: READY_CATALOG }
+}
+
+export function applyMockExecutorSave(
+  state: MockSettingsFormState,
+  choice: SwarmExecutorModelConfig,
+  expected: Pick<SwarmSessionExecutorSnapshot, 'createdAt' | 'rev'>,
+): { readonly result: SwarmExecutorSaveResult; readonly nextState: MockSettingsFormState } {
+  const current = state.executor.snapshot
+  if (current === undefined) return { result: 'failed', nextState: state }
+  if (current.createdAt !== expected.createdAt || current.rev !== expected.rev) {
+    return { result: 'stale', nextState: state }
+  }
   return {
-    ...state,
-    catalog: READY_CATALOG,
+    result: 'saved',
+    nextState: {
+      ...state,
+      executor: {
+        status: 'ready',
+        saving: false,
+        snapshot: {
+          ...choice,
+          createdAt: current.createdAt,
+          rev: current.rev + 1,
+        },
+      },
+    },
   }
 }
 

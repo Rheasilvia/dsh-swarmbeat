@@ -1,9 +1,16 @@
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { useEffect, useId, useRef, useState } from 'react'
-import { SwarmSettingsPopover, type SwarmLocaleKey, type SwarmSettingsMutationOp } from '@client/ui'
+import type { SwarmExecutorModelConfig, SwarmSessionExecutorSnapshot } from '@shared'
+import {
+  SwarmSettingsPopover,
+  type SwarmExecutorSaveResult,
+  type SwarmLocaleKey,
+  type SwarmSettingsMutationOp,
+} from '@client/ui'
 import type { CombinedPlaygroundLocaleKey } from './locales.ts'
 import {
   PLAYGROUND_SETTINGS_PRESETS,
+  applyMockExecutorSave,
   applyMockSettingsMutation,
   createMockSettingsFormState,
   isPlaygroundSettingsPreset,
@@ -26,14 +33,16 @@ function formatSnapshotSummary(state: MockSettingsFormState, overridesNoneLabel:
     return `${snapshot.status} · rev ${revLabel} · overrides=${overridesLabel}`
   }
   const v = snapshot.value
+  const ex = state.executor.snapshot
   return [
     `${snapshot.status}${snapshot.writable ? '' : ' (read-only)'}`,
     `rev ${revLabel}`,
     `enabled=${String(v.enabled)}`,
     `maxLiveWorkers=${String(v.maxLiveWorkers)}`,
     `defaultWorkspaceMode=${v.defaultWorkspaceMode}`,
-    `executor=${v.executorProvider && v.executorModel ? `${v.executorProvider}/${v.executorModel}` : 'inherit'}`,
-    `effort=${v.executorEffort || 'default'}`,
+    `executor=${ex && ex.provider && ex.model ? `${ex.provider}/${ex.model}` : 'follow-root'}`,
+    `effort=${ex?.effort || 'default'}`,
+    `executorRev=${ex ? String(ex.rev) : '-'}`,
     `dataDir=${v.dataDir}`,
     `channels=${String(v.channels)}`,
     `variant=${v.variant}`,
@@ -117,6 +126,15 @@ export function SwarmSettingsPreview({ t, pt }: SwarmSettingsPreviewProps) {
     return result.accepted
   }
 
+  const handleSaveExecutor = async (
+    choice: SwarmExecutorModelConfig,
+    expected: Pick<SwarmSessionExecutorSnapshot, 'createdAt' | 'rev'>,
+  ): Promise<SwarmExecutorSaveResult> => {
+    const saved = applyMockExecutorSave(formStateRef.current, choice, expected)
+    commitFormState(saved.nextState)
+    return saved.result
+  }
+
   return (
     <section className={css['section']} aria-labelledby={headingId}>
       <div className={css['headerRow']}>
@@ -134,8 +152,10 @@ export function SwarmSettingsPreview({ t, pt }: SwarmSettingsPreviewProps) {
             openSeq={openSeq}
             form={formState.snapshot}
             catalog={formState.catalog}
+            executor={formState.executor}
             t={t}
             onReloadCatalog={() => commitFormState(reloadMockSettingsCatalog(formStateRef.current))}
+            onSaveExecutor={handleSaveExecutor}
             onSave={handleSave}
             onClose={() => setOpen(false)}
           />

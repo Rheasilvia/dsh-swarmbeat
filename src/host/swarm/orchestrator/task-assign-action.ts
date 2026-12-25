@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import type { Board } from '@host/board'
+import { KeyedAsyncLock } from '@host/platform'
 import {
   ALLOWED_TASK_TRANSITIONS,
   getPublicRoleCapabilities,
@@ -8,9 +9,25 @@ import {
   type SwarmMemberRecord,
 } from '@shared'
 import { currentRoundTaskIds } from './independent-review.ts'
-import type { TaskActionResult } from './task-actions.ts'
+import type { SwarmTaskToolOutcome } from './tool-outcomes.ts'
 
-const taskQueues = new WeakMap<Board, Map<string, Promise<void>>>()
+export type TaskActionResult = Omit<SwarmTaskToolOutcome, 'open_board'>
+
+export function requireTask(board: Board, taskId: string) {
+  const task = board.tasks.getTask(taskId)
+  if (task === null) throw new Error(`task ${JSON.stringify(taskId)} not found`)
+  return task
+}
+
+const ASSIGN_TASK_SCHEMA = z.object({
+  task_id: z.string().min(1),
+  owner: z.string().min(1),
+  brief: z.string().min(1).optional(),
+  request_id: z.string().min(1).optional(),
+  expected_revision: z.number().int().min(1).optional(),
+})
+
+const taskLocks = new WeakMap<Board, KeyedAsyncLock>()
 
 export function assertTaskMutationActive(board: Board, startEpoch: number): void {
   if (board.isClosed) throw new Error('board is closed')
@@ -19,34 +36,23 @@ export function assertTaskMutationActive(board: Board, startEpoch: number): void
   board.assertWritable()
 }
 
-export async function runTaskSerialized<T>(
+export function runTaskSerialized<T>(
   board: Board,
   taskKey: string,
   work: (assertActive: () => void) => Promise<T>,
 ): Promise<T> {
   const startEpoch = board.roundEpoch
   const assertActive = () => assertTaskMutationActive(board, startEpoch)
-  let map = taskQueues.get(board)
-  if (map === undefined) {
-    map = new Map()
-    taskQueues.set(board, map)
+  let lock = taskLocks.get(board)
+  if (lock === undefined) {
+    lock = new KeyedAsyncLock()
+    taskLocks.set(board, lock)
   }
-  const prev = map.get(taskKey) ?? Promise.resolve()
-  const exec = () => {
+  return lock.withLock(taskKey, async () => {
+    await Promise.resolve()
     assertActive()
     return work(assertActive)
-  }
-  const run = prev.then(exec, exec)
-  const tail = run.then(
-    () => undefined,
-    () => undefined,
-  )
-  map.set(taskKey, tail)
-  try {
-    return await run
-  } finally {
-    if (map.get(taskKey) === tail) map.delete(taskKey)
-  }
+  })
 }
 
 function hashAssignRequest(taskId: string, owner: string, brief: string | undefined): string {
@@ -67,15 +73,7 @@ export async function executeAssignTask(
   requireLiveActor: (board: Board, name: string) => SwarmMemberRecord = requireTaskMember,
 ): Promise<TaskActionResult> {
   const { board } = deps
-  const parsed = z
-    .object({
-      task_id: z.string().min(1),
-      owner: z.string().min(1),
-      brief: z.string().min(1).optional(),
-      request_id: z.string().min(1).optional(),
-      expected_revision: z.number().int().min(1).optional(),
-    })
-    .parse(payload)
+  const parsed = ASSIGN_TASK_SCHEMA.parse(payload)
 
   return runTaskSerialized(board, parsed.task_id, async (assertActive) => {
     const validate = () => {
@@ -90,8 +88,7 @@ export async function executeAssignTask(
           `${resolvePublicRole(owner)} @${owner.name} cannot own tasks. Assign the implementing Worker as owner and use assign_reviewer for the Verifier.`,
         )
       }
-      const current = board.tasks.getTask(parsed.task_id)
-      if (current === null) throw new Error(`task ${JSON.stringify(parsed.task_id)} not found`)
+      const current = requireTask(board, parsed.task_id)
       if (current.reviewer_id !== null && current.reviewer_id === owner.name) {
         throw new Error('owner cannot match verifier')
       }

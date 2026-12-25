@@ -25,42 +25,27 @@ import {
   type EnsureCoordinatorOptions,
 } from './helpers.ts'
 
-function formatCodeAndMessage(
-  code: string | undefined,
-  message: string | undefined,
-): string | undefined {
-  if (message !== undefined && code !== undefined && !message.includes(code)) {
-    return `${code}: ${message}`
-  }
-  return message ?? code
-}
-
-function readOptionalStringField(value: object, key: string): string | undefined {
-  if (!(key in value)) return undefined
-  const raw = (value as Readonly<Record<string, unknown>>)[key]
-  const trimmed = typeof raw === 'string' ? raw.trim() : ''
-  return trimmed.length > 0 ? trimmed : undefined
-}
-
 function formatTurnErrorMessage(error: unknown): string {
-  if (error instanceof Error) {
-    const code = readOptionalStringField(error, 'code')
-    return formatCodeAndMessage(code, error.message) ?? 'turn ended with error'
+  const fallback = 'turn ended with error'
+  const field = (obj: object, k: string): string | undefined => {
+    const v = (obj as Readonly<Record<string, unknown>>)[k]
+    const t = typeof v === 'string' ? v.trim() : ''
+    return t || undefined
   }
+  const joinCode = (code: string | undefined, msg: string | undefined): string | undefined =>
+    msg && code && !msg.includes(code) ? `${code}: ${msg}` : (msg ?? code)
+  if (error instanceof Error) return joinCode(field(error, 'code'), error.message) ?? fallback
   if (typeof error === 'object' && error !== null) {
-    const message = readOptionalStringField(error, 'message')
-    const code = readOptionalStringField(error, 'code')
-    const formatted = formatCodeAndMessage(code, message)
+    const formatted = joinCode(field(error, 'code'), field(error, 'message'))
     if (formatted !== undefined) return formatted
     try {
-      return JSON.stringify(error) ?? 'turn ended with error'
+      return JSON.stringify(error) ?? fallback
     } catch {
-      return 'turn ended with error'
+      return fallback
     }
   }
-  if (typeof error === 'string') return error.length > 0 ? error : 'turn ended with error'
-  if (typeof error === 'number' || typeof error === 'boolean') return String(error)
-  return 'turn ended with error'
+  if (typeof error === 'string') return error || fallback
+  return typeof error === 'number' || typeof error === 'boolean' ? String(error) : fallback
 }
 
 export interface SwarmLifecycleDeps {

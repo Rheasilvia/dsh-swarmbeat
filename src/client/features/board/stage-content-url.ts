@@ -114,15 +114,14 @@ export function normalizeRelativeStageAssetRef(
 
 export function extractRelativeHtmlAssetRefs(html: string): readonly string[] {
   const seen = new Set<string>()
-  const addRef = (raw: string | undefined): void => {
-    if (raw === undefined) return
-    const normalized = normalizeRelativeStageAssetRef(raw)
-    if (normalized !== null) seen.add(normalized)
+  for (const p of [LINK_TAG_PATTERN, SCRIPT_TAG_PATTERN, MEDIA_SRC_TAG_PATTERN, CSS_URL_PATTERN]) {
+    const offset = p === CSS_URL_PATTERN ? 1 : 2
+    for (const m of html.matchAll(p)) {
+      const raw = m[offset] ?? m[offset + 1] ?? m[offset + 2]
+      const normalized = raw !== undefined ? normalizeRelativeStageAssetRef(raw) : null
+      if (normalized !== null) seen.add(normalized)
+    }
   }
-  for (const p of [LINK_TAG_PATTERN, SCRIPT_TAG_PATTERN, MEDIA_SRC_TAG_PATTERN]) {
-    for (const m of html.matchAll(p)) addRef(m[2] ?? m[3] ?? m[4])
-  }
-  for (const m of html.matchAll(CSS_URL_PATTERN)) addRef(m[1] ?? m[2] ?? m[3])
   return [...seen]
 }
 
@@ -133,22 +132,15 @@ export function extractRelativeTransitiveAssetRefs(
   if (asset.text === undefined) return []
   const seen = new Set<string>()
   const addRef = (raw: string | undefined): void => {
-    if (raw === undefined) return
-    const resolved = normalizeRelativeStageAssetRef(raw, assetPath)
+    const resolved = raw !== undefined ? normalizeRelativeStageAssetRef(raw, assetPath) : null
     if (resolved !== null) seen.add(resolved)
   }
   const lower = assetPath.toLowerCase()
-  const isCss = /text\/css/i.test(asset.contentType) || lower.endsWith('.css')
-  const isJs = /javascript/i.test(asset.contentType) || /\.(?:js|mjs)$/u.test(lower)
-  if (isCss) {
-    for (const match of asset.text.matchAll(CSS_URL_PATTERN)) {
-      addRef(match[1] ?? match[2] ?? match[3])
-    }
+  if (/text\/css/i.test(asset.contentType) || lower.endsWith('.css')) {
+    for (const m of asset.text.matchAll(CSS_URL_PATTERN)) addRef(m[1] ?? m[2] ?? m[3])
   }
-  if (isJs) {
-    for (const match of asset.text.matchAll(MODULE_IMPORT_PATTERN)) {
-      addRef(match[3])
-    }
+  if (/javascript/i.test(asset.contentType) || /\.(?:js|mjs)$/u.test(lower)) {
+    for (const m of asset.text.matchAll(MODULE_IMPORT_PATTERN)) addRef(m[3])
   }
   return [...seen]
 }
@@ -181,41 +173,29 @@ export async function resolveSiblingAssets(
   const appendBatch = async (batchRefs: readonly string[]): Promise<void> => {
     const slotsLeft = MAX_INLINE_ASSET_COUNT - resolved.size
     if (slotsLeft <= 0) return
-    const toFetch = batchRefs
-      .filter((ref) => {
-        if (seen.has(ref)) return false
-        seen.add(ref)
-        return true
-      })
-      .slice(0, slotsLeft)
-    if (toFetch.length === 0) return
-    const fetched: Array<{
-      readonly assetPath: string
-      readonly buffer: ArrayBuffer
-      readonly contentType: string
-    } | null> = Array.from({ length: toFetch.length }, () => null)
+    const toFetch = batchRefs.filter((ref) => !seen.has(ref) && seen.add(ref)).slice(0, slotsLeft)
+    if (!toFetch.length) return
+    const fetched: Array<{ assetPath: string; buffer: ArrayBuffer; contentType: string } | null> =
+      toFetch.map(() => null)
     let nextIndex = 0
-    const workerCount = Math.min(MAX_CONCURRENT_ASSET_FETCHES, toFetch.length)
     await Promise.all(
-      Array.from({ length: workerCount }, async () => {
-        while (!signal.aborted) {
-          const index = nextIndex
-          if (index >= toFetch.length) return
-          nextIndex += 1
+      Array.from({ length: Math.min(MAX_CONCURRENT_ASSET_FETCHES, toFetch.length) }, async () => {
+        while (!signal.aborted && nextIndex < toFetch.length) {
+          const index = nextIndex++
           const assetPath = toFetch[index]!
           try {
-            const assetUrl = buildStageContentUrl({
-              swarmId,
-              artifactId,
-              asset: assetPath,
-              revision,
-            })
-            const resp = await fetchFn(assetUrl, { method: 'GET', cache: 'no-store', signal })
+            const resp = await fetchFn(
+              buildStageContentUrl({ swarmId, artifactId, asset: assetPath, revision }),
+              { method: 'GET', cache: 'no-store', signal },
+            )
             if (!resp.ok) continue
             const buffer = await readBoundedResponseBuffer(resp, MAX_INLINE_SINGLE_ASSET_BYTES)
             if (buffer === 'too-large') continue
-            const contentType = resp.headers.get('content-type') ?? 'application/octet-stream'
-            fetched[index] = { assetPath, buffer, contentType }
+            fetched[index] = {
+              assetPath,
+              buffer,
+              contentType: resp.headers.get('content-type') ?? 'application/octet-stream',
+            }
           } catch {
             fetched[index] = null
           }
@@ -223,14 +203,15 @@ export async function resolveSiblingAssets(
       }),
     )
     for (const item of fetched) {
-      if (item === null || resolved.size >= MAX_INLINE_ASSET_COUNT) continue
+      if (!item || resolved.size >= MAX_INLINE_ASSET_COUNT) continue
       if (totalBytes + item.buffer.byteLength > MAX_INLINE_TOTAL_BYTES) continue
       totalBytes += item.buffer.byteLength
-      const isText = /text\/|javascript|json|svg/.test(item.contentType)
       resolved.set(item.assetPath, {
         dataUrl: toBase64DataUrl(item.buffer, item.contentType),
         contentType: item.contentType,
-        ...(isText ? { text: new TextDecoder().decode(item.buffer) } : {}),
+        ...(/text\/|javascript|json|svg/.test(item.contentType)
+          ? { text: new TextDecoder().decode(item.buffer) }
+          : {}),
       })
     }
   }

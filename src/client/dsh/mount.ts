@@ -15,22 +15,21 @@ import type {} from './slots.ts'
 export const clientInject = ['slots', 'locale'] as const
 
 export function registerSwarmClientUi(ctx: ClientContext): void {
-  ctx.effect(
-    () => ctx.locale.register(SWARM_LOCALE_NAMESPACE, { en, zh }),
-    'dsh-swarmbeat: dictionaries',
-  )
+  ctx.effect(() => ctx.locale.register(SWARM_LOCALE_NAMESPACE, { en, zh }))
   const t = ctx.locale.bind(SWARM_LOCALE_NAMESPACE)
 
   const syncStore = createBoardSyncStore({ lingerMs: 4_000 })
   const uiPrefsStore = createUiPreferencesStore()
-  ctx.effect(() => () => syncStore.dispose(), 'dsh-swarmbeat: board sync store')
-  ctx.effect(() => () => uiPrefsStore.dispose(), 'dsh-swarmbeat: ui preferences store')
   installConnectionBridge(ctx, syncStore)
 
   const navigation = createSwarmNavigation(ctx, syncStore, uiPrefsStore)
   const composerBridge = createComposerBridge()
   const settingsController = createSwarmSettingsController(ctx)
-  ctx.effect(() => () => settingsController.dispose(), 'dsh-swarmbeat: settings controller')
+  ctx.effect(() => () => {
+    settingsController.dispose()
+    uiPrefsStore.dispose()
+    syncStore.dispose()
+  })
 
   registerSidebarSlots({
     ctx,

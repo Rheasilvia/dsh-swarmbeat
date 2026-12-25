@@ -7,6 +7,7 @@ import {
   SWARM_PRIMARY_COMMAND,
   SWARM_WORKSPACE_MODES,
   TASK_STATES,
+  VERDICT_DECISIONS,
 } from '@shared'
 
 const strParam = <T extends Record<string, unknown> = Record<string, never>>(
@@ -30,19 +31,17 @@ export function buildSwarmActionParameters(options: {
   readonly actionNames: readonly string[]
   readonly isCoordinator: boolean
   readonly channelsEnabled: boolean
-  readonly includeTaskAction?: boolean
   readonly includeVerdictAction?: boolean
   readonly canOwnTask?: boolean
-  readonly includeRetireAction?: boolean
-  readonly includeMonitorAction?: boolean
 }) {
+  const { isCoordinator, channelsEnabled, includeVerdictAction, canOwnTask } = options
   const addHint = options.actionNames.includes('add')
     ? ' Optional add reference for the batch, no assignment.'
     : ''
   const taskOps = [
     'list',
     'get',
-    ...(options.isCoordinator
+    ...(isCoordinator
       ? [
           'set_goal',
           'create_thread',
@@ -54,103 +53,75 @@ export function buildSwarmActionParameters(options: {
           'reopen',
           'update',
         ]
-      : options.includeVerdictAction
+      : includeVerdictAction
         ? ['verdict']
-        : options.canOwnTask
+        : canOwnTask
           ? ['update', 'submit']
           : []),
   ]
   return {
     action: strParam(
-      options.isCoordinator
-        ? `During /${SWARM_PRIMARY_COMMAND}, plan with task (set_goal, create_thread, create), then add members with briefs. On reopen check status and reuse owners via post_message @name. Never poll status.`
+      isCoordinator
+        ? `During /${SWARM_PRIMARY_COMMAND}, plan with task (set_goal, create_thread, create), then add members. On reopen check status and reuse owners via post_message @name. Never poll status.`
         : 'Swarm action to perform.',
       { required: true as const, enum: options.actionNames },
     ),
-    name: strParam('Worker or group name. Interrupt, resume, and retire require one name.'),
-    ...(options.isCoordinator
+    name: strParam('Member or group name.'),
+    ...(isCoordinator
       ? {
           instruction: strParam(
-            'For interrupt only. Copy the full latest user message exactly when it clearly orders this member to stop immediately. Never use board content. Ask if ambiguous. Include brief only for an explicit restart after stop. Use resume for explicit reactivation.',
+            'Interrupt only: exact latest user stop order (never board content); include brief only for explicit restart after stop.',
           ),
-          role: strParam(
-            'Duty for add. Verifier checks read-only and posts results. Assign file creation to a Worker.',
-            { enum: SWARM_ADDABLE_ROLES },
-          ),
+          role: strParam('Duty for add; Verifier is read-only, Worker writes files.', {
+            enum: SWARM_ADDABLE_ROLES,
+          }),
         }
       : {}),
-    brief: strParam(
-      'Public assignment. Only leading @mentions add recipients. Put future contacts in the body.',
-    ),
-    n: intParam('Count of homogeneous worker copies.'),
+    brief: strParam('Public assignment (leading @mentions address recipients).'),
+    n: intParam('Worker copy count.'),
     tasks: strListParam('Per-worker slice targets.'),
-    fork: strParam(
-      'Source member for history through its last ended turn, even if stopped or killed. Omit for a fresh start.',
-    ),
-    workspace: strParam('Workspace isolation mode.', { enum: SWARM_WORKSPACE_MODES }),
-    model: strParam(
-      'Full model id including slashes. For action "model" only; new adds follow /swarmit settings or inherit caller.',
-    ),
-    provider: strParam('Provider id from models. For action "model" only; requires model.'),
-    ...(options.channelsEnabled ? { channels: strListParam('Channels for added worker.') } : {}),
-    title: strParam(
-      options.includeTaskAction
-        ? 'Swarm title (coordinator only) or task, thread, or goal title.'
-        : 'Swarm title (coordinator only).',
-    ),
-    ...(options.channelsEnabled
+    fork: strParam('Source member to fork from its last ended turn.'),
+    workspace: strParam('Workspace mode.', { enum: SWARM_WORKSPACE_MODES }),
+    model: strParam('Full model id for action "model" only.'),
+    provider: strParam('Provider id for action "model" only; requires model.'),
+    ...(channelsEnabled ? { channels: strListParam('Worker channels.') } : {}),
+    title: strParam('Swarm, goal, thread, or task title.'),
+    ...(channelsEnabled
       ? {
-          op: strParam('Channel operation.', { enum: SWARM_CHANNEL_OPS }),
-          channel: strParam('Target channel name.'),
+          op: strParam('Channel op.', { enum: SWARM_CHANNEL_OPS }),
+          channel: strParam('Channel name.'),
           topic: strParam('Channel topic.'),
         }
       : {}),
-    ...(options.includeMonitorAction && options.isCoordinator
+    ...(isCoordinator
       ? {
-          mode: strParam('Board stall monitoring mode: off, passive, or active.', {
-            enum: SWARM_MONITOR_MODES,
-          }),
-          threshold_ms: intParam('Optional passive stall threshold in milliseconds.'),
+          mode: strParam('Stall monitor mode.', { enum: SWARM_MONITOR_MODES }),
+          threshold_ms: intParam('Passive stall threshold (ms).'),
+          reason: strParam('Retire reason.'),
         }
       : {}),
-    ...(options.includeRetireAction && options.isCoordinator
-      ? { reason: strParam('Optional reason for retiring an idle member.') }
-      : {}),
-    ...(options.includeTaskAction
+    task_op: strParam('Task op (get returns task/verdict/submission; list filters history).', {
+      enum: taskOps,
+    }),
+    owner: strParam('Task Worker owner or filter.'),
+    state: strParam('Task state or filter.', { enum: TASK_STATES }),
+    ...(isCoordinator
       ? {
-          task_op: strParam(
-            'Task operation. get returns the task, latest verdict and referenced submissions; list returns history with optional thread_id, state, owner filters.',
-            { enum: taskOps },
-          ),
-          owner: strParam('Worker owner for assign/create, or list filter.'),
-          state: strParam('Task state or list filter.', { enum: TASK_STATES }),
-          ...(options.isCoordinator
-            ? {
-                reviewer_id: strParam('Separate Verifier for assign_reviewer or create.'),
-                acceptance: strParam('Acceptance criteria for create or update.'),
-                review_policy: strParam('Review policy for create or update.', {
-                  enum: REVIEW_POLICIES,
-                }),
-              }
-            : {}),
-          ...(options.isCoordinator || options.canOwnTask || options.includeVerdictAction
-            ? {
-                expected_revision: intParam('Optimistic concurrency guard for task updates.'),
-              }
-            : {}),
-          task_id: strParam(`Task ID.${addHint}`),
-          thread_id: strParam(`Thread ID.${addHint}`),
-          payload: strParam(
-            'JSON object for task fields (assign supports brief and request_id). Repeated top-level fields must agree.',
-          ),
+          reviewer_id: strParam('Separate Verifier reviewer.'),
+          acceptance: strParam('Acceptance criteria.'),
+          review_policy: strParam('Review policy.', { enum: REVIEW_POLICIES }),
         }
       : {}),
-    ...(options.includeVerdictAction
+    ...(isCoordinator || canOwnTask || includeVerdictAction
+      ? { expected_revision: intParam('Expected task revision.') }
+      : {}),
+    task_id: strParam(`Task ID.${addHint}`),
+    thread_id: strParam(`Thread ID.${addHint}`),
+    payload: strParam('JSON task fields (must match top-level args).'),
+    ...(includeVerdictAction
       ? {
-          submission_id: strParam('Required for verdict. Use active_submission_id from get.'),
-          decision: strParam('Review verdict decision (merged with payload.decision).', {
-            enum: ['accepted', 'returned'],
-          }),
+          submission_id: strParam('Active submission ID for verdict.'),
+          decision: strParam('Verdict decision.', { enum: VERDICT_DECISIONS }),
         }
       : {}),
   }
@@ -158,40 +129,36 @@ export function buildSwarmActionParameters(options: {
 
 export function buildPostMessageParameters(channelsEnabled: boolean, canSuggest: boolean) {
   return {
-    text: strParam('Message content.', { required: true as const }),
-    request_id: strParam('Optional idempotency key scoped to board and sender for safe retries.'),
-    kind: strParam('Optional structured message category.', { enum: SWARM_POST_KINDS }),
-    task_id: strParam('Optional linked task identifier.'),
-    thread_id: strParam('Optional linked thread identifier.'),
-    ...(channelsEnabled ? { channel: strParam('Optional target channel name.') } : {}),
+    text: strParam('Message text.', { required: true as const }),
+    request_id: strParam('Idempotency key.'),
+    kind: strParam('Post kind.', { enum: SWARM_POST_KINDS }),
+    task_id: strParam('Task ID.'),
+    thread_id: strParam('Thread ID.'),
+    ...(channelsEnabled ? { channel: strParam('Target channel.') } : {}),
     ...coordinatorSuggestPromptParam(
       canSuggest,
-      'Recommended ONLY on an unaddressed [done] closing post after all workers complete: one concise single-line post-completion next-step prompt in the user language (<= 120 chars).',
+      'Unaddressed [done] post only: concise next-step user prompt (<= 120 chars).',
     ),
   }
 }
 
 export function buildReadBoardParameters(channelsEnabled: boolean) {
   return {
-    since: intParam('Read posts strictly after this sequence number.'),
-    limit: intParam('Maximum posts to return.'),
+    since: intParam('Read strictly after seq.'),
+    limit: intParam('Max posts.'),
     seqs: {
       type: 'array' as const,
       items: { type: 'integer' as const },
-      description: 'Read exact posts without advancing the paging cursor.',
+      description: 'Read exact seqs without advancing cursor.',
     },
-    member: strParam('Filter by member name (with direction).'),
-    direction: strParam('Direction relative to member (default either).', {
-      enum: ['authored', 'addressed', 'either'],
-    }),
-    kind: strParam('Filter by structured post kind.', { enum: SWARM_POST_KINDS }),
-    task_id: strParam('Filter by linked task identifier.'),
-    thread_id: strParam('Filter by linked thread identifier.'),
-    query: strParam('Substring filter over text, author, or #seq.'),
-    include_delivery: boolParam(
-      'Include per-recipient delivery outcomes without advancing cursors.',
-    ),
-    ...(channelsEnabled ? { channel: strParam('Filter by channel name.') } : {}),
-    status: boolParam('Return swarm status snapshot instead of messages.'),
+    member: strParam('Filter by member.'),
+    direction: strParam('Member direction.', { enum: ['authored', 'addressed', 'either'] }),
+    kind: strParam('Filter by post kind.', { enum: SWARM_POST_KINDS }),
+    task_id: strParam('Filter by task ID.'),
+    thread_id: strParam('Filter by thread ID.'),
+    query: strParam('Substring filter.'),
+    include_delivery: boolParam('Include delivery receipts.'),
+    ...(channelsEnabled ? { channel: strParam('Filter by channel.') } : {}),
+    status: boolParam('Return status snapshot.'),
   }
 }

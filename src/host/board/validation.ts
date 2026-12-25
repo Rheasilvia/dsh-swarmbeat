@@ -65,6 +65,13 @@ function formatPlaceholderMentionError(placeholder: string): string {
   return `invalid argument: placeholder mention: \`@${placeholder}\` addresses nobody; name a swarm member or \`@all\` (wrap placeholders in backticks to quote them)`
 }
 
+function rosterKeys(
+  membersMap: ReadonlyMap<string, MutableMemberRecord>,
+  extra?: readonly string[],
+): Iterable<string> {
+  return extra && extra.length > 0 ? [...membersMap.keys(), ...extra] : membersMap.keys()
+}
+
 function checkPostMentions(
   membersMap: ReadonlyMap<string, MutableMemberRecord>,
   channelsMap: ReadonlyMap<string, InternalChannelState>,
@@ -73,14 +80,14 @@ function checkPostMentions(
 ): readonly string[] {
   const additionalSet = new Set(additionalRosterNames.map((entry) => entry.toLowerCase()))
   const parsed = parseMentions(body, {
-    roster:
-      additionalRosterNames.length > 0
-        ? [...membersMap.keys(), ...additionalRosterNames]
-        : membersMap.keys(),
+    roster: rosterKeys(membersMap, additionalRosterNames),
     channels: channelsMap.keys(),
     acceptUnknownChannels: true,
   })
   const warnings: string[] = []
+  const warnNobody = (target: string, reason: string): void => {
+    warnings.push(`\`@${target}\` addressed nobody (${reason})`)
+  }
   for (const entry of parsed.ordered) {
     if (entry.type === 'all') continue
     if (entry.type === 'main-channel') {
@@ -91,23 +98,12 @@ function checkPostMentions(
     }
     if (entry.type === 'channel') {
       const ch = channelsMap.get(entry.value)
-      if (ch === undefined) {
-        warnings.push(`\`@#${entry.value}\` addressed nobody (unknown channel)`)
-      } else if (ch.archived) {
-        warnings.push(`\`@#${entry.value}\` addressed nobody (archived channel)`)
-      }
-      continue
-    }
-    if (entry.type === 'unknown' && entry.value.startsWith('#')) {
-      const chName = entry.value.slice(1)
-      const ch = channelsMap.get(chName)
-      warnings.push(
-        `\`@#${chName}\` addressed nobody (${ch?.archived === true ? 'archived channel' : 'unknown channel'})`,
-      )
+      if (ch === undefined) warnNobody(`#${entry.value}`, 'unknown channel')
+      else if (ch.archived) warnNobody(`#${entry.value}`, 'archived channel')
       continue
     }
     if (entry.type === 'unknown') {
-      warnings.push(`\`@${entry.value}\` addressed nobody (unknown member)`)
+      warnNobody(entry.value, 'unknown member')
       continue
     }
     const token = entry.value
@@ -119,14 +115,10 @@ function checkPostMentions(
             .map((name) => membersMap.get(name))
             .filter((member): member is MutableMemberRecord => member !== undefined)
     if (candidates.length === 0) {
-      if (!additionalSet.has(token)) {
-        warnings.push(`\`@${token}\` addressed nobody (unknown member)`)
-      }
+      if (!additionalSet.has(token)) warnNobody(token, 'unknown member')
       continue
     }
-    if (candidates.every((member) => member.killed)) {
-      warnings.push(`\`@${token}\` addressed nobody (killed member)`)
-    }
+    if (candidates.every((member) => member.killed)) warnNobody(token, 'killed member')
   }
   return [...new Set(warnings)]
 }
@@ -144,10 +136,7 @@ export function validatePostPreflight(
 ): { readonly body: string; readonly channel: string } {
   const validated = validatePostInput(membersMap, channelsMap, homeChannelOfMember, input)
   const parsed = parseMentions(validated.body, {
-    roster:
-      input.additionalRosterNames !== undefined && input.additionalRosterNames.length > 0
-        ? [...membersMap.keys(), ...input.additionalRosterNames]
-        : membersMap.keys(),
+    roster: rosterKeys(membersMap, input.additionalRosterNames),
     channels: channelsMap.keys(),
   })
   const firstPlaceholder = parsed.placeholders[0]
@@ -190,27 +179,10 @@ export function prepareBoardPost(
     chName = validated.channel
   }
 
+  const agent = input.system === true ? 'system' : input.agent.toLowerCase()
   const shouldValidateMentions = input.validateMentions ?? input.system !== true
-  if (!shouldValidateMentions) {
-    return {
-      agent: input.system === true ? 'system' : input.agent.toLowerCase(),
-      text: body,
-      channel: chName,
-      warnings: [],
-    }
-  }
-
-  const warnings = checkPostMentions(
-    membersMap,
-    channelsMap,
-    addressText(input),
-    options.additionalRosterNames,
-  )
-
-  return {
-    agent: input.system === true ? 'system' : input.agent.toLowerCase(),
-    text: body,
-    channel: chName,
-    warnings,
-  }
+  const warnings = shouldValidateMentions
+    ? checkPostMentions(membersMap, channelsMap, addressText(input), options.additionalRosterNames)
+    : []
+  return { agent, text: body, channel: chName, warnings }
 }

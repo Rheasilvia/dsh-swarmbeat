@@ -91,15 +91,10 @@ export function listChannelInfos(
   channelsMap: ReadonlyMap<string, InternalChannelState>,
   membersMap: ReadonlyMap<string, MutableMemberRecord>,
 ): readonly SwarmChannelInfo[] {
+  const members = [...membersMap.values()]
   return [...channelsMap.values()].map((ch) => ({
-    name: ch.name,
-    topic: ch.topic,
-    created_by: ch.created_by,
-    archived: ch.archived,
-    default: ch.default,
-    subscribers: [...membersMap.values()]
-      .filter((m) => m.channels.includes(ch.name))
-      .map((m) => m.name),
+    ...ch,
+    subscribers: members.filter((m) => m.channels.includes(ch.name)).map((m) => m.name),
   }))
 }
 
@@ -121,14 +116,7 @@ export class ChannelRegistry {
 
   getChannel(name: string): SwarmChannelInfo | null {
     const ch = this.channelsMap.get(name.toLowerCase())
-    if (ch === undefined) return null
-    return {
-      name: ch.name,
-      topic: ch.topic,
-      created_by: ch.created_by,
-      archived: ch.archived,
-      default: ch.default,
-    }
+    return ch === undefined ? null : { ...ch }
   }
 
   homeChannelOf(memberOrName: SwarmMemberRecord | string): string {

@@ -79,6 +79,8 @@ export class SwarmAddCodedError extends Error {
   }
 }
 
+const invalidAdd = (reason: string): SwarmAddFailure => createAddFailure('invalid_request', reason)
+
 function validatePlannedNames(
   board: Board,
   reservedWorkerNames: ReadonlySet<string>,
@@ -87,21 +89,16 @@ function validatePlannedNames(
   const seenPlannedNames = new Set<string>()
   for (const request of requests) {
     if (!isValidMemberName(request.name)) {
-      return createAddFailure(
-        'invalid_request',
+      return invalidAdd(
         `invalid worker name ${JSON.stringify(request.name)}: use lowercase letters, digits, - or _, starting with a letter or digit, at most 24 characters; "all", "coordinator", and "coordinator-*" are reserved`,
       )
     }
     if (seenPlannedNames.has(request.name)) {
-      return createAddFailure(
-        'invalid_request',
-        `duplicate planned worker name ${JSON.stringify(request.name)}`,
-      )
+      return invalidAdd(`duplicate planned worker name ${JSON.stringify(request.name)}`)
     }
     seenPlannedNames.add(request.name)
     if (reservedWorkerNames.has(request.name) || board.member(request.name) !== null) {
-      return createAddFailure(
-        'invalid_request',
+      return invalidAdd(
         `the swarm already has a member named ${JSON.stringify(request.name)}; killed names cannot be reused`,
       )
     }
@@ -124,26 +121,16 @@ function resolveTargetChannels(
   const requestedChannels =
     rawChannels !== undefined ? rawChannels.map((ch) => ch.toLowerCase()) : null
   if (requestedChannels !== null) {
-    if (!channelsEnabled) {
-      return createAddFailure('invalid_request', 'channels are disabled in swarm configuration')
-    }
+    if (!channelsEnabled) return invalidAdd('channels are disabled in swarm configuration')
     for (const ch of requestedChannels) {
       const existing = board.getChannel(ch)
-      if (existing === null) {
-        return createAddFailure('invalid_request', `channel ${JSON.stringify(ch)} does not exist`)
-      }
-      if (existing.archived) {
-        return createAddFailure('invalid_request', `channel ${JSON.stringify(ch)} is archived`)
-      }
+      if (existing === null) return invalidAdd(`channel ${JSON.stringify(ch)} does not exist`)
+      if (existing.archived) return invalidAdd(`channel ${JSON.stringify(ch)} is archived`)
     }
   }
   const inheritAdderChannels = !getRoleCapabilities(adder).seesAllChannels
   const homeChannel =
-    requestedChannels !== null && requestedChannels[0] !== undefined
-      ? requestedChannels[0]
-      : inheritAdderChannels
-        ? board.homeChannelOf(adder)
-        : 'main'
+    requestedChannels?.[0] ?? (inheritAdderChannels ? board.homeChannelOf(adder) : 'main')
   const effectiveChannels =
     requestedChannels !== null
       ? [...new Set(requestedChannels.filter((ch) => ch !== 'main'))]
@@ -170,7 +157,7 @@ function validateBriefPosts(
         additionalRosterNames: cumulativeRoster,
       })
     } catch (error) {
-      return createAddFailure('invalid_request', errorMessage(error))
+      return invalidAdd(errorMessage(error))
     }
   }
   return null
@@ -180,16 +167,9 @@ function resolveForkSource(
   board: Board,
   rawFork: string | undefined,
 ): { readonly ok: true; readonly forkSource: SwarmMemberRecord | null } | SwarmAddFailure {
-  if (rawFork === undefined) {
-    return { ok: true, forkSource: null }
-  }
-  let name = rawFork.trim()
-  if (name.startsWith('@')) {
-    name = name.slice(1).trim()
-  }
-  if (name.length === 0) {
-    return createAddFailure('invalid_request', 'cannot fork: an empty member name was given')
-  }
+  if (rawFork === undefined) return { ok: true, forkSource: null }
+  const name = rawFork.trim().replace(/^@\s*/u, '')
+  if (name.length === 0) return invalidAdd('cannot fork: an empty member name was given')
   const source = board.member(name)
   if (source === null) {
     return createAddFailure(
@@ -211,18 +191,11 @@ export function validateBoardPreflight(
 ): BoardPreflightResult {
   const latestAdder = board.member(adderName)
   if (latestAdder === null || latestAdder.killed) {
-    return createAddFailure(
-      'invalid_request',
-      `member ${JSON.stringify(adderName)} cannot add workers`,
-    )
+    return invalidAdd(`member ${JSON.stringify(adderName)} cannot add workers`)
   }
-  if (args.brief.trim().length === 0) {
-    return createAddFailure('invalid_request', 'brief cannot be empty')
-  }
+  if (args.brief.trim().length === 0) return invalidAdd('brief cannot be empty')
   const nameFailure = validatePlannedNames(board, reservedWorkerNames, requests)
-  if (nameFailure !== null) {
-    return nameFailure
-  }
+  if (nameFailure !== null) return nameFailure
   const identities = new Map<string, ResolvedAddIdentity>()
   for (const request of requests) {
     const resolved = resolveRequestedAddIdentity({
@@ -230,28 +203,20 @@ export function validateBoardPreflight(
       ...(args.role !== undefined ? { requestedRole: args.role } : {}),
       adder: latestAdder,
     })
-    if (!resolved.ok) {
-      return createAddFailure('invalid_request', resolved.reason)
-    }
+    if (!resolved.ok) return invalidAdd(resolved.reason)
     identities.set(request.name, resolved.identity)
   }
   const channelResult = resolveTargetChannels(board, latestAdder, args.channels, channelsEnabled)
-  if (!channelResult.ok) {
-    return channelResult
-  }
+  if (!channelResult.ok) return channelResult
   const briefFailure = validateBriefPosts(
     board,
     latestAdder.name,
     channelResult.homeChannel,
     requests,
   )
-  if (briefFailure !== null) {
-    return briefFailure
-  }
+  if (briefFailure !== null) return briefFailure
   const forkResult = resolveForkSource(board, args.fork)
-  if (!forkResult.ok) {
-    return forkResult
-  }
+  if (!forkResult.ok) return forkResult
   if (forkResult.forkSource !== null) {
     const sourcePublicRole = resolvePublicRole(forkResult.forkSource)
     for (const identity of identities.values()) {
@@ -353,12 +318,12 @@ export async function preflightAddWorkers(
     return initial
   }
 
-  const caller = adapter.currentModel(initial.adder)
+  const caller = adapter.currentModel(board.coordinator() ?? initial.adder)
   const callerSnap = caller && { ...caller }
   const cfgSnap = executorConfig && {
-    provider: executorConfig.provider.trim(),
-    model: executorConfig.model.trim(),
-    effort: executorConfig.effort.trim(),
+    provider: executorConfig.provider,
+    model: executorConfig.model,
+    effort: executorConfig.effort,
   }
 
   let forkCursor: CapturedForkCursor | null = null

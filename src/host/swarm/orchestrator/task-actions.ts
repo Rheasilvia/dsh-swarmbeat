@@ -9,9 +9,13 @@ import {
   VERDICT_DECISIONS,
   type SwarmMemberRecord,
 } from '@shared'
-import { executeAssignTask, runTaskSerialized } from './task-assign-action.ts'
+import {
+  executeAssignTask,
+  requireTask,
+  runTaskSerialized,
+  type TaskActionResult,
+} from './task-assign-action.ts'
 import { executeSubmitTask, executeVerdictTask } from './task-verdict-actions.ts'
-import type { SwarmTaskToolOutcome } from './tool-outcomes.ts'
 
 const s = z.string()
 const sOpt = s.optional()
@@ -37,6 +41,40 @@ export const SwarmTaskArgsSchema = z.object({
   state: stateOpt,
   ...revField,
   payload: sOpt,
+})
+
+const optTitle = titleStr.optional()
+const optId = idStr.optional()
+const LIST_FILTER_SCHEMA = z.object({ thread_id: optTitle, state: stateOpt, owner: optTitle })
+const SET_GOAL_SCHEMA = z.object({ title: titleStr, line: sOpt })
+const CREATE_THREAD_SCHEMA = z.object({ id: optId, title: titleStr, goal: sOpt })
+const UPDATE_THREAD_SCHEMA = z.object({ id: idStr, title: optTitle, goal: sOpt, ...revField })
+const CREATE_TASK_SCHEMA = z.object({
+  id: optId,
+  thread_id: idStr,
+  title: titleStr,
+  acceptance: sOpt,
+  review_policy: policyOpt,
+  owner: idStr.nullable().optional(),
+  reviewer_id: idStr.nullable().optional(),
+})
+const ASSIGN_REVIEWER_SCHEMA = z.object({
+  task_id: idStr,
+  reviewer_id: idStr.nullable(),
+  ...revField,
+})
+const MOVE_TASK_SCHEMA = z.object({ task_id: idStr, thread_id: idStr, ...revField })
+const REOPEN_TASK_SCHEMA = z.object({ task_id: idStr, ...revField })
+const UPDATE_TASK_SCHEMA = z.object({
+  task_id: idStr,
+  ...revField,
+  title: optTitle,
+  acceptance: sOpt,
+  state: stateOpt,
+  review_policy: policyOpt,
+  waiting: TaskWaitingSchema.nullable().optional(),
+  progress: z.object({ done: min0, total: min0 }).nullable().optional(),
+  ref_seq: min1.optional(),
 })
 
 export type SwarmTaskArgs = z.infer<typeof SwarmTaskArgsSchema>
@@ -124,8 +162,6 @@ function resolveReviewerName(
   return rev.name
 }
 
-export type TaskActionResult = Omit<SwarmTaskToolOutcome, 'open_board'>
-
 export async function executeTaskAction(
   deps: {
     readonly board: Board
@@ -153,13 +189,7 @@ export async function executeTaskAction(
       return commit({ task: board.tasks.updateTask(liveActor.name, patch, event) })
     })
   if (op === 'list') {
-    const filter = z
-      .object({
-        thread_id: titleStr.optional(),
-        state: stateOpt,
-        owner: titleStr.optional(),
-      })
-      .parse(payload)
+    const filter = LIST_FILTER_SCHEMA.parse(payload)
     const { assign_requests: _omit, ...publicSnap } = board.tasksSnapshot()
     const ownerFilter = filter.owner?.replace(/^@/u, '').toLowerCase()
     if (filter.thread_id === undefined && filter.state === undefined && ownerFilter === undefined) {
@@ -184,8 +214,7 @@ export async function executeTaskAction(
   }
   if (op === 'get') {
     const taskId = typeof payload['task_id'] === 'string' ? payload['task_id'].trim() : ''
-    const task = board.tasks.getTask(taskId)
-    if (task === null) throw new Error(`task ${JSON.stringify(taskId)} not found`)
+    const task = requireTask(board, taskId)
     const snap = board.tasksSnapshot()
     const latestVerdict = snap.verdicts.findLast((v) => v.task_id === task.id)
     const keepIds = new Set<string>()
@@ -205,41 +234,22 @@ export async function executeTaskAction(
   switch (op) {
     case 'set_goal': {
       requireCoordinator(actor, op)
-      const goal = board.tasks.setGoal(
-        actor.name,
-        z.object({ title: titleStr, line: sOpt }).parse(payload),
-      )
+      const goal = board.tasks.setGoal(actor.name, SET_GOAL_SCHEMA.parse(payload))
       return commit({ goal, version: board.tasks.version })
     }
     case 'create_thread': {
       requireCoordinator(actor, op)
-      const thread = board.tasks.createThread(
-        actor.name,
-        z.object({ id: idStr.optional(), title: titleStr, goal: sOpt }).parse(payload),
-      )
+      const thread = board.tasks.createThread(actor.name, CREATE_THREAD_SCHEMA.parse(payload))
       return commit({ thread, version: board.tasks.version })
     }
     case 'update_thread': {
       requireCoordinator(actor, op)
-      const thread = board.tasks.updateThread(
-        actor.name,
-        z.object({ id: idStr, title: titleStr.optional(), goal: sOpt, ...revField }).parse(payload),
-      )
+      const thread = board.tasks.updateThread(actor.name, UPDATE_THREAD_SCHEMA.parse(payload))
       return commit({ thread, version: board.tasks.version })
     }
     case 'create': {
       requireCoordinator(actor, op)
-      const parsed = z
-        .object({
-          id: idStr.optional(),
-          thread_id: idStr,
-          title: titleStr,
-          acceptance: sOpt,
-          review_policy: policyOpt,
-          owner: idStr.nullable().optional(),
-          reviewer_id: idStr.nullable().optional(),
-        })
-        .parse(payload)
+      const parsed = CREATE_TASK_SCHEMA.parse(payload)
       let ownerName: string | null = null
       if (parsed.owner != null) {
         const owner = requireTaskMember(board, parsed.owner)
@@ -264,13 +274,10 @@ export async function executeTaskAction(
     }
     case 'assign_reviewer': {
       requireCoordinator(actor, op)
-      const parsed = z
-        .object({ task_id: idStr, reviewer_id: idStr.nullable(), ...revField })
-        .parse(payload)
+      const parsed = ASSIGN_REVIEWER_SCHEMA.parse(payload)
       return runTaskSerialized(board, parsed.task_id, async () => {
         const liveActor = requireLiveTaskActor(board, actor.name)
-        const current = board.tasks.getTask(parsed.task_id)
-        if (current === null) throw new Error(`task ${JSON.stringify(parsed.task_id)} not found`)
+        const current = requireTask(board, parsed.task_id)
         const reviewerName = resolveReviewerName(board, parsed.reviewer_id, current.owner)
         if (
           reviewerName === current.reviewer_id &&
@@ -296,12 +303,12 @@ export async function executeTaskAction(
     }
     case 'move': {
       requireCoordinator(actor, op)
-      const p = z.object({ task_id: idStr, thread_id: idStr, ...revField }).parse(payload)
+      const p = MOVE_TASK_SCHEMA.parse(payload)
       return updateSerialized(p.task_id, p, 'task_moved')
     }
     case 'reopen': {
       requireCoordinator(actor, op)
-      const p = z.object({ task_id: idStr, ...revField }).parse(payload)
+      const p = REOPEN_TASK_SCHEMA.parse(payload)
       return updateSerialized(p.task_id, { ...p, state: 'in_progress' }, 'task_reopened')
     }
     case 'update': {
@@ -310,24 +317,11 @@ export async function executeTaskAction(
           'Use assign to change owner and assign_reviewer to change reviewer_id. No update applied.',
         )
       }
-      const parsed = z
-        .object({
-          task_id: idStr,
-          ...revField,
-          title: titleStr.optional(),
-          acceptance: sOpt,
-          state: stateOpt,
-          review_policy: policyOpt,
-          waiting: TaskWaitingSchema.nullable().optional(),
-          progress: z.object({ done: min0, total: min0 }).nullable().optional(),
-          ref_seq: min1.optional(),
-        })
-        .parse(payload)
+      const parsed = UPDATE_TASK_SCHEMA.parse(payload)
       return runTaskSerialized(board, parsed.task_id, async () => {
         const liveActor = requireLiveTaskActor(board, actor.name)
         const liveRole = resolvePublicRole(liveActor)
-        const current = board.tasks.getTask(parsed.task_id)
-        if (current === null) throw new Error(`task ${JSON.stringify(parsed.task_id)} not found`)
+        const current = requireTask(board, parsed.task_id)
         if (liveRole === 'verifier') throw new Error('verifier cannot update task')
         if (liveRole === 'worker' && current.owner !== liveActor.name) {
           throw new Error(

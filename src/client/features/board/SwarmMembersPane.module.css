@@ -73,7 +73,10 @@
   color: var(--swarm-label-2);
 }
 
-.warnTag {
+.warnTag,
+.statePill[data-state='paused'],
+.statePill[data-state='stopping'],
+.statePill[data-state='unconfirmed'] {
   background: var(--swarm-warn-bg);
   color: var(--swarm-warn-label);
 }
@@ -100,13 +103,6 @@
 .statePill[data-state='starting'] {
   background: var(--swarm-accent-bg);
   color: var(--swarm-accent);
-}
-
-.statePill[data-state='paused'],
-.statePill[data-state='stopping'],
-.statePill[data-state='unconfirmed'] {
-  background: var(--swarm-warn-bg);
-  color: var(--swarm-warn-label);
 }
 
 .statePill[data-state='failed'] {

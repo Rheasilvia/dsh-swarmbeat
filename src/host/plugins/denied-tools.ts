@@ -1,3 +1,14 @@
+const WRITE_TOOLS = ['write', 'edit', 'multi_edit', 'apply_patch', 'str_replace_editor'] as const
+
+const WORKTREE_TOOLS = ['enter_worktree', 'exit_worktree'] as const
+
+const TERMINAL_CONTROL_TOOLS = [
+  'terminal_open',
+  'terminal_send',
+  'terminal_signal',
+  'terminal_close',
+] as const
+
 export const SWARM_DENIED_BUILTIN_TOOLS = [
   'subagent',
   'subagent_fork',
@@ -17,45 +28,16 @@ export const SWARM_DENIED_BUILTIN_TOOLS = [
   'team_task_delete',
 ] as const
 
-export const VERIFIER_WRITE_DENIED_TOOLS = [
-  'write',
-  'edit',
-  'multi_edit',
-  'apply_patch',
-  'str_replace_editor',
-  'enter_worktree',
-  'exit_worktree',
-] as const
+export const VERIFIER_WRITE_DENIED_TOOLS = [...WRITE_TOOLS, ...WORKTREE_TOOLS] as const
 
 export const VERIFIER_SHELL_DENIED_TOOLS = [
   'cua_run_code',
   'run_code',
   'bash',
   'pwsh',
-  'terminal_open',
-  'terminal_send',
+  ...TERMINAL_CONTROL_TOOLS,
   'terminal_read',
-  'terminal_signal',
-  'terminal_close',
   'terminal_list',
-] as const
-
-export const MONITOR_DENIED_TOOLS = [
-  'write',
-  'edit',
-  'multi_edit',
-  'apply_patch',
-  'str_replace_editor',
-  'bash',
-  'pwsh',
-  'schedule_create',
-  'schedule_edit',
-  'enter_worktree',
-  'exit_worktree',
-  'terminal_open',
-  'terminal_send',
-  'terminal_signal',
-  'terminal_close',
 ] as const
 
 export const NARRATOR_EXTRA_DENIED_TOOLS = [
@@ -63,10 +45,8 @@ export const NARRATOR_EXTRA_DENIED_TOOLS = [
   'pwsh',
   'schedule_create',
   'schedule_edit',
-  'enter_worktree',
-  'exit_worktree',
-  'terminal_open',
-  'terminal_send',
-  'terminal_signal',
-  'terminal_close',
+  ...WORKTREE_TOOLS,
+  ...TERMINAL_CONTROL_TOOLS,
 ] as const
+
+export const MONITOR_DENIED_TOOLS = [...WRITE_TOOLS, ...NARRATOR_EXTRA_DENIED_TOOLS] as const

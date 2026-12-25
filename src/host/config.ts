@@ -17,9 +17,6 @@ export interface SwarmPluginConfig {
   readonly defaultWorkspaceMode: SwarmWorkspaceMode
   readonly channels: boolean
   readonly variant: SwarmPromptVariant
-  readonly executorProvider: string
-  readonly executorModel: string
-  readonly executorEffort: string
 }
 
 export interface SwarmVolatileRef<T> {
@@ -30,66 +27,47 @@ export type SwarmVolatilePluginConfig = {
   readonly [K in keyof SwarmPluginConfig]: SwarmVolatileRef<SwarmPluginConfig[K]>
 }
 
-type RequiredConfigKey =
-  'enabled' | 'dataDir' | 'maxLiveWorkers' | 'defaultWorkspaceMode' | 'channels' | 'variant'
-
 export type SwarmPluginConfigSource = {
-  readonly [K in RequiredConfigKey]: SwarmPluginConfig[K] | SwarmVolatileRef<SwarmPluginConfig[K]>
-} & {
-  readonly [K in Exclude<keyof SwarmPluginConfig, RequiredConfigKey>]?:
+  readonly [K in keyof SwarmPluginConfig]:
     SwarmPluginConfig[K] | SwarmVolatileRef<SwarmPluginConfig[K]>
 }
 
 export type SwarmPluginConfigInput = Partial<SwarmPluginConfig>
-
-const volatileStr = (def: string, desc: string) =>
-  z.string().default(def).description(desc).volatile()
 
 export const SwarmPluginConfigSchema: z<SwarmPluginConfigInput, SwarmVolatilePluginConfig> =
   z.object({
     enabled: z
       .boolean()
       .default(SWARM_PLUGIN_CONFIG_DEFAULTS.enabled)
-      .description('Enable /swarmit and /beat activations in root sessions.')
+      .description('Enable /swarmit activations.')
       .volatile(),
-    dataDir: volatileStr(
-      SWARM_PLUGIN_CONFIG_DEFAULTS.dataDir,
-      'Directory for newly activated swarm boards and state.',
-    ),
+    dataDir: z
+      .string()
+      .default(SWARM_PLUGIN_CONFIG_DEFAULTS.dataDir)
+      .description('Swarm data directory.')
+      .volatile(),
     maxLiveWorkers: z
       .natural()
       .min(SWARM_MAX_LIVE_WORKERS_MIN)
       .max(SWARM_MAX_LIVE_WORKERS_MAX)
       .default(SWARM_PLUGIN_CONFIG_DEFAULTS.maxLiveWorkers)
-      .description('Maximum concurrent live workers per swarm (1-32).')
+      .description('Max live workers per swarm (1-32).')
       .volatile(),
     defaultWorkspaceMode: z
       .union([...SWARM_WORKSPACE_MODES])
       .default(SWARM_PLUGIN_CONFIG_DEFAULTS.defaultWorkspaceMode)
-      .description('Default workspace mode for fresh workers omitting workspace.')
+      .description('Default worker workspace mode.')
       .volatile(),
     channels: z
       .boolean()
       .default(SWARM_PLUGIN_CONFIG_DEFAULTS.channels)
-      .description('Enable board channels for newly activated swarms.')
+      .description('Enable board channels.')
       .volatile(),
     variant: z
       .union([...SWARM_PROMPT_VARIANTS])
       .default(SWARM_PLUGIN_CONFIG_DEFAULTS.variant)
-      .description('Coordinator prompt variant for newly activated swarms.')
+      .description('Coordinator prompt variant.')
       .volatile(),
-    executorProvider: volatileStr(
-      SWARM_PLUGIN_CONFIG_DEFAULTS.executorProvider,
-      'Default provider for new Executor add batches.',
-    ),
-    executorModel: volatileStr(
-      SWARM_PLUGIN_CONFIG_DEFAULTS.executorModel,
-      'Default full model id for new Executor add batches.',
-    ),
-    executorEffort: volatileStr(
-      SWARM_PLUGIN_CONFIG_DEFAULTS.executorEffort,
-      'Default reasoning effort for new Executor add batches.',
-    ),
   })
 
 function isVolatileConfigRef<T>(value: unknown): value is SwarmVolatileRef<T> {
@@ -108,10 +86,7 @@ function unwrapConfigField<T>(value: T | SwarmVolatileRef<T> | undefined, fallba
 
 export function readSwarmPluginConfig(source: SwarmPluginConfigSource): SwarmPluginConfig {
   const read = <K extends keyof SwarmPluginConfig>(key: K): SwarmPluginConfig[K] =>
-    unwrapConfigField(
-      source[key] as SwarmPluginConfig[K] | SwarmVolatileRef<SwarmPluginConfig[K]> | undefined,
-      SWARM_PLUGIN_CONFIG_DEFAULTS[key],
-    )
+    unwrapConfigField(source[key], SWARM_PLUGIN_CONFIG_DEFAULTS[key])
   return {
     enabled: read('enabled'),
     dataDir: read('dataDir'),
@@ -119,9 +94,6 @@ export function readSwarmPluginConfig(source: SwarmPluginConfigSource): SwarmPlu
     defaultWorkspaceMode: read('defaultWorkspaceMode'),
     channels: read('channels'),
     variant: read('variant'),
-    executorProvider: read('executorProvider').trim(),
-    executorModel: read('executorModel').trim(),
-    executorEffort: read('executorEffort').trim(),
   }
 }
 

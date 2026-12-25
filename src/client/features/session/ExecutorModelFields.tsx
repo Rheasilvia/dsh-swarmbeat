@@ -3,117 +3,108 @@ import type { SwarmLocaleKey } from '@client/domain/locales'
 import { cx } from '@client/components/class-names'
 import primitives from '@client/components/primitives.module.css'
 import {
-  decodeExecutorModelKey,
   encodeExecutorModelKey,
   formatExecutorModelLabel,
-  isSavedExecutorModelMissing,
-  resolveExecutorEffortChoices,
+  type SwarmSessionExecutorState,
   type SwarmSettingsCatalogState,
 } from './executor-catalog.ts'
 import css from './SwarmSettingsFields.module.css'
-import type { SwarmSettingsDraft, SwarmSettingsValidationErrors } from './settings-draft.ts'
+import type { useExecutorSettings } from './useExecutorSettings.ts'
 
 export interface ExecutorModelFieldsProps {
   readonly instanceId: string
-  readonly draft: SwarmSettingsDraft
-  readonly validation: SwarmSettingsValidationErrors
+  readonly executor: SwarmSessionExecutorState
   readonly catalog: SwarmSettingsCatalogState
-  readonly effortClearedNotice: boolean
-  readonly disabled: boolean
+  readonly state: ReturnType<typeof useExecutorSettings>
   readonly t: Translate<SwarmLocaleKey>
-  readonly onReloadCatalog?: () => void
-  readonly onModelChange: (provider: string, model: string) => void
-  readonly onEffortChange: (effort: string) => void
+  readonly onRetry?: (() => void) | undefined
 }
 
 export function ExecutorModelFields({
   instanceId,
-  draft,
-  validation,
+  executor,
   catalog,
-  effortClearedNotice,
-  disabled,
+  state,
   t,
-  onReloadCatalog,
-  onModelChange,
-  onEffortChange,
+  onRetry,
 }: ExecutorModelFieldsProps) {
   const modelId = `${instanceId}-executor-model`
-  const modelHintId = `${instanceId}-executor-model-hint`
-  const modelStatusId = `${instanceId}-executor-model-status`
   const effortId = `${instanceId}-executor-effort`
-  const effortHintId = `${instanceId}-executor-effort-hint`
-  const effortStatusId = `${instanceId}-executor-effort-status`
-
-  const isInherit = draft.executorProvider.length === 0 && draft.executorModel.length === 0
-  const selectedKey = encodeExecutorModelKey(draft.executorProvider, draft.executorModel)
-  const savedModelMissing = isSavedExecutorModelMissing(
-    draft.executorProvider,
-    draft.executorModel,
-    catalog,
-  )
-  const effortInfo = resolveExecutorEffortChoices(
-    draft.executorProvider,
-    draft.executorModel,
-    draft.executorEffort,
-    catalog,
-  )
-  const savedModelDisplay = `${draft.executorProvider}/${draft.executorModel}`
-  const hasSavedUnlisted =
-    !isInherit &&
-    !catalog.models.some(
-      (entry) => entry.provider === draft.executorProvider && entry.id === draft.executorModel,
-    )
+  const { choice, key, current, efforts, metaUnavailable, missingEffort, notice } = state
+  const hasSnapshot = executor.snapshot !== undefined
+  const savedModelDisplay = `${choice.provider}/${choice.model}`
+  const hasSavedUnlisted = hasSnapshot && Boolean(key) && !current
+  const btnCls = cx(primitives['focusRingTight'], css['switch'])
+  const selCls = cx(primitives['mono'], primitives['focusRingTight'], css['input'])
+  const blockCls = cx(primitives['col'], primitives['minW0'], css['fieldBlock'])
+  const showRetry =
+    Boolean(onRetry) &&
+    (catalog.status === 'error' ||
+      catalog.unavailableProviders.length > 0 ||
+      metaUnavailable ||
+      executor.status === 'error')
+  const isErrorNotice =
+    notice !== null &&
+    notice !== 'settings.executor.saved' &&
+    notice !== 'settings.executor.effortCleared'
 
   return (
-    <>
-      <div className={cx(primitives['col'], primitives['minW0'], css['fieldBlock'])}>
+    <section className={cx(primitives['col'], css['section'])} aria-labelledby={`${modelId}-label`}>
+      <div className={blockCls}>
         <div className={cx(primitives['rowWrap'], css['sectionHeader'])}>
-          <label htmlFor={modelId} className={css['fieldLabel']}>
+          <label id={`${modelId}-label`} htmlFor={modelId} className={css['fieldLabel']}>
             {t('settings.field.executorModel.label')}
           </label>
-          {(catalog.status === 'error' ||
-            catalog.unavailableProviders.length > 0 ||
-            effortInfo.mode === 'unavailable-metadata') &&
-          onReloadCatalog ? (
-            <button
-              type="button"
-              className={cx(primitives['focusRingTight'], css['switch'])}
-              onClick={onReloadCatalog}
-            >
+          {showRetry ? (
+            <button type="button" className={btnCls} onClick={onRetry}>
               {t('settings.executor.retry')}
             </button>
           ) : null}
+          <button
+            type="button"
+            className={btnCls}
+            disabled={!state.canSave}
+            onClick={() => void state.save()}
+          >
+            {t(state.saving ? 'settings.action.saving' : 'settings.executor.save')}
+          </button>
         </div>
         <select
           id={modelId}
-          value={selectedKey}
-          disabled={disabled}
-          aria-invalid={validation.executorPair}
-          aria-describedby={`${modelHintId} ${modelStatusId}`}
-          className={cx(primitives['mono'], primitives['focusRingTight'], css['input'])}
-          onChange={(event) => {
-            const decoded = decodeExecutorModelKey(event.currentTarget.value)
-            if (decoded) onModelChange(decoded.provider, decoded.model)
-          }}
+          value={key}
+          disabled={state.controlsDisabled}
+          aria-describedby={`${modelId}-hint ${modelId}-status`}
+          className={selCls}
+          onChange={(e) => state.changeModel(e.currentTarget.value)}
         >
           <option value="">{t('settings.option.executor.inheritCaller')}</option>
-          {hasSavedUnlisted ? <option value={selectedKey}>{savedModelDisplay}</option> : null}
+          {hasSavedUnlisted ? <option value={key}>{savedModelDisplay}</option> : null}
           {catalog.models.map((entry) => {
-            const key = encodeExecutorModelKey(entry.provider, entry.id)
+            const k = encodeExecutorModelKey(entry.provider, entry.id)
             return (
-              <option key={key} value={key}>
-                {formatExecutorModelLabel(entry, catalog.models)}
+              <option key={k} value={k}>
+                {formatExecutorModelLabel(entry)}
               </option>
             )
           })}
         </select>
-        <span id={modelHintId} className={css['fieldHint']}>
+        <span id={`${modelId}-hint`} className={css['fieldHint']}>
           {t('settings.field.executorModel.hint')}
         </span>
-        <div id={modelStatusId} className={primitives['col']}>
-          {validation.executorPair ? (
-            <span className={css['fieldError']}>{t('settings.error.executorPair')}</span>
+        <div id={`${modelId}-status`} className={primitives['col']}>
+          {!hasSnapshot && executor.status === 'loading' && catalog.status !== 'loading' ? (
+            <span className={css['fieldHint']}>{t('settings.executor.loading')}</span>
+          ) : null}
+          {!hasSnapshot && executor.status === 'error' ? (
+            <span className={css['fieldError']}>{t('settings.executor.loadFailed')}</span>
+          ) : null}
+          {notice === 'settings.executor.saved' ? (
+            <output className={css['fieldHint']}>{t(notice)}</output>
+          ) : null}
+          {isErrorNotice ? (
+            <span className={css['fieldError']} role="alert">
+              {t(notice)}
+            </span>
           ) : null}
           {catalog.status === 'loading' ? (
             <span className={css['fieldHint']}>{t('settings.executor.loading')}</span>
@@ -121,7 +112,7 @@ export function ExecutorModelFields({
           {catalog.status === 'error' ? (
             <span className={css['fieldError']}>{t('settings.executor.error')}</span>
           ) : null}
-          {catalog.status === 'ready' && catalog.models.length === 0 ? (
+          {catalog.status === 'ready' && !catalog.models.length ? (
             <span className={css['fieldHint']}>{t('settings.executor.empty')}</span>
           ) : null}
           {catalog.unavailableProviders.length > 0 ? (
@@ -131,7 +122,7 @@ export function ExecutorModelFields({
               })}
             </span>
           ) : null}
-          {savedModelMissing ? (
+          {hasSavedUnlisted && catalog.status === 'ready' ? (
             <span className={css['fieldError']}>
               {t('settings.executor.savedModelMissing', { model: savedModelDisplay })}
             </span>
@@ -139,53 +130,56 @@ export function ExecutorModelFields({
         </div>
       </div>
 
-      <div className={cx(primitives['col'], primitives['minW0'], css['fieldBlock'])}>
+      <div className={blockCls}>
         <label htmlFor={effortId} className={css['fieldLabel']}>
           {t('settings.field.executorEffort.label')}
         </label>
         <select
           id={effortId}
-          value={draft.executorEffort}
-          disabled={disabled}
-          aria-describedby={`${effortHintId} ${effortStatusId}`}
-          className={cx(primitives['mono'], primitives['focusRingTight'], css['input'])}
-          onChange={(event) => onEffortChange(event.currentTarget.value)}
+          value={choice.effort}
+          disabled={state.controlsDisabled}
+          aria-describedby={`${effortId}-hint ${effortId}-status`}
+          className={selCls}
+          onChange={(e) => state.changeEffort(e.currentTarget.value)}
         >
           <option value="">
-            {isInherit
-              ? t('settings.option.executor.inheritEffort')
-              : t('settings.option.executor.modelDefault')}
+            {t(
+              key
+                ? 'settings.option.executor.modelDefault'
+                : 'settings.option.executor.inheritEffort',
+            )}
           </option>
-          {draft.executorEffort.length > 0 &&
-          !effortInfo.options.some((opt) => opt.id === draft.executorEffort) ? (
-            <option value={draft.executorEffort}>{draft.executorEffort}</option>
-          ) : null}
-          {effortInfo.options.map((opt) => (
+          {missingEffort ? <option value={choice.effort}>{choice.effort}</option> : null}
+          {efforts.map((opt) => (
             <option key={opt.id} value={opt.id}>
               {opt.name}
             </option>
           ))}
         </select>
-        <span id={effortHintId} className={css['fieldHint']}>
+        <span id={`${effortId}-hint`} className={css['fieldHint']}>
           {t('settings.field.executorEffort.hint')}
         </span>
-        <div id={effortStatusId} className={primitives['col']}>
-          {effortClearedNotice ? (
-            <span className={css['fieldHint']}>{t('settings.executor.effortCleared')}</span>
+        <div id={`${effortId}-status`} className={primitives['col']}>
+          {notice === 'settings.executor.effortCleared' ? (
+            <span className={css['fieldHint']}>{t(notice)}</span>
           ) : null}
-          {effortInfo.mode === 'unavailable-metadata' ? (
+          {metaUnavailable ? (
             <span className={css['fieldHint']}>{t('settings.executor.metaUnavailable')}</span>
           ) : null}
-          {effortInfo.mode === 'empty' ? (
+          {current && !metaUnavailable && !efforts.length ? (
             <span className={css['fieldHint']}>{t('settings.executor.noEfforts')}</span>
           ) : null}
-          {effortInfo.savedEffortMissing ? (
+          {hasSnapshot &&
+          missingEffort &&
+          !metaUnavailable &&
+          (!key || current) &&
+          catalog.status === 'ready' ? (
             <span className={css['fieldError']}>
-              {t('settings.executor.savedEffortMissing', { effort: draft.executorEffort })}
+              {t('settings.executor.savedEffortMissing', { effort: choice.effort })}
             </span>
           ) : null}
         </div>
       </div>
-    </>
+    </section>
   )
 }

@@ -75,8 +75,7 @@ function enqueueProjectionRefresh(token: object, entry: RefreshQueueEntry): void
 
 function entriesEqual(a: SessionTokenUsageEntry, b: SessionTokenUsageEntry): boolean {
   if (a.status !== b.status) return false
-  if (a.usage === undefined && b.usage === undefined) return true
-  if (a.usage === undefined || b.usage === undefined) return false
+  if (!a.usage || !b.usage) return a.usage === b.usage
   return (
     a.usage.uncachedInputTokens === b.usage.uncachedInputTokens &&
     a.usage.outputTokens === b.usage.outputTokens &&
@@ -87,19 +86,18 @@ function entriesEqual(a: SessionTokenUsageEntry, b: SessionTokenUsageEntry): boo
 
 function snapshotsEqual(a: SessionTokenUsageSnapshot, b: SessionTokenUsageSnapshot): boolean {
   if (a.available !== b.available) return false
-  const aKeys = Object.keys(a.entries)
+  const keys = Object.keys(a.entries)
   const bKeys = Object.keys(b.entries)
-  if (aKeys.length !== bKeys.length) return false
-  for (let i = 0; i < aKeys.length; i += 1) {
-    const key = aKeys[i]
-    if (key === undefined || key !== bKeys[i]) return false
-    const aEntry = a.entries[key]
-    const bEntry = b.entries[key]
-    if (aEntry === undefined || bEntry === undefined || !entriesEqual(aEntry, bEntry)) {
-      return false
-    }
-  }
-  return true
+  return (
+    keys.length === bKeys.length &&
+    keys.every(
+      (key, i) =>
+        key === bKeys[i] &&
+        a.entries[key] !== undefined &&
+        b.entries[key] !== undefined &&
+        entriesEqual(a.entries[key], b.entries[key]),
+    )
+  )
 }
 
 export function createSessionsHolder(ctx: ClientContext): SessionsHolder {
@@ -161,14 +159,7 @@ export function useSessionTokenUsage(
 ): SessionTokenUsageSnapshot | undefined {
   const stableIdsRef = useRef<readonly string[]>([])
   const resolveStableIds = useCallback((): readonly string[] => {
-    const unique: string[] = []
-    const seen = new Set<string>()
-    for (const id of sessionIds) {
-      if (!seen.has(id)) {
-        seen.add(id)
-        unique.push(id)
-      }
-    }
+    const unique = [...new Set(sessionIds)]
     const prev = stableIdsRef.current
     if (prev.length === unique.length && prev.every((id, index) => id === unique[index])) {
       return prev

@@ -1,5 +1,5 @@
 const HOST_OUTER =
-  '^src/host/(adapter|plugins)/|^src/host/(index|tools|commands|service|http-api|projection|config|dsh-compat|swarm-mount)\\.ts$'
+  '^src/host/(adapter|plugins)/|^src/host/(index|tools|commands|service|io-service|executor-preferences|http-api|projection|config|dsh-compat|swarm-mount)\\.ts$'
 
 module.exports = {
   forbidden: [

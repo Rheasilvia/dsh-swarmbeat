@@ -4,7 +4,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { MemberConfinementState } from '@shared'
 import { canonicalizePath, isSamePath } from '@host/platform'
 import { SWARM_DENIED_BUILTIN_TOOLS } from '../plugins/tool-definitions.ts'
-import { lookupOptionalService } from '../dsh-compat.ts'
+import { lookupOptionalService, type DshSandboxPolicyService } from '../dsh-compat.ts'
 
 export interface WritableRootGrantContext {
   readonly ctx: Context
@@ -108,28 +108,33 @@ export function restrictBuiltinTools(
   }
 }
 
+export function readSandboxMode(
+  sandboxPolicy: DshSandboxPolicyService | undefined,
+  session: Agent['session'],
+): string | undefined {
+  if (sandboxPolicy === undefined) return undefined
+  if (typeof sandboxPolicy.overrideOf === 'function') {
+    const ov = sandboxPolicy.overrideOf(session)
+    if (ov !== undefined) return ov
+  }
+  if (typeof sandboxPolicy.resolve === 'function') {
+    return sandboxPolicy.resolve({ session })?.mode
+  }
+  return sandboxPolicy.defaultMode
+}
+
 export function resolveVerifierSandboxConfinement(
   ctx: Context,
   session: Agent['session'],
 ): MemberConfinementState {
   const sandboxPolicy = lookupOptionalService(ctx, 'sandboxPolicy')
   if (sandboxPolicy === undefined) return 'unverified'
-  const readMode = (): string | undefined => {
-    if (typeof sandboxPolicy.overrideOf === 'function') {
-      const ov = sandboxPolicy.overrideOf(session)
-      if (ov !== undefined) return ov
-    }
-    if (typeof sandboxPolicy.resolve === 'function') {
-      return sandboxPolicy.resolve({ session })?.mode
-    }
-    return sandboxPolicy.defaultMode
-  }
-  if (readMode() === 'read-only') return 'verified'
+  if (readSandboxMode(sandboxPolicy, session) === 'read-only') return 'verified'
   const appender = session as unknown as { append?: (type: string, data: unknown) => void }
   if (typeof appender.append === 'function') {
     try {
       appender.append('sandbox/mode', { mode: 'read-only', source: 'verifier_confinement' })
-      if (readMode() === 'read-only') return 'verified'
+      if (readSandboxMode(sandboxPolicy, session) === 'read-only') return 'verified'
     } catch {
       return 'unverified'
     }

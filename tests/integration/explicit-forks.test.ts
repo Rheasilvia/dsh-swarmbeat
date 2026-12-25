@@ -1283,8 +1283,6 @@ describe.each(DSH_HOST_PROFILES)('explicit-forks dual-host ($hostVersion)', (pro
       dataDir: join(root, 'data'),
       maxLiveWorkers: 10,
       defaultWorkspaceMode: 'inherit',
-      executorProvider: 'mock',
-      executorModel: 'mock-backup',
     })
     await ctx.plugin(toolsEntry)
     await ctx.plugin(commandsEntry)

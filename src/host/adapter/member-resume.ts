@@ -64,58 +64,48 @@ export async function attachLiveDshMember(deps: AttachLiveMemberDeps): Promise<A
     await runCleanupSafe(deps.cleanup)
     return null
   }
-  if (deps.registry.hasComposed(deps.agent)) {
-    deps.onChildRegistered?.(deps.agent.id)
-    deps.registry.bindMemberSession(targetMember.name, deps.agent.id)
-    if (deps.cleanup !== undefined) {
-      deps.registry.registerChildCleanup(targetMember.name, deps.cleanup)
+  if (!deps.registry.hasComposed(deps.agent)) {
+    try {
+      deps.registry.disposeMemberDisposers(targetMember.name)
+      const runtime = deps.requireRuntime()
+      const assembled = runtime.assembleMemberPrompt({
+        name: targetMember.name,
+        role: targetMember.role,
+        ...(targetMember.duty !== undefined ? { duty: targetMember.duty } : {}),
+        ...(targetMember.public_role !== undefined ? { publicRole: targetMember.public_role } : {}),
+        ...(targetMember.confinement !== undefined
+          ? { confinement: targetMember.confinement }
+          : {}),
+        workspace: targetMember.workspace,
+        ...(targetMember.workspaces !== undefined ? { workspaces: targetMember.workspaces } : {}),
+        channels: targetMember.channels,
+      })
+      await deps.composer.composeMember(deps.agent, {
+        memberName: targetMember.name,
+        role: targetMember.role,
+        ...(targetMember.duty !== undefined ? { duty: targetMember.duty } : {}),
+        ...(targetMember.public_role !== undefined ? { publicRole: targetMember.public_role } : {}),
+        baseSystemPrompt: assembled.fullText,
+        promptSections: assembled.sections,
+        ...(assembled.overviewFile !== undefined ? { overviewFile: assembled.overviewFile } : {}),
+        workspace: targetMember.workspace,
+        ...(targetMember.workspaces !== undefined ? { workspaces: targetMember.workspaces } : {}),
+        onConfinementResolved: (state) => {
+          runtime.onConfinementResolved?.(targetMember.name, state)
+        },
+      })
+    } catch (error) {
+      deps.registry.disposeMemberDisposers(targetMember.name)
+      await runCleanupSafe(deps.cleanup)
+      throw error
     }
-    if (!isCoordinatorMember(targetMember)) {
-      await restoreTurnBoundary(deps.agent)
-    }
-    return deps.agent
   }
-  try {
-    deps.registry.disposeMemberDisposers(targetMember.name)
-    const runtime = deps.requireRuntime()
-    const assembled = runtime.assembleMemberPrompt({
-      name: targetMember.name,
-      role: targetMember.role,
-      ...(targetMember.duty !== undefined ? { duty: targetMember.duty } : {}),
-      ...(targetMember.public_role !== undefined ? { publicRole: targetMember.public_role } : {}),
-      ...(targetMember.confinement !== undefined ? { confinement: targetMember.confinement } : {}),
-      workspace: targetMember.workspace,
-      ...(targetMember.workspaces !== undefined ? { workspaces: targetMember.workspaces } : {}),
-      channels: targetMember.channels,
-    })
-    await deps.composer.composeMember(deps.agent, {
-      memberName: targetMember.name,
-      role: targetMember.role,
-      ...(targetMember.duty !== undefined ? { duty: targetMember.duty } : {}),
-      ...(targetMember.public_role !== undefined ? { publicRole: targetMember.public_role } : {}),
-      baseSystemPrompt: assembled.fullText,
-      promptSections: assembled.sections,
-      ...(assembled.overviewFile !== undefined ? { overviewFile: assembled.overviewFile } : {}),
-      workspace: targetMember.workspace,
-      ...(targetMember.workspaces !== undefined ? { workspaces: targetMember.workspaces } : {}),
-      onConfinementResolved: (state) => {
-        runtime.onConfinementResolved?.(targetMember.name, state)
-      },
-    })
-    deps.onChildRegistered?.(deps.agent.id)
-    deps.registry.bindMemberSession(targetMember.name, deps.agent.id)
-    if (deps.cleanup !== undefined) {
-      deps.registry.registerChildCleanup(targetMember.name, deps.cleanup)
-    }
-    if (!isCoordinatorMember(targetMember)) {
-      await restoreTurnBoundary(deps.agent)
-    }
-    return deps.agent
-  } catch (error) {
-    deps.registry.disposeMemberDisposers(targetMember.name)
-    await runCleanupSafe(deps.cleanup)
-    throw error
-  }
+  deps.onChildRegistered?.(deps.agent.id)
+  deps.registry.bindMemberSession(targetMember.name, deps.agent.id)
+  if (deps.cleanup !== undefined)
+    deps.registry.registerChildCleanup(targetMember.name, deps.cleanup)
+  if (!isCoordinatorMember(targetMember)) await restoreTurnBoundary(deps.agent)
+  return deps.agent
 }
 
 export function snapshotDshLiveMemberStates(ctx: Context): ReadonlyMap<string, 'idle' | 'running'> {

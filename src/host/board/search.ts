@@ -20,24 +20,61 @@ export interface ValidatedSearchFilter {
 }
 
 export function validateReadBoardFilters(options: ReadBoardOptions): ValidatedSearchFilter {
-  const rawMember =
-    typeof options.member === 'string' ? options.member.trim().replace(/^@/u, '').toLowerCase() : ''
-  const member = rawMember.length > 0 ? rawMember : null
+  const norm = (v: unknown, lower = false): string | null => {
+    const s = typeof v === 'string' ? v.trim() : ''
+    return s.length > 0 ? (lower ? s.toLowerCase() : s) : null
+  }
+  const member = norm(
+    typeof options.member === 'string' ? options.member.trim().replace(/^@/u, '') : '',
+    true,
+  )
   if (options.direction !== undefined && member === null) {
     throw new Error('read_board direction requires member')
   }
   const direction: BoardSearchDirection = options.direction ?? 'either'
-  const rawKind = typeof options.kind === 'string' ? options.kind.trim().toLowerCase() : ''
-  const kind = rawKind.length > 0 ? (rawKind as BoardPostKind) : null
-  const rawTaskId = typeof options.task_id === 'string' ? options.task_id.trim() : ''
-  const taskId = rawTaskId.length > 0 ? rawTaskId : null
-  const rawThreadId = typeof options.thread_id === 'string' ? options.thread_id.trim() : ''
-  const threadId = rawThreadId.length > 0 ? rawThreadId : null
-  const rawQuery = typeof options.query === 'string' ? options.query.trim().toLowerCase() : ''
-  const query = rawQuery.length > 0 ? rawQuery : null
+  const kind = norm(options.kind, true) as BoardPostKind | null
+  const taskId = norm(options.task_id)
+  const threadId = norm(options.thread_id)
+  const query = norm(options.query, true)
   const active =
     member !== null || kind !== null || taskId !== null || threadId !== null || query !== null
   return { active, member, direction, kind, taskId, threadId, query }
+}
+
+export function collectAddressedMembers(
+  membersMap: ReadonlyMap<
+    string,
+    { readonly name: string; readonly killed: boolean; readonly retired?: boolean }
+  >,
+  msg: Pick<DecoratedBoardMessage, 'agent' | 'mentions' | 'via_channel' | 'all'>,
+  options?: { readonly excludeRetired?: boolean; readonly excludeAuthor?: boolean },
+): Set<string> {
+  const recipients = new Set<string>()
+  const memberNames = [...membersMap.keys()]
+  for (const token of msg.mentions) {
+    const lower = token.toLowerCase()
+    if (membersMap.has(lower)) {
+      recipients.add(lower)
+    } else {
+      for (const matched of matchGroupMembers(lower, memberNames)) {
+        recipients.add(matched.toLowerCase())
+      }
+    }
+  }
+  for (const via of msg.via_channel ?? []) recipients.add(via.toLowerCase())
+  if (msg.all === true) {
+    for (const member of membersMap.values()) {
+      if (
+        !member.killed &&
+        (!options?.excludeRetired || member.retired !== true) &&
+        member.name !== msg.agent
+      ) {
+        recipients.add(member.name)
+      }
+    }
+  }
+  if (options?.excludeAuthor) recipients.delete(msg.agent.toLowerCase())
+  return recipients
 }
 
 export function expandMessageRecipients(
@@ -49,29 +86,10 @@ export function expandMessageRecipients(
   if (recorded !== null && recorded !== undefined) {
     return { recipients: new Set(recorded), targetingIncomplete: false }
   }
-  const recipients = new Set<string>()
-  const memberNames = [...state.membersMap.keys()]
-  for (const token of msg.mentions) {
-    const lower = token.toLowerCase()
-    if (state.membersMap.has(lower)) {
-      recipients.add(lower)
-    } else {
-      for (const matched of matchGroupMembers(lower, memberNames)) {
-        recipients.add(matched.toLowerCase())
-      }
-    }
+  return {
+    recipients: collectAddressedMembers(state.membersMap, msg),
+    targetingIncomplete: true,
   }
-  for (const via of msg.via_channel ?? []) {
-    recipients.add(via.toLowerCase())
-  }
-  if (msg.all === true) {
-    for (const member of state.membersMap.values()) {
-      if (!member.killed && member.name !== msg.agent) {
-        recipients.add(member.name)
-      }
-    }
-  }
-  return { recipients, targetingIncomplete: true }
 }
 
 export function matchesBoardSearchFilter(

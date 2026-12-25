@@ -63,13 +63,19 @@ type ParsedByteRange =
   | { readonly kind: 'invalid' }
   | { readonly kind: 'range'; readonly start: number; readonly end: number }
 
-export function jsonResponse(payload: unknown, method: string, status = 200): Response {
+export function jsonResponse(
+  payload: unknown,
+  method: string,
+  status = 200,
+  extraHeaders?: Readonly<Record<string, string>>,
+): Response {
   return new Response(method === 'HEAD' ? null : JSON.stringify(payload), {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store',
       'X-Content-Type-Options': 'nosniff',
+      ...extraHeaders,
     },
   })
 }
@@ -106,38 +112,34 @@ function resolveWorkspaceCandidates(
   board: Board,
   artifact: StageArtifactView,
 ): { readonly roots: readonly string[]; readonly isReleasedOrGone: boolean } {
+  const seen = new Set<string>()
+  const roots: string[] = []
+  const push = (raw: string | undefined, requireDir = false): void => {
+    if (!raw || !raw.trim()) return
+    const p = requireDir ? raw : resolve(raw)
+    if (seen.has(p) || (requireDir && !isExistingDirectory(p))) return
+    seen.add(p)
+    roots.push(p)
+  }
   if (artifact.workspaceMode === 'inherit') {
-    const seen = new Set<string>()
-    const roots: string[] = []
-    const addRoot = (rawPath: string | undefined): void => {
-      if (rawPath === undefined || rawPath.trim().length === 0) return
-      const resolved = resolve(rawPath)
-      if (seen.has(resolved)) return
-      seen.add(resolved)
-      roots.push(resolved)
-    }
-    addRoot(board.workspaceRoot)
-    for (const candidateMember of [board.member(artifact.member), board.coordinator()]) {
-      if (candidateMember === null) continue
-      for (const ws of memberWorkspacesOf(candidateMember)) {
-        if (ws.kind === 'inherit') addRoot(ws.path)
+    push(board.workspaceRoot)
+    for (const m of [board.member(artifact.member), board.coordinator()]) {
+      if (m) {
+        for (const ws of memberWorkspacesOf(m)) if (ws.kind === 'inherit') push(ws.path)
       }
     }
     return { roots, isReleasedOrGone: false }
   }
   const owner = board.member(artifact.member)
-  if (owner !== null && !owner.killed) {
+  if (owner && !owner.killed) {
     const ordered = memberWorkspacesOf(owner)
-    const matching = ordered.filter((ws) => ws.kind === artifact.workspaceMode)
-    const others = ordered.filter((ws) => ws.kind !== artifact.workspaceMode)
-    const seen = new Set<string>()
-    const existing: string[] = []
-    for (const ws of [...matching, ...others]) {
-      if (ws.path.length === 0 || seen.has(ws.path)) continue
-      seen.add(ws.path)
-      if (isExistingDirectory(ws.path)) existing.push(ws.path)
+    for (const ws of [
+      ...ordered.filter((w) => w.kind === artifact.workspaceMode),
+      ...ordered.filter((w) => w.kind !== artifact.workspaceMode),
+    ]) {
+      push(ws.path, true)
     }
-    if (existing.length > 0) return { roots: existing, isReleasedOrGone: false }
+    if (roots.length > 0) return { roots, isReleasedOrGone: false }
   }
   return {
     roots: board.workspaceRoot.length > 0 ? [board.workspaceRoot] : [],
@@ -325,37 +327,26 @@ export function serveStageContent(board: Board, request: Request, url: URL): Res
     }
 
     const isHead = request.method === 'HEAD'
-    if (parsedRange.kind === 'range') {
-      const length = parsedRange.end - parsedRange.start + 1
-      const body = isHead
-        ? null
-        : toWebBodyStream(
-            opened.fd,
-            { start: parsedRange.start, end: parsedRange.end },
-            request.signal,
-          )
-      if (!isHead) fdTransferredToStream = true
-      return new Response(body, {
-        status: 206,
-        headers: {
-          ...baseHeaders,
-          'Content-Range': `bytes ${String(parsedRange.start)}-${String(parsedRange.end)}/${String(opened.size)}`,
-          'Content-Length': String(length),
-        },
-      })
+    const isRange = parsedRange.kind === 'range'
+    const start = isRange ? parsedRange.start : 0
+    const end = isRange ? parsedRange.end : opened.size - 1
+    const length = isRange ? end - start + 1 : opened.size
+    const headers: Record<string, string> = {
+      ...baseHeaders,
+      ...(isRange
+        ? { 'Content-Range': `bytes ${String(start)}-${String(end)}/${String(opened.size)}` }
+        : {}),
+      'Content-Length': String(length),
     }
-    if (isHead || opened.size === 0) {
+    if (isHead || (!isRange && opened.size === 0)) {
       return new Response(isHead ? null : new Uint8Array(0), {
-        status: 200,
-        headers: { ...baseHeaders, 'Content-Length': String(opened.size) },
+        status: isRange ? 206 : 200,
+        headers,
       })
     }
-    const body = toWebBodyStream(opened.fd, { start: 0, end: opened.size - 1 }, request.signal)
+    const body = toWebBodyStream(opened.fd, { start, end }, request.signal)
     fdTransferredToStream = true
-    return new Response(body, {
-      status: 200,
-      headers: { ...baseHeaders, 'Content-Length': String(opened.size) },
-    })
+    return new Response(body, { status: isRange ? 206 : 200, headers })
   } finally {
     if (!fdTransferredToStream) closeFdQuietly(opened.fd)
   }

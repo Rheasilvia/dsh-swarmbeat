@@ -35,21 +35,17 @@ export interface SwarmMonitorToolOutcome {
 }
 
 export function resolveEffectiveMonitorMode(board: Board): SwarmMonitorMode {
-  if (board.monitorModeExplicit && board.monitorMode !== undefined) {
-    return board.monitorMode
-  }
-  const hasLiveMonitor = board
-    .allMembers()
-    .some((member) => !member.killed && member.retired !== true && isMonitorMember(member))
-  return hasLiveMonitor ? 'active' : 'passive'
+  if (board.monitorModeExplicit && board.monitorMode !== undefined) return board.monitorMode
+  return resolveActiveMonitorExecutor(board) !== null ? 'active' : 'passive'
 }
 
 export function resolveActiveMonitorExecutor(board: Board): SwarmMemberRecord | null {
-  const candidates = board
-    .allMembers()
-    .filter((member) => !member.killed && member.retired !== true && isMonitorMember(member))
-    .sort((a, b) => a.name.localeCompare(b.name))
-  return candidates[0] ?? null
+  return (
+    board
+      .allMembers()
+      .filter((m) => !m.killed && m.retired !== true && isMonitorMember(m))
+      .sort((a, b) => a.name.localeCompare(b.name))[0] ?? null
+  )
 }
 
 function hasUnfinishedWork(board: Board): boolean {
@@ -124,18 +120,14 @@ export class StallController {
 
   syncRuntimeState(): void {
     const mode = this.effectiveMode()
-    const note = this.activeNote()
-    this.#deps.board.setMonitorStatusNote(note)
-    if (this.#deps.isClosed() || this.#deps.board.finished) {
+    this.#deps.board.setMonitorStatusNote(this.activeNote())
+    if (this.#deps.isClosed() || this.#deps.board.finished || mode === 'off') {
       this.#stopTimer()
       this.#deps.stopActiveTimers()
-      return
-    }
-    if (mode === 'off') {
-      this.#stopTimer()
-      this.#deps.stopActiveTimers()
-      this.#idleAt = null
-      this.#deps.board.setStallAlert(null)
+      if (mode === 'off' && !this.#deps.isClosed() && !this.#deps.board.finished) {
+        this.#idleAt = null
+        this.#deps.board.setStallAlert(null)
+      }
       return
     }
     if (mode === 'passive') {
@@ -146,8 +138,7 @@ export class StallController {
     this.#stopTimer()
     this.#idleAt = null
     this.#deps.board.setStallAlert(null)
-    const executor = resolveActiveMonitorExecutor(this.#deps.board)
-    this.#deps.syncActiveTimer(executor?.name ?? null)
+    this.#deps.syncActiveTimer(resolveActiveMonitorExecutor(this.#deps.board)?.name ?? null)
   }
 
   bumpGen(): number {

@@ -43,7 +43,7 @@ export interface PendingMemberSetup {
   readonly initialTurnViaSubagent?: boolean
 }
 
-function drainDisposers(list: Array<() => void>): void {
+export function drainDisposers(list: Array<() => void>): void {
   for (const dispose of list.splice(0)) {
     try {
       dispose()
@@ -217,19 +217,22 @@ export class DshSessionRegistry {
 
   disposeAll(): void {
     for (const timer of this.#timers.values()) clearInterval(timer)
-    this.#timers.clear()
     for (const disposers of this.#mDisposers.values()) drainDisposers(disposers)
-    this.#mDisposers.clear()
-    for (const cleanup of this.#cleanups.values()) {
+    for (const cleanup of this.#cleanups.values())
       void Promise.resolve(cleanup()).catch(() => undefined)
-    }
-    this.#cleanups.clear()
     drainDisposers(this.#disposers)
-    this.#pending.clear()
-    this.#byMember.clear()
-    this.#bySession.clear()
-    this.#alloc.clear()
-    this.#subNames.clear()
+    for (const col of [
+      this.#timers,
+      this.#mDisposers,
+      this.#cleanups,
+      this.#pending,
+      this.#byMember,
+      this.#bySession,
+      this.#alloc,
+      this.#subNames,
+    ]) {
+      col.clear()
+    }
     this.#composed = new WeakSet<Agent>()
   }
 }

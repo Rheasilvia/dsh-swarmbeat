@@ -10,10 +10,11 @@ import { BoardReceiptStore } from './receipts.ts'
 import { BoardRoster } from './roster.ts'
 import { copyDefined, resolveBoardWorkspaceRoot } from './roster-hydration.ts'
 import { BoardStageStore } from './stage.ts'
+import { collectAcceptedEvidence } from './task-verdicts.ts'
 import { BoardTaskStore } from './tasks.ts'
 import type { AddMemberInput, BoardOptions, BoardReadView } from './types.ts'
 import { BoardWriterLease } from './writer-lock.ts'
-import { executeAppendPost, findCurrentRoundStartSeq, type PostExecutionDeps } from './posting.ts'
+import { findCurrentRoundStartSeq } from './posting.ts'
 import type {
   MemberLifecycleTransition,
   StageSnapshot,
@@ -196,9 +197,7 @@ export function reconcileAcceptedTaskEvidence(
   for (const task of snap.tasks) {
     const subId = task.accepted_submission_id
     if (subId === null || (ids && !ids.has(task.id))) continue
-    const sub = snap.submissions.find((e) => e.id === subId)
-    const vrd = snap.verdicts.find((e) => e.submission_id === subId && e.decision === 'accepted')
-    const refs = [...(sub?.evidence ?? []), ...(vrd?.evidence ?? [])]
+    const { submission: sub, refs } = collectAcceptedEvidence(snap, subId)
     const missingSeq =
       sub?.seq !== undefined && !postSeqs.has(sub.seq)
         ? sub.seq
@@ -324,27 +323,6 @@ export function addBoardMemberWithEvent(
   return added
 }
 
-export function buildPostExecutionDeps(
-  swarmId: string,
-  parts: MountedBoardParts,
-  onPost: PostExecutionDeps['onPost'],
-) {
-  return {
-    log: parts.log,
-    requestIds: parts.reqs,
-    receipts: parts.receipts,
-    rateLimiter: parts.lim,
-    membersMap: parts.roster.membersMap,
-    channelsMap: parts.ch.channelsMap,
-    tasks: parts.tasks,
-    events: parts.events,
-    homeChannelOf: (member: SwarmMemberRecord) => parts.ch.homeChannelOf(member),
-    isFinished: () => parts.roster.finished,
-    readView: () => buildBoardReadView(swarmId, parts),
-    onPost,
-  }
-}
-
 function appendRoundEvent(
   { roster, tasks, events }: Pick<MountedBoardParts, 'roster' | 'tasks' | 'events'>,
   swarmId: string,
@@ -387,13 +365,4 @@ export function setBoardFinishedWithEvent(
   }
   if (!finished) parts.receipts.roundStart = log.head
   bumpEpoch()
-}
-
-export function appendBoardPostWithParts(
-  swarmId: string,
-  parts: MountedBoardParts,
-  input: Parameters<typeof executeAppendPost>[1],
-  onPost: PostExecutionDeps['onPost'],
-) {
-  return executeAppendPost(buildPostExecutionDeps(swarmId, parts, onPost), input)
 }

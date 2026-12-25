@@ -40,56 +40,16 @@ function isPlainRecord(value: unknown): value is Readonly<Record<string, unknown
 
 function toStringArray(raw: unknown): readonly string[] | undefined {
   if (!Array.isArray(raw)) return undefined
-  const out: string[] = []
-  for (const item of raw) {
-    if (typeof item === 'string') {
-      out.push(item)
-    } else if (isPlainRecord(item) && typeof item['name'] === 'string') {
-      out.push(item['name'])
-    }
-  }
-  return out
+  return raw.flatMap((item) =>
+    typeof item === 'string'
+      ? [item]
+      : isPlainRecord(item) && typeof item['name'] === 'string'
+        ? [item['name']]
+        : [],
+  )
 }
 
 const PAUSE_STATE_SET = new Set<string>(MEMBER_MANUAL_PAUSE_STATES)
-
-function pickFields(
-  raw: Readonly<Record<string, unknown>>,
-  keys: readonly string[],
-  type: 'string' | 'number' | 'boolean',
-): Record<string, unknown> {
-  const out: Record<string, unknown> = {}
-  for (const key of keys) {
-    if (typeof raw[key] === type) out[key] = raw[key]
-  }
-  return out
-}
-
-function toStatusMemberRow(raw: unknown): StatusMemberRow | null {
-  if (!isPlainRecord(raw)) return null
-  const name = raw['name']
-  const state = raw['state']
-  if (typeof name !== 'string' || typeof state !== 'string') return null
-  const channels = toStringArray(raw['channels'])
-  const rawPause = raw['pauseState']
-  const pauseState =
-    typeof rawPause === 'string' && PAUSE_STATE_SET.has(rawPause)
-      ? (rawPause as MemberManualPauseState)
-      : undefined
-  return {
-    name,
-    state,
-    ...pickFields(raw, ['paused'], 'boolean'),
-    ...pickFields(
-      raw,
-      ['phase', 'parked_on', 'last_post', 'node', 'last_seen', 'thread_id', 'task_id'],
-      'string',
-    ),
-    ...pickFields(raw, ['read', 'last_park_blocked_seq', 'unread'], 'number'),
-    ...(pauseState !== undefined ? { pauseState } : {}),
-    ...(channels !== undefined ? { channels } : {}),
-  } as StatusMemberRow
-}
 
 function toStatusRenderInput(
   raw: Readonly<Record<string, unknown>>,
@@ -98,8 +58,26 @@ function toStatusRenderInput(
   if (!Array.isArray(raw['members'])) return null
   const members: StatusMemberRow[] = []
   for (const entry of raw['members']) {
-    const row = toStatusMemberRow(entry)
-    if (row !== null) members.push(row)
+    if (
+      !isPlainRecord(entry) ||
+      typeof entry['name'] !== 'string' ||
+      typeof entry['state'] !== 'string'
+    ) {
+      continue
+    }
+    const { pauseState: rawPause, channels: rawChannels, ...rest } = entry
+    const pauseState =
+      typeof rawPause === 'string' && PAUSE_STATE_SET.has(rawPause)
+        ? (rawPause as MemberManualPauseState)
+        : undefined
+    const channels = toStringArray(rawChannels)
+    members.push({
+      ...(rest as unknown as StatusMemberRow),
+      name: entry['name'],
+      state: entry['state'],
+      ...(pauseState !== undefined ? { pauseState } : {}),
+      ...(channels !== undefined ? { channels } : {}),
+    })
   }
   const swarmId =
     typeof raw['swarmId'] === 'string'
@@ -107,28 +85,26 @@ function toStatusRenderInput(
       : typeof raw['swarm_id'] === 'string'
         ? raw['swarm_id']
         : undefined
-  const channels = toStringArray(raw['channels'] ?? fallbackChannels)
+  const { channels: rawTopChannels, ...rawRest } = raw
+  const channels = toStringArray(rawTopChannels ?? fallbackChannels)
   return {
-    ...pickFields(raw, ['title'], 'string'),
-    ...pickFields(raw, ['head', 'tail_from_seq', 'killedCount'], 'number'),
+    ...(rawRest as unknown as SwarmStatusRenderInput),
     ...(swarmId !== undefined ? { swarmId } : {}),
     members,
     ...(channels !== undefined ? { channels } : {}),
-  } as SwarmStatusRenderInput
+  }
 }
 
 function toOutputJsonValue(value: unknown): OutputJsonValue {
-  if (value === null || typeof value === 'string' || typeof value === 'boolean') return value
-  if (typeof value === 'number') return Number.isFinite(value) ? value : null
-  if (Array.isArray(value)) return value.map((item) => toOutputJsonValue(item))
-  if (typeof value === 'object') {
-    const out: Record<string, OutputJsonValue> = {}
-    for (const [key, entry] of Object.entries(value)) {
-      if (entry !== undefined) out[key] = toOutputJsonValue(entry)
-    }
-    return out
-  }
-  return typeof value === 'bigint' ? value.toString() : null
+  return JSON.parse(
+    JSON.stringify(value, (_k, v: unknown) =>
+      typeof v === 'bigint'
+        ? v.toString()
+        : typeof v === 'number' && !Number.isFinite(v)
+          ? null
+          : v,
+    ) ?? 'null',
+  ) as OutputJsonValue
 }
 
 const GENERIC_JSON_OUTPUT = {
@@ -251,11 +227,8 @@ export function buildSwarmToolsForMember(
       actionNames,
       isCoordinator,
       channelsEnabled,
-      includeTaskAction: true,
       includeVerdictAction: publicRole === 'verifier',
       canOwnTask: publicCaps.canOwnTask,
-      includeMonitorAction: isCoordinator,
-      includeRetireAction: isCoordinator,
     }),
     output: createSwarmOutput(channelsEnabled),
     execute: async (args) => toOutputJsonValue(await executeTool(memberName, 'swarm', args)),
@@ -263,7 +236,7 @@ export function buildSwarmToolsForMember(
 
   const postMessage = defineTool({
     name: POST_MESSAGE_TOOL,
-    description: `Post a message on the swarm board; use @name, @group${channelsEnabled ? ', @all, or @#channel' : ', or @all'} to notify working members at their next step or wake parked members.`,
+    description: `Post on the swarm board; mention @name, @group${channelsEnabled ? ', @all, or @#channel' : ', or @all'}.`,
     parameters: buildPostMessageParameters(channelsEnabled, canSuggest),
     output: GENERIC_JSON_OUTPUT,
     execute: async (args) => toOutputJsonValue(await executeTool(memberName, 'post_message', args)),
@@ -271,7 +244,7 @@ export function buildSwarmToolsForMember(
 
   const readBoard = defineTool({
     name: READ_BOARD_TOOL,
-    description: 'Read a bounded page of messages from the swarm board.',
+    description: 'Read messages from the swarm board.',
     parameters: buildReadBoardParameters(channelsEnabled),
     output: createReadBoardOutput(channelsEnabled),
     execute: async (args) => toOutputJsonValue(await executeTool(memberName, 'read_board', args)),
@@ -279,23 +252,18 @@ export function buildSwarmToolsForMember(
 
   const swarmWait = defineTool({
     name: SWARM_WAIT_TOOL,
-    description:
-      'Park this agent at zero cost until a matching @mention or board post arrives; fails closed if unread messages exist.',
+    description: 'Park until a matching board post arrives; blocks if unread mentions exist.',
     parameters: {
-      since: {
-        type: 'integer',
-        required: true,
-        description: 'Highest board sequence number already read.',
-      },
+      since: { type: 'integer', required: true, description: 'Highest board seq read.' },
       mentions_only: {
         type: 'boolean',
         description: channelsEnabled
-          ? 'Whether to wake only on mentions/channel posts.'
-          : 'Whether to wake only on mentions.',
+          ? 'Wake only on mentions/channel posts.'
+          : 'Wake only on mentions.',
       },
       ...coordinatorSuggestPromptParam(
         canSuggest,
-        'Recommended when parking while workers progress: one concise single-line current-phase prompt (review staged output, decide an open question, or steer an active worker; never deploy/release/merge mid-flight) in the user language (<= 120 chars).',
+        'Concise current-phase user prompt while workers progress (<= 120 chars).',
       ),
     },
     output: GENERIC_JSON_OUTPUT,
@@ -311,23 +279,11 @@ export function buildSwarmToolsForMember(
   const stageArtifact = canStage
     ? defineTool({
         name: STAGE_ARTIFACT_TOOL,
-        description:
-          'Publish or hot-reload a workspace deliverable (visual/SVG/media/3D/HTML/PDF/Markdown/data/Mermaid) or loopback URL live on Swarm Stage & PiP without posting to the board or waking @coordinator.',
+        description: 'Stage a workspace deliverable or loopback URL live on Swarm Stage.',
         parameters: {
-          path: {
-            type: 'string',
-            description:
-              'Workspace-relative (or workspace-contained absolute) path to a visual, media, 3D, HTML, PDF, Markdown, data (.csv/.tsv/.json), or Mermaid deliverable.',
-          },
-          url: {
-            type: 'string',
-            description:
-              'Local loopback preview URL (http://localhost:<port>, http://127.0.0.1:<port>, or http://[::1]:<port>).',
-          },
-          title: {
-            type: 'string',
-            description: 'Optional display title shown on the Swarm Stage tab.',
-          },
+          path: { type: 'string', description: 'Workspace-contained deliverable path.' },
+          url: { type: 'string', description: 'Local loopback preview URL.' },
+          title: { type: 'string', description: 'Optional display title.' },
         },
         output: GENERIC_JSON_OUTPUT,
         execute: async (args) =>

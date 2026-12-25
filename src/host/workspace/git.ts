@@ -26,25 +26,10 @@ export type BranchFallbackReason = 'not-git-repo' | 'git-missing' | 'no-commit' 
 
 type GitAvailability = 'unknown' | 'available' | 'git-missing'
 
-const GIT_ENV_OVERRIDES = [
-  'GIT_DIR',
-  'GIT_WORK_TREE',
-  'GIT_INDEX_FILE',
-  'GIT_COMMON_DIR',
-  'GIT_OBJECT_DIRECTORY',
-  'GIT_ALTERNATE_OBJECT_DIRECTORIES',
-  'GIT_PREFIX',
-  'GIT_CONFIG',
-  'GIT_CONFIG_PARAMETERS',
-  'GIT_CONFIG_COUNT',
-  'GIT_CONFIG_GLOBAL',
-  'GIT_CONFIG_SYSTEM',
-  'GIT_CEILING_DIRECTORIES',
-  'GIT_SHALLOW_FILE',
-  'GIT_GRAFT_FILE',
-  'GIT_REPLACE_REF_BASE',
-  'GIT_ATTR_SOURCE',
-] as const
+const GIT_ENV_OVERRIDES =
+  'DIR WORK_TREE INDEX_FILE COMMON_DIR OBJECT_DIRECTORY ALTERNATE_OBJECT_DIRECTORIES PREFIX CONFIG CONFIG_PARAMETERS CONFIG_COUNT CONFIG_GLOBAL CONFIG_SYSTEM CEILING_DIRECTORIES SHALLOW_FILE GRAFT_FILE REPLACE_REF_BASE ATTR_SOURCE'
+    .split(' ')
+    .map((key) => `GIT_${key}`)
 
 const GIT_HARDENED_PREFIX_ARGS = [
   '-c',
@@ -65,10 +50,10 @@ const defaultGitRunner: WorkspaceGitRunner = (command, args, options) =>
       env: options.env,
       stdio: ['pipe', 'pipe', 'pipe'],
     })
-    const stdoutChunks: Buffer[] = []
-    const stderrChunks: Buffer[] = []
-    let stdoutBytes = 0
-    let stderrBytes = 0
+    const buffers = {
+      stdout: { chunks: [] as Buffer[], bytes: 0 },
+      stderr: { chunks: [] as Buffer[], bytes: 0 },
+    }
     let overflowError: Error | undefined
     let settled = false
 
@@ -78,48 +63,36 @@ const defaultGitRunner: WorkspaceGitRunner = (command, args, options) =>
       resolveResult(result)
     }
 
-    const collect = (
-      stream: 'stdout' | 'stderr',
-      chunks: Buffer[],
-      chunk: Buffer | string,
-    ): void => {
+    const collect = (stream: 'stdout' | 'stderr', chunk: Buffer | string): void => {
       if (settled || overflowError !== undefined) return
       const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
-      if (stream === 'stdout') {
-        stdoutBytes += buf.length
-      } else {
-        stderrBytes += buf.length
-      }
-      const totalBytes = stream === 'stdout' ? stdoutBytes : stderrBytes
-      if (options.maxBuffer !== undefined && totalBytes > options.maxBuffer) {
+      const slot = buffers[stream]
+      slot.bytes += buf.length
+      if (options.maxBuffer !== undefined && slot.bytes > options.maxBuffer) {
         overflowError = Object.assign(new Error(`${stream} maxBuffer length exceeded`), {
           code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER',
         })
         child.kill()
         return
       }
-      chunks.push(buf)
+      slot.chunks.push(buf)
     }
 
-    child.stdout.on('data', (chunk: Buffer | string) => {
-      collect('stdout', stdoutChunks, chunk)
-    })
-    child.stderr.on('data', (chunk: Buffer | string) => {
-      collect('stderr', stderrChunks, chunk)
-    })
-    child.on('error', (error: Error) => {
-      finish({ status: null, stdout: null, stderr: null, error })
-    })
+    child.stdout.on('data', (chunk: Buffer | string) => collect('stdout', chunk))
+    child.stderr.on('data', (chunk: Buffer | string) => collect('stderr', chunk))
+    child.on('error', (error: Error) => finish({ status: null, stdout: null, stderr: null, error }))
     child.on('close', (status: number | null) => {
-      const stdoutBuffer = Buffer.concat(stdoutChunks)
-      const stderrBuffer = Buffer.concat(stderrChunks)
-      const stdout = options.encoding === 'utf8' ? stdoutBuffer.toString('utf8') : stdoutBuffer
-      const stderr = options.encoding === 'utf8' ? stderrBuffer.toString('utf8') : stderrBuffer
-      if (overflowError !== undefined) {
-        finish({ status: null, stdout, stderr, error: overflowError })
-        return
+      const decode = (chunks: Buffer[]) => {
+        const merged = Buffer.concat(chunks)
+        return options.encoding === 'utf8' ? merged.toString('utf8') : merged
       }
-      finish({ status, stdout, stderr })
+      const stdout = decode(buffers.stdout.chunks)
+      const stderr = decode(buffers.stderr.chunks)
+      finish(
+        overflowError !== undefined
+          ? { status: null, stdout, stderr, error: overflowError }
+          : { status, stdout, stderr },
+      )
     })
     child.stdin.on('error', () => undefined)
     if (options.input !== undefined) {
@@ -167,7 +140,7 @@ export function isGitFailure(result: WorkspaceGitSpawnResult): boolean {
 export function formatGitStepError(
   prefix: string,
   result: WorkspaceGitSpawnResult,
-  fallback: string,
+  fallback = prefix,
 ): Error {
   const stderrText = readStdText(result.stderr)
   const rawDetail = stderrText.trim().length > 0 ? stderrText : (result.error?.message ?? '')

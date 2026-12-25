@@ -244,14 +244,19 @@ export function openWorkspaceFsWatcher(
   }
 }
 
-export async function walkWorkspaceBaselineAsync(
+async function walkStageFilesAsync(
   target: WatchScanTarget,
   dirPath: string,
   isAborted: () => boolean,
-  depth = 0,
-  budget = { remaining: MAX_WATCH_WALK_ENTRIES },
+  depth: number,
+  budget: { remaining: number; exhausted?: boolean },
+  onFile: (normalizedRel: string, fileStat: Stats) => void,
 ): Promise<void> {
-  if (isAborted() || depth > MAX_WATCH_WALK_DEPTH || budget.remaining <= 0) return
+  if (isAborted() || depth > MAX_WATCH_WALK_DEPTH) return
+  if (budget.remaining <= 0) {
+    budget.exhausted = true
+    return
+  }
   let dirEntries
   try {
     dirEntries = await readdir(dirPath, { withFileTypes: true })
@@ -260,7 +265,11 @@ export async function walkWorkspaceBaselineAsync(
   }
   if (isAborted()) return
   for (const dirent of dirEntries) {
-    if (isAborted() || budget.remaining <= 0) return
+    if (isAborted()) return
+    if (budget.remaining <= 0) {
+      budget.exhausted = true
+      return
+    }
     budget.remaining -= 1
     if (dirent.isSymbolicLink()) continue
     const fullPath = join(dirPath, dirent.name)
@@ -268,7 +277,7 @@ export async function walkWorkspaceBaselineAsync(
     if (isIgnoredWatchPath(target, relPosix, fullPath, dirent.isDirectory())) continue
     if (dirent.isDirectory()) {
       if (depth < MAX_WATCH_WALK_DEPTH && isPathWithin(target.path, fullPath)) {
-        await walkWorkspaceBaselineAsync(target, fullPath, isAborted, depth + 1, budget)
+        await walkStageFilesAsync(target, fullPath, isAborted, depth + 1, budget, onFile)
       }
       continue
     }
@@ -287,10 +296,27 @@ export async function walkWorkspaceBaselineAsync(
       continue
     }
     if (isAborted() || !fileStat.isFile() || !isPathWithin(target.path, fullPath)) continue
-    if (!target.stats.has(normalizedRel)) {
-      target.stats.set(normalizedRel, toFingerprint(fileStat))
-    }
+    onFile(normalizedRel, fileStat)
   }
+}
+
+export async function walkWorkspaceBaselineAsync(
+  target: WatchScanTarget,
+  dirPath: string,
+  isAborted: () => boolean,
+  depth = 0,
+  budget = { remaining: MAX_WATCH_WALK_ENTRIES },
+): Promise<void> {
+  await walkStageFilesAsync(
+    target,
+    dirPath,
+    isAborted,
+    depth,
+    budget,
+    (normalizedRel, fileStat) => {
+      if (!target.stats.has(normalizedRel)) target.stats.set(normalizedRel, toFingerprint(fileStat))
+    },
+  )
 }
 
 export async function scanWorkspaceDirectoryAsync(
@@ -311,62 +337,21 @@ export async function scanWorkspaceDirectoryAsync(
   const prunePrefix = relDir.length === 0 ? '' : `${relDir}/`
   const seenRelPaths = new Set<string>()
   const budget = { remaining: MAX_WATCH_WALK_ENTRIES, exhausted: false }
-
-  const visit = async (currentDir: string, depth: number): Promise<void> => {
-    if (isAborted() || depth > MAX_WATCH_WALK_DEPTH) return
-    if (budget.remaining <= 0) {
-      budget.exhausted = true
-      return
-    }
-    let dirEntries
-    try {
-      dirEntries = await readdir(currentDir, { withFileTypes: true })
-    } catch {
-      return
-    }
-    if (isAborted()) return
-    for (const dirent of dirEntries) {
-      if (isAborted()) return
-      if (budget.remaining <= 0) {
-        budget.exhausted = true
-        return
-      }
-      budget.remaining -= 1
-      if (dirent.isSymbolicLink()) continue
-      const fullPath = join(currentDir, dirent.name)
-      const relPosix = relative(target.path, fullPath).replaceAll('\\', '/')
-      if (isIgnoredWatchPath(target, relPosix, fullPath, dirent.isDirectory())) continue
-      if (dirent.isDirectory()) {
-        if (depth < MAX_WATCH_WALK_DEPTH && isPathWithin(target.path, fullPath)) {
-          await visit(fullPath, depth + 1)
-        }
-        continue
-      }
-      if (!dirent.isFile()) continue
-      let normalizedRel: string
-      try {
-        normalizedRel = normalizeStageRelativePath(relPosix)
-      } catch {
-        continue
-      }
-      if (!isAllowedWatchTarget(normalizedRel, target.explicit)) continue
-      let fileStat: Stats
-      try {
-        fileStat = await stat(fullPath)
-      } catch {
-        continue
-      }
-      if (isAborted() || !fileStat.isFile() || !isPathWithin(target.path, fullPath)) continue
+  await walkStageFilesAsync(
+    target,
+    dirPath,
+    isAborted,
+    initialDepth,
+    budget,
+    (normalizedRel, fileStat) => {
       seenRelPaths.add(normalizedRel)
-      if (fileStat.size <= 0) continue
+      if (fileStat.size <= 0) return
       const prev = target.stats.get(normalizedRel)
       if (prev === undefined || !fingerprintsEqual(prev, toFingerprint(fileStat))) {
         onChangedFile(normalizedRel)
       }
-    }
-  }
-
-  await visit(dirPath, initialDepth)
+    },
+  )
   if (isAborted() || budget.exhausted) return
   for (const existingKey of [...target.stats.keys()]) {
     if (

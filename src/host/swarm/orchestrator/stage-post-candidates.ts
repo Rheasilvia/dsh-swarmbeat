@@ -3,6 +3,7 @@ import {
   isAllowedStageLoopbackUrl,
   normalizeStageLoopbackUrl,
   normalizeStageRelativePath,
+  stripFencedCode,
   type StageArtifactKind,
 } from '@shared'
 
@@ -41,37 +42,6 @@ export function isLeadingDoneBoardPost(text: string): boolean {
   )
 }
 
-function stripFencedCodeBlocks(text: string): string {
-  const lines = text.replace(/\r\n/gu, '\n').split('\n')
-  let activeFence: string | null = null
-  const out: string[] = []
-  for (const line of lines) {
-    if (activeFence !== null) {
-      const closeMatch = /^\s{0,3}(`{3,}|~{3,})\s*$/u.exec(line)
-      const candidate = closeMatch?.[1]
-      if (
-        candidate !== undefined &&
-        candidate[0] === activeFence[0] &&
-        candidate.length >= activeFence.length
-      ) {
-        activeFence = null
-      }
-      continue
-    }
-    const openMatch = /^\s{0,3}(`{3,}|~{3,})/u.exec(line)
-    const fence = openMatch?.[1]
-    if (
-      fence !== undefined &&
-      !(fence[0] === '`' && openMatch !== null && line.slice(openMatch[0].length).includes('`'))
-    ) {
-      activeFence = fence
-      continue
-    }
-    out.push(line)
-  }
-  return out.join('\n')
-}
-
 function cleanBareCandidateToken(rawToken: string): string {
   let token = rawToken.trim()
   let prev = ''
@@ -100,7 +70,7 @@ function cleanBareCandidateToken(rawToken: string): string {
 
 export function extractStageCandidatesFromPost(text: string): readonly ExtractedStageCandidate[] {
   const candidates: ExtractedStageCandidate[] = []
-  let remaining = stripFencedCodeBlocks(text).replace(
+  let remaining = stripFencedCode(text).replace(
     /\[([^\]\n]+)\]\((?:<([^>\n]+)>|((?:[^()\s]|\([^()\s]*\))+))\)/gu,
     (_full, label: string, angledHref: string | undefined, plainHref: string | undefined) => {
       const rawTarget = cleanBareCandidateToken(angledHref ?? plainHref ?? '')

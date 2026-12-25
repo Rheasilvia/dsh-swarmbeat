@@ -80,25 +80,9 @@ export function usePromptSuggestionSlotData(
     syncStore,
     enabled && snapshot !== null && !snapshot.finished ? snapshot.swarmId : null,
   )
-  const readyMessages = syncState.status === 'ready' ? syncState.data.messages : undefined
-  const readyOverview =
-    syncState.status === 'ready'
-      ? syncState.data.overview.status === 'ready'
-        ? syncState.data.overview.view
-        : null
-      : undefined
-  const readyStage = syncState.status === 'ready' ? syncState.data.stage : undefined
   const context = useMemo<ResolvePromptSuggestionContext>(
-    () =>
-      readyMessages !== undefined
-        ? {
-            messages: readyMessages,
-            overview: readyOverview ?? null,
-            stage: readyStage ?? null,
-            t,
-          }
-        : { t },
-    [readyMessages, readyOverview, readyStage, t],
+    () => promptSuggestionContextFromSync(syncState, t),
+    [syncState, t],
   )
   return { snapshot, dismissal, context }
 }

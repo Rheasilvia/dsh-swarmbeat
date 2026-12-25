@@ -58,23 +58,19 @@ export async function readPersistedForkPrefix(
 
   try {
     if (handle.header?.id !== undefined && handle.header.id !== sessionId) {
-      return fail(`persisted session id mismatch for ${sid}`)
+      return fail(`id mismatch for ${sid}`)
     }
     const readResult = await handle.read(0)
     if (!isRecord(readResult) || !Array.isArray(readResult['events'])) {
-      return fail(`persisted session ${sid} returned unreadable event data`)
+      return fail(`unreadable events for ${sid}`)
     }
     const validated = validateContiguousSessionEvents(readResult['events'])
-    if (!validated.ok) {
-      return fail(`persisted session ${sid} log is corrupted or non-contiguous`)
-    }
+    if (!validated.ok) return fail(`corrupt or non-contiguous log for ${sid}`)
     const cleaned = stripTrailingSyntheticRepairs(validated.events)
     if (requiredTurnEnd !== undefined) {
       const boundary = cleaned[requiredTurnEnd]
       if (boundary === undefined || !isRecordedTurnEnd(boundary)) {
-        return fail(
-          `persisted session is missing the recorded turn end at seq ${String(requiredTurnEnd)}`,
-        )
+        return fail(`missing recorded turn end at seq ${String(requiredTurnEnd)}`)
       }
     }
     const lastTurnEndIndex = findLatestRealTurnEndIndex(cleaned)
@@ -89,7 +85,7 @@ export async function readPersistedForkPrefix(
       value: Object.freeze(cleaned.slice(0, lastTurnEndIndex + 1)),
     }
   } catch (error: unknown) {
-    return fail(`failed to read persisted session ${sid}: ${errorMessage(error)}`)
+    return fail(`read failed for ${sid}: ${errorMessage(error)}`)
   } finally {
     await handle.close().catch(() => undefined)
   }

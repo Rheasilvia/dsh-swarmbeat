@@ -1,4 +1,3 @@
-import { errorMessage } from '@host/platform'
 import type { SwarmExecutorModelConfig, SwarmMemberRecord, SwarmModelDescriptor } from '@shared'
 import type {
   ModelCatalogQuery,
@@ -103,6 +102,10 @@ async function hasSupportedEffort(
   return info ? info.efforts.some((entry) => entry.id === effort) : undefined
 }
 
+function isValidChoiceField(value: string): boolean {
+  return value.length === 0 || value.trim().length > 0
+}
+
 export async function resolveAddModelSelection(
   adapter: SwarmAgentAdapter,
   live: SwarmModelSelection | undefined,
@@ -111,6 +114,9 @@ export async function resolveAddModelSelection(
   const provider = cfg?.provider ?? ''
   const model = cfg?.model ?? ''
   const effort = cfg?.effort ?? ''
+  if (!isValidChoiceField(provider) || !isValidChoiceField(model) || !isValidChoiceField(effort)) {
+    failSettings('Invalid Executor model setting.')
+  }
   if (provider.length > 0 !== model.length > 0) {
     failSettings('Incomplete Executor model setting.')
   }
@@ -125,10 +131,19 @@ export async function resolveAddModelSelection(
         ? { provider: live.provider, model: live.model, reasoningEffort: effort }
         : { provider: live.provider, model: live.model }
     }
-    await adapter.validateModel?.(selection)
+    try {
+      await adapter.validateModel?.(selection)
+    } catch (error) {
+      failSettings('Selected Executor model is unavailable.', error)
+    }
     return Object.freeze(selection)
   }
-  const catalog = await adapter.listModels({ provider, forSettings: true })
+  let catalog: SwarmModelCatalog
+  try {
+    catalog = await adapter.listModels({ provider, forSettings: true })
+  } catch (error) {
+    failSettings(`Configured provider ${JSON.stringify(provider)} is unavailable.`, error)
+  }
   if (catalog.unavailable_providers?.length) {
     failSettings(`Configured provider ${JSON.stringify(provider)} is unavailable.`)
   }
@@ -150,7 +165,7 @@ export async function resolveAddModelSelection(
   try {
     await adapter.validateModel?.(selection)
   } catch (error) {
-    failSettings(errorMessage(error), error)
+    failSettings(`Configured Executor model ${provider}/${model} is unavailable.`, error)
   }
   return Object.freeze(selection)
 }

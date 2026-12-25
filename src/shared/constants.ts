@@ -48,9 +48,6 @@ export const SWARM_PLUGIN_CONFIG_DEFAULTS = {
   defaultWorkspaceMode: 'inherit',
   channels: true,
   variant: 'base',
-  executorProvider: '',
-  executorModel: '',
-  executorEffort: '',
 } as const satisfies {
   readonly enabled: boolean
   readonly dataDir: string
@@ -58,9 +55,6 @@ export const SWARM_PLUGIN_CONFIG_DEFAULTS = {
   readonly defaultWorkspaceMode: (typeof SWARM_WORKSPACE_MODES)[number]
   readonly channels: boolean
   readonly variant: (typeof SWARM_PROMPT_VARIANTS)[number]
-  readonly executorProvider: string
-  readonly executorModel: string
-  readonly executorEffort: string
 }
 export const SWARM_PRIMARY_COMMAND = 'swarmit'
 export const SWARM_DEPRECATED_COMMAND = 'beat'

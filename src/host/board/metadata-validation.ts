@@ -150,24 +150,22 @@ export function loadValidatedBoardMetadata(options: {
   readonly swarmId: string
   readonly defaultCreatedAt: string
 }): LoadedBoardMetadata {
+  const hasFile = (name: string) => existsSync(join(options.dir, name))
   const hasMembers = existsSync(options.membersFile)
   const hasRuntime = existsSync(options.runtimeFile)
-  const hasBoard = existsSync(join(options.dir, 'board.jsonl'))
-  const hasTasks = existsSync(join(options.dir, 'tasks.json'))
+  const hasBoardOrTasks = hasFile('board.jsonl') || hasFile('tasks.json')
   const hasSwarmLogs =
-    existsSync(join(options.dir, 'events.jsonl')) ||
-    existsSync(join(options.dir, 'receipts.jsonl')) ||
-    existsSync(join(options.dir, 'seq-floor.json'))
-  const existed = hasMembers || hasRuntime || hasBoard || hasTasks
+    hasFile('events.jsonl') || hasFile('receipts.jsonl') || hasFile('seq-floor.json')
+  const existed = hasMembers || hasRuntime || hasBoardOrTasks
 
-  if (!hasMembers && (hasRuntime || hasBoard || hasTasks)) {
+  if (!hasMembers && (hasRuntime || hasBoardOrTasks)) {
     throw new BoardStorageError(
       'missing_required_file',
       'members',
       'Swarm board members metadata is missing on an existing board.',
     )
   }
-  if (!hasRuntime && (hasBoard || hasTasks || (hasMembers && hasSwarmLogs))) {
+  if (!hasRuntime && (hasBoardOrTasks || (hasMembers && hasSwarmLogs))) {
     throw new BoardStorageError(
       'missing_required_file',
       'runtime',
@@ -175,11 +173,13 @@ export function loadValidatedBoardMetadata(options: {
     )
   }
 
-  let legacyVerifierNames = new Set<string>()
+  let legacyVerifierNames: ReadonlySet<string> = new Set<string>()
   const membersResult = readJsonStrict(options.membersFile, 'members', (raw) => {
     const validated = validateMembersFileShape(raw)
-    if (validated !== null && isPlainObject(raw) && isPlainObject(raw['members'])) {
-      legacyVerifierNames = new Set(collectLegacyVerifierNames(raw['members']))
+    if (validated !== null) {
+      legacyVerifierNames = collectLegacyVerifierNames(
+        (raw as Record<string, unknown>)['members'] as Record<string, unknown>,
+      )
     }
     return validated
   })
@@ -197,11 +197,7 @@ export function loadValidatedBoardMetadata(options: {
         members: {},
       }
 
-  const formatVersion =
-    'format_version' in runtime && typeof runtime.format_version === 'number'
-      ? runtime.format_version
-      : 1
-  if (formatVersion >= 2) {
+  if ((runtime.format_version ?? 1) >= 2) {
     function extErr(msg: string): never {
       throw new BoardStorageError('corrupt_extension', 'extensions', msg)
     }
@@ -214,13 +210,11 @@ export function loadValidatedBoardMetadata(options: {
       if (rt.public_role === undefined) {
         extErr('Version-2 board member is missing required public_role identity metadata.')
       }
-      const roleMismatch =
-        (rt.public_role === 'verifier' && (rt.duty !== 'verifier' || nat.role !== 'worker')) ||
-        (rt.duty === 'verifier' && rt.public_role !== 'verifier') ||
-        (rt.public_role === 'worker' && nat.role !== 'worker') ||
-        (rt.public_role === 'monitor' && nat.role !== 'monitor') ||
-        (rt.public_role === 'narrator' && nat.role !== 'narrator')
-      if (roleMismatch) {
+      const expectedRole = rt.public_role === 'verifier' ? 'worker' : rt.public_role
+      if (
+        (rt.public_role === 'verifier') !== (rt.duty === 'verifier') ||
+        nat.role !== expectedRole
+      ) {
         extErr('Version-2 board member role and runtime identity extension disagree.')
       }
     }

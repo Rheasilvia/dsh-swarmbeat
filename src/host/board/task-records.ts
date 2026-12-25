@@ -259,6 +259,18 @@ export function buildThreadRecord(
   }
 }
 
+export function assertExpectedRevision(
+  id: string,
+  actual: number,
+  expected: number | undefined,
+): void {
+  if (expected !== undefined && actual !== expected) {
+    throw new Error(
+      `revision conflict on ${id}: expected ${String(expected)}, current ${String(actual)}`,
+    )
+  }
+}
+
 export function buildUpdatedThreadRecord(
   threads: readonly TaskThread[],
   input: {
@@ -270,11 +282,7 @@ export function buildUpdatedThreadRecord(
 ): TaskThread {
   const existing = threads.find((th) => th.id === input.id)
   if (existing === undefined) throw new Error(`thread ${JSON.stringify(input.id)} not found`)
-  if (input.expected_revision !== undefined && existing.revision !== input.expected_revision) {
-    throw new Error(
-      `revision conflict on ${input.id}: expected ${String(input.expected_revision)}, current ${String(existing.revision)}`,
-    )
-  }
+  assertExpectedRevision(input.id, existing.revision, input.expected_revision)
   return {
     ...existing,
     ...(input.title !== undefined ? { title: requireNonEmptyTitle(input.title, 'thread') } : {}),

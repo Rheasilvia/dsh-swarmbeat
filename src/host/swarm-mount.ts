@@ -4,6 +4,7 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import {
   buildRestartRecoveryNotice,
   isMemberWakeBlocked,
+  type SwarmExecutorModelConfig,
   type SwarmRegisteredCommand,
 } from '@shared'
 import {
@@ -100,36 +101,24 @@ function walkParentSessionRoot(ctx: Context, agent: Agent): string | null | Prom
   const visited = new Set<string>([agent.id])
   let parentId = readAgentParentSession(agent)
   let topParent: string | null = null
+  const continueAsync = async (startParent: string, startHop: number): Promise<string | null> => {
+    let next: string | null = await readPersistedParentSession(ctx, startParent)
+    for (let hop = startHop + 1; hop < 16 && next !== null; hop += 1) {
+      if (visited.has(next)) break
+      visited.add(next)
+      topParent = next
+      const sync = readLiveOrSessionParent(ctx, next)
+      next = sync.found ? sync.parentId : await readPersistedParentSession(ctx, next)
+    }
+    return topParent
+  }
   for (let hop = 0; hop < 16 && parentId !== null; hop += 1) {
     if (visited.has(parentId)) break
     visited.add(parentId)
     topParent = parentId
     const syncLookup = readLiveOrSessionParent(ctx, parentId)
-    if (!syncLookup.found) {
-      return continueWalkParentSessionRootAsync(ctx, parentId, topParent, visited, hop)
-    }
+    if (!syncLookup.found) return continueAsync(parentId, hop)
     parentId = syncLookup.parentId
-  }
-  return topParent
-}
-
-async function continueWalkParentSessionRootAsync(
-  ctx: Context,
-  initialParentId: string,
-  initialTopParent: string | null,
-  visited: Set<string>,
-  initialHop: number,
-): Promise<string | null> {
-  let parentId: string | null = await readPersistedParentSession(ctx, initialParentId)
-  let topParent = initialTopParent
-  for (let hop = initialHop + 1; hop < 16 && parentId !== null; hop += 1) {
-    if (visited.has(parentId)) break
-    visited.add(parentId)
-    topParent = parentId
-    const syncLookup = readLiveOrSessionParent(ctx, parentId)
-    parentId = syncLookup.found
-      ? syncLookup.parentId
-      : await readPersistedParentSession(ctx, parentId)
   }
   return topParent
 }
@@ -157,15 +146,9 @@ function checkPersistedMemberResume(
     deps.agent.id,
   )
   if (found === null) return
-  if (found.killed) {
-    throw createBlockedSwarmMemberResumeError(found.name, 'killed')
-  }
-  if (found.retired) {
-    throw createBlockedSwarmMemberResumeError(found.name, 'retired')
-  }
-  if (found.finished) {
-    throw createBlockedSwarmMemberResumeError(found.name, 'finished')
-  }
+  if (found.killed) throw createBlockedSwarmMemberResumeError(found.name, 'killed')
+  if (found.retired) throw createBlockedSwarmMemberResumeError(found.name, 'retired')
+  if (found.finished) throw createBlockedSwarmMemberResumeError(found.name, 'finished')
 }
 
 export function assertUnmountedMemberResumeAllowed(
@@ -297,6 +280,7 @@ export async function mountSwarmEntry(deps: {
   readonly pluginConfig: SwarmPluginConfigSource
   readonly rootAgent: Agent
   readonly autoRehydrate: boolean
+  readonly getExecutorModelConfig: () => SwarmExecutorModelConfig
   readonly isInactiveRoot: () => boolean
   readonly onChildRegistered: (childId: string) => void
   readonly onChildUnregistered: (childId: string) => void
@@ -318,14 +302,7 @@ export async function mountSwarmEntry(deps: {
     maxLiveWorkers: currentConfig.maxLiveWorkers,
     getDefaultWorkspaceMode: () => readSwarmPluginConfig(deps.pluginConfig).defaultWorkspaceMode,
     getMaxLiveWorkers: () => readSwarmPluginConfig(deps.pluginConfig).maxLiveWorkers,
-    getExecutorModelConfig: () => {
-      const cfg = readSwarmPluginConfig(deps.pluginConfig)
-      return {
-        provider: cfg.executorProvider,
-        model: cfg.executorModel,
-        effort: cfg.executorEffort,
-      }
-    },
+    getExecutorModelConfig: deps.getExecutorModelConfig,
     channels: currentConfig.channels,
     variant: currentConfig.variant,
     coordinatorCoalesceMs: 1_200,
@@ -333,6 +310,10 @@ export async function mountSwarmEntry(deps: {
     adapter,
     liveMemberStates: adapter.snapshotLiveMemberStates(),
   })
+  const tearDown = () => {
+    adapter.dispose()
+    orchestrator.close()
+  }
   const hasExistingCoordinator = orchestrator.board.member('coordinator') !== null
   try {
     adapter.bindRuntime(createSwarmRuntimeBridge(orchestrator), {
@@ -342,8 +323,7 @@ export async function mountSwarmEntry(deps: {
     const currentSelection = deps.rootAgent.model.current()
     if (orchestrator.board.finished) {
       if (deps.autoRehydrate) {
-        adapter.dispose()
-        orchestrator.close()
+        tearDown()
         return null
       }
       await orchestrator.reopen(
@@ -376,13 +356,11 @@ export async function mountSwarmEntry(deps: {
       await adapter.reattachLiveMembers(orchestrator.board.allMembers())
     }
     if (deps.isInactiveRoot()) {
-      adapter.dispose()
-      orchestrator.close()
+      tearDown()
       return null
     }
   } catch (error) {
-    adapter.dispose()
-    orchestrator.close()
+    tearDown()
     throw error
   }
   return { rootSessionId: deps.rootAgent.id, rootAgent: deps.rootAgent, orchestrator, adapter }

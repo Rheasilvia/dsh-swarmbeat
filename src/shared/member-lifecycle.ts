@@ -86,6 +86,38 @@ export interface MemberTransitionResult {
   readonly unlockedBoardTools: boolean
 }
 
+const WORKING_PATCH: MemberLifecyclePatch = {
+  status: 'working',
+  phase: 'running',
+  wake_mode: 'working',
+  wait_since: 0,
+}
+
+const STOPPED_DEAD_PATCH: MemberLifecyclePatch = {
+  status: 'stopped',
+  wake_mode: 'working',
+  wait_since: 0,
+  paused: false,
+}
+
+const PAUSED_PATCH: MemberLifecyclePatch = {
+  status: 'waiting',
+  phase: 'paused',
+  paused: true,
+  wake_mode: 'mentions',
+}
+
+function modelPatch(model: string): MemberLifecyclePatch {
+  return { model, desired_model: model, applied_model: model }
+}
+
+function transitionResult(
+  patch: MemberLifecyclePatch,
+  unlockedBoardTools = false,
+): MemberTransitionResult {
+  return { patch, unlockedBoardTools }
+}
+
 export function applyMemberLifecycleTransition(
   member: SwarmMemberRecord,
   transition: MemberLifecycleTransition,
@@ -100,220 +132,138 @@ export function applyMemberLifecycleTransition(
     member.manual_pause &&
     !['hold', 'release_hold', 'kill', 'stop', 'finish'].includes(transition.type)
   )
-    return { patch: {}, unlockedBoardTools: false }
+    return transitionResult({})
   const capabilities = getRoleCapabilities(member)
   switch (transition.type) {
     case 'start_turn': {
       const pendingUnlock = member.board_tools_unlock_pending === true
       const unlockedBoardTools =
         capabilities.requiresBoardToolUnlock && pendingUnlock && !member.boardToolsUnlocked
-      return {
-        patch: {
-          status: 'working',
-          phase: 'running',
-          wake_mode: 'working',
-          wait_since: 0,
+      return transitionResult(
+        {
+          ...WORKING_PATCH,
           paused: false,
           boardToolsUnlocked: unlockedBoardTools ? true : member.boardToolsUnlocked,
           board_tools_unlock_pending:
             unlockedBoardTools || member.boardToolsUnlocked ? false : pendingUnlock,
         },
         unlockedBoardTools,
-      }
+      )
     }
     case 'park':
-      return {
-        patch: {
-          status: 'waiting',
-          phase: 'waiting',
-          wake_mode: transition.mentionsOnly ? 'mentions' : 'anything',
-          wait_since: transition.since,
-          paused: false,
-        },
-        unlockedBoardTools: false,
-      }
+      return transitionResult({
+        status: 'waiting',
+        phase: 'waiting',
+        wake_mode: transition.mentionsOnly ? 'mentions' : 'anything',
+        wait_since: transition.since,
+        paused: false,
+      })
     case 'block_park':
-      return {
-        patch: {
-          status: 'working',
-          phase: 'running',
-          wake_mode: 'working',
-          wait_since: 0,
-        },
-        unlockedBoardTools: false,
-      }
+      return transitionResult(WORKING_PATCH)
     case 'release_hold':
     case 'resume_working':
     case 'wake':
-      return {
-        patch: {
-          ...(transition.type === 'release_hold' ? { manual_pause: null } : {}),
-          status: 'working',
-          phase: 'running',
-          wake_mode: 'working',
-          wait_since: 0,
-          paused: false,
-        },
-        unlockedBoardTools: false,
-      }
+      return transitionResult({
+        ...(transition.type === 'release_hold' ? { manual_pause: null } : {}),
+        ...WORKING_PATCH,
+        paused: false,
+      })
     case 'hold':
     case 'pause_quota':
-      return {
-        patch: {
-          ...(transition.type === 'hold' ? { manual_pause: transition.pause } : {}),
-          status: 'waiting',
-          phase: 'paused',
-          paused: true,
-          wake_mode: 'mentions',
-          wait_since: transition.type === 'hold' ? member.last_read_seq : transition.waitSince,
-        },
-        unlockedBoardTools: false,
-      }
+      return transitionResult({
+        ...(transition.type === 'hold' ? { manual_pause: transition.pause } : {}),
+        ...PAUSED_PATCH,
+        wait_since: transition.type === 'hold' ? member.last_read_seq : transition.waitSince,
+      })
     case 'set_paused':
       if (transition.paused) {
-        return {
-          patch: {
-            status: 'waiting',
-            phase: 'paused',
-            paused: true,
-            wake_mode: 'mentions',
-            ...(transition.waitSince !== undefined ? { wait_since: transition.waitSince } : {}),
-          },
-          unlockedBoardTools: false,
-        }
+        return transitionResult({
+          ...PAUSED_PATCH,
+          ...(transition.waitSince !== undefined ? { wait_since: transition.waitSince } : {}),
+        })
       }
-      return {
-        patch: {
-          paused: false,
-          phase: member.status === 'working' ? 'running' : 'waiting',
-        },
-        unlockedBoardTools: false,
-      }
+      return transitionResult({
+        paused: false,
+        phase: member.status === 'working' ? 'running' : 'waiting',
+      })
     case 'fail_turn':
-      return {
-        patch: {
-          status: 'waiting',
-          phase: 'failed',
-          wake_mode: 'mentions',
-          wait_since: transition.waitSince,
-        },
-        unlockedBoardTools: false,
-      }
+      return transitionResult({
+        status: 'waiting',
+        phase: 'failed',
+        wake_mode: 'mentions',
+        wait_since: transition.waitSince,
+      })
     case 'switch_model':
-      return {
-        patch: {
-          model: transition.model,
-          desired_model: transition.model,
-          applied_model: transition.model,
-          paused: false,
-          status: transition.isSelf ? member.status : 'waiting',
-          phase: member.paused ? 'running' : transition.isSelf ? member.phase : 'waiting',
-          wake_mode: transition.isSelf ? member.wake_mode : 'mentions',
-          wait_since: transition.isSelf ? member.wait_since : transition.head,
-        },
-        unlockedBoardTools: false,
-      }
+      return transitionResult({
+        ...modelPatch(transition.model),
+        paused: false,
+        status: transition.isSelf ? member.status : 'waiting',
+        phase: member.paused ? 'running' : transition.isSelf ? member.phase : 'waiting',
+        wake_mode: transition.isSelf ? member.wake_mode : 'mentions',
+        wait_since: transition.isSelf ? member.wait_since : transition.head,
+      })
     case 'stop':
-      return {
-        patch: {
-          ...(transition.clearManualPause && member.manual_pause ? { manual_pause: null } : {}),
-          status: 'stopped',
-          phase: 'stopped',
-          wake_mode: 'mentions',
-          wait_since: transition.waitSince,
-          paused: transition.clearManualPause ? false : Boolean(member.manual_pause),
-        },
-        unlockedBoardTools: false,
-      }
+      return transitionResult({
+        ...(transition.clearManualPause && member.manual_pause ? { manual_pause: null } : {}),
+        status: 'stopped',
+        phase: 'stopped',
+        wake_mode: 'mentions',
+        wait_since: transition.waitSince,
+        paused: transition.clearManualPause ? false : Boolean(member.manual_pause),
+      })
     case 'kill':
-      return {
-        patch: {
-          ...(member.manual_pause ? { manual_pause: null } : {}),
-          killed: true,
-          status: 'stopped',
-          phase: 'killed',
-          wake_mode: 'working',
-          wait_since: 0,
-          paused: false,
-        },
-        unlockedBoardTools: false,
-      }
+      return transitionResult({
+        ...(member.manual_pause ? { manual_pause: null } : {}),
+        killed: true,
+        ...STOPPED_DEAD_PATCH,
+        phase: 'killed',
+      })
     case 'retire':
-      if (member.retired === true) {
-        return { patch: {}, unlockedBoardTools: false }
-      }
-      return {
-        patch: {
-          retired: true,
-          retired_at: transition.retiredAt,
-          retired_seq: transition.retiredSeq,
-          status: 'stopped',
-          phase: 'stopped',
-          wake_mode: 'working',
-          wait_since: 0,
-          paused: false,
-        },
-        unlockedBoardTools: false,
-      }
+      if (member.retired === true) return transitionResult({})
+      return transitionResult({
+        retired: true,
+        retired_at: transition.retiredAt,
+        retired_seq: transition.retiredSeq,
+        ...STOPPED_DEAD_PATCH,
+        phase: 'stopped',
+      })
     case 'finish':
-      return {
-        patch: {
-          finished: true,
-          status: 'waiting',
-          phase: 'done',
-          wake_mode: 'mentions',
-          wait_since: transition.waitSince,
-          paused: false,
-        },
-        unlockedBoardTools: false,
-      }
+      return transitionResult({
+        finished: true,
+        status: 'waiting',
+        phase: 'done',
+        wake_mode: 'mentions',
+        wait_since: transition.waitSince,
+        paused: false,
+      })
     case 'reopen':
-      return {
-        patch: {
-          finished: false,
-          status: 'working',
-          phase: 'running',
-          wake_mode: 'working',
-          wait_since: 0,
-          paused: false,
-          ...(transition.model !== undefined
-            ? {
-                model: transition.model,
-                desired_model: transition.model,
-                applied_model: transition.model,
-              }
-            : {}),
-        },
-        unlockedBoardTools: false,
-      }
+      return transitionResult({
+        finished: false,
+        ...WORKING_PATCH,
+        paused: false,
+        ...(transition.model !== undefined ? modelPatch(transition.model) : {}),
+      })
     case 'mark_unlock_pending':
-      return {
-        patch: {
-          board_tools_unlock_pending: true,
-        },
-        unlockedBoardTools: false,
-      }
+      return transitionResult({ board_tools_unlock_pending: true })
     case 'unlock_board_tools': {
       const unlockedBoardTools = capabilities.requiresBoardToolUnlock && !member.boardToolsUnlocked
-      return {
-        patch: {
+      return transitionResult(
+        {
           boardToolsUnlocked: unlockedBoardTools ? true : member.boardToolsUnlocked,
           board_tools_unlock_pending: false,
         },
         unlockedBoardTools,
-      }
+      )
     }
     case 'complete_assignment':
-      return {
-        patch:
-          member.status === 'working'
-            ? {}
-            : {
-                wait_since: transition.briefSeq,
-                wake_mode: 'mentions',
-              },
-        unlockedBoardTools: false,
-      }
+      return transitionResult(
+        member.status === 'working'
+          ? {}
+          : {
+              wait_since: transition.briefSeq,
+              wake_mode: 'mentions',
+            },
+      )
   }
 }
 

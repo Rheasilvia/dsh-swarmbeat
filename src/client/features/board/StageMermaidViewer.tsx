@@ -51,6 +51,8 @@ function resolveSvgExportName(target: string): string {
   return `${stem || 'diagram'}.svg`
 }
 
+const MERMAID_MSG_PREFIX = 'swarm-stage-mermaid-'
+
 export function StageMermaidViewer({
   swarmId,
   artifact,
@@ -119,7 +121,7 @@ export function StageMermaidViewer({
   useEffect(() => {
     if (state.status !== 'ready' || state.key !== artifactKey) return
     iframeRef.current?.contentWindow?.postMessage(
-      { type: 'swarm-stage-mermaid-theme', theme: hostTheme },
+      { type: `${MERMAID_MSG_PREFIX}theme`, theme: hostTheme },
       '*',
     )
   }, [artifactKey, hostTheme, state.key, state.status])
@@ -155,44 +157,38 @@ export function StageMermaidViewer({
     const handleMessage = (event: MessageEvent<unknown>): void => {
       const frameWindow = iframeRef.current?.contentWindow
       if (frameWindow == null || event.source !== frameWindow) return
-      if (hasStageMessageType(event.data, 'swarm-stage-mermaid-offline')) {
-        setOfflineKey(artifactKey)
-        return
+      const payload = event.data as {
+        readonly svg?: unknown
+        readonly zoom?: unknown
+        readonly transformed?: unknown
       }
-      if (hasStageMessageType(event.data, 'swarm-stage-mermaid-error')) {
+      if (hasStageMessageType(payload, `${MERMAID_MSG_PREFIX}offline`)) setOfflineKey(artifactKey)
+      else if (hasStageMessageType(payload, `${MERMAID_MSG_PREFIX}error`))
         setParseErrorKey(artifactKey)
-        return
-      }
-      if (hasStageMessageType(event.data, 'swarm-stage-mermaid-ready')) {
-        const current = sourceRef.current
-        if (current !== null && current.key === artifactKey) {
-          frameWindow.postMessage({ type: 'swarm-stage-mermaid-data', source: current.source }, '*')
+      else if (hasStageMessageType(payload, `${MERMAID_MSG_PREFIX}ready`)) {
+        if (sourceRef.current?.key === artifactKey) {
+          frameWindow.postMessage(
+            { type: `${MERMAID_MSG_PREFIX}data`, source: sourceRef.current.source },
+            '*',
+          )
         }
-        return
-      }
-      if (hasStageMessageType(event.data, 'swarm-stage-mermaid-rendered')) {
-        const payload = event.data as { readonly svg?: unknown; readonly zoom?: unknown }
-        if (typeof payload.svg === 'string') {
+      } else if (
+        hasStageMessageType(payload, `${MERMAID_MSG_PREFIX}rendered`) ||
+        hasStageMessageType(payload, `${MERMAID_MSG_PREFIX}zoom`)
+      ) {
+        if (
+          hasStageMessageType(payload, `${MERMAID_MSG_PREFIX}rendered`) &&
+          typeof payload.svg === 'string'
+        ) {
           setRenderedSvg({ key: artifactKey, svg: payload.svg })
         }
         if (typeof payload.zoom === 'number' && Number.isFinite(payload.zoom)) {
           setZoomState({
             key: artifactKey,
             value: payload.zoom,
-            transformed: payload.zoom !== 1,
+            transformed:
+              typeof payload.transformed === 'boolean' ? payload.transformed : payload.zoom !== 1,
           })
-        }
-        return
-      }
-      if (hasStageMessageType(event.data, 'swarm-stage-mermaid-zoom')) {
-        const payload = event.data as {
-          readonly zoom?: unknown
-          readonly transformed?: unknown
-        }
-        if (typeof payload.zoom === 'number' && Number.isFinite(payload.zoom)) {
-          const transformed =
-            typeof payload.transformed === 'boolean' ? payload.transformed : payload.zoom !== 1
-          setZoomState({ key: artifactKey, value: payload.zoom, transformed })
         }
       }
     }
@@ -202,7 +198,7 @@ export function StageMermaidViewer({
 
   const sendViewportAction = useCallback((action: 'in' | 'out' | 'reset'): void => {
     iframeRef.current?.contentWindow?.postMessage(
-      { type: 'swarm-stage-mermaid-viewport', action },
+      { type: `${MERMAID_MSG_PREFIX}viewport`, action },
       '*',
     )
   }, [])

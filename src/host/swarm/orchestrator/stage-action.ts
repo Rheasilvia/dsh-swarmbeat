@@ -4,6 +4,7 @@ import type { Board } from '@host/board'
 import {
   canonicalizeExistingAncestor,
   canonicalizePath,
+  excludeDirsForRoot,
   inspectWorkspaceFile,
   isPathWithin,
   isSamePath,
@@ -68,8 +69,13 @@ function resolveMemberWorkspace(
   )
 }
 
-function stageExcludeDirs(workspacePath: string, boardDir: string): readonly string[] {
-  return isPathWithin(workspacePath, boardDir) ? [boardDir] : []
+const ERR_NOT_FILE = 'stage_artifact path must be a regular file, not a directory'
+const ERR_ESCAPES = 'stage_artifact path escapes member workspace'
+
+function inspectStageTarget(workspace: WorkspaceDescriptor, relPath: string, boardDir: string) {
+  return inspectWorkspaceFile(workspace.path, relPath, {
+    excludeDirs: excludeDirsForRoot(workspace.path, boardDir),
+  })
 }
 
 function assertInspectedStageFile(
@@ -77,10 +83,7 @@ function assertInspectedStageFile(
   relPath: string,
   boardDir: string,
 ): void {
-  const inspection = inspectWorkspaceFile(workspace.path, relPath, {
-    excludeDirs: stageExcludeDirs(workspace.path, boardDir),
-  })
-  switch (inspection.kind) {
+  switch (inspectStageTarget(workspace, relPath, boardDir).kind) {
     case 'file':
       return
     case 'missing':
@@ -88,10 +91,10 @@ function assertInspectedStageFile(
         `stage_artifact file ${JSON.stringify(relPath)} does not exist yet in member workspace (${workspace.path}); create it first`,
       )
     case 'not-file':
-      throw new Error('stage_artifact path must be a regular file, not a directory')
+      throw new Error(ERR_NOT_FILE)
     case 'escape':
     case 'excluded':
-      throw new Error('stage_artifact path escapes member workspace')
+      throw new Error(ERR_ESCAPES)
   }
 }
 
@@ -101,9 +104,7 @@ function resolveStageFileInput(
   rawPath: string,
   boardDir: string,
 ): { readonly workspace: WorkspaceDescriptor; readonly relPath: string } {
-  if (rawPath.includes('\0')) {
-    throw new Error('stage_artifact path must not contain NUL bytes')
-  }
+  if (rawPath.includes('\0')) throw new Error('stage_artifact path must not contain NUL bytes')
   const trimmed = rawPath.trim()
   const isAbs = isAbsolute(trimmed) || /^[a-zA-Z]:[\\/]/u.test(trimmed)
   if (!isAbs) {
@@ -112,24 +113,13 @@ function resolveStageFileInput(
     if (candidates.length > 1) {
       let blockedReason: 'escape' | 'not-file' | null = null
       for (const candidate of candidates) {
-        const inspection = inspectWorkspaceFile(candidate.path, relPath, {
-          excludeDirs: stageExcludeDirs(candidate.path, boardDir),
-        })
-        if (inspection.kind === 'file') {
-          return { workspace: candidate, relPath }
-        }
-        if (inspection.kind === 'escape' || inspection.kind === 'excluded') {
-          blockedReason = 'escape'
-        } else if (inspection.kind === 'not-file' && blockedReason === null) {
-          blockedReason = 'not-file'
-        }
+        const kind = inspectStageTarget(candidate, relPath, boardDir).kind
+        if (kind === 'file') return { workspace: candidate, relPath }
+        if (kind === 'escape' || kind === 'excluded') blockedReason = 'escape'
+        else if (kind === 'not-file' && blockedReason === null) blockedReason = 'not-file'
       }
-      if (blockedReason === 'escape') {
-        throw new Error('stage_artifact path escapes member workspace')
-      }
-      if (blockedReason === 'not-file') {
-        throw new Error('stage_artifact path must be a regular file, not a directory')
-      }
+      if (blockedReason === 'escape') throw new Error(ERR_ESCAPES)
+      if (blockedReason === 'not-file') throw new Error(ERR_NOT_FILE)
     }
     const workspace = resolveMemberWorkspace(workspaces, actor, relPath)
     assertInspectedStageFile(workspace, relPath, boardDir)
@@ -143,16 +133,15 @@ function resolveStageFileInput(
       : [{ kind: 'inherit', path: workspaces.root, owned: false }]
   for (const ws of candidates) {
     const canonicalWs = canonicalizePath(resolve(ws.path))
-    if (isSamePath(canonicalWs, canonicalTarget)) {
-      throw new Error('stage_artifact path must be a regular file, not a directory')
-    }
+    if (isSamePath(canonicalWs, canonicalTarget)) throw new Error(ERR_NOT_FILE)
     if (!isPathWithin(canonicalWs, canonicalTarget)) continue
-    const relPosix = relative(canonicalWs, canonicalTarget).replaceAll('\\', '/')
-    const relPath = normalizeStageRelativePath(relPosix)
+    const relPath = normalizeStageRelativePath(
+      relative(canonicalWs, canonicalTarget).replaceAll('\\', '/'),
+    )
     assertInspectedStageFile(ws, relPath, boardDir)
     return { workspace: ws, relPath }
   }
-  throw new Error('stage_artifact path escapes member workspace')
+  throw new Error(ERR_ESCAPES)
 }
 
 export function executeStageArtifact(

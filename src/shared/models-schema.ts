@@ -23,6 +23,11 @@ export interface SwarmCatalogModel {
   readonly metadata_status: SwarmModelMetadataStatus
 }
 
+export interface SwarmSessionExecutorSnapshot extends SwarmExecutorModelConfig {
+  readonly createdAt: number
+  readonly rev: number
+}
+
 export interface SwarmModelsApiResponse {
   readonly models: readonly SwarmCatalogModel[]
   readonly unavailable_providers?: readonly string[]
@@ -30,6 +35,15 @@ export interface SwarmModelsApiResponse {
 
 const str = z.string()
 const nonEmpty = str.min(1)
+const nonNegInt = z.number().int().min(0)
+
+export const SwarmSessionExecutorSchema: z.ZodType<SwarmSessionExecutorSnapshot> = z.object({
+  provider: str,
+  model: str,
+  effort: str,
+  createdAt: nonNegInt,
+  rev: nonNegInt,
+})
 
 export const SwarmModelEffortOptionSchema: z.ZodType<SwarmModelEffortOption> = z.object({
   id: nonEmpty,

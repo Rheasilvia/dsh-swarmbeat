@@ -245,8 +245,11 @@ export function registerChatSlots({
         openSeq: state.openSeq,
         form: state.form,
         catalog: state.catalog,
+        executor: state.executor,
         t: typeof t === 'function' ? t : fallbackT,
         onReloadCatalog: settingsController.reloadCatalog,
+        onReloadExecutor: settingsController.reloadExecutor,
+        onSaveExecutor: settingsController.saveExecutor,
         onSave: (ops, expectedRevision) => settingsController.mutate(ops, expectedRevision),
         onClose: () => settingsController.close(sessionId),
       })
@@ -322,14 +325,8 @@ export function registerChatSlots({
   }
 
   ctx.inject(['uiConversation'], (scope) => {
-    scope.effect(
-      () => scope.uiConversation.userText.register(swarmCommandUserTextRule),
-      'dsh-swarmbeat: command user-text rule',
-    )
-    scope.effect(
-      () => scope.uiConversation.userText.register(swarmLegacyWakeUserTextRule),
-      'dsh-swarmbeat: legacy wake user-text rule',
-    )
+    scope.effect(() => scope.uiConversation.userText.register(swarmCommandUserTextRule))
+    scope.effect(() => scope.uiConversation.userText.register(swarmLegacyWakeUserTextRule))
   })
 
   ctx.slots.inject('conversation.user.text.node', () =>

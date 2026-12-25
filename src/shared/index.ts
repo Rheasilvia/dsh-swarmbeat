@@ -63,6 +63,7 @@ export {
   matchGroupMembers,
   parseMentions,
   stripCode,
+  stripFencedCode,
   type MentionTargetMember,
   type MentionToken,
   type ParsedMentions,
@@ -114,12 +115,14 @@ export {
   createStageArtifactDedupeKey,
   defaultStageArtifactTitle,
   formatStageRevision,
+  hasControlChar,
   inferStageArtifactKind,
   isExplicitStageArtifact,
   isPassiveIgnoredStageTarget,
   isPassiveWatchStageKind,
   isStageArtifactKind,
   normalizeStageRelativePath,
+  parseRelativePathSegments,
   SUPPORTED_STAGE_EXTENSIONS,
 } from './stage.ts'
 export { isAllowedStageLoopbackUrl, normalizeStageLoopbackUrl } from './stage-url.ts'
@@ -207,11 +210,13 @@ export {
   SwarmCatalogModelSchema,
   SwarmModelEffortOptionSchema,
   SwarmModelsApiResponseSchema,
+  SwarmSessionExecutorSchema,
   type SwarmCatalogModel,
   type SwarmExecutorModelConfig,
   type SwarmModelEffortOption,
   type SwarmModelMetadataStatus,
   type SwarmModelsApiResponse,
+  type SwarmSessionExecutorSnapshot,
 } from './models-schema.ts'
 export {
   BoardMessagesResponseSchema,

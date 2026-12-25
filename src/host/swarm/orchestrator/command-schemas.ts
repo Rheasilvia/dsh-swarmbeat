@@ -166,26 +166,14 @@ export const SwarmModelArgsSchema = modelChoice.safeExtend({
 
 export type SwarmModelArgs = z.infer<typeof SwarmModelArgsSchema>
 
+const channelSubOp = <T extends 'subscribe' | 'unsubscribe'>(op: T) =>
+  z.object({ op: z.literal(op), channel: str, name: optionalNonEmptyString })
+
 const CHANNEL_OP_SCHEMAS = {
-  create: z.object({
-    op: z.literal('create'),
-    channel: str,
-    topic: optStr.default(''),
-  }),
-  archive: z.object({
-    op: z.literal('archive'),
-    channel: z.string(),
-  }),
-  subscribe: z.object({
-    op: z.literal('subscribe'),
-    channel: z.string(),
-    name: optionalNonEmptyString,
-  }),
-  unsubscribe: z.object({
-    op: z.literal('unsubscribe'),
-    channel: z.string(),
-    name: optionalNonEmptyString,
-  }),
+  create: z.object({ op: z.literal('create'), channel: str, topic: optStr.default('') }),
+  archive: z.object({ op: z.literal('archive'), channel: str }),
+  subscribe: channelSubOp('subscribe'),
+  unsubscribe: channelSubOp('unsubscribe'),
   list: z.object({ op: z.literal('list') }),
 } as const satisfies { readonly [K in SwarmChannelOp]: z.ZodType<{ readonly op: K }> }
 

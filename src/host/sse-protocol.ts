@@ -1,6 +1,7 @@
 import type { DecoratedBoardMessage } from '@shared'
 import type { Board } from '@host/board'
 import type { SwarmOrchestrator } from '@host/swarm'
+import { jsonResponse } from './stage-content.ts'
 
 export const SSE_HEARTBEAT_INTERVAL_MS = 20_000
 export const SSE_MAX_REPLAY_MESSAGES = 200
@@ -60,14 +61,7 @@ export function sseResponseHeaders(): Record<string, string> {
 }
 
 export function jsonNotFoundResponse(message: string, method: string): Response {
-  return new Response(method === 'HEAD' ? null : JSON.stringify({ error: message }), {
-    status: 404,
-    headers: {
-      'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': 'no-store',
-      'X-Content-Type-Options': 'nosniff',
-    },
-  })
+  return jsonResponse({ error: message }, method, 404)
 }
 
 function parseNonNegativeSafeInt(raw: string): number | null {
@@ -94,7 +88,7 @@ function parseVectorLastEventId(
   return cursors
 }
 
-function lookupBoard(provider: SseSwarmProvider, swarmId: string | null): Board | null {
+export function lookupBoard(provider: SseSwarmProvider, swarmId: string | null): Board | null {
   return provider.getBoard?.(swarmId) ?? provider.getSwarm(swarmId)?.board ?? null
 }
 

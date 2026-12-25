@@ -31,8 +31,7 @@ export function readJson<T>(filePath: string, fallback: T): T {
   if (!existsSync(filePath)) return fallback
   try {
     return JSON.parse(readFileSync(filePath, 'utf8')) as T
-  } catch (error) {
-    void error
+  } catch {
     return fallback
   }
 }
@@ -128,16 +127,4 @@ export function fitMessagesNewest<T>(
   maxBytes: number,
 ): FitMessagesResult<T> {
   return fitMessagesInOrder(messages, maxBytes, true)
-}
-
-const ACTIVE_MOUNT_KEYS = new Map<string, object>()
-
-export function registerMountedBoard(mountKey: string, board: object): void {
-  ACTIVE_MOUNT_KEYS.set(mountKey, board)
-}
-
-export function releaseMountedBoard(mountKey: string, board: object): void {
-  if (ACTIVE_MOUNT_KEYS.get(mountKey) === board) {
-    ACTIVE_MOUNT_KEYS.delete(mountKey)
-  }
 }

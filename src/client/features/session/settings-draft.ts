@@ -15,9 +15,6 @@ export interface SwarmSettingsValues {
   readonly defaultWorkspaceMode: SwarmWorkspaceMode
   readonly channels: boolean
   readonly variant: SwarmPromptVariant
-  readonly executorProvider: string
-  readonly executorModel: string
-  readonly executorEffort: string
 }
 
 export type SwarmSettingsFieldKey = keyof SwarmSettingsValues
@@ -26,15 +23,19 @@ export const SWARM_SETTINGS_FIELDS: readonly SwarmSettingsFieldKey[] = [
   'enabled',
   'maxLiveWorkers',
   'defaultWorkspaceMode',
-  'executorProvider',
-  'executorModel',
-  'executorEffort',
   'dataDir',
   'channels',
   'variant',
 ] as const
 
-export const DEFAULT_SWARM_SETTINGS_VALUES: SwarmSettingsValues = SWARM_PLUGIN_CONFIG_DEFAULTS
+export const DEFAULT_SWARM_SETTINGS_VALUES: SwarmSettingsValues = {
+  enabled: SWARM_PLUGIN_CONFIG_DEFAULTS.enabled,
+  dataDir: SWARM_PLUGIN_CONFIG_DEFAULTS.dataDir,
+  maxLiveWorkers: SWARM_PLUGIN_CONFIG_DEFAULTS.maxLiveWorkers,
+  defaultWorkspaceMode: SWARM_PLUGIN_CONFIG_DEFAULTS.defaultWorkspaceMode,
+  channels: SWARM_PLUGIN_CONFIG_DEFAULTS.channels,
+  variant: SWARM_PLUGIN_CONFIG_DEFAULTS.variant,
+}
 
 export type SwarmSettingsFormStatus = 'loading' | 'ready' | 'unavailable'
 
@@ -74,15 +75,11 @@ export interface SwarmSettingsDraft {
   readonly defaultWorkspaceMode: SwarmWorkspaceMode
   readonly channels: boolean
   readonly variant: SwarmPromptVariant
-  readonly executorProvider: string
-  readonly executorModel: string
-  readonly executorEffort: string
 }
 
 export interface SwarmSettingsValidationErrors {
   readonly dataDir: boolean
   readonly maxLiveWorkers: boolean
-  readonly executorPair: boolean
   readonly valid: boolean
 }
 
@@ -122,10 +119,7 @@ export function assignSwarmSettingsField(
       target[key] = value
       return true
     }
-    case 'dataDir':
-    case 'executorProvider':
-    case 'executorModel':
-    case 'executorEffort': {
+    case 'dataDir': {
       if (typeof value !== 'string') return false
       target[key] = value
       return true
@@ -187,40 +181,18 @@ export function parseMaxLiveWorkersInput(raw: string): number | null {
 export function validateSettingsDraft(draft: SwarmSettingsDraft): SwarmSettingsValidationErrors {
   const dataDirInvalid = draft.dataDir.trim().length === 0
   const maxLiveWorkersInvalid = parseMaxLiveWorkersInput(draft.maxLiveWorkersInput) === null
-  const executorPairInvalid =
-    draft.executorProvider.trim().length > 0 !== draft.executorModel.trim().length > 0
   return {
     dataDir: dataDirInvalid,
     maxLiveWorkers: maxLiveWorkersInvalid,
-    executorPair: executorPairInvalid,
-    valid: !dataDirInvalid && !maxLiveWorkersInvalid && !executorPairInvalid,
+    valid: !dataDirInvalid && !maxLiveWorkersInvalid,
   }
 }
 
 export function resolveDraftSettingsValues(draft: SwarmSettingsDraft): SwarmSettingsValues | null {
-  const parsedMax = parseMaxLiveWorkersInput(draft.maxLiveWorkersInput)
-  const trimmedDataDir = draft.dataDir.trim()
-  const executorProvider = draft.executorProvider.trim()
-  const executorModel = draft.executorModel.trim()
-  const executorEffort = draft.executorEffort.trim()
-  if (
-    parsedMax === null ||
-    trimmedDataDir.length === 0 ||
-    executorProvider.length > 0 !== executorModel.length > 0
-  ) {
-    return null
-  }
-  return {
-    enabled: draft.enabled,
-    dataDir: trimmedDataDir,
-    maxLiveWorkers: parsedMax,
-    defaultWorkspaceMode: draft.defaultWorkspaceMode,
-    channels: draft.channels,
-    variant: draft.variant,
-    executorProvider,
-    executorModel,
-    executorEffort,
-  }
+  const { maxLiveWorkersInput, ...rest } = draft
+  const maxLiveWorkers = parseMaxLiveWorkersInput(maxLiveWorkersInput)
+  const dataDir = rest.dataDir.trim()
+  return maxLiveWorkers === null || !dataDir ? null : { ...rest, dataDir, maxLiveWorkers }
 }
 
 export function resolveBaseSettingsValues(

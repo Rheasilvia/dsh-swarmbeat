@@ -51,6 +51,14 @@ function collectNonMainChannels(
   return out
 }
 
+function resolveStatusChannels(
+  status: SwarmStatusRenderInput | SwarmStatusSnapshot,
+  options: StatusRenderOptions,
+): readonly string[] {
+  const statusChannels = 'channels' in status ? status.channels : undefined
+  return collectNonMainChannels(status.members, options.channels ?? statusChannels)
+}
+
 export function formatSwarmStatusMarkdown(
   status: SwarmStatusRenderInput | SwarmStatusSnapshot,
   options: StatusRenderOptions = {},
@@ -82,9 +90,7 @@ export function formatSwarmStatusMarkdown(
     lines.push(`- **@${row.name}** (${stateText}${phase}), last seen ${lastPost}${refs}`)
   }
   if (options.channelsEnabled !== false) {
-    const statusChannels = 'channels' in status ? status.channels : undefined
-    const nonMain = collectNonMainChannels(rows, options.channels ?? statusChannels)
-    const channels = ['#main', ...nonMain.map((ch) => `#${ch}`)]
+    const channels = ['#main', ...resolveStatusChannels(status, options).map((ch) => `#${ch}`)]
     lines.push(`channels: ${channels.join(', ')}`)
   }
   lines.push(`board: local (${swarmId})`)
@@ -113,10 +119,8 @@ export function formatMonitorStatusMarkdown(
   const showParkBlocked = rows.some(
     (row) => (Number(row.last_park_blocked_seq) || 0) > (Number(row.read) || 0),
   )
-  const channelsEnabled = options.channelsEnabled !== false
-  const statusChannels = 'channels' in status ? status.channels : undefined
-  const nonMain = collectNonMainChannels(rows, options.channels ?? statusChannels)
-  const showChannels = channelsEnabled && nonMain.length > 0
+  const showChannels =
+    options.channelsEnabled !== false && resolveStatusChannels(status, options).length > 0
   const showNode = rows.some((row) => typeof row.node === 'string' && row.node.length > 0)
 
   const headers = ['member', 'state', 'parked on', 'read', 'last post']

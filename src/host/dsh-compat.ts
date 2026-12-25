@@ -1,17 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import {
-  buildSessionHeader,
-  checkSessionLog,
-  type Session,
-  type SessionEvent,
-  type SessionHeader,
-  type SessionId,
-  type SessionLogOffset,
-  type SessionMessageProjection,
-  type SurfaceTransitionValidator,
-} from '@deepseek-ai/dsh-session'
-import { foldSurface, validateSessionLog } from '@deepseek-ai/dsh-session-store'
+import type { Session, SessionId, SessionMessageProjection } from '@deepseek-ai/dsh-session'
 
 export interface DshAgentPresetsService {
   readonly composedPreset?: (ctx: Context) => string | undefined
@@ -49,7 +38,11 @@ export interface DshSessionsService {
 }
 
 export interface DshPersistedSessionHandle {
-  readonly header?: { readonly id?: unknown; readonly parentSession?: unknown }
+  readonly header?: {
+    readonly id?: unknown
+    readonly parentSession?: unknown
+    readonly createdAt?: unknown
+  }
   read(
     offset?: number,
     length?: number,
@@ -81,6 +74,11 @@ export interface DshJobsService {
   readonly list?: (id: SessionId) => readonly { readonly status: string; readonly owner?: string }[]
 }
 
+export interface DshProfileContextService {
+  readonly home: string
+  readonly dir?: string
+}
+
 export interface DshOptionalServiceMap {
   readonly agents: NonNullable<Context['agents']>
   readonly subagents: NonNullable<Context['subagents']>
@@ -95,6 +93,7 @@ export interface DshOptionalServiceMap {
   readonly agentPresets: DshAgentPresetsService
   readonly systemPrompt: DshSystemPromptService
   readonly jobs: DshJobsService
+  readonly profileContext: DshProfileContextService
   readonly tools: unknown
 }
 
@@ -196,44 +195,5 @@ export async function flushSessionPersistence(ctx: Context): Promise<void> {
   const persistence = lookupOptionalService(ctx, 'sessionPersistence')
   if (persistence !== undefined && typeof persistence.flush === 'function') {
     await persistence.flush().catch(() => undefined)
-  }
-}
-
-function isNonNegativeSafeInt(value: unknown): value is number {
-  return (
-    typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && !Object.is(value, -0)
-  )
-}
-
-export function createForkValidationCompat() {
-  return {
-    buildSessionHeader: (id: SessionId, isSeeded: boolean): SessionHeader =>
-      buildSessionHeader(id, { isSeeded }),
-    checkSessionLog: (
-      id: SessionId,
-      header: SessionHeader,
-      events: readonly SessionEvent[],
-      inheritedEventCount: SessionLogOffset,
-    ) => checkSessionLog(id, header, events, inheritedEventCount, 'snapshot'),
-    validateSessionLog: (
-      header: SessionHeader,
-      events: readonly SessionEvent[],
-      inheritedEventCount: SessionLogOffset,
-      surfaceValidator: SurfaceTransitionValidator | undefined,
-      projections: readonly SessionMessageProjection[],
-    ): void => {
-      validateSessionLog(
-        header,
-        events,
-        inheritedEventCount,
-        surfaceValidator as never,
-        projections,
-      )
-    },
-    foldSessionSurface: (
-      events: readonly SessionEvent[],
-      projections: readonly SessionMessageProjection[],
-    ) => foldSurface(events, projections),
-    isNonNegativeSafeInt,
   }
 }

@@ -29,6 +29,7 @@ type SwarmActivityStatus = 'done' | 'attention' | 'running' | 'waiting' | 'inact
 
 const UNINITIALIZED = Symbol('uninitialized')
 const EMPTY_ITEMS: readonly SessionPanelActivityItem[] = []
+const COUNT_STATES = ['failed', 'unconfirmed', 'stopping', 'paused', 'working', 'waiting'] as const
 
 const STATUS_LABEL_KEY: Readonly<Record<SwarmActivityStatus, SwarmLocaleKey>> = {
   done: 'board.status.finished',
@@ -50,45 +51,39 @@ function buildSwarmActivityItems(
   const summary = deriveWorkerSurfaceSummary(projection)
   if (!summary.hasWorkersOrHistory) return EMPTY_ITEMS
 
-  const stopping: SwarmMemberView[] = []
-  const unconfirmed: SwarmMemberView[] = []
-  const failed: SwarmMemberView[] = []
-  const paused: SwarmMemberView[] = []
-  const working: SwarmMemberView[] = []
-  const waiting: SwarmMemberView[] = []
+  const byState: Record<(typeof COUNT_STATES)[number], SwarmMemberView[]> = {
+    failed: [],
+    unconfirmed: [],
+    stopping: [],
+    paused: [],
+    working: [],
+    waiting: [],
+  }
   for (const member of summary.liveWorkers) {
     const state = resolveMemberDisplayState(member)
-    if (state === 'failed') failed.push(member)
-    else if (state === 'paused') paused.push(member)
-    else if (state === 'stopping') stopping.push(member)
-    else if (state === 'unconfirmed') unconfirmed.push(member)
-    else if (state === 'working') working.push(member)
-    else if (state === 'waiting') waiting.push(member)
+    if (state in byState) byState[state as (typeof COUNT_STATES)[number]].push(member)
   }
 
+  const attentionCount =
+    byState.failed.length +
+    byState.paused.length +
+    byState.stopping.length +
+    byState.unconfirmed.length
   const status: SwarmActivityStatus = projection.finished
     ? 'done'
-    : failed.length + paused.length + stopping.length + unconfirmed.length > 0
+    : attentionCount > 0
       ? 'attention'
-      : working.length > 0
+      : byState.working.length > 0
         ? 'running'
-        : waiting.length > 0
+        : byState.waiting.length > 0
           ? 'waiting'
           : 'inactive'
 
-  const countParts: string[] = []
-  if (!projection.finished) {
-    for (const [count, key] of [
-      [failed.length, 'state.failed'],
-      [unconfirmed.length, 'state.unconfirmed'],
-      [stopping.length, 'state.stopping'],
-      [paused.length, 'state.paused'],
-      [working.length, 'state.working'],
-      [waiting.length, 'state.waiting'],
-    ] as const) {
-      if (count > 0) countParts.push(`${String(count)} ${t(key)}`)
-    }
-  }
+  const countParts = projection.finished
+    ? []
+    : COUNT_STATES.flatMap((key) =>
+        byState[key].length > 0 ? [`${String(byState[key].length)} ${t(`state.${key}`)}`] : [],
+      )
   const text = projection.finished
     ? t('section.finished')
     : countParts.length > 0
@@ -101,19 +96,19 @@ function buildSwarmActivityItems(
   const description: string[] = [
     `${t('activity.workers')}${sep}${String(summary.counts.live)}/${String(summary.counts.total)} ${t('activity.live')}`,
   ]
-  for (const group of [stopping, unconfirmed]) {
-    if (group[0]?.pauseState)
-      description.push(t(`state.${group[0].pauseState}`) + sep + formatHandles(group))
-  }
-  if (paused.length > 0) description.push(`${t('activity.paused')}${sep}${formatHandles(paused)}`)
-  if (waiting.length > 0) {
-    description.push(`${t('board.status.waiting')}${sep}${formatHandles(waiting)}`)
+  for (const [group, labelKey] of [
+    [byState.stopping, 'state.stopping'],
+    [byState.unconfirmed, 'state.unconfirmed'],
+    [byState.paused, 'activity.paused'],
+    [byState.waiting, 'board.status.waiting'],
+  ] as const) {
+    if (group.length > 0) description.push(t(labelKey) + sep + formatHandles(group))
   }
   const latest = projection.latest_post ?? null
   if (latest !== null) {
     const preview = latest.preview.replace(/\s+/g, ' ').trim()
     const head = `${t('dock.latestPrefix')} #${String(latest.seq)} @${latest.agent}`
-    description.push(preview.length > 0 ? `${head}: ${preview}` : head)
+    description.push(preview ? `${head}: ${preview}` : head)
   }
 
   return [

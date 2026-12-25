@@ -134,18 +134,15 @@ export function parseBoardLogFile(filePath: string): ParsedBoardLog {
       markCorrupt('invalid_json', true)
       continue
     }
-
     if (!isValidBoardRecord(parsed)) {
       if (/"(control|channel)"/u.test(trimmed)) hasCorruptChannelHint = true
       markCorrupt('invalid_shape', true)
       continue
     }
-
     if (seenSeqs.has(parsed.seq)) {
       markCorrupt('duplicate_seq')
       continue
     }
-
     if (parsed.seq <= headSeq) {
       markCorrupt('decreasing_seq')
       continue

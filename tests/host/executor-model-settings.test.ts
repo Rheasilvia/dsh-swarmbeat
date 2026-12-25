@@ -27,7 +27,7 @@ import {
 import { Session } from '@deepseek-ai/dsh-session-store'
 import type { SubagentActivationSpec } from '@deepseek-ai/dsh-subagent'
 import type { ToolDefinition, ToolRestriction, ToolRunContext } from '@deepseek-ai/dsh-tools'
-import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -35,28 +35,6 @@ import { SwarmModelsApiResponseSchema, type SwarmModelsApiResponse } from '@shar
 import * as commandsPlugin from '@host/commands'
 import * as hostPlugin from '@host'
 import * as toolsPlugin from '@host/tools'
-
-function updateVolatileConfig(
-  fork: {
-    readonly ctx: {
-      readonly fiber: { resolveConfig(raw: unknown): unknown; readonly effectiveConfig: unknown }
-    }
-  },
-  next: hostPlugin.SwarmPluginConfigInput,
-): void {
-  const writeSymbol = Symbol.for('cosmokit.volatile.write')
-  const candidate = fork.ctx.fiber.resolveConfig(next) as Record<
-    string,
-    { readonly get: () => unknown }
-  >
-  const current = fork.ctx.fiber.effectiveConfig as Record<
-    string,
-    { readonly [key: symbol]: (value: unknown) => void }
-  >
-  for (const [key, ref] of Object.entries(current)) {
-    ref[writeSymbol]?.(candidate[key]!.get())
-  }
-}
 
 interface FakeAgentHandle {
   readonly agent: Agent
@@ -305,6 +283,19 @@ function makeHarness(
     return origOn(name as never, listener)
   }) as typeof ctx.on)
 
+  const profileDir = join(rootDir, 'profiles', 'default')
+  mkdirSync(profileDir, { recursive: true })
+  ctx.provide('profileContext', { home: rootDir, dir: profileDir })
+  ctx.provide('sessions', { flush: async () => true })
+  ctx.provide('sessionPersistence', {
+    open: async (id: string) => {
+      const handle = agents.get(id)
+      return {
+        header: { id, createdAt: handle?.agent.session.header.createdAt ?? 0 },
+        close: async () => undefined,
+      }
+    },
+  })
   ctx.provide('agents', {
     get: (id: string) => agents.get(id)?.agent,
     list: () => [...agents.values()].map((h) => h.agent),
@@ -600,13 +591,13 @@ describe('Ticket 05 executor model cascade, catalog API, startup and confinement
     expect(errText).not.toContain('sk-secret')
   })
 
-  it('enforces the Ticket 05 volatile selection matrix across batches, two roots, helpers, and conflicts', async () => {
+  it('enforces the session-scoped Executor matrix across batches, two roots, helpers, sanitization, and conflicts', async () => {
     const root = mkdtempSync(join(tmpdir(), 'swarmbeat-cascade-'))
     dirs.push(root)
     const ctx = new Context()
     contexts.push(ctx)
     await ctx.plugin(LlmRuntime)
-    const { resolveModel } = registerCatalogAdapter(ctx)
+    const { listModels, resolveModel } = registerCatalogAdapter(ctx)
     const streamRequests: Array<{
       readonly sessionId?: string
       readonly provider: string
@@ -619,17 +610,36 @@ describe('Ticket 05 executor model cascade, catalog API, startup and confinement
       dataDir: join(root, 'data'),
       defaultWorkspaceMode: 'inherit' as const,
       maxLiveWorkers: 24,
-      executorProvider: '',
-      executorModel: '',
-      executorEffort: '',
     }
-    const hostFork = await ctx.plugin(hostPlugin, baseCfg)
-    const setCfg = (patch: Partial<typeof baseCfg>) => {
-      Object.assign(baseCfg, patch)
-      updateVolatileConfig(hostFork, { ...baseCfg })
-    }
+    await ctx.plugin(hostPlugin, baseCfg)
     await ctx.plugin(toolsPlugin)
     await ctx.plugin(commandsPlugin)
+
+    const setSessionExecutor = async (
+      sessionId: string,
+      choice: { readonly provider: string; readonly model: string; readonly effort: string },
+    ) => {
+      const route = mock.routes.get('/api/agy-swarm/executor')!
+      const cur = (await (
+        await route.fetch(
+          new Request(
+            `http://localhost/api/agy-swarm/executor?sessionId=${encodeURIComponent(sessionId)}`,
+          ),
+        )
+      ).json()) as { readonly rev: number; readonly createdAt: number }
+      return route.fetch(
+        new Request('http://localhost/api/agy-swarm/executor', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            sessionId,
+            ...choice,
+            createdAt: cur.createdAt,
+            rev: cur.rev,
+          }),
+        }),
+      )
+    }
 
     const rootA = mock.makeAgent('root-a', {
       provider: 'prov-a',
@@ -662,22 +672,27 @@ describe('Ticket 05 executor model cascade, catalog API, startup and confinement
         concludeTurn: vi.fn(),
       } as unknown as ToolRunContext)
 
-    setCfg({ executorProvider: 'prov-b', executorModel: 'model-b', executorEffort: 'low' })
+    expect(
+      (await setSessionExecutor('root-a', { provider: 'prov-b', model: 'model-b', effort: 'low' }))
+        .status,
+    ).toBe(200)
     expect(await exec(rootA, { action: 'add', name: 'parent-b', brief: 'parent' })).toMatchObject({
       ok: true,
     })
     const parentB = mock.agents.get(mock.activations.at(-1)!.childId!)!
-    setCfg({ executorProvider: '', executorModel: '', executorEffort: '' })
+    expect(
+      (await setSessionExecutor('root-a', { provider: '', model: '', effort: '' })).status,
+    ).toBe(200)
 
     expect(
-      await exec(parentB, { action: 'add', name: 'helper-1', brief: 'inherit b' }),
+      await exec(parentB, { action: 'add', name: 'helper-1', brief: 'follow root a' }),
     ).toMatchObject({
       ok: true,
     })
     expect(mock.activations.at(-1)?.agentOptions).toEqual({
-      provider: 'prov-b',
-      model: 'model-b',
-      reasoningEffort: 'low',
+      provider: 'prov-a',
+      model: 'model-a',
+      reasoningEffort: 'high',
     })
 
     const boardA = ctx.agySwarm.getSwarm('root-a')!.board
@@ -701,7 +716,10 @@ describe('Ticket 05 executor model cascade, catalog API, startup and confinement
     expect(boardA.member('rejected-name')).toBeNull()
     expect(mock.activations).toHaveLength(activationsBefore)
 
-    setCfg({ executorProvider: 'prov-b', executorModel: 'model-b', executorEffort: 'high' })
+    expect(
+      (await setSessionExecutor('root-a', { provider: 'prov-b', model: 'model-b', effort: 'high' }))
+        .status,
+    ).toBe(200)
 
     expect(
       await exec(rootA, { action: 'add', name: 'rejected-name', brief: 'reuse name cleanly' }),
@@ -726,7 +744,7 @@ describe('Ticket 05 executor model cascade, catalog API, startup and confinement
     expect(boardA.member('same-model-rejected')).toBeNull()
 
     resolveModel.mockImplementationOnce(async (provider, id) => {
-      setCfg({ executorModel: 'model-c' })
+      await setSessionExecutor('root-a', { provider: 'prov-b', model: 'model-c', effort: 'high' })
       return {
         provider,
         id,
@@ -752,14 +770,14 @@ describe('Ticket 05 executor model cascade, catalog API, startup and confinement
     ])
 
     expect(
-      await exec(rootB, { action: 'add', name: 'next-c', brief: 'other root c' }),
+      await exec(rootB, { action: 'add', name: 'next-b', brief: 'root b stays isolated' }),
     ).toMatchObject({
       ok: true,
     })
     expect(mock.activations.at(-1)?.agentOptions).toEqual({
-      provider: 'prov-b',
-      model: 'model-c',
-      reasoningEffort: 'high',
+      provider: 'prov-a',
+      model: 'model-a',
+      reasoningEffort: 'low',
     })
 
     expect(parentB.agent.model.current()).toEqual({
@@ -768,11 +786,15 @@ describe('Ticket 05 executor model cascade, catalog API, startup and confinement
       reasoningEffort: 'low',
     })
 
-    setCfg({
-      executorProvider: 'prov-b',
-      executorModel: 'group/cli-pool',
-      executorEffort: '',
-    })
+    expect(
+      (
+        await setSessionExecutor('root-a', {
+          provider: 'prov-b',
+          model: 'group/cli-pool',
+          effort: '',
+        })
+      ).status,
+    ).toBe(200)
     expect(
       await exec(rootA, {
         action: 'add',
@@ -785,7 +807,10 @@ describe('Ticket 05 executor model cascade, catalog API, startup and confinement
       model: 'group/cli-pool',
     })
 
-    setCfg({ executorProvider: 'prov-a', executorModel: 'model-a', executorEffort: '' })
+    expect(
+      (await setSessionExecutor('root-a', { provider: 'prov-a', model: 'model-a', effort: '' }))
+        .status,
+    ).toBe(200)
     expect(
       await exec(rootA, { action: 'add', name: 'empty-eff', brief: 'default effort' }),
     ).toMatchObject({
@@ -796,7 +821,9 @@ describe('Ticket 05 executor model cascade, catalog API, startup and confinement
       model: 'model-a',
     })
 
-    setCfg({ executorProvider: '', executorModel: '', executorEffort: 'high' })
+    expect(
+      (await setSessionExecutor('root-a', { provider: '', model: '', effort: 'high' })).status,
+    ).toBe(200)
     expect(
       await exec(rootA, { action: 'add', name: 'eff-only-hit', brief: 'eff only' }),
     ).toMatchObject({
@@ -818,29 +845,45 @@ describe('Ticket 05 executor model cascade, catalog API, startup and confinement
       model: 'no-effort',
     })
 
-    setCfg({ executorProvider: 'prov-a', executorModel: '' })
-    const badPair = (await exec(rootA, {
+    resolveModel
+      .mockRejectedValueOnce(new Error('https://secret.invalid/token=sk-follow-leak'))
+      .mockRejectedValueOnce(new Error('https://secret.invalid/token=sk-follow-leak'))
+    const sanitizedFollow = (await exec(rootA, {
       action: 'add',
-      name: 'bad-pair',
-      brief: 'incomplete',
-    })) as {
-      readonly ok: boolean
-      readonly code?: string
-      readonly reason?: string
-    }
-    expect(badPair).toMatchObject({ ok: false, code: 'invalid_request' })
-    expect(badPair.reason).toMatch(/\/swarmit settings/)
+      name: 'follow-leak',
+      brief: 'sanitize follow root error',
+    })) as { readonly ok: boolean; readonly code?: string; readonly reason?: string }
+    expect(sanitizedFollow).toMatchObject({ ok: false, code: 'invalid_request' })
+    expect(sanitizedFollow.reason).not.toContain('sk-follow-leak')
+    expect(sanitizedFollow.reason).not.toContain('secret.invalid')
 
-    setCfg({ executorProvider: 'prov-a', executorModel: 'model-a', executorEffort: 'ultra' })
-    const badEff = (await exec(rootA, { action: 'add', name: 'bad-eff', brief: 'bad eff' })) as {
-      readonly ok: boolean
-      readonly code?: string
-      readonly reason?: string
-    }
-    expect(badEff).toMatchObject({ ok: false, code: 'invalid_request' })
-    expect(badEff.reason).toMatch(/\/swarmit settings/)
+    expect(
+      (await setSessionExecutor('root-a', { provider: 'prov-a', model: '', effort: '' })).status,
+    ).toBe(422)
+    expect(
+      (
+        await setSessionExecutor('root-a', {
+          provider: 'prov-a',
+          model: 'model-a',
+          effort: 'ultra',
+        })
+      ).status,
+    ).toBe(422)
 
-    setCfg({ executorEffort: '' })
+    expect(
+      (await setSessionExecutor('root-a', { provider: 'prov-a', model: 'model-a', effort: '' }))
+        .status,
+    ).toBe(200)
+    listModels.mockRejectedValueOnce(new Error('https://secret.invalid/token=sk-list-leak'))
+    const sanitizedFixed = (await exec(rootA, {
+      action: 'add',
+      name: 'fixed-leak',
+      brief: 'sanitize listModels error',
+    })) as { readonly ok: boolean; readonly code?: string; readonly reason?: string }
+    expect(sanitizedFixed).toMatchObject({ ok: false, code: 'invalid_request' })
+    expect(sanitizedFixed.reason).not.toContain('sk-list-leak')
+    expect(sanitizedFixed.reason).not.toContain('secret.invalid')
+
     ctx.provide('subagentModelSelection', {
       allowedRoutes: () => [{ provider: 'prov-b', model: 'model-b' }],
     })
@@ -953,6 +996,9 @@ describe('Ticket 05 executor model cascade, catalog API, startup and confinement
     const helperCreate = mock.creates.at(-1)!
     expect(helperCreate.isSeeded).toBe(false)
     expect(helperCreate.seedLength).toBe(0)
+    expect(mock.agents.get(helperCreate.sessionId)?.modelSelections).toEqual([
+      { provider: 'prov-a', model: 'model-a', reasoningEffort: 'high' },
+    ])
     expect(streamRequests.some((r) => r.sessionId === helperCreate.sessionId)).toBe(true)
 
     const verifierRes = await exec(lead, {

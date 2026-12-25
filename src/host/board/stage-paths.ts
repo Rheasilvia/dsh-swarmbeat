@@ -24,17 +24,18 @@ export interface PersistedArtifactFingerprint {
   readonly identity: string
 }
 
+const nonEmptyStr = z.string().min(1)
 const PersistedArtifactFingerprintSchema = z.object({
-  generationId: z.string().min(1),
+  generationId: nonEmptyStr,
   sha256: z.string().regex(/^[0-9a-f]{64}$/iu),
-  identity: z.string().min(1),
+  identity: nonEmptyStr,
 })
 
 const StageManifestSchema = z.object({
   version: z.literal(1),
   stageVersion: z.number().int().min(0).optional(),
   artifacts: z.array(StageArtifactViewSchema),
-  fingerprints: z.record(z.string().min(1), PersistedArtifactFingerprintSchema).optional(),
+  fingerprints: z.record(nonEmptyStr, PersistedArtifactFingerprintSchema).optional(),
 })
 
 export interface LoadedStageManifest {
@@ -93,8 +94,10 @@ export function liveIsolatedWorkspacePaths(
   if (member === undefined || member.killed) return []
   const isolated = memberWorkspacesOf(member).filter((ws) => ws.kind !== 'inherit')
   if (isolated.length === 0) return 'unknown'
-  const matching = isolated.filter((ws) => ws.kind === mode)
-  return matching.map((ws) => ws.path).filter(isExistingDirectory)
+  return isolated
+    .filter((ws) => ws.kind === mode)
+    .map((ws) => ws.path)
+    .filter(isExistingDirectory)
 }
 
 function liveArtifactRoots(
@@ -105,12 +108,11 @@ function liveArtifactRoots(
   if (item.workspaceMode === 'inherit') {
     return isExistingDirectory(workspaceRoot) ? [workspaceRoot] : []
   }
-  const member = membersMap.get(item.member.toLowerCase())
-  if (member === undefined || member.killed) return []
-  return memberWorkspacesOf(member)
-    .filter((ws) => ws.kind === item.workspaceMode)
-    .map((ws) => ws.path)
-    .filter(isExistingDirectory)
+  const paths = liveIsolatedWorkspacePaths(
+    membersMap.get(item.member.toLowerCase()),
+    item.workspaceMode,
+  )
+  return paths === 'unknown' ? [] : paths
 }
 
 export function hasLiveArtifactTarget(
@@ -173,11 +175,7 @@ export function isArtifactReleased(
   )
   if (livePaths === 'unknown' || livePaths.length > 0) return false
   if (workspaceRoot.trim().length === 0) return true
-  return (
-    inspectWorkspaceFile(workspaceRoot, artifact.target, {
-      excludeDirs: excludeDirsForRoot(workspaceRoot, boardDir),
-    }).kind !== 'file'
-  )
+  return !hasRegularArtifactFile(artifact.target, [workspaceRoot], boardDir)
 }
 
 export function omitArtifactFlags(
@@ -245,11 +243,14 @@ export function reconcileArtifactDiskState(
         item.workspaceMode,
       )
       res =
-        livePaths !== 'unknown' && livePaths.length > 0
-          ? reconcileArtifactPaths(item, livePaths, boardDir)
-          : livePaths !== 'unknown' && isArtifactReleased(item, workspaceRoot, membersMap, boardDir)
-            ? { artifact: null, changed: true }
-            : normalizeLiveArtifact(item)
+        livePaths === 'unknown'
+          ? normalizeLiveArtifact(item)
+          : livePaths.length > 0
+            ? reconcileArtifactPaths(item, livePaths, boardDir)
+            : workspaceRoot.trim().length === 0 ||
+                !hasRegularArtifactFile(item.target, [workspaceRoot], boardDir)
+              ? { artifact: null, changed: true }
+              : normalizeLiveArtifact(item)
     }
     if (res.changed) changed = true
     if (res.artifact !== null) artifacts.push(res.artifact)

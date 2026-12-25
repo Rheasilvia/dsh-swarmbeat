@@ -32,22 +32,19 @@ function summarizeWakeText(text: string): string {
 }
 
 export function summarizeDelivery(delivery: SwarmTurnDelivery): string {
-  if (delivery.messages.length === 1) {
-    const msg = delivery.messages[0]
-    if (msg !== undefined) {
-      const preview = summarizeWakeText(msg.text)
-      return capSummaryBytes(`#${String(msg.seq)} @${msg.agent}: ${preview}`)
-    }
+  const { messages } = delivery
+  const first = messages[0]
+  if (messages.length === 1 && first !== undefined) {
+    return capSummaryBytes(
+      `#${String(first.seq)} @${first.agent}: ${summarizeWakeText(first.text)}`,
+    )
   }
-  if (delivery.messages.length > 1) {
-    const first = delivery.messages[0]
-    const last = delivery.messages[delivery.messages.length - 1]
-    const senders = [...new Set(delivery.messages.map((msg) => `@${msg.agent}`))]
-    if (first !== undefined && last !== undefined) {
-      return capSummaryBytes(
-        `${String(delivery.messages.length)} updates · ${senders.join(', ')} (#${String(first.seq)}–#${String(last.seq)})`,
-      )
-    }
+  const last = messages[messages.length - 1]
+  if (messages.length > 1 && first !== undefined && last !== undefined) {
+    const senders = [...new Set(messages.map((msg) => `@${msg.agent}`))]
+    return capSummaryBytes(
+      `${String(messages.length)} updates · ${senders.join(', ')} (#${String(first.seq)}–#${String(last.seq)})`,
+    )
   }
   return summarizeWakeText(delivery.text)
 }

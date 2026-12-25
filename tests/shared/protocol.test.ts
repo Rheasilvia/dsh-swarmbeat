@@ -123,9 +123,6 @@ describe('protocol package', () => {
       defaultWorkspaceMode: 'inherit',
       channels: true,
       variant: 'base',
-      executorProvider: '',
-      executorModel: '',
-      executorEffort: '',
     })
     expect(SWARM_TOPIC_MAX_BYTES).toBe(1024)
     expect(SWARM_SETTINGS_SUBCOMMAND).toBe('settings')

@@ -6,11 +6,12 @@ import {
   getRoleCapabilities,
   isCoordinatorMember,
   normalizeLegacyMemberRole,
+  TaskBoardSnapshotSchema,
   type MemberLifecyclePatch,
   type MemberLifecycleTransition,
   type SwarmMemberRole,
+  type TaskBoardSnapshot,
 } from '@shared'
-import { TaskBoardSnapshotSchema, type TaskBoardSnapshot } from '@shared'
 import { isPlainObject, nowIso, readJsonStrict } from './fs-store.ts'
 import { isBoardStorageError, type BoardDiagnostic } from './diagnostics.ts'
 import { loadValidatedBoardMetadata } from './metadata-validation.ts'
@@ -65,44 +66,46 @@ export interface PersistedSwarmStatusReport {
   readonly diagnostic?: BoardDiagnostic
 }
 
+function hasPersistedBoardFiles(dir: string): boolean {
+  return ['members.json', 'runtime.json', 'board.jsonl'].some((f) => existsSync(join(dir, f)))
+}
+
+function loadBoardMetadataForInspection(dir: string, swarmId: string) {
+  return loadValidatedBoardMetadata({
+    dir,
+    membersFile: join(dir, 'members.json'),
+    runtimeFile: join(dir, 'runtime.json'),
+    swarmId,
+    defaultCreatedAt: nowIso(),
+  })
+}
+
 export function inspectPersistedSwarmMemberBySession(
   dir: string,
   sessionId: string,
 ): PersistedSwarmMemberLookup | null {
   const trimmedSessionId = sessionId.trim()
-  if (trimmedSessionId.length === 0) return null
-  const membersPath = join(dir, 'members.json')
-  const runtimePath = join(dir, 'runtime.json')
-  if (
-    !existsSync(membersPath) &&
-    !existsSync(runtimePath) &&
-    !existsSync(join(dir, 'board.jsonl'))
-  ) {
-    return null
+  if (trimmedSessionId.length === 0 || !hasPersistedBoardFiles(dir)) return null
+  const metadata = loadBoardMetadataForInspection(dir, 'lookup')
+  const indexByLower = (raw: unknown) => {
+    const map = new Map<string, Readonly<Record<string, unknown>>>()
+    for (const [key, value] of Object.entries(readMemberMap(raw))) {
+      if (isPlainObject(value)) map.set(key.toLowerCase(), value)
+    }
+    return map
   }
-  const metadata = loadValidatedBoardMetadata({
-    dir,
-    membersFile: membersPath,
-    runtimeFile: runtimePath,
-    swarmId: 'lookup',
-    defaultCreatedAt: nowIso(),
-  })
-  const rosterByLower = new Map<string, Readonly<Record<string, unknown>>>()
-  for (const [key, value] of Object.entries(readMemberMap(metadata.roster))) {
-    if (isPlainObject(value)) rosterByLower.set(key.toLowerCase(), value)
-  }
-  const runtimeByLower = new Map<string, Readonly<Record<string, unknown>>>()
-  for (const [key, value] of Object.entries(readMemberMap(metadata.runtime))) {
-    if (isPlainObject(value)) runtimeByLower.set(key.toLowerCase(), value)
-  }
-  const allNames = new Set<string>([...rosterByLower.keys(), ...runtimeByLower.keys()])
+  const rosterByLower = indexByLower(metadata.roster)
+  const runtimeByLower = indexByLower(metadata.runtime)
   const finished = metadata.runtime.finished === true
-  for (const name of allNames) {
+  for (const name of new Set([...rosterByLower.keys(), ...runtimeByLower.keys()])) {
     const nat = rosterByLower.get(name)
     const rt = runtimeByLower.get(name)
-    const matchesDshSession = rt?.['dsh_session_id'] === trimmedSessionId
-    const matchesConversation = nat?.['conversation_id'] === trimmedSessionId
-    if (!matchesDshSession && !matchesConversation) continue
+    if (
+      rt?.['dsh_session_id'] !== trimmedSessionId &&
+      nat?.['conversation_id'] !== trimmedSessionId
+    ) {
+      continue
+    }
     const role = safeNormalizeRole(nat?.['role'])
     return {
       name,
@@ -117,20 +120,9 @@ export function inspectPersistedSwarmMemberBySession(
 }
 
 export function inspectPersistedSwarmStatus(dir: string): PersistedSwarmStatusReport {
-  const membersPath = join(dir, 'members.json')
-  const runtimePath = join(dir, 'runtime.json')
-  const boardPath = join(dir, 'board.jsonl')
-  if (!existsSync(membersPath) && !existsSync(runtimePath) && !existsSync(boardPath)) {
-    return { status: 'missing' }
-  }
+  if (!hasPersistedBoardFiles(dir)) return { status: 'missing' }
   try {
-    const metadata = loadValidatedBoardMetadata({
-      dir,
-      membersFile: membersPath,
-      runtimeFile: runtimePath,
-      swarmId: 'status',
-      defaultCreatedAt: nowIso(),
-    })
+    const metadata = loadBoardMetadataForInspection(dir, 'status')
     const tasksPath = join(dir, 'tasks.json')
     if (existsSync(tasksPath)) {
       readJsonStrict<TaskBoardSnapshot>(tasksPath, 'tasks', (raw) => {
@@ -174,18 +166,6 @@ function buildParkTransition(member: MutableMemberRecord): MemberLifecycleTransi
   }
 }
 
-function syncLiveMemberOnMount(
-  member: MutableMemberRecord,
-  liveState: 'idle' | 'running',
-  now: string,
-): boolean {
-  return applyTransitionIfChanged(
-    member,
-    liveState === 'running' ? { type: 'resume_working' } : buildParkTransition(member),
-    now,
-  )
-}
-
 export function recoverRosterOnMount(
   membersMap: Map<string, MutableMemberRecord>,
   finished: boolean,
@@ -206,6 +186,13 @@ export function recoverRosterOnMount(
   const paused: string[] = []
   const live: string[] = []
   const now = nowIso()
+  const apply = (member: MutableMemberRecord, transition: MemberLifecycleTransition): void => {
+    if (applyTransitionIfChanged(member, transition, now)) mutated = true
+  }
+  const liveStateOf = (member: MutableMemberRecord): 'idle' | 'running' | undefined => {
+    const sid = member.dsh_session_id ?? member.conversation_id ?? undefined
+    return sid !== undefined ? options.liveMemberStates?.get(sid) : undefined
+  }
 
   for (const member of membersMap.values()) {
     if (!isCoordinatorMember(member)) {
@@ -217,31 +204,24 @@ export function recoverRosterOnMount(
             member.manual_pause.state === 'stopping'
               ? { ...member.manual_pause, state: 'unconfirmed' as const }
               : member.manual_pause
-          if (applyTransitionIfChanged(member, { type: 'hold', pause }, now)) mutated = true
+          apply(member, { type: 'hold', pause })
           continue
         }
-        const sessionId = member.dsh_session_id ?? member.conversation_id ?? undefined
-        const liveState =
-          sessionId !== undefined ? options.liveMemberStates?.get(sessionId) : undefined
+        const liveState = liveStateOf(member)
         if (liveState !== undefined) {
           live.push(member.name)
-          if (syncLiveMemberOnMount(member, liveState, now)) {
-            mutated = true
-          }
+          apply(
+            member,
+            liveState === 'running' ? { type: 'resume_working' } : buildParkTransition(member),
+          )
         } else {
-          if (member.paused) {
-            paused.push(member.name)
-          } else {
+          if (member.paused) paused.push(member.name)
+          else {
             const state = deriveMemberState(member)
-            if (state === 'working') {
-              interrupted.push(member.name)
-            } else if (state === 'waiting') {
-              waiting.push(member.name)
-            }
+            if (state === 'working') interrupted.push(member.name)
+            else if (state === 'waiting') waiting.push(member.name)
           }
-          if (applyTransitionIfChanged(member, { type: 'stop', waitSince: 0 }, now)) {
-            mutated = true
-          }
+          apply(member, { type: 'stop', waitSince: 0 })
           hasStoppedWorkers = true
         }
       }
@@ -250,23 +230,11 @@ export function recoverRosterOnMount(
 
   const coord = membersMap.get('coordinator')
   if (coord !== undefined && !coord.killed) {
-    const coordSessionId = coord.dsh_session_id ?? coord.conversation_id ?? undefined
-    const coordLiveState =
-      coordSessionId !== undefined ? options.liveMemberStates?.get(coordSessionId) : undefined
-    if (coordLiveState === 'running') {
-      if (applyTransitionIfChanged(coord, { type: 'resume_working' }, now)) {
-        mutated = true
-      }
-    } else if (deriveMemberState(coord) === 'working') {
-      if (applyTransitionIfChanged(coord, buildParkTransition(coord), now)) {
-        mutated = true
-      }
-    }
+    if (liveStateOf(coord) === 'running') apply(coord, { type: 'resume_working' })
+    else if (deriveMemberState(coord) === 'working') apply(coord, buildParkTransition(coord))
     const shouldUnlock = hasWorkerRecord || coord.board_tools_unlock_pending === true
     if (shouldUnlock && (!coord.boardToolsUnlocked || coord.board_tools_unlock_pending === true)) {
-      if (applyTransitionIfChanged(coord, { type: 'unlock_board_tools' }, now)) {
-        mutated = true
-      }
+      apply(coord, { type: 'unlock_board_tools' })
     }
   }
 

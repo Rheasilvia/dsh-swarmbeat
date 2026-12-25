@@ -330,16 +330,12 @@ export function createUiPreferencesStore(
           pacing: patch.pacing ?? prev.graph.pacing,
           speed: patch.speed ?? prev.graph.speed,
         }
-        if (
-          nextGraph.viewMode === prev.graph.viewMode &&
-          nextGraph.hideInactive === prev.graph.hideInactive &&
-          nextGraph.expandAll === prev.graph.expandAll &&
-          nextGraph.pacing === prev.graph.pacing &&
-          nextGraph.speed === prev.graph.speed
-        ) {
-          return prev
-        }
-        return { ...prev, graph: nextGraph }
+        return Object.keys(nextGraph).every(
+          (k) =>
+            nextGraph[k as keyof GraphUiPreferences] === prev.graph[k as keyof GraphUiPreferences],
+        )
+          ? prev
+          : { ...prev, graph: nextGraph }
       })
     },
     setBoardFollow(follow) {

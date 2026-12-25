@@ -27,7 +27,8 @@
     color 120ms ease-out;
 }
 
-.sectionToggle:hover {
+.sectionToggle:hover,
+.itemToggleBtn:hover {
   background: var(--swarm-hover);
   color: var(--swarm-label-1);
 }
@@ -173,11 +174,6 @@
   transition:
     background-color 120ms ease-out,
     color 120ms ease-out;
-}
-
-.itemToggleBtn:hover {
-  background: var(--swarm-hover);
-  color: var(--swarm-label-1);
 }
 
 .previewButton {

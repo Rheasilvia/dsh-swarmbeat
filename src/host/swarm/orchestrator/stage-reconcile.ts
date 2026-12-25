@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import type { Board } from '@host/board'
-import { inspectWorkspaceFile, isPathWithin, isSamePath } from '@host/platform'
+import { excludeDirsForRoot, inspectWorkspaceFile } from '@host/platform'
 import {
   createStageArtifactDedupeKey,
   getRoleCapabilities,
@@ -47,12 +47,6 @@ function resolvePrimaryMemberWorkspace(
       owned: false,
     }
   )
-}
-
-function excludeDirsFor(wsPath: string, boardDir: string): readonly string[] {
-  if (wsPath.trim().length === 0) return []
-  if (isSamePath(wsPath, boardDir) || isPathWithin(boardDir, wsPath)) return []
-  return [boardDir]
 }
 
 function promoteIfNeeded(
@@ -116,7 +110,7 @@ function resolveFileTargetInWorkspaces(
 ): ResolvedWorkspaceTarget | 'escape' | null {
   for (const { memberName, ws } of candidates) {
     const inspected = inspectWorkspaceFile(ws.path, relPath, {
-      excludeDirs: excludeDirsFor(ws.path, boardDir),
+      excludeDirs: excludeDirsForRoot(ws.path, boardDir),
     })
     if (inspected.kind === 'escape' || inspected.kind === 'excluded') return 'escape'
     if (inspected.kind !== 'file' || inspected.size <= 0) continue
@@ -138,11 +132,11 @@ function filesDifferFromRoot(
   relPath: string,
 ): boolean {
   const wsCheck = inspectWorkspaceFile(candidateWsPath, relPath, {
-    excludeDirs: excludeDirsFor(candidateWsPath, boardDir),
+    excludeDirs: excludeDirsForRoot(candidateWsPath, boardDir),
   })
   if (wsCheck.kind !== 'file' || wsCheck.size <= 0) return false
   const rootCheck = inspectWorkspaceFile(rootDir, relPath, {
-    excludeDirs: excludeDirsFor(rootDir, boardDir),
+    excludeDirs: excludeDirsForRoot(rootDir, boardDir),
   })
   if (rootCheck.kind !== 'file') return true
   if (wsCheck.size !== rootCheck.size) return true

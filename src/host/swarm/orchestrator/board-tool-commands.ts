@@ -67,39 +67,14 @@ export function buildBoardToolCommands(helpers: {
         if (!ctx.channelsEnabled && input.channel !== undefined && input.channel !== null) {
           throw new Error('channels are disabled: post_message does not accept channel')
         }
-        return executeBoardPost(
-          {
-            board: ctx.board,
-            wake: ctx.wake,
-            lifecycle: ctx.lifecycle,
-            hasPendingAdds: () => ctx.spawner.hasPendingAdds(),
-            coordinatorDeferredPark: ctx.turnState.deferredParkOf('coordinator').active,
-            canMonitorPostStall: (candidate) => ctx.stallController.canMonitorPostStall(candidate),
-            assertMonitorCanPost: (candidate, text) =>
-              ctx.stallController.assertMonitorCanPost(candidate, text),
-            onBoardProgress: () => ctx.stallController.recordProgress(),
-            onWorkerPost: (name, seq, outcome) =>
-              ctx.turnState.recordWorkerPost(name, seq, outcome),
-          },
-          actor,
-          input,
-        )
+        return executeBoardPost(ctx, actor, input)
       },
     }) satisfies AnyCommandSpec<SwarmPostMessageToolOutcome>,
 
     read_board: defineOpenBoardCommand({
       schema: ReadBoardArgsSchema,
       mutatesState: false,
-      execute: (ctx, actor, input) =>
-        executeReadBoard(
-          {
-            board: ctx.board,
-            channelsEnabled: ctx.channelsEnabled,
-            emitStateChanged: ctx.emitStateChanged,
-          },
-          actor,
-          input,
-        ),
+      execute: (ctx, actor, input) => executeReadBoard(ctx, actor, input),
     }) satisfies AnyCommandSpec<SwarmReadBoardToolOutcome>,
 
     swarm_wait: defineOpenBoardCommand({
@@ -116,8 +91,7 @@ export function buildBoardToolCommands(helpers: {
         if (!getRoleCapabilities(actor).canStageArtifact)
           throw new Error(`${resolvePublicRole(actor)} members cannot call stage_artifact`)
       },
-      execute: (ctx, actor, input) =>
-        executeStageArtifact({ board: ctx.board, workspaces: ctx.workspaces }, actor, input),
+      execute: (ctx, actor, input) => executeStageArtifact(ctx, actor, input),
     }) satisfies AnyCommandSpec<SwarmStageArtifactToolOutcome>,
   }
 }

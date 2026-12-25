@@ -4,7 +4,7 @@ import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { canonicalizePath, writeJsonAtomic } from '@host/platform'
 import { BoardStorageError } from './diagnostics.ts'
-import { ensureDir, nowIso } from './fs-store.ts'
+import { ensureDir, isPlainObject, nowIso, readJsonStrict } from './fs-store.ts'
 
 interface LockPayload {
   readonly ownerId: string
@@ -175,47 +175,33 @@ export interface SeqFloorState {
 }
 
 export function readSeqFloorState(dir: string): SeqFloorState {
-  const floorPath = join(dir, 'seq-floor.json')
-  if (!existsSync(floorPath)) return { floor: 0, skipped: [], committed: 0, hasCommitted: false }
-  let raw: string
-  try {
-    raw = readFileSync(floorPath, 'utf8')
-  } catch {
-    throw new BoardStorageError('unreadable_file', 'seq_floor', 'Cannot read seq_floor')
-  }
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(raw)
-  } catch {
-    throw new BoardStorageError('corrupt_json', 'seq_floor', 'Corrupt seq_floor JSON')
-  }
-  const failSchema: (msg: string) => never = (msg) => {
-    throw new BoardStorageError('invalid_schema', 'seq_floor', msg)
-  }
-  const isNonNegInt = (v: unknown): v is number =>
-    typeof v === 'number' && Number.isSafeInteger(v) && v >= 0
-  const isPosIntArray = (v: unknown): v is number[] =>
-    Array.isArray(v) && v.every((entry): entry is number => isNonNegInt(entry) && entry > 0)
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-    failSchema('seq_floor invalid shape')
-  }
-  const obj = parsed as Record<string, unknown>
-  const floor = obj['floor']
-  if (!isNonNegInt(floor)) failSchema('seq_floor.floor invalid')
-  const rawCommitted = obj['committed']
-  if (rawCommitted !== undefined && !isNonNegInt(rawCommitted)) {
-    failSchema('seq_floor.committed invalid')
-  }
-  const rawSkipped = obj['skipped']
-  if (rawSkipped !== undefined && !isPosIntArray(rawSkipped)) {
-    failSchema('seq_floor.skipped invalid')
-  }
-  return {
-    floor,
-    skipped: rawSkipped ?? [],
-    committed: rawCommitted ?? 0,
-    hasCommitted: rawCommitted !== undefined,
-  }
+  const result = readJsonStrict<SeqFloorState>(
+    join(dir, 'seq-floor.json'),
+    'seq_floor',
+    (parsed) => {
+      const isNonNegInt = (v: unknown): v is number =>
+        typeof v === 'number' && Number.isSafeInteger(v) && v >= 0
+      if (!isPlainObject(parsed)) return null
+      const floor = parsed['floor']
+      const rawCommitted = parsed['committed']
+      const rawSkipped = parsed['skipped']
+      if (
+        !isNonNegInt(floor) ||
+        (rawCommitted !== undefined && !isNonNegInt(rawCommitted)) ||
+        (rawSkipped !== undefined &&
+          (!Array.isArray(rawSkipped) || !rawSkipped.every((n) => isNonNegInt(n) && n > 0)))
+      ) {
+        return null
+      }
+      return {
+        floor,
+        skipped: (rawSkipped as number[] | undefined) ?? [],
+        committed: rawCommitted ?? 0,
+        hasCommitted: rawCommitted !== undefined,
+      }
+    },
+  )
+  return result.found ? result.value : { floor: 0, skipped: [], committed: 0, hasCommitted: false }
 }
 
 export function writeSeqFloorState(

@@ -17,7 +17,10 @@ import {
   applyCoordinatorSuggestPrompt,
   resolveCoordinatorSuggestPrompt,
 } from './prompt-suggestion.ts'
+import type { StallController } from './stall-controller.ts'
 import type { SwarmReadBoardResult } from './tool-outcomes.ts'
+import type { TurnStateTracker } from './turn-state.ts'
+import type { WorkerSpawner } from './worker-spawner.ts'
 
 export interface ExecuteBoardPostOutcome {
   readonly ok: true
@@ -45,31 +48,16 @@ export async function executeBoardPost(
     readonly board: Board
     readonly wake: WakeEngine
     readonly lifecycle: SwarmLifecycle
-    readonly hasPendingAdds: () => boolean
-    readonly coordinatorDeferredPark?: boolean
-    readonly canMonitorPostStall?: (actor: SwarmMemberRecord) => boolean
-    readonly assertMonitorCanPost?: (actor: SwarmMemberRecord, text: string) => void
-    readonly onBoardProgress?: () => void
-    readonly onWorkerPost?: (
-      memberName: string,
-      seq: number,
-      outcome: {
-        readonly addressed: boolean
-        readonly checkpoint: boolean
-        readonly warned: boolean
-      },
-    ) => void
+    readonly spawner: WorkerSpawner
+    readonly turnState: TurnStateTracker
+    readonly stallController: StallController
   },
   actor: SwarmMemberRecord,
   input: z.infer<typeof PostMessageArgsSchema>,
 ): Promise<ExecuteBoardPostOutcome> {
   const suggestedPrompt = resolveCoordinatorSuggestPrompt(actor, input.suggest_prompt)
-  deps.assertMonitorCanPost?.(actor, input.text)
-  if (
-    /\[stall\]/i.test(input.text) &&
-    deps.canMonitorPostStall !== undefined &&
-    !deps.canMonitorPostStall(actor)
-  ) {
+  deps.stallController.assertMonitorCanPost(actor, input.text)
+  if (/\[stall\]/i.test(input.text) && !deps.stallController.canMonitorPostStall(actor)) {
     throw new Error('monitor is not active; stale [stall] post rejected')
   }
   const postFields = {
@@ -136,7 +124,7 @@ export async function executeBoardPost(
   }
   if (isCoordinatorLeadingDone && !hasMention) {
     const posted = await deps.lifecycle.finishFromCoordinatorPost(actor, {
-      hasPendingAdds: deps.hasPendingAdds(),
+      hasPendingAdds: deps.spawner.hasPendingAdds(),
       postMessage: async () => {
         const entry =
           existingDuplicate ??
@@ -162,7 +150,7 @@ export async function executeBoardPost(
   if (posted.duplicate) {
     return formatOutcome(posted, posted.warnings, true)
   }
-  deps.onBoardProgress?.()
+  deps.stallController.recordProgress()
   const extraWarnings: string[] = []
   if (isCoordinatorLeadingDone) {
     extraWarnings.push(
@@ -182,14 +170,14 @@ export async function executeBoardPost(
     const warned =
       !addressed &&
       shouldWarnUnaddressedPost(deps.board, actor, input.text, {
-        coordinatorDeferredPark: deps.coordinatorDeferredPark === true,
+        coordinatorDeferredPark: deps.turnState.deferredParkOf('coordinator').active,
       })
     if (warned) {
       extraWarnings.push(
         'No member was @mentioned; @coordinator is parked in mentions mode and will not wake from this post. Post a follow-up mentioning @coordinator (or the next @peer) if someone should act now.',
       )
     }
-    deps.onWorkerPost?.(actor.name, posted.seq, { addressed, checkpoint, warned })
+    deps.turnState.recordWorkerPost(actor.name, posted.seq, { addressed, checkpoint, warned })
   }
   const unreadWarning = collectUnreadMentionWarning(deps.board, deps.wake, actor, posted.seq)
   if (unreadWarning !== null) extraWarnings.push(unreadWarning)

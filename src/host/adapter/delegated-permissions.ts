@@ -9,6 +9,7 @@ import {
   type DshSandboxPolicyService,
 } from '../dsh-compat.ts'
 import { applyAgentPreset, captureAgentPreset, failBoundary, tryBoundary } from './agent-presets.ts'
+import { readSandboxMode } from './confinement.ts'
 
 type SandboxModeValue = 'read-only' | 'workspace-write' | 'danger-full-access'
 
@@ -53,35 +54,42 @@ function captureSandboxBoundary(
   readonly explicitSandboxMode: SandboxModeValue | undefined
   readonly effectiveSandboxMode: SandboxModeValue | undefined
 } {
-  let explicitSandboxMode: SandboxModeValue | undefined
-  if (sandboxPolicy !== undefined && typeof sandboxPolicy.overrideOf === 'function') {
-    const rawMode = tryBoundary('cannot read parent sandbox mode override', () =>
-      sandboxPolicy.overrideOf!(parentSession),
-    )
-    if (rawMode !== undefined) {
-      if (!isSandboxMode(rawMode)) {
-        failBoundary(`unsupported parent sandbox mode ${JSON.stringify(rawMode)}`)
-      }
-      explicitSandboxMode = rawMode
-    }
+  const check = (raw: string | undefined, label: string): SandboxModeValue | undefined => {
+    if (raw === undefined) return undefined
+    if (!isSandboxMode(raw))
+      failBoundary(`unsupported ${label} sandbox mode ${JSON.stringify(raw)}`)
+    return raw
   }
-  let effectiveSandboxMode: SandboxModeValue | undefined = explicitSandboxMode
-  if (effectiveSandboxMode === undefined && sandboxPolicy !== undefined) {
-    const resolved =
-      typeof sandboxPolicy.resolve === 'function'
-        ? tryBoundary('cannot resolve parent sandbox mode', () =>
-            sandboxPolicy.resolve!({ session: parentSession }),
-          )
-        : undefined
-    const rawEffective = resolved?.mode ?? sandboxPolicy.defaultMode
-    if (rawEffective !== undefined) {
-      if (!isSandboxMode(rawEffective)) {
-        failBoundary(`unsupported effective parent sandbox mode ${JSON.stringify(rawEffective)}`)
-      }
-      effectiveSandboxMode = rawEffective
-    }
-  }
+  const explicitSandboxMode =
+    typeof sandboxPolicy?.overrideOf === 'function'
+      ? check(
+          tryBoundary('cannot read parent sandbox mode override', () =>
+            sandboxPolicy.overrideOf!(parentSession),
+          ),
+          'parent',
+        )
+      : undefined
+  const effectiveSandboxMode =
+    explicitSandboxMode ??
+    (sandboxPolicy !== undefined
+      ? check(
+          tryBoundary('cannot resolve parent sandbox mode', () =>
+            readSandboxMode(sandboxPolicy, parentSession),
+          ),
+          'effective parent',
+        )
+      : undefined)
   return { explicitSandboxMode, effectiveSandboxMode }
+}
+
+function failMissingService(eventType: string, serviceName: string): never {
+  failBoundary(`cannot fork seeded session containing ${eventType} without ${serviceName} service`)
+}
+
+function failVerifyMismatch(eventType: string, expected: unknown, actual: unknown): never {
+  failBoundary(
+    `child ${eventType} verification failed: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`,
+  )
 }
 
 function appendVerifiedDelegatedEvent(
@@ -112,11 +120,7 @@ function appendVerifiedDelegatedEvent(
     const verified = tryBoundary(`cannot verify child ${eventType}`, () =>
       verifyService(childSession),
     )
-    if (verified !== expectedValue) {
-      failBoundary(
-        `child ${eventType} verification failed: expected ${JSON.stringify(expectedValue)}, got ${JSON.stringify(verified)}`,
-      )
-    }
+    if (verified !== expectedValue) failVerifyMismatch(eventType, expectedValue, verified)
   }
 }
 
@@ -139,9 +143,7 @@ function verifyOverrideMatch(
       failBoundary(`child session unexpectedly gained ${eventType} ${JSON.stringify(actual)}`)
     }
   } else if (actual !== expected) {
-    failBoundary(
-      `child ${eventType} verification failed: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`,
-    )
+    failVerifyMismatch(eventType, expected, actual)
   }
 }
 
@@ -212,19 +214,19 @@ export class DelegatedBoundary {
 
     const expectedSandboxMode = this.#expectedSandbox(seedEvents)
     if (expectedSandboxMode !== undefined) {
-      const verifySandbox =
-        typeof sandboxPolicy?.overrideOf === 'function'
-          ? (session: Session) => sandboxPolicy.overrideOf!(session)
-          : typeof sandboxPolicy?.resolve === 'function'
-            ? (session: Session) => sandboxPolicy.resolve!({ session })?.mode
-            : failBoundary('sandboxPolicy service cannot verify delegated sandbox mode')
+      if (
+        typeof sandboxPolicy?.overrideOf !== 'function' &&
+        typeof sandboxPolicy?.resolve !== 'function'
+      ) {
+        failBoundary('sandboxPolicy service cannot verify delegated sandbox mode')
+      }
       appendVerifiedDelegatedEvent(
         childSession,
         'sandbox/mode',
         'mode',
         expectedSandboxMode,
         true,
-        verifySandbox,
+        (session) => readSandboxMode(sandboxPolicy, session),
       )
     }
 
@@ -242,7 +244,7 @@ export class DelegatedBoundary {
         verifyApproval,
       )
     } else if (hasSeedEventType(seedEvents, 'approval/policy')) {
-      failBoundary('cannot fork seeded session containing approval/policy without approval service')
+      failMissingService('approval/policy', 'approval')
     }
 
     const callerPreset = this.#state.callerPermissionPreset
@@ -261,9 +263,7 @@ export class DelegatedBoundary {
       )
     } else if (hasSeedEventType(seedEvents, 'permission/preset')) {
       if (callerPreset === undefined) {
-        failBoundary(
-          'cannot fork seeded session containing permission/preset without permissionPresets service',
-        )
+        failMissingService('permission/preset', 'permissionPresets')
       }
       if (callerPreset !== 'custom' && callerPreset !== 'default') {
         appendVerifiedDelegatedEvent(
@@ -297,9 +297,7 @@ export class DelegatedBoundary {
       )
       if (isElevatedPermissionPreset(callerPreset)) {
         if (childPreset !== callerPreset) {
-          failBoundary(
-            `child permission/preset verification failed: expected ${JSON.stringify(callerPreset)}, got ${JSON.stringify(childPreset)}`,
-          )
+          failVerifyMismatch('permission/preset', callerPreset, childPreset)
         }
       } else if (callerPreset !== undefined && isElevatedPermissionPreset(childPreset)) {
         failBoundary(

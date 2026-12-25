@@ -289,10 +289,11 @@ describe('SwarmPlaygroundWorkbench and playground preferences', () => {
     await user.selectOptions(screen.getByRole('combobox', { name: 'Executor model' }), [
       JSON.stringify(['prov-a', 'shared/alpha']),
     ])
-    await user.click(screen.getByRole('button', { name: 'Save' }))
-    expect(screen.queryByRole('dialog')).toBeNull()
-    expect(snapshotReadout).toHaveTextContent('rev 2')
+    await user.click(screen.getByRole('button', { name: 'Save Executor' }))
+    expect(screen.getByRole('dialog', { name: 'SwarmBeat Settings' })).toBeInTheDocument()
+    expect(snapshotReadout).toHaveTextContent('rev 1')
     expect(snapshotReadout).toHaveTextContent('executor=prov-a/shared/alpha')
+    expect(snapshotReadout).toHaveTextContent('executorRev=2')
   })
 
   it('rejects non-integer, out-of-range, and invalid enum ops in Playground mock settings mutations while accepting inclusive bounds', () => {

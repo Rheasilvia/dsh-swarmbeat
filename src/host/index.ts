@@ -15,11 +15,13 @@ import {
   type SwarmHttpRouteOptions,
   type SwarmLookupProvider,
 } from './http-api.ts'
+import { HostIoService } from './io-service.ts'
 import { AgySwarmService } from './service.ts'
 
 export {
   AgySwarmService,
   DshAgentAdapter,
+  HostIoService,
   readSwarmPluginConfig,
   registerSwarmHttpRoutes,
   resolveSwarmRootDir,
@@ -40,5 +42,6 @@ export const name = 'swarmbeat'
 export const Config = SwarmPluginConfigSchema
 
 export function apply(ctx: Context, config: SwarmPluginConfigSource): void {
+  ctx.plugin(HostIoService)
   ctx.plugin(AgySwarmService, config)
 }

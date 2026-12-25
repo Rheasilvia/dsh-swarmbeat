@@ -71,6 +71,22 @@ export class StageWorkspaceWatcher {
     this.#opts.logger?.warn(`${context}: ${error instanceof Error ? error.message : String(error)}`)
   }
 
+  #inspectEntryFile(entry: WatchedWorkspaceEntry, relPath: string) {
+    return inspectWorkspaceFile(entry.path, relPath, {
+      excludeDirs: entry.ignDir ? [this.#bDir] : [],
+    })
+  }
+
+  #removeMissingTarget(entry: WatchedWorkspaceEntry, relPath: string): void {
+    if (
+      this.#opts.board.handleStageTargetMissing(
+        createStageArtifactDedupeKey(entry.workspaceId, relPath),
+      )
+    ) {
+      entry.explicit.delete(relPath)
+    }
+  }
+
   #stopped(entry?: WatchedWorkspaceEntry): boolean {
     return (
       this.#closed || entry?.closed === true || this.#opts.isClosed() || this.#opts.board.finished
@@ -150,8 +166,7 @@ export class StageWorkspaceWatcher {
       for (const entry of this.#entries.values()) {
         if (entry.workspaceId !== targetWorkspaceId) continue
         if (isExplicitStageArtifact(artifact)) entry.explicit.add(artifact.target)
-        const excludeDirs = entry.ignDir ? [this.#bDir] : []
-        const inspected = inspectWorkspaceFile(entry.path, artifact.target, { excludeDirs })
+        const inspected = this.#inspectEntryFile(entry, artifact.target)
         if (inspected.kind !== 'file' || inspected.size <= 0) continue
         const fileStat = tryStat(inspected.path)
         if (fileStat === null || !fileStat.isFile()) continue
@@ -166,7 +181,7 @@ export class StageWorkspaceWatcher {
   }
 
   #watchWorkspace(ws: WorkspaceDescriptor, memberName: string | null): Promise<void> {
-    if (this.#closed || this.#opts.isClosed() || this.#opts.board.finished) return Promise.resolve()
+    if (this.#stopped()) return Promise.resolve()
     if (ws.path.trim().length === 0 || !existsSync(ws.path)) return Promise.resolve()
     const rootStat = tryStat(ws.path)
     if (rootStat === null || !rootStat.isDirectory()) return Promise.resolve()
@@ -272,30 +287,36 @@ export class StageWorkspaceWatcher {
     this.#schedFile(entry, normalizedRel)
   }
 
+  #scheduleTimer(
+    timers: Map<string, ReturnType<typeof setTimeout>>,
+    key: string,
+    delayMs: number,
+    run: () => void,
+  ): void {
+    const existing = timers.get(key)
+    if (existing !== undefined) clearTimeout(existing)
+    const timer = setTimeout(() => {
+      timers.delete(key)
+      run()
+    }, delayMs)
+    timer.unref?.()
+    timers.set(key, timer)
+  }
+
   #schedScan(entry: WatchedWorkspaceEntry, dirPath: string): void {
     const targetDir = resolve(dirPath)
     if (!entry.baseDone || entry.inFlight.has(targetDir)) {
       entry.rescans.add(targetDir)
       return
     }
-    const existing = entry.sTimers.get(targetDir)
-    if (existing !== undefined) clearTimeout(existing)
-    const timer = setTimeout(() => {
-      entry.sTimers.delete(targetDir)
-      if (this.#stopped(entry)) return
-      void this.#scanDir(entry, targetDir)
-    }, this.#scanMs)
-    timer.unref?.()
-    entry.sTimers.set(targetDir, timer)
+    this.#scheduleTimer(entry.sTimers, targetDir, this.#scanMs, () => {
+      if (!this.#stopped(entry)) void this.#scanDir(entry, targetDir)
+    })
   }
 
   #markMissing(entry: WatchedWorkspaceEntry, relPath: string): void {
-    const excludeDirs = entry.ignDir ? [this.#bDir] : []
-    if (inspectWorkspaceFile(entry.path, relPath, { excludeDirs }).kind === 'file') return
-    const removed = this.#opts.board.handleStageTargetMissing(
-      createStageArtifactDedupeKey(entry.workspaceId, relPath),
-    )
-    if (removed) entry.explicit.delete(relPath)
+    if (this.#inspectEntryFile(entry, relPath).kind === 'file') return
+    this.#removeMissingTarget(entry, relPath)
   }
 
   async #scanDir(entry: WatchedWorkspaceEntry, dirPath: string): Promise<void> {
@@ -320,14 +341,9 @@ export class StageWorkspaceWatcher {
   }
 
   #schedFile(entry: WatchedWorkspaceEntry, relPath: string): void {
-    const existingTimer = entry.timers.get(relPath)
-    if (existingTimer !== undefined) clearTimeout(existingTimer)
-    const timer = setTimeout(() => {
-      entry.timers.delete(relPath)
+    this.#scheduleTimer(entry.timers, relPath, this.#ms, () => {
       this.#flushFile(entry, relPath)
-    }, this.#ms)
-    timer.unref?.()
-    entry.timers.set(relPath, timer)
+    })
   }
 
   #flushFile(entry: WatchedWorkspaceEntry, relPath: string): void {
@@ -343,14 +359,10 @@ export class StageWorkspaceWatcher {
       const isExplicit = entry.explicit.has(relPath)
       if (kind === null || (!isPassiveWatchStageKind(kind) && !isExplicit)) return
       if (!isExplicit && directoryDepthOf(relPath, false) > MAX_WATCH_WALK_DEPTH) return
-      const excludeDirs = entry.ignDir ? [this.#bDir] : []
-      const inspected = inspectWorkspaceFile(entry.path, relPath, { excludeDirs })
+      const inspected = this.#inspectEntryFile(entry, relPath)
       if (inspected.kind !== 'file') {
         entry.stats.delete(relPath)
-        const removed = this.#opts.board.handleStageTargetMissing(
-          createStageArtifactDedupeKey(entry.workspaceId, relPath),
-        )
-        if (removed) entry.explicit.delete(relPath)
+        this.#removeMissingTarget(entry, relPath)
         return
       }
       if (inspected.size <= 0) return

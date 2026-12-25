@@ -32,12 +32,12 @@ import {
   type WritableRootGrantContext,
 } from './confinement.ts'
 import type { DshAdapterRuntime } from './runtime.ts'
-import type { DshSessionRegistry } from './session-registry.ts'
+import { drainDisposers, type DshSessionRegistry } from './session-registry.ts'
 import { wireDshAgentLifecycle, type DshAgentLifecycleOptions } from './turn-hooks.ts'
 
 function safeSectionOrder(agentCtx: Context): number {
   const promptSvc = lookupOptionalService(agentCtx, 'systemPrompt')
-  if (promptSvc !== undefined && typeof promptSvc.getSectionOrder === 'function') {
+  if (typeof promptSvc?.getSectionOrder === 'function') {
     try {
       return promptSvc.getSectionOrder('TEAM_POLICY') + 10
     } catch {
@@ -52,14 +52,6 @@ export interface DshAgentComposerDeps {
   readonly registry: DshSessionRegistry
   readonly requireRuntime: () => DshAdapterRuntime
   readonly channels?: boolean
-}
-
-function safeDispose(dispose: () => void): void {
-  try {
-    dispose()
-  } catch {
-    return
-  }
 }
 
 export class DshAgentComposer {
@@ -82,6 +74,13 @@ export class DshAgentComposer {
     return this.#deps.channels ?? this.#deps.requireRuntime().channelsEnabled ?? true
   }
 
+  #coordTools() {
+    return buildSwarmToolsForMember(this.#deps.requireRuntime().executeTool, 'coordinator', {
+      channels: this.#chOn(),
+      role: 'coordinator',
+    })
+  }
+
   composeCoordinator(
     rootAgent: Agent,
     spec: {
@@ -90,10 +89,7 @@ export class DshAgentComposer {
     },
   ): void {
     if (this.#init) return
-    const tools = buildSwarmToolsForMember(this.#deps.requireRuntime().executeTool, 'coordinator', {
-      channels: this.#chOn(),
-      role: 'coordinator',
-    })
+    const tools = this.#coordTools()
     try {
       this.#cDisposers.push(rootAgent.ctx.tools.register(tools.swarm))
       this.applyCoordinatorRestriction(rootAgent)
@@ -107,10 +103,7 @@ export class DshAgentComposer {
 
   unlockCoordinatorBoardTools(rootAgent: Agent): void {
     if (this.#unlocked) return
-    const tools = buildSwarmToolsForMember(this.#deps.requireRuntime().executeTool, 'coordinator', {
-      channels: this.#chOn(),
-      role: 'coordinator',
-    })
+    const tools = this.#coordTools()
     const added: Array<() => void> = []
     try {
       for (const tool of [
@@ -128,30 +121,30 @@ export class DshAgentComposer {
       for (const dispose of added) {
         const idx = this.#cDisposers.indexOf(dispose)
         if (idx >= 0) this.#cDisposers.splice(idx, 1)
-        safeDispose(dispose)
       }
+      drainDisposers(added)
       throw error
     }
   }
 
   detachCoordinatorSurface(): void {
     this.releaseCoordinatorRestriction()
-    for (const dispose of this.#cDisposers.splice(0)) safeDispose(dispose)
+    drainDisposers(this.#cDisposers)
     this.#init = false
     this.#unlocked = false
   }
 
   applyCoordinatorRestriction(rootAgent: Agent): void {
     if (this.#restrict !== null) return
-    const disposers = restrictBuiltinTools(rootAgent, () => this.#conf.size > 0)
-    this.#restrict = () => disposers.forEach(safeDispose)
+    const disposers = [...restrictBuiltinTools(rootAgent, () => this.#conf.size > 0)]
+    this.#restrict = () => drainDisposers(disposers)
   }
 
   releaseCoordinatorRestriction(): void {
     const dispose = this.#restrict
     if (dispose === null) return
     this.#restrict = null
-    safeDispose(dispose)
+    drainDisposers([dispose])
   }
 
   wireAgentLifecycle(agent: Agent, memberName: string, options?: DshAgentLifecycleOptions): void {

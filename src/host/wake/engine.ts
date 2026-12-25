@@ -46,20 +46,26 @@ export class WakeEngine {
   readonly #ctxMap = new Map<string, WakeContext>()
   readonly #timers = new Map<string, ReturnType<typeof setTimeout>>()
   readonly #unsub: () => void
+  readonly #settleDeps: WakeSettlementDeps
   #closed = false
 
   constructor(options: WakeEngineOptions) {
     this.board = options.board
     this.swarmId = options.swarmId ?? options.board.swarmId
     this.#coalesceMs = Math.max(0, options.coordinatorCoalesceMs ?? 0)
-    this.#logger = options.logger ?? {
-      warn: (message: string) => process.stderr.write(`${message}\n`),
-      error: (message: string) => process.stderr.write(`${message}\n`),
-    }
+    const writeErr = (message: string) => process.stderr.write(`${message}\n`)
+    this.#logger = options.logger ?? { warn: writeErr, error: writeErr }
     this.#onWake = options.onWake
     this.#getCurrentTurn = options.getCurrentTurn
     this.#tracksHandoffAdmission = options.tracksHandoffAdmission === true
     this.#unsub = this.board.onWake((msg, retry) => this.#evaluatePost(msg, retry))
+    this.#settleDeps = {
+      board: this.board,
+      unreadFor: (member, afterSeq, opts) => this.#unreadFor(member, afterSeq, opts),
+      handedOffSeqs: (member) => this.handedOffSeqs(member),
+      cancelPendingTimer: (name) => this.#cancelTimer(name),
+      wake: (name, context) => this.#wake(name, context),
+    }
   }
 
   hasPendingWakes(): boolean {
@@ -88,6 +94,31 @@ export class WakeEngine {
     )
   }
 
+  #recordDelivery(
+    seqs: readonly number[],
+    recipient: string,
+    status: 'admitted' | 'queued' | 'failed',
+    roundStartSeq: number,
+    reason?: string,
+  ): void {
+    for (const seq of seqs) {
+      this.board.recordDeliveryOutcome({
+        seq,
+        recipient,
+        status,
+        path: 'wake',
+        ...(reason !== undefined ? { reason } : {}),
+        roundStartSeq,
+      })
+    }
+  }
+
+  #activeMember(name: string): SwarmMemberRecord | null {
+    if (this.#closed) return null
+    const member = this.board.member(name)
+    return member === null || isMemberWakeBlocked(member, this.board.finished) ? null : member
+  }
+
   confirmHandoffAdmitted(
     name: string,
     deliveryId: string | undefined,
@@ -95,16 +126,7 @@ export class WakeEngine {
   ): void {
     if (deliveryId !== undefined) this.#handoff.take(name, deliveryId)
     if (!this.#tracksHandoffAdmission || seqs.length === 0) return
-    const roundStartSeq = this.board.currentRoundStartSeq()
-    for (const seq of seqs) {
-      this.board.recordDeliveryOutcome({
-        seq,
-        recipient: name,
-        status: 'admitted',
-        path: 'wake',
-        roundStartSeq,
-      })
-    }
+    this.#recordDelivery(seqs, name, 'admitted', this.board.currentRoundStartSeq())
   }
 
   handleHandoff(
@@ -152,16 +174,6 @@ export class WakeEngine {
     return collectUnreadMessages(this.board, member, afterSeq, options)
   }
 
-  #settlementDeps(): WakeSettlementDeps {
-    return {
-      board: this.board,
-      unreadFor: (member, afterSeq, options) => this.#unreadFor(member, afterSeq, options),
-      handedOffSeqs: (member) => this.handedOffSeqs(member),
-      cancelPendingTimer: (name) => this.#cancelTimer(name),
-      wake: (name, context) => this.#wake(name, context),
-    }
-  }
-
   unreadMentions(member: SwarmMemberRecord): readonly DecoratedBoardMessage[] {
     return this.#unreadFor(member, Math.max(member.last_read_seq, 0), { mentionsOnly: true })
   }
@@ -178,7 +190,7 @@ export class WakeEngine {
   }
 
   park(name: string, options: ParkOptions): ParkResult {
-    return parkMember(this.#settlementDeps(), name, options)
+    return parkMember(this.#settleDeps, name, options)
   }
 
   #evaluatePost(msg: DecoratedBoardMessage, retry?: readonly string[]): void {
@@ -216,16 +228,15 @@ export class WakeEngine {
         })
       } else if (decision.action === 'missed_doorbell') {
         this.#logger.warn(
-          `native swarm: swarm ${this.swarmId}: #${String(msg.seq)} by ${JSON.stringify(msg.agent)} mentions parked member ${JSON.stringify(member.name)} (wake=${member.wake_mode}, wait_since=${String(decision.waitSince)}, last_read=${String(member.last_read_seq)}) but rings no doorbell`,
+          `swarm ${this.swarmId}: #${String(msg.seq)} @${msg.agent} mentions @${member.name} (wake=${member.wake_mode}, wait=${String(decision.waitSince)}, read=${String(member.last_read_seq)}) but rings no doorbell`,
         )
       }
     }
   }
 
   #scheduleWake(name: string, context: WakeContext): void {
-    if (this.#closed) return
-    const member = this.board.member(name)
-    if (member === null || isMemberWakeBlocked(member, this.board.finished)) return
+    const member = this.#activeMember(name)
+    if (member === null) return
     const delayMs = getRoleCapabilities(member).coalescesWakes ? this.#coalesceMs : 0
     if (delayMs > 0) {
       this.#ctxMap.set(name, context)
@@ -301,16 +312,13 @@ export class WakeEngine {
     } catch (error) {
       const text = error instanceof Error ? (error.stack ?? error.message) : String(error)
       this.#logger.error(`wake ${name} failed: ${text}`)
-      for (const msg of messages) {
-        this.board.recordDeliveryOutcome({
-          seq: msg.seq,
-          recipient: name,
-          status: 'failed',
-          path: 'wake',
-          reason: error instanceof Error ? error.message.slice(0, 120) : 'wake_failed',
-          roundStartSeq,
-        })
-      }
+      this.#recordDelivery(
+        delivery.seqs,
+        name,
+        'failed',
+        roundStartSeq,
+        error instanceof Error ? error.message.slice(0, 120) : 'wake_failed',
+      )
       if (
         this.#closed ||
         this.board.member(name) !== member ||
@@ -350,34 +358,29 @@ export class WakeEngine {
         seqs: delivery.seqs,
       })
     }
-    const status = this.#tracksHandoffAdmission ? 'queued' : 'admitted'
-    for (const msg of messages) {
-      this.board.recordDeliveryOutcome({
-        seq: msg.seq,
-        recipient: name,
-        status,
-        path: 'wake',
-        roundStartSeq,
-      })
-    }
+    this.#recordDelivery(
+      delivery.seqs,
+      name,
+      this.#tracksHandoffAdmission ? 'queued' : 'admitted',
+      roundStartSeq,
+    )
     if (lastMessage && this.board.member(name) === member)
       this.board.markSeen(name, lastMessage.seq)
     return delivery
   }
 
   checkStop(name: string): StopCheckResult {
-    return checkMemberStop(this.#settlementDeps(), name)
+    return checkMemberStop(this.#settleDeps, name)
   }
 
   async settleAfterTurn(name: string, options: SettleTurnOptions = {}): Promise<SettleTurnResult> {
-    return settleMemberAfterTurn(this.#settlementDeps(), name, options)
+    return settleMemberAfterTurn(this.#settleDeps, name, options)
   }
 
   async #flushWake(name: string, context: WakeContext): Promise<void> {
     this.#pending.delete(name)
-    if (this.#closed) return
-    const current = this.board.member(name)
-    if (current === null || isMemberWakeBlocked(current, this.board.finished)) return
+    const current = this.#activeMember(name)
+    if (current === null) return
     if (deriveMemberState(current) === 'working' && current.wake_mode === 'working') return
     await this.#wake(name, context)
   }

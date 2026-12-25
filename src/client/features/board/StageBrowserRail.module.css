@@ -51,7 +51,8 @@
   cursor: pointer;
 }
 
-.closeBtn:hover {
+.closeBtn:hover,
+.rowBtn:hover {
   background: var(--swarm-hover);
   color: var(--swarm-label-1);
 }
@@ -87,11 +88,6 @@
     background-color 120ms ease-out,
     border-color 120ms ease-out,
     color 120ms ease-out;
-}
-
-.rowBtn:hover {
-  background: var(--swarm-hover);
-  color: var(--swarm-label-1);
 }
 
 .rowBtn[data-active='true'] {

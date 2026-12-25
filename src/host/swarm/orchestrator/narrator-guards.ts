@@ -21,10 +21,11 @@ export function buildCoordinatorIdleParkNote(board: Board): string | undefined {
   if (liveWorkers.length && liveWorkers.every((m) => m.manual_pause))
     return 'All task workers are manually held. Wait for explicit instructions. A mention will not resume a held member.'
   const narrators = members.filter((member) => !member.killed && isNarratorMember(member))
-  const narratorLabels = narrators.map((member) => `@${member.name}`).join(', ')
-  return narrators.length > 0
-    ? `Parked with 0 running task workers; read-only ${narratorLabels} cannot call post_message and will never wake you. Post unaddressed [done] if finished, @mention/add a worker for more work, or end your turn if waiting for the user.`
-    : 'Parked with 0 running task workers; nobody in the swarm will wake you automatically. Post unaddressed [done] if finished, @mention/add a worker for more work, or end your turn if waiting for the user.'
+  const detail =
+    narrators.length > 0
+      ? `read-only ${narrators.map((m) => `@${m.name}`).join(', ')} cannot call post_message and will never wake you`
+      : 'nobody in the swarm will wake you automatically'
+  return `Parked with 0 running task workers; ${detail}. Post unaddressed [done] if finished, @mention/add a worker for more work, or end your turn if waiting for the user.`
 }
 
 export function collectReadOnlyMentionWarning(

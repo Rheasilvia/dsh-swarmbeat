@@ -103,19 +103,12 @@ function upsertEdge(
 }
 
 export function formatDurationSpan(ms: number): string {
-  const safeMs = Number.isFinite(ms) && ms > 0 ? ms : 0
-  const totalSeconds = Math.floor(safeMs / 1000)
-  if (totalSeconds < 60) {
-    return `${String(totalSeconds)}s`
-  }
-  const totalMinutes = Math.floor(totalSeconds / 60)
-  const seconds = totalSeconds % 60
-  if (totalMinutes < 60) {
-    return seconds > 0 ? `${String(totalMinutes)}m ${String(seconds)}s` : `${String(totalMinutes)}m`
-  }
-  const hours = Math.floor(totalMinutes / 60)
-  const minutes = totalMinutes % 60
-  return minutes > 0 ? `${String(hours)}h ${String(minutes)}m` : `${String(hours)}h`
+  const s = Math.floor((Number.isFinite(ms) && ms > 0 ? ms : 0) / 1000)
+  if (s < 60) return `${String(s)}s`
+  const m = Math.floor(s / 60)
+  if (m < 60) return s % 60 ? `${String(m)}m ${String(s % 60)}s` : `${String(m)}m`
+  const h = Math.floor(m / 60)
+  return m % 60 ? `${String(h)}h ${String(m % 60)}m` : `${String(h)}h`
 }
 
 export function computeReplayStepDelayMs(
@@ -125,20 +118,12 @@ export function computeReplayStepDelayMs(
   speed: GraphReplaySpeed,
 ): number {
   const safeSpeed = speed > 0 ? speed : 1
-  if (pacing === 'even') {
-    return Math.max(120, Math.round(900 / safeSpeed))
-  }
-  const prevMsg = messages[nextIndex - 1]
-  const nextMsg = messages[nextIndex]
-  if (prevMsg === undefined || nextMsg === undefined) {
-    return Math.max(120, Math.round(900 / safeSpeed))
-  }
-  const prevMs = Date.parse(prevMsg.time)
-  const nextMs = Date.parse(nextMsg.time)
-  if (!Number.isFinite(prevMs) || !Number.isFinite(nextMs)) {
-    return Math.max(120, Math.round(900 / safeSpeed))
-  }
-  const rawDelta = Math.max(250, Math.min(4000, Math.abs(nextMs - prevMs)))
+  const prevMs = pacing === 'even' ? NaN : Date.parse(messages[nextIndex - 1]?.time ?? '')
+  const nextMs = pacing === 'even' ? NaN : Date.parse(messages[nextIndex]?.time ?? '')
+  const rawDelta =
+    Number.isFinite(prevMs) && Number.isFinite(nextMs)
+      ? Math.max(250, Math.min(4000, Math.abs(nextMs - prevMs)))
+      : 900
   return Math.max(120, Math.round(rawDelta / safeSpeed))
 }
 
@@ -147,15 +132,9 @@ function resolveActiveHomeChannel(
   channels: readonly string[],
   archivedChannels: ReadonlySet<string>,
 ): string {
-  const trimmedHome = homeChannel.trim()
-  if (trimmedHome.length > 0 && !archivedChannels.has(trimmedHome.toLowerCase())) {
-    return trimmedHome
-  }
-  for (const ch of channels) {
+  for (const ch of [homeChannel, ...channels]) {
     const trimmed = ch.trim()
-    if (trimmed.length > 0 && !archivedChannels.has(trimmed.toLowerCase())) {
-      return trimmed
-    }
+    if (trimmed && !archivedChannels.has(trimmed.toLowerCase())) return trimmed
   }
   return 'main'
 }

@@ -89,15 +89,36 @@ export class BoardStageStore {
       }
     }
     if (options.readOnly !== true && reconciled.changed) {
-      this.#ver += 1
-      const survivingIds = new Set(reconciled.artifacts.map((entry) => entry.id))
-      for (const old of loaded.artifacts) {
-        if (!survivingIds.has(old.id)) {
-          this.#trustedFps.delete(old.id)
-          this.#opts.onArtifactMutated?.({ kind: 'removed', artifactId: old.id, actor: 'system' })
-        }
+      this.#pruneRemoved(loaded.artifacts, reconciled.artifacts)
+      this.#commit(false)
+    }
+  }
+
+  #replaceAt(index: number, next: StageArtifactView): void {
+    this.#artifacts = this.#artifacts.map((entry, idx) => (idx === index ? next : entry))
+  }
+
+  #commit(notify = true): StageSnapshot | undefined {
+    this.#ver += 1
+    this.#persist()
+    if (!notify) return undefined
+    const snapshot = this.snapshot()
+    this.#opts.onStage(snapshot)
+    return snapshot
+  }
+
+  #liveArtifact(id: string): StageArtifactView | null {
+    const live = this.artifact(id)
+    return live === null || live.fileMissing === true || live.workspaceReleased ? null : live
+  }
+
+  #pruneRemoved(prev: readonly StageArtifactView[], next: readonly StageArtifactView[]): void {
+    const survivingIds = new Set(next.map((entry) => entry.id))
+    for (const old of prev) {
+      if (!survivingIds.has(old.id)) {
+        this.#trustedFps.delete(old.id)
+        this.#opts.onArtifactMutated?.({ kind: 'removed', artifactId: old.id, actor: 'system' })
       }
-      this.#persist()
     }
   }
 
@@ -129,17 +150,15 @@ export class BoardStageStore {
   }
 
   artifactFingerprint(id: string): ArtifactFileFingerprint | null {
-    const live = this.artifact(id)
-    return live === null || live.fileMissing === true || live.workspaceReleased
-      ? null
-      : this.#diskFp(live)
+    const live = this.#liveArtifact(id)
+    return live === null ? null : this.#diskFp(live)
   }
 
   verifyEvidence(ref: TaskEvidenceRef): StageArtifactView | null {
     if (ref.artifact_id === undefined) return null
     const id = ref.artifact_id
-    const live = this.artifact(id)
-    if (live === null || live.fileMissing === true || live.workspaceReleased) {
+    const live = this.#liveArtifact(id)
+    if (live === null) {
       throw new Error(`evidence artifact ${id} missing or stale`)
     }
     if (this.#diskIds.has(live.id) && live.kind !== 'localhost' && !this.#hasTarget(live)) {
@@ -258,11 +277,8 @@ export class BoardStageStore {
         title,
         ...(nextExplicit ? { explicit: true } : {}),
       }
-      this.#artifacts = this.#artifacts.map((item, idx) => (idx === existingIndex ? updated : item))
-      this.#ver += 1
-      this.#persist()
-      const snapshot = this.snapshot()
-      o.onStage(snapshot)
+      this.#replaceAt(existingIndex, updated)
+      const snapshot = this.#commit()!
       return { artifact: updated, snapshot, unchanged: true }
     }
     const saved: StageArtifactView = {
@@ -282,10 +298,8 @@ export class BoardStageStore {
       workspaceReleased: false,
       ...(nextExplicit ? { explicit: true } : {}),
     }
-    this.#artifacts =
-      existingIndex >= 0
-        ? this.#artifacts.map((item, idx) => (idx === existingIndex ? saved : item))
-        : [...this.#artifacts, saved]
+    if (existingIndex >= 0) this.#replaceAt(existingIndex, saved)
+    else this.#artifacts = [...this.#artifacts, saved]
 
     this.#recordTrustedFp(saved, saved.kind !== 'localhost' ? this.#diskFp(saved) : null)
     this.#ver += 1
@@ -332,10 +346,8 @@ export class BoardStageStore {
       ...normalizeLiveArtifact(this.#artifacts[index]!).artifact,
       explicit: true,
     }
-    this.#artifacts = this.#artifacts.map((entry, idx) => (idx === index ? updated : entry))
-    this.#ver += 1
-    this.#persist()
-    this.#opts.onStage(this.snapshot())
+    this.#replaceAt(index, updated)
+    this.#commit()
     return true
   }
 
@@ -347,8 +359,7 @@ export class BoardStageStore {
     if (item.kind === 'localhost' || this.#hasTarget(item)) return false
     this.#artifacts = this.#artifacts.filter((_, idx) => idx !== index)
     this.#trustedFps.delete(item.id)
-    this.#ver += 1
-    this.#persist()
+    this.#commit(false)
     this.#opts.onArtifactMutated?.({ kind: 'removed', artifactId: item.id, actor: 'system' })
     this.#opts.onStage(this.snapshot())
     return true
@@ -361,16 +372,8 @@ export class BoardStageStore {
     if (!changed) return false
     this.#artifacts = artifacts
     if (o.readOnly !== true) {
-      const nextIds = new Set(artifacts.map((entry) => entry.id))
-      for (const old of prev) {
-        if (!nextIds.has(old.id)) {
-          this.#trustedFps.delete(old.id)
-          o.onArtifactMutated?.({ kind: 'removed', artifactId: old.id, actor: 'system' })
-        }
-      }
-      this.#ver += 1
-      this.#persist()
-      o.onStage(this.snapshot())
+      this.#pruneRemoved(prev, artifacts)
+      this.#commit()
     }
     return true
   }

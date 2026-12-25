@@ -24,12 +24,14 @@
   padding: 0;
 }
 
-.transportBtn:hover:not(:disabled) {
+.transportBtn:hover:not(:disabled),
+.resetBtn:hover:not(:disabled) {
   background: var(--swarm-hover);
   color: var(--swarm-label-1);
 }
 
-.transportBtn:disabled {
+.transportBtn:disabled,
+.resetBtn:disabled {
   opacity: 0.4;
   cursor: default;
 }
@@ -184,16 +186,6 @@
   color: var(--swarm-label-2);
   font-size: 11px;
   cursor: pointer;
-}
-
-.resetBtn:hover:not(:disabled) {
-  background: var(--swarm-hover);
-  color: var(--swarm-label-1);
-}
-
-.resetBtn:disabled {
-  opacity: 0.4;
-  cursor: default;
 }
 
 .previewEmpty {

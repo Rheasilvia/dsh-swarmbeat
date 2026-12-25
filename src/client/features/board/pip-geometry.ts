@@ -166,20 +166,14 @@ export function arePipHostLayoutsEqual(
   b: PipHostLayout | undefined,
 ): boolean {
   if (a === b) return true
-  if (a === undefined || b === undefined) return false
-  if (
-    a.bounds.width !== b.bounds.width ||
-    a.bounds.height !== b.bounds.height ||
-    a.overlayPanelOpen !== b.overlayPanelOpen ||
-    a.composerHeight !== b.composerHeight
-  ) {
-    return false
-  }
-  if (a.dockedPanel === b.dockedPanel) return true
-  if (a.dockedPanel === null || b.dockedPanel === null) return false
+  if (!a || !b) return false
   return (
-    a.dockedPanel.bottom === b.dockedPanel.bottom &&
-    a.dockedPanel.rightSpan === b.dockedPanel.rightSpan
+    a.bounds.width === b.bounds.width &&
+    a.bounds.height === b.bounds.height &&
+    a.overlayPanelOpen === b.overlayPanelOpen &&
+    a.composerHeight === b.composerHeight &&
+    a.dockedPanel?.bottom === b.dockedPanel?.bottom &&
+    a.dockedPanel?.rightSpan === b.dockedPanel?.rightSpan
   )
 }
 
@@ -224,19 +218,12 @@ export function observePipHostLayout(parent: HTMLElement, onLayoutChange: () => 
   const mutationObserver =
     typeof MutationObserver === 'function'
       ? new MutationObserver((records) => {
-          const relevant = records.some((record) => {
-            if (record.type === 'attributes') return true
-            for (const extra of observedExtras) {
-              if (!extra.isConnected) return true
-            }
-            for (const added of record.addedNodes) {
-              if (nodeMatchesLayoutObstacle(added)) return true
-            }
-            for (const removed of record.removedNodes) {
-              if (nodeMatchesLayoutObstacle(removed)) return true
-            }
-            return false
-          })
+          const relevant = records.some(
+            (r) =>
+              r.type === 'attributes' ||
+              [...observedExtras].some((el) => !el.isConnected) ||
+              [...r.addedNodes, ...r.removedNodes].some(nodeMatchesLayoutObstacle),
+          )
           if (!relevant) return
           syncObservedExtras()
           onLayoutChange()

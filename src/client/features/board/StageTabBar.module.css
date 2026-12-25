@@ -55,7 +55,8 @@
   cursor: pointer;
 }
 
-.tabScrollBtn:hover:not(:disabled) {
+.tabScrollBtn:hover:not(:disabled),
+.switcherTrigger:hover {
   background: var(--swarm-hover);
   color: var(--swarm-label-1);
 }
@@ -114,11 +115,6 @@
   font-size: 11px;
   font-weight: 600;
   cursor: pointer;
-}
-
-.switcherTrigger:hover {
-  background: var(--swarm-hover);
-  color: var(--swarm-label-1);
 }
 
 .switcherMenu {

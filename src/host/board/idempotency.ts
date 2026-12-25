@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import type { BoardPostKind, BoardPostRecord, BoardRecord } from '@shared'
+import { hasControlChar, type BoardPostKind, type BoardPostRecord, type BoardRecord } from '@shared'
 import { BoardStorageError } from './diagnostics.ts'
 import { isControlRecord } from './types.ts'
 
@@ -23,10 +23,7 @@ export function validateRequestId(raw: unknown): string | undefined {
   if (trimmed.length > MAX_REQUEST_ID_LENGTH) {
     throw new Error(`request_id exceeds ${String(MAX_REQUEST_ID_LENGTH)} characters`)
   }
-  for (let i = 0; i < trimmed.length; i += 1) {
-    const c = trimmed.charCodeAt(i)
-    if (c <= 31 || c === 127) throw new Error('request_id may not contain control characters')
-  }
+  if (hasControlChar(trimmed)) throw new Error('request_id may not contain control characters')
   return trimmed
 }
 

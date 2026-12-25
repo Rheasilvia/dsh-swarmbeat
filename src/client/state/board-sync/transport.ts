@@ -107,11 +107,14 @@ function subscribeFetchSseStream(
   let activeReader: ReadableStreamDefaultReader<Uint8Array> | null = null
   let clearHandshake: (() => void) | null = null
 
+  const clearWatchdog = (): void => {
+    if (watchdogTimer !== null) clearTimeout(watchdogTimer)
+    watchdogTimer = null
+  }
   const clearTimers = (): void => {
     if (reconnectTimer !== null) clearTimeout(reconnectTimer)
     reconnectTimer = null
-    if (watchdogTimer !== null) clearTimeout(watchdogTimer)
-    watchdogTimer = null
+    clearWatchdog()
     clearHandshake?.()
     clearHandshake = null
   }
@@ -204,16 +207,12 @@ function subscribeFetchSseStream(
     const reader = response.body.getReader()
     activeReader = reader
     const resetWatchdog = (): void => {
-      if (watchdogTimer !== null) {
-        clearTimeout(watchdogTimer)
-      }
+      clearWatchdog()
       watchdogTimer = setTimeout(() => {
         watchdogTimer = null
         if (disposed || activeController !== controller) return
         activeController = null
-        if (activeReader === reader) {
-          activeReader = null
-        }
+        if (activeReader === reader) activeReader = null
         controller.abort(new DOMException('Stream watchdog timeout', 'AbortError'))
         void reader.cancel().catch(() => undefined)
         observer.onError({ message: 'Stream watchdog timeout' })
@@ -230,10 +229,7 @@ function subscribeFetchSseStream(
         const chunk = await reader.read()
         if (disposed || activeController !== controller) return
         if (chunk.done) {
-          if (watchdogTimer !== null) {
-            clearTimeout(watchdogTimer)
-            watchdogTimer = null
-          }
+          clearWatchdog()
           parser.finish()
           observer.onError({ message: 'Stream closed by server' })
           scheduleReconnect()
@@ -260,19 +256,14 @@ function subscribeFetchSseStream(
         }
       }
     } catch (error: unknown) {
-      if (watchdogTimer !== null) {
-        clearTimeout(watchdogTimer)
-        watchdogTimer = null
-      }
+      clearWatchdog()
       parser.finish()
       if (disposed || activeController !== controller) return
       const message = error instanceof Error ? error.message : String(error)
       observer.onError({ message })
       scheduleReconnect()
     } finally {
-      if (activeReader === reader) {
-        activeReader = null
-      }
+      if (activeReader === reader) activeReader = null
     }
   }
 
@@ -321,19 +312,14 @@ export function createFetchBoardTransport(
         const payload: unknown = await response.json()
         return { ok: true, payload }
       } catch (error: unknown) {
-        if (signal.aborted) {
-          return { ok: false, kind: 'aborted' }
-        }
-        if (timed.didTimeout()) {
+        if (!signal.aborted && timed.didTimeout()) {
           return {
             ok: false,
             kind: 'network',
             message: `${url}: timeout after ${String(HTTP_FETCH_TIMEOUT_MS)}ms`,
           }
         }
-        if (isAbortError(error, signal)) {
-          return { ok: false, kind: 'aborted' }
-        }
+        if (isAbortError(error, signal)) return { ok: false, kind: 'aborted' }
         return {
           ok: false,
           kind: 'network',

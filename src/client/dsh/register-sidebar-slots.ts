@@ -191,7 +191,7 @@ export function registerSidebarSlots({
 }: RegisterSidebarSlotsOptions): void {
   const sessionsHolder = createSessionsHolder(ctx)
   const settledTracker = createSettledTracker(syncStore, sessionsHolder)
-  ctx.effect(() => () => settledTracker.dispose(), 'dsh-swarmbeat: settled tracker')
+  ctx.effect(() => () => settledTracker.dispose())
   const SwarmSidebarBoardContainer = createSwarmSidebarBoardContainer(
     syncStore,
     uiPrefsStore,

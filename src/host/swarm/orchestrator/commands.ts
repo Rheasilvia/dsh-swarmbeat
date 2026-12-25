@@ -129,33 +129,15 @@ async function runCommandSpec<TArgs, TResult extends CommandResult, TOutcome>(
 function defineDirectCommand<TArgs, TResult extends CommandResult>(
   spec: BaseCommandSpec<TArgs, TResult, TResult>,
 ): AnyCommandSpec<TResult> {
-  return {
-    run: (ctx, actor, rawArgs) => runCommandSpec(ctx, actor, rawArgs, spec, (result) => result),
-  }
+  return { run: (ctx, actor, rawArgs) => runCommandSpec(ctx, actor, rawArgs, spec, (r) => r) }
 }
 
-function defineOpenBoardCommand<TArgs, TResult extends { readonly ok: true }>(spec: {
-  readonly schema: z.ZodType<TArgs>
-  readonly mutatesState: boolean | ((input: NoInfer<TArgs>, result: NoInfer<TResult>) => boolean)
-  readonly authorize?: (actor: SwarmMemberRecord) => void
-  readonly execute: (
-    ctx: CommandContext,
-    actor: SwarmMemberRecord,
-    input: TArgs,
-  ) => Promise<TResult> | TResult
-}): AnyCommandSpec<TResult & { readonly open_board: string }> {
-  const openSpec: BaseCommandSpec<TArgs, TResult, TResult & { readonly open_board: string }> = {
-    schema: spec.schema,
-    mutatesState: spec.mutatesState,
-    ...(spec.authorize !== undefined ? { authorize: spec.authorize } : {}),
-    execute: spec.execute,
-  }
+function defineOpenBoardCommand<TArgs, TResult extends { readonly ok: true }>(
+  spec: BaseCommandSpec<TArgs, TResult, TResult & { readonly open_board: string }>,
+): AnyCommandSpec<TResult & { readonly open_board: string }> {
   return {
     run: (ctx, actor, rawArgs) =>
-      runCommandSpec(ctx, actor, rawArgs, openSpec, (result, openBoard) => ({
-        ...result,
-        open_board: openBoard,
-      })),
+      runCommandSpec(ctx, actor, rawArgs, spec, (r, open_board) => ({ ...r, open_board })),
   }
 }
 
@@ -171,6 +153,10 @@ const controlCommand = defineDirectCommand({
   execute: (ctx, actor, input) => ctx.memberControl.execute(actor, input),
 })
 
+const requireCoordinator = (message: string) => (actor: SwarmMemberRecord) => {
+  if (!getRoleCapabilities(actor).canSetTitle) throw new Error(message)
+}
+
 const SWARM_ACTION_COMMANDS: {
   readonly [K in SwarmActionName]: AnyCommandSpec<SwarmActionToolOutcome>
 } = {
@@ -179,11 +165,7 @@ const SWARM_ACTION_COMMANDS: {
   title: defineOpenBoardCommand({
     schema: SwarmTitleArgsSchema,
     mutatesState: true,
-    authorize: (actor) => {
-      if (!getRoleCapabilities(actor).canSetTitle) {
-        throw new Error('only the coordinator can name the swarm')
-      }
-    },
+    authorize: requireCoordinator('only the coordinator can name the swarm'),
     execute: (ctx, _actor, input) => {
       ctx.board.setTitle(input.title)
       return { ok: true as const, title: ctx.board.title }
@@ -295,25 +277,17 @@ const SWARM_ACTION_COMMANDS: {
   monitor: defineOpenBoardCommand({
     schema: SwarmMonitorArgsSchema,
     mutatesState: false,
-    authorize: (actor) => {
-      if (!getRoleCapabilities(actor).canSetTitle) {
-        throw new Error('only the coordinator can change monitor mode')
-      }
-    },
-    execute: (ctx, _actor, input) => {
-      const res = ctx.stallController.setMode(input.mode, input.threshold_ms)
-      return { ok: true as const, ...res }
-    },
+    authorize: requireCoordinator('only the coordinator can change monitor mode'),
+    execute: (ctx, _actor, input) => ({
+      ok: true as const,
+      ...ctx.stallController.setMode(input.mode, input.threshold_ms),
+    }),
   }) satisfies AnyCommandSpec<SwarmMonitorToolOutcome>,
 
   retire: defineOpenBoardCommand({
     schema: SwarmRetireArgsSchema,
     mutatesState: false,
-    authorize: (actor) => {
-      if (!getRoleCapabilities(actor).canSetTitle) {
-        throw new Error('only the coordinator can retire swarm members')
-      }
-    },
+    authorize: requireCoordinator('only the coordinator can retire swarm members'),
     execute: (ctx, actor, input) =>
       ctx.retireCoordinator.execute(
         {

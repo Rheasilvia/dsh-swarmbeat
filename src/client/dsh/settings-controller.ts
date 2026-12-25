@@ -3,9 +3,14 @@ import {
   SWARM_PRIMARY_COMMAND,
   SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE,
   SwarmModelsApiResponseSchema,
+  type SwarmExecutorModelConfig,
+  type SwarmSessionExecutorSnapshot,
 } from '@shared'
 import {
+  IDLE_SWARM_SESSION_EXECUTOR,
   IDLE_SWARM_SETTINGS_CATALOG,
+  type SwarmExecutorSaveResult,
+  type SwarmSessionExecutorState,
   type SwarmSettingsCatalogState,
 } from '@client/features/session/executor-catalog'
 import {
@@ -16,6 +21,7 @@ import {
   type SwarmSettingsFormStatus,
   type SwarmSettingsMutationOp,
 } from '@client/features/session/settings-draft'
+import { createAbortSlot, createExecutorClient, fetchJson } from './executor-client.ts'
 import { disposeOptionalHandle, isRecord, readOptionalService } from './host-state.ts'
 
 const SWARM_SETTINGS_ENTRY_ID = 'swarmbeat'
@@ -33,25 +39,23 @@ interface DshConfigFormHandle {
   readonly mutate: (ops: readonly DshSettingsPathOp[], expectedRevision?: number) => unknown
 }
 
-interface DshConfigFormsService {
-  readonly get: (entryId: string) => unknown
-}
-
-interface EventBus {
-  readonly on: (event: string, listener: (...args: unknown[]) => void) => unknown
-}
-
 export interface SwarmSettingsControllerSnapshot {
   readonly openSessionId: string | null
   readonly openSeq: number
   readonly form: SwarmSettingsFormSnapshot
   readonly catalog: SwarmSettingsCatalogState
+  readonly executor: SwarmSessionExecutorState
 }
 
 export interface SwarmSettingsController {
   readonly subscribe: (listener: () => void) => () => void
   readonly getSnapshot: () => SwarmSettingsControllerSnapshot
   readonly reloadCatalog: () => void
+  readonly reloadExecutor: () => void
+  readonly saveExecutor: (
+    choice: SwarmExecutorModelConfig,
+    expected: Pick<SwarmSessionExecutorSnapshot, 'createdAt' | 'rev'>,
+  ) => Promise<SwarmExecutorSaveResult>
   readonly close: (sessionId?: string) => void
   readonly mutate: (
     ops: readonly SwarmSettingsMutationOp[],
@@ -60,124 +64,61 @@ export interface SwarmSettingsController {
   readonly dispose: () => void
 }
 
-function isEventBus(ctx: unknown): ctx is EventBus {
-  return isRecord(ctx) && typeof ctx['on'] === 'function'
-}
-
-function isDshConfigFormsService(service: unknown): service is DshConfigFormsService {
-  return isRecord(service) && typeof service['get'] === 'function'
-}
-
-function isDshConfigFormHandle(handle: unknown): handle is DshConfigFormHandle {
-  return (
-    isRecord(handle) &&
-    typeof handle['getSnapshot'] === 'function' &&
-    typeof handle['subscribe'] === 'function' &&
-    typeof handle['mutate'] === 'function'
-  )
-}
-
-function isFormStatus(value: unknown): value is SwarmSettingsFormStatus {
-  return value === 'loading' || value === 'ready' || value === 'unavailable'
-}
-
 function parseDshFormSnapshot(raw: unknown): SwarmSettingsFormSnapshot {
   if (!isRecord(raw)) return UNAVAILABLE_SWARM_SETTINGS_SNAPSHOT
-  const status = isFormStatus(raw['status']) ? raw['status'] : 'unavailable'
-  const rawValue = raw['value']
-  const value =
-    status === 'ready' && isRecord(rawValue) ? normalizeSwarmSettingsValues(rawValue) : undefined
-  const rawBase = raw['base']
-  const base = isRecord(rawBase) ? normalizeSwarmSettingsValues(rawBase) : undefined
-  const rawUser = raw['user']
-  const user = isRecord(rawUser) ? extractUserOverrides(rawUser) : undefined
-  const rawRevision = raw['revision']
-  const revision =
-    typeof rawRevision === 'number' && Number.isFinite(rawRevision) ? rawRevision : undefined
-  const writable = typeof raw['writable'] === 'boolean' ? raw['writable'] : false
+  const s = raw['status']
+  const status: SwarmSettingsFormStatus =
+    s === 'loading' || s === 'ready' || s === 'unavailable' ? s : 'unavailable'
+  const rawRev = raw['revision']
   return {
     status,
-    value,
-    base,
-    user,
-    revision,
-    writable,
+    value:
+      status === 'ready' && isRecord(raw['value'])
+        ? normalizeSwarmSettingsValues(raw['value'])
+        : undefined,
+    base: isRecord(raw['base']) ? normalizeSwarmSettingsValues(raw['base']) : undefined,
+    user: isRecord(raw['user']) ? extractUserOverrides(raw['user']) : undefined,
+    revision: typeof rawRev === 'number' && Number.isFinite(rawRev) ? rawRev : undefined,
+    writable: typeof raw['writable'] === 'boolean' ? raw['writable'] : false,
   }
-}
-
-function isMatchingSettingsCommandExecution(
-  sessionId: unknown,
-  name: unknown,
-  result: unknown,
-): sessionId is string {
-  return (
-    typeof sessionId === 'string' &&
-    sessionId.length > 0 &&
-    name === SWARM_PRIMARY_COMMAND &&
-    isRecord(result) &&
-    result['kind'] === 'success' &&
-    result['text'] === SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE
-  )
-}
-
-function toWireMutationOps(ops: readonly SwarmSettingsMutationOp[]): readonly DshSettingsPathOp[] {
-  return ops.map((op) =>
-    op.op === 'set'
-      ? { op: 'set', path: [...op.path], value: op.value }
-      : { op: 'unset', path: [...op.path] },
-  )
 }
 
 export function createSwarmSettingsController(ctx: ClientContext): SwarmSettingsController {
   const listeners = new Set<() => void>()
   let activeForm: DshConfigFormHandle | null = null
   let unsubscribeForm: (() => void) | null = null
-  let catalogAbort: AbortController | null = null
-  let catalogSeq = 0
+  const catalogSlot = createAbortSlot()
   let disposed = false
   let state: SwarmSettingsControllerSnapshot = {
     openSessionId: null,
     openSeq: 0,
     form: UNAVAILABLE_SWARM_SETTINGS_SNAPSHOT,
     catalog: IDLE_SWARM_SETTINGS_CATALOG,
+    executor: IDLE_SWARM_SESSION_EXECUTOR,
   }
 
   const notify = (): void => {
-    for (const listener of [...listeners]) {
-      listener()
-    }
+    for (const listener of [...listeners]) listener()
   }
 
-  const abortCatalogFetch = (): void => {
-    catalogSeq += 1
-    catalogAbort?.abort()
-    catalogAbort = null
-  }
+  const executorClient = createExecutorClient({
+    isActive: (sessionId) => !disposed && state.openSessionId === sessionId,
+    getState: () => state.executor,
+    setState: (executor) => {
+      state = { ...state, executor }
+      notify()
+    },
+  })
 
   const fetchCatalog = (): void => {
     if (disposed || typeof globalThis.fetch !== 'function') return
-    abortCatalogFetch()
-    const seq = catalogSeq
-    const controller = new AbortController()
-    catalogAbort = controller
-    state = {
-      ...state,
-      catalog: {
-        ...state.catalog,
-        status: 'loading',
-        error: false,
-      },
-    }
+    const req = catalogSlot.next()
+    state = { ...state, catalog: { ...state.catalog, status: 'loading', error: false } }
     notify()
-    void globalThis
-      .fetch(MODELS_ENDPOINT, { method: 'GET', signal: controller.signal })
-      .then(async (response) => {
-        if (!response.ok) throw new Error(`HTTP ${String(response.status)}`)
-        return SwarmModelsApiResponseSchema.parse(await response.json())
-      })
+    void fetchJson(MODELS_ENDPOINT, SwarmModelsApiResponseSchema, req.signal)
       .then((parsed) => {
-        if (disposed || seq !== catalogSeq || state.openSessionId === null) return
-        catalogAbort = null
+        if (disposed || !req.ok() || state.openSessionId === null) return
+        req.done()
         state = {
           ...state,
           catalog: {
@@ -190,82 +131,87 @@ export function createSwarmSettingsController(ctx: ClientContext): SwarmSettings
         notify()
       })
       .catch(() => {
-        if (disposed || seq !== catalogSeq || state.openSessionId === null) return
-        catalogAbort = null
+        if (disposed || !req.ok() || state.openSessionId === null) return
+        req.done()
         state = {
           ...state,
-          catalog: {
-            status: 'error',
-            models: [],
-            unavailableProviders: [],
-            error: true,
-          },
+          catalog: { status: 'error', models: [], unavailableProviders: [], error: true },
         }
         notify()
       })
   }
 
-  const updateFormSnapshot = (nextForm: SwarmSettingsFormSnapshot): void => {
-    state = { ...state, form: nextForm }
-    notify()
-  }
-
   const detachForm = (): void => {
-    const prevUnsubscribe = unsubscribeForm
+    const prev = unsubscribeForm
     unsubscribeForm = null
     activeForm = null
-    prevUnsubscribe?.()
+    prev?.()
     if (state.form.status !== 'unavailable') {
-      updateFormSnapshot(UNAVAILABLE_SWARM_SETTINGS_SNAPSHOT)
+      state = { ...state, form: UNAVAILABLE_SWARM_SETTINGS_SNAPSHOT }
+      notify()
     }
   }
 
-  const commandListenerDisposer = isEventBus(ctx)
-    ? ctx.on('command/executed', (sessionId, name, result) => {
-        if (disposed || !isMatchingSettingsCommandExecution(sessionId, name, result)) return
-        state = {
-          ...state,
-          openSessionId: sessionId,
-          openSeq: state.openSeq + 1,
-        }
-        fetchCatalog()
-      })
-    : undefined
+  const onEvent =
+    isRecord(ctx) && typeof ctx['on'] === 'function'
+      ? (ctx['on'] as (event: string, listener: (...args: unknown[]) => void) => unknown).bind(ctx)
+      : null
 
-  const resetListenerDisposer = isEventBus(ctx)
-    ? ctx.on('connection/reset', () => {
-        if (disposed || state.openSessionId === null) return
-        fetchCatalog()
-      })
-    : undefined
+  const offCmd = onEvent?.('command/executed', (sessionId, name, result) => {
+    if (
+      disposed ||
+      typeof sessionId !== 'string' ||
+      !sessionId ||
+      name !== SWARM_PRIMARY_COMMAND ||
+      !isRecord(result) ||
+      result['kind'] !== 'success' ||
+      result['text'] !== SWARM_SETTINGS_COMMAND_SUCCESS_MESSAGE
+    ) {
+      return
+    }
+    const sameOpen = state.openSessionId === sessionId
+    if (!sameOpen) executorClient.abort()
+    state = { ...state, openSessionId: sessionId, openSeq: state.openSeq + 1 }
+    fetchCatalog()
+    executorClient.load(sessionId, !sameOpen)
+  })
 
-  ctx.effect(
-    () => () => {
-      disposeOptionalHandle(commandListenerDisposer)
-      disposeOptionalHandle(resetListenerDisposer)
-    },
-    'dsh-swarmbeat: settings listeners',
-  )
+  const offReset = onEvent?.('connection/reset', () => {
+    if (disposed || state.openSessionId === null) return
+    fetchCatalog()
+    executorClient.load(state.openSessionId, false)
+  })
+
+  ctx.effect(() => () => {
+    disposeOptionalHandle(offCmd)
+    disposeOptionalHandle(offReset)
+  })
 
   const injectHandle: unknown = ctx.inject(['configForms'], (scope) => {
     if (disposed) return
-    const rawService = readOptionalService(scope, 'configForms')
-    if (!isDshConfigFormsService(rawService)) return
-    const rawForm = rawService.get(SWARM_SETTINGS_ENTRY_ID)
-    if (!isDshConfigFormHandle(rawForm)) return
-    activeForm = rawForm
-    updateFormSnapshot(parseDshFormSnapshot(rawForm.getSnapshot()))
-    const rawUnsubscribe = rawForm.subscribe(() => {
-      if (disposed || activeForm !== rawForm) return
-      updateFormSnapshot(parseDshFormSnapshot(rawForm.getSnapshot()))
+    const svc = readOptionalService(scope, 'configForms')
+    if (!isRecord(svc) || typeof svc['get'] !== 'function') return
+    const rawForm = (svc['get'] as (id: string) => unknown)(SWARM_SETTINGS_ENTRY_ID)
+    if (
+      !isRecord(rawForm) ||
+      typeof rawForm['getSnapshot'] !== 'function' ||
+      typeof rawForm['subscribe'] !== 'function' ||
+      typeof rawForm['mutate'] !== 'function'
+    ) {
+      return
+    }
+    const handle = rawForm as unknown as DshConfigFormHandle
+    activeForm = handle
+    const syncForm = () => {
+      state = { ...state, form: parseDshFormSnapshot(handle.getSnapshot()) }
+      notify()
+    }
+    syncForm()
+    const rawUnsub = handle.subscribe(() => {
+      if (!disposed && activeForm === handle) syncForm()
     })
-    unsubscribeForm = typeof rawUnsubscribe === 'function' ? (rawUnsubscribe as () => void) : null
-    scope.effect(
-      () => () => {
-        detachForm()
-      },
-      'dsh-swarmbeat: configForms form subscription',
-    )
+    unsubscribeForm = typeof rawUnsub === 'function' ? (rawUnsub as () => void) : null
+    scope.effect(() => () => detachForm())
   })
 
   return {
@@ -279,24 +225,41 @@ export function createSwarmSettingsController(ctx: ClientContext): SwarmSettings
     reloadCatalog: () => {
       if (state.openSessionId !== null) fetchCatalog()
     },
+    reloadExecutor: () => {
+      if (state.openSessionId !== null) executorClient.load(state.openSessionId, false)
+    },
+    saveExecutor: (choice, expected) =>
+      disposed || state.openSessionId === null
+        ? Promise.resolve('failed')
+        : executorClient.save(state.openSessionId, choice, expected),
     close: (sessionId) => {
-      if (state.openSessionId === null) return
-      if (sessionId !== undefined && state.openSessionId !== sessionId) return
-      abortCatalogFetch()
-      state = { ...state, openSessionId: null }
+      if (
+        state.openSessionId === null ||
+        (sessionId !== undefined && state.openSessionId !== sessionId)
+      ) {
+        return
+      }
+      catalogSlot.abort()
+      executorClient.abort()
+      state = { ...state, openSessionId: null, executor: IDLE_SWARM_SESSION_EXECUTOR }
       notify()
     },
     mutate: async (ops, expectedRevision) => {
       if (disposed || activeForm === null) return false
-      const result: unknown = await activeForm.mutate(toWireMutationOps(ops), expectedRevision)
-      return result === true
+      const wire = ops.map((op) =>
+        op.op === 'set'
+          ? { op: 'set' as const, path: [...op.path], value: op.value }
+          : { op: 'unset' as const, path: [...op.path] },
+      )
+      return (await activeForm.mutate(wire, expectedRevision)) === true
     },
     dispose: () => {
       if (disposed) return
       disposed = true
-      abortCatalogFetch()
-      disposeOptionalHandle(commandListenerDisposer)
-      disposeOptionalHandle(resetListenerDisposer)
+      catalogSlot.abort()
+      executorClient.abort()
+      disposeOptionalHandle(offCmd)
+      disposeOptionalHandle(offReset)
       detachForm()
       disposeOptionalHandle(injectHandle)
       state = {
@@ -304,6 +267,7 @@ export function createSwarmSettingsController(ctx: ClientContext): SwarmSettings
         openSessionId: null,
         form: UNAVAILABLE_SWARM_SETTINGS_SNAPSHOT,
         catalog: IDLE_SWARM_SETTINGS_CATALOG,
+        executor: IDLE_SWARM_SESSION_EXECUTOR,
       }
       listeners.clear()
     },

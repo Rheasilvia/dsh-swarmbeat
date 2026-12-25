@@ -69,7 +69,8 @@
   background: var(--dsw-alias-label-caption, currentColor);
 }
 
-.followButton[aria-pressed='true'] {
+.followButton[aria-pressed='true'],
+.filterChip[aria-pressed='true'] {
   background: var(--swarm-accent-bg);
   color: var(--swarm-accent);
   font-weight: 600;
@@ -117,15 +118,10 @@
     color 150ms ease-out;
 }
 
-.filterChip:hover {
+.filterChip:hover,
+.exitThreadBtn:hover {
   background: var(--swarm-hover);
   color: var(--swarm-label-1);
-}
-
-.filterChip[aria-pressed='true'] {
-  background: var(--swarm-accent-bg);
-  color: var(--swarm-accent);
-  font-weight: 600;
 }
 
 .directionGroup {
@@ -165,11 +161,6 @@
   font-size: 11px;
   font-weight: 600;
   cursor: pointer;
-}
-
-.exitThreadBtn:hover {
-  background: var(--swarm-hover);
-  color: var(--swarm-label-1);
 }
 
 .feed {

@@ -19,14 +19,7 @@ import {
 } from '@shared'
 import type { WakeEngine } from '@host/wake'
 import type { SwarmWaitDeferredResult } from './tool-outcomes.ts'
-export {
-  buildOrchestratorBoardOptions,
-  buildOrchestratorPromptCapabilities,
-  createDefaultWakeLogger,
-  resolveOrchestratorLiveConfig,
-  type EnsureCoordinatorOptions,
-  type SwarmOrchestratorOptions,
-} from './options.ts'
+export { type EnsureCoordinatorOptions, type SwarmOrchestratorOptions } from './options.ts'
 
 export const DISPATCH_TURN_NOTE =
   'post_message, read_board, swarm_wait and stage_artifact are not available until your next turn. Finish planned swarm calls (add, task assign or assign_reviewer), then end this turn with a brief reply. Workers wake you via @coordinator.'

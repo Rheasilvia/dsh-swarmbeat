@@ -101,6 +101,14 @@ export function createSwarmSseHub(
     let flushPending: (() => void) | null = null
     let closeActiveStream: (() => void) | null = null
     let closed = false
+    const teardownStream = (): void => {
+      closed = true
+      if (closeActiveStream !== null) activeStreams.delete(closeActiveStream)
+      const teardown = cleanup
+      cleanup = null
+      flushPending = null
+      teardown?.()
+    }
 
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
@@ -108,12 +116,7 @@ export function createSwarmSseHub(
 
         const closeStream = (): void => {
           if (closed) return
-          closed = true
-          activeStreams.delete(closeStream)
-          const teardown = cleanup
-          cleanup = null
-          flushPending = null
-          teardown?.()
+          teardownStream()
           closeControllerSafely(controller)
         }
         closeActiveStream = closeStream
@@ -130,7 +133,7 @@ export function createSwarmSseHub(
             controller.enqueue(chunk)
             return true
           } catch (error) {
-            warn?.(`Abnormal SSE stream teardown while enqueueing chunk: ${errorMessage(error)}`)
+            warn?.(`SSE enqueue failed: ${errorMessage(error)}`)
             closeStream()
             return false
           }
@@ -188,9 +191,7 @@ export function createSwarmSseHub(
             entry.msgs.length = 0
             entry.col = true
             entry.snap = entry.board?.projectionSummary() ?? entry.snap
-            warn?.(
-              `SSE stream for swarm ${entry.id} stalled with >${String(SSE_MAX_PENDING_MESSAGES)} pending messages (dropped ${String(dropped)}); collapsing to latest snapshot`,
-            )
+            warn?.(`SSE ${entry.id} stalled (dropped ${String(dropped)}); collapsing to snapshot`)
             return
           }
           entry.msgs.push(message)
@@ -224,38 +225,30 @@ export function createSwarmSseHub(
 
         const flushOne = (): void => {
           if (closed || controller.desiredSize === null || controller.desiredSize <= 0) return
-          for (const e of entries.values()) {
-            if (e.col) {
-              const s = e.board?.projectionSummary() ?? e.snap
-              e.col = false
-              e.snap = null
-              if (s !== null) {
-                sendEventNow(e.id, 'snapshot', s)
-                return
-              }
-            }
+          const list = [...entries.values()]
+          for (const e of list) {
+            if (!e.col) continue
+            const s = e.board?.projectionSummary() ?? e.snap
+            e.col = false
+            e.snap = null
+            if (s !== null) return sendEventNow(e.id, 'snapshot', s)
           }
-          for (const e of entries.values()) {
+          for (const e of list) {
             const m = e.msgs.shift()
-            if (m !== undefined) {
-              sendEventNow(e.id, 'message', m, m.seq)
-              return
-            }
+            if (m !== undefined) return sendEventNow(e.id, 'message', m, m.seq)
           }
-          for (const e of entries.values()) {
+          for (const e of list) {
             if (e.snap !== null) {
               const s = e.snap
               e.snap = null
-              sendEventNow(e.id, 'snapshot', s)
-              return
+              return sendEventNow(e.id, 'snapshot', s)
             }
           }
-          for (const e of entries.values()) {
+          for (const e of list) {
             if (e.stage !== null) {
               const st = e.stage
               e.stage = null
-              sendEventNow(e.id, 'stage', st)
-              return
+              return sendEventNow(e.id, 'stage', st)
             }
           }
         }
@@ -320,14 +313,7 @@ export function createSwarmSseHub(
       pull() {
         flushPending?.()
       },
-      cancel() {
-        closed = true
-        if (closeActiveStream !== null) activeStreams.delete(closeActiveStream)
-        const teardown = cleanup
-        cleanup = null
-        flushPending = null
-        teardown?.()
-      },
+      cancel: teardownStream,
     })
 
     return new Response(stream, {

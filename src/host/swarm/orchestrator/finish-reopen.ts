@@ -211,11 +211,6 @@ export async function reopenRound(
   try {
     deps.ensureCoordinator(options)
     deps.adapter.onSwarmReopened?.()
-  } catch (error) {
-    await deps.adapter.onSwarmFinished?.()
-    throw error
-  }
-  try {
     await deps.board.postSystem('[reopened] Starting a new swarm round on this board.')
   } catch (error) {
     await deps.adapter.onSwarmFinished?.()

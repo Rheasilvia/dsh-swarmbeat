@@ -6,6 +6,7 @@ import {
   SWARM_MEMBER_STATES,
   SWARM_MONITOR_MODES,
   SWARM_PROMPT_SUGGESTION_MAX_CHARS,
+  SWARM_PUBLIC_ROLES,
 } from './constants.ts'
 import { normalizePromptSuggestionText } from './prompt-suggestion.ts'
 import {
@@ -54,7 +55,7 @@ export const SwarmMemberViewSchema: z.ZodType<SwarmMemberView> = z
     conversation_id: str.nullable(),
     dsh_session_id: str.optional(),
     duty: z.literal('verifier').optional(),
-    public_role: z.enum(['coordinator', 'worker', 'verifier', 'monitor', 'narrator']).optional(),
+    public_role: z.enum(SWARM_PUBLIC_ROLES).optional(),
     confinement: z.enum(['verified', 'unverified']).optional(),
     legacy_role_origin: z.literal('verifier').optional(),
     thread_id: str.optional(),

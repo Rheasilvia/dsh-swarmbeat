@@ -135,15 +135,14 @@ const SwarmTurnTailSlot = withSlotErrorBoundary(
     const latestTurn = useChat(
       (chat) => chat?.timeline?.turnOrder?.[chat.timeline.turnOrder.length - 1],
     )
-    const latestTurnStatus = useChat((chat) => {
-      const order = chat?.timeline?.turnOrder
-      const last = order !== undefined ? order[order.length - 1] : undefined
-      return last !== undefined ? chat?.timeline?.turns?.get(last)?.status : undefined
-    })
+    const sessionRunning = useChat(
+      (chat) =>
+        latestTurn !== undefined && chat?.timeline?.turns?.get(latestTurn)?.status === 'open',
+    )
     return createElement(SwarmTurnTailWaiting, {
       snapshot,
       isLatestTurn: latestTurn === turn.turn,
-      sessionRunning: latestTurnStatus === 'open',
+      sessionRunning,
       waitingSince: turn.status === 'closed' ? turn.end?.time : undefined,
       t,
     })
@@ -206,18 +205,13 @@ function collectPlaceholderSyncState(
   return { activeIds, activeSwarmIds }
 }
 
-function sameStringSet(left: ReadonlySet<string>, right: ReadonlySet<string>): boolean {
-  if (left.size !== right.size) return false
-  for (const value of left) {
-    if (!right.has(value)) return false
-  }
-  return true
-}
+const sameStringSet = (left: ReadonlySet<string>, right: ReadonlySet<string>): boolean =>
+  left.size === right.size && [...left].every((value) => right.has(value))
 
 export function registerTurnSlots(ctx: ClientContext, syncStore?: BoardSyncStore): void {
   const activeSyncStore = syncStore ?? createBoardSyncStore()
   if (syncStore === undefined) {
-    ctx.effect(() => () => activeSyncStore.dispose(), 'dsh-swarmbeat: turn slots sync store')
+    ctx.effect(() => () => activeSyncStore.dispose())
   }
 
   const t = ctx.locale.bind(SWARM_LOCALE_NAMESPACE)
@@ -232,10 +226,7 @@ export function registerTurnSlots(ctx: ClientContext, syncStore?: BoardSyncStore
   const SwarmPromptFillSlot = createPromptFillSlot(dismissalStore, activeSyncStore)
 
   ctx.inject(['uiConversation'], (scope) => {
-    scope.effect(
-      () => scope.uiConversation.events.register(swarmTurnStateConversationDefinition),
-      'dsh-swarmbeat: turn state node',
-    )
+    scope.effect(() => scope.uiConversation.events.register(swarmTurnStateConversationDefinition))
   })
 
   ctx.slots.inject('conversation.chat.node', () =>
@@ -356,21 +347,18 @@ export function registerTurnSlots(ctx: ClientContext, syncStore?: BoardSyncStore
       typeof ctx.locale?.subscribe === 'function'
         ? ctx.locale.subscribe(syncPlaceholderRegistration)
         : () => {}
-    scope.effect(
-      () => () => {
-        unsubscribeSessions()
-        unsubscribeDismissal()
-        unsubscribeMounted()
-        unsubscribeLocale()
-        for (const unsub of syncUnsubs.values()) {
-          unsub()
-        }
-        syncUnsubs.clear()
-        unregisterPlaceholder?.()
-        unregisterPlaceholder = null
-        activeIds = new Set()
-      },
-      'dsh-swarmbeat: reactive input placeholder',
-    )
+    scope.effect(() => () => {
+      unsubscribeSessions()
+      unsubscribeDismissal()
+      unsubscribeMounted()
+      unsubscribeLocale()
+      for (const unsub of syncUnsubs.values()) {
+        unsub()
+      }
+      syncUnsubs.clear()
+      unregisterPlaceholder?.()
+      unregisterPlaceholder = null
+      activeIds = new Set()
+    })
   })
 }

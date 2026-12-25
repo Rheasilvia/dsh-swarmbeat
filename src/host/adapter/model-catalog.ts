@@ -1,7 +1,12 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent, ModelSelection } from '@deepseek-ai/dsh-agent'
 import { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
-import type { SwarmCatalogModel, SwarmModelEffortOption, SwarmModelsApiResponse } from '@shared'
+import type {
+  SwarmCatalogModel,
+  SwarmExecutorModelConfig,
+  SwarmModelEffortOption,
+  SwarmModelsApiResponse,
+} from '@shared'
 import type { ModelCatalogQuery, SwarmModelCatalog, SwarmModelSelection } from '@host/swarm'
 import { lookupOptionalService, requireDshLlm } from '../dsh-compat.ts'
 
@@ -104,6 +109,33 @@ export async function listDshModels(
     })),
     ...(unavailable.length > 0 ? { unavailable_providers: unavailable } : {}),
   }
+}
+
+export async function validateDshExecutorChoice(
+  ctx: Context,
+  live: SwarmModelSelection | undefined,
+  choice: SwarmExecutorModelConfig,
+): Promise<422 | 503 | null> {
+  const provider = choice.provider || live?.provider || ''
+  const model = choice.model || live?.model || ''
+  if (!provider || !model) return 422
+  const { llm, entries, unavailable } = await collectAllowedModels(ctx, {
+    provider,
+    forSettings: true,
+  })
+  if (unavailable.length > 0) return 503
+  if (!entries.some((e) => e.provider === provider && e.id === model)) return 422
+  if (choice.effort) {
+    const info = await resolveDshModelInfo(ctx, provider, model)
+    if (!info) return 503
+    if (!info.efforts.some((o) => o.id === choice.effort)) return 422
+  }
+  await llm.resolveCallConfig(
+    toDshSelection(
+      choice.effort ? { provider, model, reasoningEffort: choice.effort } : { provider, model },
+    ),
+  )
+  return null
 }
 
 export async function listDshSettingsModels(ctx: Context): Promise<SwarmModelsApiResponse> {

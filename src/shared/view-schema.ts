@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { normalizePromptSuggestionText } from './prompt-suggestion.ts'
+import { omitUndefined } from './stream-schemas.ts'
 
 const ID_PATTERN = /^[a-z0-9-]{1,40}$/
 
@@ -132,12 +133,7 @@ const WorkstreamSchema = z
   .object({
     id: idStr,
     state: z.enum(['queued', 'active', 'blocked', 'review', 'done', 'stopped', 'failed']),
-    progress: z
-      .object({
-        done: int0,
-        total: int0,
-      })
-      .optional(),
+    progress: z.object({ done: int0, total: int0 }).optional(),
     short: ShortSummarySchema.optional(),
     title: nonEmpty.optional(),
     owners: z.array(str).optional(),
@@ -147,21 +143,16 @@ const WorkstreamSchema = z
   .refine((value) => value.short !== undefined || value.title !== undefined, {
     message: 'workstream requires short or title',
   })
-  .transform((value): WorkstreamView => {
-    const short: ShortSummaryView = value.short ?? {
-      title: value.title ?? value.id,
-      line: value.note ?? '',
-    }
-    const owners = normalizeWorkstreamOwners(value.owners)
-    return {
+  .transform((value): WorkstreamView =>
+    omitUndefined<WorkstreamView>({
       id: value.id,
       state: value.state,
-      ...(value.progress !== undefined ? { progress: value.progress } : {}),
-      ...(owners !== undefined ? { owners } : {}),
-      short,
+      progress: value.progress,
+      owners: normalizeWorkstreamOwners(value.owners),
+      short: value.short ?? { title: value.title ?? value.id, line: value.note ?? '' },
       refs: value.refs,
-    }
-  })
+    }),
+  )
 
 const actionPair = <
   K extends AttentionActionView['kind'],
@@ -201,20 +192,16 @@ const AttentionItemSchema = z
   .refine((value) => value.short !== undefined || value.title !== undefined, {
     message: 'attention item requires short or title',
   })
-  .transform((value): AttentionItemView => {
-    const short: ShortSummaryView = value.short ?? {
-      title: value.title ?? value.id,
-      line: value.why ?? '',
-    }
-    return {
+  .transform((value): AttentionItemView =>
+    omitUndefined<AttentionItemView>({
       id: value.id,
       kind: value.kind,
       severity: value.severity,
-      short,
+      short: value.short ?? { title: value.title ?? value.id, line: value.why ?? '' },
       refs: value.refs,
-      ...(value.actions !== undefined ? { actions: value.actions } : {}),
-    }
-  })
+      actions: value.actions,
+    }),
+  )
 
 const ThreadSchema = z.object({
   id: idStr,
@@ -225,41 +212,40 @@ const ThreadSchema = z.object({
   attention: z.array(idStr),
 })
 
+const titledBase = {
+  id: idStr,
+  title: nonEmpty.optional(),
+  text: nonEmpty.optional(),
+  refs: z.array(ViewRefSchema).optional(),
+}
+
 const MilestoneSchema = z
-  .object({
-    id: idStr,
-    title: nonEmpty.optional(),
-    text: nonEmpty.optional(),
-    seq: int1.optional(),
-    refs: z.array(ViewRefSchema).optional(),
-  })
+  .object({ ...titledBase, seq: int1.optional() })
   .refine((value) => value.title !== undefined || value.text !== undefined, {
     message: 'milestone requires title or text',
   })
-  .transform((value): MilestoneView => ({
-    id: value.id,
-    title: value.title ?? value.text ?? value.id,
-    ...(value.seq !== undefined ? { seq: value.seq } : {}),
-    ...(value.refs !== undefined ? { refs: value.refs } : {}),
-  }))
+  .transform((value): MilestoneView =>
+    omitUndefined<MilestoneView>({
+      id: value.id,
+      title: value.title ?? value.text ?? value.id,
+      seq: value.seq,
+      refs: value.refs,
+    }),
+  )
 
 const RiskSchema = z
-  .object({
-    id: idStr,
-    title: nonEmpty.optional(),
-    text: nonEmpty.optional(),
-    severity: severity.optional(),
-    refs: z.array(ViewRefSchema).optional(),
-  })
+  .object({ ...titledBase, severity: severity.optional() })
   .refine((value) => value.title !== undefined || value.text !== undefined, {
     message: 'risk requires title or text',
   })
-  .transform((value): RiskView => ({
-    id: value.id,
-    title: value.title ?? value.text ?? value.id,
-    severity: value.severity ?? 'med',
-    ...(value.refs !== undefined ? { refs: value.refs } : {}),
-  }))
+  .transform((value): RiskView =>
+    omitUndefined<RiskView>({
+      id: value.id,
+      title: value.title ?? value.text ?? value.id,
+      severity: value.severity ?? 'med',
+      refs: value.refs,
+    }),
+  )
 
 const ReelFrameSchema = z.object({
   path: nonEmpty,
@@ -304,27 +290,13 @@ export const SwarmOverviewViewSchema = z
       .optional(),
     suggested_prompt: str.nullable().optional(),
   })
-  .transform((value): SwarmOverviewView => {
-    const suggestedPrompt = normalizePromptSuggestionText(value.suggested_prompt)
-    return {
-      version: value.version,
-      as_of_seq: value.as_of_seq,
-      updated_at: value.updated_at,
-      headline: value.headline,
-      phase: value.phase,
+  .transform((value): SwarmOverviewView =>
+    omitUndefined<SwarmOverviewView>({
+      ...value,
       goal: value.goal ?? { title: value.headline, line: '' },
-      running_summary: value.running_summary,
-      threads: value.threads,
-      workstreams: value.workstreams,
-      attention: value.attention,
-      milestones: value.milestones,
-      risks: value.risks,
-      ...(value.reel !== undefined ? { reel: value.reel } : {}),
-      now: value.now,
-      ...(value.feedback_ack !== undefined ? { feedback_ack: value.feedback_ack } : {}),
-      ...(suggestedPrompt !== undefined ? { suggested_prompt: suggestedPrompt } : {}),
-    }
-  })
+      suggested_prompt: normalizePromptSuggestionText(value.suggested_prompt),
+    }),
+  )
 
 export function parseSwarmOverviewView(input: unknown): SwarmOverviewView {
   return SwarmOverviewViewSchema.parse(input)

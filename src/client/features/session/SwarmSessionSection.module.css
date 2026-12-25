@@ -23,7 +23,8 @@
   transition: background-color 120ms ease-out;
 }
 
-.summaryToggle:hover {
+.summaryToggle:hover,
+.workerRow:hover {
   background: var(--swarm-hover);
 }
 
@@ -62,7 +63,10 @@
   color: var(--swarm-success);
 }
 
-.statusBadge[data-state='attention'] {
+.statusBadge[data-state='attention'],
+.workerRow[data-state='paused'] .workerState,
+.workerRow[data-state='stopping'] .workerState,
+.workerRow[data-state='unconfirmed'] .workerState {
   color: var(--swarm-warn-label);
 }
 
@@ -112,10 +116,6 @@
   border-radius: var(--swarm-radius-sm);
 }
 
-.workerRow:hover {
-  background: var(--swarm-hover);
-}
-
 .workerLink,
 .workerName {
   font-size: 12px;
@@ -146,12 +146,6 @@
 
 .workerRow[data-state='working'] .workerState {
   color: var(--swarm-accent);
-}
-
-.workerRow[data-state='paused'] .workerState,
-.workerRow[data-state='stopping'] .workerState,
-.workerRow[data-state='unconfirmed'] .workerState {
-  color: var(--swarm-warn-label);
 }
 
 .workerRow[data-state='done'] .workerState {

@@ -16,6 +16,16 @@ export interface MonitorTimerRegistryDeps {
   readonly getGeneration?: () => number
 }
 
+function isMonitorStoppedOrBusy(member: SwarmMemberRecord): boolean {
+  return (
+    member.killed ||
+    member.retired === true ||
+    member.paused ||
+    member.phase === 'failed' ||
+    deriveMemberState(member) === 'working'
+  )
+}
+
 export class MonitorTimerRegistry {
   readonly #deps: MonitorTimerRegistryDeps
   readonly #active = new Set<string>()
@@ -46,14 +56,7 @@ export class MonitorTimerRegistry {
         this.stop(lower)
         return
       }
-      if (
-        this.#ticks.has(lower) ||
-        current.paused ||
-        current.phase === 'failed' ||
-        deriveMemberState(current) === 'working'
-      ) {
-        return
-      }
+      if (this.#ticks.has(lower) || isMonitorStoppedOrBusy(current)) return
       if (!isSwarmStalledForMonitor(d.board.allMembers())) return
       void this.#dispatchTick(lower, { ...current }, d.getGeneration?.() ?? 0)
     })
@@ -88,16 +91,7 @@ export class MonitorTimerRegistry {
     try {
       if (!this.#canRun() || !genValid()) return
       const latest = d.board.member(lower)
-      if (
-        latest === null ||
-        latest.killed ||
-        latest.retired === true ||
-        latest.paused ||
-        latest.phase === 'failed' ||
-        deriveMemberState(latest) === 'working'
-      ) {
-        return
-      }
+      if (latest === null || isMonitorStoppedOrBusy(latest)) return
       const woken = d.board.transitionMember(lower, { type: 'wake' })
       transitioned = true
       if (!this.#canRun() || !genValid()) {

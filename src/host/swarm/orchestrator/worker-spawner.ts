@@ -73,6 +73,15 @@ export class WorkerSpawner {
     }
     this.#adding += 1
     try {
+      let executorConfig: SwarmExecutorModelConfig | undefined
+      try {
+        executorConfig = o.getExecutorModelConfig?.()
+      } catch {
+        return createAddFailure(
+          'invalid_request',
+          'Executor settings are unavailable. Update Executor settings in /swarmit settings.',
+        )
+      }
       const prepared = await preflightAddWorkers(
         o.board,
         o.adapter,
@@ -81,7 +90,7 @@ export class WorkerSpawner {
         adder,
         args,
         this.#chOn,
-        o.getExecutorModelConfig?.(),
+        executorConfig,
       )
       if (!prepared.ok) return prepared
       if (o.isClosingOrFinished()) {

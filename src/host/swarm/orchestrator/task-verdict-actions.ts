@@ -10,12 +10,29 @@ import {
   type TaskEvidenceRef,
 } from '@shared'
 
-import type { TaskActionResult } from './task-actions.ts'
+import { requireTask, type TaskActionResult } from './task-assign-action.ts'
 import { reviewAction } from './independent-review.ts'
 
 const idStr = z.string().min(1)
 const min1 = z.number().int().min(1)
 const evidenceList = z.array(TaskEvidenceRefSchema).default([])
+const SUBMIT_TASK_SCHEMA = z.object({
+  task_id: idStr,
+  expected_revision: min1.optional(),
+  summary: z.string().optional(),
+  evidence: evidenceList,
+  seq: min1.optional(),
+})
+const VERDICT_TASK_SCHEMA = z.object({
+  task_id: idStr,
+  submission_id: idStr,
+  expected_revision: min1,
+  assignment_version: min1,
+  decision: z.enum(VERDICT_DECISIONS),
+  reason: z.string().trim().min(1),
+  evidence: evidenceList,
+  request_id: idStr.optional(),
+})
 
 function assertEvidencePostExists(board: Board, seq: number): void {
   if (!board.hasPostSeq(seq)) {
@@ -51,17 +68,8 @@ export function executeSubmitTask(
   payload: Readonly<Record<string, unknown>>,
 ): TaskActionResult {
   const { board } = deps
-  const parsed = z
-    .object({
-      task_id: idStr,
-      expected_revision: min1.optional(),
-      summary: z.string().optional(),
-      evidence: evidenceList,
-      seq: min1.optional(),
-    })
-    .parse(payload)
-  const current = board.tasks.getTask(parsed.task_id)
-  if (current === null) throw new Error(`task ${JSON.stringify(parsed.task_id)} not found`)
+  const parsed = SUBMIT_TASK_SCHEMA.parse(payload)
+  const current = requireTask(board, parsed.task_id)
   if (resolvePublicRole(actor) !== 'worker' || current.owner !== actor.name) {
     const owner = current.owner ? ' @' + current.owner : ''
     const hint = reviewAction(board, current)
@@ -109,23 +117,11 @@ export function executeVerdictTask(
       throw new Error(`verdict requires submission_id for ${requested.id}. ${hint}`)
     }
   }
-  const parsed = z
-    .object({
-      task_id: idStr,
-      submission_id: idStr,
-      expected_revision: min1,
-      assignment_version: min1,
-      decision: z.enum(VERDICT_DECISIONS),
-      reason: z.string().trim().min(1),
-      evidence: evidenceList,
-      request_id: idStr.optional(),
-    })
-    .parse(payload)
+  const parsed = VERDICT_TASK_SCHEMA.parse(payload)
   if (!getPublicRoleCapabilities(actor).canVerifyTask) {
     throw new Error(`${resolvePublicRole(actor)} cannot issue verdicts`)
   }
-  const current = board.tasks.getTask(parsed.task_id)
-  if (current === null) throw new Error(`task ${JSON.stringify(parsed.task_id)} not found`)
+  const current = requireTask(board, parsed.task_id)
   if (current.owner !== null && current.owner.toLowerCase() === actor.name.toLowerCase()) {
     throw new Error('self-review is forbidden')
   }

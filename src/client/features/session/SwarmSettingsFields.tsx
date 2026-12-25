@@ -9,8 +9,6 @@ import {
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import { cx } from '@client/components/class-names'
 import primitives from '@client/components/primitives.module.css'
-import { ExecutorModelFields } from './ExecutorModelFields.tsx'
-import { IDLE_SWARM_SETTINGS_CATALOG, type SwarmSettingsCatalogState } from './executor-catalog.ts'
 import { SettingsSegmentedField, SettingsSwitchRow } from './SwarmSettingsControls.tsx'
 import css from './SwarmSettingsFields.module.css'
 import type { SwarmSettingsDraft, SwarmSettingsValidationErrors } from './settings-draft.ts'
@@ -31,13 +29,9 @@ export interface SwarmSettingsFieldsProps {
   readonly instanceId: string
   readonly draft: SwarmSettingsDraft
   readonly validation: SwarmSettingsValidationErrors
-  readonly catalog?: SwarmSettingsCatalogState
-  readonly effortClearedNotice?: boolean
   readonly disabled: boolean
   readonly t: Translate<SwarmLocaleKey>
   readonly initialControlRef: Ref<HTMLButtonElement>
-  readonly onReloadCatalog?: () => void
-  readonly onExecutorModelChange: (provider: string, model: string) => void
   readonly onChange: <K extends keyof SwarmSettingsDraft>(
     key: K,
     value: SwarmSettingsDraft[K],
@@ -48,13 +42,9 @@ export function SwarmSettingsFields({
   instanceId,
   draft,
   validation,
-  catalog = IDLE_SWARM_SETTINGS_CATALOG,
-  effortClearedNotice = false,
   disabled,
   t,
   initialControlRef,
-  onReloadCatalog,
-  onExecutorModelChange,
   onChange,
 }: SwarmSettingsFieldsProps) {
   const liveGroupId = `${instanceId}-live-group`
@@ -144,19 +134,6 @@ export function SwarmSettingsFields({
           optionLabel={(mode) => t(WORKSPACE_OPTION_KEYS[mode])}
           disabled={disabled}
           onChange={(mode) => onChange('defaultWorkspaceMode', mode)}
-        />
-
-        <ExecutorModelFields
-          instanceId={instanceId}
-          draft={draft}
-          validation={validation}
-          catalog={catalog}
-          effortClearedNotice={effortClearedNotice}
-          disabled={disabled}
-          t={t}
-          {...(onReloadCatalog ? { onReloadCatalog } : {})}
-          onModelChange={onExecutorModelChange}
-          onEffortChange={(effort) => onChange('executorEffort', effort)}
         />
       </section>
 
