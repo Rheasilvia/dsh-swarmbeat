@@ -11,6 +11,7 @@ runs:
           "verify:no-comments" "pnpm run verify:no-comments" \
           "verify:naming" "pnpm run verify:naming" \
           "verify:css-lines" "pnpm run verify:css-lines" \
+          "verify:client-styles" "pnpm run verify:client-styles" \
           "format:check" "pnpm run format:check" \
           "lint:boundaries" "pnpm run lint:boundaries" \
           "lint" "pnpm run lint" \

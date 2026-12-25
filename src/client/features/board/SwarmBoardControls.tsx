@@ -111,7 +111,7 @@ export const SwarmBoardControls = memo(function SwarmBoardControls({
           type="search"
           aria-label={t('board.searchLabel')}
           placeholder={t('board.searchPlaceholder')}
-          className={css['searchInput']}
+          className={cx(primitives['focusRing'], css['searchInput'])}
           value={searchQuery}
           onChange={(event) => onSearchQueryChange(event.target.value)}
         />

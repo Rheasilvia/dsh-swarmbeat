@@ -198,7 +198,7 @@ export function StageCompactSwitcher({
                         className={css['kindIcon']}
                       />
                       <span className={css['switcherText']}>
-                        <span className={css['switcherTitle']}>{artifact.title}</span>
+                        <span className={primitives['ellipsis']}>{artifact.title}</span>
                         <span className={css['switcherMeta']}>
                           {`@${artifact.member} · ${artifact.target}${
                             artifact.revision > 1

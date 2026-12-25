@@ -105,6 +105,13 @@ function createClientCssPlugin(packageId: string, packageDir: string): TsdownPlu
       const entries = Object.entries(exportsMap).sort(([left], [right]) =>
         left < right ? -1 : left > right ? 1 : 0,
       )
+      for (const [local, exported] of entries) {
+        if (exported.composes.length > 0) {
+          throw new Error(
+            `tsdown: ${packageId}: ${relPath} uses unsupported CSS composes on ".${local}". Import '@client/components/primitives.module.css' before local '*.module.css' and compose with cx() from '@client/components/class-names'.`,
+          )
+        }
+      }
       const classes = entries.map(
         ([local, exported], i) =>
           `const c${String(i)}=${JSON.stringify(exported.name)}; export { c${String(i)} as ${JSON.stringify(local)} };`,

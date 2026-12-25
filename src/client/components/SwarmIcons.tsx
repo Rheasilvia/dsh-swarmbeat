@@ -1,5 +1,5 @@
-import css from './SwarmIcons.module.css'
 import tokensCss from './tokens.module.css'
+import css from './SwarmIcons.module.css'
 
 export interface SwarmGlyphProps {
   readonly size?: number

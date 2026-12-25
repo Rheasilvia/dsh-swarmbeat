@@ -42,14 +42,12 @@
 }
 
 .searchInput:focus {
-  outline: none;
   border-color: var(--swarm-border-2);
   background: var(--swarm-surface-1);
 }
 
-.searchInput:focus-visible {
-  outline: 2px solid var(--swarm-accent);
-  outline-offset: 2px;
+.searchInput:focus:not(:focus-visible) {
+  outline: none;
 }
 
 .followButton {

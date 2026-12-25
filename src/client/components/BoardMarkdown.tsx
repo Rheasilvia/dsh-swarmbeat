@@ -1,6 +1,8 @@
 import { Fragment, type ReactNode } from 'react'
-import css from './BoardMarkdown.module.css'
+import { cx } from './class-names.ts'
 import tokensCss from './tokens.module.css'
+import primitives from './primitives.module.css'
+import css from './BoardMarkdown.module.css'
 
 export interface BoardMarkdownRenderOptions {
   readonly knownSeqs?: ReadonlySet<number>
@@ -59,7 +61,7 @@ function renderInlineTokens(text: string, options: BoardMarkdownRenderOptions): 
           <button
             key={key}
             type="button"
-            className={css['seqJumpButton']}
+            className={cx(primitives['focusRing'], css['seqJumpButton'])}
             aria-label={prefix ? `${prefix} #${String(seqNum)}` : `#${String(seqNum)}`}
             onClick={() => options.onJumpSeq?.(seqNum)}
           >

@@ -27,6 +27,7 @@
       "@client/features/*": ["./src/client/features/*"],
       "@client/dsh/*": ["./src/client/dsh/*"],
       "@playground/*": ["./playground/src/*"],
+      "@scripts/*": ["./scripts/*"],
       "@fixtures/swarm-scenarios": ["./tests/fixtures/swarm-scenarios/index.ts"],
       "@fixtures/*": ["./tests/fixtures/*"]
     },

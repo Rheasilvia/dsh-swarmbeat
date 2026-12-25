@@ -4,9 +4,9 @@ import { colorForBoardAgent } from '@client/domain/member-display'
 import { BoardStatusTag, renderBoardMarkdown } from './BoardMarkdown.tsx'
 import { ChevronIcon, SwarmGlyph } from './SwarmIcons.tsx'
 import { cx } from './class-names.ts'
+import tokensCss from './tokens.module.css'
 import primitives from './primitives.module.css'
 import css from './BoardWakeNotice.module.css'
-import tokensCss from './tokens.module.css'
 
 export interface BoardWakeNoticeProps {
   readonly parsed: ParsedBoardWakePayload | null

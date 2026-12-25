@@ -184,12 +184,6 @@
   gap: 1px;
 }
 
-.switcherTitle {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .switcherMeta {
   font-size: 11px;
   color: var(--swarm-label-2);

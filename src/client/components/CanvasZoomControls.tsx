@@ -6,9 +6,9 @@ import {
 } from '@client/domain/canvas-viewport'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import { cx } from './class-names.ts'
+import tokensCss from './tokens.module.css'
 import primitives from './primitives.module.css'
 import css from './CanvasZoomControls.module.css'
-import tokensCss from './tokens.module.css'
 
 export interface CanvasZoomControlsProps {
   readonly controls: CanvasZoomControlsState
