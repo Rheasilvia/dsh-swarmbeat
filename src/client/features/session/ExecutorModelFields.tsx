@@ -49,10 +49,10 @@ export function ExecutorModelFields({
     notice !== 'settings.executor.effortCleared'
 
   return (
-    <section className={cx(primitives['col'], css['section'])} aria-labelledby={`${modelId}-label`}>
+    <div className={cx(primitives['col'], css['section'])}>
       <div className={blockCls}>
         <div className={cx(primitives['rowWrap'], css['sectionHeader'])}>
-          <label id={`${modelId}-label`} htmlFor={modelId} className={css['fieldLabel']}>
+          <label htmlFor={modelId} className={css['fieldLabel']}>
             {t('settings.field.executorModel.label')}
           </label>
           {showRetry ? (
@@ -180,6 +180,6 @@ export function ExecutorModelFields({
           ) : null}
         </div>
       </div>
-    </section>
+    </div>
   )
 }
