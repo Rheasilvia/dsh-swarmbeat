@@ -37,8 +37,8 @@
       {
         "patterns": [
           {
-            "group": ["../../*"],
-            "message": "Use @shared, @host/*, @client/*, or @fixtures/* aliases instead of deep relative paths."
+            "group": ["../..", "../../**"],
+            "message": "Use @shared, @host/*, @client/*, @playground/*, @scripts/*, or @fixtures/* aliases instead of deep relative paths ('../..')."
           }
         ]
       }
@@ -55,6 +55,27 @@
       "files": ["src/**/*.ts", "src/**/*.tsx"],
       "rules": {
         "max-lines": ["error", { "max": 400 }]
+      }
+    },
+    {
+      "files": [
+        "src/client/**/*.ts",
+        "src/client/**/*.tsx",
+        "playground/**/*.ts",
+        "playground/**/*.tsx"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["..", "../**"],
+                "message": "Use @shared, @client/{domain,state,hooks,components,features,dsh}/*, @playground/*, or @fixtures/* aliases instead of parent relative paths ('../' or '../../')."
+              }
+            ]
+          }
+        ]
       }
     }
   ]

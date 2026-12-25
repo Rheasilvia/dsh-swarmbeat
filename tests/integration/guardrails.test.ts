@@ -4,6 +4,11 @@ import {
   auditClientStyleImports,
   auditClientStyles,
 } from '@scripts/verify-client-styles'
+import {
+  auditCssImportPaths,
+  auditImportPaths,
+  auditTsImportPaths,
+} from '@scripts/verify-import-paths'
 
 describe('client style engineering guardrails', () => {
   it('fails when primitives.module.css or tokens.module.css is imported after local CSS Modules', () => {
@@ -96,6 +101,65 @@ describe('client style engineering guardrails', () => {
   it('passes cleanly across the live repository', () => {
     const result = auditClientStyles(process.cwd())
     expect(result.tsChecked).toBeGreaterThan(0)
+    expect(result.cssChecked).toBeGreaterThan(0)
+    expect(result.violations).toEqual([])
+  })
+})
+
+describe('import path engineering guardrails', () => {
+  it('blocks deep relative paths (including bare ../.., export from, dynamic import, and require)', () => {
+    const badSource = [
+      "import a from '../..'",
+      "import b from '../../shared'",
+      "export * from '../..'",
+      "export const lazy = () => import('../../host')",
+      "export const cjs = () => require('../../package.json')",
+      'export const use = [a, b]',
+    ].join('\n')
+    const violations = auditTsImportPaths('src/host/swarm/orchestrator/example.ts', badSource)
+    expect(violations).toHaveLength(5)
+    expect(violations.every((v) => v.rule === 'no-deep-relative-import')).toBe(true)
+    expect(violations[0]?.detail).toContain('@shared')
+
+    expect(
+      auditTsImportPaths(
+        'src/host/adapter/adapter.ts',
+        "import { lookupOptionalService } from '../dsh-compat.ts'\nexport { lookupOptionalService }\n",
+      ),
+    ).toEqual([])
+  })
+
+  it('blocks all parent relative paths (../ and ../../) in src/client/ and playground/ TS and CSS', () => {
+    const clientBadTs = [
+      "import primitives from '../components/primitives.module.css'",
+      "import x from '..'",
+      "export const lazy = () => import('../hooks/useCanvasViewport')",
+      'export const use = [primitives, x]',
+    ].join('\n')
+    const tsViolations = auditTsImportPaths('src/client/features/session/Example.tsx', clientBadTs)
+    expect(tsViolations).toHaveLength(3)
+    expect(tsViolations.every((v) => v.rule === 'no-client-parent-relative-import')).toBe(true)
+    expect(tsViolations[0]?.detail).toContain('@client/')
+
+    const badCss = [
+      "@import '../../components/tokens.module.css';",
+      "@import '../components/primitives.module.css';",
+      ".bg { background: url('../../assets/icon.svg'); }",
+    ].join('\n')
+    const cssViolations = auditCssImportPaths(
+      'src/client/features/board/Example.module.css',
+      badCss,
+    )
+    expect(cssViolations.map((v) => v.rule)).toEqual([
+      'no-deep-relative-import',
+      'no-client-parent-relative-import',
+      'no-deep-relative-import',
+    ])
+  })
+
+  it('passes cleanly across the live repository', () => {
+    const result = auditImportPaths(process.cwd())
+    expect(result.codeChecked).toBeGreaterThan(0)
     expect(result.cssChecked).toBeGreaterThan(0)
     expect(result.violations).toEqual([])
   })
