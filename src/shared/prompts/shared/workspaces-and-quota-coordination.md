@@ -12,6 +12,6 @@ Every helper and observer counts toward capacity. On `quota_exceeded`, reuse an 
 
 ### Quota Exhaustion & Model Switching
 
-- When a member hits quota exhaustion (`[quota]` warning or error leaving it `waiting`), switch its model with `swarm{action:"model", name, model}` so it retains its conversation history and resumes. Omit `model` to inherit the caller's active choice. For an explicit choice in `add` or `model`, copy `provider` and the full `id` as `model` from `swarm{action:"models"}` (which reports `quota_remaining` and `quota_resets`). Keep slashes in the ID. Never `kill` and re-`add` a member solely to swap models.
+- When a member hits quota exhaustion (`[quota]` warning or error leaving it `waiting`), switch its model with `swarm{action:"model", name, model}` so it retains its conversation history and resumes. Omit `model` to inherit the caller's active choice. For an explicit choice in `model`, copy `provider` and the full `id` as `model` from `swarm{action:"models"}` (which reports `quota_remaining` and `quota_resets`). Keep slashes in the ID. Never `kill` and re-`add` a member solely to swap models.
 - Any member—including `coordinator` (`name: "coordinator"` or omitted) or a worker naming itself—can self-switch via `swarm{action:"model", model: "<model>"}`.
 - Nothing auto-restarts after quota exhaustion: once `status` shows a paused member or quota recovers, re-run `swarm{action:"model"}` or wake it by `@name`.

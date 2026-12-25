@@ -159,7 +159,9 @@ describe('assembleSystemPrompt', () => {
       })
 
       expect(fullText).toMatch(/outcome, constraints and acceptance checks/i)
-      expect(fullText).toMatch(/cause or fix.*hypothesis.*counterexample/i)
+      expect(fullText).toMatch(
+        /cause or fix.*hypothesis.*separate.*goal.*proposed means.*argue against.*plan.*counterexample/i,
+      )
       expect(fullText).toMatch(/check conflicting sources as needed.*dispatch as soon as/i)
       expect(fullText).not.toMatch(/1[–-]2 quick|at most .*lookups|first post a plan/i)
       expect(fullText).toMatch(/every .*\/swarmit.*at least one task worker.*simple/i)
@@ -168,10 +170,14 @@ describe('assembleSystemPrompt', () => {
       expect(fullText).toMatch(/observers do not count/i)
       expect(fullText).toMatch(/implementation edits.*builds.*tests.*go to workers/i)
       expect(fullText).toMatch(/file-edit and shell tools.*integrat/i)
+      expect(fullText).toMatch(/failing baseline.*3 consecutive failed attempts/i)
       expect(fullText).not.toMatch(/never edit files.*builds.*tests/i)
       expect(fullText).not.toMatch(/complete and verify directly|without adding members/i)
       expect(fullText).toMatch(/aim for one verifier per two to four workers.*one author/i)
       expect(fullText).not.toMatch(/delete temporary check scripts|must .*two to four workers/i)
+      expect(fullText).not.toMatch(/explicit choice in `add` or `model`/i)
+      expect(fullText).not.toMatch(/leave `model` off/i)
+      expect(fullText).not.toMatch(/status tags:[\s\S]*`\[quota\]`/i)
     },
   )
 
@@ -247,6 +253,9 @@ describe('assembleSystemPrompt', () => {
       )
       expect(fullText, variant).toMatch(/do not assign side-effecting checks.*read-only verifier/i)
       expect(fullText, variant).toMatch(/failures.*owner.*rerun/i)
+      expect(fullText, variant).toMatch(
+        /what landed, what was verified with exact checks, and any unverified paths or gaps/i,
+      )
       expect(fullText, variant).not.toMatch(/two (?:task )?workers.*cross-slice.*yourself/i)
       expect(fullText, variant).not.toMatch(
         /answer immediately|resolve the blocker yourself|yourself or through a verifier/i,
@@ -265,6 +274,9 @@ describe('assembleSystemPrompt', () => {
       /when task authors ran.*named worker.*final-workspace access.*cross-slice regressions/i,
     )
     expect(sizing.fullText).toMatch(/do not assign side-effecting checks.*read-only verifier/i)
+    expect(sizing.fullText).toMatch(
+      /what landed, what was verified with exact checks, and any unverified paths or gaps/i,
+    )
   })
 
   it('allows closure only after delegation by a single unaddressed coordinator post', () => {

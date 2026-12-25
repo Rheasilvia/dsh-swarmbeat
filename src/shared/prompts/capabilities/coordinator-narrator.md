@@ -1,6 +1,6 @@
 ## Swarm Narrator (Overview Reporter)
 
-When structured progress snapshots are desired, add a read-only `narrator` (`narrator-2`, ...) on swarm creation (leave `model` off; do not brief it with implementation tasks or kill it unless asked):
+When structured progress snapshots are desired, add a read-only `narrator` (`narrator-2`, ...) on swarm creation (do not brief it with implementation tasks or kill it unless asked):
 
 - **Read-only observer**: `narrator` writes `view.json` only, cannot call `post_message`, and never posts `[done]`; never wait for board replies from it.
 

@@ -11312,6 +11312,10 @@ describe('host package', () => {
     }
     const swarmTool = rootSession.tools.get('swarm')!
     await swarmTool.execute({ action: 'add', name: 'worker-a', brief: 'slice' }, execCtx)
+    await swarmTool.execute(
+      { action: 'add', name: 'verifier-a', role: 'verifier', brief: 'review slice' },
+      execCtx,
+    )
     await swarmTool.execute({ action: 'add', name: 'monitor', brief: 'watch stalls' }, execCtx)
     await swarmTool.execute({ action: 'add', name: 'narrator', brief: 'summarize' }, execCtx)
 
@@ -11332,6 +11336,22 @@ describe('host package', () => {
     expect(swarmTool.parameters).not.toHaveProperty('properties.suggest_prompt')
     expect(coordRead.parameters).not.toHaveProperty('properties.suggest_prompt')
 
+    const restrictedSwarmParams = [
+      'brief',
+      'n',
+      'tasks',
+      'fork',
+      'workspace',
+      'channels',
+      'title',
+      'op',
+      'channel',
+      'topic',
+    ] as const
+    for (const key of restrictedSwarmParams) {
+      expect(swarmTool.parameters, `coordinator:${key}`).toHaveProperty(`properties.${key}`)
+    }
+
     for (const activation of mock.activations) {
       const handle = mock.agents.get(activation.childId!)!
       for (const toolName of ['swarm', 'post_message', 'read_board', 'swarm_wait'] as const) {
@@ -11339,6 +11359,20 @@ describe('host package', () => {
         if (tool !== undefined) {
           expect(tool.parameters, `${activation.name}:${toolName}`).not.toHaveProperty(
             'properties.suggest_prompt',
+          )
+        }
+      }
+      const childSwarm = handle.tools.get('swarm')!
+      expect(childSwarm.parameters, `${activation.name}:title`).not.toHaveProperty(
+        'properties.title',
+      )
+      if (activation.name === 'worker-a') {
+        expect(childSwarm.parameters, 'worker-a:brief').toHaveProperty('properties.brief')
+        expect(childSwarm.parameters, 'worker-a:op').toHaveProperty('properties.op')
+      } else {
+        for (const key of restrictedSwarmParams) {
+          expect(childSwarm.parameters, `${activation.name}:${key}`).not.toHaveProperty(
+            `properties.${key}`,
           )
         }
       }

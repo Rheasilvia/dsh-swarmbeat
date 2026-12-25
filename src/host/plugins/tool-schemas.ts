@@ -35,9 +35,9 @@ export function buildSwarmActionParameters(options: {
   readonly canOwnTask?: boolean
 }) {
   const { isCoordinator, channelsEnabled, includeVerdictAction, canOwnTask } = options
-  const addHint = options.actionNames.includes('add')
-    ? ' Optional add reference for the batch, no assignment.'
-    : ''
+  const canAdd = options.actionNames.includes('add')
+  const canChannel = channelsEnabled && options.actionNames.includes('channel')
+  const addHint = canAdd ? ' Optional add reference for the batch, no assignment.' : ''
   const taskOps = [
     'list',
     'get',
@@ -77,16 +77,20 @@ export function buildSwarmActionParameters(options: {
           }),
         }
       : {}),
-    brief: strParam('Public assignment (leading @mentions address recipients).'),
-    n: intParam('Worker copy count.'),
-    tasks: strListParam('Per-worker slice targets.'),
-    fork: strParam('Source member to fork from its last ended turn.'),
-    workspace: strParam('Workspace mode.', { enum: SWARM_WORKSPACE_MODES }),
+    ...(canAdd
+      ? {
+          brief: strParam('Public assignment (leading @mentions address recipients).'),
+          n: intParam('Worker copy count.'),
+          tasks: strListParam('Per-worker slice targets.'),
+          fork: strParam('Source member to fork from its last ended turn.'),
+          workspace: strParam('Workspace mode.', { enum: SWARM_WORKSPACE_MODES }),
+          ...(channelsEnabled ? { channels: strListParam('Worker channels.') } : {}),
+        }
+      : {}),
     model: strParam('Full model id for action "model" only.'),
     provider: strParam('Provider id for action "model" only; requires model.'),
-    ...(channelsEnabled ? { channels: strListParam('Worker channels.') } : {}),
-    title: strParam('Swarm, goal, thread, or task title.'),
-    ...(channelsEnabled
+    ...(isCoordinator ? { title: strParam('Swarm, goal, thread, or task title.') } : {}),
+    ...(canChannel
       ? {
           op: strParam('Channel op.', { enum: SWARM_CHANNEL_OPS }),
           channel: strParam('Channel name.'),
