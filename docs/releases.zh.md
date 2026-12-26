@@ -6,6 +6,15 @@
 
 按版本倒序记录 SwarmBeat 的主要改动、ADR 和界面截图。安装与用法见 [中文指南](../README.zh.md)。
 
+## v0.3.2
+
+[GitHub Release `v0.3.2`](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.3.2)
+
+- 在 `/swarmit settings` 中新增按根会话隔离的**执行者模型**与**执行者推理强度**偏好（`GET`/`POST /api/agy-swarm/executor`），经由统一异步 I/O 锁服务 `HostIoService` 持久化至 `$DSH_HOME/swarmbeat/swarmbeat.sqlite`（WAL 模式），同时通过只读 `GET /api/agy-swarm/models` 实时读取 DSH 模型目录。`swarm{action:"add"}` 新建成员默认遵循该根会话偏好（或在「跟随所属 Root」下跟随根会话），并拒绝直接传入 `provider`/`model`。
+- 将议题与任务操作拆分为按角色裁剪的 `swarm_thread` 与 `swarm_task` 独立工具，采用逐工具 JSON Schema 承载用法与参数提示，引入按角色作用域注册的按需 DSH `ctx.skills` 手册（兼容未启用 `skills` 服务的宿主），大幅精简静态角色提示词与每轮常驻上下文体积，同时保留核心分派与安全红线常驻。
+- 加固宿主执行与实测协议边界：新增有界任务读取、唤醒交接与舞台文件身份校验；修复空闲用户轮次协调者误调用 `swarm_wait`（拦截 `no_active_workers`）、工作者未 `@coordinator` 发 `[done]` 绕过拦截、`set_goal` 缺省标题回退、单活跃议题创建任务自动绑定 `thread_id`，以及更明确的 `verdict` 与 `add` 报错与参数提示。
+- 推进客户端 WCAG 2.2 Level AA 无障碍合规、单一来源 CSS Token 与布局原语治理，完成宿主持久层分层与服务端口依赖倒置并用 `dependency-cruiser` 及静态守卫锁死边界，归档停用独立的 Harbor 评测套件。
+
 ## v0.3.1
 
 [GitHub Release `v0.3.1`](https://github.com/Rheasilvia/dsh-swarmbeat/releases/tag/v0.3.1) · [#21](https://github.com/Rheasilvia/dsh-swarmbeat/issues/21)
