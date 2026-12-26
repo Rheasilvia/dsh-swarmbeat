@@ -15,7 +15,7 @@ import {
   type SwarmStatusSnapshot,
 } from '@shared'
 import { writeJsonAtomic } from '@host/platform'
-import { readJson } from './fs-store.ts'
+import { readJson } from './storage/fs-store.ts'
 import { formatMonitorStatusMarkdown, formatSwarmStatusMarkdown } from './status-format.ts'
 import {
   postsFromMessages,
@@ -24,10 +24,10 @@ import {
   type BoardSnapshot,
   type MutableMemberRecord,
 } from './types.ts'
-import { homeChannelOfMember, listChannelInfos } from './channels.ts'
-import { lastPostOfMember } from './log.ts'
+import { homeChannelOfMember, listChannelInfos } from './messaging/channels.ts'
+import { lastPostOfMember } from './storage/log.ts'
 import { decorateBoardMessage, messageConcernsMember } from './queries.ts'
-import { copyDefined } from './roster-hydration.ts'
+import { copyDefined } from './roster/hydration.ts'
 
 const MEMBER_VIEW_OPTIONAL_KEYS = [
   'thread_id',

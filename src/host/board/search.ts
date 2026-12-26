@@ -6,7 +6,7 @@ import {
   type DecoratedBoardMessage,
   type SwarmMemberRecord,
 } from '@shared'
-import type { BoardReceiptStore } from './receipts.ts'
+import type { BoardReceiptStore } from './messaging/receipts.ts'
 import type { BoardReadView, ReadBoardOptions } from './types.ts'
 
 export interface ValidatedSearchFilter {

@@ -22,9 +22,9 @@ import {
   isQuotaError,
   type EnsureCoordinatorOptions,
   type SwarmOrchestratorOptions,
-} from './orchestrator/helpers.ts'
-import { SwarmAddCodedError } from './orchestrator/add-preflight.ts'
-import { SwarmOrchestrator } from './orchestrator/orchestrator.ts'
+} from './helpers.ts'
+import { SwarmAddCodedError } from './members/preflight.ts'
+import { SwarmOrchestrator } from './orchestrator.ts'
 import type {
   SwarmActionToolOutcome,
   SwarmAddFailure,
@@ -48,13 +48,13 @@ import type {
   SwarmToolOutcomeMap,
   SwarmWaitDeferredOutcome,
   SwarmWaitToolOutcome,
-} from './orchestrator/tool-outcomes.ts'
+} from './commands/outcomes.ts'
 import type {
   PreStepContext,
   PreStepMessage,
   PreStepOutcome,
   TurnStartOptions,
-} from './orchestrator/turn-state.ts'
+} from './turn-state.ts'
 
 export { isQuotaError, SwarmAddCodedError, SwarmOrchestrator }
 

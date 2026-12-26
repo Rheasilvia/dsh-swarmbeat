@@ -26,7 +26,7 @@ import {
   type WorkspaceDescriptor,
 } from '@shared'
 
-import type { BoardRateLimiter } from './rate-limiter.ts'
+import type { BoardRateLimiter } from './messaging/rate-limiter.ts'
 
 export type PersistedSwarmStatus = 'missing' | 'unfinished' | 'finished' | 'corrupt'
 

@@ -9,17 +9,17 @@ import {
   type ParsedMentions,
   type SwarmMemberRecord,
 } from '@shared'
-import { addressText } from './validation.ts'
-import { fitMessages, fitMessagesNewest } from './fs-store.ts'
+import { addressText } from './roster/validation.ts'
+import { fitMessages, fitMessagesNewest } from './storage/fs-store.ts'
 import {
   postsFromMessages,
   type BoardReadView,
   type ReadBoardOptions,
   type ReadBoardResult,
 } from './types.ts'
-import { channelsForMemberAt, isChannelActiveAt } from './channels.ts'
-import type { BoardReceiptStore } from './receipts.ts'
-import { copyDefined } from './roster-hydration.ts'
+import { channelsForMemberAt, isChannelActiveAt } from './messaging/channels.ts'
+import type { BoardReceiptStore } from './messaging/receipts.ts'
+import { copyDefined } from './roster/hydration.ts'
 import { matchesBoardSearchFilter, validateReadBoardFilters } from './search.ts'
 
 export function decorateBoardMessage(
