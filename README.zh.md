@@ -15,6 +15,12 @@ https://github.com/user-attachments/assets/0bbba479-922d-4fee-983b-d16badf683a2
 
 ## 版本新特性
 
+**v0.3.2**（[版本记录](docs/releases.zh.md#v032)）
+
+- **按根会话配置执行者**：在 `/swarmit settings` 独立设置执行者模型与推理强度（经 `HostIoService` 持久化至 SQLite WAL），协调者保持 DSH 原生选择。
+- **提示词瘦身、独立工具与按需 Skill**：拆分 `swarm_thread` / `swarm_task` 并改用逐工具 JSON Schema，引入按角色作用域注册的按需 Skill（`swarm-ops`、`swarm-worker-ops`、`swarm-narrator-schema`）。
+- **可靠性与无障碍加固**：修复 `narrator` 截断回执清零与观察者工具隔离，明确工作者任务权限报错，客户端看板升级至 WCAG 2.2 AA。
+
 <details open>
 <summary><strong>v0.3.0：宿主权威任务、显式角色治理、投递回执与全新看板交互（5 张）</strong></summary>
 

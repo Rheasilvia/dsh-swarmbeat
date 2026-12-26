@@ -15,6 +15,12 @@ Give SwarmBeat a goal with `/swarmit` in [DeepSeek Harness](https://github.com/d
 
 ## What's new
 
+**v0.3.2** ([Release history](docs/releases.md#v032))
+
+- **Per-root Executor settings**: configure Executor model and effort per root session in `/swarmit settings` (SQLite WAL via `HostIoService`), keeping the Coordinator on DSH's native selector.
+- **Leaner prompts, split tools & scoped skills**: split `swarm_thread` / `swarm_task` with per-tool JSON schemas and on-demand DSH skills (`swarm-ops`, `swarm-worker-ops`, `swarm-narrator-schema`).
+- **Reliability & a11y**: fixed narrator omitted-wake acknowledgment and observer tool confinement, clarified worker task errors, and upgraded the board UI to WCAG 2.2 AA.
+
 <details open>
 <summary><strong>v0.3.0: Host-tracked tasks, explicit roles, delivery receipts, and redesigned Plan C board UI (5 views)</strong></summary>
 
