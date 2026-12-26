@@ -174,7 +174,7 @@ export async function executeBoardPost(
         'No member was @mentioned; @coordinator is parked in mentions mode and will not wake from this post. Post a follow-up mentioning @coordinator (or the next @peer) if someone should act now.',
       )
     }
-    deps.turnState.recordWorkerPost(actor.name, posted.seq, { addressed, checkpoint, warned })
+    deps.turnState.recordWorkerPost(actor.name, posted.seq, { addressed, checkpoint })
   }
   const unreadWarning = collectUnreadMentionWarning(deps.board, deps.wake, actor, posted.seq)
   if (unreadWarning !== null) extraWarnings.push(unreadWarning)

@@ -14,7 +14,7 @@
     },
     "title": {
       "type": "string",
-      "description": "Goal or thread title."
+      "description": "Goal/thread title (req for create)."
     },
     "goal": {
       "type": "string",

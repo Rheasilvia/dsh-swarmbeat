@@ -138,8 +138,12 @@ function mergeTaskPayload(raw: string | undefined, input: SwarmTaskArgs): Record
     }
     base[key] = top
   }
-  if (op === 'set_goal' && base['line'] === undefined && typeof base['goal'] === 'string') {
-    base['line'] = base['goal']
+  if (op === 'set_goal' && typeof base['goal'] === 'string') {
+    if (base['title'] === undefined && base['goal'].trim().length > 0) {
+      base['title'] = base['goal']
+    } else if (base['line'] === undefined) {
+      base['line'] = base['goal']
+    }
   }
   if (op === 'create' && base['id'] === undefined && typeof base['task_id'] === 'string') {
     base['id'] = base['task_id']

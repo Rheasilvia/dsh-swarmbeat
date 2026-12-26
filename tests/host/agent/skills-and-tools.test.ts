@@ -594,6 +594,23 @@ describe('Architecture B tools, scoped DSH skills, and full-stack eager context 
       expect(resumedTask?.state).toBe('in_progress')
       expect(resumedTask?.waiting).toBeNull()
       expect(resumedTask?.progress).toBeNull()
+
+      const goalFromGoalOnly = (await orch.executeTool('coordinator', 'swarm_thread', {
+        action: 'set_goal',
+        goal: 'Ship parser with verified tests',
+      })) as unknown as { ok: boolean; goal: { title: string; line?: string } }
+      expect(goalFromGoalOnly.ok).toBe(true)
+      expect(goalFromGoalOnly.goal.title).toBe('Ship parser with verified tests')
+      expect(goalFromGoalOnly.goal.line).toBeUndefined()
+
+      const goalWithTitleAndGoal = (await orch.executeTool('coordinator', 'swarm_thread', {
+        action: 'set_goal',
+        title: 'Parser milestone',
+        goal: 'Ship parser with verified tests',
+      })) as unknown as { ok: boolean; goal: { title: string; line?: string } }
+      expect(goalWithTitleAndGoal.ok).toBe(true)
+      expect(goalWithTitleAndGoal.goal.title).toBe('Parser milestone')
+      expect(goalWithTitleAndGoal.goal.line).toBe('Ship parser with verified tests')
     } finally {
       orch.close()
     }

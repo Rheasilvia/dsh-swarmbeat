@@ -5494,6 +5494,22 @@ describe('swarm package', () => {
       text: '[done] finished without mention',
     })
     expect(warnedDone['warnings']).toHaveLength(1)
+    const blockedDoneWait = await orchestrator.executeTool('alpha', 'swarm_wait', {
+      since: orchestrator.board.head,
+      mentions_only: true,
+    })
+    expect(blockedDoneWait).toMatchObject({
+      ok: true,
+      parked: false,
+      blocked: true,
+      reason: 'unaddressed_post',
+      messages: [],
+    })
+    const secondDoneWait = await orchestrator.executeTool('alpha', 'swarm_wait', {
+      since: orchestrator.board.head,
+      mentions_only: true,
+    })
+    expect(secondDoneWait).toMatchObject({ ok: true, parked: true })
     expect(orchestrator.checkStop('alpha')).toEqual({ allow: true })
     orchestrator.onTurnEnd('alpha')
 

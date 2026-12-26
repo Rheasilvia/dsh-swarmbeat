@@ -251,7 +251,6 @@ export class TurnStateTracker {
     outcome: {
       readonly addressed: boolean
       readonly checkpoint: boolean
-      readonly warned: boolean
     },
   ): void {
     const state = this.#ensure(memberName)
@@ -262,7 +261,6 @@ export class TurnStateTracker {
     }
     if (outcome.checkpoint) return
     state.unSeq = seq
-    if (outcome.warned) state.warnSeq = seq
   }
 
   consumeUnaddressedPostWarning(actor: SwarmMemberRecord): string | null {
