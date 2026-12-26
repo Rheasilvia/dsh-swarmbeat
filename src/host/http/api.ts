@@ -6,9 +6,10 @@ import { errorMessage } from '@host/platform'
 import type { BoardPostKind, BoardSearchDirection } from '@shared'
 import type { SwarmLookupProvider } from '../service/index.ts'
 import { createExecutorRoute } from './executor.ts'
-import { createSwarmSseHub, type SwarmSseHubOptions } from './sse-stream.ts'
-import { lookupBoard } from './sse-protocol.ts'
-import { jsonResponse, serveStageContent } from './stage-content.ts'
+import { createSwarmSseHub, type SwarmSseHubOptions } from './sse/stream.ts'
+import { lookupBoard } from './sse/protocol.ts'
+import { jsonResponse } from './response.ts'
+import { serveStageContent } from './stage-content.ts'
 
 export type { SwarmLookupProvider }
 

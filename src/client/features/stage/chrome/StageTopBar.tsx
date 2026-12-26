@@ -5,8 +5,8 @@ import { cx } from '@client/components/class-names'
 import primitives from '@client/components/primitives.module.css'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import css from './StageTopBar.module.css'
-import { leafDirectoryLabel, ROOT_DIRECTORY_LABEL } from '@client/features/stage/artifact-curation'
-import type { StageStepState } from '@client/features/stage/artifact-browser'
+import { leafDirectoryLabel, ROOT_DIRECTORY_LABEL } from '@client/features/stage/artifacts/curation'
+import type { StageStepState } from '@client/features/stage/artifacts/browser'
 
 export interface StageTopBarProps {
   readonly active: StageArtifactView

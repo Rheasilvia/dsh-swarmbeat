@@ -52,7 +52,7 @@ export {
   type PromptSuggestionSessionDismissal,
   type ResolvedPromptSuggestion,
   type ResolvePromptSuggestionContext,
-} from './domain/prompt-suggestion.ts'
+} from '@client/domain/prompt-suggestion'
 export { SwarmSessionSection } from './features/session/SwarmSessionSection.tsx'
 export {
   SwarmSettingsPopover,

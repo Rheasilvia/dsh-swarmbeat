@@ -5,7 +5,7 @@ import primitives from '@client/components/primitives.module.css'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import { useClipboardCopy } from '@client/hooks/useClipboardCopy'
 import css from '@client/features/stage/SwarmStagePane.module.css'
-import { buildStageContentUrl } from '@client/features/stage/artifact-url'
+import { buildStageContentUrl } from '@client/features/stage/artifacts/url'
 
 const STAGE_STATUS_META = {
   released: ['stage.released', 0],

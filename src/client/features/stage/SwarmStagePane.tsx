@@ -27,7 +27,7 @@ import {
   STAGE_BROWSER_AUTO_OPEN_COUNT,
   STAGE_BROWSER_NARROW_PX,
   type StageBrowserFilter,
-} from './artifact-browser.ts'
+} from '@client/features/stage/artifacts/browser'
 import type { StageSelectionState } from './selection-state.ts'
 
 export interface SwarmStagePaneModel {

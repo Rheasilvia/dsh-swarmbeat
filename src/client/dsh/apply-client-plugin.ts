@@ -5,12 +5,12 @@ import { createUiPreferencesStore } from '@client/state/preferences'
 import { createComposerBridge } from '@client/dsh/bridges/composer'
 import { installConnectionBridge } from '@client/dsh/bridges/connection'
 import { createSwarmNavigation } from '@client/dsh/bridges/navigation'
-import { registerActivitySource } from '@client/dsh/slots/register-activity-source'
-import { registerChatSlots } from '@client/dsh/slots/register-chat'
-import { registerSidebarSlots } from '@client/dsh/slots/register-sidebar'
-import { registerTurnSlots } from '@client/dsh/slots/register-turn'
+import { registerActivitySource } from '@client/dsh/slots/activity'
+import { registerChatSlots } from '@client/dsh/slots/chat'
+import { registerSidebarSlots } from '@client/dsh/slots/sidebar'
+import { registerTurnSlots } from '@client/dsh/slots/turn'
 import { createSwarmSettingsController } from '@client/dsh/bridges/settings-controller'
-import type {} from '@client/dsh/slots/register-all'
+import type {} from '@client/dsh/slots/registry'
 
 export const clientInject = ['slots', 'locale'] as const
 

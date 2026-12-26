@@ -14,7 +14,7 @@ import {
   StageStatusNotice,
 } from '@client/features/stage/chrome/StageNotice'
 import css from '@client/features/stage/SwarmStagePane.module.css'
-import { buildStageContentUrl } from '@client/features/stage/artifact-url'
+import { buildStageContentUrl } from '@client/features/stage/artifacts/url'
 
 export interface StageMediaSlotProps {
   readonly swarmId: string

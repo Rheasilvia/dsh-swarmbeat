@@ -21,7 +21,7 @@ import {
   buildMermaidViewerSrcDoc,
   detectHostColorTheme,
   hasStageMessageType,
-} from '@client/features/stage/artifact-url'
+} from '@client/features/stage/artifacts/url'
 
 export interface StageMermaidViewerProps {
   readonly swarmId: string

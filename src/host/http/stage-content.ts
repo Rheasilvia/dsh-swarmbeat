@@ -10,6 +10,7 @@ import {
   type WorkspaceFileOpenResult,
 } from '@host/platform'
 import { memberWorkspacesOf, normalizeStageRelativePath, type StageArtifactView } from '@shared'
+import { jsonResponse } from './response.ts'
 
 const U8 = '; charset=utf-8'
 const buildMimeMap = (groups: ReadonlyArray<readonly [string, string]>): Map<string, string> => {
@@ -62,23 +63,6 @@ type ParsedByteRange =
   | { readonly kind: 'none' }
   | { readonly kind: 'invalid' }
   | { readonly kind: 'range'; readonly start: number; readonly end: number }
-
-export function jsonResponse(
-  payload: unknown,
-  method: string,
-  status = 200,
-  extraHeaders?: Readonly<Record<string, string>>,
-): Response {
-  return new Response(method === 'HEAD' ? null : JSON.stringify(payload), {
-    status,
-    headers: {
-      'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': 'no-store',
-      'X-Content-Type-Options': 'nosniff',
-      ...extraHeaders,
-    },
-  })
-}
 
 function jsonError(status: number, error: string, method: string): Response {
   return jsonResponse({ error }, method, status)

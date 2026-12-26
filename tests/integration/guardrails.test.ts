@@ -14,6 +14,7 @@ import {
   auditImportPaths,
   auditTsImportPaths,
 } from '@scripts/verify-import-paths'
+import { auditNaming, checkDirectoryStutter } from '@scripts/verify-naming'
 
 describe('client style engineering guardrails', () => {
   it('fails when primitives.module.css or tokens.module.css is imported after local CSS Modules', () => {
@@ -312,6 +313,41 @@ describe('import path engineering guardrails', () => {
     const result = auditImportPaths(process.cwd())
     expect(result.codeChecked).toBeGreaterThan(0)
     expect(result.cssChecked).toBeGreaterThan(0)
+    expect(result.violations).toEqual([])
+  })
+})
+
+describe('naming engineering guardrails', () => {
+  it('blocks composite-directory token stutter while allowing compound domain nouns', () => {
+    expect(
+      checkDirectoryStutter(
+        '/repo/src/client/state/board-sync/sync-store.ts',
+        'src/client/state/board-sync/sync-store.ts',
+      )?.rule,
+    ).toBe('no-directory-stutter')
+    expect(
+      checkDirectoryStutter(
+        '/repo/src/client/domain/prompt-suggestion/prompt-blockers.ts',
+        'src/client/domain/prompt-suggestion/prompt-blockers.ts',
+      )?.rule,
+    ).toBe('no-directory-stutter')
+    expect(
+      checkDirectoryStutter(
+        '/repo/src/host/board/messaging/rate-limiter.ts',
+        'src/host/board/messaging/rate-limiter.ts',
+      ),
+    ).toBeNull()
+    expect(
+      checkDirectoryStutter(
+        '/repo/src/client/state/board-sync/state-machine.ts',
+        'src/client/state/board-sync/state-machine.ts',
+      ),
+    ).toBeNull()
+  })
+
+  it('passes naming and directory-stutter checks cleanly across the live repository', () => {
+    const result = auditNaming(process.cwd())
+    expect(result.filesChecked).toBeGreaterThan(0)
     expect(result.violations).toEqual([])
   })
 })

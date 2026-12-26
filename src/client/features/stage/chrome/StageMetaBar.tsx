@@ -7,7 +7,7 @@ import type { SwarmLocaleKey } from '@client/domain/locales'
 import { resolveMemberDisplayRole } from '@client/domain/member-display'
 import css from './StageMetaBar.module.css'
 import { StageCopyButton } from './StageNotice.tsx'
-import { buildStageContentUrl } from '@client/features/stage/artifact-url'
+import { buildStageContentUrl } from '@client/features/stage/artifacts/url'
 
 function fileBasename(target: string): string {
   const clean = target.trim().replaceAll('\\', '/')

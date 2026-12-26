@@ -28,7 +28,7 @@ import {
   hasFocusInsideComposer,
   type MountedComposerRegistry,
 } from '@client/dsh/bridges/composer'
-import { withSlotErrorBoundary } from './register-all.ts'
+import { withSlotErrorBoundary } from './registry.ts'
 
 type SessionsHook = PropsRuntime<'conversation.input.overlay'>['useSessions']
 type InputHook = PropsRuntime<'conversation.input.overlay'>['useInput']

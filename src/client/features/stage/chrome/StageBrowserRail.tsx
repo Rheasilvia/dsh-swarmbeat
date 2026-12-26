@@ -8,14 +8,14 @@ import css from './StageBrowserRail.module.css'
 import { StageFilterControls } from './StageFilterControls.tsx'
 import filterCss from './StageFilterControls.module.css'
 import { StageThumbImage } from '@client/features/stage/viewers/StageThumbImage'
-import { parentDirectoryOf } from '@client/features/stage/artifact-curation'
+import { parentDirectoryOf } from '@client/features/stage/artifacts/curation'
 import {
   FOLDER_PAGE_STEP,
   INITIAL_FOLDER_ITEMS,
   resolveDefaultExpandedDirs,
   type StageBrowserFilter,
   type StageGroupedResult,
-} from '@client/features/stage/artifact-browser'
+} from '@client/features/stage/artifacts/browser'
 
 export interface StageBrowserRailProps {
   readonly id: string

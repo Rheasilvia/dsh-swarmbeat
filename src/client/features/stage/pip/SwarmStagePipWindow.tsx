@@ -21,7 +21,7 @@ import {
   toPipAnchorVars,
   toPipCssVars,
 } from './geometry.ts'
-import { hasStageMessageType } from '@client/features/stage/artifact-url'
+import { hasStageMessageType } from '@client/features/stage/artifacts/url'
 import {
   activateStageHost,
   pickLatestStageArtifactId,

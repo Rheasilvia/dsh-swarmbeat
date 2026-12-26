@@ -8,7 +8,7 @@ import { useStageSwarmRuntime, useUiPreferences } from '@client/hooks/useUiPrefe
 import type { BoardSyncStore } from '@client/state/board-sync'
 import { resolveStageHost, type UiPreferencesStore } from '@client/state/preferences'
 import { useSessionSwarmProjection } from '@client/dsh/bridges/host-projection-adapter'
-import { withSlotErrorBoundary, type OpenSwarmSurfaceHandlers } from './register-all.ts'
+import { withSlotErrorBoundary, type OpenSwarmSurfaceHandlers } from './registry.ts'
 import type { InjectFace } from '@deepseek-ai/dsh-client-ui-slots/client'
 
 type SwarmDockSlotProps = PropsRuntime<'conversation.input.dock'> &

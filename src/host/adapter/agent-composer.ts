@@ -24,14 +24,14 @@ import {
   NARRATOR_EXTRA_DENIED_TOOLS,
   VERIFIER_SHELL_DENIED_TOOLS,
   VERIFIER_WRITE_DENIED_TOOLS,
-} from '../plugins/tool-definitions.ts'
-import { lookupOptionalService, readAgentWorkingDirectory } from '../dsh-compat.ts'
+} from '@host/plugins'
+import { lookupOptionalService, readAgentWorkingDirectory } from '@host/dsh-compat'
 import {
   grantSessionWritableRoot,
   resolveVerifierSandboxConfinement,
   restrictBuiltinTools,
   type WritableRootGrantContext,
-} from './confinement.ts'
+} from './spawn/confinement.ts'
 import type { DshAdapterRuntime } from './runtime.ts'
 import { drainDisposers, type DshSessionRegistry } from './session-registry.ts'
 import { wireDshAgentLifecycle, type DshAgentLifecycleOptions } from './turn-hooks.ts'

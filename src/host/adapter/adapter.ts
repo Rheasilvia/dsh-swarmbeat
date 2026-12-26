@@ -28,22 +28,22 @@ import {
   resumeDshMember,
   snapshotDshLiveMemberStates,
   type MemberAttachBaseDeps,
-} from './member-resume.ts'
+} from './members/resume.ts'
 import {
   confirmMemberStopped,
   currentMemberTurn,
   interruptMemberTurn,
   stopDshMemberSession,
-} from './member-control.ts'
+} from './members/control.ts'
 import {
   applyDshModelSelection,
   listDshModels,
   resolveDshModelInfo,
   toDshSelection,
-} from './model-catalog.ts'
+} from './spawn/catalog.ts'
 import type { DshAdapterRuntime } from './runtime.ts'
 import { DshSessionRegistry } from './session-registry.ts'
-import { createDshForkCompat, spawnDshMember } from './spawn-strategies.ts'
+import { createDshForkCompat, spawnDshMember } from './spawn/strategies.ts'
 import { makeBoardWakeMessage, summarizeDelivery } from './wake-notice.ts'
 
 export type { DshAdapterRuntime }

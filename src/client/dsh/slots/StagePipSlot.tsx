@@ -27,7 +27,7 @@ import {
   type StageArtifactCitation,
 } from '@client/dsh/bridges/composer'
 import { useSessionSwarmProjection } from '@client/dsh/bridges/host-projection-adapter'
-import { withSlotErrorBoundary } from './register-all.ts'
+import { withSlotErrorBoundary } from './registry.ts'
 import { createDshStageDocumentRenderers } from '@client/dsh/bridges/stage-renderers'
 
 type StagePipOverlaySlotProps = PropsRuntime<'conversation.input.overlay'> &

@@ -26,7 +26,7 @@ import {
   resolveSiblingAssets,
   type Model3dFormat,
   type ResolvedStageAsset,
-} from '@client/features/stage/artifact-url'
+} from '@client/features/stage/artifacts/url'
 
 export { MAX_INLINE_ASSET_COUNT, MAX_INLINE_SINGLE_ASSET_BYTES, MAX_INLINE_TOTAL_BYTES }
 

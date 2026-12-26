@@ -9,7 +9,7 @@
 
 A caller may depend on a source member's investigation to assign work. A child session ID alone cannot establish that the child received that investigation. The native and peer paths in ADR-0002 must give callers the same guarantee.
 
-Both supported DSH versions at the time of this decision (`0.2.2-rc.5` and `0.3.0-rc.1`) allow a native fork to start fresh when the source has no recorded turn end. On the peer path, [the adapter](../../src/host/adapter/spawn-strategies.ts) can mark a session as seeded without supplying any seed. DSH rejects that combination. A nonempty prefix containing only metadata can also pass a length check without conveying a turn. These differences make a successful creation or an event count an unreliable test of inheritance.
+Both supported DSH versions at the time of this decision (`0.2.2-rc.5` and `0.3.0-rc.1`) allow a native fork to start fresh when the source has no recorded turn end. On the peer path, [the adapter](../../src/host/adapter/spawn/strategies.ts) can mark a session as seeded without supplying any seed. DSH rejects that combination. A nonempty prefix containing only metadata can also pass a length check without conveying a turn. These differences make a successful creation or an event count an unreliable test of inheritance.
 
 ## Decision
 

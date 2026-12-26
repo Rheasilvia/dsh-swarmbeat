@@ -1,7 +1,7 @@
 export { isSettledSwarmSnapshot } from '@client/state/board-sync/transport/stream-multiplexer'
-export { createBoardSyncStore } from './sync-store.ts'
+export { createBoardSyncStore } from './store.ts'
 export { resolveSwarmApiBasePath } from '@client/state/board-sync/transport/reconnect-backoff'
-export { createFetchBoardTransport } from '@client/state/board-sync/transport/http-sse'
+export { createFetchBoardTransport } from '@client/state/board-sync/transport/sse/client'
 export {
   createEmptyStageSnapshot,
   createStaticBoardSyncState,
@@ -20,4 +20,4 @@ export {
   type BoardTabRequest,
   type BoardTransport,
   type SwarmBoardViewTab,
-} from './sync-types.ts'
+} from './types.ts'

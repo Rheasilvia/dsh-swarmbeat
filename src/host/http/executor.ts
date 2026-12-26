@@ -1,6 +1,6 @@
 import type { ConnectionFetchRoute } from '@deepseek-ai/dsh-client-connection'
 import type { SessionExecutorPort } from '../service/index.ts'
-import { jsonResponse } from './stage-content.ts'
+import { jsonResponse } from './response.ts'
 
 const isVer = (v: unknown): v is number =>
   typeof v === 'number' && Number.isSafeInteger(v) && v >= 0

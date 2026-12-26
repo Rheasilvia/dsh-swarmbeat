@@ -7,7 +7,7 @@ import type { SwarmLocaleKey } from '@client/domain/locales'
 import { StageKindIcon } from '@client/features/stage/chrome/StageKindIcon'
 import { resolveStageHttpErrorStatus } from '@client/features/stage/chrome/StageNotice'
 import css from './StageThumbImage.module.css'
-import { buildStageContentUrl } from '@client/features/stage/artifact-url'
+import { buildStageContentUrl } from '@client/features/stage/artifacts/url'
 
 export type StageThumbSize = 'card' | 'mini' | 'strip'
 

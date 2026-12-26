@@ -6,8 +6,8 @@ import primitives from '@client/components/primitives.module.css'
 import type { SwarmLocaleKey } from '@client/domain/locales'
 import css from './StageSiblingStrip.module.css'
 import { StageThumbImage } from '@client/features/stage/viewers/StageThumbImage'
-import { leafDirectoryLabel } from '@client/features/stage/artifact-curation'
-import { preferredStageScrollBehavior } from '@client/features/stage/artifact-browser'
+import { leafDirectoryLabel } from '@client/features/stage/artifacts/curation'
+import { preferredStageScrollBehavior } from '@client/features/stage/artifacts/browser'
 
 export interface StageSiblingStripProps {
   readonly swarmId: string

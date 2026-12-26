@@ -202,20 +202,27 @@ module.exports = {
       },
     },
     {
-      name: 'host-persistence-internal-dag-runtime',
+      name: 'host-persistence-internal-dag-core',
       comment:
-        'Persistence runtime primitives must not depend on upper codecs or repositories sublayers.',
+        'Persistence shared core primitives must not depend on board or sqlite storage domains.',
       severity: 'error',
-      from: { path: '^src/host/persistence/runtime/' },
-      to: { path: '^src/host/persistence/(codecs|repositories)/' },
+      from: { path: '^src/host/persistence/core/' },
+      to: { path: '^src/host/persistence/(board|sqlite)/' },
     },
     {
-      name: 'host-persistence-internal-dag-codecs',
-      comment:
-        'Persistence codecs may depend on runtime primitives, never on concrete repositories.',
+      name: 'host-persistence-internal-dag-board-no-sqlite',
+      comment: 'Board file persistence must remain isolated from DSH_HOME SQLite persistence.',
       severity: 'error',
-      from: { path: '^src/host/persistence/codecs/' },
-      to: { path: '^src/host/persistence/repositories/' },
+      from: { path: '^src/host/persistence/board/' },
+      to: { path: '^src/host/persistence/sqlite/' },
+    },
+    {
+      name: 'host-persistence-internal-dag-sqlite-no-board',
+      comment:
+        'DSH_HOME SQLite persistence must remain isolated from Swarm board file persistence.',
+      severity: 'error',
+      from: { path: '^src/host/persistence/sqlite/' },
+      to: { path: '^src/host/persistence/board/' },
     },
     {
       name: 'host-engines-dag-board',

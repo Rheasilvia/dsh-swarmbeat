@@ -20,7 +20,7 @@ import {
   groupStageArtifacts,
   INITIAL_STAGE_BROWSER_FILTER,
   type StageBrowserFilter,
-} from '@client/features/stage/artifact-browser'
+} from '@client/features/stage/artifacts/browser'
 import {
   clampSwitcherMenuPosition,
   resolveRovingIndex,

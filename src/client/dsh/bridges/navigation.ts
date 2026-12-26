@@ -16,7 +16,7 @@ import {
   SWARM_RESOURCE_PREFIX,
   type OpenSwarmBoardHandler,
   type OpenSwarmSurfaceHandlers,
-} from '@client/dsh/slots/register-all'
+} from '@client/dsh/slots/registry'
 
 export interface SwarmNavigation {
   readonly openBoard: (swarmId: string) => void

@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom'
 import { isSwarmRegisteredCommand } from '@shared'
 import { SwarmOutlineIcon } from '@client/components/SwarmIcons'
 import tokensCss from '@client/components/tokens.module.css'
-import { withSlotErrorBoundary } from './register-all.ts'
+import { withSlotErrorBoundary } from './registry.ts'
 import css from './SwarmCommandMenuIcon.module.css'
 
 function findSwarmCommandOptions(overlay: Element): Element[] {

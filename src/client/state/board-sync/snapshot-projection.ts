@@ -19,7 +19,7 @@ import {
   type BoardSyncState,
   type BoardTabRequest,
   type SwarmBoardViewTab,
-} from './sync-types.ts'
+} from './types.ts'
 
 export interface BoardSyncStateMetaPatch {
   readonly refresh?: BoardRefreshStatus

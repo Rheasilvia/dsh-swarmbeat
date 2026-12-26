@@ -12,7 +12,7 @@ import {
   formatTableAsTsv,
   type DelimitedTablePreview,
   type TableSortDirection,
-} from '@client/features/stage/artifact-parser'
+} from './parser.ts'
 
 interface CsvViewState {
   readonly artifactId: string

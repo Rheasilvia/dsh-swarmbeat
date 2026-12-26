@@ -14,6 +14,7 @@
       "@host/dsh-compat": ["./src/host/dsh-compat.ts"],
       "@host/platform": ["./src/host/platform/index.ts"],
       "@host/persistence": ["./src/host/persistence/index.ts"],
+      "@host/plugins": ["./src/host/plugins/index.ts"],
       "@host/service": ["./src/host/service/index.ts"],
       "@host/board": ["./src/host/board/index.ts"],
       "@host/wake": ["./src/host/wake/index.ts"],

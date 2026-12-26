@@ -22,7 +22,7 @@ import {
   readBoundedTextPreview,
   truncateStageTextPreview,
   tryParseJsonObject,
-} from '@client/features/stage/artifact-parser'
+} from './parser.ts'
 
 export interface StageDocumentRenderers {
   readonly renderMarkdown?: ((text: string) => ReactNode | null) | undefined

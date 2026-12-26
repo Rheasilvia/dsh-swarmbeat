@@ -16,7 +16,7 @@ import css from './SwarmReelGallery.module.css'
 import {
   curateOverviewReelEntries,
   leafDirectoryLabel,
-} from '@client/features/stage/artifact-curation'
+} from '@client/features/stage/artifacts/curation'
 
 export interface SwarmReelGalleryProps {
   readonly snapshot: SwarmProjectionSnapshot

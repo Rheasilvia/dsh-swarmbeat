@@ -2,7 +2,7 @@ export {
   loadValidatedBoardMetadata,
   validateMembersFileShape,
   validateRuntimeFileShape,
-} from './codecs/board-metadata.ts'
+} from './board/metadata.ts'
 export {
   isControlRecord,
   parseBoardLogFile,
@@ -10,8 +10,8 @@ export {
   type BoardLogCorruptReason,
   type BoardLogCorruptSegment,
   type ParsedBoardLog,
-} from './codecs/log-parser.ts'
-export { BoardLog, lastPostOfMember, type BoardLogDiagnostics } from './repositories/board-log.ts'
+} from './board/parser.ts'
+export { BoardLog, lastPostOfMember, type BoardLogDiagnostics } from './board/log.ts'
 export {
   hasPersistedBoardData,
   inspectPersistedSwarmMemberBySession,
@@ -21,20 +21,20 @@ export {
   type PersistedSwarmMemberLookup,
   type PersistedSwarmStatus,
   type PersistedSwarmStatusReport,
-} from './repositories/board-reader.ts'
+} from './board/reader.ts'
 export {
   BoardEventsLog,
   EVENTS_CHECKPOINT_INTERVAL,
   type AppendBoardEventInput,
   type BoardEventsPage,
-} from './repositories/events-log.ts'
+} from './board/events.ts'
 export {
   createSessionExecutorRepository,
   EMPTY_EXECUTOR_CONFIG,
   type PersistedSessionExecutorRecord,
   type SaveSessionExecutorCasInput,
   type SessionExecutorRepository,
-} from './repositories/session-executor.ts'
+} from './sqlite/executor.ts'
 export {
   BoardStorageError,
   buildBoardDiagnostic,
@@ -42,7 +42,7 @@ export {
   type BoardDiagnostic,
   type BoardDiagnosticCode,
   type BoardDiagnosticFileCategory,
-} from './runtime/diagnostics.ts'
+} from './core/diagnostics.ts'
 export {
   appendJsonLine,
   byteLength,
@@ -58,7 +58,7 @@ export {
   readJsonStrict,
   type FitMessagesResult,
   type StrictJsonReadResult,
-} from './runtime/file-io.ts'
+} from './core/file-io.ts'
 export {
   createHostIo,
   HostIoService,
@@ -66,10 +66,10 @@ export {
   runSqliteTx,
   type HostIo,
   type SqliteWriteOptions,
-} from './runtime/io.ts'
+} from './sqlite/io.ts'
 export {
   BoardWriterLease,
   readSeqFloorState,
   writeSeqFloorState,
   type SeqFloorState,
-} from './runtime/writer-lock.ts'
+} from './board/lock.ts'

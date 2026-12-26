@@ -1,10 +1,13 @@
-import { createLeaderChannel, type LeaderChannel } from './leader-channel.ts'
-import { isValidMultiplexedEventId } from './sse-parser.ts'
+import {
+  createLeaderChannel,
+  type LeaderChannel,
+} from '@client/state/board-sync/transport/leader/channel'
+import { isValidMultiplexedEventId } from '@client/state/board-sync/transport/sse/parser'
 import type {
   BoardStreamErrorInfo,
   BoardStreamObserver,
   BoardTransport,
-} from '@client/state/board-sync/sync-types'
+} from '@client/state/board-sync/types'
 
 export const MULTIPLEX_DEBOUNCE_MS = 80
 export const PROBE_SILENCE_MS = 20_000

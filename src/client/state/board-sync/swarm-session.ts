@@ -4,7 +4,7 @@ import {
   SwarmProjectionSnapshotSchema,
   SwarmSseFrameSchema,
 } from '@shared'
-import { reduceSyncSession } from './sync-state-machine.ts'
+import { reduceSyncSession } from './state-machine.ts'
 import {
   createInitialSyncSessionState,
   type SyncSessionEffect,
@@ -16,8 +16,8 @@ import {
   parseOverviewResult,
   parseStageResult,
   parseWithSchema,
-} from '@client/state/board-sync/transport/wire-payload-parser'
-import type { BoardSyncState, BoardTransport } from './sync-types.ts'
+} from './wire-parser.ts'
+import type { BoardSyncState, BoardTransport } from './types.ts'
 
 export class SwarmSyncSession {
   readonly swarmId: string

@@ -7,7 +7,7 @@ import css from './StageFilterControls.module.css'
 import {
   STAGE_KIND_GROUP_OPTIONS,
   type StageBrowserFilter,
-} from '@client/features/stage/artifact-browser'
+} from '@client/features/stage/artifacts/browser'
 
 export interface StageFilterControlsProps {
   readonly filter: StageBrowserFilter
